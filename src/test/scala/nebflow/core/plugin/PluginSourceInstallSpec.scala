@@ -38,7 +38,10 @@ class PluginSourceInstallSpec extends FunSuite:
     home = os.Path(Files.createTempDirectory("nb-plugin-source-install"))
     PathUtil.setDataRoot(home)
     os.makeDir.all(home / "plugins")
-    os.remove.all(fixtureRoot)
+    // SpecCleanup.removeTree（debt-scala-final 批）：残留 git 夹具的 pack 对象是
+    // 444 只读（git 语义），Windows 上 os.remove.all 直接 AccessDenied —— 清只读位
+    // + 退避重试的树删除是唯一忠实清理。
+    nebflow.testsupport.SpecCleanup.removeTree(fixtureRoot)
     os.makeDir.all(fixtureRoot)
 
   override def afterAll(): Unit =

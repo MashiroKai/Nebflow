@@ -300,7 +300,8 @@ class TaskListE2ESpec extends CatsEffectSuite:
       nebflow.core.LlmLogWriter.setEnabled(prevLlmLog)
       PathUtil.setDataRoot(prevRoot)
       system.stopAll.attempt.void.unsafeRunSync()
-      os.remove.all(tmp)
+      // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（SpecCleanup 先放句柄再删 + 有界重试）。
+      nebflow.testsupport.SpecCleanup.removeTree(tmp)
 
     end try
 

@@ -211,12 +211,35 @@ object NfFilePolicy extends FilePolicyPort:
     /**
      * `fileKey().toString()` is the JVM's portable identity for a file —
      * on POSIX it is `(dev=…,ino=…)`, exactly the R2 key.
+     *
+     * Windows 退化身份（debt-scala-final 批 2026-12-03）：`BasicFileAttributes.fileKey()`
+     * 在 Windows 恒 `null`（NTFS 文件 ID 无公共 Java API）——修前种子快照恒空、
+     * inode 层永不可能命中，凭据硬链接的拒收面在 Windows 全瘫。退化身份 =
+     * **内容 SHA-256**（`sha256:<hex>`）：对凭据拒收（fail-closed）是**安全的超集**
+     * ——同字节即同凭据（硬链接共享字节，副本也该拒）；误伤面 = 与凭据字节全等的
+     * 无辜件（被拒的是端点嵌入，不拒读，方向安全）。种子量级 = 十位小文件，
+     * 策略按根 memoize，成本一次性；每次判定多一次候选文件哈希（图像级大小 ≈ ms）。
      */
     private[gateway] def inodeKey(p: java.nio.file.Path): Option[String] =
       try
         val attrs =
           java.nio.file.Files.readAttributes(p, classOf[java.nio.file.attribute.BasicFileAttributes])
-        Option(attrs.fileKey()).map(_.toString)
+        Option(attrs.fileKey()).map(_.toString).orElse(contentKey(p))
+      catch case _: Throwable => None
+
+    /** Windows 身份退化面：内容 SHA-256（见 [[inodeKey]] 注）。不可读 ⇒ None。 */
+    private def contentKey(p: java.nio.file.Path): Option[String] =
+      try
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val in = java.nio.file.Files.newInputStream(p)
+        val buf = new Array[Byte](64 * 1024)
+        try
+          var n = in.read(buf)
+          while n >= 0 do
+            if n > 0 then md.update(buf, 0, n)
+            n = in.read(buf)
+        finally in.close()
+        Some(md.digest().map(b => f"${b & 0xff}02x").mkString).map("sha256:" + _)
       catch case _: Throwable => None
 
     /** Every file under `dir` (depth-capped), best effort. */

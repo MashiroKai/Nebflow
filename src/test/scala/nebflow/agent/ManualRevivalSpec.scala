@@ -155,7 +155,9 @@ class ManualRevivalSpec extends FunSuite:
       system.stopAll.attempt.void.unsafeRunSync()
       nebflow.gateway.ManualRevivalHost.reset()
       PathUtil.setDataRoot(originalRoot)
-      os.remove.all(tmp)
+      // Windows：DelegateIndex 单连接 + DbHost 句柄未放 ⇒ delegates.db 删除报
+      // ERROR_SHARING_VIOLATION。删树前先放句柄（nebflow.testsupport.SpecCleanup）。
+      nebflow.testsupport.SpecCleanup.removeTree(tmp)
       os.remove.all(seat)
 
   end withFx
@@ -639,7 +641,7 @@ class ManualRevivalSpec extends FunSuite:
       assertEquals(all, (Nil, Nil), "empty recovery view is a no-op")
     finally
       PathUtil.setDataRoot(originalRoot)
-      os.remove.all(tmp)
+      nebflow.testsupport.SpecCleanup.removeTree(tmp)
     end try
   }
 

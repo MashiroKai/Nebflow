@@ -20,7 +20,7 @@ GIVEN a pointer-managed plugin with at least two version trees WHEN the CLI roll
 GIVEN more version trees than the keep window with the oldest past the grace period WHEN the automatic GC runs THEN those trees are renamed under the trash prefix with their files intact, disappear from the resolution surfaces, and the pointer-named tree is untouched; GIVEN a tree whose retirement ledger entry is older than the grace period while its creation age is not WHEN the GC runs THEN the retirement clock governs and the tree is demoted; GIVEN the same tree with a fresh retirement entry and an old creation date WHEN the GC runs THEN it stays in place.
 
 #### Scenario: [PLUGIN-SELFSERVE-SCN-017] Concurrent flips are atomic for readers
-GIVEN readers continuously reading the sidecar and its named target WHILE the CLI replaces the pointer repeatedly THEN no reader observes an absent sidecar, a torn pointer, or a missing target, and the overwhelming majority of flips complete under bounded retry.
+GIVEN readers continuously reading the sidecar and its named target WHEN the CLI replaces the pointer repeatedly THEN no reader observes an absent sidecar, a torn pointer, or a missing target, and the overwhelming majority of flips complete under bounded retry.
 
 ## ADDED Requirements
 

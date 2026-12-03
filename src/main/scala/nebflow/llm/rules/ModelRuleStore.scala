@@ -59,13 +59,25 @@ object ModelRuleStore:
   /** 生产入口：当前数据根的脚本，经三态门。 */
   def current: Loaded = effective(PathUtil.dataRoot, load(PathUtil.dataRoot))
 
-  /** 原子写（同目录临时文件 + move）。 */
+  /**
+   * 原子写（同目录临时文件 + move）。move 带 Windows 句柄竞态退避梯
+   * （AtomicJson.writeSync 2026-10-25 先例；debt-scala-final 批补齐）：ATOMIC_MOVE
+   * 在目标被并发写者/AV 扫描短暂占有时抛 AccessDenied——同一 inode 的瞬时态，退避
+   * 后重试即过。并发写者（concurrent mode 写入）正是最易命中的形态。
+   */
   def atomicWrite(f: os.Path, content: String): Unit =
     os.makeDir.all(f / os.up)
     val tmp = f / os.up / s".${f.last}.${java.util.UUID.randomUUID()}.tmp"
     try
       os.write(tmp, content)
-      os.move(tmp, f, replaceExisting = true, atomicMove = true)
+      @scala.annotation.tailrec
+      def attempt(n: Int, backoffMs: Long): Unit =
+        try os.move(tmp, f, replaceExisting = true, atomicMove = true)
+        catch
+          case _: java.nio.file.AccessDeniedException if n > 0 =>
+            Thread.sleep(backoffMs)
+            attempt(n - 1, math.min(backoffMs * 2, 800L))
+      attempt(4, 50L)
     finally if os.exists(tmp) then os.remove(tmp)
 
   /**

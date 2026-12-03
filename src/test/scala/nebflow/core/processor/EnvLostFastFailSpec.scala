@@ -47,7 +47,10 @@ class EnvLostFastFailSpec extends CatsEffectSuite:
   private val StuckThresholdMs = 10 * 60 * 1000L
   private val Silence90s = 90_000L
 
-  private def mkResources(registry: Ref[IO, Map[String, AgentRecord]]): SharedResources =
+  private def mkResources(
+    registry: Ref[IO, Map[String, AgentRecord]],
+    system: ActorSystem = null.asInstanceOf[ActorSystem]
+  ): SharedResources =
     SharedResources(
       llm = null,
       dispatcher = null,
@@ -64,20 +67,30 @@ class EnvLostFastFailSpec extends CatsEffectSuite:
       sessionModelOverrides = Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty),
       providerRegistry = null,
       healthMonitor = null.asInstanceOf[ProviderHealthMonitor],
-      actorSystem = null,
+      actorSystem = system,
       voiceMutedRef = Ref.unsafe[IO, Boolean](false),
       agentRegistry = registry
     )
+
+  /**
+   * 活句柄夹具（D3-④ careDeadProcessing 上线后必需）：careDeadProcessing 对
+   * 「Processing 行 ∧ 句柄不活」**零时间阈值**先行收账（steward 批）——null system/
+   * null ref 的裸夹具会被它判成 orphaned、抢先于类③ env-lost 分支。cwd 判据腿
+   * 必须挂**活句柄**才触达（actorSystem + ownedActors 登记 + ref 同一性）。
+   */
+  private def liveRef(system: ActorSystem): IO[ActorRef[AgentCommand]] =
+    system.spawn(nebflow.actor.Behaviors.ignore[AgentCommand], "envlost-live-handle")
 
   private def record(
     now: Long,
     silenceMs: Long = Silence90s,
     withTool: Boolean = false,
-    progressAgoMs: Long = -1L
+    progressAgoMs: Long = -1L,
+    ref: Option[ActorRef[AgentCommand]] = None
   ): AgentRecord =
     AgentRecord(
       sessionId = Sid,
-      ref = null.asInstanceOf[ActorRef[AgentCommand]],
+      ref = ref.getOrElse(null.asInstanceOf[ActorRef[AgentCommand]]),
       kind = AgentKind.Flow,
       rootSessionId = "root-1",
       status = AgentStatus.Processing,
@@ -199,13 +212,14 @@ class EnvLostFastFailSpec extends CatsEffectSuite:
       nebflow.agent.ExecutionCommitStore.resource(watchdogLogTmp.toNIO).use { authority =>
         for
           _ <- IO(system)
+          live <- liveRef(system)
           registry <- Ref.of[IO, Map[String, AgentRecord]](Map.empty)
-          resources = mkResources(registry).copy(executionCommitPort = authority)
+          resources = mkResources(registry, system).copy(executionCommitPort = authority)
           wsHub = new WsHub()
           wsEvents <- Ref.of[IO, List[Json]](Nil)
           _ <- wsHub.registerListener(json => wsEvents.update(_ :+ json))
           now = System.currentTimeMillis()
-          _ <- resources.agentRegistry.set(Map(Sid -> record(now)))
+          _ <- resources.agentRegistry.set(Map(Sid -> record(now, ref = Some(live))))
           t0 = System.currentTimeMillis()
           _ <- TaskStuckWatcher.scan(resources, wsHub, StuckThresholdMs, cwdProbe = _ => IO.pure(Some(false)))
           _ <- IO.sleep(300.millis)
@@ -242,13 +256,14 @@ class EnvLostFastFailSpec extends CatsEffectSuite:
     val body: IO[Unit] =
       for
         _ <- IO(system)
+        live <- liveRef(system)
         registry <- Ref.of[IO, Map[String, AgentRecord]](Map.empty)
-        resources = mkResources(registry)
+        resources = mkResources(registry, system)
         wsHub = new WsHub()
         wsEvents <- Ref.of[IO, List[Json]](Nil)
         _ <- wsHub.registerListener(json => wsEvents.update(_ :+ json))
         now = System.currentTimeMillis()
-        _ <- resources.agentRegistry.set(Map(Sid -> record(now)))
+        _ <- resources.agentRegistry.set(Map(Sid -> record(now, ref = Some(live))))
         t0 = System.currentTimeMillis()
         _ <- TaskStuckWatcher.scan(resources, wsHub, StuckThresholdMs, cwdProbe = _ => IO.pure(Some(true)))
         _ <- IO.sleep(300.millis)
@@ -265,13 +280,14 @@ class EnvLostFastFailSpec extends CatsEffectSuite:
     val body: IO[Unit] =
       for
         _ <- IO(system)
+        live <- liveRef(system)
         registry <- Ref.of[IO, Map[String, AgentRecord]](Map.empty)
-        resources = mkResources(registry)
+        resources = mkResources(registry, system)
         wsHub = new WsHub()
         wsEvents <- Ref.of[IO, List[Json]](Nil)
         _ <- wsHub.registerListener(json => wsEvents.update(_ :+ json))
         now = System.currentTimeMillis()
-        _ <- resources.agentRegistry.set(Map(Sid -> record(now)))
+        _ <- resources.agentRegistry.set(Map(Sid -> record(now, ref = Some(live))))
         _ <- TaskStuckWatcher.scan(resources, wsHub, StuckThresholdMs, cwdProbe = _ => IO.pure(None))
         _ <- IO.sleep(300.millis)
         events <- wsEvents.get

@@ -134,8 +134,12 @@ class ExternalOpenRoutesSpec extends CatsEffectSuite:
 
   test("a missing path is 404 and a relative path is 400"):
     val (_, policy) = tempPolicy()
+    // Windows 上「盘符less」路径（/nonexistent/…）按 NIO 语义**不是**绝对路径
+    // （Paths.get("/x").isAbsolute == false）——404 腿须给真绝对路径（盘符根下的缺席项）。
+    val isWin = scala.util.Properties.isWin
+    val missingPath = if isWin then "D:\\nonexistent\\nb-ext-missing.txt" else "/nonexistent/nope.txt"
     for
-      missing <- post(routesWith(policy), Json.obj("path" -> Json.fromString("/nonexistent/nope.txt")))
+      missing <- post(routesWith(policy), Json.obj("path" -> Json.fromString(missingPath)))
       relative <- post(routesWith(policy), Json.obj("path" -> Json.fromString("relative/path.txt")))
     yield
       assertEquals(missing.status, Status.NotFound)
@@ -217,8 +221,10 @@ class ExternalOpenRoutesSpec extends CatsEffectSuite:
           assertEquals(resp.status, Status.Ok)
           val j = bodyJson(resp)
           val absPath = j.hcursor.get[String]("absPath").toOption.getOrElse(fail("no absPath"))
-          assert(absPath.contains("/external-fetch/" + sha.take(16) + "/"), absPath)
-          assert(!absPath.contains("/external-fetch/external-fetch/"), s"double nesting: $absPath")
+          // 分隔符归一比对（Windows 实收 `\`；词表 `/`）。
+          val absNorm = absPath.replace('\\', '/')
+          assert(absNorm.contains("/external-fetch/" + sha.take(16) + "/"), absPath)
+          assert(!absNorm.contains("/external-fetch/external-fetch/"), s"double nesting: $absPath")
           assert(absPath.startsWith(root.toRealPath().toString), s"$absPath must live under the redirected root $root")
           assert(Files.exists(java.nio.file.Paths.get(absPath)), "the stored file must exist")
           assertEquals(j.hcursor.get[String]("fileName").toOption, Some("pic.png"))

@@ -55,16 +55,24 @@ class PdfFeatureSpec extends CatsEffectSuite:
   /** Interpreter wrapper that records every spawn — the dedup evidence. */
   private def spawnCounter(dir: os.Path): (os.Path, os.Path) =
     val log = dir / "spawns.log"
-    val wrapper = dir / "python-counting"
-    os.write.over(
-      wrapper,
-      s"""#!/bin/sh
-         |echo spawn >> ${log.toString}
-         |exec $python "$$@"
-         |""".stripMargin
-    )
-    os.perms.set(wrapper, "rwxr-xr-x")
-    (wrapper, log)
+    // Windows 无 POSIX perms 视图（os.perms.set 会抛 UnsupportedOperationException），
+    // 且 shebang sh 脚本也非可执行形态 ⇒ 走 .bat 记数包装（CreateProcess 经 cmd.exe
+    // 路由，ProcessBuilder 可直接启动）；POSIX 保持原 sh 包装。
+    if scala.util.Properties.isWin then
+      val wrapper = dir / "python-counting.bat"
+      os.write.over(wrapper, s"@echo spawn>> \"$log\"\n@\"$python\" %*\n")
+      (wrapper, log)
+    else
+      val wrapper = dir / "python-counting"
+      os.write.over(
+        wrapper,
+        s"""#!/bin/sh
+           |echo spawn >> ${log.toString}
+           |exec $python "$$@"
+           |""".stripMargin
+      )
+      os.perms.set(wrapper, "rwxr-xr-x")
+      (wrapper, log)
 
   private def spawnCount(log: os.Path): Int =
     if !os.exists(log) then 0 else os.read(log).linesIterator.size

@@ -22,6 +22,22 @@ import cats.effect.IO
  */
 object AtomicJson:
 
+  /**
+   * 同进程同目标写串行化（并发风暴批 2026-12-03）：50 个并发写者对**同一目标**
+   * 各自 tmp+move 时，Windows 的 REPLACE_EXISTING 互踩（A 正在替换旧目标、B 的
+   * 删除旧目标步同时开跑）⇒ AccessDenied 连锁，退避梯也会耗尽。按目标路径把
+   * 64 条 stripe 锁分桶（固定条数，键集不增长；不同文件偶发同桶 = 轻度串行，
+   * 无正确性影响），同文件写者排队进 move —— JVM 内碰撞归零，跨进程竞争仍由
+   * AccessDenied 退避梯兜底。锁只串行化 move 窗口（毫秒级），语义/崩溃安全面
+   * 与单写者完全一致。
+   */
+  private val LockStripes = 64
+  private val lockStripes = Array.fill(LockStripes)(new java.util.concurrent.locks.ReentrantLock())
+
+  private def lockFor(path: os.Path): java.util.concurrent.locks.ReentrantLock =
+    val h = path.toNIO.toAbsolutePath.normalize.toString.hashCode
+    lockStripes(((h % LockStripes) + LockStripes) % LockStripes)
+
   /** Effectful write — runs on the blocking thread pool. */
   def write(path: os.Path, content: String): IO[Unit] =
     IO.blocking(writeSync(path, content))
@@ -32,11 +48,15 @@ object AtomicJson:
    */
   def writeSync(path: os.Path, content: String): Unit =
     val tmp = path / os.up / s"${path.last}.tmp.${java.util.UUID.randomUUID()}"
+    val lock = lockFor(path)
+    lock.lock()
     try
       os.write.over(tmp, content, createFolders = true)
-      // Windows 句柄竞态退避重试（Windows 测试批 2026-10-25）：ATOMIC_MOVE 在目标
-      // 被并发句柄短暂占用（AV 扫描/读进程未放）时抛 AccessDeniedException——
-      // 同一 inode 的瞬时态，退避后重试即过；Mac 上该异常几乎不可达，行为零变化。
+      // Windows 句柄竞态退避重试（Windows 测试批 2026-10-25；并发风暴批 2026-12-03 加深）：
+      // ATOMIC_MOVE 在目标被并发句柄短暂占用（AV 扫描/读进程未放/并发 move 正在
+      // REPLACE 旧目标）时抛 AccessDeniedException——同一 inode 的瞬时态，退避后重试
+      // 即过；Mac 上该异常几乎不可达，行为零变化。并发写风暴（同一目标十级并发 move）
+      // 下 3 次短梯不够 ⇒ 对齐 ModelRuleStore 梯形（n=5 起 50ms 倍增至 800ms 封顶）。
       // 非瞬时失败（目标目录缺失等）首次即走 catch，语义不变。
       @scala.annotation.tailrec
       def attempt(n: Int, backoffMs: Long): Unit =
@@ -50,8 +70,8 @@ object AtomicJson:
         catch
           case _: java.nio.file.AccessDeniedException if n > 0 =>
             Thread.sleep(backoffMs)
-            attempt(n - 1, backoffMs * 3)
-      attempt(2, 50L)
+            attempt(n - 1, math.min(backoffMs * 2, 800L))
+      attempt(5, 50L)
     catch
       case e: Throwable =>
         // On failure the target file is untouched — that is the point of the
@@ -60,6 +80,7 @@ object AtomicJson:
         try if os.exists(tmp) then os.remove(tmp)
         catch case _: Exception => ()
         throw e
+    finally lock.unlock()
     end try
   end writeSync
 
@@ -107,6 +128,8 @@ object AtomicJson:
    */
   def writeSyncRestricted(path: os.Path, content: String): Unit =
     val tmp = path / os.up / s"${path.last}.tmp.${java.util.UUID.randomUUID()}"
+    val lock = lockFor(path)
+    lock.lock()
     try
       java.nio.file.Files.createDirectories(path.toNIO.getParent)
       // ① owner-only from the tmp's very first byte: the mode comes from the
@@ -130,13 +153,14 @@ object AtomicJson:
         java.nio.file.StandardOpenOption.WRITE
       )
       CredentialFileAcl.restrict(tmp.toNIO) // ② the authoritative narrowing step
-      // Windows 句柄竞态退避重试 — 与 [[writeSync]] 同梯同预算（2026-10-25 先例）：
-      // ATOMIC_MOVE 在目标/源被并发句柄短暂占用（AV 扫描/读进程未放）时抛
-      // AccessDeniedException——同一 inode 的瞬时态，退避后重试即过。重试只发生在
-      // move 一步：tmp 此刻已完成 ①创建属性 + ②restrict 收窄，退避期间 tmp 的
-      // owner-only 形态不变 ⇒ SocialChannels F1 时序保证（无「先宽后窄」窗口）不受
-      // 重试影响。Gate F `7bed694f1` 实测：本方法 move 处 AccessDenied 124 例
-      // （writeSync 自 2026-10-25 起已有此梯，writeSyncRestricted 一直缺位）。
+      // Windows 句柄竞态退避重试 — 与 [[writeSync]] 同梯同预算（2026-10-25 先例；
+      // 2026-12-03 并发风暴批对齐加深梯）：ATOMIC_MOVE 在目标/源被并发句柄短暂占用
+      // （AV 扫描/读进程未放）时抛 AccessDeniedException——同一 inode 的瞬时态，退避
+      // 后重试即过。重试只发生在 move 一步：tmp 此刻已完成 ①创建属性 + ②restrict
+      // 收窄，退避期间 tmp 的 owner-only 形态不变 ⇒ SocialChannels F1 时序保证
+      // （无「先宽后窄」窗口）不受重试影响。Gate F `7bed694f1` 实测：本方法 move 处
+      // AccessDenied 124 例（writeSync 自 2026-10-25 起已有此梯，
+      // writeSyncRestricted 一直缺位）。
       @scala.annotation.tailrec
       def attempt(n: Int, backoffMs: Long): Unit =
         try
@@ -149,13 +173,14 @@ object AtomicJson:
         catch
           case _: java.nio.file.AccessDeniedException if n > 0 =>
             Thread.sleep(backoffMs)
-            attempt(n - 1, backoffMs * 3)
-      attempt(2, 50L)
+            attempt(n - 1, math.min(backoffMs * 2, 800L))
+      attempt(5, 50L)
     catch
       case e: Throwable =>
         try if os.exists(tmp) then os.remove(tmp)
         catch case _: Exception => ()
         throw e
+    finally lock.unlock()
     end try
   end writeSyncRestricted
 

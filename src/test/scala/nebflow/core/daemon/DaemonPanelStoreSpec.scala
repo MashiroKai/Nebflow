@@ -89,7 +89,12 @@ class DaemonPanelStoreSpec extends CatsEffectSuite:
       yield
         assertEquals(states.map(_.key), List("password"))
         assertEquals(states.head.state, DaemonPanelSchema.CredentialStates.Ok)
-        assertEquals(states.head.mode, Some("600"))
+        // mode 读数：POSIX = "600"；Windows 无 POSIX 视图 ⇒ mode=None（读数面缺席是
+        // 平台事实；「0600」的 Windows 验收 = fileIsTight 的 windowsTight DACL 证明腿
+        // 判 Ok——证不出时 state 就不是 Ok，断言不弱化）。
+        if nebflow.core.CredentialFileAcl.isWindows(nebflow.core.CredentialFileAcl.currentOsName) then
+          assertEquals(states.head.mode, None)
+        else assertEquals(states.head.mode, Some("600"))
     }
   }
 
@@ -97,13 +102,17 @@ class DaemonPanelStoreSpec extends CatsEffectSuite:
     withRoot { (store, _) =>
       for
         _ <- store.writeValues(decl, "mail", Map("password" -> Json.fromString("x")))
-        // Windows 无 POSIX 属性视图（os.perms.set → UOE）；默认夹具在 Windows 上本就
-        // 宽放，「permissive 报告」断言语义不变 ⇒ 非 POSIX 跳过置位。
-        _ <- IO
-          .blocking(
-            if !nebflow.core.CredentialFileAcl.isWindows(nebflow.core.CredentialFileAcl.currentOsName) then
-              os.perms.set(store.secretPath("mail", "password"), "rw-r--r--")
-          )
+        // permissive 夹具 = 「证不出 owner-only」的忠实表达：POSIX 置宽 mode；
+        // Windows 撤掉 restrict 重建普通文件（继承 ACL 含非 owner ACE ⇒ windowsTight
+        // 证不出 ⇒ Permissive）——语义同向，断言不变。
+        _ <- IO.blocking {
+          if nebflow.core.CredentialFileAcl.isWindows(nebflow.core.CredentialFileAcl.currentOsName) then
+            val p = store.secretPath("mail", "password")
+            os.remove(p)
+            os.write(p, "x") // plain write, no restrict ⇒ inherited (non-owner) DACL
+            ()
+          else os.perms.set(store.secretPath("mail", "password"), "rw-r--r--")
+        }
         states <- store.credentialStates(decl, "mail")
       yield assertEquals(states.head.state, DaemonPanelSchema.CredentialStates.Permissive)
     }
@@ -194,16 +203,18 @@ class DaemonPanelStoreSpec extends CatsEffectSuite:
   }
 
   test("F5 · a permissive secrets directory makes a secret write fail-closed") {
+    // 平台前提（SecretsStoreSpec.posixOnly 先例）：secrets-目录 fail-closed 闸是
+    // POSIX 视图闸（dirIsTight 在 Windows 显式让位给文件梯，CredentialFileAcl.
+    // restrictDirectory 的 Windows 目录面 = 声明 no-op）——Windows 的 fail-closed
+    // 孪生 = 上一个「permissive secret file」用例（fileIsTight 证不出 ⇒ 拒存）。
+    assume(
+      !nebflow.core.CredentialFileAcl.isWindows(nebflow.core.CredentialFileAcl.currentOsName),
+      "POSIX-only: the secrets-dir fail-closed gate has no Windows face (file ladder owns it there)"
+    )
     withRoot { (store, _) =>
       for
         _ <- IO.blocking(os.makeDir.all(store.secretsDir))
-        // Windows 无 POSIX 属性视图：置位腿跳过（引擎 fail-closed 判据对 Windows 默认
-        // 目录同样拒绝，「失败必须上报、零写」断言语义不变）。
-        _ <- IO
-          .blocking(
-            if !nebflow.core.CredentialFileAcl.isWindows(nebflow.core.CredentialFileAcl.currentOsName) then
-              os.perms.set(store.secretsDir, "rwxrwxrwx")
-          )
+        _ <- IO.blocking(os.perms.set(store.secretsDir, "rwxrwxrwx"))
         result <- store.writeValues(decl, "mail", Map("password" -> Json.fromString("x")))
         // The refusal must be reported, never silently swallowed.
         exists <- IO.blocking(os.exists(store.secretPath("mail", "password")))

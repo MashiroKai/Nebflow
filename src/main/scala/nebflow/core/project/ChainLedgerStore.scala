@@ -198,7 +198,17 @@ class ChainLedgerStore private (
 
   /** GZIP 解压一个 .gz 文件为文本（冷档读路径；损坏抛 IOException 由调用方按档跳过）。 */
   private def gunzip(f: os.Path): String =
-    val in = new java.util.zip.GZIPInputStream(new java.io.FileInputStream(f.toIO), 8 * 1024)
+    // 底层 FileInputStream 必须独立持有：GZIPInputStream 构造器即读流头，损坏文件
+    // 会在构造时抛出——若把 FileInputStream 内联进构造表达式，异常路径上底层流无人
+    // 关闭（Windows 下打开中的文件删除报共享冲突，fd 泄漏两面皆伤）。
+    val fin = new java.io.FileInputStream(f.toIO)
+    val in =
+      try new java.util.zip.GZIPInputStream(fin, 8 * 1024)
+      catch
+        case e: Throwable =>
+          try fin.close()
+          catch case _: Throwable => ()
+          throw e
     try new String(in.readAllBytes(), "UTF-8")
     finally in.close()
 
@@ -209,9 +219,17 @@ class ChainLedgerStore private (
    */
   private def foldJsonl[A](f: os.Path, z: A)(step: (A, String, Int) => A): Option[A] =
     try
+      // 与 gunzip 同纪律：FileInputStream 独立持有，GZIP 构造失败也要关闭底层流。
+      val fin = new java.io.FileInputStream(f.toIO)
       val stream =
-        if f.last.endsWith(".gz") then new java.util.zip.GZIPInputStream(new java.io.FileInputStream(f.toIO), 64 * 1024)
-        else new java.io.FileInputStream(f.toIO)
+        try
+          if f.last.endsWith(".gz") then new java.util.zip.GZIPInputStream(fin, 64 * 1024)
+          else fin
+        catch
+          case e: Throwable =>
+            try fin.close()
+            catch case _: Throwable => ()
+            throw e
       val out =
         try
           val r = new java.io.BufferedReader(new java.io.InputStreamReader(stream, "UTF-8"), 64 * 1024)

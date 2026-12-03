@@ -178,10 +178,8 @@ class ProjectAgentFileRoutesSpec extends CatsEffectSuite:
     os.makeDir.all(ws / ".nebflow")
     mkProject("af-dangling", ws).flatMap { _ =>
       os.write.over(ws / "AGENTS.md", "# root behind dangling link\n")
-      java.nio.file.Files.createSymbolicLink(
-        (ws / ".nebflow" / "Agent.md").toNIO,
-        java.nio.file.Paths.get("../no-such-target.md")
-      )
+      // Windows 非管理员无 createSymbolicLink 特权 ⇒ 悬空链接走 junction→临时目录→删目标。
+      nebflow.testsupport.WinLinks.createDanglingDirLink((ws / ".nebflow" / "Agent.md").toNIO)
       run(authed(Request[IO](Method.GET, Uri.unsafeFromString("/projects/af-dangling/agent.md"))))
         .flatMap(getBody)
         .map { (status, content) =>

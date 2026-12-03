@@ -33,12 +33,14 @@ class HistoryArchiverSpec extends CatsEffectSuite:
       case Right(archive) =>
         IO {
           // 2026-09-02 迁移：按会话归组 sessions/<sessionId>/compaction/（完整 sessionId，不再截短）
+          // Windows 路径分隔符归一（debt-scala-final 批）：断言词表用 `/`，实收 `\` ⇒ 归一后比对。
+          val sessionDir = archive.sessionDir.replace('\\', '/')
           assert(
-            archive.sessionDir.contains("/test-session-abc123/compaction"),
+            sessionDir.contains("/test-session-abc123/compaction"),
             s"sessionDir should be <sessionsRoot>/<sessionId>/compaction: ${archive.sessionDir}"
           )
           assert(
-            !archive.sessionDir.contains("/archives/"),
+            !sessionDir.contains("/archives/"),
             s"legacy archives/ path must not appear: ${archive.sessionDir}"
           )
           assert(archive.beforeJsonPath.endsWith("-before.json"))
@@ -146,8 +148,9 @@ class HistoryArchiverSpec extends CatsEffectSuite:
     archiver.archiveCompaction(longSid, None, "A", sampleMessages, sampleMessages, "full").flatMap {
       case Right(archive) =>
         IO {
+          // 分隔符归一同上（Windows `\` 实收 ⇒ `/` 词表比对）。
           assert(
-            archive.sessionDir.endsWith(s"/$longSid/compaction"),
+            archive.sessionDir.replace('\\', '/').endsWith(s"/$longSid/compaction"),
             s"dir should end with full sessionId + compaction: ${archive.sessionDir}"
           )
         }

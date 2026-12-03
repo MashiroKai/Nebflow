@@ -214,7 +214,9 @@ class ToolLoaderSpec extends CatsEffectSuite:
       _ <- ToolLoader.reload()
       tool = ToolRegistry.TOOL_MAP("echo-tool")
       result <- tool.call(JsonObject.empty, ToolContext(projectRoot = tempRoot.toString))
-    yield assertEquals(result, Right[ToolError, String](toolsDir.toString))
+    // 回显 = ToolLoader 注入命令文本的 MSYS-safe 形态（正斜杠；见 ToolLoader
+    // loadFromDir 注）——同一目录、同一值、双分隔符等价的 Windows 形态。
+    yield assertEquals(result, Right[ToolError, String](toolsDir.toString.replace('\\', '/')))
 
   test("TOOL_DIR is set per-layer for team tools"):
     for
@@ -224,7 +226,7 @@ class ToolLoaderSpec extends CatsEffectSuite:
       _ <- ToolLoader.reload()
       tool = ToolRegistry.TOOL_MAP("echo-team")
       result <- tool.call(JsonObject.empty, ToolContext(projectRoot = tempRoot.toString))
-    yield assertEquals(result, Right[ToolError, String](teamTools.toString))
+    yield assertEquals(result, Right[ToolError, String](teamTools.toString.replace('\\', '/')))
 
   // --- Agent directory tools (three-layer agent dirs) ---
   // 2026-09-06 起 per-agent 层（agents/*/tools 与 teams/flows/*/agents/*/tools）
@@ -294,7 +296,7 @@ class ToolLoaderSpec extends CatsEffectSuite:
       cfg = loaded.collectFirst { case (c, _) if c.name == "g-tool" => c }.get
     yield assertEquals(
       cfg.command,
-      s"echo ${toolsDir.toString}",
+      s"echo ${toolsDir.toString.replace('\\', '/')}",
       "Global tool $TOOL_DIR should resolve to the global tools dir"
     )
 
@@ -336,7 +338,7 @@ class ToolLoaderSpec extends CatsEffectSuite:
       cfg = loaded.collectFirst { case (c, _) if c.name == "issue" => c }.get
     yield assertEquals(
       cfg.command,
-      s"bash ${toolsDir.toString}/issue/issue.sh",
+      s"bash ${toolsDir.toString.replace('\\', '/')}/issue/issue.sh",
       "$TOOL_DIR should resolve to the subdirectory path"
     )
 

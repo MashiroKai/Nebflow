@@ -26,7 +26,11 @@ class TaskSearchIndexSpec extends CatsEffectSuite:
     val original = PathUtil.dataRoot
     val tmp = os.temp.dir(prefix = "nb-tidx-")
     PathUtil.setDataRoot(tmp)
-    f(tmp).guarantee(IO(PathUtil.setDataRoot(original)) *> IO(os.remove.all(tmp)))
+    f(tmp).guarantee(
+      IO(PathUtil.setDataRoot(original)) *>
+        // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+        IO(nebflow.testsupport.SpecCleanup.removeTree(tmp))
+    )
 
   /**
    * fixture 设置与嵌入函数：含 "alpha" ⇒ vecA；含 "beta" ⇒ 与 vecA 夹角 0.9 的

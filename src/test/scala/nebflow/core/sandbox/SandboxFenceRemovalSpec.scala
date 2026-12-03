@@ -133,9 +133,13 @@ class SandboxFenceRemovalSpec extends CatsEffectSuite:
     val tmp = freshDir("base")
     // 哨兵路径回显按归一形态比（Windows Paths.toString 出 \abs\x 形态）。
     assertEquals(ToolPathUtil.searchBaseDir(policyIn(tmp), "/sentinel/userdir").toString, policyIn(tmp).root.toString)
+    // 回显哨兵 = 输入串的**解析后绝对形态**：Windows 把 `/x` 盘相对解析成当前盘
+    // `D:\sentinel\userdir`（PathUtil.isAbsolute 收 `/` 形态、resolve 层归一）；
+    // POSIX 上解析恒等于输入串本身 ⇒ 两平台同一判据（回显 = 解析后哨兵）。
+    val sentinel = Paths.get("/sentinel/userdir").toAbsolutePath.normalize().toString.replace('\\', '/')
     assertEquals(
       ToolPathUtil.searchBaseDir(SandboxPolicy.off, "/sentinel/userdir").toString.replace('\\', '/'),
-      "/sentinel/userdir"
+      sentinel
     )
   }
 
@@ -147,10 +151,12 @@ class SandboxFenceRemovalSpec extends CatsEffectSuite:
       ToolPathUtil.resolveAgainstToolRoot(p, "sub/x.txt").toOption.map(_.toString),
       Some(SandboxPolicy.canonicalize((tmp / "sub" / "x.txt").wrapped).toString)
     )
-    // 绝对路径原样（哨兵回显按归一形态比，Windows \abs\x ⇒ /abs/x）
+    // 绝对路径原样（哨兵回显按归一形态比，Windows \abs\x ⇒ /abs/x；`/x` 盘相对
+    // 在 Windows 解析为当前盘绝对形态 ⇒ 期望 = 解析后哨兵，两平台同一判据）
+    val absSentinel = Paths.get("/abs/x.txt").toAbsolutePath.normalize().toString.replace('\\', '/')
     assertEquals(
       ToolPathUtil.resolveAgainstToolRoot(p, "/abs/x.txt").toOption.map(_.toString.replace('\\', '/')),
-      Some("/abs/x.txt")
+      Some(absSentinel)
     )
     // `~` 展开（PathUtil.expandTilde 等价能力）
     val expanded = Paths.get(PathUtil.expandTilde("~/probe.txt")).toString

@@ -219,7 +219,8 @@ class BackoffSupervisorTombstoneSpec extends CatsEffectSuite:
     try io.unsafeRunSync()
     finally
       PathUtil.setDataRoot(originalRoot)
-      os.remove.all(tmp)
+      // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+      nebflow.testsupport.SpecCleanup.removeTree(tmp)
   }
 
   test("R2 (control): no tombstone → crash respawn proceeds unchanged (gate stays silent)") {
@@ -293,7 +294,8 @@ class BackoffSupervisorTombstoneSpec extends CatsEffectSuite:
     try io.unsafeRunSync()
     finally
       PathUtil.setDataRoot(originalRoot)
-      os.remove.all(tmp)
+      // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+      nebflow.testsupport.SpecCleanup.removeTree(tmp)
   }
 
   test("R3: AgentControl restart on a tombstoned session → explicit refusal, row untouched") {
@@ -345,7 +347,8 @@ class BackoffSupervisorTombstoneSpec extends CatsEffectSuite:
     try io.unsafeRunSync()
     finally
       PathUtil.setDataRoot(originalRoot)
-      os.remove.all(tmp)
+      // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+      nebflow.testsupport.SpecCleanup.removeTree(tmp)
   }
 
 end BackoffSupervisorTombstoneSpec

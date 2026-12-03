@@ -1484,7 +1484,9 @@ object RelayFrameSender:
     var start = 0
     while start < text.length do
       var end = math.min(start + maxChars, text.length)
-      if end < text.length && Character.isHighSurrogate(text.charAt(end - 1)) && Character.isLowSurrogate(text.charAt(end))
+      if end < text.length && Character.isHighSurrogate(text.charAt(end - 1)) && Character.isLowSurrogate(
+          text.charAt(end)
+        )
       then end -= 1
       out += text.substring(start, end)
       start = end
@@ -1514,6 +1516,7 @@ end RelayFrameSender
  * 留痕失败，不撕新连接。
  */
 private[neblink] object RelayPongWriter:
+
   private final case class Job(
     ws: WebSocket,
     text: String,
@@ -1547,8 +1550,9 @@ private[neblink] object RelayPongWriter:
         sender,
         onSent,
         if onError != null then onError
-        else (e: Throwable) =>
-          logger.debugSync(s"relay control frame ($label) write failed: ${e.getClass.getSimpleName}"),
+        else
+          (e: Throwable) => logger.debugSync(s"relay control frame ($label) write failed: ${e.getClass.getSimpleName}")
+        ,
         label
       )
     if !queue.offer(job) then

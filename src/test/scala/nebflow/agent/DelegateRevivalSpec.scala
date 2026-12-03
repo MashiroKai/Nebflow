@@ -167,8 +167,11 @@ class DelegateRevivalSpec extends CatsEffectSuite:
     finally
       system.stopAll.attempt.void.unsafeRunSync()
       PathUtil.setDataRoot(originalRoot)
-      os.remove.all(tmp)
-      os.remove.all(seat)
+      // Windows：DelegateIndex 单连接 + DbHost 句柄未放 ⇒ delegates.db 删除报
+      // ERROR_SHARING_VIOLATION；git 夹具 pack/idx 只读位 ⇒ AccessDenied。
+      // 删树前先放句柄 + 清只读（nebflow.testsupport.SpecCleanup）。
+      nebflow.testsupport.SpecCleanup.removeTree(tmp)
+      nebflow.testsupport.SpecCleanup.removeTree(seat)
 
   end withFx
 

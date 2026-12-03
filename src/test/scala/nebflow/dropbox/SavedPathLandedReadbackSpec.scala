@@ -75,7 +75,9 @@ class SavedPathLandedReadbackSpec extends CatsEffectSuite:
         _ <- IO.blocking(
           os.write.over(
             tmp / nebflow.shared.Branding.configFileName,
-            s"""{"dropbox":{"allowTargetDirRoots":["$allowRoot"]}}"""
+            // Windows os.Path.toString 反斜杠 ⇒ JSON 转义后内插（裸反斜杠是非法 JSON
+            // 转义 ⇒ 配置解析失败 ⇒ 允许根 fail-safe 丢弃 ⇒ 全拒）。
+            s"""{"dropbox":{"allowTargetDirRoots":["${allowRoot.toString.replace("\\", "\\\\")}"]}}"""
           )
         )
         ms <- NeblinkService.create(0, dispatcher)

@@ -118,11 +118,23 @@ class TargetDirGuardSpec extends FunSuite:
   test("样例 #8：相对路径 ⇒ TARGET_DIR_INVALID"):
     assertEquals(codeOf("Users/kaiyu/Downloads"), AttachContract.Codes.TargetDirInvalid)
 
-  test("样例 #9：Windows 盘符形态 ⇒ TARGET_DIR_INVALID"):
-    assertEquals(codeOf("""C:\Users\kaiyu\Downloads"""), AttachContract.Codes.TargetDirInvalid)
+  test("样例 #9：Windows 盘符形态 ⇒ TARGET_DIR_INVALID（POSIX 接收端形态闸；Windows 接收端原生收盘符形态 ⇒ 同串落包含判定 NOT_ALLOWED，不变量不变：允许根外零副作用）"):
+    if java.io.File.separatorChar != '\\' then
+      assertEquals(codeOf("""C:\Users\kaiyu\Downloads"""), AttachContract.Codes.TargetDirInvalid)
+    else
+      // Windows 接收端：盘符形态是**原生绝对形态**（os.Path.toString 即该形态），
+      // 形态闸收下、由允许根包含判定拒出（canonicalize 落在 C:\Users\kaiyu\Downloads，
+      // 不在本钉允许根 D:\… 内）—— 拒绝面从「形态 INVALID」换成「越权 NOT_ALLOWED」，
+      // I-DIR（发送端不得指定任意目录 + 零副作用）逐字不变。
+      assertEquals(codeOf("""C:\Users\kaiyu\Downloads"""), AttachContract.Codes.TargetDirNotAllowed)
 
-  test("样例 #10：UNC 形态 ⇒ TARGET_DIR_INVALID"):
-    assertEquals(codeOf("""\\server\share\x"""), AttachContract.Codes.TargetDirInvalid)
+  test("样例 #10：UNC 形态 ⇒ TARGET_DIR_INVALID（POSIX 接收端形态闸；Windows 接收端 UNC 是原生形态 ⇒ 落包含判定 NOT_ALLOWED，不变量不变）"):
+    if java.io.File.separatorChar != '\\' then
+      assertEquals(codeOf("""\\server\share\x"""), AttachContract.Codes.TargetDirInvalid)
+    else
+      // UNC 形态在 Windows 接收端收进判定链：canonicalize 探测 \\server\share 不可达
+      // ⇒ 落包含判定 ⇒ NOT_ALLOWED（同攻击串的接收端原生码，零副作用不变）。
+      assertEquals(codeOf("""\\server\share\x"""), AttachContract.Codes.TargetDirNotAllowed)
 
   test("样例 #11：含 `\\u0000` ⇒ TARGET_DIR_INVALID（结构化码，异常不逃逸）"):
     assertEquals(codeOf(s"$root\u0000/x"), AttachContract.Codes.TargetDirInvalid)
@@ -192,7 +204,8 @@ class TargetDirGuardSpec extends FunSuite:
   test("边界：符号链接指向允许根内真目录 ⇒ 允许（带分隔符边界的包含判定，非前缀串匹配）"):
     val insideTarget = root / "real-inside"
     os.makeDir.all(insideTarget)
-    os.symlink(root / "link-in", insideTarget)
+    // Windows 非管理员无 createSymbolicLink 特权 ⇒ 目录链接走 junction（遍历/解析语义一致）。
+    nebflow.testsupport.WinLinks.linkDirOrJunction((root / "link-in").toNIO, insideTarget.toNIO)
     val r = resolve((root / "link-in").toString)
     assert(r.isRight, s"根内链不应被误拒，实际 ${r.swap.toOption.map(_.code).getOrElse("")}")
     assertEquals(r.toOption.get.toString, insideTarget.toNIO.toRealPath().toString)
@@ -209,6 +222,8 @@ class TargetDirGuardSpec extends FunSuite:
 
   test("边界：接收端判定的产物即 canonical 落点（判定通过 ⇒ 会话固化的是真名，不是原串）"):
     val r = resolve((root / "a" / "b").toString)
-    assertEquals(r.toOption.map(_.toString), Some(s"$rootCanonical/a/b"))
+    // 期望侧同样走 native 分隔符（Windows toRealPath 反斜杠 + os.Path.toString 直通 nio）。
+    val sep = java.io.File.separator
+    assertEquals(r.toOption.map(_.toString), Some(s"$rootCanonical${sep}a${sep}b"))
 
 end TargetDirGuardSpec

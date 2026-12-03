@@ -311,7 +311,12 @@ class AskUserDualModeToolSpec extends FunSuite:
     val root = freshRoot("ok")
     val f = servedFile(root, "projects/demo/a.pdf")
     PathUtil.setDataRoot(os.Path(root))
-    assertEquals(AskUserQuestionTool.validateAttachments(List(f.toString)), Right(List(f.toString)))
+    // 回传面 = FileRefs.describe 的解析后绝对路径（2026-10-25 展示面统一正斜杠先例；
+    // Windows nio toString 反斜杠与回传正斜杠是同一文件的两形态，逐段等价）。
+    assertEquals(
+      AskUserQuestionTool.validateAttachments(List(f.toString)),
+      Right(List(FileRefs.describe(f)))
+    )
   }
 
   test("附件形态·Pop 同判①: /tmp 等数据域外本机可读路径放行（09:41 翻转——目录域门撤除）") {
@@ -321,7 +326,7 @@ class AskUserDualModeToolSpec extends FunSuite:
     val f = outside.resolve("report.md")
     Files.write(f, Array.fill(32)(0x41.toByte))
     PathUtil.setDataRoot(os.Path(freshRoot("unrelated-root")))
-    assertEquals(AskUserQuestionTool.validateAttachments(List(f.toString)), Right(List(f.toString)))
+    assertEquals(AskUserQuestionTool.validateAttachments(List(f.toString)), Right(List(FileRefs.describe(f))))
   }
 
   test("附件形态·Pop 同判②: `~` 形态展开后放行，回传**解析后**绝对路径（home 注入隔离）") {
@@ -334,7 +339,7 @@ class AskUserDualModeToolSpec extends FunSuite:
     try
       // `~/...` 与 Pop 同一解析源（FileRefs.resolvePath 的 sys.props("user.home") 展开）。
       AskUserQuestionTool.validateAttachments(List("~/nebflow-attach-spec/notes.md")) match
-        case Right(paths) => assertEquals(paths, List(seeded.toString), "`~` 必须展开为绝对路径回传")
+        case Right(paths) => assertEquals(paths, List(FileRefs.describe(seeded)), "`~` 必须展开为绝对路径回传")
         case Left(err) => fail(s"`~` 形态被拒（Pop 能挂的 AskUser 就能挂）：${err.message}")
     finally System.setProperty("user.home", savedHome)
   }
@@ -345,7 +350,7 @@ class AskUserDualModeToolSpec extends FunSuite:
     PathUtil.setDataRoot(os.Path(root))
     val folded = root.resolve("projects/../projects/demo/a.pdf")
     AskUserQuestionTool.validateAttachments(List(folded.toString)) match
-      case Right(paths) => assertEquals(paths, List(f.toString), "折叠后回传规范绝对路径")
+      case Right(paths) => assertEquals(paths, List(FileRefs.describe(f)), "折叠后回传规范绝对路径")
       case Left(err) => fail(s"词法折叠被拒（Pop 同判要求放行）：${err.message}")
   }
 
@@ -490,7 +495,7 @@ class AskUserDualModeToolSpec extends FunSuite:
         assert(ack.contains("· 1 attachment(s)"), ack)
       case Left(err) => fail(s"合法附件被拒：${err.message}")
     sink.toList match
-      case List(cmd: AgentCommand.AskUser) => assertEquals(cmd.attachments, List(f.toString))
+      case List(cmd: AgentCommand.AskUser) => assertEquals(cmd.attachments, List(FileRefs.describe(f)))
       case other => fail(s"期望一条 AskUser（带附件），实得：$other")
   }
 
