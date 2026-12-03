@@ -32,6 +32,7 @@ object RuleGuardJudge:
   // ── 端口（core 侧唯一入口；agent 侧安装） ────────────────────────
 
   final case class Face(judge: RuleJudgeLeg):
+
     /** 便捷裁决（判词折叠：allow ⇒ true，deny/unavailable ⇒ false = 维持原判）。 */
     def allows(gate: String, userIntent: String, toolName: String, toolInput: String, concern: String): IO[Boolean] =
       judge

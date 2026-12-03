@@ -59,7 +59,9 @@ class LoopJudgeLegSpec extends FunSuite:
   }
 
   test("rewind_and_inject parses to the boundary + continue message") {
-    val l = leg("""{"decision":"rewind_and_inject","reason":"true loop","rewindToMessageIdx":1,"injectMessage":"change strategy"}""")
+    val l = leg(
+      """{"decision":"rewind_and_inject","reason":"true loop","rewindToMessageIdx":1,"injectMessage":"change strategy"}"""
+    )
     l.judge(evidence).unsafeRunSync() match
       case LoopJudgeLeg.RewindInjectVerdict(idx, msg) =>
         assertEquals(idx, 1)
@@ -123,7 +125,11 @@ class LoopJudgeLegSpec extends FunSuite:
       irreversibleSideEffectsInFocus = List("SendMessage")
     )
     val l = leg("""{"decision":"rewind_and_inject","reason":"x","rewindToMessageIdx":3,"injectMessage":"m"}""")
-    assertEquals(l.judge(dirty).unsafeRunSync(), LoopJudgeLeg.PassVerdict, "side-effect-crossing rewind must degrade to pass")
+    assertEquals(
+      l.judge(dirty).unsafeRunSync(),
+      LoopJudgeLeg.PassVerdict,
+      "side-effect-crossing rewind must degrade to pass"
+    )
   }
 
   test("rewind boundary beyond the transcript end is refused") {
@@ -146,7 +152,8 @@ class LoopJudgeLegSpec extends FunSuite:
   // ── 负控：桩钉两态必然相反（LGV-SCN-019） ─────────────────────
 
   test("negative control: always-loop vs always-pass stubs produce opposite verdicts") {
-    val alwaysLoop = leg("""{"decision":"rewind_and_inject","reason":"stub","rewindToMessageIdx":1,"injectMessage":"redo"}""")
+    val alwaysLoop =
+      leg("""{"decision":"rewind_and_inject","reason":"stub","rewindToMessageIdx":1,"injectMessage":"redo"}""")
     val alwaysPass = leg("""{"decision":"pass","reason":"stub"}""")
     val loopV = alwaysLoop.judge(evidence).unsafeRunSync()
     val passV = alwaysPass.judge(evidence).unsafeRunSync()

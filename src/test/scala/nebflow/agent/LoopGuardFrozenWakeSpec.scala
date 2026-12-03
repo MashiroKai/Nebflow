@@ -42,16 +42,20 @@ class LoopGuardFrozenWakeSpec extends CatsEffectSuite:
   private val badPath = "/nonexistent/loop-frozen-wake-test.md"
 
   private sealed trait Step
+
   private object Step:
     /** 同参恒败 Read（推 crossTurn 记账）。 */
     case object Fail extends Step
+
     /** 文本收尾（结束本轮；回显请求全文，供唤醒面断言注入）。 */
     case object Echo extends Step
 
   /** 按请求序脚本化的 LLM；脚本耗尽后恒 Echo（唤醒/续跑轮都有确定性回声）。 */
   private class ScriptedLlm(requests: Ref[IO, List[LlmRequest]], steps: Seq[Step]) extends LlmHandle[IO]:
+
     def send(req: LlmRequest): IO[LlmResponse] =
       IO.raiseError(new RuntimeException("send not expected in this test"))
+
     def sendStream(
       req: LlmRequest,
       onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]] = None
@@ -101,12 +105,14 @@ class LoopGuardFrozenWakeSpec extends CatsEffectSuite:
       voiceMutedRef = voiceMuted
     )
 
-  /** 收紧 crossTurn=2、关掉 warn 阶梯（首触阈即动手）+ 可配 freeze TTL。
-    * `supervision.loopJudge.enabled=false`：本 spec 钉的是**确定性冻结阶梯 +
-    * 唤醒通道**的接线；二期小模型判官在 registry=null 装配下按作者裁定②
-    * fail-open 放行（判词 Unavailable ⇒ Freeze 降级 Warn），冻结永远落不了
-    * 地——fixture 必须关掉判官。fail-open 语义本身由 LoopJudgeLegSpec 的
-    * 超时/链耗尽用例钉住。 */
+  /**
+   * 收紧 crossTurn=2、关掉 warn 阶梯（首触阈即动手）+ 可配 freeze TTL。
+   * `supervision.loopJudge.enabled=false`：本 spec 钉的是**确定性冻结阶梯 +
+   * 唤醒通道**的接线；二期小模型判官在 registry=null 装配下按作者裁定②
+   * fail-open 放行（判词 Unavailable ⇒ Freeze 降级 Warn），冻结永远落不了
+   * 地——fixture 必须关掉判官。fail-open 语义本身由 LoopJudgeLegSpec 的
+   * 超时/链耗尽用例钉住。
+   */
   private def seedLoopConfig(tmp: os.Path, freezeTtlMs: Long): Unit =
     os.makeDir.all(tmp / "data")
     os.write.over(
@@ -154,7 +160,17 @@ class LoopGuardFrozenWakeSpec extends CatsEffectSuite:
     name: String,
     freezeTtlMs: Long,
     steps: Seq[Step]
-  ): IO[(nebflow.actor.ActorRef[AgentCommand], Ref[IO, Map[String, AgentRecord]], Ref[IO, List[io.circe.Json]], Ref[IO, List[LlmRequest]], ActorSystem, os.Path, os.Path)] =
+  ): IO[
+    (
+      nebflow.actor.ActorRef[AgentCommand],
+      Ref[IO, Map[String, AgentRecord]],
+      Ref[IO, List[io.circe.Json]],
+      Ref[IO, List[LlmRequest]],
+      ActorSystem,
+      os.Path,
+      os.Path
+    )
+  ] =
     for
       requests <- IO.ref(List.empty[LlmRequest])
       wsEvents <- IO.ref(List.empty[io.circe.Json])
@@ -244,7 +260,8 @@ class LoopGuardFrozenWakeSpec extends CatsEffectSuite:
       )
       _ <- waitFor(
         reqs,
-        (rs: List[LlmRequest]) => rs.exists(_.messages.map(_.textContent).mkString.contains("continue with the other approach")),
+        (rs: List[LlmRequest]) =>
+          rs.exists(_.messages.map(_.textContent).mkString.contains("continue with the other approach")),
         "immediate-input wake text did not reach the LLM request",
         30000
       )

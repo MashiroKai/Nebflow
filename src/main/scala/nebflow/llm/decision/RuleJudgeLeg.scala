@@ -83,15 +83,18 @@ final class RuleJudgeLeg private[decision] (
 
   /** 判词解析（纯函数；坏形 = Unavailable = fail-closed 维持原判）。 */
   private[decision] def parseVerdict(text: String): Verdict =
-    DelegateJudgeMachine.extractJsonObject(text).flatMap { j =>
-      val decision = j.hcursor.get[String]("decision").toOption.map(_.trim.toLowerCase)
-      val reason = j.hcursor.get[String]("reason").toOption.getOrElse("")
-      decision.map {
-        case "allow" => Allow(if reason.nonEmpty then reason else "judge: benign form")
-        case "deny" => Deny(if reason.nonEmpty then reason else "judge: not clearly benign")
-        case _ => Unavailable
+    DelegateJudgeMachine
+      .extractJsonObject(text)
+      .flatMap { j =>
+        val decision = j.hcursor.get[String]("decision").toOption.map(_.trim.toLowerCase)
+        val reason = j.hcursor.get[String]("reason").toOption.getOrElse("")
+        decision.map {
+          case "allow" => Allow(if reason.nonEmpty then reason else "judge: benign form")
+          case "deny" => Deny(if reason.nonEmpty then reason else "judge: not clearly benign")
+          case _ => Unavailable
+        }
       }
-    }.getOrElse(Unavailable)
+      .getOrElse(Unavailable)
 
   /** 裁决入口：任何失败折叠为 Unavailable（fail-closed 维持确定性原判）。 */
   def judge(review: Review): IO[Verdict] =
@@ -118,16 +121,26 @@ final class RuleJudgeLeg private[decision] (
               parseVerdict(reply.reply) match
                 case Unavailable =>
                   val excerpt = reply.reply.trim.take(160).replaceAll("\\s+", " ")
-                  IO(logger.warnSync(s"rule-judge[${review.gate}]: verdict unusable (raw head: $excerpt) — keep deterministic decision")) *>
+                  IO(
+                    logger.warnSync(
+                      s"rule-judge[${review.gate}]: verdict unusable (raw head: $excerpt) — keep deterministic decision"
+                    )
+                  ) *>
                     IO.pure(Unavailable)
                 case v =>
                   cache.put(key, (System.currentTimeMillis(), v))
                   IO(logger.infoSync(s"rule-judge[${review.gate}]: ${v.wire}")) *> IO.pure(v)
             case Right(None) =>
-              IO(logger.warnSync(s"rule-judge[${review.gate}]: candidate chain exhausted — keep deterministic decision")) *>
+              IO(
+                logger.warnSync(s"rule-judge[${review.gate}]: candidate chain exhausted — keep deterministic decision")
+              ) *>
                 IO.pure(Unavailable)
             case Left(e) =>
-              IO(logger.warnSync(s"rule-judge[${review.gate}]: call failed (${LlmKernel.describe(e)}) — keep deterministic decision")) *>
+              IO(
+                logger.warnSync(
+                  s"rule-judge[${review.gate}]: call failed (${LlmKernel.describe(e)}) — keep deterministic decision"
+                )
+              ) *>
                 IO.pure(Unavailable)
           }
 
@@ -140,6 +153,7 @@ object RuleJudgeLeg:
 
   /** 判词 ADT：allow（放行原判的拦截）/ deny（维持拦截）/ unavailable（维持拦截）。 */
   sealed trait Verdict extends Product with Serializable:
+
     def wire: String = this match
       case Allow(reason) => s"allow(${reason.take(60)})"
       case Deny(reason) => s"deny(${reason.take(60)})"

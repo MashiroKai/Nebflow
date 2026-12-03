@@ -42,7 +42,9 @@ class RuleJudgeLegSpec extends FunSuite:
   private def legCounting(reply: Option[String]): (RuleJudgeLeg, java.util.concurrent.atomic.AtomicInteger) =
     val counter = new java.util.concurrent.atomic.AtomicInteger(0)
     val l = new RuleJudgeLeg(
-      _ => { counter.incrementAndGet(); IO.pure(reply.map(r => LlmKernel.KernelReply(r, None, "p", "m"))) },
+      _ =>
+        counter.incrementAndGet(); IO.pure(reply.map(r => LlmKernel.KernelReply(r, None, "p", "m")))
+      ,
       5000,
       TrieMap.empty
     )
@@ -73,7 +75,11 @@ class RuleJudgeLegSpec extends FunSuite:
       ""
     )
     cases.foreach { raw =>
-      assertEquals(leg(raw).judge(review).unsafeRunSync(), RuleJudgeLeg.Unavailable, s"raw=$raw must fold to Unavailable")
+      assertEquals(
+        leg(raw).judge(review).unsafeRunSync(),
+        RuleJudgeLeg.Unavailable,
+        s"raw=$raw must fold to Unavailable"
+      )
     }
   }
 
@@ -133,16 +139,31 @@ class RuleJudgeLegSpec extends FunSuite:
   test("writeGateAmbiguous: opaque shapes in, transparent direct writes out") {
     assert(RuleGuardJudge.writeGateAmbiguous("""bash -c "echo ${VAR} > AGENTS.md""""))
     assert(RuleGuardJudge.writeGateAmbiguous("echo $(cat key) > AGENTS.md"))
-    assert(RuleGuardJudge.writeGateAmbiguous("""echo "a" 'b' "c" 'd' > AGENTS.md"""), "nested quotes (4+) count as opaque")
-    assert(!RuleGuardJudge.writeGateAmbiguous("echo notes > AGENTS.md"), "transparent direct write = red-line discipline, not grey zone")
+    assert(
+      RuleGuardJudge.writeGateAmbiguous("""echo "a" 'b' "c" 'd' > AGENTS.md"""),
+      "nested quotes (4+) count as opaque"
+    )
+    assert(
+      !RuleGuardJudge.writeGateAmbiguous("echo notes > AGENTS.md"),
+      "transparent direct write = red-line discipline, not grey zone"
+    )
     assert(!RuleGuardJudge.writeGateAmbiguous(""))
   }
 
   test("askBashAmbiguous: whitelist-first-word metachar refusals in, real write channels out") {
     assert(RuleGuardJudge.askBashAmbiguous("""grep "a>b" file.log""", "write/expansion metacharacter refused (...)"))
-    assert(!RuleGuardJudge.askBashAmbiguous("curl http://x", "write/expansion metacharacter refused (...)"), "curl is not on the read-only allowlist")
-    assert(!RuleGuardJudge.askBashAmbiguous("grep x", "command not in the query-only allowlist"), "refusal is not the raw-char scan")
-    assert(!RuleGuardJudge.askBashAmbiguous("""find . -exec rm {}""", "find argument refused: -exec"), "real write channel never enters the grey zone")
+    assert(
+      !RuleGuardJudge.askBashAmbiguous("curl http://x", "write/expansion metacharacter refused (...)"),
+      "curl is not on the read-only allowlist"
+    )
+    assert(
+      !RuleGuardJudge.askBashAmbiguous("grep x", "command not in the query-only allowlist"),
+      "refusal is not the raw-char scan"
+    )
+    assert(
+      !RuleGuardJudge.askBashAmbiguous("""find . -exec rm {}""", "find argument refused: -exec"),
+      "real write channel never enters the grey zone"
+    )
   }
 
   test("bashWarningGreyZone: only the five level-1 git noise rules — level 2/3 red lines never enter") {
@@ -152,8 +173,14 @@ class RuleJudgeLegSpec extends FunSuite:
     assert(RuleGuardJudge.bashWarningGreyZone(BashTool.dangerVerdict("git merge origin/main")))
     assert(RuleGuardJudge.bashWarningGreyZone(BashTool.dangerVerdict("git stash drop")))
     // 红线档（level 2 删除/杀进程；level 3 数据根/凭据/混淆）一律不进判定面
-    assert(!RuleGuardJudge.bashWarningGreyZone(BashTool.dangerVerdict("git reset --hard HEAD~1")), "level-2 red line must not enter")
-    assert(!RuleGuardJudge.bashWarningGreyZone(BashTool.dangerVerdict("rm -rf build/")), "level-2 deletion must not enter")
+    assert(
+      !RuleGuardJudge.bashWarningGreyZone(BashTool.dangerVerdict("git reset --hard HEAD~1")),
+      "level-2 red line must not enter"
+    )
+    assert(
+      !RuleGuardJudge.bashWarningGreyZone(BashTool.dangerVerdict("rm -rf build/")),
+      "level-2 deletion must not enter"
+    )
     assert(!RuleGuardJudge.bashWarningGreyZone(BashTool.dangerVerdict("rm -rf /")), "level-3 critical must not enter")
     assert(!RuleGuardJudge.bashWarningGreyZone(BashTool.dangerVerdict("echo hello")), "safe commands never enter")
   }
@@ -164,15 +191,30 @@ class RuleJudgeLegSpec extends FunSuite:
     RuleGuardJudge.Face(leg(reply))
 
   test("Face.allows: allow => true; deny and unavailable => false (fail-closed keep)") {
-    assert(face(Some("""{"decision":"allow","reason":"ok"}""")).allows("BashTool", "i", "Bash", "c", "concern").unsafeRunSync())
-    assert(!face(Some("""{"decision":"deny","reason":"no"}""")).allows("BashTool", "i", "Bash", "c", "concern").unsafeRunSync())
-    assert(!face(None).allows("BashTool", "i", "Bash", "c", "concern").unsafeRunSync(), "chain exhaustion keeps the deterministic verdict")
+    assert(
+      face(Some("""{"decision":"allow","reason":"ok"}"""))
+        .allows("BashTool", "i", "Bash", "c", "concern")
+        .unsafeRunSync()
+    )
+    assert(
+      !face(Some("""{"decision":"deny","reason":"no"}"""))
+        .allows("BashTool", "i", "Bash", "c", "concern")
+        .unsafeRunSync()
+    )
+    assert(
+      !face(None).allows("BashTool", "i", "Bash", "c", "concern").unsafeRunSync(),
+      "chain exhaustion keeps the deterministic verdict"
+    )
     assert(!face(Some("garbage")).allows("BashTool", "i", "Bash", "c", "concern").unsafeRunSync())
   }
 
   test("negative control: always-allow vs always-deny stubs are observably opposite") {
-    val allow = face(Some("""{"decision":"allow","reason":"stub"}""")).allows("BashTool", "i", "Bash", "c", "concern").unsafeRunSync()
-    val deny = face(Some("""{"decision":"deny","reason":"stub"}""")).allows("BashTool", "i", "Bash", "c", "concern").unsafeRunSync()
+    val allow = face(Some("""{"decision":"allow","reason":"stub"}"""))
+      .allows("BashTool", "i", "Bash", "c", "concern")
+      .unsafeRunSync()
+    val deny = face(Some("""{"decision":"deny","reason":"stub"}"""))
+      .allows("BashTool", "i", "Bash", "c", "concern")
+      .unsafeRunSync()
     assert(allow && !deny, "the two pins must disagree — guards wired to the wrong leg flip this test red")
   }
 
@@ -184,7 +226,16 @@ class RuleJudgeLegSpec extends FunSuite:
     val waived = AskBashGuard.validate("""grep "a>b" file.log""", allowRawMetaChars = true)
     assert(waived.isRight, "with waive the argv pipeline validates (no shell, metachars are literals)")
     // 结构校验照旧：白名单外首词 / 参数黑名单判官放行也不执行
-    assert(AskBashGuard.validate("curl " + "\"" + "a>b" + "\"", allowRawMetaChars = true).isLeft, "non-whitelist first word still refused")
-    assert(AskBashGuard.validate("find . -exec rm {}", allowRawMetaChars = true).isLeft, "-exec blacklist still enforced after waive")
-    assert(AskBashGuard.validate("grep 'unterminated", allowRawMetaChars = true).isLeft, "unbalanced quotes still refused")
+    assert(
+      AskBashGuard.validate("curl " + "\"" + "a>b" + "\"", allowRawMetaChars = true).isLeft,
+      "non-whitelist first word still refused"
+    )
+    assert(
+      AskBashGuard.validate("find . -exec rm {}", allowRawMetaChars = true).isLeft,
+      "-exec blacklist still enforced after waive"
+    )
+    assert(
+      AskBashGuard.validate("grep 'unterminated", allowRawMetaChars = true).isLeft,
+      "unbalanced quotes still refused"
+    )
   }

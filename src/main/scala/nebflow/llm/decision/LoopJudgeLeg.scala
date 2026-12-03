@@ -83,23 +83,27 @@ final class LoopJudgeLeg private[decision] (
 
   /** 判词解析：裸 JSON / ```json 围栏 / 混排皆容（判定机 extractJsonObject 同族）。 */
   private[decision] def parseVerdict(text: String, evidence: Evidence): LoopVerdict =
-    DelegateJudgeMachine.extractJsonObject(text).flatMap { j =>
-      val decision = j.hcursor.get[String]("decision").toOption.map(_.trim.toLowerCase)
-      val reason = j.hcursor.get[String]("reason").toOption.getOrElse("")
-      decision.map {
-        case "pass" => PassVerdict
-        case "rewind_and_inject" =>
-          val idxOpt = j.hcursor.get[Int]("rewindToMessageIdx").toOption
-          val inject = j.hcursor.get[String]("injectMessage").toOption.getOrElse("")
-          idxOpt match
-            case None => Unavailable // 形不完整 = 不可用（fail-open 放行，绝不猜）
-            case Some(idx) => validateRewind(idx, evidence) match
-                case Right(ok) => ok
-                case Left(_) => PassVerdict // 越界/跨副作用 ⇒ 拒绝回滚，放行（带桩可断言）
-        case "escalate_human" => EscalateVerdict(if reason.nonEmpty then reason else "judge: escalate")
-        case _ => Unavailable
+    DelegateJudgeMachine
+      .extractJsonObject(text)
+      .flatMap { j =>
+        val decision = j.hcursor.get[String]("decision").toOption.map(_.trim.toLowerCase)
+        val reason = j.hcursor.get[String]("reason").toOption.getOrElse("")
+        decision.map {
+          case "pass" => PassVerdict
+          case "rewind_and_inject" =>
+            val idxOpt = j.hcursor.get[Int]("rewindToMessageIdx").toOption
+            val inject = j.hcursor.get[String]("injectMessage").toOption.getOrElse("")
+            idxOpt match
+              case None => Unavailable // 形不完整 = 不可用（fail-open 放行，绝不猜）
+              case Some(idx) =>
+                validateRewind(idx, evidence) match
+                  case Right(ok) => ok
+                  case Left(_) => PassVerdict // 越界/跨副作用 ⇒ 拒绝回滚，放行（带桩可断言）
+          case "escalate_human" => EscalateVerdict(if reason.nonEmpty then reason else "judge: escalate")
+          case _ => Unavailable
+        }
       }
-    }.getOrElse(Unavailable)
+      .getOrElse(Unavailable)
 
   /**
    * 回滚安全栏（纯函数；作者裁定 ① 的边界）：
@@ -113,12 +117,15 @@ final class LoopJudgeLeg private[decision] (
     idx: Int,
     evidence: Evidence
   ): Either[String, RewindInjectVerdict] =
-    if idx < evidence.turnStartMessageIdx then Left(s"boundary $idx crosses the turn start (${evidence.turnStartMessageIdx})")
+    if idx < evidence.turnStartMessageIdx then
+      Left(s"boundary $idx crosses the turn start (${evidence.turnStartMessageIdx})")
     else if idx < math.max(0, evidence.messageCount - MaxRewindMessages) then
       Left(s"boundary $idx exceeds the ${MaxRewindMessages}-message rewind budget")
     else if idx > evidence.messageCount then Left(s"boundary $idx beyond the transcript end (${evidence.messageCount})")
     else if evidence.irreversibleSideEffectsInFocus.nonEmpty then
-      Left(s"irreversible side effects inside the rewind range: ${evidence.irreversibleSideEffectsInFocus.mkString("; ")}")
+      Left(
+        s"irreversible side effects inside the rewind range: ${evidence.irreversibleSideEffectsInFocus.mkString("; ")}"
+      )
     else Right(RewindInjectVerdict(idx, InjectPrefix))
 
   // ── 生产调用（统一内核；超时即 Unavailable） ────────────────────
@@ -151,7 +158,11 @@ final class LoopJudgeLeg private[decision] (
         case Right(None) =>
           // 429/限流类瞬时错误在链遍历内已表现为候选失败——全链耗尽 = None，
           // 不记录判词（下一轮确定性阶梯照常），fail-open 放行（作者裁定②）。
-          IO(logger.warnSync("loop-judge: candidate chain exhausted (provider transient?) — fail-open release, no verdict recorded")) *>
+          IO(
+            logger.warnSync(
+              "loop-judge: candidate chain exhausted (provider transient?) — fail-open release, no verdict recorded"
+            )
+          ) *>
             IO.pure(Unavailable)
         case Left(e) =>
           IO(logger.warnSync(s"loop-judge: call failed (${LlmKernel.describe(e)}) — fail-open release")) *>
@@ -211,7 +222,8 @@ object LoopJudgeLeg:
   val MaxRewindMessages: Int = 20
 
   /** 注入的继续消息前缀（挂载点原样以 user 消息追加；审计行同文）。 */
-  val InjectPrefix: String = "<system-reminder>Loop judge: the previous rounds repeated the same failing call. Change strategy or report the blocker — do not repeat it.</system-reminder>"
+  val InjectPrefix: String =
+    "<system-reminder>Loop judge: the previous rounds repeated the same failing call. Change strategy or report the blocker — do not repeat it.</system-reminder>"
 
   /** 判定会话身份戳（计量/日志归因）。 */
   val JudgeSessionId = "loop-judge"
