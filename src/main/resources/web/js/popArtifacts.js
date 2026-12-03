@@ -821,7 +821,7 @@ function buildMediaStack(items, opts) {
   const pointerUrlObserver = new MutationObserver(() => {
     if (!area.isConnected) { cleanupPointerUrls(); pointerUrlObserver.disconnect(); }
   });
-  pointerUrlObserver.observe(document.documentElement, { childList: true, subtree: true });
+  if (document.documentElement) pointerUrlObserver.observe(document.documentElement, { childList: true, subtree: true });
   window.addEventListener('beforeunload', cleanupPointerUrls, { once: true });
   const pill = document.createElement('button');
   pill.type = 'button';
@@ -871,7 +871,7 @@ function buildMediaStack(items, opts) {
     }));
     view.appendChild(layer);
     const face = layer.querySelector('img.pop-img');
-    if (face && item.device && item.remotePath && /\\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(item.remotePath)) hydrateMedia(face, item, (el) => appendFailureNote(layer, el, () => hydrateMedia(el, item, (failed) => appendFailureNote(layer, failed))));
+    if (i < 3 && face && item.device && item.remotePath && /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(item.remotePath)) hydrateMedia(face, item, (el) => appendFailureNote(layer, el, () => hydrateMedia(el, item, (failed) => appendFailureNote(layer, failed))));
     return layer;
   });
   const expandLayers = items.map((item, i) => {
@@ -882,7 +882,7 @@ function buildMediaStack(items, opts) {
       if (expanded) settleExpandHeight();
     }));
     const face = layer.querySelector('img.pop-img');
-    if (face && item.device && item.remotePath && /\\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(item.remotePath)) hydrateMedia(face, item, (el) => appendFailureNote(layer, el, () => hydrateMedia(el, item, (failed) => appendFailureNote(layer, failed))));
+    if (face && item.device && item.remotePath && /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(item.remotePath)) hydrateMedia(face, item, (el) => appendFailureNote(layer, el, () => hydrateMedia(el, item, (failed) => appendFailureNote(layer, failed))));
     // 复验令 (2026-10-06 16:47 作者核查令; amends the 三修-era "expanded keeps
     // its zoom click" reading): an expanded row's WHOLE-face click opens CANVAS
     // with ITS item — the same single point as every other face. The expand
