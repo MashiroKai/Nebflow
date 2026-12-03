@@ -323,7 +323,7 @@ class WeixinIlinkScanBindSpec extends CatsEffectSuite:
   test("WSB-5 the failure families land in Failed with clean, secret-free reasons") {
     val cases = List[(String, Exception)](
       ("expired", new WeixinIlinkScanBind.LoginExpiredException),
-      ("sidecar_unreachable", new WeixinIlinkScanBind.SidecarUnreachableException(null)),
+      ("sidecar_unreachable", new WeixinIlinkScanBind.SidecarUnreachableException(WeixinIlinkScanBind.SidecarFailureKind.Unreachable, null)),
       ("internal_error", new RuntimeException("boom"))
     )
     cases.traverse_ { (kind, e) =>
