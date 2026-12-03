@@ -18,6 +18,13 @@ The following five defaults were decided by Spider on 2026-12-03 night under the
 4. **Q4 = A:** Ship/merge Phase 1 stop-the-bleeding independently before Phases 2 and 3; do not make it wait for later phases.
 5. **Q5 = B:** Phase 3 initially covers only the grey zones in `AgentInstructionWriteGate`, `AskBashGuard`, and `BashTool`.
 
+## Implementation record (2026-12-03)
+
+- **Deviation from Q4:** despite the ruling to merge Phase 1 independently before Phases 2 and 3, the complete three-phase change was merged into `feat/base` in commit `a301c6ceb` before the requested evidence-first phase split. The merge contains 22 files and 2,893 insertions (the phase-1 source/test commit is `4da62406d`; phase 2 and 3 were already stacked on the same branch). This was an execution deviation, not an author-approved change to the ruling.
+- A later attempt to cherry-pick `4da62406d` to a separate phase-1 branch based on a newer `feat/base` conflicted in `LoopGuardFrozenWakeSpec.scala`; resolving the conflict produced only test-file delta because the base already contained the merged implementation. Therefore that branch is not a valid isolated implementation and must not be represented as a separate phase-1 merge.
+- The shared primary checkout also showed concurrent commits around `a301c6ceb`; no reset/checkout/force operation was used. The complete merge remains in reachable `feat/base` history at the time of this record. Revert/restore must be coordinated against the current shared branch state, not performed by rewriting history.
+- Verification evidence recorded so far: `sbt "testOnly nebflow.core.processor.LoopGuardSpec nebflow.agent.LoopGuardWiringSpec nebflow.agent.LoopGuardFrozenWakeSpec" scalafmtCheckAll` completed with exit 0; **66 tests passed, 0 failed/errors**, and `scalafmtCheckAll` exited 0. The phase-2/3 targeted suites and complete post-merge gate have not yet been verified against the latest `feat/base`.
+
 ## Non-goals
 
 - No change to the deterministic detection signals themselves beyond the ghost-scan fix and the transient-pattern additions.
