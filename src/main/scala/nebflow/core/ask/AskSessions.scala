@@ -254,6 +254,9 @@ final case class AskBinding(
 
   def displayKey: String = AskSessions.displayKey(file)
 
+  /** Pointer identity for remote bindings; `file` stays the canonical source path. */
+  def pointer: Option[(String, String)] = device.map(_ -> file)
+
   /** 本绑定是不是分支管理问答域（判据单点；禁在别处比较字符串）。 */
   def isGitViz: Boolean = kind == AskBinding.KindGitViz
 end AskBinding
@@ -481,7 +484,7 @@ final class AskSessionRegistry(dataRoot: os.Path):
     kind: String = AskBinding.KindFile,
     device: Option[String] = None
   ): IO[AskBinding] =
-    val spelling = AskSessions.canonicalOrSelf(canonicalFile)
+    val spelling = if device.isDefined then canonicalFile.trim else AskSessions.canonicalOrSelf(canonicalFile)
     val id =
       if explicitId.trim.nonEmpty then explicitId
       else

@@ -204,20 +204,26 @@ private[gateway] object WsSessionChatHandlers:
                 )
               )
             case Right(outcome) =>
-              val postRestartPersist =
-                if outcome.wasPostRestart then
+              // 作者裁定③（插件协议修复批 2026-12-03）：结果没有活的模型消费者时必须留
+              // 一条系统记录让模型下一轮知情——引擎重启后确认（原 waiter 随进程消失），
+              // 以及「回合已被中断、用户仍确认并执行」都在此收口。执行失败同样留痕
+              // （②）：模型要能读到「人点了确认，但插件执行失败」。
+              val unconsumedRecord =
+                if outcome.unconsumed then
+                  val verb = outcome.record.status match
+                    case "failed" => "执行失败"
+                    case "cancelled" => "取消"
+                    case _ => "确认"
                   sessionStore.appendUiMessages(
                     outcome.record.sessionId,
                     List(
                       UiMessage.System(
-                        s"卡片「${outcome.record.card.title}」已${
-                            if outcome.record.status == "confirmed" then "确认" else "取消"
-                          }：${outcome.resultText}"
+                        s"卡片「${outcome.record.card.title}」已$verb：${outcome.resultText}"
                       )
                     )
                   ) *> sessionStore.flushPendingUiWrites
                 else IO.unit
-              postRestartPersist *>
+              unconsumedRecord *>
                 wsSend(
                   Json.obj(
                     "type" -> "mcpCardActionResult".asJson,
@@ -661,6 +667,11 @@ private[gateway] object WsSessionChatHandlers:
                     nebflow.core.tools.AskHostLedger
                       .cancelWorker(intSessionId, "user interrupted")
                       .handleErrorWith(_ => IO.unit) *>
+                    // ③ 无活 actor 也要收口：本会话名下 pending 的 MCP 卡片置「已失效」。
+                    sharedResources.mcpCardStore
+                      .invalidatePendingForSession(intSessionId, "turn-interrupted")
+                      .handleErrorWith(_ => IO.pure(0))
+                      .void *>
                     wsSend(
                       AgentStreamEvent.Interrupted.toJson(
                         intSessionId,
@@ -674,6 +685,10 @@ private[gateway] object WsSessionChatHandlers:
                 nebflow.core.tools.AskHostLedger
                   .cancelWorker(intSessionId, "user interrupted")
                   .handleErrorWith(_ => IO.unit) *>
+                sharedResources.mcpCardStore
+                  .invalidatePendingForSession(intSessionId, "turn-interrupted")
+                  .handleErrorWith(_ => IO.pure(0))
+                  .void *>
                 wsSend(
                   AgentStreamEvent.Interrupted.toJson(intSessionId, isSubagent = false, Some(intSessionId))
                 ).handleErrorWith(_ => IO.unit)
