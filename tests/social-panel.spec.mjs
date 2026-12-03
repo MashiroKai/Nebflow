@@ -597,6 +597,10 @@ const CREATED_FIXTURE = {
 /** Fresh scan face (leg setup / teardown between modes). */
 function resetScanFace() {
   apiState.scan = { state: 'qr_ready', qrUrl: 'https://feishu.example/qr_connect/mock', userCode: 'MCCK-1234', failBegin: false, failSidecar: false, doneWrites: {} };
+  apiState.channels = {};
+  apiState.probes = {};
+  apiState.registered = {};
+  apiState.posts = [];
 }
 
 const SECRET_FILE = {
@@ -3251,21 +3255,25 @@ async function instantSuite(browser, base) {
 }
 
 async function scanAuthGateSuite(browser, base) {
+  const gateInit = ({ url }) => {
+    document.querySelectorAll('base').forEach((el) => el.remove());
+    const base = document.createElement('base');
+    base.href = url;
+    document.head.prepend(base);
+  };
   // 登录架构落地批 A（2026-12-02 作者令：控制台零登录 UI）：`social.scan.authExpired`
   // 键随全族退役；401/403 ⇒ 只交统一收口（noteAuthRejected ⇒ sessionGate 横幅 +
   // 自愈/跳官网），卡内状态行**不再改写**（保留「启动中」读数，不写「登录过期」、
   // 不落 'io' 兜底）。SAG-1 断言随之翻转为「键退役 + 行不被改写」。
   const AUTH_LINE_RETIRED = ZH['social.scan.authExpired'] === undefined;
+  resetScanFace();
 
   // SAG-1 — begin 403：开面板即触发 auto-begin ⇒ 横幅 + reload 腿（卡行不改写）。
   {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const page = await ctx.newPage();
+    await page.addInitScript(gateInit, { url: new URL(base).origin });
     await boot(page, { locale: 'zh-CN' });
-    await page.evaluate(async () => {
-      const m = await import('/js/sessionGate.js');
-      m._sessionGateTestHooks().setReseat(async () => false);
-    });
     await page.route('**/api/social/channels/*/scan-bind/begin*', (r) =>
       r.request().method() === 'POST'
         ? r.fulfill({ status: 403, json: { error: 'forbidden' } })
@@ -3296,6 +3304,7 @@ async function scanAuthGateSuite(browser, base) {
   {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const page = await ctx.newPage();
+    await page.addInitScript(gateInit, { url: new URL(base).origin });
     await boot(page, { locale: 'zh-CN' });
     await page.goto(base);
     await page.evaluate(async () => {
@@ -3319,11 +3328,14 @@ async function scanAuthGateSuite(browser, base) {
     await ctx.close();
   }
 
+  resetScanFace();
   // SAG-3 — begin 503（真传输错）：既有 'io' 兜底保持，零横幅零 reload。
   {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const page = await ctx.newPage();
+    await page.addInitScript(gateInit, { url: new URL(base).origin });
     await boot(page, { locale: 'zh-CN' });
+    resetScanFace();
     apiState.scan.failBegin = true;
     await page.goto(base);
     await page.evaluate(async () => {
@@ -3352,6 +3364,12 @@ async function sidecarGuideSuite(browser, base) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   const page = await ctx.newPage();
   await boot(page, { locale: 'zh-CN' });
+  await page.addInitScript(({ url }) => {
+    document.querySelectorAll('base').forEach((el) => el.remove());
+    const base = document.createElement('base');
+    base.href = url;
+    document.head.prepend(base);
+  }, { url: new URL(base).origin });
   apiState.channels = { 'weixin-ilink': { enabled: true, fields: {
     bot_token_ref: '~/.nebflow/secrets/social-weixin-bot-token', ilink_bot_id: 'wxid_mock_bot', ilink_user_id: 'wxid_mock_user',
   } } };
