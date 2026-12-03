@@ -112,7 +112,7 @@ const HUB_ROWS = [
   { page: 'projects',   icon: 'folder-kanban',   zh: '项目',      en: 'Projects' },
   { page: 'plugins',    icon: 'puzzle',          zh: '插件',      en: 'Plugins' },
   { page: 'usage',      icon: 'bar-chart-3',     zh: 'token 用量', en: 'Usage' },
-  { page: 'reminder',   icon: 'alarm-clock',     zh: '定时任务',  en: 'Scheduled' },
+  { page: 'reminder',   icon: 'alarm-clock',     zh: '自动任务',  en: 'Auto Tasks' },
   { page: 'daemon',     icon: 'heart-pulse',     zh: '心跳',      en: 'Daemons' },
   { page: 'background', icon: 'square-terminal', zh: '后台任务',  en: 'Background' },
   { page: 'settings',   icon: 'settings',        zh: '设置',      en: 'Settings' },

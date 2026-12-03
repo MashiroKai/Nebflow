@@ -3,16 +3,15 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 
 #task-list .tfl-card[data-state="open"].v2-card-open {
-  width: min(400px, calc(100vw - 32px));
-  height: min(540px, calc(100vh - 96px));
+  width: min(420px, calc(100vw - 32px));
+  height: auto;
+  max-height: min(540px, calc(100vh - 96px));
 }
 
 #task-list .tfl-panel.v2-desktop-panel {
-  width: 100%;
-  height: 100%;
-  left: 0;
-  top: 0;
-  transform: none;
+  width: min(420px, calc(100vw - 32px));
+  height: auto;
+  max-height: min(540px, calc(100vh - 96px));
   padding: 0;
   border-radius: var(--ds-radius-2xl);
   display: flex;
@@ -29,9 +28,10 @@
 #task-list .tfl-panel.v2-desktop-panel .tfl-list,
 #task-list .tfl-panel.v2-desktop-panel .tfl-list-wrap,
 #task-list .tfl-panel.v2-desktop-panel .tfl-list-inner {
-  flex: 1 1 auto;
-  height: 100%;
+  flex: 0 1 auto;
+  height: auto;
   max-height: none;
+  min-height: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -46,7 +46,8 @@
   --ta-ink: var(--ctl-send-ink, #fff);
   display: flex;
   flex-direction: column;
-  height: 100%;
+  height: auto;
+  max-height: min(540px, calc(100vh - 96px));
   width: 100%;
   border-radius: var(--ds-radius-none);
   background: var(--ds-surface-sunken);
@@ -219,16 +220,16 @@
 
 .td-listcard {
   border-radius: var(--ds-radius-card-lg);
-  background: var(--ds-surface);
-  border: var(--ds-border-width) solid var(--ds-border);
+  background: color-mix(in srgb, var(--color-text) 4.5%, transparent);
+  border: var(--ds-border-width) solid color-mix(in srgb, var(--color-text) 6%, transparent);
 }
 
 .td-list-row {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 11px 14px;
+  gap: 8px;
+  padding: 10px 14px;
   border: none;
   border-radius: var(--ds-radius-none);
   background: transparent;
