@@ -38,7 +38,16 @@ class McpCardLifecycleSpec extends CatsEffectSuite:
           "type" -> "text".asJson,
           "editable" -> true.asJson,
           "required" -> true.asJson,
-          "value" -> "周报".asJson
+          "value" -> "周报".asJson,
+          "maxLength" -> 100.asJson
+        ),
+        Json.obj(
+          "key" -> "from_account".asJson,
+          "label" -> "发件账号".asJson,
+          "type" -> "text".asJson,
+          "editable" -> false.asJson,
+          "required" -> true.asJson,
+          "value" -> "bot@stand.local".asJson
         )
       )
     )
@@ -83,14 +92,22 @@ class McpCardLifecycleSpec extends CatsEffectSuite:
   private def setup(
     cardType: String = "structured_confirm",
     fallback: Option[String] = None,
-    onCardAction: IO[JsonRpcResponse] = IO.pure(JsonRpcResponse(id = Json.fromInt(2), result = Some(Json.obj(
-      "content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> "已投递".asJson))
-    ))))
-  ): IO[(McpCardStore, McpClient, Ref[IO, Int])] =
+    onCardAction: IO[JsonRpcResponse] = IO.pure(
+      JsonRpcResponse(
+        id = Json.fromInt(2),
+        result = Some(
+          Json.obj(
+            "content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> "已投递".asJson))
+          )
+        )
+      )
+    ),
+    actionTimeout: Option[FiniteDuration] = None
+  ): IO[(McpCardStore, McpClient, Ref[IO, Int], McpCardCoordinator)] =
     for
       awaits <- Ref.of[IO, Int](0)
       transport <- IO.delay(pluginTransport(cardResult(cardType, fallback), onCardAction))
-      client <- IO.delay(new McpClient(serverId, transport))
+      client <- IO.delay(new McpClient(serverId, transport, callTimeout = actionTimeout))
       store <- McpCardStore.create(None, None, None, _ => IO.pure(Some(client)))
       coordinator <- IO.delay(new McpCardCoordinator:
         def awaitCard(
@@ -106,24 +123,43 @@ class McpCardLifecycleSpec extends CatsEffectSuite:
           store.submitUserAction(requestId, sid, decision, submittedValues)
         def interruptSession(sid: String, reason: String) = store.interruptSession(sid, reason)
         def getCard(requestId: String) = store.getCard(requestId)
-        def reconcileOnBoot: IO[Unit] = store.reconcileOnBoot
-      )
+        def reconcileOnBoot: IO[Unit] = store.reconcileOnBoot)
       tool <- IO.delay(createMcpToolWrapper(serverId, McpTool("send_email", None, JsonObject.empty), client))
-    yield (store, client, awaits)
+      _ <- IO.delay(McpClientRegistry.register(serverId, client))
+    yield (store, client, awaits, coordinator)
 
-  private def runTool(store: McpCardStore, client: McpClient): IO[Either[nebflow.core.tools.ToolError, String]] =
+  private def runTool(
+    coordinator: McpCardCoordinator,
+    client: McpClient
+  ): IO[Either[nebflow.core.tools.ToolError, String]] =
     val tool = createMcpToolWrapper(serverId, McpTool("send_email", None, JsonObject.empty), client)
-    // The store is the actual coordinator in these protocol tests.
-    tool.call(JsonObject.empty, ctxWith(store))
+    tool.call(JsonObject.empty, ctxWith(coordinator))
 
   private def pendingCard(store: McpCardStore): IO[McpCardStore.McpCardRecord] =
-    store.getCard("unused").flatMap { _ =>
-      store.pendingCardsForSession(sessionId).map(_.headOption.getOrElse(fail("expected pending card")))
-    }
+    def loop: IO[McpCardStore.McpCardRecord] =
+      store.pendingCardsForSession(sessionId).flatMap {
+        case cards if cards.nonEmpty => IO.pure(cards.head)
+        case _ => IO.sleep(10.millis) *> loop
+      }
+    loop
+      .timeout(2.seconds)
+      .flatMap { case card =>
+        IO.pure(card)
+      }
+      .handleErrorWith { _ =>
+        store
+          .cardsForSession(sessionId)
+          .flatMap(cards => IO.raiseError(new RuntimeException(s"expected pending card; store snapshot=$cards")))
+      }
 
   test("fix① plugin response unknown cardType is plain text and never suspends"):
     for
-      transport <- IO.delay(pluginTransport(cardResult("alien_rejector", Some("fallback from plugin")), IO.pure(JsonRpcResponse(id = Json.fromInt(2)))))
+      transport <- IO.delay(
+        pluginTransport(
+          cardResult("alien_rejector", Some("fallback from plugin")),
+          IO.pure(JsonRpcResponse(id = Json.fromInt(2)))
+        )
+      )
       client <- IO.delay(new McpClient(serverId, transport))
       store <- McpCardStore.create(None, None, None, _ => IO.pure(Some(client)))
       awaits <- Ref.of[IO, Int](0)
@@ -133,8 +169,7 @@ class McpCardLifecycleSpec extends CatsEffectSuite:
         def submitUserAction(r: String, s: String, d: String, v: Map[String, Json]) = store.submitUserAction(r, s, d, v)
         def interruptSession(s: String, reason: String) = store.interruptSession(s, reason)
         def getCard(r: String) = store.getCard(r)
-        def reconcileOnBoot = store.reconcileOnBoot
-      )
+        def reconcileOnBoot = store.reconcileOnBoot)
       tool <- IO.delay(createMcpToolWrapper(serverId, McpTool("send_email", None, JsonObject.empty), client))
       result <- tool.call(JsonObject.empty, ctxWith(coordinator))
       count <- awaits.get
@@ -156,19 +191,24 @@ class McpCardLifecycleSpec extends CatsEffectSuite:
     assert(validateCardJson(cardJson("alien_rejector")).isLeft)
 
   test("fix① negative control: supported cardType still suspends"):
+    val parsed = parseCallToolResult(cardResult("structured_confirm").unsafeRunSync().result, None)
+    assert(parsed.isInstanceOf[McpCallOutcome.PendingCard], clues(parsed))
     for
-      (store, client, awaits) <- setup()
-      fiber <- runTool(store, client).start
-      _ <- IO.sleep(200.millis)
+      (store, client, awaits, coordinator) <- setup()
+      fiber <- runTool(coordinator, client).start
+      _ <- pendingCard(store)
       count <- awaits.get
+      records <- store.cardsForSession(sessionId)
       _ <- fiber.cancel
-    yield assertEquals(count, 1)
+    yield
+      assertEquals(count, 1)
+      assertEquals(records.size, 1)
 
   test("fix② plugin-side JSON-RPC error ends failed and reaches model as failed tool result"):
     for
       failure <- IO.pure(JsonRpcResponse(id = Json.fromInt(2), error = Some(JsonRpcError(-32000, "smtp reset"))))
-      (store, client, _) <- setup(onCardAction = IO.pure(failure))
-      fiber <- runTool(store, client).start
+      (store, client, _, coordinator) <- setup(onCardAction = IO.pure(failure))
+      fiber <- runTool(coordinator, client).start
       card <- pendingCard(store)
       outcome <- store.submitUserAction(card.requestId, sessionId, "confirm", Map.empty)
       toolResult <- fiber.joinWithNever
@@ -180,38 +220,51 @@ class McpCardLifecycleSpec extends CatsEffectSuite:
   test("fix② timeout in mcp/card_action is returned as failure"):
     for
       never <- Deferred[IO, JsonRpcResponse]
-      (store, client, _) <- setup(onCardAction = never.get)
-      fiber <- runTool(store, client).start
+      (store, client, _, coordinator) <- setup(onCardAction = never.get, actionTimeout = Some(200.millis))
+      fiber <- runTool(coordinator, client).start
       card <- pendingCard(store)
-      _ <- fiber.cancel
-      result <- client.sendCardAction(
-        card.card.cardId,
-        card.toolName,
-        "confirm",
-        card.card.initialValues,
-        McpCardDiff.empty,
-        card.originalArguments
+      outcome <- store.submitUserAction(card.requestId, sessionId, "confirm", Map.empty).timeout(2.seconds)
+      toolResult <- fiber.joinWithNever.timeout(2.seconds)
+      record <- store.getCard(card.requestId)
+    yield
+      assertEquals(outcome.toOption.map(_.record.status), Some("failed"))
+      assert(
+        outcome.toOption
+          .flatMap(_.record.resultSummary)
+          .exists(text => text.contains("timed out") || text.contains("超时"))
       )
-    yield assert(result.isLeft)
+      assert(
+        toolResult.swap.toOption.exists(error => error.message.contains("timed out") || error.message.contains("超时"))
+      )
+      assertEquals(record.map(_.status), Some("failed"))
 
-  test("fix② negative control: successful plugin action remains confirmed"):
+  test("fix② negative control: same-process action completes and non-pending resubmission is rejected"):
     for
-      (store, client, _) <- setup()
-      fiber <- runTool(store, client).start
+      (store, client, _, coordinator) <- setup()
+      fiber <- runTool(coordinator, client).start
       card <- pendingCard(store)
       outcome <- store.submitUserAction(card.requestId, sessionId, "confirm", Map.empty)
       result <- fiber.joinWithNever
+      repeated <- store.submitUserAction(card.requestId, sessionId, "confirm", Map.empty)
     yield
       assertEquals(outcome.toOption.map(_.record.status), Some("confirmed"))
+      assertEquals(outcome.toOption.map(_.wasPostRestart), Some(false))
+      assert(repeated.isLeft)
       assert(result.isRight)
 
   test("fix③ interrupt invalidates unconsumed pending cards and ends tool call"):
     for
-      (store, client, _) <- setup()
-      fiber <- runTool(store, client).start
+      (store, client, _, coordinator) <- setup()
+      fiber <- runTool(coordinator, client).start
       card <- pendingCard(store)
       count <- store.invalidatePendingForSession(sessionId, "turn-interrupted")
-      result <- fiber.joinWithNever
+      result <- fiber.joinWithNever.timeout(2.seconds).handleErrorWith { _ =>
+        store
+          .cardsForSession(sessionId)
+          .flatMap(cards =>
+            IO.raiseError(new RuntimeException(s"tool did not finish after invalidation; store snapshot=$cards"))
+          )
+      }
       record <- store.getCard(card.requestId)
     yield
       // 负控：撤掉 invalidation 实现后 status/count/tool-result 均翻红。
@@ -225,19 +278,28 @@ class McpCardLifecycleSpec extends CatsEffectSuite:
       started <- Deferred[IO, Unit]
       release <- Deferred[IO, JsonRpcResponse]
       gate = started.complete(()).void *> release.get
-      (store, client, _) <- setup(onCardAction = gate)
-      fiber <- runTool(store, client).start
+      (store, client, _, coordinator) <- setup(onCardAction = gate)
+      fiber <- runTool(coordinator, client).start
       card <- pendingCard(store)
       action <- store.submitUserAction(card.requestId, sessionId, "confirm", Map.empty).start
-      _ <- started.get
-      _ <- fiber.cancel
-      count <- store.invalidatePendingForSession(sessionId, "turn-interrupted")
-      _ <- release.complete(JsonRpcResponse(id = Json.fromInt(2), result = Some(Json.obj(
-        "content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> "messageId=42".asJson))
-      ))))
-      outcome <- action.joinWithNever
+      _ <- started.get.timeout(2.seconds)
+      _ <- store.interruptSession(sessionId, "turn-interrupted")
+      during <- store.getCard(card.requestId)
+      _ <- release.complete(
+        JsonRpcResponse(
+          id = Json.fromInt(2),
+          result = Some(
+            Json.obj(
+              "content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> "messageId=42".asJson))
+            )
+          )
+        )
+      )
+      outcome <- action.joinWithNever.timeout(2.seconds)
       record <- store.getCard(card.requestId)
+      _ <- fiber.cancel
     yield
-      assertEquals(count, 0, "accepted action stays reserved through interrupt")
+      assertEquals(during.map(_.interrupted), Some(true), "accepted action is marked interrupted before result")
+      assertEquals(during.map(_.status), Some("pending"), "accepted action remains reserved")
       assertEquals(record.map(_.status), Some("confirmed"))
-      assert(outcome.toOption.exists(_.wasPostRestart), "no consumer: route must persist a system receipt")
+      assert(outcome.toOption.exists(_.unconsumed), "no consumer: route must persist a system receipt")
