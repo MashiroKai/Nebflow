@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "change": "neblink-rest-netlayer",
+  "mappings": [
+    {
+      "requirement": "NEBLINK-REST-REQ-001",
+      "scenario": "NEBLINK-REST-SCN-001",
+      "implementation": ["src/main/scala/nebflow/net/HttpFaces.scala", "src/main/scala/nebflow/neblink/core/NeblinkClient.scala", "src/main/scala/nebflow/gateway/NeblinkRoutes.scala", "src/main/scala/nebflow/net/NetLayerDiagnostics.scala"],
+      "tests": [{"path": "src/test/scala/nebflow/net/NeblinkRestNetLayerSpec.scala", "name": "NeblinkRestNetLayerSpec"}]
+    },
+    {
+      "requirement": "NEBLINK-REST-REQ-001",
+      "scenario": "NEBLINK-REST-SCN-002",
+      "implementation": ["src/main/scala/nebflow/net/HttpFaces.scala"],
+      "tests": [{"path": "src/test/scala/nebflow/net/NeblinkRestNetLayerSpec.scala", "name": "NeblinkRestNetLayerSpec"}]
+    }
+  ]
+}
