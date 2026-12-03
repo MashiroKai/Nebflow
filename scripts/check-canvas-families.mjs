@@ -102,6 +102,7 @@ const FAMILIES = [
   { family: 'takeover-pan', to: 'shared-glass-round' },
   { family: 'takeover-keyboard', to: 'shared-glass-round' },
   { family: 'takeover-finish', to: 'shared-glass-round' },
+  { family: 'bot-fab-btn', to: 'companion' },
 ];
 
 // ── 态层**未覆盖**族（本批实测：既不在三份共享态层文件的状态选择器里、族内也
@@ -117,6 +118,7 @@ const KNOWN_UNCOVERED = {
   'mf-cv-close': '非独立面：js/mobile/navController.js 发射点为 "mf-cv-close g2-fab"，态层由 g2-fab（.ds-btn 参考实现）供给。',
   'mf-cv-stack': '非独立面：js/mobile/navController.js 发射点为 "mf-cv-stack g2-fab"，态层由 g2-fab（.ds-btn 参考实现）供给。',
   'mf-cv-star': '非独立面：js/mobile/navController.js 发射点为 "mf-cv-star g2-fab canvas-button"（手机工具条星标），态层由 g2-fab 供给；星形填充仅在 canvasFavorites.css 的 .mf-cv-star.is-on 补一条。',
+  'bot-fab-btn': '非独立面：js/botMode.js:738 发射点为 "canvas-button ask-fab-base bot-fab-btn"，态层由 ask-fab-base（css/glass.css 圆钮浮件档）供给。',
 };
 
 const failures = [];
@@ -207,7 +209,7 @@ const listMatch = /const REGISTERED_FAMILIES = \[([\s\S]*?)\];/.exec(gateSrc);
 if (!listMatch) { console.error('check-canvas-families: 取不到 check-canvas-buttons.mjs 的族名单'); process.exit(2); }
 const gateFamilies = [...listMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
 const mine = FAMILIES.map((f) => f.family);
-if (gateFamilies.length !== 33) failures.push(`族名单不是 33 个（实测 ${gateFamilies.length}）`);
+if (gateFamilies.length !== 34) failures.push(`族名单不是 34 个（实测 ${gateFamilies.length}）`);
 for (const f of gateFamilies) if (!mine.includes(f)) failures.push(`族 ${f} 在本台账里没有归宿`);
 for (const f of mine) if (!gateFamilies.includes(f)) failures.push(`本台账多出未登记族 ${f}`);
 if (new Set(mine).size !== mine.length) failures.push('本台账存在重复族名');
