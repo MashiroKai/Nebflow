@@ -26,6 +26,21 @@ import java.nio.file.attribute.PosixFilePermissions
  */
 class TokenCommandSpec extends FunSuite:
 
+  test("token ticket URL is a whole copyable loopback address and tracks the resolved port"):
+    val ticket = "STUB-TICKET-ONLY"
+    val urls = List(6138, 7341).map(port => TokenPrint.ticketUrl(port, ticket))
+    assertEquals(
+      urls,
+      List(
+        "http://127.0.0.1:6138/?ticket=STUB-TICKET-ONLY",
+        "http://127.0.0.1:7341/?ticket=STUB-TICKET-ONLY"
+      )
+    )
+    assert(urls.forall(_.startsWith("http://127.0.0.1:")))
+    assert(urls.forall(_.endsWith(ticket)))
+    assertEquals(urls.flatMap(_.split("\\n").toList).size, 2)
+    assert(!urls.exists(_.contains("/ ?ticket=")))
+
   // ── A. `sessions revoke` argument matrix (pure) ─────────────────────────
 
   test("--all alone => body {all:true}"):

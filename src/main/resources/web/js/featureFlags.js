@@ -164,6 +164,37 @@ export function voiceOrbMountable() {
 }
 
 /**
+ * botEnabled — 常驻 Bot / 临时会话（bot-v2 P0 批）**发布隐藏**开关
+ * （bot-release-hide 批，作者 2026-12-03 13:01 console 令逐字：「让bot功能发布的时候
+ * 隐藏 本地我们可以使用」）。
+ *
+ * 语义 = **入口全部下掉、能力一行不删**（封存 ≠ 剥除，形态照 `voiceEnabled()`）：
+ *   · 缺省（键缺席）= 封存：联系人页「Bot」段（入口行 + 行体 + 「新建」钮）、消息页
+ *     bot/临时会话行、两处右下 `+` 悬浮钮、会话头的「返回主会话」钮 / bot 头像 /
+ *     会话类型标（`#main[data-session-kind]`，手机返回钮与任务钮让位判据同源）
+ *     —— 一律不入 DOM 或保持 hidden；
+ *   · 显式 `"features": { "bot": true }` = 打开：射程内入口原样回来（P0 行为逐字，
+ *     含 FAB 气泡项、建 Bot 弹窗、资料卡、临时会话一键直达）。
+ *
+ * 形态 = 既有服务端配置通道（**不新增机制**）：<home>/nebflow.json 的 `features` 键经
+ * WS `configData` → `state.parsedConfig` 原样到达（`WebSocketRoutes getConfig` →
+ * `ConfigService.getConfig` per call）。与 `friendsEnabled()` 的唯一刻意差异：**不接**
+ * `__NEBFLOW_RELEASE__` 剥除分支 —— 作者机器跑的就是发布安装包（现 2026.12.02-beta.2），
+ * 「打包时去掉」会把恢复面一起砸掉；故封存姿态 dev/release 一致，产物内保留可打开的面。
+ * （同 `voiceEnabled()` 的结论：默认 OFF 已覆盖 release 面，无需另加剥除。）
+ *
+ * 本地打开（作者自用 / 开发）：<home>/nebflow.json 加 `"features": { "bot": true }`，
+ * 刷新页面即生效（本 boot 首帧 configData 一次性 latch，好友/语音同制，不热切换）。
+ *
+ * 封存 ≠ 删代码/删数据：`botMode.js` 全件、`contacts.js` bot 段、`messages.js` bot 行、
+ * `mobile/socialFaces.js` FAB 收编腿、后端 `BotRoutes`（`/api/bots*`）与 `BotStore`、
+ * bot/临时会话的 `sessionKind` 持久态、i18n 键、CSS 全部原样保留，打开即原样可用。
+ */
+export function botEnabled() {
+  return state.parsedConfig?.features?.bot === true; // 缺席 = 封存（默认 OFF）
+}
+
+/**
  * consoleInputMode — 控制台输入「忙时投递模式」（queuedirect 批，作者令
  * 2026-10-28 11:1x「取消我们的这个输入排队功能（不删代码）……改为，直接输入给你」；
  * 11:14 补充裁定「应该不会打断你的 llm 调用吧？效果就像是我们现在的立即发送一样」）。
