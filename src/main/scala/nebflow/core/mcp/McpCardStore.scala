@@ -33,6 +33,14 @@ trait McpCardCoordinator:
     submittedValues: Map[String, Json]
   ): IO[Either[String, McpCardStore.McpCardActionOutcome]]
 
+  /**
+   * 回合中断的单一原子收口：accepted 卡片保留并记录 interrupted=true；未 accepted 的
+   * pending 卡片置 invalidated。返回 invalidated 数量。动作回执稍后由 handler 写入系统行。
+   */
+  def interruptSession(sessionId: String, reason: String): IO[Int]
+
+  def invalidatePendingForSession(sessionId: String, reason: String): IO[Int] = interruptSession(sessionId, reason)
+
   def getCard(requestId: String): IO[Option[McpCardStore.McpCardRecord]]
 
   def reconcileOnBoot: IO[Unit]
@@ -56,7 +64,9 @@ object McpCardStore:
     isError: Boolean = false,
     createdAtMs: Long,
     expiresAtMs: Long,
-    resolvedAtMs: Option[Long] = None
+    resolvedAtMs: Option[Long] = None,
+    acceptedDecision: Option[String] = None,
+    interrupted: Boolean = false
   )
 
   object McpCardRecord:
@@ -66,7 +76,8 @@ object McpCardStore:
     record: McpCardRecord,
     resultText: String,
     isError: Boolean,
-    wasPostRestart: Boolean
+    wasPostRestart: Boolean,
+    unconsumed: Boolean = false
   )
 
   def unsafe(): McpCardStore =
@@ -200,6 +211,28 @@ class McpCardStore private (
   override def getCard(requestId: String): IO[Option[McpCardRecord]] =
     recordsRef.get.map(_.get(requestId))
 
+  def pendingCardsForSession(sessionId: String): IO[List[McpCardRecord]] =
+    recordsRef.get.map(_.values.filter(r => r.sessionId == sessionId && r.status == "pending").toList)
+
+  override def interruptSession(sessionId: String, reason: String): IO[Int] =
+    if sessionId.isEmpty then IO.pure(0)
+    else lock.permit.use { _ =>
+      recordsRef.get.flatMap { all =>
+        val pending = all.values.filter(r => r.status == "pending" &&
+          (r.sessionId == sessionId || r.rootSessionId == sessionId)).toList
+        val toInvalidate = pending.filter(_.acceptedDecision.isEmpty)
+        val toMarkInterrupted = pending.filter(_.acceptedDecision.nonEmpty)
+        def update(rec: McpCardRecord, next: McpCardRecord): IO[Unit] =
+          recordsRef.update(_ + (rec.requestId -> next)) *> persistRecord(next) *>
+            updateUiHistory(next, None) *> broadcastUpdate(next)
+        toMarkInterrupted.traverse_(rec => update(rec, rec.copy(interrupted = true))) *>
+          toInvalidate.traverse_(rec =>
+            update(rec, rec.copy(status = "invalidated", resultSummary = Some("回合已中断，卡片已失效；动作未执行"),
+              isError = true, resolvedAtMs = Some(System.currentTimeMillis())))
+          ).as(toInvalidate.size)
+      }
+    }
+
   override def awaitCard(
     serverId: String,
     toolName: String,
@@ -238,10 +271,9 @@ class McpCardStore private (
       _ <- ctx.wsSend match
         case Some(send) => send(liveFrame).handleErrorWith(_ => IO.unit)
         case None => eventSinkOpt.traverse_(_.broadcast(liveFrame).handleErrorWith(_ => IO.unit))
-      outcome <- deferred.get.timeoutTo(
-        card.timeoutSec.seconds,
-        expireCard(requestId, Some(client), effectiveStore)
-      )
+      outcome <- deferred.get
+        .timeoutTo(card.timeoutSec.seconds, expireCard(requestId, Some(client), effectiveStore))
+        .onCancel(waitersRef.update(_ - requestId))
       _ <- waitersRef.update(_ - requestId)
     yield outcome
 
@@ -257,6 +289,16 @@ class McpCardStore private (
         case Some(rec) if rec.status != "pending" =>
           val msg = rec.resultSummary.getOrElse(s"MCP card already ${rec.status}")
           IO.pure(if rec.isError then Left(ToolError(msg)) else Right(msg))
+        case Some(rec) if rec.acceptedDecision.nonEmpty =>
+          val summary = "作者已确认，但回合中断或实例重启，动作结果未记录（unknown-outcome）"
+          val updated = rec.copy(status = "failed", resultSummary = Some(summary), isError = true,
+            resolvedAtMs = Some(System.currentTimeMillis()))
+          for
+            _ <- recordsRef.update(_ + (requestId -> updated))
+            _ <- persistRecord(updated)
+            _ <- updateUiHistory(updated, storeOpt)
+            _ <- broadcastUpdate(updated)
+          yield Left(ToolError(summary))
         case Some(rec) =>
           val resolvedClientIO = clientOpt.fold(
             clientLookup(rec.serverId).map(_.orElse(McpClientRegistry.get(rec.serverId)))
@@ -312,17 +354,20 @@ class McpCardStore private (
             IO.pure(Left(s"未找到卡片：$requestId"))
           case Some(rec) if rec.sessionId != sessionId && rec.rootSessionId != sessionId =>
             IO.pure(Left("无权操作其他会话的卡片"))
-          case Some(rec) if rec.status != "pending" =>
-            IO.pure(Left(s"卡片已处于终态（${rec.status}），不可重复提交"))
+          case Some(rec) if rec.status != "pending" || rec.acceptedDecision.nonEmpty =>
+            IO.pure(Left(s"卡片已处于终态或动作已接受（${rec.status}），不可重复提交"))
           case Some(rec) if System.currentTimeMillis() > rec.expiresAtMs =>
-            // Release lock semantics avoided by updating inline; mark expired directly
             IO.pure(Left("卡片已超时过期"))
           case Some(rec) =>
             McpCardProtocol.validateAndComputeDiff(rec.card, submittedValues, decision) match
               case Left(validationErr) =>
                 IO.pure(Left(validationErr))
               case Right((finalValues, diff)) =>
+                val accepted = rec.copy(acceptedDecision = Some(decision), finalValues = Some(finalValues), diff = Some(diff))
                 for
+                  // Idempotency and crash recovery: persist acceptance before the plugin side effect.
+                  _ <- recordsRef.update(_ + (requestId -> accepted))
+                  _ <- persistRecord(accepted)
                   cOpt <- clientLookup(rec.serverId).map(_.orElse(McpClientRegistry.get(rec.serverId)))
                   actionRes <- cOpt match
                     case None if decision == "cancel" => IO.pure(Right(("用户已取消", false)))
@@ -338,23 +383,24 @@ class McpCardStore private (
                       )
                   res <- actionRes match
                     case Left(errMsg) =>
-                      IO.pure(Left(s"插件执行失败：$errMsg"))
-                    case Right((resultText, isErr)) =>
-                      val now = System.currentTimeMillis()
-                      val nextStatus = if decision == "confirm" then "confirmed" else "cancelled"
                       val summary =
-                        if resultText.nonEmpty then resultText
-                        else if nextStatus == "confirmed" then "已确认执行"
-                        else "已取消"
-                      val updated = rec.copy(
-                        status = nextStatus,
-                        decision = Some(decision),
-                        finalValues = Some(finalValues),
-                        diff = Some(diff),
-                        resultSummary = Some(summary),
-                        isError = isErr,
-                        resolvedAtMs = Some(now)
-                      )
+                        if decision == "cancel" then s"用户已取消，但取消通知未送达插件：$errMsg"
+                        else s"插件执行失败：$errMsg"
+                      val updated = accepted.copy(status = "failed", decision = Some(decision),
+                        resultSummary = Some(summary), isError = true, resolvedAtMs = Some(System.currentTimeMillis()))
+                      for
+                        _ <- recordsRef.update(_ + (requestId -> updated))
+                        _ <- persistRecord(updated)
+                        _ <- updateUiHistory(updated, None)
+                        _ <- broadcastUpdate(updated)
+                        waiterOpt <- waitersRef.get.map(_.get(requestId))
+                        completedLive <- waiterOpt.traverse(_.complete(Left(ToolError(summary))))
+                      yield Right(McpCardActionOutcome(updated, summary, true, completedLive.isEmpty))
+                    case Right((resultText, isErr)) =>
+                      val nextStatus = if isErr then "failed" else if decision == "confirm" then "confirmed" else "cancelled"
+                      val summary = if resultText.nonEmpty then resultText else if nextStatus == "confirmed" then "已确认执行" else if nextStatus == "failed" then "插件执行失败" else "已取消"
+                      val updated = accepted.copy(status = nextStatus, decision = Some(decision),
+                        resultSummary = Some(summary), isError = isErr, resolvedAtMs = Some(System.currentTimeMillis()))
                       for
                         _ <- recordsRef.update(_ + (requestId -> updated))
                         _ <- persistRecord(updated)
@@ -363,8 +409,7 @@ class McpCardStore private (
                         waiterOpt <- waitersRef.get.map(_.get(requestId))
                         toolOutcome = if isErr then Left(ToolError(summary)) else Right(summary)
                         completedLive <- waiterOpt.traverse(_.complete(toolOutcome))
-                        wasPostRestart = completedLive.isEmpty
-                      yield Right(McpCardActionOutcome(updated, summary, isErr, wasPostRestart))
+                      yield Right(McpCardActionOutcome(updated, summary, isErr, completedLive.isEmpty))
                 yield res
         }
       }
@@ -373,7 +418,13 @@ class McpCardStore private (
     recordsRef.get.flatMap { all =>
       val now = System.currentTimeMillis()
       val pending = all.values.filter(_.status == "pending").toList
-      pending.traverse_ { rec =>
+      val accepted = all.values.filter(r => r.status == "pending" && r.acceptedDecision.nonEmpty).toList
+      accepted.traverse_(rec =>
+        val summary = "作者已确认，但回合中断或实例重启，动作结果未记录（unknown-outcome）"
+        val updated = rec.copy(status = "failed", resultSummary = Some(summary), isError = true, resolvedAtMs = Some(now))
+        recordsRef.update(_ + (rec.requestId -> updated)) *> persistRecord(updated) *>
+          updateUiHistory(updated, None) *> broadcastUpdate(updated)
+      ) *> pending.filter(_.acceptedDecision.isEmpty).traverse_ { rec =>
         val remainingMs = rec.expiresAtMs - now
         if remainingMs <= 0 then expireCard(rec.requestId, None).void
         else (IO.sleep(remainingMs.millis) *> expireCard(rec.requestId, None).void).start.void
