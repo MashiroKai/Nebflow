@@ -153,7 +153,10 @@ class McpClient(serverId: String, transport: McpTransport, callTimeout: Option[F
               case Some(err) => Left(s"[MCP Error ${err.code}] ${err.message}")
               case None => Left("Empty mcp/card_action response")
       }
-      .handleError(e => Left(s"mcp/card_action failed: ${e.getMessage}"))
+      .handleError {
+        case _: java.util.concurrent.TimeoutException => Left(s"mcp/card_action timed out after $actionCeiling")
+        case e => Left(s"mcp/card_action failed: ${e.getMessage}")
+      }
   end sendCardAction
 
   def close(): IO[Unit] = transport.close()
