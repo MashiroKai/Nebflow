@@ -1144,8 +1144,14 @@ async function afterSuite(browser, base) {
       const gapOk = entry.gap === 8;
       check(`W2c sibling gap = activity-bar gap (${tag})`, gapOk, `gap=${entry.gap}px`);
 
-      if (theme === 'light' && locale === 'zh-CN') await shot(page, 'after-1440-light');
-      if (theme === 'dark' && locale === 'zh-CN') await shot(page, 'after-1440-dark');
+      if (theme === 'light' && locale === 'zh-CN') {
+        check('CAPTURE social panel is visible before screenshot', await page.locator('#social-overlay.on').isVisible(), 'social overlay open');
+        await shot(page, 'after-1440-light');
+      }
+      if (theme === 'dark' && locale === 'zh-CN') {
+        check('CAPTURE social panel is visible before screenshot', await page.locator('#social-overlay.on').isVisible(), 'social overlay open');
+        await shot(page, 'after-1440-dark');
+      }
       await ctx.close();
     }
   }
@@ -3362,7 +3368,11 @@ async function scanAuthGateSuite(browser, base) {
 }
 
 async function sidecarGuideSuite(browser, base) {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  const theme = process.env.SOCIAL_CAPTURE_THEME === 'dark' ? 'dark' : 'light';
+  const viewport = process.env.SOCIAL_CAPTURE_VIEWPORT === 'mobile'
+    ? { width: 375, height: 812 }
+    : { width: 1440, height: 900 };
+  const ctx = await browser.newContext({ viewport, colorScheme: theme });
   const page = await ctx.newPage();
   await boot(page, { locale: 'zh-CN' });
   await page.addInitScript(({ url }) => {
@@ -3385,11 +3395,14 @@ async function sidecarGuideSuite(browser, base) {
     const card = document.querySelector('.social-card[data-channel="weixin-ilink"]');
     return !!card && card.innerText.includes('Node.js');
   }, undefined, { timeout: 8000 });
+  const panelVisible = await page.locator('#social-overlay.on').isVisible();
+  const guidanceVisible = await page.locator('.social-card[data-channel="weixin-ilink"] [data-scan-status]').isVisible();
   const text = await page.locator('.social-card[data-channel="weixin-ilink"]').innerText();
   const retryVisible = await page.locator('.social-card[data-channel="weixin-ilink"] [data-scan-retry]').isVisible();
   check('SAG-4 sidecar 缺席显示具体说明和重试入口',
-    text.includes('当前环境未检测到 Node.js') && text.includes('tools/weixin-sidecar/shim.mjs') && retryVisible, text);
-  await shot(page, 'sidecar-missing-light');
+    panelVisible && guidanceVisible && text.includes('当前环境未检测到 Node.js') && text.includes('tools/weixin-sidecar/shim.mjs') && retryVisible, text);
+  if (!panelVisible || !guidanceVisible || !retryVisible) throw new Error('SAG4 screenshot withheld: social panel or guidance is not visible');
+  await shot(page, `sidecar-missing-${viewport.width}-${theme}`);
   apiState.scan.failSidecar = false;
   await ctx.close();
 }
