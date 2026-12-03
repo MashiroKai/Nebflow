@@ -155,7 +155,10 @@ export function openPopArtifact(filePath, title, device, srcPath) {
   const detail = {
     id: remote ? `remote:${device}:${sourcePath}` : 'file:' + filePath,
     title: title || fileName,
-    itemType: /\.(md|markdown)$/i.test(sourcePath) ? 'markdown' : /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(sourcePath) ? 'image' : '',
+    // Local files need the empty-type dispatch contract: Canvas then reads the
+    // bytes through pop.readFile / the ticketed optimistic opener. A guessed
+    // Markdown/image type with empty content bypasses both paths and renders blank.
+    itemType: remote ? (/\.(md|markdown)$/i.test(sourcePath) ? 'markdown' : /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(sourcePath) ? 'image' : '') : '',
     content: '',
     absPath: remote ? null : filePath,
     pinned: true,
