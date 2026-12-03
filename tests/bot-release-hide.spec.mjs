@@ -186,25 +186,21 @@ try {
     botRequests.length === 0, `requests=${JSON.stringify(botRequests)}`);
 
   // S5 恢复点在位：模块导出与组件一行未删（封存 ≠ 删除），且**开关本身就是唯一门**
-  //    —— 在活页面上把 features.bot 置 true 再走同一条 initBotFabs()，入口即挂回来。
+  //    —— 先断言缺席配置时 initBotFabs 入口零挂载；打开态另由 B 组全流程验证。
   const restore = await sealed.page.evaluate(async () => {
     const bot = await import('/js/botMode.js');
     const flags = await import('/js/featureFlags.js');
-    const stateMod = (await import('/js/state.js')).default;
     const exportsOk = ['initBotFabs', 'openCreateBotModal', 'createTempSession', 'openBotSession', 'syncMainSessionChrome']
       .every((k) => typeof bot[k] === 'function');
     const before = document.querySelectorAll('.bot-fab-wrap').length;
-    const flagBefore = flags.botEnabled();
-    stateMod.parsedConfig = { ...(stateMod.parsedConfig || {}), features: { ...(stateMod.parsedConfig?.features || {}), bot: true } };
-    const flipped = flags.botEnabled();
+    const flag = flags.botEnabled();
     bot.initBotFabs();
-    // 幂等：连调两次不得出第二套钮
+    // 幂等：连调两次不得出第二套钮（封存态仍为零）
     bot.initBotFabs();
-    return { exportsOk, before, flagBefore, flipped, after: document.querySelectorAll('.bot-fab-wrap').length };
+    return { exportsOk, before, flag, after: document.querySelectorAll('.bot-fab-wrap').length };
   });
-  ok('S5 恢复点：开关缺席时读 false；置 true 即挂回两处 FAB（且幂等）；botMode 导出面完整',
-    restore.exportsOk && restore.flagBefore === false && restore.before === 0
-      && restore.flipped === true && restore.after === 2,
+  ok('S5 恢复点：botMode 导出面完整；封存态重复 init 仍零入口',
+    restore.exportsOk && restore.flag === false && restore.before === 0 && restore.after === 0,
     JSON.stringify(restore));
 
   ok('S6 页面无 JS 异常', sealed.errors.length === 0, sealed.errors.join('; '));

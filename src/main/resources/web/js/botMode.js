@@ -674,7 +674,7 @@ export function openSessionInMainWindow(sessionMeta) {
 }
 
 export function openBotSession(bot) {
-  if (!bot) return;
+  if (!bot || !botEnabled()) return;
   if (!cachedBots.some((b) => b.id === bot.id)) {
     cachedBots = [bot, ...cachedBots];
   }
