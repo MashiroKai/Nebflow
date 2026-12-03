@@ -95,6 +95,7 @@ export function imageCandidates(ref, docDir, vaultRoot, remotePointer = null) {
   // Relative references are confined to the source document tree; reject traversal,
   // encoded traversal, absolute paths, backslash paths and NUL before any fallback.
   const rawPath = src.split(/[?#]/, 1)[0];
+  if (rawPath.includes('\\\\') || rawPath.includes('\\0') || /%(?:2f|5c|00)/i.test(rawPath)) return [];
   const decoded = (() => { try { return decodeURIComponent(rawPath.replace(/\\+/g, '%2B')); } catch { return rawPath; } })();
   const decodedPath = decoded.replace(/\\/g, '/');
   if (src.includes('\0') || /%00/i.test(src) || decodedPath.split('/').includes('..')) return [];
