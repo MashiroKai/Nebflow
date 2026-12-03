@@ -236,7 +236,8 @@ class PerceptionCoreSpec extends FunSuite:
     // 平台能力前提不成立时按 SecretsStoreSpec.posixOnly 先例 honest-skip（不弱化断言）。
     assume(
       try
-        Files.createSymbolicLink((root / "accounts.json").toNIO, outside); Files.delete((root / "accounts.json").toNIO);
+        Files.createSymbolicLink((root / "accounts.json").toNIO, outside)
+        Files.delete((root / "accounts.json").toNIO)
         true
       catch case _: java.nio.file.FileSystemException | _: UnsupportedOperationException => false,
       "file symbolic-link creation unavailable on this host (unprivileged Windows)"

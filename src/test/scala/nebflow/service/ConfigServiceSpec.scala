@@ -606,14 +606,23 @@ class ConfigServiceSpec extends FunSuite:
 
   test("keep-warm toggle write persists mode while preserving unrelated cache settings") {
     val path = PathUtil.dataRoot / nebflow.shared.Branding.configFileName
-    os.write.over(path, """{"cacheGovernance":{"pricingByModel":[],"keepWarm":{"mode":"shadow"},"coldPreCompact":{"enabled":false}},"other":true}""")
+    os.write.over(
+      path,
+      """{"cacheGovernance":{"pricingByModel":[],"keepWarm":{"mode":"shadow"},"coldPreCompact":{"enabled":false}},"other":true}"""
+    )
     ConfigService.setKeepWarmEnabled(true).unsafeRunSync()
     val on = parse(os.read(path)).toOption.get
-    assertEquals(on.hcursor.downField("cacheGovernance").downField("keepWarm").get[String]("mode").toOption, Some("active"))
+    assertEquals(
+      on.hcursor.downField("cacheGovernance").downField("keepWarm").get[String]("mode").toOption,
+      Some("active")
+    )
     assertEquals(on.hcursor.downField("other").as[Boolean].toOption, Some(true))
     ConfigService.setKeepWarmEnabled(false).unsafeRunSync()
     val off = parse(os.read(path)).toOption.get
-    assertEquals(off.hcursor.downField("cacheGovernance").downField("keepWarm").get[String]("mode").toOption, Some("shadow"))
+    assertEquals(
+      off.hcursor.downField("cacheGovernance").downField("keepWarm").get[String]("mode").toOption,
+      Some("shadow")
+    )
   }
 
   // ── cfgwrite ⑤（2026-12-01）：prune 配额不数写残迹 tmp ─────────────────────
