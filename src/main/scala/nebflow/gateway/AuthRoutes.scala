@@ -59,7 +59,7 @@ private[gateway] object AuthRoutes:
    * switch-account landing continuation (`/auth/logged-out`) both call this,
    * so a switch continuation can never drift from a normal login (same
    * redirect URI, same PKCE parameters, same prompt mapping — `forceLogin`
-   * ⇒ `prompt="login consent"`, the forced-fresh-login semantic the
+   * ⇒ `prompt="login"`, the forced-fresh-login semantic the
    * switch-account path requires).
    *
    * `provider` (social one-click leg, 2026-10-15 login-card batch): the
@@ -72,14 +72,14 @@ private[gateway] object AuthRoutes:
    *      [[LogtoAuthCode.authorizeUrl]]);
    *   2. forced-fresh-login prompt (`forceLogin` semantics): the CALLER
    *      passes forceLogin=true with a provider, keeping the website-face
-   *      guardrail (quick social entry ⇒ prompt "login consent", the
+   *      guardrail (quick social entry ⇒ prompt "login", the
    *      automaticAccountLinking silent-merge guardrail, fix-plan §7.3).
    * The social leg changes NOTHING downstream: the same loopback callback,
    * the same `handleAuthCallback` code exchange, the same register+persist
    * enrollment — provider identity is gone after the OIDC round-trip.
    */
   private[gateway] def loginPrompt(forceLogin: Boolean, automatic: Boolean): String =
-    if forceLogin then "login consent" else if automatic then "" else "consent"
+    if forceLogin then "login" else if automatic then "" else "consent"
 
   private[gateway] def beginPkceLogin(
     ms: NeblinkService,
