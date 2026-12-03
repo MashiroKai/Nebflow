@@ -793,9 +793,9 @@ export function initBotFabs() {
       syncMainSessionChrome();
       if (botEnabled()) {
         initBotFabs();
-        window.dispatchEvent(new CustomEvent('bot-feature-enabled'));
+        emit(window, EVENTS.BOT_FEATURE_ENABLED);
       } else {
-        window.dispatchEvent(new CustomEvent('bot-feature-disabled'));
+        emit(window, EVENTS.BOT_FEATURE_DISABLED);
       }
     });
   }

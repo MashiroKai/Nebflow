@@ -1454,8 +1454,8 @@ export function initContacts() {
   });
 
   window.addEventListener('bot-list-changed', () => { if (botEnabled()) void refreshBots(); });
-  window.addEventListener('bot-feature-enabled', () => { void refreshBots(); render(); });
-  window.addEventListener('bot-feature-disabled', () => { botsCache = []; setCachedBots([]); render(); });
+  window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => { void refreshBots(); render(); });
+  window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => { botsCache = []; setCachedBots([]); render(); });
 
   render();
   void refreshBots();
