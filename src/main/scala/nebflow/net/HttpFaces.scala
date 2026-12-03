@@ -142,6 +142,143 @@ object HttpFaces:
   private val sttpBackends = new ConcurrentHashMap[HttpPolicy, SyncBackend]()
   private val registeredPolicies = new ConcurrentHashMap[String, HttpPolicy]()
   private val constructions = new AtomicLong(0L)
+  private val httpLegStats = new ConcurrentHashMap[String, HttpLegStats]()
+
+  private final class HttpLegStats:
+    val directSuccess = new AtomicLong(0L)
+    val directFailure = new AtomicLong(0L)
+    val proxySuccess = new AtomicLong(0L)
+    val proxyFailure = new AtomicLong(0L)
+    @volatile var currentLeg: String = "direct"
+    @volatile var lastSwitch: String = "-"
+    @volatile var streak: Int = 0
+    @volatile var proxyStreak: Int = 0
+    @volatile var fallbackUntilMs: Long = 0L
+    @volatile var proxyAvailable: Boolean = false
+
+  private val neblinkDirectPolicy = HttpPolicy("neblink-link-client", 15.seconds)
+  private val neblinkProxyPolicy = HttpPolicy("neblink-link-client-proxy", 2.seconds, HttpProxyFace.Bypass)
+
+  private def proxyPolicy(endpoint: ProxyEndpoint): HttpPolicy =
+    HttpPolicy(
+      "neblink-link-client-proxy",
+      2.seconds,
+      HttpProxyFace.Explicit(endpoint.host, endpoint.port)
+    )
+  private val httpFacesLogger = nebflow.shared.NebflowLogger.forName("nebflow.net")
+  private def statsFor(name: String): HttpLegStats = httpLegStats.computeIfAbsent(name, _ => new HttpLegStats)
+
+  private def connectionFailure(e: Throwable): Boolean = e match
+    case _: java.net.http.HttpConnectTimeoutException | _: java.net.ConnectException => true
+    case _ => false
+
+  private def withTimeout(request: java.net.http.HttpRequest, ms: Long): java.net.http.HttpRequest =
+    java.net.http.HttpRequest.newBuilder(request, (k, v) => true).timeout(Duration.ofMillis(ms)).build()
+
+  /** 直连优先、可用时 2s 建连预算；整个 REST 请求共享 10s deadline。 */
+  def neblinkRestSend(
+    request: java.net.http.HttpRequest,
+    handler: java.net.http.HttpResponse.BodyHandler[String],
+    totalTimeoutMs: Long,
+    idempotent: Boolean
+  ): java.net.http.HttpResponse[String] =
+    val stats = statsFor(neblinkDirectPolicy.name)
+    val started = System.nanoTime()
+    val proxyEndpoint = nebflow.net.ProxyResolver.production().resolve
+    val hasProxy = proxyEndpoint.isDefined
+    stats.proxyAvailable = hasProxy
+    val inCooldown = stats.fallbackUntilMs > System.currentTimeMillis()
+    val directBudget = if hasProxy then 2000L else 15000L
+    def remaining = math.max(1L, totalTimeoutMs - (System.nanoTime() - started) / 1000000L)
+    def run(client: HttpClient, budget: Long) = client.send(withTimeout(request, math.min(remaining, budget)), handler)
+    def recordProxyFailure(e: Exception): Unit =
+      stats.proxyFailure.incrementAndGet()
+      stats.proxyStreak += 1
+      if stats.proxyStreak >= 2 then
+        stats.fallbackUntilMs = System.currentTimeMillis() + 300000L
+        stats.lastSwitch = s"proxy-circuit-open:${e.getClass.getSimpleName}"
+      httpFacesLogger.warn(
+        s"[net-layer] channel=neblink-link-client leg=proxy phase=connect error=${e.getClass.getSimpleName} elapsedMs=${(System.nanoTime() - started) / 1000000L} switched=false reason=proxy-failure"
+      )
+    def runProxy(): java.net.http.HttpResponse[String] =
+      if remaining <= 0 then throw new java.net.http.HttpTimeoutException("NebLink REST total deadline exceeded")
+      if stats.proxyStreak >= 2 && stats.fallbackUntilMs > System.currentTimeMillis() then
+        throw new java.io.IOException("NebLink REST proxy backup circuit open")
+      try
+        val endpoint = proxyEndpoint.getOrElse(throw new java.io.IOException("NebLink REST proxy unavailable"))
+        val response = run(httpClient(proxyPolicy(endpoint)), 2000L)
+        stats.proxySuccess.incrementAndGet()
+        stats.proxyStreak = 0
+        stats.currentLeg = "proxy"
+        response
+      catch
+        case e: Exception =>
+          recordProxyFailure(e)
+          throw e
+    def runDirect(): java.net.http.HttpResponse[String] =
+      try
+        val response = run(httpClient(neblinkDirectPolicy), directBudget)
+        stats.directSuccess.incrementAndGet()
+        stats.streak = 0
+        if inCooldown then
+          stats.currentLeg = "direct"
+          stats.lastSwitch = "direct-probe-success"
+          stats.fallbackUntilMs = 0L
+          httpFacesLogger.info(
+            "[net-layer] channel=neblink-link-client switched=direct reason=probe-recovered elapsedMs=" + (System
+              .nanoTime() - started) / 1000000L
+          )
+        else stats.currentLeg = "direct"
+        response
+      catch
+        case e: Exception =>
+          if connectionFailure(e) then
+            stats.directFailure.incrementAndGet()
+            stats.streak += 1
+            if stats.streak >= 2 && hasProxy then
+              httpFacesLogger.warn(
+                s"[net-layer] channel=neblink-link-client leg=direct phase=connect error=${e.getClass.getSimpleName} elapsedMs=${(System.nanoTime() - started) / 1000000L} switched=true reason=direct-connect-failure"
+              )
+              stats.lastSwitch = s"direct-connect-failure:${e.getClass.getSimpleName}"
+              val response = runProxy()
+              stats.fallbackUntilMs = System.currentTimeMillis() + 300000L
+              response
+            else throw e
+          else if idempotent && hasProxy && remaining > 0 then runProxy()
+          else throw e
+    if inCooldown then
+      try runDirect()
+      catch case e: Exception if connectionFailure(e) && hasProxy => runProxy()
+    else runDirect()
+
+  /** NetLayer 诊断行。 */
+  def neblinkRestLegFact: NetLayerDiagnostics.LegFact =
+    val s = statsFor(neblinkDirectPolicy.name)
+    NetLayerDiagnostics.LegFact(
+      policy = neblinkDirectPolicy.name,
+      legs = s"direct(bypass),proxy(${if s.proxyAvailable then "available" else "unavailable"})",
+      currentLeg = s.currentLeg,
+      viaProxy = if s.currentLeg == "proxy" then "configured-proxy" else "-",
+      fallback =
+        if s.fallbackUntilMs > System.currentTimeMillis() then "active"
+        else "idle",
+      streak = s.streak + s.proxyStreak,
+      directSuccess = s.directSuccess.get(),
+      directFailure = s.directFailure.get(),
+      proxySuccess = s.proxySuccess.get(),
+      proxyFailure = s.proxyFailure.get(),
+      lastSwitch = s.lastSwitch
+    )
+
+  def neblinkRestLastSwitch: String = statsFor(neblinkDirectPolicy.name).lastSwitch
+
+  def neblinkRestSuccessCounts: (Long, Long) =
+    val s = statsFor(neblinkDirectPolicy.name)
+    (s.directSuccess.get(), s.proxySuccess.get())
+
+  def neblinkRestFailureCounts: (Long, Long) =
+    val s = statsFor(neblinkDirectPolicy.name)
+    (s.directFailure.get(), s.proxyFailure.get())
 
   private def proxyFaceShape(face: HttpProxyFace): String = face match
     case HttpProxyFace.Bypass => "bypass"
@@ -170,6 +307,8 @@ object HttpFaces:
           streak = 0
         )
       }
+      .filterNot(_.policy == neblinkDirectPolicy.name)
+      .prepended(neblinkRestLegFact)
       .sortBy(_.policy)
 
   /**
