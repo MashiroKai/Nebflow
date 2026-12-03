@@ -5,6 +5,7 @@ import { authHeaders } from './flowHelpers.js';
 import { setCard, setGroup, setRow } from './settingsRows.js';
 import { toggleHTML, setToggleState } from './toggle.js';
 import { pushLayer, popLayer } from './focusTrap.js';
+import { setHtmlTree } from './dom.js';
 
 let migState = {
   loaded: false,
@@ -191,7 +192,7 @@ function ensureOverlay(id, html) {
     ov.className = 'ds-overlay ds-overlay--top mig-overlay';
     document.body.appendChild(ov);
   }
-  ov.innerHTML = html;
+  setHtmlTree(ov, html);
   return ov;
 }
 
@@ -270,7 +271,9 @@ export function openExportModal() {
         submitBtn.textContent = t('migration.exportStartBtn');
         return;
       }
-      ov.querySelector('#mig-export-body').innerHTML = `
+      const exportBody = ov.querySelector('#mig-export-body');
+      if (exportBody) {
+        setHtmlTree(exportBody, `
         <div class="mig-success-box">
           <div class="mig-field-label">${escHtml(t('migration.exportDoneTitle'))}</div>
           <div class="mig-hint">${escHtml(t('migration.exportDoneDesc'))}</div>
@@ -278,7 +281,8 @@ export function openExportModal() {
         </div>
         <div class="mig-modal-actions" style="margin-top:14px">
           <button type="button" class="cfg-btn cfg-btn-primary set-btn" id="mig-export-done-close">${escHtml(t('migration.close'))}</button>
-        </div>`;
+        </div>`);
+      }
       ov.querySelector('#mig-export-done-close').addEventListener('click', close);
     } catch (e) {
       errEl.textContent = String(e && e.message || e);
@@ -416,7 +420,9 @@ export function openImportModal() {
            <ul class="mig-conflicts-list">${conflicts.slice(0, 20).map(c => `<li>${escHtml(c)}</li>`).join('')}</ul>`
         : `<div class="mig-hint" style="margin-top:6px">${escHtml(t('migration.noConflicts'))}</div>`;
 
-      ov.querySelector('#mig-import-body').innerHTML = `
+      const importBody = ov.querySelector('#mig-import-body');
+      if (importBody) {
+        setHtmlTree(importBody, `
         ${stepsHtml(3)}
         ${conflictsHtml}
         ${skipped.length > 0 ? `<div class="mig-hint">${escHtml(t('migration.skippedIdentical', { n: skipped.length }))}</div>` : ''}
@@ -429,7 +435,8 @@ export function openImportModal() {
         </div>
         <div class="mig-modal-actions" style="margin-top:14px">
           <button type="button" class="cfg-btn set-btn" id="mig-import-done-close">${escHtml(t('migration.close'))}</button>
-        </div>`;
+        </div>`);
+      }
 
       ov.querySelector('#mig-import-done-close').addEventListener('click', close);
       const copyBtn = ov.querySelector('#mig-copy-cmd');
@@ -515,7 +522,9 @@ export async function openPreviewModal() {
         </table>
       </div>`;
 
-    ov.querySelector('#mig-preview-body').innerHTML = `
+    const previewBody = ov.querySelector('#mig-preview-body');
+    if (previewBody) {
+      setHtmlTree(previewBody, `
       <div class="mig-preview-item" style="font-weight:600;margin-bottom:4px">
         <span>${escHtml(t('migration.retentionTitle'))}</span>
         <span>${totalCatFiles} · ${fmtBytes(totalCatBytes)}</span>
@@ -528,6 +537,7 @@ export async function openPreviewModal() {
         ${cats.map(c => `<div class="mig-preview-item"><span>${escHtml(c.category)}</span><span>${c.fileCount} · ${fmtBytes(c.totalBytes)}</span></div>`).join('')}
       </div>
       ${tierA.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewTierATitle'))} (${tierA.length})</div>${renderTable(tierA)}` : ''}
-      ${migState.allSessions && tierB.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewTierBTitle'))} (${tierB.length}) — ${escHtml(t('migration.previewTierBOn'))}</div>${renderTable(tierB)}` : ''}`;
+      ${migState.allSessions && tierB.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewTierBTitle'))} (${tierB.length}) — ${escHtml(t('migration.previewTierBOn'))}</div>${renderTable(tierB)}` : ''}`);
+    }
   } catch { /* keep fallback */ }
 }

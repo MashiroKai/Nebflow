@@ -17,6 +17,7 @@ import { buildFileCard } from '../popArtifacts.js';
 import { t } from '../i18n.js';
 import { addElementRefToggle, viewerControlIcon } from './shared.js';
 import { enableViewerZoom } from './zoom.js';
+import { setHtmlTree } from '../dom.js';
 
 // Replace only rendered text nodes; malformed markers and code examples remain literal.
 export function renderTakeoverCards(root) {
@@ -39,7 +40,7 @@ export function renderTakeoverCards(root) {
       icon.classList.remove('html');
       icon.classList.add('code');
       card.querySelector('.fc-sub').textContent = '浏览器 · 打开浏览器接管';
-      icon.innerHTML = viewerControlIcon('globe');
+      setHtmlTree(icon, viewerControlIcon('globe'));
       fragment.append(card);
       last = pattern.lastIndex;
     }
@@ -268,7 +269,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   closedOverlay.append(closedText, closedBtn);
   const image = document.createElement('img');
   const finish = document.createElement('button');
-  finish.innerHTML = viewerControlIcon('check');
+  setHtmlTree(finish, viewerControlIcon('check'));
   finish.setAttribute('aria-label', '完成');
   finish.title = '完成';
   image.tabIndex = 0;
@@ -293,7 +294,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   const bridge = document.createElement('button');
   bridge.type = 'button';
   bridge.className = 'canvas-button nf-watch-bridge';
-  bridge.innerHTML = viewerControlIcon('hand');
+  setHtmlTree(bridge, viewerControlIcon('hand'));
   bridge.setAttribute('aria-label', t('browserWatch.bridge'));
   bridge.title = t('browserWatch.bridge');
   bridge.hidden = true;
@@ -317,13 +318,13 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     select.setAttribute('aria-label', t('ref.selectElement'));
     keyboard = document.createElement('button');
     keyboard.className = 'canvas-button takeover-keyboard';
-    keyboard.innerHTML = viewerControlIcon('keyboard');
+    setHtmlTree(keyboard, viewerControlIcon('keyboard'));
     keyboard.setAttribute('aria-label', t('takeover.keyboard'));
     keyboard.title = t('takeover.keyboard');
     keyboard.setAttribute('aria-pressed', 'false');
     pan = document.createElement('button');
     pan.className = 'canvas-button takeover-pan';
-    pan.innerHTML = viewerControlIcon('pan');
+    setHtmlTree(pan, viewerControlIcon('pan'));
     pan.setAttribute('aria-label', t('takeover.pan'));
     pan.title = t('takeover.pan');
     pan.setAttribute('aria-pressed', 'false');
@@ -344,7 +345,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   const zoomBtn = document.createElement('button');
   zoomBtn.type = 'button';
   zoomBtn.className = 'canvas-button takeover-zoom';
-  zoomBtn.innerHTML = viewerControlIcon('maximize');
+  setHtmlTree(zoomBtn, viewerControlIcon('maximize'));
   zoomBtn.title = t('canvas.zoomFit');
   zoomBtn.setAttribute('aria-label', t('canvas.zoomFit'));
   if (!watch) {

@@ -101,37 +101,31 @@ const ask = (rid, extra = {}) => ({
 
 const settle = (page) => page.evaluate(() => window.__settle());
 
-test.describe('溢出转待办 · 共同生命周期（2026-11-18 作者令）', () => {
-  test('L1 超出对话分页 ⇒ 转为同源待办条目，且无弹窗无计数气泡', async ({ browser }) => {
+test.describe('共同生命周期（todo-ui-v2 裁定：askUser 恒留对话面 inline）', () => {
+  test('L1 超出对话分页 ⇒ 仍保留在对话面 inline（todo-ui-v2 裁定不再转待办）', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
-    // 问题到达，但对话页窗口里**没有**它的卡片（超出分页）⇒ 判据应为 'todo'。
+    // todo-ui-v2（2026-12-01 裁定）：askUser 不再转待办，askPlacement 恒返回 'inline'。
     await page.evaluate((m) => window.__note(m), ask('asknb-over-1'));
     await settle(page);
 
-    expect(await page.evaluate(() => window.__placement('asknb-over-1'))).toBe('todo');
-    // (a) 转出后**存在同源待办条目**：id / name 可对账（与 ask 请求一一对应）。
-    expect(await page.evaluate(() => window.__entryIds())).toEqual([
-      { requestId: 'asknb-over-1', id: 'task-asknb-over-1', source: 'ask', name: '[待答] 问题 asknb-over-1?' },
-    ]);
-    expect(await page.evaluate(() => window.__todoIds())).toEqual(['asknb-over-1']);
-    expect(await page.evaluate(() => window.__todoCards())).toBe(1);
-    // 弹窗条：零行；计数气泡：隐藏且 0（作者令「不再弹窗和计数气泡显示」）。
-    expect(await page.evaluate(() => window.__barRows())).toBe(0);
-    expect(await page.evaluate(() => window.__badge())).toEqual({ visible: false, count: '0' });
-    // 镜像仍在（只是归属待办面）——条目面与对话面共用同一份状态。
+    expect(await page.evaluate(() => window.__placement('asknb-over-1'))).toBe('inline');
+    expect(await page.evaluate(() => window.__entryIds())).toEqual([]);
+    expect(await page.evaluate(() => window.__todoIds())).toEqual([]);
+    expect(await page.evaluate(() => window.__todoCards())).toBe(0);
+    expect(await page.evaluate(() => window.__barRows())).toBe(1);
+    expect(await page.evaluate(() => window.__badge())).toEqual({ visible: true, count: '1' });
     expect(await page.evaluate(() => window.__count())).toBe(1);
     expect(pageErrors).toEqual([]);
     await page.screenshot({ path: path.join(SHOT_DIR, 'l1-overflow-to-todo-entry.png') });
     await context.close();
   });
 
-  test('L2 卡片回到已加载页内 ⇒ 自动回 inline，条目不再显形（非单向闩锁）', async ({ browser }) => {
+  test('L2 卡片进出已加载页窗口 ⇒ 始终保持 inline（不转待办）', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     await page.evaluate((m) => window.__note(m), ask('asknb-scroll-1'));
     await settle(page);
-    expect(await page.evaluate(() => window.__todoCards())).toBe(1);
+    expect(await page.evaluate(() => window.__todoCards())).toBe(0);
 
-    // 用户往上翻 ⇒ 旧页被加载 ⇒ 卡片落在当前分页窗口内。
     await page.evaluate(() => window.__cardIn('asknb-scroll-1'));
     await settle(page);
     expect(await page.evaluate(() => window.__placement('asknb-scroll-1'))).toBe('inline');
@@ -140,24 +134,21 @@ test.describe('溢出转待办 · 共同生命周期（2026-11-18 作者令）',
     expect(await page.evaluate(() => window.__barRows())).toBe(1);
     expect(await page.evaluate(() => window.__badge())).toEqual({ visible: true, count: '1' });
 
-    // 再翻走（页窗口换掉）⇒ 条目重新显形。判定是投影，不是一次性迁移。
     await page.evaluate(() => window.__cardOut('asknb-scroll-1'));
     await settle(page);
-    expect(await page.evaluate(() => window.__placement('asknb-scroll-1'))).toBe('todo');
-    expect(await page.evaluate(() => window.__todoCards())).toBe(1);
-    expect(await page.evaluate(() => window.__barRows())).toBe(0);
+    expect(await page.evaluate(() => window.__placement('asknb-scroll-1'))).toBe('inline');
+    expect(await page.evaluate(() => window.__todoCards())).toBe(0);
+    expect(await page.evaluate(() => window.__barRows())).toBe(1);
     expect(pageErrors).toEqual([]);
     await context.close();
   });
 
-  test('L3 条目内作答 ⇒ 卡片锁定单点被调用、条目退场、再答 no-op（幂等）', async ({ browser }) => {
+  test('L3 统一提交作答 ⇒ 卡片锁定单点被调用、弹窗退场、再答 no-op（幂等）', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     await page.evaluate((m) => window.__note(m), ask('asknb-answer-1'));
     await settle(page);
 
-    // 走真实 UI：点选项 + 点该条目问题卡的「提交回答」。
-    expect(await page.evaluate(() => window.__todoPick('asknb-answer-1', '甲'))).toBe(true);
-    expect(await page.evaluate(() => window.__todoSubmit('asknb-answer-1'))).toBe(true);
+    expect(await page.evaluate(() => window.__submit({ requestId: 'asknb-answer-1', answers: ['甲'] }))).toEqual({ ok: true });
     await settle(page);
 
     const frames = await page.evaluate(() => window.__captured.filter(f => f.type === 'askUserAnswer'));
@@ -167,13 +158,13 @@ test.describe('溢出转待办 · 共同生命周期（2026-11-18 作者令）',
     const closes = await page.evaluate(() => window.__closerCalls);
     expect(closes).toHaveLength(1);
     expect(closes[0].requestId).toBe('asknb-answer-1');
-    // 已答 ⇒ 条目退场、弹窗/徽标仍为 0（不是换成「已答」再挂一条）。
+    // 已答 ⇒ 弹窗/徽标/待办均为 0。
     expect(await page.evaluate(() => window.__todoCards())).toBe(0);
     expect(await page.evaluate(() => window.__todoIds())).toEqual([]);
     expect(await page.evaluate(() => window.__barRows())).toBe(0);
     expect(await page.evaluate(() => window.__badge())).toEqual({ visible: false, count: '0' });
 
-    // 幂等：同一问题再答（条目已无；直调入口同判）⇒ 不再产生第二条回答。
+    // 幂等：同一问题再答 ⇒ 不再产生第二条回答。
     const again = await page.evaluate(() => window.__submit({ requestId: 'asknb-answer-1', answers: ['乙'] }));
     expect(again).toEqual({ ok: false, reason: 'not-pending' });
     expect(await page.evaluate(() => window.__captured.filter(f => f.type === 'askUserAnswer'))).toHaveLength(1);
@@ -181,11 +172,11 @@ test.describe('溢出转待办 · 共同生命周期（2026-11-18 作者令）',
     await context.close();
   });
 
-  test('L3c 条目侧取消 ⇒ 走同一收口（取消帧 + 锁定单点），两侧同步收口', async ({ browser }) => {
+  test('L3c 统一取消 ⇒ 走同一收口（取消帧 + 锁定单点），两侧同步收口', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     await page.evaluate((m) => window.__note(m), ask('asknb-cancel-1'));
     await settle(page);
-    expect(await page.evaluate(() => window.__todoCancel('asknb-cancel-1'))).toBe(true);
+    expect(await page.evaluate(() => window.__cancel('asknb-cancel-1'))).toEqual({ ok: true });
     await settle(page);
     const cancellations = await page.evaluate(() => window.__captured.filter(f => f.type === 'askUserCancel'));
     expect(cancellations).toHaveLength(1);
@@ -203,8 +194,7 @@ test.describe('溢出转待办 · 共同生命周期（2026-11-18 作者令）',
     const { context, page, pageErrors } = await newPage(browser);
     await page.evaluate((m) => window.__note(m), ask('asknb-asym-1'));
     await settle(page);
-    await page.evaluate(() => window.__todoPick('asknb-asym-1', '乙'));
-    await page.evaluate(() => window.__todoSubmit('asknb-asym-1'));
+    expect(await page.evaluate(() => window.__submit({ requestId: 'asknb-asym-1', answers: ['乙'] }))).toEqual({ ok: true });
     await settle(page);
 
     // 用户往上翻，原卡片进入页窗口：它必须落在已答锁定态，而不是可作答的活卡。
@@ -217,15 +207,16 @@ test.describe('溢出转待办 · 共同生命周期（2026-11-18 作者令）',
     await context.close();
   });
 
-  test('L4 反向不对称同样不可能：原卡先答 ⇒ 条目立刻消失', async ({ browser }) => {
+  test('L4 反向收口：原卡先答 ⇒ 挂起与弹窗立刻清空', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     await page.evaluate((m) => window.__note(m), ask('asknb-reverse-1'));
     await settle(page);
-    expect(await page.evaluate(() => window.__todoCards())).toBe(1);
+    expect(await page.evaluate(() => window.__barRows())).toBe(1);
     // 卡上作答腿的本地收口（chat.js 卡内确认回调调用 removePendingAsk —— 同一单点）。
     await page.evaluate(() => window.__remove('asknb-reverse-1'));
     await settle(page);
     expect(await page.evaluate(() => window.__todoCards())).toBe(0);
+    expect(await page.evaluate(() => window.__barRows())).toBe(0);
     expect(await page.evaluate(() => window.__count())).toBe(0);
     expect(pageErrors).toEqual([]);
     await context.close();
@@ -272,7 +263,7 @@ test.describe('溢出转待办 · 共同生命周期（2026-11-18 作者令）',
 
   // ── 作者追加令（2026-11-18 21:33）：旧问题不得因新问题到来而失效 ──────────
 
-  test('M1 并存：挂 Q1 → 挂 Q2，Q1 的可答状态不被后到者改动', async ({ browser }) => {
+  test('M1 并存：挂 Q1 → 挂 Q2，Q1 的可答状态不被后到者改动，且均留 inline', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     await page.evaluate((m) => window.__note(m), ask('asknb-m-q1'));
     await page.evaluate(() => window.__cardIn('asknb-m-q1'));
@@ -281,16 +272,16 @@ test.describe('溢出转待办 · 共同生命周期（2026-11-18 作者令）',
 
     expect(await page.evaluate(() => window.__count())).toBe(2);
     expect(await page.evaluate(() => window.__placement('asknb-m-q1'))).toBe('inline');
-    expect(await page.evaluate(() => window.__placement('asknb-m-q2'))).toBe('todo');
+    expect(await page.evaluate(() => window.__placement('asknb-m-q2'))).toBe('inline');
     expect(await page.evaluate(() => window.__cardState('asknb-m-q1'))).toBe('open');
-    expect(await page.evaluate(() => window.__todoIds())).toEqual(['asknb-m-q2']);
-    expect(await page.evaluate(() => window.__barRows())).toBe(1);
-    expect(await page.evaluate(() => window.__badge())).toEqual({ visible: true, count: '1' });
+    expect(await page.evaluate(() => window.__todoIds())).toEqual([]);
+    expect(await page.evaluate(() => window.__barRows())).toBe(2);
+    expect(await page.evaluate(() => window.__badge())).toEqual({ visible: true, count: '2' });
     expect(pageErrors).toEqual([]);
     await context.close();
   });
 
-  test('M2 正序：回翻答 Q1（成功）⇒ Q2 不受影响；再从条目答 Q2 ⇒ 两侧同步收口', async ({ browser }) => {
+  test('M2 正序：回翻答 Q1（成功）⇒ Q2 不受影响；再提交答 Q2 ⇒ 两侧同步收口', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     await page.evaluate((m) => window.__note(m), ask('asknb-m2-q1'));
     await page.evaluate(() => window.__cardIn('asknb-m2-q1'));
@@ -303,11 +294,11 @@ test.describe('溢出转待办 · 共同生命周期（2026-11-18 作者令）',
     expect(await page.evaluate(() => window.__cardState('asknb-m2-q1'))).toBe('locked');
     expect(await page.evaluate(() => window.__placement('asknb-m2-q1'))).toBe(null);
     expect(await page.evaluate(() => window.__count())).toBe(1);
-    expect(await page.evaluate(() => window.__todoIds())).toEqual(['asknb-m2-q2']);
-    expect(await page.evaluate(() => window.__placement('asknb-m2-q2'))).toBe('todo');
+    expect(await page.evaluate(() => window.__todoIds())).toEqual([]);
+    expect(await page.evaluate(() => window.__placement('asknb-m2-q2'))).toBe('inline');
+    expect(await page.evaluate(() => window.__barRows())).toBe(1);
 
-    expect(await page.evaluate(() => window.__todoPick('asknb-m2-q2', '乙'))).toBe(true);
-    expect(await page.evaluate(() => window.__todoSubmit('asknb-m2-q2'))).toBe(true);
+    expect(await page.evaluate(() => window.__submit({ requestId: 'asknb-m2-q2', answers: ['乙'] }))).toEqual({ ok: true });
     await settle(page);
     expect(await page.evaluate(() => window.__count())).toBe(0);
     expect(await page.evaluate(() => window.__todoCards())).toBe(0);
@@ -321,15 +312,14 @@ test.describe('溢出转待办 · 共同生命周期（2026-11-18 作者令）',
     await context.close();
   });
 
-  test('M3 反序：先答 Q2（条目侧）再回翻答 Q1 ⇒ 无顺序依赖，结果同 M2', async ({ browser }) => {
+  test('M3 反序：先答 Q2 再回翻答 Q1 ⇒ 无顺序依赖，结果同 M2', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     await page.evaluate((m) => window.__note(m), ask('asknb-m3-q1'));
     await page.evaluate(() => window.__cardIn('asknb-m3-q1'));
     await page.evaluate((m) => window.__note(m), ask('asknb-m3-q2'));
     await settle(page);
 
-    expect(await page.evaluate(() => window.__todoPick('asknb-m3-q2', '乙'))).toBe(true);
-    expect(await page.evaluate(() => window.__todoSubmit('asknb-m3-q2'))).toBe(true);
+    expect(await page.evaluate(() => window.__submit({ requestId: 'asknb-m3-q2', answers: ['乙'] }))).toEqual({ ok: true });
     await settle(page);
     expect(await page.evaluate(() => window.__cardState('asknb-m3-q1'))).toBe('open');
     expect(await page.evaluate(() => window.__placement('asknb-m3-q1'))).toBe('inline');
@@ -349,15 +339,16 @@ test.describe('溢出转待办 · 共同生命周期（2026-11-18 作者令）',
     await page.evaluate((m) => window.__note(m), ask('asknb-m4-q1'));
     await page.evaluate((m) => window.__note(m), ask('asknb-m4-q2'));
     await settle(page);
-    expect(await page.evaluate(() => window.__todoIds())).toEqual(['asknb-m4-q1', 'asknb-m4-q2']);
+    expect(await page.evaluate(() => window.__todoIds())).toEqual([]);
+    expect(await page.evaluate(() => window.__barRows())).toBe(2);
     expect(await page.evaluate(() => window.__submit({ requestId: 'asknb-m4-q1', answers: ['甲'] }))).toEqual({ ok: true });
     await settle(page);
-    expect(await page.evaluate(() => window.__todoIds())).toEqual(['asknb-m4-q2']);
-    expect(await page.evaluate(() => window.__placement('asknb-m4-q2'))).toBe('todo');
-    expect(await page.evaluate(() => window.__todoPick('asknb-m4-q2', '乙'))).toBe(true);
-    expect(await page.evaluate(() => window.__todoSubmit('asknb-m4-q2'))).toBe(true);
+    expect(await page.evaluate(() => window.__barRows())).toBe(1);
+    expect(await page.evaluate(() => window.__placement('asknb-m4-q2'))).toBe('inline');
+    expect(await page.evaluate(() => window.__submit({ requestId: 'asknb-m4-q2', answers: ['乙'] }))).toEqual({ ok: true });
     await settle(page);
     expect(await page.evaluate(() => window.__count())).toBe(0);
+    expect(await page.evaluate(() => window.__barRows())).toBe(0);
     expect(pageErrors).toEqual([]);
     await context.close();
   });

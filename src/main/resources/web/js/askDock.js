@@ -90,7 +90,7 @@
 //     逐字节同义。ctx.on 登记的全局监听随断开自动拆、重连自动挂回。
 
 import { key } from './branding.js';
-import state from './state.js';
+import state, { uiBridge } from './state.js';
 import { sendWs, setAskFrameSink, onReconnect, onDisconnect } from './ws.js';
 import { activeCanvasEntry, activeCanvasPane } from './canvas.js';
 import { isAskableFile, isPdfFile } from './mdHtmlGate.js';
@@ -2537,3 +2537,36 @@ export function initAskDock() {
   if (el) syncToActiveTab();
   setAskFrameSink(consumeFrame);
 }
+
+/**
+ * 判断事件目标是否位于 ask/note 停靠容器（可选含 FAB）。
+ * @param {EventTarget|null} target
+ * @param {boolean} [includeFabs]
+ * @returns {boolean}
+ */
+export function isInsideAskDock(target, includeFabs = false) {
+  if (!(target instanceof Element)) return false;
+  const sel = includeFabs
+    ? '.ask-dock, .note-dock, .ask-fab, .note-fab'
+    : '.ask-dock, .note-dock';
+  return Boolean(target.closest(sel));
+}
+
+/**
+ * 量测 Ask 面板内部非列表区（输入框、状态行、地址行、内边距）的总高度。
+ * @param {HTMLElement} panel
+ * @returns {number}
+ */
+export function measureAskPanelChromeHeight(panel) {
+  const input = /** @type {HTMLElement|null} */ (panel.querySelector('.ask-input'));
+  const stateLine = /** @type {HTMLElement|null} */ (panel.querySelector('.ask-state-line'));
+  const addr = /** @type {HTMLElement|null} */ (panel.querySelector('.ask-addr'));
+  const cs = getComputedStyle(panel);
+  const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+  return (input ? input.offsetHeight : 48)
+    + (stateLine && !stateLine.hidden ? stateLine.offsetHeight : 0)
+    + (addr && !addr.hidden ? addr.offsetHeight : 0)
+    + padY + 12;
+}
+uiBridge.isInsideAskDock = isInsideAskDock;
+uiBridge.measureAskPanelChromeHeight = measureAskPanelChromeHeight;

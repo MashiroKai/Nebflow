@@ -13,7 +13,7 @@
 // 与「重复原语」反查保留在后半段。
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 const webRoot = fileURLToPath(new URL('../src/main/resources/web/', import.meta.url));
 const web = webRoot.endsWith('/') ? webRoot : webRoot + '/';
@@ -139,7 +139,7 @@ const errors = [];
 const violations = [];
 const seen = new Set();
 const note = (file, tok, fam) => {
-  const rel = file.startsWith(web) ? file.slice(web.length) : file;
+  const rel = relative(webRoot, file).replace(/\\/g, '/');
   const key = `${rel}|${tok}`;
   if (seen.has(key)) return;
   seen.add(key);
