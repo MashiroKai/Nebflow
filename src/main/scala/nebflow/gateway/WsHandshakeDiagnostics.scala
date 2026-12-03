@@ -51,8 +51,7 @@ private[gateway] object WsHandshakeDiagnostics:
   /** 摘要单点：`k1=v1; k2<present:n>; …`（输入无凭据值 ⇒ 输出无凭据值）。 */
   def sanitizedHeaders(headers: org.http4s.Headers): String =
     if headers.headers.isEmpty then "<none>"
-    else
-      headers.headers.take(MaxHeaders).map(render).mkString("; ")
+    else headers.headers.take(MaxHeaders).map(render).mkString("; ")
 
   /** 测试缝：白名单判定单点（spec 钉「Cookie/Authorization 永不记值」）。 */
   private[gateway] def valueLoggedFor(name: String): Boolean =

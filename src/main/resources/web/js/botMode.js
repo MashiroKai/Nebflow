@@ -4,6 +4,9 @@ import { sendWs } from './ws.js';
 import { resetChatForActiveSession } from './sidebar.js';
 import { flipAvatarToAgent, restoreAvatarAccountFace } from './activityBar.js';
 import { EVENTS, emit } from './events.js';
+// 发布隐藏开关（bot-release-hide 批）：封存判据唯一真源，本文件只读不另立（见
+// featureFlags.js:botEnabled）。封存时 **入口不挂**、渲染腿整支不动（零删除）。
+import { botEnabled } from './featureFlags.js';
 
 let botReturnBound = false;
 
@@ -584,7 +587,12 @@ export function syncMainSessionChrome() {
     ? state.sessions.find((s) => s.id === state.activeSessionId)
     : null;
   const botMatch = getBotBySessionId(state.activeSessionId);
-  const kind = active?.sessionKind || (botMatch ? 'bot' : '');
+  const kind = botEnabled()
+    ? (active?.sessionKind || (botMatch ? 'bot' : ''))
+    : ''; // 封存（bot-release-hide 批）：bot/临时会话不再主张特殊会话形态 ——
+  // 返回主会话钮、bot 头像、手机返回钮/任务钮让位判据（chatChrome 读
+  // `#main[data-session-kind]`）全部回到普通会话形态；已存在的 bot 会话经侧栏
+  // 打开时按普通会话呈现（数据不删、打开开关即回原形态）。
   const isSpecial = kind === 'bot' || kind === 'temp';
 
   if (isSpecial) {
@@ -779,6 +787,10 @@ function mountPanelFab({ panelId, fabKey, label, actionLabel, onAction }) {
 }
 
 export function initBotFabs() {
+  // 发布隐藏（bot-release-hide 批，featureFlags.js:botEnabled）：封存 ⇒ 两处 `+`
+  // 悬浮钮与其绑定整支不挂。封存 ≠ 删：openCreateBotModal / createTempSession /
+  // buildBotsEntry / botSessionRow 全部在位，开关打开即原样挂回来。
+  if (!botEnabled()) return;
   const returnBtn = document.getElementById('bot-return-main-btn');
   if (returnBtn && !returnBtn.dataset.botBound) {
     returnBtn.dataset.botBound = '1';
