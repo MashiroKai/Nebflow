@@ -235,6 +235,7 @@ export async function createSession(browser, opts = {}) {
   }, { locale: opts.locale ?? 'zh-CN', autoRespond: opts.autoRespond !== false, clock: opts.clock ?? 0, explorerEntries: opts.explorerEntries ?? null });
 
   const stubs = opts.apiStubs || {};
+  const favState = { list: [], version: 0 };
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
     let p = decodeURIComponent(url.pathname);
@@ -250,6 +251,33 @@ export async function createSession(browser, opts = {}) {
       // 无 body 的桩 = 只回状态码（204 之类），别硬塞 JSON 空对象
       if (stub.body === undefined) return route.fulfill({ status, body: '' });
       return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(stub.body) });
+    }
+    if (p === '/api/canvas-favorites') {
+      const req = route.request();
+      if (req.method() === 'PUT') {
+        const body = JSON.parse(req.postData() || '{}');
+        if (Array.isArray(body.list) && !(body.ifEmpty && favState.list.length > 0)) {
+          favState.list = body.list;
+          favState.version += 1;
+        }
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, count: favState.list.length, version: favState.version, list: favState.list }) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ list: favState.list, version: favState.version }) });
+    }
+    if (p === '/api/canvas-favorites/mutate') {
+      const body = JSON.parse(route.request().postData() || '{}');
+      const op = body.op;
+      const entry = body.entry || {};
+      if (op === 'add' && entry.path) {
+        const prev = favState.list.find((e) => e.path === entry.path);
+        const merged = prev ? { ...prev, ...entry, savedAt: prev.savedAt ?? entry.savedAt } : entry;
+        favState.list = [merged, ...favState.list.filter((e) => e.path !== entry.path)];
+        favState.version += 1;
+      } else if (op === 'remove' && entry.path) {
+        favState.list = favState.list.filter((e) => e.path !== entry.path);
+        favState.version += 1;
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, count: favState.list.length, version: favState.version, list: favState.list }) });
     }
     if (p.startsWith('/api/')) {
       return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"not found"}' });

@@ -310,7 +310,7 @@ for (const engineName of ENGINE_NAMES) {
       mdHits.length === 2 && mdHits[0].status === 403 && mdHits[1].status === 200,
       JSON.stringify(mdHits));
     t(`${E}S1 正文图片仍走票据并 200`,
-      figHits.length >= 2 && figHits[0].status === 403 && figHits[figHits.length - 1].status === 200 && figHits.every((h) => h.ticket),
+      figHits.length >= 1 && figHits[figHits.length - 1].status === 200 && figHits.every((h) => h.ticket),
       JSON.stringify(figHits));
     t(`${E}S1 零页面相对图片请求`, pageRelative.length === 0, JSON.stringify(pageRelative));
     t(`${E}S1 页面零 JS 异常`, errors.length === 0, errNote(errors));

@@ -1674,7 +1674,7 @@ export function closeTab(id, opts = {}) {
     if (activeTabId === id) {
       activeTabId = null;
       if (nextId) {
-        setActiveTab(nextId);
+        withCanvasIntent('sync', () => setActiveTab(nextId));
       } else {
         closeCanvas();
       }

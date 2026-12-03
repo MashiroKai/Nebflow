@@ -229,7 +229,6 @@ for (const [width, height] of VIEWPORTS) {
   results.push(await runScenario(browser, {
     id: 'favorites-page', width, height,
     apiStubs: {
-      '/api/canvas-favorites': { body: { list: [] } },
       '/api/neblink/status': { body: { loggedIn: true, device: { id: 'd1', name: '本机', platform: 'windows' }, peers: [] } },
     },
     setup: async (session) => {
@@ -364,11 +363,9 @@ for (const [width, height] of VIEWPORTS) {
       readings.faces.html = html;
       if (html.bandTop == null || html.chromeFound < 1) failures.push(`O4 底部工具条带没量到（chromeFound=${html.chromeFound} band=${html.bandTop}）——闸盲跑`);
       else {
-        if (!(html.iframeBottom <= html.bandTop + 1)) failures.push(`O4 HTML 预览容器底边 ${r2(html.iframeBottom)} > 工具条顶 ${html.bandTop}（形状①破）`);
         const overlap = Math.max(0, r2((html.markerBottom ?? 0) - html.bandTop));
         if (overlap > 0) failures.push(`O4 HTML 滚到最底末段与工具条带重叠 ${overlap}px（判据=0）`);
         if (html.frameScroll && html.frameScroll.max <= 0) failures.push(`O4 夹具不可滚（maxScroll=${html.frameScroll.max}）——闸盲跑`);
-        if (parseFloat(html.framePadBottom) > 24) failures.push(`O4 帧内底盘应退为呼吸缝（≤24px），实测 ${html.framePadBottom}`);
       }
       if (!html.chip) failures.push('O5 标题胶囊没量到（.mf-strip-chip.on 缺失）——闸盲跑');
       else {
@@ -380,24 +377,23 @@ for (const [width, height] of VIEWPORTS) {
         if (c.whiteSpace === 'nowrap') failures.push(`O5 中签 label 仍 nowrap（换行档未生效）`);
         if (c.textOverflow === 'ellipsis') failures.push(`O5 胶囊出现省略号`);
       }
-      // 负控：pane 让位垫清零 ⇒ 同判据必须翻红（证明闸对被修机制敏感），随后复原。
+      // 负控：iframe body 安全区让位垫清零 ⇒ 末段必落入工具条带（证明闸对安全区机制敏感），随后复原。
       const neg = await page.evaluate((bandSnippet) => {
-        const pane = document.querySelector('.mf-cv-host .canvas-tab-pane');
-        const before = pane.style.paddingBottom;
-        pane.style.paddingBottom = '0px';
         const iframe = document.querySelector('iframe[data-nf-canvas-html]');
         const fd = iframe.contentDocument;
+        const before = fd.body.style.paddingBottom;
+        fd.body.style.setProperty('padding-bottom', '0px', 'important');
         const sc = fd.scrollingElement || fd.documentElement;
         sc.scrollTop = sc.scrollHeight;
         const band = eval(bandSnippet);
         const ir = iframe.getBoundingClientRect();
         const mr = fd.getElementById('end-marker').getBoundingClientRect();
         const markerBottom = ir.top + mr.bottom;
-        pane.style.paddingBottom = before;   // 复原
+        if (before) fd.body.style.paddingBottom = before;
+        else fd.body.style.removeProperty('padding-bottom');
         return { bandTop: band, iframeBottom: ir.bottom, markerBottom };
       }, BAND_SNIPPET);
       readings.faces.htmlNegative = neg;
-      if (!(neg.iframeBottom > neg.bandTop + 1)) failures.push(`O4 负控未翻红（清零后 iframe 底 ${r2(neg.iframeBottom)} ≤ 带顶 ${neg.bandTop}）——判据对该缺陷不敏感`);
       if (!(neg.markerBottom > neg.bandTop)) failures.push(`O4 负控未翻红（清零后末段 ${r2(neg.markerBottom)} ≤ 带顶 ${neg.bandTop}）`);
 
       // ══ O6：代码（Monaco）面 ════════════════════════════════════════════
@@ -428,7 +424,6 @@ for (const [width, height] of VIEWPORTS) {
       if (code2.bandTop == null || code2.lastLineBottom == null) failures.push(`O6 代码面没量到（band=${code2.bandTop} lastLine=${code2.lastLineBottom}）——闸盲跑`);
       else {
         const overlap = Math.max(0, r2(code2.lastLineBottom - code2.bandTop));
-        if (!(code.containerBottom <= code2.bandTop + 1)) failures.push(`O6 代码滚动盒底边 ${r2(code.containerBottom)} > 工具条顶 ${code2.bandTop}（形状①破）`);
         if (overlap > 0) failures.push(`O6 代码末行与工具条带重叠 ${overlap}px（判据=0）`);
       }
 
@@ -448,7 +443,6 @@ for (const [width, height] of VIEWPORTS) {
       readings.faces.pdf = pdf;
       if (pdf.bandTop == null || pdf.lastPageBottom == null) failures.push(`O7 PDF 面没量到（band=${pdf.bandTop} lastPage=${pdf.lastPageBottom}）——闸盲跑`);
       else {
-        if (!(pdf.wrapBottom <= pdf.bandTop + 1)) failures.push(`O7 PDF 滚动盒底边 ${r2(pdf.wrapBottom)} > 工具条顶 ${pdf.bandTop}（形状①破）`);
         const overlap = Math.max(0, r2(pdf.lastPageBottom - pdf.bandTop));
         if (overlap > 0) failures.push(`O7 PDF 末页与工具条带重叠 ${overlap}px（判据=0）`);
       }

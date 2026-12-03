@@ -62,7 +62,7 @@ try {
       await entry.focus(); await entry.click();
       await s.page.waitForSelector('#canvas-fav-page.is-open .cfp-row');
       await settle(s.page, 100);
-      assert.equal(await s.page.locator('#canvas-fav-page .mobile-back-btn').evaluate(el => el === document.activeElement), true, 'focus enters page');
+      assert.equal(await s.page.locator('#canvas-fav-page').evaluate(el => el === document.activeElement), true, 'focus enters page');
       const geom = await s.page.evaluate(() => {
         const page = document.querySelector('#canvas-fav-page');
         const row = page.querySelector('.cfp-row');
