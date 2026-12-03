@@ -777,6 +777,11 @@ object Config:
   def NebflowHome: os.Path = PathUtil.dataRoot
   def DefaultConfigPath: os.Path = PathUtil.configJsonReadPath(NebflowHome)
 
+  /** When true, skip opening the browser on startup (shared single source for cli & gateway). */
+  @volatile private var _noBrowser: Boolean = false
+  def setNoBrowser(v: Boolean): Unit = _noBrowser = v
+  def noBrowser: Boolean = _noBrowser
+
   /**
    * 配置文件显式 `port` 键（双生分家批 2026-10-31，作者裁定「config 支持显式
    * port 键并写进文档」）：读 `<dataRoot>/<configFileName>`（`nebflow.json`，

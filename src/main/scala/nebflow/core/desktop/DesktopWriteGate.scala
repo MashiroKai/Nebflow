@@ -369,6 +369,7 @@ object DesktopWriteGate:
   object AllowAll:
 
     @volatile private var all: Boolean = false
+
     private val allowedSessions: java.util.Set[String] =
       java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
 

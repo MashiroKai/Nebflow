@@ -570,8 +570,9 @@ export async function runCheck(check, { cwd = ROOT, log = console.log } = {}) {
     process.on('SIGINT', onInterrupt);
     process.on('SIGTERM', onTerminate);
     try {
-      child = spawn(check.argv[0], check.argv.slice(1), {
-        cwd, stdio: 'inherit', shell: false, detached: process.platform !== 'win32',
+      const winNpm = process.platform === 'win32' && check.argv[0] === 'npm';
+      child = spawn(winNpm ? 'npm.cmd' : check.argv[0], check.argv.slice(1), {
+        cwd, stdio: 'inherit', shell: winNpm, detached: process.platform !== 'win32',
       });
     } catch (error) {
       failure = error;

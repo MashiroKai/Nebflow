@@ -47,13 +47,13 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
   // ── 环境门 ──────────────────────────────────────────────────────────────
 
   private def newServerBin: Option[Path] =
-    Option(System.getenv("UT_IDEM_SERVER_BIN")).map(Paths.get(_)).filter(Files.exists(_))
+    sys.props.get("ut.idem.serverBin").map(Paths.get(_)).filter(Files.exists(_))
 
   private def baseServerBin: Option[Path] =
-    Option(System.getenv("UT_IDEM_SERVER_BASE_BIN")).map(Paths.get(_)).filter(Files.exists(_))
+    sys.props.get("ut.idem.serverBaseBin").map(Paths.get(_)).filter(Files.exists(_))
 
   private def evidenceDir: Path =
-    Option(System.getenv("UT_IDEM_EVIDENCE_DIR")).map(Paths.get(_)).getOrElse {
+    sys.props.get("ut.idem.evidenceDir").map(Paths.get(_)).getOrElse {
       Files.createTempDirectory("ut-idem-dual-end")
     }
 
@@ -180,7 +180,7 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
         )
         ok = resp.statusCode() == 200
       catch case _: Throwable => ()
-      if !ok then Thread.sleep(300)
+      if !ok then java.util.concurrent.locks.LockSupport.parkNanos(300_000_000L)
     assert(ok, s"server did not become healthy on :$port within $timeout")
 
   private def startServer(bin: Path, tag: String): ServerHandle =
@@ -294,7 +294,9 @@ class TransferIdempotencyDualEndSpec extends FunSuite:
               try relay(client)
               catch case _: Throwable => ()
               finally client.close()
-            catch case _: Throwable => if stopped then () else Thread.sleep(20),
+            catch
+              case _: Throwable =>
+                if stopped then () else java.util.concurrent.locks.LockSupport.parkNanos(20_000_000L),
         "lossy-proxy"
       )
       worker.setDaemon(true)

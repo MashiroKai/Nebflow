@@ -1526,7 +1526,7 @@ function bindGalleryGestures() {
     galGesture = null;
     if (mode === 'fit') {
       const it = current();
-      if (it && it.kind !== 'image' && it.kind !== 'video') return;
+      if (it && it.kind !== 'image') return;
     }
     galDrag = {
       id: e.pointerId, x0: p.x, y0: p.y, t0: performance.now(),

@@ -63,6 +63,7 @@ const ctx = vm.createContext({
   // 状态机依赖的两个叶子判据（真身分别在 freezeState.js / managePanel.js；本闸只关心
   // pending-recovery 与终态档，故给最小等价替身）。
   isFrozenFamily: () => false,
+  storeFreezeInfoOf: () => null,
   isFailedSnapshotStatus: (s) => typeof s === 'string' && s.startsWith('Error'),
 });
 vm.runInContext(`${revisionSrc}\n${scopeStoreSrc}\n${rowStateSrc}`, ctx);

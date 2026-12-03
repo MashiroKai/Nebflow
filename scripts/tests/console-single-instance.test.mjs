@@ -39,7 +39,7 @@ test("ws.js only flags automated when navigator.webdriver === true", () => {
 });
 
 test("ConsoleTakeover.uaLooksAutomated does not treat Electron desktop clients as automated", () => {
-  const m = /def uaLooksAutomated\([^\)]*\):\s*Boolean\s*=\s*([^\n]+)/.exec(takeoverScala);
+  const m = /def uaLooksAutomated\([^)]*\):\s*Boolean\s*=\s*([^\n]+)/.exec(takeoverScala);
   assert.ok(m, "uaLooksAutomated definition must exist");
   assert.match(m[1], /Headless/);
   assert.match(m[1], /PhantomJS/);

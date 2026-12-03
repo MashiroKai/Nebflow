@@ -1,3 +1,4 @@
+/* global window */
 // portal-enc-decode.test.mjs — B4（压缩降流量方案 B 批 2026-12-02，契约 v1.4
 // §2.5/§2.15/§4）面板解码侧闸：仓内 Playwright 喂**假隧道帧**给真实面板模块
 // `src/main/resources/web/js/portalEnc.js`，断言解码/渲染与未压缩一致。

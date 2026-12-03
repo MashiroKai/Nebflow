@@ -246,10 +246,12 @@ object P2pReachability:
    * （本机无对应出口，结构性必败 ⇒ 候选短窗压制）与 [[ProbeVerdict.NotResponding]]
    * （拨了但不在 ⇒ 正常负证据）分开，分类依据见 [[P2pProbePolicy.isNoRoute]]。
    */
-  /** 探针 client 构造经统一出站网络层（阶段 3 第三批收编）：层内 [[HttpFaces.httpClient]]
-    * 按 policy memoize——policy 其余字段恒定（Bypass＋NEVER＋version 无钉定），桶键就是
-    * 归一化超时值，与改前按超时 ms 分桶的 map 语义等价（bypass proxy for LAN/Tailscale
-    * P2P probes 逐字保持）。 */
+  /**
+   * 探针 client 构造经统一出站网络层（阶段 3 第三批收编）：层内 [[HttpFaces.httpClient]]
+   * 按 policy memoize——policy 其余字段恒定（Bypass＋NEVER＋version 无钉定），桶键就是
+   * 归一化超时值，与改前按超时 ms 分桶的 map 语义等价（bypass proxy for LAN/Tailscale
+   * P2P probes 逐字保持）。
+   */
   private[nebflow] def probeHttpClient(timeoutMs: Int): java.net.http.HttpClient =
     HttpFaces.httpClient(
       HttpPolicy(

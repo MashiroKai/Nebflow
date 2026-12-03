@@ -308,7 +308,8 @@ object StaticRoutes:
     // 隧道内联打包脸的字节与之不同，按请求算指纹会让同引擎各脸互判陈旧——假阳）。
     // 三个注入件同点同载体：__BRAND__（品牌契约）、__WEB_FINGERPRINT__（陈旧
     // 标签页判据）、NF_HOME（家目录缩写的取值来源，见 [[homeScriptTag]]）。
-    val served = injectBeforeHeadClose(html, brandScriptTag + fingerprintScriptTag + homeScriptTag + assetCdnScriptTag).getOrElse(html)
+    val served = injectBeforeHeadClose(html, brandScriptTag + fingerprintScriptTag + homeScriptTag + assetCdnScriptTag)
+      .getOrElse(html)
     val bytes = served.getBytes(java.nio.charset.StandardCharsets.UTF_8)
     val etag = weakEtagOf(bytes)
     if ifNoneMatchHits(inm, etag) then
@@ -692,7 +693,8 @@ object StaticRoutes:
     source match
       case StaticSource.BundledDist =>
         Option(getClass.getClassLoader.getResourceAsStream("web-dist/assets/manifest.json")).map { is =>
-          try is.readAllBytes() finally is.close()
+          try is.readAllBytes()
+          finally is.close()
         }
       case StaticSource.DiskDist(root) =>
         val f = root / "assets" / "manifest.json"
@@ -717,8 +719,7 @@ object StaticRoutes:
           val inm = req.headers.get(org.typelevel.ci.CIString("If-None-Match")).map(_.head.value)
           val baseHeaders: List[Header.ToRaw] =
             List[Header.ToRaw]("Cache-Control" -> "no-cache", "ETag" -> etag) ++ cors
-          if ifNoneMatchHits(inm, etag) then
-            IO.pure(Response[IO](Status.NotModified).putHeaders(baseHeaders*))
+          if ifNoneMatchHits(inm, etag) then IO.pure(Response[IO](Status.NotModified).putHeaders(baseHeaders*))
           else
             IO.pure(
               Response[IO](Status.Ok)

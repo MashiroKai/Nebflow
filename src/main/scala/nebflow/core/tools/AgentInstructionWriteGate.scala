@@ -110,10 +110,12 @@ object AgentInstructionWriteGate:
   ): Option[AuthoritativeFiles.ProtectedMatch] =
     if CommandRisk.isRisky(command) then
       val candidates = commandWriteTargetsWithCwd(command, cwdOpt)
-      candidates.iterator.flatMap { case (rawToken, stmtCwdOpt) =>
-        val tok = valueHalf(rawToken).getOrElse(rawToken)
-        matchCandidateToken(tok, stmtCwdOpt, config)
-      }.nextOption()
+      candidates.iterator
+        .flatMap { case (rawToken, stmtCwdOpt) =>
+          val tok = valueHalf(rawToken).getOrElse(rawToken)
+          matchCandidateToken(tok, stmtCwdOpt, config)
+        }
+        .nextOption()
     else None
 
   private def matchCandidateToken(
@@ -318,8 +320,7 @@ object AgentInstructionWriteGate:
   /** 语句级候选：写动词后的非 flag 词元。`--` 之后的词元全部视为路径（git commit --）。 */
   private def captureVerbTargets(rawTokens: List[String], lowerTokens: List[String]): List[String] =
     val out = List.newBuilder[String]
-    if lowerTokens.contains("-delete") then
-      rawTokens.foreach(t => if !t.startsWith("-") then out += t)
+    if lowerTokens.contains("-delete") then rawTokens.foreach(t => if !t.startsWith("-") then out += t)
     var capturing = false
     var mode = "" // "", "sed", "destOnly", "git"
     var afterDashDash = false
@@ -359,16 +360,15 @@ object AgentInstructionWriteGate:
         else if lt == "-e" || lt == "-f" || lt == "--expression" || lt == "--file" then
           sedExpectScriptArg = true
           sedHasExplicitScript = true
-        else if lt.startsWith("--expression=") || lt.startsWith("--file=") || lt.startsWith("-e") || lt.startsWith("-f") then
-          sedHasExplicitScript = true
+        else if lt.startsWith("--expression=") || lt.startsWith("--file=") || lt.startsWith("-e") || lt.startsWith("-f")
+        then sedHasExplicitScript = true
         else if lt == "--" then afterDashDash = true
         else if !afterDashDash && lt.startsWith("-") then ()
         else sedArgs += rt
-      else
-        if lt == "--" then afterDashDash = true
-        else if !afterDashDash && lt.startsWith("-") then ()
-        else if lt.startsWith("<") then ()
-        else out += rt
+      else if lt == "--" then afterDashDash = true
+      else if !afterDashDash && lt.startsWith("-") then ()
+      else if lt.startsWith("<") then ()
+      else out += rt
     }
     if mode == "sed" then
       val args = sedArgs.result()

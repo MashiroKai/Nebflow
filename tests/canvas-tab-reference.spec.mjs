@@ -46,7 +46,7 @@
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPlaywright } from '../scripts/lib/visual-harness.mjs';
 
@@ -73,7 +73,7 @@ const NAMES = [
   '知识图谱多库合并与索引重建看板',
   '会话身份头同行批回归清单看板',
 ];
-const DOCS = NAMES.map((n) => join(FIX, `${n}.md`));
+const DOCS = NAMES.map((n) => posix.join(FIX, `${n}.md`));
 DOCS.forEach((d, i) => writeFileSync(d, `# ${NAMES[i]}\n\n第 ${i + 1} 篇正文段落。\n`));
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -281,7 +281,7 @@ const REF_PROBE = `(() => {
 })()`;
 
 const TOAST_PROBE = `(() => {
-  const nodes = [...document.querySelectorAll('.nebflow-toast, [class*="toast"]')]
+  const nodes = [...document.querySelectorAll('.nebflow-toast, [class*="toast"], #canvas-notify-host .cnx-pill[data-cnx-kind^="toast-"]')]
     .filter((n) => n.getClientRects().length > 0);
   return { n: nodes.length, texts: nodes.map((n) => (n.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 120)) };
 })()`;

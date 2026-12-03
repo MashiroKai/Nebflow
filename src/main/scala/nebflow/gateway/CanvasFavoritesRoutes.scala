@@ -46,9 +46,9 @@ private[gateway] object CanvasFavoritesRoutes:
     val extUnc = """(?i)^(?:\\\\\?\\|//\?/)UNC[\\/](.*)$""".r
     val extDrive = """(?i)^(?:\\\\\?\\|//\?/)([a-z]:[\\/].*)$""".r
     s = s match
-      case extUnc(rest)   => "\\\\" + rest
+      case extUnc(rest) => "\\\\" + rest
       case extDrive(rest) => rest
-      case _              => s
+      case _ => s
     if s.matches("""(?i)^[a-z]:[/\\].*""") then s.replace('\\', '/').toLowerCase
     else if s.matches("""^\\\\[^\\/]+[\\/][^\\/]+.*""") then s.replace('\\', '/').toLowerCase
     else s
@@ -122,8 +122,10 @@ private[gateway] object CanvasFavoritesRoutes:
     storeIoLock.lock()
     try
       val (curVer, curList) = readStateUnlocked()
-      if expectedVersion.exists(_ != curVer) || (ifEmpty && curList.nonEmpty) || (expectedVersion.isEmpty && curList.nonEmpty) then
-        Left((curVer, curList))
+      if expectedVersion.exists(
+          _ != curVer
+        ) || (ifEmpty && curList.nonEmpty) || (expectedVersion.isEmpty && curList.nonEmpty)
+      then Left((curVer, curList))
       else
         val nextVer = curVer + 1L
         writeStateUnlocked(list, nextVer)
@@ -145,7 +147,8 @@ private[gateway] object CanvasFavoritesRoutes:
                 .find(e => e.hcursor.downField("path").as[String].exists(p => canonicalFavKey(p) == key))
                 .flatMap(_.hcursor.downField("savedAt").as[Long].toOption)
               val merged = prevSavedAt.fold(norm)(ts => norm.deepMerge(Json.obj("savedAt" -> ts.asJson)))
-              val rest = cur.filterNot(e => e.hcursor.downField("path").as[String].exists(p => canonicalFavKey(p) == key))
+              val rest =
+                cur.filterNot(e => e.hcursor.downField("path").as[String].exists(p => canonicalFavKey(p) == key))
               val next = (merged +: rest).take(MaxEntries)
               val nextVer = curVer + 1L
               writeStateUnlocked(next, nextVer)
@@ -202,7 +205,13 @@ private[gateway] object CanvasFavoritesRoutes:
                 val cleaned = normalizeList(arr.toVector)
                 IO.blocking(writeListVersioned(cleaned, expectedVer, ifEmpty)).flatMap {
                   case Left((curVer, existing)) =>
-                    Conflict(Json.obj("error" -> "favorites version conflict".asJson, "version" -> curVer.asJson, "list" -> Json.arr(existing*)))
+                    Conflict(
+                      Json.obj(
+                        "error" -> "favorites version conflict".asJson,
+                        "version" -> curVer.asJson,
+                        "list" -> Json.arr(existing*)
+                      )
+                    )
                   case Right((ver, written)) =>
                     wsHub.broadcast(changedFrame(ver)) *>
                       Ok(Json.obj("ok" -> true.asJson, "version" -> ver.asJson, "count" -> written.size.asJson))

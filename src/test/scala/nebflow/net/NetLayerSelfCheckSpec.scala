@@ -28,13 +28,12 @@ class NetLayerSelfCheckSpec extends FunSuite:
     @volatile var body = """{"ok":true}"""
     server.createContext(
       "/healthz",
-      ex => {
+      ex =>
         val bytes = body.getBytes(StandardCharsets.UTF_8)
         ex.sendResponseHeaders(200, bytes.length.toLong)
         val os = ex.getResponseBody
         os.write(bytes)
         os.close()
-      }
     )
     server.start()
     try

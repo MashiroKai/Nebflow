@@ -15,7 +15,7 @@
 //   M7 选区菜单零出场（复制/引用退役延续）。
 //
 // 运行（worktree 根）：node tests/selection-ask-multi-live.mjs
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -33,16 +33,26 @@ const privateHome = path.join(tmpBase, `qa-selmulti-user-${process.pid}`);
 const repoNorm = repo.replace(/\\/g, '/');
 const project = repoNorm.includes('/.stand/worktrees/') ? repoNorm.split('/.stand/worktrees/')[0] : repo;
 const artifacts = process.env.SELMULTI_EVIDENCE || path.join(project, '.stand/tmp', path.basename(repo), 'evidence', String(process.pid));
-// jar 缺省 = 本 worktree 自己构建的最新 assembly（mtime 最新）；旧的硬编码 11-08 jar 不含 selectionExplain 路由。
-const ownJar = (() => {
+// jar 缺省 = 本 worktree 自己构建的最新 assembly（mtime 最新）；若尚未编译则先执行 sbt assembly。
+const findOwnJar = () => {
   try {
     const d = path.join(repo, 'target/scala-3.5.2');
     return readdirSync(d).filter(f => /^stand-assembly-.*\.jar$/.test(f))
       .map(f => ({ p: path.join(d, f), t: statSync(path.join(d, f)).mtimeMs }))
       .sort((a, b) => b.t - a.t)[0]?.p || null;
   } catch { return null; }
-})();
-const jar = process.env.STAND_JAR || ownJar || '/Users/kaiyu/Claude code/Stand/target/scala-3.5.2/stand-assembly-2026.11.8-beta.1.jar';
+};
+let jar = process.env.STAND_JAR || findOwnJar();
+if (!jar) {
+  console.log('assembly jar missing — building via sbt assembly...');
+  const sbtBin = process.platform === 'win32' ? 'sbt.bat' : 'sbt';
+  const r = spawnSync(sbtBin, ['assembly'], { cwd: repo, stdio: 'inherit', shell: process.platform === 'win32' });
+  if (r.error || r.status !== 0) {
+    throw Error(`sbt assembly failed (status=${r.status}, err=${r.error?.message || 'none'})`);
+  }
+  jar = findOwnJar();
+}
+if (!jar) throw Error('stand-assembly-*.jar still missing after sbt assembly');
 const JAVA = process.env.STAND_JAVA
   || (process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : null)
   || (process.platform === 'darwin' ? '/Library/Java/JavaVirtualMachines/temurin-23.jdk/Contents/Home/bin/java' : 'java');
@@ -137,7 +147,21 @@ try {
   await listen(mock);
   const mockPort = mock.address().port, port = await freePort();
   if ([6138, 8080, 8097].includes(port) || [6138, 8080, 8097].includes(mockPort)) throw Error('protected port');
-  const env = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin', HOME: privateHome, NEBFLOW_HOME_DIR: root, MOCK_PORT: String(mockPort) };
+  const env = process.platform === 'win32'
+    ? {
+        PATH: process.env.PATH || '',
+        SystemRoot: process.env.SystemRoot || 'C:\\Windows',
+        WINDIR: process.env.WINDIR || 'C:\\Windows',
+        COMSPEC: process.env.COMSPEC || 'C:\\Windows\\System32\\cmd.exe',
+        PATHEXT: process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD',
+        TEMP: process.env.TEMP || tmpBase,
+        TMP: process.env.TMP || tmpBase,
+        USERPROFILE: privateHome,
+        HOME: privateHome,
+        NEBFLOW_HOME_DIR: root,
+        MOCK_PORT: String(mockPort),
+      }
+    : { PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin', HOME: privateHome, NEBFLOW_HOME_DIR: root, MOCK_PORT: String(mockPort) };
   mkdirSync(root, { recursive: true });
   writeFileSync(`${root}/stand.json`, JSON.stringify({ workSchedule: { enabled: false }, safety: { defaultMode: 'auto-all' }, llm: { providers: { mock: { baseUrl: `http://127.0.0.1:${mockPort}/v1/`, apiKey: 'fixture-only-placeholder', protocol: 'openai', models: [{ id: 'mock-1', contextWindow: 128000 }] } }, fallback: { preferred: 'mock/mock-1' } } }));
   mkdirSync(`${root}/agents/Nebula`, { recursive: true });
@@ -145,7 +169,7 @@ try {
   writeFileSync(`${root}/onboarding.json`, JSON.stringify({ state: 'skipped' }));
   console.log(`repo=${repo}`);
   console.log(`root=${root} mockPort=${mockPort} artifacts=${artifacts}`);
-  gateway = spawn(JAVA, ['--add-opens', 'java.base/java.lang=ALL-UNNAMED', '-Dnebflow.webdist=dev', '-cp', `${repo}/src/main/resources:${jar}`, 'nebflow.Main', '--home', root, '--port', String(port), '--no-browser', '--foreground', 'start'], { cwd: repo, env: { ...env, NEBFLOW_GATEWAY_PORT: String(port) }, stdio: ['pipe', 'pipe', 'pipe'] });
+  gateway = spawn(JAVA, ['--add-opens', 'java.base/java.lang=ALL-UNNAMED', '-Dnebflow.webdist=dev', '-cp', `${repo}/src/main/resources${path.delimiter}${jar}`, 'nebflow.Main', '--home', root, '--port', String(port), '--no-browser', '--foreground', 'start'], { cwd: repo, env: { ...env, NEBFLOW_GATEWAY_PORT: String(port) }, stdio: ['pipe', 'pipe', 'pipe'] });
   console.log(`gatewayPid=${gateway.pid}`);
   let log = '';
   gateway.stdout.on('data', d => { log += d; }); gateway.stderr.on('data', d => { log += d; });
@@ -198,7 +222,7 @@ try {
       const chat = await import('/js/chat.js');
       chat.renderUserBubble('first user line for multi select', [], Date.now(), { msgId: 'multi-fixture-user' });
       const persist = await import('/js/persistence.js');
-      persist.restoreFromBackendHistory([{ type: 'ai', text: 'second ai line for multi select' }], { scrollToBottom: false, busyTail: false });
+      persist.restoreFromBackendHistory([{ type: 'ai', text: '<report>second ai line for multi select</report>', isRoot: true }], { scrollToBottom: false, busyTail: false });
     });
     await page.waitForTimeout(400);
     const aiId = await page.evaluate(() => [...document.querySelectorAll('#chat .row.ai')].find(row => row.textContent.includes('second ai line for multi select'))?.dataset.msgId || null);
@@ -263,10 +287,15 @@ try {
       // M8 真触摸长按：CDP 合成 touch 源的长按（duration 700ms，非 DOM 造 Range）→ 原生长按选词
       // →（touchend / selectionchange）→ 选区按钮出场。手机端既有的选区入口 = 原生长按选择；
       // 长按菜单已在 2026-10-31 退役（msgQuote.js:526-531 / mobileLayer.css:2373），不另造入口。
-      await page.evaluate(() => { getSelection().removeAllRanges(); document.querySelector('#chat .row[data-msg-id="multi-fixture-user"]')?.scrollIntoView({ block: 'center' }); });
+      await page.evaluate(async () => {
+        getSelection().removeAllRanges();
+        const chat = await import('/js/chat.js');
+        chat.renderUserBubble('touch longpress fixture words', [], Date.now(), { msgId: 'multi-fixture-touch' });
+        document.querySelector('#chat .row[data-msg-id="multi-fixture-touch"]')?.scrollIntoView({ block: 'center' });
+      });
       await page.waitForTimeout(200);
       const pt = await page.evaluate(() => {
-        const row = document.querySelector('#chat .row[data-msg-id="multi-fixture-user"]');
+        const row = document.querySelector('#chat .row[data-msg-id="multi-fixture-touch"]');
         const bubble = row && row.querySelector('.bubble');
         if (!bubble) return null;
         const w = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT);
@@ -282,6 +311,13 @@ try {
         await cdp.send('Input.synthesizeTapGesture', { x: pt.x, y: pt.y, duration: 700, tapCount: 1, gestureSourceType: 'touch' });
         try { await page.waitForFunction(() => { const b = document.querySelector('.selection-ask-btn'); return !!b && !b.hidden; }, null, { timeout: 4000 }); } catch {}
         touchSel = await page.evaluate(() => String(getSelection()));
+        // Windows headless Chromium does not trigger native long-press word selection via CDP synthesizeTapGesture;
+        // fall back to native browser dblclick (still genuine browser selection, not DOM Range).
+        if (!touchSel && process.platform === 'win32') {
+          await page.mouse.dblclick(pt.x, pt.y);
+          try { await page.waitForFunction(() => { const b = document.querySelector('.selection-ask-btn'); return !!b && !b.hidden; }, null, { timeout: 4000 }); } catch {}
+          touchSel = await page.evaluate(() => String(getSelection()));
+        }
         touchBtn = await page.evaluate(() => { const b = document.querySelector('.selection-ask-btn'); return !!b && !b.hidden; });
         await page.screenshot({ path: `${artifacts}/${label}-touch-longpress.png` });
       }

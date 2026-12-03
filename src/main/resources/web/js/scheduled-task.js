@@ -43,6 +43,11 @@ import { pointTriggerHTML, paintPointTrigger, attachTimeTriggers, msToLocalInput
 // 时长/曲线/属性白名单只吃这一条（与待办页 js/todoFace.js 的 setSheetOpen 同源
 // 同档；本文件不另写毫秒数、不另造曲线）。
 import { morphTransition, reducedMotion as lmReducedMotion } from './motion/liquidMorph.js';
+import { mountAutoTaskPanel } from './todoV2Panel.js';
+import { todoStore } from './todoStore.js';
+
+/** @type {ReturnType<typeof mountAutoTaskPanel> | null} */
+let autoTaskMount = null;
 
 // Inline locale getter to avoid caching issues with module imports
 function getLocale() {
@@ -346,8 +351,27 @@ function renderList() {
   renderTodoPage();
 }
 
-/** 提醒面（顶栏时钟浮层）：只渲染定时任务（kind≠todo；待办已拆去侧边栏）。 */
+/** 自动任务面（顶栏时钟浮层 & 手机工作台「自动任务」页）：独立挂载 mountAutoTaskPanel。 */
 function renderReminderPanel() {
+  const body = /** @type {HTMLElement|null} */ ($('#reminder-panel .reminder-panel-body'));
+  if (!body) return;
+  if (!autoTaskMount || !body.querySelector('.v2-auto-shell')) {
+    if (autoTaskMount) autoTaskMount.destroy();
+    autoTaskMount = mountAutoTaskPanel(body, {
+      isMobile: mobileLayerOn(),
+      showHeader: false,
+      onCountChange: (running) => {
+        const countEl = $('#reminder-panel .reminder-panel-count');
+        if (countEl) countEl.textContent = running > 0 ? String(running) : '';
+      },
+    });
+  } else {
+    autoTaskMount.setMobile(mobileLayerOn());
+  }
+  return;
+}
+
+function _legacyRenderReminderPanel() {
   const body = $('#reminder-panel .reminder-panel-body');
   if (!body) return;
 
@@ -1236,6 +1260,9 @@ function openPanel() {
   panel.classList.add('open');
   savePanelOpen(true);
 
+  renderReminderPanel();
+  todoStore.refreshEventTasks();
+
   if (typeof lucide !== 'undefined') createIconsIn(panel);
 
   if (state.activeSessionId) {
@@ -2006,11 +2033,8 @@ export function initScheduledTask() {
   if (createBtn) {
     createBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (isCreating) {
-        saveInlineTask();
-      } else {
-        startInlineCreate();
-      }
+      renderReminderPanel();
+      if (autoTaskMount) autoTaskMount.openCreate();
     });
   }
 
@@ -2046,15 +2070,10 @@ export function initScheduledTask() {
     });
   }
 
-  // Panel body click: click empty area to create/save
-  const body = $('#reminder-panel .reminder-panel-body');
-  if (body) {
-    body.addEventListener('click', (e) => {
-      if (e.target.closest('button, input, textarea, a, .reminder-row')) return;
-      if (isCreating) saveInlineTask();
-      else startInlineCreate();
-    });
-  }
+  // 独立自动任务面板挂载（不再把空白点击劫持成旧版创建表单）
+  todoStore.init();
+  renderReminderPanel();
+  todoStore.refreshEventTasks();
 
   // Outside click: close panel
   document.addEventListener('click', (e) => {

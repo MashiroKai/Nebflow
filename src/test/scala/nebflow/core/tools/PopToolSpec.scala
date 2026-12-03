@@ -600,7 +600,7 @@ class PopToolSpec extends FunSuite:
   ):
     val dir = tempDir("xdev-mixed")
     os.write.over(dir / "local.md", "# local")
-    val ref = Json.obj("device" -> "peer-box".asJson, "path" -> "/home/peer/report.pdf".asJson)
+    val ref = Json.obj("device" -> "peer-box".asJson, "path" -> "/tmp/peer/report.pdf".asJson)
     val buf = scala.collection.mutable.ListBuffer.empty[Json]
     // 无 NebLink（executor 未初始化）⇒ 远端腿显式报 remote-unavailable；本地腿照常。
     pop(JsonObject("filePath" -> Json.arr((dir / "local.md").toString.asJson, ref)), buf) match
@@ -616,7 +616,7 @@ class PopToolSpec extends FunSuite:
           Some(ref.noSpaces),
           "the warning quotes the exact reference object"
         )
-        assertEquals(w.hcursor.get[String]("resolvedPath").toOption, Some("/home/peer/report.pdf"))
+        assertEquals(w.hcursor.get[String]("resolvedPath").toOption, Some("/tmp/peer/report.pdf"))
         assertEquals(w.hcursor.get[String]("reason").toOption, Some("remote-unavailable"))
         assert(
           w.hcursor.get[String]("detail").toOption.exists(_.nonEmpty),

@@ -42,9 +42,10 @@ function safeUrl(value, image) {
 
 export function sanitizeMarkdownHtml(html) {
   const source = new DOMParser().parseFromString(html, 'text/html');
-  const container = document.createElement('div');
+  const inertDoc = document.implementation.createHTMLDocument('');
+  const container = inertDoc.createElement('div');
   function copy(node, parent, math = false) {
-    if (node.nodeType === Node.TEXT_NODE) { parent.appendChild(document.createTextNode(node.data)); return; }
+    if (node.nodeType === Node.TEXT_NODE) { parent.appendChild(inertDoc.createTextNode(node.data)); return; }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const tag = node.localName.toLowerCase();
     math = math || node.getAttribute('data-ktx') === mathKey;
@@ -52,7 +53,7 @@ export function sanitizeMarkdownHtml(html) {
     const ns = node.namespaceURI;
     const allowed = ns === HTML_NS ? HTML.has(tag) || (math && MATH.has(tag)) : ns === MATH_NS ? MATH.has(tag) : ns === SVG_NS && SVG.has(tag);
     if (!allowed) { for (const child of node.childNodes) copy(child, parent, math); return; }
-    const out = ns === HTML_NS ? document.createElement(tag) : document.createElementNS(ns, node.localName);
+    const out = ns === HTML_NS ? inertDoc.createElement(tag) : inertDoc.createElementNS(ns, node.localName);
     for (const attr of node.attributes) {
       const name = attr.name.toLowerCase();
       if (name.startsWith('on')) continue;
@@ -61,7 +62,7 @@ export function sanitizeMarkdownHtml(html) {
         if ((name === 'href' && tag === 'a' || name === 'src' && tag === 'img') && safeUrl(attr.value, tag === 'img' && name === 'src')) out.setAttribute(name, attr.value);
       } else if (name === 'style') {
         // Preserve common chat/KaTeX styles, but never allow resource loading or legacy script CSS.
-        const style = document.createElement('span').style;
+        const style = inertDoc.createElement('span').style;
         style.cssText = attr.value;
         let ok = true;
         if (tag === 'span') {

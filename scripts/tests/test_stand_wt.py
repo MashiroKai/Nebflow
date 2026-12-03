@@ -50,7 +50,7 @@ class Lifecycle(unittest.TestCase):
             self.assertIn('Temporary delivery and manifest checked:', output)
             artifact = tmp / 'delivery/batch/changes.md'
             artifact.parent.mkdir(parents=True)
-            artifact.write_text('What Why Impact\n')
+            artifact.write_text('What Why Impact\n', encoding='utf-8', newline='\n')
             run('python3', tool, 'list')
             run('python3', tool, 'audit', 'sample')
             self.assertIn('未入库', (tmp / 'MANIFEST.md').read_text())

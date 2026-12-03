@@ -85,7 +85,7 @@ class HttpFacesSpec extends FunSuite:
       )
     )
     val sel = proxied.proxy().get
-    // 备腿显式代理：select 该 URI ⇒ 恰一条 http 代理（127.0.0.1:7897）。
+    // 备腿显式代理：select 该 URI ⇒ 恰一条 http 代理（127.0.0.1:<port>）。
     val selected = sel.select(URI.create("https://relay.example/ws"))
     assertEquals(selected.size(), 1)
     assertEquals(selected.get(0).address(), new InetSocketAddress("127.0.0.1", 7897))
@@ -252,9 +252,15 @@ class HttpFacesSpec extends FunSuite:
     val c1 = HttpFaces.freshClient(HttpPolicy("spec-fresh", 7.seconds, HttpProxyFace.JdkDefault, version = None))
     val c2 = HttpFaces.freshClient(HttpPolicy("spec-fresh", 7.seconds, HttpProxyFace.JdkDefault, version = None))
     assert(!(c1 eq c2), "freshClient is per-call new (per-instance/per-object field legs never share)")
-    assert(!(c1 eq HttpFaces.httpClient(HttpPolicy("spec-fresh", 7.seconds, HttpProxyFace.JdkDefault, version = None))),
-      "freshClient must bypass the memoized map (resource semantics stay per-leg)")
-    assertEquals(HttpFaces.constructedClients - before, 3L, "each fresh call constructs once (incl. the memoized comparison arm)")
+    assert(
+      !(c1 eq HttpFaces.httpClient(HttpPolicy("spec-fresh", 7.seconds, HttpProxyFace.JdkDefault, version = None))),
+      "freshClient must bypass the memoized map (resource semantics stay per-leg)"
+    )
+    assertEquals(
+      HttpFaces.constructedClients - before,
+      3L,
+      "each fresh call constructs once (incl. the memoized comparison arm)"
+    )
     assertEquals(c1.connectTimeout().get().toMillis, 7000L)
     assertEquals(c1.version(), HttpClient.Version.HTTP_2, "version=None keeps the JDK default h2 preference")
     assert(c1.proxy().isEmpty, "JdkDefault face leaves the builder default selector")
@@ -262,8 +268,13 @@ class HttpFacesSpec extends FunSuite:
 
   test("freshClient: Bypass face pins of(null) — P2pReachability probe semantics") {
     val c = HttpFaces.freshClient(
-      HttpPolicy("spec-fresh-bypass", 1200.millis, HttpProxyFace.Bypass, version = None,
-        followRedirects = Some(HttpClient.Redirect.NEVER))
+      HttpPolicy(
+        "spec-fresh-bypass",
+        1200.millis,
+        HttpProxyFace.Bypass,
+        version = None,
+        followRedirects = Some(HttpClient.Redirect.NEVER)
+      )
     )
     assertEquals(
       c.proxy().get.select(URI.create("http://127.0.0.1:1/x")),

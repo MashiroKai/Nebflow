@@ -49,7 +49,8 @@ test('runner records success, nonzero exit, spawn failure, signal and timeout', 
   assert.match(spawnFailure.error, /ENOENT/);
   const signal = await runCheck(command("process.kill(process.pid, 'SIGTERM')"), options);
   assert.equal(signal.ok, false);
-  assert.ok(signal.signal);
+  // Windows TerminateProcess exits with non-zero code and null signal.
+  assert.ok(process.platform === 'win32' ? (signal.signal || signal.code !== 0) : signal.signal);
   const timeout = await runCheck(command('setInterval(() => {}, 1000)', 150), options);
   assert.equal(timeout.ok, false);
   assert.equal(timeout.timedOut, true);
@@ -71,7 +72,9 @@ test('timeout and interruption remove owned grandchildren', async () => {
     return true;
   };
   try {
-    for (const mode of ['timeout', 'SIGINT', 'SIGTERM']) {
+    // Windows has no POSIX self-signal delivery for SIGINT/SIGTERM in non-console child processes; timeout exercises taskkill tree cleanup.
+    const modes = process.platform === 'win32' ? ['timeout'] : ['timeout', 'SIGINT', 'SIGTERM'];
+    for (const mode of modes) {
       const pidFile = join(directory, `${mode}.pid`);
       const parentFile = join(directory, `${mode}.cjs`);
       const harnessFile = join(directory, `${mode}.mjs`);

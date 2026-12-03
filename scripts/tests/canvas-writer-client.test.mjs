@@ -86,7 +86,8 @@ test('reader can close shared tabs consecutively in order', () => {
     independentWins: new Map(), cardWinWatch: new Map(), setTimeout: fn => fn(),
     teardownTab: id => { closed.push(id); tabs.delete(id); },
     setActiveTab: id => { context.activeTabId = id; }, closeCanvas() {}, syncCanvasPanelButtons() {},
-    allowCanvasMutation: () => false, readerLocalTabs: new Set() };
+    allowCanvasMutation: () => false, readerLocalTabs: new Set(),
+    withCanvasIntent: (_kind, fn) => fn() };
   vm.runInNewContext(source.slice(begin, end).replace('export function closeTab', 'function closeTab'), context);
   context.closeTab('a');
   context.closeTab('b');
@@ -225,21 +226,18 @@ function ensureHarness(transportClaim, roleOf = () => 'reader') {
   const begin = source.indexOf('const CLAIM_RETRY_DELAYS_MS');
   const end = source.indexOf('// END CANVAS CLAIM RETRY', begin);
   assert.ok(begin >= 0 && end > begin);
-  const el = { hidden: true, appendChild() {} };
-  const document = {
-    getElementById: () => el,
-    createElement: () => ({ hidden: true, setAttribute() {}, addEventListener() {}, appendChild() {} }),
-    body: { appendChild() {} },
-  };
+  const el = { hidden: true, notice: null };
   const delays = [];
   const context = {
-    document,
     setTimeout: (fn, ms) => { delays.push(ms); fn(); },
     canvasWriter: { role: roleOf, claim: transportClaim },
+    t: (k) => k,
+    publishCanvasNotice: (opts) => { el.hidden = false; el.notice = opts; },
+    dismissCanvasNoticeKind: (kind) => { if (kind === 'persist-alert') el.hidden = true; },
     Promise, Number,
   };
-  vm.runInNewContext(`${source.slice(begin, end)}\nthis.api = { ensureCanvasWriterClaim, canvasPersistAlertEl };`, context);
-  return { context, el, delays, ensure: context.api.ensureCanvasWriterClaim, alertEl: () => context.api.canvasPersistAlertEl() };
+  vm.runInNewContext(`${source.slice(begin, end)}\nthis.api = { ensureCanvasWriterClaim };`, context);
+  return { context, el, delays, ensure: context.api.ensureCanvasWriterClaim, alertEl: () => el.notice };
 }
 
 test('claim fetch failure retries with bounded backoff, then surfaces the visible failure state', async () => {

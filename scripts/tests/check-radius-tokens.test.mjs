@@ -2,11 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const checker = fileURLToPath(new URL('../check-radius-tokens.mjs', import.meta.url));
+const repoRoot = resolve(checker, '../..');
 function scan(css) {
   const root = mkdtempSync(join(tmpdir(), 'todo-radius-'));
   try {
@@ -14,7 +15,7 @@ function scan(css) {
     mkdirSync(join(root, 'js'));
     writeFileSync(join(root, 'css', 'mobile-todo-apple.css'), css);
     const result = spawnSync(process.execPath, [checker], { encoding: 'utf8', env: { ...process.env, STAND_RADIUS_WEB: root } });
-    return { status: result.status, output: result.stdout + result.stderr, file: resolve(root, 'css/mobile-todo-apple.css') };
+    return { status: result.status, output: result.stdout + result.stderr, file: relative(repoRoot, resolve(root, 'css/mobile-todo-apple.css')) };
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 

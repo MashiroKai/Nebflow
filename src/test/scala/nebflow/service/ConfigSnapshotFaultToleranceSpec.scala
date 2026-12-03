@@ -36,7 +36,7 @@ class ConfigSnapshotFaultToleranceSpec extends FunSuite:
   private def configPath: os.Path = PathUtil.configJsonWritePath(home)
 
   private def writeSnap(ts: String, content: String): os.Path =
-    val p = home / "backups" / s"stand.json.$ts"
+    val p = home / "backups" / s"${configPath.last}.$ts"
     os.write.over(p, content)
     p
 

@@ -19,6 +19,7 @@ object LauncherRefresh:
   val Ps1Resource = "/launcher/stand.ps1"
 
   private val Utf8Bom: Array[Byte] = Array(0xef.toByte, 0xbb.toByte, 0xbf.toByte)
+
   private val TsFmt: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault())
 
@@ -52,10 +53,10 @@ object LauncherRefresh:
       target / os.up / s"$base-$idx"
 
   private def reconcileOne(
-      target: os.Path,
-      resource: String,
-      withBom: Boolean,
-      stamp: String
+    target: os.Path,
+    resource: String,
+    withBom: Boolean,
+    stamp: String
   ): Either[String, FileOutcome] =
     if !os.exists(target) || !os.isFile(target) then Right(FileOutcome.Absent)
     else
@@ -70,8 +71,8 @@ object LauncherRefresh:
       }
 
   def reconcileInstallDir(
-      installDir: os.Path,
-      now: Instant = Instant.now()
+    installDir: os.Path,
+    now: Instant = Instant.now()
   ): Either[String, RefreshSummary] =
     if !os.isDir(installDir) then Right(RefreshSummary(FileOutcome.Absent, FileOutcome.Absent))
     else
@@ -100,8 +101,7 @@ object LauncherRefresh:
               candidates += (parent / os.up / os.up)
         }
         candidates.foreach { dir =>
-          if os.exists(dir / "stand.cmd") || os.exists(dir / "stand.ps1") then
-            reconcileInstallDir(dir)
+          if os.exists(dir / "stand.cmd") || os.exists(dir / "stand.ps1") then reconcileInstallDir(dir)
         }
       catch case _: Throwable => ()
 end LauncherRefresh

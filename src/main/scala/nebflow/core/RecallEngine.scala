@@ -135,6 +135,7 @@ object RecallEngine:
   private val writeLock = new Object
 
   private val RecallKindsSql: String = "('main-current','main-compacted','main-legacy','override')"
+
   private val ChatSearchKindsSql: String =
     "('main-current','main-compacted','main-legacy','override','chat-bridge','canvas-ask')"
 
@@ -148,6 +149,7 @@ object RecallEngine:
   )
   final case class Classified(meta: SessionMeta, kind: Option[String], reason: String)
   final case class MessageRow(role: String, ts: Long, text: String)
+
   final case class AttachmentRow(
     ts: Long,
     kind: String,
@@ -322,10 +324,15 @@ object RecallEngine:
     val filePath = c.downField("filePath").as[String].orElse(c.downField("path").as[String]).getOrElse("").trim
     if filePath.nonEmpty then
       val k = c.downField("kind").as[String].getOrElse("")
-      out += AttachmentRow(ts, inferMediaKind(filePath, k), filePath, "agent", if title.nonEmpty then title else baseNameOf(filePath))
+      out += AttachmentRow(
+        ts,
+        inferMediaKind(filePath, k),
+        filePath,
+        "agent",
+        if title.nonEmpty then title else baseNameOf(filePath)
+      )
     val url = c.downField("url").as[String].getOrElse("").trim
-    if url.nonEmpty then
-      out += AttachmentRow(ts, "link", url, "agent", if title.nonEmpty then title else url)
+    if url.nonEmpty then out += AttachmentRow(ts, "link", url, "agent", if title.nonEmpty then title else url)
     c.downField("items").as[List[Json]].getOrElse(Nil).foreach { item =>
       val ic = item.hcursor
       val it = ic.downField("itemType").as[String].getOrElse("")
@@ -360,14 +367,20 @@ object RecallEngine:
         if !src.exists(InjectedSources.contains) then
           unwrapChannelShell(textOf(content)) match
             case None =>
-              imageBlocks(content).foreach(mt => atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>"))
+              imageBlocks(content).foreach(mt =>
+                atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
+              )
             case Some(t) =>
               if t.isEmpty || SkipTextPrefixes.exists(t.startsWith) then
                 // 纯附件/图片块消息也可能落在 skip 前缀外——附件登记独立于文本收录
-                imageBlocks(content).foreach(mt => atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>"))
+                imageBlocks(content).foreach(mt =>
+                  atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
+                )
               else
                 atts ++= attachmentsOfText(t, ts, "user")
-                imageBlocks(content).foreach(mt => atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>"))
+                imageBlocks(content).foreach(mt =>
+                  atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
+                )
                 rows += MessageRow("user", ts, t)
       else if role == "assistant" then
         if content.isArray then
@@ -712,7 +725,11 @@ object RecallEngine:
               "SELECT id FROM messages WHERE session_id=? AND ts=? AND role=? AND hash=?",
               Seq(s.id, java.lang.Long.valueOf(ts), role, hash)
             )(_.getLong("id")).foreach { rowId =>
-              execUpdate(conn, "INSERT INTO messages_fts(rowid, idx_text) VALUES(?, ?)", Seq(java.lang.Long.valueOf(rowId), idxText))
+              execUpdate(
+                conn,
+                "INSERT INTO messages_fts(rowid, idx_text) VALUES(?, ?)",
+                Seq(java.lang.Long.valueOf(rowId), idxText)
+              )
             }
       }
       atts.foreach { case AttachmentRow(ts, akind, apath, asource, aname) =>
@@ -727,7 +744,8 @@ object RecallEngine:
           Seq(s.id, mid.map(java.lang.Long.valueOf).orNull, java.lang.Long.valueOf(ts), akind, apath, asource, aname)
         )
       }
-      val cnt = queryOne(conn, "SELECT COUNT(*) c FROM messages WHERE session_id=?", Seq(s.id))(_.getLong("c")).getOrElse(0L)
+      val cnt =
+        queryOne(conn, "SELECT COUNT(*) c FROM messages WHERE session_id=?", Seq(s.id))(_.getLong("c")).getOrElse(0L)
       execUpdate(conn, "UPDATE sessions SET msg_count=? WHERE session_id=?", Seq(java.lang.Long.valueOf(cnt), s.id))
       (nNew, atts.length)
 
@@ -745,11 +763,18 @@ object RecallEngine:
                 val c = classifySessions(List(meta), dataRoot).headOption
                 c.flatMap(_.kind) match
                   case Some(k) => upsertOneSession(conn, dataRoot, meta, k, c.get.reason, incrementalFts = true)
-                  case None    => ()
+                  case None => ()
               case None if sid.startsWith("ask-") =>
                 val p = dataRoot / "sessions" / s"$sid.json"
                 val mt = scala.util.Try(os.mtime(p)).getOrElse(System.currentTimeMillis())
-                upsertOneSession(conn, dataRoot, SessionMeta(sid, "画布问答", None, mt, mt), "canvas-ask", "画布问答会话", incrementalFts = true)
+                upsertOneSession(
+                  conn,
+                  dataRoot,
+                  SessionMeta(sid, "画布问答", None, mt, mt),
+                  "canvas-ask",
+                  "画布问答会话",
+                  incrementalFts = true
+                )
               case None => ()
             conn.commit()
           catch
@@ -760,92 +785,97 @@ object RecallEngine:
           finally conn.close()
       }
 
-  def update(dataRoot: os.Path, source: String = "manual", rebuild: Boolean = false): UpdateStats = writeLock.synchronized {
-    os.makeDir.all(dataRoot / "memory-db")
-    val conn = DriverManager.getConnection("jdbc:sqlite:" + dbPathOf(dataRoot).toString)
-    try
-      setJournalWal(conn)
-      conn.setAutoCommit(false)
-      // 脚本 open_db 语义：每次打开即建表（幂等 IF NOT EXISTS）——--update 与
-      // --rebuild 都走同一份 DDL。
-      runDdl(conn)
-      if rebuild then
-        // 脚本同款 drop 全量面；本实现在同一事务内（脚本 executescript 隐式
-        // COMMIT——崩溃面差异见文件头「已记偏差」）。
-        execDdl(conn, "DROP TABLE IF EXISTS messages_fts")
-        execDdl(conn, "DROP TABLE IF EXISTS attachments")
-        execDdl(conn, "DROP TABLE IF EXISTS messages")
-        execDdl(conn, "DROP TABLE IF EXISTS sessions")
+  def update(dataRoot: os.Path, source: String = "manual", rebuild: Boolean = false): UpdateStats =
+    writeLock.synchronized {
+      os.makeDir.all(dataRoot / "memory-db")
+      val conn = DriverManager.getConnection("jdbc:sqlite:" + dbPathOf(dataRoot).toString)
+      try
+        setJournalWal(conn)
+        conn.setAutoCommit(false)
+        // 脚本 open_db 语义：每次打开即建表（幂等 IF NOT EXISTS）——--update 与
+        // --rebuild 都走同一份 DDL。
         runDdl(conn)
-      val classified = classifySessions(loadIndex(dataRoot), dataRoot)
-      val knownIds = classified.map(_.meta.id).toSet
-      val canvasAsks = discoverCanvasAskSessions(knownIds, dataRoot)
-      var nSessions = 0
-      var nMessages = 0
-      var nAttachments = 0
-      var nExcluded = 0
-      val byKind = scala.collection.mutable.Map.empty[String, Int]
-      val manifest = List.newBuilder[Json]
-      classified.foreach { case Classified(s, kind, reason) =>
-        val base = JsonObject(
-          "id" -> Json.fromString(s.id),
-          "name" -> Json.fromString(s.name.take(80)),
-          "kind" -> kind.asJson,
-          "reason" -> Json.fromString(reason)
-        )
-        kind match
-          case None =>
-            nExcluded += 1
-            manifest += Json.fromJsonObject(base)
-          case Some(k) =>
-            val (nNew, nAtt) = upsertOneSession(conn, dataRoot, s, k, reason, incrementalFts = false)
-            if nNew == 0 && nAtt == 0 && queryOne(conn, "SELECT COUNT(*) c FROM messages WHERE session_id=?", Seq(s.id))(_.getLong("c")).getOrElse(0L) == 0L then
+        if rebuild then
+          // 脚本同款 drop 全量面；本实现在同一事务内（脚本 executescript 隐式
+          // COMMIT——崩溃面差异见文件头「已记偏差」）。
+          execDdl(conn, "DROP TABLE IF EXISTS messages_fts")
+          execDdl(conn, "DROP TABLE IF EXISTS attachments")
+          execDdl(conn, "DROP TABLE IF EXISTS messages")
+          execDdl(conn, "DROP TABLE IF EXISTS sessions")
+          runDdl(conn)
+        val classified = classifySessions(loadIndex(dataRoot), dataRoot)
+        val knownIds = classified.map(_.meta.id).toSet
+        val canvasAsks = discoverCanvasAskSessions(knownIds, dataRoot)
+        var nSessions = 0
+        var nMessages = 0
+        var nAttachments = 0
+        var nExcluded = 0
+        val byKind = scala.collection.mutable.Map.empty[String, Int]
+        val manifest = List.newBuilder[Json]
+        classified.foreach { case Classified(s, kind, reason) =>
+          val base = JsonObject(
+            "id" -> Json.fromString(s.id),
+            "name" -> Json.fromString(s.name.take(80)),
+            "kind" -> kind.asJson,
+            "reason" -> Json.fromString(reason)
+          )
+          kind match
+            case None =>
               nExcluded += 1
-              manifest += Json.fromJsonObject(base.add("note", Json.fromString("0 条可收录消息（空/纯工件）")))
-            else
-              nSessions += 1
-              nMessages += nNew
-              nAttachments += nAtt
-              byKind(k) = byKind.getOrElse(k, 0) + 1
-              manifest += Json.fromJsonObject(base.add("indexed_messages", Json.fromInt(nNew)))
-        end match
-      }
-      canvasAsks.foreach { s =>
-        val (nNew, nAtt) = upsertOneSession(conn, dataRoot, s, "canvas-ask", "画布问答会话", incrementalFts = false)
-        if nNew > 0 || nAtt > 0 then
-          byKind("canvas-ask") = byKind.getOrElse("canvas-ask", 0) + 1
-      }
-      val nowIso = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
-      execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('schema_version',?)", Seq(String.valueOf(SchemaVersion)))
-      execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('last_update',?)", Seq(nowIso))
-      execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('last_update_source',?)", Seq(source))
-      // external-content FTS5 同步：messages 为内容表，FTS 由 'rebuild' 命令全量重导
-      execDdl(conn, "INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
-      conn.commit()
-      val totalMessages = queryOne(conn, "SELECT COUNT(*) c FROM messages")(_.getLong("c")).getOrElse(0L)
-      val totalAttachments = queryOne(conn, "SELECT COUNT(*) c FROM attachments")(_.getLong("c")).getOrElse(0L)
-      val stats = Json.obj(
-        "sessions" -> Json.fromInt(nSessions),
-        "messages" -> Json.fromInt(nMessages),
-        "attachments" -> Json.fromInt(nAttachments),
-        "excluded" -> Json.fromInt(nExcluded),
-        "by_kind" -> Json.obj(byKind.toSeq.map { case (k, v) => k -> Json.fromInt(v) }*)
-      )
-      val mf = Json.obj(
-        "schema_version" -> Json.fromInt(SchemaVersion),
-        "last_update_source" -> Json.fromString(source),
-        "stats" -> stats,
-        "sessions" -> Json.fromValues(manifest.result())
-      )
-      os.write.over(manifestPathOf(dataRoot), mf.spaces2)
-      UpdateStats(nSessions, nMessages, nAttachments, nExcluded, byKind.toMap, totalMessages, totalAttachments)
-    catch
-      case e: Throwable =>
-        try conn.rollback()
-        catch case _: Throwable => ()
-        throw e
-    finally conn.close()
-  }
+              manifest += Json.fromJsonObject(base)
+            case Some(k) =>
+              val (nNew, nAtt) = upsertOneSession(conn, dataRoot, s, k, reason, incrementalFts = false)
+              if nNew == 0 && nAtt == 0 && queryOne(
+                  conn,
+                  "SELECT COUNT(*) c FROM messages WHERE session_id=?",
+                  Seq(s.id)
+                )(_.getLong("c")).getOrElse(0L) == 0L
+              then
+                nExcluded += 1
+                manifest += Json.fromJsonObject(base.add("note", Json.fromString("0 条可收录消息（空/纯工件）")))
+              else
+                nSessions += 1
+                nMessages += nNew
+                nAttachments += nAtt
+                byKind(k) = byKind.getOrElse(k, 0) + 1
+                manifest += Json.fromJsonObject(base.add("indexed_messages", Json.fromInt(nNew)))
+          end match
+        }
+        canvasAsks.foreach { s =>
+          val (nNew, nAtt) = upsertOneSession(conn, dataRoot, s, "canvas-ask", "画布问答会话", incrementalFts = false)
+          if nNew > 0 || nAtt > 0 then byKind("canvas-ask") = byKind.getOrElse("canvas-ask", 0) + 1
+        }
+        val nowIso = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+        execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('schema_version',?)", Seq(String.valueOf(SchemaVersion)))
+        execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('last_update',?)", Seq(nowIso))
+        execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('last_update_source',?)", Seq(source))
+        // external-content FTS5 同步：messages 为内容表，FTS 由 'rebuild' 命令全量重导
+        execDdl(conn, "INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+        conn.commit()
+        val totalMessages = queryOne(conn, "SELECT COUNT(*) c FROM messages")(_.getLong("c")).getOrElse(0L)
+        val totalAttachments = queryOne(conn, "SELECT COUNT(*) c FROM attachments")(_.getLong("c")).getOrElse(0L)
+        val stats = Json.obj(
+          "sessions" -> Json.fromInt(nSessions),
+          "messages" -> Json.fromInt(nMessages),
+          "attachments" -> Json.fromInt(nAttachments),
+          "excluded" -> Json.fromInt(nExcluded),
+          "by_kind" -> Json.obj(byKind.toSeq.map { case (k, v) => k -> Json.fromInt(v) }*)
+        )
+        val mf = Json.obj(
+          "schema_version" -> Json.fromInt(SchemaVersion),
+          "last_update_source" -> Json.fromString(source),
+          "stats" -> stats,
+          "sessions" -> Json.fromValues(manifest.result())
+        )
+        os.write.over(manifestPathOf(dataRoot), mf.spaces2)
+        UpdateStats(nSessions, nMessages, nAttachments, nExcluded, byKind.toMap, totalMessages, totalAttachments)
+      catch
+        case e: Throwable =>
+          try conn.rollback()
+          catch case _: Throwable => ()
+          throw e
+      finally conn.close()
+    }
 
   // ── 检索（脚本 search/fts_search/like_search/neighbors/attachments_for 孪生）──
 
@@ -1018,11 +1048,23 @@ object RecallEngine:
 
           val (hits, total, nextCur) =
             if isMediaQuery then
-              queryChatAttachments(conn, kinds, sid, since, until, trimmedQ, effLimit, cursor, gen, hasSourceCol, hasNameCol)
-            else
-              queryChatMessages(conn, sid, since, until, trimmedQ, effLimit, cursor, gen)
+              queryChatAttachments(
+                conn,
+                kinds,
+                sid,
+                since,
+                until,
+                trimmedQ,
+                effLimit,
+                cursor,
+                gen,
+                hasSourceCol,
+                hasNameCol
+              )
+            else queryChatMessages(conn, sid, since, until, trimmedQ, effLimit, cursor, gen)
 
-          val etagSeed = s"$gen|${trimmedQ}|${kinds.mkString(",")}|${sid.getOrElse("")}|${since.getOrElse(0L)}|${until.getOrElse(0L)}|${cursor.map(_.stableId).getOrElse("")}|$effLimit"
+          val etagSeed =
+            s"$gen|${trimmedQ}|${kinds.mkString(",")}|${sid.getOrElse("")}|${since.getOrElse(0L)}|${until.getOrElse(0L)}|${cursor.map(_.stableId).getOrElse("")}|$effLimit"
           val etag = "\"" + sha256Hex(etagSeed).take(24) + "\""
           Right(
             SearchIndexService.QueryResult(
@@ -1050,30 +1092,38 @@ object RecallEngine:
   ): (List[SearchIndexService.Hit], Int, Option[SearchIndexService.Cursor]) =
     val where = new StringBuilder(s"s.kind IN $ChatSearchKindsSql")
     val params = List.newBuilder[Any]
-    sid.filter(_.nonEmpty).foreach { s => where.append(" AND m.session_id=?"); params += s }
-    since.foreach { v => where.append(" AND m.ts>=?"); params += java.lang.Long.valueOf(v) }
-    until.foreach { v => where.append(" AND m.ts<=?"); params += java.lang.Long.valueOf(v) }
+    sid.filter(_.nonEmpty).foreach { s =>
+      where.append(" AND m.session_id=?"); params += s
+    }
+    since.foreach { v =>
+      where.append(" AND m.ts>=?"); params += java.lang.Long.valueOf(v)
+    }
+    until.foreach { v =>
+      where.append(" AND m.ts<=?"); params += java.lang.Long.valueOf(v)
+    }
 
     val useFts = q.nonEmpty
     val (andExpr, orExpr, likePat) = if useFts then ftsQuery(q) else ("", "", "")
     val matchExpr = if andExpr.nonEmpty then andExpr else orExpr
 
     val (fromSql, matchWhere, matchParams) =
-      if !useFts then
-        ("FROM messages m JOIN sessions s ON s.session_id=m.session_id", "", Nil)
+      if !useFts then ("FROM messages m JOIN sessions s ON s.session_id=m.session_id", "", Nil)
       else if matchExpr.nonEmpty then
-        ("FROM messages_fts JOIN messages m ON m.id=messages_fts.rowid JOIN sessions s ON s.session_id=m.session_id", " AND messages_fts MATCH ?", Seq(matchExpr))
+        (
+          "FROM messages_fts JOIN messages m ON m.id=messages_fts.rowid JOIN sessions s ON s.session_id=m.session_id",
+          " AND messages_fts MATCH ?",
+          Seq(matchExpr)
+        )
       else if likePat.nonEmpty then
         ("FROM messages m JOIN sessions s ON s.session_id=m.session_id", " AND m.text LIKE ?", Seq(likePat))
-      else
-        ("FROM messages m JOIN sessions s ON s.session_id=m.session_id", " AND 1=0", Nil)
+      else ("FROM messages m JOIN sessions s ON s.session_id=m.session_id", " AND 1=0", Nil)
 
     val cursorWhere = cursor match
       case Some(c) if c.generation == gen => " AND m.ts <= ?"
-      case _                              => ""
+      case _ => ""
     val cursorParams = cursor match
       case Some(c) if c.generation == gen => Seq(java.lang.Long.valueOf(c.ts))
-      case _                              => Nil
+      case _ => Nil
 
     val baseParams = params.result() ++ matchParams
     val countSql = s"SELECT COUNT(*) c $fromSql WHERE ${where.result()}$matchWhere"
@@ -1084,25 +1134,26 @@ object RecallEngine:
         s"$fromSql WHERE ${where.result()}$matchWhere$cursorWhere " +
         "ORDER BY m.ts DESC, m.id DESC LIMIT ?"
     val fetchCap = limit + (if cursor.exists(_.generation == gen) then 50 else 1)
-    val rawRows = queryAll(conn, fetchSql, baseParams ++ cursorParams ++ Seq(java.lang.Long.valueOf(fetchCap.toLong))) { rs =>
-      val id = rs.getLong("id")
-      val rSid = rs.getString("session_id")
-      val ts = rs.getLong("ts")
-      val role = rs.getString("role")
-      val text = rs.getString("text")
-      val stableId = sha256Hex(s"msg:$rSid:$id")
-      val uiRole = if role == "assistant" then "ai" else role
-      val extra = Json.obj("role" -> Json.fromString(uiRole), "origin" -> Json.fromString("memory-db")).noSpaces
-      SearchIndexService.Hit(
-        sid = rSid,
-        ord = (id % Int.MaxValue).toInt,
-        kind = "message",
-        ts = ts,
-        snippet = trim(text, 100),
-        extra = extra,
-        stableId = stableId,
-        occurrenceCount = 1
-      )
+    val rawRows = queryAll(conn, fetchSql, baseParams ++ cursorParams ++ Seq(java.lang.Long.valueOf(fetchCap.toLong))) {
+      rs =>
+        val id = rs.getLong("id")
+        val rSid = rs.getString("session_id")
+        val ts = rs.getLong("ts")
+        val role = rs.getString("role")
+        val text = rs.getString("text")
+        val stableId = sha256Hex(s"msg:$rSid:$id")
+        val uiRole = if role == "assistant" then "ai" else role
+        val extra = Json.obj("role" -> Json.fromString(uiRole), "origin" -> Json.fromString("memory-db")).noSpaces
+        SearchIndexService.Hit(
+          sid = rSid,
+          ord = (id % Int.MaxValue).toInt,
+          kind = "message",
+          ts = ts,
+          snippet = trim(text, 100),
+          extra = extra,
+          stableId = stableId,
+          occurrenceCount = 1
+        )
     }.filter(h => SessionScope.isMainSession(h.sid))
 
     val afterCursor = cursor.filter(_.generation == gen) match
@@ -1130,10 +1181,10 @@ object RecallEngine:
     hasNameCol: Boolean
   ): (List[SearchIndexService.Hit], Int, Option[SearchIndexService.Cursor]) =
     val dbKinds = kinds.flatMap {
-      case "file"  => Seq("file")
+      case "file" => Seq("file")
       case "media" => Seq("image", "video", "image-inline")
-      case "link"  => Seq("link")
-      case _       => Nil
+      case "link" => Seq("link")
+      case _ => Nil
     }.distinct
     if dbKinds.isEmpty then (Nil, 0, None)
     else
@@ -1141,9 +1192,15 @@ object RecallEngine:
       val where = new StringBuilder(s"s.kind IN $ChatSearchKindsSql AND a.kind IN ($kindPlaceholders)")
       val params = List.newBuilder[Any]
       dbKinds.foreach(params += _)
-      sid.filter(_.nonEmpty).foreach { s => where.append(" AND a.session_id=?"); params += s }
-      since.foreach { v => where.append(" AND a.ts>=?"); params += java.lang.Long.valueOf(v) }
-      until.foreach { v => where.append(" AND a.ts<=?"); params += java.lang.Long.valueOf(v) }
+      sid.filter(_.nonEmpty).foreach { s =>
+        where.append(" AND a.session_id=?"); params += s
+      }
+      since.foreach { v =>
+        where.append(" AND a.ts>=?"); params += java.lang.Long.valueOf(v)
+      }
+      until.foreach { v =>
+        where.append(" AND a.ts<=?"); params += java.lang.Long.valueOf(v)
+      }
       if q.nonEmpty then
         val pat = s"%${q.toLowerCase}%"
         if hasNameCol then
@@ -1154,15 +1211,16 @@ object RecallEngine:
           params += pat
 
       val baseParams = params.result()
-      val countSql = s"SELECT COUNT(*) c FROM attachments a JOIN sessions s ON s.session_id=a.session_id WHERE ${where.result()}"
+      val countSql =
+        s"SELECT COUNT(*) c FROM attachments a JOIN sessions s ON s.session_id=a.session_id WHERE ${where.result()}"
       val total = queryOne(conn, countSql, baseParams)(_.getLong("c")).getOrElse(0L).toInt
 
       val cursorWhere = cursor match
         case Some(c) if c.generation == gen => " AND a.ts <= ?"
-        case _                              => ""
+        case _ => ""
       val cursorParams = cursor match
         case Some(c) if c.generation == gen => Seq(java.lang.Long.valueOf(c.ts))
-        case _                              => Nil
+        case _ => Nil
 
       val srcSelect = if hasSourceCol then "a.source" else "'user' AS source"
       val nameSelect = if hasNameCol then "a.name" else "'' AS name"
@@ -1171,48 +1229,49 @@ object RecallEngine:
           s"FROM attachments a JOIN sessions s ON s.session_id=a.session_id " +
           s"WHERE ${where.result()}$cursorWhere ORDER BY a.ts DESC, a.id DESC LIMIT ?"
       val fetchCap = limit + (if cursor.exists(_.generation == gen) then 50 else 1)
-      val rawRows = queryAll(conn, fetchSql, baseParams ++ cursorParams ++ Seq(java.lang.Long.valueOf(fetchCap.toLong))) { rs =>
-        val id = rs.getLong("id")
-        val rSid = rs.getString("session_id")
-        val ts = rs.getLong("ts")
-        val akind = rs.getString("kind")
-        val path = rs.getString("path")
-        val src = Option(rs.getString("source")).filter(_.nonEmpty).getOrElse("user")
-        val rawName = Option(rs.getString("name")).filter(_.nonEmpty).getOrElse(baseNameOf(path))
-        val stableId = sha256Hex(s"att:$rSid:$id")
-        val hitKind = akind match
-          case "image" | "video" | "image-inline" => "media"
-          case "link"                             => "link"
-          case _                                  => "file"
-        val itemType = akind match
-          case "image-inline" => "image"
-          case other          => other
-        val extra = Json
-          .obj(
-            "id" -> Json.fromString(stableId),
-            "sessionId" -> Json.fromString(rSid),
-            "msgOrd" -> Json.fromInt((id % Int.MaxValue).toInt),
-            "ts" -> Json.fromLong(ts),
-            "type" -> Json.fromString(itemType),
-            "source" -> Json.fromString(src),
-            "name" -> Json.fromString(rawName),
-            "ext" -> Json.fromString(extOf(rawName)),
-            "size" -> Json.fromLong(0L),
-            "ref" -> Json.fromString(path),
-            "thumbRef" -> Json.fromString("")
+      val rawRows =
+        queryAll(conn, fetchSql, baseParams ++ cursorParams ++ Seq(java.lang.Long.valueOf(fetchCap.toLong))) { rs =>
+          val id = rs.getLong("id")
+          val rSid = rs.getString("session_id")
+          val ts = rs.getLong("ts")
+          val akind = rs.getString("kind")
+          val path = rs.getString("path")
+          val src = Option(rs.getString("source")).filter(_.nonEmpty).getOrElse("user")
+          val rawName = Option(rs.getString("name")).filter(_.nonEmpty).getOrElse(baseNameOf(path))
+          val stableId = sha256Hex(s"att:$rSid:$id")
+          val hitKind = akind match
+            case "image" | "video" | "image-inline" => "media"
+            case "link" => "link"
+            case _ => "file"
+          val itemType = akind match
+            case "image-inline" => "image"
+            case other => other
+          val extra = Json
+            .obj(
+              "id" -> Json.fromString(stableId),
+              "sessionId" -> Json.fromString(rSid),
+              "msgOrd" -> Json.fromInt((id % Int.MaxValue).toInt),
+              "ts" -> Json.fromLong(ts),
+              "type" -> Json.fromString(itemType),
+              "source" -> Json.fromString(src),
+              "name" -> Json.fromString(rawName),
+              "ext" -> Json.fromString(extOf(rawName)),
+              "size" -> Json.fromLong(0L),
+              "ref" -> Json.fromString(path),
+              "thumbRef" -> Json.fromString("")
+            )
+            .noSpaces
+          SearchIndexService.Hit(
+            sid = rSid,
+            ord = (id % Int.MaxValue).toInt,
+            kind = hitKind,
+            ts = ts,
+            snippet = rawName,
+            extra = extra,
+            stableId = stableId,
+            occurrenceCount = 1
           )
-          .noSpaces
-        SearchIndexService.Hit(
-          sid = rSid,
-          ord = (id % Int.MaxValue).toInt,
-          kind = hitKind,
-          ts = ts,
-          snippet = rawName,
-          extra = extra,
-          stableId = stableId,
-          occurrenceCount = 1
-        )
-      }.filter(h => SessionScope.isMainSession(h.sid))
+        }.filter(h => SessionScope.isMainSession(h.sid))
 
       val afterCursor = cursor.filter(_.generation == gen) match
         case None => rawRows

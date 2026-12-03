@@ -42,7 +42,7 @@ import { isImeComposing } from './imeGuard.js';
 import { bindComposerKeys } from './input/composer.js';
 import { sessionShowsNodeEntries } from './taskList.js';
 import { todoStore, TAG_COLOR_PRESETS, PRIORITY_COLORS, PRIORITY_LABEL_KEYS } from './todoStore.js';
-import { mountTodoV2Panel } from './todoV2Panel.js';
+import { mountTodoTilesPanel } from './todoTilesPanel.js';
 import { sendWs, onMessage } from './ws.js';
 import { isAskRow, buildAskCardForRow, buildDecisionOption, decisionOptionLabel } from './askTodoQuestion.js';
 // 时间滚轮选择器（time-wheel-picker 实施批 2026-11-03，作者令 22:16/22:20）：
@@ -503,7 +503,7 @@ class TodoFace {
     this.listScroll.addEventListener('keydown', (e) => this.onListKey(e));
     this.listInner = el('div', 'tfl-list-inner');
     this.listScroll.appendChild(this.listInner);
-    this._v2Panel = mountTodoV2Panel(this.listInner, { isMobile: !!this.mobile });
+    this._v2Panel = mountTodoTilesPanel(this.listInner, { onCollapse: () => this.collapse() });
     this.listWrap.appendChild(this.listScroll);
     // 2026-11-24: self-created reminder entrypoints are retired.
     this.buildUndoBar();

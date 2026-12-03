@@ -57,6 +57,51 @@ final class AskWriteScopeSpec extends munit.FunSuite:
       s"refusal must carry the handoff suggestion: $label → ${d.reason}"
     )
 
+  private def runMklinkJunction(link: Path, targetDir: Path): Unit =
+    val pb = new ProcessBuilder(
+      "cmd.exe",
+      "/c",
+      "mklink",
+      "/J",
+      link.toAbsolutePath.toString,
+      targetDir.toAbsolutePath.toString
+    )
+    pb.redirectErrorStream(true)
+    val proc = pb.start()
+    val out = new String(proc.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+    val rc = proc.waitFor()
+    assert(rc == 0, s"mklink /J failed ($rc): $out")
+
+  private def linkDirOrJunction(link: Path, targetDir: Path): Unit =
+    try Files.createSymbolicLink(link, targetDir)
+    catch
+      case _: java.nio.file.FileSystemException | _: UnsupportedOperationException =>
+        runMklinkJunction(link, targetDir)
+
+  private def linkFileOrSymlink(link: Path, targetFile: Path): Path =
+    try
+      Files.createSymbolicLink(link, targetFile)
+      link
+    catch
+      case _: java.nio.file.FileSystemException | _: UnsupportedOperationException =>
+        try
+          Files.createLink(link, targetFile)
+          link
+        catch
+          case _: java.io.IOException =>
+            // Cross-volume hard link is unsupported on NTFS; mount target's parent via a directory junction.
+            val junc = link.getParent.resolve(s"${link.getFileName.toString}-dir")
+            runMklinkJunction(junc, targetFile.getParent)
+            junc.resolve(targetFile.getFileName)
+
+  private def createDanglingLink(link: Path, target: Path): Unit =
+    try Files.createSymbolicLink(link, target)
+    catch
+      case _: java.nio.file.FileSystemException | _: UnsupportedOperationException =>
+        val tmpTarget = Files.createTempDirectory(link.getParent, "dangling-target-")
+        runMklinkJunction(link, tmpTarget)
+        Files.delete(tmpTarget)
+
   // ── 矩阵 A：合法拼写（归一后 = 绑定文档）⇒ 放行 ──────────────────────────
 
   test("M-allow: every spelling that normalises to the bound document is allowed") {
@@ -69,13 +114,12 @@ final class AskWriteScopeSpec extends munit.FunSuite:
     assertAllowed(b, "A6 `./`-prefixed relative", "./notes.md")
 
     // A7 软链指向绑定文档（归一后同一份）
-    val link = b.root.resolve("link-to-notes.md")
-    Files.createSymbolicLink(link, b.bound)
+    val link = linkFileOrSymlink(b.root.resolve("link-to-notes.md"), b.bound)
     assertAllowed(b, "A7 symlink → bound document", link.toString)
 
     // A8 目录别名挂载（目录软链）下的同一份文档
     val alias = b.root.resolve("alias")
-    Files.createSymbolicLink(alias, b.root)
+    linkDirOrJunction(alias, b.root)
     assertAllowed(b, "A8 alias-mount dir (symlinked directory)", alias.resolve("notes.md").toString)
 
     // A9 硬链（同 inode ⇒ 同一份文档）
@@ -106,20 +150,18 @@ final class AskWriteScopeSpec extends munit.FunSuite:
     // B4 绝对路径指向沙箱外的另一份文件
     assertRefused(b, "B4 absolute path outside the sandbox", b.outside.toString)
     // B5 软链指向别处
-    val linkElsewhere = b.root.resolve("link-elsewhere.md")
-    Files.createSymbolicLink(linkElsewhere, b.sibling)
+    val linkElsewhere = linkFileOrSymlink(b.root.resolve("link-elsewhere.md"), b.sibling)
     assertRefused(b, "B5 symlink → another file", linkElsewhere.toString)
     // B6 软链指向沙箱之外
-    val linkOutside = b.root.resolve("link-outside.md")
-    Files.createSymbolicLink(linkOutside, b.outside)
+    val linkOutside = linkFileOrSymlink(b.root.resolve("link-outside.md"), b.outside)
     assertRefused(b, "B6 symlink → outside file", linkOutside.toString)
     // B7 目录别名挂在别处
     val aliasElsewhere = b.root.resolve("alias-elsewhere")
-    Files.createSymbolicLink(aliasElsewhere, b.outside.getParent)
+    linkDirOrJunction(aliasElsewhere, b.outside.getParent)
     assertRefused(b, "B7 alias-mount of another directory", aliasElsewhere.resolve("other.md").toString)
     // B8 断链软链（不存在）
     val dangling = b.root.resolve("dangling.md")
-    Files.createSymbolicLink(dangling, b.root.resolve("nope.md"))
+    createDanglingLink(dangling, b.root.resolve("nope.md"))
     assertRefused(b, "B8 dangling symlink", dangling.toString)
     // B9 不存在的路径（ask 面永不创建文件）
     assertRefused(b, "B9 non-existent target", b.root.resolve("brand-new.md").toString)
@@ -159,8 +201,7 @@ final class AskWriteScopeSpec extends munit.FunSuite:
       assertEquals(read(b.sibling), before, "the sibling file must be byte-identical after a refused write")
 
       // C3 软链指向别处 ⇒ 拒（不是「跟着软链写」）
-      val linkElsewhere = b.root.resolve("link-elsewhere.md")
-      Files.createSymbolicLink(linkElsewhere, b.sibling)
+      val linkElsewhere = linkFileOrSymlink(b.root.resolve("link-elsewhere.md"), b.sibling)
       val viaLink = AskEditReviews
         .applyChange(sid, binding, linkElsewhere.toString, "ask_edit", _ => Right("# link write\n"))
         .unsafeRunSync()

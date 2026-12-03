@@ -140,61 +140,63 @@ object AuthoritativeFallbackGuard:
   ): IO[List[RollbackEvent]] =
     if snapshots.isEmpty then IO.pure(Nil)
     else
-      snapshots.traverse { snap =>
-        IO.blocking {
-          if !Files.exists(snap.path) then
-            Try(Option(snap.path.getParent).foreach(p => Files.createDirectories(p)))
-            Files.write(snap.path, snap.content)
-            Try(Files.setLastModifiedTime(snap.path, FileTime.fromMillis(snap.mtimeMs)))
-            val msg =
-              s"会话 $agentName ($sessionId) 在未审批命令中删除/移除了权威文件 ${snap.protectedMatch.label}（${snap.path}），已撤回（从执行前副本恢复）。"
-            Some(
-              RollbackEvent(
-                path = snap.path.toString,
-                protectedLabel = snap.protectedMatch.label,
-                beforeSha256 = snap.sha256,
-                afterSha256 = None,
-                beforeMtimeMs = snap.mtimeMs,
-                afterMtimeMs = None,
-                deleted = true,
-                message = msg
-              )
-            )
-          else
-            val afterBytes = Files.readAllBytes(snap.path)
-            val afterSha = sha256Hex(afterBytes)
-            val afterMtime = Files.getLastModifiedTime(snap.path).toMillis
-            if afterSha != snap.sha256 || afterMtime != snap.mtimeMs then
-              if afterSha != snap.sha256 then Files.write(snap.path, snap.content)
+      snapshots
+        .traverse { snap =>
+          IO.blocking {
+            if !Files.exists(snap.path) then
+              Try(Option(snap.path.getParent).foreach(p => Files.createDirectories(p)))
+              Files.write(snap.path, snap.content)
               Try(Files.setLastModifiedTime(snap.path, FileTime.fromMillis(snap.mtimeMs)))
               val msg =
-                s"会话 $agentName ($sessionId) 在未审批命令中修改了权威文件 ${snap.protectedMatch.label}（${snap.path}），已撤回（从执行前副本恢复）。"
+                s"会话 $agentName ($sessionId) 在未审批命令中删除/移除了权威文件 ${snap.protectedMatch.label}（${snap.path}），已撤回（从执行前副本恢复）。"
               Some(
                 RollbackEvent(
                   path = snap.path.toString,
                   protectedLabel = snap.protectedMatch.label,
                   beforeSha256 = snap.sha256,
-                  afterSha256 = Some(afterSha),
+                  afterSha256 = None,
                   beforeMtimeMs = snap.mtimeMs,
-                  afterMtimeMs = Some(afterMtime),
-                  deleted = false,
+                  afterMtimeMs = None,
+                  deleted = true,
                   message = msg
                 )
               )
-            else None
-        }.flatMap {
-          case None => IO.pure(None)
-          case Some(ev) =>
-            val auditIo = IO(
-              NebflowLogger
-                .forName("nebflow.audit")
-                .warn(
-                  s"[authoritative-guard-rollback] session=$sessionId agent=$agentName file=${ev.protectedLabel} path=${ev.path} deleted=${ev.deleted} beforeSha=${ev.beforeSha256} afterSha=${ev.afterSha256.getOrElse("deleted")}"
+            else
+              val afterBytes = Files.readAllBytes(snap.path)
+              val afterSha = sha256Hex(afterBytes)
+              val afterMtime = Files.getLastModifiedTime(snap.path).toMillis
+              if afterSha != snap.sha256 || afterMtime != snap.mtimeMs then
+                if afterSha != snap.sha256 then Files.write(snap.path, snap.content)
+                Try(Files.setLastModifiedTime(snap.path, FileTime.fromMillis(snap.mtimeMs)))
+                val msg =
+                  s"会话 $agentName ($sessionId) 在未审批命令中修改了权威文件 ${snap.protectedMatch.label}（${snap.path}），已撤回（从执行前副本恢复）。"
+                Some(
+                  RollbackEvent(
+                    path = snap.path.toString,
+                    protectedLabel = snap.protectedMatch.label,
+                    beforeSha256 = snap.sha256,
+                    afterSha256 = Some(afterSha),
+                    beforeMtimeMs = snap.mtimeMs,
+                    afterMtimeMs = Some(afterMtime),
+                    deleted = false,
+                    message = msg
+                  )
                 )
-            ).handleErrorWith(_ => IO.unit)
-            auditIo *> onRollback(ev).handleErrorWith(_ => IO.unit) *> IO.pure(Some(ev))
+              else None
+          }.flatMap {
+            case None => IO.pure(None)
+            case Some(ev) =>
+              val auditIo = IO(
+                NebflowLogger
+                  .forName("nebflow.audit")
+                  .warn(
+                    s"[authoritative-guard-rollback] session=$sessionId agent=$agentName file=${ev.protectedLabel} path=${ev.path} deleted=${ev.deleted} beforeSha=${ev.beforeSha256} afterSha=${ev.afterSha256.getOrElse("deleted")}"
+                  )
+              ).handleErrorWith(_ => IO.unit)
+              auditIo *> onRollback(ev).handleErrorWith(_ => IO.unit) *> IO.pure(Some(ev))
+          }
         }
-      }.map(_.flatten)
+        .map(_.flatten)
 
   def wrapExecution(
     call: ToolCall,

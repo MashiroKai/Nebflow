@@ -1597,62 +1597,64 @@ final class FriendService(
       )
     else
       currentClient.flatMap {
-      case None =>
-        IO.pure(Left(("not_logged_in", "Not logged in to the NebLink server — nothing was uploaded.")))
-      case Some(cli) =>
-        val tempPath = nebflow.shared.PathUtil.dataRoot / "attach-uploads" / s"$uploadId.part"
-        val bounded = nebflow.shared.AttachContract.MaxFileBytes
-        (for
-          _ <- IO.blocking(os.makeDir.all(tempPath / os.up))
-          staged <- nebflow.dropbox.DropboxUtil.streamToFileWithHashBounded(body, tempPath, bounded)
-          out <- staged match
-            // 流式落盘即带上限兜底：请求体超过 1 GiB 在**读的过程中**就被拦下（不是读完再判）。
-            case Left(err) => IO.pure(Left(("attach_too_large", err.render)))
-            case Right(whole) =>
-              IO.blocking(os.stat(tempPath).size).flatMap { size =>
-                if size <= 0L then
-                  // 空件本地先拒（同桌面腿 doSend 的闸，文案同源自服务端 E1 的 size <= 0 ⇒ 422）。
-                  IO.pure(
-                    Left(
-                      (
-                        "empty_file",
-                        "Attachment gate rejected: empty file (0 bytes) — nothing was uploaded and no message was sent."
+        case None =>
+          IO.pure(Left(("not_logged_in", "Not logged in to the NebLink server — nothing was uploaded.")))
+        case Some(cli) =>
+          val tempPath = nebflow.shared.PathUtil.dataRoot / "attach-uploads" / s"$uploadId.part"
+          val bounded = nebflow.shared.AttachContract.MaxFileBytes
+          (for
+            _ <- IO.blocking(os.makeDir.all(tempPath / os.up))
+            staged <- nebflow.dropbox.DropboxUtil.streamToFileWithHashBounded(body, tempPath, bounded)
+            out <- staged match
+              // 流式落盘即带上限兜底：请求体超过 1 GiB 在**读的过程中**就被拦下（不是读完再判）。
+              case Left(err) => IO.pure(Left(("attach_too_large", err.render)))
+              case Right(whole) =>
+                IO.blocking(os.stat(tempPath).size).flatMap { size =>
+                  if size <= 0L then
+                    // 空件本地先拒（同桌面腿 doSend 的闸，文案同源自服务端 E1 的 size <= 0 ⇒ 422）。
+                    IO.pure(
+                      Left(
+                        (
+                          "empty_file",
+                          "Attachment gate rejected: empty file (0 bytes) — nothing was uploaded and no message was sent."
+                        )
                       )
                     )
-                  )
-                else
-                  cli.probeAttachmentCapability(conversationId).flatMap {
-                    case AttachmentCapability.Supported(ev) =>
-                      logger.info(s"attachment capability probe (web leg): supported ($ev)")
-                      AttachUpload
-                        .pushFile(
-                          cli,
-                          conversationId,
-                          displayName,
-                          size,
-                          whole,
-                          tempPath,
-                          preview = preview,
-                          previewDialectId = previewDialectId,
-                          hooks = hooks
+                  else
+                    cli.probeAttachmentCapability(conversationId).flatMap {
+                      case AttachmentCapability.Supported(ev) =>
+                        logger.info(s"attachment capability probe (web leg): supported ($ev)")
+                        AttachUpload
+                          .pushFile(
+                            cli,
+                            conversationId,
+                            displayName,
+                            size,
+                            whole,
+                            tempPath,
+                            preview = preview,
+                            previewDialectId = previewDialectId,
+                            hooks = hooks
+                          )
+                          .flatMap {
+                            case Right(up) => IO.pure(Right(up))
+                            case Left(fail) => IO.pure(Left((AttachUpload.errorCode(fail), fail.render)))
+                          }
+                      case other =>
+                        logger.warn(
+                          s"attachment capability probe (web leg): ${other.getClass.getSimpleName} — attachments NOT sent"
                         )
-                        .flatMap {
-                          case Right(up) => IO.pure(Right(up))
-                          case Left(fail) => IO.pure(Left((AttachUpload.errorCode(fail), fail.render)))
-                        }
-                    case other =>
-                      logger.warn(
-                        s"attachment capability probe (web leg): ${other.getClass.getSimpleName} — attachments NOT sent"
-                      )
-                      IO.pure(Left(("attachment_unsupported", AttachmentCapability.refusal(other))))
-                  }
-              }
-          _ <- IO.blocking(if os.exists(tempPath) then os.remove(tempPath) else ())
-        yield out).handleErrorWith { e =>
-          IO.blocking(if os.exists(tempPath) then os.remove(tempPath) else ()) *>
-            IO.pure(Left(("upload_failed", s"attachment upload failed: ${Option(e.getMessage).getOrElse(e.toString)}")))
-        }
-    }
+                        IO.pure(Left(("attachment_unsupported", AttachmentCapability.refusal(other))))
+                    }
+                }
+            _ <- IO.blocking(if os.exists(tempPath) then os.remove(tempPath) else ())
+          yield out).handleErrorWith { e =>
+            IO.blocking(if os.exists(tempPath) then os.remove(tempPath) else ()) *>
+              IO.pure(
+                Left(("upload_failed", s"attachment upload failed: ${Option(e.getMessage).getOrElse(e.toString)}"))
+              )
+          }
+      }
 
   // ===== 群路由代理腿（gwroutes 批，2026-09-15）=====
 

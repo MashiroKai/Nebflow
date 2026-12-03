@@ -418,11 +418,12 @@ class ProcessManagerSpec extends FunSuite:
 
   test("listenerVerifiedOurs: nebflow.Main + --port spelling or root path verifies; bare/foreign does not") {
     val root = "C:/some/stand-root"
+    val p = scala.util.Using.resource(new java.net.ServerSocket(0))(_.getLocalPort)
     val base = "java -cp app.jar nebflow.Main start"
-    assert(ProcessManager.listenerVerifiedOurs(base + " --port 6138", Some(6138), root))
-    assert(ProcessManager.listenerVerifiedOurs(base + " --port=6138", Some(6138), root))
-    assert(ProcessManager.listenerVerifiedOurs(s"java -Duser.home=$root -cp app.jar nebflow.Main", Some(6138), root))
-    assert(!ProcessManager.listenerVerifiedOurs(base, Some(6138), root), "no port, no root ⇒ unproven")
+    assert(ProcessManager.listenerVerifiedOurs(s"$base --port $p", Some(p), root))
+    assert(ProcessManager.listenerVerifiedOurs(s"$base --port=$p", Some(p), root))
+    assert(ProcessManager.listenerVerifiedOurs(s"java -Duser.home=$root -cp app.jar nebflow.Main", Some(p), root))
+    assert(!ProcessManager.listenerVerifiedOurs(base, Some(p), root), "no port, no root ⇒ unproven")
     assert(!ProcessManager.listenerVerifiedOurs("svchost.exe -k netsvcs --port 6138", Some(6138), root))
     // 无端口上下文时只剩根路径腿（fail-closed：不因端口缺失而放开 --port 腿）
     assert(!ProcessManager.listenerVerifiedOurs(base, None, root))

@@ -140,8 +140,13 @@ if (wantStatic) {
     'A8: `savedPaths.getOrElse(idx, "")` 必须出现在 IO.defer 块内（落盘之后）'
   );
 
-  // A9：落盘分支体必须产出 IO
-  const flatCommit = (ws.match(/\.attempt\s*\n\s*\.flatMap \{/g) || []).length;
+  // A9：落盘分支体必须产出 IO（仅扫描 attachmentWrites 块，并剥除行注释以容忍 .attempt 与 .flatMap 间的说明注释）
+  const writesStart = ws.indexOf('val attachmentWrites =');
+  const writesSlice =
+    writesStart >= 0 && deferIdx > writesStart
+      ? ws.slice(writesStart, deferIdx).replace(/\/\/[^\n]*/g, '')
+      : '';
+  const flatCommit = (writesSlice.match(/\.attempt\s*\.flatMap\s*\{/g) || []).length;
   check(
     flatCommit === 2,
     `A9: 两处落盘（图片腿 + 通用附件腿）都必须是 .attempt.flatMap {…}（分支体产出 IO）；实测 ${flatCommit} 处 —— ` +

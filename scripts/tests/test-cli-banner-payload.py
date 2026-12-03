@@ -131,9 +131,9 @@ class BannerPayloadTests(unittest.TestCase):
             root = Path(directory)
             sh, ps, resource = root / "install.sh", root / "install.ps1", root / "banner.properties"
             values = self.sample()
-            sh.write_text(banner.sh_block(values), encoding="utf-8")
-            ps.write_text(banner.ps1_block(values), encoding="utf-8-sig")
-            resource.write_text(banner.properties_block(values), encoding="ascii")
+            sh.write_text(banner.sh_block(values), encoding="utf-8", newline="\n")
+            ps.write_text(banner.ps1_block(values), encoding="utf-8-sig", newline="\n")
+            resource.write_text(banner.properties_block(values), encoding="ascii", newline="\n")
             with patch.object(banner, "build", return_value=values), \
                     patch.object(banner, "INSTALL_SH", str(sh)), \
                     patch.object(banner, "INSTALL_PS1", str(ps)), \
@@ -141,7 +141,7 @@ class BannerPayloadTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as result:
                     self.run_main(["--check"])
                 self.assertEqual(result.exception.code, 0)
-                resource.write_text(resource.read_text().replace("rows=9", "rows=8"))
+                resource.write_text(resource.read_text().replace("rows=9", "rows=8"), encoding="ascii", newline="\n")
                 with self.assertRaises(SystemExit) as result:
                     self.run_main(["--check"])
                 self.assertEqual(result.exception.code, 1)

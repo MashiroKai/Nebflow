@@ -140,13 +140,16 @@ object SessionMeta:
     else
       sessionsJson.asArray.fold(sessionsJson) { arr =>
         Json.fromValues(arr.map { s =>
-          val enriched = for
-            sid <- s.hcursor.get[String]("id").toOption
-            (preview, ts) <- previews.get(sid)
-          yield s.deepMerge(Json.obj(
-            "lastPreview" -> preview.asJson,
-            "lastMessageAt" -> ts.asJson
-          ))
+          val enriched =
+            for
+              sid <- s.hcursor.get[String]("id").toOption
+              (preview, ts) <- previews.get(sid)
+            yield s.deepMerge(
+              Json.obj(
+                "lastPreview" -> preview.asJson,
+                "lastMessageAt" -> ts.asJson
+              )
+            )
           enriched.getOrElse(s)
         })
       }

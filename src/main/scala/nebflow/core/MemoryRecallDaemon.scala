@@ -352,7 +352,9 @@ object MemoryRecallDaemon:
     else
       IO.blocking(RecallEngine.upsertSession(PathUtil.dataRoot, sid))
         .handleErrorWith(e =>
-          logger.debug(s"[memory-recall] incremental upsert failed ($sid): ${Option(e.getMessage).getOrElse(e.toString)}")
+          logger.debug(
+            s"[memory-recall] incremental upsert failed ($sid): ${Option(e.getMessage).getOrElse(e.toString)}"
+          )
         )
         .start
         .void

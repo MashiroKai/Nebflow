@@ -380,7 +380,10 @@ export const TOAST_TYPES = ['error', 'info', 'success'];
  */
 export function showToast(message, type = 'error', opts = {}) {
   const kind = TOAST_TYPES.includes(type) ? type : 'info';
-  if (document.body.classList.contains('canvas-open') && ensureCanvasNotifyHost()) {
+  const useCanvasNotify = document.body.classList.contains('canvas-open')
+    && (!document.body.classList.contains('mobile-layer') || !!document.querySelector('.mobile-page[data-page="canvas"].live'))
+    && ensureCanvasNotifyHost();
+  if (useCanvasNotify) {
     const actions = [];
     if (opts.action && opts.action.label) {
       actions.push({

@@ -111,7 +111,7 @@ const MSG_MD = [
 
 const HISTORY = [
   { type: 'user', text: '把缩进优化撤回吧，效果并不好。', timestamp: Date.now() - 60_000 },
-  { type: 'ai', text: MSG_MD, timestamp: Date.now() - 30_000 },
+  { type: 'ai', text: `<report>\n${MSG_MD}\n</report>`, isRoot: true, timestamp: Date.now() - 30_000 },
 ];
 
 const DOC_PATH = join(tmpdir(), `indent-revert-${process.pid}`, 'indent-sample.md');
@@ -308,7 +308,7 @@ try {
   await docPane.screenshot({ path: join(SHOTS_DIR, `${PREFIX}_doc.png`) });
 
   // ② 消息面：历史里那条 ai 消息（多级列表）
-  const MSG_SEL = '.bubble.ai';
+  const MSG_SEL = '.bubble.ai:not(.nf-main-filtered)';
   await page.waitForSelector(MSG_SEL, { timeout: 20000 });
   await sleep(400);
   report.msg = await page.evaluate(MEASURE_MSG, MSG_SEL);
@@ -316,7 +316,7 @@ try {
   await bubble.scrollIntoViewIfNeeded();
   await sleep(150);
   await bubble.screenshot({ path: join(SHOTS_DIR, `${PREFIX}_msg.png`) });
-  const row = page.locator('.row:has(.bubble.ai)').last();
+  const row = page.locator(`.row:has(${MSG_SEL})`).last();
   await row.screenshot({ path: join(SHOTS_DIR, `${PREFIX}_msg_row.png`) });
 
   report.pageErrors = pageErrors;

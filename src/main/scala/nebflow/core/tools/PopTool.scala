@@ -169,7 +169,7 @@ Every path that could NOT be shown is reported in this tool's result under `warn
 Example (one photo): {"filePath": "/tmp/output.svg"}
 Example (a batch — the usual shape): {"filePath": ["~/projects/shot1.png", "~/projects/shot2.png", "~/projects/clip.mp4"]}
 Example (documents): {"filePath": ["~/projects/report.pdf", "~/projects/demo.html"]}
-Example (files on another device — remote delegate artifacts): {"filePath": [{"device": "DESKTOP-SPE3UDA", "path": "D:/jobs/report.pdf"}, {"device": "musk-mbp", "path": "/Users/me/out/demo.png"}]}
+Example (files on another device — remote delegate artifacts): {"filePath": [{"device": "win-workstation", "path": "D:/jobs/report.pdf"}, {"device": "musk-mbp", "path": "/Users/me/out/demo.png"}]}
 Example (URL): {"filePath": "https://example.com"}"""
 
   /**

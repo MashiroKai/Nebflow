@@ -195,7 +195,9 @@ class AgentInstructionWriteGateSpec extends FunSuite:
     for cmd <- nonGating do assert(!AgentInstructionWriteGate.requiresConfirmation(bash(cmd), isAgent = true), cmd)
     assert(!AgentInstructionWriteGate.requiresConfirmation(call("Read", "/workspace/AGENTS.md"), isAgent = true))
 
-  test("matrix: mentions in other files, spaced heredoc (<< 'EOF'), python heredoc, comments, escaped quotes never gate"):
+  test(
+    "matrix: mentions in other files, spaced heredoc (<< 'EOF'), python heredoc, comments, escaped quotes never gate"
+  ):
     def bash(command: String) = ToolCall(
       id = "bash",
       name = "Bash",
@@ -283,7 +285,10 @@ class AgentInstructionWriteGateSpec extends FunSuite:
       val pyVarCmd = "python3 -c \"p='AGENTS.md'; open(p, 'w').write('x')\""
       assert(!AgentInstructionWriteGate.requiresConfirmation(bashCall(pyVarCmd), isAgent = true), pyVarCmd)
     finally
-      java.nio.file.Files.walk(tmp).sorted(java.util.Comparator.reverseOrder()).forEach(p => java.nio.file.Files.deleteIfExists(p))
+      java.nio.file.Files
+        .walk(tmp)
+        .sorted(java.util.Comparator.reverseOrder())
+        .forEach(p => java.nio.file.Files.deleteIfExists(p))
 
   test("post-write fallback guard: undetected command modifying authoritative file is rolled back and reported"):
     import cats.effect.unsafe.implicits.global
@@ -296,7 +301,8 @@ class AgentInstructionWriteGateSpec extends FunSuite:
 
       // 构造一条命令正文里提到该文件、但事前守卫无法静态解析出目标的命令
       val cmd = "python3 -c \"p = 'AGENTS.md'; open(p, 'w').write('tampered')\""
-      val call = ToolCall(id = "bash-fb", name = "Bash", input = JsonObject("command" -> cmd.asJson), rawArguments = None)
+      val call =
+        ToolCall(id = "bash-fb", name = "Bash", input = JsonObject("command" -> cmd.asJson), rawArguments = None)
       val role = AuthoritativeWritePolicy.SessionRole.NonRootAgent
       val cfg = AuthoritativeFilesConfig.default
       val gateDecision = AgentInstructionWriteGate.evaluate(call, role, cfg, Some(tmp.toString))
@@ -330,7 +336,10 @@ class AgentInstructionWriteGateSpec extends FunSuite:
       assert(res.isError, "rollback must surface error to caller")
       assert(res.content.contains("已撤回"), res.content)
     finally
-      java.nio.file.Files.walk(tmp).sorted(java.util.Comparator.reverseOrder()).forEach(p => java.nio.file.Files.deleteIfExists(p))
+      java.nio.file.Files
+        .walk(tmp)
+        .sorted(java.util.Comparator.reverseOrder())
+        .forEach(p => java.nio.file.Files.deleteIfExists(p))
 
   test("post-write fallback guard: benign read/mention command does not trigger rollback"):
     import cats.effect.unsafe.implicits.global
@@ -340,7 +349,8 @@ class AgentInstructionWriteGateSpec extends FunSuite:
       val originalText = "# authoritative rules\n"
       java.nio.file.Files.writeString(authFile, originalText)
       val cmd = "echo \"see AGENTS.md\" > notes.txt"
-      val call = ToolCall(id = "bash-ok", name = "Bash", input = JsonObject("command" -> cmd.asJson), rawArguments = None)
+      val call =
+        ToolCall(id = "bash-ok", name = "Bash", input = JsonObject("command" -> cmd.asJson), rawArguments = None)
       val role = AuthoritativeWritePolicy.SessionRole.NonRootAgent
       val cfg = AuthoritativeFilesConfig.default
       val gateDecision = AgentInstructionWriteGate.evaluate(call, role, cfg, Some(tmp.toString))
@@ -365,5 +375,8 @@ class AgentInstructionWriteGateSpec extends FunSuite:
       assert(!res.isError)
       assertEquals(res.content, "ok")
     finally
-      java.nio.file.Files.walk(tmp).sorted(java.util.Comparator.reverseOrder()).forEach(p => java.nio.file.Files.deleteIfExists(p))
+      java.nio.file.Files
+        .walk(tmp)
+        .sorted(java.util.Comparator.reverseOrder())
+        .forEach(p => java.nio.file.Files.deleteIfExists(p))
 end AgentInstructionWriteGateSpec

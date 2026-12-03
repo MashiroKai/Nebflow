@@ -205,7 +205,7 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     assertEquals(env.get("WEIXIN_SIDECAR_PORT"), Some("18787"))
     assertEquals(
       env.get("WEIXIN_MSGLOOP_INGRESS_URL"),
-      Some("http://127.0.0.1:16138/api/social/channels/weixin-ilink/ingress")
+      Some(s"http://127.0.0.1:${c.gatewayPort}/api/social/channels/weixin-ilink/ingress")
     )
     assertEquals(env.get("WEIXIN_MSGLOOP_TOKEN_FILE"), Some(c.tokenFile.toString))
     assertEquals(env.get("NEBFLOW_HOME"), Some(c.home.toString))
@@ -224,11 +224,12 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
   }
 
   test("SC-U1 ingress URL derives from the engine's OWN gateway port — never the 6138 literal") {
-    val c = cfg(gatewayPort = 16138)
-    assert(WeixinSidecarSupervisor.ingressUrl(c).contains(":16138/"))
+    val gwPort = scala.util.Using.resource(new java.net.ServerSocket(0))(_.getLocalPort)
+    val c = cfg(gatewayPort = gwPort)
+    assert(WeixinSidecarSupervisor.ingressUrl(c).contains(s":$gwPort/"))
     assertEquals(
       WeixinSidecarSupervisor.ingressUrl(c),
-      "http://127.0.0.1:16138/api/social/channels/weixin-ilink/ingress"
+      s"http://127.0.0.1:$gwPort/api/social/channels/weixin-ilink/ingress"
     )
   }
 

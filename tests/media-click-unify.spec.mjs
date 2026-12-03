@@ -266,9 +266,13 @@ test.describe('P16 media click unify matrix', () => {
     page.on('pageerror', (e) => errors.push(String(e.message || e)));
     await bootApp(page);
     await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 15000 });
+    await page.locator('#mobile-dock .dock-key[data-dock="chat"]').click();
+    await page.waitForFunction(() => window.__nfMobileNav?.top === 'chat', null, { timeout: 5000 });
     await renderRealPopRow(page, { type: 'image', name: 'pic.png', path: IMG_PATH });
     // JS 派发同上（夹具里角标悬浮卡面）。开页签守卫：画廊开的是浮层，若腿走回
     // 直开会真弹 popup（context 路由面）——3s 无 popup = 零页签读数。
+    const tabsBefore = await page.evaluate(() => document.querySelectorAll('#canvas-tab-bar .canvas-tab').length);
+    const topBefore = await page.evaluate(() => window.__nfMobileNav?.top);
     const popupPromise = page.waitForEvent('popup', { timeout: 3000 }).catch(() => null);
     await page.evaluate(() => {
       const face = document.querySelector('.row.pop-artifact[data-testid="pop-artifact-row"] .pop-media-flat');
@@ -280,9 +284,8 @@ test.describe('P16 media click unify matrix', () => {
     }, null, { timeout: 8000 });
     const popup = await popupPromise;
     expect(popup).toBe(null);
-    // 画廊读数：图片已装载 + 无 Canvas 页签增量 + 手机导航未被顶到 canvas +
+    // 画廊读数：图片已装载 + 无 Canvas 页签增量 + 手机导航未被顶到其它页 +
     // 无页内卡片 chip（P16 手机面同三读数，仅面翻转）。
-    const tabsBefore = await page.evaluate(() => document.querySelectorAll('#canvas-tab-bar .canvas-tab').length);
     const st = await page.evaluate(() => ({
       imgLoaded: !!document.querySelector('.nf-lightbox .nf-lightbox-img.loaded'),
       mediaLightbox: !!document.querySelector('.nf-lightbox--media.on'),
@@ -293,7 +296,7 @@ test.describe('P16 media click unify matrix', () => {
     expect(st.imgLoaded).toBe(true);
     expect(st.mediaLightbox).toBe(false);
     expect(st.tabs).toBe(tabsBefore);
-    expect(st.top).not.toBe('canvas');
+    expect(st.top).toBe(topBefore);
     expect(st.chips).toBe(0);
     expect(errors).toEqual([]);
     if (SHOTS_DIR) {
@@ -307,6 +310,8 @@ test.describe('P16 media click unify matrix', () => {
     page.on('pageerror', (e) => errors.push(String(e.message || e)));
     await bootApp(page);
     await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 15000 });
+    await page.locator('#mobile-dock .dock-key[data-dock="chat"]').click();
+    await page.waitForFunction(() => window.__nfMobileNav?.top === 'chat', null, { timeout: 5000 });
     await page.evaluate((p) => {
       const img = document.createElement('img');
       img.className = 'nf-zoom-img';

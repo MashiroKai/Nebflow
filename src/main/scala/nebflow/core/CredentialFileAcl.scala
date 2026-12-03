@@ -119,15 +119,17 @@ object CredentialFileAcl:
 
   private[core] def resolveInteractiveUser(
     path: Path,
-    userName: Option[String] =
-      sys.props.get("user.name").orElse(sys.env.get("USERNAME")).map(_.trim).filter(_.nonEmpty)
+    userName: Option[String] = sys.props.get("user.name").orElse(sys.env.get("USERNAME")).map(_.trim).filter(_.nonEmpty)
   ): Option[UserPrincipal] =
     userName.flatMap { name =>
       try Some(path.getFileSystem.getUserPrincipalLookupService.lookupPrincipalByName(name))
       catch case _: Exception => None
     }
 
-  private[core] def allowedPrincipals(owner: UserPrincipal, interactiveUser: Option[UserPrincipal]): List[UserPrincipal] =
+  private[core] def allowedPrincipals(
+    owner: UserPrincipal,
+    interactiveUser: Option[UserPrincipal]
+  ): List[UserPrincipal] =
     interactiveUser match
       case Some(u) if u != owner => List(owner, u)
       case _ => List(owner)
