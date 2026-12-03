@@ -773,8 +773,14 @@ Example (URL): {"filePath": "https://example.com"}"""
   ): (Either[RejectedRef, PopItem], List[String]) =
     val name = remoteBasename(ref.path)
     val ext = fileExtension(ref.path)
-    val supported = EmbeddableImageExtensions.contains(ext) || ext == ".md" || ext == ".markdown"
-    val kind = if EmbeddableImageExtensions.contains(ext) then "image" else "file"
+    val registryEntry = nebflow.core.workspace.FileTypeRegistry.BuiltIn.get(ext.drop(1))
+    val itemType = registryEntry.map(_.itemType)
+    val kind = itemType match
+      case Some("image") => "image"
+      case Some("video") => "video"
+      case Some("audio") => "audio"
+      case _ => "file"
+    val supported = itemType.nonEmpty
     val pointer = s"remote:${peer.deviceId}:${ref.path}"
     if !supported then
       return (
@@ -788,7 +794,6 @@ Example (URL): {"filePath": "https://example.com"}"""
         ),
         Nil
       )
-    val itemType = Option.when(ext == ".md" || ext == ".markdown")("markdown")
     (
       Right(
         PopItem(
