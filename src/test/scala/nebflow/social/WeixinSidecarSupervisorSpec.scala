@@ -5,6 +5,7 @@ import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.bridge.BridgeContext
+import nebflow.core.InstallLayout
 import nebflow.shared.SessionMeta
 
 import java.nio.file.Files
@@ -339,6 +340,32 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     val tooDeep = root / "x1" / "x2" / "x3" / "x4" / "x5" / "x6" / "x7" // 7 levels: out of reach
     Files.createDirectories(tooDeep.toNIO)
     assertEquals(WeixinSidecarSupervisor.resolveShimScript(tooDeep), None)
+  }
+
+  test("SC-R5 bundled runtime wins when app payload and version/hash manifest validate") {
+    val root = tmpRoot()
+    val node = root / "node.exe"
+    val manifest = root / "node-manifest.txt"
+    val sidecar = root / "sidecar"
+    os.makeDir.all(root)
+    os.makeDir.all(sidecar)
+    val bytes = "valid pinned Node placeholder".getBytes("UTF-8")
+    Files.write(node.toNIO, bytes)
+    Files.write((sidecar / "shim.mjs").toNIO, "// shim".getBytes("UTF-8"))
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).map(b => f"${b & 0xff}%02x").mkString
+    Files.write(manifest.toNIO, s"version=${InstallLayout.weixinNodeVersion}\narchive-sha256=${InstallLayout.weixinNodeArchiveSha256}\nnode.exe-sha256=$digest\n".getBytes("UTF-8"))
+    val resolved = WeixinSidecarSupervisor.resolveBundledPaths(
+      Some(node.toString), Some(sidecar.toString), Some(manifest.toString), expectedNodeSha256 = digest
+    )
+    assertEquals(resolved, Some(node.toString -> (sidecar / "shim.mjs")))
+    Files.write(manifest.toNIO, "version=v0\n".getBytes("UTF-8"))
+    assertEquals(WeixinSidecarSupervisor.resolveBundledPaths(Some(node.toString), Some(sidecar.toString), Some(manifest.toString)), None)
+  }
+
+  test("SC-R6 missing app-layout payload preserves script-upward and node PATH fallbacks") {
+    assertEquals(InstallLayout.bundledWeixinNode, None)
+    assertEquals(InstallLayout.bundledWeixinSidecarDir, None)
+    assertEquals(WeixinSidecarSupervisor.resolveNodeBin(None, None), "node")
   }
 
   test("SC-R5 node resolution: sysprop > env > plain node") {

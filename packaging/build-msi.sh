@@ -165,6 +165,7 @@ NODE_VER="22.20.0"
 NODE_ARCHIVE="node-v${NODE_VER}-win-x64.zip"
 NODE_URL="https://nodejs.org/dist/v${NODE_VER}/${NODE_ARCHIVE}"
 NODE_SHA256="bb819d6eb8f5bfda294bbc83a7e4ec6539da67c4233d54b0d655b9248b15e29d"
+NODE_EXE_SHA256_PIN="fdddbf4581e046b8102815d56208d6a248950bb554570b81519a8a5dacfee95d"
 NODE_ZIP="$CACHE/$NODE_ARCHIVE"
 if [ ! -s "$NODE_ZIP" ]; then curl -fSL --retry 3 --retry-delay 2 -o "$NODE_ZIP" "$NODE_URL"; fi
 actual=$(sha256sum "$NODE_ZIP" | awk '{print $1}')
@@ -176,6 +177,10 @@ NODE_ROOT="$CACHE/node-unpack/node-v${NODE_VER}-win-x64"
 [ -f "$NODE_ROOT/node.exe" ] && [ -f "$NODE_ROOT/LICENSE" ] || { echo "ERROR: Node archive layout/license missing" >&2; exit 1; }
 mkdir -p "$STAGE/runtime/node" "$STAGE/tools/weixin-sidecar"
 cp "$NODE_ROOT/node.exe" "$STAGE/runtime/node/node.exe"
+NODE_EXE_SHA256=$(sha256sum "$STAGE/runtime/node/node.exe" | awk '{print $1}')
+[ "$NODE_EXE_SHA256" = "$NODE_EXE_SHA256_PIN" ] || { echo "ERROR: Node executable SHA-256 mismatch: $NODE_EXE_SHA256" >&2; exit 1; }
+printf 'version=v%s\narchive-sha256=%s\nnode.exe-sha256=%s\n' \
+  "$NODE_VER" "$NODE_SHA256" "$NODE_EXE_SHA256_PIN" > "$STAGE/runtime/node/node-manifest.txt"
 cp "$NODE_ROOT/LICENSE" "$STAGE/licenses-NODE-LICENSE"
 SIDECAR_FILES="shim.mjs send.mjs msgloop.mjs"
 for file in $SIDECAR_FILES; do

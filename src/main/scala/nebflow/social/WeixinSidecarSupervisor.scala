@@ -1,6 +1,7 @@
 package nebflow.social
 
 import cats.effect.IO
+import nebflow.core.InstallLayout
 import nebflow.shared.NebflowLogger
 
 import java.nio.channels.FileChannel
@@ -467,11 +468,67 @@ object WeixinSidecarSupervisor:
         .find(os.exists)
     }.nextOption()
 
+  private[social] def validBundledNode(
+    path: String,
+    manifestPath: Option[String] = InstallLayout.bundledWeixinNodeManifest,
+    expectedVersion: String = InstallLayout.weixinNodeVersion,
+    expectedArchiveSha256: String = InstallLayout.weixinNodeArchiveSha256,
+    expectedNodeSha256: String = InstallLayout.weixinNodeSha256
+  ): Boolean =
+    val node = new java.io.File(path)
+    val manifestFile = manifestPath.map(new java.io.File(_))
+    if !node.isFile || (InstallLayout.isWindows && !node.canExecute) || manifestFile.forall(!_.isFile) then false
+    else
+      Try {
+        val entries = scala.io.Source.fromFile(manifestFile.get, "UTF-8")
+        try
+          val values = entries.getLines().flatMap { line =>
+            line.split("=", 2) match
+              case Array(k, v) => Some(k -> v)
+              case _           => None
+          }.toMap
+          val digest = java.security.MessageDigest.getInstance("SHA-256")
+          val in = new java.io.FileInputStream(node)
+          try
+            val buf = new Array[Byte](65536)
+            var n = in.read(buf)
+            while n >= 0 do
+              if n > 0 then digest.update(buf, 0, n)
+              n = in.read(buf)
+          finally in.close()
+          val actual = digest.digest().map(b => f"${b & 0xff}%02x").mkString
+          values.get("version").contains(expectedVersion) &&
+          values.get("archive-sha256").contains(expectedArchiveSha256) &&
+          values.get("node.exe-sha256").contains(expectedNodeSha256) && actual == expectedNodeSha256
+        finally entries.close()
+      }.getOrElse(false)
+
   /**
-   * Node executable resolution: explicit system property, then the
-   * `WEIXIN_SIDECAR_NODE` env override, then plain `node` (PATH — the same
-   * convention as `WebPageShot.NodePlaywright`'s default).
+   * Runtime paths are validated before use. A missing/mismatched bundled
+   * payload logs an audit warning and preserves the historical fallback.
    */
+  private[social] def resolveBundledPaths(
+    node: Option[String],
+    sidecarDir: Option[String],
+    manifest: Option[String],
+    expectedNodeSha256: String = InstallLayout.weixinNodeSha256
+  ): Option[(String, os.Path)] =
+    (node, sidecarDir) match
+      case (Some(n), Some(d)) if validBundledNode(n, manifest, expectedNodeSha256 = expectedNodeSha256) && new java.io.File(d, "shim.mjs").isFile =>
+        Some(n -> (os.Path(d) / "shim.mjs"))
+      case (Some(_), _) | (_, Some(_)) =>
+        logger.warnSync("sidecar supervisor: bundled Node/sidecar payload failed manifest validation or is incomplete; falling back to PATH/upward lookup")
+        None
+      case _ => None
+
+  def resolveBundledRuntime: Option[(String, os.Path)] =
+    resolveBundledPaths(
+      InstallLayout.bundledWeixinNode,
+      InstallLayout.bundledWeixinSidecarDir,
+      InstallLayout.bundledWeixinNodeManifest
+    )
+
+  /** Node executable resolution: explicit system property, env override, then PATH. */
   def resolveNodeBin(nodeProp: Option[String], nodeEnv: Option[String]): String =
     nodeProp.map(_.trim).filter(_.nonEmpty)
       .orElse(nodeEnv.map(_.trim).filter(_.nonEmpty))
@@ -506,18 +563,20 @@ object WeixinSidecarSupervisor:
       gatewayPortOverride
         .orElse(gatewayPortProp.flatMap(p => Try(p.trim.toInt).toOption.filter(_ > 0)))
         .map { gw =>
-          resolveShimScript(scriptStarts*) match
+          val bundled = resolveBundledRuntime
+          val script = bundled.map(_._2).orElse(resolveShimScript(scriptStarts*))
+          script match
             case None =>
               Left(s"shim script tools/weixin-sidecar/shim.mjs not discoverable from ${scriptStarts.mkString(", ")} — standing down")
-            case Some(script) =>
+            case Some(resolvedScript) =>
               Right(
                 Config(
                   port = port,
                   gatewayPort = gw,
                   tokenFile = WeixinIngressToken.path(root),
                   home = root,
-                  nodeBin = resolveNodeBin(nodeProp, nodeEnv),
-                  shimScript = script,
+                  nodeBin = bundled.map(_._1).getOrElse(resolveNodeBin(nodeProp, nodeEnv)),
+                  shimScript = resolvedScript,
                   logDir = root / "logs" / "weixin-sidecar",
                   stateDirOverride = stateDirProp.orElse(stateDirEnv).map(_.trim).filter(_.nonEmpty).map(os.Path(_, os.pwd))
                 )
@@ -536,11 +595,12 @@ object WeixinSidecarSupervisor:
   ): Either[String, Config] =
     val port = WeixinBindAutoWire.sidecarPort(root)
     val gateway = gatewayPortOverride.orElse(gatewayPortProp.flatMap(p => Try(p.trim.toInt).toOption.filter(_ > 0)))
-    val script = resolveShimScript(scriptStarts*)
+    val bundled = resolveBundledRuntime
+    val script = bundled.map(_._2).orElse(resolveShimScript(scriptStarts*))
     if !osName.toLowerCase.contains("win") then Left(s"PID stop is Windows-only (os=$osName)")
     else if gateway.isEmpty then Left("gateway listening port unknown (nebflow.gateway.port not set)")
     else if script.isEmpty then Left(s"shim script tools/weixin-sidecar/shim.mjs not discoverable from ${scriptStarts.mkString(", ")}")
-    else Right(Config(port, gateway.get, WeixinIngressToken.path(root), root, resolveNodeBin(nodeProp, nodeEnv), script.get, root / "logs" / "weixin-sidecar", None))
+    else Right(Config(port, gateway.get, WeixinIngressToken.path(root), root, bundled.map(_._1).getOrElse(resolveNodeBin(nodeProp, nodeEnv)), script.get, root / "logs" / "weixin-sidecar", None))
 
   // ───────────────── the Ops face (plugin wiring; never raises — ruling ⑤) ─────────────────
 
