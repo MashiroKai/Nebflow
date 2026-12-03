@@ -5,11 +5,10 @@ import io.circe.parser
 import io.circe.syntax.*
 import io.circe.Json
 import nebflow.core.root.{MigrationReport, RootLadder, RootLayer, RootLayout}
-import nebflow.gateway.GatewayConfig
 import nebflow.neblink.identity.{DeviceCredential, NeblinkEnrollment}
 import nebflow.neblink.logto.LogtoAuthCode
 import nebflow.net.HttpFaces
-import nebflow.shared.{PathUtil, PortRefusal}
+import nebflow.shared.{Config, PathUtil, PortRefusal}
 import sttp.client4.*
 
 import java.time.{Instant, ZoneId}
@@ -34,7 +33,9 @@ import java.time.format.DateTimeFormatter
 object MigrateCommand extends CliCommand:
   def name = "migrate"
   private[cli] val DeprecationNotice = "已改名，请用 stand account migrate"
-  def description = "[deprecated — use 'stand account migrate'] Migrate a legacy flat data root into an isolated account root (originals preserved)"
+
+  def description =
+    "[deprecated — use 'stand account migrate'] Migrate a legacy flat data root into an isolated account root (originals preserved)"
   def subcommands = List(MigrateRun)
   def examples = List("stand account migrate", "stand account migrate --force", "stand account migrate --json")
 
@@ -69,9 +70,9 @@ object MigrateCommand extends CliCommand:
   private[cli] def runMigrate(ctx: CliContext): IO[CliResult] =
     val force = ctx.args.get("force").contains("true")
     val json = ctx.json || ctx.args.get("json").contains("true")
-    GatewayConfig.load
-      .flatMap { cfg =>
-        executeMigrate(force, json, defaultDeps(cfg.port.value))
+    GatewayClient.readPort
+      .flatMap { port =>
+        executeMigrate(force, json, defaultDeps(port))
       }
       .handleErrorWith {
         case e: PortRefusal => IO.pure(CliResult.Error(e.getMessage, 1))
@@ -262,8 +263,7 @@ object MigrateCommand extends CliCommand:
           }
       }.handleError(_ => None)
 
-    val isRunning: () => IO[Boolean] = () =>
-      IO.blocking(ProcessManager.readPid().exists(ProcessManager.isRunning))
+    val isRunning: () => IO[Boolean] = () => IO.blocking(ProcessManager.readPid().exists(ProcessManager.isRunning))
 
     val checkTasks: () => IO[Either[SwitchCommand.SwitchTaskBlocker, Unit]] = () =>
       GatewayClient.readToken.flatMap {
@@ -302,7 +302,7 @@ object MigrateCommand extends CliCommand:
       IO.blocking(RootLayout.migrate(mr)).attempt.map(_.left.map(_.getMessage))
 
     val startEngine: () => IO[Either[String, Unit]] = () =>
-      DaemonSpawn.launch(PathUtil.dataRoot, port, noBrowser = GatewayConfig.noBrowser).map { ec =>
+      DaemonSpawn.launch(PathUtil.dataRoot, port, noBrowser = Config.noBrowser).map { ec =>
         if ec == ExitCode.Success then Right(())
         else Left(s"engine failed to start (exit ${ec.code})")
       }

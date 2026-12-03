@@ -68,13 +68,13 @@ class BotStoreSpec extends FunSuite:
     val decoded = encoded.as[SessionMeta]
     assertEquals(decoded.map(_.sessionKind), Right(Some("temp")))
 
-      val legacyJson = io.circe.Json.obj(
-        "id" -> "s-0".asJson,
-        "name" -> "Legacy".asJson,
-        "createdAt" -> 10L.asJson,
-        "updatedAt" -> 20L.asJson
-      )
-      assertEquals(legacyJson.as[SessionMeta].map(_.sessionKind), Right(None))
+    val legacyJson = io.circe.Json.obj(
+      "id" -> "s-0".asJson,
+      "name" -> "Legacy".asJson,
+      "createdAt" -> 10L.asJson,
+      "updatedAt" -> 20L.asJson
+    )
+    assertEquals(legacyJson.as[SessionMeta].map(_.sessionKind), Right(None))
   }
 
   test("BotStore modelRef roundtrip, backward compatibility, and findBySessionId") {

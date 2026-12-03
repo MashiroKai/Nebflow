@@ -230,7 +230,11 @@ object RemoteUpdateAction:
           IO.blocking {
             val ps1 = os.temp(prefix = "stand-install-", suffix = ".ps1")
             val bom = Array(0xef.toByte, 0xbb.toByte, 0xbf.toByte)
-            os.write.over(ps1, bom ++ psInstallScript(beta).getBytes(java.nio.charset.StandardCharsets.UTF_8), createFolders = true)
+            os.write.over(
+              ps1,
+              bom ++ psInstallScript(beta).getBytes(java.nio.charset.StandardCharsets.UTF_8),
+              createFolders = true
+            )
             ps1
           }.flatMap { ps1 =>
             val argv = buildPsFileInvocation(ps1.toString)

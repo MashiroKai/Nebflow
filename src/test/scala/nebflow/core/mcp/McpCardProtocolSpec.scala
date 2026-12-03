@@ -96,7 +96,12 @@ class McpCardProtocolSpec extends CatsEffectSuite:
     val badType = sampleCardJson.deepMerge(
       Json.obj(
         "fields" -> Json.arr(
-          Json.obj("key" -> "x".asJson, "label" -> "X".asJson, "type" -> "script_eval".asJson, "value" -> "alert(1)".asJson)
+          Json.obj(
+            "key" -> "x".asJson,
+            "label" -> "X".asJson,
+            "type" -> "script_eval".asJson,
+            "value" -> "alert(1)".asJson
+          )
         )
       )
     )
@@ -118,7 +123,12 @@ class McpCardProtocolSpec extends CatsEffectSuite:
     val oversize = sampleCardJson.deepMerge(
       Json.obj(
         "fields" -> Json.arr(
-          Json.obj("key" -> "body".asJson, "label" -> "Body".asJson, "type" -> "textarea".asJson, "value" -> hugeVal.asJson)
+          Json.obj(
+            "key" -> "body".asJson,
+            "label" -> "Body".asJson,
+            "type" -> "textarea".asJson,
+            "value" -> hugeVal.asJson
+          )
         )
       )
     )
@@ -241,7 +251,11 @@ class McpCardProtocolSpec extends CatsEffectSuite:
         resultSummary: Option[String]
       ): ChannelCardView =
         ChannelCardView.PlainTextPrompt(s"【${card.title}】$status")
-      def parseReply(requestId: String, rawReply: String, card: McpCardPayload): Either[String, (String, Map[String, Json])] =
+      def parseReply(
+        requestId: String,
+        rawReply: String,
+        card: McpCardPayload
+      ): Either[String, (String, Map[String, Json])] =
         Right(("confirm", card.initialValues))
     val card = unwrap(validateCardJson(sampleCardJson))
     stub.renderPendingCard("req-w1", card) match

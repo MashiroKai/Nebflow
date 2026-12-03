@@ -15,13 +15,14 @@ import nebflow.core.hooks.{HookEngine, HooksConfigLoader}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
 import nebflow.core.{RateLimiter, SessionStore}
-import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
+import nebflow.llm.{ModelCandidate, ProviderHealthMonitor, ProviderRegistry}
 import nebflow.shared.{
   ContentBlock,
   FallbackAttempt,
   LlmHandle,
   LlmRequest,
   LlmResponse,
+  NebflowServiceConfig,
   PathUtil,
   StreamChunk,
   ThinkingConfig,
@@ -137,6 +138,11 @@ class AskDelegationIntegrationSpec extends FunSuite:
         thinking <- IO.ref(ThinkingConfig())
         overrides <- IO.ref(Map.empty[String, ModelCandidate])
         muted <- IO.ref(false)
+        configRef <- Ref.of[IO, NebflowServiceConfig](NebflowServiceConfig())
+        registry = new ProviderRegistry(
+          configRef,
+          null.asInstanceOf[sttp.client4.StreamBackend[IO, sttp.capabilities.fs2.Fs2Streams[IO]]]
+        )
         resources = SharedResources(
           llm = OneCall(call, requests),
           dispatcher = dispatcher,
@@ -151,8 +157,8 @@ class AskDelegationIntegrationSpec extends FunSuite:
           historyArchiver = HistoryArchiver.fileSystem(root / "archives"),
           fileLockManager = locks,
           sessionModelOverrides = overrides,
-          providerRegistry = null,
-          healthMonitor = ProviderHealthMonitor(null),
+          providerRegistry = registry,
+          healthMonitor = ProviderHealthMonitor(registry),
           actorSystem = system,
           subAgentTaskStore = new SubAgentTaskStore(root / "subagent-tasks"),
           voiceMutedRef = muted,

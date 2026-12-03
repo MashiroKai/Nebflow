@@ -129,7 +129,13 @@ class UpdateOrchestrator(
                 .handleErrorWith(e =>
                   // 兜底：执行体自身异常也必须收敛到中止相位（旧实例继续服务），
                   // 绝不留下「占位不释放 + 准入闸未清」的僵局。
-                  abort(run, UpdateReason.UnexpectedError, s"unexpected orchestrator error: ${msg(e)}", None, onProgress)
+                  abort(
+                    run,
+                    UpdateReason.UnexpectedError,
+                    s"unexpected orchestrator error: ${msg(e)}",
+                    None,
+                    onProgress
+                  )
                 )
                 .start
                 .as(admission)

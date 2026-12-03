@@ -12,6 +12,7 @@ enum EventTaskKind(val wire: String):
   case Heartbeat extends EventTaskKind("heartbeat")
 
 object EventTaskKind:
+
   def fromWire(s: String): Either[String, EventTaskKind] =
     s.trim.toLowerCase match
       case "scheduled" | "task" => Right(Scheduled)
@@ -30,6 +31,7 @@ enum ConditionalProbeKind(val wire: String):
   case TaskTerminal extends ConditionalProbeKind("task-terminal")
 
 object ConditionalProbeKind:
+
   def fromWire(s: String): Either[String, ConditionalProbeKind] =
     s.trim.toLowerCase match
       case "sh" | "shell" => Right(ShellProbe)
@@ -55,6 +57,7 @@ enum EventTaskStatus(val wire: String):
   case Failed extends EventTaskStatus("failed")
 
 object EventTaskStatus:
+
   def fromWire(s: String): Either[String, EventTaskStatus] =
     s.trim.toLowerCase match
       case "running" | "active" => Right(Running)
@@ -74,6 +77,7 @@ enum EventTaskSource(val wire: String):
   case System extends EventTaskSource("system")
 
 object EventTaskSource:
+
   def fromWire(s: String): Either[String, EventTaskSource] =
     s.trim.toLowerCase match
       case "agent_tool" | "agent" | "tool" => Right(AgentTool)
@@ -89,6 +93,7 @@ object EventTaskSource:
 sealed trait EventTriggerSpec
 
 object EventTriggerSpec:
+
   final case class Scheduled(
     triggerAt: Long,
     repeat: Option[String] = None,
@@ -252,6 +257,7 @@ final case class EventTaskFile(
 )
 
 object EventTaskFile:
+
   given Encoder[EventTaskFile] = Encoder.instance { f =>
     Json.obj(
       "version" -> f.version.asJson,

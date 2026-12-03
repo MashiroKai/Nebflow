@@ -27,8 +27,7 @@ object BotIdentityResolver:
     val cleanName = if bot.name.trim.nonEmpty then bot.name.trim else "Assistant Bot"
     val cleanIntro = bot.intro.trim
     val personaSection =
-      if cleanIntro.nonEmpty then
-        s"""
+      if cleanIntro.nonEmpty then s"""
            |## Persona & Scope
            |$cleanIntro
            |""".stripMargin

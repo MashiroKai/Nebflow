@@ -47,11 +47,21 @@ object EventTaskTool extends Tool:
       "content" -> Json.obj("type" -> Json.fromString("string")),
       "detail" -> Json.obj("type" -> Json.fromString("string")),
       "name" -> Json.obj("type" -> Json.fromString("string")),
-      "triggerAt" -> Json.obj("type" -> Json.fromString("string"), "description" -> Json.fromString("ISO-8601 timestamp or epoch millis")),
+      "triggerAt" -> Json.obj(
+        "type" -> Json.fromString("string"),
+        "description" -> Json.fromString("ISO-8601 timestamp or epoch millis")
+      ),
       "delaySeconds" -> Json.obj("type" -> Json.fromString("integer")),
-      "repeat" -> Json.obj("type" -> Json.fromString("string"), "description" -> Json.fromString("hourly | daily | weekly")),
-      "condition" -> Json.obj("type" -> Json.fromString("string"), "description" -> Json.fromString("sh probe, git-tip:<repo>[#<branch>], or task-terminal:<project>:<nodeId>")),
-      "intervalSeconds" -> Json.obj("type" -> Json.fromString("integer"), "description" -> Json.fromString("Interval in seconds for heartbeat or conditional re-check")),
+      "repeat" -> Json
+        .obj("type" -> Json.fromString("string"), "description" -> Json.fromString("hourly | daily | weekly")),
+      "condition" -> Json.obj(
+        "type" -> Json.fromString("string"),
+        "description" -> Json.fromString("sh probe, git-tip:<repo>[#<branch>], or task-terminal:<project>:<nodeId>")
+      ),
+      "intervalSeconds" -> Json.obj(
+        "type" -> Json.fromString("integer"),
+        "description" -> Json.fromString("Interval in seconds for heartbeat or conditional re-check")
+      ),
       "referencePath" -> Json.obj("type" -> Json.fromString("string"))
     ),
     "required" -> Json.arr(Json.fromString("action"))
@@ -67,9 +77,11 @@ object EventTaskTool extends Tool:
             s.toLongOption match
               case Some(ms) => Right(ms)
               case None =>
-                scala.util.Try(Instant.parse(s).toEpochMilli).toEither.left.map(_ =>
-                  s"Invalid triggerAt format (expected ISO-8601 or epoch ms): $s"
-                )
+                scala.util
+                  .Try(Instant.parse(s).toEpochMilli)
+                  .toEither
+                  .left
+                  .map(_ => s"Invalid triggerAt format (expected ISO-8601 or epoch ms): $s")
           case None =>
             input("triggerAt").flatMap(_.asNumber).flatMap(_.toLong) match
               case Some(ms) => Right(ms)
@@ -142,7 +154,10 @@ object EventTaskTool extends Tool:
             val now = System.currentTimeMillis()
             val kindStr = input("kind").flatMap(_.asString).getOrElse("scheduled")
             val content = input("content").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
-            val title = input("title").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+            val title = input("title")
+              .flatMap(_.asString)
+              .map(_.trim)
+              .filter(_.nonEmpty)
               .orElse(input("name").flatMap(_.asString).map(_.trim).filter(_.nonEmpty))
               .orElse(content.map(c => c.linesIterator.nextOption().getOrElse("").take(48)))
               .getOrElse("")
@@ -167,7 +182,11 @@ object EventTaskTool extends Tool:
                         case None => Left("conditional event task requires condition")
                         case Some(cond) =>
                           val (pk, pp) = ConditionalProbeKind.detectFromCondition(cond)
-                          val intervalMs = input("intervalSeconds").flatMap(_.asNumber).flatMap(_.toLong).map(_ * 1000L).getOrElse(30 * 60 * 1000L)
+                          val intervalMs = input("intervalSeconds")
+                            .flatMap(_.asNumber)
+                            .flatMap(_.toLong)
+                            .map(_ * 1000L)
+                            .getOrElse(30 * 60 * 1000L)
                           parseTriggerAt(input, now).map { at =>
                             EventTriggerSpec.Conditional(pk, pp, math.max(1000L, intervalMs), at, repeat, None, refPath)
                           }
@@ -197,8 +216,12 @@ object EventTaskTool extends Tool:
                           )
                           store.upsertByName(task).flatMap { case (saved, replaced) =>
                             service.traverse_(_.notifyTaskChange()) *>
-                              IO.pure(Right(s"Created event task ${saved.id} (${saved.kind.wire}): ${saved.title}" +
-                                replaced.map(r => s" (replaced ${r.id})").getOrElse("")))
+                              IO.pure(
+                                Right(
+                                  s"Created event task ${saved.id} (${saved.kind.wire}): ${saved.title}" +
+                                    replaced.map(r => s" (replaced ${r.id})").getOrElse("")
+                                )
+                              )
                           }
 
           case other =>

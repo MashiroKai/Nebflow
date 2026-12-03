@@ -51,7 +51,12 @@ class LauncherRefreshSpec extends FunSuite:
       // Second run must be a no-op (no duplicate backups)
       val t2 = Instant.parse("2026-12-02T09:01:00Z")
       val r2 = LauncherRefresh.reconcileInstallDir(dir, t2)
-      assertEquals(r2, Right(LauncherRefresh.RefreshSummary(LauncherRefresh.FileOutcome.Unchanged, LauncherRefresh.FileOutcome.Unchanged)))
+      assertEquals(
+        r2,
+        Right(
+          LauncherRefresh.RefreshSummary(LauncherRefresh.FileOutcome.Unchanged, LauncherRefresh.FileOutcome.Unchanged)
+        )
+      )
     finally os.remove.all(dir)
   }
 

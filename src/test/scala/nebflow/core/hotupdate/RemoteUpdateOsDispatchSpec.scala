@@ -39,7 +39,10 @@ class RemoteUpdateOsDispatchSpec extends FunSuite:
         val outFile = nestedDir / "输出 结果.txt"
         val bom = Array(0xef.toByte, 0xbb.toByte, 0xbf.toByte)
         val psBody =
-          s"""Set-Content -Path '${outFile.toString.replace("'", "''")}' -Value "ok=$$env:NEBFLOW_STAGED_JAR" -Encoding UTF8
+          s"""Set-Content -Path '${outFile.toString.replace(
+              "'",
+              "''"
+            )}' -Value "ok=$$env:NEBFLOW_STAGED_JAR" -Encoding UTF8
              |exit 0
              |""".stripMargin
         os.write.over(okScript, bom ++ psBody.getBytes(java.nio.charset.StandardCharsets.UTF_8))
@@ -71,8 +74,27 @@ class RemoteUpdateOsDispatchSpec extends FunSuite:
     )
     assert(winCmd.isDefined)
     val winLine = winCmd.get.mkString(" ")
-    assert(winLine.contains("stand.cmd\" start --no-browser"), s"unexpected win cmd: $winLine")
+    assert(
+      winLine.contains(s"'$winLauncher' start --no-browser") && winLine.contains("-WindowStyle Hidden"),
+      s"unexpected win cmd: $winLine"
+    )
     assert(!winLine.contains("stand-assembly-1.0.0.jar"), "launcher present must not reuse old jar")
+
+    val winFallback = RestartHelper.buildRestartCommand(
+      delaySeconds = 2,
+      isWindows = true,
+      launcherOpt = None,
+      javaBin = """C:\Program Files\Java\bin\java.exe""",
+      jarPathOpt = Some("""C:\old dir\stand-assembly-1.0.0.jar""")
+    )
+    assert(winFallback.isDefined)
+    val winFallbackLine = winFallback.get.mkString(" ")
+    assert(
+      winFallbackLine.contains(
+        """'C:\Program Files\Java\bin\java.exe' --add-opens java.base/java.lang=ALL-UNNAMED -jar 'C:\old dir\stand-assembly-1.0.0.jar' start --no-browser"""
+      ) && winFallbackLine.contains("-WindowStyle Hidden"),
+      s"unexpected win fallback cmd: $winFallbackLine"
+    )
 
     val unixLauncher = "/opt/stand 测试/bin/stand"
     val unixCmd = RestartHelper.buildRestartCommand(
@@ -101,13 +123,14 @@ class RemoteUpdateOsDispatchSpec extends FunSuite:
     val launcher = """C:\Program Files\stand 测试\stand.cmd"""
     val home = """C:\Users\测试 用户\.stand"""
     val intent = s"""$home\\hot-restart-intent.json"""
+    val testPort = scala.util.Using.resource(new java.net.ServerSocket(0))(_.getLocalPort)
     val cmd = HotRestart.buildCommand(
       form = "jar",
       javaBin = """C:\Java\bin\java.exe""",
       jarPath = Some("""C:\old\stand-assembly-2026.1.1.jar"""),
       intentPath = intent,
       home = home,
-      port = 16138,
+      port = testPort,
       launcherOpt = Some(launcher)
     )
     assertEquals(
@@ -122,7 +145,7 @@ class RemoteUpdateOsDispatchSpec extends FunSuite:
           "--home",
           home,
           "--port",
-          "16138",
+          testPort.toString,
           "--succeed",
           intent,
           "--no-browser"

@@ -526,7 +526,7 @@ class DetachedApplySpec extends CatsEffectSuite:
 
   test("resolveLauncher honours the STAND_LAUNCHER override before platform defaults") {
     val got =
-      nebflow.core.RestartHelper.resolveLauncher(Map("STAND_LAUNCHER" -> "/opt/x/stand"), "/home/u", isWindows = false)
+      nebflow.core.RestartHelper.resolveLauncher(Map("STAND_LAUNCHER" -> "/opt/x/stand"), "/tmp/u", isWindows = false)
     assertEquals(got, Some("/opt/x/stand"))
   }
 
@@ -540,7 +540,7 @@ class DetachedApplySpec extends CatsEffectSuite:
     os.write.over(bin / "stand", "#!/bin/sh\n") // posix launcher 名 = 品牌 lowerName
     val got = nebflow.core.RestartHelper.resolveLauncher(
       Map("INSTALL_DIR" -> bin.toString),
-      "/home/u",
+      "/tmp/u",
       isWindows = false
     )
     assertEquals(got, Some((bin / "stand").toString))
@@ -549,14 +549,14 @@ class DetachedApplySpec extends CatsEffectSuite:
     val empty = root / "no-launcher-here"
     os.makeDir.all(empty)
     val fallback =
-      nebflow.core.RestartHelper.resolveLauncher(Map("INSTALL_DIR" -> empty.toString), "/home/u", isWindows = false)
+      nebflow.core.RestartHelper.resolveLauncher(Map("INSTALL_DIR" -> empty.toString), "/tmp/u", isWindows = false)
     assert(!fallback.exists(_.startsWith(empty.toString)), s"空目录不得被当成安装根：$fallback")
 
     // STAND_LAUNCHER 仍然最优先（既有契约不被这条补丁改动）
     assertEquals(
       nebflow.core.RestartHelper.resolveLauncher(
         Map("STAND_LAUNCHER" -> "/opt/x/stand", "INSTALL_DIR" -> bin.toString),
-        "/home/u",
+        "/tmp/u",
         isWindows = false
       ),
       Some("/opt/x/stand")
@@ -704,10 +704,12 @@ class DetachedApplySpec extends CatsEffectSuite:
   }
 
   test("twoPhaseLocal: health version snapshot rides the registered plan as rollbackVersion") {
-    // defaultPlan 经 sys.env 解析 launcher（不可注入）⇒ 装配臂只在已装 launcher
-    // 的宿主上跑；宿主无关的契约由上面渲染/注册面用例覆盖。
-    val launcherOpt = nebflow.core.RestartHelper.resolveLauncher(sys.env, sys.props.getOrElse("user.home", ""), isWin)
-    assume(launcherOpt.isDefined, "no launcher resolvable in sys.env — assembly arm not runnable on this host")
+    // defaultPlan 经显式注入属性解析 launcher（不读宿主 env）⇒ 装配臂只在已注入
+    // stand.launcher 的宿主上跑；宿主无关的契约由上面渲染/注册面用例覆盖。
+    val injectedEnv = sys.props.get("stand.launcher").map("STAND_LAUNCHER" -> _).toMap
+    val launcherOpt =
+      nebflow.core.RestartHelper.resolveLauncher(injectedEnv, sys.props.getOrElse("user.home", ""), isWin)
+    assume(launcherOpt.isDefined, "no stand.launcher sys prop set — assembly arm not runnable on this host")
     val root = sandbox()
     val bin = root / "bin"
     os.makeDir.all(bin)
@@ -724,8 +726,12 @@ class DetachedApplySpec extends CatsEffectSuite:
           s"${java.lang.ProcessHandle.current().pid()}\n",
           createFolders = true
         )
-        // stand.json 端口 61899：connectProbeAccepted 落在沙箱口，绝不碰 6138
-        os.write.over(root / "data" / "stand.json", """{"port":61899}""", createFolders = true)
+        // 沙箱配置端口 61899：connectProbeAccepted 落在沙箱口，绝不碰 6138
+        os.write.over(
+          nebflow.shared.PathUtil.configJsonWritePath(root / "data"),
+          """{"port":61899}""",
+          createFolders = true
+        )
       }
       staged = UpdateStage.Staged(
         version = "2026.12.01-beta.1",

@@ -114,7 +114,18 @@ class StreamDropRetrySpec extends CatsEffectSuite:
     val http429 = sttp.client4.HttpError("Too Many Requests", sttp.model.StatusCode.TooManyRequests)
     val rateLimitMsg = new RuntimeException("429 rate limit exceeded")
     val exhausted429 = new FallbackExhaustedError(
-      List(FallbackAttempt("p", "m", Some(FailoverReason.RateLimit), Some(ErrorPermanence.Transient), 429, 1, "", Some("rate limit")))
+      List(
+        FallbackAttempt(
+          "p",
+          "m",
+          Some(FailoverReason.RateLimit),
+          Some(ErrorPermanence.Transient),
+          429,
+          1,
+          "",
+          Some("rate limit")
+        )
+      )
     )
     assert(!Fallback.isStreamReadDrop(http429), "HTTP 429 must NOT enter stream-drop retry")
     assert(!Fallback.isStreamReadDrop(rateLimitMsg), "rate limit message must NOT enter stream-drop retry")
@@ -144,21 +155,23 @@ class StreamDropRetrySpec extends CatsEffectSuite:
       def send(req: LlmRequest): IO[LlmResponse] =
         IO.pure(LlmResponse("unused", Nil, None, dummyMeta("sd-1")))
       def sendStream(req: LlmRequest, onAttempt: Option[FallbackAttempt => IO[Unit]] = None): Stream[IO, StreamChunk] =
-        Stream.eval(IO {
-          capturedReqs.add(req)
-          attempts.incrementAndGet()
-        }).flatMap {
-          case 1 =>
-            Stream(
-              StreamChunk.ThinkingDelta("half-thinking-1 "),
-              StreamChunk.TextDelta("half-output-1 ")
-            ) ++ Stream.raiseError[IO](new IOException("chunked transfer encoding, state: READING_LENGTH"))
-          case _ =>
-            Stream(
-              StreamChunk.TextDelta("clean-final-reply"),
-              StreamChunk.Done(Some("end_turn"), None)
-            )
-        }
+        Stream
+          .eval(IO {
+            capturedReqs.add(req)
+            attempts.incrementAndGet()
+          })
+          .flatMap {
+            case 1 =>
+              Stream(
+                StreamChunk.ThinkingDelta("half-thinking-1 "),
+                StreamChunk.TextDelta("half-output-1 ")
+              ) ++ Stream.raiseError[IO](new IOException("chunked transfer encoding, state: READING_LENGTH"))
+            case _ =>
+              Stream(
+                StreamChunk.TextDelta("clean-final-reply"),
+                StreamChunk.Done(Some("end_turn"), None)
+              )
+          }
 
     val prog = for
       system <- IO(ActorSystem("sd-int-1"))
@@ -192,14 +205,24 @@ class StreamDropRetrySpec extends CatsEffectSuite:
       frames = wsFrames.asScala.toList
       types = frames.flatMap(_.hcursor.downField("type").as[String].toOption)
       _ = assertEquals(attempts.get(), 2, "must retry once and succeed on 2nd attempt")
-      _ = assertEquals(capturedReqs.get(0).messages, capturedReqs.get(1).messages, "retry must re-send exact same boundary messages without partial output")
+      _ = assertEquals(
+        capturedReqs.get(0).messages,
+        capturedReqs.get(1).messages,
+        "retry must re-send exact same boundary messages without partial output"
+      )
       _ = assertEquals(types.count(_ == "streamReset"), 1, s"must emit 1 streamReset frame, got: $types")
       _ = assert(!types.contains("frozen"), s"must NOT freeze on recoverable 1st drop, got: $types")
       _ = assert(!types.contains("error"), s"must NOT emit error frame, got: $types")
       saved <- resources.sessionStore.loadMessagesForSession(sid)
       assistantTexts = saved.filter(_.role == MessageRole.Assistant).map(_.content.toString)
-      _ = assert(assistantTexts.exists(_.contains("clean-final-reply")), s"saved history must contain clean final reply: $assistantTexts")
-      _ = assert(!assistantTexts.exists(_.contains("half-output-1")), s"saved history must NOT contain dropped partial text: $assistantTexts")
+      _ = assert(
+        assistantTexts.exists(_.contains("clean-final-reply")),
+        s"saved history must contain clean final reply: $assistantTexts"
+      )
+      _ = assert(
+        !assistantTexts.exists(_.contains("half-output-1")),
+        s"saved history must NOT contain dropped partial text: $assistantTexts"
+      )
       _ <- system.stopAll
     yield ()
 

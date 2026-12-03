@@ -207,11 +207,16 @@ object ScheduleTool extends Tool:
                 case Some(id) =>
                   sr.eventTaskStore.findById(id).flatMap {
                     case Some(t) =>
-                      IO.pure(Right(s"EventTask ${t.id} · ${t.title} (${t.kind.wire}/${t.status.wire})\n${t.detail.getOrElse(t.content)}"))
+                      IO.pure(
+                        Right(
+                          s"EventTask ${t.id} · ${t.title} (${t.kind.wire}/${t.status.wire})\n${t.detail.getOrElse(t.content)}"
+                        )
+                      )
                     case None =>
                       taskStore.findTaskById(id).map {
                         case None => Left(ToolError(s"Entry not found: $id"))
-                        case Some(t) => Right(s"Entry ${t.id} · ${t.name.getOrElse("")}\n${t.detail.getOrElse(t.content)}")
+                        case Some(t) =>
+                          Right(s"Entry ${t.id} · ${t.name.getOrElse("")}\n${t.detail.getOrElse(t.content)}")
                       }
                   }
             case "cancel" =>

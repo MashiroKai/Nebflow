@@ -14,7 +14,7 @@ import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{FileLockManager, ShellSession}
 import nebflow.core.{RateLimiter, SessionStore}
-import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
+import nebflow.llm.{ModelCandidate, ProviderHealthMonitor, ProviderRegistry}
 import nebflow.shared.*
 
 import scala.concurrent.duration.*
@@ -102,6 +102,11 @@ class AskStandaloneParitySpec extends FunSuite:
           thinking <- IO.ref(ThinkingConfig())
           overrides <- IO.ref(Map.empty[String, ModelCandidate])
           muted <- IO.ref(false)
+          configRef <- Ref.of[IO, NebflowServiceConfig](NebflowServiceConfig())
+          registry = new ProviderRegistry(
+            configRef,
+            null.asInstanceOf[sttp.client4.StreamBackend[IO, sttp.capabilities.fs2.Fs2Streams[IO]]]
+          )
           resources = SharedResources(
             llm = llm,
             dispatcher = dispatcher,
@@ -116,8 +121,8 @@ class AskStandaloneParitySpec extends FunSuite:
             historyArchiver = HistoryArchiver.fileSystem(root / "archives"),
             fileLockManager = locks,
             sessionModelOverrides = overrides,
-            providerRegistry = null,
-            healthMonitor = ProviderHealthMonitor(null),
+            providerRegistry = registry,
+            healthMonitor = ProviderHealthMonitor(registry),
             actorSystem = system,
             subAgentTaskStore = new SubAgentTaskStore(root / "subagent-tasks"),
             voiceMutedRef = muted
@@ -156,7 +161,14 @@ class AskStandaloneParitySpec extends FunSuite:
       os.write.over(file, "alpha marker\n")
       val ordinaryResult = run("ordinary-parity", ordinaryDef).unsafeRunSync()
       assertEquals(askResult._1.isError, ordinaryResult._1.isError)
-      assertEquals(askResult._1.content, ordinaryResult._1.content)
+      if tool == "Write" || tool == "Edit" then
+        // Ask bound-file Write/Edit routes through inline diff review (AskEditTools),
+        // returning OK:APPLIED ... pending review while writing the same content to disk.
+        assert(
+          askResult._1.content.startsWith("OK:APPLIED ") && askResult._1.content.contains("pending review"),
+          askResult._1.content
+        )
+      else assertEquals(askResult._1.content, ordinaryResult._1.content)
       assertEquals(askResult._2, ordinaryResult._2)
       assertEquals(askResult._3, ordinaryResult._3)
       if !allowError then assert(!askResult._1.isError.contains(true), askResult._1.content)
@@ -165,8 +177,15 @@ class AskStandaloneParitySpec extends FunSuite:
       system.stopAll.attempt.void.unsafeRunSync()
       nebflow.core.LlmLogWriter.setEnabled(oldLog)
       PathUtil.setDataRoot(oldRoot)
-      try os.remove.all(root)
-      catch case _: java.nio.file.DirectoryNotEmptyException => ()
+      try
+        // Windows marks .git/objects/* read-only; clear dos:readonly before removing temp dir.
+        if os.exists(root) then
+          os.walk(root).foreach { p =>
+            try java.nio.file.Files.setAttribute(p.toNIO, "dos:readonly", false)
+            catch case _: Throwable => ()
+          }
+        os.remove.all(root)
+      catch case _: java.nio.file.DirectoryNotEmptyException | _: java.nio.file.AccessDeniedException => ()
 
   test("Read matches standalone") { compare("Read") }
   test("Write matches standalone") { compare("Write") }

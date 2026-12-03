@@ -36,8 +36,7 @@ class FirstLoginCutoverReproSpec extends CatsEffectSuite:
     val prevData = PathUtil.dataRoot
     val prevMachine = PathUtil.machineRoot
     val temp = os.Path(Files.createTempDirectory("mt-step0-repro-"), os.pwd)
-    if initLayout then
-      AccountRoot.writeLayoutMarker(temp)
+    if initLayout then AccountRoot.writeLayoutMarker(temp)
     val tokenCalls = new AtomicInteger()
     val registerCalls = new AtomicInteger()
     val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)

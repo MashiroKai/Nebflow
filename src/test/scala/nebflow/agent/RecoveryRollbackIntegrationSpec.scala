@@ -193,7 +193,10 @@ class RecoveryRollbackIntegrationSpec extends CatsEffectSuite:
       _ <- waitUntil(10.seconds)(IO(capturedReqs.size() >= 1))
       req = capturedReqs.get(0)
       allText = req.messages.map(_.content.toString).mkString("\n")
-      _ = assert(!allText.contains(ResumeHandoff.InterruptedToken), s"must not contain [tool-call interrupted]: $allText")
+      _ = assert(
+        !allText.contains(ResumeHandoff.InterruptedToken),
+        s"must not contain [tool-call interrupted]: $allText"
+      )
       _ = assert(!allText.contains("interrupted by a crash"), s"must not contain crash notice: $allText")
       _ = assertEquals(req.messages.size, 3, "must roll back dangling turn and keep only the 3 valid messages")
       _ = assertEquals(sideEffects.get(), 1, "completed tool side effect count must NOT increase")
@@ -259,7 +262,10 @@ class RecoveryRollbackIntegrationSpec extends CatsEffectSuite:
       _ <- waitUntil(10.seconds)(IO(capturedReqs.size() >= 1))
       req = capturedReqs.get(0)
       allText = req.messages.map(_.content.toString).mkString("\n")
-      _ = assert(!allText.contains(ResumeHandoff.InterruptedToken), s"root must not contain [tool-call interrupted]: $allText")
+      _ = assert(
+        !allText.contains(ResumeHandoff.InterruptedToken),
+        s"root must not contain [tool-call interrupted]: $allText"
+      )
       _ = assert(!allText.contains("interrupted by a crash"), s"root must not contain crash notice: $allText")
       _ = assertEquals(req.messages.size, 3, "root must roll back dangling turn and keep only the 3 valid messages")
       _ = assertEquals(sideEffects.get(), 1, "completed tool side effect count must NOT increase")

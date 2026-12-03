@@ -351,17 +351,21 @@ object HttpFaces:
 
   // —— 阶段 3 第三批：每调用新建的完整策略 client 与既有 client 的 WS upgrade 构造（2026-12-02）——
 
-  /** 每调用新建一只完整 [[HttpPolicy]] 的 JDK client（[[buildClient]] 直通——闸的层内
-    * 白名单对腿侧公开的唯一「非 memoized」构造面）。与 [[httpClient]] 的差异：无
-    * per-policy 单例缓存——BrowserCdp／PatAuth 的 object 单例字段、Stt/TtsService 的
-    * 每实例字段改前就是「一处字段一只 client」，memoize 会让本不共享连接池的腿共享
-    * 资源语义（不悄悄统一）。构造计数并入 [[constructedClients]] 观测缝。 */
+  /**
+   * 每调用新建一只完整 [[HttpPolicy]] 的 JDK client（[[buildClient]] 直通——闸的层内
+   * 白名单对腿侧公开的唯一「非 memoized」构造面）。与 [[httpClient]] 的差异：无
+   * per-policy 单例缓存——BrowserCdp／PatAuth 的 object 单例字段、Stt/TtsService 的
+   * 每实例字段改前就是「一处字段一只 client」，memoize 会让本不共享连接池的腿共享
+   * 资源语义（不悄悄统一）。构造计数并入 [[constructedClients]] 观测缝。
+   */
   def freshClient(policy: HttpPolicy): HttpClient = buildClient(policy)
 
-  /** 既有 client 上的 WS upgrade 构造（阶段 3 第三批：BrowserCdp 腿——单例 client
-    * 同时承担 HTTP 发现接口与 WS upgrade，连接池语义保持；`newWebSocketBuilder` 语法
-    * 命中随本面进层白名单）。headers／subprotocol 可选；`buildAsync` 发起与 `.get`
-    * 超时纪律留腿（[[wsConnect]] 的「每拨号新建 client」形态不适用该腿，故分立成面）。 */
+  /**
+   * 既有 client 上的 WS upgrade 构造（阶段 3 第三批：BrowserCdp 腿——单例 client
+   * 同时承担 HTTP 发现接口与 WS upgrade，连接池语义保持；`newWebSocketBuilder` 语法
+   * 命中随本面进层白名单）。headers／subprotocol 可选；`buildAsync` 发起与 `.get`
+   * 超时纪律留腿（[[wsConnect]] 的「每拨号新建 client」形态不适用该腿，故分立成面）。
+   */
   def wsBuilderOn(
     client: HttpClient,
     headers: List[(String, String)] = Nil,

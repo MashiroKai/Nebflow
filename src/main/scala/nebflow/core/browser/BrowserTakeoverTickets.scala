@@ -5,6 +5,7 @@ import java.util.Base64
 
 /** Process-local one-shot capabilities; never serialize or log them. */
 private[nebflow] final class BrowserTakeoverTickets(now: () => Long, ttlMillis: Long):
+
   final case class Binding(
     request: String,
     agent: String,

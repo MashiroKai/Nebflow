@@ -4,11 +4,12 @@ import java.util.Properties
 
 /** The installer and runtime share generated artwork from the official horizontal lockup. */
 object Splash:
+
   final case class TerminalFacts(
-      env: Map[String, String],
-      interactive: Boolean,
-      columns: Int = 80,
-      unicode: Boolean = true
+    env: Map[String, String],
+    interactive: Boolean,
+    columns: Int = 80,
+    unicode: Boolean = true
   )
 
   private lazy val artwork: Properties =

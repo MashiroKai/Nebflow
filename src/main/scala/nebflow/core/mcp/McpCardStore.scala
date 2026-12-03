@@ -16,6 +16,7 @@ import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
 trait McpCardCoordinator:
+
   def awaitCard(
     serverId: String,
     toolName: String,
@@ -173,7 +174,8 @@ class McpCardStore private (
       "expiresAtMs" -> rec.expiresAtMs.asJson
     )
     val withDec = rec.decision.fold(base)(d => base.add("decision", d.asJson))
-    val withFv = rec.finalValues.fold(withDec)(m => withDec.add("finalValues", Json.fromJsonObject(JsonObject.fromMap(m))))
+    val withFv =
+      rec.finalValues.fold(withDec)(m => withDec.add("finalValues", Json.fromJsonObject(JsonObject.fromMap(m))))
     val withDiff = rec.diff.fold(withFv)(df => withFv.add("diff", df.asJson))
     val withRes = rec.resultSummary.fold(withDiff)(r => withDiff.add("resultSummary", r.asJson))
     val withResolved = rec.resolvedAtMs.fold(withRes)(t => withRes.add("resolvedAtMs", t.asJson))
@@ -302,8 +304,7 @@ class McpCardStore private (
     decision: String,
     submittedValues: Map[String, Json]
   ): IO[Either[String, McpCardActionOutcome]] =
-    if decision != "confirm" && decision != "cancel" then
-      IO.pure(Left(s"不支持的卡片动作：$decision"))
+    if decision != "confirm" && decision != "cancel" then IO.pure(Left(s"不支持的卡片动作：$decision"))
     else
       lock.permit.use { _ =>
         recordsRef.get.map(_.get(requestId)).flatMap {
@@ -375,8 +376,7 @@ class McpCardStore private (
       pending.traverse_ { rec =>
         val remainingMs = rec.expiresAtMs - now
         if remainingMs <= 0 then expireCard(rec.requestId, None).void
-        else
-          (IO.sleep(remainingMs.millis) *> expireCard(rec.requestId, None).void).start.void
+        else (IO.sleep(remainingMs.millis) *> expireCard(rec.requestId, None).void).start.void
       }
     }
 end McpCardStore

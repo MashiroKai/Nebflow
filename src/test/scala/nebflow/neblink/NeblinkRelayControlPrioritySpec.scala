@@ -57,6 +57,7 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
     @volatile var aborted = false
     private val inFlight = new AtomicBoolean(false)
     private val firstUsed = new AtomicBoolean(false)
+
     private val timer = Executors.newSingleThreadScheduledExecutor { r =>
       val t = new Thread(r, "stalling-fake-ws")
       t.setDaemon(true)
@@ -78,7 +79,9 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
             if err != null then fut.completeExceptionally(err)
             else fut.complete(this)
           }
-        else if perBusinessFrameDelayMs > 0L && !text.contains(""""type":"pong"""") && !text.contains(""""type":"ping"""") &&
+        else if perBusinessFrameDelayMs > 0L && !text.contains(""""type":"pong"""") && !text.contains(
+            """"type":"ping""""
+          ) &&
           !text.contains(""""type":"ack"""") && !text.contains(""""type":"bind_confirm"""")
         then
           timer.schedule(
@@ -98,16 +101,20 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
 
     override def sendBinary(data: java.nio.ByteBuffer, last: Boolean): CompletableFuture[WebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendClose(code: Int, reason: String): CompletableFuture[WebSocket] =
       CompletableFuture.completedFuture(this)
     override def request(n: Long): Unit = ()
+
     override def sendPing(data: java.nio.ByteBuffer): CompletableFuture[WebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendPong(data: java.nio.ByteBuffer): CompletableFuture[WebSocket] =
       CompletableFuture.completedFuture(this)
     override def getSubprotocol: String = ""
     override def isInputClosed: Boolean = false
     override def isOutputClosed: Boolean = false
+
     override def abort(): Unit =
       aborted = true
       timer.shutdownNow()
@@ -165,7 +172,7 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
           // 4. 释放首帧闸门
           _ <- IO(gate.complete(fake))
           // 5. 等待 pong 上线（最多等 2.5s，绝不能等完 7s 突洪）
-          pongSentAt <- {
+          pongSentAt <-
             val deadline = System.currentTimeMillis() + 2500L
             def poll: IO[Option[Long]] =
               IO {
@@ -177,7 +184,6 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
                 case None => IO.pure(None)
               }
             poll
-          }
           _ <- IO {
             assert(pongSentAt.isDefined, s"pong 必须在首帧释放后 2.5s 内出线（不能被 7s 的 ≤64KiB 业务突洪拖死），sentSize=${fake.sent.size()}")
             val delayMs = pongSentAt.get - pongRequestedAt
@@ -214,7 +220,7 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
         _ <- IO(gate.complete(fake))
         _ <- fibFirst.join.void
         // 等待 ping 经 sender 排队出线
-        _ <- {
+        _ <-
           val deadline = System.currentTimeMillis() + 2000L
           def waitPing: IO[Unit] =
             IO(fake.sent.contains("""{"type":"ping"}""")).flatMap {
@@ -223,9 +229,11 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
               case false => IO.unit
             }
           waitPing
-        }
         _ <- IO {
-          assert(fake.sent.contains("""{"type":"ping"}"""), s"ping 必须走 sender 排队出线，不能因 Send pending 跳拍，sent=${fake.sent}")
+          assert(
+            fake.sent.contains("""{"type":"ping"}"""),
+            s"ping 必须走 sender 排队出线，不能因 Send pending 跳拍，sent=${fake.sent}"
+          )
           assert(tunnel.lastPingSentAt.get() >= prevAskedAt, "ping 出线后 lastPingSentAt 应更新")
           assertEquals(fake.aborted, false)
         }
@@ -234,36 +242,39 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
     }
 
   test("T3 ack 与 bind_confirm 同样越过排队的 ≤64KiB 业务 ws_frame 率先出线"):
-    Dispatcher.parallel[IO].use { dispatcher =>
-      val gate = new CompletableFuture[WebSocket]()
-      val fake = new StallingRelayWebSocket(gate, perBusinessFrameDelayMs = 250L)
-      val sender = new RelayFrameSender(fake, sendTimeoutSec = 15, pendingRetryMillis = 5)
-      for
-        ms <- NeblinkService.create(0, dispatcher)
-        tunnel = new NeblinkRelayTunnel(ms, () => IO.pure(Option.empty[String]))(dispatcher)
-        _ = tunnel.bindSenderForTest(fake, sender)
-        fibFirst <- sender.send(smallWsFrame(0)).start
-        _ <- IO.sleep(80.millis)
-        floodFibs <- (1 to 10).toList.traverse(i => sender.send(smallWsFrame(i)).start)
-        _ <- IO.sleep(80.millis)
-        ackFib <- tunnel.sendAck("message-1").start
-        bindFib <- tunnel.sendBindConfirm("654321", 300L).start
-        _ <- IO.sleep(80.millis)
-        _ <- IO(gate.complete(fake))
-        _ <- ackFib.join.void.timeout(3.seconds)
-        _ <- bindFib.join.void.timeout(3.seconds)
-        _ <- IO {
-          val sentList = fake.sent.toArray.toList.map(_.toString)
-          val ackIdx = sentList.indexWhere(_.contains(""""type":"ack""""))
-          val bindIdx = sentList.indexWhere(_.contains(""""type":"bind_confirm""""))
-          assert(ackIdx >= 0 && ackIdx <= 3, s"ack 必须越过排队 ws_frame，ackIdx=$ackIdx")
-          assert(bindIdx >= 0 && bindIdx <= 3, s"bind_confirm 必须越过排队 ws_frame，bindIdx=$bindIdx")
-        }
-        _ <- fibFirst.join.void
-        _ <- floodFibs.traverse_(_.join.void)
-        _ <- tunnel.stop()
-      yield ()
-    }.timeout(15.seconds)
+    Dispatcher
+      .parallel[IO]
+      .use { dispatcher =>
+        val gate = new CompletableFuture[WebSocket]()
+        val fake = new StallingRelayWebSocket(gate, perBusinessFrameDelayMs = 250L)
+        val sender = new RelayFrameSender(fake, sendTimeoutSec = 15, pendingRetryMillis = 5)
+        for
+          ms <- NeblinkService.create(0, dispatcher)
+          tunnel = new NeblinkRelayTunnel(ms, () => IO.pure(Option.empty[String]))(dispatcher)
+          _ = tunnel.bindSenderForTest(fake, sender)
+          fibFirst <- sender.send(smallWsFrame(0)).start
+          _ <- IO.sleep(80.millis)
+          floodFibs <- (1 to 10).toList.traverse(i => sender.send(smallWsFrame(i)).start)
+          _ <- IO.sleep(80.millis)
+          ackFib <- tunnel.sendAck("message-1").start
+          bindFib <- tunnel.sendBindConfirm("654321", 300L).start
+          _ <- IO.sleep(80.millis)
+          _ <- IO(gate.complete(fake))
+          _ <- ackFib.join.void.timeout(3.seconds)
+          _ <- bindFib.join.void.timeout(3.seconds)
+          _ <- IO {
+            val sentList = fake.sent.toArray.toList.map(_.toString)
+            val ackIdx = sentList.indexWhere(_.contains(""""type":"ack""""))
+            val bindIdx = sentList.indexWhere(_.contains(""""type":"bind_confirm""""))
+            assert(ackIdx >= 0 && ackIdx <= 3, s"ack 必须越过排队 ws_frame，ackIdx=$ackIdx")
+            assert(bindIdx >= 0 && bindIdx <= 3, s"bind_confirm 必须越过排队 ws_frame，bindIdx=$bindIdx")
+          }
+          _ <- fibFirst.join.void
+          _ <- floodFibs.traverse_(_.join.void)
+          _ <- tunnel.stop()
+        yield ()
+      }
+      .timeout(15.seconds)
 
   test("T4 死信重放防自激：按配额分批节流重放（非首拍全量瞬发）"):
     Dispatcher.parallel[IO].use { dispatcher =>
@@ -327,7 +338,7 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
           _ <- firstPong.complete(())
           _ <- IO.sleep(150.millis) // 重放进行中
           _ <- IO(conn.sendControlText("""{"type":"pong"}""", fake))
-          _ <- {
+          _ <-
             val deadline = System.currentTimeMillis() + 5000L
             def waitDrain: IO[Unit] =
               PortalUplinkDeadLetter.pending.flatMap { p =>
@@ -335,11 +346,13 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
                 else IO.sleep(50.millis) >> waitDrain
               }
             waitDrain
-          }
           _ <- IO {
             val sentList = fake.sent.toArray.toList.map(_.toString)
             val pongIdx = sentList.indexOf("""{"type":"pong"}""")
-            assert(pongIdx >= 0 && pongIdx < sentList.size - 1, s"重放期间 pong 必须优先插队，不能排到全部重放末尾，pongIdx=$pongIdx total=${sentList.size}")
+            assert(
+              pongIdx >= 0 && pongIdx < sentList.size - 1,
+              s"重放期间 pong 必须优先插队，不能排到全部重放末尾，pongIdx=$pongIdx total=${sentList.size}"
+            )
           }
           _ <- closed.complete(())
         yield ()

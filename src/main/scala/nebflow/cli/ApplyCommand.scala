@@ -43,8 +43,7 @@ object ApplyCommand extends CliCommand:
     def run(ctx: CliContext): IO[CliResult] = IO.blocking {
       val overwriteFlag = ctx.args.get("overwrite").contains("true")
       val keepExistingFlag = ctx.args.get("keep-existing").contains("true")
-      if overwriteFlag && keepExistingFlag then
-        CliResult.Error("--overwrite 与 --keep-existing 不能同时指定", 2)
+      if overwriteFlag && keepExistingFlag then CliResult.Error("--overwrite 与 --keep-existing 不能同时指定", 2)
       else
         val consoleOpt = Option(System.console())
         val rawBundleOpt = ctx.args

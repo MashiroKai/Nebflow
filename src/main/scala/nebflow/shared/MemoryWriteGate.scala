@@ -192,8 +192,7 @@ object MemoryWriteGate:
     val trimHint =
       if isPersona then
         "Soul.md and User.md hold persona only — delete non-persona content (working notes, lessons, incident records, task state) rather than consolidating."
-      else
-        "Trim stale/duplicate entries in place."
+      else "Trim stale/duplicate entries in place."
     s"""$path would reach $bytes bytes ($pct of the $hard-byte hard budget for target='$target'), so the write was refused; $label is untouched.
        |Budget is enforced on the WRITE side (injection is never truncated — an over-budget memory taxes every future session instead).
        |$actionHint. Largest sections:
@@ -207,8 +206,7 @@ object MemoryWriteGate:
     val nextAction =
       if target == "user" || target == "agent" then
         "Delete any non-persona content this turn (memory-consolidation skill)."
-      else
-        "Schedule a consolidation pass this turn or at the next lifecycle node."
+      else "Schedule a consolidation pass this turn or at the next lifecycle node."
     s"$WarnMarker target='$target' $path is now $bytes bytes (over the 80% soft line of $soft bytes; hard budget $hard) — " +
       s"the write was allowed. $nextAction"
 

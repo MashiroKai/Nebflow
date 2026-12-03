@@ -82,7 +82,7 @@ class NeblinkPresenceRosterFlagSpec extends CatsEffectSuite:
       try
         os.remove.all(os.Path(tmpRoot, os.pwd))
         removed = true
-      catch case _: Exception => Thread.sleep(200)
+      catch case _: Exception => java.util.concurrent.locks.LockSupport.parkNanos(200_000_000L)
     super.afterEach(context)
 
   // ===== 夹具 =====

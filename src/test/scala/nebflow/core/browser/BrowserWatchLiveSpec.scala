@@ -47,8 +47,8 @@ class BrowserWatchLiveSpec extends CatsEffectSuite:
   private val session = "bu-watch-live"
 
   private def liveLegEnabled: Boolean =
-    sys.env.contains("NEBFLOW_BROWSER_E2E")
-      && sys.env.get("NEBFLOW_BROWSER_USE_CHROME").exists(_.trim.nonEmpty)
+    sys.props.contains("nebflow.browser.e2e")
+      && sys.props.get("nebflow.browser.useChrome").exists(_.trim.nonEmpty)
 
   /** 帧轮询：订户缓冲取帧，超时即败（真泵真帧的机械读数；泵失败是终态，读数如实报）。 */
   private def awaitFrame(sub: BrowserWatchHub#Sub, timeout: FiniteDuration, failed: => Boolean): IO[String] =

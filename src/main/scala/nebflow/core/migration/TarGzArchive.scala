@@ -42,8 +42,7 @@ object TarGzArchive:
         gzos.finish()
       finally gzos.close()
       Files.move(tmp.toNIO, outputPath.toNIO, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-    finally
-      if os.exists(tmp) then os.remove.all(tmp)
+    finally if os.exists(tmp) then os.remove.all(tmp)
 
   def extractTo(bundlePath: os.Path, targetDir: os.Path): List[String] =
     val fis = new BufferedInputStream(Files.newInputStream(bundlePath.toNIO))
@@ -70,8 +69,7 @@ object TarGzArchive:
           if typeFlag == 'L'.toByte then
             val longStr = new String(payload, StandardCharsets.UTF_8).takeWhile(_ != '\u0000')
             pendingLongName = Some(longStr)
-          else if typeFlag == '5'.toByte then
-            pendingLongName = None
+          else if typeFlag == '5'.toByte then pendingLongName = None
           else
             val actualName = pendingLongName.getOrElse(headerName)
             pendingLongName = None

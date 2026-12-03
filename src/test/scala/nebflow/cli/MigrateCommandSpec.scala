@@ -3,7 +3,15 @@ package nebflow.cli
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.parser
-import nebflow.core.root.{AccountProfile, AccountRoot, ActiveAccount, FirstLoginCutover, RootLadder, RootLayer, RootLayout}
+import nebflow.core.root.{
+  AccountProfile,
+  AccountRoot,
+  ActiveAccount,
+  FirstLoginCutover,
+  RootLadder,
+  RootLayer,
+  RootLayout
+}
 import nebflow.neblink.identity.NeblinkEnrollment
 
 import java.nio.file.Files

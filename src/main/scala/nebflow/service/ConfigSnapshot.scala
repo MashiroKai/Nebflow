@@ -103,23 +103,25 @@ object ConfigSnapshot:
         emitWarn(msg)
         SnapshotRestoreResult(restored = false, unreadableConfig = true, warnings = warns.toList)
       case ConfigState.Corrupt =>
-        val chosen = snapshots().iterator.flatMap { snap =>
-          try
-            val content = readText(snap)
-            parse(content) match
-              case Right(_) => Some(snap)
-              case Left(err) =>
+        val chosen = snapshots().iterator
+          .flatMap { snap =>
+            try
+              val content = readText(snap)
+              parse(content) match
+                case Right(_) => Some(snap)
+                case Left(err) =>
+                  emitWarn(
+                    s"跳过无法解析的配置快照 ${snap.last} (${err.getClass.getSimpleName}: ${err.message})"
+                  )
+                  None
+            catch
+              case e: Exception =>
                 emitWarn(
-                  s"跳过无法解析的配置快照 ${snap.last} (${err.getClass.getSimpleName}: ${err.message})"
+                  s"跳过不可读的配置快照 ${snap.last} (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")})"
                 )
                 None
-          catch
-            case e: Exception =>
-              emitWarn(
-                s"跳过不可读的配置快照 ${snap.last} (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")})"
-              )
-              None
-        }.nextOption()
+          }
+          .nextOption()
 
         chosen match
           case Some(snap) =>

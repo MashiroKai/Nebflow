@@ -87,8 +87,7 @@ class ChatDbRetireSpec extends CatsEffectSuite:
 
   test("负控：若把 SearchIndexService.register 加回启动路径，必立即建出 search-index/chat.db") {
     withIsolatedRoot("negctrl") { root =>
-      for
-        _ <- SearchIndexService.register(new ChatSearchAdapter(root / "sessions"), root)
+      for _ <- SearchIndexService.register(new ChatSearchAdapter(root / "sessions"), root)
       yield assert(os.exists(root / "search-index" / "chat.db"))
     }
   }

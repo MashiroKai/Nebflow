@@ -175,10 +175,11 @@ class DaemonSpawnSpec extends FunSuite:
   }
 
   test("buildChildArgs: extraJvmArgs 落在继承面之后、-cp 之前（堆上限进发行面的拼装位）") {
+    val ephemeralPort = scala.util.Using.resource(new java.net.ServerSocket(0))(_.getLocalPort)
     val args = DaemonSpawn.buildChildArgs(
       javaHome = "/jre",
       home = "/h",
-      port = 8108,
+      port = ephemeralPort,
       noBrowser = true,
       inheritedJvmArgs = List("-Duser.home=/h"),
       classPath = "cp.jar",

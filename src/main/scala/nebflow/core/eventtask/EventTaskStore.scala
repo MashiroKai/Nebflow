@@ -95,7 +95,9 @@ class EventTaskStore(baseDir: os.Path = PathUtil.dataRoot / "event-tasks"):
           saveUnlocked(existing.filterNot(_.id == task.id) :+ task)
           (task, None)
         case Some(k) =>
-          existing.find(e => e.name.exists(_.trim == k) && e.kind == task.kind && e.status != EventTaskStatus.Completed) match
+          existing.find(e =>
+            e.name.exists(_.trim == k) && e.kind == task.kind && e.status != EventTaskStatus.Completed
+          ) match
             case None =>
               saveUnlocked(existing.filterNot(_.id == task.id) :+ task)
               (task, None)
@@ -182,4 +184,7 @@ object EventTaskStore:
   private val mutexes = new ConcurrentHashMap[Path, Semaphore[IO]]()
 
   private def mutexFor(canonicalDir: Path): Semaphore[IO] =
-    mutexes.computeIfAbsent(canonicalDir, _ => Semaphore[IO](1).unsafeRunSync()(using cats.effect.unsafe.implicits.global))
+    mutexes.computeIfAbsent(
+      canonicalDir,
+      _ => Semaphore[IO](1).unsafeRunSync()(using cats.effect.unsafe.implicits.global)
+    )

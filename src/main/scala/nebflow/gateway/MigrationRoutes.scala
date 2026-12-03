@@ -41,31 +41,41 @@ private[gateway] object MigrationRoutes:
               if AccountRoot.isAccountRoot(dataRoot) then Some(dataRoot.last) else None
             val hostName =
               try java.net.InetAddress.getLocalHost.getHostName
-              catch case _: Throwable => sys.env.getOrElse("COMPUTERNAME", sys.env.getOrElse("HOSTNAME", "unknown-host"))
+              catch
+                case _: Throwable => sys.env.getOrElse("COMPUTERNAME", sys.env.getOrElse("HOSTNAME", "unknown-host"))
 
             val claimable = listClaimableProjects(dataRoot, selfDeviceId)
-            val previewOpt = HostMigrationPack.run(
-              dataRoot,
-              HostMigrationPack.PackOptions(
-                outputPath = dataRoot / "_dryrun.tar.gz",
-                dryRun = true,
-                allSessions = false,
-                retentionDays = 30
+            val previewOpt = HostMigrationPack
+              .run(
+                dataRoot,
+                HostMigrationPack.PackOptions(
+                  outputPath = dataRoot / "_dryrun.tar.gz",
+                  dryRun = true,
+                  allSessions = false,
+                  retentionDays = 30
+                )
               )
-            ).toOption
+              .toOption
 
-            val statsJson = previewOpt.map(_.manifest.sessionStats).map(sessionStatsJson).getOrElse(
-              Json.obj(
-                "residentCount" -> 0.asJson,
-                "ephemeralIncludedCount" -> 0.asJson,
-                "ephemeralExcludedCount" -> 0.asJson,
-                "orphanCount" -> 0.asJson,
-                "totalSessionBytes" -> 0L.asJson,
-                "excludedSessionBytes" -> 0L.asJson
+            val statsJson = previewOpt
+              .map(_.manifest.sessionStats)
+              .map(sessionStatsJson)
+              .getOrElse(
+                Json.obj(
+                  "residentCount" -> 0.asJson,
+                  "ephemeralIncludedCount" -> 0.asJson,
+                  "ephemeralExcludedCount" -> 0.asJson,
+                  "orphanCount" -> 0.asJson,
+                  "totalSessionBytes" -> 0L.asJson,
+                  "excludedSessionBytes" -> 0L.asJson
+                )
               )
-            )
             val catsJson = previewOpt.map(_.categories.map(categoryJson)).getOrElse(Nil).asJson
-            val invJson = previewOpt.map(_.inventory).getOrElse(HostMigrationPack.measureInventory(dataRoot)).map(inventoryJson).asJson
+            val invJson = previewOpt
+              .map(_.inventory)
+              .getOrElse(HostMigrationPack.measureInventory(dataRoot))
+              .map(inventoryJson)
+              .asJson
 
             Json.obj(
               "hostName" -> hostName.asJson,
@@ -83,7 +93,9 @@ private[gateway] object MigrationRoutes:
         withAuth(req) {
           req.as[Json].attempt.flatMap {
             case Left(_) =>
-              BadRequest(Json.obj("ok" -> false.asJson, "error" -> "invalid_json".asJson, "message" -> "请求体必须是 JSON".asJson))
+              BadRequest(
+                Json.obj("ok" -> false.asJson, "error" -> "invalid_json".asJson, "message" -> "请求体必须是 JSON".asJson)
+              )
             case Right(body) =>
               val c = body.hcursor
               val dryRun = c.get[Boolean]("dryRun").getOrElse(false)
@@ -93,7 +105,9 @@ private[gateway] object MigrationRoutes:
               val requestedOut = c.get[String]("outputPath").toOption.map(_.trim).filter(_.nonEmpty)
 
               if !dryRun && passphrase.isEmpty then
-                BadRequest(Json.obj("ok" -> false.asJson, "error" -> "passphrase_required".asJson, "message" -> "请设置保护口令".asJson))
+                BadRequest(
+                  Json.obj("ok" -> false.asJson, "error" -> "passphrase_required".asJson, "message" -> "请设置保护口令".asJson)
+                )
               else
                 IO.blocking {
                   val dataRoot = PathUtil.dataRoot
@@ -143,7 +157,13 @@ private[gateway] object MigrationRoutes:
             val passPartOpt = mp.parts.collectFirst { case p if p.name.contains("passphrase") => p }
             filePartOpt match
               case None =>
-                BadRequest(Json.obj("ok" -> false.asJson, "error" -> "MISSING_FILE".asJson, "message" -> "请先选择迁移包文件（.tar.gz）".asJson))
+                BadRequest(
+                  Json.obj(
+                    "ok" -> false.asJson,
+                    "error" -> "MISSING_FILE".asJson,
+                    "message" -> "请先选择迁移包文件（.tar.gz）".asJson
+                  )
+                )
               case Some(filePart) =>
                 val fileName = filePart.filename.map(_.trim).filter(_.nonEmpty).getOrElse("stand-migration.tar.gz")
                 val tmpFileIO = IO.blocking(os.Path(Files.createTempFile("stand-verify-upload-", ".tar.gz")))
@@ -158,7 +178,9 @@ private[gateway] object MigrationRoutes:
                     }
                     resp <- res match
                       case Left(fail) =>
-                        BadRequest(Json.obj("ok" -> false.asJson, "error" -> fail.code.asJson, "message" -> fail.message.asJson))
+                        BadRequest(
+                          Json.obj("ok" -> false.asJson, "error" -> fail.code.asJson, "message" -> fail.message.asJson)
+                        )
                       case Right(v) =>
                         val quotedFile = if fileName.contains(" ") then s"\"$fileName\"" else fileName
                         Ok(
@@ -178,7 +200,8 @@ private[gateway] object MigrationRoutes:
                           )
                         )
                   yield resp).guarantee(IO.blocking {
-                    try os.remove(tmpPath) catch case _: Throwable => ()
+                    try os.remove(tmpPath)
+                    catch case _: Throwable => ()
                   })
                 }
           }
@@ -213,7 +236,9 @@ private[gateway] object MigrationRoutes:
     if !os.isFile(p) then None
     else
       try
-        io.circe.parser.parse(os.read(p)).toOption
+        io.circe.parser
+          .parse(os.read(p))
+          .toOption
           .flatMap(_.hcursor.get[String]("deviceId").toOption)
           .map(_.trim)
           .filter(_.nonEmpty)

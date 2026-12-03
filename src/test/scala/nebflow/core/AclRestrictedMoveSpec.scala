@@ -130,8 +130,8 @@ class AclRestrictedMoveSpec extends FunSuite:
     windowsOnly()
     val dir = Files.createTempDirectory("acl-move-red1")
     narrowDirLikeModify(dir)
-    val src = seededFile(dir, "stand.json.tmp.red1", """{"v":1}""", preFixFilePerms)
-    val dst = dir.resolve("stand.json")
+    val src = seededFile(dir, "config.json.tmp.red1", """{"v":1}""", preFixFilePerms)
+    val dst = dir.resolve("config.json")
     try
       val e = intercept[Exception] {
         Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
@@ -156,9 +156,9 @@ class AclRestrictedMoveSpec extends FunSuite:
     val dir = Files.createTempDirectory("acl-move-red2")
     narrowDirLikeModify(dir)
     // 生产第二次保存的真实盘面：target = 上一笔成功受限写落下的文件（旧 ACE 无 DELETE）
-    val dst = seededFile(dir, "stand.json", """{"v":"old"}""", preFixFilePerms)
+    val dst = seededFile(dir, "config.json", """{"v":"old"}""", preFixFilePerms)
     // 新 tmp 已按（修复后的）新 ACE 装 DELETE —— 排除源面，只钉目标面
-    val src = seededFile(dir, "stand.json.tmp.red2", """{"v":"new"}""", CredentialFileAcl.ownerPermissions)
+    val src = seededFile(dir, "config.json.tmp.red2", """{"v":"new"}""", CredentialFileAcl.ownerPermissions)
     try
       val e = intercept[Exception] {
         Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
@@ -173,8 +173,8 @@ class AclRestrictedMoveSpec extends FunSuite:
     windowsOnly()
     val dir = Files.createTempDirectory("acl-move-green")
     narrowDirLikeModify(dir)
-    val src = seededFile(dir, "stand.json.tmp.green", """{"v":2}""", CredentialFileAcl.ownerPermissions)
-    val dst = dir.resolve("stand.json")
+    val src = seededFile(dir, "config.json.tmp.green", """{"v":2}""", CredentialFileAcl.ownerPermissions)
+    val dst = dir.resolve("config.json")
     try
       Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
       assertEquals(Files.readString(dst), """{"v":2}""", "内容随 rename 落到目标")
@@ -193,7 +193,7 @@ class AclRestrictedMoveSpec extends FunSuite:
     windowsOnly()
     val dir = Files.createTempDirectory("acl-move-chain")
     narrowDirLikeModify(dir)
-    val targetNio = dir.resolve("stand.json")
+    val targetNio = dir.resolve("config.json")
     val target = os.Path(targetNio, os.pwd)
     try
       // 首写（创建）+ 再写（REPLACE_EXISTING 换旧）—— 生产「保存两次」的两张脸

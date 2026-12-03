@@ -71,66 +71,240 @@ object HostMigrationPack:
    */
   val DataRootInventory: List[DataRootInventoryEntry] = List(
     // ── 甲 · 必进包（用户数据） ───────────────────────────────────────────────
-    DataRootInventoryEntry("projects", InventoryTier.A, "JSON + Markdown", "原子文件拷贝（固化源 deviceId）", "含项目配置、.stand/docs 与脑图；迁移后可通过「认领本机项目」重新绑定"),
-    DataRootInventoryEntry("sessions", InventoryTier.A, "JSON / JSONL（AtomicJson）", "原子文件拷贝（常驻与近 30 天必进包）", "常驻与近 30 天会话必进包；已过期后台会话归乙类随开关进包"),
+    DataRootInventoryEntry(
+      "projects",
+      InventoryTier.A,
+      "JSON + Markdown",
+      "原子文件拷贝（固化源 deviceId）",
+      "含项目配置、.stand/docs 与脑图；迁移后可通过「认领本机项目」重新绑定"
+    ),
+    DataRootInventoryEntry(
+      "sessions",
+      InventoryTier.A,
+      "JSON / JSONL（AtomicJson）",
+      "原子文件拷贝（常驻与近 30 天必进包）",
+      "常驻与近 30 天会话必进包；已过期后台会话归乙类随开关进包"
+    ),
     DataRootInventoryEntry("uploads", InventoryTier.A, "二进制/媒体文件", "直接拷贝（随选中会话）", "包含随选中会话关联的上传附件"),
     DataRootInventoryEntry("tool-results", InventoryTier.A, "文本/JSON 文件", "直接拷贝（随选中会话）", "包含随选中会话关联的工具大输出缓存"),
     DataRootInventoryEntry("ask", InventoryTier.A, "JSON（index.json）", "直接拷贝", "含画布文件问答索引"),
     DataRootInventoryEntry("tasks", InventoryTier.A, "JSON（FileTaskStore）", "原子文件拷贝", "含任务记录与 tasks-v2.json"),
-    DataRootInventoryEntry("scheduled-tasks", InventoryTier.A, "JSON（定时任务/提醒）", "直接拷贝（排除 .scheduled-tasks.lock）", "作者自建的定时任务与提醒定义，迁移后在新机继续生效"),
+    DataRootInventoryEntry(
+      "scheduled-tasks",
+      InventoryTier.A,
+      "JSON（定时任务/提醒）",
+      "直接拷贝（排除 .scheduled-tasks.lock）",
+      "作者自建的定时任务与提醒定义，迁移后在新机继续生效"
+    ),
     DataRootInventoryEntry("skills", InventoryTier.A, "Markdown / 脚本", "直接拷贝", "作者自建技能与工作区技能定义"),
     DataRootInventoryEntry("delegates", InventoryTier.A, "JSON / JSONL", "直接拷贝", "含委托/智能体身份与轮次台账权威源文件"),
     DataRootInventoryEntry("chains", InventoryTier.A, "JSON", "直接拷贝", "含委托链拓扑定义"),
-    DataRootInventoryEntry("db", InventoryTier.A, "自研嵌入式文件库（DbCore）", "持 DbHandle.writeGate 全局写锁 + flushSync 后拷贝 events/ 与 seq/counter.json", "随包迁移事件流（events/）与单调计数器（seq/counter.json）；排除 INSTANCE.lock、db/sessions/ 及运行态"),
-    DataRootInventoryEntry("memory-db", InventoryTier.A, "SQLite（sqlite-jdbc WAL）", "VACUUM INTO 事务级在线一致性导出", "排除 -wal/-shm 临时页；含全部记忆索引与元数据"),
+    DataRootInventoryEntry(
+      "db",
+      InventoryTier.A,
+      "自研嵌入式文件库（DbCore）",
+      "持 DbHandle.writeGate 全局写锁 + flushSync 后拷贝 events/ 与 seq/counter.json",
+      "随包迁移事件流（events/）与单调计数器（seq/counter.json）；排除 INSTANCE.lock、db/sessions/ 及运行态"
+    ),
+    DataRootInventoryEntry(
+      "memory-db",
+      InventoryTier.A,
+      "SQLite（sqlite-jdbc WAL）",
+      "VACUUM INTO 事务级在线一致性导出",
+      "排除 -wal/-shm 临时页；含全部记忆索引与元数据"
+    ),
     DataRootInventoryEntry("profile-db", InventoryTier.A, "Markdown / YAML", "直接拷贝", "含用户/维度画像文档"),
     DataRootInventoryEntry("plugins", InventoryTier.A, "插件目录（JSON/JS/Python）", "直接拷贝", "含已安装插件"),
     DataRootInventoryEntry("weekly-report", InventoryTier.A, "Markdown / JSON", "直接拷贝", "含周报配置与记录"),
-    DataRootInventoryEntry("secrets", InventoryTier.A, "凭据文件 + .askuser/", "PBKDF2-HMAC-SHA256 + AES-256-GCM 加密为 secrets.enc", "排除 .otp/（一次性验证码）；导出需设保护口令"),
-    DataRootInventoryEntry("lt-secrets", InventoryTier.A, "长期凭据目录", "随 secrets.enc 加密进包", "若存在长期凭据文件，与 secrets/ 一并加密进包"),
+    DataRootInventoryEntry(
+      "secrets",
+      InventoryTier.A,
+      "凭据文件 + .askuser/",
+      "PBKDF2-HMAC-SHA256 + AES-256-GCM 加密为 secrets.enc",
+      "排除 .otp/（一次性验证码）；导出需设保护口令"
+    ),
+    DataRootInventoryEntry(
+      "lt-secrets",
+      InventoryTier.A,
+      "长期凭据目录",
+      "随 secrets.enc 加密进包",
+      "若存在长期凭据文件，与 secrets/ 一并加密进包"
+    ),
     DataRootInventoryEntry("captures", InventoryTier.A, "PNG / 跨设备捕获文件", "直接拷贝", "其它设备传来的截图与捕获文件（<数据根>/captures）"),
-    DataRootInventoryEntry("neblink/captures", InventoryTier.A, "PNG / 跨设备传输文件", "直接拷贝（仅 captures 子目录）", "其它设备经 neblink 传来的文件；neblink 设备身份与配对状态仍不进包"),
+    DataRootInventoryEntry(
+      "neblink/captures",
+      InventoryTier.A,
+      "PNG / 跨设备传输文件",
+      "直接拷贝（仅 captures 子目录）",
+      "其它设备经 neblink 传来的文件；neblink 设备身份与配对状态仍不进包"
+    ),
     DataRootInventoryEntry("usage-records", InventoryTier.A, "JSONL / JSON", "直接拷贝", "用户模型调用用量统计记录"),
-    DataRootInventoryEntry("checkin-records", InventoryTier.A, "JSONL（DoneRecordStore）", "直接拷贝", "用户打卡/完成记录（done-records.jsonl），供周报与记录回溯使用"),
+    DataRootInventoryEntry(
+      "checkin-records",
+      InventoryTier.A,
+      "JSONL（DoneRecordStore）",
+      "直接拷贝",
+      "用户打卡/完成记录（done-records.jsonl），供周报与记录回溯使用"
+    ),
     DataRootInventoryEntry("media", InventoryTier.A, "媒体文件（weixin-inbound 等）", "直接拷贝", "用户收到的入站媒体文件，会话消息按路径引用"),
     DataRootInventoryEntry("plots", InventoryTier.A, "图表/图像文件", "直接拷贝", "会话与界面按白名单路径引用的图表产物"),
     DataRootInventoryEntry("docs", InventoryTier.A, "Markdown / 资源", "直接拷贝", "全局文档库，界面与文档索引按路径引用"),
-    DataRootInventoryEntry("general", InventoryTier.A, "JSON / flow-maps", "直接拷贝", "默认非项目委托工作区与 flow-maps 账本，调度与界面按路径引用"),
-    DataRootInventoryEntry("agents", InventoryTier.A, "JSON / Markdown", "直接拷贝", "智能体配置与记忆（agent.json / memory.md / system.md）"),
+    DataRootInventoryEntry(
+      "general",
+      InventoryTier.A,
+      "JSON / flow-maps",
+      "直接拷贝",
+      "默认非项目委托工作区与 flow-maps 账本，调度与界面按路径引用"
+    ),
+    DataRootInventoryEntry(
+      "agents",
+      InventoryTier.A,
+      "JSON / Markdown",
+      "直接拷贝",
+      "智能体配置与记忆（agent.json / memory.md / system.md）"
+    ),
     DataRootInventoryEntry("bots", InventoryTier.A, "JSON（bots.json，引擎单写）", "原子文件拷贝", "用户自建的常驻 Bot 定义；目录尚不存在时按缺失处理不报错"),
 
     // ── 乙 · 随「包含全部历史后台会话」开关进包 ───────────────────────────────
     DataRootInventoryEntry("history", InventoryTier.B, "历史冷归档文件", "开启「包含全部历史后台会话」时直接拷贝", "数 GB 级历史冷归档；默认不进包，打开开关后全量迁走"),
-    DataRootInventoryEntry("delegates-archive", InventoryTier.B, "JSON / 归档", "开启「包含全部历史后台会话」时直接拷贝", "已归档委托冷历史；默认不进包，打开开关后随包迁移"),
-    DataRootInventoryEntry("delegate-attachments", InventoryTier.B, "二进制/附件", "开启「包含全部历史后台会话」时直接拷贝", "委托链历史附件（体量较大），默认不进包，打开开关后随包迁移"),
+    DataRootInventoryEntry(
+      "delegates-archive",
+      InventoryTier.B,
+      "JSON / 归档",
+      "开启「包含全部历史后台会话」时直接拷贝",
+      "已归档委托冷历史；默认不进包，打开开关后随包迁移"
+    ),
+    DataRootInventoryEntry(
+      "delegate-attachments",
+      InventoryTier.B,
+      "二进制/附件",
+      "开启「包含全部历史后台会话」时直接拷贝",
+      "委托链历史附件（体量较大），默认不进包，打开开关后随包迁移"
+    ),
 
     // ── 丙 · 不进包（派生索引、锁、临时与缓存、日志、设备身份、账号容器、运行期队列） ──
-    DataRootInventoryEntry("delegate-index", InventoryTier.C, "SQLite（sqlite-jdbc）", "不进包（派生索引）", "理由：由 delegates/ 权威源文件惰性派生；后果：导入后首次读取委托列表时自动重建，仅首次加载略慢"),
-    DataRootInventoryEntry("wiki-index", InventoryTier.C, "SQLite（Python sqlite3）", "不进包（派生索引）", "理由：由项目 .stand/docs 派生的词条缓存；后果：导入后需运行 stand-terms rebuild 重建"),
-    DataRootInventoryEntry("search-index", InventoryTier.C, "SQLite（sqlite-jdbc）", "不进包（派生索引）", "理由：数 GB 级全文检索索引，强制排除；后果：导入后自动按会话重建，未重建前搜索回退扫盘"),
-    DataRootInventoryEntry("neblink", InventoryTier.C, "JSON / 设备密钥", "不进包（主机绑定）", "理由：本机设备组网身份与配对状态（neblink/captures 另归甲类进包）；后果：新机需重新配对，避免双机身份冲突"),
+    DataRootInventoryEntry(
+      "delegate-index",
+      InventoryTier.C,
+      "SQLite（sqlite-jdbc）",
+      "不进包（派生索引）",
+      "理由：由 delegates/ 权威源文件惰性派生；后果：导入后首次读取委托列表时自动重建，仅首次加载略慢"
+    ),
+    DataRootInventoryEntry(
+      "wiki-index",
+      InventoryTier.C,
+      "SQLite（Python sqlite3）",
+      "不进包（派生索引）",
+      "理由：由项目 .stand/docs 派生的词条缓存；后果：导入后需运行 stand-terms rebuild 重建"
+    ),
+    DataRootInventoryEntry(
+      "search-index",
+      InventoryTier.C,
+      "SQLite（sqlite-jdbc）",
+      "不进包（派生索引）",
+      "理由：数 GB 级全文检索索引，强制排除；后果：导入后自动按会话重建，未重建前搜索回退扫盘"
+    ),
+    DataRootInventoryEntry(
+      "neblink",
+      InventoryTier.C,
+      "JSON / 设备密钥",
+      "不进包（主机绑定）",
+      "理由：本机设备组网身份与配对状态（neblink/captures 另归甲类进包）；后果：新机需重新配对，避免双机身份冲突"
+    ),
     DataRootInventoryEntry("device-zone-lock", InventoryTier.C, "文件锁", "不进包（运行期锁）", "理由：本机单实例运行锁；后果：无迁移价值，拷贝会误锁新机"),
-    DataRootInventoryEntry("portal-uplink-deadletter", InventoryTier.C, "JSONL", "不进包（链路队列）", "理由：本机上行死信队列；后果：仅限本机链路状态，不跨机迁移"),
-    DataRootInventoryEntry("accounts", InventoryTier.C, "accounts-v1 容器目录", "不进包（多账号容器）", "理由：机器层账号容器；后果：每次迁移只针对当前登录账号，不嵌套打包其它账号"),
+    DataRootInventoryEntry(
+      "portal-uplink-deadletter",
+      InventoryTier.C,
+      "JSONL",
+      "不进包（链路队列）",
+      "理由：本机上行死信队列；后果：仅限本机链路状态，不跨机迁移"
+    ),
+    DataRootInventoryEntry(
+      "accounts",
+      InventoryTier.C,
+      "accounts-v1 容器目录",
+      "不进包（多账号容器）",
+      "理由：机器层账号容器；后果：每次迁移只针对当前登录账号，不嵌套打包其它账号"
+    ),
     DataRootInventoryEntry("pending-claim", InventoryTier.C, "临时队列", "不进包（本机临时态）", "理由：本机待认领状态临时文件；后果：新机按实际状态生成"),
     DataRootInventoryEntry("logs", InventoryTier.C, "日志文本", "不进包（诊断日志）", "理由：本机运行诊断日志；后果：新机从零记录，旧会话里引用的诊断日志路径将打不开"),
     DataRootInventoryEntry("cache", InventoryTier.C, "临时缓存", "不进包（可再生缓存）", "理由：可再生下载与编译缓存；后果：无数据损失，按需自动重建"),
     DataRootInventoryEntry("tmp", InventoryTier.C, "临时目录", "不进包（临时文件）", "理由：运行期临时交换文件；后果：旧会话里引用的临时输出路径将打不开，不影响业务数据"),
-    DataRootInventoryEntry("apply", InventoryTier.C, "JSON / 备份快照", "不进包（本机应用记录）", "理由：本机迁移 apply 审计与回滚记录；后果：仅记录本机变更历史，不跨机迁移"),
-    DataRootInventoryEntry("askhost", InventoryTier.C, "JSON / 交互缓存", "不进包（本机交互态）", "理由：本机 AskHost 临时交互记录；后果：仅限本机运行期交互，不影响新机"),
+    DataRootInventoryEntry(
+      "apply",
+      InventoryTier.C,
+      "JSON / 备份快照",
+      "不进包（本机应用记录）",
+      "理由：本机迁移 apply 审计与回滚记录；后果：仅记录本机变更历史，不跨机迁移"
+    ),
+    DataRootInventoryEntry(
+      "askhost",
+      InventoryTier.C,
+      "JSON / 交互缓存",
+      "不进包（本机交互态）",
+      "理由：本机 AskHost 临时交互记录；后果：仅限本机运行期交互，不影响新机"
+    ),
     DataRootInventoryEntry("backups", InventoryTier.C, "备份目录", "不进包（本机备份）", "理由：本机自动备份与回滚快照；后果：避免嵌套打包历史备份"),
-    DataRootInventoryEntry("bg-task-logs", InventoryTier.C, "日志文本", "不进包（后台任务日志）", "理由：本机后台命令执行输出日志；后果：新机按新任务重新记录，旧会话里引用的后台任务日志将打不开"),
-    DataRootInventoryEntry("browser-use", InventoryTier.C, "浏览器缓存/快照", "不进包（本机浏览器态）", "理由：本机无头浏览器运行态与截图缓存；后果：新机按需重建，旧会话里引用的临时截图将打不开"),
-    DataRootInventoryEntry("cards", InventoryTier.C, "HTML / 卡片产物", "不进包（派生展示产物）", "理由：可视化卡片渲染产物；后果：可由会话数据重新生成，旧会话里直接引用的历史卡片文件在新机将打不开"),
-    DataRootInventoryEntry("child-report-journal", InventoryTier.C, "JSONL / 流水", "不进包（运行期流水）", "理由：子节点汇报中间流水日志；后果：结果已汇总至会话/任务，流水不迁移"),
-    DataRootInventoryEntry("memory-backups", InventoryTier.C, "SQLite 备份", "不进包（本机备份）", "理由：memory-db 的本机历史备份；后果：最新记忆库已随 memory-db/ 迁移，旧会话里引用的历史备份路径将打不开"),
-    DataRootInventoryEntry("plugin-sources", InventoryTier.C, "源码/下载包", "不进包（插件源缓存）", "理由：插件安装源缓存（已装插件位于 plugins/）；后果：已安装插件随 plugins/ 迁移"),
+    DataRootInventoryEntry(
+      "bg-task-logs",
+      InventoryTier.C,
+      "日志文本",
+      "不进包（后台任务日志）",
+      "理由：本机后台命令执行输出日志；后果：新机按新任务重新记录，旧会话里引用的后台任务日志将打不开"
+    ),
+    DataRootInventoryEntry(
+      "browser-use",
+      InventoryTier.C,
+      "浏览器缓存/快照",
+      "不进包（本机浏览器态）",
+      "理由：本机无头浏览器运行态与截图缓存；后果：新机按需重建，旧会话里引用的临时截图将打不开"
+    ),
+    DataRootInventoryEntry(
+      "cards",
+      InventoryTier.C,
+      "HTML / 卡片产物",
+      "不进包（派生展示产物）",
+      "理由：可视化卡片渲染产物；后果：可由会话数据重新生成，旧会话里直接引用的历史卡片文件在新机将打不开"
+    ),
+    DataRootInventoryEntry(
+      "child-report-journal",
+      InventoryTier.C,
+      "JSONL / 流水",
+      "不进包（运行期流水）",
+      "理由：子节点汇报中间流水日志；后果：结果已汇总至会话/任务，流水不迁移"
+    ),
+    DataRootInventoryEntry(
+      "memory-backups",
+      InventoryTier.C,
+      "SQLite 备份",
+      "不进包（本机备份）",
+      "理由：memory-db 的本机历史备份；后果：最新记忆库已随 memory-db/ 迁移，旧会话里引用的历史备份路径将打不开"
+    ),
+    DataRootInventoryEntry(
+      "plugin-sources",
+      InventoryTier.C,
+      "源码/下载包",
+      "不进包（插件源缓存）",
+      "理由：插件安装源缓存（已装插件位于 plugins/）；后果：已安装插件随 plugins/ 迁移"
+    ),
     DataRootInventoryEntry("plugins-backups", InventoryTier.C, "插件备份", "不进包（本机备份）", "理由：插件升级前的本机备份；后果：避免冗余备份进包"),
     DataRootInventoryEntry("state", InventoryTier.C, "JSON / 标记", "不进包（本机运行态）", "理由：本机运行状态标记；后果：新机启动时自动初始化"),
-    DataRootInventoryEntry("subagent-tasks", InventoryTier.C, "JSON / 状态", "不进包（运行期子任务）", "理由：子代理运行期任务状态；后果：仅限本机进程生命周期"),
+    DataRootInventoryEntry(
+      "subagent-tasks",
+      InventoryTier.C,
+      "JSON / 状态",
+      "不进包（运行期子任务）",
+      "理由：子代理运行期任务状态；后果：仅限本机进程生命周期"
+    ),
     DataRootInventoryEntry("tmp_wiki_assets", InventoryTier.C, "临时资源", "不进包（临时文件）", "理由：维基资产处理临时目录；后果：无数据损失"),
     DataRootInventoryEntry("tools", InventoryTier.C, "脚本/工具", "不进包（本机工具链）", "理由：本机 CLI 工具或包装脚本；后果：由新机安装包提供"),
-    DataRootInventoryEntry("workspaces", InventoryTier.C, "目录映射/占位", "不进包（本机工作区路径）", "理由：绑定本机磁盘路径的空占位映射；后果：新机需通过「认领本机项目」绑定本地路径"),
+    DataRootInventoryEntry(
+      "workspaces",
+      InventoryTier.C,
+      "目录映射/占位",
+      "不进包（本机工作区路径）",
+      "理由：绑定本机磁盘路径的空占位映射；后果：新机需通过「认领本机项目」绑定本地路径"
+    ),
     DataRootInventoryEntry("xfer", InventoryTier.C, "临时传输文件", "不进包（传输缓冲）", "理由：本机文件传输临时缓冲区；后果：无数据损失")
   )
 
@@ -192,7 +366,10 @@ object HostMigrationPack:
       case "scheduled-tasks" =>
         walkSize((dataRoot / "scheduled-tasks").toNIO, p => p.getFileName.toString == ".scheduled-tasks.lock")
       case "secrets" =>
-        val (c1, b1) = walkSize((dataRoot / "secrets").toNIO, p => p.getFileName.toString == ".otp" || p.toString.contains(s"${java.io.File.separator}.otp"))
+        val (c1, b1) = walkSize(
+          (dataRoot / "secrets").toNIO,
+          p => p.getFileName.toString == ".otp" || p.toString.contains(s"${java.io.File.separator}.otp")
+        )
         val extra = List("secrets-meta.json", "secrets-catalog.md").map(dataRoot / _).filter(os.isFile)
         (c1 + extra.size, b1 + extra.map(os.size).sum)
       case "db" =>
@@ -208,17 +385,24 @@ object HostMigrationPack:
       var count = 0
       var total = 0L
       val visitor = new java.nio.file.SimpleFileVisitor[java.nio.file.Path]:
-        override def preVisitDirectory(d: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult =
+        override def preVisitDirectory(
+          d: java.nio.file.Path,
+          attrs: java.nio.file.attribute.BasicFileAttributes
+        ): java.nio.file.FileVisitResult =
           if d != dir && skipDirOrFile(d) then java.nio.file.FileVisitResult.SKIP_SUBTREE
           else java.nio.file.FileVisitResult.CONTINUE
-        override def visitFile(f: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult =
+        override def visitFile(
+          f: java.nio.file.Path,
+          attrs: java.nio.file.attribute.BasicFileAttributes
+        ): java.nio.file.FileVisitResult =
           if !skipDirOrFile(f) then
             count += 1
             total += attrs.size()
           java.nio.file.FileVisitResult.CONTINUE
         override def visitFileFailed(f: java.nio.file.Path, exc: java.io.IOException): java.nio.file.FileVisitResult =
           java.nio.file.FileVisitResult.CONTINUE
-      try Files.walkFileTree(dir, visitor) catch case _: Throwable => ()
+      try Files.walkFileTree(dir, visitor)
+      catch case _: Throwable => ()
       (count, total)
 
   final case class PackResult(
@@ -284,10 +468,10 @@ object HostMigrationPack:
         else
           val passRes = opts.passphraseProvider match
             case Some(fn) => fn()
-            case None     => Left("Passphrase is required for stand pack (provide --passphrase-file or run interactively)")
+            case None => Left("Passphrase is required for stand pack (provide --passphrase-file or run interactively)")
           val passChars = passRes match
             case Right(chars) => chars
-            case Left(err)    => return Left(err)
+            case Left(err) => return Left(err)
 
           try
             val secretArchiveEntries = secretStaged.map { sf =>
@@ -301,7 +485,12 @@ object HostMigrationPack:
               case Left(err) => return Left(err)
               case Right((encBytes, meta)) =>
                 encryptionMeta = Some(meta)
-                itemsBuilder += ManifestItem(SecretsBundleFileName, "secrets", encBytes.length.toLong, sha256Hex(encBytes))
+                itemsBuilder += ManifestItem(
+                  SecretsBundleFileName,
+                  "secrets",
+                  encBytes.length.toLong,
+                  sha256Hex(encBytes)
+                )
                 entriesBuilder += TarGzArchive.ArchiveEntry(SecretsBundleFileName, encBytes, opts.nowMs)
           finally Arrays.fill(passChars, '\u0000')
 
@@ -331,13 +520,32 @@ object HostMigrationPack:
         val measuredInventory = measureInventoryForPack(dataRoot, items, opts.allSessions)
 
         if opts.dryRun then
-          Right(PackResult(dryRun = true, outputPath = None, archiveBytes = 0L, manifest = manifest, categories = categories, inventory = measuredInventory))
+          Right(
+            PackResult(
+              dryRun = true,
+              outputPath = None,
+              archiveBytes = 0L,
+              manifest = manifest,
+              categories = categories,
+              inventory = measuredInventory
+            )
+          )
         else
           val manifestBytes = manifest.asJson.spaces2.getBytes(StandardCharsets.UTF_8)
-          val allEntries = TarGzArchive.ArchiveEntry(ManifestFileName, manifestBytes, opts.nowMs) :: entriesBuilder.result()
+          val allEntries =
+            TarGzArchive.ArchiveEntry(ManifestFileName, manifestBytes, opts.nowMs) :: entriesBuilder.result()
           TarGzArchive.write(opts.outputPath, allEntries)
           val archiveBytes = if os.exists(opts.outputPath) then os.size(opts.outputPath) else 0L
-          Right(PackResult(dryRun = false, outputPath = Some(opts.outputPath), archiveBytes = archiveBytes, manifest = manifest, categories = categories, inventory = measuredInventory))
+          Right(
+            PackResult(
+              dryRun = false,
+              outputPath = Some(opts.outputPath),
+              archiveBytes = archiveBytes,
+              manifest = manifest,
+              categories = categories,
+              inventory = measuredInventory
+            )
+          )
       catch case e: Exception => Left(s"stand pack failed: ${e.getMessage}")
 
   private def readDeviceIdReadOnly(dataRoot: os.Path): Option[String] =
@@ -346,7 +554,12 @@ object HostMigrationPack:
     else
       try
         val raw = os.read(p)
-        io.circe.parser.parse(raw).toOption.flatMap(_.hcursor.get[String]("deviceId").toOption).map(_.trim).filter(_.nonEmpty)
+        io.circe.parser
+          .parse(raw)
+          .toOption
+          .flatMap(_.hcursor.get[String]("deviceId").toOption)
+          .map(_.trim)
+          .filter(_.nonEmpty)
       catch case _: Throwable => None
 
   private def readSecretsMetadataReadOnly(dataRoot: os.Path): List[SecretMetaEntry] =
@@ -357,7 +570,7 @@ object HostMigrationPack:
         import cats.effect.unsafe.implicits.global
         SecretsStore(dataRoot).list().unsafeRunSync() match
           case Right(entries) => entries.map(e => SecretMetaEntry(e.name, e.description, e.mtime))
-          case Left(_)        => Nil
+          case Left(_) => Nil
       catch case _: Throwable => Nil
 
   /**
@@ -431,7 +644,8 @@ object HostMigrationPack:
           os.list(entry).filter(sub => sub.last.startsWith(SessionRetentionPolicy.AskPrefix)).foreach { askSub =>
             if includedSessionIds.contains(askSub.last) then
               if os.isDir(askSub) then collectTree(askSub, s"uploads/${entry.last}/${askSub.last}", "uploads", out)
-              else if os.isFile(askSub) then out += StagedFile(s"uploads/${entry.last}/${askSub.last}", "uploads", askSub)
+              else if os.isFile(askSub) then
+                out += StagedFile(s"uploads/${entry.last}/${askSub.last}", "uploads", askSub)
           }
       }
 
@@ -449,7 +663,9 @@ object HostMigrationPack:
     addIfFile(dataRoot / "ask" / "index.json", "ask", "ask/index.json", out)
     addIfFile(dataRoot / "tasks-v2.json", "tasks", "tasks-v2.json", out)
     collectTree(dataRoot / "tasks", "tasks", "tasks", out)
-    collectTreeFiltered(dataRoot / "scheduled-tasks", "scheduled-tasks", "scheduled-tasks", out)(f => f.last != ".scheduled-tasks.lock")
+    collectTreeFiltered(dataRoot / "scheduled-tasks", "scheduled-tasks", "scheduled-tasks", out)(f =>
+      f.last != ".scheduled-tasks.lock"
+    )
     collectTree(dataRoot / "skills", "skills", "skills", out)
     collectTree(dataRoot / "delegates", "delegates", "delegates", out)
     collectTree(dataRoot / "chains", "chains", "chains", out)
@@ -468,8 +684,18 @@ object HostMigrationPack:
     collectTree(dataRoot / "general", "general", "general", out)
     collectTree(dataRoot / "agents", "agents", "agents", out)
     collectTree(dataRoot / "bots", "bots", "bots", out)
-    List("config.json", "nebflow.json", "stand.json", "models.json", "model-chains.json", "preferences.json",
-         "Soul.md", "User.md", "friend-remarks.json", "actor-watches.json").foreach { f =>
+    List(
+      "config.json",
+      "nebflow.json",
+      "stand.json",
+      "models.json",
+      "model-chains.json",
+      "preferences.json",
+      "Soul.md",
+      "User.md",
+      "friend-remarks.json",
+      "actor-watches.json"
+    ).foreach { f =>
       addIfFile(dataRoot / f, "config", f, out)
     }
 
@@ -504,10 +730,19 @@ object HostMigrationPack:
     val indexMap: Map[String, SessionMeta] =
       if os.isFile(indexPath) then
         out += StagedFile("sessions/_index.json", "sessions", indexPath)
-        io.circe.parser.parse(os.read(indexPath)).toOption.flatMap { json =>
-          json.hcursor.downField("sessions").as[List[SessionMeta]].toOption
-            .orElse(json.as[List[SessionMeta]].toOption)
-        }.getOrElse(Nil).map(m => m.id -> m).toMap
+        io.circe.parser
+          .parse(os.read(indexPath))
+          .toOption
+          .flatMap { json =>
+            json.hcursor
+              .downField("sessions")
+              .as[List[SessionMeta]]
+              .toOption
+              .orElse(json.as[List[SessionMeta]].toOption)
+          }
+          .getOrElse(Nil)
+          .map(m => m.id -> m)
+          .toMap
       else Map.empty
 
     val grouped = scala.collection.mutable.LinkedHashMap.empty[String, scala.collection.mutable.ListBuffer[os.Path]]
@@ -604,7 +839,7 @@ object HostMigrationPack:
 
       val staged = DbHost.peek(dataRoot.toNIO) match
         case Some(handle) if !dryRun => handle.withWriteGateSnapshot(_ => gather())
-        case _                       => gather()
+        case _ => gather()
       out ++= staged
 
   private def collectSqliteDir(
@@ -624,8 +859,7 @@ object HostMigrationPack:
           if name.endsWith(".db") && !dryRun then
             val snapshotBytes = snapshotSqlite(f)
             out += StagedFile(s"$archivePrefix/$rel", category, f, Some(snapshotBytes))
-          else
-            out += StagedFile(s"$archivePrefix/$rel", category, f)
+          else out += StagedFile(s"$archivePrefix/$rel", category, f)
       }
 
   private def snapshotSqlite(dbPath: os.Path): Array[Byte] =
@@ -646,8 +880,10 @@ object HostMigrationPack:
       case e: Throwable =>
         throw new IllegalStateException(s"Failed to create consistent SQLite snapshot for $dbPath: ${e.getMessage}", e)
     finally
-      try Files.deleteIfExists(tmpOut) catch case _: Throwable => ()
-      try Files.deleteIfExists(tmpDir) catch case _: Throwable => ()
+      try Files.deleteIfExists(tmpOut)
+      catch case _: Throwable => ()
+      try Files.deleteIfExists(tmpDir)
+      catch case _: Throwable => ()
 
   private def collectTree(
     dir: os.Path,
@@ -678,7 +914,9 @@ object HostMigrationPack:
     try
       if os.isFile(p) then Files.getLastModifiedTime(p.toNIO).toMillis
       else if os.isDir(p) then
-        os.walk(p).map(x => Files.getLastModifiedTime(x.toNIO).toMillis).foldLeft(Files.getLastModifiedTime(p.toNIO).toMillis)(math.max)
+        os.walk(p)
+          .map(x => Files.getLastModifiedTime(x.toNIO).toMillis)
+          .foldLeft(Files.getLastModifiedTime(p.toNIO).toMillis)(math.max)
       else 0L
     catch case _: Throwable => 0L
 

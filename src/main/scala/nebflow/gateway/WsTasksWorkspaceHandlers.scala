@@ -1682,11 +1682,14 @@ private[gateway] object WsTasksWorkspaceHandlers:
     val c = parsedJson(text).hcursor
     val id = c.get[String]("id").getOrElse("").trim
     if id.isEmpty then
-      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "updateHumanTodo".asJson, "message" -> "id is required".asJson))
+      wsSend(
+        Json.obj("type" -> "error".asJson, "msgType" -> "updateHumanTodo".asJson, "message" -> "id is required".asJson)
+      )
     else
       val titleOpt = c.get[String]("title").toOption.map(_.trim).filter(_.nonEmpty)
       val notesOpt =
-        if c.downField("notes").succeeded then Some(c.get[Option[String]]("notes").toOption.flatten.map(_.trim).filter(_.nonEmpty))
+        if c.downField("notes").succeeded then
+          Some(c.get[Option[String]]("notes").toOption.flatten.map(_.trim).filter(_.nonEmpty))
         else None
       val listNameOpt = c.get[String]("listName").toOption.map(_.trim).filter(_.nonEmpty)
       val dueAtOpt =
@@ -1709,7 +1712,13 @@ private[gateway] object WsTasksWorkspaceHandlers:
           case Some(updated) =>
             wsSend(Json.obj("type" -> "humanTodoUpdated".asJson, "item" -> updated.asJson))
           case None =>
-            wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "updateHumanTodo".asJson, "message" -> s"Todo $id not found".asJson))
+            wsSend(
+              Json.obj(
+                "type" -> "error".asJson,
+                "msgType" -> "updateHumanTodo".asJson,
+                "message" -> s"Todo $id not found".asJson
+              )
+            )
         }
   end handleUpdateHumanTodo
 
@@ -1721,11 +1730,21 @@ private[gateway] object WsTasksWorkspaceHandlers:
   ): IO[Unit] =
     val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
     if id.isEmpty then
-      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "completeHumanTodo".asJson, "message" -> "id is required".asJson))
+      wsSend(
+        Json
+          .obj("type" -> "error".asJson, "msgType" -> "completeHumanTodo".asJson, "message" -> "id is required".asJson)
+      )
     else
       ctx.sharedResources.humanTodoStore.complete(id).flatMap {
         case Some(updated) => wsSend(Json.obj("type" -> "humanTodoUpdated".asJson, "item" -> updated.asJson))
-        case None => wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "completeHumanTodo".asJson, "message" -> s"Todo $id not found".asJson))
+        case None =>
+          wsSend(
+            Json.obj(
+              "type" -> "error".asJson,
+              "msgType" -> "completeHumanTodo".asJson,
+              "message" -> s"Todo $id not found".asJson
+            )
+          )
       }
   end handleCompleteHumanTodo
 
@@ -1737,11 +1756,24 @@ private[gateway] object WsTasksWorkspaceHandlers:
   ): IO[Unit] =
     val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
     if id.isEmpty then
-      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "uncompleteHumanTodo".asJson, "message" -> "id is required".asJson))
+      wsSend(
+        Json.obj(
+          "type" -> "error".asJson,
+          "msgType" -> "uncompleteHumanTodo".asJson,
+          "message" -> "id is required".asJson
+        )
+      )
     else
       ctx.sharedResources.humanTodoStore.uncomplete(id).flatMap {
         case Some(updated) => wsSend(Json.obj("type" -> "humanTodoUpdated".asJson, "item" -> updated.asJson))
-        case None => wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "uncompleteHumanTodo".asJson, "message" -> s"Todo $id not found".asJson))
+        case None =>
+          wsSend(
+            Json.obj(
+              "type" -> "error".asJson,
+              "msgType" -> "uncompleteHumanTodo".asJson,
+              "message" -> s"Todo $id not found".asJson
+            )
+          )
       }
   end handleUncompleteHumanTodo
 
@@ -1753,7 +1785,9 @@ private[gateway] object WsTasksWorkspaceHandlers:
   ): IO[Unit] =
     val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
     if id.isEmpty then
-      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "deleteHumanTodo".asJson, "message" -> "id is required".asJson))
+      wsSend(
+        Json.obj("type" -> "error".asJson, "msgType" -> "deleteHumanTodo".asJson, "message" -> "id is required".asJson)
+      )
     else
       ctx.sharedResources.humanTodoStore.delete(id).flatMap { _ =>
         wsSend(Json.obj("type" -> "humanTodoDeleted".asJson, "id" -> id.asJson))
@@ -1771,20 +1805,39 @@ private[gateway] object WsTasksWorkspaceHandlers:
     val id = c.get[String]("id").getOrElse("").trim
     val reqSessionId = c.get[String]("targetSessionId").toOption.orElse(c.get[String]("sessionId").toOption)
     if id.isEmpty then
-      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "forwardTodoToSpider".asJson, "message" -> "id is required".asJson))
+      wsSend(
+        Json.obj(
+          "type" -> "error".asJson,
+          "msgType" -> "forwardTodoToSpider".asJson,
+          "message" -> "id is required".asJson
+        )
+      )
     else
       sharedResources.humanTodoStore.findById(id).flatMap {
         case None =>
-          wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "forwardTodoToSpider".asJson, "message" -> s"Todo $id not found".asJson))
+          wsSend(
+            Json.obj(
+              "type" -> "error".asJson,
+              "msgType" -> "forwardTodoToSpider".asJson,
+              "message" -> s"Todo $id not found".asJson
+            )
+          )
         case Some(todo) =>
           resolveDefaultSpiderSession(ctx, reqSessionId).flatMap { targetSid =>
             if targetSid.isEmpty then
-              wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "forwardTodoToSpider".asJson, "message" -> "No active Spider session".asJson))
+              wsSend(
+                Json.obj(
+                  "type" -> "error".asJson,
+                  "msgType" -> "forwardTodoToSpider".asJson,
+                  "message" -> "No active Spider session".asJson
+                )
+              )
             else
               val now = System.currentTimeMillis()
               val notePart = todo.notes.map(n => s"\n备注：$n").getOrElse("")
               val payload = s"[来自待办的转发] ${todo.title}$notePart"
-              val meta = Json.obj("todoId" -> todo.id.asJson, "forwardedAt" -> now.asJson, "source" -> "human-todo".asJson)
+              val meta =
+                Json.obj("todoId" -> todo.id.asJson, "forwardedAt" -> now.asJson, "source" -> "human-todo".asJson)
               val row = UiMessage.User(
                 payload,
                 injected = true,
@@ -1802,10 +1855,13 @@ private[gateway] object WsTasksWorkspaceHandlers:
                 correlationId = Some(s"human-todo:${todo.id}:$now")
               )
               for
-                _ <- InjectionChannel.deliver(sessionStore, projectCreateBroadcast, targetSid, row, extra = extra).handleError(_ => ())
+                _ <- InjectionChannel
+                  .deliver(sessionStore, projectCreateBroadcast, targetSid, row, extra = extra)
+                  .handleError(_ => ())
                 _ <- ensureAgent(targetSid)(actor => IO(actor ! event)).handleError(_ => ())
                 updatedOpt <- sharedResources.humanTodoStore.markForwarded(todo.id, targetSid, "Spider · 主会话", now)
-                _ <- updatedOpt.traverse_(u => wsSend(Json.obj("type" -> "humanTodoUpdated".asJson, "item" -> u.asJson)))
+                _ <- updatedOpt
+                  .traverse_(u => wsSend(Json.obj("type" -> "humanTodoUpdated".asJson, "item" -> u.asJson)))
               yield ()
           }
       }
@@ -1864,7 +1920,13 @@ private[gateway] object WsTasksWorkspaceHandlers:
     val rawTitle = c.get[String]("title").getOrElse("").trim
     val title = if rawTitle.nonEmpty then rawTitle else content.linesIterator.nextOption().map(_.trim).getOrElse("")
     if content.isEmpty && title.isEmpty then
-      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "createEventTask".asJson, "message" -> "content is required".asJson))
+      wsSend(
+        Json.obj(
+          "type" -> "error".asJson,
+          "msgType" -> "createEventTask".asJson,
+          "message" -> "content is required".asJson
+        )
+      )
     else
       val kindRaw = c.get[String]("kind").getOrElse("scheduled")
       val kind = EventTaskKind.fromWire(kindRaw).getOrElse(EventTaskKind.Scheduled)
@@ -1902,13 +1964,16 @@ private[gateway] object WsTasksWorkspaceHandlers:
     val c = parsedJson(text).hcursor
     val id = c.get[String]("id").getOrElse("").trim
     if id.isEmpty then
-      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "updateEventTask".asJson, "message" -> "id is required".asJson))
+      wsSend(
+        Json.obj("type" -> "error".asJson, "msgType" -> "updateEventTask".asJson, "message" -> "id is required".asJson)
+      )
     else
       val titleOpt = c.get[String]("title").toOption.map(_.trim).filter(_.nonEmpty)
       val contentOpt = c.get[String]("content").toOption.map(_.trim).filter(_.nonEmpty)
       val kindOpt = c.get[String]("kind").toOption.flatMap(s => EventTaskKind.fromWire(s).toOption)
       val triggerAtOpt = c.get[Long]("triggerAt").toOption.filter(_ > 0L)
-      val repeatOpt = if c.downField("repeat").succeeded then Some(c.get[Option[String]]("repeat").toOption.flatten) else None
+      val repeatOpt =
+        if c.downField("repeat").succeeded then Some(c.get[Option[String]]("repeat").toOption.flatten) else None
       val probeParamOpt = c.get[String]("probeParam").toOption.map(_.trim).filter(_.nonEmpty)
       val intervalMsOpt = c.get[Long]("intervalMs").toOption
       val now = System.currentTimeMillis()
@@ -1924,8 +1989,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
             None,
             probeParamOpt.orElse(cur.triggerSpec match
               case cc: EventTriggerSpec.Conditional => Some(cc.probeParam)
-              case _ => None
-            ),
+              case _ => None),
             intervalMsOpt,
             now
           )
@@ -1948,7 +2012,13 @@ private[gateway] object WsTasksWorkspaceHandlers:
             ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
               wsSend(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
           case None =>
-            wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "updateEventTask".asJson, "message" -> s"EventTask $id not found".asJson))
+            wsSend(
+              Json.obj(
+                "type" -> "error".asJson,
+                "msgType" -> "updateEventTask".asJson,
+                "message" -> s"EventTask $id not found".asJson
+              )
+            )
         }
   end handleUpdateEventTask
 
@@ -1960,11 +2030,19 @@ private[gateway] object WsTasksWorkspaceHandlers:
   ): IO[Unit] =
     val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
     if id.isEmpty then
-      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "toggleEventTask".asJson, "message" -> "id is required".asJson))
+      wsSend(
+        Json.obj("type" -> "error".asJson, "msgType" -> "toggleEventTask".asJson, "message" -> "id is required".asJson)
+      )
     else
       ctx.sharedResources.eventTaskStore.findById(id).flatMap {
         case None =>
-          wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "toggleEventTask".asJson, "message" -> s"EventTask $id not found".asJson))
+          wsSend(
+            Json.obj(
+              "type" -> "error".asJson,
+              "msgType" -> "toggleEventTask".asJson,
+              "message" -> s"EventTask $id not found".asJson
+            )
+          )
         case Some(cur) =>
           val op =
             if cur.status == EventTaskStatus.Running then ctx.sharedResources.eventTaskStore.pause(id)
@@ -1986,7 +2064,9 @@ private[gateway] object WsTasksWorkspaceHandlers:
   ): IO[Unit] =
     val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
     if id.isEmpty then
-      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "deleteEventTask".asJson, "message" -> "id is required".asJson))
+      wsSend(
+        Json.obj("type" -> "error".asJson, "msgType" -> "deleteEventTask".asJson, "message" -> "id is required".asJson)
+      )
     else
       ctx.sharedResources.eventTaskStore.delete(id).flatMap { _ =>
         ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
@@ -2002,7 +2082,9 @@ private[gateway] object WsTasksWorkspaceHandlers:
   ): IO[Unit] =
     val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
     if id.isEmpty then
-      wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "fireEventTaskNow".asJson, "message" -> "id is required".asJson))
+      wsSend(
+        Json.obj("type" -> "error".asJson, "msgType" -> "fireEventTaskNow".asJson, "message" -> "id is required".asJson)
+      )
     else
       val fireIO = ctx.sharedResources.eventTaskService match
         case Some(svc) => svc.fireNow(id)
@@ -2021,7 +2103,13 @@ private[gateway] object WsTasksWorkspaceHandlers:
         case Some(updated) =>
           wsSend(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
         case None =>
-          wsSend(Json.obj("type" -> "error".asJson, "msgType" -> "fireEventTaskNow".asJson, "message" -> s"EventTask $id not found".asJson))
+          wsSend(
+            Json.obj(
+              "type" -> "error".asJson,
+              "msgType" -> "fireEventTaskNow".asJson,
+              "message" -> s"EventTask $id not found".asJson
+            )
+          )
       }
   end handleFireEventTaskNow
 

@@ -18,6 +18,7 @@ case class BotAvatar(
 )
 
 object BotAvatar:
+
   given Encoder[BotAvatar] = Encoder.instance { a =>
     Json.obj(
       "color" -> a.color.asJson,
@@ -49,6 +50,7 @@ case class BotRecord(
 )
 
 object BotRecord:
+
   given Encoder[BotRecord] = Encoder.instance { b =>
     Json.obj(
       "id" -> b.id.asJson,
@@ -71,7 +73,10 @@ object BotRecord:
       intro <- c.downField("intro").as[Option[String]].map(_.getOrElse(""))
       plugins <- c.downField("plugins").as[Option[List[String]]].map(_.getOrElse(Nil))
       modelRef <- c.downField("modelRef").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty))
-      sessionId <- c.downField("sessionId").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty).getOrElse(s"bot-sess-$id"))
+      sessionId <- c
+        .downField("sessionId")
+        .as[Option[String]]
+        .map(_.map(_.trim).filter(_.nonEmpty).getOrElse(s"bot-sess-$id"))
       createdAt <- c.downField("createdAt").as[Option[Long]].map(_.getOrElse(0L))
       updatedAt <- c.downField("updatedAt").as[Option[Long]].map(_.getOrElse(createdAt))
     yield BotRecord(id, name, avatar, intro, plugins, modelRef, sessionId, createdAt, updatedAt)

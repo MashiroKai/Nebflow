@@ -2,7 +2,15 @@ package nebflow.neblink.identity
 
 import cats.effect.IO
 import io.circe.Json
-import nebflow.core.root.{AccountProfile, AccountRoot, ActiveAccount, FirstLoginCutover, RootLadder, RootLayer, RootLayout}
+import nebflow.core.root.{
+  AccountProfile,
+  AccountRoot,
+  ActiveAccount,
+  FirstLoginCutover,
+  RootLadder,
+  RootLayer,
+  RootLayout
+}
 import nebflow.neblink.core.*
 import nebflow.neblink.logto.*
 import nebflow.neblink.relay.*
