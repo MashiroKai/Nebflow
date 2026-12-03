@@ -352,7 +352,7 @@ object WeixinIlinkScanBind:
   def sidecarLogin(root: os.Path): LoginFn =
     opts =>
       val base = sidecarBase(root).stripSuffix("/")
-      driveLogin(base, root, URI.create(base).getPort, opts)
+      driveLogin(base, root, java.net.URI.create(base).getPort, opts)
 
   /** The blocking sidecar poll loop. */
   private def driveLogin(base: String, root: os.Path, port: Int, opts: LoginOptions): LoginResult =
