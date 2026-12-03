@@ -113,14 +113,21 @@ class AuthoritativeDiffSpec extends CatsEffectSuite:
     }
   }
 
-  test("AuthoritativeFiles: default list matches AGENTS.md, Soul.md, User.md and ignores non-list files") {
+  test("AuthoritativeFiles: default list matches AGENTS.md, Soul.md, User.md, Memory.md and ignores non-list files") {
     val dataRoot = PathUtil.dataRoot.toString.replace("\\", "/")
     assert(AuthoritativeFiles.matchProtected("/workspace/AGENTS.md").isDefined)
     assert(AuthoritativeFiles.matchProtected(s"$dataRoot/Soul.md").isDefined)
     assert(AuthoritativeFiles.matchProtected(s"$dataRoot/User.md").isDefined)
+    assert(AuthoritativeFiles.matchProtected(s"$dataRoot/Memory.md").isDefined)
     assert(AuthoritativeFiles.matchProtected("/somewhere/else/Soul.md").isDefined)
     assert(AuthoritativeFiles.matchProtected("/workspace/README.md").isEmpty)
     assert(AuthoritativeFiles.matchProtected("/workspace/.nebflow/agents.md.backup").isEmpty)
+  }
+
+  test("AuthoritativeWritePolicy: root Nebula Memory.md index writes are denied pending case validation") {
+    val matched = AuthoritativeFiles.matchProtected("~/.stand/Memory.md").get
+    val decision = AuthoritativeWritePolicy.decide(AuthoritativeWritePolicy.SessionRole.RootNebula, Some(matched))
+    assertEquals(decision, AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(matched))
   }
 
   test("AuthoritativeFiles: case-insensitive Windows path variants and configurable extra entries match") {

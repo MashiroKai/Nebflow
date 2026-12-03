@@ -149,6 +149,46 @@ class AgentInstructionWriteGateSpec extends FunSuite:
       )
     do assert(AgentInstructionWriteGate.requiresConfirmation(bash(cmd), isAgent = true), cmd)
 
+  test("Memory.md literal mention is rejected as a direct write attempt in each shell form"):
+    def bash(command: String) = ToolCall(
+      id = "bash",
+      name = "Bash",
+      input = JsonObject("command" -> command.asJson),
+      rawArguments = None
+    )
+    for cmd <- List(
+        "echo x > Memory.md",
+        "echo x >> ~/.stand/Memory.md",
+        "tee .stand/Memory.md",
+        "sed -i s/a/b/ Memory.md",
+        "python -c \\\"open('Memory.md','w').write('x')\\\"",
+        "echo cat > .stand/Memory.md",
+        "echo Memory.md is only mentioned"
+      )
+    do
+      val decision = AgentInstructionWriteGate.evaluate(bash(cmd), AuthoritativeWritePolicy.SessionRole.RootNebula)
+      assert(
+        decision.isInstanceOf[AuthoritativeWritePolicy.WritePolicyDecision.RequireCard],
+        s"$cmd => $decision"
+      )
+
+  test("protected list covers memory index via all guarded Bash redirection/write legs"):
+    def bash(command: String) = ToolCall(
+      id = "bash",
+      name = "Bash",
+      input = JsonObject("command" -> command.asJson),
+      rawArguments = None
+    )
+    for cmd <- List(
+        "echo x > Memory.md",
+        "echo x >> ~/.stand/Memory.md",
+        "tee Memory.md",
+        "sed -i s/a/b/ Memory.md",
+        "python -c \\\"open('Memory.md','w').write('x')\\\""
+      )
+    do assert(AgentInstructionWriteGate.requiresConfirmation(bash(cmd), isAgent = true), cmd)
+    assert(AgentInstructionWriteGate.requiresConfirmation(call("Write", "/data/Memory.md"), isAgent = true))
+
   test("protected list covers the memory files (Soul.md / User.md) with the same rules"):
     def bash(command: String) = ToolCall(
       id = "bash",
