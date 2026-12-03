@@ -176,7 +176,8 @@ try {
             const row=s.page.locator(`${root} .cfp-row`).nth(position===0?0:position===1?8:4);
             for(const [title,path] of [['a'.repeat(150),'/short.md'],['中文标题'.repeat(8),'/'+ 'p'.repeat(63)],['English name','/'+ 'p'.repeat(127)]]) {
               const original=await row.evaluate((el,data)=>{const title=el.querySelector('.cfp-row-title'),src=el.querySelector('.cfp-row-src'),old=[title.textContent,src.textContent];title.textContent=data[0];src.textContent=data[1];return old;},[title,path]);
-              await row.evaluate(el=>el.scrollIntoView({block:'center'}));
+              await row.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+              await row.evaluate(el=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
               const state=await row.evaluate(el=>{const p=function(el){for(let p=el.parentElement;p;p=p.parentElement)if(p.scrollHeight>p.clientHeight)return p;throw new Error('favorites row has no scrollable ancestor');}(el).getBoundingClientRect(),r=el.getBoundingClientRect();return {row:r.height,viewport:p.height,titleBytes:new TextEncoder().encode(el.querySelector('.cfp-row-title').textContent).length,pathBytes:new TextEncoder().encode(el.querySelector('.cfp-row-src').textContent).length,inside:[...el.querySelectorAll('.cfp-row-title,.cfp-row-src')].every(item=>{const x=item.getBoundingClientRect();return x.left>=p.left&&x.right<=p.right&&x.top>=p.top&&x.bottom<=p.bottom;})};});
               console.log('REGULAR',JSON.stringify({sidebarWidth,position,...state}));
               assert(state.row<=state.viewport,'regular row must fit viewport');
