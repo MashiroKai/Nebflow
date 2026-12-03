@@ -709,6 +709,7 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
             subprocess.run(['git', 'worktree', 'remove', '--force', str(merge_wt)], cwd=project, check=False)
 
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
+    # The target ref now contains the source commits, so branch -d can verify ancestry.
     if pinned:
         if reg is not None:
             reg['state'] = 'merged'
@@ -740,7 +741,10 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
         return 0
 
     subprocess.run(['git', 'worktree', 'remove', str(target_wt)], cwd=project, check=True)
-    subprocess.run(['git', 'branch', '-d', branch], cwd=project, check=True)
+    source_tip = git('rev-parse', f'refs/heads/{branch}^{{commit}}', cwd=project)
+    if subprocess.run(['git', 'merge-base', '--is-ancestor', source_tip, merged_sha], cwd=project).returncode != 0:
+        raise ValueError(f'source branch {branch} is not merged into {target_branch}; refusing deletion')
+    subprocess.run(['git', 'update-ref', '-d', f'refs/heads/{branch}', source_tip], cwd=project, check=True)
     if reg is not None:
         reg['state'] = 'merged'
         reg['merged_at'] = now_iso
