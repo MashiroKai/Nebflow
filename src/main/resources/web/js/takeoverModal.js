@@ -299,7 +299,9 @@ function showRecovery(msg) {
   document.getElementById('takeover-title').textContent = t('takeover.recoveryTitle');
   document.getElementById('takeover-msg').textContent = t('takeover.recoveryMsg');
   const exitBtn = document.getElementById('takeover-exit');
-  const retakeBtn = document.getElementById('takeover-retake');
+  // 同本文件 64/171/187 的既有形态（js-types 闸 TS2339：`disabled` 只在
+  // HTMLButtonElement 上，getElementById 的静态类型是 HTMLElement）。
+  const retakeBtn = /** @type {HTMLButtonElement} */ (document.getElementById('takeover-retake'));
   exitBtn.textContent = t('takeover.exit');
   retakeBtn.textContent = t('takeover.recoveryRefresh');
   exitBtn.hidden = false;

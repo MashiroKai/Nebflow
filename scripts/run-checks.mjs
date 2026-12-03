@@ -158,6 +158,14 @@ export const CHECKS = [
   // + Shift+Enter 边界，走仓内零端口夹具喂源树。
   { name: 'contacts-search-enter', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/contacts-search-enter.spec.mjs'] },
+  // bot 功能发布隐藏闸（bot-release-hide 批，作者令 2026-12-03 13:01「让bot功能发布的
+  // 时候隐藏 本地我们可以使用」）：默认配置（`features.bot` 缺席）下 bot/临时会话的
+  // **每一处**入口（联系人页入口行/行体/新建钮、消息页 bot 行、两处 `+` FAB、会话头
+  // 返回钮/头像/会话类型标）零命中且零 `/api/bots` 请求；显式 `"features": {"bot": true}`
+  // 时入口齐在且功能可用（建 Bot 弹窗、临时会话 POST、进 bot 会话）。负控见 spec 头注；
+  // 不登记 = 这条防线在 run-checks 里等于不存在。
+  { name: 'bot-release-hide', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/bot-release-hide.spec.mjs'] },
   { name: 'mobile-canvas-hit-clearance', profiles: ['frontend'], timeoutMs: 120_000,
     argv: [process.execPath, 'tests/mobile-canvas-hit-clearance.spec.mjs'] },
   // canvas 底部控件行「可见且可点」闸（作者报障 2026-11-18：左下两钮 + 中间三点被

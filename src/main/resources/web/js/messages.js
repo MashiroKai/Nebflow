@@ -57,7 +57,8 @@ import { isMobileLayer } from './mobile/popSheet.js';
 // 落点逻辑整体收编进该模块（禁第二套落点逻辑）。
 import { saveFileBlob, notifyLanding } from './downloadSave.js';
 // ⑥ 信任好友封存（作者裁定 2026-09-12）：静态常量，非配置读取、不过 latch。
-import { TRUST_SEALED } from './featureFlags.js';
+// bot/临时会话行的发布隐藏判据（bot-release-hide 批，见 featureFlags.js:botEnabled）。
+import { TRUST_SEALED, botEnabled } from './featureFlags.js';
 // 认知二期产品批②角标可行动判据（设计稿 §5 P6）：messages 徽标只报「需要
 // 作者行动」的量（待批准 + 待销账/待处置 + 未读回执），纯未读消息不上徽标
 // （新鲜度 ≠ 可行动量，闭合相关性判据）。
@@ -719,6 +720,10 @@ function renderList() {
 }
 
 function getBotAndTempSessions() {
+  // 封存（bot-release-hide 批）：bot/临时会话行整段不入列表 —— 列表里既无行可点，
+  // 「忙碌空态」判据（conversations.length + 本返回值）也随之不被 bot 行占位。
+  // 会话数据本身（state.sessions / 后端 sessionKind）一字不动，开关打开即原样回来。
+  if (!botEnabled()) return [];
   const map = new Map();
   if (Array.isArray(state.sessions)) {
     for (const s of state.sessions) {
@@ -6190,6 +6195,8 @@ export function initMessages() {
   void refreshSessionPreviews();
   window.addEventListener('bot-cache-updated', () => renderList());
   window.addEventListener('bot-temp-session-created', () => renderList());
+  window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => renderList());
+  window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => renderList());
   window.addEventListener('fm-refs-sent', onRefsSent);
   // ①opt-A3：挂上既有 10s beacon（返回的注销函数本模块生命周期内不需要 ——
   // initMessages 本身是一次性 latch，整页生命周期只装一次）。
