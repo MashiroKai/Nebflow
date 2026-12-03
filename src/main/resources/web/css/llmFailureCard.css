@@ -106,7 +106,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--ds-space-1);
-  background: var(--ds-surface-muted, transparent);
+  background: var(--ds-surface-sunken, transparent);
   border: 1px solid var(--ds-border, currentColor);
   border-radius: var(--ds-radius-input);
   padding: var(--ds-space-1) var(--ds-space-2);
@@ -123,7 +123,7 @@
   border-color: var(--ask-green-deep);
 }
 .llm-failure-copy.is-copy-failed {
-  color: var(--ds-danger, var(--color-danger, currentColor));
+  color: var(--ds-danger-icon);
 }
 .llm-failure-close {
   flex: 0 0 auto;

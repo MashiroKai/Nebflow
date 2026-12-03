@@ -1,6 +1,6 @@
 /* Browser takeover: shared Canvas surface and compact mobile toolbar. */
 .takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; position:relative; }
-.takeover-title { margin:0; padding:var(--ds-space-3); color:var(--color-frame-text, var(--color-text)); background:var(--color-bg); position:relative; z-index:2; }
+.takeover-title { margin:0; padding:var(--ds-space-3); color:var(--color-frame-text, var(--color-text)); background:var(--color-bg); border-radius:var(--ds-radius-chip); position:relative; z-index:2; }
 /* Takeover/watch bottom toolbar split: tools on bottom-left, actions on bottom-right. */
 .takeover-viewer > .takeover-zoom,
 .takeover-viewer > .nf-watch-bridge,
@@ -38,13 +38,10 @@
   z-index: 11;
   min-height: 44px;
   max-height: 96px;
+  overflow-y: auto;
   padding: var(--ds-space-2) var(--ds-space-3);
-  border-radius: var(--ds-radius-md);
-  border: 1px solid var(--glass-border);
-  background: var(--color-surface);
   color: var(--color-text);
   font-size: var(--ds-fs-body);
-  box-shadow: var(--cv-shadow);
   resize: none;
 }
 /* F1 头部状态标记（接管中 / 待接管）：内嵌于 .canvas-header 与手机 .mf-strip-chip，不另起一排。 */
@@ -79,6 +76,7 @@
   gap: var(--ds-space-3, 12px);
   padding: var(--cv-safe-top, 56px) var(--ds-space-4, 16px) var(--ds-space-4, 16px);
   background: var(--color-bg);
+  border-radius: var(--ds-radius-chip);
 }
 .bu-window-closed[hidden] { display: none; }
 .bu-window-closed-text {
@@ -94,6 +92,7 @@
   font-size: var(--ds-fs-body, 13px);
   font-weight: 500;
   cursor: pointer;
+  box-shadow: var(--btn-shadow);
 }
 .bu-window-closed-btn:hover {
   border-color: var(--color-primary);
@@ -107,20 +106,20 @@
   right: var(--ds-space-4);
   z-index: 11;
   padding: var(--ds-space-2) var(--ds-space-3);
-  border-radius: var(--ds-radius-md);
+  border-radius: var(--ds-radius-input);
   background: var(--color-surface);
   color: var(--color-frame-text, var(--color-text));
   box-shadow: var(--cv-shadow);
   font-size: var(--ds-fs-body);
 }
 .takeover-viewer > .nf-watch-notice[hidden] { display: none; }
-.takeover-viewport { overflow:auto; min-height:0; flex:1; padding-inline:var(--ds-space-3); padding-bottom:max(var(--ds-space-3), var(--canvas-bottom-clearance, 0px)); scroll-padding-bottom:var(--canvas-bottom-clearance, 0px); background:var(--color-bg); }
+.takeover-viewport { overflow:auto; min-height:0; flex:1; padding-inline:var(--ds-space-3); padding-bottom:max(var(--ds-space-3), var(--canvas-bottom-clearance, 0px)); scroll-padding-bottom:var(--canvas-bottom-clearance, 0px); background:var(--color-bg); border-radius:var(--ds-radius-chip); }
 .takeover-stage { position:relative; width:max-content; max-width:100%; margin-inline:auto; }
-.takeover-image { display:block; max-width:100%; max-height:75vh; touch-action:none; border-radius:var(--ds-radius-md); box-shadow:var(--cv-shadow); }
+.takeover-image { display:block; max-width:100%; max-height:75vh; overflow-y:auto; touch-action:none; border-radius:var(--ds-radius-input); box-shadow:var(--cv-shadow); }
 .takeover-elements { position:absolute; inset:0; pointer-events:none; }
 .takeover-element { position:absolute; pointer-events:auto; padding:0; border:0; background:transparent; cursor:crosshair; }
-.takeover-element[data-nf-ref-hover] { outline:2px solid var(--color-primary,#07c160); outline-offset:1px; background:color-mix(in srgb,var(--color-primary,#07c160) 8%,transparent); transition:outline-width .14s ease,background-color .14s ease; }
-.takeover-element[data-nf-ref-picked] { outline:3px solid var(--color-primary,#07c160); outline-offset:1px; background:color-mix(in srgb,var(--color-primary,#07c160) 8%,transparent); transition:outline-width .14s ease,background-color .14s ease; }
+.takeover-element[data-nf-ref-hover] { outline:2px solid var(--color-primary); outline-offset:1px; background:color-mix(in srgb,var(--color-primary) 8%,transparent); border-radius:var(--ds-radius-chip); transition:outline-width .14s ease,background-color .14s ease; }
+.takeover-element[data-nf-ref-picked] { outline:3px solid var(--color-primary); outline-offset:1px; background:color-mix(in srgb,var(--color-primary) 8%,transparent); border-radius:var(--ds-radius-chip); transition:outline-width .14s ease,background-color .14s ease; }
 
 /* ===== Explorer Section ===== */
 #explorer-section {
@@ -1648,7 +1647,8 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
   /* 标题溢出收口（作者令 2026-10-26「任何状态下不得出界」）：胶囊本体兜底
      overflow:hidden —— .cr-name ellipsis 为主收口（flex 链 min-width:0），本体
      裁切为兜底（过渡中途/字体度量抖动等任何态，文字绝不越过胶囊圆角边界）。 */
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   border: 1px solid var(--g2-input-border);
   border-bottom-color: transparent;   /* 件三统一批：同 #header 底缘透明（内容穿底不衬线） */
   border-radius: var(--ds-radius-pill);

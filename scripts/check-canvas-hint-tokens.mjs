@@ -68,10 +68,6 @@ const INVENTORY = [
   ['css/sidebar.css', '.agent-detail-builtin-note', 'foot', 'agent 面·内置微注'],
   ['css/sidebar.css', '.agent-detail-extends', 'foot', 'agent 面·继承微注'],
   ['css/split.css', '.nf-findbar-count', 'foot', '搜索面·命中计数'],
-  ['css/split.css', '.wg-stats', 'foot', '知识图谱面·统计行'],
-  ['css/split.css', '.wg-hint', 'divider', '知识图谱面·操作图例'],
-  ['css/split.css', '.wg-detail-empty', 'empty', '知识图谱面·详情空态'],
-  ['css/split.css', '.wg-crumbs', 'foot', '知识图谱面·面包屑'],
   ['css/split.css', '.document-term-card > strong', 'tip', '文档面·悬浮提示标题'],
   ['css/split.css', '.document-term-summary', 'tip', '文档面·悬浮提示正文'],
   ['css/split.css', '.document-term-meta', 'tip', '文档面·悬浮提示脚注'],
@@ -92,7 +88,6 @@ const INVENTORY = [
 /** 占位（::placeholder）清单：只查「色走令牌 + 透明度归 1」。 */
 const PLACEHOLDERS = [
   ['css/split.css', '.nf-findbar-input::placeholder', '搜索面·占位'],
-  ['css/split.css', '.wg-search-input::placeholder', '知识图谱面·占位'],
   ['css/ask.css', '.ask-input textarea::placeholder', 'ask 面·占位'],
   ['css/ask.css', '.note-body textarea::placeholder', 'note 面·占位'],
 ];
