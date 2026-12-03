@@ -165,7 +165,13 @@ class RelayFrameSenderPrioritySpec extends CatsEffectSuite:
     bulkQ.add(f1); bulkQ.add(fB2)
     ctlQ.add(fC1); ctlQ.add(fC2); ctlQ.add(fC3)
     val fake = new GateFakeWebSocket(bulkQ, ctlQ, ControlSized)
-    val sender = new RelayFrameSender(fake, sendTimeoutSec = 10, pendingRetryMillis = 5, controlGrantCap = cap, fragmentChars = Int.MaxValue)
+    val sender = new RelayFrameSender(
+      fake,
+      sendTimeoutSec = 10,
+      pendingRetryMillis = 5,
+      controlGrantCap = cap,
+      fragmentChars = Int.MaxValue
+    )
 
     val program =
       for
