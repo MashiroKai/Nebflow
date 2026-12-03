@@ -292,6 +292,20 @@ private[gateway] object NeblinkRoutes:
                 "loggedIn" -> loggedIn.asJson,
                 "enrollIsolated" -> enrollIsolated.asJson,
                 "relay" -> relayStatus,
+                "restNetwork" -> {
+                  val fact = nebflow.net.HttpFaces.neblinkRestLegFact
+                  val successes = nebflow.net.HttpFaces.neblinkRestSuccessCounts
+                  val failures = nebflow.net.HttpFaces.neblinkRestFailureCounts
+                  Json.obj(
+                    "leg" -> fact.currentLeg.asJson,
+                    "viaProxy" -> fact.viaProxy.asJson,
+                    "directSuccess" -> successes._1.asJson,
+                    "proxySuccess" -> successes._2.asJson,
+                    "directFailure" -> failures._1.asJson,
+                    "proxyFailure" -> failures._2.asJson,
+                    "lastSwitch" -> fact.lastSwitch.asJson
+                  )
+                },
                 "friendPull" -> friendPull,
                 // 缺陷 A（加法字段，老消费方忽略未知键）：本机凭据面的可判读读数。
                 // `null` = 读干净（有/无凭据都是正常态）；非 null = 出过事，带
