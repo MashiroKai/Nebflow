@@ -1967,7 +1967,12 @@ class NeblinkClient(
         else if method == "DELETE" then builder.DELETE()
         else builder.GET()
         val request = builder.build()
-        val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
+        val response = nebflow.net.HttpFaces.neblinkRestSend(
+          request,
+          HttpResponse.BodyHandlers.ofString(),
+          timeout.toMillis,
+          idempotent = method == "GET" || method == "HEAD"
+        )
         NeblinkClient.noteTransportRecovered(url) // 条目 5：有应答 = 传输面活着（只加日志）
         if response.statusCode() >= 200 && response.statusCode() < 300 then Right(response.body())
         else Left(s"HTTP ${response.statusCode()}: ${response.body()}")
