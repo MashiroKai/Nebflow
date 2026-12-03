@@ -27,7 +27,8 @@ import { descMatches } from './descSearch.js';
 import { fetchBots, deleteBot, renderBotAvatarSvg, openBotSession, openBotProfileModal, openCreateBotModal, setCachedBots } from './botMode.js';
 
 // ⑥ 信任好友封存（作者裁定 2026-09-12）：静态常量，非配置读取、不过 latch。
-import { TRUST_SEALED } from './featureFlags.js';
+// bot 段发布隐藏（bot-release-hide 批，作者 2026-12-03 13:01）：配置通道开关，缺省封存。
+import { TRUST_SEALED, botEnabled } from './featureFlags.js';
 import { EVENTS, emit } from './events.js';
 import { h, setHtmlTree } from './dom.js';
 // ⑤ 中文输入收归（作者裁定 2026-09-12）：组字判定唯一来源 = imeGuard.js。
@@ -296,6 +297,9 @@ let botsCache = [];
 let botsExpanded = true;
 
 async function refreshBots() {
+  // 封存（bot-release-hide 批）：连 `/api/bots` 都不拉 —— 隐藏 = 不上入口，不是
+  // 白拉一次数据（同 projectWorkspaces 封存的 C3 口径）。端点与 BotStore 全在。
+  if (!botEnabled()) return;
   try {
     botsCache = await fetchBots();
     setCachedBots(botsCache);
@@ -489,8 +493,13 @@ function render() {
   body.appendChild(buildDevicesEntry());
   if (devicesExpanded) body.appendChild(buildDeviceRows());
 
-  body.appendChild(buildBotsEntry());
-  if (botsExpanded) body.appendChild(buildBotRows());
+  // ── 常驻 Bot 段（bot-release-hide 批封存：入口行 + 行体整段不入 DOM）──
+  // 封存 ⇒ 联系人页零 bot 入口（「Bot」入口行 / 「新建」钮 / bot 行 / 行右键菜单全随
+  // 本段一起消失）；buildBotsEntry / buildBotRows 一行未删，开关打开即原样挂回。
+  if (botEnabled()) {
+    body.appendChild(buildBotsEntry());
+    if (botsExpanded) body.appendChild(buildBotRows());
+  }
 
   // ── 群组一期（friendgroups 客户端腿）──
   // 入站群邀请（pending 态；「邀请需对方确认」= 主卡 A-4/O② 的被邀请侧确认面）。
@@ -1444,7 +1453,9 @@ export function initContacts() {
     dismissSearchCard('escape');
   });
 
-  window.addEventListener('bot-list-changed', () => { void refreshBots(); });
+  window.addEventListener('bot-list-changed', () => { if (botEnabled()) void refreshBots(); });
+  window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => { void refreshBots(); render(); });
+  window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => { botsCache = []; setCachedBots([]); render(); });
 
   render();
   void refreshBots();

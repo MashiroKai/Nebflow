@@ -43,8 +43,11 @@ node scripts/build-web.mjs    # esbuild bundle -> build/web-dist
 
 The `Makefile` wraps the common invocations: `make compile`, `make run`, `make assembly`, `make install` (JAR to `~/.local/bin`), and `make check` (compile + format/lint checks, see [Code style](#code-style)).
 
-## Delegate progress notifications
+## Bot feature hidden by default
 
+Resident Bot and temp-session entries ship sealed in every build (including release installers); enable them locally with `"features": { "bot": true }` in `<home>/nebflow.json` and reload — the switch is `src/main/resources/web/js/featureFlags.js` → `botEnabled()`.
+
+## Delegate progress notifications
 The top-level `stand.json` setting `"delegateProgressNotifications": true` opts into
 held delegate progress messages. It defaults to false when absent. Terminal delegate
 notifications are unaffected. Set the key to false or remove it to suppress progress.

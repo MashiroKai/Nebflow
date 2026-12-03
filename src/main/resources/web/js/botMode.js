@@ -1,11 +1,15 @@
 import { authHeaders } from './flowHelpers.js';
 import state, { uiBridge } from './state.js';
-import { sendWs } from './ws.js';
+import { sendWs, onMessage } from './ws.js';
 import { resetChatForActiveSession } from './sidebar.js';
 import { flipAvatarToAgent, restoreAvatarAccountFace } from './activityBar.js';
 import { EVENTS, emit } from './events.js';
+// 发布隐藏开关（bot-release-hide 批）：封存判据唯一真源，本文件只读不另立（见
+// featureFlags.js:botEnabled）。封存时 **入口不挂**、渲染腿整支不动（零删除）。
+import { botEnabled } from './featureFlags.js';
 
 let botReturnBound = false;
+let botFabConfigBound = false;
 
 export const BOT_AVATAR_COLORS = [
   'var(--bot-palette-0)',
@@ -585,7 +589,8 @@ export function syncMainSessionChrome() {
     : null;
   const botMatch = getBotBySessionId(state.activeSessionId);
   const kind = active?.sessionKind || (botMatch ? 'bot' : '');
-  const isSpecial = kind === 'bot' || kind === 'temp';
+  // 缺席配置不显示 bot/temp 特殊会话壳；会话数据与侧栏条目仍留存。
+  const isSpecial = botEnabled() && (kind === 'bot' || kind === 'temp');
 
   if (isSpecial) {
     mainEl.dataset.sessionKind = kind;
@@ -666,7 +671,7 @@ export function openSessionInMainWindow(sessionMeta) {
 }
 
 export function openBotSession(bot) {
-  if (!bot) return;
+  if (!bot || !botEnabled()) return;
   if (!cachedBots.some((b) => b.id === bot.id)) {
     cachedBots = [bot, ...cachedBots];
   }
@@ -779,6 +784,21 @@ function mountPanelFab({ panelId, fabKey, label, actionLabel, onAction }) {
 }
 
 export function initBotFabs() {
+  // 发布隐藏（bot-release-hide 批，featureFlags.js:botEnabled）：返回钮永远接回事件，
+  // 但封存时两处 `+` 悬浮钮与按钮绑定整支不挂。会话类型显示由 syncMainSessionChrome
+  // 单点判定。封存 ≠ 删：组件与功能均在位，开关打开即原样挂回。
+  if (!botFabConfigBound) {
+    botFabConfigBound = true;
+    onMessage('configData', () => {
+      syncMainSessionChrome();
+      if (botEnabled()) {
+        initBotFabs();
+        emit(window, EVENTS.BOT_FEATURE_ENABLED);
+      } else {
+        emit(window, EVENTS.BOT_FEATURE_DISABLED);
+      }
+    });
+  }
   const returnBtn = document.getElementById('bot-return-main-btn');
   if (returnBtn && !returnBtn.dataset.botBound) {
     returnBtn.dataset.botBound = '1';
@@ -788,6 +808,8 @@ export function initBotFabs() {
     botReturnBound = true;
     window.addEventListener(EVENTS.BOT_RETURN_MAIN, () => returnToMainSession());
   }
+
+  if (!botEnabled()) return;
 
   mountPanelFab({
     panelId: 'panel-contacts',
