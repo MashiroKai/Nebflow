@@ -1,12 +1,13 @@
 // todoV2Panel.js — 待办（纯面向人，Apple 提醒事项风格）与自动任务（面向 Spider）共享面板组件
 
 import { todoStore } from './todoStore.js';
+import { toggleHTML } from './toggle.js';
 
 const ICON_SEND = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>`;
 const ICON_TRASH = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`;
 const ICON_EDIT = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
 const ICON_ZAP = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`;
-const ICON_CHECK = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+const ICON_CHECK = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
 const ICON_CLOCK = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`;
 const ICON_BACK = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>`;
 const ICON_EMPTY = `<svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>`;
@@ -243,7 +244,7 @@ export function mountTodoV2Panel(container, { isMobile = false, onBack = null } 
                 <div class="v2-last-res">${esc(lastLine)}</div>
               </div>
               <div class="v2-actions">
-                <button type="button" class="v2-switch ${isRunning ? 'is-on' : ''}" data-v2="auto-toggle" data-id="${esc(t.id)}" aria-label="开关" aria-pressed="${isRunning ? 'true' : 'false'}"></button>
+                ${toggleHTML({ on: isRunning, label: '开关', attrs: `data-v2="auto-toggle" data-id="${esc(t.id)}"` })}
                 <button type="button" class="v2-ico-btn ${isRunning ? 'is-primary' : ''}" data-v2="auto-fire" data-id="${esc(t.id)}" aria-label="立即转发一次">${ICON_ZAP}</button>
                 <button type="button" class="v2-ico-btn" data-v2="auto-edit" data-id="${esc(t.id)}" aria-label="编辑">${ICON_EDIT}</button>
                 <button type="button" class="v2-ico-btn is-danger" data-v2="auto-delete" data-id="${esc(t.id)}" aria-label="删除">${ICON_TRASH}</button>
