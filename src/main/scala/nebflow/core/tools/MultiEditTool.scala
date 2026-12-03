@@ -84,7 +84,7 @@ Example edits[0]: {"old_string": "val a = 1", "new_string": "val a = 2"}"""
 
   def summarize(input: JsonObject): String =
     val path = input("file_path").flatMap(_.asString).getOrElse("")
-    val short = path.split("/").lastOption.getOrElse(path)
+    val short = path.split("[/\\\\]").lastOption.getOrElse(path)
     val n = input("edits").flatMap(_.asArray).map(_.size).getOrElse(0)
     s"""MultiEdit($short, $n edit${if n == 1 then "" else "s"})\n  ("$path")"""
 
