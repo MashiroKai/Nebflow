@@ -378,7 +378,7 @@ export function channelProblem(channel, cfg, probe) {
 
 /**
  * Status of one card — the state machine (§6.1 of arch, re-ordered by X1).
- * Precedence: a contradiction ([[channelProblem]]) → nothing configured →
+ * Precedence: nothing configured → contradiction ([[channelProblem]]) →
  * configured-but-unlinked. `connected` is reachable ONLY through
  * `adapterRegistered`, which is `false` for the whole of phase 1 (see the file
  * header); it is therefore the LAST branch before the terminal phase-1 state.
@@ -392,11 +392,11 @@ export function channelProblem(channel, cfg, probe) {
  * @returns {SocialStatus}
  */
 export function channelStatus(channel, cfg, probe, registered) {
-  if (channelProblem(channel, cfg, probe)) return 'configInvalid';
   const values = fieldValues(channel, cfg);
   if (channel.fields.some((f) => f.required && !String(values[storedKey(f)] ?? '').trim())) {
     return 'notConfigured';
   }
+  if (channelProblem(channel, cfg, probe)) return 'configInvalid';
   // 🔴 the single change point — the definition-layer fixture flag (W7) OR the
   // runtime probe flag (phase 2) can reach `connected`; nothing else can.
   if (channel.adapterRegistered === true || registered === true) return 'connected';

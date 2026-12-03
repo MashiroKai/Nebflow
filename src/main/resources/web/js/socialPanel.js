@@ -714,10 +714,13 @@ function displayStatus(ch) {
  * the caller's `.social-card-hint` takes its existing `hidden` branch.
  * The triple-contradiction path ([[channelProblem]] ⇒ configInvalid) keeps its
  * actionable hint with the file path — this line is the non-invalid reading only.
+ * @param {any} ch channel definition
+ * @param {string} status
  * @param {Record<string, {exists?: boolean, modeOk?: boolean, readable?: boolean}>|undefined} probe
  * @returns {string} the scanning-again line, or '' when the credential is clean
  */
-function credentialLine(probe) {
+function credentialLine(ch, status, probe) {
+  if (status === 'notConfigured') return '';
   if (!probe) return '';
   const keys = Object.keys(probe);
   if (!keys.length) return '';
@@ -765,7 +768,7 @@ function cardHint(ch, status) {
   //     guide (bridgeDeadNotice). Process-state seal: UserFaceProcessStateSealSpec.
   const cfg = configByChannel[ch.id] || {};
   if (cfg.bindError) return String(cfg.bindError);
-  return credentialLine(probeByChannel[ch.id]);
+  return credentialLine(ch, status, probeByChannel[ch.id]);
 }
 
 /**
@@ -818,7 +821,7 @@ function plainCardHTML(ch) {
       </div>
       <div class="social-card-desc">${escapeHtml(t(ch.descKey))}</div>
       <div class="social-card-fields">${fields}</div>
-      <div class="social-card-hint"${hint ? '' : ' hidden'}>${hint ? statusIcon('triangle-alert', 12, 'st-err') + escapeHtml(hint) : ''}</div>
+      <div class="social-card-hint${status === 'configInvalid' || status === 'failed' ? ' st-err' : ''}"${hint ? '' : ' hidden'}>${hint ? statusIcon('triangle-alert', 12, 'st-err') + escapeHtml(hint) : ''}</div>
       <div class="social-card-actions">
         <button type="button" class="glass-control cfg-btn cfg-btn-sm social-btn-primary" data-save="${escapeHtml(ch.id)}">${escapeHtml(t('social.action.save'))}</button>
         <button type="button" class="glass-control cfg-btn cfg-btn-sm" data-recheck="${escapeHtml(ch.id)}">${escapeHtml(t('social.action.recheck'))}</button>
@@ -841,6 +844,7 @@ function scanInlineHTML() {
         <div class="social-scan-qr" data-scan-qr></div>
         <div class="social-scan-code" data-scan-code hidden></div>
         <div class="social-scan-status" data-scan-status role="status" aria-live="polite"></div>
+        <button type="button" class="glass-control cfg-btn cfg-btn-sm social-btn-primary" data-scan-retry hidden>${escapeHtml(t('social.action.recheck'))}</button>
       </div>`;
 }
 
@@ -894,7 +898,7 @@ function scanBindCardHTML(ch) {
   return `<div class="social-card social-card-scanbind" data-channel="${escapeHtml(ch.id)}">
       ${head}
       ${face}
-      <div class="social-card-hint"${hint ? '' : ' hidden'}>${hint ? statusIcon('triangle-alert', 12, 'st-err') + escapeHtml(hint) : ''}</div>
+      <div class="social-card-hint${status === 'configInvalid' || status === 'failed' ? ' st-err' : ''}"${hint ? '' : ' hidden'}>${hint ? statusIcon('triangle-alert', 12, 'st-err') + escapeHtml(hint) : ''}</div>
     </div>`;
 }
 
@@ -1003,7 +1007,7 @@ function itemCardHTML(ch) {
   return `<div class="social-card social-card-scanbind social-card-itemface" data-channel="${escapeHtml(ch.id)}">
       <div class="social-item-line">${row}${unbind}</div>
       ${created ? '' : `<div class="social-item-body" id="${bodyId}" data-item-body${expanded ? '' : ' hidden'}>${body}</div>`}
-      <div class="social-card-hint"${hint ? '' : ' hidden'}>${hint ? statusIcon('triangle-alert', 12, 'st-err') + escapeHtml(hint) : ''}</div>
+      <div class="social-card-hint${status === 'configInvalid' || status === 'failed' ? ' st-err' : ''}"${hint ? '' : ' hidden'}>${hint ? statusIcon('triangle-alert', 12, 'st-err') + escapeHtml(hint) : ''}</div>
     </div>`;
 }
 
@@ -1142,6 +1146,7 @@ function refreshCard(channelId) {
   const hintEl = card.querySelector('.social-card-hint');
   const hint = cardHint(ch, status);
   if (hintEl) {
+    hintEl.classList.toggle('st-err', status === 'failed' || status === 'configInvalid');
     hintEl.innerHTML = hint ? statusIcon('triangle-alert', 12, 'st-err') + escapeHtml(hint) : '';
     if (hint) hintEl.removeAttribute('hidden'); else hintEl.setAttribute('hidden', '');
   }
@@ -1301,6 +1306,23 @@ async function saveChannel(channelId, enabledOverride) {
     : !!(toggle && toggle.classList.contains('on'));
   /** @type {Record<string, string>} */
   const fields = {};
+  const missingRequired = ch.fields.filter((f) => {
+    const current = fieldValues(ch, configByChannel[channelId])[storedKey(f)];
+    const typed = f.kind === 'secret' ? draftValues[`${channelId}.${f.key}`] : '';
+    return f.required && !String(typed || current || '').trim();
+  });
+  if (missingRequired.length) {
+    for (const f of ch.fields) {
+      const input = card.querySelector(`[data-field="${f.key}"]`);
+      if (input) input.removeAttribute('aria-invalid');
+    }
+    for (const f of missingRequired) {
+      const input = card.querySelector(`[data-field="${f.key}"]`);
+      if (input) input.setAttribute('aria-invalid', 'true');
+    }
+    setSaveState(channelId, t('social.requiredMissing', { fields: missingRequired.map((f) => t(f.i18n)).join('、') }));
+    return false;
+  }
   for (const f of ch.fields) {
     if (f.kind === 'secret') {
       const typed = draftValues[`${channelId}.${f.key}`];
@@ -1662,7 +1684,13 @@ function renderQrFallback(channelId, container, url) {
 /** @param {string} channelId @param {string} text */
 function setScanStatus(channelId, text) {
   const el = scanNode(channelId, '[data-scan-status]');
-  if (el) el.textContent = text;
+  const sidecarPending = channelId === 'weixin-ilink' && /sidecar 未就绪/i.test(text);
+  if (el) {
+    el.textContent = text;
+    el.classList.toggle('st-err', /failed|sidecar/i.test(text) && !sidecarPending);
+  }
+  const retry = scanNode(channelId, '[data-scan-retry]');
+  if (retry) retry.hidden = !(channelId === 'weixin-ilink' && /sidecar 未就绪/i.test(text));
 }
 
 /** @param {string} channelId @param {string} code empty hides the line */
@@ -1690,12 +1718,18 @@ async function beginInlineScan(channelId) {
   if (faceCreated(ch)) return;          // the created face has no scan block
   if (activeScans.has(channelId)) return; // exactly one session per card
   setScanStatus(channelId, t(scanKey(channelId, 'starting')));
+  const initialRetry = scanNode(channelId, '[data-scan-retry]');
+  if (initialRetry) initialRetry.hidden = true;
   setScanUserCode(channelId, '');
   const qrBox = scanNode(channelId, '[data-scan-qr]');
   if (qrBox) qrBox.replaceChildren();
   let scanId = '';
   try {
     const resp = await api(`/api/social/channels/${encodeURIComponent(channelId)}/scan-bind/begin`, { method: 'POST' });
+    if (channelId === 'weixin-ilink' && resp.status === 503) {
+      const payload = await resp.json().catch(() => ({}));
+      if (payload && typeof payload.error === 'string' && payload.error.startsWith('sidecar_unreachable')) throw new Error(payload.error);
+    }
     // scan-bind 403 族收口（scan-bind-403 批 2026-10-22）：401/403 = 同源凭据被拒
     // （relay 门会话过期 / 引擎重启把宿主会话清零）。这是作者实报的
     // 「扫码绑定失败：io」误导根——403 与真网络错在旧代码里同落 'io' 兜底文案，
@@ -1710,8 +1744,19 @@ async function beginInlineScan(channelId) {
     if (!resp.ok) throw new Error(`begin ${resp.status}`);
     const data = await resp.json();
     scanId = typeof data.scanId === 'string' ? data.scanId : '';
-  } catch {
-    setScanStatus(channelId, t(scanKey(channelId, 'failed'), { reason: 'io' }));
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : 'io';
+    if (channelId === 'weixin-ilink' && reason.includes('sidecar_unreachable')) {
+      const kind = reason.split(':')[1] || 'unreachable';
+      const copy = kind === 'runtime_missing'
+        ? 'social.weixinIlink.sidecarNotInstalled'
+        : kind === 'not_listening'
+          ? 'social.weixinIlink.sidecarStopped'
+          : 'social.weixinIlink.sidecarUnreachable';
+      setScanStatus(channelId, t(copy));
+    } else {
+      setScanStatus(channelId, t(scanKey(channelId, 'failed'), { reason }));
+    }
     return;
   }
   if (!scanId || activeScans.has(channelId)) return; // a session started while in flight
@@ -1800,7 +1845,17 @@ function tickSession(channelId, session) {
     } else if (state === 'failed') {
       activeScans.delete(channelId);
       sweepScanPoll();
-      setScanStatus(channelId, t(scanKey(channelId, 'failed'), { reason: typeof s.error === 'string' ? s.error : 'io' }));
+      if (channelId === 'weixin-ilink' && typeof s.error === 'string' && s.error.startsWith('sidecar_unreachable')) {
+        const kind = s.error.split(':')[1] || 'unreachable';
+        const copy = kind === 'runtime_missing'
+          ? 'social.weixinIlink.sidecarNotInstalled'
+          : kind === 'not_listening'
+            ? 'social.weixinIlink.sidecarStopped'
+            : 'social.weixinIlink.sidecarUnreachable';
+        setScanStatus(channelId, t(copy));
+      } else {
+        setScanStatus(channelId, t(scanKey(channelId, 'failed'), { reason: typeof s.error === 'string' ? s.error : 'io' }));
+      }
     }
   })();
 }
@@ -1898,6 +1953,11 @@ function onDocumentClick(ev) {
   // (state ⑤ — now guaranteed by DOM structure, as before).
   const item = target.closest('[data-item-toggle]');
   if (item instanceof HTMLElement && item.dataset.itemToggle) { toggleItemFace(item.dataset.itemToggle); return; }
+  const retry = target.closest('[data-scan-retry]');
+  if (retry instanceof HTMLElement) {
+    const card = retry.closest('[data-channel]');
+    if (card instanceof HTMLElement && card.dataset.channel) { void beginInlineScan(card.dataset.channel); return; }
+  }
   const arch = target.closest('[data-archive]');
   // social-fix-confirm (2026-10-09): the unbind icon opens the shared glass
   // confirm first ([[requestArchive]]); the EXISTING archive flow runs on

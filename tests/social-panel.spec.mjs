@@ -338,7 +338,7 @@ const WEB = process.env.SOCIAL_WEB_ROOT ? resolve(process.env.SOCIAL_WEB_ROOT) :
 // is served (the `web=` reading on the mode line below states the tree).
 const SUITE_ENV = String(process.env.SOCIAL_SUITE || '').toLowerCase();
 const MODE = SUITE_ENV === 'after' || SUITE_ENV === 'before' || SUITE_ENV === 'fixture' || SUITE_ENV === 'redfilter'
-  || SUITE_ENV === 'nrs' || SUITE_ENV === 'ilinkred' || SUITE_ENV === 'scanauth' || SUITE_ENV === 'instant'
+  || SUITE_ENV === 'nrs' || SUITE_ENV === 'ilinkred' || SUITE_ENV === 'scanauth' || SUITE_ENV === 'sag4' || SUITE_ENV === 'instant'
   ? SUITE_ENV.toUpperCase()
   : (process.env.SOCIAL_WEB_ROOT ? 'BEFORE'
     : (process.env.SOCIAL_MUTATE === 'adapter-true' ? 'FIXTURE'
@@ -572,7 +572,7 @@ const apiState = {
    *  `done` reading writes the created config ONCE PER CHANNEL — the backend
    *  side-effect the real endpoint carries (weixin-scanbind: both visible
    *  scanBind cards poll the same face; each `done` writes THAT channel). */
-  scan: { state: 'qr_ready', qrUrl: 'https://feishu.example/qr_connect/mock', userCode: 'MCCK-1234', failBegin: false, doneWrites: {} },
+  scan: { state: 'qr_ready', qrUrl: 'https://feishu.example/qr_connect/mock', userCode: 'MCCK-1234', failBegin: false, failSidecar: false, doneWrites: {} },
 };
 
 /** weixin-scanbind: the created-config fixture the scan-bind `done` side
@@ -596,7 +596,7 @@ const CREATED_FIXTURE = {
 
 /** Fresh scan face (leg setup / teardown between modes). */
 function resetScanFace() {
-  apiState.scan = { state: 'qr_ready', qrUrl: 'https://feishu.example/qr_connect/mock', userCode: 'MCCK-1234', failBegin: false, doneWrites: {} };
+  apiState.scan = { state: 'qr_ready', qrUrl: 'https://feishu.example/qr_connect/mock', userCode: 'MCCK-1234', failBegin: false, failSidecar: false, doneWrites: {} };
 }
 
 const SECRET_FILE = {
@@ -646,6 +646,7 @@ function stubApi(page) {
   page.route('**/api/social/channels/*/scan-bind/begin*', (r) => {
     if (r.request().method() !== 'POST') return r.fallback();
     if (apiState.scan.failBegin) return r.fulfill({ status: 503, json: { error: 'io' } });
+    if (apiState.scan.failSidecar) return r.fulfill({ status: 503, json: { error: 'sidecar_unreachable:runtime_missing' } });
     return r.fulfill({ json: { scanId: 'mock-scan-1' } });
   });
   page.route('**/api/social/channels/*/scan-bind/status*', (r) => {
@@ -746,14 +747,14 @@ async function shot(page, name) {
 // ── Checks (AFTER tree) ────────────────────────────────────────────────────
 async function afterSuite(browser, base) {
   // W12 + write-face whitelist: the diff must stay inside the batch's file face
-  // (feishubridge batch added its own face below — the `feishubridge:` entries)
+  // (this onboarding change adds only UI, locale, and frontend regression-test paths).
   const WHITELIST = [
     'src/main/resources/web/index.html',
     'src/main/resources/web/js/socialChannels.js',
     'src/main/resources/web/js/socialPanel.js',
-    'src/main/resources/web/css/social.css',
     'src/main/resources/web/js/locales/zh-CN.js',
     'src/main/resources/web/js/locales/en.js',
+    'src/main/resources/web/css/social.css',
     'src/main/resources/web/js/activityBar.js',
     'src/main/resources/web/js/main.js',
     'src/main/scala/nebflow/gateway/RestApiRoutes.scala',
@@ -1183,6 +1184,18 @@ async function afterSuite(browser, base) {
       pill.status === 'configInvalid' && pill.color !== pill.danger && pill.borderColor === pill.dangerBorder
       && pill.hasIcon && !pill.hidden && /应用 ID|App ID/.test(pill.hint),
       JSON.stringify(pill));
+
+    apiState.channels = { feishu: { enabled: false, fields: {} } };
+    apiState.probes = { feishu: { app_secret: { exists: false, modeOk: false, readable: false } } };
+    await page.reload();
+    await openPanel(page);
+    const initial = await page.evaluate(() => {
+      const c = document.querySelector('.social-card[data-channel="feishu"]');
+      const hint = c.querySelector('.social-card-hint');
+      return { status: c.querySelector('.social-status-pill').dataset.status, hint: hint && !hint.hasAttribute('hidden') ? hint.textContent : '' };
+    });
+    check('ONB-1 empty Feishu config ignores absent secret probes and stays neutral',
+      initial.status === 'notConfigured' && !initial.hint.includes('凭据缺失'), JSON.stringify(initial));
 
     apiState.channels = { feishu: { enabled: true, fields: {
       app_id: 'cli_0123456789abcdef',
@@ -2239,6 +2252,7 @@ async function bindItemSuite(browser, base) {
       name: ((card.querySelector('.social-card-name') || {}).textContent || '').trim(),
       chevron: !!card.querySelector('.lucide-chevron-down'),
       scanInline: !!card.querySelector('.social-scan-inline'),
+      retryVisible: !!card.querySelector('[data-scan-retry]') && !card.querySelector('[data-scan-retry]').hidden,
       archive: !!card.querySelector('[data-archive]'),
       liveBlocks: card.querySelectorAll('[data-live]').length,
     };
@@ -3316,6 +3330,33 @@ async function scanAuthGateSuite(browser, base) {
     apiState.scan.failBegin = false;
     await ctx.close();
   }
+
+}
+
+async function sidecarGuideSuite(browser, base) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { document.getElementById('nf-boot-gate')?.remove(); });
+  await boot(page, { locale: 'zh-CN' });
+  apiState.channels = { 'weixin-ilink': { enabled: true, fields: {
+    bot_token_ref: '~/.nebflow/secrets/social-weixin-bot-token', ilink_bot_id: 'wxid_mock_bot', ilink_user_id: 'wxid_mock_user',
+  } } };
+  apiState.probes['weixin-ilink'] = { bot_token: { exists: true, modeOk: true, readable: true } };
+  apiState.scan.failSidecar = true;
+  await page.goto(base);
+  await page.waitForSelector('#social-btn', { timeout: 8000 });
+  await openPanel(page);
+  await page.waitForFunction(() => {
+    const card = document.querySelector('.social-card[data-channel="weixin-ilink"]');
+    return !!card && card.textContent.includes('Node.js');
+  }, undefined, { timeout: 8000 });
+  const text = await page.locator('.social-card[data-channel="weixin-ilink"]').innerText();
+  const retryVisible = await page.locator('.social-card[data-channel="weixin-ilink"] [data-scan-retry]').isVisible();
+  check('SAG-4 sidecar 缺席显示具体说明和重试入口',
+    text.includes('127.0.0.1:8787') && retryVisible, text);
+  await shot(page, 'sidecar-missing-light');
+  apiState.scan.failSidecar = false;
+  await ctx.close();
 }
 
 // ── main ───────────────────────────────────────────────────────────────────
@@ -3342,6 +3383,7 @@ try {
   // headless 下不可见，A/B 已证与本批无关)，so the 403-family legs need their
   // own entry point to be runnable in isolation.
   else if (MODE === 'SCANAUTH') await scanAuthGateSuite(browser, base);
+  else if (MODE === 'SAG4') await sidecarGuideSuite(browser, base);
   else if (MODE === 'INSTANT') await instantSuite(browser, base);
   else { await afterSuite(browser, base); await apiSuite(); await minSuite(browser, base); await min2Suite(browser, base); await bindItemSuite(browser, base); await instantSuite(browser, base); await scanAuthGateSuite(browser, base); }
 } finally {

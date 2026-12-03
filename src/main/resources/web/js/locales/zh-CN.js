@@ -3373,12 +3373,13 @@ export default {
   'social.remote.suspended': '手机远程访问暂未开放。',
   'social.remote.safetyKey': '安全边界：远程访问链接等同于访问凭据，请勿转发给他人。',
   'social.remote.safetyPlain': '明文 HTTP：局域网内不加密，仅限可信网络。',
-  'social.action.save': '保存配置',
+  'social.action.save': '验证并保存',
   'social.action.saving': '保存中…',
   'social.action.saved': '已保存',
   'social.action.saveFailed': '保存失败（{code}）',
   'social.action.notReady': '通道状态尚未载入——正在重连，请稍后重试',
   'social.action.recheck': '重新检查',
+  'social.requiredMissing': '请先补全：{fields}',
   'social.action.close': '关闭',
   // social-fix-confirm（作者指令 2026-10-09，§16 收录）：解绑二次确认——渠道名
   // 由 {name} 动态代入，确认钮文案复用各渠道既有 archive.action（「解除绑定」）。
@@ -3391,7 +3392,7 @@ export default {
   // retired from the UI — the same probe face renders as two plain-language
   // states now (internal triples unchanged: data source untouched, render
   // layer only).
-  'social.credential.missing': '凭据缺失，请重新扫码',
+  'social.credential.missing': '凭据缺失：已配置的密钥文件不存在或不可读，请重新扫码绑定。',
   'social.hint.missingRef': '引用文件不存在：{path}',
   'social.hint.modeBad': '权限不正确（应为 rw-------）：{path}',
   'social.hint.pattern': '字段格式不符：{field}',
@@ -3413,7 +3414,7 @@ export default {
   // 卡片解封并加入扫码家族，下面补齐扫码/解绑两组文案（与 feishu 同形，
   // §16 收录）。
   'social.weixinIlink.name': '微信（iLink）',
-  'social.weixinIlink.desc': '微信 iLink 机器人：扫码后凭据自动写入，消息进绑定会话。',
+  'social.weixinIlink.desc': '微信 iLink 机器人：扫码后凭据自动写入，消息进绑定会话。首次绑定前，请先在此电脑安装 Node.js 22.13.0+，并启动微信 sidecar（控制端：http://127.0.0.1:8787）；sidecar 是负责获取登录二维码的本机协议客户端。',
   'social.weixinIlink.field.botToken': 'Bot Token',
   'social.weixinIlink.field.ilinkBotId': '机器人 ID',
   'social.weixinIlink.field.ilinkUserId': '登录用户 ID',
@@ -3433,7 +3434,7 @@ export default {
   'social.weixinIlink.archive.hint': '解除绑定：停用通道，卡面恢复未创建态。凭据保留，不做任何删除。',
   'social.feishu.name': '飞书',
   // social-fix (2026-09-28): the manual-fill instruction is gone with the form.
-  'social.feishu.desc': '绑定会话后，飞书消息进该会话并原路回发。租户内成员默认都可触达。',
+  'social.feishu.desc': '① 在飞书开放平台创建企业自建应用并添加机器人能力；② 在凭证页复制 App ID 与 App Secret，填入下方“应用 ID”和“应用密钥”字段；③ 点击“验证并保存”验证配置并接入。事件订阅 Token 按应用设置补充。绑定会话后，飞书消息进该会话并原路回发。',
   'social.feishu.field.appId': '应用 ID',
   'social.feishu.field.appSecret': '应用密钥',
   'social.feishu.field.verificationToken': '事件订阅 Token',
@@ -3450,6 +3451,10 @@ export default {
   'social.feishu.scan.confirmed': '手机已确认，正在创建应用…',
   'social.feishu.scan.done': '应用已创建并连接',
   'social.feishu.scan.failed': '扫码绑定失败：{reason}',
+  'social.weixinIlink.sidecarGuide': '微信 sidecar 未就绪：它是运行在本机、负责获取登录二维码的协议客户端。请确认本机已安装 Node.js 22.13.0+；在 Stand 安装目录运行 node tools/weixin-sidecar/shim.mjs（默认监听 127.0.0.1:8787），然后点击“重新检查”重试。',
+  'social.weixinIlink.sidecarNotInstalled': '当前环境未检测到 Node.js，无法启动微信 sidecar。请安装 Node.js 22.13.0+ 后，在 Stand 安装目录运行 node tools/weixin-sidecar/shim.mjs，再点击“重新检查”。',
+  'social.weixinIlink.sidecarStopped': '微信 sidecar 已安装但尚未启动。请在 Stand 安装目录运行 node tools/weixin-sidecar/shim.mjs（默认监听 127.0.0.1:8787），然后点击“重新检查”。',
+  'social.weixinIlink.sidecarUnreachable': '检测到微信 sidecar 进程，但 127.0.0.1:8787 暂不可达。请检查进程状态和端口监听后点击“重新检查”。',
   'social.feishu.scan.userCode': '确认码：{code}',
   'social.feishu.scan.qrFallback': '若二维码未显示，请在手机上打开此链接：',
   'social.feishu.archive.action': '解除绑定',
