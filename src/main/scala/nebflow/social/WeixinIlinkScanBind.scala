@@ -357,10 +357,10 @@ object WeixinIlinkScanBind:
    * budget in [[LoginExpiredException]].
    */
   def sidecarLogin(root: os.Path): LoginFn =
-    opts => driveLogin(sidecarBase(root).stripSuffix("/"), opts)
+    opts => driveLogin(sidecarBase(root).stripSuffix("/"), root, opts)
 
   /** The blocking sidecar poll loop. */
-  private def driveLogin(base: String, opts: LoginOptions): LoginResult =
+  private def driveLogin(base: String, root: os.Path, opts: LoginOptions): LoginResult =
     // 统一出站网络层（阶段 3 第二批，2026-12-02）：`HttpClient.newHttpClient()` 构造点
     // 进层——`HttpFaces.bareClient(JdkDefault)` 逐字承接（newHttpClient()＝
     // newBuilder().build()；JdkDefault 形不调 `.proxy()` ⇒ 同一 JDK 缺省选择器语义；
