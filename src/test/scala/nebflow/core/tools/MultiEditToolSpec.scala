@@ -260,7 +260,7 @@ class MultiEditToolSpec extends CatsEffectSuite:
 
   test("#13: summarize and summarizeResult") {
     val p = Paths.get("/tmp/spec/MyFile.scala")
-    val expectedSummaryFileName = p.toString.split(java.util.regex.Pattern.quote(java.io.File.separator)).last
+    val expectedSummaryFileName = p.toString.split("/").last
     // 路径段按归一形态断言（Windows toString 出反斜杠）；文件名与引号包裹契约不变。
     assertEquals(
       MultiEditTool.summarize(multiEditInput(p, ("a", "b", false), ("c", "d", false))),
