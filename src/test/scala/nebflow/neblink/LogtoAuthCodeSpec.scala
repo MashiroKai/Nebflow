@@ -34,7 +34,7 @@ class LogtoAuthCodeSpec extends FunSuite:
   // ── authorize URL ───────────────────────────────────────────────────────
 
   test(
-    "authorizeUrl carries client_id, S256 challenge, state, openid/email/profile scope, prompt=consent and the loopback redirect"
+    "authorizeUrl carries client_id, S256 challenge, state, openid/email/profile scope, prompt=login and the loopback redirect"
   ) {
     val url = LogtoAuthCode.authorizeUrl(
       endpoint = "https://auth.example/",
@@ -45,7 +45,7 @@ class LogtoAuthCodeSpec extends FunSuite:
     )
     assertEquals(
       url,
-      "https://auth.example/oidc/auth?client_id=pkce-app&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2Fauth%2Fcallback&response_type=code&scope=openid+email+profile&prompt=consent&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=st-123"
+      "https://auth.example/oidc/auth?client_id=pkce-app&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2Fauth%2Fcallback&response_type=code&scope=openid+email+profile&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=st-123&prompt=login"
     )
     // O5 (2026-09-11, refresh-revoke plan): the client MUST NOT request
     // offline_access — the provider then issues no refresh_token for this
@@ -55,12 +55,10 @@ class LogtoAuthCodeSpec extends FunSuite:
       !url.contains("offline_access"),
       "O5: authorize must not request offline_access (no refresh_token is to be issued)"
     )
-    // prompt=consent still ships, but it is NO LONGER a refresh-token
-    // guard — that rationale died with the offline_access scope (see the
-    // LogtoAuthCode.authorizeUrl scaladoc); it stays for the shipped UX.
+    // prompt=login forces interactive account entry at the identity provider.
     assert(
-      url.contains("prompt=consent"),
-      "prompt=consent ships on EVERY authorize (UX; no longer a refresh-token guard)"
+      url.contains("prompt=login"),
+      "prompt=login forces an interactive login on every CLI authorize"
     )
     assert(
       url.contains("email"),
@@ -73,7 +71,7 @@ class LogtoAuthCodeSpec extends FunSuite:
   }
 
   test(
-    "authorizeUrl forceLogin variant ships prompt=login+consent and does NOT request offline_access (RP-logout fix)"
+    "authorizeUrl forceLogin variant ships prompt=login without consent confirmation"
   ) {
     val url = LogtoAuthCode.authorizeUrl(
       endpoint = "https://auth.example",
@@ -81,12 +79,12 @@ class LogtoAuthCodeSpec extends FunSuite:
       redirectUri = "http://127.0.0.1:8080/auth/callback",
       codeChallenge = "ch",
       state = "st",
-      prompt = "login consent"
+      prompt = "login"
     )
     // `login` forces the hosted account page even with a live SSO session;
-    // `consent` stays as the shipped UX default (its old offline_access
-    // rationale is gone — O5).
-    assert(url.contains("prompt=login+consent"), "switch-account entry forces the account form")
+    // no consent prompt means no unnecessary extra authorization confirmation.
+    assert(url.contains("prompt=login"), "login entry forces the account form")
+    assert(!url.contains("consent"), "do not add an unnecessary consent confirmation")
     assert(!url.contains("offline_access"), "O5: the switch-account authorize must not request offline_access either")
   }
 

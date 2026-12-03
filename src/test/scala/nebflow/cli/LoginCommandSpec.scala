@@ -697,6 +697,40 @@ class LoginCommandSpec extends FunSuite:
 
   // ── I. 其余两个命令的行面 ────────────────────────────────────────────────
 
+  test("logout 使用 RP end-session URL 且开站成功后报告退出") {
+    val opened = ListBuffer.empty[String]
+    val client = new GatewayClient("http://invalid-unused", "token")
+    val ctx = CliContext.offline().copy(client = Some(client))
+    val result = LoginFlow
+      .signOutWith(
+        ctx,
+        post = (path, _) => IO.pure(Right(json("""{"endSessionUrl":"https://auth.example/oidc/session/end"}"""))),
+        openProvider = url => IO { opened += url; Right(()) }
+      )
+      .unsafeRunSync()
+    assertEquals(opened.toList, List("https://auth.example/oidc/session/end"))
+    assertEquals(result, CliResult.Text(List(LoginCopy.SignedOut)))
+  }
+
+  test("logout 使用 RP end-session URL 并在身份服务打开失败时如实报本机已退出") {
+    val calls = ListBuffer.empty[String]
+    val client = new GatewayClient("http://invalid-unused", "token")
+    val ctx = CliContext.offline().copy(client = Some(client))
+    val result = LoginFlow
+      .signOutWith(
+        ctx,
+        post = (path, _) =>
+          IO { calls += path; Right(json("""{"endSessionUrl":"https://auth.example/oidc/session/end"}""")) },
+        openProvider = _ => IO.pure(Left("browser unavailable"))
+      )
+      .unsafeRunSync()
+    assertEquals(calls.toList, List(LoginFlow.LogoutPath))
+    result match
+      case CliResult.Error(message, 1) =>
+        assert(message.contains("本机已退出，身份服务会话未结束"), message)
+      case other => fail(s"expected honest provider logout failure, got $other")
+  }
+
   test("whoami 未登录文案可行动（含 `stand login`）、logout 行非空、设备行有空值兜底") {
     assert(LoginCopy.NotSignedIn.contains("stand login"))
     assert(LoginCopy.SignedOut.nonEmpty)
@@ -711,7 +745,7 @@ class LoginCommandSpec extends FunSuite:
 
   // ── J. 网页默认登录（登录架构批 2026-12-02：authorizeUrl + 槽轮询 + L7 确认重跑）────
 
-  test("signInWebWith happy path：POST auth/start → 开 authorizeUrl → 轮询 state?slot → GET status → H3 成功行") {
+  test("signInWebWith happy path sets forceLogin for every request") {
     val events = ListBuffer.empty[String]
     val pollSeq = Iterator("pending", "pending", "success")
     val result = LoginFlow
@@ -748,7 +782,7 @@ class LoginCommandSpec extends FunSuite:
       events.toList,
       List(
         "GATE",
-        s"POST ${LoginFlow.AuthStartPath}:false:${Branding.profileUrl}",
+        s"POST ${LoginFlow.AuthStartPath}:true:${Branding.profileUrl}",
         "OPEN:https://auth.mystand.space/authorize?x=1",
         "STATE:slot-abc:pending",
         "STATE:slot-abc:pending",
@@ -856,7 +890,7 @@ class LoginCommandSpec extends FunSuite:
         pollInterval = scala.concurrent.duration.Duration.Zero
       )
       .unsafeRunSync()
-    assertEquals(posts.map(_._2).toList, List(false, true), "重跑链的 forceLogin 必须置 takeover")
+    assertEquals(posts.map(_._2).toList, List(true, true), "网页登录与接管重跑都必须强制重新登录")
     assertEquals(opens, 2, "整链重跑 = 新槽新 authorizeUrl 再开一次卡")
     assertEquals(result, CliResult.Text(List("Signed in as kai@example.com.")))
   }

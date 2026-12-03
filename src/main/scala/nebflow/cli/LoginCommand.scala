@@ -230,6 +230,11 @@ private[cli] object SignInFailure:
   val StatusUnreadable = Failure("status_unreadable", "the gateway returned no usable account status")
   val SignOutFailed = Failure("sign_out_failed", "the gateway rejected the sign-out request")
 
+  val ProviderLogoutFailed = Failure(
+    "provider_logout_failed",
+    "本机已退出，身份服务会话未结束；请在浏览器中手动退出身份服务"
+  )
+
   /**
    * 三层数据根批（b1-guards；设计 §8.1(c)「换账号硬拒」行 / §4.4）：本机已有活实例且目标
    * 账号 ≠ 当前账号 ⇒ 拒绝登录（先登出）。单实例单端口 = 登录即换根，不登出就登录只会得到
@@ -291,7 +296,7 @@ private[cli] object LoginFlow:
   val AuthStartPath = "/api/neblink/auth/start"
   val AuthStatePath = "/api/neblink/auth/state"
   val StatusPath = "/api/neblink/status"
-  val LogoutPath = "/api/neblink/logout"
+  val LogoutPath = "/api/neblink/auth/end-session"
 
   val DefaultWebLoginTimeout: FiniteDuration = 5.minutes
   val DefaultWebPollInterval: FiniteDuration = 500.millis
@@ -575,7 +580,7 @@ private[cli] object LoginFlow:
       case Right(_) =>
         // L7 整链重跑：新槽新 authorizeUrl（旧的 409 槽作废，网关侧独立淘汰/粘性，零清理面）。
         def runChain(tk: Boolean): IO[CliResult] =
-          post(AuthStartPath, Json.obj("forceLogin" -> tk.asJson, "returnTo" -> returnTo.asJson)).flatMap {
+          post(AuthStartPath, Json.obj("forceLogin" -> true.asJson, "returnTo" -> returnTo.asJson)).flatMap {
             case Left(e) =>
               val raw = Option(e.getMessage)
               IO.pure(
@@ -790,26 +795,43 @@ private[cli] object LoginFlow:
       case Left(e) => IO.pure(Left(failureOfMessage(Option(e.getMessage), SignInFailure.StatusUnreadable)))
     }
 
-  /**
-   * `stand logout`：既有 `POST /api/neblink/logout`（本地拆除 + 删凭据 + 关 NebLink）。
-   * 幂等面由网关侧保证（`performLocalLogout` 每步都是「清空 / 置 false」，无凭据时照样
-   * 200），CLI 侧不额外判存在性 —— 多一次读就多一个会与网关状态不一致的判据。
-   */
+  /** `stand logout`：RP-initiated logout 路由先本地拆除，再返回身份服务的 end-session URL。 */
   def signOut(ctx: CliContext): IO[CliResult] =
     ctx.client match
       case None => IO.pure(CliResult.Error(LoginCopy.GatewayRequired, 1))
       case Some(client) =>
-        client.post(LogoutPath, Json.obj()).attempt.map {
-          case Right(json) if !json.hcursor.downField("error").succeeded =>
-            if ctx.json then CliResult.Json(Json.obj("signedIn" -> false.asJson))
-            else CliResult.Text(List(LoginCopy.SignedOut))
-          case Right(_) => signOutFailed(ctx, SignInFailure.SignOutFailed)
-          case Left(e) => signOutFailed(ctx, failureOfMessage(Option(e.getMessage), SignInFailure.SignOutFailed))
-        }
+        signOutWith(ctx, (path, body) => client.post(path, body).attempt, openBrowserDefault)
+
+  private[cli] def signOutWith(
+    ctx: CliContext,
+    post: (String, Json) => IO[Either[Throwable, Json]],
+    openProvider: String => IO[Either[String, Unit]]
+  ): IO[CliResult] =
+    post(LogoutPath, Json.obj()).flatMap {
+      case Right(json) =>
+        json.hcursor.downField("endSessionUrl").as[String].toOption.filter(_.nonEmpty) match
+          case Some(url) =>
+            openProvider(url).map {
+              case Right(_) =>
+                if ctx.json then CliResult.Json(Json.obj("signedIn" -> false.asJson))
+                else CliResult.Text(List(LoginCopy.SignedOut))
+              case Left(reason) => signOutFailed(ctx, SignInFailure.ProviderLogoutFailed.copy(reason = reason))
+            }
+          case None =>
+            IO.pure(signOutFailed(ctx, SignInFailure.ProviderLogoutFailed))
+      case Left(e) =>
+        // The endpoint tears down locally before returning the provider URL; a transport
+        // failure is ambiguous, so never claim either local or provider logout succeeded.
+        IO.pure(signOutFailed(ctx, failureOfMessage(Option(e.getMessage), SignInFailure.SignOutFailed)))
+    }
 
   private def signOutFailed(ctx: CliContext, f: SignInFailure.Failure): CliResult =
-    if ctx.json then CliResult.Exit(1, Json.obj("error" -> f.reason.asJson, "code" -> f.code.asJson).spaces2)
-    else CliResult.Error(LoginCopy.signOutFailedLine(f.reason, f.code), 1)
+    val reason =
+      if f.code == SignInFailure.ProviderLogoutFailed.code then
+        s"${SignInFailure.ProviderLogoutFailed.reason}; ${f.reason}"
+      else f.reason
+    if ctx.json then CliResult.Exit(1, Json.obj("error" -> reason.asJson, "code" -> f.code.asJson).spaces2)
+    else CliResult.Error(s"Could not sign out: $reason (code: ${f.code})", 1)
 
   /**
    * `stand whoami`：只读既有状态面。未登录 ⇒ **exit 1 + 可行动文案**（脚本面靠退出码
