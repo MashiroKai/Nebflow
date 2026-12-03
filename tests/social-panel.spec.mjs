@@ -3335,9 +3335,9 @@ async function scanAuthGateSuite(browser, base) {
     const page = await ctx.newPage();
     await page.addInitScript(gateInit, { url: new URL(base).origin });
     resetScanFace();
-    apiState.scan.failBegin = true;
     await boot(page, { locale: 'zh-CN' });
     await page.goto(base);
+    apiState.scan.failBegin = true;
     await page.evaluate(async () => {
       const m = await import('/js/sessionGate.js');
       m._sessionGateTestHooks().reset();
@@ -3348,7 +3348,7 @@ async function scanAuthGateSuite(browser, base) {
     await page.waitForFunction(() => {
       const card = document.querySelector('.social-card[data-channel="weixin-ilink"]');
       const line = card?.querySelector('[data-scan-status]');
-      return !!line && line.textContent.includes('io');
+      return !!card && !!line && !!card.querySelector('[data-scan-qr]') && line.textContent.includes('io');
     }, undefined, { timeout: 8000 });
     check('SAG-3 begin 503 ⇒ 卡内仍是 io 兜底（传输错语义不变）', true, '');
     check('SAG-3 零横幅零 reload（5xx 静默降级面保持）',
