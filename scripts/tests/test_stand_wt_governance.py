@@ -192,6 +192,23 @@ class BranchGovernanceTests(unittest.TestCase):
             reg = json.loads((repo / '.stand' / 'registry' / 'clean-merged.json').read_text(encoding='utf-8'))
             self.assertEqual(reg['state'], 'merged')
 
+    def test_land_never_checks_out_primary_target_branch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            run = make_runner(self, repo)
+            init_repo(run, repo)
+            run('git', 'checkout', '-q', 'main')
+            primary_branch = run('git', 'branch', '--show-current').strip()
+            run('python3', TOOL, '--root', str(repo), 'new', 'land-main', '--purpose', 'isolated target test')
+            wt = repo / '.stand' / 'worktrees' / 'land-main'
+            (wt / 'landed.txt').write_text('landed\n', encoding='utf-8')
+            run('git', 'add', 'landed.txt', cwd=wt)
+            run('git', 'commit', '-qm', 'landed feature', cwd=wt)
+            run('python3', TOOL, '--root', str(repo), 'land', 'land-main')
+            self.assertEqual(run('git', 'branch', '--show-current', cwd=repo).strip(), primary_branch)
+            self.assertEqual(run('git', 'show', 'feat/base:landed.txt').strip(), 'landed')
+            self.assertFalse((repo / 'landed.txt').exists())
+
     def test_land_cycle_gate_and_pin_protection(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)
@@ -199,6 +216,9 @@ class BranchGovernanceTests(unittest.TestCase):
             init_repo(run, repo)
 
             # 1. Normal feature worktree: dry-run, failing gate, then passing gate.
+            # Keep main checked out at feat/base; land must never switch it or run merge there.
+            primary_branch = run('git', 'branch', '--show-current').strip()
+            main_worktree_path = run('git', 'worktree', 'list', '--porcelain').splitlines()[0][9:]
             run('python3', TOOL, '--root', str(repo), 'new', 'feat-a', '--purpose', 'deliver feature A', '--task', 'task-1')
             wt_a = repo / '.stand' / 'worktrees' / 'feat-a'
             (wt_a / 'a.txt').write_text('feature A\n', encoding='utf-8')
@@ -213,6 +233,14 @@ class BranchGovernanceTests(unittest.TestCase):
             fail_out = run('python3', TOOL, '--root', str(repo), 'land', 'feat-a', '--gate-cmd', 'python3 -c "import sys; sys.exit(1)"', expect=2)
             self.assertIn('merge gate failed', fail_out)
             self.assertTrue(wt_a.exists())
+            self.assertEqual(run('git', 'branch', '--show-current', cwd=main_worktree_path).strip(), primary_branch)
+            # Negative control: production invocation points at branch checkout/merge in primary;
+            # this guard intentionally goes red if either behavior returns.
+            land_source = Path(TOOL).read_text(encoding='utf-8')
+            self.assertNotIn("['git', 'checkout', target_branch]", land_source)
+            self.assertIn("['git', 'merge', '--no-ff', '--no-edit', branch]", land_source)
+            self.assertIn("cwd=merge_wt,", land_source)
+            self.assertNotIn("['git', 'merge', '--no-ff', '--no-edit', branch],\n        cwd=project", land_source)
 
             # Passing gate on a fresh feature worktree cleans up worktree + branch and updates registry.
             run('python3', TOOL, '--root', str(repo), 'new', 'feat-b', '--purpose', 'deliver feature B', '--task', 'task-2')
@@ -223,11 +251,13 @@ class BranchGovernanceTests(unittest.TestCase):
 
             land_out = run('python3', TOOL, '--root', str(repo), 'land', 'feat-b', '--gate-cmd', 'python3 -c "import sys; sys.exit(0)"')
             self.assertIn('LANDED feat-b (feat/feat-b -> feat/base); removed worktree and deleted branch', land_out)
+            self.assertEqual(run('git', 'branch', '--show-current', cwd=main_worktree_path).strip(), primary_branch)
             self.assertFalse(wt_b.exists())
             run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/feat-b', expect=1)
             reg_b = json.loads((repo / '.stand' / 'registry' / 'feat-b.json').read_text(encoding='utf-8'))
             self.assertEqual(reg_b['state'], 'merged')
-            self.assertEqual((repo / 'b.txt').read_text(encoding='utf-8'), 'feature B\n')
+            self.assertEqual(run('git', 'show', 'feat/base:b.txt').strip(), 'feature B')
+            self.assertFalse((repo / 'b.txt').exists())
 
             # 2. Pinned worktree merges into feat/base but keeps worktree & branch.
             run('python3', TOOL, '--root', str(repo), 'new', 'demo-c', '--purpose', 'demo C', '--pin', '--pin-reason', 'author demo')

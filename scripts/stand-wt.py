@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -654,13 +655,6 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
     if not mb:
         raise ValueError(f'no common merge-base between {branch} and {target_branch}')
 
-    main_dirty = is_worktree_dirty(project)
-    if main_dirty is True or main_dirty == 'unknown':
-        raise ValueError(f'primary checkout is not clean (dirty={main_dirty}); cannot land onto {target_branch}')
-    main_in_flight, main_reason = has_in_flight_git_op(project)
-    if main_in_flight:
-        raise ValueError(f'primary checkout has {main_reason}')
-
     pinned = bool(reg and reg.get('pin'))
     pin_reason = (reg.get('pin_reason') or 'pinned') if pinned else ''
 
@@ -680,25 +674,39 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
         print(f'DRY-RUN land {wt}: {branch} -> {target_branch} (--no-ff){gate_note}; cleanup: {action}')
         return 0
 
-    current_main_branch = git('rev-parse', '--abbrev-ref', 'HEAD', cwd=project)
-    if current_main_branch != target_branch:
-        subprocess.run(['git', 'checkout', target_branch], cwd=project, check=True)
+    # Never checkout or merge in the primary checkout: the target branch may be
+    # checked out by another worktree. Stage the exact observed target tip in a
+    # disposable, isolated worktree and run both merge and gates there.
+    current_target_sha = git('rev-parse', '--verify', f'refs/heads/{target_branch}^{{commit}}', cwd=project)
+    if current_target_sha != target_sha:
+        raise ValueError(f'target branch changed during land preflight: {target_branch}')
+    with tempfile.TemporaryDirectory(prefix='stand-wt-land-') as temp_dir:
+        merge_wt = Path(temp_dir) / 'target'
+        subprocess.run(['git', 'worktree', 'add', '--detach', str(merge_wt), target_sha], cwd=project, check=True)
+        try:
+            merge_proc = subprocess.run(
+                ['git', 'merge', '--no-ff', '--no-edit', branch],
+                cwd=merge_wt,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            if merge_proc.returncode != 0:
+                subprocess.run(['git', 'merge', '--abort'], cwd=merge_wt, stderr=subprocess.DEVNULL)
+                raise ValueError(f'merge conflict landing {branch} into {target_branch}: {merge_proc.stdout.strip()}')
 
-    merge_proc = subprocess.run(
-        ['git', 'merge', '--no-ff', '--no-edit', branch],
-        cwd=project,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    if merge_proc.returncode != 0:
-        subprocess.run(['git', 'merge', '--abort'], cwd=project, stderr=subprocess.DEVNULL)
-        raise ValueError(f'merge conflict landing {branch} into {target_branch}: {merge_proc.stdout.strip()}')
+            if gate_cmd:
+                gate_proc = subprocess.run(gate_cmd, shell=True, cwd=merge_wt)
+                if gate_proc.returncode != 0:
+                    raise ValueError(f'merge gate failed with exit {gate_proc.returncode}; worktree and branch retained')
 
-    if gate_cmd:
-        gate_proc = subprocess.run(gate_cmd, shell=True, cwd=project)
-        if gate_proc.returncode != 0:
-            raise ValueError(f'merge gate failed with exit {gate_proc.returncode}; worktree and branch retained')
+            merged_sha = git('rev-parse', 'HEAD', cwd=merge_wt)
+            current_target_sha = git('rev-parse', '--verify', f'refs/heads/{target_branch}^{{commit}}', cwd=project)
+            if current_target_sha != target_sha:
+                raise ValueError(f'target branch changed during land validation: {target_branch}')
+            git('update-ref', f'refs/heads/{target_branch}', merged_sha, target_sha, cwd=project)
+        finally:
+            subprocess.run(['git', 'worktree', 'remove', '--force', str(merge_wt)], cwd=project, check=False)
 
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
     if pinned:
