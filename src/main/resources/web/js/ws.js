@@ -428,7 +428,9 @@ const TERMINAL_MSG_TYPES = new Set([
   // 会话内事件 ⇒ setActiveView(primary) 抢走正在看的视图。消费点 = takeoverModal.js。
   //   takeover        服务端→被移位实例（fresh-claim 翻位 / 旧主回连 superseded 通知）
   //   takeoverResult  【重新接管】的回执（ok ⇒ 收模态回 active）
-  'takeover', 'takeoverResult',
+  //   consoleRecovery 假死座位批（2026-12-03）服务端→身份不可证的加入者：给出路
+  //                   （刷新 / 升级缓存），绝不许静默零帧。消费点 = takeoverModal.js。
+  'takeover', 'takeoverResult', 'consoleRecovery',
   // model-fallback-card 批（2026-11-18 作者裁定 14:37）：统一「模型不可用」卡
   // （任何槽：small-llm / kernel / node / dispatcher / subagent 共用同一张）。
   'modelUnavailable',
@@ -1458,6 +1460,15 @@ export function connect() {
   // 只是不弹接管提示。取不到 id（storage 全禁）时省略该参数 ⇒ 服务端落会话退路。
   let clientIdParam = '';
   try { clientIdParam = deviceClientId() || ''; } catch (_) { clientIdParam = ''; }
+  // 假死座位批（2026-12-03）：新票据进入（?ticket= 兑换后重座/注册）= 作者给了
+  // 「现在就要进控制台」的显式意图 ⇒ 退避清零，立即按基值重连。flap 判据管的是
+  // 「无人操作的自动重连」，不没收人给的意图（forceReconnect 同口径）。
+  try {
+    if (new URLSearchParams(location.search).has('ticket')) {
+      reconnectAttempts = 0;
+      connOpenedAt = 0;
+    }
+  } catch (_) { /* 异形 location：零副作用 */ }
   const wsUrl = `${proto}//${location.host}/ws` +
     (clientIdParam ? `?clientId=${encodeURIComponent(clientIdParam)}` : '');
   try {
@@ -1632,9 +1643,9 @@ export function connect() {
       // 控制台单实例四修批（2026-10-29 作者令 · 隐私面）：被顶出态（consoleSuperseded，
       // 唯一写点 = takeoverModal.js）一律不渲染新内容帧——服务端已对该会话连接断喂
       // （ConsoleTakeover.gateFrame），此处前端兜底（旧引擎 / 本连接直发帧）。放行
-      // 白名单 = 接管协议帧（takeover 重弹 / takeoverResult 裁决）。放在 pong 之后：
-      // 通道活性水位（lastWsInboundAt）已推进，心跳面不受影响。
-      if (state.consoleSuperseded && msg.type !== 'takeover' && msg.type !== 'takeoverResult') {
+      // 白名单 = 接管协议帧（takeover 重弹 / takeoverResult 裁决 / consoleRecovery 自愈
+      // 提示）。放在 pong 之后：通道活性水位（lastWsInboundAt）已推进，心跳面不受影响。
+      if (state.consoleSuperseded && msg.type !== 'takeover' && msg.type !== 'takeoverResult' && msg.type !== 'consoleRecovery') {
         return;
       }
 

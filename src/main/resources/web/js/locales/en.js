@@ -765,6 +765,12 @@ export default {
   'takeover.errAuth': 'Session expired — sign in again, then retry',
   'takeover.errDisabled': 'Single-instance switch is off — this window needs no retake',
   'takeover.errRefused': 'The host refused this retake',
+  // Dead-seat batch (2026-12-03): an unidentifiable joiner gets consoleRecovery ⇒ a
+  // visible way out; silent zero frames are not allowed.
+  'takeover.recoveryTitle': 'This page is not receiving content yet',
+  'takeover.recoveryMsg': 'Another older window still holds the console seat but no longer receives data. Refresh — the page also upgrades its cached front-end version.',
+  'takeover.recoveryRefresh': 'Refresh and upgrade cache',
+  'takeover.recoveryRefreshing': 'Upgrading cache…',
   // BU watch-entry batch · branch 4 (2026-12-02, design §5): structured takeover
   // request card — button uses the author's verbatim phrase; copy assertions key
   // on i18n, never hardcoded strings.

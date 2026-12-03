@@ -177,6 +177,13 @@ final class NeblinkRelayTunnel(
   // ===== conn-event（linkdiag 第 1 阶段 2026-12-01）：隧道腿结构化连接日志的读数 =====
   // 只做观测面，不参与任何判死/重连决策（ConnectionEventLog 的纪律）。
   private[neblink] val lastCloseCode = new AtomicInteger(0) // 0 = 无 close 码（本地 abort / stop 路径）
+
+  /**
+   * 最近一次 peer close 的**脱敏 reason**（假死座位批 2026-12-03 ⑤）：与
+   * [[lastCloseCode]] 同拍写入、同拍取走清空；进 conn-event 的 reasonDetail 槽。
+   * 空串 = 本地 abort / stop 路径（无 close 帧）。
+   */
+  private[neblink] val lastCloseReason = new AtomicReference[String]("")
   private val lastBackoffMs = new AtomicLong(-1L) // 本次重连退避（含抖动前的基值）
   private val pendingAttempt = new AtomicInteger(-1) // 当前建连用的梯子步
   private val reconnectTotal = new AtomicLong(0L) // 启动以来重连计数（summary 用）
@@ -696,9 +703,11 @@ final class NeblinkRelayTunnel(
                                               if fakeKill then NeblinkRelayTunnel.nextAttemptAfterFakeKill(attempt)
                                               else
                                                 NeblinkRelayTunnel.nextAttemptAfterDrop(attempt, heldMs, streakBefore)
-                                            // conn-event down：存活时长 + close 码（若有）+ 下一拍退避。
+                                            // conn-event down：存活时长 + close 码（若有）+ close
+                                            // reason 脱敏文（⑤）+ 下一拍退避。
                                             {
                                               val code = lastCloseCode.getAndSet(0)
+                                              val closeReasonText = lastCloseReason.getAndSet("")
                                               val backoffMs =
                                                 (if fakeKill then 0L
                                                  else NeblinkRelayTunnel.backoffSeconds(next)) * 1000L
@@ -714,7 +723,7 @@ final class NeblinkRelayTunnel(
                                                   "down",
                                                   if code > 0 then nebflow.shared.ConnectionEvent.closeReason(code)
                                                   else "local-close",
-                                                  "",
+                                                  closeReasonText,
                                                   heldMs,
                                                   backoffMs
                                                 )
@@ -748,6 +757,7 @@ final class NeblinkRelayTunnel(
                                     // conn-event retry/abort-auth：失败类 + 下一拍退避。
                                     {
                                       val code = lastCloseCode.getAndSet(0)
+                                      lastCloseReason.getAndSet("") // ⑤：拨号失败无 close 帧，防上一连接的 reason 残留
                                       val backoffMs = NeblinkRelayTunnel.backoffSeconds(attempt + 1) * 1000L
                                       lastBackoffMs.set(backoffMs)
                                       reconnectTotal.incrementAndGet()
@@ -1746,32 +1756,36 @@ final class NeblinkRelayTunnel(
       case Some((boundWs, sender)) if boundWs eq ws =>
         // 2026-12-02：心跳 ping 改走同一 RelayFrameSender 最高优先级控制车道排队，
         // 不再因单发位被业务帧占用而「Send pending」静默跳拍。
+        // 假死座位批 2026-12-03 ④：再改走 RelayPongWriter 专用优先线程——hb 节拍
+        // 线程本就是专用线程，但旧路径的 send dispatch 要过被高负载拖慢的
+        // io/compute 队列（dispatch 迟到 = ping 迟到 = 「问出去」判据失真）。
+        // 现提交即返回，线程内直写（同一把锁、同一让位纪律、同一写预算）。
         if pingSendInFlight.compareAndSet(false, true) then
-          dispatcher.unsafeRunAndForget(
-            sender
-              .sendControl("""{"type":"ping"}""")
-              .flatMap(_ => IO(lastPingSentAt.set(System.currentTimeMillis())))
-              .handleErrorWith { err =>
-                err match
-                  case _: IllegalStateException if !ws.isOutputClosed() =>
-                    logger.debug(
-                      s"Relay tunnel ping beat skipped after sender budget: ${NeblinkRelayTunnel.describeErr(err)}"
-                    )
-                  case _: java.util.concurrent.TimeoutException if !ws.isOutputClosed() =>
-                    logger.debug(
-                      s"Relay tunnel ping write timed out in sender (output open): ${NeblinkRelayTunnel.describeErr(err)}"
-                    )
-                  case _ =>
-                    logger.debug(
-                      s"Relay tunnel ping write failed — aborting broken connection: ${NeblinkRelayTunnel.describeErr(err)}"
-                    ) *> IO {
-                      try ws.abort()
-                      catch case _: Exception => ()
-                      armZombieLatchWatchdog(closed)
-                    }
-              }
-              .guarantee(IO(pingSendInFlight.set(false)))
+          RelayPongWriter.submit(
+            ws,
+            """{"type":"ping"}""",
+            sender,
+            label = "hb-ping",
+            onSent = () => lastPingSentAt.set(System.currentTimeMillis()),
+            onError = err =>
+              err match
+                case _: IllegalStateException if !ws.isOutputClosed() =>
+                  logger.debugSync(
+                    s"Relay tunnel ping beat skipped after sender budget: ${NeblinkRelayTunnel.describeErr(err)}"
+                  )
+                case _: java.util.concurrent.TimeoutException if !ws.isOutputClosed() =>
+                  logger.debugSync(
+                    s"Relay tunnel ping write timed out in sender (output open): ${NeblinkRelayTunnel.describeErr(err)}"
+                  )
+                case _ =>
+                  logger.debugSync(
+                    s"Relay tunnel ping write failed — aborting broken connection: ${NeblinkRelayTunnel.describeErr(err)}"
+                  )
+                  try ws.abort()
+                  catch case _: Exception => ()
+                  armZombieLatchWatchdog(closed)
           )
+          pingSendInFlight.set(false)
       case _ =>
         sendHeartbeatPingRaw(ws, closed)
 
@@ -2480,10 +2494,17 @@ private final class RelayWsListener(
         )
 
   override def onClose(ws: WebSocket, statusCode: Int, reason: String): CompletionStage[?] =
-    // Numeric code only: the peer-supplied reason may contain sensitive data.
-    logger.infoSync(s"Relay WS close code=$statusCode")
+    // 假死座位批 2026-12-03 ⑤：peer-supplied reason 修前整段丢弃（只记 code）——
+    // 生产日志里一排「close-1001」无法区分 idle-timeout / missed-pong / 会话撤销
+    // 三类踢断，作者核对时只能拿到码。现记录：**必过脱敏**（复用
+    // `RelayTunnelDiagnostics.redact` 既有凭据口径，禁自写一套）+ 截断 200 字符；
+    // 空 reason 记 <none>。敏感面不回退：进日志与 conn-event detail 前都过 redact。
+    val trimmed = Option(reason).getOrElse("").trim
+    val redactedReason = RelayTunnelDiagnostics.redact(if trimmed.isEmpty then "<none>" else trimmed.take(200))
+    logger.infoSync(s"Relay WS close code=$statusCode reason=$redactedReason")
     // conn-event 读数：close 码留给紧随其后的 down 行（onClose 先于 connectLoop 的收尾）。
     tunnel.lastCloseCode.set(statusCode)
+    tunnel.lastCloseReason.set(redactedReason)
     // 有界性腿③（连接终结）：缓冲随连接消亡，不跨连接存活（半成品即弃并计数）。
     reassembler.reset()
     dispatcher.unsafeRunAndForget(closed.complete(()).void)
