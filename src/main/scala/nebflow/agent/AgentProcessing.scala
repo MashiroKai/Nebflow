@@ -1086,11 +1086,47 @@ private[agent] object AgentProcessing:
         val loopReminderMsgs = tc.loopReminder match
           case Some(rem) => List(Message(MessageRole.User, Left(rem)))
           case None => Nil
+        // ── loop-guard v2 二期（作者裁定 ①）：小模型判「真循环」⇒ 回滚循环轮次
+        // + 注入继续消息 ──────────────────────────────────────────────────
+        // 执行点 = 本消息组装点（锁内）：截断 [boundary, baseMessages.end) 的
+        // 循环轮次（durableSwapMessages 随下方既有 persist 腿落盘），随后追加
+        // 注入的 user 消息。边界与副作用安全栏已在裁决腿校验（validateRewind）；
+        // 此处再守一道：boundary 越界 ⇒ 原样放行（绝不误删历史）。
+        // 回滚与注入各落一条 `loop-judge` 审计行（回滚 + 注入都要有审计记录）。
+        val rewoundBase: List[Message] = tc.loopRewindTo match
+          case Some(boundary) if boundary >= 0 && boundary <= baseMessages.size =>
+            val removed = baseMessages.size - boundary
+            logAgentEvent(
+              agentDef,
+              depth,
+              state.sessionId,
+              state.sessionName,
+              "loop-judge",
+              s"action=rewind boundary=$boundary removed=$removed msgs"
+            )
+            baseMessages.take(boundary)
+          case _ => baseMessages
+        val loopInjectMsgs = tc.loopInjectMessage match
+          case Some(inject) if tc.loopRewindTo.isDefined =>
+            logAgentEvent(
+              agentDef,
+              depth,
+              state.sessionId,
+              state.sessionName,
+              "loop-judge",
+              s"action=inject len=${inject.length}"
+            )
+            List(Message(MessageRole.User, Left(inject)))
+          case _ => Nil
+        // 回滚后的计数器同样要清理（循环轮次删掉了，其上的 crossTurn/warnedKeys
+        // 记账已无事实对象——保留会让唤醒后的第一次失败瞬间再触阈）。
+        val countersAfterRewind = tc.loopRewindTo.map(_ => state.loopCounters.resetCrossTurn)
+        val effectiveLoopCounters = countersAfterRewind.orElse(tc.loopCounters)
         val newMessages =
-          baseMessages ++ List(
+          rewoundBase ++ List(
             assistantMsg,
             resultMsg
-          ) ++ imageMsgs ++ eventMessages ++ immediateMessages ++ mailMessages ++
+          ) ++ imageMsgs ++ loopInjectMsgs ++ eventMessages ++ immediateMessages ++ mailMessages ++
             humanFrameMessages ++ loopReminderMsgs
         // Increment delegate count for Delegate/SubTask calls
         val delegateIncrement = toolCalls.count(_.name == "Delegate")
@@ -1168,25 +1204,31 @@ private[agent] object AgentProcessing:
         val updatedState = tc.loopCounters match
           case Some(cnt) => updatedStateWithIds.withLoopCounters(cnt)
           case None => updatedStateWithIds
+        // loop-guard v2 二期：回滚路径的计数器 = 清理后的跨 turn 观察窗（循环轮次
+        // 已删，其上的记账作废）。
+        val finalState = countersAfterRewind match
+          case Some(cleaned) => updatedState.withLoopCounters(cleaned)
+          case None => updatedState
         tc.freezeAfter match
           case Some(detail) =>
             // Block 3 L2（supervision trio §D3）：消息组装/持久化/计数器写回后
             // 不续轮——WS loopDetected 广播 + 父 ExternalEvent("loop-detected") +
             // enterFrozen(Loop) 待人工（用户唤醒 / Manager·Nebula AgentControl
-            // restart / cancel 终态；resumeAt=1 年，语义「永不自动续跑」）。
+            // restart / cancel 终态；loop-guard v2 一期起 TTL 缺省 30 分钟，
+            // 到期 CheckFreezeGate 自动续跑）。
             for
               _ <- InputLanding.checkpointProducerInputs(
                 resources,
                 state.sessionId,
-                updatedState.messages,
+                finalState.messages,
                 immInputs.flatMap(_.clientMessageId).toSet
               )
-              _ <- persistIfSession(resources, updatedState)
+              _ <- persistIfSession(resources, finalState)
                 .handleErrorWith(e =>
                   NebflowLogger.forName("nebflow.agent").warn(s"Persist session failed: ${e.getMessage}")
                 )
               // F2@freeze：冻结分支同样在 drain 后落队列快照（崩溃重放禁重复注入已消费队首）
-              _ <- persistQueues(state.sessionId, updatedState.execution)
+              _ <- persistQueues(state.sessionId, finalState.execution)
               _ <- IO {
                 logAgentEvent(
                   agentDef,
@@ -1229,10 +1271,12 @@ private[agent] object AgentProcessing:
                 resources,
                 depth,
                 parentRef,
-                updatedState,
+                finalState,
                 tc.replyTo,
                 FreezeReason.Loop,
-                LoopFreezeResumeMs,
+                // loop-guard v2 一期（作者裁定 Q3）：循环冻结 30 分钟自动过期
+                // （热读 freezeTtlMs）——旧 365 天「永不自动续跑」退役。
+                loopFreezeResumeMs,
                 LoopDetectedError(detail)
               )
             yield result
@@ -1241,18 +1285,18 @@ private[agent] object AgentProcessing:
               _ <- InputLanding.checkpointProducerInputs(
                 resources,
                 state.sessionId,
-                updatedState.messages,
+                finalState.messages,
                 immInputs.flatMap(_.clientMessageId).toSet
               )
               _ <- ctx.forkTurn(
-                persistIfSession(resources, updatedState)
+                persistIfSession(resources, finalState)
                   .handleErrorWith(e =>
                     NebflowLogger.forName("nebflow.agent").warn(s"Persist session failed: ${e.getMessage}")
                   )
               )
               _ <- persistQueues(
                 state.sessionId,
-                updatedState.execution
+                finalState.execution
               ) // F2@tools-complete：drain 后快照队列（崩溃重放禁重复注入已消费队首）
               _ <- immEventIO
               _ <- mailEventIO // #939：mail 件逐件注入气泡（呈现面归属不因合并抹平）
@@ -1285,7 +1329,7 @@ private[agent] object AgentProcessing:
                 resources,
                 depth,
                 parentRef,
-                updatedState.copy(execution = updatedState.execution.copy(childReportSlot = None)),
+                finalState.copy(execution = finalState.execution.copy(childReportSlot = None)),
                 tc.replyTo
               )
             yield result

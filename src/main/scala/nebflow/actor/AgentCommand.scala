@@ -454,6 +454,18 @@ object AgentCommand:
      * 丢弃，冻结永不落地（wiring 实证）。
      */
     freezeAfter: Option[String] = None,
+    /**
+     * loop-guard v2 二期（作者裁定 ①）：小模型判「真循环」时经此携带回滚边界
+     * （messages 下标）——handler 在消息组装点截断 [boundary, end) 的循环轮次。
+     * None = 无回滚。安全栏（边界/深度/副作用）已在裁决腿校验。
+     */
+    loopRewindTo: Option[Int] = None,
+    /**
+     * loop-guard v2 二期（作者裁定 ①）：随回滚注入的继续消息（user 消息，
+     * 引导换策略或报告阻塞）。与 loopRewindTo 成对；None = 无注入。回滚与注入
+     * 都落 `loop-judge` 审计行（AgentProcessing handler）。
+     */
+    loopInjectMessage: Option[String] = None,
     delegatedTo: Map[String, io.circe.Json] = Map.empty
   ) extends AgentCommand
 
