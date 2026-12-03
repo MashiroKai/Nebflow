@@ -3105,7 +3105,7 @@ export default {
   'activity.newFolder': '新建文件夹',
   'activity.openFolder': '打开文件夹',
   'header.voiceOutput': '语音输出',
-  'header.scheduledTasks': '定时任务',
+  'header.scheduledTasks': '自动任务',
   'header.canvas': '看板',
   'header.newTask': '新建任务',
   'subagents.panelTitle': '子智能体',

@@ -340,6 +340,15 @@ export const CHECKS = [
   // 服务端回执收敛 / __seed 缝 / 显式拒绝出声）。帧名或选择器漂移即红。
   { name: 'todo-store-backend', profiles: ['frontend'], timeoutMs: 240_000,
     argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/todo-store-backend.spec.mjs', '--workers=1'] },
+  // todo-tiles-verify 对表批收尾登记（todo-split 六案按现行协议改写后三连跑
+  // 6/6 稳定，2026-12-03）：分家渲染（提醒面=自动任务面板 .v2-auto-shell，人待办
+  // 零混入）/ 胶囊读数翻面 / 四色方块读数与我的列表 listName 投影 / completeHumanTodo
+  // 全库 id 寻址闭环 / createHumanTodo 清单内联创建 / 详情面 updateHumanTodo 字段级
+  // patch / 手机圆钮入口与 Apple 面读数。旧帧名（listScheduledTasks 收件箱 /
+  // completeTodo / createScheduledTask）或旧选择器（.tfl-row / .tfl-filter-toggle）
+  // 回潮即红。
+  { name: 'todo-split', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/todo-split.spec.mjs', '--workers=1'] },
   // Pop 文件卡乐观打开接线闸（pop-optimistic-canvas 批 2026-11-18）：tab-first 时序 /
   // 环单源 / 取消真 abort / 失败可见 / 缓存 / 禁静默回落 ——「先加载、后建 tab」的回归
   // 只有浏览器里看得见，故把不变量做成静态判据，扩进既有闸体系（不新起第二套）。
