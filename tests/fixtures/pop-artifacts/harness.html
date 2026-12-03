@@ -494,6 +494,11 @@
           boxRatio: r.height > 0 ? +(r.width / r.height).toFixed(3) : 0,
           natRatio: nw && nh ? +(nw / nh).toFixed(3) : 0,
           type: media ? media.tagName.toLowerCase() : '',
+          src: media ? media.currentSrc : '',
+          readyState: media && 'readyState' in media ? media.readyState : null,
+          naturalWidth: media && 'naturalWidth' in media ? media.naturalWidth : null,
+          videoWidth: media && 'videoWidth' in media ? media.videoWidth : null,
+          errorCode: media && media.error ? media.error.code : null,
           controls: media && media.tagName === 'VIDEO' ? media.controls : null,
           // video-cover 批（2026-11-05）：封面是否在位 —— U3 的「播放键去哪了」
           // 断言按它分支（封面盖住原生控件条 ⇒ 播放键必须回到封面上方）。
