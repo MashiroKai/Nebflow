@@ -22,8 +22,9 @@ object FileModeView:
   /** 文件 mode 读数：POSIX 权限串 / Windows DACL 判定（紧 = "rw-------"）。 */
   def modeOf(p: Path): String =
     try PosixFilePermissions.toString(Files.getPosixFilePermissions(p))
-    catch case _: UnsupportedOperationException =>
-      if CredentialFileAcl.windowsTight(p) then "rw-------" else "<windows-dacl-not-tight>"
+    catch
+      case _: UnsupportedOperationException =>
+        if CredentialFileAcl.windowsTight(p) then "rw-------" else "<windows-dacl-not-tight>"
 
   /**
    * 目录 mode 读数：POSIX 权限串 / Windows 无目录收权面
@@ -46,8 +47,7 @@ object FileModeView:
     catch
       case _: UnsupportedOperationException =>
         val view = Files.getFileAttributeView(p, classOf[java.nio.file.attribute.AclFileAttributeView])
-        if view == null then
-          throw new UnsupportedOperationException(s"no ACL view to inject unreadable: $p")
+        if view == null then throw new UnsupportedOperationException(s"no ACL view to inject unreadable: $p")
         val withoutRead = java.util.EnumSet.copyOf(CredentialFileAcl.ownerPermissions)
         withoutRead.remove(java.nio.file.attribute.AclEntryPermission.READ_DATA)
         val owner = view.getOwner
@@ -63,4 +63,3 @@ object FileModeView:
             )
         )
 end FileModeView
-

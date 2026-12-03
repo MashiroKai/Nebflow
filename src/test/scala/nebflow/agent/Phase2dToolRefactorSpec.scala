@@ -199,7 +199,9 @@ class Phase2dToolRefactorSpec extends FunSuite:
       CoreProbe.allowed(mkDef("project-dispatcher"), isFlowNode = true, projectBoardSession = true, isDispatcher = true)
     assertEquals(
       dispatcherDelivered,
-      AgentCore.DispatcherFixedTools.filter(nebflow.core.tools.ToolRegistry.TOOL_MAP.contains) ++ mountToolFace + "TaskBoard",
+      AgentCore.DispatcherFixedTools.filter(
+        nebflow.core.tools.ToolRegistry.TOOL_MAP.contains
+      ) ++ mountToolFace + "TaskBoard",
       "dispatcher project 会话交付面 == 注册表过滤后的静态工具集（+ 全会话挂载请求件）"
     )
     assert(
@@ -254,7 +256,8 @@ class Phase2dToolRefactorSpec extends FunSuite:
     val delivered = CoreProbe.allowed(mkDef("Nebula"))
     assertEquals(
       delivered.size,
-      nebflow.FriendsSealKit.expectedNebulaSize(delivered) + (if delivered.contains("request_plugin_mount") then 1 else 0),
+      nebflow.FriendsSealKit.expectedNebulaSize(delivered) + (if delivered.contains("request_plugin_mount") then 1
+                                                              else 0),
       "交付面件数与机制集单点常量一致（经单一 helper 派生 constant − sealed?1:0，friendseal 2026-09-25；在飞 19 = 2026-09-18 18:18 令 +5 后值 +AgentFlow +Delegate；沿革：⑩ ListFriends +1、#145 −TransferFile、−Glob −Grep、promptgov 批 −Delegate[史实，已被取代]）"
     )
     assert(delivered.contains("SendMessage"), "新名进交付面（改名承重点：LLM 可见名）")

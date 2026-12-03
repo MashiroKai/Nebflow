@@ -28,10 +28,11 @@ object SpecCleanup:
       try
         os.remove.all(root)
         removed = true
-      catch case e: Throwable =>
-        last = Some(e)
-        clearReadOnlyRec(root)
-        if i < 5 then Thread.sleep(200L * i.toLong)
+      catch
+        case e: Throwable =>
+          last = Some(e)
+          clearReadOnlyRec(root)
+          if i < 5 then Thread.sleep(200L * i.toLong)
     if !removed then throw last.getOrElse(new java.io.IOException(s"removeTree failed: $root"))
 
   /** 放掉进程级文件句柄（幂等；无句柄时为 no-op）。 */

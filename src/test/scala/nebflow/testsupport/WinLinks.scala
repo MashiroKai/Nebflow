@@ -16,8 +16,12 @@ object WinLinks:
 
   def runMklinkJunction(link: Path, targetDir: Path): Unit =
     val pb = new ProcessBuilder(
-      "cmd.exe", "/c", "mklink", "/J",
-      link.toAbsolutePath.toString, targetDir.toAbsolutePath.toString
+      "cmd.exe",
+      "/c",
+      "mklink",
+      "/J",
+      link.toAbsolutePath.toString,
+      targetDir.toAbsolutePath.toString
     )
     pb.redirectErrorStream(true)
     val proc = pb.start()

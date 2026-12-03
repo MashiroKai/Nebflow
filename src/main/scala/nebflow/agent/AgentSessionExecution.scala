@@ -3694,10 +3694,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         agentDef.pluginMcpServers ++ nebflow.core.plugin.SessionPluginMounts.serverIdsFor(sessionId)
       )
     val ordinary = (withDelegateMail ++ pluginEngineGrant) -- nebflow.core.ask.AskSessions.AskExclusiveTools
-    if askGitViz then
-      nebflow.core.ask.AskSessions.GitVizAllowedTools
-    else if askSession then
-      nebflow.core.ask.AskSessions.AllowedTools
+    if askGitViz then nebflow.core.ask.AskSessions.GitVizAllowedTools
+    else if askSession then nebflow.core.ask.AskSessions.AllowedTools
     else ordinary + "request_plugin_mount"
 
   end buildAllowedToolSet
