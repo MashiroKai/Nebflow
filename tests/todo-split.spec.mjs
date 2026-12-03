@@ -1,22 +1,29 @@
 // todo-split.spec.mjs — 待办体系改版批（2026-10-31 作者令）前端验收（**入口收敛批
-// 2026-11-04 改写**：入口行与 #todo-page 退役，验收面整体迁到顶带待办胶囊）。
+// 2026-11-04 改写**：入口行与 #todo-page 退役；**2026-12-03 对表批 todo-tiles-verify
+// 再改写**：数据面协议与人待办承载面随 todo-ui-v2（5169d2ce6）对齐现行）。
 //
-// ⚠ 入口收敛批 todo-unify-entry-collapse 2026-11-04 的改写说明（不删测试）：
-//   原 ①②③④⑤⑥⑦ 的**意图逐条保留**（分家渲染 / 待办面读数与行集 / 闭环写帧 /
-//   收件箱跨会话 / 项目维度筛选 / 手机下钻），但承载面从「消息列表入口行 +
-//   #todo-page」换成「顶带胶囊 + 胶囊展开面板」：
-//   · 入口行 `.fm-todo-entry` 与 `#todo-page` 的 DOM 断言 ⇒ 改为**退役断言**
-//     （入口行零命中、页面无开合路径）——它们现在是该 spec 要防的回退点；
-//   · 页头计数 `#todo-page-count` ⇒ 胶囊计数节点（`.tfl-cap-faces` /
-//     `.tfl-capsule-count` / `.tfl-capsule-overdue`，展开时同一节点进面板头）；
-//   · 页面行 `.reminder-row` ⇒ 胶囊行 `.tfl-row`；分组固定序页签 ⇒ 分组 chips
-//     （project 投影）；打卡圆钮 `.reminder-circle` ⇒ 行尾完成钮 `.tfl-complete`；
-//   · 页内新建 `#todo-create-btn` ⇒ 面板右下角新建加号 `.tfl-fab-add`；
-//   · 手机 `pushPage('todo')` 下钻 ⇒ 胶囊在手机聊天根直接展开（无第二页面腿）。
+// ⚠ 2026-12-03 改写说明（不删测试）：原 ①②③④⑤⑥⑦ 的**意图逐条保留**
+//   （分家渲染 / 待办面读数与行集 / 闭环写帧 / 收件箱首拉 / 项目维度筛选 / 手机下钻），
+//   但帧与承载面按现行协议重锚：
+//   · 人待办真源 = **HumanTodo 全库面**（`listHumanTodos {includeCompleted:true}` →
+//     `humanTodoList {items}`；写 = createHumanTodo / updateHumanTodo / completeHumanTodo /
+//     uncompleteHumanTodo / deleteHumanTodo；全库按 id 寻址、行帧不带 sessionId）；
+//   · 自动任务真源 = **EventTask**（`listEventTasks` → `eventTaskList {tasks}`）——
+//     顶栏时钟浮层 #reminder-panel 现挂自动任务面板（todoV2Panel 的 .v2-auto-shell）；
+//   · 提醒徽标 `.reminder-badge` 仍由 ScheduledTask 读口喂（scheduled-task.js 现行
+//     代码路径：面板开合发 `listScheduledTasks`，超时 kind≠todo 计数）；
+//   · 桌面待办面 = 四色方块面板（todoTilesPanel）：首页方块 .td-card-* + 我的列表
+//     .td-list-row（listName 投影，取代旧 project chips）+ 清单行 .v2-row[data-todo-id]
+//     + 行尾完成钮 .v2-check（取代 .tfl-row / .tfl-complete / .tfl-fab-add / .tfl-chip-tag）；
+//   · 行内编辑 ⇒ 详情面（#td-detail-title + 保存），patch 帧只带变化字段；
+//   · 「跨会话收件箱」随 HumanTodo 全库化退役：行集断言改按「镜像行不入库面」的
+//     现行口径（ask-/perm- 镜像不属 HumanTodo 库，夹具不含；ScheduledTask 兼容
+//     摊行只在 scope:'all' 兼容腿入摊，本 spec 不喂该面）。
 //
-// 数据面 = WS 夹具（listScheduledTasks → scheduledTaskList；scope:'all' 回执
-//  跨会话聚合列表），零后端、零 sbt、零监听端口。
-// Run: node node_modules/@playwright/test/cli.js test tests/todo-split.spec.mjs
+// 数据面 = 有状态 WS 夹具后端（routeWebSocket 拦截，零后端、零 sbt、零监听端口），
+// 按 WsTasksWorkspaceHandlers 的 HumanTodo handler 口径处理写帧并回帧
+// （humanTodoCreated / Updated / Deleted），断言「帧 + 回执收敛」的完整闭环。
+// Run: npx playwright test tests/todo-split.spec.mjs
 
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
@@ -33,52 +40,62 @@ const MIME = {
 };
 
 const SID = 'todo-split-root';
-const OTHER_SID = 'todo-split-other';
 const T0 = Date.now();
+const H = 3600_000;
 
 test.use({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
 
-/** 单会话夹具（提醒面渲染源）：定时 2（即将触发 1 + 已超时 1）+ 人建待办 1 +
- *  周报打卡待办 1（缺卡 4）+ 待答镜像 1。 */
-function taskFixture() {
+/** 人待办夹具（HumanTodo 线上形状，与 HumanTodoModel 逐字段对齐）。
+ *  未完成 4（h1 逾期）+ 归档 1（h5，不计可见面）；
+ *  listName = 前端分组投影源（工作 / 生活）——取代旧 project chips 的分组维度。
+ *  ask-/perm- 镜像行不属 HumanTodo 库（humanTodoStore 只存人建待办）⇒ 夹具不含；
+ *  dueAt 全部落在今天内（-3h / +2h），方块「今天」读数不跨零点抖动。 */
+function humanTodosFixture() {
   return [
-    { id: 's1', content: '即将触发的定时任务', triggerAt: T0 + 3_600_000, enabled: true, triggered: false, kind: null },
-    { id: 's2', content: '已超时的定时任务', triggerAt: T0 - 3_600_000, enabled: true, triggered: false, kind: null },
-    { id: 'd1', content: '人建待办甲', triggerAt: T0 + 86_400_000, enabled: true, triggered: false, kind: 'todo', name: null, missCount: 0 },
-    { id: 'd2', content: '周报打卡待办', triggerAt: T0 + 86_400_000, enabled: true, triggered: false, kind: 'todo', name: 'weekly-report-42', missCount: 4 },
-    { id: 'a1', content: '[待答] 选哪个方案？ — worker-a', triggerAt: T0 + 86_400_000, enabled: true, triggered: false, kind: 'todo', name: 'ask-asknb-aaa111', missCount: 0 },
+    { id: 'h1', title: '已到期的人建待办', notes: null, listName: '生活', dueAt: T0 - 3 * H, completed: false, completedAt: null, pinned: false, createdAt: T0 - 20 * H, updatedAt: T0 - 20 * H },
+    { id: 'h2', title: '人建待办甲', notes: null, listName: '工作', dueAt: T0 + 2 * H, completed: false, completedAt: null, pinned: false, createdAt: T0 - 10 * H, updatedAt: T0 - 10 * H },
+    { id: 'h3', title: '周报打卡待办', notes: '缺卡 4 次', listName: '工作', dueAt: T0 + 2 * H, completed: false, completedAt: null, pinned: false, createdAt: T0 - 9 * H, updatedAt: T0 - 9 * H },
+    { id: 'h4', title: '生活清单的待办', notes: null, listName: '生活', dueAt: T0 + H, completed: false, completedAt: null, pinned: false, createdAt: T0 - 5 * H, updatedAt: T0 - 5 * H },
+    { id: 'h5', title: '已归档示例', notes: null, listName: '工作', dueAt: T0 - 26 * H, completed: true, completedAt: T0 - H, pinned: false, createdAt: T0 - 26 * H, updatedAt: T0 - H },
   ];
 }
 
-/** 跨会话收件箱夹具（scope:'all' 回执）：已到期 1 + 待决策 1 + 待批准 1 +
- *  计划 3（含一条其它会话、两条带项目标签）。逐行带 sessionId（行级寻址面）
- *  与 project（追加令①：项目维度分组/筛选）。
- *  胶囊读数（todoStore 契约：镜像行 ask-/perm- 不入人待办面）：
- *  未完成 = o1 + d1 + d2 + x1 = 4，逾期 = o1 = 1。 */
-function inboxFixture() {
+/** 自动任务夹具（EventTask 线上形状）：即将触发 1 + 已过点 1。
+ *  提醒面（#reminder-panel）= 自动任务面板，行集只含 EventTask，零人待办混入。 */
+function eventTasksFixture() {
   return [
-    { id: 'o1', content: '已到期的人建待办', triggerAt: T0 - 3_600_000, enabled: true, triggered: false, kind: 'todo', name: null, missCount: 0, sessionId: SID },
-    { id: 'a1', content: '[待答] 选哪个方案？ — worker-a', triggerAt: T0 + 86_400_000, enabled: true, triggered: false, kind: 'todo', name: 'ask-asknb-aaa111', missCount: 0, sessionId: SID },
-    { id: 'p1', content: '[待批准] Bash · 删除临时目录 — worker-a', triggerAt: T0 + 86_400_000, enabled: true, triggered: false, kind: 'todo', name: 'perm-permnb-bbb222', missCount: 0, sessionId: SID },
-    { id: 'd1', content: '人建待办甲', triggerAt: T0 + 86_400_000, enabled: true, triggered: false, kind: 'todo', name: null, missCount: 0, sessionId: SID, project: 'stand' },
-    { id: 'd2', content: '周报打卡待办', triggerAt: T0 + 86_400_000, enabled: true, triggered: false, kind: 'todo', name: 'weekly-report-42', missCount: 4, sessionId: SID, project: 'stand' },
-    { id: 'x1', content: '另一会话的待办', triggerAt: T0 + 86_400_000, enabled: true, triggered: false, kind: 'todo', name: null, missCount: 0, sessionId: OTHER_SID, project: 'DOSTEL' },
+    { id: 's1', title: '即将触发的自动任务', content: '即将触发的自动任务', kind: 'scheduled', status: 'running', nextTriggerAt: T0 + H },
+    { id: 's2', title: '已过点的自动任务', content: '已过点的自动任务', kind: 'scheduled', status: 'running', nextTriggerAt: T0 - H },
   ];
 }
 
-async function bootApp(page, { tasks = taskFixture(), inbox = inboxFixture(), viewport } = {}) {
+/** 定时任务夹具（ScheduledTask 线上形状，提醒徽标腿专用）：kind=null 两条（超时 1）。
+ *  徽标 = 已超时未触发 kind≠todo 计数（待办已从提醒徽标拆出，不计）。 */
+function scheduledTasksFixture() {
+  return [
+    { id: 'sk1', content: '即将触发的定时任务', triggerAt: T0 + H, enabled: true, triggered: false, kind: null },
+    { id: 'sk2', content: '已超时的定时任务', triggerAt: T0 - H, enabled: true, triggered: false, kind: null },
+  ];
+}
+
+/** 有状态 WS 夹具后端：HumanTodo 写帧按 WsTasksWorkspaceHandlers 口径处理并回帧
+ *  （缺失行回 error{msgType}）；EventTask / ScheduledTask 只供读口。 */
+async function bootApp(page, { viewport } = {}) {
   if (viewport) await page.setViewportSize(viewport);
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
     localStorage.setItem('nebflow_locale', 'zh-CN');
   });
-  let live = null;
   const captured = [];
-  /** 真源回执模拟（本 spec 轻量夹具）：`completeTodo` 帧被服务端接受后，
-   *  真源列表里该行即变 completed ⇒ 后续 scope:'all' 回执必须回禁行
-   *  （否则 todoStore 的去抖 refresh 会把已完成行拉回未完成态，行不会退场）。
-   *  与持久化票 persist2 的「完成 ⇒ 刷新后仍在已完成态」同语义。 */
-  const completedIds = new Set();
+  let live = null;
+  /** 真源回执模拟：`completeHumanTodo` 被接受 ⇒ 真源行置 completed ⇒ 后续
+   *  humanTodoList 回执必须回已完成态（否则 todoStore 的去抖 refresh 会把行
+   *  拉回未完成态，行不会退场）。与持久化票「完成 ⇒ 刷新后仍在已完成态」同语义。 */
+  const backend = { rows: humanTodosFixture(), createSeq: 0 };
+  const send = (obj) => live && live.send(JSON.stringify(obj));
+  const findRow = (id) => backend.rows.find((r) => r.id === id);
+  const errFrame = (msgType, message) => send({ type: 'error', msgType, message });
+
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
     let p = decodeURIComponent(url.pathname);
@@ -97,6 +114,7 @@ async function bootApp(page, { tasks = taskFixture(), inbox = inboxFixture(), vi
       return route.fulfill({ status: 404, body: 'not found' });
     }
   });
+
   await page.routeWebSocket(/\/ws/, (ws) => {
     live = ws;
     const sendConfig = () => ws.send(JSON.stringify({
@@ -107,39 +125,84 @@ async function bootApp(page, { tasks = taskFixture(), inbox = inboxFixture(), vi
       sessions: [{ id: SID, name: 'root', agentName: 'Nebula' }],
       folders: [], activeId: SID,
     }));
-    const sendTasks = () => ws.send(JSON.stringify({ type: 'scheduledTaskList', tasks }));
-    /** scope:'all' 回执按**真源当前态**回（completedIds 里的行带 completed:true）——
-     *  否则 todoStore 的去抖 refresh 会用未改态夹具把已完成行拉回可见面。 */
-    const sendInbox = () => ws.send(JSON.stringify({
-      type: 'scheduledTaskList',
-      scope: 'all',
-      tasks: inbox.map((t) => (completedIds.has(t.id) ? { ...t, completed: true, completedAt: Date.now() } : { ...t })),
-    }));
     sendConfig();
     sendSessions();
     ws.onMessage((raw) => {
-      let parsed;
-      try { parsed = JSON.parse(raw); } catch { return; }
-      captured.push(parsed);
-      if (parsed.type === 'getConfig') sendConfig();
-      else if (parsed.type === 'getSessions' || parsed.type === 'listSessions') sendSessions();
-      else if (parsed.type === 'listScheduledTasks') {
-        if (parsed.scope === 'all') sendInbox();
-        else sendTasks();
-      }
-      else if (parsed.type === 'completeTodo') {
-        // 写帧被接受 ⇒ 真源置 completed，并回 scheduledTaskCompleted（+ 重发
-        // 收件箱回执）；与后端「完成 ⇒ 刷新后仍在已完成态」同语义。
-        completedIds.add(parsed.id);
-        const row = inbox.find((t) => t.id === parsed.id);
-        ws.send(JSON.stringify({ type: 'scheduledTaskCompleted', task: row, completedAt: Date.now() }));
-        sendInbox();
-      }
-      else if (parsed.type === 'getPendingAsks') ws.send(JSON.stringify({ type: 'pendingAsksSnapshot', asks: [] }));
-      else if (parsed.type === 'getHistory') {
-        ws.send(JSON.stringify({
-          type: 'historyPage', sessionId: parsed.sessionId, messages: [], hasMore: false, offset: 0,
-        }));
+      let m;
+      try { m = JSON.parse(raw); } catch { return; }
+      captured.push(m);
+      switch (m.type) {
+        case 'getConfig': sendConfig(); break;
+        case 'getSessions': case 'listSessions': sendSessions(); break;
+        case 'getHistory':
+          ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: [], hasMore: false, offset: 0 }));
+          break;
+        case 'listHumanTodos': {
+          const rows = m.includeCompleted === false ? backend.rows.filter((r) => !r.completed) : backend.rows;
+          send({ type: 'humanTodoList', items: rows });
+          break;
+        }
+        case 'listEventTasks':
+          send({ type: 'eventTaskList', tasks: eventTasksFixture() });
+          break;
+        case 'listScheduledTasks':
+          // 单会话回执 = 提醒徽标腿（scheduled-task.js）；todoStore 只认 scope:'all'
+          // 兼容摊，这里不喂（人待办真源已迁 HumanTodo 全库面）。
+          send({ type: 'scheduledTaskList', scope: 'session', tasks: scheduledTasksFixture() });
+          break;
+        case 'createHumanTodo': {
+          const title = String(m.title ?? '').trim();
+          if (!title) { errFrame('createHumanTodo', 'title is required'); break; }
+          const now = Date.now();
+          const item = {
+            id: `srv-${++backend.createSeq}`, title,
+            notes: typeof m.notes === 'string' && m.notes.trim() ? m.notes.trim() : null,
+            listName: String(m.listName ?? '').trim() || '默认',
+            dueAt: Number.isFinite(m.dueAt) ? m.dueAt : null,
+            completed: false, completedAt: null, pinned: false,
+            createdAt: now, updatedAt: now,
+          };
+          backend.rows.push(item);
+          send({ type: 'humanTodoCreated', item });
+          break;
+        }
+        case 'updateHumanTodo': {
+          const row = findRow(m.id);
+          if (!row) { errFrame('updateHumanTodo', `Todo ${m.id} not found`); break; }
+          if (typeof m.title === 'string' && m.title.trim()) row.title = m.title.trim();
+          if (Object.prototype.hasOwnProperty.call(m, 'notes')) row.notes = m.notes == null ? null : String(m.notes);
+          if (typeof m.listName === 'string' && m.listName.trim()) row.listName = m.listName.trim();
+          if (Object.prototype.hasOwnProperty.call(m, 'dueAt')) row.dueAt = Number.isFinite(m.dueAt) ? m.dueAt : null;
+          row.updatedAt = Date.now();
+          send({ type: 'humanTodoUpdated', item: row });
+          break;
+        }
+        case 'completeHumanTodo': {
+          const row = findRow(m.id);
+          if (!row) { errFrame('completeHumanTodo', `Todo ${m.id} not found`); break; }
+          // 幂等：已完成沿用首次完成时刻（不重复写 done 痕）。
+          row.completed = true;
+          row.completedAt = row.completedAt ?? Date.now();
+          row.updatedAt = Date.now();
+          send({ type: 'humanTodoUpdated', item: row });
+          break;
+        }
+        case 'uncompleteHumanTodo': {
+          const row = findRow(m.id);
+          if (!row) { errFrame('uncompleteHumanTodo', `Todo ${m.id} not found`); break; }
+          row.completed = false;
+          row.completedAt = null;
+          row.updatedAt = Date.now();
+          send({ type: 'humanTodoUpdated', item: row });
+          break;
+        }
+        case 'deleteHumanTodo': {
+          backend.rows = backend.rows.filter((r) => r.id !== m.id);
+          send({ type: 'humanTodoDeleted', id: m.id });
+          break;
+        }
+        case 'getPendingAsks': ws.send(JSON.stringify({ type: 'pendingAsksSnapshot', asks: [] })); break;
+        default: break;
       }
     });
   });
@@ -148,12 +211,14 @@ async function bootApp(page, { tasks = taskFixture(), inbox = inboxFixture(), vi
     const s = (await import('/js/state.js')).default;
     return s.activeSessionId === rootSid && s.ws && s.ws.readyState === 1;
   }, SID, { timeout: 15000 });
+  // 首拉回执落库（渲染层挂载即惰性拉真源）。
+  await page.waitForFunction(async () => {
+    const { todoStore } = await import('/js/todoStore.js');
+    todoStore.init();
+    return todoStore.dataSource === 'backend' && todoStore.visibleItems().length === 4;
+  }, undefined, { timeout: 15000 });
   await page.waitForTimeout(300);
-  return {
-    captured,
-    sendTasks: (list) => live?.send(JSON.stringify({ type: 'scheduledTaskList', tasks: list })),
-    sendInbox: (list) => live?.send(JSON.stringify({ type: 'scheduledTaskList', tasks: list, scope: 'all' })),
-  };
+  return { captured, backend };
 }
 
 function watchErrors(page) {
@@ -170,18 +235,26 @@ function watchErrors(page) {
   return errors;
 }
 
-/** 打开待办面（入口收敛后 = 顶带胶囊；点开即展开面板）。 */
+const frames = (captured, type) => captured.filter((f) => f.type === type);
+
+/** 打开待办面（唯一入口 = 顶带待办胶囊；点开即岛形变为四色方块面板）。 */
 async function openTodoFace(page) {
-  const capsule = page.locator('#task-list .tfl-capsule');
+  const capsule = page.locator('#todo-island .tfl-capsule');
   await expect(capsule).toHaveCount(1);
   await expect(capsule).toBeVisible();
   await capsule.click();
-  await expect(page.locator('#task-list .tfl-card')).toHaveAttribute('data-state', 'open');
-  await expect(page.locator('#task-list .tfl-card')).toBeVisible();
-  return capsule;
+  await expect(page.locator('#todo-island')).toHaveAttribute('data-state', 'open');
+  await page.waitForSelector('#todo-island .td-grid', { timeout: 5000 });
 }
 
-test('①② 分家渲染 + 待办入口收敛：提醒面纯定时任务（徽标=超时 1），侧边栏 todo 槽退役，入口行退役，胶囊读数=4 待办 / 1 逾期', async ({ page }) => {
+/** 首页 → 点「全部」方块进清单视图（四色方块体系的清单行 .v2-row）。 */
+async function openDesktopAllList(page) {
+  await openTodoFace(page);
+  await page.locator('#todo-island .td-card-all').click();
+  await page.waitForSelector('#todo-island .v2-row[data-todo-id]', { timeout: 5000 });
+}
+
+test('①② 分家渲染 + 待办入口收敛：提醒面纯自动任务（徽标=超时 1），侧边栏 todo 槽退役，入口行退役，胶囊读数=4 待办 / 1 逾期', async ({ page }) => {
   const errors = watchErrors(page);
   await bootApp(page);
 
@@ -189,14 +262,18 @@ test('①② 分家渲染 + 待办入口收敛：提醒面纯定时任务（徽�
   await expect(page.locator('#todo-btn')).toHaveCount(0);
   await expect(page.locator('#panel-todo')).toHaveCount(0);
 
-  // 提醒面：只有两条定时任务，零待办行（分家语义不回退）。
+  // 提醒面（顶栏时钟浮层）= 自动任务面板：行集只有 EventTask 两条，零人待办行
+  // （分家语义不回退；人待办真源已迁 HumanTodo 全库面，不在本浮层）。
   await page.locator('#reminder-btn').click();
   await expect(page.locator('#reminder-panel')).toHaveClass(/open/);
-  const reminderRows = await page.locator('#reminder-panel .reminder-row').allTextContents();
-  expect(reminderRows.join('\n')).toContain('即将触发的定时任务');
-  expect(reminderRows.join('\n')).toContain('已超时的定时任务');
-  expect(reminderRows.join('\n')).not.toContain('人建待办甲');
-  expect(reminderRows.join('\n')).not.toContain('选哪个方案');
+  await page.waitForSelector('#reminder-panel .v2-auto-shell .v2-row[data-event-id]', { timeout: 5000 });
+  const autoRows = await page.locator('#reminder-panel .v2-auto-shell .v2-row[data-event-id]').allTextContents();
+  expect(autoRows.join('\n')).toContain('即将触发的自动任务');
+  expect(autoRows.join('\n')).toContain('已过点的自动任务');
+  expect(autoRows.join('\n')).not.toContain('人建待办甲');
+  expect(autoRows.join('\n')).not.toContain('已到期的人建待办');
+  // 小节头 = 「全部自动任务」+ 计数 2（自动任务面板现行口径）。
+  await expect(page.locator('#reminder-panel .v2-auto-shell .v2-sec-label')).toContainText('全部自动任务');
   await expect(page.locator('#reminder-btn .reminder-badge')).toHaveText('1');
   await page.screenshot({ path: join(SHOT_DIR, '01-reminder-face-scheduled-only.png') });
 
@@ -216,130 +293,137 @@ test('①② 分家渲染 + 待办入口收敛：提醒面纯定时任务（徽�
   expect(errors).toEqual([]);
 });
 
-test('③ 待办面（胶囊展开面板）：行集=人待办 4 行（镜像行不入），逾期行红字，分组 chips=stand/DOSTEL', async ({ page }) => {
+test('③ 待办面（四色方块面板）：方块读数=今天4/逾期1/全部4/已完成1，我的列表=工作/生活投影，逾期面只剩逾期行', async ({ page }) => {
   const errors = watchErrors(page);
   await bootApp(page);
   await openTodoFace(page);
 
-  // 行集：4 条人建待办（o1 已到期 + d1/d2 计划 + x1 跨会话）；ask-/perm-
-  // 镜像行按 todoStore 契约不入人待办面（唯一销账路 = ask/perm 终态）。
-  await expect(page.locator('#task-list .tfl-row')).toHaveCount(4);
-  await expect(page.locator('#task-list .tfl-row[data-id="a1"]')).toHaveCount(0);
-  await expect(page.locator('#task-list .tfl-row[data-id="p1"]')).toHaveCount(0);
+  // 四色方块读数（todoStore 派生：今天 = 今日到期未完成，逾期 = 过点未完成，
+  // 已完成 = 归档计数——夹具含 1 条归档行 h5，可见面不含它）。
+  await expect(page.locator('#todo-island .td-card-today .td-card-n')).toHaveText('4');
+  await expect(page.locator('#todo-island .td-card-overdue .td-card-n')).toHaveText('1');
+  await expect(page.locator('#todo-island .td-card-all .td-card-n')).toHaveText('4');
+  await expect(page.locator('#todo-island .td-card-completed .td-card-n')).toHaveText('1');
+  await expect(page.locator('#todo-island .td-sec-label')).toHaveText('我的列表');
 
-  // 逾期行 = 红字 due 读数（ReminderIsland 复刻：overdue 语言）。
-  await expect(page.locator('#task-list .tfl-row[data-id="o1"] .tfl-row-due-text.overdue')).toHaveCount(1);
-  await expect(page.locator('#task-list .tfl-row[data-id="d1"]')).toContainText('人建待办甲');
-  // 跨会话行（其它 sessionId）在人待办面照常可见（收件箱跨会话语义）。
-  await expect(page.locator('#task-list .tfl-row[data-id="x1"]')).toContainText('另一会话的待办');
+  // 我的列表 = listName 投影（工作 / 生活；归档行 h5 不加 open 计数）。
+  const listNames = (await page.locator('#todo-island .td-listcard .td-list-name').allTextContents()).map((s) => s.trim()).sort();
+  expect(listNames).toEqual(['工作', '生活']);
+  const listCounts = (await page.locator('#todo-island .td-listcard .td-list-count').allTextContents()).map((s) => s.trim()).sort();
+  expect(listCounts).toEqual(['2', '2']);
 
-  // 分组可读性 = project 投影 chips（stand / DOSTEL），行内组徽标在场。
-  await page.locator('#task-list .tfl-filter-toggle').click();
-  const chips = (await page.locator('#task-list .tfl-chip-tag').allTextContents()).map((s) => s.trim()).sort();
-  expect(chips).toEqual(['DOSTEL', 'stand']);
-  await expect(page.locator('#task-list .tfl-row[data-id="d2"] .tfl-row-badge')).toHaveText('stand');
+  // 逾期面（逾期方块进清单）：标题「逾期」、只剩逾期行 h1 —— 逾期语言由红面
+  // 方块 + 逾期清单承载（旧「行尾红字 due」档随 .tfl-row 面退役）。
+  await page.locator('#todo-island .td-card-overdue').click();
+  await page.waitForSelector('#todo-island .v2-row[data-todo-id]', { timeout: 5000 });
+  await expect(page.locator('#todo-island .td-header-title')).toHaveText('逾期');
+  await expect(page.locator('#todo-island .v2-row[data-todo-id]')).toHaveCount(1);
+  await expect(page.locator('#todo-island .v2-row[data-todo-id="h1"]')).toContainText('已到期的人建待办');
   await page.screenshot({ path: join(SHOT_DIR, '02-todo-capsule-panel.png') });
 
   expect(errors).toEqual([]);
 });
 
-test('④ 闭环：完成钮 ⇒ completeTodo 帧带行自身 sessionId；计数收敛 4→3；收件箱请求帧带 scope:all', async ({ page }) => {
+test('④ 闭环：完成钮 ⇒ completeHumanTodo 帧全库 id 寻址（无 sessionId）；行退场 + 计数收敛 4→3；首拉帧 = listHumanTodos{includeCompleted:true}', async ({ page }) => {
   const errors = watchErrors(page);
-  const harness = await bootApp(page);
-  await openTodoFace(page);
+  const { captured } = await bootApp(page);
+  await openDesktopAllList(page);
 
-  // 收件箱请求帧带 scope:'all'（跨会话聚合语义）。
-  const listFrame = harness.captured.find((m) => m.type === 'listScheduledTasks' && m.scope === 'all');
-  expect(listFrame).toBeTruthy();
+  // 首拉帧（原「收件箱请求帧带 scope:all」的现行口径）：HumanTodo 全库读口一发。
+  const pulls = frames(captured, 'listHumanTodos');
+  expect(pulls.length).toBeGreaterThanOrEqual(1);
+  expect(pulls[0]).toEqual({ type: 'listHumanTodos', includeCompleted: true });
 
-  // 跨会话行（x1，sessionId=other）行尾完成钮 ⇒ completeTodo 帧带行自身 sessionId。
-  // 完成 = 三段动画（0s 填绿 → +0.15 对勾 → +0.5 行淡出 → +0.8s 真落库），
-  // 故断言等「行退场 + 计数收敛」后再读帧，不用定时 sleep。
-  await page.locator('#task-list .tfl-row[data-id="x1"] .tfl-complete').click();
-  await expect(page.locator('#task-list .tfl-row[data-id="x1"]')).toHaveCount(0, { timeout: 5000 });
-  const doneFrame = harness.captured.find((m) => m.type === 'completeTodo');
-  expect(doneFrame).toBeTruthy();
-  expect(doneFrame.sessionId).toBe(OTHER_SID);
-  expect(doneFrame.id).toBe('x1');
+  // 行尾完成钮（.v2-check）⇒ completeHumanTodo {type,id}（全库按 id 寻址，
+  // 帧不带 sessionId）。完成 = 乐观退场 + 回执收敛，等「行退场」后再读帧。
+  await page.locator('#todo-island .v2-row[data-todo-id="h4"] .v2-check').click();
+  await expect(page.locator('#todo-island .v2-row[data-todo-id="h4"]')).toHaveCount(0, { timeout: 5000 });
+  await expect.poll(() => frames(captured, 'completeHumanTodo')).toEqual([{ type: 'completeHumanTodo', id: 'h4' }]);
 
-  // 本地乐观收敛：读数 4→3（胶囊与面板头是同一节点）。
-  await expect(page.locator('#task-list .tfl-row')).toHaveCount(3);
-  await expect(page.locator('#task-list .tfl-header-count .tfl-capsule-count')).toHaveText('3 待办');
+  // 本地乐观收敛：可见行 4→3；读数节点（胶囊与面板头同一节点）同步 3 待办。
+  await expect(page.locator('#todo-island .v2-row[data-todo-id]')).toHaveCount(3);
+  await expect(page.locator('#todo-island .tfl-capsule-count')).toHaveText('3 待办');
 
   expect(errors).toEqual([]);
 });
 
-test('⑤ 待办创建：面板加号内联创建 ⇒ createScheduledTask 帧带 kind:todo；乐观行落胶囊面，提醒面零混入', async ({ page }) => {
+test('⑤ 待办创建：清单视图加号内联创建 ⇒ createHumanTodo 帧带 title+listName+dueAt；乐观行落清单，自动任务面零混入', async ({ page }) => {
   const errors = watchErrors(page);
-  const harness = await bootApp(page);
-  await openTodoFace(page);
+  const { captured } = await bootApp(page);
+  await openDesktopAllList(page);
 
-  await page.locator('#task-list .tfl-fab-add').click();
-  const input = page.locator('#task-list .tfl-create-row .tfl-row-title-input');
+  await page.locator('#todo-island [data-td="toggle-add"]').click();
+  const input = page.locator('#td-inline-title');
   await expect(input).toBeVisible();
   await input.fill('写周报前三段');
+  // 默认预设 = 今天 20:00（dueAt 落帧；过 20:00 的时段兜底为 now+2h）。
   await input.press('Enter');
 
-  const createFrame = harness.captured.find((m) => m.type === 'createScheduledTask');
-  expect(createFrame).toBeTruthy();
-  expect(createFrame.kind).toBe('todo');
-  expect(createFrame.content).toBe('写周报前三段');
-  expect(createFrame.sessionId).toBe(SID);
+  const createFrames = frames(captured, 'createHumanTodo');
+  expect(createFrames).toHaveLength(1);
+  expect(createFrames[0].type).toBe('createHumanTodo');
+  expect(createFrames[0].title).toBe('写周报前三段');
+  expect(createFrames[0].listName).toBe('默认');
+  expect(Number.isFinite(createFrames[0].dueAt)).toBe(true);
 
-  // 乐观行落在胶囊面（4+1）；提醒面行集不变（纯定时任务 2 条）。
-  await expect(page.locator('#task-list .tfl-row')).toHaveCount(5);
-  await expect(page.locator('#task-list .tfl-header-count .tfl-capsule-count')).toHaveText('5 待办');
-  const reminderRows = await page.locator('#reminder-panel .reminder-row').allTextContents();
-  expect(reminderRows).toHaveLength(2);
-  expect(reminderRows.join('\n')).not.toContain('写周报前三段');
+  // 乐观行落在清单（4+1）；自动任务面行集不变（纯 EventTask 2 条，零混入）。
+  await expect(page.locator('#todo-island .v2-row[data-todo-id]')).toHaveCount(5);
+  await expect(page.locator('#todo-island .tfl-capsule-count')).toHaveText('5 待办');
+  await page.locator('#reminder-btn').click();
+  await expect(page.locator('#reminder-panel')).toHaveClass(/open/);
+  const autoRows = await page.locator('#reminder-panel .v2-auto-shell .v2-row[data-event-id]').allTextContents();
+  expect(autoRows).toHaveLength(2);
+  expect(autoRows.join('\n')).not.toContain('写周报前三段');
   await page.screenshot({ path: join(SHOT_DIR, '03-todo-inline-create.png') });
 
   expect(errors).toEqual([]);
 });
 
-test('⑦ 项目维度（追加令①②）：分组 chips 单选生效（行随滤）；行内编辑 ⇒ updateScheduledTask 帧带 content+project', async ({ page }) => {
+test('⑦ 清单维度（原项目维度）：我的列表单选生效（行随滤）；行内编辑 ⇒ 详情面保存 updateHumanTodo 字段级 patch；分组内新建带 listName', async ({ page }) => {
   const errors = watchErrors(page);
-  const harness = await bootApp(page);
+  const { captured } = await bootApp(page);
   await openTodoFace(page);
-  await page.locator('#task-list .tfl-filter-toggle').click();
 
-  // 分组 chips 由收件箱派生：DOSTEL / stand（升序；无 project 的行归 All 总条目）。
-  const chipTexts = (await page.locator('#task-list .tfl-chip-tag').allTextContents()).map((s) => s.trim()).sort();
-  expect(chipTexts).toEqual(['DOSTEL', 'stand']);
+  // 我的列表由 listName 投影：工作 / 生活（无 listName 的行归「默认」，本夹具无）。
+  const listNames = (await page.locator('#todo-island .td-listcard .td-list-name').allTextContents()).map((s) => s.trim()).sort();
+  expect(listNames).toEqual(['工作', '生活']);
 
-  // 点 stand ⇒ 只剩该项目 2 行；行内项目徽标在。
-  await page.locator('#task-list .tfl-chip-tag', { hasText: 'stand' }).click();
-  await expect(page.locator('#task-list .tfl-row')).toHaveCount(2);
-  await expect(page.locator('#task-list .tfl-row[data-id="x1"]')).toHaveCount(0);
+  // 点「生活」⇒ 只剩该清单 2 行；其它清单行不在视图。
+  await page.locator('#todo-island .td-list-row', { hasText: '生活' }).click();
+  await page.waitForSelector('#todo-island .v2-row[data-todo-id]', { timeout: 5000 });
+  await expect(page.locator('#todo-island .td-header-title')).toHaveText('生活');
+  await expect(page.locator('#todo-island .v2-row[data-todo-id]')).toHaveCount(2);
+  await expect(page.locator('#todo-island .v2-row[data-todo-id="h2"]')).toHaveCount(0);
 
-  // 回到 All（总条目）⇒ 恢复 4 行。
-  await page.locator('#task-list .tfl-chip-all').click();
-  await expect(page.locator('#task-list .tfl-row')).toHaveCount(4);
+  // 回全部 ⇒ 恢复 4 行。
+  await page.locator('#todo-island [data-td="back-home"]').click();
+  await page.locator('#todo-island .td-card-all').click();
+  await page.waitForSelector('#todo-island .v2-row[data-todo-id]', { timeout: 5000 });
+  await expect(page.locator('#todo-island .v2-row[data-todo-id]')).toHaveCount(4);
 
-  // 行内编辑（追加令②）：点行体进编辑 → 改标题 + Enter ⇒ updateScheduledTask
-  // 帧（字段级 patch：content + 未变的 project 不重发）+ 行就地更新。
-  await page.locator('#task-list .tfl-row[data-id="d1"] .tfl-row-main').click();
-  const edit = page.locator('#task-list .tfl-row[data-id="d1"] .tfl-row-title-input');
-  await expect(edit).toHaveValue('人建待办甲');
-  await edit.fill('人建待办甲（改版后）');
-  await edit.press('Enter');
+  // 行内编辑（详情面档）：点行体进详情 → 改标题 + 保存 ⇒ updateHumanTodo
+  // 字段级 patch（notes/listName/dueAt 未动 ⇒ 键缺席）+ 行就地更新。
+  await page.locator('#todo-island .v2-row[data-todo-id="h2"] [data-td="open-item"]').click();
+  const detailTitle = page.locator('#td-detail-title');
+  await expect(detailTitle).toHaveValue('人建待办甲');
+  await detailTitle.fill('人建待办甲（改版后）');
+  await page.locator('#todo-island [data-td="detail-save"]').click();
+  await expect.poll(() => frames(captured, 'updateHumanTodo')).toEqual([
+    { type: 'updateHumanTodo', id: 'h2', title: '人建待办甲（改版后）' },
+  ]);
+  await expect(page.locator('#todo-island .v2-row[data-todo-id="h2"] .v2-title')).toHaveText('人建待办甲（改版后）');
 
-  const updFrame = harness.captured.find((m) => m.type === 'updateScheduledTask');
-  expect(updFrame).toBeTruthy();
-  expect(updFrame.id).toBe('d1');
-  expect(updFrame.content).toBe('人建待办甲（改版后）');
-  expect(updFrame.sessionId).toBe(SID);
-  await expect(page.locator('#task-list .tfl-row[data-id="d1"] .tfl-row-title')).toHaveText('人建待办甲（改版后）');
-
-  // 分组内新建（stand 视图下）⇒ createScheduledTask 帧带 project=stand。
-  await page.locator('#task-list .tfl-chip-tag', { hasText: 'stand' }).click();
-  await page.locator('#task-list .tfl-fab-add').click();
-  const createInput = page.locator('#task-list .tfl-create-row .tfl-row-title-input');
-  await createInput.fill('stand 的新待办');
+  // 分组内新建（生活清单视图下）⇒ createHumanTodo 帧带 listName=生活。
+  await page.locator('#todo-island .td-hdr-btn[data-td="back-home"]').click();
+  await page.locator('#todo-island .td-list-row', { hasText: '生活' }).click();
+  await page.waitForSelector('#todo-island .v2-row[data-todo-id]', { timeout: 5000 });
+  await page.locator('#todo-island [data-td="toggle-add"]').click();
+  const createInput = page.locator('#td-inline-title');
+  await createInput.fill('生活清单的新待办');
   await createInput.press('Enter');
-  const createFrames = harness.captured.filter((m) => m.type === 'createScheduledTask' && m.content === 'stand 的新待办');
+  const createFrames = frames(captured, 'createHumanTodo').filter((f) => f.title === '生活清单的新待办');
   expect(createFrames).toHaveLength(1);
-  expect(createFrames[0].project).toBe('stand');
+  expect(createFrames[0].listName).toBe('生活');
   await page.screenshot({ path: join(SHOT_DIR, '05-todo-project-filter-edit.png') });
 
   expect(errors).toEqual([]);
