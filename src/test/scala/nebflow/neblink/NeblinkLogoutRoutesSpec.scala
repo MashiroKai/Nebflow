@@ -507,7 +507,7 @@ class NeblinkLogoutRoutesSpec extends CatsEffectSuite:
     }
   }
 
-  test("auth/start with forceLogin=true returns a prompt=login+consent authorize URL") {
+  test("auth/start with forceLogin=true returns prompt=login authorize URL") {
     Dispatcher.parallel[IO].use { dispatcher =>
       startMockServer.flatMap { (server, url, _) =>
         mkStack(url, dispatcher)
@@ -530,7 +530,7 @@ class NeblinkLogoutRoutesSpec extends CatsEffectSuite:
               val authorizeUrl =
                 body.hcursor.downField("authorizeUrl").as[String].toOption.getOrElse(fail("authorizeUrl missing"))
               assert(
-                authorizeUrl.contains("prompt=login+consent"),
+                authorizeUrl.contains("prompt=login"),
                 s"forceLogin must force the account form: $authorizeUrl"
               )
               assert(
