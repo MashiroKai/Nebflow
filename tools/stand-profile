@@ -37,16 +37,22 @@ exec python3 "$0" "$@"
 #
 # 数据根解析顺序（同 stand-recall）：--data-root 旗标 > STAND_DATA_ROOT env > ~/.stand。
 #
-# 零第三方依赖：Python3 标准库（argparse/re/fcntl/json/pathlib/datetime）。
+# 零第三方依赖：Python3 标准库；Windows 使用 msvcrt，POSIX 使用 fcntl。
 
 import argparse
-import fcntl
 import json
 import os
 import re
 import sys
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
+# Windows 锁定首字节，POSIX 使用 flock；锁均只保护决策号分配器。
 
 CERTIFICATES = ("verified", "supported", "contradicted", "insufficient")
 SOURCES = ("explicit", "inferred")
@@ -157,8 +163,13 @@ def load_dim(path):
 
 
 def find_dim(args, dim_id):
-    ns, _, _ = dim_id.partition(".")
-    for f in db_root(args).glob(f"{ns}/*.md"):
+    # IDs are namespace.axis; field names are selected with --field and may
+    # themselves contain dots. Resolve by scanning namespace files rather than
+    # treating the entire remainder as a filename (e.g. A2-autonomy.md).
+    ns, sep, _ = dim_id.partition(".")
+    if not sep:
+        return None, None, None
+    for f in (db_root(args) / ns).glob("*.md"):
         fm, body = load_dim(f)
         if fm and fm.get("dim") == dim_id:
             return f, fm, body
@@ -377,7 +388,15 @@ def cmd_decide(args):
     dec_path = db_root(args) / "_decisions.md"
     dec_path.parent.mkdir(parents=True, exist_ok=True)
     with open(dec_path, "a+", encoding="utf-8") as fh:
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        if os.name == "nt":
+            fh.seek(0)
+            if fh.tell() == 0:
+                fh.write("\n")
+                fh.flush()
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
         fh.seek(0)
         content = fh.read()
         nums = [int(n) for n in DLINE_RE.findall(content)]
@@ -397,7 +416,11 @@ def cmd_decide(args):
         fh.write(line)
         fh.flush()
         os.fsync(fh.fileno())
-        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        if os.name == "nt":
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
     if not contradicted:
         quote_short = args.quote if len(args.quote) <= QUOTE_MAX else args.quote[:QUOTE_MAX] + "…"
