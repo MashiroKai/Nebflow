@@ -66,6 +66,9 @@ object AskSessions:
   val AllowedTools: Set[String] =
     AskExclusiveTools ++ Set("Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash")
 
+  /** GitViz Ask extends the closed Canvas Ask face only with its two scoped handoff tools. */
+  val GitVizAllowedTools: Set[String] = AllowedTools ++ Set("gitviz_graph", "gitviz_handoff")
+
   /**
    * Resolve only registered bindings; other roles retain their existing cwd selection.
    *

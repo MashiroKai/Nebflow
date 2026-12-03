@@ -54,15 +54,19 @@ class NeblinkEnrollPairingRouteSpec extends CatsEffectSuite:
 
   private var tmpDir: java.nio.file.Path = null
   private var savedRoot: os.Path = scala.compiletime.uninitialized
+  private var savedAllowOverride: Option[Boolean] = None
 
   override def beforeEach(context: BeforeEach): Unit =
     super.beforeEach(context)
     savedRoot = PathUtil.dataRoot
+    savedAllowOverride = EnrollGuard.explicitAllowOverrideForTests
+    EnrollGuard.explicitAllowOverrideForTests = Some(false)
     tmpDir = Files.createTempDirectory("nb-pair-route-spec")
     PathUtil.setDataRoot(os.Path(tmpDir, os.pwd))
 
   override def afterEach(context: AfterEach): Unit =
     PathUtil.setDataRoot(savedRoot)
+    EnrollGuard.explicitAllowOverrideForTests = savedAllowOverride
     os.remove.all(os.Path(tmpDir, os.pwd))
     super.afterEach(context)
 

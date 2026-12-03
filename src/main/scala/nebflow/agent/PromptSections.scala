@@ -775,10 +775,21 @@ External executors receive the task text only — no platform tools or plugins a
       "NEBFLOW_DATA_ROOT" -> nebflow.shared.PathUtil.dataRoot.toString
     )
     // 无 return 的早退(DisableSyntax.noReturns):脚本异常 ⇒ None ⇒ 与解析失败同样回落 template
+    //
+    // Windows bash 解析（debt-scala-final 批 2026-12-03）：裸 `os.proc("bash", …)`
+    // 在 Windows 上两连败——① PATH 未必有 bash（CreateProcess 找不到 ⇒ IOException）；
+    // ② 脚本路径是反斜杠形态（os.Path.toString 直通 nio），bash 把 `\` 当转义符 ⇒
+    // 脚本打不开。修法与 ShellSession 同源：解析链复用 [[ShellSession.resolvedBashPath]]
+    // （bundled MinGit 优先），脚本路径换 MSYS 安全的正斜杠形态。POSIX 零变化
+    // （resolvedBashPath 恒为 "bash"，无反斜杠可替换）。
+    val isWindowsShell = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+    val bashBin =
+      if isWindowsShell then nebflow.core.tools.ShellSession.resolvedBashPath else "bash"
+    val scriptArg = script.toString.replace('\\', '/')
     val result =
       try
         Some(
-          os.proc("bash", script.toString)
+          os.proc(bashBin, scriptArg)
             .call(cwd = os.pwd, env = envVars, check = false)
             .out
             .text()

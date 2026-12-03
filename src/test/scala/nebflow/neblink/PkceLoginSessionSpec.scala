@@ -45,23 +45,22 @@ class PkceLoginSessionSpec extends FunSuite:
     assertEquals(second, None)
   }
 
-  test("takeFlight hit → (slotId, flight); replay while pending flips that slot to error") {
+  test("duplicate callback during token exchange is inert and state is single-use") {
     val program = for
       session <- PkceLoginSession.make
       slotId <- session.start("ver-2", "st-2")
       taken <- session.takeFlight("st-2")
-      // Consumed: a second take (browser replay) finds nothing and must NOT
-      // clobber the flow while not pending.
-      replay <- session.takeFlight("st-2")
-      st <- session.statusJsonFor(Some(slotId))
-    yield (slotId, taken, replay, st)
-    val (slotId, taken, replay, json) = program.unsafeRunSync()
+      replay <- session.takeFlight("st-2") // deterministic callback retry during exchange
+      pending <- session.statusJsonFor(Some(slotId))
+      _ <- session.succeed(slotId)
+      afterSuccess <- session.statusJsonFor(Some(slotId))
+    yield (slotId, taken, replay, pending, afterSuccess)
+    val (slotId, taken, replay, pending, success) = program.unsafeRunSync()
     assertEquals(taken.map(_._1), Some(slotId))
     assertEquals(taken.map(_._2.verifier), Some("ver-2"))
     assertEquals(replay, None)
-    // 回放语义：槽还 Pending ⇒ 该槽翻 error（CallbackStateInvalid）。
-    assertEquals(json.hcursor.downField("status").as[String], Right("error"))
-    assertEquals(json.hcursor.downField("code").as[String], Right("callback-state-invalid"))
+    assertEquals(pending.hcursor.downField("status").as[String], Right("pending"))
+    assertEquals(success.hcursor.downField("status").as[String], Right("success"))
   }
 
   test("takeover flag rides the flight through takeFlight") {

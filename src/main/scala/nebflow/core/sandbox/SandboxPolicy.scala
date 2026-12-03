@@ -367,9 +367,18 @@ object SandboxPolicy:
   /**
    * contain 检查（§A.3）：NIO startsWith 是逐段比较——天然带分隔符边界，
    * 防 /foo/bar-baz 伪匹配 /foo/bar。两侧都必须先 canonicalize。
+   *
+   * 全盘根吸收臂（Windows 读宽批 2026-12-03）：「readableRoots 恒为全盘根 `/`」
+   * 的 nio 形态在 Windows 上是**当前盘盘根**（`os.Path("/")` → `D:\`，零名段绝对
+   * 根）。多盘主机上数据根在 C:\ ⇒ `D:\` 不 contain `C:\…`，作者 2026-09-06 的
+   * 「读面全盘」裁定被当前盘截断（GlobTool/GrepTool 读闸在跨盘根上误拒）。零名段
+   * 绝对根 = 「全盘」标记 ⇒ 吸收任意绝对目标。POSIX 上 `/` 本就 absorb 一切绝对
+   * 路径（startsWith `/` 恒真）⇒ 该臂在 POSIX 是恒等重述、零行为变化。写面不可达：
+   * writableRoots 派生恒为具体目录（workspace/数据根/tmp），永不产生盘根形态。
    */
   def contains(root: Path, target: Path): Boolean =
-    target.equals(root) || target.startsWith(root)
+    target.equals(root) || target.startsWith(root) ||
+      (root.getNameCount == 0 && root.isAbsolute && target.isAbsolute)
 
 end SandboxPolicy
 

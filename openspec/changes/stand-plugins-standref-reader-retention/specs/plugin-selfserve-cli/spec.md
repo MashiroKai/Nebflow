@@ -20,7 +20,7 @@ GIVEN a pointer-managed plugin with at least two version trees WHEN the CLI roll
 GIVEN a reader has resolved the pointer target to an old version-tree path WHEN the CLI performs any number of switch rounds — including installs beyond the keep window with retirement ledger clocks aged past any grace period, and a rollback round THEN every round appends only retire events to the ledger, no tree is renamed or deleted (no `.trash-` name appears, the number of version trees only grows), and the reader completes its open-and-read of the originally resolved path byte-for-byte; GIVEN the migrated real directory WHEN any switch runs THEN it stays in place with its retirement recorded.
 
 #### Scenario: [PLUGIN-SELFSERVE-SCN-017] Concurrent flips are atomic for readers
-GIVEN readers continuously reading the sidecar and its named target WHILE the CLI replaces the pointer repeatedly THEN no reader observes an absent sidecar, a torn pointer, or a missing target, and the overwhelming majority of flips complete under bounded retry.
+GIVEN readers continuously reading the sidecar and its named target WHEN the CLI replaces the pointer repeatedly THEN no reader observes an absent sidecar, a torn pointer, or a missing target, and the overwhelming majority of flips complete under bounded retry.
 
 ### Requirement: [PLUGIN-SELFSERVE-REQ-005] Maintenance preview refuses deletion; supported legacy recovery in the rollback contract
 

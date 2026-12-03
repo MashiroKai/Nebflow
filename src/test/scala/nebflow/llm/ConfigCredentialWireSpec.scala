@@ -71,7 +71,9 @@ class ConfigCredentialWireSpec extends FunSuite:
       }
       assertEquals(missingError.getMessage, "Credential reference is missing")
       val file = (root / "secrets" / ref.stripPrefix("secret:")).toNIO
-      Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("---------"))
+      // unreadable 夹具单源（testsupport.FileModeView）：POSIX = 000；Windows =
+      // owner-ALLOW 缺 READ_DATA 的 DACL（读被拒 = unreadable 语义同向）。
+      nebflow.testsupport.FileModeView.makeUnreadable(file)
       val denied = intercept[IllegalStateException] {
         ConfigCredentialStore.resolveManaged(root, ref, "wire-test")
       }

@@ -42,6 +42,9 @@ private[cli] object TokenPrint extends CliSubcommand:
   def description = "Mint a one-time console ticket (break-glass entry; printed once, never logged)"
   def params = Nil
 
+  private[cli] def ticketUrl(port: Int, ticket: String): String =
+    s"http://127.0.0.1:$port/?ticket=$ticket"
+
   def run(ctx: CliContext): IO[CliResult] =
     ctx.client match
       case None => IO.pure(CliResult.error("Gateway not running — a console ticket needs the live gateway"))
@@ -51,15 +54,16 @@ private[cli] object TokenPrint extends CliSubcommand:
           val expiresIn = json.hcursor.downField("expiresInSec").as[Long].toOption.getOrElse(0L)
           if ticket.isEmpty then IO.pure(CliResult.error("Gateway returned no ticket"))
           else
-            IO.pure(
+            GatewayClient.readPort.map { port =>
               CliResult.Text(
                 List(
-                  "One-time console ticket (paste it into the sign-in card, or open /?ticket=<ticket>):",
+                  "One-time console ticket (paste it into the sign-in card, or open the URL below):",
                   ticket,
+                  ticketUrl(port, ticket),
                   s"(valid for ${expiresIn}s; single use — it is destroyed on first redemption)"
                 )
               )
-            )
+            }
         }
 
 end TokenPrint

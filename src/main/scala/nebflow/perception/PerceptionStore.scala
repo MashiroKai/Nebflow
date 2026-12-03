@@ -239,7 +239,7 @@ object PerceptionStore:
   /** Replace through a same-directory, owner-only file, so the target path is never followed. */
   private[perception] def replacePrivate(jp: JPath, bytes: Array[Byte]): Unit =
     val parent = jp.getParent
-    val tmp = Files.createTempFile(parent, s".${jp.getFileName.toString}.", ".tmp", filePerms)
+    val tmp = Files.createTempFile(parent, s".${jp.getFileName.toString}.", ".tmp", filePerms*)
     try
       val ch =
         Files.newByteChannel(tmp, java.util.Set.of(StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING))
@@ -266,18 +266,33 @@ object PerceptionStore:
   /** CREATE_NEW with 0600 from the first byte (mode from the creation attribute). */
   private[perception] def writePrivateNew(jp: JPath, bytes: Array[Byte]): Unit =
     val opts = java.util.Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-    val ch = Files.newByteChannel(jp, opts, filePerms)
+    val ch = Files.newByteChannel(jp, opts, filePerms*)
     try ch.write(java.nio.ByteBuffer.wrap(bytes))
     finally ch.close()
   end writePrivateNew
 
-  private def filePerms: java.nio.file.attribute.FileAttribute[java.util.Set[PosixFilePermission]] =
-    PosixFilePermissions.asFileAttribute(
-      java.util.Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
-    )
+  /**
+   * Creation attributes for owner-only files. POSIX hosts get 0600 from the
+   * creation attribute; Windows has no POSIX view — passing the attribute
+   * there throws `UnsupportedOperationException` at the provider (which made
+   * every private write fail on unprivileged Windows, debt-scala-final 批
+   * 2026-12-03), so the attribute list is empty and the narrowing is done by
+   * [[restrictFile]] ([[nebflow.core.CredentialFileAcl.restrict]] 的 Windows
+   * DACL 腿) after the bytes land.
+   */
+  private def filePerms: Array[java.nio.file.attribute.FileAttribute[?]] =
+    if nebflow.core.CredentialFileAcl.isWindows(nebflow.core.CredentialFileAcl.currentOsName) then Array.empty
+    else
+      Array(
+        PosixFilePermissions.asFileAttribute(
+          java.util.Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
+        )
+      )
 
   def restrictFile(p: JPath): Unit =
-    try Files.setPosixFilePermissions(p, Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE).asJava)
+    // CredentialFileAcl 单源：POSIX = chmod 600；Windows = owner-only DACL 梯
+    // （旧实现 setPosixFilePermissions 在 Windows 是无视图异常 + 吞掉 ⇒ 文件从未收权）。
+    try nebflow.core.CredentialFileAcl.restrict(p)
     catch case _: Throwable => ()
 
   def restrictDir(p: Path): Unit =

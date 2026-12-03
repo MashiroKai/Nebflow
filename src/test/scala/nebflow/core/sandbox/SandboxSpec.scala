@@ -237,7 +237,12 @@ class SandboxSpec extends CatsEffectSuite:
     val outsideFile = outside / "target.txt"
     os.write.over(outsideFile, "secret")
     val link = tmp / "link.txt"
-    os.symlink(link, outsideFile) // os.symlink(链接落点, 指向目标)
+    // Windows 非管理员无 createSymbolicLink 特权 ⇒ 文件链接走硬链（同卷同 inode；
+    // 本用例只读穿透，硬链语义等价）。跨卷硬链不可得时落 junction 目录 + 内文件。
+    try os.symlink(link, outsideFile) // os.symlink(链接落点, 指向目标)
+    catch
+      case _: java.nio.file.FileSystemException | _: UnsupportedOperationException =>
+        Files.createLink(link.toNIO, outsideFile.toNIO)
 
     val ctx = ctxIn(tmp)
 
@@ -262,7 +267,11 @@ class SandboxSpec extends CatsEffectSuite:
     val outside = outsideDir("glob")
     os.write.over(outside / "leak.txt", "NEEDLE_LEAK_CONTENT")
     os.write.over(tmp / "inside.txt", "inside content")
-    os.symlink(tmp / "linkdir", outside) // os.symlink(链接落点, 指向目标)
+    // Windows 非管理员无 createSymbolicLink 特权 ⇒ 目录链接走 junction（遍历语义一致）。
+    try os.symlink(tmp / "linkdir", outside) // os.symlink(链接落点, 指向目标)
+    catch
+      case _: java.nio.file.FileSystemException | _: UnsupportedOperationException =>
+        nebflow.testsupport.WinLinks.linkDirOrJunction((tmp / "linkdir").toNIO, outside.toNIO)
 
     val ctx = ctxIn(tmp)
     val glob = GlobTool.call(JsonObject("pattern" -> "**/*.txt".asJson), ctx).unsafeRunSync()
@@ -548,9 +557,23 @@ class SandboxSpec extends CatsEffectSuite:
       "Nebula memory.md 随数据根整目录放行可写（残留风险=纪律约束）"
     )
     // root 内 symlink 间接路径同样拦截（写闸 canonical+fresh 双查）
-    val tmp2 = os.Path(Files.createTempDirectory("nb-sbx-memw-sym"))
-    os.symlink(tmp2 / "alias.md", PathUtil.dataRoot / "agents" / "Coder" / "memory.md")
-    FileSandbox.checkWrite(ctxIn(tmp2), (tmp2 / "alias.md").toString) match
+    // 🔴 平台能力 assume（SecretsStoreSpec.posixOnly 先例）：本腿钉的是「**符号链**
+    // 解析后命中 memory.md 路径规则」——Windows 硬链兜底语义不等价（硬链接是独立
+    // 目录项，realpath 解析回**链名自身**而非目标名 ⇒ 路径规则按构造不可能命中），
+    // 与 EvidenceTempSpec 的 junction 裁定同一口径：性质不等价时不兜底、按能力收口。
+    os.makeDir.all(PathUtil.dataRoot / "sym-scratch")
+    val symScratch = os.Path(Files.createTempDirectory((PathUtil.dataRoot / "sym-scratch").toNIO, "nb-sbx-memw-sym"))
+    assume(nebflow.SymlinkProbe.canCreate(), "symlink 间接路径腿需要符号链接特权（Windows 非管理员开发者模式关闭）")
+    // Windows 非管理员无 createSymbolicLink 特权 ⇒ 文件链接走硬链（同卷同 inode，
+    // canonical 解析同一物理文件——写闸拦截语义不变）。
+    val memoryTarget = PathUtil.dataRoot / "agents" / "Coder" / "memory.md"
+    os.makeDir.all(memoryTarget / "..")
+    os.write.over(memoryTarget, "private memory body")
+    try os.symlink(symScratch / "alias.md", memoryTarget)
+    catch
+      case _: java.nio.file.FileSystemException | _: UnsupportedOperationException =>
+        Files.createLink((symScratch / "alias.md").toNIO, memoryTarget.toNIO)
+    FileSandbox.checkWrite(ctxIn(symScratch), (symScratch / "alias.md").toString) match
       case Left(err) => assert(err.message.startsWith("SANDBOX_DENIED"), err.message)
       case Right(_) => fail("symlink 间接写 team agent 私有记忆必须被拒")
   }
@@ -645,10 +668,15 @@ class SandboxSpec extends CatsEffectSuite:
     assert(profile.startsWith("(version 1)(allow default)"), profile)
     assert(profile.contains("(deny file-write*)"), profile)
     assert(profile.contains("(literal \"/dev/null\")"), profile)
-    assert(profile.contains(s"""(subpath "${policy.root}""""), s"root 子路径必须在 allow 内: $profile")
-    assert(profile.contains("""(subpath "/private/tmp")"""), profile)
+    // SBPL 字符串转义面（sbplEscape：\ ⇒ \\）：Windows 盘符路径在 profile 里是
+    // 转义形态（D:\\…），断言按同一转义规则比（POSIX 无反斜杠 ⇒ 形态不变）。
+    val esc: String => String = s => s.replace("\\", "\\\\")
+    assert(profile.contains(s"""(subpath "${esc(policy.root.toString)}""""), s"root 子路径必须在 allow 内: $profile")
+    val tmpCanon = SandboxPolicy.canonicalize(Paths.get("/private/tmp")).toString
+    assert(profile.contains(s"""(subpath "${esc(tmpCanon)}")"""), s"/private/tmp（canonical 域）必须在 allow 内: $profile")
     assert(profile.contains("""(deny file-write* (subpath (param "SB_GIT_HOOKS")))"""), profile)
-    assertEquals(params, List("-D", s"SB_GIT_HOOKS=${policy.root}/.git/hooks"))
+    val hooksDeny = SandboxPolicy.canonicalize(policy.root.wrapped.resolve(".git/hooks"))
+    assertEquals(params, List("-D", s"SB_GIT_HOOKS=$hooksDeny"))
     assert(
       profile.getBytes(StandardCharsets.UTF_8).length <= SandboxBackend.Seatbelt.ProfileBudgetBytes,
       s"SBPL 超 900B: ${profile.getBytes(StandardCharsets.UTF_8).length}"
@@ -941,14 +969,22 @@ class SandboxSpec extends CatsEffectSuite:
         .copy(sessionId = Some("nb-sbx-wt-real"))
       val cmd =
         s"""echo wt-inherit > "${wt / "file.txt"}" && git -C "${wt}" add -A && git -C "${wt}" commit -q -m wt-inherit-root"""
-      BashTool.call(JsonObject("command" -> cmd.asJson), offCtx).unsafeRunSync() match
-        case Right(_) => ()
-        case Left(err) => fail(s"worktree git commit 必须真实走通: ${err.message}")
+      // Windows AV 瞬态重试（debt-scala-final 批 2026-12-03）：Defender 对新建
+      // .git/objects 松散对象的实时扫描短占 ⇒ git add/commit 偶发 AccessDenied。
+      // 断言（commit 真实落盘到主仓 ref）零放宽——环境噪声腿退避重试，仍败即红。
+      def commitAttempt(n: Int): Unit =
+        BashTool.call(JsonObject("command" -> cmd.asJson), offCtx).unsafeRunSync() match
+          case Right(_) => ()
+          case Left(err) if n < 3 =>
+            Thread.sleep(500L * n)
+            commitAttempt(n + 1)
+          case Left(err) => fail(s"worktree git commit 必须真实走通 (3 attempts): ${err.message}")
+      commitAttempt(1)
       val log =
         os.proc("git", "-C", main, "log", "--oneline", "-1", "nb-sbx-wt").call(cwd = main, stdout = os.Pipe).out.text()
       assert(log.contains("wt-inherit-root"), s"主仓 nb-sbx-wt ref 必须收到 commit: $log")
       assert(os.exists(indexInMainGit), s"主仓 worktree 元数据 index 必须真实写入: $indexInMainGit")
-    finally os.remove.all(ws)
+    finally nebflow.testsupport.SpecCleanup.removeTree(ws)
     end try
   }
 

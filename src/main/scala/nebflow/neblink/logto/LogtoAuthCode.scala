@@ -105,22 +105,10 @@ object LogtoAuthCode:
    * re-login chain loses its token source — see [[refreshTokenRequest]] and
    * `LogtoSilentRelogin` for the explicit degradation.
    *
-   * `prompt` is retained UNCHANGED (default "consent"; the switch-account
-   * entry passes "login consent"). The historical rationale for `consent`
-   * is now MOOT — it used to be required because this Logto build silently
-   * dropped `offline_access` from a grant whose authorize request omitted it
-   * (real-chain probe, qa e2e 2026-08-28, 5 controlled experiments: baseline,
-   * `alwaysIssueRefreshToken=true` and a zero-history fresh account all
-   * granted "openid" only; with prompt=consent the grant became
-   * "openid offline_access" + refresh_token). `offline_access` is gone, so
-   * there is no refresh-token invariant left for the prompt to protect. It
-   * stays because (a) O5's change surface is the scope list only — editing
-   * the prompt list is a separate UX decision with its own regression risk,
-   * and (b) the shipped UX depends on it: `consent` on the low-frequency
-   * browser login path, and `login` forces the hosted sign-in page even when
-   * the browser's Logto SSO session is alive (switch-account form). Both
-   * values are legal space-separated OIDC prompt lists (RFC 6749-bis /
-   * Core §3.1.2.1). Do NOT read `prompt=consent` as a refresh-token guard.
+   * `prompt=login` forces the identity provider's interactive login page even
+   * when the browser has an existing SSO session. It is a standard OIDC prompt
+   * value supported by this Logto integration; omit `consent` to avoid adding
+   * an unnecessary authorization-confirmation screen.
    *
    * `uiLocales` (BYUI handoff, 2026-09-09): optional OIDC standard
    * `ui_locales` hint so the hosted page renders in the CLIENT's UI
@@ -159,7 +147,7 @@ object LogtoAuthCode:
     redirectUri: String,
     codeChallenge: String,
     state: String,
-    prompt: String = "consent",
+    prompt: String = "login",
     uiLocales: String = "",
     directSignIn: String = ""
   ): String =
@@ -170,11 +158,13 @@ object LogtoAuthCode:
             "client_id" -> clientId,
             "redirect_uri" -> redirectUri,
             "response_type" -> "code",
-            "scope" -> "openid email profile",
-            "code_challenge" -> codeChallenge,
-            "code_challenge_method" -> "S256",
-            "state" -> state
+            "scope" -> "openid email profile"
           ) ++ (if prompt.nonEmpty then Seq("prompt" -> prompt) else Seq.empty)
+            ++ Seq(
+              "code_challenge" -> codeChallenge,
+              "code_challenge_method" -> "S256",
+              "state" -> state
+            )
             ++ (if uiLocales.nonEmpty then Seq("ui_locales" -> uiLocales) else Seq.empty)
             ++ (if directSignIn.nonEmpty then Seq("direct_sign_in" -> directSignIn) else Seq.empty)
         )*
