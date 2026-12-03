@@ -329,19 +329,7 @@ object WeixinIlinkScanBind:
     try process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS) && process.exitValue() == 0
     finally if process.isAlive then process.destroyForcibly()
 
-  private def sidecarPortListening(root: os.Path): Boolean =
-    val port = SocialChannels
-      .readChannels(root)
-      .hcursor
-      .downField("channels")
-      .downField(WeixinIlinkBridgePlugin.Name)
-      .downField("fields")
-      .get[String]("sidecar_url")
-      .toOption
-      .flatMap { raw =>
-        scala.util.Try(java.net.URI.create(raw).getPort).toOption.filter(_ > 0)
-      }
-      .getOrElse(8787)
+  private def sidecarPortListening(port: Int): Boolean =
     val socket = new java.net.Socket()
     try
       socket.connect(new java.net.InetSocketAddress("127.0.0.1", port), 500)
@@ -362,10 +350,12 @@ object WeixinIlinkScanBind:
    * budget in [[LoginExpiredException]].
    */
   def sidecarLogin(root: os.Path): LoginFn =
-    opts => driveLogin(sidecarBase(root).stripSuffix("/"), root, opts)
+    opts =>
+      val base = sidecarBase(root).stripSuffix("/")
+      driveLogin(base, root, URI.create(base).getPort, opts)
 
   /** The blocking sidecar poll loop. */
-  private def driveLogin(base: String, root: os.Path, opts: LoginOptions): LoginResult =
+  private def driveLogin(base: String, root: os.Path, port: Int, opts: LoginOptions): LoginResult =
     // 统一出站网络层（阶段 3 第二批，2026-12-02）：`HttpClient.newHttpClient()` 构造点
     // 进层——`HttpFaces.bareClient(JdkDefault)` 逐字承接（newHttpClient()＝
     // newBuilder().build()；JdkDefault 形不调 `.proxy()` ⇒ 同一 JDK 缺省选择器语义；
@@ -392,7 +382,7 @@ object WeixinIlinkScanBind:
           case e: java.io.IOException =>
             val kind =
               if !nodeRuntimeAvailable() then SidecarFailureKind.RuntimeMissing
-              else if !sidecarPortListening(root) then SidecarFailureKind.NotListening
+              else if !sidecarPortListening(port) then SidecarFailureKind.NotListening
               else SidecarFailureKind.Unreachable
             throw SidecarUnreachableException(kind, e)
       if resp.statusCode() / 100 != 2 then throw SidecarUnreachableException(SidecarFailureKind.Unreachable, null)
