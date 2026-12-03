@@ -742,10 +742,8 @@ async function waitInlineScanQr(page) {
 }
 
 async function shot(page, name) {
-  try {
-    await mkdir(SHOTS, { recursive: true });
-    await page.screenshot({ path: join(SHOTS, `${name}.png`) });
-  } catch { /* screenshots are evidence only — never a gate */ }
+  await mkdir(SHOTS, { recursive: true });
+  await page.screenshot({ path: join(SHOTS, `${name}.png`) });
 }
 
 // ── Checks (AFTER tree) ────────────────────────────────────────────────────
