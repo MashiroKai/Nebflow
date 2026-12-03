@@ -5,12 +5,12 @@ import { resetChatForActiveSession } from './sidebar.js';
 import { flipAvatarToAgent, restoreAvatarAccountFace } from './activityBar.js';
 
 export const BOT_AVATAR_COLORS = [
-  '#6366f1',
-  '#10b981',
-  '#f59e0b',
-  '#ec4899',
-  '#06b6d4',
-  '#8b5cf6',
+  'var(--bot-palette-0)',
+  'var(--bot-palette-1)',
+  'var(--bot-palette-2)',
+  'var(--bot-palette-3)',
+  'var(--bot-palette-4)',
+  'var(--bot-palette-5)',
 ];
 
 export const BOT_AVATAR_PRESETS = [
@@ -215,7 +215,7 @@ export function openCreateBotModal({ onCreated } = {}) {
     for (let r = 0; r < 7; r++) {
       for (let c = 0; c < 7; c++) {
         const btn = cellButtons[r * 7 + c];
-        btn.style.background = grid[r][c] ? color : 'rgba(128, 128, 128, 0.16)';
+        btn.style.background = grid[r][c] ? color : '';
         btn.setAttribute('aria-pressed', grid[r][c] ? 'true' : 'false');
       }
     }
@@ -653,7 +653,7 @@ export function openSessionInMainWindow(sessionMeta) {
   if (document.body.classList.contains('mobile-layer')) {
     document.querySelector('#mobile-dock .dock-key-center')?.click();
   }
-  const input = document.getElementById('input') || document.querySelector('#input-bar textarea');
+  const input = document.getElementById('input');
   if (input && typeof input.focus === 'function') input.focus();
 }
 
