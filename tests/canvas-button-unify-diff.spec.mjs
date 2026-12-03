@@ -29,6 +29,13 @@
 //
 // 用法：node tests/canvas-button-unify-diff.spec.mjs [绝对 outDir] [--base-web <dir>]
 // 退出码：0 = 全绿；1 = 有 FAIL；2 = 装置错误。
+//
+// 二次重锚（debt-e2e-final 批 2026-12-03）：`5b99db0b9` 锚点已再次过期——
+// `4f0edce75`（feat/base 合入 debt-contract）按作者裁定的待办四色方块/自动任务拆分
+// 重建了手机待办面（todoTilesPanel.js / todo-v2.css / mobile-todo-apple.css），
+// 手机腿组/成员的 w·x 随之移动（本批实测：vs 6cbcc0a67 与 vs 5b99db0b9 均 mobile-A/B
+// 红，vs 4f0edce75 8/8 绿 ⇒ 漂移全部来自那次已合入的待办面重建，与本批零关系）。
+// 同规程重锚到整合线 tip `4f0edce75`（= 已验收现态），A/B 棘轮照常，两族对齐 C 腿判据不变。
 
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -47,7 +54,7 @@ const baseFlag = argv.indexOf('--base-web');
 // 由 rgba(128,128,128,0.16) 改为 rgba(255,255,255,0.16)，两族组容器因此各多出一条
 // 与本批无关的 `bg` 差（mobile-A / desktop-A 假红）。整合线上不存在「新玻璃 + 旧对齐」
 // 的提交 ⇒ 重锚到整合线 tip `5b99db0b9`（= 本支基点 = 已验收现态），红消失且仍作漂移棘轮。
-const BASE_REV = '5b99db0b9';
+const BASE_REV = '4f0edce75';
 // 对照树自供（CI 可跑）：显式 --base-web 优先；否则从 git 取 BASE_REV 的 web 子树
 // 到临时目录（`git archive` = 只读取对象库，不动工作树、不动 .git 元数据）。
 function provisionBase() {
