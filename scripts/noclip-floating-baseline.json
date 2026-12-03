@@ -773,16 +773,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/chat.css::text-truncation::.msg-token-chip",
-      "file": "src/main/resources/web/css/chat.css",
-      "line": 6133,
-      "rule": "text-truncation",
-      "selector": ".msg-token-chip",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.msg-token-pop-session",
       "file": "src/main/resources/web/css/chat.css",
       "line": 6191,
@@ -1533,16 +1523,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/glass.css::cap-without-scroll::.ask-input::before, .note-dock .note-body::before, .ask-dock .ask-bub::before",
-      "file": "src/main/resources/web/css/glass.css",
-      "line": 551,
-      "rule": "cap-without-scroll",
-      "selector": ".ask-input::before, .note-dock .note-body::before, .ask-dock .ask-bub::before",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/glass.css::cap-without-scroll::#input-bar::before, .fm-input-bar::before",
       "file": "src/main/resources/web/css/glass.css",
       "line": 441,
@@ -2253,31 +2233,11 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name)",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 4629,
-      "rule": "text-truncation",
-      "selector": "body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name)",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .bgagent-overlay .bgagent-meta-value",
       "file": "src/main/resources/web/css/mobileLayer.css",
       "line": 6005,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .bgagent-overlay .bgagent-meta-value",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .bgagent-overlay .bgagent-mobile-title",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5895,
-      "rule": "text-truncation",
-      "selector": "body.mobile-layer .bgagent-overlay .bgagent-mobile-title",
       "severity": "P2",
       "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
       "owner": "noclip-unified-fix (作者排期)"
@@ -2488,16 +2448,6 @@
       "line": 1363,
       "rule": "text-truncation",
       "selector": "body.mobile-layer #daemon-panel .daemon-command",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer #mobile-pages .wiki-toolbar-status",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 3093,
-      "rule": "text-truncation",
-      "selector": "body.mobile-layer #mobile-pages .wiki-toolbar-status",
       "severity": "P2",
       "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
       "owner": "noclip-unified-fix (作者排期)"
@@ -3603,16 +3553,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/split.css::cap-without-scroll::.wiki-canvas",
-      "file": "src/main/resources/web/css/split.css",
-      "line": 3825,
-      "rule": "cap-without-scroll",
-      "selector": ".wiki-canvas",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/split.css::clip-no-scroll::.nf-img-zoom-live",
       "file": "src/main/resources/web/css/split.css",
       "line": 2881,
@@ -3723,26 +3663,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/split.css::text-truncation::.canvas-title .t-name",
-      "file": "src/main/resources/web/css/split.css",
-      "line": 1360,
-      "rule": "text-truncation",
-      "selector": ".canvas-title .t-name",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/split.css::text-truncation::.cr-capsule .cr-name",
-      "file": "src/main/resources/web/css/split.css",
-      "line": 1483,
-      "rule": "text-truncation",
-      "selector": ".cr-capsule .cr-name",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/split.css::text-truncation::.cr-capsule .cr-name-head",
       "file": "src/main/resources/web/css/split.css",
       "line": 1614,
@@ -3848,46 +3768,6 @@
       "line": 17,
       "rule": "text-truncation",
       "selector": ".explorer-title",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/split.css::text-truncation::.wg-broken .row",
-      "file": "src/main/resources/web/css/split.css",
-      "line": 4295,
-      "rule": "text-truncation",
-      "selector": ".wg-broken .row",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/split.css::text-truncation::.wg-detail-body .ref",
-      "file": "src/main/resources/web/css/split.css",
-      "line": 4263,
-      "rule": "text-truncation",
-      "selector": ".wg-detail-body .ref",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/split.css::text-truncation::.wg-tip .ts",
-      "file": "src/main/resources/web/css/split.css",
-      "line": 3858,
-      "rule": "text-truncation",
-      "selector": ".wg-tip .ts",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/split.css::text-truncation::.wg-tip.para .ts",
-      "file": "src/main/resources/web/css/split.css",
-      "line": 3868,
-      "rule": "text-truncation",
-      "selector": ".wg-tip.para .ts",
       "severity": "P2",
       "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
       "owner": "noclip-unified-fix (作者排期)"

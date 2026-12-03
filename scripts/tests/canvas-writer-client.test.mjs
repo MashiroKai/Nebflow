@@ -86,7 +86,8 @@ test('reader can close shared tabs consecutively in order', () => {
     independentWins: new Map(), cardWinWatch: new Map(), setTimeout: fn => fn(),
     teardownTab: id => { closed.push(id); tabs.delete(id); },
     setActiveTab: id => { context.activeTabId = id; }, closeCanvas() {}, syncCanvasPanelButtons() {},
-    allowCanvasMutation: () => false, readerLocalTabs: new Set() };
+    allowCanvasMutation: () => false, readerLocalTabs: new Set(),
+    withCanvasIntent: (_kind, fn) => fn() };
   vm.runInNewContext(source.slice(begin, end).replace('export function closeTab', 'function closeTab'), context);
   context.closeTab('a');
   context.closeTab('b');
