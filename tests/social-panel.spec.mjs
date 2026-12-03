@@ -3360,6 +3360,8 @@ async function sidecarGuideSuite(browser, base) {
   await page.goto(base);
   await page.waitForSelector('#social-btn', { timeout: 8000 });
   await openPanel(page);
+  await page.waitForFunction(() => !!document.querySelector('.social-card[data-channel="weixin-ilink"] [data-item-toggle]'), undefined, { timeout: 8000 });
+  await page.locator('.social-card[data-channel="weixin-ilink"] [data-item-toggle]').click();
   await page.waitForFunction(() => {
     const card = document.querySelector('.social-card[data-channel="weixin-ilink"]');
     return !!card && card.innerText.includes('Node.js');
