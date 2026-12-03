@@ -248,12 +248,18 @@ final class KeepWarmRuntime(
     retryAtMs: Option[Long]
   )
 
-  private[llm] final case class FailureStatus(sessionCount: Int, sessionReason: Option[String], globalReason: Option[String], retryAtMs: Option[Long])
+  private[llm] final case class FailureStatus(
+    sessionCount: Int,
+    sessionReason: Option[String],
+    globalReason: Option[String],
+    retryAtMs: Option[Long]
+  )
 
   def lockoutState: LockoutState = lock.synchronized {
     val now = clockMs()
     val liveFailures = sessionFailures.values.filter(_.untilMs > now).toList
-    val sessionRetryAt = sessionFailures.values.filter(_.untilMs != Long.MaxValue).map(_.untilMs).toList.sorted.headOption
+    val sessionRetryAt =
+      sessionFailures.values.filter(_.untilMs != Long.MaxValue).map(_.untilMs).toList.sorted.headOption
     LockoutState(
       liveFailures.size,
       liveFailures.headOption.map(_.reason),
@@ -268,9 +274,11 @@ final class KeepWarmRuntime(
 
   def failureReason: Option[String] = lock.synchronized {
     val now = clockMs()
-    Option.when(globalLockoutUntilMs > now)(globalLockoutReason).orElse(
-      sessionFailures.values.find(_.untilMs > now).map(_.reason)
-    )
+    Option
+      .when(globalLockoutUntilMs > now)(globalLockoutReason)
+      .orElse(
+        sessionFailures.values.find(_.untilMs > now).map(_.reason)
+      )
   }
 
   def retryNow(): Unit = lock.synchronized {
@@ -348,7 +356,9 @@ final class KeepWarmRuntime(
           failureRegistrations.remove(sid)
           ()
         }
-        entries.values.toList.filter(e => !e.inFlight && now >= e.nextPingAtMs && !sessionFailures.get(e.reg.sessionId).exists(_.untilMs > now))
+        entries.values.toList.filter(e =>
+          !e.inFlight && now >= e.nextPingAtMs && !sessionFailures.get(e.reg.sessionId).exists(_.untilMs > now)
+        )
     }
     val decisions = mutable.ListBuffer.empty[(String, CacheWarming.Decision)]
     val sent = mutable.ListBuffer.empty[String]
@@ -374,7 +384,8 @@ final class KeepWarmRuntime(
     else "provider-error"
 
   private def recordFailure(sessionId: String, reason: String, now: Long): Unit =
-    val cooldown = retryCooldownHistory.get(sessionId)
+    val cooldown = retryCooldownHistory
+      .get(sessionId)
       .map(previous => math.min(previous * 2, 3_600_000L))
       .getOrElse(cfg.keepWarm.failureCooldownMs)
     retryCooldownHistory.update(sessionId, cooldown)

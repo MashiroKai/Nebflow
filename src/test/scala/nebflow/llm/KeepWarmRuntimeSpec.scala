@@ -312,7 +312,8 @@ class KeepWarmRuntimeSpec extends CatsEffectSuite:
   test("M5 cooldown doubles on repeated failure and caps at one hour"):
     var sends = 0
     val rt = KeepWarmRuntime.create(
-      cfg = activeCfg().copy(keepWarm = activeCfg().keepWarm.copy(failureCooldownMs = 600_000L, globalFailureThreshold = 100)),
+      cfg = activeCfg()
+        .copy(keepWarm = activeCfg().keepWarm.copy(failureCooldownMs = 600_000L, globalFailureThreshold = 100)),
       table = activeCfg().pricing,
       send = _ => IO { sends += 1; Left("timeout") },
       clockMs = clock
