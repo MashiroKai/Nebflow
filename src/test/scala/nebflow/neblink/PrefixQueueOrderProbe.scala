@@ -64,7 +64,9 @@ class PrefixQueueOrderProbe extends CatsEffectSuite:
 
   test("对照探针：bulk 在飞+排队 ⇒ 控制帧先于队列排空完成（修前红/修后绿）"):
     val fake = new GateFakeWebSocket
-    val sender = new RelayFrameSender(fake, sendTimeoutSec = 30, pendingRetryMillis = 5)
+    // 假死座位批 2026-12-03：车道探针关闭业务大帧 WS 分片（闸门编排前提 = sendText
+    // 调用即帧）；分片形由 NeblinkRelayControlPrioritySpec T5/T6 另钉。
+    val sender = new RelayFrameSender(fake, sendTimeoutSec = 30, pendingRetryMillis = 5, fragmentChars = Int.MaxValue)
     val f1 = new CompletableFuture[WebSocket]()
     val f2 = new CompletableFuture[WebSocket]()
     val f3 = new CompletableFuture[WebSocket]()

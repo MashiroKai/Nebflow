@@ -177,6 +177,13 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('message', (event) => {
   const data = event.data;
   if (!data || typeof data !== 'object') return;
+  if (data.type === 'SKIP_WAITING') {
+    // 假死座位批（2026-12-03）旧缓存自愈腿：恢复卡刷新前请求等待中的新版本
+    // 立即启用（self.skipWaiting 已在 install 调，这里是兼容面——旧 SW 没有
+    // install 即 skipWaiting 时由本消息触发）。controllerchange 面由 swReg.js 接管。
+    self.skipWaiting();
+    return;
+  }
   if (data.type === 'SET_ASSET_CONFIG') {
     event.waitUntil((async () => {
       const prev = await getConfig();

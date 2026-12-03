@@ -1496,8 +1496,14 @@ class WebSocketRoutes(
             .flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))
             .flatMap {
               case None =>
+                // 假死座位批 2026-12-03 ⑤：修后只记来源 IP——08:43:42 的
+                // `WebSocket auth failed from 127.0.0.1` 无法定位是哪条腿、带了什么
+                // （portal 隧道腿? CLI Bearer 腿? 过期 cookie?）。现补**脱敏头摘要**：
+                // 白名单头记值（UA/Origin/Referer/转发链/WS 协商），凭据类头只记
+                // 「在场 + 长度」（Cookie/Authorization 的值永不落日志），清单封顶。
                 logger.warn(
-                  s"WebSocket auth failed from ${req.remoteAddr.getOrElse("unknown")}"
+                  s"WebSocket auth failed from ${req.remoteAddr.getOrElse("unknown")}" +
+                    s" headers=${WsHandshakeDiagnostics.sanitizedHeaders(req.headers)}"
                 ) *>
                   Forbidden("Invalid token")
               case Some(cred) =>
@@ -1685,6 +1691,11 @@ class WebSocketRoutes(
                                 else if takeover.enabled && ConsoleTakeover.isAckFrame(text) then
                                   // 接管通知确认（补推账清账）：客户端渲染后回 at，服务端只认同 at。
                                   ConsoleTakeover.ackAt(text).fold(IO.unit)(at => takeover.ackNotice(hubConnId, at))
+                                else if takeover.enabled && ConsoleTakeover.isRecoveryAckFrame(text) then
+                                  // 假死座位批（2026-12-03）自愈提示回执：纯消音面（服务端
+                                  // 未对 recovery 记账，帧收下即 done）——独立型避免与
+                                  // takeoverAck 的接管补推账互相误清。
+                                  IO.unit
                                 else if ConsoleTakeover.isIdentifyFrame(text) then
                                   val record = io.circe.parser.parse(text).toOption.fold(IO.unit) { frame =>
                                     new nebflow.core.scheduler.DeviceZoneReports(nebflow.shared.PathUtil.dataRoot)

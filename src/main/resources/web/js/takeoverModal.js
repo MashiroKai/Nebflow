@@ -163,6 +163,19 @@ export function hideCanvasTakeover() {
 }
 
 export async function takeoverRetake() {
+  if (recoveryMode) {
+    // 假死座位批：恢复卡的主按钮 = 刷新并升级缓存（不是 retake——旧主活着时
+    // retake 会在服务端把作者自己顶成 superseded）。SW 更新 + 等待版启用后重载；
+    // 无 SW/隐私模式退化为普通刷新。重载后 takeoverIdentify 带上新缓存页的
+    // clientId，服务端按既有裁决接住（死座位直接即位）。
+    const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('takeover-retake'));
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = t('takeover.recoveryRefreshing');
+    }
+    await upgradeCacheThenReload();
+    return;
+  }
   if (canvasClaim) {
     setRetakeLoading(true);
     try {
@@ -236,6 +249,72 @@ onMessage('takeoverResult', (msg) => {
     retakeFailed(t('takeover.retakeFailed'));
   }
 });
+
+// ── 假死座位批（2026-12-03）：consoleRecovery 消费 ──────────────────────────
+// 服务端在「旧主仍活着但加入者身份不可证」时不再静默零帧，改发本帧。前端给出
+// 可见出路：①刷新（顺带把 SW/前端缓存升到新版本）②回执消音（同 at 不叠弹，
+// 重连补推幂等）。刷新前先向 SW 索一次更新并把等待中的新版本直接启用——旧缓存
+// 页因此能自行升级，不依赖用户清缓存。
+let recoveryShownAt = 0;
+/** 恢复态旗标：本卡是「看不到内容」的自愈卡，不是「被顶出」卡。 */
+let recoveryMode = false;
+
+/** 刷新前把本地缓存升级到最新：登记更新 + 启用等待中的新版本（有预算封顶）。 */
+async function upgradeCacheThenReload() {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration?.();
+    if (reg) {
+      // updateViaCache:'none' 由 swReg.js 的登记参数保证；这里主动拉一次。
+      await Promise.race([reg.update(), new Promise((r) => setTimeout(r, 3000))]).catch(() => {});
+      if (reg.waiting) {
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        // controllerchange（swReg.js）会接管 reload；这里只等一个短窗。
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+    }
+  } catch (_) {
+    /* 无 SW / 被禁用（?nfsw=0）/ 隐私模式：直接刷新即可 */
+  }
+  window.location.reload();
+}
+
+function showRecovery(msg) {
+  if (msg && typeof msg.at === 'number') {
+    if (msg.at === recoveryShownAt) return; // 同 at 幂等（重连补推不叠弹）
+    recoveryShownAt = msg.at;
+  }
+  const box = boxEl();
+  if (!box) {
+    // 极旧入口无本盒：至少给一条可见 toast——绝不允许静默零帧。
+    showToast(t('takeover.recoveryMsg'), 'error');
+    return;
+  }
+  canvasClaim = null;
+  setRetakeLoading(false);
+  setTakeoverError(null);
+  for (const id of ['modal-box', 'delete-box', 'conflict-box']) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  }
+  document.getElementById('takeover-title').textContent = t('takeover.recoveryTitle');
+  document.getElementById('takeover-msg').textContent = t('takeover.recoveryMsg');
+  const exitBtn = document.getElementById('takeover-exit');
+  const retakeBtn = document.getElementById('takeover-retake');
+  exitBtn.textContent = t('takeover.exit');
+  retakeBtn.textContent = t('takeover.recoveryRefresh');
+  exitBtn.hidden = false;
+  retakeBtn.hidden = false;
+  retakeBtn.disabled = false;
+  recoveryMode = true;
+  box.style.display = 'flex';
+  if (overlay()) overlay().classList.add('on');
+  if (overlay()) overlay().classList.add('takeover-live');
+  setBlur(true);
+  // 回执消音：服务端据此不再为同一 at 补推（同 takeoverAck 语义，独立型避免误清接管账）。
+  if (msg && typeof msg.at === 'number') sendWs({ type: 'consoleRecoveryAck', at: msg.at });
+}
+
+onMessage('consoleRecovery', showRecovery);
 
 // ── 按钮接线（ESM deferred：import 时 DOM 已就绪，modal.js initModals 同拍语义）──
 

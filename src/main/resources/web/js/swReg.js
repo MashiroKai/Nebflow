@@ -102,8 +102,15 @@ export function initServiceWorker() {
       });
     }
     const kick = () => {
-      navigator.serviceWorker.register('/sw.js', { scope: '/' })
-        .then(() => navigator.serviceWorker.ready)
+      navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' })
+        .then((reg) => {
+          // 假死座位批（2026-12-03）旧缓存自愈：登记完成立刻查一次更新——浏览器对
+          // SW 脚本的 HTTP 缓存最长可达 24h，等自然更新太慢；页面每次加载都主动
+          // `update()` 一拍，新版本 SW 下载后走浏览器原生 install → waiting，
+          // controllerchange/INDEX_UPDATED 面接管后续（旧缓存页不依赖用户清缓存）。
+          try { reg.update().catch(() => {}); } catch (_) { /* 老浏览器无 update */ }
+          return navigator.serviceWorker.ready;
+        })
         .then(() => syncAssetConfigToSw())
         .catch(() => {
           /* /sw.js 未上线（引擎未重启）或注册被拒：静默空转 */

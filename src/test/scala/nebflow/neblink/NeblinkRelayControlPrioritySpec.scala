@@ -54,6 +54,8 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
   ) extends WebSocket:
     val sent = new ConcurrentLinkedQueue[String]()
     val sentAtMs = new ConcurrentLinkedQueue[(String, Long)]()
+    /** 每次调用的 (text, last, 发送线程名)——T5/T7（分片形 / 专用线程）读数位。 */
+    val calls = new ConcurrentLinkedQueue[(String, Boolean, String)]()
     @volatile var aborted = false
     private val inFlight = new AtomicBoolean(false)
     private val firstUsed = new AtomicBoolean(false)
@@ -65,6 +67,7 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
 
     override def sendText(data: CharSequence, last: Boolean): CompletableFuture[WebSocket] =
       val text = data.toString
+      calls.add((text, last, Thread.currentThread().getName))
       if !inFlight.compareAndSet(false, true) then
         CompletableFuture.failedFuture(new IllegalStateException("Send pending"))
       else
@@ -345,6 +348,104 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
         yield ()
 
       program.guarantee(IO(fake.closeTimer())).timeout(15.seconds)
+    }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 假死座位批 2026-12-03 ④：pong/写出专用优先线程 + 大帧分片。
+  // 本机侧诱因实证：07:00:41 `relay frame write stalled 15s`、08:43–08:47 高负载
+  // （io/compute 被长命令与子代理拖慢）⇒ relay 3s×3 无入向帧即踢（close-1001）。
+  // 修后：T5 大帧分片让控制帧在片界可插队；T6 片界插队的确定性排序；
+  // T7 pong 写出彻底离开 CE runtime（专用守护线程，io 池占满也不误点）。
+  // ═══════════════════════════════════════════════════════════════════════
+
+  /** 分片/线程读数：(text, last, 发送线程名)；重组 = 拼接全部片。 */
+  private def callSeq(fake: StallingRelayWebSocket): List[(String, Boolean, String)] =
+    fake.calls.toArray.toList.asInstanceOf[List[(String, Boolean, String)]]
+
+  test("T5 超阈业务大帧按 fragmentChars 分片出线：last 序列正确、重组逐字等价、小帧与控制帧不分片"):
+    val gate = new CompletableFuture[WebSocket]()
+    val fake = new StallingRelayWebSocket(gate)
+    gate.complete(fake) // 本用例不占首帧位：分片形读数即到即完成
+    // 测试缝阈值 4KiB：12000 字符业务帧 ⇒ 3 片
+    val sender = new RelayFrameSender(fake, sendTimeoutSec = 10, pendingRetryMillis = 5, fragmentChars = 4096)
+    val big = "B" * 12000
+    for
+      f <- sender.send(big)
+      calls = callSeq(fake)
+      // 控制帧（sendControlBlocking 直写）绝不分片：整帧一次出线
+      _ <- IO(sender.sendControlBlocking("""{"type":"pong"}"""))
+      ctrlCalls = callSeq(fake).drop(calls.size)
+    yield
+      assertEquals(calls.map(_._2), List(false, false, true), "分片 last 序列 = false,false,true")
+      assertEquals(calls.map(_._1).mkString, big, "分片重组必须与输入逐字等价")
+      assertEquals(calls.length, 3, "12000 字符 / 4096 阈值 ⇒ 3 片")
+      assertEquals(ctrlCalls.map(c => (c._1, c._2)), List(("""{"type":"pong"}""", true)), "控制帧整帧出线（不分片）")
+    end for
+
+  test("T6 pong 在大帧片界确定性插队：pong 出线先于下一片（bulk 语义零变化）"):
+    val gate = new CompletableFuture[WebSocket]()
+    // 每条业务帧延迟 60ms ⇒ 每片写窗 60ms；首帧（片 1）被 gate 拖住 = 可控的「在飞」位
+    val fake = new StallingRelayWebSocket(gate, perBusinessFrameDelayMs = 60L)
+    val sender = new RelayFrameSender(fake, sendTimeoutSec = 10, pendingRetryMillis = 5, fragmentChars = 4096)
+    val big = "B" * 12000 // 3 片
+    for
+      bulk <- sender.send(big).start
+      _ <- IO.sleep(120.millis) // 片 1 已入线且被 gate 拖住（bulk 持锁停在 fut.get）
+      // pong 到来（relay ping）：控制车道计数先排队，再排队等公平锁
+      pongFib <- IO(sender.sendControlBlocking("""{"type":"pong"}""")).start
+      _ <- IO.sleep(150.millis) // pong 线程已在锁队列上（tunnelControlWaiters=1）
+      _ <- IO(gate.complete(fake)) // 释放片 1
+      _ <- bulk.join.timeout(5.seconds)
+      _ <- pongFib.join.timeout(5.seconds)
+      calls = callSeq(fake)
+    yield
+      val idx = calls.indexWhere(_._1 == """{"type":"pong"}""")
+      assert(idx >= 0, s"pong 必须出线，calls=${calls.map(_._1).map(_.take(20))}")
+      assert(idx == 1, s"pong 必须在片 1 之后、片 2 之前出线（片界插队），实测 idx=$idx / ${calls.length}")
+      val bulkOnly = calls.filter(_._1 != """{"type":"pong"}""")
+      assertEquals(bulkOnly.map(_._2), List(false, false, true), "bulk 分片序列不变（false,false,true）")
+      assertEquals(bulkOnly.map(_._1).mkString, big, "bulk 重组逐字等价（bulk 语义零变化）")
+    end for
+
+  test("T7 pong 写出由专用优先线程执行：io/compute 池饱和窗内照常出线，且线程名 = relay-ctrl-writer"):
+    Dispatcher.parallel[IO].use { dispatcher =>
+      val gate = new CompletableFuture[WebSocket]()
+      val fake = new StallingRelayWebSocket(gate)
+      gate.complete(fake) // 本用例不占首帧位
+      val sender = new RelayFrameSender(fake, sendTimeoutSec = 10, pendingRetryMillis = 5)
+      val bridge = mkBridge(sender)
+      val conn = new PortalConnection(dispatcher)
+      conn.bind(bridge)
+      val cores = Runtime.getRuntime.availableProcessors()
+      for
+        // 占满 compute 池：cores 条热旋块（同步块不可抢占）。设计不变量 = pong 写出
+        // **不在 CE runtime 上**（旧路径 dispatch 要过被拖慢的队列）——故断言落在
+        // 发送线程名（确定性）而非墙钟（墙钟会被测试自身的轮询协程一起拖慢）。
+        spins <- List.fill(cores)(
+          IO {
+            val deadline = System.currentTimeMillis() + 800L
+            while System.currentTimeMillis() < deadline do ()
+          }.start
+        ).sequence
+        _ <- IO(conn.sendControlText("""{"type":"pong"}""", fake))
+        pongThread <- {
+          val deadline = System.currentTimeMillis() + 8000L
+          def poll: IO[Option[String]] =
+            IO(callSeq(fake).find(_._1 == """{"type":"pong"}""").map(_._3)).flatMap {
+              case some @ Some(_) => IO.pure(some)
+              case None if System.currentTimeMillis() < deadline => IO.sleep(20.millis) >> poll
+              case None => IO.pure(None)
+            }
+          poll
+        }
+        _ <- spins.traverse_(_.join.timeout(3.seconds)).void
+      yield
+        assertEquals(
+          pongThread.getOrElse("<not-sent>"),
+          "relay-ctrl-writer",
+          "pong 必须由专用守护线程（relay-ctrl-writer）写出，绝不落 CE runtime 线程"
+        )
+      end for
     }
 
 end NeblinkRelayControlPrioritySpec
