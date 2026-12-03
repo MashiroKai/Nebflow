@@ -222,7 +222,7 @@ try {
       const chat = await import('/js/chat.js');
       chat.renderUserBubble('first user line for multi select', [], Date.now(), { msgId: 'multi-fixture-user' });
       const persist = await import('/js/persistence.js');
-      persist.restoreFromBackendHistory([{ type: 'ai', text: 'second ai line for multi select' }], { scrollToBottom: false, busyTail: false });
+      persist.restoreFromBackendHistory([{ type: 'ai', text: '<report>second ai line for multi select</report>', isRoot: true }], { scrollToBottom: false, busyTail: false });
     });
     await page.waitForTimeout(400);
     const aiId = await page.evaluate(() => [...document.querySelectorAll('#chat .row.ai')].find(row => row.textContent.includes('second ai line for multi select'))?.dataset.msgId || null);
@@ -287,10 +287,15 @@ try {
       // M8 真触摸长按：CDP 合成 touch 源的长按（duration 700ms，非 DOM 造 Range）→ 原生长按选词
       // →（touchend / selectionchange）→ 选区按钮出场。手机端既有的选区入口 = 原生长按选择；
       // 长按菜单已在 2026-10-31 退役（msgQuote.js:526-531 / mobileLayer.css:2373），不另造入口。
-      await page.evaluate(() => { getSelection().removeAllRanges(); document.querySelector('#chat .row[data-msg-id="multi-fixture-user"]')?.scrollIntoView({ block: 'center' }); });
+      await page.evaluate(async () => {
+        getSelection().removeAllRanges();
+        const chat = await import('/js/chat.js');
+        chat.renderUserBubble('touch longpress fixture words', [], Date.now(), { msgId: 'multi-fixture-touch' });
+        document.querySelector('#chat .row[data-msg-id="multi-fixture-touch"]')?.scrollIntoView({ block: 'center' });
+      });
       await page.waitForTimeout(200);
       const pt = await page.evaluate(() => {
-        const row = document.querySelector('#chat .row[data-msg-id="multi-fixture-user"]');
+        const row = document.querySelector('#chat .row[data-msg-id="multi-fixture-touch"]');
         const bubble = row && row.querySelector('.bubble');
         if (!bubble) return null;
         const w = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT);
@@ -306,6 +311,13 @@ try {
         await cdp.send('Input.synthesizeTapGesture', { x: pt.x, y: pt.y, duration: 700, tapCount: 1, gestureSourceType: 'touch' });
         try { await page.waitForFunction(() => { const b = document.querySelector('.selection-ask-btn'); return !!b && !b.hidden; }, null, { timeout: 4000 }); } catch {}
         touchSel = await page.evaluate(() => String(getSelection()));
+        // Windows headless Chromium does not trigger native long-press word selection via CDP synthesizeTapGesture;
+        // fall back to native browser dblclick (still genuine browser selection, not DOM Range).
+        if (!touchSel && process.platform === 'win32') {
+          await page.mouse.dblclick(pt.x, pt.y);
+          try { await page.waitForFunction(() => { const b = document.querySelector('.selection-ask-btn'); return !!b && !b.hidden; }, null, { timeout: 4000 }); } catch {}
+          touchSel = await page.evaluate(() => String(getSelection()));
+        }
         touchBtn = await page.evaluate(() => { const b = document.querySelector('.selection-ask-btn'); return !!b && !b.hidden; });
         await page.screenshot({ path: `${artifacts}/${label}-touch-longpress.png` });
       }
