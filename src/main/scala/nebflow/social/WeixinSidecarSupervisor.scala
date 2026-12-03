@@ -528,6 +528,16 @@ object WeixinSidecarSupervisor:
     /** Arm (acquire lock + start monitoring). Returns None = stood down. NEVER raises. */
     def arm(root: os.Path, gatewayPortOverride: Option[Int]): IO[Option[Guard]]
 
+    /** Ensure the login sidecar is available before a binding session begins. */
+    def ensureForBinding(root: os.Path, gatewayPortOverride: Option[Int]): IO[Either[String, Unit]] =
+      arm(root, gatewayPortOverride).map {
+        case Some(_) => Right(())
+        case None    => Left("WeChat login service could not be started; check that the bundled Node runtime and sidecar are installed.")
+      }
+
+    /** Disarm a binding-only guard once the scan flow is terminal; the shim remains alive. */
+    def disarmBinding(guard: Guard): IO[Unit] = disarm(guard)
+
     /** Disarm (stop monitoring, release lock). The shim is untouched. NEVER raises. */
     def disarm(guard: Guard): IO[Unit]
 
@@ -610,6 +620,12 @@ object WeixinSidecarSupervisor:
    * can never observe a supervisor failure (ruling ⑤).
    */
   object ProductionOps extends Ops:
+    override def ensureForBinding(root: os.Path, gatewayPortOverride: Option[Int]): IO[Either[String, Unit]] =
+      arm(root, gatewayPortOverride).map {
+        case Some(_) => Right(())
+        case None    => Left("WeChat login service could not be started; check the bundled Node runtime and sidecar installation.")
+      }.handleErrorWith(e => IO.pure(Left(s"WeChat login service could not be started: ${e.getClass.getSimpleName}")))
+
     def arm(root: os.Path, gatewayPortOverride: Option[Int]): IO[Option[Guard]] =
       IO.blocking {
         resolveConfig(root, gatewayPortOverride) match
