@@ -34,6 +34,9 @@ function statusBadgeText(status, changedCount, resolvedAtMs) {
   if (status === 'confirmed') return `已确认${timeStr}`;
   if (status === 'cancelled') return `已取消${timeStr}`;
   if (status === 'expired') return `已过期${timeStr}`;
+  if (status === 'failed') return `执行失败${timeStr}`;
+  if (status === 'invalidated') return `已失效${timeStr}`;
+  if (status !== 'pending') return `已结束${timeStr}`;
   if (changedCount > 0) return `待确认 · 已修改 ${changedCount} 项`;
   return '待确认';
 }
