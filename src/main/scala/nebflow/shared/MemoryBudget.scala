@@ -217,10 +217,8 @@ object MemoryBudget:
       case other => (other, -1L)
     val pct = if hard > 0 then f"${newSizeBytes * 100.0 / hard}%.0f%%" else "?"
     val actionHint =
-      if target == "user" || target == "agent" then
-        "Delete non-persona content first, then write"
-      else
-        "Consolidate first, then write"
+      if target == "user" || target == "agent" then "Delete non-persona content first, then write"
+      else "Consolidate first, then write"
     val trimHint =
       if target == "user" || target == "agent" then
         "Soul.md and User.md hold persona only — delete non-persona content (working notes, lessons, incident records, task state) rather than consolidating (memory-consolidation skill)."

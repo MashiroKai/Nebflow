@@ -7,15 +7,13 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { loadPlaywright, launchBrowser } from '../scripts/lib/visual-harness.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.join(HERE, '..', 'src', 'main', 'resources', 'web');
-const PRIMARY = process.env.PRIMARY_CHECKOUT || '/Users/kaiyu/Claude code/Stand';
+const PRIMARY = process.env.PRIMARY_CHECKOUT || path.resolve(HERE, '..');
 const EVIDENCE_DIR = process.env.EVIDENCE_DIR || path.join(PRIMARY, '.stand', 'tmp', 'llm-fail-card-dismiss', 'evidence');
-const require = createRequire(path.join(PRIMARY, 'package.json'));
-const { chromium } = require('playwright');
 
 const CSS = ['base.css', 'stand-tokens.css', 'design-system.css', 'chat.css', 'llmFailureCard.css'];
 const PAGE = `<!doctype html><html><head><meta charset="utf-8">
@@ -66,11 +64,11 @@ const ok = (cond, msg) => { if (cond) console.log('  ✔ ' + msg); else { consol
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
-const browser = await chromium.launch(
-  process.env.CHROMIUM_EXEC
-    ? { executablePath: process.env.CHROMIUM_EXEC, headless: true }
-    : { channel: 'chrome', headless: true }
-);
+const { mod } = loadPlaywright();
+const pw = mod.playwright || mod;
+const browser = process.env.CHROMIUM_EXEC
+  ? await pw.chromium.launch({ executablePath: process.env.CHROMIUM_EXEC, headless: true })
+  : (await launchBrowser(pw)).browser;
 try {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   const page = await ctx.newPage();

@@ -61,7 +61,7 @@
   font-size: var(--cv-hint-fs-h, var(--ds-fs-hint, 12px));
   line-height: var(--cv-hint-lh-h, var(--ds-lh-std, 1.45));
   color: var(--color-frame-text);
-  box-shadow: var(--cv-shadow);
+  box-shadow: var(--btn-shadow);
   transition: opacity 0.2s ease, transform 0.2s ease;
 }
 .cnx-pill.cnx-in {
@@ -85,19 +85,15 @@
 }
 .cnx-pill-title {
   font-weight: var(--cv-hint-fw, 400);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .cnx-pill-detail {
   font-size: var(--cv-hint-fs-m, var(--ds-fs-meta, 11px));
   line-height: var(--cv-hint-lh-m, var(--ds-lh-tight, 1));
   color: var(--cv-hint-color-dim, var(--color-frame-text-dim));
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  word-break: break-all;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* 图标：唯一强调通道（tone 只动我 + 描边，不动形态） */
@@ -179,16 +175,14 @@
   flex-direction: column;
 }
 .cnx-merge-item-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .cnx-merge-item-detail {
   font-size: var(--cv-hint-fs-m, var(--ds-fs-meta, 11px));
   color: var(--cv-hint-color-dim, var(--color-frame-text-dim));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* ── 动作钮：同一颗胶囊小钮（触控目标：coarse 指针 ≥44）────────────────── */

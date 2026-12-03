@@ -515,12 +515,13 @@ class ConfigServiceSpec extends FunSuite:
   test(
     "describeWriteFailure names the cause family and both files when getMessage is reason-less (Windows move shape)"
   ) {
-    val e = new java.nio.file.AccessDeniedException("D:\\h\\stand.json.tmp.x", "D:\\h\\stand.json", null)
+    val cfgName = nebflow.shared.Branding.configFileName
+    val e = new java.nio.file.AccessDeniedException(s"D:\\h\\$cfgName.tmp.x", s"D:\\h\\$cfgName", null)
     val rendered = ConfigService.describeWriteFailure(e)
     println(s"[cfgwrite③] reason-less move denial renders as: $rendered")
     assert(rendered.startsWith("AccessDeniedException"), s"cause family must be named: $rendered")
-    assert(rendered.contains("stand.json.tmp.x"), s"source path must be carried: $rendered")
-    assert(rendered.contains("stand.json"), s"target path must be carried: $rendered")
+    assert(rendered.contains(s"$cfgName.tmp.x"), s"source path must be carried: $rendered")
+    assert(rendered.contains(cfgName), s"target path must be carried: $rendered")
   }
 
   test("describeWriteFailure passes a real reason through and degrades a bare message to the class name") {
@@ -606,7 +607,7 @@ class ConfigServiceSpec extends FunSuite:
   // ── cfgwrite ⑤（2026-12-01）：prune 配额不数写残迹 tmp ─────────────────────
   //
   // 缺陷形态（rev2 报告 ③-1，隔离 home 实测）：快照失败的 tmp 名形
-  // `stand.json.<ts>.tmp.<uuid>` 与真快照同前缀 ⇒ 修前被 snapshots()/prune 当
+  // `<config>.<ts>.tmp.<uuid>` 与真快照同前缀 ⇒ 修前被 snapshots()/prune 当
   // 快照计入 MaxSnapshots=5：5 枚滞留 tmp 就能把真实恢复快照挤出配额，崩溃恢复
   // 覆盖面被失败写侵蚀。
   test("ConfigSnapshot snapshots/prune never count write-residue tmps (cfgwrite ⑤ quota face)") {

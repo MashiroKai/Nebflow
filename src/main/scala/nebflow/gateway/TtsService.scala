@@ -61,9 +61,11 @@ class TtsService private[gateway] (
 ):
   private val logger = NebflowLogger.forName("nebflow.tts")
 
-  /** 构造经统一出站网络层（阶段 3 第三批收编）：freshClient 每实例一只（类字段），
-    * 与改前一致；构造参数逐字承接（无 proxy 调用＝JdkDefault、10s connectTimeout、
-    * 无 version 钉定＝JDK 缺省 h2 偏好）。 */
+  /**
+   * 构造经统一出站网络层（阶段 3 第三批收编）：freshClient 每实例一只（类字段），
+   * 与改前一致；构造参数逐字承接（无 proxy 调用＝JdkDefault、10s connectTimeout、
+   * 无 version 钉定＝JDK 缺省 h2 偏好）。
+   */
   private val client =
     HttpFaces.freshClient(HttpPolicy("tts-outbound", 10.seconds, HttpProxyFace.JdkDefault, version = None))
 

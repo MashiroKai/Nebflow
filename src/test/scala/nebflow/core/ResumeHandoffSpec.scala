@@ -5,9 +5,7 @@ import munit.FunSuite
 import nebflow.actor.AgentCommand
 import nebflow.shared.{ContentBlock, Message, MessageRole, PathUtil}
 
-/**
- * recovery-rollback 批验收 spec：[[ResumeHandoff]] 的正常边界回退、旁证落盘与有界重试判据。
- */
+/** recovery-rollback 批验收 spec：[[ResumeHandoff]] 的正常边界回退、旁证落盘与有界重试判据。 */
 class ResumeHandoffSpec extends FunSuite:
 
   private val LegacyRestartNotice =
@@ -52,7 +50,7 @@ class ResumeHandoffSpec extends FunSuite:
     assert(
       !p.injectBlocks.toList.flatten.exists {
         case ContentBlock.ToolResult(_, c, _) => c.contains(ResumeHandoff.InterruptedToken)
-        case _                                => false
+        case _ => false
       },
       "must never synthesize [tool-call interrupted]"
     )

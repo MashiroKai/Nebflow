@@ -1,5 +1,14 @@
 /* Bot v2 P0: Resident Bot list, creation modal, and dual-entry + FAB */
 
+:root {
+  --bot-palette-0: #6366f1;
+  --bot-palette-1: #10b981;
+  --bot-palette-2: #f59e0b;
+  --bot-palette-3: #ec4899;
+  --bot-palette-4: #06b6d4;
+  --bot-palette-5: #8b5cf6;
+}
+
 #panel-messages,
 #panel-contacts {
   position: relative;
@@ -26,7 +35,6 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
 
 .bot-fab-btn {
   pointer-events: auto;
-  box-shadow: var(--shadow-md, 0 6px 20px rgba(0, 0, 0, 0.18));
 }
 
 .bot-fab-btn[aria-expanded="true"] svg {
@@ -34,17 +42,17 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
 }
 
 .bot-fab-btn svg {
-  transition: transform 0.18s ease;
+  transition: transform var(--ds-dur-hover) ease;
 }
 
 .bot-fab-menu {
   pointer-events: auto;
   min-width: 168px;
   padding: 6px;
-  border-radius: var(--ds-radius-card, 14px);
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.22));
-  box-shadow: var(--shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.22));
+  border-radius: var(--ds-radius-card-md);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  box-shadow: var(--ds-shadow-pop);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -61,7 +69,7 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   width: 100%;
   padding: 8px 12px;
   border: none;
-  border-radius: var(--ds-radius-button, 10px);
+  border-radius: var(--ds-radius-button);
   background: transparent;
   color: var(--color-text);
   font-size: 13px;
@@ -69,19 +77,18 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   cursor: pointer;
   white-space: nowrap;
   text-align: left;
-  transition: background 0.15s ease;
+  transition: background var(--ds-dur-hover) ease;
 }
 
 .bot-fab-menu-item:hover,
 .bot-fab-menu-item:focus-visible {
-  background: var(--glass-control-bg-hover, rgba(99, 102, 241, 0.12));
-  outline: none;
+  background: var(--ds-control-bg-hover);
 }
 
 /* Resident Bot section in Contacts */
 .bot-section {
   padding: 6px 10px 10px;
-  border-bottom: 1px solid var(--glass-border, rgba(128, 128, 128, 0.16));
+  border-bottom: 1px solid var(--ds-border-hairline);
   margin-bottom: 6px;
 }
 
@@ -108,27 +115,26 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: var(--ds-radius-button, 10px);
-  background: var(--glass-control-bg, rgba(128, 128, 128, 0.06));
+  border-radius: var(--ds-radius-button);
+  background: var(--ds-control-bg);
   border: 1px solid transparent;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background var(--ds-dur-hover) ease, border-color var(--ds-dur-hover) ease;
 }
 
 .bot-row:hover {
-  background: var(--glass-control-bg-hover, rgba(128, 128, 128, 0.12));
-  border-color: var(--glass-border, rgba(128, 128, 128, 0.18));
+  background: var(--ds-control-bg-hover);
+  border-color: var(--ds-border);
 }
 
 .bot-avatar-wrap {
   flex-shrink: 0;
   width: 36px;
   height: 36px;
-  border-radius: 10px;
-  overflow: hidden;
+  border-radius: var(--ds-radius-button);
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(99, 102, 241, 0.12);
+  background: color-mix(in srgb, var(--ds-accent) 12%, transparent);
 }
 
 .bot-row-info {
@@ -143,17 +149,11 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   font-size: 13px;
   font-weight: 600;
   color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .bot-row-intro {
   font-size: 11.5px;
   color: var(--color-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* 小修 2: 「移除」按钮不折行 */
@@ -162,23 +162,22 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   white-space: nowrap;
   word-break: keep-all;
   padding: 5px 10px;
-  border-radius: var(--ds-radius-button, 8px);
-  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.24));
+  border-radius: var(--ds-radius-button);
+  border: 1px solid var(--ds-border);
   background: transparent;
   color: var(--color-text-muted);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.2;
   cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  transition: color var(--ds-dur-hover) ease, border-color var(--ds-dur-hover) ease, background var(--ds-dur-hover) ease;
 }
 
 .bot-remove-btn:hover,
 .bot-remove-btn:focus-visible {
-  color: var(--color-danger, #ef4444);
-  border-color: rgba(239, 68, 68, 0.45);
-  background: rgba(239, 68, 68, 0.08);
-  outline: none;
+  color: var(--ds-danger-icon);
+  border-color: color-mix(in srgb, var(--ds-danger-icon) 45%, transparent);
+  background: color-mix(in srgb, var(--ds-danger-icon) 8%, transparent);
 }
 
 /* Create Bot Modal */
@@ -186,7 +185,8 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   position: fixed;
   inset: 0;
   z-index: 1200;
-  background: rgba(0, 0, 0, 0.48);
+  border-radius: var(--ds-radius-none);
+  background: var(--ds-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -195,10 +195,10 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
 
 .bot-modal {
   width: min(400px, 100%);
-  border-radius: var(--ds-radius-card, 16px);
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.25));
-  box-shadow: var(--shadow-lg, 0 20px 50px rgba(0, 0, 0, 0.3));
+  border-radius: var(--ds-radius-card-lg);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  box-shadow: var(--ds-shadow-pop);
   padding: 18px;
   display: flex;
   flex-direction: column;
@@ -228,16 +228,7 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   width: 100%;
   box-sizing: border-box;
   padding: 8px 10px;
-  border-radius: var(--ds-radius-button, 8px);
-  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.28));
-  background: var(--nf-glass-input-bg, rgba(128, 128, 128, 0.08));
-  color: var(--color-text);
   font-size: 13px;
-}
-
-.bot-input:focus {
-  outline: none;
-  border-color: var(--color-primary, #6366f1);
 }
 
 .bot-avatar-editor {
@@ -252,9 +243,9 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   grid-template-rows: repeat(7, 16px);
   gap: 2px;
   padding: 6px;
-  border-radius: 10px;
-  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.22));
-  background: var(--nf-glass-input-bg, rgba(128, 128, 128, 0.06));
+  border-radius: var(--ds-radius-card-sm);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken);
 }
 
 .bot-pixel-cell {
@@ -262,8 +253,8 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   height: 16px;
   padding: 0;
   border: none;
-  border-radius: 3px;
-  background: rgba(128, 128, 128, 0.16);
+  border-radius: var(--ds-radius-badge);
+  background: var(--ds-etched-bg);
   cursor: pointer;
 }
 
@@ -295,8 +286,8 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
 
 .bot-preset-btn {
   padding: 4px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.25));
+  border-radius: var(--ds-radius-chip);
+  border: 1px solid var(--ds-border);
   background: transparent;
   color: var(--color-text-muted);
   font-size: 11px;
@@ -306,7 +297,7 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
 
 .bot-modal-error {
   font-size: 12px;
-  color: var(--color-danger, #ef4444);
+  color: var(--ds-danger-icon);
   min-height: 16px;
 }
 
@@ -319,7 +310,7 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
 .bot-btn-secondary,
 .bot-btn-primary {
   padding: 7px 14px;
-  border-radius: var(--ds-radius-button, 8px);
+  border-radius: var(--ds-radius-button);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -327,15 +318,16 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
 }
 
 .bot-btn-secondary {
-  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.28));
+  border: 1px solid var(--ds-border);
   background: transparent;
   color: var(--color-text);
 }
 
 .bot-btn-primary {
   border: none;
-  background: var(--color-primary, #6366f1);
-  color: #ffffff;
+  background: var(--ds-accent);
+  color: var(--ds-ink-inverse);
+  box-shadow: var(--btn-shadow);
 }
 
 .bot-btn-primary:disabled {
@@ -346,10 +338,11 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
 /* Clickable resident Bot row (friend-like feel) */
 .bot-row-clickable {
   cursor: pointer;
+  border-radius: var(--ds-radius-button);
 }
 
 .bot-row-clickable:focus-visible {
-  outline: 2px solid var(--color-primary, #6366f1);
+  outline: 2px solid var(--nf-focus-ring);
   outline-offset: -2px;
 }
 
@@ -359,22 +352,22 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   align-items: center;
   gap: 5px;
   padding: 5px 11px;
-  border-radius: var(--ds-radius-pill, 999px);
-  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.24));
-  background: var(--glass-control-bg, rgba(128, 128, 128, 0.08));
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-control-bg);
   color: var(--color-text);
   font-size: 12.5px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  box-shadow: var(--btn-shadow);
+  transition: background var(--ds-dur-hover) ease, border-color var(--ds-dur-hover) ease;
 }
 
 .bot-return-btn:hover,
 .bot-return-btn:focus-visible {
-  background: var(--glass-control-bg-hover, rgba(99, 102, 241, 0.12));
-  border-color: var(--color-primary, #6366f1);
-  outline: none;
+  background: var(--ds-control-bg-hover);
+  border-color: var(--ds-accent);
 }
 
 .bot-return-btn[hidden] {
@@ -474,14 +467,13 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg {
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: var(--ds-radius-button, 10px);
+  border-radius: var(--ds-radius-button);
   cursor: pointer;
 }
 
 .bot-conv-row:hover,
 .bot-conv-row:focus-visible {
-  background: var(--glass-control-bg-hover, rgba(128, 128, 128, 0.1));
-  outline: none;
+  background: var(--ds-control-bg-hover);
 }
 
 .bot-conv-main {
@@ -502,19 +494,16 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .bot-conv-badge {
   flex-shrink: 0;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(99, 102, 241, 0.14);
-  color: var(--color-primary, #6366f1);
+  border-radius: var(--ds-radius-pill);
+  background: color-mix(in srgb, var(--ds-accent) 14%, transparent);
+  color: var(--ds-accent);
 }
 
 .bot-conv-time {
@@ -527,9 +516,6 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg {
 .bot-conv-sub {
   font-size: 12px;
   color: var(--color-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Contacts Bot section add button & row profile card button */
@@ -537,25 +523,26 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg {
   margin-left: auto;
   margin-right: 6px;
   padding: 2px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.28));
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
   background: transparent;
-  color: var(--color-primary, #6366f1);
+  color: var(--ds-accent);
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
 }
 
 .fm-nf-add-btn:hover {
-  background: rgba(99, 102, 241, 0.1);
+  border-radius: var(--ds-radius-pill);
+  background: color-mix(in srgb, var(--ds-accent) 10%, transparent);
 }
 
 .fm-row-action-btn {
   flex-shrink: 0;
   margin-left: auto;
   padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.25));
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
   background: transparent;
   color: var(--color-text-muted);
   font-size: 11.5px;
@@ -563,9 +550,10 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg {
 }
 
 .fm-row-action-btn:hover {
+  border-radius: var(--ds-radius-pill);
   color: var(--color-text);
-  border-color: var(--color-primary, #6366f1);
-  background: rgba(99, 102, 241, 0.08);
+  border-color: var(--ds-accent);
+  background: color-mix(in srgb, var(--ds-accent) 8%, transparent);
 }
 
 /* Model select & plugin picker in Create Bot modal */
@@ -580,9 +568,9 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg {
   max-height: 150px;
   overflow-y: auto;
   padding: 8px;
-  border-radius: 10px;
-  border: 1px solid var(--glass-border, rgba(128, 128, 128, 0.24));
-  background: var(--glass-control-bg, rgba(128, 128, 128, 0.05));
+  border-radius: var(--ds-radius-card-sm);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-control-bg);
   font-size: 12.5px;
 }
 
@@ -654,9 +642,9 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg {
 .bot-profile-plugin-chip {
   font-size: 12px;
   padding: 2px 9px;
-  border-radius: 999px;
-  background: rgba(99, 102, 241, 0.14);
-  color: var(--color-primary, #6366f1);
+  border-radius: var(--ds-radius-pill);
+  background: color-mix(in srgb, var(--ds-accent) 14%, transparent);
+  color: var(--ds-accent);
   font-weight: 500;
 }
 

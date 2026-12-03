@@ -82,14 +82,14 @@ const HELPERS = `
   const tok = (el, n) => CS(el).getPropertyValue(n).trim();
 `;
 
-// ── 手机腿探针 ─────────────────────────────────────────────────────────────
+// ── 手机腿探针（todo-v2 替换 tasks 首页后，.ta-pill 组由 todo-apple-item 承接）──
 const MOBILE_PROBE = `(() => {${HELPERS}
-  const page = document.querySelector('.mobile-page[data-page="tasks"]');
+  const page = document.querySelector('.mobile-page[data-page="todo-apple-item"]');
   const group = page ? [...page.querySelectorAll('.ta-pill')].find(vis) : null;
-  const circles = page ? [...page.querySelectorAll('.mobile-back-btn, .ta-fab')].filter(vis) : [];
+  const circles = page ? [...page.querySelectorAll('.mobile-back-btn, .ta-save')].filter(vis) : [];
   return {
     found: !!group,
-    live: !!document.querySelector('.mobile-page[data-page="tasks"].live'),
+    live: !!document.querySelector('.mobile-page[data-page="todo-apple-item"].live'),
     group: group ? { cls: String(group.className), box: box(group), face: face(group) } : null,
     members: group ? [...group.querySelectorAll('.ta-pill-btn')].filter(vis).map(b => ({ cls: String(b.className), box: box(b), face: face(b) })) : [],
     circles: circles.map(c => ({ cls: String(c.className), box: box(c) })),
@@ -156,10 +156,16 @@ async function main() {
   await sM.boot();
   await sM.page.waitForSelector('body.mobile-layer', { timeout: 15000 });
   await sM.page.evaluate(async () => {
+    const { todoStore } = await import('/js/todoStore.js');
+    todoStore.init();
+    todoStore.createItem({ title: 'Geom Demo' });
     const nav = await import('/js/mobile/navController.js');
     nav.activateNav();
-    nav.pushPage('tasks');
+    nav.pushPage('todo-apple-list');
   });
+  await sM.page.waitForSelector('.mobile-page[data-page="todo-apple-list"] .ta-item-body', { timeout: 10000 });
+  await sM.page.locator('.mobile-page[data-page="todo-apple-list"] .ta-item-body').first().click();
+  await sM.page.waitForSelector('.mobile-page[data-page="todo-apple-item"] .ta-pill', { timeout: 10000 });
   await settle(sM.page, 250);
   const mobile = await sM.page.evaluate(MOBILE_PROBE);
   log.viewports.mobile = { width: 375, height: 812, url: sM.page.url() };

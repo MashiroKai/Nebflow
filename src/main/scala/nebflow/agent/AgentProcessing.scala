@@ -414,7 +414,8 @@ private[agent] object AgentProcessing:
             // TurnBudgetExceeded/StuckAbort/context overflow）→ 下方 fatal 路径。
             val effectiveError: Throwable =
               if isStreamDrop then
-                val msg = s"重试 ${StreamDropRetryMax} 次仍断流: ${Option(error.getMessage).getOrElse(error.getClass.getSimpleName)}"
+                val msg =
+                  s"重试 ${StreamDropRetryMax} 次仍断流: ${Option(error.getMessage).getOrElse(error.getClass.getSimpleName)}"
                 logAgentEvent(
                   agentDef,
                   depth,
@@ -495,7 +496,17 @@ private[agent] object AgentProcessing:
                      .handleErrorWith(_ => IO.unit)
                  )
                else IO.unit) *>
-                enterErrorFrozen(agentDef, resources, depth, parentRef, state, replyTo, errReason, resumeInMs, effectiveError)
+                enterErrorFrozen(
+                  agentDef,
+                  resources,
+                  depth,
+                  parentRef,
+                  state,
+                  replyTo,
+                  errReason,
+                  resumeInMs,
+                  effectiveError
+                )
             else
               // 2026-11-02「循环检测误杀整批任务」批 ③：L1 终止路径的**交付面
               // 文本** = 终止原因 + 被终止那一轮已产出的助手输出（salvagedText）。

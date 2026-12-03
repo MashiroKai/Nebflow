@@ -575,11 +575,7 @@ html[data-theme="light"] {
    几何/座位/focus-within 活性描边仍在 css/ask.css。降级档（@supports not /
    html.no-backdrop）同名行照旧在场（作者令「降级双保险照旧」；正常引擎下与
    实底同值 = 无操作）。`.note-body` 不随本令（仍是玻璃成员，下方独立块）。 */
-.ask-input {
-  background: var(--color-surface);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--cv-shadow);
-}
+/* canvas ask 输入条（实底材质已收编至 inputSurface.css .ask-input，I2 单一源） */
 
 .note-body {
   /* 底 = 全站唯一玻璃底（--cv-bg-opaque 已与 --glass-bg 同值，历史名先退役）；
@@ -639,6 +635,7 @@ html[data-theme="light"] {
   left: 10%;
   right: 10%;
   height: 1px;
+  overflow-y: auto;
   background: var(--glass-refraction-line, transparent);
   pointer-events: none;
   z-index: 1;

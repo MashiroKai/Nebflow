@@ -95,7 +95,10 @@ class ChatSearchHistorySpec extends FunSuite:
 
       // 2. 压缩前历史 Pop 文件卡片在 file 标签可查（包含无关键词浏览流）
       val rFilesBrowse = RecallEngine.queryChatSearch(root, q = "", kinds = List("file")).toOption.get
-      assert(rFilesBrowse.hits.exists(_.snippet.contains("历史设计稿.pdf")), s"expected legacy Pop file, got ${rFilesBrowse.hits}")
+      assert(
+        rFilesBrowse.hits.exists(_.snippet.contains("历史设计稿.pdf")),
+        s"expected legacy Pop file, got ${rFilesBrowse.hits}"
+      )
       val rFilesSearch = RecallEngine.queryChatSearch(root, q = "legacy-design", kinds = List("file")).toOption.get
       assertEquals(rFilesSearch.hits.length, 1)
 

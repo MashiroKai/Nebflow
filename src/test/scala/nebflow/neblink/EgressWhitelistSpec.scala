@@ -201,9 +201,15 @@ class EgressWhitelistSpec extends CatsEffectSuite:
     os.makeDir.all(tmp / "projects" / "local-proj")
     os.makeDir.all(tmp / "projects" / "old-proj")
     val localJson =
-      s"""{"name":"local-proj","workspace":"${localWs.toString.replace("\\", "\\\\")}","agentFile":"AGENTS.md","createdAt":1,"device":"new-host-uuid"}"""
+      s"""{"name":"local-proj","workspace":"${localWs.toString.replace(
+          "\\",
+          "\\\\"
+        )}","agentFile":"AGENTS.md","createdAt":1,"device":"new-host-uuid"}"""
     val oldJson =
-      s"""{"name":"old-proj","workspace":"${oldWs.toString.replace("\\", "\\\\")}","agentFile":"AGENTS.md","createdAt":1,"device":"old-host-uuid"}"""
+      s"""{"name":"old-proj","workspace":"${oldWs.toString.replace(
+          "\\",
+          "\\\\"
+        )}","agentFile":"AGENTS.md","createdAt":1,"device":"old-host-uuid"}"""
     os.write.over(tmp / "projects" / "local-proj" / "project.json", localJson)
     os.write.over(tmp / "projects" / "old-proj" / "project.json", oldJson)
     nebflow.shared.PathUtil.setDataRoot(tmp)

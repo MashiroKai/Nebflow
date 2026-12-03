@@ -156,6 +156,7 @@ let tags = [];
 /** @typedef {{id:string,tagId:string|null,name:string,detail:string,due:number|null,
  *   priority:number,completed:boolean,completedAt:number|null,createdAt:number,
  *   sessionId:string,project:string|null,title:string,notes:string,
+ *   forwardedToSessionId?:string|null,forwardedToLabel?:string|null,forwardedAt?:number|null,
  *   decision?:{question?:string,options?:Array<{id:string,title?:string,detail?:string}>,multiSelect?:boolean,allowOther?:boolean,answer?:any,secret?:boolean}|null}} TodoRow */
 
 /**
@@ -389,6 +390,7 @@ function mapRow(row) {
   if (row && (Object.prototype.hasOwnProperty.call(row, 'listName') || Object.prototype.hasOwnProperty.call(row, 'title'))) {
     return mapHumanTodo(row);
   }
+  const askRid = askRequestIdOf(row.name);
   const project = row.project == null || row.project === '' ? null : String(row.project);
   const parts = projectTodoText(row);
   return makeRow({
@@ -397,8 +399,8 @@ function mapRow(row) {
     project,
     name: parts.name,
     detail: parts.detail,
-    source: null,
-    requestId: null,
+    source: askRid ? 'ask' : null,
+    requestId: askRid,
     decision: null,
     due: Number.isFinite(row.triggerAt) ? row.triggerAt : null,
     dueRule: row.due && typeof row.due === 'object' ? row.due : null,
@@ -890,7 +892,7 @@ async function createItemConfirmed({ tagId = null, title = '', notes = '', prior
   });
 }
 
-/** @param {{tagId?: string|null, name?: string, detail?: string, title?: string, notes?: string, due?: number|null, priority?: number}} [input]
+/** @param {{tagId?: string|null, name?: string, detail?: string, title?: string, notes?: string, due?: number|null, dueAt?: number|null, priority?: number, listName?: string}} [input]
  * @returns {string|null} */
 function createItem({ tagId = null, name = '', detail = '', title = '', notes = '', due = null, dueAt = null, priority = 0, listName = '' } = {}) {
   const resolvedName = String(name || title || '').trim();
@@ -1030,6 +1032,7 @@ function forwardItem(id, targetSessionId) {
 
 // ── 自动任务（面向 Spider：EventTask）写口 ──────────────────────────────────
 
+/** @param {{ title?: string, content?: string, kind?: string, triggerAt?: number|null, repeat?: string|null, probeParam?: string|null, intervalMs?: number|null, targetSessionId?: string|null }} [opts] */
 function createEventTask({ title, content, kind = 'scheduled', triggerAt, repeat, probeParam, intervalMs, targetSessionId } = {}) {
   const cleanContent = String(content || title || '').trim();
   if (!cleanContent) return false;
@@ -1297,6 +1300,7 @@ export const todoStore = {
   init: maybePull,
   refresh,
   createItem, createItemConfirmed, updateItem, completeItem, uncompleteItem, removeItem, forwardItem,
+  /** @type {(id: string, opts?: { selectedOptionIds?: string[], otherText?: string, via?: string }) => Promise<{ ok: boolean, code?: string, message?: string }>} */
   answerItem: () => Promise.resolve({ ok: false, code: 'removed', message: '' }),
   eventTasks: () => eventTasks.slice(),
   refreshEventTasks, createEventTask, updateEventTask, toggleEventTask, deleteEventTask, fireEventTaskNow,

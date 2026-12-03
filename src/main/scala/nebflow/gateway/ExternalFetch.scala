@@ -178,9 +178,11 @@ object ExternalFetch:
     end try
   end transferOnce
 
-  /** 拨号构造经统一出站网络层（阶段 3 第三批收编）：判过的地址直连＋可选 TLS 升级
-    * 的构造序列在 `nebflow.net.SocketFaces.dialJudged`（原体逐字进层；超时由腿传参——
-    * 层不读本包策略常量）；消费（requestBytes/readHead/readBody 与 close）留腿。 */
+  /**
+   * 拨号构造经统一出站网络层（阶段 3 第三批收编）：判过的地址直连＋可选 TLS 升级
+   * 的构造序列在 `nebflow.net.SocketFaces.dialJudged`（原体逐字进层；超时由腿传参——
+   * 层不读本包策略常量）；消费（requestBytes/readHead/readBody 与 close）留腿。
+   */
   private def openSocket(scheme: String, host: String, addr: InetAddress, port: Int): java.net.Socket =
     SocketFaces.dialJudged(scheme, host, addr, port, P.UrlConnectTimeoutMs, P.UrlReadTimeoutMs)
 

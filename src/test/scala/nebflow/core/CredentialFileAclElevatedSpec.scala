@@ -24,6 +24,7 @@ class CredentialFileAclElevatedSpec extends FunSuite:
     override def getOwner: UserPrincipal = currentOwner
     override def setOwner(newOwner: UserPrincipal): Unit = currentOwner = newOwner
     override def getAcl: java.util.List[AclEntry] = writtenAcl.asJava
+
     override def setAcl(acl: java.util.List[AclEntry]): Unit =
       writtenAcl = acl.asScala.toList
 
@@ -36,7 +37,10 @@ class CredentialFileAclElevatedSpec extends FunSuite:
 
     val principals = view.writtenAcl.map(_.principal)
     assert(principals.contains(adminsGroup), "owner (Administrators) ACE must be present")
-    assert(principals.contains(interactiveUser), "interactive user ACE must be present so unelevated same-user can read/write")
+    assert(
+      principals.contains(interactiveUser),
+      "interactive user ACE must be present so unelevated same-user can read/write"
+    )
     assertEquals(view.writtenAcl.size, 2, "must not grant any third-party principals")
     view.writtenAcl.foreach { entry =>
       assertEquals(entry.`type`, AclEntryType.ALLOW)
@@ -77,7 +81,7 @@ class CredentialFileAclElevatedSpec extends FunSuite:
       "Windows-only real NTFS ACL assertion (skipped on non-Windows hosts)"
     )
     val dir = Files.createTempDirectory("nb-win-elevated-acl")
-    val file = dir.resolve("stand.json")
+    val file = dir.resolve("config.json")
     try
       Files.writeString(file, """{"ok":true}""")
       CredentialFileAcl.restrict(file)

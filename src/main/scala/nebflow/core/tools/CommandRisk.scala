@@ -37,6 +37,7 @@ object CommandRisk:
 
   private val SedInPlace =
     """(?s)(?:^|[\s;|&(])sed\s+(?:-[^\s]*i[^\s]*|--in-place(?:=[^\s]*)?)(?=$|[\s;|&)])""".r
+
   private val ScriptWrite =
     """(?s)\b(?:open\s*\([^)]*,\s*(?:mode\s*=\s*)?['"](?:[wax]|r\+)[^'"]*['"]|writeFileSync\s*\(|writeFile\s*\(|Files\.write(?:String)?\s*\(|os\.write\s*\()""".r
   // `> f` / `>>f` 是写；`->` `=>` 与 `2>&1` 不算；写 /dev/null 的噪音不计。

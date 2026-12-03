@@ -1580,7 +1580,7 @@ export function openTab(id, title, opts = {}) {
       restoringOpen = false;
     }
   } else {
-    withCanvasIntent('user', () => setActiveTab(id));
+    setActiveTab(id);
   }
   persistTabs();
 
@@ -1674,7 +1674,7 @@ export function closeTab(id, opts = {}) {
     if (activeTabId === id) {
       activeTabId = null;
       if (nextId) {
-        setActiveTab(nextId);
+        withCanvasIntent('sync', () => setActiveTab(nextId));
       } else {
         closeCanvas();
       }
@@ -2057,7 +2057,7 @@ document.addEventListener('canvas-request-refresh', (e) => {
 
 let canvasIntent = 'user'; // 'user' | 'restore' | 'sync'
 
-function withCanvasIntent(kind, fn) {
+export function withCanvasIntent(kind, fn) {
   const prev = canvasIntent;
   canvasIntent = kind;
   try {
@@ -2231,11 +2231,11 @@ export function activeCanvasPane() {
 /** Tab entry accessor (canvas ask mode 批 2026-10-28：ask dock 以 absPath 建
  *  每文件独立 session 的只读面；外部模块禁直读 tabs Map）。
  *  @param {string} id
- *  @returns {{id: string, title: string, absPath: string|null, filePath: string|null}|null} */
+ *  @returns {{id: string, title: string, absPath: string|null, filePath: string|null, paneEl: HTMLElement|null}|null} */
 export function canvasTabEntry(id) {
   const e = tabs.get(id);
   if (!e) return null;
-  return { id: e.id, title: e.title, absPath: e.absPath || null, filePath: e.filePath || null };
+  return { id: e.id, title: e.title, absPath: e.absPath || null, filePath: e.filePath || null, paneEl: e.paneEl || null };
 }
 
 /** Active tab entry accessor（同上，切卡即切该文件会话的读数单点）。 */
@@ -2393,7 +2393,8 @@ async function importFileViewers() {
     return await import('./fileViewers.js');
   } catch (e1) {
     try {
-      return await import('./fileViewers.js?nfretry=1');
+      const retrySpec = './fileViewers.js?nfretry=1';
+      return await /** @type {Promise<typeof import('./fileViewers.js')>} */ (import(retrySpec));
     } catch (e2) {
       console.warn('[canvas] fileViewers chunk load failed (retry also failed):', (e1 && e1.message) || e1, '/', (e2 && e2.message) || e2);
       // 跨升级旧壳自愈：分片与重试腿均 404 时，用 sessionStorage 防环闸（20s 冷却）
@@ -3503,6 +3504,10 @@ function renderCanvasHeader() {
   if (ringSyncFn) ringSyncFn();
 }
 
+/**
+ * @param {string} id
+ * @param {{ title?: string, buStatus?: string }} [opts]
+ */
 export function updateBrowserTabMeta(id, { title, buStatus } = {}) {
   const entry = tabs.get(id);
   if (!entry) return;

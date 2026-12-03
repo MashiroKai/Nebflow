@@ -158,8 +158,6 @@ const NEAR_WHITE_LITERAL_LEDGER = {
   'src/main/resources/web/css/todo-face.css': 4,
   'src/main/resources/web/css/voice.css': 3,
   'src/main/resources/web/css/voiceMode.css': 2,
-  'src/main/resources/web/js/activityBar.js': 1,
-  'src/main/resources/web/js/canvas.js': 3,
   'src/main/resources/web/js/daemons.js': 1,
   'src/main/resources/web/js/flowCss.js': 11,
   'src/main/resources/web/index.html': 4,
@@ -444,7 +442,7 @@ function nearWhiteLiteral(hit) {
 
 function staticChecks() {
   const tokensPath = join(WEB, 'css', 'stand-tokens.css');
-  const tokensRel = relative(WORK, tokensPath);
+  const tokensRel = relative(WORK, tokensPath).replace(/\\/g, '/');
   if (!existsSync(tokensPath)) { add('B3', `令牌单一源缺失：${tokensRel}`); return { ledger: {} }; }
 
   // B3-a：玻璃细边的四处解析块必须是发丝边族引用（零字面量）
@@ -468,7 +466,7 @@ function staticChecks() {
     for (const f of readdirSync(join(WEB, 'css')).filter((x) => x.endsWith('.css'))) {
       const p = join(WEB, 'css', f);
       for (const rule of walkRules(readFileSync(p, 'utf8'))) {
-        for (const d of rule.decls) if (d.prop === slot && !/^var\(/.test(d.value)) seen.push(`${relative(WORK, p)}:${d.line}`);
+        for (const d of rule.decls) if (d.prop === slot && !/^var\(/.test(d.value)) seen.push(`${relative(WORK, p).replace(/\\/g, '/')}:${d.line}`);
       }
     }
     const nonTokens = seen.filter((s) => !s.startsWith(tokensRel));
@@ -483,8 +481,8 @@ function staticChecks() {
     const p = join(WEB, 'css', f);
     for (const rule of walkRules(readFileSync(p, 'utf8'))) {
       for (const d of rule.decls) {
-        if (coloredSites.has(d.prop)) coloredSites.get(d.prop).push({ at: `${relative(WORK, p)}:${d.line}`, value: d.value });
-        if (tintSites.has(d.prop)) tintSites.get(d.prop).push({ at: `${relative(WORK, p)}:${d.line}`, value: d.value });
+        if (coloredSites.has(d.prop)) coloredSites.get(d.prop).push({ at: `${relative(WORK, p).replace(/\\/g, '/')}:${d.line}`, value: d.value });
+        if (tintSites.has(d.prop)) tintSites.get(d.prop).push({ at: `${relative(WORK, p).replace(/\\/g, '/')}:${d.line}`, value: d.value });
       }
     }
   }
@@ -548,8 +546,8 @@ function staticChecks() {
         }
       }
     }
-    if (n) ledger[relative(WORK, p)] = n;
-    if (nc) coloredLedger[relative(WORK, p)] = nc;
+    if (n) ledger[relative(WORK, p).replace(/\\/g, '/')] = n;
+    if (nc) coloredLedger[relative(WORK, p).replace(/\\/g, '/')] = nc;
   }
 
   const frozen = { ...NEAR_WHITE_LITERAL_LEDGER };

@@ -1342,7 +1342,8 @@ class SessionStore(
         case Some(meta) => IO.pure((meta, false))
         case None =>
           val now = System.currentTimeMillis()
-          val meta = SessionMeta(id, name, now, now, hasUnread = false, agentName = agentName, sessionKind = sessionKind)
+          val meta =
+            SessionMeta(id, name, now, now, hasUnread = false, agentName = agentName, sessionKind = sessionKind)
           indexRef.get.flatMap { case (activeId, sessions, folders) =>
             saveSessionMessages(id, Nil) *>
               indexRef.set((activeId, meta :: sessions, folders)) *> saveIndex *> IO.pure((meta, true))
@@ -2027,23 +2028,25 @@ class SessionStore(
     requestId: String,
     updater: UiMessage.McpCard => UiMessage.McpCard
   ): IO[Boolean] =
-    getAppendSemaphore(sessionId).flatMap { sem =>
-      sem.permit.use { _ =>
-        loadUiMessages(sessionId).flatMap { existing =>
-          val idx = existing.lastIndexWhere {
-            case c: UiMessage.McpCard => c.requestId == requestId
-            case _ => false
+    getAppendSemaphore(sessionId)
+      .flatMap { sem =>
+        sem.permit.use { _ =>
+          loadUiMessages(sessionId).flatMap { existing =>
+            val idx = existing.lastIndexWhere {
+              case c: UiMessage.McpCard => c.requestId == requestId
+              case _ => false
+            }
+            if idx < 0 then IO.pure(false)
+            else
+              existing(idx) match
+                case cardMsg: UiMessage.McpCard =>
+                  val updated = existing.updated(idx, updater(cardMsg))
+                  updateUiCache(sessionId, updated, dirty = true).as(true)
+                case _ => IO.pure(false)
           }
-          if idx < 0 then IO.pure(false)
-          else
-            existing(idx) match
-              case cardMsg: UiMessage.McpCard =>
-                val updated = existing.updated(idx, updater(cardMsg))
-                updateUiCache(sessionId, updated, dirty = true).as(true)
-              case _ => IO.pure(false)
         }
       }
-    }.flatTap(changed => if changed then flushPendingUiWrites else IO.unit)
+      .flatTap(changed => if changed then flushPendingUiWrites else IO.unit)
 
   /**
    * Backfill `durationMs`, `model`, and `timestamp` onto the last saved Ai message.
@@ -2345,8 +2348,7 @@ class SessionStore(
               bytes += sz
               keepFrom = i
               i -= 1
-            else
-              stop = true
+            else stop = true
           val finalOffset = rawOffset + keepFrom
           (rawSlice.drop(keepFrom), total, finalOffset, finalOffset > 0)
         case _ =>

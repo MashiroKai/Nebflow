@@ -11,7 +11,7 @@ import scala.jdk.CollectionConverters.*
  * 原生子命令）回归钉。语料口径 / 库 schema / 检索排序 / 输出形状必须与 python
  * 孪生 tools/stand-recall 逐字段兼容（同一 memory.db 双向可读）。
  *
- * 隔离纪律：每用例临时数据根，绝不触真 ~/.stand；兼容证明 = python3 标准库
+ * 隔离纪律：每用例临时数据根，绝不触真实用户数据根；兼容证明 = python3 标准库
  * 子进程直接读 JVM 写出的库（引擎自身零 python 依赖）。
  */
 class RecallEngineSpec extends FunSuite:

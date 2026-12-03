@@ -514,7 +514,12 @@ private[gateway] object AuthRoutes:
                                         nebflow.core.root.FirstLoginCutover.shouldCutover(
                                           nebflow.core.root.RootLadder.current
                                         ) && incomingSub.isDefined
-                                      val prepareAndMint: IO[(Option[nebflow.core.root.FirstLoginCutover.Journal], nebflow.neblink.core.DeviceIdentity)] =
+                                      val prepareAndMint: IO[
+                                        (
+                                          Option[nebflow.core.root.FirstLoginCutover.Journal],
+                                          nebflow.neblink.core.DeviceIdentity
+                                        )
+                                      ] =
                                         if cutoverActive then
                                           val sub = incomingSub.get
                                           for
@@ -594,7 +599,8 @@ private[gateway] object AuthRoutes:
                                                 explicitUserAction = true,
                                                 takeover = flight.takeover,
                                                 cutoverJournal = cutoverJournalOpt,
-                                                cutoverIdentity = if cutoverJournalOpt.isDefined then Some(identity) else None,
+                                                cutoverIdentity =
+                                                  if cutoverJournalOpt.isDefined then Some(identity) else None,
                                                 cutoverEmail = cutoverEmail,
                                                 cutoverNow = cutoverNow
                                               ).attempt

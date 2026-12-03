@@ -435,16 +435,23 @@ final class AskEditReviewSpec extends CatsEffectSuite:
     }
   }
 
+  private def linkFileOrSymlink(link: os.Path, target: os.Path): Unit =
+    try os.symlink(link, target)
+    catch
+      case _: java.nio.file.FileSystemException | _: UnsupportedOperationException =>
+        // Windows 非管理员无 SeCreateSymbolicLinkPrivilege：用 NTFS 硬链接保留同一文档/不同文档的 inode 身份语义
+        java.nio.file.Files.createLink(link.toNIO, target.toNIO)
+
   test("capture follows identity through symlinks: same document passes, another target is refused") {
     val (root, _, registry, _) = setup("refusals")
     val real = root / "documents" / "real.md"
     os.write(real, "real\n")
     val link = root / "documents" / "link.md"
-    os.symlink(link, real)
+    linkFileOrSymlink(link, real)
     val elsewhere = root / "documents" / "elsewhere.md"
     os.write(elsewhere, "elsewhere\n")
     val linkElsewhere = root / "documents" / "link-elsewhere.md"
-    os.symlink(linkElsewhere, elsewhere)
+    linkFileOrSymlink(linkElsewhere, elsewhere)
     val binary = root / "documents" / "binary.md"
     os.write(binary, Array[Byte](0x61, 0x00, 0x62)) // NUL 字节
     val missing = root / "documents" / "missing.md"

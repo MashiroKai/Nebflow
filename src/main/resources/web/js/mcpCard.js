@@ -380,7 +380,7 @@ export function showMcpCardActionError(requestId, errorText) {
       errEl.classList.add('is-visible');
     }
     node.querySelectorAll('.mcp-card__btn').forEach((btn) => {
-      btn.disabled = false;
+      if (btn instanceof HTMLButtonElement) btn.disabled = false;
     });
   });
 }

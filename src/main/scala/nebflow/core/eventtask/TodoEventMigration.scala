@@ -110,8 +110,7 @@ object TodoEventMigration:
     val todoStore = new HumanTodoStore(dataRoot / "human-todos")
 
     def maybeFail(stage: String): Unit =
-      if injectFailureAt.contains(stage) then
-        throw new RuntimeException(s"Injected migration failure at stage: $stage")
+      if injectFailureAt.contains(stage) then throw new RuntimeException(s"Injected migration failure at stage: $stage")
 
     for
       preview <- dryRun(dataRoot)
@@ -146,20 +145,22 @@ object TodoEventMigration:
                 maybeFail("backup")
               }
               // 2. Convert & write into new stores + filter perception-daemon from daemons.json
-              counts <- IO.blocking {
-                val allLegacy = legacyFiles.flatMap(readLegacyTasks)
-                val (todoTasks, eventLegacy) = allLegacy.partition(_.isTodo)
-                val humanTodos = todoTasks.map(toHumanTodo(_, now))
-                val eventTasks = eventLegacy.map(toEventTask(_, now))
-                maybeFail("write-stores")
-                (humanTodos, eventTasks)
-              }.flatMap { case (humanTodos, eventTasks) =>
-                for
-                  addedTodos <- todoStore.upsertMigrated(humanTodos)
-                  addedEvents <- upsertMigratedEvents(eventStore, eventTasks)
-                  removedDaemon <- filterPerceptionDaemon(daemonsPath)
-                yield (addedTodos, addedEvents, removedDaemon)
-              }
+              counts <- IO
+                .blocking {
+                  val allLegacy = legacyFiles.flatMap(readLegacyTasks)
+                  val (todoTasks, eventLegacy) = allLegacy.partition(_.isTodo)
+                  val humanTodos = todoTasks.map(toHumanTodo(_, now))
+                  val eventTasks = eventLegacy.map(toEventTask(_, now))
+                  maybeFail("write-stores")
+                  (humanTodos, eventTasks)
+                }
+                .flatMap { case (humanTodos, eventTasks) =>
+                  for
+                    addedTodos <- todoStore.upsertMigrated(humanTodos)
+                    addedEvents <- upsertMigratedEvents(eventStore, eventTasks)
+                    removedDaemon <- filterPerceptionDaemon(daemonsPath)
+                  yield (addedTodos, addedEvents, removedDaemon)
+                }
               // 3. Rename legacy files to *.json.migrated (retain one version cycle)
               _ <- IO.blocking {
                 maybeFail("rename-legacy")
@@ -261,10 +262,12 @@ object TodoEventMigration:
       }
 
   private def toHumanTodo(t: ScheduledTask, now: Long): HumanTodo =
-    val dueAt = t.due.flatMap {
-      case nebflow.core.scheduler.TodoDue.Once(at, _, _, _) => Some(at)
-      case _ => t.nextDueAt
-    }.orElse(Some(t.triggerAt).filter(_ > 0L))
+    val dueAt = t.due
+      .flatMap {
+        case nebflow.core.scheduler.TodoDue.Once(at, _, _, _) => Some(at)
+        case _ => t.nextDueAt
+      }
+      .orElse(Some(t.triggerAt).filter(_ > 0L))
     HumanTodo(
       id = t.id,
       title = deriveTitle(t),

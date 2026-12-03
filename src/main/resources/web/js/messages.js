@@ -5431,7 +5431,7 @@ function resortAndRender() {
  *   ① 确认面字节 = **本机已有的那份**（登记进既有 `inlineObjectUrls`）⇒
  *      不再把自己刚上传的原图整件取回来（`api.downloadAttachment` 零调用）。
  *  🔴 未命中范围闸（群窗 / 混批 / 非图片 / 空批）⇒ **逐字走既有路径**（零行为变化）。
- * @returns {Promise<void>}
+ * @returns {Promise<boolean>}
  */
 async function sendAttachCurrent(conv, fileList) {
   if (!modalEls || !conv) return false; // 社交同标准批：早退 = 未受理（队列保留）

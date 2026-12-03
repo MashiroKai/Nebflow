@@ -363,9 +363,10 @@ test('E4 dirty tab: no auto refresh, hint appears, click refreshes per refreshDi
   // 静默窗到点（真实等待）：不刷 + 提示在场
   await page.waitForTimeout(62_000);
   expect(reads.length, 'dirty tab: NO auto refresh dispatched').toBe(readsBaseline);
-  await expect(page.locator(`${sel} .canvas-update-hint`), 'lightweight update hint visible').toHaveCount(1);
-  await expect(page.locator(`${sel} .canvas-update-hint`)).toContainText('磁盘');
-  const unobscured = await page.locator(`${sel} .canvas-update-hint-text`).evaluate(el => {
+  const dirtyHint = page.locator('#canvas-notify-host .canvas-update-hint[data-path="/tmp/car/dirty.md"]');
+  await expect(dirtyHint, 'lightweight update hint visible').toHaveCount(1);
+  await expect(dirtyHint).toContainText('磁盘');
+  const unobscured = await dirtyHint.locator('.cnx-pill-title').evaluate(el => {
     const r = el.getBoundingClientRect();
     return [0.15, 0.5, 0.85].every(x => {
       const top = document.elementFromPoint(r.left + r.width * x, r.top + r.height / 2);
@@ -383,7 +384,7 @@ test('E4 dirty tab: no auto refresh, hint appears, click refreshes per refreshDi
     const orig = /** @type {any} */ (window).__showToast;
     /** @type {any} */ (window).__showToast = (msg, kind) => { /** @type {any} */ (window).__nfrToasts.push(String(msg)); if (orig) orig(msg, kind); };
   });
-  await page.locator(`${sel} .canvas-update-hint-refresh`).click();
+  await dirtyHint.locator('.canvas-update-hint-refresh').click();
   await page.waitForTimeout(600);
   const toasts = await page.evaluate(() => /** @type {any} */ (window).__nfrToasts);
   expect(toasts.some((s) => s.includes('未保存')), 'dirty click → refreshDirty toast (no clobber)').toBe(true);
@@ -398,10 +399,10 @@ test('E4 dirty tab: no auto refresh, hint appears, click refreshes per refreshDi
   await page.locator(`${sel} .canvas-source-toggle`).click();
   await page.waitForSelector(`${sel} .canvas-md-viewer`, { timeout: 15_000 });
   await expect(page.locator('.canvas-tab', { hasText: 'dirty.md' }).locator('.canvas-tab-label.dirty')).toHaveCount(0);
-  await page.locator(`${sel} .canvas-update-hint-refresh`).click();
+  await dirtyHint.locator('.canvas-update-hint-refresh').click();
   await expect.poll(() => reads.length, { timeout: 15_000 }, 'clean click → immediate re-read').toBe(readsBaseline + 1);
   await expect(page.locator(`${sel} .canvas-md-viewer`), 'refreshed to disk content').toContainText('NEW-CONTENT-MARKER v2', { timeout: 15_000 });
-  await expect(page.locator(`${sel} .canvas-update-hint`), 'hint cleared once a refresh landed').toHaveCount(0);
+  await expect(dirtyHint, 'hint cleared once a refresh landed').toHaveCount(0);
   // 已知噪声过滤（同 canvas-file-refresh A5：Monaco dispose 的 Canceled rejection）
   const realErrors = errors.filter((m) => !/^Canceled\b/.test(m));
   expect(realErrors, 'zero new pageerrors').toEqual([]);
@@ -429,11 +430,12 @@ test("E4b already-dirty at signal: conflict bar (B7-2) shows, no auto refresh, r
   const readsBaseline = reads.length;
   externalWrite(files, pushFrame, '/tmp/car/conflict.md', MD_V2, 2000);
   // 信号时刻已脏 ⇒ B7-2 冲突条立即（既有语义），迟滞到点也不自动刷
-  await expect(page.locator(`${sel} .nf-file-conflict`), 'conflict bar shown at signal time').toHaveCount(1);
+  const conflictBar = page.locator('#canvas-notify-host .nf-file-conflict[data-path="/tmp/car/conflict.md"]');
+  await expect(conflictBar, 'conflict bar shown at signal time').toHaveCount(1);
   await page.waitForTimeout(62_000);
   expect(reads.length, 'no auto refresh on a dirty tab (deadline passed)').toBe(readsBaseline);
   // 「重载磁盘版本」一键 = 用户自主时机的立即刷新
-  await page.locator(`${sel} .nf-file-conflict-reload`).click();
+  await conflictBar.locator('.nf-file-conflict-reload').click();
   await expect.poll(() => reads.length, { timeout: 15_000 }, 'reload click → immediate re-read').toBe(readsBaseline + 1);
   await expect(page.locator(`${sel} .canvas-md-viewer`), 'reloaded to disk content').toContainText('NEW-CONTENT-MARKER v2', { timeout: 15_000 });
   const realErrors = errors.filter((m) => !/^Canceled\b/.test(m));

@@ -100,7 +100,7 @@ const PROBE = `(() => {${''}
 })()`;
 
 const MOBILE = `(() => {
-  const page = document.querySelector('.mobile-page[data-page="tasks"]');
+  const page = document.querySelector('.mobile-page[data-page="todo-apple-item"]');
   if (!page) return { found: false };
   const group = [...page.querySelectorAll('.ta-pill')].find(e => window.__cbuProbe(e) && e.getClientRects().length);
   const members = group ? [...group.querySelectorAll('.ta-pill-btn')] : [];
@@ -135,7 +135,7 @@ async function measure(page, kind) {
   const base = kind === 'mobile' ? await page.evaluate(MOBILE) : await page.evaluate(DESKTOP);
   if (!base.found) { await client.detach(); return { found: false }; }
 
-  const sel = kind === 'mobile' ? '.mobile-page[data-page="tasks"] .ta-pill' : '.canvas-zoom-bar';
+  const sel = kind === 'mobile' ? '.mobile-page[data-page="todo-apple-item"] .ta-pill' : '.canvas-zoom-bar';
   const mSel = kind === 'mobile' ? '.ta-pill-btn' : '.canvas-zoom-btn';
   const allIds = async (selector) => (await client.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector })).nodeIds;
   const tracked = [...await allIds(sel), ...await allIds(mSel), ...await allIds('.canvas-button')];
@@ -158,7 +158,17 @@ async function scanPass(browser, kind) {
     const s = await createSession({ newPage: () => ctx.newPage() }, { width: 375, height: 812, baseURL: 'https://stand.test/' });
     await s.boot();
     await s.page.waitForSelector('body.mobile-layer', { timeout: 15000 });
-    await s.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.activateNav(); nav.pushPage('tasks'); });
+    await s.page.evaluate(async () => {
+      const { todoStore } = await import('/js/todoStore.js');
+      todoStore.init();
+      todoStore.createItem({ title: 'Diff Demo' });
+      const nav = await import('/js/mobile/navController.js');
+      nav.activateNav();
+      nav.pushPage('todo-apple-list');
+    });
+    await s.page.waitForSelector('.mobile-page[data-page="todo-apple-list"] .ta-item-body', { timeout: 10000 });
+    await s.page.locator('.mobile-page[data-page="todo-apple-list"] .ta-item-body').first().click();
+    await s.page.waitForSelector('.mobile-page[data-page="todo-apple-item"] .ta-pill', { timeout: 10000 });
     await settle(s.page, 250);
     const m = await measure(s.page, 'mobile');
     await ctx.close();
@@ -228,9 +238,10 @@ function diffRows(a, b) {
 //     不在本夹具渲染面，其修复读数走 geom spec 令牌对照。
 //   · 手机待办组（mobile/…）零变化（参考系本体）。
 // 其余任何计算值变化 = 回归。
+//   · 桌面分栏容器宽度自 5b99db0b9 起调整导致居中条 x 坐标随栏宽平移（w/h/y 不变），故组 box 允许 x。
 const INTENDED_GROUP = new Set(['radius', 'pad', 'gap', 'h']);
 const INTENDED_MEMBER = new Set(['radius', 'color', 'border', 'w', 'h', 'bg', 'shadow', 'transform']);
-const INTENDED_BOX_GROUP = new Set(['h', 'y']);
+const INTENDED_BOX_GROUP = new Set(['h', 'x', 'y']);
 const INTENDED_BOX_MEMBER = new Set(['w', 'h', 'x', 'y']);
 
 async function main() {

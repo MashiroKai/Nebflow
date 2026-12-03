@@ -39,10 +39,10 @@ class StaleTmpCleanupSpec extends FunSuite:
 
   test("U1 陈旧阈：只删陈旧件，在飞写者的新鲜 tmp 不动") {
     val dir = os.temp.dir()
-    val stale = dir / s"stand.json.tmp.$uuid"
+    val stale = dir / s"config.json.tmp.$uuid"
     os.write.over(stale, "{}")
     backdate(stale)
-    val fresh = dir / s"stand.json.tmp.$uuid"
+    val fresh = dir / s"config.json.tmp.$uuid"
     os.write.over(fresh, "{}")
     val removed = AtomicJson.cleanupStaleTmp(dir)
     assertEquals(removed, 1, s"exactly the stale one; dir=${dir}")
@@ -53,9 +53,9 @@ class StaleTmpCleanupSpec extends FunSuite:
   test("U3 命名形态：非 `<anything>.tmp.<uuid>` 一律不动（十六进制严格匹配）") {
     val dir = os.temp.dir()
     val strangers = List(
-      "stand.json.tmp.notauuid",
-      "stand.json.tmp.zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz", // 非十六进制
-      "stand.json.tmp",
+      "config.json.tmp.notauuid",
+      "config.json.tmp.zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz", // 非十六进制
+      "config.json.tmp",
       "other.json"
     )
     strangers.foreach { n =>
@@ -70,7 +70,7 @@ class StaleTmpCleanupSpec extends FunSuite:
 
   test("U4 只删文件：同名目录一律不动") {
     val dir = os.temp.dir()
-    val dirLike = dir / s"stand.json.tmp.$uuid"
+    val dirLike = dir / s"config.json.tmp.$uuid"
     os.makeDir.all(dirLike)
     os.write.over(dirLike / "inside", "{}")
     backdate(dirLike)
@@ -90,7 +90,7 @@ class StaleTmpCleanupSpec extends FunSuite:
     val nioDir = Files.createTempDirectory("stale-tmp-red")
     val dir = os.Path(nioDir, os.pwd)
     narrowDirLikeModify(nioDir)
-    val staleNio = nioDir.resolve(s"stand.json.tmp.$uuid")
+    val staleNio = nioDir.resolve(s"config.json.tmp.$uuid")
     Files.write(staleNio, "{}".getBytes("UTF-8"))
     Files
       .getFileAttributeView(staleNio, classOf[AclFileAttributeView])

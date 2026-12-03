@@ -85,8 +85,7 @@ object EgressWhitelist:
       IO.blocking {
         val selfId = currentSelfId
         val projectRoots = defs.flatMap { pd =>
-          if ProjectStore.isLocalDevice(pd, selfId) then
-            Some(pd.origin.map(_.path).getOrElse(pd.workspace))
+          if ProjectStore.isLocalDevice(pd, selfId) then Some(pd.origin.map(_.path).getOrElse(pd.workspace))
           else None // 绑在别的设备上的项目（含从旧主机迁移的项目）：其路径不在本机白名单
         }
         val fixed = List(capturesRoot.toString, dataCapturesRoot.toString, uploadsRoot.toString)

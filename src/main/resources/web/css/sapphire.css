@@ -1345,7 +1345,7 @@ button.fm-send-chip,
 button.glass-control.fm-gs-save,
 button.glass-control.fm-req-accept {
   background: var(--btn-primary-bg);
-  border-color: var(--btn-primary-bg-hover);
+  border-color: transparent;
   color: var(--btn-primary-ink);
   cursor: pointer;
   opacity: 1;

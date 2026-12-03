@@ -214,7 +214,7 @@ class RemoteBgControlModeSpec extends FunSuite:
   test("#3296 schema 两态：开关关 = required 逐字不动；开 = required 含 device 且既有必填项保留"):
     // 关（越过 2s memo 窗，取确定的关态）
     writeConfig("""{"fleet":{"enforceExplicitDevice":false}}""")
-    Thread.sleep(2100)
+    java.util.concurrent.locks.LockSupport.parkNanos(2_100_000_000L)
     val off = RemoteExecutor.augmentSchema("Bash", BashTool.inputSchema)
     assertEquals(
       off("required").flatMap(_.asArray).map(_.flatMap(_.asString)),
@@ -230,7 +230,7 @@ class RemoteBgControlModeSpec extends FunSuite:
 
     // 开
     writeConfig("""{"fleet":{"enforceExplicitDevice":true}}""")
-    Thread.sleep(2100)
+    java.util.concurrent.locks.LockSupport.parkNanos(2_100_000_000L)
     val on = RemoteExecutor.augmentSchema("Bash", BashTool.inputSchema)
     assertEquals(
       on("required").flatMap(_.asArray).map(_.flatMap(_.asString)),
@@ -261,6 +261,6 @@ class RemoteBgControlModeSpec extends FunSuite:
 
     // 恢复缺省（不留全局态污染其他 suite）
     writeConfig("""{}""")
-    Thread.sleep(2100)
+    java.util.concurrent.locks.LockSupport.parkNanos(2_100_000_000L)
 
 end RemoteBgControlModeSpec

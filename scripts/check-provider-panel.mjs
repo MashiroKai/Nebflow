@@ -82,10 +82,11 @@ const panelAllowed = (p) => p.endsWith('sidebar/providerPanel.js') || p.endsWith
 walk(WEB, (p) => {
   const ext = extname(p);
   if (!['.js', '.css', '.html'].includes(ext)) return;
-  if (p.includes('/tests/')) return; // 判据文件出现这些键是本职（measure/断言），放行
+  const pNorm = p.replace(/\\/g, '/');
+  if (pNorm.includes('/tests/')) return; // 判据文件出现这些键是本职（measure/断言），放行
   const src = readFileSync(p, 'utf8');
-  const okPanel = p.endsWith('js/sidebar/providerPanel.js') || p.endsWith('js/sidebar.js') || p.endsWith('css/sidebar.css');
-  const okTabs = p.endsWith('js/sidebar/providerPanel.js') || p.endsWith('css/sidebar.css');
+  const okPanel = pNorm.endsWith('js/sidebar/providerPanel.js') || pNorm.endsWith('js/sidebar.js') || pNorm.endsWith('css/sidebar.css');
+  const okTabs = pNorm.endsWith('js/sidebar/providerPanel.js') || pNorm.endsWith('css/sidebar.css');
   if (!okPanel) for (const k of PANEL_SINGLETON) if (src.includes(k)) err('P2', p, `服务商面板结构外泄：「${k}」（唯一实现 = sidebar/providerPanel.js；样式单点 = sidebar.css）`);
   if (!okTabs) for (const k of TAB_SINGLETON) if (src.includes(k)) err('P3', p, `类型标签结构外泄：「${k}」（分段控件唯一实现 = providerPanel.js + sidebar.css）`);
 });

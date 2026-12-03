@@ -65,7 +65,9 @@ class FirstLoginCutoverSpec extends CatsEffectSuite:
       assertEquals(RootLadder.resolve(root).name, RootLayer.AccountName)
     finally os.remove.all(root)
 
-  test("cutover crash recovery & idempotent retry: uncommitted journal leaves source root authoritative and cleans on retry"):
+  test(
+    "cutover crash recovery & idempotent retry: uncommitted journal leaves source root authoritative and cleans on retry"
+  ):
     val root = os.Path(Files.createTempDirectory("mt-cutover-crash-"))
     try
       AccountRoot.writeLayoutMarker(root)
@@ -142,7 +144,8 @@ class FirstLoginCutoverSpec extends CatsEffectSuite:
     PathUtil.setMachineRoot(temp)
     EnrollGuard.explicitAllowOverrideForTests = Some(false)
 
-    Dispatcher.parallel[IO]
+    Dispatcher
+      .parallel[IO]
       .use { dispatcher =>
         for
           ms <- NeblinkService.create(0, dispatcher)
@@ -189,18 +192,25 @@ class FirstLoginCutoverSpec extends CatsEffectSuite:
         _ = assert(!os.exists(AccountRoot.layoutMarkerPath(machineRoot)), "non-empty Flat must not write layout.json")
         _ = assertEquals(AccountRoot.readPointer(machineRoot), None)
         _ = assertEquals(RootLadder.resolve(machineRoot).name, RootLayer.FlatName)
-        _ = assertEquals(os.read(machineRoot / "projects" / "legacy-proj" / "project.json"), """{"name":"legacy-proj"}""")
+        _ = assertEquals(
+          os.read(machineRoot / "projects" / "legacy-proj" / "project.json"),
+          """{"name":"legacy-proj"}"""
+        )
       yield ()
     }
 
-  test("negative control: Unauthenticated automatic path (explicit=false) is still refused by enroll-refused-no-account-root"):
+  test(
+    "negative control: Unauthenticated automatic path (explicit=false) is still refused by enroll-refused-no-account-root"
+  ):
     withMockLoginServer(initLayout = true) { (machineRoot, _, ms) =>
       assertEquals(RootLadder.current.name, RootLayer.UnauthenticatedName)
+      val unusedPort = scala.util.Using.resource(new java.net.ServerSocket(0))(_.getLocalPort)
       for
         res <- NeblinkEnrollment.persist(
           ms,
-          "http://127.0.0.1:19999",
-          io.circe.Json.obj("deviceToken" -> io.circe.Json.fromString("tok"), "networkId" -> io.circe.Json.fromString("n")),
+          s"http://127.0.0.1:$unusedPort",
+          io.circe.Json
+            .obj("deviceToken" -> io.circe.Json.fromString("tok"), "networkId" -> io.circe.Json.fromString("n")),
           logtoRefresh = None,
           discovery = None,
           gatewayPort = specPort,

@@ -70,7 +70,7 @@ class RepeatDemotionVacuousSuccessSpec extends CatsEffectSuite:
         "bot_token" -> "synth-bot-token".asJson,
         "ilink_bot_id" -> "synth-bot-id".asJson,
         "ilink_user_id" -> "synth-user-id".asJson,
-        "sidecar_url" -> "http://127.0.0.1:18787".asJson
+        "sidecar_url" -> s"http://127.0.0.1:${scala.util.Using.resource(new java.net.ServerSocket(0))(_.getLocalPort)}".asJson
       )
     )
     assert(SocialChannels.save(root, "feishu", feishuBody).isRight)

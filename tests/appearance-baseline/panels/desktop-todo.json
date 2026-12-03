@@ -1,20 +1,20 @@
 {
   "panel": "desktop-todo",
-  "route": "desktop:todo/capsule → expanded card",
+  "route": "desktop:todo/capsule → expanded v2 card",
   "viewportGroups": [{"width":1280,"height":800,"themes":["light","dark"],"dpr":[1]}],
   "viewportNA": {"width":390,"reason":"手机层隐藏桌面待办 #task-list"},
-  "openSteps": [{"action":"todoFixture"},{"action":"wait","selector":"#task-list .tfl-capsule"},{"action":"click","selector":"#task-list .tfl-capsule"},{"action":"wait","selector":"#task-list .tfl-card[data-state=open]"}],
+  "openSteps": [{"action":"todoFixture"},{"action":"wait","selector":"#task-list .tfl-capsule"},{"action":"click","selector":"#task-list .tfl-capsule"},{"action":"wait","selector":"#task-list .tfl-card[data-state=open] .v2-shell"}],
   "elements": [
     {"id":"card","selector":"#task-list .tfl-card[data-state=open]","properties":["borderRadius","backgroundColor","color","boxShadow","padding","border"],"box":false},
-    {"id":"header","selector":"#task-list .tfl-header","properties":["borderRadius","backgroundColor","color","fontSize","fontWeight","padding","border"],"box":false},
-    {"id":"count","selector":"#task-list .tfl-capsule-count","properties":["borderRadius","backgroundColor","color","fontSize","fontWeight","padding","border"],"box":false},
-    {"id":"filter-button","selector":"#task-list .tfl-filter-toggle","properties":["borderRadius","backgroundColor","color","boxShadow","fontSize","fontWeight","height","padding","border"],"box":false},
-    {"id":"collapse-button","selector":"#task-list .tfl-collapse-btn","properties":["borderRadius","backgroundColor","color","boxShadow","fontSize","fontWeight","height","padding","border"],"box":false},
-    {"id":"list","selector":"#task-list .tfl-list","properties":["borderRadius","backgroundColor","color","padding","border"],"box":false},
-    {"id":"row","selector":"#task-list .tfl-row","properties":["borderRadius","backgroundColor","color","fontSize","fontWeight","padding","border"],"box":false},
-    {"id":"row-dot","selector":"#task-list .tfl-row-dot","properties":["borderRadius","backgroundColor","color","boxShadow","height","padding","border"],"box":false},
-    {"id":"row-title","selector":"#task-list .tfl-row-title","properties":["borderRadius","backgroundColor","color","fontSize","fontWeight","padding","border"],"box":false},
-    {"id":"row-badge","selector":"#task-list .tfl-row-badge","properties":["borderRadius","backgroundColor","color","fontSize","fontWeight","padding","border"],"box":false},
-    {"id":"row-due","selector":"#task-list .tfl-row-due","properties":["borderRadius","backgroundColor","color","fontSize","fontWeight","padding","border"],"box":false}
+    {"id":"shell","selector":"#task-list .v2-shell","properties":["backgroundColor","color","padding"],"box":false},
+    {"id":"header","selector":"#task-list .v2-header","properties":["backgroundColor","color","padding","borderBottom"],"box":false},
+    {"id":"title","selector":"#task-list .v2-h1","properties":["color","fontSize","fontWeight"],"box":false},
+    {"id":"seg","selector":"#task-list .v2-seg","properties":["borderRadius","backgroundColor","padding"],"box":false},
+    {"id":"seg-btn","selector":"#task-list .v2-seg-item.is-active","properties":["borderRadius","backgroundColor","color","fontSize","fontWeight","padding"],"box":false},
+    {"id":"fab","selector":"#task-list .v2-fab","properties":["borderRadius","backgroundColor","color","boxShadow","height"],"box":false},
+    {"id":"group","selector":"#task-list .v2-card-group","properties":["borderRadius","backgroundColor","padding","border"],"box":false},
+    {"id":"row","selector":"#task-list .v2-row","properties":["backgroundColor","color","padding"],"box":false},
+    {"id":"row-title","selector":"#task-list .v2-title","properties":["color","fontSize","fontWeight"],"box":false},
+    {"id":"row-meta","selector":"#task-list .v2-meta","properties":["color","fontSize","fontWeight"],"box":false}
   ]
 }

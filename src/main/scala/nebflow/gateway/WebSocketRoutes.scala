@@ -1096,10 +1096,11 @@ class WebSocketRoutes(
     StaticRoutes.uploadsRoutes(
       tokenRef,
       sessions
-    ) <+> StaticRoutes.jsRoutes <+> StaticRoutes.assetsRoutes <+> StaticRoutes.staticManifestRoutes <+> NfFileRoutes.nfFileRoutes(
-      nfTicketStore,
-      nfPathPolicy
-    ) <+> NfFileRoutes.nfTicketRoutes(
+    ) <+> StaticRoutes.jsRoutes <+> StaticRoutes.assetsRoutes <+> StaticRoutes.staticManifestRoutes <+> NfFileRoutes
+      .nfFileRoutes(
+        nfTicketStore,
+        nfPathPolicy
+      ) <+> NfFileRoutes.nfTicketRoutes(
       tokenRef,
       nfTicketStore,
       nfPathPolicy,
@@ -1204,7 +1205,10 @@ class WebSocketRoutes(
                                               IO.uncancelable { _ =>
                                                 IO.blocking {
                                                   val page =
-                                                    nebflow.core.browser.BrowserSessions.takeoverPage(b.session, b.tabId)
+                                                    nebflow.core.browser.BrowserSessions.takeoverPage(
+                                                      b.session,
+                                                      b.tabId
+                                                    )
                                                   // BU 按需围观入口批 · 支1（2026-12-02）：接管订户也走
                                                   // 单泵 hub——同会话一条 `Page.screencast` 订阅，Ack 由泵
                                                   // 单点回（围观订户与接管订户扇出并存，避免双泵双 Ack）。
@@ -1237,7 +1241,8 @@ class WebSocketRoutes(
                                                         )
                                                       )
                                                     case Right(active) =>
-                                                      tabIdRef.set(b.tabId) *> settler.register(active) *> started.set(true) *>
+                                                      tabIdRef.set(b.tabId) *> settler
+                                                        .register(active) *> started.set(true) *>
                                                         settler.current.flatMap {
                                                           case Some(_) =>
                                                             send(
@@ -1335,7 +1340,8 @@ class WebSocketRoutes(
                                         .flatMap {
                                           case Right(Right(list)) =>
                                             send(Json.obj("type" -> "elements".asJson, "list" -> list))
-                                          case _ => send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
+                                          case _ =>
+                                            send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
                                         }
                                     }
                                   else send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
@@ -1795,7 +1801,8 @@ class WebSocketRoutes(
                                     .getOrElse("")
                                   val reqCursor = parsedJson(text).hcursor
                                   val agentSessionId = reqCursor.get[String]("agentSessionId").toOption.getOrElse("")
-                                  val reqSession = reqCursor.get[String]("session").toOption.map(_.trim).filter(_.nonEmpty)
+                                  val reqSession =
+                                    reqCursor.get[String]("session").toOption.map(_.trim).filter(_.nonEmpty)
                                   val reqTabId = reqCursor.get[String]("tabId").toOption.map(_.trim).filter(_.nonEmpty)
                                   OwnerIdentity.localAnchor.flatMap { anchor =>
                                     val owner = BrowserTakeoverAuth
@@ -1830,7 +1837,8 @@ class WebSocketRoutes(
                                           catch case _: Exception => None
                                         }
                                         val ticket =
-                                          browserWatchTickets.issue("watch", agentSessionId, targetSession, resolvedTabId)
+                                          browserWatchTickets
+                                            .issue("watch", agentSessionId, targetSession, resolvedTabId)
                                         perConnJsonSend(
                                           Json.obj(
                                             "type" -> "browserWatchTicketResult".asJson,

@@ -3378,7 +3378,7 @@ export default {
   'contacts.devicesEmpty': 'No other devices',
   'messages.deviceTag': 'Device',
   'contacts.botNew': '+ New',
-  'contacts.botEmpty': 'No Bots yet — click "+ New" above to add',
+  'contacts.botEmpty': 'No Bots yet',
   'contacts.botProfileCard': 'Profile',
   'contacts.botRemove': 'Remove',
   'contacts.botRowSub': 'Bot · {n} plugins',

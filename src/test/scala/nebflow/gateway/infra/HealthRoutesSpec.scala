@@ -467,7 +467,9 @@ class HealthRoutesSpec extends FunSuite:
       assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), Some(()))
     finally BgTaskRegistry.unregister("job-door-stop").unsafeRunSync()
 
-  test("POST /api/shutdown?intent=restart&dryRun=true: returns 409 + tasks when busy and 200 busy=false when idle, never triggering drain"):
+  test(
+    "POST /api/shutdown?intent=restart&dryRun=true: returns 409 + tasks when busy and 200 busy=false when idle, never triggering drain"
+  ):
     val (res, target) = mkShutdownTarget
     BgTaskRegistry.register("job-dry-run", "sess-dry", "dry run task", "local", persistent = false).unsafeRunSync()
     try

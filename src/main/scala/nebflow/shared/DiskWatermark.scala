@@ -54,7 +54,12 @@ final class DiskWatermark(clockMs: () => Long, probeDir: Option[os.Path]):
    * `lowSinceMs`（低态起点；低态持续保持、恢复清空）。探测失败（None）= 不判低
    * （fail-open，边界见类头）。
    */
-  def evaluate(cfgGb: Option[Double], totalBytes: Option[Long], freeBytes: Option[Long], nowMs: Long = clockMs()): State =
+  def evaluate(
+    cfgGb: Option[Double],
+    totalBytes: Option[Long],
+    freeBytes: Option[Long],
+    nowMs: Long = clockMs()
+  ): State =
     val wm = DiskWatermark.watermarkBytes(cfgGb, totalBytes)
     val lowNow = wm.exists(w => freeBytes.exists(f => DiskWatermark.isLow(f, w)))
     val prev = state.get
@@ -189,6 +194,7 @@ object DiskWatermark:
    * 不判低，但**保留一行** INFO（防「探测腿死了闸就静默」）。
    */
   @volatile private var beatCount: Long = 0L
+
   def beat(): IO[Unit] =
     IO {
       val dir = PathUtil.dataRoot

@@ -130,7 +130,7 @@ async function runDesktopFlow(browser) {
   state.failNextMutate = true;
   await page.$$eval('#chat > .row.pop-artifact .duration-badge .msg-fav', (els) => els[1]?.click());
   await settle(page, 260);
-  const toastText = await page.evaluate(() => Array.from(document.querySelectorAll('.nebflow-toast .nebflow-toast-msg')).map((el) => el.textContent || '').join(' | '));
+  const toastText = await page.evaluate(() => Array.from(document.querySelectorAll('.nebflow-toast .nebflow-toast-msg, #canvas-notify-host .cnx-pill[data-cnx-kind^="toast-"] .cnx-pill-title')).map((el) => el.textContent || '').join(' | '));
   const star2AfterFail = await page.$$eval('#chat > .row.pop-artifact .duration-badge .msg-fav', (els) => ({
     on: els[1]?.classList.contains('is-on'),
     pressed: els[1]?.getAttribute('aria-pressed'),
@@ -202,7 +202,7 @@ async function runMobileFlow(browser, colorScheme) {
   state.failNextMutate = true;
   await page.$$eval('#chat > .row.pop-artifact .duration-badge .msg-fav', (els) => els[1]?.click());
   await settle(page, 260);
-  const mobileToast = await page.evaluate(() => Array.from(document.querySelectorAll('.nebflow-toast .nebflow-toast-msg')).map((el) => ({
+  const mobileToast = await page.evaluate(() => Array.from(document.querySelectorAll('.nebflow-toast .nebflow-toast-msg, #canvas-notify-host .cnx-pill[data-cnx-kind^="toast-"] .cnx-pill-title')).map((el) => ({
     text: el.textContent || '',
     visible: el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0,
   })));

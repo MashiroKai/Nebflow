@@ -31,12 +31,17 @@ class AnthropicReadTimeoutSpec extends CatsEffectSuite:
     override def send[T](request: GenericRequest[T, Fs2Streams[IO] & sttp.capabilities.Effect[IO]]): IO[Response[T]] =
       IO.delay {
         readTimeouts.add(request.options.readTimeout)
-        val okJson = """{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"model":"claude-3-5-sonnet","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"""
+        val okJson =
+          """{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"model":"claude-3-5-sonnet","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"""
         if request.body.toString.contains("\"stream\":true") then
           val sse = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
-          Response(Right(fs2.Stream.emits(sse.getBytes("UTF-8")).covary[IO].asInstanceOf[Any]).asInstanceOf[T], StatusCode.Ok, "ok", Nil)
-        else
-          Response(Right(okJson).asInstanceOf[T], StatusCode.Ok, "ok", Nil)
+          Response(
+            Right(fs2.Stream.emits(sse.getBytes("UTF-8")).covary[IO].asInstanceOf[Any]).asInstanceOf[T],
+            StatusCode.Ok,
+            "ok",
+            Nil
+          )
+        else Response(Right(okJson).asInstanceOf[T], StatusCode.Ok, "ok", Nil)
       }
 
     override def monad: sttp.monad.MonadError[IO] =

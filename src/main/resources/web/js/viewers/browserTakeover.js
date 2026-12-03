@@ -204,10 +204,20 @@ export function watchTakeoverState(correlationId, callback) {
 // （DOM 里无此通道——A4 前端半）；「接入接管」桥仅在途请求在场时出现（快照行
 // browserWatch.pendingRequest 为唯一读数，A5）；连接走只读 /ws/browser-watch
 // （start {ticket}，服务端 input/elements 一律拒）。接管态 = 现状全量，逐字节不动。
+/**
+ * @param {HTMLElement} pane
+ * @param {{ ticket?: string, agentSessionId?: string, agentName?: string, session?: string, tabId?: string }} [opts]
+ */
 export function mountBrowserWatch(pane, { ticket, agentSessionId, agentName, session, tabId } = {}) {
   return mountBrowserViewer(pane, { mode: 'watch', ticket, agentSessionId, agentName, session, tabId });
 }
 
+/**
+ * @param {HTMLElement} pane
+ * @param {string} ticket
+ * @param {string} correlationId
+ * @param {{ agentSessionId?: string, agentName?: string, session?: string, tabId?: string }} [ctx]
+ */
 export function mountBrowserTakeover(pane, ticket, correlationId, ctx = {}) {
   return mountBrowserViewer(pane, {
     mode: 'takeover',
@@ -220,6 +230,10 @@ export function mountBrowserTakeover(pane, ticket, correlationId, ctx = {}) {
   });
 }
 
+/**
+ * @param {HTMLElement} pane
+ * @param {{ mode: string, ticket?: string, correlationId?: string, agentSessionId?: string, agentName?: string, session?: string, tabId?: string }} opts
+ */
 function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId, agentName, session, tabId }) {
   const watch = mode === 'watch';
   let currentSession = String(session || '').trim();
@@ -227,7 +241,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   pane.classList.add('takeover-viewer');
   // 异常/终态轻量提示条（正常围观态零文字不显示，仅在异常/超时/断连时弹出）。
   const notice = document.createElement('div');
-  notice.className = 'nf-watch-notice';
+  notice.className = 'notice-card notice-info';
   notice.setAttribute('role', 'status');
   notice.hidden = true;
   const setNotice = text => {

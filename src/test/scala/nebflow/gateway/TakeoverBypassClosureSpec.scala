@@ -18,9 +18,7 @@ import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * 步骤 2 红测：封堵 takeover 绕过 + BootLoginLeg 接 LoginGuard。
- */
+/** 步骤 2 红测：封堵 takeover 绕过 + BootLoginLeg 接 LoginGuard。 */
 class TakeoverBypassClosureSpec extends CatsEffectSuite:
 
   private val SubA = "sub-account-a"
@@ -89,7 +87,10 @@ class TakeoverBypassClosureSpec extends CatsEffectSuite:
         LoginGuard.checkLoginAllowed(SubB).unsafeRunSync() match
           case Left(refusal) =>
             assert(refusal.message.contains(SubA), refusal.message)
-            assert(refusal.message.contains("stand account switch"), s"missing stand account switch: ${refusal.message}")
+            assert(
+              refusal.message.contains("stand account switch"),
+              s"missing stand account switch: ${refusal.message}"
+            )
             assert(refusal.message.contains("stand logout"), s"missing stand logout: ${refusal.message}")
           case Right(_) =>
             fail("A 活实例在跑时 B 登录必须被 LoginGuard 拒绝")
@@ -130,33 +131,39 @@ class TakeoverBypassClosureSpec extends CatsEffectSuite:
       val acctA = setupAccountMachine(temp, SubA, "a@example.com")
       PathUtil.setMachineRoot(temp)
       EnrollGuard.explicitAllowOverrideForTests = Some(false)
-      val outcome = Dispatcher.parallel[IO].use { dispatcher =>
-        for
-          ms <- NeblinkService.create(0, dispatcher)
-          _ <- ms.updateConfig(
-            _.copy(
-              logto = Some(LogtoConfig(endpoint = url, clientId = "legacy", pkceClientId = Some("pkce"))),
-              neblinkServer = Some(NeblinkServerConfig(url = url, networkId = "net", secret = "sec"))
+      val outcome = Dispatcher
+        .parallel[IO]
+        .use { dispatcher =>
+          for
+            ms <- NeblinkService.create(0, dispatcher)
+            _ <- ms.updateConfig(
+              _.copy(
+                logto = Some(LogtoConfig(endpoint = url, clientId = "legacy", pkceClientId = Some("pkce"))),
+                neblinkServer = Some(NeblinkServerConfig(url = url, networkId = "net", secret = "sec"))
+              )
             )
-          )
-          routes = mkRoutes(ms, 6138)
-          apiApp = routes.routes.orNotFound
-          cbApp = routes.authCallbackRoutes.orNotFound
-          startResp <- apiApp.run(
-            Request[IO](Method.POST, uri"/neblink/auth/start")
-              .withHeaders(org.http4s.headers.Authorization(Credentials.Token(AuthScheme.Bearer, "local-test")))
-              .withEntity(Json.obj("takeover" -> true.asJson))
-          )
-          startJson <- startResp.as[Json]
-          authorizeUrl = startJson.hcursor.downField("authorizeUrl").as[String].toOption
-            .getOrElse(fail(s"expected authorizeUrl, got ${startResp.status}: ${startJson.noSpaces}"))
-          state = Uri.unsafeFromString(authorizeUrl).params.get("state").get
-          cbResp <- cbApp.run(
-            Request[IO](Method.GET, Uri.unsafeFromString(s"/callback?code=c1&state=$state"))
-          )
-          cbBody <- cbResp.bodyText.compile.string
-        yield (cbResp.status, cbBody)
-      }.unsafeRunSync()
+            routes = mkRoutes(ms, 6138)
+            apiApp = routes.routes.orNotFound
+            cbApp = routes.authCallbackRoutes.orNotFound
+            startResp <- apiApp.run(
+              Request[IO](Method.POST, uri"/neblink/auth/start")
+                .withHeaders(org.http4s.headers.Authorization(Credentials.Token(AuthScheme.Bearer, "local-test")))
+                .withEntity(Json.obj("takeover" -> true.asJson))
+            )
+            startJson <- startResp.as[Json]
+            authorizeUrl = startJson.hcursor
+              .downField("authorizeUrl")
+              .as[String]
+              .toOption
+              .getOrElse(fail(s"expected authorizeUrl, got ${startResp.status}: ${startJson.noSpaces}"))
+            state = Uri.unsafeFromString(authorizeUrl).params.get("state").get
+            cbResp <- cbApp.run(
+              Request[IO](Method.GET, Uri.unsafeFromString(s"/callback?code=c1&state=$state"))
+            )
+            cbBody <- cbResp.bodyText.compile.string
+          yield (cbResp.status, cbBody)
+        }
+        .unsafeRunSync()
 
       assertEquals(outcome._1, Status.Conflict, s"应 409 拒绝，实际: ${outcome._1} ${outcome._2}")
       assert(outcome._2.contains("stand account switch"), s"回调拒绝页应给出 stand account switch: ${outcome._2}")
@@ -203,19 +210,18 @@ class TakeoverBypassClosureSpec extends CatsEffectSuite:
         val method = ex.getRequestMethod
         val path = ex.getRequestURI.getPath
         if method == "PUT" && path == "/api/experience" then sendResp(ex, 204, "")
-        else if path == "/api/experience/verification/password" then
-          sendResp(ex, 200, """{"verificationId":"ver-1"}""")
+        else if path == "/api/experience/verification/password" then sendResp(ex, 200, """{"verificationId":"ver-1"}""")
         else if path == "/api/experience/identification" then sendResp(ex, 204, "")
-        else if path == "/api/experience/submit" then
-          sendResp(ex, 200, s"""{"redirectTo":"$baseUrl/oidc/consent"}""")
+        else if path == "/api/experience/submit" then sendResp(ex, 200, s"""{"redirectTo":"$baseUrl/oidc/consent"}""")
         else sendResp(ex, 404, "{}")
     )
     server.createContext(
       "/oidc/consent",
       ex =>
+        val cbPort = scala.util.Using.resource(new java.net.ServerSocket(0))(_.getLocalPort)
         val loc =
-          if lastState.nonEmpty then s"http://127.0.0.1:6138/auth/callback?code=pwd-code&state=$lastState"
-          else "http://127.0.0.1:6138/auth/callback?code=pwd-code"
+          if lastState.nonEmpty then s"http://127.0.0.1:$cbPort/auth/callback?code=pwd-code&state=$lastState"
+          else s"http://127.0.0.1:$cbPort/auth/callback?code=pwd-code"
         ex.getResponseHeaders.add("Location", loc)
         sendResp(ex, 303, "{}")
     )
@@ -234,31 +240,34 @@ class TakeoverBypassClosureSpec extends CatsEffectSuite:
       val acctA = setupAccountMachine(temp, SubA, "a@example.com")
       PathUtil.setMachineRoot(temp)
       EnrollGuard.explicitAllowOverrideForTests = Some(false)
-      val outcome = Dispatcher.parallel[IO].use { dispatcher =>
-        for
-          ms <- NeblinkService.create(0, dispatcher)
-          _ <- ms.updateConfig(
-            _.copy(
-              logto = Some(LogtoConfig(endpoint = baseUrl, clientId = "legacy", pkceClientId = Some("pkce"))),
-              neblinkServer = Some(NeblinkServerConfig(url = baseUrl, networkId = "net", secret = "sec"))
-            )
-          )
-          routes = mkRoutes(ms, 6138)
-          apiApp = routes.routes.orNotFound
-          resp <- apiApp.run(
-            Request[IO](Method.POST, uri"/neblink/auth/password")
-              .withHeaders(org.http4s.headers.Authorization(Credentials.Token(AuthScheme.Bearer, "local-test")))
-              .withEntity(
-                Json.obj(
-                  "account" -> "b@example.com".asJson,
-                  "password" -> "secret123".asJson,
-                  "takeover" -> true.asJson
-                )
+      val outcome = Dispatcher
+        .parallel[IO]
+        .use { dispatcher =>
+          for
+            ms <- NeblinkService.create(0, dispatcher)
+            _ <- ms.updateConfig(
+              _.copy(
+                logto = Some(LogtoConfig(endpoint = baseUrl, clientId = "legacy", pkceClientId = Some("pkce"))),
+                neblinkServer = Some(NeblinkServerConfig(url = baseUrl, networkId = "net", secret = "sec"))
               )
-          )
-          body <- resp.bodyText.compile.string
-        yield (resp.status, body)
-      }.unsafeRunSync()
+            )
+            routes = mkRoutes(ms, 6138)
+            apiApp = routes.routes.orNotFound
+            resp <- apiApp.run(
+              Request[IO](Method.POST, uri"/neblink/auth/password")
+                .withHeaders(org.http4s.headers.Authorization(Credentials.Token(AuthScheme.Bearer, "local-test")))
+                .withEntity(
+                  Json.obj(
+                    "account" -> "b@example.com".asJson,
+                    "password" -> "secret123".asJson,
+                    "takeover" -> true.asJson
+                  )
+                )
+            )
+            body <- resp.bodyText.compile.string
+          yield (resp.status, body)
+        }
+        .unsafeRunSync()
 
       assertEquals(outcome._1, Status.Conflict, s"headless takeover 应 409 拒绝，实际: ${outcome._1} ${outcome._2}")
       assert(outcome._2.contains("stand account switch"), s"拒绝响应应含 stand account switch: ${outcome._2}")
@@ -297,23 +306,28 @@ class TakeoverBypassClosureSpec extends CatsEffectSuite:
       )
       probe.start()
       try
-        val launched = Dispatcher.parallel[IO].use { dispatcher =>
-          for
-            ms <- NeblinkService.create(0, dispatcher)
-            _ <- ms.updateConfig(
-              _.copy(
-                logto = Some(LogtoConfig(endpoint = "https://auth.example.com", clientId = "c", pkceClientId = Some("p"))),
-                neblinkServer = Some(NeblinkServerConfig(url = s"http://127.0.0.1:$port", networkId = "n", secret = "s"))
+        val launched = Dispatcher
+          .parallel[IO]
+          .use { dispatcher =>
+            for
+              ms <- NeblinkService.create(0, dispatcher)
+              _ <- ms.updateConfig(
+                _.copy(
+                  logto =
+                    Some(LogtoConfig(endpoint = "https://auth.example.com", clientId = "c", pkceClientId = Some("p"))),
+                  neblinkServer =
+                    Some(NeblinkServerConfig(url = s"http://127.0.0.1:$port", networkId = "n", secret = "s"))
+                )
               )
-            )
-            routes = mkRoutes(ms, port)
-            res <- BootLoginLeg.launch(
-              ms,
-              Some(routes.restApiCtx),
-              _ => IO(browserCalls.incrementAndGet()).void
-            )
-          yield res
-        }.unsafeRunSync()
+              routes = mkRoutes(ms, port)
+              res <- BootLoginLeg.launch(
+                ms,
+                Some(routes.restApiCtx),
+                _ => IO(browserCalls.incrementAndGet()).void
+              )
+            yield res
+          }
+          .unsafeRunSync()
 
         assert(!launched, "A 在跑时 BootLoginLeg 不得发起登录")
         assertEquals(browserCalls.get(), 0, "被 LoginGuard 拒绝后不得打开浏览器")

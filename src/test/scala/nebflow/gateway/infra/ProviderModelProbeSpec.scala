@@ -173,7 +173,7 @@ class ProviderModelProbeSpec extends munit.FunSuite:
 
   test("🔴 diagnosis wait exhaustion writes the bounded-cap fact, NOT a model-request timeout") {
     // 挂起 stub + 显式短等待上限（spec 缝；生产恒走 4 参入口与 20s 预算，预算不变）。
-    withStub(_ => Thread.sleep(3000)) { base =>
+    withStub(_ => java.util.concurrent.locks.LockSupport.parkNanos(3_000_000_000L)) { base =>
       ProviderModelProbe.call(LlmProtocol.OpenAI, base, "k", "m", timeoutMs = 400L) match
         case ProviderModelProbe.Verdict.Failed(detail) =>
           assert(detail.contains("诊断等待超过"), s"必须写明诊断等待上限事实: $detail")

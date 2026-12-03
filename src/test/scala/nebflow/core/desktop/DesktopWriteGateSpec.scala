@@ -589,7 +589,12 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
   test("全部放行关（默认）⇒ 卡前判定仍返回 Ask（弹确认卡）") {
     installFakeExec()
     DesktopWriteGate
-      .preCardDecision(callerOk = true, verb = "desktop_type", input = inputOf("app" -> "notepad".asJson, "text" -> "hi".asJson), sessionId = sid)
+      .preCardDecision(
+        callerOk = true,
+        verb = "desktop_type",
+        input = inputOf("app" -> "notepad".asJson, "text" -> "hi".asJson),
+        sessionId = sid
+      )
       .map(res => assertEquals(res, DesktopWriteGate.PreCardOutcome.Ask))
   }
 
@@ -719,7 +724,10 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
     yield
       assertEquals(dType, DesktopWriteGate.PreCardOutcome.Allow(DesktopWriteGate.CodeAllowAll))
       assertEquals(dRec, DesktopWriteGate.PreCardOutcome.Allow(DesktopWriteGate.CodeAllowAll))
-      assertEquals(dKill.asInstanceOf[DesktopWriteGate.PreCardOutcome.Deny].code, DesktopWriteGate.KillSwitch.CodeKillAll)
+      assertEquals(
+        dKill.asInstanceOf[DesktopWriteGate.PreCardOutcome.Deny].code,
+        DesktopWriteGate.KillSwitch.CodeKillAll
+      )
   }
 
 end DesktopWriteGateSpec

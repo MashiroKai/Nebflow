@@ -106,9 +106,11 @@ object SocketFaces:
   // 与 [[dial]] 的分工：dial 以 host 直拨（DNS 在 connect 内解析）；本两面的连接
   // 目标由腿侧判据先解析后传入（addr 即「判过的那一个」）。
 
-  /** 已连接的 TCP socket（单实例互斥探针腿，阶段 3 第三批）：无参 `new Socket()` ＋
-    * `connect(addr, timeoutMs)` 一步进层；connect 失败时 close 后原样抛（改前
-    * finally-close 清理语义逐字保持）；close 纪律留腿。 */
+  /**
+   * 已连接的 TCP socket（单实例互斥探针腿，阶段 3 第三批）：无参 `new Socket()` ＋
+   * `connect(addr, timeoutMs)` 一步进层；connect 失败时 close 后原样抛（改前
+   * finally-close 清理语义逐字保持）；close 纪律留腿。
+   */
   def connectedSocket(addr: java.net.InetSocketAddress, connectTimeoutMs: Int): java.net.Socket =
     val s = new java.net.Socket()
     try s.connect(addr, connectTimeoutMs)
@@ -119,14 +121,16 @@ object SocketFaces:
         throw e
     s
 
-  /** 「判过的地址直连＋可选 TLS 升级」拨号构造（SSRF 硬闸外链拉取腿，阶段 3 第三批：
-    * 原 openSocket 体逐字进层——plain connect＋soTimeout；https 时
-    * `createSocket(plain, host, port, true)`（peerHost＝域名 ⇒ SNI 与证书校验按域名、
-    * 连接目标钉在判过的地址）＋ endpointIdentificationAlgorithm="HTTPS" ＋ SNI 挂装
-    * ＋ startHandshake；任一步失败 close plain 后原样抛）。TLS 工厂＝默认
-    * SSLSocketFactory（改前 `SSLSocketFactory.getDefault` 逐字——与 [[tlsFactory]]
-    * 的自建 SSLContext 形分立，各自承接各自腿的改前形态，不悄悄统一）。
-    * requestBytes／readHead／readBody 与 socket.close 消费留腿。 */
+  /**
+   * 「判过的地址直连＋可选 TLS 升级」拨号构造（SSRF 硬闸外链拉取腿，阶段 3 第三批：
+   * 原 openSocket 体逐字进层——plain connect＋soTimeout；https 时
+   * `createSocket(plain, host, port, true)`（peerHost＝域名 ⇒ SNI 与证书校验按域名、
+   * 连接目标钉在判过的地址）＋ endpointIdentificationAlgorithm="HTTPS" ＋ SNI 挂装
+   * ＋ startHandshake；任一步失败 close plain 后原样抛）。TLS 工厂＝默认
+   * SSLSocketFactory（改前 `SSLSocketFactory.getDefault` 逐字——与 [[tlsFactory]]
+   * 的自建 SSLContext 形分立，各自承接各自腿的改前形态，不悄悄统一）。
+   * requestBytes／readHead／readBody 与 socket.close 消费留腿。
+   */
   def dialJudged(
     scheme: String,
     host: String,

@@ -20,7 +20,15 @@ class TodoEventMigrationSpec extends CatsEffectSuite:
 
   private def seedFixtures(): IO[(Array[Byte], Array[Byte], Array[Byte])] = IO.blocking {
     val now = 1_764_672_000_000L
-    val todo1 = ScheduledTask.create("s1", "买咖啡豆", now, name = Some("买咖啡豆"), kind = Some("todo"), project = Some("生活"), priority = 3)
+    val todo1 = ScheduledTask.create(
+      "s1",
+      "买咖啡豆",
+      now,
+      name = Some("买咖啡豆"),
+      kind = Some("todo"),
+      project = Some("生活"),
+      priority = 3
+    )
     val todo2 = ScheduledTask.create("s1", "核对账单", now, name = Some("核对账单"), kind = Some("todo"), project = Some("工作"))
     val sched1 = ScheduledTask.create("s1", "每日晨报", now + 3600_000L, repeat = Some("daily"), name = Some("每日晨报"))
     val cond1 = ScheduledTask.create("s1", "分支哨兵", now + 60_000L, name = Some("分支哨兵"), condition = Some("exit 0"))
@@ -76,8 +84,14 @@ class TodoEventMigrationSpec extends CatsEffectSuite:
       _ = assertEquals(res1.eventTasksMigrated, 2)
       _ = assert(res1.perceptionDaemonRemoved)
       backupPath = os.Path(res1.backupDir.get)
-      _ = assert(java.util.Arrays.equals(Files.readAllBytes((backupPath / "scheduled-tasks" / "s1-todos.json").toNIO), origTodosBytes))
-      _ = assert(java.util.Arrays.equals(Files.readAllBytes((backupPath / "scheduled-tasks" / "s1-events.json").toNIO), origEventsBytes))
+      _ = assert(
+        java.util.Arrays
+          .equals(Files.readAllBytes((backupPath / "scheduled-tasks" / "s1-todos.json").toNIO), origTodosBytes)
+      )
+      _ = assert(
+        java.util.Arrays
+          .equals(Files.readAllBytes((backupPath / "scheduled-tasks" / "s1-events.json").toNIO), origEventsBytes)
+      )
       _ = assert(java.util.Arrays.equals(Files.readAllBytes((backupPath / "daemons.json").toNIO), origDaemonsBytes))
       // Legacy files renamed, not deleted
       _ = assert(!os.exists(tempRoot / "scheduled-tasks" / "s1-todos.json"))
@@ -103,7 +117,9 @@ class TodoEventMigrationSpec extends CatsEffectSuite:
     for
       _ <- resetRoot()
       (origTodosBytes, origEventsBytes, origDaemonsBytes) <- seedFixtures()
-      attempt <- TodoEventMigration.migrate(tempRoot, now = 1_764_672_300_000L, injectFailureAt = Some("rename-legacy")).attempt
+      attempt <- TodoEventMigration
+        .migrate(tempRoot, now = 1_764_672_300_000L, injectFailureAt = Some("rename-legacy"))
+        .attempt
     yield
       assert(attempt.isLeft)
       assert(os.exists(tempRoot / "scheduled-tasks" / "s1-todos.json"))

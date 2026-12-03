@@ -79,7 +79,10 @@ private[gateway] object ChatSearchRoutes:
               // chat.db 已退役（GatewayMain 不再注册 "chat" face）：
               // 生产下 memory.db 未就绪时 SearchIndexService.query 直接返回 Left("face 'chat' not registered") ⇒ 503，
               // 零创建/零写入旧库，前端收到 503 自动回落旧全扫；仅显式注册了内存/测试 face 的路由契约单测可命中此分支。
-              SearchIndexService.query("chat", SearchIndexService.Query(q, kinds, sid, since, until, limit, offset, cursor))
+              SearchIndexService.query(
+                "chat",
+                SearchIndexService.Query(q, kinds, sid, since, until, limit, offset, cursor)
+              )
           queryIo
             .flatMap {
               case Left(reason) =>

@@ -1809,17 +1809,26 @@ object BackoffSupervisor:
               nebflow.core.ResumeHandoff
                 .recordRollbackEvidence(subagentId, rb, nebflow.core.ResumeHandoff.Cause.Crash)
                 .handleErrorWith(e =>
-                  logger.warn(s"BackoffSupervisor: rollback evidence failed for $subagentId: ${e.getMessage}")
-                    .as(nebflow.core.ResumeHandoff.RollbackOutcome(false, 0, nebflow.core.ResumeHandoff.maxConsecutiveRollbacks, false, None))
+                  logger
+                    .warn(s"BackoffSupervisor: rollback evidence failed for $subagentId: ${e.getMessage}")
+                    .as(
+                      nebflow.core.ResumeHandoff
+                        .RollbackOutcome(false, 0, nebflow.core.ResumeHandoff.maxConsecutiveRollbacks, false, None)
+                    )
                 )
             case None =>
-              IO.pure(nebflow.core.ResumeHandoff.RollbackOutcome(false, 0, nebflow.core.ResumeHandoff.maxConsecutiveRollbacks, false, None))
+              IO.pure(
+                nebflow.core.ResumeHandoff
+                  .RollbackOutcome(false, 0, nebflow.core.ResumeHandoff.maxConsecutiveRollbacks, false, None)
+              )
           _ <-
             if handoff.droppedCount > 0 then
               resources.sessionStore
                 .saveMessagesForSession(subagentId, handoff.transcript)
                 .handleErrorWith(e =>
-                  logger.warn(s"BackoffSupervisor: failed to persist rolled-back transcript for $subagentId: ${e.getMessage}")
+                  logger.warn(
+                    s"BackoffSupervisor: failed to persist rolled-back transcript for $subagentId: ${e.getMessage}"
+                  )
                 )
             else IO.unit
           _ <- requireCurrentRun

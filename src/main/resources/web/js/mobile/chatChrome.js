@@ -46,6 +46,7 @@
 import { t } from '../i18n.js';
 import { createIconsIn } from '../utils.js';
 import { pushPage, touchLayer } from './navController.js';
+import { buildPanelBackButton } from './panelHeader.js';
 // 层事件流水（循环门禁修复批 2026-11-04）：事件走叶子 navEvents.js 单点。
 import { logEvent } from './navEvents.js';
 import { paintSlot } from '../agentProfile.js';
@@ -274,17 +275,17 @@ export function activateChatChrome() {
     pushPage('search');
   });
 
-  const mobileReturnBtn = document.createElement('button');
+  const mobileReturnBtn = buildPanelBackButton({ extraClass: 'bot-mobile-return-btn' });
   mobileReturnBtn.id = 'bot-mobile-return-btn';
-  mobileReturnBtn.type = 'button';
-  mobileReturnBtn.className = 'mobile-back-btn g2-fab bot-mobile-return-btn';
   mobileReturnBtn.title = '返回';
   mobileReturnBtn.setAttribute('aria-label', '返回');
   const k = main.dataset.sessionKind;
   const isSpecial = k === 'bot' || k === 'temp';
   taskBtn.hidden = isSpecial;
   mobileReturnBtn.hidden = !isSpecial;
-  mobileReturnBtn.innerHTML = '<i data-lucide="chevron-left"></i><span>返回</span>';
+  const returnLabel = document.createElement('span');
+  returnLabel.textContent = '返回';
+  mobileReturnBtn.appendChild(returnLabel);
   mobileReturnBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     window.dispatchEvent(new CustomEvent('bot-return-main'));

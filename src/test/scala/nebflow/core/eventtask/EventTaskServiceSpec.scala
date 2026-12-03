@@ -88,17 +88,20 @@ class EventTaskServiceSpec extends CatsEffectSuite:
       _ <- svc.fireDueTasks()
       _ = assertEquals(routed.size, 1)
       // Advance virtual time by 60s -> heartbeat fires once; pause it -> stops firing
-      _ = { nowMs += 60_000L; routed.clear() }
+      _ =
+        nowMs += 60_000L; routed.clear()
       _ <- svc.fireDueTasks()
       _ = assertEquals(routed.size, 1)
       _ <- store.pause("ev-heart", nowMs)
-      _ = { nowMs += 60_000L; routed.clear() }
+      _ =
+        nowMs += 60_000L; routed.clear()
       _ <- svc.fireDueTasks()
       _ = assertEquals(routed.size, 0)
       // Resume then cancel -> never fires again
       _ <- store.resume("ev-heart", nowMs)
       _ <- store.cancel("ev-heart", nowMs)
-      _ = { nowMs += 120_000L; routed.clear() }
+      _ =
+        nowMs += 120_000L; routed.clear()
       _ <- svc.fireDueTasks()
       finalHeart <- store.findById("ev-heart")
     yield
@@ -134,10 +137,9 @@ class EventTaskServiceSpec extends CatsEffectSuite:
       _ <- store.create(t)
       _ <- svc.fireDueTasks() // not due yet
       _ = assertEquals(routed.size, 0)
-      _ = { nowMs += 10_000L } // virtual time advances via hook semantics
+      _ = nowMs += 10_000L // virtual time advances via hook semantics
       _ <- svc.fireDueTasks()
-    yield
-      assertEquals(routed.size, 1)
+    yield assertEquals(routed.size, 1)
 
   test("HumanTodoStore persists versioned todos and rejects agent todo writes in ScheduleTool"):
     val todoStore = new HumanTodoStore(tempRoot / "human-todos")
@@ -153,13 +155,18 @@ class EventTaskServiceSpec extends CatsEffectSuite:
       active <- todoStore.listAll(includeCompleted = false)
       _ = assertEquals(active, Nil)
       res <- ScheduleTool.call(
-        io.circe.JsonObject("action" -> Json.fromString("create"), "kind" -> Json.fromString("todo"), "content" -> Json.fromString("x")),
+        io.circe.JsonObject(
+          "action" -> Json.fromString("create"),
+          "kind" -> Json.fromString("todo"),
+          "content" -> Json.fromString("x")
+        ),
         ToolContext(projectRoot = tempRoot.toString, sessionId = Some("s1"))
       )
-    yield
-      assert(res.isLeft)
+    yield assert(res.isLeft)
 
-  test("HumanTodoStore.markForwarded preserves todo and EventTaskService.fireNow records summary (plus negative controls)"):
+  test(
+    "HumanTodoStore.markForwarded preserves todo and EventTaskService.fireNow records summary (plus negative controls)"
+  ):
     val nowMs = 1_764_672_000_000L
     val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
     val store = new EventTaskStore(tempRoot / "event-tasks")

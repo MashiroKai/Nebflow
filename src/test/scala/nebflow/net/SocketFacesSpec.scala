@@ -93,7 +93,6 @@ class SocketFacesSpec extends FunSuite:
     }
   }
 
-
   // ── 阶段 3 第三批追加：connectedSocket／dialJudged（探针一步连接＋判过地址直连）──
 
   test("c3: connectedSocket dials the given loopback addr; server sees the connect") {
@@ -118,16 +117,26 @@ class SocketFacesSpec extends FunSuite:
       val server = new Thread(() =>
         val accepted = ss.accept()
         try
-          val reader = new java.io.BufferedReader(new java.io.InputStreamReader(accepted.getInputStream, StandardCharsets.UTF_8))
+          val reader =
+            new java.io.BufferedReader(new java.io.InputStreamReader(accepted.getInputStream, StandardCharsets.UTF_8))
           while { val line = reader.readLine(); line != null && line.nonEmpty } do ()
           val out = accepted.getOutputStream
-          out.write("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong".getBytes(StandardCharsets.UTF_8))
+          out.write(
+            "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong".getBytes(StandardCharsets.UTF_8)
+          )
           out.flush()
         finally accepted.close()
       )
       server.setDaemon(true)
       server.start()
-      val s = SocketFaces.dialJudged("http", "fixture.example", InetAddress.getByName("127.0.0.1"), ss.getLocalPort, 2000, 2000)
+      val s = SocketFaces.dialJudged(
+        "http",
+        "fixture.example",
+        InetAddress.getByName("127.0.0.1"),
+        ss.getLocalPort,
+        2000,
+        2000
+      )
       try
         s.getOutputStream.write("GET /x HTTP/1.1\r\nHost: fixture.example\r\n\r\n".getBytes(StandardCharsets.UTF_8))
         s.getOutputStream.flush()
@@ -143,7 +152,14 @@ class SocketFacesSpec extends FunSuite:
     val ss = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
     try
       val failed = intercept[Exception](
-        SocketFaces.dialJudged("https", "fixture.example", InetAddress.getByName("127.0.0.1"), ss.getLocalPort, 2000, 2000)
+        SocketFaces.dialJudged(
+          "https",
+          "fixture.example",
+          InetAddress.getByName("127.0.0.1"),
+          ss.getLocalPort,
+          2000,
+          2000
+        )
       )
       assert(failed != null, "handshake failure must propagate (cleanup stays inside the face)")
     finally ss.close()

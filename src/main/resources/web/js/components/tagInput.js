@@ -8,6 +8,8 @@
 //   - Autocomplete dropdown from existing tags with ArrowUp/Down/Enter/Escape
 //   - Full ARIA combobox/listbox + button labels; zero innerHTML assignments.
 
+import { bindImeGuard, isImeComposing } from '../imeGuard.js';
+
 /** @typedef {{
  *   tags?: string[],
  *   suggestions?: string[] | (() => string[]),
@@ -79,7 +81,6 @@ export function createTagInput(opts = {}) {
 
   /** @type {string[]} */
   let tags = [];
-  let composing = false;
   let suggestOpen = false;
   let activeIndex = -1;
   /** @type {string[]} */
@@ -346,16 +347,9 @@ export function createTagInput(opts = {}) {
   }
 
   // ── Event handlers ───────────────────────────────────────────────────────
-  /** @param {CompositionEvent} _ev */
-  function onCompositionStart(_ev) { composing = true; }
-  /** @param {CompositionEvent} _ev */
-  function onCompositionEnd(_ev) {
-    composing = false;
-    updateSuggestions(false);
-  }
-
-  function onInput() {
-    if (composing) return;
+  /** @param {Event} ev */
+  function onInput(ev) {
+    if (isImeComposing(ev, input)) return;
     const raw = input.value;
     // Commit immediately when user types a delimiter (comma, Chinese comma, semicolon, newline).
     if (/[,，;；\n]/.test(raw)) {
@@ -372,7 +366,7 @@ export function createTagInput(opts = {}) {
 
   /** @param {KeyboardEvent} ev */
   function onKeydown(ev) {
-    if (composing || ev.isComposing || ev.keyCode === 229) return;
+    if (isImeComposing(ev, input)) return;
     if (ev.key === 'ArrowDown') {
       if (!suggestOpen) {
         updateSuggestions(true);
@@ -488,8 +482,7 @@ export function createTagInput(opts = {}) {
     }
   }
 
-  input.addEventListener('compositionstart', onCompositionStart);
-  input.addEventListener('compositionend', onCompositionEnd);
+  bindImeGuard(input);
   input.addEventListener('input', onInput);
   input.addEventListener('keydown', onKeydown);
   input.addEventListener('paste', onPaste);
@@ -517,8 +510,6 @@ export function createTagInput(opts = {}) {
     isSuggestOpen: () => suggestOpen,
     focus: () => input.focus(),
     destroy: () => {
-      input.removeEventListener('compositionstart', onCompositionStart);
-      input.removeEventListener('compositionend', onCompositionEnd);
       input.removeEventListener('input', onInput);
       input.removeEventListener('keydown', onKeydown);
       input.removeEventListener('paste', onPaste);

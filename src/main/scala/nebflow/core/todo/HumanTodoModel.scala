@@ -63,6 +63,7 @@ final case class HumanTodoFile(
 )
 
 object HumanTodoFile:
+
   given Encoder[HumanTodoFile] = Encoder.instance { f =>
     Json.obj(
       "version" -> f.version.asJson,

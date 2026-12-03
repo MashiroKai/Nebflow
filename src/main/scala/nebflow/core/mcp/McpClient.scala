@@ -170,20 +170,23 @@ def createMcpToolWrapper(serverId: String, tool: McpTool, client: McpClient): To
     def description: String = tool.description.getOrElse(s"MCP tool: ${tool.name}")
     def inputSchema: JsonObject = tool.inputSchema
     def call(input: JsonObject, ctx: ToolContext): IO[Either[nebflow.core.tools.ToolError, String]] =
-      client.callToolOutcome(tool.name, input).flatMap {
-        case McpCardProtocol.McpCallOutcome.Normal(text, isError) =>
-          if isError then IO.pure(Left(nebflow.core.tools.ToolError(text)))
-          else IO.pure(Right(text))
-        case McpCardProtocol.McpCallOutcome.MalformedCard(err) =>
-          IO.pure(Left(nebflow.core.tools.ToolError(s"Malformed MCP card payload: $err")))
-        case McpCardProtocol.McpCallOutcome.PendingCard(card, _) =>
-          ctx.mcpCardCoordinator match
-            case Some(coord) => coord.awaitCard(serverId, tool.name, input, card, client, ctx)
-            case None =>
-              IO.pure(Right(card.fallbackText.getOrElse(s"[Card Pending] ${card.title} (cardId=${card.cardId})")))
-      }.handleError { e =>
-        Left(nebflow.core.tools.ToolError(s"Error: ${e.getMessage}"))
-      }
+      client
+        .callToolOutcome(tool.name, input)
+        .flatMap {
+          case McpCardProtocol.McpCallOutcome.Normal(text, isError) =>
+            if isError then IO.pure(Left(nebflow.core.tools.ToolError(text)))
+            else IO.pure(Right(text))
+          case McpCardProtocol.McpCallOutcome.MalformedCard(err) =>
+            IO.pure(Left(nebflow.core.tools.ToolError(s"Malformed MCP card payload: $err")))
+          case McpCardProtocol.McpCallOutcome.PendingCard(card, _) =>
+            ctx.mcpCardCoordinator match
+              case Some(coord) => coord.awaitCard(serverId, tool.name, input, card, client, ctx)
+              case None =>
+                IO.pure(Right(card.fallbackText.getOrElse(s"[Card Pending] ${card.title} (cardId=${card.cardId})")))
+        }
+        .handleError { e =>
+          Left(nebflow.core.tools.ToolError(s"Error: ${e.getMessage}"))
+        }
     def summarize(input: JsonObject): String = s"[MCP] ${tool.name}"
     def summarizeResult(input: JsonObject, result: String): String =
       val firstLine = result.split("\n").headOption.getOrElse("")

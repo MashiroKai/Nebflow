@@ -153,4 +153,7 @@ object HumanTodoStore:
   private val mutexes = new ConcurrentHashMap[Path, Semaphore[IO]]()
 
   private def mutexFor(canonicalDir: Path): Semaphore[IO] =
-    mutexes.computeIfAbsent(canonicalDir, _ => Semaphore[IO](1).unsafeRunSync()(using cats.effect.unsafe.implicits.global))
+    mutexes.computeIfAbsent(
+      canonicalDir,
+      _ => Semaphore[IO](1).unsafeRunSync()(using cats.effect.unsafe.implicits.global)
+    )

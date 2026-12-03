@@ -232,6 +232,11 @@ html[data-nf-modality="pointer"] .nf-tag-input:has(.nf-tag-input-field:focus-vis
 .ta-reply-input {
   border-radius: var(--nf-field-shell-radius, var(--ds-radius-xl));
 }
+.ask-input {
+  background: var(--nf-field-shell-bg);
+  border: var(--nf-field-border);
+  box-shadow: var(--nf-field-shadow);
+}
 /* 快速决策卡页悬浮控件带（作者令 2026-11-21 ①⑥）：同一装配点
    （js/input/secondaryComposer.js）的第二份实例 ⇒ 同一条外壳圆角。 */
 .ta-qd-answer-input {

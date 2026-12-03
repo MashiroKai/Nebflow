@@ -155,9 +155,11 @@ object PatAuth:
 
   // ── JWKS 取数（本文件唯一的网络面） ─────────────────────────────────────────
 
-  /** 构造经统一出站网络层（阶段 3 第三批收编）：freshClient 每调用新建＝object 单例
-    * 字段一只，与改前一致；构造参数逐字承接（无 proxy 调用＝JdkDefault、5s
-    * connectTimeout、无 version 钉定＝JDK 缺省 h2 偏好）。 */
+  /**
+   * 构造经统一出站网络层（阶段 3 第三批收编）：freshClient 每调用新建＝object 单例
+   * 字段一只，与改前一致；构造参数逐字承接（无 proxy 调用＝JdkDefault、5s
+   * connectTimeout、无 version 钉定＝JDK 缺省 h2 偏好）。
+   */
   private val httpClient =
     HttpFaces.freshClient(HttpPolicy("pat-auth-jwks", 5.seconds, HttpProxyFace.JdkDefault, version = None))
 
