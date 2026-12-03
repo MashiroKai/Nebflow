@@ -670,23 +670,25 @@ class ConsoleTakeoverSpec extends CatsEffectSuite:
       assertEquals(ownerNow, Some(sidB), "真人页即位（批 C 同方向：自动化不夺人 ⇒ 人优先于自动化座位）")
       assertEquals(bFrames, Nil, "自动化座位被顶不推 takeover 帧（自动化页不消费提示）")
 
-  // ── S7 负控补二：自动化加入者 + 活座位（不可证）⇒ 批 C 观察位原样（零帧） ──
+  // ── S7 负控补二：自动化加入者 + 活座位（不可证）⇒ 批 C 观察位（不夺权）+ 一条自愈提示 ──
 
-  test("S7 automated joiner on a live unprovable seat stays spectator (batch C keeps zero frames)"):
+  test("S7 automated joiner on a live unprovable seat stays spectator — never a silent page"):
     for
       (reg, sent) <- fixture()
       _ <- reg.onConnect(sidA, "conn-a1", None)
-      _ <- reg.noteActivity("conn-a1") // 旧主是不可证页但活着
+      _ <- reg.noteActivity("conn-a1") // 旧主是不可证页但活着（孤儿浏览器场景：连接在、心跳在）
       _ <- reg.onConnect(sidB, "conn-b1", ConsoleTakeover.ClientMeta(Some(cidB), Some(uaB), automatedDeclared = true))
       ownerNow <- reg.owner
       bFrames <- framesTo(sent, "conn-b1")
       gateOpen <- reg.gateFrame("c:" + cidB, """{"type":"textDelta","text":"hi"}""")
     yield
-      // 批 C（同端判据批 2026-11-01）：自动化页不夺活人控制台，落观察位、零帧、
-      // 看得见内容——「不许静默零帧」针对的是**真人页**（自动化页没有人在看，
-      // 弹自愈卡只会污染自动化验证据）。owner 不动 + 零帧 + 内容放行 = 批 C 原样。
+      // 批 C（同端判据批 2026-11-01）：自动化页不夺活人控制台，落观察位、内容照喂。
+      // 插件协议修复批（2026-12-03 作者裁定④）：观察位此前是唯一零帧的加入路径；当那个
+      // 「活人」其实是孤儿浏览器时，新页面既非 owner 又无提示 = 无声空页。现在观察位
+      // 必须收到恰好一条 consoleRecovery（提示卡），且**仍然零 takeover 帧**（不夺权）。
       assertEquals(ownerNow, Some(sidA), "自动化加入者不顶活座位（批 C）")
-      assertEquals(bFrames, Nil, "观察位零帧（自动化页不消费提示）")
+      assertEquals(bFrames.map(_.hcursor.downField("type").as[String].toOption), List(Some("consoleRecovery")),
+        "观察位收到且只收到一条自愈提示帧（绝不允许无声空页）")
       assert(gateOpen, "观察位内容闸放行（自动化要看得见内容）")
 
 end ConsoleTakeoverSpec

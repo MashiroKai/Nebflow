@@ -561,12 +561,22 @@ final class ConsoleTakeover(
           pastOwnersRef.get.flatMap { past =>
             if automationSpectator && automatedMe && prevHumanLive then
               // 批 C：自动化端（Playwright/headless）不夺人类端的座位——落观察位。
-              markSpectator(key) *> logWith(
-                s"console-takeover: ${label(key)} joined as SPECTATOR (automated client never " +
-                  s"displaces a live human console) — owner ${label(prevOwner)} untouched, zero frames",
-                key,
-                prevOwner
-              )
+              //
+              // 假死座位批复核（插件协议修复批 2026-12-03 作者裁定④）：观察位此前是
+              // **唯一**零帧的加入路径。当那个「活跃人类端」其实是孤儿浏览器（测试工具
+              // 没关浏览器、进程还在、连接还在、心跳把 lastActivity 养着）时，新页面
+              // 既不夺权、又收不到任何提示 = 无声空页（实测：新页面「失聪」，wake/mount
+              // 全无回应）。故观察位也给加入者一条自愈提示帧：不夺权、不弹接管卡，
+              // 只把「座位有人、点刷新/重开」这个事实摆到页面上。零接管帧语义不变。
+              markSpectator(key) *>
+                sendTo(connId, ConsoleTakeover.recoveryFrame(now, "automation-spectator")) *>
+                logWith(
+                  s"console-takeover: ${label(key)} joined as SPECTATOR (automated client never " +
+                    s"displaces a live human console) — owner ${label(prevOwner)} untouched, " +
+                    s"recovery notice pushed to the joining page (never a silent page)",
+                  key,
+                  prevOwner
+                )
             else if ConsoleTakeover.sameEnd(me.flatMap(_.endprint), prev.flatMap(_.endprint)) then
               // 批 A：同端让位——同一物理端换了 clientId/换了入口，不是第二个端。
               claim(key) *> logWith(
