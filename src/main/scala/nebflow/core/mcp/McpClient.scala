@@ -135,9 +135,13 @@ class McpClient(serverId: String, transport: McpTransport, callTimeout: Option[F
       method = "mcp/card_action",
       params = Some(params)
     )
+    // card_action 是用户已确认后的动作回传，必须有界：与普通 MCP 工具的可选无界时限
+    // 不同，永远 pending 会让人误以为动作还在执行。缺省 30s；若服务器显式配置更短
+    // 的 ceiling 则服从较短值。超时由下方 handleError 转成 Left，让 Store 写 failed 终态。
+    val actionCeiling = callTimeout.fold(30.seconds)(_.min(30.seconds))
     val send = transport.send(request)
-    callTimeout
-      .fold(send)(send.timeout(_))
+    send
+      .timeout(actionCeiling)
       .map { response =>
         response.result match
           case Some(result) =>
@@ -149,7 +153,10 @@ class McpClient(serverId: String, transport: McpTransport, callTimeout: Option[F
               case Some(err) => Left(s"[MCP Error ${err.code}] ${err.message}")
               case None => Left("Empty mcp/card_action response")
       }
-      .handleError(e => Left(s"mcp/card_action failed: ${e.getMessage}"))
+      .handleError {
+        case _: java.util.concurrent.TimeoutException => Left(s"mcp/card_action timed out after $actionCeiling")
+        case e => Left(s"mcp/card_action failed: ${e.getMessage}")
+      }
   end sendCardAction
 
   def close(): IO[Unit] = transport.close()
@@ -178,6 +185,10 @@ def createMcpToolWrapper(serverId: String, tool: McpTool, client: McpClient): To
             else IO.pure(Right(text))
           case McpCardProtocol.McpCallOutcome.MalformedCard(err) =>
             IO.pure(Left(nebflow.core.tools.ToolError(s"Malformed MCP card payload: $err")))
+          case McpCardProtocol.McpCallOutcome.UnsupportedCard(_, text) =>
+            // ① 未知 cardType：宿主不渲染、不挂起；工具结果就是这段纯文本（不是错误——
+            //    插件声明的 fallbackText 是其合法降级面，旧宿主同样按文本展示）。
+            IO.pure(Right(text))
           case McpCardProtocol.McpCallOutcome.PendingCard(card, _) =>
             ctx.mcpCardCoordinator match
               case Some(coord) => coord.awaitCard(serverId, tool.name, input, card, client, ctx)

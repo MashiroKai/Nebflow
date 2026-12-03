@@ -819,52 +819,136 @@ private[agent] object AgentFrozen:
         end if
 
       case AgentCommand.ExternalEvent(source, eventType, payload, metadata, correlationId, blocks) =>
-        // 排队 pendingEvents（不唤醒）：出冻结段/唤醒后的下一个 turn 边界
-        // （ToolsComplete → drainBarrier）统一注入。barrier 计数语义镜像 idle
-        // ExternalEvent——subagent result 到达即递减 outstanding，否则批次在
-        // 冻结期间全部完成时计数永不清零，恢复后 drainBarrier 永久 hold。
-        logAgentEvent(
-          agentDef,
-          depth,
-          state.sessionId,
-          state.sessionName,
-          "freeze-queue-event",
-          s"source=$source type=$eventType"
-        )
-        val event = AgentCommand.ExternalEvent(source, eventType, payload, metadata, correlationId, blocks)
-        val isSubagentResult = TurnBoundaryDrains.isSubagentResult(event)
-        val outstanding = state.execution.outstandingSubagentResults
-        val newOutstanding = if isSubagentResult then math.max(0, outstanding - 1) else outstanding
-        // v2 反推送风暴批（2026-10-28，修复面③合并）：升级事件同键（同 failed
-        // 会话）在 pendingEvents 里原位替换——本会话冻结期间父侧风暴波只积一条，
-        // 恢复后 turn 边界 reminder 携带最新 level。
-        val coalescedPending = AgentActor.coalesceEscalationEvents(state.execution.pendingEvents, event)
-        val queued = state.copy(execution =
-          state.execution.copy(
-            outstandingSubagentResults = newOutstanding,
-            pendingEvents = coalescedPending
+        // ── loop-guard v2 一期（作者裁定 2026-12-03）：用户消息一定解冻 ──────
+        // 飞书 / 微信 / 桥接通道的入站用户消息（source="bridge" + eventType=
+        // "user-message"）此前被无条件排进 pendingEvents 只排队——12-03 事故里
+        // 作者的消息在冻结的 6 小时里全部静默。现在：**先解冻再处理**——走与
+        // UserInput 唤醒完全相同的腿（freeze-wake + 计数器清理 + 立即派轮），
+        // 桥消息本体以 `source="bridge"` 的注入消息随唤醒轮进入上下文。
+        // 其余事件（子代理结果、父通知、schedule 等）保持排队语义逐字不变。
+        if source == "bridge" && eventType == "user-message" then
+          val bridgeReminder = immediateEventMessage(
+            payload,
+            AgentCommand.ExternalEvent(source, eventType, payload, metadata, correlationId, blocks),
+            Some("bridge")
           )
-        )
-        IO.pure(
-          frozen(agentDef, resources, depth, parentRef, queued, replyTo, resumeAt, reason, retryCount, escalation)
-        )
+          val wakeState = state
+            .withMessages(state.messages :+ bridgeReminder)
+            .withEmptyResponseRetries(0)
+            .withMailUsedThisTurn(false)
+            .withNextLoopTurn // 冻结唤醒 = 新 turn
+            .withEscalation(None) // 唤醒 = 决策出口，升级链随唤醒关闭
+            .withLoopCounters(state.loopCounters.resetCrossTurn)
+          logAgentEvent(
+            agentDef,
+            depth,
+            state.sessionId,
+            state.sessionName,
+            "freeze-wake",
+            s"by=bridge text=${payload.take(60)}"
+          )
+          logFreezeTransition(agentDef, depth, state, "frozen", "running", reason, "bridge-user-wake", None, escalation)
+          currentNextChange(resources).flatMap { nextChange =>
+            emitStream(
+              state.wsSend,
+              AgentStreamEvent.Resumed(nextChange),
+              isSubagent = depth > 0,
+              state.sessionId
+            ) *> updateRegistryFrozenReason(resources, state.sessionId, None) *>
+              updateRegistryEscalation(resources, state.sessionId, None) *>
+              // W4 解冻扫箱：冻结窗内落箱的条目随唤醒轮注入（UserInput 唤醒腿同款）。
+              MailboxDrain
+                .resumeSweep(agentDef, resources, depth, wakeState)
+                .flatMap(wokenState =>
+                  pipeLlmCall(agentDef, resources, depth, parentRef, wokenState, None, DispatchCause.UserWake)
+                )
+          }
+        else
+          // 排队 pendingEvents（不唤醒）：出冻结段/唤醒后的下一个 turn 边界
+          // （ToolsComplete → drainBarrier）统一注入。barrier 计数语义镜像 idle
+          // ExternalEvent——subagent result 到达即递减 outstanding，否则批次在
+          // 冻结期间全部完成时计数永不清零，恢复后 drainBarrier 永久 hold。
+          logAgentEvent(
+            agentDef,
+            depth,
+            state.sessionId,
+            state.sessionName,
+            "freeze-queue-event",
+            s"source=$source type=$eventType"
+          )
+          val event = AgentCommand.ExternalEvent(source, eventType, payload, metadata, correlationId, blocks)
+          val isSubagentResult = TurnBoundaryDrains.isSubagentResult(event)
+          val outstanding = state.execution.outstandingSubagentResults
+          val newOutstanding = if isSubagentResult then math.max(0, outstanding - 1) else outstanding
+          // v2 反推送风暴批（2026-10-28，修复面③合并）：升级事件同键（同 failed
+          // 会话）在 pendingEvents 里原位替换——本会话冻结期间父侧风暴波只积一条，
+          // 恢复后 turn 边界 reminder 携带最新 level。
+          val coalescedPending = AgentActor.coalesceEscalationEvents(state.execution.pendingEvents, event)
+          val queued = state.copy(execution =
+            state.execution.copy(
+              outstandingSubagentResults = newOutstanding,
+              pendingEvents = coalescedPending
+            )
+          )
+          IO.pure(
+            frozen(agentDef, resources, depth, parentRef, queued, replyTo, resumeAt, reason, retryCount, escalation)
+          )
 
       case msg: AgentCommand.ImmediateInput =>
-        // 排队 pendingImmediateInputs（不唤醒）——恢复后的 turn 边界 drain。
-        logAgentEvent(
-          agentDef,
-          depth,
-          state.sessionId,
-          state.sessionName,
-          "freeze-queue-immediate",
-          s"textLen=${msg.text.length}"
-        )
-        val queued = state.copy(execution =
-          state.execution.copy(pendingImmediateInputs = state.execution.pendingImmediateInputs :+ msg)
-        )
-        IO.pure(
-          frozen(agentDef, resources, depth, parentRef, queued, replyTo, resumeAt, reason, retryCount, escalation)
-        )
+        // ── loop-guard v2 一期（作者裁定 2026-12-03）：真人输入一定解冻 ──────
+        // Web UI immediateInput / CLI 的 fromUser=true 件此前落入排队分支被
+        // 无限推迟（`freeze-queue-immediate`）。真人消息是决策出口：与
+        // UserInput 唤醒同腿——解冻、清跨 turn 观察窗、立即派轮。
+        // 系统注入（fromUser=false：Mail / Delegate / Flow / Node …）保持排队
+        // 语义逐字不变（零 token 铁律，D2——冻结期间系统注入不唤醒）。
+        if msg.fromUser then
+          val userMsg = immInputToMessage(msg)
+          val wakeState = state
+            .withMessages(state.messages :+ userMsg)
+            .withEmptyResponseRetries(0)
+            .withMailUsedThisTurn(false)
+            .withNextLoopTurn
+            .withEscalation(None)
+            .withLoopCounters(state.loopCounters.resetCrossTurn)
+          logAgentEvent(
+            agentDef,
+            depth,
+            state.sessionId,
+            state.sessionName,
+            "freeze-wake",
+            s"by=immediate-input text=${msg.text.take(60)}"
+          )
+          logFreezeTransition(agentDef, depth, state, "frozen", "running", reason, "user-wake", None, escalation)
+          currentNextChange(resources).flatMap { nextChange =>
+            emitStream(
+              state.wsSend,
+              AgentStreamEvent.Resumed(nextChange),
+              isSubagent = depth > 0,
+              state.sessionId
+            ) *> updateRegistryFrozenReason(resources, state.sessionId, None) *>
+              updateRegistryEscalation(resources, state.sessionId, None) *>
+              MailboxDrain
+                .resumeSweep(agentDef, resources, depth, wakeState)
+                .flatMap(wokenState =>
+                  pipeLlmCall(agentDef, resources, depth, parentRef, wokenState, None, DispatchCause.UserWake)
+                )
+          }
+        else
+          // 排队 pendingImmediateInputs（不唤醒）——恢复后的 turn 边界 drain。
+          logAgentEvent(
+            agentDef,
+            depth,
+            state.sessionId,
+            state.sessionName,
+            "freeze-queue-immediate",
+            s"textLen=${msg.text.length}"
+          )
+          val queued = state.copy(execution =
+            state.execution.copy(pendingImmediateInputs = state.execution.pendingImmediateInputs :+ msg)
+          )
+          IO.pure(
+            frozen(agentDef, resources, depth, parentRef, queued, replyTo, resumeAt, reason, retryCount, escalation)
+          )
 
       case AgentCommand.MailQueued(item, _) =>
         // 镜像 processing：计数 +1，实际内容在磁盘（MailQueueStore）。

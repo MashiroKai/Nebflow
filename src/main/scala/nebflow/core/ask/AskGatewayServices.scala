@@ -4,6 +4,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import nebflow.core.NeblinkServicePort
+import nebflow.core.wiki.WikiService
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 import scala.collection.concurrent.TrieMap
@@ -101,7 +102,7 @@ final case class AskServices(
       )
     else
       val now = System.currentTimeMillis()
-      AskContextAssembler.assemble(sources, binding.file, binding.fileName, now).flatMap { ctx =>
+      AskContextAssembler.assemble(sources, binding.file, binding.fileName, now, binding.device).flatMap { ctx =>
         val prompt = AskContextAssembler.promptFor(binding.fileName, binding.file, ctx.block)
         prompts.put(sessionId, prompt, now)
         registry.setAssemblyState(sessionId, AskCooldown.afterAssemble(now, ctx.fingerprint)) *>
@@ -121,13 +122,15 @@ final case class AskServices(
       graphVer <- sources.graphVersion.handleError(_ => "")
       currentFp = st.fingerprint.copy(recallDbMtime = recallMtime, graphVersion = graphVer)
       // 文件面读数实时取（触发源②：文件版本变化 = mtime+size）。
-      fileFp <- sources.fileStat(binding.file).handleError(_ => None)
+      fileFp <- binding.device match
+        case Some(device) => sources.remoteFileStat(device, binding.file).handleError(_ => None)
+        case None => sources.fileStat(binding.file).handleError(_ => None)
       fpNow = fileFp.map(f => currentFp.copy(fileMtime = f._1, fileSize = f._2)).getOrElse(currentFp)
       plan = AskCooldown.plan(now, st, fpNow)
       res <- plan match
         case AskCooldown.Plan.Hold => IO.pure(None)
         case AskCooldown.Plan.Assemble | AskCooldown.Plan.Reassemble =>
-          AskContextAssembler.assemble(sources, binding.file, binding.fileName, now).flatMap { ctx =>
+          AskContextAssembler.assemble(sources, binding.file, binding.fileName, now, binding.device).flatMap { ctx =>
             val prompt = AskContextAssembler.promptFor(binding.fileName, binding.file, ctx.block)
             prompts.put(sessionId, prompt, now)
             registry.setAssemblyState(sessionId, AskCooldown.afterAssemble(now, ctx.fingerprint)) *>
@@ -172,6 +175,20 @@ object AskLiveSources:
             if os.isFile(p) then Some((os.mtime(p), os.size(p))) else None
           catch case NonFatal(_) => None
         }
+
+      private def readRemoteAsk(device: String, path: String): IO[Option[(String, Long, Long)]] =
+        WikiService.current(neblink).remoteBytes(device, path).map {
+          case Right((bytes, _, sha)) =>
+            val version = java.nio.ByteBuffer.wrap(java.util.HexFormat.of().parseHex(sha.take(16))).getLong
+            Some((new String(bytes, java.nio.charset.StandardCharsets.UTF_8), version, bytes.length.toLong))
+          case Left(err) => logger.warn(s"ask remote source read failed for $device:$path: $err"); None
+        }
+
+      override def remoteFileText(device: String, path: String): IO[Option[(String, Long, Long)]] =
+        readRemoteAsk(device, path)
+
+      override def remoteFileStat(device: String, path: String): IO[Option[(Long, Long)]] =
+        readRemoteAsk(device, path).map(_.map { case (_, mtime, size) => (mtime, size) })
 
       override def fileText(absPath: String): IO[Option[(String, Long, Long)]] =
         IO.blocking {

@@ -2,6 +2,7 @@ package nebflow.core.mcp
 
 import io.circe.*
 import io.circe.syntax.*
+import nebflow.shared.NebflowLogger
 
 import java.nio.charset.StandardCharsets
 
@@ -13,6 +14,8 @@ import java.nio.charset.StandardCharsets
  * pass through as `McpCallOutcome.Normal` untouched.
  */
 object McpCardProtocol:
+  private val logger = NebflowLogger.forName("nebflow.mcp.cards")
+
   val ProtocolVersion = "1.0"
   val DefaultTimeoutSec = 86400L // 24 hours
   val MinTimeoutSec = 1L
@@ -20,6 +23,9 @@ object McpCardProtocol:
   val MaxFields = 50
   val MaxFieldValueBytes = 65536 // 64 KiB
   val MaxPayloadBytes = 262144 // 256 KiB
+
+  /** 已实现渲染语义的卡片类型。未知类型**拒绝渲染**（插件协议修复批 2026-12-03 作者裁定①）。 */
+  val SupportedCardTypes: Set[String] = Set("structured_confirm")
 
   val SupportedFieldTypes: Set[String] = Set("text", "textarea", "email_list", "number", "boolean", "select")
   val SupportedDecisions: Set[String] = Set("confirm", "cancel", "timeout")
@@ -169,6 +175,14 @@ object McpCardProtocol:
     case PendingCard(card: McpCardPayload, rawResult: Json)
     case MalformedCard(error: String)
 
+    /**
+     * 不带挂起语义的「未渲染卡片」：载荷声明了宿主不认识的 `cardType`。
+     * 工具调用**不挂起**，结果以纯文本（插件给的 fallbackText，或一句可读说明）回模型。
+     * 插件协议修复批 2026-12-03 作者裁定①：未知类型以前被静默当 `structured_confirm`
+     * 渲染＝拼错类型/新类型误降级，宿主改判「拒渲染 + 纯文本回落 + 带 cardType 的日志」。
+     */
+    case UnsupportedCard(cardType: String, text: String)
+
   def extractContentText(result: Json): String =
     val content = result.hcursor.downField("content").as[List[Json]].getOrElse(Nil)
     content
@@ -221,9 +235,26 @@ object McpCardProtocol:
         candidateJsonOpt match
           case Some(cand) if cand.hcursor.downField("status").as[String].toOption.contains("pending_user_action") =>
             val fallback = Option(extractContentText(result)).filter(_.nonEmpty)
-            validateCardJson(cand, fallback) match
-              case Right(card) => McpCallOutcome.PendingCard(card, result)
-              case Left(err) => McpCallOutcome.MalformedCard(err)
+            val cardType = cand.hcursor.downField("cardType").as[String].toOption.getOrElse("structured_confirm")
+            if !SupportedCardTypes.contains(cardType) then
+              // ① 未知 cardType：不渲染、不挂起，纯文本回落，日志带 cardType（可归因到具体插件类型）。
+              val declaredFallback =
+                cand.hcursor.downField("fallbackText").as[String].toOption.filter(_.trim.nonEmpty).orElse(fallback)
+              val text = declaredFallback.getOrElse {
+                val title = cand.hcursor.downField("title").as[String].toOption.getOrElse("")
+                val titlePart = if title.trim.nonEmpty then s"「${title.trim}」" else ""
+                s"[卡片未渲染] 宿主不支持的卡片类型 \"$cardType\"$titlePart" +
+                  s"（支持：${SupportedCardTypes.toList.sorted.mkString(", ")}）"
+              }
+              logger.warn(
+                s"MCP card NOT rendered: unsupported cardType='$cardType' " +
+                  s"(supported: ${SupportedCardTypes.toList.sorted.mkString(", ")}) — tool result falls back to plain text"
+              )
+              McpCallOutcome.UnsupportedCard(cardType, text)
+            else
+              validateCardJson(cand, fallback) match
+                case Right(card) => McpCallOutcome.PendingCard(card, result)
+                case Left(err) => McpCallOutcome.MalformedCard(err)
           case _ =>
             McpCallOutcome.Normal(extractContentText(result), isError = isErr)
 
@@ -236,7 +267,11 @@ object McpCardProtocol:
       case Right(raw) =>
         val cardId = raw.cardId.trim
         val title = raw.title.trim
-        if cardId.isEmpty || cardId.length > 128 then Left("cardId must be 1..128 non-empty characters")
+        if !SupportedCardTypes.contains(raw.cardType) then
+          Left(
+            s"Unsupported cardType '${raw.cardType}' (supported: ${SupportedCardTypes.toList.sorted.mkString(", ")})"
+          )
+        else if cardId.isEmpty || cardId.length > 128 then Left("cardId must be 1..128 non-empty characters")
         else if title.isEmpty || title.length > 200 then Left("title must be 1..200 non-empty characters")
         else if raw.fields.isEmpty || raw.fields.size > MaxFields then Left(s"fields must contain 1..$MaxFields items")
         else if raw.fields.map(_.key).distinct.size != raw.fields.size then Left("fields contain duplicate keys")

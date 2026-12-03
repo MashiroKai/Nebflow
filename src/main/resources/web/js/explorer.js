@@ -1725,7 +1725,25 @@ function openFile(path, fileName, pinned = false) {
   currentDir = getTargetDir(path);
   // If already open as a pinned tab, just switch to it
   const tabId = `file:${path}`;
-  import('./canvas.js').then(({ hasTab, setActiveTab }) => {
+  import('./canvas.js').then(({ hasTab, setActiveTab, openWorkspaceItem }) => {
+    const remoteExt = String(path).split('.').pop().toLowerCase();
+    if (explorerRootDevice && ['md', 'markdown', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'avif'].includes(remoteExt)) {
+      const remotePath = String(path);
+      const itemType = ['md', 'markdown'].includes(remoteExt) ? 'markdown' : 'image';
+      const id = `remote:${explorerRootDevice}:${remotePath}`;
+      if (hasTab(id)) { setActiveTab(id); return; }
+      void (async () => {
+        try {
+          const { fetchRemotePointerBlob } = await import('./mdImagePass.js');
+          const fetched = await fetchRemotePointerBlob(explorerRootDevice, remotePath);
+          const content = itemType === 'markdown' ? await fetched.blob.text() : '';
+          openWorkspaceItem({ id, title: fileName || remotePath.split(/[\\/]/).pop(), itemType, content, objectUrl: itemType === 'image' ? fetched.url : null, absPath: null, path: remotePath, device: explorerRootDevice, remotePath, readOnly: true, remoteSaveDisabled: true });
+        } catch (error) {
+          window.__showToast?.(`远端文件读取失败：${String(error?.message || error)}`, 'error');
+        }
+      })();
+      return;
+    }
     if (hasTab(tabId)) {
       setActiveTab(tabId);
       return;
@@ -2007,9 +2025,37 @@ function handleFileContent(msg, fileContentBroadcast = true) {
     }}));
     return;
   }
-  // Open in canvas
-  // 面B B5 成功腿：行复原（摘 loading 态）——既有查看器直开流程原样（文本内联 /
-  // 二进制经 /api/nf-file 取本地 pickup 件，absPath = uploads 白名单子树）。
+  // Online pointer preview for Markdown/images: bypass WS pickup and preserve source identity.
+  const remoteExt = String(msg.path || '').split('.').pop().toLowerCase();
+  if (msg.device && ['md', 'markdown', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'avif'].includes(remoteExt)) {
+    void (async () => {
+      try {
+        const { fetchRemotePointerBlob } = await import('./mdImagePass.js');
+        const pointerPath = String(msg.path || '');
+        if (remoteExt === 'md' || remoteExt === 'markdown') {
+          const { authHeaders } = await import('./flowHelpers.js');
+          const response = await fetch(`/api/remote-file?device=${encodeURIComponent(msg.device)}&path=${encodeURIComponent(pointerPath)}`, { headers: authHeaders(), credentials: 'same-origin', cache: 'no-store' });
+          if (!response.ok) throw new Error(await response.text());
+          const content = await response.text();
+          window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: {
+            id: `remote:${msg.device}:${pointerPath}`, title: msg.fileName || pointerPath.split('/').pop(),
+            itemType: 'markdown', content, device: msg.device, remotePath: pointerPath,
+            absPath: null, path: pointerPath, readOnly: true, remoteSaveDisabled: true,
+          }}));
+        } else {
+          window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: {
+            id: `remote:${msg.device}:${pointerPath}`, title: msg.fileName || pointerPath.split('/').pop(),
+            itemType: 'image', content: '', device: msg.device, remotePath: pointerPath,
+            absPath: null, path: pointerPath, readOnly: true,
+          }}));
+        }
+      } catch (error) {
+        window.__showToast?.(`远端文件读取失败：${String(error?.message || error)}`, 'error');
+      }
+    })();
+    return;
+  }
+  // Open in canvas for remaining file types (legacy behavior).
   clearPickupProgress(msg.path || '');
   if (pendingPickups.has(msg.path)) {
     pendingPickups.delete(msg.path);
