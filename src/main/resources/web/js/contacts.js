@@ -28,6 +28,8 @@ import { fetchBots, deleteBot, renderBotAvatarSvg, openBotSession, openBotProfil
 
 // ⑥ 信任好友封存（作者裁定 2026-09-12）：静态常量，非配置读取、不过 latch。
 import { TRUST_SEALED } from './featureFlags.js';
+import { EVENTS, emit } from './events.js';
+import { h, setHtmlTree } from './dom.js';
 // ⑤ 中文输入收归（作者裁定 2026-09-12）：组字判定唯一来源 = imeGuard.js。
 // 本模块三个面：搜索框 / 验证附言 / ⑦ 备注行内编辑器（新增面必须同批接入，
 // 否则就是第 16 个分叉点）。
@@ -298,7 +300,7 @@ async function refreshBots() {
     botsCache = await fetchBots();
     setCachedBots(botsCache);
     render();
-    window.dispatchEvent(new CustomEvent('bot-cache-updated'));
+    emit(window, EVENTS.BOT_CACHE_UPDATED);
   } catch (err) {
     console.debug('[contacts] refreshBots failed:', err);
   }
@@ -312,7 +314,7 @@ function buildBotsEntry() {
   entry.dataset.botsEntry = '1';
 
   const icon = el('span', 'fm-nf-icon');
-  icon.innerHTML = '<i data-lucide="bot"></i>';
+  icon.replaceChildren(h('i', { 'data-lucide': 'bot' }));
   entry.appendChild(icon);
 
   const labelText = botsCache.length > 0 ? `Bot (${botsCache.length})` : 'Bot';
@@ -328,7 +330,7 @@ function buildBotsEntry() {
   entry.appendChild(addBtn);
 
   const chevron = el('span', 'fm-nf-chevron', '');
-  chevron.innerHTML = `<i data-lucide="${botsExpanded ? 'chevron-down' : 'chevron-right'}"></i>`;
+  chevron.replaceChildren(h('i', { 'data-lucide': botsExpanded ? 'chevron-down' : 'chevron-right' }));
   entry.appendChild(chevron);
 
   const toggle = () => {
@@ -398,7 +400,7 @@ function botContactRow(bot) {
             botsCache = botsCache.filter((b) => b.id !== bot.id);
             setCachedBots(botsCache);
             render();
-            window.dispatchEvent(new CustomEvent('bot-cache-updated'));
+            emit(window, EVENTS.BOT_CACHE_UPDATED);
           } catch (err) {
             console.warn('[contacts] deleteBot failed:', err);
           }
@@ -424,7 +426,7 @@ function buildBotRows() {
 function render() {
   const body = document.getElementById('fm-contacts-body');
   if (!body) return;
-  body.innerHTML = '';
+  body.replaceChildren();
   updateBadge();
 
   if (!loggedIn()) {
@@ -444,12 +446,12 @@ function render() {
   nf.setAttribute('role', 'button');
   nf.setAttribute('tabindex', '0');
   const nfIcon = el('span', 'fm-nf-icon');
-  nfIcon.innerHTML = '<i data-lucide="user-plus"></i>';
+  nfIcon.replaceChildren(h('i', { 'data-lucide': 'user-plus' }));
   nf.appendChild(nfIcon);
   nf.appendChild(el('span', 'fm-nf-label', t('contacts.newFriends')));
   if (pendingN > 0) nf.appendChild(el('span', 'fm-row-badge', String(pendingN)));
   nf.appendChild(el('span', 'fm-nf-chevron', ''));
-  nf.querySelector('.fm-nf-chevron').innerHTML = `<i data-lucide="${requestsExpanded ? 'chevron-down' : 'chevron-right'}"></i>`;
+  nf.querySelector('.fm-nf-chevron')?.replaceChildren(h('i', { 'data-lucide': requestsExpanded ? 'chevron-down' : 'chevron-right' }));
   const toggleReq = () => {
     requestsExpanded = !requestsExpanded;
     if (requestsExpanded) {
@@ -566,14 +568,14 @@ function buildDevicesEntry() {
   //    🔴 线性风格 / 线宽 / 尺寸档零变化：两者同用共享 attrs（viewBox 0 0 24 24 /
   //    fill=none / stroke=currentColor / stroke-width=2 / round 端点），落点尺寸由既有
   //    `.fm-nf-icon svg{width:17px;height:17px}` 决定（`css/friends.css:473`）⇒ 零 CSS 改动。
-  icon.innerHTML = '<i data-lucide="laptop"></i>';
+  icon.replaceChildren(h('i', { 'data-lucide': 'laptop' }));
   entry.appendChild(icon);
   entry.appendChild(el('span', 'fm-nf-label', t('contacts.sectionDevices')));
   // 🔴 **不挂计数徽章**：`nf` 的 `.fm-row-badge` 是**未读/待处理通知**语义（conv 行未读、
   // 待处理请求同款），设备台数挂上去会被读成「有新消息」。台数读数由展开体承担
   // （`data-device-count` + 行本身），空态另有 `contacts.devicesEmpty` ⇒ 零信息损失。
   const chevron = el('span', 'fm-nf-chevron', '');
-  chevron.innerHTML = `<i data-lucide="${devicesExpanded ? 'chevron-down' : 'chevron-right'}"></i>`;
+  chevron.replaceChildren(h('i', { 'data-lucide': devicesExpanded ? 'chevron-down' : 'chevron-right' }));
   entry.appendChild(chevron);
   const toggle = () => { devicesExpanded = !devicesExpanded; render(); };
   entry.addEventListener('click', toggle);
@@ -626,10 +628,10 @@ function deviceRow(d) {
   row.setAttribute('aria-selected', 'false');
   row.dataset.deviceId = String(d.deviceId || '');
   // 元素顺序逐字照抄设置设备行模板（icon → name → presence → status）。
-  row.innerHTML = `<span class="neblink-peer-icon">${icon}</span>`
+  setHtmlTree(row, `<span class="neblink-peer-icon">${icon}</span>`
     + `<span class="neblink-peer-name">${displayName}</span>`
     + presenceBadgeHTML({ ...d, isLocal: false })
-    + `<span class="neblink-peer-status">${statusText}</span>`;
+    + `<span class="neblink-peer-status">${statusText}</span>`);
   const open = () => openDeviceChat(d);
   row.addEventListener('click', open);
   row.addEventListener('keydown', (e) => {
@@ -790,7 +792,7 @@ async function persistRemark(f, remark) {
     // 三处显示面同步：本行 render() 就地重画；会话列表行 / 聊天窗头由
     // messages.js 订阅该事件就地更新（③ 处显示优先级）。
     render();
-    window.dispatchEvent(new CustomEvent('fm-remark-changed', { detail: { userId: f.userId, remark: f.remark } }));
+    emit(window, EVENTS.FM_REMARK_CHANGED, { userId: f.userId, remark: f.remark });
   } catch (err) {
     friendErrToast(err);
   }
@@ -806,7 +808,7 @@ function confirmDeleteFriend(f) {
       saveBlockedCache(loadBlockedCache().filter(b => b.userId !== f.userId));
       setFriendTrusted(f.userId, false); // 删除好友连同本地信任标记一起清
       render();
-      window.dispatchEvent(new CustomEvent('fm-friends-changed'));
+      emit(window, EVENTS.FM_FRIENDS_CHANGED);
     } catch (err) { friendErrToast(err); }
   };
   if (typeof window.__showConfirm === 'function') {
@@ -827,7 +829,7 @@ function confirmBlockFriend(f) {
       const row = friends.find(x => x.userId === f.userId);
       if (row) row.blocked = true;
       render();
-      window.dispatchEvent(new CustomEvent('fm-friends-changed'));
+      emit(window, EVENTS.FM_FRIENDS_CHANGED);
     } catch (err) { friendErrToast(err); }
   };
   if (typeof window.__showConfirm === 'function') {
@@ -840,7 +842,7 @@ async function unblockFriend(f) {
     await api.unblockFriend(f.userId);
     saveBlockedCache(loadBlockedCache().filter(b => b.userId !== f.userId));
     await refresh();
-    window.dispatchEvent(new CustomEvent('fm-friends-changed'));
+    emit(window, EVENTS.FM_FRIENDS_CHANGED);
   } catch (err) { friendErrToast(err); }
 }
 
@@ -1059,7 +1061,7 @@ function buildResultCard() {
       try { await api.acceptFriendRequest(rq.requestId); } catch { /* keep */ }
       searchResult = null;
       await refresh();
-      window.dispatchEvent(new CustomEvent('fm-friends-changed'));
+      emit(window, EVENTS.FM_FRIENDS_CHANGED);
     });
     const decline = el('button', 'fm-req-decline', t('contacts.decline'));
     decline.addEventListener('click', async () => {
@@ -1086,7 +1088,7 @@ function buildResultCard() {
       } catch (err) { friendErrToast(err); }
       searchResult = null;
       await refresh();
-      window.dispatchEvent(new CustomEvent('fm-friends-changed'));
+      emit(window, EVENTS.FM_FRIENDS_CHANGED);
     });
     foot.appendChild(ub);
     card.appendChild(foot);
@@ -1251,7 +1253,7 @@ function requestRow(rq, dir) {
     accept.disabled = true;
     try { await api.acceptFriendRequest(rq.requestId); } catch { /* keep */ }
     await refresh();
-    window.dispatchEvent(new CustomEvent('fm-friends-changed'));
+    emit(window, EVENTS.FM_FRIENDS_CHANGED);
   });
   const decline = el('button', 'fm-req-decline', t('contacts.decline'));
   decline.addEventListener('click', async (e) => {
@@ -1273,11 +1275,11 @@ function buildCreateGroupEntry() {
   entry.setAttribute('role', 'button');
   entry.setAttribute('tabindex', '0');
   const icon = el('span', 'fm-nf-icon');
-  icon.innerHTML = '<i data-lucide="users"></i>';
+  icon.replaceChildren(h('i', { 'data-lucide': 'users' }));
   entry.appendChild(icon);
   entry.appendChild(el('span', 'fm-nf-label', t('contacts.createGroup')));
   const chev = el('span', 'fm-nf-chevron', '');
-  chev.innerHTML = '<i data-lucide="chevron-right"></i>';
+  chev.replaceChildren(h('i', { 'data-lucide': 'chevron-right' }));
   entry.appendChild(chev);
   const open = () => openCreateGroupDialog();
   entry.addEventListener('click', open);
@@ -1312,9 +1314,9 @@ function buildGroupInvites() {
         await api.respondGroupInvite(String(inv.groupId), String(inv.inviteId), true);
         groupInvites = groupInvites.filter(x => x !== inv);
         render();
-        window.dispatchEvent(new CustomEvent('fm-groups-changed', {
-          detail: { openConversationId: String(inv.groupId) },
-        }));
+        emit(window, EVENTS.FM_GROUPS_CHANGED, {
+          openConversationId: String(inv.groupId),
+        });
       } catch (err) {
         accept.disabled = false;
         groupErrToast(err);

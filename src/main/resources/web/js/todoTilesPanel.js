@@ -2,6 +2,7 @@
 
 import { todoStore, TAG_COLOR_PRESETS, PRIORITY_COLORS } from './todoStore.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
+import { setHtmlTree } from './dom.js';
 
 const DAY_MS = 86_400_000;
 
@@ -399,12 +400,12 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
       `;
     }
 
-    container.innerHTML = `
+    setHtmlTree(container, `
       <div class="td-shell">
         ${headerHtml}
         <div class="td-scroll">${bodyHtml}</div>
       </div>
-    `;
+    `);
 
     ['#td-search-input', '#td-newlist-input', '#td-inline-title', '#td-detail-title', '#td-detail-notes'].forEach((sel) => {
       const el = container.querySelector(sel);

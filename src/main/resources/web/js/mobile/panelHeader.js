@@ -16,6 +16,7 @@
 // navController 反向消费本工厂，静态互引会触发 check-circular）。
 import { t } from '../i18n.js';
 import { createIconsIn } from '../utils.js';
+import { h } from '../dom.js';
 
 /**
  * 单颗返回键（单源构造原语）：页面壳顶栏与 navController 的注入返回钮
@@ -29,7 +30,7 @@ export function buildPanelBackButton({ onBack, extraClass = '', dataset } = {}) 
   back.className = `mobile-back-btn g2-fab${extraClass ? ` ${extraClass}` : ''}`;
   back.title = t('nav.back');
   back.setAttribute('aria-label', t('nav.back'));
-  back.innerHTML = '<i data-lucide="chevron-left"></i>';
+  back.appendChild(h('i', { 'data-lucide': 'chevron-left' }));
   if (dataset) for (const [k, v] of Object.entries(dataset)) back.dataset[k] = v;
   back.addEventListener('click', () => { if (onBack) onBack(); });
   return back;

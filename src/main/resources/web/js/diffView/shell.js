@@ -25,6 +25,8 @@
 //   destroy()                           — 外壳拆除时反初始化引擎侧监听
 //   负控接缝：_navEnabled / _swipeEnabled（缺省 true；测试定向负控置 false）
 
+import { setHtmlTree } from '../dom.js';
+
 /** 桌面/手机按钮位唯一落点配置（语义单源；座位类 ↔ css/diffView.css §P0 块互为镜像）。
  *  seat 语义：'fab-row' = 右缘 Ask 同行辅助圆钮（note 位第 1 格，entry 第 2 格，
  *  与 .ask-fab 同一 token 座）；'pane-left' = 左下角 Canvas 圆钮位（与视角切换
@@ -95,8 +97,8 @@ export function chromeButton(kind, icon, title, hint) {
   b.setAttribute('data-nf-diff-chrome', kind);
   b.setAttribute('aria-label', title);
   b.title = title;
-  b.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-    + (CHROME_ICONS[icon] || '') + '</svg>';
+  setHtmlTree(b, '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+    + (CHROME_ICONS[icon] || '') + '</svg>');
   if (hint) {
     let holdTimer = 0;
     let tip = null;
