@@ -973,8 +973,8 @@ object HotRestart:
     jarPath: Option[String],
     intentPath: String,
     home: String,
-      port: Int,
-      launcherOpt: Option[String] = None
+    port: Int,
+    launcherOpt: Option[String] = None
   ): Either[String, List[String]] =
     val belt = List("--home", home, "--port", port.toString)
     form match

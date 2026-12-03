@@ -126,11 +126,13 @@ object RootSessionRevival:
               s"[root-resume] ${found.size} interrupted root session(s) detected: ${found.map(_._1).mkString(", ")} — resuming from the disk breakpoint (ResumeHandoff payload)"
             )
             *> found.traverse { case (sid, plan) =>
-              deps.ensureRootAgent(sid).flatMap { ref =>
-                // logPlan 是纯 Unit（fail-soft 审计行）——IO 化后串接
-                IO(ResumeHandoff.logPlan(sid, plan, ResumeHandoff.Cause.EngineRestart)) *>
-                  (ref ! ResumeHandoff.userInput(plan)).as(sid)
-              }
+              deps
+                .ensureRootAgent(sid)
+                .flatMap { ref =>
+                  // logPlan 是纯 Unit（fail-soft 审计行）——IO 化后串接
+                  IO(ResumeHandoff.logPlan(sid, plan, ResumeHandoff.Cause.EngineRestart)) *>
+                    (ref ! ResumeHandoff.userInput(plan)).as(sid)
+                }
                 .handleErrorWith(e =>
                   logger
                     .warn(s"[root-resume] resume failed for $sid (session left for manual continue): ${e.getMessage}")

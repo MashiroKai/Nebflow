@@ -55,37 +55,38 @@ class HotRestartSuccessorPackageSpec extends CatsEffectSuite:
   private val runningVersion = "2026.11.30.3"
 
   test("D1: no install dir wired (specs / unwired instances) ⇒ no override — same running jar, existing semantics") {
-    for
-      selected <- HotRestart.selectSuccessorJar(None, "jar", runningJar, runningVersion)
+    for selected <- HotRestart.selectSuccessorJar(None, "jar", runningJar, runningVersion)
     yield assertEquals(selected, None, "unwired instances keep the byte-identical same-jar behavior")
   }
 
   test("D2: pointer equals the running version ⇒ no override (ordinary restart does not switch versions)") {
     val dir = withInstallDir("same", Some("2026.11.30.3"), List("stand-assembly-2026.11.30.3.jar"))
-    for
-      selected <- HotRestart.selectSuccessorJar(Some(dir), "jar", runningJar, runningVersion)
+    for selected <- HotRestart.selectSuccessorJar(Some(dir), "jar", runningJar, runningVersion)
     yield assertEquals(selected, None, "pointer == running version ⇒ same jar")
   }
 
   test("D3: promoted pointer with a retained package ⇒ successor runs the promoted package") {
-    val dir = withInstallDir("promoted", Some("2026.11.30.4"), List(
+    val dir = withInstallDir(
+      "promoted",
+      Some("2026.11.30.4"),
+      List(
         "stand-assembly-2026.11.30.3.jar",
         "stand-assembly-2026.11.30.4.jar"
-      ))
-    for
-      selected <- HotRestart.selectSuccessorJar(Some(dir), "jar", runningJar, runningVersion)
-    yield
-      assertEquals(
-        selected.map(p => os.Path(p).last),
-        Some("stand-assembly-2026.11.30.4.jar"),
-        "the successor must run the promoted (winsort-newer) package"
       )
+    )
+    for selected <- HotRestart.selectSuccessorJar(Some(dir), "jar", runningJar, runningVersion)
+    yield assertEquals(
+      selected.map(p => os.Path(p).last),
+      Some("stand-assembly-2026.11.30.4.jar"),
+      "the successor must run the promoted (winsort-newer) package"
+    )
   }
 
-  test("D4: promoted pointer whose package is missing ⇒ fail-open falls back (None, never throws, restart stays available)") {
+  test(
+    "D4: promoted pointer whose package is missing ⇒ fail-open falls back (None, never throws, restart stays available)"
+  ) {
     val dir = withInstallDir("dangling", Some("2026.11.30.4"), List("stand-assembly-2026.11.30.3.jar"))
-    for
-      selected <- HotRestart.selectSuccessorJar(Some(dir), "jar", runningJar, runningVersion)
+    for selected <- HotRestart.selectSuccessorJar(Some(dir), "jar", runningJar, runningVersion)
     yield assertEquals(selected, None, "dangling promoted pointer falls back to the running jar")
   }
 
@@ -121,7 +122,9 @@ class HotRestartSuccessorPackageSpec extends CatsEffectSuite:
         """"spawnCmd":"java -jar old.jar start","triggerSource":"legacy","phase":"spawned","ts":1,""" +
         """"probePort":null}"""
     val prevResolver = HotRestart.javaBinResolver
+    val prevLauncherResolver = HotRestart.launcherResolver
     HotRestart.javaBinResolver = () => "/nonexistent-java-bin-for-spec"
+    HotRestart.launcherResolver = () => None
     val legacy = io.circe.parser.decode[HotRestartIntent](legacyJson)
     val program =
       for
@@ -143,7 +146,10 @@ class HotRestartSuccessorPackageSpec extends CatsEffectSuite:
             )
           case Right(_) => fail("a fake javaBin must fail the spawn fast (no real process)")
     // 本地 io 语义让位：scala 层包名 io（io.circe）不得被局部 val 遮蔽
-    val guarded = program.guarantee(IO { HotRestart.javaBinResolver = prevResolver })
+    val guarded = program.guarantee(IO {
+      HotRestart.javaBinResolver = prevResolver
+      HotRestart.launcherResolver = prevLauncherResolver
+    })
     guarded
   }
 

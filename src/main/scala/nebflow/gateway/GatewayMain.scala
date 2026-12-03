@@ -2934,7 +2934,11 @@ object GatewayMain extends IOApp:
                                                                     )
                                                                   case None => IO.unit
                                                                 val wireRootResume = wsRoutesHolder match
-                                                                  case Some(routes) => routes.bootResumeInterruptedRootSessions().start.void
+                                                                  case Some(routes) =>
+                                                                    routes
+                                                                      .bootResumeInterruptedRootSessions()
+                                                                      .start
+                                                                      .void
                                                                   case None => IO.unit
                                                                 wireBridge *> wireRootResume *> (for
                                                                   _ <- logger.info(

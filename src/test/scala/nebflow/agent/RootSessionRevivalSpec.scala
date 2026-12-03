@@ -155,7 +155,9 @@ class RootSessionRevivalSpec extends CatsEffectSuite:
 
   // ── R1：在飞判读（绿） ────────────────────────────────────────────────
 
-  test("R1: tail-unpaired tool call = in flight; injection blocks are InterruptedToken tool_results; transcript untouched") {
+  test(
+    "R1: tail-unpaired tool call = in flight; injection blocks are InterruptedToken tool_results; transcript untouched"
+  ) {
     val transcript = interruptedTranscript
     RootSessionRevival.inFlightPlan(transcript) match
       case None => fail("an interrupted tail tool call must be judged in-flight")
@@ -225,10 +227,13 @@ class RootSessionRevivalSpec extends CatsEffectSuite:
           // 命中者：末轮悬挂工具调用。
           _ <- fx.store.saveMessagesForSession(hit.id, interruptedTranscript)
           // 完成 root：末轮已收尾（assistant 文本）。
-          _ <- fx.store.saveMessagesForSession(doneRoot.id, List(
+          _ <- fx.store.saveMessagesForSession(
+            doneRoot.id,
+            List(
               Message(MessageRole.User, Left("hi")),
               Message(MessageRole.Assistant, Left("done."))
-            ))
+            )
+          )
           // 非 Nebula：同形悬挂也不入扫。
           _ <- fx.store.saveMessagesForSession(other.id, interruptedTranscript)
           // 不在索引的裸转录（delegate 会话形态）：零视野。

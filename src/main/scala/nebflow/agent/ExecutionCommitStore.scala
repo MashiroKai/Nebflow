@@ -1710,8 +1710,7 @@ object ExecutionCommitStore:
               acquireLock(deadlineMs)
             else null
           val lock = acquireLock(
-            if nebflow.core.hotrestart.SuccessorContext.get.isDefined then
-              System.currentTimeMillis() + 90_000L
+            if nebflow.core.hotrestart.SuccessorContext.get.isDefined then System.currentTimeMillis() + 90_000L
             else Long.MinValue // 非后继：不再重试，维持既有即时失败
           )
           if lock == null then throw new IllegalStateException("authority already owned")
