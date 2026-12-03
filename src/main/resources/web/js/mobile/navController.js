@@ -812,7 +812,7 @@ let canvasUI = null;
 let canvasDocAnchor = null;
 
 /** 文档页签全集（不按 pane 落点过滤 —— 活动 pane 可能已收编进页面体）。
- *  @returns {{id: string, label: string}[]} */
+ *  @returns {{id: string, label: string, buStatus: string}[]} */
 export function docTabs() {
   const bar = document.getElementById('canvas-tab-bar');
   if (!bar) return [];

@@ -127,7 +127,7 @@ export function closeStaleAskCards() {
   const d = doc();
   if (!d || !authoritySynced) return 0;
   let closed = 0;
-  d.querySelectorAll('.option-box[data-request-id]').forEach(box => {
+  d.querySelectorAll('.option-box').forEach(box => {
     if (box.querySelector('.option-answer')) return; // 已终态（已答 / 已锁）
     const rid = box.dataset.requestId;
     if (!rid || !isAskCertainlyClosed(rid)) return;

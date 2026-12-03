@@ -951,11 +951,11 @@ function buildTakeoverPopCard(initialParams) {
     if (dedupKey) card.dataset.takeoverKey = dedupKey;
     if (params.session) card.dataset.session = params.session;
     if (params.tabId) card.dataset.tabId = params.tabId;
-    if (nameEl) {
+    if (nameEl instanceof HTMLElement) {
       nameEl.textContent = displayTitle;
       nameEl.title = params.url || displayTitle;
     }
-    if (sub) {
+    if (sub instanceof HTMLElement) {
       sub.textContent = `${shortAgent} · ${reasonText}`;
       if (params.reason) sub.title = params.reason;
       else sub.removeAttribute('title');
@@ -984,13 +984,15 @@ function buildTakeoverPopCard(initialParams) {
   applyMeta();
   subscribeState();
 
-  card._takeoverParams = params;
-  card._disposeTakeoverWatch = () => { if (stopWatch) { stopWatch(); stopWatch = null; } };
-  card._upgradeTakeover = (nextParams) => {
+  /** @typedef {HTMLDivElement & { _takeoverParams?: any, _disposeTakeoverWatch?: () => void, _upgradeTakeover?: (nextParams: any) => void }} TakeoverCardEl */
+  const takeoverCard = /** @type {TakeoverCardEl} */ (card);
+  takeoverCard._takeoverParams = params;
+  takeoverCard._disposeTakeoverWatch = () => { if (stopWatch) { stopWatch(); stopWatch = null; } };
+  takeoverCard._upgradeTakeover = (nextParams) => {
     params = { ...params, ...nextParams };
-    card._takeoverParams = params;
+    takeoverCard._takeoverParams = params;
     applyMeta();
     subscribeState();
   };
-  return card;
+  return takeoverCard;
 }

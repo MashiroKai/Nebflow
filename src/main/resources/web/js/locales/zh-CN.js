@@ -3298,7 +3298,7 @@ export default {
   'contacts.devicesEmpty': '暂无其他设备',
   'messages.deviceTag': '设备',
   'contacts.botNew': '+ 新建',
-  'contacts.botEmpty': '暂无 Bot，点击上方“+ 新建”添加',
+  'contacts.botEmpty': '暂无 Bot',
   'contacts.botProfileCard': '资料卡',
   'contacts.botRemove': '移除',
   'contacts.botRowSub': 'Bot · {n} 个插件',

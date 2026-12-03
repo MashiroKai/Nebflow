@@ -1831,7 +1831,7 @@ async function loadAfterPages() {
  */
 /**
  * 索引检索的分页 URL 构造（分页腿唯一构造点：首屏与续取页同源，禁第二套拼装）。
- * @param {{q:string, kinds:string[], sid:string}} base 查询基址
+ * @param {{q:string, kinds:string[], sid:string, until?:number|string|null}} base 查询基址
  * @param {string} cursor Opaque continuation cursor.
  * @returns {string}
  */
@@ -2037,7 +2037,7 @@ function applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, res
   streamSessions = [...sessions, ...extraSids].map(s => {
     const view = rows.filter(r => r.sessionId === s.id);
     return {
-      id: s.id, name: s.name || s.id, all: [], view,
+      id: s.id, name: s.name || s.id, all: [], view, entries: [],
       start: 0, end: view.length, el: null, headerEl: null,
     };
   });

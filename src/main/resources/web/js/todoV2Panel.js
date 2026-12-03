@@ -108,7 +108,7 @@ export function mountTodoV2Panel(container, { isMobile = false, onBack = null } 
   function render() {
     const activeEl = document.activeElement;
     const activeId = activeEl && activeEl.id ? activeEl.id : null;
-    const selStart = activeEl && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
+    const selStart = (activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement) && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
 
     const allTodos = todoStore.allItems();
     const openTodos = allTodos.filter((it) => !it.completed);
