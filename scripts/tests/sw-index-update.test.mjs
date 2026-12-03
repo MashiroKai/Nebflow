@@ -10,7 +10,6 @@ import assert from 'node:assert/strict';
 
 function setupEnv({
   inputValue = '',
-  dirtyCanvas = false,
   pendingApproval = false,
   domUploading = false,
 } = {}) {
@@ -49,12 +48,18 @@ function setupEnv({
     getElementsByTagName: () => [],
     getElementById: (id) => (id === 'msg-input' ? { value: inputValue } : null),
     querySelector: (sel) => {
-      if (dirtyCanvas && sel.includes('is-dirty')) return { id: 'dirty-tab' };
       if (pendingApproval && sel.includes('.option-box:not(.resolved)')) return { id: 'pending-box' };
       if (domUploading && sel.includes('uploading')) return { id: 'upload-chip' };
       return null;
     },
   };
+}
+
+/** 「画布有未保存编辑」条件走 canvas 面谓词的测试缝（swReg._swRegTestHooks），
+ *  替身只表达该条件真假；判据本身（blockers 含 unsaved-canvas）与改前同尺。 */
+async function setCanvasDirty(dirty) {
+  const { _swRegTestHooks } = await import('../../src/main/resources/web/js/swReg.js');
+  _swRegTestHooks.hasUnsavedEdits = dirty ? () => true : null;
 }
 
 test('INDEX_UPDATED: blocks auto-reload and only notifies for each of the 5 busy conditions', async () => {
@@ -76,8 +81,8 @@ test('INDEX_UPDATED: blocks auto-reload and only notifies for each of the 5 busy
     },
     {
       name: 'unsaved-canvas',
-      setup: () => setupEnv({ dirtyCanvas: true }),
-      teardown: () => setupEnv(),
+      setup: async () => { setupEnv(); await setCanvasDirty(true); },
+      teardown: async () => { await setCanvasDirty(false); setupEnv(); },
     },
     {
       name: 'pending-approval',
@@ -94,7 +99,7 @@ test('INDEX_UPDATED: blocks auto-reload and only notifies for each of the 5 busy
   for (let i = 0; i < cases.length; i++) {
     const c = cases[i];
     resetIndexUpdateStateForTest();
-    c.setup();
+    await c.setup();
     const blockers = getIndexUpdateBlockers();
     assert.ok(blockers.includes(c.name), `${c.name} must be detected as a blocker, got: ${blockers}`);
 
@@ -110,7 +115,7 @@ test('INDEX_UPDATED: blocks auto-reload and only notifies for each of the 5 busy
     assert.equal(result, 'notified', `${c.name} must only notify`);
     assert.equal(reloadCount, 0, `${c.name} must NEVER auto-reload`);
     assert.equal(notifyCount, 1, `${c.name} must notify once`);
-    c.teardown();
+    await c.teardown();
   }
 });
 

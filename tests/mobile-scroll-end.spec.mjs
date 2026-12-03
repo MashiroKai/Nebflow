@@ -334,7 +334,12 @@ test('mobile social dock pages: real mounted rows and long content', async ({ pa
     const dock=page.locator('#mobile-dock'); await expect(dock).toBeVisible();
   }
   for(let i=0;i<31;i++) {
-    const item=socialRows.nth(i); await item.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+    // 居中只走真滚域自身（scrollTop 差量 + scrollLeft 归零）：scrollIntoView 的
+    // inline:'nearest' 在行宽瞬时超容器时会横向滚动祖先链 —— 全量跑里这会让行读到
+    // 负 x（夹具副作用，不是产品缺陷）。本闸判的是「行在 0..375 且不压 dock」，
+    // 判据不变，只是让夹具不再自造横向位移。
+    const item=socialRows.nth(i);
+    await messages.evaluate((el,index)=>{el.scrollLeft=0;const row=el.querySelectorAll('.fm-conv-row')[index];if(!row)return;const r=row.getBoundingClientRect(),c=el.getBoundingClientRect();el.scrollTop+=(r.top+r.height/2)-(c.top+c.height/2);},i);
     const b=await item.boundingBox(), dock=await page.locator('#mobile-dock').boundingBox();
     expect(b.x).toBeGreaterThanOrEqual(0); expect(b.x+b.width).toBeLessThanOrEqual(375); expect(b.y).toBeGreaterThanOrEqual(0); expect(b.y+b.height).toBeLessThanOrEqual(dock.y);
   }
@@ -352,8 +357,9 @@ test('mobile social dock pages: real mounted rows and long content', async ({ pa
     const hit=await dock.evaluate(el=>{const r=el.getBoundingClientRect(),n=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return n===el||el.contains(n)}); expect(hit).toBe(true);
   }
   for(let i=0;i<31;i++) {
-    const friend=friends.nth(i), probe=`friend-${i}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    await friend.evaluate((el, marker)=>{el.dataset.nfProbe=marker; el.scrollIntoView({block:'center',behavior:'instant'});}, probe);
+    const probe=`friend-${i}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    // 同上：居中由滚域自身完成（scrollLeft 归零），不用 scrollIntoView 以免横向滚祖先。
+    await contacts.evaluate((el, args)=>{const {index,marker}=args;el.scrollLeft=0;const row=el.querySelectorAll('.fm-friend-row')[index];if(row)row.dataset.nfProbe=marker;if(!row)return;const r=row.getBoundingClientRect(),c=el.getBoundingClientRect();el.scrollTop+=(r.top+r.height/2)-(c.top+c.height/2);}, { index: i, marker: probe });
     // Panel activation refresh replaces rows; resolve the current row for this frame without scrolling again.
     const r=await contacts.evaluate((list, index) => { const el = list.querySelectorAll('.fm-friend-row')[index]; if (!el || !el.getClientRects().length) return null; const box = el.getBoundingClientRect(); return box.width && box.height ? { x: box.x, y: box.y, width: box.width, height: box.height } : null; }, i), dock=await page.locator('#mobile-dock').boundingBox();
     if (r === null) {
