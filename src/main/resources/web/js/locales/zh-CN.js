@@ -3453,7 +3453,7 @@ export default {
   'social.feishu.scan.done': '应用已创建并连接',
   'social.feishu.scan.failed': '扫码绑定失败：{reason}',
   'social.weixinIlink.sidecarGuide': '微信 sidecar 未就绪：它是运行在本机、负责获取登录二维码的协议客户端。请确认本机已安装 Node.js 22.13.0+；在 Stand 安装目录运行 node tools/weixin-sidecar/shim.mjs（默认监听 127.0.0.1:8787），然后点击“重新检查”重试。',
-  'social.weixinIlink.sidecarNotInstalled': '当前环境未检测到 Node.js，无法启动微信 sidecar。请安装 Node.js 22.13.0+ 后，在 Stand 安装目录运行 node tools/weixin-sidecar/shim.mjs，再点击“重新检查”。',
+  'social.weixinIlink.sidecarNotInstalled': '当前环境未检测到 Node.js，无法自动启动微信 sidecar。请安装 Node.js 22.13.0+ 后，在 Stand 安装目录运行 node tools/weixin-sidecar/shim.mjs，再点击“重新检查”。',
   'social.weixinIlink.sidecarStopped': '微信 sidecar 已安装但尚未启动。请在 Stand 安装目录运行 node tools/weixin-sidecar/shim.mjs（默认监听 127.0.0.1:8787），然后点击“重新检查”。',
   'social.weixinIlink.sidecarUnreachable': '检测到微信 sidecar 进程，但 127.0.0.1:8787 暂不可达。请检查进程状态和端口监听后点击“重新检查”。',
   'social.feishu.scan.userCode': '确认码：{code}',
