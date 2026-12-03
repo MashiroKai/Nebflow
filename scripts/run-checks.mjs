@@ -304,6 +304,25 @@ export const CHECKS = [
   // 与切文档两形，旧轮结果不回填、不对已弃图取字节）。双核（chromium+webkit）。
   { name: 'ask-image-ticket', profiles: ['frontend'], timeoutMs: 300_000,
     argv: [process.execPath, 'tests/ask-image-ticket.spec.mjs'] },
+  // 清债收尾批 debt-e2e-final（2026-12-03）：四条**已在树里修绿但从未登记**的
+  // 规格闸按点名收编——不登记 = 这些防线在 run-checks 里等于不存在（同
+  // delegate-chain-bulk-load / unread-count 的收编理由）。登记前各连跑三次确认
+  // 稳定绿（回执 debt-e2e-final/receipt.md 附读数），零豁免零 skip。
+  //   ① mobile-bgagent-chrome：手机后台 agent 对话框六条形态（M1–M6 + D1 桌面零变化）。
+  { name: 'mobile-bgagent-chrome', profiles: ['frontend'], timeoutMs: 180_000,
+    argv: [process.execPath, 'tests/mobile-bgagent-chrome.spec.mjs'] },
+  //   ② fav-persist-sync：收藏持久化 / mutate 失败回滚 / WS 多端即时同步 / 星标对比度。
+  { name: 'fav-persist-sync', profiles: ['frontend'], timeoutMs: 300_000,
+    argv: [process.execPath, 'tests/fav-persist-sync.spec.mjs'] },
+  //   ③ canvas-notify-unify：通知体系统一（真隔离引擎 + A1 401 落统一宿主 /
+  //      同 kind 合并 / 三胶囊堆叠零相交），bootPage 已补稳（等 canvas-notify-host
+  //      就位 + 隔离环境剔除生产域自动登录开关）。
+  { name: 'canvas-notify-unify', profiles: ['frontend'], timeoutMs: 300_000,
+    argv: [process.execPath, 'tests/canvas-notify-unify.spec.mjs'] },
+  //   ④ canvas-auto-refresh：canvas 带迟滞自动刷新（60s 静默窗）——真等时，故单条
+  //      超时按实测定档（8 条用例合计 ≈7min）。
+  { name: 'canvas-auto-refresh', profiles: ['frontend'], timeoutMs: 900_000,
+    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/canvas-auto-refresh.spec.mjs', '--workers=1'] },
   nodeCheck('canvas-families', 'check-canvas-families', ['static']),
   // PDF note/ask 入口单源闸（文本层批 2026-11-19，作者逐字纠形「pdf note and ask
   // 不是在侧边栏加一个控件，是让 canvas 的 note 和 ask 能够支持 pdf 的阅读」）：

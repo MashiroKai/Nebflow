@@ -16,9 +16,11 @@
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, cpSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path, { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { establishSession } from './helpers/session-rail.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..');
@@ -34,10 +36,21 @@ const SHOT_TS = (() => {
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 })();
 
-const ISO_BASE = 'D:/stand-tmp/stand-canvas-notify-unify/iso-runs';
-const HOST_ROOT = join(process.env.HOME || '', '.stand');
+const ISO_BASE = join(tmpdir(), 'stand-canvas-notify-unify', 'iso-runs');
 const FORBIDDEN = new Set([6138, 6399, 13764, 8080, 8097, 3000, 5173]);
-const CP = readFileSync(join(REPO, 'target', 'iso-fullclasspath.txt'), 'utf8').trim().split('\n').pop();
+const resolveClasspath = () => {
+  const cpFile = join(REPO, 'target', 'iso-fullclasspath.txt');
+  if (existsSync(cpFile)) return readFileSync(cpFile, 'utf8').trim().split('\n').pop();
+  const scalaDir = join(REPO, 'target', 'scala-3.5.2');
+  const jar = existsSync(scalaDir)
+    ? readdirSync(scalaDir).filter((f) => /^stand-assembly-.*\.jar$/.test(f))
+        .map((f) => ({ p: join(scalaDir, f), t: statSync(join(scalaDir, f)).mtimeMs }))
+        .sort((a, b) => b.t - a.t)[0]?.p
+    : null;
+  if (!jar) throw new Error('missing target/iso-fullclasspath.txt and target/scala-3.5.2/stand-assembly-*.jar');
+  return `${join(REPO, 'src', 'main', 'resources')}${path.delimiter}${jar}`;
+};
+const CP = resolveClasspath();
 const PROJECT = 'notify-unify-s2';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -91,7 +104,9 @@ async function startIsolated() {
   const root = mkdtempSync(join(ISO_BASE, 's2-'));
   const rootReal = realpathSync.native(root);
   const home = join(rootReal, 'home');
+  const privateHome = join(rootReal, 'user-home');
   mkdirSync(home, { recursive: true });
+  mkdirSync(privateHome, { recursive: true });
   writeFileSync(join(home, 'nebflow.json'), JSON.stringify({
     workSchedule: { enabled: false },
     safety: { defaultMode: 'auto-all' },
@@ -102,18 +117,8 @@ async function startIsolated() {
     },
   }, null, 2) + '\n');
   writeFileSync(join(home, 'onboarding.json'), JSON.stringify({ state: 'skipped' }) + '\n');
-  try { cpSync(join(HOST_ROOT, 'agents'), join(home, 'agents'), { recursive: true, filter: (s) => !s.includes('.bak') }); } catch { /* optional */ }
-  const agentsDir = join(home, 'agents');
-  if (existsSync(agentsDir)) {
-    for (const name of readdirSync(agentsDir)) {
-      const aj = join(agentsDir, name, 'agent.json');
-      if (!existsSync(aj)) continue;
-      let obj = {};
-      try { obj = JSON.parse(readFileSync(aj, 'utf8')); } catch { obj = {}; }
-      obj.model = { preferred: 'mock/mock-1', fallbacks: [] };
-      writeFileSync(aj, JSON.stringify(obj) + '\n');
-    }
-  }
+  mkdirSync(join(home, 'agents', 'Nebula'), { recursive: true });
+  writeFileSync(join(home, 'agents', 'Nebula', 'agent.json'), JSON.stringify({ name: 'Nebula', model: { preferred: 'mock/mock-1', fallbacks: [] } }) + '\n');
   const ws = join(home, 'ws-' + PROJECT);
   mkdirSync(ws, { recursive: true });
   writeFileSync(join(ws, 'notes.md'), '# Notes\n\nStage-2 baseline file.\n');
@@ -125,13 +130,17 @@ async function startIsolated() {
 
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const env = { ...process.env, STAND_HOME: home, NEBFLOW_HOME: home, NEBFLOW_GATEWAY_PORT: String(port) };
+  const env = { ...process.env, HOME: privateHome, USERPROFILE: privateHome, STAND_HOME: home, NEBFLOW_HOME: home, NEBFLOW_HOME_DIR: home, NEBFLOW_GATEWAY_PORT: String(port) };
   delete env.STAND_OPEN_BROWSER; delete env.NEBFLOW_OPEN_BROWSER;
-  const child = spawn('java', ['-cp', CP, 'nebflow.Main', '--home', home, '--port', String(port), '--no-browser', '--foreground'], {
-    cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'],
+  delete env.NEBFLOW_ALLOW_PROD_ENROLL; delete env.STAND_GATEWAY_PORT;
+  const child = spawn('java', ['--add-opens', 'java.base/java.lang=ALL-UNNAMED', '-Dnebflow.webdist=dev', '-cp', CP, 'nebflow.Main', '--home', home, '--port', String(port), '--no-browser', '--foreground', 'start'], {
+    cwd: REPO, env, stdio: ['pipe', 'pipe', 'pipe'],
   });
+  let bootLog = '';
+  child.stdout?.on('data', (d) => { bootLog += d; });
+  child.stderr?.on('data', (d) => { bootLog += d; });
   const ok = await waitHealth(base, 90_000);
-  if (!ok) { try { child.kill('SIGKILL'); } catch { /* */ } throw new Error('isolated engine not ready'); }
+  if (!ok) { try { child.kill('SIGKILL'); } catch { /* */ } throw new Error('isolated engine not ready: ' + bootLog.slice(-1200)); }
   log('isolated ready', base, 'pid', child.pid);
   return { root: rootReal, home, ws, port, base, pid: child.pid, child };
 }
@@ -153,15 +162,12 @@ async function bootPage(browser, { width, height, mobile, theme, base }) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
 
-  const token = readFileSync(join(engine.home, 'auth.json'), 'utf8').trim().replace(/^"|"$/g, '');
-  const ticketRes = await fetch(base + '/api/auth/console-ticket', {
-    method: 'POST', headers: { authorization: `Bearer ${token}` },
-  });
-  const { ticket } = await ticketRes.json();
-  await page.goto(`${base}/?ticket=${encodeURIComponent(ticket)}`, { waitUntil: 'domcontentloaded' });
+  const token = JSON.parse(readFileSync(join(engine.home, 'auth.json'), 'utf8'));
+  await establishSession(base, token, page, { waitUntil: 'load' });
   await page.waitForSelector('#activity-bar', { state: 'attached', timeout: 30000 });
-  await page.waitForFunction(() => document.readyState === 'complete');
-  await sleep(1200);
+  await page.waitForFunction(() => document.readyState === 'complete', null, { timeout: 30000 });
+  await page.waitForFunction(() => !!window.__canvasNotify && !!document.getElementById('canvas-notify-host'), null, { timeout: 30000 });
+  await sleep(600);
   return { ctx, page, errors, token };
 }
 
@@ -375,11 +381,12 @@ async function runSuite() {
     }
   } finally {
     await browser.close().catch(() => {});
-    try { engine.child.kill('SIGTERM'); } catch {}
+    try { engine.child.stdin?.write('quit\n'); } catch {}
     for (let i = 0; i < 20; i++) {
-      if (await httpStatus(engine.base + '/api/health') === 0) break;
+      if (engine.child.exitCode !== null || await httpStatus(engine.base + '/api/health') === 0) break;
       await sleep(500);
     }
+    try { if (engine.child.exitCode === null) engine.child.kill('SIGKILL'); } catch {}
     try { mock.child.kill('SIGTERM'); } catch {}
     await sleep(400);
     try { rmSync(engine.root, { recursive: true, force: true }); } catch {}
