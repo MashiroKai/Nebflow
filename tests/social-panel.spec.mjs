@@ -1508,9 +1508,15 @@ async function afterSuite(browser, base) {
 
     // ② the probe contradicts but the card holds no ref — the author's exact
     //    quoted confusion (triples answering 否 on a live card) ⇒ "missing"
-    apiState.channels = {};
+    apiState.channels = { feishu: { enabled: true, fields: {
+      app_id: 'cli_mock0123456789ab', app_secret_ref: '~/.nebflow/secrets/social-feishu-app-secret',
+    } } };
     apiState.probes = { feishu: { app_secret: { exists: false, modeOk: false, readable: false } } };
     await page.reload();
+    await page.evaluate(async () => {
+      const m = await import('/js/sessionGate.js');
+      m._sessionGateTestHooks().setReseat(async () => false);
+    });
     await openPanel(page);
     const missing = await page.evaluate(() => {
       const c = document.querySelector('.social-card[data-channel="feishu"]');
@@ -3258,6 +3264,10 @@ async function scanAuthGateSuite(browser, base) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const page = await ctx.newPage();
     await boot(page, { locale: 'zh-CN' });
+    await page.evaluate(async () => {
+      const m = await import('/js/sessionGate.js');
+      m._sessionGateTestHooks().setReseat(async () => false);
+    });
     await page.route('**/api/social/channels/*/scan-bind/begin*', (r) =>
       r.request().method() === 'POST'
         ? r.fulfill({ status: 403, json: { error: 'forbidden' } })
