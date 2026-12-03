@@ -27,7 +27,7 @@ import { nfViewerUrl } from '../nfFileCache.js';
 // 零第二套）。本文件此前自有的一份逐字搬走，行为零差异。
 import {
   MD_IMG_EXT_RE, vaultRootOf, docDirOf, escapeAttr, decodeImgRef, imageCandidates,
-  reasonStatus, mdImageFailHtml, installMdImgFailGlobal,
+  remotePointerUrl, fetchRemotePointerBlob, reasonStatus, mdImageFailHtml, installMdImgFailGlobal,
 } from '../mdImagePass.js';
 import { noteAuthRejected } from '../sessionGate.js';
 import { t } from '../i18n.js';
@@ -972,23 +972,27 @@ async function onWikilinkClick(a, mdViewer, confirmed = false) {
   }
   if (resolved.remote) {
     try {
+      const remotePath = `${resolved.remote.vault}/${resolved.remote.rel}`;
+      const url = remotePointerUrl(resolved.remote.device, remotePath);
       const { authHeaders } = await import('../flowHelpers.js');
-      const url = `/api/wiki/remote-doc?device=${encodeURIComponent(resolved.remote.device)}&path=${encodeURIComponent(resolved.remote.vault + '/' + resolved.remote.rel)}`;
-      const res = await fetch(url, { headers: { ...authHeaders() } });
+      const res = await fetch(url, { headers: authHeaders(), credentials: 'same-origin', cache: 'no-store' });
       // #762：远端文档腿同属图谱族用户主动面——401/403 交重认证伞，不再裸
       // remoteFetchFailed toast；其余非 2xx 照旧。
       if (res.status === 401 || res.status === 403) {
-        noteAuthRejected('wiki-remote-doc');
+        noteAuthRejected('remote-pointer');
         return;
       }
       if (!res.ok) throw new Error(String(res.status));
-      const body = await res.json();
+      const content = await res.text();
       window.dispatchEvent(new CustomEvent('workspace-open-item', {
         detail: {
-          id: 'wiki-remote:' + resolved.remote.project + ':' + resolved.remote.rel,
+          id: `remote:${resolved.remote.device}:${resolved.remote.vault}/${resolved.remote.rel}`,
           itemType: 'markdown',
           title: (target.replace(/\.md$/i, '')) + ' · ' + resolved.remote.device,
-          content: body.content || '',
+          content,
+          device: resolved.remote.device,
+          remotePath,
+          absPath: null,
           readOnly: true,
           anchor,
           refSourceTab,
@@ -1122,7 +1126,7 @@ function isSingleMermaidBlock(host) {
   return blocks.length === 1 && blocks[0].nodeType === Node.ELEMENT_NODE && blocks[0].classList.contains('nf-mermaid');
 }
 
-async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnchor, readOnly, lang, ruleGraph }) {
+async function viewMarkdown(pane, { content, absPath, device = '', remotePath = '', fileName, anchor: jumpAnchor, readOnly, remoteSaveDisabled, lang, ruleGraph }) {
   // Content-unchanged guard. Focus/visibility refreshes re-fetch the same
   // file and re-render every open tab; rebuilding .canvas-md-scroll via
   // innerHTML resets scrollTop and throws the reader back to the top (bug:
@@ -1142,7 +1146,7 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
   // doc silently no-ops (段落级引用批 repaired: block jumps are the whole
   // point of the graph's paragraph-anchored references).
   const analysis = analyzeSource(transform(content || '', lang, ruleGraph));
-  if (scroller && /** @type {any} */ (pane)._renderedMdContent === content) {
+  if (scroller && /** @type {any} */ (pane)._renderedMdContent === content && !device) {
     const existingViewer = pane.querySelector('.canvas-md-viewer');
     if (existingViewer && jumpAnchor) applyJumpAnchor(existingViewer, jumpAnchor, analysis.blockIds);
     return;
@@ -1154,6 +1158,9 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
   // new content is shorter than the old scroll offset.
   const prevScrollTop = scroller ? scroller.scrollTop : 0;
 
+  if (device && remotePath && pane._remotePointerAbort) pane._remotePointerAbort.abort();
+  const remoteAbort = new AbortController();
+  if (device && remotePath) /** @type {any} */ (pane)._remotePointerAbort = remoteAbort;
   const { renderMarkdownWithMath } = await import('../utils.js');
   // 进 marked 之前先把 Obsidian 图片嵌入展开成 <img>（见 expandImageEmbeds 头注）：
   // 三条图片写法此后走同一条取字节腿，renderWikilinks 再也不会把一张图做成蓝字链接。
@@ -1163,15 +1170,15 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
   // and the relative link hrefs in the click handler. Computed once, so the
   // image rewrite and the link routing cannot disagree about what a relative
   // path in this document means.
-  const baseDir = docDirOf(absPath);
+  const baseDir = docDirOf(absPath || remotePath);
   // vault 根（`…/.stand/`）—— 路径解析优先级 ②。
-  const vaultBase = vaultRootOf(absPath);
+  const vaultBase = absPath ? vaultRootOf(absPath) : '';
 
   // 文档图片 pass（三种写法在此汇合；解析优先级见 mdImagePass.imageCandidates 头注）：
   // ①收集候选 → ②一次批量铸票 → ③逐图写占位符 → ④账本单点解析终局 src →
   // ⑤onerror 级联（vault 根腿）→ ⑥终局 = 明确失败占位（绝不留白）。
   const trustedImageUrls = [];
-  if (absPath) {
+  if (absPath || (device && remotePath)) {
     const IMG_SCAN_RE = /<img\s+[^>]*src="([^"]+)"/g;
     // 匹配**整枚标签**（到 `>` 为止），不是「只到 src 的收尾引号」——失败面是
     // 一块整块替换（mdImageFailHtml 返回一个 div），只吃 `src="…"` 会把后面的
@@ -1187,10 +1194,29 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
     // global token never appears in an image URL again (T2).
     // 候选（文档目录 + vault 根两条腿）**一起铸票**：级联时不再多发一次铸票。
     const candidates = new Set();
+    const remoteImages = new Map();
     html.replace(IMG_SCAN_RE, (m, raw) => {
-      for (const p of imageCandidates(decodeRef(raw), baseDir, vaultBase)) candidates.add(p);
+      const ref = decodeRef(raw);
+      if (device && remotePath) {
+        const pointers = imageCandidates(ref, baseDir, vaultBase, { device, path: remotePath });
+        if (pointers[0]) remoteImages.set(ref, pointers[0]);
+      } else {
+        for (const candidate of imageCandidates(ref, baseDir, vaultBase)) candidates.add(candidate);
+      }
       return m;
     });
+    const remoteObjectUrls = new Map();
+    await Promise.all([...remoteImages.entries()].map(async ([ref, pointer]) => {
+      try {
+        const fetched = await fetchRemotePointerBlob(pointer.device, pointer.path, remoteAbort.signal);
+        remoteObjectUrls.set(ref, fetched.url);
+        const owned = /** @type {any} */ (pane)._remotePointerObjectUrls || new Set();
+        owned.add(fetched.url);
+        /** @type {any} */ (pane)._remotePointerObjectUrls = owned;
+      } catch (e) {
+        remoteObjectUrls.set(ref, null);
+      }
+    }));
     const tickets = await mintTickets([...candidates]);
     // 铸票判决（`rejected` 表，见 nfTicket.ticketRejects 头注）：被端点拒绝的
     // 候选 = **确定读不到**（not-found / credential / extension），直接跳过，
@@ -1204,6 +1230,13 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
     const mdImgs = [];
     html = html.replace(IMG_REWRITE_RE, (m, prefix, raw, suffix) => {
       const ref = decodeRef(raw);
+      const pointer = remoteImages.get(ref);
+      if (pointer) {
+        const url = remoteObjectUrls.get(ref);
+        if (!url) return mdImageFailHtml(ref, 0, '远端图片读取失败；请检查来源设备连接与 browse 权限');
+        const index = trustedImageUrls.push(url) - 1;
+        return `${prefix}__NF_TRUSTED_IMAGE_${index}__"${suffix.slice(1)}`;
+      }
       const all = imageCandidates(ref, baseDir, vaultBase);
       if (!all.length) return m;    // 远端 / data: / 已代理 URL：原样交给浏览器
       // 候选分三类：有票（可读）｜被拒（确定不可读，跳过）｜未知（铸票没判决，
@@ -1325,6 +1358,12 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
     const match = /^__NF_TRUSTED_IMAGE_(\d+)__$/.exec(img.getAttribute('src') || '');
     if (match && trustedImageUrls[Number(match[1])]) img.src = trustedImageUrls[Number(match[1])];
   });
+  // 关闭/重渲染时立即释放上一代远端 pointer Blob，严格零落盘且无旧 hash URL 复用。
+  const oldPointerUrls = /** @type {any} */ (pane)._remotePointerObjectUrls;
+  if (oldPointerUrls) for (const url of oldPointerUrls) URL.revokeObjectURL(url);
+  /** @type {any} */ (pane)._remotePointerObjectUrls = new Set([
+    ...[...remoteObjectUrls.values()].filter(Boolean), ...trustedImageUrls.filter(url => url.startsWith('blob:')),
+  ]);
   // 规则面板批：规则视图把每个 h3 + 紧随的 mermaid 图节收进同一 section（DOM 后处理，
   // 与上面的净化边界无关；净化先跑，这里只搬已净化的节点）。
   if (lang === 'model-rules') {
@@ -1524,6 +1563,18 @@ async function viewMarkdown(pane, { content, absPath, fileName, anchor: jumpAnch
   // canvas 控件尺寸对齐批（2026-11-02）：钮 40→48 ⇒ 槽距 56，查找钮 64 → 72
   //（= 源码 16 + 48 + 8；缝 8px 不变，只放大不挤压）。
   addFindToggle(pane, 72);
+  if (device && remotePath) {
+    const sourceBadge = document.createElement('div');
+    sourceBadge.className = 'nf-remote-pointer-badge';
+    sourceBadge.textContent = `源文件 · ${device}:${remotePath}`;
+    pane.prepend(sourceBadge);
+    if (remoteSaveDisabled) {
+      const notice = document.createElement('div');
+      notice.className = 'nf-remote-save-notice';
+      notice.textContent = '暂不支持在控制台编辑远端文件，请让 agent 改';
+      pane.prepend(notice);
+    }
+  }
 }
 
 export default {

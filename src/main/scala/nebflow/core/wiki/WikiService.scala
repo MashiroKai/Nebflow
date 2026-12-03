@@ -858,10 +858,27 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
       yield name
     }
 
-  /** Single-file fetch from a peer (remote doc open face). */
-  def remoteDoc(device: String, remotePath: String): IO[Either[String, Json]] =
-    if remotePath.isBlank then IO.pure(Left("path is required"))
-    else if remotePath.length > 1024 then IO.pure(Left("path too long"))
+  /** Shared on-demand byte leg for all remote pointer consumers; no local pickup. */
+  def remoteBytes(device: String, remotePath: String): IO[Either[String, (Array[Byte], String, String)]] =
+    val input = Option(remotePath).getOrElse("")
+    val normalized = input
+    val segments = normalized.split("/", -1)
+    if device.isBlank then IO.pure(Left("device is required"))
+    else if normalized.isBlank then IO.pure(Left("path is required"))
+    else if normalized.length > 1024 then IO.pure(Left("path too long"))
+    else if input.indexOf(0.toChar) >= 0 || input.contains("%00") then IO.pure(Left("NUL path is not allowed"))
+    else if input
+        .contains('\\') || normalized.split("/", -1).contains("..") || normalized.split("/", -1).contains(".") ||
+      scala.util
+        .Try(
+          java.net.URLDecoder
+            .decode(input, "UTF-8")
+            .replace('\\', '/')
+            .split("/", -1)
+            .exists(s => s == ".." || s == ".")
+        )
+        .getOrElse(true)
+    then IO.pure(Left("backslash or traversal path segments are not allowed"))
     else
       RemoteExecutor.current match
         case None => IO.pure(Left("peer channel not initialized"))
@@ -869,25 +886,36 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
           peers.flatMap(p => IO(RemoteExecutor.resolvePeer(device, p))).flatMap {
             case Left(err) => IO.pure(Left(err.message))
             case Right(peer) =>
-              executor.transferGetScoped(peer, remotePath).flatMap {
+              executor.transferGetScopedBytes(peer, normalized).map {
+                case Left(err) => Left(err)
+                case Right(bytes) if bytes.length > MaxRemoteDocBytes =>
+                  Left(s"file exceeds ${MaxRemoteDocBytes} bytes")
                 case Right(bytes) =>
-                  if bytes.length > MaxRemoteDocBytes then IO.pure(Left(s"file exceeds ${MaxRemoteDocBytes} bytes"))
-                  else
-                    // Binary viewer files (literature PDFs, figures) come back
-                    // base64 so the frontend can open them from a blob URL;
-                    // text documents keep the decoded-content shape.
-                    val binary = BinaryDocExtensions.contains(WikiIndex.extOf(remotePath))
-                    val fields: List[(String, Json)] = List(
-                      "device" -> device.asJson,
-                      "path" -> remotePath.asJson,
-                      "binary" -> binary.asJson
-                    ) ++ (if binary then
-                            List("contentBase64" -> java.util.Base64.getEncoder.encodeToString(bytes).asJson)
-                          else List("content" -> new String(bytes, java.nio.charset.StandardCharsets.UTF_8).asJson))
-                    IO.pure(Right(Json.obj(fields*)))
-                case Left(err) => IO.pure(Left(err))
+                  val ext = WikiIndex.extOf(normalized)
+                  val guessedMime = java.net.URLConnection.guessContentTypeFromName(normalized)
+                  val mime = guessedMime match
+                    case null if ext == ".md" || ext == ".markdown" => "text/markdown; charset=utf-8"
+                    case null => "application/octet-stream"
+                    case value => value
+                  val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                  val sha = digest.map(b => f"${b & 0xff}%02x").mkString
+                  Right((bytes, mime, sha))
               }
           }
+
+  /** Backward-compatible JSON facade over the same pointer byte service. */
+  def remoteDoc(device: String, remotePath: String): IO[Either[String, Json]] =
+    remoteBytes(device, remotePath).map(_.map { case (bytes, _, sha256) =>
+      val binary = BinaryDocExtensions.contains(WikiIndex.extOf(remotePath))
+      val fields: List[(String, Json)] = List(
+        "device" -> device.asJson,
+        "path" -> remotePath.asJson,
+        "binary" -> binary.asJson,
+        "sha256" -> sha256.asJson
+      ) ++ (if binary then List("contentBase64" -> java.util.Base64.getEncoder.encodeToString(bytes).asJson)
+            else List("content" -> new String(bytes, java.nio.charset.StandardCharsets.UTF_8).asJson))
+      Json.obj(fields*)
+    })
 
   /** Peer roster via the wired Neblink service (absent ⇒ no remote legs). */
   private def peers: IO[List[nebflow.shared.PeerInfo]] =
