@@ -606,4 +606,200 @@ class LoopGuardSpec extends FunSuite:
     assertNotTerminal(v, "repeated bounded Bash waits")
   }
 
+  // ── loop-guard v2 一期（2026-12-03 事故三重缺陷的修复钉子）──────────────
+  //
+  // 事故形态（D:\stand-tmp\stand-loop-guard-v2 方案 §2.3 时间线）：Root 会话在
+  // 3 个不同 turn 各失败一次同参 SendMessage（第 3 次吃 Warn），34 秒后同一 turn
+  // 的下一批**只有无关且成功的 Pop/Mail**——旧幽灵扫描命中历史 crossTurn 记账 +
+  // 已消费的 grace ⇒ Freeze，冻结 6 小时（期间飞书消息全部只排队）。
+
+  private val sendFp: String = LoopGuard.fingerprint(
+    "SendMessage",
+    Json.obj("address" -> "PC-20250724ETEA".asJson, "message" -> "hi".asJson)
+  )
+
+  private val sendFail = failed(
+    "SendMessage",
+    Json.obj("address" -> "PC-20250724ETEA".asJson, "message" -> "hi".asJson),
+    "could not be reached on any channel"
+  )
+
+  // 幽灵扫描正负控专用：**确定性**失败文本——channel-unreachable 已是暂态类
+  // （×3 放大，见下方 ×3 测试）；用确定性文本才能钉住纯幽灵逻辑的 3-turn 阈。
+  private val sendFailDet = failed(
+    "SendMessage",
+    Json.obj("address" -> "PC-20250724ETEA".asJson, "message" -> "hi".asJson),
+    "recipient policy refused the message"
+  )
+
+  test(
+    "S3 ghost scan: warned cross-turn fp with NO current-round failure never escalates (2026-12-03 incident shape)"
+  ) {
+    // t1/t2 各 1 败；t3 第 1 败触 crossTurn 软阈 → Warn（grace 记账）
+    val (c2, _) = LoopGuard.evaluate(List(sendFailDet), "t1", Counters.Empty, cfg)
+    val (c3, v3) = LoopGuard.evaluate(List(sendFailDet), "t2", c2, cfg)
+    assertEquals(v3, LoopGuard.Verdict.Pass)
+    val (c4, v4) = LoopGuard.evaluate(List(sendFailDet), "t3", c3, cfg)
+    assert(v4.isInstanceOf[LoopGuard.Verdict.Warn], s"3rd turn must warn, got $v4")
+    // 幽灵批：同一 turn 的下一批只有成功的 Pop/Mail（无任何失败）
+    val ghost = List(okEv("Pop"), okEv("Mail", Json.obj("address" -> "x".asJson)))
+    val (_, vGhost) = LoopGuard.evaluate(ghost, "t3", c4, cfg)
+    assertNotTerminal(vGhost, "ghost batch (no current-round failure of the warned fp)")
+    vGhost match
+      case LoopGuard.Verdict.Freeze(m) => fail(s"the 2026-12-03 freeze shape must not reproduce: $m")
+      case _ => ()
+  }
+
+  test("S3 positive control: current-round failure still escalates to Freeze after grace") {
+    // 对照臂（真阳性不动）：幽灵批换成「本轮确实又败了一次同参 SendMessage」
+    val (c2, _) = LoopGuard.evaluate(List(sendFailDet), "t1", Counters.Empty, cfg)
+    val (c3, _) = LoopGuard.evaluate(List(sendFailDet), "t2", c2, cfg)
+    val (c4, _) = LoopGuard.evaluate(List(sendFailDet), "t3", c3, cfg) // Warn + grace
+    val (_, v5) = LoopGuard.evaluate(List(sendFailDet), "t4", c4, cfg) // 第 4 turn 再败
+    v5 match
+      case LoopGuard.Verdict.Freeze(m) => assert(m.contains("separate turns"), m)
+      case other => fail(s"positive control must still Freeze, got $other")
+  }
+
+  test("recurrence ghost: terminatedFps without a current-round failure never freezes") {
+    // recurrence 轴同样的幽灵形态：terminatedFps 里有 fp，但本轮没有失败事件
+    val e = failed("Read", args("/x"), "File does not exist: /x")
+    val seeded = Counters.Empty.copy(terminatedFps = Set(LoopGuard.fingerprint("Read", args("/x"))))
+    val (_, v) = LoopGuard.evaluate(List(okEv("Pop")), "t9", seeded, cfg)
+    assertNotTerminal(v, "terminatedFps ghost (no current-round failure)")
+  }
+
+  test("root exemption: Freeze downgraded to warning with root notice (LGV-SCN-003)") {
+    val v = LoopGuard.Verdict.Freeze("loop-detected: identical call failed in 3 separate turns")
+    LoopGuard.downgradeForRoot(v, depth = 0, cfg) match
+      case LoopGuard.Verdict.Warn(msg, _) =>
+        assert(msg.contains("ROOT SESSION"), s"downgrade must be visible to the model: $msg")
+        assert(msg.contains("frozen"), s"downgrade must say what would have happened: $msg")
+      case other => fail(s"root Freeze must downgrade to Warn, got $other")
+  }
+
+  test("root exemption: Terminate downgraded to warning too (terminate≈freeze for root)") {
+    val v = LoopGuard.Verdict.Terminate("loop-detected: identical arguments failed 8 times", "abc")
+    LoopGuard.downgradeForRoot(v, depth = 0, cfg) match
+      case LoopGuard.Verdict.Warn(msg, _) => assert(msg.contains("ROOT SESSION"), msg)
+      case other => fail(s"root Terminate must downgrade to Warn, got $other")
+  }
+
+  test("sub-session verdicts unchanged by root exemption (negative control)") {
+    val f = LoopGuard.Verdict.Freeze("frozen for a reason")
+    val t = LoopGuard.Verdict.Terminate("terminated for a reason", "fp1")
+    assertEquals(LoopGuard.downgradeForRoot(f, depth = 1, cfg), f)
+    assertEquals(LoopGuard.downgradeForRoot(t, depth = 2, cfg), t)
+    // Pass/Warn 原样穿透
+    assertEquals(LoopGuard.downgradeForRoot(LoopGuard.Verdict.Pass, depth = 0, cfg), LoopGuard.Verdict.Pass)
+  }
+
+  test("rootFreezeExempt=false restores the old ladder (switch-off control)") {
+    val off = cfg.copy(rootFreezeExempt = false)
+    val f = LoopGuard.Verdict.Freeze("frozen")
+    assertEquals(LoopGuard.downgradeForRoot(f, depth = 0, off), f)
+  }
+
+  test("transient patterns: device/channel-unreachable forms are transient-class") {
+    // 12-03 事故原文 + 同族外部条件形态
+    val samples = List(
+      "Tool SendMessage failed: device PC-20250724ETEA could not be reached on any channel",
+      "device DESKTOP-X is offline",
+      "peer not connected",
+      "waiting for the device to come online",
+      "channel unavailable"
+    )
+    samples.foreach { s =>
+      assert(
+        LoopGuard.isTransientError(s, cfg.transientPatterns),
+        s"external-condition form must be transient-class: $s"
+      )
+    }
+  }
+
+  test("deterministic failures stay non-transient (no new false-negative hole)") {
+    val samples = List(
+      "File does not exist: /x",
+      "compile error: expected ';' found '}'",
+      "permission denied: /etc/shadow",
+      "syntax error in command"
+    )
+    samples.foreach { s =>
+      assert(
+        !LoopGuard.isTransientError(s, cfg.transientPatterns),
+        s"deterministic failure must stay non-transient: $s"
+      )
+    }
+  }
+
+  test("channel-unreachable SendMessage retries get the ×3 crossTurn amplification (12-03 shape)") {
+    // 同一 fp 在 3 个 turn 失败（错误文本命中暂态模式）⇒ transientFps 记账，
+    // crossTurn 阈 3×3=9——3 turns 不再冻结。
+    val (c2, _) = LoopGuard.evaluate(List(sendFail), "t1", Counters.Empty, cfg)
+    val (c3, _) = LoopGuard.evaluate(List(sendFail), "t2", c2, cfg)
+    val (c4, v4) = LoopGuard.evaluate(List(sendFail), "t3", c3, cfg)
+    assert(c4.transientFps.contains(sendFp), "the fp must be marked transient-class")
+    assertNotTerminal(v4, "3 failing turns of a channel-unreachable call (amplified bound is 9)")
+  }
+
+  test("freezeTtl default is 30 minutes; zero/negative falls back to default") {
+    assertEquals(LoopGuard.Config.Default.freezeTtlMs, 30L * 60L * 1000L)
+    val none = LoopGuard.parseConfig(Json.obj("supervision" -> Json.obj("loopGuard" -> Json.obj()))).get
+    assertEquals(none.freezeTtlMs, LoopGuard.Config.Default.freezeTtlMs, "missing key keeps the default")
+    val zero = LoopGuard
+      .parseConfig(io.circe.parser.parse("""{"supervision":{"loopGuard":{"freezeTtlMs":0}}}""").toOption.get)
+      .get
+    assertEquals(zero.freezeTtlMs, LoopGuard.Config.Default.freezeTtlMs, "non-positive falls back to default")
+  }
+
+  test("freezeTtl config key honoured (60s) and invalid value falls back") {
+    val ok = LoopGuard
+      .parseConfig(io.circe.parser.parse("""{"supervision":{"loopGuard":{"freezeTtlMs":60000}}}""").toOption.get)
+      .get
+    assertEquals(ok.freezeTtlMs, 60000L)
+    val neg = LoopGuard
+      .parseConfig(io.circe.parser.parse("""{"supervision":{"loopGuard":{"freezeTtlMs":-5}}}""").toOption.get)
+      .get
+    assertEquals(neg.freezeTtlMs, LoopGuard.Config.Default.freezeTtlMs)
+    // 其余键照旧逐键兜底（新键不破坏旧键）
+    val mixed = LoopGuard
+      .parseConfig(
+        io.circe.parser
+          .parse("""{"supervision":{"loopGuard":{"identicalCallHard":20,"freezeTtlMs":60000}}}""")
+          .toOption
+          .get
+      )
+      .get
+    assertEquals(mixed.identicalCallHard, 20)
+    assertEquals(mixed.freezeTtlMs, 60000L)
+  }
+
+  test("config: each key falls back to its own default (regression: whole-config fallback) — new keys included") {
+    val partial = io.circe.parser
+      .parse("""{"supervision":{"loopGuard":{"identicalCallHard":20}}}""")
+      .toOption
+      .get
+    val c = LoopGuard.parseConfig(partial).get
+    assertEquals(c.rootFreezeExempt, LoopGuard.Config.Default.rootFreezeExempt, "new key keeps default")
+    assertEquals(c.freezeTtlMs, LoopGuard.Config.Default.freezeTtlMs, "new key keeps default")
+  }
+
+  test("loopJudge keys read from the root-level supervision.loopJudge section") {
+    val seeded = LoopGuard
+      .parseConfig(
+        io.circe.parser
+          .parse("""{"supervision":{"loopGuard":{"enabled":true},"loopJudge":{"enabled":false,"timeoutMs":3000}}}""")
+          .toOption
+          .get
+      )
+      .get
+    assert(!seeded.judgeEnabled, "loopJudge.enabled=false must disable the small-model judge")
+    assertEquals(seeded.judgeTimeoutMs, 3000L)
+    val fallback = LoopGuard
+      .parseConfig(io.circe.parser.parse("""{"supervision":{"loopGuard":{"enabled":true}}}""").toOption.get)
+      .get
+    assert(fallback.judgeEnabled, "missing loopJudge section keeps the default (enabled)")
+    assertEquals(fallback.judgeTimeoutMs, LoopGuard.Config.Default.judgeTimeoutMs)
+  }
+
 end LoopGuardSpec
