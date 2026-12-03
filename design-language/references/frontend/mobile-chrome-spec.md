@@ -72,7 +72,6 @@ status: active
 |---|---|---|---|
 | 会话输入卡 | `.fm-input-bar` / `#input-area` | 会话页 / 聊天根 | `--mobile-dock-clearance` |
 | 待办底右浮钮组 | `.ta-fab-wrap` | 待办根页 | `--mobile-dock-clearance` + `--ds-space-2` |
-| 待办 V2 悬浮加号 | `.v2-fab` | 待办页 | `--mobile-dock-clearance` + `--ds-space-2` |
 | 待办详情工具条 | `.ta-tool` | 待办详情页 | `--mobile-dock-clearance`（经 `--ta-band-bottom`） |
 | 项目新建钮 | `.proj-create-fab` | 项目/看板页 | `--mobile-dock-clearance` |
 | 插件加号 | `[data-plugins-add]` | 插件页 | `--mobile-dock-clearance` |
@@ -162,7 +161,7 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 16 | 社交·设备会话 (`conversation-device`) | `panelHeader` + `sessionHead` 身份头族 | `js/mobile/sessionHead.js` (`conversation`) | 同好友会话：`.mh-idhead` + `.mh-sess-more.g2-fab` 挂设备描述入口 |
 | 17 | 聊天根 (`chat`) | `chatChrome` 身份头族 | `js/mobile/chatChrome.js` | `#mobile-fab-layer.ds-chrome-band` + `.mh-chrome-btn.g2-fab` + `.mh-idhead` 共享胶囊外框 |
 | 18 | Dock 根页 (`messages`/`contacts`/`workbench`) | 无顶部悬浮件（仅流内搜索/Logo） | `js/mobile/navController.js` | 登记免检：无顶部悬浮返回/胶囊按钮 |
-| 19 | 待办首页 (`tasks`) | `panelHeader` 左钮 + `todoV2Panel` | `js/mobile/todoAppleFace.js` / `js/todoV2Panel.js` | 左钮走 `panelHeader`（`.mobile-back-btn.g2-fab`），页体挂载 `.v2-shell`（含 `.v2-header` 与底部 `.v2-fab`） |
+| 19 | 待办首页 (`tasks`) | `panelHeader` 左钮 + `todoV2Panel` | `js/mobile/todoAppleFace.js` / `js/todoV2Panel.js` | 左钮走 `panelHeader`（`.mobile-back-btn.g2-fab`），页体挂载 todoAppleFace 的 `.ta-*` 面（底部浮钮 `.ta-fab-wrap`） |
 | 20 | 待办列表 (`todo-apple-list`) | `panelHeader` 左钮 | `js/mobile/todoAppleFace.js` | 左钮走 `panelHeader` 共享族 |
 | 21 | 待办详情 (`todo-apple-item`) | `panelHeader` 左钮 + `todoApple` 动作槽 | `js/mobile/todoAppleFace.js` | 左钮走 `panelHeader`，右上 `.ta-pill.nf-glass` + `.ta-save.g2-fab` 对齐共享令牌 |
 | 22 | 待办快速决策 (`todo-quick-decision`) | `panelHeader` 左钮 + `todoV2Panel` | `js/mobile/todoAppleFace.js` / `js/todoV2Panel.js` | 左钮走 `panelHeader`（`.mobile-back-btn.g2-fab`），页体挂载 `.v2-shell` |

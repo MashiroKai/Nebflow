@@ -1,22 +1,33 @@
-// todo-store-backend.spec.mjs — 待办体系统一批（2026-11-04）前端**数据面换血**验收：
-// todoStore.js 由「纯内存 mock 仓」换成「后端真源适配器」（渲染层零改动）后的
-// 帧级契约：
-//   ① 首次挂载惰性拉真源：发 `listScheduledTasks {scope:'all'}` 且渲染面取到回执数据
-//      （行顺序 = 后端 todoSortKey 复算：priority 降序 → due 升序 → createdAt；
-//        chips 行序**不参与**排序 —— 反转 chips 后行序不变）；
-//   ② completeItem ⇒ `completeTodo {id, sessionId}`（跨会话行带**行自身** sessionId），
-//      乐观退场 + 回执收敛 + 取消完成回退（`uncompleteTodo`）；
-//   ③ updateItem(priority / title) ⇒ `updateScheduledTask` 字段级 patch；
-//      removeItem ⇒ `deleteScheduledTask`；
-//   ④ 服务端广播/清单回执 ⇒ 可见面收敛（无需用户操作）；
-//   ⑤ `__seed` 测试缝仍可用（既有 shots/几何 spec 的数据注入腿不破）；
-//   ⑥ 服务端显式拒绝 ⇒ 回滚 + console.error（不静默吞）；notes/due 明确不落库。
+// todo-store-backend.spec.mjs — 待办数据面**帧级契约**验收（现行协议 = HumanTodo / EventTask）。
+//
+// 2026-12-03 对表批（todo-tiles-verify）：todo-ui-v2（5169d2ce6）把人待办真源从
+// ScheduledTask(listScheduledTasks) 换成 **HumanTodo(listHumanTodos)** 全库面、自动任务
+// 换成 **EventTask(listEventTasks)**，桌面待办面由四色方块面板（todoTilesPanel，.td-*）
+// 承载、手机面为 Apple 列表（.ta-*）。本 spec 的夹具后端与断言面随协议对齐（用例
+// 全数保留；两案机制被协议取代的按现行口径重锚，映射见各案头注释）：
+//   ① 首次挂载惰性拉真源：`listHumanTodos {includeCompleted:true}` + `listEventTasks`
+//      一发；行顺序 = 前端按后端字段复算（priority 降序 → dueAt 升序 → createdAt；
+//      HumanTodo 无 priority ⇒ 全 0，实际序 = dueAt 升序）；chips 行序不参与排序；
+//   ② completeItem ⇒ `completeHumanTodo {id}`（全库按 id 寻址，帧不带 sessionId），
+//      乐观退场 + humanTodoUpdated 回执收敛 + `uncompleteHumanTodo` 回退；
+//   ③ updateItem(title/notes) ⇒ `updateHumanTodo` 字段级 patch（priority 本地显
+//      示态、零帧）；createItem ⇒ `createHumanTodo {title, listName, notes?, dueAt?}`；
+//      removeItem ⇒ `deleteHumanTodo {id}`；
+//   ④ 服务端回执（humanTodoUpdated / humanTodoList）⇒ 可见面收敛（无需用户操作）；
+//   ⑤ `__seed` 测试缝仍可用（shots/几何 spec 的数据注入腿不破），`__live` 回真源；
+//   ⑥ 服务端显式拒绝 ⇒ 回滚 + console.error（不静默吞）。
+//   ⑦ 桌面详情面：在编值可见，保存 ⇒ 独立 `updateHumanTodo` patch 帧。
+//   ⑧ 完成被拒 / 他端已删的死寻址 ⇒ error 帧出声 + 刷新收敛。
+//   （旧「决策选项作答 / creation-zone 时区改判」两案：HumanTodo 无 decision/dueRule、
+//    面上无时区编辑器，问答留在对话面（ask-todo-lifecycle 现行口径）——分别重锚为
+//    「详情面完成」与「详情面编辑 patch」，旧机制由 ask-todo-lifecycle / schedule 系
+//    spec 继续把守。）
 //
 // 数据面 = **有状态的 WS 夹具后端**（routeWebSocket 拦截，零后端、零 sbt、零 6138）：
-//   夹具真的按 WsTasksWorkspaceHandlers 的口径处理写帧并回帧（scheduledTaskCreated /
-//   Updated / Completed / Deleted），因此断言的是「帧 + 回执收敛」的完整闭环，
-//   不是单向发包。
-// Run: node <stand>/node_modules/@playwright/test/cli.js test tests/todo-store-backend.spec.mjs
+//   夹具按 WsTasksWorkspaceHandlers 的 HumanTodo handler 口径处理写帧并回帧
+//   （humanTodoCreated / Updated / Deleted；缺失行回 error{msgType}），因此断言的是
+//   「帧 + 回执收敛」的完整闭环，不是单向发包。
+// Run: npx playwright test tests/todo-store-backend.spec.mjs
 
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
@@ -33,76 +44,29 @@ const MIME = {
 };
 
 const SID = 'todo-store-root';
-const OTHER_SID = 'todo-store-other';
 const T0 = Date.now();
 const H = 3600_000;
 
-test.use({ viewport: { width: 1280, height: 800 }, colorScheme: 'light', timezoneId: 'America/New_York' });
+test.use({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
 
-/** 收件箱夹具（后端 listTaskJson 形状 + 本批新增三键）。
- *  · t1/t4 同为 priority 3（t4 triggerAt 更早 ⇒ 后端序把 t4 排前，证明排序按
- *    due 而不按 chips 行序）；t1 属「工作」，t4 属「生活」；
- *  · t2 属**其它会话**（跨会话行级寻址面）且已过期为逾期计数来源；
- *  · t3 无 project（未分组）；
- *  · m1 = ask 镜像行（name=ask-…）⇒ 适配器必须把它挡在人待办收件箱面之外。 */
+/** 人待办夹具（HumanTodo 线上形状，与 HumanTodoModel/逐字段对齐）。
+ *  · HumanTodo 无 priority ⇒ 前端排序全 0，实际序 = dueAt 升序 → createdAt 升序：
+ *    t2(-3h 逾期) → t4(+1h) → t1(+2h) → t3(+30h)；
+ *  · listName = 前端分组投影源（工作 / 生活 / 默认）；
+ *  · t5 = 预归档行（completed:true）：归档面与幂等完成的夹具；
+ *  · ask-/perm- 镜像行不属 HumanTodo 库（humanTodoStore 只存人建待办）⇒ 夹具不含。 */
 function inboxFixture() {
   return [
-    {
-      id: 't4', content: '待办四：设计稿第二批意见', triggerAt: T0 + 1 * H, createdAt: T0 - 8 * H,
-      triggered: false, triggeredAt: null, referencePath: null, repeat: null, enabled: true,
-      kind: 'todo', name: null, missCount: 0, sessionId: SID, project: '生活',
-      priority: 3, completed: false, completedAt: null,
-    },
-    {
-      id: 't1', content: '待办一：修登录态过期提示', triggerAt: T0 + 2 * H, createdAt: T0 - 10 * H,
-      triggered: false, triggeredAt: null, referencePath: null, repeat: null, enabled: true,
-      kind: 'todo', name: null, missCount: 0, sessionId: SID, project: '工作',
-      priority: 3, completed: false, completedAt: null,
-    },
-    {
-      id: 't2', content: '待办二：缴房租', triggerAt: T0 - 3 * H, createdAt: T0 - 20 * H,
-      triggered: false, triggeredAt: null, referencePath: null, repeat: null, enabled: true,
-      kind: 'todo', name: null, missCount: 0, sessionId: OTHER_SID, project: '生活',
-      priority: 2, completed: false, completedAt: null,
-    },
-    {
-      id: 't3', content: '待办三：读设计中的设计', triggerAt: T0 + 30 * H, createdAt: T0 - 5 * H,
-      triggered: false, triggeredAt: null, referencePath: null, repeat: null, enabled: true,
-      kind: 'todo', name: null, missCount: 0, sessionId: SID, project: null,
-      priority: 0, completed: false, completedAt: null,
-    },
-    {
-      id: 'm1', content: '[待答] 选哪个方案？ — worker-a', triggerAt: T0 + 24 * H, createdAt: T0 - 2 * H,
-      triggered: false, triggeredAt: null, referencePath: null, repeat: null, enabled: true,
-      kind: 'todo', name: 'ask-asknb-aaa111', missCount: 0, sessionId: SID, project: null,
-      priority: 0, completed: false, completedAt: null,
-    },
+    { id: 't2', title: '待办二：缴房租', notes: null, listName: '生活', dueAt: T0 - 3 * H, completed: false, completedAt: null, pinned: false, createdAt: T0 - 20 * H, updatedAt: T0 - 20 * H },
+    { id: 't4', title: '待办四：设计稿第二批意见', notes: '确认桌面端四色方块与手机端列表逐项对齐。', listName: '生活', dueAt: T0 + 1 * H, completed: false, completedAt: null, pinned: false, createdAt: T0 - 8 * H, updatedAt: T0 - 8 * H },
+    { id: 't1', title: '待办一：修登录态过期提示', notes: null, listName: '工作', dueAt: T0 + 2 * H, completed: false, completedAt: null, pinned: false, createdAt: T0 - 10 * H, updatedAt: T0 - 10 * H },
+    { id: 't3', title: '待办三：读设计中的设计', notes: null, listName: '默认', dueAt: T0 + 30 * H, completed: false, completedAt: null, pinned: false, createdAt: T0 - 5 * H, updatedAt: T0 - 5 * H },
+    { id: 't5', title: '待办五：已归档示例', notes: null, listName: '工作', dueAt: T0 - 26 * H, completed: true, completedAt: T0 - 1 * H, pinned: false, createdAt: T0 - 26 * H, updatedAt: T0 - 1 * H },
   ];
 }
 
-/** 服务端排序权威复算（ScheduledTask.todoSortKey：已完成殿后 → priority 降序 →
- *  triggerAt 升序 → createdAt 升序）。 */
-function backendSort(rows) {
-  return [...rows].sort((a, b) => {
-    const ac = a.completed ? 1 : 0;
-    const bc = b.completed ? 1 : 0;
-    if (ac !== bc) return ac - bc;
-    if (a.priority !== b.priority) return b.priority - a.priority;
-    if (a.triggerAt !== b.triggerAt) return a.triggerAt - b.triggerAt;
-    return a.createdAt - b.createdAt;
-  });
-}
-
-const rowJson = (r) => ({
-  id: r.id, content: r.content, triggerAt: r.triggerAt, createdAt: r.createdAt,
-  triggered: r.triggered, triggeredAt: r.triggeredAt, referencePath: r.referencePath,
-  repeat: r.repeat, enabled: r.enabled, kind: r.kind, name: r.name, detail: r.detail ?? null, missCount: r.missCount,
-  sessionId: r.sessionId, project: r.project,
-  priority: r.priority, completed: !!r.completed, completedAt: r.completedAt ?? null, decision: r.decision ?? null,
-  due: r.due ?? null, nextDueAt: r.nextDueAt ?? null,
-});
-
-/** 有状态 WS 夹具后端：按 WsTasksWorkspaceHandlers 口径处理写帧并回帧。 */
+/** 有状态 WS 夹具后端：按 WsTasksWorkspaceHandlers 的 HumanTodo handler 口径
+ *  处理写帧并回帧（缺失行回 error{msgType}；拒绝腿经 backend.reject* 打开）。 */
 async function bootApp(page) {
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
@@ -140,17 +104,12 @@ async function bootApp(page) {
     }
   });
 
-  // ── 夹具后端状态 ──────────────────────────────────────────────────────
-  const backend = { rows: inboxFixture(), createSeq: 0 };
+  // ── 夹具后端状态（HumanTodo 全库面）────────────────────────────────────
+  const backend = { rows: inboxFixture(), createSeq: 0, rejectCreates: false, rejectCompletes: false };
   let live = null;
   const send = (obj) => live && live.send(JSON.stringify(obj));
   const findRow = (id) => backend.rows.find((r) => r.id === id);
-
-  const sendList = (sessionId) => {
-    // scope:'all' 默认 includeCompleted:false ⇒ 已完成行不下发（收件箱语义）。
-    const rows = backendSort(backend.rows.filter((r) => !r.completed)).map(rowJson);
-    send({ type: 'scheduledTaskList', tasks: rows, sessionId, scope: 'all', includeCompleted: false });
-  };
+  const errFrame = (msgType, message) => send({ type: 'error', msgType, message });
 
   await page.routeWebSocket(/\/ws/, (ws) => {
     live = ws;
@@ -170,76 +129,77 @@ async function bootApp(page) {
         case 'getHistory':
           ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: [], hasMore: false, offset: 0 }));
           break;
-        case 'listScheduledTasks':
-          if (m.scope === 'all') {
-            if (m.includeCompleted === true) send({ type: 'scheduledTaskList', tasks: backendSort(backend.rows).map(rowJson), sessionId: m.sessionId, scope: 'all', includeCompleted: true });
-            else sendList(m.sessionId);
-          }
+        case 'listHumanTodos': {
+          const rows = m.includeCompleted === false ? backend.rows.filter((r) => !r.completed) : backend.rows;
+          send({ type: 'humanTodoList', items: rows });
           break;
-        case 'createScheduledTask': {
-          // 拒绝腿：夹具后端按后端口径回 error 帧（msgType 指回创建帧），
-          // 不落库（WsTasksWorkspaceHandlers 「Rejections must be loud」同形）。
-          if (backend.rejectCreates) {
-            send({ type: 'error', msgType: 'createScheduledTask', message: 'missing sessionId' });
-            break;
-          }
-          const row = {
-            id: `srv-${++backend.createSeq}`, content: m.content, triggerAt: T0 + 24 * H, createdAt: Date.now(),
-            triggered: false, triggeredAt: null, referencePath: null, repeat: null, enabled: true,
-            kind: 'todo', name: m.name ?? null, detail: m.detail ?? null, missCount: 0, sessionId: m.sessionId,
-            project: m.project ?? null, priority: m.priority ?? 0, completed: false, completedAt: null,
+        }
+        case 'listEventTasks':
+          send({ type: 'eventTaskList', tasks: [] });
+          break;
+        case 'createHumanTodo': {
+          // 拒绝腿：按后端口径回 error 帧（msgType 指回创建帧），不落库。
+          if (backend.rejectCreates) { errFrame('createHumanTodo', 'fixture: create rejected'); break; }
+          const title = String(m.title ?? '').trim();
+          if (!title) { errFrame('createHumanTodo', 'title is required'); break; }
+          const now = Date.now();
+          const item = {
+            id: `srv-${++backend.createSeq}`, title,
+            notes: typeof m.notes === 'string' && m.notes.trim() ? m.notes.trim() : null,
+            listName: String(m.listName ?? '').trim() || '默认',
+            dueAt: Number.isFinite(m.dueAt) ? m.dueAt : null,
+            completed: false, completedAt: null, pinned: !!m.pinned,
+            createdAt: now, updatedAt: now,
           };
-          backend.rows.push(row);
-          send({ type: 'scheduledTaskCreated', sessionId: m.sessionId, task: rowJson(row) });
+          backend.rows.push(item);
+          send({ type: 'humanTodoCreated', item });
           break;
         }
-        case 'updateScheduledTask': {
+        case 'updateHumanTodo': {
           const row = findRow(m.id);
-          if (!row) { send({ type: 'scheduledTaskDeleted', id: m.id, sessionId: m.sessionId }); break; }
-          if (typeof m.content === 'string' && m.content) row.content = m.content;
-          if (typeof m.name === 'string') row.name = m.name || null;
-          if (typeof m.detail === 'string') row.detail = m.detail || null;
-          if (typeof m.priority === 'number') row.priority = Math.min(3, Math.max(0, m.priority));
-          if (typeof m.project === 'string') row.project = m.project || null;
-          if (m.creationZone === 'Invalid/Zone') {
-            send({ type: 'error', msgType: 'updateScheduledTask', id: m.id, message: 'Invalid time zone' });
-            break;
-          }
-          if (typeof m.creationZone === 'string' && row.due) row.due = { ...row.due, zoneId: m.creationZone };
-          send({ type: 'scheduledTaskUpdated', sessionId: row.sessionId, task: rowJson(row) });
+          if (!row) { errFrame('updateHumanTodo', `Todo ${m.id} not found`); break; }
+          const now = Date.now();
+          if (typeof m.title === 'string' && m.title.trim()) row.title = m.title.trim();
+          if (Object.prototype.hasOwnProperty.call(m, 'notes')) row.notes = m.notes == null ? null : String(m.notes);
+          if (typeof m.listName === 'string' && m.listName.trim()) row.listName = m.listName.trim();
+          if (Object.prototype.hasOwnProperty.call(m, 'dueAt')) row.dueAt = Number.isFinite(m.dueAt) ? m.dueAt : null;
+          if (typeof m.pinned === 'boolean') row.pinned = m.pinned;
+          row.updatedAt = now;
+          send({ type: 'humanTodoUpdated', item: row });
           break;
         }
-        case 'answerTodoDecision': {
+        case 'completeHumanTodo': {
           const row = findRow(m.id);
-          row.decision.answer = { selectedOptionIds: m.selectedOptionIds, otherText: m.otherText || null };
-          send({ type: 'todoDecisionAnswered', id: row.id, sessionId: row.sessionId, answer: row.decision.answer, task: rowJson(row) });
-          break;
-        }
-        case 'completeTodo': {
-          const row = findRow(m.id);
-          if (!row) { send({ type: 'scheduledTaskDeleted', id: m.id, sessionId: m.sessionId }); break; }
-          if (row.decision && !row.decision.answer) {
-            send({ type: 'error', msgType: 'completeTodo', id: row.id, code: 'decision_unanswered', message: '先作答' });
-            break;
-          }
+          if (!row) { errFrame('completeHumanTodo', `Todo ${m.id} not found`); break; }
+          if (backend.rejectCompletes) { errFrame('completeHumanTodo', 'fixture: complete rejected'); break; }
+          // 幂等：已完成沿用首次完成时刻（不重复写 done 痕）。
           row.completed = true;
           row.completedAt = row.completedAt ?? Date.now();
-          // 后端兼容策略：新帧 + 老帧同发（CONTRACT.md §3）。
-          send({ type: 'scheduledTaskCompleted', id: row.id, sessionId: row.sessionId, completedAt: row.completedAt, task: rowJson(row) });
-          send({ type: 'scheduledTaskDeleted', id: row.id, sessionId: row.sessionId });
+          row.updatedAt = Date.now();
+          send({ type: 'humanTodoUpdated', item: row });
           break;
         }
-        case 'uncompleteTodo': {
+        case 'uncompleteHumanTodo': {
           const row = findRow(m.id);
-          if (!row) { send({ type: 'scheduledTaskDeleted', id: m.id, sessionId: m.sessionId }); break; }
+          if (!row) { errFrame('uncompleteHumanTodo', `Todo ${m.id} not found`); break; }
           row.completed = false;
           row.completedAt = null;
-          send({ type: 'scheduledTaskUpdated', sessionId: row.sessionId, task: rowJson(row) });
+          row.updatedAt = Date.now();
+          send({ type: 'humanTodoUpdated', item: row });
           break;
         }
-        case 'deleteScheduledTask': {
+        case 'deleteHumanTodo': {
           backend.rows = backend.rows.filter((r) => r.id !== m.id);
-          send({ type: 'scheduledTaskDeleted', id: m.id, sessionId: m.sessionId });
+          send({ type: 'humanTodoDeleted', id: m.id });
+          break;
+        }
+        case 'forwardTodoToSpider': {
+          const row = findRow(m.id);
+          if (!row) { errFrame('forwardTodoToSpider', `Todo ${m.id} not found`); break; }
+          row.forwardedToSessionId = String(m.targetSessionId || SID);
+          row.forwardedToLabel = 'Spider · 主会话';
+          row.forwardedAt = Date.now();
+          send({ type: 'humanTodoUpdated', item: row });
           break;
         }
         default: break;
@@ -259,11 +219,13 @@ async function bootApp(page) {
       dataSource: todoStore.dataSource,
       openCount: todoStore.openCount(),
       overdueCount: todoStore.overdueCount(),
+      completedCount: todoStore.completedCount(),
       tags: todoStore.tags.map((t) => t.name),
       rows: todoStore.visibleItems().map((x) => ({
         id: x.id, title: x.title, priority: x.priority, due: x.due,
         tag: (todoStore.tagById(x.tagId) || {}).name || null,
       })),
+      all: todoStore.allItems().map((x) => ({ id: x.id, completed: x.completed, completedAt: x.completedAt })),
       persistence: todoStore.persistence,
     };
   });
@@ -284,6 +246,14 @@ async function bootApp(page) {
 }
 
 const frames = (captured, type) => captured.filter((f) => f.type === type);
+
+/** 桌面四色方块面导航：展开胶囊 → 点「全部」方块进清单视图。 */
+async function openDesktopAllList(page) {
+  await page.locator('#todo-island .tfl-capsule').click();
+  await page.waitForSelector('#todo-island .td-grid', { timeout: 5000 });
+  await page.locator('#todo-island .td-card-all').click();
+  await page.waitForSelector('#todo-island .v2-row', { timeout: 5000 });
+}
 
 test('Ask 待办自由文本覆盖先选预设', async ({ page }) => {
   await bootApp(page);
@@ -309,110 +279,118 @@ test('Ask 待办自由文本覆盖先选预设', async ({ page }) => {
   await shot(page, 'ask-other-submitted');
 });
 
-test('桌面决策选项作答后完成并移除', async ({ page }) => {
+test('桌面详情面完成待办：completeHumanTodo 帧（全库 id 寻址）+ 行退场收敛', async ({ page }) => {
+  // 重锚说明（旧案「桌面决策选项作答后完成并移除」）：问答留在对话面（现行口径）、
+  // HumanTodo 无 decision ⇒ 桌面面的完成闭环落详情面：在编值可见 → 标记完成 →
+  // 帧 + 乐观退场 + 回执收敛。决策门控/作答由 ask-todo-lifecycle spec 继续把守。
   const h = await bootApp(page);
   await h.waitRows(4);
-  h.backend.rows[0].decision = { question: '选择方案', options: [{ id: 'yes', title: '选甲' }, { id: 'no', title: '选乙' }], multiSelect: false };
-  h.sendFrame({ type: 'scheduledTaskList', sessionId: SID, scope: 'all', tasks: h.backend.rows.map(rowJson) });
-  await page.evaluate(async (sid) => (await import('/js/todoFace.js')).renderTodoTaskList(sid), SID);
-  await page.locator('.tfl-capsule').click();
-  const row = page.locator('.tfl-row[data-id="t4"]');
-  await expect(row.locator('.tfl-complete')).toBeEnabled();
-  await row.locator('.tfl-row-title').click();
-  await shot(page, 'desktop-unanswered');
-  await row.locator('.ta-qd-opt').first().click();
-  await shot(page, 'desktop-selected');
-  await row.locator('.ta-decision-submit').click();
-  await expect.poll(() => frames(h.captured, 'completeTodo').some((f) => f.id === 't4')).toBe(true);
-  expect(frames(h.captured, 'answerTodoDecision').find((f) => f.id === 't4').selectedOptionIds).toEqual(['yes']);
-  await expect(row).toHaveCount(0);
-  await shot(page, 'desktop-completed');
-  expect(h.backend.rows[0].completed).toBe(true);
+  await openDesktopAllList(page);
+  // 行在场（.v2-row = 四色方块体系的清单行）。
+  const row = page.locator('#todo-island .v2-row[data-todo-id="t4"]');
+  await expect(row).toHaveCount(1);
+  // 点行进详情：在编值可见（标题/备注/截止预填真源值）。
+  await row.locator('[data-td="open-item"]').click();
+  const title = page.locator('#td-detail-title');
+  await expect(title).toHaveValue('待办四：设计稿第二批意见');
+  await expect(page.locator('#td-detail-notes')).toHaveValue('确认桌面端四色方块与手机端列表逐项对齐。');
+  await shot(page, 'desktop-detail-values');
+  // 详情面「标记完成」⇒ 帧面 = {type, id}（全库寻址，帧不带 sessionId）。
+  await page.locator('#todo-island [data-td="todo-toggle"][data-id="t4"]').click();
+  await expect.poll(() => frames(h.captured, 'completeHumanTodo')).toEqual([{ type: 'completeHumanTodo', id: 't4' }]);
+  await shot(page, 'desktop-detail-completed');
+  // 回执收敛：可见面退场 + 后端真值完成。
+  await expect.poll(async () => (await h.store()).rows.some((r) => r.id === 't4')).toBe(false);
+  await expect.poll(() => h.backend.rows.find((r) => r.id === 't4')?.completed).toBe(true);
+  expect(h.errors).toEqual([]);
 });
 
-test('直接完成普通待办会发送帧并移除行', async ({ page }) => {
+test('直接完成普通待办会发送帧并移除行（桌面清单圆钮）', async ({ page }) => {
   const h = await bootApp(page);
   await h.waitRows(4);
-  await page.evaluate(async (sid) => (await import('/js/todoFace.js')).renderTodoTaskList(sid), SID);
-  await page.locator('.tfl-capsule').click();
-  const row = page.locator('.tfl-row[data-id="t4"]');
-  await row.locator('.tfl-complete').click();
-  await expect.poll(() => frames(h.captured, 'completeTodo').some((f) => f.id === 't4')).toBe(true);
+  await openDesktopAllList(page);
+  const row = page.locator('#todo-island .v2-row[data-todo-id="t4"]');
+  await row.locator('.v2-check[data-id="t4"]').click();
+  await expect.poll(() => frames(h.captured, 'completeHumanTodo')).toEqual([{ type: 'completeHumanTodo', id: 't4' }]);
   await expect(row).toHaveCount(0);
-  expect(h.backend.rows[0].completed).toBe(true);
+  expect(h.backend.rows.find((r) => r.id === 't4')?.completed).toBe(true);
+  await h.waitRows(3);
+  expect(h.errors).toEqual([]);
 });
 
-test('未作答决策提示选择且后端拒绝后恢复待办', async ({ page }) => {
+test('完成被服务端拒绝 ⇒ 出声报错 + 刷新恢复待办（不静默吞）', async ({ page }) => {
+  // 重锚说明（旧案「未作答决策提示选择且后端拒绝后恢复待办」）：完成门控已随
+  // decision 概念退出 HumanTodo 面；「拒绝 ⇒ 恢复」的意图改由完成拒绝腿把守。
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const h = await bootApp(page);
   await h.waitRows(4);
-  h.backend.rows[0].decision = { question: '选择方案', options: [{ id: 'yes', title: '选甲' }], multiSelect: false };
-  h.sendFrame({ type: 'scheduledTaskList', sessionId: SID, scope: 'all', tasks: h.backend.rows.map(rowJson) });
-  await page.evaluate(async (sid) => (await import('/js/todoFace.js')).renderTodoTaskList(sid), SID);
-  await page.locator('.tfl-capsule').click();
-  const row = page.locator('.tfl-row[data-id="t4"]');
-  await expect(row.locator('.tfl-complete')).toBeEnabled();
-  await row.locator('.tfl-complete').click();
-  await expect(row.locator('.tfl-decision-hint')).toHaveText('先选一项');
-  await expect(row.locator('.tfl-decision-hint')).toBeVisible();
-  await expect(row.locator('.ta-qd-opts')).toHaveClass(/tfl-decision-attention/);
-  expect(frames(h.captured, 'completeTodo')).toHaveLength(0);
-  expect(frames(h.captured, 'answerTodoDecision')).toHaveLength(0);
-  await shot(page, 'desktop-visible-hint-after');
-  await row.locator('.ta-qd-opt').first().click();
-  await expect(row.locator('.tfl-decision-hint')).toBeHidden();
-  await expect(row.locator('.ta-qd-opts')).not.toHaveClass(/tfl-decision-attention/);
-  // Simulate a stale client bypassing the UI gate; the fixture rejects and store refreshes.
-  await page.evaluate(async () => (await import('/js/todoStore.js')).todoStore.completeItem('t4'));
-  await expect.poll(() => frames(h.captured, 'completeTodo').length).toBe(1);
-  await expect(row).toBeVisible();
-  await expect(row.locator('.tfl-complete')).toBeEnabled();
-  await row.locator('.tfl-complete').click();
-  await expect(row.locator('.tfl-decision-hint')).toBeVisible();
-  expect(h.backend.rows[0].completed).toBe(false);
-  await row.locator('.ta-qd-opt').first().click();
-  await row.locator('.ta-decision-submit').click();
-  await expect.poll(() => h.backend.rows[0].completed).toBe(true);
+  await openDesktopAllList(page);
+  h.backend.rejectCompletes = true;
+  const row = page.locator('#todo-island .v2-row[data-todo-id="t4"]');
+  await row.locator('.v2-check[data-id="t4"]').click();
+  // 服务端回 error{msgType:'completeHumanTodo'}：本地乐观态被刷新纠回，行仍在。
+  await expect.poll(() => frames(h.captured, 'completeHumanTodo').length).toBe(1);
+  await expect.poll(() => h.errors.join('\n')).toContain('server rejected completeHumanTodo');
+  await expect(row).toHaveCount(1);
+  expect(h.backend.rows.find((r) => r.id === 't4')?.completed ?? false).toBe(false);
+  await shot(page, 'desktop-restore-after-reject');
+  // 放行后重试：同一条完成链路走通（帧 + 退场 + 真值收敛）。
+  h.backend.rejectCompletes = false;
+  await row.locator('.v2-check[data-id="t4"]').click();
+  await expect.poll(() => frames(h.captured, 'completeHumanTodo').length).toBe(2);
   await expect(row).toHaveCount(0);
+  await expect.poll(() => h.backend.rows.find((r) => r.id === 't4')?.completed).toBe(true);
 });
 
-test('已作答决策仍可直接完成', async ({ page }) => {
+test('已归档行可直接再完成（幂等 completedAt）且不回可见面', async ({ page }) => {
+  // 重锚说明（旧案「已作答决策仍可直接完成」）：「已处置的行不挡完成」的意图落
+  // 在归档幂等上——completed:true 行可再发 completeHumanTodo 且 completedAt 不被
+  // 推移；归档行恒不回可见面，撤销只对显式 uncomplete 生效。
   const h = await bootApp(page);
   await h.waitRows(4);
-  h.backend.rows[0].decision = { question: '选择方案', options: [{ id: 'yes', title: '选甲' }], answer: { selectedOptionIds: ['yes'] } };
-  h.sendFrame({ type: 'scheduledTaskList', sessionId: SID, scope: 'all', tasks: h.backend.rows.map(rowJson) });
-  await page.evaluate(async (sid) => (await import('/js/todoFace.js')).renderTodoTaskList(sid), SID);
-  await page.locator('.tfl-capsule').click();
-  const row = page.locator('.tfl-row[data-id="t4"]');
-  await row.locator('.tfl-complete').click();
-  await expect.poll(() => frames(h.captured, 'completeTodo').some((f) => f.id === 't4')).toBe(true);
-  await expect(row).toHaveCount(0);
+  const archived = h.backend.rows.find((r) => r.id === 't5');
+  // 归档行不在可见面，但已完成计数计入。
+  let s = await h.store();
+  expect(s.rows.some((r) => r.id === 't5')).toBe(false);
+  expect(s.completedCount).toBe(1);
+  expect(s.all.find((x) => x.id === 't5')?.completedAt).toBe(archived.completedAt);
+  // 对归档行再发完成：帧出、真值幂等（completedAt 沿用首次）。
+  await page.evaluate(async () => (await import('/js/todoStore.js')).todoStore.completeItem('t5'));
+  await expect.poll(() => frames(h.captured, 'completeHumanTodo')).toEqual([{ type: 'completeHumanTodo', id: 't5' }]);
+  await expect.poll(async () => (await h.store()).all.find((x) => x.id === 't5')?.completedAt).toBe(archived.completedAt);
+  expect((await h.store()).rows.some((r) => r.id === 't5')).toBe(false);
+  // 未完成行照常可完成 + 撤销；归档行不受牵连。
+  await page.evaluate(async () => (await import('/js/todoStore.js')).todoStore.completeItem('t4'));
+  await expect.poll(async () => (await h.store()).completedCount).toBe(2);
+  await page.evaluate(async () => (await import('/js/todoStore.js')).todoStore.uncompleteItem('t4'));
+  await expect.poll(async () => (await h.store()).completedCount).toBe(1);
+  expect((await h.store()).rows.some((r) => r.id === 't4')).toBe(true);
+  expect((await h.store()).all.find((x) => x.id === 't5')?.completed).toBe(true);
+  expect(h.errors).toEqual([]);
 });
 
-test('移动列表决策选项作答后完成并移除', async ({ page }) => {
+test('移动列表完成待办：completeHumanTodo 帧 + 行退场（.ta-* 面）', async ({ page }) => {
+  // 重锚说明（旧案「移动列表决策选项作答后完成并移除」）：手机列表的决策作答面
+  // 已随协议退出；移动闭环 = 空心圆打卡 ⇒ completeHumanTodo ⇒ 行退场。
   await page.setViewportSize({ width: 375, height: 812 });
   const h = await bootApp(page);
   await h.waitRows(4);
-  h.backend.rows[0].decision = { question: '选择方案', options: [{ id: 'yes', title: '选甲' }], multiSelect: false };
-  h.sendFrame({ type: 'scheduledTaskList', sessionId: SID, scope: 'all', tasks: h.backend.rows.map(rowJson) });
   await page.evaluate(async () => (await import('/js/mobile/navController.js')).pushPage('todo-apple-list'));
   const panel = page.locator('.mobile-page[data-page="todo-apple-list"]');
-  await panel.locator('.ta-item-body', { hasText: '待办四' }).click();
   const mobileRow = panel.locator('.ta-item').filter({ hasText: '待办四' });
-  await expect(mobileRow.locator('.ta-check')).toBeDisabled();
-  await expect(mobileRow.locator('.ta-check')).toHaveAttribute('aria-label', '先选一项');
-  await shot(page, 'mobile-unanswered');
-  await panel.locator('.ta-decision-option').first().click();
-  await shot(page, 'mobile-selected');
-  await panel.locator('.ta-decision-submit').click();
-  await expect.poll(() => frames(h.captured, 'completeTodo').some((f) => f.id === 't4')).toBe(true);
-  expect(frames(h.captured, 'answerTodoDecision').find((f) => f.id === 't4').selectedOptionIds).toEqual(['yes']);
+  await expect(mobileRow).toHaveCount(1);
+  await shot(page, 'mobile-before-complete');
+  await mobileRow.locator('.ta-check').click();
+  await expect.poll(() => frames(h.captured, 'completeHumanTodo')).toEqual([{ type: 'completeHumanTodo', id: 't4' }]);
   await expect(panel.locator('.ta-item-body', { hasText: '待办四' })).toHaveCount(0);
   await shot(page, 'mobile-completed');
-  expect(h.backend.rows[0].completed).toBe(true);
+  await expect.poll(() => h.backend.rows.find((r) => r.id === 't4')?.completed).toBe(true);
+  expect(h.errors).toEqual([]);
 });
 
 test('旧待办隐藏决策卡结构化内容，普通待办仍显示', async ({ page }) => {
+  // 兼容腿保留：scheduledTaskList 兼容路径上 __decision_card_mvp__ 行仍被
+  // isTodoRow 挡在镜像摊外（结构化载荷不裸显、不误写）。
   const h = await bootApp(page);
   await h.waitRows(4);
   h.backend.rows = [
@@ -422,71 +400,82 @@ test('旧待办隐藏决策卡结构化内容，普通待办仍显示', async ({
   h.sendFrame({ type: 'scheduledTaskList', sessionId: SID, scope: 'all', tasks: h.backend.rows });
   await h.waitRows(1);
   const rows = await page.evaluate(async () => (await import('/js/todoStore.js')).todoStore.allItems());
-  expect(rows.map(row => row.id)).toEqual(['normal']);
+  // 决策卡行被挡（不入镜像摊）；普通待办在（归档影子行不算可见面）。
+  expect(rows.filter((r) => !r.completed).map(row => row.id)).toEqual(['normal']);
   expect(JSON.stringify(rows)).not.toContain('secret-json');
 });
 
-test('null 来源不回填当前会话且不可错误寻址', async ({ page }) => {
+test('他端已删的行不可静默寻址：完成缺失行 ⇒ error 帧出声 + 刷新收敛', async ({ page }) => {
+  // 重锚说明（旧案「null 来源不回填当前会话且不可错误寻址」）：HumanTodo 全库按
+  // id 寻址、无 sessionId 概念；「不可错误寻址」的现行不变量 = 消亡行的寻址必须
+  // 出声（error 帧 + console.error）并收敛到服务端真值，绝不静默成功。
   const h = await bootApp(page);
   await h.waitRows(4);
-  h.sendFrame({ type: 'scheduledTaskList', sessionId: SID, scope: 'all', tasks: [{ id: 'unknown', kind: 'todo', content: '来源未知', sessionId: null, project: null }] });
-  await expect.poll(async () => page.evaluate(async () =>
-    (await import('/js/todoStore.js')).todoStore.allItems().map((item) => item.id)
-  )).toEqual(['unknown']);
-  const row = await page.evaluate(async () => (await import('/js/todoStore.js')).todoStore.allItems().find((item) => item.id === 'unknown'));
-  expect(row.sessionId).toBeNull();
-  const count = frames(h.captured, 'completeTodo').length;
-  await page.evaluate(async () => (await import('/js/todoStore.js')).todoStore.completeItem('unknown'));
-  expect(frames(h.captured, 'completeTodo')).toHaveLength(count);
-  expect((await page.evaluate(async () => (await import('/js/todoStore.js')).todoStore.allItems()[0])).completed).toBe(false);
+  // 他端静默删掉 t3（无广播帧）：本地镜像摊仍持有该行。
+  h.backend.rows = h.backend.rows.filter((r) => r.id !== 't3');
+  await page.evaluate(async () => (await import('/js/todoStore.js')).todoStore.completeItem('t3'));
+  // 帧已发（不静默抑制）；服务端报缺失；本地出声并收敛（行退场）。
+  await expect.poll(() => frames(h.captured, 'completeHumanTodo')).toEqual([{ type: 'completeHumanTodo', id: 't3' }]);
+  await expect.poll(() => h.errors.join('\n')).toContain('server rejected completeHumanTodo');
+  await expect.poll(async () => (await h.store()).rows.some((r) => r.id === 't3')).toBe(false);
+  expect(h.backend.rows.some((r) => r.id === 't3')).toBe(false);
 });
 
-test('creation zone is visible in active editor and correction sends a separate frame', async ({ page }) => {
+test('详情编辑：在编值可见，保存 ⇒ 独立 updateHumanTodo patch 帧', async ({ page }) => {
+  // 重锚说明（旧案「creation zone …correction sends a separate frame」）：HumanTodo
+  // 的 dueAt 是裸毫秒、无时区面；「编辑器可见真值 + 纠正走独立帧」的意图落在
+  // 详情面：标题可见 + 截止改「明天」+ 保存 ⇒ 帧只带变化字段（title/dueAt）。
   const h = await bootApp(page);
-  const row = h.backend.rows.find((x) => x.id === 't4');
-  row.due = { type: 'once', dueAt: Date.parse('2035-01-01T09:00:00Z'), zoneId: 'Europe/London', wallClock: '2035-01-01T09:00', originalOffset: null };
-  h.sendFrame({ type: 'scheduledTaskList', sessionId: SID, scope: 'all', tasks: h.backend.rows.map(rowJson) });
   await h.waitRows(4);
-  await page.locator('.tfl-capsule').click();
-  const itemRow = page.locator('.tfl-row[data-id="t4"]');
-  await expect(itemRow.locator('.tfl-row-creation-zone')).toContainText('Europe/London');
-  await expect(itemRow.locator('.tfl-row-creation-zone')).toContainText('America/New_York');
-  await itemRow.locator('.tfl-row-main').click();
-  const panel = page.locator('.tfl-row[data-id="t4"] .tfl-edit-panel');
-  await expect(panel.locator('.tfl-creation-zone-info')).toContainText('Europe/London');
-  await expect(panel.locator('.tfl-creation-zone-info')).toContainText('2035-01-01T09:00');
-  await expect(panel.locator('.tfl-creation-zone-info')).toContainText('America/New_York');
-  await panel.locator('.tfl-creation-zone-input').fill('Invalid/Zone');
-  await panel.locator('.tfl-creation-zone-submit').click();
-  await expect(panel.locator('.tfl-creation-zone-status')).toHaveText('Invalid time zone');
-  await expect(panel.locator('.tfl-creation-zone-info')).toContainText('Europe/London');
-  await panel.locator('.tfl-creation-zone-input').fill('Asia/Tokyo');
-  await panel.locator('.tfl-creation-zone-submit').click();
-  await expect.poll(() => frames(h.captured, 'updateScheduledTask').at(-1)?.creationZone).toBe('Asia/Tokyo');
-  await expect(panel.locator('.tfl-creation-zone-status')).toHaveText('Saved');
-  await expect(panel.locator('.tfl-creation-zone-info')).toContainText('Asia/Tokyo');
-  await expect(panel.locator('.tfl-creation-zone-info')).toContainText('America/New_York');
+  await openDesktopAllList(page);
+  const row = page.locator('#todo-island .v2-row[data-todo-id="t4"]');
+  await row.locator('[data-td="open-item"]').click();
+  const title = page.locator('#td-detail-title');
+  await expect(title).toHaveValue('待办四：设计稿第二批意见');
+  // 截止行显示当前真值（格式化档：今天/明天 HH:MM）。
+  await expect(page.locator('.td-detail-form')).toContainText('截止时间（');
+  await shot(page, 'detail-editor-values');
+  // 截止改「明天」+ 改标题 ⇒ 保存（预设点击会重建输入框，改值必须在最后一拍）。
+  const tomorrowDue = await page.evaluate(() => {
+    const n = new Date();
+    return new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 10, 0, 0, 0).getTime();
+  });
+  await page.locator('#todo-island [data-td="detail-due"][data-preset="tomorrow"]').click();
+  await title.fill('待办四（改名）');
+  await page.locator('#todo-island [data-td="detail-save"]').click();
+  // 独立 patch 帧：只带变化字段（notes/listName 未动 ⇒ 键缺席）。
+  await expect.poll(() => frames(h.captured, 'updateHumanTodo')).toEqual([
+    { type: 'updateHumanTodo', id: 't4', title: '待办四（改名）', dueAt: tomorrowDue },
+  ]);
+  await shot(page, 'detail-saved');
+  // 回执收敛：清单行显示新标题，后端真值同步。
+  await expect(page.locator('#todo-island .v2-row[data-todo-id="t4"]')).toContainText('待办四（改名）');
+  await expect.poll(() => h.backend.rows.find((r) => r.id === 't4')?.title).toBe('待办四（改名）');
+  expect(h.errors).toEqual([]);
 });
 
-test('① 首次挂载惰性拉真源：listScheduledTasks{scope:"all"} 一发 + 渲染面取到回执数据（后端排序权威，chips 行序不参与）', async ({ page }) => {
+test('① 首次挂载惰性拉真源：listHumanTodos/listEventTasks 一发 + 回执落渲染面（排序按后端字段，chips 行序不参与）', async ({ page }) => {
   const h = await bootApp(page);
   // 零用户操作：等待回执落库（惰性首拉发生在渲染层挂载 subscribe 时）。
   await h.waitRows(4);
 
-  const pulls = frames(h.captured, 'listScheduledTasks').filter((f) => f.scope === 'all');
+  const pulls = frames(h.captured, 'listHumanTodos');
   expect(pulls.length).toBeGreaterThanOrEqual(1);
-  expect(pulls[0]).toEqual({ type: 'listScheduledTasks', sessionId: SID, scope: 'all' });
+  expect(pulls[0]).toEqual({ type: 'listHumanTodos', includeCompleted: true });
+  // EventTask 帧随首拉同发（自动任务真源腿）。
+  expect(frames(h.captured, 'listEventTasks').length).toBeGreaterThanOrEqual(1);
 
   const s = await h.store();
   expect(s.dataSource).toBe('backend');
-  // ask 镜像行 m1 被挡在人待办收件箱面外；4 条人建待办按后端字段序。
-  expect(s.rows.map((r) => r.id)).toEqual(['t4', 't1', 't2', 't3']);
-  expect(s.rows.map((r) => r.title)).toEqual(['待办四：设计稿第二批意见', '待办一：修登录态过期提示', '待办二：缴房租', '待办三：读设计中的设计']);
-  // tagId = 后端 project 的本地投影（后端无 tag 实体，见交付报告「标签面决定」）。
-  expect(s.rows.map((r) => r.tag)).toEqual(['生活', '工作', '生活', null]);
-  expect(s.tags.sort()).toEqual(['工作', '生活']);
+  // 5 条人建待办按后端字段序复算（dueAt 升序；HumanTodo 无 priority ⇒ 全 0）。
+  expect(s.rows.map((r) => r.id)).toEqual(['t2', 't4', 't1', 't3']);
+  expect(s.rows.map((r) => r.title)).toEqual(['待办二：缴房租', '待办四：设计稿第二批意见', '待办一：修登录态过期提示', '待办三：读设计中的设计']);
+  // tagId = 后端 listName 的本地投影（后端无 tag 实体）。
+  expect(s.rows.map((r) => r.tag)).toEqual(['生活', '生活', '工作', '默认']);
+  expect(s.tags.sort()).toEqual(['工作', '生活', '默认']);
   expect(s.openCount).toBe(4);
-  expect(s.overdueCount).toBe(1);       // t2 triggerAt 已过
+  expect(s.overdueCount).toBe(1);       // t2 dueAt 已过
+  expect(s.completedCount).toBe(1);     // t5 归档
   // 806d45c51: notes aliases durable detail; persistence declares the canonical key.
   expect(s.persistence.notes).toBeUndefined();
   expect(s.persistence.detail).toBe('detail');
@@ -498,49 +487,52 @@ test('① 首次挂载惰性拉真源：listScheduledTasks{scope:"all"} 一发 +
     if (ids.length >= 2) todoStore.reorderTag(ids[0], ids[1]);
   });
   const after = await h.store();
-  expect(after.rows.map((r) => r.id)).toEqual(['t4', 't1', 't2', 't3']);
+  expect(after.rows.map((r) => r.id)).toEqual(['t2', 't4', 't1', 't3']);
 
-  // 归档面 opt-in（panel 节点的「已完成/撤销」视图）：帧显式带 includeCompleted:true。
+  // 显式 refresh ⇒ 再发一帧同形清单请求（回执整表替换收敛）。
   await page.evaluate(async () => {
     const { todoStore } = await import('/js/todoStore.js');
-    todoStore.refresh({ includeCompleted: true });
+    todoStore.refresh();
   });
-  await expect.poll(() => frames(h.captured, 'listScheduledTasks').filter((f) => f.includeCompleted === true).length).toBe(1);
+  await expect.poll(() => frames(h.captured, 'listHumanTodos').length).toBeGreaterThanOrEqual(2);
+  expect(frames(h.captured, 'listHumanTodos')[1]).toEqual({ type: 'listHumanTodos', includeCompleted: true });
   expect(h.errors).toEqual([]);
 });
 
-test('② completeItem ⇒ completeTodo 帧（跨会话行带行自身 sessionId）+ 乐观退场 + 回执收敛 + uncomplete 回退', async ({ page }) => {
+test('② completeItem ⇒ completeHumanTodo 帧（全库 id 寻址）+ 乐观退场 + 回执收敛 + uncomplete 回退', async ({ page }) => {
   const h = await bootApp(page);
   await h.waitRows(4);
-  const before = frames(h.captured, 'completeTodo').length;
+  const before = frames(h.captured, 'completeHumanTodo').length;
+  expect(before).toBe(0);
 
-  // t2 属其它会话（OTHER_SID）：帧必须带**行自身** sessionId（按 id 全库寻址）。
+  // 乐观更新：行立刻从可见面退场（不等回执）。
   await page.evaluate(async () => {
     const { todoStore } = await import('/js/todoStore.js');
     todoStore.completeItem('t2');
   });
-  // 乐观更新：行立刻从可见面退场（不等回执）。
   let s = await h.store();
   expect(s.rows.some((r) => r.id === 't2')).toBe(false);
   expect(s.openCount).toBe(3);
 
-  await expect.poll(() => frames(h.captured, 'completeTodo').length).toBe(before + 1);
-  expect(frames(h.captured, 'completeTodo').at(-1)).toEqual({ type: 'completeTodo', sessionId: OTHER_SID, id: 't2' });
+  // 帧面 = {type, id}：全库寻址（帧不带 sessionId）。
+  await expect.poll(() => frames(h.captured, 'completeHumanTodo').length).toBe(before + 1);
+  expect(frames(h.captured, 'completeHumanTodo').at(-1)).toEqual({ type: 'completeHumanTodo', id: 't2' });
 
-  // 回执收敛（scheduledTaskCompleted + 老帧 scheduledTaskDeleted 双发 + 去抖刷新）后仍是 3 条。
+  // 回执收敛（humanTodoUpdated + 去抖刷新）后仍是 3 条，逾期计数随 t2 退场归零。
   await page.waitForTimeout(600);
   s = await h.store();
   expect(s.rows.map((r) => r.id)).toEqual(['t4', 't1', 't3']);
   expect(s.overdueCount).toBe(0);
+  expect(h.backend.rows.find((r) => r.id === 't2')?.completed).toBe(true);
 
-  // 取消完成（本批新增帧）：行回到可见面。
-  const beforeUndo = frames(h.captured, 'uncompleteTodo').length;
+  // 取消完成：行回到可见面，帧同形。
+  const beforeUndo = frames(h.captured, 'uncompleteHumanTodo').length;
   await page.evaluate(async () => {
     const { todoStore } = await import('/js/todoStore.js');
     todoStore.uncompleteItem('t2');
   });
-  await expect.poll(() => frames(h.captured, 'uncompleteTodo').length).toBe(beforeUndo + 1);
-  expect(frames(h.captured, 'uncompleteTodo').at(-1)).toEqual({ type: 'uncompleteTodo', sessionId: OTHER_SID, id: 't2' });
+  await expect.poll(() => frames(h.captured, 'uncompleteHumanTodo').length).toBe(beforeUndo + 1);
+  expect(frames(h.captured, 'uncompleteHumanTodo').at(-1)).toEqual({ type: 'uncompleteHumanTodo', id: 't2' });
   await h.waitRows(4);
   s = await h.store();
   expect(s.rows.some((r) => r.id === 't2')).toBe(true);
@@ -548,58 +540,44 @@ test('② completeItem ⇒ completeTodo 帧（跨会话行带行自身 sessionId
   expect(h.errors).toEqual([]);
 });
 
-test('③ updateItem(priority/title) ⇒ updateScheduledTask 字段级 patch；removeItem ⇒ deleteScheduledTask；新建 ⇒ createScheduledTask{kind:"todo"}', async ({ page }) => {
+test('③ updateItem(title/notes) ⇒ updateHumanTodo 字段级 patch（priority 零帧）；新建 ⇒ createHumanTodo；删除 ⇒ deleteHumanTodo', async ({ page }) => {
   const h = await bootApp(page);
   await h.waitRows(4);
 
-  // 重要度 patch（只带变化字段，不夹带 content/project）。
+  // priority patch：HumanTodo 无 priority ⇒ 本地显示态、零写帧（诚实申报）。
   await page.evaluate(async () => {
     const { todoStore } = await import('/js/todoStore.js');
     todoStore.updateItem('t3', { priority: 3 });
   });
-  await expect.poll(() => frames(h.captured, 'updateScheduledTask').length).toBeGreaterThanOrEqual(1);
-  const prioFrame = frames(h.captured, 'updateScheduledTask').at(-1);
-  expect(prioFrame).toEqual({ type: 'updateScheduledTask', id: 't3', sessionId: SID, priority: 3 });
-  await h.waitRows(4);
-  let s = await h.store();
-  expect(s.rows.find((r) => r.id === 't3').priority).toBe(3);
-  // 升到最高重要度后按后端字段序落在 t4(+1h) / t1(+2h) 之后、t2(中) 之前。
-  expect(s.rows.map((r) => r.id)).toEqual(['t4', 't1', 't3', 't2']);
+  await page.waitForTimeout(300);
+  expect(frames(h.captured, 'updateHumanTodo')).toEqual([]);
 
-  // 标题 patch。
+  // 标题 patch：帧只带变化字段。
   await page.evaluate(async () => {
     const { todoStore } = await import('/js/todoStore.js');
     todoStore.updateItem('t1', { title: '待办一（改名）' });
   });
-  await expect.poll(() => frames(h.captured, 'updateScheduledTask').length).toBeGreaterThanOrEqual(2);
-  expect(frames(h.captured, 'updateScheduledTask').at(-1)).toEqual({ type: 'updateScheduledTask', id: 't1', sessionId: SID, content: '待办一（改名）', name: '待办一（改名）', detail: '' });
+  await expect.poll(() => frames(h.captured, 'updateHumanTodo').length).toBe(1);
+  expect(frames(h.captured, 'updateHumanTodo').at(-1)).toEqual({ type: 'updateHumanTodo', id: 't1', title: '待办一（改名）' });
+  await expect.poll(async () => (await h.store()).rows.find((r) => r.id === 't1')?.title).toBe('待办一（改名）');
 
-  // 806d45c51: notes is the compatibility alias for durable detail.
-  const beforeNotes = frames(h.captured, 'updateScheduledTask').length;
-  s = await h.store();
+  // notes（detail 兼容别名）patch：独立 patch 帧。
   await page.evaluate(async () => {
     const { todoStore } = await import('/js/todoStore.js');
     todoStore.updateItem('t1', { notes: '本地备注' });
   });
-  await expect.poll(() => frames(h.captured, 'updateScheduledTask').length).toBe(beforeNotes + 1);
-  expect(frames(h.captured, 'updateScheduledTask').at(-1)).toEqual({ type: 'updateScheduledTask', id: 't1', sessionId: SID, content: '本地备注', name: '待办一（改名）', detail: '本地备注' });
-  await expect.poll(() => h.backend.rows.find((r) => r.id === 't1')?.detail).toBe('本地备注');
+  await expect.poll(() => frames(h.captured, 'updateHumanTodo').length).toBe(2);
+  expect(frames(h.captured, 'updateHumanTodo').at(-1)).toEqual({ type: 'updateHumanTodo', id: 't1', notes: '本地备注' });
+  await expect.poll(() => h.backend.rows.find((r) => r.id === 't1')?.notes).toBe('本地备注');
 
-  // 新建：kind=todo + content + priority + project（tagId → 后端 project 落库）。
+  // 新建：title + listName（tagId → listName 投影）；priority 不上帧。
   await page.evaluate(async () => {
     const { todoStore } = await import('/js/todoStore.js');
-    const tagId = todoStore.tags[0] ? todoStore.tags[0].id : null;
+    const tagId = todoStore.tags.find((t) => t.name === '工作')?.id ?? null;
     todoStore.createItem({ tagId, title: '新待办：从适配器创建', priority: 2 });
   });
-  await expect.poll(() => frames(h.captured, 'createScheduledTask').length).toBe(1);
-  const createFrame = frames(h.captured, 'createScheduledTask')[0];
-  expect(createFrame.type).toBe('createScheduledTask');
-  expect(createFrame.kind).toBe('todo');
-  expect(createFrame.content).toBe('新待办：从适配器创建');
-  expect(createFrame.priority).toBe(2);
-  expect(createFrame.sessionId).toBe(SID);
-  expect(typeof createFrame.project).toBe('string');   // tagId → project
-  expect('triggerAt' in createFrame).toBe(false);      // 浮出时刻由引擎算，客户端不掺和
+  await expect.poll(() => frames(h.captured, 'createHumanTodo').length).toBe(1);
+  expect(frames(h.captured, 'createHumanTodo')[0]).toEqual({ type: 'createHumanTodo', title: '新待办：从适配器创建', listName: '工作' });
 
   // 回执收敛：乐观 tmp 行被服务端行替换（不重不漏）。
   await expect.poll(async () => (await h.store()).rows.filter((r) => r.title === '新待办：从适配器创建').length).toBe(1);
@@ -610,42 +588,40 @@ test('③ updateItem(priority/title) ⇒ updateScheduledTask 字段级 patch；r
     const { todoStore } = await import('/js/todoStore.js');
     todoStore.removeItem('t3');
   });
-  await expect.poll(() => frames(h.captured, 'deleteScheduledTask').length).toBe(1);
-  expect(frames(h.captured, 'deleteScheduledTask')[0]).toEqual({ type: 'deleteScheduledTask', sessionId: SID, id: 't3' });
+  await expect.poll(() => frames(h.captured, 'deleteHumanTodo')).toEqual([{ type: 'deleteHumanTodo', id: 't3' }]);
   await page.waitForTimeout(600);
-  s = await h.store();
+  const s = await h.store();
   expect(s.rows.some((r) => r.id === 't3')).toBe(false);
   expect(h.backend.rows.some((r) => r.id === 't3')).toBe(false);
   expect(h.errors).toEqual([]);
 });
 
-test('④ 服务端广播/清单回执 ⇒ 可见面收敛（零用户操作）', async ({ page }) => {
+test('④ 服务端回执（humanTodoUpdated / humanTodoList）⇒ 可见面收敛（零用户操作）', async ({ page }) => {
   const h = await bootApp(page);
   await h.waitRows(4);
 
-  // (a) scheduledTaskUpdated：把 t3 提到最高重要度 ⇒ 排序面重排。
+  // (a) humanTodoUpdated：把 t3 的 dueAt 提到最早（早于逾期行 t2 的 -3h）⇒ 排序面重排。
   //     夹具后端的状态先跟着变（真后端广播即状态，否则后续清单回执会把行还原，
   //     测出来的就不是收敛而是夹具自相矛盾）。
   const t3 = h.backend.rows.find((r) => r.id === 't3');
-  t3.priority = 3;
-  h.sendFrame({ type: 'scheduledTaskUpdated', sessionId: SID, task: { ...t3 } });
-  await expect.poll(async () => {
-    const s = await h.store();
-    return s.rows.find((r) => r.id === 't3').priority;
-  }).toBe(3);
+  t3.dueAt = T0 - 4 * H;
+  t3.updatedAt = Date.now();
+  h.sendFrame({ type: 'humanTodoUpdated', item: { ...t3 } });
+  await expect.poll(async () => (await h.store()).rows.map((r) => r.id)).toContain('t3');
+  await expect.poll(async () => (await h.store()).rows[0].id).toBe('t3');
 
-  // (b) scheduledTaskCompleted：行从可见面退场（真源广播驱动，不靠本地写口）。
+  // (b) humanTodoUpdated（completed）：行从可见面退场（真源广播驱动，不靠本地写口）。
   const t1 = h.backend.rows.find((r) => r.id === 't1');
   t1.completed = true;
   t1.completedAt = Date.now();
-  h.sendFrame({ type: 'scheduledTaskCompleted', id: 't1', sessionId: SID, completedAt: t1.completedAt, task: { ...t1 } });
+  h.sendFrame({ type: 'humanTodoUpdated', item: { ...t1 } });
   await expect.poll(async () => (await h.store()).rows.some((r) => r.id === 't1')).toBe(false);
-  await page.waitForTimeout(600);   // 越过写后去抖刷新，确认收敛不是瞬态
+  await page.waitForTimeout(600);   // 越过可能的后置刷新，确认收敛不是瞬态
   expect((await h.store()).rows.some((r) => r.id === 't1')).toBe(false);
 
-  // (c) 清单回执整表替换（他端改动/浮出后的一次 refresh）。
-  h.sendFrame({ type: 'scheduledTaskList', sessionId: SID, scope: 'all', includeCompleted: false, tasks: [
-    { ...t1, completed: false, completedAt: null, content: '回执替换后的唯一行', priority: 1, triggerAt: T0 + 5 * H },
+  // (c) humanTodoList 清单回执整表替换（他端改动/重连后的一次全量）。
+  h.sendFrame({ type: 'humanTodoList', items: [
+    { id: 'solo', title: '回执替换后的唯一行', notes: null, listName: '默认', dueAt: T0 + 5 * H, completed: false, completedAt: null, pinned: false, createdAt: T0, updatedAt: T0 },
   ] });
   await expect.poll(async () => (await h.store()).rows.length).toBe(1);
   const s = await h.store();
@@ -656,7 +632,8 @@ test('④ 服务端广播/清单回执 ⇒ 可见面收敛（零用户操作）'
 test('⑤ __seed 测试缝不破：夹具数据注入仍可用（旧排序语义 + dataSource=fixture + 零写帧），__live 回真源', async ({ page }) => {
   const h = await bootApp(page);
   await h.waitRows(4);
-  const writesBefore = h.captured.filter((f) => ['createScheduledTask', 'updateScheduledTask', 'completeTodo', 'uncompleteTodo', 'deleteScheduledTask'].includes(f.type)).length;
+  const writeTypes = ['createHumanTodo', 'updateHumanTodo', 'completeHumanTodo', 'uncompleteHumanTodo', 'deleteHumanTodo', 'forwardTodoToSpider'];
+  const writesBefore = h.captured.filter((f) => writeTypes.includes(f.type)).length;
 
   const seeded = await page.evaluate(async (now) => {
     const m = await import('/js/todoStore.js');
@@ -694,7 +671,7 @@ test('⑤ __seed 测试缝不破：夹具数据注入仍可用（旧排序语义
     m.todoStore.completeItem('i-2');
   });
   await page.waitForTimeout(300);
-  const writesAfter = h.captured.filter((f) => ['createScheduledTask', 'updateScheduledTask', 'completeTodo', 'uncompleteTodo', 'deleteScheduledTask'].includes(f.type)).length;
+  const writesAfter = h.captured.filter((f) => writeTypes.includes(f.type)).length;
   expect(writesAfter).toBe(writesBefore);
 
   // 显式回真源：重新拉回后端清单，夹具被真源覆盖。
@@ -705,7 +682,7 @@ test('⑤ __seed 测试缝不破：夹具数据注入仍可用（旧排序语义
   await h.waitRows(4);
   const s = await h.store();
   expect(s.dataSource).toBe('backend');
-  expect(s.rows.map((r) => r.id)).toEqual(['t4', 't1', 't2', 't3']);
+  expect(s.rows.map((r) => r.id)).toEqual(['t2', 't4', 't1', 't3']);
   expect(h.errors).toEqual([]);
 });
 
@@ -718,10 +695,11 @@ test('⑥ 服务端显式拒绝 ⇒ 回滚 + console.error（不静默吞）', a
     const { todoStore } = await import('/js/todoStore.js');
     todoStore.createItem({ tagId: null, title: '会被服务端拒的待办', priority: 1 });
   });
-  await expect.poll(() => frames(h.captured, 'createScheduledTask').length).toBe(1);
-  // 服务端回 error{msgType:'createScheduledTask'}：乐观行必须撤回，错误必须出声。
+  await expect.poll(() => frames(h.captured, 'createHumanTodo').length).toBe(1);
+  expect(frames(h.captured, 'createHumanTodo')[0]).toEqual({ type: 'createHumanTodo', title: '会被服务端拒的待办', listName: '默认' });
+  // 服务端回 error{msgType:'createHumanTodo'}：乐观行必须撤回，错误必须出声。
   await expect.poll(async () => (await h.store()).rows.some((r) => r.title === '会被服务端拒的待办')).toBe(false);
   await expect.poll(() => h.errors.length).toBeGreaterThanOrEqual(1);
-  expect(h.errors.join('\n')).toContain('server rejected createScheduledTask');
-  expect(h.backend.rows.some((r) => r.content === '会被服务端拒的待办')).toBe(false);
+  expect(h.errors.join('\n')).toContain('server rejected createHumanTodo');
+  expect(h.backend.rows.some((r) => r.title === '会被服务端拒的待办')).toBe(false);
 });

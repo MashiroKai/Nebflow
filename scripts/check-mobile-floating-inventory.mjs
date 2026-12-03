@@ -54,7 +54,10 @@ const inventory = [
   ['GitViz ask', 'gitViz.css', /^\.gitviz-ask-dock\s*$/, /position\s*:\s*absolute/, /body\.mobile-layer\s+\.gitviz-main\s*$/, /scroll-padding-bottom\s*:[^;]*--gitviz-bottom-clearance/],
   ['GitViz sheet', 'gitViz.css', /^\.gitviz-sheet\s*$/, /position\s*:\s*absolute/, /body\.mobile-layer\s+\.gitviz-main\s*$/, /scroll-padding-bottom\s*:[^;]*--gitviz-bottom-clearance/],
   ['modal drawer', 'mobileLayer.css', /^\.mf-drawer\s*$/, /position\s*:\s*absolute/, /^\.mf-drawer-body\s*$/, /overflow-y\s*:\s*auto/],
-  ['todo v2 FAB', 'todo-v2.css', /body\.mobile-layer\s+\.v2-fab\s*$/, /bottom\s*:[^;]*--mobile-dock-clearance/, /body\.mobile-layer\s+\.v2-scroll\s*$/, /padding-bottom\s*:[^;]*--mobile-scroll-end/],
+  // 「todo v2 FAB」已随四色方块实装退役：`.v2-fab`/`.v2-scroll`（待办 V2 旧移动页）
+  // 在 JS/CSS 里都不存在了（mobile 待办面 = `.ta-*`，其浮钮 `.ta-fab-wrap` 在
+  // mobile-todo-apple.css 自带净空；`.v2-shell` 现属自动任务独立面板）。
+  // 留着这条会让清单检查一个已退役的面（假红），同 ask-dock 行的处置。
 ];
 export function checkInventory(get = css) {
   const errors = [];

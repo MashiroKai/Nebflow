@@ -2,16 +2,16 @@
    todo-v2.css — 待办（四色方块，桌面浮层）与自动任务（独立面板，桌面/手机共用）
    ═══════════════════════════════════════════════════════════════════════════ */
 
+/* 高度 = 内容自然高（作者基准图：卡片贴内容收，不是撑满的定高卡）。
+   上限收在 .td-scroll 的可滚轴上（noclip-floating 判据：封顶必须伴随滚轴）——
+   岛的 inline 高度由 todoFace.morphOpen 按面板自然高逐帧写（见 measurePanel），
+   这里不再设第二处 max-height，避免「上限无滚轴」的静默裁切面。 */
 #task-list .tfl-card[data-state="open"].v2-card-open {
   width: min(420px, calc(100vw - 32px));
-  height: auto;
-  max-height: min(540px, calc(100vh - 96px));
 }
 
 #task-list .tfl-panel.v2-desktop-panel {
   width: min(420px, calc(100vw - 32px));
-  height: auto;
-  max-height: min(540px, calc(100vh - 96px));
   padding: 0;
   border-radius: var(--ds-radius-2xl);
   display: flex;
@@ -47,7 +47,6 @@
   display: flex;
   flex-direction: column;
   height: auto;
-  max-height: min(540px, calc(100vh - 96px));
   width: 100%;
   border-radius: var(--ds-radius-none);
   background: var(--ds-surface-sunken);
@@ -115,11 +114,16 @@
   border-radius: var(--ds-radius-button);
   background: color-mix(in srgb, var(--color-text) 8%, transparent);
   color: var(--color-text);
+  box-shadow: var(--btn-shadow);
 }
 
 .td-scroll {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  /* 540/视口上限放在真正的滚轴上（cap+scroll，noclip-floating 判据通过），
+     header 在外面另算 —— 上限即整卡上限减 header 高度。 */
+  max-height: min(480px, calc(100vh - 156px));
   padding: 4px 16px 18px;
   display: flex;
   flex-direction: column;
