@@ -105,6 +105,12 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     val c = cfg()
     val rec = WeixinSidecarSupervisor.PidRecord(4242L, 1234L, WeixinSidecarSupervisor.commandLineSummary(c))
     assert(!WeixinSidecarSupervisor.validateClaim(c, rec.copy(commandLine = "other.exe"), (_, _) => true))
+    assertEquals(WeixinSidecarSupervisor.writePidRecord(c, rec), Right(()))
+    val d = RecDeps(listening = false, healthy = false)
+    var stopCalled = false
+    val deps = d.deps.copy(processMatches = (_, _) => false, stopProcess = (_, _) => { stopCalled = true; true })
+    assert(WeixinSidecarSupervisor.stopOwned(c, deps).isLeft)
+    assert(!stopCalled, "a PID-reuse mismatch must not reach Stop-Process")
   }
 
   // ───────────────── 判据三分支 (ruling ①) ─────────────────
@@ -210,6 +216,19 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     // probe failure ⇒ treated as no listener ⇒ spawn branch runs (recording spawner answers Right)
     val (_, dec, _) = WeixinSidecarSupervisor.tick(c, fresh, 0L, boom)
     assertEquals(dec, WeixinSidecarSupervisor.Spawned(1L): WeixinSidecarSupervisor.Decision)
+  }
+
+  test("SC-PID4 disarming a guard releases monitoring only; it never stops the shim") {
+    val root = tmpRoot()
+    val c = cfg(root = root)
+    val d = RecDeps(listening = true, healthy = true)
+    var stopCalls = 0
+    val deps = d.deps.copy(stopProcess = (_, _) => { stopCalls += 1; true })
+    val g = new WeixinSidecarSupervisor.Guard(c, deps)
+    assertEquals(g.start().isRight, true)
+    g.stop()
+    assertEquals(stopCalls, 0)
+    assertEquals(g.isMonitoring, false)
   }
 
   // ───────────────── 单实例锁 (ruling ⑥) ─────────────────
