@@ -286,10 +286,11 @@ class KeepWarmRuntimeSpec extends CatsEffectSuite:
   // ── M5：失败即撤 ─────────────────────────────────────────────────────
 
   test("M5 failed send enters timed session lockout and retries after cooldown"):
+    var attempts = 0
     val rt = KeepWarmRuntime.create(
       cfg = activeCfg(),
       table = activeCfg().pricing,
-      send = _ => IO.pure(Left("provider-unavailable")),
+      send = _ => IO { attempts += 1; if attempts == 1 then Left("provider-unavailable") else Right(()) },
       clockMs = clock
     )
     rt.register(registration())
@@ -303,9 +304,60 @@ class KeepWarmRuntimeSpec extends CatsEffectSuite:
       _ = assertEquals(state.retryAtMs, Some(nowMs + 600_000L))
       _ <- IO(advance(600_000L))
       retry <- rt.tick()
-      _ = assertEquals(retry.sent, Nil)
-      _ = assertEquals(rt.lockoutState.sessionCount, 1)
+      _ = assertEquals(retry.sent, List("subagent-spec"))
+      _ = assertEquals(rt.lockoutState.sessionCount, 0)
+      _ = assertEquals(rt.lockoutState.retryAtMs, None)
     yield ()
+
+  test("M5 cooldown doubles on repeated failure and caps at one hour"):
+    var sends = 0
+    val rt = KeepWarmRuntime.create(
+      cfg = activeCfg().copy(keepWarm = activeCfg().keepWarm.copy(failureCooldownMs = 600_000L, globalFailureThreshold = 100)),
+      table = activeCfg().pricing,
+      send = _ => IO { sends += 1; Left("timeout") },
+      clockMs = clock
+    )
+    rt.register(registration("cap"))
+    advance(270_000L)
+    val cooldowns = List(600_000L, 1_200_000L, 2_400_000L, 3_600_000L, 3_600_000L)
+    def retryAfter(expected: Long): IO[Unit] =
+      for
+        _ <- rt.tick()
+        state = rt.lockoutState
+        _ = assertEquals(state.sessionCount, 1)
+        _ = assertEquals(state.retryAtMs, Some(clock() + expected))
+        _ <- IO(advance(expected))
+        _ <- rt.tick()
+        afterFailure = rt.lockoutState
+        _ = assertEquals(afterFailure.sessionCount, 1)
+        _ = assertEquals(afterFailure.retryAtMs, Some(clock() + math.min(expected * 2, 3_600_000L)))
+      yield ()
+    cooldowns.foldLeft(IO.unit)((acc, cooldown) => acc *> retryAfter(cooldown)) *> rt.tick().map { _ =>
+      assertEquals(sends, cooldowns.size + 1)
+      assertEquals(rt.lockoutState.retryAtMs, Some(clock() + 3_600_000L))
+    }
+
+  test("M5 five cross-session failures globally lock warm sends and retryNow clears lock"):
+    var sends = 0
+    val rt = KeepWarmRuntime.create(
+      cfg = activeCfg(),
+      table = activeCfg().pricing,
+      send = _ => IO { sends += 1; Left("429 rate limit") },
+      clockMs = clock
+    )
+    (1 to 5).foreach(i => rt.register(registration(sid = s"subagent-$i")))
+    advance(270_000L)
+    for
+      _ <- rt.tick()
+      locked = rt.lockoutState
+      _ <- IO(rt.retryNow())
+      unlocked = rt.lockoutState
+    yield
+      assertEquals(sends, 5)
+      assertEquals(locked.globalReason, Some("provider-rate-limit"))
+      assert(locked.retryAtMs.isDefined)
+      assertEquals(unlocked.globalReason, None)
+      assertEquals(unlocked.sessionCount, 0)
 
   test("M5 a hard-gate rejection (terminal state) is dropped without any send"):
     val (rt, sends) = countingRuntime(activeCfg())

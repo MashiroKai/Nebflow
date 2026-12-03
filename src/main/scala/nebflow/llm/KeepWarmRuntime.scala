@@ -202,6 +202,7 @@ final class KeepWarmRuntime(
   private val lock = new Object
   private val entries = mutable.LinkedHashMap.empty[String, Entry]
   private final case class SessionFailure(untilMs: Long, cooldownMs: Long, reason: String)
+  private val retryCooldownHistory = mutable.Map.empty[String, Long]
   private val failureRegistrations = mutable.Map.empty[String, Registration]
   private val sessionFailures = mutable.Map.empty[String, SessionFailure]
   private val globalFailures = mutable.Queue.empty[(Long, String)]
@@ -221,6 +222,8 @@ final class KeepWarmRuntime(
    */
   def register(reg: Registration): Long = lock.synchronized {
     failureRegistrations.remove(reg.sessionId)
+    sessionFailures.remove(reg.sessionId)
+    retryCooldownHistory.remove(reg.sessionId)
     generationCounter += 1
     val now = clockMs()
     val tauEff = tauEffMs(reg)
@@ -245,23 +248,40 @@ final class KeepWarmRuntime(
     retryAtMs: Option[Long]
   )
 
+  private[llm] final case class FailureStatus(sessionCount: Int, sessionReason: Option[String], globalReason: Option[String], retryAtMs: Option[Long])
+
   def lockoutState: LockoutState = lock.synchronized {
     val now = clockMs()
     val liveFailures = sessionFailures.values.filter(_.untilMs > now).toList
+    val sessionRetryAt = sessionFailures.values.filter(_.untilMs != Long.MaxValue).map(_.untilMs).toList.sorted.headOption
     LockoutState(
       liveFailures.size,
       liveFailures.headOption.map(_.reason),
       Option.when(globalLockoutUntilMs > now)(globalLockoutReason),
-      Option
-        .when(globalLockoutUntilMs > now)(globalLockoutUntilMs)
-        .orElse(liveFailures.map(_.untilMs).sorted.headOption)
+      Option.when(globalLockoutUntilMs > now)(globalLockoutUntilMs).orElse(sessionRetryAt)
+    )
+  }
+
+  def sessionRetryAtMs: Option[Long] = lock.synchronized {
+    sessionFailures.values.filter(_.untilMs != Long.MaxValue).map(_.untilMs).toList.sorted.headOption
+  }
+
+  def failureReason: Option[String] = lock.synchronized {
+    val now = clockMs()
+    Option.when(globalLockoutUntilMs > now)(globalLockoutReason).orElse(
+      sessionFailures.values.find(_.untilMs > now).map(_.reason)
     )
   }
 
   def retryNow(): Unit = lock.synchronized {
+    failureRegistrations.foreach { case (sid, reg) =>
+      generationCounter += 1
+      entries.update(sid, Entry(reg, generationCounter, clockMs(), clockMs(), 0, BigDecimal(0), inFlight = false))
+    }
     globalLockoutUntilMs = 0L
     globalLockoutReason = ""
     sessionFailures.clear()
+    retryCooldownHistory.clear()
     globalFailures.clear()
     val now = clockMs()
     entries.keys.toList.foreach { id =>
@@ -314,24 +334,21 @@ final class KeepWarmRuntime(
       if globalLockoutUntilMs <= now then
         globalLockoutUntilMs = 0L
         globalLockoutReason = ""
-      sessionFailures.toList.filter(_._2.untilMs <= now).foreach { case (sid, failure) =>
-        failureRegistrations.get(sid).foreach { reg =>
-          generationCounter += 1
-          entries.update(sid, Entry(reg, generationCounter, now, now, 0, BigDecimal(0), inFlight = false))
-        }
-        sessionFailures.update(sid, failure.copy(untilMs = Long.MaxValue))
-      }
       if globalLockoutUntilMs > now then Nil
       else
-        val due = entries.values.toList.filter(e => !e.inFlight && now >= e.nextPingAtMs && !sessionFailures.get(e.reg.sessionId).exists(_.untilMs > now))
-        sessionFailures.toList.filter(_._2.untilMs <= now).foreach { case (sid, failure) =>
+        val expired = sessionFailures.toList.filter { case (_, failure) =>
+          failure.untilMs != Long.MaxValue && failure.untilMs <= now
+        }
+        expired.foreach { case (sid, failure) =>
           failureRegistrations.get(sid).foreach { reg =>
             generationCounter += 1
             entries.update(sid, Entry(reg, generationCounter, now, now, 0, BigDecimal(0), inFlight = false))
           }
-          sessionFailures.update(sid, failure.copy(untilMs = Long.MaxValue))
+          sessionFailures.remove(sid)
+          failureRegistrations.remove(sid)
+          ()
         }
-        due ++ entries.values.toList.filter(e => !e.inFlight && now >= e.nextPingAtMs && !sessionFailures.get(e.reg.sessionId).exists(_.untilMs > now))
+        entries.values.toList.filter(e => !e.inFlight && now >= e.nextPingAtMs && !sessionFailures.get(e.reg.sessionId).exists(_.untilMs > now))
     }
     val decisions = mutable.ListBuffer.empty[(String, CacheWarming.Decision)]
     val sent = mutable.ListBuffer.empty[String]
@@ -357,12 +374,12 @@ final class KeepWarmRuntime(
     else "provider-error"
 
   private def recordFailure(sessionId: String, reason: String, now: Long): Unit =
-    val cooldown = sessionFailures
-      .get(sessionId)
-      .map(f => math.min(f.cooldownMs * 2, 3_600_000L))
+    val cooldown = retryCooldownHistory.get(sessionId)
+      .map(previous => math.min(previous * 2, 3_600_000L))
       .getOrElse(cfg.keepWarm.failureCooldownMs)
+    retryCooldownHistory.update(sessionId, cooldown)
+    entries.remove(sessionId).foreach { entry => failureRegistrations.update(sessionId, entry.reg) }
     sessionFailures.update(sessionId, SessionFailure(now + cooldown, cooldown, failureCategory(reason)))
-    entries.remove(sessionId).foreach(e => failureRegistrations.update(sessionId, e.reg))
     globalFailures.enqueue(now -> failureCategory(reason))
     while globalFailures.nonEmpty && globalFailures.front._1 < now - cfg.keepWarm.globalFailureWindowMs do
       globalFailures.dequeue()
@@ -416,6 +433,7 @@ final class KeepWarmRuntime(
                 lock.synchronized {
                   sessionFailures.remove(reg.sessionId)
                   failureRegistrations.remove(reg.sessionId)
+                  retryCooldownHistory.remove(reg.sessionId)
                   ()
                 }
                 CacheGovernanceMetrics.recordWarmSent(reg.role.name, cost)
