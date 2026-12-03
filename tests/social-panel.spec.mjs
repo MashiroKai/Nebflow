@@ -1508,9 +1508,7 @@ async function afterSuite(browser, base) {
 
     // ② the probe contradicts but the card holds no ref — the author's exact
     //    quoted confusion (triples answering 否 on a live card) ⇒ "missing"
-    apiState.channels = { feishu: { enabled: true, fields: {
-      app_id: 'cli_mock0123456789ab', app_secret_ref: '~/.nebflow/secrets/social-feishu-app-secret',
-    } } };
+    apiState.channels = { feishu: { enabled: true, fields: { app_id: 'cli_mock0123456789ab' } } };
     apiState.probes = { feishu: { app_secret: { exists: false, modeOk: false, readable: false } } };
     await page.reload();
     await page.evaluate(async () => {

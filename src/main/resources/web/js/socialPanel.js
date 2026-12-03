@@ -720,7 +720,7 @@ function displayStatus(ch) {
  * @returns {string} the scanning-again line, or '' when the credential is clean
  */
 function credentialLine(ch, status, probe) {
-  if (status === 'notConfigured') return '';
+  if (status === 'notConfigured' && configByChannel[ch.id]?.enabled !== true) return '';
   if (!probe) return '';
   const keys = Object.keys(probe);
   if (!keys.length) return '';
@@ -1123,11 +1123,6 @@ function fieldHTML(ch, f) {
 function renderAll() {
   const list = cardList();
   if (!list) return;
-  for (const ch of visibleChannels().filter((channel) => !!channel.scanBind)) {
-    const config = configByChannel[ch.id];
-    const values = fieldValues(ch, config);
-    if (ch.fields.some((f) => f.required && !String(values[storedKey(f)] ?? '').trim())) itemExpanded.delete(ch.id);
-  }
   // socialhide (PHASE 3): sealed channels (`hidden: true`) are data, not
   // cards. The visible set comes from the definition layer's ONE filter, so
   // the rendered face and `socialChannelCount()` cannot disagree; the

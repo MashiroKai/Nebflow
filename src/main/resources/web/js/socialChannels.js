@@ -366,9 +366,11 @@ export function channelProblem(channel, cfg, probe) {
     if (!v || !f.pattern) continue;
     if (!new RegExp(f.pattern).test(v)) return { kind: 'pattern', field: f, path: '' };
   }
-  const hasConfiguredRequiredField = channel.fields
-    .some((f) => f.required && read(f));
-  if (!hasConfiguredRequiredField) return null;
+  const configuredFields = channel.fields.filter((f) => read(f));
+  if (configuredFields.length === 0) return null;
+  const hasNonSecretValue = configuredFields.some((f) => f.kind !== 'secret');
+  const hasRequiredNonSecret = configuredFields.some((f) => f.kind !== 'secret' && f.required);
+  if (hasNonSecretValue && !hasRequiredNonSecret) return null;
   for (const f of channel.fields) {
     if (f.kind !== 'secret') continue;
     const path = read(f);
@@ -401,7 +403,7 @@ export function channelStatus(channel, cfg, probe, registered) {
   if (channel.fields.some((f) => f.required && !String(values[storedKey(f)] ?? '').trim())) {
     return 'notConfigured';
   }
-  if (problem?.kind === 'ref') return 'configInvalid';
+  if (problem?.kind === 'ref' && channel.fields.every((f) => !f.required || String(values[storedKey(f)] ?? '').trim())) return 'configInvalid';
   // 🔴 the single change point — the definition-layer fixture flag (W7) OR the
   // runtime probe flag (phase 2) can reach `connected`; nothing else can.
   if (channel.adapterRegistered === true || registered === true) return 'connected';
