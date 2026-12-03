@@ -152,6 +152,15 @@ class RemoteUpdateOsDispatchSpec extends FunSuite:
         )
       )
     )
+    val fallback = HotRestart.buildCommand(
+      form = "jar",
+      javaBin = "java",
+      jarPath = Some("old.jar"),
+      intentPath = intent,
+      home = home,
+      port = testPort
+    )
+    assert(fallback.toOption.exists(_.head == "java"), s"without launcher must fall back to java: $fallback")
   }
 
   test("UpdateOrchestrator.request 负控: hotRestart 未装配 -> Aborted(freeze-busy) + onProgress 收到完整阶段帧") {

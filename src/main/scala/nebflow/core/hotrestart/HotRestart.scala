@@ -600,6 +600,7 @@ class HotRestart(
   private def writeIntent(source: String): IO[Either[String, HotRestartIntent]] =
     val now = System.currentTimeMillis()
     val form = HotRestart.detectForm
+    val launcher = if form == "jar" then HotRestart.launcherResolver() else None
     for
       // ── 后继包选择（热重启恢复批 2026-12-01 · D 项）：安装指针指向已晋升新包 ⇒ 后继
       //    用新包；否则回落当前运行 jar。None = 无覆盖（spawn 腿回落 resolveRunJar）。
@@ -616,7 +617,8 @@ class HotRestart(
         successorJar.orElse(AutoStartService.resolveRunJar()),
         intentFile.toString,
         PathUtil.dataRoot.toString,
-        port
+        port,
+        launcher
       ) match
         case Right(cmd) => cmd.mkString(" ")
         case Left(msg) => msg
@@ -971,7 +973,8 @@ object HotRestart:
     jarPath: Option[String],
     intentPath: String,
     home: String,
-    port: Int
+      port: Int,
+      launcherOpt: Option[String] = None
   ): Either[String, List[String]] =
     val belt = List("--home", home, "--port", port.toString)
     form match
@@ -981,13 +984,21 @@ object HotRestart:
             Right(List(exe) ++ belt ++ List("--succeed", intentPath, "--no-browser"))
           case None => Left("bundled form detected but bundle executable not resolvable from jar path")
       case "jar" =>
-        jarPath match
-          case Some(jar) =>
-            Right(
-              List(javaBin, "--add-opens", "java.base/java.lang=ALL-UNNAMED", "-jar", jar, "start") ++
-                belt ++ List("--succeed", intentPath, "--no-browser")
-            )
-          case None => Left("cannot resolve run JAR (sbt run / dev classpath?) — hot restart unavailable")
+        launcherOpt.map(_.trim).filter(_.nonEmpty) match
+          case Some(launcher) =>
+            val args = List("start") ++ belt ++ List("--succeed", intentPath, "--no-browser")
+            val lower = launcher.toLowerCase
+            if lower.endsWith(".cmd") || lower.endsWith(".bat") then
+              Right(List("cmd.exe", "/c", "call", launcher) ++ args)
+            else Right(List(launcher) ++ args)
+          case None =>
+            jarPath match
+              case Some(jar) =>
+                Right(
+                  List(javaBin, "--add-opens", "java.base/java.lang=ALL-UNNAMED", "-jar", jar, "start") ++
+                    belt ++ List("--succeed", intentPath, "--no-browser")
+                )
+              case None => Left("cannot resolve run JAR (sbt run / dev classpath?) — hot restart unavailable")
       case other =>
         Left(s"cannot resolve run form '$other' (sbt run / dev classpath?) — hot restart unavailable")
     end match
@@ -998,6 +1009,14 @@ object HotRestart:
    * 默认 = RestartHelper 既有资产复用。
    */
   private[hotrestart] var javaBinResolver: () => String = () => RestartHelper.resolveJavaBin()
+
+  /** 从当前环境解析平台启动器；Windows 使用 stand.cmd，未找到时回退 Java/JAR。 */
+  private[hotrestart] var launcherResolver: () => Option[String] = () =>
+    RestartHelper.resolveLauncher(
+      sys.env,
+      sys.props.getOrElse("user.home", ""),
+      sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+    )
 
   /** spawn 出来的后继进程的最小操作面（测试注入 fake，不依赖 java.lang.Process）。 */
   trait SpawnedProcess:
@@ -1037,7 +1056,8 @@ object HotRestart:
    */
   def defaultSpawnWithJar(
     intent: HotRestartIntent,
-    jarPath: Option[String]
+    jarPath: Option[String],
+    launcherOpt: Option[String] = launcherResolver()
   ): IO[Either[String, SpawnedProcess]] =
     val cmd = buildCommand(
       intent.form,
@@ -1045,7 +1065,8 @@ object HotRestart:
       jarPath,
       SuccessorGate.intentPath(PathUtil.dataRoot).toString,
       intent.home,
-      intent.port
+      intent.port,
+      launcherOpt
     )
     cmd match
       case Left(err) => IO.pure(Left(err))
