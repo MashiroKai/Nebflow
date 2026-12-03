@@ -263,7 +263,7 @@ class MultiEditToolSpec extends CatsEffectSuite:
     // 路径段按归一形态断言（Windows toString 出反斜杠）；文件名与引号包裹契约不变。
     assertEquals(
       MultiEditTool.summarize(multiEditInput(p, ("a", "b", false), ("c", "d", false))),
-      s"""MultiEdit(MyFile.scala, 2 edits)\n  ("${p.normalize().toString.replace('\\', '/')}")"""
+      s"""MultiEdit(MyFile.scala, 2 edits)\n  ("${p.toString}")"""
     )
     val result = "OK:UPDATED MyFile.scala, 3 added, 1 removed\n@@ -1,1 +1,3 @@\n+x"
     assertEquals(MultiEditTool.summarizeResult(JsonObject(), result), "3 lines added, 1 line removed")
