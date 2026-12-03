@@ -1684,13 +1684,13 @@ function renderQrFallback(channelId, container, url) {
 /** @param {string} channelId @param {string} text */
 function setScanStatus(channelId, text) {
   const el = scanNode(channelId, '[data-scan-status]');
-  const sidecarPending = channelId === 'weixin-ilink' && /sidecar 未就绪/i.test(text);
+  const sidecarGuide = channelId === 'weixin-ilink' && /Node\.js|sidecar/i.test(text);
   if (el) {
     el.textContent = text;
-    el.classList.toggle('st-err', /failed|sidecar/i.test(text) && !sidecarPending);
+    el.classList.toggle('st-err', /failed|sidecar|Node\.js/i.test(text) && !sidecarGuide);
   }
   const retry = scanNode(channelId, '[data-scan-retry]');
-  if (retry) retry.hidden = !(channelId === 'weixin-ilink' && /sidecar 未就绪/i.test(text));
+  if (retry) retry.hidden = !sidecarGuide;
 }
 
 /** @param {string} channelId @param {string} code empty hides the line */

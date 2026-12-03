@@ -393,10 +393,12 @@ export function channelProblem(channel, cfg, probe) {
  */
 export function channelStatus(channel, cfg, probe, registered) {
   const values = fieldValues(channel, cfg);
+  const problem = channelProblem(channel, cfg, probe);
+  if (problem?.kind === 'ref') return 'configInvalid';
   if (channel.fields.some((f) => f.required && !String(values[storedKey(f)] ?? '').trim())) {
     return 'notConfigured';
   }
-  if (channelProblem(channel, cfg, probe)) return 'configInvalid';
+  if (problem) return 'configInvalid';
   // 🔴 the single change point — the definition-layer fixture flag (W7) OR the
   // runtime probe flag (phase 2) can reach `connected`; nothing else can.
   if (channel.adapterRegistered === true || registered === true) return 'connected';

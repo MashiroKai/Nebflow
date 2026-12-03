@@ -1157,7 +1157,10 @@ async function afterSuite(browser, base) {
   // (socialhide: exercised on the FEISHU card — the only production-visible
   // face; the state machine is definition-driven and channel-agnostic.)
   await withPanel(browser, base, 'light', async (page) => {
-    apiState.channels = { feishu: { enabled: false, fields: { app_id: 'not-a-cli-id' } } };
+    apiState.channels = { feishu: { enabled: false, fields: {
+      app_id: 'not-a-cli-id', app_secret_ref: '~/.nebflow/secrets/social-feishu-app-secret',
+      verification_token_ref: '~/.nebflow/secrets/social-feishu-verification-token',
+    } } };
     apiState.probes = {};
     await page.reload();
     await openPanel(page);
@@ -3318,10 +3321,11 @@ async function scanAuthGateSuite(browser, base) {
       m._sessionGateTestHooks().setReload(() => { window.__reloads = (window.__reloads || 0) + 1; });
     });
     await openPanel(page);
-    await page.waitForFunction(() => {
-      const el = document.querySelector('.social-card[data-channel="weixin-ilink"] [data-scan-status]');
-      return !!el && el.textContent.includes('io');
-    }, undefined, { timeout: 8000 });
+  await page.waitForFunction(() => {
+    const card = document.querySelector('.social-card[data-channel="weixin-ilink"]');
+    const line = card?.querySelector('[data-scan-status]');
+    return !!line && line.textContent.includes('io');
+  }, undefined, { timeout: 8000 });
     check('SAG-3 begin 503 ⇒ 卡内仍是 io 兜底（传输错语义不变）', true, '');
     check('SAG-3 零横幅零 reload（5xx 静默降级面保持）',
       (await page.locator('[data-session-gate="1"]').count()) === 0
@@ -3348,7 +3352,7 @@ async function sidecarGuideSuite(browser, base) {
   await openPanel(page);
   await page.waitForFunction(() => {
     const card = document.querySelector('.social-card[data-channel="weixin-ilink"]');
-    return !!card && card.textContent.includes('Node.js');
+    return !!card && card.innerText.includes('Node.js');
   }, undefined, { timeout: 8000 });
   const text = await page.locator('.social-card[data-channel="weixin-ilink"]').innerText();
   const retryVisible = await page.locator('.social-card[data-channel="weixin-ilink"] [data-scan-retry]').isVisible();
