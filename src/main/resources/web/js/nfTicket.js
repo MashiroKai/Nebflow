@@ -400,8 +400,8 @@ export async function ticketUrl(path) {
 
 /** Pointer resources use the authenticated remote byte route, never local nf-file tickets. */
 export async function remotePointerObjectUrl(device, path, signal) {
-  const { fetchRemotePointerBlob } = await import('./mdImagePass.js');
-  return fetchRemotePointerBlob(device, path, signal);
+  const { readRemotePointer } = await import('./remotePointer.js');
+  return readRemotePointer({ device, path }, signal);
 }
 
 

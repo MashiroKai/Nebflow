@@ -1734,8 +1734,8 @@ function openFile(path, fileName, pinned = false) {
       if (hasTab(id)) { setActiveTab(id); return; }
       void (async () => {
         try {
-          const { fetchRemotePointerBlob } = await import('./mdImagePass.js');
-          const fetched = await fetchRemotePointerBlob(explorerRootDevice, remotePath);
+          const { readRemotePointer } = await import('./remotePointer.js');
+          const fetched = await readRemotePointer({ device: explorerRootDevice, path: remotePath });
           const content = itemType === 'markdown' ? await fetched.blob.text() : '';
           openWorkspaceItem({ id, title: fileName || remotePath.split(/[\\/]/).pop(), itemType, content, objectUrl: itemType === 'image' ? fetched.url : null, absPath: null, path: remotePath, device: explorerRootDevice, remotePath, readOnly: true, remoteSaveDisabled: true });
         } catch (error) {

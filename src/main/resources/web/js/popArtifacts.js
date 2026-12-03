@@ -339,8 +339,8 @@ export function hydrateMedia(el, item, onFail) {
   // 失败 = 可见失败态（诚实提示），绝不静默回落本机 pickup 直读。
   // 本地件 `path` 语义不变（let 仅为远端腿的落点回填）。
   if (item.device && item.remotePath) {
-    import('./mdImagePass.js').then(({ fetchRemotePointerBlob }) =>
-      fetchRemotePointerBlob(item.device, item.remotePath)
+    import('./remotePointer.js').then(({ readRemotePointer }) =>
+      readRemotePointer({ device: item.device, path: item.remotePath })
     ).then((fetched) => {
       if (!el.isConnected) { URL.revokeObjectURL(fetched.url); return; }
       el.src = fetched.url;
