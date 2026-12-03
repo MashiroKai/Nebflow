@@ -3,7 +3,7 @@
   "mcpServers": {
     "glossary": {
       "type": "stdio",
-      "command": "C:/Users/Administrator/AppData/Local/Programs/Python/Python312/python.exe",
+      "command": "python3",
       "args": [
         "-X",
         "utf8",

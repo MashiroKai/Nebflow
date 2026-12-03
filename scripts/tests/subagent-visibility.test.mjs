@@ -25,7 +25,7 @@ function fixture() {
     authHeaders: () => ({}),
     EVENTS: { DELEGATE_CHAIN_MIRROR_UPDATED: 'mirror', SESSION_CHANGE: 'session' },
     onMessage: () => {}, onReconnect: () => {}, setSource: () => {}, setChildrenSource: () => {},
-    rowFromRegistry: x => x, chainFromStoreRecord: x => x,
+    rowFromRegistry: x => x, chainFromStoreRecord: x => x, storeFreezeInfoOf: () => null,
     DELEGATE_API: { children: x => `/api/delegates/${x}/children` },
     setDurableTaskFrameObserver: fn => { observer = fn; },
     setInterval: fn => { intervals.push(fn); return 1; }, clearInterval: () => {},
@@ -319,7 +319,7 @@ test('history invalidation during an in-flight load schedules another authoritat
   const entry = { view: { visible: true, pagination: { pendingInitialLoad: true } }, meta: {} };
   const context = vm.createContext({
     stepViews: new Map([['external-child', entry]]), currentStepId: 'external-child',
-    BG_PAGE_LIMIT: 100, sendWs: message => sent.push(message),
+    BG_PAGE_LIMIT: 100, BG_MAX_PAGE_BYTES: 80 * 1024, sendWs: message => sent.push(message),
     onDurableTasksChanged: callback => callbacks.push(callback), onReconnect: () => {},
     updateFooterStatus: () => {}, setTimeout: callback => { callback(); return 1; },
   });

@@ -178,7 +178,9 @@ test('unsafe relative, absolute and Windows paths fail closed', t => {
 
 test('symlink escape fails closed even when the target child is missing', t => {
   const f = fixture(t);
-  fs.symlinkSync(os.tmpdir(), path.join(f.root, 'escape'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'stand-sdd-outside-'));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  fs.symlinkSync(outside, path.join(f.root, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
   f.trace.mappings[0].implementation = [{ path: 'escape/stand-sdd-absent', deleted: true }];
   f.save();
   assert.throws(() => checkSdd({ root: f.root }), /Path escapes root/);
@@ -343,10 +345,20 @@ test('historical deletions still reject restored files and unsafe paths', t => {
   f.write('scripts/check-sdd.mjs', 'restored code\n');
   assert.throws(() => checkSdd({ root: f.root, base: f.base }), /deleted path still exists/);
   fs.unlinkSync(path.join(f.root, 'scripts/check-sdd.mjs'));
-  fs.symlinkSync('missing-target.mjs', path.join(f.root, 'scripts/check-sdd.mjs'));
-  assert.throws(() => checkSdd({ root: f.root, base: f.base }), /deletion not present in diff/);
-  fs.unlinkSync(path.join(f.root, 'scripts/check-sdd.mjs'));
-  fs.symlinkSync(os.tmpdir(), path.join(f.root, 'escape'));
+  let linked = false;
+  try {
+    fs.symlinkSync('missing-target.mjs', path.join(f.root, 'scripts/check-sdd.mjs'));
+    linked = true;
+  } catch (err) {
+    if (err.code !== 'EPERM') throw err;
+  }
+  if (linked) {
+    assert.throws(() => checkSdd({ root: f.root, base: f.base }), /deletion not present in diff/);
+    fs.unlinkSync(path.join(f.root, 'scripts/check-sdd.mjs'));
+  }
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'stand-sdd-outside-'));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  fs.symlinkSync(outside, path.join(f.root, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
   f.trace.mappings[0].implementation.push({ path: 'escape/stand-sdd-absent', deleted: true });
   f.save();
   assert.throws(() => checkSdd({ root: f.root, base: f.base }), /Path escapes root/);

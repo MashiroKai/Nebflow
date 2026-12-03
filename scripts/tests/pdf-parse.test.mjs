@@ -173,7 +173,7 @@ test('parser: reading order, tables, media attribution and relative links', { sk
   // Reading order comes from geometry, not from insertion order: the fixture
   // writes "Second paragraph" BEFORE "First paragraph".
   const p1 = readFileSync(join(out, 'pages', 'p0001.md'), 'utf8');
-  assert.ok(p1.startsWith('# Page 1\n'), 'each page file starts with its page heading');
+  assert.ok(/^# Page 1\r?\n/.test(p1), 'each page file starts with its page heading');
   assert.ok(p1.indexOf('First paragraph') < p1.indexOf('Second paragraph'), `reading order wrong:\n${p1}`);
 
   // The table appears once, as Markdown, in reading order between its neighbours.

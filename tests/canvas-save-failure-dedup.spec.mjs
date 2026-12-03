@@ -84,7 +84,11 @@ test('D: 普通通知面零回退（不带 opts 的 showToast 仍正常渲染正
     // 这条闸钉住「普通 toast 不因新结构自嵌套（HierarchyRequestError）而整体失效」。
     const errs = [];
     page.on('pageerror', (e) => errs.push(String(e.message)));
-    await page.evaluate(() => { window.__showToast?.('PLAIN_TOAST_PROBE', 'info'); });
+    await page.evaluate(() => {
+      // canvas-open 时 showToast 会转入 canvasNotify；本用例测普通 toast 路径。
+      document.body.classList.remove('canvas-open');
+      window.__showToast?.('PLAIN_TOAST_PROBE', 'info');
+    });
     await expect(page.locator('.nebflow-toast-msg', { hasText: 'PLAIN_TOAST_PROBE' })).toHaveCount(1);
     // 不带 opts 时不得出现富结构。
     await expect(page.locator('.nebflow-toast-rich')).toHaveCount(0);

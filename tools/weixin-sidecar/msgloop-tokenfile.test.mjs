@@ -40,7 +40,7 @@ test("TF3 a blank family value falls through to the deprecated one (trim semanti
 test("TF4 no env ⇒ the engine-minted default path shape (~/.nebflow/secrets/weixin-ilink-ingress-token)", () => {
   const f = resolveTokenFile({});
   assert.equal(
-    f.endsWith(".nebflow/secrets/weixin-ilink-ingress-token"),
+    f.replace(/\\/g, "/").endsWith(".nebflow/secrets/weixin-ilink-ingress-token"),
     true,
     `unexpected default shape: ${f}`
   );
@@ -48,5 +48,5 @@ test("TF4 no env ⇒ the engine-minted default path shape (~/.nebflow/secrets/we
 
 test("TF5 both envs blank ⇒ the default (a blank env is never a path)", () => {
   const f = resolveTokenFile({ WEIXIN_SEND_TOKEN_FILE: "", WEIXIN_MSGLOOP_TOKEN_FILE: "" });
-  assert.equal(f.endsWith(".nebflow/secrets/weixin-ilink-ingress-token"), true, f);
+  assert.equal(f.replace(/\\/g, "/").endsWith(".nebflow/secrets/weixin-ilink-ingress-token"), true, f);
 });

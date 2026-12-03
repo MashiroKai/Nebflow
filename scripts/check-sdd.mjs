@@ -134,7 +134,7 @@ function git(root, args) {
 
 function resolveBase(root, base) {
   if (!text(base) || base.startsWith('-')) fail('Invalid --base');
-  if (fs.realpathSync(git(root, ['rev-parse', '--show-toplevel']).trim()) !== root) fail('--root must be the Git repository root');
+  if (fs.realpathSync.native(git(root, ['rev-parse', '--show-toplevel']).trim()) !== fs.realpathSync.native(root)) fail('--root must be the Git repository root');
   return git(root, ['rev-parse', '--verify', '--end-of-options', `${base}^{commit}`]).trim();
 }
 
@@ -164,7 +164,7 @@ function loadScope(root, source) {
 
 function changedPaths(root, base) {
   if (!text(base) || base.startsWith('-')) fail('Invalid --base');
-  if (fs.realpathSync(git(root, ['rev-parse', '--show-toplevel']).trim()) !== root) fail('--root must be the Git repository root');
+  if (fs.realpathSync.native(git(root, ['rev-parse', '--show-toplevel']).trim()) !== fs.realpathSync.native(root)) fail('--root must be the Git repository root');
   const oid = git(root, ['rev-parse', '--verify', '--end-of-options', `${base}^{commit}`]).trim();
   const records = git(root, ['diff', '--name-status', '-z', '--find-renames', oid, '--']).split('\0');
   const changed = new Map();
