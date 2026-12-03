@@ -32,6 +32,18 @@ class PluginMcpManager private (
   sessionRefs: Ref[IO, Map[String, Set[String]]]
 ):
   private val logger = NebflowLogger.forName("nebflow.plugin.mcp")
+  private var recentStartupFailures = Map.empty[String, (String, Int)]
+
+  private def startupAdvice(plugin: String, error: Throwable): IO[Option[String]] = IO {
+    val detail = Option(error.getMessage).getOrElse(error.toString)
+    val count = recentStartupFailures.get(plugin).map(_._2).getOrElse(0) + 1
+    recentStartupFailures = recentStartupFailures.updated(plugin, detail -> count)
+    if count >= 2 then
+      Some(
+        s"Repeated startup failure for plugin '$plugin' ($count consecutive attempts); do not retry unchanged. Inspect the recorded stderr/exit status and repair the plugin runtime or dependency first."
+      )
+    else None
+  }
 
   /**
    * acquire：为会话注册一组 plugin 的 MCP servers（调用方已过内容面解析；
@@ -69,14 +81,28 @@ class PluginMcpManager private (
               // secret 指针解析失败 → 走 startServer 的同一条 Left 通道（回滚腿复用）
               IO.pure(sid -> (Left(new java.lang.IllegalStateException(err)): Either[Throwable, Unit]))
             case Right(eff) =>
+              val startupStartedAt = System.nanoTime()
               mcp
                 .startServer(sid, eff)
-                .timeout(15.seconds)
+                .timeoutTo(
+                  15.seconds,
+                  IO.defer(
+                    IO.raiseError(
+                      new java.util.concurrent.TimeoutException(
+                        s"startup exceeded 15000ms (elapsedMs=${(System.nanoTime() - startupStartedAt) / 1000000L}, " +
+                          s"command=${eff.command.getOrElse("?")}, cwd=${eff.cwd.getOrElse("<inherited>")}); no child failure reported within the startup budget"
+                      )
+                    )
+                  )
+                )
                 .attempt
                 .map(sid -> _)
           }
         }
         failures = started.collect { case (sid, Left(err)) => sid -> err }
+        advice <- failures.traverse { case (sid, err) =>
+          startupAdvice(wanted.get(sid).map(_._1).getOrElse(sid), err).map(sid -> _)
+        }
         result <-
           if failures.nonEmpty then
             // 回滚本批已成功启动的（引用未建立，直接停），失败细节进错误消息
@@ -89,6 +115,7 @@ class PluginMcpManager private (
                     failures
                       .map { case (sid, err) => s"$sid: ${Option(err.getMessage).getOrElse(err.toString)}" }
                       .mkString("; ") +
+                    advice.flatMap(_._2).headOption.map(text => s" Advice: $text").getOrElse("") +
                     " (PLUGIN_MCP_START_FAILED)"
                 )
               )
