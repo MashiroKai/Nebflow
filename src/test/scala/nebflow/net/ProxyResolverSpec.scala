@@ -10,6 +10,7 @@ import munit.FunSuite
  */
 class ProxyResolverSpec extends FunSuite:
 
+  private lazy val proxyPort: Int = scala.util.Using.resource(new java.net.ServerSocket(0))(_.getLocalPort)
   private def noRegistry: String => Option[String] = _ => None
 
   test("显式配置键名：nebflow.neblink.relay.proxyUrl（同族 nebflow.* 前缀，裁定 2026-12-01 11:27 验收更名）") {
@@ -72,11 +73,11 @@ class ProxyResolverSpec extends FunSuite:
   test("注册表（§2.6 收严）：ProxyEnable=1 且 ProxyServer 在场才可用；0x0 拒绝；ProxyServer 取 http= 段") {
     val on: String => Option[String] =
       case "ProxyEnable" => Some("0x1")
-      case "ProxyServer" => Some("127.0.0.1:7897")
+      case "ProxyServer" => Some(s"127.0.0.1:$proxyPort")
       case _ => None
     assertEquals(
       ProxyResolver.resolveChain(None, Map.empty, on),
-      Some(ProxyEndpoint("127.0.0.1", 7897)),
+      Some(ProxyEndpoint("127.0.0.1", proxyPort)),
       "bare host:port 直取"
     )
     val withSegments: String => Option[String] =
@@ -118,7 +119,7 @@ class ProxyResolverSpec extends FunSuite:
     )
     val disabled: String => Option[String] =
       case "ProxyEnable" => Some("0x0")
-      case "ProxyServer" => Some("127.0.0.1:7897")
+      case "ProxyServer" => Some(s"127.0.0.1:$proxyPort")
       case _ => None
     assertEquals(
       ProxyResolver.resolveChain(None, Map.empty, disabled),
@@ -128,7 +129,10 @@ class ProxyResolverSpec extends FunSuite:
   }
 
   test("parseProxyAuthority：http(s):// 前缀与 bare host:port 都解析；缺端口/垃圾输入 ⇒ None") {
-    assertEquals(ProxyResolver.parseProxyAuthority("http://127.0.0.1:7897"), Some(ProxyEndpoint("127.0.0.1", 7897)))
+    assertEquals(
+      ProxyResolver.parseProxyAuthority(s"http://127.0.0.1:$proxyPort"),
+      Some(ProxyEndpoint("127.0.0.1", proxyPort))
+    )
     assertEquals(ProxyResolver.parseProxyAuthority("https://proxy.corp:3128"), Some(ProxyEndpoint("proxy.corp", 3128)))
     assertEquals(ProxyResolver.parseProxyAuthority("10.0.0.1:8080"), Some(ProxyEndpoint("10.0.0.1", 8080)))
     assertEquals(ProxyResolver.parseProxyAuthority("http://noport"), None, "缺端口 ⇒ None（代理无端口不可用）")
@@ -140,7 +144,7 @@ class ProxyResolverSpec extends FunSuite:
 
   test("§2.6 收严：ProxyEnable 键缺席＋ProxyServer 在场 ⇒ 直连（旧宽松口径会误用残留配置——本支红转绿的收严点）") {
     val staleResidue: String => Option[String] =
-      case "ProxyServer" => Some("127.0.0.1:7897") // ProxyEnable 缺席：老工具残留的常见台账
+      case "ProxyServer" => Some(s"127.0.0.1:$proxyPort") // ProxyEnable 缺席：老工具残留的常见台账
       case _ => None
     assertEquals(
       ProxyResolver.resolveChain(None, Map.empty, staleResidue),
@@ -164,7 +168,7 @@ class ProxyResolverSpec extends FunSuite:
     val pac: String => Option[String] =
       case "AutoConfigURL" => Some("http://wpad/wpad.dat")
       case "ProxyEnable" => Some("0x1")
-      case "ProxyServer" => Some("127.0.0.1:7897")
+      case "ProxyServer" => Some(s"127.0.0.1:$proxyPort")
       case _ => None
     assertEquals(
       ProxyResolver.resolveChain(None, Map.empty, pac),
@@ -209,11 +213,11 @@ class ProxyResolverSpec extends FunSuite:
       "显式配置键注入即生效（bare host:port 解析为端点）"
     )
     assertEquals(regInvocations.get, 0, "显式配置在场 ⇒ 解析链短路，注册表腿零咨询（确定性：不依赖机器注册表状态）")
-    Thread.sleep(80) // TTL(50ms) 过期
-    injected = Some("127.0.0.1:7897")
+    java.util.concurrent.locks.LockSupport.parkNanos(80_000_000L) // TTL(50ms) 过期
+    injected = Some(s"127.0.0.1:$proxyPort")
     assertEquals(
       resolver.resolve,
-      Some(ProxyEndpoint("127.0.0.1", 7897)),
+      Some(ProxyEndpoint("127.0.0.1", proxyPort)),
       "TTL 过期后重读注入面：配置更换即生效（改配置无需重启）"
     )
     assertEquals(regInvocations.get, 0, "重读后显式配置仍在场 ⇒ 注册表腿依旧零咨询")

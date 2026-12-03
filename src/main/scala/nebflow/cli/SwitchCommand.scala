@@ -5,10 +5,9 @@ import cats.syntax.all.*
 import io.circe.{Json, parser}
 import io.circe.syntax.*
 import nebflow.core.root.{AccountRoot, ActiveAccount}
-import nebflow.gateway.GatewayConfig
 import nebflow.neblink.identity.{DeviceCredential, LogoutNotifyOutbox}
 import nebflow.net.HttpFaces
-import nebflow.shared.{PathUtil, PortRefusal}
+import nebflow.shared.{Config, PathUtil, PortRefusal}
 import sttp.client4.*
 
 /**
@@ -31,7 +30,9 @@ import sttp.client4.*
 object SwitchCommand extends CliCommand:
   def name = "switch"
   private[cli] val DeprecationNotice = "已改名，请用 stand account switch"
-  def description = "[deprecated — use 'stand account switch'] Switch this machine to another account (logout -> stop -> web sign-in -> restart)"
+
+  def description =
+    "[deprecated — use 'stand account switch'] Switch this machine to another account (logout -> stop -> web sign-in -> restart)"
   def subcommands = List(SwitchRun)
   def examples = List("stand account switch", "stand account switch b@example.com", "stand account switch --force")
 
@@ -67,9 +68,9 @@ object SwitchCommand extends CliCommand:
     val target = ctx.positionalArgs.headOption.map(_.trim).filter(_.nonEmpty)
     val force = ctx.args.get("force").contains("true")
     val json = ctx.json || ctx.args.get("json").contains("true")
-    GatewayConfig.load
-      .flatMap { cfg =>
-        val deps = defaultDeps(cfg.port.value)
+    GatewayClient.readPort
+      .flatMap { port =>
+        val deps = defaultDeps(port)
         executeSwitch(target, force, json, deps)
       }
       .handleErrorWith {
@@ -141,27 +142,31 @@ object SwitchCommand extends CliCommand:
                     case Right(()) =>
                       deps.loginBWeb(targetAccount).flatMap {
                         case Left(err) =>
-                          deps.stopUnauthEngine().as(
-                            CliResult.Error(
-                              s"Step 3/5 (web sign-in for new account) failed: $err. " +
-                                "Stopped the temporary login gateway; the machine remains in the unauthenticated layer " +
-                                "and all account data is untouched. Run 'stand account switch' or 'stand login' to retry.",
-                              1
+                          deps
+                            .stopUnauthEngine()
+                            .as(
+                              CliResult.Error(
+                                s"Step 3/5 (web sign-in for new account) failed: $err. " +
+                                  "Stopped the temporary login gateway; the machine remains in the unauthenticated layer " +
+                                  "and all account data is untouched. Run 'stand account switch' or 'stand login' to retry.",
+                                1
+                              )
                             )
-                          )
 
                         case Right(signedInLabel) =>
                           // Step 4: 校验 B 账号根与指针已由 FirstLoginCutover 最后就位，再停临时网关
                           deps.verifyPointerReady().flatMap {
                             case Left(err) =>
-                              deps.stopUnauthEngine().as(
-                                CliResult.Error(
-                                  s"Step 4/5 (verify account pointer) failed: $err. " +
-                                    "Stopped the temporary login gateway; the machine remains in the unauthenticated layer " +
-                                    "and all account data is untouched.",
-                                  1
+                              deps
+                                .stopUnauthEngine()
+                                .as(
+                                  CliResult.Error(
+                                    s"Step 4/5 (verify account pointer) failed: $err. " +
+                                      "Stopped the temporary login gateway; the machine remains in the unauthenticated layer " +
+                                      "and all account data is untouched.",
+                                    1
+                                  )
                                 )
-                              )
 
                             case Right(acctB) =>
                               val displayLabel =
@@ -189,7 +194,9 @@ object SwitchCommand extends CliCommand:
                                       )
                                     else
                                       CliResult.Text(
-                                        List(s"Switched account to '$displayLabel' (${acctB.accountSub}) and restarted engine.")
+                                        List(
+                                          s"Switched account to '$displayLabel' (${acctB.accountSub}) and restarted engine."
+                                        )
                                       )
                                 }
                           }
@@ -201,8 +208,7 @@ object SwitchCommand extends CliCommand:
     }
 
   private def defaultDeps(port: Int): SwitchDeps =
-    val isRunning: () => IO[Boolean] = () =>
-      IO.blocking(ProcessManager.readPid().exists(ProcessManager.isRunning))
+    val isRunning: () => IO[Boolean] = () => IO.blocking(ProcessManager.readPid().exists(ProcessManager.isRunning))
 
     val checkTasks: () => IO[Either[SwitchTaskBlocker, Unit]] = () =>
       GatewayClient.readToken.flatMap {
@@ -282,8 +288,8 @@ object SwitchCommand extends CliCommand:
               post = (p, b) => client.post(p, b).attempt,
               getAuthState = slot => client.get(s"${LoginFlow.AuthStatePath}?slot=$slot").attempt,
               getStatus = () => client.get(LoginFlow.StatusPath).attempt,
-              openBrowser = url =>
-                IO.println(s"Signing in$hintNote via browser...") *> LoginFlow.openBrowserDefault(url),
+              openBrowser =
+                url => IO.println(s"Signing in$hintNote via browser...") *> LoginFlow.openBrowserDefault(url),
               takeover = false
             )
             .map {
@@ -303,7 +309,7 @@ object SwitchCommand extends CliCommand:
       }
 
     val startEngine: () => IO[Either[String, Unit]] = () =>
-      DaemonSpawn.launch(PathUtil.dataRoot, port, noBrowser = GatewayConfig.noBrowser).map { ec =>
+      DaemonSpawn.launch(PathUtil.dataRoot, port, noBrowser = Config.noBrowser).map { ec =>
         if ec == ExitCode.Success then Right(())
         else Left(s"engine failed to start (exit ${ec.code})")
       }

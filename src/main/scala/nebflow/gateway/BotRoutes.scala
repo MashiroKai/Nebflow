@@ -55,12 +55,15 @@ private[gateway] object BotRoutes:
             val plugins = c.downField("plugins").as[Option[List[String]]].toOption.flatten
             val modelRefField = c.downField("modelRef")
             val modelRef =
-              if modelRefField.succeeded then Some(modelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
+              if modelRefField.succeeded then
+                Some(modelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
               else None
-            store.update(botId, name = name, avatar = avatar, intro = intro, plugins = plugins, modelRef = modelRef).flatMap {
-              case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
-              case Left(err) => NotFound(Json.obj("error" -> err.asJson))
-            }
+            store
+              .update(botId, name = name, avatar = avatar, intro = intro, plugins = plugins, modelRef = modelRef)
+              .flatMap {
+                case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
+                case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+              }
           }
         }
 

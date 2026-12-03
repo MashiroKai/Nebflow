@@ -1220,13 +1220,19 @@ private[gateway] object NeblinkRoutes:
                 else nebflow.core.hotupdate.UpdateChannel.Stable
               sharedResources.updateOrchestrator match
                 case None =>
-                  Ok(Json.obj("ok" -> false.asJson, "error" -> "Update orchestrator is unavailable in this instance".asJson))
+                  Ok(
+                    Json.obj(
+                      "ok" -> false.asJson,
+                      "error" -> "Update orchestrator is unavailable in this instance".asJson
+                    )
+                  )
                 case Some(orchestrator) =>
                   val updateReq = nebflow.core.hotupdate.UpdateRequest(
                     source = source,
                     confirm = confirmed,
                     channel = channel,
-                    mode = nebflow.core.hotrestart.RestartMode.WaitIdle(nebflow.core.hotupdate.UpdateDefaults.awaitIdleMs),
+                    mode =
+                      nebflow.core.hotrestart.RestartMode.WaitIdle(nebflow.core.hotupdate.UpdateDefaults.awaitIdleMs),
                     idempotencyKey = idemKey
                   )
                   logger.info(

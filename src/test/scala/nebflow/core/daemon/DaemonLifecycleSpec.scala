@@ -291,7 +291,11 @@ class DaemonLifecycleSpec extends FunSuite:
       val port = ss.getLocalPort
       try
         val state = svc.start(DaemonConfig("web-v6", "WebV6", sleeperArgv(30), port = Some(port))).unsafeRunSync()
-        assertEquals(state.status, DaemonStatus.Stopped, s"IPv6 ::1 port $port is held by a real listener — must not spawn")
+        assertEquals(
+          state.status,
+          DaemonStatus.Stopped,
+          s"IPv6 ::1 port $port is held by a real listener — must not spawn"
+        )
         assertEquals(state.portOpen, Some(true))
       finally ss.close()
       svc.stopAll().unsafeRunSync()

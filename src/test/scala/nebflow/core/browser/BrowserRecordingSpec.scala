@@ -184,8 +184,8 @@ class BrowserRecordingSpec extends FunSuite:
 
   // ── 11. 端到端（默认跳过；需 NEBFLOW_BROWSER_E2E=1 与本机 Chrome＋ffmpeg） ──
 
-  test("E2E（需 NEBFLOW_BROWSER_E2E=1）：record_start → 画面变化 → record_stop → WebM 产物（EBML 头）") {
-    assume(sys.env.contains("NEBFLOW_BROWSER_E2E"), "live Chrome e2e disabled (set NEBFLOW_BROWSER_E2E=1)")
+  test("E2E（需 nebflow.browser.e2e=1）：record_start → 画面变化 → record_stop → WebM 产物（EBML 头）") {
+    assume(sys.props.contains("nebflow.browser.e2e"), "live Chrome e2e disabled (set -Dnebflow.browser.e2e=1)")
     val home = Files.createTempDirectory("brec-e2e")
     val html =
       "<html><head><title>brec</title></head><body>" +
@@ -197,7 +197,7 @@ class BrowserRecordingSpec extends FunSuite:
       assert(opened.contains("\"alive\" : true"), opened)
       val startReceipt = parse(BrowserSessions.recordStart("brec", home)).toOption.get.hcursor
       assertEquals(startReceipt.get[String]("state").toOption, Some("recording"))
-      Thread.sleep(1500)
+      java.util.concurrent.locks.LockSupport.parkNanos(1_500_000_000L)
       val stopReceipt = parse(BrowserSessions.recordStop("brec", home)).toOption.get.hcursor
       val path =
         java.nio.file.Paths.get(stopReceipt.get[String]("recording").toOption.getOrElse(fail(stopReceipt.toString)))

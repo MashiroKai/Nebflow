@@ -210,7 +210,9 @@ private[gateway] object WsSessionChatHandlers:
                     outcome.record.sessionId,
                     List(
                       UiMessage.System(
-                        s"卡片「${outcome.record.card.title}」已${if outcome.record.status == "confirmed" then "确认" else "取消"}：${outcome.resultText}"
+                        s"卡片「${outcome.record.card.title}」已${
+                            if outcome.record.status == "confirmed" then "确认" else "取消"
+                          }：${outcome.resultText}"
                       )
                     )
                   ) *> sessionStore.flushPendingUiWrites

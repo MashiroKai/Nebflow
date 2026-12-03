@@ -38,9 +38,7 @@ object SessionRetentionPolicy:
     reason: String
   )
 
-  /**
-   * 完整上下文判定单点（清理扫描与 `stand pack` 共用）。
-   */
+  /** 完整上下文判定单点（清理扫描与 `stand pack` 共用）。 */
   def classifySessionRetention(
     sessionId: String,
     meta: Option[SessionMeta],
@@ -55,9 +53,21 @@ object SessionRetentionPolicy:
     val isBg = SessionScope.isBackgroundAgentSession(id)
 
     if isPinned then
-      RetentionDecision(id, RetentionKind.Resident("pinned"), shouldPackDefault = true, shouldAutoClean = false, "pinned=true")
+      RetentionDecision(
+        id,
+        RetentionKind.Resident("pinned"),
+        shouldPackDefault = true,
+        shouldAutoClean = false,
+        "pinned=true"
+      )
     else if isAsk then
-      RetentionDecision(id, RetentionKind.Resident("ask"), shouldPackDefault = true, shouldAutoClean = false, "ask-session")
+      RetentionDecision(
+        id,
+        RetentionKind.Resident("ask"),
+        shouldPackDefault = true,
+        shouldAutoClean = false,
+        "ask-session"
+      )
     else if inMainIndex && !isBg then
       val reason = if meta.exists(_.bridges.nonEmpty) then "bot-bridge" else "main-index"
       RetentionDecision(id, RetentionKind.Resident(reason), shouldPackDefault = true, shouldAutoClean = false, reason)
@@ -107,9 +117,7 @@ object SessionRetentionPolicy:
       retentionDays = DefaultRetentionDays
     )
 
-  /**
-   * 从磁盘会话文件名剥离标准后缀，得到规范 `sessionId`（`<id>.json` / `<id>.ui.json` / `<id>.meta.json`）。
-   */
+  /** 从磁盘会话文件名剥离标准后缀，得到规范 `sessionId`（`<id>.json` / `<id>.ui.json` / `<id>.meta.json`）。 */
   def sessionIdFromEntryName(name: String): Option[String] =
     if name == "_index.json" || name == "_index.json.tmp" || name.startsWith(".") then None
     else if name.endsWith(".ui.json") then Some(name.stripSuffix(".ui.json")).filter(_.nonEmpty)

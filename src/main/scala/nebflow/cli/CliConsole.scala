@@ -21,22 +21,22 @@ object CliConsole:
   @volatile private var activeOutCharset: Charset = resolveCharset("stdout.encoding")
 
   private val UnmappableFallbacks: Map[Char, String] = Map(
-    '\u2713' -> "+",   // ✓
-    '\u2714' -> "+",   // ✔
-    '\u2717' -> "x",   // ✗
-    '\u2718' -> "x",   // ✘
-    '\u2715' -> "x",   // ✕
-    '\u2580' -> "#",   // upper half block (U+2580)
-    '\u2584' -> "#",   // lower half block (U+2584)
-    '\u2588' -> "#",   // full block (U+2588)
-    '\u25cf' -> "*",   // ●
-    '\u2022' -> "*",   // •
-    '\u00b7' -> "-",   // ·
-    '\u2014' -> "-",   // —
-    '\u2013' -> "-",   // –
+    '\u2713' -> "+", // ✓
+    '\u2714' -> "+", // ✔
+    '\u2717' -> "x", // ✗
+    '\u2718' -> "x", // ✘
+    '\u2715' -> "x", // ✕
+    '\u2580' -> "#", // upper half block (U+2580)
+    '\u2584' -> "#", // lower half block (U+2584)
+    '\u2588' -> "#", // full block (U+2588)
+    '\u25cf' -> "*", // ●
+    '\u2022' -> "*", // •
+    '\u00b7' -> "-", // ·
+    '\u2014' -> "-", // —
+    '\u2013' -> "-", // –
     '\u2026' -> "...", // …
-    '\u2192' -> "->",  // →
-    '\u2190' -> "<-"   // ←
+    '\u2192' -> "->", // →
+    '\u2190' -> "<-" // ←
   )
 
   private def resolveCharset(prop: String): Charset =
@@ -59,8 +59,7 @@ object CliConsole:
   private def initImpl(): Unit =
     val outCs = resolveCharset("stdout.encoding")
     val errCs = resolveCharset("stderr.encoding")
-    if outCs == StandardCharsets.UTF_8 then
-      activeOutCharset = StandardCharsets.UTF_8
+    if outCs == StandardCharsets.UTF_8 then activeOutCharset = StandardCharsets.UTF_8
     else if isWindows && tryEnableWindowsUtf8Console() then
       val utf8Out = new PrintStream(System.out, true, StandardCharsets.UTF_8)
       val utf8Err = new PrintStream(System.err, true, StandardCharsets.UTF_8)
@@ -108,7 +107,7 @@ object CliConsole:
             else
               UnmappableFallbacks.get(ch) match
                 case Some(rep) => sb.append(rep)
-                case None      => sb.append('*')
+                case None => sb.append('*')
             i += 1
         sb.toString
 

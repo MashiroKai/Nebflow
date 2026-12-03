@@ -31,6 +31,7 @@ object FirstLoginCutover:
     case Committed extends Stage("committed")
 
   object Stage:
+
     given Codec[Stage] = Codec.from(
       Decoder.decodeString.emap {
         case "prepared" => Right(Stage.Prepared)

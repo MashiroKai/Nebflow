@@ -38,14 +38,17 @@ object RestartHelper:
     launcherOpt.map(_.trim).filter(_.nonEmpty) match
       case Some(launcher) =>
         if isWindows then
-          val escaped = launcher.replace("\"", "\\\"")
+          val psLauncher = launcher.replace("'", "''")
+          val psCmd = s"Start-Sleep -Seconds ${delaySeconds.max(0)}; & '$psLauncher' start --no-browser"
           Some(
-            WindowlessTaskAction.wrapHeadlessProcess(
-              Seq(
-                "cmd",
-                "/c",
-                s"""timeout /t $delaySeconds /nobreak >NUL & call "$escaped" start --no-browser"""
-              )
+            Seq(
+              WindowlessTaskAction.powershellExe(sys.env),
+              "-NoProfile",
+              "-NonInteractive",
+              "-WindowStyle",
+              "Hidden",
+              "-Command",
+              psCmd
             )
           )
         else
@@ -54,12 +57,18 @@ object RestartHelper:
       case None =>
         jarPathOpt.map { jar =>
           if isWindows then
-            WindowlessTaskAction.wrapHeadlessProcess(
-              Seq(
-                "cmd",
-                "/c",
-                s"timeout /t $delaySeconds /nobreak >NUL & \"$javaBin\" $addOpens -jar \"$jar\" start --no-browser"
-              )
+            val psJava = javaBin.replace("'", "''")
+            val psJar = jar.replace("'", "''")
+            val psCmd =
+              s"Start-Sleep -Seconds ${delaySeconds.max(0)}; & '$psJava' $addOpens -jar '$psJar' start --no-browser"
+            Seq(
+              WindowlessTaskAction.powershellExe(sys.env),
+              "-NoProfile",
+              "-NonInteractive",
+              "-WindowStyle",
+              "Hidden",
+              "-Command",
+              psCmd
             )
           else
             val script = s"sleep $delaySeconds && exec '$javaBin' $addOpens -jar '$jar' start --no-browser"

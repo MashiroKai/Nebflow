@@ -43,7 +43,11 @@ object PackCommand extends CliCommand:
     def run(ctx: CliContext): IO[CliResult] = IO.blocking {
       val dryRun = ctx.args.get("dry-run").contains("true")
       val allSessions = ctx.args.get("all-sessions").contains("true")
-      val retentionDays = ctx.args.get("retention-days").flatMap(_.toIntOption).getOrElse(SessionRetentionPolicy.DefaultRetentionDays).max(1)
+      val retentionDays = ctx.args
+        .get("retention-days")
+        .flatMap(_.toIntOption)
+        .getOrElse(SessionRetentionPolicy.DefaultRetentionDays)
+        .max(1)
       val passFileOpt = ctx.args.get("passphrase-file").filter(_.nonEmpty)
       val outArg = ctx.args.get("output").filter(_.nonEmpty).orElse(ctx.positionalArgs.headOption.filter(_.nonEmpty))
       val outputPath = outArg match
@@ -60,7 +64,7 @@ object PackCommand extends CliCommand:
             case None =>
               Option(System.console()) match
                 case Some(console) => Some(() => readInteractivePassphraseTwice(console))
-                case None          => None // Non-interactive without --passphrase-file will fail-closed in HostMigrationPack
+                case None => None // Non-interactive without --passphrase-file will fail-closed in HostMigrationPack
 
       val opts = HostMigrationPack.PackOptions(
         outputPath = outputPath,
@@ -98,15 +102,22 @@ object PackCommand extends CliCommand:
             val st = res.manifest.sessionStats
             val header =
               if res.dryRun then s"[dry-run] stand pack 预览（源数据根：${PathUtil.dataRoot}）"
-              else s"stand pack 完成：${res.outputPath.map(_.toString).getOrElse("")}（归档体积 ${formatBytes(res.archiveBytes)}）"
-            val catLines = res.categories.map(c => s"  - ${c.category}: ${c.fileCount} files (${formatBytes(c.totalBytes)})")
+              else
+                s"stand pack 完成：${res.outputPath.map(_.toString).getOrElse("")}（归档体积 ${formatBytes(res.archiveBytes)}）"
+            val catLines =
+              res.categories.map(c => s"  - ${c.category}: ${c.fileCount} files (${formatBytes(c.totalBytes)})")
             val sessionLine =
               s"会话统计：常驻 ${st.residentCount}，非常驻纳入 ${st.ephemeralIncludedCount}，非常驻超期排除 ${st.ephemeralExcludedCount}（省 ${formatBytes(st.excludedSessionBytes)}），孤儿保留 ${st.orphanCount}"
             val secretLine =
               if res.dryRun then s"凭据：${res.manifest.secretsMetadata.size} 项（打包时将加密为 secrets.enc）"
               else s"凭据：已使用 PBKDF2WithHmacSHA256 + AES-256-GCM 加密随包（${res.manifest.secretsMetadata.size} 项）"
             CliResult.Text(
-              List(header, s"总文件数：${res.manifest.items.size}（原始 ${formatBytes(totalBytes)}）", sessionLine, secretLine) ++ catLines
+              List(
+                header,
+                s"总文件数：${res.manifest.items.size}（原始 ${formatBytes(totalBytes)}）",
+                sessionLine,
+                secretLine
+              ) ++ catLines
             )
     }
 

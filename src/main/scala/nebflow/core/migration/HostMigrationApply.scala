@@ -90,8 +90,7 @@ object HostMigrationApply:
     bundlePath: os.Path,
     passphrase: Option[Array[Char]]
   ): Either[VerifyFailure, VerifyResult] =
-    if !os.isFile(bundlePath) then
-      Left(VerifyFailure("INVALID_BUNDLE", s"Migration bundle not found: $bundlePath"))
+    if !os.isFile(bundlePath) then Left(VerifyFailure("INVALID_BUNDLE", s"Migration bundle not found: $bundlePath"))
     else
       val stageDir = os.Path(Files.createTempDirectory("stand-verify-stage-"))
       try
@@ -102,14 +101,19 @@ object HostMigrationApply:
 
         val manifest = decode[Manifest](os.read(manifestPath)) match
           case Right(m) => m
-          case Left(e)  => return Left(VerifyFailure("INVALID_BUNDLE", s"Invalid $ManifestFileName: ${e.getMessage}"))
+          case Left(e) => return Left(VerifyFailure("INVALID_BUNDLE", s"Invalid $ManifestFileName: ${e.getMessage}"))
 
         if manifest.formatVersion != FormatVersion then
-          return Left(VerifyFailure("INVALID_BUNDLE", s"Unsupported formatVersion=${manifest.formatVersion} (expected $FormatVersion)"))
+          return Left(
+            VerifyFailure(
+              "INVALID_BUNDLE",
+              s"Unsupported formatVersion=${manifest.formatVersion} (expected $FormatVersion)"
+            )
+          )
 
         checkAccountMatch(dataRoot, manifest) match
           case Left((code, msg)) => return Left(VerifyFailure(code, msg))
-          case Right(_)          => ()
+          case Right(_) => ()
 
         val verificationErrors = ListBuffer.empty[String]
         val pendingFiles = ListBuffer.empty[PendingFile]
@@ -118,17 +122,17 @@ object HostMigrationApply:
             verificationErrors += s"Protected machine/runtime path forbidden in bundle: ${item.archivePath}"
           else
             val stagedFile = stageDir / os.RelPath(item.archivePath)
-            if !os.isFile(stagedFile) then
-              verificationErrors += s"Missing staged file: ${item.archivePath}"
+            if !os.isFile(stagedFile) then verificationErrors += s"Missing staged file: ${item.archivePath}"
             else
               val actualSha = sha256Hex(Files.readAllBytes(stagedFile.toNIO))
-              if actualSha != item.sha256 then
-                verificationErrors += s"Checksum mismatch for ${item.archivePath}"
+              if actualSha != item.sha256 then verificationErrors += s"Checksum mismatch for ${item.archivePath}"
               else if item.archivePath != SecretsBundleFileName then
                 pendingFiles += PendingFile(item.archivePath, stagedFile, item.sha256, isSecret = false)
         }
         if verificationErrors.nonEmpty then
-          return Left(VerifyFailure("INVALID_BUNDLE", s"Bundle verification failed: ${verificationErrors.mkString("; ")}"))
+          return Left(
+            VerifyFailure("INVALID_BUNDLE", s"Bundle verification failed: ${verificationErrors.mkString("; ")}")
+          )
 
         var secretsCount = 0
         manifest.encryption.filter(_.secretsEncrypted) match
@@ -136,7 +140,12 @@ object HostMigrationApply:
           case Some(encMeta) =>
             val encPath = stageDir / SecretsBundleFileName
             if !os.isFile(encPath) then
-              return Left(VerifyFailure("INVALID_BUNDLE", s"Manifest declares encrypted secrets, but $SecretsBundleFileName is missing"))
+              return Left(
+                VerifyFailure(
+                  "INVALID_BUNDLE",
+                  s"Manifest declares encrypted secrets, but $SecretsBundleFileName is missing"
+                )
+              )
             val pass = passphrase match
               case Some(p) if p.nonEmpty => p
               case _ => return Left(VerifyFailure("PASSPHRASE_REQUIRED", "请输入导出时设置的保护口令"))
@@ -184,212 +193,211 @@ object HostMigrationApply:
           )
         )
       catch case e: Exception => Left(VerifyFailure("INVALID_BUNDLE", s"Bundle verification failed: ${e.getMessage}"))
-      finally try os.remove.all(stageDir) catch case _: Throwable => ()
+      finally
+        try os.remove.all(stageDir)
+        catch case _: Throwable => ()
 
   def run(dataRoot: os.Path, opts: ApplyOptions): Either[String, ApplyResult] =
-    if !os.isFile(opts.bundlePath) then
-      Left(s"Migration bundle not found: ${opts.bundlePath}")
+    if !os.isFile(opts.bundlePath) then Left(s"Migration bundle not found: ${opts.bundlePath}")
     else if !opts.dryRun then
       checkTargetNotRunning(dataRoot) match
         case Left(err) => Left(err)
-        case Right(_)  => runAfterPidCheck(dataRoot, opts)
-    else
-      runAfterPidCheck(dataRoot, opts)
+        case Right(_) => runAfterPidCheck(dataRoot, opts)
+    else runAfterPidCheck(dataRoot, opts)
 
   private def runAfterPidCheck(dataRoot: os.Path, opts: ApplyOptions): Either[String, ApplyResult] =
-      val stageDir = os.Path(Files.createTempDirectory("stand-apply-stage-"))
-      try
-        // 1. Extract to temp staging dir
-        TarGzArchive.extractTo(opts.bundlePath, stageDir)
+    val stageDir = os.Path(Files.createTempDirectory("stand-apply-stage-"))
+    try
+      // 1. Extract to temp staging dir
+      TarGzArchive.extractTo(opts.bundlePath, stageDir)
 
-        // 2. Parse and validate manifest.json
-        val manifestPath = stageDir / ManifestFileName
-        if !os.isFile(manifestPath) then
-          return Left(s"Invalid migration bundle: missing $ManifestFileName")
+      // 2. Parse and validate manifest.json
+      val manifestPath = stageDir / ManifestFileName
+      if !os.isFile(manifestPath) then return Left(s"Invalid migration bundle: missing $ManifestFileName")
 
-        val manifest = decode[Manifest](os.read(manifestPath)) match
-          case Right(m) => m
-          case Left(e)  => return Left(s"Invalid $ManifestFileName: ${e.getMessage}")
+      val manifest = decode[Manifest](os.read(manifestPath)) match
+        case Right(m) => m
+        case Left(e) => return Left(s"Invalid $ManifestFileName: ${e.getMessage}")
 
-        if manifest.formatVersion != FormatVersion then
-          return Left(s"Unsupported migration bundle formatVersion=${manifest.formatVersion} (expected $FormatVersion)")
+      if manifest.formatVersion != FormatVersion then
+        return Left(s"Unsupported migration bundle formatVersion=${manifest.formatVersion} (expected $FormatVersion)")
 
-        // 2b. Account consistency check
-        checkAccountMatch(dataRoot, manifest) match
-          case Left((_, msg)) => return Left(msg)
-          case Right(_)       => ()
+      // 2b. Account consistency check
+      checkAccountMatch(dataRoot, manifest) match
+        case Left((_, msg)) => return Left(msg)
+        case Right(_) => ()
 
-        // 3. Verify SHA-256 of every staged item before touching dataRoot
-        val verificationErrors = ListBuffer.empty[String]
-        val pendingFiles = ListBuffer.empty[PendingFile]
+      // 3. Verify SHA-256 of every staged item before touching dataRoot
+      val verificationErrors = ListBuffer.empty[String]
+      val pendingFiles = ListBuffer.empty[PendingFile]
 
-        manifest.items.foreach { item =>
-          if isProtectedMachinePath(item.archivePath) then
-            verificationErrors += s"Protected machine/runtime path forbidden in bundle: ${item.archivePath}"
+      manifest.items.foreach { item =>
+        if isProtectedMachinePath(item.archivePath) then
+          verificationErrors += s"Protected machine/runtime path forbidden in bundle: ${item.archivePath}"
+        else
+          val stagedFile = stageDir / os.RelPath(item.archivePath)
+          if !os.isFile(stagedFile) then verificationErrors += s"Missing staged file: ${item.archivePath}"
           else
-            val stagedFile = stageDir / os.RelPath(item.archivePath)
-            if !os.isFile(stagedFile) then
-              verificationErrors += s"Missing staged file: ${item.archivePath}"
-            else
-              val actualSha = sha256Hex(Files.readAllBytes(stagedFile.toNIO))
-              if actualSha != item.sha256 then
-                verificationErrors += s"Checksum mismatch for ${item.archivePath}: expected ${item.sha256}, got $actualSha"
-              else if item.archivePath != SecretsBundleFileName then
-                pendingFiles += PendingFile(item.archivePath, stagedFile, item.sha256, isSecret = false)
-        }
-        if verificationErrors.nonEmpty then
-          return Left(s"Bundle verification failed:\n  - ${verificationErrors.mkString("\n  - ")}")
+            val actualSha = sha256Hex(Files.readAllBytes(stagedFile.toNIO))
+            if actualSha != item.sha256 then
+              verificationErrors += s"Checksum mismatch for ${item.archivePath}: expected ${item.sha256}, got $actualSha"
+            else if item.archivePath != SecretsBundleFileName then
+              pendingFiles += PendingFile(item.archivePath, stagedFile, item.sha256, isSecret = false)
+      }
+      if verificationErrors.nonEmpty then
+        return Left(s"Bundle verification failed:\n  - ${verificationErrors.mkString("\n  - ")}")
 
-        // 4. Decrypt secrets.enc & enforce ACL in staging BEFORE touching dataRoot
-        var secretsRestoredCount = 0
-        manifest.encryption.filter(_.secretsEncrypted) match
-          case None => ()
-          case Some(encMeta) =>
-            val encPath = stageDir / SecretsBundleFileName
-            if !os.isFile(encPath) then
-              return Left(s"Manifest declares encrypted secrets, but $SecretsBundleFileName is missing")
+      // 4. Decrypt secrets.enc & enforce ACL in staging BEFORE touching dataRoot
+      var secretsRestoredCount = 0
+      manifest.encryption.filter(_.secretsEncrypted) match
+        case None => ()
+        case Some(encMeta) =>
+          val encPath = stageDir / SecretsBundleFileName
+          if !os.isFile(encPath) then
+            return Left(s"Manifest declares encrypted secrets, but $SecretsBundleFileName is missing")
 
-            val encBytes = Files.readAllBytes(encPath.toNIO)
-            val decStage = stageDir / "_decrypted_secrets"
-            os.makeDir.all(decStage)
+          val encBytes = Files.readAllBytes(encPath.toNIO)
+          val decStage = stageDir / "_decrypted_secrets"
+          os.makeDir.all(decStage)
 
-            val decResult = decryptWithRetries(encBytes, encMeta, decStage, opts)
-            val extractedSecrets = decResult match
-              case Right(list) => list
-              case Left(err)   => return Left(err)
+          val decResult = decryptWithRetries(encBytes, encMeta, decStage, opts)
+          val extractedSecrets = decResult match
+            case Right(list) => list
+            case Left(err) => return Left(err)
 
-            // Tighten ACL inside staging before placement; fail-closed if ACL tightening fails
-            tightenStagedSecretsAcl(decStage, extractedSecrets) match
-              case Some(err) => return Left(err)
-              case None      => ()
+          // Tighten ACL inside staging before placement; fail-closed if ACL tightening fails
+          tightenStagedSecretsAcl(decStage, extractedSecrets) match
+            case Some(err) => return Left(err)
+            case None => ()
 
-            extractedSecrets.foreach { rel =>
-              val sf = decStage / os.RelPath(rel)
-              if os.isFile(sf) then
-                val sha = sha256Hex(Files.readAllBytes(sf.toNIO))
-                val isSec = rel.startsWith("secrets/") || rel.startsWith("lt-secrets/")
-                pendingFiles += PendingFile(rel, sf, sha, isSecret = isSec)
-                if isSec then secretsRestoredCount += 1
-            }
+          extractedSecrets.foreach { rel =>
+            val sf = decStage / os.RelPath(rel)
+            if os.isFile(sf) then
+              val sha = sha256Hex(Files.readAllBytes(sf.toNIO))
+              val isSec = rel.startsWith("secrets/") || rel.startsWith("lt-secrets/")
+              pendingFiles += PendingFile(rel, sf, sha, isSecret = isSec)
+              if isSec then secretsRestoredCount += 1
+          }
 
-        // 5. Inspect target dataRoot for idempotency and conflicts
-        val toCreate = ListBuffer.empty[PendingFile]
-        val toOverwrite = ListBuffer.empty[PendingFile]
-        val skippedIdempotent = ListBuffer.empty[String]
-        val conflicts = ListBuffer.empty[String]
+      // 5. Inspect target dataRoot for idempotency and conflicts
+      val toCreate = ListBuffer.empty[PendingFile]
+      val toOverwrite = ListBuffer.empty[PendingFile]
+      val skippedIdempotent = ListBuffer.empty[String]
+      val conflicts = ListBuffer.empty[String]
 
-        pendingFiles.foreach { pf =>
+      pendingFiles.foreach { pf =>
+        val dest = dataRoot / os.RelPath(pf.archivePath)
+        if os.exists(dest) then
+          if os.isDir(dest) then conflicts += s"${pf.archivePath} (target is a directory)"
+          else
+            val existingSha = sha256Hex(Files.readAllBytes(dest.toNIO))
+            if existingSha == pf.expectedSha256 then skippedIdempotent += pf.archivePath
+            else conflicts += pf.archivePath
+        else toCreate += pf
+      }
+
+      val ts = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault()).format(Instant.now())
+      val backupDir = dataRoot / os.up / s"${dataRoot.last}.bak-$ts"
+
+      if conflicts.nonEmpty then
+        opts.conflictMode match
+          case ConflictMode.KeepExisting =>
+            return Left(
+              s"Apply aborted (--keep-existing) — ${conflicts.size} conflict(s) in $dataRoot:\n  - ${conflicts.mkString("\n  - ")}"
+            )
+          case ConflictMode.Prompt =>
+            opts.conflictPromptConfirm match
+              case Some(askFn) =>
+                if !askFn(conflicts.toList, backupDir) then
+                  return Left("Apply cancelled by user due to conflicts (target data root untouched)")
+                else conflicts.foreach(c => pendingFiles.find(_.archivePath == c).foreach(toOverwrite += _))
+              case None =>
+                return Left(
+                  s"Apply aborted (non-interactive mode with conflicts; pass --overwrite or --keep-existing):\n  - ${conflicts.mkString("\n  - ")}"
+                )
+          case ConflictMode.Overwrite =>
+            conflicts.foreach(c => pendingFiles.find(_.archivePath == c).foreach(toOverwrite += _))
+
+      if opts.dryRun then
+        return Right(
+          ApplyResult(
+            dryRun = true,
+            createdCount = toCreate.size,
+            overwrittenCount = toOverwrite.size,
+            skippedIdempotentCount = skippedIdempotent.size,
+            conflicts = conflicts.toList,
+            backupDir = if toOverwrite.nonEmpty then Some(backupDir) else None,
+            reboundProjects = Nil,
+            secretsRestoredCount = secretsRestoredCount,
+            recallUpdated = false
+          )
+        )
+
+      // 6. Atomic placement with backup to <dataRoot>.bak-<ts>/ and full rollback on failure
+      os.makeDir.all(dataRoot)
+      val createdFiles = ListBuffer.empty[os.Path]
+      val backedUpFiles = ListBuffer.empty[(os.Path, os.Path)]
+      val usedBackupDir = if toOverwrite.nonEmpty then Some(backupDir) else None
+
+      try
+        toOverwrite.foreach { pf =>
           val dest = dataRoot / os.RelPath(pf.archivePath)
-          if os.exists(dest) then
-            if os.isDir(dest) then conflicts += s"${pf.archivePath} (target is a directory)"
-            else
-              val existingSha = sha256Hex(Files.readAllBytes(dest.toNIO))
-              if existingSha == pf.expectedSha256 then skippedIdempotent += pf.archivePath
-              else conflicts += pf.archivePath
-          else toCreate += pf
+          val backup = backupDir / os.RelPath(pf.archivePath)
+          os.makeDir.all(backup / os.up)
+          Files.copy(dest.toNIO, backup.toNIO, StandardCopyOption.REPLACE_EXISTING)
+          backedUpFiles += ((dest, backup))
+          Files.copy(pf.stagedFile.toNIO, dest.toNIO, StandardCopyOption.REPLACE_EXISTING)
+          if pf.isSecret then tightenDestSecretAcl(dataRoot, dest)
         }
 
-        val ts = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault()).format(Instant.now())
-        val backupDir = dataRoot / os.up / s"${dataRoot.last}.bak-$ts"
+        toCreate.foreach { pf =>
+          val dest = dataRoot / os.RelPath(pf.archivePath)
+          os.makeDir.all(dest / os.up)
+          Files.copy(pf.stagedFile.toNIO, dest.toNIO, StandardCopyOption.REPLACE_EXISTING)
+          createdFiles += dest
+          if pf.isSecret then tightenDestSecretAcl(dataRoot, dest)
+        }
 
-        if conflicts.nonEmpty then
-          opts.conflictMode match
-            case ConflictMode.KeepExisting =>
-              return Left(
-                s"Apply aborted (--keep-existing) — ${conflicts.size} conflict(s) in $dataRoot:\n  - ${conflicts.mkString("\n  - ")}"
-              )
-            case ConflictMode.Prompt =>
-              opts.conflictPromptConfirm match
-                case Some(askFn) =>
-                  if !askFn(conflicts.toList, backupDir) then
-                    return Left("Apply cancelled by user due to conflicts (target data root untouched)")
-                  else
-                    conflicts.foreach(c => pendingFiles.find(_.archivePath == c).foreach(toOverwrite += _))
-                case None =>
-                  return Left(
-                    s"Apply aborted (non-interactive mode with conflicts; pass --overwrite or --keep-existing):\n  - ${conflicts.mkString("\n  - ")}"
-                  )
-            case ConflictMode.Overwrite =>
-              conflicts.foreach(c => pendingFiles.find(_.archivePath == c).foreach(toOverwrite += _))
+        val reboundProjects =
+          if opts.rebindSelf then
+            val targetId = opts.targetDeviceId.orElse(readDeviceIdReadOnly(dataRoot))
+            targetId match
+              case Some(tid) =>
+                rebindAppliedProjects(dataRoot, manifest.sourceDeviceId, tid, createdFiles, backedUpFiles, backupDir)
+              case None => Nil
+          else Nil
 
-        if opts.dryRun then
-          return Right(
-            ApplyResult(
-              dryRun = true,
-              createdCount = toCreate.size,
-              overwrittenCount = toOverwrite.size,
-              skippedIdempotentCount = skippedIdempotent.size,
-              conflicts = conflicts.toList,
-              backupDir = if toOverwrite.nonEmpty then Some(backupDir) else None,
-              reboundProjects = Nil,
-              secretsRestoredCount = secretsRestoredCount,
-              recallUpdated = false
-            )
+        opts.onBeforeFinishHook()
+
+        val recallUpdated =
+          if opts.rebuildRecallIndex && os.isFile(dataRoot / "sessions" / "_index.json") then
+            try
+              RecallEngine.update(dataRoot, source = "apply", rebuild = false)
+              true
+            catch case _: Throwable => false
+          else false
+
+        Right(
+          ApplyResult(
+            dryRun = false,
+            createdCount = toCreate.size,
+            overwrittenCount = toOverwrite.size,
+            skippedIdempotentCount = skippedIdempotent.size,
+            conflicts = Nil,
+            backupDir = usedBackupDir,
+            reboundProjects = reboundProjects,
+            secretsRestoredCount = secretsRestoredCount,
+            recallUpdated = recallUpdated
           )
-
-        // 6. Atomic placement with backup to <dataRoot>.bak-<ts>/ and full rollback on failure
-        os.makeDir.all(dataRoot)
-        val createdFiles = ListBuffer.empty[os.Path]
-        val backedUpFiles = ListBuffer.empty[(os.Path, os.Path)]
-        val usedBackupDir = if toOverwrite.nonEmpty then Some(backupDir) else None
-
-        try
-          toOverwrite.foreach { pf =>
-            val dest = dataRoot / os.RelPath(pf.archivePath)
-            val backup = backupDir / os.RelPath(pf.archivePath)
-            os.makeDir.all(backup / os.up)
-            Files.copy(dest.toNIO, backup.toNIO, StandardCopyOption.REPLACE_EXISTING)
-            backedUpFiles += ((dest, backup))
-            Files.copy(pf.stagedFile.toNIO, dest.toNIO, StandardCopyOption.REPLACE_EXISTING)
-            if pf.isSecret then tightenDestSecretAcl(dataRoot, dest)
-          }
-
-          toCreate.foreach { pf =>
-            val dest = dataRoot / os.RelPath(pf.archivePath)
-            os.makeDir.all(dest / os.up)
-            Files.copy(pf.stagedFile.toNIO, dest.toNIO, StandardCopyOption.REPLACE_EXISTING)
-            createdFiles += dest
-            if pf.isSecret then tightenDestSecretAcl(dataRoot, dest)
-          }
-
-          val reboundProjects =
-            if opts.rebindSelf then
-              val targetId = opts.targetDeviceId.orElse(readDeviceIdReadOnly(dataRoot))
-              targetId match
-                case Some(tid) => rebindAppliedProjects(dataRoot, manifest.sourceDeviceId, tid, createdFiles, backedUpFiles, backupDir)
-                case None      => Nil
-            else Nil
-
-          opts.onBeforeFinishHook()
-
-          val recallUpdated =
-            if opts.rebuildRecallIndex && os.isFile(dataRoot / "sessions" / "_index.json") then
-              try
-                RecallEngine.update(dataRoot, source = "apply", rebuild = false)
-                true
-              catch case _: Throwable => false
-            else false
-
-          Right(
-            ApplyResult(
-              dryRun = false,
-              createdCount = toCreate.size,
-              overwrittenCount = toOverwrite.size,
-              skippedIdempotentCount = skippedIdempotent.size,
-              conflicts = Nil,
-              backupDir = usedBackupDir,
-              reboundProjects = reboundProjects,
-              secretsRestoredCount = secretsRestoredCount,
-              recallUpdated = recallUpdated
-            )
-          )
-        catch
-          case e: Exception =>
-            rollback(createdFiles.toList, backedUpFiles.toList)
-            Left(s"Apply failed and rolled back cleanly: ${e.getMessage}")
-      catch case e: Exception => Left(s"stand apply failed: ${e.getMessage}")
-      finally
-        try os.remove.all(stageDir) catch case _: Throwable => ()
+        )
+      catch
+        case e: Exception =>
+          rollback(createdFiles.toList, backedUpFiles.toList)
+          Left(s"Apply failed and rolled back cleanly: ${e.getMessage}")
+    catch case e: Exception => Left(s"stand apply failed: ${e.getMessage}")
+    finally
+      try os.remove.all(stageDir)
+      catch case _: Throwable => ()
 
   private def decryptWithRetries(
     encBytes: Array[Byte],
@@ -411,7 +419,7 @@ object HostMigrationApply:
               try
                 SecretsCrypto.decrypt(encBytes, passChars, meta, decStage) match
                   case Right(files) => return Right(files)
-                  case Left(err)    => lastErr = err
+                  case Left(err) => lastErr = err
               finally Arrays.fill(passChars, '\u0000')
           attempt += 1
         Left(lastErr)
@@ -425,12 +433,13 @@ object HostMigrationApply:
 
       relPaths.filter(_.startsWith("secrets/")).collectFirst {
         case rel if {
-          val p = decStage / os.RelPath(rel)
-          if os.isFile(p) then
-            CredentialFileAcl.restrict(p.toNIO)
-            CredentialFileAcl.isWindows(CredentialFileAcl.currentOsName) && !CredentialFileAcl.windowsTight(p.toNIO)
-          else false
-        } => s"Staged secret failed Windows ACL tightening check: $rel"
+              val p = decStage / os.RelPath(rel)
+              if os.isFile(p) then
+                CredentialFileAcl.restrict(p.toNIO)
+                CredentialFileAcl.isWindows(CredentialFileAcl.currentOsName) && !CredentialFileAcl.windowsTight(p.toNIO)
+              else false
+            } =>
+          s"Staged secret failed Windows ACL tightening check: $rel"
       }
     catch case e: Exception => Some(s"Failed to tighten ACL on staged secrets: ${e.getMessage}")
 
@@ -503,7 +512,8 @@ object HostMigrationApply:
                 os.makeDir.all(backup / os.up)
                 Files.copy(pj.toNIO, backup.toNIO, StandardCopyOption.REPLACE_EXISTING)
                 backedUpFiles += ((pj, backup))
-              val updated = json.deepMerge(Json.obj("device" -> Json.fromString(targetDeviceId))).mapObject(_.remove("origin"))
+              val updated =
+                json.deepMerge(Json.obj("device" -> Json.fromString(targetDeviceId))).mapObject(_.remove("origin"))
               AtomicJson.writeSync(pj, updated.noSpaces)
               rebound += dir.last
           }
@@ -536,8 +546,7 @@ object HostMigrationApply:
           val alive =
             try java.lang.ProcessHandle.of(pid).map(_.isAlive).orElse(false)
             catch case _: Throwable => true
-          if alive then
-            Left(s"检测到目标数据目录仍有 Stand 正在运行（PID=$pid），请先退出后再执行导入")
+          if alive then Left(s"检测到目标数据目录仍有 Stand 正在运行（PID=$pid），请先退出后再执行导入")
           else Right(())
 
   private[migration] def checkAccountMatch(dataRoot: os.Path, manifest: Manifest): Either[(String, String), Unit] =
@@ -560,22 +569,22 @@ object HostMigrationApply:
               val machineRoot = RootLadder.machineRootOf(dataRoot)
               val isUnauthSubdir =
                 dataRoot.last == RootLadder.UnauthenticatedDirName &&
-                AccountRoot.readLayoutMarker(dataRoot / os.up).isDefined &&
-                AccountRoot.readPointer(dataRoot / os.up).isEmpty
+                  AccountRoot.readLayoutMarker(dataRoot / os.up).isDefined &&
+                  AccountRoot.readPointer(dataRoot / os.up).isEmpty
               val isAccountsV1Unauth =
                 AccountRoot.readLayoutMarker(machineRoot).isDefined &&
-                AccountRoot.readPointer(machineRoot).isEmpty
-              if isUnauthSubdir || isAccountsV1Unauth then
-                Left(("NOT_LOGGED_IN", "请先登录再导入"))
-              else
-                Right(())
+                  AccountRoot.readPointer(machineRoot).isEmpty
+              if isUnauthSubdir || isAccountsV1Unauth then Left(("NOT_LOGGED_IN", "请先登录再导入"))
+              else Right(())
 
   private def readDeviceIdReadOnly(dataRoot: os.Path): Option[String] =
     val p = dataRoot / "device.json"
     if !os.isFile(p) then None
     else
       try
-        io.circe.parser.parse(os.read(p)).toOption
+        io.circe.parser
+          .parse(os.read(p))
+          .toOption
           .flatMap(_.hcursor.get[String]("deviceId").toOption)
           .map(_.trim)
           .filter(_.nonEmpty)

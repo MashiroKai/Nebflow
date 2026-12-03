@@ -44,9 +44,9 @@ class BrowserToolsWireGrantE2ESpec extends CatsEffectSuite:
   private val originalRoot = PathUtil.dataRoot
   private var base: os.Path = os.pwd / "target" / "test-wire-grant-e2e"
 
-  /** provider key 文件路径（环境变量指向；值只在该文件，测试 JVM 自读）。 */
+  /** provider key 文件路径（系统属性指向；值只在该文件，测试 JVM 自读）。 */
   private def keyFile: Option[os.Path] =
-    sys.env.get("ZHIPU_KEY_FILE").map(_.trim).filter(_.nonEmpty).map(p => os.Path(p, os.pwd)).filter(os.exists)
+    sys.props.get("zhipu.key.file").map(_.trim).filter(_.nonEmpty).map(p => os.Path(p, os.pwd)).filter(os.exists)
 
   override def beforeAll(): Unit =
     base = os.temp.dir(prefix = "nb-wire-grant-e2e-")

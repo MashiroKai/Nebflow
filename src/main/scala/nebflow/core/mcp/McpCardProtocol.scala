@@ -27,6 +27,7 @@ object McpCardProtocol:
   private val EmailRegex = """^[^\s@]+@[^\s@]+\.[^\s@]+$""".r
 
   case class McpCardFieldOption(value: String, label: String)
+
   object McpCardFieldOption:
     given Codec[McpCardFieldOption] = io.circe.generic.semiauto.deriveCodec
 
@@ -43,7 +44,9 @@ object McpCardProtocol:
     min: Option[Double] = None,
     max: Option[Double] = None
   )
+
   object McpCardField:
+
     given Encoder[McpCardField] = Encoder.instance { f =>
       val base = JsonObject(
         "key" -> f.key.asJson,
@@ -60,6 +63,7 @@ object McpCardProtocol:
       val withMax = f.max.fold(withMin)(m => withMin.add("max", m.asJson))
       Json.fromJsonObject(withMax)
     }
+
     given Decoder[McpCardField] = Decoder.instance { c =>
       for
         key <- c.downField("key").as[String]
@@ -81,6 +85,7 @@ object McpCardProtocol:
     label: String,
     style: String = "secondary"
   )
+
   object McpCardAction:
     given Codec[McpCardAction] = io.circe.generic.semiauto.deriveCodec
 
@@ -101,6 +106,7 @@ object McpCardProtocol:
     def initialValues: Map[String, Json] = fields.map(f => f.key -> f.value).toMap
 
   object McpCardPayload:
+
     given Encoder[McpCardPayload] = Encoder.instance { p =>
       val obj = JsonObject(
         "protocolVersion" -> p.protocolVersion.asJson,
@@ -115,6 +121,7 @@ object McpCardProtocol:
       )
       Json.fromJsonObject(p.fallbackText.fold(obj)(ft => obj.add("fallbackText", ft.asJson)))
     }
+
     given Decoder[McpCardPayload] = Decoder.instance { c =>
       for
         pv <- c.downField("protocolVersion").as[Option[String]].map(_.getOrElse(ProtocolVersion))
@@ -124,14 +131,17 @@ object McpCardProtocol:
         rev <- c.downField("revision").as[Option[Int]].map(_.getOrElse(1))
         tSec <- c.downField("timeoutSec").as[Option[Long]].map(_.getOrElse(DefaultTimeoutSec))
         fields <- c.downField("fields").as[List[McpCardField]]
-        actions <- c.downField("actions").as[Option[List[McpCardAction]]].map(
-          _.getOrElse(
-            List(
-              McpCardAction("confirm", "确认", "primary"),
-              McpCardAction("cancel", "取消", "secondary")
+        actions <- c
+          .downField("actions")
+          .as[Option[List[McpCardAction]]]
+          .map(
+            _.getOrElse(
+              List(
+                McpCardAction("confirm", "确认", "primary"),
+                McpCardAction("cancel", "取消", "secondary")
+              )
             )
           )
-        )
         fallbackText <- c.downField("fallbackText").as[Option[String]]
       yield McpCardPayload(pv, cardId, cardType, title, rev, tSec, fields, actions, fallbackText)
     }
@@ -141,6 +151,7 @@ object McpCardProtocol:
     before: Json,
     after: Json
   )
+
   object McpCardDiffEntry:
     given Codec[McpCardDiffEntry] = io.circe.generic.semiauto.deriveCodec
 
@@ -148,6 +159,7 @@ object McpCardProtocol:
     changedCount: Int,
     fields: Map[String, McpCardDiffEntry]
   )
+
   object McpCardDiff:
     val empty: McpCardDiff = McpCardDiff(0, Map.empty)
     given Codec[McpCardDiff] = io.circe.generic.semiauto.deriveCodec
@@ -182,9 +194,13 @@ object McpCardProtocol:
       case Some(result) =>
         val isErr = result.hcursor.downField("isError").as[Boolean].getOrElse(false)
         val candidateJsonOpt: Option[Json] =
-          result.hcursor.downField("structuredContent").focus.filter(_.isObject)
+          result.hcursor
+            .downField("structuredContent")
+            .focus
+            .filter(_.isObject)
             .orElse {
-              if result.hcursor.downField("status").as[String].toOption.contains("pending_user_action") then Some(result)
+              if result.hcursor.downField("status").as[String].toOption.contains("pending_user_action") then
+                Some(result)
               else None
             }
             .orElse {
@@ -213,22 +229,17 @@ object McpCardProtocol:
 
   def validateCardJson(json: Json, fallbackText: Option[String] = None): Either[String, McpCardPayload] =
     val byteLen = json.noSpaces.getBytes(StandardCharsets.UTF_8).length
-    if byteLen > MaxPayloadBytes then
-      return Left(s"Card payload exceeds max size ($byteLen > $MaxPayloadBytes bytes)")
+    if byteLen > MaxPayloadBytes then return Left(s"Card payload exceeds max size ($byteLen > $MaxPayloadBytes bytes)")
 
     json.as[McpCardPayload] match
       case Left(err) => Left(s"Invalid card schema: ${err.message}")
       case Right(raw) =>
         val cardId = raw.cardId.trim
         val title = raw.title.trim
-        if cardId.isEmpty || cardId.length > 128 then
-          Left("cardId must be 1..128 non-empty characters")
-        else if title.isEmpty || title.length > 200 then
-          Left("title must be 1..200 non-empty characters")
-        else if raw.fields.isEmpty || raw.fields.size > MaxFields then
-          Left(s"fields must contain 1..$MaxFields items")
-        else if raw.fields.map(_.key).distinct.size != raw.fields.size then
-          Left("fields contain duplicate keys")
+        if cardId.isEmpty || cardId.length > 128 then Left("cardId must be 1..128 non-empty characters")
+        else if title.isEmpty || title.length > 200 then Left("title must be 1..200 non-empty characters")
+        else if raw.fields.isEmpty || raw.fields.size > MaxFields then Left(s"fields must contain 1..$MaxFields items")
+        else if raw.fields.map(_.key).distinct.size != raw.fields.size then Left("fields contain duplicate keys")
         else
           val fieldErrors = raw.fields.flatMap(validateFieldSpec)
           if fieldErrors.nonEmpty then Left(fieldErrors.head)
@@ -267,41 +278,41 @@ object McpCardProtocol:
     submittedValues: Map[String, Json],
     decision: String
   ): Either[String, (Map[String, Json], McpCardDiff)] =
-    if !SupportedDecisions.contains(decision) then
-      Left(s"Unsupported decision: $decision")
-    else if decision != "confirm" then
-      Right((card.initialValues, McpCardDiff.empty))
+    if !SupportedDecisions.contains(decision) then Left(s"Unsupported decision: $decision")
+    else if decision != "confirm" then Right((card.initialValues, McpCardDiff.empty))
     else
       val initAcc: Either[String, (List[(String, Json)], Map[String, McpCardDiffEntry])] =
         Right((Nil, Map.empty))
-      card.fields.foldLeft(initAcc) { (accEither, field) =>
-        accEither.flatMap { case (pairs, diffEntries) =>
-          val candidateVal =
-            if !field.editable then field.value
-            else submittedValues.getOrElse(field.key, field.value)
-          validateFieldValue(field, candidateVal).map { normalizedVal =>
-            val nextPairs = (field.key -> normalizedVal) :: pairs
-            val nextDiff =
-              if normalizedVal != field.value then
-                diffEntries + (field.key -> McpCardDiffEntry("modified", field.value, normalizedVal))
-              else diffEntries
-            (nextPairs, nextDiff)
+      card.fields
+        .foldLeft(initAcc) { (accEither, field) =>
+          accEither.flatMap { case (pairs, diffEntries) =>
+            val candidateVal =
+              if !field.editable then field.value
+              else submittedValues.getOrElse(field.key, field.value)
+            validateFieldValue(field, candidateVal).map { normalizedVal =>
+              val nextPairs = (field.key -> normalizedVal) :: pairs
+              val nextDiff =
+                if normalizedVal != field.value then
+                  diffEntries + (field.key -> McpCardDiffEntry("modified", field.value, normalizedVal))
+                else diffEntries
+              (nextPairs, nextDiff)
+            }
           }
         }
-      }.flatMap { case (revPairs, diffEntries) =>
-        val finalMap = revPairs.reverse.toMap
-        val diff = McpCardDiff(diffEntries.size, diffEntries)
-        val totalBytes = Json.fromJsonObject(JsonObject.fromMap(finalMap)).noSpaces.getBytes(StandardCharsets.UTF_8).length +
-          diff.asJson.noSpaces.getBytes(StandardCharsets.UTF_8).length
-        if totalBytes > MaxPayloadBytes then
-          Left(s"Final values and diff exceed max payload size ($totalBytes > $MaxPayloadBytes bytes)")
-        else Right((finalMap, diff))
-      }
+        .flatMap { case (revPairs, diffEntries) =>
+          val finalMap = revPairs.reverse.toMap
+          val diff = McpCardDiff(diffEntries.size, diffEntries)
+          val totalBytes =
+            Json.fromJsonObject(JsonObject.fromMap(finalMap)).noSpaces.getBytes(StandardCharsets.UTF_8).length +
+              diff.asJson.noSpaces.getBytes(StandardCharsets.UTF_8).length
+          if totalBytes > MaxPayloadBytes then
+            Left(s"Final values and diff exceed max payload size ($totalBytes > $MaxPayloadBytes bytes)")
+          else Right((finalMap, diff))
+        }
 
   def validateFieldValue(field: McpCardField, value: Json): Either[String, Json] =
     val bytes = value.noSpaces.getBytes(StandardCharsets.UTF_8).length
-    if bytes > MaxFieldValueBytes then
-      return Left(s"字段「${field.label}」内容过大（超过 ${MaxFieldValueBytes / 1024} KiB）")
+    if bytes > MaxFieldValueBytes then return Left(s"字段「${field.label}」内容过大（超过 ${MaxFieldValueBytes / 1024} KiB）")
 
     field.`type` match
       case "text" | "textarea" =>

@@ -2,7 +2,17 @@ package nebflow.llm
 
 import cats.effect.IO
 import munit.CatsEffectSuite
-import nebflow.net.{DefaultNetLayer, Fallback, Leg, LegKind, NetLayerDiagnostics, ProxyEndpoint, ProxyResolver, Route, StreamPolicy}
+import nebflow.net.{
+  DefaultNetLayer,
+  Fallback,
+  Leg,
+  LegKind,
+  NetLayerDiagnostics,
+  ProxyEndpoint,
+  ProxyResolver,
+  Route,
+  StreamPolicy
+}
 import nebflow.shared.{ConnectionEvent, ConnectionEventLog, DirectProxyFallback}
 
 import java.net.{ConnectException, InetSocketAddress, Proxy, ProxySelector, SocketAddress, URI}
@@ -90,7 +100,9 @@ class LlmFallbackEquivalenceSpec extends CatsEffectSuite:
     yield ()
   }
 
-  test("divergence when no proxy is available: LlmInterface stays inactive while DefaultNetLayer emits no-proxy-resolved") {
+  test(
+    "divergence when no proxy is available: LlmInterface stays inactive while DefaultNetLayer emits no-proxy-resolved"
+  ) {
     val layerLog = new ConnectionEventLog(() => System.currentTimeMillis(), _ => ())
     val layer = DefaultNetLayer(
       resolver = new ProxyResolver:
@@ -146,7 +158,11 @@ class LlmFallbackEquivalenceSpec extends CatsEffectSuite:
     yield
       val lines = ConnectionEventLog.current.recentLines(64)
       assert(lines.exists(l => l.contains("layer=llm") && l.contains("reason=proxy-failover")))
-      assert(lines.exists(l => l.contains("layer=llm") && l.contains("reason=direct-restored") && l.contains("detail=direct-success")))
+      assert(
+        lines.exists(l =>
+          l.contains("layer=llm") && l.contains("reason=direct-restored") && l.contains("detail=direct-success")
+        )
+      )
     action.guarantee(IO {
       LlmInterface.llmProxyFallback.recordSuccess()
       LlmInterface.llmProxyFallback.consumeCooldownExpiry()

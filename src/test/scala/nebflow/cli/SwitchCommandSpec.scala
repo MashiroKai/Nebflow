@@ -8,9 +8,7 @@ import nebflow.shared.PathUtil
 import java.nio.file.Files
 import scala.collection.mutable.ListBuffer
 
-/**
- * 步骤 2 测试：`stand switch` 显式切号流程 + 后台任务拦截 + 每步失败回退到未登录层。
- */
+/** 步骤 2 测试：`stand switch` 显式切号流程 + 后台任务拦截 + 每步失败回退到未登录层。 */
 class SwitchCommandSpec extends munit.FunSuite:
 
   private val AcctA = ActiveAccount("sub-a", "a@example.com", "2026-12-02T00:00:00Z")

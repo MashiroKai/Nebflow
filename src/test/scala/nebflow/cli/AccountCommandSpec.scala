@@ -77,11 +77,15 @@ class AccountCommandSpec extends munit.FunSuite:
     try
       PathUtil.setMachineRoot(temp)
       PathUtil.setDataRoot(temp)
-      os.write(temp / "stand.json", """{"port": 16138}""")
+      os.write(PathUtil.configJsonWritePath(temp), """{"port": 16138}""")
       AccountRoot.writeLayoutMarker(temp)
 
       // 新名：可用且无弃用提示（负控）
-      val newRes = AccountCommand.subcommands.find(_.name == "migrate").get.run(CliContext.offline(Map("json" -> "true"))).unsafeRunSync()
+      val newRes = AccountCommand.subcommands
+        .find(_.name == "migrate")
+        .get
+        .run(CliContext.offline(Map("json" -> "true")))
+        .unsafeRunSync()
       newRes match
         case CliResult.Json(j) =>
           assertEquals(j.hcursor.downField("alreadyMigrated").as[Boolean], Right(true))

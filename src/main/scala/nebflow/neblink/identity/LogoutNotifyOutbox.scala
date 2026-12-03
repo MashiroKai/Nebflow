@@ -274,7 +274,9 @@ object LogoutNotifyOutbox:
           }
       }
       .handleErrorWith { err =>
-        logger.warn(s"logout uplink drainIfConnected failed (entries kept on disk): ${err.getMessage}").as(DrainReport())
+        logger
+          .warn(s"logout uplink drainIfConnected failed (entries kept on disk): ${err.getMessage}")
+          .as(DrainReport())
       }
 
   /** 清空（运维/spec 用；正常路径绝不调用 —— 零删除纪律）。 */

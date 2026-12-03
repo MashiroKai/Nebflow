@@ -98,15 +98,42 @@ const POLL_ALLOW = [
 ];
 
 function stripComments(source, { keepAllow = true } = {}) {
-  // Line comments first (preserving perf-allow markers when asked), then block comments.
-  let out = source.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
-  out = out.split('\n').map((line) => {
-    const i = line.indexOf('//');
-    if (i < 0) return line;
-    const tail = line.slice(i);
-    if (keepAllow && /perf-allow:/.test(tail)) return line;
-    return line.slice(0, i);
-  }).join('\n');
+  // Single-pass lexical scan: preserve string literals ("..." and """...""") so
+  // `/*` or `//` inside strings or inside `//` line comments (e.g. glob `/*/`)
+  // cannot pair with a distant `*/` and swallow live Scala code.
+  let out = '';
+  let i = 0;
+  const n = source.length;
+  while (i < n) {
+    if (source.startsWith('"""', i)) {
+      const end = source.indexOf('"""', i + 3);
+      const stop = end < 0 ? n : end + 3;
+      out += source.slice(i, stop);
+      i = stop;
+    } else if (source[i] === '"') {
+      let j = i + 1;
+      while (j < n && source[j] !== '\n') {
+        if (source[j] === '\\') { j += 2; continue; }
+        if (source[j] === '"') { j++; break; }
+        j++;
+      }
+      out += source.slice(i, j);
+      i = j;
+    } else if (source[i] === '/' && source[i + 1] === '/') {
+      const nl = source.indexOf('\n', i);
+      const stop = nl < 0 ? n : nl;
+      const comment = source.slice(i, stop);
+      out += (keepAllow && /perf-allow:/.test(comment)) ? comment : ' '.repeat(comment.length);
+      i = stop;
+    } else if (source[i] === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2);
+      const stop = end < 0 ? n : end + 2;
+      out += source.slice(i, stop).replace(/[^\n]/g, ' ');
+      i = stop;
+    } else {
+      out += source[i++];
+    }
+  }
   return out;
 }
 

@@ -353,7 +353,11 @@ object BrowserSessions:
     readRecord(home, name).filter(isLive).map(rec => CdpConnection.pageTargets(rec.port)).getOrElse(Nil)
 
   /** Fixed, read-only query; caller must hold the request's input lease. */
-  private[nebflow] def takeoverElements(name: String, request: String, tabId: Option[String] = None): Either[String, Json] =
+  private[nebflow] def takeoverElements(
+    name: String,
+    request: String,
+    tabId: Option[String] = None
+  ): Either[String, Json] =
     takeoverElementsWith(takeoverRegistry, name, request)(page =>
       evalValue(takeoverPage(page, tabId), takeoverElementsExpression)
     )

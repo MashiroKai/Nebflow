@@ -144,6 +144,7 @@ object ResumeHandoff:
     rollbackSummary: Option[String] = None,
     rollbackResult: Option[RollbackResult] = None
   ):
+
     /** True when the rolled-back transcript ends at a User/ToolResult boundary and can re-issue the model call directly. */
     def continueFromBoundary: Boolean =
       injectBlocks.isEmpty && transcript.lastOption.exists(_.role == MessageRole.User)
@@ -213,7 +214,7 @@ object ResumeHandoff:
   private def isTruncatedToolText(raw: String): Boolean =
     val t = raw.trim
     (t.startsWith("{\"type\":\"tool_use\"") || t.startsWith("{\"tool_use\"")) && !t.endsWith("}") ||
-      (t.startsWith("<tool_call>") && !t.endsWith("</tool_call>"))
+    (t.startsWith("<tool_call>") && !t.endsWith("</tool_call>"))
 
   private def incompleteAssistantReason(msg: Message): Option[String] =
     if msg.role != MessageRole.Assistant then None
@@ -227,19 +228,19 @@ object ResumeHandoff:
           if blocks.isEmpty then Some("incomplete-assistant-message")
           else if blocks.exists {
               case u: ContentBlock.ToolUse => isTruncatedToolUse(u)
-              case _                       => false
+              case _ => false
             }
           then Some("truncated-tool-json")
           else if blocks.exists {
               case ContentBlock.Text(t) => isTruncatedToolText(t)
-              case _                    => false
+              case _ => false
             }
           then Some("truncated-tool-json")
           else
             val hasToolUse = blocks.exists(_.isInstanceOf[ContentBlock.ToolUse])
             val hasNonEmptyText = blocks.exists {
               case ContentBlock.Text(t) => t.trim.nonEmpty
-              case _                    => false
+              case _ => false
             }
             if !hasToolUse && !hasNonEmptyText then Some("incomplete-assistant-message")
             else None
@@ -276,8 +277,7 @@ object ResumeHandoff:
    * 边界之后的不完整助手消息、截断的工具调用 JSON、悬空工具调用、部分完成的工具批一律去掉。
    */
   def rollbackToNormalBoundary(messages: List[Message]): RollbackResult =
-    if messages.isEmpty then
-      RollbackResult(Nil, Nil, "empty", "", -1, "empty:-1")
+    if messages.isEmpty then RollbackResult(Nil, Nil, "empty", "", -1, "empty:-1")
     else
       val n = messages.size
       var i = 0
@@ -299,7 +299,7 @@ object ResumeHandoff:
               case None =>
                 val toolUses = msg.content match
                   case Right(blocks) => blocks.collect { case u: ContentBlock.ToolUse => u }
-                  case Left(_)       => Nil
+                  case Left(_) => Nil
                 if toolUses.isEmpty then
                   lastNormalIdx = i
                   i += 1
@@ -366,7 +366,15 @@ object ResumeHandoff:
               AtomicJson.writeSync(file, reset.asJson.spaces2)
           }
       }.handleErrorWith(_ => IO.unit)
-        .as(RollbackOutcome(recorded = false, attempt = 0, maxAttempts = maxAttempts, limitExceeded = false, evidencePath = None))
+        .as(
+          RollbackOutcome(
+            recorded = false,
+            attempt = 0,
+            maxAttempts = maxAttempts,
+            limitExceeded = false,
+            evidencePath = None
+          )
+        )
     else
       IO.blocking {
         val dir = file / os.up

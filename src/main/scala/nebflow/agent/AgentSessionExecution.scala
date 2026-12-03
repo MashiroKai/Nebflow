@@ -1244,19 +1244,18 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // 未归槽（mode 缺席/不识别）⇒ slotChainOf 返回 None ⇒ 原样走钉链/base；
             // 可读原因由 ModelRoles 单点记 WARN（兜底不许吞真信息）。组合序未动。
             // 统一模型层（P1）：组合序只在 ModelDecision.composeAgentModel 出现一次。
-            agentModel =
-              botRecordOpt match
-                case Some(bot) if bot.modelRef.exists(_.trim.nonEmpty) =>
-                  BotIdentityResolver.resolveBotModel(bot, freshDef.model)
-                case _ =>
-                  nebflow.llm.ModelDecision
-                    .composeAgentModel(
-                      stateForLlm.sessionId,
-                      nebflow.core.delegate.DelegateRegistry.rawModeOf(stateForLlm.sessionId),
-                      freshDef.model,
-                      effectivePin
-                    )
-                    ._1,
+            agentModel = botRecordOpt match
+              case Some(bot) if bot.modelRef.exists(_.trim.nonEmpty) =>
+                BotIdentityResolver.resolveBotModel(bot, freshDef.model)
+              case _ =>
+                nebflow.llm.ModelDecision
+                  .composeAgentModel(
+                    stateForLlm.sessionId,
+                    nebflow.core.delegate.DelegateRegistry.rawModeOf(stateForLlm.sessionId),
+                    freshDef.model,
+                    effectivePin
+                  )
+                  ._1,
             // 派发钉链剔除账本（缺陷批 2026-11-06）：spawn 时因满载被链首扫描剔出的
             // 候选连原因随请求下发——进候选账本 seeded 层。没有它，这些候选既不在链上
             // 也没有原因 ⇒ `SILENTLY EXCLUDED`（现网实证 UTSC/glm-5.3-flash）。缺省 Nil。
@@ -1264,9 +1263,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // WebSearch P0: housekeeping turns (compact/ask) opt out of
             // provider-native search injection — a server-side search tool
             // must never leak into summarization loops.
-            searchAllowed =
-              botRecordOpt.isEmpty &&
-                !(isCompactTurn || isAskTurn || sessionIdOpt.exists(resources.protectedExecutions.contains)),
+            searchAllowed = botRecordOpt.isEmpty &&
+              !(isCompactTurn || isAskTurn || sessionIdOpt.exists(resources.protectedExecutions.contains)),
             requestId = Some(llmRequestId),
             ruleContext = nebflow.llm.ModelDecision.ruleContext(
               stateForLlm.session.ruleKind,
@@ -1607,8 +1605,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         else IO.unit
       normalizedCalls <- result.toolCalls.traverse { call =>
         val sid = state.sessionId.getOrElse("")
-        val isAsk = nebflow.core.ask.AskSessions.isAskSession(sid) && !sessionIdOpt.exists(resources.protectedExecutions.contains)
-        val isAskEdit = isAsk && (call.name == "ask_edit" || call.name == "ask_write") && allowedTools.contains(call.name)
+        val isAsk =
+          nebflow.core.ask.AskSessions.isAskSession(sid) && !sessionIdOpt.exists(resources.protectedExecutions.contains)
+        val isAskEdit =
+          isAsk && (call.name == "ask_edit" || call.name == "ask_write") && allowedTools.contains(call.name)
         val isPlainEditInAsk = isAsk && (call.name == "Edit" || call.name == "Write") &&
           allowedTools.contains(if call.name == "Edit" then "ask_edit" else "ask_write")
         if !isAskEdit && !isPlainEditInAsk then IO.pure(call)
@@ -1652,7 +1652,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       val hasNonEmptyOldStr =
                         call.name != "Edit" || call.input("old_string").flatMap(_.asString).exists(_.nonEmpty)
                       effective.isEmpty && binding.device.isEmpty && hasNonEmptyOldStr &&
-                        nebflow.core.ask.AskPathBoundary.isBoundDocument(binding.file, targetPath)
+                      nebflow.core.ask.AskPathBoundary.isBoundDocument(binding.file, targetPath)
                     } =>
                   val rename =
                     if call.name == "Edit" then

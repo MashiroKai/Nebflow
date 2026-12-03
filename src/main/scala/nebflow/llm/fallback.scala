@@ -490,7 +490,9 @@ object Fallback:
             ErrorPermanence.Transient,
             message = Some(fullErrorSummary(error))
           )
-        else if error.isInstanceOf[sttp.client4.SttpClientException.ReadException] || hasCause[java.io.EOFException](error) then
+        else if error
+            .isInstanceOf[sttp.client4.SttpClientException.ReadException] || hasCause[java.io.EOFException](error)
+        then
           ErrorClassification(
             FailoverReason.ConnectionReset,
             ErrorPermanence.Transient,

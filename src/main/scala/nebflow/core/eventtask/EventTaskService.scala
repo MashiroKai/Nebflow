@@ -88,7 +88,8 @@ class EventTaskService(
       }
       _ <- grouped.traverse_ {
         case (sid, single :: Nil) => fireSingle(sid, single, now)
-        case (sid, many) if many.size >= 2 => fireMergedGroup(sid, many.sortBy(t => (t.nextTriggerAt.getOrElse(0L), t.id)), now)
+        case (sid, many) if many.size >= 2 =>
+          fireMergedGroup(sid, many.sortBy(t => (t.nextTriggerAt.getOrElse(0L), t.id)), now)
         case _ => IO.unit
       }
     yield ()
@@ -114,9 +115,14 @@ class EventTaskService(
             val updatedTask = task.copy(triggerSpec = updatedSpec, updatedAt = now)
             val saveState =
               if outcome.nextState != c.conditionState then
-                store.updateById(task.id)(cur => cur.copy(triggerSpec = cur.triggerSpec match
-                  case cc: EventTriggerSpec.Conditional => cc.copy(conditionState = outcome.nextState)
-                  case other => other, updatedAt = now)).void
+                store
+                  .updateById(task.id) { cur =>
+                    val nextSpec = cur.triggerSpec match
+                      case cc: EventTriggerSpec.Conditional => cc.copy(conditionState = outcome.nextState)
+                      case other => other
+                    cur.copy(triggerSpec = nextSpec, updatedAt = now)
+                  }
+                  .void
               else IO.unit
             saveState.as((updatedTask, outcome.verdict == ConditionVerdict.Met))
           }
@@ -132,35 +138,41 @@ class EventTaskService(
         c.repeat.filter(nextPeriodMs(_).isDefined) match
           case Some(r) =>
             val next = snapNextTrigger(c.nextCheckAt, r, now)
-            store.updateById(task.id) { cur =>
-              cur.copy(
-                nextTriggerAt = Some(next),
-                triggerSpec = c.copy(nextCheckAt = next),
-                updatedAt = now,
-                revision = cur.revision + 1
-              )
-            }.void *> logger.info(s"Condition unmet for ${task.id} ($r) — skipped to ${formatTime(next)}")
-          case None =>
-            if now - task.createdAt > ConditionWatcherTtlMs then
-              store.updateById(task.id) { cur =>
-                cur.copy(
-                  status = EventTaskStatus.Paused,
-                  lastResultSummary = Some("连续 24 小时未满足，已自动暂停"),
-                  updatedAt = now,
-                  revision = cur.revision + 1
-                )
-              }.void *>
-                logger.warn(s"Condition watcher ${task.id} unmet >24h — auto-PAUSED")
-            else
-              val next = now + math.max(1000L, c.intervalMs.min(ConditionRetryMs))
-              store.updateById(task.id) { cur =>
+            store
+              .updateById(task.id) { cur =>
                 cur.copy(
                   nextTriggerAt = Some(next),
                   triggerSpec = c.copy(nextCheckAt = next),
                   updatedAt = now,
                   revision = cur.revision + 1
                 )
-              }.void *> logger.info(s"Condition unmet for ${task.id} — re-check at ${formatTime(next)}")
+              }
+              .void *> logger.info(s"Condition unmet for ${task.id} ($r) — skipped to ${formatTime(next)}")
+          case None =>
+            if now - task.createdAt > ConditionWatcherTtlMs then
+              store
+                .updateById(task.id) { cur =>
+                  cur.copy(
+                    status = EventTaskStatus.Paused,
+                    lastResultSummary = Some("连续 24 小时未满足，已自动暂停"),
+                    updatedAt = now,
+                    revision = cur.revision + 1
+                  )
+                }
+                .void *>
+                logger.warn(s"Condition watcher ${task.id} unmet >24h — auto-PAUSED")
+            else
+              val next = now + math.max(1000L, c.intervalMs.min(ConditionRetryMs))
+              store
+                .updateById(task.id) { cur =>
+                  cur.copy(
+                    nextTriggerAt = Some(next),
+                    triggerSpec = c.copy(nextCheckAt = next),
+                    updatedAt = now,
+                    revision = cur.revision + 1
+                  )
+                }
+                .void *> logger.info(s"Condition unmet for ${task.id} — re-check at ${formatTime(next)}")
       case _ => IO.unit
 
   /**
@@ -172,9 +184,11 @@ class EventTaskService(
     else
       val candidateIds = candidates.map(_.id).toSet
       for
-        idleMap <- candidates.traverse { t =>
-          checkIdleStreak(t, now).map(res => t.id -> res)
-        }.map(_.toMap)
+        idleMap <- candidates
+          .traverse { t =>
+            checkIdleStreak(t, now).map(res => t.id -> res)
+          }
+          .map(_.toMap)
         claimed <- store.mutateAll { all =>
           val claimedBuf = scala.collection.mutable.ListBuffer.empty[EventTask]
           val nextAll = all.map { t =>
@@ -278,14 +292,17 @@ class EventTaskService(
       task.lastFiredAt match
         case None => IO.pure((None, false))
         case Some(since) =>
-          SessionToolActivity.idleSince(task.targetSessionId, since).map {
-            case Some(false) => (Some(0), false)
-            case Some(true) =>
-              val next = task.idleStreak + 1
-              val crossed = next >= IdleStreakThreshold
-              (Some(next), crossed)
-            case None => (None, false)
-          }.handleError(_ => (None, false))
+          SessionToolActivity
+            .idleSince(task.targetSessionId, since)
+            .map {
+              case Some(false) => (Some(0), false)
+              case Some(true) =>
+                val next = task.idleStreak + 1
+                val crossed = next >= IdleStreakThreshold
+                (Some(next), crossed)
+              case None => (None, false)
+            }
+            .handleError(_ => (None, false))
 
   private def resolveSession(sessionId: String): IO[String] =
     sessionStore.getSessionMeta(sessionId).flatMap {
@@ -318,10 +335,12 @@ class EventTaskService(
     injectAndBroadcast(resolvedSessionId, payload, event, meta, now)
 
   private def fireMergedGroup(resolvedSessionId: String, tasks: List[EventTask], now: Long): IO[Unit] =
-    val body = tasks.zipWithIndex.map { case (t, idx) =>
-      val note = catchupNote(t, now)
-      s"${idx + 1}. [${t.kind.wire}] ${t.title}$note\n${t.content}"
-    }.mkString("\n\n")
+    val body = tasks.zipWithIndex
+      .map { case (t, idx) =>
+        val note = catchupNote(t, now)
+        s"${idx + 1}. [${t.kind.wire}] ${t.title}$note\n${t.content}"
+      }
+      .mkString("\n\n")
     val payload = s"[事件任务合并触发 · ${tasks.size} 项]\n$body"
     val meta = Json.obj(
       "taskIds" -> tasks.map(_.id).asJson,

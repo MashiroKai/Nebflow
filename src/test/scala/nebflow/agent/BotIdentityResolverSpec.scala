@@ -48,7 +48,9 @@ class BotIdentityResolverSpec extends FunSuite:
     assertEquals(unconfigured, globalDefault)
   }
 
-  test("Bot tool set is empty by default and exposes only authorized SessionPluginMounts tools (with negative control)") {
+  test(
+    "Bot tool set is empty by default and exposes only authorized SessionPluginMounts tools (with negative control)"
+  ) {
     val sid = s"bot-sess-test-${java.util.UUID.randomUUID()}"
     val registered = Set(
       "Bash",
@@ -96,22 +98,34 @@ class BotIdentityResolverSpec extends FunSuite:
       assertEquals(granted, Set("mcp__plugin_cal_srv__list_events", "WebSearch"))
       // Unauthorized plugin and root tools must stay absent
       assert(!granted.contains("mcp__plugin_other_srv__secret_op"))
-      for rootTool <- List("Bash", "Read", "Write", "Delegate", "Mail", "TaskBoard", "AskUserQuestion", "Subagent", "request_plugin_mount") do
-        assert(!granted.contains(rootTool), s"Root tool '$rootTool' leaked into Bot tool set")
+      for rootTool <- List(
+          "Bash",
+          "Read",
+          "Write",
+          "Delegate",
+          "Mail",
+          "TaskBoard",
+          "AskUserQuestion",
+          "Subagent",
+          "request_plugin_mount"
+        )
+      do assert(!granted.contains(rootTool), s"Root tool '$rootTool' leaked into Bot tool set")
 
       // Negative control: revoking "cal" authorization removes its tools immediately
       val revoked = BotIdentityResolver.buildBotAllowedToolSet(Some(sid), Set.empty, registered)
       assertEquals(revoked, Set.empty[String])
-    finally
-      SessionPluginMounts.closeSession(sid)
+    finally SessionPluginMounts.closeSession(sid)
   }
 
-  test("resolveForSession resolves BotRecord for sessionKind=bot and returns None on missing record or non-bot session") {
+  test(
+    "resolveForSession resolves BotRecord for sessionKind=bot and returns None on missing record or non-bot session"
+  ) {
     val dir = os.temp.dir()
     try
       val sessionStore = new SessionStore(dir / "sessions", dir / "tasks")
       val botStore = new BotStore(dir / "bots.json")
-      val bot = botStore.create(name = "Helper", intro = "Helps", sessionId = Some("bot-sess-1")).unsafeRunSync().toOption.get
+      val bot =
+        botStore.create(name = "Helper", intro = "Helps", sessionId = Some("bot-sess-1")).unsafeRunSync().toOption.get
 
       sessionStore.getOrCreateSession(bot.sessionId, bot.name, sessionKind = Some("bot")).unsafeRunSync()
       sessionStore.getOrCreateSession("main-sess", "Main", sessionKind = None).unsafeRunSync()

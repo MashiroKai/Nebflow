@@ -94,13 +94,13 @@ class NeblinkPresenceRecoveryLedgerSpec extends CatsEffectSuite:
       try
         os.remove.all(os.Path(tmpRoot, os.pwd))
         removed = true
-      catch case _: Exception => Thread.sleep(200)
+      catch case _: Exception => java.util.concurrent.locks.LockSupport.parkNanos(200_000_000L)
     super.afterEach(context)
 
-  // ===== 证据落盘（仅当 NB_RECOVERY_EVIDENCE_ROOT 设置；对照跑取数用） =====
+  // ===== 证据落盘（仅当 nb.recovery.evidenceRoot 设置；对照跑取数用） =====
 
   private def ev(scenario: String, event: String, kvs: (String, String)*): Unit =
-    sys.env.get("NB_RECOVERY_EVIDENCE_ROOT") match
+    sys.props.get("nb.recovery.evidenceRoot") match
       case None => ()
       case Some(root) =>
         try
@@ -654,7 +654,7 @@ class NeblinkPresenceRecoveryLedgerSpec extends CatsEffectSuite:
     var legs = 0
     var last = ps.dialStatus(deviceId).map(_.atMs).getOrElse(0L)
     while System.currentTimeMillis() < deadline do
-      Thread.sleep(100)
+      java.util.concurrent.locks.LockSupport.parkNanos(100_000_000L)
       val cur = ps.dialStatus(deviceId).map(_.atMs).getOrElse(0L)
       if cur > last then
         legs += 1

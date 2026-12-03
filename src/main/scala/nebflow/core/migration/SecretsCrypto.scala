@@ -61,7 +61,8 @@ object SecretsCrypto:
       catch case e: Exception => Left(s"Secrets encryption failed: ${e.getMessage}")
       finally
         if keyBytes != null then Arrays.fill(keyBytes, 0.toByte)
-        try os.remove(tmpTar) catch case _: Throwable => ()
+        try os.remove(tmpTar)
+        catch case _: Throwable => ()
 
   def decrypt(
     encBytes: Array[Byte],
@@ -94,7 +95,8 @@ object SecretsCrypto:
           Left(s"Secrets decryption failed: ${e.getMessage}")
       finally
         if keyBytes != null then Arrays.fill(keyBytes, 0.toByte)
-        try os.remove(tmpTar) catch case _: Throwable => ()
+        try os.remove(tmpTar)
+        catch case _: Throwable => ()
 
   private def deriveKey(passphrase: Array[Char], salt: Array[Byte], iterations: Int): Array[Byte] =
     val spec = new PBEKeySpec(passphrase, salt, iterations, KeyBits)

@@ -29,13 +29,14 @@ class ApplyChannelE2ESpec extends munit.FunSuite:
   override def munitTimeout: scala.concurrent.duration.FiniteDuration =
     scala.concurrent.duration.FiniteDuration(8, scala.concurrent.duration.MINUTES)
 
-  private val Port = 39241
+  private lazy val Port: Int =
+    scala.util.Using.resource(new java.net.ServerSocket(0))(_.getLocalPort)
   private val Brand = "applyfixes"
 
-  private def smokeEnabled: Boolean = sys.env.get("STAND_HOST_SMOKE").contains("1")
+  private def smokeEnabled: Boolean = sys.props.get("stand.host.smoke").contains("1")
 
   private def jarPath: Option[String] =
-    sys.env.get("APPLY_E2E_JAR").map(_.trim).filter(p => p.nonEmpty && os.exists(os.Path(p, os.pwd)))
+    sys.props.get("apply.e2e.jar").map(_.trim).filter(p => p.nonEmpty && os.exists(os.Path(p, os.pwd)))
   private def isWindows: Boolean = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
 
   /** 端口监听者（netstat 反查；与本批 GetListenerPid 同口径）。 */
@@ -70,7 +71,7 @@ class ApplyChannelE2ESpec extends munit.FunSuite:
     val dl = System.currentTimeMillis() + budgetSec * 1000L
     var hit = pred
     while !hit && System.currentTimeMillis() < dl do
-      Thread.sleep(1000L)
+      java.util.concurrent.locks.LockSupport.parkNanos(1_000_000_000L)
       hit = pred
     assert(hit, s"$label: budget ${budgetSec}s exceeded")
     hit
