@@ -44,6 +44,10 @@ trait AskContextSources:
   /** 文件 stat 读数（触发源②：文件版本变化 = mtime+size，§3.3）。缺文件 = None。 */
   def fileStat(absPath: String): IO[Option[(Long, Long)]]
 
+  def remoteFileStat(device: String, path: String): IO[Option[(Long, Long)]] = IO.pure(None)
+
+  def remoteFileText(device: String, path: String): IO[Option[(String, Long, Long)]] = IO.pure(None)
+
   /** 文件全文 + (mtime, size)（版本化读数，§3.1 检索源①）。缺文件 = None。 */
   def fileText(absPath: String): IO[Option[(String, Long, Long)]]
 
@@ -74,9 +78,11 @@ object AskContextAssembler:
    * 问答——fail-open 语义与样张 ghost 行「上下文 = 三路」的自描述一致，缺路时
    * 来源标签如实缺）。
    */
-  def assemble(sources: AskContextSources, absPath: String, fileName: String, now: Long): IO[AssembledAskContext] =
-    val fileLeg = sources.fileText(absPath).attempt.map(_.toOption.flatten)
-    val graphLeg = sources.graphNeighbors(absPath).attempt.map(_.toOption.getOrElse(Nil))
+  def assemble(sources: AskContextSources, absPath: String, fileName: String, now: Long, device: Option[String] = None): IO[AssembledAskContext] =
+    val fileLeg = device match
+      case Some(d) => sources.remoteFileText(d, absPath).attempt.map(_.toOption.flatten)
+      case None => sources.fileText(absPath).attempt.map(_.toOption.flatten)
+    val graphLeg = if device.nonEmpty then IO.pure(Nil) else sources.graphNeighbors(absPath).attempt.map(_.toOption.getOrElse(Nil))
     val recallQuery = recallQueryFor(fileName)
     val recallLeg = sources.recallHits(recallQuery).attempt.map(_.toOption.getOrElse(Nil))
     val fpLeg = (sources.recallDbMtime, sources.graphVersion)

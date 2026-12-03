@@ -76,7 +76,8 @@ final case class AskEditReview(
   baseText: String,
   currentText: String,
   changes: List[AskEditChange],
-  updatedAt: Long
+  updatedAt: Long,
+  device: Option[String] = None
 ):
   def hunks: List[AskEditHunk] = AskEditReviews.hunksOf(baseText, currentText)
 
@@ -92,6 +93,12 @@ object AskEditReviews:
   val HunkMergeGap: Int = 2
 
   private val logger = NebflowLogger.forName("nebflow.ask.edits")
+
+  /** Device-aware remote Ask read/write delegate; installed by gateway with browse authorization. */
+  trait RemoteBindingIo:
+    def read(device: String, path: String): IO[Either[String, String]]
+    def write(device: String, path: String, content: String): IO[Either[String, Unit]]
+  @volatile var remoteBindingIo: Option[RemoteBindingIo] = None
 
   private val seq = new AtomicLong(0L)
   private val store = new ConcurrentHashMap[String, AskEditReview]().asScala
@@ -132,6 +139,7 @@ object AskEditReviews:
       def refuse(why: String, canonical: String = ""): Left[String, Capture] =
         refuseMsg(AskPathBoundary.refusal(why), canonical)
       if sid != binding.id then refuse("session does not own this binding")
+      else if binding.device.nonEmpty then Left("remote Ask capture requires device-scoped byte service")
       else
         AskPathBoundary.decideSync(binding.file, path) match
           case d if d.refused => refuseMsg(d.reason, d.canonical)
@@ -185,6 +193,18 @@ object AskEditReviews:
       java.nio.file.StandardCopyOption.ATOMIC_MOVE
     )
 
+  private def writeBinding(binding: AskBinding, path: String, content: String, lineSep: String): IO[Either[String, Unit]] =
+    binding.device match
+      case Some(device) => remoteBindingIo match
+        case Some(remote) => remote.write(device, path, content)
+        case None => IO.pure(Left("remote Ask write is unavailable; source was not changed"))
+      case None => IO.blocking {
+        try
+          writeAtomic(Path.of(path), content, lineSep)
+          Right(())
+        catch case NonFatal(e) => Left(s"could not write $path (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})")
+      }
+
   /**
    * 可审块表：difflib deltas → 相邻未变行 ≤ HunkMergeGap 并块。**确定性单源**
    * ——askEditApplied 推送与 resolve 重算同一函数，同输入必同输出（id 序
@@ -223,7 +243,8 @@ object AskEditReviews:
     tool: String,
     transform: String => Either[String, String]
   ): IO[Either[String, AskEditReview]] =
-    capture(sid, binding, path, tool).flatMap {
+    if binding.device.nonEmpty then IO.pure(Left("remote inline review is not available; use device-aware Edit/Write on the source pointer"))
+    else capture(sid, binding, path, tool).flatMap {
       case Left(why) => IO.pure(Left(why))
       case Right(cap) =>
         IO.blocking {
@@ -262,7 +283,8 @@ object AskEditReviews:
                         baseText = baseText,
                         currentText = newText,
                         changes = (chain :+ change).takeRight(MaxPendingChanges),
-                        updatedAt = change.createdAt
+                        updatedAt = change.createdAt,
+                        device = binding.device
                       )
                       store.update(sid, review)
                       logger.info(s"ask edit applied: ${change.id} -> ${cap.path}")
