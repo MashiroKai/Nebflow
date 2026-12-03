@@ -332,6 +332,14 @@ export const CHECKS = [
   // 待办选项闸（待办数据模型与命名规范批 2026-11-18，作者令「每个待办必须要有选项」）：
   // 源码级断言「写侧强制点在且先于创建 / 强制面只绑待办 / 媒体是引用且可多张」。
   nodeCheck('todo-options', 'check-todo-options', ['static']),
+  // 待办数据面帧级契约闸（todo-ui-v2 现行协议 = HumanTodo/EventTask；2026-12-03
+  // todo-tiles-verify 对表批登记，三连跑稳定后入档）：有状态 WS 夹具后端按
+  // WsTasksWorkspaceHandlers 的 HumanTodo handler 口径回帧，断言「帧 + 回执收敛」
+  // 完整闭环（首拉 listHumanTodos/listEventTasks / completeHumanTodo 乐观退场与
+  // uncomplete 回退 / updateHumanTodo 字段级 patch / createHumanTodo+deleteHumanTodo /
+  // 服务端回执收敛 / __seed 缝 / 显式拒绝出声）。帧名或选择器漂移即红。
+  { name: 'todo-store-backend', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/todo-store-backend.spec.mjs', '--workers=1'] },
   // Pop 文件卡乐观打开接线闸（pop-optimistic-canvas 批 2026-11-18）：tab-first 时序 /
   // 环单源 / 取消真 abort / 失败可见 / 缓存 / 禁静默回落 ——「先加载、后建 tab」的回归
   // 只有浏览器里看得见，故把不变量做成静态判据，扩进既有闸体系（不新起第二套）。
