@@ -2420,8 +2420,8 @@ async function bindItemSuite(browser, base) {
   await leg('WBI-7 unbind from the STATIC bound row (through the glass confirm) ⇒ default item view; recreate re-begins the QR behind the row', async () => {
     // The recreate leg must poll a FRESH scan face (WBI-5 consumed the global
     // `done`), and the real unbind stops the bridge — unregister the mock.
-    resetScanFace();
-    apiState.registered = {};
+    apiState.scan = { state: 'qr_ready', qrUrl: 'https://feishu.example/qr_connect/mock', userCode: 'MCCK-1234', failBegin: false, failSidecar: false, doneWrites: {} };
+    apiState.registered['weixin-ilink'] = false;
     // social-fix-confirm re-point: the bound card has NO expansion to collapse
     // (the old collapse-click is gone) — THIS click IS the unbind, straight
     // off the static row, and it routes through the shared glass confirm
@@ -2582,8 +2582,8 @@ async function bindItemSuite(browser, base) {
     // discipline), so the archived pill reads configuredNotLinked, and give
     // the recreate leg a FRESH scan face (this page's weixin legs consumed
     // the shared `done`).
-    apiState.registered = {};
-    resetScanFace();
+    apiState.registered.feishu = false;
+    apiState.scan = { state: 'qr_ready', qrUrl: 'https://feishu.example/qr_connect/mock', userCode: 'MCCK-1234', failBegin: false, failSidecar: false, doneWrites: {} };
     // social-fix-confirm re-point: the bound card has NO expansion — the old
     // leading expand click is gone; the unbind click comes straight off the
     // static row and routes through the shared glass confirm (WBI-9b pins the
@@ -3388,7 +3388,7 @@ async function sidecarGuideSuite(browser, base) {
   const text = await page.locator('.social-card[data-channel="weixin-ilink"]').innerText();
   const retryVisible = await page.locator('.social-card[data-channel="weixin-ilink"] [data-scan-retry]').isVisible();
   check('SAG-4 sidecar 缺席显示具体说明和重试入口',
-    text.includes('127.0.0.1:8787') && retryVisible, text);
+    text.includes('当前环境未检测到 Node.js') && text.includes('tools/weixin-sidecar/shim.mjs') && retryVisible, text);
   await shot(page, 'sidecar-missing-light');
   apiState.scan.failSidecar = false;
   await ctx.close();
