@@ -359,7 +359,7 @@ class TaskListToolSpec extends FunSuite:
   test("TaskList 不再挂注册表（taskunify 2026-09-24 退役：类保留供本 spec/插件引用）；schema 恰六 action（升级批：+log/show）"):
     // taskunify 批（registry.scala）：`TaskList`+`TaskBoard` 合并进统一台账 `Task`/`TaskInfo`，
     // 注册表**故意不挂**旧名 ⇒ 调用旧名走 AgentCore.RetiredToolGuides 迁移指引（error text
-    // only，非兼容壳）。本类保留（MultiEdit 先例：class kept for spec/plugin reference）。
+    // only，非兼容壳）。
     assert(!ToolRegistry.TOOL_MAP.contains("TaskList"), "registry 不再挂 TaskList（taskunify 退役）")
     val schema = TaskListTool.inputSchema
     val actions = schema("properties").get.asObject
