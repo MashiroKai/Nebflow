@@ -53,7 +53,7 @@ let failures = 0;
 // ── A-face: textual contract ────────────────────────────────────────────────
 let checked = 0;
 for (const file of [...walk(join(REPO, 'scripts')), ...walk(join(REPO, 'tests'))]) {
-  const rel = relative(REPO, file);
+  const rel = relative(REPO, file).replace(/\\/g, '/');
   let text;
   try { text = readFileSync(file, 'utf8'); } catch { continue; }
   if (!text.includes('stand-evidence')) continue;

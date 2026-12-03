@@ -153,7 +153,7 @@ The setup scripts read `font_list.txt`, check which fonts are already installed,
 |----------|-------------------|
 | macOS | `~/Library/Fonts/` |
 | Linux | `~/.local/share/fonts/` (then run `fc-cache -f`) |
-| Windows | `%LOCALAPPDATA%\Microsoft\Windows\Fonts` (per-user, no admin) |
+| Windows | `%LOCALAPPDATA%\Microsoft\Windows\Fonts` (per-user, no elevation required) |
 
 ### Manual Font Installation
 

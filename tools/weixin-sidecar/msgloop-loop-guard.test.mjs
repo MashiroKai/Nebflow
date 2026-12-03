@@ -89,7 +89,7 @@ const mentioned = (re) => lines.some((l) => re.test(l.text));
 
 const stop = startMsgLoop();
 // The live loop owns the account and is polling: that is the healthy baseline.
-const started = await waitFor(() => polls >= 2 && fs.existsSync(LOCK));
+const started = await waitFor(() => inboundLoopState().polls >= 2 && fs.existsSync(LOCK));
 assert.ok(started, "baseline: the loop must own the lock and poll (polls=" + polls + ")");
 const baselineState = inboundLoopState();
 assert.equal(baselineState.active, true, "LG3 baseline: the ledger reports the loop ACTIVE");

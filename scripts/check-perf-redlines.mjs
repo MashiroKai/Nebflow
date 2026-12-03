@@ -98,16 +98,16 @@ const POLL_ALLOW = [
 ];
 
 function stripComments(source, { keepAllow = true } = {}) {
-  // Line comments first (preserving perf-allow markers when asked), then block comments.
-  let out = source.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
-  out = out.split('\n').map((line) => {
-    const i = line.indexOf('//');
-    if (i < 0) return line;
-    const tail = line.slice(i);
-    if (keepAllow && /perf-allow:/.test(tail)) return line;
-    return line.slice(0, i);
-  }).join('\n');
-  return out;
+  // Single-pass scan: preserve string literals so "//" or "/*" inside strings or
+  // "/*" inside "//" line comments never swallow downstream code.
+  return source.replace(
+    /"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+    (m) => {
+      if (m.startsWith('"')) return m;
+      if (m.startsWith('//')) return keepAllow && /perf-allow:/.test(m) ? m : '';
+      return m.replace(/[^\n]/g, ' ');
+    }
+  );
 }
 
 async function scalaFiles(dir) {

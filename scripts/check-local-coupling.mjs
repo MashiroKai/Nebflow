@@ -308,6 +308,7 @@ for (const p of layers.STRICT) {
 // judgement call, never a convenience. This table can only drop a run-time DERIVED
 // token — it cannot reach the STRICT source of judgement (S1).
 const STOPWORDS = new Map([
+  ['admin', 'generic system default account name and product role vocabulary (collides with administration, AuthAdminRoutes, group role admin)'],
   ['runner', 'GitHub Actions runner account — CI sets HOME=/home/runner'],
   ['home', 'generic path segment'],
   ['host', 'generic word'],
@@ -518,7 +519,7 @@ function listFiles(root) {
         if (e.name === '.git' || e.name === 'node_modules' || e.name === 'target') continue;
         const abs = join(dir, e.name);
         if (e.isDirectory()) walk(abs);
-        else if (e.isFile()) out.push(relative(root, abs));
+        else if (e.isFile()) out.push(relative(root, abs).replace(/\\/g, '/'));
       }
     };
     walk(root);

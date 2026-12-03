@@ -4,6 +4,7 @@
 Scenarios: release routing and channel pointers; no main writeback.
 """
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -49,7 +50,7 @@ prev_expr = prev_block.split('      if [ -n "$PREV" ];')[0] if '      if [ -n "$
 def previous(refs):
     shell = 'git() { printf "%s" "$REFS"; }\n' + prev_expr + '\nprintf "%s" "$PREV"'
     import os
-    return subprocess.run(['bash', '-c', shell], env={**os.environ, 'REFS': refs, 'CI_REPOSITORY_URL': 'unused'}, capture_output=True, text=True, check=True).stdout
+    return subprocess.run([shutil.which('bash') or 'bash', '-c', shell], env={**os.environ, 'REFS': refs, 'CI_REPOSITORY_URL': 'unused'}, capture_output=True, text=True, check=True).stdout
 assert previous('a\trefs/tags/v2026.11.9-beta.1\nb\trefs/tags/2026.11.26-beta.1\n') == '2026.11.26-beta.1', 'latest normalized version must win'
 assert previous('a\trefs/tags/v2026.11.26-beta.1\na\trefs/tags/v2026.11.26-beta.1^{}\nb\trefs/tags/fullgate-9999\n') == 'v2026.11.26-beta.1', 'ignore peeled and non-release refs'
 assert previous('a\trefs/tags/v2026.11.26\nb\trefs/tags/v2026.11.26-beta.1\n') == 'v2026.11.26', 'stable follows prerelease'

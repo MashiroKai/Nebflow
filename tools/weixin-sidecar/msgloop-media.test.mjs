@@ -108,7 +108,7 @@ test("MD4 sniffImageMime: magic bytes, else the official image/* spelling", () =
 
 test("MD5 safeFileName: a peer-controlled name never steers the path; CJK survives; byte-capped", () => {
   assert.equal(safeFileName("../../etc/passwd", "file.bin"), "passwd");
-  assert.equal(safeFileName("a/b\\c.txt", "file.bin"), "b_c.txt", "POSIX basename + separator flattening: no separator survives");
+  assert.equal(safeFileName("a/b\\c.txt", "file.bin"), process.platform === "win32" ? "c.txt" : "b_c.txt", "basename + separator flattening: no separator survives");
   assert.equal(safeFileName("..hidden", "file.bin"), "_hidden");
   assert.equal(safeFileName("   ", "file.bin"), "file.bin");
   assert.equal(safeFileName(undefined, "file.bin"), "file.bin");

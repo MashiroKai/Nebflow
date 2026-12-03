@@ -53,7 +53,7 @@ test('freeze-state preserves manual Mail admission and explicit wake notificatio
     assert.equal(baseline.status, 0, baseline.output);
     for (const [file, before, after] of [
       ['core/tools/MailTool.scala', 'if nebflow.core.delegate.SessionResumption.requiresManual(', 'if bypassManual('],
-      ['core/tools/MailTool.scala', 'queueRecoverySupplement(id, message, blocks, ctx)', 'deliverToDelegateAdmitted(id, message, blocks, ctx, system, isLegacyForm)'],
+      ['core/tools/MailTool.scala', 'queueRecoverySupplement(id, message, blocks, ctx, stillFrozen = false)', 'deliverToDelegateAdmitted(id, message, blocks, ctx, system, isLegacyForm)'],
       ['core/tools/MailTool.scala', '.mailOnce(id, event, "mail-supplement", identity, producer = "mail", deduplicateReceipts = true)', '.mailOnce(id, event, "mail-supplement", identity, producer = "mail", deduplicateReceipts = false)'],
       ['core/delegate/SessionResumption.scala', 'r.restartInterruptedAt.nonEmpty', 'false'],
       ['core/delegate/SessionResumption.scala', 'r.frozenSince.nonEmpty || r.frozenReason.nonEmpty', 'r.frozenSince.nonEmpty && r.frozenReason.nonEmpty'],
@@ -71,8 +71,8 @@ test('freeze-silence retains scoped quiet delivery, handoff identity, and zero p
     const baseline = run(dir, script);
     assert.equal(baseline.status, 0, baseline.output);
     for (const [file, before, after] of [
-      ['agent/BackoffSupervisor.scala', '(if quiet then', '(if quiet then\n                   MailboxProducer.deliver(resources) *>'],
-      ['agent/BackoffSupervisor.scala', 'val quiet = nebflow.shared.Defaults.DelegateFreezeSilence', 'val quiet = false'],
+      ['agent/BackoffSupervisor.scala', 'val tier = nebflow.core.delegate.FreezeNotice.tierOfReason(reason, d)', 'val tier = nebflow.core.delegate.FreezeNotice.Tier.Escalate'],
+      ['agent/BackoffSupervisor.scala', '(if tier == nebflow.core.delegate.FreezeNotice.Tier.Escalate then', '(if true then'],
       ['agent/DelegateWakeLeg.scala', 'live.ref ! nebflow.core.ResumeHandoff.userInput(', 'live.ref ! AgentCommand.UserInput('],
       ['agent/DelegateWakeLeg.scala', 'clientMessageId = Some(s"frozen-wake:', 'clientMessageId = Some(s"changed-wake:'],
       ['core/ResumeHandoff.scala', 'clientMessageId = clientMessageId,', 'clientMessageId = None,'],
@@ -93,7 +93,7 @@ test('prompt source keeps exact live counts and rejects classifier resurrection 
   try {
     const baseline = run(dir, script);
     assert.equal(baseline.status, 0, baseline.output);
-    assert.match(baseline.output, /18 rules/);
+    assert.match(baseline.output, /19 rules/);
     for (const literal of [
       'You are {{agent_display_name}}, the Stand orchestrator',
       'You are a task node running inside Stand',

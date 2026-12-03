@@ -138,7 +138,7 @@ visual-report/           （包根）
 
 - **何时用**：任务涉及「文档里的名词概念/具名对象要查、要新建、要查引用关系、要一次把一致性摊开」。典型触发：写新文档前查「这词我们怎么定义的」；调查/复盘里出现新实体（人名/机构/系统/产品）要登记；想知道某词条被哪几篇文档引用；交付前想看断链/孤儿/概念首现/命名空间混用。**检索文档正文目前只有这个面**（`stand-recall` 与 `/api/search/chat` 都是对话库，不是文档）。
 - **不用它的时候**：纯看图（图谱视图走 `GET /api/wiki/graph`）、写报告排版（走各场景 skill）、条款机械校验单独跑（`skills/wiki-docs/scripts/check_wiki_docs.py`，本 MCP 的 `glossary_validate` 只是把它包了一层并加了词条层两项）。
-- **装载形态**：包根 `mcp.json`（装载器只读插件根的这一份）→ serverId `plugin_visual-report_glossary` → 工具名形如 `mcp__plugin_visual-report_glossary__glossary_search`。`command` 是绝对路径 `C:/Users/Administrator/AppData/Local/Programs/Python/Python312/python.exe`（Windows 上裸 `python` 命中 Microsoft Store 转发桩；装载器**不展开** `command`，只展开 args/env/cwd 里的 `${PLUGIN_ROOT}`/`${PLUGIN_DATA}`）。实现只用 Python 3.12 标准库（`sqlite3` 自带 FTS5），无第三方依赖。
+- **装载形态**：包根 `mcp.json`（装载器只读插件根的这一份）→ serverId `plugin_visual-report_glossary` → 工具名形如 `mcp__plugin_visual-report_glossary__glossary_search`。`command` 设为通用命令 `python3`（若目标机需指定解释器路径可自行覆盖 `mcp.json`；装载器**不展开** `command`，只展开 args/env/cwd 里的 `${PLUGIN_ROOT}`/`${PLUGIN_DATA}`）。实现只用 Python 3.12 标准库（`sqlite3` 自带 FTS5），无第三方依赖。
 
 **五个工具（+1 个维护工具）**：
 

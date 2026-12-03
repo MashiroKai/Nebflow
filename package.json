@@ -35,10 +35,12 @@
   },
   "devDependencies": {
     "@eslint/js": "9.39.1",
+    "@playwright/test": "1.62.0",
     "acorn": "8.19.0",
     "esbuild": "0.25.9",
     "eslint": "9.39.1",
     "globals": "16.5.0",
+    "playwright": "1.62.0",
     "typescript": "5.5.4",
     "ws": "8.22.0"
   },

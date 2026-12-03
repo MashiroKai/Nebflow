@@ -165,7 +165,7 @@
       "tests": [
         {
           "path": "src/test/scala/nebflow/llm/providers/OpenAiPromptCacheKeySpec.scala",
-          "name": "C-OBS-13 explicit opt-in attaches prompt_cache_key = session identity"
+          "name": "C-OBS-13 explicit opt-in attaches prompt_cache_key = normalized session UUID"
         },
         {
           "path": "src/test/scala/nebflow/llm/providers/OpenAiPromptCacheKeySpec.scala",
@@ -173,7 +173,7 @@
         },
         {
           "path": "src/test/scala/nebflow/llm/providers/OpenAiPromptCacheKeySpec.scala",
-          "name": "C-OBS-13 streaming leg attaches the key when opted in"
+          "name": "C-OBS-13 streaming leg attaches the normalized UUID key when opted in"
         }
       ]
     },

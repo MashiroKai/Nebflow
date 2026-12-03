@@ -2762,14 +2762,19 @@ export function onMinuteTick(cb) {
 
 if (typeof window !== 'undefined' && !window.__nfMdWarmed) {
   window.__nfMdWarmed = true;
+  let warmTries = 0;
+  const scheduleWarm = (fn, ms) => {
+    const t = /** @type {any} */ (setTimeout(fn, ms));
+    if (t && typeof t.unref === 'function') t.unref();
+  };
   const warmMd = () => {
     try {
       if (typeof marked !== 'undefined') {
         renderMarkdownWithMath('### 预热 ok\n\n- 要点 **b** `c`\n\n```js\nfunction f(x) { return x; }\n```', true, { report: false });
-      } else {
-        setTimeout(warmMd, 50);
+      } else if (++warmTries < 100) {
+        scheduleWarm(warmMd, 50);
       }
     } catch (_) {}
   };
-  setTimeout(warmMd, 20);
+  scheduleWarm(warmMd, 20);
 }

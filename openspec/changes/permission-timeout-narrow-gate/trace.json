@@ -33,7 +33,7 @@
         },
         {
           "path": "src/test/scala/nebflow/core/tools/AgentInstructionWriteGateSpec.scala",
-          "name": "delete, egress and credential risk classes gate only when the target is named"
+          "name": "body-text mentions never gate — real writes land elsewhere (#3620 incident shapes)"
         }
       ]
     },
