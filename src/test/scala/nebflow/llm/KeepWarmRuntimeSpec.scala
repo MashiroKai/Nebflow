@@ -285,7 +285,7 @@ class KeepWarmRuntimeSpec extends CatsEffectSuite:
 
   // ── M5：失败即撤 ─────────────────────────────────────────────────────
 
-  test("M5 a failed send drops the plan instead of retrying forever"):
+  test("M5 failed send enters timed session lockout and retries after cooldown"):
     val rt = KeepWarmRuntime.create(
       cfg = activeCfg(),
       table = activeCfg().pricing,
@@ -294,10 +294,18 @@ class KeepWarmRuntimeSpec extends CatsEffectSuite:
     )
     rt.register(registration())
     advance(270_000L)
-    rt.tick().map { r =>
-      assertEquals(rt.size, 0)
-      assert(r.dropped.exists(_._2.startsWith("send-failed")), r.dropped.toString)
-    }
+    for
+      r <- rt.tick()
+      state <- IO(rt.lockoutState)
+      _ = assertEquals(rt.size, 0)
+      _ = assert(r.dropped.exists(_._2.startsWith("send-failed")), r.dropped.toString)
+      _ = assertEquals(state.sessionCount, 1)
+      _ = assertEquals(state.retryAtMs, Some(nowMs + 600_000L))
+      _ <- IO(advance(600_000L))
+      retry <- rt.tick()
+      _ = assertEquals(retry.sent, Nil)
+      _ = assertEquals(rt.lockoutState.sessionCount, 1)
+    yield ()
 
   test("M5 a hard-gate rejection (terminal state) is dropped without any send"):
     val (rt, sends) = countingRuntime(activeCfg())

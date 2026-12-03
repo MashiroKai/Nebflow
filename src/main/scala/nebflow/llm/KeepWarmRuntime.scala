@@ -201,6 +201,12 @@ final class KeepWarmRuntime(
 
   private val lock = new Object
   private val entries = mutable.LinkedHashMap.empty[String, Entry]
+  private final case class SessionFailure(untilMs: Long, cooldownMs: Long, reason: String)
+  private val failureRegistrations = mutable.Map.empty[String, Registration]
+  private val sessionFailures = mutable.Map.empty[String, SessionFailure]
+  private val globalFailures = mutable.Queue.empty[(Long, String)]
+  private var globalLockoutUntilMs = 0L
+  private var globalLockoutReason = ""
   private var generationCounter = 0L
   @volatile private var cfg = cfgRef
 
@@ -214,6 +220,7 @@ final class KeepWarmRuntime(
    * 返回新 generation（测试/日志可用）。
    */
   def register(reg: Registration): Long = lock.synchronized {
+    failureRegistrations.remove(reg.sessionId)
     generationCounter += 1
     val now = clockMs()
     val tauEff = tauEffMs(reg)
@@ -230,6 +237,37 @@ final class KeepWarmRuntime(
   def cancelAll(): Unit = lock.synchronized { entries.clear() }
 
   def size: Int = lock.synchronized(entries.size)
+
+  final case class LockoutState(
+    sessionCount: Int,
+    sessionReason: Option[String],
+    globalReason: Option[String],
+    retryAtMs: Option[Long]
+  )
+
+  def lockoutState: LockoutState = lock.synchronized {
+    val now = clockMs()
+    val liveFailures = sessionFailures.values.filter(_.untilMs > now).toList
+    LockoutState(
+      liveFailures.size,
+      liveFailures.headOption.map(_.reason),
+      Option.when(globalLockoutUntilMs > now)(globalLockoutReason),
+      Option
+        .when(globalLockoutUntilMs > now)(globalLockoutUntilMs)
+        .orElse(liveFailures.map(_.untilMs).sorted.headOption)
+    )
+  }
+
+  def retryNow(): Unit = lock.synchronized {
+    globalLockoutUntilMs = 0L
+    globalLockoutReason = ""
+    sessionFailures.clear()
+    globalFailures.clear()
+    val now = clockMs()
+    entries.keys.toList.foreach { id =>
+      entries.get(id).foreach(e => entries.update(id, e.copy(nextPingAtMs = now, inFlight = false)))
+    }
+  }
 
   /** 测试/读数面：`(登记项, 已发次数, 下次 ping 时刻)`。 */
   def entryOf(sessionId: String): Option[(Registration, Int, Long)] = lock.synchronized {
@@ -272,7 +310,28 @@ final class KeepWarmRuntime(
   def tick(): IO[TickResult] =
     val now = clockMs()
     val dueNow = lock.synchronized {
-      entries.values.toList.filter(e => !e.inFlight && now >= e.nextPingAtMs)
+      globalFailures.dequeueAll(_._1 < now - cfg.keepWarm.globalFailureWindowMs)
+      if globalLockoutUntilMs <= now then
+        globalLockoutUntilMs = 0L
+        globalLockoutReason = ""
+      sessionFailures.toList.filter(_._2.untilMs <= now).foreach { case (sid, failure) =>
+        failureRegistrations.get(sid).foreach { reg =>
+          generationCounter += 1
+          entries.update(sid, Entry(reg, generationCounter, now, now, 0, BigDecimal(0), inFlight = false))
+        }
+        sessionFailures.update(sid, failure.copy(untilMs = Long.MaxValue))
+      }
+      if globalLockoutUntilMs > now then Nil
+      else
+        val due = entries.values.toList.filter(e => !e.inFlight && now >= e.nextPingAtMs && !sessionFailures.get(e.reg.sessionId).exists(_.untilMs > now))
+        sessionFailures.toList.filter(_._2.untilMs <= now).foreach { case (sid, failure) =>
+          failureRegistrations.get(sid).foreach { reg =>
+            generationCounter += 1
+            entries.update(sid, Entry(reg, generationCounter, now, now, 0, BigDecimal(0), inFlight = false))
+          }
+          sessionFailures.update(sid, failure.copy(untilMs = Long.MaxValue))
+        }
+        due ++ entries.values.toList.filter(e => !e.inFlight && now >= e.nextPingAtMs && !sessionFailures.get(e.reg.sessionId).exists(_.untilMs > now))
     }
     val decisions = mutable.ListBuffer.empty[(String, CacheWarming.Decision)]
     val sent = mutable.ListBuffer.empty[String]
@@ -288,6 +347,28 @@ final class KeepWarmRuntime(
         }
         TickResult(decisions.toList, sent.toList, dropped.toList)
       }
+
+  private def failureCategory(reason: String): String =
+    val text = reason.toLowerCase
+    if text.contains("timeout") || text.contains("timed out") then "provider-timeout"
+    else if text.contains("429") || text.contains("rate") || text.contains("limit") then "provider-rate-limit"
+    else if text.contains("401") || text.contains("403") || text.contains("auth") || text.contains("credential") then
+      "provider-authentication"
+    else "provider-error"
+
+  private def recordFailure(sessionId: String, reason: String, now: Long): Unit =
+    val cooldown = sessionFailures
+      .get(sessionId)
+      .map(f => math.min(f.cooldownMs * 2, 3_600_000L))
+      .getOrElse(cfg.keepWarm.failureCooldownMs)
+    sessionFailures.update(sessionId, SessionFailure(now + cooldown, cooldown, failureCategory(reason)))
+    entries.remove(sessionId).foreach(e => failureRegistrations.update(sessionId, e.reg))
+    globalFailures.enqueue(now -> failureCategory(reason))
+    while globalFailures.nonEmpty && globalFailures.front._1 < now - cfg.keepWarm.globalFailureWindowMs do
+      globalFailures.dequeue()
+    if globalFailures.size >= cfg.keepWarm.globalFailureThreshold then
+      globalLockoutUntilMs = now + cfg.keepWarm.globalFailureCooldownMs
+      globalLockoutReason = globalFailures.last._2
 
   private def roleOf(sessionId: String): String = lock.synchronized {
     entries.get(sessionId).map(_.reg.role.name).getOrElse("unknown")
@@ -332,6 +413,11 @@ final class KeepWarmRuntime(
               case Right(Right(_)) =>
                 sent += reg.sessionId
                 ledger.recordWarm(reg.sessionId, now, cost)
+                lock.synchronized {
+                  sessionFailures.remove(reg.sessionId)
+                  failureRegistrations.remove(reg.sessionId)
+                  ()
+                }
                 CacheGovernanceMetrics.recordWarmSent(reg.role.name, cost)
                 lock.synchronized {
                   entries.get(reg.sessionId).filter(_.generation == snapshot.generation).foreach { e =>
@@ -353,13 +439,13 @@ final class KeepWarmRuntime(
                 }
                 ()
               case Right(Left(reason)) =>
-                // 发送失败（非传输异常）⇒ 撤销剩余计划，不重试（不制造保活风暴）
-                lock.synchronized { entries.remove(reg.sessionId); () }
-                dropped += (reg.sessionId -> s"send-failed:$reason")
+                lock.synchronized { recordFailure(reg.sessionId, reason, now); () }
+                dropped += (reg.sessionId -> s"send-failed:${failureCategory(reason)}")
                 ()
               case Left(err) =>
-                lock.synchronized { entries.remove(reg.sessionId); () }
-                dropped += (reg.sessionId -> s"send-error:${err.getClass.getSimpleName}")
+                val reason = err.getClass.getSimpleName
+                lock.synchronized { recordFailure(reg.sessionId, reason, now); () }
+                dropped += (reg.sessionId -> s"send-error:${failureCategory(reason)}")
                 ()
             }
             .handleError { case err =>
