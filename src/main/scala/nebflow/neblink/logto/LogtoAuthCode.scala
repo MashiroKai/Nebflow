@@ -170,11 +170,13 @@ object LogtoAuthCode:
             "client_id" -> clientId,
             "redirect_uri" -> redirectUri,
             "response_type" -> "code",
-            "scope" -> "openid email profile",
-            "code_challenge" -> codeChallenge,
-            "code_challenge_method" -> "S256",
-            "state" -> state
+            "scope" -> "openid email profile"
           ) ++ (if prompt.nonEmpty then Seq("prompt" -> prompt) else Seq.empty)
+            ++ Seq(
+              "code_challenge" -> codeChallenge,
+              "code_challenge_method" -> "S256",
+              "state" -> state
+            )
             ++ (if uiLocales.nonEmpty then Seq("ui_locales" -> uiLocales) else Seq.empty)
             ++ (if directSignIn.nonEmpty then Seq("direct_sign_in" -> directSignIn) else Seq.empty)
         )*

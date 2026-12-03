@@ -176,7 +176,8 @@ class EmptyShellNotifySpec extends CatsEffectSuite:
     finally
       PathUtil.setDataRoot(prevRoot)
       system.stopAll.attempt.void.unsafeRunSync()
-      os.remove.all(tmp)
+      // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+      nebflow.testsupport.SpecCleanup.removeTree(tmp)
 
     end try
 

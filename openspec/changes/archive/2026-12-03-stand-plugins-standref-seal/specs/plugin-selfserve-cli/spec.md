@@ -20,4 +20,4 @@ GIVEN a pointer-managed plugin with at least two version trees WHEN the CLI roll
 GIVEN the marker present WHEN an install is killed at an arbitrary point THEN the registry afterwards resolves the plugin to either the previous or the new complete version (never absent, never dangling), the audit either records the completed install or nothing, and a subsequent real install succeeds and reclaims orphaned version trees.
 
 #### Scenario: [PLUGIN-SELFSERVE-SCN-017] Concurrent flips are atomic for readers
-GIVEN readers continuously reading the sidecar and its named target WHILE the CLI replaces the pointer repeatedly THEN no reader observes an absent sidecar, a torn pointer, or a missing target, and the overwhelming majority of flips complete under bounded retry.
+GIVEN readers continuously reading the sidecar and its named target WHEN the CLI replaces the pointer repeatedly THEN no reader observes an absent sidecar, a torn pointer, or a missing target, and the overwhelming majority of flips complete under bounded retry.

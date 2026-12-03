@@ -157,7 +157,8 @@ class DelegateTtlCleanupSpec extends CatsEffectSuite:
     finally
       system.stopAll.attempt.void.unsafeRunSync()
       PathUtil.setDataRoot(originalRoot)
-      os.remove.all(tmp)
+      // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+      nebflow.testsupport.SpecCleanup.removeTree(tmp)
       os.remove.all(seat)
 
   end withFx
@@ -679,7 +680,7 @@ class DelegateTtlCleanupSpec extends CatsEffectSuite:
       )
     finally
       PathUtil.setDataRoot(oldRoot)
-      os.remove.all(root)
+      nebflow.testsupport.SpecCleanup.removeTree(root)
   }
 
   // ── 改后绿 J：worktree 现场三态判据（孤儿行全清 ops 复核批 2026-11-21）───────

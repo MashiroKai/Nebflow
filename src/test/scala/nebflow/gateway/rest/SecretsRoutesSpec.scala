@@ -318,10 +318,13 @@ class SecretsRoutesSpec extends FunSuite:
       fixtureTight(root / "secrets" / "feishu-app-cred")
       // An isolated (non-default) root renders its ABSOLUTE path in stored
       // refs — write the fixture ref the way SocialChannels.persist would.
+      // Windows os.Path.toString 反斜杠 ⇒ JSON 转义后内插（裸反斜杠是非法 JSON
+      // 转义 ⇒ nebflow.json 解析失败 ⇒ channel 引用面读不到 ⇒ 409 守卫失效）。
+      val refPath = s"${root.toString.replace("\\", "\\\\")}/secrets/feishu-app-cred"
       os.write.over(
         root / nebflow.shared.Branding.configFileName,
         s"""{"socialChannels":{"channels":{"feishu":{"enabled":true,"fields":
-           |{"app_secret_ref":"$root/secrets/feishu-app-cred"}}}}}""".stripMargin
+           |{"app_secret_ref":"$refPath"}}}}}""".stripMargin
       )
       val (st, b) = call(routes, DELETE, "/secrets/feishu-app-cred?confirm=feishu-app-cred")
       assertEquals(st.code, 409)

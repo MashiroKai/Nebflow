@@ -33,5 +33,5 @@ class MergeApprovalSnapshotSpec extends munit.FunSuite:
       )
       assert(MergeApprovalSnapshot.prepare(dir, "refs/heads/target", List("refs/heads/missing")).isLeft)
       assert(MergeApprovalSnapshot.prepare(dir, "--bad", List("refs/heads/source")).isLeft)
-    finally os.remove.all(dir)
+    finally nebflow.testsupport.SpecCleanup.removeTree(dir)
 end MergeApprovalSnapshotSpec

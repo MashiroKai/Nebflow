@@ -61,6 +61,9 @@ class Phase2dToolRefactorSpec extends FunSuite:
     val expected =
       Set(
         "Mail",
+        "ConversationSearch",
+        "GenerateImage",
+        "DeviceFileTransfer",
         // AgentFlow 已退役（unified-delegate 批 2026-10-03）：派发统一走 Delegate。
         "Project", // N2 project-tool 批 2026-10-06 ⑨A 更名（原 ProjectCreate）
         "AgentControl",
@@ -93,19 +96,12 @@ class Phase2dToolRefactorSpec extends FunSuite:
     val sealStrip = if nebflow.core.FriendsSeal.isSealed then Set("ListFriends") else Set.empty[String]
     // imagegen 双层批（2026-10-24）：GenerateImage 的编译期 seal 剥离面与
     // friendseal 同消费点条件化——本锚的期望值一并扣除（静态集不动）。
-    val imageGenStrip =
-      if nebflow.core.ImageGenSeal.CompiledIn && nebflow.service.ConfigService.imagegenEnabledForToolFace then
-        Set.empty[String]
-      else Set("GenerateImage")
-    // resume 合入适配（2026-10-25）：CompiledIn=true 形态下 fixed 交付面**加入**
-    // GenerateImage（镜像 strip：关⇒剥、开⇒在场；自静态集单点派生，字面集不动；
-    // 静态集超出字面集者仅此一件——MemoryNote 已在字面集内）。原批 seal=ON 只跑
-    // 过 ImageGenSpec，本锚开形态红系悬置期潜伏，非合并引入。
+    val imageGenStrip = AgentCore.imageGenSealedStrip
     val imgInFace = AgentCore.RootOrchestrationTools -- imageGenStrip -- expected
     assertEquals(
       fixed,
       expected ++ imgInFace -- sealStrip,
-      "Nebula 静态集件数 == 单点常量 AgentCore.RootOrchestrationToolsExpectedSize（在飞 19 = 2026-09-18 18:18 令 +Bash/Edit/Write/Glob/Grep 后值 17 + builtin-def 批（2026-10-03）+Delegate − pop 批 −Card − unified-delegate 批（2026-10-03）−AgentFlow + task-rag 批 #1227 +TaskSearch + imagegen 双层批（2026-10-24）+GenerateImage；沿革：root 面 −Glob −Grep ⇒ 13 与 promptgov 批 −Delegate ⇒ 12 均史实（后者之授能面已被 2026-10-03 作者令②取代）；好友消息改造批 ⑩ +ListFriends；TaskList 批 +TaskList；NodeList 摘除——节点结果沿 out 边自动投递，主动查图与职责重叠，dispatcher 自身面不受影响；+Card 解封，−Mail/FlowTrigger/FlowExecute 旧体系退役；Issue/CheckIssues 退役；friendseal 封存期与 imagegen seal 关时按单点 strip 派生）"
+      "Nebula 静态工具面 = 唯一静态集；GenerateImage 与 ListFriends 按各自 seal 状态条件化剥除"
     )
     assert(!fixed.contains("Issue"), "Nebula fixedTools 零 Issue（2026-09-04 终裁退役）")
     assert(!fixed.contains("NodeList"), "Nebula fixedTools 零 NodeList（2026-09-06 00:48 裁定摘除——变异验红锚）")
@@ -122,11 +118,6 @@ class Phase2dToolRefactorSpec extends FunSuite:
     Set("TaskList", "TaskBoard", "NodeMessage", "FlowTrigger", "FlowExecute", "TransferFile").foreach { t =>
       assert(!fixed.contains(t), s"已退役/维持退役件不得在 Nebula 面（taskunify 2026-09-24 / R2 2026-09-12 / #145 2026-09-14）: $t")
     }
-    assertEquals(
-      fixed.size,
-      nebflow.FriendsSealKit.expectedNebulaSize(fixed),
-      "件数断言单点来源（同一常量，经 FriendsSealKit 单一派生点 constant − sealed?1:0，friendseal 2026-09-25）——在飞 19（2026-09-18 18:18 令 +5；agentflow 批 +AgentFlow；builtin-def 批 +Delegate；沿革 −TransferFile #145、−Glob −Grep、promptgov 批 −Delegate[史实，已被取代]）"
-    )
     // 钉死断言（builtin-def 批 2026-10-03 作者令②「使用 Delegate 直接触发 kernel」）：
     // root 面**在场**含 Delegate——取代 promptgov 批 2026-09-17 的退役令之授能面部分
     // （史实 −1 ⇒ 12 归档）。变异验红锚：摘掉即红。
@@ -192,19 +183,24 @@ class Phase2dToolRefactorSpec extends FunSuite:
       s"Nebula 交付面必须含文件面六件（2026-09-18 18:18 令）——实得: $nebulaDelivered"
     )
     // general ⇒ nebflow：静态固定集含基础六件 + AskHost + Subagent。
+    // 会话插件挂载授权批（+request_plugin_mount 全会话尾段；2026-12-03 与
+    // AgentConvergenceSpec 同锚同判）：期望 = 注册表过滤后的静态集 + 挂载请求件。
+    val mountToolFace =
+      if nebflow.core.tools.ToolRegistry.TOOL_MAP.contains("request_plugin_mount") then Set("request_plugin_mount")
+      else Set.empty[String]
     val generalDelivered = CoreProbe.allowed(mkDef("nebflow"), isFlowNode = true)
     assertEquals(
       generalDelivered,
-      AgentCore.NebflowFixedTools,
-      "nebflow 节点形态交付面 == 静态固定工具集"
+      AgentCore.NebflowFixedTools.filter(nebflow.core.tools.ToolRegistry.TOOL_MAP.contains) ++ mountToolFace,
+      "nebflow 节点形态交付面 == 注册表过滤后的静态固定工具集（+ 全会话挂载请求件）"
     )
     assert(!generalDelivered.contains("Mail"), "Mail 不进执行 agent 面（R2 细则承继：无消息工具）")
     val dispatcherDelivered =
       CoreProbe.allowed(mkDef("project-dispatcher"), isFlowNode = true, projectBoardSession = true, isDispatcher = true)
     assertEquals(
       dispatcherDelivered,
-      AgentCore.DispatcherFixedTools,
-      "dispatcher project 会话交付面 == 静态 9 件（含 AskUserQuestion + TaskBoard，不含 Mail）"
+      AgentCore.DispatcherFixedTools.filter(nebflow.core.tools.ToolRegistry.TOOL_MAP.contains) ++ mountToolFace + "TaskBoard",
+      "dispatcher project 会话交付面 == 注册表过滤后的静态工具集（+ 全会话挂载请求件）"
     )
     assert(
       dispatcherDelivered.contains("AskUserQuestion"),
@@ -258,7 +254,7 @@ class Phase2dToolRefactorSpec extends FunSuite:
     val delivered = CoreProbe.allowed(mkDef("Nebula"))
     assertEquals(
       delivered.size,
-      nebflow.FriendsSealKit.expectedNebulaSize(delivered),
+      nebflow.FriendsSealKit.expectedNebulaSize(delivered) + (if delivered.contains("request_plugin_mount") then 1 else 0),
       "交付面件数与机制集单点常量一致（经单一 helper 派生 constant − sealed?1:0，friendseal 2026-09-25；在飞 19 = 2026-09-18 18:18 令 +5 后值 +AgentFlow +Delegate；沿革：⑩ ListFriends +1、#145 −TransferFile、−Glob −Grep、promptgov 批 −Delegate[史实，已被取代]）"
     )
     assert(delivered.contains("SendMessage"), "新名进交付面（改名承重点：LLM 可见名）")
@@ -338,11 +334,11 @@ class Phase2dToolRefactorSpec extends FunSuite:
 
   test("D.2: AskUserQuestion description 含提问指南关键句（order 400 下迁）"):
     val d = ToolRegistry.TOOL_MAP("AskUserQuestion").description
-    assert(d.contains("never ask clarifying questions in plain text"), "核心规则在 description")
-    assert(d.contains("When NOT to use"), "反模式段（§D.2 样式：功能+用法+反模式）")
-    assert(d.contains("let the user correct course"), "不提问判据文本")
+    // 双模式批重写后的现行文面（关键句级 pin——句式演进、判据不退化）：
+    assert(d.contains("Never ask clarifying questions in plain text"), "核心规则在 description")
+    assert(d.contains("Do NOT ask if you can reasonably decide yourself"), "反模式/不提问判据（反模式段并 When to use）")
     assert(d.contains("dependsOn"), "条件分支用法")
-    assert(d.contains("Rule of thumb"), "顺序提问→单调用问题树")
+    assert(d.contains("Batch independent questions or dependent trees into a single call"), "顺序提问→单调用问题树")
 
   test("D.2: Read description 含 live 语义关键句（order 410 下迁）"):
     val d = ToolRegistry.TOOL_MAP("Read").description

@@ -80,9 +80,13 @@ class BatchDeleteSpec extends FunSuite:
       val outsideDir = os.Path(JFiles.createTempDirectory("nb-outside").toString)
       try
         val link = root / "link"
-        os.symlink(link, outsideDir)
+        // Windows 非管理员无 createSymbolicLink 特权 ⇒ 目录链接走 junction（解析语义一致）。
+        nebflow.testsupport.WinLinks.linkDirOrJunction(link.toNIO, outsideDir.toNIO)
         val res = FsOps.resolveGuardedForDelete("link/anything", root)
         assert(res.isLeft)
+        // 清理顺序铁律：先删链接本体（NIO delete 删 reparse 点、不穿透），再删外置目标 ——
+        // 否则悬空 junction 会让 withTempRoot 的 os.remove.all(root) 在 walk 时爆 DirectoryNotEmpty。
+        JFiles.deleteIfExists(link.toNIO)
       finally os.remove.all(outsideDir)
     }
   }

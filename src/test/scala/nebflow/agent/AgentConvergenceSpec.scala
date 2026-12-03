@@ -57,6 +57,9 @@ class AgentConvergenceSpec extends FunSuite:
     // 名 Task（已注册）⇒ 本批按「交付面 = 机制集 ∩ 注册表」钉死实际交付面并显式
     // 登记残留缺口）。
     val baseExpected = Set(
+      // AskHost 双件（root 应答/澄清通道，RootOrchestrationTools 既有静态成员）
+      "AskHostReply",
+      "AskHostClarify",
       "Mail",
       // AgentFlow 已退役（unified-delegate 批 2026-10-03）：派发统一走 Delegate。
       "Project", // N2 project-tool 批 2026-10-06 ⑨A 更名（原 ProjectCreate）
@@ -70,6 +73,8 @@ class AgentConvergenceSpec extends FunSuite:
       "Delegate",
       // TaskSearch（task-rag 批 #1227 / §Batch 7）：任务语义检索（Nebula 面只读件）
       "TaskSearch",
+      // ConversationSearch（root on-demand 历史检索，RootOrchestrationTools 静态成员）
+      "ConversationSearch",
       "SendMessage",
       "ListFriends", // 通信（2026-09-12 好友消息改造批 ⑩：只读名册，+1）
       "Read", // 读件（08:40 解禁四件；2026-09-18 18:18 令恢复 Glob/Grep + 写手三件）
@@ -88,7 +93,10 @@ class AgentConvergenceSpec extends FunSuite:
       "Grep",
       "Bash",
       "Write",
-      "Edit"
+      "Edit",
+      // DeviceFileTransfer（agent 跨设备文件传输批 #3425，2026-11-29）：SendMessage
+      // 设备腿的第四条工作区通道；RootExclusiveTools 防声明逃逸 + 工具内身份闸双保险
+      "DeviceFileTransfer"
     )
     // friendseal (2026-09-25): flag-aware expectation — the literal above stays
     // UNTOUCHED; the sealed default strips ListFriends at the single delivery point
@@ -185,8 +193,20 @@ class AgentConvergenceSpec extends FunSuite:
     val delivered = CoreProbe.toolList(mkDef("project-dispatcher"), isFlowNode = true).toSet
     assertEquals(
       delivered,
-      Set("NodeList", "NodeEdit", "NodeCancel", "AskUserQuestion", "Read", "Glob", "Grep", "Bash"),
-      "分发器固定工具集（agentflow 批 2026-10-02：−Mail +AskUserQuestion，件数 9→9 中本 spawn 形态不含 projectBoardSession ⇒ 8 件）：不给 Write/Edit；TaskBoard 由 projectBoardSession 单独挂载（本形态未置位故不在场）"
+      Set(
+        "NodeList",
+        "NodeEdit",
+        "NodeCancel",
+        "AskUserQuestion",
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        // request_plugin_mount（会话插件挂载授权批）：buildAllowedToolSet 尾段对一切
+        // 身份 +1（host 组装预留件，registry 收口）⇒ 分发器面同样在场。
+        "request_plugin_mount"
+      ),
+      "分发器固定工具集（agentflow 批 2026-10-02：−Mail +AskUserQuestion；+request_plugin_mount 为全会话挂载请求件）：不给 Write/Edit；TaskBoard 由 projectBoardSession 单独挂载（本形态未置位故不在场）"
     )
 
   test("NodeMessage 仅分发器（20260905 机制批裁定⑥）：Nebula/节点执行面均不含"):
@@ -209,10 +229,16 @@ class AgentConvergenceSpec extends FunSuite:
     // 生产路径按 BuiltinAgents.ExecutorName 落名（NodeEditTool createNode），判据
     // 交付集合由注册表过滤后的固定工具集直接定义。
     val delivered = CoreProbe.toolList(mkDef(executorName), isFlowNode = true).toSet
+    // request_plugin_mount（会话插件挂载授权批）：buildAllowedToolSet 尾段对一切身份
+    // +1；NebflowFixedTools 静态集不含它 ⇒ 交付面 = 静态集 ∩ 注册表 + 该件（注册态
+    // 条件化口径同 friendseal sealStrip）。
+    val mountToolFace =
+      if ToolRegistry.TOOL_MAP.contains("request_plugin_mount") then Set("request_plugin_mount")
+      else Set.empty[String]
     assertEquals(
       delivered,
-      AgentCore.NebflowFixedTools.filter(ToolRegistry.TOOL_MAP.contains),
-      "执行 agent 交付面与注册表过滤后的 NebflowFixedTools 一致"
+      AgentCore.NebflowFixedTools.filter(ToolRegistry.TOOL_MAP.contains) ++ mountToolFace,
+      "执行 agent 交付面与注册表过滤后的 NebflowFixedTools 一致（+ 全会话挂载请求件 request_plugin_mount）"
     )
 
   // ===== ToolRegistry 面变化 =====
@@ -283,7 +309,10 @@ class AgentConvergenceSpec extends FunSuite:
         "ConversationSearch",
         // imagegen 双层批（2026-10-24）resume 合入适配：Nebula 专属防声明逃逸
         // 条目——剥除名单静态在场，编译期 seal 两形态不变（名单≠注册面）。
-        "GenerateImage"
+        "GenerateImage",
+        // DeviceFileTransfer（跨设备传输批 #3425，2026-11-29）：SendMessage 先例的
+        // 本集单点授能 + 防声明逃逸通道 ⇒ 对 dream 同样剥离。
+        "DeviceFileTransfer"
       ),
       "dream 豁免面 = 仅 MemoryNote（builtin-merge 批 +Subagent＋新增 ChainWrite；tool-face-agentflow-retire 批 2026-11-05 −AgentFlow〔工具退役〕；task-rag 批 #1227 +TaskSearch；taskunify 合一 2026-09-24 TaskList/TaskBoard → Task/TaskInfo——防声明逃逸条目同样剥离；TaskInfo/Pop/ListFriends 对 dream 同样剥离，真实授能在 project 会话身份末段追加 / Pop 仅 Nebula / ListFriends 仅 Nebula / TaskSearch 仅 Nebula / GenerateImage 仅 Nebula〔imagegen 双层批 resume 合入〕/ WorkspaceSummary 仅 Nebula〔Priority E〕/ WorkspaceReconcile 仅 Nebula）"
     )

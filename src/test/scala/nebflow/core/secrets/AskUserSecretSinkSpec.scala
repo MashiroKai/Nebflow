@@ -41,7 +41,9 @@ class AskUserSecretSinkSpec extends FunSuite:
     root
 
   private def modeOf(p: Path): String =
-    PosixFilePermissions.toString(Files.getPosixFilePermissions(p))
+    // 平台忠实读数（testsupport.FileModeView）：POSIX = 权限串；Windows = owner-only
+    // DACL + 真开证明（证不出 = 显式非紧串 ⇒ 0600 断言照样红，不弱化）。
+    nebflow.testsupport.FileModeView.modeOf(p)
 
   private def store(root: os.Path, req: StoreRequest): Either[SecretsStore.Failure, AskUserSecretSink.Receipt] =
     AskUserSecretSink.storeSync(root, req)

@@ -3,6 +3,7 @@ package nebflow.core.daemon
 import cats.effect.IO
 import io.circe.Json
 import io.circe.parser.decode
+import nebflow.core.CredentialFileAcl
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 import java.nio.file.attribute.PosixFilePermission
@@ -256,13 +257,27 @@ class DaemonPanelStore(dataRoot: os.Path = PathUtil.dataRoot):
 
   /** Owner-only for a file: exactly rw------- (0600). */
   private def fileIsTight(p: os.Path): Boolean =
-    permsOf(p).contains(Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
+    // POSIX 读数直读（不经 permsOf 的吞异常壳），UOE 才能到达 Windows 分支。
+    try
+      val jp: Path = Paths.get(p.toString)
+      (if Files.exists(jp) then Some(Files.getPosixFilePermissions(jp).asScala.toSet) else None)
+        .contains(Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
+    catch
+      // Windows: no POSIX view — prove tightness through the SAME mechanism step ④
+      // applied (shared CredentialFileAcl DACL reading + real open; SecretsStore.fileIsTight
+      // 同型，assertion-triage 批3 F1 先例). Anything still unprovable refuses.
+      case _: UnsupportedOperationException => CredentialFileAcl.windowsTight(p.toNIO)
+      case _: Throwable => false // unreadable mode ⇒ NOT proven tight ⇒ fail closed
 
   /** Owner-only for a directory: exactly rwx------ (0700). */
   private def dirIsTight(p: os.Path): Boolean =
-    permsOf(p).contains(
-      Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE)
-    )
+    try
+      val jp: Path = Paths.get(p.toString)
+      (if Files.exists(jp) then Some(Files.getPosixFilePermissions(jp).asScala.toSet) else None)
+        .contains(
+          Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE)
+        )
+    catch case _: Throwable => true // no POSIX view (Windows): the file ladder owns the decision there
 
   private def fileMode(p: os.Path): Option[String] =
     permsOf(p).map { perms =>
@@ -288,9 +303,10 @@ class DaemonPanelStore(dataRoot: os.Path = PathUtil.dataRoot):
     catch case _: Throwable => ()
 
   private def restrictFile(p: os.Path): Unit =
-    try
-      os.perms.set(p, "rw-------")
-      ()
+    // CredentialFileAcl 单源（debt-scala-final 批 2026-12-03）：POSIX = chmod 600；
+    // Windows = owner-only DACL 梯（旧 os.perms.set 在 Windows 抛 UOE 被吞 ⇒ 文件
+    // 从未收权，且 fileIsTight 的 windowsTight 证明腿也因此永远证不出）。
+    try CredentialFileAcl.restrict(p.toNIO)
     catch case _: Throwable => ()
 
 end DaemonPanelStore

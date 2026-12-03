@@ -29,7 +29,11 @@ class TaskSearchToolSpec extends CatsEffectSuite:
     PathUtil.setDataRoot(tmp)
     // 🔴 不在此 clear 全局重排端口——生产面（SharedResources 安装行）与并行 suite
     // 共享该单点；拆卸只还 dataRoot。端口语义的安装/清理在用例内部成对完成。
-    f(tmp).guarantee(IO(PathUtil.setDataRoot(original)) *> IO(os.remove.all(tmp)))
+    f(tmp).guarantee(
+      IO(PathUtil.setDataRoot(original)) *>
+        // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+        IO(nebflow.testsupport.SpecCleanup.removeTree(tmp))
+    )
 
   private def jsonObject(pairs: (String, io.circe.Json)*): io.circe.JsonObject =
     io.circe.JsonObject.fromIterable(pairs.map { case (k, v) => k -> v })

@@ -2371,6 +2371,18 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       .orElse(toolCtx.projectBinding.filter(_.isLocal).map(_.projectRoot.trim).filter(_.nonEmpty))
       .orElse(Option(toolCtx.projectRoot).map(_.trim).filter(_.nonEmpty))
 
+  /**
+   * 权威文件配置的唯读取点。providerRegistry 可能缺席（测试夹具以 null 装配
+   * SharedResources；生产宿主装配恒非空）——与 SharedResources 内部的
+   * `providerRegistry match { case null => … }` 容忍先例同判：缺席 ⇒ 回落默认集，
+   * 不抛 NPE。零生产行为变化（生产永远走 registry 热读分支）。
+   */
+  private def authoritativeConfigOf(resources: SharedResources): IO[nebflow.core.tools.AuthoritativeFilesConfig] =
+    resources.providerRegistry match
+      case null => IO.pure(nebflow.core.tools.AuthoritativeFilesConfig.fromJsonOpt(None))
+      case reg =>
+        reg.currentConfig.map(cfg => nebflow.core.tools.AuthoritativeFilesConfig.fromJsonOpt(cfg.authoritativeFiles))
+
   private def withAuthoritativeFallbackGuard(
     call: ToolCall,
     toolCtx: ToolContext,
@@ -2381,8 +2393,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     if call.name != "Bash" then exec
     else
       for
-        cfg <- resources.providerRegistry.currentConfig
-        authConfig = nebflow.core.tools.AuthoritativeFilesConfig.fromJsonOpt(cfg.authoritativeFiles)
+        authConfig <- authoritativeConfigOf(resources)
         role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolCtx)
         cwdOpt = effectiveAuthoritativeCwd(call, toolCtx)
         gateDecision = nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt)
@@ -2451,8 +2462,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   ): IO[PermissionDecision] =
     for
       mode <- resources.effectiveSafetyMode
-      cfg <- resources.providerRegistry.currentConfig
-      authConfig = nebflow.core.tools.AuthoritativeFilesConfig.fromJsonOpt(cfg.authoritativeFiles)
+      authConfig <- authoritativeConfigOf(resources)
       role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolContext)
       cwdOpt = effectiveAuthoritativeCwd(call, toolContext)
       decision <- nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt) match
@@ -2601,8 +2611,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           (
             Some(deferred),
             (for
-              cfg <- resources.providerRegistry.currentConfig
-              authConfig = nebflow.core.tools.AuthoritativeFilesConfig.fromJsonOpt(cfg.authoritativeFiles)
+              authConfig <- authoritativeConfigOf(resources)
               role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolCtx)
               cwdOpt = effectiveAuthoritativeCwd(call, toolCtx)
               gateDecision = nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt)
@@ -3684,11 +3693,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       nebflow.core.plugin.PluginRegistry.engineGrantFor(
         agentDef.pluginMcpServers ++ nebflow.core.plugin.SessionPluginMounts.serverIdsFor(sessionId)
       )
-    val ordinary =
-      ((withDelegateMail ++ pluginEngineGrant) -- nebflow.core.ask.AskSessions.AskExclusiveTools) + "request_plugin_mount"
-    if askGitViz then ordinary ++ Set("gitviz_graph", "gitviz_handoff")
-    else if askSession then ordinary ++ nebflow.core.ask.AskSessions.AskExclusiveTools
-    else ordinary
+    val ordinary = (withDelegateMail ++ pluginEngineGrant) -- nebflow.core.ask.AskSessions.AskExclusiveTools
+    if askGitViz then
+      nebflow.core.ask.AskSessions.GitVizAllowedTools
+    else if askSession then
+      nebflow.core.ask.AskSessions.AllowedTools
+    else ordinary + "request_plugin_mount"
 
   end buildAllowedToolSet
   // scalafix:on DisableSyntax

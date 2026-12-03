@@ -29,6 +29,9 @@ import scala.collection.mutable.ListBuffer
  */
 class ScheduleInitiativeSpec extends CatsEffectSuite:
 
+  // fireDueTasks 经 ExecutorRoleGate（进程级单例）；入口复位 = Uninstalled 缺省语义（见 TodoScheduleSpec）。
+  override def beforeEach(context: munit.BeforeEach): Unit = nebflow.core.ExecutorRoleGate.resetForSpec()
+
   private val tempRoot: os.Path = os.pwd / "target" / "test-schedule-initiative"
   PathUtil.setDataRoot(tempRoot)
 

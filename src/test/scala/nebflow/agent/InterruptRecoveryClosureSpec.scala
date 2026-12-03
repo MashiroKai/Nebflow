@@ -110,7 +110,8 @@ class InterruptRecoveryClosureSpec extends CatsEffectSuite:
     finally
       system.stopAll.attempt.void.unsafeRunSync()
       PathUtil.setDataRoot(originalRoot)
-      os.remove.all(tmp)
+      // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+      nebflow.testsupport.SpecCleanup.removeTree(tmp)
       os.remove.all(seat)
 
   end withFx
