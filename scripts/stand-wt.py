@@ -307,6 +307,42 @@ def find_registry_for_branch(registries, branch):
     return None, None
 
 
+def reconcile_report(project):
+    """Read-only registry × Git worktree × canonical-directory reconciliation."""
+    entries = list_worktrees(project)
+    registries = load_all_registries(project)
+    linked_by_path = {e['path'].resolve(): e for e in entries}
+    directory = project / '.stand' / 'worktrees'
+    findings = []
+
+    for entry in entries:
+        if entry['is_main']:
+            continue
+        reg = registries.get(entry['wt'])
+        if not reg:
+            findings.append((entry['wt'], 'git-only', str(entry['path']), 'unregistered Git worktree; inspect and claim, never auto-delete'))
+        elif reg.get('branch') != entry['branch']:
+            findings.append((entry['wt'], 'registry-drift', str(entry['path']), f"registry branch={reg.get('branch')!r}, Git branch={entry['branch']!r}; review before repair"))
+        canonical = directory / entry['wt']
+        if entry['path'].resolve() != canonical.resolve():
+            findings.append((entry['wt'], 'path-drift', str(entry['path']), f'expected canonical path {canonical}; do not move automatically'))
+
+    for key, reg in registries.items():
+        if key not in {e['wt'] for e in entries if not e['is_main']}:
+            findings.append((key, 'registry-only', reg.get('path', ''), 'no linked Git worktree; retain tombstone and inspect before action'))
+
+    if directory.is_symlink():
+        findings.append(('.', 'unsafe-directory', str(directory), 'canonical worktree directory is a symlink; do not traverse'))
+    elif directory.is_dir():
+        for child in sorted(directory.iterdir()):
+            if child.is_symlink():
+                findings.append((child.name, 'symlink', str(child), f'symlink target metadata={os.readlink(child)}; never follow'))
+            elif child.is_dir() and child.resolve() not in linked_by_path:
+                findings.append((child.name, 'directory-only', str(child), 'directory is not a registered Git worktree; quarantine/claim manually'))
+
+    return entries, findings
+
+
 def cmd_status(project, base_ref='feat/base', stale_days=DEFAULT_STALE_DAYS, drift_commits=DEFAULT_DRIFT_COMMITS, as_json=False):
     now_ts = time.time()
     registries = load_all_registries(project)
@@ -770,6 +806,7 @@ def main():
     p = sub.add_parser('status'); p.add_argument('--base', default='feat/base'); p.add_argument('--stale-days', type=float, default=DEFAULT_STALE_DAYS); p.add_argument('--drift-commits', type=int, default=DEFAULT_DRIFT_COMMITS); p.add_argument('--json', action='store_true')
     p = sub.add_parser('gc'); p.add_argument('--base', default='feat/base'); p.add_argument('--apply', action='store_true'); p.add_argument('--dry-run', action='store_true'); p.add_argument('--include-detached', action='store_true'); p.add_argument('--ttl-days', type=float, default=TTL_DAYS); p.add_argument('--registry-ttl-days', type=float, default=TTL_DAYS)
     p = sub.add_parser('land'); p.add_argument('name', type=name); p.add_argument('--target', default=None); p.add_argument('--dry-run', action='store_true'); p.add_argument('--gate-cmd', default=None)
+    p = sub.add_parser('reconcile', help='read-only registry, Git worktree and canonical-directory comparison'); p.add_argument('--check', action='store_true', help='emit differences without changing files or refs')
     p = sub.add_parser('audit'); p.add_argument('name', nargs='?', type=name)
     p = sub.add_parser('clean'); p.add_argument('--ttl-days', type=float, default=TTL_DAYS); p.add_argument('--apply', action='store_true'); p.add_argument('--force', action='store_true'); p.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
@@ -887,6 +924,14 @@ def main():
             dry_run=args.dry_run,
             gate_cmd=args.gate_cmd,
         )
+    elif args.command == 'reconcile':
+        entries, findings = reconcile_report(project)
+        print(f"RECONCILE read-only worktrees={len(entries)} differences={len(findings)}")
+        if not findings:
+            print('No differences found.')
+        for wt, kind, path, action in findings:
+            print(f'[{kind}] {wt} path={path} owner=unassigned disposition="{action}"')
+        return 1 if args.check and findings else 0
     elif args.command == 'list':
         cow = cow_backend()
         for record in git('worktree', 'list', '--porcelain').split('\n\n'):

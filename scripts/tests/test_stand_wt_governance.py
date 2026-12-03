@@ -47,6 +47,27 @@ def init_repo(run, repo):
 
 
 class BranchGovernanceTests(unittest.TestCase):
+    def test_reconcile_reports_three_way_differences_without_writes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            run = make_runner(self, repo)
+            init_repo(run, repo)
+            run('python3', TOOL, '--root', str(repo), 'new', 'registered', '--purpose', 'tracked')
+            run('python3', TOOL, '--root', str(repo), 'new', 'git-only', '--purpose', 'registered before fixture')
+            registry = repo / '.stand' / 'registry' / 'git-only.json'
+            registry.unlink()
+            ghost = repo / '.stand' / 'worktrees' / 'directory-only'
+            ghost.mkdir()
+            before = run('git', 'rev-parse', 'feat/base').strip()
+            output = run('python3', TOOL, '--root', str(repo), 'reconcile', '--check', expect=1)
+            self.assertIn('[git-only] git-only', output)
+            self.assertIn('[directory-only] directory-only', output)
+            self.assertIn('owner=unassigned', output)
+            self.assertIn('never auto-delete', output)
+            self.assertEqual(run('git', 'rev-parse', 'feat/base').strip(), before)
+            self.assertTrue(ghost.exists())
+            self.assertFalse(registry.exists())
+
     def test_new_registry_and_10_worktree_cap(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)
