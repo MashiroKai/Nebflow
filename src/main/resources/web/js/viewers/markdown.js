@@ -1362,7 +1362,8 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
   const oldPointerUrls = /** @type {any} */ (pane)._remotePointerObjectUrls;
   if (oldPointerUrls) for (const url of oldPointerUrls) URL.revokeObjectURL(url);
   /** @type {any} */ (pane)._remotePointerObjectUrls = new Set([
-    ...[...remoteObjectUrls.values()].filter(Boolean), ...trustedImageUrls.filter(url => url.startsWith('blob:')),
+    ...((typeof remoteObjectUrls !== 'undefined') ? [...remoteObjectUrls.values()].filter(Boolean) : []),
+    ...trustedImageUrls.filter(url => url.startsWith('blob:')),
   ]);
   // 规则面板批：规则视图把每个 h3 + 紧随的 mermaid 图节收进同一 section（DOM 后处理，
   // 与上面的净化边界无关；净化先跑，这里只搬已净化的节点）。
