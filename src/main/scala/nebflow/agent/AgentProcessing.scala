@@ -1320,6 +1320,22 @@ private[agent] object AgentProcessing:
           // #250 第②项（2026-09-13 作者裁定「6 项全补」）：turn 被中断 ⇒ 回收本会话
           // 仍挂在 InteractionHub 的 pending 槽（中断前那一问已无人等待）。
           _ <- closePendingInteractionsForInterruptedTurn(resources, state.sessionId.getOrElse(""))
+          // ③ 插件协议修复批（2026-12-03 作者裁定「人已确认的动作不丢 / 模型必须知情 /
+          // 没人消费的卡片不停在 pending」）：本 turn 名下仍 pending 的 MCP 卡片置
+          // 「已失效」终态。语义边界：
+          //   · 只动 pending —— 用户已确认、宿主正在回传（submitUserAction 持锁在飞）
+          //     的动作排在收口锁之后，照常执行并投递，人的动作不丢；
+          //   · 该动作的结果若无活消费者（本 turn 的等待 fiber 已随 cancelCurrentTurn
+          //     取消），handleMcpCardAction 会补一条系统记录，模型下一轮知情；
+          //   · detach 起跑：收口要取卡片锁，插件的 card_action 可能还在飞（无 callTimeout
+          //     时无上限），绝不能让 actor 的 idle 迁移等它。
+          _ <- resources.mcpCardStore
+            .invalidatePendingForSession(state.sessionId.getOrElse(""), "turn-interrupted")
+            .handleErrorWith(e =>
+              IO(logger.warn(s"MCP card invalidation on interrupt failed: ${e.getMessage}")).as(0)
+            )
+            .start
+            .map(_ => ())
         yield
           // Hard-recovery P3: cancelCurrentTurn is now fire-and-forget — the
           // abandoned turn fiber may still complete and send a late
