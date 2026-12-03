@@ -1178,6 +1178,8 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
   // ①收集候选 → ②一次批量铸票 → ③逐图写占位符 → ④账本单点解析终局 src →
   // ⑤onerror 级联（vault 根腿）→ ⑥终局 = 明确失败占位（绝不留白）。
   const trustedImageUrls = [];
+  /** @type {Map<string, string|null>} */
+  const remoteObjectUrls = new Map();
   if (absPath || (device && remotePath)) {
     const IMG_SCAN_RE = /<img\s+[^>]*src="([^"]+)"/g;
     // 匹配**整枚标签**（到 `>` 为止），不是「只到 src 的收尾引号」——失败面是
@@ -1205,7 +1207,6 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
       }
       return m;
     });
-    const remoteObjectUrls = new Map();
     await Promise.all([...remoteImages.entries()].map(async ([ref, pointer]) => {
       try {
         const fetched = await fetchRemotePointerBlob(pointer.device, pointer.path, remoteAbort.signal);
@@ -1237,7 +1238,7 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
         const index = trustedImageUrls.push(url) - 1;
         return `${prefix}__NF_TRUSTED_IMAGE_${index}__"${suffix.slice(1)}`;
       }
-      const all = imageCandidates(ref, baseDir, vaultBase);
+      const all = imageCandidates(ref, baseDir, vaultBase).filter((candidate) => typeof candidate === 'string');
       if (!all.length) return m;    // 远端 / data: / 已代理 URL：原样交给浏览器
       // 候选分三类：有票（可读）｜被拒（确定不可读，跳过）｜未知（铸票没判决，
       // 例如本轮铸票请求本身失败 ⇒ 保留既有「无票 URL → 401 → 失败面」退化腿）。

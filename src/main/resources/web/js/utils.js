@@ -47,6 +47,11 @@ import { countUnread } from './unreadCount.js';
  * @property {FileRefWarning[]} [warnings] - unresolved local references (Pop's popFile item); rendered as the html-card-warning notice above the frame
  * @property {string} [ticket] - nf-file byte-leg access ticket (browser-takeover viewer: mountBrowserTakeover(pane, ctx.ticket, ctx.correlationId)); real runtime field, previously undeclared → canvas.js renderFile call TS2353
  * @property {string} [correlationId] - correlation id paired with `ticket` on the same leg (also used by openWorkspaceItem dedup keys)
+ * @property {string} [device] - remote source device; absent for local files
+ * @property {string} [remotePath] - remote source path; absent for local files
+ * @property {boolean} [readOnly] - remote pointer viewers are read-only
+ * @property {boolean} [remoteSaveDisabled] - whether writing back is disabled
+ * @property {string|Blob} [objectUrl] - existing object URL or binary Blob for viewer handoff
  */
 
 /**

@@ -87,7 +87,8 @@ export function decodeImgRef(raw) {
  *  @param {string} ref 文档里写的原始引用
  *  @param {string} docDir 文档自身目录（'' = 无路径上下文）
  *  @param {string} vaultRoot vault 根（'' = 不在 vault 里）
- *  @returns {string[]} 空数组 = 远端 / data: / 已代理 URL（原样留给浏览器） */
+ *  @returns {string[]|{device: string, path: string}[]} 空数组 = 远端 / data: / 已代理 URL（原样留给浏览器） */
+/** @param {string} ref @param {string} docDir @param {string} vaultRoot @param {{device: string, path: string}|null} [remotePointer] */
 export function imageCandidates(ref, docDir, vaultRoot, remotePointer = null) {
   const src = String(ref == null ? '' : ref).trim();
   if (!src) return [];
@@ -102,7 +103,7 @@ export function imageCandidates(ref, docDir, vaultRoot, remotePointer = null) {
   const isAbsolute = decodedPath.startsWith('/') || decodedPath.startsWith('~') || /^[A-Za-z]:/.test(decodedPath);
   if (isAbsolute) return remotePointer ? [] : [src];
   const rel = decodedPath.replace(/^\.\//, '');
-  /** @type {string[]} */
+  /** @type {(string|{device: string, path: string})[]} */
   const out = [];
   const push = (p) => { if (p && !out.includes(p)) out.push(p); };
   // ① 文档自身所在目录（`![](assets/x.png)` 的标准 markdown 语义）
@@ -147,7 +148,7 @@ export async function fetchRemotePointerBlob(device, path, signal) {
   const { authHeaders } = await import('./flowHelpers.js');
   const response = await fetch(remotePointerUrl(device, path), { headers: authHeaders(), credentials: 'same-origin', cache: 'no-store', signal });
   if (!response.ok) {
-    const error = new Error(await response.text().catch(() => response.statusText));
+    const error = /** @type {Error & {status?: number}} */ (new Error(await response.text().catch(() => response.statusText)));
     error.status = response.status;
     throw error;
   }
@@ -457,7 +458,7 @@ export async function resolveRelativeImages(scope, opts = {}) {
     img.removeAttribute('src');
     img.dataset.nfMdSrc = raw;
     img.dataset.nfMdErr = '';
-    targets.push({ img, ref, cands: imageCandidates(ref, docDir, vaultRoot) });
+    targets.push({ img, ref, cands: imageCandidates(ref, docDir, vaultRoot).filter((candidate) => typeof candidate === 'string') });
   }
   if (!targets.length) return;
 

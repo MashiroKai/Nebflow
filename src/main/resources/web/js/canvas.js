@@ -466,7 +466,7 @@ function flushSeatDraftBuffers() {
       // 渲染态查看器（md/html）：源码态才能落回正文 ⇒ 点一次既有源码开关，
       // 编辑器下一 tick 挂上（不新造第二套入口，走单源 addSourceToggle）。
       const toggle = entry.paneEl?.querySelector?.('.canvas-source-toggle');
-      if (toggle && !entry.paneEl.dataset.sourceMode) toggle.click();
+      if (toggle instanceof HTMLElement && !entry.paneEl.dataset.sourceMode) toggle.click();
       continue;
     }
     try {
@@ -556,6 +556,7 @@ let closeTimeout = null;
 
 // ── Tab state ──────────────────────────────────────────────
 // Map of tabId -> { id, title, type, paneEl, tabEl, closable }
+/** @type {Map<string, {id: string, title: string, absPath?: string, filePath?: string, device?: string, type: string, paneEl: HTMLElement & Record<string, any>, tabEl: HTMLElement, closable?: boolean, [key: string]: any}>} */
 const tabs = new Map();
 
 /** Find an already-open tab representing the same canonical file identity
@@ -1777,7 +1778,7 @@ function scheduleFileRefresh(entry) {
           const response = await fetch(`/api/remote-file?device=${encodeURIComponent(req.device)}&path=${encodeURIComponent(req.path)}`, { headers: authHeaders(), credentials: 'same-origin', cache: 'no-store' });
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
           const updated = entry.type === 'image' ? await response.blob() : await response.text();
-          if (entry.type === 'image') {
+          if (updated instanceof Blob) {
             const url = URL.createObjectURL(updated);
             if (entry.paneEl._remotePointerObjectUrls) for (const old of entry.paneEl._remotePointerObjectUrls) URL.revokeObjectURL(old);
             entry.paneEl._remotePointerObjectUrls = new Set([url]);
@@ -2265,11 +2266,11 @@ export function activeCanvasPane() {
 /** Tab entry accessor (canvas ask mode 批 2026-10-28：ask dock 以 absPath 建
  *  每文件独立 session 的只读面；外部模块禁直读 tabs Map）。
  *  @param {string} id
- *  @returns {{id: string, title: string, absPath: string|null, filePath: string|null, paneEl: HTMLElement|null}|null} */
+ *  @returns {{id: string, title: string, absPath: string|null, filePath: string|null, paneEl: HTMLElement|null, device?: string}|null} */
 export function canvasTabEntry(id) {
   const e = tabs.get(id);
   if (!e) return null;
-  return { id: e.id, title: e.title, absPath: e.absPath || null, filePath: e.filePath || null, paneEl: e.paneEl || null };
+  return { id: e.id, title: e.title, absPath: e.absPath || null, filePath: e.filePath || null, paneEl: e.paneEl || null, ...(e.device ? { device: e.device } : {}) };
 }
 
 /** Active tab entry accessor（同上，切卡即切该文件会话的读数单点）。 */
@@ -2763,7 +2764,7 @@ export async function openWorkspaceItem(item) {
       for (const node of [...entry.paneEl.childNodes]) {
         if (node.nodeType === Node.TEXT_NODE) node.remove();
       }
-      /** @type {import('./utils.js').ViewerContext & {stream?: any, mtimeMs?: number, readOnly?: boolean}} */
+      /** @type {import('./utils.js').ViewerContext & {stream?: any, mtimeMs?: number, readOnly?: boolean, remoteSaveDisabled?: boolean}} */
       const restoreRenderCtx = { itemType, content, absPath, device: item.device || '', remotePath: item.remotePath || '', objectUrl: item.objectUrl || null, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor, warnings, stream, mtimeMs, readOnly, remoteSaveDisabled: !!(item.device && item.remotePath) };
       await renderFile(entry.paneEl, restoreRenderCtx);
       if (tabs.get(id) !== entry) return;
@@ -3066,7 +3067,7 @@ export async function openWorkspaceItem(item) {
   // locally — typed only, the object passed to renderFile is unchanged.
   // `stream`/`mtimeMs` are the text-stream descriptor fields (卡 §三.4): also
   // widened here for the same reason — the viewer reads them, nothing else changes.
-  /** @type {import('./utils.js').ViewerContext & {objectUrl?: string, stream?: any, mtimeMs?: number, readOnly?: boolean}} */
+  /** @type {import('./utils.js').ViewerContext & {objectUrl?: string, stream?: any, mtimeMs?: number, readOnly?: boolean, remoteSaveDisabled?: boolean}} */
   const renderCtx = { itemType, content, absPath, device: itemDevice, remotePath: remotePath || '', objectUrl: entry.objectUrl || item.objectUrl || null, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor: renderAnchor, warnings, stream, mtimeMs: item.mtimeMs || 0, readOnly: readOnly === true, remoteSaveDisabled: !!(itemDevice && remotePath) };
   if (itemDevice && remotePath) renderCtx.readOnly = true;
   await renderFile(pane, renderCtx);

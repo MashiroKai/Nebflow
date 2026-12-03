@@ -226,7 +226,7 @@ function bindMobileGestures(viewport, api) {
  *  and carries a path-bound ticket instead of the global token. A load failure
  *  gets exactly ONE re-mint + retry before the error panel (T3 self-healing);
  *  a second failure is treated as deterministic and is NOT retried again. */
-async function viewImage(pane, { absPath, fileName, size, objectUrl, device, remotePath }) {
+async function viewImage(pane, { absPath, fileName, size, objectUrl, device, remotePath = '' }) {
   // `objectUrl` = bytes already in the page, no path needed:
   //   · 附件预览腿（attachmentPreview.js）：字节由鉴权路由取回，挂 blob: URL；
   //   · Pop 直开图片腿（PopTool，2026-09-16 imgfix）：工具把 ≤5MB 的图片
@@ -288,7 +288,7 @@ async function viewImage(pane, { absPath, fileName, size, objectUrl, device, rem
         retried = false;
         pane.innerHTML = '';
         pane.classList.add('scrollable');
-        viewImage(pane, { absPath, fileName, size, objectUrl: undefined }).catch(() => {});
+        viewImage(pane, { absPath, fileName, size, objectUrl: null, device: '' }).catch(() => {});
       });
       pane.appendChild(retry);
     }

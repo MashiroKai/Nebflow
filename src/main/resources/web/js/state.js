@@ -12,6 +12,7 @@ import { key } from './branding.js';
  * @typedef {Object} Session
  * @property {string} id
  * @property {string} [title]
+ * @property {string} [device] - remote source device; absent for local sessions
  * @property {string} [name]
  * @property {string} [agentName]
  * @property {string|null} [folderId]
