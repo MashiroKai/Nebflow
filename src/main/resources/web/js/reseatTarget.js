@@ -75,3 +75,53 @@ export function resolveReseatTarget(target, ctx, base) {
   if (typeof ctx.title === 'string' && ctx.title !== '') u.searchParams.set(CARD_TITLE, ctx.title);
   return u.toString();
 }
+
+// ── 控制台域闸（旧域回跳批 2026-12-03）──────────────────────────────────────
+//
+// 作者报障 2026-12-03 12:53（逐字）「就是我们客户端掉线之后重连 会误入旧域名
+// https://nebflow.space/settings」。根因在**中继（独立仓 Rust）**：brand 面把产品
+// 站点写成已退役的裸域，`/exit` 等出口用 302 把浏览器送去 `<旧裸域>/settings`。
+// 本仓改不到那一层 ⇒ 中继修 `PRODUCT_SITE` 仍是权威修复；本模块只管客户端自己
+// **交出去**的那一腿（纵深防御，同一类回归的负控）。
+//
+// 为什么客户端有可管的一腿：ws.js 静默重座腿会把 mint 回来的 `consoleUrl` 原样丢给
+// location.href（本文件上诉三条重进腿中的第一条）。该腿只在**中继服务面**的页面上
+// 可达（`/api/portal/*` 由中继应答），所以 `consoleUrl` 的契约就是「同一个控制台
+// origin」——它不是一个可以随便指向官网的地址。旧域 URL 一旦从这里进队，浏览器就
+// 忠实跟过去（本次事故之外还有 `?ticket=` 丢在旧域的同类面）。
+//
+// 判据（安全方向 = 只误停、绝不误跳，与近路批 ws.js 的闸同纪律）：
+//   · 允许：与当前页同 origin（相对目标 / 同源绝对 URL）；
+//   · 允许：http 环回地址（127.0.0.1 / localhost / [::1]）——本机直连面是控制台的
+//     另一合法形态，中继把 consoleUrl 铸成本机地址时不得误拦；scheme 必须是 http，
+//     不接受凭 hostname 为环回但 scheme 异常的 URL；
+//   · 拒绝：其余一切绝对异源 URL（典型 = 已退役的官网裸域；同理拦下任何「跳往非
+//     当前控制台域名」的服务端地址）；
+//   · 放行：空值 / 不可解析 / 无基址 —— 诊断闸绝不反噬重座本身。
+//
+// 边界（写死，别指望它做更多）：浏览器**导航内部**的 302 链（中继 `/` →
+// `/api/auth/login?return_to=/exit` → `/exit` → 旧域）客户端拦不住，只有中继侧修
+// 才能根治；本闸只保证「客户端交出去的地址不会把用户带离当前控制台」。
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+
+/**
+ * 整页导航目标是否允许（控制台域闸）。
+ * @param {string} target 待导航目标（consoleUrl 或本机票 URL）
+ * @param {string} base 当前页 location.href（判据基址）
+ * @returns {boolean} true = 可以交给 location.href
+ */
+export function consoleNavAllowed(target, base) {
+  if (typeof target !== 'string' || target === '') return true;   // 无可判对象：放行
+  let dest;
+  let here;
+  try {
+    dest = new URL(target, base || undefined);
+    here = base ? new URL(base) : dest;   // 无基址 ⇒ 只有相对/同源可言，等价放行
+  } catch (_) {
+    return true;                                        // 不可解析：放行（绝不拦重座）
+  }
+  if (dest.origin === here.origin) return true;
+  // ↓ 负控反转点（evidence 脚本按本行注释原文定位，把下一行整体换成 `return true;`
+  //   ⇒ 复刻修复前「服务端给什么就跳什么」的行为，绿灯用例应转红）
+  return dest.protocol === 'http:' && LOOPBACK_HOSTS.has(dest.hostname);
+}

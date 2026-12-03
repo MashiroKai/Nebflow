@@ -34,7 +34,9 @@ import {
 // 导航目标解析——卡窗契约（`card-window=1&path&title`）在重座全程守恒，独立
 // 卡窗不被重座升级成整控制台。纯逻辑、零依赖叶子（零环），判据见
 // scripts/tests/reseat-target.test.mjs。
-import { readReseatContext, resolveReseatTarget } from './reseatTarget.js';
+// 旧域回跳批 2026-12-03：同模块另给**控制台域闸** `consoleNavAllowed`——重座腿把
+// 服务端 mint 回来的 consoleUrl 交给 location.href 之前先过闸，旧域/异源地址不跟随。
+import { readReseatContext, resolveReseatTarget, consoleNavAllowed } from './reseatTarget.js';
 
 // Long-lived token cookie name follows the brand namespace. This is one of
 // the legacy credential copies the B' hook retires (purgeLongLivedCopies
@@ -819,6 +821,15 @@ async function remintHostSessionOutcome() {
     if (!mint.ok) return 'auth_failed';
     const consoleUrl = (await mint.json())?.consoleUrl;
     if (typeof consoleUrl !== 'string' || consoleUrl === '') return 'auth_failed';
+    // 旧域回跳批 2026-12-03（作者 12:53「掉线重连误入旧域名 /settings」）：中继 mint
+    // 回来的 consoleUrl 是**本控制台**的地址，不是官网地址 —— 只许同源/环回。异源
+    // （典型 = 已退役裸域）一律不跟随，落既有失败面（重座不可用 ⇒ 票门/横幅+reload），
+    // 用户留在当前控制台而不是被带去别处。判据与边界见 reseatTarget.js 的控制台域闸注：
+    // 浏览器导航内部的 302 链本闸拦不住，中继侧才是根治点。
+    if (!consoleNavAllowed(consoleUrl, location.href)) {
+      console.info('[ws] 重座目标不在控制台域，拒绝跟随');
+      return 'auth_failed';
+    }
     // 弹窗回跳批：卡窗页重座后仍是卡窗（见 reseatTarget 注）。
     window.location.href = reseatTarget(consoleUrl);
     return 'navigating';

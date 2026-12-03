@@ -29,6 +29,17 @@
  *   5. 不可解析的目标 ⇒ 原样返回（诊断逻辑绝不拦重座）。
  *   6. 相对目标按基址解析（共用一个出口，相对形态也必须成立）。
  *
+ * 旧域回跳批 2026-12-03 追加（作者 12:53 报障「掉线之后重连 会误入旧域名
+ * https://nebflow.space/settings」）：同模块的**控制台域闸** `consoleNavAllowed`
+ * —— 重座腿把服务端 mint 回来的 consoleUrl 交给 location.href 之前的判据，钉 7 组：
+ *   7. 旧裸域 consoleUrl ⇒ 拒绝（红：不过闸的旧规则会照跳）。
+ *   8. 负控：撤掉闸（`() => true`）⇒ 同一断言转红——这是「修复被回退必红」的机械证明。
+ *   9. 同源绝对 / 相对目标 ⇒ 放行（现状腿零回归）。
+ *  10. 环回目标（127.0.0.1 / localhost / [::1]）⇒ 放行（本机直连面不误伤）。
+ *  11. 任意异源（含同品牌的官网域）⇒ 拒绝：判据是「当前控制台」，不是品牌白名单。
+ *  12. 空值 / 不可解析 / 无基址 ⇒ 放行（诊断闸绝不反噬重座）。
+ *  13. 闸只判导航目标、不改 target 本体（与 resolveReseatTarget 各管一段，可组合）。
+ *
  * 纯函数直测：reseatTarget 零依赖零副作用（ws.js 本身带 DOM 副作用，无法在
  * node 里 import）。零网络、零浏览器、零实例。
  *
@@ -38,6 +49,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  consoleNavAllowed,
   readReseatContext,
   resolveReseatTarget,
 } from "../../src/main/resources/web/js/reseatTarget.js";
@@ -118,4 +130,98 @@ test("输入面健壮 · search 畸形不抛，判为非卡窗（现状腿）", 
   assert.deepEqual(readReseatContext(undefined), { cardWindow: false, path: "", title: "" });
   assert.deepEqual(readReseatContext(null), { cardWindow: false, path: "", title: "" });
   assert.equal(readReseatContext("card-window=1&path=%2Fb.md").cardWindow, true);
+});
+
+// ── 旧域回跳批 2026-12-03：控制台域闸 ────────────────────────────────────────
+/** 已退役的官网裸域 + 账号设置页（事故落地页；今天 DNS/连接都不可达）。 */
+const RETIRED_SITE = "https://nebflow.space/settings";
+/** 中继服务面下控制台页（consoleUrl 的合法同源形态）。 */
+const RELAY_PAGE = "https://link.mystand.space/?ticket=T1ck%2Bbet";
+/** 已登录的官网页面（同品牌的另一 origin，同样不是「当前控制台」）。 */
+const SITE_PAGE = "https://mystand.space/portal";
+
+test("旧域回跳 · 已退役裸域的 consoleUrl 一律不跟随（事故面）", () => {
+  assert.equal(consoleNavAllowed(RETIRED_SITE, RELAY_PAGE), false, "旧域 /settings 必须被拒");
+  assert.equal(
+    consoleNavAllowed("https://nebflow.space/settings?ticket=T1ck", RELAY_PAGE),
+    false,
+    "带票的旧域地址同样被拒（票丢在旧域 = 重座白丢一次）",
+  );
+  assert.equal(
+    consoleNavAllowed("https://nebflow.space/", RELAY_PAGE),
+    false,
+    "旧域裸根也拒：判的是 origin，不是路径",
+  );
+});
+
+test("负控 · 撤掉闸（修复前规则）同一断言转红", () => {
+  // ws.js 修复前的行为逐字复刻：不过闸，服务端给什么就交出去。
+  const legacyAllowed = () => true;
+  const legacyNavigate = (target) => target;
+  assert.equal(legacyAllowed(RETIRED_SITE), true, "旧规则必然放行");
+  assert.equal(legacyNavigate(RETIRED_SITE), RETIRED_SITE, "旧规则必然照跳");
+  // 下面两条就是「修复」——撤掉 consoleNavAllowed，本测试文件立刻红。
+  assert.equal(consoleNavAllowed(RETIRED_SITE, RELAY_PAGE), false);
+  assert.notEqual(
+    consoleNavAllowed(RETIRED_SITE, RELAY_PAGE),
+    legacyAllowed(RETIRED_SITE),
+    "新旧规则必须在此处相反，否则本测失去负控意义",
+  );
+  // 机械证明：同一句断言换回旧规则必然抛（= 撤掉修复即红）。
+  assert.throws(
+    () => assert.equal(legacyAllowed(RETIRED_SITE), false),
+    assert.AssertionError,
+    "旧规则下「旧域必须被拒」这条断言必然红",
+  );
+});
+
+test("不误伤 · 同源绝对与相对目标放行（现状腿零回归）", () => {
+  assert.equal(consoleNavAllowed(CONSOLE_URL, RELAY_PAGE), true, "同源 consoleUrl 照跳");
+  assert.equal(consoleNavAllowed("/?ticket=T1", RELAY_PAGE), true, "相对目标按当前 origin 解析");
+  assert.equal(consoleNavAllowed(RELAY_PAGE, RELAY_PAGE), true, "自身即同源");
+  assert.equal(consoleNavAllowed(LOCAL_URL, RELAY_PAGE), true, "环回目标 = 本机直连面，放行");
+});
+
+test("不误伤 · 环回三形态放行（中继把票铸到本机时不误拦）", () => {
+  for (const target of [
+    "http://127.0.0.1:6138/?ticket=T1",
+    "http://localhost:6138/?ticket=T1",
+    "http://[::1]:6138/?ticket=T1",
+  ]) {
+    assert.equal(consoleNavAllowed(target, RELAY_PAGE), true, target);
+  }
+  for (const target of [
+    "https://127.0.0.1:6138/?ticket=T1",
+    "https://localhost:6138/?ticket=T1",
+    "https://[::1]:6138/?ticket=T1",
+  ]) {
+    assert.equal(consoleNavAllowed(target, RELAY_PAGE), false, `非 http 环回不得误放：${target}`);
+  }
+});
+
+test("判据是「当前控制台」而非品牌白名单 · 任何异源都拒", () => {
+  assert.equal(consoleNavAllowed(SITE_PAGE, RELAY_PAGE), false, "同品牌官网 origin 也拒");
+  assert.equal(consoleNavAllowed("https://staging.mystand.space/x", RELAY_PAGE), false);
+  assert.equal(consoleNavAllowed("https://example.com/x", RELAY_PAGE), false);
+  // 反向同理：页面在官网页上、中继域是异源 ⇒ 拒（安全方向 = 误停不误跳）。
+  assert.equal(consoleNavAllowed(RELAY_PAGE, SITE_PAGE), false);
+});
+
+test("健壮 · 空值/不可解析/无基址一律放行（闸不反噬重座）", () => {
+  assert.equal(consoleNavAllowed("", RELAY_PAGE), true);
+  assert.equal(consoleNavAllowed(null, RELAY_PAGE), true);
+  assert.equal(consoleNavAllowed(undefined, RELAY_PAGE), true);
+  assert.equal(consoleNavAllowed("http://", RELAY_PAGE), true);
+  assert.equal(consoleNavAllowed("https://nebflow.space/settings", undefined), true, "无基址无从判 ⇒ 不拦");
+  assert.equal(consoleNavAllowed("/?ticket=T1", undefined), true, "相对目标无基址 ⇒ 不拦");
+});
+
+test("闸与重座目标解析各管一段，可组合（闸只判不放宽契约）", () => {
+  const ctx = readReseatContext(CARD_SEARCH);
+  assert.equal(consoleNavAllowed(CONSOLE_URL, RELAY_PAGE), true);
+  const out = resolveReseatTarget(CONSOLE_URL, ctx, RELAY_PAGE);
+  assert.equal(new URL(out).searchParams.get("card-window"), "1", "过闸后卡窗契约仍成立");
+  assert.equal(new URL(out).searchParams.get("ticket"), "T1ck+bet");
+  // 被拒的目标根本不进 resolveReseatTarget：闸在前，导航不发生。
+  assert.equal(consoleNavAllowed(RETIRED_SITE, RELAY_PAGE), false);
 });
