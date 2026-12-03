@@ -266,7 +266,7 @@ private[gateway] object WikiRoutes:
                   org.http4s.headers.`Content-Type`(MediaType.parse(mime).getOrElse(MediaType.application.`octet-stream`)),
                   Header.Raw(org.typelevel.ci.CIString("ETag"), s"\"$sha256\""),
                   Header.Raw(org.typelevel.ci.CIString("X-Remote-Device"), device),
-                  Header.Raw(org.typelevel.ci.CIString("X-Remote-Path"), path),
+                  Header.Raw(org.typelevel.ci.CIString("X-Remote-Path"), java.net.URLEncoder.encode(path, java.nio.charset.StandardCharsets.UTF_8)),
                   Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "no-store")
                 ))
             }
