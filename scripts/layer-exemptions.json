@@ -161,6 +161,11 @@
       "from": "src/main/scala/nebflow/neblink/misc/RevealPathAction.scala",
       "to": "gateway",
       "reason": "2026-12-02 net-layer-stage1 批登记（基点既有边，入表后首判暴露；只具名登记，不改判据、不并层）：pop-file-card-ctx 批（2026-12-01）引入——RevealPathAction.scala:63-87 委托 nebflow.gateway.RevealPath（跨平台「在文件浏览器中定位文件」的既有单源实现），属对既有单源的复用而非新耦合；同型先例为 social/FeishuOutboundAdapter 的单源委托条目。"
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/RuleGuardJudge.scala",
+      "to": "llm",
+      "reason": "2026-12-04 发版清债登记（新边，夜间代定，作者可推翻；只具名登记，不改判据、不并层）：loop-guard v2 三期批 21b2f06ba 引入——RuleGuardJudge.scala:5 经 nebflow.llm.decision.RuleJudgeLeg 对三处灰区做小模型裁决；使用方为 agent/AgentSessionExecution、agent/SharedResources、core/ask/AskBashGuard。倒置依赖（core 内定义裁决端口、llm 侧实现、agent 装配）排入发版后修稳批。"
     }
   ]
 }
