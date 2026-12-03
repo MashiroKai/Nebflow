@@ -9,10 +9,6 @@ async function viewMonaco(pane, ctx) {
   pane.innerHTML = '<div class="canvas-loading"><div class="canvas-loading-spinner"></div></div>';
 
   const { createEditor } = await import('../monacoEditor.js');
-  if (ctx.remoteSaveDisabled || (ctx.device && ctx.remotePath)) {
-    pane.innerHTML = '<div class="nf-remote-edit-disabled">暂不支持在控制台编辑远端文件，请让 agent 改</div>';
-    return;
-  }
   // Create a container for Monaco
   const container = document.createElement('div');
   // P0 §6 顶垫共享类（防胶囊遮挡；桌面常态零垫、手机层/环展开态垫）

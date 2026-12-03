@@ -1623,9 +1623,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         case Some(d) if d.equalsIgnoreCase("local") => None
                         case Some(d) => Some(d)
                         case None => state.session.sessionDevice.map(_.trim).filter(_.nonEmpty)
-                      val targetMatches = effective == binding.device &&
-                        call.input("path").flatMap(_.asString).contains(binding.file)
-                      targetMatches && effective.nonEmpty && binding.device.isEmpty
+                      // Remote inline review is not implemented; even a matching remote binding delegates.
+                      effective.nonEmpty || binding.device != effective || !nebflow.core.ask.AskPathBoundary
+                        .isBoundDocument(
+                          binding.file,
+                          call.input("path").flatMap(_.asString).getOrElse("")
+                        )
                     } =>
                   val rename =
                     if call.name == "ask_edit" then
@@ -1634,24 +1637,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   val mapped = rename.foldLeft(call.input) { case (input, (from, to)) =>
                     input(from).fold(input)(value => input.remove(from).add(to, value))
                   }
-                  val withDevice = binding.device.fold(mapped)(d => mapped.add("device", d.asJson))
                   call.copy(
                     name = if call.name == "ask_edit" then "Edit" else "Write",
-                    input = withDevice,
-                    rawArguments = None
-                  )
-                case Some(binding) if isPlainEditInAsk && binding.device.nonEmpty =>
-                  val rename =
-                    if call.name == "Edit" then
-                      List("file_path" -> "path", "old_string" -> "old_str", "new_string" -> "new_str")
-                    else List("file_path" -> "path")
-                  val mapped = rename.foldLeft(call.input) { case (input, (from, to)) =>
-                    input(from).fold(input)(value => input.remove(from).add(to, value))
-                  }
-                  val callWithDevice = mapped.add("device", binding.device.get.asJson)
-                  call.copy(
-                    name = if call.name == "Edit" then "ask_edit" else "ask_write",
-                    input = callWithDevice,
+                    input = mapped,
                     rawArguments = None
                   )
                 case Some(binding) if isPlainEditInAsk && {
@@ -1673,10 +1661,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   val mapped = rename.foldLeft(call.input) { case (input, (from, to)) =>
                     input(from).fold(input)(value => input.remove(from).add(to, value))
                   }
-                  val callWithDevice = mapped.add("device", binding.device.fold(Json.fromString("local"))(_.asJson))
                   call.copy(
                     name = if call.name == "Edit" then "ask_edit" else "ask_write",
-                    input = callWithDevice,
+                    input = mapped,
                     rawArguments = None
                   )
                 case _ => call

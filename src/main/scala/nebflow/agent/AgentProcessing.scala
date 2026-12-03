@@ -1375,7 +1375,9 @@ private[agent] object AgentProcessing:
           //     时无上限），绝不能让 actor 的 idle 迁移等它。
           _ <- resources.mcpCardStore
             .invalidatePendingForSession(state.sessionId.getOrElse(""), "turn-interrupted")
-            .handleErrorWith(e => IO(logger.warn(s"MCP card invalidation on interrupt failed: ${e.getMessage}")).as(0))
+            .handleErrorWith(e =>
+              IO(logger.warn(s"MCP card invalidation on interrupt failed: ${e.getMessage}")).as(0)
+            )
             .start
             .map(_ => ())
         yield
