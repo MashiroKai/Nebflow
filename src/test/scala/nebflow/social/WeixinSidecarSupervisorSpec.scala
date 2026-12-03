@@ -77,6 +77,36 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
 
   private val fresh = WeixinSidecarSupervisor.TickState(0, 0L, warned = false)
 
+  test("SC-PID1 valid PID record is reclaimed only when PID and command line both match") {
+    val c = cfg()
+    val rec = WeixinSidecarSupervisor.PidRecord(4242L, 1234L, WeixinSidecarSupervisor.commandLineSummary(c))
+    assert(WeixinSidecarSupervisor.validateClaim(c, rec, (_, _) => true))
+    assertEquals(WeixinSidecarSupervisor.writePidRecord(c, rec), Right(()))
+    val d = RecDeps(listening = true, healthy = true)
+    val (_, decision, _) = WeixinSidecarSupervisor.tick(c, fresh, 2000L, d.deps.copy(processMatches = (_, _) => true))
+    assertEquals(decision, WeixinSidecarSupervisor.Adopted: WeixinSidecarSupervisor.Decision)
+    assertEquals(d.spawnCalls.size, 0)
+    assert(!WeixinSidecarSupervisor.validateClaim(c, rec.copy(pid = 0L), (_, _) => true))
+    assert(!WeixinSidecarSupervisor.validateClaim(c, rec, (_, _) => false))
+  }
+
+  test("SC-PID2 dead recorded PID is discarded and a fresh shim is spawned") {
+    val c = cfg()
+    val rec = WeixinSidecarSupervisor.PidRecord(4242L, 1234L, WeixinSidecarSupervisor.commandLineSummary(c))
+    assertEquals(WeixinSidecarSupervisor.writePidRecord(c, rec), Right(()))
+    val d = RecDeps(listening = false, healthy = false)
+    val deps = d.deps.copy(processMatches = (_, _) => false)
+    val (_, decision, _) = WeixinSidecarSupervisor.tick(c, fresh, 1000L, deps)
+    assertEquals(decision, WeixinSidecarSupervisor.Spawned(4243L): WeixinSidecarSupervisor.Decision)
+    assertEquals(WeixinSidecarSupervisor.readPidRecord(c).map(_.pid), Some(4243L))
+  }
+
+  test("SC-PID3 reused PID with a different command is never claimed or stopped") {
+    val c = cfg()
+    val rec = WeixinSidecarSupervisor.PidRecord(4242L, 1234L, WeixinSidecarSupervisor.commandLineSummary(c))
+    assert(!WeixinSidecarSupervisor.validateClaim(c, rec.copy(commandLine = "other.exe"), (_, _) => true))
+  }
+
   // ───────────────── 判据三分支 (ruling ①) ─────────────────
 
   test("SC-D1 LISTEN + healthz ok ⇒ Adopted: monitor only, the spawner is never invoked") {

@@ -216,7 +216,9 @@ object WeixinSidecarSupervisor:
     healthProbe: HealthProbe,
     spawner: Spawner,
     clock: Clock,
-    sleeper: Sleeper
+    sleeper: Sleeper,
+    processMatches: (Config, PidRecord) => Boolean = liveProcessMatches,
+    stopProcess: (Config, PidRecord) => Boolean = liveStopProcess
   )
 
   /**
@@ -235,14 +237,49 @@ object WeixinSidecarSupervisor:
    * decision and ONE log line to emit (None = silent tick; zero secret: the
    * lines carry ports and paths only).
    */
+  final case class PidRecord(pid: Long, startedAtMillis: Long, commandLine: String)
+
+  def pidFile(cfg: Config): os.Path = cfg.home / "tmp" / s"weixin-sidecar-${cfg.port}.pid.json"
+
+  def writePidRecord(cfg: Config, record: PidRecord): Either[String, Unit] =
+    try
+      os.makeDir.all(cfg.home / "tmp")
+      val json = io.circe.Json.obj(
+        "pid" -> io.circe.Json.fromLong(record.pid),
+        "startedAtMillis" -> io.circe.Json.fromLong(record.startedAtMillis),
+        "commandLine" -> io.circe.Json.fromString(record.commandLine)
+      )
+      os.write.over(pidFile(cfg), json.spaces2)
+      Right(())
+    catch case e: Exception => Left(s"pid record write failed (${e.getClass.getSimpleName})")
+
+  def readPidRecord(cfg: Config): Option[PidRecord] =
+    try
+      val j = io.circe.parser.parse(os.read(pidFile(cfg))).toOption.get
+      Some(PidRecord(
+        j.hcursor.get[Long]("pid").toOption.get,
+        j.hcursor.get[Long]("startedAtMillis").toOption.get,
+        j.hcursor.get[String]("commandLine").toOption.get
+      ))
+    catch case _: Exception => None
+
+  def commandLineSummary(cfg: Config): String = s"${cfg.nodeBin} ${cfg.shimScript} --port ${cfg.port}"
+
   def tick(cfg: Config, st: TickState, now: Long, deps: Deps): (TickState, Decision, Option[String]) =
+    val recorded = readPidRecord(cfg)
+    val owned = recorded.filter(r => validateClaim(cfg, r, deps.processMatches))
+    if recorded.nonEmpty && owned.isEmpty then
+      try os.remove(pidFile(cfg)) catch { case _: Exception => () }
     val listening =
       try deps.portProbe(cfg.port)
       catch { case e: Throwable => logContainment("port probe", e); false }
     val healthy = listening &&
       (try deps.healthProbe(cfg.port)
        catch { case e: Throwable => logContainment("health probe", e); false })
-    decide(listening, healthy) match
+    if owned.nonEmpty && healthy then
+      val rec = owned.get
+      (TickState(0, 0L, warned = false), Adopted, Some(s"pid ${rec.pid} command verified and healthy — adopted shim"))
+    else decide(listening, healthy) match
       case Adopted =>
         // adopt-first, never spawn; a healthy reset clears the backoff debt
         val line = Some(s"port ${cfg.port} healthy — adopted the in-service shim, monitoring (no spawn)")
@@ -263,15 +300,51 @@ object WeixinSidecarSupervisor:
           val next = TickState(attemptNext, nextAt, warned = false)
           spawnResult match
             case Right(pid) =>
-              (next, Spawned(pid), Some(s"no listener on port ${cfg.port} — spawned shim (node ${cfg.nodeBin} ${cfg.shimScript}), pid=$pid, next cycle not before +${backoffDelay(attemptNext).toMillis}ms"))
+              val record = PidRecord(pid, now, commandLineSummary(cfg))
+              writePidRecord(cfg, record) match
+                case Left(reason) =>
+                  (next, SpawnFailed(reason), Some(s"shim spawned pid=$pid but $reason"))
+                case Right(_) =>
+                  (next, Spawned(pid), Some(s"no listener on port ${cfg.port} — spawned shim pid=$pid and recorded ownership, next cycle not before +${backoffDelay(attemptNext).toMillis}ms"))
             case Left(reason) =>
               (next, SpawnFailed(reason), Some(s"spawn for port ${cfg.port} failed ($reason) — retry after +${backoffDelay(attemptNext).toMillis}ms"))
       // unreachable by construction: [[decide]] yields only the three branches
       // above; these two arm values are produced by the spawn arm itself.
       case d @ (Spawned(_) | SpawnFailed(_)) => (st, d, None)
 
+  def validateClaim(
+    cfg: Config,
+    record: PidRecord,
+    processMatches: (Config, PidRecord) => Boolean
+  ): Boolean =
+    record.pid > 0 && record.commandLine == commandLineSummary(cfg) && processMatches(cfg, record)
+
   private def logContainment(what: String, e: Throwable): Unit =
     logger.warnSync(s"sidecar supervisor: $what failed (${e.getClass.getSimpleName}) — contained")
+
+  def stopOwned(cfg: Config, deps: Deps): Either[String, Unit] =
+    readPidRecord(cfg) match
+      case None => Right(())
+      case Some(record) if !validateClaim(cfg, record, deps.processMatches) =>
+        try os.remove(pidFile(cfg)) catch { case _: Exception => () }
+        Left("recorded PID no longer matches the sidecar command; refused to stop")
+      case Some(record) if deps.stopProcess(cfg, record) =>
+        try os.remove(pidFile(cfg)) catch { case _: Exception => () }
+        Right(())
+      case Some(_) => Left("PID-verified sidecar stop failed")
+
+  private def liveProcessMatches(cfg: Config, record: PidRecord): Boolean =
+    if !sys.props.getOrElse("os.name", "").toLowerCase.contains("win") then false
+    else
+      val encoded = java.util.Base64.getEncoder.encodeToString(cfg.shimScript.toString.getBytes("UTF-8"))
+      val ps = s"$$p = Get-CimInstance Win32_Process -Filter 'ProcessId = ${record.pid}'; $$needle = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$encoded')); if ($$p -and $$p.Name -match '^node(\\.exe)?$$' -and $$p.CommandLine.Contains($$needle) -and $$p.CommandLine.Contains('--port ${cfg.port}')) { exit 0 } else { exit 1 }"
+      Try(new ProcessBuilder("powershell", "-NoProfile", "-Command", ps).start().waitFor() == 0).getOrElse(false)
+
+  private def liveStopProcess(cfg: Config, record: PidRecord): Boolean =
+    if !liveProcessMatches(cfg, record) then false
+    else
+      val ps = s"$$p = Get-CimInstance Win32_Process -Filter 'ProcessId = ${record.pid}'; if ($$p -and $$p.Name -match '^node(\\.exe)?$$') { Stop-Process -Id ${record.pid} -ErrorAction Stop; exit 0 } else { exit 1 }"
+      Try(new ProcessBuilder("powershell", "-NoProfile", "-Command", ps).start().waitFor() == 0).getOrElse(false)
 
   // ───────────────── the single-instance lock (ruling ⑥) ─────────────────
 
@@ -468,7 +541,7 @@ object WeixinSidecarSupervisor:
       // child outlives this short-lived powershell, so the shim sits OUTSIDE the
       // engine's process tree — ruling ②), per-start-day log rotation.
       val cmd =
-        s"Start-Process -FilePath '${psq(cfg.nodeBin)}' -ArgumentList '${psq(cfg.shimScript.toString)}' " +
+        s"Start-Process -FilePath '${psq(cfg.nodeBin)}' -ArgumentList '${psq(cfg.shimScript.toString)} --port ${cfg.port}' " +
           s"-WindowStyle Hidden -RedirectStandardOutput '${psq(log)}' -RedirectStandardError '${psq(errLog)}' " +
           "-PassThru | Select-Object -ExpandProperty Id"
       val pb = new ProcessBuilder("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd)
