@@ -1102,6 +1102,7 @@ export function handleBgAgentHistory(msg) {
       view.dom.chat = origChat;
       if (prevActive !== view) setActiveView(prevActive);
       attachMarkdownExpandButtons(stage, msg.messages, truncatedMap);
+      entry.lastRawMsgs = Array.isArray(msg.messages) ? msg.messages : [];
       fillStripTaskBody(msg.sessionId, msg.messages);
 
       entry.vlist.setInitialRows(Array.from(stage.children).concat(keptLive));

@@ -180,6 +180,10 @@ async function runPanel(browser, panel, negative) {
       '/api/groups': { body: { conversations: [] } },
       '/api/groups/invites': { body: { invites: [] } },
       '/api/delegates': { body: { record: { id: BG_SID, executor: 'claude', title: 'sweep', createdAt: CLOCK, name: 'sweep' }, live: { status: 'running' }, verdict: null, task: null } },
+      '/api/canvas-favorites': { body: { list: [
+        { path: '/w/sweep-long.md', title: 'A-very-long-document-title-that-must-wrap-without-truncation-in-the-workbench-favorites-block.md', savedAt: CLOCK },
+        { path: '/w/sweep-short.md', title: 'short.md', savedAt: CLOCK },
+      ], version: 1 } },
     },
   });
   s.page.on('pageerror', (e) => { throw new Error(`[${panel.name}] pageerror ${e.message}`); });
@@ -214,7 +218,7 @@ const openCreateGroup = (page) => page.evaluate(async () => {
   m.openCreateGroupDialog();
 }).then(() => new Promise((r) => setTimeout(r, 900)));
 
-// 待办列表进面（同 noclip-floating-geometry 装置）：tasks 页 → 点首行 → apple-list。
+// 待办列表进面（todo-v2 面板直接挂载在 tasks 页）：tasks 页 → .v2-row 到齐。
 const openTodoList = async (page) => {
   await page.evaluate(async () => {
     const m = await import('/js/todoStore.js');
@@ -222,9 +226,7 @@ const openTodoList = async (page) => {
     const nav = await import('/js/mobile/navController.js');
     nav.pushPage('tasks');
   });
-  await page.waitForSelector('.mobile-page[data-page="tasks"].live', { timeout: 15000 });
-  await page.locator('.mobile-page[data-page="tasks"] .ta-rows .ta-row').first().click();
-  await page.waitForSelector('.mobile-page[data-page="todo-apple-list"].live', { timeout: 10000 });
+  await page.waitForSelector('.mobile-page[data-page="tasks"].live .v2-row', { timeout: 15000 });
   await new Promise((r) => setTimeout(r, 300));
 };
 
@@ -244,7 +246,7 @@ const PANELS = [
     name: 'P1-create-group',
     setup: openCreateGroup,
     // firstSel = 窗体内首个可见项（群名输入 / 章节标签）——修前它正被窗头盖住一半。
-    cfg: { scrollSel: '#fm-group-create-overlay .fm-pick-body', headerSel: '#fm-group-create-overlay .fm-pick-header', firstSel: '#fm-group-create-overlay .fm-gs-rename-input, #fm-group-create-overlay .fm-gs-title', fabSels: ['#fm-group-create-overlay .fm-pick-fab'], rowSel: '.fm-pick-row', bubbleSel: '.fm-pick-row' },
+    cfg: { scrollSel: '#fm-group-create-overlay .fm-pick-body', headerSel: '#fm-group-create-overlay .mobile-page-header .mobile-panel-capsule', firstSel: '#fm-group-create-overlay .fm-gs-rename-input, #fm-group-create-overlay .fm-gs-title', fabSels: ['#fm-group-create-overlay .fm-pick-fab'], rowSel: '.fm-pick-row', bubbleSel: '.fm-pick-row' },
     // 修前形态：主体顶部让位归零（首行落在窗头之下）。
     negative: '#fm-group-create-overlay .fm-pick-body { padding-top: 2px !important; }',
   },
@@ -321,14 +323,8 @@ const PANELS = [
   {
     name: 'P6-todo-list',
     setup: openTodoList,
-    // 列表页自身无悬浮钮（.ta-fab 双钮属 tasks 页，push 后仍挂在下层但被本页
-    // 不透明页体盖住 —— 选择器必须限定在本页可见控件，跨页取矩形 = 误报）。
-    // 本页底部浮件 = dock；负对照（页体底垫归零）由 dock 这条 O2 接住。
-    cfg: { scrollSel: '.mobile-page[data-page="todo-apple-list"] .mobile-page-body', headerSel: null, fabSels: ['#mobile-dock'], rowSel: '.ta-item', bubbleSel: '.ta-item' },
-    // 修前形态：**作用层**底让位归零 —— 列表页的滚动末端净空落在他内层
-    // `.ta-root { padding-bottom: var(--mobile-scroll-end) }`（= 72px），
-    // 页体那条 72 是 dock 净空；只归零页体测不到（净空叠着两层）。
-    negative: '.mobile-page[data-page="todo-apple-list"] .ta-root { padding-bottom: 12px !important; scroll-padding-bottom: 12px !important; }',
+    cfg: { scrollSel: '.mobile-page[data-page="tasks"] .v2-scroll', headerSel: null, fabSels: ['.mobile-page[data-page="tasks"] .v2-fab', '#mobile-dock'], rowSel: '.v2-row', bubbleSel: '.v2-row' },
+    negative: '.mobile-page[data-page="tasks"] .v2-scroll { padding-bottom: 12px !important; scroll-padding-bottom: 12px !important; }',
   },
   {
     name: 'P7-canvas-doc',

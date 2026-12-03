@@ -174,28 +174,17 @@ const SCENARIOS = [
     },
   },
   {
-    id: 'mobile-todo-decision-card', mobile: true, viewport: { width: 375, height: 812 }, selectors: ['.ta-decision-detail'],
+    id: 'mobile-todo-decision-card', mobile: true, viewport: { width: 375, height: 812 }, selectors: ['.v2-fab', '.v2-card-group'],
     setup: async (page) => {
-      const longQ = '这是一个很长的决策问题描述。'.repeat(8);
-      const opts = Array.from({ length: 8 }, (_, i) => `选项 ${i + 1} —— 说明文字较长用于撑高卡片`);
-      await page.evaluate(async ({ longQ, opts }) => {
+      await page.evaluate(async () => {
         const m = await import('/js/todoStore.js');
         m.todoStore.__seed({ tagList: [{ id: 'tw', name: '工作', color: 'rgb(0,122,255)' }], itemList: [
-          { id: 'd1', tagId: 'tw', title: '发布方案需要你定夺', due: null, priority: 2, completed: false,
-            decision: { question: longQ, options: opts, multiSelect: false, allowOther: true } },
+          { id: 'd1', tagId: 'tw', title: '发布方案需要你定夺', due: null, priority: 2, completed: false },
           { id: 'i2', tagId: 'tw', title: '普通待办', due: null, priority: 0, completed: false },
         ] });
         const nav = await import('/js/mobile/navController.js'); nav.pushPage('tasks');
-      }, { longQ, opts });
-      await page.waitForSelector('.mobile-page[data-page="tasks"].live', { timeout: 15000 });
-      await page.waitForTimeout(250);
-      await page.locator('.mobile-page[data-page="tasks"] .ta-rows .ta-row').first().click();
-      await page.waitForSelector('.mobile-page[data-page="todo-apple-list"].live', { timeout: 10000 });
-      await page.waitForTimeout(250);
-      await page.locator('.mobile-page[data-page="todo-apple-list"] .ta-item-body').first().click();
-      await page.waitForTimeout(350);
-      // the user scrolls to reach the answer controls — the realistic worst case
-      await page.evaluate(() => { const b = document.querySelector('.mobile-page[data-page="todo-apple-list"] .mobile-page-body'); b.scrollTop = b.scrollHeight; });
+      });
+      await page.waitForSelector('.mobile-page[data-page="tasks"].live .v2-row', { timeout: 15000 });
       await page.waitForTimeout(250);
     },
   },
@@ -214,13 +203,13 @@ const SCENARIOS = [
   //    那道闸量首行/末行让位几何。 ────────────────────────────────────────────
   {
     id: 'mobile-create-group-chrome', mobile: true, viewport: { width: 390, height: 844 },
-    selectors: ['.fm-pick-header', '.fm-pick-fab'],
+    selectors: ['#fm-group-create-overlay .mobile-page-header .mobile-back-btn', '#fm-group-create-overlay .mobile-page-header .mobile-panel-capsule', '.fm-pick-fab'],
     // openCreateGroupDialog 的使能闸读 neblink 登录态（HTTP /api/neblink/status，
     // 应用 boot 期取一次并缓存 ⇒ 桩必须随装置注册，见 boot() 的 apiOverrides）。
     apiOverrides: { '/api/neblink/status': { loggedIn: true, device: { name: 'noclip' }, peers: [] } },
     setup: async (page) => {
       await page.evaluate(async () => { (await import('/js/friendGroups.js')).openCreateGroupDialog(); });
-      await page.waitForSelector('#fm-group-create-overlay .fm-pick-header', { timeout: 15000 });
+      await page.waitForSelector('#fm-group-create-overlay .mobile-page-header .mobile-panel-capsule', { timeout: 15000 });
       await page.waitForTimeout(300);
     },
   },
