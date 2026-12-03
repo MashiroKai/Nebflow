@@ -1147,4 +1147,36 @@ case class SharedResources(
   // correlationId 幂等 + 会话已删守卫，复活轮 RecoverPersistedQueues 重放）。
   BgInboxPort.install(BgInboxBackstop.face(this))
 
+  // ── loop-guard v2 三期（作者裁定 ⑤ 2026-12-03）：规则守卫灰区小模型裁决 ──
+  // 安装点 = 本构造行（生产 boot 与测试装配共用；core 只见 RuleGuardJudge 注册器，
+  // 执行体在 llm.decision.RuleJudgeLeg——small-llm 候选链，5s fail-closed）。
+  // 开关 = supervision.ruleGuard.llmAssistEnabled（缺省 true；false ⇒ 不装，
+  // 三处灰区谓词恒 false = 纯确定性守卫）。registry 缺席（降级装配/测试）= 不装。
+  {
+    val assist =
+      try
+        io.circe.parser
+          .parse(os.read(nebflow.shared.PathUtil.configJsonReadPath(nebflow.shared.PathUtil.dataRoot)))
+          .toOption
+          .flatMap(root =>
+            root.hcursor.downField("supervision").downField("ruleGuard").get[Boolean]("llmAssistEnabled").toOption
+          )
+          .getOrElse(true)
+      catch case _: Throwable => true
+    val timeoutMs =
+      try
+        io.circe.parser
+          .parse(os.read(nebflow.shared.PathUtil.configJsonReadPath(nebflow.shared.PathUtil.dataRoot)))
+          .toOption
+          .flatMap(root => root.hcursor.downField("supervision").downField("ruleGuard").get[Long]("timeoutMs").toOption)
+          .filter(_ > 0L)
+          .getOrElse(5000L)
+      catch case _: Throwable => 5000L
+    if assist && providerRegistry != null then
+      nebflow.llm.decision.RuleJudgeLeg.fromRegistry(providerRegistry, timeoutMs).foreach { leg =>
+        nebflow.core.tools.RuleGuardJudge.install(Some(nebflow.core.tools.RuleGuardJudge.Face(leg)))
+      }
+    else nebflow.core.tools.RuleGuardJudge.install(None)
+  }
+
 end SharedResources
