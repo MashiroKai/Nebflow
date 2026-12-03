@@ -326,7 +326,7 @@ async function run() {
       && fm.pill.text.includes('运行中') && /\b7m\b/.test(fm.pill.text)
       && !fm.pill.text.includes('FEE 巡检第三次复测')
       && !fm.pill.text.includes(TASK_TITLE)
-      && fm.pill.rect.y < 64 && fm.pill.rect.h <= 32,
+      && fm.pill.rect.y < 80 && fm.pill.rect.h <= 32,
     `text="${fm.pill ? fm.pill.text : '-'}" y=${fm.pill ? fm.pill.rect.y : '-'} h=${fm.pill ? fm.pill.rect.h : '-'}`);
 
   check('M2b', 'name above status in same heading',

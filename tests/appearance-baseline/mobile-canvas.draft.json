@@ -2,7 +2,7 @@
   "approved": true,
   "approvedBy": "作者",
   "approvedAt": "2026-11-26T07:47:57+08:00",
-  "sourceCommit": "3cf3dac5c962eaaf3a584e9ba4d62ab6db0db3d7",
+  "sourceCommit": "28474bb9851105da999580505dab86bed7875f58",
   "panel": "mobile-canvas",
   "viewportNA": {
     "width": 1280,
@@ -35,7 +35,7 @@
             "color": "rgb(27, 30, 38)",
             "fontSize": "15px",
             "fontWeight": "500",
-            "padding": "0px 12px",
+            "padding": "0px 8px",
             "border": "0px none rgb(27, 30, 38)"
           }
         },
@@ -60,10 +60,10 @@
         "close": {
           "selector": ".mobile-page[data-page=canvas] .mf-cv-close",
           "styles": {
-            "borderRadius": "999px",
+            "borderRadius": "50%",
             "backgroundColor": "rgba(255, 255, 255, 0.16)",
             "color": "rgb(27, 30, 38)",
-            "boxShadow": "rgba(16, 20, 30, 0.1) 0px 2px 10px 0px",
+            "boxShadow": "none",
             "height": "48px",
             "padding": "0px",
             "border": "1px solid rgba(255, 255, 255, 0.35)"
@@ -72,10 +72,10 @@
         "stack": {
           "selector": ".mobile-page[data-page=canvas] .mf-cv-stack",
           "styles": {
-            "borderRadius": "999px",
+            "borderRadius": "50%",
             "backgroundColor": "rgba(255, 255, 255, 0.16)",
             "color": "rgb(27, 30, 38)",
-            "boxShadow": "rgba(16, 20, 30, 0.1) 0px 2px 10px 0px",
+            "boxShadow": "none",
             "height": "48px",
             "padding": "0px",
             "border": "1px solid rgba(255, 255, 255, 0.35)"
@@ -137,7 +137,7 @@
             "color": "rgb(232, 234, 237)",
             "fontSize": "15px",
             "fontWeight": "500",
-            "padding": "0px 12px",
+            "padding": "0px 8px",
             "border": "0px none rgb(232, 234, 237)"
           }
         },
@@ -162,10 +162,10 @@
         "close": {
           "selector": ".mobile-page[data-page=canvas] .mf-cv-close",
           "styles": {
-            "borderRadius": "999px",
+            "borderRadius": "50%",
             "backgroundColor": "rgba(24, 28, 38, 0.16)",
             "color": "rgb(232, 234, 237)",
-            "boxShadow": "rgba(16, 20, 30, 0.1) 0px 2px 10px 0px",
+            "boxShadow": "none",
             "height": "48px",
             "padding": "0px",
             "border": "1px solid rgba(255, 255, 255, 0.06)"
@@ -174,10 +174,10 @@
         "stack": {
           "selector": ".mobile-page[data-page=canvas] .mf-cv-stack",
           "styles": {
-            "borderRadius": "999px",
+            "borderRadius": "50%",
             "backgroundColor": "rgba(24, 28, 38, 0.16)",
             "color": "rgb(232, 234, 237)",
-            "boxShadow": "rgba(16, 20, 30, 0.1) 0px 2px 10px 0px",
+            "boxShadow": "none",
             "height": "48px",
             "padding": "0px",
             "border": "1px solid rgba(255, 255, 255, 0.06)"

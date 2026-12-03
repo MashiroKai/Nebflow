@@ -1580,7 +1580,7 @@ export function openTab(id, title, opts = {}) {
       restoringOpen = false;
     }
   } else {
-    withCanvasIntent('user', () => setActiveTab(id));
+    setActiveTab(id);
   }
   persistTabs();
 
@@ -2057,7 +2057,7 @@ document.addEventListener('canvas-request-refresh', (e) => {
 
 let canvasIntent = 'user'; // 'user' | 'restore' | 'sync'
 
-function withCanvasIntent(kind, fn) {
+export function withCanvasIntent(kind, fn) {
   const prev = canvasIntent;
   canvasIntent = kind;
   try {

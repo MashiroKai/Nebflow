@@ -2,7 +2,7 @@
   "approved": true,
   "approvedBy": "作者",
   "approvedAt": "2026-11-26T07:47:57+08:00",
-  "sourceCommit": "3cf3dac5c962eaaf3a584e9ba4d62ab6db0db3d7",
+  "sourceCommit": "28474bb9851105da999580505dab86bed7875f58",
   "panel": "desktop-todo",
   "viewportNA": {
     "width": 390,
@@ -28,126 +28,91 @@
             "border": "0px none rgb(27, 30, 38)"
           }
         },
-        "header": {
-          "selector": "#task-list .tfl-header",
+        "shell": {
+          "selector": "#task-list .v2-shell",
           "styles": {
-            "borderRadius": "0px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "backgroundColor": "rgb(245, 246, 248)",
             "color": "rgb(27, 30, 38)",
-            "fontSize": "16px",
-            "fontWeight": "400",
-            "padding": "4px 10px",
-            "border": ""
+            "padding": "0px"
           }
         },
-        "count": {
-          "selector": "#task-list .tfl-capsule-count",
+        "header": {
+          "selector": "#task-list .v2-header",
           "styles": {
-            "borderRadius": "0px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
-            "color": "color(srgb 0.105882 0.117647 0.14902 / 0.78)",
+            "backgroundColor": "rgb(245, 246, 248)",
+            "color": "rgb(27, 30, 38)",
+            "padding": "14px 16px 10px",
+            "borderBottom": "0px none rgb(27, 30, 38)"
+          }
+        },
+        "title": {
+          "selector": "#task-list .v2-h1",
+          "styles": {
+            "color": "rgb(27, 30, 38)",
+            "fontSize": "22px",
+            "fontWeight": "700"
+          }
+        },
+        "seg": {
+          "selector": "#task-list .v2-seg",
+          "styles": {
+            "borderRadius": "10px",
+            "backgroundColor": "color(srgb 0.105882 0.117647 0.14902 / 0.08)",
+            "padding": "3px"
+          }
+        },
+        "seg-btn": {
+          "selector": "#task-list .v2-seg-item.is-active",
+          "styles": {
+            "borderRadius": "8px",
+            "backgroundColor": "rgb(255, 255, 255)",
+            "color": "rgb(27, 30, 38)",
             "fontSize": "13px",
             "fontWeight": "600",
-            "padding": "0px",
-            "border": "0px none color(srgb 0.105882 0.117647 0.14902 / 0.78)"
+            "padding": "0px"
           }
         },
-        "filter-button": {
-          "selector": "#task-list .tfl-filter-toggle",
+        "fab": {
+          "selector": "#task-list .v2-fab",
           "styles": {
-            "borderRadius": "4px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
-            "color": "color(srgb 0.105882 0.117647 0.14902 / 0.35)",
-            "boxShadow": "none",
-            "fontSize": "13.3333px",
-            "fontWeight": "400",
-            "height": "24px",
-            "padding": "0px",
-            "border": "0px none color(srgb 0.105882 0.117647 0.14902 / 0.35)"
+            "borderRadius": "999px",
+            "backgroundColor": "rgb(7, 193, 96)",
+            "color": "rgb(255, 255, 255)",
+            "boxShadow": "rgba(0, 122, 255, 0.34) 0px 6px 18px 0px",
+            "height": "50px"
           }
         },
-        "collapse-button": {
-          "selector": "#task-list .tfl-collapse-btn",
+        "group": {
+          "selector": "#task-list .v2-card-group",
           "styles": {
-            "borderRadius": "4px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
-            "color": "color(srgb 0.105882 0.117647 0.14902 / 0.35)",
-            "boxShadow": "none",
-            "fontSize": "13.3333px",
-            "fontWeight": "400",
-            "height": "24px",
+            "borderRadius": "14px",
+            "backgroundColor": "rgb(255, 255, 255)",
             "padding": "0px",
-            "border": "0px none color(srgb 0.105882 0.117647 0.14902 / 0.35)"
-          }
-        },
-        "list": {
-          "selector": "#task-list .tfl-list",
-          "styles": {
-            "borderRadius": "0px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
-            "color": "rgb(27, 30, 38)",
-            "padding": "2px 6px 50px",
-            "border": "0px none rgb(27, 30, 38)"
+            "border": "1px solid color(srgb 0.105882 0.117647 0.14902 / 0.08)"
           }
         },
         "row": {
-          "selector": "#task-list .tfl-row",
+          "selector": "#task-list .v2-row",
           "styles": {
-            "borderRadius": "6px",
-            "backgroundColor": "color(srgb 0.105882 0.117647 0.14902 / 0.04)",
+            "backgroundColor": "rgba(0, 0, 0, 0)",
             "color": "rgb(27, 30, 38)",
-            "fontSize": "16px",
-            "fontWeight": "400",
-            "padding": "4px 6px",
-            "border": "1px solid rgba(0, 0, 0, 0)"
-          }
-        },
-        "row-dot": {
-          "selector": "#task-list .tfl-row-dot",
-          "styles": {
-            "borderRadius": "50%",
-            "backgroundColor": "rgb(255, 59, 48)",
-            "color": "rgb(27, 30, 38)",
-            "boxShadow": "none",
-            "height": "6px",
-            "padding": "0px",
-            "border": "0px none rgb(27, 30, 38)"
+            "padding": "12px 12px 12px 14px"
           }
         },
         "row-title": {
-          "selector": "#task-list .tfl-row-title",
+          "selector": "#task-list .v2-title",
           "styles": {
-            "borderRadius": "0px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
             "color": "rgb(27, 30, 38)",
+            "fontSize": "14.5px",
+            "fontWeight": "500"
+          }
+        },
+        "row-meta": {
+          "selector": "#task-list .v2-meta",
+          "styles": {
+            "color": "rgb(139, 142, 150)",
             "fontSize": "12px",
-            "fontWeight": "500",
-            "padding": "0px",
-            "border": "0px none rgb(27, 30, 38)"
-          }
-        },
-        "row-badge": {
-          "selector": "#task-list .tfl-row-badge",
-          "styles": {
-            "borderRadius": "4px",
-            "backgroundColor": "color(srgb 0.231373 0.509804 0.964706 / 0.12)",
-            "color": "color(srgb 0.105882 0.117647 0.14902 / 0.55)",
-            "fontSize": "11px",
-            "fontWeight": "400",
-            "padding": "2px 4px",
-            "border": "1px solid color(srgb 0.231373 0.509804 0.964706 / 0.25)"
-          }
-        },
-        "row-due": {
-          "selector": "#task-list .tfl-row-due",
-          "styles": {
-            "borderRadius": "0px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
-            "color": "rgb(91, 127, 191)",
-            "fontSize": "11px",
-            "fontWeight": "400",
-            "padding": "0px",
-            "border": "0px none rgb(91, 127, 191)"
+            "fontWeight": "400"
           }
         }
       }
@@ -170,126 +135,91 @@
             "border": "0px none rgb(232, 234, 237)"
           }
         },
-        "header": {
-          "selector": "#task-list .tfl-header",
+        "shell": {
+          "selector": "#task-list .v2-shell",
           "styles": {
-            "borderRadius": "0px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "backgroundColor": "rgb(19, 22, 28)",
             "color": "rgb(232, 234, 237)",
-            "fontSize": "16px",
-            "fontWeight": "400",
-            "padding": "4px 10px",
-            "border": ""
+            "padding": "0px"
           }
         },
-        "count": {
-          "selector": "#task-list .tfl-capsule-count",
+        "header": {
+          "selector": "#task-list .v2-header",
           "styles": {
-            "borderRadius": "0px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
-            "color": "color(srgb 0.909804 0.917647 0.929412 / 0.78)",
+            "backgroundColor": "rgb(19, 22, 28)",
+            "color": "rgb(232, 234, 237)",
+            "padding": "14px 16px 10px",
+            "borderBottom": "0px none rgb(232, 234, 237)"
+          }
+        },
+        "title": {
+          "selector": "#task-list .v2-h1",
+          "styles": {
+            "color": "rgb(232, 234, 237)",
+            "fontSize": "22px",
+            "fontWeight": "700"
+          }
+        },
+        "seg": {
+          "selector": "#task-list .v2-seg",
+          "styles": {
+            "borderRadius": "10px",
+            "backgroundColor": "color(srgb 0.909804 0.917647 0.929412 / 0.08)",
+            "padding": "3px"
+          }
+        },
+        "seg-btn": {
+          "selector": "#task-list .v2-seg-item.is-active",
+          "styles": {
+            "borderRadius": "8px",
+            "backgroundColor": "rgb(28, 31, 39)",
+            "color": "rgb(232, 234, 237)",
             "fontSize": "13px",
             "fontWeight": "600",
-            "padding": "0px",
-            "border": "0px none color(srgb 0.909804 0.917647 0.929412 / 0.78)"
+            "padding": "0px"
           }
         },
-        "filter-button": {
-          "selector": "#task-list .tfl-filter-toggle",
+        "fab": {
+          "selector": "#task-list .v2-fab",
           "styles": {
-            "borderRadius": "4px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
-            "color": "color(srgb 0.909804 0.917647 0.929412 / 0.35)",
-            "boxShadow": "none",
-            "fontSize": "13.3333px",
-            "fontWeight": "400",
-            "height": "24px",
-            "padding": "0px",
-            "border": "0px none color(srgb 0.909804 0.917647 0.929412 / 0.35)"
+            "borderRadius": "999px",
+            "backgroundColor": "rgb(7, 193, 96)",
+            "color": "rgb(255, 255, 255)",
+            "boxShadow": "rgba(0, 122, 255, 0.34) 0px 6px 18px 0px",
+            "height": "50px"
           }
         },
-        "collapse-button": {
-          "selector": "#task-list .tfl-collapse-btn",
+        "group": {
+          "selector": "#task-list .v2-card-group",
           "styles": {
-            "borderRadius": "4px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
-            "color": "color(srgb 0.909804 0.917647 0.929412 / 0.35)",
-            "boxShadow": "none",
-            "fontSize": "13.3333px",
-            "fontWeight": "400",
-            "height": "24px",
+            "borderRadius": "14px",
+            "backgroundColor": "rgb(28, 31, 39)",
             "padding": "0px",
-            "border": "0px none color(srgb 0.909804 0.917647 0.929412 / 0.35)"
-          }
-        },
-        "list": {
-          "selector": "#task-list .tfl-list",
-          "styles": {
-            "borderRadius": "0px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
-            "color": "rgb(232, 234, 237)",
-            "padding": "2px 6px 50px",
-            "border": "0px none rgb(232, 234, 237)"
+            "border": "1px solid color(srgb 0.909804 0.917647 0.929412 / 0.08)"
           }
         },
         "row": {
-          "selector": "#task-list .tfl-row",
+          "selector": "#task-list .v2-row",
           "styles": {
-            "borderRadius": "6px",
-            "backgroundColor": "color(srgb 0.909804 0.917647 0.929412 / 0.04)",
+            "backgroundColor": "rgba(0, 0, 0, 0)",
             "color": "rgb(232, 234, 237)",
-            "fontSize": "16px",
-            "fontWeight": "400",
-            "padding": "4px 6px",
-            "border": "1px solid rgba(0, 0, 0, 0)"
-          }
-        },
-        "row-dot": {
-          "selector": "#task-list .tfl-row-dot",
-          "styles": {
-            "borderRadius": "50%",
-            "backgroundColor": "rgb(255, 59, 48)",
-            "color": "rgb(232, 234, 237)",
-            "boxShadow": "none",
-            "height": "6px",
-            "padding": "0px",
-            "border": "0px none rgb(232, 234, 237)"
+            "padding": "12px 12px 12px 14px"
           }
         },
         "row-title": {
-          "selector": "#task-list .tfl-row-title",
+          "selector": "#task-list .v2-title",
           "styles": {
-            "borderRadius": "0px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
             "color": "rgb(232, 234, 237)",
+            "fontSize": "14.5px",
+            "fontWeight": "500"
+          }
+        },
+        "row-meta": {
+          "selector": "#task-list .v2-meta",
+          "styles": {
+            "color": "rgb(123, 126, 136)",
             "fontSize": "12px",
-            "fontWeight": "500",
-            "padding": "0px",
-            "border": "0px none rgb(232, 234, 237)"
-          }
-        },
-        "row-badge": {
-          "selector": "#task-list .tfl-row-badge",
-          "styles": {
-            "borderRadius": "4px",
-            "backgroundColor": "color(srgb 0.231373 0.509804 0.964706 / 0.12)",
-            "color": "color(srgb 0.909804 0.917647 0.929412 / 0.55)",
-            "fontSize": "11px",
-            "fontWeight": "400",
-            "padding": "2px 4px",
-            "border": "1px solid color(srgb 0.231373 0.509804 0.964706 / 0.25)"
-          }
-        },
-        "row-due": {
-          "selector": "#task-list .tfl-row-due",
-          "styles": {
-            "borderRadius": "0px",
-            "backgroundColor": "rgba(0, 0, 0, 0)",
-            "color": "rgb(91, 127, 191)",
-            "fontSize": "11px",
-            "fontWeight": "400",
-            "padding": "0px",
-            "border": "0px none rgb(91, 127, 191)"
+            "fontWeight": "400"
           }
         }
       }

@@ -30,6 +30,9 @@ try {
             state.sessionBgAgents['visual-root'] = { 'delegate-fixture-1': { name: 'delegate-fixture-1', kind: 'Delegate', sessionId: 'delegate-fixture-1', status: 'Processing', startedAt: Date.now() - 120000, parentSessionId: 'visual-root', task: '测试任务' } };
             state.updateBgAgentIndicator();
           });
+          else if (step.action === 'pushMobilePage') await page.evaluate(async (p) => {
+            (await import('/js/mobile/navController.js')).pushPage(p);
+          }, step.page);
           else if (step.action === 'canvasFixture') await page.evaluate(async () => { (await import('/js/canvas.js')).openTab('doc-1', '测试文档', { type: 'generic' }); });
           else if (step.action === 'todoFixture') await page.evaluate(async () => {
             const { todoStore } = await import('/js/todoStore.js');
