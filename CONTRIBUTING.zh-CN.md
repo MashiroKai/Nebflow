@@ -104,7 +104,7 @@ CI 以新构建的 JAR 跑 smoke 套件，因此前端改动的门槛 = 本地�
 1. **建工作树只走统一入口（建树统一）。** 开发用工作树一律由主 checkout 里的
    `python3 scripts/stand-wt.py new <wtname> [--branch <branch>] [--base feat/base]` 创建。该入口把树放在
    `<project>/.stand/worktrees/<wtname>/`，校验分支名与对 `feat/base` 的 merge-base，并建出配套的
-   `.stand/tmp/<wtname>/{delivery,evidence}/` 产物根。用途、task、owner、session 应在建树时登记；配套清单由 `new` 写入
+   `.stand/tmp/<wtname>/{delivery,evidence}/` 产物根。用途、task、owner、session 必须在建树时登记；配套清单由 `new` 写入
    `.stand/tmp/<wtname>/MANIFEST.md`，不放在链接工作树根。可用 `node scripts/check-evidence-manifests.mjs --tmp <project>/.stand/tmp/<wtname>` 校验。派发简报或批次**禁止**手写
    `git worktree add <自选路径>`：手写的树会散落到 `/private/tmp`、`~/stand-wt` 及各种临时路径，而
    `.stand/worktrees/` 之外的树对 `stand-wt.py list`、对产物清单、对下面的回收全部不可见。
@@ -113,10 +113,11 @@ CI 以新构建的 JAR 跑 smoke 套件，因此前端改动的门槛 = 本地�
    - 回收动作 = `git worktree remove <path>`（**不加 `--force`**）随后 `git branch -d <branch>`（**不加 `-D`**）；
    - 三个前置条件，缺一即**跳过并点名**（不许硬删）：该树 `git status --porcelain` 为空、无进程占用
      （`lsof +D <path>` 无结果）、无未完成操作（`MERGE_HEAD`、`rebase-*`、`CHERRY_PICK_HEAD`）；
-   - **仅 `pin=true` 例外**——作者明确指定的 demo/保留支（`stand-wt.py new ... --pin`，记录于 `.stand/registry/<wt>.json`）合入后保留工作树与分支；
-   - 落支报告里记录：删了哪棵树与分支、回收多少、跳过了哪棵及原因（含 `pin=true`）。
-3. **超额与保留受申请约束。** 默认最多 10 个槽；超额宽限 24 小时，必须说明理由和到期时间并留台账。建树用途必填，并登记 task、owner、session。pin 或超额保留须申请，写清用途和期限，由作者通过询问卡批准；Nebula 只作形式审查，不代批，获批前不具保留待遇。孤儿为会话中断且超过 2 小时无人认领；有未提交改动的孤儿只读打包保留 30 天。已合入分支删除后保留归档引用 14 天，不做离线备份。land 校验为两档检查、格式和受影响测试；手机端只查看及发起确认卡。
-4. **未合入超 7 天 TTL 自动清 WT 留分支。** 未合入的工作树超过 TTL（默认 7 天未动，按 `.stand/registry/<wt>.json` 记录）且满足上述三个安全前置条件、非 `pin=true` 时，`stand-wt.py gc --apply` 自动执行 `git worktree remove <path>`（不加 `--force`）释放目录与 10 棵在用工作树名额，**保留对应 Git 分支不删**，并将台账状态更新为 `branch_only`（保留用途、任务号、基线 SHA 等元数据）；脏工作树依然跳过并提示，绝不丢失未提交改动。
+   - **仅获批且未到期的保留申请例外**——创建者不能自批；`pin-request` 写明理由、用途与期限并保持 pending，只有作者确认后才享保留待遇；
+   - 落支报告里记录：删了哪棵树与分支、回收多少、跳过了哪棵及原因（含保留审批状态）。
+3. **超额与保留受申请约束。** 默认最多 10 个槽；超额宽限 24 小时，必须说明理由和到期时间并留台账；未写到期的申请拒绝，`--emergency` 也须传理由与未来 ISO 到期时间。建树用途必填，并登记 task、owner、session。pin 或超额保留须申请，写清用途和期限，由作者通过询问卡批准；Nebula 只作形式审查，不代批，获批前不具保留待遇。孤儿为会话中断且超过 2 小时无人认领；有未提交改动的孤儿只读打包保留 30 天。已合入分支删除后保留归档引用 14 天，不做离线备份。land 校验为两档检查、格式和受影响测试；手机端只查看及发起确认卡。
+4. **会话中断与孤儿处理。** 用 `heartbeat` 更新归属会话活动时间；中断超过 2 小时由 `orphan` 标为候选，负责人通过 `claim` 认领。dirty 孤儿可用 `archive-dirty` 生成只读压缩包，登记 SHA-256 并保留 30 天；对账和孤儿扫描都不自动删除。此后 `gc` 规则仍为：
+5. **未合入超 7 天 TTL 自动清 WT 留分支。** 未合入的工作树超过 TTL（默认 7 天未动，按 `.stand/registry/<wt>.json` 记录）且满足上述三个安全前置条件、非 `pin=true` 时，`stand-wt.py gc --apply` 自动执行 `git worktree remove <path>`（不加 `--force`）释放目录与 10 棵在用工作树名额，**保留对应 Git 分支不删**，并将台账状态更新为 `branch_only`（保留用途、任务号、基线 SHA 等元数据）；脏工作树依然跳过并提示，绝不丢失未提交改动。
 
 第 2 条的闸是 `scripts/check-worktree-cleanup.mjs`，经 `node scripts/run-checks.mjs --profile worktree`
 运行（单列的可选档：留着存量工作树的机器在这条上恒红，这种存量红不许混进 `static` 档）。它把
