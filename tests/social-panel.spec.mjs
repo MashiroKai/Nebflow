@@ -3334,12 +3334,13 @@ async function scanAuthGateSuite(browser, base) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const page = await ctx.newPage();
     await page.addInitScript(gateInit, { url: new URL(base).origin });
-    await boot(page, { locale: 'zh-CN' });
     resetScanFace();
     apiState.scan.failBegin = true;
+    await boot(page, { locale: 'zh-CN' });
     await page.goto(base);
     await page.evaluate(async () => {
       const m = await import('/js/sessionGate.js');
+      m._sessionGateTestHooks().reset();
       m._sessionGateTestHooks().setReload(() => { window.__reloads = (window.__reloads || 0) + 1; });
       m._sessionGateTestHooks().setReseat(async () => false);
     });
