@@ -149,28 +149,22 @@ export function parsePopPayload(content) {
  *  重验授权与新鲜度（openOptimisticFile 的 device 腿），绝不把 pickup 冒充
  *  原件路径。本地件四参缺省 ⇒ detail 形态与改前逐字节同值。 */
 export function openPopArtifact(filePath, title, device, srcPath) {
-  const fileName = filePath.split(/[\\/]/).pop() || filePath;
-  const remote = !!device && !!srcPath;
+  const sourcePath = srcPath || filePath;
+  const fileName = sourcePath.split(/[\\/]/).pop() || sourcePath;
+  const remote = !!device && !!srcPath && /\.(md|markdown|png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(srcPath);
   const detail = {
-    id: 'file:' + filePath,
+    id: remote ? `remote:${device}:${sourcePath}` : 'file:' + filePath,
     title: title || fileName,
-    itemType: '',
+    itemType: /\.(md|markdown)$/i.test(sourcePath) ? 'markdown' : /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(sourcePath) ? 'image' : '',
     content: '',
-    absPath: filePath,
+    absPath: remote ? null : filePath,
     pinned: true,
-    // Pop 文件卡乐观打开（pop-optimistic-canvas 批 2026-11-18 · 作者令逐字
-    // 「先乐观打开在canvas占位防丢失 然后在canvas用一个环来显示加载进度」）：
-    // 这一个旗标把 openWorkspaceItem 的空内容腿切到 tab-first + 进度环单点
-    // （canvas.js::openOptimisticFile），而不是「等 pop.readFile 应答才开标签」。
-    // 手机端/其它端文件尚未取到、票过期、凭据判定拒绝时，用户看到的是**占位 +
-    // 可读原因 + 重试**，不再是「点了毫无反应」（动作丢失）。
-    optimisticOpen: true
+    optimisticOpen: !remote
   };
   if (remote) {
-    detail.path = srcPath;   // 来源路径（远端绝对路径）
-    detail.device = device;  // 来源设备（id 或名字；服务端 identity→peers 同序解析）
-    detail.optimisticDevice = device;   // openOptimisticFile 的远端取件腿参数
-    detail.optimisticSrcPath = srcPath;
+    detail.path = sourcePath;
+    detail.device = device;
+    detail.remotePath = sourcePath;
   }
   window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, { detail }));
 }
@@ -345,13 +339,14 @@ export function hydrateMedia(el, item, onFail) {
   // 失败 = 可见失败态（诚实提示），绝不静默回落本机 pickup 直读。
   // 本地件 `path` 语义不变（let 仅为远端腿的落点回填）。
   if (item.device && item.remotePath) {
-    popReadRemote(item.remotePath, item.device)
-      .then((msg) => {
-        if (!el.isConnected) return;
-        path = msg.absPath || path;
-        startTicketLeg();
-      })
-      .catch(() => fail());
+    import('./mdImagePass.js').then(({ fetchRemotePointerBlob }) =>
+      fetchRemotePointerBlob(item.device, item.remotePath)
+    ).then((fetched) => {
+      if (!el.isConnected) { URL.revokeObjectURL(fetched.url); return; }
+      el.src = fetched.url;
+      const owner = el.closest('.pop-stack-area');
+      if (owner) /** @type {any} */ (owner).__remotePointerObjectUrls?.add(fetched.url);
+    }).catch(() => fail());
     return;
   }
   // #491 主题三: user attachments ride the uploads route, NOT the nf-file
@@ -533,7 +528,7 @@ export function markMediaFailed(el, noteHost, noteText, retry) {
  *  strip without controls is an empty bar — there is no ring affordance to
  *  replace them. Controls clicks are stopPropagation'd so tapping play in the
  *  stack face does not also drive the bring-to-front pager. */
-function mediaFace(item, interactive, natural) {
+function mediaFace(item, interactive, natural, hydrate = true) {
   const wrap = document.createElement('div');
   wrap.className = 'pop-media' + (item.kind === 'audio' ? ' is-audio' : '');
   const report = (w, h) => {
@@ -551,7 +546,7 @@ function mediaFace(item, interactive, natural) {
     // Same two legs as img/video: `src` wins, else the /api/nf-file ticket,
     // re-minted once on a load error, terminal failure → note line (缺陷 D).
     const failedAudio = (el) => appendFailureNote(wrap, el, () => hydrateMedia(audio, item, failedAudio));
-    hydrateMedia(audio, item, failedAudio);
+    if (hydrate) hydrateMedia(audio, item, failedAudio);
     wrap.appendChild(audio);
   } else if (item.kind === 'video') {
     const expandedFace = interactive === 'expanded';
@@ -572,7 +567,7 @@ function mediaFace(item, interactive, natural) {
     // The note is appended through the callback (the face must already be in
     // the DOM — `wrap` is by the time the async failure resolves).
     const failedVideo = (el) => appendFailureNote(wrap, el, () => hydrateMedia(video, item, failedVideo));
-    hydrateMedia(video, item, failedVideo);
+    if (hydrate) hydrateMedia(video, item, failedVideo);
     const ring = document.createElement('div');
     ring.className = 'play-ring';
     const chip = document.createElement('div');
@@ -628,7 +623,7 @@ function mediaFace(item, interactive, natural) {
     img.draggable = false;
     img.addEventListener('load', () => report(img.naturalWidth, img.naturalHeight));
     const failedImage = (el) => appendFailureNote(wrap, el, () => hydrateMedia(img, item, failedImage));
-    hydrateMedia(img, item, failedImage);
+    if (hydrate) hydrateMedia(img, item, failedImage);
     wrap.appendChild(img);
   }
   return wrap;
@@ -812,11 +807,22 @@ function buildMediaStack(items, opts) {
    *   popFaces?: Array<{item: any, index: number, els: Element[]}>,
    *   popQuoteState?: () => {index: number, total: number, desc: any},
    *   popExpanded?: () => boolean,
+   *   __remotePointerObjectUrls?: Set<string>,
    * }} */ (document.createElement('div'));
   // UI 统一批（ui-unification-20261103-canvas-overlay）：形唯一家 = design-system.css
   // ⑨ .ds-media-stack 族；旧类保留为 DOM 寻址钩子（msgQuote/messages/smartCrop/
   // friends.css 镜像与既有 spec 全兼容）。
   area.className = 'pop-stack-area ds-media-stack' + (disableSwipe ? ' is-no-swipe' : '');
+  area.__remotePointerObjectUrls = new Set();
+  const cleanupPointerUrls = () => {
+    for (const url of area.__remotePointerObjectUrls || []) URL.revokeObjectURL(url);
+    area.__remotePointerObjectUrls?.clear();
+  };
+  const pointerUrlObserver = new MutationObserver(() => {
+    if (!area.isConnected) { cleanupPointerUrls(); pointerUrlObserver.disconnect(); }
+  });
+  if (document.documentElement) pointerUrlObserver.observe(document.documentElement, { childList: true, subtree: true });
+  window.addEventListener('beforeunload', cleanupPointerUrls, { once: true });
   const pill = document.createElement('button');
   pill.type = 'button';
   pill.className = 'pill ds-media-stack__pill';
@@ -862,7 +868,7 @@ function buildMediaStack(items, opts) {
         const box = view.getBoundingClientRect();
         applySmartCrop(face, box.height > 4 ? box.width / box.height : 220 / 280);
       }
-    }));
+    }, i < 3));
     view.appendChild(layer);
     return layer;
   });
@@ -872,7 +878,7 @@ function buildMediaStack(items, opts) {
     layer.appendChild(mediaFace(item, 'expanded', (w, h) => {
       fitLayer(layer, w, h, expandMaxW(), EXPAND_MAX.h);
       if (expanded) settleExpandHeight();
-    }));
+    }, false));
     // 复验令 (2026-10-06 16:47 作者核查令; amends the 三修-era "expanded keeps
     // its zoom click" reading): an expanded row's WHOLE-face click opens CANVAS
     // with ITS item — the same single point as every other face. The expand
@@ -1045,6 +1051,14 @@ function buildMediaStack(items, opts) {
   const setExpanded = v => {
     if (expanded === v) return;
     expanded = v;
+    if (v) expandLayers.forEach((layer, i) => {
+      const item = items[i];
+      const media = /** @type {HTMLImageElement|HTMLVideoElement|HTMLAudioElement|null} */ (layer.querySelector('img.pop-img, video.pop-video, audio.pop-audio'));
+      if (media && item.device && item.remotePath && !media.dataset.nfHydrated) {
+        const failed = (el) => appendFailureNote(layer, el, () => hydrateMedia(media, item, failed));
+        hydrateMedia(media, item, failed);
+      }
+    });
     area.dispatchEvent(new CustomEvent(EVENTS.NF_POP_EXPANDED, { bubbles: true, detail: { expanded: v } }));
     pill.textContent = v ? t('chat.popCollapse') : t('chat.popExpand', { n: items.length });
     // 展开前把展开行宽度对到本节点的卡脸宽度（见 refitExpanded 头注）。
@@ -1403,7 +1417,7 @@ function buildFileCard(item, opts) {
    *  openOptimisticFile 的来源设备取件腿重验授权与新鲜度。 */
   const defaultOpen = () => {
     if (!item.path) return;
-    if (item.device && item.remotePath) openPopArtifact(item.path, item.name, item.device, item.remotePath);
+    if (item.device && item.remotePath) openPopArtifact(item.remotePath, item.name, item.device, item.remotePath);
     else openPopArtifact(item.path, item.name);
   };
   if (typeof click === 'function') card.addEventListener('click', () => click(item));
