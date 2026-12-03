@@ -15,7 +15,8 @@ class FreezeDigestDeliverySpec extends CatsEffectSuite:
 
   override def afterAll(): Unit =
     PathUtil.setDataRoot(previous)
-    os.remove.all(root)
+    // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+    nebflow.testsupport.SpecCleanup.removeTree(root)
 
   test("missing or failed sender does not suppress the next digest delivery") {
     val id = "delegate-digest-" + java.util.UUID.randomUUID().toString.take(8)

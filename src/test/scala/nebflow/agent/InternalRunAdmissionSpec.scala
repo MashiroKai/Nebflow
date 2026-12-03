@@ -44,7 +44,11 @@ class InternalRunAdmissionSpec extends CatsEffectSuite:
       }) { case (previous, root) =>
         IO.blocking {
           PathUtil.setDataRoot(previous)
-          os.remove.all(root)
+          // SpecCleanup.removeTree（debt-scala-final 批）：Windows 上刚落盘的受保护
+          // 任务/台账文件会被 AV/索引器短暂持有句柄（os.remove.all 无重试 ⇒ 一次
+          // AccessDenied 即整测红）；只读位 + 5 次退避重试清树（本批多个 delegate/
+          // admission spec 的同因先例）。
+          nebflow.testsupport.SpecCleanup.removeTree(root)
         }
       }
       root = roots._2

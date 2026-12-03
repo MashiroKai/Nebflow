@@ -1760,7 +1760,12 @@ class NodeAcceptanceSpec extends CatsEffectSuite:
         os.makeDir.all(ws / ".nebflow" / "worktrees" / "wt-x")
         os.makeDir.all(ws / ".nebflow" / "wt-b")
         os.makeDir.all(ws / ".nebflow" / "skills")
-        java.nio.file.Files.createSymbolicLink((ws / ".nebflow" / "wt-a").toNIO, (os.rel / "worktrees" / "wt-a").toNIO)
+        // Windows 非管理员无 createSymbolicLink 特权 ⇒ 顶层别名走 junction（生产孤儿
+        // 清理形态的目录别名，遍历/去重语义一致）。
+        nebflow.testsupport.WinLinks.linkDirOrJunction(
+          (ws / ".nebflow" / "wt-a").toNIO,
+          (ws / ".nebflow" / "worktrees" / "wt-a").toNIO
+        )
       }
       r <- NodeListTool.call(Json.obj("project" -> Json.fromString("acc-wt-nodelist")).asObject.get, ctx)
       payload <- IO.fromEither(r.left.map(e => new RuntimeException(e.message)))

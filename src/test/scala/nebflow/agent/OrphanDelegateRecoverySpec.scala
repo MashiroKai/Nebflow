@@ -75,7 +75,8 @@ class OrphanDelegateRecoverySpec extends FunSuite:
       body(store, sessionStore, tmp)
     finally
       PathUtil.setDataRoot(originalRoot)
-      os.remove.all(tmp)
+      // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+      nebflow.testsupport.SpecCleanup.removeTree(tmp)
 
   // 重写（fallback 废除批，作者令 2026-11-06 20:36「不用向上通知……由用户手动恢复」）：
   // 收殓链的四条父投递腿（跨设备待发区/持久邮箱/F2 注入队/持久提醒账）全部摘除 ⇒

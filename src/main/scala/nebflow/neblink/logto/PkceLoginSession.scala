@@ -112,18 +112,11 @@ final class PkceLoginSession private (
           // No live flight matched: a replay of an already-consumed state (its
           // slot is still resolvable through the consumed map) or a stray hit.
           consumed.get.map(_.get(state)).flatMap {
-            case Some(slotId) =>
-              // Replay of a consumed state while its slot is still Pending → that
-              // slot flips to error; a post-outcome replay never clobbers the
-              // sticky success/error the CLI poller is about to read.
-              slots
-                .update { v =>
-                  val idx = v.indexWhere(s => s.id == slotId && s.status == Status.Pending)
-                  if idx >= 0 then
-                    v.updated(idx, v(idx).copy(status = Status.of(CredentialFailure.CallbackStateInvalid)))
-                  else v
-                }
-                .as(None)
+            case Some(_) =>
+              // A browser may retry the callback after the first request has
+              // consumed state and begun token exchange. Replays are inert:
+              // never poison the in-flight enrollment or consume its state twice.
+              IO.pure(None)
             case None => IO.pure(None)
           }
       }

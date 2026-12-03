@@ -54,6 +54,7 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
   ) extends WebSocket:
     val sent = new ConcurrentLinkedQueue[String]()
     val sentAtMs = new ConcurrentLinkedQueue[(String, Long)]()
+
     /** 每次调用的 (text, last, 发送线程名)——T5/T7（分片形 / 专用线程）读数位。 */
     val calls = new ConcurrentLinkedQueue[(String, Boolean, String)]()
     @volatile var aborted = false
@@ -434,14 +435,16 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
         // 占满 compute 池：cores 条热旋块（同步块不可抢占）。设计不变量 = pong 写出
         // **不在 CE runtime 上**（旧路径 dispatch 要过被拖慢的队列）——故断言落在
         // 发送线程名（确定性）而非墙钟（墙钟会被测试自身的轮询协程一起拖慢）。
-        spins <- List.fill(cores)(
-          IO {
-            val deadline = System.currentTimeMillis() + 800L
-            while System.currentTimeMillis() < deadline do ()
-          }.start
-        ).sequence
+        spins <- List
+          .fill(cores)(
+            IO {
+              val deadline = System.currentTimeMillis() + 800L
+              while System.currentTimeMillis() < deadline do ()
+            }.start
+          )
+          .sequence
         _ <- IO(conn.sendControlText("""{"type":"pong"}""", fake))
-        pongThread <- {
+        pongThread <-
           val deadline = System.currentTimeMillis() + 8000L
           def poll: IO[Option[String]] =
             IO(callSeq(fake).find(_._1 == """{"type":"pong"}""").map(_._3)).flatMap {
@@ -450,14 +453,12 @@ class NeblinkRelayControlPrioritySpec extends CatsEffectSuite:
               case None => IO.pure(None)
             }
           poll
-        }
         _ <- spins.traverse_(_.join.timeout(3.seconds)).void
-      yield
-        assertEquals(
-          pongThread.getOrElse("<not-sent>"),
-          "relay-ctrl-writer",
-          "pong 必须由专用守护线程（relay-ctrl-writer）写出，绝不落 CE runtime 线程"
-        )
+      yield assertEquals(
+        pongThread.getOrElse("<not-sent>"),
+        "relay-ctrl-writer",
+        "pong 必须由专用守护线程（relay-ctrl-writer）写出，绝不落 CE runtime 线程"
+      )
       end for
     }
 

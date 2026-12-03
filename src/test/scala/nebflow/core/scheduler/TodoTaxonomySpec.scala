@@ -7,6 +7,7 @@ import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.agent.SharedResources
 import nebflow.core.compact.HistoryArchiver
+import nebflow.core.eventtask.{EventTaskKind, EventTaskSource}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{FileLockManager, ScheduleTool, ToolContext, ToolError}
 import nebflow.llm.ModelCandidate
@@ -27,13 +28,20 @@ import nebflow.shared.ThinkingConfig
  *  ③ 媒体形态——选项可挂 0 张（合法）、多张（叠卡）、非法 kind/ref/refType 被拒；
  *  ④ 归一化——空白选项 id 补齐、title 为空的选项被丢弃（手改文件防线）。
  *
- * 破坏本闸的办法（自证检测力）：删掉 `ScheduleTool.call` 里
- * `TodoTaxonomy.validateCreate` 那一步 ⇒ ② 立即红。
+ * EventTask 迁移（69ea698b2，2026-12-02）后契约更新：agent 工具面**不再提供待办写
+ * 入口**（待办 = 纯面向人管理，仅界面可增改）——工具面 kind=todo **一律** Left 且零落库；
+ * 时区语义的活性覆盖迁至 WS 写侧（TodoUnifyFramesSpec）与本 spec 的 edit
+ * creationZone 两测；`validateCreate`/`decodeDecision`/`normalizeDecision` 的
+ * 单元闸保持原位（WS 写侧仍在用）。
+ *
+ * 破坏本闸的办法（自证检测力）：删掉 `ScheduleTool.call` 里 kind=todo 的
+ * 「纯面向人管理」短路 ⇒ ② 的端到端测立即红。
  */
 class TodoTaxonomySpec extends CatsEffectSuite:
 
   private val tempRoot: os.Path = os.pwd / "target" / "test-todo-taxonomy"
   private val taskStore = new ScheduledTaskStore(tempRoot / "scheduled-tasks")
+  private val eventTaskStore = new nebflow.core.eventtask.EventTaskStore(tempRoot / "event-tasks")
 
   private def reset(): IO[Unit] =
     IO.delay { if os.exists(tempRoot) then os.remove.all(tempRoot) } *>
@@ -221,8 +229,137 @@ class TodoTaxonomySpec extends CatsEffectSuite:
     assertEquals(n.options.head.media.head.ref, "a")
 
   // ------------------------------------------------------------------
-  // ② 端到端（真写路径）：工具面 kind=todo
+  // ② 端到端（真写路径）：工具面 kind=todo —— EventTask 迁移后**一律拒**
+  // （待办 = 纯面向人管理，仅界面可增改）。各 tz 输入形态保留为「拒绝对输入形态
+  // 不敏感」的契约覆盖；时区语义的活性覆盖迁至 WS 写侧（TodoUnifyFramesSpec）、
+  // 本 spec 的 edit creationZone 两测、以及 TodoDuePersistenceSpec。
   // ------------------------------------------------------------------
+
+  private def assertTodoCreateClosed(input: Json, ctx: ToolContext): IO[Unit] =
+    for
+      result <- ScheduleTool.call(input.asObject.get, ctx)
+      stored <- taskStore.getAllTodos
+    yield
+      assert(result.isLeft, s"工具面 kind=todo 一律拒（纯面向人管理），实得 $result")
+      assert(
+        result.left.toOption.get.message.contains("纯面向人管理"),
+        s"拒绝串必须声明纯面向人管理契约，实得：${result.left.toOption.get.message}"
+      )
+      assertEquals(stored, Nil, "被拒的创建不得落库")
+
+  test("explicitly sourceless tool turn is closed too — a recent device report no longer creates todos"):
+    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-01-01T09:00".asJson
+    )
+    val report = DeviceZoneReport("browser:test", "Asia/Tokyo", 123L, "takeoverIdentify")
+    reset() *> assertTodoCreateClosed(
+      input,
+      mkCtx().copy(recentDeviceZone = Some(report), deviceZoneFallbackAllowed = true)
+    )
+
+  test("tool offset with explicit region is closed like any other todo create"):
+    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-01-01T09:00:00+08:00[Europe/Paris]".asJson
+    )
+    reset() *> assertTodoCreateClosed(input, mkCtx())
+
+  test("tool weekly todo persist request is closed — weekly rules belong to the interface"):
+    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-01-01T09:00".asJson,
+      "repeat" -> "weekly".asJson
+    )
+    reset() *> assertTodoCreateClosed(input, mkCtx().copy(deviceZone = Some("Asia/Tokyo")))
+
+  test("tool todo create stays closed through a DST overlap window"):
+    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-11-04T01:30".asJson
+    )
+    reset() *> assertTodoCreateClosed(input, mkCtx().copy(deviceZone = Some("America/New_York")))
+
+  test("tool todo create stays closed through a DST gap window"):
+    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-03-11T02:30".asJson
+    )
+    reset() *> assertTodoCreateClosed(input, mkCtx().copy(deviceZone = Some("America/New_York")))
+
+  test("tool todo relative tomorrow is closed — natural-language due belongs to the interface"):
+    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "tomorrow at 09:00".asJson
+    )
+    reset() *> assertTodoCreateClosed(input, mkCtx().copy(deviceZone = Some("Asia/Tokyo")))
+
+  test("tool todo create is closed regardless of zone availability (offset alone or with device region)"):
+    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-01-01T09:00:00+08:00".asJson
+    )
+    for
+      _ <- reset()
+      missing <- ScheduleTool.call(input.asObject.get, mkCtx())
+      withZone <- ScheduleTool.call(input.asObject.get, mkCtx().copy(deviceZone = Some("Asia/Tokyo")))
+      stored <- taskStore.getAllTodos
+    yield
+      assert(missing.isLeft, "an offset alone is not a creation region — and no todo write entry exists anyway")
+      assert(withZone.isLeft, s"tool face has no todo write entry even with a device region: $withZone")
+      assert(withZone.left.toOption.get.message.contains("纯面向人管理"))
+      assertEquals(stored, Nil)
+
+  test("tool todo explicit IANA zone is closed like any other todo create"):
+    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-01-01T09:00:00+01:00[Europe/Paris]".asJson
+    )
+    reset() *> assertTodoCreateClosed(input, mkCtx().copy(deviceZone = Some("Asia/Tokyo")))
+
+  test("tool todo local due is closed — the device region no longer substitutes for a write entry"):
+    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-01-01T09:00".asJson
+    )
+    reset() *> assertTodoCreateClosed(input, mkCtx().copy(deviceZone = Some("Asia/Tokyo")))
+
+  test("tool todo due without a region is closed — not even a clarification round-trip is offered"):
+    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
+    val input = Json.obj(
+      "kind" -> "todo".asJson,
+      "content" -> "remind".asJson,
+      "decision" -> decision,
+      "triggerAt" -> "2035-01-01T09:00".asJson
+    )
+    reset() *> assertTodoCreateClosed(input, mkCtx())
 
   private val wsSent = scala.collection.mutable.ListBuffer.empty[Json]
 
@@ -247,7 +384,8 @@ class TodoTaxonomySpec extends CatsEffectSuite:
       actorSystem = null,
       voiceMutedRef = cats.effect.Ref.unsafe[IO, Boolean](false),
       scheduledTaskStore = taskStore,
-      scheduledTaskService = None
+      scheduledTaskService = None,
+      eventTaskStore = eventTaskStore
     )
     ToolContext(
       projectRoot = "/tmp",
@@ -315,216 +453,23 @@ class TodoTaxonomySpec extends CatsEffectSuite:
       assertEquals(rows.head.occurrences.head.scheduledAt, moved)
       assertEquals(rows.head.occurrences.head.key, occurrence.key)
 
-  test("explicitly sourceless tool turn uses the latest reported device with auditable provenance"):
-    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj(
-      "kind" -> "todo".asJson,
-      "content" -> "remind".asJson,
-      "decision" -> decision,
-      "triggerAt" -> "2035-01-01T09:00".asJson
-    )
-    val report = DeviceZoneReport("browser:test", "Asia/Tokyo", 123L, "takeoverIdentify")
-    for
-      _ <- reset()
-      result <- ScheduleTool.call(
-        input.asObject.get,
-        mkCtx().copy(recentDeviceZone = Some(report), deviceZoneFallbackAllowed = true)
-      )
-      stored <- taskStore.getAllTodos
-    yield
-      assert(result.isRight, s"a known recent device should permit creation: $result")
-      val audit = stored.head.asJson.hcursor.downField("dueZoneSource")
-      assertEquals(audit.get[String]("kind").toOption, Some("recent-device"))
-      assertEquals(audit.get[String]("deviceId").toOption, Some("browser:test"))
-      assertEquals(audit.get[Long]("reportedAt").toOption, Some(123L))
-
-  test("tool offset with explicit region preserves the input instant and original offset"):
-    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj(
-      "kind" -> "todo".asJson,
-      "content" -> "remind".asJson,
-      "decision" -> decision,
-      "triggerAt" -> "2035-01-01T09:00:00+08:00[Europe/Paris]".asJson
-    )
-    for
-      _ <- reset()
-      result <- ScheduleTool.call(input.asObject.get, mkCtx())
-      stored <- taskStore.getAllTodos
-    yield
-      assert(result.isRight, s"input offset determines instant: $result")
-      val due = stored.head.due.get.asJson.hcursor
-      assertEquals(due.get[String]("zoneId").toOption, Some("Europe/Paris"))
-      assertEquals(due.get[String]("originalOffset").toOption, Some("+08:00"))
-      assertEquals(due.get[Long]("dueAt").toOption, Some(java.time.Instant.parse("2035-01-01T01:00:00Z").toEpochMilli))
-
-  test("tool weekly todo persists a wall-clock rule in the device zone"):
-    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj(
-      "kind" -> "todo".asJson,
-      "content" -> "remind".asJson,
-      "decision" -> decision,
-      "triggerAt" -> "2035-01-01T09:00".asJson,
-      "repeat" -> "weekly".asJson
-    )
-    for
-      _ <- reset()
-      result <- ScheduleTool.call(input.asObject.get, mkCtx().copy(deviceZone = Some("Asia/Tokyo")))
-      stored <- taskStore.getAllTodos
-    yield
-      assert(result.isRight, s"weekly deadline must be accepted: $result")
-      val due = stored.head.due.get.asJson.hcursor
-      assertEquals(due.get[String]("type").toOption, Some("weekly"))
-      assertEquals(due.get[String]("zoneId").toOption, Some("Asia/Tokyo"))
-      assertEquals(due.get[String]("localTime").toOption, Some("09:00"))
-      assertEquals(stored.head.nextDueAt, Some(java.time.Instant.parse("2035-01-01T00:00:00Z").toEpochMilli))
-
-  test("tool todo overlap selects earlier instant and exposes chosen offset"):
-    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj(
-      "kind" -> "todo".asJson,
-      "content" -> "remind".asJson,
-      "decision" -> decision,
-      "triggerAt" -> "2035-11-04T01:30".asJson
-    )
-    for
-      _ <- reset()
-      result <- ScheduleTool.call(input.asObject.get, mkCtx().copy(deviceZone = Some("America/New_York")))
-      stored <- taskStore.getAllTodos
-    yield
-      assert(result.isRight, s"overlap must resolve: $result")
-      assertEquals(stored.head.nextDueAt, Some(java.time.Instant.parse("2035-11-04T05:30:00Z").toEpochMilli))
-      assert(result.toOption.get.contains("-04:00"), "the selected overlap offset must appear in the receipt")
-
-  test("tool todo gap resolves to the first valid local instant"):
-    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj(
-      "kind" -> "todo".asJson,
-      "content" -> "remind".asJson,
-      "decision" -> decision,
-      "triggerAt" -> "2035-03-11T02:30".asJson
-    )
-    for
-      _ <- reset()
-      result <- ScheduleTool.call(input.asObject.get, mkCtx().copy(deviceZone = Some("America/New_York")))
-      stored <- taskStore.getAllTodos
-    yield
-      assert(result.isRight, s"gap must be resolved: $result")
-      assert(result.toOption.get.toLowerCase.contains("adjust"), "gap adjustment must be visible in the receipt")
-      assertEquals(stored.head.due.get.asJson.hcursor.get[String]("wallClock").toOption, Some("2035-03-11T02:30"))
-      assertEquals(stored.head.nextDueAt, Some(java.time.Instant.parse("2035-03-11T07:00:00Z").toEpochMilli))
-
-  test("tool todo relative tomorrow resolves using its device region"):
-    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj(
-      "kind" -> "todo".asJson,
-      "content" -> "remind".asJson,
-      "decision" -> decision,
-      "triggerAt" -> "tomorrow at 09:00".asJson
-    )
-    val zone = java.time.ZoneId.of("Asia/Tokyo")
-    val expectedDate = java.time.LocalDate.now(zone).plusDays(1)
-    for
-      _ <- reset()
-      result <- ScheduleTool.call(input.asObject.get, mkCtx().copy(deviceZone = Some("Asia/Tokyo")))
-      stored <- taskStore.getAllTodos
-    yield
-      assert(result.isRight, s"tomorrow should resolve in device region: $result")
-      assertEquals(stored.size, 1)
-      val due = stored.head.due.get.asJson.hcursor
-      assertEquals(due.get[Long]("dueAt").toOption, Some(expectedDate.atTime(9, 0).atZone(zone).toInstant.toEpochMilli))
-
-  test("tool todo offset fixes instant but cannot substitute for a device region"):
-    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj(
-      "kind" -> "todo".asJson,
-      "content" -> "remind".asJson,
-      "decision" -> decision,
-      "triggerAt" -> "2035-01-01T09:00:00+08:00".asJson
-    )
-    for
-      _ <- reset()
-      missing <- ScheduleTool.call(input.asObject.get, mkCtx())
-      result <- ScheduleTool.call(input.asObject.get, mkCtx().copy(deviceZone = Some("Asia/Tokyo")))
-      stored <- taskStore.getAllTodos
-    yield
-      assert(missing.isLeft, "an offset alone is not a creation region")
-      assert(result.isRight, s"offset and device region should succeed: $result")
-      assertEquals(stored.size, 1)
-      val due = stored.head.due.get.asJson.hcursor
-      assertEquals(due.get[String]("zoneId").toOption, Some("Asia/Tokyo"))
-      assertEquals(due.get[String]("originalOffset").toOption, Some("+08:00"))
-      assertEquals(due.get[Long]("dueAt").toOption, Some(java.time.Instant.parse("2035-01-01T01:00:00Z").toEpochMilli))
-
-  test("tool todo explicit IANA zone overrides device region"):
-    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj(
-      "kind" -> "todo".asJson,
-      "content" -> "remind".asJson,
-      "decision" -> decision,
-      "triggerAt" -> "2035-01-01T09:00:00+01:00[Europe/Paris]".asJson
-    )
-    for
-      _ <- reset()
-      result <- ScheduleTool.call(input.asObject.get, mkCtx().copy(deviceZone = Some("Asia/Tokyo")))
-      stored <- taskStore.getAllTodos
-    yield
-      assert(result.isRight, s"explicit region must be accepted: $result")
-      assertEquals(stored.size, 1)
-      val due = stored.head.due.get.asJson.hcursor
-      assertEquals(due.get[String]("zoneId").toOption, Some("Europe/Paris"))
-      assertEquals(due.get[String]("originalOffset").toOption, Some("+01:00"))
-      assertEquals(due.get[Long]("dueAt").toOption, Some(java.time.Instant.parse("2035-01-01T08:00:00Z").toEpochMilli))
-
-  test("tool todo local due uses the device region and preserves no offset"):
-    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj(
-      "kind" -> "todo".asJson,
-      "content" -> "remind".asJson,
-      "decision" -> decision,
-      "triggerAt" -> "2035-01-01T09:00".asJson
-    )
-    for
-      _ <- reset()
-      result <- ScheduleTool.call(input.asObject.get, mkCtx().copy(deviceZone = Some("Asia/Tokyo")))
-      stored <- taskStore.getAllTodos
-    yield
-      assert(result.isRight, s"device region should permit due creation: $result")
-      assertEquals(stored.size, 1)
-      val due = stored.head.due.get.asJson.hcursor
-      assertEquals(due.get[String]("zoneId").toOption, Some("Asia/Tokyo"))
-      assertEquals(due.get[Long]("dueAt").toOption, Some(java.time.Instant.parse("2035-01-01T00:00:00Z").toEpochMilli))
-      assert(due.downField("originalOffset").focus.forall(_.isNull))
-
-  test("tool todo due without a region requests clarification"):
-    val decision = Json.obj("options" -> Json.arr(Json.obj("id" -> "a".asJson, "title" -> "yes".asJson)))
-    val input = Json.obj(
-      "kind" -> "todo".asJson,
-      "content" -> "remind".asJson,
-      "decision" -> decision,
-      "triggerAt" -> "2035-01-01T09:00".asJson
-    )
-    for
-      _ <- reset()
-      result <- IO(callTool(input))
-      stored <- taskStore.getAllTodos
-    yield
-      assert(result.isLeft, "a missing source must be clarified")
-      assert(result.swap.toOption.get.message.toLowerCase.contains("clarif"))
-      assertEquals(stored, Nil)
-
-  test("② [端到端] 工具面 kind=todo 无选项 ⇒ 拒绝且零落库"):
+  test("② [端到端] 工具面 kind=todo 无选项 ⇒ 拒绝（纯面向人管理）且零落库"):
     (for
       _ <- reset()
       res <- IO(callTool(Json.obj("kind" -> "todo".asJson, "content" -> "确认发布窗口".asJson)))
       stored <- taskStore.getAllTodos
+      events <- eventTaskStore.listAll()
     yield
       assert(res.isLeft, s"无选项的待办创建必须被拒，实得 $res")
-      val msg = res.left.toOption.get.message
-      assert(msg.contains(TodoTaxonomy.Codes.OptionsRequired), s"错误必须带码，实得：$msg")
+      assert(
+        res.left.toOption.get.message.contains("纯面向人管理"),
+        s"拒绝串必须声明纯面向人管理契约（EventTask 迁移后选项闸归 WS 写侧），实得：${res.left.toOption.get.message}"
+      )
       assertEquals(stored, Nil, "被拒的创建不得落库")
+      assertEquals(events, Nil, "被拒的创建不得落任何库")
     )
 
-  test("② [端到端] 工具面 kind=todo 带选项 ⇒ 成功且选项（含多张媒体）落库"):
+  test("② [端到端] 工具面 kind=todo 带选项 ⇒ 同样拒绝（写入口已闭，仅界面可增改）"):
     val decision = Json.obj(
       "question" -> "是否合并 release 分支？".asJson,
       "options" -> Json.arr(
@@ -545,32 +490,32 @@ class TodoTaxonomySpec extends CatsEffectSuite:
       )
     )
     (for
-      _ <- reset()
-      res <- IO(callTool(Json.obj("kind" -> "todo".asJson, "content" -> "等 CI 绿后合并".asJson, "decision" -> decision)))
-      stored <- taskStore.getAllTodos
-    yield
-      assert(res.isRight, s"带选项的待办应创建成功，实得 $res")
-      assertEquals(stored.size, 1)
-      val t = stored.head
-      assertEquals(TodoTaxonomy.classify(t), TodoClass.Todo, "工具面创建 ⇒ source=tool ⇒ 待办")
-      assertEquals(t.decision.map(_.options.size), Some(2))
-      assertEquals(t.decision.map(_.options(1).media.size), Some(2), "一个选项挂多张媒体（叠卡）")
-      assertEquals(t.decision.map(_.options(1).media.head.role), Some(Some("cover")))
+        _ <- reset()
+        res <- IO(callTool(Json.obj("kind" -> "todo".asJson, "content" -> "等 CI 绿后合并".asJson, "decision" -> decision)))
+        stored <- taskStore.getAllTodos
+      yield
+        assert(res.isLeft, s"带选项也不放行——工具面无待办写入口，实得 $res")
+        assert(res.left.toOption.get.message.contains("纯面向人管理"))
+        assertEquals(stored, Nil, "带选项的拒绝同样零落库")
+        // 选项/媒体的归一化闸仍由 ③④ 节单元测钉住（WS 写侧在用）。
     )
 
-  test("② [端到端] 工具面 kind=task 不受选项强制（定时任务面）"):
+  test("② [端到端] 工具面 kind=task 不受选项强制（EventTask 迁移后落 event-tasks）"):
     val future = System.currentTimeMillis() + 3_600_000L
     (for
       _ <- reset()
       res <- IO(callTool(Json.obj("kind" -> "task".asJson, "content" -> "例行汇报".asJson, "triggerAt" -> future.asJson)))
       stored <- taskStore.getAllPendingTasks
+      events <- eventTaskStore.listAll()
     yield
       assert(res.isRight, s"定时任务面不需要选项，实得 $res")
-      assertEquals(stored.count(!_.isTodo), 1)
-      assertEquals(stored.head.source, Some(TodoTaxonomy.SourceTool))
+      assertEquals(stored, Nil, "定时任务不再写 legacy 存储（EventTask 迁移）")
+      assertEquals(events.count(_.kind == EventTaskKind.Scheduled), 1)
+      assertEquals(events.head.source, EventTaskSource.AgentTool)
+      assertEquals(events.head.targetSessionId, "s-taxonomy")
     )
 
-  test("② [端到端] decision 形态错 ⇒ TODO_DECISION_MALFORMED（不当成「没写」）"):
+  test("② [端到端] decision 形态错 ⇒ 工具面恒拒（malformed 闸现归 WS 写侧）"):
     (for
       _ <- reset()
       res <- IO(
@@ -582,7 +527,15 @@ class TodoTaxonomySpec extends CatsEffectSuite:
           )
         )
       )
-    yield assertEquals(res.left.toOption.map(_.message.contains(TodoTaxonomy.Codes.DecisionMalformed)), Some(true)))
+      stored <- taskStore.getAllTodos
+    yield
+      // decodeDecision 的 TODO_DECISION_MALFORMED 闸单元覆盖在本 spec ③ 节，
+      // WS 写侧的拒绝面（crDecisionViolation）钉在 TodoUnifyFramesSpec；工具面
+      // 在到达 decision 解析之前就已按纯面向人管理契约拒绝。
+      assert(res.isLeft)
+      assert(res.left.toOption.get.message.contains("纯面向人管理"))
+      assertEquals(stored, Nil)
+    )
 
 end TodoTaxonomySpec
 

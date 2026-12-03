@@ -162,7 +162,11 @@ class WorktreeParamSpec extends FunSuite:
     // → 权威分支赢，返回 canonical 路径（同物理目录，沙箱 canonicalize 后等价）。
     val w = ws("alias")
     os.makeDir.all(w / ".nebflow" / "worktrees" / "wt-e")
-    java.nio.file.Files.createSymbolicLink((w / ".nebflow" / "wt-e").toNIO, (os.rel / "worktrees" / "wt-e").toNIO)
+    // Windows 非管理员无 createSymbolicLink 特权 ⇒ 目录链接走 junction（遍历/解析语义一致）。
+    nebflow.testsupport.WinLinks.linkDirOrJunction(
+      (w / ".nebflow" / "wt-e").toNIO,
+      (w / ".nebflow" / "worktrees" / "wt-e").toNIO
+    )
     assertEquals(PathUtil.resolveWorktreeDir(w, "wt-e"), Some(w / ".nebflow" / "worktrees" / "wt-e"))
   }
 
@@ -170,7 +174,11 @@ class WorktreeParamSpec extends FunSuite:
     // os.exists 沿软链（follow-links）语义与现状一致：软链指向的实存目录即命中。
     val w = ws("symlink")
     os.makeDir.all(w / ".nebflow" / "real-wt-f")
-    java.nio.file.Files.createSymbolicLink((w / ".nebflow" / "wt-f").toNIO, (os.rel / "real-wt-f").toNIO)
+    // Windows 非管理员无 createSymbolicLink 特权 ⇒ 目录链接走 junction（同上）。
+    nebflow.testsupport.WinLinks.linkDirOrJunction(
+      (w / ".nebflow" / "wt-f").toNIO,
+      (w / ".nebflow" / "real-wt-f").toNIO
+    )
     assertEquals(PathUtil.resolveWorktreeDir(w, "wt-f"), Some(w / ".nebflow" / "wt-f"))
   }
 

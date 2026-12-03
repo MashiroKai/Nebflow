@@ -73,6 +73,24 @@ class EvidenceTempSpec extends FunSuite:
       finally walk.close()
 
   test("sweep removes a symlink without traversing its external target") {
+    // 性质 = sweep 删符号链本体、绝不穿透外置目标（deleteTree 用 Files.walk，真实符号链
+    // 在 walk 流里是不被下钻的自身条目 ⇒ 只删链接本体）。junction 的 reparse 点在
+    // Files.walk 里 isSymbolicLink=false，会被当普通目录穿透 —— 语义不等价，无法忠实
+    // 表达该性质 ⇒ 须真实 createSymbolicLink 特权，平台能力 assume
+    // （SecretsStoreSpec.posixOnly 先例；能用 junction/hardlink 表达的测试都已改真实断言）。
+    val probeTarget = Files.createDirectories(isolatedTemp.resolve("evidence-slink-cap-target"))
+    val probeLink = isolatedTemp.resolve("evidence-slink-cap-link")
+    val canSymlink =
+      try
+        Files.createSymbolicLink(probeLink, probeTarget)
+        true
+      catch
+        case _: java.nio.file.FileSystemException | _: UnsupportedOperationException =>
+          false
+    assume(
+      canSymlink,
+      "Windows 非管理员无 createSymbolicLink 特权：「符号链不穿透」须真实符号链（junction 会被 Files.walk 穿透）"
+    )
     val batch = EvidenceTemp.createBatch("symlink-test", "sweep")
     val outside = Files.createTempDirectory(isolatedTemp, "outside-")
     Files.writeString(outside.resolve("keep"), "safe")

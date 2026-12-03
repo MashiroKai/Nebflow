@@ -55,6 +55,13 @@ import java.nio.file.{Files, Path}
  */
 class FollowerDemotionBoundarySpec extends CatsEffectSuite:
 
+  // 本 spec 的降级腿把进程级 ExecutorRoleGate 真实关到 follower（生产单例，无 spec
+  // 内恢复）。不复位 ⇒ 同 JVM 后续 suite（nebflow.llm.* / scheduler fireDueTasks）
+  // 全被 Closed 污染（基线 2026-12-03：40+ 处 ExecutorRoleDenied 连锁红）。
+  // beforeEach + afterEach 双侧复位：既清上游残留，也保证本 spec 出口干净。
+  override def beforeEach(context: munit.BeforeEach): Unit = nebflow.core.ExecutorRoleGate.resetForSpec()
+  override def afterEach(context: munit.AfterEach): Unit = nebflow.core.ExecutorRoleGate.resetForSpec()
+
   private val SyntheticAccount = "account-demotion-synth"
   private val TestToken = "follower-demotion-boundary-token"
   private val wsb = null.asInstanceOf[WebSocketBuilder2[IO]]

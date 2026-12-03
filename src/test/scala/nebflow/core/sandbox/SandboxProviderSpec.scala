@@ -97,6 +97,46 @@ class SandboxProviderSpec extends CatsEffectSuite:
     def wrap(argv: List[String], policy: SandboxPolicy): Option[List[String]] =
       Some(List("/bin/echo", marker))
 
+  /**
+   * Windows §4.5 probe 夹具：在 CreateProcess 对 "/usr/bin/true" 的**真实解析点**
+   * （当前盘 `\usr\bin\true.exe`）落一枚恒 exit-0、忽略参数的真 exe。csc（.NET
+   * Framework 4.x 自带）编译；返回**待清理链**（exe → bin → usr，外层 finally
+   * 逐级 deleteIfExists——目录非空时删不掉即留待下次，无害）。POSIX 上返回 Nil
+   * （系统真 `true` 已在位）。已存在的 exe 不重建（不动别人的文件）。
+   */
+  private def makeProbeTrueExe(): List[java.nio.file.Path] =
+    if scala.util.Properties.isWin then
+      val root = java.nio.file.Paths.get(sys.props("user.dir")).toAbsolutePath.getRoot
+      val usrDir = root.resolve("usr")
+      val binDir = usrDir.resolve("bin")
+      val exe = binDir.resolve("true.exe")
+      if java.nio.file.Files.exists(exe) then Nil
+      else
+        java.nio.file.Files.createDirectories(binDir)
+        val cscCandidates = List(
+          java.nio.file.Paths.get("C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe"),
+          java.nio.file.Paths.get("C:\\Windows\\Microsoft.NET\\Framework\\v4.0.30319\\csc.exe")
+        )
+        val csc = cscCandidates
+          .find(java.nio.file.Files.exists(_))
+          .getOrElse(
+            fail("Windows probe 夹具需要 csc.exe（.NET Framework 4.x）——两处均未找到")
+          )
+        val src = java.nio.file.Files.createTempFile(binDir, "true", ".cs")
+        java.nio.file.Files.write(
+          src,
+          "class TrueExe { static void Main(string[] args) {} }".getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        )
+        val pb = new ProcessBuilder(csc.toString, "-nologo", "-out:" + exe.toString, src.toString)
+        pb.redirectErrorStream(true)
+        val proc = pb.start()
+        val out = new String(proc.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+        val rc = proc.waitFor()
+        java.nio.file.Files.deleteIfExists(src)
+        assert(rc == 0 && java.nio.file.Files.exists(exe), s"probe 夹具编译失败 rc=$rc: ${out.take(300)}")
+        List(exe, binDir, usrDir)
+    else Nil
+
   // ------------------------------------------------------------------
   // R4：provider 语义与缺省值
   // ------------------------------------------------------------------
@@ -268,18 +308,26 @@ class SandboxProviderSpec extends CatsEffectSuite:
       !withOsName("Linux")(SandboxBackend.Seatbelt.probe(injected)),
       "平台门须显式可判：非 mac 分支下 probe 恒 false（这正是「注入路径未被尊重」的形态）"
     )
-    val seatbelt = withOsName("Mac OS X")(new SandboxBackend.Seatbelt(injected))
-    assert(seatbelt.available, "注入恒真 probe 路径后 Seatbelt 须 available")
-    assertEquals(
-      seatbelt.wrap(List("bash", "-c", "echo hi"), policy).map(_.take(2)),
-      Some(List("/usr/bin/true", "-p")),
-      "local-process 的 wrap 必须是 `<sandboxExecPath> -p <profile> … -- /bin/bash …` 包裹形态"
-    )
-    val wrappedCmd = seatbelt.wrap(List("bash", "-c", "echo hi"), policy).get
-    assert(wrappedCmd.contains("--") && wrappedCmd.last == "echo hi", wrappedCmd.toString)
-    assert(wrappedCmd.contains("/bin/bash"), "包裹 argv 必须仍以 /bin/bash 执行命令（语义不变）")
-    // 真实 Seatbelt 的 executable 常量未漂移（回退点兑现的是真 sandbox-exec）
-    assertEquals(SandboxBackend.Seatbelt.SandboxExecPath, "/usr/bin/sandbox-exec")
+    // Windows 夹具腿（debt-scala-final 批 2026-12-03）：CreateProcess 解析
+    // "/usr/bin/true" = 当前盘 `\usr\bin\true`（`.exe` 兜底）⇒ 在该**真实解析点**
+    // 落一枚「忽略一切参数、恒 exit 0」的真 exe（csc 编译 3 行 C#；finally 清除）。
+    // 「注入路径两平台都真实存在」的夹具前提由此在 Windows 兑现——断言零改动、
+    // 平台无条件跳过仍被禁止。
+    val probeExeArtifacts = makeProbeTrueExe()
+    try
+      val seatbelt = withOsName("Mac OS X")(new SandboxBackend.Seatbelt(injected))
+      assert(seatbelt.available, "注入恒真 probe 路径后 Seatbelt 须 available")
+      assertEquals(
+        seatbelt.wrap(List("bash", "-c", "echo hi"), policy).map(_.take(2)),
+        Some(List("/usr/bin/true", "-p")),
+        "local-process 的 wrap 必须是 `<sandboxExecPath> -p <profile> … -- /bin/bash …` 包裹形态"
+      )
+      val wrappedCmd = seatbelt.wrap(List("bash", "-c", "echo hi"), policy).get
+      assert(wrappedCmd.contains("--") && wrappedCmd.last == "echo hi", wrappedCmd.toString)
+      assert(wrappedCmd.contains("/bin/bash"), "包裹 argv 必须仍以 /bin/bash 执行命令（语义不变）")
+      // 真实 Seatbelt 的 executable 常量未漂移（回退点兑现的是真 sandbox-exec）
+      assertEquals(SandboxBackend.Seatbelt.SandboxExecPath, "/usr/bin/sandbox-exec")
+    finally probeExeArtifacts.foreach(p => java.nio.file.Files.deleteIfExists(p): @scala.annotation.nowarn)
   }
 
   test("§4.5: 旧行为回退点保留——enabled=false ⇒ 不 probe / 不包裹 / 不拦 Bash（与拆围栏前逐字一致）") {

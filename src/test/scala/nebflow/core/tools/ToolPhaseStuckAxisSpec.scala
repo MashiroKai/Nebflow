@@ -61,7 +61,10 @@ class ToolPhaseStuckAxisSpec extends CatsEffectSuite:
 
   // ── 夹具 ────────────────────────────────────────────────────────────────
 
-  private def mkResources(registry: Ref[IO, Map[String, AgentRecord]]): SharedResources =
+  private def mkResources(
+    registry: Ref[IO, Map[String, AgentRecord]],
+    actorSystem: ActorSystem = ActorSystem("axis-watcher")
+  ): SharedResources =
     SharedResources(
       llm = null,
       dispatcher = null,
@@ -78,7 +81,7 @@ class ToolPhaseStuckAxisSpec extends CatsEffectSuite:
       sessionModelOverrides = Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty),
       providerRegistry = null,
       healthMonitor = null.asInstanceOf[ProviderHealthMonitor],
-      actorSystem = null,
+      actorSystem = actorSystem,
       voiceMutedRef = Ref.unsafe[IO, Boolean](false),
       agentRegistry = registry
     )
@@ -230,9 +233,9 @@ class ToolPhaseStuckAxisSpec extends CatsEffectSuite:
       for
         _ <- IO(system)
         registry <- Ref.of[IO, Map[String, AgentRecord]](Map.empty)
-        resources = mkResources(registry)
         received <- Ref.of[IO, List[AgentCommand]](Nil)
         agentRef <- system.spawn(mkRecordingActor(received), "axis-agent")
+        resources = mkResources(registry, system)
         parentCmds <- Ref.of[IO, List[AgentCommand]](Nil)
         parentRef <- system.spawn(mkRecordingActor(parentCmds), "axis-parent")
         wsHub = new WsHub()
@@ -320,9 +323,9 @@ class ToolPhaseStuckAxisSpec extends CatsEffectSuite:
       for
         _ <- IO(system)
         registry <- Ref.of[IO, Map[String, AgentRecord]](Map.empty)
-        resources = mkResources(registry)
         received <- Ref.of[IO, List[AgentCommand]](Nil)
         agentRef <- system.spawn(mkRecordingActor(received), "axis-real-agent")
+        resources = mkResources(registry, system)
         parentCmds <- Ref.of[IO, List[AgentCommand]](Nil)
         parentRef <- system.spawn(mkRecordingActor(parentCmds), "axis-real-parent")
         wsHub = new WsHub()
@@ -383,9 +386,9 @@ class ToolPhaseStuckAxisSpec extends CatsEffectSuite:
       for
         _ <- IO(system)
         registry <- Ref.of[IO, Map[String, AgentRecord]](Map.empty)
-        resources = mkResources(registry)
         received <- Ref.of[IO, List[AgentCommand]](Nil)
         agentRef <- system.spawn(mkRecordingActor(received), "axis-neg-agent")
+        resources = mkResources(registry, system)
         parentCmds <- Ref.of[IO, List[AgentCommand]](Nil)
         parentRef <- system.spawn(mkRecordingActor(parentCmds), "axis-neg-parent")
         wsHub = new WsHub()
