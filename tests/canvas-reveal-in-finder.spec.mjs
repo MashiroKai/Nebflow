@@ -39,7 +39,7 @@
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPlaywright } from '../scripts/lib/visual-harness.mjs';
 
@@ -61,8 +61,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // 该字符串逐字节相等，不被任何编码/分词改写）。
 const FIX = '/tmp/nf-reveal-gate';
 mkdirSync(FIX, { recursive: true });
-const ALIVE = join(FIX, '把 报告 (终版).md');
-const GONE = join(FIX, '已经 删掉的稿.md');
+const ALIVE = posix.join(FIX, '把 报告 (终版).md');
+const GONE = posix.join(FIX, '已经 删掉的稿.md');
 writeFileSync(ALIVE, '# 活着的文件\n\n用于「在访达中显示」门禁。\n');
 const exists = (p) => existsSync(p);
 
@@ -216,7 +216,7 @@ const MENU_PROBE = `(() => {
 })()`;
 
 const TOAST_PROBE = `(() => {
-  const nodes = [...document.querySelectorAll('.nebflow-toast, [class*="toast"]')]
+  const nodes = [...document.querySelectorAll('.nebflow-toast, [class*="toast"], #canvas-notify-host .cnx-pill[data-cnx-kind^="toast-"]')]
     .filter((n) => n.getClientRects().length > 0);
   return { n: nodes.length, texts: nodes.map((n) => (n.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 120)) };
 })()`;
