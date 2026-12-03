@@ -9,7 +9,8 @@ const shots = process.env.FAV_SLOT_SHOTS || join(primary, '.stand/tmp/favorites-
 mkdirSync(shots, { recursive: true });
 const samples = ['很长的中文收藏标题用于检验换行完整显示'.repeat(5), 'VeryLongUnbrokenEnglishWord'.repeat(8), '/long/path/'.repeat(22), '1234567890'.repeat(22), '😀🧭📚🌈'.repeat(20), '中文English123😀'.repeat(12), '短'];
 const boot = { config: { llm: { providers: {} }, features: {} }, sessionId: 'slot-text', messages: [] };
-const scrollport = el => { for(let p=el.parentElement;p;p=p.parentElement) if(p.scrollHeight>p.clientHeight) return p; throw new Error('favorites row has no scrollable ancestor'); };
+const SCROLLPORT = `function (el) { for (let p = el.parentElement; p; p = p.parentElement) if (p.scrollHeight > p.clientHeight) return p; throw new Error('favorites row has no scrollable ancestor'); }`;
+const scrollport = new Function(`return function(el){for(let p=el.parentElement;p;p=p.parentElement)if(p.scrollHeight>p.clientHeight)return p;throw new Error('favorites row has no scrollable ancestor');}`)();
 const { browser } = await launchBrowser(loadPlaywright().mod);
 async function measure(page, root) {
   return page.evaluate((sel) => {
@@ -171,13 +172,13 @@ try {
           await s.page.locator('#sidebar').evaluate((el,w)=>{el.style.transition='none';el.style.flex=`0 0 ${w}px`;},sidebarWidth);
           assert(Math.abs(await s.page.locator('#sidebar').evaluate(el=>el.getBoundingClientRect().width)-sidebarWidth)<1);
           for(const position of [0,0.5,1]) {
-            await s.page.locator(`${root} .cfp-row`).first().evaluate((el,p)=>{let body=el.parentElement;while(body&&body.scrollHeight<=body.clientHeight)body=body.parentElement;if(!body)throw new Error('favorites row has no scrollable ancestor');body.scrollTop=(body.scrollHeight-body.clientHeight)*p;},position);
+            await s.page.locator(`${root} .cfp-row`).first().evaluate((el,p)=>{const body=function(el){for(let p=el.parentElement;p;p=p.parentElement)if(p.scrollHeight>p.clientHeight)return p;throw new Error('favorites row has no scrollable ancestor');}(el);body.scrollTop=(body.scrollHeight-body.clientHeight)*p;},position);
             const measured=await measure(s.page,root); assertText(measured); assertNoOverlap(measured);
             const row=s.page.locator(`${root} .cfp-row`).nth(position===0?0:position===1?8:4);
             for(const [title,path] of [['a'.repeat(150),'/short.md'],['中文标题'.repeat(8),'/'+ 'p'.repeat(63)],['English name','/'+ 'p'.repeat(127)]]) {
               const original=await row.evaluate((el,data)=>{const title=el.querySelector('.cfp-row-title'),src=el.querySelector('.cfp-row-src'),old=[title.textContent,src.textContent];title.textContent=data[0];src.textContent=data[1];return old;},[title,path]);
               await row.evaluate(el=>el.scrollIntoView({block:'center'}));
-              const state=await row.evaluate(el=>{let p=el.parentElement;while(p&&p.scrollHeight<=p.clientHeight)p=p.parentElement;if(!p)throw new Error('favorites row has no scrollable ancestor');p=p.getBoundingClientRect(),r=el.getBoundingClientRect();return {row:r.height,viewport:p.height,titleBytes:new TextEncoder().encode(el.querySelector('.cfp-row-title').textContent).length,pathBytes:new TextEncoder().encode(el.querySelector('.cfp-row-src').textContent).length,inside:[...el.querySelectorAll('.cfp-row-title,.cfp-row-src')].every(item=>{const x=item.getBoundingClientRect();return x.left>=p.left&&x.right<=p.right&&x.top>=p.top&&x.bottom<=p.bottom;})};});
+              const state=await row.evaluate(el=>{const p=function(el){for(let p=el.parentElement;p;p=p.parentElement)if(p.scrollHeight>p.clientHeight)return p;throw new Error('favorites row has no scrollable ancestor');}(el).getBoundingClientRect(),r=el.getBoundingClientRect();return {row:r.height,viewport:p.height,titleBytes:new TextEncoder().encode(el.querySelector('.cfp-row-title').textContent).length,pathBytes:new TextEncoder().encode(el.querySelector('.cfp-row-src').textContent).length,inside:[...el.querySelectorAll('.cfp-row-title,.cfp-row-src')].every(item=>{const x=item.getBoundingClientRect();return x.left>=p.left&&x.right<=p.right&&x.top>=p.top&&x.bottom<=p.bottom;})};});
               console.log('REGULAR',JSON.stringify({sidebarWidth,position,...state}));
               assert(state.row<=state.viewport,'regular row must fit viewport');
               assert(state.inside,'title and path fully visible');
@@ -204,11 +205,11 @@ try {
         await label.evaluate((el,text)=>{el.removeAttribute('style');el.textContent=text;},original);
       }
       for (const position of [0,0.5,1]) {
-        await s.page.locator(`${root} .cfp-row`).first().evaluate((el,p)=>{let body=el.parentElement;while(body&&body.scrollHeight<=body.clientHeight)body=body.parentElement;if(!body)throw new Error('favorites row has no scrollable ancestor');body.scrollTop=(body.scrollHeight-body.clientHeight)*p;},position);
+        await s.page.locator(`${root} .cfp-row`).first().evaluate((el,p)=>{const body=function(el){for(let p=el.parentElement;p;p=p.parentElement)if(p.scrollHeight>p.clientHeight)return p;throw new Error('favorites row has no scrollable ancestor');}(el);body.scrollTop=(body.scrollHeight-body.clientHeight)*p;},position);
         const result=await measure(s.page,root); assertText(result); assertNoOverlap(result);
       }
       if(width===1280 || width===375 || width===390) {
-        await s.page.locator(`${root} .cfp-row`).first().evaluate(el=>{(()=>{let p=el.parentElement;while(p&&p.scrollHeight<=p.clientHeight)p=p.parentElement;if(!p)throw new Error('favorites row has no scrollable ancestor');p.scrollTop=0;})();});
+        await s.page.locator(`${root} .cfp-row`).first().evaluate(el=>{let p=el.parentElement;while(p&&p.scrollHeight<=p.clientHeight)p=p.parentElement;if(!p)throw new Error('favorites row has no scrollable ancestor');p.scrollTop=0;});
         await negativeOverlap(s.page,root,`${root} .cfp-row-title`);
       }
       if(width===1280) {
@@ -311,7 +312,7 @@ try {
         const row=s.page.locator('#panel-favorites .cfp-row').nth(index);
         for(const [title,path] of [['i'.repeat(255),'/short.md'],['Name','/'+ 'i'.repeat(127)],['Name','/'+ 'i'.repeat(255)]]) {
         const original=await row.evaluate((el,values)=>{const a=el.querySelector('.cfp-row-title'),b=el.querySelector('.cfp-row-src'),old=[a.textContent,b.textContent];a.textContent=values[0];b.textContent=values[1];return old;},[title,path]);
-        const state=await row.evaluate(el=>{el.scrollIntoView({block:'center'});let p=el.parentElement;while(p&&p.scrollHeight<=p.clientHeight)p=p.parentElement;if(!p)throw new Error('favorites row has no scrollable ancestor');const v=p.getBoundingClientRect(),rows=[...p.querySelectorAll('.cfp-row')],i=rows.indexOf(el),r=el.getBoundingClientRect();const complete=rows.map((e,n)=>({n,r:e.getBoundingClientRect()})).filter(x=>x.r.top>=v.top&&x.r.bottom<=v.bottom).map(x=>x.n);return {scrollTop:p.scrollTop,scrollHeight:p.scrollHeight,clientHeight:p.clientHeight,rowHeight:r.height,viewportHeight:v.height,index:i,complete,inside:[...el.querySelectorAll('.cfp-row-title,.cfp-row-src')].every(e=>{const x=e.getBoundingClientRect();return x.top>=v.top&&x.bottom<=v.bottom&&x.left>=v.left&&x.right<=v.right;}),titleBytes:new TextEncoder().encode(el.querySelector('.cfp-row-title').textContent).length,pathBytes:new TextEncoder().encode(el.querySelector('.cfp-row-src').textContent).length};});
+        const state=await row.evaluate(el=>{el.scrollIntoView({block:'center'});const p=document.querySelector('#canvas-fav-sidebar-page .cfp-body'),v=p.getBoundingClientRect(),rows=[...document.querySelectorAll('#canvas-fav-sidebar-page .cfp-row')],i=rows.indexOf(el),r=el.getBoundingClientRect();const complete=rows.map((e,n)=>({n,r:e.getBoundingClientRect()})).filter(x=>x.r.top>=v.top&&x.r.bottom<=v.bottom).map(x=>x.n);return {scrollTop:p.scrollTop,scrollHeight:p.scrollHeight,clientHeight:p.clientHeight,rowHeight:r.height,viewportHeight:v.height,index:i,complete,inside:[...el.querySelectorAll('.cfp-row-title,.cfp-row-src')].every(e=>{const x=e.getBoundingClientRect();return x.top>=v.top&&x.bottom<=v.bottom&&x.left>=v.left&&x.right<=v.right;}),titleBytes:new TextEncoder().encode(el.querySelector('.cfp-row-title').textContent).length,pathBytes:new TextEncoder().encode(el.querySelector('.cfp-row-src').textContent).length};});
         assert(state.inside && state.rowHeight<=state.viewportHeight);
         if(position==='start') assert.equal(state.complete[0],index);
         if(position==='end') assert.equal(state.complete.at(-1),index);
@@ -330,7 +331,7 @@ try {
       await s.page.click('#favorites-btn');
       const row=s.page.locator('#panel-favorites .cfp-row').first(); await row.waitFor();
       await s.page.locator('#sidebar').evaluate(el=>{el.style.transition='none';el.style.flex='0 0 180px';});
-      const state=await row.evaluate(el=>{let p=el.parentElement;while(p&&p.scrollHeight<=p.clientHeight)p=p.parentElement;return {rowHeight:el.getBoundingClientRect().height,viewportHeight:p?.getBoundingClientRect().height||0,pathBytes:new TextEncoder().encode(el.querySelector('.cfp-row-src').textContent).length};});
+      const state=await row.evaluate(el=>({rowHeight:el.getBoundingClientRect().height,viewportHeight:(document.querySelector('#canvas-fav-sidebar-page .cfp-body')||document.querySelector('#panel-favorites')).getBoundingClientRect().height,pathBytes:new TextEncoder().encode(el.querySelector('.cfp-row-src').textContent).length}));
       console.log('PATH-HEIGHT',JSON.stringify(state)); assert.equal(state.pathBytes,length);
     } finally {await s.close();}
   }
