@@ -3414,7 +3414,7 @@ export default {
   // 卡片解封并加入扫码家族，下面补齐扫码/解绑两组文案（与 feishu 同形，
   // §16 收录）。
   'social.weixinIlink.name': '微信（iLink）',
-  'social.weixinIlink.desc': '微信 iLink 机器人：扫码后凭据自动写入，消息进绑定会话。首次绑定前，请先在此电脑安装 Node.js 22.13.0+，并启动微信 sidecar（控制端：http://127.0.0.1:8787）；sidecar 是负责获取登录二维码的本机协议客户端。',
+  'social.weixinIlink.desc': '微信 iLink 机器人：扫码后凭据自动写入，消息进绑定会话。sidecar 是运行在本机、负责获取登录二维码的协议客户端。',
   'social.weixinIlink.field.botToken': 'Bot Token',
   'social.weixinIlink.field.ilinkBotId': '机器人 ID',
   'social.weixinIlink.field.ilinkUserId': '登录用户 ID',
@@ -3426,6 +3426,7 @@ export default {
   'social.weixinIlink.scan.confirmed': '手机已确认，正在写入凭据…',
   'social.weixinIlink.scan.done': '机器人已登录，凭据已写入',
   'social.weixinIlink.scan.failed': '扫码绑定失败：{reason}',
+  'social.weixinIlink.scan.notConfigured': '微信 iLink 配置尚未完成。',
   'social.weixinIlink.scan.userCode': '确认码：{code}',
   'social.weixinIlink.scan.qrFallback': '若二维码未显示，请在手机上打开此链接：',
   'social.weixinIlink.archive.action': '解除绑定',

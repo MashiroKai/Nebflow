@@ -1004,9 +1004,14 @@ function itemCardHTML(ch) {
   // fingerprint verdict still reaches the pill through [[displayStatus]]'s
   // in-memory reading). The scan body is the not-created face's alone.
   const body = created ? '' : scanInlineHTML();
+  const configurationRequired = !created && ch.id === 'weixin-ilink'
+    && status === 'notConfigured' && !itemExpanded.has(ch.id);
+  const action = configurationRequired
+    ? `<div class="social-card-hint">${escapeHtml(t(scanKey(ch.id, 'notConfigured')))}</div>`
+    : `<div class="social-item-body" id="${bodyId}" data-item-body${expanded ? '' : ' hidden'}>${body}</div>`;
   return `<div class="social-card social-card-scanbind social-card-itemface" data-channel="${escapeHtml(ch.id)}">
       <div class="social-item-line">${row}${unbind}</div>
-      ${created ? '' : `<div class="social-item-body" id="${bodyId}" data-item-body${expanded ? '' : ' hidden'}>${body}</div>`}
+      ${created ? '' : action}
       <div class="social-card-hint${status === 'configInvalid' || status === 'failed' ? ' st-err' : ''}"${hint ? '' : ' hidden'}>${hint ? statusIcon('triangle-alert', 12, 'st-err') + escapeHtml(hint) : ''}</div>
     </div>`;
 }
@@ -1119,6 +1124,11 @@ function fieldHTML(ch, f) {
 function renderAll() {
   const list = cardList();
   if (!list) return;
+  for (const ch of visibleChannels().filter((channel) => !!channel.scanBind)) {
+    const config = configByChannel[ch.id];
+    const values = fieldValues(ch, config);
+    if (ch.fields.some((f) => f.required && !String(values[storedKey(f)] ?? '').trim())) itemExpanded.delete(ch.id);
+  }
   // socialhide (PHASE 3): sealed channels (`hidden: true`) are data, not
   // cards. The visible set comes from the definition layer's ONE filter, so
   // the rendered face and `socialChannelCount()` cannot disagree; the

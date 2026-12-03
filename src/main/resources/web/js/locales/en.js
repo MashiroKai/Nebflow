@@ -3495,7 +3495,7 @@ export default {
   // weixin-scanbind (author directive 2026-10-03): the card is unsealed and
   // joins the scanBind family — scan/archive copy added, same shape as feishu.
   'social.weixinIlink.name': 'WeChat (iLink)',
-  'social.weixinIlink.desc': 'WeChat iLink bot: scan to store credentials — messages land in the bound session. Before first bind, install Node.js 22.13.0+ on this computer and start the local Weixin sidecar (control endpoint: http://127.0.0.1:8787). It obtains the login QR code.',
+  'social.weixinIlink.desc': 'WeChat iLink bot: scan to store credentials — messages land in the bound session. The sidecar runs locally and obtains the login QR code.',
   'social.weixinIlink.field.botToken': 'Bot token',
   'social.weixinIlink.field.ilinkBotId': 'Bot ID',
   'social.weixinIlink.field.ilinkUserId': 'Signed-in user ID',
@@ -3507,6 +3507,7 @@ export default {
   'social.weixinIlink.scan.confirmed': 'Confirmed on the phone — writing the credentials…',
   'social.weixinIlink.scan.done': 'Bot signed in — credentials stored',
   'social.weixinIlink.scan.failed': 'Scan-bind failed: {reason}',
+  'social.weixinIlink.scan.notConfigured': 'WeChat iLink setup is incomplete.',
   'social.weixinIlink.scan.userCode': 'Confirmation code: {code}',
   'social.weixinIlink.scan.qrFallback': 'If the code does not display, open this link on your phone:',
   'social.weixinIlink.archive.action': 'Unbind',

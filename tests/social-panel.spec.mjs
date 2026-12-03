@@ -3266,6 +3266,7 @@ async function scanAuthGateSuite(browser, base) {
     await page.evaluate(async () => {
       const m = await import('/js/sessionGate.js');
       m._sessionGateTestHooks().setReload(() => { window.__reloads = (window.__reloads || 0) + 1; });
+      m._sessionGateTestHooks().setReseat(async () => false);
     });
     await openPanel(page);
     await page.waitForSelector('[data-session-gate="1"]', { timeout: 8000 });
@@ -3292,6 +3293,7 @@ async function scanAuthGateSuite(browser, base) {
     await page.evaluate(async () => {
       const m = await import('/js/sessionGate.js');
       m._sessionGateTestHooks().setReload(() => { window.__reloads = (window.__reloads || 0) + 1; });
+      m._sessionGateTestHooks().setReseat(async () => false);
     });
     await openPanel(page);
     // 会话入座（QR 出现）后再翻 403，确保打中的是轮询腿不是 begin 腿。
@@ -3319,13 +3321,14 @@ async function scanAuthGateSuite(browser, base) {
     await page.evaluate(async () => {
       const m = await import('/js/sessionGate.js');
       m._sessionGateTestHooks().setReload(() => { window.__reloads = (window.__reloads || 0) + 1; });
+      m._sessionGateTestHooks().setReseat(async () => false);
     });
     await openPanel(page);
-  await page.waitForFunction(() => {
-    const card = document.querySelector('.social-card[data-channel="weixin-ilink"]');
-    const line = card?.querySelector('[data-scan-status]');
-    return !!line && line.textContent.includes('io');
-  }, undefined, { timeout: 8000 });
+    await page.waitForFunction(() => {
+      const card = document.querySelector('.social-card[data-channel="weixin-ilink"]');
+      const line = card?.querySelector('[data-scan-status]');
+      return !!line && line.textContent.includes('io');
+    }, undefined, { timeout: 8000 });
     check('SAG-3 begin 503 ⇒ 卡内仍是 io 兜底（传输错语义不变）', true, '');
     check('SAG-3 零横幅零 reload（5xx 静默降级面保持）',
       (await page.locator('[data-session-gate="1"]').count()) === 0
@@ -3340,7 +3343,6 @@ async function scanAuthGateSuite(browser, base) {
 async function sidecarGuideSuite(browser, base) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   const page = await ctx.newPage();
-  await page.addInitScript(() => { document.getElementById('nf-boot-gate')?.remove(); });
   await boot(page, { locale: 'zh-CN' });
   apiState.channels = { 'weixin-ilink': { enabled: true, fields: {
     bot_token_ref: '~/.nebflow/secrets/social-weixin-bot-token', ilink_bot_id: 'wxid_mock_bot', ilink_user_id: 'wxid_mock_user',
