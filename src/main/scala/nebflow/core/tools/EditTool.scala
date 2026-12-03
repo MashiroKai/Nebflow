@@ -107,7 +107,6 @@ Edit patterns:
       Left(ToolError("File is a Jupyter Notebook. Use the NotebookEdit tool to edit this file."))
     else if oldString.isEmpty && replaceAll then Left(ToolError("replace_all cannot be used with empty old_string."))
     else if oldString.isEmpty && newString.isEmpty then Left(ToolError("Cannot create file with empty content."))
-    else if oldString == newString then Left(ToolError("old_string and new_string are identical — no change needed."))
     else Right(())
 
   // ---------------------------------------------------------------------------
@@ -272,15 +271,22 @@ Edit patterns:
 
           applyEditToBuffer(content, oldString, newString, replaceAll) match
             case Left(EditFailure.OldStringNotFound) =>
+              val hint = StringMatcher.closestLineHint(content, oldString).fold("") { h =>
+                s" Closest candidate: line ${h.line} (similarity ${h.similarityPct}%): ${h.excerpt}"
+              }
               Left(
                 ToolError(
-                  "old_string not found in file. Ensure the string matches exactly, including whitespace and indentation."
+                  s"old_string not found in file. Ensure the string matches exactly, including whitespace and indentation.$hint"
                 )
               )
             case Left(EditFailure.NotUnique(matchCount)) =>
+              val matchLines = content.linesIterator.zipWithIndex.collect {
+                case (line, index) if StringMatcher.findActualString(line, oldString).nonEmpty => index + 1
+              }.toList
+              val locations = if matchLines.nonEmpty then s" Matching line(s): ${matchLines.mkString(", ")}." else ""
               Left(
                 ToolError(
-                  s"Found $matchCount matches of old_string. Either provide more context to make it unique, or set replace_all to true."
+                  s"Found $matchCount matches of old_string. Either provide more context to make it unique, or set replace_all to true.$locations"
                 )
               )
             case Left(EditFailure.EmptyOldString) =>
