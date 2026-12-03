@@ -1453,7 +1453,9 @@ export function initContacts() {
     dismissSearchCard('escape');
   });
 
-  window.addEventListener('bot-list-changed', () => { void refreshBots(); });
+  window.addEventListener('bot-list-changed', () => { if (botEnabled()) void refreshBots(); });
+  window.addEventListener('bot-feature-enabled', () => { void refreshBots(); render(); });
+  window.addEventListener('bot-feature-disabled', () => { botsCache = []; setCachedBots([]); render(); });
 
   render();
   void refreshBots();

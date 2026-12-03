@@ -41,6 +41,8 @@
 // 用法：node tests/bot-release-hide.spec.mjs
 
 import { loadPlaywright, launchBrowser, createSession, settle } from '../scripts/lib/visual-harness.mjs';
+import { mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let checks = 0;
@@ -144,6 +146,8 @@ async function pushSessions(session) {
 
 const loaded = loadPlaywright();
 const { browser } = await launchBrowser(loaded.mod.playwright || loaded.mod);
+const LIVE_SHOTS = process.env.BOT_HIDE_SHOTS ? resolve(process.env.BOT_HIDE_SHOTS) : null;
+if (LIVE_SHOTS) mkdirSync(LIVE_SHOTS, { recursive: true });
 let failures = 0;
 
 try {
@@ -160,6 +164,7 @@ try {
 
   await openPanel(sealed.page, 'contacts');
   const sealedContacts = await readSurface(sealed.page);
+  if (LIVE_SHOTS) await sealed.page.screenshot({ path: `${LIVE_SHOTS}/bot-default-hidden-desktop-contacts.png`, fullPage: false, animations: 'disabled' });
   ok('S1 封存态联系人页：bot 入口行 / 行体 / 新建钮零命中',
     sealedContacts.botsEntry === 0 && sealedContacts.botsList === 0
       && sealedContacts.botRows === 0 && sealedContacts.botsAddBtn === 0,
@@ -171,6 +176,7 @@ try {
 
   await openPanel(sealed.page, 'messages');
   const sealedMsgs = await readSurface(sealed.page);
+  if (LIVE_SHOTS) await sealed.page.screenshot({ path: `${LIVE_SHOTS}/bot-default-hidden-desktop-messages.png`, fullPage: false, animations: 'disabled' });
   ok('S2 封存态消息页：bot/临时会话行零命中（会话数据仍在 store 里）',
     sealedMsgs.botConvRows === 0 && sealedMsgs.messagesFab === 0,
     JSON.stringify({ botRows: sealedMsgs.botConvRows, badges: sealedMsgs.botConvBadges, fab: sealedMsgs.messagesFab }));
@@ -203,6 +209,12 @@ try {
     restore.exportsOk && restore.flag === false && restore.before === 0 && restore.after === 0,
     JSON.stringify(restore));
 
+  if (LIVE_SHOTS) {
+    await sealed.page.setViewportSize({ width: 390, height: 844 });
+    await sealed.page.evaluate(async () => (await import('/js/mobile/navController.js')).navigateTo('contacts'));
+    await settle(sealed.page, 450);
+    await sealed.page.screenshot({ path: `${LIVE_SHOTS}/bot-default-hidden-mobile-contacts.png`, fullPage: false, animations: 'disabled' });
+  }
   ok('S6 页面无 JS 异常', sealed.errors.length === 0, sealed.errors.join('; '));
   await sealed.close();
 
@@ -227,7 +239,11 @@ try {
   });
   await open.boot({ sessionId: 'main-1', sessions: SESSIONS, config: OPEN_CONFIG, messages: [] });
   await pushSessions(open);
-
+  await open.page.evaluate(async () => {
+    const bot = await import('/js/botMode.js');
+    bot.setCachedBots([{ id: 'b1', name: '邮件小助手', sessionId: 'bot-sess-b1', avatar: { pattern: ['0111110','1000001','1010101','1000001','1011101','1000001','0111110'] } }]);
+    bot.syncMainSessionChrome();
+  });
   ok('O0 打开态：开关读数为 true',
     await open.page.evaluate(async () => {
       const m = await import('/js/featureFlags.js');
@@ -236,6 +252,7 @@ try {
 
   await openPanel(open.page, 'contacts');
   await open.page.waitForFunction(() => document.querySelectorAll('.fm-bot-row').length >= 1, null, { timeout: 15000 });
+  if (LIVE_SHOTS) await open.page.screenshot({ path: `${LIVE_SHOTS}/bot-enabled-desktop-contacts.png`, fullPage: false, animations: 'disabled' });
   const openContacts = await readSurface(open.page);
   ok('O1 打开态联系人页：入口行 + 新建钮 + bot 行体都在（E1/E3/E4）',
     openContacts.botsEntry === 1 && openContacts.botsAddBtn === 1
@@ -259,6 +276,7 @@ try {
 
   await openPanel(open.page, 'messages');
   const openMsgs = await readSurface(open.page);
+  if (LIVE_SHOTS) await open.page.screenshot({ path: `${LIVE_SHOTS}/bot-enabled-desktop-messages.png`, fullPage: false, animations: 'disabled' });
   ok('O3 打开态消息页：bot + 临时会话行都在（E2/E5）',
     openMsgs.botConvRows === 2 && openMsgs.messagesFab === 1
       && openMsgs.botConvBadges.includes('Bot') && openMsgs.botConvBadges.includes('临时会话'),
@@ -281,6 +299,7 @@ try {
   await open.page.click('.fm-bot-row[data-bot-id="b1"]');
   await open.page.waitForFunction(() => document.getElementById('main')?.dataset.sessionKind === 'bot', null, { timeout: 8000 });
   const inBot = await readSurface(open.page);
+  if (LIVE_SHOTS) await open.page.screenshot({ path: `${LIVE_SHOTS}/bot-enabled-desktop-bot-session.png`, fullPage: false, animations: 'disabled' });
   ok('O5 打开态进 bot 会话：会话类型标 + 返回主会话钮可见（E6 原样可用）',
     inBot.sessionKind === 'bot' && inBot.returnBtnHidden === false && inBot.headerAvatarHidden === false,
     JSON.stringify({ kind: inBot.sessionKind, ret: inBot.returnBtnHidden, av: inBot.headerAvatarHidden }));
@@ -288,6 +307,12 @@ try {
   await open.page.waitForFunction(() => !document.getElementById('main')?.dataset.sessionKind, null, { timeout: 8000 });
   ok('O5 返回主会话钮有效（回到普通会话形态）', true);
 
+  if (LIVE_SHOTS) {
+    await open.page.setViewportSize({ width: 390, height: 844 });
+    await open.page.evaluate(async () => (await import('/js/mobile/navController.js')).navigateTo('contacts'));
+    await settle(open.page, 450);
+    await open.page.screenshot({ path: `${LIVE_SHOTS}/bot-enabled-mobile-contacts.png`, fullPage: false, animations: 'disabled' });
+  }
   ok('O6 页面无 JS 异常', open.errors.length === 0, open.errors.join('; '));
   await open.close();
 } catch (e) {

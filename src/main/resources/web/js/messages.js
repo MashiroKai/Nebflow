@@ -6195,6 +6195,8 @@ export function initMessages() {
   void refreshSessionPreviews();
   window.addEventListener('bot-cache-updated', () => renderList());
   window.addEventListener('bot-temp-session-created', () => renderList());
+  window.addEventListener('bot-feature-enabled', () => renderList());
+  window.addEventListener('bot-feature-disabled', () => renderList());
   window.addEventListener('fm-refs-sent', onRefsSent);
   // ①opt-A3：挂上既有 10s beacon（返回的注销函数本模块生命周期内不需要 ——
   // initMessages 本身是一次性 latch，整页生命周期只装一次）。

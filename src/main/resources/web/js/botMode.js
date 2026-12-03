@@ -1,6 +1,6 @@
 import { authHeaders } from './flowHelpers.js';
 import state, { uiBridge } from './state.js';
-import { sendWs } from './ws.js';
+import { sendWs, onMessage } from './ws.js';
 import { resetChatForActiveSession } from './sidebar.js';
 import { flipAvatarToAgent, restoreAvatarAccountFace } from './activityBar.js';
 import { EVENTS, emit } from './events.js';
@@ -9,6 +9,7 @@ import { EVENTS, emit } from './events.js';
 import { botEnabled } from './featureFlags.js';
 
 let botReturnBound = false;
+let botFabConfigBound = false;
 
 export const BOT_AVATAR_COLORS = [
   'var(--bot-palette-0)',
@@ -587,13 +588,9 @@ export function syncMainSessionChrome() {
     ? state.sessions.find((s) => s.id === state.activeSessionId)
     : null;
   const botMatch = getBotBySessionId(state.activeSessionId);
-  const kind = botEnabled()
-    ? (active?.sessionKind || (botMatch ? 'bot' : ''))
-    : ''; // 封存（bot-release-hide 批）：bot/临时会话不再主张特殊会话形态 ——
-  // 返回主会话钮、bot 头像、手机返回钮/任务钮让位判据（chatChrome 读
-  // `#main[data-session-kind]`）全部回到普通会话形态；已存在的 bot 会话经侧栏
-  // 打开时按普通会话呈现（数据不删、打开开关即回原形态）。
-  const isSpecial = kind === 'bot' || kind === 'temp';
+  const kind = active?.sessionKind || (botMatch ? 'bot' : '');
+  // 缺席配置不显示 bot/temp 特殊会话壳；会话数据与侧栏条目仍留存。
+  const isSpecial = botEnabled() && (kind === 'bot' || kind === 'temp');
 
   if (isSpecial) {
     mainEl.dataset.sessionKind = kind;
@@ -787,10 +784,21 @@ function mountPanelFab({ panelId, fabKey, label, actionLabel, onAction }) {
 }
 
 export function initBotFabs() {
-  // 发布隐藏（bot-release-hide 批，featureFlags.js:botEnabled）：封存 ⇒ 两处 `+`
-  // 悬浮钮与其绑定整支不挂。封存 ≠ 删：openCreateBotModal / createTempSession /
-  // buildBotsEntry / botSessionRow 全部在位，开关打开即原样挂回来。
-  if (!botEnabled()) return;
+  // 发布隐藏（bot-release-hide 批，featureFlags.js:botEnabled）：返回钮永远接回事件，
+  // 但封存时两处 `+` 悬浮钮与按钮绑定整支不挂。会话类型显示由 syncMainSessionChrome
+  // 单点判定。封存 ≠ 删：组件与功能均在位，开关打开即原样挂回。
+  if (!botFabConfigBound) {
+    botFabConfigBound = true;
+    onMessage('configData', () => {
+      syncMainSessionChrome();
+      if (botEnabled()) {
+        initBotFabs();
+        window.dispatchEvent(new CustomEvent('bot-feature-enabled'));
+      } else {
+        window.dispatchEvent(new CustomEvent('bot-feature-disabled'));
+      }
+    });
+  }
   const returnBtn = document.getElementById('bot-return-main-btn');
   if (returnBtn && !returnBtn.dataset.botBound) {
     returnBtn.dataset.botBound = '1';
@@ -800,6 +808,8 @@ export function initBotFabs() {
     botReturnBound = true;
     window.addEventListener(EVENTS.BOT_RETURN_MAIN, () => returnToMainSession());
   }
+
+  if (!botEnabled()) return;
 
   mountPanelFab({
     panelId: 'panel-contacts',
