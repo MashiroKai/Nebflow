@@ -241,7 +241,6 @@ export function releaseModelIfUnused(path) {
  * @returns {Promise<Object>} — editor handle with methods
  */
 export async function createEditor(container, opts) {
-  if (opts.remoteSaveDisabled || (opts.device && opts.remotePath)) throw new Error('暂不支持在控制台编辑远端文件，请让 agent 改');
   const monaco = await loadMonaco();
 
   const language = getLanguage(opts.fileName);

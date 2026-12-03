@@ -234,15 +234,13 @@ class PerceptionCoreSpec extends FunSuite:
     // createSymbolicLink 特权（客户端没有所需的特权），junction 只能挂目录、hard
     // link 与目标同 inode（替位写必然改目标字节）——两者都无法在本机表达同一性质。
     // 平台能力前提不成立时按 SecretsStoreSpec.posixOnly 先例 honest-skip（不弱化断言）。
-    val canCreateFileSymlink =
+    assume(
       try
-        Files.createSymbolicLink((root / "accounts.json").toNIO, outside)
-        Files.delete((root / "accounts.json").toNIO)
+        Files.createSymbolicLink((root / "accounts.json").toNIO, outside); Files.delete((root / "accounts.json").toNIO);
         true
-      catch
-        case _: java.nio.file.FileSystemException => false
-        case _: UnsupportedOperationException => false
-    assume(canCreateFileSymlink, "file symbolic-link creation unavailable on this host (unprivileged Windows)")
+      catch case _: java.nio.file.FileSystemException | _: UnsupportedOperationException => false,
+      "file symbolic-link creation unavailable on this host (unprivileged Windows)"
+    )
     Files.createSymbolicLink((root / "accounts.json").toNIO, outside)
 
     val result = store.saveAccounts(Nil)
