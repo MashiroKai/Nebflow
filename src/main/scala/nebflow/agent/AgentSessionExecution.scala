@@ -1640,6 +1640,20 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                     input = withDevice,
                     rawArguments = None
                   )
+                case Some(binding) if isPlainEditInAsk && binding.device.nonEmpty =>
+                  val rename =
+                    if call.name == "Edit" then
+                      List("file_path" -> "path", "old_string" -> "old_str", "new_string" -> "new_str")
+                    else List("file_path" -> "path")
+                  val mapped = rename.foldLeft(call.input) { case (input, (from, to)) =>
+                    input(from).fold(input)(value => input.remove(from).add(to, value))
+                  }
+                  val callWithDevice = mapped.add("device", binding.device.get.asJson)
+                  call.copy(
+                    name = if call.name == "Edit" then "ask_edit" else "ask_write",
+                    input = callWithDevice,
+                    rawArguments = None
+                  )
                 case Some(binding) if isPlainEditInAsk && {
                       val explicit = call.input("device").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
                       val effective = explicit match
@@ -1659,7 +1673,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   val mapped = rename.foldLeft(call.input) { case (input, (from, to)) =>
                     input(from).fold(input)(value => input.remove(from).add(to, value))
                   }
-                  val callWithDevice = mapped.add("device", binding.device.fold("local")(_.asJson))
+                  val callWithDevice = mapped.add("device", binding.device.fold(Json.fromString("local"))(_.asJson))
                   call.copy(
                     name = if call.name == "Edit" then "ask_edit" else "ask_write",
                     input = callWithDevice,

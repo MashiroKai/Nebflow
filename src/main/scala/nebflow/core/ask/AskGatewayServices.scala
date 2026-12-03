@@ -4,6 +4,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import nebflow.core.NeblinkServicePort
+import nebflow.core.wiki.WikiService
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 import scala.collection.concurrent.TrieMap
@@ -176,7 +177,7 @@ object AskLiveSources:
         }
 
       private def readRemoteAsk(device: String, path: String): IO[Option[(String, Long, Long)]] =
-        WikiService.current(neblink).flatMap(_.remoteBytes(device, path)).map {
+        WikiService.current(neblink).remoteBytes(device, path).map {
           case Right((bytes, _, sha)) =>
             val version = java.nio.ByteBuffer.wrap(java.util.HexFormat.of().parseHex(sha.take(16))).getLong
             Some((new String(bytes, java.nio.charset.StandardCharsets.UTF_8), version, bytes.length.toLong))

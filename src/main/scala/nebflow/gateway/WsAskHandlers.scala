@@ -68,6 +68,7 @@ private[gateway] object WsAskHandlers:
       .downField("file")
       .downField("absPath")
       .as[String]
+      .toOption
       .orElse(raw.hcursor.downField("file").downField("path").as[String].toOption)
       .getOrElse(
         raw.hcursor.downField("absPath").as[String].getOrElse("")
