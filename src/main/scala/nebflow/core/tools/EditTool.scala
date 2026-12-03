@@ -14,7 +14,7 @@ private val logger = NebflowLogger.forName("nebflow.edit")
 
 /**
  * Structured failure of a single old→new edit applied to a buffer.
- * Shared by EditTool and MultiEditTool — each maps these to its own
+ * Shared by EditTool's execution and preview paths — each maps these to its own
  * user-facing error message.
  */
 sealed trait EditFailure extends Product with Serializable
@@ -187,7 +187,7 @@ Edit patterns:
 
   /**
    * Apply a single old→new replacement to a normalized (\r\n → \n) buffer.
-   * Pure function — no file IO. Shared by EditTool and MultiEditTool.
+   * Pure function — no file IO. Shared by EditTool execution and diff preview.
    *
    * Matching semantics (identical to Edit's single-edit behavior):
    *  - old_string is \r\n-normalized before matching;
