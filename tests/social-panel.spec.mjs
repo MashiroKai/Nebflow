@@ -3371,7 +3371,7 @@ async function sidecarGuideSuite(browser, base) {
     base.href = url;
     document.head.prepend(base);
   }, { url: new URL(base).origin });
-  apiState.channels = { 'weixin-ilink': { enabled: true, fields: {
+  apiState.channels = { 'weixin-ilink': { enabled: false, fields: {
     bot_token_ref: '~/.nebflow/secrets/social-weixin-bot-token', ilink_bot_id: 'wxid_mock_bot', ilink_user_id: 'wxid_mock_user',
   } } };
   apiState.probes['weixin-ilink'] = { bot_token: { exists: true, modeOk: true, readable: true } };
