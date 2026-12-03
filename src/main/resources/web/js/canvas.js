@@ -1742,7 +1742,8 @@ const FILE_REFRESH_COOLDOWN = 2000;
  *  时放行，绝不显示陈旧内容）；本地页签 = absPath 原样（行为逐字节不变）。
  *  preload-pinned 的 path 与请求 path 同源（explorer 的应答认领按 msg.path）。 */
 function tabReadRequest(entry) {
-    if (entry.device && entry.remotePath) return { path: entry.remotePath, device: entry.device };
+    const pointer = entry.pointer || ((entry.device && entry.remotePath) ? { device: entry.device, path: entry.remotePath } : null);
+    if (pointer) return { path: pointer.path, device: pointer.device };
   return { path: entry.absPath, device: undefined };
 }
 
@@ -2768,9 +2769,15 @@ export async function openWorkspaceItem(item) {
         if (node.nodeType === Node.TEXT_NODE) node.remove();
       }
       /** @type {import('./utils.js').ViewerContext & {stream?: any, mtimeMs?: number, readOnly?: boolean}} */
-      const restoreRenderCtx = { itemType, content, absPath, device: item.device || item.pointer?.device || '', remotePath: item.remotePath || item.pointer?.path || '', pointer: item.pointer || null, objectUrl: item.objectUrl || null, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor, warnings, stream, mtimeMs, readOnly, remoteSaveDisabled: !!(item.device && item.remotePath) };
+      const restoreRenderCtx = { itemType, content, absPath, device: item.pointer?.device || item.device || '', remotePath: item.pointer?.path || item.remotePath || item.filePath || '', pointer: item.pointer || null, objectUrl: item.objectUrl || null, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor, warnings, stream, mtimeMs, readOnly, remoteSaveDisabled: !!(item.device && item.remotePath) };
       await renderFile(entry.paneEl, restoreRenderCtx);
       if (tabs.get(id) !== entry) return;
+      if (item.pointer || (item.device && (item.remotePath || item.filePath || item.path))) {
+        entry.pointer = item.pointer || { device: item.device, path: item.remotePath || item.filePath || item.path };
+        entry.device = entry.pointer.device;
+        entry.remotePath = entry.pointer.path;
+        entry.filePath = entry.pointer.path;
+      }
       entry._lazyState = 'loaded';
       if (entry.tabEl) entry.tabEl.dataset.nfLazyState = 'loaded';
       attachReadingPosition(entry);
@@ -7054,6 +7061,7 @@ export function collectSerializableTabs() {
       // 跨机 Pop 批（2026-11-29）：远端引用页签的来源路径随档（恢复请求按它
       // 走来源取件腿；本地页签无此键 = 档形不变）。
       ...(t.pointer ? { pointer: t.pointer } : (t.device && t.filePath ? { pointer: { device: t.device, path: t.filePath } } : {})),
+      ...(t.pointer || (t.device && t.filePath) ? { filePath: t.pointer?.path || t.filePath } : {}),
       ...(t.device && t.filePath ? { filePath: t.filePath } : {}),
       pinned: t.pinned,
       closable: t.closable !== false,  // default true
@@ -7266,9 +7274,10 @@ function createFileIndex(tab) {
   if (tabs.has(tab.id)) return tabs.get(tab.id);
   const existing = tab.absPath ? findTabByFileIdentity(tab.absPath, tab.device || '') : null;
   if (existing) return existing;
-  const entry = openTab(tab.id, tab.title, { type: tab.type, absPath: tab.absPath, device: tab.device || '', pointer: tab.pointer || null, remotePath: tab.pointer?.path || tab.filePath || null,
+  const pointer = tab.pointer || ((tab.device && (tab.filePath || tab.remotePath)) ? { device: tab.device, path: tab.filePath || tab.remotePath } : null);
+  const entry = openTab(tab.id, tab.title, { type: tab.type, absPath: tab.absPath, device: pointer?.device || tab.device || '', pointer, remotePath: pointer?.path || tab.remotePath || tab.filePath || null,
     // 跨机 Pop 批：远端引用页签的来源路径随 shell 落账（恢复请求/刷新读数）。
-    filePath: tab.filePath || null,
+    filePath: pointer?.path || tab.filePath || null,
     pinned: true, noRevive: true, indexOnly: true });
   if (!entry) return null;
   entry._lazyState = 'unloaded';
@@ -7315,22 +7324,24 @@ function sendFileRestoreRequests(fileTabs) {
         // 跨机 Pop 批（2026-11-29）：远端引用页签（来源身份在场）恢复请求走
         // **来源取件腿**（pop.readFile 带 device ⇒ 服务端探测→授权→新鲜 pickup），
         // 请求身份与 flight 关联键同源；本地页签 = absPath 原样（逐字节不变）。
-        const isRemote = !!tab.device && !!tab.filePath;
-        const reqPath = isRemote ? tab.filePath : tab.absPath;
+        const pointer = tab.pointer || ((tab.device && (tab.filePath || tab.remotePath)) ? { device: tab.device, path: tab.filePath || tab.remotePath } : null);
+        const isRemote = !!pointer;
+        const reqPath = isRemote ? pointer.path : tab.absPath;
         // Mark this path as pinned so explorer's fileContent handler picks it up.
         window.dispatchEvent(new CustomEvent(EVENTS.EXPLORER_PRELOAD_PINNED, {
           detail: { path: reqPath, pinned: tab.pinned !== false }
         }));
-        const managed = requestFile('pop.readFile', isRemote ? { device: tab.device } : {}, reqPath, tab.id, (msg) => {
+        const managed = requestFile('pop.readFile', isRemote ? { device: pointer.device } : {}, reqPath, tab.id, (msg) => {
           requestedFilePaths.delete(rKey);
           requestedFilePaths.delete(tab.absPath);
           void openWorkspaceItem({ id: tab.id, title: msg.fileName || basenameLike(tab.title), itemType: msg.itemType || 'code',
             content: msg.content || '', absPath: msg.absPath || tab.absPath, path: msg.path,
-            device: tab.device || msg.device || '',
+            device: pointer?.device || msg.pointer?.device || msg.device || '', pointer: msg.pointer || pointer,
+            filePath: pointer?.path || msg.pointer?.path || msg.path,
             size: msg.size, stream: msg.stream, mtimeMs: msg.mtimeMs, error: msg.error,
             pinned: tab.pinned !== false, viaRestore: true, background: true });
         }, (requestId) => sendWs({ type: 'pop.readFile', path: reqPath,
-          device: isRemote ? tab.device : undefined, sessionId: undefined,
+          device: isRemote ? pointer.device : undefined, sessionId: undefined,
           ...(requestId ? { requestId } : {}) }));
         if (managed) {
           requestedFilePaths.delete(rKey);

@@ -2031,21 +2031,23 @@ function handleFileContent(msg, fileContentBroadcast = true) {
     void (async () => {
       try {
         const { fetchRemotePointerBlob } = await import('./mdImagePass.js');
-        const pointerPath = String(msg.path || '');
-        if (remoteExt === 'md' || remoteExt === 'markdown') {
+      const pointer = msg.pointer || { device: msg.device, path: String(msg.path || '') };
+      const pointerPath = String(pointer.path || '');
+      const pointerDevice = String(pointer.device || msg.device || '');
+      if (remoteExt === 'md' || remoteExt === 'markdown') {
           const { authHeaders } = await import('./flowHelpers.js');
-          const response = await fetch(`/api/remote-file?device=${encodeURIComponent(msg.device)}&path=${encodeURIComponent(pointerPath)}`, { headers: authHeaders(), credentials: 'same-origin', cache: 'no-store' });
+          const response = await fetch(`/api/remote-file?device=${encodeURIComponent(pointerDevice)}&path=${encodeURIComponent(pointerPath)}`, { headers: authHeaders(), credentials: 'same-origin', cache: 'no-store' });
           if (!response.ok) throw new Error(await response.text());
           const content = await response.text();
           window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: {
-            id: `remote:${msg.device}:${pointerPath}`, title: msg.fileName || pointerPath.split('/').pop(),
-            itemType: 'markdown', content, device: msg.device, remotePath: pointerPath,
+            id: `remote:${pointerDevice}:${pointerPath}`, title: msg.fileName || pointerPath.split('/').pop(),
+            itemType: 'markdown', content, device: pointerDevice, remotePath: pointerPath, pointer,
             absPath: null, path: pointerPath, readOnly: true, remoteSaveDisabled: true,
           }}));
         } else {
           window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: {
-            id: `remote:${msg.device}:${pointerPath}`, title: msg.fileName || pointerPath.split('/').pop(),
-            itemType: 'image', content: '', device: msg.device, remotePath: pointerPath,
+            id: `remote:${pointerDevice}:${pointerPath}`, title: msg.fileName || pointerPath.split('/').pop(),
+            itemType: 'image', content: '', device: pointerDevice, remotePath: pointerPath, pointer,
             absPath: null, path: pointerPath, readOnly: true,
           }}));
         }
@@ -2090,6 +2092,7 @@ function handleFileContent(msg, fileContentBroadcast = true) {
     absPath: msg.absPath,
     size: msg.size,
     path: msg.path,
+    ...(msg.pointer ? { pointer: msg.pointer } : (msg.device ? { pointer: { device: msg.device, path: msg.path } } : {})),
     fileContentDevice: msg.device || '', fileContentBroadcast,
     rootPath: explorerRoot,
     pinned,

@@ -232,6 +232,7 @@ test('dedup: same Windows file across filename/path/slash/case/prefix entries op
     window.dispatchEvent(new CustomEvent('workspace-open-item', {
       detail: {
         id: 'file:remote:mac1:Alpha.md',
+        pointer: { device: 'MacBook-1', path: '/Users/kaiyu/Alpha.md' },
         title: 'Alpha.md',
         itemType: 'markdown',
         content: '# Remote Upper',
@@ -243,6 +244,7 @@ test('dedup: same Windows file across filename/path/slash/case/prefix entries op
     window.dispatchEvent(new CustomEvent('workspace-open-item', {
       detail: {
         id: 'file:remote:mac1:alpha.md',
+        pointer: { device: 'MacBook-1', path: '/Users/kaiyu/alpha.md' },
         title: 'alpha.md',
         itemType: 'markdown',
         content: '# Remote Lower',
@@ -254,6 +256,7 @@ test('dedup: same Windows file across filename/path/slash/case/prefix entries op
     window.dispatchEvent(new CustomEvent('workspace-open-item', {
       detail: {
         id: 'file:remote:mac2:Alpha.md',
+        pointer: { device: 'MacBook-2', path: '/Users/kaiyu/Alpha.md' },
         title: 'Alpha.md',
         itemType: 'markdown',
         content: '# Remote Mac 2',
