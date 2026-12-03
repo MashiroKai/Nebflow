@@ -332,8 +332,13 @@ object WeixinIlinkScanBind:
   private def sidecarPortListening(root: os.Path): Boolean =
     val port = SocialChannels
       .readChannels(root)
-      .hcursor.downField("channels").downField(WeixinIlinkBridgePlugin.Name).downField("fields")
-      .get[String]("sidecar_url").toOption.flatMap { raw =>
+      .hcursor
+      .downField("channels")
+      .downField(WeixinIlinkBridgePlugin.Name)
+      .downField("fields")
+      .get[String]("sidecar_url")
+      .toOption
+      .flatMap { raw =>
         scala.util.Try(java.net.URI.create(raw).getPort).toOption.filter(_ > 0)
       }
       .getOrElse(8787)
