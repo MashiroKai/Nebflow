@@ -1057,7 +1057,7 @@ function buildMediaStack(items, opts) {
     if (v) expandLayers.forEach((layer, i) => {
       const item = items[i];
       const media = /** @type {HTMLImageElement|HTMLVideoElement|HTMLAudioElement|null} */ (layer.querySelector('img.pop-img, video.pop-video, audio.pop-audio'));
-      if (media && item.device && item.remotePath && !media.dataset.nfHydrated) {
+      if (media && !media.currentSrc) {
         const failed = (el) => appendFailureNote(layer, el, () => hydrateMedia(media, item, failed));
         hydrateMedia(media, item, failed);
       }
