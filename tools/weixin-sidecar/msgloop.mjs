@@ -136,7 +136,34 @@ const MUTEX_RETRY_MS = 60_000;
 const FIXTURE_POLL_GAP_MS = 1_000;
 const ACCOUNT_RECHECK_MS = 5 * 60_000; // self-heal: index re-read throttle while polling (pause wakes re-read on EVERY ≤60s wake)
 const LOOP_REARM_MS = 5_000; // 微信入站静默死亡批：re-arm backoff after an unexpected loop exit
+const ACCOUNT_WAIT_POLL_MS = 3_000; // 未登录态等待扫码写入账号的兜底轮询间隔
 const ALIVE_LOG_MS = 10 * 60_000; // 心跳日志上限（alive 行每 10 分钟至多一条，安静的账号也有正向信号）
+
+const accountWaiters = new Set();
+
+/** 扫码登录写入账号后立即唤醒正在等待账号的入站循环。 */
+export function notifyAccountReady() {
+  for (const wake of accountWaiters) wake();
+}
+
+function waitForAccountPoll(ms, signal) {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      accountWaiters.delete(done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    accountWaiters.add(done);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
 
 // ─────────────────── inbound activity ledger（入站活性账本） ───────────────────
 /**
@@ -1202,8 +1229,15 @@ let loopAccount = "";
  * count as an exit (2026-11-07 batch; the return value is additive and ignored
  * by the production boot path).
  */
-export function startMsgLoop() {
-  if (!INGRESS_URL) {
+function resolveCandidateAccount() {
+  return normalizeAccountId(ACCOUNT_OVERRIDE || listIndexedAccountIds().at(-1) || (FIXTURE ? "fixture-im-bot" : ""));
+}
+
+export function startMsgLoop(opts = {}) {
+  const ingressUrl = opts.ingressUrl ?? INGRESS_URL;
+  const pollAccountMs = opts.pollAccountMs ?? ACCOUNT_WAIT_POLL_MS;
+  const resolveAccount = opts.resolveAccount ?? resolveCandidateAccount;
+  if (!ingressUrl) {
     info("idle — WEIXIN_MSGLOOP_INGRESS_URL not set (kill switch 3); login-only shim");
     return null;
   }
@@ -1211,12 +1245,6 @@ export function startMsgLoop() {
     warn(`fixture path must be absolute: ${FIXTURE}`);
     return null;
   }
-  let accountId = normalizeAccountId(ACCOUNT_OVERRIDE || listIndexedAccountIds().at(-1) || (FIXTURE ? "fixture-im-bot" : ""));
-  if (!accountId) {
-    error("no bot account resolvable (index empty; set WEIXIN_MSGLOOP_ACCOUNT_ID)");
-    return null;
-  }
-  loopAccount = accountId;
   const stop = new AbortController();
   for (const sig of ["SIGTERM", "SIGINT"]) {
     process.on(sig, () => {
@@ -1224,9 +1252,22 @@ export function startMsgLoop() {
       stop.abort();
     });
   }
-  info(`starting (${FIXTURE ? "fixture" : "live"} mode) → ${INGRESS_URL}`);
-  info(`token file ${TOKEN_FILE} (${shape(readIngressToken())}), account ${accountId}, state ${stateDirOf()}`);
   (async () => {
+    let accountId = resolveAccount();
+    if (!accountId) {
+      info("waiting for bot account (not logged in yet — inbound loop will start automatically after scan login)");
+      inboundLedger.lastExitReason = "waiting_for_account";
+      while (!stop.signal.aborted && !accountId) {
+        await waitForAccountPoll(pollAccountMs, stop.signal);
+        if (stop.signal.aborted) return;
+        accountId = resolveAccount();
+      }
+      if (stop.signal.aborted || !accountId) return;
+      inboundLedger.lastExitReason = null;
+    }
+    loopAccount = accountId;
+    info(`starting (${FIXTURE ? "fixture" : "live"} mode) → ${ingressUrl}`);
+    info(`token file ${TOKEN_FILE} (${shape(readIngressToken())}), account ${accountId}, state ${stateDirOf()}`);
     for (;;) {
       if (stop.signal.aborted) return;
       const held = accountId; // the account THIS iteration's mutex/cursor belong to

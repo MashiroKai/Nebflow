@@ -232,6 +232,7 @@ function persistConfirmedAccount({ botToken, botId, baseUrl, userId }) {
       }
     }
     info(`account-sync: host account file written for ${id} (token ${shape(botToken)}, 0600)`);
+    notifyAccountReady();
   } catch (e) {
     // Nebflow-side persistence is independent; a host-sync failure must not
     // poison the done status (Nebflow still gets its credentials once).
@@ -530,6 +531,7 @@ function sendJson(res, code, obj) {
 // further down with the loop's REAL ledger (msgloop.inboundLoopState()).
 let inboundActive = () => false;
 let inboundSnapshot = () => null;
+let notifyAccountReady = () => {};
 const handleSend = makeSendHandler({
   info,
   warn,
@@ -620,6 +622,7 @@ if (process.env.WEIXIN_MSGLOOP_OFF === "1") {
       // truth, and `/healthz` carries the loop's ledger.
       inboundActive = () => m.inboundLoopState().active === true;
       inboundSnapshot = () => m.inboundLoopState();
+      notifyAccountReady = () => m.notifyAccountReady?.();
       m.startMsgLoop();
     })
     .catch((e) => warn(`msgloop: not loaded (${e.message}) — login-only shim (kill switch 1)`));
