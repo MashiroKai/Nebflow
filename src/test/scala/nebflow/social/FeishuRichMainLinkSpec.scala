@@ -8,7 +8,7 @@ import munit.CatsEffectSuite
 import nebflow.bridge.BridgeContext
 import nebflow.core.tools.PopTool
 import nebflow.shared.SessionMeta
-import nebflow.social.outbound.{FileLongShot, RichDegrade, RichFeishuAdapter, RichKind, RichPlanner, RichRenderer}
+import nebflow.social.outbound.{RichDegrade, RichFeishuAdapter, RichKind, RichPlanner, RichRenderer}
 
 import java.awt.image.BufferedImage
 import java.nio.file.Files
@@ -173,10 +173,7 @@ class FeishuRichMainLinkSpec extends CatsEffectSuite:
         .flatMap(_ => wire.fold(IO.unit)(w => w.update(_ :+ s"reply:${text.take(12)}")))
         .as(FeishuChannel.SendResult(true, Some("om_text"), 0, "ok", "t", "chat_id"))
 
-  /**
-   * A bridge whose rich factory builds an adapter over the given recorder. The
-   * long-shot seam is pinned to Unavailable so no test ever starts node.
-   */
+  /** A bridge whose rich factory builds an adapter over the given recorder. */
   private def bridge(rec: OutboundRecorder, renderer: RichRenderer.Renderer, send: SendRecorder): FeishuBridgePlugin =
     new FeishuBridgePlugin(
       tmpDir(),
@@ -191,8 +188,7 @@ class FeishuRichMainLinkSpec extends CatsEffectSuite:
           rec.sendMsg,
           rec.sendText,
           renderer,
-          () => tmpDir(),
-          FileLongShot.Unavailable
+          () => tmpDir()
         )
     )
 

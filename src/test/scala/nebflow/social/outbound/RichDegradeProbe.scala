@@ -23,10 +23,8 @@ import java.time.temporal.ChronoUnit
  *
  * 🔴 No credential, no network, no browser: the probes below are (a) the
  * degraded-render path, (b) the oversized-product path, (c) the off-table html
- * path with the long-shot seam unavailable (the 2026-10-20 shape under the
- * pop-social-files ruling: the failed conversion lands on the
- * 「文件名+本地路径+一句话摘要」text card, no mechanism words), (d) the
- * missing-product path.
+ * original-file delivery path with retrieval-link fallback, (d) the missing-product
+ * path.
  * `System.exit` is the last statement (the ≤120s self-exit obligation).
  *
  * Modes:
@@ -88,8 +86,7 @@ object RichDegradeProbe:
       rec.sendMsg,
       rec.sendText,
       failing,
-      () => os.Path(rendered.toPath, os.pwd),
-      FileLongShot.Unavailable
+      () => os.Path(rendered.toPath, os.pwd)
     )
 
     val cardPayload =
@@ -195,7 +192,7 @@ object RichDegradeProbe:
          |    },
          |    {
          |      "id": "C-html-off-table-file-delivered-preview-unavailable",
-         |      "input": "on-disk diagram.html, RichKind.Unknown(extension is in neither authority table: html), longshot=Unavailable",
+         |      "input": "on-disk diagram.html, RichKind.Unknown(extension is in neither authority table: html), original-file delivery",
          |      "readings": ${resC.size},
          |      "filesSent": ${filesC.size},
          |      "messages": ${msgsC.size},

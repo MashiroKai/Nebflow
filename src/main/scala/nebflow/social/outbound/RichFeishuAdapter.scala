@@ -59,16 +59,7 @@ final class RichFeishuAdapter(
   sendMsgFn: RichFeishuAdapter.SendMsg,
   sendTextFn: RichFeishuAdapter.SendText,
   renderer: RichRenderer.Renderer,
-  renderOutputDir: () => os.Path = RichFeishuAdapter.defaultRenderOutputDir,
-  /**
-   * 文件类产物（md/markdown/html/htm）的单张长图转换缝（pop-social-files
-   * batch, 2026-10-20；作者令：文件类投递社交腿=转长图，转不动降文本卡）。
-   * 生产 = [[FileLongShot.NodeShot]]（仓内 node playwright，md 走 marked 同款
-   * 渲染）；离线 spec 注入 fake / [[FileLongShot.Unavailable]]，不启动 node。
-   * 原 social-webshot batch 的 `webshot` 缝（html 文件直发、截图兜底）随其
-   * 文件腿一并退役——2026-10-20 裁定接管了 2026-10-09 14:0x 的同名裁定面。
-   */
-  longshot: FileLongShot.Renderer = FileLongShot.NodeShot()
+  renderOutputDir: () => os.Path = RichFeishuAdapter.defaultRenderOutputDir
 ):
 
   private val logger = NebflowLogger.forName("nebflow.social.outbound.feishu")
@@ -89,17 +80,14 @@ final class RichFeishuAdapter(
       case RichKind.Document => path.fold(degradeOnly("document product with no path"))(deliverDocument)
       case RichKind.Card => deliverCard(content)
       case RichKind.Unknown(_) =>
-        // 渠道文件出站批（2026-12-03 作者令：「图片发图片消息；文档与其它文件发
-        // **文件本身**…转长图只作为可选附加，不替代文件本体」）：一切在盘普通
-        // 文件——含此前只走长图腿的 md/markdown/html/htm——先走文件腿（原字节
-        // 上传 + msg_type=file）。长图只在文件已送达之后作为**附加预览**再试一
-        // 次；失败只落日志，绝不再有 `[未转图]` 占位卡（作者 12:58 实况：飞书
-        // 只收到占位行与路径，文件本体没到）。
+        // 渠道文件出站：图片发图片消息；所有在盘的其它文件（含 md/markdown/
+        // html/htm）只走原件文件腿（原字节上传 + msg_type=file）。原件不可送达时
+        // 用带手机取件链接的文本说明。
         //
         // 文件不在盘 ⇒ 维持 v1 [未送达] 文本面（无件可发）。
         val onDisk = path.filter(p => Files.isRegularFile(p.toNIO))
         onDisk match
-          case Some(p) => deliverFileWithPreview(p)
+          case Some(p) => deliverFile(p)
           case None =>
             logger.warnSync("outbound: product not carriable by this channel")
             sendDegrade(RichDegrade.unknown(path, missing = true), okDetail = "unknown-kind notice delivered")
@@ -114,26 +102,12 @@ final class RichFeishuAdapter(
     logger.warnSync("outbound: rich product with no usable path")
     sendDegrade(RichDegrade.unknown(None, missing = true), okDetail = "missing-path notice delivered")
 
-  // ────────────────── 文件本体腿 + 可选长图预览（2026-12-03 批）──────────────────
+  // ────────────────── 原件文件腿 ──────────────────
 
-  /**
-   * 文件本体先发、长图预览可选（渠道文件出站批, 2026-12-03）。
-   *
-   * 作者今日两次实证（12:58 Pop `D:\stand-tmp\stand-ops-probe\shutdown-cause-probe.md`）：
-   * 飞书只收到 `[未转图] … 原件在桌面端：…` 占位行，文件本体没到——根因是
-   * md/markdown/html/htm 被**独占**排进长图腿（pop-social-files batch），而长图
-   * 依赖本机 node playwright；打包形态下转换件不可用（日志 12:58:42.464
-   * `file long-shot unavailable — degrading to the text card`）⇒ 文件永远不
-   * 上传。本批改口径：**文件本体是交付物**（原字节 → im/v1/files →
-   * msg_type=file，体积闸与失败降级沿用既有 [[deliverDocument]]），长图只作
-   * 为附加预览再试一次。
-   *
-   * 预览失败/上传被拒只落一行 WARN：文件已经在用户手里，附加物失败不制造用户
-   * 可见噪音（原 `[未转图]` 文本卡退役——它替代了本体，本批不需要了）。
-   */
-  private def deliverFileWithPreview(p: os.Path): IO[List[RichCallResult]] =
-    IO(FileLongShot.Dedup.keyOf(p)).flatMap {
-      case Some(key) if FileLongShot.Dedup.seen(key) =>
+  /** Send only original file bytes; failures use the retrieval-link text fallback. */
+  private def deliverFile(p: os.Path): IO[List[RichCallResult]] =
+    IO(FileDeliveryLedger.Dedup.keyOf(p)).flatMap {
+      case Some(key) if FileDeliveryLedger.Dedup.seen(key) =>
         IO {
           logger.warnSync("outbound: file duplicate suppressed — same bytes already pushed (dedup)")
           Nil
@@ -147,61 +121,10 @@ final class RichFeishuAdapter(
           }
           if !delivered then IO.pure(fileResults)
           else
-            // 发送成功才落账（失败不落账 ⇒ 下次 Pop 照常重试）。
-            IO(keyOpt.foreach(FileLongShot.Dedup.record)) *> longShotPreview(p).map(fileResults ++ _)
+            // 原件发送成功才落账；失败不落账 ⇒ 下次 Pop 照常重试。
+            IO(keyOpt.foreach(FileDeliveryLedger.Dedup.record)).as(fileResults)
         }
     }
-
-  /** 附加长图预览：只对可转换类（md/markdown/html/htm）试一枪；任何失败只进日志。 */
-  private def longShotPreview(original: os.Path): IO[List[RichCallResult]] =
-    if !FileLongShot.isConvertible(original) then IO.pure(Nil)
-    else
-      prepareRenderOutput("file")
-        .flatMap { out =>
-          longshot.shot(original, out).flatMap {
-            case Left(reason) =>
-              IO {
-                logger.warnSync(s"outbound: long-shot preview skipped ($reason) — the file itself was delivered")
-                Nil
-              }
-            case Right(png) =>
-              uploadImageFn(png).flatMap { up =>
-                if !up.ok then
-                  IO {
-                    logger.warnSync(
-                      s"outbound: long-shot preview upload refused (code=${up.code}) — the file itself was delivered"
-                    )
-                    Nil
-                  }
-                else
-                  sendMsgFn("image", imageKeyBody(up.key)).map { sent =>
-                    if sent.ok then
-                      List(
-                        RichLedger.of(
-                          RichCall.UploadImage(png, thenSendImage = true),
-                          true,
-                          sent.code,
-                          sent.messageId,
-                          "long-shot preview sent"
-                        )
-                      )
-                    else
-                      logger.warnSync(
-                        s"outbound: long-shot preview message rejected (code=${sent.code}) — the file itself was delivered"
-                      )
-                      Nil
-                  }
-              }
-          }
-        }
-        .handleErrorWith { e =>
-          IO {
-            logger.warnSync(
-              s"outbound: long-shot preview raised (${e.getClass.getSimpleName}) — the file itself was delivered"
-            )
-            Nil
-          }
-        }
 
   // ─────────────────────────── image leg ───────────────────────────
 

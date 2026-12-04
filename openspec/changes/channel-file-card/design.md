@@ -3,7 +3,7 @@
 ## Decisions
 
 - Preserve the pre-existing channel file transports: Feishu upload-file SDK leg and `file` message; WeChat sidecar `file_path` leg.
-- Route all on-disk unknown artifacts through the original-file leg first; this includes `.md`, `.markdown`, `.html` and `.htm`, which were previously exclusively routed through long-shot conversion.
+- Route all on-disk unknown artifacts through the original-file leg. Failed or oversize sends provide a text fallback with the session retrieval link; no screenshot conversion path exists.
 - Long-shot conversion remains an optional attachment after successful original delivery. A conversion/upload/send failure is logged but cannot substitute a text placeholder for a delivered original. Keep file-send oversize and refusal fallbacks.
 - Apply the text filter only at the shared channel-specific outbound plain-text conversion entry called by the Feishu and WeChat bridges. Strip known full-card/explicit template markers; preserve unrelated double-brace text and surrounding line layout.
 - Leave the console transcript, `MsgTokenRegistry`, `resolveForConsole`, and UI chip renderer on their existing paths.

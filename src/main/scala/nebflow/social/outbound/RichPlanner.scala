@@ -74,7 +74,7 @@ object RichDegrade:
   /** 文件上传/发送失败时提供手机可操作的会话取件路径；桌面路径只作辅助。 */
   def fileDeliveryFailed(reason: String, path: os.Path, bytes: Long): String =
     s"[文件未送达] $reason — 原件：$path（$bytes 字节）\n" +
-      "手机端打开 Stand 控制台 https://link.mystand.space ，进入本会话文件卡片下载原件。"
+      "手机端打开 https://link.mystand.space ，进入本会话文件卡片下载原件。"
 
   /**
    * §7.1 for a CARD, whose "original" is not a file on disk but the HTML payload
@@ -131,7 +131,7 @@ object RichDegrade:
     val mb = (n: Long) => f"${n / 1_000_000.0}%.1fMB"
     val head = s"$OversizePrefix ${p.last}（${Reason.FileOversize}：上限 ${mb(limit)}" +
       bytes.fold("")(b => s"，本件 ${mb(b)}") + "）"
-    s"$head\n原件路径（桌面端）：$p\n手机端打开 Stand 控制台 https://link.mystand.space ，进入本会话文件卡片下载原件。"
+    s"$head\n原件路径（桌面端）：$p\n手机端打开 https://link.mystand.space ，进入本会话文件卡片下载原件。"
 
   /** `[[oversizeFile]]` 的机器可匹配占位符。 */
   val OversizePrefix: String = "[文件过大]"

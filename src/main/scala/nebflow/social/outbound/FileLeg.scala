@@ -7,19 +7,17 @@ import scala.util.Try
  * 文件发给我，就自动传过来了呀」）：PDF/办公件/压缩包类文件产物在社交出站面
  * **走 sidecar 文件腿直推**，不再只落在分类层 Unknown 的日志一行里。
  *
- * 类型策略（本批口径，承接 2026-10-20 长图批并补齐其文件面）：
+ * 类型策略：
  *
  *   - PDF / Office / epub / 字体等——已在文档权威表
  *     （`FeishuOutboundAdapter.defaultTable` = `NfFilePolicy.NfFileAllowedExt`，
  *     经 `RichKind.of` 判 Document）⇒ 文件腿，本批补去重 + 体积闸；
  *   - **压缩包**——两张权威表都不收（`NfFileAllowedExt` 无 zip/7z/rar/tar 族），
  *     原 Unknown 臂只落日志 ⇒ 本批在本表收编，Unknown 臂读它走文件腿；
- *   - md/markdown/html/htm——沿用既有「转单张长图」社交口径
- *     （[[FileLongShot]]，2026-10-20 作者裁定，本批零触碰）；
+ *   - md/markdown/html/htm 等其它在盘文件统一走原件文件腿；
  *   - 其余扩展名——维持 v1 边界（日志一行，正文腿带回合）。
  *
- * 🔴 不扩 `RichKind` 的两张权威表（与 webshot/longshot 批同一结构决定：分类层
- * 表是控制台/渲染面的权威，不因出站投递能力而扩表）——本表只在投递面被读取。
+ * 🔴 不扩 `RichKind` 的两张权威表——本表只在投递面被读取。
  *
  * 体积上限依据（pop-file-leg batch 报告 §体积）：iLink bot 文件消息**无公开权威
  * 上限文档**（官方插件源注释「the protocol itself has no caps」；社区收集的 API
@@ -66,8 +64,8 @@ object FileLeg:
    * 一律文件腿直推。
    *
    * 分类层零扩表的结构决定不变（RichKind 两张表是控制台/渲染面的权威）；本判据
-   * 只在投递面被读取。md/markdown/html/htm 不经这里（长图臂优先）；图片不经
-   * 这里（组卡臂）。体积闸（[[MaxBytes]]）与去重（FileLongShot.Dedup，同台账）
+   * 只在投递面被读取。图片不经这里（组卡臂）。体积闸（[[MaxBytes]]）与
+   * 去重（[[FileDeliveryLedger.Dedup]]）
    * 在投递实现内，本判据只管「上不上腿」。
    *
    * 渠道能力边界（如实）：微信腿 = sidecar file_path（getuploadurl media_type=3
