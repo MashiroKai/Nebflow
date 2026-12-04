@@ -813,25 +813,38 @@ class SessionStore(
    */
   private def metaSidecarFile(id: String): os.Path = sessionsDir / s"$id.meta.json"
 
-  /** Persist folderId to a sidecar file. Called whenever folderId changes. */
-  private def writeMetaSidecar(id: String, folderId: Option[String]): IO[Unit] =
+  /** Sidecar 保留 folderId，同时承载可选的运行 pin；空对象时移除文件。 */
+  private def writeMetaSidecar(id: String, folderId: Option[String], pin: Option[SlotModelPin] = None): IO[Unit] =
     IO.blocking {
       val f = metaSidecarFile(id)
-      folderId match
-        case Some(fid) =>
-          val json = Json.obj("folderId" -> fid.asJson)
-          AtomicJson.writeSync(f, json.noSpaces)
-        case None =>
-          // Clean up sidecar when session is moved to root
-          if os.exists(f) then os.remove(f)
+      val old = readMetaSidecarJson(id)
+      val fields = old.asObject.toList.flatMap(_.toList).filterNot { case (key, _) => key == "folderId" || key == "slotModelPin" } ++
+        folderId.map(v => "folderId" -> v.asJson).toList ++ pin.map(v => "slotModelPin" -> v.asJson).toList
+      if fields.nonEmpty then AtomicJson.writeSync(f, Json.obj(fields*).noSpaces)
+      else if os.exists(f) then os.remove(f)
     }
 
   /** Read folderId from sidecar file (if it exists). Used by orphan recovery. */
   private def readMetaSidecar(id: String): Option[String] =
-    val f = metaSidecarFile(id)
-    // db 接线收编（D-5 实测 :605 形）：旧形 `decode[Json].getOrElse(Json.obj())` +
-    // catch 吞 ⇒ 坏==无（folder 归属静默丢失）。三态读：坏档隔离+WARN 后按缺席。
-    readJsonDocThreeState(f, s"meta-sidecar $id").hcursor.downField("folderId").as[String].toOption
+    readMetaSidecarJson(id).hcursor.downField("folderId").as[String].toOption
+
+  private def readMetaSidecarJson(id: String): Json =
+    readJsonDocThreeState(metaSidecarFile(id), s"meta-sidecar $id")
+
+  def readSlotModelPin(id: String): IO[Option[SlotModelPin]] = IO.blocking {
+    readMetaSidecarJson(id).hcursor.downField("slotModelPin").as[SlotModelPin].toOption
+  }
+
+  def writeSlotModelPin(id: String, pin: Option[SlotModelPin]): IO[Unit] =
+    IO.blocking(readMetaSidecarJson(id).hcursor.downField("folderId").as[String].toOption).flatMap { folder =>
+      writeMetaSidecar(id, folder, pin.map(_.copy(running = true)))
+    }
+
+  def endSlotModelRun(id: String, runId: String): IO[Unit] =
+    readSlotModelPin(id).flatMap {
+      case Some(pin) if pin.runId == runId => writeSlotModelPin(id, Some(pin.copy(running = false)))
+      case _ => IO.unit
+    }
 
   private def loadSessionMessages(id: String): IO[List[Message]] =
     // Check pending (debounced, most recent) writes first — mirrors the UI

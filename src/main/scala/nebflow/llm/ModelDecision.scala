@@ -65,7 +65,8 @@ object ModelDecision:
     isAskSession: Boolean = false,
     callPoint: Option[String] = None,
     pinnedChain: Option[PinnedChain] = None,
-    source: Option[LlmKernel.CandidateSource] = None
+    source: Option[LlmKernel.CandidateSource] = None,
+    slotModelPin: Option[nebflow.core.SlotModelPin] = None
   )
 
   /**
@@ -183,25 +184,32 @@ object ModelDecision:
   )
 
   /**
-   * 请求时组合（纯、同步）：槽已配置 ⇒ 槽链；否则钉链物化；否则 base 原样透传。
-   * 与既有 `ModelRoles.slotChainOf(sid, mode).orElse(pin.fold(base)(_.toAgentModelConfig))`
-   * 逐项等价（AgentSessionExecution 原组合段）。
+   * 请求组合（纯、同步）：运行期类别快照优先；升级前运行缺快照时回退读取类别槽，
+   * 再回落并发钉链与 agent base。
    */
   def composeAgentModel(
     sessionId: Option[String],
     delegateMode: Option[String],
     base: Option[AgentModelConfig],
-    pin: Option[PinnedChain]
+    pin: Option[PinnedChain],
+    slotPin: Option[nebflow.core.SlotModelPin] = None
   ): (Option[AgentModelConfig], List[Hit]) =
     if pin.exists(_.ruleAssigned) then (pin.map(_.toAgentModelConfig), List(Hit("compose", "rule dispatch pin")))
     else
-      ModelRoles.slotChainOf(sessionId, delegateMode) match
-        case Some(slotChain) =>
-          (Some(slotChain), List(Hit("compose", "slot chain (slot configured)")))
+      slotPin match
+        case Some(snapshot) if snapshot.running => (snapshot.model, List(Hit("compose", s"slot run pin ${snapshot.slot}")))
+        case Some(_) =>
+          ModelRoles.slotChainOf(sessionId, delegateMode) match
+            case Some(slotChain) => (Some(slotChain), List(Hit("compose", "slot chain (new run)")))
+            case None => (base, List(Hit("compose", "base chain (new run)")))
         case None =>
-          pin match
-            case Some(p) => (Some(p.toAgentModelConfig), List(Hit("compose", s"pinned chain head=${p.headRef}")))
-            case None => (base, List(Hit("compose", "agent base chain (no slot, no pin)")))
+          ModelRoles.slotChainOf(sessionId, delegateMode) match
+            case Some(slotChain) =>
+              (Some(slotChain), List(Hit("compose", "slot chain (legacy pin absent)")))
+            case None =>
+              pin match
+                case Some(p) => (Some(p.toAgentModelConfig), List(Hit("compose", s"pinned chain head=${p.headRef}")))
+                case None => (base, List(Hit("compose", "agent base chain (no slot, no pin)")))
 
   /** 候选构造单点（时段过滤在内，既有 `getCandidatesForAgent` 口径）。 */
   def candidatesOf(registry: ProviderRegistry, agentModel: Option[AgentModelConfig]): IO[List[ModelCandidate]] =
@@ -266,7 +274,7 @@ object ModelDecision:
     ctx: RequestCtx,
     base: Option[AgentModelConfig]
   ): IO[Decision] =
-    val (composed, composeHits) = composeAgentModel(ctx.sessionId, ctx.delegateMode, base, ctx.pinnedChain)
+    val (composed, composeHits) = composeAgentModel(ctx.sessionId, ctx.delegateMode, base, ctx.pinnedChain, ctx.slotModelPin)
     candidatesOf(registry, composed).map { cs0 =>
       val (cs, ruleHits) = applyRulesNow(ctx, "main-chat", cs0)
       val candHits = cs.zipWithIndex.map { case (c, i) =>

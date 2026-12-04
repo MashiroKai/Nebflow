@@ -858,7 +858,10 @@ case class AgentState(
    * 由恢复路径重新 spawn = 新的派发（重新按当时配置分配），与本批语义一致。
    * 🔴 无默认参（防与伴生 apply 全默认参数重载歧义 E046）：默认值由伴生 apply 提供。
    */
-  providerChainPin: Option[nebflow.llm.PinnedChain]
+  providerChainPin: Option[nebflow.llm.PinnedChain],
+  /** 当前运行段的类别槽模型快照；独立于并发分配 pin，运行结束时清除。 */
+  slotModelPin: Option[nebflow.core.SlotModelPin],
+  slotModelRunActive: Boolean
 )
 
 object AgentState:
@@ -959,6 +962,8 @@ object AgentState:
     projectBinding: Option[nebflow.shared.project.ProjectBinding] = None,
     /** 派发时刻钉定的模型链快照（provider-concurrency 批）。None = 不钉（既有行为零改动）。 */
     providerChainPin: Option[nebflow.llm.PinnedChain] = None,
+    slotModelPin: Option[nebflow.core.SlotModelPin] = None,
+    slotModelRunActive: Boolean = false,
     loopTurnKey: Long = 0L,
     /** 乒乓压缩旁车状态（spec §H1-1）：默认空 = 全部既有构造点零改动。 */
     pingpong: PingpongState = PingpongState(),
@@ -1021,7 +1026,9 @@ object AgentState:
       loopTurnKey,
       pingpong,
       pilogicLedger,
-      providerChainPin
+      providerChainPin,
+      slotModelPin,
+      slotModelRunActive
     )
   end apply
 end AgentState
