@@ -2,10 +2,12 @@ package nebflow.core.migration
 
 import io.circe.Json
 import io.circe.parser.decode
+import io.circe.syntax.*
 import nebflow.core.{AtomicJson, CredentialFileAcl, RecallEngine}
 import nebflow.core.migration.MigrationManifest.*
 import nebflow.core.project.ProjectOrigin
 import nebflow.core.root.{AccountRoot, RootLadder, RootLayer}
+import nebflow.shared.NebflowLogger
 import java.nio.file.{Files, StandardCopyOption}
 import java.time.{Instant, ZoneId}
 import java.time.format.DateTimeFormatter
@@ -25,6 +27,8 @@ import scala.collection.mutable.ListBuffer
  *   6. 绝不覆盖本机 `device.json` / `neblink/` / `auth.json` 等机器与运行时凭据。
  */
 object HostMigrationApply:
+
+  private val logger = NebflowLogger.forName("nebflow.migration.apply")
 
   enum ConflictMode:
     case Prompt
@@ -450,6 +454,183 @@ object HostMigrationApply:
     if os.isDir(askUserDir) then CredentialFileAcl.restrictDirectory(askUserDir.toNIO)
     CredentialFileAcl.restrict(dest.toNIO)
 
+  final case class ReclaimCandidate(
+    name: String,
+    workspace: String,
+    currentDevice: String,
+    currentOriginDevice: Option[String],
+    targetDevice: String
+  )
+
+  final case class ReclaimSkipped(
+    name: String,
+    workspace: String,
+    currentDevice: String,
+    originDevice: Option[String],
+    reason: String
+  )
+
+  final case class ReclaimPreview(
+    targetDeviceId: String,
+    willReclaim: List[ReclaimCandidate],
+    protectedSkipped: List[ReclaimSkipped]
+  )
+
+  final case class ReclaimResult(
+    reclaimed: List[ReclaimCandidate],
+    skipped: List[ReclaimSkipped],
+    backupId: Option[String],
+    backupDir: Option[os.Path]
+  )
+
+  final case class UndoReclaimResult(
+    backupId: String,
+    restored: List[String]
+  )
+
+  private val ReclaimBackupTimeFmt =
+    DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS").withZone(ZoneId.systemDefault())
+
+  /**
+   * 预览将要认领的本机项目清单（只读，零写入）：
+   *   - 远端 `origin`（非 self 且非本机 `targetDeviceId`）永不改写，列入 `protectedSkipped`（reason="remote_origin"）；
+   *   - `device != targetDeviceId` 且工作区目录在本机存在 ⇒ 列入 `willReclaim`；
+   *   - `device != targetDeviceId` 但工作区目录在本机不存在 ⇒ 列入 `protectedSkipped`（reason="workspace_not_found"）。
+   */
+  def previewReclaimLocalProjects(
+    dataRoot: os.Path,
+    targetDeviceId: String,
+    projectNames: Option[Set[String]] = None
+  ): Either[String, ReclaimPreview] =
+    val trimmedTarget = targetDeviceId.trim
+    val projectsDir = dataRoot / "projects"
+    if trimmedTarget.isEmpty then Left("Target selfDeviceId is empty")
+    else if !os.isDir(projectsDir) then Right(ReclaimPreview(trimmedTarget, Nil, Nil))
+    else
+      val willReclaim = ListBuffer.empty[ReclaimCandidate]
+      val skipped = ListBuffer.empty[ReclaimSkipped]
+      os.list(projectsDir).sortBy(_.last).foreach { dir =>
+        if os.isDir(dir) && projectNames.forall(_.contains(dir.last)) then
+          val pj = dir / "project.json"
+          if os.isFile(pj) then
+            io.circe.parser.parse(os.read(pj)).toOption.foreach { json =>
+              val cur = json.hcursor
+              val wsOpt = cur.get[String]("workspace").toOption.map(_.trim).filter(_.nonEmpty)
+              val curDev = cur.get[String]("device").toOption.map(_.trim).getOrElse("")
+              val originDevOpt = cur.downField("origin").get[String]("device").toOption.map(_.trim).filter(_.nonEmpty)
+              val hasRemoteOrigin = originDevOpt.exists { od =>
+                !ProjectOrigin.isSelfLiteral(od) && !od.equalsIgnoreCase(trimmedTarget)
+              }
+              val wsExistsLocally = wsOpt.exists { ws =>
+                try Files.isDirectory(java.nio.file.Path.of(ws))
+                catch case _: Throwable => false
+              }
+              if hasRemoteOrigin then
+                skipped += ReclaimSkipped(
+                  name = dir.last,
+                  workspace = wsOpt.getOrElse(""),
+                  currentDevice = curDev,
+                  originDevice = originDevOpt,
+                  reason = "remote_origin"
+                )
+              else if !curDev.equalsIgnoreCase(trimmedTarget) then
+                if wsExistsLocally then
+                  willReclaim += ReclaimCandidate(
+                    name = dir.last,
+                    workspace = wsOpt.getOrElse(""),
+                    currentDevice = curDev,
+                    currentOriginDevice = originDevOpt,
+                    targetDevice = trimmedTarget
+                  )
+                else
+                  skipped += ReclaimSkipped(
+                    name = dir.last,
+                    workspace = wsOpt.getOrElse(""),
+                    currentDevice = curDev,
+                    originDevice = originDevOpt,
+                    reason = "workspace_not_found"
+                  )
+            }
+      }
+      Right(ReclaimPreview(trimmedTarget, willReclaim.toList, skipped.toList))
+
+  /**
+   * 执行认领本机项目（带时间戳备份）：
+   *   1. 先按 `previewReclaimLocalProjects` 过滤（远端 `origin` 永不改写）；
+   *   2. 对每个将改写的 `project.json`，先原样备份到 `<dataRoot>/backups/reclaim/<backupId>/<project>/project.json`；
+   *   3. 再将 `device` 更新为 `targetDeviceId` 并清除指向旧主机的 `origin`。
+   */
+  def executeReclaimLocalProjects(
+    dataRoot: os.Path,
+    targetDeviceId: String,
+    projectNames: Option[Set[String]] = None,
+    backupStamp: Option[String] = None
+  ): Either[String, ReclaimResult] =
+    previewReclaimLocalProjects(dataRoot, targetDeviceId, projectNames).map { preview =>
+      preview.protectedSkipped.foreach { s =>
+        if s.reason == "remote_origin" then
+          logger.infoSync(
+            s"[reclaim] skipped '${s.name}': explicit remote origin=${s.originDevice.getOrElse("")} (not overwritten)"
+          )
+      }
+      if preview.willReclaim.isEmpty then ReclaimResult(Nil, preview.protectedSkipped, None, None)
+      else
+        val stamp = backupStamp
+          .map(_.trim)
+          .filter(_.nonEmpty)
+          .getOrElse(ReclaimBackupTimeFmt.format(Instant.now()))
+        val backupDir = dataRoot / "backups" / "reclaim" / stamp
+        os.makeDir.all(backupDir)
+
+        val reclaimed = ListBuffer.empty[ReclaimCandidate]
+        preview.willReclaim.foreach { cand =>
+          val pj = dataRoot / "projects" / cand.name / "project.json"
+          if os.isFile(pj) then
+            val bakProjDir = backupDir / cand.name
+            os.makeDir.all(bakProjDir)
+            Files.copy(pj.toNIO, (bakProjDir / "project.json").toNIO, StandardCopyOption.REPLACE_EXISTING)
+            io.circe.parser.parse(os.read(pj)).toOption.foreach { json =>
+              val updated = json
+                .deepMerge(Json.obj("device" -> Json.fromString(cand.targetDevice)))
+                .mapObject(_.remove("origin"))
+              AtomicJson.writeSync(pj, updated.noSpaces)
+              reclaimed += cand
+            }
+        }
+        val manifest = Json.obj(
+          "backupId" -> stamp.asJson,
+          "createdAt" -> Instant.now().toString.asJson,
+          "targetDeviceId" -> preview.targetDeviceId.asJson,
+          "projects" -> reclaimed.toList.map(_.name).asJson
+        )
+        AtomicJson.writeSync(backupDir / "manifest.json", manifest.spaces2)
+        ReclaimResult(reclaimed.toList, preview.protectedSkipped, Some(stamp), Some(backupDir))
+    }
+
+  /** 按备份批次还原 `project.json`（撤销认领）。 */
+  def undoReclaimLocalProjects(
+    dataRoot: os.Path,
+    backupId: String
+  ): Either[String, UndoReclaimResult] =
+    val cleanId = Option(backupId).getOrElse("").trim
+    if cleanId.isEmpty || !cleanId.matches("[A-Za-z0-9._-]+") then Left("Invalid backupId")
+    else
+      val backupDir = dataRoot / "backups" / "reclaim" / cleanId
+      if !os.isDir(backupDir) then Left(s"Backup not found: $cleanId")
+      else
+        val restored = ListBuffer.empty[String]
+        os.list(backupDir).sortBy(_.last).foreach { entry =>
+          if os.isDir(entry) then
+            val bakPj = entry / "project.json"
+            val targetDir = dataRoot / "projects" / entry.last
+            if os.isFile(bakPj) && os.isDir(targetDir) then
+              val raw = os.read(bakPj)
+              AtomicJson.writeSync(targetDir / "project.json", raw)
+              restored += entry.last
+        }
+        if restored.isEmpty then Left(s"No backed-up projects found in $cleanId")
+        else Right(UndoReclaimResult(cleanId, restored.toList))
+
   /**
    * 身份变更后认领本机项目（S3 恢复路径单点）：
    * 校验目标项目的工作区目录在本机真实存在后，将 `project.json` 的 `device` 更新为 `targetDeviceId`，
@@ -460,32 +641,7 @@ object HostMigrationApply:
     targetDeviceId: String,
     projectNames: Option[Set[String]] = None
   ): Either[String, List[String]] =
-    val projectsDir = dataRoot / "projects"
-    if targetDeviceId.trim.isEmpty then Left("Target selfDeviceId is empty")
-    else if !os.isDir(projectsDir) then Right(Nil)
-    else
-      val reclaimed = ListBuffer.empty[String]
-      os.list(projectsDir).sortBy(_.last).foreach { dir =>
-        if os.isDir(dir) && projectNames.forall(_.contains(dir.last)) then
-          val pj = dir / "project.json"
-          if os.isFile(pj) then
-            io.circe.parser.parse(os.read(pj)).toOption.foreach { json =>
-              val cur = json.hcursor
-              val wsOpt = cur.get[String]("workspace").toOption.map(_.trim).filter(_.nonEmpty)
-              val curDev = cur.get[String]("device").toOption.map(_.trim).getOrElse("")
-              val wsExistsLocally = wsOpt.exists { ws =>
-                try Files.isDirectory(java.nio.file.Path.of(ws))
-                catch case _: Throwable => false
-              }
-              if wsExistsLocally && !curDev.equalsIgnoreCase(targetDeviceId) then
-                val updated = json
-                  .deepMerge(Json.obj("device" -> Json.fromString(targetDeviceId)))
-                  .mapObject(_.remove("origin"))
-                AtomicJson.writeSync(pj, updated.noSpaces)
-                reclaimed += dir.last
-            }
-      }
-      Right(reclaimed.toList)
+    executeReclaimLocalProjects(dataRoot, targetDeviceId, projectNames).map(_.reclaimed.map(_.name))
 
   private def rebindAppliedProjects(
     dataRoot: os.Path,
@@ -504,9 +660,20 @@ object HostMigrationApply:
         if os.isFile(pj) then
           io.circe.parser.parse(os.read(pj)).toOption.foreach { json =>
             val curDev = json.hcursor.get[String]("device").toOption.map(_.trim).getOrElse("")
+            val originDevOpt =
+              json.hcursor.downField("origin").get[String]("device").toOption.map(_.trim).filter(_.nonEmpty)
+            val hasThirdPartyOrigin = originDevOpt.exists { od =>
+              !ProjectOrigin.isSelfLiteral(od) &&
+              !sourceDeviceId.exists(_.equalsIgnoreCase(od)) &&
+              !od.equalsIgnoreCase(targetDeviceId)
+            }
             val matchesSource =
               ProjectOrigin.isSelfLiteral(curDev) || sourceDeviceId.exists(_.equalsIgnoreCase(curDev))
-            if matchesSource && !curDev.equalsIgnoreCase(targetDeviceId) then
+            if hasThirdPartyOrigin then
+              logger.infoSync(
+                s"[rebind] skipped '${dir.last}': explicit third-party origin=${originDevOpt.getOrElse("")} (not overwritten)"
+              )
+            else if matchesSource && !curDev.equalsIgnoreCase(targetDeviceId) then
               if !createdFiles.contains(pj) && !backedUpFiles.exists(_._1 == pj) then
                 val backup = backupDir / "rebind-backup" / dir.last / "project.json"
                 os.makeDir.all(backup / os.up)

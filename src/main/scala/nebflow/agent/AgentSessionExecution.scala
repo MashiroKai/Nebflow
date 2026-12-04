@@ -3339,12 +3339,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 // 逐字不变；显式 device 仍是逃生门）。这里只做「绑定是否仍然有效」的
                 // 再校验：卸载/换设备/换根 ⇒ 显式失败，既不回退宿主、也不当成未绑定继续。
                 //
-                // 治理面口径：只有当本次调用的目标**由绑定决定**时才校验——显式点名
-                // 另一台设备（或显式 `device="local"`）是调用者自己的选择，不受该绑定
-                // 授权面的约束（但也不复用其项目 cwd，见下方下发注入）。
-                val bindingGovernsCall: Boolean = binding.exists { b =>
-                  explicitDeviceRaw.isEmpty || (!explicitLocal && deviceOpt.exists(b.matchesDevice))
-                }
+                // 治理面口径：只有当本次调用未显式指定 `device`（目标**由绑定决定**）时才校验
+                // 并受绑定约束——显式点名任意设备（含绑定同名设备或 `device="local"`）是调用者
+                // 自己的 one-off 选择，不得被已失效的绑定拒绝（否则错误提示中的出路不可达）。
+                val bindingGovernsCall: Boolean = binding.isDefined && explicitDeviceRaw.isEmpty
                 val bindingRefusal: IO[Option[ToolExecResult]] =
                   if !bindingGovernsCall then IO.pure(None)
                   else
@@ -3458,56 +3456,67 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                           remoteInput("run_in_background").flatMap(_.asBoolean).getOrElse(false) ||
                             remoteInput("persistent").flatMap(_.asBoolean).getOrElse(false)
                         if detachedNow then remoteInput = remoteInput.add(RemoteShellLane.DetachedParam, true.asJson)
-                        if !remoteInput.contains("cwd") then
+                      val prepareRemoteInput: IO[JsonObject] =
+                        if call.name == "Bash" && !remoteInput.contains("cwd") then
                           ctx.projectBinding match
                             case Some(b) if b.matchesDevice(deviceName) =>
-                              b.projectRoot.trim match
-                                case "" => ()
-                                case boundRoot =>
+                              val allowBoundRoot: IO[Boolean] =
+                                if explicitDeviceRaw.isEmpty then IO.pure(true)
+                                else nebflow.core.project.ProjectBindingRevalidate.revalidate(b).map(_.isRight)
+                              allowBoundRoot.map { ok =>
+                                val boundRoot = b.projectRoot.trim
+                                if !ok || boundRoot.isEmpty then remoteInput
+                                else
                                   // 座椅 + **旧面镜像**：镜像给未升级的对端（它不认识
                                   // seatCwd，仍按旧语义读 cwd ⇒ 行为逐字不变，只是还没
                                   // 有 S1）；已升级的对端把「cwd 逐字等于座椅」识别为镜像
                                   // 并剥离（见 [[RemoteShellLane.ofParams]]），S1 才成立。
-                                  remoteInput = remoteInput
+                                  remoteInput
                                     .add(RemoteShellLane.SeatCwdParam, boundRoot.asJson)
                                     .add(RemoteShellLane.SeatMirrorParam, true.asJson)
                                     .add("cwd", boundRoot.asJson)
-                            case Some(_) => () // 显式异设备：不注入本绑定的根（无路径错觉）
+                              }
+                            case Some(_) => IO.pure(remoteInput) // 显式异设备：不注入本绑定的根（无路径错觉）
                             case None =>
                               val legacyWorkspace = ctx.sessionDeviceWorkspace.filter(_ =>
                                 ctx.sessionDevice.exists(s => AgentSessionExecution.sameDevice(s, deviceName))
                               )
-                              legacyWorkspace.map(_.trim).filter(_.nonEmpty).foreach { ws =>
-                                remoteInput = remoteInput.add("cwd", ws.asJson)
+                              val next = legacyWorkspace.map(_.trim).filter(_.nonEmpty).fold(remoteInput) { ws =>
+                                remoteInput.add("cwd", ws.asJson)
                               }
-                      logger.info(s"$logCtx Remote tool: [${deviceName}] ${tool.summarize(remoteInput)}")
-                      RemoteExecutor.current.get.execute(deviceName, call.name, remoteInput, Some(ctx)).flatMap {
-                        case Right(result) =>
-                          // A1（作者裁定 2026-09-16）：设备腿的结果域恒为 `String`（视觉块
-                          // **从未产生**），故远端结果命中 `[image: …]` 标记时经**既有**
-                          // FileTransfer 回拉字节并在**调用侧**构块——即判词 L6（调用侧注入
-                          // 缺失）的补点。形态与本地分支对齐（:1763 取块 / :1774 置块），
-                          // 不复刻机制：回拉/解码/超限一律降级为 None（该方法内自吞 + WARN），
-                          // 🔴 绝不让取字节失败把工具调用整体打挂或吞掉原输出。
-                          RemoteExecutor.current.get
-                            .remoteReadImages(deviceName, call.name, remoteInput, result)
-                            .flatMap { imageBlocks =>
-                              hookEngine.afterTool(call.name, finalInput, result, true, hookCtx).map { postResult =>
-                                val hookSuffix = postResult.additionalContext.getOrElse("")
-                                ToolExecResult(
-                                  result + (if hookSuffix.nonEmpty then s"\n\n$hookSuffix" else ""),
-                                  frontendContent = Some(result),
-                                  imageBlocks = imageBlocks
-                                )
+                              IO.pure(next)
+                        else IO.pure(remoteInput)
+                      prepareRemoteInput.flatMap { finalRemoteInput =>
+                        remoteInput = finalRemoteInput
+                        logger.info(s"$logCtx Remote tool: [${deviceName}] ${tool.summarize(remoteInput)}")
+                        RemoteExecutor.current.get.execute(deviceName, call.name, remoteInput, Some(ctx)).flatMap {
+                          case Right(result) =>
+                            // A1（作者裁定 2026-09-16）：设备腿的结果域恒为 `String`（视觉块
+                            // **从未产生**），故远端结果命中 `[image: …]` 标记时经**既有**
+                            // FileTransfer 回拉字节并在**调用侧**构块——即判词 L6（调用侧注入
+                            // 缺失）的补点。形态与本地分支对齐（:1763 取块 / :1774 置块），
+                            // 不复刻机制：回拉/解码/超限一律降级为 None（该方法内自吞 + WARN），
+                            // 🔴 绝不让取字节失败把工具调用整体打挂或吞掉原输出。
+                            RemoteExecutor.current.get
+                              .remoteReadImages(deviceName, call.name, remoteInput, result)
+                              .flatMap { imageBlocks =>
+                                hookEngine.afterTool(call.name, finalInput, result, true, hookCtx).map { postResult =>
+                                  val hookSuffix = postResult.additionalContext.getOrElse("")
+                                  ToolExecResult(
+                                    result + (if hookSuffix.nonEmpty then s"\n\n$hookSuffix" else ""),
+                                    frontendContent = Some(result),
+                                    imageBlocks = imageBlocks
+                                  )
+                                }
                               }
+                          case Left(err) =>
+                            hookEngine.afterToolFailure(call.name, finalInput, err.message, hookCtx).map { postResult =>
+                              val appended = postResult.additionalContext match
+                                case Some(r) => s"${err.message}\n\n$r"
+                                case None => err.message
+                              ToolExecResult(appended, isError = true)
                             }
-                        case Left(err) =>
-                          hookEngine.afterToolFailure(call.name, finalInput, err.message, hookCtx).map { postResult =>
-                            val appended = postResult.additionalContext match
-                              case Some(r) => s"${err.message}\n\n$r"
-                              case None => err.message
-                            ToolExecResult(appended, isError = true)
-                          }
+                        }
                       }
                     case Some(deviceName) =>
                       IO.pure(
