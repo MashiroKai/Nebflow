@@ -71,6 +71,11 @@ object RichDegrade:
   def renderFailed(reason: String, path: os.Path, bytes: Long): String =
     s"[未渲染] $reason — 原件：$path（$bytes 字节）"
 
+  /** 文件上传/发送失败时提供手机可操作的会话取件路径；桌面路径只作辅助。 */
+  def fileDeliveryFailed(reason: String, path: os.Path, bytes: Long): String =
+    s"[文件未送达] $reason — 原件：$path（$bytes 字节）\n" +
+      "手机端打开 Stand 控制台 https://link.mystand.space ，进入本会话文件卡片下载原件。"
+
   /**
    * §7.1 for a CARD, whose "original" is not a file on disk but the HTML payload
    * the product arrived as. The template shape is kept (`[未渲染]` + reason +
@@ -111,31 +116,6 @@ object RichDegrade:
         case None => s"$UnsupportedPrefix 这个格式在聊天里看不了（$name）"
 
   /**
-   * 文件类长图腿的伴行注（pop-social-files batch, 2026-10-20）：md/html 以
-   * 派生单张长图发出时，文字腿附原件绝对路径——聊天里看到的是转换产物，原件
-   * （交互/原始形态）只有桌面端有。原 `webPageNote`（「网页原件…」，html 文件
-   * 腿的截图兜底面）随该腿整体退役——本注对 md/html 同一口径，不再叫「网页」。
-   */
-  def originalNote(original: os.Path): String =
-    s"原件（桌面端可打开）：$original"
-
-  /**
-   * 转不动 ⇒「文件名+本地路径+一句话摘要」文本卡（pop-social-files batch，
-   * 2026-10-20 作者令逐字口径）。占位符 `[未转图]` 机器可匹配（§7.3 #2 的精神）：
-   * 长图转换未成功（渲染件不可用/超时/产物非法），先给原件信息，不静默。
-   *
-   * @param p       原件绝对路径
-   * @param summary 一句话摘要（[[FileLongShot.summarize]]；None ⇒ 省略摘要行）
-   */
-  def unconverted(p: os.Path, summary: Option[String]): String =
-    val head = s"$UnconvertedPrefix ${p.last} — 聊天里转不出长图，先给你原件信息"
-    val tail = s"原件在桌面端：$p"
-    summary.fold(s"$head\n$tail")(s => s"$head\n内容摘要：$s\n$tail")
-
-  /** `[[unconverted]]` 的机器可匹配占位符。 */
-  val UnconvertedPrefix: String = "[未转图]"
-
-  /**
    * 文件腿体积闸降级（pop-file-leg batch, 2026-10-21 作者令「超限降级为文本
    * 说明+控制台指引」）：超限件不发起发送（sidecar 必 400），改发文本说明——
    * 文件名 + 实际大小 + 上限 + 原件桌面端路径 + 控制台取件指引。占位符
@@ -151,7 +131,7 @@ object RichDegrade:
     val mb = (n: Long) => f"${n / 1_000_000.0}%.1fMB"
     val head = s"$OversizePrefix ${p.last}（${Reason.FileOversize}：上限 ${mb(limit)}" +
       bytes.fold("")(b => s"，本件 ${mb(b)}") + "）"
-    s"$head\n原件在桌面端：$p\n微信里收不了这么大的文件，请到 Stand 控制台该会话取件（卡片可下载）。"
+    s"$head\n原件路径（桌面端）：$p\n手机端打开 Stand 控制台 https://link.mystand.space ，进入本会话文件卡片下载原件。"
 
   /** `[[oversizeFile]]` 的机器可匹配占位符。 */
   val OversizePrefix: String = "[文件过大]"
@@ -164,7 +144,8 @@ object RichDegrade:
   def tooLarge(err: AttachContract.AttachError, path: os.Path): String =
     val actual = err.actual.map(_.toString).getOrElse("?")
     val limit = err.limit.map(_.toString).getOrElse(AttachContract.MaxFileBytes.toString)
-    s"[未渲染] ${Reason.SizeGateRejected} — 原件：$path（$actual 字节，上限 $limit 字节，${err.code}）"
+    fileDeliveryFailed(s"${Reason.SizeGateRejected} (${err.code})", path, err.actual.getOrElse(0L)) +
+      s"\n文件大小：$actual 字节（上限 $limit 字节）"
 
 end RichDegrade
 

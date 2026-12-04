@@ -1855,12 +1855,12 @@ final class WeixinIlinkBridgePlugin(
     yield ()
 
   /**
-   * The non-image per-item legs, verbatim from the pre-group per-item loop
-   * (the pop-social-files + pop-file-leg faces): Document → the file leg
-   * ([[deliverFileMedia]]: dedup + size gate + `file_path`); Unknown → the
-   * long-shot leg for convertible files ([[deliverLongShotMedia]]), the file
-   * leg for pushable archives, else the v1 log-only boundary. The Image and
-   * Card arms are unreachable here ([[mediaRuns]] folds images into
+   * The non-image per-item legs (the pop-social-files + pop-file-leg faces, folded
+   * by the 2026-12-03 渠道文件出站批): Document → the file leg
+   * ([[deliverFileMedia]]: dedup + size gate + `file_path`); Unknown → the SAME
+   * file leg for any on-disk file (md/html included — the long-shot is now only
+   * an optional preview inside that leg), else the v1 log-only boundary. The
+   * Image and Card arms are unreachable here ([[mediaRuns]] folds images into
    * [[ImageRun]]; per-item classification reads no content, so no Card ever
    * arises) — the total-function backstops stay explicit.
    */
@@ -1874,18 +1874,14 @@ final class WeixinIlinkBridgePlugin(
         // 手动 curl 文件腿实达），直推为口径。
         deliverFileMedia(sender, p)
       case RichKind.Unknown(reason) =>
-        // pop-social-files batch（2026-10-20 作者令）：文件类可转换形态
-        // （md/markdown/html/htm 且原件在盘上）→ 单张长图 PNG 走 image_path 腿
-        // + 原件路径伴行注（[[deliverLongShotMedia]]，同字节重复 Pop 去重抑制；
-        // 转不动降文本卡）。pop-file-leg batch（2026-10-21）＋渠道文件出站批
-        // （2026-10-31 作者实证收口）：压缩包先行收编、本批把直推面 widened 到
-        // **一切在盘普通文件**（[[FileLeg.isPushable]]）——作者 10-31 22:10 令
-        // 前实况：Pop 两个 .txt 测试件双双只落「not carriable: txt」日志、
-        // 微信未收（stand.log 21:59:28 行实证）。文件腿=dedup+25MB 体积闸+
-        // `file_path`；渠道类型白名单无公开文档，拒绝走可见保底（deliverFileMedia
-        // 内部）。文件不在盘 ⇒ 维持 v1 日志边界（无件可发，正文腿带回合）。
-        if Try(os.isFile(p)).getOrElse(false) && FileLongShot.isConvertible(p) then deliverLongShotMedia(sender, p)
-        else if Try(os.isFile(p)).getOrElse(false) then deliverFileMedia(sender, p)
+        // 渠道文件出站批（2026-12-03 作者令「文档与其它文件发文件本身，转长图只
+        // 作可选附加」）：一切在盘普通文件——含此前只走长图腿的 md/markdown/
+        // html/htm——先走文件腿（[[deliverFileMedia]]：dedup + 25MB 体积闸 +
+        // `file_path`），长图只在本体送达后作为附加预览再试一枪。今日 12:58
+        // 实况：转换件不可用 ⇒ 旧长图腿只发出一张 [未转图] 文本卡、文件本体
+        // 从未上传（微信侧连文本卡也没到——sidecar 不可达）。文件不在盘 ⇒ 维持
+        // v1 日志边界（无件可发，正文腿带回合）。
+        if Try(os.isFile(p)).getOrElse(false) then deliverFileMedia(sender, p)
         else
           logger.info(
             s"weixin-ilink bridge: rich item not carriable ($reason) — the text reply carries the turn"
@@ -1950,75 +1946,35 @@ final class WeixinIlinkBridgePlugin(
       }
 
   /**
-   * 文件类长图腿（pop-social-files batch, 2026-10-20；作者裁定「文件类产物投递
-   * 社交腿=md/html→单张长图 PNG，转不动降文本卡，去重防轰炸」）：
-   *
-   *   ⓪ 去重 —— 同字节指纹（路径+size+mtime）已在账 ⇒ 零发送、一行日志（前次
-   *      推送成功才落账，失败不落账 ⇒ 下次 Pop 照常重试）；
-   *   ① 转换主腿 —— 原件经仓内 node playwright 转单张长图 PNG（[[FileLongShot]]，
-   *      30s 预算，产物进本数据根的临时面）→ 既有 image_path 腿裸发
-   *      （[[outboundMedia]]，失败不得先发用户可见字）→ 成功后伴行注
-   *      （[[RichDegrade.originalNote]]，桌面端可打开原件）+ 落去重账；
-   *   ② 渠道拒绝 —— 与 [[deliverMedia]] 的图片保底同款文案（`[图片发送失败
-   *      code=…]`），不落账；
-   *   ③ 转不动（渲染件不可用/超时/产物非法）⇒「文件名+本地路径+一句话摘要」
-   *      文本卡（[[RichDegrade.unconverted]]）。
-   *
-   * 分类层零改动：md/html 仍判 Unknown，本腿只在 Unknown 臂被读取。原
-   * deliverWebPageMedia（html 文件直发、截图兜底）随本腿整体退役。
+   * 附加长图预览（渠道文件出站批, 2026-12-03）：文件本体**已经发出去之后**，
+   * md/markdown/html/htm 再试一枪单张长图，成功就多发一条 image_path——它是
+   * 可看性的加分项，不是交付物。转换不可用/超时/产物非法/发送失败一律只落一行
+   * 日志：本体在用户手里，附加物失败既不降级成文本卡也不重试（原长图主腿
+   * deliverLongShotMedia 与 `[未转图]` 卡整体退役）。
    */
-  private def deliverLongShotMedia(sender: String, p: os.Path): IO[Unit] =
-    IO(FileLongShot.Dedup.keyOf(p)).flatMap {
-      case Some(key) if FileLongShot.Dedup.seen(key) =>
-        logger.info(
-          s"weixin-ilink bridge: long-shot duplicate suppressed for $p — same bytes already pushed (dedup)"
-        )
-      case keyOpt =>
-        val out = root / "tmp" / "outbound-render" /
-          s"file-${java.util.UUID.randomUUID().toString.take(12)}.png"
-        longshot.shot(p, out).flatMap {
-          case Right(png) =>
-            outboundMedia(sender, WeixinOutboundAdapter.WeixinMedia.image(png.toString)).flatMap {
-              case res if res.ok =>
-                keyOpt.foreach(FileLongShot.Dedup.record)
-                outbound(sender, RichDegrade.originalNote(p)).flatMap { r2 =>
-                  if r2.ok then IO.unit
-                  else
-                    logger.warn(
-                      s"weixin-ilink bridge: long-shot note send failed code=${r2.code} reason=${r2.reason}"
-                    )
-                } *> logger.info(
-                  s"weixin-ilink bridge: file long-shot delivered to sender $sender (id=${res.messageId.getOrElse("-")})"
-                )
-              case res =>
-                val line = s"[图片发送失败 code=${res.code}] ${res.reason}"
-                logger.warn(
-                  s"weixin-ilink bridge: long-shot image send failed code=${res.code} reason=${res.reason} " +
-                    "— degrading to a text notice"
-                ) *>
-                  outbound(sender, line).flatMap { r2 =>
-                    if r2.ok then IO.unit
-                    else
-                      logger.warn(
-                        s"weixin-ilink bridge: degrade notice send failed code=${r2.code} reason=${r2.reason}"
-                      )
-                  }
-            }
-          case Left(reason) =>
-            logger.info(
-              s"weixin-ilink bridge: file long-shot unavailable for $p ($reason) — degrading to the text card"
-            ) *>
-              IO(FileLongShot.summarize(p)).flatMap { summary =>
-                outbound(sender, RichDegrade.unconverted(p, summary)).flatMap { r2 =>
-                  if r2.ok then IO.unit
-                  else
-                    logger.warn(
-                      s"weixin-ilink bridge: text card send failed code=${r2.code} reason=${r2.reason}"
-                    )
-                }
-              }
-        }
-    }
+  private def longShotPreview(sender: String, p: os.Path): IO[Unit] =
+    if !FileLongShot.isConvertible(p) then IO.unit
+    else
+      val out = root / "tmp" / "outbound-render" /
+        s"file-${java.util.UUID.randomUUID().toString.take(12)}.png"
+      longshot.shot(p, out).flatMap {
+        case Right(png) =>
+          outboundMedia(sender, WeixinOutboundAdapter.WeixinMedia.image(png.toString)).flatMap { res =>
+            if res.ok then
+              logger.info(
+                s"weixin-ilink bridge: long-shot preview delivered to sender $sender (id=${res.messageId.getOrElse("-")})"
+              )
+            else
+              logger.warn(
+                s"weixin-ilink bridge: long-shot preview send failed code=${res.code} reason=${res.reason} " +
+                  "— the file itself was already delivered"
+              )
+          }
+        case Left(reason) =>
+          logger.info(
+            s"weixin-ilink bridge: long-shot preview skipped for $p ($reason) — the file itself was delivered"
+          )
+      }
 
   /**
    * 文件腿直推（pop-file-leg batch, 2026-10-21 作者令「Pop 文件卡自动过桥」）：
@@ -2066,8 +2022,9 @@ final class WeixinIlinkBridgePlugin(
           case None =>
             deliverMedia(sender, WeixinOutboundAdapter.WeixinMedia.file(p.toString), "file").flatMap {
               case res if res.ok =>
+                // 本体送达 ⇒ 落账（防轰炸）⇒ 可选长图预览（失败只进日志）。
                 keyOpt.foreach(FileLongShot.Dedup.record)
-                IO.unit
+                longShotPreview(sender, p)
               case _ => IO.unit // deliverMedia already logged + put out the 保底 notice
             }
         end match
@@ -2098,7 +2055,7 @@ final class WeixinIlinkBridgePlugin(
         val name = media.imagePath.orElse(media.filePath).map(_.replace('\\', '/').split('/').last).getOrElse(kindLabel)
         val line =
           if kindLabel == "image" then s"[图片发送失败 code=${res.code}] ${res.reason}"
-          else s"[文件「$name」发送失败 code=${res.code}] ${res.reason}"
+          else s"[文件「$name」发送失败 code=${res.code}] ${res.reason}\n手机端打开 Stand 控制台 https://link.mystand.space ，进入本会话文件卡片下载原件。"
         logger.warn(
           s"weixin-ilink bridge: rich media send failed kind=$kindLabel code=${res.code} reason=${res.reason} " +
             "— degrading to a text notice"
