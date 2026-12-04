@@ -39,13 +39,26 @@ import scala.util.Try
  *     `<workspace>/.nebflow/memory.md`). Detail files (`~/.nebflow/memory/<id>.md`)
  *     and other agents' memory files are outside the budget whitelist (same
  *     scope as the retired bookkeeping tool's targets).
- *   - Bash writes remain structurally unguarded (completeness argument
- *     unchanged; documented in MemoryWriteGate's boundary note).
+ *   - Memory.md direct Write/Edit calls validate each non-empty line as a case.
+ *   - Bash command mentions are denied before execution by AgentSessionExecution;
+ *     captured index snapshots are post-validated and invalid content is rolled back/audited.
+ *     This remains heuristic and cannot prove all opaque paths are captured.
  */
 object MemoryDirectWriteGuard:
 
   /** Anti-harassment window (same key = same file path). */
   private val SuppressionWindowMs: Long = 24L * 60 * 60 * 1000
+
+  private val CaseLine = "^\\s*[-*]\\s*[^→:：]{2,80}(?:→|：|:)\\s*[^→:：]{1,120}\\s*$".r
+
+  /** Memory.md accepts only one-line trigger → memory-source cases. */
+  def validateIndex(content: String): Either[String, Unit] =
+    val lines = content.linesIterator.map(_.trim).filter(_.nonEmpty).toList
+    val invalid = lines.filterNot(line => CaseLine.matches(line))
+    if lines.isEmpty then Left("Memory.md 只能包含 case 行。请按「- 场景 → 记忆来源」逐行改写；不得写记忆事实、摘要或经历。")
+    else if invalid.nonEmpty then
+      Left(s"拒绝写入 Memory.md：第一个不符合 case 格式的条目为「${invalid.head.take(80)}」。仅允许「- 触发场景 → 记忆来源」一行一条；删除具体事实并改写为查阅指引。")
+    else Right(())
 
   private val lastRemindedAt = new ConcurrentHashMap[String, Long]()
 
@@ -66,6 +79,9 @@ object MemoryDirectWriteGuard:
     val rootName = nebflow.actor.RootAgentIdentity.Name
     if bases.exists(b => normalized == s"$b/User.md") then Some("user")
     else if bases.exists(b => normalized == s"$b/Soul.md") then Some("agent")
+    else if bases.exists(b => normalized.equalsIgnoreCase(s"$b/Memory.md")) ||
+      normalized.toLowerCase(java.util.Locale.ROOT).endsWith("/.stand/memory.md")
+    then Some("index")
     else if bases.exists(b => normalized == s"$b/agents/$rootName/memory.md") then Some("agent")
     else if normalized.endsWith("/.nebflow/memory.md")
       && !MemoryPaths.isUnderGlobalBase(normalized, bases)
@@ -92,6 +108,7 @@ object MemoryDirectWriteGuard:
   def preCheck(pathStr: String, projectedContent: String): Either[ToolError, Unit] =
     classify(pathStr) match
       case None => Right(())
+      case Some("index") => validateIndex(projectedContent).left.map(message => ToolError(message))
       case Some(target) =>
         val projected = projectedContent.getBytes(StandardCharsets.UTF_8).length.toLong
         val exempt = MemoryWriteGate.shrinkExempt(preSizeBytes(pathStr), projected, shrinkChannel = true)
@@ -117,7 +134,8 @@ object MemoryDirectWriteGuard:
           case "user" => (MemoryBudget.UserSoftBytes, MemoryBudget.UserHardBytes)
           case "agent" => (MemoryBudget.AgentSoftBytes, MemoryBudget.AgentHardBytes)
           case "project" => (MemoryBudget.ProjectSoftBytes, MemoryBudget.ProjectHardBytes)
-          case other => (-1L, -1L) // unreachable: classify only yields the three
+          case "index" => (Long.MaxValue, Long.MaxValue)
+          case other => (-1L, -1L) // unreachable: classify only yields guarded layers
         val bytes = preSizeBytes(pathStr)
         if bytes <= soft then ""
         else

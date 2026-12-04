@@ -395,6 +395,50 @@ function compositionTools(tools) {
   return `<span class="plugins-comp" title="${esc(tools.join(', '))}">${esc(t('plugins.compositionTools', { n: tools.length }))}</span>`;
 }
 
+/** Composition annotation: engine tools count (CU / BU verbs, distinct from builtin tools). */
+function compositionEngineTools(engineTools) {
+  if (!engineTools.length) return '';
+  return `<span class="plugins-comp" title="${esc(engineTools.join(', '))}">${esc(t('plugins.compositionEngineTools', { n: engineTools.length }))}</span>`;
+}
+
+/** Composition annotation when a plugin provides no tools of any category. */
+function compositionNoTools(servers, tools, engineTools) {
+  if (servers.length || tools.length || engineTools.length) return '';
+  return `<span class="plugins-comp plugins-comp-none">${esc(t('plugins.compositionNoTools'))}</span>`;
+}
+
+function capPermInfo(status, disp) {
+  if (status.blocked) return { cls: 'blocked', text: t('plugins.capBlocked') };
+  if (!disp.on) return { cls: 'off', text: t('plugins.capDisabled') };
+  return { cls: 'ok', text: t('plugins.capPermitted') };
+}
+
+/** Detailed tool capabilities breakdown (builtin / MCP / engine tools + source + permission). */
+function capabilitiesHtml(name, servers, tools, engineTools, status, disp) {
+  if (!servers.length && !tools.length && !engineTools.length) {
+    return `<div class="plugins-capabilities"><div class="plugins-cap-empty" data-cap-kind="none">${esc(t('plugins.capNone'))}</div></div>`;
+  }
+  const perm = capPermInfo(status, disp);
+  const row = (kind, label, source, items) => `
+    <div class="plugins-cap-row" data-cap-kind="${kind}">
+      <div class="plugins-cap-head">
+        <span class="plugins-cap-label">${esc(label)}</span>
+        <span class="plugins-cap-source">${esc(t('plugins.capSource', { source }))}</span>
+        <span class="plugins-cap-perm ${perm.cls}">${esc(perm.text)}</span>
+      </div>
+      <div class="plugins-cap-items">${items.map(item => `<code class="plugins-cap-tool">${esc(item)}</code>`).join('')}</div>
+    </div>`;
+  const rows = [];
+  if (tools.length) rows.push(row('builtin', t('plugins.capBuiltin'), 'org.nebflow/tools.json', tools));
+  if (servers.length) {
+    rows.push(row('mcp', t('plugins.capMcp'), 'mcp.json', servers.map(s => `${s.server} (${s.transport || 'none'})`)));
+  }
+  if (engineTools.length) {
+    rows.push(row('engine', t('plugins.capEngine'), `plugin_${name}_engine (org.nebflow/engine-tools)`, engineTools));
+  }
+  return `<div class="plugins-capabilities">${rows.join('')}</div>`;
+}
+
 /** Composition annotation: org.nebflow/viewers.json 现读投影（canvas-media 批
  *  2026-10-05 OD-2=V-C 内联下发的 `viewerContributions`）——viewer 名清单。
  *  🔴 纯数据投影：前缀 = 包内目录命名空间字面量 `org.nebflow`（插件包布局事实，
@@ -483,6 +527,7 @@ function renderPluginCard(manifest, updates) {
   const skills = Array.isArray(manifest.skills) ? manifest.skills : [];
   const servers = Array.isArray(manifest.mcpServers) ? manifest.mcpServers : [];
   const tools = Array.isArray(manifest.toolsExtension) ? manifest.toolsExtension : [];
+  const engineTools = Array.isArray(manifest.engineTools) ? manifest.engineTools : [];
   // Raw name (no pre-escaping): HTML attribute interpolation escapes at the
   // template site (data-plugin-item/aria-controls/data-plugin-doc), same
   // discipline the old data-expand hook carried.
@@ -495,7 +540,9 @@ function renderPluginCard(manifest, updates) {
 
   const desc = contentText('plugin', name, 'desc', manifest.description || '');
   const composition = compositionSkills(skills) + compositionMcp(servers)
-    + compositionTools(tools) + compositionViewers(manifest);
+    + compositionTools(tools) + compositionEngineTools(engineTools)
+    + compositionNoTools(servers, tools, engineTools) + compositionViewers(manifest);
+  const capabilities = capabilitiesHtml(name, servers, tools, engineTools, status, disp);
 
   return `<div class="plugins-card${status.blocked ? ' blocked' : ' on'}" data-plugin="${esc(name)}">
     <div class="plugins-card-head" data-plugin-item="${esc(name)}" role="button" tabindex="0"
@@ -516,6 +563,7 @@ function renderPluginCard(manifest, updates) {
       <div class="plugins-dispatch-note"${disp.note ? '' : ' hidden'}>${esc(disp.note)}</div>
       ${status.blocked ? `<div class="plugins-card-hint blocked">${esc(t('plugins.blockedHint'))}</div>` : ''}
       ${composition ? `<div class="plugins-card-composition">${composition}</div>` : ''}
+      ${capabilities}
       ${sourceRowHtml(name, updates)}
       <div data-review-timeline hidden></div>
       <div class="plugins-item-actions">

@@ -577,7 +577,7 @@ function renderTtlSection() {
     ? state.toolResultTtl : TTL_DEFAULTS;
   const enabled = !!cfg.enabled;
   const rowHtml = (labelKey, hintKey, id, value) => `
-      <div class="cfg-form-group">
+      <div class="cfg-form-group ttl-config-fields">
         <label class="cfg-label" for="${id}">${t(labelKey)}</label>
         <input class="cfg-input" id="${id}" type="number" inputmode="numeric" value="${Number(value)}" ${enabled ? '' : 'disabled'} autocomplete="off">
         <div class="set-row-hint">${t(hintKey)}</div>
@@ -748,7 +748,7 @@ function renderSttSection() {
         control: toggleHTML({ on: enabled, id: 'toggle-stt-enabled', label: t('settings.sttEnabled') }),
         hint: t('settings.sttEnabledHint'),
       })}
-      <div class="cfg-form-group">
+      <div class="cfg-form-group stt-config-fields">
         <label class="cfg-label" for="stt-endpoint">${t('settings.sttEndpoint')}</label>
         <input class="cfg-input" id="stt-endpoint" type="text" value="${escapeHtml(endpoint)}" placeholder="https://api.example.com/v1/audio/transcriptions" autocomplete="off" spellcheck="false" ${enabled ? '' : 'disabled'}>
         <label class="cfg-label" for="stt-model">${t('settings.sttModel')}</label>
@@ -933,10 +933,9 @@ export function renderSettings() {
       )}
       ${renderWorkScheduleSection()}
       ${setGroup(setRow({ title: '上下文保温', control: toggleHTML({ on: !!cfg.cacheGovernance?.keepWarm?.mode && cfg.cacheGovernance.keepWarm.mode === 'active', id: 'toggle-keep-warm', label: '上下文保温' }) }))}
-      <div id="keep-warm-status" class="set-row-hint" role="status">状态读取中…</div>
-      <div class="set-row-hint">会话闭锁默认冷却 10 分钟；10 分钟内跨会话累计 5 次失败则全局暂停 30 分钟。失败闭锁保存在内存，服务重启后清零。此处不显示错误原文或密钥。</div>
-      <div class="set-row-hint">保温只控制会话缓存探针，不会联动冷态预压缩；冷压需单独启用。空价格表时显示「未校准，收益无法估算」。请为实际使用的每个服务商/模型填写实付输入价、缓存写入价、缓存读取价及 TTL，路径：配置 → cacheGovernance.pricingByModel；不要用公开标价替代中转实付。</div>
-      <div class="set-actions"><button class="cfg-btn set-btn" id="keep-warm-retry" type="button">立即重试</button></div>
+      <div id="keep-warm-status" class="set-row-hint" role="status">状态：读取中…</div>
+      <div id="keep-warm-pricing" class="set-row-hint">价格：${Object.keys(cfg.cacheGovernance?.pricingByModel || {}).length > 0 ? `已配置 ${Object.keys(cfg.cacheGovernance.pricingByModel).length} 个模型` : '未配置（收益无法估算）'}</div>
+      <div class="set-actions" id="keep-warm-retry-actions" hidden><button class="cfg-btn set-btn set-btn-block" id="keep-warm-retry" type="button" hidden>解除闭锁并重探</button></div>
       ${renderSttSection()}
       <div id="ttl-section-wrap">${renderTtlSection()}</div>
       ${setGroup(
@@ -1227,18 +1226,28 @@ function bindSettingsDisclosure(content) {
 
 function bindSettingsEvents(content, cfg) {
   const keepWarmStatus = document.getElementById('keep-warm-status');
+  const keepWarmPricing = document.getElementById('keep-warm-pricing');
   const refreshKeepWarmStatus = async () => {
+    const retryActions = document.getElementById('keep-warm-retry-actions');
+    const retryButton = document.getElementById('keep-warm-retry');
     try {
       const response = await fetch('/api/config/keep-warm/status', { headers: authHeaders() });
+      if (!response.ok) throw new Error('keep-warm status unavailable');
       const status = await response.json();
-      const retry = status.retryAtMs ? `；下次重试：${new Date(status.retryAtMs).toLocaleString()}` : '';
+      const retry = status.retryAtMs ? `；下次重探：${new Date(status.retryAtMs).toLocaleString()}` : '';
       const stateText = status.globalReason ? `全局闭锁：${status.globalReason}${retry}`
         : status.sessionLockouts ? `会话闭锁 ${status.sessionLockouts} 个：${status.sessionReason || '发送失败'}${retry}`
         : status.enabled ? '运行中' : '关闭';
-      keepWarmStatus.textContent = `${stateText}${status.pricingCalibrated ? '' : '；未校准，收益无法估算'}`;
-      const retryButton = document.getElementById('keep-warm-retry');
-      if (retryButton) retryButton.hidden = !(status.globalReason || status.sessionLockouts);
-    } catch { if (keepWarmStatus) keepWarmStatus.textContent = '状态暂不可读取'; }
+      if (keepWarmStatus) keepWarmStatus.textContent = `状态：${stateText}`;
+      if (keepWarmPricing && !status.pricingCalibrated) keepWarmPricing.textContent = '价格：未配置（收益无法估算）';
+      const locked = !!(status.globalReason || status.sessionLockouts);
+      if (retryActions) retryActions.hidden = !locked;
+      if (retryButton) retryButton.hidden = !locked;
+    } catch {
+      if (keepWarmStatus) keepWarmStatus.textContent = '状态：暂不可读取';
+      if (retryActions) retryActions.hidden = true;
+      if (retryButton) retryButton.hidden = true;
+    }
   };
   refreshKeepWarmStatus();
   document.getElementById('toggle-keep-warm')?.addEventListener('click', async function() {

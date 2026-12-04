@@ -354,16 +354,16 @@ test('④ 闭环：完成钮 ⇒ completeHumanTodo 帧全库 id 寻址（无 ses
   expect(errors).toEqual([]);
 });
 
-test('⑤ 待办创建：清单视图加号内联创建 ⇒ createHumanTodo 帧带 title+listName+dueAt；乐观行落清单，自动任务面零混入', async ({ page }) => {
+test('⑤ 待办创建：清单视图 FAB 内联创建 ⇒ createHumanTodo 帧带 title+listName+dueAt；乐观行落清单，自动任务面零混入', async ({ page }) => {
   const errors = watchErrors(page);
   const { captured } = await bootApp(page);
   await openDesktopAllList(page);
 
-  await page.locator('#todo-island [data-td="toggle-add"]').click();
+  await page.locator('#todo-island .tfl-add-btn').click();
   const input = page.locator('#td-inline-title');
   await expect(input).toBeVisible();
   await input.fill('写周报前三段');
-  // 默认预设 = 今天 20:00（dueAt 落帧；过 20:00 的时段兜底为 now+2h）。
+  await page.locator('#todo-island [data-td="inline-due-toggle"]').click();
   await input.press('Enter');
 
   const createFrames = frames(captured, 'createHumanTodo');
@@ -424,7 +424,7 @@ test('⑦ 清单维度（原项目维度）：我的列表单选生效（行随�
   await page.locator('#todo-island .td-hdr-btn[data-td="back-home"]').click();
   await page.locator('#todo-island .td-list-row', { hasText: '生活' }).click();
   await page.waitForSelector('#todo-island .v2-row[data-todo-id]', { timeout: 5000 });
-  await page.locator('#todo-island [data-td="toggle-add"]').click();
+  await page.locator('#todo-island .tfl-add-btn').click();
   const createInput = page.locator('#td-inline-title');
   await createInput.fill('生活清单的新待办');
   await createInput.press('Enter');
@@ -436,39 +436,25 @@ test('⑦ 清单维度（原项目维度）：我的列表单选生效（行随�
   expect(errors).toEqual([]);
 });
 
-test('⑥ 手机层级：左上任务圆钮是唯一入口（桌面才是胶囊/岛）；无入口行、无旧 todo 页面腿', async ({ page }) => {
-  // 端区分批（作者令 2026-11-05 09:28，逐字）：「手机端的待办…跟电脑端的区分开，
-  // 电脑端是一个胶囊，手机端还是需要是之前那个左上角的一个悬浮的待办按钮」。
-  // 本腿原判据（「胶囊是手机端唯一入口」）是入口收敛批 2026-11-04 的口径，
-  // 已被上面这条作者令反转 —— 2026-11-05 复核：该断言在干净 main 上即为红
-  // （基线既有红，非本批引入），本批按其时口径改为「圆钮入口 + 胶囊退场」。
+test('⑥ 手机层级：只读待办摘要胶囊进入 Apple 待办页；新建仅由页内 FAB 提供', async ({ page }) => {
   const errors = watchErrors(page);
   await bootApp(page, { viewport: { width: 375, height: 720 } });
 
-  // 手机层激活 + 无待办入口行（原「消息列表入口行 → pushPage('todo')」两腿都退役）。
   await expect(page.locator('body.mobile-layer')).toHaveCount(1);
   await expect(page.locator('.fm-todo-entry')).toHaveCount(0);
-  // 左上任务圆钮在场（手机端唯一入口），胶囊退场。
   await expect(page.locator('[data-chrome="tasks"]')).toHaveCount(1);
   await expect(page.locator('#task-list')).toBeHidden();
-
-  // 点圆钮 ⇒ 任务页（页面即展开态）。
-  // Re-point: the tasks chrome button now pushes the Apple-style tasks page
-  // (the #mobile-task-panel carrier is retired on mobile). The page's summary
-  // cards read the same todoStore the desktop capsule reads, so the fixture
-  // reading carries over through the card counters (4 open / 1 overdue).
   await page.locator('[data-chrome="tasks"]').click();
   await page.waitForSelector(".mobile-page[data-page='tasks'].live .ta-root", { timeout: 10000 });
+  await page.locator('.mobile-page[data-page="tasks"] .ta-card-all').click();
+  await page.waitForSelector('.mobile-page[data-page="todo-apple-list"].live .ta-root', { timeout: 10000 });
   await expect(page.locator(".mobile-page[data-page='tasks'] .ta-card-all .ta-card-n")).toHaveText('4');
-  await expect(page.locator(".mobile-page[data-page='tasks'] .ta-card-overdue .ta-card-n")).toHaveText('1');
+  const listCreateBtn = page.locator('.mobile-page[data-page="todo-apple-list"] .ta-pill-btn[data-todo-create]');
+  await expect(listCreateBtn).toBeVisible();
+  await expect(page.locator('.mobile-page[data-page="todo-apple-list"] .ta-list-add-btn')).toHaveCount(0);
+  await listCreateBtn.click();
+  await expect(page.locator('.mobile-page[data-page="todo-apple-item"].live .ta-title-input')).toBeVisible();
   await page.screenshot({ path: join(SHOT_DIR, '04-mobile-todo-panel.png') });
-
-  // 返回腿：页面壳的返回钮（.mobile-back-btn）按需出现 —— 本腿只判入口常驻
-  // （圆钮节点在页面栈推入过程中不被摘除），不依赖具体返回件形态。
-  if (await page.locator('.mobile-back-btn').first().count()) {
-    await page.locator('.mobile-back-btn').first().click({ timeout: 5000 }).catch(() => {});
-  }
-  await expect(page.locator('[data-chrome="tasks"]')).toHaveCount(1);
 
   // 消息页（dock 键）不再有待办入口行。
   await page.locator('#mobile-dock .dock-key[data-dock="messages"]').click();
