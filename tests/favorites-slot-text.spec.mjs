@@ -9,9 +9,22 @@ const shots = process.env.FAV_SLOT_SHOTS || join(primary, '.stand/tmp/favorites-
 mkdirSync(shots, { recursive: true });
 const samples = ['很长的中文收藏标题用于检验换行完整显示'.repeat(5), 'VeryLongUnbrokenEnglishWord'.repeat(8), '/long/path/'.repeat(22), '1234567890'.repeat(22), '😀🧭📚🌈'.repeat(20), '中文English123😀'.repeat(12), '短'];
 const boot = { config: { llm: { providers: {} }, features: {} }, sessionId: 'slot-text', messages: [] };
-/** 滚动后等两帧再测几何（门禁修稳 #4022：直接改 scrollTop 后立刻读 rect 会读到
- *  滚动前的布局快照，负载高时更明显——条件等待的是「布局已按新滚动位置重排」。 */
-const nextFrames = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+/** 测几何前等「过渡/动画收尾 + 双帧」（门禁修稳 #4022）。
+ *
+ *  为什么不是固定睡或只等两帧：手机收藏页的顶带/胶囊/页头有 `--mhsc-dur: 280ms`
+ *  的过渡（mobileSearchFlat.css / canvasFavorites.css），两帧（约 32ms）会落在过渡
+ *  中间：`.mh-search-dock` 还在从圆钮展开成带，与 `.cfp-tabs` 的双轴矩形相交 ⇒
+ *  `independent visible siblings overlap` 20/20 假红（RUN 日志实证）。等真实动画
+ *  结束后再量，断言与判据一字未改；无限动画（spinner）用 1.5s 上限兜底。 */
+const settleAnimations = page => page.evaluate(() => new Promise(resolve => {
+  const settleFrames = () => requestAnimationFrame(() => requestAnimationFrame(resolve));
+  const running = document.getAnimations().filter(a => a.playState === 'running');
+  if (!running.length) return settleFrames();
+  const cap = setTimeout(settleFrames, 1500);
+  let left = running.length;
+  const done = () => { if (--left <= 0) { clearTimeout(cap); settleFrames(); } };
+  for (const a of running) { a.finished.then(done, done); }
+}));
 
 const { browser } = await launchBrowser(loadPlaywright().mod);
 async function measure(page, root) {
@@ -35,10 +48,41 @@ async function measure(page, root) {
       }
       return {left:Math.max(0,left),top:Math.max(0,top),right:Math.min(innerWidth,right),bottom:Math.min(innerHeight,bottom)};
     }
+    // 「真被压住」判据（作者裁定 2026-12-05，门禁修稳 #4022）：矩形相交只是候选，
+    // 计数前必须确认**双方都真在画东西**——`opacity:0` 的祖先链（手机面板顶栏单源批
+    // 2026-11-30 的 `:has(.mh-search-dock:not(.mh-search-collapsed)) .mobile-page-header *`
+    // 就靠它整条隐去）、`pointer-events:none` 的透明带（.mh-search-dock 非查询态）、
+    // 以及背景 alpha=0 且无背景图的空盒，都画不出像素，压住谁都不算遮挡。
+    // 原意（文本可见、未被真实元素压住）不变，只把「不可见」从候选里剔除。
+    function painted(el) {
+      for (let n = el; n; n = n.parentElement) {
+        const s = getComputedStyle(n);
+        if (s.opacity === '0' || s.visibility === 'hidden' || s.display === 'none') return false;
+      }
+      const s = getComputedStyle(el);
+      const m = /rgba?\(([^)]+)\)/.exec(s.backgroundColor || '');
+      const parts = m ? m[1].split(',') : [];
+      const alpha = parts.length === 4 ? Number(parts[3]) : 1;
+      const paintsBg = alpha > 0 || (s.backgroundImage && s.backgroundImage !== 'none');
+      const tag = el.tagName.toUpperCase();
+      const paintsOwn = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim().length > 0) ||
+        ['SVG', 'IMG', 'CANVAS', 'INPUT', 'BUTTON', 'TEXTAREA'].includes(tag);
+      return paintsBg || paintsOwn;
+    }
+    // 实际遮挡者：该点最上层**真在画**的元素（elementFromPoint 天然跳过 pointer-events:none）。
+    function occluderAt(x, y) { return document.elementsFromPoint(x, y).find(painted) || null; }
+    function reallyOverlaps(a, b) {
+      const left = Math.max(a.left, b.left), right = Math.min(a.right, b.right);
+      const top = Math.max(a.top, b.top), bottom = Math.min(a.bottom, b.bottom);
+      if (right - left <= 1 || bottom - top <= 1) return false;
+      return Boolean(occluderAt((left + right) / 2, (top + bottom) / 2));
+    }
     const boxes=leaves.map(el=>({el,r:visibleRect(el)})).filter(({r})=>r.right>r.left && r.bottom>r.top);
     for(let i=0;i<boxes.length;i++) for(let j=i+1;j<boxes.length;j++) {
       const a=boxes[i],b=boxes[j];
-      if(Math.min(a.r.right,b.r.right)-Math.max(a.r.left,b.r.left)>1 && Math.min(a.r.bottom,b.r.bottom)-Math.max(a.r.top,b.r.top)>1) pairs.push([a.el.outerHTML.slice(0,160),b.el.outerHTML.slice(0,160)]);
+      if(!reallyOverlaps(a.r,b.r)) continue;
+      if(!painted(a.el) || !painted(b.el)) continue;
+      pairs.push([a.el.outerHTML.slice(0,160),b.el.outerHTML.slice(0,160)]);
     }
     for (const row of root.querySelectorAll('.cfp-row')) {
       const els = [...row.querySelectorAll('.cfp-main,.cfp-thumb,.cfp-row-title,.cfp-row-meta,.cfp-row-src,.cfp-row-date')];
@@ -50,11 +94,11 @@ async function measure(page, root) {
     }
     const rows = [...root.querySelectorAll('.cfp-row')].map(el => el.getBoundingClientRect());
     for (let i=1;i<rows.length;i++) if (rows[i-1].bottom > rows[i].top+1) pairs.push(['row','row']);
-    const sections = [...root.querySelectorAll('.mobile-panel-capsule,.mobile-back-btn,.cfp-search,.cfp-tabs,.cfp-body')].filter(el => el.getBoundingClientRect().height>0).map(el=>({n:el.className,r:el.getBoundingClientRect()}));
+    const sections = [...root.querySelectorAll('.mobile-panel-capsule,.mobile-back-btn,.cfp-search,.cfp-tabs,.cfp-body')].filter(el => el.getBoundingClientRect().height>0).map(el=>({n:el.className,el,r:el.getBoundingClientRect()}));
     // 手机面板顶栏单源批（2026-11-30）：sections 含共享壳的横向同排件（左返回键
     // ↔ 中胶囊）——重叠判据改为双轴矩形相交（与上方 rows 判据同尺）；旧单轴
     // 纵向比较只对流内堆叠 sections 成立，悬浮壳会误报。
-    for(let i=0;i<sections.length;i++) for(let j=i+1;j<sections.length;j++) { const a=sections[i],b=sections[j]; if(Math.min(a.r.right,b.r.right)-Math.max(a.r.left,b.r.left)>1 && Math.min(a.r.bottom,b.r.bottom)-Math.max(a.r.top,b.r.top)>1) pairs.push([a.n,b.n]); }
+    for(let i=0;i<sections.length;i++) for(let j=i+1;j<sections.length;j++) { const a=sections[i],b=sections[j]; if(reallyOverlaps(a.r,b.r) && painted(a.el) && painted(b.el)) pairs.push([a.n,b.n]); }
     return { text, pairs };
   }, root);
 }
@@ -175,7 +219,7 @@ try {
           assert(Math.abs(await s.page.locator('#sidebar').evaluate(el=>el.getBoundingClientRect().width)-sidebarWidth)<1);
           for(const position of [0,0.5,1]) {
             await s.page.locator(`${root} .cfp-row`).first().evaluate((el,p)=>{const body=function(el){for(let p=el.parentElement;p;p=p.parentElement)if(p.scrollHeight>p.clientHeight)return p;throw new Error('favorites row has no scrollable ancestor');}(el);body.scrollTop=(body.scrollHeight-body.clientHeight)*p;},position);
-            await nextFrames(s.page);
+            await settleAnimations(s.page);
             const measured=await measure(s.page,root); assertText(measured); assertNoOverlap(measured);
             const row=s.page.locator(`${root} .cfp-row`).nth(position===0?0:position===1?8:4);
             for(const [title,path] of [['a'.repeat(150),'/short.md'],['中文标题'.repeat(8),'/'+ 'p'.repeat(63)],['English name','/'+ 'p'.repeat(127)]]) {
@@ -210,7 +254,7 @@ try {
       }
       for (const position of [0,0.5,1]) {
         await s.page.locator(`${root} .cfp-row`).first().evaluate((el,p)=>{const body=function(el){for(let p=el.parentElement;p;p=p.parentElement)if(p.scrollHeight>p.clientHeight)return p;throw new Error('favorites row has no scrollable ancestor');}(el);body.scrollTop=(body.scrollHeight-body.clientHeight)*p;},position);
-        await nextFrames(s.page);
+        await settleAnimations(s.page);
         const result=await measure(s.page,root); assertText(result); assertNoOverlap(result);
       }
       if(width===1280 || width===375 || width===390) {
