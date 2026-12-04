@@ -85,13 +85,20 @@ object FsOps:
           yield out
     }
 
+  /** Canonical prefix check with separator boundary (prevents `C:\proj` matching `C:\project2`). */
+  private[gateway] def isUnderRoot(canonicalPath: String, canonicalRoot: String): Boolean =
+    val prefix =
+      if canonicalRoot.endsWith(java.io.File.separator) then canonicalRoot
+      else canonicalRoot + java.io.File.separator
+    canonicalPath == canonicalRoot || canonicalPath.startsWith(prefix)
+
   /** Resolve + guard one delete candidate (mirror of deletePath's checks). */
   private[gateway] def resolveGuardedForDelete(path: String, root: os.Path): Either[String, os.Path] =
     try
       val basePath = PathUtil.resolvePath(path, root)
       val canonicalBase = basePath.toIO.getCanonicalPath
       val canonicalRoot = root.toIO.getCanonicalPath
-      if !canonicalBase.startsWith(canonicalRoot) then Left("path outside project root")
+      if !isUnderRoot(canonicalBase, canonicalRoot) then Left("path outside project root")
       else if canonicalBase == canonicalRoot then Left("cannot delete project root")
       else Right(basePath)
     catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.toString))
@@ -147,8 +154,8 @@ object FsOps:
       val canonicalTarget = targetBase.toIO.getCanonicalPath
       val canonicalRoot = root.toIO.getCanonicalPath
       // Source and target must both stay inside the project root.
-      if !canonicalBase.startsWith(canonicalRoot) then Left("path outside project root")
-      else if !canonicalTarget.startsWith(canonicalRoot) then Left("target directory outside project root")
+      if !isUnderRoot(canonicalBase, canonicalRoot) then Left("path outside project root")
+      else if !isUnderRoot(canonicalTarget, canonicalRoot) then Left("target directory outside project root")
       // Cannot move the project root itself.
       else if canonicalBase == canonicalRoot then Left("cannot move project root")
       // Source must exist; target must be an existing directory.
@@ -162,9 +169,44 @@ object FsOps:
         // Never overwrite an existing destination (os.move has no overwrite).
         if os.exists(newBase) then Left("destination already exists")
         else
-          os.move(basePath, newBase)
+          moveWithCrossVolumeFallback(basePath, newBase)
           Right(newBase.relativeTo(root).toString.replace('\\', '/'))
       end if
     catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.toString))
+
+  /**
+   * Move `src` to `dst`, falling back to copy-then-delete when the OS rejects a
+   * cross-volume non-empty directory move with `DirectoryNotEmptyException`.
+   * On any failure during copy or source deletion, rolls back `dst` so no partial
+   * copy is left behind.
+   */
+  private[gateway] def moveWithCrossVolumeFallback(
+    src: os.Path,
+    dst: os.Path,
+    moveFn: (os.Path, os.Path) => Unit = (s, d) => os.move(s, d),
+    copyFn: (os.Path, os.Path) => Unit = (s, d) => os.copy(s, d),
+    deleteFn: os.Path => Unit = p => os.remove.all(p)
+  ): Unit =
+    try moveFn(src, dst)
+    catch
+      case _: java.nio.file.DirectoryNotEmptyException =>
+        try copyFn(src, dst)
+        catch
+          case copyErr: Exception =>
+            try if os.exists(dst, followLinks = false) then os.remove.all(dst)
+            catch case _: Exception => ()
+            throw new java.io.IOException(
+              s"cross-volume move failed while copying '$src' to '$dst': ${Option(copyErr.getMessage).getOrElse(copyErr.toString)}",
+              copyErr
+            )
+        try deleteFn(src)
+        catch
+          case delErr: Exception =>
+            try if os.exists(dst, followLinks = false) then os.remove.all(dst)
+            catch case _: Exception => ()
+            throw new java.io.IOException(
+              s"cross-volume move failed while removing source '$src' after copy (rolled back '$dst'): ${Option(delErr.getMessage).getOrElse(delErr.toString)}",
+              delErr
+            )
 
 end FsOps

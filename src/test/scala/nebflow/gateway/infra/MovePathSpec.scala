@@ -169,4 +169,76 @@ class MovePathSpec extends FunSuite:
     }
   }
 
+  // ---------- sibling prefix boundary (C:\proj vs C:\project2) ----------
+
+  test("resolveGuardedForDelete and movePathSafely reject sibling directory sharing root prefix (#4020)") {
+    val parent = os.Path(java.nio.file.Files.createTempDirectory("nb-prefix-guard"))
+    try
+      val root = parent / "proj"
+      val sibling = parent / "project2"
+      os.makeDir.all(root / "dest")
+      os.makeDir.all(sibling)
+      os.write(sibling / "secret.txt", "keep")
+      assertEquals(FsOps.resolveGuardedForDelete("../project2/secret.txt", root), Left("path outside project root"))
+      assertEquals(FsOps.movePathSafely("../project2/secret.txt", "dest", root), Left("path outside project root"))
+      assertEquals(FsOps.movePathSafely("dest", "../project2", root), Left("target directory outside project root"))
+      assert(os.exists(sibling / "secret.txt"))
+    finally os.remove.all(parent)
+  }
+
+  // ---------- cross-volume non-empty dir fallback + rollback ----------
+
+  test("moveWithCrossVolumeFallback: DirectoryNotEmptyException falls back to copy-then-delete (#4020)") {
+    withTempRoot { root =>
+      val src = root / "srcDir"
+      val dst = root / "dstDir"
+      os.makeDir.all(src / "sub")
+      os.write(src / "sub" / "file.txt", "payload")
+      FsOps.moveWithCrossVolumeFallback(
+        src,
+        dst,
+        moveFn = (_, _) => throw new java.nio.file.DirectoryNotEmptyException(src.toString)
+      )
+      assert(!os.exists(src), "source must be removed after copy")
+      assertEquals(os.read(dst / "sub" / "file.txt"), "payload")
+    }
+  }
+
+  test("moveWithCrossVolumeFallback: rolls back partial destination on copy or delete failure (#4020)") {
+    withTempRoot { root =>
+      val src = root / "srcDir"
+      val dst = root / "dstDir"
+      os.makeDir.all(src)
+      os.write(src / "a.txt", "data")
+
+      // Case 1: copy creates partial dst then fails -> dst must be rolled back
+      intercept[java.io.IOException] {
+        FsOps.moveWithCrossVolumeFallback(
+          src,
+          dst,
+          moveFn = (_, _) => throw new java.nio.file.DirectoryNotEmptyException(src.toString),
+          copyFn = (_, d) => {
+            os.makeDir.all(d)
+            os.write(d / "partial.txt", "half")
+            throw new java.io.IOException("disk full")
+          }
+        )
+      }
+      assert(!os.exists(dst), "partial destination must be rolled back on copy failure")
+      assert(os.exists(src / "a.txt"), "source must remain intact on copy failure")
+
+      // Case 2: copy succeeds, delete fails -> dst must be rolled back
+      intercept[java.io.IOException] {
+        FsOps.moveWithCrossVolumeFallback(
+          src,
+          dst,
+          moveFn = (_, _) => throw new java.nio.file.DirectoryNotEmptyException(src.toString),
+          deleteFn = _ => throw new java.io.IOException("locked")
+        )
+      }
+      assert(!os.exists(dst), "copied destination must be rolled back when source deletion fails")
+      assert(os.exists(src / "a.txt"), "source must remain intact when deletion fails")
+    }
+  }
+
 end MovePathSpec
