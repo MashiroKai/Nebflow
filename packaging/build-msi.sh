@@ -2,7 +2,10 @@
 # ----------------------------------------------------------------------------
 # [FROZEN 2026-09-06] Desktop packaging sealed (script-install-release v2, batch 5)
 # Zero code changes below this header - file kept byte-identical for the
-# certificate-era restore. See:
+# certificate-era restore, except the explicitly authorized weixin-sidecar-bundled
+# payload-only addition (Spider, 2026-12-03; author authorization based on the
+# 2026-12-03 ruling “内置并自动拉起（推荐）”). No unrelated packaging changes.
+# See:
 #   - ~/.nebflow/memory/aliyun-icp.md  (ICP baseline; replaces the retired
 #     desktop-trust-and-icp-filing-plan.md Spec, untracked 2026-09-08)
 #   - ~/.nebflow/memory/script-install-release.md  (script-install ruling;
@@ -140,10 +143,63 @@ APP_VERSION=$(packaging/app-version.sh)
 
 STAGE="build/jpackage-input"
 RUNTIME="build/runtime"
+CACHE="build/cache"
 # 删除点二次断言（含 STAGE/RUNTIME 常量）：任一不通过即 exit 2，绝不降级执行
 delguard_rm_rf "pre-clean" "$STAGE" "$OUT" "$RUNTIME" || { echo "build-msi.sh: pre-clean rejected by delguard -> abort" >&2; exit 2; }
 mkdir -p "$STAGE" "$OUT"
 cp "$JAR" "$STAGE/"
+
+extract_zip() { # extract_zip <zip> <dest-dir>
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -o "$1" -d "$2"
+  else
+    powershell -NoProfile -Command "Expand-Archive -LiteralPath '$1' -DestinationPath '$2' -Force"
+  fi
+}
+
+# ── Authorized weixin-sidecar-bundled payload (Spider, 2026-12-03) ───────────
+# Node.js 22.20.0 Windows x64 official archive; expected SHA-256 is from the
+# versioned official SHASUMS256.txt. Sidecar assets are this repo's pinned source
+# files with fixed SHA-256 values. Fail closed on any missing/mismatched input.
+NODE_VER="22.20.0"
+NODE_ARCHIVE="node-v${NODE_VER}-win-x64.zip"
+NODE_URL="https://nodejs.org/dist/v${NODE_VER}/${NODE_ARCHIVE}"
+NODE_SHA256="bb819d6eb8f5bfda294bbc83a7e4ec6539da67c4233d54b0d655b9248b15e29d"
+NODE_EXE_SHA256_PIN="fdddbf4581e046b8102815d56208d6a248950bb554570b81519a8a5dacfee95d"
+NODE_ZIP="$CACHE/$NODE_ARCHIVE"
+if [ ! -s "$NODE_ZIP" ]; then curl -fSL --retry 3 --retry-delay 2 -o "$NODE_ZIP" "$NODE_URL"; fi
+actual=$(sha256sum "$NODE_ZIP" | awk '{print $1}')
+[ "$actual" = "$NODE_SHA256" ] || { echo "ERROR: Node archive SHA-256 mismatch: $actual" >&2; exit 1; }
+rm -rf "$CACHE/node-unpack"
+mkdir -p "$CACHE/node-unpack"
+extract_zip "$NODE_ZIP" "$CACHE/node-unpack"
+NODE_ROOT="$CACHE/node-unpack/node-v${NODE_VER}-win-x64"
+[ -f "$NODE_ROOT/node.exe" ] && [ -f "$NODE_ROOT/LICENSE" ] || { echo "ERROR: Node archive layout/license missing" >&2; exit 1; }
+mkdir -p "$STAGE/runtime/node" "$STAGE/tools/weixin-sidecar"
+cp "$NODE_ROOT/node.exe" "$STAGE/runtime/node/node.exe"
+NODE_EXE_SHA256=$(sha256sum "$STAGE/runtime/node/node.exe" | awk '{print $1}')
+[ "$NODE_EXE_SHA256" = "$NODE_EXE_SHA256_PIN" ] || { echo "ERROR: Node executable SHA-256 mismatch: $NODE_EXE_SHA256" >&2; exit 1; }
+printf 'version=v%s\narchive-sha256=%s\nnode.exe-sha256=%s\n' \
+  "$NODE_VER" "$NODE_SHA256" "$NODE_EXE_SHA256_PIN" > "$STAGE/runtime/node/node-manifest.txt"
+cp "$NODE_ROOT/LICENSE" "$STAGE/licenses-NODE-LICENSE"
+SIDECAR_FILES="shim.mjs send.mjs msgloop.mjs"
+for file in $SIDECAR_FILES; do
+  case "$file" in
+    shim.mjs) expected=046d14366a5512694ed8c5772fbbfa4b52d98c539dfd5ab2f087a28d0bdbf2ef ;;
+    send.mjs) expected=ca3d3d01a722746a356d5265f2b06b7796bd314b03381e84be1e8562a80e78e9 ;;
+    msgloop.mjs) expected=6ffe983be7455552efda8c3d4bd04c6873900624d922756570e1a72a03cb95a2 ;;
+  esac
+  actual=$(sha256sum "tools/weixin-sidecar/$file" | awk '{print $1}')
+  [ "$actual" = "$expected" ] || { echo "ERROR: sidecar $file SHA-256 mismatch: $actual" >&2; exit 1; }
+  cp "tools/weixin-sidecar/$file" "$STAGE/tools/weixin-sidecar/"
+done
+cp "$NODE_ROOT/LICENSE" "$STAGE/licenses-WEIXIN-SIDECAR-NODE-LICENSE"
+cat > "$STAGE/licenses-WEIXIN-SIDECAR-SOURCE.txt" <<'EOF'
+Weixin sidecar source: repository tools/weixin-sidecar/{shim.mjs,send.mjs,msgloop.mjs}
+License: Node.js license terms as shipped with the official Node.js 22.20.0 runtime; no third-party npm dependencies are bundled by the sidecar.
+Node.js runtime source: https://nodejs.org/dist/v22.20.0/node-v22.20.0-win-x64.zip (official Node.js distribution; SHA-256 pinned in packaging/build-msi.sh).
+EOF
+echo "  bundled: Node.js $NODE_VER runtime + Weixin sidecar + license texts"
 
 # ── Bundled Windows dependencies (Team #11, beta.53 gate) ──────────────────
 # Pinned versions — bump deliberately and keep in step with
@@ -163,17 +219,7 @@ cp "$JAR" "$STAGE/"
 # <install>\app\git\bin\bash.exe, <install>\app\rg.exe and
 # <install>\app\msi-install.marker — the paths nebflow.core.InstallLayout
 # and the bash/rg lookups probe.
-CACHE="build/cache"
 mkdir -p "$CACHE"
-
-extract_zip() { # extract_zip <zip> <dest-dir>
-  if command -v unzip >/dev/null 2>&1; then
-    unzip -q -o "$1" -d "$2"
-  else
-    # Windows git-bash has no unzip; PowerShell Expand-Archive always exists.
-    powershell -NoProfile -Command "Expand-Archive -LiteralPath '$1' -DestinationPath '$2' -Force"
-  fi
-}
 
 MINGIT_TAG="v2.55.0.windows.3"
 MINGIT_NAME="MinGit-2.55.0.3-64-bit.zip"
