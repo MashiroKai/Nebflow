@@ -626,8 +626,9 @@ class PluginSourceInstallSpec extends FunSuite:
     git("commit", "-q", "-m", "moved")(repo)
     git("tag", "-f", "v1")(repo) // tag 现在指向新 commit
     PluginRegistry.invalidateCache()
+    val repoUrl = repo.toString.replace('\\', '/')
     val spec =
-      s"""{"kind":"git","url":"$repo/.git","pin":{"tag":"v1","commit":"$headAtTag"}}"""
+      s"""{"kind":"git","url":"$repoUrl/.git","pin":{"tag":"v1","commit":"$headAtTag"}}"""
     val moved = PluginSourceInstall.installFromSpecJson(spec).unsafeRunSync()
     val movedMsg = moved.left.toOption.getOrElse(fail("must refuse"))
     assert(movedMsg.contains(PluginSourceInstall.CodeGitTagMoved), s"got: $movedMsg")
@@ -640,8 +641,9 @@ class PluginSourceInstallSpec extends FunSuite:
     assert(missing.left.toOption.exists(_.contains(PluginSourceInstall.CodeGitTagNotFound)), s"got: $missing")
 
     val head = git("rev-parse", "HEAD")(repo)
+    val badRepoUrl = repo.toString.replace('\\', '/')
     val badPath =
-      s"""{"kind":"git","url":"$repo/.git","path":"no/such/dir","pin":{"commit":"$head"}}"""
+      s"""{"kind":"git","url":"$badRepoUrl/.git","path":"no/such/dir","pin":{"commit":"$head"}}"""
     val res = PluginSourceInstall.installFromSpecJson(badPath).unsafeRunSync()
     assert(res.left.toOption.exists(_.contains(PluginSourceInstall.CodeArchiveLayout)), s"got: $res")
 
