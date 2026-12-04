@@ -2424,4 +2424,52 @@ object AgentActor extends AgentCore with AgentSession:
   )(stay: AgentState => IO[Behavior[AgentCommand]]): IO[Behavior[AgentCommand]] =
     stay(state.withAgentSessions(sessions))
 
+  private[agent] def queryAskStatusStay(
+    resources: SharedResources,
+    state: AgentState,
+    replyTo: cats.effect.Deferred[IO, AgentCommand.AskActorStatus]
+  )(stay: IO[Behavior[AgentCommand]]): IO[Behavior[AgentCommand]] =
+    resources.agentRegistry.get.flatMap { reg =>
+      val rec = state.sessionId.flatMap(reg.get)
+      val running = state.status == AgentStatus.Processing
+      val queued = !running && state.execution.pendingImmediateInputs.nonEmpty
+      val reason = state.status match
+        case AgentStatus.Error(msg) => msg
+        case _ =>
+          rec
+            .flatMap(_.status match
+              case AgentStatus.Error(msg) => Some(msg)
+              case _ => None
+            )
+            .getOrElse("")
+      val statusStr =
+        if running then "running"
+        else if queued then "queued"
+        else if reason.nonEmpty then "failed"
+        else
+          state.status match
+            case AgentStatus.WaitingForUser | AgentStatus.Waiting => "waiting"
+            case AgentStatus.Frozen => "queued"
+            case _ => "idle"
+      val activity = rec.flatMap(_.currentToolName).filter(_.nonEmpty).getOrElse {
+        state.execution.interaction match
+          case Some(InteractionState.AwaitingTools(_, _, _)) => "Executing tools"
+          case Some(InteractionState.AwaitingLlm(_, _)) => "Thinking"
+          case Some(InteractionState.AwaitingUser(_, _)) => "Waiting for input"
+          case _ => ""
+      }
+      replyTo.complete(
+        AgentCommand.AskActorStatus(
+          running = running,
+          queued = queued,
+          status = statusStr,
+          startedAt = rec.map(_.turnStartedAt).getOrElse(0L),
+          lastActivityAt = rec.map(_.lastActivityMs).getOrElse(0L),
+          activity = activity,
+          reason = reason,
+          round = state.execution.turnIdx
+        )
+      )
+    } *> stay
+
 end AgentActor

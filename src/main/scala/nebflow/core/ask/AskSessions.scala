@@ -232,6 +232,29 @@ object AskSessions:
 
 end AskSessions
 
+/** Ask 会话终态枚举（存活与终态单源 = AskSessions）。 */
+enum AskTerminalStatus(val wire: String):
+  case Completed extends AskTerminalStatus("completed")
+  case Failed extends AskTerminalStatus("failed")
+  case Cancelled extends AskTerminalStatus("cancelled")
+end AskTerminalStatus
+
+object AskTerminalStatus:
+  def fromWire(s: String): Option[AskTerminalStatus] = s match
+    case "completed" => Some(Completed)
+    case "failed" => Some(Failed)
+    case "cancelled" => Some(Cancelled)
+    case _ => None
+end AskTerminalStatus
+
+/** Ask 会话最近一轮的终态落盘快照（含失败原因、结束时间与结果摘要）。 */
+final case class AskTerminalRecord(
+  status: AskTerminalStatus,
+  reason: String = "",
+  endedAt: Long = 0L,
+  resultPreview: String = ""
+)
+
 /** 一个 ask 绑定：文件 ↔ 会话 ↔ 最近已知的控制台主会话（转交目标，§7）。 */
 final case class AskBinding(
   id: String,
@@ -249,7 +272,8 @@ final case class AskBinding(
    * ⇒ 存量 index.json 逐字兼容（无该字段即旧语义）。
    */
   kind: String = AskBinding.KindFile,
-  device: Option[String] = None
+  device: Option[String] = None,
+  terminal: Option[AskTerminalRecord] = None
 ):
 
   def displayKey: String = AskSessions.displayKey(file)
@@ -389,7 +413,19 @@ final class AskSessionRegistry(dataRoot: os.Path):
                         .filter(AskBinding.KindGitViz == _)
                         .getOrElse(AskBinding.KindFile)
                       device = item.hcursor.downField("device").as[Option[String]].toOption.flatten
-                    yield AskBinding(id, f, n, c, m, k, device)
+                      terminal = item.hcursor.downField("terminal").focus.flatMap { tj =>
+                        val tc = tj.hcursor
+                        for
+                          stWire <- tc.downField("status").as[String].toOption
+                          st <- AskTerminalStatus.fromWire(stWire)
+                        yield AskTerminalRecord(
+                          status = st,
+                          reason = tc.downField("reason").as[String].getOrElse(""),
+                          endedAt = tc.downField("endedAt").as[Long].getOrElse(0L),
+                          resultPreview = tc.downField("resultPreview").as[String].getOrElse("")
+                        )
+                      }
+                    yield AskBinding(id, f, n, c, m, k, device, terminal)
                   }
                   .map(b => b.id -> b)
                   .toMap
@@ -406,8 +442,8 @@ final class AskSessionRegistry(dataRoot: os.Path):
       val json = Json.obj(
         "bindings" -> bindings.values.toList
           .sortBy(b => (b.file, b.createdAt))
-          .map(b =>
-            Json.obj(
+          .map { b =>
+            val base = Json.obj(
               "id" -> b.id.asJson,
               "file" -> b.file.asJson,
               "fileName" -> b.fileName.asJson,
@@ -416,7 +452,20 @@ final class AskSessionRegistry(dataRoot: os.Path):
               "kind" -> b.kind.asJson,
               "device" -> b.device.asJson
             )
-          )
+            b.terminal match
+              case Some(t) =>
+                base.deepMerge(
+                  Json.obj(
+                    "terminal" -> Json.obj(
+                      "status" -> t.status.wire.asJson,
+                      "reason" -> t.reason.asJson,
+                      "endedAt" -> t.endedAt.asJson,
+                      "resultPreview" -> t.resultPreview.asJson
+                    )
+                  )
+                )
+              case None => base
+          }
           .asJson
       )
       AtomicJson.writeSync(file, json.spaces2)
@@ -552,4 +601,41 @@ final class AskSessionRegistry(dataRoot: os.Path):
         case None => assemblyRef.set(assemblyRef.get + (id -> AskAssemblyState(pending = true)))
         case _ => () // 已 pending：合并
     }
+
+  /** 记录 ask 会话本轮终态（completed / failed / cancelled），落盘持久化。 */
+  def recordTerminal(
+    id: String,
+    status: AskTerminalStatus,
+    reason: String = "",
+    endedAt: Long = System.currentTimeMillis(),
+    resultPreview: String = ""
+  ): IO[Unit] =
+    IO {
+      val cur = bindingsRef.get
+      val key = if cur.contains(id) then Some(id) else aliasRef.get.get(id)
+      key.flatMap(cur.get).foreach { b =>
+        val rec = AskTerminalRecord(status, reason, endedAt, resultPreview)
+        if !b.terminal.contains(rec) then
+          val updated = cur + (b.id -> b.copy(terminal = Some(rec)))
+          bindingsRef.set(updated)
+          persist(updated)
+      }
+    }
+
+  /** 新问题开始时清除上一轮终态，避免重开时误读旧终态。 */
+  def clearTerminal(id: String): IO[Unit] =
+    IO {
+      val cur = bindingsRef.get
+      val key = if cur.contains(id) then Some(id) else aliasRef.get.get(id)
+      key.flatMap(cur.get).foreach { b =>
+        if b.terminal.isDefined then
+          val updated = cur + (b.id -> b.copy(terminal = None))
+          bindingsRef.set(updated)
+          persist(updated)
+      }
+    }
+
+  /** 读取 ask 会话最近一轮的终态快照。 */
+  def terminalOf(id: String): IO[Option[AskTerminalRecord]] =
+    byId(id).map(_.flatMap(_.terminal))
 end AskSessionRegistry

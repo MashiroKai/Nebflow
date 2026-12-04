@@ -504,6 +504,9 @@ private[agent] object AgentIdle:
       case AgentCommand.ClearReadTracker =>
         clearReadTrackerStay(state)(IO.pure(idle(agentDef, resources, depth, parentRef, state)))
 
+      case AgentCommand.QueryAskStatus(replyTo) =>
+        queryAskStatusStay(resources, state, replyTo)(IO.pure(idle(agentDef, resources, depth, parentRef, state)))
+
       case AgentCommand.ResetSession =>
         for
           _ <- ctx.cancelCurrentTurn()

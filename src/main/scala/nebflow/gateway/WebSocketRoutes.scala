@@ -3222,7 +3222,22 @@ class WebSocketRoutes(
     blocks: List[ContentBlock]
   ): IO[Unit] =
     if sessionId.nonEmpty && (content.nonEmpty || blocks.nonEmpty) then
-      dispatchUserText(sessionId, content, "ask-dock", fromUser = true, attachments = attachments, mediaBlocks = blocks)
+      val clearAndPush =
+        if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+          val now = System.currentTimeMillis()
+          nebflow.core.ask.AskGatewayServices.instance.traverse_(_.registry.clearTerminal(sessionId)) *>
+            broadcastWsSend(
+              WsAskHandlers.askStatusJson(
+                sessionId,
+                status = "running",
+                running = true,
+                startedAt = now,
+                lastActivityAt = now
+              )
+            ).handleError(_ => ())
+        else IO.unit
+      clearAndPush *>
+        dispatchUserText(sessionId, content, "ask-dock", fromUser = true, attachments = attachments, mediaBlocks = blocks)
     else IO.unit
 
   /**
@@ -3693,6 +3708,20 @@ class WebSocketRoutes(
           sessionThinkingBuffers.update(_ - sessionId)
 
       case "toolStart" =>
+        val toolLabel = hc.downField("label").as[String].getOrElse("")
+        val pushToolStatus =
+          if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+            val now = System.currentTimeMillis()
+            underlying(
+              WsAskHandlers.askStatusJson(
+                sessionId,
+                status = "running",
+                running = true,
+                lastActivityAt = now,
+                activity = toolLabel
+              )
+            ).handleError(_ => ())
+          else IO.unit
         sessionTurnStarts
           .update(m => if m.contains(sessionId) then m else m.updated(sessionId, System.currentTimeMillis()))
         // Flush accumulated text + thinking before tool execution, matching frontend finishAi() behavior.
@@ -3729,7 +3758,7 @@ class WebSocketRoutes(
               else
                 sessionThinkingBuffers.update(_ - sessionId)
                 IO.unit
-            }
+            } *> pushToolStatus
 
       case "roundComplete" =>
         // Flush accumulated text + thinking for the current round (same as toolStart).
@@ -3789,44 +3818,108 @@ class WebSocketRoutes(
                   }
                   .flatMap { thinking =>
                     val thinkingOpt = Option.when(thinking.nonEmpty)(thinking)
-                    if text.nonEmpty || thinkingOpt.isDefined then
-                      sharedResources.sessionStore.appendUiMessages(
-                        sessionId,
-                        // replay-terminal 批（2026-10-28，案一「A 根治」）：done =
-                        // 轮终态事实本身——terminal=true 与 durationMs 同批落盘，
-                        // 回放折叠不再靠渲染期徽章启发式反推（裸面 1/2/5 根治）。
-                        List(
-                          UiMessage
-                            .Ai(
-                              text,
-                              durationMs,
-                              model,
-                              thinkingOpt,
-                              System.currentTimeMillis(),
-                              terminal = Some(true),
-                              isRoot = hc.get[Boolean]("isRoot").toOption
-                            )
+                    val recordEffect =
+                      if text.nonEmpty || thinkingOpt.isDefined then
+                        sharedResources.sessionStore.appendUiMessages(
+                          sessionId,
+                          // replay-terminal 批（2026-10-28，案一「A 根治」）：done =
+                          // 轮终态事实本身——terminal=true 与 durationMs 同批落盘，
+                          // 回放折叠不再靠渲染期徽章启发式反推（裸面 1/2/5 根治）。
+                          List(
+                            UiMessage
+                              .Ai(
+                                text,
+                                durationMs,
+                                model,
+                                thinkingOpt,
+                                System.currentTimeMillis(),
+                                terminal = Some(true),
+                                isRoot = hc.get[Boolean]("isRoot").toOption
+                              )
+                          )
                         )
-                      )
-                    else if durationMs.isDefined then
-                      // No text to flush (already flushed at roundComplete/toolStart),
-                      // but we have a duration — backfill onto the round's last carrier.
-                      // replay-terminal 批：回填批盖 terminal=true（markTerminal 显式传位）。
-                      // 卫生批（2026-10-28，残余①根治）：改走**段感知**的
-                      // markRoundTerminal——段内有 ai 行照旧回填；段内零 ai 行的退化
-                      // 全工具轮把 terminal 盖到段内最后一行 Tool 行（等价终态面），
-                      // 不再把新时值越段盖到上一轮的行上。
-                      sharedResources.sessionStore.markRoundTerminal(
-                        sessionId,
-                        durationMs,
-                        model,
-                        System.currentTimeMillis()
-                      )
-                    else IO.unit
-                    end if
+                      else if durationMs.isDefined then
+                        // No text to flush (already flushed at roundComplete/toolStart),
+                        // but we have a duration — backfill onto the round's last carrier.
+                        // replay-terminal 批：回填批盖 terminal=true（markTerminal 显式传位）。
+                        // 卫生批（2026-10-28，残余①根治）：改走**段感知**的
+                        // markRoundTerminal——段内有 ai 行照旧回填；段内零 ai 行的退化
+                        // 全工具轮把 terminal 盖到段内最后一行 Tool 行（等价终态面），
+                        // 不再把新时值越段盖到上一轮的行上。
+                        sharedResources.sessionStore.markRoundTerminal(
+                          sessionId,
+                          durationMs,
+                          model,
+                          System.currentTimeMillis()
+                        )
+                      else IO.unit
+                      end if
+                    val askTerminalEffect =
+                      if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+                        val now = System.currentTimeMillis()
+                        val preview = text.trim.take(160)
+                        nebflow.core.ask.AskGatewayServices.instance.traverse_(
+                          _.registry.recordTerminal(
+                            sessionId,
+                            nebflow.core.ask.AskTerminalStatus.Completed,
+                            endedAt = now,
+                            resultPreview = preview
+                          )
+                        ) *>
+                          underlying(
+                            WsAskHandlers.askStatusJson(
+                              sessionId,
+                              status = "completed",
+                              endedAt = now,
+                              resultPreview = preview
+                            )
+                          ).handleError(_ => ())
+                      else IO.unit
+                    recordEffect *> askTerminalEffect
                   }
               }
           }
+
+      case "interrupted" =>
+        if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+          val now = System.currentTimeMillis()
+          nebflow.core.ask.AskGatewayServices.instance.traverse_(
+            _.registry.recordTerminal(
+              sessionId,
+              nebflow.core.ask.AskTerminalStatus.Cancelled,
+              endedAt = now
+            )
+          ) *>
+            underlying(
+              WsAskHandlers.askStatusJson(
+                sessionId,
+                status = "cancelled",
+                endedAt = now
+              )
+            ).handleError(_ => ())
+        else IO.unit
+
+      case "error" =>
+        if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+          val now = System.currentTimeMillis()
+          val reason = hc.downField("message").as[String].getOrElse("")
+          nebflow.core.ask.AskGatewayServices.instance.traverse_(
+            _.registry.recordTerminal(
+              sessionId,
+              nebflow.core.ask.AskTerminalStatus.Failed,
+              reason = reason,
+              endedAt = now
+            )
+          ) *>
+            underlying(
+              WsAskHandlers.askStatusJson(
+                sessionId,
+                status = "failed",
+                reason = reason,
+                endedAt = now
+              )
+            ).handleError(_ => ())
+        else IO.unit
 
       case "toolEnd" =>
         val label = hc.downField("label").as[String].getOrElse("")

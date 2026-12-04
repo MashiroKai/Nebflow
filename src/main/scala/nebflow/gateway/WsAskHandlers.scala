@@ -1,12 +1,22 @@
 package nebflow.gateway
 
-import cats.effect.IO
+import cats.effect.{Deferred, IO}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.actor.AgentCommand
 import nebflow.core.AskHandoffPort
-import nebflow.core.ask.{AskCooldown, AskGatewayServices, AskNoteSnapshot, AskNoteStore, AskNoteWrite, AskSessions}
+import nebflow.core.ask.{
+  AskCooldown,
+  AskGatewayServices,
+  AskNoteSnapshot,
+  AskNoteStore,
+  AskNoteWrite,
+  AskServices,
+  AskSessions
+}
+
+import scala.concurrent.duration.*
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * Canvas ask mode · WS 域（机制稿 §2/§3.3/§4/§7，实施批 2026-10-28）
@@ -28,6 +38,7 @@ private[gateway] object WsAskHandlers:
 
   val handlers: Map[String, WsDispatch.WsHandler] = Map(
     "askOpen" -> handleAskOpen,
+    "askStatusGet" -> handleAskStatusGet,
     "askQuestion" -> handleAskQuestion,
     "askHandoff" -> handleAskHandoff,
     "askReply" -> handleAskReply,
@@ -53,6 +64,129 @@ private[gateway] object WsAskHandlers:
         "message" -> message.asJson
       )
     )
+
+  // ── Ask live status reconciliation (AskSessions 终态 + Actor QueryAskStatus) ─
+
+  private[nebflow] def askStatusJson(
+    sid: String,
+    requestId: Option[String] = None,
+    exists: Boolean = true,
+    status: String = "idle",
+    running: Boolean = false,
+    queued: Boolean = false,
+    startedAt: Long = 0L,
+    lastActivityAt: Long = 0L,
+    endedAt: Long = 0L,
+    activity: String = "",
+    reason: String = "",
+    round: Int = 0,
+    resultPreview: String = ""
+  ): Json =
+    val base = Json.obj(
+      "type" -> "askStatus".asJson,
+      "sessionId" -> sid.asJson,
+      "exists" -> exists.asJson,
+      "status" -> status.asJson,
+      "running" -> running.asJson,
+      "queued" -> queued.asJson,
+      "startedAt" -> startedAt.asJson,
+      "lastActivityAt" -> lastActivityAt.asJson,
+      "endedAt" -> endedAt.asJson,
+      "activity" -> activity.asJson,
+      "reason" -> reason.asJson,
+      "round" -> round.asJson,
+      "resultAvailable" -> resultPreview.nonEmpty.asJson,
+      "resultPreview" -> resultPreview.take(160).asJson
+    )
+    requestId.filter(_.nonEmpty).fold(base)(rid => base.deepMerge(Json.obj("requestId" -> rid.asJson)))
+
+  private def queryActorStatus(
+    ctx: WsDispatchCtx,
+    sid: String
+  ): IO[Option[AgentCommand.AskActorStatus]] =
+    ctx.sharedResources.agentRegistry.get.flatMap { registry =>
+      registry.get(sid) match
+        case None => IO.pure(None)
+        case Some(rec) =>
+          Deferred[IO, AgentCommand.AskActorStatus].flatMap { d =>
+            (rec.ref ! AgentCommand.QueryAskStatus(d)) *>
+              d.get.map(Some(_)).timeoutTo(1500.millis, IO.pure(None))
+          }.handleError(_ => None)
+    }
+
+  private[nebflow] def resolveAskStatus(
+    ctx: WsDispatchCtx,
+    svc: AskServices,
+    sid: String,
+    requestId: Option[String] = None
+  ): IO[Json] =
+    svc.registry.byId(sid).flatMap {
+      case None =>
+        IO.pure(askStatusJson(sid, requestId = requestId, exists = false, status = "ended"))
+      case Some(binding) =>
+        (queryActorStatus(ctx, sid), svc.registry.terminalOf(sid)).tupled.map { case (actorOpt, termOpt) =>
+          actorOpt match
+            case Some(a) if a.running =>
+              askStatusJson(
+                sid,
+                requestId = requestId,
+                status = "running",
+                running = true,
+                startedAt = a.startedAt,
+                lastActivityAt = a.lastActivityAt,
+                activity = a.activity,
+                round = a.round
+              )
+            case Some(a) if a.queued =>
+              askStatusJson(
+                sid,
+                requestId = requestId,
+                status = "queued",
+                queued = true,
+                startedAt = a.startedAt,
+                lastActivityAt = a.lastActivityAt,
+                activity = a.activity,
+                round = a.round
+              )
+            case Some(a) if a.status == "failed" && a.reason.nonEmpty =>
+              askStatusJson(
+                sid,
+                requestId = requestId,
+                status = "failed",
+                reason = a.reason,
+                endedAt = termOpt.map(_.endedAt).getOrElse(a.lastActivityAt)
+              )
+            case _ =>
+              termOpt match
+                case Some(t) =>
+                  askStatusJson(
+                    sid,
+                    requestId = requestId,
+                    status = t.status.wire,
+                    reason = t.reason,
+                    endedAt = t.endedAt,
+                    resultPreview = t.resultPreview
+                  )
+                case None =>
+                  val _ = binding
+                  askStatusJson(sid, requestId = requestId, status = "idle")
+        }
+    }
+
+  private def handleAskStatusGet(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watch: ExplorerWatchSession
+  ): IO[Unit] =
+    val raw = WsDispatch.parsedJson(text)
+    val sid = raw.hcursor.downField("sessionId").as[String].getOrElse("")
+    val requestId = raw.hcursor.downField("requestId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    if !AskSessions.isAskSession(sid) then askError(wsSend, sid, "askStatusGet: invalid session id")
+    else
+      AskGatewayServices.instance match
+        case None => send(wsSend, askStatusJson(sid, requestId = requestId, exists = false, status = "ended"))
+        case Some(svc) => resolveAskStatus(ctx, svc, sid, requestId).flatMap(send(wsSend, _))
 
   // ── askOpen：绑定 + 冷却组装 + 历史回放 ──────────────────────────────────
 
@@ -133,6 +267,7 @@ private[gateway] object WsAskHandlers:
                   sid = binding.id
                   _ <- if mainSessionId.nonEmpty then svc.registry.refreshMainSession(sid, mainSessionId) else IO.unit
                   msgs <- sessionStore.getUiMessages(sid, 0, 200).map(_._1)
+                  statusSnap <- resolveAskStatus(ctx, svc, sid, None)
                   _ <- send(
                     wsSend,
                     withRequestId(
@@ -144,7 +279,8 @@ private[gateway] object WsAskHandlers:
                         "file" -> binding.file.asJson,
                         "fileName" -> binding.fileName.asJson,
                         "mailAddress" -> (nebflow.core.delegate.MailAddress.AskPrefix + sid).asJson,
-                        "messages" -> encodeTranscript(msgs).asJson
+                        "messages" -> encodeTranscript(msgs).asJson,
+                        "askStatus" -> statusSnap
                       )
                     )
                   )
@@ -177,6 +313,7 @@ private[gateway] object WsAskHandlers:
                 .assembleIfDue(sid, freshBinding)
                 .handleErrorWith(e => logger.warn(s"ask assemble failed (non-fatal,问答继续): ${e.getMessage}"))
               msgs <- sessionStore.getUiMessages(sid, 0, 200).map(_._1)
+              statusSnap <- resolveAskStatus(ctx, svc, sid, None)
               _ <- send(
                 wsSend,
                 withRequestId(
@@ -194,7 +331,8 @@ private[gateway] object WsAskHandlers:
                     // canvas-inline-diff-review：在列审阅态随回放下发（重载/换端后
                     // canvas 审阅页签重建；引擎为权威——服务端重启即清零，前端本
                     // 地态让位）。
-                    "review" -> encodePendingReview(sid)
+                    "review" -> encodePendingReview(sid),
+                    "askStatus" -> statusSnap
                   )
                 )
               )
