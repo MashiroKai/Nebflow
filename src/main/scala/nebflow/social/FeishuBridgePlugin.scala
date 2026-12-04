@@ -12,6 +12,7 @@ import nebflow.social.outbound.*
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 
+import scala.concurrent.duration.*
 import scala.util.Try
 
 /**
@@ -294,6 +295,7 @@ final class FeishuBridgePlugin(
   private[social] val ctxRef = cats.effect.Ref.unsafe[IO, Option[BridgeContext]](None)
   @volatile private var listener: Option[FeishuChannel.Listener] = None
   @volatile private var creds: Option[FeishuCredentials.Credential] = pinnedCreds
+
   /**
    * (feishu-guard 批, #4023) 最近一次 [[FeishuBridgePlugin.sync]] 触发的指纹守卫
    * 判定词 —— `match` / `mismatch` / `unknown`，由 [[FeishuBridgePlugin.guardFingerprint]]
@@ -303,6 +305,7 @@ final class FeishuBridgePlugin(
    * `unknown`、而运行期探针面答 `match` —— 没有这个字段，守卫的时机只能靠翻日志。
    */
   @volatile private[social] var guardVerdict: Option[String] = None
+
   /**
    * (feishu-guard 批, #4023) 长连接健康面的时钟：`connUpSince` = 当前这条 ws 是
    * 何时建立/重建的，`lastInboundAt` = 最近一次入站回调的时间（任何入站都算，
@@ -418,8 +421,7 @@ final class FeishuBridgePlugin(
    * 自己报错，唯一可观测事实是事件缺席，所以判据只能是静默时长，动作只能是重建。
    */
   private def startWatchdog: IO[Unit] =
-    (IO.sleep(healthProbeIntervalMillis) *> IO.defer(healthTick)).foreverM
-      .start
+    (IO.sleep(healthProbeIntervalMillis.millis) *> IO.defer(healthTick)).foreverM.start
       .flatMap(f => IO(watchdog.set(Some(f.cancel))))
 
   /** 一次健康探测。生产由 [[startWatchdog]] 驱动；spec 直接调用以获得确定性。 */

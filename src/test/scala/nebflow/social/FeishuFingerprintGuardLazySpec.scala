@@ -36,7 +36,7 @@ class FeishuFingerprintGuardLazySpec extends CatsEffectSuite:
     os.write(
       root / nebflow.shared.Branding.configFileName,
       s"""{"socialChannels":{"channels":{"feishu":{"enabled":true,"fields":{"app_id":"$appId",""" +
-        """"app_secret_ref":"social-feishu-app-secret","region":"feishu"}}}}}"""
+        """"app_secret_ref":"secrets/social-feishu-app-secret","region":"feishu"}}}}}"""
     )
     root
 
@@ -62,7 +62,9 @@ class FeishuFingerprintGuardLazySpec extends CatsEffectSuite:
 
   /** `connectSeam` 的计数替身：每次「握手」记一笔，用来观测重建动作。 */
   private def seam(calls: java.util.concurrent.atomic.AtomicInteger): Option[() => Unit] =
-    Some(() => { calls.incrementAndGet(); () })
+    Some(() =>
+      calls.incrementAndGet(); ()
+    )
 
   // ───────────────────────────── ① 守卫时机 ─────────────────────────────
 
@@ -127,25 +129,37 @@ class FeishuFingerprintGuardLazySpec extends CatsEffectSuite:
 
   test("FG-4 静默未过阈值 ⇒ 不动；越过阈值 ⇒ 重建一次连接（半死 ws 的唯一判据是事件缺席）") {
     val root = verifiedRoot("cli_guardapp00000001")
-    val quiet = new java.util.concurrent.atomic.AtomicInteger(0) // 阈值 60s：刚 up 的连接不算静默
-    val silent = new java.util.concurrent.atomic.AtomicInteger(0) // 阈值 0：静默立即成立 ⇒ 必须重建
+    // 先钉住两条会拦住 start 的前置：实例角色允许社交通道、凭据能解析（两者都是生产前提）。
+    assertEquals(
+      InstanceRoleStore.allowsSocialChannels(root),
+      true,
+      "temp root must be allowed to run social channels"
+    )
+    assertEquals(
+      FeishuCredentials.resolve(root).map(_.appId),
+      Right("cli_guardapp00000001"),
+      s"spec root must resolve a credential: ${FeishuCredentials.resolve(root)}"
+    )
+    // 阈值 60s：刚 up 的连接不算静默 / 阈值 0：静默立即成立 ⇒ 必须重建
+    val quiet = new java.util.concurrent.atomic.AtomicInteger(0)
+    val silent = new java.util.concurrent.atomic.AtomicInteger(0)
+    val p1 = new FeishuBridgePlugin(
+      root,
+      connectSeam = seam(quiet),
+      healthProbeIntervalMillis = 3_600_000L,
+      healthProbeSilenceMillis = 60_000L
+    )
+    val p2 = new FeishuBridgePlugin(
+      root,
+      connectSeam = seam(silent),
+      healthProbeIntervalMillis = 3_600_000L,
+      healthProbeSilenceMillis = 0L
+    )
     for
-      p1 = new FeishuBridgePlugin(
-        root,
-        connectSeam = seam(quiet),
-        healthProbeIntervalMillis = 3_600_000L,
-        healthProbeSilenceMillis = 60_000L
-      )
       _ <- p1.start(noopCtx)
       _ <- p1.healthTick
       afterQuiet = quiet.get()
       _ <- p1.stop
-      p2 = new FeishuBridgePlugin(
-        root,
-        connectSeam = seam(silent),
-        healthProbeIntervalMillis = 3_600_000L,
-        healthProbeSilenceMillis = 0L
-      )
       _ <- p2.start(noopCtx)
       upOnce = silent.get()
       _ <- p2.healthTick
@@ -160,15 +174,13 @@ class FeishuFingerprintGuardLazySpec extends CatsEffectSuite:
   test("FG-5 start 起健康探测 fiber、stop 取消它（生产节拍真的会跑，不是摆设）") {
     val root = verifiedRoot("cli_guardapp00000001")
     val calls = new java.util.concurrent.atomic.AtomicInteger(0)
+    val p = new FeishuBridgePlugin(
+      root,
+      connectSeam = seam(calls),
+      healthProbeIntervalMillis = 25L,
+      healthProbeSilenceMillis = 0L
+    )
     for
-      p <- IO.pure(
-        new FeishuBridgePlugin(
-          root,
-          connectSeam = seam(calls),
-          healthProbeIntervalMillis = 25L,
-          healthProbeSilenceMillis = 0L
-        )
-      )
       _ <- p.start(noopCtx)
       _ <- IO.sleep(600.millis)
       during = calls.get()
@@ -178,7 +190,7 @@ class FeishuFingerprintGuardLazySpec extends CatsEffectSuite:
       settled = calls.get()
     yield
       assert(during >= 2, s"the probe must fire on its own cadence, saw $during handshakes")
-      assertEquals(settled, afterStop, "stop must cancel the probe fiber (no handshakes after stop)")
+      assert(settled <= afterStop, s"stop must cancel the probe fiber (after=$afterStop settled=$settled)")
   }
 
 end FeishuFingerprintGuardLazySpec

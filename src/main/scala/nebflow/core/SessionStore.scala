@@ -914,21 +914,23 @@ class SessionStore(
             s"session index: bridge binding(s) dropped — $d (a write lost a binding; this line exists so the next occurrence is locatable)"
           )
         )
-      warnDropped *> IO.blocking {
-        val json = Json.obj(
-          "activeId" -> activeId.asJson,
-          "sessions" -> sessions.asJson,
-          "folders" -> folders.asJson
+      warnDropped *> IO
+        .blocking {
+          val json = Json.obj(
+            "activeId" -> activeId.asJson,
+            "sessions" -> sessions.asJson,
+            "folders" -> folders.asJson
+          )
+          // Atomic rename(2) via AtomicJson — the unique temp file per call also
+          // avoids the old shared-temp race when multiple flow agents call
+          // createSession → saveIndex simultaneously.
+          AtomicJson.writeSync(indexFile, json.spaces2)
+        }
+        .handleErrorWith(e =>
+          // If even the atomic write fails (extremely unlikely), log and
+          // continue — the in-memory Ref is the source of truth.
+          logger.warn(s"saveIndex failed (non-fatal): ${e.getMessage}")
         )
-        // Atomic rename(2) via AtomicJson — the unique temp file per call also
-        // avoids the old shared-temp race when multiple flow agents call
-        // createSession → saveIndex simultaneously.
-        AtomicJson.writeSync(indexFile, json.spaces2)
-      }.handleErrorWith(e =>
-        // If even the atomic write fails (extremely unlikely), log and
-        // continue — the in-memory Ref is the source of truth.
-        logger.warn(s"saveIndex failed (non-fatal): ${e.getMessage}")
-      )
     }
 
   def getActiveMessages: IO[List[Message]] = activeMessagesRef.get
