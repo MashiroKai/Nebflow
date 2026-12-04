@@ -43,6 +43,7 @@ import { bindComposerKeys } from './input/composer.js';
 import { sessionShowsNodeEntries } from './taskList.js';
 import { todoStore, TAG_COLOR_PRESETS, PRIORITY_COLORS, PRIORITY_LABEL_KEYS } from './todoStore.js';
 import { mountTodoTilesPanel } from './todoTilesPanel.js';
+import { createFab } from './components/createFab.js';
 import { sendWs, onMessage } from './ws.js';
 import { isAskRow, buildAskCardForRow, buildDecisionOption, decisionOptionLabel } from './askTodoQuestion.js';
 // 时间滚轮选择器（time-wheel-picker 实施批 2026-11-03，作者令 22:16/22:20）：
@@ -472,6 +473,10 @@ class TodoFace {
     this.capsule.append(this.capsuleDot, this.capsuleFaces);
     // 点击 = 展开；已展开时再点 = 收起（胶囊在浮层下方始终可点，作 toggle）
     this.capsule.addEventListener('click', () => {
+      if (document.body.classList.contains('mobile-layer')) {
+        document.dispatchEvent(new CustomEvent('nf:mobile-todo-summary-open'));
+        return;
+      }
       if (this.expanded) this.collapse(); else this.expand();
     });
 
@@ -505,6 +510,7 @@ class TodoFace {
     this.listScroll.appendChild(this.listInner);
     this._v2Panel = mountTodoTilesPanel(this.listInner, { onCollapse: () => this.collapse() });
     this.listWrap.appendChild(this.listScroll);
+    this.buildFab();
     // 2026-11-24: self-created reminder entrypoints are retired.
     this.buildUndoBar();
     this.footer = el('div', 'tfl-footer');
@@ -652,17 +658,15 @@ class TodoFace {
      档单源（该类同时是 Canvas 工具钮 / 页面壳返回钮 / ask 钮的基准类），不新造
      第二套按钮样式。桌面腿（34px 小钮）刻意零改动 —— 本批只动手机端两个页面。*/
   buildFab() {
-    const fab = el('button', 'tfl-fab-add' + (this.mobile ? ' g2-fab' : ''));
-    fab.type = 'button';
-    fab.title = t('todoface.fabAdd');
-    fab.setAttribute('aria-label', t('todoface.fabAdd'));
-    fab.appendChild(lucideIcon('plus'));
-    fab.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (!this.expanded) return;
-      this.startCreate();
+    const fab = createFab({
+      label: t('todoface.fabAdd'),
+      className: `tfl-fab-add capsule-todo-fab${this.mobile ? ' g2-fab' : ''}`,
+      onClick: () => {
+        if (!this.expanded) return;
+        this.startCreate();
+      },
     });
+    fab.appendChild(lucideIcon('plus'));
     this.fabAdd = fab;
     this.listWrap.appendChild(fab);
   }

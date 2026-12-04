@@ -368,6 +368,8 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   flex: 0 0 auto;
 }
 .set-btn-block { width: 100%; }
+.set-actions[hidden],
+.set-btn[hidden] { display: none; }
 
 /* 成组行为按钮：同一网格（同高、同宽、同左基线、同一间距）——等分列。 */
 .set-actions {

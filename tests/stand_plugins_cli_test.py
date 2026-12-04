@@ -282,6 +282,37 @@ class StandPluginsCliTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("list", r.stderr + r.stdout)
 
+    def test_list_engine_tools_json_and_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bu_dir = os.path.join(tmp, "plugins", "browser-use")
+            os.makedirs(bu_dir, exist_ok=True)
+            with open(os.path.join(bu_dir, "plugin.json"), "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                        "name": "browser-use",
+                        "version": "1.0.0",
+                        "description": "Browser automation",
+                        "extensions": {"org.nebflow/engine-tools": ["browser_open", "browser_click"]},
+                    },
+                    f,
+                )
+            r_json = self.run_cli("--data-root", tmp, "list", "--json")
+            self.assertEqual(r_json.returncode, 0, r_json.stderr)
+            out = json.loads(r_json.stdout)
+            by_name = {p["name"]: p for p in out["plugins"]}
+            self.assertIn("browser-use", by_name)
+            self.assertEqual(by_name["browser-use"]["engine_tools"], ["browser_open", "browser_click"])
+            self.assertEqual(by_name["browser-use"]["tools"], [])
+
+            r_txt = self.run_cli("--data-root", tmp, "list")
+            self.assertEqual(r_txt.returncode, 0, r_txt.stderr)
+            self.assertIn("engine_tools: browser_open, browser_click", r_txt.stdout)
+
+        r_alpha = self.run_cli("list", "--json")
+        alpha = {p["name"]: p for p in json.loads(r_alpha.stdout)["plugins"]}["alpha"]
+        self.assertEqual(alpha["engine_tools"], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
