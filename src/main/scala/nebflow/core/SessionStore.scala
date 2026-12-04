@@ -263,7 +263,7 @@ class SessionStore(
           quarantineEvidence(f, face, s"read: ${e.getMessage}")
           Nil
 
-  /** 旧档 ui.json 的 db 影子恢复读（C8）：影子面 Present ⇒ 全帧 UiMessage 列表。 */
+  /** 旧档 ui.json 的 db 影子恢复读（C8）：影子面 Present ⇒ 按卷序拼接后取最新窗口（MaxStoredUiMessages）。 */
   private def uiShadow(sessionId: String): IO[List[UiMessage]] =
     dbHandle match
       case Some(h) =>
@@ -271,18 +271,17 @@ class SessionStore(
           .map {
             case ReadResult.Present(sr) =>
               val frames = sr.records.flatMap(_.payload.as[UiMessage].toOption)
-              // 连续同帧折叠：跨实例（重启）影子基线是进程内的，新实例首刷可能把
-              // 已有帧重追一份——append-log 里相邻重复 = 重追工件，非新信息（已知
-              // 边界：全字段逐字相同且相邻的真实重复会被折叠，UI 语义无损）。
+              // 连续同帧折叠：跨实例（重启）或重试追加可能产生相邻重复帧，折叠后再取最新窗口。
               val collapsed = frames.foldLeft(List.empty[UiMessage]) { (acc, m) =>
                 if acc.lastOption.contains(m) then acc else acc :+ m
               }
+              val windowed = trimUiMessages(collapsed)
               if frames.nonEmpty then
                 logger.warnSync(
                   s"db-wiring(D-11): ui history for $sessionId recovered from db shadow " +
-                    s"(${collapsed.size} frame(s), ${frames.size - collapsed.size} re-append artifact(s) folded)"
+                    s"(${windowed.size} frame(s) retained of ${collapsed.size}, ${frames.size - collapsed.size} re-append artifact(s) folded)"
                 )
-              collapsed
+              windowed
             case ReadResult.Corrupt(kind, ev) =>
               logger.warnSync(
                 s"db-wiring(D-5): db ui shadow itself corrupt ($kind @ ${ev.getFileName}) — proceeding without shadow"
@@ -295,27 +294,26 @@ class SessionStore(
           )
       case None => IO.pure(Nil)
 
-  /** UI 帧写穿（C8）：只追加缓存增量（相对上次影子基线）；best-effort。 */
-  private def shadowUiAppend(sessionId: String, msgs: List[UiMessage]): IO[Unit] =
+  /** UI 帧写穿（C8）：把裁剪前入队的增量帧追加进影子流（真正 append-only）；best-effort。 */
+  private def shadowUiAppend(sessionId: String): IO[Unit] =
     dbHandle match
       case Some(h) =>
-        uiShadowBaseline.get.flatMap { base =>
-          val n = base.getOrElse(sessionId, 0)
-          val fresh = msgs.drop(n)
-          if fresh.isEmpty then IO.unit
-          else
-            fresh
-              .traverse_(m => h.appendMessage(sessionId, SessionEnvelope.StreamUi, m.asJson))
-              .void
-              .handleErrorWith(e =>
-                logger.warn(s"db-wiring(C8): ui shadow append failed for $sessionId: ${e.getMessage}")
-              )
-              *> uiShadowBaseline.set(base.updated(sessionId, msgs.size))
-        }
+        pendingUiShadow
+          .modify(m => (m - sessionId, m.getOrElse(sessionId, Nil)))
+          .flatMap { fresh =>
+            if fresh.isEmpty then IO.unit
+            else
+              fresh
+                .traverse_(m => h.appendMessage(sessionId, SessionEnvelope.StreamUi, m.asJson))
+                .void
+                .handleErrorWith(e =>
+                  logger.warn(s"db-wiring(C8): ui shadow append failed for $sessionId: ${e.getMessage}")
+                )
+          }
       case None => IO.unit
 
-  /** 影子追加基线（sessionId → 已影子化帧数；纯进程内，坏时重对齐即可）。 */
-  private val uiShadowBaseline: Ref[IO, Map[String, Int]] = Ref.unsafe(Map.empty)
+  /** 待写穿影子的增量帧队列（sessionId → 裁剪前新追加的 UiMessage 列表）。 */
+  private val pendingUiShadow: Ref[IO, Map[String, List[UiMessage]]] = Ref.unsafe(Map.empty)
 
   // (activeId, metas sorted by updatedAt desc, folders)
   private val indexRef: Ref[IO, (String, List[SessionMeta], List[Folder])] =
@@ -1369,7 +1367,7 @@ class SessionStore(
         agentName = sourceMeta.agentName,
         folderId = sourceMeta.folderId
       )
-      _ <- saveUiMessages(newMeta.id, sourceUi)
+      _ <- saveUiMessages(newMeta.id, sourceUi, shadowDelta = sourceUi)
       // Copy modelRef and bridges so the fork inherits the same configuration
       _ <- indexRef.update { case (activeId, sessions, folders) =>
         val updated = sessions.map(s =>
@@ -1761,7 +1759,7 @@ class SessionStore(
   def setSessionFromCloud(sessionId: String, messages: List[Message], uiMessages: List[UiMessage]): IO[Unit] =
     for
       _ <- saveSessionMessages(sessionId, messages)
-      _ <- saveUiMessages(sessionId, uiMessages)
+      _ <- saveUiMessages(sessionId, uiMessages, shadowDelta = uiMessages)
       _ <- indexRef.update { case (activeId, sessions, folders) =>
         val now = System.currentTimeMillis()
         val updated = sessions.map(s => if s.id == sessionId then s.copy(updatedAt = now) else s)
@@ -1837,7 +1835,8 @@ class SessionStore(
         loadUiMessages(sessionId).flatMap { localUi =>
           val mergedUi = mergeUiMessages(localUi, cloudUiMessages)
           val uiChanged = mergedUi.length != localUi.length
-          (if uiChanged then saveUiMessagesUnlocked(sessionId, mergedUi) else IO.unit).as((mergedUi, uiChanged))
+          (if uiChanged then saveUiMessagesUnlocked(sessionId, mergedUi, shadowDelta = mergedUi.drop(localUi.length))
+           else IO.unit).as((mergedUi, uiChanged))
         }
       })
       (mergedUi, uiChanged) = uiResult
@@ -1891,11 +1890,7 @@ class SessionStore(
           }.flatMap {
             case Right(msgs) => IO.pure(msgs)
             case Left(_) => uiShadow(id)
-          }.flatTap(msgs =>
-            // 影子基线随读面回填：跨实例（重启/新 SessionStore）从盘上 Present 值
-            // 续追 ⇒ 不把已影子化帧二次追加（幂等基线，非全量重写）。
-            uiShadowBaseline.update(_.updated(id, msgs.size))
-          ).flatTap(msgs => updateUiCache(id, msgs, dirty = false))
+          }.flatTap(msgs => updateUiCache(id, msgs, dirty = false))
       }
 
   /**
@@ -1926,20 +1921,28 @@ class SessionStore(
    */
   private def writeUiMessagesToDisk(id: String, msgs: List[UiMessage]): IO[Unit] =
     // db 接线第一阶（C8）：单点写穿影子（saveUiMessages 直写路与 scheduleFlush
-    // debounce 路都过这里）。基线增量追加 ⇒ 幂等；db 故障 WARN 不拦主写。
-    AtomicJson.write(uiFile(id), msgs.asJson.noSpaces) *> shadowUiAppend(id, msgs)
+    // debounce 路都过这里）。消费裁剪前入队的增量帧 ⇒ 真正 append-only；db 故障 WARN 不拦主写。
+    AtomicJson.write(uiFile(id), msgs.asJson.noSpaces) *> shadowUiAppend(id)
 
   /**
    * Eager cache update + immediate disk write. Used by paths that need the
    * write durable right away (fork, cloud sync, startup migration). The
    * debounced append path uses `updateUiCache` + `scheduleFlush` instead.
    */
-  private def saveUiMessagesUnlocked(id: String, msgs: List[UiMessage]): IO[Unit] =
-    (writeUiMessagesToDisk(id, msgs) *> updateUiCache(id, msgs, dirty = false) *>
+  private def saveUiMessagesUnlocked(
+    id: String,
+    msgs: List[UiMessage],
+    shadowDelta: List[UiMessage] = Nil
+  ): IO[Unit] =
+    val enqueueShadow =
+      if dbHandle.isDefined && shadowDelta.nonEmpty then
+        pendingUiShadow.update(m => m.updated(id, m.getOrElse(id, Nil) ++ shadowDelta))
+      else IO.unit
+    (enqueueShadow *> writeUiMessagesToDisk(id, msgs) *> updateUiCache(id, msgs, dirty = false) *>
       uiCacheState.update(_.clearDirty(id))).uncancelable
 
-  private def saveUiMessages(id: String, msgs: List[UiMessage]): IO[Unit] =
-    getAppendSemaphore(id).flatMap(_.permit.use(_ => saveUiMessagesUnlocked(id, msgs)))
+  private def saveUiMessages(id: String, msgs: List[UiMessage], shadowDelta: List[UiMessage] = Nil): IO[Unit] =
+    getAppendSemaphore(id).flatMap(_.permit.use(_ => saveUiMessagesUnlocked(id, msgs, shadowDelta)))
 
   // Per-session semaphore to serialize appendUiMessages (prevents TOCTOU race)
   private val appendSemaphores: Ref[IO, Map[String, Semaphore[IO]]] =
@@ -2014,11 +2017,15 @@ class SessionStore(
           // grows long.
           loadUiMessages(sessionId).flatMap { existing =>
             val combined = trimUiMessages(existing ++ sanitized)
+            val enqueueShadow =
+              if dbHandle.isDefined then
+                pendingUiShadow.update(m => m.updated(sessionId, m.getOrElse(sessionId, Nil) ++ sanitized))
+              else IO.unit
             // Eager cache update (keeps getHistoryPage coherent) marks the entry
             // dirty in the SAME atomic modify — that flag is also the eviction
             // pin, so the unflushed value can't be dropped before it lands on
             // disk. Then arm the debounced flush.
-            updateUiCache(sessionId, combined, dirty = true)
+            enqueueShadow *> updateUiCache(sessionId, combined, dirty = true)
           }
         }
       } *> scheduleFlush
@@ -2361,7 +2368,7 @@ class SessionStore(
       (IO.blocking {
         val f = uiFile(sessionId)
         if os.exists(f) then os.remove(f)
-      } *> uiCacheState.modify(st => (st.removeAll(sessionId), ()))).uncancelable
+      } *> uiCacheState.modify(st => (st.removeAll(sessionId), ())) *> pendingUiShadow.update(_ - sessionId)).uncancelable
     })
 
   /**

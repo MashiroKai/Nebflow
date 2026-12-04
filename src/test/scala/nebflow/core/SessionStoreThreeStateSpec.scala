@@ -176,4 +176,66 @@ class SessionStoreThreeStateSpec extends FunSuite:
     finally db.close()
     end try
 
+  test("C8: ui write-through shadow continues appending after MaxStoredUiMessages (1600) window is full"):
+    val home = os.temp.dir(prefix = "ss-shadow-full")
+    val dbRoot = Files.createTempDirectory("ss-shadow-full-db")
+    val db = Db.open(DbConfig(dataRoot = dbRoot)).unsafeRunSync()
+    try
+      val store = SessionStore(home / "sessions", home / "tasks", dbOverride = Some(db))
+      val batch1 = (1 to 1600).map(i => UiMessage.Ai(f"msg-$i%04d")).toList
+      val batch2 = (1601 to 1603).map(i => UiMessage.Ai(f"msg-$i%04d")).toList
+      val batch3 = (1604 to 1605).map(i => UiMessage.Ai(f"msg-$i%04d")).toList
+      val io = for
+        _ <- store.appendUiMessages("s-full", batch1)
+        _ <- store.flushPendingUiWrites
+        _ <- store.appendUiMessages("s-full", batch2)
+        _ <- store.appendUiMessages("s-full", batch3)
+        _ <- store.flushPendingUiWrites
+        shadow <- db.readSession("s-full", SessionEnvelope.StreamUi)
+        _ = shadow match
+          case ReadResult.Present(sr) =>
+            assertEquals(sr.records.size, 1605, "窗口满后新增消息必须继续落入 append-only 影子")
+            val lastText = sr.records.last.payload.as[UiMessage].toOption.collect { case ai: UiMessage.Ai => ai.text }
+            assertEquals(lastText, Some("msg-1605"))
+          case other => fail(s"影子面应 Present，got $other")
+        (uiMsgs, total, _, _) <- store.getUiMessages("s-full", 0, 2000)
+        _ = assertEquals(total, 1600)
+        _ = assertEquals(uiMsgs.headOption.collect { case ai: UiMessage.Ai => ai.text }, Some("msg-0006"))
+        _ = assertEquals(uiMsgs.lastOption.collect { case ai: UiMessage.Ai => ai.text }, Some("msg-1605"))
+      yield ()
+      io.unsafeRunSync()
+    finally db.close()
+    end try
+
+  test("C8: corrupt ui.json recovers latest MaxStoredUiMessages (1600) across multi-volume shards"):
+    val home = os.temp.dir(prefix = "ss-shadow-multi")
+    val dbRoot = Files.createTempDirectory("ss-shadow-multi-db")
+    // 小分片阈值（32 KiB）强制切出 ui.1.jsonl、ui.2.jsonl 多卷
+    val db = Db.open(DbConfig(dataRoot = dbRoot, shardMaxBytes = 32L * 1024)).unsafeRunSync()
+    try
+      val store = SessionStore(home / "sessions", home / "tasks", dbOverride = Some(db))
+      val batch1 = (1 to 1600).map(i => UiMessage.Ai(f"m-$i%04d")).toList
+      val batch2 = (1601 to 1700).map(i => UiMessage.Ai(f"m-$i%04d")).toList
+      val io = for
+        _ <- store.appendUiMessages("s-multi", batch1)
+        _ <- store.flushPendingUiWrites
+        _ <- store.appendUiMessages("s-multi", batch2)
+        _ <- store.flushPendingUiWrites
+        shardFiles = os.list(os.Path(dbRoot) / "sessions" / "s-multi").filter(p =>
+          p.last.startsWith("ui.") && p.last.endsWith(".jsonl")
+        )
+        _ = assert(shardFiles.size >= 2, s"应产生多卷 ui.N.jsonl，实际=${shardFiles.map(_.last).mkString(",")}")
+        // 模拟蓝屏全 NUL 损坏
+        _ = os.write.over(home / "sessions" / "s-multi.ui.json", "\u0000" * 1024)
+        store2 = SessionStore(home / "sessions", home / "tasks", dbOverride = Some(db))
+        (recovered, total, _, _) <- store2.getUiMessages("s-multi", 0, 2000)
+        _ = assertEquals(total, 1600, "多卷影子恢复必须取最新 MaxStoredUiMessages=1600 条")
+        _ = assertEquals(recovered.headOption.collect { case ai: UiMessage.Ai => ai.text }, Some("m-0101"))
+        _ = assertEquals(recovered.lastOption.collect { case ai: UiMessage.Ai => ai.text }, Some("m-1700"))
+        _ = assert(corruptNames(home / "sessions").exists(_.startsWith("s-multi.ui.json.corrupt-")))
+      yield ()
+      io.unsafeRunSync()
+    finally db.close()
+    end try
+
 end SessionStoreThreeStateSpec
