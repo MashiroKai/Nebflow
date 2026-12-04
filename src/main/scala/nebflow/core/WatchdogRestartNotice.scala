@@ -114,7 +114,8 @@ object WatchdogRestartNotice:
         val line = formatSummaryLine(record, actualNewPid)
         logger.info(line) *> {
           if rootSessionId.trim.isEmpty then
-            logger.warn("Root session id is empty; watchdog restart notice logged only")
+            logger
+              .warn("Root session id is empty; watchdog restart notice logged only")
               .as(Some(record))
           else
             notifyRoot(rootSessionId, formatRootPrompt(record, actualNewPid))
