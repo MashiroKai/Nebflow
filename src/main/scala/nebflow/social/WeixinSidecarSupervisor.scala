@@ -534,6 +534,16 @@ object WeixinSidecarSupervisor:
       .orElse(nodeEnv.map(_.trim).filter(_.nonEmpty))
       .getOrElse("node")
 
+  /** Resolve non-MSI sidecar beside the running jar, then STAND_HOME, then cwd. */
+  private[social] def defaultScriptStarts: Seq[os.Path] =
+    val jarDir = Try {
+      val location = getClass.getProtectionDomain.getCodeSource.getLocation.toURI
+      val path = os.Path(java.nio.file.Paths.get(location))
+      if os.isFile(path) then path / os.up else path
+    }.toOption
+    val standHome = sys.env.get("STAND_HOME").filter(_.trim.nonEmpty).map(os.Path(_))
+    (jarDir.toSeq ++ standHome.toSeq ++ Seq(Try(os.pwd).toOption).flatten).distinct
+
   /**
    * Arm-time config resolution. `Left` reasons are stand-downs (loud, logged
    * by the caller): the spawn face is Windows-only; the gateway port must be
@@ -551,10 +561,7 @@ object WeixinSidecarSupervisor:
     /** Env twin of the state-dir seam (a forked/isolated engine launch can
       * set an env where it cannot forward a -D; production sets neither). */
     stateDirEnv: Option[String] = sys.env.get("WEIXIN_SIDECAR_STATE_DIR"),
-    scriptStarts: Seq[os.Path] = Seq(
-      Try(os.Path(sys.props("user.dir"), os.pwd)).toOption,
-      Some(os.pwd)
-    ).flatten
+    scriptStarts: Seq[os.Path] = defaultScriptStarts
   ): Either[String, Config] =
     if !osName.toLowerCase.contains("win") then
       Left(s"spawn face is Windows-only (os=$osName) — standing down (no spawn, shim untouched)")
@@ -567,7 +574,8 @@ object WeixinSidecarSupervisor:
           val script = bundled.map(_._2).orElse(resolveShimScript(scriptStarts*))
           script match
             case None =>
-              Left(s"shim script tools/weixin-sidecar/shim.mjs not discoverable from ${scriptStarts.mkString(", ")} — standing down")
+              val attempted = scriptStarts.map(p => (p / "tools" / "weixin-sidecar" / "shim.mjs").toString)
+              Left(s"shim script tools/weixin-sidecar/shim.mjs not found; searched ${attempted.mkString(", ")} — standing down")
             case Some(resolvedScript) =>
               Right(
                 Config(

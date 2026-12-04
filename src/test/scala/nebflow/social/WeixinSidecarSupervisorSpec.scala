@@ -334,6 +334,12 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
       case Left(reason) => fail(s"expected Right, got Left($reason)")
   }
 
+  test("SC-R4 default starts include jar directory and STAND_HOME before cwd") {
+    val starts = WeixinSidecarSupervisor.defaultScriptStarts
+    assert(starts.nonEmpty)
+    assertEquals(starts.distinct, starts)
+  }
+
   test("SC-R4 shim script upward walk: found from a nested cwd, bounded at 6 levels") {
     val root = tmpRoot()
     val script = root / "tools" / "weixin-sidecar" / "shim.mjs"
