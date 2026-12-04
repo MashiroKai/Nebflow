@@ -31,9 +31,24 @@ object DeliveryMergeCoordinator:
     policyVersion: Int
   )
   final case class Result(status: String, mergeSha: Option[String], detail: String, conflictFiles: List[String] = Nil)
+  private final case class Receipt(taskId: String, worktreeId: String, sourceSha: String)
 
   private def matches(branch: String, patterns: List[String]): Boolean =
     patterns.exists(p => branch == p || (p.endsWith("*") && branch.startsWith(p.dropRight(1))))
+
+  private def readReceipts(path: Path): Set[Receipt] =
+    if !Files.isRegularFile(path) then Set.empty
+    else
+      Files.readAllLines(path, StandardCharsets.UTF_8).toArray.toList.flatMap { raw =>
+        val line = raw.toString
+        decode[Json](line).toOption.flatMap { row =>
+          for
+            task <- row.hcursor.get[String]("taskId").toOption
+            worktree <- row.hcursor.get[String]("worktreeId").toOption
+            sha <- row.hcursor.get[String]("sourceSha").toOption
+          yield Receipt(task, worktree, sha)
+        }
+      }.toSet
 
   private def git(root: Path, args: List[String]): Either[String, String] =
     try
@@ -69,13 +84,7 @@ object DeliveryMergeCoordinator:
       case Left(reason) => return Result("rejected", None, reason)
       case Right(sha) => sha
     if sourceSha != event.sourceSha then return Result("rejected", None, "source SHA changed; re-accept current delivery")
-    val prior = Try(Files.readAllLines(eventsFile, StandardCharsets.UTF_8)).toOption.toList.flatten.exists { line =>
-      decode[Json](line).toOption.exists { row =>
-        row.hcursor.get[String]("taskId").toOption.contains(event.taskId) &&
-        row.hcursor.get[String]("worktreeId").toOption.contains(event.worktreeId) &&
-        row.hcursor.get[String]("sourceSha").toOption.contains(event.sourceSha)
-      }
-    }
+    val prior = readReceipts(eventsFile).contains(Receipt(event.taskId, event.worktreeId, event.sourceSha))
     if prior then return Result("already_accepted", None, "idempotent delivery receipt already exists")
     val gateBaseline = git(root, List("rev-parse", "--verify", s"refs/heads/$target^{commit}")).toOption.getOrElse("")
     val baseSha = git(root, List("rev-parse", "--verify", s"refs/heads/$target^{commit}")) match
@@ -133,8 +142,12 @@ object DeliveryMergeCoordinator:
       event.taskId, event.worktreeId, event.project, sourceSha, branch, target, event.acceptedBy, policy.version,
       policy.gateTier, gateResult, baseSha, Some(mergeSha), "merged", Nil
     )
-    if stored.isLeft then return Result("ledger_failed", None, stored.left.toOption.map(_.getMessage).getOrElse("task history append failed"))
     Files.createDirectories(eventsFile.getParent)
     Files.writeString(registryFile, Json.fromJsonObject(registry.add("merge_commit", mergeSha.asJson).add("merge_target", target.asJson).add("merge_source_tip", sourceSha.asJson).add("merge_completed_at", Instant.now().toString.asJson)).noSpaces, StandardCharsets.UTF_8)
     Files.writeString(eventsFile, receipt.noSpaces + "\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
-    Result("merged", Some(mergeSha), receipt.noSpaces)
+    val stored = TaskLedgerStore.open().recordDeliveryAcceptedSync(
+      event.taskId, event.worktreeId, event.project, sourceSha, branch, target, event.acceptedBy, policy.version,
+      policy.gateTier, gateResult, baseSha, Some(mergeSha), "merged", Nil
+    )
+    if stored.isLeft then Result("merged_ledger_pending", Some(mergeSha), stored.left.toOption.map(_.getMessage).getOrElse("task history append failed"))
+    else Result("merged", Some(mergeSha), receipt.noSpaces)
