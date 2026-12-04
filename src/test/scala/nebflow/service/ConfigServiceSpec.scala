@@ -604,6 +604,27 @@ class ConfigServiceSpec extends FunSuite:
     assert(!onDisk.contains("sk-test"), "the stored key stays externalised (secret-ref), never plaintext")
   }
 
+  test("keep-warm toggle write persists mode while preserving unrelated cache settings") {
+    val path = PathUtil.dataRoot / nebflow.shared.Branding.configFileName
+    os.write.over(
+      path,
+      """{"cacheGovernance":{"pricingByModel":[],"keepWarm":{"mode":"shadow"},"coldPreCompact":{"enabled":false}},"other":true}"""
+    )
+    ConfigService.setKeepWarmEnabled(true).unsafeRunSync()
+    val on = parse(os.read(path)).toOption.get
+    assertEquals(
+      on.hcursor.downField("cacheGovernance").downField("keepWarm").get[String]("mode").toOption,
+      Some("active")
+    )
+    assertEquals(on.hcursor.downField("other").as[Boolean].toOption, Some(true))
+    ConfigService.setKeepWarmEnabled(false).unsafeRunSync()
+    val off = parse(os.read(path)).toOption.get
+    assertEquals(
+      off.hcursor.downField("cacheGovernance").downField("keepWarm").get[String]("mode").toOption,
+      Some("shadow")
+    )
+  }
+
   // ── cfgwrite ⑤（2026-12-01）：prune 配额不数写残迹 tmp ─────────────────────
   //
   // 缺陷形态（rev2 报告 ③-1，隔离 home 实测）：快照失败的 tmp 名形
