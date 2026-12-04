@@ -536,13 +536,21 @@ object WeixinSidecarSupervisor:
 
   /** Resolve non-MSI sidecar beside the running jar, then STAND_HOME, then cwd. */
   private[social] def defaultScriptStarts: Seq[os.Path] =
-    val jarDir = Try {
-      val location = getClass.getProtectionDomain.getCodeSource.getLocation.toURI
-      val path = os.Path(java.nio.file.Paths.get(location))
-      if os.isFile(path) then path / os.up else path
-    }.toOption
-    val standHome = sys.env.get("STAND_HOME").filter(_.trim.nonEmpty).map(os.Path(_))
-    (jarDir.toSeq ++ standHome.toSeq ++ Seq(Try(os.pwd).toOption).flatten).distinct
+    scriptStartsFrom(
+      Try {
+        val location = getClass.getProtectionDomain.getCodeSource.getLocation.toURI
+        val path = os.Path(java.nio.file.Paths.get(location))
+        if os.isFile(path) then path / os.up else path
+      }.toOption,
+      sys.env.get("STAND_HOME").filter(_.trim.nonEmpty).map(os.Path(_)),
+      Try(os.pwd).toOption
+    )
+
+  private[social] def scriptStartsFrom(
+    jarDir: Option[os.Path],
+    standHome: Option[os.Path],
+    cwd: Option[os.Path]
+  ): Seq[os.Path] = (jarDir.toSeq ++ standHome.toSeq ++ cwd.toSeq).distinct
 
   /**
    * Arm-time config resolution. `Left` reasons are stand-downs (loud, logged
@@ -577,6 +585,9 @@ object WeixinSidecarSupervisor:
               val attempted = scriptStarts.map(p => (p / "tools" / "weixin-sidecar" / "shim.mjs").toString)
               Left(s"shim script tools/weixin-sidecar/shim.mjs not found; searched ${attempted.mkString(", ")} — standing down")
             case Some(resolvedScript) =>
+              logger.infoSync(
+                s"sidecar supervisor: resolved shim script ${resolvedScript.toNIO.toAbsolutePath.normalize()}"
+              )
               Right(
                 Config(
                   port = port,

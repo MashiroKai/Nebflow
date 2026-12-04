@@ -334,10 +334,69 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
       case Left(reason) => fail(s"expected Right, got Left($reason)")
   }
 
-  test("SC-R4 default starts include jar directory and STAND_HOME before cwd") {
-    val starts = WeixinSidecarSupervisor.defaultScriptStarts
-    assert(starts.nonEmpty)
-    assertEquals(starts.distinct, starts)
+  test("SC-R4a resolves shim from jar directory irrespective of cwd") {
+    val jarDir = tmpRoot()
+    val cwd = tmpRoot()
+    val expected = jarDir / "tools" / "weixin-sidecar" / "shim.mjs"
+    Files.createDirectories(expected.toNIO.getParent)
+    Files.write(expected.toNIO, Array.emptyByteArray)
+    assertEquals(
+      WeixinSidecarSupervisor.resolveShimScript(
+        WeixinSidecarSupervisor.scriptStartsFrom(Some(jarDir), None, Some(cwd))*
+      ),
+      Some(expected)
+    )
+  }
+
+  test("SC-R4b falls back to STAND_HOME when jar directory has no shim") {
+    val jarDir = tmpRoot()
+    val standHome = tmpRoot()
+    val cwd = tmpRoot()
+    val expected = standHome / "tools" / "weixin-sidecar" / "shim.mjs"
+    Files.createDirectories(expected.toNIO.getParent)
+    Files.write(expected.toNIO, Array.emptyByteArray)
+    assertEquals(
+      WeixinSidecarSupervisor.resolveShimScript(
+        WeixinSidecarSupervisor.scriptStartsFrom(Some(jarDir), Some(standHome), Some(cwd))*
+      ),
+      Some(expected)
+    )
+  }
+
+  test("SC-R4c falls back to cwd when jar directory and STAND_HOME have no shim") {
+    val jarDir = tmpRoot()
+    val cwd = tmpRoot()
+    val expected = cwd / "tools" / "weixin-sidecar" / "shim.mjs"
+    Files.createDirectories(expected.toNIO.getParent)
+    Files.write(expected.toNIO, Array.emptyByteArray)
+    assertEquals(
+      WeixinSidecarSupervisor.resolveShimScript(
+        WeixinSidecarSupervisor.scriptStartsFrom(Some(jarDir), None, Some(cwd))*
+      ),
+      Some(expected)
+    )
+  }
+
+  test("SC-R4 default starts are ordered jar directory, STAND_HOME, cwd") {
+    val starts = WeixinSidecarSupervisor.scriptStartsFrom(
+      Some(os.Path("D:/jar")),
+      Some(os.Path("D:/home")),
+      Some(os.Path("D:/cwd"))
+    )
+    assertEquals(starts, Seq(os.Path("D:/jar"), os.Path("D:/home"), os.Path("D:/cwd")))
+  }
+
+  test("SC-R4d missing shim diagnosis lists absolute candidate paths") {
+    val starts = Seq(tmpRoot(), tmpRoot())
+    val result = WeixinSidecarSupervisor.resolveConfig(
+      tmpRoot(),
+      Some(16138),
+      osName = "Windows 11",
+      gatewayPortProp = None,
+      scriptStarts = starts
+    )
+    val reason = result.fold(identity, _ => fail("expected missing shim resolution failure"))
+    starts.foreach(p => assert(reason.contains((p / "tools" / "weixin-sidecar" / "shim.mjs").toString)))
   }
 
   test("SC-R4 shim script upward walk: found from a nested cwd, bounded at 6 levels") {
