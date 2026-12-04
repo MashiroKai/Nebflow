@@ -9,6 +9,9 @@ const shots = process.env.FAV_SLOT_SHOTS || join(primary, '.stand/tmp/favorites-
 mkdirSync(shots, { recursive: true });
 const samples = ['很长的中文收藏标题用于检验换行完整显示'.repeat(5), 'VeryLongUnbrokenEnglishWord'.repeat(8), '/long/path/'.repeat(22), '1234567890'.repeat(22), '😀🧭📚🌈'.repeat(20), '中文English123😀'.repeat(12), '短'];
 const boot = { config: { llm: { providers: {} }, features: {} }, sessionId: 'slot-text', messages: [] };
+/** 滚动后等两帧再测几何（门禁修稳 #4022：直接改 scrollTop 后立刻读 rect 会读到
+ *  滚动前的布局快照，负载高时更明显——条件等待的是「布局已按新滚动位置重排」。 */
+const nextFrames = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 
 const { browser } = await launchBrowser(loadPlaywright().mod);
 async function measure(page, root) {
@@ -172,6 +175,7 @@ try {
           assert(Math.abs(await s.page.locator('#sidebar').evaluate(el=>el.getBoundingClientRect().width)-sidebarWidth)<1);
           for(const position of [0,0.5,1]) {
             await s.page.locator(`${root} .cfp-row`).first().evaluate((el,p)=>{const body=function(el){for(let p=el.parentElement;p;p=p.parentElement)if(p.scrollHeight>p.clientHeight)return p;throw new Error('favorites row has no scrollable ancestor');}(el);body.scrollTop=(body.scrollHeight-body.clientHeight)*p;},position);
+            await nextFrames(s.page);
             const measured=await measure(s.page,root); assertText(measured); assertNoOverlap(measured);
             const row=s.page.locator(`${root} .cfp-row`).nth(position===0?0:position===1?8:4);
             for(const [title,path] of [['a'.repeat(150),'/short.md'],['中文标题'.repeat(8),'/'+ 'p'.repeat(63)],['English name','/'+ 'p'.repeat(127)]]) {
@@ -206,6 +210,7 @@ try {
       }
       for (const position of [0,0.5,1]) {
         await s.page.locator(`${root} .cfp-row`).first().evaluate((el,p)=>{const body=function(el){for(let p=el.parentElement;p;p=p.parentElement)if(p.scrollHeight>p.clientHeight)return p;throw new Error('favorites row has no scrollable ancestor');}(el);body.scrollTop=(body.scrollHeight-body.clientHeight)*p;},position);
+        await nextFrames(s.page);
         const result=await measure(s.page,root); assertText(result); assertNoOverlap(result);
       }
       if(width===1280 || width===375 || width===390) {
@@ -343,7 +348,16 @@ try {
       await s.boot(boot); await s.page.evaluate(async()=>{const m=await import('/js/activityBar.js');m.enableFriendPanels();m.showSidePanel('files');});
       await s.page.locator('#explorer-tree .explorer-empty').waitFor({state:'attached'});
       console.log('EMPTY-DIAG',JSON.stringify(await s.page.evaluate(()=>({sent:window.__wsSent.filter(f=>f.type==='listDir'),chain:(()=>{let a=document.querySelector('#explorer-tree .explorer-empty'),out=[];while(a){let s=getComputedStyle(a),r=a.getBoundingClientRect();out.push({tag:a.tagName,id:a.id,cls:String(a.className),display:s.display,visibility:s.visibility,width:r.width,height:r.height});a=a.parentElement;}return out;})()}))));
-      await s.page.locator('#explorer-tree .explorer-empty').waitFor({state:'visible',timeout:1500});
+      // 条件等待空态真正上屏（宽高非零）。门禁修稳 #4022：这里原先对 visible 只给 1.5s，
+      // 而「可见」取决于 MockWS 的 dirListing 往返 + 渲染帧——整档尾端（两百多次会话、
+      // 同步磁盘读）时 1.5s 预算本身就是随机红源。等的是同一个状态，断言一字未改。
+      await s.page.waitForFunction(() => {
+        const el = document.querySelector('#explorer-tree .explorer-empty');
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        const st = getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
+      }, undefined, { timeout: 15000 });
       const emptyLabel=s.page.locator('#explorer-tree .explorer-empty');
       const originalFileEmpty=await emptyLabel.textContent();
       for(const sample of samples.slice(0,3)) {
