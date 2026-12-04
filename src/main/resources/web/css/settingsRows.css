@@ -59,19 +59,22 @@ body.mobile-layer #settings-content.rules-ask-open #model-rules-section-body { p
 @media (prefers-color-scheme: dark) { .mr-svg-node rect { fill: rgb(var(--sapphire) / 0.32); } }
 .mr-viewtabs, .mr-actions, .mr-hunk { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
 .mr-left { position: relative; }
-.mp-mode-footer { order: 6; flex-shrink: 0; position: sticky; bottom: 0; z-index: 12; display: flex; align-items: center; gap: var(--ds-space-2); min-height: var(--set-row-h); padding: var(--ds-space-2); background: var(--ds-surface); border-radius: var(--ds-radius-card-md); }
-body.mobile-layer .mp-mode-footer { position: fixed; bottom: var(--mobile-scroll-end); left: var(--ds-space-4); right: var(--ds-space-4); }
+.mp-mode-footer { order: 6; flex-shrink: 0; position: sticky; bottom: var(--ds-space-3, 12px); align-self: center; width: max-content; z-index: 12; display: flex; align-items: center; gap: var(--ds-space-2); padding: var(--ds-space-1) var(--ds-space-1h); border-radius: var(--cv-radius-pill, 999px); box-shadow: var(--cv-shadow); }
+.mp-mode-footer:not(:has(button)) { display: none; }
+.mp-mode-footer::before { content: ''; position: absolute; inset: 0 10%; background: linear-gradient(90deg, transparent 10%, var(--sapphire-refraction) 50%, transparent 90%) top / 100% 1px no-repeat; pointer-events: none; }
+body.mobile-layer .mp-mode-footer { position: fixed; bottom: var(--mobile-scroll-end); left: 0; right: 0; margin-inline: auto; }
 /* 主操作顶部条（作者令 2026-11-27，「使用此配置的按钮应该放在顶部」）：本节第一件，
    标签在左、开关在右；卡题行在卡外独立成行，390 档不挤压标题、不与返回/关闭钮重叠。 */
 .mp-mode-top { display: flex; align-items: center; gap: var(--ds-space-2); }
 .mp-mode-top-label { white-space: nowrap; margin-inline-end: auto; color: var(--color-text); }
-.mp-mode-footer-left { margin-right: auto; }
 .mp-mode-footer-left, .mp-mode-footer-right { display: flex; align-items: center; }
 .mp-mode-active::after { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-inline-start: 6px; }
-.rules-footer-source { position: static !important; width: var(--cv-size-circle-lg, 40px); height: var(--cv-size-circle-lg, 40px); display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--color-border); color: var(--color-text); background: transparent; cursor: pointer; }
+.rules-footer-source { position: static !important; width: var(--ask-fab-size, var(--cv-size-circle, 40px)); height: var(--ask-fab-size, var(--cv-size-circle, 40px)); display: grid; place-items: center; border-radius: var(--ds-radius-pill, 999px); border: 1px solid var(--glass-border); color: var(--color-text); background: var(--nf-glass-bg); box-shadow: var(--btn-shadow); cursor: pointer; }
+.rules-footer-source:focus-visible, .rules-footer-ask:focus-visible { outline: 2px solid rgb(var(--sapphire)); outline-offset: 2px; }
 .rules-footer-ask { position: static !important; }
 .mr-ask-entry .rules-ask-fab { position: absolute; z-index: 12; }
 .mr-ask-host .ask-dock { position: absolute; z-index: 11; right: auto; bottom: auto; transform: none; width: var(--mr-ask-width); max-height: var(--mr-ask-max-height); overflow-y: auto; }
+body.mobile-layer .rules-footer-source { width: var(--ds-hit-tap-lg, 48px); height: var(--ds-hit-tap-lg, 48px); }
 body.mobile-layer .rules-footer-ask { --ask-fab-size: 48px; }
 body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
 /* Keep the shared Canvas chat glyph in both rule-panel states. */
