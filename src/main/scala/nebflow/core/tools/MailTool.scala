@@ -1533,6 +1533,7 @@ Delivery follows recipient state (there is no delivery parameter to set):
         case nebflow.core.mail.SessionMailbox.MailResult.Failed(error) =>
           Left(ToolError(s"Could not persist the supplement: $error"))
         case _ =>
+          recordDelegateDirectiveNote(id, None, message, "queued-mailbox")
           // llm-silent-recovery 批（2026-12-02 · 作者设计令）：文案如实——两条语境
           // 分叉。押闸面（仍冻结/仍押闸）= 真停摆，手工恢复话术保留；拒收面（门
           // 判「不在 delegate-error 冻结态」）= 会话多半已自动续跑（静默自恢复），
@@ -1710,7 +1711,10 @@ Delivery follows recipient state (there is no delivery parameter to set):
                           .filter(_.nonEmpty)
                           .map(call => s"mail:${ctx.sessionId.getOrElse("")}:$call")
                       )) *>
-                        IO.blocking(DelegateRegistry.clearStandby(id)).void *>
+                        IO.blocking {
+                          DelegateRegistry.clearStandby(id)
+                          recordDelegateDirectiveNote(id, record.taskId, message, "live")
+                        }.void *>
                         nebflow.core.UsageTracker
                           .record("mail", ctx.sessionId.getOrElse(""))
                           .as(
@@ -1832,11 +1836,11 @@ $message"""
             scala.util.Try {
               val ledger = TaskLedgerStore.open()
               ledger.recordEvidenceSync(tid, delegateAddress = Some(s"delegate:${out.delegateId}"))
-              ledger.appendNoteSync(
-                tid,
-                s"Mail supplement → resumed IN PLACE (same session ${out.delegateId}, transcript ${out.transcriptMessages} msgs appended)",
-                from = TaskLedgerHistory.Origins.Nebula,
-                actor = TaskLedgerHistory.Actors.Nebula
+              recordDelegateDirectiveNote(
+                out.delegateId,
+                Some(tid),
+                message,
+                s"resumed-in-place, transcript ${out.transcriptMessages} msgs"
               )
             }
           }
@@ -2679,4 +2683,38 @@ $message"""
   //     —— 团队信箱归属面随团队退役消失；`flowMail` 帧在本仓前端零 handler
   //     （ws.js 自述 2026-09-05 移除），生产者删除后该帧不再产生。
   // 判定与依据见 reports-evidence/team-feature-deletion/stage3/README.md §Mail。
+  /** 审核意见 #5：Mail 下达给 delegate 的正文原文直写进任务 note；超长截断并落盘全路径。 */
+  val DelegateDirectiveInlineMaxChars: Int = 1200
+
+  def recordDelegateDirectiveNote(
+    delegateId: String,
+    taskIdOpt: Option[String],
+    rawMessage: String,
+    deliveryMode: String
+  ): Unit =
+    val trimmed = rawMessage.trim
+    if trimmed.nonEmpty then
+      val resolvedTid = taskIdOpt.orElse(DelegateRegistry.find(delegateId).flatMap(_.taskId))
+      resolvedTid.foreach { tid =>
+        scala.util.Try {
+          val noteBody =
+            if rawMessage.length <= DelegateDirectiveInlineMaxChars then
+              s"Mail directive → $delegateId ($deliveryMode):\n$rawMessage"
+            else
+              val safeDid = delegateId.replaceAll("[^a-zA-Z0-9_-]", "_")
+              val fullFile =
+                PathUtil.dataRoot / "mail-notes" / s"task-$tid-$safeDid-${System.currentTimeMillis()}.txt"
+              os.write.over(fullFile, rawMessage, createFolders = true)
+              s"Mail directive → $delegateId ($deliveryMode, ${rawMessage.length} chars, truncated; full text: $fullFile):\n${rawMessage.take(DelegateDirectiveInlineMaxChars)}..."
+          TaskLedgerStore
+            .open()
+            .appendNoteSync(
+              tid,
+              noteBody,
+              from = TaskLedgerHistory.Origins.Nebula,
+              actor = TaskLedgerHistory.Actors.Nebula
+            )
+        }
+      }
+
 end MailTool

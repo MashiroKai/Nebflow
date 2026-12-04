@@ -717,4 +717,29 @@ class TaskLedgerStoreSpec extends FunSuite:
     assertEquals(probeLines.size, 1, "second probe within throttle window must be suppressed")
   }
 
+  test("review #5: MailTool.recordDelegateDirectiveNote records verbatim body and writes full file when overlong") {
+    reset()
+    val s = store
+    val tid = s.createSyncReturningId("mail directive target").toOption.get
+
+    // Short verbatim message
+    val shortMsg = "裁定：阶段一必须先统一 owner 到 assignee，不要新增重叠字段。"
+    nebflow.core.tools.MailTool.recordDelegateDirectiveNote("del-short", Some(tid), shortMsg, "live")
+
+    // Overlong verbatim message (> 1200 chars) -> truncated inline + full text file on disk
+    val longMsg = "长裁定正文：" + ("A" * 1400) + "【末尾标记】"
+    nebflow.core.tools.MailTool.recordDelegateDirectiveNote("del-long", Some(tid), longMsg, "live")
+
+    val hist = TaskLedgerHistory.open().readFor(tid, 10, TaskLedgerHistory.isNoteEvent)
+    assertEquals(hist.events.size, 2)
+    assert(hist.events(0).text.exists(_.contains(shortMsg)), "short Mail body must be verbatim in note")
+    val longNote = hist.events(1).text.getOrElse("")
+    assert(longNote.contains("truncated; full text:"), s"long note should reference disk path: $longNote")
+    val pathLine = longNote.linesIterator.next()
+    val pathStr = pathLine.split("full text: ").last.stripSuffix("):")
+    val fullPath = os.Path(pathStr)
+    assert(os.exists(fullPath), s"full Mail directive file should exist at $fullPath")
+    assertEquals(os.read(fullPath), longMsg)
+  }
+
 end TaskLedgerStoreSpec
