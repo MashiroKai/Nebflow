@@ -96,16 +96,24 @@ const FILE_CONTENTS = new Map([
   ['/tmp/cr-fixture/bravo.md', { content: '# bravo\n\nbravo body\n', itemType: 'markdown' }],
   ['/tmp/cr-fixture/charlie.md', { content: '# charlie\n\ncharlie body\n', itemType: 'markdown' }],
   ['/tmp/cr-fixture/delta.md', { content: '# delta\n\ndelta body\n', itemType: 'markdown' }],
+  ['/tmp/cr-fixture/这是一个超长的中文文件名用于验证标题胶囊中间省略并完整保留扩展名.zh-CN.md', { content: '# 中文长标题\n', itemType: 'markdown' }],
+  ['/tmp/cr-fixture/memory-consolidation-skill-addendum.zh-CN.md', { content: '# long title\n\nfixture body\n', itemType: 'markdown' }],
+  ['/tmp/width-fixture/a.md', { content: '# fixture', itemType: 'markdown' }],
+  ['/tmp/width-fixture/memory-consolidation-skill-addendum.zh-CN.md', { content: '# fixture', itemType: 'markdown' }],
+  ['/tmp/width-fixture/这是一个超长的中文文件名用于验证标题胶囊中间省略并完整保留扩展名.zh-CN.md', { content: '# fixture', itemType: 'markdown' }],
 ]);
 
-async function boot({ colorScheme = 'dark', viewport = { width: 1440, height: 900 } } = {}) {
+async function boot({ colorScheme = 'dark', viewport = { width: 1440, height: 900 }, canvasTabWidth = null } = {}) {
   const ctx = await browser.newContext({ viewport, colorScheme });
-  await ctx.addInitScript(() => {
+  await ctx.addInitScript((width) => {
+    localStorage.clear();
+    sessionStorage.clear();
     localStorage.setItem('nebflow_token', 't'); localStorage.setItem('neblink_token', 't');
     localStorage.setItem('nebflow_locale', 'zh-CN'); localStorage.setItem('neblink_locale', 'zh-CN');
     localStorage.setItem('nebflow_canvas_tabs', JSON.stringify({ v: 2, tabs: [] }));
     localStorage.setItem('neblink_canvas_tabs', JSON.stringify({ v: 2, tabs: [] }));
-  });
+    if (width) sessionStorage.setItem('__canvas_tab_width', String(width));
+  }, canvasTabWidth);
   await ctx.route('**/api/**', (r) => r.fulfill({ status: 404, json: {} }));
   await installTicketMock(ctx);
   await ctx.routeWebSocket(/\/ws/, (ws) => {
@@ -130,6 +138,10 @@ async function boot({ colorScheme = 'dark', viewport = { width: 1440, height: 90
   await page.goto(BASE + '/index.html');
   await page.waitForSelector('body.mobile-layer, #activity-bar', { timeout: 15000 });
   await sleep(500);
+  await page.evaluate(() => {
+    const width = sessionStorage.getItem('__canvas_tab_width');
+    if (width) document.documentElement.style.setProperty('--canvas-tab-w', width + 'px');
+  });
   return { ctx, page, errors };
 }
 
@@ -191,6 +203,46 @@ const ringInfo = (page) => page.evaluate(() => {
     ringHidden: ring ? ring.hidden : null,
   };
 });
+
+/* ════════ 固定宽度与文件名布局（独立 page/context 与干净 fixture）════════ */
+{
+  const widths = [];
+  try {
+    for (const width of [180, 260]) {
+      const { ctx, page } = await boot({ colorScheme: 'dark', canvasTabWidth: width });
+      const files = [
+        '/tmp/width-fixture/a.md',
+        '/tmp/width-fixture/memory-consolidation-skill-addendum.zh-CN.md',
+        '/tmp/width-fixture/这是一个超长的中文文件名用于验证标题胶囊中间省略并完整保留扩展名.zh-CN.md',
+      ];
+      for (const [index, path] of files.entries()) {
+        const fixture = { content: '# fixture', itemType: 'markdown' };
+        FILE_CONTENTS.set(path, fixture);
+        await openFile(page, path);
+        await page.waitForFunction((name) => document.querySelector('#canvas-title-name')?.title === name, path.split('/').pop());
+        await page.waitForTimeout(80);
+        const values = await page.evaluate(() => {
+          const header = document.querySelector('#canvas-panel .canvas-header');
+          const title = document.querySelector('#canvas-title-name');
+          return { width: header.getBoundingClientRect().width, text: title.textContent, title: title.title };
+        });
+        (widths[index] ||= []).push(values);
+      }
+      await ctx.close();
+    }
+  } finally {
+    for (const path of ['/tmp/width-fixture/a.md', '/tmp/width-fixture/memory-consolidation-skill-addendum.zh-CN.md', '/tmp/width-fixture/这是一个超长的中文文件名用于验证标题胶囊中间省略并完整保留扩展名.zh-CN.md']) FILE_CONTENTS.delete(path);
+  }
+  for (const [width, values] of [[180, widths.map((row) => row[0])], [260, widths.map((row) => row[1])]]) {
+    ok(`${width}px 档长短文件名胶囊宽度恒定`, values.every((value) => approx(value.width, width, 1)), values.map((value) => value.width.toFixed(2)).join('/'));
+    ok(`${width}px 档标题保留扩展名与完整 title`, values.slice(1).every((value, index) => value.text.endsWith('.md')
+      && value.title === (index === 0 ? 'memory-consolidation-skill-addendum.zh-CN.md' : '这是一个超长的中文文件名用于验证标题胶囊中间省略并完整保留扩展名.zh-CN.md')),
+    values.slice(1).map((value) => value.text).join(' | '));
+  }
+  ok('260px 档同一长名显示字符多于 180px 档', widths[1][1].text.length > widths[1][0].text.length
+    && widths[2][1].text.length > widths[2][0].text.length,
+  `long=${widths[1][0].text.length}→${widths[1][1].text.length} Chinese=${widths[2][0].text.length}→${widths[2][1].text.length}`);
+}
 
 /* ════════ 桌面腿 ════════ */
 {

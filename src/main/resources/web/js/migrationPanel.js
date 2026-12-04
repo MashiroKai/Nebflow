@@ -3,10 +3,13 @@
 import { t } from './i18n.js';
 import { nfIconHtml } from './iconButtons.js';
 import { authHeaders } from './flowHelpers.js';
-import { setCard, setGroup, setRow } from './settingsRows.js';
+import { setCard, setGroup, setNavRow, setRow } from './settingsRows.js';
+import { statusIcon } from './utils.js';
 import { toggleHTML, setToggleState } from './toggle.js';
 import { pushLayer, popLayer } from './focusTrap.js';
 import { setHtmlTree } from './dom.js';
+
+let migrationExpanded = false;
 
 let migState = {
   loaded: false,
@@ -37,20 +40,16 @@ function fmtBytes(bytes) {
 
 export function renderMigrationSection() {
   const claimable = migState.claimableProjects || [];
+  const claimableCount = Number.isFinite(migState.claimableProjectsCount) ? migState.claimableProjectsCount : claimable.length;
   const bannerHtml = claimable.length > 0
-    ? `<div class="notice-card notice-info mig-claim-card" id="mig-claim-banner">
-        <div class="mig-claim-text">
-          <div class="mig-claim-title">${escHtml(t('migration.claimBannerTitle', { n: claimable.length }))}</div>
-          <div class="mig-claim-desc">${escHtml(t('migration.claimBannerDesc'))}</div>
-        </div>
-        <button type="button" class="cfg-btn cfg-btn-primary set-btn" id="btn-migration-reclaim">${escHtml(migState.reclaiming ? t('migration.claimingBtn') : t('migration.claimBtn'))}</button>
-      </div>`
+    ? setGroup(setRow({
+        id: 'mig-claim-banner',
+        title: escHtml(t('migration.claimBannerTitle', { n: claimableCount })),
+        control: `<button type="button" class="cfg-btn set-btn" id="btn-migration-reclaim" title="${escHtml(t('migration.claimBtn'))}">${escHtml(migState.reclaiming ? t('migration.claimingBtn') : t('migration.claimBtn'))}</button>`,
+        hint: escHtml(t('migration.claimBannerDesc')),
+      }))
     : (migState.reclaimedBannerMsg
-      ? `<div class="notice-card notice-info mig-claim-card" id="mig-claim-banner">
-          <div class="mig-claim-text">
-            <div class="mig-claim-title">${escHtml(migState.reclaimedBannerMsg)}</div>
-          </div>
-        </div>`
+      ? setGroup(setRow({ id: 'mig-claim-banner', title: escHtml(migState.reclaimedBannerMsg) }))
       : '');
 
   const stats = migState.sessionStats || {
@@ -89,37 +88,49 @@ export function renderMigrationSection() {
 
   return `
     <section class="sp-panel-group" data-panel-group="migration"><h2>${escHtml(t('settings.migration'))}</h2>
-    ${bannerHtml}
     ${setCard({ body: `
-      <div class="mig-bar-wrap" id="mig-retention-bar">
-        <div class="mig-bar-head">
-          <span>${escHtml(t('migration.retentionTitle'))}</span>
-          <span id="mig-bar-summary">${escHtml(`${packedFiles} · ${fmtBytes(packedBytes)}`)}</span>
+      ${setNavRow({
+        icon: statusIcon('hard-drive-download', 16),
+        title: escHtml(t('migration.panelRowTitle')),
+        id: 'migration-disclosure-toggle',
+        value: escHtml(`${packedFiles} · ${fmtBytes(packedBytes)}`),
+        valueTitle: escHtml(`${packedFiles} · ${fmtBytes(packedBytes)}`),
+        expand: true,
+        expanded: migrationExpanded,
+        controls: 'migration-disclosure-body',
+      })}
+      <div class="set-disclosure-body" id="migration-disclosure-body"${migrationExpanded ? '' : ' hidden'}>
+        ${bannerHtml}
+        ${setGroup(`
+          <div class="mig-bar-wrap" id="mig-retention-bar">
+            <div class="mig-bar-head">
+              <span>${escHtml(t('migration.retentionTitle'))}</span>
+              <span id="mig-bar-summary" class="set-row-val">${escHtml(`${packedFiles} · ${fmtBytes(packedBytes)}`)}</span>
+            </div>
+            <div class="mig-bar-track" aria-hidden="true">
+              ${tierAPct > 0 ? `<div class="mig-bar-seg mig-bar-seg--retained" style="width:${tierAPct}%"></div>` : ''}
+              ${tierBPct > 0 ? `<div class="mig-bar-seg mig-bar-seg--ephemeral" style="width:${tierBPct}%"></div>` : ''}
+              ${tierCPct > 0 ? `<div class="mig-bar-seg mig-bar-seg--expired" style="width:${tierCPct}%"></div>` : ''}
+            </div>
+            <div class="mig-bar-legend">
+              <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--retained"></span>${escHtml(t('migration.barRetained'))} (${fmtBytes(tierABytes)})</span>
+              <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--ephemeral"></span>${escHtml(t('migration.barEphemeral'))} (${migState.allSessions ? fmtBytes(tierBBytes) : `${t('migration.previewTierBExcluded')} · +${fmtBytes(tierBPotentialBytes)}`})</span>
+              <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--expired"></span>${escHtml(t('migration.barExpired'))} (${fmtBytes(tierCBytes)})</span>
+            </div>
+          </div>
+          ${setRow({
+            title: escHtml(t('migration.allSessions')),
+            control: toggleHTML({ on: migState.allSessions, id: 'toggle-migration-all-sessions', label: t('migration.allSessions') }),
+            hint: escHtml(t('migration.allSessionsHint')),
+            hintId: 'mig-all-sessions-hint',
+            hintStyle: 'display:block',
+          })}
+        `)}
+        <div class="set-actions">
+          <button type="button" class="cfg-btn set-btn" id="btn-migration-export" title="${escHtml(t('migration.exportBtn'))}">${escHtml(t('migration.exportBtn'))}</button>
+          <button type="button" class="cfg-btn set-btn" id="btn-migration-import" title="${escHtml(t('migration.importBtn'))}">${escHtml(t('migration.importBtn'))}</button>
+          <button type="button" class="cfg-btn set-btn set-btn-block" id="btn-migration-preview" title="${escHtml(t('migration.previewBtn'))}">${escHtml(t('migration.previewBtn'))}</button>
         </div>
-        <div class="mig-bar-track" aria-hidden="true">
-          ${tierAPct > 0 ? `<div class="mig-bar-seg mig-bar-seg--retained" style="width:${tierAPct}%"></div>` : ''}
-          ${tierBPct > 0 ? `<div class="mig-bar-seg mig-bar-seg--ephemeral" style="width:${tierBPct}%"></div>` : ''}
-          ${tierCPct > 0 ? `<div class="mig-bar-seg mig-bar-seg--expired" style="width:${tierCPct}%"></div>` : ''}
-        </div>
-        <div class="mig-bar-legend">
-          <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--retained"></span>${escHtml(t('migration.barRetained'))} (${fmtBytes(tierABytes)})</span>
-          <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--ephemeral"></span>${escHtml(t('migration.barEphemeral'))} (${migState.allSessions ? fmtBytes(tierBBytes) : `${t('migration.previewTierBExcluded')} · +${fmtBytes(tierBPotentialBytes)}`})</span>
-          <span class="mig-legend-item"><span class="mig-legend-dot mig-legend-dot--expired"></span>${escHtml(t('migration.barExpired'))} (${fmtBytes(tierCBytes)})</span>
-        </div>
-      </div>
-      ${setGroup(
-        setRow({
-          title: t('migration.allSessions'),
-          control: toggleHTML({ on: migState.allSessions, id: 'toggle-migration-all-sessions', label: t('migration.allSessions') }),
-          hint: t('migration.allSessionsHint'),
-          hintId: 'mig-all-sessions-hint',
-          hintStyle: 'display:block',
-        })
-      )}
-      <div class="set-actions">
-        <button type="button" class="cfg-btn cfg-btn-primary set-btn" id="btn-migration-export" title="${escHtml(t('migration.exportBtn'))}">${escHtml(t('migration.exportBtn'))}</button>
-        <button type="button" class="cfg-btn set-btn" id="btn-migration-import" title="${escHtml(t('migration.importBtn'))}">${escHtml(t('migration.importBtn'))}</button>
-        <button type="button" class="cfg-btn set-btn set-btn-block" id="btn-migration-preview" title="${escHtml(t('migration.previewBtn'))}">${escHtml(t('migration.previewBtn'))}</button>
       </div>` })}
     </section>`;
 }
@@ -131,6 +142,7 @@ export async function refreshMigrationStatus(onUpdate) {
     const data = await res.json();
     migState.loaded = true;
     migState.claimableProjects = Array.isArray(data.claimableProjects) ? data.claimableProjects : [];
+    migState.claimableProjectsCount = Number.isFinite(Number(data.claimableProjectsCount)) ? Number(data.claimableProjectsCount) : migState.claimableProjects.length;
     migState.sessionStats = data.sessionStats || migState.sessionStats;
     migState.categories = Array.isArray(data.categories) ? data.categories : [];
     migState.inventory = Array.isArray(data.inventory) ? data.inventory : [];
@@ -139,6 +151,16 @@ export async function refreshMigrationStatus(onUpdate) {
 }
 
 export function bindMigrationEvents(rerender) {
+  const disclosure = document.getElementById('migration-disclosure-toggle');
+  if (disclosure) {
+    disclosure.addEventListener('click', () => {
+      migrationExpanded = !migrationExpanded;
+      disclosure.setAttribute('aria-expanded', String(migrationExpanded));
+      const body = document.getElementById('migration-disclosure-body');
+      if (body) body.hidden = !migrationExpanded;
+    });
+  }
+
   const toggleBtn = document.getElementById('toggle-migration-all-sessions');
   if (toggleBtn) {
     toggleBtn.addEventListener('click', () => {

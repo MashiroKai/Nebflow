@@ -3455,20 +3455,53 @@ function deckFlushQueuedToggle() {
 
 function fitDesktopCapsuleTitle(nameEl) {
   if (!nameEl || document.body.classList.contains('mobile-layer')) return;
-  nameEl.style.fontSize = '';
-  if (!nameEl.clientWidth) return;
-  const baseSize = parseFloat(getComputedStyle(nameEl).fontSize) || 12;
-  const lhRatio = 1.25;
-  if (nameEl.scrollHeight <= Math.ceil(baseSize * lhRatio * 1.35)) return;
-  for (const sz of [11, 10]) {
-    nameEl.style.fontSize = sz + 'px';
-    if (nameEl.scrollHeight <= Math.ceil(sz * lhRatio * 1.35)) return;
+  const fullTitle = nameEl.title || nameEl.dataset.fullTitle || nameEl.textContent || '';
+  nameEl.dataset.fullTitle = fullTitle;
+  const titleBox = nameEl.parentElement;
+  if (!titleBox) return;
+  const boxRect = titleBox.getBoundingClientRect();
+  const boxStyle = getComputedStyle(titleBox);
+  const inner = titleBox.querySelector('.t-inner');
+  const icon = titleBox.querySelector('.t-icon');
+  const dot = titleBox.querySelector('.t-dot');
+  const status = titleBox.querySelector('.bu-header-status:not([hidden])');
+  const gaps = parseFloat(boxStyle.gap) || parseFloat(boxStyle.columnGap) || 0;
+  const chrome = [icon, dot, status].filter((el) => el && getComputedStyle(el).display !== 'none')
+    .reduce((sum, el) => sum + el.getBoundingClientRect().width, 0);
+  const available = Math.max(0, (inner?.clientWidth || boxRect.width)
+    - chrome - gaps * (chrome ? 1 : 0));
+  if (!available) return;
+  const style = getComputedStyle(nameEl);
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  context.font = style.font;
+  const measure = (text) => context.measureText(text).width;
+  if (measure(fullTitle) <= available) {
+    if (nameEl.textContent !== fullTitle) nameEl.textContent = fullTitle;
+    return;
   }
-  for (const sz of [10.5, 9.5]) {
-    nameEl.style.fontSize = sz + 'px';
-    if (nameEl.scrollHeight <= Math.ceil(sz * lhRatio * 2.35)) return;
+  if ([...fullTitle].length <= 8) {
+    nameEl.textContent = fullTitle;
+    return;
   }
-  nameEl.style.fontSize = '9.5px';
+  const extension = /\.[^./\\]+$/.exec(fullTitle)?.[0] || '';
+  const ellipsis = '…';
+  const points = [...fullTitle];
+  const extPoints = [...extension];
+  const body = extension ? points.slice(0, points.length - extPoints.length) : points;
+  const minHead = Math.min(4, body.length);
+  for (let tailLength = extPoints.length; tailLength >= 0; tailLength--) {
+    for (let headLength = Math.min(body.length, 12); headLength >= minHead; headLength--) {
+      const head = body.slice(0, headLength).join('');
+      const tail = tailLength ? extPoints.slice(extPoints.length - tailLength).join('') : '';
+      if (measure(head + ellipsis + tail) <= available) {
+        nameEl.textContent = head + ellipsis + tail;
+        return;
+      }
+    }
+  }
+  nameEl.textContent = extension && measure(extension) <= available ? extension : fullTitle;
 }
 
 // ── 居中标题头（v2①：常态头只留居中标题；deck 态兼作前卡卡顶名称条）──
@@ -3482,7 +3515,12 @@ function renderCanvasHeader() {
   const entry = activeTabId ? tabs.get(activeTabId) : null;
   const family = deckTypeFamily(entry);
   if (deckTitleIconEl) deckTitleIconEl.innerHTML = entry ? deckIconOf(family) : '';
-  if (deckTitleNameEl) deckTitleNameEl.textContent = entry ? (entry.title || entry.id) : '看板';
+  if (deckTitleNameEl) {
+    const fullTitle = entry ? (entry.title || entry.id) : '看板';
+    deckTitleNameEl.dataset.fullTitle = fullTitle;
+    deckTitleNameEl.title = fullTitle;
+    deckTitleNameEl.textContent = fullTitle;
+  }
   const buStatusEl = document.getElementById('canvas-bu-status');
   if (buStatusEl) {
     const st = (entry && entry.buStatus) ? entry.buStatus : '';
@@ -3500,7 +3538,7 @@ function renderCanvasHeader() {
   syncHeaderActions();
   syncRefBackButton();   // F5 返回原文档：随激活页签重sync可见性/座位
   syncFavoriteButton();  // 收藏钮：随激活页签刷新已收藏态（胶囊左座）
-  if (deckTitleNameEl) fitDesktopCapsuleTitle(deckTitleNameEl);
+  if (deckTitleNameEl) requestAnimationFrame(() => fitDesktopCapsuleTitle(deckTitleNameEl));
   // 触屏常驻横向档同步（作者令 2026-11-05 12:10）：本函数是「页签集 / 激活签 /
   // 脏标记」三处变化的公共出口 ⇒ 横排胶囊环在这里对齐新状态（桌面腿 no-op）。
   if (ringSyncFn) ringSyncFn();
@@ -5167,6 +5205,7 @@ function bindDeckInput() {
   // 同步 fab 盒——否则窗口/列宽变化后浮钮钉区漂移（看起来「点了没反应」）。
   window.addEventListener('resize', () => {
     syncDeckBox();
+    if (deckTitleNameEl) fitDesktopCapsuleTitle(deckTitleNameEl);
     if (!deck.open) return;
     layoutDeck();
     deckStartLoop();

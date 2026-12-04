@@ -161,7 +161,7 @@ export function collectSessionMedia(anchorItem, anchorEl) {
   const entries = [];
   const nodes = msgs.querySelectorAll('.pop-stack-area, .pop-media-flat, img.nf-zoom-img');
   for (const el of nodes) {
-    if (el.closest('.option-box, .msg-quote, .quote-block')) continue;
+    if (el.closest('.option-box, .msg-quote, .quote-block, [hidden]')) continue;
     if (el.classList.contains('pop-stack-area') || el.classList.contains('pop-media-flat')) {
       const faces = /** @type {any} */ (el).popFaces;
       if (!Array.isArray(faces)) continue;

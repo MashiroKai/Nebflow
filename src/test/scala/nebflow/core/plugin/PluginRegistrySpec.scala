@@ -452,4 +452,26 @@ class PluginRegistrySpec extends CatsEffectSuite:
     }
   }
 
+  test("approvalManifest 如实下发 engineTools 且不混入 toolsExtension") {
+    val bu = PluginRegistry.PluginDef(
+      name = "browser-use",
+      version = "1.0.0",
+      description = "Browser automation",
+      author = "stand",
+      skills = Nil,
+      mcpServers = Map.empty,
+      toolsExtension = List("WebSearch"),
+      digest = "deadbeef",
+      fileCount = 1,
+      warnings = Nil,
+      trust = PluginRegistry.TrustStatus.Trusted(0L, "deadbeef"),
+      dir = (tempRoot / "plugins" / "browser-use").toString,
+      engineTools = List("browser_open", "browser_click")
+    )
+    val json = PluginRegistry.approvalManifest(bu)
+    val c = json.hcursor
+    assertEquals(c.downField("engineTools").as[List[String]].toOption, Some(List("browser_open", "browser_click")))
+    assertEquals(c.downField("toolsExtension").as[List[String]].toOption, Some(List("WebSearch")))
+  }
+
 end PluginRegistrySpec

@@ -2526,10 +2526,84 @@ body.mobile-layer .plugins-add-fab { bottom: calc(var(--ds-space-6) + var(--ds-h
   border: 1px solid var(--glass-control-border);
   background: var(--glass-control-bg);
   color: var(--color-frame-text-muted);
-  white-space: nowrap;
+  white-space: normal;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.plugins-capabilities {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1h);
+  min-width: 0;
+  max-width: 100%;
+}
+.plugins-cap-row,
+.plugins-cap-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-1h) var(--ds-space-2);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-control-border);
+  background: var(--glass-control-bg);
+  min-width: 0;
+  max-width: 100%;
+}
+.plugins-cap-empty {
+  font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-frame-text-dim);
+}
+.plugins-cap-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  min-width: 0;
+  max-width: 100%;
+}
+.plugins-cap-label {
+  font: 600 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-frame-text);
+}
+.plugins-cap-source {
+  font: 400 var(--ds-fs-meta) ui-monospace, SFMono-Regular, monospace;
+  color: var(--color-frame-text-dim);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.plugins-cap-perm {
+  font: 500 var(--ds-fs-meta) -apple-system, sans-serif;
+  padding: 0 var(--ds-space-1h);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-control-border);
+  color: var(--color-frame-text-muted);
+}
+.plugins-cap-perm.ok {
+  color: var(--status-ok-icon, var(--color-frame-text-muted));
+  border-color: color-mix(in srgb, var(--status-ok-icon, var(--glass-control-border)) 30%, transparent);
+}
+.plugins-cap-perm.blocked {
+  color: var(--status-word);
+  border-color: color-mix(in srgb, var(--status-error-icon) 30%, transparent);
+}
+.plugins-cap-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+.plugins-cap-tool {
+  font: 500 var(--ds-fs-meta) ui-monospace, SFMono-Regular, monospace;
+  padding: var(--ds-space-hair) var(--ds-space-1h);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-control-border);
+  color: var(--color-frame-text-muted);
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
 /* 卡片级提示条（2026-10-21 作者令④后唯一消费方 = blocked）：布局归 base、
    颜色归 .blocked（error 族）——amber 底色随「变更」提示退役整段删除。 */

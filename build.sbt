@@ -235,6 +235,7 @@ lazy val root = (project in file("."))
         // OOM 时转储；单发磁盘代价 ≈ 堆大小（本机 ≈ 2GB）。路径为相对形态。
         "-XX:+HeapDumpOnOutOfMemoryError",
         "-XX:HeapDumpPath=.nebflow/logs/jvm/",
+        "-XX:ErrorFile=.nebflow/logs/jvm/hs_err_pid%p.log",
         // GC 日志自带上限轮转（5 个文件 × 10M），同样落相对运行时路径。
         "-Xlog:gc*:file=.nebflow/logs/jvm/gc.log:time,uptime:filecount=5,filesize=10M",
         // phase 2 daemon 批（§1.5 前台豁免）：sbt fork 出的 nebflow.Main 标记为
