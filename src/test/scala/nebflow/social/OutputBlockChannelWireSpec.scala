@@ -349,12 +349,11 @@ class OutputBlockChannelWireSpec extends CatsEffectSuite:
       _ <- p.onAgentEvent("s2", deltaStamped("s2", raw, isRoot = false))
       _ <- p.onAgentEvent("s2", doneEv("s2"))
       got <- calls.get
-    yield
-      assertEquals(
-        got,
-        List(("oc_bound", "可见正文"), ("oc_other", "叙述 可见正文 尾述")),
-        "root 帧摘块内，非 root 帧全文出站但摘掉两个字面标记——判据是帧上的源头标记，不是渠道或窗口"
-      )
+    yield assertEquals(
+      got,
+      List(("oc_bound", "可见正文"), ("oc_other", "叙述 可见正文 尾述")),
+      "root 帧摘块内，非 root 帧全文出站但摘掉两个字面标记——判据是帧上的源头标记，不是渠道或窗口"
+    )
   }
 
   test("⑥ an unbound session is never delivered, however it is stamped (binding filter still governs)") {
