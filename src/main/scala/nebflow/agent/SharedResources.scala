@@ -527,6 +527,10 @@ case class SharedResources(
   private def writePinAndSend(rec: AgentRecord, pin: nebflow.core.SlotModelPin): IO[Unit] =
     rec.ref ! AgentCommand.UpdateRunSlotModel(pin)
 
+  /** 查询当前正在运行且属于目标模型槽的会话数。 */
+  def runningSlotCount(slot: String): IO[Int] =
+    agentRegistry.get.map(_.values.count(r => r.status == AgentStatus.Processing && r.modelSlot.contains(slot)))
+
   /** 更新正在运行且属于目标模型槽的 actor pin；在 actor mailbox 边界生效。 */
   def repinRunningSlot(slot: String, model: Option[nebflow.shared.AgentModelConfig]): IO[Int] =
     agentRegistry.get.flatMap { registry =>

@@ -466,6 +466,10 @@ async function functionalLeg(browser) {
     const write = page.waitForResponse((response) => response.request().method() === 'PUT' &&
       new URL(response.url()).pathname.endsWith(`/agents/${role}/model`));
     await page.locator(selector).selectOption('kimi/kimi-for-coding');
+    if (role === 'Nebula') {
+      await page.locator('#delete-confirm').waitFor({ state: 'visible', timeout: 5000 });
+      await page.locator('#delete-confirm').click();
+    }
     await write;
     const expected = role === 'Nebula' ? 'zhipu/glm-5.3-flash' : '';
     const reverted = await page.waitForFunction(({ selector, expected }) => document.querySelector(selector)?.value === expected,
@@ -481,6 +485,8 @@ async function functionalLeg(browser) {
     const saved = page.waitForResponse((response) => response.request().method() === 'PUT' &&
       new URL(response.url()).pathname.endsWith(`/agents/${encodeURIComponent(role)}/model`));
     await select.selectOption('kimi/kimi-for-coding');
+    await page.locator('#delete-confirm').waitFor({ state: 'visible', timeout: 5000 });
+    await page.locator('#delete-confirm').click();
     await saved;
     await page.waitForResponse((response) => response.request().method() === 'GET' &&
       new URL(response.url()).pathname.endsWith(`/agents/${encodeURIComponent(role)}/model`));

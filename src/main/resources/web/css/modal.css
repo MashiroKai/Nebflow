@@ -274,6 +274,9 @@
   width: 340px;
   display: none;
 }
+#delete-box:has(#delete-alt:not([hidden])) {
+  width: min(440px, calc(100vw - 32px));
+}
 #delete-title {
   font-size: var(--ds-fs-callout);
   font-weight: 600;
@@ -290,6 +293,10 @@
   display: flex;
   gap: var(--ds-space-2);
   justify-content: flex-end;
+  flex-wrap: wrap;
+}
+#delete-actions button {
+  white-space: nowrap;
 }
 #delete-cancel {
   padding: var(--ds-space-2) var(--ds-space-5);

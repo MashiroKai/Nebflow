@@ -179,6 +179,8 @@ ok('③ subagent 行选择器回显其显式生效 ref', (await subSelect.inputV
 
 /* ④ 清除独立配置 ⇒ 注记离场（PUT null 走既有通道） */
 await subSelect.selectOption('');
+await page.locator('#delete-confirm').waitFor({ state: 'visible', timeout: 5000 });
+await page.locator('#delete-confirm').click();
 await page.waitForFunction(() => !document.querySelector('#model-chain-diverged-note'), null, { timeout: 10000 });
 ok('④ 清除 subagent 独立配置后注记离场', await note.count() === 0);
 ok('④ 清除走既有 PUT 通道（model:null）', sim.puts.some((p) => p.role === 'subagent' && p.model === null));

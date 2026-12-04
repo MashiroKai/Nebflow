@@ -1515,6 +1515,13 @@ export default {
   'model.smallLlmFallback': '未配置（回退主模型）',
   'model.viaSlash': '用 /model 命令编辑',
   'model.currentRun': '当前运行',
+  'model.switchConfirmTitle': '确认切换模型',
+  'model.switchConfirmMessage': '将「{role}」切换到「{model}」。请选择仅用于后续新派发，还是同时切换当前运行中的任务。',
+  'model.switchConfirmMessageWithCount': '将「{role}」切换到「{model}」。当前有 {count} 个运行中任务，请选择生效范围：',
+  'model.switchConfirmMessageNoRunning': '将「{role}」切换到「{model}」。当前没有运行中任务，新模型将用于后续新派发。',
+  'model.switchNewOnly': '仅新派发',
+  'model.switchAlsoRunning': '同时切换在跑任务',
+  'model.switchCancel': '取消',
   // jev-imagegen-align-llm 批（2026-11-02，契约 §D.4）：/model 里的生图新分组 =
   // 「该配置节当前使用哪个提供方」的指针切换器（不是 agent 模型链）；Jev 分组随
   // JeV 退役删除（2026-11-16）。
