@@ -17,9 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import scala.concurrent.duration.*
 
-/**
- * DeviceFileTransfer 超时自动转后台端到端测试（本地回环夹具，不依赖真实远端设备）。
- */
+/** DeviceFileTransfer 超时自动转后台端到端测试（本地回环夹具，不依赖真实远端设备）。 */
 class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
 
   override def munitIOTimeout: Duration = 60.seconds
@@ -109,8 +107,7 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
       directOnly: Boolean
     ): IO[Either[String, RemoteExecutor.XferDispatch]] =
       IO(putCount.incrementAndGet()) *> IO.sleep(chunkDelay) *> {
-        if failAfterChunkIndex.exists(chunkIndex >= _) then
-          IO.pure(Left("p2p: simulated connection drop (timed out)"))
+        if failAfterChunkIndex.exists(chunkIndex >= _) then IO.pure(Left("p2p: simulated connection drop (timed out)"))
         else
           val params = JsonObject(
             "direction" -> "put".asJson,
@@ -138,8 +135,7 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
       directOnly: Boolean
     ): IO[Either[String, RemoteExecutor.XferDispatch]] =
       IO(getCount.incrementAndGet()) *> IO.sleep(chunkDelay) *> {
-        if failAfterChunkIndex.exists(chunkIndex >= _) then
-          IO.pure(Left("p2p: simulated connection drop (timed out)"))
+        if failAfterChunkIndex.exists(chunkIndex >= _) then IO.pure(Left("p2p: simulated connection drop (timed out)"))
         else
           val params = JsonObject(
             "direction" -> "get".asJson,
@@ -168,7 +164,9 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
       }
     loop.timeout(deadline)
 
-  test("push slow transfer exceeding foregroundWaitBudgetMs auto-backgrounds, returns progress receipt, and notifies on completion") {
+  test(
+    "push slow transfer exceeding foregroundWaitBudgetMs auto-backgrounds, returns progress receipt, and notifies on completion"
+  ) {
     val data = payload(5 * AttachContract.ChunkSize, seed = 11)
     val src = localPath("slow-push.bin")
     val dst = peerPath("landed-push.bin")
@@ -204,7 +202,10 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
       totalBytes = hc.downField("totalBytes").as[Long].getOrElse(-1L)
       percent = hc.downField("percent").as[Double].getOrElse(-1.0)
       receiptText = hc.downField("receipt").as[String].getOrElse("")
-      _ = assert(bytesTransferred > 0L && bytesTransferred < data.length.toLong, s"expected partial bytes, got $bytesTransferred")
+      _ = assert(
+        bytesTransferred > 0L && bytesTransferred < data.length.toLong,
+        s"expected partial bytes, got $bytesTransferred"
+      )
       _ = assertEquals(totalBytes, data.length.toLong)
       _ = assert(percent > 0.0 && percent < 100.0, s"expected partial percent, got $percent")
       _ = assert(receiptText.contains(s"[Background job started] Job ID: $jobId"))
@@ -218,7 +219,9 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
       _ = assert(ev.payload.contains(tid))
       _ = assertEquals(os.exists(dst), true)
       _ = assertEquals(shaOfFile(dst), shaOf(data))
-      wsStatuses = wsFrames.toArray.toList.map(_.asInstanceOf[Json].hcursor.downField("status").as[String].getOrElse(""))
+      wsStatuses = wsFrames.toArray.toList.map(
+        _.asInstanceOf[Json].hcursor.downField("status").as[String].getOrElse("")
+      )
       _ = assert(wsStatuses.contains("running"))
       _ = assert(wsStatuses.contains("completed"))
     yield ()
@@ -252,7 +255,11 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
         .timeout(15.seconds)
       shortOut = shortRes.fold(e => fail(e.message), identity)
       shortJson = parse(shortOut).getOrElse(fail(s"invalid json: $shortOut"))
-      _ = assertEquals(shortJson.hcursor.downField("status").as[String].toOption, Some("backgrounded"), s"shortOut=$shortOut")
+      _ = assertEquals(
+        shortJson.hcursor.downField("status").as[String].toOption,
+        Some("backgrounded"),
+        s"shortOut=$shortOut"
+      )
       jobId = shortJson.hcursor.downField("jobId").as[String].getOrElse(fail(s"missing jobId: $shortOut"))
       _ <- pollEvent(events, jobId)
       longRes <- DeviceFileTransferTool
