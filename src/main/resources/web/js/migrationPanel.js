@@ -3,9 +3,12 @@
 import { t } from './i18n.js';
 import { authHeaders } from './flowHelpers.js';
 import { setCard, setGroup, setRow } from './settingsRows.js';
+import { statusIcon } from './utils.js';
 import { toggleHTML, setToggleState } from './toggle.js';
 import { pushLayer, popLayer } from './focusTrap.js';
 import { setHtmlTree } from './dom.js';
+
+let migrationExpanded = false;
 
 let migState = {
   loaded: false,
@@ -36,10 +39,11 @@ function fmtBytes(bytes) {
 
 export function renderMigrationSection() {
   const claimable = migState.claimableProjects || [];
+  const claimableCount = Number.isFinite(migState.claimableProjectsCount) ? migState.claimableProjectsCount : claimable.length;
   const bannerHtml = claimable.length > 0
     ? `<div class="notice-card notice-info mig-claim-card" id="mig-claim-banner">
         <div class="mig-claim-text">
-          <div class="mig-claim-title">${escHtml(t('migration.claimBannerTitle', { n: claimable.length }))}</div>
+          <div class="mig-claim-title">${escHtml(t('migration.claimBannerTitle', { n: claimableCount }))}</div>
           <div class="mig-claim-desc">${escHtml(t('migration.claimBannerDesc'))}</div>
         </div>
         <button type="button" class="cfg-btn cfg-btn-primary set-btn" id="btn-migration-reclaim">${escHtml(migState.reclaiming ? t('migration.claimingBtn') : t('migration.claimBtn'))}</button>
@@ -87,7 +91,13 @@ export function renderMigrationSection() {
   const packedFiles = migState.allSessions ? (defaultPackFiles + tierBPotentialFiles) : defaultPackFiles;
 
   return `
-    <section class="sp-panel-group" data-panel-group="migration"><h2>${escHtml(t('settings.migration'))}</h2>
+    <section class="sp-panel-group" data-panel-group="migration">
+    <button type="button" class="set-disclosure mig-disclosure" id="migration-disclosure-toggle" aria-expanded="${migrationExpanded ? 'true' : 'false'}" aria-controls="migration-disclosure-body">
+      <span class="mig-disclosure-title">${statusIcon('hard-drive-download', 16)}<span>${escHtml(t('settings.migration'))}</span></span>
+      <span class="mig-disclosure-summary">${escHtml(`${packedFiles} · ${fmtBytes(packedBytes)}`)}</span>
+      <span class="set-disclosure-chevron" aria-hidden="true">›</span>
+    </button>
+    <div class="set-disclosure-body mig-disclosure-body" id="migration-disclosure-body"${migrationExpanded ? '' : ' hidden'}>
     ${bannerHtml}
     ${setCard({ body: `
       <div class="mig-bar-wrap" id="mig-retention-bar">
@@ -120,7 +130,7 @@ export function renderMigrationSection() {
         <button type="button" class="cfg-btn set-btn" id="btn-migration-import" title="${escHtml(t('migration.importBtn'))}">${escHtml(t('migration.importBtn'))}</button>
         <button type="button" class="cfg-btn set-btn set-btn-block" id="btn-migration-preview" title="${escHtml(t('migration.previewBtn'))}">${escHtml(t('migration.previewBtn'))}</button>
       </div>` })}
-    </section>`;
+    </div></section>`;
 }
 
 export async function refreshMigrationStatus(onUpdate) {
@@ -130,6 +140,7 @@ export async function refreshMigrationStatus(onUpdate) {
     const data = await res.json();
     migState.loaded = true;
     migState.claimableProjects = Array.isArray(data.claimableProjects) ? data.claimableProjects : [];
+    migState.claimableProjectsCount = Number.isFinite(Number(data.claimableProjectsCount)) ? Number(data.claimableProjectsCount) : migState.claimableProjects.length;
     migState.sessionStats = data.sessionStats || migState.sessionStats;
     migState.categories = Array.isArray(data.categories) ? data.categories : [];
     migState.inventory = Array.isArray(data.inventory) ? data.inventory : [];
@@ -138,6 +149,16 @@ export async function refreshMigrationStatus(onUpdate) {
 }
 
 export function bindMigrationEvents(rerender) {
+  const disclosure = document.getElementById('migration-disclosure-toggle');
+  if (disclosure) {
+    disclosure.addEventListener('click', () => {
+      migrationExpanded = !migrationExpanded;
+      disclosure.setAttribute('aria-expanded', String(migrationExpanded));
+      const body = document.getElementById('migration-disclosure-body');
+      if (body) body.hidden = !migrationExpanded;
+    });
+  }
+
   const toggleBtn = document.getElementById('toggle-migration-all-sessions');
   if (toggleBtn) {
     toggleBtn.addEventListener('click', () => {

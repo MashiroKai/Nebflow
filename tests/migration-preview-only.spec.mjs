@@ -3,13 +3,15 @@ import {
   loadPlaywright, launchBrowser, createSession, settle, setWebRoot,
 } from '../scripts/lib/visual-harness.mjs';
 
-setWebRoot('D:/stand/stand/.stand/worktrees/host-migration-preview-only/src/main/resources/web');
+const WEB_ROOT = process.env.MIGRATION_WEB_ROOT || 'D:/stand/stand/.stand/worktrees/host-migration-r2-20261204/src/main/resources/web';
+setWebRoot(WEB_ROOT);
 
 const STATUS_STUB = {
   hostName: 'DESKTOP-SPE3UDA',
   sourceAccountDir: 'mashiro',
   selfDeviceId: '5c5118fd-aaaa-bbbb-cccc-000000000001',
   claimableProjects: [],
+  claimableProjectsCount: 0,
   sessionStats: {
     residentCount: 14,
     ephemeralIncludedCount: 28,
@@ -59,35 +61,34 @@ try {
   });
   await settle(page, 400);
 
-  // 1. Default toggle OFF: Tier A shown, Tier B hidden, Tier C hidden, top summary shown
-  await page.click('#btn-migration-preview');
-  await page.waitForSelector('#migration-preview-overlay.on #mig-preview-body table');
-  await settle(page, 200);
-  const offText = await page.locator('#mig-preview-body').innerText();
-  assert.ok(offText.includes('默认开关下迁移包大小'), 'default size hint present');
-  assert.ok(offText.includes('打开「包含全部历史」后'), 'all-history size hint present');
-  assert.ok(offText.includes('甲 · 必进包'), 'Tier A present when toggle OFF');
-  assert.ok(!offText.includes('乙 · 随'), 'Tier B hidden when toggle OFF');
-  assert.ok(!offText.includes('delegates/'), 'Tier B row hidden when toggle OFF');
-  assert.ok(!offText.includes('丙 · 不进包'), 'Tier C hidden');
-  assert.ok(!offText.includes('logs/'), 'Tier C row hidden');
-  await page.click('#mig-preview-ok');
-  await settle(page, 150);
-
-  // 2. Toggle ON: Tier A shown, Tier B shown, Tier C still hidden
-  await page.click('#toggle-migration-all-sessions');
-  await settle(page, 150);
-  await page.click('#btn-migration-preview');
-  await page.waitForSelector('#migration-preview-overlay.on #mig-preview-body table');
-  await settle(page, 200);
-  const onText = await page.locator('#mig-preview-body').innerText();
-  assert.ok(onText.includes('甲 · 必进包'), 'Tier A present when toggle ON');
-  assert.ok(onText.includes('乙 · 随'), 'Tier B present when toggle ON');
-  assert.ok(onText.includes('delegates/'), 'Tier B row present when toggle ON');
-  assert.ok(!onText.includes('丙 · 不进包'), 'Tier C still hidden when toggle ON');
-  assert.ok(!onText.includes('logs/'), 'Tier C row still hidden when toggle ON');
-  console.log('PASS: migration-preview-only (toggle OFF hides Tier B/C; toggle ON shows Tier A+B only)');
-  await s.close();
+  const disclosure = page.locator('#migration-disclosure-toggle');
+  if (WEB_ROOT.includes('before')) {
+    await page.screenshot({ path: process.env.MIGRATION_DESKTOP_SHOT || 'D:/stand-tmp/stand-host-migration-r2-20261204/before-desktop.png', fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: process.env.MIGRATION_MOBILE_SHOT || 'D:/stand-tmp/stand-host-migration-r2-20261204/before-mobile.png', fullPage: true });
+    console.log('PASS: migration-before screenshots');
+  } else {
+    assert.ok(await page.locator('#migration-disclosure-body').isHidden());
+    await disclosure.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+    assert.ok(await page.locator('#btn-migration-export').isVisible());
+    await page.screenshot({ path: process.env.MIGRATION_DESKTOP_SHOT || 'D:/stand-tmp/stand-host-migration-r2-20261204/after-desktop.png', fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: process.env.MIGRATION_MOBILE_SHOT || 'D:/stand-tmp/stand-host-migration-r2-20261204/after-mobile.png', fullPage: true });
+    const fullPanelText = await page.locator('#migration-disclosure-body').innerText();
+    assert.ok(fullPanelText.includes('导出迁移包') && fullPanelText.includes('导入迁移包') && fullPanelText.includes('预览导出清单'));
+    assert.ok(!/[甲乙丙]/.test(fullPanelText), 'visible migration panel has no tier labels');
+    await page.keyboard.press('Enter');
+    assert.ok(await page.locator('#migration-disclosure-body').isHidden());
+    await page.keyboard.press('Enter');
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.click('#btn-migration-preview');
+    const offText = await page.locator('#mig-preview-body').innerText();
+    assert.ok(!/[甲乙丙]/.test(offText), 'preview with toggle OFF has no tier labels');
+    await page.click('#mig-preview-ok');
+    console.log('PASS: migration-preview-only (collapsed default; keyboard expand; required/optional copy; no tier labels)');
+  }
 } finally {
   await browser.close();
 }

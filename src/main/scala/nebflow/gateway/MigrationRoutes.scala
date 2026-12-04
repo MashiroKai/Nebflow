@@ -82,6 +82,7 @@ private[gateway] object MigrationRoutes:
               "sourceAccountDir" -> sourceAccountDir.asJson,
               "selfDeviceId" -> selfDeviceId.asJson,
               "claimableProjects" -> claimable.asJson,
+              "claimableProjectsCount" -> claimable.size.asJson,
               "sessionStats" -> statsJson,
               "categories" -> catsJson,
               "inventory" -> invJson
