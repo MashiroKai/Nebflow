@@ -3454,20 +3454,40 @@ function deckFlushQueuedToggle() {
 
 function fitDesktopCapsuleTitle(nameEl) {
   if (!nameEl || document.body.classList.contains('mobile-layer')) return;
-  nameEl.style.fontSize = '';
-  if (!nameEl.clientWidth) return;
-  const baseSize = parseFloat(getComputedStyle(nameEl).fontSize) || 12;
-  const lhRatio = 1.25;
-  if (nameEl.scrollHeight <= Math.ceil(baseSize * lhRatio * 1.35)) return;
-  for (const sz of [11, 10]) {
-    nameEl.style.fontSize = sz + 'px';
-    if (nameEl.scrollHeight <= Math.ceil(sz * lhRatio * 1.35)) return;
+  const fullTitle = nameEl.title || nameEl.dataset.fullTitle || nameEl.textContent || '';
+  nameEl.dataset.fullTitle = fullTitle;
+  const available = nameEl.clientWidth;
+  if (!available) return;
+  const style = getComputedStyle(nameEl);
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  context.font = style.font;
+  const measure = (text) => context.measureText(text).width;
+  if (measure(fullTitle) <= available) {
+    nameEl.textContent = fullTitle;
+    return;
   }
-  for (const sz of [10.5, 9.5]) {
-    nameEl.style.fontSize = sz + 'px';
-    if (nameEl.scrollHeight <= Math.ceil(sz * lhRatio * 2.35)) return;
+  if ([...fullTitle].length <= 8) {
+    nameEl.textContent = fullTitle;
+    return;
   }
-  nameEl.style.fontSize = '9.5px';
+  const extension = /\.[^./\\]+$/.exec(fullTitle)?.[0] || '';
+  const ellipsis = '…';
+  if (extension && measure(ellipsis + extension) <= available) {
+    const points = [...fullTitle];
+    const extPoints = [...extension];
+    const body = points.slice(0, points.length - extPoints.length);
+    const head = body.slice(0, 4).join('');
+    const tail = extPoints.join('');
+    if (measure(head + ellipsis + tail) <= available) {
+      nameEl.textContent = head + ellipsis + tail;
+      return;
+    }
+    nameEl.textContent = ellipsis + tail;
+    return;
+  }
+  nameEl.textContent = extension && measure(extension) <= available ? extension : fullTitle;
 }
 
 // ── 居中标题头（v2①：常态头只留居中标题；deck 态兼作前卡卡顶名称条）──
@@ -3483,8 +3503,9 @@ function renderCanvasHeader() {
   if (deckTitleIconEl) deckTitleIconEl.innerHTML = entry ? deckIconOf(family) : '';
   if (deckTitleNameEl) {
     const fullTitle = entry ? (entry.title || entry.id) : '看板';
-    deckTitleNameEl.textContent = fullTitle;
+    deckTitleNameEl.dataset.fullTitle = fullTitle;
     deckTitleNameEl.title = fullTitle;
+    deckTitleNameEl.textContent = fullTitle;
   }
   const buStatusEl = document.getElementById('canvas-bu-status');
   if (buStatusEl) {
@@ -5171,6 +5192,7 @@ function bindDeckInput() {
   // 同步 fab 盒——否则窗口/列宽变化后浮钮钉区漂移（看起来「点了没反应」）。
   window.addEventListener('resize', () => {
     syncDeckBox();
+    if (deckTitleNameEl) fitDesktopCapsuleTitle(deckTitleNameEl);
     if (!deck.open) return;
     layoutDeck();
     deckStartLoop();

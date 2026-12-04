@@ -96,6 +96,7 @@ const FILE_CONTENTS = new Map([
   ['/tmp/cr-fixture/bravo.md', { content: '# bravo\n\nbravo body\n', itemType: 'markdown' }],
   ['/tmp/cr-fixture/charlie.md', { content: '# charlie\n\ncharlie body\n', itemType: 'markdown' }],
   ['/tmp/cr-fixture/delta.md', { content: '# delta\n\ndelta body\n', itemType: 'markdown' }],
+  ['/tmp/cr-fixture/memory-consolidation-skill-addendum.zh-CN.md', { content: '# long title\n\nfixture body\n', itemType: 'markdown' }],
 ]);
 
 async function boot({ colorScheme = 'dark', viewport = { width: 1440, height: 900 } } = {}) {
@@ -198,8 +199,40 @@ const ringInfo = (page) => page.evaluate(() => {
   await openFile(page, '/tmp/cr-fixture/alpha.md');
   await openFile(page, '/tmp/cr-fixture/bravo.md');
   await openFile(page, '/tmp/cr-fixture/charlie.md');   // charlie 活动页签
+  const preRegressionState = await stateOf(page);
+  const baselineTabIds = await page.locator('#canvas-tab-bar .canvas-tab').evaluateAll((tabs) => tabs.map((tab) => tab.dataset.tabId));
   await page.evaluate(() => document.querySelector('.canvas-tab[data-tab-id="plugins"] .canvas-tab-close')?.click());
   await sleep(400);
+  const measureHeader = () => page.evaluate(() => {
+    const header = document.querySelector('#canvas-panel .canvas-header');
+    const name = document.querySelector('#canvas-title-name');
+    return { width: header.getBoundingClientRect().width, text: name.textContent, title: name.title };
+  });
+  const shortName = await measureHeader();
+  await openFile(page, '/tmp/cr-fixture/memory-consolidation-skill-addendum.zh-CN.md');
+  const longName = await measureHeader();
+  await page.evaluate(() => document.querySelector('#canvas-tab-bar .canvas-tab[data-tab-id="file:/tmp/cr-fixture/charlie.md"]')?.click());
+  await sleep(250);
+  await page.evaluate(() => {
+    const close = document.querySelector('#canvas-tab-bar .canvas-tab[data-tab-id="file:/tmp/cr-fixture/memory-consolidation-skill-addendum.zh-CN.md"] .canvas-tab-close');
+    close?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
+  await sleep(350);
+  await page.evaluate(() => {
+    const state = window.__canvasDeck.state();
+    const extras = state.tabs.filter((title) => title === 'memory-consolidation-skill-addendum.zh-CN.md');
+    if (extras.length) document.querySelectorAll('#canvas-tab-bar .canvas-tab-close').forEach((button) => button.click());
+  });
+  ok('长文件名不改变标题胶囊宽度', approx(shortName.width, longName.width, 1),
+    `short=${shortName.width.toFixed(2)} long=${longName.width.toFixed(2)}`);
+  ok('长标题中间省略、保留扩展名及完整 title', longName.text.includes('…') && longName.text.endsWith('.md')
+    && longName.title === 'memory-consolidation-skill-addendum.zh-CN.md',
+    `text=${longName.text} title=${longName.title}`);
+  await page.evaluate(() => document.querySelectorAll('#canvas-tab-bar .canvas-tab').forEach((tab) => {
+    if (!['file:/tmp/cr-fixture/alpha.md', 'file:/tmp/cr-fixture/bravo.md', 'file:/tmp/cr-fixture/charlie.md'].includes(tab.dataset.tabId)) tab.querySelector('.canvas-tab-close')?.click();
+  }));
+  await page.evaluate(() => document.querySelector('#canvas-tab-bar .canvas-tab[data-tab-id="file:/tmp/cr-fixture/charlie.md"]')?.click());
+  await sleep(300);
 
   const s0 = await stateOf(page);
   ok('CR0 前置：三文件页签开（charlie 活动）',
