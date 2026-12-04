@@ -236,6 +236,36 @@ class DeviceProfileSpec extends FunSuite:
     val s = DeviceProfile.renderSummary(p, Map("id-sum-3" -> e), now)
     assert(s.contains("⚠stale"))
 
+  test("renderSummary: Windows 平台把 cwd=/c/... 渲染为 cwd=C:\\...，POSIX 保持原样 (#4020)"):
+    val now = 1_700_000_000_000L
+    val winPeer = peer("win-box", "id-sum-win")
+    val winEntry = DeviceProfileEntry(
+      "id-sum-win",
+      "win-box",
+      "windows",
+      P2pPathDecision.addressKey(winPeer),
+      now,
+      DeviceProfile.SchemaVersion,
+      true,
+      fields = Map("cwd" -> ProfileField("/c/Users/Kai", now))
+    )
+    val winSummary = DeviceProfile.renderSummary(winPeer, Map("id-sum-win" -> winEntry), now)
+    assert(winSummary.contains("cwd=C:\\Users\\Kai"), s"expected native cwd, got: $winSummary")
+
+    val macPeer = peer("mac-box", "id-sum-mac").copy(platform = "macos")
+    val macEntry = DeviceProfileEntry(
+      "id-sum-mac",
+      "mac-box",
+      "macos",
+      P2pPathDecision.addressKey(macPeer),
+      now,
+      DeviceProfile.SchemaVersion,
+      true,
+      fields = Map("cwd" -> ProfileField("/d/work", now))
+    )
+    val macSummary = DeviceProfile.renderSummary(macPeer, Map("id-sum-mac" -> macEntry), now)
+    assert(macSummary.contains("cwd=/d/work"), s"POSIX cwd must stay unchanged, got: $macSummary")
+
   // ── ⑤ 改写层：默认关 / 白名单等价 / 禁改透传警告 / 幂等 ────────────
 
   test("rewrite: DEFAULT OFF — enabled env unset means zero behavior change"):

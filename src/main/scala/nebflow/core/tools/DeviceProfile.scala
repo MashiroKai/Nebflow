@@ -297,8 +297,12 @@ object DeviceProfile:
       case Some(e) if !e.available => " [profile: probe failed]"
       case Some(e) =>
         val f = e.fields
+        val isWin = peer.platform.toLowerCase.contains("win") || e.platform.toLowerCase.contains("win")
+        val formatCwd: String => String = v =>
+          if isWin then nebflow.shared.PathUtil.normalizeMsysDrivePath(v, isWindows = true, _ => true).getOrElse(v)
+          else v
         val parts = List(
-          f.get("cwd").map(_.value).map(v => s"cwd=$v"),
+          f.get("cwd").map(_.value).map(v => s"cwd=${formatCwd(v)}"),
           f.get("kernel").map(_.value).filter(_.nonEmpty).map(v => s"os=$v"),
           f.get("bash").map(_.value).filter(_ != "unknown").map(v => s"shell=bash $v"),
           f.get("browser").map(_.value).filter(v => v.nonEmpty && v != "unknown").map(v => s"browser=$v"),
