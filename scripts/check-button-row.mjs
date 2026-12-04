@@ -149,8 +149,8 @@ for (const f of cssFiles) {
   const src = readFileSync(f, 'utf8');
   for (const rule of walkRules(src)) {
     const sel = rule.selector;
-    const isItem = /\.ds-btn-row__item\b/.test(sel);
-    const isRow = /\.ds-btn-row\b/.test(sel) && !isItem;
+    const isItem = /\.ds-btn-row__item\b/.test(sel) && !/\bsvg\s*$/.test(sel.trim());
+    const isRow = /\.ds-btn-row\b/.test(sel) && !/\.ds-btn-row__item\b/.test(sel);
     const isFocusVisible = /:focus-visible\b/.test(sel);
 
     if (isItem) {
@@ -234,4 +234,6 @@ if (AS_JSON) {
   }
 }
 
-process.exit(ok ? 0 : 1);
+if (resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
+  process.exit(ok ? 0 : 1);
+}
