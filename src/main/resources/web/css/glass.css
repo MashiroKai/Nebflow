@@ -1138,6 +1138,7 @@ body.mobile-layer #g2-edge-fade {
   #deck-fab,
   #canvas-head-close,
   .g2-fab,
+  .cfp-search-bar.g2-fab,
   .g2-pill:not(.g2-pill-primary),
   /* 会话页头同构批（件二+件三，2026-11-02）：身份头本体已是零背景零描边
      （悬浮形态，见 mobileLayer.css 文件尾批次块），降级面只剩**名字玻璃胶囊**

@@ -117,6 +117,35 @@ body.mobile-layer .mf-strip-chip .mf-cv-star svg { width: 18px; height: 18px; }
   transform: translateY(8px);
   transition: opacity 180ms ease, transform 180ms ease;
 }
+body.mobile-layer #canvas-fav-page.cfp-page.mobile-page {
+  position: fixed;
+  z-index: 9000;
+  border-radius: var(--ds-radius-chip);
+  visibility: visible;
+  pointer-events: auto;
+  transform: none;
+}
+.cfp-page-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+body.mobile-layer #canvas-fav-page .cfp-page-body {
+  padding-bottom: 0;
+  overflow-y: hidden;
+}
+body.mobile-layer #canvas-fav-page .mobile-page-header {
+  transition: opacity var(--mhsc-dur, 280ms) var(--mhsc-ease, cubic-bezier(0.4, 0, 0.2, 1));
+}
+body.mobile-layer #canvas-fav-page:has(.mh-search-dock:not(.mh-search-collapsed)) .mobile-page-header,
+body.mobile-layer #canvas-fav-page:has(.mh-search-dock:not(.mh-search-collapsed)) .mobile-page-header * {
+  opacity: 0;
+  pointer-events: none;
+}
+body.mobile-layer #canvas-fav-page .cfp-body {
+  padding-bottom: var(--mobile-scroll-end);
+}
 .cfp-page.is-open { opacity: 1; transform: none; }
 /* 页面顶栏 = 共享悬浮胶囊壳（panelHeader.js 工厂挂载；手机面板顶栏单源批
    2026-11-30，标准参照 = 个人主页）。样式单源 = mobileLayer.css 既有块
@@ -124,11 +153,7 @@ body.mobile-layer .mf-strip-chip .mf-cv-star svg { width: 18px; height: 18px; }
    .mobile-panel-capsule / .mobile-panel-actions）；零高带不占流，搜索区
    以下让位 = --mchrome-clear（簇顶 16 + 钮 48 + 呼吸 8）+ 安全区，
    禁自建第二套顶栏造型（check-panel-header-single-source I3）。 */
-.cfp-search {
-  margin-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
-  padding: var(--ds-space-2) var(--ds-space-6);
-  flex: none;
-}
+.cfp-search { flex: none; }
 /* 搜索字段由消息面板共用的 sf-field 构建，圆角由输入面单源提供。 */
 .cfp-tabs {
   display: flex;
