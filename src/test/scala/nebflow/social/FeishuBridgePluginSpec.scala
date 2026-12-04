@@ -749,6 +749,25 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
     yield assertEquals(got, List(("oc_bound", "hello")))
   }
 
+  test(
+    "FB-R6b a message reference card is removed at Feishu egress without disturbing line breaks or surrounding text"
+  ) {
+    val send = RecordingSend()
+    val (ctx, _) = newCtx(List(meta("s1", Some("oc_bound"))))
+    val p = plugin(send.fn)
+    for
+      _ <- p.rebuildRoutes(ctx)
+      _ <- p.onAgentEvent("s1", delta("s1", "<report>上文 {{msg:abcd1234-000001|输入统一令}} 下文 {{not_a_token}}</report>"))
+      _ <- p.onAgentEvent("s1", done("s1"))
+      got <- send.calls.get
+    yield
+      assertEquals(got, List(("oc_bound", "上文  下文 {{not_a_token}}")))
+      assert(
+        !got.head._2.contains("{{msg:") && !got.head._2.contains("输入统一令}}"),
+        "the full msg reference marker, including its braces, does not reach Feishu"
+      )
+  }
+
   test("FB-R7 an interrupted turn clears the buffer: no torn reply is ever sent") {
     val send = RecordingSend()
     val (ctx, _) = newCtx(List(meta("s1", Some("oc_bound"))))

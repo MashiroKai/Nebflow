@@ -22,6 +22,7 @@ import nebflow.shared.PathUtil
 class ColdRouteDisciplineSpec extends munit.FunSuite:
 
   private val sectionHeader = "## Routing discipline (root agent)"
+  private val memoryIndexHeader = "## Memory index (root agent)"
 
   private def withIsolatedDataRoot[A](body: => A): A =
     val prevRoot = PathUtil.dataRoot
@@ -52,6 +53,15 @@ class ColdRouteDisciplineSpec extends munit.FunSuite:
       )
       // 段体逐字来自常量（非渲染拼接）
       assert(blocks.contains(rootRoutingDisciplineSection), "段体 = rootRoutingDisciplineSection 常量")
+    }
+
+  test("Memory index instructions are delivered to the root system prompt"):
+    withIsolatedDataRoot {
+      val blocks = buildConditionalBlocks(PromptContext(isRootAgent = true, agentName = "Nebula"))
+      assert(blocks.contains(memoryIndexHeader))
+      assert(blocks.contains("trigger → memory source") || blocks.contains("trigger → source"))
+      assert(blocks.contains("profile-db K3"))
+      assert(blocks.contains("stand-recall"))
     }
 
   // ============================================================

@@ -1224,7 +1224,7 @@ button.tfl-row-title:focus-visible { outline: var(--nf-focus-ring-w) solid var(-
   position: absolute;
   right: 8px;
   bottom: 8px;
-  z-index: 2;
+  z-index: 4;
   display: inline-flex;
   align-items: center;
   justify-content: center;

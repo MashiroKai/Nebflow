@@ -199,3 +199,27 @@ class JvmHeapPlanSpec extends FunSuite:
     assertEquals(plan.args.take(1), List("-Xmx1024m"))
     assertEquals(plan.exitOnOom, true)
   }
+
+  test("errorFileArgs / spawnArgs: -XX:ErrorFile 随 HeapDumpPath 目录落 <home>/logs/jvm/hs_err_pid%p.log") {
+    assertEquals(
+      JvmHeapPlan.errorFileArgs("D:\\h\\logs\\jvm\\"),
+      List("-XX:ErrorFile=D:\\h\\logs\\jvm\\hs_err_pid%p.log")
+    )
+    assert(JvmHeapPlan.hasErrorFileArg(List("-XX:ErrorFile=D:\\tmp\\err.log")))
+    assert(!JvmHeapPlan.hasErrorFileArg(List("-XX:HeapDumpPath=D:\\h\\logs\\jvm\\")))
+
+    val tmpHome = os.temp.dir()
+    try
+      val args = JvmHeapPlan.spawnArgs(Nil, tmpHome)
+      val expectedErr = s"-XX:ErrorFile=${(tmpHome / "logs" / "jvm").toString}${java.io.File.separator}hs_err_pid%p.log"
+      assert(args.contains(expectedErr), s"expected $expectedErr in $args")
+      assert(args.exists(_.startsWith("-Xmx")), s"expected -Xmx in $args")
+      assert(args.contains("-XX:+ExitOnOutOfMemoryError"), s"expected ExitOnOutOfMemoryError in $args")
+
+      // 显式传了 -Xmx 时仍补 -XX:ErrorFile；显式传了 -XX:ErrorFile 时不重复追加
+      val withHeap = JvmHeapPlan.spawnArgs(List("-Xmx2g"), tmpHome)
+      assertEquals(withHeap, List(expectedErr))
+      val withBoth = JvmHeapPlan.spawnArgs(List("-Xmx2g", "-XX:ErrorFile=/custom/err.log"), tmpHome)
+      assertEquals(withBoth, Nil)
+    finally os.remove.all(tmpHome)
+  }

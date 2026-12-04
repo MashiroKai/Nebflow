@@ -40,6 +40,8 @@ object AuthoritativeWritePolicy:
             matched.kind match
               case AuthoritativeFiles.ProtectedKind.MemoryFile =>
                 WritePolicyDecision.AllowWithAudit(matched)
+              case AuthoritativeFiles.ProtectedKind.MemoryIndex =>
+                WritePolicyDecision.RequireCard(matched)
               case AuthoritativeFiles.ProtectedKind.AgentsDoc | AuthoritativeFiles.ProtectedKind.Custom =>
                 WritePolicyDecision.RequireCard(matched)
           case SessionRole.NonRootAgent =>

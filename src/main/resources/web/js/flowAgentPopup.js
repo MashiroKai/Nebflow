@@ -307,6 +307,7 @@ const POPUP_CSS = `<style id="flow-agent-popup-css">
   margin-left: auto;
   display: flex; align-items: center; gap: var(--ds-space-2);
   flex-shrink: 0;
+  min-height: var(--set-btn-h);
 }
 /* 🔴 按钮形态统一批（2026-11-18 作者逐字：「包括后台智能体的恢复按钮也是」）——
    本块**几何整件上交设置页动作族**：两枚钮的标记挂 .cfg-btn.set-btn（配色 +

@@ -1,49 +1,37 @@
 /* 主机迁移与数据备份（settings 卡片 + 导出/导入弹窗）
    复用既有设计令牌（--ds-* / --set-* / --sapphire / .nf-glass），不新造主题令牌。 */
 
-.mig-claim-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ds-space-3);
-  padding: var(--ds-space-3) var(--set-row-pad-x);
-  margin-bottom: var(--ds-space-2);
-  border-radius: var(--ds-radius-card-lg);
-  background: rgb(var(--sapphire) / 0.10);
-  border: 1px solid rgb(var(--sapphire) / 0.28);
+/* 展开过渡沿用设置行族，仅对本体进场做轻量渐显 */
+#migration-disclosure-body {
+  padding: 0 0 var(--ds-space-2);
 }
-.mig-claim-banner-text {
-  min-width: 0;
-  flex: 1 1 auto;
+#migration-disclosure-body:not([hidden]) {
+  animation: mig-collapse-in 180ms ease-out;
 }
-.mig-claim-banner-title {
-  font-size: var(--ds-fs-body);
-  font-weight: 600;
-  color: var(--ds-text);
-  line-height: 1.35;
+@keyframes mig-collapse-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
-.mig-claim-banner-desc {
-  margin-top: 2px;
-  font-size: var(--ds-fs-hint);
-  color: var(--ds-text-muted);
-  line-height: 1.4;
+@media (prefers-reduced-motion: reduce) {
+  #migration-disclosure-body:not([hidden]) { animation: none; }
 }
-.mig-claim-banner .set-btn {
-  flex: 0 0 auto;
+#migration-disclosure-body .set-group + .set-group {
+  margin-top: var(--ds-space-2);
 }
-@media (max-width: 520px) {
-  .mig-claim-banner {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .mig-claim-banner .set-btn {
-    width: 100%;
-  }
+#migration-disclosure-body .set-row-hint {
+  padding-left: var(--set-row-pad-x);
 }
 
 /* 三段容量条 */
 .mig-bar-wrap {
-  padding: var(--ds-space-3) var(--set-row-pad-x) var(--ds-space-2);
+  padding: var(--ds-space-2) var(--set-row-pad-x);
+}
+@media (max-width: 768px) {
+  body.mobile-layer #migration-disclosure-body .set-row-hint,
+  body.mobile-layer .mig-bar-wrap {
+    padding-left: var(--mpad-x);
+    padding-right: var(--mpad-x);
+  }
 }
 .mig-bar-head {
   display: flex;
