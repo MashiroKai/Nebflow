@@ -591,3 +591,133 @@ test('B3: 封禁 UI 退场契约 — 面板零 revoke/unblock wire；引擎侧�
   expect(approveCalls, 'UI 主线绝不调用 /approve（审批语义已退场，C5）').toEqual([]);
   expect(puts, 'PUT /api/agents {skills} subscription writes must be zero (per-plugin controls replace per-agent config)').toEqual([]);
 });
+
+test('B4: 三类工具能力如实展示（CU/BU 引擎工具、纯传统、纯 MCP、无工具显「无」＋手机视口不截断）', async ({ page }) => {
+  const baseManifest = (name, extra) => ({
+    name,
+    version: '1.0.0',
+    description: `${name} plugin`,
+    author: 'stand',
+    digest: 'a'.repeat(64),
+    fileCount: 2,
+    trusted: true,
+    blocked: false,
+    contentChanged: false,
+    dispatch: { enabled: true, authorEnabled: true, transitionActive: false, reason: '' },
+    skills: [],
+    mcpServers: [],
+    toolsExtension: [],
+    engineTools: [],
+    warnings: [],
+    ...extra,
+  });
+
+  const buVerbs = [
+    'browser_open', 'browser_snapshot', 'browser_click', 'browser_type',
+    'browser_press', 'browser_wait', 'browser_eval', 'browser_screenshot', 'browser_close',
+  ];
+  const cuVerbs = ['desktop_screenshot', 'desktop_click', 'desktop_type'];
+
+  await page.route('**/api/plugins', (r) => r.fulfill({
+    json: {
+      plugins: [
+        baseManifest('browser-use', { engineTools: buVerbs }),
+        baseManifest('computer-use', {
+          engineTools: cuVerbs,
+          dispatch: { enabled: false, authorEnabled: false, transitionActive: false, reason: 'disabled' },
+        }),
+        baseManifest('builtin-only', { toolsExtension: ['WebSearch', 'WebFetch'] }),
+        baseManifest('mcp-only', {
+          mcpServers: [{ server: 'custom-mcp-server-with-long-name', transport: 'stdio', command: 'node', args: [], url: null, envKeys: [] }],
+        }),
+        baseManifest('skills-only', {
+          skills: [{ id: 'skills-only/guide', description: 'Guide skill', preview: '' }],
+        }),
+      ],
+      rejected: [],
+    },
+  }));
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.addInitScript(() => {
+    localStorage.setItem('stand_locale', 'zh-CN');
+    localStorage.setItem('nebflow_locale', 'zh-CN');
+  });
+  await page.goto(base + '/index.html');
+  await page.waitForFunction(() => !!document.querySelector('#mobile-pages'), undefined, { timeout: 15000 });
+  await page.evaluate(async () => {
+    const m = await import('/js/mobile/navController.js');
+    m.navigateTo('plugins');
+  });
+  await page.waitForSelector('#plugins-content .plugins-card[data-plugin="browser-use"]', { timeout: 10000 });
+
+  for (const name of ['browser-use', 'computer-use', 'builtin-only', 'mcp-only', 'skills-only']) {
+    await page.click(`.plugins-card[data-plugin="${name}"] [data-plugin-item]`);
+  }
+
+  const dump = await page.evaluate(() => {
+    const qa = (s, root = document) => [...root.querySelectorAll(s)];
+    const txt = (el) => el?.textContent.trim();
+    const cardInfo = (name) => {
+      const card = document.querySelector(`.plugins-card[data-plugin="${name}"]`);
+      return {
+        comps: qa('.plugins-comp', card).map(txt),
+        kinds: qa('[data-cap-kind]', card).map((el) => el.getAttribute('data-cap-kind')),
+        engineTools: qa('[data-cap-kind="engine"] .plugins-cap-tool', card).map(txt),
+        builtinTools: qa('[data-cap-kind="builtin"] .plugins-cap-tool', card).map(txt),
+        mcpTools: qa('[data-cap-kind="mcp"] .plugins-cap-tool', card).map(txt),
+        engineSource: txt(card.querySelector('[data-cap-kind="engine"] .plugins-cap-source')),
+        enginePerm: txt(card.querySelector('[data-cap-kind="engine"] .plugins-cap-perm')),
+        builtinSource: txt(card.querySelector('[data-cap-kind="builtin"] .plugins-cap-source')),
+        mcpSource: txt(card.querySelector('[data-cap-kind="mcp"] .plugins-cap-source')),
+        emptyText: txt(card.querySelector('[data-cap-kind="none"]')),
+        overflowing: [...card.querySelectorAll('.plugins-comp, .plugins-cap-tool, .plugins-cap-source')].some(
+          (el) => el.scrollWidth > el.clientWidth + 1 || getComputedStyle(el).textOverflow === 'ellipsis'
+        ),
+        cardOverflow: card.scrollWidth > card.clientWidth + 1,
+      };
+    };
+    return {
+      bu: cardInfo('browser-use'),
+      cu: cardInfo('computer-use'),
+      builtin: cardInfo('builtin-only'),
+      mcp: cardInfo('mcp-only'),
+      empty: cardInfo('skills-only'),
+    };
+  });
+
+  // 1. BU / CU 显示引擎工具名，且不混入传统工具
+  expect(dump.bu.comps).toEqual(['引擎工具 +9']);
+  expect(dump.bu.kinds).toEqual(['engine']);
+  expect(dump.bu.engineTools).toEqual(buVerbs);
+  expect(dump.bu.engineSource).toContain('plugin_browser-use_engine');
+  expect(dump.bu.enginePerm).toBe('已许可（按需挂载）');
+
+  expect(dump.cu.comps).toEqual(['引擎工具 +3']);
+  expect(dump.cu.kinds).toEqual(['engine']);
+  expect(dump.cu.engineTools).toEqual(cuVerbs);
+  expect(dump.cu.engineSource).toContain('plugin_computer-use_engine');
+  expect(dump.cu.enginePerm).toBe('未许可（派发已关闭）');
+
+  // 2. 只有传统工具 vs 只有 MCP 各自只显示各自类别
+  expect(dump.builtin.comps).toEqual(['内建工具 +2']);
+  expect(dump.builtin.kinds).toEqual(['builtin']);
+  expect(dump.builtin.builtinTools).toEqual(['WebSearch', 'WebFetch']);
+  expect(dump.builtin.builtinSource).toContain('org.nebflow/tools.json');
+
+  expect(dump.mcp.comps).toEqual(['MCP：custom-mcp-server-with-long-name (stdio)']);
+  expect(dump.mcp.kinds).toEqual(['mcp']);
+  expect(dump.mcp.mcpTools).toEqual(['custom-mcp-server-with-long-name (stdio)']);
+  expect(dump.mcp.mcpSource).toContain('mcp.json');
+
+  // 3. 无工具的插件显示「无」而不是空白
+  expect(dump.empty.comps).toEqual(['1 个技能', '工具：无']);
+  expect(dump.empty.kinds).toEqual(['none']);
+  expect(dump.empty.emptyText).toBe('工具能力：无');
+
+  // 4. 手机视口（375px）不截断、无溢出
+  for (const [k, v] of Object.entries(dump)) {
+    expect(v.overflowing, `[${k}] no ellipsis or element horizontal overflow on 375px mobile`).toBe(false);
+    expect(v.cardOverflow, `[${k}] card itself does not overflow 375px mobile`).toBe(false);
+  }
+});
