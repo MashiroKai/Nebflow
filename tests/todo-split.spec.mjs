@@ -224,7 +224,6 @@ async function bootApp(page, { viewport } = {}) {
     todoStore.init();
     return todoStore.dataSource === 'backend' && todoStore.visibleItems().length === 4;
   }, undefined, { timeout: 15000 });
-  await page.waitForTimeout(300);
   return { captured, backend };
 }
 
@@ -366,8 +365,9 @@ test('⑤ 待办创建：清单视图 FAB 内联创建 ⇒ createHumanTodo 帧�
   await page.locator('#todo-island [data-td="inline-due-toggle"]').click();
   await input.press('Enter');
 
+  // 帧落库是异步的（WS 回执经 onmessage 才进 captured）：条件轮询，不用固定等待。
+  await expect.poll(() => frames(captured, 'createHumanTodo').length).toBe(1);
   const createFrames = frames(captured, 'createHumanTodo');
-  expect(createFrames).toHaveLength(1);
   expect(createFrames[0].type).toBe('createHumanTodo');
   expect(createFrames[0].title).toBe('写周报前三段');
   expect(createFrames[0].listName).toBe('默认');
@@ -428,8 +428,9 @@ test('⑦ 清单维度（原项目维度）：我的列表单选生效（行随�
   const createInput = page.locator('#td-inline-title');
   await createInput.fill('生活清单的新待办');
   await createInput.press('Enter');
+  // 帧落库是异步的（WS 回执经 onmessage 才进 captured）：条件轮询，不用固定等待。
+  await expect.poll(() => frames(captured, 'createHumanTodo').filter((f) => f.title === '生活清单的新待办').length).toBe(1);
   const createFrames = frames(captured, 'createHumanTodo').filter((f) => f.title === '生活清单的新待办');
-  expect(createFrames).toHaveLength(1);
   expect(createFrames[0].listName).toBe('生活');
   await page.screenshot({ path: join(SHOT_DIR, '05-todo-project-filter-edit.png') });
 
