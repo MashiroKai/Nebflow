@@ -8,7 +8,9 @@
       "implementation": ["src/main/scala/nebflow/social/outbound/OutputBlock.scala", "src/main/resources/web/js/outputTag.js"],
       "tests": [
         {"path": "src/test/scala/nebflow/social/outbound/OutputBlockSpec.scala", "name": "OB-2 single block ⇒ the trimmed body, nothing else"},
-        {"path": "src/test/scala/nebflow/social/outbound/OutputBlockSpec.scala", "name": "OB-G1 extractGated(false) bypasses the whole face — raw text passes through as Extracted"},
+        {"path": "src/test/scala/nebflow/social/outbound/OutputBlockSpec.scala", "name": "OB-G1 extractGated(false) bypasses the extraction face — text passes through minus the two markers"},
+        {"path": "src/test/scala/nebflow/social/outbound/ReportBlockSpec.scala", "name": "an outbound payload never carries the markers: the bodies survive whole (one and several blocks)"},
+        {"path": "src/test/scala/nebflow/social/outbound/ReportBlockSpec.scala", "name": "strip markers keeps the surrounding blank lines — blocks are never run together"},
         {"path": "src/test/scala/nebflow/social/OutputBlockChannelWireSpec.scala", "name": "⑥ stamped frames drive the face: isRoot=true ships the block join, isRoot=false ships the raw text"}
       ],
       "manual": {"reason": "Parser and wire unit tests do not verify the rendered console faces.", "steps": "Run tests/output-tag.spec.mjs (R1-R7 + R3b/R5d non-root contrast + R6b dual-theme and non-root screenshots).", "expected": "Only root blocks appear on the console; non-root rows keep the previous presentation verbatim and process detail remains in the existing badge."}

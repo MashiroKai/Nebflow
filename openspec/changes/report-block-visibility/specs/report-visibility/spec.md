@@ -2,7 +2,7 @@
 
 ### Requirement: [RV-REQ-001] Limit the root user-visible face
 
-Root session messages SHALL expose only report block bodies on user-facing surfaces. Non-root session messages SHALL retain their existing presentation. Outside content SHALL be available in the existing turn badge.
+Root session messages SHALL expose only report block bodies on user-facing surfaces. Non-root session messages SHALL retain their existing presentation, except that the `<report>` and `</report>` markers SHALL never reach a social channel's text — the channel face removes those two markers and keeps every other byte. Outside content SHALL be available in the existing turn badge.
 
 #### Scenario: [RV-SCN-001] Extract root report bodies
 

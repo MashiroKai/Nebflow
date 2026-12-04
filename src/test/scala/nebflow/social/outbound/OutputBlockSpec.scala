@@ -123,16 +123,18 @@ class OutputBlockSpec extends FunSuite:
   //    (report 块可见性批 2026-11-20: `outputBlock.enabled` 整体退役, and with it
   //    `OutputBlock.enabledFromConfig` — the channel face is scope-driven only)
 
-  test("OB-G1 extractGated(false) bypasses the whole face — raw text passes through as Extracted") {
-    // A balanced block ships RAW (tags verbatim), not the join.
+  test("OB-G1 extractGated(false) bypasses the extraction face — text passes through minus the two markers") {
+    // A balanced block ships as the FULL text (outside narration included), with
+    // the two markers removed (2026-12-05 ruling: the channel never shows them).
     assertEquals(
       OutputBlock.extractGated("前叙述 <report>你好</report> 后叙述", rootSession = false),
-      OutputBlock.Extracted("前叙述 <report>你好</report> 后叙述")
+      OutputBlock.Extracted("前叙述 你好 后叙述")
     )
-    // An unbalanced (would-HOLD) shape passes through too — the hold is bypassed.
+    // An unbalanced (would-HOLD) shape passes through too — the hold is bypassed,
+    // and the lone marker is gone as well.
     assertEquals(
       OutputBlock.extractGated("<report>未完", rootSession = false),
-      OutputBlock.Extracted("<report>未完")
+      OutputBlock.Extracted("未完")
     )
     // Empty buffer: Extracted("") = consumed, nothing sendable (same as today).
     assertEquals(OutputBlock.extractGated("", rootSession = false), OutputBlock.Extracted(""))
@@ -168,8 +170,8 @@ class OutputBlockSpec extends FunSuite:
       assertEquals(offVerdict._1, OutputBlock.Extracted("块内"), "root still ships the block body")
       assertEquals(
         offVerdict._2,
-        OutputBlock.Extracted("前 <report>块内</report> 后"),
-        "non-root still ships the raw text verbatim"
+        OutputBlock.Extracted("前 块内 后"),
+        "non-root still ships its full text, markers stripped"
       )
       // 退役的读法已在编译面消失（引用即编译失败），本 spec 不再断言它存在。
     finally

@@ -129,7 +129,6 @@ class OutputBlockChannelWireSpec extends CatsEffectSuite:
         rootSessionGate = Some(_ => gate),
         send = factory
       )
-      val raw = "先看结论前的思考叙述 <report>A</report>\n中间的叙述不出站\n<report>  B  </report>"
       for
         _ <- p.start(ctx)
         _ <- p.onAgentEvent("s1", delta("s1", "先看结论前的思考叙述 "))
@@ -140,7 +139,15 @@ class OutputBlockChannelWireSpec extends CatsEffectSuite:
       yield
         if gate then assertEquals(got, List(("wx_alice", "A\n\nB")), "the wire carries only the block-inner join")
         else
-          assertEquals(got, List(("wx_alice", raw)), "non-root session: the wire carries the full raw text, verbatim")
+          // 非 root：全文照旧出站（块外叙述与两块正文都在），但两个标记被摘掉
+          // —— 2026-12-05 作者实拍报障裁定。空白细则由 outbound 的纯文本转换
+          // （OutboundText.toPlain）决定，这里只钉「标记零出站 + 正文一字不缺」。
+          assertEquals(got.length, 1, "one turn-end message")
+          val wire = got.head._2
+          assert(!"</?report>".r.findFirstIn(wire).isDefined, s"markers leaked onto the wire: $wire")
+          assert(wire.contains("先看结论前的思考叙述"), s"outside narration must still ship: $wire")
+          assert(wire.contains("中间的叙述不出站"), s"outside narration must still ship: $wire")
+          assert(wire.contains("A") && wire.contains("B"), s"both block bodies must ship: $wire")
     }
   }
 
@@ -169,11 +176,12 @@ class OutputBlockChannelWireSpec extends CatsEffectSuite:
           assertEquals(got, List(("wx_alice", "未完段")), "the completed block ships its inner content once")
           assertEquals(bufAtEnd.get("s1"), None, "the turn buffer is consumed at done")
         else
-          // 全量原样：段边界照旧切段发送，标签字面随文出站，HOLD 旁路。
+          // 全量原样：段边界照旧切段发送，HOLD 旁路——只有两个字面标记被摘掉
+          // （2026-12-05 裁定：流出站也绝不带标记）。
           assertEquals(
             got,
-            List(("wx_alice", "<report>未完"), ("wx_alice", "段</report>")),
-            "non-root session: raw passthrough per segment, no hold, tags verbatim"
+            List(("wx_alice", "未完"), ("wx_alice", "段")),
+            "non-root session: raw passthrough per segment, no hold, markers stripped"
           )
           assertEquals(bufAtEnd.get("s1"), None, "the turn buffer is consumed at done")
       end for
@@ -204,8 +212,8 @@ class OutputBlockChannelWireSpec extends CatsEffectSuite:
         else
           assertEquals(
             got,
-            List(("wx_alice", "这一段纯工具过程叙述，块外。"), ("wx_alice", "<report>可见结论</report>")),
-            "non-root session: every segment ships raw, narration included"
+            List(("wx_alice", "这一段纯工具过程叙述，块外。"), ("wx_alice", "可见结论")),
+            "non-root session: every segment ships raw, narration included, markers stripped"
           )
       end for
     }
@@ -252,7 +260,12 @@ class OutputBlockChannelWireSpec extends CatsEffectSuite:
         got <- calls.get
       yield
         if gate then assertEquals(got, List(("oc_bound", "飞书可见内容")), "the feishu wire payload is the block join alone")
-        else assertEquals(got, List(("oc_bound", raw)), "non-root session: the feishu wire carries the full raw text")
+        else
+          assertEquals(
+            got,
+            List(("oc_bound", "思考叙述 飞书可见内容 尾部叙述")),
+            "non-root session: the feishu wire carries the full text, markers stripped"
+          )
     }
   }
 
@@ -280,8 +293,8 @@ class OutputBlockChannelWireSpec extends CatsEffectSuite:
         else
           assertEquals(
             got,
-            List(("oc_bound", "<report>第一"), ("oc_bound", "半</report>")),
-            "non-root session: raw passthrough per segment, no hold, tags verbatim"
+            List(("oc_bound", "第一"), ("oc_bound", "半")),
+            "non-root session: raw passthrough per segment, no hold, markers stripped"
           )
       end for
     }
@@ -336,7 +349,12 @@ class OutputBlockChannelWireSpec extends CatsEffectSuite:
       _ <- p.onAgentEvent("s2", deltaStamped("s2", raw, isRoot = false))
       _ <- p.onAgentEvent("s2", doneEv("s2"))
       got <- calls.get
-    yield assertEquals(got, List(("oc_bound", "可见正文"), ("oc_other", raw)), "root 帧摘块内，非 root 帧原样直出——判据是帧上的源头标记")
+    yield
+      assertEquals(
+        got,
+        List(("oc_bound", "可见正文"), ("oc_other", "叙述 可见正文 尾述")),
+        "root 帧摘块内，非 root 帧全文出站但摘掉两个字面标记——判据是帧上的源头标记，不是渠道或窗口"
+      )
   }
 
   test("⑥ an unbound session is never delivered, however it is stamped (binding filter still governs)") {

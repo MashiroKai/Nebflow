@@ -28,6 +28,14 @@ package nebflow.social.outbound
  * 行为一字不改）。旧的 `outputBlock.enabled` 总闸已退役，不再有「关 = 全文泄漏」
  * 的回退面。
  *
+ * ==出站零标记（作者实拍报障 2026-12-05 00:25，渠道面）==
+ *
+ * 微信气泡里 `<report>` / `</report>` 两个字面标签原样现形（面板剥、渠道没剥）。
+ * 红线是「渠道永远不出现这两个标记，正文一字不缺」：非 root 的原文直通面因此
+ * 改为经 [[stripMarkers]] 只摘标记、其余字节照旧——块外叙述仍全出（与 root 面
+ * 的「只投块内」是两件事，本批不动 root 面）。识别规则与 [[extract]] 同一套
+ * （围栏/引用/行内码内的标签是内容，不摘），不写第二套解析。
+ *
  * 纯函数、零 IO、零 SDK —— 离线可判（[[OutputBlockSpec]] 钉死判定表，
  * 两条渠道各有一条管线级测试证明出站 payload）。
  */
@@ -37,11 +45,13 @@ object OutputBlock:
    * The one SCOPE-AWARE extraction entry — the four channel outbound seams'
    * single choke point. `rootSession = true` (the emitting session is the root
    * orchestrator, stamped by the actor) ⇒ identical to [[extract]];
-   * `false` ⇒ the raw text passes through as `Extracted(text)` — every other
-   * session keeps its previous behavior verbatim (no hold, no swallow).
+   * `false` ⇒ the text passes through with only the two markers removed
+   * ([[stripMarkers]]) — every other session keeps its previous presentation
+   * verbatim (no hold, no swallow, no block-outside trimming), and the wire can
+   * never carry `<report>` / `</report>` (2026-12-05 ruling).
    */
   def extractGated(text: String, rootSession: Boolean): Verdict =
-    if rootSession then extract(text) else Extracted(text)
+    if rootSession then extract(text) else Extracted(stripMarkers(text))
 
   private val OpenTag = "<report>"
   private val TagRe = "</?report>".r
@@ -121,6 +131,37 @@ object OutputBlock:
     end if
 
   end extract
+
+  /**
+   * De-markering pass for the pass-through face (作者实拍报障 2026-12-05 00:25：
+   * 微信气泡里 `<report>` / `</report>` 字面现形). Removes ONLY those two markers;
+   * every other byte of `text` — outside narration, the block body with its own
+   * newlines and inline markup (e.g. `<span style=…>`), the blank lines between
+   * blocks — comes back untouched, so nothing is glued together and nothing is
+   * dropped.
+   *
+   * The reading of what IS a marker is the same one [[extract]] uses (single
+   * rule, no second parser): a tag-looking token inside a ``` fence, a `>`
+   * blockquote line or an inline code span is CONTENT and stays verbatim. The
+   * mask is length-preserving, so offsets index the original text.
+   *
+   * Balance is deliberately NOT required here: this is a display pass, and a
+   * streaming half-block (`<report>未完`) must already go out marker-free.
+   */
+  def stripMarkers(text: String): String =
+    val masked = maskFences(text)
+    val tags = TagRe.findAllMatchIn(masked).toList
+    if tags.isEmpty then text
+    else
+      val sb = new StringBuilder(text.length)
+      var last = 0
+      for m <- tags do
+        sb.append(text.substring(last, m.start))
+        last = m.end
+      sb.append(text.substring(last))
+      sb.toString
+
+  end stripMarkers
 
   /**
    * Same-length copy of `text` with every ``` fenced region replaced by NUL

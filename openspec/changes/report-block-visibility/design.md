@@ -2,7 +2,7 @@
 
 ## Scope
 
-Only the root session uses report blocks as the user-visible face. The actor stamps source identity using RootAgentIdentity, and downstream consumers must preserve the stamp through live and history paths. Window identity and session IDs are not root predicates. Non-root sessions retain their existing display. Root social output is filtered by the bound emitting session identity; unknown identity must not be guessed. Internal handoffs and final results remain unfiltered.
+Only the root session uses report blocks as the user-visible face. The actor stamps source identity using RootAgentIdentity, and downstream consumers must preserve the stamp through live and history paths. Window identity and session IDs are not root predicates. Non-root sessions retain their existing display, minus the two `<report>` markers on social channels (2026-12-05: a non-root flush shipped them literally into a WeChat bubble; the channel pass-through now strips only those two markers). Root social output is filtered by the bound emitting session identity; unknown identity must not be guessed. Internal handoffs and final results remain unfiltered.
 
 ## User face
 
