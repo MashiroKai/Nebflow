@@ -139,7 +139,6 @@ const MEASURE_CHROME = (spec) => {
     left: spec.left ? vis(spec.left) : null,
     capsule: spec.capsule ? vis(spec.capsule) : null,
     right: spec.right ? vis(spec.right) : null,
-    headerBand: spec.band ? vis(spec.band) : null,
     forbidden: spec.forbidden ? vis(spec.forbidden) : null,
     notif: spec.notif ? vis(spec.notif) : null,
   };
@@ -180,7 +179,24 @@ const SCENARIOS = [
   pageCaps('plugins'),
   pageCaps('usage'),
   pageCaps('reminder'),
-  pageCaps('daemon'),
+  // 自动任务批 5f861d9de（daemon 卡片并入自动任务面板）：心跳页**不再有标题胶囊**，
+  // 页头只剩共享带（.mobile-page-header.ds-chrome-band）+ 返回键。所以本场景不再套
+  // pageCaps：「无胶囊」在这里是**显式豁免**（forbidden 断言），页头带与左钮照旧按
+  // 几何钉死——不是把判据悄悄放宽成「等到什么都算过」。
+  {
+    id: 'daemon',
+    left: '.mobile-page[data-page="daemon"].live .mobile-back-btn',
+    band: '.mobile-page[data-page="daemon"].live .mobile-page-header',
+    forbidden: '.mobile-page[data-page="daemon"].live .mobile-panel-capsule',
+    open: async (page) => {
+      await page.evaluate(async () => {
+        const nav = await import('/js/mobile/navController.js');
+        nav.dockTo('workbench');
+        nav.pushPage('daemon');
+      });
+      await page.waitForSelector('.mobile-page[data-page="daemon"].live', { timeout: 10000 });
+    },
+  },
   pageCaps('background'),
   pageCaps('settings'),
   {
@@ -434,11 +450,20 @@ const SCENARIOS = [
     id: 'tasks',
     left: '.mobile-page[data-page="tasks"].live .mobile-back-btn',
     open: async (page) => {
+      // 自动任务批 5f861d9de：待办面内容锚点 = Apple 待办面 `.ta-cluster`，
+      // `.v2-shell` 只剩自动任务面板用（todoV2Panel.js:421），不再出现在本页。
+      // 另外先 dock 再推：dockTo(workbench) 未落定就 pushPage 会让本页推不上去
+      // （实测 800ms 后仍无 .live），这里把它变成显式的「先等根页 live」。
       await page.evaluate(async () => {
         const nav = await import('/js/mobile/navController.js');
-        nav.pushPage('tasks');
+        nav.dockTo('workbench');
       });
-      await page.waitForSelector('.mobile-page[data-page="tasks"].live .v2-shell', { timeout: 10000 });
+      await page.waitForSelector('.mobile-page[data-page="workbench"].live', { timeout: 10000 });
+      await pushPages(page, 'tasks');
+      // state:'attached' 而不是默认的 visible：`.ta-cluster` 是浮在页头上的零尺寸
+      // 容器（实测 rect 0×0、top=16，可见性落在子件上），等它「可见」等于等一个
+      // 永远不满足的条件；这里要的是面已挂载（随后由左钮/几何断言接管）。
+      await page.waitForSelector('.mobile-page[data-page="tasks"].live .ta-cluster', { state: 'attached', timeout: 10000 });
     },
   },
   {
@@ -461,8 +486,16 @@ const SCENARIOS = [
     id: 'todo-quick-decision',
     left: '.mobile-page[data-page="todo-quick-decision"].live .mobile-back-btn',
     open: async (page) => {
+      // 自动任务批 5f861d9de 同源：先让根页 workbench 真的 live，再逐级推；
+      // pushPages 自带「上一级 .live 才推下一级」，末级内容锚点 = 快速决策面
+      // `.ta-qd`（`.v2-shell` 已只属自动任务面板）。
+      await page.evaluate(async () => {
+        const nav = await import('/js/mobile/navController.js');
+        nav.dockTo('workbench');
+      });
+      await page.waitForSelector('.mobile-page[data-page="workbench"].live', { timeout: 10000 });
       await pushPages(page, 'tasks', 'todo-quick-decision');
-      await page.waitForSelector('.mobile-page[data-page="todo-quick-decision"].live .v2-shell', { timeout: 10000 });
+      await page.waitForSelector('.mobile-page[data-page="todo-quick-decision"].live .ta-qd', { timeout: 10000 });
     },
   },
   {
@@ -731,7 +764,7 @@ try {
               }),
           );
           const m = await session.page.evaluate(MEASURE_CHROME, {
-            left: sc.left || null, capsule: sc.capsule || null, right: sc.right || null, band: sc.band || null, forbidden: sc.forbidden || null, notif: sc.notif || null,
+            left: sc.left || null, capsule: sc.capsule || null, right: sc.right || null, forbidden: sc.forbidden || null, notif: sc.notif || null,
           });
           readings.push({ id: sc.id, vp: vp.tag, theme, ...m });
           if (SHOTS_DIR && vp.tag === '390' && theme === 'dark') {
@@ -758,6 +791,25 @@ try {
               }
               if (Math.abs(m.left.top - 16) > 1 || Math.abs(m.left.left - 16) > 1) failures.push(`${tag} 左按钮位置 top=${m.left.top} left=${m.left.left} !== 16`);
             }
+          }
+          if (sc.band) {
+            // 页头带的存在性（自动任务批 5f861d9de 把心跳页并进自动任务面板后，
+            // 该页只剩共享带 + 返回键）。**零高带不算缺失**：共享壳的 `.mobile-page-header`
+            // 是零高不占流的带（实测 rect 390×0），所以不走 vis() 的尺寸判据，改用
+            // 「在 DOM 里 + 计算样式可见 + 带共享类 ds-chrome-band + 横向满宽」。
+            const band = await session.page.evaluate((sel) => {
+              const el = document.querySelector(sel);
+              if (!el) return { ok: false, why: 'not-found' };
+              const cs = getComputedStyle(el);
+              if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) {
+                return { ok: false, why: `invisible display=${cs.display} visibility=${cs.visibility} opacity=${cs.opacity}` };
+              }
+              if (!el.classList.contains('ds-chrome-band')) return { ok: false, why: `class=${String(el.className)}` };
+              const r = el.getBoundingClientRect();
+              return { ok: true, w: +r.width.toFixed(1), vw: window.innerWidth };
+            }, sc.band);
+            if (!band.ok) failures.push(`${tag} 页头带不合格 (${sc.band}): ${band.why}`);
+            else if (Math.abs(band.w - band.vw) > 1) failures.push(`${tag} 页头带未横跨整宽 w=${band.w} vw=${band.vw}`);
           }
           if (sc.capsule) {
             if (!m.capsule) failures.push(`${tag} 缺失标题胶囊 (${sc.capsule})`);
