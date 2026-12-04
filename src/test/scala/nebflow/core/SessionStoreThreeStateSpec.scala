@@ -198,7 +198,7 @@ class SessionStoreThreeStateSpec extends FunSuite:
             val lastText = sr.records.last.payload.as[UiMessage].toOption.collect { case ai: UiMessage.Ai => ai.text }
             assertEquals(lastText, Some("msg-1605"))
           case other => fail(s"影子面应 Present，got $other")
-        (uiMsgs, total, _, _) <- store.getUiMessages("s-full", 0, 2000)
+        (uiMsgs, total) <- store.getUiMessages("s-full", 0, 2000)
         _ = assertEquals(total, 1600)
         _ = assertEquals(uiMsgs.headOption.collect { case ai: UiMessage.Ai => ai.text }, Some("msg-0006"))
         _ = assertEquals(uiMsgs.lastOption.collect { case ai: UiMessage.Ai => ai.text }, Some("msg-1605"))
@@ -221,14 +221,12 @@ class SessionStoreThreeStateSpec extends FunSuite:
         _ <- store.flushPendingUiWrites
         _ <- store.appendUiMessages("s-multi", batch2)
         _ <- store.flushPendingUiWrites
-        shardFiles = os.list(os.Path(dbRoot) / "sessions" / "s-multi").filter(p =>
-          p.last.startsWith("ui.") && p.last.endsWith(".jsonl")
-        )
-        _ = assert(shardFiles.size >= 2, s"应产生多卷 ui.N.jsonl，实际=${shardFiles.map(_.last).mkString(",")}")
+        idx <- db.sessionIndex("s-multi", SessionEnvelope.StreamUi)
+        _ = assert(idx.shards.size >= 2, s"应产生多卷 ui.N.jsonl，实际 shards=${idx.shards.map(_.no).mkString(",")}")
         // 模拟蓝屏全 NUL 损坏
         _ = os.write.over(home / "sessions" / "s-multi.ui.json", "\u0000" * 1024)
         store2 = SessionStore(home / "sessions", home / "tasks", dbOverride = Some(db))
-        (recovered, total, _, _) <- store2.getUiMessages("s-multi", 0, 2000)
+        (recovered, total) <- store2.getUiMessages("s-multi", 0, 2000)
         _ = assertEquals(total, 1600, "多卷影子恢复必须取最新 MaxStoredUiMessages=1600 条")
         _ = assertEquals(recovered.headOption.collect { case ai: UiMessage.Ai => ai.text }, Some("m-0101"))
         _ = assertEquals(recovered.lastOption.collect { case ai: UiMessage.Ai => ai.text }, Some("m-1700"))

@@ -2368,7 +2368,9 @@ class SessionStore(
       (IO.blocking {
         val f = uiFile(sessionId)
         if os.exists(f) then os.remove(f)
-      } *> uiCacheState.modify(st => (st.removeAll(sessionId), ())) *> pendingUiShadow.update(_ - sessionId)).uncancelable
+      } *> uiCacheState.modify(st => (st.removeAll(sessionId), ())) *> pendingUiShadow.update(
+        _ - sessionId
+      )).uncancelable
     })
 
   /**
