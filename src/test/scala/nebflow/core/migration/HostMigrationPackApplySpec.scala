@@ -435,6 +435,30 @@ class HostMigrationPackApplySpec extends FunSuite:
       assert(os.read(dataRoot / "projects" / "remote-proj" / "project.json").contains("other-uuid"))
     }
 
+  test("reclaimLocalProjects does NOT overwrite a project with explicit remote origin even if local dir exists"):
+    withTempDir("hm-reclaim-remote-origin-") { tmp =>
+      val dataRoot = tmp / "data"
+      val sharedWs = tmp / "dostel-like-local-dir"
+      os.makeDir.all(sharedWs)
+      os.makeDir.all(dataRoot / "projects" / "DOSTEL")
+
+      val originalJson = Json
+        .obj(
+          "device" -> "peer-v7-uuid".asJson,
+          "name" -> "DOSTEL".asJson,
+          "workspace" -> sharedWs.toString.asJson,
+          "origin" -> Json.obj("device" -> "peer-v7-uuid".asJson, "path" -> sharedWs.toString.asJson)
+        )
+        .noSpaces
+      os.write(dataRoot / "projects" / "DOSTEL" / "project.json", originalJson)
+
+      val res = HostMigrationApply.reclaimLocalProjects(dataRoot, "new-self-uuid")
+      assertEquals(res, Right(Nil))
+      val after = os.read(dataRoot / "projects" / "DOSTEL" / "project.json")
+      assert(after.contains("peer-v7-uuid"), s"remote origin must be preserved: $after")
+      assert(!after.contains("new-self-uuid"), s"remote origin must not be reclaimed as self: $after")
+    }
+
   test(
     "account match: records sourceAccountDir, rejects mismatch & accounts-v1 unauthenticated, allows flat & unauthenticated bundle"
   ):
@@ -853,6 +877,73 @@ class HostMigrationPackApplySpec extends FunSuite:
         assert(os.isFile(targetRoot / "db" / "seq" / "counter.json"))
         assert(os.isDir(targetRoot / "db" / "events"))
       finally DbHost.release(srcRoot.toNIO)
+    }
+
+  test("reclaim preview, backup-before-write, remote origin protection, and undo restore"):
+    withTempDir("hm-reclaim-safe-") { tmp =>
+      val dataRoot = tmp / "data"
+      val wsLocal = tmp / "ws-local"
+      val wsRemote = tmp / "ws-remote"
+      os.makeDir.all(wsLocal)
+      os.makeDir.all(wsRemote)
+      os.makeDir.all(dataRoot / "projects" / "local-proj")
+      os.makeDir.all(dataRoot / "projects" / "remote-proj")
+      os.makeDir.all(dataRoot / "projects" / "missing-ws-proj")
+
+      val localOriginal = Json
+        .obj(
+          "device" -> "old-host-1111".asJson,
+          "name" -> "local-proj".asJson,
+          "workspace" -> wsLocal.toString.asJson
+        )
+        .noSpaces
+      val remoteOriginal = Json
+        .obj(
+          "device" -> "old-host-1111".asJson,
+          "name" -> "remote-proj".asJson,
+          "workspace" -> wsRemote.toString.asJson,
+          "origin" -> Json.obj("device" -> "peer-kai-2222".asJson, "path" -> wsRemote.toString.asJson)
+        )
+        .noSpaces
+      val missingOriginal = Json
+        .obj(
+          "device" -> "old-host-1111".asJson,
+          "name" -> "missing-ws-proj".asJson,
+          "workspace" -> (tmp / "non-existent-ws").toString.asJson
+        )
+        .noSpaces
+
+      os.write(dataRoot / "projects" / "local-proj" / "project.json", localOriginal)
+      os.write(dataRoot / "projects" / "remote-proj" / "project.json", remoteOriginal)
+      os.write(dataRoot / "projects" / "missing-ws-proj" / "project.json", missingOriginal)
+
+      val selfId = "new-host-9999"
+      val preview = HostMigrationApply.previewReclaimLocalProjects(dataRoot, selfId).getOrElse(fail("preview failed"))
+      assertEquals(preview.willReclaim.map(_.name), List("local-proj"))
+      assertEquals(preview.willReclaim.head.currentDevice, "old-host-1111")
+      assertEquals(preview.willReclaim.head.targetDevice, selfId)
+      assertEquals(
+        preview.protectedSkipped.map(s => (s.name, s.reason)),
+        List(("missing-ws-proj", "workspace_not_found"), ("remote-proj", "remote_origin"))
+      )
+
+      val execRes = HostMigrationApply.executeReclaimLocalProjects(dataRoot, selfId).getOrElse(fail("execute failed"))
+      assertEquals(execRes.reclaimed.map(_.name), List("local-proj"))
+      val backupId = execRes.backupId.getOrElse(fail("expected backupId"))
+      val backupDir = execRes.backupDir.getOrElse(fail("expected backupDir"))
+      assert(os.isFile(backupDir / "local-proj" / "project.json"))
+      assertEquals(os.read(backupDir / "local-proj" / "project.json"), localOriginal)
+
+      // remote-proj MUST remain untouched
+      assertEquals(os.read(dataRoot / "projects" / "remote-proj" / "project.json"), remoteOriginal)
+      // local-proj updated to selfId
+      val updatedJson = io.circe.parser.parse(os.read(dataRoot / "projects" / "local-proj" / "project.json")).toOption.get
+      assertEquals(updatedJson.hcursor.get[String]("device").toOption, Some(selfId))
+
+      // undo restores original bytes
+      val undoRes = HostMigrationApply.undoReclaimLocalProjects(dataRoot, backupId).getOrElse(fail("undo failed"))
+      assertEquals(undoRes.restored, List("local-proj"))
+      assertEquals(os.read(dataRoot / "projects" / "local-proj" / "project.json"), localOriginal)
     }
 
 end HostMigrationPackApplySpec
