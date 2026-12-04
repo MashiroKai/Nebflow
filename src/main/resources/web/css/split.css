@@ -1582,7 +1582,7 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
 .canvas-title.is-dirty .t-dot { display: block; }
 .canvas-title .t-name {
   font-size: var(--ds-fs-hint); font-weight: 500; color: var(--color-frame-text-bright, var(--color-text));
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; line-height: 1.25; max-width: 100%;
+  white-space: nowrap; overflow: hidden; text-overflow: clip; overflow-wrap: normal; line-height: 1.25; max-width: 100%;
 }
 
 /* ── 胶囊环（2026-10-22 作者令追加：hover 态展开为圆环排布）──────────
