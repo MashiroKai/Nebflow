@@ -19,6 +19,8 @@ let migState = {
   inventory: [],
   reclaiming: false,
   reclaimedBannerMsg: '',
+  lastReclaimBackupId: '',
+  undoing: false,
 };
 
 function escHtml(s) {
@@ -53,6 +55,7 @@ export function renderMigrationSection() {
           <div class="mig-claim-text">
             <div class="mig-claim-title">${escHtml(migState.reclaimedBannerMsg)}</div>
           </div>
+          ${migState.lastReclaimBackupId ? `<button type="button" class="cfg-btn set-btn" id="btn-migration-reclaim-undo">${escHtml(migState.undoing ? t('migration.reclaimUndoingBtn') : t('migration.reclaimUndoBtn'))}</button>` : ''}
         </div>`
       : '');
 
@@ -170,26 +173,33 @@ export function bindMigrationEvents(rerender) {
 
   const reclaimBtn = document.getElementById('btn-migration-reclaim');
   if (reclaimBtn) {
-    reclaimBtn.addEventListener('click', async () => {
+    reclaimBtn.addEventListener('click', () => {
       if (migState.reclaiming) return;
-      migState.reclaiming = true;
-      reclaimBtn.textContent = t('migration.claimingBtn');
+      openReclaimPreviewModal(rerender);
+    });
+  }
+
+  const reclaimUndoBtn = document.getElementById('btn-migration-reclaim-undo');
+  if (reclaimUndoBtn) {
+    reclaimUndoBtn.addEventListener('click', async () => {
+      if (migState.undoing || !migState.lastReclaimBackupId) return;
+      migState.undoing = true;
+      reclaimUndoBtn.textContent = t('migration.reclaimUndoingBtn');
       try {
-        const res = await fetch('/api/migration/reclaim', {
+        const res = await fetch('/api/migration/reclaim/undo', {
           method: 'POST',
           headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-          body: '{}',
+          body: JSON.stringify({ backupId: migState.lastReclaimBackupId }),
         });
         const data = await res.json();
         if (res.ok && data.ok) {
           const count = data.count || 0;
-          migState.claimableProjects = [];
-          migState.reclaimedBannerMsg = count > 0
-            ? t('migration.claimedSuccess', { n: count })
-            : t('migration.claimedNone');
+          migState.lastReclaimBackupId = '';
+          migState.reclaimedBannerMsg = t('migration.reclaimUndoSuccess', { n: count });
+          await refreshMigrationStatus();
         }
       } finally {
-        migState.reclaiming = false;
+        migState.undoing = false;
         rerender();
       }
     });
@@ -561,4 +571,133 @@ export async function openPreviewModal() {
       ${migState.allSessions && tierB.length > 0 ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.previewTierBTitle'))} (${tierB.length}) — ${escHtml(t('migration.previewTierBOn'))}</div>${renderTable(tierB)}` : ''}`);
     }
   } catch { /* keep fallback */ }
+}
+
+async function openReclaimPreviewModal(rerender) {
+  const ov = ensureOverlay('migration-reclaim-preview-overlay', `
+    <div class="mig-modal mig-modal--wide nf-glass ds-layer" role="dialog" aria-modal="true" aria-labelledby="mig-reclaim-title">
+      <div class="mig-modal-header">
+        <span class="mig-modal-title" id="mig-reclaim-title">${escHtml(t('migration.reclaimPreviewTitle'))}</span>
+        <button type="button" class="panel-btn g2-fab" id="mig-reclaim-close" aria-label="${escHtml(t('migration.close'))}">×</button>
+      </div>
+      <div id="mig-reclaim-body" class="mig-hint">${escHtml(t('migration.reclaimPreviewLoading'))}</div>
+      <div class="mig-error" id="mig-reclaim-error" hidden></div>
+      <div class="mig-modal-actions">
+        <button type="button" class="cfg-btn set-btn" id="mig-reclaim-cancel">${escHtml(t('migration.reclaimCancelBtn'))}</button>
+        <button type="button" class="cfg-btn cfg-btn-primary set-btn" id="mig-reclaim-confirm" disabled>${escHtml(t('migration.reclaimConfirmBtn'))}</button>
+      </div>
+    </div>`);
+  const confirmBtn = ov.querySelector('#mig-reclaim-confirm');
+  const cancelBtn = ov.querySelector('#mig-reclaim-cancel');
+  const errEl = ov.querySelector('#mig-reclaim-error');
+  const bodyEl = ov.querySelector('#mig-reclaim-body');
+  const close = showOverlay(ov, cancelBtn);
+  ov.querySelector('#mig-reclaim-close').addEventListener('click', close);
+  cancelBtn.addEventListener('click', close);
+
+  let confirmToken = null;
+  try {
+    const res = await fetch('/api/migration/reclaim/preview', {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      errEl.textContent = data.message || 'Preview failed';
+      errEl.hidden = false;
+      return;
+    }
+    const willReclaim = Array.isArray(data.willReclaim) ? data.willReclaim : [];
+    const skipped = Array.isArray(data.protectedSkipped) ? data.protectedSkipped : [];
+    confirmToken = data.confirmToken || null;
+
+    const reasonText = (r) => {
+      if (r === 'remote_origin') return t('migration.reclaimReasonRemoteOrigin');
+      if (r === 'workspace_not_found') return t('migration.reclaimReasonWorkspaceMissing');
+      return r || '';
+    };
+
+    const willHtml = willReclaim.length > 0
+      ? `<div class="mig-inv-table-wrap"><table class="mig-inv-table">
+          <thead><tr>
+            <th>${escHtml(t('migration.reclaimColProject'))}</th>
+            <th>${escHtml(t('migration.reclaimColCurrentDevice'))}</th>
+            <th>${escHtml(t('migration.reclaimColTargetDevice'))}</th>
+          </tr></thead>
+          <tbody>${willReclaim.map(c => `<tr>
+            <td><code>${escHtml(c.name)}</code></td>
+            <td><code>${escHtml(c.currentDevice || '-')}</code></td>
+            <td><code>${escHtml(c.targetDevice)}</code></td>
+          </tr>`).join('')}</tbody>
+        </table></div>`
+      : `<div class="mig-hint">${escHtml(t('migration.reclaimWillChangeEmpty'))}</div>`;
+
+    const skippedHtml = skipped.length > 0
+      ? `<div class="mig-field-label" style="margin-top:12px">${escHtml(t('migration.reclaimSkippedTitle'))} (${skipped.length})</div>
+        <div class="mig-inv-table-wrap"><table class="mig-inv-table">
+          <thead><tr>
+            <th>${escHtml(t('migration.reclaimColProject'))}</th>
+            <th>${escHtml(t('migration.reclaimColCurrentDevice'))}</th>
+            <th>${escHtml(t('migration.reclaimColReason'))}</th>
+          </tr></thead>
+          <tbody>${skipped.map(s => `<tr>
+            <td><code>${escHtml(s.name)}</code></td>
+            <td><code>${escHtml(s.originDevice || s.currentDevice || '-')}</code></td>
+            <td>${escHtml(reasonText(s.reason))}</td>
+          </tr>`).join('')}</tbody>
+        </table></div>`
+      : '';
+
+    setHtmlTree(bodyEl, `
+      <div class="mig-field-label">${escHtml(t('migration.reclaimWillChangeTitle'))} (${willReclaim.length})</div>
+      ${willHtml}
+      ${skippedHtml}`);
+
+    if (confirmToken && willReclaim.length > 0) {
+      confirmBtn.disabled = false;
+    }
+  } catch (e) {
+    errEl.textContent = String(e && e.message || e);
+    errEl.hidden = false;
+  }
+
+  confirmBtn.addEventListener('click', async () => {
+    if (!confirmToken || migState.reclaiming) return;
+    migState.reclaiming = true;
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = t('migration.claimingBtn');
+    errEl.hidden = true;
+    try {
+      const res = await fetch('/api/migration/reclaim', {
+        method: 'POST',
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmToken }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        errEl.textContent = data.message || 'Reclaim failed';
+        errEl.hidden = false;
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = t('migration.reclaimConfirmBtn');
+        return;
+      }
+      const count = data.count || 0;
+      migState.claimableProjects = [];
+      migState.lastReclaimBackupId = data.backupId || '';
+      migState.reclaimedBannerMsg = count > 0
+        ? t('migration.claimedSuccess', { n: count })
+        : t('migration.claimedNone');
+      await refreshMigrationStatus();
+      close();
+      if (typeof rerender === 'function') rerender();
+    } catch (e) {
+      errEl.textContent = String(e && e.message || e);
+      errEl.hidden = false;
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = t('migration.reclaimConfirmBtn');
+    } finally {
+      migState.reclaiming = false;
+    }
+  });
 }
