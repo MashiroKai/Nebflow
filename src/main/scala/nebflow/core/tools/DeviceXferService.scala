@@ -60,7 +60,7 @@ class DeviceXferService(
 ):
   private val logger = NebflowLogger(getClass)
   private val ledger = new DeviceXferService.XferLedger(ledgerPath)
-  private val flights = new DeviceXferService.FlightRegistry
+  private[tools] val flights = new DeviceXferService.FlightRegistry
 
   // ============================================================
   // push（源 = 本端已授权根内的文件；目标 = 对端显式授权根内）
@@ -79,7 +79,8 @@ class DeviceXferService(
     policy: FileTransferAction.XferConflictPolicy,
     directOnly: Boolean,
     transferId: Option[String],
-    chunkSize: Int = AttachContract.ChunkSize
+    chunkSize: Int = AttachContract.ChunkSize,
+    tracker: Option[DeviceXferService.BatchTracker] = None
   ): IO[Either[String, Json]] =
     DeviceXferService.checkBatch(localFiles.size, "push: paths").flatMap {
       case Left(err) => IO.pure(Left(err))
@@ -100,9 +101,17 @@ class DeviceXferService(
                 .getOrElse(DeviceXferService.newTransferId())
               DeviceXferService.Entry(p, remote, tid)
             }
-            entries.traverse(entry => pushOne(peer, entry, policy, directOnly, effectiveChunk)).map { items =>
-              Right(DeviceXferService.batchReceipt("push", peer, items, directOnly))
-            }
+            tracker.foreach(_.setEntries(entries))
+            entries
+              .traverse(entry =>
+                pushOne(peer, entry, policy, directOnly, effectiveChunk).map { rec =>
+                  tracker.foreach(_.recordDone(rec))
+                  rec
+                }
+              )
+              .map { items =>
+                Right(DeviceXferService.batchReceipt("push", peer, items, directOnly))
+              }
         }
     }
   end push
@@ -213,6 +222,7 @@ class DeviceXferService(
     }.flatMap {
       case Left(err) => fail(AttachContract.Codes.InvalidArgument, err, 0L)
       case Right(size) =>
+        flight.totalBytes.set(size)
         IO.blocking(XferDigest.hashFileStreaming(entry.local)).flatMap { wholeSha =>
           ledger
             .append(row("running", 0L, wholeSha, "", None))
@@ -609,7 +619,8 @@ class DeviceXferService(
     policy: FileTransferAction.XferConflictPolicy,
     directOnly: Boolean,
     transferId: Option[String],
-    chunkSize: Int = AttachContract.ChunkSize
+    chunkSize: Int = AttachContract.ChunkSize,
+    tracker: Option[DeviceXferService.BatchTracker] = None
   ): IO[Either[String, Json]] =
     DeviceXferService.checkBatch(remoteSources.size, "pull: remotePaths").flatMap {
       case Left(err) => IO.pure(Left(err))
@@ -656,9 +667,17 @@ class DeviceXferService(
                       .getOrElse(DeviceXferService.newTransferId())
                     DeviceXferService.Entry(lp, src, tid)
                   }
-                  entries.traverse(entry => pullOne(peer, entry, policy, directOnly, effectiveChunk)).map { items =>
-                    Right(DeviceXferService.batchReceipt("pull", peer, items, directOnly))
-                  }
+                  tracker.foreach(_.setEntries(entries))
+                  entries
+                    .traverse(entry =>
+                      pullOne(peer, entry, policy, directOnly, effectiveChunk).map { rec =>
+                        tracker.foreach(_.recordDone(rec))
+                        rec
+                      }
+                    )
+                    .map { items =>
+                      Right(DeviceXferService.batchReceipt("pull", peer, items, directOnly))
+                    }
               }
           }
     }
@@ -730,6 +749,7 @@ class DeviceXferService(
     }.flatMap {
       case Left(err) => fail(AttachContract.Codes.InvalidArgument, err, 0L, "")
       case Right(existingBytes) =>
+        flight.bytesVerified.set(existingBytes)
         ledger
           .append(row("running", 0L, existingBytes, "", "", None))
           .flatMap { _ =>
@@ -783,6 +803,7 @@ class DeviceXferService(
                             ""
                           ).map(Left(_))
                         else
+                          flight.totalBytes.set(first.totalBytes)
                           val cursor = new BrowseGetCursor(temp, first.totalBytes, chunkSize)
                           IO.blocking(cursor.restore()).flatMap { _ =>
                             pullChunks(
@@ -1025,6 +1046,7 @@ class DeviceXferService(
                 "transferId" -> tid.asJson,
                 "state" -> (if f.cancelled.get then "cancelling" else "running").asJson,
                 "bytesVerified" -> f.bytesVerified.get().asJson,
+                "totalBytes" -> f.totalBytes.get().asJson,
                 "legs" -> f.legs.asJson,
                 "startedAt" -> f.startedAt.asJson
               )
@@ -1354,6 +1376,7 @@ object DeviceXferService:
   final class InFlight(val startedAt: Long, val directOnly: Boolean):
     val cancelled = new AtomicBoolean(false)
     val bytesVerified = new AtomicLong(0L)
+    val totalBytes = new AtomicLong(0L)
     private val legsRef = new AtomicReference[List[String]](Nil)
 
     /** 实际用过的腿序列（首次出现的顺序；directOnly=true 时恒不出现 "relay"）。 */
@@ -1363,6 +1386,70 @@ object DeviceXferService:
 
     def legs: List[String] = legsRef.get()
   end InFlight
+
+  final case class TransferProgress(
+    transferId: String,
+    path: String,
+    remotePath: String,
+    state: String,
+    bytesTransferred: Long,
+    totalBytes: Long,
+    percent: Double
+  )
+
+  /** 批级实时进度追踪器（供超时转后台时读取在途 transferId 与已传字节/百分比）。 */
+  final class BatchTracker(service: DeviceXferService):
+    private val entriesRef = new AtomicReference[List[Entry]](Nil)
+    private val doneMap = new ConcurrentHashMap[String, ItemReceipt]()
+
+    def setEntries(entries: List[Entry]): Unit = entriesRef.set(entries)
+
+    def recordDone(rec: ItemReceipt): Unit =
+      doneMap.put(rec.transferId, rec)
+      ()
+
+    def snapshot(): List[TransferProgress] =
+      entriesRef.get().map { e =>
+        Option(doneMap.get(e.tid)) match
+          case Some(rec) =>
+            TransferProgress(
+              transferId = e.tid,
+              path = rec.sourcePath,
+              remotePath = rec.remotePath,
+              state = rec.status,
+              bytesTransferred = rec.bytes,
+              totalBytes = rec.bytes,
+              percent = if rec.status == "completed" then 100.0 else 0.0
+            )
+          case None =>
+            service.flights.get(e.tid) match
+              case Some(f) =>
+                val bytes = f.bytesVerified.get()
+                val total = f.totalBytes.get()
+                val pct =
+                  if total > 0L then math.min(100.0, math.round(bytes.toDouble * 1000.0 / total.toDouble) / 10.0)
+                  else 0.0
+                TransferProgress(
+                  transferId = e.tid,
+                  path = e.local.toString,
+                  remotePath = e.remote,
+                  state = if f.cancelled.get then "cancelling" else "running",
+                  bytesTransferred = bytes,
+                  totalBytes = total,
+                  percent = pct
+                )
+              case None =>
+                TransferProgress(
+                  transferId = e.tid,
+                  path = e.local.toString,
+                  remotePath = e.remote,
+                  state = "pending",
+                  bytesTransferred = 0L,
+                  totalBytes = 0L,
+                  percent = 0.0
+                )
+      }
+  end BatchTracker
 
   final class FlightRegistry:
     private val map = new ConcurrentHashMap[String, InFlight]()
