@@ -1687,9 +1687,138 @@ html.no-backdrop .ds-edge-fade {
   }
 }
 
+/* ── 并排按钮组（Apple Reminders 胶囊风格；规范见 button-row-spec.md） ────────
+   容器 .ds-btn-row 统一吃玻璃单源配方（见 css/glass.css）+ 悬浮阴影；
+   成员 .ds-btn-row__item 同尺寸等距、透明底、零描边、零分隔；
+   主操作 .ds-btn-row__item--primary 通过实底墨色胶囊表达（不改尺寸、不加描边）。 */
+.ds-btn-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-1);
+  min-height: calc(var(--ds-hit-control) + var(--ds-space-1) * 2);
+  max-width: 100%;
+  box-sizing: border-box;
+  border-radius: var(--ds-radius-pill);
+  box-shadow: var(--btn-shadow);
+}
+.ds-btn-row--icon {
+  padding: 0;
+  gap: 0;
+  min-height: var(--cv-size-circle, 40px);
+  height: var(--cv-size-circle, 40px);
+}
+.ds-btn-row__item {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-1h);
+  height: var(--ds-hit-control);
+  min-height: var(--ds-hit-control);
+  padding: 0 var(--ds-space-3);
+  border: none;
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  box-shadow: none;
+  color: var(--ds-text-bright);
+  font-family: var(--ds-font-ui);
+  font-size: var(--ds-fs-btn);
+  font-weight: var(--ds-fw-btn);
+  line-height: var(--ds-lh-tight);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--btn-dur-state) var(--ds-ease-std),
+              color var(--btn-dur-state) var(--ds-ease-std),
+              opacity var(--btn-dur-state) var(--ds-ease-std),
+              transform var(--btn-dur-press) var(--ds-ease-std);
+}
+.ds-btn-row__item--icon {
+  width: var(--cv-size-circle, 40px);
+  height: var(--cv-size-circle, 40px);
+  min-height: var(--cv-size-circle, 40px);
+  padding: 0;
+}
+.ds-btn-row__item--icon svg {
+  width: var(--cv-icon, 18px);
+  height: var(--cv-icon, 18px);
+  display: block;
+}
+.ds-btn-row__item--primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  box-shadow: var(--btn-shadow);
+}
+.ds-btn-row__item:is(.is-selected, [aria-pressed="true"]) {
+  background: rgb(var(--sapphire) / 0.14);
+  color: rgb(var(--sapphire));
+  box-shadow: var(--btn-shadow);
+}
+@media (hover: hover) {
+  .ds-btn-row__item:not(:disabled):not([aria-disabled="true"]):hover {
+    background: var(--btn-hover-bg);
+  }
+  .ds-btn-row__item--primary:not(:disabled):not([aria-disabled="true"]):hover {
+    background: var(--btn-primary-bg-hover);
+  }
+  .ds-btn-row__item:is(.is-selected, [aria-pressed="true"]):not(:disabled):not([aria-disabled="true"]):hover {
+    background: rgb(var(--sapphire) / 0.2);
+  }
+}
+.ds-btn-row__item:not(:disabled):not([aria-disabled="true"]):active {
+  background: var(--btn-press-bg);
+  transform: scale(var(--btn-press-scale));
+}
+.ds-btn-row__item--primary:not(:disabled):not([aria-disabled="true"]):active {
+  background: var(--btn-primary-bg-active);
+}
+@media (hover: none) {
+  .ds-btn-row__item:not(:disabled):not([aria-disabled="true"]):active {
+    transform: scale(var(--btn-press-scale-touch));
+  }
+}
+.ds-btn-row__item:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.ds-btn-row__item:disabled,
+.ds-btn-row__item[aria-disabled="true"] {
+  opacity: var(--btn-disabled-opacity);
+  cursor: not-allowed;
+}
+.ds-btn-row__item:disabled:active,
+.ds-btn-row__item[aria-disabled="true"]:active {
+  transform: none;
+}
+body.mobile-layer .ds-btn-row {
+  min-height: var(--band-d, 48px);
+}
+body.mobile-layer .ds-btn-row--icon {
+  height: var(--band-d, 48px);
+  min-height: var(--band-d, 48px);
+}
+body.mobile-layer .ds-btn-row__item {
+  height: calc(var(--band-d, 48px) - var(--ds-space-2));
+  min-height: calc(var(--band-d, 48px) - var(--ds-space-2));
+  padding: 0 var(--ds-space-3);
+}
+body.mobile-layer .ds-btn-row__item--icon {
+  width: var(--band-d, 48px);
+  height: var(--band-d, 48px);
+  min-height: var(--band-d, 48px);
+  padding: 0;
+}
+body.mobile-layer .ds-btn-row__item--icon svg {
+  width: var(--band-icon, 20px);
+  height: var(--band-icon, 20px);
+}
+
 /* prefers-reduced-motion：全局压掉过渡（SKILL.md §6 官网同款兜底）。 */
 @media (prefers-reduced-motion: reduce) {
-  .ds-btn, .ds-input, .ds-side-row, .ds-side-icon-btn, .ds-side-danger { transition-duration: 0.01ms; }
+  .ds-btn, .ds-btn-row__item, .ds-input, .ds-side-row, .ds-side-icon-btn, .ds-side-danger { transition-duration: 0.01ms; }
+  .ds-btn-row__item:not(:disabled):not([aria-disabled="true"]):active { transform: none; opacity: var(--btn-press-fade); }
   /* 弹层入场同守卫（家族自带，消费面不再各写一份 reduce 块） */
   .ds-layer { animation-duration: 0.01ms; }
 }
