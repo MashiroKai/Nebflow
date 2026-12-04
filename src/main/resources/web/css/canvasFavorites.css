@@ -148,8 +148,8 @@ body.mobile-layer .mf-strip-chip .mf-cv-star svg { width: 18px; height: 18px; }
   box-sizing: border-box;
   width: fit-content;
   max-width: 100%;
-  min-height: var(--band-d, 48px);
-  height: auto;
+  min-height: var(--sfs-height, 44px);
+  height: var(--sfs-height, 44px);
   margin-left: auto;
   margin-right: 0;
   padding: var(--ds-space-2) var(--ds-space-4);
