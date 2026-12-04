@@ -192,8 +192,16 @@ class TaskLedgerStore private ():
         )
         (Store(), renamed)
 
+  private case class ActiveCacheSnapshot(key: String, block: String)
+  @volatile private var activeSummaryCache: Option[ActiveCacheSnapshot] = None
+
+  /** 使活跃任务列表快照缓存失效（成员或关键字段变更时调用）。 */
+  def invalidateActiveCache(): Unit =
+    activeSummaryCache = None
+
   private def writeSync(store: Store): Unit =
     AtomicJson.writeSync(file, store.asJson.noSpaces)
+    invalidateActiveCache()
 
   private def notFound(store: Store, id: String): ToolError =
     val open = store.tasks.filter(_.status == Status.Open)
@@ -931,76 +939,98 @@ class TaskLedgerStore private ():
       truncate(line, 600)
 
   /**
-   * 阶段一活跃任务列表注入（§1.2.1 + §5.2）：按「临期紧迫度 + importance + 最近活跃度」
-   * 排序取 Top-N（默认 20），严格控制在 `maxChars`（默认 2,500 字符）以内。
+   * 压缩边界或成员变化时显式刷新活跃任务列表快照缓存。
+   */
+  def refreshActiveSummaryCache(cfg: MemoryMergeConfig = MemoryMergeConfig.current()): String =
+    invalidateActiveCache()
+    activeSummaryBlock(cfg)
+
+  /**
+   * 阶段一活跃任务列表注入（§1.2.1 + §5.2 + 审核意见 #1）：
+   * - 确定性排序公式（默认不随每轮变化）：
+   *   `score = wUrg * hasDue(1.0|0.0) + wImp * ((importance.getOrElse(3) - 1) / 4.0) + wRec * recency`
+   *   其中 `wRec` 默认 `0.0`、`importance` 缺省 `3`、`dueTime` 缺省排在有 `dueTime` 之后；
+   *   同分按 `dueTime` 升序（早到期优先），再按 `id` 数值升序 tie-break。
+   * - 行内不放任何易变时间戳；
+   * - 仅在成员/关键字段变更（`writeSync` 失效）或压缩边界（`refreshActiveSummaryCache`）时重排，
+   *   其余轮次直接复用快照缓存，保证系统提示前缀逐字节稳定。
    */
   def activeSummaryBlock(
     cfg: MemoryMergeConfig = MemoryMergeConfig.Default,
     nowMs: Long = System.currentTimeMillis()
   ): String =
     val open = readViewSync().tasks.filter(_.status == Status.Open)
-    if open.isEmpty then ""
+    if open.isEmpty then
+      invalidateActiveCache()
+      ""
     else
       val topN = cfg.resolvedActiveTopN
       val maxChars = cfg.resolvedActiveMaxChars
       val wUrg = cfg.resolvedUrgencyWeight
       val wImp = cfg.resolvedImportanceWeight
       val wRec = cfg.resolvedRecencyWeight
+      val memberFp = open
+        .map(t =>
+          s"${t.id}:${t.title}:${t.phase.getOrElse("")}:${t.importance.getOrElse(3)}:${t.dueTime.getOrElse(0L)}:${t.project.getOrElse("")}:${t.delegateAddress.getOrElse("")}"
+        )
+        .mkString("|")
+      val cacheKey = s"${PathUtil.dataRoot}|$topN|$maxChars|$wUrg|$wImp|$wRec|$memberFp"
+      val cached = activeSummaryCache
+      if wRec == 0.0 && cached.exists(_.key == cacheKey) then cached.get.block
+      else
+        def scoreOf(t: Entry): (Double, Long, Int) =
+          val urg = if t.dueTime.isDefined then 1.0 else 0.0
+          val imp = (t.importance.getOrElse(3).max(1).min(5) - 1) / 4.0
+          val rec =
+            if wRec <= 0.0 then 0.0
+            else
+              val lastTs = t.lastEvidenceAt
+                .orElse(parseInstantMs(t.updatedAt))
+                .orElse(parseInstantMs(t.createdAt))
+                .getOrElse(0L)
+              val ageMs = (nowMs - lastTs).max(0L)
+              if ageMs <= 86400_000L then 1.0
+              else if ageMs <= 7L * 86400_000L then 0.6
+              else if ageMs <= 30L * 86400_000L then 0.3
+              else 0.1
+          val total = wUrg * urg + wImp * imp + wRec * rec
+          // 降序排列：(total 越大越前, -dueTime 越大即 dueTime 越小越前, -id 越大即 id 越小越前)
+          val dueKey = -t.dueTime.getOrElse(Long.MaxValue)
+          val idKey = -t.id.toIntOption.getOrElse(Int.MaxValue)
+          (total, dueKey, idKey)
 
-      def scoreOf(t: Entry): (Double, Long, Int) =
-        val urg = t.dueTime match
-          case Some(d) if d <= nowMs => 1.0
-          case Some(d) if d <= nowMs + 3L * 86400_000L => 0.85
-          case Some(d) if d <= nowMs + 7L * 86400_000L => 0.65
-          case Some(_) => 0.3
-          case None => 0.0
-        val imp = (t.importance.getOrElse(3).max(1).min(5) - 1) / 4.0
-        val lastTs = t.lastEvidenceAt
-          .orElse(parseInstantMs(t.updatedAt))
-          .orElse(parseInstantMs(t.createdAt))
-          .getOrElse(0L)
-        val ageMs = (nowMs - lastTs).max(0L)
-        val rec =
-          if ageMs <= 86400_000L then 1.0
-          else if ageMs <= 7L * 86400_000L then 0.6
-          else if ageMs <= 30L * 86400_000L then 0.3
-          else 0.1
-        val total = wUrg * urg + wImp * imp + wRec * rec
-        (total, lastTs, t.id.toIntOption.getOrElse(0))
+        val ranked = open.sortBy(scoreOf)(using Ordering[(Double, Long, Int)].reverse).take(topN)
+        val lines = ranked.map { t =>
+          val phasePart = t.phase.map(p => s" [$p]").getOrElse("")
+          val impPart = t.importance.map(i => s" P$i").getOrElse("")
+          val projPart = t.project.map(p => s" @$p").getOrElse("")
+          val delPart = t.delegateAddress.map(d => s" ($d)").getOrElse("")
+          s"- #${t.id} ${truncate(t.title, 48)}$phasePart$impPart$projPart$delPart"
+        }
 
-      val ranked = open.sortBy(scoreOf)(using Ordering[(Double, Long, Int)].reverse).take(topN)
-      val lines = ranked.map { t =>
-        val phasePart = t.phase.map(p => s" [$p]").getOrElse("")
-        val impPart = t.importance.map(i => s" P$i").getOrElse("")
-        val duePart = t.dueTime.map(d => s" due:${formatUtcDate(d)}").getOrElse("")
-        val projPart = t.project.map(p => s" @$p").getOrElse("")
-        val delPart = t.delegateAddress.map(d => s" ($d)").getOrElse("")
-        s"- #${t.id} ${truncate(t.title, 48)}$phasePart$impPart$duePart$projPart$delPart"
-      }
-
-      val sb = new StringBuilder
-      val footerReserve = 96
-      var included = 0
-      val body = new StringBuilder
-      val headerPrefix = s"[Active Tasks] ${open.size} open"
-      val iter = lines.iterator
-      while iter.hasNext do
-        val ln = iter.next()
-        val candidateLen = headerPrefix.length + 40 + body.length + ln.length + 1 + footerReserve
-        if candidateLen <= maxChars then
-          if body.nonEmpty then body.append('\n')
-          body.append(ln)
-          included += 1
-        else
-          // stop adding lines once budget is reached
-          while iter.hasNext do iter.next()
-      val remaining = open.size - included
-      val trailer =
-        if remaining > 0 then s"\n... (+$remaining more; use TaskSearch / Task(action=list,status=open))"
-        else ""
-      val header = s"$headerPrefix (top $included):"
-      val result = s"$header\n$body$trailer"
-      if result.length <= maxChars then result else result.take(maxChars - 1) + "…"
+        val footerReserve = 96
+        var included = 0
+        val body = new StringBuilder
+        val headerPrefix = s"[Active Tasks] ${open.size} open"
+        val iter = lines.iterator
+        while iter.hasNext do
+          val ln = iter.next()
+          val candidateLen = headerPrefix.length + 40 + body.length + ln.length + 1 + footerReserve
+          if candidateLen <= maxChars then
+            if body.nonEmpty then body.append('\n')
+            body.append(ln)
+            included += 1
+          else
+            while iter.hasNext do iter.next()
+        val remaining = open.size - included
+        val trailer =
+          if remaining > 0 then s"\n... (+$remaining more; use TaskSearch / Task(action=list,status=open))"
+          else ""
+        val header = s"$headerPrefix (top $included):"
+        val result = s"$header\n$body$trailer"
+        val finalBlock = if result.length <= maxChars then result else result.take(maxChars - 1) + "…"
+        if wRec == 0.0 then activeSummaryCache = Some(ActiveCacheSnapshot(cacheKey, finalBlock))
+        finalBlock
 
   /** Fresh, bounded reminder sourced directly from this ledger (never prompt snapshots). */
   def passiveReminderSummary(maxItems: Int = 5): String =

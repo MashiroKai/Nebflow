@@ -59,6 +59,10 @@ object RootMemoryHook extends PreCompactionHook:
       // ContextRefresher.buildMemoryBlock 在压缩后的首个 Nebula 注入里带
       // 「T2/T3 清扫提示」。仅置位一行。
       // 严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,M4):信号 object 已下沉 nebflow.shared。
-      IO(MemoryHygieneSignal.markCompacted())
+      IO {
+        MemoryHygieneSignal.markCompacted()
+        nebflow.core.project.TaskLedgerStore.open().refreshActiveSummaryCache()
+        ()
+      }
 
 end RootMemoryHook

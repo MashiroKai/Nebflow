@@ -795,7 +795,7 @@ case class MemoryMergeConfig(
   def resolvedActiveMaxChars: Int = activeMaxChars.filter(_ >= 200).getOrElse(2500)
   def resolvedUrgencyWeight: Double = activeUrgencyWeight.filter(_ >= 0.0).getOrElse(0.5)
   def resolvedImportanceWeight: Double = activeImportanceWeight.filter(_ >= 0.0).getOrElse(0.3)
-  def resolvedRecencyWeight: Double = activeRecencyWeight.filter(_ >= 0.0).getOrElse(0.2)
+  def resolvedRecencyWeight: Double = activeRecencyWeight.filter(_ >= 0.0).getOrElse(0.0)
   def isExtractionEnabled: Boolean = extractionEnabled.getOrElse(false)
   def resolvedConfidenceThreshold: Double =
     extractionConfidenceThreshold.filter(v => v >= 0.0 && v <= 1.0).getOrElse(0.6)
