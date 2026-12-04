@@ -39,15 +39,46 @@ object TaskSearchTool extends Tool:
     "properties" -> Json.obj(
       "query" -> Json.obj(
         "type" -> "string".asJson,
-        "description" -> "Free-text query — what to look for across task titles, note summaries and delegate briefs. Required.".asJson
+        "description" -> "Free-text query — what to look for across task titles, note summaries and delegate briefs. Optional when structured filters are provided.".asJson
       ),
       "k" -> Json.obj(
         "type" -> "integer".asJson,
         "description" -> "Max hits to return (1-25, default 8).".asJson
+      ),
+      "project" -> Json.obj(
+        "type" -> "string".asJson,
+        "description" -> "Optional exact project tag filter.".asJson
+      ),
+      "phase" -> Json.obj(
+        "type" -> "string".asJson,
+        "description" -> "Optional exact phase filter (e.g. design, implement, review, waiting-author).".asJson
+      ),
+      "owner" -> Json.obj(
+        "type" -> "string".asJson,
+        "description" -> "Optional exact owner filter.".asJson
+      ),
+      "dueBefore" -> Json.obj(
+        "type" -> Json.arr("integer".asJson, "string".asJson),
+        "description" -> "Optional dueTime upper bound (UTC epoch millis or ISO-8601 string).".asJson
+      ),
+      "importanceMin" -> Json.obj(
+        "type" -> "integer".asJson,
+        "minimum" -> 1.asJson,
+        "maximum" -> 5.asJson,
+        "description" -> "Optional minimum importance (1..5).".asJson
       )
     ),
-    "required" -> Json.arr("query".asJson)
+    "required" -> Json.arr()
   )
+
+  private def parseEpochMsOpt(raw: Option[Json]): Option[Long] =
+    raw.flatMap { j =>
+      j.asNumber
+        .flatMap(_.toLong)
+        .orElse(j.asString.map(_.trim).filter(_.nonEmpty).flatMap { s =>
+          s.toLongOption.orElse(scala.util.Try(java.time.Instant.parse(s).toEpochMilli).toOption)
+        })
+    }
 
   override def summarize(input: JsonObject): String =
     val q = input("query").flatMap(_.asString).getOrElse("").take(60)
@@ -59,7 +90,14 @@ object TaskSearchTool extends Tool:
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     val query = input("query").flatMap(_.asString).getOrElse("")
     val k = input("k").flatMap(_.as[Int].toOption).getOrElse(DefaultK)
-    TaskSearchIndex.search(query, k).map {
+    val filter = TaskSearchIndex.SearchFilter(
+      project = input("project").flatMap(_.asString),
+      phase = input("phase").flatMap(_.asString),
+      owner = input("owner").flatMap(_.asString),
+      dueBefore = parseEpochMsOpt(input("dueBefore")),
+      importanceMin = input("importanceMin").flatMap(_.as[Int].toOption)
+    )
+    TaskSearchIndex.search(query, k, filter = filter).map {
       case Left(err) => Left(ToolError(err))
       case Right(res) => Right(render(res, query.trim))
     }
@@ -78,7 +116,16 @@ object TaskSearchTool extends Tool:
           "address" -> (if h.address.isEmpty then Json.Null else h.address.asJson),
           "snippet" -> h.snippet.asJson,
           "kind" -> h.kind.asJson,
-          "score" -> h.score.asJson
+          "score" -> h.score.asJson,
+          "project" -> h.project.asJson,
+          "phase" -> h.phase.asJson,
+          "owner" -> h.owner.asJson,
+          "dueTime" -> h.dueTime.asJson,
+          "importance" -> h.importance.asJson,
+          "branch" -> h.branch.asJson,
+          "worktree" -> h.worktree.asJson,
+          "commit" -> h.commit.asJson,
+          "lastEvidenceAt" -> h.lastEvidenceAt.asJson
         )
       }.asJson
       val rerankNote = if res.reranked then ", reranked" else ""

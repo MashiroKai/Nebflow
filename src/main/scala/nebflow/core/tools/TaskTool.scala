@@ -88,7 +88,20 @@ object TaskTool:
     project: Option[String] = None,
     status: Option[String] = None,
     limit: Int = 100,
-    offset: Int = 0
+    offset: Int = 0,
+    branch: Option[String] = None,
+    worktree: Option[String] = None,
+    commit: Option[String] = None,
+    delegateAddress: Option[String] = None,
+    phase: Option[String] = None,
+    blocker: Option[String] = None,
+    owner: Option[String] = None,
+    nextAction: Option[String] = None,
+    dueTime: Option[Long] = None,
+    importance: Option[Int] = None,
+    nextCheckAt: Option[Long] = None,
+    lastEvidenceAt: Option[Long] = None,
+    staleAfter: Option[Long] = None
   ): Either[ToolError, String] =
     if !writableBy(ctx) then
       val who = if ctx.isDispatcher then "a dispatcher session" else "a project node session"
@@ -108,7 +121,20 @@ object TaskTool:
             blocksRaw = blocks,
             linksRaw = links,
             parentId = parentId,
-            project = project
+            project = project,
+            branch = branch,
+            worktree = worktree,
+            commit = commit,
+            delegateAddress = delegateAddress,
+            phase = phase,
+            blocker = blocker,
+            owner = owner,
+            nextAction = nextAction,
+            dueTime = dueTime,
+            importance = importance,
+            nextCheckAt = nextCheckAt,
+            lastEvidenceAt = lastEvidenceAt,
+            staleAfter = staleAfter
           )
         case "update" =>
           id match
@@ -125,7 +151,20 @@ object TaskTool:
                 blocksRaw = blocks,
                 linksRaw = links,
                 parentId = parentId,
-                project = project
+                project = project,
+                branch = branch,
+                worktree = worktree,
+                commit = commit,
+                delegateAddress = delegateAddress,
+                phase = phase,
+                blocker = blocker,
+                owner = owner,
+                nextAction = nextAction,
+                dueTime = dueTime,
+                importance = importance,
+                nextCheckAt = nextCheckAt,
+                lastEvidenceAt = lastEvidenceAt,
+                staleAfter = staleAfter
               )
         case "complete" =>
           id match
@@ -329,10 +368,49 @@ Ids are NEVER reused: the ledger keeps a monotonic id watermark, so even after a
         "type" -> "integer".asJson,
         "minimum" -> 0.asJson,
         "description" -> "list: zero-based offset for next page (default 0).".asJson
+      ),
+      "branch" -> Json.obj("type" -> "string".asJson, "description" -> "Git branch anchor (empty string clears).".asJson),
+      "worktree" -> Json.obj("type" -> "string".asJson, "description" -> "Git worktree path anchor (empty string clears).".asJson),
+      "commit" -> Json.obj("type" -> "string".asJson, "description" -> "Git commit SHA anchor (empty string clears).".asJson),
+      "delegateAddress" -> Json.obj("type" -> "string".asJson, "description" -> "Delegate address e.g. delegate:<id> (empty string clears).".asJson),
+      "phase" -> Json.obj("type" -> "string".asJson, "description" -> "Task phase (e.g. design|implement|review|waiting-author|blocked).".asJson),
+      "blocker" -> Json.obj("type" -> "string".asJson, "description" -> "Current blocker description (empty string clears).".asJson),
+      "owner" -> Json.obj("type" -> "string".asJson, "description" -> "Task owner (empty string clears).".asJson),
+      "nextAction" -> Json.obj("type" -> "string".asJson, "description" -> "Next concrete action (empty string clears).".asJson),
+      "dueTime" -> Json.obj(
+        "type" -> Json.arr("integer".asJson, "string".asJson),
+        "description" -> "Due timestamp: UTC epoch millis or ISO-8601 string (<=0 clears).".asJson
+      ),
+      "importance" -> Json.obj(
+        "type" -> "integer".asJson,
+        "minimum" -> 0.asJson,
+        "maximum" -> 5.asJson,
+        "description" -> "Importance 1..5 (5=highest; 0 clears on update).".asJson
+      ),
+      "nextCheckAt" -> Json.obj(
+        "type" -> Json.arr("integer".asJson, "string".asJson),
+        "description" -> "Next verification timestamp: UTC epoch millis or ISO-8601 string (<=0 clears).".asJson
+      ),
+      "lastEvidenceAt" -> Json.obj(
+        "type" -> Json.arr("integer".asJson, "string".asJson),
+        "description" -> "Last evidence timestamp: UTC epoch millis or ISO-8601 string (<=0 clears).".asJson
+      ),
+      "staleAfter" -> Json.obj(
+        "type" -> Json.arr("integer".asJson, "string".asJson),
+        "description" -> "Stale-after timestamp: UTC epoch millis or ISO-8601 string (<=0 clears).".asJson
       )
     ),
     "required" -> Json.arr("action".asJson)
   )
+
+  private def parseEpochMsOpt(raw: Option[Json]): Option[Long] =
+    raw.flatMap { j =>
+      j.asNumber
+        .flatMap(_.toLong)
+        .orElse(j.asString.map(_.trim).filter(_.nonEmpty).flatMap { s =>
+          s.toLongOption.orElse(scala.util.Try(java.time.Instant.parse(s).toEpochMilli).toOption)
+        })
+    }
 
   override def summarize(input: JsonObject): String =
     val a = input("action").flatMap(_.asString).getOrElse("?")
@@ -356,8 +434,19 @@ Ids are NEVER reused: the ledger keeps a monotonic id watermark, so even after a
       val status = input("status").flatMap(_.asString)
       val limit = input("limit").flatMap(_.asNumber).flatMap(_.toInt).getOrElse(100)
       val offset = input("offset").flatMap(_.asNumber).flatMap(_.toInt).getOrElse(0)
-      (action, title, id, assignee, nodeId, links, blocks, parentId, project, status, limit, offset)
-    }.map { case (action, title, id, assignee, nodeId, links, blocks, parentId, project, status, limit, offset) =>
+      val branch = input("branch").flatMap(_.asString)
+      val worktree = input("worktree").flatMap(_.asString)
+      val commit = input("commit").flatMap(_.asString)
+      val delegateAddress = input("delegateAddress").flatMap(_.asString)
+      val phase = input("phase").flatMap(_.asString)
+      val blocker = input("blocker").flatMap(_.asString)
+      val owner = input("owner").flatMap(_.asString)
+      val nextAction = input("nextAction").flatMap(_.asString)
+      val dueTime = parseEpochMsOpt(input("dueTime"))
+      val importance = input("importance").flatMap(_.asNumber).flatMap(_.toInt)
+      val nextCheckAt = parseEpochMsOpt(input("nextCheckAt"))
+      val lastEvidenceAt = parseEpochMsOpt(input("lastEvidenceAt"))
+      val staleAfter = parseEpochMsOpt(input("staleAfter"))
       (
         TaskTool.dispatchSync(
           TaskLedgerStore.open(),
@@ -374,7 +463,20 @@ Ids are NEVER reused: the ledger keeps a monotonic id watermark, so even after a
           project = project,
           status = status,
           limit = limit,
-          offset = offset
+          offset = offset,
+          branch = branch,
+          worktree = worktree,
+          commit = commit,
+          delegateAddress = delegateAddress,
+          phase = phase,
+          blocker = blocker,
+          owner = owner,
+          nextAction = nextAction,
+          dueTime = dueTime,
+          importance = importance,
+          nextCheckAt = nextCheckAt,
+          lastEvidenceAt = lastEvidenceAt,
+          staleAfter = staleAfter
         ),
         action,
         id

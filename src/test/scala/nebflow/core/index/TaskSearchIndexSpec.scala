@@ -291,4 +291,73 @@ class TaskSearchIndexSpec extends CatsEffectSuite:
     }.unsafeRunSync()
   }
 
+  test("phase1 structured filters: project/phase/owner/dueBefore/importanceMin and new hit fields") {
+    withTempDataRoot { _ =>
+      IO {
+        val ledger = nebflow.core.project.TaskLedgerStore.open()
+        val due1 = 1796400000000L
+        val due2 = 1796900000000L
+        val id1 = ledger
+          .createSyncReturningId(
+            "Stand merge task",
+            project = Some("stand"),
+            phase = Some("implement"),
+            owner = Some("Nebula"),
+            dueTime = Some(due1),
+            importance = Some(5),
+            branch = Some("feat/memory-merge-20261204"),
+            worktree = Some("D:/wt/merge"),
+            commit = Some("abc123"),
+            delegateAddress = Some("delegate:del-99"),
+            lastEvidenceAt = Some(due1 - 1000L)
+          )
+          .toOption
+          .get
+        ledger.createSyncReturningId(
+          "Other task",
+          project = Some("other"),
+          phase = Some("design"),
+          owner = Some("kai"),
+          dueTime = Some(due2),
+          importance = Some(2)
+        )
+
+        // Filter-only query (empty query string allowed when filter is non-empty)
+        val f1 = TaskSearchIndex.SearchFilter(
+          project = Some("stand"),
+          phase = Some("implement"),
+          owner = Some("Nebula"),
+          dueBefore = Some(due1 + 1000L),
+          importanceMin = Some(4)
+        )
+        val res1 = TaskSearchIndex
+          .search("", k = 5, doUpkeep = false, settings = None, filter = f1)
+          .unsafeRunSync()
+          .fold(e => fail(e), identity)
+        assertEquals(res1.hits.map(_.taskId), List(id1))
+        val h = res1.hits.head
+        assertEquals(h.address, "delegate:del-99")
+        assertEquals(h.branch, Some("feat/memory-merge-20261204"))
+        assertEquals(h.worktree, Some("D:/wt/merge"))
+        assertEquals(h.commit, Some("abc123"))
+        assertEquals(h.phase, Some("implement"))
+        assertEquals(h.importance, Some(5))
+
+        // Query + filter excludes non-matching project
+        val res2 = TaskSearchIndex
+          .search(
+            "task",
+            k = 5,
+            doUpkeep = false,
+            settings = None,
+            filter = TaskSearchIndex.SearchFilter(project = Some("other"))
+          )
+          .unsafeRunSync()
+          .fold(e => fail(e), identity)
+        assert(res2.hits.nonEmpty)
+        assert(res2.hits.forall(_.project.contains("other")))
+      }
+    }.unsafeRunSync()
+  }
+
 end TaskSearchIndexSpec

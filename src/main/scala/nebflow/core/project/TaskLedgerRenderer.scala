@@ -89,6 +89,7 @@ object TaskLedgerRenderer:
     b += s"  assignee: ${e.assignee.getOrElse("(unassigned)")}"
     e.project.foreach(p => b += s"  project: $p (free-form tag — the ledger is one instance-wide file)")
     e.nodeId.foreach(n => b += s"  nodeId: $n (→node $n)")
+    b ++= renderExtendedFields(e)
     if e.links.nonEmpty then
       b += s"  links (${e.links.size}, not validated for reachability): ${e.links.mkString(", ")}"
     if e.blocks.nonEmpty then
@@ -119,6 +120,32 @@ object TaskLedgerRenderer:
     )
 
   end renderShow
+
+  private def renderExtendedFields(e: TaskEntry): List[String] =
+    val b = scala.collection.mutable.ListBuffer[String]()
+    val statusMeta = List(
+      e.phase.map(v => s"phase: $v"),
+      e.owner.map(v => s"owner: $v"),
+      e.importance.map(v => s"importance: $v")
+    ).flatten
+    if statusMeta.nonEmpty then b += s"  ${statusMeta.mkString("    ")}"
+    e.blocker.foreach(v => b += s"  blocker: $v")
+    e.nextAction.foreach(v => b += s"  nextAction: $v")
+    val timeMeta = List(
+      e.dueTime.map(ms => s"dueTime: ${java.time.Instant.ofEpochMilli(ms)}"),
+      e.nextCheckAt.map(ms => s"nextCheckAt: ${java.time.Instant.ofEpochMilli(ms)}"),
+      e.lastEvidenceAt.map(ms => s"lastEvidenceAt: ${java.time.Instant.ofEpochMilli(ms)}"),
+      e.staleAfter.map(ms => s"staleAfter: ${java.time.Instant.ofEpochMilli(ms)}")
+    ).flatten
+    if timeMeta.nonEmpty then b += s"  ${timeMeta.mkString("    ")}"
+    val gitMeta = List(
+      e.branch.map(v => s"branch: $v"),
+      e.worktree.map(v => s"worktree: $v"),
+      e.commit.map(v => s"commit: $v"),
+      e.delegateAddress.map(v => s"delegateAddress: $v")
+    ).flatten
+    if gitMeta.nonEmpty then b += s"  ${gitMeta.mkString("    ")}"
+    b.toList
 
   /** Parent chain (walking up the parent edges, at most 5 hops + a depth hint). */
   private def renderParentChain(e: TaskEntry, tasks: List[TaskEntry]): Option[String] =
@@ -181,6 +208,7 @@ object TaskLedgerRenderer:
     b += s"#${e.id}[${e.status}] ${e.title}"
     b += s"  state: ${e.status}    assignee: ${e.assignee.getOrElse("(unassigned)")}"
     e.nodeId.foreach(n => b += s"  linked node: $n")
+    b ++= renderExtendedFields(e)
     if e.links.nonEmpty then b += s"  links: ${e.links.mkString(", ")}"
     if e.blocks.nonEmpty then
       val parts = e.blocks.map { dep =>

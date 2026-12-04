@@ -1127,16 +1127,16 @@ You will be notified when it completes via a system message. Do NOT duplicate th
     taskId match
       case None => IO.unit
       case Some(tid) =>
-        IO.blocking(
-          nebflow.core.project.TaskLedgerStore
-            .open()
-            .appendNoteSync(
-              tid,
-              note,
-              from = nebflow.core.project.TaskLedgerHistory.Origins.Nebula,
-              actor = nebflow.core.project.TaskLedgerHistory.Actors.Nebula
-            )
-        ).attempt
+        IO.blocking {
+          val ledger = nebflow.core.project.TaskLedgerStore.open()
+          ledger.recordEvidenceSync(tid)
+          ledger.appendNoteSync(
+            tid,
+            note,
+            from = nebflow.core.project.TaskLedgerHistory.Origins.Nebula,
+            actor = nebflow.core.project.TaskLedgerHistory.Actors.Nebula
+          )
+        }.attempt
           .void
 
   private def updateRecordCliSession(sessionId: String, cliSid: String): IO[Unit] =

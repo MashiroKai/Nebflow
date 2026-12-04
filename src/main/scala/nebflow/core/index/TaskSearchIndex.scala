@@ -46,6 +46,28 @@ object TaskSearchIndex:
 
   private val logger = NebflowLogger.forName("nebflow.index.search")
 
+  /** 检索过滤条件（§1.2.2 结构化过滤）。 */
+  final case class SearchFilter(
+    project: Option[String] = None,
+    phase: Option[String] = None,
+    owner: Option[String] = None,
+    dueBefore: Option[Long] = None,
+    importanceMin: Option[Int] = None
+  ):
+    def isEmpty: Boolean =
+      project.forall(_.trim.isEmpty) &&
+        phase.forall(_.trim.isEmpty) &&
+        owner.forall(_.trim.isEmpty) &&
+        dueBefore.isEmpty &&
+        importanceMin.isEmpty
+
+    def matches(e: IndexEntry): Boolean =
+      project.map(_.trim).filter(_.nonEmpty).forall(p => e.project.exists(_.equalsIgnoreCase(p))) &&
+        phase.map(_.trim).filter(_.nonEmpty).forall(ph => e.phase.exists(_.equalsIgnoreCase(ph))) &&
+        owner.map(_.trim).filter(_.nonEmpty).forall(o => e.owner.exists(_.equalsIgnoreCase(o))) &&
+        dueBefore.forall(db => e.dueTime.exists(_ <= db)) &&
+        importanceMin.forall(minImp => e.importance.exists(_ >= minImp))
+
   /** 检索返回的一条命中（TaskSearch 工具返回结构的数据面）。 */
   final case class SearchHit(
     entryId: String,
@@ -59,7 +81,16 @@ object TaskSearchIndex:
     /** 续聊地址 `delegate:<id>`（空 = 无）。 */
     address: String,
     snippet: String,
-    score: Double
+    score: Double,
+    project: Option[String] = None,
+    phase: Option[String] = None,
+    owner: Option[String] = None,
+    dueTime: Option[Long] = None,
+    importance: Option[Int] = None,
+    branch: Option[String] = None,
+    worktree: Option[String] = None,
+    commit: Option[String] = None,
+    lastEvidenceAt: Option[Long] = None
   )
 
   final case class SearchResult(hits: List[SearchHit], mode: String, reranked: Boolean, totalIndexed: Int)
@@ -81,7 +112,16 @@ object TaskSearchIndex:
     executor: String,
     address: String,
     snippet: String,
-    text: String
+    text: String,
+    project: Option[String] = None,
+    phase: Option[String] = None,
+    owner: Option[String] = None,
+    dueTime: Option[Long] = None,
+    importance: Option[Int] = None,
+    branch: Option[String] = None,
+    worktree: Option[String] = None,
+    commit: Option[String] = None,
+    lastEvidenceAt: Option[Long] = None
   )
 
   /** Notes 时间线摘要上限：末 3 条、各 200 字符（索引文本预算——千级条目可控）。 */
@@ -106,7 +146,8 @@ object TaskSearchIndex:
       val notes = history.readFor(e.id, MaxNotes, TaskLedgerHistory.isNoteEvent)
       val noteText = notes.events.flatMap(_.text.map(_.take(MaxNoteChars))).mkString("\n")
       val bound = delegateByTask.get(e.id)
-      val text = (List(e.title) ++ List(noteText).filter(_.nonEmpty)).mkString("\n")
+      val metaParts = List(e.project, e.phase, e.owner, e.blocker, e.branch, e.worktree, e.commit).flatten
+      val text = (List(e.title) ++ metaParts ++ List(noteText).filter(_.nonEmpty)).mkString("\n")
       IndexEntry(
         entryId = s"${VectorStore.TaskKind}:${e.id}",
         kind = VectorStore.TaskKind,
@@ -114,14 +155,24 @@ object TaskSearchIndex:
         title = e.title,
         status = e.status,
         executor = bound.map(_.executor).getOrElse(""),
-        address = bound.map(d => s"delegate:${d.id}").getOrElse(""),
+        address = e.delegateAddress.orElse(bound.map(d => s"delegate:${d.id}")).getOrElse(""),
         snippet = e.title.take(MaxSnippetChars),
-        text = text
+        text = text,
+        project = e.project,
+        phase = e.phase,
+        owner = e.owner,
+        dueTime = e.dueTime,
+        importance = e.importance,
+        branch = e.branch,
+        worktree = e.worktree,
+        commit = e.commit,
+        lastEvidenceAt = e.lastEvidenceAt
       )
     }
 
     val delegateEntries = delegates.map { d =>
-      val bookTitle = d.taskId.flatMap(t => ledger.findSync(t).map(_.title)).getOrElse("")
+      val linked = d.taskId.flatMap(t => ledger.findSync(t))
+      val bookTitle = linked.map(_.title).getOrElse("")
       val reportDetail = d.reportDetail.map(_.take(MaxNoteChars)).getOrElse("")
       val text =
         (List(d.title) ++ List(bookTitle).filter(_.nonEmpty) ++ List(reportDetail).filter(_.nonEmpty)).mkString("\n")
@@ -134,7 +185,16 @@ object TaskSearchIndex:
         executor = d.executor,
         address = s"delegate:${d.id}",
         snippet = d.title.take(MaxSnippetChars),
-        text = text
+        text = text,
+        project = d.project.orElse(linked.flatMap(_.project)),
+        phase = linked.flatMap(_.phase),
+        owner = linked.flatMap(_.owner),
+        dueTime = linked.flatMap(_.dueTime),
+        importance = linked.flatMap(_.importance),
+        branch = linked.flatMap(_.branch),
+        worktree = linked.flatMap(_.worktree),
+        commit = linked.flatMap(_.commit),
+        lastEvidenceAt = linked.flatMap(_.lastEvidenceAt)
       )
     }
 
@@ -297,47 +357,58 @@ object TaskSearchIndex:
     doUpkeep: Boolean = true,
     embed: List[String] => IO[Option[List[List[Float]]]] = fallbackEmbed,
     rerank: (String, List[TaskSearchRerank.Candidate]) => IO[Option[List[String]]] = TaskSearchRerank.rerank,
-    settings: Option[EmbeddingService.EmbeddingSettings] = EmbeddingService.resolveSettings()
+    settings: Option[EmbeddingService.EmbeddingSettings] = EmbeddingService.resolveSettings(),
+    filter: SearchFilter = SearchFilter()
   ): IO[Either[String, SearchResult]] =
     val q = query.trim
     val cappedK = math.max(1, math.min(k, 25))
-    if q.isEmpty then IO.pure(Left("TaskSearch: `query` must be non-empty — say WHAT to look for. (TASKSEARCH_QUERY)"))
+    if q.isEmpty && filter.isEmpty then
+      IO.pure(Left("TaskSearch: `query` must be non-empty — say WHAT to look for. (TASKSEARCH_QUERY)"))
     else
       val upkeepIo = if doUpkeep then upkeep() else IO.pure(UpkeepStats(0, 0, 0, "skip"))
       upkeepIo.flatMap { _ =>
-        val entries = collectEntriesSync()
-        val total = entries.size
-        settings match
-          case Some(settings) =>
-            embed(List(q)).flatMap {
-              case Some(qvec :: _) =>
-                val store = VectorStore.read()
-                val scored = entries
-                  .flatMap { e =>
-                    store.entries.get(e.entryId).map { rec =>
-                      e -> cosine(qvec, rec.vector)
+        val allEntries = collectEntriesSync()
+        val total = allEntries.size
+        val entries = if filter.isEmpty then allEntries else allEntries.filter(filter.matches)
+        if q.isEmpty then
+          val sorted = entries
+            .sortBy(e => (e.importance.getOrElse(0), -e.dueTime.getOrElse(Long.MaxValue), e.lastEvidenceAt.getOrElse(0L)))(
+              using Ordering[(Int, Long, Long)].reverse
+            )
+            .take(cappedK)
+          IO.pure(Right(SearchResult(sorted.map(e => hitOf(e -> 1.0)), ModeLexical, reranked = false, total)))
+        else
+          settings match
+            case Some(settings) =>
+              embed(List(q)).flatMap {
+                case Some(qvec :: _) =>
+                  val store = VectorStore.read()
+                  val scored = entries
+                    .flatMap { e =>
+                      store.entries.get(e.entryId).map { rec =>
+                        e -> cosine(qvec, rec.vector)
+                      }
                     }
-                  }
-                  .filter(_._2 > 0.0)
-                  .sortBy(-_._2)
-                val pool = scored.take(math.max(cappedK, cappedK * PoolFactor))
-                if pool.isEmpty then IO.pure(Right(SearchResult(Nil, ModeEmbedding, reranked = false, total)))
-                else
-                  val candidates = pool.map { case (e, s) => TaskSearchRerank.Candidate(e.entryId, e.text.take(2000)) }
-                  rerank(q, candidates).map {
-                    case Some(order) if order.nonEmpty =>
-                      val rank = order.zipWithIndex.map { case (id, i) => id -> i }.toMap
-                      val ordered = pool.sortBy { case (e, s) => rank.getOrElse(e.entryId, Int.MaxValue) }
-                      Right(SearchResult(take(cappedK)(ordered.map(hitOf)), ModeEmbedding, reranked = true, total))
-                    case _ =>
-                      Right(SearchResult(take(cappedK)(pool.map(hitOf)), ModeEmbedding, reranked = false, total))
-                  }
-              case _ =>
-                IO.pure(lexicalResult(q, cappedK, entries, total))
-            }
-          case None =>
-            IO.pure(lexicalResult(q, cappedK, entries, total))
-        end match
+                    .filter(_._2 > 0.0)
+                    .sortBy(-_._2)
+                  val pool = scored.take(math.max(cappedK, cappedK * PoolFactor))
+                  if pool.isEmpty then IO.pure(Right(SearchResult(Nil, ModeEmbedding, reranked = false, total)))
+                  else
+                    val candidates = pool.map { case (e, s) => TaskSearchRerank.Candidate(e.entryId, e.text.take(2000)) }
+                    rerank(q, candidates).map {
+                      case Some(order) if order.nonEmpty =>
+                        val rank = order.zipWithIndex.map { case (id, i) => id -> i }.toMap
+                        val ordered = pool.sortBy { case (e, s) => rank.getOrElse(e.entryId, Int.MaxValue) }
+                        Right(SearchResult(take(cappedK)(ordered.map(hitOf)), ModeEmbedding, reranked = true, total))
+                      case _ =>
+                        Right(SearchResult(take(cappedK)(pool.map(hitOf)), ModeEmbedding, reranked = false, total))
+                    }
+                case _ =>
+                  IO.pure(lexicalResult(q, cappedK, entries, total))
+              }
+            case None =>
+              IO.pure(lexicalResult(q, cappedK, entries, total))
+          end match
       }
 
     end if
@@ -363,7 +434,16 @@ object TaskSearchIndex:
       executor = e.executor,
       address = e.address,
       snippet = e.snippet,
-      score = math.round(s * 1000.0) / 1000.0
+      score = math.round(s * 1000.0) / 1000.0,
+      project = e.project,
+      phase = e.phase,
+      owner = e.owner,
+      dueTime = e.dueTime,
+      importance = e.importance,
+      branch = e.branch,
+      worktree = e.worktree,
+      commit = e.commit,
+      lastEvidenceAt = e.lastEvidenceAt
     )
 
   /** 词法降级结果（打分 = 查询词元重叠；零分命中丢弃）。 */

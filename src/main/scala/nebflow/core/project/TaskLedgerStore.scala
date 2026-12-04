@@ -6,7 +6,7 @@ import io.circe.parser.decode
 import io.circe.syntax.*
 import nebflow.core.AtomicJson
 import nebflow.core.tools.ToolError
-import nebflow.shared.{NebflowLogger, PathUtil}
+import nebflow.shared.{MemoryMergeConfig, NebflowLogger, PathUtil}
 
 import java.time.Instant
 
@@ -36,7 +36,21 @@ case class TaskEntry(
   createdAt: Option[String] = None,
   updatedAt: Option[String] = None,
   closedAt: Option[String] = None, // when `closed` was reached
-  completedAt: Option[String] = None // when `completed` was reached
+  completedAt: Option[String] = None, // when `completed` was reached
+  // 阶段一新增可选字段（全部可选，withDefaults 向后兼容）
+  branch: Option[String] = None,
+  worktree: Option[String] = None,
+  commit: Option[String] = None,
+  delegateAddress: Option[String] = None,
+  phase: Option[String] = None,
+  blocker: Option[String] = None,
+  owner: Option[String] = None,
+  nextAction: Option[String] = None,
+  dueTime: Option[Long] = None,
+  importance: Option[Int] = None,
+  nextCheckAt: Option[Long] = None,
+  lastEvidenceAt: Option[Long] = None,
+  staleAfter: Option[Long] = None
 )
 
 object TaskEntry:
@@ -264,7 +278,20 @@ class TaskLedgerStore private ():
     linksRaw: Option[List[String]] = None,
     parentId: Option[String] = None,
     project: Option[String] = None,
-    actor: String = TaskLedgerHistory.Actors.Nebula
+    actor: String = TaskLedgerHistory.Actors.Nebula,
+    branch: Option[String] = None,
+    worktree: Option[String] = None,
+    commit: Option[String] = None,
+    delegateAddress: Option[String] = None,
+    phase: Option[String] = None,
+    blocker: Option[String] = None,
+    owner: Option[String] = None,
+    nextAction: Option[String] = None,
+    dueTime: Option[Long] = None,
+    importance: Option[Int] = None,
+    nextCheckAt: Option[Long] = None,
+    lastEvidenceAt: Option[Long] = None,
+    staleAfter: Option[Long] = None
   ): Either[ToolError, (Entry, String)] = fileLock.synchronized {
     val links = linksRaw.map(normalizeLinks).getOrElse(Nil)
     val invalid =
@@ -272,6 +299,7 @@ class TaskLedgerStore private ():
       else
         checkTextLimit("title", Some(title), TitleWriteMaxChars, "Shorten the title (≤300 chars).")
           .orElse(checkLinks(links))
+          .orElse(checkImportance(importance))
     invalid match
       case Some(err) => Left(err)
       case None =>
@@ -295,7 +323,20 @@ class TaskLedgerStore private ():
             parentId = parent,
             project = project.map(_.trim).filter(_.nonEmpty),
             createdAt = Some(now),
-            updatedAt = Some(now)
+            updatedAt = Some(now),
+            branch = branch.map(_.trim).filter(_.nonEmpty),
+            worktree = worktree.map(_.trim).filter(_.nonEmpty),
+            commit = commit.map(_.trim).filter(_.nonEmpty),
+            delegateAddress = delegateAddress.map(_.trim).filter(_.nonEmpty),
+            phase = phase.map(_.trim).filter(_.nonEmpty),
+            blocker = blocker.map(_.trim).filter(_.nonEmpty),
+            owner = owner.map(_.trim).filter(_.nonEmpty),
+            nextAction = nextAction.map(_.trim).filter(_.nonEmpty),
+            dueTime = dueTime,
+            importance = importance,
+            nextCheckAt = nextCheckAt,
+            lastEvidenceAt = lastEvidenceAt,
+            staleAfter = staleAfter
           )
           _ <-
             writeSync(store.copy(tasks = store.tasks :+ entry, nextId = nextId))
@@ -333,9 +374,44 @@ class TaskLedgerStore private ():
     linksRaw: Option[List[String]] = None,
     parentId: Option[String] = None,
     project: Option[String] = None,
-    actor: String = TaskLedgerHistory.Actors.Nebula
+    actor: String = TaskLedgerHistory.Actors.Nebula,
+    branch: Option[String] = None,
+    worktree: Option[String] = None,
+    commit: Option[String] = None,
+    delegateAddress: Option[String] = None,
+    phase: Option[String] = None,
+    blocker: Option[String] = None,
+    owner: Option[String] = None,
+    nextAction: Option[String] = None,
+    dueTime: Option[Long] = None,
+    importance: Option[Int] = None,
+    nextCheckAt: Option[Long] = None,
+    lastEvidenceAt: Option[Long] = None,
+    staleAfter: Option[Long] = None
   ): Either[ToolError, String] =
-    createCore(title, assignee, nodeId, blocksRaw, linksRaw, parentId, project, actor).map {
+    createCore(
+      title,
+      assignee,
+      nodeId,
+      blocksRaw,
+      linksRaw,
+      parentId,
+      project,
+      actor,
+      branch,
+      worktree,
+      commit,
+      delegateAddress,
+      phase,
+      blocker,
+      owner,
+      nextAction,
+      dueTime,
+      importance,
+      nextCheckAt,
+      lastEvidenceAt,
+      staleAfter
+    ).map {
       case (entry, bannerNotes) => renderedCreateBanner(entry, bannerNotes)
     }
 
@@ -353,9 +429,44 @@ class TaskLedgerStore private ():
     linksRaw: Option[List[String]] = None,
     parentId: Option[String] = None,
     project: Option[String] = None,
-    actor: String = TaskLedgerHistory.Actors.Nebula
+    actor: String = TaskLedgerHistory.Actors.Nebula,
+    branch: Option[String] = None,
+    worktree: Option[String] = None,
+    commit: Option[String] = None,
+    delegateAddress: Option[String] = None,
+    phase: Option[String] = None,
+    blocker: Option[String] = None,
+    owner: Option[String] = None,
+    nextAction: Option[String] = None,
+    dueTime: Option[Long] = None,
+    importance: Option[Int] = None,
+    nextCheckAt: Option[Long] = None,
+    lastEvidenceAt: Option[Long] = None,
+    staleAfter: Option[Long] = None
   ): Either[ToolError, String] =
-    createCore(title, assignee, nodeId, blocksRaw, linksRaw, parentId, project, actor).map(_._1.id)
+    createCore(
+      title,
+      assignee,
+      nodeId,
+      blocksRaw,
+      linksRaw,
+      parentId,
+      project,
+      actor,
+      branch,
+      worktree,
+      commit,
+      delegateAddress,
+      phase,
+      blocker,
+      owner,
+      nextAction,
+      dueTime,
+      importance,
+      nextCheckAt,
+      lastEvidenceAt,
+      staleAfter
+    ).map(_._1.id)
 
   /**
    * The `[OK] Task created ...` banner, interpolation preserved verbatim from the
@@ -382,7 +493,20 @@ class TaskLedgerStore private ():
     linksRaw: Option[List[String]] = None,
     parentId: Option[String] = None,
     project: Option[String] = None,
-    actor: String = TaskLedgerHistory.Actors.Nebula
+    actor: String = TaskLedgerHistory.Actors.Nebula,
+    branch: Option[String] = None,
+    worktree: Option[String] = None,
+    commit: Option[String] = None,
+    delegateAddress: Option[String] = None,
+    phase: Option[String] = None,
+    blocker: Option[String] = None,
+    owner: Option[String] = None,
+    nextAction: Option[String] = None,
+    dueTime: Option[Long] = None,
+    importance: Option[Int] = None,
+    nextCheckAt: Option[Long] = None,
+    lastEvidenceAt: Option[Long] = None,
+    staleAfter: Option[Long] = None
   ): Either[ToolError, String] = fileLock.synchronized {
     val (store, quarantined) = readForWriteSync()
     store.tasks.find(_.id == id) match
@@ -393,6 +517,7 @@ class TaskLedgerStore private ():
         val invalid =
           checkTextLimit("title", title, TitleWriteMaxChars, "Shorten the title (≤300 chars).")
             .orElse(checkLinks(newLinks))
+            .orElse(checkImportance(importance.filter(_ != 0)))
         invalid match
           case Some(err) => Left(err)
           case None =>
@@ -427,6 +552,22 @@ class TaskLedgerStore private ():
                 project = project match
                   case Some(p) => Some(p.trim).filter(_.nonEmpty)
                   case None => existing.project,
+                branch = mergeOptStr(existing.branch, branch),
+                worktree = mergeOptStr(existing.worktree, worktree),
+                commit = mergeOptStr(existing.commit, commit),
+                delegateAddress = mergeOptStr(existing.delegateAddress, delegateAddress),
+                phase = mergeOptStr(existing.phase, phase),
+                blocker = mergeOptStr(existing.blocker, blocker),
+                owner = mergeOptStr(existing.owner, owner),
+                nextAction = mergeOptStr(existing.nextAction, nextAction),
+                dueTime = mergeOptLong(existing.dueTime, dueTime),
+                importance = importance match
+                  case Some(0) => None
+                  case Some(v) => Some(v)
+                  case None => existing.importance,
+                nextCheckAt = mergeOptLong(existing.nextCheckAt, nextCheckAt),
+                lastEvidenceAt = mergeOptLong(existing.lastEvidenceAt, lastEvidenceAt),
+                staleAfter = mergeOptLong(existing.staleAfter, staleAfter),
                 updatedAt = Some(now)
               )
               _ <-
@@ -447,6 +588,40 @@ class TaskLedgerStore private ():
               s"[OK] Task updated #$id$qNote$hist${histNoteFor(id)}"
         end match
     end match
+  }
+
+  /**
+   * 引擎侧即时落盘（§1.3 裁定 a）：delegate 派发/终报、Mail 投递、健康探针在不经 `Task` 工具时，
+   * 直接将 `delegateAddress` / `branch` / `worktree` / `commit` / `phase` / `lastEvidenceAt`
+   * 同步写入账本，避免未进 `<report>` 的事实丢失。
+   */
+  def recordEvidenceSync(
+    id: String,
+    delegateAddress: Option[String] = None,
+    branch: Option[String] = None,
+    worktree: Option[String] = None,
+    commit: Option[String] = None,
+    phase: Option[String] = None,
+    lastEvidenceAt: Option[Long] = Some(System.currentTimeMillis())
+  ): Either[ToolError, Unit] = fileLock.synchronized {
+    val (store, _) = readForWriteSync()
+    store.tasks.find(_.id == id) match
+      case None => Left(notFound(store, id))
+      case Some(existing) =>
+        val now = nowStr
+        val updated = existing.copy(
+          delegateAddress = delegateAddress.map(_.trim).filter(_.nonEmpty).orElse(existing.delegateAddress),
+          branch = branch.map(_.trim).filter(_.nonEmpty).orElse(existing.branch),
+          worktree = worktree.map(_.trim).filter(_.nonEmpty).orElse(existing.worktree),
+          commit = commit.map(_.trim).filter(_.nonEmpty).orElse(existing.commit),
+          phase = phase.map(_.trim).filter(_.nonEmpty).orElse(existing.phase),
+          lastEvidenceAt = lastEvidenceAt.orElse(existing.lastEvidenceAt),
+          updatedAt = Some(now)
+        )
+        if updated == existing then Right(())
+        else
+          writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)))
+          Right(())
   }
 
   /**
@@ -763,6 +938,78 @@ class TaskLedgerStore private ():
       val line =
         s"[Task] ${open.size} open task(s): ${shown.mkString(" | ")}$more — details: Task(action=list,status=open)"
       truncate(line, 600)
+
+  /**
+   * 阶段一活跃任务列表注入（§1.2.1 + §5.2）：按「临期紧迫度 + importance + 最近活跃度」
+   * 排序取 Top-N（默认 20），严格控制在 `maxChars`（默认 2,500 字符）以内。
+   */
+  def activeSummaryBlock(
+    cfg: MemoryMergeConfig = MemoryMergeConfig.Default,
+    nowMs: Long = System.currentTimeMillis()
+  ): String =
+    val open = readViewSync().tasks.filter(_.status == Status.Open)
+    if open.isEmpty then ""
+    else
+      val topN = cfg.resolvedActiveTopN
+      val maxChars = cfg.resolvedActiveMaxChars
+      val wUrg = cfg.resolvedUrgencyWeight
+      val wImp = cfg.resolvedImportanceWeight
+      val wRec = cfg.resolvedRecencyWeight
+
+      def scoreOf(t: Entry): (Double, Long, Int) =
+        val urg = t.dueTime match
+          case Some(d) if d <= nowMs => 1.0
+          case Some(d) if d <= nowMs + 3L * 86400_000L => 0.85
+          case Some(d) if d <= nowMs + 7L * 86400_000L => 0.65
+          case Some(_) => 0.3
+          case None => 0.0
+        val imp = (t.importance.getOrElse(3).max(1).min(5) - 1) / 4.0
+        val lastTs = t.lastEvidenceAt
+          .orElse(parseInstantMs(t.updatedAt))
+          .orElse(parseInstantMs(t.createdAt))
+          .getOrElse(0L)
+        val ageMs = (nowMs - lastTs).max(0L)
+        val rec =
+          if ageMs <= 86400_000L then 1.0
+          else if ageMs <= 7L * 86400_000L then 0.6
+          else if ageMs <= 30L * 86400_000L then 0.3
+          else 0.1
+        val total = wUrg * urg + wImp * imp + wRec * rec
+        (total, lastTs, t.id.toIntOption.getOrElse(0))
+
+      val ranked = open.sortBy(scoreOf)(using Ordering[(Double, Long, Int)].reverse).take(topN)
+      val lines = ranked.map { t =>
+        val phasePart = t.phase.map(p => s" [$p]").getOrElse("")
+        val impPart = t.importance.map(i => s" P$i").getOrElse("")
+        val duePart = t.dueTime.map(d => s" due:${formatUtcDate(d)}").getOrElse("")
+        val projPart = t.project.map(p => s" @$p").getOrElse("")
+        val delPart = t.delegateAddress.map(d => s" ($d)").getOrElse("")
+        s"- #${t.id} ${truncate(t.title, 48)}$phasePart$impPart$duePart$projPart$delPart"
+      }
+
+      val sb = new StringBuilder
+      val footerReserve = 96
+      var included = 0
+      val body = new StringBuilder
+      val headerPrefix = s"[Active Tasks] ${open.size} open"
+      val iter = lines.iterator
+      while iter.hasNext do
+        val ln = iter.next()
+        val candidateLen = headerPrefix.length + 40 + body.length + ln.length + 1 + footerReserve
+        if candidateLen <= maxChars then
+          if body.nonEmpty then body.append('\n')
+          body.append(ln)
+          included += 1
+        else
+          // stop adding lines once budget is reached
+          while iter.hasNext do iter.next()
+      val remaining = open.size - included
+      val trailer =
+        if remaining > 0 then s"\n... (+$remaining more; use TaskSearch / Task(action=list,status=open))"
+        else ""
+      val header = s"$headerPrefix (top $included):"
+      val result = s"$header\n$body$trailer"
+      if result.length <= maxChars then result else result.take(maxChars - 1) + "…"
 
   /** Fresh, bounded reminder sourced directly from this ledger (never prompt snapshots). */
   def passiveReminderSummary(maxItems: Int = 5): String =
@@ -1140,6 +1387,29 @@ object TaskLedgerStore:
 
   private[project] def nowStr: String = Instant.now().toString
 
+  private[project] def parseInstantMs(isoOpt: Option[String]): Option[Long] =
+    isoOpt.flatMap(s => scala.util.Try(Instant.parse(s).toEpochMilli).toOption)
+
+  private[project] def formatUtcDate(epochMs: Long): String =
+    java.time.Instant.ofEpochMilli(epochMs).toString.take(10)
+
+  private[project] def checkImportance(imp: Option[Int]): Option[ToolError] =
+    imp.flatMap { v =>
+      if v >= 1 && v <= 5 then None
+      else Some(ToolError(s"Task: importance must be between 1 and 5 (got $v). (${Codes.Param})"))
+    }
+
+  private[project] def mergeOptStr(existing: Option[String], incoming: Option[String]): Option[String] =
+    incoming match
+      case Some(v) => Some(v.trim).filter(_.nonEmpty)
+      case None => existing
+
+  private[project] def mergeOptLong(existing: Option[Long], incoming: Option[Long]): Option[Long] =
+    incoming match
+      case Some(v) if v <= 0L => None
+      case Some(v) => Some(v)
+      case None => existing
+
   /**
    * The change summary for an update (non-state fields only; a state is reachable only
    * through complete/close ⇒ no state is recorded here).
@@ -1153,6 +1423,19 @@ object TaskLedgerStore:
     if after.links != before.links then fields += "links"
     if after.parentId != before.parentId then fields += "parentId"
     if after.project != before.project then fields += "project"
+    if after.branch != before.branch then fields += "branch"
+    if after.worktree != before.worktree then fields += "worktree"
+    if after.commit != before.commit then fields += "commit"
+    if after.delegateAddress != before.delegateAddress then fields += "delegateAddress"
+    if after.phase != before.phase then fields += "phase"
+    if after.blocker != before.blocker then fields += "blocker"
+    if after.owner != before.owner then fields += "owner"
+    if after.nextAction != before.nextAction then fields += "nextAction"
+    if after.dueTime != before.dueTime then fields += "dueTime"
+    if after.importance != before.importance then fields += "importance"
+    if after.nextCheckAt != before.nextCheckAt then fields += "nextCheckAt"
+    if after.lastEvidenceAt != before.lastEvidenceAt then fields += "lastEvidenceAt"
+    if after.staleAfter != before.staleAfter then fields += "staleAfter"
     if fields.isEmpty then "no-op (nothing changed)" else s"changed: ${fields.mkString(", ")}"
 
   /**

@@ -128,16 +128,21 @@ object DelegateLedgerReconcile:
             logger.warn(s"[ledger-reconcile] settlement-note task-row read failed for $delegateId: ${err.getMessage}")
           case Right(row) =>
             val revivalNote = row.flatMap(_.revivalCount).filter(_ > 0).map(n => s"，经 $n 次重启复活续作").getOrElse("")
-            IO.blocking(
-              TaskLedgerStore
-                .open()
-                .appendNoteSync(
-                  tid,
-                  s"delegate $delegateId 终态 $taskStatus（${record.map(_.title).getOrElse(delegateId)}）—— 结果已回投派发会话$revivalNote",
-                  from = nebflow.core.project.TaskLedgerHistory.Origins.Nebula,
-                  actor = nebflow.core.project.TaskLedgerHistory.Actors.Nebula
-                )
-            ).attempt
+            IO.blocking {
+              val ledger = TaskLedgerStore.open()
+              ledger.recordEvidenceSync(
+                tid,
+                delegateAddress = Some(s"delegate:$delegateId"),
+                worktree = record.map(_.workspace).filter(_.nonEmpty),
+                phase = Some(if taskStatus == "completed" || taskStatus == "done" then "review" else taskStatus)
+              )
+              ledger.appendNoteSync(
+                tid,
+                s"delegate $delegateId 终态 $taskStatus（${record.map(_.title).getOrElse(delegateId)}）—— 结果已回投派发会话$revivalNote",
+                from = nebflow.core.project.TaskLedgerHistory.Origins.Nebula,
+                actor = nebflow.core.project.TaskLedgerHistory.Actors.Nebula
+              )
+            }.attempt
               .flatMap {
                 case Right(_) => IO.unit
                 case Left(err) =>

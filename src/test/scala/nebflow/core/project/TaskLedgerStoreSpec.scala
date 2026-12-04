@@ -598,4 +598,90 @@ class TaskLedgerStoreSpec extends FunSuite:
     assert(out.contains("project=no-such-project"), out)
   }
 
+  test("phase1 fields: create, update, clear, importance validation, and recordEvidenceSync") {
+    reset()
+    val s = store
+    val now = 1796376900000L
+    val badImp = s.createSync("bad imp", importance = Some(6))
+    assert(badImp.isLeft, badImp)
+
+    val id = s
+      .createSyncReturningId(
+        "phase1 task",
+        project = Some("stand"),
+        branch = Some("feat/x"),
+        worktree = Some("D:/wt/x"),
+        phase = Some("design"),
+        owner = Some("Nebula"),
+        dueTime = Some(now + 86400_000L),
+        importance = Some(5)
+      )
+      .toOption
+      .get
+
+    val e1 = s.findSync(id).get
+    assertEquals(e1.branch, Some("feat/x"))
+    assertEquals(e1.phase, Some("design"))
+    assertEquals(e1.importance, Some(5))
+
+    val upd = s.updateSync(id, phase = Some("implement"), blocker = Some("waiting sbt"), commit = Some("abc1234"))
+    assert(upd.isRight, upd)
+    val e2 = s.findSync(id).get
+    assertEquals(e2.phase, Some("implement"))
+    assertEquals(e2.blocker, Some("waiting sbt"))
+    assertEquals(e2.commit, Some("abc1234"))
+
+    // Clear optional string with empty string and importance with 0
+    val clr = s.updateSync(id, blocker = Some(""), importance = Some(0))
+    assert(clr.isRight, clr)
+    val e3 = s.findSync(id).get
+    assertEquals(e3.blocker, None)
+    assertEquals(e3.importance, None)
+
+    // recordEvidenceSync updates runtime anchors without clobbering existing branch
+    val ev = s.recordEvidenceSync(
+      id,
+      delegateAddress = Some("delegate:del-1"),
+      commit = Some("def5678"),
+      lastEvidenceAt = Some(now)
+    )
+    assert(ev.isRight, ev)
+    val e4 = s.findSync(id).get
+    assertEquals(e4.branch, Some("feat/x"))
+    assertEquals(e4.delegateAddress, Some("delegate:del-1"))
+    assertEquals(e4.commit, Some("def5678"))
+    assertEquals(e4.lastEvidenceAt, Some(now))
+  }
+
+  test("phase1 activeSummaryBlock: ranks by urgency + importance + recency and enforces <= 2500 chars") {
+    reset()
+    val s = store
+    val now = 1796376900000L
+    val lowId = s.createSyncReturningId("low priority task", importance = Some(1)).toOption.get
+    val urgentId = s
+      .createSyncReturningId(
+        "urgent due task",
+        importance = Some(5),
+        dueTime = Some(now - 3600_000L),
+        phase = Some("review"),
+        project = Some("stand"),
+        delegateAddress = Some("delegate:d-urgent")
+      )
+      .toOption
+      .get
+    // Add 40 more tasks with long titles to test Top-N & 2500-char cap
+    (1 to 40).foreach { i =>
+      s.createSyncReturningId(s"filler task #$i " + ("x" * 40), importance = Some(2))
+    }
+
+    val cfg = nebflow.shared.MemoryMergeConfig(activeTopN = Some(20), activeMaxChars = Some(2500))
+    val block = s.activeSummaryBlock(cfg, nowMs = now)
+    assert(block.nonEmpty)
+    assert(block.length <= 2500, s"activeSummaryBlock exceeded 2500 chars: ${block.length}")
+    val lines = block.linesIterator.toList
+    assert(lines.head.contains("42 open"))
+    assert(lines(1).contains(s"#$urgentId"), s"expected urgent task first, got: ${lines(1)}")
+    assert(!block.contains(s"#$lowId"), "low priority task should be outside top 20")
+  }
+
 end TaskLedgerStoreSpec

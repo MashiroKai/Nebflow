@@ -1829,16 +1829,16 @@ $message"""
       .map {
         case Right(out) =>
           record.taskId.foreach { tid =>
-            scala.util.Try(
-              TaskLedgerStore
-                .open()
-                .appendNoteSync(
-                  tid,
-                  s"Mail supplement → resumed IN PLACE (same session ${out.delegateId}, transcript ${out.transcriptMessages} msgs appended)",
-                  from = TaskLedgerHistory.Origins.Nebula,
-                  actor = TaskLedgerHistory.Actors.Nebula
-                )
-            )
+            scala.util.Try {
+              val ledger = TaskLedgerStore.open()
+              ledger.recordEvidenceSync(tid, delegateAddress = Some(s"delegate:${out.delegateId}"))
+              ledger.appendNoteSync(
+                tid,
+                s"Mail supplement → resumed IN PLACE (same session ${out.delegateId}, transcript ${out.transcriptMessages} msgs appended)",
+                from = TaskLedgerHistory.Origins.Nebula,
+                actor = TaskLedgerHistory.Actors.Nebula
+              )
+            }
           }
           val parentNote =
             if out.parentLive then ""

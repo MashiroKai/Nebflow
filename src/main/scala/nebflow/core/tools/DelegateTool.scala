@@ -1797,16 +1797,21 @@ You will be notified when it completes via a system message. Do NOT duplicate th
             )
         _ <- taskId match
           case Some(tid) =>
-            IO.blocking(
-              TaskLedgerStore
-                .open()
-                .appendNoteSync(
-                  tid,
-                  s"Delegate dispatched → $subagentId (executor=${ExecutorRegistry.DefaultId}, workspace=$effectiveWs)",
-                  from = TaskLedgerHistory.Origins.Nebula,
-                  actor = TaskLedgerHistory.Actors.Nebula
-                )
-            ).attempt
+            IO.blocking {
+              val ledger = TaskLedgerStore.open()
+              ledger.recordEvidenceSync(
+                tid,
+                delegateAddress = Some(s"delegate:$subagentId"),
+                worktree = Some(effectiveWs),
+                phase = Some("implement")
+              )
+              ledger.appendNoteSync(
+                tid,
+                s"Delegate dispatched → $subagentId (executor=${ExecutorRegistry.DefaultId}, workspace=$effectiveWs)",
+                from = TaskLedgerHistory.Origins.Nebula,
+                actor = TaskLedgerHistory.Actors.Nebula
+              )
+            }.attempt
               .void
           case None => IO.unit
         _ <-

@@ -754,8 +754,69 @@ case class NebflowServiceConfig(
    * 残留不影响解码（原样 JSON，无 schema）。
    */
   delegate: Option[io.circe.Json] = None,
-  delegateProgressNotifications: Option[Boolean] = None
+  delegateProgressNotifications: Option[Boolean] = None,
+  /**
+   * 账本双库与 Memory 地图合流配置节（§6.2 五项待裁定参数 + 各阶段回滚开关）。
+   * 缺席 = 使用设计稿建议默认值；所有开关与权重均可热配置与独立回滚。
+   */
+  memoryMerge: Option[MemoryMergeConfig] = None
 )
+
+/**
+ * 账本双库与 Memory 地图合流可配置项（§6.2 待裁定项 + 回滚开关）。
+ * 所有字段均可选，缺席时取设计稿建议默认值。
+ */
+case class MemoryMergeConfig(
+  // 阶段一：活跃任务列表注入与回滚开关（§6.2 #1）
+  activeInjectionEnabled: Option[Boolean] = None,
+  activeTopN: Option[Int] = None,
+  activeMaxChars: Option[Int] = None,
+  activeUrgencyWeight: Option[Double] = None,
+  activeImportanceWeight: Option[Double] = None,
+  activeRecencyWeight: Option[Double] = None,
+  // 阶段二：压缩边界小 LLM 提炼开关与模型预算（§6.2 #4）
+  extractionEnabled: Option[Boolean] = None,
+  extractionModel: Option[String] = None,
+  extractionConfidenceThreshold: Option[Double] = None,
+  // 阶段三：提醒频率与存量回填策略（§6.2 #2, #3, #4）
+  reminderEnabled: Option[Boolean] = None,
+  reminderOverdueMode: Option[String] = None,
+  reminderLowImportanceSilent: Option[Boolean] = None,
+  backfillStaleOpenDefaultPhase: Option[String] = None,
+  backfillStaleDaysThreshold: Option[Int] = None,
+  backfillMaxConcurrency: Option[Int] = None,
+  backfillTokenBudget: Option[Int] = None,
+  // 阶段四：Memory.md 地图启用与词法白名单守卫（§6.2 #5）
+  memoryMapEnabled: Option[Boolean] = None,
+  memoryMapLexicalGuardEnabled: Option[Boolean] = None
+):
+  def isActiveInjectionEnabled: Boolean = activeInjectionEnabled.getOrElse(true)
+  def resolvedActiveTopN: Int = activeTopN.filter(_ > 0).getOrElse(20)
+  def resolvedActiveMaxChars: Int = activeMaxChars.filter(_ >= 200).getOrElse(2500)
+  def resolvedUrgencyWeight: Double = activeUrgencyWeight.filter(_ >= 0.0).getOrElse(0.5)
+  def resolvedImportanceWeight: Double = activeImportanceWeight.filter(_ >= 0.0).getOrElse(0.3)
+  def resolvedRecencyWeight: Double = activeRecencyWeight.filter(_ >= 0.0).getOrElse(0.2)
+  def isExtractionEnabled: Boolean = extractionEnabled.getOrElse(false)
+  def resolvedConfidenceThreshold: Double =
+    extractionConfidenceThreshold.filter(v => v >= 0.0 && v <= 1.0).getOrElse(0.6)
+  def isReminderEnabled: Boolean = reminderEnabled.getOrElse(false)
+  def resolvedReminderOverdueMode: String = reminderOverdueMode.getOrElse("daily")
+  def isReminderLowImportanceSilent: Boolean = reminderLowImportanceSilent.getOrElse(false)
+  def resolvedBackfillStaleOpenDefaultPhase: String =
+    backfillStaleOpenDefaultPhase.getOrElse("waiting-author")
+  def resolvedBackfillStaleDaysThreshold: Int = backfillStaleDaysThreshold.filter(_ > 0).getOrElse(30)
+  def resolvedBackfillMaxConcurrency: Int = backfillMaxConcurrency.filter(_ > 0).getOrElse(4)
+  def resolvedBackfillTokenBudget: Int = backfillTokenBudget.filter(_ > 0).getOrElse(500000)
+  def isMemoryMapEnabled: Boolean = memoryMapEnabled.getOrElse(false)
+  def isMemoryMapLexicalGuardEnabled: Boolean = memoryMapLexicalGuardEnabled.getOrElse(false)
+
+object MemoryMergeConfig:
+  given Decoder[MemoryMergeConfig] = deriveDecoder
+  val Default: MemoryMergeConfig = MemoryMergeConfig()
+
+  def current(): MemoryMergeConfig =
+    try Config.loadServiceConfig().memoryMerge.getOrElse(Default)
+    catch case _: Throwable => Default
 
 /**
  * 消息身份牌机制开关（msgtokens 批）——nebflow.json 顶层 `msgTokens` 块。
