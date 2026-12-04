@@ -87,6 +87,16 @@ class FeishuFingerprintGuardLazySpec extends CatsEffectSuite:
       )
   }
 
+  test("FG-1b 守卫本体不得在 IO 构造期下判断：构造完还没执行 ⇒ 判定词仍为空（闸门无关）") {
+    // 与 FG-1 同源但不依赖配置闸门：把「构造期 vs 执行期」这一点单独钉死。
+    // 急求值形态下，`guardFingerprint(plugin, root)` 返回时判定词已被写下 ⇒ 这里红。
+    val root = verifiedRoot("cli_guardapp00000001")
+    val plugin = new FeishuBridgePlugin(root, connectSeam = Some(() => ()))
+    val io = FeishuBridgePlugin.guardFingerprint(plugin, root)
+    assertEquals(plugin.guardVerdict, None, "构造 IO 不得有副作用 —— 判定必须发生在执行期")
+    io.map(_ => assertEquals(plugin.guardVerdict, Some("unknown"), "无 live 面 ⇒ 执行期判 unknown"))
+  }
+
   test("FG-2 只有 stored、没有 live ⇒ unknown：只告警，不抛、不丢（桥照旧可用）") {
     val root = verifiedRoot("cli_guardapp00000001")
     val plugin = new FeishuBridgePlugin(root, connectSeam = Some(() => ()))
@@ -117,7 +127,6 @@ class FeishuFingerprintGuardLazySpec extends CatsEffectSuite:
 
   test("FG-4 静默未过阈值 ⇒ 不动；越过阈值 ⇒ 重建一次连接（半死 ws 的唯一判据是事件缺席）") {
     val root = verifiedRoot("cli_guardapp00000001")
-    assume(SocialChannels.verified(root, "feishu"), "the spec card must verify on this host")
     val quiet = new java.util.concurrent.atomic.AtomicInteger(0) // 阈值 60s：刚 up 的连接不算静默
     val silent = new java.util.concurrent.atomic.AtomicInteger(0) // 阈值 0：静默立即成立 ⇒ 必须重建
     for
@@ -150,7 +159,6 @@ class FeishuFingerprintGuardLazySpec extends CatsEffectSuite:
 
   test("FG-5 start 起健康探测 fiber、stop 取消它（生产节拍真的会跑，不是摆设）") {
     val root = verifiedRoot("cli_guardapp00000001")
-    assume(SocialChannels.verified(root, "feishu"), "the spec card must verify on this host")
     val calls = new java.util.concurrent.atomic.AtomicInteger(0)
     for
       p <- IO.pure(
