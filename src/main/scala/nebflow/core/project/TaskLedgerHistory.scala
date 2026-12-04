@@ -80,6 +80,11 @@ class TaskLedgerHistory private ():
 
   def archiveFile: os.Path = PathUtil.dataRoot / ArchiveFileName
 
+  /** 探针/心跳事件独立落盘文件（不进入 `tasks-v2-history.jsonl`，避免高频心跳冲掉锚点历史）。 */
+  def probeFile: os.Path = PathUtil.dataRoot / ProbeFileName
+
+  private val lastProbeWriteMs = new java.util.concurrent.ConcurrentHashMap[String, Long]()
+
   // ------------------------------------------------------------------
   // Write: append (rotation check -> trailing-newline fix -> append)
   // ------------------------------------------------------------------
@@ -87,18 +92,47 @@ class TaskLedgerHistory private ():
   /**
    * Append one event; `None` = success, `Some(reason)` = failure (the caller then
    * attaches a NOTE to the result line or reports an error -- **never silently**).
+   *
+   * 审核意见 #4：探针/心跳类事件（`probe` / `heartbeat`）严禁写入 `tasks-v2-history.jsonl`，
+   * 自动分流至节流探针文件 `tasks-v2-probes.jsonl`。
    */
   def appendSync(ev: TaskLedgerEvent): Option[String] =
-    try
-      val rotated = rotateIfNeeded()
-      if !rotated then ensureTrailingNewline()
-      os.write.append(file, ev.asJson.noSpaces + "\n", createFolders = true)
-      None
-    catch
-      case e: Exception =>
-        val reason = s"${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("(no message)")}"
-        logger.warnSync(s"[taskledger] history append failed ($reason) — path=$file")
-        Some(reason)
+    if Kinds.isVolatileProbe(ev.kind) then
+      appendProbeThrottledSync(ev)
+    else
+      try
+        val rotated = rotateIfNeeded()
+        if !rotated then ensureTrailingNewline()
+        os.write.append(file, ev.asJson.noSpaces + "\n", createFolders = true)
+        None
+      catch
+        case e: Exception =>
+          val reason = s"${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("(no message)")}"
+          logger.warnSync(s"[taskledger] history append failed ($reason) — path=$file")
+          Some(reason)
+
+  /**
+   * 节流写入探针/心跳事件到独立文件 `tasks-v2-probes.jsonl`（同任务默认 ≥300s 节流），
+   * 不污染主历史 `tasks-v2-history.jsonl`。
+   */
+  def appendProbeThrottledSync(
+    ev: TaskLedgerEvent,
+    nowMs: Long = System.currentTimeMillis(),
+    minIntervalMs: Long = ProbeMinIntervalMs
+  ): Option[String] =
+    val key = s"${PathUtil.dataRoot}|${ev.id.getOrElse("_global")}|${ev.kind}"
+    val prev = Option(lastProbeWriteMs.get(key))
+    if prev.exists(p => (nowMs - p) < minIntervalMs) then None
+    else
+      try
+        lastProbeWriteMs.put(key, nowMs)
+        os.write.append(probeFile, ev.asJson.noSpaces + "\n", createFolders = true)
+        None
+      catch
+        case e: Exception =>
+          val reason = s"${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("(no message)")}"
+          logger.warnSync(s"[taskledger] probe append failed ($reason) — path=$probeFile")
+          Some(reason)
 
   /**
    * If the active file's last byte is not `\n`, append one first (a safeguard against a
@@ -212,12 +246,18 @@ object TaskLedgerHistory:
 
   val FileName = "tasks-v2-history.jsonl"
   val ArchiveFileName = "tasks-v2-history.1.jsonl"
+  val ProbeFileName = "tasks-v2-probes.jsonl"
+  val ProbeMinIntervalMs: Long = 300_000L
 
   /**
    * Active-file rotation thresholds (> 5 MiB or > 20,000 lines, whichever comes first) ⇒
    * on-disk hard cap ≤ 2 generations ≈ 10 MiB. The values follow the current code (the
    * task book's §② ruling: "rotation parameters follow the current code = 5 MiB /
    * 20,000 lines").
+   *
+   * 轮转周期估算（审核意见 #4）：按当前约 3,713 条任务规模，剔除探针/心跳后日均
+   * 锚点/阶段/裁定/note 事件约 30–80 条（单条 ~250 B），单代 20,000 行可覆盖约
+   * 250–660 天，2 代归档共保留约 1.4–3.6 年。
    */
   val RotationMaxBytes: Long = 5L * 1024 * 1024
   val RotationMaxLines: Int = 20_000
@@ -263,6 +303,11 @@ object TaskLedgerHistory:
     val Prune = "prune"
     val Quarantine = "quarantine"
     val Rotate = "rotate"
+    val Probe = "probe"
+    val Heartbeat = "heartbeat"
+
+    def isVolatileProbe(kind: String): Boolean =
+      kind == Probe || kind == Heartbeat
 
   /**
    * Note-mainline test (the `show` main section): note-class events form the timeline

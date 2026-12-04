@@ -698,4 +698,23 @@ class TaskLedgerStoreSpec extends FunSuite:
     assert(!block3.contains(s"#$urgentId"), "completed task should leave active list after cache invalidation")
   }
 
+  test("review #4: probe/heartbeat events do not enter tasks-v2-history.jsonl and are throttled") {
+    reset()
+    val hist = TaskLedgerHistory.open()
+    val ev1 = TaskLedgerEvent(
+      at = "2026-12-04T13:00:00Z",
+      kind = TaskLedgerHistory.Kinds.Probe,
+      id = Some("1"),
+      actor = TaskLedgerHistory.Actors.System,
+      detail = Some("heartbeat 1")
+    )
+    val ev2 = ev1.copy(at = "2026-12-04T13:00:10Z", detail = Some("heartbeat 2"))
+    assertEquals(hist.appendProbeThrottledSync(ev1, nowMs = 1000L, minIntervalMs = 300_000L), None)
+    assertEquals(hist.appendProbeThrottledSync(ev2, nowMs = 11000L, minIntervalMs = 300_000L), None)
+    assert(!os.exists(hist.file), "probe events must not create or pollute tasks-v2-history.jsonl")
+    assert(os.exists(hist.probeFile), "probe events must go to tasks-v2-probes.jsonl")
+    val probeLines = os.read.lines(hist.probeFile)
+    assertEquals(probeLines.size, 1, "second probe within throttle window must be suppressed")
+  }
+
 end TaskLedgerStoreSpec
