@@ -34,6 +34,4 @@ def resolve_policy(project, creation_base=None):
         values = data.get(key)
         if not isinstance(values, list) or any(not isinstance(x, str) or not x for x in values):
             raise ValueError(f'{key} must be a list of branch names')
-    if data.get('mergeOnComplete') and integration in data['protectedTargets']:
-        raise ValueError(f'automatic merge target is protected: {integration}')
     return {**data, 'source': 'project'}

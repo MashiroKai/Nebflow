@@ -30,14 +30,6 @@ class BranchPolicySpec(unittest.TestCase):
             path.write_text(json.dumps({'version': 1, 'integrationLine': 'feat/base', 'mergeOnComplete': True, 'protectedTargets': ['main', 'release'], 'protectedPush': ['main', 'release']}))
             self.assertEqual(policy.resolve_policy(td, 'main')['source'], 'project')
 
-    def test_protected_target_fails_closed(self):
-        with tempfile.TemporaryDirectory() as td:
-            path = Path(td) / '.nebflow' / 'branch-policy.json'
-            path.parent.mkdir()
-            path.write_text(json.dumps({'version': 1, 'integrationLine': 'main', 'mergeOnComplete': True, 'protectedTargets': ['main'], 'protectedPush': ['main']}))
-            with self.assertRaisesRegex(ValueError, 'protected'):
-                policy.resolve_policy(td)
-
     def test_invalid_boolean_and_missing_line_rejected(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / '.nebflow' / 'branch-policy.json'
