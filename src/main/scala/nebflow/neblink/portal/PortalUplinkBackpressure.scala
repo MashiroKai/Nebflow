@@ -8,6 +8,7 @@ import io.circe.syntax.*
 import nebflow.core.AtomicJson
 import nebflow.shared.{NebflowLogger, PathUtil}
 
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 
 /**
@@ -163,7 +164,7 @@ object PortalUplinkDeadLetter:
     id: String,
     requestId: String,
     source: String,
-    /** open_result | ws_frame | relay_close（`PortalWireCodec` 族名）。 */
+    /** open_result | ws_frame | ws_data_frame | relay_close（`PortalWireCodec` 族名）。 */
     kind: String,
     /** 整帧上行原文（`PortalWireCodec.encode` 产物）——重投直接 `send`。 */
     frameText: String,
@@ -172,7 +173,8 @@ object PortalUplinkDeadLetter:
     /** 为什么进死信（人类可读，随件留档）。 */
     reason: String,
     enqueuedAt: Long,
-    attempts: Int = 0
+    attempts: Int = 0,
+    nextRetryAt: Long = 0L
   )
 
   object Entry:
@@ -187,7 +189,8 @@ object PortalUplinkDeadLetter:
         "bytes" -> e.bytes.asJson,
         "reason" -> e.reason.asJson,
         "enqueuedAt" -> e.enqueuedAt.asJson,
-        "attempts" -> e.attempts.asJson
+        "attempts" -> e.attempts.asJson,
+        "nextRetryAt" -> e.nextRetryAt.asJson
       )
     }
 
@@ -202,9 +205,39 @@ object PortalUplinkDeadLetter:
         reason <- c.downField("reason").as[String]
         enqueuedAt <- c.downField("enqueuedAt").as[Long]
         attempts <- c.downField("attempts").as[Option[Int]]
-      yield Entry(id, requestId, source, kind, frameText, bytes, reason, enqueuedAt, attempts.getOrElse(0))
+        nextRetryAt <- c.downField("nextRetryAt").as[Option[Long]]
+      yield Entry(
+        id,
+        requestId,
+        source,
+        kind,
+        frameText,
+        bytes,
+        reason,
+        enqueuedAt,
+        attempts.getOrElse(0),
+        nextRetryAt.getOrElse(0L)
+      )
     }
   end Entry
+
+  /** 连续重放失败上限（默认 5 次，env `NEBLINK_DEADLETTER_MAX_ATTEMPTS` 可覆写，最小 1）。 */
+  val DefaultMaxAttempts: Int =
+    val raw = sys.env.get("NEBLINK_DEADLETTER_MAX_ATTEMPTS").map(_.trim).filter(_.nonEmpty).flatMap(_.toIntOption)
+    math.max(1, raw.getOrElse(5))
+
+  /** 指数退避基数与封顶（默认 2s 起跳，2/4/8/16/32s，封顶 60s）。 */
+  val DefaultRetryBaseMs: Long = 2000L
+  val DefaultRetryCapMs: Long = 60000L
+
+  private[neblink] def retryBackoffMs(attempt: Int, baseMs: Long, capMs: Long): Long =
+    if baseMs <= 0L || capMs <= 0L || attempt <= 0 then 0L
+    else
+      val shift = math.min(attempt - 1, 20)
+      val raw =
+        if baseMs > (capMs >> shift) then capMs
+        else baseMs << shift
+      math.min(capMs, raw)
 
   private def dir: os.Path = PathUtil.dataRoot / "portal-uplink-deadletter"
 
@@ -258,6 +291,7 @@ object PortalUplinkDeadLetter:
       try
         if !os.exists(dir) then os.makeDir.all(dir)
         AtomicJson.writeSync(fileOf(e), e.asJson.noSpaces)
+        PortalRelayMetrics.recordDeadLetterEnqueued(bytes)
         logger.warnSync(
           s"portal uplink dead-letter: requestId=$requestId kind=$kind bytes=$bytes source=$source " +
             s"file=${fileOf(e).last} — item preserved for in-order replay (ledger #949)"
@@ -307,24 +341,53 @@ object PortalUplinkDeadLetter:
     }.void
       .handleErrorWith(e => logger.warn(s"PortalUplinkDeadLetter.delivered failed for id=$id: ${e.getMessage}").void)
 
-  /** 记一次补投尝试（纯读数：attempts 升序可见，不参与任何判失败逻辑）。 */
-  private def bumpAttempt(e: Entry): IO[Unit] =
-    IO.blocking {
-      val updated = e.copy(attempts = e.attempts + 1)
-      AtomicJson.writeSync(fileOf(updated), updated.asJson.noSpaces)
-    }.void
-      .handleErrorWith(err =>
-        logger.warn(s"PortalUplinkDeadLetter: attempt counter write failed for ${e.id}: ${err.getMessage}").void
+  /** 记一次补投失败：达到上限则丢弃并 WARN 告知消费端；否则递增 attempts 并写指数退避时刻。 */
+  private def recordFailureOrDrop(
+    e: Entry,
+    errMsg: String,
+    nowMs: Long,
+    maxAttempts: Int,
+    retryBaseMs: Long,
+    retryCapMs: Long
+  ): IO[Boolean] =
+    val nextAttempts = e.attempts + 1
+    if nextAttempts >= math.max(1, maxAttempts) then
+      IO.blocking {
+        queuedFrameHashes.remove(frameDedupKey(e.frameText))
+        if os.exists(fileOf(e)) then os.remove(fileOf(e))
+        PortalRelayMetrics.recordDeadLetterDroppedMaxAttempts()
+        logger.warnSync(
+          s"portal uplink dead-letter DROPPED after $nextAttempts failed attempts: " +
+            s"id=${e.id} requestId=${e.requestId} kind=${e.kind} bytes=${e.bytes} " +
+            s"lastErr=$errMsg — upper layer / consumer should re-fetch"
+        )
+        true
+      }.handleErrorWith(err =>
+        logger.warn(s"PortalUplinkDeadLetter: drop failed for ${e.id}: ${err.getMessage}").as(false)
+      )
+    else
+      val delayMs = retryBackoffMs(nextAttempts, retryBaseMs, retryCapMs)
+      val nextAt = nowMs + delayMs
+      IO.blocking {
+        val updated = e.copy(attempts = nextAttempts, nextRetryAt = nextAt)
+        AtomicJson.writeSync(fileOf(updated), updated.asJson.noSpaces)
+        PortalRelayMetrics.recordDeadLetterReplayFailed()
+        false
+      }.handleErrorWith(err =>
+        logger.warn(s"PortalUplinkDeadLetter: attempt counter write failed for ${e.id}: ${err.getMessage}").as(false)
       )
 
   /** 补投结果读数。 */
-  final case class DrainReport(replayed: List[String] = Nil, kept: List[(String, String)] = Nil)
+  final case class DrainReport(
+    replayed: List[String] = Nil,
+    kept: List[(String, String)] = Nil,
+    dropped: List[(String, String)] = Nil
+  )
 
   /**
    * 按入队序补投全量死信。`send` = 实际上行腿（当前连接的
    * `RelayFrameSender.send(entry.frameText)` 注入，便于 spec 用纯桩驱动）。
-   * **任一成功即出队**；失败的留在盘上等下一次（relay 重连 / 下一次 boot）。
-   * `send` 抛异常按失败处理（一件炸不拖垮其余——继续补后面的件）。
+   * **任一成功即出队**；失败的按指数退避留盘，连续失败达 `DefaultMaxAttempts` 次后丢弃。
    */
   def drain(send: Entry => IO[Unit]): IO[DrainReport] =
     drainBatched(batchSize = Int.MaxValue, batchPause = scala.concurrent.duration.Duration.Zero)(send)
@@ -345,46 +408,79 @@ object PortalUplinkDeadLetter:
         bytesAcc += eb
     out.toList
 
+  private def isStallFailure(t: Throwable): Boolean =
+    t match
+      case _: TimeoutException => true
+      case other =>
+        Option(other.getCause).exists {
+          case _: TimeoutException => true
+          case _ => false
+        }
+
   /**
-   * 按入队序分批节流补投死信（防重连首拍自激）：每批最多 `batchSize` 条，
-   * 批间停顿 `batchPause`；单连接最多补投 `maxEntries` 条 / `maxBytes` 字节
-   * （超额留盘等下一轮重连，不递增 attempts）；同帧去重；单件成功即出队，失败留盘并递增 attempts。
+   * 按入队序分批节流补投死信（防重连首拍自激 + 退避 + 毒丸上限 + 停顿熔断）：
+   *  - 跳过尚在指数退避窗（`nextRetryAt > nowMs()`）的条目，不阻塞后续健康件；
+   *  - 单连接最多补投 `maxEntries` 条 / `maxBytes` 字节；
+   *  - 遇到写停顿（`TimeoutException`）且 `stopOnStall=true` 时立即中止本轮重放，不再向拥堵链路继续塞帧；
+   *  - 连续失败达 `maxAttempts` 次后自动丢弃并打 WARN，终结 22 秒死循环。
    */
   def drainBatched(
     batchSize: Int,
     batchPause: scala.concurrent.duration.FiniteDuration,
     maxEntries: Int = Int.MaxValue,
-    maxBytes: Long = Long.MaxValue
+    maxBytes: Long = Long.MaxValue,
+    maxAttempts: Int = DefaultMaxAttempts,
+    retryBaseMs: Long = DefaultRetryBaseMs,
+    retryCapMs: Long = DefaultRetryCapMs,
+    nowMs: () => Long = () => System.currentTimeMillis(),
+    stopOnStall: Boolean = true
   )(
     send: Entry => IO[Unit]
   ): IO[DrainReport] =
     pending.flatMap { entries =>
+      val currentNow = nowMs()
       val seenFrames = scala.collection.mutable.HashSet.empty[String]
       val (unique, dups) = entries.partition(e => seenFrames.add(e.frameText))
       val cleanupDups =
         if dups.isEmpty then IO.unit
         else IO.blocking(dups.foreach(d => if os.exists(fileOf(d)) then os.remove(fileOf(d))))
-      val eligible = selectWithinQuota(unique, maxEntries, maxBytes)
+      val ready = unique.filter(e => e.nextRetryAt <= currentNow)
+      val eligible = selectWithinQuota(ready, maxEntries, maxBytes)
       val batches = eligible.grouped(math.max(1, batchSize)).toList
-      cleanupDups *> batches.zipWithIndex.foldLeft(IO.pure(DrainReport())) { case (acc, (batch, idx)) =>
-        acc.flatMap { report =>
-          val pause =
-            if idx > 0 && batchPause > scala.concurrent.duration.Duration.Zero then IO.sleep(batchPause)
-            else IO.unit
-          pause *> batch.foldLeft(IO.pure(report)) { (bAcc, e) =>
-            bAcc.flatMap { r =>
-              send(e).attempt.flatMap {
-                case Right(_) =>
-                  delivered(e.id).as(r.copy(replayed = r.replayed :+ e.id))
-                case Left(t) =>
-                  bumpAttempt(e).as(
-                    r.copy(kept = r.kept :+ (e.id, Option(t.getMessage).getOrElse(t.getClass.getSimpleName)))
-                  )
-              }
+
+      def runBatches(rest: List[(List[Entry], Int)], report: DrainReport): IO[DrainReport] =
+        rest match
+          case Nil => IO.pure(report)
+          case (batch, idx) :: tail =>
+            val pause =
+              if idx > 0 && batchPause > scala.concurrent.duration.Duration.Zero then IO.sleep(batchPause)
+              else IO.unit
+            pause *> runBatch(batch, report).flatMap { case (nextReport, stalled) =>
+              if stalled && stopOnStall then IO.pure(nextReport)
+              else runBatches(tail, nextReport)
             }
-          }
-        }
-      }
+
+      def runBatch(rest: List[Entry], report: DrainReport): IO[(DrainReport, Boolean)] =
+        rest match
+          case Nil => IO.pure((report, false))
+          case e :: tail =>
+            send(e).attempt.flatMap {
+              case Right(_) =>
+                PortalRelayMetrics.recordDeadLetterReplayed()
+                delivered(e.id) *> runBatch(tail, report.copy(replayed = report.replayed :+ e.id))
+              case Left(t) =>
+                val errMsg = Option(t.getMessage).getOrElse(t.getClass.getSimpleName)
+                val stalled = isStallFailure(t)
+                recordFailureOrDrop(e, errMsg, nowMs(), maxAttempts, retryBaseMs, retryCapMs).flatMap { droppedNow =>
+                  val updated =
+                    if droppedNow then report.copy(dropped = report.dropped :+ (e.id, errMsg))
+                    else report.copy(kept = report.kept :+ (e.id, errMsg))
+                  if stalled && stopOnStall then IO.pure((updated, true))
+                  else runBatch(tail, updated)
+                }
+            }
+
+      cleanupDups *> runBatches(batches.zipWithIndex, DrainReport())
     }
 
   /** 清空（运维/spec 用；正常路径绝不调用——零删除纪律）。 */
@@ -396,3 +492,90 @@ object PortalUplinkDeadLetter:
       .handleErrorWith(e => logger.warn(s"PortalUplinkDeadLetter.clear failed: ${e.getMessage}").void)
 
 end PortalUplinkDeadLetter
+
+/**
+ * Portal 上行与中继隧道可观测指标（2026-12-04 大帧写停顿诊断与回归监控）：
+ * 全部采用无锁原子计数，供断连摘要日志与诊断端点直接读取，一眼识别是否进入
+ * 「大帧写停顿 → 死信重放 → 短命断连」循环。
+ */
+private[neblink] object PortalRelayMetrics:
+
+  private val deadLetterEnqueued = new AtomicLong(0L)
+  private val deadLetterReplayed = new AtomicLong(0L)
+  private val deadLetterReplayFailed = new AtomicLong(0L)
+  private val deadLetterDroppedMaxAttempts = new AtomicLong(0L)
+  private val writeStallEvents = new AtomicLong(0L)
+  private val lastWriteStallAtMs = new AtomicLong(0L)
+  private val uplinkBackpressureEvents = new AtomicLong(0L)
+  private val uplinkCoalescedFrames = new AtomicLong(0L)
+  private val shortDisconnects = new AtomicLong(0L)
+  private val lastTunnelLifetimeMs = new AtomicLong(0L)
+
+  // 帧大小分布桶：<1KB / 1-16KB / 16-64KB / 64-256KB / >256KB
+  private val frameBucketLt1K = new AtomicLong(0L)
+  private val frameBucket1KTo16K = new AtomicLong(0L)
+  private val frameBucket16KTo64K = new AtomicLong(0L)
+  private val frameBucket64KTo256K = new AtomicLong(0L)
+  private val frameBucketGt256K = new AtomicLong(0L)
+
+  def recordFrameChars(chars: Int): Unit =
+    if chars < 1024 then frameBucketLt1K.incrementAndGet()
+    else if chars <= 16 * 1024 then frameBucket1KTo16K.incrementAndGet()
+    else if chars <= 64 * 1024 then frameBucket16KTo64K.incrementAndGet()
+    else if chars <= 256 * 1024 then frameBucket64KTo256K.incrementAndGet()
+    else frameBucketGt256K.incrementAndGet()
+    ()
+
+  def recordWriteStall(nowMs: Long = System.currentTimeMillis()): Unit =
+    writeStallEvents.incrementAndGet()
+    lastWriteStallAtMs.set(nowMs)
+
+  def lastWriteStallAt: Long = lastWriteStallAtMs.get()
+  def writeStallCount: Long = writeStallEvents.get()
+
+  def recordDeadLetterEnqueued(bytes: Long): Unit =
+    deadLetterEnqueued.incrementAndGet()
+    ()
+
+  def recordDeadLetterReplayed(): Unit =
+    deadLetterReplayed.incrementAndGet()
+    ()
+
+  def recordDeadLetterReplayFailed(): Unit =
+    deadLetterReplayFailed.incrementAndGet()
+    ()
+
+  def recordDeadLetterDroppedMaxAttempts(): Unit =
+    deadLetterDroppedMaxAttempts.incrementAndGet()
+    ()
+
+  def recordUplinkBackpressure(): Unit =
+    uplinkBackpressureEvents.incrementAndGet()
+    ()
+
+  def recordUplinkCoalesced(): Unit =
+    uplinkCoalescedFrames.incrementAndGet()
+    ()
+
+  def recordTunnelDisconnect(lifetimeMs: Long): Unit =
+    lastTunnelLifetimeMs.set(lifetimeMs)
+    if lifetimeMs <= 30000L then shortDisconnects.incrementAndGet()
+    ()
+
+  def deadLetterDroppedCount: Long = deadLetterDroppedMaxAttempts.get()
+  def deadLetterReplayedCount: Long = deadLetterReplayed.get()
+  def deadLetterReplayFailedCount: Long = deadLetterReplayFailed.get()
+  def uplinkCoalescedCount: Long = uplinkCoalescedFrames.get()
+  def shortDisconnectCount: Long = shortDisconnects.get()
+
+  def snapshotSummary(pendingDeadLetters: Int = -1): String =
+    val pendingPart = if pendingDeadLetters >= 0 then s"dlPending=$pendingDeadLetters " else ""
+    s"${pendingPart}dlEnqueued=${deadLetterEnqueued.get()} dlReplayed=${deadLetterReplayed.get()} " +
+      s"dlFailed=${deadLetterReplayFailed.get()} dlDropped=${deadLetterDroppedMaxAttempts.get()} " +
+      s"writeStalls=${writeStallEvents.get()} shortDisc=${shortDisconnects.get()} " +
+      s"lastLifeMs=${lastTunnelLifetimeMs.get()} bp=${uplinkBackpressureEvents.get()} " +
+      s"coalesced=${uplinkCoalescedFrames.get()} " +
+      s"frameBuckets=[<1K:${frameBucketLt1K.get()},1-16K:${frameBucket1KTo16K.get()}," +
+      s"16-64K:${frameBucket16KTo64K.get()},64-256K:${frameBucket64KTo256K.get()},>256K:${frameBucketGt256K.get()}]"
+
+end PortalRelayMetrics
