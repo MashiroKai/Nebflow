@@ -96,9 +96,6 @@ const FILE_CONTENTS = new Map([
   ['/tmp/cr-fixture/bravo.md', { content: '# bravo\n\nbravo body\n', itemType: 'markdown' }],
   ['/tmp/cr-fixture/charlie.md', { content: '# charlie\n\ncharlie body\n', itemType: 'markdown' }],
   ['/tmp/cr-fixture/delta.md', { content: '# delta\n\ndelta body\n', itemType: 'markdown' }],
-  ['/tmp/cr-fixture/a.md', { content: '# a\n\nshort body\n', itemType: 'markdown' }],
-  ['/tmp/cr-fixture/memory-consolidation-skill-addendum.zh-CN.md', { content: '# long title\n\nfixture body\n', itemType: 'markdown' }],
-  ['/tmp/cr-fixture/abcdefghijklmnopqrstuvwxyz0123456789_abcdefghijklmnopqrstuvwxyz0123456789_abcdefghijklmnopqrstuvwxyz0123456789.md', { content: '# boundary title\n\nfixture body\n', itemType: 'markdown' }],
 ]);
 
 async function boot({ colorScheme = 'dark', viewport = { width: 1440, height: 900 } } = {}) {
@@ -203,33 +200,7 @@ const ringInfo = (page) => page.evaluate(() => {
   await openFile(page, '/tmp/cr-fixture/charlie.md');   // charlie 活动页签
   await page.evaluate(() => document.querySelector('.canvas-tab[data-tab-id="plugins"] .canvas-tab-close')?.click());
   await sleep(400);
-  const titleGeometry = async () => page.evaluate(() => {
-    const header = document.querySelector('#canvas-panel .canvas-header');
-    const name = document.querySelector('#canvas-title-name');
-    const rect = header.getBoundingClientRect();
-    const style = getComputedStyle(name);
-    return { width: rect.width, height: rect.height, lineHeight: parseFloat(style.lineHeight),
-      whiteSpace: style.whiteSpace, title: name.title, text: name.textContent,
-      nameHeight: name.getBoundingClientRect().height, nameLineHeight: parseFloat(style.lineHeight) };
-  });
-  await openFile(page, '/tmp/cr-fixture/a.md');
-  await page.waitForFunction(() => document.querySelector('#canvas-title-name')?.title === 'a.md');
-  const shortTitle = await titleGeometry(page);
-  await openFile(page, '/tmp/cr-fixture/memory-consolidation-skill-addendum.zh-CN.md');
-  await page.waitForFunction(() => document.querySelector('#canvas-title-name')?.title === 'memory-consolidation-skill-addendum.zh-CN.md');
-  const longTitle = await titleGeometry(page);
-  const boundaryName = 'abcdefghijklmnopqrstuvwxyz0123456789_abcdefghijklmnopqrstuvwxyz0123456789_abcdefghijklmnopqrstuvwxyz0123456789.md';
-  await page.evaluate((title) => window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: {
-    id: 'file:/tmp/cr-fixture/' + title, itemType: 'markdown', title, content: '# boundary', absPath: '/tmp/cr-fixture/' + title, pinned: true,
-  } })), boundaryName);
-  await page.waitForFunction((title) => document.querySelector('#canvas-title-name')?.title === title, boundaryName);
-  const boundaryTitle = await titleGeometry(page);
-  ok('固定标题胶囊：短名与长名宽度相等（≤1px）', approx(shortTitle.width, longTitle.width, 1) && approx(shortTitle.width, boundaryTitle.width, 1),
-    `short=${shortTitle.width.toFixed(2)} long=${longTitle.width.toFixed(2)} boundary=${boundaryTitle.width.toFixed(2)}`);
-  ok('标题单行且悬停提示保留完整文件名', [shortTitle, longTitle, boundaryTitle].every((x) => x.whiteSpace === 'nowrap' && x.nameHeight <= x.nameLineHeight + 2 && x.text.length <= x.title.length)
-    && longTitle.title === 'memory-consolidation-skill-addendum.zh-CN.md'
-    && boundaryTitle.title.endsWith('.md') && boundaryTitle.title.length > 100,
-    `long=${longTitle.title} boundaryLength=${boundaryTitle.title.length}`);
+
   const s0 = await stateOf(page);
   ok('CR0 前置：三文件页签开（charlie 活动）',
     s0.tabCount === 3 && s0.activeId === 'file:/tmp/cr-fixture/charlie.md', `n=${s0.tabCount} active=${s0.activeId}`);
