@@ -283,7 +283,7 @@ html[data-theme="dark"] .mcp-card {
 
 .mcp-card__btn--primary {
   background: var(--btn-ink-bg);
-  color: var(--btn-ink-fg);
+  color: var(--btn-ink-ink);
   border-color: transparent;
   box-shadow: var(--btn-shadow);
 }

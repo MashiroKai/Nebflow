@@ -315,6 +315,28 @@ try {
   }
   ok('O6 页面无 JS 异常', open.errors.length === 0, open.errors.join('; '));
   await open.close();
+
+  // ══════════════════════════════════════════════════════════════════════
+  // C 组 = 未登录 NebLink（loggedIn=false）但 features.bot=true：本地 Bot 照常可用
+  // ══════════════════════════════════════════════════════════════════════
+  const loggedOutStubs = {
+    ...API_STUBS,
+    '/api/neblink/status': {
+      body: { loggedIn: false, relay: { available: false }, device: null, peers: [] },
+    },
+  };
+  const loggedOutOpen = await createSession(browser, { width: 1280, height: 900, colorScheme: 'light', locale: 'zh-CN', apiStubs: loggedOutStubs });
+  await loggedOutOpen.boot({ sessionId: 'main-1', sessions: SESSIONS, config: OPEN_CONFIG, messages: [] });
+  await pushSessions(loggedOutOpen);
+  await openPanel(loggedOutOpen.page, 'contacts');
+  await loggedOutOpen.page.waitForFunction(() => document.querySelectorAll('.fm-bot-row').length >= 1, null, { timeout: 8000 });
+  const loggedOutSurface = await readSurface(loggedOutOpen.page);
+  const hasLoginHint = await loggedOutOpen.page.evaluate(() => !!document.querySelector('#fm-contacts-body .fm-login-empty'));
+  ok('C1 未登录 NebLink 但 features.bot=true：本地 Bot 栏与行体照常渲染',
+    loggedOutSurface.botsEntry === 1 && loggedOutSurface.botsAddBtn === 1 && loggedOutSurface.botRows >= 1 && hasLoginHint,
+    JSON.stringify({ entry: loggedOutSurface.botsEntry, add: loggedOutSurface.botsAddBtn, rows: loggedOutSurface.botRows, hasLoginHint }));
+  ok('C2 未登录 NebLink 页面无 JS 异常', loggedOutOpen.errors.length === 0, loggedOutOpen.errors.join('; '));
+  await loggedOutOpen.close();
 } catch (e) {
   failures++;
   console.error(`bot-release-hide: FAIL — ${e.message}`);

@@ -130,6 +130,26 @@ export async function createBot({ name, avatar, intro, plugins = [], modelRef = 
   return data.bot;
 }
 
+export async function updateBot(id, opts = {}) {
+  const { name, avatar, intro, plugins, modelRef } = opts;
+  /** @type {Record<string, any>} */
+  const payload = {};
+  if (name !== undefined) payload.name = name;
+  if (avatar !== undefined) payload.avatar = avatar;
+  if (intro !== undefined) payload.intro = intro;
+  if (plugins !== undefined) payload.plugins = plugins;
+  if (modelRef !== undefined) payload.modelRef = modelRef || null;
+  const res = await fetch(`/api/bots/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    credentials: 'same-origin',
+    headers: apiHeaders(true),
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data.bot;
+}
+
 export async function fetchAvailableModels() {
   try {
     const res = await fetch('/api/models', {
@@ -170,31 +190,44 @@ export async function deleteBot(id) {
   return res.json();
 }
 
+function syncUpdatedBotCache(updated) {
+  if (!updated || !updated.id) return;
+  const idx = cachedBots.findIndex((b) => b && b.id === updated.id);
+  if (idx >= 0) {
+    cachedBots = cachedBots.map((b, i) => (i === idx ? updated : b));
+  } else {
+    cachedBots = [...cachedBots, updated];
+  }
+  emit(window, EVENTS.BOT_LIST_CHANGED, { bot: updated });
+  syncMainSessionChrome();
+}
+
 /**
- * 打开新建常驻 Bot 弹窗。
- * @param {{ onCreated?: (bot?: any) => void }} [opts]
- * @returns {void}
+ * @param {{ mode?: 'create'|'edit', bot?: any, onSaved?: (bot?: any) => void, focusSection?: string|null }} [opts]
  */
-export function openCreateBotModal(opts = {}) {
-  const { onCreated } = opts;
+function openBotFormModal(opts = {}) {
+  const { mode = 'create', bot = null, onSaved = undefined, focusSection = null } = opts;
+  const isEdit = mode === 'edit' && bot;
   document.querySelector('.bot-modal-backdrop')?.remove();
 
-  let color = BOT_AVATAR_COLORS[0];
+  let color = (isEdit && bot.avatar && bot.avatar.color) || BOT_AVATAR_COLORS[0];
   let presetIdx = 0;
-  let grid = BOT_AVATAR_PRESETS[0].map((r) => r.split('').map((ch) => ch === '1'));
+  const initPattern = isEdit && bot.avatar ? normalizePattern(bot.avatar.pattern) : BOT_AVATAR_PRESETS[0];
+  let grid = initPattern.map((r) => String(r).split('').map((ch) => ch === '1'));
 
+  const modalTitleText = isEdit ? `编辑 Bot · ${bot.name || ''}` : '新建常驻 Bot';
   const backdrop = document.createElement('div');
   backdrop.className = 'bot-modal-backdrop';
   backdrop.setAttribute('role', 'dialog');
   backdrop.setAttribute('aria-modal', 'true');
-  backdrop.setAttribute('aria-label', '新建常驻 Bot');
+  backdrop.setAttribute('aria-label', modalTitleText);
 
   const modal = document.createElement('div');
-  modal.className = 'bot-modal';
+  modal.className = 'bot-modal' + (isEdit ? ' bot-edit-modal' : '');
 
   const title = document.createElement('h3');
   title.className = 'bot-modal-title';
-  title.textContent = '新建常驻 Bot';
+  title.textContent = modalTitleText;
   modal.appendChild(title);
 
   // Name field
@@ -208,6 +241,7 @@ export function openCreateBotModal(opts = {}) {
   nameInput.type = 'text';
   nameInput.placeholder = '例如：邮件小助手';
   nameInput.maxLength = 40;
+  if (isEdit && bot.name) nameInput.value = bot.name;
   nameField.append(nameLabel, nameInput);
   modal.appendChild(nameField);
 
@@ -290,11 +324,12 @@ export function openCreateBotModal(opts = {}) {
   const introLabel = document.createElement('label');
   introLabel.className = 'bot-field-label';
   introLabel.textContent = '人设 / 介绍';
-  const introInput = document.createElement('input');
-  introInput.className = 'bot-input';
-  introInput.type = 'text';
+  const introInput = document.createElement('textarea');
+  introInput.className = 'bot-input bot-textarea';
+  introInput.rows = 3;
   introInput.placeholder = '例如：你是日程小助手，只回答日程相关问题…';
   introInput.maxLength = 300;
+  if (isEdit && bot.intro) introInput.value = bot.intro;
   introField.append(introLabel, introInput);
   modal.appendChild(introField);
 
@@ -310,6 +345,14 @@ export function openCreateBotModal(opts = {}) {
   defaultOpt.value = '';
   defaultOpt.textContent = '跟随全局默认';
   modelSelect.appendChild(defaultOpt);
+  const initialModelRef = isEdit && bot.modelRef ? String(bot.modelRef).trim() : '';
+  if (initialModelRef) {
+    const preOpt = document.createElement('option');
+    preOpt.value = initialModelRef;
+    preOpt.textContent = initialModelRef;
+    modelSelect.appendChild(preOpt);
+    modelSelect.value = initialModelRef;
+  }
   modelField.append(modelLabel, modelSelect);
   modal.appendChild(modelField);
 
@@ -325,32 +368,57 @@ export function openCreateBotModal(opts = {}) {
   pluginsField.append(pluginsLabel, pluginsList);
   modal.appendChild(pluginsField);
 
-  const selectedPlugins = new Set();
+  const initialPlugins = isEdit && Array.isArray(bot.plugins) ? bot.plugins : [];
+  const selectedPlugins = new Set(initialPlugins);
   void fetchAvailableModels().then((models) => {
+    const seen = new Set();
     for (const m of models) {
       if (!m || !m.ref) continue;
-      const opt = document.createElement('option');
-      opt.value = m.ref;
-      opt.textContent = m.label ? `${m.label} (${m.ref})` : m.ref;
-      modelSelect.appendChild(opt);
+      seen.add(m.ref);
+      const existing = Array.from(modelSelect.options).find((o) => o.value === m.ref);
+      const label = m.label ? `${m.label} (${m.ref})` : m.ref;
+      if (existing) {
+        existing.textContent = label;
+      } else {
+        const opt = document.createElement('option');
+        opt.value = m.ref;
+        opt.textContent = label;
+        modelSelect.appendChild(opt);
+      }
+    }
+    if (initialModelRef && seen.has(initialModelRef)) {
+      modelSelect.value = initialModelRef;
     }
   });
   void fetchAvailablePlugins().then((plugins) => {
     pluginsList.replaceChildren();
-    if (!plugins.length) {
+    const listToRender = [];
+    const seen = new Set();
+    for (const p of plugins) {
+      if (!p || !p.name || seen.has(p.name)) continue;
+      seen.add(p.name);
+      listToRender.push(p);
+    }
+    for (const name of selectedPlugins) {
+      if (!seen.has(name)) {
+        seen.add(name);
+        listToRender.push({ name, description: '当前已授权（未在已安装列表返回，取消勾选可移除）' });
+      }
+    }
+    if (!listToRender.length) {
       const empty = document.createElement('div');
       empty.className = 'bot-plugin-empty';
       empty.textContent = '暂无已安装插件（默认无任何工具）';
       pluginsList.appendChild(empty);
       return;
     }
-    for (const p of plugins) {
-      if (!p || !p.name) continue;
+    for (const p of listToRender) {
       const item = document.createElement('label');
       item.className = 'bot-plugin-item';
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.value = p.name;
+      cb.checked = selectedPlugins.has(p.name);
       cb.addEventListener('change', () => {
         if (cb.checked) selectedPlugins.add(p.name);
         else selectedPlugins.delete(p.name);
@@ -384,7 +452,7 @@ export function openCreateBotModal(opts = {}) {
   const submitBtn = document.createElement('button');
   submitBtn.type = 'button';
   submitBtn.className = 'bot-btn-primary';
-  submitBtn.textContent = '创建 Bot';
+  submitBtn.textContent = isEdit ? '保存修改' : '创建 Bot';
 
   const close = () => {
     backdrop.remove();
@@ -410,18 +478,32 @@ export function openCreateBotModal(opts = {}) {
     submitBtn.disabled = true;
     try {
       const pattern = grid.map((row) => row.map((v) => (v ? '1' : '0')).join(''));
-      const bot = await createBot({
-        name,
-        avatar: { color, pattern },
-        intro: introInput.value.trim(),
-        plugins: Array.from(selectedPlugins),
-        modelRef: modelSelect.value.trim() || null,
-      });
+      const saved = isEdit
+        ? await updateBot(bot.id, {
+            name,
+            avatar: { color, pattern },
+            intro: introInput.value.trim(),
+            plugins: Array.from(selectedPlugins),
+            modelRef: modelSelect.value.trim() || null,
+          })
+        : await createBot({
+            name,
+            avatar: { color, pattern },
+            intro: introInput.value.trim(),
+            plugins: Array.from(selectedPlugins),
+            modelRef: modelSelect.value.trim() || null,
+          });
       close();
-      emit(window, EVENTS.BOT_LIST_CHANGED, { bot });
-      if (typeof onCreated === 'function') onCreated(bot);
+      if (isEdit) {
+        syncUpdatedBotCache(saved);
+        if (typeof onSaved === 'function') onSaved(saved);
+        else openBotProfileModal(saved);
+      } else {
+        emit(window, EVENTS.BOT_LIST_CHANGED, { bot: saved });
+        if (typeof onSaved === 'function') onSaved(saved);
+      }
     } catch (e) {
-      errEl.textContent = e?.message || '创建失败，请重试';
+      errEl.textContent = e?.message || (isEdit ? '保存失败，请重试' : '创建失败，请重试');
       submitBtn.disabled = false;
     }
   });
@@ -430,10 +512,34 @@ export function openCreateBotModal(opts = {}) {
   modal.appendChild(actions);
   backdrop.appendChild(modal);
   document.body.appendChild(backdrop);
-  nameInput.focus();
+  if (focusSection === 'plugins') {
+    pluginsField.scrollIntoView({ block: 'center' });
+  } else {
+    nameInput.focus();
+  }
 }
 
-/** Read-only Bot Profile Card modal (P1). */
+/**
+ * 打开新建常驻 Bot 弹窗。
+ * @param {{ onCreated?: (bot?: any) => void }} [opts]
+ * @returns {void}
+ */
+export function openCreateBotModal(opts = {}) {
+  openBotFormModal({ mode: 'create', onSaved: opts.onCreated });
+}
+
+/**
+ * 打开编辑常驻 Bot 弹窗（名称、头像、人设/介绍、模型、已授权插件）。
+ * @param {any} bot
+ * @param {{ onUpdated?: (bot?: any) => void, focusSection?: string }} [opts]
+ * @returns {void}
+ */
+export function openEditBotModal(bot, opts = {}) {
+  if (!bot) return;
+  openBotFormModal({ mode: 'edit', bot, onSaved: opts.onUpdated, focusSection: opts.focusSection || null });
+}
+
+/** Bot Profile Card modal (with inline plugin add/remove & edit entry). */
 export function openBotProfileModal(bot) {
   if (!bot) return;
   document.querySelector('.bot-modal-backdrop')?.remove();
@@ -462,13 +568,17 @@ export function openBotProfileModal(bot) {
   header.appendChild(titleWrap);
   modal.appendChild(header);
 
-  const addSection = (label, valueNode) => {
+  const addSection = (label, valueNode, actionNode = null) => {
     const sec = document.createElement('div');
     sec.className = 'bot-profile-section';
+    const lblRow = document.createElement('div');
+    lblRow.className = 'bot-profile-section-head';
     const lbl = document.createElement('div');
     lbl.className = 'bot-field-label';
     lbl.textContent = label;
-    sec.append(lbl, valueNode);
+    lblRow.appendChild(lbl);
+    if (actionNode) lblRow.appendChild(actionNode);
+    sec.append(lblRow, valueNode);
     modal.appendChild(sec);
   };
 
@@ -482,6 +592,14 @@ export function openBotProfileModal(bot) {
   modelVal.textContent = bot.modelRef || '跟随全局默认';
   addSection('模型配置', modelVal);
 
+  const errEl = document.createElement('div');
+  errEl.className = 'bot-modal-error';
+
+  const close = () => {
+    backdrop.remove();
+    document.removeEventListener('keydown', onKey);
+  };
+
   const pluginsVal = document.createElement('div');
   pluginsVal.className = 'bot-profile-plugins';
   const plugins = Array.isArray(bot.plugins) ? bot.plugins : [];
@@ -494,11 +612,41 @@ export function openBotProfileModal(bot) {
     for (const p of plugins) {
       const chip = document.createElement('span');
       chip.className = 'bot-profile-plugin-chip';
-      chip.textContent = p;
+      const chipText = document.createElement('span');
+      chipText.textContent = p;
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'bot-profile-plugin-remove';
+      removeBtn.setAttribute('aria-label', `移除插件 ${p}`);
+      removeBtn.textContent = '×';
+      removeBtn.addEventListener('click', async () => {
+        removeBtn.disabled = true;
+        errEl.textContent = '';
+        try {
+          const nextPlugins = plugins.filter((name) => name !== p);
+          const updated = await updateBot(bot.id, { plugins: nextPlugins });
+          syncUpdatedBotCache(updated);
+          close();
+          openBotProfileModal(updated);
+        } catch (e) {
+          errEl.textContent = e?.message || '移除插件失败，请重试';
+          removeBtn.disabled = false;
+        }
+      });
+      chip.append(chipText, removeBtn);
       pluginsVal.appendChild(chip);
     }
   }
-  addSection(`已授权插件 (${plugins.length})`, pluginsVal);
+  const addPluginBtn = document.createElement('button');
+  addPluginBtn.type = 'button';
+  addPluginBtn.className = 'bot-profile-inline-btn';
+  addPluginBtn.textContent = '+ 添加插件';
+  addPluginBtn.addEventListener('click', () => {
+    close();
+    openEditBotModal(bot, { focusSection: 'plugins' });
+  });
+  addSection(`已授权插件 (${plugins.length})`, pluginsVal, addPluginBtn);
+  modal.appendChild(errEl);
 
   const actions = document.createElement('div');
   actions.className = 'bot-modal-actions';
@@ -506,15 +654,15 @@ export function openBotProfileModal(bot) {
   closeBtn.type = 'button';
   closeBtn.className = 'bot-btn-secondary';
   closeBtn.textContent = '关闭';
+  const editBtn = document.createElement('button');
+  editBtn.type = 'button';
+  editBtn.className = 'bot-btn-secondary';
+  editBtn.textContent = '编辑资料';
   const chatBtn = document.createElement('button');
   chatBtn.type = 'button';
   chatBtn.className = 'bot-btn-primary';
   chatBtn.textContent = '发消息';
 
-  const close = () => {
-    backdrop.remove();
-    document.removeEventListener('keydown', onKey);
-  };
   const onKey = (e) => {
     if (e.key === 'Escape') close();
   };
@@ -523,12 +671,16 @@ export function openBotProfileModal(bot) {
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) close();
   });
+  editBtn.addEventListener('click', () => {
+    close();
+    openEditBotModal(bot);
+  });
   chatBtn.addEventListener('click', () => {
     close();
     openBotSession(bot);
   });
 
-  actions.append(closeBtn, chatBtn);
+  actions.append(closeBtn, editBtn, chatBtn);
   modal.appendChild(actions);
   backdrop.appendChild(modal);
   document.body.appendChild(backdrop);
