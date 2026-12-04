@@ -362,7 +362,13 @@ test('⑤ 待办创建：清单视图 FAB 内联创建 ⇒ createHumanTodo 帧�
   const input = page.locator('#td-inline-title');
   await expect(input).toBeVisible();
   await input.fill('写周报前三段');
+  // 草稿进 DOM 才继续：due-toggle 会整块重绘（todoTilesPanel 的 render 重写
+  // container.innerHTML），若重绘抢在 input 事件落定前，Enter 会走「空标题」分支
+  // ⇒ 一帧都不发（#4022 RUN_11 实证 createHumanTodo=0/5s）。把「重绘后草稿仍在」
+  // 显式钉住，红的时候直接指到重绘丢值，而不是留给下游 5s 轮询猜。
+  await expect(input).toHaveValue('写周报前三段');
   await page.locator('#todo-island [data-td="inline-due-toggle"]').click();
+  await expect(input).toHaveValue('写周报前三段');
   await input.press('Enter');
 
   // 帧落库是异步的（WS 回执经 onmessage 才进 captured）：条件轮询，不用固定等待。
