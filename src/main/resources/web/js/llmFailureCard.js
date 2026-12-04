@@ -8,7 +8,7 @@
 // 「换模型」经注入的 saveModel（= modelPanel.saveSlotPreferredModel，同一写入口）落盘；
 // 「等待」不发任何答复（引擎自己退避续跑）。纯视图模型与 DOM 渲染分离，便于 node 测试。
 import { copyToClipboard } from './clipboard.js';
-import { nfIconHtml } from './iconButtons.js';
+import { nfIconEl } from './iconButtons.js';
 
 /** 失败分类 → 中文标签 + 风险档（徽标颜色类 lv-1 / lv-2，同权限卡）。 */
 const FAILURE_CLASS = {
@@ -338,7 +338,8 @@ export function renderLlmFailureCard(msg, deps) {
   bClose.className = 'llm-failure-close ds-close-btn';
   bClose.setAttribute('aria-label', '关闭');
   bClose.title = '关闭';
-  bClose.innerHTML = nfIconHtml('delete', 12);
+  const closeIc = nfIconEl('delete', 12);
+  if (closeIc) bClose.replaceChildren(closeIc);
   bClose.onclick = (e) => { e.stopPropagation(); dismiss(); };
   headActions.append(bCopy, bClose);
   q.append(headActions);

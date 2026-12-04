@@ -24,7 +24,7 @@ const checks = [
   ['整卡点击不再误触消失', !/box\.addEventListener\('click'[\s\S]*dismiss\(\)/.test(CARD)],
   ['控件区判定覆盖动作行/复制钮/关闭钮/按钮/下拉', /target\.closest\('\.llm-failure-actions[^']*button, select, option'\)/.test(CARD)],
   ['标题行复制钮（防误触关闭）', /className = 'llm-failure-copy'[\s\S]*bCopy\.onclick[\s\S]*stopPropagation\(\)/.test(CARD)],
-  ['标题行关闭钮（显式关闭控件）', /className = 'llm-failure-close'[\s\S]*bClose\.onclick/.test(CARD)],
+  ['标题行关闭钮（显式关闭控件）', /className = 'llm-failure-close(?:\s+[^']*)?'[\s\S]*bClose\.onclick/.test(CARD)],
   ['换模型成功后自动淡出', /is-switched[\s\S]*setTimeout\(fadeOut, SWITCH_FADE_MS\)/.test(CARD)],
   ['消失经 onDismiss 通知宿主', /deps\.onDismiss\(m\.key\)/.test(CARD)],
   ['宿主 dismiss store 拦截同组复出', /if \(llmDismissed\.has\(key\)\) return;/.test(MAIN)],
