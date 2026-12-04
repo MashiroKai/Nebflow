@@ -3,7 +3,7 @@
 // cfg-modal chat window (560px glass), forward-to-agent (one-way), agent-sent
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
-import { nfIconHtml } from './iconButtons.js';
+import { nfIconEl } from './iconButtons.js';
 import { getCachedBots, openSessionInMainWindow, renderBotAvatarSvg } from './botMode.js';
 import { fmBubbleRowClass } from './chatUi.js';
 import { bindComposerDrop } from './input/pasteDrop.js';
@@ -1599,7 +1599,8 @@ function renderChatModal(conv) {
   selectCount.hidden = true;
   header.appendChild(selectCount);
   const closeBtn = el('span', 'fm-modal-close ds-close-btn');
-  closeBtn.innerHTML = nfIconHtml('delete', 12);
+  const closeIc = nfIconEl('delete', 12);
+  if (closeIc) closeBtn.replaceChildren(closeIc);
   closeBtn.setAttribute('role', 'button');
   closeBtn.setAttribute('tabindex', '0');
   closeBtn.addEventListener('click', closeChat);

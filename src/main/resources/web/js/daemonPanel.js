@@ -30,6 +30,7 @@ import { pushLayer, popLayer } from './focusTrap.js';
 import { brand } from './brand.js';
 import { key } from './branding.js';
 import { createIconsIn, statusIcon } from './utils.js';
+import { nfIconHtml } from './iconButtons.js';
 import { stripCredentialParams } from './nfTicket.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层配置面板铺满屏 + 左上返回（桌面零变化）。
 import { mobileSheetBack } from './mobile/popSheet.js';

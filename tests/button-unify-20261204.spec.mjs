@@ -262,7 +262,7 @@ async function makeComparisonPng(browser, title, pairs, outPath) {
 }
 
 async function runDesktopCase(browser, url, colorScheme) {
-  const { page, errors } = await openBootedPage(browser, url, { width: 1440, height: 900, colorScheme });
+  const { page, frame, errors } = await openBootedPage(browser, url, { width: 1440, height: 900, colorScheme });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('DOM.enable');
   await cdp.send('DOM.getDocument', { depth: 0 });
@@ -285,6 +285,21 @@ async function runDesktopCase(browser, url, colorScheme) {
   metrics.daemon = await measureButton(page, cdp, '#daemon-close-btn');
   shots.daemon = await page.locator('#daemon-panel').screenshot({ animations: 'disabled' });
   await page.locator('#daemon-close-btn').click();
+  await settle(page);
+
+  // 3. LLM Failure Card (.llm-failure-close) — render via WS llmFailure and verify click dismisses
+  await frame({
+    type: 'llmFailure',
+    layer: 'chat',
+    modelRef: 'test/model',
+    failureClass: 'rate_limit',
+    message: 'Rate limit exceeded (button-unify E2E)',
+  });
+  await settle(page);
+  metrics.llmFailure = await measureButton(page, cdp, '.llm-failure-card .llm-failure-close');
+  shots.llmFailure = await page.locator('.llm-failure-card').first().screenshot({ animations: 'disabled' });
+  await page.locator('.llm-failure-card .llm-failure-close').first().click();
+  await page.waitForFunction(() => document.querySelectorAll('.llm-failure-card').length === 0, null, { timeout: 5000 });
   await settle(page);
 
   await page.close();
@@ -355,7 +370,7 @@ async function main() {
         }
       }
 
-      const pairs = ['searchModal', 'daemon'].map((k) => {
+      const pairs = ['searchModal', 'daemon', 'llmFailure'].map((k) => {
         const bm = bDesk.metrics[k].normal;
         const am = aDesk.metrics[k].normal;
         return {

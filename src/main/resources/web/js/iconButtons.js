@@ -66,3 +66,17 @@ export function nfIconHtml(semantic, size = NF_ICON_SIZE, cls = 'nf-ic-glyph') {
   if (!name) return '';
   return statusIcon(name, size, cls);
 }
+
+/**
+ * 语义键 → DOM 元素（无裸 innerHTML 赋值，供 imperative DOM 构造器直接 append/replaceChildren）。
+ * @param {string} semantic NF_ICON 的键
+ * @param {number} [size] 图标本体像素（默认圆钮档）
+ * @param {string} [cls] 附加类
+ * @returns {Element | null}
+ */
+export function nfIconEl(semantic, size = NF_ICON_SIZE, cls = 'nf-ic-glyph') {
+  const html = nfIconHtml(semantic, size, cls);
+  if (!html) return null;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  return doc.body.firstElementChild;
+}
