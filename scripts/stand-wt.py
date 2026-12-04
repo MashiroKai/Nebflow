@@ -17,7 +17,9 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tarfile
 import sys
+import tempfile
 import time
 
 
@@ -290,12 +292,22 @@ def commits_behind(project, ref, base_ref):
 
 
 def is_pinned(registries, wt=None, branch=None):
-    if wt and wt in registries and registries[wt].get('pin'):
-        return True, registries[wt].get('pin_reason') or 'pinned'
+    now = dt.datetime.now(dt.timezone.utc)
+    candidates = []
+    if wt and wt in registries:
+        candidates.append(registries[wt])
     if branch:
-        for reg in registries.values():
-            if reg.get('branch') == branch and reg.get('pin'):
-                return True, reg.get('pin_reason') or 'pinned'
+        candidates.extend(reg for reg in registries.values() if reg.get('branch') == branch)
+    for reg in candidates:
+        request = reg.get('retain_request') or {}
+        if request.get('approval') != 'approved':
+            continue
+        try:
+            until = dt.datetime.fromisoformat(request['until'].replace('Z', '+00:00'))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if until > now:
+            return True, request.get('reason') or 'approved retention'
     return False, ''
 
 
@@ -304,6 +316,44 @@ def find_registry_for_branch(registries, branch):
         if reg.get('branch') == branch:
             return wt_name, reg
     return None, None
+
+
+def reconcile_report(project):
+    """Read-only registry × Git worktree × canonical-directory reconciliation."""
+    entries = list_worktrees(project)
+    registries = load_all_registries(project)
+    linked_by_path = {e['path'].resolve(): e for e in entries}
+    directory = project / '.stand' / 'worktrees'
+    findings = []
+
+    for entry in entries:
+        if entry['is_main']:
+            continue
+        reg = registries.get(entry['wt'])
+        if not reg:
+            findings.append((entry['wt'], 'git-only', str(entry['path']), 'unregistered Git worktree; inspect and claim, never auto-delete'))
+        elif reg.get('branch') != entry['branch']:
+            findings.append((entry['wt'], 'registry-drift', str(entry['path']), f"registry branch={reg.get('branch')!r}, Git branch={entry['branch']!r}; review before repair"))
+        if reg and (not reg.get('purpose') or not reg.get('task_id') or not reg.get('owner') or not reg.get('session_id')):
+            findings.append((entry['wt'], 'missing-ownership', str(entry['path']), 'purpose/task/owner/session incomplete; assign explicitly before use'))
+        canonical = directory / entry['wt']
+        if entry['path'].resolve() != canonical.resolve():
+            findings.append((entry['wt'], 'path-drift', str(entry['path']), f'expected canonical path {canonical}; do not move automatically'))
+
+    for key, reg in registries.items():
+        if key not in {e['wt'] for e in entries if not e['is_main']}:
+            findings.append((key, 'registry-only', reg.get('path', ''), 'no linked Git worktree; retain tombstone and inspect before action'))
+
+    if directory.is_symlink():
+        findings.append(('.', 'unsafe-directory', str(directory), 'canonical worktree directory is a symlink; do not traverse'))
+    elif directory.is_dir():
+        for child in sorted(directory.iterdir()):
+            if child.is_symlink():
+                findings.append((child.name, 'symlink', str(child), f'symlink target metadata={os.readlink(child)}; never follow'))
+            elif child.is_dir() and child.resolve() not in linked_by_path:
+                findings.append((child.name, 'directory-only', str(child), 'directory is not a registered Git worktree; quarantine/claim manually'))
+
+    return entries, findings
 
 
 def cmd_status(project, base_ref='feat/base', stale_days=DEFAULT_STALE_DAYS, drift_commits=DEFAULT_DRIFT_COMMITS, as_json=False):
@@ -654,15 +704,7 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
     if not mb:
         raise ValueError(f'no common merge-base between {branch} and {target_branch}')
 
-    main_dirty = is_worktree_dirty(project)
-    if main_dirty is True or main_dirty == 'unknown':
-        raise ValueError(f'primary checkout is not clean (dirty={main_dirty}); cannot land onto {target_branch}')
-    main_in_flight, main_reason = has_in_flight_git_op(project)
-    if main_in_flight:
-        raise ValueError(f'primary checkout has {main_reason}')
-
-    pinned = bool(reg and reg.get('pin'))
-    pin_reason = (reg.get('pin_reason') or 'pinned') if pinned else ''
+    pinned, pin_reason = is_pinned({wt: reg} if reg else {}, wt=wt, branch=branch)
 
     if dry_run:
         # Check conflict-free mergeability without touching working tree when git supports merge-tree --write-tree.
@@ -680,27 +722,42 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
         print(f'DRY-RUN land {wt}: {branch} -> {target_branch} (--no-ff){gate_note}; cleanup: {action}')
         return 0
 
-    current_main_branch = git('rev-parse', '--abbrev-ref', 'HEAD', cwd=project)
-    if current_main_branch != target_branch:
-        subprocess.run(['git', 'checkout', target_branch], cwd=project, check=True)
+    # Never checkout or merge in the primary checkout: the target branch may be
+    # checked out by another worktree. Stage the exact observed target tip in a
+    # disposable, isolated worktree and run both merge and gates there.
+    current_target_sha = git('rev-parse', '--verify', f'refs/heads/{target_branch}^{{commit}}', cwd=project)
+    if current_target_sha != target_sha:
+        raise ValueError(f'target branch changed during land preflight: {target_branch}')
+    with tempfile.TemporaryDirectory(prefix='stand-wt-land-') as temp_dir:
+        merge_wt = Path(temp_dir) / 'target'
+        subprocess.run(['git', 'worktree', 'add', '--detach', str(merge_wt), target_sha], cwd=project, check=True)
+        try:
+            merge_proc = subprocess.run(
+                ['git', 'merge', '--no-ff', '--no-edit', branch],
+                cwd=merge_wt,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            if merge_proc.returncode != 0:
+                subprocess.run(['git', 'merge', '--abort'], cwd=merge_wt, stderr=subprocess.DEVNULL)
+                raise ValueError(f'merge conflict landing {branch} into {target_branch}: {merge_proc.stdout.strip()}')
 
-    merge_proc = subprocess.run(
-        ['git', 'merge', '--no-ff', '--no-edit', branch],
-        cwd=project,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    if merge_proc.returncode != 0:
-        subprocess.run(['git', 'merge', '--abort'], cwd=project, stderr=subprocess.DEVNULL)
-        raise ValueError(f'merge conflict landing {branch} into {target_branch}: {merge_proc.stdout.strip()}')
+            if gate_cmd:
+                gate_proc = subprocess.run(gate_cmd, shell=True, cwd=merge_wt)
+                if gate_proc.returncode != 0:
+                    raise ValueError(f'merge gate failed with exit {gate_proc.returncode}; worktree and branch retained')
 
-    if gate_cmd:
-        gate_proc = subprocess.run(gate_cmd, shell=True, cwd=project)
-        if gate_proc.returncode != 0:
-            raise ValueError(f'merge gate failed with exit {gate_proc.returncode}; worktree and branch retained')
+            merged_sha = git('rev-parse', 'HEAD', cwd=merge_wt)
+            current_target_sha = git('rev-parse', '--verify', f'refs/heads/{target_branch}^{{commit}}', cwd=project)
+            if current_target_sha != target_sha:
+                raise ValueError(f'target branch changed during land validation: {target_branch}')
+            git('update-ref', f'refs/heads/{target_branch}', merged_sha, target_sha, cwd=project)
+        finally:
+            subprocess.run(['git', 'worktree', 'remove', '--force', str(merge_wt)], cwd=project, check=False)
 
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
+    # The target ref now contains the source commits, so branch -d can verify ancestry.
     if pinned:
         if reg is not None:
             reg['state'] = 'merged'
@@ -732,7 +789,10 @@ def cmd_land(project, wt, target=None, dry_run=False, gate_cmd=None):
         return 0
 
     subprocess.run(['git', 'worktree', 'remove', str(target_wt)], cwd=project, check=True)
-    subprocess.run(['git', 'branch', '-d', branch], cwd=project, check=True)
+    source_tip = git('rev-parse', f'refs/heads/{branch}^{{commit}}', cwd=project)
+    if subprocess.run(['git', 'merge-base', '--is-ancestor', source_tip, merged_sha], cwd=project).returncode != 0:
+        raise ValueError(f'source branch {branch} is not merged into {target_branch}; refusing deletion')
+    subprocess.run(['git', 'update-ref', '-d', f'refs/heads/{branch}', source_tip], cwd=project, check=True)
     if reg is not None:
         reg['state'] = 'merged'
         reg['merged_at'] = now_iso
@@ -750,14 +810,23 @@ def main():
     p.add_argument('--purpose', default=None, help='short description of what this worktree is for')
     p.add_argument('--task', default='', help='associated task id (e.g. task-3548)')
     p.add_argument('--owner', default='', help='owner session or agent id')
+    p.add_argument('--session', default='', help='owning session id')
     p.add_argument('--ttl-days', type=float, default=TTL_DAYS, help=f'branch/worktree TTL in days (default: {TTL_DAYS})')
-    p.add_argument('--pin', action='store_true', help='pin branch/worktree to exempt from auto-cleanup and GC')
-    p.add_argument('--pin-reason', default='', help='reason for pinning (required/recommended when --pin is set)')
+    p.add_argument('--pin', action='store_true', help='deprecated; retention requires a separate approved pin-request')
+    p.add_argument('--pin-reason', default='', help='deprecated; use pin-request --reason')
     p.add_argument('--emergency', action='store_true', help=f'override the {MAX_IN_USE_WORKTREES}-worktree cap in an emergency')
+    p.add_argument('--emergency-reason', default='', help='reason for an over-cap worktree')
+    p.add_argument('--emergency-until', default='', help='ISO date/time when the over-cap exception expires')
     sub.add_parser('list')
     p = sub.add_parser('status'); p.add_argument('--base', default='feat/base'); p.add_argument('--stale-days', type=float, default=DEFAULT_STALE_DAYS); p.add_argument('--drift-commits', type=int, default=DEFAULT_DRIFT_COMMITS); p.add_argument('--json', action='store_true')
     p = sub.add_parser('gc'); p.add_argument('--base', default='feat/base'); p.add_argument('--apply', action='store_true'); p.add_argument('--dry-run', action='store_true'); p.add_argument('--include-detached', action='store_true'); p.add_argument('--ttl-days', type=float, default=TTL_DAYS); p.add_argument('--registry-ttl-days', type=float, default=TTL_DAYS)
     p = sub.add_parser('land'); p.add_argument('name', type=name); p.add_argument('--target', default=None); p.add_argument('--dry-run', action='store_true'); p.add_argument('--gate-cmd', default=None)
+    p = sub.add_parser('reconcile', help='read-only registry, Git worktree and canonical-directory comparison'); p.add_argument('--check', action='store_true', help='emit differences without changing files or refs')
+    p = sub.add_parser('pin-request', help='request retention; never grants pin by itself'); p.add_argument('name', type=name); p.add_argument('--reason', required=True); p.add_argument('--until', required=True); p.add_argument('--applicant', required=True)
+    p = sub.add_parser('claim', help='claim an orphaned worktree'); p.add_argument('name', type=name); p.add_argument('--owner', required=True); p.add_argument('--session', required=True)
+    p = sub.add_parser('orphan', help='list worktrees whose owning session heartbeat is older than grace'); p.add_argument('--grace-hours', type=float, default=2)
+    p = sub.add_parser('heartbeat', help='update owning-session liveness timestamp'); p.add_argument('name', type=name); p.add_argument('--session', required=True)
+    p = sub.add_parser('archive-dirty', help='create a read-only tar archive of dirty worktree contents'); p.add_argument('name', type=name)
     p = sub.add_parser('audit'); p.add_argument('name', nargs='?', type=name)
     p = sub.add_parser('clean'); p.add_argument('--ttl-days', type=float, default=TTL_DAYS); p.add_argument('--apply', action='store_true'); p.add_argument('--force', action='store_true'); p.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
@@ -771,8 +840,26 @@ def main():
             raise ValueError('--ttl-days must be positive')
         purpose = args.purpose.strip() if args.purpose is not None else ''
         if not purpose:
-            print('WARNING: --purpose not provided; please pass --purpose "..." for branch governance')
+            raise ValueError('--purpose is required')
+        if not args.task.strip() or not args.owner.strip() or not args.session.strip():
+            raise ValueError('--task, --owner, and --session are required')
+        emergency_until = None
+        if args.emergency:
+            if not args.emergency_reason.strip() or not args.emergency_until.strip():
+                raise ValueError('--emergency requires --emergency-reason and --emergency-until')
+            try:
+                emergency_until = dt.datetime.fromisoformat(args.emergency_until.replace('Z', '+00:00'))
+            except ValueError as exc:
+                raise ValueError('--emergency-until must be an ISO date/time') from exc
+            if emergency_until <= dt.datetime.now(dt.timezone.utc):
+                raise ValueError('--emergency-until must be in the future')
+        elif args.emergency_reason or args.emergency_until:
+            raise ValueError('--emergency-reason/--emergency-until require --emergency')
+        if args.pin or args.pin_reason.strip():
+            raise ValueError('--pin is not self-approval; submit a retain request with pin-request')
         in_use_count, _ = count_in_use_worktrees(project)
+        if args.emergency and in_use_count < MAX_IN_USE_WORKTREES:
+            raise ValueError('--emergency is only allowed when the worktree cap is exceeded')
         if in_use_count >= MAX_IN_USE_WORKTREES:
             if not args.emergency:
                 raise ValueError(
@@ -839,6 +926,9 @@ def main():
             'purpose': purpose,
             'task_id': args.task.strip(),
             'owner': args.owner.strip(),
+            'session_id': args.session.strip(),
+            'emergency_reason': args.emergency_reason.strip(),
+            'emergency_until': emergency_until.isoformat() if emergency_until else '',
             'base_ref': args.base,
             'base_sha': base,
             'created_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
@@ -875,6 +965,91 @@ def main():
             dry_run=args.dry_run,
             gate_cmd=args.gate_cmd,
         )
+    elif args.command == 'heartbeat':
+        reg = read_registry(project, args.name)
+        if not reg or reg.get('session_id') != args.session:
+            raise ValueError('session does not own this worktree')
+        reg['last_heartbeat_at'] = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
+        write_registry(project, args.name, reg)
+        print(f'HEARTBEAT {args.name} session={args.session}')
+    elif args.command == 'claim':
+        reg = read_registry(project, args.name)
+        if not reg:
+            raise ValueError(f'registry not found for worktree {args.name}')
+        entry = next((e for e in list_worktrees(project) if not e['is_main'] and e['wt'] == args.name), None)
+        if not entry:
+            raise ValueError(f'linked worktree not found: {args.name}')
+        reg['owner'] = args.owner.strip()
+        reg['session_id'] = args.session.strip()
+        reg['last_heartbeat_at'] = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
+        reg['claimed_at'] = reg['last_heartbeat_at']
+        write_registry(project, args.name, reg)
+        print(f'CLAIMED {args.name} owner={reg["owner"]} session={reg["session_id"]}')
+    elif args.command == 'orphan':
+        if args.grace_hours < 0:
+            raise ValueError('--grace-hours must be non-negative')
+        cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=args.grace_hours)
+        registries = load_all_registries(project)
+        count = 0
+        for entry in list_worktrees(project):
+            if entry['is_main']:
+                continue
+            reg = registries.get(entry['wt'], {})
+            stamp = reg.get('last_heartbeat_at') or reg.get('created_at')
+            try:
+                last_seen = dt.datetime.fromisoformat(stamp.replace('Z', '+00:00')) if stamp else None
+                if last_seen and last_seen.tzinfo is None:
+                    last_seen = last_seen.replace(tzinfo=dt.timezone.utc)
+            except (TypeError, ValueError):
+                last_seen = None
+            if not last_seen or last_seen <= cutoff:
+                reason = 'missing liveness timestamp' if not last_seen else f'heartbeat older than {args.grace_hours:g}h'
+                print(f'ORPHAN-CANDIDATE {entry["wt"]} owner={reg.get("owner", "unassigned")} session={reg.get("session_id", "unassigned")} reason={reason}; claim or archive, no automatic removal')
+                count += 1
+        print(f'ORPHAN candidates={count}; recognition only, no automatic removal')
+        return 1 if count else 0
+    elif args.command == 'archive-dirty':
+        entry = next((e for e in list_worktrees(project) if not e['is_main'] and e['wt'] == args.name), None)
+        if not entry:
+            raise ValueError(f'linked worktree not found: {args.name}')
+        if is_worktree_dirty(entry['path']) is not True:
+            raise ValueError('archive-dirty requires a dirty worktree')
+        archive_root = project / '.stand' / 'archive' / 'orphan'
+        archive_root.mkdir(parents=True, exist_ok=True)
+        destination = archive_root / f'{args.name}-{dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")}.tar.gz'
+        with tarfile.open(destination, 'w:gz') as archive:
+            for child in sorted(entry['path'].iterdir()):
+                archive.add(child, arcname=child.name, recursive=True)
+        digest_value = hashlib.sha256(destination.read_bytes()).hexdigest()
+        reg = read_registry(project, args.name) or {'wt': args.name}
+        reg['dirty_archive'] = {'path': str(destination.relative_to(project)), 'sha256': digest_value, 'created_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'), 'retain_days': 30, 'read_only': True}
+        write_registry(project, args.name, reg)
+        print(f'ARCHIVED read-only {destination} sha256={digest_value} retain_days=30; source worktree unchanged')
+    elif args.command == 'pin-request':
+        reg = read_registry(project, args.name)
+        if not reg:
+            raise ValueError(f'registry not found for worktree {args.name}')
+        if not args.reason.strip() or not args.applicant.strip():
+            raise ValueError('pin request requires non-empty reason and applicant')
+        try:
+            until = dt.datetime.fromisoformat(args.until.replace('Z', '+00:00'))
+        except ValueError as exc:
+            raise ValueError('--until must be an ISO date/time') from exc
+        if until <= dt.datetime.now(dt.timezone.utc):
+            raise ValueError('--until must be in the future')
+        if not reg.get('purpose'):
+            raise ValueError('worktree purpose must be recorded before requesting retention')
+        reg['retain_request'] = {'reason': args.reason.strip(), 'purpose': reg['purpose'], 'until': until.isoformat(), 'applicant': args.applicant.strip(), 'approval': 'pending'}
+        write_registry(project, args.name, reg)
+        print(f'RETAIN REQUESTED {args.name}; approval=pending; requires author confirmation')
+    elif args.command == 'reconcile':
+        entries, findings = reconcile_report(project)
+        print(f"RECONCILE read-only worktrees={len(entries)} differences={len(findings)}")
+        if not findings:
+            print('No differences found.')
+        for wt, kind, path, action in findings:
+            print(f'[{kind}] {wt} path={path} owner=unassigned disposition="{action}"')
+        return 1 if args.check and findings else 0
     elif args.command == 'list':
         cow = cow_backend()
         for record in git('worktree', 'list', '--porcelain').split('\n\n'):

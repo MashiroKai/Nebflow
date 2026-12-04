@@ -39,7 +39,7 @@ class Lifecycle(unittest.TestCase):
             base = run('git', 'rev-parse', 'HEAD').strip()
             tool = str(SCRIPTS / 'stand-wt.py')
             checker = str(SCRIPTS / 'check-delivery.py')
-            run('python3', tool, '--root', str(repo), 'new', 'sample', '--branch', 'feat/sample', cwd=repo.parent)
+            run('python3', tool, '--root', str(repo), 'new', 'sample', '--branch', 'feat/sample', '--purpose', 'synthetic lifecycle test', '--task', 'task-sample', '--owner', 'test-owner', '--session', 'test-session', cwd=repo.parent)
             wt = repo / '.stand/worktrees/sample'
             tmp = repo / '.stand/tmp/sample'
             (tmp / 'MANIFEST.md').unlink()
@@ -115,14 +115,14 @@ class BaseDiscipline(unittest.TestCase):
             run('git', 'checkout', '-q', 'main')
             tool = str(SCRIPTS / 'stand-wt.py')
             # default base is feat/base, with merge-base evidence on stdout
-            output = run('python3', tool, '--root', str(repo), 'new', 'dev')
+            output = run('python3', tool, '--root', str(repo), 'new', 'dev', '--purpose', 'synthetic dev', '--task', 'task-dev', '--owner', 'test-owner', '--session', 'test-session')
             self.assertIn('Base verified: merge-base(feat/dev', output)
             self.assertIn('feat/base', output)
             head = run('git', 'rev-parse', 'feat/dev', cwd=repo / '.stand/worktrees/dev').strip()
             self.assertEqual(head, base_tip)
             # an existing branch not based on feat/base fails closed and rolls the worktree back
             run('git', 'branch', 'feat/stale', main_tip)
-            output = run('python3', tool, '--root', str(repo), 'new', 'stale', '--branch', 'feat/stale', expect=2)
+            output = run('python3', tool, '--root', str(repo), 'new', 'stale', '--branch', 'feat/stale', '--purpose', 'stale fixture', '--task', 'task-stale', '--owner', 'test-owner', '--session', 'test-session', expect=2)
             self.assertIn('merge-base', output)
             self.assertIn('feat/base', output)
             self.assertFalse((repo / '.stand/worktrees/stale').exists())
@@ -131,9 +131,9 @@ class BaseDiscipline(unittest.TestCase):
             for opts in [('--branch', 'feat/sync', '--base', 'main', '--target', 'main'),
                          ('--branch', 'bug/sync', '--base', 'main'),
                          ('--branch', 'bug/sync', '--target', 'main')]:
-                output = run('python3', tool, '--root', str(repo), 'new', 'sync', *opts, expect=2)
+                output = run('python3', tool, '--root', str(repo), 'new', 'sync', '--purpose', 'sync fixture', '--task', 'task-sync', '--owner', 'test-owner', '--session', 'test-session', *opts, expect=2)
                 self.assertIn('only bug/* hotfixes', output)
-            output = run('python3', tool, '--root', str(repo), 'new', 'sync', '--branch', 'bug/sync', '--base', 'main', '--target', 'main')
+            output = run('python3', tool, '--root', str(repo), 'new', 'sync', '--branch', 'bug/sync', '--base', 'main', '--target', 'main', '--purpose', 'hotfix fixture', '--task', 'task-hotfix', '--owner', 'test-owner', '--session', 'test-session')
             self.assertIn('Base verified: merge-base(bug/sync', output)
             self.assertIn('Hotfix-Main-Baseline: ' + main_tip, output)
             self.assertEqual((repo / '.stand/tmp/sync/evidence/hotfix-main-baseline.txt').read_text().strip(), 'Hotfix-Main-Baseline: ' + main_tip)
@@ -150,7 +150,7 @@ class BaseDiscipline(unittest.TestCase):
             run('git', 'add', '.gitignore', 'seed')
             run('git', 'commit', '-qm', 'seed')
             tool = str(SCRIPTS / 'stand-wt.py')
-            output = run('python3', tool, '--root', str(bare), 'new', 'x', expect=2)
+            output = run('python3', tool, '--root', str(bare), 'new', 'x', '--purpose', 'missing base fixture', '--task', 'task-x', '--owner', 'test-owner', '--session', 'test-session', expect=2)
             self.assertIn('feat/base', output)
 
 
