@@ -346,8 +346,10 @@ private[agent] object AgentFinishTurn:
         trimmed = text.trim
         hasText = trimmed.nonEmpty && trimmed != Defaults.MaxTokensStubText
         diagnostic <- BackoffSupervisor.protectedCompletionDiagnostic(sid, newMessages, hasText)
-        payload = (if hasText then s"\"${task.description}\":\n$trimmed"
-                   else s"\"${task.description}\" (no text output)") + diagnostic
+        receiptPrefix = DelegateExecutionReceipt.formatPrefix(newMessages, normalizedState.session.sessionDevice)
+        payload = receiptPrefix +
+          (if hasText then s"\"${task.description}\":\n$trimmed"
+           else s"\"${task.description}\" (no text output)") + diagnostic
         envelope = Json.obj(
           "source" -> "delegate".asJson,
           "eventType" -> "completed".asJson,

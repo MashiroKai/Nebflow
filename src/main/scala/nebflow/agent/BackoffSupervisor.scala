@@ -463,6 +463,7 @@ object BackoffSupervisor:
           // report 工具或终态判定中转。subtask 轨保留原通知形态。
           if source == "delegate" then
             val note = backgroundWaitNote.fold("")(n => s"\n[delegate-background-wait] $n")
+            val receiptPrefix = DelegateExecutionReceipt.formatPrefix(messages)
             for
               diagnostic <- completionDiagnostic(messages, hasText)
               // 空回执显式化（P5 第二波 · 告警面）：静默完成（干了活但终文不可用）
@@ -478,7 +479,7 @@ object BackoffSupervisor:
               face <- settlementFace()
               result <- notifyParentAndStop(
                 "completed",
-                payload + diagnostic + note,
+                receiptPrefix + payload + diagnostic + note,
                 face._1,
                 diagnostic = Option(diagnostic).filter(_.nonEmpty),
                 completionMessages = Some(messages),
