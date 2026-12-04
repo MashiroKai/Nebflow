@@ -273,4 +273,30 @@ class RgHelperSpec extends FunSuite:
     finally os.remove.all(tmp)
   }
 
+  test("runRgWithPath: 显式 processCwd 不存在或非目录时必须报错，禁止静默回退到父进程 cwd (#4020)") {
+    val tmp = os.Path(java.nio.file.Files.createTempDirectory("nb-rg-bad-cwd"))
+    try
+      val missingDir = tmp / "does-not-exist"
+      val r1 = runFixtureRg(
+        List("--files", "."),
+        os.pwd.toString,
+        processCwd = Some(missingDir.toString),
+        truncateOnOverflow = true
+      )
+      assert(r1.isLeft, s"expected Left for missing processCwd, got $r1")
+      assert(r1.swap.toOption.get.message.contains(missingDir.toString), r1.swap.toOption.get.message)
+
+      val filePath = tmp / "plain.txt"
+      os.write(filePath, "hello")
+      val r2 = runFixtureRg(
+        List("--files", "."),
+        os.pwd.toString,
+        processCwd = Some(filePath.toString),
+        truncateOnOverflow = true
+      )
+      assert(r2.isLeft, s"expected Left for non-dir processCwd, got $r2")
+      assert(r2.swap.toOption.get.message.contains(filePath.toString), r2.swap.toOption.get.message)
+    finally os.remove.all(tmp)
+  }
+
 end RgHelperSpec

@@ -210,13 +210,17 @@ object RgHelper:
     rgPath match
       case None => Left(ToolError(notFoundMessage))
       case Some(rgPath) =>
+        processCwd match
+          case Some(explicitDir) =>
+            val explicitFile = new File(explicitDir)
+            if !explicitFile.exists() then
+              return Left(ToolError(s"Search directory does not exist: ${explicitFile.getPath}"))
+            else if !explicitFile.isDirectory then
+              return Left(ToolError(s"Search path is not a directory: ${explicitFile.getPath}"))
+          case None => ()
         try
-          // 🔴 缺陷⑥（2026-11-02）：子进程 cwd 此前是「用户给什么就传什么」。
-          // Windows 上 CreateProcess 的 lpCurrentDirectory 不是目录 ⇒
-          // error=267 (ERROR_DIRECTORY)「The directory name is invalid」，而
-          // 报错文案会把程序路径顶到前面（`...\Nebflow\rg.exe (in directory ...)`），
-          // 极易被读成「rg.exe 缺失/打包漏了」。真正的不变量是：**只有确认是目录
-          // 才设 cwd**，否则交给父进程 cwd（rg 的搜索根是绝对参数，不依赖 cwd）。
+          // 显式 processCwd 已在上面 fail-closed 校验；仅当 processCwd=None（GrepTool
+          // 搜索根由 rg 位置参数承担）时，若 workDir 是有效目录则设 cwd，否则交给父进程 cwd。
           val pb = new ProcessBuilder((rgPath :: args)*)
           val cwd = new File(processCwd.getOrElse(workDir))
           if cwd.isDirectory then pb.directory(cwd)
