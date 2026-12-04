@@ -1042,7 +1042,8 @@ object GatewayMain extends IOApp:
                                         val askTodoBridge = new nebflow.core.scheduler.AskTodoBridge(
                                           sharedResources.scheduledTaskStore,
                                           sharedResources.scheduledTaskService,
-                                          (json: io.circe.Json) => wsHub.broadcast(json)
+                                          (json: io.circe.Json) => wsHub.broadcast(json),
+                                          Some(sharedResources.humanTodoStore)
                                         )
                                         // fix3618 根会话确定性清除面：AskHostReply 对「内存无槽、持久层
                                         // 仍有未闭条目」的 pending-ask id（perm- 与 ask- 前缀卡 id ——

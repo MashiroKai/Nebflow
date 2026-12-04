@@ -68,7 +68,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
     "updateEventTask" -> handleUpdateEventTask,
     "toggleEventTask" -> handleToggleEventTask,
     "deleteEventTask" -> handleDeleteEventTask,
-    "fireEventTaskNow" -> handleFireEventTaskNow
+    "fireEventTaskNow" -> handleFireEventTaskNow,
+    "claimLegacyTask" -> handleClaimLegacyTask
   )
 
   /**
@@ -606,56 +607,18 @@ private[gateway] object WsTasksWorkspaceHandlers:
           )
       )
     else if crSessionId.nonEmpty && crContent.nonEmpty && crTriggerAt > System.currentTimeMillis() then
-      // 定时任务两段化（schedule-todo-unify 批 2026-11-06 作者令「定时任务也要按
-      // name description 来添加 点击展开可以查看细节」）：detail = 描述第二段，
-      // **对定时任务面生效**（两段化批 2026-11-05 的「task 面 detail 恒 None」口
-      // 径由本批扩大：行为可逆——旧调用方不传 detail，detail 恒 None，逐字节不变）。
-      // name 仍是 upsert 键（不参与展示），不在此设。
-      val eventTask = hc.get[Boolean]("eventTask").getOrElse(false)
-      val task = nebflow.core.scheduler.ScheduledTask
-        .create(
-          crSessionId,
-          crContent,
-          crTriggerAt,
-          crRefPath,
-          crRepeat,
-          name = Option.when(eventTask)(crName).flatten,
-          condition = Option.when(eventTask)(hc.get[String]("condition").toOption).flatten,
-          project = Option.when(eventTask)(crProject).flatten,
-          priority = if eventTask then crPriority else 0,
-          detail = crDetail
+      // Slice 3' 切流：ScheduledTaskActor 仅跑存量旧行，停接新写入；非待办新任务请走 createEventTask
+      logger.warnSync(
+        s"Rejected legacy createScheduledTask (non-todo retired): session=$crSessionId content=${crContent.take(40)}"
+      )
+      wsSend(
+        io.circe.Json.obj(
+          "type" -> "error".asJson,
+          "msgType" -> "createScheduledTask".asJson,
+          "requestId" -> createRequestId.asJson,
+          "message" -> "Legacy createScheduledTask for non-todo tasks is retired; use createEventTask".asJson
         )
-        .copy(
-          source = Option.when(eventTask)(nebflow.core.scheduler.TodoTaxonomy.SourceUser),
-          originalInput = Option.when(eventTask)(hc.get[String]("originalInput").toOption).flatten,
-          executionPolicy = Option.when(eventTask)(executionPolicy).flatten
-        )
-      sharedResources.scheduledTaskStore.addTask(task).flatMap { _ =>
-        // Creation audit trail: without this line a lost WS create (fire-and-forget
-        // client, no ack retry) is indistinguishable from a persistence failure —
-        // see the 2026-08-17 P0 where the file was never written and no server-side
-        // trace existed to separate "message never arrived" from "arrived and broke".
-        // NOTE: infoSync/warnSync — the IO-returning info/warn would be discarded
-        // as bare statements (effect never runs).
-        logger.infoSync(
-          s"Scheduled task created: ${task.id} session=${task.sessionId} " +
-            s"triggerAt=${task.triggerAt} content=${task.content.take(40)}"
-        )
-        sharedResources.scheduledTaskService.foreach(_.notifyTaskChange())
-        wsSend(
-          io.circe.Json.obj(
-            "type" -> "scheduledTaskCreated".asJson,
-            "task" -> io.circe.Json.obj(
-              "id" -> task.id.asJson,
-              "content" -> task.content.asJson,
-              "triggerAt" -> task.triggerAt.asJson,
-              "createdAt" -> task.createdAt.asJson,
-              "referencePath" -> task.referencePath.asJson,
-              "repeat" -> task.repeat.asJson
-            )
-          )
-        )
-      }
+      )
     else
       val reason =
         if crSessionId.isEmpty then "missing sessionId"
@@ -1875,9 +1838,31 @@ private[gateway] object WsTasksWorkspaceHandlers:
     wsSend: Json => IO[Unit],
     watchSession: ExplorerWatchSession
   ): IO[Unit] =
-    ctx.sharedResources.eventTaskStore.listAll().flatMap { tasks =>
-      wsSend(Json.obj("type" -> "eventTaskList".asJson, "tasks" -> tasks.asJson))
-    }
+    for
+      tasks <- ctx.sharedResources.eventTaskStore.listAll()
+      legacyRows <- ctx.sharedResources.scheduledTaskStore.getAllPendingTasks.map(_.filterNot(_.isTodo))
+      legacyTasks = legacyRows.sortBy(t => (t.triggerAt, t.createdAt, t.id)).map { t =>
+        Json.obj(
+          "id" -> t.id.asJson,
+          "title" -> t.name.filter(_.trim.nonEmpty).getOrElse(t.content.linesIterator.nextOption().getOrElse("")).asJson,
+          "content" -> t.content.asJson,
+          "triggerAt" -> t.triggerAt.asJson,
+          "repeat" -> t.repeat.asJson,
+          "condition" -> t.condition.asJson,
+          "sessionId" -> t.sessionId.asJson,
+          "enabled" -> t.enabled.asJson,
+          "readOnly" -> true.asJson,
+          "isLegacy" -> true.asJson
+        )
+      }
+      _ <- wsSend(
+        Json.obj(
+          "type" -> "eventTaskList".asJson,
+          "tasks" -> tasks.asJson,
+          "legacyTasks" -> legacyTasks.asJson
+        )
+      )
+    yield ()
   end handleListEventTasks
 
   private def buildEventTriggerSpec(
@@ -2112,5 +2097,44 @@ private[gateway] object WsTasksWorkspaceHandlers:
           )
       }
   end handleFireEventTaskNow
+
+  private def handleClaimLegacyTask(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
+    if id.isEmpty then
+      wsSend(
+        Json.obj("type" -> "error".asJson, "msgType" -> "claimLegacyTask".asJson, "message" -> "id is required".asJson)
+      )
+    else
+      TodoEventMigration
+        .claimLegacyTask(
+          id,
+          ctx.sharedResources.scheduledTaskStore,
+          ctx.sharedResources.eventTaskStore,
+          ctx.sharedResources.humanTodoStore
+        )
+        .flatMap {
+          case Left(err) =>
+            wsSend(
+              Json.obj("type" -> "error".asJson, "msgType" -> "claimLegacyTask".asJson, "message" -> err.asJson)
+            )
+          case Right(claimed) =>
+            val notifyAndEmit = claimed.eventTask match
+              case Some(ev) =>
+                ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
+                  wsSend(Json.obj("type" -> "eventTaskCreated".asJson, "task" -> ev.asJson))
+              case None =>
+                claimed.humanTodo match
+                  case Some(ht) => wsSend(Json.obj("type" -> "humanTodoCreated".asJson, "item" -> ht.asJson))
+                  case None => IO.unit
+            ctx.sharedResources.scheduledTaskService.traverse_(_.notifyTaskChange()) *>
+              notifyAndEmit *>
+              wsSend(Json.obj("type" -> "legacyTaskClaimed".asJson, "id" -> id.asJson))
+        }
+  end handleClaimLegacyTask
 
 end WsTasksWorkspaceHandlers

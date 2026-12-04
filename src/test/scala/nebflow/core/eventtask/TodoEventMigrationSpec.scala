@@ -130,3 +130,64 @@ class TodoEventMigrationSpec extends CatsEffectSuite:
       assert(java.util.Arrays.equals(os.read.bytes(tempRoot / "scheduled-tasks" / "s1-todos.json"), origTodosBytes))
       assert(java.util.Arrays.equals(os.read.bytes(tempRoot / "scheduled-tasks" / "s1-events.json"), origEventsBytes))
       assert(java.util.Arrays.equals(os.read.bytes(tempRoot / "daemons.json"), origDaemonsBytes))
+
+  test("claimLegacyTask migrates a single legacy scheduled task on explicit user claim and is idempotent"):
+    for
+      _ <- resetRoot()
+      _ <- seedFixtures()
+      schedStore = new nebflow.core.scheduler.ScheduledTaskStore(tempRoot / "scheduled-tasks")
+      eventStore = new EventTaskStore(tempRoot / "event-tasks")
+      todoStore = new HumanTodoStore(tempRoot / "human-todos")
+      beforePending <- schedStore.getAllPendingTasks
+      target = beforePending.find(t => !t.isTodo && t.name.contains("每日晨报")).get
+      res1 <- TodoEventMigration.claimLegacyTask(
+        target.id,
+        schedStore,
+        eventStore,
+        todoStore,
+        backupDir = tempRoot / "backups",
+        now = 1_764_672_400_000L
+      )
+      _ = assert(res1.isRight)
+      _ = assertEquals(res1.toOption.get.targetBucket, "event-task")
+      _ = assert(os.exists(os.Path(res1.toOption.get.backupFile)))
+      afterLegacy <- schedStore.findTaskById(target.id)
+      afterEvent <- eventStore.findById(target.id)
+      _ = assertEquals(afterLegacy, None)
+      _ = assert(afterEvent.isDefined)
+      // Idempotent second call
+      res2 <- TodoEventMigration.claimLegacyTask(
+        target.id,
+        schedStore,
+        eventStore,
+        todoStore,
+        backupDir = tempRoot / "backups",
+        now = 1_764_672_500_000L
+      )
+    yield assert(res2.isRight)
+
+  test("claimLegacyTask rolls back eventStore when removing legacy row fails"):
+    for
+      _ <- resetRoot()
+      _ <- seedFixtures()
+      schedStore = new nebflow.core.scheduler.ScheduledTaskStore(tempRoot / "scheduled-tasks")
+      eventStore = new EventTaskStore(tempRoot / "event-tasks")
+      todoStore = new HumanTodoStore(tempRoot / "human-todos")
+      beforePending <- schedStore.getAllPendingTasks
+      target = beforePending.find(t => !t.isTodo).get
+      attempt <- TodoEventMigration
+        .claimLegacyTask(
+          target.id,
+          schedStore,
+          eventStore,
+          todoStore,
+          backupDir = tempRoot / "backups",
+          injectFailureAt = Some("remove-legacy")
+        )
+        .attempt
+      afterLegacy <- schedStore.findTaskById(target.id)
+      afterEvent <- eventStore.findById(target.id)
+    yield
+      assert(attempt.isLeft)
+      assert(afterLegacy.isDefined)
+      assertEquals(afterEvent, None)

@@ -197,10 +197,21 @@ object ScheduleTool extends Tool:
           val taskService = sr.scheduledTaskService
           action match
             case "list" =>
-              sr.eventTaskStore.listAll().flatMap { evs =>
-                if evs.nonEmpty then EventTaskTool.call(JsonObject("action" -> Json.fromString("list")), ctx)
-                else listAction(taskStore)
-              }
+              for
+                evs <- sr.eventTaskStore.listAll()
+                legacyPending <- taskStore.getAllPendingTasks.map(_.filterNot(_.isTodo))
+                res <-
+                  if evs.nonEmpty then
+                    EventTaskTool.call(JsonObject("action" -> Json.fromString("list")), ctx).map {
+                      case Right(msg) if legacyPending.nonEmpty =>
+                        val legacyLines = legacyPending
+                          .map(t => s"- [旧版只读] ${t.id} · ${t.name.getOrElse(t.content.take(32))}")
+                          .mkString("\n")
+                        Right(s"$msg\n\n### 旧版定时任务（只读，可在面板点击「迁入」）\n$legacyLines")
+                      case other => other
+                    }
+                  else listAction(taskStore)
+              yield res
             case "get" =>
               input("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
                 case None => IO.pure(Left(ToolError("get requires id")))
@@ -229,7 +240,20 @@ object ScheduleTool extends Tool:
                   }
             case "done" =>
               IO.pure(Left(ToolError("待办已转为纯面向人管理，仅界面可增改；事件任务请使用 EventTask(action=\"cancel\")。")))
-            case "edit" => editAction(taskStore, taskService, input, ctx)
+            case "edit" =>
+              input("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
+                case None => IO.pure(Left(ToolError("edit requires id")))
+                case Some(id) =>
+                  sr.eventTaskStore.findById(id).flatMap {
+                    case Some(_) => EventTaskTool.call(input.add("action", Json.fromString("edit")), ctx)
+                    case None =>
+                      taskStore.findTaskById(id).flatMap {
+                        case Some(_) =>
+                          IO.pure(Left(ToolError("旧版定时任务已转为只读（仅存量运行），请在自动任务面板点击「迁入」后再编辑。")))
+                        case None =>
+                          IO.pure(Left(ToolError(s"Entry not found: $id")))
+                      }
+                  }
             case "create" =>
               val isTodo = input("kind").flatMap(_.asString).map(_.trim.toLowerCase).contains("todo")
               if isTodo then

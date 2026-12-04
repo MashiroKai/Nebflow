@@ -184,6 +184,7 @@ function makeRow(fields) {
 let items = [];
 /** @type {Array<any>} 自动任务（面向 Spider）列表 */
 let eventTasks = [];
+let legacyEventTasks = [];
 /** 分组 chips 行序（本地展示态；后端无顺序字段）。 @type {string[]} */
 let tagOrder = [];
 /** 当前浏览分组（null = 总条目 All）。 @type {string|null} */
@@ -673,6 +674,15 @@ function humanTodoDeletedHandler(msg) {
 function eventTaskListHandler(msg) {
   if (fixtureMode) return;
   eventTasks = Array.isArray(msg.tasks) ? msg.tasks.slice() : [];
+  if (Array.isArray(msg.legacyTasks)) legacyEventTasks = msg.legacyTasks.slice();
+  emit();
+}
+
+function legacyTaskClaimedHandler(msg) {
+  if (fixtureMode) return;
+  const id = msg && msg.id;
+  if (!id) return;
+  legacyEventTasks = legacyEventTasks.filter((x) => x.id !== id);
   emit();
 }
 
@@ -706,6 +716,7 @@ function wire() {
   onMessage('eventTaskCreated', eventTaskUpsertHandler);
   onMessage('eventTaskUpdated', eventTaskUpsertHandler);
   onMessage('eventTaskDeleted', eventTaskDeletedHandler);
+  onMessage('legacyTaskClaimed', legacyTaskClaimedHandler);
   onMessage('eventTasksUpdated', () => { if (!fixtureMode) refreshEventTasks(); });
   onMessage('scheduledTaskList', listHandler);
   onMessage('scheduledTaskCreated', createdHandler);
@@ -1094,6 +1105,11 @@ function fireEventTaskNow(id) {
   if (!fixtureMode) sendWs({ type: FRAME.fireEventNow, id });
 }
 
+function claimLegacyTask(id) {
+  if (!id) return;
+  if (!fixtureMode) sendWs({ type: 'claimLegacyTask', id });
+}
+
 // ── 分组面（tag = 后端 project 的本地投影；见文件头「标签面」）────────────
 
 /** 新建分组：本地登记（后端无 tag 实体）；该组下第一条行随 project 落库。 */
@@ -1303,7 +1319,8 @@ export const todoStore = {
   /** @type {(id: string, opts?: { selectedOptionIds?: string[], otherText?: string, via?: string }) => Promise<{ ok: boolean, code?: string, message?: string }>} */
   answerItem: () => Promise.resolve({ ok: false, code: 'removed', message: '' }),
   eventTasks: () => eventTasks.slice(),
-  refreshEventTasks, createEventTask, updateEventTask, toggleEventTask, deleteEventTask, fireEventTaskNow,
+  legacyEventTasks: () => legacyEventTasks.slice(),
+  refreshEventTasks, createEventTask, updateEventTask, toggleEventTask, deleteEventTask, fireEventTaskNow, claimLegacyTask,
   createTag, updateTag, deleteTag, reorderTag,
   subscribe,
   /** 测试缝：确定性夹具（shots 几何 spec 用；__ 前缀 = 非产品路径）。 */

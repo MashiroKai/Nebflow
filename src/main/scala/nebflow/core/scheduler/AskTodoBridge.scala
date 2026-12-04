@@ -30,7 +30,8 @@ import java.time.ZoneId
 final class AskTodoBridge(
   store: ScheduledTaskStore,
   service: Option[ScheduledTaskService],
-  broadcast: Json => IO[Unit]
+  broadcast: Json => IO[Unit],
+  humanTodoStore: Option[nebflow.core.todo.HumanTodoStore] = None
 ):
   private val logger = NebflowLogger.forName("nebflow.ask-todo")
 
@@ -132,6 +133,34 @@ final class AskTodoBridge(
             )
           )
         )
+        _ <- humanTodoStore.traverse_ { hts =>
+          val now = System.currentTimeMillis()
+          val ht = nebflow.core.todo.HumanTodo(
+            id = name,
+            title = content,
+            notes = None,
+            listName = project.map(_.trim).filter(_.nonEmpty).getOrElse("默认"),
+            dueAt = Some(saved.triggerAt),
+            completed = false,
+            completedAt = None,
+            pinned = false,
+            createdAt = now,
+            updatedAt = now,
+            legacyId = Some(saved.id)
+          )
+          hts.findById(name).flatMap {
+            case Some(_) =>
+              hts.update(name)(_.copy(title = content, listName = ht.listName, updatedAt = now)).flatMap {
+                case Some(updated) =>
+                  broadcast(Json.obj("type" -> "humanTodoUpdated".asJson, "item" -> updated.asJson))
+                case None => IO.unit
+              }
+            case None =>
+              hts.create(ht).flatMap(created =>
+                broadcast(Json.obj("type" -> "humanTodoCreated".asJson, "item" -> created.asJson))
+              )
+          }
+        }
       yield ()).handleErrorWith(e =>
         logger.warn(s"ask-todo $logTag failed requestId=$requestId root=$rootSessionId: ${e.getMessage}")
       )
@@ -158,6 +187,14 @@ final class AskTodoBridge(
             )
           )
         )
+        _ <- humanTodoStore.traverse_ { hts =>
+          List(nameOf(requestId), permNameOf(requestId)).traverse_ { hid =>
+            hts.delete(hid).flatMap { deleted =>
+              if deleted then broadcast(Json.obj("type" -> "humanTodoDeleted".asJson, "id" -> hid.asJson))
+              else IO.unit
+            }
+          }
+        }
       yield ()).handleErrorWith(e => logger.warn(s"ask-todo retire failed requestId=$requestId: ${e.getMessage}"))
 
 end AskTodoBridge

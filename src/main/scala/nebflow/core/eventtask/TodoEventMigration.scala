@@ -4,7 +4,7 @@ import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Codec, Json}
 import nebflow.core.daemon.{DaemonConfig, DaemonStore}
-import nebflow.core.scheduler.ScheduledTask
+import nebflow.core.scheduler.{ScheduledTask, ScheduledTaskStore}
 import nebflow.core.todo.{HumanTodo, HumanTodoStore}
 import nebflow.shared.{NebflowLogger, PathUtil}
 
@@ -46,6 +46,17 @@ final case class MigrationResult(
 
 object MigrationResult:
   given Codec[MigrationResult] = io.circe.generic.semiauto.deriveCodec
+
+final case class ClaimResult(
+  legacyId: String,
+  targetBucket: String,
+  eventTask: Option[EventTask],
+  humanTodo: Option[HumanTodo],
+  backupFile: String
+)
+
+object ClaimResult:
+  given Codec[ClaimResult] = io.circe.generic.semiauto.deriveCodec
 
 object TodoEventMigration:
   private val logger = NebflowLogger.forName("nebflow.event-task.migration")
@@ -332,4 +343,66 @@ object TodoEventMigration:
       revision = t.revision,
       executionPolicy = t.executionPolicy
     )
+
+  /**
+   * 显式认领单条旧版 ScheduledTask 并迁入 EventTaskStore / HumanTodoStore（11-24 OQ10）：
+   * 先落盘备份，再幂等写入目标 store，确认后从旧 store 撤除；若撤除失败则回滚新写入。
+   */
+  def claimLegacyTask(
+    legacyId: String,
+    scheduledStore: ScheduledTaskStore,
+    eventStore: EventTaskStore,
+    humanTodoStore: HumanTodoStore,
+    backupDir: os.Path = PathUtil.dataRoot / "backups",
+    now: Long = System.currentTimeMillis(),
+    injectFailureAt: Option[String] = None
+  ): IO[Either[String, ClaimResult]] =
+    scheduledStore.findTaskById(legacyId).flatMap {
+      case None =>
+        eventStore.findById(legacyId).flatMap {
+          case Some(ev) =>
+            IO.pure(Right(ClaimResult(legacyId, "event-task", Some(ev), None, "")))
+          case None =>
+            humanTodoStore.findById(legacyId).map {
+              case Some(ht) => Right(ClaimResult(legacyId, "human-todo", None, Some(ht), ""))
+              case None => Left(s"Legacy task not found: $legacyId")
+            }
+        }
+      case Some(task) =>
+        val backupPath = backupDir / s"claim-${legacyId}-${TsFmt.format(Instant.ofEpochMilli(now))}.json"
+        for
+          _ <- IO.blocking {
+            os.makeDir.all(backupDir)
+            os.write.over(backupPath, task.asJson.spaces2)
+          }
+          res <-
+            if task.isTodo then
+              val ht = toHumanTodo(task, now)
+              (for
+                _ <- humanTodoStore.upsertMigrated(List(ht))
+                _ <-
+                  if injectFailureAt.contains("remove-legacy") then
+                    IO.raiseError(new RuntimeException("injected remove-legacy failure"))
+                  else IO.unit
+                _ <- scheduledStore.cancelTask(legacyId)
+              yield Right(ClaimResult(legacyId, "human-todo", None, Some(ht), backupPath.toString)))
+                .onError(_ => humanTodoStore.delete(ht.id).attempt.void)
+            else
+              val ev = toEventTask(task, now)
+              for
+                alreadyExisted <- eventStore.findById(ev.id).map(_.isDefined)
+                _ <- upsertMigratedEvents(eventStore, List(ev))
+                out <- (for
+                  _ <-
+                    if injectFailureAt.contains("remove-legacy") then
+                      IO.raiseError(new RuntimeException("injected remove-legacy failure"))
+                    else IO.unit
+                  _ <- scheduledStore.cancelTask(legacyId)
+                yield Right(ClaimResult(legacyId, "event-task", Some(ev), None, backupPath.toString))).onError(_ =>
+                  (if alreadyExisted then IO.unit else eventStore.delete(ev.id).attempt.void) *>
+                    scheduledStore.addTask(task).attempt.void
+                )
+              yield out
+        yield res
+    }
 end TodoEventMigration
