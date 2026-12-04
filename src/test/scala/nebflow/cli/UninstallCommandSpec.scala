@@ -3,6 +3,7 @@ package nebflow.cli
 import munit.FunSuite
 
 class UninstallCommandSpec extends FunSuite:
+
   test("unix uninstall commands are argv vectors, never shell pipelines") {
     val download = UninstallCommand.unixDownloadCommand("https://example.invalid/uninstall.sh", "/tmp/uninstall.sh")
     val execute = UninstallCommand.unixExecuteCommand("/tmp/uninstall.sh")
@@ -19,7 +20,8 @@ class UninstallCommandSpec extends FunSuite:
     val marker = root.resolve("env.txt")
     val isWindows = System.getProperty("os.name").toLowerCase.contains("win")
     val command =
-      if isWindows then Seq("cmd", "/c", "echo %STAND_HOME%>\"" + marker + "\" & echo %INSTALL_DIR%>>\"" + marker + "\"")
+      if isWindows then
+        Seq("cmd", "/c", "echo %STAND_HOME%>\"" + marker + "\" & echo %INSTALL_DIR%>>\"" + marker + "\"")
       else Seq("sh", "-c", "printf '%s\\n%s\\n' \"$STAND_HOME\" \"$INSTALL_DIR\" > \"$1\"", "sh", marker.toString)
     val env = new java.lang.ProcessBuilder(command*)
     env.environment().put("STAND_HOME", root.resolve("home").toString)
