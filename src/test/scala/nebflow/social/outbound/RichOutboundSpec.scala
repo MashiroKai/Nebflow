@@ -476,6 +476,26 @@ class RichOutboundSpec extends CatsEffectSuite:
 
   // ─────────────────── R-7 document leg: file upload + msg_type ───────────────────
 
+  test("R-7a a refused original upload reports the channel reason and mobile console retrieval path") {
+    val rec = Recorder(fileOk = false)
+    val p = tmpDir() / "receipt.md"
+    Files.write(p.toNIO, "# Receipt".getBytes("UTF-8"))
+    adapter(rec).deliver(RichKind.Document, Some(p)).flatMap { results =>
+      for
+        files <- rec.files.get
+        msgs <- rec.msgs.get
+        texts <- rec.texts.get
+      yield
+        assertEquals(files.map(_._1), List(p))
+        assertEquals(msgs.size, 0, "a refused upload must not send a file message")
+        assertEquals(texts.size, 1)
+        assert(texts.head.contains("渠道拒绝(code=230021)"), texts.head)
+        assert(texts.head.contains("https://link.mystand.space"), texts.head)
+        assert(texts.head.contains("本会话文件卡片下载原件"), texts.head)
+        assert(results.forall(_.ok), results)
+    }
+  }
+
   test("R-7 a document product uploads the ORIGINAL file once and sends msg_type=file") {
     val rec = Recorder()
     val p = tmpDir() / "report.pdf"
@@ -1049,7 +1069,7 @@ class RichOutboundSpec extends CatsEffectSuite:
         yield
           assertEquals(files.size, 1, "the upload was attempted")
           assertEquals(texts.size, 1, "the refusal lands as ONE visible line")
-          assert(texts.head.contains("[未渲染]"), s"closed placeholder: ${texts.head}")
+          assert(texts.head.contains("[文件未送达]"), s"closed placeholder: ${texts.head}")
           assert(texts.head.contains("230021"), s"the channel's code rides the line: ${texts.head}")
           assert(texts.head.contains(md.toString), s"the original path: ${texts.head}")
           assertEquals(calls, 0, "no preview is attempted once the本体 failed (the file owns the delivery)")

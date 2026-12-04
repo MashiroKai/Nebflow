@@ -247,20 +247,26 @@ final class RichFeishuAdapter(
         if !up.ok then
           logger.warn(s"outbound: file upload refused (code=${up.code})") *>
             sendDegrade(
-              RichDegrade.renderFailed(RichDegrade.Reason.channelRejected(up.code), p, bytes),
+              RichDegrade.fileDeliveryFailed(RichDegrade.Reason.channelRejected(up.code), p, bytes),
               okDetail = s"file upload refused (code=${up.code})"
             )
         else
-          sendMsgFn("file", fileKeyBody(up.key)).map { sent =>
-            List(
-              RichLedger.of(
-                RichCall.UploadFile(p, fileName, thenSendFile = true),
-                sent.ok,
-                sent.code,
-                sent.messageId,
-                if sent.ok then s"file sent (${bytes} bytes)" else s"file message rejected: ${sent.detail}"
-              )
+          sendMsgFn("file", fileKeyBody(up.key)).flatMap { sent =>
+            val result = RichLedger.of(
+              RichCall.UploadFile(p, fileName, thenSendFile = true),
+              sent.ok,
+              sent.code,
+              sent.messageId,
+              if sent.ok then s"file sent (${bytes} bytes)" else s"file message rejected: ${sent.detail}"
             )
+            if sent.ok then IO.pure(List(result))
+            else
+              val reason = s"${RichDegrade.Reason.channelRejected(sent.code)}: ${sent.detail}"
+              logger.warn(s"outbound: file message rejected (code=${sent.code})") *>
+                sendDegrade(
+                  RichDegrade.fileDeliveryFailed(reason, p, bytes),
+                  okDetail = "file message rejection notice delivered"
+                ).map(result :: _)
           }
       }
     }

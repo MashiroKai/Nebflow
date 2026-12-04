@@ -1066,6 +1066,8 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       assertEquals(mediaCalls.size, 2, "the failed push left no dedup record ⇒ the retry goes out")
       assertEquals(calls.size, 2, "two 保底 notices ([文件…发送失败]), no companion note")
       assert(calls.head._2.startsWith("[文件「bundle.zip」发送失败 code=502]"), s"the notice: ${calls.head._2}")
+      assert(calls.head._2.contains("https://link.mystand.space"), calls.head._2)
+      assert(calls.head._2.contains("本会话文件卡片下载原件"), calls.head._2)
       assert(nebflow.social.outbound.FileLongShot.Dedup.size == 0, "a failed push never records dedup")
   }
 

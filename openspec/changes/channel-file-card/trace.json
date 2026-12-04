@@ -53,6 +53,15 @@
         {"path": "src/test/scala/nebflow/gateway/ConsoleQuoteResolverSpec.scala", "name": "channel-only token stripping does not affect console quote resolution of a real minted card"},
         {"path": "src/test/scala/nebflow/core/msgtokens/MsgTokenRegistrySpec.scala", "name": "全链：铸牌 → reminder 反查含牌 → 派发文本引牌 → 消解展开为全文"}
       ]
+    },
+    {
+      "requirement": "CFC-REQ-001",
+      "scenario": "CFC-SCN-007",
+      "implementation": ["src/main/scala/nebflow/social/outbound/RichPlanner.scala", "src/main/scala/nebflow/social/outbound/RichFeishuAdapter.scala", "src/main/scala/nebflow/social/WeixinIlinkBridgePlugin.scala"],
+      "tests": [
+        {"path": "src/test/scala/nebflow/social/outbound/RichOutboundSpec.scala", "name": "R-7a a refused original upload reports the channel reason and mobile console retrieval path"},
+        {"path": "src/test/scala/nebflow/social/WeixinOutboundSpec.scala", "name": "WO-W10 a FAILED file send does NOT record dedup: the next Pop of the same file retries"}
+      ]
     }
   ]
 }

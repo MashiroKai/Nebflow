@@ -2055,7 +2055,7 @@ final class WeixinIlinkBridgePlugin(
         val name = media.imagePath.orElse(media.filePath).map(_.replace('\\', '/').split('/').last).getOrElse(kindLabel)
         val line =
           if kindLabel == "image" then s"[图片发送失败 code=${res.code}] ${res.reason}"
-          else s"[文件「$name」发送失败 code=${res.code}] ${res.reason}"
+          else s"[文件「$name」发送失败 code=${res.code}] ${res.reason}\n手机端打开 Stand 控制台 https://link.mystand.space ，进入本会话文件卡片下载原件。"
         logger.warn(
           s"weixin-ilink bridge: rich media send failed kind=$kindLabel code=${res.code} reason=${res.reason} " +
             "— degrading to a text notice"
