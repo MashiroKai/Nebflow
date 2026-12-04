@@ -2642,14 +2642,6 @@ private[gateway] object PresenceRoutes:
           weixinScanBind.begin().flatMap(json => Ok(json))
         }
 
-      case req @ POST -> Root / "social" / "channels" / "weixin-ilink" / "service" / "stop" =>
-        withAuth(req) {
-          nebflow.social.WeixinSidecarSupervisor.ProductionOps.stopOwned(PathUtil.dataRoot, Some(gatewayPort)).flatMap {
-            case Right(_) => Ok(Json.obj("ok" -> true.asJson))
-            case Left(reason) => Conflict(Json.obj("error" -> reason.asJson))
-          }
-        }
-
       case req @ GET -> Root / "social" / "channels" / "weixin-ilink" / "scan-bind" / "status" =>
         withAuth(req) {
           val scanId = req.params.getOrElse("scanId", "").trim
