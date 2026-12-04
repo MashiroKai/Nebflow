@@ -105,6 +105,8 @@ object BlockingSubagent:
               wsSend = childWsSend,
               projectRoot = Some(ctx.projectRoot),
               sessionCwd = ctx.sessionCwd.orElse(Some(ctx.projectRoot)),
+              sessionDevice = ctx.defaultDevice,
+              projectBinding = ctx.projectBinding,
               rootSessionId = rootOf(ctx)
             )
             ref <- NodeRunner.spawnAgentActor(system, params)

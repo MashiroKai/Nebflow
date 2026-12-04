@@ -4300,29 +4300,31 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         shell = Option(shellStr).filter(_.nonEmpty)
       )
 
+    def remoteTargetEnv(dev: String): nebflow.shared.project.TargetEnvironment =
+      val profiles = DeviceProfile.loadSyncSafe()
+      val matchedPeer = devInfoMap.find { case (id, (name, _)) =>
+        id.equalsIgnoreCase(dev) || name.equalsIgnoreCase(dev)
+      }
+      val peerIdOpt = matchedPeer.map(_._1)
+      val peerName = matchedPeer.map(_._2._1).getOrElse(dev)
+      val peerPlatform = matchedPeer.map(_._2._2).filter(_.nonEmpty).getOrElse("")
+      val profOpt = peerIdOpt.flatMap(profiles.get)
+      val osOpt = profOpt.flatMap(_.fields.get("kernel").map(_.value)).filter(_.nonEmpty)
+      val shellOpt = profOpt
+        .flatMap(_.fields.get("bash").map(_.value))
+        .filter(v => v.nonEmpty && v != "unknown")
+        .map(v => s"bash $v")
+      nebflow.shared.project.TargetEnvironment(peerName, peerPlatform, osOpt, shellOpt)
+
     session.projectBinding match
       case Some(b) =>
         if b.isLocal && b.environment.platform.trim.isEmpty then Some(localTargetEnv)
+        else if !b.isLocal && b.environment.platform.trim.isEmpty then Some(remoteTargetEnv(b.device))
         else Some(b.environment)
       case None =>
         session.sessionDevice.map(_.trim).filter(_.nonEmpty) match
-          case Some(dev) if !isSelfTarget(dev) =>
-            val profiles = DeviceProfile.loadSyncSafe()
-            val matchedPeer = devInfoMap.find { case (id, (name, _)) =>
-              id.equalsIgnoreCase(dev) || name.equalsIgnoreCase(dev)
-            }
-            val peerIdOpt = matchedPeer.map(_._1)
-            val peerName = matchedPeer.map(_._2._1).getOrElse(dev)
-            val peerPlatform = matchedPeer.map(_._2._2).filter(_.nonEmpty).getOrElse("")
-            val profOpt = peerIdOpt.flatMap(profiles.get)
-            val osOpt = profOpt.flatMap(_.fields.get("kernel").map(_.value)).filter(_.nonEmpty)
-            val shellOpt = profOpt
-              .flatMap(_.fields.get("bash").map(_.value))
-              .filter(v => v.nonEmpty && v != "unknown")
-              .map(v => s"bash $v")
-            Some(nebflow.shared.project.TargetEnvironment(peerName, peerPlatform, osOpt, shellOpt))
-          case _ =>
-            Some(localTargetEnv)
+          case Some(dev) if !isSelfTarget(dev) => Some(remoteTargetEnv(dev))
+          case _ => Some(localTargetEnv)
   end resolveSessionTargetEnv
 
   /**

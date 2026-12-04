@@ -157,7 +157,12 @@ object FlowDagExecutor:
     dynamic: Boolean = false,
     // #407 (Q3): triggering agent's own sessionId — recorded on the RunningFlow
     // so the Mail idle gate can associate a running flow with its owner.
-    callerSessionId: String = ""
+    callerSessionId: String = "",
+    // #4017 Slice 3 (继承规则): 父会话项目根/设备/绑定继承透传
+    inheritedProjectRoot: Option[String] = None,
+    inheritedSessionCwd: Option[String] = None,
+    inheritedSessionDevice: Option[String] = None,
+    inheritedProjectBinding: Option[nebflow.shared.project.ProjectBinding] = None
   ): IO[Either[String, String]] =
 
     val emitWs = wsSend.getOrElse((_: Json) => IO.unit)
@@ -422,7 +427,11 @@ object FlowDagExecutor:
                             userFacing = node.userFacing,
                             // 面板树批（2026-10-29 ①）：触发本 flow 的宿主会话随行——
                             // dag- 行的 parentSessionId 供源（前端派生树认领键）。
-                            callerSessionId = callerSessionId
+                            callerSessionId = callerSessionId,
+                            inheritedProjectRoot = inheritedProjectRoot,
+                            inheritedSessionCwd = inheritedSessionCwd,
+                            inheritedSessionDevice = inheritedSessionDevice,
+                            inheritedProjectBinding = inheritedProjectBinding
                           )
                         }
                       }
@@ -1166,7 +1175,11 @@ object FlowDagExecutor:
     // 面板树批（2026-10-29 ①）：触发本 flow 的宿主会话 id（execute 的
     // callerSessionId 透传）——dag- 会话的 parentSessionId 供源（registry 记录
     // + agentStart 入口帧注入；前端派生树把 dag- 行缩进挂到宿主 delegate 下）。
-    callerSessionId: String = ""
+    callerSessionId: String = "",
+    inheritedProjectRoot: Option[String] = None,
+    inheritedSessionCwd: Option[String] = None,
+    inheritedSessionDevice: Option[String] = None,
+    inheritedProjectBinding: Option[nebflow.shared.project.ProjectBinding] = None
   ): IO[NodeResult] =
     val rawWsSend = wsSend.getOrElse((_: Json) => IO.unit)
     import FlowResultBridge.Failure as FailOutcome
@@ -1216,7 +1229,10 @@ object FlowDagExecutor:
               depth = 1,
               parentRef = parentAgentRef,
               wsSend = routedWsSend,
-              projectRoot = None, // flow 节点沿用 agent 自身 projectRoot（现状一致）
+              projectRoot = inheritedProjectRoot,
+              sessionCwd = inheritedSessionCwd,
+              sessionDevice = inheritedSessionDevice,
+              projectBinding = inheritedProjectBinding,
               safetyMode = "confirm-edits",
               rootSessionId = effectiveRootSessionId,
               initialMessages = initialMessages,

@@ -825,7 +825,16 @@ private[project] trait NodeStarter:
           // 六件未显式带 device 时默认路由到该设备（cwd 注入 = 设备盘 workspace）。
           // None = 本机项目（现状零变化）。
           sessionDevice = sessionDevice,
-          sessionDeviceWorkspace = sessionDeviceWorkspace
+          sessionDeviceWorkspace = sessionDeviceWorkspace,
+          projectBinding = sessionDevice.map(_.trim).filter(_.nonEmpty) match
+            case Some(dev) if !nebflow.shared.project.DeviceSelfMark.isSelfLiteral(dev) =>
+              nebflow.shared.project.ProjectBinding
+                .forDevice(projectName, dev, dev, sessionDeviceWorkspace.getOrElse(workspace))
+                .toOption
+            case _ =>
+              nebflow.shared.project.ProjectBinding
+                .local(projectName, "", projectRoot)
+                .toOption
         )
       )
       // Bridge actor：捕获 Completed/Failed/Cancelled → Deferred（同步 complete，
