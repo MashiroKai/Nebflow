@@ -94,6 +94,49 @@ class WeixinIlinkScanBindSpec extends CatsEffectSuite:
       "POSIX mode readback (the persisted credential must be rw------- on POSIX)"
     )
 
+  test("WSB-PRE0 unconfigured bind flow ensures the sidecar before starting login") {
+    val root = tmpRoot()
+    var ensured = false
+    val gate = Deferred.unsafe[IO, Unit]
+    val sb = new WeixinIlinkScanBind(
+      root,
+      loginFn = opts =>
+        opts.emit(WeixinIlinkScanBind.LoginEvent.Qr(QrUrl, "ABCD-1234", 600)); gate.get.unsafeRunSync(); LoginDone
+      ,
+      ensureSidecar = IO { ensured = true; Right(()) }
+    )
+    for
+      begun <- sb.begin()
+      status <- waitFor(sb, scanIdOf(begun))(stateOf(_) == Some("qr_ready"))
+      _ <- gate.complete(())
+    yield
+      assert(ensured)
+      assertEquals(stateOf(begun), Some("starting"))
+      assertEquals(stateOf(status), Some("qr_ready"))
+  }
+
+  test("WSB-PRE1 sidecar boot failure is surfaced as a readable bind failure before login") {
+    val root = tmpRoot()
+    var loginCalled = false
+    val sb = new WeixinIlinkScanBind(
+      root,
+      loginFn = _ =>
+        loginCalled = true; LoginDone
+      ,
+      ensureSidecar = IO.pure(Left("WeChat login service could not be started; check Node installation."))
+    )
+    for
+      begun <- sb.begin()
+      status <- sb.status(scanIdOf(begun))
+    yield
+      assertEquals(stateOf(begun), Some("failed"))
+      assertEquals(
+        status.flatMap(_.hcursor.get[String]("error").toOption),
+        Some("WeChat login service could not be started; check Node installation.")
+      )
+      assertEquals(loginCalled, false)
+  }
+
   // ───────────────────────── the projection ─────────────────────────
 
   test("WSB-1 begin → qr_ready: url, user code, remaining seconds; never a secret") {
