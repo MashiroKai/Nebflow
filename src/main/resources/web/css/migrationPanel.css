@@ -41,6 +41,17 @@
   }
 }
 
+/* 设置页迁移分组：可键盘操作的 disclosure 行，沿用既有设置行令牌。 */
+.mig-disclosure { width: 100%; text-align: left; }
+.mig-disclosure-title { display: inline-flex; align-items: center; gap: var(--ds-space-2); min-width: 0; }
+.mig-disclosure-title svg { flex: 0 0 auto; }
+.mig-disclosure-summary { margin-left: auto; color: var(--ds-text-muted); font-size: var(--ds-fs-hint); white-space: nowrap; }
+.mig-disclosure[aria-expanded="true"] .set-disclosure-chevron { transform: rotate(90deg); }
+.mig-disclosure-body { overflow: hidden; animation: mig-disclosure-in 180ms ease-out; }
+@keyframes mig-disclosure-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .mig-disclosure-body { animation: none; } }
+@media (max-width: 520px) { .mig-disclosure-summary { font-size: var(--ds-fs-hint); } }
+
 /* 三段容量条 */
 .mig-bar-wrap {
   padding: var(--ds-space-3) var(--set-row-pad-x) var(--ds-space-2);

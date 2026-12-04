@@ -577,7 +577,7 @@ function renderTtlSection() {
     ? state.toolResultTtl : TTL_DEFAULTS;
   const enabled = !!cfg.enabled;
   const rowHtml = (labelKey, hintKey, id, value) => `
-      <div class="cfg-form-group">
+      <div class="cfg-form-group ttl-config-fields">
         <label class="cfg-label" for="${id}">${t(labelKey)}</label>
         <input class="cfg-input" id="${id}" type="number" inputmode="numeric" value="${Number(value)}" ${enabled ? '' : 'disabled'} autocomplete="off">
         <div class="set-row-hint">${t(hintKey)}</div>
@@ -748,7 +748,7 @@ function renderSttSection() {
         control: toggleHTML({ on: enabled, id: 'toggle-stt-enabled', label: t('settings.sttEnabled') }),
         hint: t('settings.sttEnabledHint'),
       })}
-      <div class="cfg-form-group">
+      <div class="cfg-form-group stt-config-fields">
         <label class="cfg-label" for="stt-endpoint">${t('settings.sttEndpoint')}</label>
         <input class="cfg-input" id="stt-endpoint" type="text" value="${escapeHtml(endpoint)}" placeholder="https://api.example.com/v1/audio/transcriptions" autocomplete="off" spellcheck="false" ${enabled ? '' : 'disabled'}>
         <label class="cfg-label" for="stt-model">${t('settings.sttModel')}</label>
