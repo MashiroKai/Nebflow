@@ -80,39 +80,6 @@ class FileLongShotSpec extends CatsEffectSuite:
     FileLongShot.Dedup.reset()
   }
 
-  // ───────────────────────── one-line summarizer ─────────────────────────
-
-  test("FL-6 summarize (md): the first heading line, de-marked, capped at 48 chars") {
-    val dir = tmpDir()
-    val md = dir / "report.md"
-    Files.write(
-      md.toNIO,
-      "\n\n## 存储审计：`dataRoot` 子树与附件链路结论\n\n正文第二段。\n".getBytes("UTF-8")
-    )
-    assertEquals(
-      FileLongShot.summarize(md),
-      Some("存储审计：dataRoot 子树与附件链路结论".take(48)),
-      "first non-blank line, markdown markers stripped"
-    )
-  }
-
-  test("FL-7 summarize (html): the <title> wins; tag-free fallback otherwise") {
-    val dir = tmpDir()
-    val withTitle = dir / "t.html"
-    Files.write(withTitle.toNIO, "<html><head><title>DOSTEL 审计报告</title></head><body>x</body></html>".getBytes("UTF-8"))
-    assertEquals(FileLongShot.summarize(withTitle), Some("DOSTEL 审计报告"))
-    val noTitle = dir / "n.html"
-    Files.write(noTitle.toNIO, "<html><body><p>裸正文一行</p></body></html>".getBytes("UTF-8"))
-    assertEquals(FileLongShot.summarize(noTitle), Some("裸正文一行"), "title-less html falls back to the first text")
-  }
-
-  test("FL-8 summarize: unreadable/empty ⇒ None (the text card omits the line, never fails)") {
-    assertEquals(FileLongShot.summarize(tmpDir() / "gone.md"), None)
-    val empty = tmpDir() / "e.md"
-    Files.write(empty.toNIO, Array.empty[Byte])
-    assertEquals(FileLongShot.summarize(empty), None)
-  }
-
   // ───────────────────────── unavailable carrier + discovery ─────────────────────────
 
   test("FL-9 Unavailable never fakes a shot; NodeShot refuses non-convertible classes without a process") {

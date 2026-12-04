@@ -243,6 +243,25 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       assertEquals(after.get("s1"), None, "the buffer is drained by the flush")
   }
 
+  test(
+    "WO-F2b a message reference card is stripped at the WeChat exit; the surrounding reply and line structure remain"
+  ) {
+    val rec = RecordingSend(okResult)
+    val p = plugin(tmpRoot(), rec.factory)
+    val raw = "引用 {{msg:abcd1234-000001|输入统一令}} 已收到 {{not_a_token}}"
+    for
+      _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> s"<report>$raw</report>".asJson))
+      _ <- p.onAgentEvent("s1", doneEv("s1"))
+      calls <- rec.calls.get
+    yield
+      assertEquals(calls.map(_._2), List("引用  已收到 {{not_a_token}}"))
+      assert(
+        !calls.head._2.contains("{{msg:") && !calls.head._2.contains("输入统一令}}"),
+        "the full msg reference marker, including its braces, does not reach WeChat"
+      )
+  }
+
   test("WO-F2 the outbound copy is de-marked-up (toPlain) — the in-session original is never rewritten") {
     val rec = RecordingSend(okResult)
     val p = plugin(tmpRoot(), rec.factory)
@@ -657,7 +676,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       assertEquals(
         mediaCalls,
         List(("wx_alice", WeixinOutboundAdapter.WeixinMedia.image(img.toString))),
-        "ONE media send, to the bound sender, the payload's resolved path"
+        "ONE media send, to the bound sender, the payload's resolved path — image_path, not file_path"
       )
       assertEquals(calls, List(("wx_alice", "图好了")), "the text reply is never suppressed (additive rich leg)")
       assertEquals(rich.get("s1"), None, "the memory is drained by the flush")
@@ -788,7 +807,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       calls.update(_ + 1) *> lastInput.set(file.toString).as(result)
 
   test(
-    "WO-W1 an md product converts to ONE long-shot PNG on image_path + the original-path note; the file leg is gone"
+    "WO-W1 an md product rides the FILE leg first (file_path) and the long-shot only as an ADD-ON image"
   ) {
     nebflow.social.outbound.FileLongShot.Dedup.reset()
     val md = tmpRoot() / "report.md"
@@ -808,23 +827,22 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       shotCalls <- longshot.calls.get
       shotInput <- longshot.lastInput.get
     yield
-      assertEquals(shotCalls, 1, "the conversion seam is consulted exactly once")
-      assertEquals(shotInput, md.toString, "the seam receives the ORIGINAL md")
       assertEquals(
         mediaCalls.map(_._2),
-        List(WeixinOutboundAdapter.WeixinMedia.image(png.toString)),
-        "ONE image send of the converted PNG — no file_path send (the file-first face is retired)"
+        List(
+          WeixinOutboundAdapter.WeixinMedia.file(md.toString),
+          WeixinOutboundAdapter.WeixinMedia.image(png.toString)
+        ),
+        "文件本体先走 file_path；长图只作附加预览（2026-12-03 口径）"
       )
-      assertEquals(
-        calls,
-        List(("wx_alice", nebflow.social.outbound.RichDegrade.originalNote(md))),
-        "the companion note carries the original path"
-      )
+      assertEquals(calls, Nil, "本体已在手：不再有原件路径伴行注")
+      assertEquals(shotCalls, 1, "the preview seam is consulted once — after the file")
+      assertEquals(shotInput, md.toString, "the seam receives the ORIGINAL md")
       assert(nebflow.social.outbound.FileLongShot.Dedup.size >= 1, "a successful push records the dedup key")
     end for
   }
 
-  test("WO-W2 an html product takes the SAME long-shot leg (2026-10-20 ruling supersedes file-first)") {
+  test("WO-W2 an html product takes the SAME file-first leg (the long-shot is an add-on for every convertible class)") {
     nebflow.social.outbound.FileLongShot.Dedup.reset()
     val html = tmpRoot() / "diagram.html"
     os.write(html, "<html><body>diagram</body></html>", createFolders = true)
@@ -843,8 +861,11 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       assertEquals(shotInput, html.toString, "the seam receives the ORIGINAL html")
       assertEquals(
         mediaCalls.map(_._2),
-        List(WeixinOutboundAdapter.WeixinMedia.image(png.toString)),
-        "the converted PNG on image_path; the original NEVER rides file_path"
+        List(
+          WeixinOutboundAdapter.WeixinMedia.file(html.toString),
+          WeixinOutboundAdapter.WeixinMedia.image(png.toString)
+        ),
+        "the original rides file_path; the converted PNG is only the preview"
       )
   }
 
@@ -868,18 +889,21 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       calls <- rec.calls.get
       shotCalls <- longshot.calls.get
     yield
-      assertEquals(shotCalls, 1, "the duplicate never reaches the converter (dedup gates BEFORE conversion)")
-      assertEquals(mediaCalls.size, 1, "exactly ONE media send across both turns")
-      assertEquals(calls.size, 1, "exactly ONE note across both turns")
+      assertEquals(shotCalls, 1, "the duplicate never reaches the converter (dedup gates BEFORE any send)")
+      assertEquals(mediaCalls.size, 2, "exactly ONE file send + ONE preview across both turns")
+      assertEquals(calls, Nil, "no companion/degrade text either")
   }
 
-  test("WO-W4 a FAILED conversion degrades to the 「文件名+路径+摘要」text card; the turn text is intact") {
+  // WO-W4 = 作者 2026-12-03 12:58 实况同形：转换件不可用。旧口径只发一张
+  // `[未转图]` 文本卡（且当日 sidecar 不可达 ⇒ 连它都没到）；本批要求「仍然把
+  // 文件发出去」——文件腿成功、附加预览跳过、零占位卡。
+  test("WO-W4 a FAILED conversion STILL SENDS THE FILE (file_path) and puts out NO [未转图] card") {
     nebflow.social.outbound.FileLongShot.Dedup.reset()
     val md = tmpRoot() / "audit.md"
     os.write(md, "# 存储审计\n\n结论先行的报告。", createFolders = true)
     val rec = RecordingSend(okResult)
     val media = RecordingMedia(okResult)
-    val p = plugin(tmpRoot(), rec.factory, media.factory) // longshot defaults Unavailable ⇒ conversion fails
+    val p = plugin(tmpRoot(), rec.factory, media.factory) // longshot defaults Unavailable ⇒ preview skipped
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("file", md))))
@@ -888,17 +912,18 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       mediaCalls <- media.calls.get
       calls <- rec.calls.get
     yield
-      assertEquals(mediaCalls, Nil, "a failed conversion sends no media")
-      assertEquals(calls.size, 2, "the text card AND the turn text both go out")
-      assertEquals(calls.head._2, "正文照发", "the turn text goes FIRST (媒体合并批: 文字先行)")
-      val card = calls(1)._2
-      assert(card.startsWith(nebflow.social.outbound.RichDegrade.UnconvertedPrefix), s"machine-matchable card: $card")
-      assert(card.contains("audit.md") && card.contains(md.toString), s"file name + local path: $card")
-      assert(card.contains("存储审计"), s"the one-line summary: $card")
+      assertEquals(
+        mediaCalls.map(_._2),
+        List(WeixinOutboundAdapter.WeixinMedia.file(md.toString)),
+        "the FILE ITSELF goes out on file_path — this is the batch's whole point"
+      )
+      assertEquals(calls.map(_._2), List("正文照发"), "only the turn text — no [未转图] text card")
     end for
   }
 
-  test("WO-W5 a FAILED image send does NOT record dedup: the next Pop of the same file retries") {
+  // 负控：附加预览发送失败 ≠ 交付失败。本体已送达 ⇒ 落账、无用户可见噪音、
+  // 重复 Pop 被抑制（旧口径下长图就是主腿，失败就不落账、下次重推）。
+  test("WO-W5 a FAILED preview image is log-only: the file was delivered, dedup recorded, repeat Pop suppressed") {
     nebflow.social.outbound.FileLongShot.Dedup.reset()
     val md = tmpRoot() / "report.md"
     os.write(md, "# 报告\n", createFolders = true)
@@ -911,16 +936,15 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("file", md))))
-      _ <- p.onAgentEvent("s1", doneEv("s1")) // first push: image send FAILS
+      _ <- p.onAgentEvent("s1", doneEv("s1")) // first push: file OK, preview image FAILS
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("file", md))))
-      _ <- p.onAgentEvent("s1", doneEv("s1")) // second Pop: must RETRY, not suppress
+      _ <- p.onAgentEvent("s1", doneEv("s1")) // second Pop: suppressed (本体已交付)
       mediaCalls <- media.calls.get
       calls <- rec.calls.get
     yield
-      assertEquals(mediaCalls.size, 2, "the failed first push left no dedup record ⇒ the retry goes out")
-      assertEquals(calls.size, 2, "two degrade notices ([图片发送失败]) and NO note (nothing succeeded)")
-      assert(calls.head._2.startsWith("[图片发送失败 code=502]"), s"the notice names the failure: ${calls.head._2}")
-      assert(nebflow.social.outbound.FileLongShot.Dedup.size == 0, "a failed push never records dedup")
+      assertEquals(mediaCalls.size, 2, "one file send + one FAILED preview attempt — the retry never re-sends")
+      assertEquals(calls, Nil, "the preview failure puts out no visible text")
+      assert(nebflow.social.outbound.FileLongShot.Dedup.size == 1, "the delivered FILE records dedup")
   }
 
   // ───── pop-file-leg batch: 文件腿直推（2026-10-21 作者令「pop 把这个文件发给
@@ -1042,6 +1066,8 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       assertEquals(mediaCalls.size, 2, "the failed push left no dedup record ⇒ the retry goes out")
       assertEquals(calls.size, 2, "two 保底 notices ([文件…发送失败]), no companion note")
       assert(calls.head._2.startsWith("[文件「bundle.zip」发送失败 code=502]"), s"the notice: ${calls.head._2}")
+      assert(calls.head._2.contains("https://link.mystand.space"), calls.head._2)
+      assert(calls.head._2.contains("本会话文件卡片下载原件"), calls.head._2)
       assert(nebflow.social.outbound.FileLongShot.Dedup.size == 0, "a failed push never records dedup")
   }
 
