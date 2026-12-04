@@ -1265,19 +1265,16 @@ private[neblink] final class RelayFrameSender(
     sendWithLaneBlocking(text, isTunnelControl = true)
 
   /**
-   * 车道体（假死座位批 2026-12-03 ④ 拆出面）：控制帧整帧一次获取；**业务大帧**
-   * （超 [[fragmentChars]]）改按片循环——每片独立获取车道，片间锁与 JDK 单发位
-   * 同时释放，pong/ping 的车道等待因此在片边界可插队（上界从「整帧写完」收紧为
-   * 「一片写完」，见构造参数 fragmentChars 注）。UTF-16 代理对边界不劈开。
+   * 车道体：每条业务/控制 JSON 帧始终整帧一次入线（`last = true`）。
+   * 不可在 `sendText(part, false)` 与 `sendText(part, true)` 之间释放公平锁让其他
+   * `sendText`（如 `pong`/`ping`/其他帧）插队：RFC 6455 与 JDK `WebSocket` 严禁在
+   * 未闭合 `TEXT(FIN=0)` 分片中间插入另一条 `TEXT` 帧，否则会把插队帧拼进前一片并把
+   * 下一片变成半截 JSON（2026-12-04 线上 `unknown variant body_frame` / `seq violation`
+   * 根因）。片界让位由应用层 `BodyChunkBytes` / `WsShardBytes`（默认 44 KiB raw →
+   * ~60 KiB JSON）保证。
    */
   private def sendWithLaneBlocking(text: String, isTunnelControl: Boolean): Unit =
-    if !isTunnelControl && text.length > fragmentChars then
-      val parts = RelayFrameSender.splitAtCodePointBoundary(text, fragmentChars)
-      var i = 0
-      while i < parts.length do
-        sendSingleLane(parts(i), isTunnelControl = false, last = i == parts.length - 1)
-        i += 1
-    else sendSingleLane(text, isTunnelControl, last = true)
+    sendSingleLane(text, isTunnelControl, last = true)
 
   /** 一片（或整帧）的车道获取与发送：既有 2026-10-26 双车道让位体原样保留。 */
   private def sendSingleLane(text: String, isTunnelControl: Boolean, last: Boolean): Unit =
@@ -1457,7 +1454,7 @@ object RelayFrameSender:
    * 语义余量：body 尾帧（<256KiB 的 more=false 终结帧）若落控制车道无害
    * （小帧插队只轻微延迟他流；同流顺序由单 fiber 逐帧等完成保证，见类注）。
    */
-  val ControlLaneMaxChars: Int = 64 * 1024
+  val ControlLaneMaxChars: Int = 16 * 1024
 
   /**
    * 连续控制让位信用上限（非契约实现常量）：控制车道连续放行这么多个之后，
@@ -1589,7 +1586,7 @@ end RelayPongWriter
 private[neblink] object PortalTunnelBridge:
 
   /** Non-contract implementation constants (contract section 4 values are placeholders pending T-1). */
-  val BodyChunkBytes: Int = 256 * 1024
+  val BodyChunkBytes: Int = 44 * 1024
   val BodyQueueSlots: Int = 64
   val LocalConnectTimeoutSec: Int = 10
   val LocalSendTimeoutSec: Int = 5
@@ -1627,7 +1624,7 @@ private[neblink] object PortalTunnelBridge:
    */
   val WsShardBytes: Int =
     val raw = sys.env.get("NEBLINK_WS_SHARD_BYTES").map(_.trim).filter(_.nonEmpty).flatMap(_.toIntOption)
-    val picked = raw.getOrElse(256 * 1024)
+    val picked = raw.getOrElse(44 * 1024)
     math.max(1024, math.min(picked, MaxWsMessageBytes))
 
   /**
