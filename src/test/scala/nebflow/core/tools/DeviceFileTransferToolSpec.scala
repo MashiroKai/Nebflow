@@ -124,4 +124,14 @@ class DeviceFileTransferToolSpec extends CatsEffectSuite:
     out.fold(err => assert(err.message.contains("fail, overwrite, autoRename")), r => fail(s"expected refusal, got $r"))
   }
 
+  test("description and inputSchema expose timeout and auto-background semantics") {
+    val props = tool.inputSchema("properties").flatMap(_.asObject).getOrElse(fail("missing properties"))
+    assert(props.contains("timeout"), "inputSchema must expose optional timeout parameter")
+    assert(tool.description.contains("foreground wait budget"), "description must document foreground wait budget")
+    assert(
+      tool.description.contains("status` and `cancel` never auto-background"),
+      "description must document status/cancel non-backgrounding"
+    )
+  }
+
 end DeviceFileTransferToolSpec
