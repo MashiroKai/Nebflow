@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "change": "channel-file-card",
+  "mappings": [
+    {
+      "requirement": "CFC-REQ-001",
+      "scenario": "CFC-SCN-001",
+      "implementation": ["src/main/scala/nebflow/social/outbound/RichFeishuAdapter.scala", "src/main/scala/nebflow/social/WeixinIlinkBridgePlugin.scala"],
+      "tests": [
+        {"path": "src/test/scala/nebflow/social/outbound/RichOutboundSpec.scala", "name": "W-3 a FAILED conversion STILL SENDS THE FILE (the 12-03 incident shape): no [未转图] card at all"},
+        {"path": "src/test/scala/nebflow/social/WeixinOutboundSpec.scala", "name": "WO-W4 a FAILED conversion STILL SENDS THE FILE (file_path) and puts out NO [未转图] card"}
+      ]
+    },
+    {
+      "requirement": "CFC-REQ-001",
+      "scenario": "CFC-SCN-002",
+      "implementation": ["src/main/scala/nebflow/social/outbound/RichFeishuAdapter.scala", "src/main/scala/nebflow/social/WeixinIlinkBridgePlugin.scala"],
+      "tests": [
+        {"path": "src/test/scala/nebflow/social/outbound/RichOutboundSpec.scala", "name": "R-3 an image product is sent with its REAL bytes and the renderer is NOT invoked"},
+        {"path": "src/test/scala/nebflow/social/WeixinOutboundSpec.scala", "name": "WO-R1 a Pop IMAGE product remembered on toolEnd flushes ONE media send on done (image_path); the text reply is intact"}
+      ]
+    },
+    {
+      "requirement": "CFC-REQ-001",
+      "scenario": "CFC-SCN-003",
+      "implementation": ["src/main/scala/nebflow/social/outbound/RichFeishuAdapter.scala", "src/main/scala/nebflow/social/WeixinIlinkBridgePlugin.scala"],
+      "tests": [
+        {"path": "src/test/scala/nebflow/social/outbound/RichOutboundSpec.scala", "name": "W-3c NEGATIVE CONTROL: a REFUSED file upload degrades visibly and sends NO preview image"},
+        {"path": "src/test/scala/nebflow/social/WeixinOutboundSpec.scala", "name": "WO-W9 an OVERSIZE file never attempts the send: [文件过大] text card + console guidance, dedup records"}
+      ]
+    },
+    {
+      "requirement": "CFC-REQ-002",
+      "scenario": "CFC-SCN-004",
+      "implementation": ["src/main/scala/nebflow/social/outbound/OutboundText.scala", "src/main/scala/nebflow/social/FeishuBridgePlugin.scala"],
+      "tests": [
+        {"path": "src/test/scala/nebflow/social/FeishuBridgePluginSpec.scala", "name": "FB-R6b a message reference card is removed at Feishu egress without disturbing line breaks or surrounding text"}
+      ]
+    },
+    {
+      "requirement": "CFC-REQ-002",
+      "scenario": "CFC-SCN-005",
+      "implementation": ["src/main/scala/nebflow/social/outbound/OutboundText.scala", "src/main/scala/nebflow/social/WeixinIlinkBridgePlugin.scala"],
+      "tests": [
+        {"path": "src/test/scala/nebflow/social/WeixinOutboundSpec.scala", "name": "WO-F2b a message reference card is stripped at the WeChat exit; the surrounding reply and line structure remain"}
+      ]
+    },
+    {
+      "requirement": "CFC-REQ-002",
+      "scenario": "CFC-SCN-006",
+      "implementation": ["src/main/scala/nebflow/core/msgtokens/MsgTokenRegistry.scala", "src/main/scala/nebflow/gateway/ConsoleQuoteResolver.scala"],
+      "tests": [
+        {"path": "src/test/scala/nebflow/gateway/ConsoleQuoteResolverSpec.scala", "name": "channel-only token stripping does not affect console quote resolution of a real minted card"},
+        {"path": "src/test/scala/nebflow/core/msgtokens/MsgTokenRegistrySpec.scala", "name": "全链：铸牌 → reminder 反查含牌 → 派发文本引牌 → 消解展开为全文"}
+      ]
+    },
+    {
+      "requirement": "CFC-REQ-001",
+      "scenario": "CFC-SCN-007",
+      "implementation": ["src/main/scala/nebflow/social/outbound/RichPlanner.scala", "src/main/scala/nebflow/social/outbound/RichFeishuAdapter.scala", "src/main/scala/nebflow/social/WeixinIlinkBridgePlugin.scala"],
+      "tests": [
+        {"path": "src/test/scala/nebflow/social/outbound/RichOutboundSpec.scala", "name": "R-7a a refused original upload reports the channel reason and mobile console retrieval path"},
+        {"path": "src/test/scala/nebflow/social/WeixinOutboundSpec.scala", "name": "WO-W10 a FAILED file send does NOT record dedup: the next Pop of the same file retries"}
+      ]
+    }
+  ]
+}

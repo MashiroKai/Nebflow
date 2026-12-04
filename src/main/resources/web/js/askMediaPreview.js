@@ -213,7 +213,6 @@ export function buildAskMediaGroup(items) {
   const stack = buildMediaStack(list, {
     onOpen: (item, idx) => openMediaLightbox(item, list, idx),
     cornerFor: () => null,
-    disableSwipe: true,
     hideCardFavorite: true,
   });
   stack.classList.add('option-media-stack');

@@ -452,7 +452,7 @@ object WeixinSidecarSupervisor:
   // ───────────────── resolution (arm-time config) ─────────────────
 
   /** Upward walk ≤6 levels for `<start>/tools/weixin-sidecar/shim.mjs` — the
-    * same rule as `WebPageShot.findScriptUpward` (private to `outbound`, so
+    * same bounded upward-walk rule used by the old webshot helper (private to `outbound`, so
     * replicated here verbatim, root-bounded, never crossing the FS root). */
   def resolveShimScript(starts: os.Path*): Option[os.Path] =
     val rel = os.rel / "tools" / "weixin-sidecar" / "shim.mjs"

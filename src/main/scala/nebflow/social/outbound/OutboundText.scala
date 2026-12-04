@@ -32,6 +32,51 @@ object OutboundText:
   val markers: List[String] =
     List("`", "*", "~~", "# ", "> ", "```", "_", "__")
 
+  // ── 双花括号模板标记（channel-file-and-card batch, 2026-12-03）────────────
+  //
+  // 作者实况（2026-12-03 13:05）：「message 引用块（双花括号包裹、以 msg: 开头、
+  // 竖线后带短名的标记）要从飞书和微信的文本里剔除」。引用卡牌是**控制台渲染
+  // 面**的语法，渠道（飞书/微信）渲染不了 ⇒ 出站文本里它是纯噪音。
+  //
+  // 剔除发生在渠道文本转换这一层（[[toPlain]]，飞书 [[nebflow.social.FeishuBridgePlugin]]
+  // 的 replyWhenAllowed 与微信桥的 deliverText / 回合文本腿共用的唯一出口），
+  // 会话内原文与控制台面板零改动——面板照旧把牌渲染成可点开的引用卡。
+  //
+  // 同一类可能从任务/agent 正文逸出的模板只列常见可执行标记：浏览器接管牌、
+  // 动态模板变量、根 agent 名与协作同步句。未知 `{...}` 内容不是模板，不修改。
+  // 单独圈出两种代码区域：其中的牌面、花括号均为正文，不参与剔除。
+  private val CodeRegion = "(?s)```.*?```|`[^`]*`".r
+  private val QuoteBlock = "(?s)\\[引用 · [^\\n]*\\].*?\\[引用结束 · [^\\n]*\\]".r
+  private val QuoteDiagnostic = "(?s)\\[引用未能解析：.*?\\]\\s*原因：(?:.*?请让发送方.*?(?:重写|修正)[。！？]?|[^\\n]*)".r
+  private val QuoteMarker = "(?s)\\[引用未能解析：(?:.*?请让发送方.*?(?:重写|修正)[。！？]?|[^\\n]*)".r
+
+  private val TemplateToken =
+    """\{\{(?:msg:.*?|takeover:[^{}\n]*|(?:item|index|len|agent_display_name|collab_sync_line))\}\}""".r
+
+  /** Remove channel-only quote artifacts and known template tokens outside code. */
+  def stripTemplateTokens(s: String): String =
+    val code = scala.collection.mutable.ListBuffer.empty[String]
+    val protectedText = CodeRegion.replaceAllIn(
+      s,
+      m =>
+        val token = s"\u0000CODE${code.size}\u0000"
+        code += m.matched
+        java.util.regex.Matcher.quoteReplacement(token)
+    )
+    var out = QuoteBlock.replaceAllIn(protectedText, "")
+    out = QuoteDiagnostic.replaceAllIn(out, "")
+    out = QuoteMarker.replaceAllIn(out, "")
+    out = TemplateToken.replaceAllIn(out, "")
+    out = out
+      .replaceAll("[ \\t]+([，。；：！？、,.!?;:])", "$1")
+      .replaceAll("([，。；：！？、,.!?;:])[ \\t]*([，。；：！？、,.!?;:])", "$1")
+      .replaceAll("(?m)^[ \\t]+|[ \\t]+$", "")
+      .replaceAll("\\n{3,}", "\n\n")
+      .replaceAll("\\A[ \\t]*\\n+|\\n+[ \\t]*\\z", "")
+    code.zipWithIndex.foldLeft(out) { case (text, (value, index)) =>
+      text.replace(s"\u0000CODE$index\u0000", value)
+    }
+
   /**
    * Convert one markdown-ish line/block into Feishu-visible plain text.
    *
@@ -45,7 +90,7 @@ object OutboundText:
    *   4. image syntax is unwrapped to its alt text when it survived step 0.
    */
   def toPlain(md: String): String =
-    val withLinks = unwrapLinks(md)
+    val withLinks = unwrapLinks(stripTemplateTokens(md))
     val lines = withLinks.split("\n", -1).toList
     // Fenced blocks are handled LINE-WISE, before any inline reshaping: a fence
     // line is dropped, and the code between fences is passed through untouched

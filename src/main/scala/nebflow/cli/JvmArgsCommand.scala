@@ -39,10 +39,14 @@ object JvmArgsCommand extends CliCommand:
           JvmHeapPlan.physicalMemoryMb,
           free
         )
+        val dumpDirWithSep = dumpDir.toString + java.io.File.separator
         val pathArgs =
-          if plan.heapDumpOnOom then JvmHeapPlan.dumpArgs(dumpDir.toString + java.io.File.separator)
+          if plan.heapDumpOnOom then JvmHeapPlan.dumpArgs(dumpDirWithSep)
           else Nil
-        val args = plan.args ++ pathArgs
+        val errArgs =
+          if JvmHeapPlan.hasErrorFileArg(inherited) then Nil
+          else JvmHeapPlan.errorFileArgs(dumpDirWithSep)
+        val args = plan.args ++ pathArgs ++ errArgs
         if ctx.json then
           CliResult.Json(
             io.circe.Json.obj(
