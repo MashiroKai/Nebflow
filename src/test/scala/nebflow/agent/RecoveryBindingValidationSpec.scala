@@ -31,7 +31,14 @@ class RecoveryBindingValidationSpec extends CatsEffectSuite:
   override def munitIOTimeout: FiniteDuration = 60.seconds
 
   private def withIsolatedResources(
-    body: (os.Path, ActorSystem, SharedResources, SubAgentTaskStore, SessionStore, Ref[IO, List[AgentCommand.ExternalEvent]]) => IO[Unit]
+    body: (
+      os.Path,
+      ActorSystem,
+      SharedResources,
+      SubAgentTaskStore,
+      SessionStore,
+      Ref[IO, List[AgentCommand.ExternalEvent]]
+    ) => IO[Unit]
   ): IO[Unit] =
     val originalRoot = PathUtil.dataRoot
     IO(os.Path(Files.createTempDirectory("test-recovery-binding-"))).flatMap { tempRoot =>
@@ -53,45 +60,44 @@ class RecoveryBindingValidationSpec extends CatsEffectSuite:
           fs2.Stream.empty
 
       val run = ProjectRuntimeRegistry.clear *>
-        ActorSystem.resource("test-recovery-binding").both(Dispatcher.parallel[IO]).use {
-          case (system, dispatcher) =>
-            val eventsRef = Ref.unsafe[IO, List[AgentCommand.ExternalEvent]](Nil)
-            lazy val rootCapture: Behavior[AgentCommand] = Behaviors.receiveMessage {
-              case ev: AgentCommand.ExternalEvent => eventsRef.update(_ :+ ev).as(rootCapture)
-              case _ => IO.pure(rootCapture)
-            }
-            for
-              thinkingRef <- Ref.of[IO, ThinkingConfig](ThinkingConfig())
-              modelOverrides <- Ref.of[IO, Map[String, ModelCandidate]](Map.empty)
-              voiceMuted <- Ref.of[IO, Boolean](false)
-              fileLocks <- FileLockManager.create
-              resources = SharedResources(
-                llm = llm,
-                dispatcher = dispatcher,
-                sessionStore = sessionStore,
-                projectRoot = tempRoot,
-                thinkingConfigRef = thinkingRef,
-                rateLimiter = null,
-                fileChangeTracker = null,
-                contextWindow = 100_000,
-                agentLibrary = null,
-                taskStore = FileTaskStore,
-                historyArchiver = HistoryArchiver.fileSystem(tempRoot / "archives"),
-                fileLockManager = fileLocks,
-                sessionModelOverrides = modelOverrides,
-                providerRegistry = null,
-                healthMonitor = null,
-                actorSystem = system,
-                subAgentTaskStore = store,
-                voiceMutedRef = voiceMuted
-              )
-              _ <- sessionStore.saveMessagesForSession("root-sid", List(Message(MessageRole.User, Left("init"))))
-              rootRef <- system.spawn(rootCapture, "root-session")
-              _ <- resources.agentRegistry.update(
-                _ + ("root-sid" -> AgentRecord("root-sid", rootRef, AgentKind.Root, "root-sid"))
-              )
-              _ <- body(tempRoot, system, resources, store, sessionStore, eventsRef)
-            yield ()
+        ActorSystem.resource("test-recovery-binding").both(Dispatcher.parallel[IO]).use { case (system, dispatcher) =>
+          val eventsRef = Ref.unsafe[IO, List[AgentCommand.ExternalEvent]](Nil)
+          lazy val rootCapture: Behavior[AgentCommand] = Behaviors.receiveMessage {
+            case ev: AgentCommand.ExternalEvent => eventsRef.update(_ :+ ev).as(rootCapture)
+            case _ => IO.pure(rootCapture)
+          }
+          for
+            thinkingRef <- Ref.of[IO, ThinkingConfig](ThinkingConfig())
+            modelOverrides <- Ref.of[IO, Map[String, ModelCandidate]](Map.empty)
+            voiceMuted <- Ref.of[IO, Boolean](false)
+            fileLocks <- FileLockManager.create
+            resources = SharedResources(
+              llm = llm,
+              dispatcher = dispatcher,
+              sessionStore = sessionStore,
+              projectRoot = tempRoot,
+              thinkingConfigRef = thinkingRef,
+              rateLimiter = null,
+              fileChangeTracker = null,
+              contextWindow = 100_000,
+              agentLibrary = null,
+              taskStore = FileTaskStore,
+              historyArchiver = HistoryArchiver.fileSystem(tempRoot / "archives"),
+              fileLockManager = fileLocks,
+              sessionModelOverrides = modelOverrides,
+              providerRegistry = null,
+              healthMonitor = null,
+              actorSystem = system,
+              subAgentTaskStore = store,
+              voiceMutedRef = voiceMuted
+            )
+            _ <- sessionStore.saveMessagesForSession("root-sid", List(Message(MessageRole.User, Left("init"))))
+            rootRef <- system.spawn(rootCapture, "root-session")
+            _ <- resources.agentRegistry.update(
+              _ + ("root-sid" -> AgentRecord("root-sid", rootRef, AgentKind.Root, "root-sid"))
+            )
+            _ <- body(tempRoot, system, resources, store, sessionStore, eventsRef)
+          yield ()
         }
 
       run.guarantee(
