@@ -151,7 +151,18 @@ final class FeishuBridgePlugin(
    * instance-role demotion return — completes. Production default; offline
    * specs pin a small value for a deterministic timeout arm.
    */
-  drainBoundMillis: Long = FeishuBridgePlugin.DrainBoundMillis
+  drainBoundMillis: Long = FeishuBridgePlugin.DrainBoundMillis,
+  /**
+   * (feishu-guard 批, #4023) 长连接健康探测节拍（毫秒）。生产 = 5 分钟；
+   * 离线 spec 钉成十几毫秒以便在测试里直接观测到重建动作。
+   */
+  healthProbeIntervalMillis: Long = FeishuBridgePlugin.HealthProbeIntervalMillis,
+  /**
+   * (feishu-guard 批, #4023) 「静默即半死」阈值（毫秒）：`long connection up`
+   * 之后连续这么久没有任何入站事件 ⇒ 判定 ws 半死并重建连接。生产 = 30 分钟；
+   * spec 钉 0 让「静默」立即可判。
+   */
+  healthProbeSilenceMillis: Long = FeishuBridgePlugin.SilenceReconnectMillis
 ) extends BridgePlugin:
 
   private val logger = NebflowLogger.forName("nebflow.social.feishu-bridge")
@@ -283,6 +294,26 @@ final class FeishuBridgePlugin(
   private[social] val ctxRef = cats.effect.Ref.unsafe[IO, Option[BridgeContext]](None)
   @volatile private var listener: Option[FeishuChannel.Listener] = None
   @volatile private var creds: Option[FeishuCredentials.Credential] = pinnedCreds
+  /**
+   * (feishu-guard 批, #4023) 最近一次 [[FeishuBridgePlugin.sync]] 触发的指纹守卫
+   * 判定词 —— `match` / `mismatch` / `unknown`，由 [[FeishuBridgePlugin.guardFingerprint]]
+   * 在执行期写下（不含任何凭据值，只留判定词）。
+   *
+   * 它是「守卫看到了什么」的唯一落点：2026-12-04 的现场缺陷正是启动期急求值给出
+   * `unknown`、而运行期探针面答 `match` —— 没有这个字段，守卫的时机只能靠翻日志。
+   */
+  @volatile private[social] var guardVerdict: Option[String] = None
+  /**
+   * (feishu-guard 批, #4023) 长连接健康面的时钟：`connUpSince` = 当前这条 ws 是
+   * 何时建立/重建的，`lastInboundAt` = 最近一次入站回调的时间（任何入站都算，
+   * 包括被 allowlist/路由丢掉的 —— 「连上了但一条都没来」才是半死的判据）。
+   */
+  @volatile private var connUpSince: Long = 0L
+  @volatile private var lastInboundAt: Long = 0L
+
+  /** 健康探测 fiber 的取消动作（start 起来，stop 取走并执行）。 */
+  private val watchdog =
+    new java.util.concurrent.atomic.AtomicReference[Option[IO[Unit]]](None)
   @volatile private var region: String = "feishu" // hardcoded default (lark hidden, author 2026-09-25 ④)
   /**
    * Double-start guard: boot-time sync AND `startAll` both call start — the
@@ -355,14 +386,86 @@ final class FeishuBridgePlugin(
                 if stopped
                     .get() || generation.get() != gen || !InstanceRoleStore.allowsSocialChannels(root, readBinding)
                 then logger.info("feishu bridge: start aborted after demotion/stop before listener open")
-                else IO(connectSeam.fold(openListener(ctx, c, gen))(_()))
+                // feishu-guard 批（#4023）：seam 臂=「握手成功的替身」，凭据与
+                // openListener 的成功臂同样在此刻发布到 `creds` 面 —— 否则离线 spec
+                // 里「凭据只在 start 期间才就绪」这一现场条件无法复现，守卫的时机
+                // 缺陷也就无从判红。
+                else
+                  IO(connectSeam.fold(openListener(ctx, c, gen)) { f =>
+                    creds = Some(c)
+                    connUpSince = System.currentTimeMillis()
+                    f()
+                  })
               case Left(reason) =>
                 logger.error(
                   s"feishu bridge: no usable credential — registered but unconnected ($reason)"
                 )
+            // (feishu-guard 批, #4023) 健康探测腿：起一个后台节拍，见 [[healthTick]]。
+            _ <- startWatchdog
           yield ()
         body.handleErrorWith(e => logger.error(s"feishu bridge: start failed: ${e.getClass.getSimpleName}")) *>
           IO(if listener.isEmpty then starting.set(false)) // failed start ⇒ a later sync may retry
+    }
+
+  // ─────────────── long-connection health probe (feishu-guard 批, #4023) ───────────────
+  /**
+   * 起健康探测 fiber：每 [[healthProbeIntervalMillis]] 判一次「连上了但一条事件都没来」。
+   *
+   * 2026-12-04 现场：`18:06:46` 的连接报 `long connection up`，此后 5 小时 30 分
+   * 零入站事件（连一条 `late/demoted inbound callback dropped` 都没有 ⇒ SDK 根本没回调）；
+   * `23:38:23` 引擎重启重建 ws 后，`00:24` 的事件立刻到达并 autoBind 成功。同一个
+   * app_id、同一份凭据、同一个会话 —— 变量只有「连接是不是新开的」。半死 ws 不会
+   * 自己报错，唯一可观测事实是事件缺席，所以判据只能是静默时长，动作只能是重建。
+   */
+  private def startWatchdog: IO[Unit] =
+    (IO.sleep(healthProbeIntervalMillis) *> IO.defer(healthTick)).foreverM
+      .start
+      .flatMap(f => IO(watchdog.set(Some(f.cancel))))
+
+  /** 一次健康探测。生产由 [[startWatchdog]] 驱动；spec 直接调用以获得确定性。 */
+  private[social] def healthTick: IO[Unit] =
+    IO {
+      if stopped.get() || connUpSince <= 0L then None
+      else
+        val silent = System.currentTimeMillis() - math.max(connUpSince, lastInboundAt)
+        if silent >= healthProbeSilenceMillis then Some(silent) else None
+    }.flatMap {
+      case Some(silent) => rebuildSilent(silent)
+      case None => IO.unit
+    }
+
+  private def rebuildSilent(silentMillis: Long): IO[Unit] =
+    logger.warn(
+      s"feishu bridge: long connection silent for ${silentMillis / 1000L}s after 'up' — rebuilding (a ws that answers 'up' but delivers no events is half-dead; 2026-12-04 field shape)"
+    ) *> reconnect
+
+  /**
+   * 丢旧 socket、重新解析凭据、重开一条连接。**不**占用 generation（不是 stop，
+   * 旧连接上已在飞的入站回调仍按同一代作数）；时钟在重开前先重置，因此一次失败
+   * 的重开只会在下一个阈值后再试一次，不会每个节拍都刷日志/刷握手。
+   */
+  private def reconnect: IO[Unit] =
+    ctxRef.get.flatMap {
+      case None => IO.unit // never started: nothing to judge
+      case Some(ctx) =>
+        for
+          _ <- IO {
+            try listener.foreach(_.stop())
+            catch case _: Exception => () // Listener.stop is idempotent and contained
+            listener = None
+            connUpSince = System.currentTimeMillis()
+            lastInboundAt = 0L
+          }
+          resolved <- IO.blocking(FeishuCredentials.resolve(root))
+          _ <- resolved match
+            case Right(c) =>
+              IO(connectSeam.fold(openListener(ctx, c, generation.get())) { f =>
+                creds = Some(c)
+                f()
+              })
+            case Left(reason) =>
+              logger.error(s"feishu bridge: reconnect skipped — no usable credential ($reason)")
+        yield ()
     }
 
   /**
@@ -398,7 +501,9 @@ final class FeishuBridgePlugin(
    * reported as success).
    */
   val stop: IO[Unit] =
-    IO {
+    // (feishu-guard 批, #4023) 先摘健康探测 fiber：它读 connUpSince/listener，
+    // 必须在关停动作之前停住，否则重建可能与 stop 抢同一条 socket。
+    IO(watchdog.getAndSet(None)).flatMap(_.fold(IO.unit)(identity)) *> IO {
       stopped.set(true)
       generation.incrementAndGet()
       listener.foreach { l =>
@@ -407,6 +512,8 @@ final class FeishuBridgePlugin(
       }
       listener = None
       creds = pinnedCreds
+      connUpSince = 0L
+      lastInboundAt = 0L
       starting.set(false)
     } *> drainInFlight
       *> ctxRef.set(None)
@@ -424,6 +531,9 @@ final class FeishuBridgePlugin(
    * `lastError`), so a throwing injection cannot kill the socket.
    */
   private def runIntake(ctx: BridgeContext, in: FeishuMessage.Inbound, gen: Long): Unit =
+    // (feishu-guard 批, #4023) 健康面的「事件到了」戳：先盖戳再看丢弃判据 —— 半死
+    // 判据要的是「ws 上有没有东西进来」，被 allowlist/路由丢掉的入站同样是活证据。
+    lastInboundAt = System.currentTimeMillis()
     if stopped.get() || generation.get() != gen || !InstanceRoleStore.allowsSocialChannels(root, readBinding) then
       logger.infoSync("feishu bridge: late/demoted inbound callback dropped")
     else intake(ctx, in).unsafeRunSync()
@@ -910,6 +1020,8 @@ final class FeishuBridgePlugin(
     if res.ok then
       creds = Some(c)
       listener = Some(l)
+      // (feishu-guard 批, #4023) 健康探测的零点：这条 ws 从此刻起被观察「有没有事件」。
+      connUpSince = System.currentTimeMillis()
       // 社交出站 P0 批（2026-11-21）：原文是**裸** `logger.info(...)` ——
       // NebflowLogger.info 返回 IO[Unit]，本方法返回 Unit，返回的 IO 被直接
       // 丢弃、内层 logback 永不执行（死日志门禁「已知边界」里的 Unit 语境
@@ -1903,6 +2015,28 @@ object FeishuBridgePlugin:
 
   private val DrainPollMillis: Long = 20L
 
+  /**
+   * (feishu-guard 批, #4023) 长连接健康探测的默认节拍。现场要求：够快发现半死，
+   * 又不至于让一个安静的（没人发消息的）桥被误判——阈值远大于节拍，见下。
+   */
+  val HealthProbeIntervalMillis: Long = 5L * 60L * 1000L
+
+  /**
+   * (feishu-guard 批, #4023) 「长连接静默超时」阈值：`long connection up` 之后
+   * 连续这么久**一条入站事件都没收到**，即判定 ws 半死并重建连接。
+   *
+   * 为什么需要它（2026-12-04 现场）：18:06:46 的连接报 `long connection up`，
+   * 之后 5 小时 30 分零入站事件；23:38:23 引擎重启重建 ws 后，00:24 的事件立刻
+   * 到达并 `auto-bound to default session`。同一个 app_id、同一份凭据、同一个
+   * 会话 —— 差别只在「连接是不是新开的」。半死 ws 自己不会报错，只有事件缺席
+   * 这一条可观测事实，所以判据只能是「静默时长」。
+   *
+   * 取值：30 分钟。夜间无人对话的时段可能更久没有消息，因此**重建是幂等的**
+   * （多重建一次只损失一条 socket，不会丢消息——事件重投由飞书侧负责），宁可
+   * 偏向重建，不可偏向静默。
+   */
+  val SilenceReconnectMillis: Long = 30L * 60L * 1000L
+
   /** 通道健康面 strike 的稳定 reason 词（出站没送出去的统一键）。 */
   val ReasonOutboundSend = "outbound-send-failed"
 
@@ -2310,11 +2444,27 @@ object FeishuBridgePlugin:
         val plugin = factory(root)
         manager.unregister(Name) *> manager.register(plugin) *> manager.startOne(Name) *> {
           plugin match
-            case fb: FeishuBridgePlugin => guardFingerprint(fb, root)
+            case fb: FeishuBridgePlugin =>
+              // feishu-guard 批（#4023, 2026-12-04 现场）：原实现是 `guardFingerprint(fb, root)`
+              // 直接当 `*>` 的实参 —— 方法体里的 `val stored` / `val verdict` 在**构造 IO 链
+              // 时**就被急求值，而 `startOne` 还没执行 ⇒ 读到的 `fb.liveAppId` 恒为 None
+              // （`creds` 只在 start → openListener 握手成功后才赋值）。
+              // 现场证据：每次启动都记 `liveFp=-` / `fingerprintMatch=unknown`，而同一进程
+              // 运行期 `GET /social/channels/feishu/connection` 答 `match`（liveAppIdFp=bc04d7b08932）。
+              // 守卫必须**在连接与凭据就绪之后**才下判断 ⇒ 整个判断进 IO.defer。
+              IO.defer(guardFingerprint(fb, root))
             case _ => IO.unit // foreign plugin (offline spec fakes): nothing to guard
-        }
+        } *>
+          // 路由刷新腿（#4023）：桥接启动/重绑完成后，从持久面重建一次路由表。
+          // 本批之前 `BridgeManager.refreshRoutes` **全仓无调用点**（除自身定义），
+          // 于是「绑定在运行期被写掉」之后路由表永远停在 0，只能等第一条入站消息走
+          // autoBind 自愈 —— 而首条消息若连入站回调都进不来（2026-12-04 18:04 起的
+          // 静默现场），autoBind 也救不了，静默就永久化。写入口的三个时机各刷一次：
+          // 启动/sync 完成（此处）、bind API 成功后（PresenceRoutes 的 feishu/bind 路由）、
+          // 以及 autoBind 自身（它已就地更新 routesRef）。
+          manager.refreshRoutes
       case false =>
-        manager.unregister(Name)
+        manager.unregister(Name) *> manager.refreshRoutes
     }
   end sync
 
@@ -2357,23 +2507,26 @@ object FeishuBridgePlugin:
    * non-match verdict warns and moves on (never throws): a dead bridge helps
    * nobody, the thing that must stop is the green light, not the bridge.
    */
-  private def guardFingerprint(fb: FeishuBridgePlugin, root: os.Path): IO[Unit] =
-    val stored = storedAppId(root)
-    val verdict = fingerprintVerdict(stored, fb.liveAppId)
-    verdict match
-      case "match" =>
-        log.info(
-          s"feishu bridge: fingerprint guard ok — the live connection matches the stored app_id (fp=${FeishuCredentials.fingerprint(stored.getOrElse(""))})"
-        )
-      case other =>
-        log.warn(
-          s"feishu bridge: FINGERPRINT GUARD $other — the live connection's app does not correspond to the stored app_id " +
-            s"(storedFp=${stored.map(FeishuCredentials.fingerprint).getOrElse("-")} " +
-            s"liveFp=${fb.liveAppId.map(FeishuCredentials.fingerprint).getOrElse("-")}); " +
-            s"the connection face answers fingerprintMatch=$other"
-        )
-
-    end match
+  private[social] def guardFingerprint(fb: FeishuBridgePlugin, root: os.Path): IO[Unit] =
+    // 全身惰性（#4023）：storedAppId 读盘、liveAppId 读 `creds`、fingerprint 计算
+    // 三处都不能在 IO 构造期发生 —— 它们必须落在执行期（即 startOne 之后）。
+    IO.defer {
+      val stored = storedAppId(root)
+      val verdict = fingerprintVerdict(stored, fb.liveAppId)
+      fb.guardVerdict = Some(verdict)
+      verdict match
+        case "match" =>
+          log.info(
+            s"feishu bridge: fingerprint guard ok — the live connection matches the stored app_id (fp=${FeishuCredentials.fingerprint(stored.getOrElse(""))})"
+          )
+        case other =>
+          log.warn(
+            s"feishu bridge: FINGERPRINT GUARD $other — the live connection's app does not correspond to the stored app_id " +
+              s"(storedFp=${stored.map(FeishuCredentials.fingerprint).getOrElse("-")} " +
+              s"liveFp=${fb.liveAppId.map(FeishuCredentials.fingerprint).getOrElse("-")}); " +
+              s"the connection face answers fingerprintMatch=$other"
+          )
+    }
 
   end guardFingerprint
 

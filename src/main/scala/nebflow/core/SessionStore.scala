@@ -878,9 +878,43 @@ class SessionStore(
     IO.delay(msgs.asJson.noSpaces).flatMap(jsonStr => AtomicJson.write(sessionFile(id), jsonStr)) *>
       dirtyMsgSessions.update(_ - id) *> pendingMsgs.update(_ - id)
 
+  /**
+   * (feishu-guard 批, #4023) 「桥接绑定被谁写掉了」的**观测点**：每次 `saveIndex`
+   * 落盘前，把「会话 → 已绑定平台键集合」与上一次落盘的快照对比，少了哪个平台就
+   * WARN 一次（只报会话 id 前 8 位与平台键名，不带任何凭据/chat id 值）。
+   *
+   * 为什么需要它：2026-12-04 18:04–18:06，`d7c3cb54` 的 `bridges.feishu` 从
+   * `_index.json` 消失、而日志里没有任何一条写绑定的记录 —— 索引是整档写的，
+   * 事后无法分辨是哪一次写把它丢了（孤儿恢复腿已排除：无 `Recovered N orphan
+   * session(s)` 行）。落一条 WARN 就把「下一次再发生」变成可定位的事件：时间点、
+   * 会话、丢掉的平台都在一行里。会话被删除不算丢失（该 id 已不在本次快照中）。
+   */
+  private val lastSavedBridgeKeys =
+    new java.util.concurrent.atomic.AtomicReference[Map[String, Set[String]]](Map.empty)
+
+  private def droppedBridgeWarnings(sessions: List[SessionMeta]): Option[String] =
+    val current = sessions.map(s => s.id -> s.bridges.keySet.toSet).toMap
+    val previous = lastSavedBridgeKeys.getAndSet(current)
+    val dropped = previous.toList.flatMap { case (sid, keys) =>
+      current.get(sid) match
+        case Some(still) =>
+          val gone = keys -- still
+          if gone.nonEmpty then Some(s"${sid.take(8)}:${gone.toList.sorted.mkString(",")}") else None
+        case None => None // session deleted / not in this snapshot — not a loss
+    }
+    if dropped.isEmpty then None
+    else Some(dropped.sorted.mkString(" "))
+
   private def saveIndex: IO[Unit] =
     indexRef.get.flatMap { case (activeId, sessions, folders) =>
-      IO.blocking {
+      val dropped = droppedBridgeWarnings(sessions)
+      val warnDropped =
+        dropped.fold(IO.unit)(d =>
+          logger.warn(
+            s"session index: bridge binding(s) dropped — $d (a write lost a binding; this line exists so the next occurrence is locatable)"
+          )
+        )
+      warnDropped *> IO.blocking {
         val json = Json.obj(
           "activeId" -> activeId.asJson,
           "sessions" -> sessions.asJson,

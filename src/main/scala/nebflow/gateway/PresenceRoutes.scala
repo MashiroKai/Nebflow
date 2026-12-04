@@ -2691,6 +2691,11 @@ private[gateway] object PresenceRoutes:
               else
                 val cfg = if chatId.isEmpty then None else Some(Json.obj("chat_id" -> chatId.asJson))
                 sessionStore.updateSessionBridge(sessionId, "feishu", cfg) *>
+                  // feishu-guard 批（#4023）：绑定写成功后就地重建一次路由表。
+                  // 写持久面而不刷新运行面，等于「面板显示已绑定、进程仍按旧表路由」——
+                  // 2026-12-04 18:04 起的那次静默正是这个形状（库里有/表里没有，
+                  // 而 `BridgeManager.refreshRoutes` 当时全仓无调用点）。
+                  sharedResources.bridgeManager.fold(IO.unit)(_.refreshRoutes) *>
                   Ok(
                     Json.obj(
                       "ok" -> true.asJson,
