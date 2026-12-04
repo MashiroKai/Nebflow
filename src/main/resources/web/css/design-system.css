@@ -1814,6 +1814,14 @@ body.mobile-layer .ds-btn-row__item--icon svg {
   width: var(--band-icon, 20px);
   height: var(--band-icon, 20px);
 }
+@media (max-width: 390px) {
+  body.mobile-layer .ds-btn-row__item {
+    padding: 0 var(--ds-space-2);
+  }
+  body.mobile-layer .ds-btn-row__item--icon {
+    padding: 0;
+  }
+}
 
 /* prefers-reduced-motion：全局压掉过渡（SKILL.md §6 官网同款兜底）。 */
 @media (prefers-reduced-motion: reduce) {

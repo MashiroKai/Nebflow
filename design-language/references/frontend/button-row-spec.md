@@ -24,7 +24,7 @@ status: active
 5. **钮同尺寸、等距、零描边、零分隔**：同一胶囊内的所有成员钮（`.ds-btn-row__item`）高度一致、间距相等；成员钮**自身不描边**（`border: none`）、**不设分隔线**（禁 `border-left/right` 或竖线伪元素）、默认态**透明底且无阴影**（`background: transparent; box-shadow: none`）。
 6. **双形态（图标钮与文字钮）**：
    - **图标钮（`.ds-btn-row__item--icon`）**：等宽正圆（`border-radius: var(--ds-radius-pill)`，`padding: 0`），桌面 `40×40px`（`--cv-size-circle`）、图标 `18px`（`--cv-icon`）；手机 `48×48px`（`--band-d`）、图标 `20px`（`--band-icon`）。
-   - **文字钮（`.ds-btn-row__item`）**：胶囊形（`border-radius: var(--ds-radius-pill)`），桌面高 `var(--ds-hit-control)`（`32px`）、水平内距 `0 var(--ds-space-3)`（`12px`）、字号 `var(--ds-fs-btn)`（`12px`）、字重 `var(--ds-fw-btn)`（`500`）、行高 `var(--ds-lh-tight)`（`1`）、`white-space: nowrap`；手机高 `calc(var(--band-d, 48px) - var(--ds-space-2))`（`40px`）、水平内距 `0 var(--ds-space-3)`（`12px`）。
+   - **文字钮（`.ds-btn-row__item`）**：胶囊形（`border-radius: var(--ds-radius-pill)`），桌面高 `var(--ds-hit-control)`（`32px`）、水平内距 `0 var(--ds-space-3)`（`12px`）、字号 `var(--ds-fs-btn)`（`12px`）、字重 `var(--ds-fw-btn)`（`500`）、行高 `var(--ds-lh-tight)`（`1`）、`white-space: nowrap`；手机高 `calc(var(--band-d, 48px) - var(--ds-space-2))`（`40px`）、水平内距 `0 var(--ds-space-3)`（`12px`），窄屏（`≤390px`）水平内距收一档为 `0 var(--ds-space-2)`（`8px`），字号与触控热区不变。
 7. **交互六态与选中态（全走令牌，浅/深双主题自适应）**：
    - **默认（Rest）**：`background: transparent`，`color: var(--ds-text-bright)`。
    - **悬停（`:hover`，必须关在 `@media (hover: hover)` 内）**：`background: var(--btn-hover-bg)`（无描边）。
