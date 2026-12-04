@@ -50,9 +50,9 @@ class PluginSourceInstallSpec extends FunSuite:
       case k if savedProps.get(k).flatten.isDefined => System.setProperty(k, savedProps(k).get)
       case k => System.clearProperty(k)
     }
-    try os.remove.all(home)
+    try nebflow.testsupport.SpecCleanup.removeTree(home)
     catch case _: Exception => ()
-    try os.remove.all(fixtureRoot)
+    try nebflow.testsupport.SpecCleanup.removeTree(fixtureRoot)
     catch case _: Exception => ()
 
   override def beforeEach(context: munit.BeforeEach): Unit =
@@ -62,9 +62,9 @@ class PluginSourceInstallSpec extends FunSuite:
     // beta 通道面由显式 beta=true 的专项用例覆盖）
     System.setProperty("nebflow.plugins.channel", "stable")
     // 每测一个干净的安装面（plugins/ + 账本 + 暂存 + 缓存/回填闸）
-    os.remove.all(home / "plugins"); os.makeDir.all(home / "plugins")
-    os.remove.all(PluginSourceLedger.ledgerDir)
-    os.remove.all(home / ".plugin-staging")
+    nebflow.testsupport.SpecCleanup.removeTree(home / "plugins"); os.makeDir.all(home / "plugins")
+    nebflow.testsupport.SpecCleanup.removeTree(PluginSourceLedger.ledgerDir)
+    nebflow.testsupport.SpecCleanup.removeTree(home / ".plugin-staging")
     PluginRegistry.invalidateCache()
     PluginRegistry.resetProvenanceBackfillGate()
 

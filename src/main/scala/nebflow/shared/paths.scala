@@ -151,6 +151,36 @@ object PathUtil:
       catch case _: Exception => Path(java.nio.file.Paths.get(effective))
     else base / os.RelPath(effective)
 
+  /**
+   * Recursively delete a directory tree, clearing read-only attributes first.
+   * Needed on Windows where git pack files (`.git/objects/pack/*.idx`, `.pack`)
+   * are marked read-only (444) and `os.remove.all` fails with `AccessDeniedException`.
+   */
+  def deleteTreeClearingReadOnly(target: Path): Unit =
+    if os.exists(target, followLinks = false) then
+      java.nio.file.Files.walkFileTree(
+        target.wrapped,
+        new java.nio.file.SimpleFileVisitor[java.nio.file.Path]:
+          override def visitFile(
+            file: java.nio.file.Path,
+            attrs: java.nio.file.attribute.BasicFileAttributes
+          ): java.nio.file.FileVisitResult =
+            try file.toFile.setWritable(true)
+            catch case _: Exception => ()
+            java.nio.file.Files.deleteIfExists(file)
+            java.nio.file.FileVisitResult.CONTINUE
+
+          override def postVisitDirectory(
+            dir: java.nio.file.Path,
+            exc: java.io.IOException
+          ): java.nio.file.FileVisitResult =
+            if exc != null then throw exc
+            try dir.toFile.setWritable(true)
+            catch case _: Exception => ()
+            java.nio.file.Files.deleteIfExists(dir)
+            java.nio.file.FileVisitResult.CONTINUE
+      )
+
   // ── Node worktree 参数归一化与双位置解析（20260903 NodeEdit worktree 参数修复）──
   //
   // 根因（分析报告 20260903_nodeedit-worktree-param-fix.md）：NodeEdit 校验层

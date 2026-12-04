@@ -560,8 +560,7 @@ object PluginSourceInstall:
                     case Some(rel) => repo / os.SubPath(rel)
                     case None => repo
                   os.copy(root, pkg, createFolders = true, mergeFolders = true, replaceExisting = true)
-                  try os.remove.all(pkg / ".git")
-                  catch case NonFatal(_) => ()
+                  PathUtil.deleteTreeClearingReadOnly(pkg / ".git")
                   PluginRegistry.computeDigest(pkg) match
                     case Right((digest, _)) =>
                       // 提交在暂存会话**内**完成（finally 兜底只清未提交残渣）
@@ -586,7 +585,7 @@ object PluginSourceInstall:
         // stays inactive with a valid manifest and remains TTL-sweepable.
         try EvidenceTemp.finishBatch(batch)
         catch case NonFatal(_) => ()
-        try os.remove.all(tmp)
+        try PathUtil.deleteTreeClearingReadOnly(tmp)
         catch case NonFatal(_) => ()
       end try
     }

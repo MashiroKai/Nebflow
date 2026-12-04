@@ -248,7 +248,7 @@ object PluginSourceSync:
    * 失败不致命：拉取已经成功，脏元数据最多让 digest 不稳 ⇒ 报 WARN，不吞这次更新。
    */
   private def stripVcsMetadata(root: os.Path): Unit =
-    try if os.exists(root / ".git") then os.remove.all(root / ".git")
+    try nebflow.shared.PathUtil.deleteTreeClearingReadOnly(root / ".git")
     catch
       case NonFatal(e) =>
         logger.warnSync(s"[plugin-sync] could not strip .git from the pulled tree ($root): ${e.getMessage}")
