@@ -252,7 +252,9 @@ private[gateway] object MigrationRoutes:
                 }
           }.flatMap {
             case Left(err) =>
-              BadRequest(Json.obj("ok" -> false.asJson, "error" -> "reclaim_preview_failed".asJson, "message" -> err.asJson))
+              BadRequest(
+                Json.obj("ok" -> false.asJson, "error" -> "reclaim_preview_failed".asJson, "message" -> err.asJson)
+              )
             case Right((preview, tokenOpt)) =>
               Ok(
                 Json.obj(
@@ -336,7 +338,9 @@ private[gateway] object MigrationRoutes:
                               }
                       }.flatMap {
                         case Left(err) =>
-                          BadRequest(Json.obj("ok" -> false.asJson, "error" -> "reclaim_failed".asJson, "message" -> err.asJson))
+                          BadRequest(
+                            Json.obj("ok" -> false.asJson, "error" -> "reclaim_failed".asJson, "message" -> err.asJson)
+                          )
                         case Right(res) =>
                           Ok(
                             Json.obj(
@@ -388,7 +392,9 @@ private[gateway] object MigrationRoutes:
                     }
                   }.flatMap {
                     case Left(err) =>
-                      BadRequest(Json.obj("ok" -> false.asJson, "error" -> "reclaim_undo_failed".asJson, "message" -> err.asJson))
+                      BadRequest(
+                        Json.obj("ok" -> false.asJson, "error" -> "reclaim_undo_failed".asJson, "message" -> err.asJson)
+                      )
                     case Right(res) =>
                       Ok(
                         Json.obj(
@@ -406,14 +412,14 @@ private[gateway] object MigrationRoutes:
   private def pruneExpiredReclaimTokens(): Unit =
     val now = System.currentTimeMillis()
     pendingReclaimTokens.entrySet().asScala.foreach { e =>
-      if now - e.getValue.createdAtMs > ReclaimTokenTtlMs then
-        pendingReclaimTokens.remove(e.getKey, e.getValue)
+      if now - e.getValue.createdAtMs > ReclaimTokenTtlMs then pendingReclaimTokens.remove(e.getKey, e.getValue)
     }
 
   private def extractRequestSource(req: Request[IO]): Json =
     val remoteAddr = req.remoteAddr.map(_.toString).getOrElse("unknown")
     val userAgent = req.headers.get(CIString("User-Agent")).map(_.head.value).getOrElse("")
-    val origin = req.headers.get(CIString("Origin")).orElse(req.headers.get(CIString("Referer"))).map(_.head.value).getOrElse("")
+    val origin =
+      req.headers.get(CIString("Origin")).orElse(req.headers.get(CIString("Referer"))).map(_.head.value).getOrElse("")
     Json.obj(
       "remoteAddr" -> remoteAddr.asJson,
       "userAgent" -> userAgent.asJson,

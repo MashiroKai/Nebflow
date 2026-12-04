@@ -937,7 +937,8 @@ class HostMigrationPackApplySpec extends FunSuite:
       // remote-proj MUST remain untouched
       assertEquals(os.read(dataRoot / "projects" / "remote-proj" / "project.json"), remoteOriginal)
       // local-proj updated to selfId
-      val updatedJson = io.circe.parser.parse(os.read(dataRoot / "projects" / "local-proj" / "project.json")).toOption.get
+      val updatedJson =
+        io.circe.parser.parse(os.read(dataRoot / "projects" / "local-proj" / "project.json")).toOption.get
       assertEquals(updatedJson.hcursor.get[String]("device").toOption, Some(selfId))
 
       // undo restores original bytes
