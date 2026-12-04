@@ -1357,6 +1357,95 @@ object SubAgentStartupRecovery:
   //  重启手动恢复批 2026-11-06 20:36 作者令「不用向上通知」。）
 
   /**
+   * 启动挂载之后校验处于 `pending-recovery` / `frozen` 的 delegate 绑定：
+   *   - 绑定仍有效 ⇒ 原样保留恢复前的绑定与状态；
+   *   - 远端设备启动暂时离线且已在 DeferredDeviceMounts 登记待补挂 ⇒ 跳过，不误判；
+   *   - 绑定确实失效（origin/root 变更或项目已卸载/不存在）⇒ 转入明确可见的 `failed` 状态，
+   *     并向根会话投递一条幂等事件（「会话 X 的项目绑定失效，原因 …，需重派」）。
+   */
+  def validateRecoveryBindings(
+    store: nebflow.core.SubAgentTaskStorePort,
+    resources: SharedResources
+  ): IO[List[String]] =
+    for
+      all <- store.findAllTasks()
+      candidates = all.filter(t => Set(PendingRecoveryStatus, FrozenStatus).contains(t.status))
+      pendingDeferred <- nebflow.core.project.DeferredDeviceMounts.pendingSnapshot.map(_.keySet)
+      invalidated <- candidates.traverse { t =>
+        IO.blocking(nebflow.core.delegate.DelegateRegistry.find(t.taskId).flatMap(_.projectBinding)).flatMap {
+          case None => IO.pure(None)
+          case Some(binding) =>
+            nebflow.core.project.ProjectBindingRevalidate.revalidate(binding).flatMap {
+              case Right(()) => IO.pure(None)
+              case Left(err)
+                  if err.code == nebflow.shared.project.ProjectBinding.ProjectNotMounted &&
+                    !binding.isLocal &&
+                    pendingDeferred.contains(binding.project) =>
+                IO.pure(None)
+              case Left(err) =>
+                failInvalidBinding(store, resources, t, binding, err).map(if _ then Some(t.taskId) else None)
+            }
+        }
+      }
+      ids = invalidated.flatten
+      _ <-
+        if ids.isEmpty then IO.unit
+        else logger.warn(s"[startup-recovery] ${ids.size} recovered delegate(s) failed due to invalid project binding: ${ids.mkString(", ")}")
+    yield ids
+
+  /**
+   * 绑定失效单点处理：更新任务状态为明确可见的 `failed` 并向根会话发送一条事件。
+   * 幂等：`markBindingInvalid` 仅在状态仍为可恢复/运行态时生效，`MailboxProducer.deliver` 按 `identity` 去重。
+   */
+  def failInvalidBinding(
+    store: nebflow.core.SubAgentTaskStorePort,
+    resources: SharedResources,
+    task: SubAgentTask,
+    binding: nebflow.shared.project.ProjectBinding,
+    err: nebflow.shared.project.ProjectBinding.BindingError
+  ): IO[Boolean] =
+    val reason = s"Project binding invalid (${err.code}): ${err.message} — re-dispatch required"
+    val targetSid = task.rootSessionId.map(_.trim).filter(_.nonEmpty).getOrElse(task.parentSessionId.trim)
+    val event = AgentCommand.ExternalEvent(
+      source = "delegate",
+      eventType = "binding-invalid",
+      payload = s"会话 ${task.taskId}（项目 '${binding.project}'）的项目绑定失效，原因：${err.message} (${err.code})，需重派。",
+      metadata = JsonObject(
+        "taskId" -> task.taskId.asJson,
+        "project" -> binding.project.asJson,
+        "code" -> err.code.asJson,
+        "reason" -> err.message.asJson
+      ),
+      correlationId = Some(s"binding-invalid:${task.taskId}")
+    )
+    for
+      marked <- store.markBindingInvalid(task, reason)
+      _ <-
+        if targetSid.isEmpty then IO.unit
+        else
+          SessionLiveness.alive(resources, targetSid).handleErrorWith(_ => IO.pure(false)).flatMap {
+            case false =>
+              logger.warn(s"[startup-recovery] binding-invalid notify skipped for ${task.taskId}: root '$targetSid' not alive")
+            case true =>
+              MailboxProducer
+                .deliver(
+                  resources,
+                  targetSid,
+                  event,
+                  identity = s"binding-invalid:${task.taskId}",
+                  kind = "delegate-binding-invalid",
+                  coalesce = false,
+                  producer = "recovery-binding-check"
+                )
+                .attempt
+                .void
+          }
+      _ <- logger.warn(
+        s"[startup-recovery] task ${task.taskId} binding invalid (${err.code}: ${err.message}); marked=$marked target=$targetSid"
+      )
+    yield marked
+
+  /**
    * Last non-empty assistant text from the child transcript (same extraction
    * rule the Delegate adapters use for completion payloads).
    */

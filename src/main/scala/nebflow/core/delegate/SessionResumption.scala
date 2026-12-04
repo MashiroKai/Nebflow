@@ -318,20 +318,42 @@ object SessionResumption:
       val attempt: IO[Either[String, InPlaceOutcome]] =
         for
           taskOpt <- deps.resources.subAgentTaskStore.findByTaskId(id).attempt.map(_.toOption.flatten)
+          bindingCheck <- record.projectBinding match
+            case None => IO.pure(Right(()))
+            case Some(binding) =>
+              nebflow.core.project.ProjectBindingRevalidate.revalidate(binding).flatMap {
+                case Right(()) => IO.pure(Right(()))
+                case Left(err) =>
+                  val failTask = taskOpt.traverse_(t =>
+                    nebflow.agent.SubAgentStartupRecovery
+                      .failInvalidBinding(deps.resources.subAgentTaskStore, deps.resources, t, binding, err)
+                      .void
+                  )
+                  failTask.as(
+                    Left(
+                      s"Cannot resume '$id': project binding for '${binding.project}' is no longer valid " +
+                        s"(${err.code}: ${err.message}). Re-dispatch required."
+                    )
+                  )
+              }
           parentSid = taskOpt
             .map(_.parentSessionId)
             .map(_.trim)
             .filter(_.nonEmpty)
             .getOrElse(record.parentSessionId.trim)
           // ② 转录到场（读盘失败 = 明确拒绝，保留原身份）。
-          transcriptAttempt <- deps.resources.sessionStore.loadMessagesForSession(id).attempt
-          result <- transcriptAttempt match
-            case Left(err) =>
+          transcriptAttempt <-
+            if bindingCheck.isLeft then IO.pure(Right(Nil))
+            else deps.resources.sessionStore.loadMessagesForSession(id).attempt
+          result <- (bindingCheck, transcriptAttempt) match
+            case (Left(msg), _) =>
+              IO.pure(Left(msg))
+            case (_, Left(err)) =>
               IO.pure(Left(s"transcript read failed for '$id': ${err.getMessage}"))
-            case Right(transcript)
+            case (_, Right(transcript))
                 if transcript.isEmpty || nebflow.core.ResumeHandoff.hasUnresolvedToolCalls(transcript) =>
               IO.pure(Left("Saved history or a tool outcome is unknown (RECOVERY_UNVERIFIED)"))
-            case Right(transcript) =>
+            case (_, Right(transcript)) =>
               for
                 // ① 行先翻 running（复活半途再崩 ⇒ 下一 boot 看到诚实的 running 行）。
                 _ <- taskOpt.fold(IO.unit)(deps.resources.subAgentTaskStore.resumeObserved)

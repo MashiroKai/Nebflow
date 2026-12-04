@@ -294,6 +294,9 @@ trait SubAgentTaskStorePort:
     completedAt: Option[Long] = None
   ): IO[Unit]
 
+  /** 将项目绑定已失效的运行中/待恢复/冻结任务转为明确可见的 failed 状态。 */
+  def markBindingInvalid(observed: SubAgentTask, reason: String): IO[Boolean] = IO.pure(false)
+
   /** Explicit continuation admits a new execution without replacing an undelivered result. */
   def resumeObserved(task: SubAgentTask): IO[Unit] =
     val closePrevious =

@@ -249,6 +249,7 @@ project's OWN registration dir, not in this workspace:
   def deviceBackfillValue(pd: ProjectDef, selfDeviceId: Option[String] = currentSelfDeviceId): Option[String] =
     val current = pd.device.map(_.trim).filter(_.nonEmpty)
     if current.exists(d => !ProjectOrigin.isSelfLiteral(d)) then None
+    else if pd.origin.exists(o => !isSelfDevice(o.device, selfDeviceId)) then None
     else
       val eff = effectiveDevice(pd, selfDeviceId)
       if ProjectOrigin.isSelfLiteral(eff) then None else Some(eff)

@@ -374,4 +374,50 @@ class DelegateProjectBindingGateSpec extends CatsEffectSuite:
         )
     }
   }
+
+  test("C⑥ 绑定失效时未传 device 被拒，但显式传入绑定同名 device=<name> 或 device=local 可行且不注入失效根") {
+    val deviceRoot = (root / "device-stale" / "repo").toString
+    val localRoot = root / "stale-local-ws"
+    os.makeDir.all(localRoot)
+    val staleBinding = ProjectBinding.forDevice("qa-stale", "peer-1", "DEVQ", deviceRoot).toOption.get
+    val ctx = ToolContext(
+      projectRoot = tmp.toString,
+      sessionId = Some(uniqueSid("stale")),
+      projectBinding = Some(staleBinding)
+    )
+    withRelay { (fix, _) =>
+      for
+        // 项目变为本机归属，导致远端绑定失效（PROJECT_BINDING_AUTHORIZATION_LOST）
+        _ <- ProjectRuntimeRegistry.clear
+        _ <- ProjectRuntimeRegistry.register(mkRuntime("qa-stale", localRoot.toString, origin = None))
+        _ <- settleFleetMemo
+        // ① 未传 device ⇒ 仍应拒绝（PROJECT_BINDING_AUTHORIZATION_LOST）
+        rNoDev <- Gate.run(bashCall("echo blocked"), ctx)
+        // ② 显式传入绑定同名 device="DEVQ" ⇒ 错误提示里的出路必须可行，且不注入失效的 boundRoot
+        rSameDev <- Gate.run(bashCall("echo oneoff", device = Some("DEVQ")), ctx)
+        bizAfterSame <- IO(businessPosts(fix))
+        // ③ 显式传入 device="local" ⇒ 本地执行成功
+        rLocal <- Gate.run(bashCall("pwd", device = Some("local")), ctx)
+        _ <- ProjectRuntimeRegistry.clear
+      yield
+        assert(rNoDev.isError, s"default call with invalid binding must fail: ${rNoDev.content}")
+        assert(rNoDev.content.contains(ProjectBinding.AuthorizationLost), rNoDev.content)
+
+        assert(!rSameDev.isError, s"explicit device=DEVQ must succeed as one-off call: ${rSameDev.content}")
+        assert(rSameDev.content.contains("remote-ok"), rSameDev.content)
+        val lastBiz = bizAfterSame.last
+        assertEquals(
+          paramsOf(lastBiz).apply("cwd").flatMap(_.asString),
+          None,
+          s"stale binding root must NOT be injected into explicit one-off call: $lastBiz"
+        )
+        assertEquals(
+          paramsOf(lastBiz).apply("seatCwd").flatMap(_.asString),
+          None,
+          s"stale binding seatCwd must NOT be injected: $lastBiz"
+        )
+
+        assert(!rLocal.isError, s"explicit device=local must succeed: ${rLocal.content}")
+    }
+  }
 end DelegateProjectBindingGateSpec

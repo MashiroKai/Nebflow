@@ -1521,6 +1521,15 @@ object GatewayMain extends IOApp:
                                             .guarantee(delegateScopeSweepDone.complete(()).void)
                                             .start
                                             .void
+                                        val delegateBindingBootSweep: IO[Unit] =
+                                          nebflow.agent.SubAgentStartupRecovery
+                                            .validateRecoveryBindings(subAgentTaskStore, sharedResourcesWithRestart)
+                                            .handleErrorWith(e =>
+                                              logger
+                                                .warn(s"Delegate recovery binding validation failed: ${e.getMessage}")
+                                                .as(Nil)
+                                            )
+                                            .void
                                         // 宿主启动自动重入（boot-wake 批 2026-09-13，方案件 A 档 A1；
                                         // 作者 09-13 裁定「重启后唤醒源 = 直接上 A」）：**独立于
                                         // crash-recovery** 的第二条 boot 扫描腿——crash-recovery 只认
@@ -1764,7 +1773,7 @@ object GatewayMain extends IOApp:
                                         // daemonService autoStart 块（构造序：dock 依赖
                                         // DaemonService 实例）。失败只 WARN 绝不阻塞启动的
                                         // 契约由 dock 腿逐字保持。
-                                        actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
+                                        actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
                                           val sharedResourcesLive = sharedResourcesWithRestart
                                           // 2026-09-13（permshield S1）：`SessionService` 不再需要
                                           // "档位覆盖快照"入参——档位只有应用级全局持久一源

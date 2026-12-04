@@ -726,6 +726,31 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
     case None => IO.pure(false)
   }
 
+  /** 将项目绑定已失效的运行中/待恢复/冻结任务转为明确可见的 failed 状态（幂等）。 */
+  override def markBindingInvalid(observed: SubAgentTask, reason: String): IO[Boolean] = withLock {
+    val rows = readTasksSync(observed.parentSessionId)
+    rows.find(_.taskId == observed.taskId) match
+      case Some(row)
+          if row.runId == observed.runId &&
+            Set("running", "restarting", "pending-recovery", "frozen").contains(row.status) =>
+        val now = System.currentTimeMillis()
+        val updated = row.copy(
+          status = "failed",
+          executionStatus = row.executionStatus.map(_ => "failed"),
+          terminalReason = Some(reason),
+          lastError = Some(reason),
+          completedAt = Some(now),
+          statusAt = Some(now),
+          committedRevision = Some(nextRevision(row))
+        )
+        writeTasksSync(row.parentSessionId, rows.map(t => if t.taskId == row.taskId then updated else t))
+        Some(updated)
+      case _ => None
+  }.flatMap {
+    case Some(row) => fireWriteHook(row).as(true)
+    case None => IO.pure(false)
+  }
+
   /** Reconcile only the unchanged legacy row; never overwrite cancellation or another run. */
   def completeDeliveredLegacy(parent: String, taskId: String, toolCallId: String): IO[Boolean] =
     withLock {
