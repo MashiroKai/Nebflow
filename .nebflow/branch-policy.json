@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "developmentLine": "feat/base",
+  "integrationLine": "feat/base",
+  "mergeOnComplete": true,
+  "protectedTargets": ["main", "release"],
+  "protectedPush": ["main", "release"],
+  "gateTier": "two-tier-format-affected-tests",
+  "defaults": {
+    "mergeOnComplete": true,
+    "integrationLine": "creation-base",
+    "fallbackIntegrationLine": "main"
+  }
+}
