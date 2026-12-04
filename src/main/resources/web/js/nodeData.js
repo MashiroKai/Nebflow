@@ -440,6 +440,23 @@ export async function saveAgentFile(name, content) {
   return { ok: true };
 }
 
+export async function fetchBranchMergeStatus(name) {
+  const response = await fetch(`/api/projects/${encodeURIComponent(name)}/branch-merges`, { headers: authHeaders() });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `branch merges ${response.status}`);
+  return data;
+}
+
+export async function requestBranchMerge(name, taskId, worktreeId) {
+  const response = await fetch(`/api/projects/${encodeURIComponent(name)}/branch-merges`, {
+    method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ taskId, worktreeId }),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `branch merge ${response.status}`);
+  return data;
+}
+
 export async function fetchProjectWorkspaces(name) {
   const response = await fetch(`/api/projects/${encodeURIComponent(name)}/workspaces`, { headers: authHeaders() });
   const data = await response.json();

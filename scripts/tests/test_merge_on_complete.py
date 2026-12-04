@@ -21,7 +21,7 @@ class CompletionHookSpec(unittest.TestCase):
             root = Path(td)
             reg = root / '.stand' / 'registry' / 'x.json'
             reg.parent.mkdir(parents=True)
-            reg.write_text(json.dumps({'base_ref': 'main', 'branch': 'bug/x'}))
+            reg.write_text(json.dumps({'base_ref': 'main', 'branch': 'bug/x', 'task_id': 'task-x'}))
             (root / '.nebflow').mkdir()
             policy = root / '.nebflow' / 'branch-policy.json'
             policy.write_text(json.dumps({'version': 1, 'integrationLine': 'main', 'mergeOnComplete': True, 'protectedTargets': ['main', 'release*'], 'protectedPush': ['*']}))

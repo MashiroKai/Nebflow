@@ -62,7 +62,19 @@ case class TaskLedgerEvent(
   prev: Option[String] = None,
   next: Option[String] = None,
   links: List[String] = Nil,
-  detail: Option[String] = None
+  detail: Option[String] = None,
+  worktreeId: Option[String] = None,
+  project: Option[String] = None,
+  sourceSha: Option[String] = None,
+  sourceBranch: Option[String] = None,
+  integrationLine: Option[String] = None,
+  acceptedBy: Option[String] = None,
+  policyVersion: Option[Int] = None,
+  gateTier: Option[String] = None,
+  gateResult: Option[String] = None,
+  targetBaseSha: Option[String] = None,
+  mergeSha: Option[String] = None,
+  conflictFiles: List[String] = Nil
 )
 
 object TaskLedgerEvent:
@@ -258,6 +270,8 @@ object TaskLedgerHistory:
     val Create = "create"
     val Update = "update"
     val Complete = "complete"
+    val DeliveryAccepted = "delivery-accepted"
+    val MergeBlocked = "merge-blocked"
     val Close = "close"
     val Revive = "revive" // terminal -> open (Mail task-continuation batch, 2026-09-28)
     val Prune = "prune"

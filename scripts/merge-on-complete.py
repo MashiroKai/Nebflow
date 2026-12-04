@@ -32,6 +32,10 @@ def complete(project, worktree, accepted=False, gate_cmd=None, accepted_by='nebu
         raise ValueError('acceptedBy must be engine-auto, nebula, or author')
     if not data.get('branch'):
         raise ValueError('task has no registered worktree branch')
+    if not task_id and not data.get('task_id'):
+        raise ValueError('task id is required; no unassociated worktree acceptance')
+    if task_id and data.get('task_id') != task_id:
+        raise ValueError('task id does not match registered worktree')
     target = data.get('merge_target') or policy['integrationLine']
     if _matches_protected(target, policy.get('protectedTargets', [])) and accepted_by != 'author':
         return {'status': 'approval_required', 'target': target}
@@ -45,7 +49,10 @@ def complete(project, worktree, accepted=False, gate_cmd=None, accepted_by='nebu
     if result.returncode:
         text = result.stdout
         status = 'conflict_pending' if 'conflict' in text.lower() else 'new_red_blocked'
-        return {'status': status, 'detail': text}
+        if status == 'conflict_pending':
+            listing = subprocess.run(['git', 'diff', '--name-only', '--diff-filter=U'], cwd=project, text=True, capture_output=True)
+            return {'status': status, 'detail': text, 'conflictFiles': listing.stdout.splitlines()}
+        return {'status': status, 'detail': text, 'testNames': [line for line in text.splitlines() if 'test' in line.lower()]}
     updated = json.loads(registry.read_text(encoding='utf-8'))
     merged = updated.get('merge_commit')
     event_path = project / '.stand' / 'registry' / 'delivery-events.jsonl'
@@ -57,7 +64,7 @@ def complete(project, worktree, accepted=False, gate_cmd=None, accepted_by='nebu
         'targetBaseSha': data.get('base_sha'), 'mergeSha': merged, 'status': 'merged',
     }
     with event_path.open('a', encoding='utf-8') as out:
-        out.write(json.dumps(event, ensure_ascii=False) + '\\n')
+        out.write(json.dumps(event, ensure_ascii=False) + '\n')
     return {'status': 'merged', 'target': target, 'mergeCommit': merged, 'detail': result.stdout, 'event': event}
 
 

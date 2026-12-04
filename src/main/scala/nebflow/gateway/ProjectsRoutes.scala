@@ -312,6 +312,98 @@ private[gateway] object ProjectsRoutes:
           }
         }
 
+      case req @ POST -> Root / "projects" / name / "branch-merges" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            val taskId = body.hcursor.get[String]("taskId").getOrElse("")
+            val worktreeId = body.hcursor.get[String]("worktreeId").getOrElse("")
+            if taskId.isEmpty || worktreeId.isEmpty then BadRequest(Json.obj("error" -> "taskId and worktreeId are required".asJson))
+            else ProjectStore.load(name).flatMap {
+              case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+              case Some(project) if !ProjectStore.isLocalDevice(project) => Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+              case Some(project) => IO.blocking {
+                val ws = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+                val regPath = ws.resolve(s".stand/registry/$worktreeId.json")
+                if !java.nio.file.Files.isRegularFile(regPath) then Left("registered worktree not found")
+                else
+                  val reg = io.circe.parser.parse(java.nio.file.Files.readString(regPath)).toOption.flatMap(_.asObject)
+                  val task = reg.flatMap(_("task_id")).flatMap(_.asString)
+                  if !task.contains(taskId) then Left("task/worktree registration mismatch")
+                  else
+                    val branch = reg.flatMap(_("branch")).flatMap(_.asString).getOrElse("")
+                    val source = new ProcessBuilder("git", "-C", ws.toString, "rev-parse", s"refs/heads/$branch").redirectErrorStream(true).start()
+                    val sha = new String(source.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim
+                    if source.waitFor() != 0 then Left("source branch unavailable")
+                    else
+                      val event = DeliveryMergeCoordinator.DeliveryAccepted(taskId, worktreeId, name, sha, branch, "", "nebula", 1)
+                      Right(DeliveryMergeCoordinator.accept(ws, event))
+              }.flatMap {
+                case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
+                case Right(result) if result.status == "approval_required" => Conflict(Json.obj("status" -> result.status.asJson, "detail" -> result.detail.asJson))
+                case Right(result) => Ok(Json.obj("status" -> result.status.asJson, "mergeSha" -> result.mergeSha.asJson, "detail" -> result.detail.asJson, "conflictFiles" -> result.conflictFiles.asJson))
+              }
+            }
+          }
+        }
+
+      case req @ GET -> Root / "projects" / name / "branch-merges" =>
+        withAuth(req) {
+          ProjectStore.load(name).flatMap {
+            case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+            case Some(project) if !ProjectStore.isLocalDevice(project) => Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+            case Some(project) => IO.blocking {
+              val root = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+              val registryDir = root.resolve(".stand/registry")
+              val rows = if java.nio.file.Files.isDirectory(registryDir) then
+                val stream = java.nio.file.Files.list(registryDir)
+                try stream.toArray.map(_.asInstanceOf[java.nio.file.Path]).filter(_.toString.endsWith(".json")).toList.flatMap { path =>
+                  io.circe.parser.parse(java.nio.file.Files.readString(path)).toOption.flatMap(_.asObject).map { obj =>
+                    val branch = obj("branch").flatMap(_.asString).getOrElse("")
+                    val state = obj("state").flatMap(_.asString).getOrElse("in_progress")
+                    val worktreeId = obj("wt").flatMap(_.asString).getOrElse(path.getFileName.toString.stripSuffix(".json"))
+                    val integration = obj("base_ref").flatMap(_.asString).getOrElse("feat/base")
+                    def gitCount(args: List[String]): Option[Int] =
+                      val proc = new ProcessBuilder(("git" :: "-C" :: root.toString :: args)*).redirectErrorStream(true).start()
+                      val out = new String(proc.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim
+                      if proc.waitFor() == 0 then out.toIntOption else None
+                    val ahead = gitCount(List("rev-list", "--count", s"$integration..$branch")).getOrElse(0)
+                    val behind = gitCount(List("rev-list", "--count", s"$branch..$integration")).getOrElse(0)
+                    val mergeSha = obj("merge_commit").getOrElse(Json.Null)
+                    val error = obj("merge_error").getOrElse(Json.Null)
+                    Json.obj(
+                      "worktreeId" -> worktreeId.asJson,
+                      "taskId" -> obj("task_id").getOrElse(Json.Null),
+                      "branch" -> branch.asJson,
+                      "status" -> state.asJson,
+                      "integrationLine" -> integration.asJson,
+                      "ahead" -> ahead.asJson,
+                      "behind" -> behind.asJson,
+                      "mergeSha" -> mergeSha,
+                      "reason" -> error,
+                      "conflictFiles" -> obj("conflict_files").getOrElse(Json.arr()),
+                      "protected" -> Json.fromBoolean({
+                        val policyPath = root.resolve(".nebflow/branch-policy.json")
+                        val patterns = if java.nio.file.Files.isRegularFile(policyPath) then
+                          io.circe.parser.parse(java.nio.file.Files.readString(policyPath)).toOption.flatMap(_.hcursor.get[List[String]]("protectedTargets").toOption).getOrElse(Nil)
+                        else Nil
+                        patterns.exists(p => integration == p || (p.endsWith("*") && integration.startsWith(p.dropRight(1))))
+                      }),
+                      "canMerge" -> Json.fromBoolean(Set("active", "ready_to_merge", "branch_only").contains(state) && branch.nonEmpty && ahead > 0 && {
+                        val policyPath = root.resolve(".nebflow/branch-policy.json")
+                        val patterns = if java.nio.file.Files.isRegularFile(policyPath) then
+                          io.circe.parser.parse(java.nio.file.Files.readString(policyPath)).toOption.flatMap(_.hcursor.get[List[String]]("protectedTargets").toOption).getOrElse(Nil)
+                        else Nil
+                        !patterns.exists(p => integration == p || (p.endsWith("*") && integration.startsWith(p.dropRight(1))))
+                      })
+                    )
+                  }
+                } finally stream.close()
+              else Nil
+              Json.obj("branches" -> Json.fromValues(rows))
+            }.flatMap(Ok(_))
+          }
+        }
+
       // ── Git 可视化只读数据面（gitviz-mvp 批 2026-11-19 · 设计稿 §七 P0 ①）──
       // GET /projects/<name>/git-graph?limit&lanes&heatDays
       //   → 200 {state:'ok'|'not-a-repo', root, head, lanes, refs[], commits[], edges[],
