@@ -43,11 +43,14 @@ object ToolPathUtil:
    * 无会话根 = 旧行为：仅接受绝对路径，原样返回（不做 `~` 展开 / canonicalize）。
    */
   def resolveAgainstToolRoot(sandbox: SandboxPolicy, raw: String): Either[ToolError, Path] =
-    sandbox.pathRoot match
-      case Some(root) => Right(resolveAgainst(root, raw))
-      case None =>
-        if !PathUtil.isAbsolute(raw) then Left(ToolError(s"Path must be absolute, got: $raw"))
-        else Right(Paths.get(raw))
+    PathUtil.normalizeMsysDrivePath(raw) match
+      case Left(err) => Left(ToolError(err))
+      case Right(normalized) =>
+        sandbox.pathRoot match
+          case Some(root) => Right(resolveAgainst(root, normalized))
+          case None =>
+            if !PathUtil.isAbsolute(normalized) then Left(ToolError(s"Path must be absolute, got: $raw"))
+            else Right(Paths.get(normalized))
 
   /** 以显式会话根解析相对路径（helper 的纯函数形态：root 由调用方给出）。 */
   def resolveAgainst(root: os.Path, raw: String): Path =

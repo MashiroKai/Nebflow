@@ -23,6 +23,50 @@ object PathUtil:
       s.startsWith("\\\\") || // UNC path (\\server\share)
       (s.length >= 2 && s.charAt(1) == ':') // Windows drive (C:\...)
 
+  private[nebflow] def isWindowsOs: Boolean =
+    sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+
+  private[nebflow] def defaultDriveExists(driveUpper: Char): Boolean =
+    new java.io.File(s"$driveUpper:\\").isDirectory
+
+  /**
+   * Windows MSYS-style drive path guard (`/<single-letter>(/...)`, e.g. `/d/a/b`).
+   * On Windows, `Paths.get("/d/a/b")` resolves against the current drive root (e.g. `C:\d\a\b`),
+   * causing silent mis-writes or wrong-directory searches.
+   *
+   * - On POSIX (macOS/Linux): always returns `Right(raw)` untouched (`/d/a/b` is a valid POSIX path).
+   * - On Windows: if `raw` matches `/<ASCII-letter>` or `/<ASCII-letter>/...`:
+   *   - existing drive (`driveExists(upper) == true`) -> `Right("<UPPER>:\\...")`
+   *   - missing drive (`driveExists(upper) == false`) -> `Left(...)` with native Windows examples (`D:\a\b` or `D:/a/b`)
+   * - Any other path (native `D:\a\b`, `D:/a/b`, `/abs/x`, `//server/share`, relative, `~`) -> `Right(raw)`.
+   */
+  def normalizeMsysDrivePath(raw: String): Either[String, String] =
+    normalizeMsysDrivePath(raw, isWindowsOs, defaultDriveExists)
+
+  private[nebflow] def normalizeMsysDrivePath(
+    raw: String,
+    isWindows: Boolean,
+    driveExists: Char => Boolean
+  ): Either[String, String] =
+    if !isWindows then Right(raw)
+    else
+      val isMsysForm =
+        raw.length >= 2 &&
+          raw.charAt(0) == '/' &&
+          ((raw.charAt(1) >= 'a' && raw.charAt(1) <= 'z') || (raw.charAt(1) >= 'A' && raw.charAt(1) <= 'Z')) &&
+          (raw.length == 2 || raw.charAt(2) == '/')
+      if !isMsysForm then Right(raw)
+      else
+        val driveUpper = raw.charAt(1).toUpper
+        if driveExists(driveUpper) then
+          val rest = if raw.length <= 3 then "" else raw.substring(3).replace('/', '\\')
+          Right(s"$driveUpper:\\$rest")
+        else
+          Left(
+            s"Invalid Windows path '$raw': drive $driveUpper:\\ does not exist on this host. " +
+              s"Use a native Windows path such as D:\\a\\b or D:/a/b."
+          )
+
   /**
    * Normalize path separators for the current OS.
    * On Windows (`\\` separator), forward slashes are converted to backslashes.
@@ -77,7 +121,9 @@ object PathUtil:
     def normalizeKey(obj: JsonObject, key: String): JsonObject =
       obj(key).flatMap(_.asString) match
         case Some(s) =>
-          val expanded = if s.startsWith("~") then expandTilde(s) else normalizeSeparators(s)
+          val expanded =
+            if s.startsWith("~") then expandTilde(s)
+            else normalizeSeparators(normalizeMsysDrivePath(s).getOrElse(s))
           obj.add(key, expanded.asJson)
         case None => obj
     Set("file_path", "path").foldLeft(params)(normalizeKey)
@@ -93,15 +139,17 @@ object PathUtil:
 
   /** Resolve a path relative to a base, handling Windows cross-drive cases. */
   def resolvePath(pathStr: String, base: Path): Path =
-    val osName = sys.props.getOrElse("os.name", "").toLowerCase
-    if osName.contains("win") && pathStr.length >= 2 && pathStr.charAt(1) == ':' then
+    val effective = normalizeMsysDrivePath(pathStr) match
+      case Right(norm) => norm
+      case Left(err) => throw new IllegalArgumentException(err)
+    if isWindowsOs && effective.length >= 2 && effective.charAt(1) == ':' then
       // Windows absolute path (e.g. "D:\foo") — don't resolve against base
-      Path(java.nio.file.Paths.get(pathStr))
-    else if pathStr.startsWith("/") || pathStr.startsWith("\\\\") then
+      Path(java.nio.file.Paths.get(effective))
+    else if effective.startsWith("/") || effective.startsWith("\\\\") then
       // Unix absolute or UNC path
-      try os.Path(pathStr, base)
-      catch case _: Exception => Path(java.nio.file.Paths.get(pathStr))
-    else base / os.RelPath(pathStr)
+      try os.Path(effective, base)
+      catch case _: Exception => Path(java.nio.file.Paths.get(effective))
+    else base / os.RelPath(effective)
 
   // ── Node worktree 参数归一化与双位置解析（20260903 NodeEdit worktree 参数修复）──
   //

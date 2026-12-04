@@ -154,4 +154,31 @@ class PathUtilSpec extends FunSuite:
     assertEquals(PathUtil.resolvePath("/tmp/nebflow-pathtest-anchor").toString, expected)
   }
 
+  // ===== normalizeMsysDrivePath (#4020 Windows 路径写法防呆) =====
+
+  test("normalizeMsysDrivePath: Windows 端盘符存在时将 /d/a/b 规范化为 D:\\a\\b") {
+    val existsD: Char => Boolean = _ == 'D'
+    assertEquals(PathUtil.normalizeMsysDrivePath("/d/a/b", isWindows = true, existsD), Right("D:\\a\\b"))
+    assertEquals(PathUtil.normalizeMsysDrivePath("/D/a/b", isWindows = true, existsD), Right("D:\\a\\b"))
+    assertEquals(PathUtil.normalizeMsysDrivePath("/d/", isWindows = true, existsD), Right("D:\\"))
+    assertEquals(PathUtil.normalizeMsysDrivePath("/d", isWindows = true, existsD), Right("D:\\"))
+    // 非单字母首段（如 /abs/x.txt）与原生 Windows 路径不受影响
+    assertEquals(PathUtil.normalizeMsysDrivePath("/abs/x.txt", isWindows = true, existsD), Right("/abs/x.txt"))
+    assertEquals(PathUtil.normalizeMsysDrivePath("D:\\a\\b", isWindows = true, existsD), Right("D:\\a\\b"))
+    assertEquals(PathUtil.normalizeMsysDrivePath("D:/a/b", isWindows = true, existsD), Right("D:/a/b"))
+  }
+
+  test("normalizeMsysDrivePath: Windows 端盘符不存在时明确报错并给出正确写法示例") {
+    val existsD: Char => Boolean = _ == 'D'
+    val res = PathUtil.normalizeMsysDrivePath("/q/a", isWindows = true, existsD)
+    assert(res.isLeft, s"expected Left for missing drive Q, got $res")
+    val msg = res.swap.getOrElse("")
+    assert(msg.contains("D:\\a\\b") && msg.contains("D:/a/b"), s"missing native examples in: $msg")
+  }
+
+  test("normalizeMsysDrivePath: POSIX 端对 /d/a/b 一律原样保留不转换") {
+    assertEquals(PathUtil.normalizeMsysDrivePath("/d/a/b", isWindows = false, _ => true), Right("/d/a/b"))
+    assertEquals(PathUtil.normalizeMsysDrivePath("/q/a", isWindows = false, _ => false), Right("/q/a"))
+  }
+
 end PathUtilSpec

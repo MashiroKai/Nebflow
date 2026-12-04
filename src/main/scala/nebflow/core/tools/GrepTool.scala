@@ -124,10 +124,14 @@ Usage:
     // enabled=false 回退态）时保持旧行为 = user.dir。
     val workDir = System.getProperty("user.dir")
     val baseDir: os.Path = ToolPathUtil.searchBaseDir(ctx.sandbox, workDir)
-    val rawSearchRoot = pathOpt match
-      case Some(p) if p.startsWith("/") || (p.length >= 2 && p.charAt(1) == ':') => p
-      case Some(p) => nebflow.shared.PathUtil.resolvePath(p, baseDir).toString
-      case None => baseDir.toString
+    val searchRootEither: Either[ToolError, os.Path] = pathOpt match
+      case None => Right(baseDir)
+      case Some(p) =>
+        nebflow.shared.PathUtil.normalizeMsysDrivePath(p) match
+          case Left(err) => Left(ToolError(err))
+          case Right(np) =>
+            if nebflow.shared.PathUtil.isAbsolute(np) then Right(nebflow.shared.PathUtil.resolvePath(np))
+            else Right(nebflow.shared.PathUtil.resolvePath(np, baseDir))
 
     val mode = input("output_mode").flatMap(_.asString).getOrElse("files_with_matches")
     val limit = input("head_limit").flatMap(_.asNumber).flatMap(_.toInt).getOrElse(DEFAULT_HEAD_LIMIT)
@@ -139,7 +143,7 @@ Usage:
     // 批后 contain 恒真，检查链保留）；rg 从 canonical 根起跑（检查对象=执行
     // 对象）。rg 默认不跟随 symlink 下钻（无 --follow）→
     // 遍历不逃逸（§A.8-4）。
-    FileSandbox.checkReadRoot(ctx, os.Path(rawSearchRoot)) match
+    searchRootEither.flatMap(rawRoot => FileSandbox.checkReadRoot(ctx, rawRoot)) match
       case Left(err) => Left(err)
       case Right(canonicalRoot) =>
         // [沙箱拆围栏批 S1，R3=c1 读侧放开] agents/<agent>/memory.md 的**遍历排除

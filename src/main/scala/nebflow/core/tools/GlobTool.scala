@@ -109,10 +109,14 @@ object GlobTool extends Tool:
 
     // Resolve search directory
     val (baseFromPattern, relPattern) = extractBaseDir(rawPattern)
-    val explicitPath = pathOpt.map { p =>
-      if p.startsWith("/") || (p.length >= 2 && p.charAt(1) == ':') then os.Path(p)
-      else nebflow.shared.PathUtil.resolvePath(p, baseDir)
-    }
+    val explicitPathEither: Either[ToolError, Option[os.Path]] = pathOpt match
+      case None => Right(None)
+      case Some(p) =>
+        nebflow.shared.PathUtil.normalizeMsysDrivePath(p) match
+          case Left(err) => Left(ToolError(err))
+          case Right(np) =>
+            if nebflow.shared.PathUtil.isAbsolute(np) then Right(Some(nebflow.shared.PathUtil.resolvePath(np)))
+            else Right(Some(nebflow.shared.PathUtil.resolvePath(np, baseDir)))
     val workDirPath = baseDir
     // pattern 静态前缀 → 搜索根：静态前缀（首个 glob 字符
     // 前的目录部分，如 "src/main/resources/web/js"）含 "/" 时旧实现走 os-lib 单段
@@ -123,9 +127,11 @@ object GlobTool extends Tool:
     // ".." 段并给可行动文案。"．" 段由 RelPath 归一（放宽无害——搜索根仍过
     // §A.3 沙箱读闸门 canonicalize + readableRoots contain（读侧放宽后
     // 恒真、负向规则仍生效）。
-    val searchRootEither: Either[ToolError, os.Path] =
+    val searchRootEither: Either[ToolError, os.Path] = explicitPathEither.flatMap { explicitPath =>
       if baseFromPattern.startsWith("/") || (baseFromPattern.length >= 2 && baseFromPattern.charAt(1) == ':') then
-        Right(os.Path(baseFromPattern))
+        nebflow.shared.PathUtil.normalizeMsysDrivePath(baseFromPattern) match
+          case Left(err) => Left(ToolError(err))
+          case Right(nb) => Right(nebflow.shared.PathUtil.resolvePath(nb))
       else if baseFromPattern.nonEmpty then
         if baseFromPattern.split('/').contains("..") then
           Left(
@@ -146,6 +152,7 @@ object GlobTool extends Tool:
                 )
               )
       else Right(explicitPath.getOrElse(workDirPath))
+    }
 
     // dot 显式判定：用户 pattern 任一路径段以 "." 开头
     // （如 ".git"、"*/.git"、".nebflow/*"）= 显式点名 dot 路径 → 放行隐藏文件；

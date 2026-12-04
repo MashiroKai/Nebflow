@@ -655,10 +655,14 @@ Git safety:
     val oneShotCwdFace: Either[ToolError, Option[String]] = oneShotCwdRaw match
       case None => Right(None)
       case Some(raw) =>
-        if !new java.io.File(raw).isAbsolute then Left(ToolError(s"Bash cwd must be an ABSOLUTE path, got: $raw"))
-        else
-          try Right(Some(ShellSession.resolveCwdOrFail(raw, CwdParamSite)))
-          catch case e: InvalidCwdError => Left(ToolError(e.getMessage))
+        nebflow.shared.PathUtil.normalizeMsysDrivePath(raw) match
+          case Left(err) => Left(ToolError(err))
+          case Right(normalized) =>
+            if !new java.io.File(normalized).isAbsolute then
+              Left(ToolError(s"Bash cwd must be an ABSOLUTE path, got: $raw"))
+            else
+              try Right(Some(ShellSession.resolveCwdOrFail(normalized, CwdParamSite)))
+              catch case e: InvalidCwdError => Left(ToolError(e.getMessage))
 
     /** 已校验的单次 cwd（Left 面由下方 `gated` 在命令腿短路，wait/cancel 腿不吃 cwd）。 */
     val oneShotCwd: Option[String] = oneShotCwdFace.toOption.flatten
