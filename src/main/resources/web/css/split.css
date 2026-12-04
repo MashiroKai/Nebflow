@@ -1551,6 +1551,7 @@ body.deck-look-v3 {
   align-items: center;
   justify-content: center;
   gap: var(--ds-space-1h);
+  flex: 1 1 auto;
   /* 显示不全修复（尺寸一致批 2026-10-25 作者报障「还有无法完全显示的bug」）：
      旧值 max-width:62% 是全宽标题条时代（b5d507737 v5 叠卡批）的遗产 —— UI 批⑨
      胶囊化后 .canvas-header 变 fit-content，子元素百分比 max-width 对
