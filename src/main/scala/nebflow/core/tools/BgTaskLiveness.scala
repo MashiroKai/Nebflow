@@ -43,6 +43,9 @@ object BgTaskLiveness:
   final case class Dead(reason: String) extends Verdict
   case object Unknown extends Verdict
 
+  /** 后台化的 DeviceFileTransfer 任务活跃表（kind="xfer" 的活性判据）。 */
+  private[tools] val activeXferJobs = new java.util.concurrent.ConcurrentHashMap[String, java.lang.Boolean]()
+
   /**
    * 单行活性探针（默认判据面；spec 经 BgTaskReaper.reapWith 注桩绕行本面）。
    * `nowMs` 默认取当前墙钟——只用于豁免窗的**行龄**计算（向后兼容：旧单参
@@ -50,7 +53,11 @@ object BgTaskLiveness:
    */
   def probe(row: BgTaskRegistry.ActiveTask, nowMs: Long = System.currentTimeMillis()): IO[Verdict] =
     if row.kind == "remote" then probeRemote(row.jobId)
+    else if row.kind == "xfer" then probeXfer(row.jobId)
     else probeLocal(row, nowMs)
+
+  private[tools] def probeXfer(jobId: String): IO[Verdict] =
+    IO.pure(if activeXferJobs.containsKey(jobId) then Alive else Dead("xfer job gone"))
 
   private[tools] def probeRemote(jobId: String): IO[Verdict] =
     RemoteExecutor.current match
