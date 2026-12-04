@@ -217,6 +217,22 @@ const DAEMON_CSS = `
 let daemons = [];
 let panelOpen = false;
 let pollTimer = null;
+/** @type {Set<() => void>} */
+const daemonListeners = new Set();
+
+function notifyDaemonSubscribers() {
+  for (const fn of daemonListeners) {
+    try { fn(); } catch {}
+  }
+}
+
+export function getDaemons() { return daemons.slice(); }
+export function normalizeDaemonStatus(raw) { return normalizeStatus(raw); }
+export function subscribeDaemons(fn) {
+  if (typeof fn !== 'function') return () => {};
+  daemonListeners.add(fn);
+  return () => daemonListeners.delete(fn);
+}
 
 // ── Helpers ────────────────────────────────────────────────
 function getToken() { return localStorage.getItem(key('token')) || ''; }
@@ -261,20 +277,71 @@ async function apiCall(method, path, body) {
  * displayed fields actually changed (prevents the panel from jumping on every
  * 5s poll / after every button action).
  */
+function daemonListSignature(list) {
+  return list.map(d => `${rowSignature(d)}|${String(d.recentOutput || '').length}`).join(';');
+}
+
 async function fetchDaemons({ rerender = true } = {}) {
   try {
     const resp = await fetch('/api/daemons', { headers: authHeaders() });
     if (!resp.ok) { if (panelOpen && rerender) renderList(false); return; }
     const data = await resp.json();
     const next = Array.isArray(data) ? data : (data.daemons || []);
-    if (!panelOpen) { daemons = next; return; }
+    const sigChanged = daemonListSignature(daemons) !== daemonListSignature(next);
     const changed =
       daemons.length !== next.length ||
       daemons.some((d, i) => rowSignature(d) !== rowSignature(next[i]));
     daemons = next;
-    if (rerender && changed) renderList(false);
+    if (sigChanged) notifyDaemonSubscribers();
+    if (panelOpen && rerender && changed) renderList(false);
   } catch (e) { if (panelOpen && rerender) renderList(false); }
 }
+
+export async function refreshDaemons() {
+  await fetchDaemons({ rerender: panelOpen });
+  return daemons.slice();
+}
+
+export async function toggleDaemonAutoStart(id) {
+  const d = daemons.find(x => x.id === id);
+  if (!d) return false;
+  const next = !d.autoStart;
+  d.autoStart = next;
+  notifyDaemonSubscribers();
+  const res = await apiCall('PUT', `/api/daemons/${encodeURIComponent(id)}`, { autoStart: next });
+  if (!res) {
+    d.autoStart = !next;
+    notifyDaemonSubscribers();
+    return false;
+  }
+  await refreshDaemons();
+  return true;
+}
+
+export async function runDaemonAction(id, act) {
+  if (act !== 'start' && act !== 'stop' && act !== 'restart') return false;
+  const target = daemons.find(x => x.id === id);
+  if (target) {
+    target.status = act === 'stop' ? 'stopped' : 'starting';
+    notifyDaemonSubscribers();
+  }
+  await apiCall('POST', `/api/daemons/${encodeURIComponent(id)}/${act}`);
+  await refreshDaemons();
+  return true;
+}
+
+export async function removeDaemon(id) {
+  const res = await apiCall('DELETE', `/api/daemons/${encodeURIComponent(id)}`);
+  if (res) {
+    daemons = daemons.filter(x => x.id !== id);
+    notifyDaemonSubscribers();
+    if (panelOpen) renderList(false);
+    return true;
+  }
+  return false;
+}
+
+export { openDaemonConfig };
 
 // ── Render ─────────────────────────────────────────────────
 function renderList(animate = false) {
@@ -532,6 +599,7 @@ export function initDaemons() {
   onMessage('daemonStatus', (msg) => {
     if (Array.isArray(msg.daemons)) {
       daemons = msg.daemons;
+      notifyDaemonSubscribers();
       if (panelOpen) renderList(false);
     }
   });

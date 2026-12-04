@@ -114,7 +114,8 @@ const HUB_ROWS = [
   { page: 'plugins',    icon: 'puzzle',          zh: '插件',      en: 'Plugins' },
   { page: 'usage',      icon: 'bar-chart-3',     zh: 'token 用量', en: 'Usage' },
   { page: 'reminder',   icon: 'alarm-clock',     zh: '自动任务',  en: 'Auto Tasks' },
-  { page: 'daemon',     icon: 'heart-pulse',     zh: '心跳',      en: 'Daemons' },
+  // 常驻进程已并入「自动任务」面板，工作台「心跳」入口退场（#daemon-panel 暂留一个版本作回退）
+  // { page: 'daemon',     icon: 'heart-pulse',     zh: '心跳',      en: 'Daemons' },
   { page: 'background', icon: 'square-terminal', zh: '后台任务',  en: 'Background' },
   { page: 'settings',   icon: 'settings',        zh: '设置',      en: 'Settings' },
 ];
