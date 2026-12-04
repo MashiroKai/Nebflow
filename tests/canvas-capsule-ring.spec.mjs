@@ -250,6 +250,8 @@ const ringInfo = (page) => page.evaluate(() => {
   await openFile(page, '/tmp/cr-fixture/alpha.md');
   await openFile(page, '/tmp/cr-fixture/bravo.md');
   await openFile(page, '/tmp/cr-fixture/charlie.md');   // charlie 活动页签
+  await page.evaluate(() => document.querySelector('.canvas-tab[data-tab-id="plugins"] .canvas-tab-close')?.click());
+  await sleep(400);
   const s0 = await stateOf(page);
   ok('CR0 前置：三文件页签开（charlie 活动）',
     s0.tabCount === 3 && s0.activeId === 'file:/tmp/cr-fixture/charlie.md', `n=${s0.tabCount} active=${s0.activeId}`);
