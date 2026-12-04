@@ -44,17 +44,38 @@ object OutboundText:
   //
   // 同一类可能从任务/agent 正文逸出的模板只列常见可执行标记：浏览器接管牌、
   // 动态模板变量、根 agent 名与协作同步句。未知 `{...}` 内容不是模板，不修改。
-  // 行结构/普通空白保持不变；只移除每枚模板的完整 token。
-  private val TemplateToken =
-    """\{\{(?:msg:[^{}\n]*|takeover:[^{}\n]*|(?:item|index|len|agent_display_name|collab_sync_line))\}\}""".r
+  // 单独圈出两种代码区域：其中的牌面、花括号均为正文，不参与剔除。
+  private val CodeRegion = "(?s)```.*?```|`[^`]*`".r
+  private val QuoteBlock = "(?s)\\[引用 · [^\\n]*\\].*?\\[引用结束 · [^\\n]*\\]".r
+  private val QuoteDiagnostic = "(?s)\\[引用未能解析：.*?\\]\\s*原因：(?:.*?请让发送方.*?(?:重写|修正)[。！？]?|[^\\n]*)".r
+  private val QuoteMarker = "(?s)\\[引用未能解析：(?:.*?请让发送方.*?(?:重写|修正)[。！？]?|[^\\n]*)".r
 
-  /**
-   * 整段剔除渠道文本里的已知双花括号标记（含两端花括号、不留空壳）；不改写
-   * token 周围正文与换行。控制台原始消息与引用牌渲染走另一条路径，不经此函数。
-   */
+  private val TemplateToken =
+    """\{\{(?:msg:.*?|takeover:[^{}\n]*|(?:item|index|len|agent_display_name|collab_sync_line))\}\}""".r
+
+  /** Remove channel-only quote artifacts and known template tokens outside code. */
   def stripTemplateTokens(s: String): String =
-    if !s.contains("{{") then s
-    else TemplateToken.replaceAllIn(s, "")
+    val code = scala.collection.mutable.ListBuffer.empty[String]
+    val protectedText = CodeRegion.replaceAllIn(
+      s,
+      m =>
+        val token = s"\u0000CODE${code.size}\u0000"
+        code += m.matched
+        java.util.regex.Matcher.quoteReplacement(token)
+    )
+    var out = QuoteBlock.replaceAllIn(protectedText, "")
+    out = QuoteDiagnostic.replaceAllIn(out, "")
+    out = QuoteMarker.replaceAllIn(out, "")
+    out = TemplateToken.replaceAllIn(out, "")
+    out = out
+      .replaceAll("[ \\t]+([，。；：！？、,.!?;:])", "$1")
+      .replaceAll("([，。；：！？、,.!?;:])[ \\t]*([，。；：！？、,.!?;:])", "$1")
+      .replaceAll("(?m)^[ \\t]+|[ \\t]+$", "")
+      .replaceAll("\\n{3,}", "\n\n")
+      .replaceAll("\\A[ \\t]*\\n+|\\n+[ \\t]*\\z", "")
+    code.zipWithIndex.foldLeft(out) { case (text, (value, index)) =>
+      text.replace(s"\u0000CODE$index\u0000", value)
+    }
 
   /**
    * Convert one markdown-ish line/block into Feishu-visible plain text.
