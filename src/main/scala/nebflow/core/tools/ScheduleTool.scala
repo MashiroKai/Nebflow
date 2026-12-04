@@ -245,7 +245,7 @@ object ScheduleTool extends Tool:
                 case None => IO.pure(Left(ToolError("edit requires id")))
                 case Some(id) =>
                   sr.eventTaskStore.findById(id).flatMap {
-                    case Some(_) => EventTaskTool.call(input.add("action", Json.fromString("edit")), ctx)
+                    case Some(_) => editEventTaskAction(sr, input, ctx)
                     case None =>
                       taskStore.findTaskById(id).flatMap {
                         case Some(_) =>
@@ -326,6 +326,55 @@ object ScheduleTool extends Tool:
       .ofPattern("yyyy-MM-dd")
       .withZone(java.time.ZoneId.systemDefault())
       .format(java.time.Instant.ofEpochMilli(epochMs))
+
+  // ---------------------------------------------------------------------------
+  // action = edit（EventTask 载体）— 字段级 patch：content / name(title) / detail。
+  // 迁移批（Slice 3' 2026-12-04）：EventTaskTool 只提供 list/pause/resume/cancel/create，
+  // 没有 edit ⇒ 旧 Schedule {action:"edit"} 对 EventTask 行必须由本处直改 store，
+  // 不能转发（转发会得到 "Unknown EventTask action: edit"）。
+  // ---------------------------------------------------------------------------
+
+  private def editEventTaskAction(
+    sr: SharedResources,
+    input: JsonObject,
+    ctx: ToolContext
+  ): IO[Either[ToolError, String]] =
+    val idOpt = input("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+    val contentOpt = input("content").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+    val titleOpt = input("name").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+    val detailOpt: Option[Option[String]] =
+      input("detail").flatMap(_.asString).map(raw => Some(raw.trim).filter(_.nonEmpty))
+    idOpt match
+      case None => IO.pure(Left(ToolError("edit requires id")))
+      case Some(id) if contentOpt.isEmpty && titleOpt.isEmpty && detailOpt.isEmpty =>
+        IO.pure(
+          Left(
+            ToolError("edit requires at least one field to change: content (new text), name (short title) or detail.")
+          )
+        )
+      case Some(id) =>
+        val now = System.currentTimeMillis()
+        sr.eventTaskStore
+          .updateById(id) { cur =>
+            val nextTitle = titleOpt.orElse(contentOpt.map(_.linesIterator.nextOption().getOrElse("").take(48))).getOrElse(cur.title)
+            cur.copy(
+              title = if nextTitle.trim.nonEmpty then nextTitle else cur.title,
+              content = contentOpt.getOrElse(cur.content),
+              detail = detailOpt.getOrElse(cur.detail),
+              updatedAt = now,
+              revision = cur.revision + 1
+            )
+          }
+          .flatMap {
+            case None =>
+              IO.pure(Left(ToolError(s"Event task $id vanished mid-flight; retry after action=list.")))
+            case Some(updated) =>
+              sr.eventTaskService.traverse_(_.notifyTaskChange()) *>
+                ctx.wsSend.traverse_(send =>
+                  send(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
+                ) *>
+                IO.pure(Right(s"Updated event task ${updated.id} — ${updated.title}"))
+          }
 
   // ---------------------------------------------------------------------------
   // action = cancel — by id, across sessions, both kinds

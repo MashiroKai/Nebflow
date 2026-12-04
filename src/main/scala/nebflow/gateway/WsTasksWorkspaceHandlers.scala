@@ -607,18 +607,58 @@ private[gateway] object WsTasksWorkspaceHandlers:
           )
       )
     else if crSessionId.nonEmpty && crContent.nonEmpty && crTriggerAt > System.currentTimeMillis() then
-      // Slice 3' 切流：ScheduledTaskActor 仅跑存量旧行，停接新写入；非待办新任务请走 createEventTask
-      logger.warnSync(
-        s"Rejected legacy createScheduledTask (non-todo retired): session=$crSessionId content=${crContent.take(40)}"
-      )
-      wsSend(
-        io.circe.Json.obj(
-          "type" -> "error".asJson,
-          "msgType" -> "createScheduledTask".asJson,
-          "requestId" -> createRequestId.asJson,
-          "message" -> "Legacy createScheduledTask for non-todo tasks is retired; use createEventTask".asJson
+      // 定时任务两段化（schedule-todo-unify 批 2026-11-06 作者令「定时任务也要按
+      // name description 来添加 点击展开可以查看细节」）：detail = 描述第二段，
+      // **对定时任务面生效**（两段化批 2026-11-05 的「task 面 detail 恒 None」口
+      // 径由本批扩大：行为可逆——旧调用方不传 detail，detail 恒 None，逐字节不变）。
+      // name 仍是 upsert 键（不参与展示），不在此设。
+      // 迁移批（Slice 3'）：agent 侧新写入已全部走 ScheduleTool→EventTaskTool；
+      // 本帧保留原语义（非待办 create 仍落旧 store），旧客户端与既有 spec 零感知。
+      val eventTask = hc.get[Boolean]("eventTask").getOrElse(false)
+      val task = nebflow.core.scheduler.ScheduledTask
+        .create(
+          crSessionId,
+          crContent,
+          crTriggerAt,
+          crRefPath,
+          crRepeat,
+          name = Option.when(eventTask)(crName).flatten,
+          condition = Option.when(eventTask)(hc.get[String]("condition").toOption).flatten,
+          project = Option.when(eventTask)(crProject).flatten,
+          priority = if eventTask then crPriority else 0,
+          detail = crDetail
         )
-      )
+        .copy(
+          source = Option.when(eventTask)(nebflow.core.scheduler.TodoTaxonomy.SourceUser),
+          originalInput = Option.when(eventTask)(hc.get[String]("originalInput").toOption).flatten,
+          executionPolicy = Option.when(eventTask)(executionPolicy).flatten
+        )
+      sharedResources.scheduledTaskStore.addTask(task).flatMap { _ =>
+        // Creation audit trail: without this line a lost WS create (fire-and-forget
+        // client, no ack retry) is indistinguishable from a persistence failure —
+        // see the 2026-08-17 P0 where the file was never written and no server-side
+        // trace existed to separate "message never arrived" from "arrived and broke".
+        // NOTE: infoSync/warnSync — the IO-returning info/warn would be discarded
+        // as bare statements (effect never runs).
+        logger.infoSync(
+          s"Scheduled task created: ${task.id} session=${task.sessionId} " +
+            s"triggerAt=${task.triggerAt} content=${task.content.take(40)}"
+        )
+        sharedResources.scheduledTaskService.foreach(_.notifyTaskChange())
+        wsSend(
+          io.circe.Json.obj(
+            "type" -> "scheduledTaskCreated".asJson,
+            "task" -> io.circe.Json.obj(
+              "id" -> task.id.asJson,
+              "content" -> task.content.asJson,
+              "triggerAt" -> task.triggerAt.asJson,
+              "createdAt" -> task.createdAt.asJson,
+              "referencePath" -> task.referencePath.asJson,
+              "repeat" -> task.repeat.asJson
+            )
+          )
+        )
+      }
     else
       val reason =
         if crSessionId.isEmpty then "missing sessionId"
