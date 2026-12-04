@@ -3481,7 +3481,11 @@ function renderCanvasHeader() {
   const entry = activeTabId ? tabs.get(activeTabId) : null;
   const family = deckTypeFamily(entry);
   if (deckTitleIconEl) deckTitleIconEl.innerHTML = entry ? deckIconOf(family) : '';
-  if (deckTitleNameEl) deckTitleNameEl.textContent = entry ? (entry.title || entry.id) : '看板';
+  if (deckTitleNameEl) {
+    const fullTitle = entry ? (entry.title || entry.id) : '看板';
+    deckTitleNameEl.textContent = fullTitle;
+    deckTitleNameEl.title = fullTitle;
+  }
   const buStatusEl = document.getElementById('canvas-bu-status');
   if (buStatusEl) {
     const st = (entry && entry.buStatus) ? entry.buStatus : '';
