@@ -16,6 +16,11 @@ import nebflow.shared.NebflowLogger
  *
  * 设计件写的是 HOCON `nebflow.cacheGovernance { ... }`；本仓配置面是 `stand.json`，
  * 故此节落在 `stand.json` 顶层 `cacheGovernance`（见批报告「更正 C1」）。
+ *
+ * 保温设置页裁定（作者 2026-12-03）：开关只切换 keepWarm.mode，不联动 coldPreCompact。
+ * 冷压是另一条可能调用 LLM 的链路，必须由作者单独 opt-in；开保温不应扩大授权范围。
+ * 会话失败冷却默认 10 分钟，指数退避最高 1 小时；10 分钟窗跨会话 5 次失败
+ * 暂停 30 分钟。闭锁仅存内存、重启清零；这是实现裁定，作者可推翻。
  */
 enum KeepWarmMode:
   case Off
@@ -55,7 +60,11 @@ final case class KeepWarmConfig(
    * 🔴 这是作者的策略参数，不是测量值：active 模式启用前应由作者按角色给出
    * （设计 §2.3.4 的 $p_{\text{wake}}$）。缺省 0.5 = 「一半概率白花钱」的悲观侧。
    */
-  defaultWakeProbability: Double = 0.5
+  defaultWakeProbability: Double = 0.5,
+  failureCooldownMs: Long = 600_000L,
+  globalFailureWindowMs: Long = 600_000L,
+  globalFailureThreshold: Int = 5,
+  globalFailureCooldownMs: Long = 1_800_000L
 )
 
 object KeepWarmConfig:
@@ -70,7 +79,24 @@ object KeepWarmConfig:
       allow <- c.downField("botAllowlist").as[Option[List[String]]].map(_.getOrElse(Nil))
       tick <- c.downField("tickMs").as[Option[Long]].map(_.getOrElse(15_000L))
       wake <- c.downField("defaultWakeProbability").as[Option[Double]].map(_.getOrElse(0.5))
-    yield KeepWarmConfig(mode, margin, guard, maxWarms, budget, allow, tick, wake)
+      failureCooldown <- c.downField("failureCooldownMs").as[Option[Long]].map(_.getOrElse(600_000L))
+      globalWindow <- c.downField("globalFailureWindowMs").as[Option[Long]].map(_.getOrElse(600_000L))
+      globalThreshold <- c.downField("globalFailureThreshold").as[Option[Int]].map(_.getOrElse(5))
+      globalCooldown <- c.downField("globalFailureCooldownMs").as[Option[Long]].map(_.getOrElse(1_800_000L))
+    yield KeepWarmConfig(
+      mode,
+      margin,
+      guard,
+      maxWarms,
+      budget,
+      allow,
+      tick,
+      wake,
+      failureCooldown,
+      globalWindow,
+      globalThreshold,
+      globalCooldown
+    )
   }
 
   given io.circe.Encoder[KeepWarmConfig] = io.circe.generic.semiauto.deriveEncoder
@@ -83,7 +109,11 @@ object KeepWarmConfig:
       maxWarmsPerSession = math.max(0, math.min(c.maxWarmsPerSession, 200)),
       sessionBudgetUsd = c.sessionBudgetUsd.max(BigDecimal(0)),
       tickMs = math.max(1_000L, math.min(c.tickMs, 600_000L)),
-      defaultWakeProbability = math.max(0.0, math.min(c.defaultWakeProbability, 1.0))
+      defaultWakeProbability = math.max(0.0, math.min(c.defaultWakeProbability, 1.0)),
+      failureCooldownMs = math.max(1_000L, math.min(c.failureCooldownMs, 3_600_000L)),
+      globalFailureWindowMs = math.max(1_000L, math.min(c.globalFailureWindowMs, 3_600_000L)),
+      globalFailureThreshold = math.max(1, math.min(c.globalFailureThreshold, 100)),
+      globalFailureCooldownMs = math.max(1_000L, math.min(c.globalFailureCooldownMs, 3_600_000L))
     )
 
 final case class CacheGovernanceConfig(

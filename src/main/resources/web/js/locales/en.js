@@ -3453,12 +3453,13 @@ export default {
   'social.remote.suspended': 'Remote access from your phone is not available yet.',
   'social.remote.safetyKey': 'Security boundary: a remote-access link is equivalent to an access credential — never forward it to anyone.',
   'social.remote.safetyPlain': 'Plain HTTP: not encrypted on the local network — trusted networks only.',
-  'social.action.save': 'Save configuration',
+  'social.action.save': 'Verify and save',
   'social.action.saving': 'Saving…',
   'social.action.saved': 'Saved',
   'social.action.saveFailed': 'Save failed ({code})',
   'social.action.notReady': 'Channel state not loaded yet — reconnecting, please retry',
   'social.action.recheck': 'Check again',
+  'social.requiredMissing': 'Please complete: {fields}',
   'social.action.close': 'Close',
   // social-fix-confirm (author order 2026-10-09, §16-collected): the unbind
   // glass confirm — {name} carries the channel display name; the confirm
@@ -3472,7 +3473,7 @@ export default {
   // retired from the UI — the same probe face renders as two plain-language
   // states now (internal triples unchanged: data source untouched, render
   // layer only).
-  'social.credential.missing': 'Credential missing — scan to create again',
+  'social.credential.missing': 'Credential missing: the configured secret file does not exist or is unreadable. Scan to bind again.',
   'social.hint.missingRef': 'Referenced file does not exist: {path}',
   'social.hint.modeBad': 'Wrong permissions (expected rw-------): {path}',
   'social.hint.pattern': 'Field format mismatch: {field}',
@@ -3494,7 +3495,7 @@ export default {
   // weixin-scanbind (author directive 2026-10-03): the card is unsealed and
   // joins the scanBind family — scan/archive copy added, same shape as feishu.
   'social.weixinIlink.name': 'WeChat (iLink)',
-  'social.weixinIlink.desc': 'WeChat iLink bot: scan to store the credentials — messages land in the bound session.',
+  'social.weixinIlink.desc': 'WeChat iLink bot: scan to store credentials — messages land in the bound session. The sidecar runs locally and obtains the login QR code.',
   'social.weixinIlink.field.botToken': 'Bot token',
   'social.weixinIlink.field.ilinkBotId': 'Bot ID',
   'social.weixinIlink.field.ilinkUserId': 'Signed-in user ID',
@@ -3506,6 +3507,7 @@ export default {
   'social.weixinIlink.scan.confirmed': 'Confirmed on the phone — writing the credentials…',
   'social.weixinIlink.scan.done': 'Bot signed in — credentials stored',
   'social.weixinIlink.scan.failed': 'Scan-bind failed: {reason}',
+  'social.weixinIlink.scan.notConfigured': 'WeChat iLink setup is incomplete.',
   'social.weixinIlink.scan.userCode': 'Confirmation code: {code}',
   'social.weixinIlink.scan.qrFallback': 'If the code does not display, open this link on your phone:',
   'social.weixinIlink.archive.action': 'Unbind',
@@ -3514,7 +3516,7 @@ export default {
   'social.weixinIlink.archive.hint': 'Unbind: stops the channel and returns the card to the not-created state. Credentials are kept — nothing is deleted.',
   'social.feishu.name': 'Feishu',
   // social-fix (2026-09-28): the manual-fill instruction is gone with the form.
-  'social.feishu.desc': 'Once a session is bound, Feishu messages enter it and replies go back the same way. Every tenant member can reach the gateway by default.',
+  'social.feishu.desc': '1) Create a custom enterprise app in the Feishu Open Platform and add the bot capability. 2) Copy App ID and App Secret from the credentials page into the matching fields below. 3) Select “Verify and save” to check the configuration and connect. Add an event-subscription token according to the app settings. Messages enter the bound session and replies return to Feishu.',
   'social.feishu.field.appId': 'App ID',
   'social.feishu.field.appSecret': 'App secret',
   'social.feishu.field.verificationToken': 'Verification token',
@@ -3531,6 +3533,10 @@ export default {
   'social.feishu.scan.confirmed': 'Confirmed on the phone — creating the app…',
   'social.feishu.scan.done': 'App created and connected',
   'social.feishu.scan.failed': 'Scan-bind failed: {reason}',
+  'social.weixinIlink.sidecarGuide': 'The Weixin sidecar is not ready. It is the local protocol client that obtains the login QR code. Check that Node.js 22.13.0+ is installed; run `node tools/weixin-sidecar/shim.mjs` from the Stand installation directory (default listener: 127.0.0.1:8787), then select “Check again”.',
+  'social.weixinIlink.sidecarNotInstalled': 'Node.js was not detected, so the Weixin sidecar cannot start. Install Node.js 22.13.0+, run `node tools/weixin-sidecar/shim.mjs` from the Stand installation directory, then select “Check again”.',
+  'social.weixinIlink.sidecarStopped': 'The Weixin sidecar is installed but not running. Run `node tools/weixin-sidecar/shim.mjs` from the Stand installation directory (default listener: 127.0.0.1:8787), then select “Check again”.',
+  'social.weixinIlink.sidecarUnreachable': 'A Weixin sidecar process was detected, but 127.0.0.1:8787 is unreachable. Check the process and listening port, then select “Check again”.',
   'social.feishu.scan.userCode': 'Confirmation code: {code}',
   'social.feishu.scan.qrFallback': 'If the code does not display, open this link on your phone:',
   'social.feishu.archive.action': 'Unbind',

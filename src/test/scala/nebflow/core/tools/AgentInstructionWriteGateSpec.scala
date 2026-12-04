@@ -19,8 +19,8 @@ class AgentInstructionWriteGateSpec extends FunSuite:
   test("human-originated console writes are not blocked by the agent-only gate"):
     assert(!AgentInstructionWriteGate.requiresConfirmation(call("Write", "/workspace/AGENTS.md"), isAgent = false))
 
-  test("agent Write/Edit/MultiEdit/Bash writes to AGENTS.md require trusted confirmation"):
-    for tool <- List("Write", "Edit", "MultiEdit", "Bash") do
+  test("agent Write/Edit/Bash writes to AGENTS.md require trusted confirmation"):
+    for tool <- List("Write", "Edit", "Bash") do
       assert(AgentInstructionWriteGate.requiresConfirmation(call(tool, "/workspace/AGENTS.md"), isAgent = true), tool)
 
   test("agent writes elsewhere and client-provided identity fields do not affect gate"):

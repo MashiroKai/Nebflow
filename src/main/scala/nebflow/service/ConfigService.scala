@@ -699,6 +699,23 @@ object ConfigService:
       }
     }
 
+  def setKeepWarmEnabled(enabled: Boolean): IO[Unit] =
+    writeLocked {
+      IO.blocking {
+        val existing = if os.exists(configPath) then os.read(configPath) else "{}"
+        val parsed = parse(existing).getOrElse(Json.obj())
+        val root = parsed.hcursor.downField("cacheGovernance").focus.flatMap(_.asObject).getOrElse(JsonObject.empty)
+        val keep = root("keepWarm")
+          .flatMap(_.asObject)
+          .getOrElse(JsonObject.empty)
+          .add("mode", (if enabled then "active" else "shadow").asJson)
+        val updated = parsed.mapObject(
+          _.add("cacheGovernance", Json.fromJsonObject(root.add("keepWarm", Json.fromJsonObject(keep))))
+        )
+        AtomicJson.writeSyncRestricted(PathUtil.configJsonWritePath(PathUtil.dataRoot), updated.spaces2)
+      }
+    }
+
   private val sensitiveKeyPattern = "(?i)(api[_-]?key|secret|app[_-]?secret|encrypt[_-]?key|token|password)".r
 
   /**

@@ -143,6 +143,12 @@ private[cli] object LoginCopy:
   // ── H3：登录成功 / 失败（已批逐字） ────────────────────────────────────────
   def signedInLine(account: String): String = s"Signed in as $account."
 
+  def welcomeLine(displayName: String): String =
+    val name = displayName.trim match
+      case "" => ""
+      case value => s", $value"
+    s"Welcome$name! Your STAND workspace is ready."
+
   /**
    * H3 失败行逐字（em dash U+2014，两侧各一空格）。`reason`/`code` 取自
    * [[SignInFailure]] 闭集 ⇒ 稳定码随件。
@@ -225,7 +231,8 @@ private[cli] object SignInFailure:
   val TakeoverQuestion = "Take over the sign-in on this machine now? [y/N] "
   val NoInput = Failure("no_input", "no account or password was entered")
   val BrowserUnavailable = Failure("browser_unavailable", "could not open a browser on this machine")
-  val WebLoginTimedOut = Failure("web_login_timed_out", "browser sign-in did not complete before the deadline")
+  val WebLoginTimedOut = Failure("web_login_timed_out", "登录已超时：浏览器登录未在时限内完成")
+  val WebLoginCancelled = Failure("web_login_cancelled", "登录已取消：请在浏览器中重新开始登录")
   val LoginFailed = Failure("login_failed", "the sign-in could not be completed")
   val StatusUnreadable = Failure("status_unreadable", "the gateway returned no usable account status")
   val SignOutFailed = Failure("sign_out_failed", "the gateway rejected the sign-out request")
@@ -300,6 +307,7 @@ private[cli] object LoginFlow:
 
   val DefaultWebLoginTimeout: FiniteDuration = 5.minutes
   val DefaultWebPollInterval: FiniteDuration = 500.millis
+  val WebLoginProgressInterval: FiniteDuration = 10.seconds
 
   // ── 纯面：解析与判定 ──────────────────────────────────────────────────────
 
@@ -599,7 +607,9 @@ private[cli] object LoginFlow:
               (authorizeUrl, slotId) match
                 case (Some(url), Some(slot)) =>
                   val announce =
-                    if !ctx.json && !ctx.quiet then IO(Console.err.println(LoginCopy.openingBrowserLine(url)))
+                    if !ctx.json && !ctx.quiet then
+                      IO(Console.err.println(LoginCopy.openingBrowserLine(url))) *>
+                        IO(Console.err.println("等待浏览器完成登录；按 Ctrl-C 可取消。"))
                     else IO.unit
                   announce *> openBrowser(url).flatMap {
                     case Left(openErr) =>
@@ -613,7 +623,7 @@ private[cli] object LoginFlow:
           }
         def pollLoop(slot: String, tk: Boolean): IO[CliResult] =
           val deadlineNanos = System.nanoTime() + timeout.toNanos
-          def loop: IO[CliResult] =
+          def loop(lastProgressNanos: Long): IO[CliResult] =
             getAuthState(slot).flatMap {
               case Left(e) =>
                 val raw = Option(e.getMessage)
@@ -641,7 +651,10 @@ private[cli] object LoginFlow:
                     // L7：机器指纹闸 409 且未带 takeover ⇒ 终端确认（--headless 同款交互）。
                     val gateHit = codeOrError == SignInFailure.DeviceBoundOtherAccount.code ||
                       codeOrError == SignInFailure.DeviceAlreadyLoggedIn.code
-                    if gateHit && !tk then
+                    if codeOrError == "provider-error" || codeOrError == "access_denied" ||
+                      codeOrError == "callback-state-invalid"
+                    then IO.pure(signInFailure(ctx, SignInFailure.WebLoginCancelled))
+                    else if gateHit && !tk then
                       confirmTakeover.flatMap {
                         case true => runChain(true)
                         case false =>
@@ -666,12 +679,19 @@ private[cli] object LoginFlow:
                     // 轮询方停止等待（修前单飞槽下等价于永远 pending 到超时）。
                     IO.pure(signInFailure(ctx, withServerDetail(SignInFailure.ProtocolError, Some(stateJson.noSpaces))))
                   case _ =>
-                    if System.nanoTime() >= deadlineNanos then
-                      IO.pure(signInFailure(ctx, SignInFailure.WebLoginTimedOut))
-                    else IO.sleep(pollInterval) *> loop
+                    val now = System.nanoTime()
+                    if now >= deadlineNanos then IO.pure(signInFailure(ctx, SignInFailure.WebLoginTimedOut))
+                    else
+                      val progress =
+                        if now - lastProgressNanos >= WebLoginProgressInterval.toNanos && !ctx.json && !ctx.quiet then
+                          IO(Console.err.println("仍在等待浏览器完成登录…"))
+                        else IO.unit
+                      progress *> IO.sleep(pollInterval) *> loop(
+                        if now - lastProgressNanos >= WebLoginProgressInterval.toNanos then now else lastProgressNanos
+                      )
             }
-          loop
-        runChain(takeover)
+          loop(System.nanoTime())
+        runChain(takeover).onCancel(IO(Console.err.println("登录已取消（Ctrl-C）。")))
     }
 
   /** 接管确认（生产输入腿）：stderr 提问 + stdin 行读；只有明确的 y/yes 算同意。 */
@@ -768,10 +788,24 @@ private[cli] object LoginFlow:
     readStatusVia(getStatus).map {
       case Right(st) =>
         if ctx.json then CliResult.Json(Json.obj("signedIn" -> true.asJson, "account" -> accountLabel(st).asJson))
-        else CliResult.Text(List(LoginCopy.signedInLine(accountLabel(st))))
+        else
+          CliResult.Text(
+            List(
+              LoginCopy.signedInLine(accountLabel(st)),
+              LoginCopy.deviceLine(st.deviceName, st.platform),
+              LoginCopy.welcomeLine(st.displayName)
+            )
+          )
       case Left(_) =>
         if ctx.json then CliResult.Json(Json.obj("signedIn" -> true.asJson))
-        else CliResult.Text(List(LoginCopy.signedInLine(LoginCopy.UnknownValue)))
+        else
+          CliResult.Text(
+            List(
+              LoginCopy.signedInLine(LoginCopy.UnknownValue),
+              LoginCopy.deviceLine("", ""),
+              LoginCopy.welcomeLine("")
+            )
+          )
     }
 
   private def signInFailure(ctx: CliContext, f: SignInFailure.Failure): CliResult =

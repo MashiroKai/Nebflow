@@ -57,12 +57,6 @@
       "reason": "existing-debt-2026-12-02: ratchet down"
     },
     {
-      "file": "src/test/scala/nebflow/core/daemon/DaemonPanelStoreSpec.scala",
-      "rule": "XP04_SILENT_OS_TEST_SKIP",
-      "maxCount": 2,
-      "reason": "existing-debt-2026-12-02: ratchet down"
-    },
-    {
       "file": "src/test/scala/nebflow/core/executor/ExecutorRegistrySpec.scala",
       "rule": "XP04_SILENT_OS_TEST_SKIP",
       "maxCount": 1,

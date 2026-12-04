@@ -130,9 +130,45 @@ object KernelCallSites:
       "Stable(SessionAutoTitleLeg.Instruction) — the constant title-generation instruction; the user prompt stays in the user message"
   )
 
+  /**
+   * 循环裁决腿（`LoopJudgeLeg`；loop-guard v2 二期，small-llm 单次判词调用，
+   * 15s 超时 fail-open）。前缀 = 判令模板常量整体入 system（裁决规则逐发不变）；
+   * 证据包（会话轨迹 + 重复焦点）留在 user 消息。
+   */
+  val LoopJudge: Site = Site(
+    id = "loop-judge",
+    logName = "nebflow.llm.loop-judge",
+    logTag = "loop-judge",
+    systemPrefix =
+      "Stable(LoopJudgeLeg.JudgeSystemTemplate) — the constant judging template; the evidence packet stays in the user message"
+  )
+
+  /**
+   * 规则守卫灰区裁决腿（`RuleJudgeLeg`；loop-guard v2 三期，small-llm 单次
+   * allow/deny 判词，5s 超时 fail-closed）。前缀 = 灰区裁决规则常量整体入 system；
+   * 待检调用（tool 名 + 裸入参，reasoning-blind）留在 user 消息。
+   */
+  val RuleJudge: Site = Site(
+    id = "rule-judge",
+    logName = "nebflow.llm.rule-judge",
+    logTag = "rule-judge",
+    systemPrefix =
+      "Stable(RuleJudgeLeg.JudgeSystemTemplate) — the constant grey-zone adjudication rules; the bare tool call under review stays in the user message"
+  )
+
   /** 全部登记调用点。 */
   val all: List[Site] =
-    List(MainAgent, PluginAlloc, DelegateJudge, HealthProbe, SelectionExplain, ColdPreCompact, SessionAutoTitle)
+    List(
+      MainAgent,
+      PluginAlloc,
+      DelegateJudge,
+      HealthProbe,
+      SelectionExplain,
+      ColdPreCompact,
+      SessionAutoTitle,
+      LoopJudge,
+      RuleJudge
+    )
 
   /** 白名单缺席理由全集（K2 闸的比对基准）。 */
   val absenceReasons: List[String] = List(MainLegAbsence, HealthProbeAbsence, ColdPreCompactAbsence)
