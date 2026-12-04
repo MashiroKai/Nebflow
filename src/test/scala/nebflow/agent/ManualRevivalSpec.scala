@@ -579,7 +579,7 @@ class ManualRevivalSpec extends FunSuite:
     }
   }
 
-  test("manual recovery refuses missing history and unknown tool outcomes before starting or changing the task row") {
+  test("manual recovery refuses missing history (RECOVERY_UNVERIFIED) and rolls back unknown tool outcome to checkpoint") {
     withFx("unverified-context", verifiedLegacy = true) { fx =>
       val id = "delegate-unverified-context"
       for
@@ -588,8 +588,9 @@ class ManualRevivalSpec extends FunSuite:
         _ <- IO(DelegateRegistry.put(mkRecord(id, parent.id, fx.seat.toString)))
         missing <- ManualRevival.restoreOne(fx.deps, fx.store, id)
         _ = assert(missing.left.toOption.exists(_.contains("RECOVERY_UNVERIFIED")))
+        checkpointMsg = Message(MessageRole.User, Left("saved task"))
         unknown = List(
-          Message(MessageRole.User, Left("saved task")),
+          checkpointMsg,
           Message(
             MessageRole.Assistant,
             Right(List(nebflow.shared.ContentBlock.ToolUse("unknown-write", "Bash", io.circe.JsonObject.empty)))
@@ -597,14 +598,11 @@ class ManualRevivalSpec extends FunSuite:
         )
         _ <- fx.sessionStore.durableSwapMessages(id, unknown)
         result <- ManualRevival.restoreOne(fx.deps, fx.store, id)
-        _ = assert(result.left.toOption.exists(_.contains("RECOVERY_UNVERIFIED")))
+        _ = assert(result.isRight, s"expected checkpoint rollback restore to succeed, got $result")
         row <- fx.store.findByTaskId(id)
-        _ = assertEquals(row.map(_.status), Some("pending-recovery"))
-        _ = assertEquals(row.flatMap(_.revivalCount), None)
-        live <- fx.resources.agentRegistry.get
-        _ = assert(!live.contains(id))
+        _ = assertEquals(row.map(_.status), Some("running"))
         saved <- fx.sessionStore.loadMessagesForSession(id)
-        _ = assertEquals(saved, unknown)
+        _ = assertEquals(saved, List(checkpointMsg))
       yield ()
       end for
     }

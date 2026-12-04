@@ -131,6 +131,28 @@ object ManualRevival:
             }
     }
 
+  /**
+   * 终态放弃入口（针对历史彻底缺失、无法回退检查点的僵尸行）：
+   * 将 `pending-recovery` / `frozen` 等非终态行诚实终态化为 `failed`，并清理冻结槽。
+   */
+  def abandonOne(
+    store: SubAgentTaskStore,
+    taskId: String,
+    reason: String = "RECOVERY_UNVERIFIED: abandoned after restart"
+  ): IO[Either[String, SubAgentTask]] =
+    store.findByTaskId(taskId).flatMap {
+      case None => IO.pure(Left(s"unknown task id '$taskId'"))
+      case Some(row) if Set("completed", "cancelled", "failed").contains(row.status) =>
+        IO.pure(Left(s"task '$taskId' is already terminal (status=${row.status})"))
+      case Some(row) =>
+        val finalReason =
+          val trimmed = reason.trim
+          if trimmed.isEmpty then "RECOVERY_UNVERIFIED: abandoned after restart" else trimmed
+        store.transitionObserved(row, "failed", Some(finalReason)) *>
+          IO.blocking(nebflow.core.delegate.DelegateRegistry.clearFrozen(taskId)).attempt.void *>
+          store.findByTaskId(taskId).map(_.toRight(s"task '$taskId' vanished after abandon"))
+    }
+
   private def resumeSavedScope(id: String): IO[Unit] =
     nebflow.core.project.DelegateFlowHosts.get(id).flatMap {
       case Some(host) => host.store.snapshot.flatMap(s => host.engine.resumeSavedNodes(s.manualRecoveryNodes)).void

@@ -60,10 +60,19 @@ object DelegateWakeLeg:
         case nebflow.shared.ExecutionProtection.Unprotected =>
           resources.sessionStore.loadMessagesForSession(delegateId).attempt.flatMap {
             case Left(_) => IO.pure(Left("Cannot read saved context (RECOVERY_UNVERIFIED)"))
-            case Right(messages) if messages.isEmpty || nebflow.core.ResumeHandoff.hasUnresolvedToolCalls(messages) =>
+            case Right(messages) if messages.isEmpty =>
               IO.pure(Left("Saved context or a tool outcome is unknown; review before retrying (RECOVERY_UNVERIFIED)"))
             case Right(messages) =>
-              wakeVerified(resources, wsSend, delegateId, instruction, via, messages)
+              val rollback = nebflow.core.ResumeHandoff.rollbackToCheckpoint(messages)
+              if !rollback.rolledBack then wakeVerified(resources, wsSend, delegateId, instruction, via, messages)
+              else if rollback.verifiedMessages.isEmpty then
+                IO.pure(Left("Saved context or a tool outcome is unknown; review before retrying (RECOVERY_UNVERIFIED)"))
+              else
+                val rbNotice = nebflow.core.ResumeHandoff.formatCheckpointRollbackNotice(rollback)
+                val mergedInstr = if instruction.trim.isEmpty then rbNotice else s"$rbNotice\n\n$instruction"
+                resources.sessionStore
+                  .durableSwapMessages(delegateId, rollback.verifiedMessages) *>
+                  wakeVerified(resources, wsSend, delegateId, mergedInstr, via, rollback.verifiedMessages)
           }
         case _ => IO.pure(Left("Protected or unknown execution requires exact-ref recovery (RECOVERY_UNVERIFIED)"))
       }

@@ -615,33 +615,38 @@ class SessionResumptionSpec extends CatsEffectSuite:
     exercise.guarantee(system.stopAll)
   }
 
-  test("missing history and unresolved tool results refuse Mail without a replacement or execution claim") {
+  test("missing history refuses Mail (RECOVERY_UNVERIFIED), while unresolved tool call rolls back to verified checkpoint") {
     val system = ActorSystem("unverified-continuation")
     val id = "delegate-nebflow-unverified-mail"
     val ws = workspaceOf("unverified-mail")
     val exercise = for
-      resources <- mkResources(system, hang = true)
+      captured <- Ref.of[IO, List[AgentCommand]](Nil)
+      resources <- mkResources(system, hang = false, recorder = Some(captured))
       _ <- seedRecord(id, "parent", ws, "unverified original task")
       before <- IO.blocking(DelegateRegistry.list().map(_.id).toSet)
       missing <- mailToDelegate(resources, system, "parent", id, "do not replace missing history")
+      checkpointMsg = nebflow.shared.Message(nebflow.shared.MessageRole.User, Left("original task"))
       unknown = List(
-        nebflow.shared.Message(nebflow.shared.MessageRole.User, Left("original task")),
+        checkpointMsg,
         nebflow.shared.Message(
           nebflow.shared.MessageRole.Assistant,
           Right(List(nebflow.shared.ContentBlock.ToolUse("write-outcome-unknown", "Bash", JsonObject.empty)))
         )
       )
       _ <- resources.sessionStore.durableSwapMessages(id, unknown)
-      unresolved <- mailToDelegate(resources, system, "parent", id, "do not replay the write")
+      resumed <- mailToDelegate(resources, system, "parent", id, "continue after crash")
       after <- IO.blocking(DelegateRegistry.list().map(_.id).toSet)
       saved <- resources.sessionStore.loadMessagesForSession(id)
-      live <- resources.agentRegistry.get
+      cmds <- captured.get
     yield
       assert(missing.left.toOption.exists(_.message.contains("RECOVERY_UNVERIFIED")))
-      assert(unresolved.left.toOption.exists(_.message.contains("RECOVERY_UNVERIFIED")))
+      assert(resumed.isRight, s"expected checkpoint rollback to resume, got $resumed")
       assertEquals(after, before)
-      assertEquals(saved, unknown)
-      assert(!live.contains(id))
+      assertEquals(saved, List(checkpointMsg))
+      val injected = cmds.collect { case AgentCommand.UserInput(text, _, _, _, _, _, _, _) => text }.mkString("\n")
+      assert(injected.contains("Bash"), s"expected unknown tool name in notice, got: $injected")
+      assert(injected.contains("write-outcome-unknown"), s"expected toolUseId in notice, got: $injected")
+      assert(injected.contains("检查点"), s"expected checkpoint notice, got: $injected")
     exercise.guarantee(system.stopAll)
   }
 

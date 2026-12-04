@@ -362,7 +362,8 @@ object DelegateRevival:
                 case false =>
                   deps.resources.sessionStore.loadMessagesForSession(task.taskId).flatMap { transcript =>
                     nebflow.core.ResumeHandoff.recoverableAskHostOnly(task.taskId, transcript).flatMap { safe =>
-                      if transcript.isEmpty || !safe then
+                      val rollback = nebflow.core.ResumeHandoff.rollbackToCheckpoint(transcript)
+                      if transcript.isEmpty || (!safe && rollback.verifiedMessages.isEmpty) then
                         IO.pure(
                           Left(
                             "Saved context or a tool outcome is unknown; review before retrying (RECOVERY_UNVERIFIED)"
@@ -397,11 +398,21 @@ object DelegateRevival:
           val admitted = Ref.unsafe[IO, Option[SubAgentTask]](None)
           val attempt = for
             // Re-read and verify the checkpoint before changing the task row or spawning.
-            transcript <- deps.resources.sessionStore.loadMessagesForSession(task.taskId)
-            safe <- nebflow.core.ResumeHandoff.recoverableAskHostOnly(task.taskId, transcript)
-            _ <- IO.raiseWhen(transcript.isEmpty || !safe)(
+            rawTranscript <- deps.resources.sessionStore.loadMessagesForSession(task.taskId)
+            safe <- nebflow.core.ResumeHandoff.recoverableAskHostOnly(task.taskId, rawTranscript)
+            rollback = nebflow.core.ResumeHandoff.rollbackToCheckpoint(rawTranscript)
+            _ <- IO.raiseWhen(rawTranscript.isEmpty || (!safe && rollback.verifiedMessages.isEmpty))(
               new IllegalStateException("Saved context changed or a tool outcome is unknown (RECOVERY_UNVERIFIED)")
             )
+            transcriptAndNotice <-
+              if safe || !rollback.rolledBack then IO.pure((rawTranscript, instruction))
+              else
+                val rbNotice = nebflow.core.ResumeHandoff.formatCheckpointRollbackNotice(rollback)
+                val mergedInstr = if instruction.trim.isEmpty then rbNotice else s"$rbNotice\n\n$instruction"
+                deps.resources.sessionStore
+                  .durableSwapMessages(task.taskId, rollback.verifiedMessages)
+                  .as((rollback.verifiedMessages, mergedInstr))
+            (transcript, effectiveInstruction) = transcriptAndNotice
             _ <-
               if task.runId.nonEmpty then
                 deps.resources.subAgentTaskStore.resumeObserved(
@@ -426,11 +437,11 @@ object DelegateRevival:
                     s"${f.describe} — those steps must NOT be redone; resume at the first unfinished step."
                 )
                 .getOrElse("")
-              val wakeInstr = if instruction.trim.isEmpty then "" else s"\n\n$instruction"
+              val wakeInstr = if effectiveInstruction.trim.isEmpty then "" else s"\n\n$effectiveInstruction"
               ResumeHandoff.plan(
                 transcript = transcript,
                 cause = if frozen.isDefined then ResumeHandoff.Cause.Freeze else ResumeHandoff.Cause.EngineRestart,
-                instruction = (if instruction.trim.isEmpty then "" else instruction) + ckLine,
+                instruction = (if effectiveInstruction.trim.isEmpty then "" else effectiveInstruction) + ckLine,
                 legacyText = if frozen.isDefined then
                   val banner =
                     nebflow.core.delegate.DelegateFreeze.wakeBanner(task.taskId, frozenReason, frozenDetail)

@@ -614,6 +614,50 @@ object ResumeHandoff:
         }
     }
 
+  /** 检查点回退结果（作者 18:26 裁定：从最近一次已验证一致的位置切入恢复）。 */
+  final case class CheckpointRollback(
+    verifiedMessages: List[Message],
+    droppedCount: Int,
+    unresolvedTools: List[(String, String)],
+    rolledBack: Boolean
+  )
+
+  /**
+   * 回退到最近一个已验证一致的检查点（复用 [[rollbackToNormalBoundary]]：
+   * 所有已发出 ToolUse 均已有对应 ToolResult 且无截断助手消息的最大前缀）。
+   * 若不存在任何未决工具调用/不完整步骤，则原样返回（`rolledBack = false`）。
+   */
+  def rollbackToCheckpoint(messages: List[Message]): CheckpointRollback =
+    val rb = rollbackToNormalBoundary(messages)
+    if rb.dropped.isEmpty then
+      CheckpointRollback(
+        verifiedMessages = messages,
+        droppedCount = 0,
+        unresolvedTools = Nil,
+        rolledBack = false
+      )
+    else
+      val answered = answeredIds(messages)
+      val unresolved = rb.dropped.flatMap(m => danglingOf(m, answered).map { case (u, name) => (name, u.id) })
+      CheckpointRollback(
+        verifiedMessages = rb.kept,
+        droppedCount = rb.dropped.size,
+        unresolvedTools = unresolved,
+        rolledBack = true
+      )
+
+  /** 生成注入会话的检查点回退说明，告知未知工具步骤与现场核实要求。 */
+  def formatCheckpointRollbackNotice(rollback: CheckpointRollback): String =
+    if !rollback.rolledBack then ""
+    else
+      val toolsStr =
+        if rollback.unresolvedTools.isEmpty then "（未知工具调用）"
+        else rollback.unresolvedTools.map { case (name, id) => s"$name (id: $id)" }.mkString("、")
+      s"""[恢复检查点回退通知]
+         |上一次执行在工具调用中途被重启或崩溃中断，以下步骤的结果未知（视为未执行）：$toolsStr。
+         |引擎已自动回退到最近一个已验证一致的检查点（保留前 ${rollback.verifiedMessages.size} 条已验证消息，丢弃其后 ${rollback.droppedCount} 条未完成步骤）。
+         |请先通过只读检查核实现场状态（相关文件、进程、git 提交或工作区改动），确认上一步是否已产生副作用后再决定继续或重做。""".stripMargin
+
   def recoverableAskHostOnly(sessionId: String, transcript: List[Message]): IO[Boolean] =
     val p = plan(transcript, Cause.Crash)
     if !hasUnresolvedToolCalls(transcript) then IO.pure(true)
