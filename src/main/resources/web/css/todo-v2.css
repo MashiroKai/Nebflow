@@ -18,10 +18,11 @@
   flex-direction: column;
 }
 
-#task-list .tfl-panel.v2-desktop-panel .tfl-header,
-#task-list .tfl-panel.v2-desktop-panel .tfl-filterbar,
-#task-list .tfl-panel.v2-desktop-panel .tfl-filter-wrap,
-#task-list .tfl-panel.v2-desktop-panel .tfl-footer {
+#task-list .tfl-panel.v2-desktop-panel > .tfl-header,
+#task-list .tfl-panel.v2-desktop-panel > .tfl-filterbar,
+#task-list .tfl-panel.v2-desktop-panel > .tfl-filter-wrap,
+#task-list .tfl-panel.v2-desktop-panel > .tfl-footer,
+#task-list .tfl-panel.v2-desktop-panel .tfl-fab-add {
   display: none;
 }
 
@@ -120,6 +121,8 @@
 }
 
 .td-scroll {
+  /* Positioning review: list create FAB is anchored to this scrollport. */
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -351,9 +354,90 @@
 }
 
 #reminder-panel .v2-auto-scroll {
+  /* Positioning review: the task FAB's content anchor is this scrollport. */
+  position: relative;
   padding: 10px 14px 18px;
 }
 
+/* Positioning review: create actions are intentionally anchored to content or page
+ * bounds: todo-create-fab sits in the active list scrollport; auto-task-fab and
+ * td-list-fab use fixed page coordinates with mobile dock clearance tokens. */
+/* Apple Reminders create FAB: one shared button, anchored to its scroll content. */
+.td-scroll,
+#reminder-panel .v2-auto-scroll { --td-fab-size: var(--mtap-lg, 48px); --td-fab-inset: var(--ds-space-4, 16px); }
+.tfl-list-wrap { --td-fab-size: 48px; --td-fab-inset: 16px; position: relative; }
+.todo-create-fab {
+  position: absolute;
+  z-index: var(--z-overlay, 20);
+  right: var(--td-fab-inset);
+  bottom: var(--td-fab-inset);
+  width: var(--td-fab-size);
+  height: var(--td-fab-size);
+  border-radius: 50%;
+}
+.todo-create-fab svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.todo-create-fab:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+#reminder-panel .auto-task-fab { position: fixed; right: 24px; bottom: 24px; }
+#reminder-panel .v2-auto-scroll { --td-fab-inset: 16px; }
+#reminder-panel .auto-task-fab { width: 48px; height: 48px; }
+.td-list-fab { width: 48px; height: 48px; }
+body.mobile-layer #reminder-panel .auto-task-fab { position: fixed; right: 16px; bottom: var(--mpage-fab-clearance); }
+body.mobile-layer .v2-auto-shell.is-mobile { position: relative; }
+body.mobile-layer .v2-auto-shell.is-mobile .auto-task-fab { position: fixed; }
+body.mobile-layer #reminder-panel .reminder-create-btn { display: none; }
+.td-scroll:has(.todo-create-fab) { padding-bottom: 80px; }
+.tfl-fab-add.capsule-todo-fab { width: var(--tfl-fab-size); height: var(--tfl-fab-size); z-index: 2; }
+.tfl-list-wrap { --tfl-fab-size: 48px; }
+.tfl-fab-add.capsule-todo-fab svg { width: 22px; height: 22px; }
+.tfl-fab-add.capsule-todo-fab:not(.g2-fab) { pointer-events: auto; }
+.td-list-fab { position: fixed; right: 24px; bottom: 24px; }
+#reminder-panel .v2-auto-scroll.has-fab { padding-bottom: 84px; }
+body.mobile-layer .td-list-fab {
+  right: 16px;
+  bottom: var(--mpage-fab-clearance, 70px);
+}
+body.mobile-layer .td-scroll:has(.td-list-fab) { padding-bottom: 132px; }
+body.mobile-layer #reminder-panel .auto-task-fab {
+  right: 16px;
+  bottom: var(--mpage-fab-clearance, 70px);
+}
+body.mobile-layer #reminder-panel .v2-auto-scroll.has-fab { padding-bottom: var(--mpage-fab-clearance); }
+@media (prefers-reduced-motion: reduce) {
+  .todo-create-fab, .ta-home-create-fab, .ta-list-fab, .tfl-fab-add { transition-duration: 0.01ms !important; }
+}
+
+body.mobile-layer .tfl-fab-add.capsule-todo-fab {
+  right: var(--mpage-fab-inset);
+  bottom: var(--mpage-fab-clearance);
+}
+body.mobile-layer .td-shell:has(.td-list-fab) {
+  --td-fab-inset: var(--mpage-fab-inset);
+  --td-fab-size: var(--mtap-lg);
+  background: var(--color-bg);
+}
+body.mobile-layer .td-shell:has(.td-list-fab) .td-scroll {
+  padding: 4px 16px 18px;
+  max-height: none;
+  min-height: 0;
+  height: 100%;
+}
+body.mobile-layer .td-shell:has(.td-list-fab) { min-height: 100%; height: 100%; }
+body.mobile-layer .td-scroll:has(.td-list-fab) { padding-bottom: var(--mpage-fab-clearance); }
+body.mobile-layer .v2-auto-shell.is-mobile .v2-auto-scroll {
+  --td-fab-inset: var(--mpage-fab-inset);
+  --td-fab-size: var(--mtap-lg);
+  padding: 10px 14px var(--mpage-fab-clearance);
+}
 body.mobile-layer .mobile-page[data-page="reminder"] #reminder-panel {
   width: 100%;
   height: 100%;
@@ -368,6 +452,8 @@ body.mobile-layer .mobile-page[data-page="reminder"] #reminder-panel {
 body.mobile-layer .mobile-page[data-page="reminder"] #reminder-panel .reminder-panel-header {
   display: none;
 }
+body.mobile-layer .v2-auto-shell.is-mobile { position: relative; }
+body.mobile-layer .v2-auto-shell.is-mobile .v2-auto-scroll { min-height: 0; height: 100%; }
 
 .v2-auto-toolbar {
   display: flex;

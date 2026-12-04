@@ -487,8 +487,7 @@ body.mobile-layer .mobile-page[data-page="tasks"] .ta-menu-n {
   font-variant-numeric: tabular-nums;
 }
 
-/* Bottom button band — two round keys on one line: quick decision (left) +
-   new todo (right, the blue FAB). **Placement shell = .ta-fab-wrap**: the C1
+/* Bottom button band — quick decision entry on the left. **Placement shell = .ta-fab-wrap**: the C1
    probe (tests/mobile-chrome-clearance.spec.mjs) counts visible .g2-fab
    elements that carry position:absolute|fixed into ctrlBottom (the top button
    band bottom edge). If a bottom FAB itself carried either positioning
@@ -506,19 +505,26 @@ body.mobile-layer .mobile-page[data-page="tasks"] .ta-menu-n {
 body.mobile-layer .mobile-page[data-page="tasks"] .ta-fab-wrap {
   position: absolute;
   left: var(--mpad-x);
-  right: var(--mpad-x);
   bottom: calc(var(--mobile-dock-clearance) + var(--ds-space-2));
   height: var(--band-d, 48px);
   display: flex;
   align-items: center;
-  justify-content: space-between;
   pointer-events: none;
   z-index: 7;
 }
 body.mobile-layer .mobile-page[data-page="tasks"] .ta-fab-wrap > .g2-fab { pointer-events: auto; }
+/* Reviewed positioning: mobile Apple home FAB is fixed to page viewport and
+   uses the shared dock clearance token so the dock and last card remain clear. */
+body.mobile-layer .mobile-page[data-page="tasks"] .ta-home-create-fab {
+  position: fixed;
+  right: var(--mpad-x);
+  bottom: var(--mpage-fab-clearance);
+  z-index: 8;
+}
+body.mobile-layer .mobile-page[data-page="tasks"] .ta-quick-fab { position: static; }
 body.mobile-layer .mobile-page[data-page="tasks"] .ta-fab {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
+  /* ba0936efd baseline: 48x48 circular sapphire FAB. */
+  border-radius: 50%;
   width: var(--band-d, 48px);
   height: var(--band-d, 48px);
   background: rgb(var(--sapphire));
@@ -527,8 +533,7 @@ body.mobile-layer .mobile-page[data-page="tasks"] .ta-fab {
   box-shadow: none;
 }
 body.mobile-layer .mobile-page[data-page="tasks"] .ta-fab:hover {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
+  border-radius: 50%;
   background: rgb(var(--sapphire));
 }
 body.mobile-layer .mobile-page[data-page="tasks"] .ta-fab svg {
@@ -1926,35 +1931,8 @@ body.mobile-layer .mobile-page[data-page="todo-quick-decision"] .ta-save:disable
   opacity: var(--btn-disabled-opacity);
 }
 
-/* ── 列表页顶部就地新增 + 行级一键转发 Spider（todo-tiles-split） ───────────── */
-body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-dhead-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-list-add-btn {
-  min-height: 34px;
-  padding: 0 14px;
-  border-radius: var(--ds-radius-pill);
-  border: none;
-  background: var(--ds-accent);
-  color: var(--ds-ink-inverse);
-  box-shadow: var(--btn-shadow);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-inline-add {
-  margin-bottom: 12px;
-}
-
-body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-inline-add[hidden] {
-  display: none;
-}
+body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-root { padding-bottom: var(--mobile-scroll-end); }
+body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-create-overlay { z-index: var(--ds-z-overlay); }
 
 body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-fwd-btn {
   width: 34px;
