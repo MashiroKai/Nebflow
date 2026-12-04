@@ -23,7 +23,11 @@ class DelegateRegistrySpec extends CatsEffectSuite:
     val original = PathUtil.dataRoot
     val tmp = os.temp.dir(prefix = "nb-delegate-reg-")
     PathUtil.setDataRoot(tmp)
-    f(tmp).guarantee(IO(PathUtil.setDataRoot(original)) *> IO(os.remove.all(tmp)))
+    f(tmp).guarantee(
+      IO(PathUtil.setDataRoot(original)) *>
+        // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+        IO(nebflow.testsupport.SpecCleanup.removeTree(tmp))
+    )
 
   private def rec(id: String, createdAt: Long = 1L) =
     DelegateRegistry.Record(
@@ -106,7 +110,7 @@ class DelegateRegistrySpec extends CatsEffectSuite:
         reportDetail = Some("work completed without a merge sha")
       )
       assertEquals(DelegateWorkReport.mergeDiffStat(rec), None)
-    finally os.remove.all(repo)
+    finally nebflow.testsupport.SpecCleanup.removeTree(repo)
     end try
   }
 

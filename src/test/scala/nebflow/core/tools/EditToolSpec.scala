@@ -26,12 +26,32 @@ class EditToolSpec extends CatsEffectSuite:
     )
 
   // -------------------------------------------------------------------------
-  // applyEditToBuffer — pure function (shared with MultiEditTool)
+  // applyEditToBuffer — pure function used by Edit execution and diff preview
   // -------------------------------------------------------------------------
 
   test("applyEditToBuffer: exact match replaces first occurrence") {
     val res = EditTool.applyEditToBuffer("aaa bbb ccc", "bbb", "XXX", replaceAll = false)
     assertEquals(res, Right("aaa XXX ccc"))
+  }
+
+  test("applyEditToBuffer: identical old and new is a successful no-op") {
+    val res = EditTool.applyEditToBuffer("aaa bbb ccc", "bbb", "bbb", replaceAll = false)
+    assertEquals(res, Right("aaa bbb ccc"))
+  }
+
+  test("closestLineHint reports a nearby candidate and suppresses unrelated text") {
+    assertEquals(StringMatcher.closestLineHint("alpha\nbeta value\ngamma", "beta values").map(_.line), Some(2))
+    assertEquals(StringMatcher.closestLineHint("alpha\nbeta\ngamma", "completely unrelated"), None)
+  }
+
+  test("ambiguous Edit error includes matching line numbers and still refuses to edit") {
+    val p = tempFile("dup\nother\ndup\n")
+    EditTool.call(editInput(p, "dup", "replacement"), ctx).map {
+      case Left(err) =>
+        assert(err.message.contains("Matching line(s): 1, 3"), err.message)
+        assertEquals(DiffUtil.readFile(p), "dup\nother\ndup\n")
+      case Right(_) => fail("must not choose an ambiguous match")
+    }
   }
 
   test("applyEditToBuffer: empty old_string yields EmptyOldString") {

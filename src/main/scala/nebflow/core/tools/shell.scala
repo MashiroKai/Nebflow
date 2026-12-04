@@ -850,10 +850,28 @@ final class ShellSession private (
     // （§4.5 回退点，切 provider 即恢复）。**本调用点保留为唯一 wrap 接缝**：容器/VM
     // 执行面的 Bash 命令未来必须从同一处注入（「一处切换、全量生效」的机械支点）。
     // 非宿主 provider 若不可用，BashTool.call 已在入口显式失败（绝不静默回落宿主）。
+    //
+    // Windows 同缝（debt-scala-final 批 2026-12-03）：旧形态 `!isWindows && …` 把
+    // wrap 接缝整个关在 Windows 之外 ⇒ 回退机制在 Windows 无机械支点（测试桩注入
+    // 包裹后端也接不进来）。Windows 不具备直接 exec POSIX-argv 的能力（CreateProcess
+    // 不认 `/bin/echo`）⇒ 包裹 argv 经**同一条 bash** 执行（MSYS 内 `/bin/echo` 等
+    // POSIX 路径真实存在；逐 token 单引号拼接）。生产 provider 面在 Windows 仍恒为
+    // host / fail-closed（Seatbelt probe 的 isMac 早退不变）⇒ 本臂对生产执行零影响，
+    // 只是让「切 provider 即恢复包裹」的接缝在 Windows 可插拔。
     val pb: ProcessBuilder =
-      if !isWindows && sandbox.exists(_.enabled) then
+      if sandbox.exists(_.enabled) then
         nebflow.core.sandbox.SandboxRuntime.current.wrap(List("bash", "-c", command), sandbox.get) match
-          case Some(wrapped) => new ProcessBuilder(wrapped*)
+          case Some(wrapped) =>
+            if isWindows then
+              val quoted = wrapped.map(w => s"'$w'").mkString(" ")
+              val throughBash =
+                if ShellSession.isBundledBash then
+                  val b = new ProcessBuilder(bashPath, "-l", "-c", quoted)
+                  b.environment().put("MSYSTEM", "MINGW64")
+                  b
+                else new ProcessBuilder(bashPath, "-c", quoted)
+              throughBash
+            else new ProcessBuilder(wrapped*)
           case None => plain
       else plain
     // cwd 判定（T2）：不存在 / 非法 ⇒ **显式失败**。

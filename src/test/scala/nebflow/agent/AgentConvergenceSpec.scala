@@ -16,7 +16,6 @@ import java.nio.file.Files
  * - §G.3-①：Root 工具清单 = §C.1 NebulaSet 逐项断言（buildToolList 层——
  *   LLM 实际收到的工具定义列表，未注册名自然缺席，比 allowedSet 更接近交付面）。
  * - dispatcher / general 固定集同层断言（§C.1 分发器行 / §C.4 七件）。
- * - MultiEdit 从 ToolRegistry 删除（§C.1：能力由 Edit replace_all 覆盖）；
  *   旧记忆记账工具已整体退役（govmemory 批 2026-09-25）：注册表零挂、一切身份
  *   声明无效、迁移指引表带 Edit/Write 直写口径；dream 准入例外条目仍在
  *   `AgentCore.DreamAdmittedTools` 集内，但其动作面承载（原记账工具 DREAM_APPEND_DENIED）
@@ -57,6 +56,9 @@ class AgentConvergenceSpec extends FunSuite:
     // 名 Task（已注册）⇒ 本批按「交付面 = 机制集 ∩ 注册表」钉死实际交付面并显式
     // 登记残留缺口）。
     val baseExpected = Set(
+      // AskHost 双件（root 应答/澄清通道，RootOrchestrationTools 既有静态成员）
+      "AskHostReply",
+      "AskHostClarify",
       "Mail",
       // AgentFlow 已退役（unified-delegate 批 2026-10-03）：派发统一走 Delegate。
       "Project", // N2 project-tool 批 2026-10-06 ⑨A 更名（原 ProjectCreate）
@@ -70,6 +72,8 @@ class AgentConvergenceSpec extends FunSuite:
       "Delegate",
       // TaskSearch（task-rag 批 #1227 / §Batch 7）：任务语义检索（Nebula 面只读件）
       "TaskSearch",
+      // ConversationSearch（root on-demand 历史检索，RootOrchestrationTools 静态成员）
+      "ConversationSearch",
       "SendMessage",
       "ListFriends", // 通信（2026-09-12 好友消息改造批 ⑩：只读名册，+1）
       "Read", // 读件（08:40 解禁四件；2026-09-18 18:18 令恢复 Glob/Grep + 写手三件）
@@ -88,7 +92,10 @@ class AgentConvergenceSpec extends FunSuite:
       "Grep",
       "Bash",
       "Write",
-      "Edit"
+      "Edit",
+      // DeviceFileTransfer（agent 跨设备文件传输批 #3425，2026-11-29）：SendMessage
+      // 设备腿的第四条工作区通道；RootExclusiveTools 防声明逃逸 + 工具内身份闸双保险
+      "DeviceFileTransfer"
     )
     // friendseal (2026-09-25): flag-aware expectation — the literal above stays
     // UNTOUCHED; the sealed default strips ListFriends at the single delivery point
@@ -136,7 +143,7 @@ class AgentConvergenceSpec extends FunSuite:
     assert(delivered.contains("Edit"), "Nebula 含 Edit（2026-09-18 18:18 令恢复）")
 
   test(
-    "Nebula 清单含文件面六件（Read/Glob/Grep/Bash/Write/Edit 均在，2026-09-18 18:18 令）；零 NodeList、零 MultiEdit、零 Web 系、零旧体系三件、零 TeamTask/SubTask/NodeEdit/NodeCancel"
+    "Nebula 清单含文件面六件（Read/Glob/Grep/Bash/Write/Edit 均在，2026-09-18 18:18 令）；零 NodeList、零 Web 系、零旧体系三件、零 TeamTask/SubTask/NodeEdit/NodeCancel"
   ):
     val delivered = CoreProbe.toolList(mkDef("Nebula")).toSet
     // 2026-09-18 18:18 作者令：root 面恢复 Bash/Edit/Write/Glob/Grep（+既有的 Read
@@ -148,7 +155,6 @@ class AgentConvergenceSpec extends FunSuite:
     // 🔴 Bash/Write/Edit 已从下方 forbidden 集移出（2026-09-18 18:18 令恢复 ⇒ 在场
     // 合法，留在 forbidden 里 leaked 必红）——与上方在场锚同批同源。
     val forbidden = Set(
-      "MultiEdit",
       "NodeList", // NodeList（00:48 裁定摘除，dispatcher 面不受影响）
       // R2 反转（2026-09-12）："Mail" 从本集**摘除**——Mail 已翻案为唯一消息原语并进入
       // Nebula 面（−Task +Mail；史实 16→16 净 0；史实 2026-09-16 18:41 令后 −2 ⇒ 13）；
@@ -185,8 +191,20 @@ class AgentConvergenceSpec extends FunSuite:
     val delivered = CoreProbe.toolList(mkDef("project-dispatcher"), isFlowNode = true).toSet
     assertEquals(
       delivered,
-      Set("NodeList", "NodeEdit", "NodeCancel", "AskUserQuestion", "Read", "Glob", "Grep", "Bash"),
-      "分发器固定工具集（agentflow 批 2026-10-02：−Mail +AskUserQuestion，件数 9→9 中本 spawn 形态不含 projectBoardSession ⇒ 8 件）：不给 Write/Edit；TaskBoard 由 projectBoardSession 单独挂载（本形态未置位故不在场）"
+      Set(
+        "NodeList",
+        "NodeEdit",
+        "NodeCancel",
+        "AskUserQuestion",
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        // request_plugin_mount（会话插件挂载授权批）：buildAllowedToolSet 尾段对一切
+        // 身份 +1（host 组装预留件，registry 收口）⇒ 分发器面同样在场。
+        "request_plugin_mount"
+      ),
+      "分发器固定工具集（agentflow 批 2026-10-02：−Mail +AskUserQuestion；+request_plugin_mount 为全会话挂载请求件）：不给 Write/Edit；TaskBoard 由 projectBoardSession 单独挂载（本形态未置位故不在场）"
     )
 
   test("NodeMessage 仅分发器（20260905 机制批裁定⑥）：Nebula/节点执行面均不含"):
@@ -209,19 +227,24 @@ class AgentConvergenceSpec extends FunSuite:
     // 生产路径按 BuiltinAgents.ExecutorName 落名（NodeEditTool createNode），判据
     // 交付集合由注册表过滤后的固定工具集直接定义。
     val delivered = CoreProbe.toolList(mkDef(executorName), isFlowNode = true).toSet
+    // request_plugin_mount（会话插件挂载授权批）：buildAllowedToolSet 尾段对一切身份
+    // +1；NebflowFixedTools 静态集不含它 ⇒ 交付面 = 静态集 ∩ 注册表 + 该件（注册态
+    // 条件化口径同 friendseal sealStrip）。
+    val mountToolFace =
+      if ToolRegistry.TOOL_MAP.contains("request_plugin_mount") then Set("request_plugin_mount")
+      else Set.empty[String]
     assertEquals(
       delivered,
-      AgentCore.NebflowFixedTools.filter(ToolRegistry.TOOL_MAP.contains),
-      "执行 agent 交付面与注册表过滤后的 NebflowFixedTools 一致"
+      AgentCore.NebflowFixedTools.filter(ToolRegistry.TOOL_MAP.contains) ++ mountToolFace,
+      "执行 agent 交付面与注册表过滤后的 NebflowFixedTools 一致（+ 全会话挂载请求件 request_plugin_mount）"
     )
 
   // ===== ToolRegistry 面变化 =====
 
-  test("MultiEdit is removed from ToolRegistry (class kept for spec/plugin reference)"):
-    assert(!ToolRegistry.TOOL_MAP.contains("MultiEdit"), "registry 不再挂 MultiEdit（移除=注册层不挂）")
+  test("MultiEdit is absent from the registered tool surface"):
+    assert(!ToolRegistry.TOOL_MAP.contains("MultiEdit"))
     assert(!ToolRegistry.builtinToolNames.contains("MultiEdit"))
     assert(!ToolRegistry.ALL_TOOLS.exists(_.name == "MultiEdit"))
-    // 类保留：Edit 共享编辑内核仍在（EditToolSpec/MultiEditToolSpec 编译即证）
 
   test("MemoryNote / TaskList 已注销（govmemory 批 2026-09-25 裁定）——一切身份声明不授能；dream 的 MemoryNote 豁免保留在剥离函数但无执行面"):
     // P1-3 归因修正（2026-10-03）：本条**基线既有红**（两树同红，根因 = 原断言
@@ -283,7 +306,10 @@ class AgentConvergenceSpec extends FunSuite:
         "ConversationSearch",
         // imagegen 双层批（2026-10-24）resume 合入适配：Nebula 专属防声明逃逸
         // 条目——剥除名单静态在场，编译期 seal 两形态不变（名单≠注册面）。
-        "GenerateImage"
+        "GenerateImage",
+        // DeviceFileTransfer（跨设备传输批 #3425，2026-11-29）：SendMessage 先例的
+        // 本集单点授能 + 防声明逃逸通道 ⇒ 对 dream 同样剥离。
+        "DeviceFileTransfer"
       ),
       "dream 豁免面 = 仅 MemoryNote（builtin-merge 批 +Subagent＋新增 ChainWrite；tool-face-agentflow-retire 批 2026-11-05 −AgentFlow〔工具退役〕；task-rag 批 #1227 +TaskSearch；taskunify 合一 2026-09-24 TaskList/TaskBoard → Task/TaskInfo——防声明逃逸条目同样剥离；TaskInfo/Pop/ListFriends 对 dream 同样剥离，真实授能在 project 会话身份末段追加 / Pop 仅 Nebula / ListFriends 仅 Nebula / TaskSearch 仅 Nebula / GenerateImage 仅 Nebula〔imagegen 双层批 resume 合入〕/ WorkspaceSummary 仅 Nebula〔Priority E〕/ WorkspaceReconcile 仅 Nebula）"
     )

@@ -27,7 +27,14 @@ object NetLayerDiagnostics:
     /** 回退态：`active` / `idle`。 */
     fallback: String,
     /** 直连连败数（状态机读数）。 */
-    streak: Int
+    streak: Int,
+    /** REST 专用各腿成功/失败累计；非 REST 策略为 0。 */
+    directSuccess: Long = 0L,
+    directFailure: Long = 0L,
+    proxySuccess: Long = 0L,
+    proxyFailure: Long = 0L,
+    /** 最近一次切换原因，未发生切换为 `-`。 */
+    lastSwitch: String = "-"
   )
 
   /** 一条负缓存条目快照（P2pReachability 条目由装配层映射；remainingMs 查询时刻现算）。 */
@@ -43,7 +50,9 @@ object NetLayerDiagnostics:
   def report(legs: List[LegFact], negcache: List[NegcacheFact], recentFallback: List[String]): List[String] =
     legs.map { f =>
       s"conn-diag layer=${f.policy} legs=${f.legs} leg=${f.currentLeg} viaProxy=${f.viaProxy} " +
-        s"fallback=${f.fallback} streak=${f.streak}"
+        s"fallback=${f.fallback} streak=${f.streak} directSuccess=${f.directSuccess} " +
+        s"directFailure=${f.directFailure} proxySuccess=${f.proxySuccess} proxyFailure=${f.proxyFailure} " +
+        s"lastSwitch=${f.lastSwitch}"
     } ++
       negcache.map { n =>
         s"conn-diag layer=p2p negcache device=${n.deviceId} addr=${n.addressKey} " +

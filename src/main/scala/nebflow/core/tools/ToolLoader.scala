@@ -175,9 +175,13 @@ object ToolLoader:
               // Resolve $TOOL_DIR at load time to the directory holding this
               // config file, so commands can reference sibling resources, e.g.
               //   "command": "node $TOOL_DIR/deploy.cjs"
+              // MSYS-safe 形态（debt-scala-final 批 2026-12-03）：替换产物直接进
+              // shell 命令文本（`sh -c`/`bash …`），反斜杠会被 MSYS 运行时的 argv
+              // 重建当转义符吃掉（`D:\stand` ⇒ `D:stand`）。正斜杠形态 MSYS/POSIX
+              // 双侧都能打开；POSIX 宿主零变化（无反斜杠可替换）。
               val resolved = config
                 .withLayer(layer, scope)
-                .copy(command = config.command.replace("$TOOL_DIR", sourceDir.toString))
+                .copy(command = config.command.replace("$TOOL_DIR", sourceDir.toString.replace('\\', '/')))
               IO.pure(Some((resolved, sourceDir)))
             case Left(err) =>
               logger.warn(s"Skipping invalid tool config at $p: ${err.getMessage}").as(None)

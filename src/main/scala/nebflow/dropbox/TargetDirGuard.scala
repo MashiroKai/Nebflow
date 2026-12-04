@@ -141,6 +141,23 @@ object TargetDirGuard:
   private def looksWindowsOrUnc(s: String): Boolean =
     s.startsWith("\\\\") || (s.length >= 2 && s.charAt(1) == ':')
 
+  /** 判定端是否 POSIX 接收端（Windows 接收端的绝对形态判定见 [[absoluteForm]]）。 */
+  private def posixReceiver: Boolean = java.io.File.separatorChar != '\\'
+
+  /**
+   * 绝对形态判定（**平台原生**，步骤 1 的唯一形态闸）。
+   *
+   * - POSIX 接收端：`/` 开头（Windows 盘符/UNC 形态已在更早一步驳回 —— 线上该端
+   *   只收 POSIX 串；`os.Path("C:\\x", pwd)` 会把它们当相对段 ⇒ 拒）。
+   * - Windows 接收端：[[PathUtil.isAbsolute]] 的跨平台面 —— 盘符 `C:\…` / UNC
+   *   `\\server\share`（接收端**原生**绝对形态）与 `/…` 形态（canonicalize 经
+   *   `toAbsolutePath` 落到**当前盘**根，`Paths.get("/x").isAbsolute=false` 的
+   *   盘相对形）都收。POSIX 接收端的判定链逐字不变。
+   */
+  private def absoluteForm(s: String): Boolean =
+    if posixReceiver then s.startsWith("/")
+    else PathUtil.isAbsolute(s)
+
   /**
    * 唯一判定入口。返回**canonical 落点**（已存在部分 realpath + 不存在尾段拼回）。
    *
@@ -163,14 +180,17 @@ object TargetDirGuard:
       // 禁 `~` 展开：`PathUtil.expandTilde` 把 `~` 解析成**接收端**的 home，
       // 等于把「接收端 home」暴露给发送端字符串拼接。
       invalid(raw, "`~` is forbidden (it would expand to the receiver's home directory)")
-    else if looksWindowsOrUnc(raw) then invalid(raw, "Windows drive / UNC form is not a POSIX path")
-    else if !raw.startsWith("/") then invalid(raw, "must be an absolute POSIX path (starting with `/`)")
+    else if posixReceiver && looksWindowsOrUnc(raw) then invalid(raw, "Windows drive / UNC form is not a POSIX path")
+    else if !absoluteForm(raw) then
+      if posixReceiver then invalid(raw, "must be an absolute POSIX path (starting with `/`)")
+      else invalid(raw, "must be an absolute path (`/…` or drive-letter `C:\\…` / UNC `\\\\server\\share` form)")
     else
       // 步骤 2：NFC 归一化（后续判定与落盘一律用归一化形态）。
       val nfc = normalize(raw)
       // 步骤 3：词法 `..` / `.` 一律拒（**禁自动折叠** —— 折叠是穿越陷阱面；
       // `os.Path(str, base)` 的 `..` 拒是弱闸：仅当 count(..) > nameCount/2 才抛）。
-      val segments = nfc.split("/", -1).toList
+      // Windows 原生形态以 `\` 为分隔符 ⇒ 两种分隔符都拆段（反斜杠不得偷渡 `..`）。
+      val segments = nfc.split("[/\\\\]", -1).toList
       if segments.contains("..") then
         invalid(raw, "contains a `..` segment (lexical rejection — folding is a traversal trap)")
       else if segments.contains(".") then invalid(raw, "contains a `.` segment")

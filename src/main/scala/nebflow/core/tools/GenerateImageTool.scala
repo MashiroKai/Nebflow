@@ -160,7 +160,9 @@ object GenerateImageTool extends Tool:
    * 内联腿不走：字节刚落盘，nf-file 票据链按路径取数（Pop 票据腿同款）。
    */
   private def popResult(jobId: String, path: String): String =
-    val name = path.split('/').lastOption.getOrElse(jobId)
+    // 文件名派生须吃双分隔符（debt-scala-final 批 2026-12-03）：Windows 实收路径是
+    // `\`——split('/') 会把整条路径当 name 落进 Pop 载荷（前端卡片名/台账 jobId 双坏）。
+    val name = path.split("[/\\\\]").lastOption.getOrElse(jobId)
     val ext = name.split('.').lastOption.getOrElse("png")
     val size =
       try Files.size(java.nio.file.Paths.get(path))

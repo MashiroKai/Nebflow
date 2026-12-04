@@ -194,10 +194,12 @@ class ImageGenSpec extends munit.FunSuite:
     assertEquals(registry.imageGenTools(compiledIn = true, panelEnabled = false).keySet, Set.empty[String])
     assertEquals(registry.imageGenTools(compiledIn = false, panelEnabled = true).keySet, Set.empty[String])
     val present = registry.TOOL_MAP.contains("GenerateImage")
-    assertEquals(
-      present,
-      nebflow.core.ImageGenSeal.CompiledIn && nebflow.service.ConfigService.imagegenEnabledForToolFace
-    )
+    // 注册面是一次态（ToolRegistry 装配时刻的 panel 面定生死；测试 JVM 的 init
+    // 时刻与断言时刻的数据根可能不同——同 JVM 串行换根——实时读数比较是伪差）。
+    // 稳定性不变量 = 注册态 == 装配决策快照（registry 单点导出）；纯投影门在
+    // 上面逐布尔态钉死；seal=false 构建另钉绝对缺位。
+    assertEquals(present, registry.imagegenRegisteredAtAssembly)
+    if !nebflow.core.ImageGenSeal.CompiledIn then assert(!present, "seal=false 构建绝无注册")
   }
 
   test("seal: Nebula 固定面交付 iff 编译进产物（静态集与件数常量不动）") {

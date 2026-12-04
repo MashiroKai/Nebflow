@@ -6,6 +6,7 @@ import { ROOT, loadPlaywright, launchBrowser, createSession, settle } from '../s
 const shots = join(ROOT.split('/.stand/worktrees/')[0], '.stand/tmp/favorites-path-clamp/evidence');
 const { browser, label } = await launchBrowser(loadPlaywright().mod);
 const before = process.env.CLAMP_BEFORE === '1';
+const scrollport = el => { for (let p = el.parentElement; p; p = p.parentElement) if (p.scrollHeight > p.clientHeight) return p; throw new Error('favorites row has no scrollable ancestor'); };
 try {
   for (const theme of ['light', 'dark']) for (const size of [256, 512, 1024]) {
     const s = await createSession(browser, { width: 1280, height: 800, colorScheme: theme, explorerEntries: [] });
@@ -69,11 +70,11 @@ try {
         else { await s.page.click('#favorites-btn'); await s.page.locator('#sidebar').evaluate(el=>{el.style.transition='none';el.style.flex='0 0 180px';}); }
         const root=width===390?'#canvas-fav-page':'#panel-favorites';
         const row=s.page.locator(`${root} .cfp-row`).filter({hasText:'Bottom target'}); await row.waitFor();
-        await row.evaluate(el=>{const body=el.closest('.cfp-body');body.scrollTop=body.scrollHeight;}); await settle(s.page,100);
-        const placement=await row.evaluate(el=>{const body=el.closest('.cfp-body'), r=el.getBoundingClientRect(),b=body.getBoundingClientRect();return {scrollTop:body.scrollTop, max:body.scrollHeight-body.clientHeight, rowTop:r.top,rowBottom:r.bottom,bodyBottom:b.bottom};});
+        await row.evaluate(el=>{let body=el.parentElement;while(body&&body.scrollHeight<=body.clientHeight)body=body.parentElement;if(!body)throw new Error('favorites row has no scrollable ancestor');body.scrollTop=body.scrollHeight;}); await settle(s.page,100);
+        const placement=await row.evaluate(el=>{let body=el.parentElement;while(body&&body.scrollHeight<=body.clientHeight)body=body.parentElement;if(!body)throw new Error('favorites row has no scrollable ancestor');const r=el.getBoundingClientRect(),b=body.getBoundingClientRect();return {scrollTop:body.scrollTop, max:body.scrollHeight-body.clientHeight, rowTop:r.top,rowBottom:r.bottom,bodyBottom:b.bottom};});
         assert(placement.max>0 && Math.abs(placement.max-placement.scrollTop)<=1, `not at bottom ${JSON.stringify(placement)}`);
         async function check(mode) {
-          const measured=await s.page.evaluate(({root})=>{const el=document.querySelector('.cfp-path-tooltip'), row=[...document.querySelectorAll(`${root} .cfp-row`)].find(x=>x.textContent.includes('Bottom target')), body=row.closest('.cfp-body'),r=el.getBoundingClientRect(), rr=row.getBoundingClientRect();return {tip:{left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:innerWidth,height:innerHeight,hit:document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===el,text:el.textContent},row:{top:rr.top,bottom:rr.bottom,height:rr.height,scrollTop:body.scrollTop}};},{root});
+          const measured=await s.page.evaluate(({root})=>{const el=document.querySelector('.cfp-path-tooltip'), row=[...document.querySelectorAll(`${root} .cfp-row`)].find(x=>x.textContent.includes('Bottom target')), body=(()=>{for(let p=row.parentElement;p;p=p.parentElement)if(p.scrollHeight>p.clientHeight)return p;throw new Error('favorites row has no scrollable ancestor');})(),r=el.getBoundingClientRect(), rr=row.getBoundingClientRect();return {tip:{left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:innerWidth,height:innerHeight,hit:document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===el,text:el.textContent},row:{top:rr.top,bottom:rr.bottom,height:rr.height,scrollTop:body.scrollTop}};},{root});
           const {tip}=measured; console.log('BOTTOM-SAME-FRAME',JSON.stringify({width,theme,mode,before:placement,after:measured.row}));
           if(tip.bottom>measured.row.top+1) await s.page.screenshot({path:join(shots,`bottom-failure-${width}-${theme}-${mode}.png`),animations:'disabled'});
           assert.equal(tip.text,path); assert(tip.left>=0 && tip.top>=0 && tip.right<=tip.width && tip.bottom<=tip.height, `out of viewport ${JSON.stringify(tip)}`);
@@ -131,7 +132,7 @@ try {
         const row = s.page.locator('#panel-favorites .cfp-row').filter({hasText:'Hover target'});
         await row.waitFor();
         // Move the hovered row into the middle of the scrollport; the clamped popup overlaps rows below it.
-        await row.evaluate(el => { const body=el.closest('.cfp-body'); body.scrollTop = Math.max(0, el.offsetTop - body.offsetTop - 180); });
+        await row.evaluate(el => { let body=el.parentElement; while(body && body.scrollHeight<=body.clientHeight) body=body.parentElement; if(!body) throw new Error('favorites row has no scrollable ancestor'); body.scrollTop = Math.max(0, el.offsetTop - body.offsetTop - 180); });
         await row.hover();
         const tip = s.page.locator('.cfp-path-tooltip');
         const hit = await tip.evaluate(el => { const r=el.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2, hit=document.elementFromPoint(x,y), entry=hit?.closest('#panel-favorites .cfp-row'); return {x,y,path:entry?.dataset.favPath, contained:!!entry && entry.contains(hit), tipPath:el.textContent}; });

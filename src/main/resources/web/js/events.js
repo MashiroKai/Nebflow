@@ -48,6 +48,8 @@ export const EVENTS = Object.freeze({
   // 事件，收发两端不必再改名字。
   NEBFLOW_TASK_COLLAPSED: 'nebflow-task-collapsed',
   BOT_LIST_CHANGED: 'bot-list-changed',
+  BOT_FEATURE_ENABLED: 'bot-feature-enabled',
+  BOT_FEATURE_DISABLED: 'bot-feature-disabled',
   BOT_RETURN_MAIN: 'bot-return-main',
   BOT_TEMP_SESSION_CREATED: 'bot-temp-session-created',
   NEBFLOW_ROOT_NAME_CHANGE: 'nebflow-root-name-change',

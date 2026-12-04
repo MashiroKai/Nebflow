@@ -171,7 +171,11 @@ class ExternalOpenPolicySpec extends FunSuite:
   test("storage path is content addressed"):
     val root = java.nio.file.Paths.get("/data")
     val sha = "0123456789abcdef" + "f" * 48
-    assertEquals(P.storagePath(root, sha, "a.png").toString, "/data/external-fetch/0123456789abcdef/a.png")
+    // 分隔符归一比对（Windows NIO resolve ⇒ `\`；断言词表是内容寻址布局 `/`）。
+    assertEquals(
+      P.storagePath(root, sha, "a.png").toString.replace('\\', '/'),
+      "/data/external-fetch/0123456789abcdef/a.png"
+    )
     assertEquals(
       P.sha256Hex("abc".getBytes(StandardCharsets.UTF_8)),
       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

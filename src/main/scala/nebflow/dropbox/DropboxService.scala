@@ -2139,7 +2139,12 @@ object DropboxService:
     t.targetDir.map(_.trim).filter(_.nonEmpty) match
       case None => DropboxUtil.downloadsDir
       case Some(s) =>
-        try if s.startsWith("/") then os.Path(java.nio.file.Paths.get(s)) else DropboxUtil.downloadsDir
+        // 绝对形态判定（debt-scala-final 批 2026-12-03）：旧判 `s.startsWith("/")`
+        // 是 POSIX 形态门——Windows 会话固化落点是盘符形态（`D:\…`，os.Path.toString
+        // 直通 nio）⇒ 恒被当「非绝对」回落 downloadsDir，落点固化在 Windows 失效。
+        // 改 [[PathUtil.isAbsolute]]（跨平台：盘符/UNC/POSIX 三形态全收）。
+        // POSIX 行为逐字不变（`/…` 仍收、相对串仍拒）。
+        try if PathUtil.isAbsolute(s) then os.Path(java.nio.file.Paths.get(s)) else DropboxUtil.downloadsDir
         catch case _: Exception => DropboxUtil.downloadsDir
 
   def create(neblinkService: NeblinkServicePort, wsHub: WsHubPort): IO[DropboxService] =

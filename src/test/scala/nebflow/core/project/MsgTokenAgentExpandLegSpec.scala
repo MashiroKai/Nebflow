@@ -52,7 +52,8 @@ class MsgTokenAgentExpandLegSpec extends CatsEffectSuite:
 
   override def afterAll(): Unit =
     PathUtil.setDataRoot(originalRoot)
-    os.remove.all(tempRoot)
+    // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+    nebflow.testsupport.SpecCleanup.removeTree(tempRoot)
 
   // ── 装配（NodeMessageSpec / MailDelegateContinuationDeliverySpec 同款）────────
 

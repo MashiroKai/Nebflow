@@ -55,12 +55,20 @@ class ScheduledTaskRearmSpec extends FunSuite:
       ledger.addTask(first).unsafeRunSync()
       val file = root / "s1.json"
       val before = os.read(file)
-      val original = Files.getPosixFilePermissions(root.toNIO)
-      val readOnly = PosixFilePermissions.fromString("r-xr-xr-x")
-      Files.setPosixFilePermissions(root.toNIO, readOnly)
+      // 写失败注入单源平台分支：POSIX = 目录 r-x（tmp 建不进 ⇒ 同一 inode 瞬时态）；
+      // Windows 无目录 chmod 面 ⇒ 文件只读属性（DosFileAttributeView）——REPLACE_EXISTING
+      // 的换名需要 DELETE 读数，只读目标拒绝 ⇒ 同一「写入必须失败、旧字节原样」形态。
+      val isWin = nebflow.core.CredentialFileAcl.isWindows(nebflow.core.CredentialFileAcl.currentOsName)
+      val originalPerms =
+        if !isWin then Some(Files.getPosixFilePermissions(root.toNIO)) else None
+      if !isWin then Files.setPosixFilePermissions(root.toNIO, PosixFilePermissions.fromString("r-xr-xr-x"))
+      else
+        Files
+          .getFileAttributeView(file.toNIO, classOf[java.nio.file.attribute.DosFileAttributeView])
+          .setReadOnly(true)
       val blocked =
         try
-          os.write.over(root / "probe.tmp", "probe")
+          os.write.over(if isWin then file else root / "probe.tmp", "probe")
           false
         catch case _: Exception => true
       try
@@ -69,7 +77,12 @@ class ScheduledTaskRearmSpec extends FunSuite:
         assert(failed.isLeft, s"the write failure must be reported, got $failed")
         assertEquals(os.read(file), before, "a failed atomic replace must leave the old file byte-for-byte intact")
         assertEquals(decodeRows(file).map(_.content), List("v1"))
-      finally Files.setPosixFilePermissions(root.toNIO, original)
+      finally
+        if !isWin then Files.setPosixFilePermissions(root.toNIO, originalPerms.get)
+        else
+          Files
+            .getFileAttributeView(file.toNIO, classOf[java.nio.file.attribute.DosFileAttributeView])
+            .setReadOnly(false)
       val retry = ledger.upsertTaskByName(toolTask("request", "s1", "v2", "routine")).unsafeRunSync()
       assertEquals(retry.saved.id, "stable-id", "the retry keeps the same identity")
       assertEquals(ledger.loadTasks("s1").unsafeRunSync().map(_.content), List("v2"))

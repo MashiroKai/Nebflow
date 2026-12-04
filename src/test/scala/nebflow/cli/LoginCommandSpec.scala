@@ -315,7 +315,15 @@ class LoginCommandSpec extends FunSuite:
     assertEquals(body.hcursor.downField("account").as[String].toOption, Some("kai@example.com"))
     assertEquals(body.hcursor.downField("password").as[String].toOption, Some(password))
     result match
-      case CliResult.Text(lines) => assertEquals(lines, List("Signed in as kai@example.com."))
+      case CliResult.Text(lines) =>
+        assertEquals(
+          lines,
+          List(
+            "Signed in as kai@example.com.",
+            "Device: host-a (linux)",
+            "Welcome, Kai! Your STAND workspace is ready."
+          )
+        )
       case other => fail(s"expected H3 text, got $other")
   }
 
@@ -345,7 +353,15 @@ class LoginCommandSpec extends FunSuite:
       .unsafeRunSync()
     assertEquals(seen, List(false, true), "first attempt refuses, takeover attempt sets the wire flag")
     result match
-      case CliResult.Text(lines) => assertEquals(lines, List("Signed in as kai@example.com."))
+      case CliResult.Text(lines) =>
+        assertEquals(
+          lines,
+          List(
+            "Signed in as kai@example.com.",
+            "Device: host-a (linux)",
+            "Welcome, Kai! Your STAND workspace is ready."
+          )
+        )
       case other => fail(s"expected success after takeover, got $other")
   }
 
@@ -613,7 +629,16 @@ class LoginCommandSpec extends FunSuite:
         )
         .unsafeRunSync()
       assertEquals(events.toList, List("gate", s"POST ${LoginFlow.LoginPath}", s"GET ${LoginFlow.StatusPath}"))
-      assertEquals(result, CliResult.Text(List("Signed in as kai@example.com.")))
+      assertEquals(
+        result,
+        CliResult.Text(
+          List(
+            "Signed in as kai@example.com.",
+            "Device: host-a (linux)",
+            "Welcome, Kai! Your STAND workspace is ready."
+          )
+        )
+      )
   }
 
   test("signInWith: unreadable GET status degrades success without retrying POST or reauthenticating") {
@@ -639,7 +664,13 @@ class LoginCommandSpec extends FunSuite:
       assertEquals(fake.calls.map(_._1).toList, List(PostPath))
       assertEquals(statusCalls, 1)
       if jsonMode then assertEquals(result, CliResult.Json(json("""{"signedIn":true}""")))
-      else assertEquals(result, CliResult.Text(List("Signed in as unknown.")))
+      else
+        assertEquals(
+          result,
+          CliResult.Text(
+            List("Signed in as unknown.", "Device: unknown (unknown)", "Welcome! Your STAND workspace is ready.")
+          )
+        )
     end for
   }
 
@@ -697,6 +728,40 @@ class LoginCommandSpec extends FunSuite:
 
   // ── I. 其余两个命令的行面 ────────────────────────────────────────────────
 
+  test("logout 使用 RP end-session URL 且开站成功后报告退出") {
+    val opened = ListBuffer.empty[String]
+    val client = new GatewayClient("http://invalid-unused", "token")
+    val ctx = CliContext.offline().copy(client = Some(client))
+    val result = LoginFlow
+      .signOutWith(
+        ctx,
+        post = (path, _) => IO.pure(Right(json("""{"endSessionUrl":"https://auth.example/oidc/session/end"}"""))),
+        openProvider = url => IO { opened += url; Right(()) }
+      )
+      .unsafeRunSync()
+    assertEquals(opened.toList, List("https://auth.example/oidc/session/end"))
+    assertEquals(result, CliResult.Text(List(LoginCopy.SignedOut)))
+  }
+
+  test("logout 使用 RP end-session URL 并在身份服务打开失败时如实报本机已退出") {
+    val calls = ListBuffer.empty[String]
+    val client = new GatewayClient("http://invalid-unused", "token")
+    val ctx = CliContext.offline().copy(client = Some(client))
+    val result = LoginFlow
+      .signOutWith(
+        ctx,
+        post = (path, _) =>
+          IO { calls += path; Right(json("""{"endSessionUrl":"https://auth.example/oidc/session/end"}""")) },
+        openProvider = _ => IO.pure(Left("browser unavailable"))
+      )
+      .unsafeRunSync()
+    assertEquals(calls.toList, List(LoginFlow.LogoutPath))
+    result match
+      case CliResult.Error(message, 1) =>
+        assert(message.contains("本机已退出，身份服务会话未结束"), message)
+      case other => fail(s"expected honest provider logout failure, got $other")
+  }
+
   test("whoami 未登录文案可行动（含 `stand login`）、logout 行非空、设备行有空值兜底") {
     assert(LoginCopy.NotSignedIn.contains("stand login"))
     assert(LoginCopy.SignedOut.nonEmpty)
@@ -711,7 +776,7 @@ class LoginCommandSpec extends FunSuite:
 
   // ── J. 网页默认登录（登录架构批 2026-12-02：authorizeUrl + 槽轮询 + L7 确认重跑）────
 
-  test("signInWebWith happy path：POST auth/start → 开 authorizeUrl → 轮询 state?slot → GET status → H3 成功行") {
+  test("signInWebWith happy path sets forceLogin for every request") {
     val events = ListBuffer.empty[String]
     val pollSeq = Iterator("pending", "pending", "success")
     val result = LoginFlow
@@ -748,7 +813,7 @@ class LoginCommandSpec extends FunSuite:
       events.toList,
       List(
         "GATE",
-        s"POST ${LoginFlow.AuthStartPath}:false:${Branding.profileUrl}",
+        s"POST ${LoginFlow.AuthStartPath}:true:${Branding.profileUrl}",
         "OPEN:https://auth.mystand.space/authorize?x=1",
         "STATE:slot-abc:pending",
         "STATE:slot-abc:pending",
@@ -756,7 +821,16 @@ class LoginCommandSpec extends FunSuite:
         s"GET ${LoginFlow.StatusPath}"
       )
     )
-    assertEquals(result, CliResult.Text(List("Signed in as kai@example.com.")))
+    assertEquals(
+      result,
+      CliResult.Text(
+        List(
+          "Signed in as kai@example.com.",
+          "Device: host-a (linux)",
+          "Welcome, Kai! Your STAND workspace is ready."
+        )
+      )
+    )
   }
 
   test("signInWebWith --json：网页登录成功后输出 {signedIn:true,account}") {
@@ -856,9 +930,18 @@ class LoginCommandSpec extends FunSuite:
         pollInterval = scala.concurrent.duration.Duration.Zero
       )
       .unsafeRunSync()
-    assertEquals(posts.map(_._2).toList, List(false, true), "重跑链的 forceLogin 必须置 takeover")
+    assertEquals(posts.map(_._2).toList, List(true, true), "网页登录与接管重跑都必须强制重新登录")
     assertEquals(opens, 2, "整链重跑 = 新槽新 authorizeUrl 再开一次卡")
-    assertEquals(result, CliResult.Text(List("Signed in as kai@example.com.")))
+    assertEquals(
+      result,
+      CliResult.Text(
+        List(
+          "Signed in as kai@example.com.",
+          "Device: host-a (linux)",
+          "Welcome, Kai! Your STAND workspace is ready."
+        )
+      )
+    )
   }
 
   test("signInWebWith：superseded 终态 ⇒ protocol_error（轮询方停止等待，不等满超时）") {
@@ -893,8 +976,29 @@ class LoginCommandSpec extends FunSuite:
       )
       .unsafeRunSync()
     result match
-      case CliResult.Error(msg, 1) => assert(msg.contains("(code: web_login_timed_out)"), msg)
+      case CliResult.Error(msg, 1) =>
+        assert(msg.contains("登录已超时"), msg)
+        assert(msg.contains("(code: web_login_timed_out)"), msg)
       case other => fail(s"expected web_login_timed_out Error, got $other")
+  }
+
+  test("signInWebWith：用户在浏览器取消或 state 失效 ⇒ web_login_cancelled，非成功码") {
+    val result = LoginFlow
+      .signInWebWith(
+        CliContext.offline(),
+        post = (_, _) => IO.pure(Right(json("""{"authorizeUrl":"https://auth.mystand.space/a","slotId":"s1"}"""))),
+        getAuthState = _ => IO.pure(Right(json("""{"status":"error","code":"provider-error"}"""))),
+        getStatus = () => fail("cancelled sign-in must not read status"),
+        openBrowser = _ => IO.pure(Right(())),
+        loginGate = _ => IO.pure(Right(())),
+        pollInterval = scala.concurrent.duration.Duration.Zero
+      )
+      .unsafeRunSync()
+    result match
+      case CliResult.Error(msg, 1) =>
+        assert(msg.contains("登录已取消"), msg)
+        assert(msg.contains("(code: web_login_cancelled)"), msg)
+      case other => fail(s"expected cancelled Error, got $other")
   }
 
   test("browserLauncherCommand：Mac / Win / Linux 有图形会话 / Linux 无头 / 显式覆盖") {

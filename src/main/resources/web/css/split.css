@@ -3809,8 +3809,8 @@ html.ui-init #canvas-panel {
 }
 .col-resizer:hover::before,
 .col-resizer.dragging::before {
-  /* 全面圆角批 2026-11-22（§2.6 标记类）：5px 竖条抓取面 —— 圆角跟随宿主，条头不切方。 */
-  border-radius: inherit;
+  /* Keep the grip's pill shape when its dimensions grow on hover/drag. */
+  border-radius: var(--ds-radius-badge);
   opacity: 0.9;
   background: var(--color-primary);
   height: 48px;

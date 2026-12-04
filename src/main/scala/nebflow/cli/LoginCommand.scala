@@ -143,6 +143,12 @@ private[cli] object LoginCopy:
   // ── H3：登录成功 / 失败（已批逐字） ────────────────────────────────────────
   def signedInLine(account: String): String = s"Signed in as $account."
 
+  def welcomeLine(displayName: String): String =
+    val name = displayName.trim match
+      case "" => ""
+      case value => s", $value"
+    s"Welcome$name! Your STAND workspace is ready."
+
   /**
    * H3 失败行逐字（em dash U+2014，两侧各一空格）。`reason`/`code` 取自
    * [[SignInFailure]] 闭集 ⇒ 稳定码随件。
@@ -225,10 +231,16 @@ private[cli] object SignInFailure:
   val TakeoverQuestion = "Take over the sign-in on this machine now? [y/N] "
   val NoInput = Failure("no_input", "no account or password was entered")
   val BrowserUnavailable = Failure("browser_unavailable", "could not open a browser on this machine")
-  val WebLoginTimedOut = Failure("web_login_timed_out", "browser sign-in did not complete before the deadline")
+  val WebLoginTimedOut = Failure("web_login_timed_out", "登录已超时：浏览器登录未在时限内完成")
+  val WebLoginCancelled = Failure("web_login_cancelled", "登录已取消：请在浏览器中重新开始登录")
   val LoginFailed = Failure("login_failed", "the sign-in could not be completed")
   val StatusUnreadable = Failure("status_unreadable", "the gateway returned no usable account status")
   val SignOutFailed = Failure("sign_out_failed", "the gateway rejected the sign-out request")
+
+  val ProviderLogoutFailed = Failure(
+    "provider_logout_failed",
+    "本机已退出，身份服务会话未结束；请在浏览器中手动退出身份服务"
+  )
 
   /**
    * 三层数据根批（b1-guards；设计 §8.1(c)「换账号硬拒」行 / §4.4）：本机已有活实例且目标
@@ -291,10 +303,11 @@ private[cli] object LoginFlow:
   val AuthStartPath = "/api/neblink/auth/start"
   val AuthStatePath = "/api/neblink/auth/state"
   val StatusPath = "/api/neblink/status"
-  val LogoutPath = "/api/neblink/logout"
+  val LogoutPath = "/api/neblink/auth/end-session"
 
   val DefaultWebLoginTimeout: FiniteDuration = 5.minutes
   val DefaultWebPollInterval: FiniteDuration = 500.millis
+  val WebLoginProgressInterval: FiniteDuration = 10.seconds
 
   // ── 纯面：解析与判定 ──────────────────────────────────────────────────────
 
@@ -575,7 +588,7 @@ private[cli] object LoginFlow:
       case Right(_) =>
         // L7 整链重跑：新槽新 authorizeUrl（旧的 409 槽作废，网关侧独立淘汰/粘性，零清理面）。
         def runChain(tk: Boolean): IO[CliResult] =
-          post(AuthStartPath, Json.obj("forceLogin" -> tk.asJson, "returnTo" -> returnTo.asJson)).flatMap {
+          post(AuthStartPath, Json.obj("forceLogin" -> true.asJson, "returnTo" -> returnTo.asJson)).flatMap {
             case Left(e) =>
               val raw = Option(e.getMessage)
               IO.pure(
@@ -594,7 +607,9 @@ private[cli] object LoginFlow:
               (authorizeUrl, slotId) match
                 case (Some(url), Some(slot)) =>
                   val announce =
-                    if !ctx.json && !ctx.quiet then IO(Console.err.println(LoginCopy.openingBrowserLine(url)))
+                    if !ctx.json && !ctx.quiet then
+                      IO(Console.err.println(LoginCopy.openingBrowserLine(url))) *>
+                        IO(Console.err.println("等待浏览器完成登录；按 Ctrl-C 可取消。"))
                     else IO.unit
                   announce *> openBrowser(url).flatMap {
                     case Left(openErr) =>
@@ -608,7 +623,7 @@ private[cli] object LoginFlow:
           }
         def pollLoop(slot: String, tk: Boolean): IO[CliResult] =
           val deadlineNanos = System.nanoTime() + timeout.toNanos
-          def loop: IO[CliResult] =
+          def loop(lastProgressNanos: Long): IO[CliResult] =
             getAuthState(slot).flatMap {
               case Left(e) =>
                 val raw = Option(e.getMessage)
@@ -636,7 +651,10 @@ private[cli] object LoginFlow:
                     // L7：机器指纹闸 409 且未带 takeover ⇒ 终端确认（--headless 同款交互）。
                     val gateHit = codeOrError == SignInFailure.DeviceBoundOtherAccount.code ||
                       codeOrError == SignInFailure.DeviceAlreadyLoggedIn.code
-                    if gateHit && !tk then
+                    if codeOrError == "provider-error" || codeOrError == "access_denied" ||
+                      codeOrError == "callback-state-invalid"
+                    then IO.pure(signInFailure(ctx, SignInFailure.WebLoginCancelled))
+                    else if gateHit && !tk then
                       confirmTakeover.flatMap {
                         case true => runChain(true)
                         case false =>
@@ -661,12 +679,19 @@ private[cli] object LoginFlow:
                     // 轮询方停止等待（修前单飞槽下等价于永远 pending 到超时）。
                     IO.pure(signInFailure(ctx, withServerDetail(SignInFailure.ProtocolError, Some(stateJson.noSpaces))))
                   case _ =>
-                    if System.nanoTime() >= deadlineNanos then
-                      IO.pure(signInFailure(ctx, SignInFailure.WebLoginTimedOut))
-                    else IO.sleep(pollInterval) *> loop
+                    val now = System.nanoTime()
+                    if now >= deadlineNanos then IO.pure(signInFailure(ctx, SignInFailure.WebLoginTimedOut))
+                    else
+                      val progress =
+                        if now - lastProgressNanos >= WebLoginProgressInterval.toNanos && !ctx.json && !ctx.quiet then
+                          IO(Console.err.println("仍在等待浏览器完成登录…"))
+                        else IO.unit
+                      progress *> IO.sleep(pollInterval) *> loop(
+                        if now - lastProgressNanos >= WebLoginProgressInterval.toNanos then now else lastProgressNanos
+                      )
             }
-          loop
-        runChain(takeover)
+          loop(System.nanoTime())
+        runChain(takeover).onCancel(IO(Console.err.println("登录已取消（Ctrl-C）。")))
     }
 
   /** 接管确认（生产输入腿）：stderr 提问 + stdin 行读；只有明确的 y/yes 算同意。 */
@@ -763,10 +788,24 @@ private[cli] object LoginFlow:
     readStatusVia(getStatus).map {
       case Right(st) =>
         if ctx.json then CliResult.Json(Json.obj("signedIn" -> true.asJson, "account" -> accountLabel(st).asJson))
-        else CliResult.Text(List(LoginCopy.signedInLine(accountLabel(st))))
+        else
+          CliResult.Text(
+            List(
+              LoginCopy.signedInLine(accountLabel(st)),
+              LoginCopy.deviceLine(st.deviceName, st.platform),
+              LoginCopy.welcomeLine(st.displayName)
+            )
+          )
       case Left(_) =>
         if ctx.json then CliResult.Json(Json.obj("signedIn" -> true.asJson))
-        else CliResult.Text(List(LoginCopy.signedInLine(LoginCopy.UnknownValue)))
+        else
+          CliResult.Text(
+            List(
+              LoginCopy.signedInLine(LoginCopy.UnknownValue),
+              LoginCopy.deviceLine("", ""),
+              LoginCopy.welcomeLine("")
+            )
+          )
     }
 
   private def signInFailure(ctx: CliContext, f: SignInFailure.Failure): CliResult =
@@ -790,26 +829,43 @@ private[cli] object LoginFlow:
       case Left(e) => IO.pure(Left(failureOfMessage(Option(e.getMessage), SignInFailure.StatusUnreadable)))
     }
 
-  /**
-   * `stand logout`：既有 `POST /api/neblink/logout`（本地拆除 + 删凭据 + 关 NebLink）。
-   * 幂等面由网关侧保证（`performLocalLogout` 每步都是「清空 / 置 false」，无凭据时照样
-   * 200），CLI 侧不额外判存在性 —— 多一次读就多一个会与网关状态不一致的判据。
-   */
+  /** `stand logout`：RP-initiated logout 路由先本地拆除，再返回身份服务的 end-session URL。 */
   def signOut(ctx: CliContext): IO[CliResult] =
     ctx.client match
       case None => IO.pure(CliResult.Error(LoginCopy.GatewayRequired, 1))
       case Some(client) =>
-        client.post(LogoutPath, Json.obj()).attempt.map {
-          case Right(json) if !json.hcursor.downField("error").succeeded =>
-            if ctx.json then CliResult.Json(Json.obj("signedIn" -> false.asJson))
-            else CliResult.Text(List(LoginCopy.SignedOut))
-          case Right(_) => signOutFailed(ctx, SignInFailure.SignOutFailed)
-          case Left(e) => signOutFailed(ctx, failureOfMessage(Option(e.getMessage), SignInFailure.SignOutFailed))
-        }
+        signOutWith(ctx, (path, body) => client.post(path, body).attempt, openBrowserDefault)
+
+  private[cli] def signOutWith(
+    ctx: CliContext,
+    post: (String, Json) => IO[Either[Throwable, Json]],
+    openProvider: String => IO[Either[String, Unit]]
+  ): IO[CliResult] =
+    post(LogoutPath, Json.obj()).flatMap {
+      case Right(json) =>
+        json.hcursor.downField("endSessionUrl").as[String].toOption.filter(_.nonEmpty) match
+          case Some(url) =>
+            openProvider(url).map {
+              case Right(_) =>
+                if ctx.json then CliResult.Json(Json.obj("signedIn" -> false.asJson))
+                else CliResult.Text(List(LoginCopy.SignedOut))
+              case Left(reason) => signOutFailed(ctx, SignInFailure.ProviderLogoutFailed.copy(reason = reason))
+            }
+          case None =>
+            IO.pure(signOutFailed(ctx, SignInFailure.ProviderLogoutFailed))
+      case Left(e) =>
+        // The endpoint tears down locally before returning the provider URL; a transport
+        // failure is ambiguous, so never claim either local or provider logout succeeded.
+        IO.pure(signOutFailed(ctx, failureOfMessage(Option(e.getMessage), SignInFailure.SignOutFailed)))
+    }
 
   private def signOutFailed(ctx: CliContext, f: SignInFailure.Failure): CliResult =
-    if ctx.json then CliResult.Exit(1, Json.obj("error" -> f.reason.asJson, "code" -> f.code.asJson).spaces2)
-    else CliResult.Error(LoginCopy.signOutFailedLine(f.reason, f.code), 1)
+    val reason =
+      if f.code == SignInFailure.ProviderLogoutFailed.code then
+        s"${SignInFailure.ProviderLogoutFailed.reason}; ${f.reason}"
+      else f.reason
+    if ctx.json then CliResult.Exit(1, Json.obj("error" -> reason.asJson, "code" -> f.code.asJson).spaces2)
+    else CliResult.Error(s"Could not sign out: $reason (code: ${f.code})", 1)
 
   /**
    * `stand whoami`：只读既有状态面。未登录 ⇒ **exit 1 + 可行动文案**（脚本面靠退出码

@@ -39,11 +39,13 @@ class TargetDirNoSideEffectSpec extends CatsEffectSuite:
         prev <- IO(PathUtil.dataRoot)
         tmp <- IO.blocking(os.temp.dir(prefix = "nb-tdse-"))
         _ <- IO(PathUtil.setDataRoot(tmp))
-        // 接收端本地允许根配置（发送端无法影响该清单）
+        // 接收端本地允许根配置（发送端无法影响该清单）。Windows os.Path.toString 是
+        // 反斜杠形态 ⇒ 必须 JSON 转义后内插（裸反斜杠是非法 JSON 转义 ⇒ circe 解析
+        // 失败 ⇒ loadConfiguredRoots fail-safe 丢弃 ⇒ 允许根清单恒空、全拒）。
         _ <- IO.blocking(
           os.write.over(
             tmp / nebflow.shared.Branding.configFileName,
-            s"""{"dropbox":{"allowTargetDirRoots":["$allowRoot"]}}"""
+            s"""{"dropbox":{"allowTargetDirRoots":["${allowRoot.toString.replace("\\", "\\\\")}"]}}"""
           )
         )
         ms <- NeblinkService.create(0, dispatcher)

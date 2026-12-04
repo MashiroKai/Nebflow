@@ -328,6 +328,24 @@ object UpdateCommand extends CliCommand:
 end UpdateCommand
 
 object UninstallCommand extends CliCommand:
+
+  private[cli] def unixDownloadCommand(url: String, target: String): Seq[String] =
+    Seq("curl", "-fsSL", "-o", target, url)
+
+  private[cli] def unixExecuteCommand(target: String): Seq[String] = Seq("bash", target)
+
+  private[cli] def createUnixTempScript(): java.nio.file.Path =
+    val dir = java.nio.file.Files.createTempDirectory("stand-uninstall-")
+    val path = dir.resolve("uninstall.sh")
+    val view = java.nio.file.Files.getFileStore(dir).supportsFileAttributeView("posix")
+    if view then
+      java.nio.file.Files.createFile(
+        path,
+        java.nio.file.attribute.PosixFilePermissions
+          .asFileAttribute(java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+      )
+    else java.nio.file.Files.createFile(path)
+
   def name = "uninstall"
   def description = s"Uninstall ${nebflow.shared.Branding.productName}"
   def subcommands = List(UninstallRun)
@@ -341,11 +359,31 @@ object UninstallCommand extends CliCommand:
     def run(ctx: CliContext): IO[CliResult] =
       IO.blocking {
         import sys.process.*
-        val script =
-          if System.getProperty("os.name").toLowerCase.contains("win") then
-            """powershell -Command "& { iwr """ + nebflow.shared.Branding.uninstallPs1Url + """ | iex }" """
-          else "curl -fsSL " + nebflow.shared.Branding.uninstallUrl + " | sh"
-        val exitCode = script.!
+        val isWindows = System.getProperty("os.name").toLowerCase.contains("win")
+        val url = if isWindows then nebflow.shared.Branding.uninstallPs1Url else nebflow.shared.Branding.uninstallUrl
+        val exitCode =
+          if isWindows then
+            val script = """powershell -Command "& { iwr """ + url + """ | iex }" """
+            script.!
+          else
+            val temp = createUnixTempScript()
+            try
+              val download = unixDownloadCommand(url, temp.toString)
+              val curlCode = new java.lang.ProcessBuilder(download*).inheritIO().start().waitFor()
+              if curlCode != 0 then
+                System.err.println(
+                  s"Uninstall download failed: ${download.mkString(" ")} (URL: $url, curl exit: $curlCode)"
+                )
+                curlCode
+              else
+                val execute = unixExecuteCommand(temp.toString)
+                val code = new java.lang.ProcessBuilder(execute*).inheritIO().start().waitFor()
+                if code != 0 then
+                  System.err.println(s"Uninstall failed: ${execute.mkString(" ")} (URL: $url, curl exit: 0)")
+                code
+            finally
+              java.nio.file.Files.deleteIfExists(temp)
+              java.nio.file.Files.deleteIfExists(temp.getParent)
         exitCode match
           case 0 => CliResult.text("Uninstall completed")
           // 3 = partial (release/uninstall.ps1): the rest is removed; locked

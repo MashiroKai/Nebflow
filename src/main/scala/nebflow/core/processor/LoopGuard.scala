@@ -91,7 +91,15 @@ object LoopGuard:
     "(?i)eai_again|could not resolve host|temporary failure in name resolution|getaddrinfo",
     "(?i)temporarily unavailable|service unavailable|too many requests|rate limit|try again later",
     // HTTP 状态码必须带 "http" 前缀才认（否则 `/docs/503.md` 这类路径会被误判）
-    "(?i)http[ /]?(429|5\\d\\d)\\b|bad gateway|gateway timeout|internal server error"
+    "(?i)http[ /]?(429|5\\d\\d)\\b|bad gateway|gateway timeout|internal server error",
+    // 2026-12-03 事故补面（loop-guard v2 一期）：**外部条件未就绪**也是「重试是
+    // 对的」。12-03 01:09 冻结的 fp 是一条发往离线设备的 SendMessage，错误文本
+    // 「could not be reached on any channel」不属于任何网络原语 ⇒ 被当成确定性
+    // 死循环。设备/通道/对端未就绪与超时同类：等它可用本身就是合法动作。
+    "(?i)could not be reached on any channel|no channel (?:is )?available|channel unavailable",
+    "(?i)\\bdevice\\b.{0,40}\\b(?:offline|unreachable|not (?:connected|online))\\b",
+    "(?i)peer not connected|not connected to (?:the )?peer|recipient (?:is )?offline",
+    "(?i)waiting for (?:the )?(?:device|channel|peer) to (?:come online|reconnect)"
   )
 
   /** D5 阈值配置（nebflow.json supervision.loopGuard，Defaults 兜底热读）。 */
@@ -125,7 +133,31 @@ object LoopGuard:
      * Terminate/Freeze。热读键 `supervision.loopGuard.queryWarnAfter`；缺键走
      * 本缺省（不因此把整段 loopGuard 配置打回 Default）。
      */
-    queryWarnAfter: Int = 5
+    queryWarnAfter: Int = 5,
+    /**
+     * Root 会话（`depth == 0`）不被守卫直接冻结（loop-guard v2 一期，作者裁定
+     * 2026-12-03）：Terminate 与 Freeze 一视同仁——都降级为 L0 Warn。主会话是
+     * 飞书/微信/控制台所有外部消息的唯一总控入口，把它锁死等于让整个通道失联
+     * （12-03 事故：冻结 6 小时，期间作者消息全部只排队）。
+     * 回退开关 = `supervision.loopGuard.rootFreezeExempt=false`（恢复旧的
+     * 「root 只豁免 L1」语义）。
+     */
+    rootFreezeExempt: Boolean = true,
+    /**
+     * 循环冻结的自动过期时长（毫秒；loop-guard v2 一期，作者裁定 Q3「30 分钟
+     * 自动过期」）。到期由 `CheckFreezeGate` 自动恢复并重置跨 turn 观察窗——
+     * 无人值守时不会永久卡死。热读键 `supervision.loopGuard.freezeTtlMs`。
+     * 历史值是 365 天（`AgentActor.LoopFreezeResumeMs`），已随本批退役。
+     */
+    freezeTtlMs: Long = 30L * 60L * 1000L,
+    /**
+     * 小模型裁决开关（loop-guard v2 二期，作者裁定 ①②）：true ⇒ 守卫命中后不再
+     * 直接终止/冻结，先阻塞等待 `LoopJudgeLeg` 判词；超时或不可用 ⇒ 放行不冻结。
+     * 热读键 `supervision.loopJudge.enabled`。关掉即退回一期纯规则模式（回滚开关）。
+     */
+    judgeEnabled: Boolean = true,
+    /** 小模型裁决预算（毫秒；热读键 `supervision.loopJudge.timeoutMs`，缺省 15s）。 */
+    judgeTimeoutMs: Long = 15_000L
   )
 
   object Config:
@@ -177,13 +209,48 @@ object LoopGuard:
             .filter(_.nonEmpty)
             .getOrElse(d.transientPatterns),
           exemptTools = c.get[List[String]]("exemptTools").toOption.map(_.toSet).getOrElse(d.exemptTools),
-          queryWarnAfter = c.get[Int]("queryWarnAfter").toOption.getOrElse(d.queryWarnAfter)
+          queryWarnAfter = c.get[Int]("queryWarnAfter").toOption.getOrElse(d.queryWarnAfter),
+          rootFreezeExempt = c.get[Boolean]("rootFreezeExempt").toOption.getOrElse(d.rootFreezeExempt),
+          freezeTtlMs = c
+            .get[Long]("freezeTtlMs")
+            .toOption
+            .filter(_ > 0L)
+            .getOrElse(d.freezeTtlMs),
+          judgeEnabled = root.hcursor
+            .downField("supervision")
+            .downField("loopJudge")
+            .get[Boolean]("enabled")
+            .toOption
+            .getOrElse(d.judgeEnabled),
+          judgeTimeoutMs = root.hcursor
+            .downField("supervision")
+            .downField("loopJudge")
+            .get[Long]("timeoutMs")
+            .toOption
+            .filter(_ > 0L)
+            .getOrElse(d.judgeTimeoutMs)
         )
       )
 
     end if
 
   end parseConfig
+
+  /** freezeTtlMs 的轻量单键读取（AgentActor.loopFreezeResumeMs 用；失败回落缺省）。 */
+  def loadConfigLoopFreezeTtlMs: Long =
+    try
+      val configPath = nebflow.shared.PathUtil.configJsonReadPath(nebflow.shared.PathUtil.dataRoot)
+      if !os.exists(configPath) then Config.Default.freezeTtlMs
+      else
+        io.circe.parser
+          .parse(os.read(configPath))
+          .toOption
+          .flatMap(root =>
+            root.hcursor.downField("supervision").downField("loopGuard").get[Long]("freezeTtlMs").toOption
+          )
+          .filter(_ > 0L)
+          .getOrElse(Config.Default.freezeTtlMs)
+    catch case _: Throwable => Config.Default.freezeTtlMs
 
   /** 一轮工具批的单个观测事件（挂载点从 guardedBatch 构造）。 */
   final case class RoundEvent(
@@ -477,7 +544,21 @@ object LoopGuard:
 
       // 裁决（强度序）：S3 冻结 > L1 后复发冻结 > S1 hard 终止 > R-call
       // > R-text > S1 soft 警告 > R-call soft 警告 > R-text soft 警告
-      val crossTurnHit = withText.crossTurn.find { case (fp, turns) => turns.size >= crossTurnTh(fp) }
+      //
+      // ═══ 2026-12-03 事故（crossTurn 幽灵扫描）═══
+      // 旧实现直接遍历全部 `crossTurn` 记账，**不校验该 fp 是否在本轮 events 里
+      // 真的出现过**。12-03 01:09 现场：第 3 轮同参 SendMessage 失败吃过一次
+      // Warn（crossTurn[fp].size=3，warnedKeys 记 fp）后，34 秒后同一 turn 的
+      // 下一批**只有无关且成功的 Pop/Mail** —— 幽灵扫描命中历史记账 + 已消费的
+      // grace ⇒ 直接升级 Verdict.Freeze，会话被冻结 6 小时。
+      // 判据修正：只有「本轮实际失败过的 fp」才有资格把跨轮记账升级为处置。
+      val currentFailedFps: Set[String] = events
+        .filter(e => e.isError && !e.permissionDenied && !cfg.exemptTools.contains(e.toolName))
+        .map(e => fingerprint(e.toolName, e.args))
+        .toSet
+      val crossTurnHit = withText.crossTurn.find { case (fp, turns) =>
+        currentFailedFps.contains(fp) && turns.size >= crossTurnTh(fp)
+      }
       val recurrenceHit = events
         .filter(e =>
           e.isError && !e.permissionDenied &&
@@ -597,6 +678,31 @@ object LoopGuard:
         case _ => withText
 
       (finalCounters, verdict)
+
+  /**
+   * 层级降级（loop-guard v2 一期，作者裁定 2026-12-03）：
+   * **Root 会话（`depth == 0`）不被守卫直接终止或冻结**——L1 Terminate 与 L2
+   * Freeze 一视同仁降级为 L0 Warn（控制面可关：`rootFreezeExempt=false`）；
+   * 子会话（`depth > 0`）语义逐字不变。
+   *
+   * 降级只改「处置」，不改「记账」——evaluate 产出的计数器照旧（terminatedFps /
+   * warnedKeys 照记），因此根会话后续轮次仍会收到更强的重复提醒，而真正的
+   * 死循环由二期的小模型裁决接管。
+   */
+  def downgradeForRoot(verdict: Verdict, depth: Int, cfg: Config): Verdict =
+    if !cfg.rootFreezeExempt || depth > 0 then verdict
+    else
+      verdict match
+        case Verdict.Freeze(msg) =>
+          Verdict.Warn(
+            s"ROOT SESSION — guard would have FROZEN it, now only warning (the main session is never " +
+              s"frozen by the loop guard): $msg"
+          )
+        case t: Verdict.Terminate =>
+          Verdict.Warn(
+            s"ROOT SESSION — guard would have terminated this turn, now only warning: ${t.msg}"
+          )
+        case other => other
 
   /**
    * L0 提醒消息文本（ToolsComplete.loopReminder → 下一轮 user 注入）。

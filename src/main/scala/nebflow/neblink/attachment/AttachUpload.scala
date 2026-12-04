@@ -81,7 +81,7 @@ object AttachUpload:
     delay: Int => IO[Unit] = defaultRetryDelay
   )
 
-  val DefaultMaxChunkRetries: Int = 2
+  val DefaultMaxChunkRetries: Int = 1
 
   def defaultRetryDelay(attempt: Int): IO[Unit] =
     val ms = math.min(500L << math.max(0, attempt), 4000L)

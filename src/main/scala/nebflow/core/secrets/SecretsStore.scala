@@ -649,16 +649,22 @@ class SecretsStore(
    */
   private def modeOf(p: os.Path): Option[String] =
     try
-      val perms = Files.getPosixFilePermissions(p.toNIO).asScala.toSet
-      def bit(set: Set[PosixFilePermission], ps: PosixFilePermission*): Int =
-        if ps.forall(set.contains) then 1 else 0
-      val o = bit(perms, PosixFilePermission.OWNER_READ) * 4 + bit(perms, PosixFilePermission.OWNER_WRITE) * 2 +
-        bit(perms, PosixFilePermission.OWNER_EXECUTE)
-      val g = bit(perms, PosixFilePermission.GROUP_READ) * 4 + bit(perms, PosixFilePermission.GROUP_WRITE) * 2 +
-        bit(perms, PosixFilePermission.GROUP_EXECUTE)
-      val w = bit(perms, PosixFilePermission.OTHERS_READ) * 4 + bit(perms, PosixFilePermission.OTHERS_WRITE) * 2 +
-        bit(perms, PosixFilePermission.OTHERS_EXECUTE)
-      Some(s"$o$g$w")
+      // Windows 无 POSIX 视图（getPosixFilePermissions 抛 UOE）⇒ 与生产写侧同一
+      // 真相源（CredentialFileAcl.restrict 的 owner-only DACL）：tight ⇒ "600"
+      // （八进制面，元数据展示），证不出 tight ⇒ None（fail-closed，不上报假紧）。
+      if nebflow.core.CredentialFileAcl.isWindows(nebflow.core.CredentialFileAcl.currentOsName) then
+        if nebflow.core.CredentialFileAcl.windowsTight(p.toNIO) then Some("600") else None
+      else
+        val perms = Files.getPosixFilePermissions(p.toNIO).asScala.toSet
+        def bit(set: Set[PosixFilePermission], ps: PosixFilePermission*): Int =
+          if ps.forall(set.contains) then 1 else 0
+        val o = bit(perms, PosixFilePermission.OWNER_READ) * 4 + bit(perms, PosixFilePermission.OWNER_WRITE) * 2 +
+          bit(perms, PosixFilePermission.OWNER_EXECUTE)
+        val g = bit(perms, PosixFilePermission.GROUP_READ) * 4 + bit(perms, PosixFilePermission.GROUP_WRITE) * 2 +
+          bit(perms, PosixFilePermission.GROUP_EXECUTE)
+        val w = bit(perms, PosixFilePermission.OTHERS_READ) * 4 + bit(perms, PosixFilePermission.OTHERS_WRITE) * 2 +
+          bit(perms, PosixFilePermission.OTHERS_EXECUTE)
+        Some(s"$o$g$w")
     catch case _: Throwable => None
 
   /**

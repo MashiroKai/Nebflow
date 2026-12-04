@@ -95,7 +95,8 @@ class DelegateLedgerReconcileSpec extends CatsEffectSuite:
     finally
       system.stopAll.attempt.void.unsafeRunSync()
       PathUtil.setDataRoot(originalRoot)
-      os.remove.all(tmp)
+      // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
+      nebflow.testsupport.SpecCleanup.removeTree(tmp)
 
   end withFx
 
@@ -166,7 +167,7 @@ class DelegateLedgerReconcileSpec extends CatsEffectSuite:
           _ = assert(a1.flatMap(_.archivedAt).isEmpty, "阶段② 零归档写：no storage archive flag is written")
           _ = assert(a2.flatMap(_.restartInterruptedAt).isDefined, "in-flight row untouched — panel stays truthful")
         yield ()
-      finally os.remove.all(seat)
+      finally nebflow.testsupport.SpecCleanup.removeTree(seat)
       end try
     }
   }
@@ -200,7 +201,7 @@ class DelegateLedgerReconcileSpec extends CatsEffectSuite:
           )
           _ = assert(rec.flatMap(_.archivedAt).isEmpty, "阶段② 零归档写：the completion leg writes no archive flag")
         yield ()
-      finally os.remove.all(seat)
+      finally nebflow.testsupport.SpecCleanup.removeTree(seat)
       end try
     }
   }
@@ -264,7 +265,7 @@ class DelegateLedgerReconcileSpec extends CatsEffectSuite:
             s"settlement note must carry the revival annotation:\n${note.getOrElse("")}"
           )
         yield ()
-      finally os.remove.all(seat)
+      finally nebflow.testsupport.SpecCleanup.removeTree(seat)
       end try
     }
   }
@@ -286,7 +287,7 @@ class DelegateLedgerReconcileSpec extends CatsEffectSuite:
           )
           _ = assert(rec.flatMap(_.archivedAt).isEmpty, "阶段② 零归档写：adjudication writes no archive flag")
         yield ()
-      finally os.remove.all(seat)
+      finally nebflow.testsupport.SpecCleanup.removeTree(seat)
       end try
     }
   }
@@ -304,7 +305,7 @@ class DelegateLedgerReconcileSpec extends CatsEffectSuite:
           _ = assert(rec.flatMap(_.restartInterruptedAt).isDefined, "true interruption keeps its badge (conservative)")
           _ = assert(rec.flatMap(_.archivedAt).isEmpty)
         yield ()
-      finally os.remove.all(seat)
+      finally nebflow.testsupport.SpecCleanup.removeTree(seat)
     }
   }
 
@@ -374,7 +375,7 @@ class DelegateLedgerReconcileSpec extends CatsEffectSuite:
             s"ledger note must record the merge-evidence adjudication:\n${note.getOrElse("")}"
           )
         yield ()
-      finally os.remove.all(repo)
+      finally nebflow.testsupport.SpecCleanup.removeTree(repo)
       end try
     }
   }

@@ -35,7 +35,9 @@ class DataRootPlaceholderSpec extends munit.FunSuite:
 
   test("P2-b: 非默认 home 渲染为 dataRoot 绝对路径（隔离实例）"):
     val isolated = os.Path("/tmp/hrd-probe-isolated")
-    assertEquals(PathUtil.renderDataRootValue(isolated), "/tmp/hrd-probe-isolated")
+    // Windows 上 `os.Path("/x")` 是当前盘绝对形态（toString 反斜杠，paths.scala
+    // 文档明确）⇒ 期望值取输入的 toString 自洽形态（POSIX 上两者逐字相同）。
+    assertEquals(PathUtil.renderDataRootValue(isolated), isolated.toString)
 
   test("substituteDataRoot: {{data_root}} → 渲染值，其余字节零改动"):
     // 断言取「运行期渲染值」自洽形态：本 suite 与其它 suite 同 JVM 串行（build.sbt

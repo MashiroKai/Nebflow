@@ -31,6 +31,10 @@ import scala.collection.mutable.ListBuffer
  */
 class TodoScheduleSpec extends CatsEffectSuite:
 
+  // fireDueTasks 经 ExecutorRoleGate（进程级单例）。上游 suite 若把门留在 Closed
+  // ⇒ 整轮静默跳过、断言连锁红（基线 2026-12-03）。测试起始复位 = Uninstalled 缺省语义。
+  override def beforeEach(context: munit.BeforeEach): Unit = nebflow.core.ExecutorRoleGate.resetForSpec()
+
   private val tempRoot: os.Path = os.pwd / "target" / "test-todo-schedule"
   PathUtil.setDataRoot(tempRoot)
 
@@ -38,7 +42,10 @@ class TodoScheduleSpec extends CatsEffectSuite:
 
   private def reset(): IO[Unit] =
     IO.delay { if os.exists(tempRoot) then os.remove.all(tempRoot) } *>
-      IO.delay { os.makeDir.all(tempRoot / "scheduled-tasks") }
+      IO.delay {
+        os.makeDir.all(tempRoot / "scheduled-tasks")
+        os.makeDir.all(tempRoot / "event-tasks")
+      }
 
   private val future = System.currentTimeMillis() + 3_600_000L
   private val past = System.currentTimeMillis() - 60_000L
@@ -500,7 +507,7 @@ class TodoScheduleSpec extends CatsEffectSuite:
   private def callTool(input: Json, ctx: ToolContext): Either[ToolError, String] =
     ScheduleTool.call(input.asObject.get, ctx).unsafeRunSync()
 
-  test("tool create kind=todo needs no triggerAt and lands in engine storage at next 09:00"):
+  test("tool create kind=todo is closed — 待办写入口只属界面（EventTask 迁移后契约）"):
     for
       _ <- reset()
       res <- IO(
@@ -508,7 +515,7 @@ class TodoScheduleSpec extends CatsEffectSuite:
           Json.obj(
             "kind" -> "todo".asJson,
             "content" -> "整理会议纪要".asJson,
-            // 待办数据模型批（2026-11-18）：工具面待办必须带选项。
+            // 2026-11-18 批的「选项必备」形态照旧带上：写入口已闭，带选项也拒。
             "decision" -> TodoTaxonomySpec.sampleDecision
           ),
           mkCtx()
@@ -516,19 +523,12 @@ class TodoScheduleSpec extends CatsEffectSuite:
       )
       stored <- taskStore.loadTasks("s-tool")
     yield
-      val text = res.toOption.get
-      assert(text.startsWith("Todo"), s"todo success prefix, got: $text")
-      assertEquals(stored.size, 1)
-      val t = stored.head
-      assertEquals(t.isTodo, true)
-      assertEquals(t.repeat, None, "todo carries no repeat semantics")
-      val zdt = ZonedDateTime.ofInstant(Instant.ofEpochMilli(t.triggerAt), ZoneId.systemDefault())
-      assertEquals(zdt.getHour, 9)
-      assertEquals(zdt.getMinute, 0)
-      assert(t.triggerAt > t.createdAt, "first surface must be in the future")
+      assert(res.isLeft, s"工具面 kind=todo 一律拒，实得 $res")
+      assert(res.left.toOption.get.message.contains("纯面向人管理"), res.left.toOption.get.message)
+      assertEquals(stored, Nil, "被拒的创建不得落库")
       assert(
-        wsSent.exists(_.hcursor.downField("type").as[String].toOption.contains("scheduledTaskCreated")),
-        s"panel broadcast missing: $wsSent"
+        !wsSent.exists(_.hcursor.downField("type").as[String].toOption.contains("scheduledTaskCreated")),
+        s"被拒的创建不得广播面板事件: $wsSent"
       )
 
   test("tool list shows both faces: scheduled section (legacy format) + todos section with ids"):
@@ -549,33 +549,27 @@ class TodoScheduleSpec extends CatsEffectSuite:
       assert(text.contains("买牛奶"), text)
       assert(text.contains("done"), text)
 
-  test("tool done writes off a todo (deleted, panel broadcast); done on a scheduled task is a category error"):
+  test("tool done is closed on both faces — 待办销账只属界面，事件任务走 EventTask cancel"):
     for
       _ <- reset()
       todo <- IO(ScheduledTask.create("s1", "已完成的待办", future, None, None, None, Some(ScheduledTask.KindTodo)))
       task <- IO(ScheduledTask.create("s1", "定时任务", future, None, None, None))
       _ <- taskStore.addTask(todo)
       _ <- taskStore.addTask(task)
-      // 残稿勘误（2026-10-29 复活批）：mkCtx() 每次构造都清空 wsSent——原断言在
-      // 第二次 mkCtx 之后读缓冲，第一次调用记下的销账广播被清走，恒红（WIP 落盘
-      // 前从未跑绿）。改：快照第一次调用的广播，再复用同一 ctx。
       ctx = mkCtx()
       resTodo <- IO(callTool(Json.obj("action" -> "done".asJson, "id" -> todo.id.asJson), ctx))
-      doneBroadcasts = wsSent.toList
       resTask <- IO(callTool(Json.obj("action" -> "done".asJson, "id" -> task.id.asJson), ctx))
       pending <- taskStore.getAllPendingTasks
     yield
-      assert(resTodo.toOption.get.startsWith("Done"), resTodo.toString)
-      assert(resTodo.toOption.get.contains("will not surface again"), resTodo.toString)
-      val err = resTask.left.toOption.get.message
-      assert(err.contains("cancel"), s"must redirect to cancel: $err")
-      assertEquals(pending.map(_.id), List(task.id), "todo gone, task untouched")
+      // EventTask 迁移后：done 一律拒（待办纯面向人管理；事件任务请用 EventTask cancel）。
+      assert(resTodo.isLeft, s"todo done must be rejected: $resTodo")
+      assert(resTodo.left.toOption.get.message.contains("纯面向人管理"))
+      assert(resTask.isLeft, s"task done must be rejected: $resTask")
+      assert(resTask.left.toOption.get.message.contains("EventTask"), s"must redirect to EventTask: $resTask")
+      assertEquals(pending.map(_.id), List(todo.id, task.id), "两腿都零改动")
       assert(
-        doneBroadcasts.exists(j =>
-          j.hcursor.downField("type").as[String].toOption.contains("scheduledTaskDeleted") &&
-            j.hcursor.downField("id").as[String].toOption.contains(todo.id)
-        ),
-        s"panel delete broadcast missing: $doneBroadcasts"
+        !wsSent.exists(j => j.hcursor.downField("type").as[String].toOption.contains("scheduledTaskDeleted")),
+        s"被拒的销账不得广播删除事件: $wsSent"
       )
 
   test("tool cancel on a todo reports no-more-surfacing (same id semantics as task cancel)"):
@@ -637,7 +631,7 @@ class TodoScheduleSpec extends CatsEffectSuite:
       assertEquals(deletedSessions, Set("old-session", "new-session"))
       assert(missing.isLeft, "cancelling an absent ID must not claim success")
 
-  test("tool todo upsert by name converges to a single copy"):
+  test("tool todo upsert by name is closed — same-name convergence belongs to the interface"):
     for
       _ <- reset()
       r1 <- IO(
@@ -664,8 +658,11 @@ class TodoScheduleSpec extends CatsEffectSuite:
       )
       todos <- taskStore.getAllTodos
     yield
-      assert(r1.isRight && r2.isRight)
-      assertEquals(todos.map(_.content), List("v2"), "same-name todo must replace, not stack")
+      assert(r1.isLeft, "first create must be rejected (no tool-face todo write entry)")
+      assert(r2.isLeft, "second create must be rejected too")
+      assert(r1.left.toOption.get.message.contains("纯面向人管理"))
+      assert(r2.left.toOption.get.message.contains("纯面向人管理"))
+      assertEquals(todos, Nil, "被拒的创建不得落库")
 
   // ==================================================================
   // 提醒面（root agent schedule reminder 双节化）
