@@ -434,6 +434,11 @@ function render() {
   updateBadge();
 
   if (!loggedIn()) {
+    // 本地常驻 Bot 存在本机且走 /api/bots，不依赖 NebLink 登录。
+    if (botEnabled()) {
+      body.appendChild(buildBotsEntry());
+      if (botsExpanded) body.appendChild(buildBotRows());
+    }
     // 登录架构落地批 A：App 内无登录键；未登录跳转 = neblink.js status 单点自动跳官网。
     const empty = el('div', 'fm-login-empty');
     empty.appendChild(el('div', 'fm-login-text', t('messages.loginRequired')));
