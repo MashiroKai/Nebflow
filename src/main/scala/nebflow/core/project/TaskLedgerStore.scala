@@ -590,9 +590,9 @@ class TaskLedgerStore private ():
   }
 
   /**
-   * 引擎侧即时落盘（§1.3 裁定 a）：delegate 派发/终报、Mail 投递、健康探针在不经 `Task` 工具时，
-   * 直接将 `delegateAddress` / `branch` / `worktree` / `commit` / `phase` / `lastEvidenceAt`
-   * 同步写入账本，避免未进 `<report>` 的事实丢失。
+   * 引擎侧即时落盘（§1.3 裁定 a + 审核意见 #3）：仅接收结构化来源（delegate 终报结构化栏
+   * 或主代理显式声明），解析不出留空、绝不猜测；`lastEvidenceAt` 默认 `None`，探针/心跳/派发
+   * 不得推进它，仅显式核验时才更新。
    */
   def recordEvidenceSync(
     id: String,
@@ -601,7 +601,7 @@ class TaskLedgerStore private ():
     worktree: Option[String] = None,
     commit: Option[String] = None,
     phase: Option[String] = None,
-    lastEvidenceAt: Option[Long] = Some(System.currentTimeMillis())
+    lastEvidenceAt: Option[Long] = None
   ): Either[ToolError, Unit] = fileLock.synchronized {
     val (store, _) = readForWriteSync()
     store.tasks.find(_.id == id) match
@@ -621,6 +621,32 @@ class TaskLedgerStore private ():
         else
           writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)))
           Right(())
+  }
+
+  /**
+   * 显式核验（审核意见 #3）：仅主代理显式完成核验时调用，推进 `lastEvidenceAt` 并可选更新状态字段。
+   */
+  def recordExplicitVerificationSync(
+    id: String,
+    phase: Option[String] = None,
+    blocker: Option[String] = None,
+    nextAction: Option[String] = None,
+    verifiedAt: Long = System.currentTimeMillis()
+  ): Either[ToolError, Unit] = fileLock.synchronized {
+    val (store, _) = readForWriteSync()
+    store.tasks.find(_.id == id) match
+      case None => Left(notFound(store, id))
+      case Some(existing) =>
+        val now = nowStr
+        val updated = existing.copy(
+          phase = mergeOptStr(existing.phase, phase),
+          blocker = mergeOptStr(existing.blocker, blocker),
+          nextAction = mergeOptStr(existing.nextAction, nextAction),
+          lastEvidenceAt = Some(verifiedAt),
+          updatedAt = Some(now)
+        )
+        writeSync(store.copy(tasks = store.tasks.map(t => if t.id == id then updated else t)))
+        Right(())
   }
 
   /**

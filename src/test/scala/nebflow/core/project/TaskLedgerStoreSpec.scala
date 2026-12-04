@@ -638,19 +638,25 @@ class TaskLedgerStoreSpec extends FunSuite:
     assertEquals(e3.blocker, None)
     assertEquals(e3.importance, None)
 
-    // recordEvidenceSync updates runtime anchors without clobbering existing branch
-    val ev = s.recordEvidenceSync(
+    // recordEvidenceSync updates structured anchors without advancing lastEvidenceAt implicitly
+    val evImplicit = s.recordEvidenceSync(
       id,
       delegateAddress = Some("delegate:del-1"),
-      commit = Some("def5678"),
-      lastEvidenceAt = Some(now)
+      commit = Some("def5678")
     )
-    assert(ev.isRight, ev)
+    assert(evImplicit.isRight, evImplicit)
     val e4 = s.findSync(id).get
     assertEquals(e4.branch, Some("feat/x"))
     assertEquals(e4.delegateAddress, Some("delegate:del-1"))
     assertEquals(e4.commit, Some("def5678"))
-    assertEquals(e4.lastEvidenceAt, Some(now))
+    assertEquals(e4.lastEvidenceAt, None, "implicit recordEvidenceSync must not advance lastEvidenceAt")
+
+    // Explicit verification advances lastEvidenceAt
+    val evExplicit = s.recordExplicitVerificationSync(id, phase = Some("review"), verifiedAt = now)
+    assert(evExplicit.isRight, evExplicit)
+    val e5 = s.findSync(id).get
+    assertEquals(e5.phase, Some("review"))
+    assertEquals(e5.lastEvidenceAt, Some(now))
   }
 
   test("phase1 activeSummaryBlock: ranks by urgency + importance + recency and enforces <= 2500 chars") {

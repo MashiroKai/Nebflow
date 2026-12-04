@@ -1129,7 +1129,6 @@ You will be notified when it completes via a system message. Do NOT duplicate th
       case Some(tid) =>
         IO.blocking {
           val ledger = nebflow.core.project.TaskLedgerStore.open()
-          ledger.recordEvidenceSync(tid)
           ledger.appendNoteSync(
             tid,
             note,

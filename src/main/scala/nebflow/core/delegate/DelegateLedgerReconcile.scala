@@ -130,15 +130,16 @@ object DelegateLedgerReconcile:
             val revivalNote = row.flatMap(_.revivalCount).filter(_ > 0).map(n => s"，经 $n 次重启复活续作").getOrElse("")
             IO.blocking {
               val ledger = TaskLedgerStore.open()
+              val wsOpt = record.map(_.workspace).filter(_.nonEmpty)
               ledger.recordEvidenceSync(
                 tid,
                 delegateAddress = Some(s"delegate:$delegateId"),
-                worktree = record.map(_.workspace).filter(_.nonEmpty),
-                phase = Some(if taskStatus == "completed" || taskStatus == "done" then "review" else taskStatus)
+                worktree = wsOpt
               )
+              val anchorNote = "（分支/提交锚点：未取到）"
               ledger.appendNoteSync(
                 tid,
-                s"delegate $delegateId 终态 $taskStatus（${record.map(_.title).getOrElse(delegateId)}）—— 结果已回投派发会话$revivalNote",
+                s"delegate $delegateId 终态 $taskStatus（${record.map(_.title).getOrElse(delegateId)}）—— 结果已回投派发会话$revivalNote$anchorNote",
                 from = nebflow.core.project.TaskLedgerHistory.Origins.Nebula,
                 actor = nebflow.core.project.TaskLedgerHistory.Actors.Nebula
               )

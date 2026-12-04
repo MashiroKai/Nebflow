@@ -1802,8 +1802,7 @@ You will be notified when it completes via a system message. Do NOT duplicate th
               ledger.recordEvidenceSync(
                 tid,
                 delegateAddress = Some(s"delegate:$subagentId"),
-                worktree = Some(effectiveWs),
-                phase = Some("implement")
+                worktree = Some(effectiveWs)
               )
               ledger.appendNoteSync(
                 tid,
