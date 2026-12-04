@@ -125,7 +125,6 @@ object TaskLedgerRenderer:
     val b = scala.collection.mutable.ListBuffer[String]()
     val statusMeta = List(
       e.phase.map(v => s"phase: $v"),
-      e.owner.map(v => s"owner: $v"),
       e.importance.map(v => s"importance: $v")
     ).flatten
     if statusMeta.nonEmpty then b += s"  ${statusMeta.mkString("    ")}"

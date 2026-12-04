@@ -612,7 +612,7 @@ class TaskLedgerStoreSpec extends FunSuite:
         branch = Some("feat/x"),
         worktree = Some("D:/wt/x"),
         phase = Some("design"),
-        owner = Some("Nebula"),
+        assignee = Some("Nebula"),
         dueTime = Some(now + 86400_000L),
         importance = Some(5)
       )

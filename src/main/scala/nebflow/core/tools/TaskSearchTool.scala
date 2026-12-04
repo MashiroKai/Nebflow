@@ -53,9 +53,9 @@ object TaskSearchTool extends Tool:
         "type" -> "string".asJson,
         "description" -> "Optional exact phase filter (e.g. design, implement, review, waiting-author).".asJson
       ),
-      "owner" -> Json.obj(
+      "assignee" -> Json.obj(
         "type" -> "string".asJson,
-        "description" -> "Optional exact owner filter.".asJson
+        "description" -> "Optional exact assignee filter (node id | dispatcher | author).".asJson
       ),
       "dueBefore" -> Json.obj(
         "type" -> Json.arr("integer".asJson, "string".asJson),
@@ -93,7 +93,7 @@ object TaskSearchTool extends Tool:
     val filter = TaskSearchIndex.SearchFilter(
       project = input("project").flatMap(_.asString),
       phase = input("phase").flatMap(_.asString),
-      owner = input("owner").flatMap(_.asString),
+      assignee = input("assignee").flatMap(_.asString),
       dueBefore = parseEpochMsOpt(input("dueBefore")),
       importanceMin = input("importanceMin").flatMap(_.as[Int].toOption)
     )
@@ -119,7 +119,7 @@ object TaskSearchTool extends Tool:
           "score" -> h.score.asJson,
           "project" -> h.project.asJson,
           "phase" -> h.phase.asJson,
-          "owner" -> h.owner.asJson,
+          "assignee" -> h.assignee.asJson,
           "dueTime" -> h.dueTime.asJson,
           "importance" -> h.importance.asJson,
           "branch" -> h.branch.asJson,

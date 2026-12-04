@@ -44,7 +44,6 @@ case class TaskEntry(
   delegateAddress: Option[String] = None,
   phase: Option[String] = None,
   blocker: Option[String] = None,
-  owner: Option[String] = None,
   nextAction: Option[String] = None,
   dueTime: Option[Long] = None,
   importance: Option[Int] = None,
@@ -285,7 +284,6 @@ class TaskLedgerStore private ():
     delegateAddress: Option[String] = None,
     phase: Option[String] = None,
     blocker: Option[String] = None,
-    owner: Option[String] = None,
     nextAction: Option[String] = None,
     dueTime: Option[Long] = None,
     importance: Option[Int] = None,
@@ -330,7 +328,6 @@ class TaskLedgerStore private ():
             delegateAddress = delegateAddress.map(_.trim).filter(_.nonEmpty),
             phase = phase.map(_.trim).filter(_.nonEmpty),
             blocker = blocker.map(_.trim).filter(_.nonEmpty),
-            owner = owner.map(_.trim).filter(_.nonEmpty),
             nextAction = nextAction.map(_.trim).filter(_.nonEmpty),
             dueTime = dueTime,
             importance = importance,
@@ -381,7 +378,6 @@ class TaskLedgerStore private ():
     delegateAddress: Option[String] = None,
     phase: Option[String] = None,
     blocker: Option[String] = None,
-    owner: Option[String] = None,
     nextAction: Option[String] = None,
     dueTime: Option[Long] = None,
     importance: Option[Int] = None,
@@ -404,7 +400,6 @@ class TaskLedgerStore private ():
       delegateAddress,
       phase,
       blocker,
-      owner,
       nextAction,
       dueTime,
       importance,
@@ -436,7 +431,6 @@ class TaskLedgerStore private ():
     delegateAddress: Option[String] = None,
     phase: Option[String] = None,
     blocker: Option[String] = None,
-    owner: Option[String] = None,
     nextAction: Option[String] = None,
     dueTime: Option[Long] = None,
     importance: Option[Int] = None,
@@ -459,7 +453,6 @@ class TaskLedgerStore private ():
       delegateAddress,
       phase,
       blocker,
-      owner,
       nextAction,
       dueTime,
       importance,
@@ -500,7 +493,6 @@ class TaskLedgerStore private ():
     delegateAddress: Option[String] = None,
     phase: Option[String] = None,
     blocker: Option[String] = None,
-    owner: Option[String] = None,
     nextAction: Option[String] = None,
     dueTime: Option[Long] = None,
     importance: Option[Int] = None,
@@ -558,7 +550,6 @@ class TaskLedgerStore private ():
                 delegateAddress = mergeOptStr(existing.delegateAddress, delegateAddress),
                 phase = mergeOptStr(existing.phase, phase),
                 blocker = mergeOptStr(existing.blocker, blocker),
-                owner = mergeOptStr(existing.owner, owner),
                 nextAction = mergeOptStr(existing.nextAction, nextAction),
                 dueTime = mergeOptLong(existing.dueTime, dueTime),
                 importance = importance match
@@ -1429,7 +1420,6 @@ object TaskLedgerStore:
     if after.delegateAddress != before.delegateAddress then fields += "delegateAddress"
     if after.phase != before.phase then fields += "phase"
     if after.blocker != before.blocker then fields += "blocker"
-    if after.owner != before.owner then fields += "owner"
     if after.nextAction != before.nextAction then fields += "nextAction"
     if after.dueTime != before.dueTime then fields += "dueTime"
     if after.importance != before.importance then fields += "importance"

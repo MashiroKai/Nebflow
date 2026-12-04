@@ -95,7 +95,6 @@ object TaskTool:
     delegateAddress: Option[String] = None,
     phase: Option[String] = None,
     blocker: Option[String] = None,
-    owner: Option[String] = None,
     nextAction: Option[String] = None,
     dueTime: Option[Long] = None,
     importance: Option[Int] = None,
@@ -128,7 +127,6 @@ object TaskTool:
             delegateAddress = delegateAddress,
             phase = phase,
             blocker = blocker,
-            owner = owner,
             nextAction = nextAction,
             dueTime = dueTime,
             importance = importance,
@@ -158,7 +156,6 @@ object TaskTool:
                 delegateAddress = delegateAddress,
                 phase = phase,
                 blocker = blocker,
-                owner = owner,
                 nextAction = nextAction,
                 dueTime = dueTime,
                 importance = importance,
@@ -375,7 +372,6 @@ Ids are NEVER reused: the ledger keeps a monotonic id watermark, so even after a
       "delegateAddress" -> Json.obj("type" -> "string".asJson, "description" -> "Delegate address e.g. delegate:<id> (empty string clears).".asJson),
       "phase" -> Json.obj("type" -> "string".asJson, "description" -> "Task phase (e.g. design|implement|review|waiting-author|blocked).".asJson),
       "blocker" -> Json.obj("type" -> "string".asJson, "description" -> "Current blocker description (empty string clears).".asJson),
-      "owner" -> Json.obj("type" -> "string".asJson, "description" -> "Task owner (empty string clears).".asJson),
       "nextAction" -> Json.obj("type" -> "string".asJson, "description" -> "Next concrete action (empty string clears).".asJson),
       "dueTime" -> Json.obj(
         "type" -> Json.arr("integer".asJson, "string".asJson),
@@ -440,7 +436,6 @@ Ids are NEVER reused: the ledger keeps a monotonic id watermark, so even after a
       val delegateAddress = input("delegateAddress").flatMap(_.asString)
       val phase = input("phase").flatMap(_.asString)
       val blocker = input("blocker").flatMap(_.asString)
-      val owner = input("owner").flatMap(_.asString)
       val nextAction = input("nextAction").flatMap(_.asString)
       val dueTime = parseEpochMsOpt(input("dueTime"))
       val importance = input("importance").flatMap(_.asNumber).flatMap(_.toInt)
@@ -470,7 +465,6 @@ Ids are NEVER reused: the ledger keeps a monotonic id watermark, so even after a
           delegateAddress = delegateAddress,
           phase = phase,
           blocker = blocker,
-          owner = owner,
           nextAction = nextAction,
           dueTime = dueTime,
           importance = importance,

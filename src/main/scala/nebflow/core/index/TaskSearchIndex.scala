@@ -50,21 +50,21 @@ object TaskSearchIndex:
   final case class SearchFilter(
     project: Option[String] = None,
     phase: Option[String] = None,
-    owner: Option[String] = None,
+    assignee: Option[String] = None,
     dueBefore: Option[Long] = None,
     importanceMin: Option[Int] = None
   ):
     def isEmpty: Boolean =
       project.forall(_.trim.isEmpty) &&
         phase.forall(_.trim.isEmpty) &&
-        owner.forall(_.trim.isEmpty) &&
+        assignee.forall(_.trim.isEmpty) &&
         dueBefore.isEmpty &&
         importanceMin.isEmpty
 
     def matches(e: IndexEntry): Boolean =
       project.map(_.trim).filter(_.nonEmpty).forall(p => e.project.exists(_.equalsIgnoreCase(p))) &&
         phase.map(_.trim).filter(_.nonEmpty).forall(ph => e.phase.exists(_.equalsIgnoreCase(ph))) &&
-        owner.map(_.trim).filter(_.nonEmpty).forall(o => e.owner.exists(_.equalsIgnoreCase(o))) &&
+        assignee.map(_.trim).filter(_.nonEmpty).forall(a => e.assignee.exists(_.equalsIgnoreCase(a))) &&
         dueBefore.forall(db => e.dueTime.exists(_ <= db)) &&
         importanceMin.forall(minImp => e.importance.exists(_ >= minImp))
 
@@ -84,7 +84,7 @@ object TaskSearchIndex:
     score: Double,
     project: Option[String] = None,
     phase: Option[String] = None,
-    owner: Option[String] = None,
+    assignee: Option[String] = None,
     dueTime: Option[Long] = None,
     importance: Option[Int] = None,
     branch: Option[String] = None,
@@ -115,7 +115,7 @@ object TaskSearchIndex:
     text: String,
     project: Option[String] = None,
     phase: Option[String] = None,
-    owner: Option[String] = None,
+    assignee: Option[String] = None,
     dueTime: Option[Long] = None,
     importance: Option[Int] = None,
     branch: Option[String] = None,
@@ -146,7 +146,7 @@ object TaskSearchIndex:
       val notes = history.readFor(e.id, MaxNotes, TaskLedgerHistory.isNoteEvent)
       val noteText = notes.events.flatMap(_.text.map(_.take(MaxNoteChars))).mkString("\n")
       val bound = delegateByTask.get(e.id)
-      val metaParts = List(e.project, e.phase, e.owner, e.blocker, e.branch, e.worktree, e.commit).flatten
+      val metaParts = List(e.project, e.phase, e.assignee, e.blocker, e.branch, e.worktree, e.commit).flatten
       val text = (List(e.title) ++ metaParts ++ List(noteText).filter(_.nonEmpty)).mkString("\n")
       IndexEntry(
         entryId = s"${VectorStore.TaskKind}:${e.id}",
@@ -160,7 +160,7 @@ object TaskSearchIndex:
         text = text,
         project = e.project,
         phase = e.phase,
-        owner = e.owner,
+        assignee = e.assignee,
         dueTime = e.dueTime,
         importance = e.importance,
         branch = e.branch,
@@ -188,7 +188,7 @@ object TaskSearchIndex:
         text = text,
         project = d.project.orElse(linked.flatMap(_.project)),
         phase = linked.flatMap(_.phase),
-        owner = linked.flatMap(_.owner),
+        assignee = linked.flatMap(_.assignee),
         dueTime = linked.flatMap(_.dueTime),
         importance = linked.flatMap(_.importance),
         branch = linked.flatMap(_.branch),
@@ -437,7 +437,7 @@ object TaskSearchIndex:
       score = math.round(s * 1000.0) / 1000.0,
       project = e.project,
       phase = e.phase,
-      owner = e.owner,
+      assignee = e.assignee,
       dueTime = e.dueTime,
       importance = e.importance,
       branch = e.branch,

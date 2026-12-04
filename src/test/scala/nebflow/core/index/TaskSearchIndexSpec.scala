@@ -291,7 +291,7 @@ class TaskSearchIndexSpec extends CatsEffectSuite:
     }.unsafeRunSync()
   }
 
-  test("phase1 structured filters: project/phase/owner/dueBefore/importanceMin and new hit fields") {
+  test("phase1 structured filters: project/phase/assignee/dueBefore/importanceMin and new hit fields") {
     withTempDataRoot { _ =>
       IO {
         val ledger = nebflow.core.project.TaskLedgerStore.open()
@@ -302,7 +302,7 @@ class TaskSearchIndexSpec extends CatsEffectSuite:
             "Stand merge task",
             project = Some("stand"),
             phase = Some("implement"),
-            owner = Some("Nebula"),
+            assignee = Some("Nebula"),
             dueTime = Some(due1),
             importance = Some(5),
             branch = Some("feat/memory-merge-20261204"),
@@ -317,7 +317,7 @@ class TaskSearchIndexSpec extends CatsEffectSuite:
           "Other task",
           project = Some("other"),
           phase = Some("design"),
-          owner = Some("kai"),
+          assignee = Some("kai"),
           dueTime = Some(due2),
           importance = Some(2)
         )
@@ -326,7 +326,7 @@ class TaskSearchIndexSpec extends CatsEffectSuite:
         val f1 = TaskSearchIndex.SearchFilter(
           project = Some("stand"),
           phase = Some("implement"),
-          owner = Some("Nebula"),
+          assignee = Some("Nebula"),
           dueBefore = Some(due1 + 1000L),
           importanceMin = Some(4)
         )
