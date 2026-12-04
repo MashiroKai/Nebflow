@@ -57,7 +57,7 @@ body.mobile-layer #settings-content.rules-ask-open #model-rules-section-body { p
 .mr-svg-freeze rect { stroke: var(--ds-warn-icon); }
 .mr-svg-edge { fill: none; stroke: rgb(var(--sapphire)); stroke-width: 1.5; }
 @media (prefers-color-scheme: dark) { .mr-svg-node rect { fill: rgb(var(--sapphire) / 0.32); } }
-.mr-viewtabs, .mr-actions, .mr-hunk { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
+.mr-viewtabs, .mr-hunk { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
 .mr-left { position: relative; }
 .mp-mode-footer { order: 6; flex-shrink: 0; position: sticky; bottom: var(--ds-space-4, 16px); z-index: 12; display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-2); width: 100%; box-sizing: border-box; padding: var(--ds-space-2) var(--ds-space-4); margin-top: var(--ds-space-2); pointer-events: none; }
 .mp-mode-footer:not(:has(button)) { display: none; }
@@ -68,9 +68,7 @@ body.mobile-layer .mp-mode-footer { bottom: var(--mobile-scroll-end); padding-in
 .mp-mode-top-label { white-space: nowrap; margin-inline-end: auto; color: var(--color-text); }
 .mp-mode-footer-left, .mp-mode-footer-right { flex: 0 0 auto; display: flex; align-items: center; pointer-events: auto; }
 .mp-mode-footer-center { flex: 1 1 auto; min-width: 0; display: flex; justify-content: center; pointer-events: auto; }
-.mp-mode-footer-center .mr-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--ds-space-1); padding: var(--ds-space-1); border-radius: var(--cv-radius-pill, 999px); box-shadow: var(--cv-shadow); max-width: 100%; box-sizing: border-box; }
-.mp-mode-footer-center .mr-actions button.set-btn { border-radius: var(--ds-radius-pill, 999px); white-space: nowrap; }
-body.mobile-layer #settings-modal .mp-mode-footer-center .mr-actions button.set-btn { min-height: 36px; padding: 0 var(--ds-space-2); font-size: var(--ds-fs-hint); }
+.mp-mode-footer-center .mr-actions { flex-wrap: wrap; }
 .mp-mode-active::after { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-inline-start: 6px; }
 .rules-footer-source { position: static !important; flex: none; cursor: pointer; }
 .rules-footer-ask { position: static !important; flex: none; }

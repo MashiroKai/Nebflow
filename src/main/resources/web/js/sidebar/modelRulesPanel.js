@@ -289,11 +289,11 @@ export function mountModelRulesSection(host, footer) {
       ? `<ul class="mr-errors">${errors.map((e) =>
           `<li><button type="button" data-error-line="${Number(e.line) || 1}" data-err-line="${Number(e.line) || 1}">${escapeHtml(t('modelRules.errLine', { line: e.line }))}：${escapeHtml(e.message)}</button></li>`).join('')}</ul>`
       : '';
-    const actionsHtml = `<div class="mr-actions">
-      <button type="button" class="cfg-btn set-btn" data-act="stage" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.stage'))}</button>
-      <button type="button" class="cfg-btn set-btn" data-act="apply" ${staged === null || validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button>
-      <button type="button" class="cfg-btn set-btn" data-act="reject" ${staged === null || validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button>
-      ${lastAction ? `<button type="button" class="cfg-btn set-btn" data-act="retry" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.retry'))}</button>` : ''}
+    const actionsHtml = `<div class="mr-actions ds-btn-row ds-btn-row--text">
+      <button type="button" class="ds-btn-row__item" data-act="stage" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.stage'))}</button>
+      <button type="button" class="ds-btn-row__item ds-btn-row__item--primary" data-act="apply" ${staged === null || validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button>
+      <button type="button" class="ds-btn-row__item" data-act="reject" ${staged === null || validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button>
+      ${lastAction ? `<button type="button" class="ds-btn-row__item" data-act="retry" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.retry'))}</button>` : ''}
     </div>`;
     const centerSlot = footer?.querySelector('.mp-mode-footer-center');
     setHtmlTree(host, `

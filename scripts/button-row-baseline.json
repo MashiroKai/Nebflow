@@ -467,17 +467,6 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
-      "key": "src/main/resources/web/js/sidebar/modelRulesPanel.js::.mr-actions",
-      "file": "src/main/resources/web/js/sidebar/modelRulesPanel.js",
-      "line": 292,
-      "selector": ".mr-actions",
-      "directBtns": 4,
-      "panel": "模型与规则面板",
-      "compliant": false,
-      "migrationPriority": "P0（本批首个消费者）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
       "key": "src/main/resources/web/js/sidebar/modelRulesPanel.js::.mr-hunk",
       "file": "src/main/resources/web/js/sidebar/modelRulesPanel.js",
       "line": 310,
