@@ -729,6 +729,7 @@ final class NeblinkRelayTunnel(
                                                 )
                                               )
                                             }
+                                            PortalRelayMetrics.recordTunnelDisconnect(heldMs)
                                             val restoreLog =
                                               if heldMs >= NeblinkRelayTunnel.StableConnectionMs then
                                                 shortLivedStreak.set(0)
@@ -742,7 +743,7 @@ final class NeblinkRelayTunnel(
                                               .info(
                                                 s"Relay tunnel disconnected after ${heldMs / 1000}s, reconnecting (step $next, short-lived streak $streakBefore${
                                                     if fakeKill then ", fake-connection fast-retry" else ""
-                                                  })..."
+                                                  }) [${PortalRelayMetrics.snapshotSummary()}]..."
                                               )
                                               .flatMap { _ => connectLoop(next, skipBackoffOnce = fakeKill) }
                                           else IO.unit
@@ -1657,9 +1658,14 @@ final class NeblinkRelayTunnel(
               // 且已等满至少一拍（复用心跳间隔，不新增阈值轴）仍无任何入向帧」
               // 才判僵尸；否则先补发一问，下一拍再判。
               val askedAt = lastPingSentAt.get()
+              val recentWriteStall =
+                PortalRelayMetrics.lastWriteStallAt > 0L &&
+                  (now - PortalRelayMetrics.lastWriteStallAt) <= NeblinkRelayTunnel.LivenessTimeoutMs
+              val withinStallGrace =
+                recentWriteStall && (now - lastInbound) <= NeblinkRelayTunnel.LivenessTimeoutMs * 2
               val pingOutstanding =
                 askedAt > lastInbound && now - askedAt >= NeblinkRelayTunnel.HeartbeatIntervalSec * 1000
-              if pingOutstanding then
+              if pingOutstanding && !withinStallGrace then
                 logger.infoSync("Relay tunnel heartbeat timeout — aborting zombie connection for reconnect")
                 // conn-event abort：ping 超时毫秒（入向沉默时长）＝半开连接的量化证据。
                 emitConn(

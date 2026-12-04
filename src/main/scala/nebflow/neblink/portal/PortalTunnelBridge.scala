@@ -945,11 +945,14 @@ private[neblink] final class PortalTunnelBridge(
     var waited = false
     while !accepted && !cycleDead(cycle) do
       waited = true
+      PortalRelayMetrics.recordUplinkBackpressure()
       cycle.alarm
         .strike(cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots, cycle.itemBytes(item))
         .foreach(logger.warnSync)
-      // 拍退避：轮次 = 本回合已历满态事件数（停等拍数随之翻倍、封顶）。
-      UplinkBackoff.park(round = cycle.alarm.strikeCount.toInt.max(1))
+      // 拍退避：轮次 = 本回合已历满态事件数；若 sender 正处于写停顿态，额外加速退避减少无效自旋。
+      val baseRound = cycle.alarm.strikeCount.toInt.max(1)
+      val round = if sender.isWriteStalled then baseRound + 2 else baseRound
+      UplinkBackoff.park(round = round)
       accepted = cycle.uplink.offer(item)
     if accepted then
       if waited then cycle.alarm.recovered().foreach(logger.infoSync)
@@ -1122,17 +1125,44 @@ private[neblink] final class PortalTunnelBridge(
     batchSize: Int,
     batchPause: scala.concurrent.duration.FiniteDuration,
     maxEntries: Int = PortalTunnelBridge.DeadLetterReplayMaxEntriesPerConn,
-    maxBytes: Long = PortalTunnelBridge.DeadLetterReplayMaxBytesPerConn
+    maxBytes: Long = PortalTunnelBridge.DeadLetterReplayMaxBytesPerConn,
+    maxAttempts: Int = PortalUplinkDeadLetter.DefaultMaxAttempts,
+    retryBaseMs: Long = PortalUplinkDeadLetter.DefaultRetryBaseMs,
+    retryCapMs: Long = PortalUplinkDeadLetter.DefaultRetryCapMs,
+    nowMs: () => Long = () => System.currentTimeMillis()
   ): IO[Unit] =
+    val sendEntry: PortalUplinkDeadLetter.Entry => IO[Unit] = entry =>
+      if portalV2 && (entry.kind == "ws_data_frame" || entry.kind == "ws_frame") &&
+        entry.bytes > PortalTunnelBridge.WsShardBytes.toLong
+      then
+        PortalWireCodec.decode(entry.frameText) match
+          case Right(f: PortalWireCodec.WsFrame) =>
+            PortalTunnelBridge.encodeWsUplink(portalV2 = true, f.requestId, f.kind, f.data).traverse_(sender.send)
+          case _ =>
+            sender.send(entry.frameText)
+      else sender.send(entry.frameText)
+
     PortalUplinkDeadLetter
-      .drainBatched(batchSize, batchPause, maxEntries, maxBytes)(entry => sender.send(entry.frameText))
+      .drainBatched(
+        batchSize = batchSize,
+        batchPause = batchPause,
+        maxEntries = maxEntries,
+        maxBytes = maxBytes,
+        maxAttempts = maxAttempts,
+        retryBaseMs = retryBaseMs,
+        retryCapMs = retryCapMs,
+        nowMs = nowMs,
+        stopOnStall = true
+      )(sendEntry)
       .flatMap {
-        case PortalUplinkDeadLetter.DrainReport(Nil, Nil) => IO.unit
+        case PortalUplinkDeadLetter.DrainReport(Nil, Nil, Nil) => IO.unit
         case report =>
           IO(
             logger.infoSync(
-              s"portal uplink dead-letter replay: replayed=${report.replayed.size} kept=${report.kept.size}" +
-                report.kept.take(3).map { (id, err) => s" [$id: $err]" }.mkString
+              s"portal uplink dead-letter replay: replayed=${report.replayed.size} " +
+                s"kept=${report.kept.size} dropped=${report.dropped.size}" +
+                report.kept.take(3).map { (id, err) => s" [$id: $err]" }.mkString +
+                report.dropped.take(3).map { (id, err) => s" [dropped $id: $err]" }.mkString
             )
           )
       }
@@ -1236,6 +1266,17 @@ private[neblink] final class RelayFrameSender(
    * `lock`; null = position known free.
    */
   private var inFlight: CompletableFuture[WebSocket] = null
+  @volatile private var stalledInFlight: Boolean = false
+  private val lastStallAtMs = new java.util.concurrent.atomic.AtomicLong(0L)
+
+  /** 最近一次写停顿后、或当前仍有停摆在飞帧占用单发位时返回 true（供背压与恢复决策读取，无锁）。 */
+  private[neblink] def isWriteStalled: Boolean =
+    stalledInFlight || {
+      val t = lastStallAtMs.get()
+      t > 0L && (System.currentTimeMillis() - t) <= sendTimeoutSec.toLong * 1000L
+    }
+
+  private[neblink] def lastWriteStallAt: Long = lastStallAtMs.get()
 
   /**
    * 真正的隧道控制帧（pong / ping / ack / bind_confirm）独占最高优先级发送口：
@@ -1278,6 +1319,7 @@ private[neblink] final class RelayFrameSender(
 
   /** 一片（或整帧）的车道获取与发送：既有 2026-10-26 双车道让位体原样保留。 */
   private def sendSingleLane(text: String, isTunnelControl: Boolean, last: Boolean): Unit =
+    PortalRelayMetrics.recordFrameChars(text.length)
     val smallBusiness = !isTunnelControl && RelayFrameSender.isControlSized(text)
     if isTunnelControl then tunnelControlWaiters.incrementAndGet()
     else if smallBusiness then controlWaiters.incrementAndGet()
@@ -1294,8 +1336,15 @@ private[neblink] final class RelayFrameSender(
             while tunnelControlWaiters.get() > 0 || (controlWaiters.get() > 0 && bulkCredit < controlGrantCap) do
               laneGate.await(1, TimeUnit.SECONDS)
             bulkCredit = 0
-        val positionDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(sendTimeoutSec.toLong)
-        drainPrevious(positionDeadlineNs)
+        val nowNs = System.nanoTime()
+        val positionDeadlineNs = nowNs + TimeUnit.SECONDS.toNanos(sendTimeoutSec.toLong)
+        // 隧道控制帧（pong/ping）排空前驱使用短预算，避免被停摆 bulk 帧卡死 15s 锁而饿死心跳窗口。
+        val drainDeadlineNs =
+          if isTunnelControl then
+            val capMs = math.max(50L, math.min(RelayFrameSender.ControlDrainTimeoutMs, sendTimeoutSec.toLong * 500L))
+            nowNs + TimeUnit.MILLISECONDS.toNanos(capMs)
+          else positionDeadlineNs
+        drainPrevious(drainDeadlineNs)
         enqueueAndAwait(text, positionDeadlineNs, last)
         if smallBusiness then bulkCredit += 1
         ()
@@ -1331,7 +1380,9 @@ private[neblink] final class RelayFrameSender(
     inFlight = null
     if predecessor != null && !predecessor.isDone then
       val remainingNs = math.max(0L, positionDeadlineNs - System.nanoTime())
-      try predecessor.get(remainingNs, TimeUnit.NANOSECONDS)
+      try
+        predecessor.get(remainingNs, TimeUnit.NANOSECONDS)
+        stalledInFlight = false
       catch
         case _: TimeoutException =>
           // Still in flight ⇒ still holding the single-send position: keep the
@@ -1345,8 +1396,10 @@ private[neblink] final class RelayFrameSender(
           inFlight = predecessor
           Thread.currentThread().interrupt()
           throw e
-        case _: ExecutionException => () // position free either way; our send reports the socket honestly
+        case _: ExecutionException =>
+          stalledInFlight = false // position free either way; our send reports the socket honestly
       end try
+    else stalledInFlight = false
     end if
   end drainPrevious
 
@@ -1418,12 +1471,20 @@ private[neblink] final class RelayFrameSender(
     catch case _: InterruptedException => Thread.currentThread().interrupt()
 
   private def writeStallTimeout(): TimeoutException =
+    stalledInFlight = true
+    val now = System.currentTimeMillis()
+    lastStallAtMs.set(now)
+    PortalRelayMetrics.recordWriteStall(now)
     new TimeoutException(
       s"relay frame write did not complete within ${sendTimeoutSec}s — relay write stalled (slow WAN / path stall?); " +
         "connection left intact, frame still in flight"
     )
 
   private def previousStallTimeout(): TimeoutException =
+    stalledInFlight = true
+    val now = System.currentTimeMillis()
+    lastStallAtMs.set(now)
+    PortalRelayMetrics.recordWriteStall(now)
     new TimeoutException(
       s"previous relay frame still in flight after ${sendTimeoutSec}s — relay write stalled (slow WAN / path stall?); " +
         "connection left intact"
@@ -1442,6 +1503,9 @@ end RelayFrameSender
 object RelayFrameSender:
   /** Non-contract implementation constant (backpressure tuning belongs to T-1). */
   val SendTimeoutSec: Int = 15
+
+  /** 隧道控制帧（pong/ping）排空前驱的短预算（ms）：避免被停摆 bulk 帧卡死 15s 锁而饿死心跳窗口。 */
+  val ControlDrainTimeoutMs: Long = 1500L
 
   /** Non-contract implementation constant: park between position retries. */
   val PendingRetryMillis: Long = 25L
