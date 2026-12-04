@@ -8,8 +8,8 @@ import java.nio.file.Path
  * 文件工具层路径接缝（阶段 2a 沙箱 → 沙箱拆围栏批 S2 退役形态）。
  *
  * **[沙箱拆围栏批 S2，2026-09-10] 本对象已不再做围栏判定**：写根（`writableRoots`
- * contain）与读拒（`readDenied`）判定全部退役——六个调用点（`WriteTool` /
- * `EditTool` / `MultiEditTool` / `ReadTool` / `GlobTool` / `GrepTool`）不再因文件闸
+ * contain）与读拒（`readDenied`）判定全部退役——五个调用点（`WriteTool` /
+ * `EditTool` / `ReadTool` / `GlobTool` / `GrepTool`）不再因文件闸
  * 返回 `SANDBOX_DENIED`，宿主文件面对 JVM 文件工具全部放开。
  *
  * 保留的**非围栏职能**（R5=e2「拆闸保解析」，判据一律取 `policy.pathRoot` 会话根
@@ -45,7 +45,7 @@ import java.nio.file.Path
 object FileSandbox:
 
   /**
-   * 写路径解析（Write/Edit/MultiEdit）。返回 canonical 路径——调用方必须用返回值
+   * 写路径解析（Write/Edit）。返回 canonical 路径——调用方必须用返回值
    * 执行写操作，不得回用原始输入路径。
    *
    * S2 起不再做写根 contain 判定；保留 `agents/<agent>/memory.md` 写拒（R3=c1）。

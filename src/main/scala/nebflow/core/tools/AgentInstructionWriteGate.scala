@@ -29,7 +29,7 @@ import nebflow.shared.ToolCall
  * permission-timeout-narrow-gate/proposal.md。
  */
 object AgentInstructionWriteGate:
-  private val AgentWriteTools = Set("Write", "Edit", "MultiEdit", "Bash")
+  private val AgentWriteTools = Set("Write", "Edit", "Bash")
 
   /**
    * Detect writes to the workspace-root instruction file. The tool arguments are used

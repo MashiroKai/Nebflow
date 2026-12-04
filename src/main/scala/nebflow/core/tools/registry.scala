@@ -18,9 +18,6 @@ object ToolRegistry:
       "Read" -> ReadTool,
       "Write" -> WriteTool,
       "Edit" -> EditTool,
-      // MultiEdit 已从注册表移除（阶段 2c §C.1/裁定 5：通用 agent 8 件之外；
-      // 能力由 Edit 的 replace_all 覆盖）。MultiEditTool 类保留（非物理删除），
-      // spec 与未来 plugin 扩展（§B.6 白名单扩展）仍可引用。
       // Search
       "Glob" -> GlobTool,
       "Grep" -> GrepTool,

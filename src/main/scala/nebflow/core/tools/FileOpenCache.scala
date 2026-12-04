@@ -46,7 +46,7 @@ private[tools] final case class FileOpenCacheMeta(
  *     每次开探测元数据——指纹不符 = 条目立即淘汰 + 走全量取数，**绝不显示陈旧
  *     内容**（mtime+size 双元组是作者钦定指纹；同毫秒同尺寸改写为申报取舍，
  *     引擎写路径经 [[NfCacheInvalidator]] 写穿失效补齐）。
- *   - 写穿：`NfCacheInvalidator.invalidated`（Write/Edit/MultiEdit/createFile/
+ *   - 写穿：`NfCacheInvalidator.invalidated`（Write/Edit/createFile/
  *     deletePath/movePath/writeFile 的单一变更事实发射点）同步失效本缓存。
  *   - 权限：缓存文件 0600（POSIX；Windows 跳过，同仓内既有惯例）。
  *
