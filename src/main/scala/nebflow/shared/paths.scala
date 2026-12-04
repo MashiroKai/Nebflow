@@ -153,7 +153,7 @@ object PathUtil:
 
   /**
    * Recursively delete a directory tree, clearing read-only attributes first.
-   * Needed on Windows where git pack files (`.git/objects/pack/*.idx`, `.pack`)
+   * Needed on Windows where git pack files (`.git/objects/pack/<hash>.idx`, `.pack`)
    * are marked read-only (444) and `os.remove.all` fails with `AccessDeniedException`.
    */
   def deleteTreeClearingReadOnly(target: Path): Unit =

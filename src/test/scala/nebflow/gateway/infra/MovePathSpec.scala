@@ -217,11 +217,10 @@ class MovePathSpec extends FunSuite:
           src,
           dst,
           moveFn = (_, _) => throw new java.nio.file.DirectoryNotEmptyException(src.toString),
-          copyFn = (_, d) => {
+          copyFn = (_, d) =>
             os.makeDir.all(d)
             os.write(d / "partial.txt", "half")
             throw new java.io.IOException("disk full")
-          }
         )
       }
       assert(!os.exists(dst), "partial destination must be rolled back on copy failure")
