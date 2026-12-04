@@ -105,6 +105,8 @@ import { applySmartCrop } from './smartCrop.js';
 // 视频内容封面（video-cover 批 2026-11-05）：视频面在出帧前不许是黑块/灰块。
 // 叶子模块（只 import dom.js）⇒ 零环。
 import { attachVideoCover } from './videoCover.js';
+// 叠卡共用手势模块（问卡叠卡与 Pop 叠卡共用同一套手势逻辑）。
+import { attachStackSwipe } from './gesture/stackSwipe.js';
 
 export const POP_SENTINEL = '___POP_JSON___';
 
@@ -620,6 +622,7 @@ function mediaFace(item, interactive, natural) {
     const img = document.createElement('img');
     img.className = 'pop-img';
     img.alt = item.name || '';
+    img.draggable = false;
     img.dataset.nfName = item.name || item.path || '';
     // `loading=lazy` + a definite box: the ratio is pinned on the layer as soon
     // as the bytes arrive, so a lazy image swaps in without a layout jump
@@ -730,8 +733,7 @@ export function openMediaItemClick(item, group) {
    · 纵滚放行：竖向主导不劫持不 preventDefault（叠卡嵌在聊天流里，双指上下滚
      继续滚聊天列），同时清累积 = 触控板微 deltaX 抖动过滤（竖滚斜漂噪声不攒出
      误翻）；Shift+纵滚 = 显式横意（环同款仲裁）。 */
-const POP_SWIPE_STEP_PX = 56;    // 横滑一格步进（= canvas.js RING_WHEEL_STEP 同档）
-const POP_SWIPE_QUIET_MS = 160;  // 动量窗：翻页后事件流静默 ≥160ms 才重新武装
+/* ─────────────── media stack (≥2 items) ─────────────── */
 
 /** The stacked media group (≥2 items), 2026-10-30 fan design (作者令 12:47
  *  「参考微信的叠卡…强制放缩所有尺寸的卡片到一个大小…像扑克一样轻微旋转
@@ -980,33 +982,6 @@ function buildMediaStack(items, opts) {
     openItem(items[front], front);
   });
 
-  // 键盘腿（引用多图叠卡批 2026-11-05 · 作者令「桌面要能点击/键盘切换」）：
-  // 折叠卡脸可聚焦，聚焦时 ArrowLeft/ArrowRight（纵向箭头同义）翻页、
-  // Home/End 首末张、Enter/Space 开当前张。键位与 CLI 叠卡 deck 的 next/prev
-  // 同族（keyRules.js deck.next/prev），而 deck 的 Arrow* 绑定有 `deckOpen &&
-  // !deckCardFocus` 闸、探险器的 Arrow* 有 `explorerTreeFocus` 闸 —— 聊天流里
-  // 焦点在卡脸上时两条规则都不成立，**零键位冲突**（先查 keymap 的结论）。
-  // 只处理本脸自身持有焦点的事件（e.target === view）：卡内 pill 的 Enter/Space
-  // 归 pill 自己（原生按钮语义），不在此重复消费。
-  view.tabIndex = 0;
-  view.addEventListener('keydown', (e) => {
-    if (e.target !== view) return;
-    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (!stack.suppressClick) openItem(items[front], front);
-      return;
-    }
-    if (disableSwipe) return;
-    const n = layers.length;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') switchFront(1);
-    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') switchFront(-1);
-    else if (e.key === 'Home') switchFront(-front);
-    else if (e.key === 'End') switchFront(n - 1 - front);
-    else return;
-    e.preventDefault();
-  });
-
   /** The expanded column's natural height: the sum of its layers plus the
    *  column gap. Every layer has a definite height (its own ratio × the column
    *  width) even while its bytes are still loading, so the value is stable. */
@@ -1072,7 +1047,6 @@ function buildMediaStack(items, opts) {
   // Drag-to-switch (pointer events; a real drag suppresses the click so a
   // swipe does not double-fire as a bring-to-front).
   const stack = { suppressClick: false };
-  let sx = null, dx = 0;
   let switching = false;
   const pendingSteps = [];
   const reduceStackMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1144,73 +1118,18 @@ function buildMediaStack(items, opts) {
     ], { ...options, fill: 'both' }));
     Promise.allSettled(animations.map(a => a.finished)).then(() => { finish(); animations.forEach(a => a.cancel()); });
   };
-  view.addEventListener('pointerdown', e => {
-    if (disableSwipe) return;
-    const control = e.target instanceof Element ? e.target.closest('button') : null;
-    if (control && view.contains(control)) return;
-    // Both screen-edge bands belong to back navigation, even over a card.
-    if (document.body.classList.contains('mobile-layer')
-        && (e.clientX <= 20 || e.clientX >= window.innerWidth - 20)) return;
-    if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
-    sx = e.clientX; dx = 0;
-    view.classList.add('dragging');
-    if (!switching) layers[front].style.willChange = 'transform';
-    try { view.setPointerCapture(e.pointerId); } catch { /* detached */ }
+  attachStackSwipe({
+    view,
+    getFrontLayer: () => layers[front],
+    getFrontIndex: () => front,
+    getLayerCount: () => layers.length,
+    isSwitching: () => switching,
+    isMotionEnabled: () => motionEnabled(),
+    isDisabled: () => disableSwipe,
+    switchFront,
+    onOpenCurrent: () => openItem(items[front], front),
+    state: stack,
   });
-  view.addEventListener('pointermove', e => {
-    if (sx === null) return;
-    dx = e.clientX - sx;
-    if (!switching) layers[front].style.transform = `translate3d(${dx * .65}px,0,0) rotate(${dx * .04}deg) scale(.98)`;
-  });
-  const up = (e) => {
-    if (sx === null) return;
-    view.classList.remove('dragging');
-    const step = e.type !== 'pointercancel' && Math.abs(dx) > 38 ? (dx < 0 ? 1 : -1) : 0;
-    if (step) switchFront(step);
-    else if (!switching) {
-      layers[front].style.transform = '';
-      layers[front].style.willChange = '';
-    }
-    if (!step && Math.abs(dx) > 8) {
-      stack.suppressClick = true;
-      setTimeout(() => { stack.suppressClick = false; }, 60);
-    }
-    sx = null; dx = 0;
-  };
-  view.addEventListener('pointerup', up);
-  view.addEventListener('pointercancel', up);
-
-  // 触控板双指横滑 = 轻扫翻页（wheel 事件流，无按下态——与 pointer 拖动的判定
-  // 窗口天然分开，不打架：拖划进行中（sx 非 null）wheel 直接让路）。方向语义与
-  // 长按拖动一致：mac 自然滚动下双指向左（= 把卡向左翻）deltaX 为正 ⇒ 下一张。
-  // deltaMode 归一化同叠卡引擎滚轮（鼠标 Shift+纵滚的 line/page 模式换算成 px）。
-  let swipeAcc = 0;              // 横滑 deltaX 累积
-  let swipeArmed = true;         // false = 动量尾流抑制中（静默满窗才重新武装）
-  let swipeQuietTimer = 0;       // 事件流静默计时
-  const swipeRearm = () => {
-    swipeQuietTimer = 0;
-    swipeArmed = true;
-    swipeAcc = 0;
-  };
-  view.addEventListener('wheel', (e) => {
-    if (disableSwipe || sx !== null) return;                                   // 禁滑层或拖划进行中：让路
-    const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 100 : 1;
-    const wx = e.deltaX * k, wy = e.deltaY * k;
-    const d = Math.abs(wx) >= Math.abs(wy) ? wx : (e.shiftKey ? wy : 0);
-    if (!d) { swipeAcc = 0; return; }                          // 纵滚：聊天列原生滚动照旧 + 清抖动累积
-    e.preventDefault();
-    if (swipeQuietTimer) { clearTimeout(swipeQuietTimer); swipeQuietTimer = 0; }
-    if (!swipeArmed) {                                         // 动量尾流：吞 delta，静默满窗再武装
-      swipeQuietTimer = setTimeout(swipeRearm, POP_SWIPE_QUIET_MS);
-      return;
-    }
-    swipeAcc += d;
-    if (Math.abs(swipeAcc) >= POP_SWIPE_STEP_PX) {
-      switchFront(swipeAcc > 0 ? 1 : -1);
-      swipeArmed = false;                                      // 本次动量窗口只翻一页
-    }
-    swipeQuietTimer = setTimeout(swipeRearm, POP_SWIPE_QUIET_MS);
-  }, { passive: false });
 
   return area;
 }

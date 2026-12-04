@@ -390,6 +390,7 @@ object PluginRegistry:
         )
       }.asJson,
       "toolsExtension" -> p.toolsExtension.asJson,
+      "engineTools" -> p.engineTools.asJson,
       // canvas-media 批（2026-10-05，OD-2=V-C）：viewer 贡献声明（小体积控制面）
       // 随本清单**内联**下发；执行体资产另走令牌化静态路由
       // /api/plugin-assets/<name>/…（StaticRoutes.pluginAssetsRoutes，token 必带）。

@@ -151,6 +151,15 @@ let galGesture = null;
 let galMouseDrag = null;
 /** 滑切换序号：慢腿（blob 铸 URL 等）不得盖掉更新的滑。 */
 let galSlideSeq = 0;
+let galEdgeTimer = 0;
+let galEdgeClassTimer = 0;
+let galWheelAccX = 0;
+let galWheelQuietTimer = 0;
+let galWheelSuppressedUntil = 0;
+const GAL_WHEEL_STEP_PX = 56;
+const GAL_WHEEL_QUIET_MS = 160;
+const prefersReducedMotion = () => typeof window !== 'undefined'
+  && !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 /** 本组 item.blob 腿铸出的 objectURL（关闭/换组时统一回收）。 */
 const galBlobUrls = [];
 /** 跟手拖动态：{id,x0,y0,t0,axis,mode,dx,dy,tx0,ty0,over}；axis=0 未定轴。 */
@@ -1045,10 +1054,16 @@ function clearGalleryState() {
   galSuppressBackdrop = false;    // 关灯箱即复位：闸绝不跨「开」存活
   galPendingPinch = false;
   if (galTransitionTimer) { clearTimeout(galTransitionTimer); galTransitionTimer = 0; }
+  if (galEdgeTimer) { clearTimeout(galEdgeTimer); galEdgeTimer = 0; }
+  if (galEdgeClassTimer) { clearTimeout(galEdgeClassTimer); galEdgeClassTimer = 0; }
+  if (galWheelQuietTimer) { clearTimeout(galWheelQuietTimer); galWheelQuietTimer = 0; }
+  galWheelAccX = 0;
+  galWheelSuppressedUntil = 0;
   galZoom = ZOOM_MIN; galPanX = 0; galPanY = 0; galMouseDrag = null;
   if (galMediaEl) {
     galMediaEl.pause();
     galMediaEl.removeAttribute('src');
+    galMediaEl.classList.remove('nf-gal-edge-left', 'nf-gal-edge-right');
     galMediaEl.style.transition = '';
     galMediaEl.style.transform = '';
     galMediaEl.style.opacity = '';
@@ -1056,15 +1071,21 @@ function clearGalleryState() {
     galMediaEl = null;
   }
   if (imgEl) {
+    imgEl.classList.remove('nf-gal-edge-left', 'nf-gal-edge-right');
     imgEl.style.display = '';
     imgEl.style.transition = '';
     imgEl.style.transform = '';
     imgEl.style.opacity = '';
   }
+  if (statusEl && statusEl.dataset.nfEdgeHint === '1') {
+    delete statusEl.dataset.nfEdgeHint;
+    statusEl.style.display = 'none';
+  }
   if (!overlayEl) return;
   overlayEl.removeAttribute('data-nf-lb-gallery');
   overlayEl.removeAttribute('data-nf-lb-gal-index');
   overlayEl.removeAttribute('data-nf-lb-gal-total');
+  overlayEl.removeAttribute('data-nf-lb-edge');
   if (galPagerEl) galPagerEl.style.display = 'none';
   if (galTabBtnEl) galTabBtnEl.style.display = 'none';
   if (galPrevBtnEl) galPrevBtnEl.style.display = 'none';
@@ -1174,6 +1195,11 @@ function galGo(i) {
   galPinch = null;
   galDrag = null;
   galZoom = ZOOM_MIN; galPanX = 0; galPanY = 0;
+  if (overlayEl) overlayEl.removeAttribute('data-nf-lb-edge');
+  if (statusEl && statusEl.dataset.nfEdgeHint === '1') {
+    delete statusEl.dataset.nfEdgeHint;
+    statusEl.style.display = 'none';
+  }
   galPaint();
   if (galMediaEl) { galMediaEl.pause(); galMediaEl.removeAttribute('src'); galMediaEl.remove(); galMediaEl = null; }
   imgEl.style.display = item.kind === 'image' ? '' : 'none';
@@ -1227,12 +1253,63 @@ function galGo(i) {
   fail();
 }
 
+/** 到头边界反馈：记录 data-nf-lb-edge="first|last"，轻弹微移（reduced-motion 零位移），
+ *  并在未占用的状态胶囊上给出一行短提示。 */
+function galBoundaryFeedback(dir) {
+  if (!overlayEl || !galItems) return;
+  const edge = dir < 0 ? 'first' : 'last';
+  overlayEl.setAttribute('data-nf-lb-edge', edge);
+  if (galEdgeTimer) clearTimeout(galEdgeTimer);
+  galEdgeTimer = setTimeout(() => {
+    galEdgeTimer = 0;
+    if (overlayEl && overlayEl.getAttribute('data-nf-lb-edge') === edge) {
+      overlayEl.removeAttribute('data-nf-lb-edge');
+    }
+  }, 900);
+
+  const target = galTarget();
+  if (target && !prefersReducedMotion() && galZoom <= ZOOM_MIN * 1.001) {
+    const cls = dir < 0 ? 'nf-gal-edge-left' : 'nf-gal-edge-right';
+    target.classList.remove('nf-gal-edge-left', 'nf-gal-edge-right');
+    void target.offsetWidth;
+    target.classList.add(cls);
+    if (galEdgeClassTimer) clearTimeout(galEdgeClassTimer);
+    galEdgeClassTimer = setTimeout(() => {
+      galEdgeClassTimer = 0;
+      target.classList.remove('nf-gal-edge-left', 'nf-gal-edge-right');
+    }, 260);
+  }
+
+  if (statusEl && (statusEl.style.display === 'none' || statusEl.dataset.nfEdgeHint === '1')) {
+    const isZh = /^zh/i.test(document.documentElement.lang || navigator.language);
+    const msg = dir < 0 ? (isZh ? '已经是第一张' : 'First item') : (isZh ? '已经是最后一张' : 'Last item');
+    statusEl.textContent = msg;
+    statusEl.className = 'nf-lightbox-status';
+    statusEl.dataset.nfEdgeHint = '1';
+    statusEl.style.display = '';
+    setTimeout(() => {
+      if (statusEl && statusEl.dataset.nfEdgeHint === '1' && statusEl.textContent === msg) {
+        delete statusEl.dataset.nfEdgeHint;
+        statusEl.style.display = 'none';
+      }
+    }, 1200);
+  }
+}
+
 /** 滑向切图（dir = +1 下一张 / -1 上一张）：新图从手势对侧带位移进场，与既有
- *  淡入过渡合成（进场档 44px / 200ms，与 .nf-lightbox-img 过渡同手感）。 */
+ *  淡入过渡合成（进场档 44px / 200ms，与 .nf-lightbox-img 过渡同手感）；
+ *  prefers-reduced-motion 下不挂位移动画。 */
 function galSlide(dir) {
   if (!galItems) return;
   const next = galIndex + dir;
-  if (next < 0 || next >= galItems.length) return;
+  if (next < 0 || next >= galItems.length) {
+    galBoundaryFeedback(dir);
+    return;
+  }
+  if (prefersReducedMotion()) {
+    galGo(next);
+    return;
+  }
   const cls = dir > 0 ? 'nf-gal-in-right' : 'nf-gal-in-left';
   imgEl.classList.add(cls);
   galGo(next);
@@ -1437,11 +1514,12 @@ function bindGalleryGestures() {
   overlayEl.addEventListener('wheel', (e) => {
     if (!active() || !zoomable()) return;
     if (galOnAvControl(e.target, e.clientX, e.clientY)) return;   // 控件带上：交给元素自己
-    const kind = galClassifyWheel(e, performance.now());
+    const now = performance.now();
+    const kind = galClassifyWheel(e, now);
     if (kind === 'ignore') return;
     e.preventDefault();
-    galHoldTransition();
     if (kind === 'zoom') {
+      galHoldTransition();
       const next = anchorZoom(
         { s: galZoom, tx: galPanX, ty: galPanY },
         galZoom * wheelZoomFactor(e.deltaY),
@@ -1450,6 +1528,30 @@ function bindGalleryGestures() {
       galSetView(next.s, next.tx, next.ty, false);
       return;
     }
+    // 适应态（未放大）：横向滚轮 / 触控板双指横滑 / Shift+滚轮 = 连续切图（不把 1x 图拖偏）
+    if (galZoom <= ZOOM_MIN * 1.001) {
+      const horiz = e.shiftKey || Math.abs(e.deltaX || 0) > Math.abs(e.deltaY || 0);
+      if (!horiz) return;
+      const dx = e.shiftKey
+        ? (Math.abs(e.deltaX || 0) > Math.abs(e.deltaY || 0) ? (e.deltaX || 0) : (e.deltaY || 0))
+        : (e.deltaX || 0);
+      if (galWheelQuietTimer) clearTimeout(galWheelQuietTimer);
+      galWheelQuietTimer = setTimeout(() => {
+        galWheelQuietTimer = 0;
+        galWheelAccX = 0;
+        galWheelSuppressedUntil = 0;
+      }, GAL_WHEEL_QUIET_MS);
+      if (now < galWheelSuppressedUntil) return;
+      galWheelAccX += dx;
+      if (Math.abs(galWheelAccX) >= GAL_WHEEL_STEP_PX) {
+        const dir = galWheelAccX > 0 ? 1 : -1;
+        galWheelAccX = 0;
+        galWheelSuppressedUntil = now + GAL_WHEEL_QUIET_MS;
+        galSlide(dir);
+      }
+      return;
+    }
+    galHoldTransition();
     const d = wheelPanDelta(e);
     galSetView(galZoom, galPanX + d.dx, galPanY + d.dy, false);
   }, { passive: false });
@@ -1526,7 +1628,7 @@ function bindGalleryGestures() {
     galGesture = null;
     if (mode === 'fit') {
       const it = current();
-      if (it && it.kind !== 'image') return;
+      if (it && it.kind !== 'image' && it.kind !== 'video') return;
     }
     galDrag = {
       id: e.pointerId, x0: p.x, y0: p.y, t0: performance.now(),
@@ -1589,6 +1691,8 @@ function bindGalleryGestures() {
       const atEdge = (galIndex === 0 && d.dx > 0) || (galIndex === galItems.length - 1 && d.dx < 0);
       galGesture = { dx: atEdge ? d.dx * 0.3 : d.dx, dy: 0, ds: 1, opacity: 1 };
     } else {
+      const it = current();
+      if (it && it.kind === 'video') return;
       const p = Math.min(1, Math.max(0, d.dy / 320));
       galGesture = { dx: 0, dy: d.dy * 0.9, ds: 1 - p * 0.15, opacity: 1 - p * 0.6 };
     }
@@ -1657,6 +1761,11 @@ function bindGalleryGestures() {
       galSetView(galZoom, galPanX, galPanY, true);
       return;
     }
+    if (d.mode === 'fit' && current()?.kind === 'video' && d.axis === 'y') {
+      galGesture = null;
+      galPaint();
+      return;
+    }
     const outcome = fitDragOutcome({
       dx: d.dx, dy: d.dy, dt: performance.now() - d.t0,
       atFirst: galIndex === 0, atLast: galIndex === galItems.length - 1, cancelled,
@@ -1665,6 +1774,10 @@ function bindGalleryGestures() {
     galPaint();                             // 复位内联变换（让位给进场档 / 回弹过渡）
     if (outcome.kind === 'switch') galSlide(outcome.dir);
     else if (outcome.kind === 'close') closeLightbox();
+    else if (!cancelled && d.axis === 'x' && Math.abs(d.dx) > 36) {
+      if (d.dx > 0 && galIndex === 0) galBoundaryFeedback(-1);
+      else if (d.dx < 0 && galIndex === galItems.length - 1) galBoundaryFeedback(1);
+    }
   };
   overlayEl.addEventListener('pointerup', (e) => end(e, false));
   overlayEl.addEventListener('pointercancel', (e) => end(e, true));

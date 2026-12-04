@@ -59,16 +59,7 @@ final class RichFeishuAdapter(
   sendMsgFn: RichFeishuAdapter.SendMsg,
   sendTextFn: RichFeishuAdapter.SendText,
   renderer: RichRenderer.Renderer,
-  renderOutputDir: () => os.Path = RichFeishuAdapter.defaultRenderOutputDir,
-  /**
-   * 文件类产物（md/markdown/html/htm）的单张长图转换缝（pop-social-files
-   * batch, 2026-10-20；作者令：文件类投递社交腿=转长图，转不动降文本卡）。
-   * 生产 = [[FileLongShot.NodeShot]]（仓内 node playwright，md 走 marked 同款
-   * 渲染）；离线 spec 注入 fake / [[FileLongShot.Unavailable]]，不启动 node。
-   * 原 social-webshot batch 的 `webshot` 缝（html 文件直发、截图兜底）随其
-   * 文件腿一并退役——2026-10-20 裁定接管了 2026-10-09 14:0x 的同名裁定面。
-   */
-  longshot: FileLongShot.Renderer = FileLongShot.NodeShot()
+  renderOutputDir: () => os.Path = RichFeishuAdapter.defaultRenderOutputDir
 ):
 
   private val logger = NebflowLogger.forName("nebflow.social.outbound.feishu")
@@ -88,33 +79,18 @@ final class RichFeishuAdapter(
       case RichKind.Image => path.fold(degradeOnly("image product with no path"))(deliverImage)
       case RichKind.Document => path.fold(degradeOnly("document product with no path"))(deliverDocument)
       case RichKind.Card => deliverCard(content)
-      case RichKind.Unknown(reason) =>
-        // 机制词汇（分类原因）只进日志；用户行走两层（pop-social-files batch
-        // 2026-10-20 作者令，接管 2026-10-09 的三层链）：
-        //   a) 文件类可转换形态（md/markdown/html/htm 且原件在盘上）→ 单张长图
-        //      PNG → 图片腿 + 原件路径伴行注；同字节重复 Pop 去重抑制；
-        //   b) 转不动 / 其余形态 → 「文件名+本地路径+一句话摘要」文本卡
-        //      （[[RichDegrade.unconverted]]）或 `[未送达]` 友好一行
-        //      （[[RichDegrade.unknown]]），绝不透英文机制报错。
+      case RichKind.Unknown(_) =>
+        // 渠道文件出站：图片发图片消息；所有在盘的其它文件（含 md/markdown/
+        // html/htm）只走原件文件腿（原字节上传 + msg_type=file）。原件不可送达时
+        // 用带手机取件链接的文本说明。
+        //
+        // 文件不在盘 ⇒ 维持 v1 [未送达] 文本面（无件可发）。
         val onDisk = path.filter(p => Files.isRegularFile(p.toNIO))
-        onDisk.filter(FileLongShot.isConvertible) match
-          case Some(p) => deliverLongShot(p)
+        onDisk match
+          case Some(p) => deliverFile(p)
           case None =>
-            // 文件腿直推面（pop-file-leg 飞书半边 2026-10-31 压缩包批起步，渠道
-            // 文件出站批同日收口——作者 10-31 22:10 实证：Pop 两个 .txt 测试件
-            // 飞书未收、日志落「extension is in neither authority table: txt」）：
-            // 两张分类权威表都不收的 off-table 件（压缩包 / txt / log / csv / …）
-            // = **一切在盘普通文件** → 与文档腿同路：体积闸（[[AttachContract]]）→
-            // im/v1/files 上传（[[fileTypeOf]] 的 STREAM 臂 = 按原字节直发的
-            // unnamed 面，无类型白名单可卡）→ msg_type=file；渠道拒绝照旧走既有
-            // 保底降级，绝不静默。md/html 优先于本臂（上一分支）；文件不在盘 ⇒
-            // 下一分支 [未送达] 文本面（v1 边界，无件可发）。
-            onDisk match
-              case Some(p) => deliverDocument(p)
-              case None =>
-                // onDisk 为空 = 原件不在盘上（路径不存在/非普通文件）⇒ [未送达] 面。
-                logger.warnSync("outbound: product not carriable by this channel")
-                sendDegrade(RichDegrade.unknown(path, missing = true), okDetail = "unknown-kind notice delivered")
+            logger.warnSync("outbound: product not carriable by this channel")
+            sendDegrade(RichDegrade.unknown(path, missing = true), okDetail = "unknown-kind notice delivered")
 
         end match
 
@@ -126,87 +102,27 @@ final class RichFeishuAdapter(
     logger.warnSync("outbound: rich product with no usable path")
     sendDegrade(RichDegrade.unknown(None, missing = true), okDetail = "missing-path notice delivered")
 
-  // ────────────────── file long-shot leg（pop-social-files batch, 2026-10-20）──────────────────
+  // ────────────────── 原件文件腿 ──────────────────
 
-  /**
-   * 文件类产物（md/markdown/html/htm，原件在盘上）出站 —— 作者裁定
-   * 2026-10-20（「Pop 的文件类产物投递社交腿=md/html→单张长图 PNG，转不动的
-   * 形态降级为『文件名+本地路径+一句话摘要』文本卡；去重防轰炸」）：
-   *
-   *   ⓪ 去重 —— 同字节指纹（路径+size+mtime）已在账（前次推送已成功落账）⇒
-   *      本次零发送，一行日志（防轰炸；失败不落账 ⇒ 下次 Pop 照常重试）；
-   *   ① 转换主腿 —— 原件经仓内 node playwright 转**单张长图 PNG**
-   *      （[[FileLongShot]]，30s 预算；md 走 marked 渲染——与聊天同一份 vendor
-   *      库）→ 图片腿发出 → 文字腿附原件绝对路径（[[RichDegrade.originalNote]]，
-   *      桌面端可打开原件）；发送成功才落去重账；
-   *   ② 转不动（playwright 不可用/超时/产物非法）⇒ 友好文本卡收尾
-   *      （[[RichDegrade.unconverted]]），绝不透机制报错。
-   *
-   * 分类层（[[RichKind.of]]）零改动：md/html 仍判 Unknown，本腿只在 Unknown 臂
-   * 被读取。与 card 腿同构：转换产物不走尺寸闸（HC-3 判定 + 上传拒绝面兜底）；
-   * 产物输出进数据根临时面（HC-4）。原 social-webshot 的「文件直发、截图兜底」
-   * 腿（2026-10-09 14:0x 裁定）随本腿整体退役——同字节 html 文件消息在微信侧
-   * 实测零到达（2026-10-20 实况），长图是作者点名的可看形态。
-   */
-  private def deliverLongShot(original: os.Path): IO[List[RichCallResult]] =
-    IO(FileLongShot.Dedup.keyOf(original)).flatMap {
-      case Some(key) if FileLongShot.Dedup.seen(key) =>
-        // 零发送；调用方看到空读数即「本次没有可投递项」（warnSync 是同步
-        // 日志——返回 Unit，直包 IO 提升为读数）。
+  /** Send only original file bytes; failures use the retrieval-link text fallback. */
+  private def deliverFile(p: os.Path): IO[List[RichCallResult]] =
+    IO(FileDeliveryLedger.Dedup.keyOf(p)).flatMap {
+      case Some(key) if FileDeliveryLedger.Dedup.seen(key) =>
         IO {
-          logger.warnSync(
-            "outbound: long-shot duplicate suppressed — same bytes already pushed (dedup)"
-          )
+          logger.warnSync("outbound: file duplicate suppressed — same bytes already pushed (dedup)")
           Nil
         }
       case keyOpt =>
-        prepareRenderOutput("file").flatMap { out =>
-          longshot.shot(original, out).flatMap {
-            case Left(reason) =>
-              logger.warnSync(
-                "outbound: file long-shot unavailable — degrading to the text card"
-              )
-              IO(FileLongShot.summarize(original)).flatMap(s =>
-                sendDegrade(
-                  RichDegrade.unconverted(original, s),
-                  okDetail = "unconverted file card delivered"
-                )
-              )
-            case Right(png) =>
-              uploadImageFn(png).flatMap { up =>
-                if !up.ok then
-                  val pngBytes = if Files.exists(png.toNIO) then Files.size(png.toNIO) else 0L
-                  val line = RichDegrade.renderFailed(RichDegrade.Reason.channelRejected(up.code), png, pngBytes)
-                  logger.warnSync(s"outbound: long-shot upload refused (code=${up.code})")
-                  sendDegrade(
-                    s"$line\n${RichDegrade.originalNote(original)}",
-                    okDetail = s"long-shot upload refused (code=${up.code})"
-                  )
-                else
-                  for
-                    imgSent <- sendMsgFn("image", imageKeyBody(up.key))
-                    _ <- IO(if imgSent.ok then keyOpt.foreach(FileLongShot.Dedup.record) else ())
-                    noteSent <- sendTextFn(RichDegrade.originalNote(original))
-                  yield List(
-                    RichLedger.of(
-                      RichCall.UploadImage(png, thenSendImage = true),
-                      imgSent.ok,
-                      imgSent.code,
-                      imgSent.messageId,
-                      if imgSent.ok then "file long-shot sent"
-                      else s"long-shot image message rejected: ${imgSent.detail}"
-                    ),
-                    RichLedger.of(
-                      RichCall.SendText(RichDegrade.originalNote(original)),
-                      noteSent.ok,
-                      noteSent.code,
-                      noteSent.messageId,
-                      if noteSent.ok then "file original-path note sent"
-                      else s"note send rejected: ${noteSent.detail}"
-                    )
-                  )
-              }
+        deliverDocument(p).flatMap { fileResults =>
+          val delivered = fileResults.exists { r =>
+            r.ok && (r.call match
+              case RichCall.UploadFile(_, _, _) => true
+              case _ => false)
           }
+          if !delivered then IO.pure(fileResults)
+          else
+            // 原件发送成功才落账；失败不落账 ⇒ 下次 Pop 照常重试。
+            IO(keyOpt.foreach(FileDeliveryLedger.Dedup.record)).as(fileResults)
         }
     }
 
@@ -254,20 +170,26 @@ final class RichFeishuAdapter(
         if !up.ok then
           logger.warn(s"outbound: file upload refused (code=${up.code})") *>
             sendDegrade(
-              RichDegrade.renderFailed(RichDegrade.Reason.channelRejected(up.code), p, bytes),
+              RichDegrade.fileDeliveryFailed(RichDegrade.Reason.channelRejected(up.code), p, bytes),
               okDetail = s"file upload refused (code=${up.code})"
             )
         else
-          sendMsgFn("file", fileKeyBody(up.key)).map { sent =>
-            List(
-              RichLedger.of(
-                RichCall.UploadFile(p, fileName, thenSendFile = true),
-                sent.ok,
-                sent.code,
-                sent.messageId,
-                if sent.ok then s"file sent (${bytes} bytes)" else s"file message rejected: ${sent.detail}"
-              )
+          sendMsgFn("file", fileKeyBody(up.key)).flatMap { sent =>
+            val result = RichLedger.of(
+              RichCall.UploadFile(p, fileName, thenSendFile = true),
+              sent.ok,
+              sent.code,
+              sent.messageId,
+              if sent.ok then s"file sent (${bytes} bytes)" else s"file message rejected: ${sent.detail}"
             )
+            if sent.ok then IO.pure(List(result))
+            else
+              val reason = s"${RichDegrade.Reason.channelRejected(sent.code)}: ${sent.detail}"
+              logger.warn(s"outbound: file message rejected (code=${sent.code})") *>
+                sendDegrade(
+                  RichDegrade.fileDeliveryFailed(reason, p, bytes),
+                  okDetail = "file message rejection notice delivered"
+                ).map(result :: _)
           }
       }
     }

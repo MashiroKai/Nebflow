@@ -2975,6 +2975,31 @@ object GatewayMain extends IOApp:
                                                                           s"seed drift summary failed: ${e.getMessage}"
                                                                         )
                                                                     )
+                                                                  // ── 看门狗自动拉起通知（watchdog-restart-notice 批）──
+                                                                  // 若本实例由看门狗自动拉起，消费 `<dataRoot>/logs/guard/watchdog-restart-notice.json`
+                                                                  // 并通过既有根会话（bootRoot / Nebula）向作者主动汇报一行事实。
+                                                                  _ <- nebflow.core.WatchdogRestartNotice
+                                                                    .consumeAndNotify(
+                                                                      PathUtil.dataRoot,
+                                                                      bootRoot.id,
+                                                                      ProcessHandle.current.pid
+                                                                    ) { (sid, msg) =>
+                                                                      wsRoutesHolder match
+                                                                        case Some(wsRoutes) =>
+                                                                          wsRoutes.handleBridgeMessage(
+                                                                            sessionId = sid,
+                                                                            content = msg,
+                                                                            senderId = Some("watchdog"),
+                                                                            origin = None,
+                                                                            attachments = Nil
+                                                                          )
+                                                                        case None => IO.unit
+                                                                    }
+                                                                    .handleErrorWith(e =>
+                                                                      logger.warn(
+                                                                        s"watchdog restart notice failed: ${e.getMessage}"
+                                                                      )
+                                                                    )
                                                                   // ── 热重启握手终态（[s7]，hot-restart 批设计 §3.3）──
                                                                   // successor.json（握手完成锚点）+ intent 归档
                                                                   // last-restart.json + 冷却窗锚点置位（R7）+
