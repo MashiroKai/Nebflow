@@ -100,7 +100,9 @@ class WeixinIlinkScanBindSpec extends CatsEffectSuite:
     val gate = Deferred.unsafe[IO, Unit]
     val sb = new WeixinIlinkScanBind(
       root,
-      loginFn = opts => { opts.emit(WeixinIlinkScanBind.LoginEvent.Qr(QrUrl, "ABCD-1234", 600)); gate.get.unsafeRunSync(); LoginDone },
+      loginFn = opts =>
+        opts.emit(WeixinIlinkScanBind.LoginEvent.Qr(QrUrl, "ABCD-1234", 600)); gate.get.unsafeRunSync(); LoginDone
+      ,
       ensureSidecar = IO { ensured = true; Right(()) }
     )
     for
@@ -118,7 +120,9 @@ class WeixinIlinkScanBindSpec extends CatsEffectSuite:
     var loginCalled = false
     val sb = new WeixinIlinkScanBind(
       root,
-      loginFn = _ => { loginCalled = true; LoginDone },
+      loginFn = _ =>
+        loginCalled = true; LoginDone
+      ,
       ensureSidecar = IO.pure(Left("WeChat login service could not be started; check Node installation."))
     )
     for
@@ -126,7 +130,10 @@ class WeixinIlinkScanBindSpec extends CatsEffectSuite:
       status <- sb.status(scanIdOf(begun))
     yield
       assertEquals(stateOf(begun), Some("failed"))
-      assertEquals(status.flatMap(_.hcursor.get[String]("error").toOption), Some("WeChat login service could not be started; check Node installation."))
+      assertEquals(
+        status.flatMap(_.hcursor.get[String]("error").toOption),
+        Some("WeChat login service could not be started; check Node installation.")
+      )
       assertEquals(loginCalled, false)
   }
 

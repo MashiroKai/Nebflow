@@ -109,7 +109,11 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     assertEquals(WeixinSidecarSupervisor.writePidRecord(c, rec), Right(()))
     val d = RecDeps(listening = false, healthy = false)
     var stopCalled = false
-    val deps = d.deps.copy(processMatches = (_, _) => false, stopProcess = (_, _) => { stopCalled = true; true })
+    val deps = d.deps.copy(
+      processMatches = (_, _) => false,
+      stopProcess = (_, _) =>
+        stopCalled = true; true
+    )
     assert(WeixinSidecarSupervisor.stopOwned(c, deps).isLeft)
     assert(!stopCalled, "a PID-reuse mismatch must not reach Stop-Process")
   }
@@ -224,7 +228,8 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     val c = cfg(root = root)
     val d = RecDeps(listening = true, healthy = true)
     var stopCalls = 0
-    val deps = d.deps.copy(stopProcess = (_, _) => { stopCalls += 1; true })
+    val deps = d.deps.copy(stopProcess = (_, _) =>
+      stopCalls += 1; true)
     val g = new WeixinSidecarSupervisor.Guard(c, deps)
     assertEquals(g.start().isRight, true)
     g.stop()
@@ -353,13 +358,23 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     Files.write(node.toNIO, bytes)
     Files.write((sidecar / "shim.mjs").toNIO, "// shim".getBytes("UTF-8"))
     val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).map(b => f"${b & 0xff}%02x").mkString
-    Files.write(manifest.toNIO, s"version=${InstallLayout.weixinNodeVersion}\narchive-sha256=${InstallLayout.weixinNodeArchiveSha256}\nnode.exe-sha256=$digest\n".getBytes("UTF-8"))
+    Files.write(
+      manifest.toNIO,
+      s"version=${InstallLayout.weixinNodeVersion}\narchive-sha256=${InstallLayout.weixinNodeArchiveSha256}\nnode.exe-sha256=$digest\n"
+        .getBytes("UTF-8")
+    )
     val resolved = WeixinSidecarSupervisor.resolveBundledPaths(
-      Some(node.toString), Some(sidecar.toString), Some(manifest.toString), expectedNodeSha256 = digest
+      Some(node.toString),
+      Some(sidecar.toString),
+      Some(manifest.toString),
+      expectedNodeSha256 = digest
     )
     assertEquals(resolved, Some(node.toString -> (sidecar / "shim.mjs")))
     Files.write(manifest.toNIO, "version=v0\n".getBytes("UTF-8"))
-    assertEquals(WeixinSidecarSupervisor.resolveBundledPaths(Some(node.toString), Some(sidecar.toString), Some(manifest.toString)), None)
+    assertEquals(
+      WeixinSidecarSupervisor.resolveBundledPaths(Some(node.toString), Some(sidecar.toString), Some(manifest.toString)),
+      None
+    )
   }
 
   test("SC-R6 missing app-layout payload preserves script-upward and node PATH fallbacks") {

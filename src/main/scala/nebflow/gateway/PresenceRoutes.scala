@@ -568,7 +568,8 @@ private[gateway] object PresenceRoutes:
     lazy val weixinScanBind = new nebflow.social.WeixinIlinkScanBind(
       PathUtil.dataRoot,
       loginFn = nebflow.social.WeixinIlinkScanBind.sidecarLogin(PathUtil.dataRoot),
-      ensureSidecar = nebflow.social.WeixinSidecarSupervisor.ProductionOps.ensureForBinding(PathUtil.dataRoot, Some(gatewayPort)),
+      ensureSidecar =
+        nebflow.social.WeixinSidecarSupervisor.ProductionOps.ensureForBinding(PathUtil.dataRoot, Some(gatewayPort)),
       activate = nebflow.social.WeixinBindAutoWire.productionActivate(
         sharedResources.bridgeManager,
         PathUtil.dataRoot,
