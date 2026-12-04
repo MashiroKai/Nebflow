@@ -315,7 +315,7 @@ export async function tryOfficeConvert(pane, ctx, diag) {
 function renderFirstPagePreview(pane, { absPath, fileName, size, objectUrl }, blob, diag) {
   const url = URL.createObjectURL(blob);
   trackPaneBlobUrl(pane, url);
-  pane.classList.add('scrollable');
+  pane.classList.add('scrollable', 'canvas-viewer-safe-top');
   pane.innerHTML = `
     <div class="canvas-md-viewer" style="display:flex;flex-direction:column;align-items:center;gap:var(--ds-space-3);padding:var(--ds-space-6) 0;">
       <img alt="${escapeHtml(fileName || 'preview')}" src="${url}"
@@ -555,7 +555,7 @@ async function renderFrontendPptx(pane, { absPath, fileName, size, objectUrl }, 
 
     // 组装产物帧：sandbox=""（禁脚本/表单/弹窗/顶层导航，opaque origin）
     pane.innerHTML = '';
-    pane.classList.add('scrollable');
+    pane.classList.add('scrollable', 'canvas-viewer-safe-top');
     const wrap = document.createElement('div');
     wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;padding:var(--ds-space-4) 0;';
     const frame = document.createElement('iframe');

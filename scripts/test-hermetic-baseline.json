@@ -394,7 +394,11 @@
     "scala/nebflow/core/tools/CubuVerbBaselineSpec.scala:environment:a51b9fcb55bbf7bb7082e94a82497ddf014d59c8aeef63f9d9e0b89ef768b352",
     "scala/nebflow/core/wiki/WikiIndexSpec.scala:absolute-path:871ea3798a60302794a9a32b3cf3237c6441656a07a925b87f9adfb370b49616",
     "scala/nebflow/gateway/console/ConsoleUnitSpec.scala:fixed-port:e0f6adbff1a3432661ee488ba584e27e3832394041e462e23376daab24f32c49",
-    "scala/nebflow/gateway/console/ConsoleUnitSpec.scala:fixed-port:db5066efbe9e325b3330eaa1c7ad48c3bec97bc8dc8187efe8a345a22d5534f0"
+    "scala/nebflow/gateway/console/ConsoleUnitSpec.scala:fixed-port:db5066efbe9e325b3330eaa1c7ad48c3bec97bc8dc8187efe8a345a22d5534f0",
+    "scala/nebflow/cli/TokenCommandSpec.scala:fixed-port:ca5769f2956e543c0c07c984c9234f3d6994f484ba00b5f48cbdcea436593c19",
+    "scala/nebflow/cli/TokenCommandSpec.scala:fixed-port:cc051f10c8fa1648a2fa95cfb47809c8cbffdcb07e4b15daa8e9cc701966911f",
+    "scala/nebflow/core/sandbox/SandboxSpec.scala:sleep:500a7eef4a5beb3d69b75a11e681ef9d0621c5353126e93914249b8c3374f1ff",
+    "scala/nebflow/testsupport/SpecCleanup.scala:sleep:c09a4d2713840ba69c91f693c75dcd948c6bcac06142aa986e852c312533c698"
   ],
   "reasons": {
     "scala/nebflow/cli/DetachedApplySpec.scala:absolute-path:ec175d17a33b89934f99dc3304d43e7fa3b4983f62d4836715f7165eb2ccc04a": "scala/nebflow/cli/DetachedApplySpec.scala:429 absolute-path — 既存（2026-11-21/22 引入，非今晚）：absolute-path 文本命中，本批未改动",
@@ -406,6 +410,10 @@
     "scala/nebflow/core/tools/CubuVerbBaselineSpec.scala:environment:a51b9fcb55bbf7bb7082e94a82497ddf014d59c8aeef63f9d9e0b89ef768b352": "scala/nebflow/core/tools/CubuVerbBaselineSpec.scala:28 environment — opt-in 存在性门控（环境开关仅判定是否执行，非取值依赖）",
     "scala/nebflow/core/wiki/WikiIndexSpec.scala:absolute-path:871ea3798a60302794a9a32b3cf3237c6441656a07a925b87f9adfb370b49616": "scala/nebflow/core/wiki/WikiIndexSpec.scala:813 absolute-path — 既存（2026-11-21/22 引入，非今晚）：absolute-path 文本命中，本批未改动",
     "scala/nebflow/gateway/console/ConsoleUnitSpec.scala:fixed-port:e0f6adbff1a3432661ee488ba584e27e3832394041e462e23376daab24f32c49": "scala/nebflow/gateway/console/ConsoleUnitSpec.scala:63 fixed-port — 既存（2026-11-21/22 引入，非今晚）：fixed-port 文本命中，本批未改动",
-    "scala/nebflow/gateway/console/ConsoleUnitSpec.scala:fixed-port:db5066efbe9e325b3330eaa1c7ad48c3bec97bc8dc8187efe8a345a22d5534f0": "scala/nebflow/gateway/console/ConsoleUnitSpec.scala:64 fixed-port — 既存（2026-11-21/22 引入，非今晚）：fixed-port 文本命中，本批未改动"
+    "scala/nebflow/gateway/console/ConsoleUnitSpec.scala:fixed-port:db5066efbe9e325b3330eaa1c7ad48c3bec97bc8dc8187efe8a345a22d5534f0": "scala/nebflow/gateway/console/ConsoleUnitSpec.scala:64 fixed-port — 既存（2026-11-21/22 引入，非今晚）：fixed-port 文本命中，本批未改动",
+    "scala/nebflow/cli/TokenCommandSpec.scala:fixed-port:ca5769f2956e543c0c07c984c9234f3d6994f484ba00b5f48cbdcea436593c19": "scala/nebflow/cli/TokenCommandSpec.scala:35 fixed-port — TokenPrint.ticketUrl 纯字符串格式化测试期望值，不绑定端口；2026-12-04 发版批夜间代定，待作者复核",
+    "scala/nebflow/cli/TokenCommandSpec.scala:fixed-port:cc051f10c8fa1648a2fa95cfb47809c8cbffdcb07e4b15daa8e9cc701966911f": "scala/nebflow/cli/TokenCommandSpec.scala:36 fixed-port — TokenPrint.ticketUrl 纯字符串格式化测试期望值，不绑定端口；2026-12-04 发版批夜间代定，待作者复核",
+    "scala/nebflow/core/sandbox/SandboxSpec.scala:sleep:500a7eef4a5beb3d69b75a11e681ef9d0621c5353126e93914249b8c3374f1ff": "scala/nebflow/core/sandbox/SandboxSpec.scala:979 sleep — Windows Defender 扫描松散对象导致 git add/commit 瞬态 AccessDenied 的有界退避重试，最多3次累计≤1.5秒且断言零放宽；2026-12-04 发版批夜间代定，待作者复核",
+    "scala/nebflow/testsupport/SpecCleanup.scala:sleep:c09a4d2713840ba69c91f693c75dcd948c6bcac06142aa986e852c312533c698": "scala/nebflow/testsupport/SpecCleanup.scala:35 sleep — Windows 文件句柄释放的有界退避重试，最多5次累计≤3秒；2026-12-04 发版批夜间代定，待作者复核"
   }
 }

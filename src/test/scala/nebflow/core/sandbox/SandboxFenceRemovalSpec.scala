@@ -184,7 +184,7 @@ class SandboxFenceRemovalSpec extends CatsEffectSuite:
     val tmp = freshDir("gate")
     val ctx = ctxIn(tmp)
     val outsideHome = os.home / "nb-s2-decouple-probe.txt"
-    // Write/Edit/MultiEdit → checkWrite；Read → checkRead；Glob/Grep 搜索根 → checkReadRoot
+    // Write/Edit → checkWrite；Read → checkRead；Glob/Grep 搜索根 → checkReadRoot
     for case (probe, isWrite) <- List(
         (outsideHome.toString, true),
         // 围栏外绝对探针取宿主 tmpdir（Windows 上 "/etc/hosts" 有根非绝对 ⇒ 被当相对拒）。

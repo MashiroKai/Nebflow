@@ -10,8 +10,8 @@ object FileChangeType:
   val Deleted = "deleted"
 
 /**
- * One captured file-change event, recorded by a write-path tool (Write / Edit /
- * MultiEdit) right after a successful write.
+ * One captured file-change event, recorded by a write-path tool (Write / Edit)
+ * right after a successful write.
  *
  *  @param path           absolute path of the file as written
  *  @param changeType     "added" (file created by this call) or "modified"
@@ -21,7 +21,7 @@ object FileChangeType:
  *                        verbatim — the capture-time char cap was removed
  *                        (2026-10-10 ruling, Canvas renders full bodies)
  *  @param degradedReason present when diffText is None: why the diff body was dropped
- *  @param sourceTool     the tool that produced the change ("Write" / "Edit" / "MultiEdit")
+ * @param sourceTool     the tool that produced the change ("Write" / "Edit")
  *  @param timestamp      epoch millis of the write
  */
 final case class FileChangeEvent(
@@ -76,7 +76,7 @@ class FileChangeLedger(private val state: Ref[IO, Map[String, Vector[FileChangeE
     state.get.map(_.getOrElse(key, Vector.empty).toList)
 
   /**
-   * Tool-side one-liner: parse a Write/Edit/MultiEdit success result string and
+   * Tool-side one-liner: parse a Write/Edit success result string and
    * append it under the session's attribution keys. Results that match neither
    * OK: prefix are skipped (defensive — the callers only invoke on success).
    */
@@ -115,7 +115,7 @@ object FileChangeLedger:
     List(sessionId, flowNodeId, taskId).flatten.distinct
 
   /**
-   * Parse a Write/Edit/MultiEdit success result string into an event.
+   * Parse a Write/Edit success result string into an event.
    *
    * The result contract is DiffUtil's: `OK:CREATED <name>, N lines` or
    * `OK:UPDATED <name>, A added, R removed`, followed by the unified diff body.
