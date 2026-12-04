@@ -239,6 +239,14 @@ async function mobileCase(browser, failures) {
   check('mobile: 工作台收藏栏打开收藏页', (await page.locator(PAGE).count()) === 1);
   check('mobile: 全部 4 条', (await rowPaths(page)).length === 4);
   await shot(page, 'mobile-favorites-all.png', 'mobile favorites page (all)', PAGE);
+  const searchBar = page.locator(`${PAGE} .cfp-search-bar`);
+  await page.evaluate(() => { const el = document.querySelector('#canvas-fav-page .cfp-search-bar'); el.closest('.cfp-search').classList.add('is-collapsed'); el.setAttribute('role', 'button'); el.setAttribute('tabindex', '0'); el.setAttribute('aria-label', '搜索收藏'); el.querySelector('.cfp-search-label').hidden = false; });
+  const collapsedLabel = await page.locator(`${PAGE} .cfp-search-label`).evaluate((el) => ({ text: el.textContent, rect: el.getBoundingClientRect().toJSON(), scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, overflow: getComputedStyle(el).textOverflow }));
+  check('mobile: collapsed label complete and untruncated', collapsedLabel.text === '搜索收藏' && collapsedLabel.rect.width > 0 && collapsedLabel.scrollWidth <= collapsedLabel.clientWidth && collapsedLabel.overflow !== 'ellipsis', JSON.stringify(collapsedLabel));
+  await page.screenshot({ path: join(SHOT_DIR, 'mobile-favorites-search-collapsed.png'), timeout: 8000 });
+  await searchBar.click();
+  await page.waitForFunction(() => document.querySelector('#canvas-fav-page .cfp-search-input') === document.activeElement);
+  await page.screenshot({ path: join(SHOT_DIR, 'mobile-favorites-search-expanded.png'), timeout: 8000 });
 
   await page.click(`${PAGE} .cfp-tab[data-tab="note"]`);
   await settle(page, 150);

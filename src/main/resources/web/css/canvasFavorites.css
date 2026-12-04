@@ -125,9 +125,54 @@ body.mobile-layer .mf-strip-chip .mf-cv-star svg { width: 18px; height: 18px; }
    以下让位 = --mchrome-clear（簇顶 16 + 钮 48 + 呼吸 8）+ 安全区，
    禁自建第二套顶栏造型（check-panel-header-single-source I3）。 */
 .cfp-search {
+  --cfp-search-dur: var(--lm-dur, 280ms);
+  --cfp-search-ease: var(--lm-ease, var(--ease-std));
   margin-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
   padding: var(--ds-space-2) var(--ds-space-6);
   flex: none;
+}
+.cfp-search-bar {
+  transition: width var(--cfp-search-dur) var(--cfp-search-ease),
+    height var(--cfp-search-dur) var(--cfp-search-ease),
+    margin-left var(--cfp-search-dur) var(--cfp-search-ease),
+    margin-right var(--cfp-search-dur) var(--cfp-search-ease),
+    padding-left var(--cfp-search-dur) var(--cfp-search-ease),
+    padding-right var(--cfp-search-dur) var(--cfp-search-ease),
+    border-radius var(--cfp-search-dur) var(--cfp-search-ease),
+    background-color var(--cfp-search-dur) var(--cfp-search-ease),
+    border-color var(--cfp-search-dur) var(--cfp-search-ease),
+    backdrop-filter var(--cfp-search-dur) var(--cfp-search-ease),
+    opacity var(--cfp-search-dur) var(--cfp-search-ease);
+}
+.cfp-search.is-collapsed .cfp-search-bar {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  min-height: var(--band-d, 48px);
+  height: auto;
+  margin-left: auto;
+  margin-right: 0;
+  padding: var(--ds-space-2) var(--ds-space-4);
+  border-radius: var(--ds-radius-pill);
+  cursor: pointer;
+}
+@media (max-width: 480px) {
+  .cfp-search.is-collapsed .cfp-search-bar { margin-right: var(--ds-space-4); }
+}
+.cfp-search.is-collapsed .cfp-search-bar > :not(.cfp-search-label) {
+  display: none;
+}
+.cfp-search.is-collapsed .cfp-search-bar { gap: 0; }
+.cfp-search .cfp-search-label[hidden] { display: none; }
+.cfp-search.is-collapsed .cfp-search-label {
+  display: block;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cfp-search { --cfp-search-dur: 1ms; }
 }
 /* 搜索字段由消息面板共用的 sf-field 构建，圆角由输入面单源提供。 */
 .cfp-tabs {

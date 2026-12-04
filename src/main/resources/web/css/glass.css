@@ -681,7 +681,8 @@ html[data-theme="light"] {
 :is(.ask-fab, .ask-fab-base),
 #deck-fab,
 #canvas-head-close,
-.g2-fab {
+.g2-fab,
+.cfp-search-glass {
   background: var(--nf-glass-input-bg);
   -webkit-backdrop-filter: var(--nf-glass-input-filter);
   backdrop-filter: var(--nf-glass-input-filter);

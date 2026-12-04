@@ -127,8 +127,54 @@ function buildPage(onClose, onOpened) {
   input.autocomplete = 'off';
   input.className = 'cfp-search-input';
   const { shell } = buildFieldShell(input, { placeholder: t('canvas.favPage.search') });
+  shell.classList.add('cfp-search-bar', 'cfp-search-glass');
+  shell.setAttribute('aria-label', t('canvas.favPage.search'));
+  const label = document.createElement('span');
+  label.className = 'cfp-search-label';
+  label.textContent = t('canvas.favPage.search');
+  label.hidden = true;
+  shell.appendChild(label);
   search.appendChild(shell);
   if (typeof lucide !== 'undefined') createIconsIn(search);
+
+  const toggleSearch = (collapsed) => {
+    search.classList.toggle('is-collapsed', collapsed);
+    label.hidden = !collapsed;
+    if (collapsed) {
+      shell.setAttribute('role', 'button');
+      shell.setAttribute('tabindex', '0');
+      shell.setAttribute('aria-expanded', 'false');
+      shell.setAttribute('aria-label', t('canvas.favPage.search'));
+    } else {
+      shell.removeAttribute('role');
+      shell.removeAttribute('tabindex');
+      shell.removeAttribute('aria-expanded');
+      shell.removeAttribute('aria-label');
+    }
+  };
+  shell.addEventListener('click', (event) => {
+    if (!search.classList.contains('is-collapsed')) return;
+    event.preventDefault();
+    toggleSearch(false);
+    input.focus({ preventScroll: true });
+  });
+  shell.addEventListener('keydown', (event) => {
+    if (search.classList.contains('is-collapsed') && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      toggleSearch(false);
+      input.focus({ preventScroll: true });
+    }
+  });
+  input.addEventListener('focus', () => toggleSearch(false));
+  page.addEventListener('scroll', (event) => {
+    const source = event.target;
+    if (source !== body || state.query || document.activeElement === input) return;
+    if (!search.classList.contains('is-collapsed')) {
+      if (body.scrollTop > 24) toggleSearch(true);
+    } else if (body.scrollTop <= 4) {
+      toggleSearch(false);
+    }
+  }, { capture: true, passive: true });
 
   // 分类 tab（仅实际存在的类型）。
   const tabs = document.createElement('div');
