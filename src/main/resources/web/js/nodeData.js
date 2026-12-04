@@ -447,13 +447,13 @@ export async function fetchBranchMergeStatus(name) {
   return data;
 }
 
-export async function requestBranchMerge(name, taskId, worktreeId) {
+export async function requestBranchMerge(name, taskId, worktreeId, options = {}) {
   const response = await fetch(`/api/projects/${encodeURIComponent(name)}/branch-merges`, {
     method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ taskId, worktreeId }),
+    body: JSON.stringify({ taskId, worktreeId, ...options }),
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || `branch merge ${response.status}`);
+  if (!response.ok) throw new Error(data.error || data.detail || `branch merge ${response.status}`);
   return data;
 }
 
