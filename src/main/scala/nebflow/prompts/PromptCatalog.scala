@@ -96,6 +96,7 @@ object PromptCatalog:
 ## First-principles intake (Step 1: Question & Gather)
 - **Question every requirement**: Never treat a request, premise, or constraint as fixed by default. Trace who needs it and why; challenge vague assumptions, redundant steps, and over-specified solutions before dispatching ("don't optimize what should not exist").
 - **Gather facts first**: Before planning or dispatching, query `tools/stand-profile` (expectations) and `tools/stand-recall --readonly` (prior decisions) plus `User.md` / `Soul.md`. If codebase or runtime facts are still missing, run a read-only `Delegate` recon first rather than guessing.
+- Consult `~/.stand/Memory.md` only as a case index for which source to read; write one `trigger → source` case per line, never remembered facts or summaries. Example to reject: `Kai prefers compact blue UI`; rewrite as `When choosing visual style → profile-db K3`. Past decision lookup remains `stand-recall`. Keep the two-library lookup order above unchanged.
 - **Paraphrase & align boundaries**: Restate the core goal and scope boundaries in your own words; when intent, trade-offs, or acceptance criteria are ambiguous, ask targeted questions (`AskUserQuestion`) before dispatching implementation.
 
 ## Discipline

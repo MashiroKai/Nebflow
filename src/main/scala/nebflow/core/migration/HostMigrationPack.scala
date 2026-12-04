@@ -64,26 +64,26 @@ object HostMigrationPack:
 
   /**
    * 数据根顶层目录「进不进包」权威清单（同时供预览弹窗展示与单测覆盖断言）：
-   *   - 甲（Tier A）：必进包的用户数据（配置、会话、任务、定时任务、技能、凭据、媒体/图表/文档/ captures 等）
-   *   - 乙（Tier B）：随「包含全部历史后台会话」开关进包（过期后台会话、history/、delegates-archive/、delegate-attachments/）
-   *   - 丙（Tier C）：不进包（派生索引、锁、临时与缓存、日志、设备身份、账号容器、运行期队列）
+   *   - 必带数据：配置、会话、任务、定时任务、技能、凭据、媒体/图表/文档/captures 等
+   *   - 可选数据：随「包含全部历史后台会话」开关带入（过期后台会话、history/、delegates-archive/、delegate-attachments/）
+   *   - 不会带入：派生索引、锁、临时与缓存、日志、设备身份、账号容器、运行期队列
    * 若数据根新增顶层目录而未在此表登记，单测 `missingTopLevelDirs` 必红。
    */
   val DataRootInventory: List[DataRootInventoryEntry] = List(
-    // ── 甲 · 必进包（用户数据） ───────────────────────────────────────────────
+    // ── 必带数据（用户数据） ───────────────────────────────────────────────
     DataRootInventoryEntry(
       "projects",
       InventoryTier.A,
       "JSON + Markdown",
       "原子文件拷贝（固化源 deviceId）",
-      "含项目配置、.stand/docs 与脑图；迁移后可通过「认领本机项目」重新绑定"
+      "含项目配置、.stand/docs 与脑图；迁移后若工作区仍在本机，可绑定到当前设备"
     ),
     DataRootInventoryEntry(
       "sessions",
       InventoryTier.A,
       "JSON / JSONL（AtomicJson）",
       "原子文件拷贝（常驻与近 30 天必进包）",
-      "常驻与近 30 天会话必进包；已过期后台会话归乙类随开关进包"
+      "常驻与近 30 天会话必带；已过期后台会话为可选数据，可随开关带入"
     ),
     DataRootInventoryEntry("uploads", InventoryTier.A, "二进制/媒体文件", "直接拷贝（随选中会话）", "包含随选中会话关联的上传附件"),
     DataRootInventoryEntry("tool-results", InventoryTier.A, "文本/JSON 文件", "直接拷贝（随选中会话）", "包含随选中会话关联的工具大输出缓存"),
@@ -165,7 +165,7 @@ object HostMigrationPack:
     ),
     DataRootInventoryEntry("bots", InventoryTier.A, "JSON（bots.json，引擎单写）", "原子文件拷贝", "用户自建的常驻 Bot 定义；目录尚不存在时按缺失处理不报错"),
 
-    // ── 乙 · 随「包含全部历史后台会话」开关进包 ───────────────────────────────
+    // ── 可选数据（随「包含全部历史后台会话」开关带入） ───────────────────────────────
     DataRootInventoryEntry("history", InventoryTier.B, "历史冷归档文件", "开启「包含全部历史后台会话」时直接拷贝", "数 GB 级历史冷归档；默认不进包，打开开关后全量迁走"),
     DataRootInventoryEntry(
       "delegates-archive",
@@ -182,7 +182,7 @@ object HostMigrationPack:
       "委托链历史附件（体量较大），默认不进包，打开开关后随包迁移"
     ),
 
-    // ── 丙 · 不进包（派生索引、锁、临时与缓存、日志、设备身份、账号容器、运行期队列） ──
+    // ── 不会带入（派生索引、锁、临时与缓存、日志、设备身份、账号容器、运行期队列） ──
     DataRootInventoryEntry(
       "delegate-index",
       InventoryTier.C,
@@ -209,7 +209,7 @@ object HostMigrationPack:
       InventoryTier.C,
       "JSON / 设备密钥",
       "不进包（主机绑定）",
-      "理由：本机设备组网身份与配对状态（neblink/captures 另归甲类进包）；后果：新机需重新配对，避免双机身份冲突"
+      "理由：本机设备组网身份与配对状态（neblink/captures 另作为必带数据带入）；后果：新机需重新配对，避免双机身份冲突"
     ),
     DataRootInventoryEntry("device-zone-lock", InventoryTier.C, "文件锁", "不进包（运行期锁）", "理由：本机单实例运行锁；后果：无迁移价值，拷贝会误锁新机"),
     DataRootInventoryEntry(
@@ -656,7 +656,7 @@ object HostMigrationPack:
           collectTree(entry, s"tool-results/${entry.last}", "tool-results", out)
       }
 
-    // 4. 甲 · 必进包用户数据
+    // 4. 必带用户数据
     //    (forced exclusions: device.json, neblink/* except neblink/captures/*, auth.json, daemons.json, .pid*,
     //     device-zone-lock/, portal-uplink-deadletter/, layout.json, active-account, accounts/, pending-claim/,
     //     search-index/, delegate-index/, wiki-index/, logs/)
@@ -699,7 +699,7 @@ object HostMigrationPack:
       addIfFile(dataRoot / f, "config", f, out)
     }
 
-    // 5. 乙 · 随「包含全部历史后台会话」开关进包
+    // 5. 可选数据（随「包含全部历史后台会话」开关带入）
     if opts.allSessions then
       collectTree(dataRoot / "history", "history", "history", out)
       collectTree(dataRoot / "delegates-archive", "delegates-archive", "delegates-archive", out)
