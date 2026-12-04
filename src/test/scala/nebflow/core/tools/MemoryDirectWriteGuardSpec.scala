@@ -41,6 +41,20 @@ class MemoryDirectWriteGuardSpec extends FunSuite:
 
   // ── classify：三层预算面 ─────────────────────────────────
 
+  test("Memory index accepts case-only instructions and rejects remembered facts"):
+    val valid = "- 需要判断审美时 → profile-db K3\n- 追溯裁定经过时 → stand-recall 对话检索\n"
+    assertEquals(MemoryDirectWriteGuard.validateIndex(valid), Right(()))
+    val invalid = "- Kai 喜欢蓝色紧凑界面\n"
+    val refused = MemoryDirectWriteGuard.validateIndex(invalid)
+    assert(refused.isLeft)
+    assert(refused.swap.toOption.get.contains("改写"))
+
+  test("Memory index path is recognized and preCheck enforces case-only rule"):
+    val indexPath = s"$home/.nebflow/Memory.md"
+    assertEquals(MemoryDirectWriteGuard.classify(indexPath), Some("index"))
+    assert(MemoryDirectWriteGuard.preCheck(indexPath, "- 要判断偏好时 → profile-db K3\n").isRight)
+    assert(MemoryDirectWriteGuard.preCheck(indexPath, "- 作者偏好是蓝色\n").isLeft)
+
   test("classify: user / agent 两层按精确路径命中"):
     assertEquals(MemoryDirectWriteGuard.classify(userPath), Some("user"))
     assertEquals(MemoryDirectWriteGuard.classify(agentPath), Some("agent"))
@@ -52,8 +66,8 @@ class MemoryDirectWriteGuardSpec extends FunSuite:
     // 全局 home 域内的同名相对形态不算 project 层（全局三层判定优先）
     assertEquals(
       MemoryDirectWriteGuard.classify(s"$home/.nebflow/memory.md"),
-      None,
-      "global-home memory.md is not a project layer (not a budgeted target)"
+      Some("index"),
+      "global-home Memory.md is the case-only navigation index (memory-index-layer proposal, Intent)"
     )
 
   test("classify: 非预算层 ⇒ None（detail 文件 / 其它 agent / 普通文件）"):
@@ -199,8 +213,8 @@ class MemoryDirectWriteGuardSpec extends FunSuite:
       // 全局 home 域内的 memory.md 依旧不是 project 层
       assertEquals(
         MemoryDirectWriteGuard.classify(s"$home/.nebflow/memory.md"),
-        None,
-        "global-home memory.md stays outside the project layer"
+        Some("index"),
+        "global-home Memory.md stays classified as the case-only navigation index (proposal Intent)"
       )
     finally PathUtil.setDataRoot(savedRoot)
     end try
