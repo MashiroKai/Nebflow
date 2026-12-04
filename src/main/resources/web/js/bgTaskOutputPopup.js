@@ -27,6 +27,7 @@ import { rootDisplayName } from './rootName.js';
 import { chainForTask, chainLabel } from './bgSourceChain.js';
 import { key } from './branding.js';
 import { statusIcon, escapeHtml } from './utils.js';
+import { nfIconHtml } from './iconButtons.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层输出卡铺满屏 + 左上返回（桌面零变化）。
 import { mobileSheetBack } from './mobile/popSheet.js';
 
@@ -144,22 +145,7 @@ const POPUP_CSS = `<style id="bgt-output-popup-css">
 .bgt-state-label--done { color: var(--color-frame-text-dim); }
 .bgt-state-label--failed { color: var(--status-word); }
 .bgt-state-chip .st-ic { width: 11px; height: 11px; }
-.bgt-close {
-  cursor: pointer; font-size: var(--ds-fs-callout); line-height: 1;
-  opacity: 0.7; transition: opacity 0.15s;
-  padding: var(--ds-space-half) var(--ds-space-1); color: var(--color-text);
-  border-radius: var(--ds-radius-badge);
-  flex-shrink: 0;
-  background: none; border: none;
-}
-.bgt-close:hover { opacity: 1; background: var(--color-frame-hover); }
-.bgt-close:focus { outline: none; }
-/* 焦点环约定（projectPanel.css/nav.css 同款）：只认键盘路径的 :focus-visible 细环，
-   程序化 .focus()（打开卡片时的焦点管理）不出环。 */
-.bgt-close:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--glass-control-border);
-}
+/* .bgt-close geometry/icon/states owned by .ds-close-btn */
 
 /* 失败原因行（failed 任务终态回看）：ui-status-redesign（S9 同族）——正文转
    中性字，红由左侧 2px 描边（图案）＋行首 circle-alert 图标承载。 */
@@ -778,7 +764,7 @@ export function openBgTaskOutput(task, bucketSid) {
           '<div class="bgt-title"></div>' +
           '<div class="bgt-subtitle"></div>' +
         '</div>' +
-        '<button class="bgt-close" type="button" aria-label="Close">×</button>' +
+        '<button class="bgt-close ds-close-btn" type="button" aria-label="Close">' + nfIconHtml('delete', 12) + '</button>' +
       '</div>' +
       '<div class="bgt-error bgt-hidden"></div>' +
       '<div class="bgt-body code-block-wrap">' +

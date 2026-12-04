@@ -12,12 +12,12 @@
 // sidebar/pathRules.js 里的另一个函数）。**`openViewerShell` 保留**：它是唯一
 // 被外部 import 的一个（`agentFileViewer.js` 复用 overlay 语义）。
 
+import { nfIconHtml } from './iconButtons.js';
 import { esc, overlayRoot } from './flowHelpers.js';
 
 // ── 内联 SVG/CSS 图标（2026-09-06 显示优化批：legacy viewer 域禁 emoji/符号字符）──
-// 关闭叉（替代 ✕ U+2715）。阻塞旗 / 收件箭头 / 展开 chevron 三个随删除的
-// 函数族一并移除（它们只被已删的 openMailbox / openNodeResultViewer 使用）。
-const FV_CLOSE_SVG = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>';
+// 关闭叉由全局语义图标单源供给（iconButtons.js：delete → Lucide x）。
+const FV_CLOSE_SVG = nfIconHtml('delete', 12);
 
 /** Tear down any mounted overlay (single-overlay invariant: a new shell
  *  replaces the old one). Internal — the shell is the only public entry. */
@@ -35,7 +35,7 @@ export function openViewerShell(title, opts = {}) {
     <div class="flow-viewer">
       <div class="flow-viewer-header">
         <span class="flow-viewer-title">${esc(title)}</span>
-        <span class="flow-viewer-close" id="flow-viewer-close">${FV_CLOSE_SVG}</span>
+        <span class="flow-viewer-close ds-close-btn" id="flow-viewer-close">${FV_CLOSE_SVG}</span>
       </div>
       <div class="flow-viewer-body" id="flow-viewer-body"></div>
       ${footerHtml}

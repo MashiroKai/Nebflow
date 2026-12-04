@@ -1042,19 +1042,7 @@
   font-weight: 500;
   text-transform: uppercase;
 }
-.cfg-card-remove {
-  background: none;
-  border: none;
-  color: var(--color-frame-text-muted);
-  font-size: var(--ds-fs-callout);
-  cursor: pointer;
-  padding: 0 var(--ds-space-1);
-  line-height: 1;
-  transition: color 0.15s;
-}
-/* #e53935 = 材料红 600，仓内无同值 token（≠--color-error #f44336 / ≠
-   --status-error-icon #d64545）——改值需作者裁定，登记在案不改。 */
-.cfg-card-remove:hover { color: #e53935; }
+/* .cfg-card-remove geometry/icon/states owned by .ds-close-btn */
 /* （ui-unification-20261103-settings · 开关唯一形态）原 .cfg-toggle 手造开关一组
    （36×20 轨道 + #fff 圆钮 + ON 档）已无 DOM 发射（toggle.js 头注：MCP 卡退役后
    零用点；settings-cleanup T1 断言 `.cfg-toggle[data-mcp]` = 0），设置页开关

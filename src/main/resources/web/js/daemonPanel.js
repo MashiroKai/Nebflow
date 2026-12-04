@@ -59,18 +59,7 @@ const PANEL_CSS = `
   flex-shrink: 0;
 }
 .daemon-config-title { font-size: var(--ds-fs-subtitle); font-weight: 600; color: var(--color-text); }
-.daemon-config-close {
-  background: none; border: 1px solid transparent; cursor: pointer;
-  width: 24px; height: 24px; display: flex; align-items: center;
-  justify-content: center; border-radius: var(--ds-radius-chip); padding: 0;
-  color: var(--color-frame-text-muted);
-}
-.daemon-config-close:hover {
-  background: var(--glass-control-bg-hover);
-  border-color: var(--glass-control-border);
-  color: var(--color-frame-text);
-}
-.daemon-config-close svg { width: 14px; height: 14px; }
+/* .daemon-config-close geometry/icon/states owned by .ds-close-btn */
 .daemon-config-body { padding: 14px; overflow-y: auto; flex: 1; }
 .daemon-config-field { display: flex; flex-direction: column; gap: var(--ds-space-1); margin-bottom: var(--ds-space-3); }
 .daemon-config-label { font-size: var(--ds-fs-hint); font-weight: 500; color: var(--color-text-muted); }
@@ -309,11 +298,12 @@ function renderOverlay() {
   h.textContent = title;
   header.appendChild(h);
   const close = document.createElement('button');
-  close.className = 'daemon-config-close';
+  close.className = 'daemon-config-close ds-close-btn';
   close.type = 'button';
   close.title = t('daemons.configClose') || 'Close';
+  close.setAttribute('aria-label', close.title);
   close.dataset.act = 'close-config';
-  close.innerHTML = '<i data-lucide="x"></i>';
+  close.innerHTML = nfIconHtml('delete', 12);
   close.addEventListener('click', () => closeDaemonConfig());
   header.appendChild(close);
   overlay.appendChild(header);

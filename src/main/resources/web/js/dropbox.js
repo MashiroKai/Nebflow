@@ -5,6 +5,7 @@
 import state from './state.js';
 import { key } from './branding.js';
 import { escapeHtml, createIconsIn, statusIcon } from './utils.js';
+import { nfIconHtml } from './iconButtons.js';
 import { t } from './i18n.js';
 import { onMessage, onDisconnect, onReconnect, sendWs } from './ws.js';
 import { refreshNeblink } from './neblink.js';
@@ -306,7 +307,7 @@ function renderModal(device) {
     <div class="cfg-modal dropbox-modal">
       <div class="cfg-modal-title">
         <span>${deviceName}</span>
-        ${isMobileLayer() ? '' : '<span class="dropbox-close" id="dropbox-close-btn">×</span>'}
+        ${isMobileLayer() ? '' : `<button type="button" class="dropbox-close ds-close-btn" id="dropbox-close-btn" aria-label="${escapeHtml(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
       </div>
       <div class="dropbox-device-info">
         <span class="dropbox-info-badge">${platform}</span>

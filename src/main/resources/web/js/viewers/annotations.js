@@ -24,6 +24,7 @@ import { sendWs, onMessage } from '../ws.js';
 import state from '../state.js';
 import { t } from '../i18n.js';
 import { escapeHtml } from './shared.js';
+import { nfIconHtml } from '../iconButtons.js';
 
 /** quote 前 60 字（设计稿 locator.quote 口径）。 */
 export const QUOTE_LEN = 60;
@@ -301,7 +302,7 @@ export function mountAnnotationFace(deps) {
     const delBtn = barForAnno
       ? `<button type="button" class="canvas-button epub-menu-btn" data-anno-del>${escapeHtml(t('reader.anno.del'))}</button>` : '';
     bar.innerHTML = barForAnno
-      ? `${noteBtn}${delBtn}<button type="button" class="canvas-button epub-menu-btn" data-anno-bar-close>×</button>`
+      ? `${noteBtn}${delBtn}<button type="button" class="canvas-button epub-menu-btn ds-close-btn" data-anno-bar-close>${nfIconHtml('delete', 12)}</button>`
       : `${colors}${noteBtn}`;
     bar.querySelectorAll('[data-anno-color]').forEach((rawBtn) => {
       const btn = /** @type {HTMLElement} */ (rawBtn);
@@ -472,7 +473,7 @@ export function mountAnnotationFace(deps) {
     drawer.innerHTML = `
       <div class="epub-toc-head">
         <span class="epub-toc-title">${escapeHtml(t('reader.anno.list'))}（${bookAnnos.length}）</span>
-        <button type="button" class="canvas-button epub-nav-btn epub-toc-close" aria-label="${escapeHtml(t('epub.menu.close'))}">×</button>
+        <button type="button" class="canvas-button epub-nav-btn epub-toc-close ds-close-btn" aria-label="${escapeHtml(t('epub.menu.close'))}">${nfIconHtml('delete', 12)}</button>
       </div>
       <div class="epub-anno-list-body epub-toc-list" role="listbox"></div>`;
     drawer.querySelector('.epub-toc-close').addEventListener('click', closeDrawer);

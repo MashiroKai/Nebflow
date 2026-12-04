@@ -14,6 +14,7 @@ import { listScopedTasks, onDurableTasksChanged, refreshScopedTasks } from './de
 import { taskExecutionPresentation } from './subagentRevision.js';
 import { restoreFromBackendHistory } from './persistence.js';
 import { isBgAgentId, truncateMiddle, shouldFollowBottom, initScrollFollow, statusIcon } from './utils.js';
+import { nfIconHtml } from './iconButtons.js';
 import state from './state.js';
 import { key } from './branding.js';
 import { t } from './i18n.js';
@@ -702,7 +703,7 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
         <span class="flow-agent-name">${esc(agentName || taskDescription || entry.meta.agentName || 'Sub-agent')}</span>
         <span class="flow-agent-model" id="bgagent-model"></span>
         <select class="bgagent-model-switch" id="bgagent-model-switch" aria-label="${esc(t('delegate.modelSwitch'))}" title="${esc(t('delegate.modelSwitch'))}"></select>
-        ${isMobileLayer() ? '' : `<button type="button" class="flow-agent-close" id="bgagent-close" aria-label="${esc(t('modal.close'))}" title="${esc(t('modal.close'))}">✕</button>`}
+        ${isMobileLayer() ? '' : `<button type="button" class="flow-agent-close ds-close-btn" id="bgagent-close" aria-label="${esc(t('modal.close'))}" title="${esc(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
       </div>
       <div class="flow-agent-footer" id="bgagent-footer">
         <span class="fa-status-dot"></span>

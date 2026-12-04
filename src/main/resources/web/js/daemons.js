@@ -92,22 +92,7 @@ const DAEMON_CSS = `
 }
 .daemon-panel-header-right { display: flex; align-items: center; gap: var(--ds-space-1); }
 
-/* ── Close Button ── */
-.daemon-close-btn {
-  display: flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; border: 1px solid transparent; border-radius: var(--ds-radius-chip);
-  background: transparent; cursor: pointer; transition: all 0.15s; opacity: 0.7;
-}
-.daemon-close-btn { color: var(--color-text-muted); }
-.daemon-close-btn:hover {
-  opacity: 1;
-  background: var(--glass-control-bg-hover);
-  border-color: var(--glass-control-border);
-  box-shadow:
-    inset 0 1px 0 var(--glass-control-highlight),
-    inset 0 -1px 0 var(--glass-control-underedge);
-}
-.daemon-close-btn svg { width: 14px; height: 14px; stroke-width: 2; }
+/* ── Close Button (geometry/icon/states owned by .ds-close-btn) ── */
 
 /* ── Panel Body ── */
 .daemon-panel-body {

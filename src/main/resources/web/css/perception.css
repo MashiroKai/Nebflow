@@ -74,19 +74,7 @@ html[data-theme="dark"] #perception-panel {
 .pp-dot.show.warn { visibility: visible; background: var(--st-mail-warn-icon); }
 .pp-dot.show.bad { visibility: visible; background: var(--st-mail-danger-icon); }
 .pp-header-right { margin-left: auto; display: flex; gap: var(--ds-space-1); align-items: center; }
-.pp-icon-btn {
-  width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; border-radius: var(--ds-radius-chip);
-  border: 1px solid transparent; background: transparent; color: var(--st-text-muted);
-  cursor: pointer; transition: opacity .15s, background-color .15s, border-color .15s, color .15s; opacity: .7;
-}
-@media (hover: hover) {
-  .pp-icon-btn:hover {
-    opacity: 1; background: var(--st-control-bg-hover);
-    border-color: var(--st-control-border); color: var(--st-frame-text);
-  }
-}
-
-.pp-icon-btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* .pp-icon-btn geometry/icon/states owned by .ds-close-btn */
 .pp-body { padding: var(--ds-space-half) var(--ds-space-3) var(--ds-space-3); }
 
 /* 条目（collapsed 一行摘要；点击展开手风琴）— 官网行卡档（.nfd-device-row）：

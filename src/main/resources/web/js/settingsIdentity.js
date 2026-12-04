@@ -60,6 +60,7 @@
 // mobile/popSheet，均为既有无回边依赖），不 import activityBar / sidebar / navController。
 
 import { getNeblinkState, avatarViewState, paintAvatarSlot, noteAvatarFailure, onNeblinkStatus } from './neblink.js';
+import { nfIconHtml } from './iconButtons.js';
 import { searchUser } from './friendsApi.js';
 import { escapeHtml, createIconsIn } from './utils.js';
 import { t } from './i18n.js';
@@ -418,8 +419,8 @@ function ensureProfileFace() {
       aria-label="${escapeHtml(t('settings.profileSelf'))}">
       <div class="cfg-modal-title">
         <span>${escapeHtml(t('settings.profileSelf'))}</span>
-        ${isMobileLayer() ? '' : `<button class="settings-profile-close" id="settings-profile-close" type="button"
-          aria-label="${escapeHtml(t('settings.profileClose'))}"><i data-lucide="x"></i></button>`}
+        ${isMobileLayer() ? '' : `<button class="settings-profile-close ds-close-btn" id="settings-profile-close" type="button"
+          aria-label="${escapeHtml(t('settings.profileClose'))}">${nfIconHtml('delete', 12)}</button>`}
       </div>
       <div class="sp-hero">
         <span class="sp-avatar-frame">

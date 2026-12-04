@@ -3894,25 +3894,7 @@ body.mobile-layer #notification-banner .notif-item {
   white-space: nowrap;
 }
 .notif-close {
-  flex-shrink: 0;
-  width: 18px;
-  height: 18px;
-  border: none;
-  background: transparent;
-  color: var(--color-text);
-  opacity: 0.35;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--ds-fs-subtitle);
-  padding: 0;
-  border-radius: var(--ds-radius-badge);
-  transition: opacity 0.15s;
-}
-.notif-close:hover {
-  opacity: 0.8;
-  background: rgba(128,128,128,0.1);
+  opacity: 0.65;
 }
 
 /* ===== Pending-Ask bar + header badge (D6 批 F2, G10) =====

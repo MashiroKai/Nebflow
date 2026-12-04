@@ -14,6 +14,7 @@
  */
 
 import { onMessage } from './ws.js';
+import { nfIconHtml } from './iconButtons.js';
 import { key } from './branding.js';
 import { t } from './i18n.js';
 import { openTab, isCanvasOpen } from './canvas.js';
@@ -194,8 +195,8 @@ export function openPerceptionPanel() {
         <span class="pp-dot" id="pp-dot"></span>
         <span class="pp-title">${esc(t('perception.title'))}</span>
         <div class="pp-header-right">
-          <button class="pp-icon-btn" id="pp-close-btn" title="${esc(t('perception.close'))}">
-            <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          <button class="pp-icon-btn ds-close-btn" id="pp-close-btn" title="${esc(t('perception.close'))}">
+            ${nfIconHtml('delete', 12)}
           </button>
         </div>
       </div>
@@ -974,7 +975,7 @@ export async function openMailEditor(draftId, opts = {}) {
       const chip = document.createElement('span');
       chip.className = 'att-chip' + (attStats[a] && attStats[a].exists === false ? ' missing' : '');
       chip.title = attStats[a] && attStats[a].exists === false ? t('perception.attMissingNote') : String(a);
-      chip.innerHTML = `<svg viewBox="0 0 24 24"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span class="nm"></span><span class="sz"></span><button class="x" title="${esc(t('perception.removeAtt'))}"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+      chip.innerHTML = `<svg viewBox="0 0 24 24"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span class="nm"></span><span class="sz"></span><button class="x" title="${esc(t('perception.removeAtt'))}">${nfIconHtml('delete', 12)}</button>`;
       chip.querySelector('.nm').textContent = String(a).split('/').pop();
       const sz = attStats[a] ? humanBytes(attStats[a].sizeBytes) : '';
       if (sz) chip.querySelector('.sz').textContent = sz;
@@ -1140,7 +1141,7 @@ export async function openMailEditor(draftId, opts = {}) {
     const x = document.createElement('button');
     x.className = 'x';
     x.setAttribute('aria-label', t('perception.removeAddr'));
-    x.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+    x.innerHTML = nfIconHtml('delete', 12);
     x.addEventListener('click', () => { chip.remove(); scheduleSave(); });
     chip.appendChild(txt); chip.appendChild(x);
     return chip;

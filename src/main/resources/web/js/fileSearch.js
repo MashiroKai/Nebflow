@@ -19,6 +19,7 @@
 // (`.canvas-source-toggle`, sapphire.css glass tokens).
 
 import { t } from './i18n.js';
+import { nfIconHtml } from './iconButtons.js';
 
 const MARK_CLASS = 'nf-find-hit';
 const CURRENT_CLASS = 'nf-find-current';
@@ -122,9 +123,9 @@ function openFindBar(pane, mode, scopeSel, iframe) {
   nextBtn.textContent = '↓';
 
   const closeBtn = document.createElement('button');
-  closeBtn.className = 'nf-findbar-btn nf-findbar-close';
+  closeBtn.className = 'nf-findbar-btn nf-findbar-close ds-close-btn';
   closeBtn.title = t('find.close');
-  closeBtn.textContent = '×';
+  closeBtn.innerHTML = nfIconHtml('delete', 12);
 
   bar.append(input, count, prevBtn, nextBtn, closeBtn);
   pane.appendChild(bar);

@@ -3,6 +3,7 @@
 // sections — per-agent editing lives in the Canvas detail tab, agentManager.js.)
 
 import state from './state.js';
+import { nfIconHtml } from './iconButtons.js';
 import { sendWs } from './ws.js';
 import { t } from './i18n.js';
 // ⑤ 中文输入收归（作者裁定 2026-09-12）：组字判定唯一来源 = imeGuard.js。
@@ -458,11 +459,11 @@ export function showToast(message, type = 'error', opts = {}) {
   if (opts.closable) {
     const close = document.createElement('button');
     close.type = 'button';
-    close.className = 'nebflow-toast-close';
+    close.className = 'nebflow-toast-close ds-close-btn';
     close.setAttribute('aria-label', opts.closeLabel || 'Dismiss');
     // 全站关闭钮惯例 = 文本 ×（messages.js / fileSearch.js / staleTabHint.js 同族），
     // 不引裸 innerHTML（component-contract R5）。
-    close.textContent = '×';
+    close.innerHTML = nfIconHtml('delete', 12);
     close.onclick = dismiss;
     toast.append(close);
   }

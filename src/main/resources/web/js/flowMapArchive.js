@@ -25,6 +25,7 @@
 import { esc, fmtTime } from './flowHelpers.js';
 import { t } from './i18n.js';
 import { statusIcon } from './utils.js';
+import { nfIconHtml } from './iconButtons.js';
 import './mdRender.js';
 import { fetchNodeResultDetail, fetchFlowMapArchive } from './nodeData.js';
 import { mountFileChangesSection } from './diffView.js';
@@ -60,8 +61,8 @@ const ST_SVG = {
   cancelled: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h6"/></svg>',
 };
 const CHEV_SVG = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 2l3.5 3-3.5 3"/></svg>';
-// 关闭叉（替代 ✕ U+2715，2026-09-06 显示优化批：全批禁 emoji 渲染字符）
-const CLOSE_SVG = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>';
+// 关闭叉由全局语义图标单源供给（iconButtons.js：delete → Lucide x）。
+const CLOSE_SVG = nfIconHtml('delete', 12);
 // 阻塞旗（替代 ⚑ U+2691，描边风格同 flowMapTab FM_STATUS_SVG.warn）
 const FLAG_SVG = '<svg class="flow-blocked-flag" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 1.5v9M3.5 2.5H9L7.5 4.75 9 7H3.5"/></svg>';
 const ARCHIVE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>';
@@ -543,7 +544,7 @@ const LAYER_HTML = `
       <div class="fm-panel-head">
         <span class="fm-panel-title" title="${esc(t('flowmap.archive.ttlTitle'))}">${esc(t('flowmap.archive.title'))}</span>
         <span class="fm-panel-count" data-cv-hint="foot"></span>
-        <button class="fm-panel-close" type="button" aria-label="${esc(t('flowmap.archive.close'))}">${CLOSE_SVG}</button>
+        <button class="fm-panel-close ds-close-btn" type="button" aria-label="${esc(t('flowmap.archive.close'))}">${CLOSE_SVG}</button>
       </div>
       <div class="fm-panel-body"></div>
       <div class="fm-panel-guide" data-cv-hint="foot">${esc(t('flowmap.archive.readGuide'))}</div>
@@ -552,7 +553,7 @@ const LAYER_HTML = `
       <div class="fm-detail-head">
         <span class="fm-detail-st"></span>
         <span class="fm-detail-title"></span>
-        <button class="fm-detail-close" type="button" aria-label="${esc(t('flowmap.archive.detailClose'))}">${CLOSE_SVG}</button>
+        <button class="fm-detail-close ds-close-btn" type="button" aria-label="${esc(t('flowmap.archive.detailClose'))}">${CLOSE_SVG}</button>
       </div>
       <div class="fm-detail-body"></div>
     </div>
