@@ -686,35 +686,8 @@ body.mobile-layer .v2-scroll {
 }
 
 .v2-seg-bar {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--ds-radius-pill);
-  background: color-mix(in srgb, var(--color-text) 5%, transparent);
-  border: var(--ds-border-width) solid var(--ds-border);
   max-width: 100%;
   overflow-x: auto;
-}
-
-.v2-seg-tab {
-  border: none;
-  background: transparent;
-  color: var(--color-text-muted);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  padding: 5px 11px;
-  border-radius: var(--ds-radius-pill);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.v2-seg-tab.is-active {
-  background: var(--ds-surface);
-  color: var(--ds-accent);
-  font-weight: 600;
-  box-shadow: var(--btn-shadow);
 }
 
 .v2-sec-block + .v2-sec-block {
@@ -795,13 +768,8 @@ body.mobile-layer .v2-scroll {
   padding-top: 1px;
 }
 
-.v2-actions.is-capsule {
-  margin-left: 0;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--ds-radius-pill);
-  background: color-mix(in srgb, var(--color-text) 5%, transparent);
-  border: var(--ds-border-width) solid var(--ds-border);
+.v2-btn-danger {
+  color: var(--ds-danger-icon);
 }
 
 .v2-ico-btn {
@@ -822,38 +790,11 @@ body.mobile-layer .v2-scroll {
   position: relative;
 }
 
-.v2-actions.is-capsule .v2-ico-btn {
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
-  border: none;
-  background: transparent;
-  box-shadow: none;
-  border-radius: var(--ds-radius-pill);
-}
-
-.v2-actions.is-capsule .v2-ico-btn:hover {
-  background: color-mix(in srgb, var(--color-text) 8%, transparent);
-  color: var(--color-text);
-}
-
 .v2-ico-btn.is-primary {
   border-radius: var(--ds-radius-button);
   color: var(--ds-accent);
   border-color: color-mix(in srgb, var(--ds-accent) 30%, transparent);
   background: color-mix(in srgb, var(--ds-accent) 11%, transparent);
-}
-
-.v2-actions.is-capsule .v2-ico-btn.is-primary {
-  border: none;
-  background: transparent;
-  color: var(--ds-accent);
-  border-radius: var(--ds-radius-pill);
-}
-
-.v2-actions.is-capsule .v2-ico-btn.is-primary:hover {
-  background: color-mix(in srgb, var(--ds-accent) 12%, transparent);
 }
 
 .v2-ico-btn.is-danger {
@@ -862,18 +803,6 @@ body.mobile-layer .v2-scroll {
   border-color: color-mix(in srgb, var(--ds-danger-icon) 24%, transparent);
   background: color-mix(in srgb, var(--ds-danger-icon) 8%, transparent);
   box-shadow: var(--btn-shadow);
-}
-
-.v2-actions.is-capsule .v2-ico-btn.is-danger {
-  border: none;
-  background: transparent;
-  box-shadow: none;
-  color: var(--ds-danger-icon);
-  border-radius: var(--ds-radius-pill);
-}
-
-.v2-actions.is-capsule .v2-ico-btn.is-danger:hover {
-  background: color-mix(in srgb, var(--ds-danger-icon) 12%, transparent);
 }
 
 .v2-auto-shell.is-mobile .v2-row {
