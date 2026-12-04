@@ -111,6 +111,41 @@ class BashActivityBridgeSpec extends CatsEffectSuite:
       _ <- ShellSession.destroySession("bridge-session")
     yield ()
 
+  /** 进程自身累计 CPU（纳秒）。Windows 上 `GetProcessTimes` 粒度 15.625ms，这里只用
+   *  它判「启动开销是否落定」，不参与任何阈值判据。 */
+  private def processCpuNanos(p: Process): Long =
+    try
+      val o = p.info().totalCpuDuration()
+      if o.isPresent then o.get().toNanos else 0L
+    catch case _: Throwable => 0L
+
+  /**
+   * 等「进程启动开销落定」再起活动桥（门禁修稳 #4022）。
+   *
+   * 现场（发版全量 sbt 实测）：Windows `ping.exe` 的 Winsock/DLL/AV 初始化在
+   * `ProcessBuilder.start()` 返回**之后**才真正吃 CPU，累计 31ms（2 个 15.625ms tick）。
+   * 活动桥在 t=0 采基线（0ms），于是这 31ms 全落进第一个 1s 采样窗，`cpuActive`
+   * 成立 ⇒ `processActivityMs` 被 touch ⇒ D-1 的「零进展」前提被启动开销击穿。
+   *
+   * 判据不是「调大超时」：阈值 10ms/窗一字未改，改的是**前置条件的确定性**——
+   * 连续两次 250ms 采样 CPU 不再增长，才认为「这就是一个安静进程」，再起桥。
+   */
+  private def awaitStartupQuiescent(p: Process, timeout: FiniteDuration = 10.seconds): IO[Unit] =
+    def go(deadline: Long, last: Long, stable: Int): IO[Unit] =
+      IO.sleep(250.millis) *> IO(processCpuNanos(p)).flatMap { cpu =>
+        val nowStable = if last >= 0 && cpu == last then stable + 1 else 0
+        if nowStable >= 2 then IO.unit
+        else if System.currentTimeMillis() >= deadline then
+          IO.raiseError(
+            new AssertionError(
+              s"process CPU never quiesced within $timeout (last=${cpu / 1000000}ms) — D-1 needs a process " +
+                "whose startup cost has settled, otherwise the first sampling window counts startup as progress"
+            )
+          )
+        else go(deadline, cpu, nowStable)
+      }
+    go(System.currentTimeMillis() + timeout.toMillis, -1L, 0)
+
   private def lastActivityOf(registry: Ref[IO, Map[String, AgentRecord]]): IO[Long] =
     registry.get.map(_.get("bridge-session").map(_.lastActivityMs).getOrElse(-1L))
 
@@ -145,6 +180,9 @@ class BashActivityBridgeSpec extends CatsEffectSuite:
       ctx = ToolContext(projectRoot = "/tmp", sessionId = Some("bridge-session"), sharedResources = Some(resources))
       // 零 CPU 进程：sleep（<10ms/1s 采样窗口；原生 sleep 启动开销 <1ms）
       proc <- startSleepProc(30)
+      // Windows 载体 ping.exe 的启动初始化（31ms，2 ticks）必须先落定，否则它落进
+      // 第一个采样窗被当成「有进展」（详见 awaitStartupQuiescent）。
+      _ <- awaitStartupQuiescent(proc)
       // 异常路径销毁守卫：断言失败/中断/超时也杀进程（残留治理 2026-09-05——
       // 尾部 destroyForcibly 只覆盖 happy path，中途抛错即泄漏）
       _ <- runBridge(proc, ctx).guarantee(IO(proc.destroyForcibly()))
