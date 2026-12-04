@@ -239,25 +239,36 @@ object JvmHeapPlan:
   /** 转储路径形参（拼装方按 home 追加在 Plan.args 之后）。 */
   def dumpArgs(dumpDir: String): List[String] = List(s"-XX:HeapDumpPath=$dumpDir")
 
+  /** JVM 原生崩溃日志路径形参（与 HeapDumpPath 同落 `<home>/logs/jvm/`）。 */
+  def errorFileArgs(dumpDir: String): List[String] =
+    val sep = if dumpDir.endsWith("/") || dumpDir.endsWith("\\") then "" else java.io.File.separator
+    List(s"-XX:ErrorFile=${dumpDir}${sep}hs_err_pid%p.log")
+
+  /** 检查继承参数中是否已显式指定 `-XX:ErrorFile=`。 */
+  def hasErrorFileArg(args: List[String]): Boolean =
+    args.exists(_.startsWith("-XX:ErrorFile="))
+
   // ── 发行面拼装（阻塞面，DaemonSpawn 消费）────────────────────────────
 
   /**
-   * 发行面拼装口（[[DaemonSpawn.spawnAndAwait]] 消费）：继承面已带堆参数 ⇒ Nil
-   * （显式优先，零自动参数）；否则按解析链出参，落位转储目录并按水位闸裁转储
-   * 路径形参。任何异常由调用方兜底（catch ⇒ Nil ⇒ 维持改前行为）。
+   * 发行面拼装口（[[DaemonSpawn.spawnAndAwait]] 消费）：继承面已带堆参数 ⇒ 仅补
+   * `-XX:ErrorFile=`（若未显式指定）；否则按解析链出参，落位转储目录并按水位闸裁转储
+   * 路径形参，同时补 `-XX:ErrorFile=`。任何异常由调用方兜底（catch ⇒ Nil ⇒ 维持改前行为）。
    */
   def spawnArgs(inherited: List[String], home: os.Path): List[String] =
-    if hasHeapArg(inherited) then Nil
+    val dumpDir = home / "logs" / "jvm"
+    try os.makeDir.all(dumpDir)
+    catch case _: Throwable => () // 前置创建尽力；失败不挡启动（崩溃/转储时才写）
+    val dumpDirWithSep = dumpDir.toString + java.io.File.separator
+    val errArgs = if hasErrorFileArg(inherited) then Nil else errorFileArgs(dumpDirWithSep)
+    if hasHeapArg(inherited) then errArgs
     else
-      val dumpDir = home / "logs" / "jvm"
-      try os.makeDir.all(dumpDir)
-      catch case _: Throwable => () // 前置创建尽力；失败不挡启动（转储在 OOM 时才写）
       val free = freeDiskBytes(dumpDir)
       val plan = resolvePlan(sys.env, nebflow.shared.Config.readConfigJson(), physicalMemoryMb, free)
       val pathArgs =
-        if plan.heapDumpOnOom then dumpArgs(dumpDir.toString + java.io.File.separator)
+        if plan.heapDumpOnOom then dumpArgs(dumpDirWithSep)
         else Nil
-      plan.args ++ pathArgs
+      plan.args ++ pathArgs ++ errArgs
 
   /** 本进程物理内存 MB（OperatingSystemMXBean；读不到 ⇒ None）。 */
   def physicalMemoryMb: Option[Long] =
