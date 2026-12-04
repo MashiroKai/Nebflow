@@ -1641,7 +1641,7 @@ const TOOL_PRIMARY_FIELDS = {
 const TOOL_LINE_DETAIL = [
   { tools: ['Delegate', 'Subagent', 'SubTask'], field: 'task' },       // 任务 brief 首行
   { tools: ['Bash'], field: 'command' },                               // 正在执行的具体命令
-  { tools: ['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit'], field: 'file_path' }, // 路径
+  { tools: ['Read', 'Write', 'Edit', 'NotebookEdit'], field: 'file_path' }, // 路径
   { tools: ['Grep', 'Glob'], field: 'pattern' },                       // 查询词
   { tools: ['WebSearch'], field: 'query' },                            // 查询词
   { tools: ['WebFetch', 'Curl'], field: 'url' },                       // URL

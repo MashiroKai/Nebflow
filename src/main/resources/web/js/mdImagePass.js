@@ -88,25 +88,17 @@ export function decodeImgRef(raw) {
  *  @param {string} docDir 文档自身目录（'' = 无路径上下文）
  *  @param {string} vaultRoot vault 根（'' = 不在 vault 里）
  *  @returns {string[]} 空数组 = 远端 / data: / 已代理 URL（原样留给浏览器） */
-export function imageCandidates(ref, docDir, vaultRoot, remotePointer = null) {
+export function imageCandidates(ref, docDir, vaultRoot) {
   const src = String(ref == null ? '' : ref).trim();
   if (!src) return [];
   if (MD_IMG_BROWSER_RE.test(src)) return [];
-  // Relative references are confined to the source document tree; reject traversal,
-  // encoded traversal, absolute paths, backslash paths and NUL before any fallback.
-  const rawPath = src.split(/[?#]/, 1)[0];
-  if (rawPath.includes('\\\\') || rawPath.includes('\\0') || /%(?:2f|5c|00)/i.test(rawPath)) return [];
-  const decoded = (() => { try { return decodeURIComponent(rawPath.replace(/\\+/g, '%2B')); } catch { return rawPath; } })();
-  const decodedPath = decoded.replace(/\\/g, '/');
-  if (src.includes('\0') || /%00/i.test(src) || decodedPath.split('/').includes('..')) return [];
-  const isAbsolute = decodedPath.startsWith('/') || decodedPath.startsWith('~') || /^[A-Za-z]:/.test(decodedPath);
-  if (isAbsolute) return remotePointer ? [] : [src];
-  const rel = decodedPath.replace(/^\.\//, '');
+  // ④ 绝对路径 / `~` 家目录：单候选
+  if (src.startsWith('/') || src.startsWith('~') || /^[A-Za-z]:[\\/]/.test(src)) return [src];
+  const rel = src.replace(/^\.\//, '');
   /** @type {string[]} */
   const out = [];
   const push = (p) => { if (p && !out.includes(p)) out.push(p); };
   // ① 文档自身所在目录（`![](assets/x.png)` 的标准 markdown 语义）
-  if (remotePointer) return [{ device: remotePointer.device, path: `${String(remotePointer.path).replace(/\\/g, '/').replace(/[^/]*$/, '')}${rel}` }];
   if (docDir) push(docDir + '/' + rel);
   // ② vault 根
   if (vaultRoot) push(vaultRoot + '/' + rel);
@@ -134,27 +126,6 @@ export function readAltUrls(ds) {
 }
 
 /** 服务端 reason → 状态码（失败占位据此说人话）。 */
-export function remotePointerUrl(device, path) {
-  const raw = String(path || '');
-  const normalized = raw;
-  const decoded = (() => { try { return decodeURIComponent(raw); } catch { return raw; } })();
-  const parts = decoded.split('/');
-  if (!device || !normalized || raw.indexOf('\0') >= 0 || raw.includes('%00') || raw.includes('\\') || parts.includes('..')) throw new Error('Invalid remote pointer path');
-  return `/api/remote-file?device=${encodeURIComponent(device)}&path=${encodeURIComponent(normalized)}`;
-}
-
-export async function fetchRemotePointerBlob(device, path, signal) {
-  const { authHeaders } = await import('./flowHelpers.js');
-  const response = await fetch(remotePointerUrl(device, path), { headers: authHeaders(), credentials: 'same-origin', cache: 'no-store', signal });
-  if (!response.ok) {
-    const error = new Error(await response.text().catch(() => response.statusText));
-    error.status = response.status;
-    throw error;
-  }
-  const blob = await response.blob();
-  return { blob, url: URL.createObjectURL(blob), etag: response.headers.get('ETag') || '' };
-}
-
 export function reasonStatus(reason) {
   const r = String(reason || '');
   if (r === 'not-found' || r === 'missing') return 404;

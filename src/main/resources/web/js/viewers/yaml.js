@@ -33,7 +33,7 @@ function viewYaml(pane, { content, fileName }) {
     <div class="canvas-yaml-viewer">
       <pre><code>${highlighted}</code></pre>
     </div>`;
-  pane.classList.add('scrollable');
+  pane.classList.add('scrollable', 'canvas-viewer-safe-top');
 }
 
 export default {

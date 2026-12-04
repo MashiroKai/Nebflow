@@ -669,7 +669,7 @@ class AllowedToolSetSpec extends FunSuite:
     }
     // 反面对照：换成空声明，交付面不变 ⇒ 更直接地证明「与声明无关」
     assertEquals(CoreProbe.allowed(mkDef("Nebula", Nil)), allowed, "空声明与六件声明产出同一交付面 ⇒ 声明面 no-op")
-    assert(!allowed.contains("MultiEdit"), "MultiEdit removed from ToolRegistry (阶段 2c)")
+    assert(!allowed.contains("MultiEdit"), "retired file tool absent from the delivered face")
     // Web 系同样不在 §C.1 矩阵
     val webDeclared = mkDef("Nebula", List("WebSearch", "WebFetch", "Curl"))
     val webAllowed = CoreProbe.allowed(webDeclared)
@@ -745,7 +745,7 @@ class AllowedToolSetSpec extends FunSuite:
     // 结果沿 out 边投递、终态由完成点的文本锚定消费。本条**非** R2 反转对象（原「general 无
     // Mail」理由换成 R2「节点面不挂 Mail」细则，结论一致、理由更新）。
     assert(!allowed.contains("Mail"), "R2: general（节点面）不挂 Mail —— 节点无消息工具")
-    assert(!allowed.contains("MultiEdit"), "general 无 MultiEdit（已从 ToolRegistry 删除）")
+    assert(!allowed.contains("MultiEdit"), "retired file tool absent from the delivered face")
     // 声明无效（机制固定零配置）
     val sneaky = mkDef("nebflow", List("WebSearch", "Delegate", "Pop"))
     val sneakyAllowed = CoreProbe.allowed(sneaky)

@@ -120,8 +120,8 @@ class ConsoleQuoteResolverSpec extends CatsEffectSuite:
     ConsoleQuoteResolver
       .structured(ref, "session", registry)
       .map { out =>
-        assert(out.contains("本机可读"), out)
-        assert(out.contains(image.toString), out)
+        assert(out.contains("本机可读绝对路径"), out)
+        assert(out.contains(image.toNIO.toRealPath().toString), out)
       }
       .guarantee(IO.blocking(os.remove.all(root)))
   }

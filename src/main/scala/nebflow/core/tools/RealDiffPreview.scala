@@ -9,7 +9,7 @@ import java.nio.file.{Files, Paths}
 
 /**
  * 审批卡「真实 diff」预演器（authoritative-diff 批）：
- * 弹卡当刻读取目标设备上的现文件字节，按 Edit / Write / MultiEdit 的真实语义
+ * 弹卡当刻读取目标设备上的现文件字节，按 Edit / Write 的真实语义
  * 预演结果并计算 unified diff（[[DiffUtil.makeUnifiedDiff]] + [[EditResult.renderHunks]]）。
  *
  * - 新文件：全部为 `+` 行并标 `NewFile`
@@ -30,7 +30,7 @@ object RealDiffPreview:
     case NewFile(text: String, added: Int)
     case Unavailable(reason: String)
 
-  private val FilePreviewTools = Set("Edit", "Write", "MultiEdit")
+  private val FilePreviewTools = Set("Edit", "Write")
 
   def targetPathOf(call: ToolCall): String =
     val keys = List("file_path", "path", "target", "notebook_path")
@@ -40,7 +40,6 @@ object RealDiffPreview:
     call.name match
       case "Edit" => computeEdit(call.input, targetPathOf(call), outcome)
       case "Write" => computeWrite(call.input, outcome)
-      case "MultiEdit" => computeMultiEdit(call.input, targetPathOf(call), outcome)
       case "Bash" =>
         PreviewResult.Unavailable("Bash 命令无法静态预演文件变更，回退显示请求载荷")
       case other =>
@@ -101,35 +100,6 @@ object RealDiffPreview:
           case FileReadOutcome.Failed(reason) => PreviewResult.Unavailable(reason)
           case FileReadOutcome.Found(raw) =>
             renderDiff(raw, newContent.replace("\r\n", "\n"))
-
-  private def computeMultiEdit(input: JsonObject, path: String, outcome: FileReadOutcome): PreviewResult =
-    val edits = input("edits").flatMap(_.asArray).getOrElse(Vector.empty)
-    if edits.isEmpty then PreviewResult.Unavailable("MultiEdit 缺少 edits 列表")
-    else
-      outcome match
-        case FileReadOutcome.NotFound => PreviewResult.Unavailable(s"目标文件不存在：$path")
-        case FileReadOutcome.Failed(reason) => PreviewResult.Unavailable(reason)
-        case FileReadOutcome.Found(raw) =>
-          val init: Either[PreviewResult.Unavailable, String] = Right(raw.replace("\r\n", "\n"))
-          val finalBuf = edits.foldLeft(init) { (acc, item) =>
-            acc.flatMap { buf =>
-              val obj = item.asObject.getOrElse(JsonObject.empty)
-              val oldS = obj("old_string").flatMap(_.asString).getOrElse("")
-              val newS = obj("new_string").flatMap(_.asString).getOrElse("")
-              val repAll = obj("replace_all").flatMap(_.asBoolean).getOrElse(false)
-              EditTool.applyEditToBuffer(buf, oldS, newS, repAll).left.map {
-                case EditFailure.OldStringNotFound =>
-                  PreviewResult.Unavailable("当前文件中未找到匹配的 old_string")
-                case EditFailure.NotUnique(n) =>
-                  PreviewResult.Unavailable(s"old_string 在当前文件中匹配了 $n 处")
-                case EditFailure.EmptyOldString =>
-                  PreviewResult.Unavailable("MultiEdit 中存在空 old_string")
-              }
-            }
-          }
-          finalBuf match
-            case Left(unavail) => unavail
-            case Right(updated) => renderDiff(raw, updated)
 
   def readLocalFile(pathStr: String): IO[FileReadOutcome] = IO.blocking {
     if pathStr.trim.isEmpty then FileReadOutcome.Failed("未提供目标文件路径")
