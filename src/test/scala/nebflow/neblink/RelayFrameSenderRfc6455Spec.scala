@@ -51,7 +51,9 @@ class RelayFrameSenderRfc6455Spec extends CatsEffectSuite:
 
   private def startStrictRfc6455Server(expectedMessages: Int): Resource[IO, (Int, IO[WireResult])] =
     Resource
-      .make(IO.blocking(new ServerSocket(0, 1, InetAddress.getLoopbackAddress)))(ss => IO.blocking(ss.close()).attempt.void)
+      .make(IO.blocking(new ServerSocket(0, 1, InetAddress.getLoopbackAddress)))(ss =>
+        IO.blocking(ss.close()).attempt.void
+      )
       .flatMap { ss =>
         val port = ss.getLocalPort
         val closed = new AtomicBoolean(false)
