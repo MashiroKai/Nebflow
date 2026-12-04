@@ -568,8 +568,6 @@ private[gateway] object PresenceRoutes:
     lazy val weixinScanBind = new nebflow.social.WeixinIlinkScanBind(
       PathUtil.dataRoot,
       loginFn = nebflow.social.WeixinIlinkScanBind.sidecarLogin(PathUtil.dataRoot),
-      ensureSidecar =
-        nebflow.social.WeixinSidecarSupervisor.ProductionOps.ensureForBinding(PathUtil.dataRoot, Some(gatewayPort)),
       activate = nebflow.social.WeixinBindAutoWire.productionActivate(
         sharedResources.bridgeManager,
         PathUtil.dataRoot,
@@ -2640,14 +2638,6 @@ private[gateway] object PresenceRoutes:
       case req @ POST -> Root / "social" / "channels" / "weixin-ilink" / "scan-bind" / "begin" =>
         withAuth(req) {
           weixinScanBind.begin().flatMap(json => Ok(json))
-        }
-
-      case req @ POST -> Root / "social" / "channels" / "weixin-ilink" / "service" / "stop" =>
-        withAuth(req) {
-          nebflow.social.WeixinSidecarSupervisor.ProductionOps.stopOwned(PathUtil.dataRoot, Some(gatewayPort)).flatMap {
-            case Right(_) => Ok(Json.obj("ok" -> true.asJson))
-            case Left(reason) => Conflict(Json.obj("error" -> reason.asJson))
-          }
         }
 
       case req @ GET -> Root / "social" / "channels" / "weixin-ilink" / "scan-bind" / "status" =>

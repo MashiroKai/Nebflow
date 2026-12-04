@@ -3804,10 +3804,5 @@ export default {
   'externalOpen.err.fetchFailed': '拉取失败（对端返回错误或连接中断）。',
   'externalOpen.err.notFound': '这个路径下没有可读的普通文件。',
   'externalOpen.err.notAbsolute': '请给出绝对路径（以 / 开头，或 ~/ 开头）。',
-  'wxsvc.section': '微信服务',
-  'wxsvc.stop': '停止微信服务',
-  'wxsvc.stopping': '正在停止微信服务…',
-  'wxsvc.stopped': '微信服务已停止。重新扫码绑定时会自动启动。',
-  'wxsvc.failed': '停止失败',
 };
 

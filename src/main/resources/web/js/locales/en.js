@@ -3889,10 +3889,5 @@ export default {
   'externalOpen.err.fetchFailed': 'The fetch failed (the origin answered an error or the connection dropped).',
   'externalOpen.err.notFound': 'There is no readable regular file at this path.',
   'externalOpen.err.notAbsolute': 'Give an absolute path (starting with / or ~/).',
-  'wxsvc.section': 'Weixin service',
-  'wxsvc.stop': 'Stop Weixin service',
-  'wxsvc.stopping': 'Stopping Weixin service…',
-  'wxsvc.stopped': 'Weixin service stopped. It will start automatically on the next bind attempt.',
-  'wxsvc.failed': 'Could not stop service',
 };
 

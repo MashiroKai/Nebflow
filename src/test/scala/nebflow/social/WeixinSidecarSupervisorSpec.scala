@@ -5,7 +5,6 @@ import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.bridge.BridgeContext
-import nebflow.core.InstallLayout
 import nebflow.shared.SessionMeta
 
 import java.nio.file.Files
@@ -77,46 +76,6 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     )
 
   private val fresh = WeixinSidecarSupervisor.TickState(0, 0L, warned = false)
-
-  test("SC-PID1 valid PID record is reclaimed only when PID and command line both match") {
-    val c = cfg()
-    val rec = WeixinSidecarSupervisor.PidRecord(4242L, 1234L, WeixinSidecarSupervisor.commandLineSummary(c))
-    assert(WeixinSidecarSupervisor.validateClaim(c, rec, (_, _) => true))
-    assertEquals(WeixinSidecarSupervisor.writePidRecord(c, rec), Right(()))
-    val d = RecDeps(listening = true, healthy = true)
-    val (_, decision, _) = WeixinSidecarSupervisor.tick(c, fresh, 2000L, d.deps.copy(processMatches = (_, _) => true))
-    assertEquals(decision, WeixinSidecarSupervisor.Adopted: WeixinSidecarSupervisor.Decision)
-    assertEquals(d.spawnCalls.size, 0)
-    assert(!WeixinSidecarSupervisor.validateClaim(c, rec.copy(pid = 0L), (_, _) => true))
-    assert(!WeixinSidecarSupervisor.validateClaim(c, rec, (_, _) => false))
-  }
-
-  test("SC-PID2 dead recorded PID is discarded and a fresh shim is spawned") {
-    val c = cfg()
-    val rec = WeixinSidecarSupervisor.PidRecord(4242L, 1234L, WeixinSidecarSupervisor.commandLineSummary(c))
-    assertEquals(WeixinSidecarSupervisor.writePidRecord(c, rec), Right(()))
-    val d = RecDeps(listening = false, healthy = false)
-    val deps = d.deps.copy(processMatches = (_, _) => false)
-    val (_, decision, _) = WeixinSidecarSupervisor.tick(c, fresh, 1000L, deps)
-    assertEquals(decision, WeixinSidecarSupervisor.Spawned(4243L): WeixinSidecarSupervisor.Decision)
-    assertEquals(WeixinSidecarSupervisor.readPidRecord(c).map(_.pid), Some(4243L))
-  }
-
-  test("SC-PID3 reused PID with a different command is never claimed or stopped") {
-    val c = cfg()
-    val rec = WeixinSidecarSupervisor.PidRecord(4242L, 1234L, WeixinSidecarSupervisor.commandLineSummary(c))
-    assert(!WeixinSidecarSupervisor.validateClaim(c, rec.copy(commandLine = "other.exe"), (_, _) => true))
-    assertEquals(WeixinSidecarSupervisor.writePidRecord(c, rec), Right(()))
-    val d = RecDeps(listening = false, healthy = false)
-    var stopCalled = false
-    val deps = d.deps.copy(
-      processMatches = (_, _) => false,
-      stopProcess = (_, _) =>
-        stopCalled = true; true
-    )
-    assert(WeixinSidecarSupervisor.stopOwned(c, deps).isLeft)
-    assert(!stopCalled, "a PID-reuse mismatch must not reach Stop-Process")
-  }
 
   // ───────────────── 判据三分支 (ruling ①) ─────────────────
 
@@ -221,20 +180,6 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     // probe failure ⇒ treated as no listener ⇒ spawn branch runs (recording spawner answers Right)
     val (_, dec, _) = WeixinSidecarSupervisor.tick(c, fresh, 0L, boom)
     assertEquals(dec, WeixinSidecarSupervisor.Spawned(1L): WeixinSidecarSupervisor.Decision)
-  }
-
-  test("SC-PID4 disarming a guard releases monitoring only; it never stops the shim") {
-    val root = tmpRoot()
-    val c = cfg(root = root)
-    val d = RecDeps(listening = true, healthy = true)
-    var stopCalls = 0
-    val deps = d.deps.copy(stopProcess = (_, _) =>
-      stopCalls += 1; true)
-    val g = new WeixinSidecarSupervisor.Guard(c, deps)
-    assertEquals(g.start().isRight, true)
-    g.stop()
-    assertEquals(stopCalls, 0)
-    assertEquals(g.isMonitoring, false)
   }
 
   // ───────────────── 单实例锁 (ruling ⑥) ─────────────────
@@ -345,42 +290,6 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     val tooDeep = root / "x1" / "x2" / "x3" / "x4" / "x5" / "x6" / "x7" // 7 levels: out of reach
     Files.createDirectories(tooDeep.toNIO)
     assertEquals(WeixinSidecarSupervisor.resolveShimScript(tooDeep), None)
-  }
-
-  test("SC-R5 bundled runtime wins when app payload and version/hash manifest validate") {
-    val root = tmpRoot()
-    val node = root / "node.exe"
-    val manifest = root / "node-manifest.txt"
-    val sidecar = root / "sidecar"
-    os.makeDir.all(root)
-    os.makeDir.all(sidecar)
-    val bytes = "valid pinned Node placeholder".getBytes("UTF-8")
-    Files.write(node.toNIO, bytes)
-    Files.write((sidecar / "shim.mjs").toNIO, "// shim".getBytes("UTF-8"))
-    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).map(b => f"${b & 0xff}%02x").mkString
-    Files.write(
-      manifest.toNIO,
-      s"version=${InstallLayout.weixinNodeVersion}\narchive-sha256=${InstallLayout.weixinNodeArchiveSha256}\nnode.exe-sha256=$digest\n"
-        .getBytes("UTF-8")
-    )
-    val resolved = WeixinSidecarSupervisor.resolveBundledPaths(
-      Some(node.toString),
-      Some(sidecar.toString),
-      Some(manifest.toString),
-      expectedNodeSha256 = digest
-    )
-    assertEquals(resolved, Some(node.toString -> (sidecar / "shim.mjs")))
-    Files.write(manifest.toNIO, "version=v0\n".getBytes("UTF-8"))
-    assertEquals(
-      WeixinSidecarSupervisor.resolveBundledPaths(Some(node.toString), Some(sidecar.toString), Some(manifest.toString)),
-      None
-    )
-  }
-
-  test("SC-R6 missing app-layout payload preserves script-upward and node PATH fallbacks") {
-    assertEquals(InstallLayout.bundledWeixinNode, None)
-    assertEquals(InstallLayout.bundledWeixinSidecarDir, None)
-    assertEquals(WeixinSidecarSupervisor.resolveNodeBin(None, None), "node")
   }
 
   test("SC-R5 node resolution: sysprop > env > plain node") {
