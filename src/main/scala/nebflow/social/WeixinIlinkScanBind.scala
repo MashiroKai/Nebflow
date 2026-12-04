@@ -144,7 +144,7 @@ final class WeixinIlinkScanBind(
         case Right(LoginResult.Done(creds)) => persistAndFinish(scanId, creds)
         case Right(LoginResult.Failed(reason)) => fail(scanId, reason)
         case Left(e: LoginExpiredException) => fail(scanId, "expired", e)
-        case Left(e: SidecarUnreachableException) => fail(scanId, "sidecar_unreachable", e)
+        case Left(e: SidecarUnreachableException) => fail(scanId, s"sidecar_unreachable:${e.kind.wire}", e)
         case Left(e: InterruptedException) => IO.unit // cancelled mid-login
         case Left(e) => fail(scanId, "internal_error", e)
       }
@@ -306,9 +306,15 @@ object WeixinIlinkScanBind:
    */
   final case class WeixinCredentials(botToken: String, botId: String, userId: String)
 
-  /** Transport failures with our own vocabulary (never a side-car stack trace). */
-  final class SidecarUnreachableException(cause: Throwable)
-      extends RuntimeException("side-car control endpoint unreachable", cause)
+  /** Structured transport diagnosis; never includes secret material. */
+  enum SidecarFailureKind(val wire: String):
+    case RuntimeMissing extends SidecarFailureKind("runtime_missing")
+    case NotListening extends SidecarFailureKind("not_listening")
+    case Unreachable extends SidecarFailureKind("unreachable")
+
+  /** Transport failures with an actionable, non-secret diagnosis. */
+  final class SidecarUnreachableException(val kind: SidecarFailureKind, cause: Throwable)
+      extends RuntimeException(s"sidecar_unreachable:${kind.wire}", cause)
   final class LoginExpiredException extends RuntimeException("the login session expired")
 
   /**
@@ -316,6 +322,20 @@ object WeixinIlinkScanBind:
    * localhost endpoint.
    */
   val SidecarDefaultBase = "http://127.0.0.1:8787"
+
+  private def nodeRuntimeAvailable(): Boolean =
+    val executable = if System.getProperty("os.name", "").toLowerCase.contains("win") then "node.exe" else "node"
+    val process = new ProcessBuilder(executable, "--version").redirectErrorStream(true).start()
+    try process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS) && process.exitValue() == 0
+    finally if process.isAlive then process.destroyForcibly()
+
+  private def sidecarPortListening(port: Int): Boolean =
+    val socket = new java.net.Socket()
+    try
+      socket.connect(new java.net.InetSocketAddress("127.0.0.1", port), 500)
+      true
+    catch case _: java.io.IOException => false
+    finally socket.close()
 
   /** The side-car poll cadence and the overall login budget. */
   val PollIntervalMs = 2000L
@@ -330,10 +350,12 @@ object WeixinIlinkScanBind:
    * budget in [[LoginExpiredException]].
    */
   def sidecarLogin(root: os.Path): LoginFn =
-    opts => driveLogin(sidecarBase(root).stripSuffix("/"), opts)
+    opts =>
+      val base = sidecarBase(root).stripSuffix("/")
+      driveLogin(base, root, java.net.URI.create(base).getPort, opts)
 
   /** The blocking sidecar poll loop. */
-  private def driveLogin(base: String, opts: LoginOptions): LoginResult =
+  private def driveLogin(base: String, root: os.Path, port: Int, opts: LoginOptions): LoginResult =
     // 统一出站网络层（阶段 3 第二批，2026-12-02）：`HttpClient.newHttpClient()` 构造点
     // 进层——`HttpFaces.bareClient(JdkDefault)` 逐字承接（newHttpClient()＝
     // newBuilder().build()；JdkDefault 形不调 `.proxy()` ⇒ 同一 JDK 缺省选择器语义；
@@ -357,8 +379,13 @@ object WeixinIlinkScanBind:
           // port, HttpConnectTimeoutException on a hung side-car); without
           // this wrap it fell through to loginFiber's generic arm and the
           // card reported "internal_error" for a plainly absent side-car.
-          case e: java.io.IOException => throw SidecarUnreachableException(e)
-      if resp.statusCode() / 100 != 2 then throw SidecarUnreachableException(null)
+          case e: java.io.IOException =>
+            val kind =
+              if !nodeRuntimeAvailable() then SidecarFailureKind.RuntimeMissing
+              else if !sidecarPortListening(port) then SidecarFailureKind.NotListening
+              else SidecarFailureKind.Unreachable
+            throw SidecarUnreachableException(kind, e)
+      if resp.statusCode() / 100 != 2 then throw SidecarUnreachableException(SidecarFailureKind.Unreachable, null)
       io.circe.parser.parse(resp.body()).getOrElse(Json.obj())
     end get
     // begin: the side-car may answer with the first QR already.

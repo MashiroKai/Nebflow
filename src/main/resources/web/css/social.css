@@ -325,6 +325,7 @@
   justify-content: center;
   min-height: 200px;
 }
+.social-scan-qr:empty:has(~ [data-scan-status]:not(:empty)) { min-height: 0; }
 .social-scan-canvas {
   display: block;
   width: 200px;
