@@ -76,7 +76,7 @@ const EXPAND_AT = 4;
  * @typedef {{
  *   pageId: string, dock: HTMLElement, bar: HTMLElement, input: HTMLInputElement,
  *   clear: HTMLButtonElement, scopeRow: HTMLElement|null, status: HTMLElement|null,
- *   results: HTMLElement|null, note: HTMLElement|null,
+ *   results: HTMLElement|null, note: HTMLElement|null, disposeCollapse: (() => void)|null,
  * }} SearchBar
  */
 
@@ -230,7 +230,7 @@ function ensureBar(pageId) {
   /** @type {SearchBar} */
   const bar = {
     pageId, dock, bar: parts.row, input: parts.input, clear: parts.clear,
-    scopeRow: null, status: null, results: null, note: null,
+    scopeRow: null, status: null, results: null, note: null, disposeCollapse: null,
   };
   if (pageId === 'messages') Object.assign(bar, fillMessagesBar(dock, parts));
   else fillContactsBar(dock, parts);
