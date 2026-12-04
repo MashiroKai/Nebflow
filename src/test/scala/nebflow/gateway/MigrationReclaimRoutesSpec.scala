@@ -115,8 +115,18 @@ class MigrationReclaimRoutesSpec extends CatsEffectSuite:
         (stPrev, jPrev) <- postJson(routes, "/migration/reclaim/preview", Json.obj())
         _ = assertEquals(stPrev, Status.Ok)
         token = jPrev.hcursor.get[String]("confirmToken").toOption.getOrElse(fail("missing confirmToken"))
-        willNames = jPrev.hcursor.downField("willReclaim").as[List[Json]].toOption.get.flatMap(_.hcursor.get[String]("name").toOption)
-        skipNames = jPrev.hcursor.downField("protectedSkipped").as[List[Json]].toOption.get.flatMap(_.hcursor.get[String]("name").toOption)
+        willNames = jPrev.hcursor
+          .downField("willReclaim")
+          .as[List[Json]]
+          .toOption
+          .get
+          .flatMap(_.hcursor.get[String]("name").toOption)
+        skipNames = jPrev.hcursor
+          .downField("protectedSkipped")
+          .as[List[Json]]
+          .toOption
+          .get
+          .flatMap(_.hcursor.get[String]("name").toOption)
         _ = assertEquals(willNames, List("alpha"))
         _ = assertEquals(skipNames, List("remote-beta"))
 
@@ -127,7 +137,10 @@ class MigrationReclaimRoutesSpec extends CatsEffectSuite:
         backupId = jExec.hcursor.get[String]("backupId").toOption.getOrElse(fail("missing backupId"))
         _ = assertEquals(os.read(dataRoot / "projects" / "remote-beta" / "project.json"), remoteOriginal)
         _ = assertEquals(
-          io.circe.parser.parse(os.read(dataRoot / "projects" / "alpha" / "project.json")).toOption.flatMap(_.hcursor.get[String]("device").toOption),
+          io.circe.parser
+            .parse(os.read(dataRoot / "projects" / "alpha" / "project.json"))
+            .toOption
+            .flatMap(_.hcursor.get[String]("device").toOption),
           Some(SelfId)
         )
 

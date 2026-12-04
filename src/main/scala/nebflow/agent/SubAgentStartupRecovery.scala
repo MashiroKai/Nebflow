@@ -1390,7 +1390,10 @@ object SubAgentStartupRecovery:
       ids = invalidated.flatten
       _ <-
         if ids.isEmpty then IO.unit
-        else logger.warn(s"[startup-recovery] ${ids.size} recovered delegate(s) failed due to invalid project binding: ${ids.mkString(", ")}")
+        else
+          logger.warn(
+            s"[startup-recovery] ${ids.size} recovered delegate(s) failed due to invalid project binding: ${ids.mkString(", ")}"
+          )
     yield ids
 
   /**
@@ -1425,7 +1428,9 @@ object SubAgentStartupRecovery:
         else
           SessionLiveness.alive(resources, targetSid).handleErrorWith(_ => IO.pure(false)).flatMap {
             case false =>
-              logger.warn(s"[startup-recovery] binding-invalid notify skipped for ${task.taskId}: root '$targetSid' not alive")
+              logger.warn(
+                s"[startup-recovery] binding-invalid notify skipped for ${task.taskId}: root '$targetSid' not alive"
+              )
             case true =>
               MailboxProducer
                 .deliver(

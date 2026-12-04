@@ -573,8 +573,7 @@ object HostMigrationApply:
             s"[reclaim] skipped '${s.name}': explicit remote origin=${s.originDevice.getOrElse("")} (not overwritten)"
           )
       }
-      if preview.willReclaim.isEmpty then
-        ReclaimResult(Nil, preview.protectedSkipped, None, None)
+      if preview.willReclaim.isEmpty then ReclaimResult(Nil, preview.protectedSkipped, None, None)
       else
         val stamp = backupStamp
           .map(_.trim)
@@ -608,16 +607,13 @@ object HostMigrationApply:
         ReclaimResult(reclaimed.toList, preview.protectedSkipped, Some(stamp), Some(backupDir))
     }
 
-  /**
-   * 按备份批次还原 `project.json`（撤销认领）。
-   */
+  /** 按备份批次还原 `project.json`（撤销认领）。 */
   def undoReclaimLocalProjects(
     dataRoot: os.Path,
     backupId: String
   ): Either[String, UndoReclaimResult] =
     val cleanId = Option(backupId).getOrElse("").trim
-    if cleanId.isEmpty || !cleanId.matches("[A-Za-z0-9._-]+") then
-      Left("Invalid backupId")
+    if cleanId.isEmpty || !cleanId.matches("[A-Za-z0-9._-]+") then Left("Invalid backupId")
     else
       val backupDir = dataRoot / "backups" / "reclaim" / cleanId
       if !os.isDir(backupDir) then Left(s"Backup not found: $cleanId")
@@ -664,7 +660,8 @@ object HostMigrationApply:
         if os.isFile(pj) then
           io.circe.parser.parse(os.read(pj)).toOption.foreach { json =>
             val curDev = json.hcursor.get[String]("device").toOption.map(_.trim).getOrElse("")
-            val originDevOpt = json.hcursor.downField("origin").get[String]("device").toOption.map(_.trim).filter(_.nonEmpty)
+            val originDevOpt =
+              json.hcursor.downField("origin").get[String]("device").toOption.map(_.trim).filter(_.nonEmpty)
             val hasThirdPartyOrigin = originDevOpt.exists { od =>
               !ProjectOrigin.isSelfLiteral(od) &&
               !sourceDeviceId.exists(_.equalsIgnoreCase(od)) &&
