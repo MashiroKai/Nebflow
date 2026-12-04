@@ -1499,6 +1499,13 @@ html[data-theme="dark"] {
   aspect-ratio: 11 / 14;
   flex-shrink: 0;
   touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ds-media-stack__view img {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 /* 展开列容器（逐张 own-ratio：宽度同卡脸档，纵向自然高）。 */
 .ds-media-stack__expand {

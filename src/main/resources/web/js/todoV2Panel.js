@@ -3,6 +3,7 @@
 import { todoStore } from './todoStore.js';
 import { toggleHTML } from './toggle.js';
 import { setHtmlTree } from './dom.js';
+import { createFab } from './components/createFab.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
 
 const ICON_TRASH = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`;
@@ -236,22 +237,26 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
             <div class="v2-title-left">
               <h2 class="v2-h2">自动任务</h2>
             </div>
-            ${!autoForm ? '<button type="button" class="v2-top-create-btn" data-auto="new">+ 新建</button>' : ''}
           </div>
         </div>
       `
-      : (!autoForm && mobileMode
-        ? `<div class="v2-auto-toolbar"><button type="button" class="v2-top-create-btn" data-auto="new">+ 新建</button></div>`
-        : '');
+      : '';
 
     setHtmlTree(container, `
-      <div class="v2-shell v2-auto-shell">
+      <div class="v2-shell v2-auto-shell${mobileMode ? ' is-mobile' : ''}">
         ${headerHtml}
-        <div class="v2-scroll v2-auto-scroll">
+        <div class="v2-scroll v2-auto-scroll ${!showHeader ? 'has-fab' : ''}">
           ${bodyHtml}
         </div>
       </div>
     `);
+    if (!autoForm) {
+      container.querySelector('.v2-auto-scroll')?.appendChild(createFab({
+        label: '新建自动任务',
+        className: 'auto-task-fab',
+        onClick: openCreate,
+      }));
+    }
 
     const contentInput = container.querySelector('#v2-auto-content');
     const whenInput = container.querySelector('#v2-auto-when');
