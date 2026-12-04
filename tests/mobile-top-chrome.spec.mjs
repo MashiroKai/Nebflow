@@ -15,7 +15,7 @@
 // 退出码：0 = 绿；1 = 红；2 = 环境跳过（CI 下算红）。
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { loadPlaywright, launchBrowser, createSession, settle } from '../scripts/lib/visual-harness.mjs';
+import { loadPlaywright, launchBrowser, createSession } from '../scripts/lib/visual-harness.mjs';
 
 const args = process.argv.slice(2);
 const subsetArg = (args.find((a) => a.startsWith('--subset=')) || '').slice(9);
@@ -28,6 +28,24 @@ const skip = (msg) => {
   if (isCI()) { console.error(`mobile-top-chrome: FAIL (CI): ${msg}`); process.exit(1); }
   console.error(`mobile-top-chrome: SKIP: ${msg}`);
   process.exit(2);
+};
+
+/**
+ * 逐级推页：每一级等上一级真正 `.live` 再推下一级（门禁修稳 #4022）。
+ *
+ * 原形态 `setTimeout(() => nav.pushPage(x), 80)` = 「赌 80ms 够用」：整档尾端负载高时
+ * 上一级还没上屏就推下一级，导航控制器丢帧/排队，随后 10s 的 waitForSelector 必然超时
+ * （mobile-top-chrome 旧红 12 项的主形态）。这里把「何时可以推下一级」变成可观测条件
+ * ——`live` 由 navController 在目标页成为栈顶时挂上（navController.js:2422-2423）。
+ */
+const pushPages = async (page, ...ids) => {
+  for (const id of ids) {
+    await page.evaluate(async (p) => {
+      const nav = await import('/js/mobile/navController.js');
+      nav.pushPage(p);
+    }, id);
+    await page.waitForSelector(`.mobile-page[data-page="${id}"].live`, { timeout: 10000 });
+  }
 };
 
 let mod;
@@ -174,10 +192,8 @@ const SCENARIOS = [
       await page.evaluate(async () => {
         const nav = await import('/js/mobile/navController.js');
         nav.dockTo('workbench');
-        nav.pushPage('settings');
-        setTimeout(() => nav.pushPage('settings-stt'), 80);
       });
-      await page.waitForSelector('.mobile-page[data-page="settings-stt"].live', { timeout: 10000 });
+      await pushPages(page, 'settings', 'settings-stt');
     },
   },
   {
@@ -189,10 +205,8 @@ const SCENARIOS = [
       await page.evaluate(async () => {
         const nav = await import('/js/mobile/navController.js');
         nav.dockTo('workbench');
-        nav.pushPage('settings');
-        setTimeout(() => nav.pushPage('settings-ttl'), 80);
       });
-      await page.waitForSelector('.mobile-page[data-page="settings-ttl"].live', { timeout: 10000 });
+      await pushPages(page, 'settings', 'settings-ttl');
     },
   },
   {
@@ -208,7 +222,22 @@ const SCENARIOS = [
         openFavoritesPage();
       });
       await page.waitForSelector('#canvas-fav-page', { timeout: 10000 });
-      await settle(page, 200);
+      // 条件等待「展开态已落定」（顶栏 opacity=0 且 pe=none + 搜索条已到 y=18）：
+      // 原形态固定 settle 200ms 是赌 CSS 过渡时长，负载高时读到的是中间态（门禁修稳 #4022）。
+      // 超时后不吞错——下面的断言会用实测值报出具体差异。
+      await page
+        .waitForFunction(
+          () => {
+            const hdr = document.querySelector('#canvas-fav-page .mobile-page-header');
+            const bar = document.querySelector('#canvas-fav-page .mh-search-bar');
+            if (!hdr || !bar) return false;
+            const hs = getComputedStyle(hdr);
+            return hs.opacity === '0' && hs.pointerEvents === 'none' && Math.abs(bar.getBoundingClientRect().top - 18) <= 1;
+          },
+          undefined,
+          { timeout: 10000 },
+        )
+        .catch(() => {});
       const expanded = await page.evaluate(() => {
         const hdr = document.querySelector('#canvas-fav-page .mobile-page-header');
         const bar = document.querySelector('#canvas-fav-page .mh-search-bar');
@@ -313,9 +342,18 @@ const SCENARIOS = [
       await page.evaluate(async () => {
         const nav = await import('/js/mobile/navController.js');
         nav.dockTo('messages');
-        const { initMessages, openConversation } = await import('/js/messages.js');
+        const { initMessages, openConversation, conversationSnapshot } = await import('/js/messages.js');
         initMessages();
-        await new Promise((r) => setTimeout(r, 250));
+        // 条件等待群会话落库：原形态用固定 250ms 赌 /api/friends 往返；会话还没进
+        // `conversations` 时 openConversation 会**静默 return**，随后 10s 选择器等不到东西
+        // （门禁修稳 #4022）。
+        const until = async (pred, ms = 10000) => {
+          const end = Date.now() + ms;
+          while (Date.now() < end) { if (pred()) return true; await new Promise((r) => setTimeout(r, 25)); }
+          return false;
+        };
+        if (!(await until(() => conversationSnapshot().some((c) => c.conversationId === 'grp:g1'))))
+          throw new Error('group conversation grp:g1 never appeared');
         await openConversation('grp:g1');
       });
       await page.waitForSelector('.mobile-page[data-page="conversation"].live .mh-sess-head', { timeout: 10000 });
@@ -407,12 +445,7 @@ const SCENARIOS = [
     id: 'todo-apple-list',
     left: '.mobile-page[data-page="todo-apple-list"].live .mobile-back-btn',
     open: async (page) => {
-      await page.evaluate(async () => {
-        const nav = await import('/js/mobile/navController.js');
-        nav.pushPage('tasks');
-        setTimeout(() => nav.pushPage('todo-apple-list'), 80);
-      });
-      await page.waitForSelector('.mobile-page[data-page="todo-apple-list"].live', { timeout: 10000 });
+      await pushPages(page, 'tasks', 'todo-apple-list');
     },
   },
   {
@@ -420,11 +453,7 @@ const SCENARIOS = [
     left: '.mobile-page[data-page="todo-apple-item"].live .mobile-back-btn',
     right: '.mobile-page[data-page="todo-apple-item"].live .ta-save',
     open: async (page) => {
-      await page.evaluate(async () => {
-        const nav = await import('/js/mobile/navController.js');
-        nav.pushPage('tasks');
-        setTimeout(() => nav.pushPage('todo-apple-item'), 80);
-      });
+      await pushPages(page, 'tasks', 'todo-apple-item');
       await page.waitForSelector('.mobile-page[data-page="todo-apple-item"].live .ta-save', { timeout: 10000 });
     },
   },
@@ -432,11 +461,7 @@ const SCENARIOS = [
     id: 'todo-quick-decision',
     left: '.mobile-page[data-page="todo-quick-decision"].live .mobile-back-btn',
     open: async (page) => {
-      await page.evaluate(async () => {
-        const nav = await import('/js/mobile/navController.js');
-        nav.pushPage('tasks');
-        setTimeout(() => nav.pushPage('todo-quick-decision'), 80);
-      });
+      await pushPages(page, 'tasks', 'todo-quick-decision');
       await page.waitForSelector('.mobile-page[data-page="todo-quick-decision"].live .v2-shell', { timeout: 10000 });
     },
   },
@@ -470,7 +495,16 @@ const SCENARIOS = [
         }));
         const nav = await import('/js/mobile/navController.js');
         nav.dockTo('canvas');
-        setTimeout(() => document.querySelector('.mf-cv-stack')?.click(), 150);
+        // 条件等待堆栈按钮出现再点（原形态 setTimeout 150ms 赌工具栏已渲染；
+        // 按钮未上屏时 `?.click()` 静默什么都不做 ⇒ 后面 10s 选择器超时）。
+        const until = async (pred, ms = 10000) => {
+          const end = Date.now() + ms;
+          while (Date.now() < end) { if (pred()) return true; await new Promise((r) => setTimeout(r, 25)); }
+          return false;
+        };
+        const btn = await until(() => document.querySelector('.mf-cv-stack'));
+        if (!btn) throw new Error('.mf-cv-stack never rendered');
+        document.querySelector('.mf-cv-stack').click();
       });
       await page.waitForSelector('.mf-stack-view:not([hidden])', { timeout: 10000 });
     },
@@ -680,7 +714,22 @@ try {
         try {
           await session.boot({ config: { llm: { providers: {} }, features: { friends: true } }, sessionId: 'top-chrome', messages: [] });
           await sc.open(session.page);
-          await settle(session.page, 200);
+          // 量几何前等「所有过渡/动画收尾 + 双帧」，不固定睡 200ms：固定时长既是随机红源
+          // （慢机上读到中间态），在 234 次机械重复里又是 ~47s 纯睡。无限动画（spinner）
+          // 用 1.5s 上限兜底，绝不把测量卡死。
+          await session.page.evaluate(
+            () =>
+              new Promise((resolve) => {
+                const settleFrames = () => requestAnimationFrame(() => requestAnimationFrame(resolve));
+                const running = document.getAnimations().filter((a) => a.playState === 'running');
+                if (!running.length) return settleFrames();
+                const cap = setTimeout(settleFrames, 1500);
+                Promise.all(running.map((a) => a.finished.catch(() => {}))).then(() => {
+                  clearTimeout(cap);
+                  settleFrames();
+                });
+              }),
+          );
           const m = await session.page.evaluate(MEASURE_CHROME, {
             left: sc.left || null, capsule: sc.capsule || null, right: sc.right || null, band: sc.band || null, forbidden: sc.forbidden || null, notif: sc.notif || null,
           });
