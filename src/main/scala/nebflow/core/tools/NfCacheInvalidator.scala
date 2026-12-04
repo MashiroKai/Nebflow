@@ -8,7 +8,7 @@ import io.circe.syntax.*
  * NfCacheInvalidator —— 引擎侧文件变更 ⇒ `nf-cache-invalidate {path}` WS 广播的
  * 单一发射点（M2 · 设计 v1 §6.1 事件失效腿）。
  *
- * 依赖方向纪律（shared ← core ← gateway）：core 的写路径工具（Write/Edit/MultiEdit）
+ * 依赖方向纪律（shared ← core ← gateway）：core 的写路径工具（Write/Edit）
  * 与 gateway 的文件操作 WS 面（createFile/deletePath/movePath/writeFile）是**变更事实
  * 的持有方**，但没有 gateway 的广播面 ⇒ 走既有「窄端口倒置」先例（core `EventSink` /
  * `MemoryChangeNotifier` 同族）：gateway 在装配期调 [[register]] 注入广播实现

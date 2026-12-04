@@ -16,7 +16,6 @@ import java.nio.file.Files
  * - §G.3-①：Root 工具清单 = §C.1 NebulaSet 逐项断言（buildToolList 层——
  *   LLM 实际收到的工具定义列表，未注册名自然缺席，比 allowedSet 更接近交付面）。
  * - dispatcher / general 固定集同层断言（§C.1 分发器行 / §C.4 七件）。
- * - MultiEdit 从 ToolRegistry 删除（§C.1：能力由 Edit replace_all 覆盖）；
  *   旧记忆记账工具已整体退役（govmemory 批 2026-09-25）：注册表零挂、一切身份
  *   声明无效、迁移指引表带 Edit/Write 直写口径；dream 准入例外条目仍在
  *   `AgentCore.DreamAdmittedTools` 集内，但其动作面承载（原记账工具 DREAM_APPEND_DENIED）
@@ -144,7 +143,7 @@ class AgentConvergenceSpec extends FunSuite:
     assert(delivered.contains("Edit"), "Nebula 含 Edit（2026-09-18 18:18 令恢复）")
 
   test(
-    "Nebula 清单含文件面六件（Read/Glob/Grep/Bash/Write/Edit 均在，2026-09-18 18:18 令）；零 NodeList、零 MultiEdit、零 Web 系、零旧体系三件、零 TeamTask/SubTask/NodeEdit/NodeCancel"
+    "Nebula 清单含文件面六件（Read/Glob/Grep/Bash/Write/Edit 均在，2026-09-18 18:18 令）；零 NodeList、零 Web 系、零旧体系三件、零 TeamTask/SubTask/NodeEdit/NodeCancel"
   ):
     val delivered = CoreProbe.toolList(mkDef("Nebula")).toSet
     // 2026-09-18 18:18 作者令：root 面恢复 Bash/Edit/Write/Glob/Grep（+既有的 Read
@@ -156,7 +155,6 @@ class AgentConvergenceSpec extends FunSuite:
     // 🔴 Bash/Write/Edit 已从下方 forbidden 集移出（2026-09-18 18:18 令恢复 ⇒ 在场
     // 合法，留在 forbidden 里 leaked 必红）——与上方在场锚同批同源。
     val forbidden = Set(
-      "MultiEdit",
       "NodeList", // NodeList（00:48 裁定摘除，dispatcher 面不受影响）
       // R2 反转（2026-09-12）："Mail" 从本集**摘除**——Mail 已翻案为唯一消息原语并进入
       // Nebula 面（−Task +Mail；史实 16→16 净 0；史实 2026-09-16 18:41 令后 −2 ⇒ 13）；
@@ -243,11 +241,10 @@ class AgentConvergenceSpec extends FunSuite:
 
   // ===== ToolRegistry 面变化 =====
 
-  test("MultiEdit is removed from ToolRegistry (class kept for spec/plugin reference)"):
-    assert(!ToolRegistry.TOOL_MAP.contains("MultiEdit"), "registry 不再挂 MultiEdit（移除=注册层不挂）")
+  test("MultiEdit is absent from the registered tool surface"):
+    assert(!ToolRegistry.TOOL_MAP.contains("MultiEdit"))
     assert(!ToolRegistry.builtinToolNames.contains("MultiEdit"))
     assert(!ToolRegistry.ALL_TOOLS.exists(_.name == "MultiEdit"))
-    // 类保留：Edit 共享编辑内核仍在（EditToolSpec/MultiEditToolSpec 编译即证）
 
   test("MemoryNote / TaskList 已注销（govmemory 批 2026-09-25 裁定）——一切身份声明不授能；dream 的 MemoryNote 豁免保留在剥离函数但无执行面"):
     // P1-3 归因修正（2026-10-03）：本条**基线既有红**（两树同红，根因 = 原断言
