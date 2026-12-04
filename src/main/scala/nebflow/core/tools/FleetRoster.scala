@@ -171,7 +171,11 @@ object FleetRoster:
     val base =
       s"${p.deviceName} (${shortId(p.deviceId)}) [$state · ${p.platform}]${descSegment(p.userDescription)}${capsSegment(p.capabilities)}"
     // 画像摘要 + 回拉约定提示沿既有渲染面（DeviceProfileSpec 钉住的两函数，禁改）。
-    base + DeviceProfile.renderSummary(p, profiles, now) + DeviceProfile.renderCaptureHint(p, profiles)
+    // #4017 Slice 2 (4c)：在线且尚未探测的 peer 显式标 `unprobed`，避免误以为与本机同构。
+    val summary =
+      if fresh && !profiles.contains(p.deviceId) then " [profile: unprobed]"
+      else DeviceProfile.renderSummary(p, profiles, now)
+    base + summary + DeviceProfile.renderCaptureHint(p, profiles)
 
   private def offlineRow(k: KnownOffline): String =
     val platform = if k.platform.trim.isEmpty then "" else s" · ${k.platform.trim}"

@@ -289,4 +289,28 @@ class FleetRosterSpec extends FunSuite:
     )
     assertEquals(rows.map(_.deviceName), List("PairOne", "id-2"))
 
+  // ── #4017 Slice 2 (4c)：未探测在线设备显式标 unprobed ──────────────
+
+  test("render: unprobed online peer carries [profile: unprobed]; offline unprobed peer does not"):
+    val offlineMac = mac.copy(
+      deviceId = "dd8cfd22-0000-0000-0000-000000000099",
+      deviceName = "OfflineMac",
+      lastSeen = now - 10 * 60 * 1000L
+    )
+    val out = FleetRoster.render(
+      Some(local),
+      List(mac, offlineMac),
+      Nil,
+      Map.empty,
+      now,
+      enforce = false,
+      peerFresh = (peer, ts) => NeblinkService.isPeerOnline(peer, ts, 45),
+      directConnected = _ => true
+    )
+    val lines = out.linesIterator.toList
+    val onlineRow = lines.find(_.contains("Mac (dd8cfd22)")).get
+    val offlineRow = lines.find(_.contains("OfflineMac")).get
+    assert(onlineRow.contains("[profile: unprobed]"), onlineRow)
+    assert(!offlineRow.contains("unprobed"), offlineRow)
+
 end FleetRosterSpec

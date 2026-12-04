@@ -2295,6 +2295,23 @@ object GatewayMain extends IOApp:
                                                           s"[fleet] peerListChanged broadcast failed: ${e.getMessage}"
                                                         )
                                                     ) *>
+                                                    (IO(nebflow.core.tools.RemoteExecutor.current).flatMap {
+                                                      case None => IO.unit
+                                                      case Some(exec) =>
+                                                        for
+                                                          ps <- neblinkService.peers
+                                                          intervalSec <- neblinkService.syncIntervalSec
+                                                          now = System.currentTimeMillis()
+                                                          _ <- exec.warmupProfiles(
+                                                            ps,
+                                                            p =>
+                                                              nebflow.neblink.core.NeblinkService
+                                                                .isPeerOnline(p, now, intervalSec)
+                                                          )
+                                                        yield ()
+                                                    }).handleErrorWith(e =>
+                                                      logger.warn(s"[device-profile] warmup failed: ${e.getMessage}")
+                                                    ) *>
                                                     // 🔴 晚绑定必须**每次事件现读**：`.get()` 是纯 Option 读，
                                                     // 写在回调构造处会被**求值一次**（此处协调器还没建：fleetUpdateRef
                                                     // 在下方 Dropbox 段之后才 set ⇒ fold 恒走 IO.unit ⇒ 哨兵腿注册即死）。

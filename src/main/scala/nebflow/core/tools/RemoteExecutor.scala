@@ -681,6 +681,16 @@ class RemoteExecutor(
 
   end ensureProfile
 
+  /**
+   * Peer 上线/握手后异步预热画像（#4017 Slice 2 / 4c）：
+   * 仅对在线 peer 派发后台 fiber（`.start`），不阻塞连接与回调；
+   * 复用 `ensureProfile`（内置 `probeInFlight` 去重 + `ProbeTimeout = 20s` + 负条目退避）。
+   */
+  def warmupProfiles(peers: List[PeerInfo], isOnline: PeerInfo => Boolean): IO[Unit] =
+    peers.filter(isOnline).foldLeft(IO.unit) { (acc, peer) =>
+      acc *> ensureProfile(peer).attempt.void.start.void
+    }
+
   /** ⑤ 改写决策（下发前）。仅 Bash、仅画像确证 MSYS、仅白名单形态；默认关。 */
   private def prepareBashParams(
     toolName: String,
