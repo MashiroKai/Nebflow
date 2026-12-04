@@ -1,6 +1,7 @@
 package nebflow.social
 
 import cats.effect.IO
+import nebflow.core.InstallLayout
 import nebflow.shared.NebflowLogger
 
 import java.nio.channels.FileChannel
@@ -216,7 +217,9 @@ object WeixinSidecarSupervisor:
     healthProbe: HealthProbe,
     spawner: Spawner,
     clock: Clock,
-    sleeper: Sleeper
+    sleeper: Sleeper,
+    processMatches: (Config, PidRecord) => Boolean = liveProcessMatches,
+    stopProcess: (Config, PidRecord) => Boolean = liveStopProcess
   )
 
   /**
@@ -235,14 +238,49 @@ object WeixinSidecarSupervisor:
    * decision and ONE log line to emit (None = silent tick; zero secret: the
    * lines carry ports and paths only).
    */
+  final case class PidRecord(pid: Long, startedAtMillis: Long, commandLine: String)
+
+  def pidFile(cfg: Config): os.Path = cfg.home / "tmp" / s"weixin-sidecar-${cfg.port}.pid.json"
+
+  def writePidRecord(cfg: Config, record: PidRecord): Either[String, Unit] =
+    try
+      os.makeDir.all(cfg.home / "tmp")
+      val json = io.circe.Json.obj(
+        "pid" -> io.circe.Json.fromLong(record.pid),
+        "startedAtMillis" -> io.circe.Json.fromLong(record.startedAtMillis),
+        "commandLine" -> io.circe.Json.fromString(record.commandLine)
+      )
+      os.write.over(pidFile(cfg), json.spaces2)
+      Right(())
+    catch case e: Exception => Left(s"pid record write failed (${e.getClass.getSimpleName})")
+
+  def readPidRecord(cfg: Config): Option[PidRecord] =
+    try
+      val j = io.circe.parser.parse(os.read(pidFile(cfg))).toOption.get
+      Some(PidRecord(
+        j.hcursor.get[Long]("pid").toOption.get,
+        j.hcursor.get[Long]("startedAtMillis").toOption.get,
+        j.hcursor.get[String]("commandLine").toOption.get
+      ))
+    catch case _: Exception => None
+
+  def commandLineSummary(cfg: Config): String = s"${cfg.nodeBin} ${cfg.shimScript} --port ${cfg.port}"
+
   def tick(cfg: Config, st: TickState, now: Long, deps: Deps): (TickState, Decision, Option[String]) =
+    val recorded = readPidRecord(cfg)
+    val owned = recorded.filter(r => validateClaim(cfg, r, deps.processMatches))
+    if recorded.nonEmpty && owned.isEmpty then
+      try os.remove(pidFile(cfg)) catch { case _: Exception => () }
     val listening =
       try deps.portProbe(cfg.port)
       catch { case e: Throwable => logContainment("port probe", e); false }
     val healthy = listening &&
       (try deps.healthProbe(cfg.port)
        catch { case e: Throwable => logContainment("health probe", e); false })
-    decide(listening, healthy) match
+    if owned.nonEmpty && healthy then
+      val rec = owned.get
+      (TickState(0, 0L, warned = false), Adopted, Some(s"pid ${rec.pid} command verified and healthy — adopted shim"))
+    else decide(listening, healthy) match
       case Adopted =>
         // adopt-first, never spawn; a healthy reset clears the backoff debt
         val line = Some(s"port ${cfg.port} healthy — adopted the in-service shim, monitoring (no spawn)")
@@ -263,15 +301,54 @@ object WeixinSidecarSupervisor:
           val next = TickState(attemptNext, nextAt, warned = false)
           spawnResult match
             case Right(pid) =>
-              (next, Spawned(pid), Some(s"no listener on port ${cfg.port} — spawned shim (node ${cfg.nodeBin} ${cfg.shimScript}), pid=$pid, next cycle not before +${backoffDelay(attemptNext).toMillis}ms"))
+              val record = PidRecord(pid, now, commandLineSummary(cfg))
+              writePidRecord(cfg, record) match
+                case Left(reason) =>
+                  (next, SpawnFailed(reason), Some(s"shim spawned pid=$pid but $reason"))
+                case Right(_) =>
+                  (next, Spawned(pid), Some(s"no listener on port ${cfg.port} — spawned shim pid=$pid and recorded ownership, next cycle not before +${backoffDelay(attemptNext).toMillis}ms"))
             case Left(reason) =>
               (next, SpawnFailed(reason), Some(s"spawn for port ${cfg.port} failed ($reason) — retry after +${backoffDelay(attemptNext).toMillis}ms"))
       // unreachable by construction: [[decide]] yields only the three branches
       // above; these two arm values are produced by the spawn arm itself.
       case d @ (Spawned(_) | SpawnFailed(_)) => (st, d, None)
 
+  def validateClaim(
+    cfg: Config,
+    record: PidRecord,
+    processMatches: (Config, PidRecord) => Boolean
+  ): Boolean =
+    record.pid > 0 && record.commandLine == commandLineSummary(cfg) && processMatches(cfg, record)
+
   private def logContainment(what: String, e: Throwable): Unit =
     logger.warnSync(s"sidecar supervisor: $what failed (${e.getClass.getSimpleName}) — contained")
+
+  def stopOwned(cfg: Config, deps: Deps): Either[String, Unit] =
+    readPidRecord(cfg) match
+      case None => Right(())
+      case Some(record) if !validateClaim(cfg, record, deps.processMatches) =>
+        try os.remove(pidFile(cfg)) catch { case _: Exception => () }
+        Left("recorded PID no longer matches the sidecar command; refused to stop")
+      case Some(record) if deps.stopProcess(cfg, record) =>
+        try os.remove(pidFile(cfg)) catch { case _: Exception => () }
+        Right(())
+      case Some(_) => Left("PID-verified sidecar stop failed")
+
+  private def powershellExit(script: String): Boolean =
+    Try(new ProcessBuilder("powershell", "-NoProfile", "-Command", script).start().waitFor() == 0).getOrElse(false)
+
+  private def liveProcessMatches(cfg: Config, record: PidRecord): Boolean =
+    if !sys.props.getOrElse("os.name", "").toLowerCase.contains("win") then false
+    else
+      val encoded = java.util.Base64.getEncoder.encodeToString(cfg.shimScript.toString.getBytes("UTF-8"))
+      val ps = s"$$p = Get-CimInstance Win32_Process -Filter 'ProcessId = ${record.pid}'; $$needle = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$encoded')); if ($$p -and $$p.Name -match '^node(\\.exe)?$$' -and $$p.CommandLine.Contains($$needle) -and $$p.CommandLine.Contains('--port ${cfg.port}')) { exit 0 } else { exit 1 }"
+      powershellExit(ps)
+
+  private def liveStopProcess(cfg: Config, record: PidRecord): Boolean =
+    if !liveProcessMatches(cfg, record) then false
+    else
+      val ps = s"$$p = Get-CimInstance Win32_Process -Filter 'ProcessId = ${record.pid}'; if ($$p -and $$p.Name -match '^node(\\.exe)?$$') { Stop-Process -Id ${record.pid} -ErrorAction Stop; exit 0 } else { exit 1 }"
+      powershellExit(ps)
 
   // ───────────────── the single-instance lock (ruling ⑥) ─────────────────
 
@@ -322,7 +399,7 @@ object WeixinSidecarSupervisor:
    * flag, joins the thread briefly and releases the lock; the SHIM IS NEVER
    * TOUCHED — there is no kill seam on this class.
    */
-  final class Guard private[social] (cfg: Config, deps: Deps):
+  final class Guard private[social] (private[social] val cfg: Config, deps: Deps):
     private val stopped = new AtomicBoolean(false)
     private val state = new AtomicReference(TickState(0, 0L, warned = false))
     private var lock: Option[LockHandle] = None
@@ -391,11 +468,67 @@ object WeixinSidecarSupervisor:
         .find(os.exists)
     }.nextOption()
 
+  private[social] def validBundledNode(
+    path: String,
+    manifestPath: Option[String] = InstallLayout.bundledWeixinNodeManifest,
+    expectedVersion: String = InstallLayout.weixinNodeVersion,
+    expectedArchiveSha256: String = InstallLayout.weixinNodeArchiveSha256,
+    expectedNodeSha256: String = InstallLayout.weixinNodeSha256
+  ): Boolean =
+    val node = new java.io.File(path)
+    val manifestFile = manifestPath.map(new java.io.File(_))
+    if !node.isFile || (InstallLayout.isWindows && !node.canExecute) || manifestFile.forall(!_.isFile) then false
+    else
+      Try {
+        val entries = scala.io.Source.fromFile(manifestFile.get, "UTF-8")
+        try
+          val values = entries.getLines().flatMap { line =>
+            line.split("=", 2) match
+              case Array(k, v) => Some(k -> v)
+              case _           => None
+          }.toMap
+          val digest = java.security.MessageDigest.getInstance("SHA-256")
+          val in = new java.io.FileInputStream(node)
+          try
+            val buf = new Array[Byte](65536)
+            var n = in.read(buf)
+            while n >= 0 do
+              if n > 0 then digest.update(buf, 0, n)
+              n = in.read(buf)
+          finally in.close()
+          val actual = digest.digest().map(b => f"${b & 0xff}%02x").mkString
+          values.get("version").contains(expectedVersion) &&
+          values.get("archive-sha256").contains(expectedArchiveSha256) &&
+          values.get("node.exe-sha256").contains(expectedNodeSha256) && actual == expectedNodeSha256
+        finally entries.close()
+      }.getOrElse(false)
+
   /**
-   * Node executable resolution: explicit system property, then the
-   * `WEIXIN_SIDECAR_NODE` env override, then plain `node` (PATH — the same
-   * convention as `WebPageShot.NodePlaywright`'s default).
+   * Runtime paths are validated before use. A missing/mismatched bundled
+   * payload logs an audit warning and preserves the historical fallback.
    */
+  private[social] def resolveBundledPaths(
+    node: Option[String],
+    sidecarDir: Option[String],
+    manifest: Option[String],
+    expectedNodeSha256: String = InstallLayout.weixinNodeSha256
+  ): Option[(String, os.Path)] =
+    (node, sidecarDir) match
+      case (Some(n), Some(d)) if validBundledNode(n, manifest, expectedNodeSha256 = expectedNodeSha256) && new java.io.File(d, "shim.mjs").isFile =>
+        Some(n -> (os.Path(d) / "shim.mjs"))
+      case (Some(_), _) | (_, Some(_)) =>
+        logger.warnSync("sidecar supervisor: bundled Node/sidecar payload failed manifest validation or is incomplete; falling back to PATH/upward lookup")
+        None
+      case _ => None
+
+  def resolveBundledRuntime: Option[(String, os.Path)] =
+    resolveBundledPaths(
+      InstallLayout.bundledWeixinNode,
+      InstallLayout.bundledWeixinSidecarDir,
+      InstallLayout.bundledWeixinNodeManifest
+    )
+
+  /** Node executable resolution: explicit system property, env override, then PATH. */
   def resolveNodeBin(nodeProp: Option[String], nodeEnv: Option[String]): String =
     nodeProp.map(_.trim).filter(_.nonEmpty)
       .orElse(nodeEnv.map(_.trim).filter(_.nonEmpty))
@@ -430,18 +563,20 @@ object WeixinSidecarSupervisor:
       gatewayPortOverride
         .orElse(gatewayPortProp.flatMap(p => Try(p.trim.toInt).toOption.filter(_ > 0)))
         .map { gw =>
-          resolveShimScript(scriptStarts*) match
+          val bundled = resolveBundledRuntime
+          val script = bundled.map(_._2).orElse(resolveShimScript(scriptStarts*))
+          script match
             case None =>
               Left(s"shim script tools/weixin-sidecar/shim.mjs not discoverable from ${scriptStarts.mkString(", ")} — standing down")
-            case Some(script) =>
+            case Some(resolvedScript) =>
               Right(
                 Config(
                   port = port,
                   gatewayPort = gw,
                   tokenFile = WeixinIngressToken.path(root),
                   home = root,
-                  nodeBin = resolveNodeBin(nodeProp, nodeEnv),
-                  shimScript = script,
+                  nodeBin = bundled.map(_._1).getOrElse(resolveNodeBin(nodeProp, nodeEnv)),
+                  shimScript = resolvedScript,
                   logDir = root / "logs" / "weixin-sidecar",
                   stateDirOverride = stateDirProp.orElse(stateDirEnv).map(_.trim).filter(_.nonEmpty).map(os.Path(_, os.pwd))
                 )
@@ -449,11 +584,43 @@ object WeixinSidecarSupervisor:
         }
         .getOrElse(Left("gateway listening port unknown (nebflow.gateway.port not set) — refusing to spawn toward a guessed ingress"))
 
+  def resolveStopConfig(
+    root: os.Path,
+    gatewayPortOverride: Option[Int],
+    osName: String = sys.props.getOrElse("os.name", ""),
+    gatewayPortProp: Option[String] = sys.props.get("nebflow.gateway.port"),
+    nodeProp: Option[String] = sys.props.get("nebflow.weixin.sidecar.nodeBin"),
+    nodeEnv: Option[String] = sys.env.get("WEIXIN_SIDECAR_NODE"),
+    scriptStarts: Seq[os.Path] = Seq(Try(os.Path(sys.props("user.dir"), os.pwd)).toOption, Some(os.pwd)).flatten
+  ): Either[String, Config] =
+    val port = WeixinBindAutoWire.sidecarPort(root)
+    val gateway = gatewayPortOverride.orElse(gatewayPortProp.flatMap(p => Try(p.trim.toInt).toOption.filter(_ > 0)))
+    val bundled = resolveBundledRuntime
+    val script = bundled.map(_._2).orElse(resolveShimScript(scriptStarts*))
+    if !osName.toLowerCase.contains("win") then Left(s"PID stop is Windows-only (os=$osName)")
+    else if gateway.isEmpty then Left("gateway listening port unknown (nebflow.gateway.port not set)")
+    else if script.isEmpty then Left(s"shim script tools/weixin-sidecar/shim.mjs not discoverable from ${scriptStarts.mkString(", ")}")
+    else Right(Config(port, gateway.get, WeixinIngressToken.path(root), root, bundled.map(_._1).getOrElse(resolveNodeBin(nodeProp, nodeEnv)), script.get, root / "logs" / "weixin-sidecar", None))
+
   // ───────────────── the Ops face (plugin wiring; never raises — ruling ⑤) ─────────────────
 
   trait Ops:
     /** Arm (acquire lock + start monitoring). Returns None = stood down. NEVER raises. */
     def arm(root: os.Path, gatewayPortOverride: Option[Int]): IO[Option[Guard]]
+
+    /** Ensure the login sidecar is available before a binding session begins. */
+    def ensureForBinding(root: os.Path, gatewayPortOverride: Option[Int]): IO[Either[String, Unit]] =
+      arm(root, gatewayPortOverride).map {
+        case Some(_) => Right(())
+        case None    => Left("WeChat login service could not be started; check that the bundled Node runtime and sidecar are installed.")
+      }
+
+    /** Stop only a PID-recorded shim after command-line ownership verification. */
+    def stopOwned(root: os.Path, gatewayPortOverride: Option[Int]): IO[Either[String, Unit]] =
+      IO.blocking(resolveStopConfig(root, gatewayPortOverride)).flatMap {
+        case Left(reason) => IO.pure(Left(reason))
+        case Right(cfg)   => IO.blocking(WeixinSidecarSupervisor.stopOwned(cfg, LiveDeps))
+      }.handleErrorWith(e => IO.pure(Left(s"PID-verified stop failed (${e.getClass.getSimpleName})")))
 
     /** Disarm (stop monitoring, release lock). The shim is untouched. NEVER raises. */
     def disarm(guard: Guard): IO[Unit]
@@ -468,7 +635,7 @@ object WeixinSidecarSupervisor:
       // child outlives this short-lived powershell, so the shim sits OUTSIDE the
       // engine's process tree — ruling ②), per-start-day log rotation.
       val cmd =
-        s"Start-Process -FilePath '${psq(cfg.nodeBin)}' -ArgumentList '${psq(cfg.shimScript.toString)}' " +
+        s"Start-Process -FilePath '${psq(cfg.nodeBin)}' -ArgumentList '${psq(cfg.shimScript.toString)} --port ${cfg.port}' " +
           s"-WindowStyle Hidden -RedirectStandardOutput '${psq(log)}' -RedirectStandardError '${psq(errLog)}' " +
           "-PassThru | Select-Object -ExpandProperty Id"
       val pb = new ProcessBuilder("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd)
@@ -537,6 +704,24 @@ object WeixinSidecarSupervisor:
    * can never observe a supervisor failure (ruling ⑤).
    */
   object ProductionOps extends Ops:
+    private val guards = new java.util.concurrent.ConcurrentHashMap[String, Guard]()
+    private def key(cfg: Config): String = s"${cfg.home.toString}|${cfg.port}"
+
+    override def ensureForBinding(root: os.Path, gatewayPortOverride: Option[Int]): IO[Either[String, Unit]] =
+      IO.blocking(resolveConfig(root, gatewayPortOverride)).flatMap {
+        case Left(reason) => IO.pure(Left(s"WeChat login service could not be started: $reason"))
+        case Right(cfg) =>
+          val existing = guards.get(key(cfg))
+          if existing != null && existing.isMonitoring then IO.pure(Right(()))
+          else
+            val alive = Try(LiveDeps.portProbe(cfg.port) && LiveDeps.healthProbe(cfg.port)).getOrElse(false)
+            if alive then IO.pure(Right(()))
+            else arm(root, gatewayPortOverride).map {
+              case Some(_) => Right(())
+              case None => Left("WeChat login service could not be started; check the bundled Node runtime and sidecar installation.")
+            }
+      }.handleErrorWith(e => IO.pure(Left(s"WeChat login service could not be started: ${e.getClass.getSimpleName}")))
+
     def arm(root: os.Path, gatewayPortOverride: Option[Int]): IO[Option[Guard]] =
       IO.blocking {
         resolveConfig(root, gatewayPortOverride) match
@@ -544,10 +729,13 @@ object WeixinSidecarSupervisor:
             logger.warnSync(s"sidecar supervisor: $reason")
             None
           case Right(cfg) =>
-            val guard = new Guard(cfg, LiveDeps)
-            guard.start() match
-              case Right(()) => Some(guard)
-              case Left(_)   => None // the busy/failed lock line is already logged
+            val existing = guards.get(key(cfg))
+            if existing != null && existing.isMonitoring then Some(existing)
+            else
+              val guard = new Guard(cfg, LiveDeps)
+              guard.start() match
+                case Right(()) => guards.put(key(cfg), guard); Some(guard)
+                case Left(_)   => None // the busy/failed lock line is already logged
           end match
       }.handleErrorWith(e =>
         IO(logger.warnSync(
@@ -556,7 +744,11 @@ object WeixinSidecarSupervisor:
       )
 
     def disarm(guard: Guard): IO[Unit] =
-      IO.blocking(guard.stop()).handleErrorWith(e =>
+      IO.blocking {
+        guard.stop() // monitor/lock only; detached shim intentionally survives.
+        guards.remove(key(guard.cfg), guard)
+        ()
+      }.handleErrorWith(e =>
         IO(logger.warnSync(s"sidecar supervisor: disarm failed (${e.getClass.getSimpleName}) — contained"))
       )
 

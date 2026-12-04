@@ -42,6 +42,25 @@ object InstallLayout:
   lazy val bundledRg: Option[String] =
     underAppDir("rg.exe").filter(p => new File(p).isFile)
 
+  /** Bundled Node runtime (<install>\app\runtime\node\node.exe) — MSI payload. */
+  lazy val bundledWeixinNode: Option[String] =
+    underAppDir("runtime", "node", "node.exe").filter(p => new File(p).isFile)
+
+  /** Bundled Weixin sidecar directory (<install>\app\tools\weixin-sidecar). */
+  lazy val bundledWeixinSidecarDir: Option[String] =
+    underAppDir("tools", "weixin-sidecar").filter(p => new File(p, "shim.mjs").isFile)
+
+  /** Pinned Node release manifest copied alongside the runtime by the MSI builder. */
+  lazy val bundledWeixinNodeManifest: Option[String] =
+    underAppDir("runtime", "node", "node-manifest.txt").filter(p => new File(p).isFile)
+
+  /** Fixed provenance values for the MSI's official Node.js 22.20.0 win-x64 payload. */
+  val weixinNodeVersion = "v22.20.0"
+  val weixinNodeSha256 = "fdddbf4581e046b8102815d56208d6a248950bb554570b81519a8a5dacfee95d"
+
+  /** Pinned archive identity; protects the installed runtime from mismatched builder payloads. */
+  val weixinNodeArchiveSha256 = "bb819d6eb8f5bfda294bbc83a7e4ec6539da67c4233d54b0d655b9248b15e29d"
+
   /**
    * True when this copy was installed by the Windows msi (marker file
    * staged into the app payload by packaging/build-msi.sh).

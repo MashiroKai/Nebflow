@@ -78,7 +78,8 @@ final class WeixinIlinkScanBind(
    * `WeixinIlinkBridgePlugin.sync(manager, root)`; the offline spec injects a
    * recorder.
    */
-  activate: IO[Unit] = IO.unit
+  activate: IO[Unit] = IO.unit,
+  ensureSidecar: IO[Either[String, Unit]] = IO.pure(Right(()))
 ):
 
   private val logger = NebflowLogger.forName("nebflow.social.weixin-scan-bind")
@@ -101,12 +102,22 @@ final class WeixinIlinkScanBind(
    */
   def begin(): IO[Json] =
     for
+      availability <- ensureSidecar.handleErrorWith(e =>
+        IO.pure(Left(s"WeChat login service could not be started: ${e.getClass.getSimpleName}"))
+      )
       _ <- supersede()
       scanId <- IO(UUID.randomUUID().toString)
       _ <- statesRef.update(m => prune(m.updated(scanId, State.Starting)))
-      fiber <- loginFiber(scanId).start
-      _ <- activeRef.set(Some((scanId, fiber)))
-    yield Json.obj("scanId" -> scanId.asJson, "state" -> "starting".asJson)
+      result <- availability match
+        case Left(reason) =>
+          statesRef
+            .update(m => m.updated(scanId, State.Failed(reason)))
+            .as(Json.obj("scanId" -> scanId.asJson, "state" -> "failed".asJson, "error" -> reason.asJson))
+        case Right(_) =>
+          loginFiber(scanId).start
+            .flatMap(fiber => activeRef.set(Some((scanId, fiber))))
+            .as(Json.obj("scanId" -> scanId.asJson, "state" -> "starting".asJson))
+    yield result
 
   /**
    * Single-flight: mark a still-open predecessor `Failed` and cancel its
