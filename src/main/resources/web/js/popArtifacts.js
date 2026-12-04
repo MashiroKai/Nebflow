@@ -153,7 +153,7 @@ export function parsePopPayload(content) {
 export function openPopArtifact(filePath, title, device, srcPath) {
   const sourcePath = srcPath || filePath;
   const fileName = sourcePath.split(/[\\/]/).pop() || sourcePath;
-  const remote = !!device && !!srcPath && /\.(md|markdown|png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(srcPath);
+  const remote = !!device && !!srcPath;
   const detail = {
     id: remote ? `remote:${device}:${sourcePath}` : 'file:' + filePath,
     title: title || fileName,

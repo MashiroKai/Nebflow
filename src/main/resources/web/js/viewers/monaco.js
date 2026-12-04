@@ -9,13 +9,7 @@ async function viewMonaco(pane, ctx) {
   pane.innerHTML = '<div class="canvas-loading"><div class="canvas-loading-spinner"></div></div>';
 
   const { createEditor } = await import('../monacoEditor.js');
-  if (ctx.remoteSaveDisabled || (ctx.device && ctx.remotePath)) {
-    const disabledEl = document.createElement('div');
-    disabledEl.className = 'nf-remote-edit-disabled';
-    disabledEl.textContent = '暂不支持在控制台编辑远端文件，请让 agent 改';
-    pane.replaceChildren(disabledEl);
-    return;
-  }
+  const isRemote = !!(ctx.remoteSaveDisabled || (ctx.device && ctx.remotePath));
   // Create a container for Monaco
   const container = document.createElement('div');
   // P0 §6 顶垫共享类（防胶囊遮挡；桌面常态零垫、手机层/环展开态垫）
@@ -23,6 +17,12 @@ async function viewMonaco(pane, ctx) {
   container.style.width = '100%';
   container.style.height = '100%';
   pane.innerHTML = '';
+  if (isRemote) {
+    const notice = document.createElement('div');
+    notice.className = 'notice-card notice-info';
+    notice.textContent = '暂不支持在控制台编辑远端文件，请让 agent 改';
+    pane.appendChild(notice);
+  }
   pane.appendChild(container);
 
   const handle = await createEditor(container, {
@@ -30,6 +30,10 @@ async function viewMonaco(pane, ctx) {
     content: ctx.content || '',
     fileName: ctx.fileName,
     rootPath: ctx.rootPath || null,
+    readOnly: ctx.readOnly === true || isRemote,
+    remoteSaveDisabled: ctx.remoteSaveDisabled,
+    device: ctx.device,
+    remotePath: ctx.remotePath,
   });
 
   // Store handle on the pane for canvas.js to access

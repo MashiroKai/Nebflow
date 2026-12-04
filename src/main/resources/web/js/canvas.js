@@ -3032,10 +3032,13 @@ export async function openWorkspaceItem(item) {
   // spinner 复用批（2026-12-01）：pop.readFile 应答腿开的**新签**在 renderFile
   // 落地前同样用 Pop 乐观打开的进度占位（单源 progressPane.js；MutationObserver
   // 在真容挂载时自撤，markdown 等不清 pane 的 viewer 也盖得住）。
-  void import('./progressPane.js').then(({ renderProgressPane }) => {
-    const live = tabs.get(id);
-    if (live === entry) renderProgressPane(entry.paneEl, t('canvas.loadingFile'));
-  }).catch(() => { /* 占位缺席 = 维持既有空白首帧，不阻塞渲染 */ });
+  if (!content && !stream && !entry.objectUrl && !item.objectUrl) {
+    try {
+      const { renderProgressPane } = await import('./progressPane.js');
+      const live = tabs.get(id);
+      if (live === entry) renderProgressPane(entry.paneEl, t('canvas.loadingFile'));
+    } catch { /* 占位缺席 = 维持既有空白首帧，不阻塞渲染 */ }
+  }
   // F5 返回原文档（词条引用批 batch 2）：仅「经引用跳转打开」的页签记账来源；
   // 手动打开的页签无来源 ⇒ 按钮不出现（§5.5 触发条件）。openTab 内部的
   // setActiveTab 跑在本记账之前，这里补一次 sync 让首开即见钮。
