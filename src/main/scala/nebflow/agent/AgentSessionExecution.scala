@@ -863,12 +863,19 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   isLifecycleRebuild
                 )
               case _ => IO.pure("")
-          // Env section text (rendered from data.sh + prompt.md) — stays in
-          // systemStable only. Reminder refactor (2026-08-20): environment
-          // CHANGE reminders are gone (user ruling); chatWidth was removed
-          // from the template so this text is constant mid-session anyway.
+          // Env section text (#4017 Slice 3): 按执行设备与项目根确定性生成；
+          // stays in systemStable only (普通轮次字节级复用缓存).
+          sessionDevInfoMap <- rosterDeviceInfo
+          sessionTargetEnv = resolveSessionTargetEnv(stateForLlm.session, sessionDevInfoMap)
           envInfo = PromptSections.envInfoSection(
-            PromptContext(chatWidth = stateForLlm.session.chatWidth)
+            PromptContext(
+              chatWidth = stateForLlm.session.chatWidth,
+              projectBinding = stateForLlm.session.projectBinding,
+              sessionDevice = stateForLlm.session.sessionDevice,
+              projectRoot = stateForLlm.session.projectRoot,
+              sessionCwd = stateForLlm.session.sessionCwd,
+              targetEnvironment = sessionTargetEnv
+            )
           )
           // Snapshot of the dynamic values at systemStable build time.
           currentSnapshot = SystemStableSnapshot(
@@ -905,7 +912,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             isRootAgent = isRootAgent,
             mountedProjectsText = mountedProjectsText,
             executorsText = executorsText,
-            identitySelfText = identitySelfText
+            identitySelfText = identitySelfText,
+            projectBinding = stateForLlm.session.projectBinding,
+            sessionDevice = stateForLlm.session.sessionDevice,
+            projectRoot = stateForLlm.session.projectRoot,
+            sessionCwd = stateForLlm.session.sessionCwd,
+            targetEnvironment = sessionTargetEnv
           )
           // systemStable: rebuilt only at lifecycle nodes; otherwise reuse the
           // cached string byte-for-byte (provider prefix cache stays hit).
@@ -4250,6 +4262,68 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     else if osLower.contains("mac") then "macos"
     else if osLower.contains("nux") || osLower.contains("nix") then "linux"
     else "unknown"
+
+  /**
+   * 解析当前会话的目标执行环境（#4017 Slice 3 / 4a + 继承规则）：
+   *   - 优先使用 `session.projectBinding.environment`；
+   *   - 其次按 `session.sessionDevice` 查名册与 `DeviceProfile` 缓存（远端设备缺失字段
+   *     保持 None/空串，严禁回退填宿主本机事实）；
+   *   - 本机或无远端设备时取本机实测事实。
+   */
+  private def resolveSessionTargetEnv(
+    session: SessionContext,
+    devInfoMap: Map[String, (String, String)]
+  ): Option[nebflow.shared.project.TargetEnvironment] =
+    val selfIdOpt = nebflow.core.project.ProjectStore.currentSelfDeviceId
+    def isSelfTarget(dev: String): Boolean =
+      nebflow.shared.project.DeviceSelfMark.isSelfLiteral(dev) ||
+        selfIdOpt.exists(_.equalsIgnoreCase(dev)) ||
+        selfIdOpt.flatMap(devInfoMap.get).exists(_._1.equalsIgnoreCase(dev))
+
+    def localTargetEnv: nebflow.shared.project.TargetEnvironment =
+      val selfInfo = selfIdOpt.flatMap(devInfoMap.get)
+      val devName = selfInfo.map(_._1).filter(_.nonEmpty).getOrElse("local")
+      val plat = selfInfo.map(_._2).filter(_.nonEmpty).getOrElse(localPlatformName)
+      val osStr =
+        List(sys.props.get("os.name"), sys.props.get("os.version"))
+          .flatten
+          .map(_.trim)
+          .filter(_.nonEmpty)
+          .mkString(" ")
+      val shellStr =
+        if plat == "windows" then nebflow.core.tools.ShellSession.resolvedBashPath
+        else sys.env.getOrElse("SHELL", "bash")
+      nebflow.shared.project.TargetEnvironment(
+        deviceName = devName,
+        platform = plat,
+        os = Option(osStr).filter(_.nonEmpty),
+        shell = Option(shellStr).filter(_.nonEmpty)
+      )
+
+    session.projectBinding match
+      case Some(b) =>
+        if b.isLocal && b.environment.platform.trim.isEmpty then Some(localTargetEnv)
+        else Some(b.environment)
+      case None =>
+        session.sessionDevice.map(_.trim).filter(_.nonEmpty) match
+          case Some(dev) if !isSelfTarget(dev) =>
+            val profiles = DeviceProfile.loadSyncSafe()
+            val matchedPeer = devInfoMap.find { case (id, (name, _)) =>
+              id.equalsIgnoreCase(dev) || name.equalsIgnoreCase(dev)
+            }
+            val peerIdOpt = matchedPeer.map(_._1)
+            val peerName = matchedPeer.map(_._2._1).getOrElse(dev)
+            val peerPlatform = matchedPeer.map(_._2._2).filter(_.nonEmpty).getOrElse("")
+            val profOpt = peerIdOpt.flatMap(profiles.get)
+            val osOpt = profOpt.flatMap(_.fields.get("kernel").map(_.value)).filter(_.nonEmpty)
+            val shellOpt = profOpt
+              .flatMap(_.fields.get("bash").map(_.value))
+              .filter(v => v.nonEmpty && v != "unknown")
+              .map(v => s"bash $v")
+            Some(nebflow.shared.project.TargetEnvironment(peerName, peerPlatform, osOpt, shellOpt))
+          case _ =>
+            Some(localTargetEnv)
+  end resolveSessionTargetEnv
 
   /**
    * deviceId → 设备显示名（台账 #913 ②）：数据源 = neblink 名册（self + peers，

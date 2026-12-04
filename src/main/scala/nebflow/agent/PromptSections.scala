@@ -129,7 +129,17 @@ object PromptSections:
      * avatar) ⇒ section not injected ⇒ byte-identical prompt for everyone
      * else (zero prefix-cache impact until identity actually exists).
      */
-    identitySelfText: String = ""
+    identitySelfText: String = "",
+    /**
+     * #4017 Slice 3 (4a + 继承规则)：目标执行环境与项目根上下文。
+     * 任一字段非空时，内置确定性 `# Environment` 渲染器接管 order < 200 段，
+     * 防止远端 delegate 或子会话误继承宿主本机环境事实。
+     */
+    projectBinding: Option[nebflow.shared.project.ProjectBinding] = None,
+    sessionDevice: Option[String] = None,
+    projectRoot: Option[String] = None,
+    sessionCwd: Option[String] = None,
+    targetEnvironment: Option[nebflow.shared.project.TargetEnvironment] = None
   )
 
   object PromptContext:
@@ -830,20 +840,77 @@ External executors receive the task text only — no platform tools or plugins a
     // 原样留在盘上，只是不再进提示词）。恢复语音功能时 latch 翻回 false。
     if voiceTeachingParked then sections.filterNot(_.order == VoiceSectionOrder) else sections
 
+  val EnvironmentSectionOrder: Int = 100
+
   /**
-   * Render just the file-based Environment section (order < 200) — cache
-   * optimization v2 change detection. The env block stays in systemStable
-   * (initial injection + lifecycle-node rebuild); mid-session changes (chat
-   * width, PID, ...) are reported via a system reminder instead of rebuilding
-   * the whole system prompt. Order < 200 captures the environment directory
-   * (order 100) and nothing else (tool guides are 400+, voice 500).
+   * 是否携带显式目标执行环境（#4017 Slice 3）：任一目标设备/项目根/绑定字段非空即走
+   * 内置确定性 `# Environment` 渲染，不受宿主数据根 `prompts/sections/environment` 影响。
+   */
+  def hasExplicitTargetEnv(ctx: PromptContext): Boolean =
+    ctx.projectBinding.isDefined ||
+      ctx.targetEnvironment.isDefined ||
+      ctx.sessionDevice.exists(_.trim.nonEmpty) ||
+      ctx.projectRoot.exists(_.trim.nonEmpty) ||
+      ctx.sessionCwd.exists(_.trim.nonEmpty)
+
+  /** 与跨盘核验结论对齐的路径写法约定。 */
+  def pathConventionFor(platform: String): String =
+    val p = Option(platform).getOrElse("").trim.toLowerCase
+    if p.contains("win") then "用 `D:\\a\\b` 或 `D:/a/b`，不要用 `/d/a/b`"
+    else if p.contains("mac") || p.contains("darwin") || p.contains("linux") || p.contains("unix") || p.contains("posix")
+    then "`/` 开头的绝对路径，无盘符"
+    else "未测量 (not measured yet — verify target OS before assuming path syntax)"
+
+  /**
+   * 内置确定性 `# Environment` 渲染器（#4017 Slice 3 / 4a）：
+   * 按执行设备与项目根生成；设备事实缺失时显式写「未测量」，严禁回退填宿主本机事实。
+   */
+  def renderTargetEnvironment(ctx: PromptContext): String =
+    val bindingOpt = ctx.projectBinding
+    val envOpt = bindingOpt.map(_.environment).orElse(ctx.targetEnvironment)
+    val device = envOpt
+      .map(_.deviceName)
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .orElse(bindingOpt.map(_.deviceName).map(_.trim).filter(_.nonEmpty))
+      .orElse(bindingOpt.map(_.device).map(_.trim).filter(_.nonEmpty))
+      .orElse(ctx.sessionDevice.map(_.trim).filter(_.nonEmpty))
+      .getOrElse("local")
+    val platform = envOpt.map(_.platform).map(_.trim).filter(_.nonEmpty)
+    val osName = envOpt.flatMap(_.os).map(_.trim).filter(_.nonEmpty)
+    val shell = envOpt.flatMap(_.shell).map(_.trim).filter(_.nonEmpty)
+    val projRoot = bindingOpt
+      .map(_.projectRoot)
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .orElse(ctx.projectRoot.map(_.trim).filter(_.nonEmpty))
+    val cwd = ctx.sessionCwd.map(_.trim).filter(_.nonEmpty).orElse(projRoot)
+    val unmeasured = "未测量 (not measured yet)"
+    val lines = List(
+      Some(s"- Device: $device"),
+      Some(s"- Platform: ${platform.getOrElse(unmeasured)}"),
+      Some(s"- OS: ${osName.getOrElse(unmeasured)}"),
+      Some(s"- Shell: ${shell.getOrElse(unmeasured)}"),
+      projRoot.map(r => s"- Project root: $r"),
+      cwd.map(c => s"- Current directory: $c"),
+      Some(s"- Path convention: ${pathConventionFor(platform.getOrElse(""))}")
+    ).flatten
+    s"# Environment\n\n${lines.mkString("\n")}"
+
+  /**
+   * Render just the Environment section (order < 200) — cache
+   * optimization v2 change detection. When target env context is present,
+   * uses the deterministic target environment renderer; otherwise falls back
+   * to the file-based Environment section in dataRoot.
    */
   def envInfoSection(ctx: PromptContext): String =
-    loadFileSectionsCached()
-      .filter(s => s.order < 200 && s.shouldInclude(ctx))
-      .map(_.render(ctx))
-      .filter(_.nonEmpty)
-      .mkString("\n\n")
+    if hasExplicitTargetEnv(ctx) then renderTargetEnvironment(ctx)
+    else
+      loadFileSectionsCached()
+        .filter(s => s.order < 200 && s.shouldInclude(ctx))
+        .map(_.render(ctx))
+        .filter(_.nonEmpty)
+        .mkString("\n\n")
 
   /** Render the language instruction block for the given language. */
   private def languageBlock(lang: String): String =
@@ -859,7 +926,13 @@ External executors receive the task text only — no platform tools or plugins a
    * and joins with double newlines.
    */
   def buildConditionalBlocks(ctx: PromptContext): String =
-    all
+    val base = all
+    val effective =
+      if hasExplicitTargetEnv(ctx) then
+        PromptSection.dynamic(EnvironmentSectionOrder, _ => true, renderTargetEnvironment) ::
+          base.filterNot(_.order < 200)
+      else base
+    effective
       .filter(_.shouldInclude(ctx))
       .sortBy(_.order)
       .map(_.render(ctx))
