@@ -143,9 +143,10 @@ const splitCss = read('css/split.css');
   check('G-PO2d 环样式单源仍在 css/split.css', /\.nf-progress-pane\b/.test(splitCss) && /\.nf-progress-ring\b/.test(splitCss));
 }
 
-// ── G-PO3 乐观接线 ─────────────────────────────────────────────────────────
+// ── G-PO3 打开路径接线（本机 optimistic / 远端 canonical pointer）────────────
 {
-  const popOk = /optimisticOpen:\s*true/.test(popJs);
+  const popOk = /optimisticOpen:\s*true/.test(popJs)
+    || /detail\.pointer\s*=\s*\{\s*device,\s*path:\s*sourcePath\s*\}/.test(popJs);
   // G-PO3b 判据治理（C2，2026-11-30）：#3436 起字面唯一真源 = popArtifacts.js，
   // chat/popArtifact.js 收敛为 re-export（禁第二份实现）——旧判据只认「chat 侧自带字面」
   // 于是结构性过时（tip 树 20/21 唯一红，非行为回归）。新判据 = 两种等价形态任一：
@@ -157,7 +158,7 @@ const splitCss = read('css/split.css');
   const chatReexport =
     /import\s*\{[^}]*\bopenPopArtifact\b[^}]*\}\s*from\s*'[^']*popArtifacts(\.js)?'\s*;?/.test(chatPopJs)
     && /\bexport\s*\{[^}]*\bopenPopArtifact\b[^}]*\}/.test(chatPopJs);
-  check('G-PO3a popArtifacts.js::openPopArtifact 置 optimisticOpen', popOk);
+  check('G-PO3a popArtifacts.js::openPopArtifact 使用 optimistic 本机腿或 canonical 远端 pointer 腿', popOk);
   check('G-PO3b js/chat/popArtifact.js::openPopArtifact 置 optimisticOpen（自带字面 ∨ 具名 re-export 单源边）',
     chatSelf || chatReexport, `selfLiteral=${chatSelf} namedReexport=${chatReexport}`);
   check('G-PO3c canvas.js 认 optimisticOpen 哨', /item\.optimisticOpen/.test(canvasJs));

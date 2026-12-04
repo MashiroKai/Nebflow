@@ -43,6 +43,10 @@ import { countUnread } from './unreadCount.js';
  * @property {number} [size] - bytes
  * @property {string} [path] - path relative to the workspace root
  * @property {string} [rootPath] - workspace root
+ * @property {{device:string,path:string}} [pointer] - canonical remote source identity
+ * @property {string} [device] - legacy remote source device
+ * @property {string} [remotePath] - legacy remote source path
+ * @property {string} [objectUrl] - in-memory viewer resource URL
  * @property {{pageStart?: number}} [anchor] - #303 C3: document-reference jump target (pdf page)
  * @property {FileRefWarning[]} [warnings] - unresolved local references (Pop's popFile item); rendered as the html-card-warning notice above the frame
  * @property {string} [ticket] - nf-file byte-leg access ticket (browser-takeover viewer: mountBrowserTakeover(pane, ctx.ticket, ctx.correlationId)); real runtime field, previously undeclared → canvas.js renderFile call TS2353

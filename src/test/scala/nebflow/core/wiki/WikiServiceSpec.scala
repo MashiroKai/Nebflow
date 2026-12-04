@@ -95,6 +95,9 @@ class WikiServiceSpec extends CatsEffectSuite:
     svc.graph().map { g =>
       val projects = g.hcursor.downField("projects").as[List[io.circe.Json]].getOrElse(Nil)
       assertEquals(projects.map(p => str(p, "name").get).sorted, List("alpha", "beta"))
+      val alphaNodes = g.hcursor.downField("nodes").as[List[io.circe.Json]].getOrElse(Nil)
+      val alphaDoc = alphaNodes.find(n => str(n, "rel").contains("a.md")).get
+      assertEquals(alphaDoc.hcursor.downField("pointer").focus, Some(io.circe.Json.Null))
       // beta has no vault → stub project (legacy face preserved)
       val beta = projects.find(p => str(p, "name").contains("beta")).get
       assertEquals(beta.hcursor.get[Boolean]("stub").toOption, Some(true))

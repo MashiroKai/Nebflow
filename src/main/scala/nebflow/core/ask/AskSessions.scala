@@ -391,8 +391,16 @@ final class AskSessionRegistry(dataRoot: os.Path):
                         .toOption
                         .filter(AskBinding.KindGitViz == _)
                         .getOrElse(AskBinding.KindFile)
-                      device = item.hcursor.downField("device").as[Option[String]].toOption.flatten
-                    yield AskBinding(id, f, n, c, m, k, device)
+                      pointer = item.hcursor.downField("pointer").focus.flatMap { value =>
+                        for
+                          pointerDevice <- value.hcursor.downField("device").as[String].toOption
+                          pointerPath <- value.hcursor.downField("path").as[String].toOption
+                        yield pointerDevice -> pointerPath
+                      }
+                      legacyDevice = item.hcursor.downField("device").as[Option[String]].toOption.flatten
+                      device = pointer.map(_._1).orElse(legacyDevice)
+                      path = pointer.map(_._2).getOrElse(f)
+                    yield AskBinding(id, path, n, c, m, k, device)
                   }
                   .map(b => b.id -> b)
                   .toMap
@@ -417,7 +425,10 @@ final class AskSessionRegistry(dataRoot: os.Path):
               "createdAt" -> b.createdAt.asJson,
               "mainSessionId" -> b.mainSessionId.asJson,
               "kind" -> b.kind.asJson,
-              "device" -> b.device.asJson
+              "device" -> b.device.asJson,
+              "pointer" -> b.pointer.map { case (pointerDevice, pointerPath) =>
+                Json.obj("device" -> pointerDevice.asJson, "path" -> pointerPath.asJson)
+              }.asJson
             )
           )
           .asJson

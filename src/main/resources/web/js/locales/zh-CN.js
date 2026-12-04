@@ -2447,7 +2447,8 @@ export default {
   // 文件浏览器打开」）：Pop 文件卡右键菜单两能力 + 远端腿失败三档（对端过旧/
   // 不支持必须显式可见，禁静默失败）。
   'chat.popCopyPath': '复制路径',
-  'chat.popRevealOnDevice': '在所在设备的文件浏览器中打开',
+  'chat.popRevealOnDevice': '查看源文件位置',
+  'chat.popSaveSourceCopy': '另存本机',
   'chat.popRevealPeerUnsupported': '对端引擎版本较旧或不支持该操作，无法在它的文件浏览器中打开',
   'chat.popRevealPeerUnreachable': '无法连接对端设备',
   'chat.popRevealPeerFailed': '对端设备打开文件管理器失败',

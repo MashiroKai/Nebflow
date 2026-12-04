@@ -543,7 +543,8 @@ Example (URL): {"filePath": "https://example.com"}"""
     device: Option[String] = None,
     deviceName: Option[String] = None,
     remotePath: Option[String] = None,
-    remotePointer: Boolean = false
+    remotePointer: Boolean = false,
+    pointer: Option[Json] = None
   )
 
   private def itemJson(i: PopItem): Json = Json.fromFields(
@@ -559,6 +560,7 @@ Example (URL): {"filePath": "https://example.com"}"""
       i.device.map(d => "device" -> d.asJson).toList ++
       i.deviceName.map(d => "deviceName" -> d.asJson).toList ++
       i.remotePath.map(p => "remotePath" -> p.asJson).toList ++
+      i.pointer.map(p => "pointer" -> p).toList ++
       Option.when(i.remotePointer)("remotePointer" -> true.asJson).toList
   )
 
@@ -771,8 +773,14 @@ Example (URL): {"filePath": "https://example.com"}"""
   ): (Either[RejectedRef, PopItem], List[String]) =
     val name = remoteBasename(ref.path)
     val ext = fileExtension(ref.path)
-    val supported = EmbeddableImageExtensions.contains(ext) || ext == ".md" || ext == ".markdown"
-    val kind = if EmbeddableImageExtensions.contains(ext) then "image" else "file"
+    val registryEntry = nebflow.core.workspace.FileTypeRegistry.BuiltIn.get(ext.drop(1))
+    val itemType = registryEntry.map(_.itemType)
+    val kind = itemType match
+      case Some("image") => "image"
+      case Some("video") => "video"
+      case Some("audio") => "audio"
+      case _ => "file"
+    val supported = itemType.nonEmpty
     val pointer = s"remote:${peer.deviceId}:${ref.path}"
     if !supported then
       return (
@@ -786,7 +794,6 @@ Example (URL): {"filePath": "https://example.com"}"""
         ),
         Nil
       )
-    val itemType = Option.when(ext == ".md" || ext == ".markdown")("markdown")
     (
       Right(
         PopItem(
@@ -798,7 +805,8 @@ Example (URL): {"filePath": "https://example.com"}"""
           device = Some(peer.deviceId),
           deviceName = Some(peer.deviceName),
           remotePath = Some(ref.path),
-          remotePointer = true
+          remotePointer = true,
+          pointer = Some(Json.obj("device" -> peer.deviceId.asJson, "path" -> ref.path.asJson))
         )
       ),
       Nil
@@ -825,7 +833,12 @@ Example (URL): {"filePath": "https://example.com"}"""
     // pickup 是 os.Path；FileRefs 的展示/内联判据吃 java.nio.Path——单点转换。
     val pickupNio = fetched.pickup.toNIO
     def provenance(item: PopItem): PopItem =
-      item.copy(device = Some(peer.deviceId), deviceName = Some(peer.deviceName), remotePath = Some(ref.path))
+      item.copy(
+        device = Some(peer.deviceId),
+        deviceName = Some(peer.deviceName),
+        remotePath = Some(ref.path),
+        pointer = Some(Json.obj("device" -> peer.deviceId.asJson, "path" -> ref.path.asJson))
+      )
     def rejected(detail: String, failure: FileRefFailure): (Either[RejectedRef, PopItem], List[String]) =
       (Left(RejectedRef(compactRef(ref), Some(ref.path), failure, detail)), Nil)
     def referenced(kind: String): (Either[RejectedRef, PopItem], List[String]) =

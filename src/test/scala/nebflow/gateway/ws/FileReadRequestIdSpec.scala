@@ -11,14 +11,14 @@ import java.nio.file.Files
 
 class FileReadRequestIdSpec extends CatsEffectSuite:
 
-  private def ctx: WsDispatchCtx = WsDispatchCtx(
+  private def ctx(shared: nebflow.agent.SharedResources = null): WsDispatchCtx = WsDispatchCtx(
     logger = NebflowLogger.forName("file.read.request.id.spec"),
     sessionService = null,
     agentService = null,
     configService = nebflow.service.ConfigService,
     configRef = null,
     sessionStore = null,
-    sharedResources = null,
+    sharedResources = shared,
     mcpManager = null,
     sttServiceRef = null,
     textSearch = null,
@@ -71,11 +71,62 @@ class FileReadRequestIdSpec extends CatsEffectSuite:
       id.toList.map(v => "requestId" -> Json.fromString(v))
     for
       frames <- Ref.of[IO, List[Json]](Nil)
-      _ <- WsDispatch.handlers(kind)(ctx, Json.obj(fields*).noSpaces, (frame: Json) => frames.update(_ :+ frame), null)
+      _ <- WsDispatch.handlers(kind)(
+        ctx(),
+        Json.obj(fields*).noSpaces,
+        (frame: Json) => frames.update(_ :+ frame),
+        null
+      )
       result <- frames.get
     yield
       assertEquals(result.size, 1)
       result.head
+
+  test("remote read failure frame preserves the canonical source pointer projection") {
+    val context = ctx(
+      nebflow.agent.SharedResources(
+        llm = null,
+        dispatcher = null,
+        sessionStore = null,
+        projectRoot = os.pwd,
+        thinkingConfigRef = Ref.unsafe[IO, nebflow.shared.ThinkingConfig](nebflow.shared.ThinkingConfig()),
+        rateLimiter = null,
+        fileChangeTracker = null,
+        contextWindow = 0,
+        agentLibrary = null,
+        taskStore = null,
+        historyArchiver = null,
+        fileLockManager = null,
+        sessionModelOverrides = Ref.unsafe[IO, Map[String, nebflow.llm.ModelCandidate]](Map.empty),
+        providerRegistry = null,
+        healthMonitor = null,
+        actorSystem = null,
+        voiceMutedRef = Ref.unsafe[IO, Boolean](false)
+      )
+    )
+    for
+      frames <- Ref.of[IO, List[Json]](Nil)
+      _ <- WsDispatch.handlers("readFile")(
+        context,
+        Json
+          .obj(
+            "type" -> Json.fromString("readFile"),
+            "path" -> Json.fromString("/shared/missing.md"),
+            "device" -> Json.fromString("peer-offline"),
+            "sessionId" -> Json.fromString("test-session")
+          )
+          .noSpaces,
+        frame => frames.update(_ :+ frame),
+        null
+      )
+      result <- frames.get
+    yield
+      assertEquals(result.size, 1)
+      val frame = result.head
+      assert(frame.hcursor.get[String]("error").toOption.exists(_.nonEmpty))
+      assertEquals(frame.hcursor.downField("pointer").downField("device").as[String].toOption, Some("peer-offline"))
+      assertEquals(frame.hcursor.downField("pointer").downField("path").as[String].toOption, Some("/shared/missing.md"))
+  }
 
   test("both read kinds echo optional requestId on text, stream and error frames") {
     val dir = Files.createTempDirectory("file-read-id")
