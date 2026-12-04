@@ -301,6 +301,20 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       val nudges = cmds
         .collect { case u: AgentCommand.UserInput => u.text }
         .filter(_.contains("NO output and NO tool calls"))
+      // 口径钉死（门禁修稳 #4022，作者批「爆炸半径 0」要在 spec 里被钉住）：
+      // 空烧续推必须发**带 nudge 的 UserInput**；零文本 `ResumeFromBoundary`（静默续跑）
+      // 一律不许出现。原因是这条链路真有洞口：空烧现场历史末尾是 thinking-only 助手消息
+      // ⇒ `ResumeHandoff.rollbackToNormalBoundary` 判 incomplete 剥掉 ⇒ 停在 User 边界
+      // ⇒ `plan` 的回落分支在该边界**刻意**抑制 legacyText（`ResumeHandoffSpec` A1 钉死
+      // 「重启提示不污染 User 边界」）⇒ 若 nudge 只走 legacyText 就会退化成零文本续跑，
+      // 模型完全不知道自己白烧了一轮。故 nudge 必须走 `instruction`（本轮指令）。
+      // 反向爆炸半径：崩溃腿仍走 legacyText，`RecoveryRollbackIntegrationSpec` 钉
+      // 「crash 提示不进 User 边界」——两条腿语义互不侵占。
+      assertEquals(
+        cmds.count(_.isInstanceOf[AgentCommand.ResumeFromBoundary]),
+        0,
+        s"an empty-burn restart must never resume silently; got: ${cmds.mkString(", ")}"
+      )
       assertEquals(nudges.size, 2, s"each empty-burn restart must inject the nudge, got: $nudges")
       // 预算耗尽腿（2026-11-22 语义修复）：空终轮 ⇒ **显式失败**终态（retryable），
       // 绝不静默 completed。payload 带可读原因 `empty-final-turn (...)`。
