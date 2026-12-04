@@ -296,7 +296,8 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-tool,
 /* canvas 特质批（2026-11-19）：共享差异组件的审阅动作组（全部接受/全部拒绝 =
    canvas 右下角控件）以**成员身份**并入这一条 —— 材质一份实现，几何留
    css/diffView.css（口径同「材质归包、几何留面」）。 */
-.nf-dv-allgroup {
+.nf-dv-allgroup,
+.mp-mode-footer {
   background: var(--nf-glass-bg);
   -webkit-backdrop-filter: var(--nf-glass-input-filter);
   backdrop-filter: var(--nf-glass-input-filter);
@@ -1109,7 +1110,8 @@ body.mobile-layer #g2-edge-fade {
   body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-pill,
   body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-pill,
   body.mobile-layer .mobile-page[data-page="tasks"] .ta-menu,
-  body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-tool {
+  body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-tool,
+  .mp-mode-footer {
     background: var(--color-surface);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -1208,7 +1210,8 @@ html.no-backdrop body.mobile-layer .mobile-page[data-page="tasks"] .ta-pill,
 html.no-backdrop body.mobile-layer .mobile-page[data-page="todo-apple-list"] .ta-pill,
 html.no-backdrop body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-pill,
 html.no-backdrop body.mobile-layer .mobile-page[data-page="tasks"] .ta-menu,
-html.no-backdrop body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-tool {
+html.no-backdrop body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-tool,
+html.no-backdrop .mp-mode-footer {
   background: var(--color-surface);
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
