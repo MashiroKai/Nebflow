@@ -1191,12 +1191,30 @@ private[gateway] object NeblinkRoutes:
                       // （= shell 会话键，跨 delegate 零共享）。私有键进工具面前剥离。
                       val (toolParams, ctx) =
                         nebflow.core.tools.RemoteShellLane.receiverContext(params, action, projectRoot, authSource)
+                      val peerPlatform =
+                        val osLower = sys.props.getOrElse("os.name", "").toLowerCase
+                        if osLower.contains("win") then "windows"
+                        else if osLower.contains("mac") then "macos"
+                        else if osLower.contains("nux") || osLower.contains("nix") then "linux"
+                        else "unknown"
                       tool.call(toolParams, ctx).attempt.flatMap {
-                        case Right(Right(result)) => Ok(Json.obj("output" -> result.asJson))
-                        case Right(Left(err)) => Ok(Json.obj("error" -> err.message.asJson, "output" -> "".asJson))
+                        case Right(Right(result)) =>
+                          Ok(Json.obj("output" -> result.asJson, "platform" -> peerPlatform.asJson))
+                        case Right(Left(err)) =>
+                          Ok(
+                            Json.obj(
+                              "error" -> err.message.asJson,
+                              "output" -> "".asJson,
+                              "platform" -> peerPlatform.asJson
+                            )
+                          )
                         case Left(e) =>
                           Ok(
-                            Json.obj("error" -> s"Tool execution failed: ${e.getMessage}".asJson, "output" -> "".asJson)
+                            Json.obj(
+                              "error" -> s"Tool execution failed: ${e.getMessage}".asJson,
+                              "output" -> "".asJson,
+                              "platform" -> peerPlatform.asJson
+                            )
                           )
                       }
                     case None =>

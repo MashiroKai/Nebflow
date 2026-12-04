@@ -594,6 +594,7 @@ class RemoteExecutor(
         raw <- runOnPeer(peer, effectiveParams)
         pulled <- raw match
           case Right(out) if toolName == "Bash" => pullCaptures(peer, out, isBackground)
+          case Left(err) => IO.pure(Left(RemoteExecutor.annotateDeviceError(err, peer.deviceName, peer.platform)))
           case other => IO.pure(other)
       yield pulled.map { out =>
         rewriteNote.fold(out)(n => out + s"\n[xdev-rewrite] $n")
@@ -3263,5 +3264,49 @@ object RemoteExecutor:
           "upgrade the engine on that device to a current build (deploy the assembly jar, then restart the device daemon) and retry."
       )
     else None
+
+  private val WindowsDrivePathRegex = "^[A-Za-z]:[\\\\/]".r
+  private val WindowsDriveBackslashInCmdRegex = "(?:^|[\\s\"'=])([A-Za-z]:\\\\[^\\s\"']*)".r
+
+  /**
+   * 跨 OS 盘符预检（#4008 A2）：当工具参数携带 Windows 盘符路径而目标设备 platform
+   * 为 macos / darwin / linux 时，在发送前直接返回 `DEVICE_PATH_MISMATCH`，不向对端发包。
+   */
+  def checkDevicePathMismatch(
+    toolName: String,
+    params: JsonObject,
+    targetDevice: String,
+    targetPlatform: String
+  ): Option[String] =
+    val plat = Option(targetPlatform).getOrElse("").trim.toLowerCase
+    val isPosixTarget = plat == "macos" || plat == "darwin" || plat == "linux"
+    if !isPosixTarget then None
+    else
+      val pathKeys = List("file_path", "path", "cwd")
+      val paramHit = pathKeys.iterator
+        .flatMap(k => params(k).flatMap(_.asString).map(_.trim))
+        .find(v => WindowsDrivePathRegex.findFirstIn(v).isDefined)
+      val cmdHit =
+        if paramHit.isDefined || toolName != "Bash" then None
+        else
+          params("command")
+            .flatMap(_.asString)
+            .flatMap(cmd => WindowsDriveBackslashInCmdRegex.findFirstMatchIn(cmd).map(_.group(1)))
+      paramHit.orElse(cmdHit).map { matchedPath =>
+        s"DEVICE_PATH_MISMATCH: tool '$toolName' was given Windows drive path '$matchedPath', " +
+          s"but target device '$targetDevice' runs on platform '$targetPlatform' which has no Windows drive letters. " +
+          s"Use device=\"local\" if the target path is on this machine, or pass a valid $targetPlatform path."
+      }
+
+  /**
+   * 工具报错附带执行设备与 platform（#4008 B）：幂等追加 `[executed on device=..., platform=...]`
+   * 尾注，保留原错误前缀（如 `File does not exist:`）以便现有断言与模型识别。
+   */
+  def annotateDeviceError(err: ToolError, deviceName: String, platform: String): ToolError =
+    if err.message.contains("[executed on device=") then err
+    else
+      val dev = Option(deviceName).map(_.trim).filter(_.nonEmpty).getOrElse("unknown")
+      val plat = Option(platform).map(_.trim).filter(_.nonEmpty).getOrElse("unknown")
+      ToolError(s"${err.message}\n[executed on device=$dev, platform=$plat]")
 
 end RemoteExecutor

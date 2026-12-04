@@ -3488,34 +3488,70 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         else IO.pure(remoteInput)
                       prepareRemoteInput.flatMap { finalRemoteInput =>
                         remoteInput = finalRemoteInput
-                        logger.info(s"$logCtx Remote tool: [${deviceName}] ${tool.summarize(remoteInput)}")
-                        RemoteExecutor.current.get.execute(deviceName, call.name, remoteInput, Some(ctx)).flatMap {
-                          case Right(result) =>
-                            // A1（作者裁定 2026-09-16）：设备腿的结果域恒为 `String`（视觉块
-                            // **从未产生**），故远端结果命中 `[image: …]` 标记时经**既有**
-                            // FileTransfer 回拉字节并在**调用侧**构块——即判词 L6（调用侧注入
-                            // 缺失）的补点。形态与本地分支对齐（:1763 取块 / :1774 置块），
-                            // 不复刻机制：回拉/解码/超限一律降级为 None（该方法内自吞 + WARN），
-                            // 🔴 绝不让取字节失败把工具调用整体打挂或吞掉原输出。
-                            RemoteExecutor.current.get
-                              .remoteReadImages(deviceName, call.name, remoteInput, result)
-                              .flatMap { imageBlocks =>
-                                hookEngine.afterTool(call.name, finalInput, result, true, hookCtx).map { postResult =>
-                                  val hookSuffix = postResult.additionalContext.getOrElse("")
-                                  ToolExecResult(
-                                    result + (if hookSuffix.nonEmpty then s"\n\n$hookSuffix" else ""),
-                                    frontendContent = Some(result),
-                                    imageBlocks = imageBlocks
-                                  )
-                                }
+                        val exec = RemoteExecutor.current.get
+                        val targetPlatformIO: IO[String] =
+                          exec.neblinkServiceOpt match
+                            case Some(svc) =>
+                              svc.peers
+                                .map(ps =>
+                                  RemoteExecutor
+                                    .resolvePeer(deviceName, ps)
+                                    .toOption
+                                    .map(_.platform)
+                                    .filter(_.nonEmpty)
+                                    .orElse(
+                                      ctx.projectBinding
+                                        .filter(_.matchesDevice(deviceName))
+                                        .map(_.environment.platform)
+                                    )
+                                    .getOrElse("")
+                                )
+                                .handleError(_ => "")
+                            case None =>
+                              IO.pure(
+                                ctx.projectBinding
+                                  .filter(_.matchesDevice(deviceName))
+                                  .map(_.environment.platform)
+                                  .getOrElse("")
+                              )
+                        targetPlatformIO.flatMap { targetPlatform =>
+                          RemoteExecutor.checkDevicePathMismatch(call.name, remoteInput, deviceName, targetPlatform) match
+                            case Some(mismatchMsg) =>
+                              logger.warn(s"$logCtx $mismatchMsg") *>
+                                IO.pure(ToolExecResult(mismatchMsg, isError = true))
+                            case None =>
+                              logger.info(s"$logCtx Remote tool: [${deviceName}] ${tool.summarize(remoteInput)}")
+                              exec.execute(deviceName, call.name, remoteInput, Some(ctx)).flatMap {
+                                case Right(result) =>
+                                  // A1（作者裁定 2026-09-16）：设备腿的结果域恒为 `String`（视觉块
+                                  // **从未产生**），故远端结果命中 `[image: …]` 标记时经**既有**
+                                  // FileTransfer 回拉字节并在**调用侧**构块——即判词 L6（调用侧注入
+                                  // 缺失）的补点。形态与本地分支对齐（:1763 取块 / :1774 置块），
+                                  // 不复刻机制：回拉/解码/超限一律降级为 None（该方法内自吞 + WARN），
+                                  // 🔴 绝不让取字节失败把工具调用整体打挂或吞掉原输出。
+                                  exec
+                                    .remoteReadImages(deviceName, call.name, remoteInput, result)
+                                    .flatMap { imageBlocks =>
+                                      hookEngine.afterTool(call.name, finalInput, result, true, hookCtx).map { postResult =>
+                                        val hookSuffix = postResult.additionalContext.getOrElse("")
+                                        ToolExecResult(
+                                          result + (if hookSuffix.nonEmpty then s"\n\n$hookSuffix" else ""),
+                                          frontendContent = Some(result),
+                                          imageBlocks = imageBlocks
+                                        )
+                                      }
+                                    }
+                                case Left(err) =>
+                                  val annotatedErr = RemoteExecutor.annotateDeviceError(err, deviceName, targetPlatform)
+                                  hookEngine
+                                    .afterToolFailure(call.name, finalInput, annotatedErr.message, hookCtx)
+                                    .map { postResult =>
+                                      val appended = postResult.additionalContext match
+                                        case Some(r) => s"${annotatedErr.message}\n\n$r"
+                                        case None => annotatedErr.message
+                                      ToolExecResult(appended, isError = true)
+                                    }
                               }
-                          case Left(err) =>
-                            hookEngine.afterToolFailure(call.name, finalInput, err.message, hookCtx).map { postResult =>
-                              val appended = postResult.additionalContext match
-                                case Some(r) => s"${err.message}\n\n$r"
-                                case None => err.message
-                              ToolExecResult(appended, isError = true)
-                            }
                         }
                       }
                     case Some(deviceName) =>
@@ -3571,11 +3607,22 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         else baseCall
                       strayDeviceNotice *> routedCall.flatMap {
                         case Left(err) =>
-                          hookEngine.afterToolFailure(call.name, finalInput, err.message, hookCtx).map { postResult =>
-                            val appended = postResult.additionalContext match
-                              case Some(r) => s"${err.message}\n\n$r"
-                              case None => err.message
-                            ToolExecResult(appended, isError = true)
+                          val effectiveErr =
+                            if remoteable then
+                              val osLower = sys.props.getOrElse("os.name", "").toLowerCase
+                              val localPlat =
+                                if osLower.contains("win") then "windows"
+                                else if osLower.contains("mac") then "macos"
+                                else if osLower.contains("nux") || osLower.contains("nix") then "linux"
+                                else "unknown"
+                              RemoteExecutor.annotateDeviceError(err, "local", localPlat)
+                            else err
+                          hookEngine.afterToolFailure(call.name, finalInput, effectiveErr.message, hookCtx).map {
+                            postResult =>
+                              val appended = postResult.additionalContext match
+                                case Some(r) => s"${effectiveErr.message}\n\n$r"
+                                case None => effectiveErr.message
+                              ToolExecResult(appended, isError = true)
                           }
                         case Right(result) =>
                           val isFileEdit = call.name == "Edit" || call.name == "Write"
