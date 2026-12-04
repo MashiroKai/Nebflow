@@ -277,7 +277,9 @@ class RelayFrameStallLoopSpec extends CatsEffectSuite:
       assert(frames.size >= 3, s"expected >= 3 sharded frames, got ${frames.size}")
       assert(frames.forall(_.length <= 64 * 1024))
 
-  test("fix: control frame (pong) fails fast on stalled bulk instead of blocking 15s, and small frames stay zero-regression"):
+  test(
+    "fix: control frame (pong) fails fast on stalled bulk instead of blocking 15s, and small frames stay zero-regression"
+  ):
     val ws = new SlowRelayFakeWebSocket(stallThresholdChars = 1024)
     val sender = new RelayFrameSender(ws, sendTimeoutSec = 5, pendingRetryMillis = 10L)
 
