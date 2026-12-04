@@ -26,7 +26,7 @@ class EditToolSpec extends CatsEffectSuite:
     )
 
   // -------------------------------------------------------------------------
-  // applyEditToBuffer — pure function (shared with MultiEditTool)
+  // applyEditToBuffer — pure function used by Edit execution and diff preview
   // -------------------------------------------------------------------------
 
   test("applyEditToBuffer: exact match replaces first occurrence") {

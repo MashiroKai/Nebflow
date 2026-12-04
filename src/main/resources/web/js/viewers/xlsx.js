@@ -80,7 +80,7 @@ async function viewXlsx(pane, { absPath, fileName, objectUrl }) {
         <div class="xlsx-sheet-bar">${sheetTabs}</div>
         <div class="xlsx-sheet-content">${html}</div>
       </div>`;
-    pane.classList.add('scrollable');
+    pane.classList.add('scrollable', 'canvas-viewer-safe-top');
     // Wire sheet tabs
     pane.querySelectorAll('.xlsx-sheet-tab').forEach(btn => {
       btn.addEventListener('click', () => {

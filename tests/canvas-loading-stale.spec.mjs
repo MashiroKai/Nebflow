@@ -2,7 +2,7 @@
 // A 跨升级旧壳自愈 / B 「加载中」复用 Pop 乐观打开 spinner / C 被动切页漏网路径）。
 //
 // 运行：node node_modules/@playwright/test/cli.js test tests/canvas-loading-stale.spec.mjs --workers=1
-// 自足 mock：静态服务 web/ 真源 + WS mock（照抄 canvas-file-refresh.spec.mjs 跑法）。
+// 自足 mock：静态服务 web/ 真源 + WS mock。
 //
 // A 自愈：importFileViewers 双腿失败（chunk 404）⇒ sessionStorage 防环闸
 //   （`<brand>_chunk_reload_at`，20s 冷却）触发**恰好一次** location.reload()；

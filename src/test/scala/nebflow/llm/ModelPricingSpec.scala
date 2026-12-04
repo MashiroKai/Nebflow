@@ -78,6 +78,28 @@ class ModelPricingSpec extends FunSuite:
     assertEquals(table.resolve("IricalGemini", "unknown-model", ""), None)
     assertEquals(ModelPricingTable.routeOf("OpenAI", "https://sub.lrical.com/"), "openai#sub.lrical.com")
 
+  test("keep-warm switch defaults off and its persisted config round-trips"):
+    val default = CacheGovernanceConfig.load(None)
+    assertEquals(default.keepWarm.mode, KeepWarmMode.Shadow)
+    val activeJson = parse("""{"keepWarm":{"mode":"active","failureCooldownMs":900000}}""").toOption.get
+    val active = CacheGovernanceConfig.load(Some(activeJson))
+    assertEquals(active.keepWarm.mode, KeepWarmMode.Active)
+    assertEquals(active.keepWarm.failureCooldownMs, 900_000L)
+    val roundTrip = CacheGovernanceConfig.load(Some(CacheGovernanceConfig.toJson(active)))
+    assertEquals(roundTrip.keepWarm.mode, KeepWarmMode.Active)
+    assertEquals(roundTrip.keepWarm.failureCooldownMs, 900_000L)
+
+  test("keep-warm toggle defaults off and persisted config round-trips"):
+    val default = CacheGovernanceConfig.load(None)
+    assertEquals(default.keepWarm.mode, KeepWarmMode.Shadow)
+    val activeJson = parse("""{"keepWarm":{"mode":"active","failureCooldownMs":900000}}""").toOption.get
+    val active = CacheGovernanceConfig.load(Some(activeJson))
+    assertEquals(active.keepWarm.mode, KeepWarmMode.Active)
+    assertEquals(active.keepWarm.failureCooldownMs, 900_000L)
+    val roundTrip = CacheGovernanceConfig.load(Some(CacheGovernanceConfig.toJson(active)))
+    assertEquals(roundTrip.keepWarm.mode, KeepWarmMode.Active)
+    assertEquals(roundTrip.keepWarm.failureCooldownMs, 900_000L)
+
   test("P4 garbage config section decodes to the safe defaults (shadow + cold compaction off)"):
     List("""{"cacheGovernance": 42}""", """{"cacheGovernance": {"keepWarm": "nope"}}""").foreach { raw =>
       val cfg = parse(raw).toOption.flatMap(_.hcursor.downField("cacheGovernance").focus)

@@ -33,6 +33,11 @@ class AuthoritativeDiffSpec extends CatsEffectSuite:
       input = JsonObject("file_path" -> path.asJson, "content" -> content.asJson)
     )
 
+  test("registered tool surface excludes retired MultiEdit"):
+    assert(!ToolRegistry.TOOL_MAP.contains("MultiEdit"))
+    assert(!ToolRegistry.builtinToolNames.contains("MultiEdit"))
+    assert(!ToolRegistry.ALL_TOOLS.exists(_.name == "MultiEdit"))
+
   test("RealDiffPreview: Edit single replacement produces unified diff") {
     val existing = "line1\nline2\nline3\nline4"
     val res = RealDiffPreview.computeFromContent(

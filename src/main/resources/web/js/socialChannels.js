@@ -366,6 +366,11 @@ export function channelProblem(channel, cfg, probe) {
     if (!v || !f.pattern) continue;
     if (!new RegExp(f.pattern).test(v)) return { kind: 'pattern', field: f, path: '' };
   }
+  const configuredFields = channel.fields.filter((f) => read(f));
+  if (configuredFields.length === 0) return null;
+  const hasNonSecretValue = configuredFields.some((f) => f.kind !== 'secret');
+  const hasRequiredNonSecret = configuredFields.some((f) => f.kind !== 'secret' && f.required);
+  if (hasNonSecretValue && !hasRequiredNonSecret) return null;
   for (const f of channel.fields) {
     if (f.kind !== 'secret') continue;
     const path = read(f);
@@ -378,7 +383,7 @@ export function channelProblem(channel, cfg, probe) {
 
 /**
  * Status of one card — the state machine (§6.1 of arch, re-ordered by X1).
- * Precedence: a contradiction ([[channelProblem]]) → nothing configured →
+ * Precedence: nothing configured → contradiction ([[channelProblem]]) →
  * configured-but-unlinked. `connected` is reachable ONLY through
  * `adapterRegistered`, which is `false` for the whole of phase 1 (see the file
  * header); it is therefore the LAST branch before the terminal phase-1 state.
@@ -392,11 +397,13 @@ export function channelProblem(channel, cfg, probe) {
  * @returns {SocialStatus}
  */
 export function channelStatus(channel, cfg, probe, registered) {
-  if (channelProblem(channel, cfg, probe)) return 'configInvalid';
   const values = fieldValues(channel, cfg);
+  const problem = channelProblem(channel, cfg, probe);
+  if (problem?.kind === 'pattern') return 'configInvalid';
   if (channel.fields.some((f) => f.required && !String(values[storedKey(f)] ?? '').trim())) {
     return 'notConfigured';
   }
+  if (problem?.kind === 'ref' && channel.fields.every((f) => !f.required || String(values[storedKey(f)] ?? '').trim())) return 'configInvalid';
   // 🔴 the single change point — the definition-layer fixture flag (W7) OR the
   // runtime probe flag (phase 2) can reach `connected`; nothing else can.
   if (channel.adapterRegistered === true || registered === true) return 'connected';
