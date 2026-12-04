@@ -948,8 +948,8 @@ body.canvas-open.canvas-overlay #canvas-panel {
   align-items: center;
   justify-content: center;
   gap: var(--ds-capsule-gap);
-  width: var(--capsule-w, 180px);
-  max-width: min(var(--capsule-w, 180px), 92vw);
+  width: var(--canvas-tab-w, 180px);
+  max-width: min(var(--canvas-tab-w, 180px), 92vw);
   padding: var(--ds-capsule-pad);
   margin: 0;
   border-radius: var(--ds-radius-pill);
@@ -993,7 +993,7 @@ body.canvas-open.canvas-overlay #canvas-panel {
 body:not(.mobile-layer):not(.card-window) #canvas-panel .canvas-header {
   top: 10px;
   left: 50%;
-  max-width: min(76%, max(220px, calc(100% - 368px)));
+  max-width: min(var(--canvas-tab-w, 180px), 92vw);
   transform: translate3d(calc(-50% + var(--head-dx, 0px)), var(--head-dy, 0px), 0)
     scale(var(--head-scale, 1)) rotateZ(var(--head-rot, 0deg));
 }
@@ -1035,7 +1035,7 @@ body:not(.mobile-layer):not(.card-window) #canvas-panel.stacked .canvas-header {
 body:not(.mobile-layer) .canvas-header {
   min-height: var(--capsule-h, 36px);
   height: auto;
-  width: var(--capsule-w, 180px);
+  width: var(--canvas-tab-w, 180px);
   padding: var(--ds-capsule-end-inset);
   /* #926 件1 兜底（作者令 2026-10-26「任何状态不溢出」）：胶囊裁切防止过渡中途/
      字体度量抖动时子元素出界；标题自身单行省略（手机层通栏头不受本条）。 */

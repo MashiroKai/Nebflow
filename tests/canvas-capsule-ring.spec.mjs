@@ -96,6 +96,7 @@ const FILE_CONTENTS = new Map([
   ['/tmp/cr-fixture/bravo.md', { content: '# bravo\n\nbravo body\n', itemType: 'markdown' }],
   ['/tmp/cr-fixture/charlie.md', { content: '# charlie\n\ncharlie body\n', itemType: 'markdown' }],
   ['/tmp/cr-fixture/delta.md', { content: '# delta\n\ndelta body\n', itemType: 'markdown' }],
+  ['/tmp/cr-fixture/这是一个超长的中文文件名用于验证标题胶囊中间省略并完整保留扩展名.zh-CN.md', { content: '# 中文长标题\n', itemType: 'markdown' }],
   ['/tmp/cr-fixture/memory-consolidation-skill-addendum.zh-CN.md', { content: '# long title\n\nfixture body\n', itemType: 'markdown' }],
 ]);
 
@@ -207,10 +208,23 @@ const ringInfo = (page) => page.evaluate(() => {
     const header = document.querySelector('#canvas-panel .canvas-header');
     const name = document.querySelector('#canvas-title-name');
     return { width: header.getBoundingClientRect().width, text: name.textContent, title: name.title };
+
   });
   const shortName = await measureHeader();
   await openFile(page, '/tmp/cr-fixture/memory-consolidation-skill-addendum.zh-CN.md');
   const longName = await measureHeader();
+  const boundaryName = '/tmp/cr-fixture/这是一个超长的中文文件名用于验证标题胶囊中间省略并完整保留扩展名.zh-CN.md';
+  await openFile(page, boundaryName);
+  const chineseName = await measureHeader();
+  const width260 = await page.evaluate(() => {
+    document.documentElement.style.setProperty('--canvas-tab-w', '260px');
+    window.dispatchEvent(new Event('resize'));
+    const header = document.querySelector('#canvas-panel .canvas-header');
+    return header.getBoundingClientRect().width;
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+  const width260Short = await measureHeader();
+  const width260Long = width260Short;
   await page.evaluate(() => document.querySelector('#canvas-tab-bar .canvas-tab[data-tab-id="file:/tmp/cr-fixture/charlie.md"]')?.click());
   await sleep(250);
   await page.evaluate(() => {
@@ -223,8 +237,10 @@ const ringInfo = (page) => page.evaluate(() => {
     const extras = state.tabs.filter((title) => title === 'memory-consolidation-skill-addendum.zh-CN.md');
     if (extras.length) document.querySelectorAll('#canvas-tab-bar .canvas-tab-close').forEach((button) => button.click());
   });
-  ok('长文件名不改变标题胶囊宽度', approx(shortName.width, longName.width, 1),
-    `short=${shortName.width.toFixed(2)} long=${longName.width.toFixed(2)}`);
+  ok('180px / 260px 两档下文件名不改变标题胶囊宽度', approx(shortName.width, longName.width, 1)
+    && approx(width260, width260Short.width, 1) && approx(width260Short.width, width260Long.width, 1),
+    `180=${shortName.width.toFixed(2)}/${longName.width.toFixed(2)} 260=${width260Short.width.toFixed(2)}/${width260Long.width.toFixed(2)}`);
+  await page.evaluate(() => document.documentElement.style.removeProperty('--canvas-tab-w'));
   ok('长标题中间省略、保留扩展名及完整 title', longName.text.includes('…') && longName.text.endsWith('.md')
     && longName.title === 'memory-consolidation-skill-addendum.zh-CN.md',
     `text=${longName.text} title=${longName.title}`);
