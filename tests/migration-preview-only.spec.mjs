@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   loadPlaywright, launchBrowser, createSession, settle, setWebRoot,
 } from '../scripts/lib/visual-harness.mjs';
 
-const WEB_ROOT = process.env.MIGRATION_WEB_ROOT || 'D:/stand/stand/.stand/worktrees/host-migration-r2-20261204/src/main/resources/web';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WEB_ROOT = process.env.MIGRATION_WEB_ROOT || path.resolve(__dirname, '../src/main/resources/web');
 setWebRoot(WEB_ROOT);
 
 const STATUS_STUB = {
@@ -18,7 +21,7 @@ const STATUS_STUB = {
     ephemeralExcludedCount: 19,
     orphanCount: 0,
     totalSessionBytes: 10022786417,
-    excludedSessionBytes: 4294967296,
+    excludedSessionBytes: 11950746501,
   },
   categories: [
     { category: 'sessions', fileCount: 27985, totalBytes: 10022786417 },
@@ -36,6 +39,9 @@ const STATUS_STUB = {
 
 const apiStubs = {
   '/api/migration/status': { body: STATUS_STUB },
+  '/api/config/keep-warm/status': {
+    body: { enabled: false, sessionLockouts: 0, globalReason: null, sessionReason: null, retryAtMs: null, pricingCalibrated: false },
+  },
   '/api/migration/pack': {
     body: {
       ok: true,
@@ -49,6 +55,8 @@ const apiStubs = {
   '/api/plugins': { body: { plugins: [] } },
 };
 
+const SHOT_DIR = process.env.MIGRATION_SHOT_DIR || 'D:/stand-tmp/stand-host-migration-r3-20261204';
+
 const pw = loadPlaywright();
 const { browser } = await launchBrowser(pw.mod);
 try {
@@ -61,34 +69,75 @@ try {
   });
   await settle(page, 400);
 
+  // Keep-warm: concise fact lines, retry button hidden when not locked out
+  assert.ok(await page.locator('#keep-warm-retry').isHidden(), 'keep-warm retry hidden when not locked out');
+  const settingsText = await page.locator('#settings-content').innerText();
+  assert.ok(!settingsText.includes('立即重试'), 'no legacy retry label');
+  assert.ok(!settingsText.includes('公开标价'), 'no verbose pricing essay');
+
+  // Migration disclosure: uses settingsRows .set-nav.set-nav-expand inside .set-card, collapsed by default
   const disclosure = page.locator('#migration-disclosure-toggle');
-  if (WEB_ROOT.includes('before')) {
-    await page.screenshot({ path: process.env.MIGRATION_DESKTOP_SHOT || 'D:/stand-tmp/stand-host-migration-r2-20261204/before-desktop.png', fullPage: true });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: process.env.MIGRATION_MOBILE_SHOT || 'D:/stand-tmp/stand-host-migration-r2-20261204/before-mobile.png', fullPage: true });
-    console.log('PASS: migration-before screenshots');
-  } else {
-    assert.ok(await page.locator('#migration-disclosure-body').isHidden());
-    await disclosure.focus();
-    await page.keyboard.press('Enter');
-    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
-    assert.ok(await page.locator('#btn-migration-export').isVisible());
-    await page.screenshot({ path: process.env.MIGRATION_DESKTOP_SHOT || 'D:/stand-tmp/stand-host-migration-r2-20261204/after-desktop.png', fullPage: true });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: process.env.MIGRATION_MOBILE_SHOT || 'D:/stand-tmp/stand-host-migration-r2-20261204/after-mobile.png', fullPage: true });
-    const fullPanelText = await page.locator('#migration-disclosure-body').innerText();
-    assert.ok(fullPanelText.includes('导出迁移包') && fullPanelText.includes('导入迁移包') && fullPanelText.includes('预览导出清单'));
-    assert.ok(!/[甲乙丙]/.test(fullPanelText), 'visible migration panel has no tier labels');
-    await page.keyboard.press('Enter');
-    assert.ok(await page.locator('#migration-disclosure-body').isHidden());
-    await page.keyboard.press('Enter');
-    await page.setViewportSize({ width: 1280, height: 860 });
-    await page.click('#btn-migration-preview');
-    const offText = await page.locator('#mig-preview-body').innerText();
-    assert.ok(!/[甲乙丙]/.test(offText), 'preview with toggle OFF has no tier labels');
-    await page.click('#mig-preview-ok');
-    console.log('PASS: migration-preview-only (collapsed default; keyboard expand; required/optional copy; no tier labels)');
+  const cls = await disclosure.getAttribute('class');
+  assert.ok(cls && cls.includes('set-nav') && cls.includes('set-nav-expand'), 'uses standard set-nav-expand row');
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+  assert.ok(await page.locator('#migration-disclosure-body').isHidden());
+
+  await disclosure.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  assert.ok(await page.locator('#btn-migration-export').isVisible());
+
+  const exportCls = await page.locator('#btn-migration-export').getAttribute('class');
+  assert.ok(exportCls && exportCls.includes('cfg-btn') && exportCls.includes('set-btn') && !exportCls.includes('cfg-btn-primary'), 'uses uniform settings action button');
+
+  await page.evaluate(() => {
+    const sc = document.getElementById('settings-content');
+    const kw = document.getElementById('keep-warm-status');
+    if (sc && kw) sc.scrollTop = Math.max(0, kw.offsetTop - 90);
+  });
+  await settle(page, 200);
+  await page.screenshot({ path: process.env.MIGRATION_DESKTOP_SHOT || `${SHOT_DIR}/after-desktop-light.png`, fullPage: true });
+
+  const fullPanelText = await page.locator('#migration-disclosure-body').innerText();
+  assert.ok(fullPanelText.includes('导出迁移包') && fullPanelText.includes('导入迁移包') && fullPanelText.includes('预览导出清单'));
+  assert.ok(!/[甲乙丙]/.test(fullPanelText), 'visible migration panel has no tier labels');
+
+  await page.keyboard.press('Enter');
+  assert.ok(await page.locator('#migration-disclosure-body').isHidden());
+  await page.keyboard.press('Enter');
+
+  await page.click('#btn-migration-preview');
+  const offText = await page.locator('#mig-preview-body').innerText();
+  assert.ok(!/[甲乙丙]/.test(offText), 'preview with toggle OFF has no tier labels');
+  await page.click('#mig-preview-ok');
+
+  for (const [name, width, height, colorScheme] of [
+    ['after-desktop-dark', 1280, 860, 'dark'],
+    ['after-mobile-light', 390, 844, 'light'],
+    ['after-mobile-dark', 390, 844, 'dark'],
+  ]) {
+    const sv = await createSession(browser, { width, height, colorScheme, locale: 'zh-CN', apiStubs });
+    await sv.boot();
+    await sv.page.evaluate(async () => {
+      const m = await import('/js/sidebar.js');
+      m.openSettingsPanel();
+    });
+    await settle(sv.page, 400);
+    await sv.page.locator('#migration-disclosure-toggle').focus();
+    await sv.page.keyboard.press('Enter');
+    await settle(sv.page, 250);
+    assert.ok(await sv.page.locator('#btn-migration-export').isVisible(), `${name} expanded body visible`);
+    await sv.page.evaluate(() => {
+      const sc = document.getElementById('settings-content');
+      const kw = document.getElementById('keep-warm-status');
+      if (sc && kw) sc.scrollTop = Math.max(0, kw.offsetTop - 90);
+    });
+    await settle(sv.page, 200);
+    await sv.page.screenshot({ path: `${SHOT_DIR}/${name}.png`, fullPage: true });
+    await sv.page.close();
   }
+
+  console.log('PASS: migration-preview-only (settings-row style; keep-warm concise; 4-viewport screenshots)');
 } finally {
   await browser.close();
 }

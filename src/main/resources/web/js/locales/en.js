@@ -1600,6 +1600,7 @@ export default {
   'settings.fileCacheClear': 'Clear file cache',
   'settings.fileCacheClearConfirm': 'Confirm clear?',
   'settings.migration': 'Host Migration & Data Backup',
+  'migration.panelRowTitle': 'Migration Pack',
   'migration.claimBannerTitle': '{n} local project(s) ready to reclaim',
   'migration.claimBannerDesc': 'Folders exist locally—reclaim to resume. Non-project flow maps with source absolute paths need reopening if data root differs.',
   'migration.claimBtn': 'Reclaim Local Projects',
