@@ -318,12 +318,14 @@ class BranchGovernanceTests(unittest.TestCase):
             run('git', 'commit', '-qm', 'add feature B', cwd=wt_b)
 
             land_out = run('python3', TOOL, '--root', str(repo), 'land', 'feat-b', '--gate-cmd', 'python3 -c "import sys; sys.exit(0)"')
-            self.assertIn('LANDED feat-b (feat/feat-b -> feat/base); removed worktree and deleted branch', land_out)
+            self.assertIn('LANDED feat-b (feat/feat-b -> feat/base); removed worktree', land_out)
             self.assertEqual(run('git', 'branch', '--show-current', cwd=main_worktree_path).strip(), primary_branch)
             self.assertFalse(wt_b.exists())
-            run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/feat-b', expect=1)
+            self.assertEqual(run('git', 'show-ref', '--verify', '--quiet', 'refs/heads/feat/feat-b', expect=0), '')
             reg_b = json.loads((repo / '.stand' / 'registry' / 'feat-b.json').read_text(encoding='utf-8'))
             self.assertEqual(reg_b['state'], 'merged')
+            self.assertEqual(reg_b['merge_target'], 'feat/base')
+            self.assertEqual(reg_b['merge_commit'], run('git', 'rev-parse', 'feat/base').strip())
             self.assertEqual(run('git', 'show', 'feat/base:b.txt').strip(), 'feature B')
             self.assertFalse((repo / 'b.txt').exists())
 
