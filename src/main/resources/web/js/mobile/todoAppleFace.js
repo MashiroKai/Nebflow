@@ -35,6 +35,7 @@ import { bindMdExtGate } from '../mdLinkGate.js';
 import { todoStore, TAG_COLOR_PRESETS, PRIORITY_COLORS } from '../todoStore.js';
 import { isAskRow, buildAskCardForRow, buildDecisionOption, decisionOptionLabel, decisionOptionDetail } from '../askTodoQuestion.js';
 import { bindImeGuard, commitEnter } from '../imeGuard.js';
+import { createFab } from '../components/createFab.js';
 import state from '../state.js';
 // 次级 LLM 输入框唯一模板（todo-mobile 批 2026-11-18 作者令）：详情页「回复这个
 // 待办」的输入条 = Canvas Ask 那一条（同一装配点 js/input/secondaryComposer.js）。
@@ -550,7 +551,7 @@ function sectionOf(body) {
 /** Clear stale chrome (the page shell is persistent; leave-and-reenter must not stack a second set of floating pieces). */
 /** @param {HTMLElement} section */
 function clearChrome(section) {
-  for (const sel of ['.ta-cluster', '.ta-fab-wrap', '.ta-menu', '.ta-tool']) {
+  for (const sel of ['.ta-cluster', '.ta-fab-wrap', '.ta-home-create-fab', '.ta-list-fab', '.ta-menu', '.ta-tool']) {
     for (const n of section.querySelectorAll(`:scope > ${sel}`)) n.remove();
   }
 }
@@ -696,6 +697,8 @@ function buildHome(root, section, nav) {
   const fabWrap = elIn(section, 'div', 'ta-fab-wrap');
   const quickFab = iconBtn('ta-quick-fab g2-fab', 'gallery-vertical', t('todoapple.quickDecision'));
   quickFab.dataset.todoQuickEntry = '';
+  const homeCreateFab = createFab({ label: t('todoapple.newTodo'), className: 'ta-home-create-fab ta-fab', onClick: () => openItem(null, nav) });
+  homeCreateFab.dataset.todoCreate = '';
   // 叠卡张数徽标（作者令 2026-11-18 22:04「右上角有计数」）：形态 = 既有数字角标
   // （.dock-badge.is-count，mobileLayer.css 单源），不新起第四种通知形态；本文件
   // 只负责读数与落位（CSS）。数 = 牌堆自己的长度，见 render()。
@@ -704,6 +707,7 @@ function buildHome(root, section, nav) {
   quickFab.appendChild(quickCount);
   // 2026-11-24: retain quick decisions, but do not render self-create entries.
   fabWrap.append(quickFab);
+  section.appendChild(homeCreateFab);
   quickFab.addEventListener('click', () => nav.push('todo-quick-decision'));
 
   /** @returns {void} */
@@ -864,91 +868,15 @@ function listHead() {
  */
 function buildList(root, section, nav) {
   const wrap = elIn(root, 'div', 'ta-detail');
-  const headRow = elIn(wrap, 'div', 'ta-dhead-row');
-  const title = elIn(headRow, 'h1', 'ta-dtitle');
-  const addToggleBtn = btnEl('ta-list-add-btn');
-  addToggleBtn.type = 'button';
-  addToggleBtn.textContent = '+ 新建';
-  headRow.appendChild(addToggleBtn);
+  const title = elIn(wrap, 'h1', 'ta-dtitle');
 
-  let inlineOpen = false;
-  /** @type {'today20'|'tomorrow'|'none'} */
-  let inlinePreset = 'today20';
-  const inlineForm = elIn(wrap, 'div', 'ta-inline-add v2-inline-form');
-  inlineForm.hidden = true;
-  const inlineInput = inputEl('ta-inline-title v2-input');
-  inlineInput.type = 'text';
-  inlineInput.placeholder = '输入待办标题...';
-  inlineInput.autocomplete = 'off';
-  bindImeGuard(inlineInput);
-  const chipRow = elIn(inlineForm, 'div', 'v2-chip-row');
-  /** @param {'today20'|'tomorrow'|'none'} key @param {string} label */
-  const makePresetChip = (key, label) => {
-    const b = btnEl('v2-chip');
-    b.type = 'button';
-    b.dataset.preset = key;
-    b.textContent = label;
-    b.addEventListener('click', () => {
-      inlinePreset = key;
-      syncPresetChips();
-    });
-    chipRow.appendChild(b);
-    return b;
-  };
-  const cToday20 = makePresetChip('today20', '今天 20:00');
-  const cTomorrow = makePresetChip('tomorrow', '明天');
-  const cNone = makePresetChip('none', '不设时间');
-  const syncPresetChips = () => {
-    cToday20.classList.toggle('is-selected', inlinePreset === 'today20');
-    cTomorrow.classList.toggle('is-selected', inlinePreset === 'tomorrow');
-    cNone.classList.toggle('is-selected', inlinePreset === 'none');
-  };
-  syncPresetChips();
-  const formFoot = elIn(inlineForm, 'div', 'v2-form-foot');
-  const btnCancel = btnEl('v2-btn-ghost');
-  btnCancel.type = 'button';
-  btnCancel.textContent = '取消';
-  const btnSubmit = btnEl('v2-btn-primary');
-  btnSubmit.type = 'button';
-  btnSubmit.textContent = '添加';
-  formFoot.append(btnCancel, btnSubmit);
-  inlineForm.prepend(inlineInput);
-
-  const computeInlineDue = () => {
-    const now = new Date();
-    if (inlinePreset === 'today20') {
-      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 20, 0, 0, 0).getTime();
-      return d > Date.now() ? d : Date.now() + 2 * 3600_000;
-    }
-    if (inlinePreset === 'tomorrow') {
-      return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 10, 0, 0, 0).getTime();
-    }
-    return null;
-  };
-  const submitInline = () => {
-    const titleVal = inlineInput.value.trim();
-    if (!titleVal) return;
-    const tagId = listTarget.mode === 'tag' ? listTarget.tagId : null;
-    todoStore.createItem({ title: titleVal, dueAt: computeInlineDue(), tagId });
-    inlineInput.value = '';
-    inlineOpen = false;
-    inlineForm.hidden = true;
-    render();
-  };
-  addToggleBtn.addEventListener('click', () => {
-    inlineOpen = !inlineOpen;
-    inlineForm.hidden = !inlineOpen;
-    if (inlineOpen) inlineInput.focus();
-  });
-  btnCancel.addEventListener('click', () => {
-    inlineOpen = false;
-    inlineForm.hidden = true;
-    inlineInput.value = '';
-  });
-  btnSubmit.addEventListener('click', submitInline);
-  inlineInput.addEventListener('keydown', (e) => {
-    if (commitEnter(e, inlineInput)) submitInline();
-  });
+  // ba0936efd baseline: top-right circular capsule with list-plus icon -> opens todo-apple-item
+  const cluster = elIn(section, 'div', 'ta-cluster');
+  const pill = elIn(cluster, 'div', 'ta-pill nf-glass');
+  const addBtn = iconBtn('ta-pill-btn', 'list-plus', t('todoapple.newTodo'));
+  addBtn.dataset.todoCreate = '';
+  pill.appendChild(addBtn);
+  addBtn.addEventListener('click', () => openItem(null, nav));
 
   const itemsBox = elIn(wrap, 'div', 'ta-items');
   const empty = elIn(wrap, 'div', 'ta-empty');
@@ -963,7 +891,7 @@ function buildList(root, section, nav) {
     const head = listHead();
     title.textContent = head.text;
     title.style.color = head.color;
-    addToggleBtn.hidden = listTarget.mode === 'completed';
+    cluster.hidden = listTarget.mode === 'completed';
     const list = itemsForTarget();
     // 新待办入场（作者追加令 2026-11-21「【创建】：新待办入场」）：本面**第一帧**
     // 只登记不演（首屏整页都是「新的」，全屏齐动 = 噪声）；此后每次 render 里
@@ -1352,6 +1280,7 @@ function buildItem(root, section, nav) {
     // Capsule: in create state only "flag" is backed (nothing to complete, so
     // the complete key is absent); in edit state both keys show
     doneBtn.hidden = !itemTarget;
+    fwdBtn.hidden = !itemTarget;
     replyBox.hidden = !itemTarget;
     flagBtn.classList.toggle('on', draft.priority > 0);
     if (typeof lucide !== 'undefined') createIconsIn(section);
