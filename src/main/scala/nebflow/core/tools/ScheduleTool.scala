@@ -356,7 +356,8 @@ object ScheduleTool extends Tool:
         val now = System.currentTimeMillis()
         sr.eventTaskStore
           .updateById(id) { cur =>
-            val nextTitle = titleOpt.orElse(contentOpt.map(_.linesIterator.nextOption().getOrElse("").take(48))).getOrElse(cur.title)
+            val nextTitle =
+              titleOpt.orElse(contentOpt.map(_.linesIterator.nextOption().getOrElse("").take(48))).getOrElse(cur.title)
             cur.copy(
               title = if nextTitle.trim.nonEmpty then nextTitle else cur.title,
               content = contentOpt.getOrElse(cur.content),
@@ -370,9 +371,8 @@ object ScheduleTool extends Tool:
               IO.pure(Left(ToolError(s"Event task $id vanished mid-flight; retry after action=list.")))
             case Some(updated) =>
               sr.eventTaskService.traverse_(_.notifyTaskChange()) *>
-                ctx.wsSend.traverse_(send =>
-                  send(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
-                ) *>
+                ctx.wsSend
+                  .traverse_(send => send(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))) *>
                 IO.pure(Right(s"Updated event task ${updated.id} — ${updated.title}"))
           }
 
