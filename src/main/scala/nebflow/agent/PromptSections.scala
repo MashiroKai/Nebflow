@@ -949,6 +949,46 @@ object MountedProjectList:
         .mkString("\n")
 
   /**
+   * 挂载项目条目（#4017 Slice 2 / 4b）：携带绝对路径、设备显示名与平台，
+   * 供根会话 `# Mounted Projects` 完整呈现每个项目的物理位置。
+   */
+  final case class MountedProjectEntry(
+    name: String,
+    workspace: String,
+    deviceDisplay: String,
+    platform: Option[String],
+    description: Option[String]
+  )
+
+  /**
+   * 位置感知形态（#4017 4b）：每行携带设备名、平台与工作区绝对路径。
+   * 行形：`- <name> (<device> · <platform>): <workspace> — <description>`
+   * （缺平台或描述时对应片段省略；空列表返回 [[EmptyText]]）。
+   */
+  def renderLinesWithLocation(projects: List[MountedProjectEntry]): String =
+    if projects.isEmpty then EmptyText
+    else
+      projects
+        .sortBy(_.name)
+        .map { p =>
+          val dev = p.deviceDisplay.trim
+          val plat = p.platform.map(_.trim).filter(_.nonEmpty)
+          val devTag = (dev.nonEmpty, plat) match
+            case (true, Some(pl))  => s" ($dev · $pl)"
+            case (true, None)      => s" ($dev)"
+            case (false, Some(pl)) => s" ($pl)"
+            case (false, None)     => ""
+          val ws = p.workspace.trim
+          val locPart = if ws.nonEmpty then s": $ws" else ""
+          val descPart = p.description.map(_.trim).filter(_.nonEmpty) match
+            case Some(d) =>
+              if locPart.nonEmpty then s" — $d" else s": $d"
+            case None => ""
+          s"- ${p.name}$devTag$locPart$descPart"
+        }
+        .mkString("\n")
+
+  /**
    * Device-annotated form（台账 #913 ②，2026-10-26）：entries = (name, deviceDisplay,
    * description)。`deviceDisplay` 非空（跨设备项目）⇒ 行形 `- name (on device X): desc`；
    * 空（本机项目）⇒ 与 [[renderLines]] 同形（零噪声）。排序与占位语义同源。

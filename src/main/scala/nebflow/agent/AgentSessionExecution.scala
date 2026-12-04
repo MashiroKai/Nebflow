@@ -775,15 +775,30 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           mountedProjectsText <-
             if isRootAgent then
               for
-                rosterNames <- rosterDeviceNames
+                devInfoMap <- rosterDeviceInfo
                 rts <- ProjectRuntimeRegistry.all
-              yield MountedProjectList.renderLinesWithDevice(rts.map { rt =>
-                val raw = ProjectStore.effectiveDevice(rt.project)
-                val display =
-                  if ProjectStore.isLocalDevice(rt.project) then ""
-                  else ProjectStore.displayDevice(raw, rosterNames.get)
-                (rt.project.name, display, rt.project.description)
-              })
+              yield
+                val nameOf: String => Option[String] = id => devInfoMap.get(id).map(_._1)
+                MountedProjectList.renderLinesWithLocation(rts.map { rt =>
+                  val raw = ProjectStore.effectiveDevice(rt.project)
+                  val isLocal = ProjectStore.isLocalDevice(rt.project)
+                  val display = ProjectStore.displayDevice(raw, nameOf)
+                  val platformOpt =
+                    if isLocal then
+                      ProjectStore.currentSelfDeviceId
+                        .flatMap(devInfoMap.get)
+                        .map(_._2)
+                        .filter(_.nonEmpty)
+                        .orElse(Some(localPlatformName))
+                    else devInfoMap.get(raw).map(_._2).filter(_.nonEmpty)
+                  MountedProjectList.MountedProjectEntry(
+                    name = rt.project.name,
+                    workspace = rt.project.workspace,
+                    deviceDisplay = display,
+                    platform = platformOpt,
+                    description = rt.project.description
+                  )
+                })
             else IO.pure("")
           // 可用执行器段（external-executors 批 #1225，S14 运行时半）：根代理
           // only——数据源 = GET /api/executors 检测面快照（每次现读，安装/卸载
@@ -4219,20 +4234,30 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
 
   end fleetDeviceRefusalIO
 
+  private def rosterDeviceInfo: IO[Map[String, (String, String)]] =
+    RemoteExecutor.current.flatMap(_.neblinkServiceOpt) match
+      case None => IO.pure(Map.empty[String, (String, String)])
+      case Some(ms) =>
+        (ms.identity.attempt, ms.peers.attempt).mapN { (self, peers) =>
+          val selfEntry = self.toOption.map(i => i.deviceId -> (i.deviceName, i.platform))
+          val peerEntries = peers.getOrElse(Nil).map(p => p.deviceId -> (p.deviceName, p.platform))
+          (selfEntry.toList ++ peerEntries).filter { case (_, (n, _)) => n.nonEmpty }.toMap
+        }
+
+  private def localPlatformName: String =
+    val osLower = sys.props.getOrElse("os.name", "").toLowerCase
+    if osLower.contains("win") then "windows"
+    else if osLower.contains("mac") then "macos"
+    else if osLower.contains("nux") || osLower.contains("nix") then "linux"
+    else "unknown"
+
   /**
    * deviceId → 设备显示名（台账 #913 ②）：数据源 = neblink 名册（self + peers，
    * Ref 内存价）；无名册（执行器未初始化/NebLink 缺席）= 空表 ⇒ 消费面诚实降级
    * 原始 id。读失败按空表继续（装配路径绝不抛）。
    */
   private def rosterDeviceNames: IO[Map[String, String]] =
-    RemoteExecutor.current.flatMap(_.neblinkServiceOpt) match
-      case None => IO.pure(Map.empty[String, String])
-      case Some(ms) =>
-        (ms.identity.attempt, ms.peers.attempt).mapN { (self, peers) =>
-          val selfEntry = self.toOption.map(i => i.deviceId -> i.deviceName)
-          val peerEntries = peers.getOrElse(Nil).map(p => p.deviceId -> p.deviceName)
-          (selfEntry.toList ++ peerEntries).filter((_, n) => n.nonEmpty).toMap
-        }
+    rosterDeviceInfo.map(_.view.mapValues(_._1).toMap)
 
   /** F-2 计数键：当前设备**成员集合**（deviceId 面）——与 [[deviceInfoBlock]] 同源同帧。 */
   private def deviceMemberKey: String = deviceInfoSnapshot.memberKey

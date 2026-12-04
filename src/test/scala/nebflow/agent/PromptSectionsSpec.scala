@@ -486,6 +486,46 @@ class PromptSectionsSpec extends munit.FunSuite:
   test("MountedProjectList.renderLinesWithDevice: empty list → explicit placeholder (same as renderLines)"):
     assertEquals(MountedProjectList.renderLinesWithDevice(Nil), MountedProjectList.EmptyText)
 
+  // ── #4017 Slice 2 (4b)：位置感知行形（renderLinesWithLocation）──────────────
+
+  test(
+    "MountedProjectList.renderLinesWithLocation: renders workspace, device and platform for both local and remote projects"
+  ):
+    val lines = MountedProjectList.renderLinesWithLocation(
+      List(
+        MountedProjectList.MountedProjectEntry(
+          name = "stand",
+          workspace = "D:\\stand\\stand",
+          deviceDisplay = "DESKTOP-SPE3UDA",
+          platform = Some("windows"),
+          description = Some("主仓")
+        ),
+        MountedProjectList.MountedProjectEntry(
+          name = "ios-app",
+          workspace = "/Users/kai/ios-app",
+          deviceDisplay = "MacBook",
+          platform = Some("macos"),
+          description = None
+        ),
+        MountedProjectList.MountedProjectEntry(
+          name = "legacy",
+          workspace = "/srv/legacy",
+          deviceDisplay = "linux-box",
+          platform = None,
+          description = Some("遗留服务")
+        )
+      )
+    )
+    assertEquals(
+      lines,
+      "- ios-app (MacBook · macos): /Users/kai/ios-app\n" +
+        "- legacy (linux-box): /srv/legacy — 遗留服务\n" +
+        "- stand (DESKTOP-SPE3UDA · windows): D:\\stand\\stand — 主仓"
+    )
+
+  test("MountedProjectList.renderLinesWithLocation: empty list → explicit placeholder"):
+    assertEquals(MountedProjectList.renderLinesWithLocation(Nil), MountedProjectList.EmptyText)
+
   // ============================================================
   // SendMessage/Pop 边界（渠道文件出站+工具说明批 2026-10-31，作者 22:10 令
   // + 22:30 追加令）：order-376 独立段，逐字承载 Defaults.SendMessageScopeRule，
