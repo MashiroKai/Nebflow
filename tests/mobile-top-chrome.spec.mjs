@@ -208,6 +208,40 @@ const SCENARIOS = [
         openFavoritesPage();
       });
       await page.waitForSelector('#canvas-fav-page', { timeout: 10000 });
+      await settle(page, 200);
+      const expanded = await page.evaluate(() => {
+        const hdr = document.querySelector('#canvas-fav-page .mobile-page-header');
+        const bar = document.querySelector('#canvas-fav-page .mh-search-bar');
+        const hs = hdr ? getComputedStyle(hdr) : null;
+        const br = bar ? bar.getBoundingClientRect() : null;
+        return {
+          hdrOpacity: hs?.opacity,
+          hdrPe: hs?.pointerEvents,
+          barTop: br ? +br.top.toFixed(1) : null,
+        };
+      });
+      if (expanded.hdrOpacity !== '0' || expanded.hdrPe !== 'none') {
+        throw new Error(`展开态顶栏应淡出且不可交互，实测 opacity=${expanded.hdrOpacity} pe=${expanded.hdrPe}`);
+      }
+      if (expanded.barTop === null || Math.abs(expanded.barTop - 18) > 1) {
+        throw new Error(`展开态搜索条应落在 y=18 顶带，实测 top=${expanded.barTop}`);
+      }
+      await page.evaluate(() => {
+        document.querySelector('#canvas-fav-page .cfp-search-input')?.blur();
+        const list = document.querySelector('#canvas-fav-page .cfp-list');
+        const spacer = document.createElement('div');
+        spacer.style.height = '1400px';
+        list.appendChild(spacer);
+        const body = document.querySelector('#canvas-fav-page .cfp-body');
+        body.scrollTop = 40;
+        body.dispatchEvent(new Event('scroll', { bubbles: false }));
+      });
+      await page.waitForFunction(() => {
+        const dock = document.querySelector('#canvas-fav-page .mh-search-dock');
+        const hdr = document.querySelector('#canvas-fav-page .mobile-page-header');
+        return dock?.classList.contains('mh-search-collapsed')
+          && hdr && parseFloat(getComputedStyle(hdr).opacity) > 0.99;
+      }, null, { timeout: 5000 });
     },
   },
   {
