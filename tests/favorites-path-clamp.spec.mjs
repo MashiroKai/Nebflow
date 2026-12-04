@@ -7,6 +7,39 @@ const shots = join(ROOT.split('/.stand/worktrees/')[0], '.stand/tmp/favorites-pa
 const { browser, label } = await launchBrowser(loadPlaywright().mod);
 const before = process.env.CLAMP_BEFORE === '1';
 const scrollport = el => { for (let p = el.parentElement; p; p = p.parentElement) if (p.scrollHeight > p.clientHeight) return p; throw new Error('favorites row has no scrollable ancestor'); };
+
+/**
+ * 确定性等待：气泡真的就位（存在 + 文本=路径 + 双 rAF 后几何连续两帧不变）。
+ *
+ * 门禁修稳 #4022：`hover()`/`focus()` 返回后立即读 `getBoundingClientRect()` 会撞上
+ * 气泡的定位帧（hover 事件 → 定位 → 上屏是三个异步阶段），负载高时读到的是空/旧几何；
+ * 原先靠固定 `settle(100)` 把概率改小，这里改成条件等待——断言本身一字未改。
+ */
+async function awaitTooltipSettled(page, path) {
+  await page.waitForFunction(
+    p => {
+      const el = document.querySelector('.cfp-path-tooltip');
+      if (!el) return false;
+      const st = getComputedStyle(el);
+      return el.textContent === p && st.visibility !== 'hidden' && st.display !== 'none' && el.getBoundingClientRect().width > 0;
+    },
+    path,
+    { timeout: 5000 },
+  );
+  let prev = null;
+  for (let i = 0; i < 30; i++) {
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const now = await page.evaluate(() => {
+      const el = document.querySelector('.cfp-path-tooltip');
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+    });
+    if (prev && now.x === prev.x && now.y === prev.y && now.w === prev.w && now.h === prev.h) return;
+    prev = now;
+  }
+  throw new Error(`tooltip geometry never stabilized for ${path}: ${JSON.stringify(prev)}`);
+}
+
 try {
   for (const theme of ['light', 'dark']) for (const size of [256, 512, 1024]) {
     const s = await createSession(browser, { width: 1280, height: 800, colorScheme: theme, explorerEntries: [] });
@@ -44,9 +77,11 @@ try {
           if (mode === 'focus') assert(tip.hit, 'tooltip is not obscured'); else assert(!tip.hit, 'hover tooltip must not intercept pointer'); assert(tip.scroll<=tip.client+1,'tooltip is clipped');
           if(size===1024) await s.page.screenshot({path:join(shots,`tooltip-${theme}-${mode}.png`),animations:'disabled'});
         }
+        await awaitTooltipSettled(s.page, path);
         await checkTip('focus');
         await s.page.locator('#panel-favorites .cfp-search-input').focus();
         await row.hover();
+        await awaitTooltipSettled(s.page, path);
         await checkTip('hover');
       }
     } finally { await s.close(); }
@@ -106,7 +141,7 @@ try {
           await s.page.screenshot({path:join(shots,`touch-390-${theme}-after.png`),animations:'disabled'});
           continue;
         } else {
-          await row.hover(); await check('hover');
+          await row.hover(); await awaitTooltipSettled(s.page, path); await check('hover');
           const pass=await s.page.locator('.cfp-path-tooltip').evaluate(el=>{const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y);return {x,y,tag:hit?.tagName,cls:hit?.className};});
           assert.notEqual(pass.cls,'cfp-path-tooltip','hover must pass pointer through');
         }
@@ -115,6 +150,7 @@ try {
         await s.page.keyboard.press('Tab');
         await row.focus();
         assert(await row.evaluate(el=>document.activeElement===el && el.matches(':focus-visible')),'bottom row has keyboard-visible focus');
+        await awaitTooltipSettled(s.page, path);
         await check('focus');
       } finally { await s.close(); }
     }
@@ -135,6 +171,7 @@ try {
         await row.evaluate(el => { let body=el.parentElement; while(body && body.scrollHeight<=body.clientHeight) body=body.parentElement; if(!body) throw new Error('favorites row has no scrollable ancestor'); body.scrollTop = Math.max(0, el.offsetTop - body.offsetTop - 180); });
         await row.hover();
         const tip = s.page.locator('.cfp-path-tooltip');
+        await awaitTooltipSettled(s.page, longPath);
         const hit = await tip.evaluate(el => { const r=el.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2, hit=document.elementFromPoint(x,y), entry=hit?.closest('#panel-favorites .cfp-row'); return {x,y,path:entry?.dataset.favPath, contained:!!entry && entry.contains(hit), tipPath:el.textContent}; });
         assert.equal(hit.tipPath, longPath);
         assert(hit.contained && hit.path && hit.path !== longPath, `tooltip center must hit another row: ${JSON.stringify(hit)}`);
@@ -156,6 +193,7 @@ try {
       await s.page.evaluate(async path => (await import('/js/canvasFavorites.js')).toggleFavoritePath({path, title:'Overflow tooltip'}), path);
       await s.page.click('#favorites-btn');
       const row = s.page.locator('#panel-favorites .cfp-row').first(); await row.waitFor(); await row.hover();
+      await awaitTooltipSettled(s.page, path);
       const tip = s.page.locator('.cfp-path-tooltip');
       const state = await tip.evaluate(el => { el.scrollTop = el.scrollHeight; const r=el.getBoundingClientRect(); return {text:el.textContent, top:r.top, bottom:r.bottom, left:r.left, right:r.right, width:innerWidth, height:innerHeight, scrollTop:el.scrollTop, scrollHeight:el.scrollHeight, clientHeight:el.clientHeight}; });
       assert.equal(state.text,path); assert(state.top>=0 && state.left>=0 && state.right<=state.width && state.bottom<=state.height);
