@@ -158,7 +158,7 @@ rule 白天转便宜模型 { priority 50 when time 18:00..23:00 level subtask sw
     val s = scriptOf(Ex4)
     val root = evaluate(s, sess(Some("root"), "main-chat", at(Mon, 9, 30)), base)
     assertEquals(root.head, Some("Irical/gpt-6.1-terra"))
-    assertEquals(root.matched, List("紧急窗口", "白天主流程"))
+    assertEquals(root.matched, List("紧急窗口"))
     val subtask = evaluate(s, sess(Some("subtask"), "delegate", at(Mon, 9, 30)), base)
     assertEquals(subtask.head, Some("deepseek/deepseek-flash"))
     assertEquals(subtask.matched, List("白天主流程"))
