@@ -842,7 +842,10 @@ class SessionStore(
 
   def endSlotModelRun(id: String, runId: String): IO[Unit] =
     readSlotModelPin(id).flatMap {
-      case Some(pin) if pin.runId == runId => writeSlotModelPin(id, Some(pin.copy(running = false)))
+      case Some(pin) if pin.runId == runId =>
+        IO.blocking(readMetaSidecarJson(id).hcursor.downField("folderId").as[String].toOption).flatMap(folder =>
+          writeMetaSidecar(id, folder, Some(pin.copy(running = false)))
+        )
       case _ => IO.unit
     }
 

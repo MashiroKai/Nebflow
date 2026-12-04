@@ -32,9 +32,10 @@ object ActivityWriteProbe extends AgentCore:
     now: Long,
     turnStart: Boolean = false,
     toolStarting: Option[(String, Long)] = None,
-    clearToolPhase: Boolean = false
+    clearToolPhase: Boolean = false,
+    modelSlot: Option[String] = None
   ): IO[Unit] =
-    touchRegistryActivity(resources, sessionId, status, now, turnStart, toolStarting, clearToolPhase)
+    touchRegistryActivity(resources, sessionId, status, now, turnStart, toolStarting, clearToolPhase, modelSlot = modelSlot)
 
 class AgentActivityWritePathSpec extends CatsEffectSuite:
 
@@ -77,6 +78,18 @@ class AgentActivityWritePathSpec extends CatsEffectSuite:
 
   private def rec(registry: Ref[IO, Map[String, AgentRecord]]): IO[AgentRecord] =
     registry.get.map(_.getOrElse(Sid, fail("record vanished")))
+
+  test("processing session records its category slot and clears it on idle") {
+    for
+      registry <- freshRegistry
+      resources = mkResources(registry)
+      _ <- ActivityWriteProbe.touch(resources, Some(Sid), AgentStatus.Processing, 10L, turnStart = true, modelSlot = Some("subagent"))
+      running <- rec(registry)
+      _ <- IO(assertEquals(running.modelSlot, Some("subagent")))
+      _ <- ActivityWriteProbe.touch(resources, Some(Sid), AgentStatus.Idle, 20L)
+      idle <- rec(registry)
+    yield assertEquals(idle.modelSlot, None)
+  }
 
   test("工具开始 → 记工具相位（名字+起始时刻）并进入 Processing，首轮置 turnStartedAt") {
     val t0 = 1_000_000L

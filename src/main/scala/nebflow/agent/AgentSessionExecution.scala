@@ -555,6 +555,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     val slotPinIO: IO[Option[nebflow.core.SlotModelPin]] =
       val mode = state.sessionId.flatMap(nebflow.core.delegate.DelegateRegistry.rawModeOf)
       val slot = nebflow.core.ModelRoles.slotOfSessionId(state.sessionId, mode)
+      val currentRunId = state.slotModelPin.filter(_ => state.slotModelRunActive).map(_.runId)
       def resolve(slotName: String): IO[Option[nebflow.core.SlotModelPin]] =
         resources.providerRegistry.resolveDisplayedModel(slotName, nebflow.core.ModelRoles.ownChainOfSlot(slotName)).map { case (model, _) =>
           Some(nebflow.core.SlotModelPin(slotName, Some(model), state.sessionId.getOrElse(""), System.currentTimeMillis()))
@@ -565,7 +566,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         case None =>
           slot.fold(IO.pure(Option.empty[nebflow.core.SlotModelPin])) { slotName =>
             state.sessionId.flatMap(id => resources.sessionStore.readSlotModelPin(id)).flatMap {
-              case Some(pin) if pin.slot == slotName && pin.running => IO.pure(Some(pin))
+              case Some(pin) if pin.slot == slotName && pin.running && currentRunId.contains(pin.runId) => IO.pure(Some(pin))
+              case Some(pin) if pin.slot == slotName && pin.running && currentRunId.isEmpty => IO.pure(Some(pin))
               case _ => resolve(slotName)
             }
           }
@@ -1322,7 +1324,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // 活动戳（流 chunk 期间由 evalTap 持续刷新，见下方 sendStream 管道）。
           // 2026-09-10 换轴：turnStart=true → status 真由非 Processing 转入时
           // 置 turnStartedAt（同 turn 后续轮次不重置）。
-          _ <- touchRegistryActivity(resources, sessionIdOpt, AgentStatus.Processing, turnStart = true)
+          _ <- touchRegistryActivity(resources, sessionIdOpt, AgentStatus.Processing, turnStart = true, modelSlot = runState.slotModelPin.map(_.slot))
           ctxTriple <- contextIo.timeout(ContextBuildTimeout).attempt
           result <- ctxTriple match
             case Right((turnCtx, request, stateWithReminder)) =>
@@ -1400,7 +1402,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                             .evalTap(chunk => LlmLogWriter.logStreamEvent(sseEncoder, chunk))
                             // P0 阶段 3：每个流 chunk touch 活动戳——流活着 = turn 有活动 =
                             // 不判卡死。Ref.modify 是原子的，按流序逐 chunk 更新，开销可忽略。
-                            .evalTap(_ => touchRegistryActivity(resources, sessionIdOpt, AgentStatus.Processing))
+                            .evalTap(_ => touchRegistryActivity(resources, sessionIdOpt, AgentStatus.Processing, modelSlot = runState.slotModelPin.map(_.slot)))
                             .compile
                             .toList
                             .flatMap { chunks =>
@@ -2251,7 +2253,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // [[AgentCore.projectLoopCounters]]，不在此二次派生。**只读不回流判据**：
       // 两个新字段都不进任何判死不等式，只供 watcher 识别「恢复 → 立刻又被
       // LoopGuard 冻结」的自激循环（停恢复链的互斥信号）。
-      _ <- touchRegistryActivity(resources, sessionIdOpt, AgentStatus.Processing, clearToolPhase = true) *>
+      _ <- touchRegistryActivity(resources, sessionIdOpt, AgentStatus.Processing, clearToolPhase = true, modelSlot = runState.slotModelPin.map(_.slot)) *>
         sessionIdOpt.fold(IO.unit) { sid =>
           resources.agentRegistry.update { m =>
             m.get(sid) match

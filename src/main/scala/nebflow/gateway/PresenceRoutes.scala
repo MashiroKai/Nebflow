@@ -1880,7 +1880,11 @@ private[gateway] object PresenceRoutes:
                                             )
                                         )
                                     }
-                              configLeg *> persistedLeg *> Ok(
+                              val runPinUpdate =
+                                if slotName == nebflow.core.ModelRoles.canonicalSlotName(agentName) then
+                                  sharedResources.repinRunningSlot(slotName, own)
+                                else IO.pure(0)
+                              configLeg *> persistedLeg *> runPinUpdate *> Ok(
                                 Json.obj(
                                   "updated" -> true.asJson,
                                   "mode" -> mode.asJson,

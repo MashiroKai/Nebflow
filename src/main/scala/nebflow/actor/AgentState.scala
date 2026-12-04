@@ -50,6 +50,7 @@ case class AgentRecord(
   kind: AgentKind,
   rootSessionId: String,
   parentRef: Option[ActorRef[AgentCommand]] = None,
+  modelSlot: Option[String] = None,
   /**
    * P0 阶段 3（2026-08-18，设计 §4.4）：registry 注册时刻（task 生命周期起点）。
    * 默认 0 = 未设置（旧注册点）；TaskStuckWatcher 只依赖 lastActivityMs，

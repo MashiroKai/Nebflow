@@ -2020,6 +2020,11 @@ private[agent] object AgentProcessing:
 
       // --- Bypass toggled while processing（permshield S1：命令已退役，catch-all 兜底）---
 
+      // Pin update is serialized in the mailbox; the currently built request is untouched.
+      case AgentCommand.UpdateRunSlotModel(pin) =>
+        resources.sessionStore.writeSlotModelPin(state.sessionId.getOrElse(""), Some(pin)) *>
+          IO.pure(processing(agentDef, resources, depth, parentRef, state.copy(slotModelPin = Some(pin), slotModelRunActive = true), pending))
+
       // --- Session model switched ---
       case AgentCommand.UpdateContextWindow(window) =>
         updateContextWindowStay(state, window)(s =>

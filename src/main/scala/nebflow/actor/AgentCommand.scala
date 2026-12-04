@@ -575,6 +575,8 @@ object AgentCommand:
    */
   case object MailboxArrived extends AgentCommand
 
+  case class UpdateRunSlotModel(pin: nebflow.core.SlotModelPin) extends AgentCommand
+
   case class UpdateContextWindow(window: Int) extends AgentCommand
 
   /**

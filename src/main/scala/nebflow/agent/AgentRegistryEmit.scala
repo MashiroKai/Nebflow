@@ -115,7 +115,8 @@ private[agent] trait AgentRegistryEmit:
      * `toolStarting` 同批传入（0 = 未声明）。末尾带默认值，既有位置构造/调用零破坏。
      */
     toolDeadlineMs: Long = 0L,
-    toolCallId: Option[String] = None
+    toolCallId: Option[String] = None,
+    modelSlot: Option[String] = None
   ): IO[Unit] =
     sessionId.fold(IO.unit) { sid =>
       resources.agentRegistry.modify { m =>
@@ -152,7 +153,7 @@ private[agent] trait AgentRegistryEmit:
                   currentToolDeadlineMs = 0L,
                   currentToolCallId = None
                 )
-            (m.updated(sid, phased.copy(status = status, lastActivityMs = now)), ())
+            (m.updated(sid, phased.copy(status = status, lastActivityMs = now, modelSlot = if status == AgentStatus.Processing then modelSlot.orElse(phased.modelSlot) else None)), ())
           case None => (m, ())
       }
     }

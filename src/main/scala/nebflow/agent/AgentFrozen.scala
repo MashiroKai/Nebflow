@@ -970,6 +970,10 @@ private[agent] object AgentFrozen:
       // 2026-09-13（permshield S1）：`SetSafetyMode` 已退役（见 idle 分支注释），
       // frozen 下由下方 catch-all 兜底（留在 frozen，状态不变）。
 
+      case AgentCommand.UpdateRunSlotModel(pin) =>
+        resources.sessionStore.writeSlotModelPin(state.sessionId.getOrElse(""), Some(pin)) *>
+          IO.pure(frozen(agentDef, resources, depth, parentRef, state.copy(slotModelPin = Some(pin), slotModelRunActive = true), replyTo, resumeAt, reason, retryCount, escalation))
+
       case AgentCommand.UpdateContextWindow(window) =>
         // 轻量存储：恢复后下一次 dispatch 的 autoCompact 自会按新窗口评估溢出。
         updateContextWindowStay(state, window)(s =>

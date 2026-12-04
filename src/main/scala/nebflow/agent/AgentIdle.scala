@@ -174,6 +174,9 @@ private[agent] object AgentIdle:
   )(using ctx: ActorContext[AgentCommand]): Behavior[AgentCommand] =
     Behaviors.receiveMessage:
 
+      case AgentCommand.UpdateRunSlotModel(_) =>
+        IO.pure(idle(agentDef, resources, depth, parentRef, state))
+
       case AgentCommand.ContinueProtectedRun if state.sessionId.exists(resources.protectedExecutions.contains) =>
         pipeLlmCall(agentDef, resources, depth, parentRef, state.copy(slotModelPin = None, slotModelRunActive = false), None, DispatchCause.UserWake)
 
