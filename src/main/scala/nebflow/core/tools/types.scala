@@ -54,8 +54,8 @@ case class ToolContext(
   fileLockManager: Option[FileLockManager] = None,
   fileChangeTracker: Option[FileChangeTracker] = None,
   /**
-   * Session-level ledger of file changes (file-diff feature): Write / Edit /
-   * MultiEdit append one event per successful write; keys = sessionId ∪
+   * Session-level ledger of file changes (file-diff feature): Write / Edit
+   * append one event per successful write; keys = sessionId ∪
    * flowNodeId ∪ taskId. At node completion NodeEngine drains the node's slice
    * by flowNodeId and FileChangeReport recomputes git diffs + persists the
    * report. None = non-agent context (direct REST calls / spec harness without

@@ -81,6 +81,7 @@ import { rootDisplayName, isRootNamed, agentDisplayName, ROOT_AGENT_KEY } from '
 // 文件缓存设置行（M2 · 设计 v1 §6.4/§7 表5）：占用读数/清空 seam 单源 = nfFileCache.js。
 // 依赖纪律安全：nfFileCache 只 import state.js/branding.js（后者为叶子），本边不成环。
 import { nfCacheStats, nfCacheReset } from './nfFileCache.js';
+import { weixinServiceSettingsHTML, initWeixinServiceSettings } from './weixinServiceSettings.js';
 // uifix3 ② (2026-10-06 21:36 author order): the provider model-list probe is
 // SHARED with the onboarding model question — implementation lives in
 // providerModels.js (moved verbatim from here), one probe, no second copy.
@@ -576,7 +577,7 @@ function renderTtlSection() {
     ? state.toolResultTtl : TTL_DEFAULTS;
   const enabled = !!cfg.enabled;
   const rowHtml = (labelKey, hintKey, id, value) => `
-      <div class="cfg-form-group">
+      <div class="cfg-form-group ttl-config-fields">
         <label class="cfg-label" for="${id}">${t(labelKey)}</label>
         <input class="cfg-input" id="${id}" type="number" inputmode="numeric" value="${Number(value)}" ${enabled ? '' : 'disabled'} autocomplete="off">
         <div class="set-row-hint">${t(hintKey)}</div>
@@ -747,7 +748,7 @@ function renderSttSection() {
         control: toggleHTML({ on: enabled, id: 'toggle-stt-enabled', label: t('settings.sttEnabled') }),
         hint: t('settings.sttEnabledHint'),
       })}
-      <div class="cfg-form-group">
+      <div class="cfg-form-group stt-config-fields">
         <label class="cfg-label" for="stt-endpoint">${t('settings.sttEndpoint')}</label>
         <input class="cfg-input" id="stt-endpoint" type="text" value="${escapeHtml(endpoint)}" placeholder="https://api.example.com/v1/audio/transcriptions" autocomplete="off" spellcheck="false" ${enabled ? '' : 'disabled'}>
         <label class="cfg-label" for="stt-model">${t('settings.sttModel')}</label>
@@ -931,6 +932,11 @@ export function renderSettings() {
         })
       )}
       ${renderWorkScheduleSection()}
+      ${setGroup(setRow({ title: '上下文保温', control: toggleHTML({ on: !!cfg.cacheGovernance?.keepWarm?.mode && cfg.cacheGovernance.keepWarm.mode === 'active', id: 'toggle-keep-warm', label: '上下文保温' }) }))}
+      <div id="keep-warm-status" class="set-row-hint" role="status">状态读取中…</div>
+      <div class="set-row-hint">会话闭锁默认冷却 10 分钟；10 分钟内跨会话累计 5 次失败则全局暂停 30 分钟。失败闭锁保存在内存，服务重启后清零。此处不显示错误原文或密钥。</div>
+      <div class="set-row-hint">保温只控制会话缓存探针，不会联动冷态预压缩；冷压需单独启用。空价格表时显示「未校准，收益无法估算」。请为实际使用的每个服务商/模型填写实付输入价、缓存写入价、缓存读取价及 TTL，路径：配置 → cacheGovernance.pricingByModel；不要用公开标价替代中转实付。</div>
+      <div class="set-actions"><button class="cfg-btn set-btn" id="keep-warm-retry" type="button">立即重试</button></div>
       ${renderSttSection()}
       <div id="ttl-section-wrap">${renderTtlSection()}</div>
       ${setGroup(
@@ -944,6 +950,7 @@ export function renderSettings() {
       )}` })}
     </section>
     <section class="sp-panel-group" data-panel-group="models"><h2>${t('settings.modelsAndServices')}</h2>
+    ${setCard({ title: t('wxsvc.section'), id: 'weixin-service-section', body: `<div id="weixin-service-settings">${weixinServiceSettingsHTML()}</div>` })}
     ${setCard({ title: t('settings.providers'), id: 'provider-section', body: `
       <button type="button" class="set-disclosure" data-settings-disclosure="providers"
         aria-expanded="${settingsDisclosure.providers ? 'true' : 'false'}" aria-controls="provider-panel-disclosure">
@@ -1043,6 +1050,7 @@ export function renderSettings() {
     if (group) content.appendChild(group);
   }
   bindSettingsDisclosure(content);
+  initWeixinServiceSettings();
   bindSettingsEvents(content, cfg);
   bindMigrationEvents(() => renderSettings());
   // Secrets entry count pill (secrets-ui-redesign, 2026-10-08): read/cached
@@ -1218,6 +1226,32 @@ function bindSettingsDisclosure(content) {
 }
 
 function bindSettingsEvents(content, cfg) {
+  const keepWarmStatus = document.getElementById('keep-warm-status');
+  const refreshKeepWarmStatus = async () => {
+    try {
+      const response = await fetch('/api/config/keep-warm/status', { headers: authHeaders() });
+      const status = await response.json();
+      const retry = status.retryAtMs ? `；下次重试：${new Date(status.retryAtMs).toLocaleString()}` : '';
+      const stateText = status.globalReason ? `全局闭锁：${status.globalReason}${retry}`
+        : status.sessionLockouts ? `会话闭锁 ${status.sessionLockouts} 个：${status.sessionReason || '发送失败'}${retry}`
+        : status.enabled ? '运行中' : '关闭';
+      keepWarmStatus.textContent = `${stateText}${status.pricingCalibrated ? '' : '；未校准，收益无法估算'}`;
+      const retryButton = document.getElementById('keep-warm-retry');
+      if (retryButton) retryButton.hidden = !(status.globalReason || status.sessionLockouts);
+    } catch { if (keepWarmStatus) keepWarmStatus.textContent = '状态暂不可读取'; }
+  };
+  refreshKeepWarmStatus();
+  document.getElementById('toggle-keep-warm')?.addEventListener('click', async function() {
+    const enabled = !this.classList.contains('on');
+    setToggleState(this, enabled);
+    const response = await fetch('/api/config/keep-warm', { method: 'PUT', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }) });
+    if (!response.ok) { setToggleState(this, !enabled); window.__showToast?.('保温设置保存失败', 'error'); }
+    else refreshKeepWarmStatus();
+  });
+  document.getElementById('keep-warm-retry')?.addEventListener('click', async () => {
+    await fetch('/api/config/keep-warm/retry', { method: 'POST', headers: authHeaders() });
+    refreshKeepWarmStatus();
+  });
   // budgetToEffort uses (≤2048 low / ≤8192 medium / ≤32768 high), so a saved
   // value round-trips through the adapter unchanged. Legacy numeric configs
   // are displayed at their nearest level (no migration needed — saving

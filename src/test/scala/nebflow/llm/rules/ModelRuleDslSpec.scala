@@ -71,7 +71,7 @@ rule 夜间子任务降档 {
 }
 """
   private val Ex4 = """rule 紧急窗口 { priority 100 when time 09:00..10:00 level root model Irical/gpt-6.1-terra }
-rule 白天主流程 { when time 09:00..18:00 level root, team model deepseek/deepseek-flash }
+rule 白天主流程 { when time 09:00..18:00 level subtask model deepseek/deepseek-flash }
 """
   private val Ex5 = """
 rule 周末冻结 { priority 1000 when time 00:00..24:00 weekday 6, 7 freeze }
@@ -84,7 +84,7 @@ rule 选区ask走便宜模型 { call selection-ask, canvas-ask model deepseek/de
 rule 小LLM统一 { call small-llm model deepseek/deepseek-flash }
 """
   private val Ex8 = """
-rule 白天转便宜模型 { priority 50 when time 18:00..23:00 level team switch deepseek/deepseek-flash confirm }
+rule 白天转便宜模型 { priority 50 when time 18:00..23:00 level subtask switch deepseek/deepseek-flash confirm }
 """
 
   test("all eight examples serialize graph nodes and edges without loss") {
@@ -153,16 +153,16 @@ rule 白天转便宜模型 { priority 50 when time 18:00..23:00 level team switc
     assertEquals(evaluate(s, sess(Some("root"), "main-chat", at(Mon, 23, 30)), base).candidates, base)
   }
 
-  test("(a) 例 4 优先级覆盖：09:30 主会话 priority 100 胜出；团队层只命中白天规则") {
+  test("(a) 例 4 优先级覆盖：09:30 主会话 priority 100 胜出；子任务层只命中白天规则") {
     checkOk(Ex4)
     val s = scriptOf(Ex4)
     val root = evaluate(s, sess(Some("root"), "main-chat", at(Mon, 9, 30)), base)
     assertEquals(root.head, Some("Irical/gpt-6.1-terra"))
-    assertEquals(root.matched, List("紧急窗口", "白天主流程"))
-    val team = evaluate(s, sess(Some("team"), "delegate", at(Mon, 9, 30)), base)
-    assertEquals(team.head, Some("deepseek/deepseek-flash"))
-    assertEquals(team.matched, List("白天主流程"))
-    assertEquals(team.candidates.head, "deepseek/deepseek-flash")
+    assertEquals(root.matched, List("紧急窗口"))
+    val subtask = evaluate(s, sess(Some("subtask"), "delegate", at(Mon, 9, 30)), base)
+    assertEquals(subtask.head, Some("deepseek/deepseek-flash"))
+    assertEquals(subtask.matched, List("白天主流程"))
+    assertEquals(subtask.candidates.head, "deepseek/deepseek-flash")
   }
 
   test("(a) 例 5 周末全局冻结：周六、周日全天冻结（链被剔空），周一不冻结") {
@@ -204,12 +204,12 @@ rule 白天转便宜模型 { priority 50 when time 18:00..23:00 level team switc
   test("(a) 例 8 会话内切模型：只产生提议，未确认不改候选链") {
     checkOk(Ex8)
     val s = scriptOf(Ex8)
-    val r = evaluate(s, sess(Some("team"), "delegate", at(Mon, 18, 30)), base)
+    val r = evaluate(s, sess(Some("subtask"), "delegate", at(Mon, 18, 30)), base)
     assertEquals(r.candidates, base)
     assertEquals(r.head, None)
     assertEquals(r.switches, List(SwitchProposal("白天转便宜模型", "deepseek/deepseek-flash")))
     assertEquals(evaluate(s, sess(Some("root"), "main-chat", at(Mon, 18, 30)), base).switches, Nil)
-    assertEquals(evaluate(s, sess(Some("team"), "delegate", at(Mon, 17, 59)), base).switches, Nil)
+    assertEquals(evaluate(s, sess(Some("subtask"), "delegate", at(Mon, 17, 59)), base).switches, Nil)
   }
 
   test("(a) 八例文本全部解析通过") {

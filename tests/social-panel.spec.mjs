@@ -338,7 +338,7 @@ const WEB = process.env.SOCIAL_WEB_ROOT ? resolve(process.env.SOCIAL_WEB_ROOT) :
 // is served (the `web=` reading on the mode line below states the tree).
 const SUITE_ENV = String(process.env.SOCIAL_SUITE || '').toLowerCase();
 const MODE = SUITE_ENV === 'after' || SUITE_ENV === 'before' || SUITE_ENV === 'fixture' || SUITE_ENV === 'redfilter'
-  || SUITE_ENV === 'nrs' || SUITE_ENV === 'ilinkred' || SUITE_ENV === 'scanauth' || SUITE_ENV === 'instant'
+  || SUITE_ENV === 'nrs' || SUITE_ENV === 'ilinkred' || SUITE_ENV === 'scanauth' || SUITE_ENV === 'sag4' || SUITE_ENV === 'instant'
   ? SUITE_ENV.toUpperCase()
   : (process.env.SOCIAL_WEB_ROOT ? 'BEFORE'
     : (process.env.SOCIAL_MUTATE === 'adapter-true' ? 'FIXTURE'
@@ -572,7 +572,7 @@ const apiState = {
    *  `done` reading writes the created config ONCE PER CHANNEL — the backend
    *  side-effect the real endpoint carries (weixin-scanbind: both visible
    *  scanBind cards poll the same face; each `done` writes THAT channel). */
-  scan: { state: 'qr_ready', qrUrl: 'https://feishu.example/qr_connect/mock', userCode: 'MCCK-1234', failBegin: false, doneWrites: {} },
+  scan: { state: 'qr_ready', qrUrl: 'https://feishu.example/qr_connect/mock', userCode: 'MCCK-1234', failBegin: false, failSidecar: false, doneWrites: {} },
 };
 
 /** weixin-scanbind: the created-config fixture the scan-bind `done` side
@@ -596,7 +596,11 @@ const CREATED_FIXTURE = {
 
 /** Fresh scan face (leg setup / teardown between modes). */
 function resetScanFace() {
-  apiState.scan = { state: 'qr_ready', qrUrl: 'https://feishu.example/qr_connect/mock', userCode: 'MCCK-1234', failBegin: false, doneWrites: {} };
+  apiState.scan = { state: 'qr_ready', qrUrl: 'https://feishu.example/qr_connect/mock', userCode: 'MCCK-1234', failBegin: false, failSidecar: false, doneWrites: {} };
+  apiState.channels = {};
+  apiState.probes = {};
+  apiState.registered = {};
+  apiState.posts = [];
 }
 
 const SECRET_FILE = {
@@ -646,6 +650,7 @@ function stubApi(page) {
   page.route('**/api/social/channels/*/scan-bind/begin*', (r) => {
     if (r.request().method() !== 'POST') return r.fallback();
     if (apiState.scan.failBegin) return r.fulfill({ status: 503, json: { error: 'io' } });
+    if (apiState.scan.failSidecar) return r.fulfill({ status: 503, json: { error: 'sidecar_unreachable:runtime_missing' } });
     return r.fulfill({ json: { scanId: 'mock-scan-1' } });
   });
   page.route('**/api/social/channels/*/scan-bind/status*', (r) => {
@@ -737,23 +742,21 @@ async function waitInlineScanQr(page) {
 }
 
 async function shot(page, name) {
-  try {
-    await mkdir(SHOTS, { recursive: true });
-    await page.screenshot({ path: join(SHOTS, `${name}.png`) });
-  } catch { /* screenshots are evidence only — never a gate */ }
+  await mkdir(SHOTS, { recursive: true });
+  await page.screenshot({ path: join(SHOTS, `${name}.png`) });
 }
 
 // ── Checks (AFTER tree) ────────────────────────────────────────────────────
 async function afterSuite(browser, base) {
   // W12 + write-face whitelist: the diff must stay inside the batch's file face
-  // (feishubridge batch added its own face below — the `feishubridge:` entries)
+  // (this onboarding change adds only UI, locale, and frontend regression-test paths).
   const WHITELIST = [
     'src/main/resources/web/index.html',
     'src/main/resources/web/js/socialChannels.js',
     'src/main/resources/web/js/socialPanel.js',
-    'src/main/resources/web/css/social.css',
     'src/main/resources/web/js/locales/zh-CN.js',
     'src/main/resources/web/js/locales/en.js',
+    'src/main/resources/web/css/social.css',
     'src/main/resources/web/js/activityBar.js',
     'src/main/resources/web/js/main.js',
     'src/main/scala/nebflow/gateway/RestApiRoutes.scala',
@@ -1139,8 +1142,14 @@ async function afterSuite(browser, base) {
       const gapOk = entry.gap === 8;
       check(`W2c sibling gap = activity-bar gap (${tag})`, gapOk, `gap=${entry.gap}px`);
 
-      if (theme === 'light' && locale === 'zh-CN') await shot(page, 'after-1440-light');
-      if (theme === 'dark' && locale === 'zh-CN') await shot(page, 'after-1440-dark');
+      if (theme === 'light' && locale === 'zh-CN') {
+        check('CAPTURE social panel is visible before screenshot', await page.locator('#social-overlay.on').isVisible(), 'social overlay open');
+        await shot(page, 'after-1440-light');
+      }
+      if (theme === 'dark' && locale === 'zh-CN') {
+        check('CAPTURE social panel is visible before screenshot', await page.locator('#social-overlay.on').isVisible(), 'social overlay open');
+        await shot(page, 'after-1440-dark');
+      }
       await ctx.close();
     }
   }
@@ -1156,7 +1165,10 @@ async function afterSuite(browser, base) {
   // (socialhide: exercised on the FEISHU card — the only production-visible
   // face; the state machine is definition-driven and channel-agnostic.)
   await withPanel(browser, base, 'light', async (page) => {
-    apiState.channels = { feishu: { enabled: false, fields: { app_id: 'not-a-cli-id' } } };
+    apiState.channels = { feishu: { enabled: false, fields: {
+      app_id: 'not-a-cli-id', app_secret_ref: '~/.nebflow/secrets/social-feishu-app-secret',
+      verification_token_ref: '~/.nebflow/secrets/social-feishu-verification-token',
+    } } };
     apiState.probes = {};
     await page.reload();
     await openPanel(page);
@@ -1183,6 +1195,18 @@ async function afterSuite(browser, base) {
       pill.status === 'configInvalid' && pill.color !== pill.danger && pill.borderColor === pill.dangerBorder
       && pill.hasIcon && !pill.hidden && /应用 ID|App ID/.test(pill.hint),
       JSON.stringify(pill));
+
+    apiState.channels = { feishu: { enabled: false, fields: {} } };
+    apiState.probes = { feishu: { app_secret: { exists: false, modeOk: false, readable: false } } };
+    await page.reload();
+    await openPanel(page);
+    const initial = await page.evaluate(() => {
+      const c = document.querySelector('.social-card[data-channel="feishu"]');
+      const hint = c.querySelector('.social-card-hint');
+      return { status: c.querySelector('.social-status-pill').dataset.status, hint: hint && !hint.hasAttribute('hidden') ? hint.textContent : '' };
+    });
+    check('ONB-1 empty Feishu config ignores absent secret probes and stays neutral',
+      initial.status === 'notConfigured' && !initial.hint.includes('凭据缺失'), JSON.stringify(initial));
 
     apiState.channels = { feishu: { enabled: true, fields: {
       app_id: 'cli_0123456789abcdef',
@@ -1492,9 +1516,13 @@ async function afterSuite(browser, base) {
 
     // ② the probe contradicts but the card holds no ref — the author's exact
     //    quoted confusion (triples answering 否 on a live card) ⇒ "missing"
-    apiState.channels = {};
+    apiState.channels = { feishu: { enabled: true, fields: { app_id: 'cli_mock0123456789ab' } } };
     apiState.probes = { feishu: { app_secret: { exists: false, modeOk: false, readable: false } } };
     await page.reload();
+    await page.evaluate(async () => {
+      const m = await import('/js/sessionGate.js');
+      m._sessionGateTestHooks().setReseat(async () => false);
+    });
     await openPanel(page);
     const missing = await page.evaluate(() => {
       const c = document.querySelector('.social-card[data-channel="feishu"]');
@@ -2239,6 +2267,7 @@ async function bindItemSuite(browser, base) {
       name: ((card.querySelector('.social-card-name') || {}).textContent || '').trim(),
       chevron: !!card.querySelector('.lucide-chevron-down'),
       scanInline: !!card.querySelector('.social-scan-inline'),
+      retryVisible: !!card.querySelector('[data-scan-retry]') && !card.querySelector('[data-scan-retry]').hidden,
       archive: !!card.querySelector('[data-archive]'),
       liveBlocks: card.querySelectorAll('[data-live]').length,
     };
@@ -2395,8 +2424,8 @@ async function bindItemSuite(browser, base) {
   await leg('WBI-7 unbind from the STATIC bound row (through the glass confirm) ⇒ default item view; recreate re-begins the QR behind the row', async () => {
     // The recreate leg must poll a FRESH scan face (WBI-5 consumed the global
     // `done`), and the real unbind stops the bridge — unregister the mock.
-    resetScanFace();
-    apiState.registered = {};
+    apiState.scan = { state: 'qr_ready', qrUrl: 'https://feishu.example/qr_connect/mock', userCode: 'MCCK-1234', failBegin: false, failSidecar: false, doneWrites: {} };
+    apiState.registered['weixin-ilink'] = false;
     // social-fix-confirm re-point: the bound card has NO expansion to collapse
     // (the old collapse-click is gone) — THIS click IS the unbind, straight
     // off the static row, and it routes through the shared glass confirm
@@ -2557,8 +2586,8 @@ async function bindItemSuite(browser, base) {
     // discipline), so the archived pill reads configuredNotLinked, and give
     // the recreate leg a FRESH scan face (this page's weixin legs consumed
     // the shared `done`).
-    apiState.registered = {};
-    resetScanFace();
+    apiState.registered.feishu = false;
+    apiState.scan = { state: 'qr_ready', qrUrl: 'https://feishu.example/qr_connect/mock', userCode: 'MCCK-1234', failBegin: false, failSidecar: false, doneWrites: {} };
     // social-fix-confirm re-point: the bound card has NO expansion — the old
     // leading expand click is gone; the unbind click comes straight off the
     // static row and routes through the shared glass confirm (WBI-9b pins the
@@ -3230,16 +3259,24 @@ async function instantSuite(browser, base) {
 }
 
 async function scanAuthGateSuite(browser, base) {
+  const gateInit = ({ url }) => {
+    document.querySelectorAll('base').forEach((el) => el.remove());
+    const base = document.createElement('base');
+    base.href = url;
+    document.head.prepend(base);
+  };
   // 登录架构落地批 A（2026-12-02 作者令：控制台零登录 UI）：`social.scan.authExpired`
   // 键随全族退役；401/403 ⇒ 只交统一收口（noteAuthRejected ⇒ sessionGate 横幅 +
   // 自愈/跳官网），卡内状态行**不再改写**（保留「启动中」读数，不写「登录过期」、
   // 不落 'io' 兜底）。SAG-1 断言随之翻转为「键退役 + 行不被改写」。
   const AUTH_LINE_RETIRED = ZH['social.scan.authExpired'] === undefined;
+  resetScanFace();
 
   // SAG-1 — begin 403：开面板即触发 auto-begin ⇒ 横幅 + reload 腿（卡行不改写）。
   {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const page = await ctx.newPage();
+    await page.addInitScript(gateInit, { url: new URL(base).origin });
     await boot(page, { locale: 'zh-CN' });
     await page.route('**/api/social/channels/*/scan-bind/begin*', (r) =>
       r.request().method() === 'POST'
@@ -3249,6 +3286,7 @@ async function scanAuthGateSuite(browser, base) {
     await page.evaluate(async () => {
       const m = await import('/js/sessionGate.js');
       m._sessionGateTestHooks().setReload(() => { window.__reloads = (window.__reloads || 0) + 1; });
+      m._sessionGateTestHooks().setReseat(async () => false);
     });
     await openPanel(page);
     await page.waitForSelector('[data-session-gate="1"]', { timeout: 8000 });
@@ -3270,11 +3308,13 @@ async function scanAuthGateSuite(browser, base) {
   {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const page = await ctx.newPage();
+    await page.addInitScript(gateInit, { url: new URL(base).origin });
     await boot(page, { locale: 'zh-CN' });
     await page.goto(base);
     await page.evaluate(async () => {
       const m = await import('/js/sessionGate.js');
       m._sessionGateTestHooks().setReload(() => { window.__reloads = (window.__reloads || 0) + 1; });
+      m._sessionGateTestHooks().setReseat(async () => false);
     });
     await openPanel(page);
     // 会话入座（QR 出现）后再翻 403，确保打中的是轮询腿不是 begin 腿。
@@ -3292,21 +3332,27 @@ async function scanAuthGateSuite(browser, base) {
     await ctx.close();
   }
 
+  resetScanFace();
   // SAG-3 — begin 503（真传输错）：既有 'io' 兜底保持，零横幅零 reload。
   {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const page = await ctx.newPage();
+    await page.addInitScript(gateInit, { url: new URL(base).origin });
+    resetScanFace();
     await boot(page, { locale: 'zh-CN' });
-    apiState.scan.failBegin = true;
     await page.goto(base);
+    apiState.scan.failBegin = true;
     await page.evaluate(async () => {
       const m = await import('/js/sessionGate.js');
+      m._sessionGateTestHooks().reset();
       m._sessionGateTestHooks().setReload(() => { window.__reloads = (window.__reloads || 0) + 1; });
+      m._sessionGateTestHooks().setReseat(async () => false);
     });
     await openPanel(page);
     await page.waitForFunction(() => {
-      const el = document.querySelector('.social-card[data-channel="weixin-ilink"] [data-scan-status]');
-      return !!el && el.textContent.includes('io');
+      const card = document.querySelector('.social-card[data-channel="weixin-ilink"]');
+      const line = card?.querySelector('[data-scan-status]');
+      return !!card && !!line && !!card.querySelector('[data-scan-qr]') && line.textContent.includes('io');
     }, undefined, { timeout: 8000 });
     check('SAG-3 begin 503 ⇒ 卡内仍是 io 兜底（传输错语义不变）', true, '');
     check('SAG-3 零横幅零 reload（5xx 静默降级面保持）',
@@ -3316,6 +3362,47 @@ async function scanAuthGateSuite(browser, base) {
     apiState.scan.failBegin = false;
     await ctx.close();
   }
+
+}
+
+async function sidecarGuideSuite(browser, base) {
+  const theme = process.env.SOCIAL_CAPTURE_THEME === 'dark' ? 'dark' : 'light';
+  const viewport = process.env.SOCIAL_CAPTURE_VIEWPORT === 'mobile'
+    ? { width: 375, height: 812 }
+    : { width: 1440, height: 900 };
+  const ctx = await browser.newContext({ viewport, colorScheme: theme });
+  const page = await ctx.newPage();
+  await boot(page, { locale: 'zh-CN' });
+  await page.addInitScript(({ url }) => {
+    document.querySelectorAll('base').forEach((el) => el.remove());
+    const base = document.createElement('base');
+    base.href = url;
+    document.head.prepend(base);
+  }, { url: new URL(base).origin });
+  apiState.channels = { 'weixin-ilink': { enabled: false, fields: {
+    bot_token_ref: '~/.nebflow/secrets/social-weixin-bot-token', ilink_bot_id: 'wxid_mock_bot', ilink_user_id: 'wxid_mock_user',
+  } } };
+  apiState.probes['weixin-ilink'] = { bot_token: { exists: true, modeOk: true, readable: true } };
+  apiState.scan.failSidecar = true;
+  await page.goto(base);
+  await page.waitForSelector('#social-btn', { timeout: 8000 });
+  await openPanel(page);
+  await page.waitForFunction(() => !!document.querySelector('.social-card[data-channel="weixin-ilink"] [data-item-toggle]'), undefined, { timeout: 8000 });
+  await page.locator('.social-card[data-channel="weixin-ilink"] [data-item-toggle]').click();
+  await page.waitForFunction(() => {
+    const card = document.querySelector('.social-card[data-channel="weixin-ilink"]');
+    return !!card && card.innerText.includes('Node.js');
+  }, undefined, { timeout: 8000 });
+  const panelVisible = await page.locator('#social-overlay.on').isVisible();
+  const guidanceVisible = await page.locator('.social-card[data-channel="weixin-ilink"] [data-scan-status]').isVisible();
+  const text = await page.locator('.social-card[data-channel="weixin-ilink"]').innerText();
+  const retryVisible = await page.locator('.social-card[data-channel="weixin-ilink"] [data-scan-retry]').isVisible();
+  check('SAG-4 sidecar 缺席显示具体说明和重试入口',
+    panelVisible && guidanceVisible && text.includes('当前环境未检测到 Node.js') && text.includes('tools/weixin-sidecar/shim.mjs') && retryVisible, text);
+  if (!panelVisible || !guidanceVisible || !retryVisible) throw new Error('SAG4 screenshot withheld: social panel or guidance is not visible');
+  await shot(page, `sidecar-missing-${viewport.width}-${theme}`);
+  apiState.scan.failSidecar = false;
+  await ctx.close();
 }
 
 // ── main ───────────────────────────────────────────────────────────────────
@@ -3342,6 +3429,7 @@ try {
   // headless 下不可见，A/B 已证与本批无关)，so the 403-family legs need their
   // own entry point to be runnable in isolation.
   else if (MODE === 'SCANAUTH') await scanAuthGateSuite(browser, base);
+  else if (MODE === 'SAG4') await sidecarGuideSuite(browser, base);
   else if (MODE === 'INSTANT') await instantSuite(browser, base);
   else { await afterSuite(browser, base); await apiSuite(); await minSuite(browser, base); await min2Suite(browser, base); await bindItemSuite(browser, base); await instantSuite(browser, base); await scanAuthGateSuite(browser, base); }
 } finally {

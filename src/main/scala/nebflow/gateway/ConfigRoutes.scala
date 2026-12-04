@@ -65,6 +65,56 @@ private[gateway] object ConfigRoutes:
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
     HttpRoutes.of[IO] {
+      // 保温闭锁状态：只返回分类原因、计数和 epoch 时间；失败文本/密钥不出进程。
+      case req @ GET -> Root / "config" / "keep-warm" / "status" =>
+        withAuth(req) {
+          for
+            cfg <- sharedResources.cacheGovernanceRef.get
+            runtime = nebflow.llm.KeepWarmRuntime.installed
+            state = runtime.map(_.lockoutState)
+            retryAt = runtime.flatMap(rt => rt.lockoutState.retryAtMs.orElse(rt.sessionRetryAtMs))
+            reason = runtime.flatMap(_.failureReason)
+            resp <- Ok(
+              Json.obj(
+                "enabled" -> cfg.keepWarmSendsEnabled.asJson,
+                "sessionLockouts" -> state.map(_.sessionCount).getOrElse(0).asJson,
+                "globalReason" -> state.flatMap(_.globalReason).asJson,
+                "sessionReason" -> reason.asJson,
+                "retryAtMs" -> retryAt.asJson,
+                "pricingCalibrated" -> cfg.pricing.entries.nonEmpty.asJson
+              )
+            )
+          yield resp
+        }
+
+      case req @ POST -> Root / "config" / "keep-warm" / "retry" =>
+        withAuth(req) {
+          nebflow.llm.KeepWarmRuntime.installed.foreach(_.retryNow())
+          Ok(Json.obj("retried" -> true.asJson))
+        }
+
+      case req @ PUT -> Root / "config" / "keep-warm" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            body.hcursor.get[Boolean]("enabled") match
+              case Left(_) => BadRequest(Json.obj("error" -> "enabled must be boolean".asJson))
+              case Right(enabled) =>
+                ConfigService.setKeepWarmEnabled(enabled) *>
+                  ConfigService.getConfig.flatMap { raw =>
+                    val loaded = io.circe.parser
+                      .parse(raw)
+                      .toOption
+                      .flatMap(_.hcursor.downField("cacheGovernance").focus)
+                      .map(json => nebflow.llm.CacheGovernanceConfig.load(Some(json)))
+                      .getOrElse(nebflow.llm.CacheGovernanceConfig.default)
+                    sharedResources.cacheGovernanceRef.set(loaded) *>
+                      IO(nebflow.llm.KeepWarmRuntime.installed.foreach(_.reconfigure(loaded))) *>
+                      wsHub.broadcast(Json.obj("type" -> "configUpdated".asJson, "success" -> true.asJson)) *>
+                      Ok(Json.obj("updated" -> true.asJson, "enabled" -> enabled.asJson))
+                  }
+          }
+        }
+
       // Config
       case req @ GET -> Root / "config" =>
         withAuth(req) {

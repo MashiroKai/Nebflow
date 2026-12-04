@@ -1,0 +1,312 @@
+2026-12-04 08:48:41.097 [io-compute-blocker-5] INFO  nebflow.config.migrate - [config-compat] no stand.json found — reading legacy nebflow.json in place (rename it to stand.json to complete the migration; writes already target stand.json)
+2026-12-04 08:48:41.854 [io-compute-blocker-14] INFO  nebflow.config.migrate - [config-compat] no stand.json found — reading legacy nebflow.json in place (rename it to stand.json to complete the migration; writes already target stand.json)
+2026-12-04 08:48:41.926 [io-compute-blocker-14] INFO  nebflow.gateway - [root] owner check skipped (root layer=flat)
+2026-12-04 08:48:41.933 [io-compute-blocker-14] INFO  nebflow.gateway - [root] legacy flat data root detected at D:\stand-tmp\stand-sidecar-relaunch-20261204\fixture-home; run 'stand account migrate' to migrate to an isolated account root (originals are preserved)
+2026-12-04 08:48:41.954 [io-compute-blocker-14] INFO  nebflow.core.deps - Git Bash: C:\Program Files\Git\bin\bash.exe
+2026-12-04 08:48:41.954 [io-compute-blocker-14] INFO  nebflow.core.deps - ripgrep: C:\Users\admin\AppData\Local\stand\rg.exe
+2026-12-04 08:49:06.121 [io-compute-blocker-14] WARN  nebflow.modelchain - model-chain migration: preset 'general' carries no chain; not migrated to registry
+2026-12-04 08:49:06.122 [io-compute-blocker-14] INFO  nebflow.modelchain - model-chain migration: preset catalog sealed at model-presets.json.sealed-20261204T084906
+2026-12-04 08:49:06.124 [io-compute-blocker-15] INFO  nebflow.config.fallback - [config-convergence] model-level unavailable windows merged into the provider level (single source: llm.providers.<id>.unavailableWindows)
+2026-12-04 08:49:06.156 [io-compute-blocker-14] INFO  nebflow.gateway - LLM log recording: disabled (persisted=none → default off) | retention=armed (3-day window, independent of the write switch)
+2026-12-04 08:49:06.445 [io-compute-blocker-19] instance lock claimed: generation=1 bootId=8412ce16-a935-449a-95ed-c27bb8138206 pid=32516
+2026-12-04 08:49:06.464 [io-compute-blocker-17] db handle opened for data root D:\stand-tmp\stand-sidecar-relaunch-20261204\fixture-home (generation 1)
+2026-12-04 08:49:06.509 [io-compute-blocker-17] INFO  nebflow.gateway - cache-governance: mode=shadow pricing-rows=0 cold-precompact=false
+2026-12-04 08:49:06.574 [io-compute-blocker-17] INFO  nebflow.core.sandbox.SandboxRuntime$ - sandbox provider=host — 宿主直跑，无包裹（Bash 不再 fail-closed）
+2026-12-04 08:49:06.580 [io-compute-blocker-17] INFO  nebflow.gateway - stand 2026.11.28-beta.1
+2026-12-04 08:49:06.582 [io-compute-blocker-17] INFO  nebflow.gateway - No LLM provider configured — open the web UI to set up
+2026-12-04 08:49:06.820 [stand-native-d59d55ca-a681-4e11-b72c-8b4472a6bda5-pekko.actor.default-dispatcher-3] Slf4jLogger started
+2026-12-04 08:49:07.025 [io-compute-blocker-15] INFO  nebflow.actor - watch replay: 0 edge(s) restored on device 'local'
+2026-12-04 08:49:08.022 [io-compute-blocker-15] INFO  nebflow.agent.interaction - db pending recovery (D-8): reinstalled=0 permission card(s), cleared=0 dead-requester card(s), ask-expired-closed=0, ask-rehung=0
+2026-12-04 08:49:08.031 [io-compute-blocker-15] INFO  nebflow.agent.interaction - Pending-ask boot reconcile: 0 leftover(s)
+2026-12-04 08:49:08.034 [io-compute-blocker-15] INFO  nebflow.gateway - Pending-ask boot reconcile: inspected=0 expiredClosed=0 dbReinstalled=0 dbCleared=0 dbAskExpired=0 dbAskRehung=0
+2026-12-04 08:49:11.012 [io-compute-blocker-1] INFO  nebflow.plugin.sources - [plugin-sources] backfill: 1 recorded, 0 already recorded, 0 failed — package directories untouched
+2026-12-04 08:49:11.666 [io-compute-blocker-1] INFO  nebflow.plugin - Plugin 'visual-report' audit record refreshed (digest c246c3eb8733…, 108 file(s), 108 file snapshot(s))
+2026-12-04 08:49:11.667 [io-compute-blocker-15] INFO  nebflow.core.seed - Seed: plugin 'visual-report' installed + trust record written
+2026-12-04 08:49:14.041 [io-compute-blocker-5] INFO  nebflow.plugin - Plugin 'slideblocks' audit record refreshed (digest 32fbc9d6919b…, 43 file(s), 43 file snapshot(s))
+2026-12-04 08:49:14.041 [io-compute-blocker-15] INFO  nebflow.core.seed - Seed: plugin 'slideblocks' installed + trust record written
+2026-12-04 08:49:14.435 [io-compute-blocker-9] INFO  nebflow.plugin - Plugin 'web-search-toolkit' audit record refreshed (digest 2bba916ca574…, 4 file(s), 4 file snapshot(s))
+2026-12-04 08:49:14.436 [io-compute-blocker-15] INFO  nebflow.core.seed - Seed: plugin 'web-search-toolkit' installed + trust record written
+2026-12-04 08:49:14.886 [io-compute-blocker-20] INFO  nebflow.plugin - Plugin 'browser-use' audit record refreshed (digest 67004eb0badb…, 25 file(s), 25 file snapshot(s))
+2026-12-04 08:49:14.886 [io-compute-blocker-15] INFO  nebflow.core.seed - Seed: plugin 'browser-use' installed + trust record written
+2026-12-04 08:49:15.446 [io-compute-blocker-24] INFO  nebflow.plugin - Plugin 'computer-use' audit record refreshed (digest a7ad3660f5d5…, 8 file(s), 8 file snapshot(s))
+2026-12-04 08:49:15.447 [io-compute-blocker-15] INFO  nebflow.core.seed - Seed: plugin 'computer-use' installed + trust record written
+2026-12-04 08:49:17.937 [io-compute-blocker-10] INFO  nebflow.plugin - Plugin 'document-production' audit record refreshed (digest d730ddb6b5d3…, 112 file(s), 112 file snapshot(s))
+2026-12-04 08:49:17.937 [io-compute-blocker-15] INFO  nebflow.core.seed - Seed: plugin 'document-production' installed + trust record written
+2026-12-04 08:49:17.939 [io-compute-blocker-15] INFO  nebflow.core.seed - Seed: fresh home seeded 6 item(s) (v1.0.0)
+2026-12-04 08:49:19.666 [io-compute-blocker-19] INFO  nebflow.plugin - Plugin 'visual-report' audit record refreshed (digest e0dd7d698b9f…, 108 file(s), 108 file snapshot(s))
+2026-12-04 08:49:19.668 [io-compute-blocker-15] INFO  nebflow.core.seed - Seed: plugin 'visual-report' refreshed from seed (clean runtime (zero drift since approve); digest c246c3eb8733… → e0dd7d698b9f…) and re-approved; pre-sync backup at D:\stand-tmp\stand-sidecar-relaunch-20261204\fixture-home\plugins-backups\20261204_084917_pre-sync-visual-report (108 file(s))
+2026-12-04 08:49:22.543 [io-compute-blocker-15] WARN  nebflow.plugin.sync - [plugin-sync] update of 'stand-dev' failed (by boot-self-heal): git clone failed for git · github.com/MashiroKai/stand-dev @main (exit 128): ; Please make sure you have the correct access rights; and the repository exists. (SOURCE_SYNC_UNREACHABLE)
+2026-12-04 08:49:22.544 [io-compute-blocker-15] WARN  nebflow.plugin.sync - [plugin-sync] 'stand-dev' is declared preinstall but could not be fetched (git clone failed for git · github.com/MashiroKai/stand-dev @main (exit 128): ; Please make sure you have the correct access rights; and the repository exists. (SOURCE_SYNC_UNREACHABLE)) — the package stays absent on this home (no seed copy exists any more). Fix the source (stand.json plugins.sources.stand-dev) or install manually: stand plugin add <git-url>#<tag>. Other plugins are unaffected.
+2026-12-04 08:49:22.551 [io-compute-blocker-10] INFO  nebflow.gateway - Boot delegate-scope sweep: 0 node(s) claimed (rehydrate/failed), 0 node(s) held for manual recovery, 0 orphan scope(s) paused
+2026-12-04 08:49:22.556 [io-compute-blocker-15] INFO  nebflow.gateway - Boot dispatcher wake: boot=1796345321216-32516 projects=0 woken=0 skipped=0 failed=0
+2026-12-04 08:49:22.558 [io-compute-blocker-15] INFO  nebflow.gateway - Msg-token boot reconcile: scanned=0 loaded=0 prunedSessions=0 prunedMappings=0
+2026-12-04 08:49:22.589 [io-compute-blocker-15] INFO  nebflow.neblink.device - no device.json at D:\stand-tmp\stand-sidecar-relaunch-20261204\fixture-home\device.json — minted deviceId=b0e579fb-6d7c-5fb9-920b-2724c9b07fef (scope=home|056bb630-9867-55ad-be83-a5bb1b948b10, machine-code derived) and persisted
+2026-12-04 08:49:22.685 [io-compute-blocker-15] INFO  nebflow.neblink - P6 probe: addDataHandler size-after=1 svc=1222124368
+2026-12-04 08:49:22.686 [io-compute-blocker-15] INFO  nebflow.dropbox - P6 probe: dropbox data handler registered ns=1222124368
+2026-12-04 08:49:22.700 [io-compute-19] INFO  nebflow.scheduled-task - Starting scheduled task service (10s poll interval)
+2026-12-04 08:49:22.706 [io-compute-blocker-0] INFO  nebflow.neblink - P6 probe: addDataHandler size-after=2 svc=1222124368
+2026-12-04 08:49:22.706 [io-compute-blocker-15] INFO  nebflow.device-delegate - DeviceDelegate receive face armed (channel: delegate-spawn/result/accept) ns=1222124368
+2026-12-04 08:49:22.709 [io-compute-blocker-5] INFO  nebflow.neblink - P6 probe: addDataHandler size-after=3 svc=1222124368
+2026-12-04 08:49:22.709 [io-compute-blocker-15] INFO  nebflow.neblink.identity - AgentIdentitySync receive face armed (channel: agent-identity, kind: identity-sync)
+2026-12-04 08:49:22.714 [io-compute-blocker-0] INFO  nebflow.neblink - P6 probe: addDataHandler size-after=4 svc=1222124368
+2026-12-04 08:49:22.717 [io-compute-blocker-15] INFO  nebflow.neblink.session-sync - AgentSessionSync faces armed (channel: agent-session, kind: session-sync, projected rows: 0)
+2026-12-04 08:49:22.718 [io-compute-blocker-10] INFO  nebflow.neblink - P6 probe: addDataHandler size-after=5 svc=1222124368
+2026-12-04 08:49:22.718 [io-compute-blocker-15] INFO  nebflow.neblink.profile-sync - ProfileSync receive face armed (channel: profile-descriptions, kind: profile-sync)
+2026-12-04 08:49:22.720 [io-compute-blocker-14] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:49:22.732 [io-compute-blocker-15] INFO  nebflow.gateway - Boot dispatcher wake: boot=1796345321216-32516 projects=0 woken=0 skipped=0 failed=0
+2026-12-04 08:49:22.754 [io-compute-blocker-15] INFO  nebflow.conn-guard - conn-guard enabled=true wsPerIpCap=64 wsTotalCap=1024 warnPct=80 snapshotSec=60 trusted=[127.0.0.1,::1,0:0:0:0:0:0:0:1] tunnelPerIpCap=4096 tunnelTotalCap=40960 tunnelWindowSec=60 tunnelChainsPerIpCap=2048 tunnelFilesPerIpCap=4096 tunnelOtherPerIpCap=4096
+2026-12-04 08:49:23.216 [io-compute-11] INFO  nebflow.gateway - gateway listening on 0.0.0.0:18789
+2026-12-04 08:49:23.218 [io-compute-11] INFO  nebflow.neblink.relay - Starting relay tunnel to NebLink Server
+2026-12-04 08:49:23.224 [io-compute-11] INFO  nebflow.gateway - static tree: dev web/ sources
+2026-12-04 08:49:23.224 [io-compute-11] INFO  nebflow.gateway - access URL: http://localhost:18789 (token in ~/.nebflow/auth.json)
+2026-12-04 08:49:23.515 [io-compute-blocker-17] INFO  nebflow.bridge - Bridge plugin 'feishu' unregistered
+2026-12-04 08:49:23.537 [io-compute-blocker-17] INFO  nebflow.bridge - Bridge plugin 'weixin-ilink' unregistered
+2026-12-04 08:49:23.543 [io-compute-blocker-17] INFO  nebflow.social.weixin-ilink-bridge - weixin-ilink bridge: routing table rebuilt — 0 sender id(s) bound to sessions
+2026-12-04 08:49:23.551 [io-compute-blocker-17] INFO  nebflow.social.weixin-outbound - weixin outbound: send token regenerated at secrets/weixin-ilink-send-token (owner-only)
+2026-12-04 08:49:23.582 [io-compute-blocker-17] INFO  nebflow.social.weixin-sidecar-supervisor - sidecar supervisor: resolved shim script D:\stand\stand\.stand\worktrees\weixin-sidecar-relaunch\tools\weixin-sidecar\shim.mjs
+2026-12-04 08:49:23.645 [io-compute-blocker-17] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:49:23.646 [io-compute-blocker-17] INFO  nebflow.social.weixin-sidecar-supervisor - sidecar supervisor armed: port 8787, ingress derived from gateway port 18789, lock D:\stand-tmp\stand-sidecar-relaunch-20261204\fixture-home\tmp\weixin-sidecar-supervisor-8787.lock
+2026-12-04 08:49:23.646 [io-compute-blocker-17] INFO  nebflow.social.weixin-ilink-bridge - weixin-ilink bridge: seam up — routing table rebuilt, sender gate unrestricted (allowed_ilink_user_ids is empty)
+2026-12-04 08:49:23.646 [io-compute-blocker-17] INFO  nebflow.bridge - Bridge plugin 'weixin-ilink' started
+2026-12-04 08:49:23.649 [io-compute-15] INFO  nebflow.bridge - Bridge plugin 'weixin-ilink' already started — duplicate start skipped
+2026-12-04 08:49:23.691 [io-compute-blocker-17] INFO  nebflow.seal - [seal] 邮件后台投递进程已封存（nebflow.mail.process.enabled=false）——不注册后台进程/定时器：HeldDeliveryWatchdog
+2026-12-04 08:49:23.705 [io-compute-blocker-17] INFO  nebflow.gateway - Type 'quit', 'exit', or 'q' (or press Ctrl+C) to stop
+2026-12-04 08:49:23.732 [io-compute-blocker-18] INFO  nebflow.gateway - Initializing global MCP servers...
+2026-12-04 08:49:23.738 [io-compute-blocker-18] INFO  nebflow.gateway - MCP servers initialized
+2026-12-04 08:49:23.744 [io-compute-blocker-18] INFO  nebflow.tools - No external tools loaded
+2026-12-04 08:49:24.730 [io-compute-blocker-20] INFO  nebflow.seal - [seal] 邮件后台投递进程已封存（nebflow.mail.process.enabled=false）——不注册后台进程/定时器：perception-daemon（dock prepare/upsert）
+2026-12-04 08:49:28.657 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:49:32.736 [io-compute-blocker-23] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:49:33.664 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:49:38.670 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:49:42.744 [io-compute-blocker-24] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:49:43.685 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:49:48.692 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:49:52.755 [io-compute-blocker-1] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:49:53.696 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:49:58.707 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:50:02.768 [io-compute-blocker-24] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:50:03.714 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:50:08.727 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:50:12.773 [io-compute-blocker-20] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:50:13.745 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:50:18.753 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:50:22.780 [io-compute-blocker-3] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:50:23.234 [io-compute-12] INFO  nebflow.conn-guard - conn-guard snapshot ws=0/1024 perIpCap=64 trackedIps=1/1024 overflow=0 accepted=0 rejected=0 reqTotal=1 reqUntracked=0 top=[] tunnelReq=0 tunnelRejected=0 tunnelCaps=4096/2048/4096/4096
+2026-12-04 08:50:23.764 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:50:28.775 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:50:32.794 [io-compute-blocker-0] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:50:33.791 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:50:38.802 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:50:42.805 [io-compute-blocker-12] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:50:43.813 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:50:48.827 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:50:52.818 [io-compute-blocker-8] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:50:53.843 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:50:58.849 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:51:02.834 [io-compute-blocker-14] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:51:03.868 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:51:08.884 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:51:12.845 [io-compute-blocker-8] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:51:13.901 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:51:18.918 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:51:22.862 [io-compute-blocker-10] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:51:23.234 [io-compute-12] INFO  nebflow.conn-guard - conn-guard snapshot ws=0/1024 perIpCap=64 trackedIps=1/1024 overflow=0 accepted=0 rejected=0 reqTotal=1 reqUntracked=0 top=[] tunnelReq=0 tunnelRejected=0 tunnelCaps=4096/2048/4096/4096
+2026-12-04 08:51:23.924 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:51:28.939 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:51:32.867 [io-compute-blocker-0] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:51:33.949 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:51:38.962 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:51:42.877 [io-compute-blocker-22] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:51:43.980 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:51:48.994 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:51:52.894 [io-compute-blocker-9] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:51:54.006 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:51:59.019 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:52:02.899 [io-compute-blocker-20] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:52:04.029 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:52:09.043 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:52:12.903 [io-compute-blocker-2] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:52:14.049 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:52:19.061 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:52:22.909 [io-compute-blocker-8] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:52:23.233 [io-compute-12] INFO  nebflow.conn-guard - conn-guard snapshot ws=0/1024 perIpCap=64 trackedIps=1/1024 overflow=0 accepted=0 rejected=0 reqTotal=1 reqUntracked=0 top=[] tunnelReq=0 tunnelRejected=0 tunnelCaps=4096/2048/4096/4096
+2026-12-04 08:52:24.067 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:52:29.086 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:52:32.925 [io-compute-blocker-26] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:52:34.101 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:52:39.113 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:52:42.936 [io-compute-blocker-23] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:52:44.125 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:52:49.135 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:52:52.950 [io-compute-blocker-2] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:52:54.149 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:52:59.163 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:53:02.961 [io-compute-blocker-18] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:53:04.171 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:53:09.183 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:53:12.966 [io-compute-blocker-2] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:53:14.193 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:53:19.200 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:53:22.982 [io-compute-blocker-22] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:53:23.232 [io-compute-12] INFO  nebflow.conn-guard - conn-guard snapshot ws=0/1024 perIpCap=64 trackedIps=1/1024 overflow=0 accepted=0 rejected=0 reqTotal=1 reqUntracked=0 top=[] tunnelReq=0 tunnelRejected=0 tunnelCaps=4096/2048/4096/4096
+2026-12-04 08:53:24.208 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:53:29.214 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:53:32.994 [io-compute-blocker-9] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:53:34.221 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:53:39.228 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:53:43.001 [io-compute-blocker-1] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:53:44.248 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:53:49.255 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:53:53.010 [io-compute-blocker-8] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:53:54.278 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:53:59.293 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:54:03.014 [io-compute-blocker-16] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:54:04.314 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:54:09.326 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:54:13.020 [io-compute-blocker-17] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:54:14.331 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:54:19.342 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:54:23.024 [io-compute-blocker-8] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:54:23.231 [io-compute-7] INFO  nebflow.conn-guard - conn-guard snapshot ws=0/1024 perIpCap=64 trackedIps=1/1024 overflow=0 accepted=0 rejected=0 reqTotal=1 reqUntracked=0 top=[] tunnelReq=0 tunnelRejected=0 tunnelCaps=4096/2048/4096/4096
+2026-12-04 08:54:24.350 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:54:29.365 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:54:33.035 [io-compute-blocker-26] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:54:34.373 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:54:39.389 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:54:43.044 [io-compute-blocker-16] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:54:44.408 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:54:49.422 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:54:53.060 [io-compute-blocker-28] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:54:54.434 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:54:59.440 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:55:03.075 [io-compute-blocker-21] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:55:04.449 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:55:09.458 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:55:13.097 [io-compute-blocker-24] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:55:14.474 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:55:19.491 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:55:23.102 [io-compute-blocker-8] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:55:23.227 [io-compute-7] INFO  nebflow.conn-guard - conn-guard snapshot ws=0/1024 perIpCap=64 trackedIps=1/1024 overflow=0 accepted=0 rejected=0 reqTotal=1 reqUntracked=0 top=[] tunnelReq=0 tunnelRejected=0 tunnelCaps=4096/2048/4096/4096
+2026-12-04 08:55:24.507 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:55:29.516 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:55:33.110 [io-compute-blocker-13] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:55:34.529 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:55:39.547 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:55:43.125 [io-compute-blocker-5] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:55:44.563 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:55:49.572 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:55:53.135 [io-compute-blocker-24] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:55:54.592 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:55:59.607 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:56:03.139 [io-compute-blocker-8] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:56:04.619 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:56:09.626 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:56:13.156 [io-compute-blocker-19] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:56:14.643 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:56:19.654 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:56:23.172 [io-compute-blocker-7] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:56:23.233 [io-compute-7] INFO  nebflow.conn-guard - conn-guard snapshot ws=0/1024 perIpCap=64 trackedIps=1/1024 overflow=0 accepted=0 rejected=0 reqTotal=1 reqUntracked=0 top=[] tunnelReq=0 tunnelRejected=0 tunnelCaps=4096/2048/4096/4096
+2026-12-04 08:56:24.672 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:56:29.682 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:56:33.174 [io-compute-blocker-21] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:56:34.698 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:56:39.709 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:56:43.189 [io-compute-blocker-28] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:56:44.726 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:56:49.737 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:56:53.201 [io-compute-blocker-20] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:56:54.754 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:56:59.772 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:57:03.206 [io-compute-blocker-21] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:57:04.791 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:57:09.807 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:57:13.216 [io-compute-blocker-9] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:57:14.814 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:57:19.822 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:57:23.221 [io-compute-blocker-16] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:57:23.235 [io-compute-7] INFO  nebflow.conn-guard - conn-guard snapshot ws=0/1024 perIpCap=64 trackedIps=1/1024 overflow=0 accepted=0 rejected=0 reqTotal=1 reqUntracked=0 top=[] tunnelReq=0 tunnelRejected=0 tunnelCaps=4096/2048/4096/4096
+2026-12-04 08:57:24.826 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:57:29.834 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:57:33.237 [io-compute-blocker-2] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:57:34.851 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:57:39.862 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:57:43.240 [io-compute-blocker-27] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:57:44.870 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:57:49.879 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:57:53.256 [io-compute-blocker-6] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 08:57:54.885 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:57:59.894 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+2026-12-04 08:58:03.272 [io-compute-blocker-23] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 09:05:06.312 [io-compute-blocker-8] INFO  nebflow.gateway - [root] owner check skipped (root layer=flat)
+2026-12-04 09:05:06.319 [io-compute-blocker-8] INFO  nebflow.gateway - [root] legacy flat data root detected at D:\stand-tmp\stand-sidecar-relaunch-20261204\fixture-home; run 'stand account migrate' to migrate to an isolated account root (originals are preserved)
+2026-12-04 09:05:06.339 [io-compute-blocker-8] INFO  nebflow.core.deps - Git Bash: C:\Program Files\Git\bin\bash.exe
+2026-12-04 09:05:06.339 [io-compute-blocker-8] INFO  nebflow.core.deps - ripgrep: C:\Users\admin\AppData\Local\stand\rg.exe
+2026-12-04 09:05:30.483 [io-compute-blocker-8] WARN  nebflow.modelchain - model-chain migration: preset 'general' carries no chain; not migrated to registry
+2026-12-04 09:05:30.484 [io-compute-blocker-8] INFO  nebflow.modelchain - model-chain migration: preset catalog sealed at model-presets.json.sealed-20261204T090530
+2026-12-04 09:05:30.486 [io-compute-blocker-13] INFO  nebflow.config.fallback - [config-convergence] model-level unavailable windows merged into the provider level (single source: llm.providers.<id>.unavailableWindows)
+2026-12-04 09:05:30.511 [io-compute-blocker-8] INFO  nebflow.gateway - LLM log recording: disabled (persisted=none → default off) | retention=armed (3-day window, independent of the write switch)
+2026-12-04 09:05:30.714 [io-compute-blocker-22] instance lock claimed: generation=2 bootId=b7945457-4b7c-46e9-9c02-1c10624e7d4e pid=35576
+2026-12-04 09:05:30.731 [io-compute-blocker-15] db handle opened for data root D:\stand-tmp\stand-sidecar-relaunch-20261204\fixture-home (generation 2)
+2026-12-04 09:05:30.787 [io-compute-blocker-15] INFO  nebflow.gateway - cache-governance: mode=shadow pricing-rows=0 cold-precompact=false
+2026-12-04 09:05:30.804 [io-compute-blocker-15] INFO  nebflow.core.sandbox.SandboxRuntime$ - sandbox provider=host — 宿主直跑，无包裹（Bash 不再 fail-closed）
+2026-12-04 09:05:30.811 [io-compute-blocker-15] INFO  nebflow.gateway - stand 2026.11.28-beta.1
+2026-12-04 09:05:30.812 [io-compute-blocker-15] INFO  nebflow.gateway - No LLM provider configured — open the web UI to set up
+2026-12-04 09:05:31.028 [stand-native-14a02ec6-658d-4c6f-bac2-21cbd95af87d-pekko.actor.default-dispatcher-3] Slf4jLogger started
+2026-12-04 09:05:31.231 [io-compute-blocker-11] INFO  nebflow.actor - watch replay: 0 edge(s) restored on device 'local'
+2026-12-04 09:05:32.031 [io-compute-blocker-11] INFO  nebflow.agent.interaction - db pending recovery (D-8): reinstalled=0 permission card(s), cleared=0 dead-requester card(s), ask-expired-closed=0, ask-rehung=0
+2026-12-04 09:05:32.042 [io-compute-blocker-11] INFO  nebflow.agent.interaction - Pending-ask boot reconcile: 0 leftover(s)
+2026-12-04 09:05:32.044 [io-compute-blocker-11] INFO  nebflow.gateway - Pending-ask boot reconcile: inspected=0 expiredClosed=0 dbReinstalled=0 dbCleared=0 dbAskExpired=0 dbAskRehung=0
+2026-12-04 09:05:35.261 [io-compute-blocker-11] WARN  nebflow.plugin.sync - [plugin-sync] update of 'stand-dev' failed (by boot-self-heal): git clone failed for git · github.com/MashiroKai/stand-dev @main (exit 128): ; Please make sure you have the correct access rights; and the repository exists. (SOURCE_SYNC_UNREACHABLE)
+2026-12-04 09:05:35.263 [io-compute-blocker-11] WARN  nebflow.plugin.sync - [plugin-sync] 'stand-dev' is declared preinstall but could not be fetched (git clone failed for git · github.com/MashiroKai/stand-dev @main (exit 128): ; Please make sure you have the correct access rights; and the repository exists. (SOURCE_SYNC_UNREACHABLE)) — the package stays absent on this home (no seed copy exists any more). Fix the source (stand.json plugins.sources.stand-dev) or install manually: stand plugin add <git-url>#<tag>. Other plugins are unaffected.
+2026-12-04 09:05:35.270 [io-compute-blocker-20] INFO  nebflow.gateway - Boot delegate-scope sweep: 0 node(s) claimed (rehydrate/failed), 0 node(s) held for manual recovery, 0 orphan scope(s) paused
+2026-12-04 09:05:35.277 [io-compute-blocker-11] INFO  nebflow.gateway - Boot dispatcher wake: boot=1796346305624-35576 projects=0 woken=0 skipped=0 failed=0
+2026-12-04 09:05:35.279 [io-compute-blocker-11] INFO  nebflow.gateway - Msg-token boot reconcile: scanned=0 loaded=0 prunedSessions=0 prunedMappings=0
+2026-12-04 09:05:35.362 [io-compute-blocker-11] INFO  nebflow.neblink - P6 probe: addDataHandler size-after=1 svc=752357195
+2026-12-04 09:05:35.362 [io-compute-blocker-11] INFO  nebflow.dropbox - P6 probe: dropbox data handler registered ns=752357195
+2026-12-04 09:05:35.375 [io-compute-15] INFO  nebflow.scheduled-task - Starting scheduled task service (10s poll interval)
+2026-12-04 09:05:35.383 [io-compute-blocker-2] INFO  nebflow.neblink - P6 probe: addDataHandler size-after=2 svc=752357195
+2026-12-04 09:05:35.383 [io-compute-blocker-11] INFO  nebflow.device-delegate - DeviceDelegate receive face armed (channel: delegate-spawn/result/accept) ns=752357195
+2026-12-04 09:05:35.386 [io-compute-blocker-1] INFO  nebflow.neblink - P6 probe: addDataHandler size-after=3 svc=752357195
+2026-12-04 09:05:35.386 [io-compute-blocker-11] INFO  nebflow.neblink.identity - AgentIdentitySync receive face armed (channel: agent-identity, kind: identity-sync)
+2026-12-04 09:05:35.391 [io-compute-blocker-4] INFO  nebflow.neblink - P6 probe: addDataHandler size-after=4 svc=752357195
+2026-12-04 09:05:35.392 [io-compute-blocker-11] INFO  nebflow.neblink.session-sync - AgentSessionSync faces armed (channel: agent-session, kind: session-sync, projected rows: 0)
+2026-12-04 09:05:35.394 [io-compute-blocker-5] INFO  nebflow.neblink - P6 probe: addDataHandler size-after=5 svc=752357195
+2026-12-04 09:05:35.395 [io-compute-blocker-11] INFO  nebflow.neblink.profile-sync - ProfileSync receive face armed (channel: profile-descriptions, kind: profile-sync)
+2026-12-04 09:05:35.396 [io-compute-blocker-13] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 09:05:35.405 [io-compute-blocker-11] INFO  nebflow.gateway - Boot dispatcher wake: boot=1796346305624-35576 projects=0 woken=0 skipped=0 failed=0
+2026-12-04 09:05:35.421 [io-compute-blocker-11] INFO  nebflow.conn-guard - conn-guard enabled=true wsPerIpCap=64 wsTotalCap=1024 warnPct=80 snapshotSec=60 trusted=[127.0.0.1,::1,0:0:0:0:0:0:0:1] tunnelPerIpCap=4096 tunnelTotalCap=40960 tunnelWindowSec=60 tunnelChainsPerIpCap=2048 tunnelFilesPerIpCap=4096 tunnelOtherPerIpCap=4096
+2026-12-04 09:05:35.841 [io-compute-13] INFO  nebflow.gateway - gateway listening on 0.0.0.0:18789
+2026-12-04 09:05:35.842 [io-compute-13] INFO  nebflow.neblink.relay - Starting relay tunnel to NebLink Server
+2026-12-04 09:05:35.843 [io-compute-13] INFO  nebflow.gateway - static tree: dev web/ sources
+2026-12-04 09:05:35.844 [io-compute-13] INFO  nebflow.gateway - access URL: http://localhost:18789 (token in ~/.nebflow/auth.json)
+2026-12-04 09:05:36.124 [io-compute-blocker-17] INFO  nebflow.plugin.sources - [plugin-sources] backfill: 5 recorded, 1 already recorded, 0 failed — package directories untouched
+2026-12-04 09:05:36.259 [io-compute-blocker-17] INFO  nebflow.bridge - Bridge plugin 'feishu' unregistered
+2026-12-04 09:05:36.280 [io-compute-blocker-17] INFO  nebflow.bridge - Bridge plugin 'weixin-ilink' unregistered
+2026-12-04 09:05:36.283 [io-compute-blocker-17] INFO  nebflow.social.weixin-ilink-bridge - weixin-ilink bridge: routing table rebuilt — 0 sender id(s) bound to sessions
+2026-12-04 09:05:36.299 [io-compute-blocker-17] INFO  nebflow.social.weixin-sidecar-supervisor - sidecar supervisor: resolved shim script D:\stand\stand\.stand\worktrees\weixin-sidecar-relaunch\tools\weixin-sidecar\shim.mjs
+2026-12-04 09:05:37.413 [io-compute-blocker-25] INFO  nebflow.seal - [seal] 邮件后台投递进程已封存（nebflow.mail.process.enabled=false）——不注册后台进程/定时器：perception-daemon（dock prepare/upsert）
+2026-12-04 09:05:38.326 [io-compute-blocker-17] INFO  nebflow.social.weixin-sidecar-supervisor - no listener on port 18791 — spawned shim pid=27004 and recorded ownership, next cycle not before +5000ms
+2026-12-04 09:05:38.327 [io-compute-blocker-17] INFO  nebflow.social.weixin-sidecar-supervisor - sidecar supervisor armed: port 18791, ingress derived from gateway port 18789, lock D:\stand-tmp\stand-sidecar-relaunch-20261204\fixture-home\tmp\weixin-sidecar-supervisor-18791.lock
+2026-12-04 09:05:38.329 [io-compute-blocker-17] INFO  nebflow.social.weixin-ilink-bridge - weixin-ilink bridge: seam up — routing table rebuilt, sender gate unrestricted (allowed_ilink_user_ids is empty)
+2026-12-04 09:05:38.329 [io-compute-blocker-17] INFO  nebflow.bridge - Bridge plugin 'weixin-ilink' started
+2026-12-04 09:05:38.330 [io-compute-17] INFO  nebflow.bridge - Bridge plugin 'weixin-ilink' already started — duplicate start skipped
+2026-12-04 09:05:38.350 [io-compute-blocker-17] INFO  nebflow.seal - [seal] 邮件后台投递进程已封存（nebflow.mail.process.enabled=false）——不注册后台进程/定时器：HeldDeliveryWatchdog
+2026-12-04 09:05:38.361 [io-compute-blocker-17] INFO  nebflow.gateway - Type 'quit', 'exit', or 'q' (or press Ctrl+C) to stop
+2026-12-04 09:05:38.378 [io-compute-blocker-8] INFO  nebflow.gateway - Initializing global MCP servers...
+2026-12-04 09:05:38.381 [io-compute-blocker-8] INFO  nebflow.gateway - MCP servers initialized
+2026-12-04 09:05:38.387 [io-compute-blocker-8] INFO  nebflow.tools - No external tools loaded
+2026-12-04 09:05:43.672 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - pid 27004 command verified and healthy — adopted shim
+2026-12-04 09:05:45.414 [io-compute-blocker-1] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 09:05:49.034 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - pid 27004 command verified and healthy — adopted shim
+2026-12-04 09:05:54.331 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - pid 27004 command verified and healthy — adopted shim
+2026-12-04 09:05:55.422 [io-compute-blocker-11] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 09:05:59.636 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - pid 27004 command verified and healthy — adopted shim
+2026-12-04 09:06:04.952 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - pid 27004 command verified and healthy — adopted shim
+2026-12-04 09:06:05.434 [io-compute-blocker-10] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 09:06:10.327 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - pid 27004 command verified and healthy — adopted shim
+2026-12-04 09:06:15.449 [io-compute-blocker-15] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 09:06:15.656 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - pid 27004 command verified and healthy — adopted shim
+2026-12-04 09:06:21.014 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - pid 27004 command verified and healthy — adopted shim
+2026-12-04 09:06:25.465 [io-compute-blocker-25] INFO  nebflow.weekly-report - Weekly report due but no local workspace — skipping (no silent fallback dir)
+2026-12-04 09:06:26.364 [weixin-sidecar-supervisor] INFO  nebflow.social.weixin-sidecar-supervisor - pid 27004 command verified and healthy — adopted shim

@@ -25,7 +25,11 @@
 安全面：只绑 loopback（该契约缝无鉴权，按设计仅本机可达）；token 不落日志
 （只记长度）；`done` 后凭证只出一次。
 
-## 手动起停（最小可用 / 今日验证用）
+## Windows MSI 内置载荷（weixin-sidecar-bundled）
+
+MSI 将内置官方 Node.js `22.20.0` Windows x64（来源：`https://nodejs.org/dist/v22.20.0/node-v22.20.0-win-x64.zip`，Node.js License，构建时按官方 SHA-256 固定校验），并带本目录的 `shim.mjs`、`send.mjs`、`msgloop.mjs`。sidecar 零 npm 依赖，许可随 Node.js License 一并入包；构建脚本逐项核对 sidecar 内容摘要，源文件变化须审查并同步更新固定摘要。安装后载荷位于 `<install>\\app\\runtime\\node\\node.exe` 与 `<install>\\app\\tools\\weixin-sidecar\\`。
+
+
 
 ```bash
 # 起（前台）

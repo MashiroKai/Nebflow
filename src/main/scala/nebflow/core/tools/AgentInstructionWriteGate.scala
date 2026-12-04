@@ -29,7 +29,7 @@ import nebflow.shared.ToolCall
  * permission-timeout-narrow-gate/proposal.md。
  */
 object AgentInstructionWriteGate:
-  private val AgentWriteTools = Set("Write", "Edit", "MultiEdit", "Bash")
+  private val AgentWriteTools = Set("Write", "Edit", "Bash")
 
   /**
    * Detect writes to the workspace-root instruction file. The tool arguments are used
@@ -108,7 +108,16 @@ object AgentInstructionWriteGate:
     config: AuthoritativeFilesConfig,
     cwdOpt: Option[String] = None
   ): Option[AuthoritativeFiles.ProtectedMatch] =
-    if CommandRisk.isRisky(command) then
+    val namesMemoryIndex = Option(command).exists(_.toLowerCase(java.util.Locale.ROOT).contains("memory.md"))
+    if namesMemoryIndex then
+      Some(
+        AuthoritativeFiles.ProtectedMatch(
+          "Memory.md",
+          AuthoritativeFiles.ProtectedKind.MemoryIndex,
+          "Memory.md"
+        )
+      )
+    else if CommandRisk.isRisky(command) then
       val candidates = commandWriteTargetsWithCwd(command, cwdOpt)
       candidates.iterator
         .flatMap { case (rawToken, stmtCwdOpt) =>

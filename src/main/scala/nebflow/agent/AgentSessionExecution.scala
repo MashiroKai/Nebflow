@@ -1623,9 +1623,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         case Some(d) if d.equalsIgnoreCase("local") => None
                         case Some(d) => Some(d)
                         case None => state.session.sessionDevice.map(_.trim).filter(_.nonEmpty)
-                      val targetMatches = effective == binding.device &&
-                        call.input("path").flatMap(_.asString).contains(binding.file)
-                      targetMatches && effective.nonEmpty && binding.device.isEmpty
+                      // Remote inline review is not implemented; even a matching remote binding delegates.
+                      effective.nonEmpty || binding.device != effective || !nebflow.core.ask.AskPathBoundary
+                        .isBoundDocument(
+                          binding.file,
+                          call.input("path").flatMap(_.asString).getOrElse("")
+                        )
                     } =>
                   val rename =
                     if call.name == "ask_edit" then
@@ -1634,24 +1637,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   val mapped = rename.foldLeft(call.input) { case (input, (from, to)) =>
                     input(from).fold(input)(value => input.remove(from).add(to, value))
                   }
-                  val withDevice = binding.device.fold(mapped)(d => mapped.add("device", d.asJson))
                   call.copy(
                     name = if call.name == "ask_edit" then "Edit" else "Write",
-                    input = withDevice,
-                    rawArguments = None
-                  )
-                case Some(binding) if isPlainEditInAsk && binding.device.nonEmpty =>
-                  val rename =
-                    if call.name == "Edit" then
-                      List("file_path" -> "path", "old_string" -> "old_str", "new_string" -> "new_str")
-                    else List("file_path" -> "path")
-                  val mapped = rename.foldLeft(call.input) { case (input, (from, to)) =>
-                    input(from).fold(input)(value => input.remove(from).add(to, value))
-                  }
-                  val callWithDevice = mapped.add("device", binding.device.get.asJson)
-                  call.copy(
-                    name = if call.name == "Edit" then "ask_edit" else "ask_write",
-                    input = callWithDevice,
+                    input = mapped,
                     rawArguments = None
                   )
                 case Some(binding) if isPlainEditInAsk && {
@@ -1673,10 +1661,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   val mapped = rename.foldLeft(call.input) { case (input, (from, to)) =>
                     input(from).fold(input)(value => input.remove(from).add(to, value))
                   }
-                  val callWithDevice = mapped.add("device", binding.device.fold(Json.fromString("local"))(_.asJson))
                   call.copy(
                     name = if call.name == "Edit" then "ask_edit" else "ask_write",
-                    input = callWithDevice,
+                    input = mapped,
                     rawArguments = None
                   )
                 case _ => call
@@ -2578,81 +2565,85 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       authConfig <- authoritativeConfigOf(resources)
       role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolContext)
       cwdOpt = effectiveAuthoritativeCwd(call, toolContext)
-      decision <- nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt) match
-        case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(matched) =>
-          // ── loop-guard v2 三期（作者裁定 ⑤）：灰区小模型裁决 ──────────────
-          // 只有「不透明命令形态」（变量拼接/嵌套 sh -c/嵌套引号）的 RequireCard
-          // 才问规则判官：allow ⇒ 免卡放行；deny / 超时 / 未装配 ⇒ 照常出卡
-          // （fail-closed）。透明形态（直写受保护文件）不进灰区，逐字现状。
-          val isBash = call.name == "Bash"
-          val ambiguous = isBash &&
-            nebflow.core.tools.RuleGuardJudge
-              .writeGateAmbiguous(call.input("command").flatMap(_.asString).getOrElse(""))
-          (nebflow.core.tools.RuleGuardJudge.current, ambiguous) match
-            case (Some(face), true) =>
-              val userIntent = toolContext.messages
-                .filter(m => m.role == MessageRole.User)
-                .lastOption
-                .map(_.textContent.take(300))
-                .getOrElse("")
-              val command = call.input("command").flatMap(_.asString).getOrElse("")
-              face
-                .allows(
-                  gate = "AgentInstructionWriteGate",
-                  userIntent = userIntent,
-                  toolName = call.name,
-                  toolInput = command,
-                  concern =
-                    s"heuristic write-target match on protected file (${matched.label}); command shape is opaque"
-                )
-                .flatMap {
-                  case true =>
-                    NebflowLogger
-                      .forName("nebflow.audit")
-                      .info(s"[rule-judge] AgentInstructionWriteGate allow: ${command.take(120)} — card waived")
-                      .as(PermissionDecision.Allow)
-                  case false => IO.pure(PermissionDecision.Ask) // deny / unavailable = 照常出卡
-                }
-            case _ => IO.pure(PermissionDecision.Ask)
-        case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.AllowWithAudit(matched) =>
-          auditAuthoritativeRootWrite(call, matched, sessionId, toolContext).as(PermissionDecision.Allow)
-        case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.Allow =>
-          // P0-1 / P-M1 插点（spec §2.3）：工具名命中 MCP / ScriptTool 注册面时，在
-          // `ToolReversibility.isReversible` 分支**之前**改走 `McpToolGate.decide`。
-          //
-          // 面判定为 None（内置工具：Read/Write/Edit/Bash/Curl/Pop/…) ⇒ 走原路径**逐字不变**
-          // —— `isReversible` 函数体与调用形状零改动（验收 A1-8 零回归的机械保证）。
-          nebflow.core.McpToolGate.surfaceOf(call.name) match
-            case Some(ref) =>
-              val outcome = nebflow.core.McpToolGate.decide(ref, call.input, mode, sessionId)
-              auditMcpGate(outcome, mode, sessionId) *>
-                IO.pure(
-                  if outcome.allowed then PermissionDecision.Allow else PermissionDecision.AskMcp(outcome)
-                )
-            case None =>
-              // cu-write-gate 批（2026-12-02）：写类五动词（click/type/key/scroll/focus）
-              // 在 isReversible **之前**改走写类门（同 McpToolGate 的插点纪律：内置工具
-              // 非写类名字走原路径逐字不变）。门内顺序 = 身份 → 全局开关（默认关）→
-              // 宿主永拒 → 禁区（管理面/凭据形状）→ 只读禁区探针（密码框）→ 熔断；
-              // 全过 ⇒ Ask（最高审确认卡），任一命中 ⇒ Deny（先于卡拒绝并落账）。
-              if nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name) then
-                desktopWritePreCardDecision(
-                  call,
-                  sessionId,
-                  toolContext,
-                  safetyAutoAll = mode == nebflow.core.SafetyMode.AutoAll
-                )
-              else
-                val deterministic =
-                  if ToolReversibility.isReversible(call.name, call.input, mode) then PermissionDecision.Allow
-                  else PermissionDecision.Ask
-                // ── loop-guard v2 三期（作者裁定 ⑤）：BashTool 警告级灰区小模型
-                // 裁决——仅确定性判定落 Ask 的 Bash 命令进本判定面（Allow 语义
-                // 零扰动）；红线（level 2/3）由谓词排除（只认 level==1 的五条
-                // git 噪声规则）。deny / 超时 / 未装配 ⇒ 维持 Ask（fail-closed）。
-                if deterministic == PermissionDecision.Ask && call.name == "Bash" then
-                  bashWarningGreyZoneDecision(call, toolContext)
-                else IO.pure(deterministic)
+      decision <-
+        if call.name == "Bash" && call
+            .input("command")
+            .flatMap(_.asString)
+            .exists(_.toLowerCase(java.util.Locale.ROOT).contains("memory.md"))
+        then IO.pure(PermissionDecision.Deny("拒绝 Bash 命令：命令涉及 Memory.md；只能通过 case 校验后的专用文件写入路径修改。"))
+        else
+          nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt) match
+            case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(matched) =>
+              // Opaque Bash write targets retain the existing fail-closed gray-zone judge behavior.
+              val isBash = call.name == "Bash"
+              val ambiguous = isBash &&
+                nebflow.core.tools.RuleGuardJudge
+                  .writeGateAmbiguous(call.input("command").flatMap(_.asString).getOrElse(""))
+              (nebflow.core.tools.RuleGuardJudge.current, ambiguous) match
+                case (Some(face), true) =>
+                  val userIntent = toolContext.messages
+                    .filter(m => m.role == MessageRole.User)
+                    .lastOption
+                    .map(_.textContent.take(300))
+                    .getOrElse("")
+                  val command = call.input("command").flatMap(_.asString).getOrElse("")
+                  face
+                    .allows(
+                      gate = "AgentInstructionWriteGate",
+                      userIntent = userIntent,
+                      toolName = call.name,
+                      toolInput = command,
+                      concern =
+                        s"heuristic write-target match on protected file (${matched.label}); command shape is opaque"
+                    )
+                    .flatMap {
+                      case true =>
+                        NebflowLogger
+                          .forName("nebflow.audit")
+                          .info(s"[rule-judge] AgentInstructionWriteGate allow: ${command.take(120)} — card waived")
+                          .as(PermissionDecision.Allow)
+                      case false => IO.pure(PermissionDecision.Ask)
+                    }
+                case _ => IO.pure(PermissionDecision.Ask)
+            case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.AllowWithAudit(matched) =>
+              auditAuthoritativeRootWrite(call, matched, sessionId, toolContext).as(PermissionDecision.Allow)
+            case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.Allow =>
+              // P0-1 / P-M1 插点（spec §2.3）：工具名命中 MCP / ScriptTool 注册面时，在
+              // `ToolReversibility.isReversible` 分支**之前**改走 `McpToolGate.decide`。
+              //
+              // 面判定为 None（内置工具：Read/Write/Edit/Bash/Curl/Pop/…) ⇒ 走原路径**逐字不变**
+              // —— `isReversible` 函数体与调用形状零改动（验收 A1-8 零回归的机械保证）。
+              nebflow.core.McpToolGate.surfaceOf(call.name) match
+                case Some(ref) =>
+                  val outcome = nebflow.core.McpToolGate.decide(ref, call.input, mode, sessionId)
+                  auditMcpGate(outcome, mode, sessionId) *>
+                    IO.pure(
+                      if outcome.allowed then PermissionDecision.Allow else PermissionDecision.AskMcp(outcome)
+                    )
+                case None =>
+                  // cu-write-gate 批（2026-12-02）：写类五动词（click/type/key/scroll/focus）
+                  // 在 isReversible **之前**改走写类门（同 McpToolGate 的插点纪律：内置工具
+                  // 非写类名字走原路径逐字不变）。门内顺序 = 身份 → 全局开关（默认关）→
+                  // 宿主永拒 → 禁区（管理面/凭据形状）→ 只读禁区探针（密码框）→ 熔断；
+                  // 全过 ⇒ Ask（最高审确认卡），任一命中 ⇒ Deny（先于卡拒绝并落账）。
+                  if nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name) then
+                    desktopWritePreCardDecision(
+                      call,
+                      sessionId,
+                      toolContext,
+                      safetyAutoAll = mode == nebflow.core.SafetyMode.AutoAll
+                    )
+                  else
+                    val deterministic =
+                      if ToolReversibility.isReversible(call.name, call.input, mode) then PermissionDecision.Allow
+                      else PermissionDecision.Ask
+                    // ── loop-guard v2 三期（作者裁定 ⑤）：BashTool 警告级灰区小模型
+                    // 裁决——仅确定性判定落 Ask 的 Bash 命令进本判定面（Allow 语义
+                    // 零扰动）；红线（level 2/3）由谓词排除（只认 level==1 的五条
+                    // git 噪声规则）。deny / 超时 / 未装配 ⇒ 维持 Ask（fail-closed）。
+                    if deterministic == PermissionDecision.Ask && call.name == "Bash" then
+                      bashWarningGreyZoneDecision(call, toolContext)
+                    else IO.pure(deterministic)
     yield decision
 
   /**

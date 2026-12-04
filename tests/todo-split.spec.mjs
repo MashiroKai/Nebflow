@@ -40,8 +40,8 @@ const MIME = {
 };
 
 const SID = 'todo-split-root';
-const T0 = Date.now();
 const H = 3600_000;
+let T0;
 
 test.use({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
 
@@ -49,14 +49,17 @@ test.use({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
  *  未完成 4（h1 逾期）+ 归档 1（h5，不计可见面）；
  *  listName = 前端分组投影源（工作 / 生活）——取代旧 project chips 的分组维度。
  *  ask-/perm- 镜像行不属 HumanTodo 库（humanTodoStore 只存人建待办）⇒ 夹具不含；
- *  dueAt 全部落在今天内（-3h / +2h），方块「今天」读数不跨零点抖动。 */
+ *  dueAt 相对于当天中午生成，确保七分钟级前序门禁后仍在本地今日。 */
 function humanTodosFixture() {
+  const now = new Date();
+  now.setHours(12, 0, 0, 0);
+  const T0 = now.getTime();
   return [
     { id: 'h1', title: '已到期的人建待办', notes: null, listName: '生活', dueAt: T0 - 3 * H, completed: false, completedAt: null, pinned: false, createdAt: T0 - 20 * H, updatedAt: T0 - 20 * H },
     { id: 'h2', title: '人建待办甲', notes: null, listName: '工作', dueAt: T0 + 2 * H, completed: false, completedAt: null, pinned: false, createdAt: T0 - 10 * H, updatedAt: T0 - 10 * H },
     { id: 'h3', title: '周报打卡待办', notes: '缺卡 4 次', listName: '工作', dueAt: T0 + 2 * H, completed: false, completedAt: null, pinned: false, createdAt: T0 - 9 * H, updatedAt: T0 - 9 * H },
     { id: 'h4', title: '生活清单的待办', notes: null, listName: '生活', dueAt: T0 + H, completed: false, completedAt: null, pinned: false, createdAt: T0 - 5 * H, updatedAt: T0 - 5 * H },
-    { id: 'h5', title: '已归档示例', notes: null, listName: '工作', dueAt: T0 - 26 * H, completed: true, completedAt: T0 - H, pinned: false, createdAt: T0 - 26 * H, updatedAt: T0 - H },
+    { id: 'h5', title: '已归档示例', notes: null, listName: '工作', dueAt: T0 - 26 * H, completed: true, completedAt: null, pinned: false, createdAt: T0 - 26 * H, updatedAt: T0 - H },
   ];
 }
 
@@ -81,6 +84,10 @@ function scheduledTasksFixture() {
 /** 有状态 WS 夹具后端：HumanTodo 写帧按 WsTasksWorkspaceHandlers 口径处理并回帧
  *  （缺失行回 error{msgType}）；EventTask / ScheduledTask 只供读口。 */
 async function bootApp(page, { viewport } = {}) {
+  const fixtureBase = new Date();
+  fixtureBase.setHours(12, 0, 0, 0);
+  T0 = fixtureBase.getTime();
+  await page.clock.install({ time: fixtureBase });
   if (viewport) await page.setViewportSize(viewport);
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
