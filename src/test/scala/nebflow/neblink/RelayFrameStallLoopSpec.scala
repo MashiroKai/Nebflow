@@ -1,6 +1,7 @@
 package nebflow.neblink
 
 import cats.effect.IO
+import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.neblink.core.*
@@ -43,8 +44,10 @@ class RelayFrameStallLoopSpec extends CatsEffectSuite:
     savedRoot = PathUtil.dataRoot
     tmpDir = Files.createTempDirectory("nb-relay-stall-loop-spec")
     PathUtil.setDataRoot(os.Path(tmpDir, os.pwd))
+    PortalUplinkDeadLetter.clear().unsafeRunSync()
 
   override def afterEach(context: AfterEach): Unit =
+    PortalUplinkDeadLetter.clear().unsafeRunSync()
     PathUtil.setDataRoot(savedRoot)
     os.remove.all(os.Path(tmpDir, os.pwd))
     super.afterEach(context)
@@ -252,7 +255,8 @@ class RelayFrameStallLoopSpec extends CatsEffectSuite:
       assert(PortalRelayMetrics.deadLetterDroppedCount >= 1L)
 
   test("fix: portalV2 dead-letter replay shards oversized ws_data_frame instead of sending single 208KB frame"):
-    val payload156k = Array.tabulate[Byte](156222)(i => (i % 251).toByte)
+    val payload156k = new Array[Byte](156222)
+    new scala.util.Random(42).nextBytes(payload156k)
     val bigFrameText = PortalWireCodec.encode(WsFrame(UuidBig, "text", payload156k, fin = true))
     val ws = new SlowRelayFakeWebSocket(stallThresholdChars = 64 * 1024)
     val bridge = mkBridge(ws, sendTimeoutSec = 1, portalV2 = true)
