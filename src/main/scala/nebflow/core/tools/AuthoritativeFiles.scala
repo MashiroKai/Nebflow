@@ -48,8 +48,8 @@ end AuthoritativeFilesConfig
  *
  * Defaults:
  *   1. Workspace-root `AGENTS.md` (any repo/worktree root)
- *   2. Root-level memory files `<dataRoot>/Soul.md` and `<dataRoot>/User.md`
- *      (resolved via [[MemoryPaths.globalBases]], never hardcoding a username)
+ *   2. Root-level persona files `<dataRoot>/Soul.md` and `<dataRoot>/User.md`
+ *   3. Root-level case index `<dataRoot>/Memory.md` (resolved via [[MemoryPaths.globalBases]])
  *
  * Matching normalizes separators, resolves symlinks / Windows junctions via
  * `toRealPath` on the deepest existing ancestor, and supports Windows
@@ -60,6 +60,7 @@ object AuthoritativeFiles:
   enum ProtectedKind(val ruleKey: String):
     case AgentsDoc extends ProtectedKind("agents-md")
     case MemoryFile extends ProtectedKind("memory-md")
+    case MemoryIndex extends ProtectedKind("memory-index")
     case Custom extends ProtectedKind("custom-authoritative")
 
   final case class ProtectedMatch(label: String, kind: ProtectedKind, pattern: String)
@@ -135,13 +136,19 @@ object AuthoritativeFiles:
           // 直写 Soul.md / User.md 的调用（含相对引用、数据根变体、重命名根）不应
           // 因路径写法不同而漏判；误伤面 = 恰好同名的工作文件，作者可在
           // `authoritativeFiles.includeDefaults=false` 关默认清单。
-          val memoryNames = List("Soul.md", "User.md")
-          memoryNames.collectFirst {
-            case name
-                if endsWithSegment(simpleNorm, name, caseInsensitive = true) ||
-                  endsWithSegment(normalized, name, caseInsensitive = true) =>
-              ProtectedMatch(name, ProtectedKind.MemoryFile, name)
-          }
+          if endsWithSegment(simpleNorm, "Memory.md", caseInsensitive = true) ||
+            endsWithSegment(normalized, "Memory.md", caseInsensitive = true) ||
+            simpleNorm.toLowerCase(Locale.ROOT).endsWith(".stand/memory.md") ||
+            normalized.toLowerCase(Locale.ROOT).endsWith(".stand/memory.md")
+          then Some(ProtectedMatch("Memory.md", ProtectedKind.MemoryIndex, "Memory.md"))
+          else
+            val memoryNames = List("Soul.md", "User.md")
+            memoryNames.collectFirst {
+              case name
+                  if endsWithSegment(simpleNorm, name, caseInsensitive = true) ||
+                    endsWithSegment(normalized, name, caseInsensitive = true) =>
+                ProtectedMatch(name, ProtectedKind.MemoryFile, name)
+            }
 
       defaultMatch.orElse {
         config.extraPatterns.collectFirst {
@@ -190,6 +197,9 @@ object AuthoritativeFiles:
         else
           List(
             if lower.contains("agents.md") then Some(ProtectedMatch("AGENTS.md", ProtectedKind.AgentsDoc, "AGENTS.md"))
+            else None,
+            if lower.contains("memory.md") then
+              Some(ProtectedMatch("Memory.md", ProtectedKind.MemoryIndex, "Memory.md"))
             else None,
             if lower.contains("soul.md") then Some(ProtectedMatch("Soul.md", ProtectedKind.MemoryFile, "Soul.md"))
             else None,
