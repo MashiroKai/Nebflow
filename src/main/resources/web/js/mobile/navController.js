@@ -333,6 +333,7 @@ function buildHubRow(r) {
     e.stopPropagation();
     if (r.action === 'favorites') {
       logEvent('hub-open', { page: r.page });
+      touchLayer();
       openFavoritesPage({ onOpened: () => dockTo('canvas') });
       return;
     }

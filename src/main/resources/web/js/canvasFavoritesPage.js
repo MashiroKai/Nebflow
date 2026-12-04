@@ -22,6 +22,7 @@ import {
 } from './canvasFavorites.js';
 import { favKind, presentTabs, filterFavorites, extOf, displayPath } from './canvasFavoritesCore.js';
 import { buildFieldShell } from './socialSearchCore.js';
+import { bindSearchCollapse } from './mobile/socialSearch.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 
 const PAGE_ID = 'canvas-fav-page';
@@ -121,60 +122,17 @@ function buildPage(onClose, onOpened) {
 
   // 搜索框。
   const search = document.createElement('div');
-  search.className = 'cfp-search';
+  search.className = 'cfp-search mh-search-dock';
   const input = document.createElement('input');
   input.type = 'text';
   input.autocomplete = 'off';
   input.className = 'cfp-search-input';
   const { shell } = buildFieldShell(input, { placeholder: t('canvas.favPage.search') });
-  shell.classList.add('cfp-search-bar', 'cfp-search-glass');
+  shell.classList.add('mh-search-bar', 'nf-glass');
   shell.setAttribute('aria-label', t('canvas.favPage.search'));
-  const label = document.createElement('span');
-  label.className = 'cfp-search-label';
-  label.textContent = t('canvas.favPage.search');
-  label.hidden = true;
-  shell.appendChild(label);
+  input.classList.add('mh-search-input');
   search.appendChild(shell);
   if (typeof lucide !== 'undefined') createIconsIn(search);
-
-  const toggleSearch = (collapsed) => {
-    search.classList.toggle('is-collapsed', collapsed);
-    label.hidden = !collapsed;
-    if (collapsed) {
-      shell.setAttribute('role', 'button');
-      shell.setAttribute('tabindex', '0');
-      shell.setAttribute('aria-expanded', 'false');
-      shell.setAttribute('aria-label', t('canvas.favPage.search'));
-    } else {
-      shell.removeAttribute('role');
-      shell.removeAttribute('tabindex');
-      shell.removeAttribute('aria-expanded');
-      shell.removeAttribute('aria-label');
-    }
-  };
-  shell.addEventListener('click', (event) => {
-    if (!search.classList.contains('is-collapsed')) return;
-    event.preventDefault();
-    toggleSearch(false);
-    input.focus({ preventScroll: true });
-  });
-  shell.addEventListener('keydown', (event) => {
-    if (search.classList.contains('is-collapsed') && (event.key === 'Enter' || event.key === ' ')) {
-      event.preventDefault();
-      toggleSearch(false);
-      input.focus({ preventScroll: true });
-    }
-  });
-  input.addEventListener('focus', () => toggleSearch(false));
-  page.addEventListener('scroll', (event) => {
-    const source = event.target;
-    if (source !== body || state.query || document.activeElement === input) return;
-    if (!search.classList.contains('is-collapsed')) {
-      if (body.scrollTop > 24) toggleSearch(true);
-    } else if (body.scrollTop <= 4) {
-      toggleSearch(false);
-    }
-  }, { capture: true, passive: true });
 
   // 分类 tab（仅实际存在的类型）。
   const tabs = document.createElement('div');
@@ -187,9 +145,17 @@ function buildPage(onClose, onOpened) {
   list.className = 'cfp-list';
   body.appendChild(list);
 
-  page.append(bar, search, tabs, body);
+  const pageBody = document.createElement('div');
+  pageBody.className = 'mobile-page-body cfp-page-body';
+  pageBody.append(search, tabs, body);
+  page.append(bar, pageBody);
 
   const state = { tab: '', query: '', shown: 0, items: [], gen: 0 };
+  const collapseDisposer = bindSearchCollapse({
+    section: page, dock: search, bar: shell, input, scrollSource: () => body,
+    hasQuery: () => !!state.query,
+  });
+  input.addEventListener('focus', () => { if (state.query) search.classList.add('has-query'); });
 
   function paintTabs() {
     const present = presentTabs(loadFavorites());
@@ -324,13 +290,14 @@ function buildPage(onClose, onOpened) {
 
   input.addEventListener('input', () => {
     state.query = input.value;
+    search.classList.toggle('has-query', !!state.query);
     paintList();
   });
 
   paintTabs();
   paintList();
   const dispose = onFavoritesChange(() => { paintTabs(); paintList(); });
-  return { el: page, dispose };
+  return { el: page, dispose: () => { dispose(); collapseDisposer(); } };
 }
 
 /** Desktop sidebar keeps its own instance; the mobile Workbench retains the page route. */
@@ -369,6 +336,7 @@ export function openFavoritesPage(opts = {}) {
   if (current) return;
   const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const built = buildPage(() => closeFavoritesPage(), opts.onOpened);
+  built.el.classList.add('mobile-page', 'live');
   built.el.tabIndex = -1;
   built.el.style.outline = 'none';
   document.body.appendChild(built.el);

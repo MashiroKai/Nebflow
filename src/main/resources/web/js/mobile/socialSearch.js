@@ -236,10 +236,13 @@ function ensureBar(pageId) {
   else fillContactsBar(dock, parts);
   body.insertBefore(dock, body.firstChild);
   if (typeof lucide !== 'undefined') createIconsIn(dock);
-  // 件八（2026-11-05）：圆钮 = 条本体的形变态（零第二节点）⇒ 只绑激活腿 + 页内
-  // 滚动探针；收/展的几何全在 css/mobileSearchFlat.css，这里零内联样式。
-  bindBarActivate(bar);
-  bindPageScroll(bar);
+  // 消息/联系人复用共享 collapse controller；收/展几何唯一在 css/mobileSearchFlat.css。
+  bar.disposeCollapse = bindSearchCollapse({
+    section: pageSection(pageId), dock, bar: parts.row, input: parts.input,
+    scrollSource: () => pageBody(pageId)?.querySelector(pageId === 'messages' ? '#fm-conversations' : '#fm-contacts-body'),
+    hasQuery: () => dock.classList.contains('has-query'),
+    onExpanded: () => logEvent('mh-search-expand', { page: pageId }),
+  });
   bars.set(pageId, bar);
   return bar;
 }
@@ -249,6 +252,7 @@ function destroyBar(pageId) {
   const bar = bars.get(pageId);
   if (!bar) return;
   bars.delete(pageId);
+  bar.disposeCollapse?.();
   bar.dock.remove();
   if (pageId === 'messages') {
     resetMsgSearch();
@@ -292,44 +296,23 @@ function resetMsgSearch() {
 
 /** 点/键激活：收起态下整条 = 一枚按钮（展开 + 聚焦输入）。
  *  无障碍：收起态补 role=button/tabindex=0/aria-label，展开即摘（输入框自己是焦点面）。 */
-function bindBarActivate(bar) {
-  const activate = (/** @type {Event} */ e) => {
-    if (!bar.dock.classList.contains('mh-search-collapsed')) return;
-    e.preventDefault();
-    setCollapsed(bar, false);
-    // 展开并聚焦：activeElement 命中 .mh-search-input，可直接键入。
-    bar.input.focus();
-    logEvent('mh-search-expand', { page: bar.pageId });
-  };
-  bar.bar.addEventListener('click', activate);
-  bar.bar.addEventListener('keydown', (e) => {
-    const k = /** @type {KeyboardEvent} */ (e).key;
-    if (k === 'Enter' || k === ' ' || k === 'Spacebar') activate(e);
-  });
-}
-
-/** 收起/展开的唯一写点（样式态零第二实现）：只切类，不写任何几何。
- *  bug①「上滑后动不了」的结构解：旧实现在 scroll 事件里改滚动容器高度 ⇒ 到底
- *  时 scrollTop 被钳回 ⇒ 回钳的 scroll 事件又走反向判据 ⇒ 收/展抖动。现在带高
- *  是常量（CSS `--mhsc-band`），滚动容器几何在收/展全程零变化。 */
-function setCollapsed(bar, collapsed) {
-  const dock = bar.dock;
+export function setSearchCollapsed(dock, bar, collapsed) {
   if (!dock.isConnected) return;
   if (dock.classList.contains('mh-search-collapsed') === collapsed) return;
   // 收/展各只穿一次阈值（回滞带 4..24 见常量块）；动画中途再翻转由 CSS 从当前
   // 帧继续插值 ⇒ 不需要锁，也就不存在「锁窗内上滑被判据丢弃」。
   dock.classList.toggle('mh-search-collapsed', collapsed);
-  bar.bar.classList.toggle('g2-fab', collapsed);
+  bar.classList.toggle('g2-fab', collapsed);
   if (collapsed) {
-    bar.bar.setAttribute('role', 'button');
-    bar.bar.setAttribute('tabindex', '0');
-    bar.bar.setAttribute('aria-expanded', 'false');
-    bar.bar.setAttribute('aria-label', bar.input.placeholder);
+    bar.setAttribute('role', 'button');
+    bar.setAttribute('tabindex', '0');
+    bar.setAttribute('aria-expanded', 'false');
+    bar.setAttribute('aria-label', bar.querySelector('input')?.placeholder || 'Search');
   } else {
-    bar.bar.removeAttribute('role');
-    bar.bar.removeAttribute('tabindex');
-    bar.bar.removeAttribute('aria-expanded');
-    bar.bar.removeAttribute('aria-label');
+    bar.removeAttribute('role');
+    bar.removeAttribute('tabindex');
+    bar.removeAttribute('aria-expanded');
+    bar.removeAttribute('aria-label');
   }
 }
 
@@ -340,7 +323,7 @@ function setCollapsed(bar, collapsed) {
 function resetCollapseOutsideLive() {
   for (const bar of bars.values()) {
     const sec = pageSection(bar.pageId);
-    if (!sec || !sec.classList.contains('live')) setCollapsed(bar, false);
+    if (!sec || !sec.classList.contains('live')) setSearchCollapsed(bar.dock, bar.bar, false);
   }
 }
 
@@ -350,22 +333,35 @@ function resetCollapseOutsideLive() {
  *  上滚过 COLLAPSE_AT(24) 收起；滚回 EXPAND_AT(4) 以内（回顶部）展开；
  *  4..24 = 回滞带。防抖边三闸 = 有查询 / 焦点在条内 / 事件源非滚动容器
   （过渡锁已删，见 STATE_LOCK 退役注；滚动永远不被拦）。 */
-function bindPageScroll(bar) {
-  const section = pageSection(bar.pageId);
-  if (!section) return;
-  section.addEventListener('scroll', (e) => {
-    if (!bar.dock.isConnected) return;
-    const src = /** @type {HTMLElement|null} */ (e.target);
-    if (!src || src === section || typeof src.scrollTop !== 'number') return;
-    const y = src.scrollTop;
-    const collapsed = bar.dock.classList.contains('mh-search-collapsed');
-    if (bar.dock.classList.contains('has-query') || document.activeElement === bar.input) return;
-    if (!collapsed) {
-      if (y > COLLAPSE_AT) setCollapsed(bar, true);
+export function bindSearchCollapse({ section, dock, bar, input, scrollSource, hasQuery = () => false, onExpanded = null }) {
+  if (!section || !scrollSource) return () => {};
+  const getScrollSource = typeof scrollSource === 'function' ? scrollSource : () => scrollSource;
+  const activate = (event) => {
+    if (!dock.classList.contains('mh-search-collapsed')) return;
+    event.preventDefault();
+    setSearchCollapsed(dock, bar, false);
+    input.focus();
+    onExpanded?.();
+  };
+  bar.addEventListener('click', activate);
+  bar.addEventListener('keydown', (event) => {
+    if (['Enter', ' ', 'Spacebar'].includes(event.key)) activate(event);
+  });
+  const onScroll = (event) => {
+    const source = getScrollSource();
+    if (!dock.isConnected || event.target !== source || hasQuery() || document.activeElement === input || !source) return;
+    const y = source.scrollTop;
+    if (!dock.classList.contains('mh-search-collapsed')) {
+      if (y > COLLAPSE_AT) setSearchCollapsed(dock, bar, true);
     } else if (y <= EXPAND_AT) {
-      setCollapsed(bar, false);
+      setSearchCollapsed(dock, bar, false);
     }
-  }, { capture: true, passive: true });
+  };
+  section.addEventListener('scroll', onScroll, { capture: true, passive: true });
+  return () => {
+    section.removeEventListener('scroll', onScroll, { capture: true });
+    bar.removeEventListener('click', activate);
+  };
 }
 
 // ── 生命周期 ─────────────────────────────────────────────────────────
