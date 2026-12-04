@@ -7,6 +7,7 @@
 // (workspacePicker.js) to set the tree root.
 
 import { requestFile, deliverFileRead } from './fileReadFlight.js';
+import { EVENTS } from './events.js';
 import state from './state.js';
 import { key } from './branding.js';
 import { sendWs, onMessage, onReconnect } from './ws.js';
@@ -2037,13 +2038,13 @@ function handleFileContent(msg, fileContentBroadcast = true) {
           const response = await fetch(`/api/remote-file?device=${encodeURIComponent(msg.device)}&path=${encodeURIComponent(pointerPath)}`, { headers: authHeaders(), credentials: 'same-origin', cache: 'no-store' });
           if (!response.ok) throw new Error(await response.text());
           const content = await response.text();
-          window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: {
+          window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, { detail: {
             id: `remote:${msg.device}:${pointerPath}`, title: msg.fileName || pointerPath.split('/').pop(),
             itemType: 'markdown', content, device: msg.device, remotePath: pointerPath,
             absPath: null, path: pointerPath, readOnly: true, remoteSaveDisabled: true,
           }}));
         } else {
-          window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: {
+          window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, { detail: {
             id: `remote:${msg.device}:${pointerPath}`, title: msg.fileName || pointerPath.split('/').pop(),
             itemType: 'image', content: '', device: msg.device, remotePath: pointerPath,
             absPath: null, path: pointerPath, readOnly: true,

@@ -1572,7 +1572,7 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
     pane.prepend(sourceBadge);
     if (remoteSaveDisabled) {
       const notice = document.createElement('div');
-      notice.className = 'nf-remote-save-notice';
+      notice.className = 'notice-card notice-info';
       notice.textContent = '暂不支持在控制台编辑远端文件，请让 agent 改';
       pane.prepend(notice);
     }

@@ -164,9 +164,10 @@ export function openPopArtifact(filePath, title, device, srcPath) {
     content: '',
     absPath: remote ? null : filePath,
     pinned: true,
-    optimisticOpen: !remote
+    optimisticOpen: true
   };
   if (remote) {
+    detail.optimisticOpen = false;
     detail.path = sourcePath;
     detail.device = device;
     detail.remotePath = sourcePath;

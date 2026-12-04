@@ -241,7 +241,10 @@ async function viewImage(pane, { absPath, fileName, size, objectUrl, device, rem
     const { authHeaders } = await import('../flowHelpers.js');
     const response = await fetch(`/api/remote-file?device=${encodeURIComponent(device)}&path=${encodeURIComponent(remotePath)}`, { headers: authHeaders(), credentials: 'same-origin', cache: 'no-store' });
     if (!response.ok) {
-      pane.innerHTML = `<div class="canvas-error">远端图片读取失败 (${response.status})</div>`;
+      const errEl = document.createElement('div');
+      errEl.className = 'canvas-error';
+      errEl.textContent = `远端图片读取失败 (${response.status})`;
+      pane.replaceChildren(errEl);
       return;
     }
     objectUrl = URL.createObjectURL(await response.blob());

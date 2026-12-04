@@ -10,7 +10,10 @@ async function viewMonaco(pane, ctx) {
 
   const { createEditor } = await import('../monacoEditor.js');
   if (ctx.remoteSaveDisabled || (ctx.device && ctx.remotePath)) {
-    pane.innerHTML = '<div class="nf-remote-edit-disabled">暂不支持在控制台编辑远端文件，请让 agent 改</div>';
+    const disabledEl = document.createElement('div');
+    disabledEl.className = 'nf-remote-edit-disabled';
+    disabledEl.textContent = '暂不支持在控制台编辑远端文件，请让 agent 改';
+    pane.replaceChildren(disabledEl);
     return;
   }
   // Create a container for Monaco
