@@ -17,8 +17,9 @@ def resolve_policy(project, creation_base=None):
             'developmentLine': None,
             'integrationLine': integration,
             'mergeOnComplete': True,
-            'protectedTargets': ['main', 'release'],
-            'protectedPush': ['main', 'release'],
+            'protectedTargets': [],
+            'protectedPush': ['*'],
+            'acceptCheck': None,
             'gateTier': 'two-tier-format-affected-tests',
             'source': 'default',
         }
@@ -34,4 +35,8 @@ def resolve_policy(project, creation_base=None):
         values = data.get(key)
         if not isinstance(values, list) or any(not isinstance(x, str) or not x for x in values):
             raise ValueError(f'{key} must be a list of branch names')
+    if 'release*' not in data['protectedTargets']:
+        raise ValueError('release* must always be protected from automatic merge')
+    if '*' not in data['protectedPush']:
+        raise ValueError('automatic push is forbidden; protectedPush must contain *')
     return {**data, 'source': 'project'}

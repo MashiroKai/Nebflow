@@ -3,9 +3,10 @@
   "developmentLine": "feat/base",
   "integrationLine": "feat/base",
   "mergeOnComplete": true,
-  "protectedTargets": ["main", "release"],
-  "protectedPush": ["main", "release"],
+  "protectedTargets": ["main", "release*"],
+  "protectedPush": ["*"],
   "gateTier": "two-tier-format-affected-tests",
+  "acceptCheck": "python scripts/check-delivery.py --manifest-only",
   "defaults": {
     "mergeOnComplete": true,
     "integrationLine": "creation-base",

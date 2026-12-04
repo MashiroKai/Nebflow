@@ -16,17 +16,21 @@ class CompletionHookSpec(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'accepted delivery'):
                 complete_module.complete(td, 'missing', accepted=False)
 
-    def test_protected_target_requests_approval_without_merge(self):
+    def test_declared_protection_blocks_stand_main_but_not_dostel_main(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             reg = root / '.stand' / 'registry' / 'x.json'
             reg.parent.mkdir(parents=True)
             reg.write_text(json.dumps({'base_ref': 'main', 'branch': 'bug/x'}))
             (root / '.nebflow').mkdir()
-            (root / '.nebflow' / 'branch-policy.json').write_text(json.dumps({'version': 1, 'integrationLine': 'main', 'mergeOnComplete': True, 'protectedTargets': ['main'], 'protectedPush': ['main']}))
+            policy = root / '.nebflow' / 'branch-policy.json'
+            policy.write_text(json.dumps({'version': 1, 'integrationLine': 'main', 'mergeOnComplete': True, 'protectedTargets': ['main', 'release*'], 'protectedPush': ['*']}))
             result = complete_module.complete(root, 'x', accepted=True)
             self.assertEqual(result['status'], 'approval_required')
             self.assertEqual(result['target'], 'main')
+            policy.write_text(json.dumps({'version': 1, 'integrationLine': 'main', 'mergeOnComplete': True, 'protectedTargets': ['release*'], 'protectedPush': ['*']}))
+            self.assertFalse(complete_module._matches_protected('main', ['release*']))
+            self.assertTrue(complete_module._matches_protected('release/beta', ['release*']))
 
 
 if __name__ == '__main__':
