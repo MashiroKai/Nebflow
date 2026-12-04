@@ -34,7 +34,7 @@
 | [`DeviceProfile.scala`](DeviceProfile.scala) | 单个实测字段的值 + 探测时刻。`source` 恒为 "auto"（结构即声明，不另设键）。 |
 | [`DiffUtil.scala`](DiffUtil.scala) | Shared utilities for EditTool and WriteTool. |
 | [`EditResult.scala`](EditResult.scala) | A single hunk in unified diff format. |
-| [`EditTool.scala`](EditTool.scala) | Structured failure of a single old→new edit applied to a buffer. Shared by EditTool and MultiEditTool — each m |
+| [`EditTool.scala`](EditTool.scala) | Structured failure of a single old→new edit applied to a buffer, shared by Edit execution and diff preview. |
 | [`ExternalToolConfig.scala`](ExternalToolConfig.scala) | External tool definition loaded from a JSON config file. `layer` and `scope` describe which layer the tool was |
 | [`FileLockManager.scala`](FileLockManager.scala) | Per-file write lock shared by all agents. Each file path maps to a binary semaphore (permit count = 1). |
 | [`FileOpenCache.scala`](FileOpenCache.scala) | 索引条目（持久层账面；`last` 变量字段供 LRU touch 原地更新）。 |
@@ -51,7 +51,6 @@
 | [`MailTool.scala`](MailTool.scala) | Agent-to-agent communication tool. Delivery — **every Mail is immediate**: one mode, and no parameter to choos |
 | [`MemoryChangeNotifier.scala`](MemoryChangeNotifier.scala) | Detects when agent modifies memory files via Write/Edit and pushes a `memoryChanged` WebSocket event so the fr |
 | [`MemoryDirectWriteGuard.scala`](MemoryDirectWriteGuard.scala) | MemoryDirectWriteGuard — budget pre-check + over-budget system-reminder for the direct-write memory form ( |
-| [`MultiEditTool.scala`](MultiEditTool.scala) | A single edit parsed from the MultiEdit edits array. |
 | [`NfCacheInvalidator.scala`](NfCacheInvalidator.scala) | NfCacheInvalidator —— 引擎侧文件变更 ⇒ `nf-cache-invalidate {path}` WS 广播的 单一发射点（M2 · 设计 v1 §6.1 事件失效腿）。 |
 | [`NodeCancelTool.scala`](NodeCancelTool.scala) | 定义: NodeCancelTool |
 | [`NodeEditTool.scala`](NodeEditTool.scala) | notifyDispatcher 参数载体：call() 解析的 （flag, provided）经 implicit 从 call() 词法作用域自动填入 createNode/proceed/ |

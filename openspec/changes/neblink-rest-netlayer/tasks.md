@@ -1,0 +1,4 @@
+- [x] NebLink REST 直连优先与建连失败代理备用腿已实现（见 [[design]]）。
+- [x] 网络腿状态、故障切换与安全日志已实现。
+- [x] 既有规格覆盖：`NeblinkTransportFailureSessionRetentionSpec`。
+- [x] 本次仅补齐遗漏的 proposal；未新增实现或测试。

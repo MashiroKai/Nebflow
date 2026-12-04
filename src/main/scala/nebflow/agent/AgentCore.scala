@@ -851,8 +851,7 @@ object AgentCore:
    * 机制面零改动：AskUserQuestionTool/InteractionHub/流式特判照旧；
    * Guardrails 剥离对 isFlowNode 会话豁免 AskUserQuestion（G8，见
    * buildAllowedToolSet isFlowNode 分支注释）。Web 系不在默认面内——经
-   * §B.6 plugin 扩展授予；MultiEdit 已从 ToolRegistry 删除（能力由 Edit
-   * replace_all 覆盖）。
+   * §B.6 plugin 扩展授予。
    */
 
   /**
