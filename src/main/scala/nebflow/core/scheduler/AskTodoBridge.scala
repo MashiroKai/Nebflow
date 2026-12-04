@@ -156,9 +156,9 @@ final class AskTodoBridge(
                 case None => IO.unit
               }
             case None =>
-              hts.create(ht).flatMap(created =>
-                broadcast(Json.obj("type" -> "humanTodoCreated".asJson, "item" -> created.asJson))
-              )
+              hts
+                .create(ht)
+                .flatMap(created => broadcast(Json.obj("type" -> "humanTodoCreated".asJson, "item" -> created.asJson)))
           }
         }
       yield ()).handleErrorWith(e =>

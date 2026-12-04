@@ -1844,7 +1844,10 @@ private[gateway] object WsTasksWorkspaceHandlers:
       legacyTasks = legacyRows.sortBy(t => (t.triggerAt, t.createdAt, t.id)).map { t =>
         Json.obj(
           "id" -> t.id.asJson,
-          "title" -> t.name.filter(_.trim.nonEmpty).getOrElse(t.content.linesIterator.nextOption().getOrElse("")).asJson,
+          "title" -> t.name
+            .filter(_.trim.nonEmpty)
+            .getOrElse(t.content.linesIterator.nextOption().getOrElse(""))
+            .asJson,
           "content" -> t.content.asJson,
           "triggerAt" -> t.triggerAt.asJson,
           "repeat" -> t.repeat.asJson,
