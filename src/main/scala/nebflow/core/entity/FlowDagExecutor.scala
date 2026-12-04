@@ -195,7 +195,9 @@ object FlowDagExecutor:
     // 语义的另一半：自收敛不计入自己的屏障。
     val expectedJoins: Map[String, Set[String]] =
       flow.nodes.keys
-        .map(n => n -> FlowStructure.reachFrom(flow, n, joins, expandStart = true)._1.filter(j => joins.contains(j) && j != n))
+        .map(n =>
+          n -> FlowStructure.reachFrom(flow, n, joins, expandStart = true)._1.filter(j => joins.contains(j) && j != n)
+        )
         .toMap
 
     /**

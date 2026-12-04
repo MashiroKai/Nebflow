@@ -111,8 +111,10 @@ class BashActivityBridgeSpec extends CatsEffectSuite:
       _ <- ShellSession.destroySession("bridge-session")
     yield ()
 
-  /** 进程自身累计 CPU（纳秒）。Windows 上 `GetProcessTimes` 粒度 15.625ms，这里只用
-   *  它判「启动开销是否落定」，不参与任何阈值判据。 */
+  /**
+   * 进程自身累计 CPU（纳秒）。Windows 上 `GetProcessTimes` 粒度 15.625ms，这里只用
+   *  它判「启动开销是否落定」，不参与任何阈值判据。
+   */
   private def processCpuNanos(p: Process): Long =
     try
       val o = p.info().totalCpuDuration()
