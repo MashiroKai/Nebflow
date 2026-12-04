@@ -596,10 +596,19 @@ async function openReclaimPreviewModal(rerender) {
     </div>`);
   const confirmBtn = ov.querySelector('#mig-reclaim-confirm');
   const cancelBtn = ov.querySelector('#mig-reclaim-cancel');
+  const closeBtn = ov.querySelector('#mig-reclaim-close');
   const errEl = ov.querySelector('#mig-reclaim-error');
   const bodyEl = ov.querySelector('#mig-reclaim-body');
+  if (
+    !(confirmBtn instanceof HTMLButtonElement) ||
+    !(cancelBtn instanceof HTMLButtonElement) ||
+    !(errEl instanceof HTMLElement) ||
+    !(bodyEl instanceof HTMLElement)
+  ) {
+    return;
+  }
   const close = showOverlay(ov, cancelBtn);
-  ov.querySelector('#mig-reclaim-close').addEventListener('click', close);
+  if (closeBtn) closeBtn.addEventListener('click', close);
   cancelBtn.addEventListener('click', close);
 
   let confirmToken = null;
