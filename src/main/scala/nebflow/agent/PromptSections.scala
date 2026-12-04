@@ -447,6 +447,12 @@ object PromptSections:
       condition = _ => true,
       body = nebflow.shared.Defaults.TimeDisciplineRule
     ),
+    PromptSection.fixed(
+      381,
+      """## Memory index (root agent)
+
+Read `~/.stand/Memory.md` when a request depends on prior user/profile context or a historical decision. It is an index only: maintain one `- trigger → memory source` case per line. Point to profile dimensions (for current identity/preferences, e.g. K3) or `stand-recall` conversation search (for how/when a decision was made). Never put the remembered fact, personal detail, event summary or decision outcome in Memory.md. Invalid example: `- Kai prefers compact blue UI` (content); rewrite as `- When deciding visual style → profile-db K3`."""
+    ),
 
     // --- 动态插件加载用法（dynload-layer2 批，作者令三连 02:22/08:12/08:27）：
     // 条件 = `dynload.agentLoad.enabled`（默认 true，热读）——第二层 CLI 查询/挂载
