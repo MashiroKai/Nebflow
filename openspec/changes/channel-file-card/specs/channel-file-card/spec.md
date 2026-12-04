@@ -3,15 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: [CFC-REQ-001] Preserve file originals on social outbound
-On a Pop artifact send, images MUST be sent through the image-message path. Documents and other regular files MUST be sent as the original file, independent of any optional preview conversion. For Feishu the original file MUST be uploaded through `im/v1/files` and sent as `msg_type=file`; for WeChat it MUST use the sidecar file path. An optional long-shot preview MUST NOT replace the original file. Oversize/refused file sends MUST retain a readable fallback and a log reading.
+On a Pop artifact send, images MUST be sent through the image-message path. Documents and other regular files MUST be sent as the original file. For Feishu the original file MUST be uploaded through `im/v1/files` and sent as `msg_type=file`; for WeChat it MUST use the sidecar file path. If the original cannot be delivered, the channel MUST send readable text with `https://link.mystand.space` retrieval guidance and the failure reason. No long-shot image path is used.
 
-#### Scenario: [CFC-SCN-001] Markdown original is delivered when preview rendering is unavailable
-- **WHEN** an on-disk markdown artifact is sent and long-shot rendering is unavailable
-- **THEN** the original file is uploaded and sent as a file message, with no `[未转图]` placeholder substituting for it
+#### Scenario: [CFC-SCN-001] Markdown original is delivered without a preview
+- **WHEN** an on-disk markdown artifact is sent
+- **THEN** the original file is uploaded and sent as a file message, without a generated preview
 
-#### Scenario: [CFC-SCN-007] Failed conversion does not strand the original on a desktop path
-- **WHEN** the original file cannot be delivered and the optional long-shot conversion also fails
-- **THEN** the channel reports the concrete failure reason and tells the recipient to open the Stand console on mobile and download the session file card, without relying on a local filesystem path
+#### Scenario: [CFC-SCN-007] Failed original delivery provides phone-openable retrieval guidance
+- **WHEN** the original file cannot be delivered
+- **THEN** the channel reports the concrete failure reason and includes `https://link.mystand.space` so the recipient can retrieve the session file
 
 #### Scenario: [CFC-SCN-002] Image artifacts remain image messages
 - **WHEN** an on-disk image artifact is sent
@@ -19,7 +19,7 @@ On a Pop artifact send, images MUST be sent through the image-message path. Docu
 
 #### Scenario: [CFC-SCN-003] File rejection degrades visibly
 - **WHEN** an original file is over the channel size gate or its upload is refused
-- **THEN** the channel sends a readable fallback with the refusal reason and a phone-openable Stand console retrieval instruction, and records the refusal; no optional preview can mask the failure
+- **THEN** the channel sends a readable fallback with the refusal reason and `https://link.mystand.space` retrieval guidance, and records the refusal
 
 ### Requirement: [CFC-REQ-002] Strip message reference cards only at channel egress
 Feishu and WeChat outbound plain-text copies MUST remove the entire `{{msg:...}}` reference-card marker, including its braces. This MUST NOT mutate console transcript data or the console's message-card resolution/rendering path. Other clearly named engine template tokens discovered for the egress copy MUST be handled explicitly; arbitrary unrelated brace text remains ordinary prose.

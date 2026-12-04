@@ -359,10 +359,13 @@ val x = 1
       pinnedAllowedOpenIds = None,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec"))
     )
-    // The model's own writing: raw markdown, exactly as the session shows it.
-    // The underscore pair is in here on purpose: it is the family that reached
-    // the wire verbatim while the asterisk family was already being unwrapped.
-    val raw = "**bold** and `code` and _em_ — see [docs](https://e.com/x) and # heading"
+    // The model's own writing: raw markdown and channel-only artifacts.
+    // The original remains intact in-session; only the outbound copy is cleaned.
+    val quote =
+      "[引用未能解析：{{msg:11c13555-000195|发言}}] 原因：格式残缺——牌面核心格式不符：须 `msg:` + 8 位小写十六进制会话短码 + 6 位序号（缺 }}、非法换行\\n与超长短名等）请让发送方重写。"
+    val expanded = "[引用 · 测试 · 来自 作者 · 2026-12-04 13:01 · 共 4 字]\n引用内容\n[引用结束 · 11c13555-000195 · 共 4 字]"
+    val raw =
+      s"**bold** and `code` and _em_ — see [docs](https://e.com/x) and # heading\n$quote\n$expanded {{takeover:abc123}} and `{{msg:deadbeef-123456}}` and\n```\n{{vue: keep this}}\n```"
 
     def delta(s: String): Json =
       Json.obj("type" -> Json.fromString("textDelta"), "sessionId" -> Json.fromString(s), "delta" -> Json.fromString(s))
@@ -371,7 +374,7 @@ val x = 1
 
     for
       _ <- p.rebuildRoutes(BridgeCtx(List(boundMeta("s1", "oc_bound"))))
-      _ <- p.onAgentEvent("s1", delta(s"<report>$raw</report>"))
+      _ <- p.onAgentEvent("s1", delta(s"<report>$raw\n</report>"))
       _ <- p.onAgentEvent("s1", done("s1"))
     yield
       val wire = sent.get().headOption.getOrElse(fail("nothing reached the send seam"))
@@ -396,6 +399,11 @@ val x = 1
       // Links stay alive as bare URLs, labels stay as words.
       assertEquals(OutboundText.links(body), List("https://e.com/x"), s"the link must survive the wired leg: $body")
       assert(body.contains("docs"), s"the link label survives as words: $body")
+      assert(!body.contains("引用未能解析") && !body.contains("引用结束"), s"quote artifacts stripped: $body")
+      assert(!body.contains("takeover:"), s"takeover token stripped: $body")
+      assert(body.contains("{{msg:"), s"inline code brace content preserved: $body")
+      assert(body.contains("{{vue: keep this}}"), s"fenced template code preserved: $body")
+      assert(!body.contains("  ") && !body.startsWith("\n") && !body.endsWith("\n"), s"clean boundaries: $body")
       // The conversion really happened (a no-op passthrough would satisfy the
       // marker assertion above only if the input had no markers -- guarded below).
       assert(body != raw, s"the wire body is still the raw markdown: $body")
@@ -411,6 +419,17 @@ val x = 1
         body,
         "the wire body is exactly the one conversion applied to the original"
       )
+      val malformedCases = List(
+        "[引用未能解析：{{msg:11c13555-000195|" + "超" * 41 + "}}] 原因：格式残缺——请让发送方重写。",
+        "[引用未能解析：{{msg:11c13555-000195|非法}名}}] 原因：格式残缺——请让发送方重写。",
+        "[引用未能解析：{{msg:11c13555-000195|换行\n截断 原因：格式残缺——请让发送方重写。",
+        "[引用未能解析：{{msg:BAD|不规范}}] 原因：格式残缺——请让发送方重写。"
+      )
+      malformedCases.foreach { text =>
+        val cleaned = OutboundText.toPlain(s"前文 $text 尾句")
+        assert(!cleaned.contains("引用未能解析") && !cleaned.contains("原因："), cleaned)
+        assert(cleaned.contains("前文") && cleaned.contains("尾句"), cleaned)
+      }
     end for
   }
 end FeishuOutboundSpec

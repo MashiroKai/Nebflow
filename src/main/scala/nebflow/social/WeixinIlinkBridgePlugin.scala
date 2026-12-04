@@ -9,8 +9,8 @@ import nebflow.bridge.{AskAnswerReceipt, BridgeContext, BridgeManager, BridgePlu
 import nebflow.shared.NebflowLogger
 import nebflow.social.outbound.{
   AskPromptCodec,
+  FileDeliveryLedger,
   FileLeg,
-  FileLongShot,
   OutputBlock,
   PromptAction,
   PromptView,
@@ -146,17 +146,6 @@ final class WeixinIlinkBridgePlugin(
    * and the wiring layer may pin another.
    */
   documentExtensions: Set[String] = FeishuOutboundAdapter.defaultTable,
-  /**
-   * 文件类产物（md/markdown/html/htm）的单张长图转换缝（pop-social-files
-   * batch, 2026-10-20；作者令：Pop 的文件类产物投递社交腿=转单张长图 PNG，
-   * 转不动降「文件名+本地路径+一句话摘要」文本卡，去重防轰炸）。生产 =
-   * [[FileLongShot.NodeShot]]（仓内 node playwright，md 走 marked 同款渲染）；
-   * 离线 spec 注入 fake / [[FileLongShot.Unavailable]]（脚本缺失/超时 ⇒ 文本卡
-   * 降级）。原 social-webshot batch 的 `webshot` 缝（html 文件直发、截图兜底）
-   * 随其文件腿一并退役——2026-10-20 裁定接管 2026-10-09 14:0x 的同名裁定面
-   * （同字节 html 文件消息微信侧实测零到达，长图是作者点名的可看形态）。
-   */
-  longshot: FileLongShot.Renderer = FileLongShot.NodeShot(),
   readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding,
   /**
    * (demotion-boundary batch) Bounded drain window for [[stop]]: after the
@@ -1678,9 +1667,8 @@ final class WeixinIlinkBridgePlugin(
    * order (媒体合并批): consecutive image items fold into an [[ImageRun]] —
    * ONE group send per contiguous image stretch (作者令「一起发图片…组合一起
    * 发送」) — and every other classified item stays its own [[ItemRun]] on its
-   * pre-existing per-item leg (Document → the file leg, Unknown → the
-   * long-shot / archive / log faces, the pop-social-files + pop-file-leg
-   * faces verbatim).
+       * pre-existing per-item leg (Document and every on-disk Unknown → the
+   * original-file leg; missing files retain the existing log boundary).
    */
   private sealed trait MediaRun
   private final case class ImageRun(paths: List[os.Path]) extends MediaRun
@@ -1855,11 +1843,9 @@ final class WeixinIlinkBridgePlugin(
     yield ()
 
   /**
-   * The non-image per-item legs (the pop-social-files + pop-file-leg faces, folded
-   * by the 2026-12-03 渠道文件出站批): Document → the file leg
-   * ([[deliverFileMedia]]: dedup + size gate + `file_path`); Unknown → the SAME
-   * file leg for any on-disk file (md/html included — the long-shot is now only
-   * an optional preview inside that leg), else the v1 log-only boundary. The
+   * Non-image per-item media uses the original-file leg: Document and any on-disk
+   * Unknown go through [[deliverFileMedia]] (dedup + size gate + `file_path`); a
+   * missing file retains the existing log-only boundary. The
    * Image and Card arms are unreachable here ([[mediaRuns]] folds images into
    * [[ImageRun]]; per-item classification reads no content, so no Card ever
    * arises) — the total-function backstops stay explicit.
@@ -1946,42 +1932,11 @@ final class WeixinIlinkBridgePlugin(
       }
 
   /**
-   * 附加长图预览（渠道文件出站批, 2026-12-03）：文件本体**已经发出去之后**，
-   * md/markdown/html/htm 再试一枪单张长图，成功就多发一条 image_path——它是
-   * 可看性的加分项，不是交付物。转换不可用/超时/产物非法/发送失败一律只落一行
-   * 日志：本体在用户手里，附加物失败既不降级成文本卡也不重试（原长图主腿
-   * deliverLongShotMedia 与 `[未转图]` 卡整体退役）。
-   */
-  private def longShotPreview(sender: String, p: os.Path): IO[Unit] =
-    if !FileLongShot.isConvertible(p) then IO.unit
-    else
-      val out = root / "tmp" / "outbound-render" /
-        s"file-${java.util.UUID.randomUUID().toString.take(12)}.png"
-      longshot.shot(p, out).flatMap {
-        case Right(png) =>
-          outboundMedia(sender, WeixinOutboundAdapter.WeixinMedia.image(png.toString)).flatMap { res =>
-            if res.ok then
-              logger.info(
-                s"weixin-ilink bridge: long-shot preview delivered to sender $sender (id=${res.messageId.getOrElse("-")})"
-              )
-            else
-              logger.warn(
-                s"weixin-ilink bridge: long-shot preview send failed code=${res.code} reason=${res.reason} " +
-                  "— the file itself was already delivered"
-              )
-          }
-        case Left(reason) =>
-          logger.info(
-            s"weixin-ilink bridge: long-shot preview skipped for $p ($reason) — the file itself was delivered"
-          )
-      }
-
-  /**
    * 文件腿直推（pop-file-leg batch, 2026-10-21 作者令「Pop 文件卡自动过桥」）：
    * Document 臂（PDF/办公件——文档权威表）与 Unknown 臂的压缩包分支
    * （[[FileLeg.ArchiveExtensions]]）共用的投递面，三道闸依序：
    *
-   *   ⓪ 去重 —— [[FileLongShot.Dedup]] 同一进程级台账（键 = 路径+size+mtime，
+   *   ⓪ 去重 —— [[FileDeliveryLedger.Dedup]] 同一进程级台账（键 = 路径+size+mtime，
    *      与长图腿共用一个指纹面）：已在账 ⇒ 零发送、一行日志；**发送成功才落
    *      账**（超限文本卡发成功也算交付义务已了，落账——同件再 Pop 不再重复
    *      轰炸；文件重生成 ⇒ 新键照推）。
@@ -1993,8 +1948,8 @@ final class WeixinIlinkBridgePlugin(
    *      保底（`[文件「x」发送失败 code=…]`），失败不落账（下次 Pop 照常重试）。
    */
   private def deliverFileMedia(sender: String, p: os.Path): IO[Unit] =
-    IO(FileLongShot.Dedup.keyOf(p)).flatMap {
-      case Some(key) if FileLongShot.Dedup.seen(key) =>
+    IO(FileDeliveryLedger.Dedup.keyOf(p)).flatMap {
+      case Some(key) if FileDeliveryLedger.Dedup.seen(key) =>
         logger.info(
           s"weixin-ilink bridge: file-leg duplicate suppressed for $p — same bytes already pushed (dedup)"
         )
@@ -2012,7 +1967,7 @@ final class WeixinIlinkBridgePlugin(
                 // 文本卡发成功 = 交付义务已了（取件指引已到）⇒ 落账防重复轰炸；
                 // 发失败不落账（下次照常告知）。
                 if r.ok then
-                  keyOpt.foreach(FileLongShot.Dedup.record)
+                  keyOpt.foreach(FileDeliveryLedger.Dedup.record)
                   IO.unit
                 else
                   logger.warn(
@@ -2022,9 +1977,9 @@ final class WeixinIlinkBridgePlugin(
           case None =>
             deliverMedia(sender, WeixinOutboundAdapter.WeixinMedia.file(p.toString), "file").flatMap {
               case res if res.ok =>
-                // 本体送达 ⇒ 落账（防轰炸）⇒ 可选长图预览（失败只进日志）。
-                keyOpt.foreach(FileLongShot.Dedup.record)
-                longShotPreview(sender, p)
+                // 原件送达后落账，重复事件不再发送。
+                keyOpt.foreach(FileDeliveryLedger.Dedup.record)
+                IO.unit
               case _ => IO.unit // deliverMedia already logged + put out the 保底 notice
             }
         end match

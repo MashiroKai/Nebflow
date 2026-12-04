@@ -5,97 +5,11 @@ import cats.effect.IO
 import java.nio.file.Files
 
 /**
- * 文件类产物（md/markdown/html/htm）的社交出站「单张长图」**附加预览**腿
- * （pop-social-files batch, 2026-10-20；2026-12-03 批降为可选附加）。
- *
- * 背景：Pop 的 md/html 产物在长图能力可用时给用户一张单张长图（聊天里可看）；
- * 转换件不可用（打包形态没有 node/playwright）时，**文件本体照常走文件腿**——
- * 2026-12-03 作者实况（飞书只收到 `[未转图]` 占位行、文件本体没到）之后，长图
- * 不再替代文件本体，`[未转图]` 文本卡随之退役。
- *
- * 考古结论（三快照 S0=a0f2edfc7 / S1=4c8f79e4c / S2=main）：md 长图转换**从未
- * 实现**（S0 与 main 的 social 包零 diff）；html 曾有「文件直发、截图兜底」腿
- * （social-webshot batch 2026-10-09），随后被本长图腿取代。
- *
- * 结构（沿用 [[WebPageShot]] 的纪律，逐条对应）：
- *
- *   - 真实进程、真实产物：生产实现 [[NodeShot]] 复用 [[WebPageShot.NodePlaywright]]
- *     的同一进程缝——html/htm 走仓内 `scripts/social-html-shot.mjs`，md/markdown
- *     走仓内 `scripts/social-md-shot.mjs`（marked v12 渲染——与聊天渲染同一份
- *     vendor 库，同一渲染口径）。没有合成图、没有占位图。
- *   - 有界前台：与 webshot 同款 30s 墙钟预算，超时 `destroyForcibly`，不留活进程。
- *   - 产物判定：沿用 `NodePlaywright.shot` 内部的 `RichRenderer.inspect`
- *     （PNG magic + 可解码 + 非纯色下限）。
- *   - 封闭原因词汇：`Left` 只携带 [[RichDegrade.Reason]] 的值；机制细节全部进
- *     日志，附加预览失败时用户侧零噪音（文件本体已在手）。
- *   - 🔴 离线纪律：spec 永远注入 fake/[[Unavailable]]，不启动 node。
- *
- * 去重台账（[[Dedup]]）：进程级、有界（LRU 512），键 = 绝对路径 + size + mtime
- * ——同字节的重复 Pop 被抑制；文件被重新生成（size/mtime 变化）后照常重推。
- * 引擎重启清零（防轰炸是会话内语义，不需要持久化）。
+ * 文件原件出站成功后的进程内去重台账。
+ * 键为绝对路径、文件大小与修改时间组成的指纹；发送成功后落账，同一文件重复
+ * Pop 时抑制，文件重生成后继续投递。两渠道共用有界 LRU 台账。
  */
-object FileLongShot:
-
-  /**
-   * 可转换的文件类扩展名（小写、不带点）。html/htm 沿 [[WebPageShot.Extensions]]
-   * 的既有判定位（不复制第二份），md/markdown 是本批新增。不入 [[RichKind]]
-   * （分类层的两张权威表不因降级能力而扩表——与 webshot batch 同一决定：本腿
-   * 只在 Unknown 臂被读取）。
-   */
-  val Extensions: Set[String] = WebPageShot.Extensions ++ Set("md", "markdown")
-
-  /** 小写扩展名（不带点），无扩展名 ⇒ ""。与 [[RichKind.of]] 同一读取口径。 */
-  def extensionOf(name: String): String = WebPageShot.extensionOf(name)
-
-  def isConvertible(p: os.Path): Boolean = Extensions.contains(extensionOf(p.toString))
-
-  /** 一枪的墙钟预算（毫秒）。与 [[WebPageShot.DefaultTimeoutMs]] 同档。 */
-  val DefaultTimeoutMs: Long = WebPageShot.DefaultTimeoutMs
-
-  /**
-   * 截图缝：`(原件, 输出 png) → Either[封闭原因, 实际产物]`。生产 =
-   * [[NodeShot]]；离线 spec 注入 fake；[[Unavailable]] 是「本机不可用」载体
-   * （直接落 Left，调用方退文本卡）。失败永不 raise——调用方要的是降级。
-   */
-  trait Renderer:
-    def available: Boolean
-    def shot(file: os.Path, outPng: os.Path): IO[Either[String, os.Path]]
-
-  /**
-   * 「本机没有转换能力」载体（HC-5 同款：响亮降级，不假装成功）。离线 spec
-   * 的默认注入面。
-   */
-  object Unavailable extends Renderer:
-    def available: Boolean = false
-
-    def shot(file: os.Path, outPng: os.Path): IO[Either[String, os.Path]] =
-      IO.pure(Left(RichDegrade.Reason.EngineUnavailable))
-
-  /**
-   * 生产实现：按扩展名挑仓内 node playwright 脚本，进程缝整体复用
-   * [[WebPageShot.NodePlaywright]]（发现/预算/产物判定/排空/kill 全同款——
-   * 零第二份进程管理）。
-   */
-  final class NodeShot(
-    nodeBin: String = "node",
-    timeoutMs: Long = DefaultTimeoutMs
-  ) extends Renderer:
-
-    private val htmlScript = WebPageShot.NodePlaywright.detectScriptNamed("social-html-shot.mjs")
-    private val mdScript = WebPageShot.NodePlaywright.detectScriptNamed("social-md-shot.mjs")
-    private val htmlLeg = new WebPageShot.NodePlaywright(htmlScript, nodeBin, timeoutMs)
-    private val mdLeg = new WebPageShot.NodePlaywright(mdScript, nodeBin, timeoutMs)
-
-    /** 两个脚本都在仓内被发现时可用（打包形态缺脚本 = 不可用，正常降级）。 */
-    def available: Boolean = htmlScript.isDefined && mdScript.isDefined
-
-    def shot(file: os.Path, outPng: os.Path): IO[Either[String, os.Path]] =
-      extensionOf(file.toString) match
-        case "html" | "htm" => htmlLeg.shot(file, outPng)
-        case "md" | "markdown" => mdLeg.shot(file, outPng)
-        case other =>
-          IO.pure(Left(s"not a convertible file class: ${if other.isEmpty then "<none>" else other}"))
-  end NodeShot
+object FileDeliveryLedger:
 
   // ───────────────────────── 去重台账（防轰炸） ─────────────────────────
 
@@ -146,4 +60,4 @@ object FileLongShot:
 
   end Dedup
 
-end FileLongShot
+end FileDeliveryLedger
