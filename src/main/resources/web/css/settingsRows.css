@@ -438,6 +438,14 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
 
 /* ── 折叠体（原地展开 / 配置下钻的内容面）────────────────────────────────── */
 .set-collapse-body { display: block; padding-bottom: var(--ds-space-2); }
+/* 折叠体里的 cfg-form-group（STT 端点/模型/密钥、TTL 两个数字字段）此前是**零横向内距**
+   ——输入框、标签、说明文字与卡片边缘重合（实测 #stt-endpoint 左/右越界 0px），与同页
+   行族（.set-row / .set-actions 的 --set-row-pad-x）不对齐。此处只给一份内距：
+   内容元素（标签 / 输入框 / hint）落在卡缘 + --set-row-pad-x；同组内的 .set-actions
+   已自带该内距 ⇒ 归零，避免叠加成两倍（实测叠加后 32px）。 */
+#stt-advance-body .stt-config-fields,
+#ttl-advance-body .ttl-config-fields { padding-inline: var(--set-row-pad-x); }
+#stt-advance-body .stt-config-fields .set-actions { padding-inline: 0; }
 .set-collapse-body[hidden] { display: none; }
 .set-sub { padding: 0 var(--set-row-pad-x) var(--ds-space-2); }
 

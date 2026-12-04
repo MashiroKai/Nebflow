@@ -250,6 +250,32 @@ body.mobile-layer .nf-lightbox .nf-lightbox-close { display: flex; }
 .nf-lightbox-img.nf-gal-in-right,
 .nf-lightbox-av.nf-gal-in-right { transform: translateX(44px) scale(0.96); }
 
+/* 到头边界轻弹反馈；reduced-motion 下零位移动画。 */
+@keyframes nf-gal-edge-left {
+  0%, 100% { transform: translateX(0); }
+  40% { transform: translateX(18px); }
+}
+@keyframes nf-gal-edge-right {
+  0%, 100% { transform: translateX(0); }
+  40% { transform: translateX(-18px); }
+}
+.nf-lightbox-img.nf-gal-edge-left,
+.nf-lightbox-av.nf-gal-edge-left { animation: nf-gal-edge-left 240ms ease-out; }
+.nf-lightbox-img.nf-gal-edge-right,
+.nf-lightbox-av.nf-gal-edge-right { animation: nf-gal-edge-right 240ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .nf-lightbox-img.nf-gal-in-left,
+  .nf-lightbox-img.nf-gal-in-right,
+  .nf-lightbox-av.nf-gal-in-left,
+  .nf-lightbox-av.nf-gal-in-right { transform: none; }
+  .nf-lightbox-img.nf-gal-edge-left,
+  .nf-lightbox-img.nf-gal-edge-right,
+  .nf-lightbox-av.nf-gal-edge-left,
+  .nf-lightbox-av.nf-gal-edge-right { animation: none; }
+  .nf-lightbox-nav { transition: none; }
+}
+
 /* 桌面左右切换箭头（微信式居中浮层；手机层隐藏让位给手势滑动）。 */
 .nf-lightbox-nav {
   position: absolute;

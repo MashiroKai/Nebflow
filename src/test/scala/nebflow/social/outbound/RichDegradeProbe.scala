@@ -23,10 +23,8 @@ import java.time.temporal.ChronoUnit
  *
  * 🔴 No credential, no network, no browser: the probes below are (a) the
  * degraded-render path, (b) the oversized-product path, (c) the off-table html
- * path with the long-shot seam unavailable (the 2026-10-20 shape under the
- * pop-social-files ruling: the failed conversion lands on the
- * 「文件名+本地路径+一句话摘要」text card, no mechanism words), (d) the
- * missing-product path.
+ * original-file delivery path with retrieval-link fallback, (d) the missing-product
+ * path.
  * `System.exit` is the last statement (the ≤120s self-exit obligation).
  *
  * Modes:
@@ -58,10 +56,7 @@ object RichDegradeProbe:
 
     def uploadFile: RichFeishuAdapter.UploadFile = (p, n) =>
       files = files :+ s"$p ($n)"
-      // 2026-10-20 起 html 文件腿退役（pop-social-files：文件类走长图腿）；本
-      // 探针测的是降级链，上传一律拒绝（案例 B 的超大件在闸前已被拒，不受影响，
-      // 案例 C 走的是长图转换失败 ⇒ 文本卡，不经上传腿）。
-      cats.effect.IO.pure(RichFeishuAdapter.UploadResult(false, "", 230021, "upload refused (probe)"))
+      cats.effect.IO.pure(RichFeishuAdapter.UploadResult(true, "file_probe_key", 0, "ok"))
 
     def sendMsg: RichFeishuAdapter.SendMsg = (t, c) =>
       msgs = msgs :+ ((t, c))
@@ -91,8 +86,7 @@ object RichDegradeProbe:
       rec.sendMsg,
       rec.sendText,
       failing,
-      () => os.Path(rendered.toPath, os.pwd),
-      FileLongShot.Unavailable
+      () => os.Path(rendered.toPath, os.pwd)
     )
 
     val cardPayload =
@@ -131,18 +125,20 @@ object RichDegradeProbe:
     val filesB = rec.files
     rec.texts = Nil
 
-    // (c) off-table product on disk — the 2026-10-10/20 incident shape: a real
-    // report.html whose extension is in neither authority table. Per the
-    // 2026-10-20 ruling the LONG-SHOT leg runs (file leg retired); this probe
-    // pins the long-shot seam Unavailable, so the conversion failure falls
-    // through to the 「文件名+本地路径+一句话摘要」 text card.
+    // (c) md/html product with unavailable optional preview — the file itself is
+    // delivered first; the preview failure is log-only (the `[未转图]` text-card
+    // contract retired on 2026-12-03).
     val html = new File(rendered, "diagram.html")
     write(rendered, "diagram.html", "<html><body><h1>diagram</h1></body></html>")
     val resC = adapter
       .deliver(RichKind.Unknown("extension is in neither authority table: html"), Some(os.Path(html.toPath, os.pwd)))
       .unsafeRunSync()
     val textsC = rec.texts
+    val filesC = rec.files
+    val msgsC = rec.msgs
     rec.texts = Nil
+    rec.files = Nil
+    rec.msgs = Nil
 
     // (d) missing product — the original is gone ⇒ the [未送达] face.
     val gone = new File(rendered, "gone.png")
@@ -195,21 +191,14 @@ object RichDegradeProbe:
         }"
          |    },
          |    {
-         |      "id": "C-html-off-table-longshot-unavailable",
-         |      "input": "on-disk diagram.html, RichKind.Unknown(extension is in neither authority table: html), longshot=Unavailable",
+         |      "id": "C-html-off-table-file-delivered-preview-unavailable",
+         |      "input": "on-disk diagram.html, RichKind.Unknown(extension is in neither authority table: html), original-file delivery",
          |      "readings": ${resC.size},
-         |      "textsSent": ${textsC.size},
-         |      "text0": "${esc(textsC.headOption.getOrElse(""))}",
-         |      "carriesTextCard": ${textsC.exists(t =>
-          t.contains(RichDegrade.UnconvertedPrefix) && t.contains("原件在桌面端") && t.contains("diagram.html")
-        )},
-         |      "leaksMechanismWording": ${textsC.exists(t => t.contains("authority") || t.contains("neither"))},
+         |      "filesSent": ${filesC.size},
+         |      "messages": ${msgsC.size},
+         |      "noPlaceholderText": ${textsC.isEmpty},
          |      "verdict": "${
-          if textsC.exists(t =>
-              t.contains(RichDegrade.UnconvertedPrefix) && t.contains("原件在桌面端") && !t.contains("authority")
-            )
-          then "PASS"
-          else "FAIL"
+          if filesC.nonEmpty && msgsC.exists(_._1 == "file") && textsC.isEmpty then "PASS" else "FAIL"
         }"
          |    },
          |    {

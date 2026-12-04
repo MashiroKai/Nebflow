@@ -15,8 +15,8 @@ import scala.util.Try
  * 权威文件守卫第二层（事后兜底）：
  * 凡命令正文里提到了受保护权威文件、但事前门控未弹卡放行的，
  * 执行前记录候选文件的内容摘要（SHA-256）、修改时间与字节副本；
- * 执行后比对，若发生内容或修改时间变化（含删除），立即从副本恢复、
- * 写 `nebflow.audit` 审计并回调通知作者（绝不静默）。
+ * 执行后比对权威文件变化并回滚。Memory.md 另校验 case 格式，非法内容恢复快照并写审计；
+ * 对无法解析的 shell 路径形态不构成绝对隔离保证。
  */
 object AuthoritativeFallbackGuard:
 
@@ -115,7 +115,7 @@ object AuthoritativeFallbackGuard:
             if p.isAbsolute then addCandidate(p.toString, pm)
             else bases.foreach(b => addCandidate(Paths.get(b).resolve(tok).toString, pm))
           }
-        case AuthoritativeFiles.ProtectedKind.MemoryFile =>
+        case AuthoritativeFiles.ProtectedKind.MemoryFile | AuthoritativeFiles.ProtectedKind.MemoryIndex =>
           (dataBases ::: bases).foreach(b => addCandidate(Paths.get(b, pm.label).toString, pm))
           rawTokens.filter(_.toLowerCase(Locale.ROOT).endsWith(pm.label.toLowerCase(Locale.ROOT))).foreach { tok =>
             val p = Paths.get(tok)
@@ -165,11 +165,17 @@ object AuthoritativeFallbackGuard:
               val afterBytes = Files.readAllBytes(snap.path)
               val afterSha = sha256Hex(afterBytes)
               val afterMtime = Files.getLastModifiedTime(snap.path).toMillis
-              if afterSha != snap.sha256 || afterMtime != snap.mtimeMs then
+              val invalidMemoryIndex =
+                snap.protectedMatch.kind == AuthoritativeFiles.ProtectedKind.MemoryIndex &&
+                  MemoryDirectWriteGuard.validateIndex(new String(afterBytes, StandardCharsets.UTF_8)).isLeft
+              if afterSha != snap.sha256 || afterMtime != snap.mtimeMs || invalidMemoryIndex then
                 if afterSha != snap.sha256 then Files.write(snap.path, snap.content)
                 Try(Files.setLastModifiedTime(snap.path, FileTime.fromMillis(snap.mtimeMs)))
                 val msg =
-                  s"会话 $agentName ($sessionId) 在未审批命令中修改了权威文件 ${snap.protectedMatch.label}（${snap.path}），已撤回（从执行前副本恢复）。"
+                  if invalidMemoryIndex then
+                    s"会话 $agentName ($sessionId) 的 Bash 命令写入了非法 Memory.md（${snap.path}），case 校验失败，已回滚并记审计。"
+                  else
+                    s"会话 $agentName ($sessionId) 在未审批命令中修改了权威文件 ${snap.protectedMatch.label}（${snap.path}），已撤回（从执行前副本恢复）。"
                 Some(
                   RollbackEvent(
                     path = snap.path.toString,

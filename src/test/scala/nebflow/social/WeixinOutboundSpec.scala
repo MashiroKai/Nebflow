@@ -6,6 +6,7 @@ import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.shared.SessionMeta
+import nebflow.social.outbound.OutboundText
 
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
@@ -129,19 +130,15 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     sendMedia: os.Path => WeixinIlinkBridgePlugin.SendMedia = _ =>
       (_, _) => IO.pure(WeixinOutboundAdapter.SendResult(true, true, None, 200, "delivered")),
     sendMediaGroup: os.Path => WeixinIlinkBridgePlugin.SendGroup = _ =>
-      (_, _, _) => IO.pure(WeixinOutboundAdapter.SendResult(true, true, None, 200, "delivered")),
-    longshot: nebflow.social.outbound.FileLongShot.Renderer = nebflow.social.outbound.FileLongShot.Unavailable
+      (_, _, _) => IO.pure(WeixinOutboundAdapter.SendResult(true, true, None, 200, "delivered"))
   ): WeixinIlinkBridgePlugin =
-    // longshot defaults to Unavailable: no test ever starts node (offline discipline);
-    // the production default is FileLongShot.NodeShot.
     new WeixinIlinkBridgePlugin(
       root,
       pinnedAllowedIlinkUserIds = None,
       rootSessionGate = Some(_ => true), // 根会话范围缝：钉住剥离行为（与机器配置解耦）
       send = send,
       sendMedia = sendMedia,
-      sendMediaGroup = sendMediaGroup,
-      longshot = longshot
+      sendMediaGroup = sendMediaGroup
     )
 
   private def meta(id: String, senderId: Option[String]): SessionMeta =
@@ -243,16 +240,39 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       assertEquals(after.get("s1"), None, "the buffer is drained by the flush")
   }
 
-  test("WO-F2 the outbound copy is de-marked-up (toPlain) — the in-session original is never rewritten") {
+  test(
+    "WO-F2b a message reference card is stripped at the WeChat exit; the surrounding reply and line structure remain"
+  ) {
     val rec = RecordingSend(okResult)
     val p = plugin(tmpRoot(), rec.factory)
+    val raw = "引用 {{msg:abcd1234-000001|输入统一令}} 已收到 {{not_a_token}}"
+    for
+      _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> s"<report>$raw</report>".asJson))
+      _ <- p.onAgentEvent("s1", doneEv("s1"))
+      calls <- rec.calls.get
+    yield
+      assertEquals(calls.map(_._2), List("引用  已收到 {{not_a_token}}"))
+      assert(
+        !calls.head._2.contains("{{msg:") && !calls.head._2.contains("输入统一令}}"),
+        "the full msg reference marker, including its braces, does not reach WeChat"
+      )
+  }
+
+  test("WO-F2 the outbound copy is de-marked-up and strips quote artifacts on WeChat") {
+    val rec = RecordingSend(okResult)
+    val p = plugin(tmpRoot(), rec.factory)
+    val quote = "[引用未能解析：{{msg:11c13555-000195|发言}}] 原因：格式残缺——牌面核心格式不符：须 msg: + 会话短码与序号（缺 }}、非法字符、换行截断）。"
+    val expanded = "[引用 · 测试 · 来自 作者 · 2026-12-04 13:01 · 共 4 字]\n引用内容\n[引用结束 · 11c13555-000195 · 共 4 字]"
+    val raw =
+      s"**bold** and a [link](https://example.com)\n$quote\n$expanded {{takeover:abc123}} and `{{msg:deadbeef-123456}}` and\n```\n{{vue: keep this}}\n```"
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       _ <- p.onAgentEvent(
         "s1",
         Json.obj(
           "type" -> "textDelta".asJson,
-          "delta" -> "<report>**bold** and a [link](https://example.com)</report>".asJson
+          "delta" -> s"<report>$raw\n</report>".asJson
         )
       )
       _ <- p.onAgentEvent("s1", Json.obj("type" -> "done".asJson))
@@ -267,6 +287,25 @@ class WeixinOutboundSpec extends CatsEffectSuite:
         sent.contains("bold") && sent.contains("https://example.com"),
         s"the content itself must survive the de-markup, got: $sent"
       )
+      assert(!sent.contains("引用未能解析") && !sent.contains("引用结束"), s"quote blocks stripped: $sent")
+      assert(!sent.contains("takeover:"), s"takeover token stripped: $sent")
+      assert(sent.contains("{{msg:deadbeef-123456}}"), s"inline code must be preserved: $sent")
+      assert(sent.contains("{{vue: keep this}}"), s"fenced code must be preserved: $sent")
+      assert(!sent.startsWith("\n") && !sent.endsWith("\n"), s"clean boundaries: $sent")
+      val malformedCases = List(
+        "[引用未能解析：{{msg:11c13555-000195|" + "超" * 41 + "}}] 原因：格式残缺——请让发送方重写。",
+        "[引用未能解析：{{msg:11c13555-000195|非法}名}}] 原因：格式残缺——请让发送方重写。",
+        "[引用未能解析：{{msg:11c13555-000195|换行\n截断 原因：格式残缺——请让发送方重写。",
+        "[引用未能解析：{{msg:BAD|不规范}}] 原因：格式残缺——请让发送方重写。"
+      )
+      malformedCases.foreach { text =>
+        val cleaned = OutboundText.toPlain(s"前文 $text 尾句")
+        assert(!cleaned.contains("引用未能解析") && !cleaned.contains("原因："), cleaned)
+        assert(cleaned.contains("前文") && cleaned.contains("尾句"), cleaned)
+      }
+      val generic = OutboundText.stripTemplateTokens("A {{unregistered:value}} B {{takeover:session-1}} C")
+      assert(generic.contains("{{unregistered:value}}"), "unknown double-brace content is not a known template")
+      assert(!generic.contains("takeover:"), "known takeover marker is removed")
     end for
   }
 
@@ -657,7 +696,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       assertEquals(
         mediaCalls,
         List(("wx_alice", WeixinOutboundAdapter.WeixinMedia.image(img.toString))),
-        "ONE media send, to the bound sender, the payload's resolved path"
+        "ONE media send, to the bound sender, the payload's resolved path — image_path, not file_path"
       )
       assertEquals(calls, List(("wx_alice", "图好了")), "the text reply is never suppressed (additive rich leg)")
       assertEquals(rich.get("s1"), None, "the memory is drained by the flush")
@@ -772,92 +811,57 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     yield assertEquals(mediaCalls, Nil, "RichKind.of(exists=false) ⇒ Unknown ⇒ the v1 boundary log, no send")
   }
 
-  // ───── pop-social-files batch: 文件类（md/html）长图腿（2026-10-20 作者令）─────
-
-  /**
-   * A recording long-shot seam: never starts node; counts invocations and pins
-   * the ORIGINAL input, so a test can prove which file reached the converter.
-   */
-  private final class RecordingLongShot(result: Either[String, os.Path])
-      extends nebflow.social.outbound.FileLongShot.Renderer:
-    val calls: Ref[IO, Int] = Ref.unsafe[IO, Int](0)
-    val lastInput: Ref[IO, String] = Ref.unsafe[IO, String]("")
-    def available: Boolean = true
-
-    def shot(file: os.Path, outPng: os.Path): IO[Either[String, os.Path]] =
-      calls.update(_ + 1) *> lastInput.set(file.toString).as(result)
-
-  test(
-    "WO-W1 an md product converts to ONE long-shot PNG on image_path + the original-path note; the file leg is gone"
-  ) {
-    nebflow.social.outbound.FileLongShot.Dedup.reset()
+  test("WO-W1 an md product is delivered as the original file only") {
+    nebflow.social.outbound.FileDeliveryLedger.Dedup.reset()
     val md = tmpRoot() / "report.md"
     os.write(md, "# 报告\n\n第一段正文。\n", createFolders = true)
-    val png = tmpRoot() / "report-long.png"
-    os.write(png, "png-bytes", createFolders = true)
     val rec = RecordingSend(okResult)
     val media = RecordingMedia(okResult)
-    val longshot = new RecordingLongShot(Right(png))
-    val p = plugin(tmpRoot(), rec.factory, media.factory, longshot = longshot)
+    val p = plugin(tmpRoot(), rec.factory, media.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("file", md))))
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       mediaCalls <- media.calls.get
       calls <- rec.calls.get
-      shotCalls <- longshot.calls.get
-      shotInput <- longshot.lastInput.get
     yield
-      assertEquals(shotCalls, 1, "the conversion seam is consulted exactly once")
-      assertEquals(shotInput, md.toString, "the seam receives the ORIGINAL md")
       assertEquals(
         mediaCalls.map(_._2),
-        List(WeixinOutboundAdapter.WeixinMedia.image(png.toString)),
-        "ONE image send of the converted PNG — no file_path send (the file-first face is retired)"
+        List(WeixinOutboundAdapter.WeixinMedia.file(md.toString)),
+        "原件走 file_path，不再发送长图"
       )
-      assertEquals(
-        calls,
-        List(("wx_alice", nebflow.social.outbound.RichDegrade.originalNote(md))),
-        "the companion note carries the original path"
-      )
-      assert(nebflow.social.outbound.FileLongShot.Dedup.size >= 1, "a successful push records the dedup key")
+      assertEquals(calls, Nil, "本体已在手：不再有原件路径伴行注")
+      assert(nebflow.social.outbound.FileDeliveryLedger.Dedup.size >= 1, "a successful push records the dedup key")
     end for
   }
 
-  test("WO-W2 an html product takes the SAME long-shot leg (2026-10-20 ruling supersedes file-first)") {
-    nebflow.social.outbound.FileLongShot.Dedup.reset()
+  test("WO-W2 an html product is sent as the original file") {
+    nebflow.social.outbound.FileDeliveryLedger.Dedup.reset()
     val html = tmpRoot() / "diagram.html"
     os.write(html, "<html><body>diagram</body></html>", createFolders = true)
-    val png = tmpRoot() / "diagram-long.png"
-    os.write(png, "png-bytes", createFolders = true)
     val media = RecordingMedia(okResult)
-    val longshot = new RecordingLongShot(Right(png))
-    val p = plugin(tmpRoot(), RecordingSend(okResult).factory, media.factory, longshot = longshot)
+    val p = plugin(tmpRoot(), RecordingSend(okResult).factory, media.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("file", html))))
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       mediaCalls <- media.calls.get
-      shotInput <- longshot.lastInput.get
-    yield
-      assertEquals(shotInput, html.toString, "the seam receives the ORIGINAL html")
-      assertEquals(
-        mediaCalls.map(_._2),
-        List(WeixinOutboundAdapter.WeixinMedia.image(png.toString)),
-        "the converted PNG on image_path; the original NEVER rides file_path"
-      )
+    yield assertEquals(
+      mediaCalls.map(_._2),
+      List(
+        WeixinOutboundAdapter.WeixinMedia.file(html.toString)
+      ),
+      "the original rides file_path without a preview"
+    )
   }
 
   test("WO-W3 the SAME bytes pushed twice are suppressed once (dedup 防轰炸)") {
-    nebflow.social.outbound.FileLongShot.Dedup.reset()
+    nebflow.social.outbound.FileDeliveryLedger.Dedup.reset()
     val md = tmpRoot() / "report.md"
     os.write(md, "# 报告\n", createFolders = true)
-    val png = tmpRoot() / "report-long.png"
-    os.write(png, "png-bytes", createFolders = true)
     val rec = RecordingSend(okResult)
     val media = RecordingMedia(okResult)
-    val longshot = new RecordingLongShot(Right(png))
-    val p = plugin(tmpRoot(), rec.factory, media.factory, longshot = longshot)
+    val p = plugin(tmpRoot(), rec.factory, media.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("file", md))))
@@ -866,20 +870,21 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       mediaCalls <- media.calls.get
       calls <- rec.calls.get
-      shotCalls <- longshot.calls.get
     yield
-      assertEquals(shotCalls, 1, "the duplicate never reaches the converter (dedup gates BEFORE conversion)")
-      assertEquals(mediaCalls.size, 1, "exactly ONE media send across both turns")
-      assertEquals(calls.size, 1, "exactly ONE note across both turns")
+      assertEquals(mediaCalls.size, 1, "exactly ONE original file send across both turns")
+      assertEquals(calls, Nil, "no companion/degrade text either")
   }
 
-  test("WO-W4 a FAILED conversion degrades to the 「文件名+路径+摘要」text card; the turn text is intact") {
-    nebflow.social.outbound.FileLongShot.Dedup.reset()
+  // WO-W4 = 作者 2026-12-03 12:58 实况同形：转换件不可用。旧口径只发一张
+  // `[未转图]` 文本卡（且当日 sidecar 不可达 ⇒ 连它都没到）；本批要求「仍然把
+  // 文件发出去」——文件腿成功、附加预览跳过、零占位卡。
+  test("WO-W4 a FAILED conversion STILL SENDS THE FILE (file_path) and puts out NO [未转图] card") {
+    nebflow.social.outbound.FileDeliveryLedger.Dedup.reset()
     val md = tmpRoot() / "audit.md"
     os.write(md, "# 存储审计\n\n结论先行的报告。", createFolders = true)
     val rec = RecordingSend(okResult)
     val media = RecordingMedia(okResult)
-    val p = plugin(tmpRoot(), rec.factory, media.factory) // longshot defaults Unavailable ⇒ conversion fails
+    val p = plugin(tmpRoot(), rec.factory, media.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("file", md))))
@@ -888,39 +893,34 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       mediaCalls <- media.calls.get
       calls <- rec.calls.get
     yield
-      assertEquals(mediaCalls, Nil, "a failed conversion sends no media")
-      assertEquals(calls.size, 2, "the text card AND the turn text both go out")
-      assertEquals(calls.head._2, "正文照发", "the turn text goes FIRST (媒体合并批: 文字先行)")
-      val card = calls(1)._2
-      assert(card.startsWith(nebflow.social.outbound.RichDegrade.UnconvertedPrefix), s"machine-matchable card: $card")
-      assert(card.contains("audit.md") && card.contains(md.toString), s"file name + local path: $card")
-      assert(card.contains("存储审计"), s"the one-line summary: $card")
+      assertEquals(
+        mediaCalls.map(_._2),
+        List(WeixinOutboundAdapter.WeixinMedia.file(md.toString)),
+        "the FILE ITSELF goes out on file_path — this is the batch's whole point"
+      )
+      assertEquals(calls.map(_._2), List("正文照发"), "only the turn text — no [未转图] text card")
     end for
   }
 
-  test("WO-W5 a FAILED image send does NOT record dedup: the next Pop of the same file retries") {
-    nebflow.social.outbound.FileLongShot.Dedup.reset()
+  test("WO-W5 repeated original-file Pop is deduplicated") {
+    nebflow.social.outbound.FileDeliveryLedger.Dedup.reset()
     val md = tmpRoot() / "report.md"
     os.write(md, "# 报告\n", createFolders = true)
-    val png = tmpRoot() / "report-long.png"
-    os.write(png, "png-bytes", createFolders = true)
     val rec = RecordingSend(okResult)
-    val media = RecordingMedia(okResult, failOn = _.imagePath.contains(png.toString))
-    val longshot = new RecordingLongShot(Right(png))
-    val p = plugin(tmpRoot(), rec.factory, media.factory, longshot = longshot)
+    val media = RecordingMedia(okResult)
+    val p = plugin(tmpRoot(), rec.factory, media.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("file", md))))
-      _ <- p.onAgentEvent("s1", doneEv("s1")) // first push: image send FAILS
+      _ <- p.onAgentEvent("s1", doneEv("s1")) // first push records the original file
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("file", md))))
-      _ <- p.onAgentEvent("s1", doneEv("s1")) // second Pop: must RETRY, not suppress
+      _ <- p.onAgentEvent("s1", doneEv("s1")) // second Pop: suppressed (本体已交付)
       mediaCalls <- media.calls.get
       calls <- rec.calls.get
     yield
-      assertEquals(mediaCalls.size, 2, "the failed first push left no dedup record ⇒ the retry goes out")
-      assertEquals(calls.size, 2, "two degrade notices ([图片发送失败]) and NO note (nothing succeeded)")
-      assert(calls.head._2.startsWith("[图片发送失败 code=502]"), s"the notice names the failure: ${calls.head._2}")
-      assert(nebflow.social.outbound.FileLongShot.Dedup.size == 0, "a failed push never records dedup")
+      assertEquals(mediaCalls.size, 1, "the duplicate Pop is suppressed after the original send")
+      assertEquals(calls, Nil, "the preview failure puts out no visible text")
+      assert(nebflow.social.outbound.FileDeliveryLedger.Dedup.size == 1, "the delivered FILE records dedup")
   }
 
   // ───── pop-file-leg batch: 文件腿直推（2026-10-21 作者令「pop 把这个文件发给
@@ -928,7 +928,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
   // 臂的 [[FileLeg]] 收编分支，共用去重台账 + 体积闸 ─────
 
   test("WO-W6 a PDF product rides the FILE leg directly: one file_path send, dedup recorded on success") {
-    nebflow.social.outbound.FileLongShot.Dedup.reset()
+    nebflow.social.outbound.FileDeliveryLedger.Dedup.reset()
     val pdf = tmpRoot() / "report.pdf"
     os.write(pdf, "%PDF-1.4 fake", createFolders = true)
     val rec = RecordingSend(okResult)
@@ -947,11 +947,11 @@ class WeixinOutboundSpec extends CatsEffectSuite:
         "the Pop→桥→文件腿 chain: the ORIGINAL pdf goes out on file_path — no conversion, no suppression"
       )
       assertEquals(calls, Nil, "a clean file delivery puts out NO companion text")
-      assert(nebflow.social.outbound.FileLongShot.Dedup.size == 1, "success records the dedup key")
+      assert(nebflow.social.outbound.FileDeliveryLedger.Dedup.size == 1, "success records the dedup key")
   }
 
   test("WO-W7 an ARCHIVE product (zip — in neither authority table) rides the file leg via the FileLeg class") {
-    nebflow.social.outbound.FileLongShot.Dedup.reset()
+    nebflow.social.outbound.FileDeliveryLedger.Dedup.reset()
     val zip = tmpRoot() / "bundle.zip"
     os.write(zip, "PK fake-zip", createFolders = true)
     val rec = RecordingSend(okResult)
@@ -970,11 +970,11 @@ class WeixinOutboundSpec extends CatsEffectSuite:
         "the archive gap (NfFileAllowedExt has no zip) is closed: direct file leg, no log-only drop"
       )
       assertEquals(calls, Nil)
-      assert(nebflow.social.outbound.FileLongShot.Dedup.size == 1)
+      assert(nebflow.social.outbound.FileDeliveryLedger.Dedup.size == 1)
   }
 
   test("WO-W8 the SAME archive bytes pushed twice are suppressed (file-leg dedup, mtime+size fingerprint)") {
-    nebflow.social.outbound.FileLongShot.Dedup.reset()
+    nebflow.social.outbound.FileDeliveryLedger.Dedup.reset()
     val zip = tmpRoot() / "bundle.zip"
     os.write(zip, "PK fake-zip", createFolders = true)
     val rec = RecordingSend(okResult)
@@ -994,7 +994,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
   }
 
   test("WO-W9 an OVERSIZE file never attempts the send: [文件过大] text card + console guidance, dedup records") {
-    nebflow.social.outbound.FileLongShot.Dedup.reset()
+    nebflow.social.outbound.FileDeliveryLedger.Dedup.reset()
     val big = tmpRoot() / "huge.pdf"
     os.write(big, Array.fill(25_000_001)(0.toByte), createFolders = true) // 1 byte over the 25MB cap
     val rec = RecordingSend(okResult)
@@ -1014,17 +1014,17 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       val card = calls.head._2
       assert(card.startsWith(nebflow.social.outbound.RichDegrade.OversizePrefix), s"machine-matchable card: $card")
       assert(card.contains("huge.pdf") && card.contains(big.toString), s"file name + local path: $card")
-      assert(card.contains("控制台"), s"the console guidance: $card")
+      assert(card.contains("https://link.mystand.space"), s"the link guidance: $card")
       assert(card.contains("25.0MB"), s"the limit in human units: $card")
       assert(
-        nebflow.social.outbound.FileLongShot.Dedup.size == 1,
+        nebflow.social.outbound.FileDeliveryLedger.Dedup.size == 1,
         "the delivered card discharges the obligation — recorded"
       )
     end for
   }
 
   test("WO-W10 a FAILED file send does NOT record dedup: the next Pop of the same file retries") {
-    nebflow.social.outbound.FileLongShot.Dedup.reset()
+    nebflow.social.outbound.FileDeliveryLedger.Dedup.reset()
     val zip = tmpRoot() / "bundle.zip"
     os.write(zip, "PK fake-zip", createFolders = true)
     val rec = RecordingSend(okResult)
@@ -1042,7 +1042,9 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       assertEquals(mediaCalls.size, 2, "the failed push left no dedup record ⇒ the retry goes out")
       assertEquals(calls.size, 2, "two 保底 notices ([文件…发送失败]), no companion note")
       assert(calls.head._2.startsWith("[文件「bundle.zip」发送失败 code=502]"), s"the notice: ${calls.head._2}")
-      assert(nebflow.social.outbound.FileLongShot.Dedup.size == 0, "a failed push never records dedup")
+      assert(calls.head._2.contains("https://link.mystand.space"), calls.head._2)
+      assert(calls.head._2.contains("本会话文件卡片下载原件"), calls.head._2)
+      assert(nebflow.social.outbound.FileDeliveryLedger.Dedup.size == 0, "a failed push never records dedup")
   }
 
   // ───── 渠道文件出站批 (2026-10-31 22:10 作者令收口): off-table 文件腿 widening ─────
@@ -1055,7 +1057,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
   // deliverClassifiedItem Unknown 臂的 off-table 直推（恢复 FileLeg.isPushable
   // 压缩包表闸），本测试退回日志边界即红。
   test("WO-W11 a plain .txt product rides the FILE leg (the 10-31 author repro shape)") {
-    nebflow.social.outbound.FileLongShot.Dedup.reset()
+    nebflow.social.outbound.FileDeliveryLedger.Dedup.reset()
     val txt = tmpRoot() / "stand_wx_file_test.txt"
     os.write(txt, "Stand 文件通道测试\n", createFolders = true)
     val rec = RecordingSend(okResult)
@@ -1074,13 +1076,13 @@ class WeixinOutboundSpec extends CatsEffectSuite:
         "off-table txt: the ORIGINAL bytes ride file_path — the pre-batch log-only drop is closed"
       )
       assertEquals(calls, Nil, "a clean file delivery puts out NO companion text")
-      assert(nebflow.social.outbound.FileLongShot.Dedup.size == 1, "success records the dedup key")
+      assert(nebflow.social.outbound.FileDeliveryLedger.Dedup.size == 1, "success records the dedup key")
   }
 
   // WO-W12 钉 widening 后**唯一**保留下来的 v1 边界：off-table 件但文件不在盘
   // （Pop 解析到的路径已被删/不可读）⇒ 无件可发，零发送、零文本卡，日志一行。
   test("WO-W12 an off-table product MISSING from disk sends NOTHING (the surviving v1 log boundary)") {
-    nebflow.social.outbound.FileLongShot.Dedup.reset()
+    nebflow.social.outbound.FileDeliveryLedger.Dedup.reset()
     val gone = tmpRoot() / "ghost.txt"
     val rec = RecordingSend(okResult)
     val media = RecordingMedia(okResult)
@@ -1094,7 +1096,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     yield
       assertEquals(mediaCalls, Nil, "no file send — the product is not on disk")
       assertEquals(calls, Nil, "no degrade card either — nothing was attempted, the text reply carries the turn")
-      assert(nebflow.social.outbound.FileLongShot.Dedup.size == 0, "a non-attempt records no dedup")
+      assert(nebflow.social.outbound.FileDeliveryLedger.Dedup.size == 0, "a non-attempt records no dedup")
   }
 
   // ───── 媒体合并批 (2026-10-22, 台账 #756): runs — grouping + text-first + caption ─────
