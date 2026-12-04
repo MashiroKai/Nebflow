@@ -324,7 +324,7 @@ object SessionResumption:
               nebflow.core.project.ProjectBindingRevalidate.revalidate(binding).flatMap {
                 case Right(()) => IO.pure(Right(()))
                 case Left(err) =>
-                  val failTask = taskOpt.traverse_(t =>
+                  val failTask = taskOpt.fold(IO.unit)(t =>
                     nebflow.agent.SubAgentStartupRecovery
                       .failInvalidBinding(deps.resources.subAgentTaskStore, deps.resources, t, binding, err)
                       .void
@@ -345,7 +345,7 @@ object SessionResumption:
           transcriptAttempt <-
             if bindingCheck.isLeft then IO.pure(Right(Nil))
             else deps.resources.sessionStore.loadMessagesForSession(id).attempt
-          result <- (bindingCheck, transcriptAttempt) match
+          result: Either[String, InPlaceOutcome] <- (bindingCheck, transcriptAttempt) match
             case (Left(msg), _) =>
               IO.pure(Left(msg))
             case (_, Left(err)) =>

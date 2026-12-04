@@ -1365,7 +1365,7 @@ object SubAgentStartupRecovery:
    */
   def validateRecoveryBindings(
     store: nebflow.core.SubAgentTaskStorePort,
-    resources: SharedResources
+    resources: nebflow.core.AgentRuntimePort
   ): IO[List[String]] =
     for
       all <- store.findAllTasks()
@@ -1399,7 +1399,7 @@ object SubAgentStartupRecovery:
    */
   def failInvalidBinding(
     store: nebflow.core.SubAgentTaskStorePort,
-    resources: SharedResources,
+    resources: nebflow.core.AgentRuntimePort,
     task: SubAgentTask,
     binding: nebflow.shared.project.ProjectBinding,
     err: nebflow.shared.project.ProjectBinding.BindingError

@@ -394,10 +394,10 @@ class DelegateProjectBindingGateSpec extends CatsEffectSuite:
         // ① 未传 device ⇒ 仍应拒绝（PROJECT_BINDING_AUTHORIZATION_LOST）
         rNoDev <- Gate.run(bashCall("echo blocked"), ctx)
         // ② 显式传入绑定同名 device="DEVQ" ⇒ 错误提示里的出路必须可行，且不注入失效的 boundRoot
-        rSameDev <- Gate.run(bashCall("echo oneoff", device = Some("DEVQ")), ctx)
-        bizAfterSame <- IO(businessPosts(fix))
+        rSameDev <- Gate.run(bashCall("echo oneoff", "device" -> "DEVQ".asJson), ctx)
+        bizAfterSame <- IO(bodies(fix))
         // ③ 显式传入 device="local" ⇒ 本地执行成功
-        rLocal <- Gate.run(bashCall("pwd", device = Some("local")), ctx)
+        rLocal <- Gate.run(bashCall("pwd", "device" -> "local".asJson), ctx)
         _ <- ProjectRuntimeRegistry.clear
       yield
         assert(rNoDev.isError, s"default call with invalid binding must fail: ${rNoDev.content}")

@@ -1521,15 +1521,6 @@ object GatewayMain extends IOApp:
                                             .guarantee(delegateScopeSweepDone.complete(()).void)
                                             .start
                                             .void
-                                        val delegateBindingBootSweep: IO[Unit] =
-                                          nebflow.agent.SubAgentStartupRecovery
-                                            .validateRecoveryBindings(subAgentTaskStore, sharedResourcesWithRestart)
-                                            .handleErrorWith(e =>
-                                              logger
-                                                .warn(s"Delegate recovery binding validation failed: ${e.getMessage}")
-                                                .as(Nil)
-                                            )
-                                            .void
                                         // 宿主启动自动重入（boot-wake 批 2026-09-13，方案件 A 档 A1；
                                         // 作者 09-13 裁定「重启后唤醒源 = 直接上 A」）：**独立于
                                         // crash-recovery** 的第二条 boot 扫描腿——crash-recovery 只认
@@ -1765,6 +1756,18 @@ object GatewayMain extends IOApp:
                                             updateOrchestrator = Some(updateOrchestrator),
                                             updateConvergence = Some(updateConvergence)
                                           )
+                                        val delegateBindingBootSweep: IO[Unit] =
+                                          nebflow.agent.SubAgentStartupRecovery
+                                            .validateRecoveryBindings(
+                                              sharedResourcesWithRestart.subAgentTaskStore,
+                                              sharedResourcesWithRestart
+                                            )
+                                            .handleErrorWith(e =>
+                                              logger
+                                                .warn(s"Delegate recovery binding validation failed: ${e.getMessage}")
+                                                .as(Nil)
+                                            )
+                                            .void
                                         // 感知守护进程（统一 daemon 批 2026-10-29，作者裁定
                                         // 「独立daemon吧 正好和我们心跳进程合并 那就是管daemon的」）：
                                         // 五循环 + 判定逻辑自引擎进程抽出为独立 JVM
