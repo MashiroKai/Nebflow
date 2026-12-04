@@ -877,17 +877,21 @@ function renderModeTop(container) {
  * @returns {HTMLElement}
  */
 function renderModeFooter(container) {
+  const rules = container.querySelector('#model-rules-section-body');
   let footer = /** @type {HTMLElement|null} */ (document.querySelector('#settings-content .mp-mode-footer'));
   if (!footer) {
     footer = document.createElement('div');
     footer.className = 'mp-mode-footer';
     const left = document.createElement('span');
     left.className = 'mp-mode-footer-left';
+    const center = document.createElement('span');
+    center.className = 'mp-mode-footer-center';
     const right = document.createElement('span');
     right.className = 'mp-mode-footer-right';
-    footer.append(left, right);
-    (document.querySelector('#settings-content') || container).appendChild(footer);
+    footer.append(left, center, right);
   }
+  const host = rules || document.querySelector('#settings-content') || container;
+  if (footer.parentElement !== host) host.appendChild(footer);
   return footer;
 }
 

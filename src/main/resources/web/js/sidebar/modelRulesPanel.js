@@ -289,20 +289,17 @@ export function mountModelRulesSection(host, footer) {
       ? `<ul class="mr-errors">${errors.map((e) =>
           `<li><button type="button" data-error-line="${Number(e.line) || 1}" data-err-line="${Number(e.line) || 1}">${escapeHtml(t('modelRules.errLine', { line: e.line }))}：${escapeHtml(e.message)}</button></li>`).join('')}</ul>`
       : '';
+    const actionsHtml = `<div class="mr-actions">
+      <button type="button" class="cfg-btn set-btn" data-act="stage" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.stage'))}</button>
+      <button type="button" class="cfg-btn set-btn" data-act="apply" ${staged === null || validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button>
+      <button type="button" class="cfg-btn set-btn" data-act="reject" ${staged === null || validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button>
+      ${lastAction ? `<button type="button" class="cfg-btn set-btn" data-act="retry" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.retry'))}</button>` : ''}
+    </div>`;
+    const centerSlot = footer?.querySelector('.mp-mode-footer-center');
     setHtmlTree(host, `
       <div class="mr-root" data-mode="${mode}">
         ${loadError ? `<div class="mr-error">${escapeHtml(loadError)}</div>` : ''}
-        <!-- 主操作顶部条（作者令 2026-11-27：「使用此配置的按钮应该放在顶部」，并推广到
-             「应用这套规则」这类主操作）：暂存/应用/拒绝 = 本面板主操作，落位固定在本面板
-             第一件；行内 hunk 级 应用/拒绝 属次要动作，保持行内不搬家。 -->
-        <div class="mr-topbar">
-          <div class="mr-actions">
-            <button type="button" class="cfg-btn set-btn" data-act="stage" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.stage'))}</button>
-            <button type="button" class="cfg-btn set-btn" data-act="apply" ${staged === null || validating || errors.length ? 'disabled' : ''}>${escapeHtml(t('modelRules.apply'))}</button>
-            <button type="button" class="cfg-btn set-btn" data-act="reject" ${staged === null || validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.reject'))}</button>
-            ${lastAction ? `<button type="button" class="cfg-btn set-btn" data-act="retry" ${validating ? 'disabled' : ''}>${escapeHtml(t('modelRules.retry'))}</button>` : ''}
-          </div>
-        </div>
+        ${centerSlot ? '' : `<div class="mr-topbar">${actionsHtml}</div>`}
         <div class="mr-cols">
           <section class="mr-left">
             <span class="mr-ask-entry"><span class="mr-ask-host"></span></span>
@@ -317,6 +314,7 @@ export function mountModelRulesSection(host, footer) {
           </section>
         </div>
       </div>`);
+    if (centerSlot) setHtmlTree(/** @type {HTMLElement} */ (centerSlot), actionsHtml);
     const askButton = createAskFab({ title: 'Ask', label: 'Ask', className: 'rules-footer-ask' });
     askButton.disabled = !staged || validating;
     askButton.addEventListener('click', () => void openAsk());
@@ -325,7 +323,7 @@ export function mountModelRulesSection(host, footer) {
     if (!sourceButton && footer) {
       sourceButton = document.createElement('button');
       sourceButton.type = 'button';
-      sourceButton.className = 'canvas-button rules-footer-source';
+      sourceButton.className = 'canvas-button g2-fab rules-footer-source';
       sourceButton.setAttribute('aria-label', t('canvas.viewSource'));
       sourceButton.addEventListener('click', () => /** @type {HTMLElement|null} */ (host.querySelector('.canvas-source-toggle'))?.click());
       footer.querySelector('.mp-mode-footer-left')?.replaceChildren(sourceButton);
@@ -353,7 +351,7 @@ export function mountModelRulesSection(host, footer) {
 
   const onClick = async (ev) => {
     const el = ev.target instanceof Element ? ev.target.closest('button, [data-src-line]') : null;
-    if (!el || !host.contains(el)) return;
+    if (!el || (!host.contains(el) && !footer?.contains(el))) return;
     if (el.dataset.modeSet) return setMode(el.dataset.modeSet);
     if (el.dataset.view) { view = el.dataset.view; return render(); }
     if (el.dataset.errorLine) {
@@ -490,6 +488,7 @@ export function mountModelRulesSection(host, footer) {
     }
   };
   host.addEventListener('click', onClick);
+  footer?.addEventListener('click', onClick);
   host.addEventListener('keydown', onKeyDown);
   window.addEventListener('scroll', positionAsk, true);
   window.addEventListener('resize', positionAsk);
@@ -508,8 +507,10 @@ export function mountModelRulesSection(host, footer) {
     window.removeEventListener('resize', positionAsk);
     host.removeEventListener('keydown', onKeyDown);
     host.removeEventListener('click', onClick);
+    footer?.removeEventListener('click', onClick);
     host.replaceChildren();
     footer?.querySelector('.mp-mode-footer-left')?.replaceChildren();
+    footer?.querySelector('.mp-mode-footer-center')?.replaceChildren();
     footer?.querySelector('.mp-mode-footer-right')?.replaceChildren();
   };
 }
