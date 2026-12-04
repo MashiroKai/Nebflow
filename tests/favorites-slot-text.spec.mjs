@@ -123,8 +123,18 @@ async function checkSearch(page, selector, panel, query) {
   await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
   assert(await input.evaluate(el=>document.activeElement===el),'search keyboard focus');
   await page.keyboard.type(query); await page.keyboard.press('Home'); await page.keyboard.press('End');
-  const state=await input.evaluate((el,sel)=>{const p=document.querySelector(sel),r=el.getBoundingClientRect();return {value:el.value,start:el.selectionStart,end:el.selectionEnd,scroll:el.scrollLeft,ro:el.readOnly,pw:p.clientWidth,ps:p.scrollWidth,hits:[.1,.5,.9].flatMap(x=>[.2,.5,.8].map(y=>{const hit=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return hit===el||el.contains(hit);}))};},panel);
-  assert(state.value===query && state.start===query.length && state.end===query.length && state.scroll>0, 'search keyboard value');
+  // 条件轮询（门禁修稳 #4022）：键盘输入到「值 / 光标 / 横向滚动」三件同时可见要几帧，
+  // 负载高时在 type() 返回后仍读到过渡态（实测 2/20 红在 scrollLeft=0）。判据不变——
+  // 最终状态必须逐字满足四个条件；这里只是把「何时算读到位」变成可观测条件，
+  // 5s 预算内不满足照样红（negativeSearch 的 readOnly 负控因此仍会红，只是慢 5s）。
+  const readState = () => input.evaluate((el,sel)=>{const p=document.querySelector(sel),r=el.getBoundingClientRect();return {value:el.value,start:el.selectionStart,end:el.selectionEnd,scroll:el.scrollLeft,ro:el.readOnly,pw:p.clientWidth,ps:p.scrollWidth,hits:[.1,.5,.9].flatMap(x=>[.2,.5,.8].map(y=>{const hit=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return hit===el||el.contains(hit);}))};},panel);
+  const searchStateOk = (st) => st.value===query && st.start===query.length && st.end===query.length && st.scroll>0;
+  let state = await readState();
+  for (let i = 0; i < 50 && !searchStateOk(state); i++) {
+    await page.waitForTimeout(100);
+    state = await readState();
+  }
+  assert(searchStateOk(state), 'search keyboard value');
   assert(state.ps<=state.pw,'search panel overflow');
   if(!state.hits.every(Boolean)) console.log('SEARCH-DIAG',JSON.stringify(await input.evaluate(el=>{const r=el.getBoundingClientRect();let p=el,chain=[];while(p){const s=getComputedStyle(p),q=p.getBoundingClientRect();chain.push({tag:p.tagName,id:p.id,cls:String(p.className),display:s.display,visibility:s.visibility,x:q.x,y:q.y,w:q.width,h:q.height});p=p.parentElement;}return {chain,hits:[.1,.5,.9].flatMap(x=>[.2,.5,.8].map(y=>{const hit=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return hit?.outerHTML.slice(0,160)||null;}))};})));
   assert(state.hits.every(Boolean),'search obscured');
