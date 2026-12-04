@@ -4,6 +4,7 @@ import cats.effect.IO
 import cats.syntax.foldable.toFoldableOps
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
+import nebflow.core.AgentRuntimePort
 import nebflow.core.scheduler.{
   DoneRecord,
   DueZoneSource,
@@ -335,7 +336,7 @@ object ScheduleTool extends Tool:
   // ---------------------------------------------------------------------------
 
   private def editEventTaskAction(
-    sr: SharedResources,
+    sr: AgentRuntimePort,
     input: JsonObject,
     ctx: ToolContext
   ): IO[Either[ToolError, String]] =
