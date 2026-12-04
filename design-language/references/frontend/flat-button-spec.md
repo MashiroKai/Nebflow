@@ -26,6 +26,10 @@ status: active
 > 字面量投影（非令牌）仍判红（`check-flat-buttons.mjs` F1 放行口径收窄为仅 `var(--btn-shadow)`）。
 > 「禁影」原文保留于下方 §1.1 F1 行作为历史对照，以本注记为准。
 
+## 0.4 通用关闭叉钮基准（button-unify-20261204）
+
+通用关闭按钮（桌面与手机）统一采用 **24×24px 命中盒、12×12px Lucide `x` 图标、2px 描边、`var(--ds-radius-chip)` 圆角**。图标单源为 `web/js/iconButtons.js` 的 `NF_ICON.delete` / `nfIconHtml('delete', 12)`；图标颜色继承 `currentColor`。按钮定位、父级布局与关闭行为仍由各组件负责，不得为统一样式更换位置或交互。默认透明底，悬停用 `--ds-control-bg-hover`，按下用 `--btn-press-bg`，焦点使用 `--nf-focus-ring-w` / `--nf-focus-ring`，禁用使用 `--btn-disabled-opacity`。该基准将有字形叉号／内联叉形 SVG 的通用关闭键收口；具有独立设计合同的系统窗控件等不自动纳入。该尺寸取多数派交互热区并以既有设计系统圆角、焦点与颜色令牌为依据。
+
 ## 1. 扁平的定义
 
 扁平 = **不靠渐变 / 浮雕 / 高光 / 字面量投影营造厚度**。按钮的"可点击感"来自颜色与形状的
@@ -193,6 +197,7 @@ status: active
 | `.canvas-zoom-btn` | 焦禁过减 | — |
 | `.cfg-btn-save` | 按焦禁hover过减 | — |
 | `.cfg-eye-btn` | 按焦禁hover过减 | — |
+| `.ds-close-btn` | 按焦禁hover过 | 通用关闭叉族统一器（本规范 §0.4；各组件用既有身份钩子） |
 | `.ds-turn-btn` | 禁 | 基类族（六态参考实现在 `.ds-btn`） |
 | `.dvp-pill` | 按禁hover过减 | — |
 | `.explorer-action-btn` | 按禁hover过减 | — |

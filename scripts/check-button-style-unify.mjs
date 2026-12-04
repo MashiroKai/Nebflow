@@ -18,6 +18,8 @@
 //   U4 圆角    静止态按钮面 border-radius 只许 var(--…) 令牌；字面量圆角 ⇒ 红
 //              （存量 17 处见 baseline 的 radius，只许降不许升；结构各异的圆角可保留，
 //               但新增字面量圆角不许）。
+//   U5 关闭叉族 `.ds-close-btn` 共享态层必须是唯一 24×24/12px 图形基准，并覆盖
+//              hover/active/focus/disabled；注册消费面不得发射 ×/✕ 文本字符。
 //
 // 规范单源：design-language/references/frontend/flat-button-spec.md（2026-11-22 取代
 // 「按钮面禁影」条款，见其修订注记）。改存量 ⇒ `--update-baseline`（只许在把命中降下来时用）。
@@ -27,6 +29,7 @@
 //   node scripts/check-button-style-unify.mjs --json             # 机器读
 //   node scripts/check-button-style-unify.mjs --update-baseline  # 重锚存量（只降不升）
 //   BUTTON_UNIFY_CSS_DIR=<dir> node …                            # 负对照用：扫指定目录
+// U5 负控：CSS 副本删除「通用关闭叉族」统一块应触发 U5；恢复后回绿。
 // 退出码：0 = 绿；1 = 红；2 = 环境错误。
 
 import { readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
@@ -42,6 +45,15 @@ const TOKEN = '--btn-shadow';
 const TOKEN_VALUE = 'var(--ds-shadow-float)';
 const CONSUME = `var(${TOKEN})`;
 const SHADOW_OK = new Set([CONSUME, 'none']);
+const CLOSE_FAMILY = [
+  'todo-close-btn', 'daemon-close-btn', 'canvas-close-btn', 'canvas-tab-close',
+  'fm-panel-close', 'fm-detail-close', 'bgt-close', 'flow-agent-close',
+  'cfg-card-remove', 'search-date-clear', 'epub-toc-close', 'dropbox-close',
+  'flow-viewer-close', 'notif-close', 'nebflow-toast-close', 'llm-failure-close',
+  'settings-profile-close', 'fm-modal-close', 'daemon-config-close',
+  'delegate-archive-drawer-close', 'nf-findbar-close', 'fleet-close', 'pp-icon-btn',
+];
+const WEB_DIR = join(ROOT, 'src', 'main', 'resources', 'web');
 const BASELINE_PATH = join(ROOT, 'scripts', 'button-style-unify-baseline.json');
 const ARGS = new Set(process.argv.slice(2));
 const NO_FILL = /^(transparent|none|inherit|unset|initial|0|currentcolor)$/i;
@@ -124,6 +136,42 @@ for (const [p, k] of parts) {
     const key = `${p}::${k.radius.value}`;
     radiusKeys.push(key);
     findings.push({ id: 'U4', msg: `按钮面字面量圆角：${k.radius.value}`, at: `${rel(k.file)}:${k.radius.line} ${p}`, key });
+  }
+}
+
+// ── U5：关闭叉族单源几何/语义 ───────────────────────────────────────────
+const flatButtons = readFileSync(join(CSS_DIR, 'flatButtons.css'), 'utf8');
+const u5Start = flatButtons.indexOf('通用关闭叉族');
+const u5End = flatButtons.indexOf('① 按下态');
+const u5Block = u5Start >= 0 && u5End > u5Start ? flatButtons.slice(u5Start, u5End) : '';
+if (!/\.ds-close-btn\s*\{/.test(u5Block)) findings.push({ id: 'U5', msg: '共享态层缺少 .ds-close-btn 单源规则', at: 'css/flatButtons.css' });
+if (!/width:\s*24px/.test(u5Block) || !/height:\s*24px/.test(u5Block)) findings.push({ id: 'U5', msg: '关闭叉族命中盒必须为 24×24px', at: 'css/flatButtons.css' });
+if (!/width:\s*12px/.test(u5Block) || !/height:\s*12px/.test(u5Block)) findings.push({ id: 'U5', msg: '关闭叉图标必须为 12×12px', at: 'css/flatButtons.css' });
+if (!/:focus-visible/.test(u5Block)) findings.push({ id: 'U5', msg: '关闭叉族缺 focus-visible 共享态', at: 'css/flatButtons.css' });
+const jsFiles = [join(WEB_DIR, 'index.html')];
+function collectJs(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, entry.name);
+    if (entry.isDirectory()) collectJs(p);
+    else if (entry.name.endsWith('.js')) jsFiles.push(p);
+  }
+}
+collectJs(join(WEB_DIR, 'js'));
+for (const f of jsFiles) {
+  const src = readFileSync(f, 'utf8');
+  for (const name of CLOSE_FAMILY) {
+    const createRe = new RegExp(`(?:class(?:Name)?\\s*=\\s*["'\`][^"'\`]*\\b${name}\\b[^"'\`]*["'\`])`);
+    const matches = [...src.matchAll(new RegExp(createRe.source, 'g'))];
+    for (const m of matches) {
+      if (!/\bds-close-btn\b/.test(m[0])) {
+        findings.push({ id: 'U5', msg: `关闭叉调用点未挂 .ds-close-btn：.${name}`, at: relative(ROOT, f) });
+      }
+    }
+  }
+  const createsClose = CLOSE_FAMILY.some((name) => new RegExp(`class(?:Name)?\\s*=\\s*["'\`][^"'\`]*\\b${name}\\b`).test(src));
+  if (!createsClose) continue;
+  if (/(?:>\s*|textContent\s*=\s*|innerHTML\s*=\s*)["'`]?(?:×|✕|✖|&times;)/.test(src)) {
+    findings.push({ id: 'U5', msg: '关闭叉不得使用文字字符 ×/✕/✖/&times;，须走 NF_ICON.delete', at: relative(ROOT, f) });
   }
 }
 

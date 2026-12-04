@@ -32,6 +32,7 @@
 import { escapeHtml } from './shared.js';
 import { mountAnnotationFace } from './annotations.js';
 import { t } from '../i18n.js';
+import { nfIconHtml } from '../iconButtons.js';
 
 /** 阅读器偏好持久化键（P0 既定：跨书跨会话生效；P1 增补 mode 档）。 */
 export const READER_PREFS_KEY = 'nf.reader.prefs';
@@ -122,7 +123,7 @@ export function mountReader(pane, adapter) {
       <div class="epub-toc" data-epub-toc="closed" hidden>
         <div class="epub-toc-head">
           <span class="epub-toc-title" data-cv-hint="divider">${escapeHtml(t('reader.toc'))}</span>
-          <button type="button" class="canvas-button epub-nav-btn epub-toc-close" aria-label="${escapeHtml(t('epub.menu.close'))}">×</button>
+          <button type="button" class="canvas-button epub-nav-btn epub-toc-close ds-close-btn" aria-label="${escapeHtml(t('epub.menu.close'))}">${nfIconHtml('delete', 12)}</button>
         </div>
         <div class="epub-toc-list" role="listbox"></div>
       </div>

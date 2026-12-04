@@ -16,6 +16,7 @@
 
 import { t } from './i18n.js';
 import { escapeHtml } from './utils.js';
+import { nfIconHtml } from './iconButtons.js';
 import { renderVisionBadge } from './modelCapabilities.js';
 
 /**
@@ -73,7 +74,7 @@ export function providerCardHTML(spec) {
       <div class="cfg-card-header">
         ${typeBadge}
         <span class="cfg-card-title">${escapeHtml(name)}</span>
-        <button class="cfg-card-remove" data-provider="${escapeHtml(name)}" title="${escapeHtml(t('provider.remove'))}" aria-label="${escapeHtml(t('provider.removeNamed', { name }))}">×</button>
+        <button class="cfg-card-remove ds-close-btn" data-provider="${escapeHtml(name)}" title="${escapeHtml(t('provider.remove'))}" aria-label="${escapeHtml(t('provider.removeNamed', { name }))}">${nfIconHtml('delete', 12)}</button>
       </div>
       <div class="cfg-card-meta">
         ${badge}

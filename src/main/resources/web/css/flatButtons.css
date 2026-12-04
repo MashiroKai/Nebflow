@@ -37,6 +37,56 @@
    触屏面 `@media (hover: none)` 另有加深值与更大按下幅度（无 hover 也要有反馈）。
    ═══════════════════════════════════════════════════════════════════════ */
 
+/* ── 通用关闭叉族（button-unify-20261204）──────────────────────────────
+   共通几何 = 24×24 热区、12px Lucide x（stroke-width 2；来源 js/iconButtons.js
+   NF_ICON.delete）。外层仍由各组件布局定位；图标墨色继承 currentColor。
+   默认透明底，hover/active 使用设计系统表面色；键盘焦点复用全站焦点环令牌。 */
+.ds-close-btn {
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  max-width: 24px;
+  max-height: 24px;
+  padding: 0;
+  border: 0;
+  flex: 0 0 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--ds-radius-chip);
+  color: var(--ds-text-muted);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--btn-dur-state) ease, color var(--btn-dur-state) ease, opacity var(--btn-dur-state) ease, transform var(--btn-dur-state) ease;
+}
+.ds-close-btn svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2;
+  display: block;
+}
+@media (hover: hover) {
+  .ds-close-btn:hover {
+    background: var(--ds-control-bg-hover);
+    color: var(--ds-text);
+    opacity: 1;
+  }
+}
+.ds-close-btn:active {
+  background: var(--btn-press-bg);
+  transform: scale(var(--btn-press-scale));
+}
+.ds-close-btn:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.ds-close-btn:is(:disabled, [aria-disabled="true"]) {
+  opacity: var(--btn-disabled-opacity);
+  cursor: not-allowed;
+}
+
 /* ── ① 按下态：补「有 hover 无按下」的 25 族 ───────────────────────────────
    只缩放，不位移、不配影（扁平允许项：极轻微缩放）。幅度 = --btn-press-scale
    2%，与 .ds-btn 基类同值 ⇒ 全站按下手感一致。 */

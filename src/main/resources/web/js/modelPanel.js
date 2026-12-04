@@ -23,6 +23,7 @@
 // read-only chain chips used by agentManager.js / flowViewers.js.
 
 import state from './state.js';
+import { nfIconHtml } from './iconButtons.js';
 import { key } from './branding.js';
 import { t } from './i18n.js';
 import { EVENTS } from './events.js';
@@ -1606,7 +1607,7 @@ function buildPanel() {
           <button type="button" class="mp-mode-btn${panelMode === 'unified' ? ' on' : ''}" data-mode="unified" aria-pressed="${panelMode === 'unified' ? 'true' : 'false'}">${esc(t('model.modeUnified'))}</button>
           <button type="button" class="mp-mode-btn${panelMode === 'separate' ? ' on' : ''}" data-mode="separate" aria-pressed="${panelMode === 'separate' ? 'true' : 'false'}">${esc(t('model.modeSeparate'))}</button>
         </div>
-        <button type="button" class="mp-close panel-btn" title="×"><svg viewBox="0 0 12 12" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+        <button type="button" class="mp-close panel-btn" title="×">${nfIconHtml('delete', 12)}</button>
       </div>
       <div class="mp-banner" style="display:none"></div>
       <div class="mp-body">

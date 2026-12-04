@@ -1,6 +1,7 @@
 // migrationPanel.js — 主机迁移与数据备份（设置页分组 + 认领横幅 + 导出设口令弹窗 + 导入校验弹窗）
 
 import { t } from './i18n.js';
+import { nfIconHtml } from './iconButtons.js';
 import { authHeaders } from './flowHelpers.js';
 import { setCard, setGroup, setRow } from './settingsRows.js';
 import { toggleHTML, setToggleState } from './toggle.js';
@@ -213,7 +214,7 @@ export function openExportModal() {
     <div class="mig-modal nf-glass ds-layer" role="dialog" aria-modal="true" aria-labelledby="mig-export-title">
       <div class="mig-modal-header">
         <span class="mig-modal-title" id="mig-export-title">${escHtml(t('migration.exportTitle'))}</span>
-        <button type="button" class="panel-btn g2-fab" id="mig-export-close" aria-label="${escHtml(t('migration.close'))}">×</button>
+        <button type="button" class="panel-btn g2-fab" id="mig-export-close" aria-label="${escHtml(t('migration.close'))}">${nfIconHtml('delete', 12)}</button>
       </div>
       <div id="mig-export-body">
         <div class="mig-field-group">
@@ -318,7 +319,7 @@ export function openImportModal() {
     <div class="mig-modal nf-glass ds-layer" role="dialog" aria-modal="true" aria-labelledby="mig-import-title">
       <div class="mig-modal-header">
         <span class="mig-modal-title" id="mig-import-title">${escHtml(t('migration.importTitle'))}</span>
-        <button type="button" class="panel-btn g2-fab" id="mig-import-close" aria-label="${escHtml(t('migration.close'))}">×</button>
+        <button type="button" class="panel-btn g2-fab" id="mig-import-close" aria-label="${escHtml(t('migration.close'))}">${nfIconHtml('delete', 12)}</button>
       </div>
       <div id="mig-import-body">
         <div class="mig-field-group">
@@ -460,7 +461,7 @@ export async function openPreviewModal() {
     <div class="mig-modal mig-modal--wide nf-glass ds-layer" role="dialog" aria-modal="true" aria-labelledby="mig-preview-title">
       <div class="mig-modal-header">
         <span class="mig-modal-title" id="mig-preview-title">${escHtml(t('migration.previewTitle'))}</span>
-        <button type="button" class="panel-btn g2-fab" id="mig-preview-close" aria-label="${escHtml(t('migration.close'))}">×</button>
+        <button type="button" class="panel-btn g2-fab" id="mig-preview-close" aria-label="${escHtml(t('migration.close'))}">${nfIconHtml('delete', 12)}</button>
       </div>
       <div id="mig-preview-body" class="mig-hint">…</div>
       <div class="mig-modal-actions">
