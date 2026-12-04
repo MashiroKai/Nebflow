@@ -23,7 +23,11 @@ class DelegateExecutionReceiptGuardSpec extends FunSuite:
   test("D: errors > 0 with 0 successful bash/write emits Execution Receipt and ENGINE_VERIFICATION_WARNING") {
     val msgs = List(
       toolUseMsg("u1", "Read", JsonObject("file_path" -> "D:\\test\\a.txt".asJson, "device" -> "KAI".asJson)),
-      toolResultMsg("u1", "File does not exist: D:\\test\\a.txt\n[executed on device=KAI, platform=macos]", isError = true)
+      toolResultMsg(
+        "u1",
+        "File does not exist: D:\\test\\a.txt\n[executed on device=KAI, platform=macos]",
+        isError = true
+      )
     )
     val prefix = DelegateExecutionReceipt.formatPrefix(msgs, Some("KAI"), Some("macos"))
     assert(prefix.contains("[Execution Receipt: device=KAI, platform=macos, bash_ok=0, write_ok=0, errors=1]"), prefix)

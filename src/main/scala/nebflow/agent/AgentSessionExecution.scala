@@ -3515,7 +3515,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                                   .getOrElse("")
                               )
                         targetPlatformIO.flatMap { targetPlatform =>
-                          RemoteExecutor.checkDevicePathMismatch(call.name, remoteInput, deviceName, targetPlatform) match
+                          RemoteExecutor.checkDevicePathMismatch(
+                            call.name,
+                            remoteInput,
+                            deviceName,
+                            targetPlatform
+                          ) match
                             case Some(mismatchMsg) =>
                               logger.warn(s"$logCtx $mismatchMsg") *>
                                 IO.pure(ToolExecResult(mismatchMsg, isError = true))
@@ -3532,13 +3537,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                                   exec
                                     .remoteReadImages(deviceName, call.name, remoteInput, result)
                                     .flatMap { imageBlocks =>
-                                      hookEngine.afterTool(call.name, finalInput, result, true, hookCtx).map { postResult =>
-                                        val hookSuffix = postResult.additionalContext.getOrElse("")
-                                        ToolExecResult(
-                                          result + (if hookSuffix.nonEmpty then s"\n\n$hookSuffix" else ""),
-                                          frontendContent = Some(result),
-                                          imageBlocks = imageBlocks
-                                        )
+                                      hookEngine.afterTool(call.name, finalInput, result, true, hookCtx).map {
+                                        postResult =>
+                                          val hookSuffix = postResult.additionalContext.getOrElse("")
+                                          ToolExecResult(
+                                            result + (if hookSuffix.nonEmpty then s"\n\n$hookSuffix" else ""),
+                                            frontendContent = Some(result),
+                                            imageBlocks = imageBlocks
+                                          )
                                       }
                                     }
                                 case Left(err) =>

@@ -1,21 +1,20 @@
-package nebflow.agent
+package nebflow.core.tools
 
 import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.tools.DelegateTool.WorkspaceResolution
-import nebflow.core.tools.{DelegateTool, RemoteExecutor, ToolContext, ToolError}
 import nebflow.shared.PathUtil
 
 import java.nio.file.Files
 
 /**
- * 回归与隔离测试（#4008 / #1889 / A2 / B）：
+ * 本机面隔离与跨 OS 盘符预检（#4008 A2/B、#1889 回归）：
  *   1. #1889：无项目（general）派发必须保持本机面（sessionDevice=None, binding=None），
- *      不因全局存在远端 peer 而丢失 local 面；
+ *      不因全局存在远端设备而丢失 local 面；
  *   2. A2：Windows 盘符参数投往 macos/linux 设备时，引擎预检返回 `DEVICE_PATH_MISMATCH`，
  *      不向对端发包；投往 windows 设备或正常 POSIX/URL 路径时不误拦；
- *   3. B：Read/Edit/Write/Bash 等工具报错必须附带执行设备与 platform 标记。
+ *   3. B：工具报错必须能附带执行设备与 platform 标记（幂等）。
  */
 class DelegateLocalSurfaceIsolationSpec extends CatsEffectSuite:
 
@@ -31,10 +30,11 @@ class DelegateLocalSurfaceIsolationSpec extends CatsEffectSuite:
     PathUtil.setDataRoot(savedRoot)
     os.remove.all(tmp)
 
-  test("#1889: no-project delegate resolves to local general workspace with sessionDevice=None and binding=None") {
-    val ctx = ToolContext(projectRoot = "", defaultDevice = Some("KAI"))
-    val res = DelegateTool.resolveWorkspace(None, ctx).unsafeRunSync()
-    res match
+  private val ctx = ToolContext(projectRoot = "")
+
+  test("#1889: no-project delegate resolves to local general seat with no device and no binding") {
+    val r = DelegateTool.resolveWorkspace(None, ctx).unsafeRunSync()
+    r match
       case Right(WorkspaceResolution.Local(_, project, sessionDevice, sessionDeviceWorkspace, binding)) =>
         assertEquals(project, None)
         assertEquals(sessionDevice, None)
@@ -79,7 +79,6 @@ class DelegateLocalSurfaceIsolationSpec extends CatsEffectSuite:
     val annotated = RemoteExecutor.annotateDeviceError(err, "KAI", "macos")
     assert(annotated.message.startsWith("File does not exist: D:\\test\\a.txt"))
     assert(annotated.message.contains("[executed on device=KAI, platform=macos]"))
-    // Idempotent
     val twice = RemoteExecutor.annotateDeviceError(annotated, "KAI", "macos")
     assertEquals(twice.message, annotated.message)
   }

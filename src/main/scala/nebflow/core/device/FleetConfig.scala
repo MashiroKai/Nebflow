@@ -111,8 +111,7 @@ object FleetConfig:
       .map(d => s" This session's default device is \"$d\" — pass device=\"$d\" explicitly.")
       .getOrElse("")
     val leadHint =
-      if peerNames.isEmpty && sessionDefault.forall(_.isEmpty) then
-        "Pass device=\"local\" for this machine. "
+      if peerNames.isEmpty && sessionDefault.forall(_.isEmpty) then "Pass device=\"local\" for this machine. "
       else ""
     s"$tool refused: missing required `device` parameter (fleet.enforceExplicitDevice is ON — " +
       "no implicit local routing; every Bash/Read/Write/Edit/Glob/Grep call must name its device). " +
