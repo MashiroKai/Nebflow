@@ -123,6 +123,7 @@ function setMarkdownHtml(node, text, streaming) {
  * @typedef {Object} AskSession
  * @property {string} sid
  * @property {string} [absPath]
+ * @property {string} [device] Remote source device; absent for local files.
  * @property {string} [fileName]
  * @property {Array<{role: string, text: string, ts?: number, images?: any[]}>} msgs
  * @property {boolean} [stateSent]

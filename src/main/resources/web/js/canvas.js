@@ -466,7 +466,7 @@ function flushSeatDraftBuffers() {
       // 渲染态查看器（md/html）：源码态才能落回正文 ⇒ 点一次既有源码开关，
       // 编辑器下一 tick 挂上（不新造第二套入口，走单源 addSourceToggle）。
       const toggle = entry.paneEl?.querySelector?.('.canvas-source-toggle');
-      if (toggle && !entry.paneEl.dataset.sourceMode) toggle.click();
+      if (toggle instanceof HTMLElement && !entry.paneEl.dataset.sourceMode) toggle.click();
       continue;
     }
     try {
@@ -556,6 +556,7 @@ let closeTimeout = null;
 
 // ── Tab state ──────────────────────────────────────────────
 // Map of tabId -> { id, title, type, paneEl, tabEl, closable }
+/** @type {Map<string, {id: string, title: string, absPath?: string, filePath?: string, device?: string, type: string, paneEl: HTMLElement & Record<string, any>, tabEl: HTMLElement, closable?: boolean, [key: string]: any}>} */
 const tabs = new Map();
 
 /** Find an already-open tab representing the same canonical file identity
@@ -687,7 +688,7 @@ const persistActivationGeneration = new WeakMap();
 // previewed .js; panel tabs ('teams', 'flows', 'flow-run', ...) each get
 // their own group so different panel types never replace each other.
 const previewTabs = new Map();  // previewKey -> tabId
-const previewKeyOf = (type, absPath) => absPath ? 'file' : (type || 'generic');
+const previewKeyOf = (type, identity) => identity ? `file:${identity}` : (type || 'generic');
 
 // #303 C3: page anchors from document-reference jumps, keyed by absPath. A
 // ref click opens with empty content (readFile round trip) and the response
@@ -1381,6 +1382,11 @@ function syncCanvasPanelButtons() {
  *  (markdown source toggle) have no mounted handle; their cached model is
  *  released by path instead. Safe for panes that never had an editor. */
 function disposeTabEditor(entry) {
+  const pointerAbort = /** @type {any} */ (entry.paneEl)._remotePointerAbort;
+  if (pointerAbort) pointerAbort.abort();
+  const pointerUrls = /** @type {any} */ (entry.paneEl)._remotePointerObjectUrls;
+  if (pointerUrls) for (const url of pointerUrls) URL.revokeObjectURL(url);
+  /** @type {any} */ (entry.paneEl)._remotePointerObjectUrls = new Set();
   // Viewer-protocol teardown (阅读/编辑体验优化批 2026-11-01): a viewer that
   // declares dispose(pane) records it on the pane (fileViewers.js renderFile);
   // 关闭页签的全部路径都汇到这里 —— closeTab / 预览顶替 / 叠卡关闭 / 迟到墓碑
@@ -1435,7 +1441,14 @@ export function openTab(id, title, opts = {}) {
 
   // Dedupe by canonical file identity (device + normalized path) for direct
   // openTab callers (e.g. optimistic previewWithProgress / createFileIndex).
-  if (opts.absPath) {
+  if (opts.remotePath) {
+    const existing = [...tabs.values()].find(tab => tab.device === device && tab.remotePath === opts.remotePath);
+    if (existing) {
+      if (pinned) pinTab(existing.id);
+      if (!indexOnly && !background) setActiveTab(existing.id);
+      return existing;
+    }
+  } else if (opts.absPath) {
     const existing = findTabByFileIdentity(opts.absPath, device);
     if (existing) {
       if (pinned) pinTab(existing.id);
@@ -1516,7 +1529,8 @@ export function openTab(id, title, opts = {}) {
                   // writeFile lands under the same containment root as the
                   // editor's own save (no root broadening).
                   rootPath: opts.rootPath || null,
-                  filePath: opts.filePath || null };
+                  filePath: opts.filePath || null,
+                  remotePath: opts.remotePath || null };
   tabs.set(id, entry);
   if (!noRevive && !applyingLiveTabsFrame && canvasWriter.role() !== 'writer') {
     readerLocalTabs.add(id);
@@ -1728,12 +1742,12 @@ const FILE_REFRESH_COOLDOWN = 2000;
  *  时放行，绝不显示陈旧内容）；本地页签 = absPath 原样（行为逐字节不变）。
  *  preload-pinned 的 path 与请求 path 同源（explorer 的应答认领按 msg.path）。 */
 function tabReadRequest(entry) {
-  if (entry.device && entry.filePath) return { path: entry.filePath, device: entry.device };
+    if (entry.device && entry.remotePath) return { path: entry.remotePath, device: entry.device };
   return { path: entry.absPath, device: undefined };
 }
 
 function scheduleFileRefresh(entry) {
-  if (!entry.absPath) return;
+  if (!entry.absPath && !entry.remotePath) return;
   if (isTabDirty(entry)) return;
   if (entry.paneEl?.dataset.sourceMode === '1' || entry.paneEl?.dataset.diffMode === '1') return;
   if (entry._refreshing) return;
@@ -1755,7 +1769,27 @@ function scheduleFileRefresh(entry) {
         // reopen the tab if it was closed while the request was in flight).
         detail: { path: req.path, pinned: entry.pinned !== false, refresh: true }
       }));
-      sendWs({ type: 'pop.readFile', path: req.path, device: req.device, sessionId: undefined });
+      if (req.device && entry.remotePath && ['markdown', 'image'].includes(entry.type)) {
+        // Remote pointer refresh is fetched by the viewer route on re-render; no pickup WS request.
+        entry._refreshing = false;
+        entry._lastRefreshAt = Date.now();
+        void (async () => {
+          const { authHeaders } = await import('./flowHelpers.js');
+          const response = await fetch(`/api/remote-file?device=${encodeURIComponent(req.device)}&path=${encodeURIComponent(req.path)}`, { headers: authHeaders(), credentials: 'same-origin', cache: 'no-store' });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const updated = entry.type === 'image' ? await response.blob() : await response.text();
+          if (updated instanceof Blob) {
+            const url = URL.createObjectURL(updated);
+            if (entry.paneEl._remotePointerObjectUrls) for (const old of entry.paneEl._remotePointerObjectUrls) URL.revokeObjectURL(old);
+            entry.paneEl._remotePointerObjectUrls = new Set([url]);
+            const img = entry.paneEl.querySelector('img');
+            if (img) img.src = url;
+          } else {
+            const viewer = await importFileViewers();
+            await viewer.renderFile(entry.paneEl, { itemType: 'markdown', content: updated, device: req.device, remotePath: req.path, fileName: entry.title, readOnly: true });
+          }
+        })().catch(error => window.__showToast?.(`远端刷新失败：${error.message}`, 'error'));
+      } else sendWs({ type: 'pop.readFile', path: req.path, device: req.device, sessionId: undefined });
     });
   }, FILE_REFRESH_DEBOUNCE);
 }
@@ -2232,11 +2266,11 @@ export function activeCanvasPane() {
 /** Tab entry accessor (canvas ask mode 批 2026-10-28：ask dock 以 absPath 建
  *  每文件独立 session 的只读面；外部模块禁直读 tabs Map）。
  *  @param {string} id
- *  @returns {{id: string, title: string, absPath: string|null, filePath: string|null, paneEl: HTMLElement|null}|null} */
+ *  @returns {{id: string, title: string, absPath: string|null, filePath: string|null, paneEl: HTMLElement|null, device?: string}|null} */
 export function canvasTabEntry(id) {
   const e = tabs.get(id);
   if (!e) return null;
-  return { id: e.id, title: e.title, absPath: e.absPath || null, filePath: e.filePath || null, paneEl: e.paneEl || null };
+  return { id: e.id, title: e.title, absPath: e.absPath || null, filePath: e.filePath || null, paneEl: e.paneEl || null, ...(e.device ? { device: e.device } : {}) };
 }
 
 /** Active tab entry accessor（同上，切卡即切该文件会话的读数单点）。 */
@@ -2547,7 +2581,7 @@ const explicitOpenRequests = new Map();
  */
 export async function openWorkspaceItem(item) {
   let { id } = item;
-  const { itemType, title, content, absPath, size, pinned, anchor, warnings, stream, mtimeMs, readOnly, manual, refSourceTab } = item;
+  const { itemType, title, content, absPath, size, pinned, anchor, warnings, stream, mtimeMs, readOnly, manual, refSourceTab, device, remotePath } = item;
   if (!id) return;
   // 认领归一化：bgClaimedId 非空 = 本次应答属于某次后台打开（error 腿收签用）。
   // 条件只挡 item.background（popFile 推送腿已经后台，无需认领）；**不挡
@@ -2556,7 +2590,7 @@ export async function openWorkspaceItem(item) {
   // 应答必须照样认领（认领账键命中才动作，广播帧键不命中 = 零变化）。
   let bgClaimedId = '';
   if (!item.background) {
-    const claimKey = absPath || item.path || '';
+    const claimKey = remotePath || absPath || item.path || '';
     const bgId = (claimKey && backgroundOpenRequests.get(claimKey)) || backgroundOpenRequests.get(id) || '';
     if (bgId) {
       backgroundOpenRequests.delete(claimKey);
@@ -2572,14 +2606,14 @@ export async function openWorkspaceItem(item) {
     }
   }
   const itemDevice = item.fileContentDevice || item.device || '';
-  const itemKey = absPath ? canonicalFileKey(absPath, itemDevice) : '';
+  const itemKey = remotePath ? `remote:${itemDevice}\0${remotePath}` : (absPath ? canonicalFileKey(absPath, itemDevice) : '');
 
   // #910 追补（2026-10-27）：readFile 恢复管线（sendFileRestoreRequests）的
   // 应答在此认领「恢复来历」——发请求前登记进 requestedFilePaths，这里一次性
   // 消费。恢复腿 ⇒ noRevive：命中生效墓碑拒开、不落重开账。explorer 双击 /
   // Pop 卡 / 引用跳转等显式打开无标记，语义不变。骨架错误腿（下方 error
   // 分支）同受此闸：恢复一个「文件不可读」骨架也是复活。
-  const viaRestore = item.viaRestore || requestedFilePaths.delete(absPath) || (itemKey && requestedFilePaths.delete(itemKey)) || requestedFilePaths.delete(item.path);
+  const viaRestore = item.viaRestore || (absPath && requestedFilePaths.delete(absPath)) || (itemKey && requestedFilePaths.delete(itemKey)) || requestedFilePaths.delete(item.path);
 
   // BEGIN BROWSER TAKEOVER VIEWER GLUE
   if (itemType === 'browser-takeover' || itemType === 'browser-watch') {
@@ -2622,8 +2656,11 @@ export async function openWorkspaceItem(item) {
 
   // F3 (2026-08-30 作者裁定 + 方案 §8.4 F3): readFile 失败的「文件不可读」骨架标签。
   if (item.error) {
-    if (absPath && !tabs.has(id)) {
-      const existing = findTabByFileIdentity(absPath, itemDevice);
+  if (remotePath && !tabs.has(id)) {
+    const existing = [...tabs.values()].find(tab => tab.device === itemDevice && tab.remotePath === remotePath);
+    if (existing) id = existing.id;
+  } else if (absPath && !tabs.has(id)) {
+    const existing = findTabByFileIdentity(absPath, itemDevice);
       if (existing && (!viaRestore || existing._lazyState === 'loading')) { id = existing.id; }
     }
     // 已有该路径标签（后台刷新失败）→ 保留原内容，不覆盖成错误提示。
@@ -2666,7 +2703,7 @@ export async function openWorkspaceItem(item) {
       return;
     }
     const placeholderTitle = title || (absPath ? absPath.split(/[\\/]/).pop() : id);
-    const entry = openTab(id, placeholderTitle, { type: 'code', pinned: !!pinned, absPath: absPath || id, device: itemDevice, noRevive: viaRestore });
+    const entry = openTab(id, placeholderTitle, { type: 'code', pinned: !!pinned, absPath: absPath || null, device: itemDevice, remotePath, noRevive: viaRestore });
     if (!entry) return;
     renderFilePlaceholder(entry.paneEl, item.error, absPath || id);
     entry._lastRefreshAt = Date.now();
@@ -2703,9 +2740,10 @@ export async function openWorkspaceItem(item) {
     // 跨机 Pop 批（2026-11-29）：应答帧带来源身份（远端引用件）⇒ 页签账面同步
     // ——后续刷新（tabReadRequest）/存档按来源腿回到来源设备重验授权与新鲜度；
     // 本地件两键缺省 = 零动作。
-    if (item.device && item.path) {
+    if (item.device && (item.remotePath || item.path)) {
       entry.device = item.device;
-      entry.filePath = item.path;
+      entry.remotePath = item.remotePath || item.path;
+      entry.filePath = entry.remotePath;
     }
     // canvas-reg 批（2026-12-01）：**任何成功应答到达 loading 签都必须退加载态**。
     // 改前闸在 `viaRestore` 上——非恢复来历的成功应答（路径别名 dedupe 落进
@@ -2726,8 +2764,8 @@ export async function openWorkspaceItem(item) {
       for (const node of [...entry.paneEl.childNodes]) {
         if (node.nodeType === Node.TEXT_NODE) node.remove();
       }
-      /** @type {import('./utils.js').ViewerContext & {stream?: any, mtimeMs?: number, readOnly?: boolean}} */
-      const restoreRenderCtx = { itemType, content, absPath, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor, warnings, stream, mtimeMs, readOnly };
+      /** @type {import('./utils.js').ViewerContext & {stream?: any, mtimeMs?: number, readOnly?: boolean, remoteSaveDisabled?: boolean}} */
+      const restoreRenderCtx = { itemType, content, absPath, device: item.device || '', remotePath: item.remotePath || '', objectUrl: item.objectUrl || null, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor, warnings, stream, mtimeMs, readOnly, remoteSaveDisabled: !!(item.device && item.remotePath) };
       await renderFile(entry.paneEl, restoreRenderCtx);
       if (tabs.get(id) !== entry) return;
       entry._lazyState = 'loaded';
@@ -2813,7 +2851,7 @@ export async function openWorkspaceItem(item) {
         const viewer = await importFileViewers();
         if (!viewer) { renderFilePlaceholder(entry.paneEl, t('canvas.unreadableHint'), absPath || id); return; }
         const { renderFile } = viewer;
-        await renderFile(entry.paneEl, { itemType, content, absPath, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor: anchor || stash, warnings });
+        await renderFile(entry.paneEl, { itemType, content, absPath, device: item.device || '', remotePath: item.remotePath || '', fileName: title, size, path: item.path, rootPath: item.rootPath, anchor: anchor || stash, warnings, readOnly: !!item.remotePath, remoteSaveDisabled: !!item.remotePath });
         notifyCardUpdate(id);   // UI 批⑧：独立窗内容同步（卡窗重读文件）
       }
     }
@@ -2950,11 +2988,11 @@ export async function openWorkspaceItem(item) {
   // F5 返回原文档：来源升格 pinned 必须发生在下方两处预览顶替逻辑之前（此块 +
   // openTab 内）——来源若还是 preview 形态，会在这一步被顶替掉（返回钮永远
   // 无从谈起）。引用跳转是明确的导航意图，来源必须保活。
-  const newStashSrc = absPath ? pendingRefSources.get(absPath) : undefined;
-  if (absPath) pendingRefSources.delete(absPath);
-  const newSrcWanted = refSourceTab || newStashSrc;
+  const newStashSrc = !remotePath && absPath ? pendingRefSources.get(absPath) : undefined;
+  if (!remotePath && absPath) pendingRefSources.delete(absPath);
+  const newSrcWanted = remotePath ? undefined : (refSourceTab || newStashSrc);
   if (newSrcWanted && newSrcWanted !== id && tabs.has(newSrcWanted)) pinTab(newSrcWanted);
-  const itemPreviewKey = previewKeyOf(itemType, absPath);
+  const itemPreviewKey = previewKeyOf(itemType, remotePath ? `device:${itemDevice}:${remotePath}` : absPath);
   const oldPreviewId = previewTabs.get(itemPreviewKey);
   if (!pinned && oldPreviewId && oldPreviewId !== id) {
     const oldEntry = tabs.get(oldPreviewId);
@@ -2972,8 +3010,11 @@ export async function openWorkspaceItem(item) {
   }
 
   const entry = openTab(id, title || id, {
-    type: itemType, pinned: !!pinned, absPath: absPath, device: itemDevice,
-    rootPath: item.rootPath || null, filePath: item.path || null,
+    type: itemType, pinned: !!pinned, absPath: absPath || null, device: itemDevice,
+    remotePath: remotePath || null,
+    remoteSaveDisabled: !!(itemDevice && remotePath),
+    rootPath: item.rootPath || null, filePath: item.path || remotePath || null,
+    objectUrl: item.objectUrl || null,
     noRevive: viaRestore, // #910 追补：readFile 恢复管线应答不是重开意图
   });
   if (!entry) return;
@@ -3016,8 +3057,8 @@ export async function openWorkspaceItem(item) {
   const { renderFile } = viewer;
   // #303 C3: consume a stashed reference-jump anchor (empty-content open) or
   // one carried directly on the item, and hand it to the viewer.
-  const stashAnchor = absPath ? pendingRefAnchors.get(absPath) : undefined;
-  if (absPath) pendingRefAnchors.delete(absPath);
+  const stashAnchor = !remotePath && absPath ? pendingRefAnchors.get(absPath) : undefined;
+  if (!remotePath && absPath) pendingRefAnchors.delete(absPath);
   const renderAnchor = anchor || stashAnchor;
   // `objectUrl` is the blob-URL byte leg imgfix added to the render context
   // (consumed by viewers/{image,pdf,docx,xlsx,pptx,epub}.js as `objectUrl ||
@@ -3026,8 +3067,9 @@ export async function openWorkspaceItem(item) {
   // locally — typed only, the object passed to renderFile is unchanged.
   // `stream`/`mtimeMs` are the text-stream descriptor fields (卡 §三.4): also
   // widened here for the same reason — the viewer reads them, nothing else changes.
-  /** @type {import('./utils.js').ViewerContext & {objectUrl?: string, stream?: any, mtimeMs?: number, readOnly?: boolean}} */
-  const renderCtx = { itemType, content, absPath, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor: renderAnchor, warnings, objectUrl: item.objectUrl, stream: item.stream || null, mtimeMs: item.mtimeMs || 0, readOnly: readOnly === true };
+  /** @type {import('./utils.js').ViewerContext & {objectUrl?: string, stream?: any, mtimeMs?: number, readOnly?: boolean, remoteSaveDisabled?: boolean}} */
+  const renderCtx = { itemType, content, absPath, device: itemDevice, remotePath: remotePath || '', objectUrl: entry.objectUrl || item.objectUrl || null, fileName: title, size, path: item.path, rootPath: item.rootPath, anchor: renderAnchor, warnings, stream, mtimeMs: item.mtimeMs || 0, readOnly: readOnly === true, remoteSaveDisabled: !!(itemDevice && remotePath) };
+  if (itemDevice && remotePath) renderCtx.readOnly = true;
   await renderFile(pane, renderCtx);
   attachReadingPosition(entry);
   entry._lastRefreshAt = Date.now();  // just rendered — don't immediately re-fetch
