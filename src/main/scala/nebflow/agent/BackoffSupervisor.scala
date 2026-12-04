@@ -1801,7 +1801,17 @@ object BackoffSupervisor:
           handoff0 = nebflow.core.ResumeHandoff.plan(
             recoveredMessages,
             nebflow.core.ResumeHandoff.Cause.Crash,
-            legacyText = nudgeText
+            // 空烧续推腿：nudge 是本轮**指令**（`instruction`），不是「普通中断」的回落文案。
+            // 理由（门禁修稳 #4022 实证）：空烧现场的历史末尾是 thinking-only 助手消息，
+            // `rollbackToNormalBoundary` 把这种「无文本无工具」的尾轮判为 incomplete 并剥掉，
+            // 剥完停在 User 边界；而 `plan` 的回落分支在「停在 User 边界」时刻意把
+            // legacyText 抑制成空注入（ResumeHandoffSpec A1 钉死：重启提示不污染 User 边界），
+            // 续推于是只发 ResumeFromBoundary——模型完全不知道自己上一轮空烧，nudge 丢失。
+            // 空烧 nudge 必须随行（它就是「你上一轮没产出，继续干」这条指令），故走 instruction。
+            // 崩溃腿保持 legacyText 逐字不变（RecoveryRollbackIntegrationSpec 钉「crash 提示
+            // 不进 User 边界」）。
+            instruction = if trigger == "empty-completion" then nudgeText else "",
+            legacyText = if trigger == "empty-completion" then "" else nudgeText
           )
           handoff <- nebflow.core.ResumeHandoff.resolveAskHost(subagentId, handoff0)
           _ <- IO(nebflow.core.ResumeHandoff.logPlan(subagentId, handoff, nebflow.core.ResumeHandoff.Cause.Crash))
