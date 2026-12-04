@@ -141,6 +141,34 @@ class FlowStructureSpec extends FunSuite:
     assertEquals(FlowStructure.inDegrees(f).getOrElse("j", 0), 2)
     assertEquals(FlowStructure.joinNodes(f), Set("j"))
 
+  test("reachFrom(expandStart): a fan branch that is itself a join still walks downstream (arming target)"):
+    // 门禁修稳 #4022：循环回边（j --revise--> fan）把扇出分支的静态入度顶到 2，
+    // 使 r1/r2 也进 joins。执行器的屏障装配必须从「站在该节点上的行走者」视角取
+    // **严格下游**的收敛点；旧语义在 start ∈ stopAt 时一步就停，装出来的是 r1/r2
+    // 自己（BarrierSpec B2 实证 armed r1=1, r2=1），于是 j 没等齐分支就并发触发两次。
+    val f = flowOf(
+      "p" -> FlowNode("w", "$task", NodeRoute.Parallel(List("r1", "r2"))),
+      "r1" -> FlowNode("w", "t", goto("j")),
+      "r2" -> FlowNode("w", "t", goto("j")),
+      "j" -> FlowNode(
+        "w",
+        "t",
+        NodeRoute.Switch("$j.verdict", Map("pass" -> ret, "revise" -> NodeRoute.Parallel(List("r1", "r2"))))
+      )
+    )
+    val joins = FlowStructure.joinNodes(f)
+    assertEquals(joins, Set("r1", "r2", "j"), "loop back-edge pushes the fan branches to in-degree 2")
+    assertEquals(
+      FlowStructure.reachFrom(f, "r1", joins)._1.filter(joins.contains),
+      Set("r1"),
+      "loader/validation intent unchanged: a branch that IS a join has already converged at its own start"
+    )
+    assertEquals(
+      FlowStructure.reachFrom(f, "r1", joins, expandStart = true)._1.filter(j => joins.contains(j) && j != "r1"),
+      Set("j"),
+      "barrier arming must target the real convergence node, not the branch itself"
+    )
+
   test("displayEdges expands parallel fans and switch-case parallel values"):
     val f = flowOf(
       "p" -> FlowNode("w", "$task", NodeRoute.Parallel(List("r1", "r2"))),

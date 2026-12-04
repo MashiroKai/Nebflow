@@ -69,8 +69,24 @@ object FlowStructure:
    * Forward reachability from `start`, NOT expanding through `stopAt` nodes
    * (they count as reached but their successors are not explored). Returns
    * (reached node ids ∪ stopAt hits, whether $return is reachable).
+   *
+   * @param expandStart true = explore `start`'s successors even when `start`
+   *   itself is in `stopAt`. Loader/validation callers keep the default (a
+   *   branch that IS a join has already converged at its own start, so its
+   *   successors are irrelevant to "converges before $return"). The executor's
+   *   barrier arming needs the opposite: a walker *standing on* a join still
+   *   travels onward, so the barrier it must arrive at is strictly downstream
+   *   (门禁修稳 #4022：loop back-edges make fan branches in-degree ≥ 2, which
+   *   silently armed r1/r2 instead of the real convergence node — the second
+   *   `verify` then fired concurrently with the first and both raced on the
+   *   same session state).
    */
-  def reachFrom(flow: FlowDagDef, start: String, stopAt: Set[String]): (Set[String], Boolean) =
+  def reachFrom(
+    flow: FlowDagDef,
+    start: String,
+    stopAt: Set[String],
+    expandStart: Boolean = false
+  ): (Set[String], Boolean) =
     val succ: Map[String, List[String]] =
       analysisEdges(flow).groupBy(_._1).view.mapValues(_.map(_._2).distinct).toMap
     def go(frontier: List[String], seen: Set[String], foundReturn: Boolean): (Set[String], Boolean) =
@@ -81,7 +97,8 @@ object FlowStructure:
           else if seen.contains(next) then go(rest, seen, foundReturn)
           else if stopAt.contains(next) then go(rest, seen + next, foundReturn)
           else go(succ.getOrElse(next, Nil) ++ rest, seen + next, foundReturn)
-    go(start :: Nil, Set.empty, false)
+    if expandStart && stopAt.contains(start) then go(succ.getOrElse(start, Nil), Set(start), false)
+    else go(start :: Nil, Set.empty, false)
 
   /** Static AND dynamic parallel routes declared anywhere (with owner node). */
   def parallelRoutes(flow: FlowDagDef): List[(String, Parallel | ParallelDynamic)] =

@@ -189,9 +189,13 @@ object FlowDagExecutor:
     // another join — i.e. the joins a walker from that node is expected to
     // arrive at. Arms barriers when a parallel fan fires; settles them when
     // a collect-mode branch dies before arriving.
+    // expandStart：从节点 n 出发的行走者即使 n 本身也是 join（循环回边把扇出分支
+    // 的静态入度顶到 ≥2 的情形，门禁修稳 #4022 实证 B2），也必须继续展开——
+    // 该行走者要抵达的是**严格下游**的收敛点，而不是自己。过滤 `j != n` 是同一
+    // 语义的另一半：自收敛不计入自己的屏障。
     val expectedJoins: Map[String, Set[String]] =
       flow.nodes.keys
-        .map(n => n -> FlowStructure.reachFrom(flow, n, joins)._1.filter(joins.contains))
+        .map(n => n -> FlowStructure.reachFrom(flow, n, joins, expandStart = true)._1.filter(j => joins.contains(j) && j != n))
         .toMap
 
     /**
