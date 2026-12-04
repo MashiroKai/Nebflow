@@ -805,4 +805,157 @@ class PromptSectionsSpec extends munit.FunSuite:
   // 系统提示词面的常驻兜底段不再是权威（防双权威分叉）。本文件原「order-360 段长门
   // + wrap-up 铁律」用例随之移除；权威面协议文法由 NodeEngineContract 相关 spec 判定。
 
+  // ── #4017 Slice 3 (4a + 继承规则)：确定性 # Environment 渲染与红线验收 ──
+
+  test("# Environment renders Windows path convention and target facts"):
+    withIsolatedDataRoot {
+      val winBinding = nebflow.shared.project.ProjectBinding(
+        project = "stand",
+        deviceId = "self",
+        deviceName = "DESKTOP-SPE3UDA",
+        projectRoot = "D:\\stand\\stand",
+        environment = nebflow.shared.project.TargetEnvironment(
+          deviceName = "DESKTOP-SPE3UDA",
+          platform = "windows",
+          os = Some("Windows 11 10.0"),
+          shell = Some("bash")
+        )
+      )
+      val blocks = buildConditionalBlocks(
+        PromptContext(
+          projectBinding = Some(winBinding),
+          projectRoot = Some("D:\\stand\\stand"),
+          sessionCwd = Some("D:\\stand\\stand")
+        )
+      )
+      assert(blocks.contains("# Environment"), blocks)
+      assert(blocks.contains("- Device: DESKTOP-SPE3UDA"), blocks)
+      assert(blocks.contains("- Platform: windows"), blocks)
+      assert(blocks.contains("- Project root: D:\\stand\\stand"), blocks)
+      assert(blocks.contains("用 `D:\\a\\b` 或 `D:/a/b`，不要用 `/d/a/b`"), blocks)
+    }
+
+  test("# Environment for unmeasured remote device marks fields unmeasured and never falls back to host"):
+    withIsolatedDataRoot {
+      val blocks = buildConditionalBlocks(
+        PromptContext(
+          sessionDevice = Some("RemoteUnknownBox"),
+          projectRoot = Some("/srv/app")
+        )
+      )
+      assert(blocks.contains("- Device: RemoteUnknownBox"), blocks)
+      assert(blocks.contains("- Platform: 未测量 (not measured yet)"), blocks)
+      assert(blocks.contains("- OS: 未测量 (not measured yet)"), blocks)
+      assert(blocks.contains("- Shell: 未测量 (not measured yet)"), blocks)
+      assert(blocks.contains("未测量 (not measured yet — verify target OS before assuming path syntax)"), blocks)
+      assert(!blocks.contains("Windows"), s"must not leak host Windows OS: $blocks")
+    }
+
+  test("# Environment overrides host dataRoot environment section when target context is present"):
+    withIsolatedDataRoot {
+      val envDir = PathUtil.dataRoot / "prompts" / "sections" / "environment"
+      os.makeDir.all(envDir)
+      os.write.over(envDir / "condition.json", """{"order": 100, "condition": "always"}""")
+      os.write.over(envDir / "prompt.md", "## Environment\n\nHOST_WINDOWS_LEAK D:\\host")
+      val macBinding = nebflow.shared.project.ProjectBinding(
+        project = "ios-app",
+        deviceId = "mac-1",
+        deviceName = "MacBook",
+        projectRoot = "/Users/kai/ios-app",
+        environment = nebflow.shared.project.TargetEnvironment(
+          deviceName = "MacBook",
+          platform = "macos",
+          os = Some("Darwin 24.0"),
+          shell = Some("bash 5.2")
+        )
+      )
+      val blocks = buildConditionalBlocks(PromptContext(projectBinding = Some(macBinding)))
+      assert(blocks.contains("- Platform: macos"), blocks)
+      assert(!blocks.contains("HOST_WINDOWS_LEAK"), blocks)
+      assert(!blocks.contains("D:\\"), blocks)
+    }
+
+  test("red-line 1: Windows parent -> macOS child recomputes # Environment without Windows drive letters"):
+    withIsolatedDataRoot {
+      val winParentCtx = PromptContext(
+        projectBinding = Some(
+          nebflow.shared.project.ProjectBinding(
+            project = "stand",
+            deviceId = "self",
+            deviceName = "DESKTOP-SPE3UDA",
+            projectRoot = "D:\\stand\\stand",
+            environment = nebflow.shared.project.TargetEnvironment(
+              deviceName = "DESKTOP-SPE3UDA",
+              platform = "windows",
+              os = Some("Windows 11"),
+              shell = Some("bash")
+            )
+          )
+        )
+      )
+      val macChildCtx = PromptContext(
+        projectBinding = Some(
+          nebflow.shared.project.ProjectBinding(
+            project = "ios-app",
+            deviceId = "mac-1",
+            deviceName = "MacBook",
+            projectRoot = "/Users/kai/ios-app",
+            environment = nebflow.shared.project.TargetEnvironment(
+              deviceName = "MacBook",
+              platform = "macos",
+              os = Some("Darwin 24.0"),
+              shell = Some("bash 5.2")
+            )
+          )
+        )
+      )
+      val parentEnv = envInfoSection(winParentCtx)
+      val childEnv = envInfoSection(macChildCtx)
+      assert(parentEnv.contains("D:\\stand\\stand"), parentEnv)
+      assert(childEnv.contains("- Platform: macos"), childEnv)
+      assert(childEnv.contains("`/` 开头的绝对路径，无盘符"), childEnv)
+      assert(!"[A-Za-z]:\\\\".r.findFirstIn(childEnv).isDefined, s"macOS child must not contain drive letters: $childEnv")
+      assert(!childEnv.contains("MINGW"), s"macOS child must not contain MINGW: $childEnv")
+    }
+
+  test("red-line 2: same device + same project child produces identical # Environment as parent"):
+    withIsolatedDataRoot {
+      val binding = nebflow.shared.project.ProjectBinding(
+        project = "stand",
+        deviceId = "self",
+        deviceName = "DESKTOP-SPE3UDA",
+        projectRoot = "D:\\stand\\stand",
+        environment = nebflow.shared.project.TargetEnvironment(
+          deviceName = "DESKTOP-SPE3UDA",
+          platform = "windows",
+          os = Some("Windows 11"),
+          shell = Some("bash")
+        )
+      )
+      val parentCtx = PromptContext(projectBinding = Some(binding), projectRoot = Some("D:\\stand\\stand"))
+      val childCtx = PromptContext(projectBinding = Some(binding), projectRoot = Some("D:\\stand\\stand"))
+      assertEquals(envInfoSection(childCtx), envInfoSection(parentCtx))
+      assertEquals(buildConditionalBlocks(childCtx), buildConditionalBlocks(parentCtx))
+    }
+
+  test("red-line 3: systemStable prompt assembly is byte-for-byte deterministic across normal turns"):
+    withIsolatedDataRoot {
+      val ctx = PromptContext(
+        isRootAgent = true,
+        mountedProjectsText = "- stand (DESKTOP-SPE3UDA · windows): D:\\stand\\stand",
+        targetEnvironment = Some(
+          nebflow.shared.project.TargetEnvironment(
+            deviceName = "DESKTOP-SPE3UDA",
+            platform = "windows",
+            os = Some("Windows 11"),
+            shell = Some("bash")
+          )
+        ),
+        sessionCwd = Some("D:\\stand\\stand")
+      )
+      val turn1 = assembleSystemPrompt("AGENT_BODY", buildConditionalBlocks(ctx))
+      val turn2 = assembleSystemPrompt("AGENT_BODY", buildConditionalBlocks(ctx))
+      assertEquals(turn1, turn2)
+    }
+
 end PromptSectionsSpec
