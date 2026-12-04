@@ -334,8 +334,8 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
 
 .bot-btn-primary {
   border: none;
-  background: var(--ds-accent);
-  color: var(--ds-ink-inverse);
+  background: var(--btn-ink-bg);
+  color: var(--btn-ink-ink);
   box-shadow: var(--btn-shadow);
 }
 
