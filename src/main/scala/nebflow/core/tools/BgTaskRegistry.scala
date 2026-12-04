@@ -314,6 +314,32 @@ object BgTaskRegistry:
    */
   def deviceOrigin(deviceName: String): (String, String) = ("device", deviceName)
 
+  private val snapshotRootRef = new java.util.concurrent.atomic.AtomicReference[Option[os.Path]](None)
+
+  /** 启用后台任务在途快照落盘（在 GatewayMain 消费完上一实例遗留快照后调用）。 */
+  def enableSnapshotPersistence(dataRoot: os.Path): Unit =
+    snapshotRootRef.set(Some(dataRoot))
+
+  private def persistSnapshotIfEnabled: IO[Unit] =
+    Option(snapshotRootRef.get()).flatten match
+      case None => IO.unit
+      case Some(root) =>
+        tasks.get.flatMap { m =>
+          val entries = m.values.toList.map { t =>
+            nebflow.core.RestartNotice.BgTaskSnapshotEntry(
+              jobId = t.jobId,
+              sessionId = t.sessionId,
+              rootSessionId = t.rootSessionId,
+              description = t.description,
+              kind = t.kind,
+              startedAtMs = t.startedAtMs,
+              persistent = t.persistent,
+              originLabel = t.originLabel
+            )
+          }
+          IO.blocking(nebflow.core.RestartNotice.writeBgTasksInFlight(root, entries)).attempt.void
+        }
+
   def register(
     jobId: String,
     sessionId: String,
@@ -349,10 +375,11 @@ object BgTaskRegistry:
         ownerMode = ownerMode,
         ownerName = ownerName
       ))
-    )
+    ) *> persistSnapshotIfEnabled
 
   def unregister(jobId: String): IO[Unit] =
-    tasks.update(_ - jobId) *> unreadEscalations.update(_ - jobId) *> completeWaiters(Seq(jobId))
+    tasks.update(_ - jobId) *> unreadEscalations.update(_ - jobId) *> completeWaiters(Seq(jobId)) *>
+      persistSnapshotIfEnabled
 
   /**
    * 全表快照（P1 BgLifecycleReconciler 扫描面；只读零副作用——每拍一次全表读，
@@ -394,7 +421,7 @@ object BgTaskRegistry:
           val removed = m.get(jobId)
           (m - jobId, removed)
         }
-        .flatTap(_ => completeWaiters(Seq(jobId)))
+        .flatTap(_ => completeWaiters(Seq(jobId)) *> persistSnapshotIfEnabled)
 
   /**
    * awaited 去重的**写缝**（bash overhaul T2 契约；唯一生产调用点 =
@@ -438,7 +465,7 @@ object BgTaskRegistry:
           }
           .flatTap { removed =>
             val ids = removed.map(_.jobId).toSet
-            unreadEscalations.update(_ -- ids) *> completeWaiters(ids)
+            unreadEscalations.update(_ -- ids) *> completeWaiters(ids) *> persistSnapshotIfEnabled
           }
 
   // ── 健康轨数据面（P0 面板投影批 · 设计稿 20261030_background-task-lifecycle §3.4）──

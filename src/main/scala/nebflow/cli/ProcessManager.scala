@@ -86,7 +86,7 @@ object ProcessManager:
 
   // ── hardened stop (phase 2 daemon plan §3.2) ───────────────────────────
 
-  final case class StopOptions(force: Boolean = false, tree: Boolean = false)
+  final case class StopOptions(force: Boolean = false, tree: Boolean = false, cause: String = "manual-stop")
 
   /**
    * Injection face for the stop specs (R2-8): every OS-touching probe is a
@@ -133,7 +133,9 @@ object ProcessManager:
      * 「打不开（多半提权实例）」与「真死」。生产默认 = [[ProcessManager.pidExistence]]；
      * spec 注入即零真实进程依赖。
      */
-    pidExists: Long => PidExistence = ProcessManager.pidExistence
+    pidExists: Long => PidExistence = ProcessManager.pidExistence,
+    writeShutdownMarker: String => Unit = cause =>
+      nebflow.core.RestartNotice.writeShutdownMarker(nebflow.core.PathUtil.dataRoot, "cli-stop", cause)
   )
 
   /**
@@ -673,6 +675,7 @@ object ProcessManager:
             // Restart/update safety: never escalate a graceful stop to SIGKILL.
             // A draining child may be doing user work; preserve the running service
             // and fail closed if it does not exit within the grace window.
+            deps.writeShutdownMarker(opts.cause)
             targets.foreach(deps.destroy)
             val gracefulDied = waitUntil(deps, pid, deps.graceTimeoutMs)
             if !gracefulDied then StopOutcome.Failed(s"process $pid did not exit after graceful stop; left running")
