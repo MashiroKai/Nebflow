@@ -86,14 +86,24 @@ try {
   await page.keyboard.press('Enter');
   assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
   assert.ok(await page.locator('#btn-migration-export').isVisible());
+  await page.keyboard.press('Enter');
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+  assert.ok(await page.locator('#migration-disclosure-body').isHidden());
+
+  // Re-expand and blur focus so screenshot reflects resting state without focus ring
+  await disclosure.focus();
+  await page.keyboard.press('Enter');
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
+  await settle(page, 250);
 
   const exportCls = await page.locator('#btn-migration-export').getAttribute('class');
   assert.ok(exportCls && exportCls.includes('cfg-btn') && exportCls.includes('set-btn') && !exportCls.includes('cfg-btn-primary'), 'uses uniform settings action button');
 
   await page.evaluate(() => {
-    const sc = document.getElementById('settings-content');
-    const kw = document.getElementById('keep-warm-status');
-    if (sc && kw) sc.scrollTop = Math.max(0, kw.offsetTop - 90);
+    const el = document.querySelector('[data-panel-group="migration"]');
+    if (el) el.scrollIntoView({ block: 'center' });
   });
   await settle(page, 200);
   await page.screenshot({ path: process.env.MIGRATION_DESKTOP_SHOT || `${SHOT_DIR}/after-desktop-light.png`, fullPage: true });
@@ -101,10 +111,6 @@ try {
   const fullPanelText = await page.locator('#migration-disclosure-body').innerText();
   assert.ok(fullPanelText.includes('导出迁移包') && fullPanelText.includes('导入迁移包') && fullPanelText.includes('预览导出清单'));
   assert.ok(!/[甲乙丙]/.test(fullPanelText), 'visible migration panel has no tier labels');
-
-  await page.keyboard.press('Enter');
-  assert.ok(await page.locator('#migration-disclosure-body').isHidden());
-  await page.keyboard.press('Enter');
 
   await page.click('#btn-migration-preview');
   const offText = await page.locator('#mig-preview-body').innerText();
@@ -125,12 +131,14 @@ try {
     await settle(sv.page, 400);
     await sv.page.locator('#migration-disclosure-toggle').focus();
     await sv.page.keyboard.press('Enter');
+    await sv.page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
     await settle(sv.page, 250);
     assert.ok(await sv.page.locator('#btn-migration-export').isVisible(), `${name} expanded body visible`);
     await sv.page.evaluate(() => {
-      const sc = document.getElementById('settings-content');
-      const kw = document.getElementById('keep-warm-status');
-      if (sc && kw) sc.scrollTop = Math.max(0, kw.offsetTop - 90);
+      const el = document.querySelector('[data-panel-group="migration"]');
+      if (el) el.scrollIntoView({ block: 'center' });
     });
     await settle(sv.page, 200);
     await sv.page.screenshot({ path: `${SHOT_DIR}/${name}.png`, fullPage: true });
