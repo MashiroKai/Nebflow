@@ -21,6 +21,7 @@ import { t } from './i18n.js';
 import { buildManageBar, bindManageActions, syncManageControls } from './managePanel.js';
 import { isErrorReason, errorTileText, errorIcon } from './errorRecovery.js';
 import { truncateMiddle, shouldFollowBottom, initScrollFollow, statusIcon } from './utils.js';
+import { nfIconHtml } from './iconButtons.js';
 import { cleanupCardIframes } from './cardRegistry.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层查看器铺满屏 + 左上返回（桌面零变化）。
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
@@ -144,20 +145,7 @@ const POPUP_CSS = `<style id="flow-agent-popup-css">
    <button>——下拉收编批 2026-11-07 键盘可达口径）。两条底线在这里一次写清：
    ① 元素复位（button 的 UA 边框/底色/字族不外泄成「第二套按钮脸」）；
    ② 键盘可见焦点环（--ds-focus-ring 单源，Tab 到必须看得见）。 */
-.flow-agent-close {
-  cursor: pointer; font-size: var(--ds-fs-title); line-height: var(--ds-lh-tight);
-  opacity: 0.7; transition: opacity var(--ds-dur-hover) var(--ds-ease-std);
-  padding: var(--ds-space-half) var(--ds-space-1); color: var(--ds-text);
-  z-index: 10;
-  flex: 0 0 auto;
-  border-radius: var(--ds-radius-badge);
-  /* 元素复位（button 形态时生效；div 形态下这几条空转） */
-  border: 0; background: transparent; font-family: var(--ds-font-ui);
-}
-.flow-agent-close:hover { opacity: 1; background: var(--ds-control-bg-hover); }
-.flow-agent-close:focus-visible {
-  outline: 2px solid var(--ds-focus-ring); outline-offset: 2px;
-}
+.flow-agent-close { z-index: 10; }
 /* Code copy buttons inside popup: shift left to avoid overlapping close button */
 .flow-agent-modal .code-copy-btn { right: 40px; }
 
@@ -307,6 +295,7 @@ const POPUP_CSS = `<style id="flow-agent-popup-css">
   margin-left: auto;
   display: flex; align-items: center; gap: var(--ds-space-2);
   flex-shrink: 0;
+  min-height: var(--set-btn-h);
 }
 /* 🔴 按钮形态统一批（2026-11-18 作者逐字：「包括后台智能体的恢复按钮也是」）——
    本块**几何整件上交设置页动作族**：两枚钮的标记挂 .cfg-btn.set-btn（配色 +
@@ -538,7 +527,7 @@ export function openStepPopup(stepId, nodeLabel, agentName, flowName, nodeSessio
         <span class="flow-agent-name">${esc(agentDisplayName(agentName || entry.meta.agentName || ''))}</span>
         <span class="flow-agent-subtitle">${esc(flowName || '')}</span>
         <span class="flow-agent-model" id="flow-agent-model"></span>
-        ${isMobileLayer() ? '' : '<div class="flow-agent-close" id="flow-agent-close">✕</div>'}
+        ${isMobileLayer() ? '' : `<div class="flow-agent-close ds-close-btn" id="flow-agent-close">${nfIconHtml('delete', 12)}</div>`}
       </div>
       <div class="flow-agent-footer" id="flow-agent-footer">
         <span class="fa-status-dot"></span>

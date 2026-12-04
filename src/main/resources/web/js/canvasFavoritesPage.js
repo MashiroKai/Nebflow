@@ -22,6 +22,7 @@ import {
 } from './canvasFavorites.js';
 import { favKind, presentTabs, filterFavorites, extOf, displayPath } from './canvasFavoritesCore.js';
 import { buildFieldShell } from './socialSearchCore.js';
+import { bindSearchCollapse } from './mobile/socialSearch.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 
 const PAGE_ID = 'canvas-fav-page';
@@ -121,12 +122,15 @@ function buildPage(onClose, onOpened) {
 
   // 搜索框。
   const search = document.createElement('div');
-  search.className = 'cfp-search';
+  search.className = 'cfp-search mh-search-dock';
   const input = document.createElement('input');
   input.type = 'text';
   input.autocomplete = 'off';
   input.className = 'cfp-search-input';
   const { shell } = buildFieldShell(input, { placeholder: t('canvas.favPage.search') });
+  shell.classList.add('mh-search-bar', 'nf-glass');
+  shell.setAttribute('aria-label', t('canvas.favPage.search'));
+  input.classList.add('mh-search-input');
   search.appendChild(shell);
   if (typeof lucide !== 'undefined') createIconsIn(search);
 
@@ -141,9 +145,17 @@ function buildPage(onClose, onOpened) {
   list.className = 'cfp-list';
   body.appendChild(list);
 
-  page.append(bar, search, tabs, body);
+  const pageBody = document.createElement('div');
+  pageBody.className = 'mobile-page-body cfp-page-body';
+  pageBody.append(search, tabs, body);
+  page.append(bar, pageBody);
 
   const state = { tab: '', query: '', shown: 0, items: [], gen: 0 };
+  const collapseDisposer = bindSearchCollapse({
+    section: page, dock: search, bar: shell, input, scrollSource: () => body,
+    hasQuery: () => !!state.query,
+  });
+  input.addEventListener('focus', () => { if (state.query) search.classList.add('has-query'); });
 
   function paintTabs() {
     const present = presentTabs(loadFavorites());
@@ -278,13 +290,14 @@ function buildPage(onClose, onOpened) {
 
   input.addEventListener('input', () => {
     state.query = input.value;
+    search.classList.toggle('has-query', !!state.query);
     paintList();
   });
 
   paintTabs();
   paintList();
   const dispose = onFavoritesChange(() => { paintTabs(); paintList(); });
-  return { el: page, dispose };
+  return { el: page, dispose: () => { dispose(); collapseDisposer(); } };
 }
 
 /** Desktop sidebar keeps its own instance; the mobile Workbench retains the page route. */
@@ -323,6 +336,7 @@ export function openFavoritesPage(opts = {}) {
   if (current) return;
   const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const built = buildPage(() => closeFavoritesPage(), opts.onOpened);
+  built.el.classList.add('mobile-page', 'live');
   built.el.tabIndex = -1;
   built.el.style.outline = 'none';
   document.body.appendChild(built.el);

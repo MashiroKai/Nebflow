@@ -74,8 +74,7 @@
   min-width: 12px;
   text-align: right;
 }
-.todo-create-btn,
-.todo-close-btn {
+.todo-create-btn {
   width: 24px;
   height: 24px;
   display: flex;
@@ -89,15 +88,13 @@
   transition: background 0.15s, color 0.15s;
 }
 @media (hover: hover) {
-  .todo-create-btn:hover,
-  .todo-close-btn:hover {
+  .todo-create-btn:hover {
     background: var(--glass-control-bg-hover);
     color: var(--color-frame-text);
   }
 }
 
-.todo-create-btn svg,
-.todo-close-btn svg {
+.todo-create-btn svg {
   width: 14px;
   height: 14px;
 }

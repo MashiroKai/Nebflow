@@ -15,6 +15,7 @@
 // CSS handles all transitions via flex-basis.
 
 import { requestFile, closeFileReadTab, hasPopFileRead, isManagedKey } from './fileReadFlight.js';
+import { nfIconHtml } from './iconButtons.js';
 // 画布钉宽查询（panel-width-reset 批 2026-12-01）：窗口 resize 守卫改问 colResizer
 // 「画布是否用户钉宽」——钉在 documentElement 的 --canvas-width 上且 inline flex 被
 // 显式清空，旧守卫只认 inline flex，永不命中 ⇒ 每次合成 resize（社交切换的 header
@@ -1496,7 +1497,7 @@ export function openTab(id, title, opts = {}) {
      （批②三件套：✕/标题/堆叠视角钮，syncHeaderActions）+ 环卡卡头
      （.deck-card-pop）。 */
   const closeHtml = closable
-    ? `<button class="canvas-tab-close canvas-button" title="${t('canvas.closeTab')}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>`
+    ? `<button class="canvas-tab-close ds-close-btn canvas-button" title="${t('canvas.closeTab')}">${nfIconHtml('delete', 12)}</button>`
     : '';
   tab.innerHTML = `<span class="canvas-tab-label">${title}</span>${closeHtml}`;
 
@@ -3592,8 +3593,7 @@ export function updateBrowserTabMeta(id, { title, buStatus } = {}) {
 const CARD_POP_SVG =
   '<svg class="pop-ic-pop" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>' +
   '<svg class="pop-ic-merge" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><path d="M14 10 21 3"/><path d="M3 21l7-7"/></svg>';
-const HEAD_CLOSE_SVG =
-  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+const HEAD_CLOSE_SVG = nfIconHtml('delete', 12);
 /* 件1：卡头独立窗钮的图标用 **namespace SVG 构建**（createElementNS，零裸 innerHTML
    —— component-contract R5；字形与 CARD_POP_SVG 逐形同源：独立 ⧉ / 合并 ⇲ 两形
    共挂一键，靠 .pop-ic-pop / .pop-ic-merge 类切换显隐，CSS 单源在 split.css）。 */

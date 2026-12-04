@@ -188,12 +188,18 @@ export function createVirtualList(container) {
 
     internalMutating = true;
     try {
+      // 若非贴底锚定且有滚动偏移，记录首个仍在窗口内的锚点行位置，防止 topSpacer 高度变化引起可见内容跳动
+      const anchorItem = (!anchorBottom && container.scrollTop > 0)
+        ? items.slice(Math.max(prevStart, nextStart), Math.min(prevEnd, nextEnd) + 1).find((it) => it && it.el.isConnected)
+        : null;
+      const prevAnchorTop = anchorItem ? anchorItem.el.getBoundingClientRect().top : null;
+
       if (needsUpdate) {
         // 先读取即将卸载节点的高度（避免先写 spacer 再读 offsetHeight 触发强制同步回流）
         for (let i = 0; i < items.length; i++) {
           if (i >= nextStart && i <= nextEnd) continue;
           const it = items[i];
-          if (it.el.parentNode === container && !it.pinned && it.height === DEFAULT_ROW_HEIGHT) {
+          if (it.el.parentNode === container && !it.pinned) {
             const h = it.el.offsetHeight;
             if (h > 0) it.height = h;
           }
@@ -217,15 +223,29 @@ export function createVirtualList(container) {
           }
           cursor = it.el;
         }
-        if (bottomSpacer.previousElementSibling !== cursor && container.lastElementChild !== bottomSpacer) {
-          container.appendChild(bottomSpacer);
+        if (cursor.nextElementSibling !== bottomSpacer) {
+          cursor.after(bottomSpacer);
         }
         windowStart = nextStart;
         windowEnd = nextEnd;
       }
 
       topSpacer.style.height = `${sumHeight(0, nextStart)}px`;
-      bottomSpacer.style.height = `${sumHeight(nextEnd + 1, items.length)}px`;
+      let bottomH = 0;
+      for (let i = nextEnd + 1; i < items.length; i++) {
+        if (items[i].el.parentNode !== container) {
+          bottomH += items[i].height || DEFAULT_ROW_HEIGHT;
+        }
+      }
+      bottomSpacer.style.height = `${bottomH}px`;
+
+      if (prevAnchorTop !== null && anchorItem && anchorItem.el.isConnected) {
+        const newAnchorTop = anchorItem.el.getBoundingClientRect().top;
+        const delta = newAnchorTop - prevAnchorTop;
+        if (Math.abs(delta) > 0.5) {
+          container.scrollTop += delta;
+        }
+      }
 
       // 异步测量当前已挂载行真实高度，放到独立定时器中避免与 rAF 帧渲染叠出长任务
       setTimeout(() => {
@@ -253,20 +273,26 @@ export function createVirtualList(container) {
   // 监听实时流式追加的新节点，纳入 items 末尾并保持 bottomSpacer 在末位
   const childObserver = new MutationObserver((mutations) => {
     if (internalMutating) return;
-    let addedAny = false;
+    let addedCount = 0;
+    let addedH = 0;
     for (const m of mutations) {
       for (const n of m.addedNodes) {
         if (!(n instanceof HTMLElement)) continue;
         if (n === historyBar || n === topSpacer || n === bottomSpacer) continue;
         if (items.some((it) => it.el === n)) continue;
-        items.push({ el: n, height: n.offsetHeight || DEFAULT_ROW_HEIGHT, pinned: true });
-        addedAny = true;
+        const h = n.offsetHeight || DEFAULT_ROW_HEIGHT;
+        items.push({ el: n, height: h, pinned: true });
+        addedCount++;
+        addedH += h;
       }
     }
-    if (addedAny) {
+    if (addedCount > 0) {
+      // 仅当追加前用户处于贴底态时才贴底锚定；上翻看历史时绝不把视口拽回底部
+      const distBefore = container.scrollHeight - addedH - container.scrollTop - container.clientHeight;
+      const atBottom = distBefore < 80;
       // 取消较老行的 pinned 标记，只保留最后 2 行为 pinned
       for (let i = 0; i < items.length - 2; i++) items[i].pinned = false;
-      reconcile({ anchorBottom: true });
+      reconcile({ anchorBottom: atBottom });
     }
   });
   childObserver.observe(container, { childList: true });

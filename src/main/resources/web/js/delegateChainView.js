@@ -16,6 +16,7 @@
 // 缺位 = stub/夹具态。flowAnim 零依赖（静态卡列表，无边飞行/轨道驱动）。
 
 import { openTab, getTabPane, closeTab } from './canvas.js';
+import { nfIconHtml } from './iconButtons.js';
 import { ensureFlowCss } from './flowCss.js';
 import { esc } from './flowHelpers.js';
 import { t } from './i18n.js';
@@ -575,14 +576,7 @@ const STRUCT_ARCHIVE_CSS = `
   font: 600 var(--ds-fs-hint)/1.6 -apple-system, BlinkMacSystemFont, sans-serif; letter-spacing: 0.02em;
   color: var(--color-text); padding: 0 var(--ds-space-1) var(--ds-space-2);
 }
-.delegate-archive-drawer-close {
-  margin-left: auto; flex-shrink: 0; width: 22px; height: 22px;
-  display: inline-flex; align-items: center; justify-content: center;
-  border: none; border-radius: var(--ds-radius-chip); background: transparent; color: var(--color-text-muted);
-  cursor: pointer;
-}
-.delegate-archive-drawer-close:hover { background: var(--color-frame-hover, rgba(128,128,128,0.12)); color: var(--color-text); }
-.delegate-archive-drawer-close svg { width: 12px; height: 12px; }
+.delegate-archive-drawer-close { margin-left: auto; }
 /* hidden 属性守卫：author display:flex 会压过 UA 的 [hidden]{display:none}。 */
 .delegate-archive-drawer[hidden] { display: none; }
 .delegate-archive-row {
@@ -695,9 +689,9 @@ export function attachStructureArchive(body) {
     head.appendChild(headText);
     const close = document.createElement('button');
     close.type = 'button';
-    close.className = 'delegate-archive-drawer-close';
+    close.className = 'delegate-archive-drawer-close ds-close-btn';
     close.setAttribute('aria-label', t('delegate.archive.drawerTitle'));
-    close.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+    close.innerHTML = nfIconHtml('delete', 12);
     close.addEventListener('click', () => {
       drawer.hidden = true;
       fab.classList.remove('active');

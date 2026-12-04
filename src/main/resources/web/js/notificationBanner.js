@@ -3,6 +3,7 @@
 // (which does state.dom.chat.innerHTML = '') does NOT clear them.
 
 import state from './state.js';
+import { nfIconHtml } from './iconButtons.js';
 import { statusIcon } from './utils.js';
 
 let notificationIdCounter = 0;
@@ -86,7 +87,7 @@ function renderNotifications() {
       <div class="notif-item" data-id="${escapeHtml(n.id)}">
         <span class="notif-icon ${escapeHtml(n.type)}">${iconHtml}</span>
         <span class="notif-text">${escapedText}</span>
-        <button class="notif-close" data-id="${escapeHtml(n.id)}">&times;</button>
+        <button class="notif-close ds-close-btn" data-id="${escapeHtml(n.id)}" aria-label="Close">${nfIconHtml('delete', 12)}</button>
       </div>`;
   });
 

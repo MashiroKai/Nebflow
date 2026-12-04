@@ -218,7 +218,10 @@ def load_plugin(dirpath):
     servers = mcp.get("mcpServers") if isinstance(mcp.get("mcpServers"), dict) else {}
     tools_ext = read_json(os.path.join(dirpath, "org.nebflow", "tools.json")) or {}
     tools = tools_ext.get("tools") if isinstance(tools_ext.get("tools"), list) else []
-    if not skills and not servers:
+    extensions = manifest.get("extensions") if isinstance(manifest.get("extensions"), dict) else {}
+    raw_engine_tools = extensions.get("org.nebflow/engine-tools")
+    engine_tools = [t for t in raw_engine_tools if isinstance(t, str)] if isinstance(raw_engine_tools, list) else []
+    if not skills and not servers and not engine_tools:
         return None, "no skills/ and no mcp.json (nothing to load)"
     author = manifest.get("author")
     author_name = author.get("name") if isinstance(author, dict) else (author or "")
@@ -239,6 +242,7 @@ def load_plugin(dirpath):
                 for n, c in sorted(servers.items())
             ],
             "tools": [t for t in tools if isinstance(t, str)],
+            "engine_tools": engine_tools,
             "has_plugin_md": os.path.exists(os.path.join(dirpath, "Plugin.md"))
             or os.path.exists(os.path.join(dirpath, "plugin.md")),
             "dir": dirpath,
@@ -371,7 +375,8 @@ def render_plugin(p, matched=None):
         lines.append("   skills: -")
     mcp = ", ".join(s["name"] for s in p["mcp_servers"]) or "-"
     tools = ", ".join(p["tools"]) or "-"
-    lines.append(f"   mcp: {mcp} · tools: {tools}")
+    engine_tools = ", ".join(p.get("engine_tools") or []) or "-"
+    lines.append(f"   mcp: {mcp} · tools: {tools} · engine_tools: {engine_tools}")
     if matched:
         lines.append("   matched: " + ", ".join(matched))
     return "\n".join(lines)

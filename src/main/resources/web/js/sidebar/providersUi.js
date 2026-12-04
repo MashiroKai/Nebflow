@@ -6,6 +6,7 @@
 import state from '../state.js';
 import { sendWs, onMessage } from '../ws.js';
 import { t } from '../i18n.js';
+import { nfIconHtml } from '../iconButtons.js';
 // authHeaders（Bearer 令牌头，flowHelpers 是 branding 叶子单依赖，无环）：
 // 明文回读拉取与 secretsPanel.api 的鉴权头同一条 owner 面。
 import { authHeaders } from '../flowHelpers.js';
@@ -547,7 +548,7 @@ function windowRowHTML(w) {
             days: hasDays ? days : null,
           })}
           <span class="tw-row-note" data-window-days${hasDays ? '' : ' hidden'}>${hasDays ? t('provider.unavailableWindowsDays') + ' · ' + days.join(',') : ''}</span>
-          <button type="button" class="tw-del" data-window-remove title="${t('settings.removeSegment')}" aria-label="${t('settings.removeSegment')}">×</button>
+          <button type="button" class="tw-del" data-window-remove title="${t('settings.removeSegment')}" aria-label="${t('settings.removeSegment')}">${nfIconHtml('delete', 12)}</button>
         </div>`;
 }
 

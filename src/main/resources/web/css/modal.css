@@ -680,22 +680,7 @@
   cursor: default;
 }
 .search-tab[aria-disabled="true"]:hover { color: var(--color-frame-text-muted); }
-/* Date tab clear glyph (×) — only rendered while an anchor is active. */
-.search-tab .search-date-clear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px; height: 14px;
-  border-radius: 50%;
-  font-size: var(--ds-fs-meta);
-  line-height: 1;
-  color: var(--color-frame-text-muted);
-  cursor: pointer;
-}
-.search-tab .search-date-clear:hover {
-  background: var(--color-frame-hover);
-  color: var(--color-frame-text-bright);
-}
+/* Date tab clear glyph (×) — only rendered while an anchor is active; geometry/states owned by .ds-close-btn. */
 
 /* ── Date anchor popover (v3.1) ─────────────────────────────────────────── */
 #search-date-popover {
@@ -1206,20 +1191,8 @@ body.canvas-open .nebflow-toast {
 }
 .nebflow-toast-action:disabled { opacity: 0.5; cursor: default; }
 .nebflow-toast-close {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  min-height: 24px;
   margin: -4px -6px -4px 0;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--color-frame-text-muted);
-  cursor: pointer;
 }
-.nebflow-toast-close:hover { color: var(--color-text); }
 
 
 /* ── Onboarding wizard (first-run) ─────────────────────────────────────── */

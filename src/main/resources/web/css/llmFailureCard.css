@@ -125,17 +125,7 @@
 .llm-failure-copy.is-copy-failed {
   color: var(--ds-danger-icon);
 }
-.llm-failure-close {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: none;
-  border: 0;
-  padding: var(--ds-space-1);
-  color: var(--ds-text-muted);
-  cursor: pointer;
-}
+/* .llm-failure-close geometry/icon/states owned by .ds-close-btn */
 /* 卡内直接设置区（provider-notice-card-unify 批 2026-11-23 增量；作者 09:48
    「卡片上应该要可以直接设置」）：当前 unavailableWindows 值 + 快捷动作 + 确认条。
    颜色全走 token、尺寸随字号（卡族面守卫 check-interaction-card-family）。 */

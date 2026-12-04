@@ -59,6 +59,7 @@ $PauseFlag = Join-Path $LogDir "watchdog-paused"
 $FailsFile = Join-Path $GuardDir "wd-fails"
 $S1Log = Join-Path $GuardDir "wd-stage1-history"
 $CooldownFile = Join-Path $GuardDir "wd-cooldown-ts"
+$NoticeFile = Join-Path $GuardDir "watchdog-restart-notice.json"
 $HealthUrl = "http://127.0.0.1:$Port/api/health"
 
 function Write-Wd([string]$line) {
@@ -245,6 +246,115 @@ if ([string]::IsNullOrEmpty($Launcher) -or -not (Test-Path -LiteralPath $Launche
     Cleanup-Lock; exit 3
 }
 
+function Read-OldPid([string]$homeDir) {
+    $metaPath = Join-Path $homeDir ".pid.meta"
+    if (Test-Path -LiteralPath $metaPath) {
+        try {
+            $meta = Get-Content -LiteralPath $metaPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -ne $meta.pid -and [int64]$meta.pid -gt 0) { return [int64]$meta.pid }
+        } catch {}
+    }
+    $pidPath = Join-Path $homeDir ".pid"
+    if (Test-Path -LiteralPath $pidPath) {
+        try {
+            $raw = (Get-Content -LiteralPath $pidPath -TotalCount 1).Trim()
+            if ($raw -match '^\d+$') { return [int64]$raw }
+        } catch {}
+    }
+    return $null
+}
+
+function Find-CrashLog([string]$homeDir, $oldPid) {
+    $jvmDir = Join-Path (Join-Path $homeDir "logs") "jvm"
+    $candidates = @()
+    if ($null -ne $oldPid) {
+        $candidates += (Join-Path $jvmDir "hs_err_pid$oldPid.log")
+        foreach ($tmpDir in @($env:TEMP, $env:TMP)) {
+            if (-not [string]::IsNullOrEmpty($tmpDir)) {
+                $candidates += (Join-Path $tmpDir "hs_err_pid$oldPid.log")
+            }
+        }
+    }
+    foreach ($c in $candidates) {
+        if (Test-Path -LiteralPath $c) { return $c }
+    }
+    $cutoff = (Get-Date).AddMinutes(-30)
+    $searchDirs = @($jvmDir)
+    if (-not [string]::IsNullOrEmpty($env:TEMP)) { $searchDirs += $env:TEMP }
+    foreach ($dir in $searchDirs) {
+        if (Test-Path -LiteralPath $dir) {
+            try {
+                $latest = Get-ChildItem -LiteralPath $dir -Filter "hs_err_pid*.log" -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.LastWriteTime -ge $cutoff } |
+                    Sort-Object LastWriteTime -Descending |
+                    Select-Object -First 1
+                if ($null -ne $latest) { return $latest.FullName }
+            } catch {}
+        }
+    }
+    return $null
+}
+
+function Read-ExitClue([string]$homeDir, [string]$crashPath) {
+    if (-not [string]::IsNullOrEmpty($crashPath) -and (Test-Path -LiteralPath $crashPath)) {
+        try {
+            $lines = Get-Content -LiteralPath $crashPath -TotalCount 40 -Encoding UTF8
+            $picked = @()
+            foreach ($l in $lines) {
+                if ($l -match '^#\s*(A fatal error|EXCEPTION_|SIG[A-Z]+|Out of Memory|Problematic frame:)') {
+                    $picked += ($l -replace '^#\s*', '').Trim()
+                    if ($picked.Count -ge 2) { break }
+                }
+            }
+            if ($picked.Count -gt 0) { return ($picked -join "; ") }
+        } catch {}
+        return "见崩溃日志 $crashPath"
+    }
+    $daemonOut = Join-Path (Join-Path $homeDir "logs") "daemon.out"
+    if (Test-Path -LiteralPath $daemonOut) {
+        try {
+            $tail = Get-Content -LiteralPath $daemonOut -Tail 20 -Encoding UTF8 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+            $errLine = $tail | Where-Object { $_ -match 'OutOfMemory|FATAL|Exception|Error' } | Select-Object -Last 1
+            if ($null -ne $errLine) { return ("daemon.out: " + $errLine.Trim()) }
+            $lastLine = $tail | Select-Object -Last 1
+            if ($null -ne $lastLine) { return ("daemon.out: " + $lastLine.Trim()) }
+        } catch {}
+    }
+    return "进程与监听端口均已消失（无 hs_err_pid 崩溃日志）"
+}
+
+function Resolve-NewPid([string]$homeDir, [int]$listenPort, $oldPid) {
+    try {
+        $conn = Get-NetTCPConnection -LocalPort $listenPort -State Listen -ErrorAction Stop | Select-Object -First 1
+        if ($null -ne $conn -and [int64]$conn.OwningProcess -gt 0) { return [int64]$conn.OwningProcess }
+    } catch {}
+    $p = Read-OldPid $homeDir
+    if ($null -ne $p -and $p -ne $oldPid) { return $p }
+    return $null
+}
+
+$oldPid = Read-OldPid $EngineHome
+$crashLogPath = Find-CrashLog $EngineHome $oldPid
+$exitClue = Read-ExitClue $EngineHome $crashLogPath
+$triggeredAt = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+$noticeObj = [ordered]@{
+    schemaVersion = 1
+    triggeredAt   = $triggeredAt
+    stage         = "Stage1"
+    failCount     = $fails
+    oldPid        = $oldPid
+    newPid        = $null
+    exitClue      = $exitClue
+    crashLogPath  = $crashLogPath
+    engineHome    = $EngineHome
+    port          = $Port
+}
+try {
+    $noticeJson = $noticeObj | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText($NoticeFile, $noticeJson, $utf8NoBom)
+} catch {}
+
 Write-Wd "=== Stage1: 经 launcher 拉起（winsort 永远最新包）：$Launcher start --no-browser --home $EngineHome --port $Port ==="
 $rc = 1
 try {
@@ -254,10 +364,21 @@ try {
 Add-Content -Path $S1Log -Value "$now" -Encoding ASCII
 
 if ($rc -eq 0) {
-    Write-Wd "Stage1 拉起完成（launcher rc=0，stand start 已等就绪）"
+    $newPid = Resolve-NewPid $EngineHome $Port $oldPid
+    if (Test-Path -LiteralPath $NoticeFile) {
+        try {
+            $noticeObj["newPid"] = $newPid
+            $updatedJson = $noticeObj | ConvertTo-Json -Compress
+            [System.IO.File]::WriteAllText($NoticeFile, $updatedJson, $utf8NoBom)
+        } catch {}
+    }
+    Write-Wd "Stage1 拉起完成（launcher rc=0，stand start 已等就绪；oldPid=$oldPid newPid=$newPid）"
     Set-Content -Path $FailsFile -Value "0" -Encoding ASCII
     Cleanup-Lock; exit 2
 } else {
+    if (Test-Path -LiteralPath $NoticeFile) {
+        Remove-Item -LiteralPath $NoticeFile -Force -ErrorAction SilentlyContinue
+    }
     Write-Wd "Stage1 拉起失败（launcher rc=$rc）——落冷却 ${CooldownSec}s，等外部修理"
     Set-Content -Path $CooldownFile -Value "$now" -Encoding ASCII
     Cleanup-Lock; exit 3

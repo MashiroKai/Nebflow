@@ -1061,32 +1061,7 @@ body:not(.mobile-layer) .canvas-header .canvas-close-btn {
   perspective-origin: 50% 50%;
 }
 
-/* Canvas close button */
-.canvas-close-btn {
-  width: 18px;
-  height: 18px;
-  border: none;
-  background: none;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  border-radius: var(--ds-radius-badge);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  transition: color 0.15s, background 0.15s;
-}
-@media (hover: hover) {
-  .canvas-close-btn:hover {
-    background: var(--color-border);
-    color: var(--color-text);
-  }
-}
-
-.canvas-close-btn svg {
-  width: 10px;
-  height: 10px;
-}
+/* Canvas close button (geometry/icon/states owned by .ds-close-btn) */
 
 /* Canvas content area — fills the whole slide.
    UI 批⑨：header 已浮层胶囊化，内容区不再为 header 预留高度（margin-top 归零），
@@ -1242,29 +1217,11 @@ body:not(.mobile-layer) .canvas-header .canvas-close-btn {
   background-image: radial-gradient(circle at 8px 50%, var(--color-primary, #7c6cf4) 0 3px, transparent 3.5px);
 }
 .canvas-tab-close {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border: none;
-  background: none;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  border-radius: var(--ds-radius-badge);
-  padding: 0;
   opacity: 0.45;
-  transition: opacity 0.15s, background 0.15s;
-  flex-shrink: 0;
 }
 /* Close button always visible, deepens on hover */
 .canvas-tab:hover .canvas-tab-close {
   opacity: 0.8;
-}
-.canvas-tab-close:hover {
-  opacity: 1 !important;
-  background: var(--ds-tab-close-hover-bg);
-  color: var(--color-text);
 }
 
 /* ── Tab panes — seamless fill inside canvas panel ──────────── */

@@ -132,9 +132,8 @@ export const PAGES = [
   { id: 'projects', tabId: 'projects', icon: 'folder-kanban',   zh: '项目',     en: 'Projects' },
   { id: 'plugins',  tabId: 'plugins',  icon: 'puzzle',          zh: '插件',     en: 'Plugins' },
   { id: 'usage',    tabId: null,       icon: 'bar-chart-3',     zh: 'token 用量', en: 'Usage' },
-  // 'tasks' 页（**恢复**：作者令 2026-11-05 09:28 —— 手机端待办入口回到左上
-  // 悬浮圆钮，入口收敛批 2026-11-04 的撤除被本批反转；桌面端仍走胶囊）。
-  { id: 'tasks',    tabId: null,       icon: 'list-todo',       zh: '任务',     en: 'Tasks' },
+  // 'tasks' 页：移动端 Apple 提醒事项首页；入口由待办顶带只读摘要胶囊导航，不新增第二个任务钮。
+  { id: 'tasks',    tabId: null,       icon: 'list-todo',       zh: '待办事项', en: 'To-Dos' },
   // Todo face sub-pages, drilled into from the 'tasks' home page. The face
   // hides the shell title on all three pages, so zh/en only feed the section
   // aria-label.
@@ -333,6 +332,7 @@ function buildHubRow(r) {
     e.stopPropagation();
     if (r.action === 'favorites') {
       logEvent('hub-open', { page: r.page });
+      touchLayer();
       openFavoritesPage({ onOpened: () => dockTo('canvas') });
       return;
     }
@@ -629,7 +629,7 @@ async function ensurePanelContent(pageId) {
         if (ap.openProfilePanel) ap.openProfilePanel();
       } catch (e) { console.error('[mobile-layer] profile', e); }
       break;
-    case 'tasks':   // Apple todo face home (entry: top-left round button)
+    case 'tasks':   // Apple todo face home (entry: todo summary capsule)
     case 'todo-apple-list':
     case 'todo-apple-item':
     case 'todo-quick-decision':
@@ -2957,7 +2957,9 @@ function watchCanvasEvents() {
   // ⛔ 【退役】todo-unify-entry-collapse 2026-11-04：消息列表「待办事项」入口行已撤
   // ⇒ 它的手机层推页腿（事件环外发 nf:mobile-todo-entry → pushPage('todo')）随之
   // 摘除；手机端待办唯一入口 = 顶带待办胶囊（点开即展开面板）。原文留档：
-  // document.addEventListener('nf:mobile-todo-entry', () => pushPage('todo'));
+  //  document.addEventListener('nf:mobile-todo-entry', () => pushPage('todo'));
+  const onTodoSummaryOpen = () => pushPage('tasks');
+  document.addEventListener('nf:mobile-todo-summary-open', onTodoSummaryOpen);
   document.addEventListener('nf:mobile-goto', (e) => {
     const page = (/** @type {CustomEvent<{page?: string}>} */ (e)).detail?.page;
     if (page && PAGE_BY_ID.get(page)?.dock) dockTo(page);
@@ -2968,6 +2970,7 @@ function watchCanvasEvents() {
     document.removeEventListener('canvas-tab-meta-updated', onSync);
     document.removeEventListener('canvas-independent-changed', onSync);
     document.removeEventListener('nf:canvas-open-intent', onIntent);
+    document.removeEventListener('nf:mobile-todo-summary-open', onTodoSummaryOpen);
   });
 }
 

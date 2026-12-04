@@ -53,6 +53,7 @@ import { key } from './branding.js';
 import { t, getLocale } from './i18n.js';
 import { pushLayer, popLayer } from './focusTrap.js';
 import { escapeHtml, statusIcon } from './utils.js';
+import { nfIconHtml } from './iconButtons.js';
 import { popArtifactFromInput, openPopArtifact } from './chat.js';
 import { indexMedia, entryMatchesTab, entryMatchesKeyword, groupEntriesByTime } from './popMediaIndex.js';
 import { openMediaLightbox } from './popArtifacts.js';
@@ -782,7 +783,7 @@ function syncDateTabLabel() {
     .toLocaleDateString(getLocale(), { month: 'short', day: 'numeric' });
   dateTab.innerHTML =
     `<span class="search-tab-label">${escapeHtml(short)}</span>` +
-    `<span class="search-date-clear" role="button" tabindex="-1" aria-label="${escapeHtml(t('search.dateClear'))}">×</span>`;
+    `<span class="search-date-clear ds-close-btn" role="button" tabindex="-1" aria-label="${escapeHtml(t('search.dateClear'))}">${nfIconHtml('delete', 12)}</span>`;
 }
 
 function clearAnchor() {

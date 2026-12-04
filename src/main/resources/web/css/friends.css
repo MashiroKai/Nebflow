@@ -1001,21 +1001,7 @@ button.fm-req-decline:focus-visible {
 
 .fm-trust-badge svg { width: 12px; height: 12px; }
 
-.fm-modal-close {
-  flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--ds-radius-chip);
-  font-size: var(--ds-fs-lead);
-  color: var(--color-text-muted, #888);
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.fm-modal-close:hover { background: var(--color-frame-hover); color: var(--color-text, #000); }
+/* .fm-modal-close geometry/icon/states owned by .ds-close-btn */
 
 .fm-modal-toast {
   position: absolute;

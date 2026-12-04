@@ -27,6 +27,7 @@
 // `statusKey`/`capabilityKey`）——零硬编码展示文案、零颜色字面量（CSS 走 token）。
 
 import { onMessage, onReconnect, sendWs } from './ws.js';
+import { nfIconHtml } from './iconButtons.js';
 import { t } from './i18n.js';
 import { createIconsIn, escapeHtml } from './utils.js';
 import { getAuthToken } from './neblink.js';
@@ -71,11 +72,7 @@ const FLEET_CSS = `
   display: flex; align-items: center; gap: var(--ds-space-2);
 }
 .fleet-title { font-size: var(--ds-fs-subtitle); font-weight: 600; color: var(--color-frame-text); flex: 1; }
-.fleet-close {
-  background: none; border: none; cursor: pointer; padding: var(--ds-space-1); border-radius: var(--ds-radius-chip);
-  color: var(--color-frame-text-muted); display: flex; align-items: center;
-}
-.fleet-close:hover { background: var(--glass-control-bg-hover); color: var(--color-frame-text); }
+/* .fleet-close geometry/icon/states owned by .ds-close-btn */
 .fleet-body { padding: var(--ds-space-3) var(--ds-space-4); overflow-y: auto; flex: 1; }
 .fleet-sub { font-size: var(--ds-fs-hint); color: var(--color-frame-text-muted); margin-bottom: var(--ds-space-stack-gap); line-height: 1.5; }
 .fleet-blocking {
@@ -298,7 +295,7 @@ function renderCard() {
   overlay.innerHTML = `<div id="${CARD_ID}" class="nf-glass" role="dialog" aria-modal="true">
     <div class="fleet-head">
       <span class="fleet-title">${escapeHtml(t('fleet.title'))}</span>
-      <button class="fleet-close" data-fleet-close="1" title="${escapeHtml(t('fleet.close'))}"><i data-lucide="x"></i></button>
+      <button class="fleet-close ds-close-btn" data-fleet-close="1" title="${escapeHtml(t('fleet.close'))}">${nfIconHtml('delete', 12)}</button>
     </div>
     <div class="fleet-body">
       <div class="fleet-sub">${escapeHtml(t('fleet.subtitle', {

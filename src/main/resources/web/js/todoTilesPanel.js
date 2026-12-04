@@ -19,6 +19,13 @@ const ICON_SEND = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" s
 const ICON_TRASH = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`;
 const ICON_CHECK = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
 const ICON_CLOCK = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`;
+const ICON_PLUS_CIRCLE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/></svg>`;
+const ICON_DONE_CIRCLE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>`;
+
+function dueInputValue(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
 
 /**
  * @param {unknown} s
@@ -89,6 +96,10 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
 
   let adding = false;
   let draftTitle = '';
+  let draftNotes = '';
+  let draftPriority = 0;
+  let draftHasDue = false;
+  let draftDueValue = '';
   /** @type {'today20'|'tomorrow'|'none'} */
   let draftDuePreset = 'today20';
 
@@ -271,7 +282,6 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
             <span class="td-header-title" style="color:${esc(info.color)};">${esc(info.text)}</span>
           </div>
           <div class="td-header-actions">
-            ${listTarget.mode !== 'completed' ? `<button type="button" class="td-hdr-btn ${adding ? 'is-active' : ''}" data-td="toggle-add" aria-label="新建待办" title="新建待办">${ICON_PLUS}</button>` : ''}
             <button type="button" class="td-hdr-btn" data-td="collapse" aria-label="收起待办" title="收起">${ICON_CHEVRON_UP}</button>
           </div>
         </div>
@@ -279,16 +289,28 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
 
       const inlineAddHtml = adding
         ? `
-          <div class="v2-inline-form" data-td="inline-form">
-            <input id="td-inline-title" class="v2-input" type="text" placeholder="输入待办标题..." value="${esc(draftTitle)}" />
-            <div class="v2-chip-row">
-              <button type="button" class="v2-chip ${draftDuePreset === 'today20' ? 'is-selected' : ''}" data-td="due-preset" data-preset="today20">${ICON_CLOCK} 今天 20:00</button>
-              <button type="button" class="v2-chip ${draftDuePreset === 'tomorrow' ? 'is-selected' : ''}" data-td="due-preset" data-preset="tomorrow">明天</button>
-              <button type="button" class="v2-chip ${draftDuePreset === 'none' ? 'is-selected' : ''}" data-td="due-preset" data-preset="none">不设时间</button>
+          <div class="tfl-create-row" data-td="inline-form">
+            <div class="tfl-create-head">
+              <span class="tfl-row-dot" style="background:${esc(PRIORITY_COLORS[draftPriority] || PRIORITY_COLORS[0])};"></span>
+              <input id="td-inline-title" class="tfl-row-title-input" type="text" placeholder="标题" value="${esc(draftTitle)}" />
             </div>
-            <div class="v2-form-foot">
-              <button type="button" class="v2-btn-ghost" data-td="add-cancel">取消</button>
-              <button type="button" class="v2-btn-primary" data-td="add-submit">添加</button>
+            <div class="tfl-edit-wrap open">
+              <div class="tfl-edit-panel tfl-create-panel">
+                <input id="td-inline-notes" class="tfl-edit-notes" type="text" placeholder="备注（可选）" value="${esc(draftNotes)}" />
+                <div class="tfl-edit-prio">
+                  ${[0, 1, 2, 3].map((p) => {
+                    const label = p === 0 ? '无' : p === 1 ? '低' : p === 2 ? '中' : '高';
+                    return `<button type="button" class="tfl-edit-prio-btn ${draftPriority === p ? 'selected' : ''}" data-td="inline-prio" data-prio="${p}" style="--tag-color:${esc(PRIORITY_COLORS[p])};"><span class="tfl-chip-dot"></span><span class="tfl-edit-prio-name">${label}</span></button>`;
+                  }).join('')}
+                </div>
+                <div class="tfl-edit-due">
+                  <button type="button" class="tfl-switch ${draftHasDue ? 'on' : ''}" role="switch" aria-checked="${draftHasDue ? 'true' : 'false'}" data-td="inline-due-toggle">
+                    <span class="tfl-switch-label">${draftHasDue ? '有截止时间' : '无截止时间'}</span>
+                    <span class="tfl-switch-knob-wrap"><span class="tfl-switch-knob"></span></span>
+                  </button>
+                  <input id="td-inline-due" class="tfl-due-input" type="datetime-local" value="${esc(draftDueValue)}" ${draftHasDue ? '' : 'style="display:none;"'} />
+                </div>
+              </div>
             </div>
           </div>
         `
@@ -296,7 +318,7 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
 
       const items = itemsForList();
       const rowsHtml = items.length === 0
-        ? `<div class="v2-empty-card" style="margin-top:8px;"><div class="v2-empty-title">${listTarget.mode === 'completed' ? '暂无已完成待办' : '暂无待办'}</div><div class="v2-empty-sub">点击右上角 + 添加一条待办</div></div>`
+        ? (adding ? '' : `<div class="v2-empty-card" style="margin-top:8px;"><div class="v2-empty-title">${listTarget.mode === 'completed' ? '暂无已完成待办' : '暂无待办'}</div><div class="v2-empty-sub">点击下方「添加提醒」添加一条待办</div></div>`)
         : `<div class="v2-card-group">${items.map((it) => {
           const isDone = !!it.completed;
           const dueText = isDone
@@ -326,7 +348,7 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
           `;
         }).join('')}</div>`;
 
-      bodyHtml = `${inlineAddHtml}${rowsHtml}`;
+      bodyHtml = `${rowsHtml}${inlineAddHtml}`;
     } else if (view === 'item') {
       const item = todoStore.allItems().find((x) => x.id === selectedItemId);
       if (!item || !itemDraft) {
@@ -400,14 +422,26 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
       `;
     }
 
+    const footerHtml = (view === 'list' && listTarget.mode !== 'completed')
+      ? `
+        <div class="tfl-footer">
+          <button type="button" class="tfl-add-btn" data-td="${adding ? 'add-submit' : 'toggle-add'}">
+            <span class="tfl-add-ic ${adding ? 'tfl-add-ic-done' : ''}">${adding ? ICON_DONE_CIRCLE : ICON_PLUS_CIRCLE}</span>
+            <span>${adding ? '完成' : '添加提醒'}</span>
+          </button>
+        </div>
+      `
+      : '';
+
     setHtmlTree(container, `
       <div class="td-shell">
         ${headerHtml}
         <div class="td-scroll">${bodyHtml}</div>
+        ${footerHtml}
       </div>
     `);
 
-    ['#td-search-input', '#td-newlist-input', '#td-inline-title', '#td-detail-title', '#td-detail-notes'].forEach((sel) => {
+    ['#td-search-input', '#td-newlist-input', '#td-inline-title', '#td-inline-notes', '#td-detail-title', '#td-detail-notes'].forEach((sel) => {
       const el = container.querySelector(sel);
       if (el) bindImeGuard(el);
     });
@@ -426,11 +460,27 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
   function submitInlineAdd() {
     const inp = container.querySelector('#td-inline-title');
     const title = (inp instanceof HTMLInputElement ? inp.value : draftTitle).trim();
-    if (!title) return;
-    const dueAt = computeDuePresetMs(draftDuePreset);
+    if (!title) {
+      adding = false;
+      draftTitle = '';
+      draftNotes = '';
+      draftPriority = 0;
+      draftHasDue = false;
+      render();
+      return;
+    }
+    const notesEl = container.querySelector('#td-inline-notes');
+    const notes = (notesEl instanceof HTMLInputElement ? notesEl.value : draftNotes).trim();
+    const dueEl = container.querySelector('#td-inline-due');
+    const rawDue = dueEl instanceof HTMLInputElement ? dueEl.value : draftDueValue;
+    const parsedDue = draftHasDue && rawDue ? new Date(rawDue).getTime() : null;
+    const dueAt = Number.isFinite(parsedDue) ? parsedDue : null;
     const tagId = listTarget.mode === 'tag' ? listTarget.tagId : null;
-    todoStore.createItem({ title, dueAt, tagId });
+    todoStore.createItem({ title, notes, priority: draftPriority, dueAt, tagId });
     draftTitle = '';
+    draftNotes = '';
+    draftPriority = 0;
+    draftHasDue = false;
     adding = false;
     render();
   }
@@ -452,6 +502,8 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
     if (t.id === 'td-search-input') { searchQuery = t.value; render(); }
     else if (t.id === 'td-newlist-input') { newListName = t.value; }
     else if (t.id === 'td-inline-title') { draftTitle = t.value; }
+    else if (t.id === 'td-inline-notes') { draftNotes = t.value; }
+    else if (t.id === 'td-inline-due') { draftDueValue = t.value; }
     else if (t.id === 'td-detail-title' && itemDraft) { itemDraft.title = t.value; }
     else if (t.id === 'td-detail-notes' && itemDraft) { itemDraft.notes = t.value; }
   }
@@ -460,7 +512,7 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
   function onKeyDown(e) {
     const target = e.target instanceof Element ? e.target : null;
     if (target && isImeComposing(e, target)) return;
-    if (e.key === 'Enter' && target && target.id === 'td-inline-title') {
+    if (e.key === 'Enter' && target && (target.id === 'td-inline-title' || target.id === 'td-inline-notes')) {
       e.preventDefault();
       submitInlineAdd();
     } else if (e.key === 'Enter' && target && target.id === 'td-newlist-input') {
@@ -519,14 +571,30 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
       render();
       return;
     }
-    if (act === 'toggle-add') {
-      adding = !adding;
+    if (act === 'fab-create' || act === 'toggle-add') {
+      adding = true;
       draftTitle = '';
+      draftNotes = '';
+      draftPriority = 0;
+      draftHasDue = false;
+      draftDueValue = dueInputValue(Date.now() + 3600_000);
       render();
-      if (adding) {
-        const inp = container.querySelector('#td-inline-title');
-        if (inp instanceof HTMLElement) inp.focus();
+      const inp = container.querySelector('#td-inline-title');
+      if (inp instanceof HTMLElement) inp.focus();
+      return;
+    }
+    if (act === 'inline-prio') {
+      const p = Number(btn.getAttribute('data-prio'));
+      if (Number.isInteger(p) && p >= 0 && p <= 3) {
+        draftPriority = p;
+        render();
       }
+      return;
+    }
+    if (act === 'inline-due-toggle') {
+      draftHasDue = !draftHasDue;
+      if (draftHasDue && !draftDueValue) draftDueValue = dueInputValue(Date.now() + 3600_000);
+      render();
       return;
     }
     if (act === 'due-preset') {

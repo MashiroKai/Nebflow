@@ -3894,25 +3894,7 @@ body.mobile-layer #notification-banner .notif-item {
   white-space: nowrap;
 }
 .notif-close {
-  flex-shrink: 0;
-  width: 18px;
-  height: 18px;
-  border: none;
-  background: transparent;
-  color: var(--color-text);
-  opacity: 0.35;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--ds-fs-subtitle);
-  padding: 0;
-  border-radius: var(--ds-radius-badge);
-  transition: opacity 0.15s;
-}
-.notif-close:hover {
-  opacity: 0.8;
-  background: rgba(128,128,128,0.1);
+  opacity: 0.65;
 }
 
 /* ===== Pending-Ask bar + header badge (D6 批 F2, G10) =====
@@ -5756,7 +5738,12 @@ body.mobile-layer #notification-banner .notif-item {
    `object-fit: cover` below. The renderer no longer pins a ratio here.
    UI 统一批：卡脸盒的形（含 --ds-media-face-w 卡面尺度单源）已上收
    design-system.css .ds-media-stack__view；本节只留拖动态。 */
-.pop-stack-view.dragging { cursor: grabbing; }
+.pop-stack-view.dragging,
+.pop-stack-view.dragging .media-layer { cursor: grabbing; }
+body.nf-stack-dragging {
+  user-select: none;
+  -webkit-user-select: none;
+}
 /* Fan slots never animate: only the outgoing top card owns motion. */
 .pop-stack-view .media-layer { transition: none; }
 /* The 2026-10-30 fan design (「像扑克一样轻微旋转展开 而不是重叠」): each back

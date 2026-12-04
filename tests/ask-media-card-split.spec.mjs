@@ -276,7 +276,7 @@ try {
       await page.locator('.nf-lightbox-close').click();
       await page.waitForTimeout(150);
 
-      // ── 判据 3：不做滑层（横向拖拽叠卡不切换 front 层）──
+      // ── 判据 3：横向拖拽叠卡切换 front 层（且不开大图、不选中选项）──
       const stackBox = await page.locator('.option-media-card .pop-stack-view').first().boundingBox();
       assert.ok(stackBox);
       const getFrontIdx = () => page.evaluate(() => {
@@ -289,13 +289,10 @@ try {
       await page.mouse.down();
       await page.mouse.move(stackBox.x + stackBox.width * 0.1, stackBox.y + stackBox.height * 0.5, { steps: 6 });
       await page.mouse.up();
-      await page.waitForTimeout(300);
-      if (await page.locator('.nf-lightbox.on').count()) {
-        await page.locator('.nf-lightbox-close').click();
-        await page.waitForTimeout(150);
-      }
+      await page.waitForTimeout(350);
+      assert.equal(await page.locator('.nf-lightbox.on').count(), 0, `${prof.name}/${theme}: drag swipe must NOT open lightbox`);
       const frontAfter = await getFrontIdx();
-      assert.equal(frontAfter, frontBefore, `${prof.name}/${theme}: swipe must NOT switch Ask stack layer`);
+      assert.equal(frontAfter, 1, `${prof.name}/${theme}: swipe must switch Ask stack layer`);
 
       // ── 判据 4：点标题 → 选中选项、不开大图 ──
       await page.locator('.option-media-card .option-media-select').first().click();
