@@ -261,6 +261,10 @@ object PortalUplinkDeadLetter:
    * （簿记挂掉不拖垮生命周期路径）。**永不抛** = 死信语义的底线：件进不了盘
    * 也要给调用方一个如实的 WARN 读数。
    * 同帧去重：若相同 frameText 已在死信队列中，跳过双写。
+   *
+   * `cycleId` = **周期实例**标识（`WsCycle.uid`；空串 = 调用方未提供，退化到只按帧原文
+   * 去重，兼容既有测试直调）。上行帧原文里带着 `requestId`，所以同一 requestId 的两个
+   * 不同周期会产出**逐字节相同**的帧原文——`requestId` 不能代替周期实例维度。
    */
   def enqueueSync(
     requestId: String,
@@ -268,12 +272,14 @@ object PortalUplinkDeadLetter:
     kind: String,
     frameText: String,
     bytes: Long,
-    reason: String
+    reason: String,
+    cycleId: String = ""
   ): Unit =
     val dedupKey = frameDedupKey(frameText)
     if !queuedFrameHashes.add(dedupKey) then
       logger.debugSync(
-        s"portal uplink dead-letter: duplicate frame skipped requestId=$requestId kind=$kind bytes=$bytes source=$source"
+        s"portal uplink dead-letter: duplicate frame skipped cycle=$cycleId requestId=$requestId kind=$kind " +
+          s"bytes=$bytes source=$source"
       )
     else
       val e = Entry(
@@ -293,14 +299,14 @@ object PortalUplinkDeadLetter:
         AtomicJson.writeSync(fileOf(e), e.asJson.noSpaces)
         PortalRelayMetrics.recordDeadLetterEnqueued(bytes)
         logger.warnSync(
-          s"portal uplink dead-letter: requestId=$requestId kind=$kind bytes=$bytes source=$source " +
+          s"portal uplink dead-letter: cycle=$cycleId requestId=$requestId kind=$kind bytes=$bytes source=$source " +
             s"file=${fileOf(e).last} — item preserved for in-order replay (ledger #949)"
         )
       catch
         case t: Throwable =>
           queuedFrameHashes.remove(dedupKey)
           logger.warnSync(
-            s"portal uplink dead-letter WRITE FAILED: requestId=$requestId kind=$kind bytes=$bytes " +
+            s"portal uplink dead-letter WRITE FAILED: cycle=$cycleId requestId=$requestId kind=$kind bytes=$bytes " +
               s"source=$reason ${Option(t.getMessage).getOrElse(t.getClass.getSimpleName)} — item could not be preserved"
           )
     end if
