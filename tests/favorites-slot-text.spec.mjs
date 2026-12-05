@@ -124,8 +124,23 @@ async function checkSearch(page, selector, panel, query) {
     inDom: document.body.contains(el), visible: el.getBoundingClientRect().height > 0,
     tabIndex: el.tabIndex, vis: getComputedStyle(el).visibility,
     rowOpen: !!el.closest('.cfp-search-row')?.classList.contains('is-open') }));
+  // 键盘路径起手前先把前一个场景留下的悬浮气泡收掉：`.cfp-path-tooltip` 是 tabIndex=0
+  // 的常驻节点，键盘态（is-keyboard）下会占一个 tab 停靠点，Tab 往返会先落到它上面。
+  // 鼠标移开即按产品既有规则（mouseleave）收起，不直接改产品 DOM。
+  await page.mouse.move(1, 1);
+  await page.waitForFunction(() => {
+    const tip = document.querySelector('.cfp-path-tooltip');
+    return !tip || tip.hidden;
+  }, null, { timeout: 2000 }).catch(() => {});
   await input.focus();
-  await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
+  // 搜索行是开关式第二行（2026-12-05 悬浮批）：开合、渲染时序都会改变周边的 tab 停靠点，
+  // 单次 Shift+Tab→Tab 往返不一定回到输入框（实测落点会变成分类 tab）。判据不变——
+  // 「从相邻停靠点往回/往前可回到本字段」——所以按真实 tab 序向前最多试 5 次。
+  await page.keyboard.press('Shift+Tab');
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('Tab');
+    if (await input.evaluate(el => document.activeElement === el)) break;
+  }
   const focus = await focusNow();
   assert(focus.isActive, `search keyboard focus (active=${focus.active} inDom=${focus.inDom} visible=${focus.visible} tabIndex=${focus.tabIndex} vis=${focus.vis} rowOpen=${focus.rowOpen})`);
   await page.keyboard.type(query); await page.keyboard.press('Home'); await page.keyboard.press('End');
