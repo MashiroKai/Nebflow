@@ -67,6 +67,11 @@ import { formatHm } from './timeFormat.js';
 // 移植说明：作者线该腿写在 askDock.js 的 render()；抽取批后 render 整段在此，故
 // 卡行分支随之落在这里（两档共用同一 render；role='card' 的消息只在 canvas 档出现）。
 import { renderWithRegistry, cleanupCardIframes } from './cardRegistry.js';
+// 拖拽改尺寸 / 尺寸偏好（ask-parity 批 2026-12-05）：状态机唯一实现在 js/askResize.js
+// （本批从 askDock.js 抽出）。内核是 ask 面的**所有者** ⇒ 由内核绑拖柄、恢复偏好、
+// 视口变化重夹；两个消费者（canvas 档 / 选区档）都不再各绑一遍（改前只有 canvas 档
+// 的 ensureInner 绑过 ⇒ 选区档的拖柄是一枚死件 = 作者报的「对话框大小不可调」）。
+import { bindResize, applySize, restoreSize } from './askResize.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -152,7 +157,9 @@ function setMarkdownHtml(node, text, streaming) {
  * @property {(s: AskSession) => (Promise<boolean|void>|boolean|void)} ensureBound 发送前绑定帧
  * @property {(s: AskSession|null) => string} [mediaKey] 附图草稿键
  * @property {(s: AskSession, text: string, attachments: Array<{name: string, mimeType: string, data: string, size: number}>) => any} send 发送腿（返回值原样经 onQueued 回传）
- * @property {(msg: any) => ('state'|'delta'|'done'|'interrupted'|'error'|'user'|null)} frameKind 帧名→动作
+ * @property {(msg: any) => ('state'|'delta'|'done'|'interrupted'|'error'|'user'|'card'|null)} frameKind 帧名→动作
+ *   `card` = 卡载荷帧（ask-parity 批 2026-12-05）：两档的帧表都把带哨兵的 `toolEnd`
+ *   映射到它，认脸/落列/持久收在内核 consume 的 `case 'card'`（唯一实现）。
  * @property {(s: AskSession) => void} [onUnread] 未读点等消费者副作用
  * @property {() => string} [draftReferences] 提供有效引用的发送文本（不改变正文）
  * @property {() => void} [clearDraftReferences] 发送后清理引用
@@ -307,6 +314,10 @@ function imageSrcOf(img) {
   return attachmentImageUrl((img && img.path) || '');
 }
 
+/** 卡载荷哨兵（与 chat.js / cardRegistry.js 同一认脸口径）：`___<AGENT>_HTML___`。
+ *  收帧点单源在下方 consume 的 `case 'card'`（卡块只此一个入口）。 */
+const CARD_SENTINEL = /^___\w+_HTML___/;
+
 /** 卡行身份键（card-visible-reconcile 批 2026-11-21）：卡行的身份 = **载荷本身**
  *  ——同一份 `___<AGENT>_HTML___` 载荷重渲时复用同一个卡行节点（保住已挂载的
  *  iframe 文档），不同载荷/新增卡才建新行。键 = 长度 + FNV-1a 32 位 + 首 24 字
@@ -428,11 +439,43 @@ export function createAskDialog(cfg) {
     }).catch(() => { /* 铸票/取数失败 ⇒ mdImagePass 落失败占位；这里不再加面 */ });
   }
 
+  /**
+   * ask 面的尺寸描述（js/askResize.js 的唯一状态机入参）：面板本体 / 拖柄 /
+   * 高度受控的列 / 面板内固定高的输入条 / 两条尺寸变量（与 canvas 档 CSS 同源：
+   * 宽 = --ask-dock-w，列高 = --ask-col-maxh）。name='ask' ⇒ 持久键
+   * `dock:size:ask` 两档同一个（同一个尺寸 = 同一个键，不按面开第二份偏好）。
+   */
+  const sizeSurface = {
+    name: 'ask',
+    panel,
+    handle,
+    track: col,
+    footer: inputRow,
+    varW: '--ask-dock-w',
+    varH: '--ask-col-maxh',
+    onApply: null,
+    lastSize: null,
+  };
+  bindResize(sizeSurface);
+  // 视口变化后按同一目标重夹（拖到极限再转屏不可把面板顶出视口）。幂等：同一目标
+  // 同一上下限反复夹取结果不变，故与消费者侧的同类重夹（askDock.reclampSize 的
+  // 记事本面）可以并存，不产生第二份几何代码。
+  window.addEventListener('resize', () => {
+    if (sizeSurface.lastSize) applySize(sizeSurface, sizeSurface.lastSize.w, sizeSurface.lastSize.h);
+  });
+
   const dlg = {
     panel, handle, colwrap, col, inputRow, input, send, stop,
 
     /** 开/收的 DOM 面（消费者的高层 open()/close() 调它们）。 */
-    openDom() { panel.classList.remove('closed'); },
+    openDom() {
+      panel.classList.remove('closed');
+      // 尺寸偏好恢复腿（ask-parity 批 2026-12-05）：本内核**自己**持有 ask 面的
+      // 尺寸状态机实例 ⇒ 两档（canvas 档 / 选区档）在同一条恢复腿上，不再是
+      // 「只有 canvas 的 open() 记得恢复」。键 `dock:size:ask` 两档共用（作者要的
+      // 「记住上次的尺寸」同律）；上下限由状态机每次现算并按当前视口重夹。
+      restoreSize(sizeSurface);
+    },
     closeDom() { panel.classList.add('closed'); },
     isOpen() { return !panel.classList.contains('closed'); },
     hideOnClose() { panel.classList.add('closed'); },
@@ -927,6 +970,27 @@ export function createAskDialog(cfg) {
     },
 
     /**
+     * 把一段 markdown 落到**已存在**的正文节点（消费者就地换一条已渲染的回答用）。
+     *
+     * ask-parity 批（2026-12-05，作者令逐字「……包括输出的md没渲染……」）：选区档
+     * 此前在 `selectionExplainFrame` 里用 `node.textContent = text` 就地换掉解释正文
+     * ——那一步绕过本模块唯一的 HTML 落点（setMarkdownHtml），标题/列表/代码块/表格
+     * 全被压成纯文本。改后消费者只调本方法：渲染腿 = 同一份 `renderMarkdownWithMath`
+     * （含 sanitize）、回答词条化钩子、相对路径图片 pass，与本模块 render()/
+     * updateStreaming 逐字同源 —— **没有第二个渲染器**。
+     * @param {HTMLElement} node 目标气泡体（render() 产出的那个节点）
+     * @param {string} text markdown 原文
+     */
+    landMarkdown(node, text) {
+      if (!node) return;
+      setMarkdownHtml(node, String(text == null ? '' : text), false);
+      // 词条化钩子（消费者注入；内核零词表知识）。linkify 的实现按正文指纹判重，
+      // 正文换过就重扫一遍（见 js/askTermLinks.js 的幂等键）。
+      cfg.termLinks?.(node, null);
+      renderImages(/** @type {HTMLElement} */ (node), nextMdEpoch());
+    },
+
+    /**
      * 帧进（消费者路由：帧名 → 动作由 cfg.frameKind 决定）。
      * @param {any} msg
      * @param {AskSession} entry
@@ -1077,6 +1141,28 @@ export function createAskDialog(cfg) {
               if (dlg.isOpen()) { dlg.removeTyping(); dlg.render(); dlg.settleCol([{ role: 'user' }]); } // User-role injection is excluded.
               cfg.onUnread?.(entry);
             }
+          }
+          return consumed();
+        }
+        case 'card': {
+          // 卡块（ask-parity 批 2026-12-05 · 卡能力对齐）：canvas 档此前自己在
+          // askDock.js 的 `toolEnd` 分支里认哨兵 → push role='card' 行；选区档没有
+          // 那条分支 ⇒ 同一个内核的卡行渲染腿（下方 render() 的 `kind: 'card'` +
+          // cardRegistry 单源）在**主会话面永远收不到载荷**（作者问「card 工具有吗」）。
+          // 收帧与落列的唯一实现在这里：两档的 frameKind 表都把带卡载荷的 `toolEnd`
+          // 映射成本 kind，内核认同一份哨兵（`___<AGENT>_HTML___`，与 chat.js /
+          // cardRegistry 同一认脸口径），非卡载荷返回 false ⇒ 原样透明（消费者照旧
+          // 处理工具帧），零副作用。
+          const content = typeof msg.content === 'string' ? msg.content : '';
+          if (msg.isError || !CARD_SENTINEL.test(content.trim())) return false;
+          if (!(entry === cfg.activeSession() && dlg.isOpen())) entry.unread = true;
+          // 转录项只带 role/text 两字段（与既有帧模型、本地持久面同形）；卡按事件
+          // 顺序排在正文之间 —— 与 canvas 档改前的落列写点逐字同义。
+          entry.msgs.push({ role: 'card', text: content, ts: Date.now() });
+          cfg.onPersist?.(entry);
+          if (entry === cfg.activeSession()) {
+            if (dlg.isOpen()) { dlg.render(); dlg.settleCol([]); } // 卡 = 过程件，不计未读「真实新消息」
+            cfg.onUnread?.(entry);
           }
           return consumed();
         }

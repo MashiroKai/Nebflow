@@ -26,22 +26,36 @@
 
 import { termLinkify } from './viewers/markdown.js';
 
-/** 已词条化标记（幂等键：同一节点二次进入即短路，流式增量重渲不重复扫）。 */
+/** 已词条化标记（幂等键 = **正文指纹**：同一段正文二次进入即短路；正文被就地
+ *  换过（如选区档的解释首答占位 → 真回答，经内核 landMarkdown）⇒ 指纹变了重扫。
+ *  ask-parity 批 2026-12-05：改前标记是常量 `'1'`，正文换了也不重扫 —— 解释了
+ *  「回答里的词条在一次就地更新后消失」。 */
 const DONE_ATTR = 'data-nf-term-linkified';
+
+/** 正文指纹（长度 + FNV-1a 32 位；成本与正文长度线性，回答体量级可忽略）。 */
+function fingerprint(text) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = (hash + ((hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24))) >>> 0;
+  }
+  return text.length + ':' + hash.toString(36);
+}
 
 /**
  * 把一段已渲染的 Ask 回答正文词条化（设计 §5 G4/G5）。
- * 幂等：同一节点只处理一次；节点未连接/无正文时零动作。
+ * 幂等：同一段正文只处理一次（指纹判重）；节点未连接/无正文时零动作。
  * @param {HTMLElement} node 回答气泡体（markdown 已落 DOM 的那个节点）
  * @returns {Promise<number>} 生成链接数（0 = 无命中/无图谱/出错/已处理）
  */
 export function linkifyAskAnswer(node) {
   if (!node || typeof node.querySelectorAll !== 'function') return Promise.resolve(0);
-  if (node.getAttribute(DONE_ATTR) === '1') return Promise.resolve(0);
+  const text = String(node.textContent || '');
+  const mark = fingerprint(text);
+  if (node.getAttribute(DONE_ATTR) === mark) return Promise.resolve(0);
   // 先打标再算：图谱取用是异步腿，期间若同一节点被二次调用（同帧多次 render），
   // 不许两条 pass 交叉写 DOM。
-  node.setAttribute(DONE_ATTR, '1');
-  const text = String(node.textContent || '');
+  node.setAttribute(DONE_ATTR, mark);
   // 长度闸：极短回答（「好的」）没有词条可链，省掉一次图谱取用。
   if (text.trim().length < 2) return Promise.resolve(0);
   return termLinkify(node, null).catch(() => 0);

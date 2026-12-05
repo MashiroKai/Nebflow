@@ -1421,6 +1421,11 @@ onMessage('toolStart', (msg, view) => {
 onMessage('toolEnd', (msg, view) => {
   resetStreamTimeout(msg.sessionId);
   if (msg.label && msg.label.startsWith('AskUser')) return;
+  // 卡块（ask-parity 批 2026-12-05）：选区 Ask 有在飞提问时的**卡载荷帧**
+  // （`toolEnd` + `___<AGENT>_HTML___` 哨兵）落选区 Ask 面板的卡行 —— 收帧与落列
+  // 是内核 consume 的唯一实现（canvas 档同一份）。已消费 ⇒ 本帧不再在 #chat 画第二张
+  // 工具卡（零重复）；非卡载荷或没有在飞提问 ⇒ 返回 false，照旧走主会话工具卡。
+  if (selectionAskFrame('toolEnd', msg)) return;
   const toolEndSid = msg.sessionId;
   if (toolEndSid) delete state.sessionPendingTools[toolEndSid];
   if (view) {
