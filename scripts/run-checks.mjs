@@ -410,6 +410,17 @@ export const CHECKS = [
   // 红就在带区。单源正文 = design-language/references/frontend/mobile-chrome-spec.md。
   nodeCheck('mobile-dock-float', 'check-mobile-dock-float', ['static', 'frontend']),
   nodeCheck('mobile-top-chrome', 'check-mobile-top-chrome', ['static', 'frontend']),
+  // 手机端顶部悬浮件**运行时几何**闸（mobile-chrome-spec.md §3；真 Chromium 390×844 /
+  // 360×780 / 430×932 × 深浅 + 桌面对照）：G1 左圆钮 48×48·圆形·模糊·无打开焦点环·与胶囊
+  // 零重叠 / G2 标题胶囊 ≥48·圆角·居中·禁 ellipsis+nowrap 与省略号·不溢出 / G3 右动作槽位置
+  // 与不越界 / G4 Dock 根页免检顶栏 / G5 桌面零改动。**必须与上一行同名静态闸
+  // `check-mobile-top-chrome.mjs` 分开读**：那条只逐行解析 §3.2 登记表（源码面登记与单源），
+  // 本闸量的是屏幕上的真实几何——登记闸全绿时本闸仍可红（几何跑偏 / 截断 / 重叠），
+  // 两条互为能力缺口，任何一条缺席都等于该面没有闸。
+  // 2026-12-05 18:06 作者裁定「好的并入」：此前本 spec 从未被任何门禁档调用，等于不存在。
+  // 单条实测 670s（44 场景 × 3 视口 × 2 深浅 + 桌面对照），故超时按实测定档，别再按默认 120s 起。
+  { name: 'mobile-top-chrome-runtime', profiles: ['frontend'], timeoutMs: 1_200_000,
+    argv: [process.execPath, 'tests/mobile-top-chrome.spec.mjs'] },
   nodeCheck('panel-unify', 'check-panel-unify', ['static', 'frontend']),
   nodeCheck('settings-ios-rows', 'check-settings-ios-rows'),
   // 前端设计要求批（ui-design-requirements 2026-11-18）：作者令「浮现式披露 / 不要有重复的
