@@ -94,11 +94,18 @@ class ConsoleTakeoverIdentifySpec extends CatsEffectSuite:
       assertEquals(holderPhone, Some(hPhone))
       assertEquals(ownerFinal, Some(hPhone), "最后写入者胜：手机拿到控制权")
       assertEquals(deskFrames, List("takeover"), "★ 被挤掉的电脑**必须**收到 takeover 帧（报障的直接修复点）")
-      assertEquals(phoneFrames, List("consoleRecovery"), "接管流程对手机零新增帧（它收到的只有入账时的自愈提示）")
+      // 座位自愈批（2026-12-05）行为变更：手机一旦**真拿到座位**，入账期那条自愈提示
+      // 就不成立了 ⇒ 服务端立刻定向回收（`consoleRecoveryClear`）。旧口径「提示只发不收」
+      // 正是作者「反复显示这张卡、进不去控制台」的成因，故此处引脚随新行为移动。
+      assertEquals(
+        phoneFrames,
+        List("consoleRecovery", "consoleRecoveryClear"),
+        "入账期一条自愈提示 + 拿到座位后该提示被定向收回（卡不许继续挡屏）"
+      )
       assertEquals(
         allTypes,
-        List(("conn-phone", "consoleRecovery"), ("conn-desk", "takeover")),
-        "全场两帧 = 加入者自愈提示 + 旧主接管通知"
+        List(("conn-phone", "consoleRecovery"), ("conn-phone", "consoleRecoveryClear"), ("conn-desk", "takeover")),
+        "全场三帧 = 加入者自愈提示 + 该提示的定向回收 + 旧主接管通知"
       )
 
   // ── S2 静默重座不再自踢（误报根修批的回归面，在带腿同样成立）──
@@ -170,7 +177,11 @@ class ConsoleTakeoverIdentifySpec extends CatsEffectSuite:
       assertEquals(d2, List("takeover"), "标签 2 同收（模态在两个标签都弹）")
       // 假死座位批（2026-12-03）：手机入账腿（身份不可证）先收一条自愈提示；接管
       // 流程本身对它零帧——覆盖面同 S1。
-      assertEquals(p, List("consoleRecovery"), "接管方仅有入账时的自愈提示，接管动作零帧")
+      assertEquals(
+        p,
+        List("consoleRecovery", "consoleRecoveryClear"),
+        "接管方仅有入账时的自愈提示，且拿到座位后该提示当场被收回；接管动作本身零新增帧"
+      )
 
   // ── S6 无身份 / 坏帧：静默空转，绝不因坏体断连或误记账 ──
 
@@ -239,7 +250,11 @@ class ConsoleTakeoverIdentifySpec extends CatsEffectSuite:
         List("consoleRecovery", "takeover"),
         "回连两拍：入账时（身份不可证）自愈提示；声明身份后落被踢面收 superseded 通知（一键 retake 是出路）"
       )
-      assertEquals(phoneFrames, List("consoleRecovery"), "owner 仅在自己是不可证加入者时收过一条自愈提示；回连流程零打扰")
+      assertEquals(
+        phoneFrames,
+        List("consoleRecovery", "consoleRecoveryClear"),
+        "owner 的自愈提示在它拿到座位时已被收回（座位自愈批）；回连流程零打扰"
+      )
 
   // ── S9 内容帧闸跟着身份换轨（迁移后 superseded 断喂成立）──
 
@@ -276,8 +291,8 @@ class ConsoleTakeoverIdentifySpec extends CatsEffectSuite:
       assert(outcome == ConsoleTakeover.RetakeOutcome.Ok(1), s"反向踢送达 1 连接（实际 $outcome）")
       assertEquals(
         phoneFrames,
-        List("consoleRecovery", "takeover"),
-        "手机先收入账自愈提示，再被 HTTP 反向踢收 takeover"
+        List("consoleRecovery", "consoleRecoveryClear", "takeover"),
+        "手机先收入账自愈提示、拿到座位后该提示被收回，再被 HTTP 反向踢收 takeover"
       )
       assertEquals(
         ConsoleTakeover.identifyFrame("abc").hcursor.downField("type").as[String].toOption,

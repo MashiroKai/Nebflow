@@ -768,9 +768,14 @@ export default {
   // Dead-seat batch (2026-12-03): an unidentifiable joiner gets consoleRecovery ⇒ a
   // visible way out; silent zero frames are not allowed.
   'takeover.recoveryTitle': 'This page is not receiving content yet',
-  'takeover.recoveryMsg': 'Another older window still holds the console seat but no longer receives data. Refresh — the page also upgrades its cached front-end version.',
-  'takeover.recoveryRefresh': 'Refresh and upgrade cache',
-  'takeover.recoveryRefreshing': 'Upgrading cache…',
+  // Seat self-heal batch (2026-12-05): when identity is unprovable the page must NOT
+  // blame "another window" — that window is usually this page's own previous hop.
+  'takeover.recoveryMsg': 'The previous window still holds the seat; it is being reclaimed. If this page stays stuck, tap Refresh to continue.',
+  // Only used when the server's `other` flag is true (both identities present and different).
+  'takeover.recoveryMsgOther': 'Another open window still holds the seat. Tap Refresh to continue, or close that window.',
+  // One action per button: cache upgrade is a side effect of refreshing, not a parallel command.
+  'takeover.recoveryRefresh': 'Refresh',
+  'takeover.recoveryRefreshing': 'Refreshing…',
   // BU watch-entry batch · branch 4 (2026-12-02, design §5): structured takeover
   // request card — button uses the author's verbatim phrase; copy assertions key
   // on i18n, never hardcoded strings.

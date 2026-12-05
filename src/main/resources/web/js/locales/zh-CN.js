@@ -730,9 +730,15 @@ export default {
   // 假死座位批（2026-12-03）：身份不可证的加入者收 consoleRecovery ⇒ 可见的出路，
   // 不许静默零帧（旧缓存页在旧连接没退场时看不到任何内容）。
   'takeover.recoveryTitle': '这个页面暂时看不到内容',
-  'takeover.recoveryMsg': '另一个已打开的旧窗口还占着座位，但它已经收不到数据。请刷新：页面会顺带升级本地缓存版本。',
-  'takeover.recoveryRefresh': '刷新并升级缓存',
-  'takeover.recoveryRefreshing': '正在升级缓存…',
+  // 座位自愈批（2026-12-05 作者令「文案不再冤枉人」）：身份不可证时**不许**指认
+  // 「另一个窗口」——那时那个「旧窗口」常常就是本页上一跳（`stand.log` 2026-12-05
+  // 14:10–14:11 实证），说错面就是把系统的锅甩给用户。
+  'takeover.recoveryMsg': '上一个窗口的座位还没释放，正在收回。若一直停在这里，点「刷新」继续。',
+  // 只有服务端 `other` 为真（两侧身份都在场且不同 = 确实另有活窗口）才用这条。
+  'takeover.recoveryMsgOther': '另一个已打开的窗口还占着座位。点「刷新」继续，或关掉那个窗口。',
+  // 按钮只做一件事（作者令 ③）：刷新就是刷新；缓存升级是刷新的副作用，不进按钮文案。
+  'takeover.recoveryRefresh': '刷新',
+  'takeover.recoveryRefreshing': '正在刷新…',
   // BU 按需围观入口批 · 支4（2026-12-02 · 设计稿 §五）：接管请求结构卡四键——
   // 按钮逐字用作者原话「在 Canvas 打开」（替换现状「打开浏览器接管」）；文案断言
   // 挂键不硬编码。openInCanvas 是动作钮；requestFrom 是卡头来源行前缀；pending /

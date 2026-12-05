@@ -430,7 +430,9 @@ const TERMINAL_MSG_TYPES = new Set([
   //   takeoverResult  【重新接管】的回执（ok ⇒ 收模态回 active）
   //   consoleRecovery 假死座位批（2026-12-03）服务端→身份不可证的加入者：给出路
   //                   （刷新 / 升级缓存），绝不许静默零帧。消费点 = takeoverModal.js。
-  'takeover', 'takeoverResult', 'consoleRecovery',
+  //   consoleRecoveryClear 座位自愈批（2026-12-05）服务端→该提示已不成立（身份到达后
+  //                   证实「座位就是我自己的」/ 座位已被强制接管）⇒ 撤卡，别继续挡屏。
+  'takeover', 'takeoverResult', 'consoleRecovery', 'consoleRecoveryClear',
   // model-fallback-card 批（2026-11-18 作者裁定 14:37）：统一「模型不可用」卡
   // （任何槽：small-llm / kernel / node / dispatcher / subagent 共用同一张）。
   'modelUnavailable',

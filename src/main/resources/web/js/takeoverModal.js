@@ -89,6 +89,9 @@ function show() {
   const box = boxEl();
   if (!box) return; // 极旧入口无本盒：静默降级为现行为（无模态、连接照常）
   state.consoleSuperseded = true;
+  // 座位自愈批：被顶出卡一旦上屏，就是「不可自动收回」的裁决面（互斥权真被让出），
+  // 不能被随后到达的 consoleRecoveryClear 误收——故此处先摘掉自愈态。
+  recoveryMode = false;
   setRetakeLoading(false);
   setTakeoverError(null);
   // 既有模态族同拍：一次只亮一个盒（showConfirm/showConflict 同款互斥）。
@@ -255,6 +258,14 @@ onMessage('takeoverResult', (msg) => {
 // 可见出路：①刷新（顺带把 SW/前端缓存升到新版本）②回执消音（同 at 不叠弹，
 // 重连补推幂等）。刷新前先向 SW 索一次更新并把等待中的新版本直接启用——旧缓存
 // 页因此能自行升级，不依赖用户清缓存。
+//
+// 座位自愈批（2026-12-05 硬阻断报障「一直进不去，刷新了还是反复显示这张卡」）：
+//   ① 本卡**可被服务端收回**（consoleRecoveryClear）——身份到达后证实「座位其实就是
+//      我自己的」，或座位已被强制接管时，卡当场撤掉，不再盖在正常内容上。
+//   ② 文案只说实话：服务端 `other` 字段为真（确实可证还有另一个端）才说「另一个已打开
+//      的窗口」；否则一律说「上一个窗口的座位还没释放，正在收回…」——不指认具体窗口，
+//      因为不可证的时候那个「另一个窗口」可能就是自己上一跳，冤枉人。
+//   ③ 按钮只做一件事：主按钮 = 刷新（缓存升级是刷新的副作用，不再写成并列指令）。
 let recoveryShownAt = 0;
 /** 恢复态旗标：本卡是「看不到内容」的自愈卡，不是「被顶出」卡。 */
 let recoveryMode = false;
@@ -278,6 +289,16 @@ async function upgradeCacheThenReload() {
   window.location.reload();
 }
 
+/**
+ * 文案选择（座位自愈批 ②，作者令「不要再冤枉窗口」）：服务端 `other` 为真才算「确实
+ * 检测到另一个活着的窗口」。缺席/为假（老服务端、身份不可证、加入者其实就是 owner）
+ * ⇒ 中性表述，不指认具体窗口。
+ */
+function recoveryMsgFor(msg) {
+  const other = !!(msg && msg.other === true);
+  return other ? t('takeover.recoveryMsgOther') : t('takeover.recoveryMsg');
+}
+
 function showRecovery(msg) {
   if (msg && typeof msg.at === 'number') {
     if (msg.at === recoveryShownAt) return; // 同 at 幂等（重连补推不叠弹）
@@ -286,7 +307,7 @@ function showRecovery(msg) {
   const box = boxEl();
   if (!box) {
     // 极旧入口无本盒：至少给一条可见 toast——绝不允许静默零帧。
-    showToast(t('takeover.recoveryMsg'), 'error');
+    showToast(recoveryMsgFor(msg), 'error');
     return;
   }
   canvasClaim = null;
@@ -297,7 +318,7 @@ function showRecovery(msg) {
     if (el) el.style.display = 'none';
   }
   document.getElementById('takeover-title').textContent = t('takeover.recoveryTitle');
-  document.getElementById('takeover-msg').textContent = t('takeover.recoveryMsg');
+  document.getElementById('takeover-msg').textContent = recoveryMsgFor(msg);
   const exitBtn = document.getElementById('takeover-exit');
   // 同本文件 64/171/187 的既有形态（js-types 闸 TS2339：`disabled` 只在
   // HTMLButtonElement 上，getElementById 的静态类型是 HTMLElement）。
@@ -316,7 +337,24 @@ function showRecovery(msg) {
   if (msg && typeof msg.at === 'number') sendWs({ type: 'consoleRecoveryAck', at: msg.at });
 }
 
+/**
+ * 提示回收（座位自愈批 ①）：服务端已证实这张卡的处境不成立 ⇒ 撤卡、恢复页面。
+ * `at` 相等才收（只收自己那张，不误收随后的新卡）；本卡是本页唯一该自动消失的模态，
+ * 撤卡**不**动 state.consoleSuperseded（那是「被顶出」语义，与自愈卡无关）。
+ */
+function hideRecovery(msg) {
+  if (!recoveryMode) return;
+  if (msg && typeof msg.at === 'number' && msg.at !== recoveryShownAt) return;
+  recoveryMode = false;
+  recoveryShownAt = 0;
+  canvasClaim = null;
+  setRetakeLoading(false);
+  setTakeoverError(null);
+  hide();
+}
+
 onMessage('consoleRecovery', showRecovery);
+onMessage('consoleRecoveryClear', hideRecovery);
 
 // ── 按钮接线（ESM deferred：import 时 DOM 已就绪，modal.js initModals 同拍语义）──
 

@@ -230,7 +230,11 @@ class ConsoleTakeoverSameEndSpec extends CatsEffectSuite:
       gate <- reg.gateFrame("c:test-cid-1", """{"type":"textDelta","delta":"x"}""")
     yield
       assertEquals(ownerNow, Some("c:" + cidPhone), "自动化端不翻 owner")
-      assertEquals(types, Nil, "观察位零帧（不弹框、也不给别人弹）")
+      // 引脚修正（座位自愈批 2026-12-05 顺带）：假死座位批（2026-12-03）起观察位**不再
+      // 零帧**——孤儿自动化端占着座位时新页面会「失聪」，故给加入者一条自愈提示（零接管
+      // 帧语义不变）。本断言此前仍钉旧口径「观察位零帧」，在 feat/base 上即为红（基线
+      // 实测：Total 26, Failed 2 —— W6/W7），非本批引入。
+      assertEquals(types, List(("conn-test-1", "consoleRecovery")), "观察位只收自愈提示，不收接管帧（不夺权）")
       assert(gate, "观察位内容闸放行")
 
   test("W7 automated client declares via UA only (no webdriver flag) — same spectator outcome"):
@@ -242,7 +246,7 @@ class ConsoleTakeoverSameEndSpec extends CatsEffectSuite:
       types <- typesOf(sent)
     yield
       assertEquals(ownerNow, Some("c:" + cidPhone))
-      assertEquals(types, Nil, "headless UA 兜底判据 = 观察位，零帧")
+      assertEquals(types, List(("conn-test-1", "consoleRecovery")), "headless UA 兜底判据 = 观察位：只收自愈提示，不夺权")
 
   test("W8 automation spectator switch OFF restores the old behaviour (takeover frame pushed)"):
     for

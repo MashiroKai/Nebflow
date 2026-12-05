@@ -133,6 +133,26 @@ import nebflow.shared.{Branding, NebflowLogger}
  * （`GatewaySessionStore.IdleTimeoutSeconds`）——用会话寿命兜底陈旧账，正是旧
  * 口径误报的温床。
  *
+ * == 座位自愈批（2026-12-05 硬阻断报障「一直进不去控制台，点了刷新升级还是反复显示这张卡」）==
+ * 根因（`stand.log` 2026-12-05 14:10:36–14:11:44 实证，不是「另有活窗口」）：
+ *   ① 门户/隧道腿的握手既丢 `clientId` 也把 UA 换成 JDK 默认值（日志 `ua=other end=-`）
+ *      ⇒ 加入页面只能以**一次性的会话票据键**入账（`XvFLKoP9` / `26pzCEst`，每次刷新
+ *      都是新的），与 owner 键 `c:68fb20e7` 不成同端 ⇒ `verdict` 落 `Undecidable`；
+ *   ② 那个「旧主」恰恰是这台设备的**上一跳**（同一 clientId，`conns` 非空、心跳新鲜）
+ *      ⇒ `incumbentDead=false` ⇒ 向**自己**推了一条 `consoleRecovery`；
+ *   ③ 490ms 后 `takeoverIdentify` 把连接迁到 `c:68fb20e7`（= owner），`settle` 被
+ *      `cur.contains(key)` 跳过 ⇒ **再无任何帧收回那张卡**。于是每次刷新 100% 复现、
+ *      而页面其实一直持有座位、内容一直正常下发（只是被全屏模态盖住）。
+ * 三条修法：
+ *   A. **座位强制残龄**（[[ConsoleTakeover.seatVacant]]，缺省 90s = 心跳 30s×2 + 30s）：
+ *      先于一切身份判据的无条件接管腿——超窗即即位，不询问、不挡屏，日志留
+ *      `seat takeover: stale=<age>s`。僵尸座位不再需要人点刷新来回收。
+ *   B. **提示可回收**（[[ConsoleTakeover.clearRecovery]] + `consoleRecoveryClear` 帧）：
+ *      已发的自愈提示一旦被证实「本连接就是 owner」当场撤回——这是 ③ 的直接补洞。
+ *   C. **文案不冤枉窗口**（`recoveryFrame` 的 `other`）：只有两侧 clientId 都在场且不同
+ *      （确实可证是另一个端）时才允许前端说「另一个已打开的窗口」，否则只说「上一个
+ *      窗口的座位还没释放」。
+ *
  * == 边界（与 #960 WsZombieGuard 的分工） ==
  * 掉线 ≠ 让位：`onDisconnect` 只摘连接账（判死回收/关闭/异常四途同归），owner
  * 永不因断线转移、注册表在断线路径上**零出帧**——僵尸回收不触发 takeover 提示，
@@ -147,7 +167,9 @@ import nebflow.shared.{Branding, NebflowLogger}
  *   服务端→旧实例 `{"type":"takeover","at":ms}`；客户端→服务端
  *   `{"type":"takeoverRetake"}`；服务端→接管者 `{"type":"takeoverResult","ok":b}`；
  *   服务端→**身份不可证的加入者** `{"type":"consoleRecovery","at":ms,"reason":s,"hint":"refresh-or-upgrade"}`
- *   （假死座位批 2026-12-03：旧主仍活着时给出路，绝不许静默零帧）。
+ *   （假死座位批 2026-12-03：旧主仍活着时给出路，绝不许静默零帧）；
+ *   服务端→**曾被误发提示的加入者** `{"type":"consoleRecoveryClear","at":ms}`
+ *   （座位自愈批 2026-12-05：该提示已不成立 ⇒ 撤卡。前端只收 at 相等的那张）。
  */
 final class ConsoleTakeover(
   /** 装配缝：向指定连接推帧（生产 = `wsHub.sendTo`；spec 注入假发送）。实现需自带容错（sendTo 对亡连接静默）。 */
@@ -173,7 +195,15 @@ final class ConsoleTakeover(
    * 补推账落盘路径（2026-11-21 作者裁定 5「错过事件不能静默丢」）：None = 纯内存（spec 缺省）；
    * 生产 = `<dataRoot>/console-takeover-pending.json`。启动时同步读回，每次账变更原子写盘。
    */
-  pendingStorePath: Option[java.nio.file.Path] = None
+  pendingStorePath: Option[java.nio.file.Path] = None,
+  /**
+   * 座位强制残龄（座位自愈批 2026-12-05，作者令「任何超过『心跳周期×N + 30s』的座位
+   * 一律强制接管（不询问、不挡屏）」）：owner 的最后入站帧距此刻超过此窗 ⇒ 座位视为
+   * **空出**，加入者无条件即位（见 [[ConsoleTakeover.settle]] 的第一条腿）。
+   * 客户心跳是 30s 一拍（`ws.js` HB_INTERVAL_MS），故缺省 = 30×2 + 30 = 90s：
+   * 连丢两拍再加安全余量，活着的窗口绝不可能被误判（活窗口每拍都在刷新 lastActivity）。
+   */
+  seatStaleMs: Long = ConsoleTakeover.SeatStaleMs
 ):
   // Default domain combines console control and shared Canvas; subject to author review.
   // Both console ownership and Canvas fencing live in this single authoritative record.
@@ -289,6 +319,52 @@ final class ConsoleTakeover(
   private def replayPending(key: String, connId: String): IO[Unit] =
     pendingNoticeRef.get.flatMap { m =>
       m.get(key).traverse_(at => sendTo(connId, ConsoleTakeover.takeoverFrame(at)))
+    }
+
+  /**
+   * **已发但可能已不成立的自愈提示**（connId → 那次的 at；座位自愈批 2026-12-05）。
+   *
+   * 存在的理由（`stand.log` 2026-12-05 14:10:36–14:11:44 实证的挡屏死循环）：
+   * 门户/隧道腿的握手既丢 `clientId` 也把 UA 换成 JDK 默认值，于是加入页面**先**以
+   * 一次性的会话票据入账（键 = sessionId），与 owner 键（同一台设备的稳定
+   * `c:<clientId>`）不成同端 ⇒ `verdict` 落 `Undecidable`；而那个「旧主」此刻活得好好的
+   * （它就是这台设备的**上一跳**，`conns` 非空、心跳新鲜）⇒ 向**自己**推了一条
+   * `consoleRecovery`。490ms 后 `takeoverIdentify` 把连接迁到 owner 键，`settle` 被
+   * `cur.contains(key)` 跳过——**卡片从此再无任何帧收回**，每次刷新 100% 重现，
+   * 而那个页面其实一直拥有座位、内容一直正常下发（只是被全屏模态盖住）。
+   *
+   * 所以：发过的提示要记账，**一旦该连接被证实就是 owner，立即定向回收**。
+   */
+  private val recoverySentRef: Ref[IO, Map[String, Long]] = Ref.unsafe(Map.empty)
+
+  /** 记一笔已发自愈提示（仅内存：提示本身是瞬时 UI 态，重启后页面自会重连重判）。 */
+  private def noteRecovery(connId: String, at: Long): IO[Unit] =
+    recoverySentRef.update(_ + (connId -> at))
+
+  /**
+   * 定向回收自愈提示卡：`key` 名下的全部连接若收到过本卡的提示，各发一条
+   * `consoleRecoveryClear{at}`（at 用于前端只收自己那张，不误收新卡）。
+   * 调用点 = 该键**被证实为 owner** 的每一条落地路径（见 [[ConsoleTakeover.claim]]、
+   * [[ConsoleTakeover.settle]] 续位腿、[[ConsoleTakeover.onIdentifyDeclared]] 迁移腿）。
+   */
+  private def clearRecovery(key: String): IO[Unit] =
+    instancesRef.get.flatMap { m =>
+      val conns = m.get(key).map(_.conns).getOrElse(Set.empty[String])
+      recoverySentRef
+        .modify { cur =>
+          val hit = cur.filter { case (c, _) => conns.contains(c) }
+          (cur -- hit.keys, hit)
+        }
+        .flatMap { hit =>
+          if hit.isEmpty then IO.unit
+          else
+            hit.toList.sortBy(_._1).traverse_ { case (c, at) =>
+              sendTo(c, ConsoleTakeover.recoveryClearFrame(at))
+            } *> logger.info(
+              s"console-takeover: ${label(key)} confirmed as owner — recovery card retracted " +
+                s"on ${hit.size} connection(s) (the notice never applied to this seat)"
+            )
+        }
     }
 
   /** 客户端确认：连接所在键的未确认通知且 at 相等 ⇒ 清账。 */
@@ -439,6 +515,10 @@ final class ConsoleTakeover(
               _ <- if moved then replayPending(key, connId) else IO.unit
               cur <- controlRef.get.map(_.owner)
               _ <- if moved && !cur.contains(key) then settle(key, connId) else IO.unit
+              // 座位自愈批（反挡屏）：身份到达后声明键就是 owner ⇒ 握手期那张「座位没释放」
+              // 的提示对本连接已不成立，立即定向收回（`stand.log` 2026-12-05 14:10–14:11 的
+              // 每次刷新都卡在这条缝上：提示发了，随后证实是自己，卡片却无人收回）。
+              _ <- if cur.contains(key) then clearRecovery(key) else IO.unit
               _ <- migrateNote(moved)
             yield Some(key)
           }
@@ -463,7 +543,7 @@ final class ConsoleTakeover(
           if inst.conns.contains(connId) then k -> inst.copy(conns = inst.conns - connId)
           else k -> inst
         }
-      }
+      } *> recoverySentRef.update(_ - connId) // 连接没了，提示账随之作废（防漏账长大）
 
   /**
    * 【重新接管】（收流管拦截 `takeoverRetake` 帧后调用）：owner 翻回本连接的实例 +
@@ -552,14 +632,32 @@ final class ConsoleTakeover(
           )
         case Some(c) if c == key =>
           // 刷新 / 同浏览器第二标签 / 掉线重连 / 静默重座（同 clientId）：静默续位，零帧。
-          IO.unit
+          // 座位自愈批：本连接若曾收过自愈提示（身份未到时的误判），此刻已证实就是 owner，
+          // 立即回收那张卡——否则它会一直盖在内容上（「刷新无效」的直接成因）。
+          clearRecovery(key)
         case Some(prevOwner) =>
           val me = m.get(key)
           val prev = m.get(prevOwner)
           val automatedMe = me.exists(_.automated)
           val prevHumanLive = prev.exists(p => !p.automated && ConsoleTakeover.isLive(p, now, activityTtlMs))
+          val seatAgeMs = prev.map(p => math.max(0L, now - p.lastActivity)).getOrElse(-1L)
+          // 座位自愈（座位自愈批 2026-12-05，作者令「任何超过『心跳周期×N + 30s』的座位
+          // 一律强制接管，不询问、不挡屏」）：这条腿**先于**所有身份判据——僵尸座位不再
+          // 需要人去点刷新，也不再借「身份不可证」把活人挡在门外。判据见
+          // [[ConsoleTakeover.seatVacant]]（心跳 30s 一拍，活窗口绝无可能落进来）。
+          val seatVacant = ConsoleTakeover.seatVacant(prev, now, seatStaleMs)
           pastOwnersRef.get.flatMap { past =>
-            if automationSpectator && automatedMe && prevHumanLive then
+            if seatVacant then
+              claim(key) *> logWith(
+                s"seat takeover: stale=${if seatAgeMs < 0 then "-1" else (seatAgeMs / 1000L).toString}s — " +
+                  s"${label(key)} took the seat unconditionally (owner ${label(prevOwner)} " +
+                  (if prev.isEmpty then "has no live account"
+                   else s"has sent nothing for ${seatAgeMs / 1000L}s > ${seatStaleMs / 1000L}s") +
+                  "); no prompt, no blocking card",
+                key,
+                prevOwner
+              )
+            else if automationSpectator && automatedMe && prevHumanLive then
               // 批 C：自动化端（Playwright/headless）不夺人类端的座位——落观察位。
               //
               // 假死座位批复核（插件协议修复批 2026-12-03 作者裁定④）：观察位此前是
@@ -569,7 +667,8 @@ final class ConsoleTakeover(
               // 全无回应）。故观察位也给加入者一条自愈提示帧：不夺权、不弹接管卡，
               // 只把「座位有人、点刷新/重开」这个事实摆到页面上。零接管帧语义不变。
               markSpectator(key) *>
-                sendTo(connId, ConsoleTakeover.recoveryFrame(now, "automation-spectator")) *>
+                sendTo(connId, ConsoleTakeover.recoveryFrame(now, "automation-spectator", other = true)) *>
+                noteRecovery(connId, now) *>
                 logWith(
                   s"console-takeover: ${label(key)} joined as SPECTATOR (automated client never " +
                     s"displaces a live human console) — owner ${label(prevOwner)} untouched, " +
@@ -669,13 +768,23 @@ final class ConsoleTakeover(
                       prevOwner
                     )
                   else
-                    sendTo(connId, ConsoleTakeover.recoveryFrame(now, why)) *> logWith(
-                      s"console-takeover: ${label(key)} joined — no takeover ($why); " +
-                        s"owner ${label(prevOwner)} untouched, recovery notice pushed to the joining page " +
-                        s"(refresh / legacy-cache upgrade)",
-                      key,
-                      prevOwner
-                    )
+                    // ③ 活座位自愈提示（**不是指控**，座位自愈批 2026-12-05）：owner 仍活着、
+                    //    加入者身份不可证 ⇒ 只能如实说「座位还没释放」，**不得**指认「另一个
+                    //    旧窗口」——身份不可证的那些案例（今天的实证：加入者就是 owner 自己
+                    //    上一跳）里，所谓「另一个窗口」根本不存在。`other` 只在此刻**确实**
+                    //    可证是另一个端时才为真（两侧 clientId 都在场且不同），前端据此选文案。
+                    //    该提示已记入 [[ConsoleTakeover.recoverySentRef]]：一旦这条连接被证实
+                    //    就是 owner，[[ConsoleTakeover.clearRecovery]] 会定向把它收回。
+                    val other = ConsoleTakeover.provablyAnother(me, prev)
+                    sendTo(connId, ConsoleTakeover.recoveryFrame(now, why, other)) *>
+                      noteRecovery(connId, now) *> logWith(
+                        s"console-takeover: ${label(key)} joined — no takeover ($why); " +
+                          s"owner ${label(prevOwner)} untouched, recovery notice pushed to the joining page " +
+                          s"(other-window=${if other then "yes" else "unproven"}; retracted as soon as this " +
+                          s"connection is confirmed as the owner)",
+                        key,
+                        prevOwner
+                      )
           }
     yield ()
 
@@ -846,7 +955,10 @@ final class ConsoleTakeover(
     canvasExclusive(
       controlRef.update(s => if s.owner.contains(key) then s else s.copy(owner = Some(key)))
     ) *> recordOwner(key) *>
-      pendingNoticeRef.get.flatMap(m => if m.contains(key) then updatePending(_ - key) else IO.unit)
+      pendingNoticeRef.get.flatMap(m => if m.contains(key) then updatePending(_ - key) else IO.unit) *>
+      // 座位自愈批：本键已是 owner ⇒ 它名下任何「座位没释放」的提示一律不成立，当场收回
+      // （claim 是全类唯一的即位单点，故回收挂在这里即可覆盖 settle/retake 全部路径）。
+      clearRecovery(key)
 
   private def recordOwner(key: String): IO[Unit] =
     nowMs().flatMap { now =>
@@ -944,22 +1056,72 @@ object ConsoleTakeover:
    *
    * 反向红线（负控）：旧主 `conns` 非空且窗口内有入站帧 ⇒ 不在此列，仍走既有裁决
    * （同端静默让位 / 真冲突推 takeover / 不可证只发自愈提示），绝不因「新票据」顶掉活人。
+   *
+   * 与 [[ConsoleTakeover.seatVacant]] 的分工（座位自愈批 2026-12-05）：本判据用于
+   * 「身份不可证」分支的即位裁决；seatable 的强制残龄是**先于全部身份判据**的无条件
+   * 接管腿，阈值更宽（90s）且不区分身份——两条腿互补，不是同一判据的两份拷贝。
    */
   def incumbentDead(inst: Option[Instance], nowMs: Long, ttlMs: Long): Boolean =
     inst.exists(i => i.conns.isEmpty || (nowMs - i.lastActivity) > ttlMs)
 
   /**
+   * **座位强制残龄**（座位自愈批 2026-12-05，作者令：「任何超过『心跳周期×N
+   * + 30s』的座位一律强制接管（不询问、不挡屏）」）。
+   * 心跳是客户端 30s 一拍（`web/js/ws.js` HB_INTERVAL_MS，服务端 `noteActivity` 最密
+   * 5s 记一次），故 30×2 + 30 = 90s：连丢两拍再加 30s 余量。活着的窗口每拍都在刷新
+   * `lastActivity`，落在窗外**在几何上**就不可能——这是「不误伤活人」的依据，不是经验值。
+   */
+  val SeatStaleMs: Long = 90L * 1000L
+
+  /**
+   * 「座位已经空出、必须无条件接管」（座位自愈批 2026-12-05，[[ConsoleTakeover.settle]]
+   * 的第一条腿）：账上已无该 owner 的实例（账被清扫/迁移走了）⇒ 空；或最后入站帧距今
+   * 超过 `staleMs` ⇒ 空。落在窗外即**无条件即位**，不询问、不弹卡、不需要人点刷新。
+   * 清理依据：座位在服务端只有这一份权威账（`instancesRef`），账上证据过期 = 座位无主。
+   */
+  def seatVacant(inst: Option[Instance], nowMs: Long, staleMs: Long): Boolean =
+    inst.forall(i => (nowMs - i.lastActivity) > staleMs)
+
+  /**
+   * 「确实还有另一个活着的端」（座位自愈批 2026-12-05 的文案判据，作者令「不要再冤枉
+   * 窗口」）：只有两侧 clientId **都在场且不同**才算可证是另一个端。任一缺席（老缓存页、
+   * 门户腿握手丢身份、加入者其实就是 owner 自己）⇒ false ⇒ 前端禁说「另一个旧窗口」。
+   */
+  def provablyAnother(mine: Option[Instance], prev: Option[Instance]): Boolean =
+    (mine.flatMap(_.clientId), prev.flatMap(_.clientId)) match
+      case (Some(a), Some(b)) => a != b
+      case _ => false
+
+  /**
    * 服务端→加入者的自愈提示帧（假死座位批 2026-12-03）：身份不可证、旧主仍活着时，
    * 加入者收不到内容但**必须**知道为什么、以及怎么恢复——绝不许静默零帧。
    * 前端按 `type` 分派（`takeoverModal.js`），并用 `consoleRecoveryAck{at}` 回执消音。
+   *
+   * `other`（座位自愈批 2026-12-05，作者令「文案不再冤枉人」）：
+   *   true  = **确实**可证还有另一个活着的端占着座位（两侧 clientId 都在场且不同）
+   *           ⇒ 前端才可以说「另一个已打开的窗口」；
+   *   false = 身份不可证（含「加入者其实自己就是 owner」这种最常见的情形）
+   *           ⇒ 前端只能说「上一个窗口的座位还没释放，正在收回」，不指认具体窗口。
    */
-  def recoveryFrame(atMs: Long, why: String): Json =
+  def recoveryFrame(atMs: Long, why: String, other: Boolean = false): Json =
     Json.obj(
       "type" -> "consoleRecovery".asJson,
       "at" -> atMs.asJson,
       "reason" -> why.asJson,
-      "hint" -> "refresh-or-upgrade".asJson
+      "hint" -> "refresh-or-upgrade".asJson,
+      "other" -> other.asJson
     )
+
+  /**
+   * 服务端→加入者的**提示回收**帧（座位自愈批 2026-12-05）：那条 `consoleRecovery`
+   * 所描述的处境已经不成立（本连接被证实就是 owner / 座位已被接管）⇒ 撤卡，别挡屏。
+   * `at` 与当初提示帧的 `at` 相等，前端据此只收自己那张（不误收新一轮的卡）。
+   */
+  def recoveryClearFrame(atMs: Long): Json =
+    Json.obj("type" -> RecoveryClearFrameType.asJson, "at" -> atMs.asJson)
+
+  /** 提示回收帧型（前端 `ws.js` GLOBAL 路由 + `takeoverModal.js` 消费点同源比较点）。 */
+  val RecoveryClearFrameType: String = "consoleRecoveryClear"
 
   /**
    * 席位变更帧（静默接管批 2026-11-19 单源）：新 epoch 广播/定向送达给**全部**已连端
@@ -1121,7 +1283,8 @@ object ConsoleTakeover:
    * 内容帧闸放行集（[[ConsoleTakeover.gateFrame]]）：被顶出连接只喂接管协议帧。
    * 集中一处，禁各调用点自列（第二份判据 = 漂移源）。
    */
-  private val GatePassTypes: Set[String] = Set("takeover", "takeoverResult", "consoleRecovery")
+  private val GatePassTypes: Set[String] =
+    Set("takeover", "takeoverResult", "consoleRecovery", RecoveryClearFrameType)
 
   /** 帧是否属于接管协议（廉价 parse + type 比对；非 JSON/异型 ⇒ false）。 */
   def isProtocolFrame(text: String): Boolean =
