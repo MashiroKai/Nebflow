@@ -192,13 +192,16 @@ class TaskSearchIndexSpec extends CatsEffectSuite:
         val id = createTask("alpha task")
         val st1 = TaskSearchIndex.upkeepWith(fixtureSettings, fixtureEmbed).unsafeRunSync()
         assertEquals(st1.embedded, 1)
+        // 基线指纹：索引文字 = 标题 + 结构化字段（新建条目带默认 assignee 行）——
+        // 断言「未写回」只认**这一条记录原样保留**，不假定文字组成。
+        val beforeHash = VectorStore.read().entries(s"task:$id").hash
         // 文本变化 + 嵌入失败 ⇒ 旧向量保留、hash 未写回（下轮重试）
         TaskLedgerStore.open().appendNoteSync(id, "alpha change")
         val failing: List[String] => IO[Option[List[List[Float]]]] = _ => IO.pure(None)
         val st2 = TaskSearchIndex.upkeepWith(fixtureSettings, failing).unsafeRunSync()
         assertEquals(st2.embedded, 0)
         val rec = VectorStore.read().entries(s"task:$id")
-        assertEquals(rec.hash, TaskSearchIndex.textHash("fixture-emb", "alpha task"), "hash 未写回")
+        assertEquals(rec.hash, beforeHash, "hash 未写回")
       }
     }.unsafeRunSync()
   }

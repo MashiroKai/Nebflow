@@ -690,12 +690,13 @@ class TaskLedgerStoreSpec extends FunSuite:
     val lines = block1.linesIterator.toList
     assert(lines.head.contains("42 open"))
     assert(lines(1).contains(s"#$urgentId"), s"expected urgent task first, got: ${lines(1)}")
-    assert(!block1.contains(s"#$lowId"), "low priority task should be outside top 20")
+    // 逐行判定而非子串判定：#1 是 #10..#19 的子串，contains 会误判在榜内。
+    assert(!lines.exists(_.startsWith(s"- #$lowId[")), "low priority task should be outside top 20")
 
     // Member change invalidates cache and refreshes list
     s.completeSync(urgentId)
     val block3 = s.activeSummaryBlock(cfg, nowMs = now)
-    assert(!block3.contains(s"#$urgentId"), "completed task should leave active list after cache invalidation")
+    assert(!block3.linesIterator.exists(_.startsWith(s"- #$urgentId[")), "completed task should leave active list after cache invalidation")
   }
 
   test("review #4: probe/heartbeat events do not enter tasks-v2-history.jsonl and are throttled") {
