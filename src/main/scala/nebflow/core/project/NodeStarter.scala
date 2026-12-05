@@ -826,15 +826,15 @@ private[project] trait NodeStarter:
           // None = 本机项目（现状零变化）。
           sessionDevice = sessionDevice,
           sessionDeviceWorkspace = sessionDeviceWorkspace,
-          projectBinding = sessionDevice.map(_.trim).filter(_.nonEmpty) match
-            case Some(dev) if !nebflow.shared.project.DeviceSelfMark.isSelfLiteral(dev) =>
-              nebflow.shared.project.ProjectBinding
-                .forDevice(projectName, dev, dev, sessionDeviceWorkspace.getOrElse(workspace))
-                .toOption
-            case _ =>
-              nebflow.shared.project.ProjectBinding
-                .local(projectName, "", projectRoot)
-                .toOption
+          // #4017 Slice 3（继承规则）：节点会话绑定按**它自己的**目标设备与项目根
+          // 推导（异构即重算，绝不把父会话绑定原样搬过来）。
+          projectBinding = NodeStarterBindings.derive(
+            projectName = projectName,
+            sessionDevice = sessionDevice,
+            sessionDeviceWorkspace = sessionDeviceWorkspace,
+            workspace = workspace,
+            projectRoot = projectRoot
+          )
         )
       )
       // Bridge actor：捕获 Completed/Failed/Cancelled → Deferred（同步 complete，
@@ -1358,3 +1358,32 @@ private[project] object NodeStarter:
    * running — is carried by [[DeferredStopGraceMs]], not by the sampling rate.
    */
   val DeferredStopPoll: FiniteDuration = 100.millis
+
+/**
+ * 项目链节点的项目绑定推导（#4017 Slice 3 / 继承规则规则 2「异构重算」）。
+ *
+ * 子节点会话的环境栏必须与**它自己的**执行设备与项目根一致：
+ *   - 设备项目（`sessionDevice` 非本机字面）⇒ 设备侧绑定（deviceId = 该设备，
+ *     projectRoot = 设备盘 workspace——绝不沿用宿主路径）；
+ *   - 本机项目 ⇒ 本机绑定（deviceId = self，projectRoot = 节点 projectRoot）。
+ *
+ * 绑定构造失败（项目根不可用等）⇒ None（该会话退回数据根 environment 段，
+ * 不阻塞节点启动；绑定校验的显式失败面在 delegate 腿）。
+ */
+private[project] object NodeStarterBindings:
+
+  def derive(
+    projectName: String,
+    sessionDevice: Option[String],
+    sessionDeviceWorkspace: Option[String],
+    workspace: String,
+    projectRoot: String
+  ): Option[nebflow.shared.project.ProjectBinding] =
+    sessionDevice.map(_.trim).filter(_.nonEmpty) match
+      case Some(dev) if !nebflow.shared.project.DeviceSelfMark.isSelfLiteral(dev) =>
+        nebflow.shared.project.ProjectBinding
+          .forDevice(projectName, dev, dev, sessionDeviceWorkspace.getOrElse(workspace))
+          .toOption
+      case _ =>
+        nebflow.shared.project.ProjectBinding.local(projectName, "", projectRoot).toOption
+

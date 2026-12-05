@@ -853,44 +853,100 @@ External executors receive the task text only — no platform tools or plugins a
       ctx.projectRoot.exists(_.trim.nonEmpty) ||
       ctx.sessionCwd.exists(_.trim.nonEmpty)
 
+  /**
+   * 「未测量」显式标注（方案卡 §3.2/4a）：目标设备事实缺失时以此为准，
+   * **严禁**回退填宿主本机事实（宿主只为「目标就是宿主」这一种情形提供事实）。
+   */
+  val UnmeasuredEnvField: String = "unknown (not measured yet — verify before assuming path syntax)"
+
   /** 与跨盘核验结论对齐的路径写法约定。 */
   def pathConventionFor(platform: String): String =
     val p = Option(platform).getOrElse("").trim.toLowerCase
-    if p.contains("win") then "用 `D:\\a\\b` 或 `D:/a/b`，不要用 `/d/a/b`"
-    else if p.contains("mac") || p.contains("darwin") || p.contains("linux") || p.contains("unix") || p.contains("posix")
-    then "`/` 开头的绝对路径，无盘符"
-    else "未测量 (not measured yet — verify target OS before assuming path syntax)"
+    if p.contains("win") then "用 `D:\\a\\b` 或 `D:/a/b`；Bash 内部才用 `/d/a/b`（MINGW/MSYS），工具参数别用"
+    else if p.contains("mac") || p.contains("darwin") || p.contains("linux") || p.contains("unix") || p.contains(
+        "posix"
+      )
+    then "`/` 开头的绝对路径，无盘符（Bash 与文件工具同形）"
+    else UnmeasuredEnvField
+
+  /** 本机平台名（目标=宿主时用；远端目标一律不取）。 */
+  def hostPlatformName: String =
+    val osLower = sys.props.getOrElse("os.name", "").toLowerCase
+    if osLower.contains("win") then "windows"
+    else if osLower.contains("mac") then "macos"
+    else if osLower.contains("nux") || osLower.contains("nix") || osLower.contains("aix") then "linux"
+    else ""
+
+  /**
+   * 本机实测环境事实（#4017 4a）：**只有目标设备就是宿主时**才允许用它填字段。
+   * 远端设备缺失事实 ⇒ 保持空串，由渲染器写 [[UnmeasuredEnvField]]。
+   */
+  def localMeasuredEnvironment(
+    deviceName: String = ""
+  ): nebflow.shared.project.TargetEnvironment =
+    val plat = hostPlatformName
+    val osStr =
+      List(sys.props.get("os.name"), sys.props.get("os.version")).flatten
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .mkString(" ")
+    val shellStr =
+      if plat == "windows" then nebflow.core.tools.ShellSession.resolvedBashPath
+      else sys.env.getOrElse("SHELL", "bash")
+    nebflow.shared.project.TargetEnvironment(
+      deviceName = Option(deviceName).map(_.trim).getOrElse(""),
+      platform = plat,
+      os = osStr,
+      shell = shellStr
+    )
+
+  /**
+   * 目标是否就是本机（决定「未测量」还是「本机实测事实」）：
+   * 绑定非本机 / 显式远端设备名 ⇒ 远端；其余 ⇒ 本机。
+   */
+  private def targetIsLocal(ctx: PromptContext): Boolean =
+    ctx.projectBinding match
+      case Some(b) => b.isLocal
+      case None =>
+        ctx.sessionDevice.map(_.trim).filter(_.nonEmpty) match
+          case None => true
+          case Some(dev) => nebflow.shared.project.DeviceSelfMark.isSelfLiteral(dev)
 
   /**
    * 内置确定性 `# Environment` 渲染器（#4017 Slice 3 / 4a）：
-   * 按执行设备与项目根生成；设备事实缺失时显式写「未测量」，严禁回退填宿主本机事实。
+   * 按执行设备与项目根生成；远端设备事实缺失时显式写 [[UnmeasuredEnvField]]，
+   * **严禁**回退填宿主本机事实（本机目标的实测事实由 [[localMeasuredEnvironment]] 提供）。
    */
   def renderTargetEnvironment(ctx: PromptContext): String =
     val bindingOpt = ctx.projectBinding
-    val envOpt = bindingOpt.map(_.environment).orElse(ctx.targetEnvironment)
+    val explicitEnv = bindingOpt.map(_.environment).orElse(ctx.targetEnvironment)
+    val envOpt =
+      explicitEnv.filter(e => e.platform.trim.nonEmpty || e.os.trim.nonEmpty || e.shell.trim.nonEmpty) match
+        case some @ Some(_) => some
+        case None =>
+          if targetIsLocal(ctx) then Some(localMeasuredEnvironment()) else explicitEnv
     val device = envOpt
       .map(_.deviceName)
       .map(_.trim)
       .filter(_.nonEmpty)
       .orElse(bindingOpt.map(_.deviceName).map(_.trim).filter(_.nonEmpty))
-      .orElse(bindingOpt.map(_.device).map(_.trim).filter(_.nonEmpty))
+      .orElse(bindingOpt.map(_.deviceId).map(_.trim).filter(_.nonEmpty))
       .orElse(ctx.sessionDevice.map(_.trim).filter(_.nonEmpty))
       .getOrElse("local")
     val platform = envOpt.map(_.platform).map(_.trim).filter(_.nonEmpty)
-    val osName = envOpt.flatMap(_.os).map(_.trim).filter(_.nonEmpty)
-    val shell = envOpt.flatMap(_.shell).map(_.trim).filter(_.nonEmpty)
+    val osName = envOpt.map(_.os).map(_.trim).filter(_.nonEmpty)
+    val shell = envOpt.map(_.shell).map(_.trim).filter(_.nonEmpty)
     val projRoot = bindingOpt
       .map(_.projectRoot)
       .map(_.trim)
       .filter(_.nonEmpty)
       .orElse(ctx.projectRoot.map(_.trim).filter(_.nonEmpty))
     val cwd = ctx.sessionCwd.map(_.trim).filter(_.nonEmpty).orElse(projRoot)
-    val unmeasured = "未测量 (not measured yet)"
     val lines = List(
       Some(s"- Device: $device"),
-      Some(s"- Platform: ${platform.getOrElse(unmeasured)}"),
-      Some(s"- OS: ${osName.getOrElse(unmeasured)}"),
-      Some(s"- Shell: ${shell.getOrElse(unmeasured)}"),
+      Some(s"- Platform: ${platform.getOrElse(UnmeasuredEnvField)}"),
+      Some(s"- OS: ${osName.getOrElse(UnmeasuredEnvField)}"),
+      Some(s"- Shell: ${shell.getOrElse(UnmeasuredEnvField)}"),
       projRoot.map(r => s"- Project root: $r"),
       cwd.map(c => s"- Current directory: $c"),
       Some(s"- Path convention: ${pathConventionFor(platform.getOrElse(""))}")
@@ -898,10 +954,11 @@ External executors receive the task text only — no platform tools or plugins a
     s"# Environment\n\n${lines.mkString("\n")}"
 
   /**
-   * Render just the Environment section (order < 200) — cache
-   * optimization v2 change detection. When target env context is present,
-   * uses the deterministic target environment renderer; otherwise falls back
-   * to the file-based Environment section in dataRoot.
+   * Render just the Environment section (order < 200) — the single entry point the
+   * specs use to pin the body. When target env context is present it renders the
+   * deterministic target environment; otherwise it falls back to the file-based
+   * Environment section in dataRoot. Prompt assembly goes through
+   * [[buildConditionalBlocks]] (which routes the same two paths).
    */
   def envInfoSection(ctx: PromptContext): String =
     if hasExplicitTargetEnv(ctx) then renderTargetEnvironment(ctx)
@@ -1034,6 +1091,40 @@ object MountedProjectList:
   )
 
   /**
+   * 由注册表事实构造一条位置感知条目（#4017 4b）：
+   *   - 设备显示名 = 名册现查（`ProjectStore.displayDevice`，本机 = 本机设备名，
+   *     名册缺失时本机降级 `local`、远端降级原始 id）；
+   *   - 平台 = 本机取本机实测平台，远端取名册 platform；查不到 ⇒ None（行内省略，
+   *     **不**回退成宿主平台）。
+   */
+  def entryFor(
+    name: String,
+    workspace: String,
+    rawDevice: String,
+    isLocal: Boolean,
+    deviceNameOf: String => Option[String],
+    deviceInfo: Map[String, (String, String)],
+    selfDeviceId: Option[String],
+    description: Option[String]
+  ): MountedProjectEntry =
+    def platformOf(dev: String): Option[String] =
+      val byId = deviceInfo.get(dev).map(_._2)
+      val byName = deviceInfo.find { case (_, (n, _)) => n.equalsIgnoreCase(dev) }.map(_._2._2)
+      byId.orElse(byName).map(_.trim).filter(_.nonEmpty)
+    val resolved = nebflow.core.project.ProjectStore.displayDevice(rawDevice, deviceNameOf).trim
+    val display =
+      if resolved.nonEmpty then resolved
+      else if isLocal then "local"
+      else Option(rawDevice).map(_.trim).getOrElse("")
+    val platform =
+      if isLocal then
+        selfDeviceId
+          .flatMap(platformOf)
+          .orElse(Option(PromptSections.hostPlatformName).filter(_.nonEmpty))
+      else platformOf(rawDevice)
+    MountedProjectEntry(name, workspace, display, platform, description)
+
+  /**
    * 位置感知形态（#4017 4b）：每行携带设备名、平台与工作区绝对路径。
    * 行形：`- <name> (<device> · <platform>): <workspace> — <description>`
    * （缺平台或描述时对应片段省略；空列表返回 [[EmptyText]]）。
@@ -1047,10 +1138,10 @@ object MountedProjectList:
           val dev = p.deviceDisplay.trim
           val plat = p.platform.map(_.trim).filter(_.nonEmpty)
           val devTag = (dev.nonEmpty, plat) match
-            case (true, Some(pl))  => s" ($dev · $pl)"
-            case (true, None)      => s" ($dev)"
+            case (true, Some(pl)) => s" ($dev · $pl)"
+            case (true, None) => s" ($dev)"
             case (false, Some(pl)) => s" ($pl)"
-            case (false, None)     => ""
+            case (false, None) => ""
           val ws = p.workspace.trim
           val locPart = if ws.nonEmpty then s": $ws" else ""
           val descPart = p.description.map(_.trim).filter(_.nonEmpty) match

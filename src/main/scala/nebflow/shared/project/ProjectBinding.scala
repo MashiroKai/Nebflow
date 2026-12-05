@@ -93,11 +93,21 @@ object ProjectBinding:
   /** 授权失去（项目已卸载 / origin 设备变了 / 项目根换了）——不回退，也不续跑。 */
   val AuthorizationLost: String = "PROJECT_BINDING_AUTHORIZATION_LOST"
 
+  /**
+   * 绝对路径**语法面**判据（不依赖宿主平台，2026-12-05 #4017）：设备盘路径属于
+   * 另一个 OS 的语法——Windows 宿主上 `/Users/x/app` 不是 `java.io.File.isAbsolute`
+   * 的绝对路径，旧判据会因此把合法的 macOS 设备绑定判死（`PROJECT_BINDING_ROOT_UNVAILABLE`）。
+   * 认可三种绝对形态：POSIX `/…`、UNC `\\server\share`、盘符 `C:\…`/`C:/…`。
+   * 相对形态（`app/x`、`..\x`、`C:x`）仍判非绝对。
+   */
+  private def looksAbsolute(p: String): Boolean =
+    p.startsWith("/") || p.startsWith("\\\\") || p.matches("^[A-Za-z]:[\\\\/].*")
+
   /** 构造期判据：项目根必须是**绝对**路径且非空（设备形态不 stat，跨设备 stat 无意义）。 */
   def pathProblem(projectRoot: String): Option[String] =
     val p = Option(projectRoot).map(_.trim).getOrElse("")
     if p.isEmpty then Some("项目根为空（empty project root）")
-    else if !(new java.io.File(p).isAbsolute) then Some(s"项目根不是绝对路径（not absolute）: $p")
+    else if !looksAbsolute(p) then Some(s"项目根不是绝对路径（not absolute）: $p")
     else None
 
   /** 本机设备上的项目根判据：存在且是目录（设备盘路径不适用，见 [[pathProblem]]）。 */

@@ -772,33 +772,26 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // `- name (on device <显示名>): desc`（显示名经名册现查，未命中 = 原始
           // id 诚实降级）；本机项目维持既有行形（零噪声）。归属判定单点 =
           // ProjectStore.effectiveDevice。
+          // #4017：名册一次读数（Mounted Projects 位置标注与 # Environment 目标环境共用，
+          // 两处必须同帧事实——分两次读会让设备名与平台错位）。
+          devInfoMap <- rosterDeviceInfo
           mountedProjectsText <-
             if isRootAgent then
-              for
-                devInfoMap <- rosterDeviceInfo
-                rts <- ProjectRuntimeRegistry.all
-              yield
+              ProjectRuntimeRegistry.all.map { rts =>
                 val nameOf: String => Option[String] = id => devInfoMap.get(id).map(_._1)
                 MountedProjectList.renderLinesWithLocation(rts.map { rt =>
-                  val raw = ProjectStore.effectiveDevice(rt.project)
-                  val isLocal = ProjectStore.isLocalDevice(rt.project)
-                  val display = ProjectStore.displayDevice(raw, nameOf)
-                  val platformOpt =
-                    if isLocal then
-                      ProjectStore.currentSelfDeviceId
-                        .flatMap(devInfoMap.get)
-                        .map(_._2)
-                        .filter(_.nonEmpty)
-                        .orElse(Some(localPlatformName))
-                    else devInfoMap.get(raw).map(_._2).filter(_.nonEmpty)
-                  MountedProjectList.MountedProjectEntry(
+                  MountedProjectList.entryFor(
                     name = rt.project.name,
                     workspace = rt.project.workspace,
-                    deviceDisplay = display,
-                    platform = platformOpt,
+                    rawDevice = ProjectStore.effectiveDevice(rt.project),
+                    isLocal = ProjectStore.isLocalDevice(rt.project),
+                    deviceNameOf = nameOf,
+                    deviceInfo = devInfoMap,
+                    selfDeviceId = ProjectStore.currentSelfDeviceId,
                     description = rt.project.description
                   )
                 })
+              }
             else IO.pure("")
           // 可用执行器段（external-executors 批 #1225，S14 运行时半）：根代理
           // only——数据源 = GET /api/executors 检测面快照（每次现读，安装/卸载
@@ -863,29 +856,17 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   isLifecycleRebuild
                 )
               case _ => IO.pure("")
-          // Env section text (#4017 Slice 3): 按执行设备与项目根确定性生成；
-          // stays in systemStable only (普通轮次字节级复用缓存).
-          sessionDevInfoMap <- rosterDeviceInfo
-          sessionTargetEnv = resolveSessionTargetEnv(stateForLlm.session, sessionDevInfoMap)
-          envInfo = PromptSections.envInfoSection(
-            PromptContext(
-              chatWidth = stateForLlm.session.chatWidth,
-              projectBinding = stateForLlm.session.projectBinding,
-              sessionDevice = stateForLlm.session.sessionDevice,
-              projectRoot = stateForLlm.session.projectRoot,
-              sessionCwd = stateForLlm.session.sessionCwd,
-              targetEnvironment = sessionTargetEnv
-            )
-          )
+          // # Environment（#4017 Slice 3 / 4a）：按本会话执行设备与项目根确定性生成，
+          // 由 buildConditionalBlocks 注入 systemStable（普通轮次字节级复用缓存）。
+          sessionTargetEnv = Some(resolveSessionTargetEnv(stateForLlm.session, devInfoMap))
           // Snapshot of the dynamic values at systemStable build time.
           currentSnapshot = SystemStableSnapshot(
-            devInfo,
-            sessionsText,
-            stateForLlm.language,
-            envInfo,
-            mountedProjectsText,
-            pluginSurfaceText,
-            identitySelfText
+            devices = devInfo,
+            sessions = sessionsText,
+            language = stateForLlm.language,
+            mountedProjects = mountedProjectsText,
+            pluginCatalog = pluginSurfaceText,
+            identity = identitySelfText
           )
           promptCtx = PromptContext(
             availableTools = allowedTools,
@@ -4256,24 +4237,18 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           (selfEntry.toList ++ peerEntries).filter { case (_, (n, _)) => n.nonEmpty }.toMap
         }
 
-  private def localPlatformName: String =
-    val osLower = sys.props.getOrElse("os.name", "").toLowerCase
-    if osLower.contains("win") then "windows"
-    else if osLower.contains("mac") then "macos"
-    else if osLower.contains("nux") || osLower.contains("nix") then "linux"
-    else "unknown"
-
   /**
    * 解析当前会话的目标执行环境（#4017 Slice 3 / 4a + 继承规则）：
-   *   - 优先使用 `session.projectBinding.environment`；
-   *   - 其次按 `session.sessionDevice` 查名册与 `DeviceProfile` 缓存（远端设备缺失字段
-   *     保持 None/空串，严禁回退填宿主本机事实）；
-   *   - 本机或无远端设备时取本机实测事实。
+   *   - 本机会话（绑定为本机 / 无远端设备）：取**本机实测**事实（目标就是宿主，
+   *     实测值合法）；
+   *   - 远端会话：`binding.environment` → 名册 platform + `DeviceProfile` 缓存画像
+   *     （kernel/bash）；画像缺失的字段**保持空串**，由渲染器写「未测量」——
+   *     严禁回退填宿主本机事实（方案卡 §3.1 规则 2）。
    */
   private def resolveSessionTargetEnv(
     session: SessionContext,
     devInfoMap: Map[String, (String, String)]
-  ): Option[nebflow.shared.project.TargetEnvironment] =
+  ): nebflow.shared.project.TargetEnvironment =
     val selfIdOpt = nebflow.core.project.ProjectStore.currentSelfDeviceId
     def isSelfTarget(dev: String): Boolean =
       nebflow.shared.project.DeviceSelfMark.isSelfLiteral(dev) ||
@@ -4283,22 +4258,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     def localTargetEnv: nebflow.shared.project.TargetEnvironment =
       val selfInfo = selfIdOpt.flatMap(devInfoMap.get)
       val devName = selfInfo.map(_._1).filter(_.nonEmpty).getOrElse("local")
-      val plat = selfInfo.map(_._2).filter(_.nonEmpty).getOrElse(localPlatformName)
-      val osStr =
-        List(sys.props.get("os.name"), sys.props.get("os.version"))
-          .flatten
-          .map(_.trim)
-          .filter(_.nonEmpty)
-          .mkString(" ")
-      val shellStr =
-        if plat == "windows" then nebflow.core.tools.ShellSession.resolvedBashPath
-        else sys.env.getOrElse("SHELL", "bash")
-      nebflow.shared.project.TargetEnvironment(
-        deviceName = devName,
-        platform = plat,
-        os = Option(osStr).filter(_.nonEmpty),
-        shell = Option(shellStr).filter(_.nonEmpty)
-      )
+      PromptSections.localMeasuredEnvironment(devName)
 
     def remoteTargetEnv(dev: String): nebflow.shared.project.TargetEnvironment =
       val profiles = DeviceProfile.loadSyncSafe()
@@ -4309,31 +4269,24 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       val peerName = matchedPeer.map(_._2._1).getOrElse(dev)
       val peerPlatform = matchedPeer.map(_._2._2).filter(_.nonEmpty).getOrElse("")
       val profOpt = peerIdOpt.flatMap(profiles.get)
-      val osOpt = profOpt.flatMap(_.fields.get("kernel").map(_.value)).filter(_.nonEmpty)
-      val shellOpt = profOpt
+      val osStr = profOpt.flatMap(_.fields.get("kernel").map(_.value)).filter(_.nonEmpty).getOrElse("")
+      val shellStr = profOpt
         .flatMap(_.fields.get("bash").map(_.value))
         .filter(v => v.nonEmpty && v != "unknown")
-        .map(v => s"bash $v")
-      nebflow.shared.project.TargetEnvironment(peerName, peerPlatform, osOpt, shellOpt)
+        .map(v => if v.toLowerCase.startsWith("bash") then v else s"bash $v")
+        .getOrElse("")
+      nebflow.shared.project.TargetEnvironment(peerName, peerPlatform, osStr, shellStr)
 
     session.projectBinding match
       case Some(b) =>
-        if b.isLocal && b.environment.platform.trim.isEmpty then Some(localTargetEnv)
-        else if !b.isLocal && b.environment.platform.trim.isEmpty then Some(remoteTargetEnv(b.device))
-        else Some(b.environment)
+        if b.isLocal then if b.environment.platform.trim.isEmpty then localTargetEnv else b.environment
+        else if b.environment.platform.trim.isEmpty then remoteTargetEnv(b.deviceId)
+        else b.environment
       case None =>
         session.sessionDevice.map(_.trim).filter(_.nonEmpty) match
-          case Some(dev) if !isSelfTarget(dev) => Some(remoteTargetEnv(dev))
-          case _ => Some(localTargetEnv)
+          case Some(dev) if !isSelfTarget(dev) => remoteTargetEnv(dev)
+          case _ => localTargetEnv
   end resolveSessionTargetEnv
-
-  /**
-   * deviceId → 设备显示名（台账 #913 ②）：数据源 = neblink 名册（self + peers，
-   * Ref 内存价）；无名册（执行器未初始化/NebLink 缺席）= 空表 ⇒ 消费面诚实降级
-   * 原始 id。读失败按空表继续（装配路径绝不抛）。
-   */
-  private def rosterDeviceNames: IO[Map[String, String]] =
-    rosterDeviceInfo.map(_.view.mapValues(_._1).toMap)
 
   /** F-2 计数键：当前设备**成员集合**（deviceId 面）——与 [[deviceInfoBlock]] 同源同帧。 */
   private def deviceMemberKey: String = deviceInfoSnapshot.memberKey
