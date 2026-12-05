@@ -102,6 +102,7 @@ function reparkHost(host) {
  *   stack?: 'above'|false,                        // 同宿主有另一枚时上抬一格
  *   attrs?: Record<string, string>,               // 额外属性（QA 断言面/语义标记）
  *   ariaLive?: 'polite'|'off',
+ *   persistAtBottom?: boolean,                    // 贴底**不清零**（见下方 unreadjump 段）
  * }} opts
  * @returns {{el: HTMLElement, sync: (o: {count?: number, atBottom?: boolean}) => void,
  *            show: () => void, hide: () => void, refresh: () => void, label: () => void,
@@ -112,6 +113,7 @@ export function createScrollPill(opts) {
   const {
     host, scrollEl, anchor = null, gap = 12, onReturn = null,
     onActivate = null, labelFor = null, stack = false, attrs = null, ariaLive = 'polite',
+    persistAtBottom = false,
   } = opts;
   if (!host || !scrollEl) throw new Error('scrollPill: host / scrollEl required');
 
@@ -210,8 +212,15 @@ export function createScrollPill(opts) {
   function sync(o = {}) {
     if (typeof o.count === 'number') count = Math.max(0, o.count);
     const atBottom = o.atBottom === undefined ? bottomDistance(scrollEl) < AT_BOTTOM_PX : !!o.atBottom;
-    if (atBottom) { count = 0; hide(); return; }
-    if (count > 0 || scrolledUpBeyond(scrollEl)) show();
+    // ── persistAtBottom（unreadjump 批 2026-12-05）──────────────────────────
+    // 缺省（false）= 现役口径：贴底 ⇒ 计数清零并收起（「回到贴底 = 全见」）。
+    // 置 true 的宿主（好友/群/设备会话窗，见 messages.js）**贴底不清零**，理由：
+    // 打开会话照旧落在最新一条（现役「开窗即贴底」），而此时"最上面那条未读"还在
+    // 屏幕之上没被读到 —— 若同拍清零，这颗「N 条未读」入口在进会话的一瞬间就消失，
+    // 作者要的「跳到未读」就没有落点。消费该留给**用户动作**（滚过 / 自己回底），
+    // 判据在 unreadJump.js 游标的 prune()/clear() 两个调用点。
+    if (atBottom && !persistAtBottom) { count = 0; hide(); return; }
+    if (count > 0 || (!atBottom && scrolledUpBeyond(scrollEl))) show();
     else hide();
     if (visible) paint();
   }

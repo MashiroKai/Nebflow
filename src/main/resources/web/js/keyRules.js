@@ -25,6 +25,7 @@ import { enterEdit, stepCenter, stepSidebar } from './mode.js';
 import { treeKeyAction, clearTreeSelection } from './explorer.js';
 import { deckKeyAction } from './canvas.js';
 import { videoKeyAction } from './viewers/video.js';
+import { jumpToFirstUnreadGlobal } from './messages.js';
 
 /**
  * @typedef {Object} KeyRule
@@ -73,6 +74,18 @@ export const KEY_RULES = [
   {
     id: 'nav.sidebar.next', key: 'Shift+@BracketRight', when: META, group: '导航',
     description: '侧边栏：下一条目', run: () => stepSidebar(1),
+  },
+
+  // ── ②b 消息未读（unreadjump 批 2026-12-05）─────────────────────────────
+  // 作者令「桌面给一条键盘快捷键」，且「若仓内已有同类键位约定就沿用」—— 本仓唯一
+  // 的键位约定就是这个注册表（keymap.js + 本表），因此**不新造第二套约定**，在这里
+  // 注册 `Mod+Shift+U`（U = unread；全表现有 combo 无冲突，冲突检测见 keymap 注册器）。
+  // when 恒真（不排除 textInputFocus）：这条键带 Mod，在输入框里也打不出字符，
+  // 而「在输入框里想跳到未读」恰恰是最常见的时机（作者场景 = 边看边回）。
+  // 动作无未读时是真 no-op（`jumpToFirstUnreadGlobal` 只在有目标时动 DOM）。
+  {
+    id: 'messages.jumpUnread', key: 'Mod+Shift+U', when: 'true', group: '消息',
+    description: '消息：跳到最早未读', run: () => { jumpToFirstUnreadGlobal(); },
   },
 
   // ── ③ 模式切换 ─────────────────────────────────────────────────────────

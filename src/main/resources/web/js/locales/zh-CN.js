@@ -1869,6 +1869,12 @@ export default {
   // 回到底部（单实现批 2026-11-06，js/scrollPill.js）：无未读、只是往上翻得够远
   // （距底 ≥ SHOW_AFTER_PX）时的文案 —— 与上面计数档**同一枚**胶囊的第二个档。
   'chat.backToBottom': '回到底部',
+  // 「N 条未读 · 跳到最早未读」（unreadjump 批 2026-12-05 · 作者原话「像飞书那样的
+  // 一键跳转到未读消息」）。计数档胶囊与消息列表页入口**同一句文案**（同一件事，
+  // 禁第二套说法）；计数为 0 时不出现（显隐口径在 scrollPill / renderUnreadJumpEntry）。
+  'chat.unreadJump': '{n} 条未读',
+  'chat.unreadJumpAria': '跳到最上面那条未读消息（共 {n} 条）',
+  'chat.jumpUnreadShortcut': '跳到最早未读',
   // 搜索跳转回位胶囊（作者令 2026-11-01，searchReturnPill.js）：锚在 ⇒ 回跳转前
   // 位置；锚失 ⇒ 诚实降级回最新。
   'chat.backToPrevPosition': '回到跳转前位置',
