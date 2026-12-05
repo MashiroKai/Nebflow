@@ -117,6 +117,7 @@ class NeblinkPortalLanesBaselineSpec extends CatsEffectSuite:
     )
 
   private val Uuid = "00000000-0000-4000-8000-0000000000b1"
+  private val UuidDead = "00000000-0000-4000-8000-0000000000b4"
   private val Slots = PortalTunnelBridge.WsQueueSlots
 
   private def frame(b: Int): PortalTunnelBridge.WsCycle.UplinkItem.Frame =
@@ -194,7 +195,9 @@ class NeblinkPortalLanesBaselineSpec extends CatsEffectSuite:
 
   test("B4（L6 红态）数据队列满 + 周期已死：控制件必须入队待发，不得被挤进死信"):
     val bridge = mkBridge(new FakeWebSocket)
-    val cycle = new PortalTunnelBridge.WsCycle(Uuid) // 不注册＝周期已死
+    // 独立 requestId：死信区按**帧原文**去重（B1 的 relay_close 同原文还在盘上未补投，
+    // 同 id 会被当重复件跳过——那样红态根本写不出来）。
+    val cycle = new PortalTunnelBridge.WsCycle(UuidDead) // 不注册＝周期已死
     (0 until Slots).foreach(_ => cycle.uplink.offer(frame(0x11)))
     val close = PortalTunnelBridge.WsCycle.UplinkItem.RelayClose(1000, "bye")
     bridge.offerUplinkAwaitCapacity(cycle, close)
