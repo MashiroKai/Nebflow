@@ -759,7 +759,14 @@ case class NebflowServiceConfig(
    * 账本双库与 Memory 地图合流配置节（§6.2 五项待裁定参数 + 各阶段回滚开关）。
    * 缺席 = 使用设计稿建议默认值；所有开关与权重均可热配置与独立回滚。
    */
-  memoryMerge: Option[MemoryMergeConfig] = None
+  memoryMerge: Option[MemoryMergeConfig] = None,
+  /**
+   * 账号级同步节（去主机化 · 期 3-A，作者 2026-12-05 14:51 裁定「分钟级」）——顶层
+   * `sync` 节原样 JSON，[[nebflow.gateway.AccountSyncPoll.configuredPollSec]] fail-safe
+   * 解析：键 `pollSec` = 轮询周期秒数，缺省 60、**钳位下限 30**（配小于 30 一律按 30
+   * 生效，防止退化成秒级轮询把中心打爆）。缺失 / 非法 ⇒ 全部取缺省（零迁移）。
+   */
+  sync: Option[io.circe.Json] = None
 )
 
 /**

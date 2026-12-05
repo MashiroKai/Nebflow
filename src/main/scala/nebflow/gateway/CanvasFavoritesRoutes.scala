@@ -41,7 +41,8 @@ private[gateway] object CanvasFavoritesRoutes:
     s.matches("""(?i)(?:\\\\\?\\|//\?/)(?:[a-z]:[/\\].+|unc[/\\][^/\\]+[/\\][^/\\].*)""") ||
     (!s.startsWith("\\\\?\\") && !s.startsWith("//?/") && s.matches("""\\\\[^/\\]+[/\\][^/\\]+(?:[/\\].*)?"""))
 
-  private def canonicalFavKey(raw: String): String =
+  /** 收藏条目的归一键（账号级同步面 `AccountSyncStore` 复用同一份实现，禁第二套归一）。 */
+  private[gateway] def canonicalFavKey(raw: String): String =
     var s = raw.trim
     val extUnc = """(?i)^(?:\\\\\?\\|//\?/)UNC[\\/](.*)$""".r
     val extDrive = """(?i)^(?:\\\\\?\\|//\?/)([a-z]:[\\/].*)$""".r
