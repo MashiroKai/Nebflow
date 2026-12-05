@@ -3,6 +3,26 @@
   "generatedAt": "2026-11-18",
   "static": [
     {
+      "key": "src/main/resources/web/css/gitViz.css::text-truncation::.gitviz-subject",
+      "file": "src/main/resources/web/css/gitViz.css",
+      "line": 272,
+      "rule": "text-truncation",
+      "selector": ".gitviz-subject",
+      "severity": "exempt",
+      "reason": "2026-12-05 gitviz 解封批：提交行是固定 24px 节距（与 SVG 节点纵坐标同源），多 ref 行不单行收起就会压字；省略号是维持行高不变式的唯一解（行内 title 全文见提交清单）",
+      "owner": "gitviz-unseal-20261205"
+    },
+    {
+      "key": "src/main/resources/web/css/gitViz.css::text-truncation::.gitviz-ref-chip",
+      "file": "src/main/resources/web/css/gitViz.css",
+      "line": 285,
+      "rule": "text-truncation",
+      "selector": ".gitviz-ref-chip",
+      "severity": "exempt",
+      "reason": "2026-12-05 gitviz 解封批：同上——分支 chip 在固定行高内单行收起，完整分支名在右侧「分支清单」与详情区可读（非唯一读数面）",
+      "owner": "gitviz-unseal-20261205"
+    },
+    {
       "key": "src/main/resources/web/css/canvasFavorites.css::text-truncation::.cfp-row-src",
       "file": "src/main/resources/web/css/canvasFavorites.css",
       "line": 178,

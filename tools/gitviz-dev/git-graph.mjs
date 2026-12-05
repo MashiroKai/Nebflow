@@ -28,7 +28,14 @@ export const READ_ONLY_GIT = new Set([
   'rev-parse',
   'symbolic-ref',
   'tag',
+  // 2026-12-05 解封批：工作树区块的两个只读读面（`worktree list` 只列不建，
+  // `status --porcelain` 只读不写）—— 与后端 GitGraph.ReadOnlySubcommands 同一白名单。
+  'worktree',
+  'status',
 ]);
+
+/** 工作树行数上限（与后端 GitGraph.MaxWorktreeRows 同值：本仓 70+ 个工作树）。 */
+export const MAX_WORKTREE_ROWS = 10;
 
 const FIELD = '\x1f';
 const REC = '\x1e';
@@ -87,6 +94,43 @@ function allRefLabels(root) {
     bySha.set(sha, arr);
   }
   return bySha;
+}
+
+/**
+ * 工作树清单（只读；契约与后端 `GitGraph.worktrees` 逐字段同形）。
+ * `dirty` 口径 = `status --porcelain`（含未跟踪），探不到 ⇒ null（未探，不是干净）。
+ * @param {string} root
+ */
+export function worktrees(root) {
+  const out = gitSoft(root, ['worktree', 'list', '--porcelain']);
+  const items = [];
+  if (out.ok) {
+    const records = out.out.split('\n\n').map((r) => r.trim()).filter(Boolean);
+    for (const record of records) {
+      const fields = record.split('\n').map((f) => f.trim()).filter(Boolean);
+      const path = (fields.find((f) => f.startsWith('worktree ')) || '').slice('worktree '.length);
+      const branch = (fields.find((f) => f.startsWith('branch ')) || '').slice('branch '.length).replace(/^refs\/heads\//, '') || null;
+      const head = (fields.find((f) => f.startsWith('HEAD ')) || '').slice('HEAD '.length);
+      const prunable = fields.some((f) => f === 'prunable' || f.startsWith('prunable '));
+      let dirty = null;
+      if (path && !prunable) {
+        const st = gitSoft(path, ['status', '--porcelain']);
+        dirty = st.ok ? st.out.trim().length > 0 : null;
+      }
+      items.push({
+        name: path.split(/[/\\]/).filter(Boolean).pop() || path,
+        path,
+        branch,
+        head: head.slice(0, 8),
+        main: items.length === 0,
+        detached: fields.includes('detached') || !branch,
+        locked: fields.some((f) => f === 'locked' || f.startsWith('locked ')),
+        prunable,
+        dirty,
+      });
+    }
+  }
+  return { total: items.length, shown: Math.min(items.length, MAX_WORKTREE_ROWS), items: items.slice(0, MAX_WORKTREE_ROWS) };
 }
 
 /**
@@ -277,6 +321,8 @@ export function buildGitGraph(opts) {
     refs: refModels,
     commits: nodes,
     edges,
+    // 工作树读数（2026-12-05 解封批；与后端同一契约，additive 字段）。
+    worktrees: worktrees(root),
     heatmap: heat,
     // 载荷指纹：前端可据此判断「同一次读数」，也便于证据留档比对。
     digest: createHash('sha256').update(JSON.stringify({ refs: refModels.map((r) => r.name + r.tip), n: nodes.length })).digest('hex').slice(0, 12),

@@ -6,7 +6,9 @@
  * SVG 页签」。本文件即那条只读路由的唯一实现（P0 ①）。
  *
  * 🔴 零写面（本文件的硬不变量，改本文件必须先读这一段）：
- *   · 允许的 git 子命令**只有** [[ReadOnlySubcommands]] 里那五条（全是只读读面）；
+ *   · 允许的 git 子命令**只有** [[ReadOnlySubcommands]] 里那几条（全是只读读面，
+ *     2026-12-05 解封批补入 `worktree`（`list --porcelain`）与 `status`
+ *     （`--porcelain` 看有无未提交改动）——两条都不写工作区、不写 `.git/`）；
  *     调用点只能经 [[git]] 取用，越界子命令直接返回 Left，不做任何尝试。
  *   · 本文件不建分支、不 checkout、不 merge、不 fetch、不写工作区、不写 `.git/`；
  *     合并/删分支/变基一律不在面板侧发生（设计稿 §七「权限口径」表：写操作唯一执行者
@@ -39,7 +41,12 @@ private[nebflow] object GitGraph:
 
   /** 允许调用的 git 子命令（唯一取用口 = [[git]]；不在表内一律拒绝）。 */
   private val ReadOnlySubcommands =
-    Set("rev-parse", "for-each-ref", "log", "rev-list", "merge-base")
+    Set("rev-parse", "for-each-ref", "log", "rev-list", "merge-base", "worktree", "status")
+
+  /** 工作树行数上限（本仓实测 70+ 个工作树；只列前 N 个，`total` 如实上报全量）。
+   *  逐行 `git status --porcelain` 是唯一有成本的读数（实测 ~0.1–0.3s/树），
+   *  封顶是为了不让面板数据面随工作树数量线性变慢。 */
+  private val MaxWorktreeRows = 10
 
   private val FieldSep = '\u001f' // git `%x1f`
   private val RecordSep = '\u001e' // git `%x1e`
@@ -162,6 +169,61 @@ private[nebflow] object GitGraph:
           )
       }
       .toList
+
+  /** 工作树清单（只读：`git worktree list --porcelain` + 逐个 `git status --porcelain`）。
+   *
+   *  为什么并进 git-graph 而不是新开一条路由（2026-12-05 解封批，作者令「git 面板 /
+   *  worktree 可以打开」）：面板本来就在同一次请求里读全仓 git 读数，多开路由 = 多一个
+   *  鉴权/挂载/缓存面；本块与泳道图共用同一个 `root`，语义上是同一次只读快照。
+   *
+   *  `dirty` 口径 = `status --porcelain`（含未跟踪文件），与 `scripts/stand-wt.py`
+   *  的 `is_worktree_dirty` 同一判据；探不到（prunable / 路径不存在 / 超时）⇒ `null`
+   *  （「未探」，不是「干净」）。`total` = 全量条数，`items` 只给前
+   *  [[MaxWorktreeRows]] 行。
+   */
+  private def worktrees(root: String): Json =
+    val parsed = gitOk(root, List("worktree", "list", "--porcelain"))
+      .split("\n\n")
+      .iterator
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .zipWithIndex
+      .map { case (record, idx) =>
+        val fields = record.split("\n").iterator.map(_.trim).filter(_.nonEmpty).toList
+        val path =
+          fields.headOption.filter(_.startsWith("worktree ")).map(_.drop("worktree ".length)).getOrElse("")
+        val branch =
+          fields.find(_.startsWith("branch ")).map(_.drop("branch ".length).stripPrefix("refs/heads/"))
+        val head = fields.find(_.startsWith("HEAD ")).map(_.drop("HEAD ".length)).getOrElse("")
+        val detached = fields.contains("detached") || branch.isEmpty
+        val locked = fields.exists(f => f == "locked" || f.startsWith("locked "))
+        val prunable = fields.exists(f => f == "prunable" || f.startsWith("prunable "))
+        val label = path.split("[/\\\\]").iterator.filter(_.nonEmpty).toList.lastOption.getOrElse(path)
+        val dirty: Json =
+          if prunable || path.isEmpty then Json.Null
+          else
+            git(path, List("status", "--porcelain")) match
+              case Right(out) => out.trim.nonEmpty.asJson
+              case Left(_)    => Json.Null
+        Json.obj(
+          "name" -> label.asJson,
+          "path" -> path.asJson,
+          "branch" -> branch.map(_.asJson).getOrElse(Json.Null),
+          "head" -> short(head).asJson,
+          "main" -> (idx == 0).asJson,
+          "detached" -> detached.asJson,
+          "locked" -> locked.asJson,
+          "prunable" -> prunable.asJson,
+          "dirty" -> dirty
+        )
+      }
+      .toList
+    Json.obj(
+      "total" -> parsed.length.asJson,
+      "shown" -> math.min(parsed.length, MaxWorktreeRows).asJson,
+      "items" -> parsed.take(MaxWorktreeRows).asJson
+    )
+  end worktrees
 
   private def digestOf(refs: List[RefRow], n: Int): String =
     val md = MessageDigest.getInstance("SHA-256")
@@ -312,6 +374,9 @@ private[nebflow] object GitGraph:
         "refs" -> refsJson.asJson,
         "commits" -> nodeJson.asJson,
         "edges" -> edges.asJson,
+        // 工作树读数（2026-12-05 解封批）：与泳道图同一次只读快照；前端在旧后端
+        // （缺此键）时整块不渲染，故这是纯 additive 字段。
+        "worktrees" -> worktrees(workspace),
         "heatmap" -> Json.obj(
           "days" -> heatDaysList.map { case (d, n) => Json.obj("date" -> d.asJson, "count" -> n.asJson) }.asJson,
           "total" -> heatTotal.asJson,

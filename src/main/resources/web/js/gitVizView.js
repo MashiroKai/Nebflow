@@ -505,6 +505,17 @@ function renderDetail(host, g, state) {
     add('父提交', n.parents.map((p) => p.slice(0, 8)).join(', ') || '(根提交)', true);
     add('分支', n.refs.join(', ') || '—');
     add('标题', n.subject);
+  } else if (f.kind === 'wt') {
+    // 工作树行（2026-12-05 解封批）：分支不在图窗内时「跳转」落在这里。
+    const item = (g.worktrees?.items || []).find((w) => w.path === f.path);
+    if (!item) return;
+    add('工作树', item.name || '—', true);
+    add('路径', item.path || '—', true);
+    add('分支', item.branch || `detached ${item.head || ''}`.trim(), true);
+    add('状态', item.prunable ? '路径已失效（prunable）'
+      : item.dirty === true ? '有未提交改动'
+        : item.dirty === false ? '干净' : '未探（读不到）');
+    add('主检出', item.main ? '是' : '否');
   } else {
     const r = g.refs.find((x) => x.name === f.name);
     if (!r) return;
@@ -546,8 +557,66 @@ function renderRefs(host, g, state) {
   host.appendChild(el('div', 'gitviz-note-io', `本节读数为只读口径；图上只画最近 ${g.refsShown} 支、${g.commitsTotal} 个提交（上限 ${g.commitsLimit}）。`));
 }
 
-function renderNotes(host, state) {
+// ── 渲染：工作树区块（只读）────────────────────────────────────────────────
+/**
+ * 工作树（worktree）只读区块（2026-12-05 解封批，作者令「git 面板 / worktree
+ * 可以打开」）。定位 = **最小只读面**，不新造第二套面板：
+ *   · 数据面 = 同一张 git-graph 载荷的 `worktrees` 块（后端 `GitGraph.worktrees`
+ *     用 `git worktree list --porcelain` + 逐个 `status --porcelain` 现读）；
+ *   · 每行 = 该仓库副本的分支（或 detached 短 sha）/ 路径 / 干净与否（未探如实标注）
+ *     ＋「跳转」⇒ 面板内定位到它的分支泳道（分支不在图窗内则定位到本行详情）；
+ *   · 只读：本区块零写请求（不改分支、不 checkout、不清 worktree）；
+ *   · 旧后端（载荷无 `worktrees` 键）⇒ 整块不渲染，不报错、不占位。
+ */
+function renderWorktrees(host, g, state) {
   host.textContent = '';
+  const wt = g.worktrees;
+  if (!wt || !Array.isArray(wt.items) || !wt.items.length) return;
+  host.appendChild(el('div', 'gitviz-sec-title', `工作树（只读）：${wt.shown}/${wt.total} 个仓库副本`));
+  for (const item of wt.items) {
+    const row = el('div', 'gitviz-wt-row');
+    row.dataset.wtPath = item.path || '';
+    const stateText = item.prunable ? '路径已失效'
+      : item.dirty === true ? '有未提交改动'
+        : item.dirty === false ? '干净' : '未探（读不到）';
+    const stateCls = item.prunable || item.dirty === null || item.dirty === undefined ? 'is-unknown'
+      : item.dirty ? 'is-dirty' : 'is-clean';
+    const title = el('div', 'gitviz-wt-head');
+    title.append(
+      el('span', 'gitviz-wt-branch', item.branch || `detached ${item.head || ''}`.trim()),
+      el('span', `gitviz-wt-state ${stateCls}`, stateText)
+    );
+    const path = el('div', 'gitviz-wt-path', item.path || '—');
+    path.title = item.path || '';
+    const jump = el('button', 'gitviz-wt-jump', '跳转');
+    jump.type = 'button';
+    jump.setAttribute('aria-label', `跳转到工作树 ${item.branch || item.path}`);
+    jump.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const ref = item.branch ? g.refs.find((r) => r.name === item.branch) : null;
+      if (ref) {
+        state.focus = { kind: 'ref', name: ref.name };
+        const tip = g.commits.find((c) => c.sha === ref.tip && c.refs.includes(ref.name));
+        state.pendingJumpSha = tip ? tip.sha : '';
+      } else {
+        state.focus = { kind: 'wt', path: item.path || '' };
+        state.pendingJumpSha = '';
+      }
+      state.repaint();
+    });
+    title.appendChild(jump);
+    row.append(title, path);
+    row.addEventListener('click', () => {
+      state.focus = { kind: 'wt', path: item.path || '' };
+      state.repaint();
+    });
+    host.appendChild(row);
+  }
+  host.appendChild(el('div', 'gitviz-note-io',
+    `工作树读数与泳道图同一次只读快照；共 ${wt.total} 个，这里列前 ${wt.shown} 个（主检出在前）。`));
+}
+
+function renderNotes(host, state) {  host.textContent = '';
   if (!state.selected.size) {
     host.appendChild(el('div', 'gitviz-sec-title', '备注（勾选后可写）'));
     host.appendChild(el('div', 'gitviz-detail-empty', '未勾选任何项。'));
@@ -962,6 +1031,8 @@ function paint(pane, g, opts = {}) {
     collapsedAll: () => [...Array(lanes).keys()].every((l) => gvState.collapsed.get(l) ?? false),
     setCollapsedAll: (v) => { for (let l = 0; l < lanes; l += 1) gvState.collapsed.set(l, v); },
     mergeTarget: () => gvState.selectedTarget || defaultTarget(g),
+    // 工作树「跳转」的一次性落点（repaint 消费即清；空串 = 不滚）。
+    pendingJumpSha: '',
     sheet: null,
     onBack: opts.onBack,
   };
@@ -976,6 +1047,7 @@ function paint(pane, g, opts = {}) {
 
   const detail = el('div');
   const refs = el('div');
+  const wtHost = el('div');
   const notes = el('div');
 
   // 目标线选择（交办请求的 target；默认 feat/base 或 HEAD 分支）
@@ -1000,7 +1072,7 @@ function paint(pane, g, opts = {}) {
   const hint = el('span', 'gitviz-forward-hint', '只收集与展示，不写仓库');
   const out = el('div', 'gitviz-note-io');
   footer.append(btn, hint);
-  ctl.append(detail, refs, notes, targetRow, footer, out);
+  ctl.append(detail, refs, wtHost, notes, targetRow, footer, out);
 
   const repaint = () => {
     btn.disabled = gvState.selected.size === 0;
@@ -1008,8 +1080,15 @@ function paint(pane, g, opts = {}) {
     else renderTree(tree, g, gvState);
     renderDetail(detail, g, gvState);
     renderRefs(refs, g, gvState);
+    renderWorktrees(wtHost, g, gvState);
     renderNotes(notes, gvState);
     if (gvState.sheet) gvState.sheet.laneBtn.textContent = gvState.collapsedAll() ? '全部展开' : '全部折叠';
+    // 工作树「跳转」的落点：图窗里确有该分支 tip 行时才滚（否则只切详情，不硬滚）。
+    if (gvState.pendingJumpSha) {
+      const sha = gvState.pendingJumpSha;
+      gvState.pendingJumpSha = '';
+      tree.querySelector(`.gitviz-row[data-sha="${sha}"]`)?.scrollIntoView({ block: 'center' });
+    }
   };
   gvState.repaint = repaint;
 

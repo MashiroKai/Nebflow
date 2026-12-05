@@ -1093,8 +1093,10 @@ function projectCardHtml(p) {
         <div class="team-card-summary is-pending"><span class="dot"></span><span class="project-summary-skeleton" aria-hidden="true"></span></div>
         <!-- Git 可视化入口（gitviz-mvp 批 2026-11-19）：卡头第二入口钮 ⇒ 卡片翻转
              到次级面板（作者 2026-11-19 14:06 逐字）。只读面：它只读 git，不写仓库。
-             🔴 hide-workspace-sections 批（作者 2026-11-21 12:03「git可视化面板完全
-             先封存」）：整面板封存 ⇒ 本钮不渲染（面板与点击腿一行未删，条件渲染）。 -->
+             入口开关 = featureFlags.js 的 gitvizSealed()（封存开关 GITVIZ_SEALED）：
+             2026-12-05 起为 false（作者 11:51 令「git 面板 / worktree 可以打开」）
+             ⇒ 本钮**渲染且可点**；回滚到 GITVIZ_SEALED = true 时条件渲染照旧把钮
+             摘掉（面板与点击腿零删除）。 -->
         ${gitvizSealed() ? '' : `<button class="project-gitviz-btn" data-gitviz-project="${esc(name)}" type="button" title="${esc(t('project.gitVizOpen'))}" aria-label="${esc(t('project.gitVizOpen'))} ${esc(name)}">${GITVIZ_BTN_SVG}</button>`}
         <button class="project-unmount-btn" data-unmount-project="${esc(name)}" title="${esc(t('project.unmountBtn'))}" aria-label="${esc(t('project.unmountBtn'))} ${esc(name)}" aria-haspopup="dialog">${UNMOUNT_BTN_SVG}</button>
       </div>
@@ -1316,9 +1318,8 @@ function bindProjectCard(card) {
   // gitviz-mvp 批（作者 2026-11-19 14:06）：卡头「Git 可视化」钮 ⇒ 卡片翻转进次级面板。
   // 复用既有就地视图机制（pane.dataset.projectsView），不新造第二套壳；返回钮回列表。
   // 懒加载 gitVizView.js（与 delegateChainView 同范式：视图不进首屏包）。
-  // 🔴 hide-workspace-sections 批（作者 2026-11-21 12:03「完全先封存」）：
-  // 封存态下钮本身不渲染（见 projectCardHtml），本绑定因此无宿主元素、自然不挂
-  // （`?.` 短路）。恢复点 = featureFlags.js `GITVIZ_SEALED` 改 false，一行即回。
+  // 入口开关 = featureFlags.js `gitvizSealed()`（2026-12-05 解封 ⇒ 钮在、点击腿挂上）。
+  // 回滚到封存态时钮本身不渲染 ⇒ 本绑定无宿主元素、自然不挂（`?.` 短路）。
   card.querySelector('[data-gitviz-project]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     const pane = /** @type {HTMLElement | null} */ (card.closest('.canvas-tab-pane'));

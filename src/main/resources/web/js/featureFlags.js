@@ -258,12 +258,15 @@ export function panelWorkspaceSectionsHidden() {
 }
 
 /**
- * GITVIZ_SEALED — 「Git 可视化」面板**整面板封存**开关
- * （hide-workspace-sections 批，作者 2026-11-21 12:03 console 逐字：
- * 「我要的是git可视化面板完全先封存 项目面板也不设置入口」）。
+ * GITVIZ_SEALED — 「Git 可视化」面板**整面板封存**开关（2026-12-05 起 = `false`
+ * ⇒ 面板与入口**已开通**；本常量保留为一行回滚点）。
  *
- * 语义 = **入口全部下掉**（不是藏某个区块、也不是删面板）：
- *   · 封存后面板**仍完整存在且可用**（`gitVizView.js` 一行未删、
+ * 沿革：hide-workspace-sections 批（作者 2026-11-21 12:03 console 逐字：
+ * 「我要的是git可视化面板完全先封存 项目面板也不设置入口」）曾置 `true`；
+ * 作者 2026-12-05 11:51 令「git 面板 / worktree **可以打开**」⇒ 本批解封。
+ *
+ * 语义 = **入口下掉/回挂**（不是藏某个区块、也不是删面板）：
+ *   · 封存态面板**仍完整存在且可用**（`gitVizView.js` 一行未删、
  *     `openGitViz()` 仍导出、CSS/数据面/问答腿全部在），只是**产品面零入口**；
  *   · 逐点盘查结论：本仓面板入口只有一处（+ 其派生重渲支路），无第二处：
  *       ① 项目卡卡头「Git 可视化」钮 `.project-gitviz-btn[data-gitviz-project]`
@@ -281,16 +284,22 @@ export function panelWorkspaceSectionsHidden() {
  * 形态 = **模块常量**，与 `PANEL_HIDE_WORKSPACE_SECTIONS` 同款取舍（临时动作，
  * 不钉进 nebflow.json 长期产品配置面）。两个开关各自独立：翻任一个不影响另一个。
  *
- * 恢复步骤（一改即回）：
- *   1) 本常量 `true` → `false`（一行）⇒ 卡头钮回挂、点击即进面板；
- *   2) 前端产物重建（`node scripts/build-web.mjs`；dev 树刷新页面即生效）；
- *   3) 打包态需重启宿主（前端资源内嵌 jar；重启窗口由 Nebula 统一安排）。
- *
- * 封存 ≠ 删代码：`gitVizView.js` / `gitViz.css` / `GITVIZ_BTN_SVG` 图标 /
- * i18n 键 `project.gitVizOpen`（zh-CN:90, en:91）/ 数据面 `API.gitGraph`
- * 与 `GET /api/projects/<name>/git-graph` 全部原样保留。
+ * 生效条件（2026-12-05 解封后仍适用，改任一方向都一样）：
+ *   1) dev 树（`sbt run` 直服源树）：刷新页面即生效；
+ *   2) CI/打包产物：前端资源经 esbuild 内嵌 jar ⇒ 需重建（`node scripts/build-web.mjs`
+ *      + `sbt assembly`）并重启宿主；**在役实例不重建就看不见本改动**；
+ *   3) 回滚 = 本常量 `false` → `true`（一行）⇒ 卡头钮不渲染、点击腿自然不挂，
+ *      面板与数据面零删除（`gitVizView.js` / `gitViz.css` / `GITVIZ_BTN_SVG` 图标 /
+ *      i18n 键 `project.gitVizOpen`（zh-CN:95, en）/ 数据面 `API.gitGraph` 与
+ *      `GET /api/projects/<name>/git-graph` 全部原样保留）。
  */
-export const GITVIZ_SEALED = true;
+/**
+ * @type {boolean} 显式声明为 boolean（不放成字面量类型）：读取面按
+ * `GITVIZ_SEALED === true` 判据消费，字面量 `false` 会让该比较被 tsc 判为
+ * 「无重叠比较」（TS2367，check-js-types 闸红）；本注解只放宽类型，不改运行值
+ * 与「一行翻回 true」的回滚形态。
+ */
+export const GITVIZ_SEALED = false;
 
 /**
  * gitvizSealed — 上常量的读取面（同 `panelWorkspaceSectionsHidden()` 的形态约定：

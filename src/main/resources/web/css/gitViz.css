@@ -265,11 +265,16 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .gitviz-view-body
 .gitviz-row.is-hot { background: rgb(var(--sapphire) / 0.1); }
 .gitviz-row:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 .gitviz-row > input[type='checkbox'] { flex: 0 0 auto; margin: 0; accent-color: rgb(var(--sapphire) / 1); }
+/* 行高是固定节距（--gitviz-row = 24px，与 gitVizView.js 的 ROW_PITCH / SVG 节点
+   纵坐标同源）：行内文本**必须**单行收起，否则换行会把 24px 行撑破、与下一行文字
+   重叠（2026-12-05 解封批实拍：多 ref 提交行上分支名与标题互相压字）。收起手段 =
+   省略号，不新增行高不变式。 */
 .gitviz-subject {
   flex: 1 1 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .gitviz-meta {
   flex: 0 0 auto;
@@ -278,9 +283,14 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .gitviz-view-body
   font-variant-numeric: tabular-nums;
 }
 .gitviz-ref-chip {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
+  /* 可收缩 + 单行收起（同上：固定 24px 行高，多 ref 行必须让位给标题而不是撑破行）。 */
+  flex: 0 1 auto;
+  min-width: 0;
+  /* block（不是 inline-flex）：text-overflow 只对块级/行内块生效，flex 容器里
+     省略号不出现；纵向居中改由 line-height = 高度承担。 */
+  display: block;
+  line-height: var(--ds-space-4);
+  text-align: center;
   gap: var(--ds-space-half);
   padding: 0 var(--ds-space-1);
   height: var(--ds-space-4);
@@ -291,8 +301,9 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .gitviz-view-body
   font-size: var(--ds-fs-meta);
   cursor: pointer;
   max-width: 190px;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .gitviz-ref-chip.is-head { border-color: rgb(var(--sapphire) / 1); background: rgb(var(--sapphire) / 0.24); font-weight: 600; }
 
@@ -338,6 +349,58 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .gitviz-view-body
   cursor: pointer;
 }
 .gitviz-ref-ab { flex: 0 0 auto; color: var(--color-text-muted); font-size: var(--ds-fs-meta); font-variant-numeric: tabular-nums; }
+
+/* ── 工作树区块（只读；2026-12-05 解封批）────────────────────────────────────
+   一行 = 一个仓库副本的分支 + 干净与否 + 跳转。样式沿用上面分支清单的密度，
+   不新造卡片语言；状态色只借既有语义 token（clean=绿档、dirty=琥珀、未探=灰）。 */
+.gitviz-wt-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-half);
+  padding: var(--ds-space-half) 0;
+  border-bottom: 1px dashed var(--color-border);
+  cursor: pointer;
+}
+.gitviz-wt-row:last-of-type { border-bottom: none; }
+.gitviz-wt-row:hover { background: rgb(var(--sapphire) / 0.07); }
+.gitviz-wt-head { display: flex; align-items: center; gap: var(--ds-space-1); min-width: 0; }
+.gitviz-wt-branch {
+  flex: 1 1 auto; min-width: 0;
+  font-size: var(--ds-fs-meta);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere; white-space: normal;
+}
+.gitviz-wt-state {
+  flex: 0 0 auto;
+  font-size: var(--ds-fs-glyph);
+  color: var(--color-text-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--ds-radius-chip);
+  padding: 0 var(--ds-space-half);
+  white-space: nowrap;
+}
+.gitviz-wt-state.is-clean { color: rgb(var(--sapphire) / 1); border-color: rgb(var(--sapphire) / 0.5); }
+.gitviz-wt-state.is-dirty { color: rgb(var(--amber) / 1); border-color: rgb(var(--amber) / 0.5); }
+.gitviz-wt-state.is-unknown { color: var(--color-text-dim); }
+.gitviz-wt-path {
+  font-size: var(--ds-fs-glyph);
+  color: var(--color-text-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+.gitviz-wt-jump {
+  flex: 0 0 auto;
+  font: inherit;
+  font-size: var(--ds-fs-glyph);
+  color: var(--color-text-muted);
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: var(--ds-radius-chip);
+  padding: 0 var(--ds-space-half);
+  cursor: pointer;
+}
+.gitviz-wt-jump:hover { color: var(--color-text); border-color: rgb(var(--sapphire) / 0.6); }
+.gitviz-wt-jump:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
 .gitviz-note-row { display: flex; flex-direction: column; gap: var(--ds-space-half); margin-bottom: var(--ds-space-1); }
 .gitviz-note-row > span { font-size: var(--ds-fs-meta); color: var(--color-text-muted); overflow-wrap: anywhere; }
@@ -442,7 +505,13 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .gitviz-view-body
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
+  /* 桌面档几何（2026-12-05 解封批）：`.g2-fab` 只给材质、不给尺寸，而四角钮此前
+     只有手机媒体块里那一把尺 ⇒ 桌面上四个盒子 0×0、既看不见也点不中（缩放与热力图
+     / 分支问答两条 UI 腿在桌面上等于不存在）。这里补桌面基准档：触控行档 + 圆角，
+     手机媒体块（`body.mobile-layer` 的 --mtap-lg / 44pt 底线）仍然覆盖本档。 */
+  width: var(--ds-hit-row, 40px);
+  height: var(--ds-hit-row, 40px);
+  border-radius: var(--ds-radius-chip);
   color: var(--color-text);
   cursor: pointer;
   transition: background var(--ds-dur-hover) var(--ds-ease-std),
