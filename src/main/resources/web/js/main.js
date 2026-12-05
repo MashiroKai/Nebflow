@@ -270,7 +270,10 @@ import { watchAttachmentStrip } from './attachStripFold.js';
 import './nfAdaptApi.js';
 
 // Friends release gating latch (2026-09-08): false until the first configData
-// of the boot decides the flag (see the configData handler below).
+// of the boot decides the flag (see the configData handler below). The latch
+// gates the friend MODULES (init once — no live toggle); entry visibility is
+// written through activityBar.enableFriendPanels(<decision>), which tolerates
+// the decision landing before initActivityBar (加载竞态修复批 2026-12-05).
 let friendsGateDecided = false;
 
 // voiceseal 批（批 #508）语音封存 latch：同好友批 —— 本 boot 首帧 configData
@@ -3287,8 +3290,12 @@ onMessage('configData', (msg, view) => {
   // modules never init (no polling, no WS handlers — no live dead code).
   if (!friendsGateDecided) {
     friendsGateDecided = true;
-    if (friendsEnabled()) {
-      enableFriendPanels();
+    const friendsOn = friendsEnabled();
+    // 入口可见性（加载竞态修复批 2026-12-05）：判定只经这一处落到活动条，且
+    // 判定先于 initActivityBar 到达也不会丢 —— 快照由 activityBar 持有，init
+    // 时按同一份快照落（任何到达顺序都收敛到四颗入口）。
+    enableFriendPanels(friendsOn);
+    if (friendsOn) {
       initContacts();
       initMessages();
       initBotFabs();

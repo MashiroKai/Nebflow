@@ -24,7 +24,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const WEB = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'main', 'resources', 'web');
+const WEB = normalize(process.env.FRIENDS_WEB || join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'main', 'resources', 'web'));
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2' };
 
 let failures = 0;
@@ -32,7 +32,6 @@ function ok(name, cond, extra = '') {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? '  — ' + extra : ''}`);
   if (!cond) failures++;
 }
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const browser = await chromium.launch();
 
@@ -66,11 +65,19 @@ async function bootPage({ configJson = '{}' } = {}) {
     });
   });
   await page.goto('http://localhost:1/');
+  // 等真条件（连接就绪 + 首帧 configData 已落 = 好友闸判定已执行），不睡固定
+  // 时长：加载竞态修复批 2026-12-05 把「判定 → 入口」改成幂等落点，帧先到/后到
+  // 都收敛，所以原来「等 0.6s 让回挂跑完」的延时没有存在理由了。
   await page.waitForFunction(async () => {
     const s = (await import('/js/state.js')).default;
-    return s.ws && s.ws.readyState === 1;
+    return s.ws && s.ws.readyState === 1 && s.parsedConfig !== null;
   }, undefined, { timeout: 15000 });
-  await sleep(600); // configData latch → enableFriendPanels 回挂
+  // 入场门揭幕后才有可点的条（门面在场会吃掉真实点击）。
+  await page.waitForFunction(() => {
+    const face = document.getElementById('nf-boot-gate');
+    return !document.documentElement.classList.contains('nf-boot-gate')
+      && (!face || getComputedStyle(face).display === 'none');
+  }, undefined, { timeout: 15000 });
   return { ctx, page, pageErrors };
 }
 
@@ -100,7 +107,7 @@ async function bootPage({ configJson = '{}' } = {}) {
     order.indexOf('contacts-btn') === order.indexOf('messages-btn') + 1 && order.indexOf('contacts-btn') === order.indexOf('social-btn') - 1 &&
     order.indexOf('contacts-btn') < spacerIdx, JSON.stringify(order));
   await page.click('#contacts-btn');
-  await sleep(200);
+  await page.waitForFunction(() => document.getElementById('panel-contacts')?.classList.contains('active') === true, undefined, { timeout: 5000 }).catch(() => {});
   ok('D2 #panel-contacts activated on click', await page.locator('#panel-contacts.active').count() === 1 &&
     (await page.locator('#contacts-btn').getAttribute('aria-pressed')) === 'true');
   ok('D2 no page errors', pageErrors.length === 0, pageErrors.join('; '));

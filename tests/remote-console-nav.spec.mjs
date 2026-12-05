@@ -81,10 +81,10 @@ function wireWs(page) {
     const sendSessions = () => ws.send(JSON.stringify({
       type: 'sessionList', sessions: [{ id: SID, name: 'Smoke', agentName: 'Nebula' }], folders: [], activeId: SID,
     }));
-    // 首帧稍后发：好友入口的开/关决策在首个 configData 上锁存（main.js），
-    // 而入口的挂载在 initActivityBar —— 帧早于挂载会让入口整块摘掉（与本批无关的
-    // 既有竞态，本闸不测它，按真实实例的时序把帧排在挂载之后）。
-    setTimeout(() => { sendConfig(); sendSessions(); }, 600);
+    // 帧随连接立即发（无固定延时）：判定先于/晚于挂载都必须收敛到同一根条 ——
+    // 这条时序由 activity-bar-friend-entry-race.spec.mjs 正面钉住；本闸不再人为
+    // 把帧推到挂载之后（加载竞态修复批 2026-12-05，原 600ms 延后已删）。
+    sendConfig(); sendSessions();
     ws.onMessage((raw) => {
       let msg; try { msg = JSON.parse(raw); } catch { return; }
       if (msg.type === 'ping') { ws.send(JSON.stringify({ type: 'pong' })); return; }
@@ -179,9 +179,18 @@ async function boot(browser, origin, viewport = { width: 1440, height: 900 }) {
   await wireWs(page);
   await page.goto(`${origin}/`);
   await page.waitForFunction(() => !!document.documentElement.dataset.deviceTier, null, { timeout: 20000 });
-  // 好友入口在旗标锁存后重挂（0.6s 帧 + 一次模块装载）
-  await page.waitForFunction(() => !!document.getElementById('messages-btn') && !!document.getElementById('contacts-btn'), null, { timeout: 20000 });
-  await sleep(500);
+  // 好友入口：等真条件（首帧 configData 已落 + 入口在 DOM），不睡固定时长。
+  await page.waitForFunction(async () => {
+    const s = (await import('/js/state.js')).default;
+    return s.parsedConfig !== null && !!document.getElementById('messages-btn') && !!document.getElementById('contacts-btn');
+  }, null, { timeout: 20000 });
+  // 入场门揭幕后才有可点的条（门面在场会吃掉 elementFromPoint 的命中）——等真
+  // 信号（root 类摘除 + 门面 display:none），不再用固定等待。
+  await page.waitForFunction(() => {
+    const face = document.getElementById('nf-boot-gate');
+    return !document.documentElement.classList.contains('nf-boot-gate')
+      && (!face || getComputedStyle(face).display === 'none');
+  }, null, { timeout: 20000 });
   return { ctx, page, errors };
 }
 
