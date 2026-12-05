@@ -109,6 +109,43 @@ object DelegateLedgerReconcile:
   // ── 腿 2：面板 → 台账（onTerminalCleanup 序列内调用）───────────────────
 
   /**
+   * 结构化锚点解析（审核意见 #3 的「锚点不得猜测」）：`branch`/`commit` 只从
+   * **结构化来源**取——① 台账既有值（主代理显式声明，最高优先）；② 记录里的
+   * `branch`（spawn 时结构化落盘，恒 `delegate/<id>`）；③ 座位上的 git 读数
+   * （`git rev-parse`，确定性、非文本解析）。非 git 座位 / 座位不存在 / git 不可用
+   * → `None`（note 落「未取到」，禁猜）。
+   *
+   * 返回 `(branch, commit)`；commit 恒按已定分支（无分支持取座位 HEAD）解引用。
+   */
+  private def gitAnchorsAt(
+    seat: Option[String],
+    branchHint: Option[String]
+  ): (Option[String], Option[String]) =
+    // 座位路径来自盘面记档（Windows 反斜杠绝对路径）。os-lib 的路径工具按 `/` 分段，
+    // `D:\a\b` 会被当成单段相对名（⇒ 恒判不存在 / CreateProcess 267），故目录一律经
+    // `git -C <posix 形态>` 承载，不做任何 os-lib 路径构造。
+    def gitAt(dir: String, args: String*): Option[String] =
+      try
+        val posix = dir.replace('\\', '/')
+        val res = os
+          .proc(Seq("git", "-C", posix) ++ args)
+          .call(check = false, timeout = 5000, stderr = os.Pipe)
+        val out = res.out.text().trim
+        Option.when(out.nonEmpty)(out)
+      catch case _: Throwable => None
+    val resolved = seat.flatMap { s =>
+      try
+        val branch = branchHint
+          .map(_.trim)
+          .filter(_.nonEmpty)
+          .orElse(gitAt(s, "rev-parse", "--abbrev-ref", "HEAD").filter(_ != "HEAD"))
+        val commit = gitAt(s, "rev-parse", "--verify", s"${branch.getOrElse("HEAD")}^{commit}")
+        Option.when(branch.isDefined || commit.isDefined)((branch, commit))
+      catch case _: Throwable => None
+    }
+    resolved.getOrElse((None, None))
+
+  /**
    * 终态交付的台账记账（`DelegateTerminal.onTerminalCleanup` verdictLine 邻位）：
    * `record.taskId` 定义时往台账 append 一条结算 note（复活注记读任务行
    * revivalCount——>0 即「经 N 次重启复活续作」）。台账条目已删 = notFound 吞 WARN
@@ -130,13 +167,31 @@ object DelegateLedgerReconcile:
             val revivalNote = row.flatMap(_.revivalCount).filter(_ > 0).map(n => s"，经 $n 次重启复活续作").getOrElse("")
             IO.blocking {
               val ledger = TaskLedgerStore.open()
-              val wsOpt = record.flatMap(_.worktree).filter(_.nonEmpty)
+              val wsOpt = record.flatMap(_.worktree).map(_.trim).filter(_.nonEmpty)
+              // 防断链（阶段一残留片 1）：锚点不再恒硬编码「未取到」——台账既有值（主代理
+              // 显式声明）优先，其次记录里的结构化分支，再次座位上的 git 读数；解析不出才留空。
+              val existing = ledger.findSync(tid)
+              val seat = record.flatMap { r =>
+                wsOpt
+                  .orElse(r.projectWorkspace.map(_.trim).filter(_.nonEmpty))
+                  .orElse(Option(r.cwd).map(_.trim).filter(_.nonEmpty))
+              }
+              val (gitBranch, gitCommit) = gitAnchorsAt(seat, record.flatMap(_.branch))
+              val branchOpt = existing.flatMap(_.branch).map(_.trim).filter(_.nonEmpty).orElse(gitBranch)
+              val commitOpt = existing.flatMap(_.commit).map(_.trim).filter(_.nonEmpty).orElse(gitCommit)
               ledger.recordEvidenceSync(
                 tid,
                 delegateAddress = Some(s"delegate:$delegateId"),
-                worktree = wsOpt
+                worktree = wsOpt,
+                branch = branchOpt,
+                commit = commitOpt
               )
-              val anchorNote = "（分支/提交锚点：未取到）"
+              val anchorNote =
+                if branchOpt.isEmpty && commitOpt.isEmpty then "（分支/提交锚点：未取到）"
+                else
+                  val bPart = branchOpt.getOrElse("未取到")
+                  val cPart = commitOpt.map(_.take(12)).getOrElse("未取到")
+                  s"（锚点：分支 $bPart / 提交 $cPart）"
               ledger.appendNoteSync(
                 tid,
                 s"delegate $delegateId 终态 $taskStatus（${record.map(_.title).getOrElse(delegateId)}）—— 结果已回投派发会话$revivalNote$anchorNote",

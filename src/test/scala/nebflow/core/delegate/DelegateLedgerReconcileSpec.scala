@@ -121,7 +121,8 @@ class DelegateLedgerReconcileSpec extends CatsEffectSuite:
     taskId: Option[String],
     flag: Boolean = true,
     branch: Option[String] = None,
-    baseBranch: Option[String] = None
+    baseBranch: Option[String] = None,
+    worktree: Option[String] = None
   ): DelegateRegistry.Record =
     DelegateRegistry.Record(
       id = id,
@@ -134,7 +135,8 @@ class DelegateLedgerReconcileSpec extends CatsEffectSuite:
       createdAt = System.currentTimeMillis() - 120_000L,
       restartInterruptedAt = if flag then Some(System.currentTimeMillis() - 30_000L) else None,
       branch = branch,
-      baseBranch = baseBranch
+      baseBranch = baseBranch,
+      worktree = worktree
     )
 
   private def newLedgerEntry(fx: Fx, title: String): String =
@@ -270,6 +272,151 @@ class DelegateLedgerReconcileSpec extends CatsEffectSuite:
     }
   }
 
+  // ── L4：防断链——终态结算的分支/提交锚点（阶段一残留：锚点恒硬编码「未取到」）────
+
+  /** 确定性 git 现场：repo-local 身份（不依赖宿主全局 user.email），返回 (repo, 目标分支 head sha)。 */
+  private def gitSeat(root: os.Path, prefix: String, branch: String): (os.Path, String) =
+    val repo = root / s"recon-repo-$prefix-${java.util.UUID.randomUUID().toString.take(8)}"
+    os.makeDir.all(repo)
+    def git(args: String*): String =
+      os.proc(Seq("git") ++ args).call(cwd = repo).out.text().trim
+    git("init", "-b", "main")
+    git("config", "user.email", "spec@nebflow")
+    git("config", "user.name", "spec")
+    os.write(repo / "base.txt", "base")
+    git("add", ".")
+    git("commit", "-m", "base")
+    git("checkout", "-b", branch)
+    os.write(repo / "work.txt", "work")
+    git("add", ".")
+    git("commit", "-m", "delegate work")
+    val sha = git("rev-parse", "--verify", s"$branch^{commit}")
+    (repo, sha)
+
+  test("L4a: settlement writes branch/commit anchors from the git seat and names them in the note") {
+    withFx("l4a") { fx =>
+      // 现场必须在 IO 内建（与 L3c 同款）：测试构造期建好的 git 现场会在进入 IO 前被
+      // 宿主清掉（本轮取证：构造期建 → 进 IO 时 os.exists=false；IO 内建 → 存活）。
+      var built: Option[os.Path] = None
+      try
+        for
+          seat <- IO.blocking(gitSeat(fx.tmp, "l4a", "delegate/x"))
+          (repo, sha) = seat
+          _ <- IO { built = Some(repo) }
+          entry <- IO(newLedgerEntry(fx, "recon anchored task"))
+          parent = "recon-parent-l4a"
+          _ <- fx.store.recordTask(mkTask("delegate-nebflow-g1", parent, "completed"))
+          _ <- IO(
+            DelegateRegistry.put(
+              mkRecord(
+                "delegate-nebflow-g1",
+                repo.toString,
+                Some(entry),
+                flag = false,
+                branch = Some("delegate/x"),
+                worktree = Some(repo.toString)
+              )
+            )
+          )
+          rec <- IO(DelegateRegistry.find("delegate-nebflow-g1"))
+          _ <- DelegateLedgerReconcile.ledgerSettlementNote(fx.store, rec, "delegate-nebflow-g1", "completed")
+          row <- IO(fx.ledger.findSync(entry))
+          _ = assertEquals(
+            row.flatMap(_.branch),
+            Some("delegate/x"),
+            "ledger branch anchor must be the delegate branch"
+          )
+          _ = assertEquals(
+            row.flatMap(_.commit),
+            Some(sha),
+            "ledger commit anchor must be the branch head resolved from the seat"
+          )
+          _ = assertEquals(row.flatMap(_.delegateAddress), Some("delegate:delegate-nebflow-g1"))
+          note <- IO(fx.ledger.showSync(entry, Map.empty))
+          _ = assert(
+            note.getOrElse("").contains(sha.take(12)),
+            s"settlement note must name the resolved commit:\n${note.getOrElse("")}"
+          )
+          _ = assert(
+            !note.getOrElse("").contains("未取到"),
+            s"note must not keep the missing-anchor placeholder:\n${note.getOrElse("")}"
+          )
+        yield ()
+      finally built.foreach(nebflow.testsupport.SpecCleanup.removeTree)
+      end try
+    }
+  }
+
+  test("L4b: settlement keeps the explicit 未取到 placeholder when the seat yields no git anchors") {
+    withFx("l4b") { fx =>
+      val seat = os.temp.dir(prefix = "recon-seat-l4b")
+      try
+        for
+          entry <- IO(newLedgerEntry(fx, "recon unanchored task"))
+          parent = "recon-parent-l4b"
+          _ <- fx.store.recordTask(mkTask("delegate-nebflow-g2", parent, "completed"))
+          _ <- IO(DelegateRegistry.put(mkRecord("delegate-nebflow-g2", seat.toString, Some(entry), flag = false)))
+          rec <- IO(DelegateRegistry.find("delegate-nebflow-g2"))
+          _ <- DelegateLedgerReconcile.ledgerSettlementNote(fx.store, rec, "delegate-nebflow-g2", "completed")
+          row <- IO(fx.ledger.findSync(entry))
+          _ = assertEquals(row.flatMap(_.branch), None, "non-git seat must not invent a branch")
+          _ = assertEquals(row.flatMap(_.commit), None, "non-git seat must not invent a commit")
+          note <- IO(fx.ledger.showSync(entry, Map.empty))
+          _ = assert(
+            note.getOrElse("").contains("未取到"),
+            s"note must say the anchors were not available:\n${note.getOrElse("")}"
+          )
+        yield ()
+      finally nebflow.testsupport.SpecCleanup.removeTree(seat)
+      end try
+    }
+  }
+
+  test("L4c: settlement never overwrites anchors the main agent declared explicitly") {
+    withFx("l4c") { fx =>
+      val declared = "0123456789abcdef0123456789abcdef01234567"
+      var built: Option[os.Path] = None
+      try
+        for
+          seat <- IO.blocking(gitSeat(fx.tmp, "l4c", "delegate/y"))
+          repo = seat._1
+          _ <- IO { built = Some(repo) }
+          entry <- IO(newLedgerEntry(fx, "recon declared task"))
+          _ <- IO(
+            fx.ledger
+              .recordEvidenceSync(entry, branch = Some("feat/author-declared"), commit = Some(declared))
+              .getOrElse(fail("declared anchors must land"))
+          )
+          parent = "recon-parent-l4c"
+          _ <- fx.store.recordTask(mkTask("delegate-nebflow-g3", parent, "completed"))
+          _ <- IO(
+            DelegateRegistry.put(
+              mkRecord(
+                "delegate-nebflow-g3",
+                repo.toString,
+                Some(entry),
+                flag = false,
+                branch = Some("delegate/y"),
+                worktree = Some(repo.toString)
+              )
+            )
+          )
+          rec <- IO(DelegateRegistry.find("delegate-nebflow-g3"))
+          _ <- DelegateLedgerReconcile.ledgerSettlementNote(fx.store, rec, "delegate-nebflow-g3", "completed")
+          row <- IO(fx.ledger.findSync(entry))
+          _ = assertEquals(row.flatMap(_.branch), Some("feat/author-declared"), "explicit branch declaration wins")
+          _ = assertEquals(row.flatMap(_.commit), Some(declared), "explicit commit declaration wins")
+          note <- IO(fx.ledger.showSync(entry, Map.empty))
+          _ = assert(
+            note.getOrElse("").contains("feat/author-declared"),
+            s"note must echo the declared anchor:\n${note.getOrElse("")}"
+          )
+        yield ()
+      finally built.foreach(nebflow.testsupport.SpecCleanup.removeTree)
+      end try
+    }
+  }
+
   test("L3a: boot reconcile clears the interrupt mark of a flagged row whose ledger entry is completed") {
     withFx("l3a") { fx =>
       val seat = os.temp.dir(prefix = "recon-seat-l3a")
@@ -329,6 +476,11 @@ class DelegateLedgerReconcileSpec extends CatsEffectSuite:
             os.remove.all(repo)
             os.makeDir.all(repo)
             os.proc("git", "init", "-b", "main").call(cwd = repo)
+            // 现场身份落 repo-local（L3c 基线红根因：`git merge` 建合并提交要 committer 身份，
+            // 本机无全局 user.email ⇒ 128「unable to auto-detect email address」；`-c` 只盖住
+            // 显式带它的 commit 调用，merge 那条没带 ⇒ 整个 fixture 建不起来）。
+            os.proc("git", "config", "user.email", "spec@nebflow").call(cwd = repo)
+            os.proc("git", "config", "user.name", "spec").call(cwd = repo)
             os.write(repo / "base.txt", "base")
             os.proc("git", "add", ".").call(cwd = repo)
             os.proc("git", "-c", "user.email=spec@nebflow", "-c", "user.name=spec", "commit", "-m", "base")
