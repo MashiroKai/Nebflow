@@ -807,7 +807,7 @@ span.nf-rcpt-note { cursor: default; }
   min-width: 0;
   background: var(--nf-dv-bg);
 }
-.nf-dv-editor { flex: 1 1 auto; min-height: 0; min-width: 0; }
+.nf-dv-editor { flex: 1 1 0; min-height: 0; min-width: 0; }
 .nf-dv .cm-editor { height: 100%; }
 /* 折行开关整族退役（反馈批 r3 作者令 2026-12-02「折行默认打开 不用单独一行按钮
    去掉 就默认折行」）：.nf-dv-wrapbtn / .nf-dv-tools 死选择器随之消失（index.js
@@ -857,6 +857,22 @@ span.nf-rcpt-note { cursor: default; }
 .nf-dv .cm-deletedChunk .cm-deletedText,
 .nf-dv .cm-insertedLine,
 .nf-dv .cm-deletedLine { padding-left: 0; }
+/* ── 单一染色（作者令 2026-12-05 12:42：「行内高亮叠在块高亮上」）───────────────
+   块级底（--nf-dv-del-bg / --nf-dv-add-bg）已经表达「这一段被删/被增」；vendor 的
+   词级填充 .cm-deletedText / .cm-insertedText 再铺一层同色（实测 390 宽、浅底：
+   块 0.12 + 词级 0.30 叠成 ≈0.38 的红），同一事实画两遍，读起来像两套标注。
+   按「块级底 + 行内只标**变了什么**」单一表达：词级填充归零，改**下缘 2px 实色线**
+   （inset shadow，不改行高、不压字、不进盒模型）。删除侧用 reject 语义色，插入侧用
+   accept 语义色 —— 与逐块钮同一 token，零新字面量。 */
+.nf-dv .cm-deletedChunk .cm-deletedText {
+  background: none;
+  box-shadow: inset 0 -2px 0 var(--nf-dv-reject-fg);
+}
+.nf-dv .cm-insertedLine .cm-insertedText,
+.nf-dv .cm-insertedText {
+  background: none;
+  box-shadow: inset 0 -2px 0 var(--nf-dv-accept-fg);
+}
 .nf-dv .cm-deletedChunk .cm-chunkButtons {
   position: static;
   order: 99;
@@ -939,7 +955,13 @@ body.mobile-layer .nf-dv .nf-dv-chunkbtn svg {
   min-height: 0;
   min-width: 0;
 }
-.nf-ar-editor { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; }
+/* ask 审阅面容器：**与 Diff 视角壳（.nf-dvt-shell）同一容器契约 = 纵向 flex**。
+   改前这里是 `display:flex`（缺省 row）：.nf-dv 作为行向子件只吃「横向」增长，
+   纵向靠 align-items:stretch 事后拉高 ⇒ 子件按自身内容高度（654px）布局完再被
+   拉到 788px，尾部留 134px 死带——就是作者 2026-12-05 截图里「底部还有一段大
+   留白」（实测 390×844：root 788 / 子件合计 654 / 额外空档 134）。改成 column 后
+   .nf-dv 的高度由 flex 分配得到**确定值**，正文面增长到动作带上沿，死带归零。 */
+.nf-ar-editor { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 /* waiting 面（防双发）：动作钮整组禁用（逐块 + 全量；折行/文件切换不动 —— 等待期
    仍可观察另一文件）。 */
 .nf-dv[data-waiting='1'] .nf-dv-chunkbtn,

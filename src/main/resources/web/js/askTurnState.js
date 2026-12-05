@@ -31,7 +31,7 @@
 // 「剥 export 后 new Function」真跑本类模块，本模块同样必须保持可求值：
 // **一旦有人往这里塞 import / document / localStorage，门禁立刻红**。
 //
-// ── 状态清单（11 态，覆盖作者令点名的全部处境）───────────────────────────
+// ── 状态清单（13 态，覆盖作者令点名的全部处境）───────────────────────────
 //   idle      空闲        —— 无草稿、无在飞回合（唯一**静默**态：无可报之事）
 //   draft     待发送      —— 输入条里有草稿、尚无在飞回合
 //   queued    已提交排队  —— 已提交，帧未送达（连接在，等补发）
@@ -39,13 +39,31 @@
 //   streaming 正在生成    —— 已有内容产出（带进度/耗时/已产出量）
 //   done      已完成      —— 终态（短驻留后回 idle）
 //   aborted   被用户中止  —— **不是失败**（不弹错、不落错误样式）
-//   offline   会话未连接  —— 前置不可用（WS 断开 / 帧入队等待重连）
+//   unverified 回执未知   —— 已发出、连接断了、没收到任何回执：**不知道执行了没有**
+//                            （作者 2026-12-05 12:44「连接中断，状态未知 … 我不知道
+//                            它在干嘛」——未知 ≠ 失败，必须说清 + 给动作 + 讲后果）
+//   unsent    断连未发出  —— 帧还在 ws.js 的 pending 队列里：**能确定没执行**
+//   offline   会话未连接  —— 前置不可用（WS 断开，且本回合无待核对事实）
 //   busy      会话忙碌    —— 前置不可用（上一回合还在飞）
 //   failed    请求失败    —— 带分类（见 ASK_FAILURE）
 //   timeout   超时        —— 静默看门到点（改前这条**零痕迹**）
 //
 // 投影给出两类观感（作者令点名的区分）：正常干活 = working（queued/waiting/
-// streaming）；出问题了 = blocked / error（offline/busy；failed/timeout）。
+// streaming）；出问题了 = blocked / error（offline/busy/unverified/unsent；
+// failed/timeout）。
+//
+// ── 「未知」≠「失败」（作者令 2026-12-05 逐字：「连接中断，状态未知 canvas ask
+//    会出现这个提示 能不能修复 我不知道它在干嘛」）────────────────────────
+// 三档必须**互相可分**，判据是「我们手上到底有什么事实」：
+//   · 能确定没执行（帧在 pending 队列，ws.js 重连后按序补发）⇒ unsent
+//       「还没开始」，后果 = 重连后自动发出 ⇒ 不需要人做任何事；
+//   · 已发出、零回执（断连时已在飞且帧已收下）⇒ unverified
+//       「是否已执行还不知道」，后果 = 重连后自动核对，**不会重复执行**；
+//   · 已确定失败（error/askError 帧、静默看门判超时）⇒ failed/timeout
+//       走既有失败文案，**不许**降级成「未知」（改前 recoveryUnknown 覆盖一切的
+//       那个写法把这三档全糊成一句「连接中断，状态未知」，连已确定的失败也盖掉）。
+// 判定只读事实（turn.inflight/queued/unconfirmed + connected），不做猜测：
+// 「核对不了」由消费方在回放落地后按回放事实复核，核对成功即落真实终态。
 
 /**
  * 状态 id 闭集（**唯一**一份；别处再写一份字面量 = 第二套判定，门禁红）。
@@ -59,6 +77,8 @@ export const ASK_STATE = Object.freeze({
   STREAMING: 'streaming',
   DONE: 'done',
   ABORTED: 'aborted',
+  UNVERIFIED: 'unverified',
+  UNSENT: 'unsent',
   OFFLINE: 'offline',
   BUSY: 'busy',
   FAILED: 'failed',
@@ -93,6 +113,8 @@ export const ASK_STATE_PRIORITY = [
   ASK_STATE.FAILED,
   ASK_STATE.TIMEOUT,
   ASK_STATE.ABORTED,
+  ASK_STATE.UNVERIFIED,
+  ASK_STATE.UNSENT,
   ASK_STATE.OFFLINE,
   ASK_STATE.BUSY,
   ASK_STATE.QUEUED,
@@ -151,6 +173,24 @@ const STATE_ROW = {
     category: 'aborted', tone: 'neutral',
     zh: '已中止', en: 'Stopped',
     hintZh: '已生成的部分保留，可继续追问', hintEn: 'The partial answer is kept; you can ask again',
+  },
+  // 未知 ≠ 失败（作者 2026-12-05 12:44）：文案说清「不知道执行了没有」，后果与
+  // 动作在同一条状态行里给足 —— ①这一步的结果 ②要不要重来 ③现在还能不能继续用。
+  [ASK_STATE.UNVERIFIED]: {
+    category: 'blocked', tone: 'warn',
+    zh: '连接断了，这一步是否已执行还不知道',
+    en: 'Connection dropped — whether this step ran is unknown',
+    hintZh: '重连后会自动核对，不会重复执行',
+    hintEn: 'Checked automatically after reconnect; nothing runs twice',
+  },
+  // 能确定没执行（帧仍在 pending 队列，ws.js 重连按序补发）——直接说「还没开始」，
+  // 不留任何「未知」字样。
+  [ASK_STATE.UNSENT]: {
+    category: 'blocked', tone: 'warn',
+    zh: '连接断了，这一步还没开始',
+    en: 'Connection dropped — this step has not started',
+    hintZh: '重连后会自动发出，不会重复执行',
+    hintEn: 'Sends automatically after reconnect; nothing runs twice',
   },
   [ASK_STATE.OFFLINE]: {
     category: 'blocked', tone: 'warn',
@@ -240,6 +280,7 @@ function num(v, fallback) {
  *     failure?: null|object,    // classifyAskFailure() 的产物
  *     aborted?: boolean,        // 被用户/服务端中止
  *     timedOut?: boolean,       // 看门已判超时
+ *     unconfirmed?: boolean,    // 已发出但断连、无任何回执（结果未知；重连回放对账后清）
  *     settledAt?: number,       // 终态落定时刻（done/aborted 驻留用）
  *   },
  *   now?: number,               // 当前时刻
@@ -269,8 +310,14 @@ export function askTurnState(input) {
   }
   if (t && t.timedOut) return ASK_STATE.TIMEOUT;
   if (t && t.inflight) {
-    if (t.queued && i.connected === false) return ASK_STATE.OFFLINE;
+    // ① 能确定**没执行**：帧还没被 socket 收下（ws.js 的 pending 队列，重连按序
+    //    补发）⇒ 「还没开始」，不是「未知」。
+    if (t.queued && i.connected === false) return ASK_STATE.UNSENT;
     if (t.queued) return ASK_STATE.QUEUED;
+    // ② 已发出、回执未知：断连时消费方把 unconfirmed 落在事实上，重连并拿到回放
+    //    事实之前一直保留 —— 不许「一重连就假装仍在等待响应」（那是又一次猜测，
+    //    正是作者报的那句模糊话的来源）。
+    if (t.unconfirmed) return ASK_STATE.UNVERIFIED;
     if (t.firstTokenAt) return ASK_STATE.STREAMING;
     return ASK_STATE.WAITING;
   }
@@ -318,6 +365,10 @@ export function askStateView(state, ctx) {
     detail = isEn
       ? `${chars} chars · ${secsText(elapsed)}s`
       : `已 ${chars} 字 · ${secsText(elapsed)} 秒`;
+  } else if (state === ASK_STATE.UNVERIFIED) {
+    // 「为什么现在还不能给你答案」必须看得见（作者令：核对不了要说明一句）。
+    if (elapsed) detail = isEn ? `sent ${secsText(elapsed)}s ago, no reply` : `已发出 ${secsText(elapsed)} 秒，无回执`;
+    diagnostic = (t && t.unconfirmedNote) || (isEn ? 'sent before the drop, no ack' : '断连时请求已发出、未收到回执');
   } else if (state === ASK_STATE.QUEUED || state === ASK_STATE.OFFLINE) {
     if (t && t.inflight) detail = isEn ? `queued ${secsText(elapsed)}s` : `已排队 ${secsText(elapsed)} 秒`;
   } else if (state === ASK_STATE.DONE || state === ASK_STATE.ABORTED) {

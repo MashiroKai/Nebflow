@@ -154,7 +154,7 @@ import { buildQuestion as buildSelectionQuestion } from './selectionAsk.js';
 // 帧事实的喂入口 = 内核 consume 的通用挂钩 cfg.onFrame(kind, msg, s)（内核只给
 // 「哪一帧到了」，帧语义与上报仍收在本文件这一处）。
 import {
-  askTurnState, askStateView, classifyAskFailure, ASK_SILENCE_MS,
+  askTurnState, askStateView, classifyAskFailure, ASK_SILENCE_MS, ASK_STATE,
 } from './askTurnState.js';
 // ask-stream-ui（2026-11-17）的气泡列贴底跟随 + 「↓N 条新消息」胶囊（scrollPill.js
 // 唯一工厂）与思考期 spinner（chat.css `.thinking-dot` 族）随「Ask 对话框内核」搬进
@@ -222,7 +222,7 @@ const ICONS = {
     ]),
 };
 
-/** @type {Map<string, {sid: string, absPath?: string, fileName: string, msgs: Array<{role: string, text: string}>, stateSent: boolean, bound?: boolean, openPromise?: Promise<boolean>|null, unread: boolean, busy?: boolean, recoveryUnknown?: boolean, askBufferedText?: string, lastFrameAt?: number, mailAddress?: string, turn?: object|null, handoff?: {ok: boolean, task: string, paths: Array<string>, reason: string, expected: string, summary: string, error: string}|null}>} */
+/** @type {Map<string, {sid: string, absPath?: string, fileName: string, msgs: Array<{role: string, text: string}>, stateSent: boolean, bound?: boolean, openPromise?: Promise<boolean>|null, unread: boolean, busy?: boolean, askBufferedText?: string, lastFrameAt?: number, mailAddress?: string, turn?: object|null, handoff?: {ok: boolean, task: string, paths: Array<string>, reason: string, expected: string, summary: string, error: string}|null}>} */
 const sessions = new Map(); // key: absPath
 let el = null; // 组件内部节点引用 { fab, dock, col, colwrap, inputRow, resize, input, send, stop }（建一次，跨宿主迁移复用）
 let root = null; // 组件宿主元素 <nf-ask-dock>（迁移时搬它）
@@ -557,7 +557,10 @@ function buildStateLine() {
     retry.addEventListener('click', () => {
       const s = activeSession();
       if (!s || !state.connected) return;
-      s.recoveryUnknown = true;
+      // 「重试」= 重新核对服务端权威事实（askOpen 只重放绑定 + askState 回放，
+      // **不重发提问**）：回合事实仍未确认，先把 unconfirmed 立住，回放落地后
+      // 由 onAskStateReplay 落真实终态或说明为什么核对不了。
+      if (s.turn && s.turn.inflight) s.turn.unconfirmed = true;
       s.bound = false;
       s.stateSent = false;
       askOpen(s);
@@ -1184,7 +1187,10 @@ function wireObserversOnce() {
       settlePendingAskOpen(s, true);
       s.openPromise = null;
       if (s.busy || s.turn?.inflight) {
-        s.recoveryUnknown = true;
+        // 已发出、未收到任何回执 ⇒ 事实是「结果未知」（不是失败、也不是未发出）。
+        // 判据由 js/askTurnState.js 单点消费（unverified 态），本文件只落事实。
+        const t = s.turn || turnOf(s);
+        if (t.inflight && !t.queued) t.unconfirmed = true;
         // Reconnect replays the authoritative transcript; never append stale partial text to it.
         s.askBufferedText = '';
       }
@@ -1193,6 +1199,12 @@ function wireObserversOnce() {
   });
   onReconnect(() => {
     for (const s of sessions.values()) { s.stateSent = false; s.bound = false; s.openPromise = null; }
+    // 能自动恢复就必须自动恢复（作者令 2026-12-05「重连后要自动核对」）：把仍处
+    // 「结果未知」的会话拉一次**权威回放**（askOpen 只重放绑定 + askState 回放，
+    // 不重发提问）——回放落地后由 reconcileAfterReplay 落真实终态，核对不了才留提示。
+    for (const s of sessions.values()) {
+      if (s.turn && s.turn.inflight && s.turn.unconfirmed) askOpen(s);
+    }
     syncTurnStatus();
     // 持久化缺陷批：断连期间没推上去的记事本编辑在重连后补推（含「本机离线写过
     // 内容」这一常见形态——不补推就等于那个文件在引擎侧永远是空的）。
@@ -2194,7 +2206,8 @@ function settleTurn(s, outcome) {
   if (!s) return;
   const t = turnOf(s);
   const o = outcome || {};
-  s.recoveryUnknown = false;
+  t.unconfirmed = false;   // 拿到终态事实 ⇒ 「未知」当场结束（不许留着未知）
+  t.unconfirmedNote = '';
   t.inflight = false;
   t.queued = false;
   t.settledAt = Date.now();
@@ -2264,7 +2277,7 @@ function reportAskFailure(s, raw) {
 function noteAskQueued(s, queued) {
   const t = turnOf(s);
   if (!t) return;
-  s.recoveryUnknown = false;
+  t.unconfirmed = false;
   armTurn(s, { queued });
 }
 
@@ -2296,9 +2309,6 @@ function syncTurnStatus() {
   const s = activeSession();
   const now = Date.now();
   const turn = s ? s.turn : null;
-  const recovering = !!s?.recoveryUnknown;
-  el.stateRetry.hidden = !recovering;
-  el.stateRetry.disabled = !state.connected;
   const turnState = askTurnState({
     connected: !!state.connected,
     open: isOpen(),
@@ -2306,8 +2316,20 @@ function syncTurnStatus() {
     turn,
     now,
   });
-  const projected = askStateView(turnState, { lang: uiLang(), turn, now });
-  const view = recovering ? { ...projected, quiet: false, tone: 'warn', detail: '', hint: '', diagnostic: '', label: state.connected ? tt('连接中断，状态未知', 'Connection interrupted; status unknown') : tt('连接中断，正在重连', 'Connection interrupted; reconnecting') } : projected;
+  // 单一投影（作者 2026-12-05 12:44：「连接中断，状态未知 … 我不知道它在干嘛」）：
+  // 改前这里有一处**就地改写**——`recovering ? {...projected, label: 连接中断…}` 把
+  // 单点模块的结论整段盖掉（连已判定的失败也一起盖），于是「未知」既不是失败、
+  // 也说不清执行了没有。现在只在状态机里分档（unverified / unsent / failed /
+  // timeout），本处零改写。
+  const view = askStateView(turnState, { lang: uiLang(), turn, now });
+  // 动作钮可见性跟着**状态**走：未知（要核对）、未发出（可等自动补发/手动核对）、
+  // 失败与超时（重试）四处都给同一颗既有钮；未连接时禁用（此刻核对不了）。
+  const actNow = view.state === ASK_STATE.UNVERIFIED || view.state === ASK_STATE.UNSENT
+    || view.state === ASK_STATE.FAILED || view.state === ASK_STATE.TIMEOUT;
+  el.stateRetry.hidden = !actNow;
+  el.stateRetry.disabled = !state.connected;
+  if (view.state === ASK_STATE.UNVERIFIED) el.stateRetry.textContent = tt('重新核对', 'Re-check');
+  else el.stateRetry.textContent = tt('重试', 'Retry');
   const hint = view.hint || '';
   const diag = view.diagnostic || '';
   // 分隔符**跟随前一段**（见 ASK_SEP）：有后续段才补一枚，补在前一段的文本尾巴上。
@@ -2341,8 +2363,10 @@ function askSilenceWatch(now) {
   for (const s of sessions.values()) {
     const t = s.turn;
     if (t && t.inflight && now - (t.lastFrameAt || 0) > ASK_SILENCE_MS) {
+      // 看门判超时 = **已确定的失败**（分类器已落 timeout 类）⇒ 走失败文案 + 重试。
+      // 改前这里在 reportAskFailure 之后又补一句 reviewing=true，把已定的失败盖回
+      // 「连接中断，状态未知」——作者令：断连且已确定失败 → 按既有失败文案处理。
       reportAskFailure(s, { message: 'Connection interrupted', timedOut: true });
-      s.recoveryUnknown = true;
       syncTurnStatus();
     }
   }
@@ -2358,10 +2382,41 @@ setInterval(() => {
  * 帧语义/上报口径收在这一处）。按**线上帧名**（msg.type）分支——内核的动作已按
  * 画布档的 frameKind 表执行（askError 与 error 同律），这里只补本文件的事实与投影。
  */
+/**
+ * 重连对账（作者令 2026-12-05 12:44「重连后自动核对」）：断连时**已发出、零回执**的
+ * 那一步，重连后由服务端权威回放核对，**零重发提问**（askOpen 只重放绑定）。
+ *
+ * 判据只用回放事实（gateway/WsAskHandlers.scala:232 encodeCanvasTranscript 的口径：
+ * role = user / ai / sys）：
+ *   · 转录末尾是 `ai` ⇒ 这一步的回答已在服务端 ⇒ 那一步**确实执行了**，落真实终态
+ *     （提示当场消失，替换为真实结果）；
+ *   · 末尾仍是 `user` ⇒ 服务端侧还没产出 ⇒ **核对不了**，保留提示并把「为什么」
+ *     写进诊断行（一句，可点复制）。
+ * 不猜、不重发：核对不出结论就老实说核对不出来。
+ * @param {any} s 会话记录 @param {any} msg askState 帧
+ */
+function reconcileAfterReplay(s, msg) {
+  const t = s && s.turn;
+  if (!t || !t.inflight || !t.unconfirmed) return;
+  const msgs = msg && Array.isArray(msg.messages) ? msg.messages : null;
+  if (!msgs) {
+    t.unconfirmedNote = tt('回放里没有会话正文，无法核对', 'The replay carried no transcript, so it cannot be checked');
+    return;
+  }
+  const lastRole = msgs.length ? String(msgs[msgs.length - 1].role || '') : '';
+  if (lastRole === 'ai' || lastRole === 'assistant') {
+    settleTurn(s, {});   // 回放证明执行完成 ⇒ 真实结果（不是「未知」）
+    return;
+  }
+  t.unconfirmedNote = tt('回放里还没有这一条的回答，可能仍在生成', 'The replay has no answer for this step yet — it may still be running');
+}
+
 function onKernelFrame(kind, msg, entry) {
   switch (msg.type) {
     case 'askState': {
       // 回放可能刚把回合判终（内核同一帧内 settleTurn）⇒ 重投影一拍。
+      // 断连后「结果未知」的回合在这里**自动对账**（服务端回放 = 权威事实）。
+      reconcileAfterReplay(entry, msg);
       syncTurnStatus();
       break;
     }
@@ -2371,6 +2426,9 @@ function onKernelFrame(kind, msg, entry) {
       // （已是在飞时只刷 lastFrameAt，首 token 时刻与累计字数跨整条流保留）。
       armTurn(entry);
       const tr = turnOf(entry);
+      // 收到流帧即证明 pending 队列已补发成功 ⇒ 「已提交排队」当场退场（改前该位
+      // 一旦置上永不回零：补发后状态行仍写「已提交排队」，与实际「生成中」不符）。
+      tr.queued = false;
       if (!tr.firstTokenAt && msg.delta) tr.firstTokenAt = Date.now();
       tr.chars += (msg.delta || '').length;
       syncTurnStatus();

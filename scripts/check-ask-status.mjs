@@ -273,7 +273,7 @@ if (mod) {
 
   // S8b 两条观感（正常干活 vs 出问题）必须分得开
   const working = ['QUEUED', 'WAITING', 'STREAMING'].map((k) => askStateView(ASK_STATE[k], { lang: 'zh' }).category);
-  const problem = ['OFFLINE', 'BUSY', 'FAILED', 'TIMEOUT'].map((k) => askStateView(ASK_STATE[k], { lang: 'zh' }).category);
+  const problem = ['OFFLINE', 'BUSY', 'FAILED', 'TIMEOUT', 'UNVERIFIED', 'UNSENT'].map((k) => askStateView(ASK_STATE[k], { lang: 'zh' }).category);
   assert(working.every((c) => c === 'working'), 'S8', MODULE, `正常干活态类别必须都是 working（实测 ${JSON.stringify(working)}）`, 'working');
   assert(problem.every((c) => c === 'blocked' || c === 'error'), 'S8', MODULE, `前置不可用/失败态必须是 blocked|error（实测 ${JSON.stringify(problem)}）`, 'blocked');
 
@@ -283,7 +283,13 @@ if (mod) {
     [{ turn: null, connected: true, draft: '' }, ASK_STATE.IDLE, '空闲'],
     [{ turn: null, connected: true, draft: '在吗' }, ASK_STATE.DRAFT, '待发送'],
     [{ turn: { inflight: true, queued: true, sentAt: now }, connected: true }, ASK_STATE.QUEUED, '已提交排队'],
-    [{ turn: { inflight: true, queued: true, sentAt: now }, connected: false }, ASK_STATE.OFFLINE, '未连接入队'],
+    [{ turn: { inflight: true, queued: true, sentAt: now }, connected: false }, ASK_STATE.UNSENT, '未连接未发出'],
+    // 断连「未知 ≠ 失败」三档（作者令 2026-12-05 12:44）：①已发出零回执 ⇒ 未知
+    [{ turn: { inflight: true, sentAt: now, unconfirmed: true }, connected: false }, ASK_STATE.UNVERIFIED, '断连回执未知'],
+    // ②已确定失败优先于「未知」——失败文案不许被降级成未知
+    [{ turn: { inflight: true, sentAt: now, unconfirmed: true, failure: { kind: ASK_FAILURE.MODEL } }, connected: false }, ASK_STATE.FAILED, '未知不盖已定失败'],
+    // ③重连回放核对出结果 ⇒ unconfirmed 已清 ⇒ 不再是未知
+    [{ turn: { inflight: false, sentAt: now, unconfirmed: false, settledAt: now }, connected: true, now: now + 100 }, ASK_STATE.DONE, '核对后真实结果'],
     [{ turn: { inflight: true, sentAt: now } , connected: true }, ASK_STATE.WAITING, '等待响应'],
     [{ turn: { inflight: true, sentAt: now, firstTokenAt: now }, connected: true }, ASK_STATE.STREAMING, '正在生成'],
     [{ turn: { inflight: false, settledAt: now }, connected: true, now: now + 100 }, ASK_STATE.DONE, '已完成'],
@@ -296,6 +302,19 @@ if (mod) {
   for (const [input, want, why] of cases) {
     const got = askTurnState({ now, settleDwellMs: 2600, draft: '', ...input });
     assert(got === want, 'S8', MODULE, `askTurnState 判 ${why} 得 '${got}'，应为 '${want}'`, 'askTurnState');
+  }
+  // S8d「未知 ≠ 失败」的承诺语必须在场（作者令：说清状态 + 讲清后果 —— 「不会重复执行」
+  // 是给用户的后果承诺，缺了这句就还是「我不知道它在干嘛」）。
+  const unver = askStateView(ASK_STATE.UNVERIFIED, { lang: 'zh', turn: { sentAt: now - 4000, unconfirmed: true }, now });
+  assert(/还不知道/.test(unver.label), 'S8', MODULE, `未知态文案必须说清「是否已执行还不知道」（实测 '${unver.label}'）`, 'UNVERIFIED');
+  assert(/不会重复执行/.test(unver.hint), 'S8', MODULE, `未知态必须承诺「不会重复执行」（实测 '${unver.hint}'）`, 'UNVERIFIED');
+  const unsent = askStateView(ASK_STATE.UNSENT, { lang: 'zh' });
+  assert(/还没开始/.test(unsent.label), 'S8', MODULE, `未发出态必须写「还没开始」（实测 '${unsent.label}'）`, 'UNSENT');
+  // 已知失败/超时的文案里不许出现「未知」字样（作者令：已确定失败走失败文案）
+  for (const st of [ASK_STATE.FAILED, ASK_STATE.TIMEOUT]) {
+    const v2 = askStateView(st, { lang: 'zh', turn: { failure: { kind: ASK_FAILURE.MODEL } } });
+    const all = v2.label + v2.hint + v2.detail;
+    assert(!/未知/.test(all), 'S8', MODULE, `已确定失败态 ${st} 不许出现「未知」（实测 '${all}'）`, '未知');
   }
 
   // S9 进度/耗时在场
