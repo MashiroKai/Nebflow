@@ -66,7 +66,9 @@ class ConsoleSeatSelfHealSpec extends CatsEffectSuite:
 
   // ── S1 报障现场逐字复原：加入者其实就是 owner，提示必须被收回（不再挡屏） ──────────
 
-  test("S1 reload whose handshake carries no clientId gets a recovery notice, then a CLEAR as soon as identity proves it IS the owner"):
+  test(
+    "S1 reload whose handshake carries no clientId gets a recovery notice, then a CLEAR as soon as identity proves it IS the owner"
+  ):
     for
       (reg, sent) <- fixture()
       // owner 先就位（同一台设备的稳定 clientId）
@@ -138,7 +140,9 @@ class ConsoleSeatSelfHealSpec extends CatsEffectSuite:
 
   // ── S4 负控：两个**真窗口**（两侧身份可证且不同）照旧被踢，且文案指认窗口 ──────────
 
-  test("S4 two provably different live ends ⇒ the incumbent is still kicked (the 'another window' wording stays justified)"):
+  test(
+    "S4 two provably different live ends ⇒ the incumbent is still kicked (the 'another window' wording stays justified)"
+  ):
     for
       (reg, sent) <- fixture()
       _ <- reg.onConnect(sidOwner, "conn-desk", Some("client-desktop-1111"))
