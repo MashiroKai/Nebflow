@@ -308,8 +308,13 @@ object StaticRoutes:
     // 隧道内联打包脸的字节与之不同，按请求算指纹会让同引擎各脸互判陈旧——假阳）。
     // 三个注入件同点同载体：__BRAND__（品牌契约）、__WEB_FINGERPRINT__（陈旧
     // 标签页判据）、NF_HOME（家目录缩写的取值来源，见 [[homeScriptTag]]）。
-    val served = injectBeforeHeadClose(html, brandScriptTag + fingerprintScriptTag + homeScriptTag + assetCdnScriptTag)
-      .getOrElse(html)
+    // 客户端版本握手批（2026-12-05）：第四个注入件同点同载体——`__NF_CLIENT_VERSION__`
+    // 是前端自报版本的唯一取值来源（见 [[clientVersionScriptTag]]）；注入字节进出向
+    // body ⇒ 进 ETag（下面按实际字节算），指纹判据仍取**规范源字节**不受影响。
+    val served = injectBeforeHeadClose(
+      html,
+      brandScriptTag + fingerprintScriptTag + homeScriptTag + assetCdnScriptTag + clientVersionScriptTag
+    ).getOrElse(html)
     val bytes = served.getBytes(java.nio.charset.StandardCharsets.UTF_8)
     val etag = weakEtagOf(bytes)
     if ifNoneMatchHits(inm, etag) then
@@ -392,6 +397,20 @@ object StaticRoutes:
     val fp = webFingerprint
     if fp.isEmpty then ""
     else s"""<script>window.__WEB_FINGERPRINT__="$fp";</script>"""
+
+  /**
+   * 客户端包版本注入脚本（客户端版本握手批，作者令 2026-12-05 17:36）。
+   *
+   * 这是**前端版本的唯一来源**：值是 `Version.string`（= `VERSION` / assembly 生成物，
+   * 与 `/api/health` 的 `version` 键、`ClientVersionHandshake.minClientVersion` 同一
+   * 取值点），前端一行版本串都不许手写（`js/clientVersionGate.js` 只读
+   * `window.__NF_CLIENT_VERSION__`）。注入发生在 serve 时 ⇒ 读数恒等于「伺服这一页的
+   * 引擎版本」，长命标签页跨引擎换包后仍持旧值（正是握手要认出的那种老客户端）。
+   *
+   * 不可解析形态（`dev` 构建回退）照注入不瞒：两端比较器对它返回 None ⇒ 不提示。
+   */
+  private[gateway] def clientVersionScriptTag: String =
+    s"""<script>window.__NF_CLIENT_VERSION__="${nebflow.Version.string}";</script>"""
 
   private[gateway] def configuredCdnBase: Option[String] =
     sys.props

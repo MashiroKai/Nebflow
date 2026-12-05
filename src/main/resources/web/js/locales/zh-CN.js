@@ -3893,5 +3893,8 @@ export default {
   'wxsvc.stopping': '正在停止微信服务…',
   'wxsvc.stopped': '微信服务已停止。重新扫码绑定时会自动启动。',
   'wxsvc.failed': '停止失败',
+  // 客户端版本握手批（2026-12-05）：服务端判定本端版本低于最低可接受版本时的
+  // 一次性提示条正文（非阻断、可关；判定与档位见 js/clientVersionGate.js）。
+  'clientVersion.upgradeNotice': '客户端 {client} 低于引擎 {min}，建议升级。',
 };
 
