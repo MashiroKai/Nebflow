@@ -137,8 +137,42 @@ export function isSideBarCollapsed() {
   return document.body.classList.contains('sidebar-collapsed');
 }
 
+/**
+ * Is this panel's entry actually offered in the current device tier?
+ *
+ * 判据 = 该面板自己的入口按钮（同一份注册表，不另立名单）：档位把重功能整块摘掉时
+ * （js/deviceTier.js 的 hidden 属性 + split.css 的 display:none）按钮会不可见 ——
+ * 这类面板不能当展开目标，否则用户看到的是一条空栏。
+ * @param {{id: string, buttonId: string, panelId: string}} def
+ */
+function isPanelOffered(def) {
+  const btn = document.getElementById(def.buttonId);
+  if (!btn || btn.hidden) return false;
+  return getComputedStyle(btn).display !== 'none';
+}
+
+/**
+ * 展开侧栏的落点：没有可用面板 ⇒ `null`（保持收起，不摆空栏）。
+ * 远程轻量档（remote-lite）与手机档都把文件/会话面板的内容摘掉了，而「文件」是
+ * 持久化的默认 panel id —— 直接展开会落在一条空栏上。
+ * @returns {string|null}
+ */
+function usablePanelId() {
+  const current = sidePanels.get(activePanelId);
+  if (current && isPanelOffered(current)) return current.id;
+  for (const p of sidePanels.values()) {
+    if (isPanelOffered(p)) return p.id;
+  }
+  return null;
+}
+
 /** Collapse/expand the Side Bar. Expanding restores the last active panel. */
 export function setSideBarCollapsed(collapsed) {
+  if (!collapsed) {
+    const usable = usablePanelId();
+    if (usable === null) collapsed = true;
+    else if (usable !== activePanelId) activePanelId = usable;
+  }
   document.body.classList.toggle('sidebar-collapsed', collapsed);
   localStorage.setItem(LS_COLLAPSED, String(collapsed));
   if (!collapsed) {

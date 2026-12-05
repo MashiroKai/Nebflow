@@ -175,6 +175,13 @@ export const CHECKS = [
   // 不登记 = 这条防线在 run-checks 里等于不存在。
   { name: 'bot-release-hide', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/bot-release-hide.spec.mjs'] },
+  // 远程档导航条入口可点闸（作者报障 2026-12-05 13:29 逐字：「怎么我从其他电脑设备上
+  // 访问控制台，这几个按钮都点不开了」）：远程轻量档（非本机来源、LNA 未授权）下消息/
+  // 联系人/手机接入/收藏四枚入口必须可点 **且点开看得见**（侧栏按需展开 + 目标面板
+  // active 且有宽度），本机档与手机档作对照；空态只许是文案，不许是灰按钮。
+  // 不登记 = 这条防线在 run-checks 里等于不存在。
+  { name: 'remote-console-nav', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/remote-console-nav.spec.mjs'] },
   { name: 'mobile-canvas-hit-clearance', profiles: ['frontend'], timeoutMs: 120_000,
     argv: [process.execPath, 'tests/mobile-canvas-hit-clearance.spec.mjs'] },
   // canvas 底部控件行「可见且可点」闸（作者报障 2026-11-18：左下两钮 + 中间三点被

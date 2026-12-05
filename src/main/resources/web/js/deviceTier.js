@@ -4,7 +4,8 @@
 //   - mobile            : 视口 <= 768px（重数据功能按钮与入口一律不显示，但保留聊天记录检索入口）
 //   - local             : 127.0.0.1 / localhost / [::1]（完整功能 + 聊天记录检索入口）
 //   - remote-with-stand : 远程来源且 LNA 已授权 granted（完整功能 + 聊天记录检索入口）
-//   - remote-lite       : 远程来源且未授权（重数据功能在侧边栏/面板/快捷键一律不显示按钮、不留任何入口，但保留聊天记录检索入口）
+//   - remote-lite       : 远程来源且未授权（重数据功能在侧边栏/面板/快捷键一律不显示按钮、不留任何入口，但保留聊天记录检索入口；
+//                         侧栏本身**不隐藏**，改为「按需展开」：默认收起让对话区占满，点消息/联系人/收藏才展开对应面板）
 
 import { isLocalOriginHost, queryLocalNetworkPermissionState } from './localAssetReuse.js';
 import { EVENTS, emit } from './events.js';
@@ -13,7 +14,6 @@ const MOBILE_MQ = '(max-width: 768px)';
 const TIER_CLASSES = ['nf-tier-local', 'nf-tier-remote-stand', 'nf-tier-remote-lite', 'nf-tier-mobile'];
 export const HIDDEN_FEATURE_BUTTON_IDS = ['files-btn', 'projects-btn', 'agents-btn', 'usage-btn'];
 const HIDDEN_PANEL_IDS = ['explorer-section', 'panel-sessions'];
-const SIDEBAR_CONTROL_IDS = ['sidebar', 'sidebar-toggle'];
 const SEARCH_BUTTON_ID = 'search-btn';
 
 /** @type {'local'|'remote-with-stand'|'remote-lite'|'mobile'} */
@@ -21,6 +21,8 @@ let currentTier = 'local';
 /** @type {string} */
 let currentLnaState = 'unknown';
 let initialized = false;
+/** remote-lite 的「侧栏默认收起」只对本页面装载的首个档位判定生效一次。 */
+let remoteLiteBootCollapsed = false;
 
 function isMobileViewport() {
   if (typeof window === 'undefined' || !window.matchMedia) return false;
@@ -136,29 +138,17 @@ export function applyDeviceTierDom() {
     setElementHidden(document.getElementById(id), hideHeavyFeatures);
   }
 
-  // remote-lite 桌面端：左侧文件/会话栏内容全隐后整栏不渲染，对话区占满；
-  // mobile 本来就没有这一栏（由 mobileLayer.css 隐藏），不受影响；回到完整档位时恢复。
-  const hideSidebarInRemoteLite = currentTier === 'remote-lite';
-  for (const id of SIDEBAR_CONTROL_IDS) {
-    setElementHidden(document.getElementById(id), hideSidebarInRemoteLite);
-  }
-
-  // 若当前激活面板是被隐藏的文件面板（#panel-sessions），切回消息面板避免空侧栏
-  if (hideHeavyFeatures) {
-    const filesPanel = document.getElementById('panel-sessions');
-    const filesBtn = document.getElementById('files-btn');
-    if (filesPanel && filesPanel.classList?.contains('active')) {
-      filesPanel.classList.remove('active');
-      filesBtn?.classList?.remove('active');
-      filesBtn?.setAttribute?.('aria-pressed', 'false');
-      const msgPanel = document.getElementById('panel-messages');
-      const msgBtn = document.getElementById('messages-btn');
-      if (msgPanel) msgPanel.classList?.add('active');
-      if (msgBtn) {
-        msgBtn.classList?.add('active');
-        msgBtn.setAttribute?.('aria-pressed', 'true');
-      }
-    }
+  // remote-lite 桌面端：侧栏**不隐藏**，改为「按需展开」——落在重面板（文件/会话）上时
+  // 默认收起让对话区占满，消息/联系人/收藏这些轻入口点开时才展开对应面板（面板要能
+  // 看见才算「点得开」，作者 2026-12-05 13:29：「怎么我从其他电脑设备上访问控制台，
+  // 这几个按钮都点不开了」——旧的整栏 display:none 把四颗入口变成了死链）。
+  // 展开侧栏时「不落在被隐藏的面板上」由 activityBar.setSideBarCollapsed 兜住。
+  // 只判定本次页面装载的首个档位：LNA 权限变化等重入不得收走用户刚展开的面板。
+  if (currentTier === 'remote-lite' && !remoteLiteBootCollapsed) {
+    remoteLiteBootCollapsed = true;
+    const activePanel = document.querySelector('#sidebar-panel .panel.active');
+    const onHeavyPanel = !activePanel || HIDDEN_PANEL_IDS.includes(activePanel.id);
+    if (onHeavyPanel) document.body.classList.add('sidebar-collapsed');
   }
 
   const searchAllowed = canUseChatSearch();
