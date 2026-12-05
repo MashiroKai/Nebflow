@@ -4,7 +4,7 @@ import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import io.circe.parser.parse
 import munit.CatsEffectSuite
-import nebflow.neblink.portal.{PortalTunnelBridge, RelayFrameSender}
+import nebflow.neblink.portal.{PortalTunnelBridge, PortalWireCodec, RelayFrameSender}
 
 import java.io.{BufferedInputStream, EOFException, InputStream, OutputStream}
 import java.net.{InetAddress, ServerSocket, Socket}
@@ -194,6 +194,83 @@ class RelayFrameSenderRfc6455Spec extends CatsEffectSuite:
         assertEquals(result.messages.size, expectedTotal, "所有并发帧必须完整到达")
         val badJson = result.messages.filter(m => parse(m).isLeft)
         assertEquals(badJson.map(_.take(80)), Nil, "存在损坏的 JSON 帧")
+    }
+
+  /**
+   * 阶段 3（中继通路分离 C 批 2026-12-05）——**自适应切片尺寸下的片界插队**：
+   * 本用例把 [[PortalTunnelBridge.encodeWsUplink]] 的切片尺寸设到自适应带的两个
+   * 端点（8 KiB 下界 / 60 KiB 上界），每片出线时并发挤进一条控制帧 pong，用同一套
+   * 严格 RFC 6455 帧序列解析器验：
+   *   1. 零违规（无未闭合分片插入、无孤立 CONTINUATION）——`2989f33ee` 的修复不被
+   *      尺寸变化推翻：60 KiB 上界的片 base64 后 ≈81.9K 字符 > `FragmentChars`
+   *      (64K)，必然走发送端 WS 分片路径，正是那条修复的独占场景；
+   *   2. 同一消息的分片在接收侧按 seq 0..n-1 **单调连续、无乱序无缺口**；
+   *   3. 重组字节与原载荷字节级一致（尺寸变了，载荷不变）。
+   */
+  test("自适应切片尺寸（8 KiB 下界 / 60 KiB 上界）片界插 pong：RFC 6455 零违规 + seq 单调连续"):
+    val shardSizes = List(8 * 1024, 60 * 1024)
+    val payloadLen = 160 * 1024
+    val rnd = new java.util.Random(20261205L)
+    val payload = new Array[Byte](payloadLen)
+    rnd.nextBytes(payload)
+    val rid = "3f0a1b2c-4d5e-4f60-8a9b-0c1d2e3f4a5b"
+    val perSize =
+      shardSizes.map(s => (s, PortalTunnelBridge.encodeWsUplink(portalV2 = true, rid, "binary", payload, s)))
+    // 每条消息的片数 + 每片一条 pong。
+    val expectedTotal = perSize.map { case (_, frames) => frames.length * 2 }.sum
+    startStrictRfc6455Server(expectedTotal).use { case (port, serverResultIO) =>
+      val client = HttpClient.newHttpClient()
+      val wsIO = IO.fromCompletableFuture(
+        IO(
+          client
+            .newWebSocketBuilder()
+            .buildAsync(
+              java.net.URI.create(s"ws://127.0.0.1:$port/ws"),
+              new WebSocket.Listener:
+                override def onText(webSocket: WebSocket, data: CharSequence, last: Boolean): CompletionStage[?] =
+                  webSocket.request(1)
+                  null
+            )
+        )
+      )
+      for
+        ws <- wsIO
+        sender = new RelayFrameSender(ws, sendTimeoutSec = 10, pendingRetryMillis = 5)
+        _ <- perSize.traverse_ { case (_, frames) =>
+          frames.traverse_(shard =>
+            (sender.send(shard), IO.blocking(sender.sendControlBlocking("""{"type":"pong"}"""))).parTupled.void
+          )
+        }
+        result <- serverResultIO.timeout(30.seconds)
+        _ <- IO.blocking(ws.abort()).attempt
+      yield
+        assertEquals(result.violations, Nil, s"发现 RFC 6455 违规: ${result.violations}")
+        assertEquals(result.messages.size, expectedTotal, "所有分片帧必须完整到达（含插队的 pong）")
+        val dataFrames = result.messages.filter(_.contains("\"ws_data_frame\"")).flatMap { text =>
+          PortalWireCodec.decode(text) match
+            case Right(f: PortalWireCodec.WsDataFrame) => Some(f)
+            case other => fail(s"期望 ws_data_frame，实到: $other")
+        }
+        val expectedFrames = perSize.map(_._2.length).sum
+        assertEquals(dataFrames.size, expectedFrames, "ws_data_frame 总数必须与切片计划一致")
+        // 按到达序切回两条消息，逐条验 seq 单调连续、末片 more=false、字节级还原。
+        var offset = 0
+        perSize.foreach { case (size, frames) =>
+          val got = dataFrames.slice(offset, offset + frames.length)
+          offset += frames.length
+          assertEquals(
+            got.map(_.seq).toList,
+            (0 until frames.length).toList,
+            s"size=$size：接收侧 seq 必须 0..${frames.length - 1} 单调连续无缺口"
+          )
+          assertEquals(got.last.more, false, s"size=$size：末片必须 more=false")
+          val rebuilt = new java.io.ByteArrayOutputStream()
+          got.foreach(f => rebuilt.write(f.data))
+          assert(
+            java.util.Arrays.equals(rebuilt.toByteArray, payload),
+            s"size=$size：重组字节必须与原载荷字节级一致"
+          )
+        }
     }
 
   test("PortalTunnelBridge 应用层分片与控制车道阈值对齐：44KiB body_frame/ws_data_frame 落 bulk 且单帧 <64KiB"):

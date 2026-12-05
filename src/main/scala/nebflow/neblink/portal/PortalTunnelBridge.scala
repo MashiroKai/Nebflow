@@ -96,6 +96,37 @@ private[neblink] final class PortalTunnelBridge(
    */
   private[neblink] def controlSender: RelayFrameSender = sender
 
+  /**
+   * 阶段 3（中继通路分离 C 批，2026-12-05）——上行 WS 切片尺寸**自适应**控制器
+   * （灰度，默认关；算法与常量表见 [[WsShardAdaptive]]）。
+   *
+   * 装配纪律：`None`（缺省）＝本连接**不**建控制器、不读任何计数、不取时间戳，
+   * 切片尺寸恒为 [[PortalTunnelBridge.WsShardBytes]]（44 KiB 及
+   * `NEBLINK_WS_SHARD_BYTES` 覆写——与今天逐字一致）；`Some` 只在
+   * 「`portalV2`（本连接存在 v2 分片路径）且 `NEBLINK_WS_SHARD_ADAPTIVE` 打开」
+   * 时构造 ⇒ v1 整帧面（`ws_frame`/`http_*`/`body_frame`）永不进入自适应。
+   */
+  private val shardAdaptive: Option[WsShardAdaptive.Controller] =
+    if portalV2 && WsShardAdaptive.enabled then
+      Some(
+        new WsShardAdaptive.Controller(onDecision =
+          d =>
+            logger.infoSync(
+              s"ws shard adaptive ${d.action}: ${d.fromBytes}B -> ${d.toBytes}B " +
+                f"pressure=${d.pressure}%.3f (${d.reason})"
+            )
+        )
+      )
+    else None
+
+  /**
+   * 本连接当前生效的上行切片尺寸：灰度关闭 ⇒ 既有常量（逐字）；打开 ⇒ 控制器
+   * 当前值（[8 KiB, 60 KiB] 内，见 [[WsShardAdaptive]] 的边界）。死信重放的重切
+   * 判定与切片调用共用本单点，两处绝不各读一个值。
+   */
+  private[neblink] def currentWsShardBytes: Int =
+    shardAdaptive.map(_.currentBytes).getOrElse(WsShardBytes)
+
   /** Per-connection state: HTTP body channels + local WS cycles, keyed by requestId. */
   private val bodyChannels = new ConcurrentHashMap[String, BodyChannel]
 
@@ -722,8 +753,11 @@ private[neblink] final class PortalTunnelBridge(
         // RelayFrameSender：不可压满片 256KiB raw → base64 ≈349K 字符 = bulk
         // 车道（与 body_frame 同档）；gzip 片更小，小片落控制车道 = 既有
         // 「尾片同口径」（设计 §7，ControlGrantCap 防洪）。
+        //
+        // 阶段 3（2026-12-05，灰度默认关）：切片尺寸由 [[observeShardSize]] 取——
+        // 关闭态返回既有 [[WsShardBytes]]（逐字），打开态返回自适应控制器当前值。
         PortalTunnelBridge
-          .encodeWsUplink(portalV2 = true, cycle.requestId, kind, data)
+          .encodeWsUplink(portalV2 = true, cycle.requestId, kind, data, observeShardSize(cycle))
           .traverse_(sender.send)
           .flatMap(_ => upPumpLoop(cycle))
           .handleErrorWith(e =>
@@ -748,6 +782,30 @@ private[neblink] final class PortalTunnelBridge(
         case Some(item) => IO.pure(item)
         case None => takeUplinkItem(cycle) // 信号与件数瞬态失配：再取一拍（无自旋，信号已归零）
     }
+
+  /**
+   * 阶段 3（2026-12-05）观测点与切片尺寸取值单点：窗口内每发一条消息记一个批次
+   * （[[WsShardAdaptive.Controller.observeShard]] 同时负责窗口到点的决策）。
+   *
+   * 灰度关闭（`shardAdaptive = None`）⇒ 直接返回既有 [[WsShardBytes]]，**不**读
+   * 任何计数、不取时间戳——关闭态零行为变化也零新增开销。打开态只读四个既有
+   * 只读累计量 + 两条上行队列的当前深度（`size()` 为 O(1)），无阻塞、无 IO。
+   */
+  private def observeShardSize(cycle: WsCycle): Int =
+    shardAdaptive match
+      case Some(sizer) =>
+        sizer.observeShard(
+          System.currentTimeMillis(),
+          WsShardAdaptive.Signals(
+            controlDeferredTotal = sender.controlDeferredCount,
+            controlDroppedTotal = sender.controlDroppedCount,
+            writeStallTotal = PortalRelayMetrics.writeStallCount,
+            deadLetterTotal = PortalRelayMetrics.deadLetterEnqueuedCount,
+            backlogDepth = cycle.uplink.size() + cycle.uplinkControl.size(),
+            backlogCapacity = WsQueueSlots + UplinkControlSlots
+          )
+        )
+      case None => WsShardBytes
 
   /** Mailbox action for ws_frame: a non-blocking inbox offer — never blocks the consumer. */
   private def feedWsFrame(frame: PortalWireCodec.WsFrame): IO[Unit] =
@@ -1169,11 +1227,13 @@ private[neblink] final class PortalTunnelBridge(
   ): IO[Unit] =
     val sendEntry: PortalUplinkDeadLetter.Entry => IO[Unit] = entry =>
       if portalV2 && (entry.kind == "ws_data_frame" || entry.kind == "ws_frame") &&
-        entry.bytes > PortalTunnelBridge.WsShardBytes.toLong
+        entry.bytes > currentWsShardBytes.toLong
       then
         PortalWireCodec.decode(entry.frameText) match
           case Right(f: PortalWireCodec.WsFrame) =>
-            PortalTunnelBridge.encodeWsUplink(portalV2 = true, f.requestId, f.kind, f.data).traverse_(sender.send)
+            PortalTunnelBridge
+              .encodeWsUplink(portalV2 = true, f.requestId, f.kind, f.data, currentWsShardBytes)
+              .traverse_(sender.send)
           case _ =>
             sender.send(entry.frameText)
       else sender.send(entry.frameText)
@@ -2253,8 +2313,16 @@ private[neblink] object PortalTunnelBridge:
     portalV2: Boolean,
     requestId: String,
     kind: String,
-    bytes: Array[Byte]
+    bytes: Array[Byte],
+    /**
+     * 切片尺寸（阶段 3，2026-12-05）：缺省 = 既有 44 KiB 常量 ⇒ 现有调用点与
+     * spec 逐字不变。灰度打开时由 [[observeShardSize]] 给出自适应值
+     * （[8 KiB, 60 KiB]，见 [[WsShardAdaptive]]）；契约 2.14：任意正切片尺寸均合规，
+     * 尺寸是实现常量非契约值。
+     */
+    shardBytes: Int = WsShardBytes
   ): Vector[String] =
+    val shardCap = math.max(1, shardBytes)
     if !portalV2 then Vector(PortalWireCodec.encode(PortalWireCodec.WsFrame(requestId, kind, bytes, fin = true)))
     else
       val (enc, payload) =
@@ -2262,10 +2330,10 @@ private[neblink] object PortalTunnelBridge:
           val gz = gzipBytes(bytes)
           if gz.length < bytes.length then ("gzip", gz) else ("none", bytes) // worth 门：不划算不压
         else ("none", bytes) // 小帧不压（阈值 = 设计稿 §2/§3.2 收益量级口径）
-      val n = math.max(1, (payload.length + WsShardBytes - 1) / WsShardBytes)
+      val n = math.max(1, (payload.length + shardCap - 1) / shardCap)
       Vector.tabulate(n) { i =>
-        val from = i * WsShardBytes
-        val to = math.min(from + WsShardBytes, payload.length)
+        val from = i * shardCap
+        val to = math.min(from + shardCap, payload.length)
         PortalWireCodec.encode(
           PortalWireCodec.WsDataFrame(
             requestId,

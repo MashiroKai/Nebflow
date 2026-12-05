@@ -588,6 +588,13 @@ private[neblink] object PortalRelayMetrics:
     ()
 
   def deadLetterDroppedCount: Long = deadLetterDroppedMaxAttempts.get()
+
+  /**
+   * 阶段 3（切片尺寸自适应，2026-12-05）：死信**入队**累计量——自适应控制器的
+   * 「链路反复撕连」尾部信号（[[nebflow.neblink.portal.WsShardAdaptive]] 只读）。
+   */
+  def deadLetterEnqueuedCount: Long = deadLetterEnqueued.get()
+
   def deadLetterReplayedCount: Long = deadLetterReplayed.get()
   def deadLetterReplayFailedCount: Long = deadLetterReplayFailed.get()
   def uplinkCoalescedCount: Long = uplinkCoalescedFrames.get()
