@@ -79,12 +79,17 @@ function ensureSession(sid) {
   return session;
 }
 
-/** 选区档帧名表（主会话 /ask 腿的三种回包）。 */
+/** 选区档帧名表（主会话 /ask 腿的回包 + 卡载荷帧）。 */
 function selectionFrameKind(msg) {
   switch (msg.type) {
     case 'askTextDelta': return 'delta';
     case 'askDone': return 'done';
     case 'askError': return 'error';
+    // 卡块（ask-parity 批 2026-12-05 · 作者问「card 工具有吗？没有也要加上」）：
+    // canvas 档的卡载荷帧走 `toolEnd` + `___<AGENT>_HTML___` 哨兵，认脸/落列/持久
+    // 全在内核 consume 的 `case 'card'`（本表只做帧名翻译；非卡载荷内核返回 false
+    // ⇒ main.js 的 toolEnd 腿照旧渲染主会话工具卡，零重复、零吞帧）。
+    case 'toolEnd': return 'card';
     default: return null;
   }
 }
@@ -1337,9 +1342,13 @@ export function selectionExplainFrame(type, msg) {
   // 是收面板，存档已经在了（关窗路径 flushActiveAnchor 幂等再写一次）。
   syncActiveAnchor();
   // 面板开着 ⇒ 就地换掉那一行正文（不整列重渲：重渲会吞掉正在飞的回答 spinner）。
+  // ask-parity 批（2026-12-05，作者令「……包括输出的md没渲染」）：改前这里是
+  // `node.textContent = text` —— 绕过内核唯一的 HTML 落点，标题/列表/代码块/表格
+  // 全被压成纯文本。改走内核的 `landMarkdown`（同一份 renderMarkdownWithMath +
+  // sanitize + 词条化 + 相对路径图片 pass），两档同一套渲染器。
   const node = explainNode();
   if (node) {
-    node.textContent = text;
+    dlg.landMarkdown(node, text);
     if (isSelectionAskOpen()) reseat();
   }
   // 弹窗开着 ⇒ 同步到最新解释（回包晚于点击时）。
