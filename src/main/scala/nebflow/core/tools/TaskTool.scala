@@ -366,13 +366,24 @@ Ids are NEVER reused: the ledger keeps a monotonic id watermark, so even after a
         "minimum" -> 0.asJson,
         "description" -> "list: zero-based offset for next page (default 0).".asJson
       ),
-      "branch" -> Json.obj("type" -> "string".asJson, "description" -> "Git branch anchor (empty string clears).".asJson),
-      "worktree" -> Json.obj("type" -> "string".asJson, "description" -> "Git worktree path anchor (empty string clears).".asJson),
-      "commit" -> Json.obj("type" -> "string".asJson, "description" -> "Git commit SHA anchor (empty string clears).".asJson),
-      "delegateAddress" -> Json.obj("type" -> "string".asJson, "description" -> "Delegate address e.g. delegate:<id> (empty string clears).".asJson),
-      "phase" -> Json.obj("type" -> "string".asJson, "description" -> "Task phase (e.g. design|implement|review|waiting-author|blocked).".asJson),
-      "blocker" -> Json.obj("type" -> "string".asJson, "description" -> "Current blocker description (empty string clears).".asJson),
-      "nextAction" -> Json.obj("type" -> "string".asJson, "description" -> "Next concrete action (empty string clears).".asJson),
+      "branch" -> Json
+        .obj("type" -> "string".asJson, "description" -> "Git branch anchor (empty string clears).".asJson),
+      "worktree" -> Json
+        .obj("type" -> "string".asJson, "description" -> "Git worktree path anchor (empty string clears).".asJson),
+      "commit" -> Json
+        .obj("type" -> "string".asJson, "description" -> "Git commit SHA anchor (empty string clears).".asJson),
+      "delegateAddress" -> Json.obj(
+        "type" -> "string".asJson,
+        "description" -> "Delegate address e.g. delegate:<id> (empty string clears).".asJson
+      ),
+      "phase" -> Json.obj(
+        "type" -> "string".asJson,
+        "description" -> "Task phase (e.g. design|implement|review|waiting-author|blocked).".asJson
+      ),
+      "blocker" -> Json
+        .obj("type" -> "string".asJson, "description" -> "Current blocker description (empty string clears).".asJson),
+      "nextAction" -> Json
+        .obj("type" -> "string".asJson, "description" -> "Next concrete action (empty string clears).".asJson),
       "dueTime" -> Json.obj(
         "type" -> Json.arr("integer".asJson, "string".asJson),
         "description" -> "Due timestamp: UTC epoch millis or ISO-8601 string (<=0 clears).".asJson

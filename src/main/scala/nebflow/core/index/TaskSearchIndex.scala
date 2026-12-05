@@ -54,6 +54,7 @@ object TaskSearchIndex:
     dueBefore: Option[Long] = None,
     importanceMin: Option[Int] = None
   ):
+
     def isEmpty: Boolean =
       project.forall(_.trim.isEmpty) &&
         phase.forall(_.trim.isEmpty) &&
@@ -372,8 +373,10 @@ object TaskSearchIndex:
         val entries = if filter.isEmpty then allEntries else allEntries.filter(filter.matches)
         if q.isEmpty then
           val sorted = entries
-            .sortBy(e => (e.importance.getOrElse(0), -e.dueTime.getOrElse(Long.MaxValue), e.lastEvidenceAt.getOrElse(0L)))(
-              using Ordering[(Int, Long, Long)].reverse
+            .sortBy(e =>
+              (e.importance.getOrElse(0), -e.dueTime.getOrElse(Long.MaxValue), e.lastEvidenceAt.getOrElse(0L))
+            )(using
+              Ordering[(Int, Long, Long)].reverse
             )
             .take(cappedK)
           IO.pure(Right(SearchResult(sorted.map(e => hitOf(e -> 1.0)), ModeLexical, reranked = false, total)))
@@ -394,7 +397,9 @@ object TaskSearchIndex:
                   val pool = scored.take(math.max(cappedK, cappedK * PoolFactor))
                   if pool.isEmpty then IO.pure(Right(SearchResult(Nil, ModeEmbedding, reranked = false, total)))
                   else
-                    val candidates = pool.map { case (e, s) => TaskSearchRerank.Candidate(e.entryId, e.text.take(2000)) }
+                    val candidates = pool.map { case (e, s) =>
+                      TaskSearchRerank.Candidate(e.entryId, e.text.take(2000))
+                    }
                     rerank(q, candidates).map {
                       case Some(order) if order.nonEmpty =>
                         val rank = order.zipWithIndex.map { case (id, i) => id -> i }.toMap

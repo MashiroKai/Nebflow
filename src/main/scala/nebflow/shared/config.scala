@@ -797,11 +797,13 @@ case class MemoryMergeConfig(
   def resolvedImportanceWeight: Double = activeImportanceWeight.filter(_ >= 0.0).getOrElse(0.3)
   def resolvedRecencyWeight: Double = activeRecencyWeight.filter(_ >= 0.0).getOrElse(0.0)
   def isExtractionEnabled: Boolean = extractionEnabled.getOrElse(false)
+
   def resolvedConfidenceThreshold: Double =
     extractionConfidenceThreshold.filter(v => v >= 0.0 && v <= 1.0).getOrElse(0.6)
   def isReminderEnabled: Boolean = reminderEnabled.getOrElse(false)
   def resolvedReminderOverdueMode: String = reminderOverdueMode.getOrElse("daily")
   def isReminderLowImportanceSilent: Boolean = reminderLowImportanceSilent.getOrElse(false)
+
   def resolvedBackfillStaleOpenDefaultPhase: String =
     backfillStaleOpenDefaultPhase.getOrElse("waiting-author")
   def resolvedBackfillStaleDaysThreshold: Int = backfillStaleDaysThreshold.filter(_ > 0).getOrElse(30)
