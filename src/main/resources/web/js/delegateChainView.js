@@ -28,7 +28,7 @@ import {
 import { nodeHtml } from './fmNodeCard.js';
 import { executorIcon } from './executorIcons.js';
 import { fetchArchivedDelegates, setDelegateDisposition } from './delegateApi.js';
-import { refreshMirror } from './delegateChainProvider.js';
+import { refreshMirror, ensureMirrorLoaded } from './delegateChainProvider.js';
 // L1 map face: the flowmap engine re-driven on delegate data (driver module;
 // camera/edges/detail card/fold animations all engine-side).
 import { renderDelegateFlowMap, dropDelegateMapScope, delegateMapScope } from './delegateFlowMap.js';
@@ -292,6 +292,10 @@ function renderTaskBody(pane, key, opts = {}) {
  * @param {string} [projectFilter] 项目名（'' = 全量）
  */
 export function openDelegateChainStructure(projectFilter = '') {
+  // 设备分级数据面门（应用级前端缓存与设备分级实施批 2026-12-05）：轻档冷进不
+  // 预拉 delegate 镜像，**用户真打开本视图**这一下才补拉（/api/delegates 等）。
+  // 重档下是空操作（mirror 早已在 boot 首刷里拉过，单飞闸不叠加）。
+  ensureMirrorLoaded();
   const filter = String(projectFilter || '');
   const pane = openPane('structure', filter, t('delegate.projectflow.title'));
   if (pane) renderStructureBody(pane);

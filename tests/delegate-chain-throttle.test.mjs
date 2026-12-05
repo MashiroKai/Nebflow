@@ -23,6 +23,9 @@ const stubs = {
   './state.js': { default: {} }, './subagentRevision.js': { observeTaskRevision() {}, taskRevision() {} },
   './events.js': { EVENTS: { DELEGATE_CHAIN_MIRROR_UPDATED: 'updated', SESSION_CHANGE: 'session', DELEGATE_ARCHIVED: 'archived' } },
   './flowHelpers.js': { authHeaders: () => ({}) },
+  // 设备分级数据面门（应用级前端缓存与设备分级实施批 2026-12-05）：本件只测节流/
+  // 退避，档位一律按「重档」桩（放行、无待放行回调）⇒ 触发时序与改前逐字一致。
+  './deviceTier.js': { canPrefetchHeavyData: () => true, whenHeavyDataAllowed: () => () => {} },
   './delegateChainStub.js': { setSource() {}, setChildrenSource() {}, rowFromRegistry: r => r, chainFromStoreRecord: () => ({}) },
   './delegateApi.js': { DELEGATE_API: { children: id => `/api/delegates/${id}/children` } },
 };

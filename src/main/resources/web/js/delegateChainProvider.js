@@ -25,6 +25,9 @@ import { onMessage, onReconnect, setDurableTaskFrameObserver } from './ws.js';
 import state from './state.js';
 import { observeTaskRevision, taskRevision } from './subagentRevision.js';
 import { EVENTS } from './events.js';
+// 设备分级数据面能力位（应用级前端缓存与设备分级实施批 2026-12-05）：轻档不预拉
+// 重数据，见文件末尾 boot 首刷处的注释。
+import { canPrefetchHeavyData, whenHeavyDataAllowed } from './deviceTier.js';
 import { authHeaders } from './flowHelpers.js';
 import {
   setSource,
@@ -67,6 +70,9 @@ const observedTasks = new Map();
 const taskRequests = new Map();
 const taskListeners = new Set();
 let taskAuthEpoch = 0;
+/** 轻档下「用户已真打开后台任务面板」的解锁旗（设备分级数据面门，见
+ *  refreshScopedTasks 注释）：置真后自动腿（boot/切换/可见性/重连）照常续跑。 */
+let scopedDemandAsked = false;
 /** 每根最近一次已落地快照的强 ETag（ETag-skip 判据；与 scopedTasks 同步清理）。 */
 const scopedEtags = new Map();
 
@@ -87,7 +93,21 @@ function notifyTasks(rows) {
 }
 
 /** A current authenticated request is the only authority for this root's rows. */
-export async function refreshScopedTasks(rootSessionId = state.activeSessionId) {
+/**
+ * 子代理任务行（`/api/subagent-tasks/<root>`）读取腿。
+ *
+ * ── 设备分级数据面门（应用级前端缓存与设备分级实施批 2026-12-05）─────────────
+ * 修前：boot / 会话切换 / 可见性恢复 / 重连四条自动腿无条件发；实测手机冷进
+ * 同根 3 发共 324,447 B（单发 108,149 B），而手机档的后台任务面板默认不展开。
+ * 修后：轻档只有**用户打开后台任务面板**（bgAgentPopup）才首发，之后
+ * `scopedDemandAsked` 置真、自动腿照常续跑（数据已在手，续拉是维持新鲜的必需面）；
+ * 档位升到放行（远程 LNA 授权）同样自动补一次。
+ * @param {string} [rootSessionId]
+ * @param {{ userInitiated?: boolean }} [opts] userInitiated = 用户真打开视图（放行并解锁后续自动腿）
+ */
+export async function refreshScopedTasks(rootSessionId = state.activeSessionId, opts = {}) {
+  if (opts && opts.userInitiated) scopedDemandAsked = true;
+  else if (!scopedDemandAsked && !canPrefetchHeavyData()) return;
   const root = String(rootSessionId || '');
   if (!root || state.consoleSuperseded) return;
   if (taskRequests.has(root)) return taskRequests.get(root);
@@ -642,6 +662,7 @@ async function refresh() {
     body = await fetchJson('/api/chains');
   }
   if (!body || !Array.isArray(body.rows) || seq !== mirror.seq) return; // 已有更新刷新在途，丢弃旧结果
+  mirrorLoaded = true; // demand 补拉的一次性判据（后续视图打开不再重复预拉）
   const rows = (Array.isArray(body.rows) ? body.rows : []).map(projectRow);
   // 两层架构批（§D 自动归档到达侦测）：记录面零删除（归档只加 archivedAt 旗），
   // 在册窗消失的行 = 已归档（引擎终态单点写旗）。差集行细节随 delegate-archived
@@ -726,7 +747,22 @@ async function refresh() {
 /** 单飞闸：同一时刻只有一轮刷新在飞；期间的新触发并成「再来一轮」（不叠加）。 */
 let refreshInFlight = null;
 let refreshAgain = false;
+/**
+ * 重数据门（**唯一收口**）：轻档（mobile / remote-lite）在镜像既未落地、也没有被
+ * 用户真打开视图之前，一律不发 `/api/delegates` 那套请求。
+ *
+ * 为什么门必须收在单点而不是 boot 那一句：刷新有多个触发源（boot 首刷 / WS 帧族
+ * 防抖 / 重连对账 / 归档对账），只要漏掉一个，轻档冷进依旧会被 WS 帧把全量拉回来
+ * ——实测就是这样漏的（boot 挡了，`node*` 帧 500ms 防抖又把 /api/delegates 发了）。
+ * `mirrorLoaded`/`mirrorDemanded` 一旦置真即放行，语义 = 「数据已到手/有人在看」，
+ * 自动腿照常续跑（新鲜度不降档）。
+ */
+function mirrorAllowed() {
+  return mirrorDemanded || mirrorLoaded || canPrefetchHeavyData();
+}
+
 function requestRefresh() {
+  if (!mirrorAllowed()) return refreshInFlight || Promise.resolve();
   if (refreshInFlight) {
     refreshAgain = true;
     return refreshInFlight;
@@ -782,9 +818,34 @@ setChildrenSource({
 
 // ── 镜像驱动：boot 首刷 ＋ WS 触发防抖刷 ＋ 重连对账 ─────────────────────────
 
-// boot 首刷（fail-soft：失败 = 空镜像，下轮 WS/重连再试）。走单飞闸——首屏与
-// 紧随其后的重连触发不会各发一套全量。
-requestRefresh();
+// ── 设备分级数据面门（应用级前端缓存与设备分级实施批 2026-12-05）─────────────
+// 修前：模块求值即 `requestRefresh()` ⇒ 任何档位冷进都无条件发 /api/delegates
+// （实测手机冷进 109,819 B gzip / 979,637 B identity）+ /api/chain-digests
+// （51,621 B）+ 子代理批量腿，而手机档三处入口（projects/agents/usage）本就隐藏
+// —— 数据拉了没人看。
+// 修后：轻档（mobile / remote-lite）不预拉，改由 `ensureMirrorLoaded()` 在**用户
+// 真打开读这集的视图**时补拉；档位升到放行（远程 LNA 授权 granted ⇒
+// remote-with-stand）则自动补一次。
+/** 镜像是否已跑过一轮（demand 补拉的一次性判据；refresh 成功即置真）。 */
+let mirrorLoaded = false;
+/** 用户是否已真打开读 delegate 行的视图（= 轻档的解锁旗，见 mirrorAllowed）。 */
+let mirrorDemanded = false;
+
+if (canPrefetchHeavyData()) requestRefresh();
+else whenHeavyDataAllowed(() => { if (!mirrorLoaded) requestRefresh(); });
+
+/**
+ * 按需拉（重数据懒加载入口）：视图打开时调用。
+ *
+ * 轻档冷进不预拉（见 `mirrorAllowed`），用户点开项目结构 / 任务面板等真正要读
+ * delegate 行的视图时才由本函数起一轮并解锁后续自动腿；重档下与 boot 首刷等价
+ * （`requestRefresh` 单飞闸保证不叠加、不成环）。
+ * @returns {void}
+ */
+export function ensureMirrorLoaded() {
+  mirrorDemanded = true;
+  requestRefresh();
+}
 
 const DEBOUNCE_MS = 500;
 let debounceTimer = null;

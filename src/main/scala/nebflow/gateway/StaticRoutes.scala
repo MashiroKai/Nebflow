@@ -399,12 +399,60 @@ object StaticRoutes:
       .orElse(sys.props.get("nebflow.console.cdn.base"))
       .map(_.trim)
       .filter(_.nonEmpty)
+      .orElse(configCdnBase)
+
+  /**
+   * 配置文件腿（`<dataRoot>/<configFileName>` 的 `console.cdn` 节）。
+   *
+   * 为什么补这一腿（应用级前端缓存与设备分级 · CDN 基座批 2026-12-05）：修前
+   * `stand.console.cdn.base` 只认 `sys.props` ⇒ 只有手写 `-D` 启动的人能配，
+   * 装好的发行版用户没有入口，于是 `cdnEnabled` 恒 false、SW 的四级来源实际只剩
+   * 「本机回环 / 隧道」两级（核查批结论）。配置文件才是产品面的正常入口（与
+   * `disk.watermarkGb` / `jvm.heapMb` 同风格，见 [[nebflow.shared.Config.readConfigJson]]）：
+   *
+   *   "console": { "cdn": { "base": "https://cdn.example/dist", "enabled": true } }
+   *
+   * 读一次即缓存（本值进 `__ASSET_CDN__` 注入脚本与 CSP 头 ⇒ 进程内恒定；
+   * 改配置 = 重启引擎生效）。sys.props 仍优先（免改文件的临时开闸 / spec 注入）。
+   * 读不到 / 形状不对 ⇒ 空（缺省 = 未配置 ⇒ CDN 级禁用，绝不猜地址）。
+   */
+  private lazy val configCdnBase: Option[String] =
+    configCdnNode.flatMap(_._1)
+
+  private lazy val configCdnDisabled: Boolean =
+    configCdnNode.exists(_._2)
+
+  /** `console.cdn` 节 → (base 可选, 是否显式关闭)。任何异常 ⇒ 未配置。 */
+  private lazy val configCdnNode: Option[(Option[String], Boolean)] =
+    try
+      nebflow.shared.Config.readConfigJson().map { json =>
+        val cdn = json.hcursor.downField("console").downField("cdn")
+        val base = cdn
+          .get[String]("base")
+          .toOption
+          .map(_.trim)
+          .filter(_.nonEmpty)
+        // 配置文件里的 `enabled` 是**正**语义（true = 开），与 sys.props 那套
+        // 「在 {0,false,no} 里即算关」的负语义相反 —— 两腿各自归一成 disabled。
+        val enabledFlag: Option[Boolean] = cdn
+          .get[Boolean]("enabled")
+          .toOption
+          .orElse(
+            cdn.get[String]("enabled").toOption.map { v =>
+              !Set("0", "false", "no").contains(v.trim.toLowerCase)
+            }
+          )
+        val disabled = enabledFlag.contains(false)
+        (base, disabled)
+      }
+    catch case _: Throwable => None
 
   private[gateway] def cdnEnabled: Boolean =
     val explicitlyDisabled = sys.props
       .get(s"${Branding.lowerName}.console.cdn.enabled")
       .orElse(sys.props.get("nebflow.console.cdn.enabled"))
-      .exists(v => Set("0", "false", "no").contains(v.trim.toLowerCase))
+      .map(v => Set("0", "false", "no").contains(v.trim.toLowerCase))
+      .getOrElse(configCdnDisabled)
     !explicitlyDisabled && configuredCdnBase.isDefined
 
   private[gateway] def cdnBase: String =

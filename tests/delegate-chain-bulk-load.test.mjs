@@ -79,6 +79,8 @@ function harness(server) {
       setDurableTaskFrameObserver() {},
     },
     './state.js': { default: {} },
+    // 设备分级数据面门（2026-12-05）：本件测批量加载形状，档位按重档桩（放行）。
+    './deviceTier.js': { canPrefetchHeavyData: () => true, whenHeavyDataAllowed: () => () => {} },
     './subagentRevision.js': { observeTaskRevision() {}, taskRevision() { return null; } },
     './events.js': {
       EVENTS: {

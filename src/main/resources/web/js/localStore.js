@@ -52,6 +52,9 @@
 // 键位与读写接口，不实现发送态）。
 
 import { key } from './branding.js';
+// 设备分级数据面能力位（应用级前端缓存与设备分级实施批 2026-12-05）：头像字节的
+// 后台预热腿在轻档跳过，见 buildAvatarLater 的门。
+import { canPrefetchHeavyData } from './deviceTier.js';
 import { getCacheAccount, CACHE_KEY as FM_MSG_LEGACY_KEY } from './fmMessageCache.js';
 
 /** IDB 库名（卡 §4① 磁盘 schema）。 */
@@ -1423,6 +1426,12 @@ const AVATAR_BUILD_PER_DRAIN = 4;
  */
 export function buildAvatarLater(avatarKey, source = {}) {
   if (!isLocalStoreEnabled() || !avatarKey) return;
+  // ── 设备分级数据面门（应用级前端缓存与设备分级实施批 2026-12-05）───────────
+  // 本腿是**纯后台预热**：头像此刻已由 `avatarSrc` 的远端 URL 直显（image 资产
+  // 本身另发），这里只是把字节补进 IndexedDB 供下次零网络。实测手机冷进这一发
+  // `/api/avatars/<id>` = 542,477 B —— 花在「下次」上的字节，轻档（mobile /
+  // remote-lite）不值得：直接跳过，本次显示零影响（下次冷进再补）。
+  if (!canPrefetchHeavyData()) return;
   const userId = String(source.userId || '');
   if (!userId) return; // 无稳定身份键 ⇒ 不猜路由
   const k = String(avatarKey);

@@ -412,6 +412,9 @@ setTermTipNav(onWikilinkClick);
 // 判据仍在本文件的 TreeWalker 里 —— 下面 renderAutoTerms 与 renderWikilinks 用
 // 同一套 acceptNode 纪律（CODE/PRE/A/.katex 一律不进）。
 import { termsForScope, buildTermMatcher } from '../termLexicon.js';
+// 设备分级数据面能力位（应用级前端缓存与设备分级实施批 2026-12-05）：聊天气泡的
+// 词条化是**装饰腿**，轻档不为此拉起全量图谱 —— 见 termLinkify 的门。
+import { canPrefetchHeavyData } from '../deviceTier.js';
 
 /**
  * 正文裸词识别（B5-1，2026-11-01 文档增强腿）。
@@ -615,6 +618,15 @@ export function renderDocumentMentions(host, data, projectName, absPath = '') {
  */
 export async function termLinkify(host, projectName, isCurrent) {
   if (!host || typeof host.querySelectorAll !== 'function') return 0;
+  // ── 设备分级数据面门（应用级前端缓存与设备分级实施批 2026-12-05）───────────
+  // 本函数是**聊天气泡**的词条化装饰腿（chat.js 每条回答渲染后调用），它拉的
+  // `/api/wiki/graph` 是全库图谱：实测手机冷进这一条 = 9,435,984 B identity /
+  // 2,827,868 B gzip，是冷进里最大的一笔，而收益只是回答里几个词条可点。
+  // 轻档（mobile / remote-lite）因此不为此预拉：无在手图谱 ⇒ 直接 0（不装饰、
+  // 不发请求）。**用户真打开文档**的正文腿（renderWikilinks / renderBacklinks）
+  // 不受此门约束——那是他自己要看的视图；且它们与这里共享同一条在途单飞，
+  // 文档一开，图谱照常落地，回去的气泡装饰自然命中。
+  if (!wikiIndexCache && !canPrefetchHeavyData()) return 0;
   let data = null;
   try { data = await wikiGraph(); } catch { data = null; }
   if (!data || (isCurrent && !isCurrent())) return 0;

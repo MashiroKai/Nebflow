@@ -592,7 +592,9 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
     entry.meta.startedAt = durable.spawnedAt;
     entry.meta.kind = durable.source === 'external' ? 'External' : entry.meta.kind;
   }
-  refreshScopedTasks();
+  // 设备分级数据面门（应用级前端缓存与设备分级实施批 2026-12-05）：本弹窗是
+  // 子代理任务行的**用户面**入口 ⇒ 轻档下这一下才首发（并解锁后续自动腿）。
+  refreshScopedTasks(undefined, { userInitiated: true });
   for (const byRoot of Object.values(state.sessionBgAgents || {})) {
     const row = byRoot && byRoot[nodeSessionId];
     if (row) {

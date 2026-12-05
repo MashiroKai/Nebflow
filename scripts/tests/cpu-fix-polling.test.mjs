@@ -24,6 +24,9 @@ function providerFixture({ etag, body }) {
     authHeaders: () => ({}),
     EVENTS: { DELEGATE_CHAIN_MIRROR_UPDATED: 'mirror', SESSION_CHANGE: 'session' },
     onMessage: () => {}, onReconnect: () => {}, setSource: () => {}, setChildrenSource: () => {},
+    // 设备分级数据面门（2026-12-05）：这两件加载真实源码但剥掉了 import 行，门函数
+    // 以全局给桩 —— 档位按重档（放行），本件断言的轮询/通知时序与改前逐字一致。
+    canPrefetchHeavyData: () => true, whenHeavyDataAllowed: () => () => {},
     rowFromRegistry: x => x, chainFromStoreRecord: x => x,
     DELEGATE_API: { children: x => `/api/delegates/${x}/children` },
     setDurableTaskFrameObserver: () => {},

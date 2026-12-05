@@ -16,15 +16,17 @@
 //     并发写同一索引是**可容忍竞态**（最坏 = 少记一次 LRU touch，字节上限由下次
 //     put 重新收敛，v1 §6.4 申报保留）。v1 索引（无 cid/contents）读入即迁移。
 //   · 淘汰 = **分桶预算**（v1 §6.2：local 128MiB / device 96MiB / server 32MiB，可配）
-//     + 桶内 LRU——防一类大件把别桶全挤出局；**TTL 兜底不变**（默认 30min，与
-//     nf-ticket TTL 同族）。**命中不做服务端再验证**（nf-file 无条件 GET，再验证 =
-//     全量重下，违背档2 目标）：陈旧窗 ≤ TTL + 事件失效收敛（下条）。
+//     + 桶内 LRU——防一类大件把别桶全挤出局；**TTL 分档**（媒体 TTL 批 2026-12-05）：
+//     带内容指纹（cid / hash）的条目 14 天，无指纹条目 30 分钟（与 nf-ticket TTL
+//     同族）。**命中不做服务端再验证**（nf-file 无条件 GET，再验证 = 全量重下，
+//     违背档2 目标）：陈旧窗 = 指纹不符即淘汰（逐次 cid 比对）+ 事件失效收敛 + TTL。
 //   · **事件失效**（v1 §6.1）：引擎侧写路径（Write/Edit/编辑器保存/删除/移动）广播
 //     `nf-cache-invalidate {path}` ⇒ `nfCacheInvalidatePath` 精确淘汰；列目录的
 //     size+mtime 读数 ⇒ `nfCacheReconcile` 顺带比对（version = `size:mtimeMs`），
 //     不一致静默淘汰。TTL 是事件丢失时的兜底，语义不变。
-//   · 配置（缺席 = 缺省值）：<home>/nebflow.json
+//   · 配置（缺席 = 缺省值）：<home>/stand.json（旧名 nebflow.json 只读兼容）
 //       "nfFileCache": { "enabled": true, "maxBytes": 268435456, "ttlMs": 1800000,
+//                        "mediaTtlMs": 1209600000,
 //                        "buckets": { "localBytes": 134217728, "deviceBytes": 100663296, "serverBytes": 33554432 } }
 //     经既有 configData 通道 → `state.parsedConfig` 原样到达；改动刷新页面生效。
 //     `maxBytes` = 全局硬顶（分桶预算各自再被它夹顶）；清缓存用户入口随 M2 表5
@@ -43,8 +45,23 @@ import { key } from './branding.js';
 const CACHE_NAME = 'nf-file-cache-v1';
 /** 全局硬顶缺省 256 MiB（v1 §2.2 既有值；nebflow.json `nfFileCache.maxBytes` 可改）。 */
 const DEFAULT_MAX_BYTES = 256 * 1024 * 1024;
-/** 缺省 TTL 30 分钟（与 nf-ticket TTL 同族；`nfFileCache.ttlMs` 可改）。 */
+/** 无内容指纹条目的缺省 TTL 30 分钟（与 nf-ticket TTL 同族；`nfFileCache.ttlMs` 可改）。 */
 const DEFAULT_TTL_MS = 30 * 60 * 1000;
+/**
+ * **有内容指纹条目**（媒体类）缺省 TTL 14 天（应用级前端缓存与设备分级实施批
+ * 2026-12-05 · 作者令「缓存要做」；设计件 §3.2 ②「TTL 放宽至 14 天，主要靠 LRU
+ * 容量淘汰」）。容量桶预算不变（local 128 / device 96 / server 32 MiB，全局硬顶
+ * 256 MiB 原样）——放宽的是时间，不是空间。
+ *
+ * 🔴 为什么敢放宽（stale 风险评估结论，见 nfCachedBlob 的判据）：媒体命中面**不是**
+ * 只靠 TTL 兜底，而是逐次对**内容指纹**验证——`nfViewerSource` 每次打开都先取
+ * `nfTicket.cidOf(absPath)`（= 当前内容 cid），`nfCachedBlob(key, expectedCid)`
+ * 把它与入账时的 `contentCid` 逐字节比对，不等即淘汰重取（下面那段判据）。
+ * 同路径覆盖写 ⇒ cid 变 ⇒ 旧条目当场出局，与 TTL 长短无关。
+ * 因此本 TTL 只对**无法指纹验证**的条目保旧语义（30 分钟）：`contentCid` 为空的
+ * 条目（老引擎无 cid 腿 / 非内容寻址腿）继续按 30 分钟过期。
+ */
+const DEFAULT_MEDIA_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 /** 分桶预算缺省（v1 §6.2 推荐值：local 128 / device 96 / server 32 MiB，可配）。 */
 const DEFAULT_BUCKET_BYTES = {
   local: 128 * 1024 * 1024,
@@ -77,6 +94,7 @@ function configNow() {
   const c = /** @type {any} */ (state.parsedConfig)?.nfFileCache;
   const maxBytesRaw = Number(c && c.maxBytes);
   const ttlRaw = Number(c && c.ttlMs);
+  const mediaTtlRaw = Number(c && c.mediaTtlMs);
   const b = c && c.buckets ? c.buckets : {};
   const clampBucket = (v, dflt) => {
     const n = Number(v);
@@ -90,12 +108,32 @@ function configNow() {
     ttlMs: Number.isFinite(ttlRaw) && ttlRaw > 0
       ? Math.max(MIN_TTL_MS, ttlRaw)
       : DEFAULT_TTL_MS,
+    // 媒体类（有内容指纹、逐次指纹验证）TTL：14 天缺省（`nfFileCache.mediaTtlMs` 可改）。
+    mediaTtlMs: Number.isFinite(mediaTtlRaw) && mediaTtlRaw > 0
+      ? Math.max(MIN_TTL_MS, mediaTtlRaw)
+      : DEFAULT_MEDIA_TTL_MS,
     buckets: {
       local: clampBucket(b.localBytes, DEFAULT_BUCKET_BYTES.local),
       device: clampBucket(b.deviceBytes, DEFAULT_BUCKET_BYTES.device),
       server: clampBucket(b.serverBytes, DEFAULT_BUCKET_BYTES.server),
     },
   };
+}
+
+/**
+ * 条目是否带**内容指纹**（可逐次验证内容身份 ⇒ 允许长 TTL）。
+ *
+ * 三条真值来源任一在场即算：① `contentCid`（取数时铸票链给的当前内容 cid，
+ * `nfCachedBlob` 的命中判据正是它）；② `hash`（设备分块取件腿带回的整件 sha256
+ * 前 16 hex）；③ `cid` ≠ 取数键（内容寻址键，v1 迁移条目 cid === 键 ⇒ 不算）。
+ * 指纹缺席 = 无法判内容是否已变 ⇒ 只给短 TTL（30 分钟），旧语义。
+ * @param {NfCacheMeta} meta @param {string} cacheKey @returns {boolean}
+ */
+function hasContentFingerprint(meta, cacheKey) {
+  if (!meta) return false;
+  if (meta.contentCid) return true;
+  if (meta.hash) return true;
+  return !!(meta.cid && meta.cid !== cacheKey);
 }
 
 /** 取数键 → 分桶（v1 §6.2 locality 分桶；显式桶参数胜，缺省按键前缀判）。 */
@@ -259,7 +297,11 @@ export async function nfCachedBlob(cacheKey, expectedCid) {
   const meta = index.meta[cacheKey];
   if (!meta) return null;
   const now = Date.now();
-  if (now - meta.at >= configNow().ttlMs) {
+  // TTL 按条目内容指纹分档（2026-12-05 媒体 TTL 批）：有指纹 ⇒ 14 天（下面那段
+  // cid 判据每次命中都验内容身份，覆盖写当场出局）；无指纹 ⇒ 30 分钟旧语义。
+  const cfg = configNow();
+  const ttlMs = hasContentFingerprint(meta, cacheKey) ? cfg.mediaTtlMs : cfg.ttlMs;
+  if (now - meta.at >= ttlMs) {
     await dropEntry(cacheKey); // 过期：按未命中，重取即刷新
     return null;
   }
@@ -299,7 +341,9 @@ export async function nfCacheLookupByHash(hash16) {
     const meta = index.meta[k];
     if (!meta) continue;
     if (meta.hash !== hash16 && meta.cid !== hash16) continue;
-    if (now - meta.at >= configNow().ttlMs) continue; // 过期条目不作副键源
+    // 同 nfCachedBlob 的分档 TTL（副键源本身必有内容指纹；仍走同一判据以免两处漂移）。
+    const ttlMs = hasContentFingerprint(meta, k) ? configNow().mediaTtlMs : configNow().ttlMs;
+    if (now - meta.at >= ttlMs) continue; // 过期条目不作副键源
     const blob = await nfCachedBlob(k);
     if (blob) return blob;
   }
@@ -456,6 +500,7 @@ export function nfCacheStats() {
     bytes: index.bytes,
     maxBytes: cfg.maxBytes,
     ttlMs: cfg.ttlMs,
+    mediaTtlMs: cfg.mediaTtlMs,
     buckets: { local: bucketBytesMap.local || 0, device: bucketBytesMap.device || 0, server: bucketBytesMap.server || 0 },
     bucketBudgets: cfg.buckets,
   };
