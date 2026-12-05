@@ -211,6 +211,9 @@ async function main() {
     (bootLog.split('\n').find((l) => l.includes('[config-compat]')) || 'no line').slice(0, 120));
   writeFileSync(join(EVID, '01-migration-log.txt'),
     (bootLog.split('\n').filter((l) => /\[config-(compat|migration|convergence)\]/.test(l)).join('\n') || '(none)') + '\n');
+  // 旧口径的启动迁移行必须不再出现（否则会与只读兼容口径互相打脸）。
+  check('①e 启动日志不再出现旧的 [config-migration] 行（口径唯一）',
+    !/\[config-migration\]/.test(bootLog));
 
   if (existsSync(standPath)) {
     const stand = norm(readJson(standPath));
