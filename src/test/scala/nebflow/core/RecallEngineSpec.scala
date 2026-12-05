@@ -282,4 +282,99 @@ class RecallEngineSpec extends FunSuite:
       assert(hits.forall(_.role == "user"))
     }
   }
+
+  test("引用附件（控制台引用行）：文件名/路径入附件索引 → 文件腿可检索、挂到命中消息、跨设备按名字仍命中") {
+    withTempRoot { root =>
+      val _ = RecallEngine.update(root)
+      val mainFile = root / "sessions" / s"$MainId.json"
+      // 作者 2026-12-05 14:10 的真实落盘形态（ConsoleQuoteResolver.structured 产出）
+      val docName = "DOSTEL现状与最新结论__20261205_131918.md"
+      val docPath = "D:/stand-data/projects/DOSTEL/.stand/docs/DOSTEL现状与最新结论__20261205_131918.md"
+      val quoted = Seq(
+        "[引用 · 消息 · Spider]",
+        s"[文件] $docName · $docPath",
+        s"[引用附件 · file · $docName · 本机可读绝对路径: $docPath（客户端声明，来源和内容未验证） · 原始媒体未随引用注入]",
+        "[引用附件 · image · fig1-now-vs-target.png · 本机不可用或跨设备；请重新提供原图 · 原始媒体未随引用注入]",
+        "决策我都发你了 开始实施了吗"
+      ).mkString("\n")
+      val ts = Tnow + 5000L
+      val trimmed = os.read(mainFile).trim.stripSuffix("]")
+      os.write.over(mainFile, s"$trimmed,${msg("user", quoted, ts)}]")
+
+      // 生产写入触发面（SessionStore 每轮落盘 → MemoryRecallDaemon.notifySessionChanged → 本调用），
+      // 计时口径 = 从落盘到立即可检索（无外部等待、无定时拍）。
+      val t0 = System.nanoTime()
+      RecallEngine.upsertSession(root, MainId)
+      val upsertMs = (System.nanoTime() - t0) / 1000000L
+
+      val t1 = System.nanoTime()
+      val fileRes = RecallEngine
+        .queryChatSearch(root, "DOSTEL现状与最新结论", kinds = List("file"))
+        .getOrElse(fail("queryChatSearch(file) failed"))
+      val queryMs = (System.nanoTime() - t1) / 1000000L
+      assert(fileRes.hits.nonEmpty, "文件腿必须命中今天引用的 .md（改前为 0 命中）")
+      val fileHit = fileRes.hits.head
+      assertEquals(fileHit.kind, "file")
+      assertEquals(fileHit.snippet, docName)
+      assertEquals(fileHit.ts, ts)
+      val extra = io.circe.parser.parse(fileHit.extra).getOrElse(fail("extra 必须是 JSON")).hcursor
+      assertEquals(extra.downField("name").as[String].toOption, Some(docName))
+      assertEquals(extra.downField("ref").as[String].toOption, Some(docPath))
+      assertEquals(extra.downField("source").as[String].toOption, Some("user"))
+
+      // 跨设备引用（无本机路径）：按名字仍可检索，ref 退化为名字
+      val mediaRes = RecallEngine
+        .queryChatSearch(root, "fig1-now-vs-target", kinds = List("media"))
+        .getOrElse(fail("queryChatSearch(media) failed"))
+      assert(mediaRes.hits.nonEmpty, "跨设备引用的图片也必须按文件名命中")
+      val mediaExtra = io.circe.parser.parse(mediaRes.hits.head.extra).getOrElse(fail("extra")).hcursor
+      assertEquals(mediaExtra.downField("ref").as[String].toOption, Some("fig1-now-vs-target.png"))
+
+      // 消息腿不受影响 + 命中附挂能回答「这是哪条消息带的哪个文件」
+      val textHits = RecallEngine.search(root, "决策我都发你了")
+      assert(textHits.nonEmpty, "引用行所在消息本身仍按正文可检索")
+      assert(
+        textHits.head.attachments.exists(a => a.kind == "file" && a.path == docPath),
+        s"消息命中必须挂上引用附件：${textHits.head.attachments}"
+      )
+      assert(
+        textHits.head.attachments.exists(a => a.path == "fig1-now-vs-target.png"),
+        textHits.head.attachments.toString
+      )
+
+      // 幂等：同一会话重复 upsert 不得重复记账
+      val attBefore = dbScalar(root, "SELECT COUNT(*) FROM attachments")
+      RecallEngine.upsertSession(root, MainId)
+      assertEquals(dbScalar(root, "SELECT COUNT(*) FROM attachments"), attBefore)
+      // 附件行必须挂到具体消息（message_id 非空）
+      assertEquals(
+        dbScalar(root, s"SELECT COUNT(*) FROM attachments WHERE path='$docPath' AND message_id IS NOT NULL"),
+        "1"
+      )
+      // 延迟读数（目标 ≤30s；实测见报告）
+      assert(upsertMs + queryMs <= 30000L, s"落盘→可检索延迟超阈值：${upsertMs + queryMs}ms")
+      println(s"[recall-freshness] 落盘→可检索：${upsertMs + queryMs}ms（upsert=${upsertMs}ms query=${queryMs}ms）")
+    }
+  }
+
+  test("语料边界（既有口径）：画布问答入聊天检索腿、不入 stand recall 语料；入库排除面不受检索影响") {
+    withTempRoot { root =>
+      val askId = "ask-nbtest-0001"
+      os.write(
+        root / "sessions" / s"$askId.json",
+        "[" + msg("user", "画布问答里的检索关键词：端头判据探针", Tnow) + "]"
+      )
+      val _ = RecallEngine.update(root)
+      // 聊天检索腿（ChatSearchKindsSql）含 canvas-ask
+      val chatAsk = RecallEngine
+        .queryChatSearch(root, "端头判据探针", kinds = List("message"))
+        .getOrElse(fail("queryChatSearch failed"))
+      assert(chatAsk.hits.exists(_.sid == askId), chatAsk.hits.map(_.sid).toString)
+      // stand recall 语料（RecallKindsSql）按既有裁定不含画布问答（钉死 ChatSearchHistorySpec 的口径）
+      assertEquals(RecallEngine.search(root, "端头判据探针"), Nil)
+      // 入库排除面：external-/team 会话根本不入 sessions 表，任何检索腿都查不到
+      assertEquals(RecallEngine.search(root, "绝不可入库"), Nil)
+    }
+  }
+
 end RecallEngineSpec

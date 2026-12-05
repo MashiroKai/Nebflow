@@ -122,6 +122,53 @@ object RecallEngine:
 
   private val AttachRe: Regex = "\\[(用户附加文件|用户附加图片):\\s*([^\\]]+)\\]".r
 
+  /**
+   * 引用附件行前缀（`ConsoleQuoteResolver.structured` 逐行产出，检索盲区批
+   * 2026-12-05）：正文里形如
+   * `[引用附件 · file · <name> · 本机可读绝对路径: <path>（客户端声明…） · 原始媒体未随引用注入]`，
+   * 跨设备引用则是 `[引用附件 · image · <name> · 本机不可用或跨设备；请重新提供原图 · …]`。
+   * 这两行此前**只落在正文文本里**、从不进 attachments 表 ⇒ 文件/媒体检索腿
+   * （`queryChatAttachments`）与命中附挂（`attachmentsFor`）都看不见它们，
+   * 作者「今天发的文件搜不到」即此。
+   */
+  private val QuoteAttachPrefix = "[引用附件"
+
+  /** 引用行内的本机路径标记（客户端声明；缺省 = 跨设备/不可用，此时按 name 记账）。 */
+  private val QuoteAttachPathMarker = "本机可读绝对路径"
+
+  private def parseQuoteAttachBody(body: String): Option[(String, String, String)] =
+    val fields = body.split("·").toList.map(_.trim).filter(_.nonEmpty)
+    for kind <- fields.headOption; name <- fields.lift(1) if name.nonEmpty
+    yield
+      val declared = kind.toLowerCase
+      val markerIdx = body.indexOf(QuoteAttachPathMarker)
+      val pathOpt =
+        if markerIdx < 0 then None
+        else
+          val rest = body
+            .substring(markerIdx + QuoteAttachPathMarker.length)
+            .dropWhile(c => c == ':' || c == '：' || c.isWhitespace)
+          val cut = rest.indexWhere(c => c == '（' || c == '(')
+          val p = (if cut >= 0 then rest.substring(0, cut) else rest).trim
+          if p.nonEmpty then Some(p) else None
+      val ref = pathOpt.getOrElse(name)
+      (inferMediaKind(ref, declared), ref, baseNameOf(name))
+
+  private def quoteAttachmentsOfText(t: String, ts: Long, source: String = "user"): List[AttachmentRow] =
+    if !t.contains(QuoteAttachPrefix) then Nil
+    else
+      t.linesIterator.toList.flatMap { line =>
+        val i = line.indexOf(QuoteAttachPrefix)
+        if i < 0 then Nil
+        else
+          val seg = line.substring(i + QuoteAttachPrefix.length)
+          val close = seg.indexOf(']')
+          val body = if close >= 0 then seg.substring(0, close) else seg
+          parseQuoteAttachBody(body).toList.map { case (kind, ref, name) =>
+            AttachmentRow(ts, kind, ref, source, name)
+          }
+      }
+
   /** 渠道传输壳（作者微信/飞书/网页控制台原话的引擎包裹层）。 */
   private val ChannelShellTagRe: Regex = "</?system-reminder>".r
   private val ChannelMetaLineRe: Regex = "(?m)^[ \\t]*以下消息来自[^\\n]*\\n?".r
@@ -134,6 +181,10 @@ object RecallEngine:
 
   private val writeLock = new Object
 
+  /**
+   * 记忆召回/`stand recall` 语料：主会话三态 + 人工裁定（画布问答/桥接会话**不**入，
+   * 已由 [[nebflow.core.ChatSearchHistorySpec]] 钉死；聊天检索腿见 [[ChatSearchKindsSql]]）。
+   */
   private val RecallKindsSql: String = "('main-current','main-compacted','main-legacy','override')"
 
   private val ChatSearchKindsSql: String =
@@ -365,7 +416,11 @@ object RecallEngine:
               atts ++= extractPopItemsFromJsonStr(rc, ts)
           }
         if !src.exists(InjectedSources.contains) then
-          unwrapChannelShell(textOf(content)) match
+          // 引用附件登记独立于文本收录（skip 前缀/壳剥不影响）：控制台引用行是
+          // 文件/媒体检索腿唯一的落点（检索盲区批 2026-12-05）。
+          val rawText = textOf(content)
+          atts ++= quoteAttachmentsOfText(rawText, ts, "user")
+          unwrapChannelShell(rawText) match
             case None =>
               imageBlocks(content).foreach(mt =>
                 atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
