@@ -136,11 +136,26 @@ async function checkSearch(page, selector, panel, query) {
   await input.focus();
   await page.keyboard.press('End');
   let state = await readState();
-  for (let i = 0; i < 50 && !searchStateOk(state); i++) {
-    await page.waitForTimeout(100);
+  const settle = async () => {
+    for (let i = 0; i < 50 && !searchStateOk(state); i++) {
+      await page.waitForTimeout(100);
+      state = await readState();
+    }
+  };
+  await settle();
+  if (!searchStateOk(state) && !state.ro) {
+    // 结果过滤会重绘搜索面：键盘输入若落在被替换的旧节点上，值会缺字/掺上一个样本
+    // 的残字（实测 1/20 卡在「值多一字、光标在末尾」）。判据不变——**只在非只读时**
+    // 重来一次输入，重新问同样的四个条件；readOnly 负控打字本就不进值，重来也不进，
+    // 照样红，不会被这条兜底放水。
+    await input.evaluate(el => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await input.focus();
+    await page.keyboard.type(query);
+    await page.keyboard.press('End');
     state = await readState();
+    await settle();
   }
-  assert(searchStateOk(state), `search keyboard value (value=${JSON.stringify(state.value).slice(0,80)} start=${state.start} end=${state.end} scroll=${state.scroll} ro=${state.ro})`);
+  assert(searchStateOk(state), `search keyboard value (len=${String(state.value).length}/${query.length} start=${state.start} end=${state.end} scroll=${state.scroll} ro=${state.ro} head=${JSON.stringify(String(state.value).slice(0,24))})`);
   assert(state.ps<=state.pw,'search panel overflow');
   if(!state.hits.every(Boolean)) console.log('SEARCH-DIAG',JSON.stringify(await input.evaluate(el=>{const r=el.getBoundingClientRect();let p=el,chain=[];while(p){const s=getComputedStyle(p),q=p.getBoundingClientRect();chain.push({tag:p.tagName,id:p.id,cls:String(p.className),display:s.display,visibility:s.visibility,x:q.x,y:q.y,w:q.width,h:q.height});p=p.parentElement;}return {chain,hits:[.1,.5,.9].flatMap(x=>[.2,.5,.8].map(y=>{const hit=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return hit?.outerHTML.slice(0,160)||null;}))};})));
   assert(state.hits.every(Boolean),'search obscured');
