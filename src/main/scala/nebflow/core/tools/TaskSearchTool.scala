@@ -39,7 +39,7 @@ object TaskSearchTool extends Tool:
     "properties" -> Json.obj(
       "query" -> Json.obj(
         "type" -> "string".asJson,
-        "description" -> "Free-text query — what to look for across task titles, note summaries and delegate briefs. Optional when structured filters are provided.".asJson
+        "description" -> "Free-text query — what to look for across task titles, note summaries and delegate briefs. Required.".asJson
       ),
       "k" -> Json.obj(
         "type" -> "integer".asJson,
@@ -68,7 +68,7 @@ object TaskSearchTool extends Tool:
         "description" -> "Optional minimum importance (1..5).".asJson
       )
     ),
-    "required" -> Json.arr()
+    "required" -> Json.arr("query".asJson)
   )
 
   private def parseEpochMsOpt(raw: Option[Json]): Option[Long] =

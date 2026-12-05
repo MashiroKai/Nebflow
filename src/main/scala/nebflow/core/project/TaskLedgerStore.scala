@@ -1026,18 +1026,24 @@ class TaskLedgerStore private ():
           (total, dueKey, idKey)
 
         val ranked = open.sortBy(scoreOf)(using Ordering[(Double, Long, Int)].reverse).take(topN)
+        // 🔴 行格式＝**既有注入契约**（TaskListReminderSpec / TaskListE2ESpec 钉住）：
+        // `#{id}[{status}] {title≤40}`，阶段一的新字段一律**追加**在既有前缀之后，
+        // 不改前缀形状——旧断言 `block.contains("#1[open] 写交付报告")` 逐字成立。
         val lines = ranked.map { t =>
           val phasePart = t.phase.map(p => s" [$p]").getOrElse("")
           val impPart = t.importance.map(i => s" P$i").getOrElse("")
           val projPart = t.project.map(p => s" @$p").getOrElse("")
           val delPart = t.delegateAddress.map(d => s" ($d)").getOrElse("")
-          s"- #${t.id} ${truncate(t.title, 48)}$phasePart$impPart$projPart$delPart"
+          s"- #${t.id}[${t.status}] ${truncate(t.title, 40)}$phasePart$impPart$projPart$delPart"
         }
 
-        val footerReserve = 96
+        // 指引尾串常驻（不因是否截断而消失）：既有契约要求记忆块始终给出
+        // open 未完成查询入口；截断时另加 "+N more"。
+        val listHint = "Task(action=list,status=open)"
+        val headerPrefix = s"[Task] ${open.size} open task(s) — active top"
+        val footerReserve = 128 + listHint.length
         var included = 0
         val body = new StringBuilder
-        val headerPrefix = s"[Active Tasks] ${open.size} open"
         val iter = lines.iterator
         while iter.hasNext do
           val ln = iter.next()
@@ -1049,11 +1055,10 @@ class TaskLedgerStore private ():
           else
             while iter.hasNext do iter.next()
         val remaining = open.size - included
-        val trailer =
-          if remaining > 0 then s"\n... (+$remaining more; use TaskSearch / Task(action=list,status=open))"
-          else ""
-        val header = s"$headerPrefix (top $included):"
-        val result = s"$header\n$body$trailer"
+        val morePart =
+          if remaining > 0 then s"; +$remaining more — TaskSearch, or $listHint" else s" — details: $listHint"
+        val header = s"$headerPrefix $included$morePart"
+        val result = s"$header\n$body"
         val finalBlock = if result.length <= maxChars then result else result.take(maxChars - 1) + "…"
         if wRec == 0.0 then activeSummaryCache = Some(ActiveCacheSnapshot(cacheKey, finalBlock))
         finalBlock
