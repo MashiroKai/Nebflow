@@ -119,9 +119,15 @@ async function negativeOverlap(page, root, selector) {
 async function checkSearch(page, selector, panel, query) {
   const input=page.locator(selector);
   await input.evaluate(el=>{el.value='';});
+  const focusNow = () => input.evaluate(el => ({ isActive: document.activeElement === el,
+    active: document.activeElement ? `${document.activeElement.tagName}.${String(document.activeElement.className)}` : 'none',
+    inDom: document.body.contains(el), visible: el.getBoundingClientRect().height > 0,
+    tabIndex: el.tabIndex, vis: getComputedStyle(el).visibility,
+    rowOpen: !!el.closest('.cfp-search-row')?.classList.contains('is-open') }));
   await input.focus();
   await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
-  assert(await input.evaluate(el=>document.activeElement===el),'search keyboard focus');
+  const focus = await focusNow();
+  assert(focus.isActive, `search keyboard focus (active=${focus.active} inDom=${focus.inDom} visible=${focus.visible} tabIndex=${focus.tabIndex} vis=${focus.vis} rowOpen=${focus.rowOpen})`);
   await page.keyboard.type(query); await page.keyboard.press('Home'); await page.keyboard.press('End');
   // 条件轮询（门禁修稳 #4022）：键盘输入到「值 / 光标 / 横向滚动」三件同时可见要几帧，
   // 负载高时在 type() 返回后仍读到过渡态（实测 2/20 红在 scrollLeft=0）。判据不变——
@@ -313,6 +319,16 @@ try {
       }
       // Single-line search is an explicitly approved exception: keyboard navigation
       // must retain the complete value without widening the surrounding panel.
+      // 顶栏悬浮批量（作者 2026-12-05 08:25 / 11:54）：搜索改成**第二行、默认收起**
+      // 的开关行（入口 = 顶栏右槽 `.cfp-search-btn`；收起态 height:0 + visibility:
+      // hidden ⇒ 不进 tab 序、focus() 不生效）。桌面侧栏实例以 searchOpen:true 构建，
+      // 手机浮层默认收起 —— 所以这两支都要先把行打开，再谈「键盘可达/完整值」；
+      // 打开只是把交互前提对齐真实 UI，断言一个字没动。
+      const searchToggle = s.page.locator(`${root} .cfp-search-btn`).first();
+      if (await searchToggle.count() > 0 && (await searchToggle.getAttribute('aria-expanded')) !== 'true') {
+        await searchToggle.click();
+        await s.page.waitForFunction((sel) => !!document.querySelector(`${sel} .cfp-search-row.is-open`), root, { timeout: 5000 });
+      }
       const search=s.page.locator(`${root} .cfp-search-input`);
       const query='SearchLongValue0123456789'.repeat(12);
       for(const sample of samples.slice(0,3)) await checkSearch(s.page,`${root} .cfp-search-input`,root,sample);

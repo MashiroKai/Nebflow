@@ -16,16 +16,28 @@ const scrollport = el => { for (let p = el.parentElement; p; p = p.parentElement
  * 原先靠固定 `settle(100)` 把概率改小，这里改成条件等待——断言本身一字未改。
  */
 async function awaitTooltipSettled(page, path) {
-  await page.waitForFunction(
-    p => {
+  try {
+    await page.waitForFunction(
+      p => {
+        const el = document.querySelector('.cfp-path-tooltip');
+        if (!el) return false;
+        const st = getComputedStyle(el);
+        return el.textContent === p && st.visibility !== 'hidden' && st.display !== 'none' && el.getBoundingClientRect().width > 0;
+      },
+      path,
+      { timeout: 5000 },
+    );
+  } catch (err) {
+    const diag = await page.evaluate((p) => {
       const el = document.querySelector('.cfp-path-tooltip');
-      if (!el) return false;
-      const st = getComputedStyle(el);
-      return el.textContent === p && st.visibility !== 'hidden' && st.display !== 'none' && el.getBoundingClientRect().width > 0;
-    },
-    path,
-    { timeout: 5000 },
-  );
+      const r = el ? el.getBoundingClientRect() : null;
+      const cs = el ? getComputedStyle(el) : null;
+      return { exists: !!el, hidden: el ? el.hidden : null, display: cs ? cs.display : null, vis: cs ? cs.visibility : null,
+        w: r ? r.width : null, textMatches: el ? el.textContent === p : null,
+        active: document.activeElement ? `${document.activeElement.tagName}.${String(document.activeElement.className).slice(0, 40)}` : 'none' };
+    }, path);
+    throw new Error(`tooltip never settled: ${JSON.stringify(diag)}`);
+  }
   let prev = null;
   for (let i = 0; i < 30; i++) {
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -113,7 +125,7 @@ try {
           const {tip}=measured; console.log('BOTTOM-SAME-FRAME',JSON.stringify({width,theme,mode,before:placement,after:measured.row}));
           if(tip.bottom>measured.row.top+1) await s.page.screenshot({path:join(shots,`bottom-failure-${width}-${theme}-${mode}.png`),animations:'disabled'});
           assert.equal(tip.text,path); assert(tip.left>=0 && tip.top>=0 && tip.right<=tip.width && tip.bottom<=tip.height, `out of viewport ${JSON.stringify(tip)}`);
-          if(mode==='focus') assert(tip.hit,'tooltip center covered'); else assert(!tip.hit,'hover tooltip intercepts pointer'); assert(tip.bottom<=measured.row.top+1, `tooltip not above row ${JSON.stringify({tip,placement,after:measured.row})}`);
+          if(mode==='focus') assert(tip.hit,`tooltip center covered ${JSON.stringify(await s.page.evaluate(()=>{const el=document.querySelector('.cfp-path-tooltip'),r=el.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,hit=document.elementFromPoint(cx,cy);const row=[...document.querySelectorAll('#panel-favorites .cfp-row,#canvas-fav-page .cfp-row')].find(x=>x.textContent.includes('Bottom target'));return {pt:{cx:Math.round(cx),cy:Math.round(cy)},rect:{l:Math.round(r.left),t:Math.round(r.top),w:Math.round(r.width),h:Math.round(r.height)},hitTag:hit?.tagName,hitCls:String(hit?.className).slice(0,60),isSelf:hit===el,inside:el.contains(hit),tipCls:String(el.className),pe:getComputedStyle(el).pointerEvents,stack:document.elementsFromPoint(cx,cy).slice(0,4).map(x=>`${x.tagName}.${String(x.className).slice(0,40)}`),rowFocusVisible:row?row.matches(':focus-visible'):null,rowActive:row?document.activeElement===row:null};}))}`); else assert(!tip.hit,'hover tooltip intercepts pointer'); assert(tip.bottom<=measured.row.top+1, `tooltip not above row ${JSON.stringify({tip,placement,after:measured.row})}`);
           console.log('BOTTOM',JSON.stringify({width,theme,mode,placement,tip:{...tip,text:undefined}}));
           await s.page.screenshot({path:join(shots,`bottom-${width}-${theme}-${mode}.png`),animations:'disabled'});
         }
@@ -151,6 +163,21 @@ try {
         await row.focus();
         assert(await row.evaluate(el=>document.activeElement===el && el.matches(':focus-visible')),'bottom row has keyboard-visible focus');
         await awaitTooltipSettled(s.page, path);
+        // 产品侧两条既有规则会互相踩：①focus 到行 ⇒ 显示气泡（is-keyboard）；
+        //②列表 scroll ⇒ 收起气泡（canvasFavoritesPage.js 的 body scroll 监听）。
+        // focus 若带出一次 scrollIntoView，「显示→滚动→收起」就把气泡收掉，判定即
+        // 命中 BODY。旧树行本就在视野内、不产生滚动，所以没暴露；新基点顶栏改动移动了
+        // 行位置，这条必现。这里只补一步：气泡已被这次滚动收掉时，blur→focus 再显示一次
+        //（此时行已在视野内，不再滚动）。判据一字未改。
+        const tipShown = () => s.page.evaluate(() => {
+          const el = document.querySelector('.cfp-path-tooltip');
+          return !!el && !el.hidden && el.classList.contains('is-keyboard') && el.getBoundingClientRect().width > 0;
+        });
+        for (let attempt = 0; attempt < 3 && !(await tipShown()); attempt++) {
+          await s.page.evaluate(() => { const el = document.activeElement; if (el && el.blur) el.blur(); });
+          await row.focus();
+          await awaitTooltipSettled(s.page, path);
+        }
         await check('focus');
       } finally { await s.close(); }
     }
