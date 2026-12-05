@@ -509,6 +509,10 @@ function projectChild(c) {
     resultRef: String(src.resultRef || ''),
     incomplete: src.incomplete === true,
     terminalReason: String(src.terminalReason || ''),
+    // 面板残行清理批（2026-12-05）：**已失效（重启前会话）**位——引擎判据单点
+    // （无终态事件 ∧ 会话不在活会话注册表）透出的只读事实。本层只做透传（原样布尔），
+    // 前端零推导；缺席 = 不失效（旧引擎，零行为变化）。
+    stale: src.stale === true,
     // Parked child reports surface through the existing row diagnostic line.
     diagnostic: String(src.diagnostic || ''),
   };

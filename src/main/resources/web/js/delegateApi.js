@@ -56,6 +56,11 @@ export const DELEGATE_API = {
   //                                        pending-recovery 与 pinned 保留）
   removeTask: () => '/api/delegates/remove-task',
   clearTerminal: () => '/api/delegates/clear-terminal',
+  // 面板残行清理批（2026-12-05 · 作者报障「有一条 delegate 一直卡在后台智能体面板，
+  // 我即使清理了也不好使」）：**清理全部已失效**——
+  //   POST /api/delegates/clear-stale — 引擎侧判据单点（无终态事件 ∧ 会话不在活注册表）
+  //     选行，台账单遍剪行 + 记录非破坏性退役（disposition=ignored），跨端持久生效。
+  clearStale: () => '/api/delegates/clear-stale',
   // delegates 列表读面（delegate 视图重设计实施批 2026-10-21 · 引擎 UI 最小集）：
   // /api/chains 行投影同源（含 G1 taskStatus=merging 覆写 + mergeQueue/mergeQueuePos）
   // + `?project=` 过滤参数 + 行内 `topology` 子过程拓扑载荷（children=星扇全集 /
@@ -255,6 +260,29 @@ export async function removeBgTask(taskId) {
 export async function clearTerminalBgTasks() {
   try {
     const r = await fetch(DELEGATE_API.clearTerminal(), {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    });
+    let data = null;
+    try { data = await r.json(); } catch (_) { data = null; }
+    if (!r.ok) return { state: 'http', status: r.status, data };
+    return { state: 'ok', data };
+  } catch (_) {
+    return { state: 'network' };
+  }
+}
+
+/**
+ * 一键清理**已失效（重启前会话）**行（面板残行清理批 2026-12-05）：POST
+ * /api/delegates/clear-stale —— 引擎按判据单点选行，台账单遍剪行 + 记录非破坏性退役
+ * （`disposition=ignored`，记录本体不删），因此重开页面/重启引擎/换设备都不再出现。
+ * 返回可判别结果对象（clearTerminalBgTasks 同形；不抛异常）：ok 200
+ * {ok, cleared[], removed[], count}；404/405 = 老引擎端点未部署（调用方降级为本地隐藏）。
+ * @returns {Promise<{state:'ok', data:any}|{state:'http', status:number, data:any}|{state:'network'}>}
+ */
+export async function clearStaleBgTasks() {
+  try {
+    const r = await fetch(DELEGATE_API.clearStale(), {
       method: 'POST',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
     });

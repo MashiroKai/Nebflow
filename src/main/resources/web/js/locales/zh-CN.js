@@ -925,6 +925,12 @@ export default {
   // 一键清理终态行（bg-lifecycle 批 B1 · 2026-12-01 作者裁定「一键清理已完成已取消」）
   'subagents.clearTerminal': '清理已结束',
   'subagents.clearTerminalTip': '把已完成／已取消／失败的行从台账剪除（所有设备同步消失）；待恢复与置顶行保留',
+  // 面板残行清理批（2026-12-05 · 作者报障「有一条 delegate 一直卡在后台智能体面板，
+  // 我即使清理了也不好使」）：**已失效**行 = 无终态事件 ∧ 会话已不在活会话注册表
+  // （判据在引擎侧单点 DelegateStaleness，前端只读 stale 位）。批量面一次清干净。
+  'subagents.clearStale': '清理已失效',
+  'subagents.clearStaleTip': '把「已失效（重启前会话）」的行一次清干净：台账剪行 + 记录退役（所有设备同步消失，记录本体不删）',
+  'subagents.staleSince': '会话已不在（引擎重启前的会话；无完成/失败/取消事件）',
   'subagents.indicatorTitle': '后台子智能体',
   'subagents.cuActive': '正在操作电脑',
   'subagents.status.running': '进行中',
@@ -947,6 +953,10 @@ export default {
   'subagents.status.stuck': '卡死',
   'subagents.status.error': '失败',
   'subagents.status.frozen': '已冻结',
+  // 面板残行清理批（2026-12-05）：**已失效（重启前会话）**——无终态事件 ∧ 会话已不在
+  // 活会话注册表。它不是「进行中」（进程没了）、不是「已冻结」（没有人会来唤醒）、也不是
+  // 终态（没有完成/失败/取消事件）；本词是它唯一的诚实读数，配套动作 = 清理（× / 批量）。
+  'subagents.status.stale': '已失效（重启前会话）',
   // 错误冻结批（2026-11-01 · 作者令「冻结态方便被唤醒 接着做」）：**错误冻结**
   // （delegate 因 LLM/工具/引擎故障或配额取消就地停住）的行面文案——徽标带原因
   // 短名、tooltip 说明「不是失败判词」、唤醒按钮 = 显式唤醒动作（同会话续跑）。

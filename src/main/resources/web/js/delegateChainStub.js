@@ -50,6 +50,10 @@ export const ROW_STATUS = {
   // 重启打断（任务列表行重启对账批 2026-10-22）：boot 对账判定「在飞时进程死亡」
   // 的行——灰态显示，非终态非活态（打勾只给真完成，本态永不渲染完成语言）。
   INTERRUPTED: 'interrupted',
+  // 已失效（重启前会话；面板残行清理批 2026-12-05）：无终态事件 ∧ 会话已不在活会话
+  // 注册表——引擎行投影透出的 `stale` 位（判据单点 DelegateStaleness，前端零推导）。
+  // 该行的唯一处置面 = 清理（× / 批量），永不渲染成「进行中」或「已冻结」。
+  STALE: 'stale',
 };
 
 /** 合法值域（归一白名单；未知值 → RUNNING 由调用方降级，本表只声明）。 */
@@ -210,6 +214,7 @@ export function rowFromRegistry(record, live) {
   if (engine === 'completed' || engine === 'ready-to-merge' || engine === 'cancelled') status = engine; // ① 真完成/真取消
   else if (reported === 'finish') status = ROW_STATUS.COMPLETED; // ② 报告交付
   else if (reported === 'blocked') status = ROW_STATUS.COMPLETED; // ② 退役词 → completed（注记在报告）
+  else if (r.stale === true) status = ROW_STATUS.STALE; // ③′ 已失效（无终态 ∧ 会话已不在——引擎判据）
   else if (live && live.status) status = normalizeStatus(live.status); // ③ live 实时态（旗后复活先行）
   else if (restartInterruptedAt != null) status = ROW_STATUS.INTERRUPTED; // ④ 重启打断（灰态）
   else if (ENGINE_TERMINAL.has(engine)) status = engine; // ⑤ 常规失败（#566 终态权威）
@@ -237,6 +242,8 @@ export function rowFromRegistry(record, live) {
     // 重启对账批 2026-10-22：打断旗 + 接续指针（缺键容忍——旧引擎行 = null/''）。
     restartInterruptedAt,
     continuedBy: String(r.continuedBy || ''),
+    // 面板残行清理批（2026-12-05）：已失效位原样透传（引擎判据单点，本层零推导）。
+    stale: r.stale === true,
   };
 }
 

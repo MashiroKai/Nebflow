@@ -66,8 +66,14 @@ object ChainsReadFace:
 
   end scopedTaskRows
 
-  /** Discovery metadata only: transcripts stay behind the existing history face. */
-  def taskVisibilityJson(task: nebflow.shared.SubAgentTask): Json =
+  /**
+   * Discovery metadata only: transcripts stay behind the existing history face.
+   *
+   * `stale`（面板残行清理批 2026-12-05）：**已失效（重启前会话）**位——判据单点
+   * [[nebflow.core.delegate.DelegateStaleness]]，由调用方持 agentRegistry 快照给结论
+   * （本面零推导）；缺省 `false` = 键缺席（旧行/旧引擎，前端零行为变化）。
+   */
+  def taskVisibilityJson(task: nebflow.shared.SubAgentTask, stale: Boolean = false): Json =
     task.asJson.mapObject(_.filter { case (key, _) =>
       Set(
         "taskId",
@@ -92,7 +98,7 @@ object ChainsReadFace:
         "suspectedLostTerminal",
         "incomplete"
       ).contains(key)
-    })
+    }).mapObject(obj => if stale then obj.add("stale", Json.True) else obj)
 
   /**
    * 任务行投影（rows 臂）。`registry` = agentRegistry 快照（活性提示单源）。
@@ -133,15 +139,32 @@ object ChainsReadFace:
       // （非破坏性确认/忽略旗 ∨ 存量归档旗））——存储式归档写点已退役，读面不再看旗本身。
       val readings: Map[String, nebflow.core.delegate.DelegateVisibility.Reading] =
         records.map(r => r.id -> nebflow.core.delegate.DelegateVisibility.readOf(r.id)).toMap
+      // 面板残行清理批（2026-12-05）：**已失效（重启前会话）**判定——现读、零写盘，
+      // 判据单点 [[nebflow.core.delegate.DelegateStaleness]]。活性取本实例在册快照
+      // （与 [[rowJson]] 的 live 读数同一单点：`adopted` ∧ Processing/WaitingForUser）；
+      // 自身任务行状态只对「不在跑」的记录读一次盘（在跑的行用不着——它必然不失效）。
+      val liveRunningOf: String => Boolean = id =>
+        nebflow.core.delegate.DelegateLiveness.verdictOf(registry.get(id), adoptedIds.contains(id)).running
+      val staleIds: Set[String] = records
+        .filterNot(rec => liveRunningOf(rec.id))
+        .filter(rec => nebflow.core.delegate.DelegateStaleness.ofRecord(rec, liveRunning = false))
+        .map(_.id)
+        .toSet
+      // 已失效 ∧ 用户已表态（disposition 在场）⇒ 退出现役窗（与 historyWindow 同一
+      // 派生纪律的**已失效延伸**：一条没有任何终态的尸体行永远等不到「收口」，若仍
+      // 要求收口才可退窗，它的清理按钮就永远是摆设——作者报障的正脸）。
+      val dismissedStale = records.filter(r => staleIds.contains(r.id) && r.disposition.isDefined).map(_.id).toSet
       val scoped = records.filter(rec =>
         !nebflow.core.delegate.LegacySettledManifest.contains(rec.id) &&
-          readings.get(rec.id).exists(_.historyWindow) == archived
+          (readings.get(rec.id).exists(_.historyWindow) || dismissedStale.contains(rec.id)) == archived
       )
       val windowed: IO[List[DelegateRegistry.Record]] =
         if archived then IO.pure(scoped) // 历史窗：全量（零删除展示纪律）
         else activeWorldSeatFilter(scoped)
       windowed
-        .flatMap(_.traverse(rowJson(registry, taskStatuses, continuations, readings, adoptedIds)))
+        .flatMap(_.traverse { rec =>
+          rowJson(registry, taskStatuses, continuations, readings, adoptedIds, stale = staleIds.contains(rec.id))(rec)
+        })
         .map(rows => Json.obj("rows" -> rows.asJson))
     }
 
@@ -250,7 +273,8 @@ object ChainsReadFace:
     taskStatuses: Map[String, String],
     continuations: Map[String, String] = Map.empty,
     readings: Map[String, nebflow.core.delegate.DelegateVisibility.Reading] = Map.empty,
-    adoptedIds: Set[String] = Set.empty
+    adoptedIds: Set[String] = Set.empty,
+    stale: Boolean = false
   )(rec: DelegateRegistry.Record): IO[Json] =
     IO.blocking {
       val key = ChainStore.keyFor(rec.taskId, rec.id)
@@ -277,7 +301,10 @@ object ChainsReadFace:
               .add("visibility", rd.windowWord.asJson)
               .add("settled", rd.settled.asJson)
           }
-          Json.fromJsonObject(withVisibility)
+          // 面板残行清理批（2026-12-05）：已失效位随行透出（键缺席 = 不失效——条件键
+          // 缺省纪律，前端按缺席走既有呈现，零行为变化）。
+          val withStale = if stale then withVisibility.add("stale", Json.True) else withVisibility
+          Json.fromJsonObject(withStale)
         case None => rec.asJson
       end match
     }.handleErrorWith(e =>
@@ -511,6 +538,10 @@ object ChainsReadFace:
                 "live" -> nebflow.core.delegate.DelegateLiveness
                   .verdictOf(registry.get(id), adoptedIds.contains(id))
                   .json,
+                // 面板残行清理批（2026-12-05）：详情面同一位（判据单点，零第二权威）。
+                "stale" -> nebflow.core.delegate.DelegateStaleness
+                  .ofRecord(rec, liveRunning = nebflow.core.delegate.DelegateLiveness.verdictOf(registry.get(id), adoptedIds.contains(id)).running)
+                  .asJson,
                 "verdict" -> verdict.getOrElse(Json.Null),
                 "task" -> task.map(_.asJson).getOrElse(Json.Null),
                 "childrenCount" -> childrenCount.asJson

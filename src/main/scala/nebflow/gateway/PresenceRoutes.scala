@@ -1299,16 +1299,60 @@ private[gateway] object PresenceRoutes:
               else if !nebflow.core.delegate.DelegateRegistry.validId(taskId) then
                 BadRequest(Json.obj("error" -> "invalid task id".asJson))
               else
+                // 面板残行清理批（2026-12-05 · 作者报障「清理了也不好使」）：× 现在是
+                // **两层持久**清理，不是本地隐藏：
+                //   ① 台账剪行（既有：subagent-tasks 行删除 + removed 墓碑外推 → 所有
+                //      设备同步消失）；
+                //   ② 已失效记录的退役（本批新增）：一条「没有终态 + 会话已不在活注册表」
+                //      的行永远等不到收口，只剪台账行不够——记录仍在现役窗，读面会把它
+                //      当活身份再投影出来。退役 = 非破坏性 `disposition=ignored`
+                //      （[[DelegateRegistry.setDisposition]]，记录/转录/worktree 原样留存），
+                //      与读面「已失效 ∧ 已表态 ⇒ 退现役窗」同一判据（
+                //      [[nebflow.core.project.ChainsReadFace.rowsJson]]）。
+                // 判据单点 [[nebflow.core.delegate.DelegateStaleness]]：只有**已失效**的
+                // 记录才自动退役——活着的/待恢复的/已终态的行退役与否仍由用户其它动作说话。
+                val retireStaleRecord: IO[Boolean] =
+                  sharedResources.agentRegistry.get.flatMap { reg =>
+                    nebflow.core.delegate.DelegateLiveness.adopted(sharedResources.actorSystem, reg).flatMap {
+                      adopted =>
+                        IO.blocking {
+                          nebflow.core.delegate.DelegateRegistry.find(taskId).filter { rec =>
+                            nebflow.core.delegate.DelegateStaleness.ofRecord(
+                              rec,
+                              liveRunning = nebflow.core.delegate.DelegateLiveness
+                                .verdictOf(reg.get(rec.id), adopted.contains(rec.id))
+                                .running
+                            )
+                          } match
+                            case None => false
+                            case Some(rec) =>
+                              nebflow.core.delegate.DelegateRegistry.setDisposition(rec.id, "ignored") match
+                                case Right(_) => true
+                                case Left(err) =>
+                                  nebflow.shared.NebflowLogger
+                                    .forName("nebflow.gateway.presence")
+                                    .warnSync(s"remove-task: retire '$taskId' failed: $err")
+                                  false
+                        }
+                    }
+                  }
                 sharedResources.subAgentTaskStore
                   .findByTaskId(taskId)
                   .flatMap {
-                    case None => Ok(Json.obj("ok" -> true.asJson, "taskId" -> taskId.asJson, "removed" -> false.asJson))
-                    case Some(row) =>
-                      sharedResources.subAgentTaskStore
-                        .removeTask(row.parentSessionId, taskId)
-                        .flatMap(_ =>
-                          Ok(Json.obj("ok" -> true.asJson, "taskId" -> taskId.asJson, "removed" -> true.asJson))
+                    case None => IO.pure(false)
+                    case Some(row) => sharedResources.subAgentTaskStore.removeTask(row.parentSessionId, taskId).as(true)
+                  }
+                  .flatMap { removed =>
+                    retireStaleRecord.flatMap(retired =>
+                      Ok(
+                        Json.obj(
+                          "ok" -> true.asJson,
+                          "taskId" -> taskId.asJson,
+                          "removed" -> removed.asJson,
+                          "retired" -> retired.asJson
                         )
+                      )
+                    )
                   }
                   .handleErrorWith(e => InternalServerError(Json.obj("error" -> e.getMessage.asJson)))
             }
@@ -1342,6 +1386,66 @@ private[gateway] object PresenceRoutes:
                     "count" -> ids.size.asJson
                   )
                 )
+              }
+              .handleErrorWith(e => InternalServerError(Json.obj("error" -> e.getMessage.asJson)))
+        }
+
+      // POST /delegates/clear-stale — 一键清理**已失效（重启前会话）**行（面板残行清理批
+      // 2026-12-05 · 作者报障「有一条 delegate 一直卡在后台智能体面板」的批量面）：
+      // 现读全量记录 → 判据单点 [[nebflow.core.delegate.DelegateStaleness.ofRecord]]
+      // 选出「无终态 + 无待办 + 会话不在活注册表」的行 → 一条路径清干净：
+      //   ① 其台账行单遍剪除（[[SubAgentTaskStore.removeTaskIds]]，removed 墓碑外推）；
+      //   ② 记录非破坏性退役（`disposition=ignored`，读面据「已失效 ∧ 已表态」退出现役窗）。
+      // 与逐行 × 的 `remove-task` 同一判据同一落点（两档只是范围不同）。返回
+      // {ok, cleared:[delegateId…], count}——`cleared` = 真正被判失效并退役的 id。
+      // registry pinned 行保留（与 DelegateTerminalTtl「Pinned 永不清」同语义）。
+      case req @ POST -> Root / "delegates" / "clear-stale" =>
+        withAuth(req) {
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            IO(nebflow.core.ExecutorRoleGate.noteSkipped("route.delegates.clear-stale")) *>
+              Forbidden(
+                Json.obj(
+                  "error" -> "executor_role_denied".asJson,
+                  "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); clearing old master-side stale rows is refused".asJson
+                )
+              )
+          else
+            sharedResources.agentRegistry.get
+              .flatMap { reg =>
+                nebflow.core.delegate.DelegateLiveness.adopted(sharedResources.actorSystem, reg).flatMap { adopted =>
+                  IO.blocking(nebflow.core.delegate.DelegateRegistry.list()).flatMap { records =>
+                    val stale: List[String] = records
+                      .filter(rec =>
+                        nebflow.core.delegate.DelegateRegistry.pinnedOf(rec.id).isEmpty &&
+                          nebflow.core.delegate.DelegateStaleness.ofRecord(
+                            rec,
+                            liveRunning = nebflow.core.delegate.DelegateLiveness
+                              .verdictOf(reg.get(rec.id), adopted.contains(rec.id))
+                              .running
+                          )
+                      )
+                      .map(_.id)
+                    val retired: List[String] = stale.filter { id =>
+                      nebflow.core.delegate.DelegateRegistry.setDisposition(id, "ignored") match
+                        case Right(_) => true
+                        case Left(err) =>
+                          nebflow.shared.NebflowLogger
+                            .forName("nebflow.gateway.presence")
+                            .warnSync(s"clear-stale: retire '$id' failed: $err")
+                          false
+                    }
+                    sharedResources.subAgentTaskStore.removeTaskIds(retired.toSet).flatMap { removed =>
+                      Ok(
+                        Json.obj(
+                          "ok" -> true.asJson,
+                          "cleared" -> retired.map(_.asJson).asJson,
+                          "removed" -> removed.map(_._2.taskId).map(_.asJson).asJson,
+                          "count" -> retired.size.asJson
+                        )
+                      )
+                    }
+                  }
+                }
               }
               .handleErrorWith(e => InternalServerError(Json.obj("error" -> e.getMessage.asJson)))
         }
@@ -1514,7 +1618,23 @@ private[gateway] object PresenceRoutes:
                 val rows = ChainsReadFace.scopedTaskRows(rootSessionId, tasks, registry)
                 val body = Json.obj(
                   "rootSessionId" -> rootSessionId.asJson,
-                  "tasks" -> rows.map(ChainsReadFace.taskVisibilityJson).asJson
+                  // 面板残行清理批（2026-12-05）：**已失效（重启前会话）**位——判据单点
+                  // [[nebflow.core.delegate.DelegateStaleness.ofStoreRow]]，活性输入 = 本实例
+                  // 在册快照（`registry` 键在场；与 /api/chains 的 live 读数同一事实面）。
+                  // 前端只读这位（零推导）：面板据此把「没有终态 + 会话已不在」的行显示成
+                  // 「已失效（重启前会话）」并允许清理，不再显示误导性的 frozen。
+                  "tasks" -> rows
+                    .map(t =>
+                      ChainsReadFace.taskVisibilityJson(
+                        t,
+                        stale = nebflow.core.delegate.DelegateStaleness.ofStoreRow(
+                          liveRunning = registry.contains(t.taskId),
+                          status = t.status,
+                          executionStatus = t.executionStatus
+                        )
+                      )
+                    )
+                    .asJson
                 )
                 HttpCache.conditionalOk(req, body, HttpCache.ofJson(body))
               }

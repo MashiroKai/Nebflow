@@ -37,6 +37,12 @@ export const BG_STATUS_VISUAL = {
   idle: { icon: 'clock', tone: 'idle', labelKey: 'subagents.status.idle' },
   waiting: { icon: 'hourglass', tone: 'waiting', labelKey: 'subagents.status.waiting' },
   frozen: { icon: 'snowflake', tone: 'frozen', labelKey: 'subagents.status.frozen' },
+  // 面板残行清理批（2026-12-05）：**已失效（重启前会话）**——无终态事件 ∧ 会话已不在
+  // 活会话注册表（判据在引擎侧单点 DelegateStaleness，行投影透出 `stale` 位；前端零推导）。
+  // 旧呈现把这种行折成 frozen/active：一条 84 小时的僵尸行顶着雪花「已冻结」，点 × 还要
+  // 弹「取消这个后台智能体？」——本档给它独立形态：灰调（与已取消同档，不抢注意力）+
+  // 禁用图形语义的 `circle-slash`（「这条不再作数」，不是「在跑」「在等」）。
+  stale: { icon: 'circle-slash', tone: 'cancelled', labelKey: 'subagents.status.stale' },
   stuck: { icon: 'timer-off', tone: 'stuck', labelKey: 'subagents.status.stuck' },
   error: { icon: 'circle-x', tone: 'error', labelKey: 'subagents.status.error' },
   done: { icon: 'circle-check', tone: 'done', labelKey: 'subagents.status.done' },

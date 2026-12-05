@@ -966,6 +966,9 @@ export default {
   // completed / cancelled rows")
   'subagents.clearTerminal': 'Clear ended',
   'subagents.clearTerminalTip': 'Cuts completed, cancelled and failed rows from the task ledger (they disappear on every device); pending-recovery and pinned rows are kept',
+  'subagents.clearStale': 'Clear invalid',
+  'subagents.clearStaleTip': 'Clears every "Invalid (pre-restart session)" row at once: ledger row cut + record retired (they disappear on every device; the record itself is kept)',
+  'subagents.staleSince': 'Its session is gone (pre-restart session; no completed/failed/cancelled event)',
   'subagents.indicatorTitle': 'Background sub-agents',
   'subagents.cuActive': 'Controlling desktop',
   'subagents.status.running': 'Running',
@@ -990,6 +993,9 @@ export default {
   'subagents.status.stuck': 'Stuck',
   'subagents.status.error': 'Failed',
   'subagents.status.frozen': 'Frozen',
+  // stale-row batch (2026-12-05): no terminal event and the session is no longer in the
+  // live registry — the only honest word for such a row (its only action is cleanup).
+  'subagents.status.stale': 'Invalid (pre-restart session)',
   // 错误冻结批（2026-11-01）：delegate 错误冻结行面文案（徽标/原因 tooltip/唤醒）。
   'subagents.frozenBadgeWithReason': 'Frozen · {reason}',
   // freeze-notice policy batch (2026-11-05): provider faults are INFRASTRUCTURE faults,

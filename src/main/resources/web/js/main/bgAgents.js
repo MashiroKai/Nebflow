@@ -35,7 +35,7 @@ import { listDelegateRows, listDelegateChildren, getChainByTask } from '../deleg
 // 模型粒度批（作者令 2026-11-06 20:36）：手动恢复两档的 REST 缝（逐个 / 一键全部）。
 // bg-lifecycle 批（C1/B1 · 2026-12-01 作者裁定「× 真删／一键清理」）：服务端剪行两档
 // ——逐行 ×（remove-task）与头部一键清理终态（clear-terminal）。
-import { restoreDelegate, restoreAllDelegates, removeBgTask, clearTerminalBgTasks } from '../delegateApi.js';
+import { restoreDelegate, restoreAllDelegates, removeBgTask, clearTerminalBgTasks, clearStaleBgTasks } from '../delegateApi.js';
 // 节点子智能体可见性批（2026-11-07）：节点父的 store 子条目补拉（provider 镜像的唯一
 // 补拉口——读面仍是 delegateChainStub.listDelegateChildren 那一个）。
 import { ensureChildren, listScopedTasks, refreshScopedTasks } from '../delegateChainProvider.js';
@@ -269,6 +269,13 @@ export function bgUptimeDisplay(info, now) {
 }
 
 function bgRowState(info) {
+  // 面板残行清理批（2026-12-05 · 作者报障「有一条 delegate 一直卡在后台智能体面板，
+  // 我即使清理了也不好使」）：**已失效（重启前会话）**是引擎侧结论（行投影透出的
+  // `stale` 位，判据单点 = 引擎 DelegateStaleness：无终态事件 ∧ 会话不在活会话注册表）。
+  // 它比任何本地状态推断都硬——这类行的执行相位往往还停在 'frozen'（重启时冻结的
+  // 残影），下面的执行呈现会把它读成「已冻结/进行中」并让 × 走「停止并删除」路径，
+  // 于是清理永远等不到一个活会话。故本档排在第一，与 pending-recovery 同族「不在跑」。
+  if (info && info.stale === true) return 'stale';
   const execution = taskExecutionPresentation(info);
   if (execution) return execution.state;
   // 重启中断待恢复 = 不在跑（与 bgStoreChildState 同判据；排在 done/stuck 之前不进
@@ -891,7 +898,12 @@ function bgScopeStoreInfo(child, parentSid) {
       : c.executionStatus ? { frozen: false, freeze: null, waiting: null, stuck: null } : {}),
     executionStatus: String(c.executionStatus || ''),
     terminalReason: String(c.terminalReason || ''),
-    currentTool: c.activityLabel || c.executionStatus || null,
+    // 面板残行清理批（2026-12-05）：**已失效**位（引擎判据单点，本面零推导）。行状态机
+    // 与行钮语义（× = 清理而不是「停止并删除」）都读这一位；且不再把执行相位当「当前
+    // 动作」上屏（`↳ frozen` / `↳ running` 是相位词漏到动作位的原始形态——失效行的
+    // 相位是重启时的残影，读作动作会误导，见下 currentTool）。
+    stale: c.stale === true,
+    currentTool: String(c.activityLabel || (c.stale === true ? '' : (c.executionStatus || ''))) || null,
     lastActivityMs: Number(c.activityAt) || 0,
     incomplete: c.incomplete === true,
     committedRevision: c.committedRevision,
@@ -1530,7 +1542,8 @@ export function bgOrphanRowKeys(rows, bucketSid) {
 function bgPlanRowState(row) {
   if (row.info) return bgRowState(row.info);
   const c = row.child;
-  if (c && c.type === 'store') return bgStoreChildState(String((c.child && c.child.status) || ''));
+  if (c && c.type === 'store')
+    return (c.child && c.child.stale === true) ? 'stale' : bgStoreChildState(String((c.child && c.child.status) || ''));
   if (c && c.type === 'flow') return BG_FLOW_NODE_STATE[String((c.node && c.node.status) || 'pending')] || 'idle';
   return '';
 }
@@ -2034,6 +2047,8 @@ function bgRootAnchorHtml(key, childCount, collapsed) {
 
 /** Registry row status → status word key (existing keys only; '' = no word). */
 function bgStructStatusWordKey(registryRow) {
+  // 面板残行清理批（2026-12-05）：已失效优先于其它状态词（同一位比任务行状态更硬）。
+  if (registryRow && registryRow.stale === true) return 'subagents.status.stale';
   const task = String((registryRow && registryRow.taskStatus) || '');
   const st = task || String((registryRow && registryRow.status) || '');
   if (st === 'completed') return 'flowmap.done';
@@ -2247,7 +2262,11 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   // （时间表/退避/探测）不写「已冻结」，只在需要人时写；状态点同款分色（自动恢复族
   // 用既有的 waiting 点，需人介入保持 frozen 点）。
   const freezeKind = rowState === 'frozen' ? freezeKindOf(info) : '';
-  const execution = taskExecutionPresentation(info);
+  // 面板残行清理批（2026-12-05）：已失效行**不借执行相位当读数**——相位（'frozen' /
+  // 'running' …）是重启前那一刻的残影，且 taskExecutionPresentation 的 label 是裸
+  // 英文相位词（作者截图里那一行末尾的「frozen」就是它）。失效行的读数只有
+  // 「已失效（重启前会话）」一个，词由状态表单点给（bgRowStatus.js）。
+  const execution = rowState === 'stale' ? null : taskExecutionPresentation(info);
   // 陈旧面板行批（2026-11-18）：待恢复档的词取自既有单键 `delegate.pendingRecovery`
   // （与 bgStoreChildHtml / bgRowStatus 的 'pending-recovery' 行同一枚词——不新增词表）。
   const statusLabel = execution ? execution.label : chainContinued
@@ -2413,7 +2432,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   // 两批合流（落队 2026-11-19）：**在飞分支再叠 notRunning** —— 活性位为假（待恢复 /
   // 引擎说不在跑）时不许走表；已结束行的冻结时长不受 notRunning 影响（`ended` 是更硬的
   // 终态事实，且该行 live=false、无 data-started-at ⇒ 本就不会走表）。
-  const notRunning = terminal || rowState === 'pending-recovery' || info.engineActive === false;
+  const notRunning = terminal || rowState === 'pending-recovery' || rowState === 'stale' || info.engineActive === false;
   // 取消/失败可读批（bg-lifecycle 审计 D1）：行尾结局词——终态行把泛化的「已结束」
   // 升级为三态结局（已完成 / 已取消 / 失败，与行首图标同源可辨）。执行呈现行也出
   // （呈现 label 只进 sr/aria，可见词面唯一落点就是本结局位）；链延续行不出。
@@ -2684,7 +2703,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
     '<div class="bg-task-info">' +
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
-        bgStatusHtml(statusState, { label: statusLabel, title: execution?.reason || chainTip, tone: statusTone }) +
+        bgStatusHtml(statusState, { label: statusLabel, title: rowState === 'stale' ? t('subagents.staleSince') : (execution?.reason || chainTip), tone: statusTone }) +
         bgCuIconHtml(info) +
         endedPart +
         uptimePart +
@@ -2709,7 +2728,9 @@ export function bgTaskRowHtml(id, info, opts = {}) {
 function bgStoreChildHtml(child, agentflowKey, opts = {}) {
   const c = child && typeof child === 'object' ? child : {};
   const sid = String(c.taskId || '');
-  const state = bgStoreChildState(String(c.status || ''));
+  // 面板残行清理批（2026-12-05）：已失效位由引擎行投影给（`stale`）——它先于 store
+  // 状态词（同一行的 status 可能还是重启前那一刻的 'frozen'）。
+  const state = c.stale === true ? 'stale' : bgStoreChildState(String(c.status || ''));
   // 模型粒度批（作者令 2026-11-06 20:36）：待恢复行 = 「重启中断 · 待恢复」词 +
   // **逐个恢复**按钮（REST POST /api/delegates/restore，body {taskId}）——作者令
   // 「粒度可以是逐个点击」；点击不冒泡（行体点击仍是开详情）。
@@ -2857,6 +2878,25 @@ function countPendingRecovery(model) {
   for (const g of (model.groups || [])) {
     for (const c of (g.children || [])) {
       if (c.type === 'store' && String((c.child && c.child.status) || '') === 'pending-recovery') n += 1;
+    }
+  }
+  return n;
+}
+
+/**
+ * 已失效（重启前会话）行计数（面板残行清理批 2026-12-05）：「清理已失效」按钮的显隐
+ * 单点。判据 = 引擎行投影的 `stale` 位（**前端零推导**：无终态事件 ∧ 会话不在活注册表
+ * 这一事实只有引擎侧封得住）。live 行与 store 子行同扫——两档是同一事实的两种承载面。
+ * @param {any} model bgPanelModel 产出 @returns {number}
+ */
+function countStaleRows(model) {
+  let n = 0;
+  for (const [, info] of (model.entries || [])) {
+    if (info && info.stale === true) n += 1;
+  }
+  for (const g of (model.groups || [])) {
+    for (const c of (g.children || [])) {
+      if (c.type === 'store' && c.child && c.child.stale === true) n += 1;
     }
   }
   return n;
@@ -3160,6 +3200,21 @@ export function renderBgAgentDropdown() {
       clearBtn.insertAdjacentHTML('beforeend', nfIconHtml('delete', 12));
       clearBtn.append(document.createTextNode(t('subagents.clearTerminal')));
       headerEl.appendChild(clearBtn);
+    }
+    // 面板残行清理批（2026-12-05）：面板有**已失效（重启前会话）**行 ⇒ 头部给「清理
+    // 已失效」按钮——一次清干净同类残行（POST /api/delegates/clear-stale：台账单遍
+    // 剪行 + 记录退役，跨端持久）。与「清理已结束」同族版式（同一按钮语言，零新样式）：
+    // 两档判据不同（终态 vs 无终态∧会话已不在），故是两个入口而不是一个混合批量。
+    if (countStaleRows(model) > 0) {
+      const clearStaleBtn = document.createElement('button');
+      clearStaleBtn.type = 'button';
+      clearStaleBtn.className = 'bg-task-wake bg-restore-all nf-ic-labeled';
+      clearStaleBtn.setAttribute('data-bg-clear-stale', '');
+      clearStaleBtn.setAttribute('data-nf-ic', 'delete');
+      clearStaleBtn.title = t('subagents.clearStaleTip');
+      clearStaleBtn.insertAdjacentHTML('beforeend', nfIconHtml('delete', 12));
+      clearStaleBtn.append(document.createTextNode(t('subagents.clearStale')));
+      headerEl.appendChild(clearStaleBtn);
     }
   }
   if (model.total === 0 && remoteHtml === '') {
@@ -3582,6 +3637,35 @@ export function renderBgAgentDropdown() {
           clearTerminalBtn.disabled = false;
         }
       }).catch(() => { clearTerminalBtn.disabled = false; });
+    });
+  }
+  // 面板残行清理批（2026-12-05）：头部「清理已失效」接线——POST /api/delegates/clear-stale
+  // （引擎按判据单点选行：台账单遍剪行 + 记录退役，跨端持久）。与「清理已结束」同款
+  // 收敛腿：被清 id 落本地隐藏集合兜即时视觉，同时强制一次台账全量 reconcile（缺席行即弃）。
+  // 失败 = 行留着、按钮复原（A1/A2 裁定：零新增通知腿、不弹 toast）；404/405 = 老引擎
+  // 端点未部署——服务端清不了，不伪装成本地清理。
+  const clearStaleBtn = headerEl ? headerEl.querySelector('[data-bg-clear-stale]') : null;
+  if (clearStaleBtn) {
+    clearStaleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      clearStaleBtn.disabled = true;
+      clearStaleBgTasks().then((r) => {
+        if (r && r.state === 'ok') {
+          const ids = Array.isArray(r && r.data && r.data.cleared) ? r.data.cleared.map(String) : [];
+          if (ids.length) {
+            const hidden = bgRowHiddenSet();
+            for (const id of ids) hidden.add(id);
+            bgRowHiddenSave(hidden);
+          }
+          try {
+            Promise.resolve(refreshScopedTasks())
+              .catch(() => {})
+              .then(() => renderBgAgentDropdown());
+          } catch (_) { renderBgAgentDropdown(); }
+        } else {
+          clearStaleBtn.disabled = false;
+        }
+      }).catch(() => { clearStaleBtn.disabled = false; });
     });
   }
   // 直出在**列表流首行**（listEl 在可见合并面板的收编子树内；ghost 头部挂点被合并

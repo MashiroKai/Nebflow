@@ -799,17 +799,11 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
   private val ClearableTerminalStatuses = Set("completed", "cancelled", "failed")
 
   /**
-   * 一键清理终态行（bg-lifecycle 批 B1）：单遍扫描全部父文件，把 completed /
-   * cancelled / failed 行剪除；每文件**一次**读-改-写（锁内串行——逐行 removeTask
-   * 是 N² 次全文件重写，535 行的账面会放大成千次级写盘）。`skipPinned` 由路由侧
-   * 给（registry pinnedAt 在场的行跳过——与 DelegateTerminalTtl「Pinned 永不清」
-   * 同语义）。每剪一行外推 removed 墓碑（与 removeTask 同形：LWW 戳 = 剪行时刻，
-   * 对端据此退役该行——跨端收敛的唯一载体，台账 #929 同缝）。
-   *
-   * 返回被剪行（父 id → 行原文，供路由回执与墓碑构造）。坏文件跳过（与
-   * findAllTasks / findRunningTasks 同纪律）。
+   * 单遍剪行（本 store 内**唯一**的批量剪行实现；调用方给判据）——每父文件一次
+   * 读-改-写（锁内串行：逐行 removeTask 是 N² 次全文件重写）。坏文件跳过（与
+   * findAllTasks / findRunningTasks 同纪律）。返回被剪行（父 id → 行原文）。
    */
-  def clearTerminalRows(skipPinned: String => Boolean): IO[List[(String, SubAgentTask)]] =
+  private def pruneRowsSync(doomed: (String, SubAgentTask) => Boolean): IO[List[(String, SubAgentTask)]] =
     withLock {
       if !os.exists(baseDir) then List.empty[(String, SubAgentTask)]
       else
@@ -817,21 +811,20 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
         os.list(baseDir)
           .filter(_.toString.endsWith(".json"))
           .foreach { f =>
+            val parent = f.last.stripSuffix(".json")
             decode[List[SubAgentTask]](os.read(f)) match
               case Right(list) =>
-                val doomedIds = list
-                  .filter(t => ClearableTerminalStatuses.contains(t.status) && !skipPinned(t.taskId))
-                  .map(_.taskId)
-                  .toSet
-                if doomedIds.nonEmpty then
-                  val parent = f.last.stripSuffix(".json")
-                  val doomedRows = list.filter(t => doomedIds.contains(t.taskId))
+                val doomedRows = list.filter(t => doomed(parent, t))
+                if doomedRows.nonEmpty then
+                  val doomedIds = doomedRows.map(_.taskId).toSet
                   writeTasksSync(parent, list.filterNot(t => doomedIds.contains(t.taskId)))
                   doomedRows.foreach(t => removed += (parent -> t))
               case Left(_) => () // 坏文件跳过，不拖垮整批清理
           }
         removed.toList
     }.flatMap { removed =>
+      // 档案 #929：剪行 = 显式墓碑外推（与 removeTask 同形：LWW 戳 = 剪行时刻，
+      // 对端据此退役该行——跨端收敛的唯一载体）。
       val now = System.currentTimeMillis()
       removed
         .traverse_ { case (_, row) =>
@@ -839,6 +832,26 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
         }
         .as(removed)
     }
+
+  /**
+   * 一键清理终态行（bg-lifecycle 批 B1）：把 completed / cancelled / failed 行剪除
+   * （判据与实现单点 = [[pruneRowsSync]]）。`skipPinned` 由路由侧给（registry pinnedAt
+   * 在场的行跳过——与 DelegateTerminalTtl「Pinned 永不清」同语义）。每剪一行外推
+   * removed 墓碑（跨端收敛的唯一载体，台账 #929 同缝）。
+   *
+   * 返回被剪行（父 id → 行原文，供路由回执与墓碑构造）。
+   */
+  def clearTerminalRows(skipPinned: String => Boolean): IO[List[(String, SubAgentTask)]] =
+    pruneRowsSync((_, t) => ClearableTerminalStatuses.contains(t.status) && !skipPinned(t.taskId))
+
+  /**
+   * 按 taskId 集合批量剪行（面板残行清理批 2026-12-05「清理全部已失效」）：判据由
+   * 调用方给（已失效判定单点 = `DelegateStaleness`），本面只做单遍剪行 + 墓碑外推。
+   * 空集合 = 零读盘（面板上没有已失效行时这条端点不产生 IO）。
+   */
+  def removeTaskIds(ids: Set[String]): IO[List[(String, SubAgentTask)]] =
+    if ids.isEmpty then IO.pure(Nil)
+    else pruneRowsSync((_, t) => ids.contains(t.taskId))
 
   /**
    * V1 (2026-09-03): mark every in-flight task of a parent session cancelled.

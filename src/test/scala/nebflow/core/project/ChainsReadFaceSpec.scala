@@ -289,6 +289,118 @@ class ChainsReadFaceSpec extends CatsEffectSuite:
     }
   }
 
+  // ── C7 面板残行清理批（2026-12-05 · 作者报障「清理了也不好使」）───────────────
+  //
+  // 作者那一条的全部事实（脱敏）：记录无终态槽（reportStatus/frozenSince/cancelRequestedAt
+  // 全空）+ 台账行 status='frozen' + 会话不在活注册表（引擎重启前的会话）。旧读面把它投影
+  // 成「taskStatus=frozen + live=interrupted」，前端据此画成「已冻结」并让它永远清不掉。
+  // 本批读面加 `stale` 位（判据单点 DelegateStaleness），并把「已失效 ∧ 已表态」并入
+  // 退出现役窗的判据——即 × 的清理第一次真正落到持久层。
+
+  /** 派发会话档直接落盘（`subagent-tasks/<parent>.json`；判据读的就是这一行）。 */
+  private def seedOwnTask(owner: DelegateRegistry.Record, status: String): Unit =
+    val dir = tempRoot / "subagent-tasks"
+    os.makeDir.all(dir)
+    val row = io.circe.Json.arr(
+      io.circe.Json.obj(
+        "taskId" -> owner.id.asJson,
+        "parentSessionId" -> owner.parentSessionId.asJson,
+        "agentName" -> "nebflow".asJson,
+        "prompt" -> "fixture".asJson,
+        "description" -> "fixture".asJson,
+        "status" -> status.asJson,
+        "executionStatus" -> status.asJson,
+        "retryCount" -> 0.asJson,
+        "spawnedAt" -> (System.currentTimeMillis() - 300_000L).asJson,
+        "source" -> "delegate".asJson
+      )
+    )
+    os.write.over(dir / s"${owner.parentSessionId}.json", row.noSpaces)
+
+  test(
+    "C7a: no terminal event + session absent from the live registry ⇒ the row carries stale:true (the zombie row is judged invalid, not frozen)"
+  ) {
+    val zombie = record("delegate-general-c7-zombie", Some("81"))
+    DelegateRegistry.put(zombie)
+    seedOwnTask(zombie, "frozen")
+    ChainsReadFace.rowsJson(Map.empty).map { body => // 空 registry = 该会话不在活会话注册表
+      val rows = body.hcursor.downField("rows").as[List[io.circe.Json]].toOption.getOrElse(Nil)
+      val row = rows.find(_.hcursor.get[String]("id").toOption.contains(zombie.id)).getOrElse(fail("row missing"))
+      assertEquals(
+        row.hcursor.get[Boolean]("stale").toOption,
+        Some(true),
+        "no terminal event ∧ session gone ⇒ 已失效（旧实现无此键：同一行被折成 frozen）"
+      )
+      assertEquals(row.hcursor.downField("live").get[String]("status").toOption, Some("interrupted"))
+    }
+  }
+
+  test("C7b: clearing a stale row is persistent — 已失效 ∧ 已表态 ⇒ 现役窗无它，历史窗仍在（零删除）") {
+    val zombie = record("delegate-general-c7-dismissed", Some("82"))
+    DelegateRegistry.put(zombie)
+    seedOwnTask(zombie, "frozen")
+    assertEquals(DelegateRegistry.setDisposition(zombie.id, "ignored").isRight, true, "退役 = 非破坏性表态")
+    for
+      active <- ChainsReadFace.rowsJson(Map.empty)
+      history <- ChainsReadFace.rowsJson(Map.empty, archived = true)
+    yield
+      val activeRows = active.hcursor.downField("rows").as[List[io.circe.Json]].toOption.getOrElse(Nil)
+      val historyRows = history.hcursor.downField("rows").as[List[io.circe.Json]].toOption.getOrElse(Nil)
+      assert(
+        !activeRows.exists(_.hcursor.get[String]("id").toOption.contains(zombie.id)),
+        "cleared ⇒ gone from the active window on every reload (persisted in the record file)"
+      )
+      assert(
+        historyRows.exists(_.hcursor.get[String]("id").toOption.contains(zombie.id)),
+        "zero-deletion: the record itself stays, visible in the history window"
+      )
+  }
+
+  test("C7c: a live session is untouched — no stale key, live.status=running") {
+    val liveId = "delegate-general-c7-live"
+    DelegateRegistry.put(record(liveId, Some("83")))
+    val registry = Map(liveId -> agentRecord(liveId))
+    ChainsReadFace.rowsJson(registry, adoptedIds = Set(liveId)).map { body =>
+      val rows = body.hcursor.downField("rows").as[List[io.circe.Json]].toOption.getOrElse(Nil)
+      val row = rows.find(_.hcursor.get[String]("id").toOption.contains(liveId)).getOrElse(fail("row missing"))
+      assert(row.hcursor.get[Boolean]("stale").toOption.isEmpty, "a running row must not be judged stale")
+      assertEquals(row.hcursor.downField("live").get[String]("status").toOption, Some("running"))
+    }
+  }
+
+  test("C7d: terminal facts are untouched — a delivered report never reads stale") {
+    val doneId = "delegate-general-c7-done"
+    DelegateRegistry.put(record(doneId, Some("84")).copy(reportStatus = Some("finish")))
+    ChainsReadFace.rowsJson(Map.empty).map { body =>
+      val rows = body.hcursor.downField("rows").as[List[io.circe.Json]].toOption.getOrElse(Nil)
+      val row = rows.find(_.hcursor.get[String]("id").toOption.contains(doneId)).getOrElse(fail("row missing"))
+      assert(row.hcursor.get[Boolean]("stale").toOption.isEmpty, "terminal ⇒ not stale")
+    }
+  }
+
+  test("C7e: the task-row projection carries the same flag (panel reads one fact, not two)") {
+    import nebflow.shared.SubAgentTask
+    val task = SubAgentTask(
+      taskId = "delegate-general-c7-task",
+      parentSessionId = "nebula-root",
+      agentName = "nebflow",
+      prompt = "fixture",
+      description = "fixture",
+      status = "frozen",
+      retryCount = 0,
+      spawnedAt = 1L,
+      completedAt = None,
+      lastError = None,
+      source = "delegate"
+    )
+    val staleJson = ChainsReadFace.taskVisibilityJson(task, stale = true)
+    assertEquals(staleJson.hcursor.get[Boolean]("stale").toOption, Some(true))
+    assert(
+      ChainsReadFace.taskVisibilityJson(task).hcursor.get[Boolean]("stale").toOption.isEmpty,
+      "键缺席 = 不失效（旧引擎/在跑行，前端零行为变化）"
+    )
+  }
+
   // ── C6 delegates 列表投影（视图重设计实施批 · UI 最小集）──────────────────────
 
   test(
