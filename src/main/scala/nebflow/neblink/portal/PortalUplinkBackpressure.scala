@@ -174,7 +174,13 @@ object PortalUplinkDeadLetter:
     reason: String,
     enqueuedAt: Long,
     attempts: Int = 0,
-    nextRetryAt: Long = 0L
+    nextRetryAt: Long = 0L,
+    /**
+     * 周期实例标识（`WsCycle.uid`；空串 = 旧版本写下的件 / 调用方未提供）。
+     * 去重键 = (cycleId, SHA-256(frameText))：跨周期的同帧是两个独立事件，各留一件；
+     * 同周期内同帧仍去重（作者裁定 2026-12-05，plan §8.5）。
+     */
+    cycleId: String = ""
   )
 
   object Entry:
@@ -190,7 +196,8 @@ object PortalUplinkDeadLetter:
         "reason" -> e.reason.asJson,
         "enqueuedAt" -> e.enqueuedAt.asJson,
         "attempts" -> e.attempts.asJson,
-        "nextRetryAt" -> e.nextRetryAt.asJson
+        "nextRetryAt" -> e.nextRetryAt.asJson,
+        "cycleId" -> e.cycleId.asJson
       )
     }
 
@@ -206,6 +213,7 @@ object PortalUplinkDeadLetter:
         enqueuedAt <- c.downField("enqueuedAt").as[Long]
         attempts <- c.downField("attempts").as[Option[Int]]
         nextRetryAt <- c.downField("nextRetryAt").as[Option[Long]]
+        cycleId <- c.downField("cycleId").as[Option[String]]
       yield Entry(
         id,
         requestId,
@@ -216,7 +224,8 @@ object PortalUplinkDeadLetter:
         reason,
         enqueuedAt,
         attempts.getOrElse(0),
-        nextRetryAt.getOrElse(0L)
+        nextRetryAt.getOrElse(0L),
+        cycleId.getOrElse("")
       )
     }
   end Entry
@@ -257,6 +266,15 @@ object PortalUplinkDeadLetter:
     md.digest(frameText.getBytes(java.nio.charset.StandardCharsets.UTF_8)).map("%02x".format(_)).mkString
 
   /**
+   * 去重键 = (周期实例, 帧原文)。跨周期的同一条帧是两个独立事件，必须各留一件；
+   * 同周期内同帧重复入队仍去重（防重复刷屏的原语义）。`cycleId` 为空（旧件 / 调用方
+   * 未提供周期维度）时退化为只按帧原文去重，与改前行为一致。
+   */
+  private def deadLetterKey(cycleId: String, frameText: String): String =
+    val h = frameDedupKey(frameText)
+    if cycleId.isEmpty then h else s"$cycleId|$h"
+
+  /**
    * 落盘一件（同步核心，listener / teardown 线程纪律）。写失败只 WARN 绝不抛
    * （簿记挂掉不拖垮生命周期路径）。**永不抛** = 死信语义的底线：件进不了盘
    * 也要给调用方一个如实的 WARN 读数。
@@ -275,7 +293,7 @@ object PortalUplinkDeadLetter:
     reason: String,
     cycleId: String = ""
   ): Unit =
-    val dedupKey = frameDedupKey(frameText)
+    val dedupKey = deadLetterKey(cycleId, frameText)
     if !queuedFrameHashes.add(dedupKey) then
       logger.debugSync(
         s"portal uplink dead-letter: duplicate frame skipped cycle=$cycleId requestId=$requestId kind=$kind " +
@@ -292,7 +310,8 @@ object PortalUplinkDeadLetter:
         frameText = frameText,
         bytes = bytes,
         reason = reason,
-        enqueuedAt = System.currentTimeMillis()
+        enqueuedAt = System.currentTimeMillis(),
+        cycleId = cycleId
       )
       try
         if !os.exists(dir) then os.makeDir.all(dir)
@@ -341,7 +360,7 @@ object PortalUplinkDeadLetter:
       pendingSync()
         .filter(_.id == id)
         .foreach { e =>
-          queuedFrameHashes.remove(frameDedupKey(e.frameText))
+          queuedFrameHashes.remove(deadLetterKey(e.cycleId, e.frameText))
           if os.exists(fileOf(e)) then os.remove(fileOf(e))
         }
     }.void
@@ -359,7 +378,7 @@ object PortalUplinkDeadLetter:
     val nextAttempts = e.attempts + 1
     if nextAttempts >= math.max(1, maxAttempts) then
       IO.blocking {
-        queuedFrameHashes.remove(frameDedupKey(e.frameText))
+        queuedFrameHashes.remove(deadLetterKey(e.cycleId, e.frameText))
         if os.exists(fileOf(e)) then os.remove(fileOf(e))
         PortalRelayMetrics.recordDeadLetterDroppedMaxAttempts()
         logger.warnSync(

@@ -991,7 +991,8 @@ private[neblink] final class PortalTunnelBridge(
           cycle.itemKind(item),
           PortalWireCodec.encode(cycle.itemFrame(item)),
           cycle.itemBytes(item),
-          "cycle left the registry while the uplink inbox was full (pump dead / cycle dropped)"
+          "cycle left the registry while the uplink inbox was full (pump dead / cycle dropped)",
+          cycle.uid
         )
   end offerUplinkAwaitCapacity
 
@@ -1133,7 +1134,8 @@ private[neblink] final class PortalTunnelBridge(
           c.itemKind(item),
           PortalWireCodec.encode(c.itemFrame(item)),
           c.itemBytes(item),
-          "connection ended with the item still queued in the uplink inbox"
+          "connection ended with the item still queued in the uplink inbox",
+          c.uid
         )
         item = queue.poll()
     drain(c.uplink)
@@ -2072,6 +2074,12 @@ private[neblink] object PortalTunnelBridge:
    * waits on a socket.
    */
   private[neblink] final class WsCycle(val requestId: String):
+    /**
+     * 周期**实例**标识（2026-12-05 死信去重键裁定）：`requestId` 是线面 requestId，重连
+     * 复用同一 requestId 时两个周期会产出逐字节相同的上行帧；死信区因此必须按实例区分
+     * 「跨周期的同帧」（各留一件）与「同周期重投」（去重）。
+     */
+    val uid: String = java.util.UUID.randomUUID().toString
     val toLocal = new java.util.concurrent.LinkedBlockingQueue[WsCycle.DownlinkItem](WsQueueSlots)
     val uplink = new java.util.concurrent.LinkedBlockingQueue[WsCycle.UplinkItem](WsQueueSlots)
 
