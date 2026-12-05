@@ -896,11 +896,14 @@
 }
 /* Executor attribution chip (面板行信息补全批, 2026-12-05 作者令「后台智能体面板的
    信息太少了…比如缺少了项目信息」): executor of the row's record — same slot family
-   as .bg-task-project (dim meta text at meta size, yields to the name, truncates by
-   ellipsis and carries the full value in title). The mark is the repo's single
-   executor icon source (executorIcons.js), sized down to chip scale; `nebflow`
-   renders the platform mark + the locale word for the built-in executor. Absent
-   executor ⇒ no chip at all (empty state = no badge, same contract). */
+   as .bg-task-project (dim meta text at meta size, yields to the name). The mark is
+   the repo's single executor icon source (executorIcons.js), sized down to chip
+   scale; `nebflow` renders the platform mark + the locale word for the built-in
+   executor. Absent executor ⇒ no chip at all (empty state = no badge, same contract).
+   不截断纪律（noclip-floating 闸）：执行器 id 是短标识（nebflow / claude-code /
+   codex / …），本芯片**不设** max-width + ellipsis，超宽由 .bg-task-badges 的既有
+   换行兜住——既有的 .bg-task-project 走省略号是因为它承载任意项目名，两者取
+   不同的取舍面。 */
 .bg-task-executor {
   display: inline-flex;
   align-items: center;
@@ -908,12 +911,8 @@
   font-size: var(--ds-fs-meta);
   font-weight: var(--ds-fw-body);
   color: var(--ds-text-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 120px;
-  min-width: 0;
-  flex-shrink: 1;
+  flex-shrink: 0;
 }
 .bg-task-executor .executor-icon {
   display: inline-flex;
