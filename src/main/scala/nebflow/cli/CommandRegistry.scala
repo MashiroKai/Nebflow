@@ -86,7 +86,11 @@ object CommandRegistry:
       MigrateCommand,
       // 命名收拢（cli-account-rename，2026-12-02）：append-only 一行 —— `account`
       // （本机账号组：switch / migrate 子命令；旧 switch / migrate 保留为弃用别名）。
-      AccountCommand
+      AccountCommand,
+      // 账本双库片 1c（structured-memory，2026-12-05）：append-only 一行 ——
+      // `memory-db`（结构化记忆库只读读数：stats；零写面、离线归类）。
+      // 本件 append-only：既有条目一字未动、未重排、未整表重格式化。
+      MemoryDbCommand
     ).map(c => c.name -> c).toMap
 
   def get(name: String): Option[CliCommand] = commands.get(name)

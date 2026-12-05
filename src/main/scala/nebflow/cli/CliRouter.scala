@@ -339,7 +339,11 @@ object CliRouter:
       // 多租户隔离步骤 3（2026-12-02）：`migrate` 自行检查/停启网关，必须离线归类（现为 `account migrate` 的弃用别名）。
       "migrate",
       // 命名收拢（cli-account-rename，2026-12-02）：`account` 组（switch / migrate）纯本机离线编排。
-      "account"
+      "account",
+      // 账本双库片 1c（structured-memory，2026-12-05）：`memory-db stats` 是纯本机
+      // 只读读数（进程内 SQLite，库不存在时零读数、不建库），零网关 —— 离线归类
+      // 同 recall/jvm-args 判据。
+      "memory-db"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(

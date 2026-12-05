@@ -1,0 +1,748 @@
+package nebflow.core.memory
+
+import io.circe.{Json, JsonObject}
+import io.circe.syntax.*
+import nebflow.shared.NebflowLogger
+
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.sql.{Connection, DriverManager, PreparedStatement, ResultSet}
+import java.util.regex.Pattern
+
+/**
+ * 结构化记忆库（`<dataRoot>/structured-memory/structured-memory.db`）——账本双库与
+ * Memory 合流片 1c：**真建库、单一写入口、最小只读面**。
+ *
+ * == 为什么不是 memory.db 的又一张表 ==
+ * 设计件 `账本双库与Memory地图合流设计` §1.1 第三层要求结构化记忆与对话历史库**物
+ * 理分离**：前者是可重算的派生层（提炼产物），后者是唯一事实源（原话）。混一库的
+ * 后果是 `stand recall --rebuild` 的 DROP 段会连派生层一起丢，且两类写入争同一
+ * 写锁。故本层独立建库、独立目录 `<dataRoot>/structured-memory/`（对齐
+ * `search-index/`、`delegate-index/` 的「一服务一目录」先例），**不触碰 memory.db
+ * 的任何字节**。
+ *
+ * == 单一写入路径（可审计单点）==
+ * 写只有 [[apply]] 一个入口，签名 `(dataRoot, windowKey, entries)`：
+ *   - 本对象内所有 SQL 写入都发生在 [[writeConn]] 包住的**一个事务**里，且只由
+ *     [[apply]] 调用；读路径走 [[readConn]]（`SQLiteConfig.setReadOnly(true)`）——
+ *     **读连接在物理上写不了**，所以「旁路写入」不是靠纪律，是靠连接能力没有。
+ *   - 库文件地址只在本对象内拼装（[[dbPathOf]]），其它模块拿不到写句柄。
+ *
+ * == 幂等（重放 / 重试 / 多进程三条都成立的理由）==
+ * 两级幂等键，都是库级约束而非应用侧记忆：
+ *   1. **窗口级** `extraction_windows.window_key`（主键）：同一窗口重放 = 命中已提交
+ *      行 ⇒ 返回 [[Outcome.Replayed]]，本次事务零写入。窗口行与条目写入在**同一事务**
+ *      内提交/回滚（设计件审核意见 7「写入与水位线推进同一事务」），崩溃后重跑窗口
+ *      要么整批在、要么整批不在，不存在「水位线前进但条目没进」的半态。
+ *   2. **条目级** `facts.entry_idem`（唯一索引）：键 = sha256(逻辑键 · observedAt ·
+ *      sourceMsgId · 脱敏后正文 · confidence · staleAfterDays · secretRef · 值指纹)。
+ *      重放/重试产出的字节完全相同 ⇒ 键相同 ⇒ 唯一索引拦下，计为
+ *      `skippedDuplicateEntries` 而不产生新版本。真实的再次观察（observedAt 或
+ *      sourceMsgId 不同）键不同 ⇒ 是新版本（旧版本被标 superseded），这正是版本化
+ *      语义要的行为。
+ *   3. **多进程**：写事务以 `BEGIN IMMEDIATE` 开启（不是 DEFERRED），写锁在事务第一
+ *      条语句前就取到；`busy_timeout=10000` 让第二个进程等待而不是报错，等到的第一
+ *      眼就是已提交的窗口行 ⇒ 走 Replayed。即使竞态窗口被绕过，两条唯一索引会在
+ *      COMMIT 时由 SQLite 自己拦下（约束是库级、跨进程生效），不会出现双写。
+ *
+ * == superseded 与「当前版本」的唯一判定规则 ==
+ * 同逻辑键被更新时：旧行**不删**，改 `status='superseded'` + `superseded_at` +
+ * `superseded_by=新行 version_id`；新行 `status='active'`。
+ * **当前版本 = `status='active'` 的那一行**——该判定被库结构钉死，不是查询约定：
+ * `CREATE UNIQUE INDEX ux_facts_active ON facts(logical_key) WHERE status='active'`
+ * 是部分唯一索引，同一逻辑键**最多只能有一行 active**，两行 active 在物理上无法提交。
+ * 因此「取当前版本」不需要排序、不需要时间戳比较、不存在并列。全部读接口默认只看
+ * active（`includeSuperseded=false`），历史版本经 [[versionsOf]] 显式索取。
+ *
+ * == 事务原子性（整批回滚）==
+ * 条目逐条校验并逐条落库：第 N 条校验不过时，前 N-1 条的插入**和它引起的旧版本
+ * superseded 标记**全部随 `ROLLBACK` 回退。原子性由同一事务承担，不靠「先校验再写」
+ * 的前置顺序——所以「中途失败」这件事本身可被注入证明（见 spec 失败注入用例）。
+ *
+ * == 脱敏（凭据值不进库）==
+ * 入库文本前有两条关卡：[[Entry.credentialValue]] 给出的原始值**永远不写入**，正文
+ * 中出现的每一处该值被替换成 `[REDACTED:credential:<指纹前12>]`，另存完整 sha256 到
+ * `value_fp`；另外 [[Redaction.mask]] 对凭据形态做正则打码（`sk-…` / `Bearer …` /
+ * `password=…` / 长 hex / 长 base64）。[[containsPlaintext]] 是自检口：直接扫库文件
+ * （含 `-wal`）原始字节，证明某个值确实不在任何可读字符串里。
+ *
+ * == 本片不接线（零行为变化）==
+ * 除自身 spec 与只读 CLI `stand memory-db stats` 外无人引用：`RecallEngine`、
+ * `ConversationSearchTool` 的代码与读数一字未动；新目录不在任何目录 mtime 探针的
+ * 监视范围内（`AskLiveSources.recallDbMtime` 看的是 `memory-db/`），故连缓存失效
+ * 行为都不受影响。回填与检索接线留片 1d。
+ */
+final class StructuredMemoryError(message: String) extends RuntimeException(message)
+
+object StructuredMemoryStore:
+
+  private val logger = NebflowLogger.forName("nebflow.core.memory.structured")
+
+  /** 库 schema 版本（`meta.schema_version`；对齐 search-index / delegate-index 纪律）。 */
+  val SchemaVersion: Int = 1
+
+  val DirName: String = "structured-memory"
+  val DbName: String = "structured-memory.db"
+
+  def dirOf(dataRoot: os.Path): os.Path = dataRoot / DirName
+  def dbPathOf(dataRoot: os.Path): os.Path = dirOf(dataRoot) / DbName
+
+  /** 条目族（设计件 §2.6 的四类写法规范；`unlinked` 队列属提炼器侧，不在本片）。 */
+  enum Family(val wire: String):
+    case Task extends Family("task")
+    case Decision extends Family("decision")
+    case Preference extends Family("preference")
+    case Project extends Family("project")
+
+  object Family:
+    def parse(wire: String): Option[Family] = values.find(_.wire == wire)
+
+  /**
+   * 一条待写入的事实条目。
+   *
+   *   - `entityId` / `aspect`：构成逻辑键的「实体 + 方面」（设计件 §2.6「一个实体 +
+   *     一个方面」），两者都不得含 `:`（分隔符）或换行。
+   *   - `observedAt` / `sourceMsgId`：由写入器依据输入信封回填（设计件 §2.2 第 4
+   *     条「标识与信封字段不经小 LLM 之手」），本层只做校验不推算。
+   *   - `credentialValue`：凭据**原始值**——只用于生成指纹与打码，绝不写入库。
+   *   - `secretRef`：凭据**引用名**（如 `aliyun-oss`），可安全入库。
+   */
+  final case class Entry(
+    family: Family,
+    entityId: String,
+    aspect: String,
+    claim: String,
+    observedAt: Long,
+    sourceMsgId: String,
+    confidence: Double,
+    staleAfterDays: Int,
+    sessionId: Option[String] = None,
+    secretRef: Option[String] = None,
+    credentialValue: Option[String] = None
+  )
+
+  enum Outcome(val wire: String):
+    case Applied extends Outcome("applied")
+    case Replayed extends Outcome("replayed")
+
+  final case class ApplyReport(
+    windowKey: String,
+    outcome: Outcome,
+    inserted: Int,
+    superseded: Int,
+    skippedDuplicateEntries: Int,
+    appliedAt: Long
+  )
+
+  /** 读面条目（当前版本或历史版本；只读值对象，无任何写方法）。 */
+  final case class Fact(
+    versionId: Long,
+    logicalKey: String,
+    family: Family,
+    entityId: String,
+    aspect: String,
+    claim: String,
+    observedAt: Long,
+    sourceMsgId: String,
+    sessionId: Option[String],
+    confidence: Double,
+    staleAfterDays: Int,
+    secretRef: Option[String],
+    valueFingerprint: Option[String],
+    status: String,
+    supersededBy: Option[Long],
+    supersededAt: Option[Long],
+    versionNo: Int,
+    windowKey: String,
+    appliedAt: Long
+  )
+
+  final case class FamilyCount(family: String, current: Int, superseded: Int, versions: Int)
+
+  final case class Volume(
+    dbPath: String,
+    dbBytes: Long,
+    walBytes: Long,
+    shmBytes: Long,
+    schemaVersion: Int,
+    windows: Int,
+    versionsTotal: Int,
+    currentTotal: Int,
+    supersededTotal: Int,
+    families: List[FamilyCount],
+    growth24hVersions: Int,
+    growth24hCurrent: Int,
+    nowMs: Long
+  )
+
+  // ── 单一写入口 ─────────────────────────────────────────────────────────
+
+  /**
+   * **唯一的写路径**。整批 entries 在一个 `BEGIN IMMEDIATE` 事务里落库；任何一条
+   * 校验/写入失败 ⇒ 整批 `ROLLBACK`（前面已处理的条目与它们造成的 superseded 标记
+   * 一并回退）。
+   *
+   * @param windowKey 提炼窗口键（`<sessionId>:<fromTs>-<toTs>:<vN>` 形态由提炼器给出，
+   *                  本层只要求非空且不含空白）；同键重放返回
+   *                  [[Outcome.Replayed]] 且零写入；同键不同内容抛
+   *                  [[StructuredMemoryError]]（窗口身份与内容必须自洽）。
+   */
+  def apply(dataRoot: os.Path, windowKey: String, entries: List[Entry]): ApplyReport =
+    val key = checkedWindowKey(windowKey)
+    val now = System.currentTimeMillis()
+    val incomingHash = batchHashOf(entries)
+    writeConn(dataRoot) { conn =>
+      beginImmediate(conn)
+      try
+        val report = writeBatch(conn, key, incomingHash, entries, now)
+        exec(conn, "COMMIT")
+        report
+      catch
+        case t: Throwable =>
+          try exec(conn, "ROLLBACK")
+          catch case _: Throwable => ()
+          throw t
+    }
+  end apply
+
+  private def writeBatch(
+    conn: Connection,
+    windowKey: String,
+    incomingHash: String,
+    entries: List[Entry],
+    now: Long
+  ): ApplyReport =
+    readWindow(conn, windowKey) match
+      case Some(w) =>
+        if w._1 != incomingHash then
+          logger.warnSync(
+            s"[structured-memory] window conflict: $windowKey (stored=${w._1.take(12)} incoming=${incomingHash.take(12)})"
+          )
+          throw StructuredMemoryError(
+            s"window '$windowKey' already applied with a different batch (stored=${w._1.take(12)}, incoming=${incomingHash.take(12)})"
+          )
+        ApplyReport(windowKey, Outcome.Replayed, 0, 0, 0, w._2)
+      case None =>
+        // 窗口行先落（写锁在事务第一条语句前取到；batch_hash 在末尾回填）。
+        execUpdate(
+          conn,
+          "INSERT INTO extraction_windows(window_key, batch_hash, entry_count, applied_at) VALUES(?,?,?,?)",
+          Seq(windowKey, "", 0L, now)
+        )
+        var inserted = 0
+        var superseded = 0
+        var skipped = 0
+        entries.zipWithIndex.foreach { (entry, idx) =>
+          val normalized = normalize(idx, entry)
+          val idem = idempotencyKeyOf(normalized)
+          if findVersionByIdem(conn, idem).isDefined then skipped += 1
+          else
+            val logicalKey = logicalKeyOf(normalized)
+            val prevActive =
+              queryOne(conn, "SELECT version_id FROM facts WHERE logical_key=? AND status='active'", Seq(logicalKey))(
+                rs => rs.getLong(1)
+              )
+            val nextVersion = maxVersionNo(conn, logicalKey) + 1
+            prevActive.foreach { prevId =>
+              execUpdate(
+                conn,
+                "UPDATE facts SET status='superseded', superseded_at=? WHERE version_id=?",
+                Seq(now, prevId)
+              )
+              superseded += 1
+            }
+            val newId = insertVersion(conn, normalized, logicalKey, idem, windowKey, nextVersion, now)
+            prevActive.foreach(prevId =>
+              execUpdate(conn, "UPDATE facts SET superseded_by=? WHERE version_id=?", Seq(newId, prevId))
+            )
+            inserted += 1
+        }
+        execUpdate(
+          conn,
+          "UPDATE extraction_windows SET batch_hash=?, entry_count=? WHERE window_key=?",
+          Seq(incomingHash, inserted.toLong, windowKey)
+        )
+        ApplyReport(windowKey, Outcome.Applied, inserted, superseded, skipped, now)
+
+  private def readWindow(conn: Connection, windowKey: String): Option[(String, Long)] =
+    queryOne(conn, "SELECT batch_hash, applied_at FROM extraction_windows WHERE window_key=?", Seq(windowKey))(rs =>
+      (rs.getString(1), rs.getLong(2))
+    )
+
+  private def findVersionByIdem(conn: Connection, idem: String): Option[Long] =
+    queryOne(conn, "SELECT version_id FROM facts WHERE entry_idem=?", Seq(idem))(rs => rs.getLong(1))
+
+  private def maxVersionNo(conn: Connection, logicalKey: String): Int =
+    queryOne(conn, "SELECT COALESCE(MAX(version_no),0) FROM facts WHERE logical_key=?", Seq(logicalKey))(rs =>
+      rs.getInt(1)
+    )
+      .getOrElse(0)
+
+  private def insertVersion(
+    conn: Connection,
+    e: Entry,
+    logicalKey: String,
+    idem: String,
+    windowKey: String,
+    versionNo: Int,
+    now: Long
+  ): Long =
+    val (claimStored, fp) = redactedClaim(e)
+    execUpdate(
+      conn,
+      "INSERT INTO facts(logical_key, family, entity_id, aspect, claim, observed_at, source_msg_id, session_id, " +
+        "confidence, stale_after_days, secret_ref, value_fp, status, superseded_by, superseded_at, entry_idem, " +
+        "window_key, version_no, applied_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'active',NULL,NULL,?,?,?,?)",
+      Seq(
+        logicalKey,
+        e.family.wire,
+        e.entityId.trim,
+        e.aspect.trim,
+        claimStored,
+        e.observedAt,
+        e.sourceMsgId.trim,
+        e.sessionId.map(_.trim).orNull,
+        e.confidence,
+        e.staleAfterDays.toLong,
+        e.secretRef.map(_.trim).orNull,
+        fp,
+        idem,
+        windowKey,
+        versionNo.toLong,
+        now
+      )
+    )
+    queryOne(conn, "SELECT last_insert_rowid()")(rs => rs.getLong(1)).getOrElse(0L)
+
+  // ── 只读面（预批 API：只有读，写仍只经 apply）──────────────────────────
+
+  /** 当前版本（`status='active'` 的唯一条目；规则见对象注释与部分唯一索引）。 */
+  def current(dataRoot: os.Path, logicalKey: String): Option[Fact] =
+    readAll(
+      dataRoot,
+      "SELECT " + FactColumns + " FROM facts WHERE logical_key=? AND status='active'",
+      Seq(logicalKey)
+    ).headOption
+
+  /** 按逻辑键取全部历史版本（新→旧）；用于核对 superseded 链没有被删除。 */
+  def versionsOf(dataRoot: os.Path, logicalKey: String): List[Fact] =
+    readAll(
+      dataRoot,
+      "SELECT " + FactColumns + " FROM facts WHERE logical_key=? ORDER BY version_no DESC",
+      Seq(logicalKey)
+    )
+
+  /** 按窗口键取条目；默认只返回该窗口写入后仍然有效的当前版本。 */
+  def byWindow(dataRoot: os.Path, windowKey: String, includeSuperseded: Boolean = false): List[Fact] =
+    val cond = if includeSuperseded then "" else " AND status='active'"
+    readAll(
+      dataRoot,
+      "SELECT " + FactColumns + " FROM facts WHERE window_key=?" + cond + " ORDER BY version_id ASC",
+      Seq(windowKey)
+    )
+
+  /** 按族取当前版本（新→旧），`limit` 为硬上限。 */
+  def byFamily(dataRoot: os.Path, family: Family, limit: Int = 200, includeSuperseded: Boolean = false): List[Fact] =
+    val cond = if includeSuperseded then "" else " AND status='active'"
+    readAll(
+      dataRoot,
+      "SELECT " + FactColumns + " FROM facts WHERE family=?" + cond + " ORDER BY observed_at DESC, version_id DESC LIMIT ?",
+      Seq(family.wire, limit.max(1).toLong)
+    )
+
+  /** 按 `observedAt` 时间范围取当前版本（左闭右开）。 */
+  def byObservedRange(
+    dataRoot: os.Path,
+    fromMs: Long,
+    toMs: Long,
+    includeSuperseded: Boolean = false,
+    limit: Int = 500
+  ): List[Fact] =
+    val cond = if includeSuperseded then "" else " AND status='active'"
+    readAll(
+      dataRoot,
+      "SELECT " + FactColumns + " FROM facts WHERE observed_at>=? AND observed_at<? " + cond +
+        " ORDER BY observed_at ASC, version_id ASC LIMIT ?",
+      Seq(fromMs, toMs, limit.max(1).toLong)
+    )
+
+  /** 体积/条目读数（库文件字节数、条目数、每族条目数、最近 24h 增量）。 */
+  def volume(dataRoot: os.Path): Volume =
+    val db = dbPathOf(dataRoot)
+    val now = System.currentTimeMillis()
+    def sizeOf(p: os.Path): Long = if os.isFile(p) then os.size(p) else 0L
+    val base = Volume(
+      dbPath = db.toString,
+      dbBytes = sizeOf(db),
+      walBytes = sizeOf(os.Path(db.toString + "-wal")),
+      shmBytes = sizeOf(os.Path(db.toString + "-shm")),
+      schemaVersion = SchemaVersion,
+      windows = 0,
+      versionsTotal = 0,
+      currentTotal = 0,
+      supersededTotal = 0,
+      families = Nil,
+      growth24hVersions = 0,
+      growth24hCurrent = 0,
+      nowMs = now
+    )
+    if !os.isFile(db) then base
+    else
+      val since = now - 24L * 3600L * 1000L
+      readConn(db) { conn =>
+        base.copy(
+          schemaVersion = queryOne(conn, "SELECT value FROM meta WHERE key='schema_version'")(rs =>
+            rs.getString(1).toIntOption.getOrElse(SchemaVersion)
+          ).getOrElse(SchemaVersion),
+          windows = queryOne(conn, "SELECT COUNT(*) FROM extraction_windows")(rs => rs.getInt(1)).getOrElse(0),
+          versionsTotal = queryOne(conn, "SELECT COUNT(*) FROM facts")(rs => rs.getInt(1)).getOrElse(0),
+          currentTotal =
+            queryOne(conn, "SELECT COUNT(*) FROM facts WHERE status='active'")(rs => rs.getInt(1)).getOrElse(0),
+          supersededTotal =
+            queryOne(conn, "SELECT COUNT(*) FROM facts WHERE status='superseded'")(rs => rs.getInt(1)).getOrElse(0),
+          families = familyCounts(conn),
+          growth24hVersions = queryOne(conn, "SELECT COUNT(*) FROM facts WHERE applied_at>=?", Seq(since))(rs =>
+            rs.getInt(1)
+          ).getOrElse(0),
+          growth24hCurrent =
+            queryOne(conn, "SELECT COUNT(*) FROM facts WHERE status='active' AND applied_at>=?", Seq(since))(rs =>
+              rs.getInt(1)
+            ).getOrElse(0)
+        )
+      }
+
+  private def familyCounts(conn: Connection): List[FamilyCount] =
+    val rows = queryAll(
+      conn,
+      "SELECT family, SUM(CASE WHEN status='active' THEN 1 ELSE 0 END), " +
+        "SUM(CASE WHEN status='superseded' THEN 1 ELSE 0 END), COUNT(*) FROM facts GROUP BY family ORDER BY family"
+    )(rs => FamilyCount(rs.getString(1), rs.getInt(2), rs.getInt(3), rs.getInt(4)))
+    val present = rows.map(_.family).toSet
+    rows ++ Family.values.filterNot(f => present.contains(f.wire)).map(f => FamilyCount(f.wire, 0, 0, 0))
+
+  /** 人读形态（`stand memory-db stats` 的文本面；读数口径与 [[volume]] 同源）。 */
+  def renderVolume(v: Volume): String =
+    val fam =
+      if v.families.isEmpty then "- (empty)"
+      else
+        v.families.sortBy(_.family).map(f => s"${f.family}=${f.current}/${f.superseded}/${f.versions}").mkString(", ")
+    List(
+      s"db: ${v.dbPath}",
+      s"bytes: main=${v.dbBytes} wal=${v.walBytes} shm=${v.shmBytes}",
+      s"schema: version=${v.schemaVersion}",
+      s"windows: ${v.windows}",
+      s"entries: current=${v.currentTotal} superseded=${v.supersededTotal} versions=${v.versionsTotal}",
+      s"families(current/superseded/versions): $fam",
+      s"growth24h(current/versions): ${v.growth24hCurrent}/${v.growth24hVersions} (now=${v.nowMs})"
+    ).mkString("\n")
+
+  def volumeJson(v: Volume): Json =
+    JsonObject(
+      "dbPath" -> v.dbPath.asJson,
+      "dbBytes" -> v.dbBytes.asJson,
+      "walBytes" -> v.walBytes.asJson,
+      "shmBytes" -> v.shmBytes.asJson,
+      "schemaVersion" -> v.schemaVersion.asJson,
+      "windows" -> v.windows.asJson,
+      "entries" -> JsonObject(
+        "current" -> v.currentTotal.asJson,
+        "superseded" -> v.supersededTotal.asJson,
+        "versions" -> v.versionsTotal.asJson
+      ).asJson,
+      "families" -> v.families
+        .sortBy(_.family)
+        .map(f =>
+          JsonObject(
+            "family" -> f.family.asJson,
+            "current" -> f.current.asJson,
+            "superseded" -> f.superseded.asJson,
+            "versions" -> f.versions.asJson
+          ).asJson
+        )
+        .asJson,
+      "growth24h" -> JsonObject(
+        "current" -> v.growth24hCurrent.asJson,
+        "versions" -> v.growth24hVersions.asJson
+      ).asJson,
+      "nowMs" -> v.nowMs.asJson
+    ).asJson
+
+  // ── 脱敏自检（只读）────────────────────────────────────────────────────
+
+  /**
+   * 自检口：库文件（含 `-wal` / `-shm`）的**原始字节**里是否还出现 `needle`。
+   *
+   * 口径说明：SQLite 的文本按 UTF-8 原样存放在记录里，故按字节查子串等于「值是否
+   * 出现在任何可读字符串里」。边界：单条文本 > 阈值时会跨溢出页，字节被页头隔开
+   * 而搜不到——凭据值远小于该阈值（1 KiB 内单页可容），故对本层是安全的。
+   */
+  def containsPlaintext(dataRoot: os.Path, needle: String): Boolean =
+    if needle == null || needle.isEmpty then false
+    else
+      val db = dbPathOf(dataRoot)
+      val targets = List(db, os.Path(db.toString + "-wal"), os.Path(db.toString + "-shm"))
+      val bytes = needle.getBytes(StandardCharsets.UTF_8)
+      targets.exists { p =>
+        os.isFile(p) && containsBytes(os.read.bytes(p), bytes)
+      }
+
+  private def containsBytes(haystack: Array[Byte], needle: Array[Byte]): Boolean =
+    if needle.isEmpty || needle.length > haystack.length then false
+    else
+      val h = new String(haystack, StandardCharsets.ISO_8859_1)
+      val n = new String(needle, StandardCharsets.ISO_8859_1)
+      h.contains(n)
+
+  // ── 键与校验（纯函数；公开的两条键推导供审计与片 1d 复用）────────────────
+
+  /** 逻辑键 = `族:实体:方面`（分隔符 `:` 在两侧均被禁止，故映射是可逆的单射）。 */
+  def logicalKeyOf(e: Entry): String =
+    val fam = if e.family == null then "" else e.family.wire
+    s"$fam:${nullToEmpty(e.entityId).trim}:${nullToEmpty(e.aspect).trim}"
+
+  /** 条目级幂等键。**不含 windowKey**：同一条目从另一个窗口重来也仍然只生效一次。 */
+  def idempotencyKeyOf(e: Entry): String =
+    val (claimStored, fp) = redactedClaim(e)
+    val material = List(
+      logicalKeyOf(e),
+      nullToEmpty(e.observedAt.toString),
+      nullToEmpty(e.sourceMsgId).trim,
+      claimStored,
+      f"${e.confidence}%.6f",
+      nullToEmpty(e.staleAfterDays.toString),
+      optToEmpty(e.secretRef).trim,
+      fp.getOrElse("")
+    ).mkString("\u0000")
+    sha256Hex(material)
+
+  private def checkedWindowKey(raw: String): String =
+    val k = nullToEmpty(raw).trim
+    if k.isEmpty then throw StructuredMemoryError("windowKey must be non-empty")
+    if k.length > 200 then throw StructuredMemoryError("windowKey must be at most 200 chars")
+    if k.exists(_.isWhitespace) then throw StructuredMemoryError("windowKey must not contain whitespace")
+    k
+
+  /** 逐条校验；`entry[N]` 前缀是失败注入用例的判据（N 为 0 基序号）。 */
+  private def normalize(idx: Int, e: Entry): Entry =
+    def fail(m: String): Nothing = throw StructuredMemoryError(s"entry[$idx]: $m")
+    if e == null then fail("entry is null")
+    val entityId = nullToEmpty(e.entityId).trim
+    val aspect = nullToEmpty(e.aspect).trim
+    val claim = nullToEmpty(e.claim)
+    val sourceMsgId = nullToEmpty(e.sourceMsgId).trim
+    if e.family == null then fail("family is required")
+    if entityId.isEmpty then fail("entityId must be non-empty")
+    if entityId.contains(':') || entityId.contains('\n') then fail("entityId must not contain ':' or a newline")
+    if aspect.isEmpty then fail("aspect must be non-empty")
+    if aspect.contains(':') || aspect.contains('\n') then fail("aspect must not contain ':' or a newline")
+    if claim.isEmpty then fail("claim must be non-empty")
+    if claim.length > 4000 then fail("claim must be at most 4000 chars")
+    if e.observedAt <= 0L then fail("observedAt must be a positive epoch-ms")
+    if sourceMsgId.isEmpty then fail("sourceMsgId must be non-empty (every entry must trace back to a message)")
+    if sourceMsgId.length > 200 then fail("sourceMsgId must be at most 200 chars")
+    if e.confidence.isNaN || e.confidence < 0.0 || e.confidence > 1.0 then fail("confidence must be within [0,1]")
+    if e.staleAfterDays < 1 || e.staleAfterDays > 3650 then fail("staleAfterDays must be within [1,3650]")
+    e.copy(
+      entityId = entityId,
+      aspect = aspect,
+      claim = claim,
+      sourceMsgId = sourceMsgId,
+      sessionId = e.sessionId.map(_.trim).filter(_.nonEmpty),
+      secretRef = e.secretRef.map(_.trim).filter(_.nonEmpty)
+    )
+
+  /** 入库正文：先按调用方声明的凭据原值逐处打码，再做凭据形态正则打码。 */
+  private def redactedClaim(e: Entry): (String, Option[String]) =
+    val rawClaim = nullToEmpty(e.claim)
+    e.credentialValue.map(_.trim).filter(_.nonEmpty) match
+      case None => (Redaction.mask(rawClaim), None)
+      case Some(secret) =>
+        val marker = s"[REDACTED:credential:${Redaction.fingerprint(secret).take(12)}]"
+        (Redaction.mask(rawClaim.replace(secret, marker)), Some(Redaction.fingerprint(secret)))
+
+  private def batchHashOf(entries: List[Entry]): String =
+    val material = entries
+      .map { e =>
+        if e == null then "null"
+        else
+          val (claimStored, fp) = redactedClaim(e)
+          JsonObject(
+            "logicalKey" -> (if e.family == null then "" else logicalKeyOf(e)).asJson,
+            "claim" -> claimStored.asJson,
+            "observedAt" -> e.observedAt.asJson,
+            "sourceMsgId" -> nullToEmpty(e.sourceMsgId).trim.asJson,
+            "confidence" -> e.confidence.asJson,
+            "staleAfterDays" -> e.staleAfterDays.asJson,
+            "sessionId" -> optToEmpty(e.sessionId).trim.asJson,
+            "secretRef" -> optToEmpty(e.secretRef).trim.asJson,
+            "valueFp" -> fp.getOrElse("").asJson
+          ).asJson.noSpaces
+      }
+      .mkString("\n")
+    sha256Hex(material)
+
+  // ── 库与连接 ───────────────────────────────────────────────────────────
+
+  private val FactColumns: String =
+    "version_id, logical_key, family, entity_id, aspect, claim, observed_at, source_msg_id, session_id, " +
+      "confidence, stale_after_days, secret_ref, value_fp, status, superseded_by, superseded_at, version_no, " +
+      "window_key, applied_at"
+
+  private val DdlStatements: List[String] = List(
+    "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS extraction_windows(" +
+      "window_key TEXT PRIMARY KEY, batch_hash TEXT NOT NULL, entry_count INTEGER NOT NULL, applied_at INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS facts(" +
+      "version_id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+      "logical_key TEXT NOT NULL, family TEXT NOT NULL, entity_id TEXT NOT NULL, aspect TEXT NOT NULL, " +
+      "claim TEXT NOT NULL, observed_at INTEGER NOT NULL, source_msg_id TEXT NOT NULL, session_id TEXT, " +
+      "confidence REAL NOT NULL, stale_after_days INTEGER NOT NULL, secret_ref TEXT, value_fp TEXT, " +
+      "status TEXT NOT NULL CHECK(status IN ('active','superseded')), " +
+      "superseded_by INTEGER, superseded_at INTEGER, " +
+      "entry_idem TEXT NOT NULL, window_key TEXT NOT NULL REFERENCES extraction_windows(window_key), " +
+      "version_no INTEGER NOT NULL, applied_at INTEGER NOT NULL)",
+    // 「当前版本唯一」由库结构钉死（部分唯一索引），不靠查询约定。
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_facts_active ON facts(logical_key) WHERE status='active'",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_facts_idem ON facts(entry_idem)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_facts_key_version ON facts(logical_key, version_no)",
+    "CREATE INDEX IF NOT EXISTS ix_facts_window ON facts(window_key, status)",
+    "CREATE INDEX IF NOT EXISTS ix_facts_family ON facts(family, status, observed_at)",
+    "CREATE INDEX IF NOT EXISTS ix_facts_observed ON facts(observed_at, status)",
+    "CREATE INDEX IF NOT EXISTS ix_facts_source ON facts(source_msg_id)"
+  )
+
+  private def writeConn[A](dataRoot: os.Path)(f: Connection => A): A =
+    val db = dbPathOf(dataRoot)
+    os.makeDir.all(dirOf(dataRoot))
+    val conn = DriverManager.getConnection("jdbc:sqlite:" + db.toString)
+    try
+      // busy_timeout 必须先设：journal_mode 切换在别的连接持锁时会等这个超时。
+      pragma(conn, "busy_timeout=10000")
+      if pragma(conn, "journal_mode").toLowerCase != "wal" then pragma(conn, "journal_mode=WAL")
+      pragma(conn, "synchronous=FULL")
+      pragma(conn, "foreign_keys=ON")
+      ensureSchema(conn)
+      f(conn)
+    finally conn.close()
+
+  /** schema 已就位时只读一条 `meta`（每次写不重跑 DDL，减少写锁争用）。 */
+  private def ensureSchema(conn: Connection): Unit =
+    val current = scala.util
+      .Try(
+        queryOne(conn, "SELECT value FROM meta WHERE key='schema_version'")(rs => rs.getInt(1))
+      )
+      .toOption
+      .flatten
+    if !current.contains(SchemaVersion) then initSchema(conn)
+
+  private def readConn[A](db: os.Path)(f: Connection => A): A =
+    val cfg = new org.sqlite.SQLiteConfig()
+    cfg.setReadOnly(true)
+    val conn = DriverManager.getConnection("jdbc:sqlite:" + db.toString, cfg.toProperties)
+    try
+      pragma(conn, "busy_timeout=10000")
+      f(conn)
+    finally conn.close()
+
+  private def readAll(dataRoot: os.Path, sql: String, params: Seq[Any]): List[Fact] =
+    val db = dbPathOf(dataRoot)
+    if !os.isFile(db) then Nil
+    else readConn(db)(conn => queryAll(conn, sql, params)(factOf))
+
+  private def factOf(rs: ResultSet): Fact =
+    Fact(
+      versionId = rs.getLong("version_id"),
+      logicalKey = rs.getString("logical_key"),
+      family = Family.parse(rs.getString("family")).getOrElse(Family.Task),
+      entityId = rs.getString("entity_id"),
+      aspect = rs.getString("aspect"),
+      claim = rs.getString("claim"),
+      observedAt = rs.getLong("observed_at"),
+      sourceMsgId = rs.getString("source_msg_id"),
+      sessionId = Option(rs.getString("session_id")),
+      confidence = rs.getDouble("confidence"),
+      staleAfterDays = rs.getInt("stale_after_days"),
+      secretRef = Option(rs.getString("secret_ref")),
+      valueFingerprint = Option(rs.getString("value_fp")),
+      status = rs.getString("status"),
+      supersededBy = Option(rs.getObject("superseded_by")).map(_ => rs.getLong("superseded_by")),
+      supersededAt = Option(rs.getObject("superseded_at")).map(_ => rs.getLong("superseded_at")),
+      versionNo = rs.getInt("version_no"),
+      windowKey = rs.getString("window_key"),
+      appliedAt = rs.getLong("applied_at")
+    )
+
+  private def initSchema(conn: Connection): Unit =
+    DdlStatements.foreach(s => exec(conn, s))
+    execUpdate(conn, "INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', ?)", Seq(SchemaVersion.toString))
+
+  /** 写事务以 IMMEDIATE 开启：写锁在事务第一条语句前就取到（多进程幂等的机制前提）。 */
+  private def beginImmediate(conn: Connection): Unit = exec(conn, "BEGIN IMMEDIATE")
+
+  private def pragma(conn: Connection, sql: String): String =
+    val st = conn.createStatement()
+    try
+      // PRAGMA 的设置形态（`busy_timeout=…`）不返回结果集，取值形态（`journal_mode`）返回，
+      // 故必须走 execute + getResultSet，不能假定 executeQuery。
+      if st.execute("PRAGMA " + sql) then
+        val rs = st.getResultSet
+        if rs == null then ""
+        else
+          try if rs.next() then Option(rs.getString(1)).getOrElse("") else ""
+          finally rs.close()
+      else ""
+    finally st.close()
+
+  private def exec(conn: Connection, sql: String): Unit =
+    val st = conn.createStatement()
+    try st.execute(sql)
+    finally st.close()
+
+  private def execUpdate(conn: Connection, sql: String, params: Seq[Any] = Nil): Int =
+    val ps = conn.prepareStatement(sql)
+    try
+      bind(ps, params)
+      ps.executeUpdate()
+    finally ps.close()
+
+  private def queryOne[A](conn: Connection, sql: String, params: Seq[Any] = Nil)(f: ResultSet => A): Option[A] =
+    val ps = conn.prepareStatement(sql)
+    try
+      bind(ps, params)
+      val rs = ps.executeQuery()
+      try if rs.next() then Some(f(rs)) else None
+      finally rs.close()
+    finally ps.close()
+
+  private def queryAll[A](conn: Connection, sql: String, params: Seq[Any] = Nil)(f: ResultSet => A): List[A] =
+    val ps = conn.prepareStatement(sql)
+    try
+      bind(ps, params)
+      val rs = ps.executeQuery()
+      val b = List.newBuilder[A]
+      try while rs.next() do b += f(rs)
+      finally rs.close()
+      b.result()
+    finally ps.close()
+
+  private def bind(ps: PreparedStatement, params: Seq[Any]): Unit =
+    params.zipWithIndex.foreach { (p, i) =>
+      p match
+        case null => ps.setObject(i + 1, null)
+        case o: Option[?] => ps.setObject(i + 1, o.getOrElse(null))
+        case s: String => ps.setString(i + 1, s)
+        case l: Long => ps.setLong(i + 1, l)
+        case i: Int => ps.setInt(i + 1, i)
+        case d: Double => ps.setDouble(i + 1, d)
+        case other => ps.setObject(i + 1, other)
+    }
+
+  private def nullToEmpty(s: String): String = if s == null then "" else s
+
+  private def optToEmpty(s: Option[String]): String = if s == null then "" else s.getOrElse("")
+
+  private def sha256Hex(s: String): String =
+    val md = MessageDigest.getInstance("SHA-256")
+    md.digest(s.getBytes(StandardCharsets.UTF_8)).map(b => f"$b%02x").mkString
+
+end StructuredMemoryStore
