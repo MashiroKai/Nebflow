@@ -3,7 +3,7 @@ import { findViewBySessionId, setActiveView, activeView, chatViews } from './cha
 import { isBgAgentId } from './utils.js';
 import { addNotification } from './notificationBanner.js';
 import { brand } from './brand.js';
-import { armSessionKeepalive } from './sessionGate.js';
+import { armSessionKeepalive, takeReseatSlot } from './sessionGate.js';
 // 渲染遮蔽门（perf 台账 922 号 · 2026-10-26）：补页/大帧渲染在途时心跳宽限窗
 // 的 miss 走传输遮蔽同款旁路（不放松 HB_MAX_MISSES 与 sessionGate 重座阈值）。
 // renderGate 是零依赖叶子模块 —— 静态环零增量（check-circular）。
@@ -782,16 +782,12 @@ function reseatTarget(target) {
 async function remintHostSessionOutcome() {
   if (isBrowserOffline()) return 'offline';
   // 台账 522 键盘点收尾：GUARD 原 `nebflow_ws_remint_at` 裸字面随品牌迁移失效——
-  // 与台账 500 同族迁 `key()`（branding.js 单一真源）。sessionStorage 30s 防
-  // 重载闸，语义不变；旧拼写值弃置无害（最坏多一次 remint 尝试）。
-  // 🔴 注：编号不带井号前缀——check-design-tokens 的 JS 行注释不清扫会把
-  // 「井号 + 3 位数字」形态的台账号误计成「颜色字面量」（恰为 3 位 hex），
-  // 曾致基线 10→12 假红（panel-language 批 2026-11-06 顺带面，仅注释改写、零语义）。
-  const GUARD = key('ws_remint_at');
-  let last = 0;
-  try { last = Number(sessionStorage.getItem(GUARD)) || 0; } catch (_) {}
-  if (Date.now() - last < 30000) return 'auth_failed';
-  try { sessionStorage.setItem(GUARD, String(Date.now())); } catch (_) {}
+  // 与台账 500 同族迁 `key()`（branding.js 单一真源）。
+  // 预览空白修复批 2026-12-05：`ws_remint_at` 这套**独立**30s 闸拆掉，改与
+  // sessionGate 的 HTTP 403 自愈腿共用一枚跨 reload 的单飞名额（`takeReseatSlot`
+  // 60s）—— 修前两套闸互不知情，同一段会话死亡会让页面导航两次（作者 20:38
+  // 手机：20:38:26 与 20:38:31 两条 relay-mint 兑换）。
+  if (!takeReseatSlot()) return 'auth_failed';
   try {
     const status = await fetch('/api/portal/status', { credentials: 'same-origin' });
     networkUnreachable = false;

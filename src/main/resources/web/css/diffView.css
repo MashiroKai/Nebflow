@@ -946,6 +946,34 @@ body.mobile-layer .nf-dv .nf-dv-chunkbtn svg {
 /* ask 面让位带（D4）：审阅页签顶部留出卡头浮钮带，与 delegate 面同一条 56px 常量。 */
 .nf-ar-shell { padding-top: var(--nf-dv-top-band); }
 
+/* 取文三态面（预览空白修复批 2026-12-05）：loading / error 都是**可见面**，
+   失败必须带原因与重试 —— 作者报障原面是一片纯黑（零文案零按钮）。 */
+.nf-ar-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-3);
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--ds-space-6) var(--ds-space-4);
+  text-align: center;
+  color: var(--color-frame-text, #d7dae0);
+  font: var(--ds-fs-body, 14px)/1.5 -apple-system, 'Segoe UI', sans-serif;
+}
+.nf-ar-state-text { max-width: 86%; word-break: break-word; }
+.nf-ar-state-error .nf-ar-state-text { color: var(--status-error-icon, #f26b6b); }
+.nf-ar-state-retry {
+  min-height: var(--ds-hit-tap-lg, 44px);
+  padding: 0 var(--ds-space-4);
+  border-radius: var(--ds-radius-pill, 999px);
+  border: var(--ds-border-width, 1px) solid var(--glass-border, rgba(255,255,255,0.16));
+  background: var(--glass-bg, rgba(255,255,255,0.06));
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
 /* ask 审阅面容器（迁移批 2026-11-19）：.nf-ar-shell 承载 56px 让位带 + 标题条
    （不滚动头段）+ 共享组件编辑面（自持滚动）。 */
 .nf-ar-shell {

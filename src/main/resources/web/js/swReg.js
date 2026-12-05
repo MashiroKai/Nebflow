@@ -21,6 +21,8 @@ import { hasUnsavedEdits } from './canvas.js';
 
 let messageListenerBound = false;
 let lastHandledIndexHash = '';
+/** 「已为该 hash 升过一次」台账的有效窗（跨 reload）。 */
+const SW_UPGRADE_LEDGER_MS = 60000;
 
 /** 阻塞判据的测试缝（与 takeoverModal._officialSiteTestHooks 同族）：单测在无
  *  canvas 模型的环境里驱动「画布有未保存编辑」这一条件，替身只在本对象上注入，
@@ -77,6 +79,20 @@ export function handleSwMessage(data, deps = {}) {
   if (!data || data.type !== 'INDEX_UPDATED') return 'ignored';
   const hash = typeof data.hash === 'string' ? data.hash : '';
   if (hash && hash === lastHandledIndexHash) return 'ignored';
+  // 同一版本**跨 reload 也只升一次**（预览空白修复批 2026-12-05「刷新必须可解释」）：
+  // 修前去重只在**本页内存**（`lastHandledIndexHash` 随 reload 清零），若 INDEX_UPDATED
+  // 在同一个 hash 上被重复投递（SW 更新竞态 / 多标签同 hash 各推一次），页面会
+  // reload→新页再收同 hash→再 reload —— 作者 21:51 口径「控制台一直在跳和刷新」。
+  // 现在把「已为该 hash 升过一次」记进 sessionStorage（跨 reload 存活，60s 过期，
+  // 与 sessionGate 的冷却同域）：同一 hash 只兑现一次刷新。
+  const LEDGER = 'stand_sw_index_upgraded';
+  if (hash) {
+    try {
+      const at = Number(sessionStorage.getItem(LEDGER + ':' + hash)) || 0;
+      if (at && Date.now() - at < SW_UPGRADE_LEDGER_MS) { lastHandledIndexHash = hash; return 'ignored'; }
+      sessionStorage.setItem(LEDGER + ':' + hash, String(Date.now()));
+    } catch (e) { /* 无存储域：退回本页去重（与修前一致） */ }
+  }
   if (hash) lastHandledIndexHash = hash;
 
   const blockers = (deps.getBlockers || getIndexUpdateBlockers)();

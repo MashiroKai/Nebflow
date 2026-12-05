@@ -216,7 +216,7 @@ export async function takeoverRetake() {
   if (resp.ok && json && json.ok) {
     // 所有权已回：reload 重新进入（抢位竞态下回执同样安全——owner 确已回本会话）。
     state.consoleSuperseded = false;
-    window.location.reload();
+    reloadOnce();
     return;
   }
   retakeFailed(retakeErrorText(resp, json));
@@ -247,7 +247,7 @@ onMessage('takeoverResult', (msg) => {
   if (msg && msg.ok) {
     // 所有权已回：reload 重新进入（抢位竞态下迟到回执同样安全——owner 确已回本会话）。
     state.consoleSuperseded = false;
-    window.location.reload();
+    reloadOnce();
   } else {
     retakeFailed(t('takeover.retakeFailed'));
   }
@@ -286,6 +286,33 @@ async function upgradeCacheThenReload() {
   } catch (_) {
     /* 无 SW / 被禁用（?nfsw=0）/ 隐私模式：直接刷新即可 */
   }
+  reloadOnce();
+}
+
+/** 座位接管面的一次性刷新（预览空白修复批 2026-12-05「刷新必须可解释」）。
+ *
+ *  修前实证（作者 2026-12-05 21:51 口径「控制台一直在跳和刷新」，且只在这一台
+ *  设备上；<dataRoot>/logs/stand.2026-12-05.2.log 20:38:31 段原文：
+ *    console-takeover: instance cTc32uZf joined — no takeover (joining page carries
+ *      no client id (legacy cache)) … owner instance 65545dbb untouched
+ *    console-takeover: instance 01b14642 took over from instance 65545dbb
+ *    20:38:26.554 与 20:38:31.892 两条 console ticket redeemed origin=relay-mint
+ *  —— 5.3s 内整页导航两次）：旧缓存页不带 client id 入座 ⇒ 身份只能带内声明 ⇒
+ *  两实例互相接管 ⇒ 每接一次刷一次，**刷出来的还是那张旧缓存页**（SW 供的正是它）
+ *  ⇒ 座位乒乓 = 「一直在跳」。故同一台设备的接管刷新单飞 10s：窗内再收 supersede
+ *  通知不再刷，只留横幅，等本轮的 controllerchange / 版本升级腿接管。 */
+const TAKEOVER_RELOAD_KEY = 'stand_takeover_reload_at';
+const TAKEOVER_RELOAD_MS = 10000;
+let takeoverReloading = false;
+
+function reloadOnce() {
+  if (takeoverReloading) return;
+  try {
+    const at = Number(sessionStorage.getItem(TAKEOVER_RELOAD_KEY)) || 0;
+    if (at && Date.now() - at < TAKEOVER_RELOAD_MS) return;   // 刚刷过：不再刷（防座位乒乓）
+    sessionStorage.setItem(TAKEOVER_RELOAD_KEY, String(Date.now()));
+  } catch (_) { /* 无存储域：放行（与修前一致） */ }
+  takeoverReloading = true;
   window.location.reload();
 }
 

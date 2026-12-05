@@ -2214,6 +2214,22 @@ export function getTabPane(id) {
   return tabs.get(id)?.paneEl || null;
 }
 
+/** 给已开的签补上文件身份（预览空白修复批 2026-12-05）。
+ *
+ *  为什么需要这条：审阅签（type `askreview`）建签时没有 absPath，而
+ *  `refInputForTab`（本文件 :784 `if (!tab || !tab.absPath || !tab.type) return null`）
+ *  与「刷新已开文件页签」都按 absPath 认身份 ⇒ 该签**引用不了**、也刷新不了。
+ *  审阅态随帧/取数腿带来被审文件绝对路径，由消费方在拿到时回填。
+ *  刻意**不写进 openTab 的 opts.absPath**：那条路会按文件身份去重
+ *  （openTab :1439 findTabByFileIdentity），审阅签会被并进已开的文件签 ——
+ *  身份回填只标身份，不参与去重。 */
+export function setTabAbsPath(id, absPath) {
+  const entry = tabs.get(id);
+  if (!entry || !absPath) return;
+  if (entry.absPath === absPath) return;
+  entry.absPath = absPath;
+}
+
 /** Check if a tab with the given id exists.
  *  @param {string} id — Tab identifier.
  *  @returns {boolean} */

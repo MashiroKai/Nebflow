@@ -122,13 +122,34 @@ export function armSessionKeepalive() {
  *   同一枚回执 promise（同一批并发 403 同判）。C4 跳官网个人主页接管时回执
  *   false（非重座，但自愈已接管——调用方落红字，导航随后换页）。
  */
+/**
+ * 重座导航单飞闸（预览空白修复批 2026-12-05「刷新必须可解释」）——**所有**会整页
+ * 导航的重座腿共用这一枚键与这一个窗口。
+ *
+ * 修前实证（作者 2026-12-05 20:38 手机，<dataRoot>/logs/stand.2026-12-05.2.log）：
+ *   20:38:26 console ticket redeemed origin=relay-mint / 20:38:31 … relay-mint
+ * —— 5.3s 内整页导航了**两次**。原因不是冷却失效，而是**两条腿各有一套闸**：
+ *   · 本模块 `COOLDOWN_KEY`（60s）管 HTTP 403 自愈腿；
+ *   · ws.js `remintHostSessionOutcome` 自带的 `ws_remint_at`（30s）管 WS onclose 腿。
+ *   HTTP 403 先触发重座导航 ⇒ 新页面 boot 后 WS 握手再吃同一次会话死亡 ⇒ 第二套
+ *   闸是空的 ⇒ 又导航一次。作者看到的就是「打开这些文档还会触发控制台刷新」。
+ *
+ * 现在：任一腿取到名额（60s 窗）后其余腿一律不导航 ⇒ 同一段会话死亡最多一次
+ * 整页刷新。取不到名额返回 false（调用方按「已被别的腿接管」处理，不报错）。
+ */
+export function takeReseatSlot() {
+  let last = 0;
+  try { last = Number(sessionStorage.getItem(COOLDOWN_KEY)) || 0; } catch (e) { /* 无存储域 */ }
+  if (Date.now() - last < COOLDOWN_MS) return false;
+  try { sessionStorage.setItem(COOLDOWN_KEY, String(Date.now())); } catch (e) { /* 无存储域 */ }
+  return true;
+}
+
 export function noteAuthRejected(source) {
   if (fired) return reseatVerdict || Promise.resolve(false);
   fired = true;
-  let last = 0;
-  try { last = Number(sessionStorage.getItem(COOLDOWN_KEY)) || 0; } catch (e) { /* 无存储域 */ }
-  if (Date.now() - last < COOLDOWN_MS) return Promise.resolve(false); // 冷却中：不横幅不 reload 不重座（防环）
-  try { sessionStorage.setItem(COOLDOWN_KEY, String(Date.now())); } catch (e) { /* 无存储域 */ }
+  // 冷却中：不横幅不 reload 不重座（防环）。窗口与 ws.js 的 WS 腿共用一闸。
+  if (!takeReseatSlot()) return Promise.resolve(false);
   // 静默重座优先（稳定性批 2026-10-26）：true = 正在导航（自愈链接管）；否则
   // （false = 不可用 / 被拒 / 8s 封顶竞速超时）落既有可见面。竞速封顶防「重座
   // 探链黑洞时横幅永不出现」——迟到好过永不；封顶后若重座仍导航成功，后到的

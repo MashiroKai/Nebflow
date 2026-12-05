@@ -39,7 +39,8 @@ private[gateway] object WsAskHandlers:
     "askEditReject" -> handleAskEditReject,
     "askEditDismiss" -> handleAskEditDismiss,
     // 审阅期间文件被改后的「重试」：重拉盘上 + 重算 diff（零写盘，不接受/拒绝）。
-    "askEditResync" -> handleAskEditResync
+    "askEditResync" -> handleAskEditResync,
+    "askEditState" -> handleAskEditState
   )
 
   private def send(wsSend: Json => IO[Unit], payload: Json): IO[Unit] = wsSend(payload)
@@ -470,6 +471,34 @@ private[gateway] object WsAskHandlers:
    * 在列审阅态 wire 形（与 AskEditTools.reviewJson 同构；gateway 不引 tools
    * 的私有伴生，此处独立编码保持层界）。
    */
+  /**
+   * askEditState — 审阅取的**拉取腿**（预览空白修复批 2026-12-05）。
+   *
+   * 修前的取数面只有推送：`askEditApplied`（工具落盘时推）与 `askOpen` 应答里的
+   * `askState.review`。已恢复/重开的审阅页签（前端存档里 `type:"askreview"`、
+   * `absPath:null`）两者都等不到 ⇒ 页面永远空着。本帧补上应答式取数：前端按
+   * 签 id 里的 sid 直接要，服务端以 [[encodePendingReview]]（同一单源）作答。
+   *
+   * 载荷：入 `askEditState {sessionId}`；出 `{type:"askEditState", sessionId,
+   * review}`（review = 在列审阅态，无则 Json.Null —— 前端据此收签，不留空壳）。
+   * 只读面：零写盘、零绑定副作用（与 askOpen 的组装/冷却腿刻意分开）。
+   */
+  private def handleAskEditState(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: Json => IO[Unit],
+    watch: ExplorerWatchSession
+  ): IO[Unit] =
+    val raw = WsDispatch.parsedJson(text)
+    val sid = raw.hcursor.downField("sessionId").as[String].getOrElse("").trim
+    val requestId = raw.hcursor.downField("requestId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    val payload = Json.obj(
+      "type" -> "askEditState".asJson,
+      "sessionId" -> sid.asJson,
+      "review" -> encodePendingReview(sid)
+    )
+    send(wsSend, requestId.fold(payload)(rid => payload.deepMerge(Json.obj("requestId" -> rid.asJson))))
+
   private def encodePendingReview(sid: String): Json =
     nebflow.core.ask.AskEditReviews.reviewFor(sid) match
       case None => Json.Null
