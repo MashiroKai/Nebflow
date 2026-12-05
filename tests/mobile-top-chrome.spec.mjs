@@ -238,38 +238,80 @@ const SCENARIOS = [
         openFavoritesPage();
       });
       await page.waitForSelector('#canvas-fav-page', { timeout: 10000 });
-      // 条件等待「展开态已落定」（顶栏 opacity=0 且 pe=none + 搜索条已到 y=18）：
-      // 原形态固定 settle 200ms 是赌 CSS 过渡时长，负载高时读到的是中间态（门禁修稳 #4022）。
-      // 超时后不吞错——下面的断言会用实测值报出具体差异。
-      await page
-        .waitForFunction(
-          () => {
-            const hdr = document.querySelector('#canvas-fav-page .mobile-page-header');
-            const bar = document.querySelector('#canvas-fav-page .mh-search-bar');
-            if (!hdr || !bar) return false;
-            const hs = getComputedStyle(hdr);
-            return hs.opacity === '0' && hs.pointerEvents === 'none' && Math.abs(bar.getBoundingClientRect().top - 18) <= 1;
-          },
-          undefined,
-          { timeout: 10000 },
-        )
-        .catch(() => {});
+      // 顶栏悬浮批量（作者 2026-12-05 08:25 / 11:54）：搜索从「与顶栏同一行、顶栏整条
+      // opacity 0 + pointer-events none 让位」改成「顶栏右槽开关 + 自占第二行的展开体」，
+      // 旧 `:has(.mh-search-dock:not(.mh-search-collapsed)) .mobile-page-header{opacity:0}`
+      // 规则已被本批删除。所以断言随之反转：**展开态顶栏必须保持可见可点**（作者原话
+      // 「遮挡到返回按钮和收藏胶囊」），展开体不得与顶栏相交，滚动也不自动收起
+      //（收起只由开关钮/Esc 触发，且收起即清查询）。
+      // 起始态 = 收起：零高 + visibility hidden（不可点、不进 tab 序）。
+      await page.waitForFunction(
+        () => {
+          const row = document.querySelector('#canvas-fav-page .cfp-search-row');
+          if (!row || row.classList.contains('is-open')) return false;
+          return row.getBoundingClientRect().height === 0 && getComputedStyle(row).visibility === 'hidden';
+        },
+        null,
+        { timeout: 10000 },
+      );
+      await page.click('#canvas-fav-page .cfp-search-btn');
+      await page.waitForFunction(
+        () => {
+          const row = document.querySelector('#canvas-fav-page .cfp-search-row');
+          return !!row && row.classList.contains('is-open') && row.getBoundingClientRect().height > 10;
+        },
+        null,
+        { timeout: 10000 },
+      );
       const expanded = await page.evaluate(() => {
         const hdr = document.querySelector('#canvas-fav-page .mobile-page-header');
-        const bar = document.querySelector('#canvas-fav-page .mh-search-bar');
+        const row = document.querySelector('#canvas-fav-page .cfp-search-row');
+        const btn = document.querySelector('#canvas-fav-page .cfp-search-btn');
+        const hitOf = (sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return false;
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return !!hit && (hit === el || el.contains(hit));
+        };
+        // 页名胶囊是**非交互**的标题件（自身零指针），所以「没被搜索行压住」按
+        // 几何 + 该点命中的不是搜索行来判，不要求命中它自己。
+        const capsuleCovered = (() => {
+          const el = document.querySelector('#canvas-fav-page .mobile-panel-capsule');
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return 'zero-size';
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          const row = document.querySelector('#canvas-fav-page .cfp-search-row');
+          if (hit && row && (hit === row || row.contains(hit))) return 'covered-by-search-row';
+          return false;
+        })();
         const hs = hdr ? getComputedStyle(hdr) : null;
-        const br = bar ? bar.getBoundingClientRect() : null;
+        const hr = hdr?.getBoundingClientRect();
+        const rr = row?.getBoundingClientRect();
         return {
           hdrOpacity: hs?.opacity,
-          hdrPe: hs?.pointerEvents,
-          barTop: br ? +br.top.toFixed(1) : null,
+          // 顶栏带本身是「零指针容器」（指针在内部悬浮件上），所以可交互性按
+          // 返回键 / 页名胶囊的真实命中来验——那正是作者报障的那两件。
+          backHit: hitOf('#canvas-fav-page .mobile-back-btn'),
+          capsuleCovered,
+          btnExpanded: btn?.getAttribute('aria-expanded'),
+          hdrBottom: hr ? +hr.bottom.toFixed(1) : null,
+          rowTop: rr ? +rr.top.toFixed(1) : null,
         };
       });
-      if (expanded.hdrOpacity !== '0' || expanded.hdrPe !== 'none') {
-        throw new Error(`展开态顶栏应淡出且不可交互，实测 opacity=${expanded.hdrOpacity} pe=${expanded.hdrPe}`);
+      if (expanded.hdrOpacity !== '1') {
+        throw new Error(`展开态顶栏必须保持不透明（新契约），实测 opacity=${expanded.hdrOpacity}`);
       }
-      if (expanded.barTop === null || Math.abs(expanded.barTop - 18) > 1) {
-        throw new Error(`展开态搜索条应落在 y=18 顶带，实测 top=${expanded.barTop}`);
+      if (!expanded.backHit || expanded.capsuleCovered) {
+        throw new Error(`展开态返回键必须可命中、页名胶囊不得被搜索行压住（作者报障点），实测 back=${expanded.backHit} capsule=${expanded.capsuleCovered}`);
+      }
+      if (expanded.btnExpanded !== 'true') {
+        throw new Error(`展开后开关钮 aria-expanded 应为 true，实测 ${expanded.btnExpanded}`);
+      }
+      if (expanded.hdrBottom === null || expanded.rowTop === null || expanded.rowTop < expanded.hdrBottom - 1) {
+        throw new Error(`展开体必须自占第二行、不与顶栏相交，实测 顶栏bottom=${expanded.hdrBottom} 行top=${expanded.rowTop}`);
       }
       await page.evaluate(() => {
         document.querySelector('#canvas-fav-page .cfp-search-input')?.blur();
@@ -282,10 +324,9 @@ const SCENARIOS = [
         body.dispatchEvent(new Event('scroll', { bubbles: false }));
       });
       await page.waitForFunction(() => {
-        const dock = document.querySelector('#canvas-fav-page .mh-search-dock');
+        const row = document.querySelector('#canvas-fav-page .cfp-search-row');
         const hdr = document.querySelector('#canvas-fav-page .mobile-page-header');
-        return dock?.classList.contains('mh-search-collapsed')
-          && hdr && parseFloat(getComputedStyle(hdr).opacity) > 0.99;
+        return !!row?.classList.contains('is-open') && !!hdr && parseFloat(getComputedStyle(hdr).opacity) > 0.99;
       }, null, { timeout: 5000 });
     },
   },
