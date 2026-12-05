@@ -102,7 +102,12 @@ object DelegateCardDigest:
             title <- c.get[String]("title").toOption
             summary <- c.get[String]("summary").toOption
             if h == briefHash
-          yield (title, summary, c.get[String]("source").getOrElse("small-llm"), c.get[Long]("generatedAt").getOrElse(0L))
+          yield (
+            title,
+            summary,
+            c.get[String]("source").getOrElse("small-llm"),
+            c.get[Long]("generatedAt").getOrElse(0L)
+          )
         }
       catch case _: Exception => None
 
@@ -160,7 +165,8 @@ object DelegateCardDigest:
     timeout: FiniteDuration = DefaultTimeout
   ): IO[Json] =
     val trimmed = brief.trim
-    if trimmed.isEmpty then IO.pure(payload("none", degraded("", executor)._1, degraded("", executor)._2, "fallback", ""))
+    if trimmed.isEmpty then
+      IO.pure(payload("none", degraded("", executor)._1, degraded("", executor)._2, "fallback", ""))
     else if !enabledFromConfig() then
       val (t, s) = degraded(trimmed, executor)
       IO.pure(payload("disabled", t, s, "fallback", ""))

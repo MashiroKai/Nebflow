@@ -4,8 +4,8 @@ import cats.effect.{IO, Ref}
 import io.circe.{Json, parser}
 import io.circe.syntax.*
 import munit.{BeforeEach, CatsEffectSuite}
-import nebflow.gateway.{AccountSyncPoll, AccountSyncStore, RestApiRoutes}
-import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig}
+import nebflow.gateway.{AccountSyncPoll, AccountSyncRoutes, AccountSyncStore, RestApiRoutes}
+import nebflow.shared.{NebflowServiceConfig, ServiceLlmConfig}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.headers.Authorization
@@ -25,30 +25,27 @@ import org.typelevel.ci.CIString
  * 另加：冲突末写胜 + 双版本历史可查（设计 §6.5）、墓碑 90 天保留期外的清理读数与
  * 超期重连「墓碑优先」（设计 §6.5 判据⑤）。
  *
- * 数据根隔离：写面落到 `PathUtil.dataRoot / account-sync.json`——不换根就会改写真实
- * `~/.stand`（生产实例数据根）。故本套件全程换到临时根，结束后还原（同
- * `CanvasWriterLegacyPutSpec` 先例）。
+ * 数据根隔离：写面落到账号层根。本套件**不改进程级数据根**（`PathUtil.setDataRoot` 是
+ * 全局状态，并行套件会互相看见——既有 `CanvasWriterLegacyPutSpec` 那族就有这个面），
+ * 而是把临时根经 `AccountSyncRoutes.routes(ctx, root)` 注入；另有一条挂载面用例走整条
+ * `RestApiRoutes` 且只读（老客户端降级），不落盘。
  */
 class AccountSyncRoutesSpec extends CatsEffectSuite:
 
   private val token = "account-sync-spec-token"
-  private val originalRoot: os.Path = PathUtil.dataRoot
   private val isolatedRoot: os.Path = os.temp.dir(prefix = "account-sync-spec-")
 
-  override def beforeAll(): Unit = PathUtil.setDataRoot(isolatedRoot)
-
   override def afterAll(): Unit =
-    PathUtil.setDataRoot(originalRoot)
     try os.remove.all(isolatedRoot)
     catch case _: Throwable => ()
 
   override def beforeEach(context: BeforeEach): Unit =
-    val f = AccountSyncStore.storeFile(PathUtil.dataRoot)
+    val f = AccountSyncStore.storeFile(isolatedRoot)
     if os.exists(f) then os.remove(f)
 
   // ── 装配 ────────────────────────────────────────────────────────────────
 
-  private def api(pollSec: Option[Int] = None): HttpRoutes[IO] =
+  private def restApi(pollSec: Option[Int] = None): RestApiRoutes =
     new RestApiRoutes(
       tokenRef = Ref.unsafe[IO, String](token),
       configRef = Ref.unsafe[IO, NebflowServiceConfig](
@@ -60,7 +57,10 @@ class AccountSyncRoutesSpec extends CatsEffectSuite:
       sharedResources = null,
       sessionStore = null,
       wsRoutes = null
-    ).routes
+    )
+
+  private def api(pollSec: Option[Int] = None): HttpRoutes[IO] =
+    AccountSyncRoutes.routes(restApi(pollSec).restApiCtx, isolatedRoot)
 
   private lazy val defaultApi: HttpRoutes[IO] = api()
   private lazy val poll5Api: HttpRoutes[IO] = api(Some(5))
@@ -163,9 +163,18 @@ class AccountSyncRoutesSpec extends CatsEffectSuite:
       listed <- get(defaultApi, "/account/sync")
       listedBody <- body(listed)
       _ = assertEquals(changes(listedBody).size, 1)
-      stored <- IO.blocking(AccountSyncStore.readDoc(PathUtil.dataRoot, AccountSyncStore.accountScope()))
+      stored <- IO.blocking(AccountSyncStore.readDoc(isolatedRoot, AccountSyncStore.accountScope()))
       _ = assertEquals(stored.entries.size, 1)
     yield assertEquals(intField(firstBody, "applied"), 1)
+  }
+
+  test("挂载面：/api/account/sync 经 RestApiRoutes 装配可达（老客户端只读降级，不落盘）") {
+    for
+      resp <- get(restApi().routes, "/account/sync", syncCapable = false, device = "dev-mount")
+      j <- body(resp)
+    yield
+      assertEquals(resp.status, Status.Ok)
+      assertEquals(j.hcursor.downField("degrade").as[String].toOption, Some("local-only"))
   }
 
   // ── ② If-None-Match 命中 ⇒ 304 且响应体为空 ─────────────────────────────
@@ -280,7 +289,7 @@ class AccountSyncRoutesSpec extends CatsEffectSuite:
       _ = assertEquals(intField(payload, "kekVersion"), 3)
       _ = assertEquals(payload.hcursor.downField("ciphertext").as[String].toOption, Some("base64-ct"))
       _ = assert(payload.hcursor.downField("kek").focus.isEmpty, "kek must never come back down")
-      raw <- IO.blocking(os.read(AccountSyncStore.storeFile(PathUtil.dataRoot)))
+      raw <- IO.blocking(os.read(AccountSyncStore.storeFile(isolatedRoot)))
       _ = assert(!raw.contains("\"kek\""), s"KEK field leaked into the server store: $raw")
       _ = assert(raw.contains("kekVersion"), "kekVersion must be persisted (it is metadata, not the key)")
     yield ()
@@ -357,8 +366,7 @@ class AccountSyncRoutesSpec extends CatsEffectSuite:
       forward <- run(List("dev-a", "dev-z"))
       // 反序：清空后重放
       _ <- IO.blocking(
-        if os.exists(AccountSyncStore.storeFile(PathUtil.dataRoot)) then
-          os.remove(AccountSyncStore.storeFile(PathUtil.dataRoot))
+        if os.exists(AccountSyncStore.storeFile(isolatedRoot)) then os.remove(AccountSyncStore.storeFile(isolatedRoot))
       )
       backward <- run(List("dev-z", "dev-a"))
     yield

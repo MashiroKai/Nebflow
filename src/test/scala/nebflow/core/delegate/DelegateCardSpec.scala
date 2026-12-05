@@ -120,7 +120,8 @@ class DelegateCardSpec extends FunSuite:
 
   test("digest reply parsing keeps the 2-line protocol and falls back per line") {
     val brief = "给消息加 delegate 引用卡\n要点若干"
-    val (title, summary) = nebflow.llm.decision.DelegateCardDigest.parseReply("卡片说明\n让作者点开就能看到任务与真实状态。", brief, "nebflow")
+    val (title, summary) =
+      nebflow.llm.decision.DelegateCardDigest.parseReply("卡片说明\n让作者点开就能看到任务与真实状态。", brief, "nebflow")
     assertEquals(title, "卡片说明")
     assertEquals(summary, "让作者点开就能看到任务与真实状态。")
     val (t2, s2) = nebflow.llm.decision.DelegateCardDigest.parseReply("只有一行", brief, "nebflow")

@@ -216,8 +216,8 @@ object DelegateCard:
           }
           (taskRows(id), liveRunning, verdictIO, archivedIO)
             .mapN { (task, live, verdict, archived) => Some(cardJson(rec, task, live, verdict, archived)) }
-            // 🔴 读盘异常**不**折成 None（None 的 HTTP 语义是 404 = 记录已清理，卡片会落
-            // 「引用未能解析」——那是**撒谎**）。异常照旧冒泡 ⇒ 500 ⇒ 前端「暂时读不到」。
+        // 🔴 读盘异常**不**折成 None（None 的 HTTP 语义是 404 = 记录已清理，卡片会落
+        // 「引用未能解析」——那是**撒谎**）。异常照旧冒泡 ⇒ 500 ⇒ 前端「暂时读不到」。
       }
 
 end DelegateCard

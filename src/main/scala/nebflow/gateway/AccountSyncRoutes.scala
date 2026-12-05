@@ -152,7 +152,12 @@ private[gateway] object AccountSyncRoutes:
       "seq" -> r.seq.asJson
     )
 
-  def routes(ctx: RestApiCtx): HttpRoutes[IO] =
+  /**
+   * `root` 是账号层数据根：生产恒为 `PathUtil.dataRoot`（默认值，装配层零改动），
+   * 测试注入自己的临时根 ⇒ 套件不必改进程级数据根（`PathUtil.setDataRoot` 是全局状态，
+   * 并行套件会互相看见；[[CanvasFavoritesRoutes]] 那族改成传根即可零干涉）。
+   */
+  def routes(ctx: RestApiCtx, root: os.Path = PathUtil.dataRoot): HttpRoutes[IO] =
     import ctx.*
     HttpRoutes.of[IO] {
       case req @ GET -> Root / "account" / "sync" =>
@@ -172,7 +177,7 @@ private[gateway] object AccountSyncRoutes:
             .blocking {
               val account = AccountSyncStore.accountScope()
               val now = System.currentTimeMillis()
-              val (doc, purged) = AccountSyncStore.open(PathUtil.dataRoot, account, now)
+              val (doc, purged) = AccountSyncStore.open(root, account, now)
               (account, now, doc, purged)
             }
             .flatMap { (account, now, doc, purged) =>
@@ -255,7 +260,7 @@ private[gateway] object AccountSyncRoutes:
                   IO.blocking {
                     val account = AccountSyncStore.accountScope()
                     val now = System.currentTimeMillis()
-                    val applied = AccountSyncStore.append(PathUtil.dataRoot, account, incoming, expected, now)
+                    val applied = AccountSyncStore.append(root, account, incoming, expected, now)
                     (account, now, applied)
                   }.flatMap {
                     case (_, _, Left(current)) =>
@@ -294,7 +299,7 @@ private[gateway] object AccountSyncRoutes:
               )
             case Some(key) =>
               IO.blocking(
-                AccountSyncStore.open(PathUtil.dataRoot, AccountSyncStore.accountScope(), System.currentTimeMillis())
+                AccountSyncStore.open(root, AccountSyncStore.accountScope(), System.currentTimeMillis())
               ).flatMap { (doc, _) =>
                 doc.entries.get(key) match
                   case None =>
