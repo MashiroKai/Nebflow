@@ -2438,6 +2438,10 @@ export default {
   'canvas.favPage.open': '打开收藏页',
   'canvas.favPage.title': '收藏',
   'canvas.favPage.search': '搜索收藏',
+  // 搜索开关钮的提示/无障碍文案（作者 2026-12-05 11:54：同一颗钮的开关语义，
+  // 两态各一句，禁用「关闭」这类与页面关闭混淆的措辞）。
+  'canvas.favPage.searchBtn': '搜索',
+  'canvas.favPage.searchClose': '收起搜索',
   'canvas.favPage.empty': '还没有收藏。在文档顶部点星标即可收藏。',
   'canvas.favPage.noMatch': '没有匹配的收藏',
   'canvas.favPage.tab.note': '笔记',

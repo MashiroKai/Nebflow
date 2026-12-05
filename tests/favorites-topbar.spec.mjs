@@ -348,6 +348,88 @@ const browser = await chromium.launch();
   await ctx.close();
 }
 
+// ── 场景 1b：搜索钮语义 + 输入框清空键（作者 2026-12-05 11:54 裁定）──────────
+//   F10 右侧钮 = 开关：展/收两态都是同一颗钮、同一个放大镜图标（不得出现 ×），
+//       文案随态「搜索」/「收起搜索」，已展开只由激活态底色表达；点它=收起。
+//   F11 × 只属于输入框内部：有词才出现、只清词不收起、清空后消失、全页只有一颗。
+{
+  const { ctx, page } = await boot(browser, { width: 390, height: 844, theme: 'light' });
+  const readBtn = () => page.evaluate(() => {
+    const btn = document.querySelector('#canvas-fav-page .cfp-search-btn');
+    if (!btn) return null;
+    const cs = getComputedStyle(btn);
+    return {
+      icons: [...btn.querySelectorAll('svg')].map((s) => s.getAttribute('data-lucide')),
+      expanded: btn.getAttribute('aria-expanded'),
+      label: btn.getAttribute('aria-label'),
+      title: btn.title,
+      bg: cs.backgroundColor,
+    };
+  });
+  const closedBtn = await readBtn();
+  await openSearch(page);
+  const openBtn = await readBtn();
+  const onlyMagnifier = (b) => !!b && b.icons.length === 1 && b.icons[0] === 'search';
+  check('F10a', '右侧钮两态同一颗放大镜图标（无 ×）/ 文案随态 / 激活态有底色差', (
+    onlyMagnifier(closedBtn) && onlyMagnifier(openBtn)
+    && closedBtn.label === '搜索' && closedBtn.title === '搜索' && closedBtn.expanded === 'false'
+    && openBtn.label === '收起搜索' && openBtn.title === '收起搜索' && openBtn.expanded === 'true'
+    && openBtn.bg !== closedBtn.bg
+  ), { closedBtn, openBtn });
+
+  // ② 点它 = 收起搜索行；本页契约 = **收起即清查询**（与 F7 同一口径，前后一致）。
+  await page.fill('#canvas-fav-page .cfp-search-field input', 'doptic');
+  await page.waitForTimeout(150);
+  await page.evaluate(() => document.querySelector('#canvas-fav-page .cfp-search-btn')?.click());
+  await page.waitForTimeout(420);
+  const afterClick = await page.evaluate(() => {
+    const pageEl = document.querySelector('#canvas-fav-page');
+    const row = pageEl.querySelector('.cfp-search-row');
+    const input = pageEl.querySelector('.cfp-search-field input');
+    return {
+      rowOpen: row.classList.contains('is-open'),
+      rowH: row.getBoundingClientRect().height,
+      value: input.value,
+      rows: pageEl.querySelectorAll('.cfp-row').length,
+      label: pageEl.querySelector('.cfp-search-btn')?.getAttribute('aria-label'),
+    };
+  });
+  check('F10b', '点右侧钮 ⇒ 搜索行收起（零高）且查询按契约清空（列表复原）', (
+    !afterClick.rowOpen && afterClick.rowH === 0 && afterClick.value === ''
+    && afterClick.rows === 3 && afterClick.label === '搜索'
+  ), afterClick);
+
+  // ③ 输入框内的清空键：有词出现 / 只清词不收起 / 清空后消失 / 全页唯一。
+  await openSearch(page);
+  await page.fill('#canvas-fav-page .cfp-search-field input', 'doptic');
+  await page.waitForTimeout(150);
+  const withText = await page.evaluate(() => {
+    const pageEl = document.querySelector('#canvas-fav-page');
+    const clears = [...pageEl.querySelectorAll('.sf-field-clear, .mh-search-clear')];
+    const vis = clears.filter((el) => el.getBoundingClientRect().width > 0);
+    return { total: clears.length, visible: vis.length, rows: pageEl.querySelectorAll('.cfp-row').length };
+  });
+  await page.evaluate(() => document.querySelector('#canvas-fav-page .sf-field-clear')?.click());
+  await page.waitForTimeout(200);
+  const afterClear = await page.evaluate(() => {
+    const pageEl = document.querySelector('#canvas-fav-page');
+    const row = pageEl.querySelector('.cfp-search-row');
+    const input = pageEl.querySelector('.cfp-search-field input');
+    const clear = pageEl.querySelector('.sf-field-clear');
+    return {
+      value: input.value,
+      stillOpen: row.classList.contains('is-open') && row.getBoundingClientRect().height > 0,
+      clearVisible: !!clear && clear.getBoundingClientRect().width > 0,
+      rows: pageEl.querySelectorAll('.cfp-row').length,
+    };
+  });
+  check('F11', '输入框内清空键：有词才出现（全页唯一）/ 清词不收起 / 清空后消失', (
+    withText.total === 1 && withText.visible === 1 && withText.rows === 1
+    && afterClear.value === '' && afterClear.stillOpen && !afterClear.clearVisible && afterClear.rows === 3
+  ), { withText, afterClear });
+  await ctx.close();
+}
+
 // ── 场景 2：390×844 深色（截图 + F2 复读）────────────────────────────────
 {
   const { ctx, page } = await boot(browser, { width: 390, height: 844, theme: 'dark' });

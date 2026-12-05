@@ -174,9 +174,13 @@ body.mobile-layer .mobile-panel-actions .cfp-search-btn {
   pointer-events: auto;
   color: var(--color-frame-text-bright, var(--color-frame-text));
 }
-.cfp-search-btn .cfp-search-btn-off { display: none; }
-.cfp-search-btn[aria-expanded="true"] .cfp-search-btn-on { display: none; }
-.cfp-search-btn[aria-expanded="true"] .cfp-search-btn-off { display: block; }
+/* 展开态 = 同一颗钮 + **同一个放大镜图标**；「已展开」只由激活态底色表达，
+   不做 镜/叉 图标切换（作者 2026-12-05 11:54：顶栏右侧的叉号意义不明确 ⇒ 撤销）。
+   × 只属于搜索输入框内的清空键（.sf-field-clear，有词才出现）。 */
+.cfp-search-btn[aria-expanded="true"] {
+  background: var(--cv-hover-bg, var(--glass-control-bg-hover));
+  color: var(--color-text-bright, var(--color-text));
+}
 /* 第二行：收起/展开两态都只翻 `.is-open`（JS 单点 setSearchOpen）。 */
 .cfp-search-row {
   height: 0;

@@ -133,21 +133,27 @@ function buildPage(onClose, onOpened, opts = {}) {
   page.setAttribute('aria-label', t('canvas.favPage.title'));
 
   // 搜索钮 = 顶栏右动作槽的唯一成员（共享 .g2-fab 圆钮族：材质/描边/48 档/按压
-  // 与返回钮同源，零私有几何）。它是第二行搜索行的唤出/收回钮。
+  // 与返回钮同源，零私有几何）。语义 = 搜索开关：**同一颗钮、同一个放大镜图标**
+  // 展/收两态都用（作者 2026-12-05 11:54：右侧那颗叉号意义不明 ⇒ 展开态不换图标，
+  // 只用激活态底色表达「已展开」）；× 只属于输入框内部的清空键。
   const SEARCH_ROW_ID = 'cfp-search-row';
   const searchBtn = document.createElement('button');
   searchBtn.type = 'button';
   searchBtn.className = 'cfp-search-btn g2-fab';
-  searchBtn.title = t('canvas.favPage.search');
-  searchBtn.setAttribute('aria-label', t('canvas.favPage.search'));
   searchBtn.setAttribute('aria-expanded', 'false');
   searchBtn.setAttribute('aria-controls', SEARCH_ROW_ID);
-  for (const [name, cls] of [['search', 'cfp-search-btn-on'], ['x', 'cfp-search-btn-off']]) {
+  { // 唯一图标（放大镜）；两态共用，不做 叉/镜 图标切换。
     const ic = document.createElement('i');
-    ic.setAttribute('data-lucide', name);
+    ic.setAttribute('data-lucide', 'search');
     ic.setAttribute('aria-hidden', 'true');
-    ic.classList.add(cls);
     searchBtn.appendChild(ic);
+  }
+  /** 提示/无障碍文案随态：未展开「搜索」，已展开「收起搜索」（同一颗钮的开关语义）。 */
+  function paintSearchBtnLabel(open) {
+    const label = t(open ? 'canvas.favPage.searchClose' : 'canvas.favPage.searchBtn');
+    searchBtn.title = label;
+    searchBtn.setAttribute('aria-label', label);
+    searchBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
 
   // 顶栏 = 共享悬浮胶囊壳（panel-header-single-source 闸；作者 23:47 标准参照
@@ -191,12 +197,14 @@ function buildPage(onClose, onOpened, opts = {}) {
   const state = { tab: '', query: '', shown: 0, items: [], gen: 0, searchOpen: !!opts.searchOpen };
 
   /** 搜索行开合单点（收/展两态都只翻这一个判据；CSS 见 canvasFavorites.css ②块）。
-   *  收起即清查询（否则过滤后的列表留在屏上却看不出为什么）。 */
+   *  契约（作者 2026-12-05 11:54 裁定后保持前后一致）：**收起即清查询**——否则
+   *  过滤后的列表留在屏上却看不出为什么；只想清词不收起 ⇒ 用输入框内的清空键
+   *  （`.sf-field-clear`，有词才出现、清词不收起）。 */
   function setSearchOpen(open, { focus = true } = {}) {
     if (state.searchOpen === open) return;
     state.searchOpen = open;
     search.classList.toggle('is-open', open);
-    searchBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    paintSearchBtnLabel(open);
     if (open) {
       if (focus) requestAnimationFrame(() => input.focus({ preventScroll: true }));
       return;
@@ -220,7 +228,7 @@ function buildPage(onClose, onOpened, opts = {}) {
     setSearchOpen(false);
   });
   search.classList.toggle('is-open', state.searchOpen);
-  searchBtn.setAttribute('aria-expanded', state.searchOpen ? 'true' : 'false');
+  paintSearchBtnLabel(state.searchOpen);
 
   function paintTabs() {
     const present = presentTabs(loadFavorites());
