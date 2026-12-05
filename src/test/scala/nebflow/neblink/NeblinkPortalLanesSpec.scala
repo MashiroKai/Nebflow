@@ -244,12 +244,10 @@ class NeblinkPortalLanesSpec extends CatsEffectSuite:
     val close = PortalTunnelBridge.WsCycle.UplinkItem.RelayClose(1000, "bye")
     bridge.offerUplinkAwaitCapacity(cycle, close) // 死亡周期 + 满队列：修前这里直接死信
     for
-      _ = assertEquals(cycle.alarm.strikeCount, 0L, "控制件不进容量等待 ⇒ 不报警")
       entries <- PortalUplinkDeadLetter.pending
+      _ = assertEquals(cycle.alarm.strikeCount, 0L, "控制件不进容量等待 ⇒ 不报警")
       _ = assert(entries.isEmpty, s"控制件不落死信（它已在独立队列里排队待发）：$entries")
     yield ()
-    end for
-  end test
 
   // ── L3：控制节拍窗口 ─────────────────────────────────────────────────────
 

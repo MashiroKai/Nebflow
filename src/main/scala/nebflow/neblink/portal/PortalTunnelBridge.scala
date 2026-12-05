@@ -2111,8 +2111,7 @@ private[neblink] object PortalTunnelBridge:
     private[neblink] def nextUplinkForPump(): WsCycle.UplinkItem =
       val head = uplinkControl.peek()
       val dataPending = !uplink.isEmpty
-      if head != null && (!dataPending || !head.isInstanceOf[WsCycle.UplinkItem.RelayClose]) then
-        uplinkControl.poll()
+      if head != null && (!dataPending || !head.isInstanceOf[WsCycle.UplinkItem.RelayClose]) then uplinkControl.poll()
       else
         val data = uplink.poll()
         if data != null then data
