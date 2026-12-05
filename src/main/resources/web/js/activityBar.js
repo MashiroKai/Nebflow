@@ -35,6 +35,9 @@ import { agentAvatarDataUrl, onAgentAvatarChange } from './agentProfile.js';
 // 无环：该模块是叶子（只依 neblink/friendsApi/utils/i18n/brand/mobile-popSheet）。
 import { openSettingsAvatarPicker, openProfileFace } from './settingsIdentity.js';
 import { t } from './i18n.js';
+// 好友入口闸的编译期缺省读数（release marker vs. dev config chain）——入口可见性
+// 与判定解耦修复批从这里取「判定未到时怎么渲染」，不另立第二份名单。
+import { friendsEnabled } from './featureFlags.js';
 import { key } from './branding.js';
 // 账号菜单壳（contextMenu.js `showPopupMenu`）随 2026-11-26 作者令退役：已登录态
 // 直接进个人资料面、退出登录键撤除 ⇒ 本模块不再引用该组件。
@@ -305,20 +308,19 @@ function initSidePanels() {
   // 待办不占单独侧边栏空间——入口 = 消息列表顶部「待办事项」行，内页 =
   // #todo-page（scheduled-task.js 渲染核）。
   // Friends gating — single decision point: js/featureFlags.js friendsEnabled()
-  // (release marker vs. dev config chain). Detach the Messages/Contacts entries
-  // now; main.js calls enableFriendPanels() once the first configData latches
-  // the flag on. Default is ON / unsealed (author ruling 2026-09-14).
-  detachFriendEntries();
+  // (release marker vs. dev config chain). Entry visibility is DERIVED from the
+  // gate snapshot (syncFriendEntries), never a one-shot side effect here: the
+  // first configData frame may have landed before this run (main.js handler) or
+  // may land after it — both orders converge on the same bar. Default is ON /
+  // unsealed (author ruling 2026-09-14).
+  syncFriendEntries();
   // Restore the persisted panel; unregistered ids fall back to files.
   const stored = localStorage.getItem(LS_PANEL);
   activePanelId = stored && sidePanels.has(stored) ? stored : 'files';
   // 远程轻量档：侧栏是「按需展开」的容器。展开态落在本档未提供的面板（文件/会话）
   // 上时默认收起 —— 对话区照旧占满，点消息/联系人/收藏才展开对应面板。档位读数归
   // deviceTier（本模块不自己判来源），侧栏状态归本模块（deviceTier 不碰这个面）。
-  if (getDeviceTier() === 'remote-lite') {
-    const current = sidePanels.get(activePanelId);
-    if (!current || !isPanelOffered(current)) document.body.classList.add('sidebar-collapsed');
-  }
+  collapseIfLandingUnusable();
   // Classes were already restored pre-paint by the inline script; this
   // re-sync is authoritative for the runtime (aria-pressed included).
   syncPanelDom();
@@ -357,14 +359,41 @@ function bridgeExplorerTitle() {
 // flag lives in the existing server config channel — nebflow.json key
 // "features": { "friends": true } reaches the frontend verbatim via WS
 // configData → state.parsedConfig (see featureFlags.js). Gating = DOM
-// removal, not CSS hiding: the Messages/Contacts buttons + panels are
-// detached at boot; enableFriendPanels() re-attaches + registers them when
-// the flag is on. Decision latches once per boot (main.js); a config edit
-// takes effect on reload.
+// removal, not CSS hiding. Decision latches once per boot (main.js); a config
+// edit takes effect on reload.
+//
+// 🔴 入口加载竞态修复批（2026-12-05，作者归本批）：修前本模块有两个各自的
+// 一次性副作用 —— initActivityBar 里无条件 detachFriendEntries()、首帧上
+// enableFriendPanels() 回挂；两者谁先跑决定产物。帧早于挂载时回挂腿在
+// `!friendEntryNodes`（此刻还没摘过、引用仍是 null）处早退，随后挂载腿把入口
+// 摘掉 ⇒ 消息/联系人两颗入口永久消失（活动条四颗变两颗、不恢复），而这与
+// 「先渲染后补状态」的正常语义毫无关系。
+// 现形态：入口可见性 = **判定快照的纯函数**（syncFriendEntries，幂等）；
+// `enableFriendPanels(<判定>)` 只记判定并（若已挂载）立刻落，init 时按快照落
+// —— 任何到达顺序（帧先/帧后/不来）都收敛到同一根活动条，机制是「判定可重放
+// + 挂载与数据解耦」，不是延时。
+/** 入口四件套（摘除后由本模块持有；回挂用同一批节点，不重新查 DOM）。 */
 /** @type {{msgsBtn: HTMLElement, contactsBtn: HTMLElement, msgsPanel: HTMLElement, contactsPanel: HTMLElement} | null} */
 let friendEntryNodes = null;
+/** 当前 DOM 实况：入口是否已被摘除（幂等重述的闸，避免重复插/删）。 */
+let friendEntriesDetached = false;
+/** 判定快照：null = 首帧 configData 未到；true/false = main.js 已落判定。 */
+/** @type {boolean | null} */
+let friendGateDecision = null;
 
-/** Detach the gated friend entries from the DOM (default-off boot posture).
+/** 取入口四件套（首次从 DOM 收；摘除后 DOM 查询已拿不到，故只在首取时查）。 */
+function friendEntries() {
+  if (friendEntryNodes) return friendEntryNodes;
+  const msgsBtn = document.getElementById('messages-btn');
+  const contactsBtn = document.getElementById('contacts-btn');
+  const msgsPanel = document.getElementById('panel-messages');
+  const contactsPanel = document.getElementById('panel-contacts');
+  if (!msgsBtn || !contactsBtn || !msgsPanel || !contactsPanel) return null;
+  friendEntryNodes = { msgsBtn, contactsBtn, msgsPanel, contactsPanel };
+  return friendEntryNodes;
+}
+
+/** Detach the gated friend entries from the DOM (judged-off posture).
  *
  *  friendseal batch (2026-09-25, author ruling ④): the social-cards entry is
  *  a social-channel CONFIG panel ("Phone access") — it is NOT part of the
@@ -372,36 +401,51 @@ let friendEntryNodes = null;
  *  recommendation was voided). The button stays mounted in its static
  *  index.html slot (directly below the contacts entry, before the spacer)
  *  and stays functional in every flag state; socialPanel.js keeps zero diff.
- *  enableFriendPanels() re-attaches the friend entries BEFORE the social
+ *  mountFriendEntries() re-attaches the friend entries BEFORE the social
  *  button when it exists, so the W1 order (contacts stays the social entry's
  *  previous sibling) holds in both states. */
 function detachFriendEntries() {
-  const msgsBtn = document.getElementById('messages-btn');
-  const contactsBtn = document.getElementById('contacts-btn');
-  const msgsPanel = document.getElementById('panel-messages');
-  const contactsPanel = document.getElementById('panel-contacts');
-  if (!msgsBtn || !contactsBtn || !msgsPanel || !contactsPanel) return;
-  friendEntryNodes = { msgsBtn, contactsBtn, msgsPanel, contactsPanel };
-  for (const el of [msgsBtn, contactsBtn, msgsPanel, contactsPanel]) el.remove();
+  const nodes = friendEntries();
+  if (!nodes || friendEntriesDetached) return;
+  friendEntriesDetached = true;
+  for (const el of [nodes.msgsBtn, nodes.contactsBtn, nodes.msgsPanel, nodes.contactsPanel]) el.remove();
+  // 摘掉的面板若正是当前落点，落点必须回到仍在场的面板 —— 否则「文件」点不动
+  // （activePanelId 指向一个已不在 DOM 的面板，setSideBarCollapsed 会留空栏）。
+  if (activePanelId === 'messages' || activePanelId === 'contacts') {
+    activePanelId = 'files';
+    localStorage.setItem(LS_PANEL, activePanelId);
+    syncPanelDom();
+    collapseIfLandingUnusable();
+  }
 }
 
 /**
- * Re-attach + register the gated friend entries (flag confirmed on).
- * Idempotent — a no-op once the entries are back in the DOM.
+ * Mount + register the gated friend entries (judged on) — idempotent: it only
+ * touches the DOM on the detached → mounted transition, then re-states the
+ * registry every time (so a call after initActivityBar's own pass is a no-op
+ * on the DOM and still lands the registry/pressed state).
  */
-export function enableFriendPanels() {
-  if (!friendEntryNodes) return;
-  const { msgsBtn, contactsBtn, msgsPanel, contactsPanel } = friendEntryNodes;
-  friendEntryNodes = null;
-  // Re-attach in the static order: messages → contacts → social, before the
-  // spacer (W1: the social entry's previous sibling stays the contacts entry).
-  // friendseal (2026-09-25 ④): the social button is no longer detached with
-  // the friend gate — it is already in the DOM, so anchor on it when present
-  // (inserting before the spacer alone would land the friend entries AFTER
-  // the social entry and silently reorder the bar).
-  const socialBtn = document.getElementById('social-btn');
-  (socialBtn ?? document.querySelector('#activity-bar .activity-spacer'))?.before(msgsBtn, contactsBtn);
-  document.getElementById('sidebar-panel')?.append(msgsPanel, contactsPanel);
+function mountFriendEntries() {
+  const nodes = friendEntries();
+  if (!nodes) return;
+  if (friendEntriesDetached) {
+    friendEntriesDetached = false;
+    // Re-attach in the static order: messages → contacts → social, before the
+    // spacer (W1: the social entry's previous sibling stays the contacts entry).
+    // friendseal (2026-09-25 ④): the social button is no longer detached with
+    // the friend gate — it is already in the DOM, so anchor on it when present
+    // (inserting before the spacer alone would land the friend entries AFTER
+    // the social entry and silently reorder the bar).
+    const socialBtn = document.getElementById('social-btn');
+    (socialBtn ?? document.querySelector('#activity-bar .activity-spacer'))?.before(nodes.msgsBtn, nodes.contactsBtn);
+    document.getElementById('sidebar-panel')?.append(nodes.msgsPanel, nodes.contactsPanel);
+    // The buttons were detached before initActivityBar's createIconsIn pass —
+    // convert their <i data-lucide> placeholders now.
+    if (typeof lucide !== 'undefined') {
+      createIconsIn(nodes.msgsBtn);
+      createIconsIn(nodes.contactsBtn);
+    }
+  }
   registerSidePanel({
     id: 'messages',
     buttonId: 'messages-btn',
@@ -414,16 +458,52 @@ export function enableFriendPanels() {
     panelId: 'panel-contacts',
     i18nKey: 'activity.contacts',
   });
-  // The buttons were detached before initActivityBar's createIconsIn pass —
-  // convert their <i data-lucide> placeholders now.
-  if (typeof lucide !== 'undefined') {
-    createIconsIn(msgsBtn);
-    createIconsIn(contactsBtn);
-  }
   // Honor the persisted active panel now that the registry knows these ids.
   const stored = localStorage.getItem(LS_PANEL);
   if (stored && sidePanels.has(stored)) activePanelId = stored;
   syncPanelDom();
+}
+
+/**
+ * 远程轻量档的落点自检：展开态落在本档**未提供**的面板（文件/会话）上时收起，
+ * 不留一条空栏（本档侧栏是按需展开的容器，档位读数归 deviceTier）。两个调用点
+ * 共用同一条规则：initActivityBar 的落点恢复，以及判定为关时摘入口导致的落点
+ * 迁移（摘掉的面板恰是当前落点）。
+ */
+function collapseIfLandingUnusable() {
+  if (getDeviceTier() !== 'remote-lite') return;
+  const current = sidePanels.get(activePanelId);
+  if (!current || !isPanelOffered(current)) document.body.classList.add('sidebar-collapsed');
+}
+
+/**
+ * 好友入口闸的判定落点（main.js 首帧 configData 单点调用的唯一写入面）。
+ *
+ * 可重放：判定快照先记下来，挂载腿还没跑（initActivityBar 未执行）也**不会丢**
+ * —— init 时的 syncFriendEntries() 用同一份快照落。判定本身仍是一 boot 一次
+ * （main.js 的 latch）：本函数不引入热切换。
+ *
+ * 无参调用 = 「判定为开」= 修前那份「回挂 + 注册」的语义（既有调用点
+ * favorites/sidebar-top 系 spec 按这个口径用）。
+ * @param {boolean} [enabled]
+ */
+export function enableFriendPanels(enabled = true) {
+  friendGateDecision = enabled !== false;
+  if (initialized) syncFriendEntries();
+}
+
+/**
+ * 按当前判定快照幂等重述入口可见性（initActivityBar 与判定到达共用这一处，
+ * 因此两种到达顺序不可能落到不同的活动条）。
+ *
+ * 判定未到（首帧 configData 尚未来）= 按编译期缺省落：featureFlags 的
+ * friendsEnabled() 在 dev 树是「缺席即开放」、在 --strip-friends 产物里是常量
+ * false ⇒ 个别实例的封存产物仍然一启动就是两颗，只有显式判定才会摘。
+ */
+function syncFriendEntries() {
+  const on = friendGateDecision ?? friendsEnabled();
+  if (on) mountFriendEntries();
+  else detachFriendEntries();
 }
 
 /**
