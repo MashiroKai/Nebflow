@@ -278,8 +278,10 @@ test('①② 分家渲染 + 待办入口收敛：提醒面纯自动任务（徽�
   expect(autoRows.join('\n')).toContain('已过点的自动任务');
   expect(autoRows.join('\n')).not.toContain('人建待办甲');
   expect(autoRows.join('\n')).not.toContain('已到期的人建待办');
-  // 小节头 = 「全部自动任务」+ 计数 2（自动任务面板现行口径）。
-  await expect(page.locator('#reminder-panel .v2-auto-shell .v2-sec-label')).toContainText('全部自动任务');
+  // 小节头 = 自动任务面板现行口径的标签 + 计数（自动任务批 5f861d9de Slice 1 把
+  // daemon 卡片并进本面板时，标签由「全部自动任务」改为「定时与事件触发」，
+  // 见 todoV2Panel.js:377；对着已不存在的旧文案断言才是错的，故对齐真实渲染）。
+  await expect(page.locator('#reminder-panel .v2-auto-shell .v2-sec-label')).toContainText('定时与事件触发');
   await expect(page.locator('#reminder-btn .reminder-badge')).toHaveText('1');
   await page.screenshot({ path: join(SHOT_DIR, '01-reminder-face-scheduled-only.png') });
 
