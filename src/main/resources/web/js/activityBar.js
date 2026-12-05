@@ -19,6 +19,8 @@
 // stays visible when the sidebar is collapsed.
 
 import { openSettingsPanel, closeSettingsPanel, isSettingsPanelActive } from './sidebar.js';
+// 远程轻量档的「侧栏按需展开」判据（档位读数单源在 deviceTier；本模块只读不问来源）。
+import { getDeviceTier } from './deviceTier.js';
 // 登录架构批（2026-12-02）C1/C2/C7：startPkceLogin / pollPkceState / cancelPkceFlow /
 // LOCAL_FILE_CODES / openEndSessionHandoff / classifyLoginFailureCode / loginFailureText
 // 已随控制台登录卡整段退役 —— 本模块的登录入口只剩「跳官网个人主页」。
@@ -310,6 +312,13 @@ function initSidePanels() {
   // Restore the persisted panel; unregistered ids fall back to files.
   const stored = localStorage.getItem(LS_PANEL);
   activePanelId = stored && sidePanels.has(stored) ? stored : 'files';
+  // 远程轻量档：侧栏是「按需展开」的容器。展开态落在本档未提供的面板（文件/会话）
+  // 上时默认收起 —— 对话区照旧占满，点消息/联系人/收藏才展开对应面板。档位读数归
+  // deviceTier（本模块不自己判来源），侧栏状态归本模块（deviceTier 不碰这个面）。
+  if (getDeviceTier() === 'remote-lite') {
+    const current = sidePanels.get(activePanelId);
+    if (!current || !isPanelOffered(current)) document.body.classList.add('sidebar-collapsed');
+  }
   // Classes were already restored pre-paint by the inline script; this
   // re-sync is authoritative for the runtime (aria-pressed included).
   syncPanelDom();

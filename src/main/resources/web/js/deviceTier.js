@@ -21,8 +21,6 @@ let currentTier = 'local';
 /** @type {string} */
 let currentLnaState = 'unknown';
 let initialized = false;
-/** remote-lite 的「侧栏默认收起」只对本页面装载的首个档位判定生效一次。 */
-let remoteLiteBootCollapsed = false;
 
 function isMobileViewport() {
   if (typeof window === 'undefined' || !window.matchMedia) return false;
@@ -138,18 +136,12 @@ export function applyDeviceTierDom() {
     setElementHidden(document.getElementById(id), hideHeavyFeatures);
   }
 
-  // remote-lite 桌面端：侧栏**不隐藏**，改为「按需展开」——落在重面板（文件/会话）上时
-  // 默认收起让对话区占满，消息/联系人/收藏这些轻入口点开时才展开对应面板（面板要能
-  // 看见才算「点得开」，作者 2026-12-05 13:29：「怎么我从其他电脑设备上访问控制台，
-  // 这几个按钮都点不开了」——旧的整栏 display:none 把四颗入口变成了死链）。
-  // 展开侧栏时「不落在被隐藏的面板上」由 activityBar.setSideBarCollapsed 兜住。
-  // 只判定本次页面装载的首个档位：LNA 权限变化等重入不得收走用户刚展开的面板。
-  if (currentTier === 'remote-lite' && !remoteLiteBootCollapsed) {
-    remoteLiteBootCollapsed = true;
-    const activePanel = document.querySelector('#sidebar-panel .panel.active');
-    const onHeavyPanel = !activePanel || HIDDEN_PANEL_IDS.includes(activePanel.id);
-    if (onHeavyPanel) document.body.classList.add('sidebar-collapsed');
-  }
+  // remote-lite 桌面端：侧栏**不隐藏**（split.css 摘掉了那条整栏 display:none），
+  // 改为「按需展开」——落在重面板（文件/会话）上时默认收起让对话区占满，消息/联系人/
+  // 收藏这些轻入口点开时才展开对应面板（面板要能看见才算「点得开」，作者 2026-12-05
+  // 13:29：「怎么我从其他电脑设备上访问控制台，这几个按钮都点不开了」）。
+  // 🔴 侧栏状态归 activityBar（面 sidebar）所有，本档只公开档位读数：收起/展开落点
+  // 由 activityBar 的 initSidePanels / setSideBarCollapsed 按 getDeviceTier() 落。
 
   const searchAllowed = canUseChatSearch();
   root.classList.toggle('nf-hide-chat-search', !searchAllowed);
