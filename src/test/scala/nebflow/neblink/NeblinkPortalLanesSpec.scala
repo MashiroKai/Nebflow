@@ -173,13 +173,15 @@ class NeblinkPortalLanesSpec extends CatsEffectSuite:
 
   test("L2 前驱帧停摆占着单发位：控制帧不抛异常，在前驱释放后的窗口内出线"):
     val fake = new StallableWebSocket
-    // sendTimeoutSec=1 ⇒ 业务帧 1s 后判停摆（beta.4 语义：不 abort socket，帧仍在飞、
-    // 单发位仍被占）—— 生产 15s 停摆形态的压缩复刻。
-    val sender = new RelayFrameSender(fake, sendTimeoutSec = 1, pendingRetryMillis = 5)
+    // sendTimeoutSec=3 ⇒ 业务帧 3s 后判停摆（beta.4 语义：不 abort socket，帧仍在飞、
+    // 单发位仍被占）—— 生产 15s 停摆形态的压缩复刻。**必须 > 修前的 1.5s 让位预算**：
+    // 控制可等预算的生效值是 min(ControlWaitBudgetMs, sendTimeoutSec*1000)（2026-12-05
+    // 加固），压到 1s 会让控制预算先于本判据耗尽，测不出「等过旧预算不丢」。
+    val sender = new RelayFrameSender(fake, sendTimeoutSec = 3, pendingRetryMillis = 5)
     val controlFailure = new java.util.concurrent.atomic.AtomicReference[Option[Throwable]](None)
     val run =
       for
-        // ① 业务帧撞停摆：1s 后失败，但在飞 future 仍占着单发位
+        // ① 业务帧撞停摆：3s 后失败，但在飞 future 仍占着单发位
         _ <- sender.send(BulkFrame).attempt
         _ <- IO.sleep(1200.millis)
         // ② 控制帧进来：修前 drainPrevious 预算 = sendTimeoutSec*500ms 封顶 1.5s，
@@ -191,10 +193,10 @@ class NeblinkPortalLanesSpec extends CatsEffectSuite:
             IO { controlFailure.set(r.left.toOption) } *> IO.pure(r)
           }
           .start
-        _ <- IO.sleep(1200.millis) // 越过修前的 500ms 预算
+        _ <- IO.sleep(2000.millis) // 越过修前 1.5s 让位预算，且仍在生效控制预算（3s）内
         _ = assert(
           controlFailure.get.isEmpty,
-          s"控制帧在 1.2s 时不得已失败（修前 0.5s 即抛 previousStallTimeout 丢帧）：${controlFailure.get}"
+          s"控制帧在 2s 时不得已失败（修前 1.5s 让位预算一到即抛 previousStallTimeout 丢帧）：${controlFailure.get}"
         )
         // ③ 释放前驱：控制帧必须在紧随其后的窗口内出线
         _ = fake.release()

@@ -149,7 +149,10 @@ class NeblinkPortalLanesBaselineSpec extends CatsEffectSuite:
 
   test("B2（L2 红态）前驱帧停摆占着单发位：控制帧不得抛异常丢帧，须在前驱释放后出线"):
     val fake = new StallableWebSocket
-    val sender = new RelayFrameSender(fake, sendTimeoutSec = 1, pendingRetryMillis = 5)
+    // sendTimeoutSec=3：修前让位预算 = min(1500, 3*500)=1.5s（红态在 1.5s 抛丢帧），修后
+    // 生效控制预算 = min(ControlWaitBudgetMs, 3s)=3s（等过 1.5s 仍不丢）。压到 1s 会让修后
+    // 预算也只剩 1s（2026-12-05 加固的收敛面），红/绿两面都测不干净。
+    val sender = new RelayFrameSender(fake, sendTimeoutSec = 3, pendingRetryMillis = 5)
     val controlFailure = new AtomicReference[Option[Throwable]](None)
     val run =
       for
@@ -160,10 +163,10 @@ class NeblinkPortalLanesBaselineSpec extends CatsEffectSuite:
           .attempt
           .flatMap(r => IO(controlFailure.set(r.left.toOption)).as(r))
           .start
-        _ <- IO.sleep(1200.millis) // 越过修前 500ms 的让位预算（sendTimeoutSec*500ms）
+        _ <- IO.sleep(2000.millis) // 越过修前 1.5s 让位预算，且仍在修后的生效预算内
         _ = assert(
           controlFailure.get.isEmpty,
-          s"控制帧在 1.2s 时已经失败（红：1.5s 预算一到即抛 previousStallTimeout 丢拍）：${controlFailure.get}"
+          s"控制帧在 2s 时已经失败（红：1.5s 让位预算一到即抛 previousStallTimeout 丢拍）：${controlFailure.get}"
         )
         _ = fake.release()
         outcome <- fiber.join.timeout(3.seconds).attempt
