@@ -495,10 +495,15 @@ body.mobile-layer {
   --dock-inset-x: 12px;
   --dock-inset-b: 8px;
   --dock-gap: 10px;
-  /* 社交对话悬浮输入条足迹（浮层三件批 2026-11-18）：输入条本体实测高 62px
-     （内距 6/12 + 单行输入 + 1px 描边，js/messages/fmComposer.js 恒单行）。
-     消息流的末端净空 = 本值 + --mobile-dock-clearance ⇒ 滚到底时最后一条
-     正好停在输入条顶缘之上（闸 mobile-overlay-glass G2 断言本关系成立）。 */
+  /* 社交对话悬浮输入条足迹（浮层三件批 2026-11-18；末条被输入条遮挡批 2026-12-05
+     改为**测量值**供给）：滚域末端净空 = 输入条层 + --mobile-dock-clearance。
+     · 单一来源 = js/mobile/bottomChrome.js 的 watchComposerFootprint()：它把现役
+       输入条（`.fm-input-bar`）的真实高发布成 `--mobile-composer-measured`（随
+       ResizeObserver 跟新，关窗即撤）。输入条长高（附件预览 / 字号档 / 多行）净空
+       同步长高 —— 改前这里是常量 62px「输入条本体实测高」，一条附件预览就把末条
+       净空从 25.5px 压到 7.1px（390×844 实测），再多一条即相交。
+     · 62px 只保留为**测量缺席前的兜底**（首帧 / 观测器未达）：与 --mobile-dock-measured
+       的 `var(--mobile-dock-measured, var(--dock-h))` 同一兜底口径，不再是取值来源。 */
   --mobile-composer-reserve: 62px;
   /* 悬浮面板底距（心跳配置浮层仍锚输入卡上方）。 */
   --mobile-float-bottom: 92px;
@@ -644,9 +649,12 @@ body.mobile-layer .mobile-page:has(:is(.ta-fab, .ta-quick-fab, .tfl-fab-add, .re
   --mobile-fab-layer: var(--mpage-fab-clearance);
 }
 /* ② 会话页：输入条浮在 dock 之上（另一件浮件，另占一条带）⇒ 末端净空再叠
-   输入条本体高（--mobile-composer-reserve，见 L486 注）。 */
+   输入条本体高 —— 取值 = **实测** `--mobile-composer-measured`（js/mobile/bottomChrome.js
+   发布），常量只作测量缺席前的兜底（见上方 --mobile-composer-reserve 注）。
+   +2px = 与主会话 #chat 底让位同一条呼吸档（js/main.js 同一处 +2：末条完整可见
+   且不贴玻璃边）；dock 呼吸缝 --dock-gap 已含在 --mobile-dock-clearance 里，此处不再加。 */
 body.mobile-layer .mobile-page[data-page='conversation'] {
-  --mobile-composer-layer: var(--mobile-composer-reserve);
+  --mobile-composer-layer: calc(var(--mobile-composer-measured, var(--mobile-composer-reserve)) + 2px);
 }
 body.mobile-layer #mobile-dock {
   position: fixed;

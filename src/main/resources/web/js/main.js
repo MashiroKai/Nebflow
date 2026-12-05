@@ -22,6 +22,9 @@ import './component.js';
 // 做不到「点进去不出环 / Tab 进去出环」，因为浏览器对文本输入件的 :focus-visible
 // 口径恒为真。模块零副作用地只挂两个捕获期监听。
 import './focusModality.js';
+// 底部 chrome 足迹单源（末条被输入条/底导航遮挡批 2026-12-05）：#chat 的底部让位
+// 与手机页面壳的末端净空（--mobile-scroll-end 的输入条层）都读这一处的实测值。
+import { CHAT_BOTTOM_CHROME, chatBottomReserve } from './mobile/bottomChrome.js';
 
 // Branding first: correct the tab title before any other module body runs.
 initBranding();
@@ -4782,25 +4785,45 @@ initMicOrb(); // Mic orb renderer — latch-mounted (#513): boot call is a no-op
 initGlobalFileDrop(); // #303 — document-level drag & drop onto input bars
 watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿（+N 收展），桌面启动即挂（两层共用，幂等）
 
-// Keep the last chat message visible above the floating #input-area.
+// Keep the last chat message visible above the floating bottom chrome.
 // #input-area (position:absolute; bottom:0) overlays #chat and has variable
-// height (multi-line input, message queue, voice panel). All scroll code uses
-// scrollTop = scrollHeight, so we grow #chat's padding-bottom to match the
-// input area's height — then scrolling to the bottom lands the last message
-// above the input bar instead of behind it.
+// height (multi-line input, message queue, voice panel); on the mobile layer the
+// bottom dock is a SECOND floating layer under it. All scroll code uses
+// scrollTop = scrollHeight, so we grow #chat's padding-bottom to the measured
+// footprint of that chrome stack — then scrolling to the bottom lands the last
+// message above it instead of behind it.
 (() => {
   const inputArea = document.getElementById('input-area');
   const chat = document.getElementById('chat');
   if (!inputArea || !chat || !window.ResizeObserver) return;
+  // 底部 chrome 足迹单源（js/mobile/bottomChrome.js）：输入条 + 底 dock 两层取并集。
+  // 修前只量 #input-area —— dock 那层是靠输入卡的座位内距"顺带"算进来的耦合，不是
+  // 测量（层的高变更大 / 座位未就位即少算一层 ⇒ 末条落回玻璃之下）。
+  /** @type {Element[]} */
+  let observedLayers = [];
+  // 观察面 = **border box**（含 padding）：输入卡的底部座位内距就是 dock 那一层，
+  // 它变化时 content box 完全不变（实测：dock 高 54→96 ⇒ 输入卡 130→172，content
+  // box 恒 58）⇒ 默认 content-box 观察收不到通知，reserve 永远停在旧值（改前树实测
+  // 卡在 132px 不动）。border-box 观察补的正是这个盲区；老内核回落默认档。
+  const observeLayer = (el) => {
+    try { ro.observe(el, { box: 'border-box' }); } catch { ro.observe(el); }
+  };
+  const syncObservedLayers = () => {
+    for (const sel of CHAT_BOTTOM_CHROME) {
+      const el = document.querySelector(sel);
+      if (!el || observedLayers.includes(el)) continue;
+      observeLayer(el);
+      observedLayers.push(el);
+    }
+  };
   const updateChatPadding = () => {
-    // Reserve the actual overlap with #chat, not the composer's full height:
-    // on mobile/keyboard viewports their bottom edges need not coincide. The
-    // rendered rect includes safe-area padding and fractional CSS pixels.
-    // Absolutely-positioned children (voice-overlay, slash-dropdown) remain
-    // excluded because they do not contribute to the composer's border box.
-    const chatRect = chat.getBoundingClientRect();
-    const inputRect = inputArea.getBoundingClientRect();
-    const inputHeight = Math.max(0, chatRect.bottom - inputRect.top);
+    // Reserve the measured overlap of the whole bottom chrome stack with #chat, not
+    // the composer's full height: on mobile/keyboard viewports their bottom edges
+    // need not coincide. The rendered rects include safe-area padding and fractional
+    // CSS pixels. Absolutely-positioned composer children (voice-overlay,
+    // slash-dropdown) remain excluded because they do not contribute to any border box.
+    syncObservedLayers();
+    const inputHeight = chatBottomReserve(chat);
     // Read the scroll state BEFORE the write (msgfix 批 · 作者 2026-09-19 睡前令):
     // growing the reserve pushes the whole content down by the delta, so a reading
     // taken *after* the write answers "is the user still near the bottom?" with the
@@ -4810,7 +4833,7 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
     // (read → write → correct), which is what the previous batch already did right.
     const nearBottom = isNearBottom(chat);
     // +2px: minimal breathing room so the last message sits flush above the
-    // input bar without touching the glass edge.
+    // chrome without touching the glass edge.
     chat.style.setProperty('padding-bottom', `${inputHeight + 2}px`, 'important');
     // Only re-scroll if the user was already near the bottom — don't yank
     // them away from history they're reading (shared NEAR_BOTTOM_PX unit).
@@ -4821,11 +4844,12 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
     refreshScrollPill(chatViews.primary);
   };
   const ro = new ResizeObserver(updateChatPadding);
-  ro.observe(inputArea);
-  // 项 2（2026-11-23 作者令「消息被输入框挡一半」）：reserve 公式 = #chat 底边 − 输入框顶边，
+  // 项 2（2026-11-23 作者令「消息被输入框挡一半」）：reserve 公式 = #chat 底边 − chrome 上缘，
   // 两端任一移动都会改变 reserve。只观察输入框时，#chat 底边单独移动（安全区/dock/地址栏
-  // 变化）不会重算 ⇒ reserve 陈旧、末条被挡。把 #chat 自身也纳入观察。
+  // 变化）不会重算 ⇒ reserve 陈旧、末条被挡。把 #chat 自身也纳入观察；底部 chrome 各层
+  // 由 syncObservedLayers() 按清册补齐（dock 由导航层挂载 ⇒ 每轮回填一次观察）。
   ro.observe(chat);
+  syncObservedLayers();
   // A virtual keyboard / browser chrome can move the composer without changing
   // its own size, so ResizeObserver alone will not refresh the scroll reserve.
   // visualViewport also reports keyboard-driven viewport changes on mobile.
