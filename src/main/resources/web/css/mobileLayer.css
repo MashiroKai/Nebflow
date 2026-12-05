@@ -6768,11 +6768,20 @@ body.mobile-layer .bgagent-overlay .bgagent-stop-fab svg {
   height: var(--micon-sm, 20px);
 }
 /* 消息流底部让位（截断巡检批 2026-11-24，作者截图「停止钮压在 BG-LIFECYCLE 气泡文字上」）：
-   终止悬浮钮与消息流同处右下，流末端必须为它留出足迹（钮底离距 + 钮径 + 一档缝），
-   与「发起群聊」面板主体让位同一公式（令牌同源）；滚到底末条可完整读且不被钮压。 */
+   终止悬浮钮与消息流同处右下，流末端必须为它留出足迹（钮底离距 + 钮径 + 一档缝）；
+   滚到底末条可完整读且不被钮压。
+   ── 足迹改实测（同族第二报障 2026-12-05 21:01「后台智能体对话窗口底部有一大段
+   截断」）：原取值是**常量公式** `--ask-fab-bottom + --mtap-lg + --ds-space-3`
+   = 84px，而按钮只在可终止态才有盒子 —— 冻结/已停/只读态（display:none，0×0）
+   照付 84px，流末端就留一块内容吃不到的死白（实测 390×844 冻结态：末条到容器底
+   84.2px，滚到底也补不平），这正是作者看到的「一大段空白 + 内容像被切」。
+   现值 = `--bgagent-chat-reserve`（js/mobile/bottomChrome.js watchBottomReserve
+   按层实测：钮在场 = 钮上缘到流底的真实距离，缺席 = 0）+ 一档呼吸缝令牌。
+   测量缺席前的兜底为 0：该钮本身也由 JS 挂载，两者同生命周期，不存在「JS 未到而
+   钮已压住末条」的窗口（常量兜底只会把作者报的死白再带回来）。 */
 body.mobile-layer .bgagent-overlay .flow-agent-chat {
-  padding-bottom: calc(var(--ask-fab-bottom, 24px) + var(--mtap-lg, 48px) + var(--ds-space-3));
-  scroll-padding-bottom: calc(var(--ask-fab-bottom, 24px) + var(--mtap-lg, 48px) + var(--ds-space-3));
+  padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3));
+  scroll-padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3));
 }
 /* 只读 kinds（Team/Root）灰档：权限矩阵语义照旧（syncManageControls 挂 readonly）。 */
 body.mobile-layer .bgagent-overlay .bgagent-stop-fab.readonly {

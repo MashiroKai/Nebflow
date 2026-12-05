@@ -49,19 +49,100 @@ export function bottomChromeLayers(root = document) {
 }
 
 /**
+ * 后台智能体对话弹窗（`.bgagent-overlay`）的底部 chrome 层清册。
+ *
+ * 为什么它也必须走测量（作者 2026-12-05 21:01 同一几何族第二报障「后台智能体对话
+ * 窗口底部有一大段截断」）：该弹窗的手机层净空写的是**常量公式**
+ * `--ask-fab-bottom + --mtap-lg + --ds-space-3` = 84px（css/mobileLayer.css），
+ * 语义是「给右下悬浮终止钮让位」。但终止钮只在可终止态（running/thinking/tool…）
+ * 才有盒子：冻结/已停/只读态它 `display:none`、盒子 0×0 —— 常量公式照付 84px，
+ * 于是流末端永远留一块**内容吃不到的死白**（实测 390×844 冻结态：净空 84px、
+ * 末条到容器底 84.2px，滚到底也补不平）。测得的足迹随钮的在场与否自己归零/复原，
+ * 常量不会。
+ * @type {readonly string[]}
+ */
+export const BGAGENT_BOTTOM_CHROME = Object.freeze(['.bgagent-stop-fab', '#bgagent-footer']);
+
+/**
+ * 任意层清册下的「滚动容器底部让位」= 各层上缘到容器底边的**最远**距离（并集）。
+ * 零尺寸层跳过（缺席的浮件不占净空）。
+ * @param {Element} chatEl 滚动容器
+ * @param {readonly string[]} selectors 层清册（按选择器，作用域 = 该容器所在文档）
+ * @returns {number} 0 = 没有任何在场层
+ */
+export function reserveForLayers(chatEl, selectors) {
+  const bottom = chatEl.getBoundingClientRect().bottom;
+  let reserve = 0;
+  for (const selector of selectors) {
+    const el = chatEl.ownerDocument.querySelector(selector);
+    if (!el || !el.getBoundingClientRect) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.height <= 0) continue;
+    const covered = bottom - rect.top;
+    if (covered > reserve) reserve = covered;
+  }
+  return Math.max(0, reserve);
+}
+
+/**
  * #chat 需要的底部净空 = 各层上缘到 #chat 底边的**最远**距离（并集）。
  * 覆盖全部在场层 ⇒ 输入条与 dock 谁更靠上都算得到，不再依赖输入卡的座位内距。
  * @param {Element} chatEl 滚动容器（#chat）
  * @returns {number} 0 = 没有任何底部 chrome
  */
 export function chatBottomReserve(chatEl) {
-  const bottom = chatEl.getBoundingClientRect().bottom;
-  let reserve = 0;
-  for (const layer of bottomChromeLayers()) {
-    const covered = bottom - layer.top;
-    if (covered > reserve) reserve = covered;
+  return reserveForLayers(chatEl, CHAT_BOTTOM_CHROME);
+}
+
+/**
+ * 把某个滚动容器的实测让位发布成自定义属性（发布面 = 调用方指定的宿主元素，
+ * 恒为容器的祖先，CSS 侧只写 `var(--<prop>, 0px)`）。
+ * 观察面 = 容器 + 每一层（`box:'border-box'`）：浮件的显示/隐藏是盒子尺寸变化，
+ * content-box 观察看不到（与 #chat 底让位块同一条纪律）。
+ * @param {Element} chatEl 滚动容器
+ * @param {readonly string[]} selectors 层清册
+ * @param {HTMLElement} host 发布宿主（祖先元素；关窗时随 DOM 一起消失）
+ * @param {string} propName 自定义属性名
+ * @returns {() => void} 停止函数：断开观察并撤掉属性
+ */
+export function watchBottomReserve(chatEl, selectors, host, propName) {
+  /** @type {ResizeObserver|null} */
+  let ro = null;
+  /** @type {MutationObserver|null} */
+  let mo = null;
+  /** @type {Set<Element>} */
+  const observed = new Set([chatEl]);
+  const observeLayer = (el) => {
+    if (!ro || !el || observed.has(el)) return;
+    observed.add(el);
+    ro.observe(el, { box: 'border-box' });
+  };
+  const publish = () => {
+    const px = reserveForLayers(chatEl, selectors);
+    host.style.setProperty(propName, `${px.toFixed(2)}px`);
+  };
+  const sync = () => {
+    for (const selector of selectors) observeLayer(chatEl.ownerDocument.querySelector(selector));
+    publish();
+  };
+  sync();
+  if (typeof ResizeObserver === 'function') {
+    ro = new ResizeObserver(publish);
+    ro.observe(chatEl, { box: 'border-box' });
+    sync();
+    // 层节点可能在本观察器之后才挂载（管理条重建 / 浮件后到）：子表变化时补观察。
+    if (typeof MutationObserver === 'function' && chatEl.parentNode) {
+      mo = new MutationObserver(sync);
+      mo.observe(chatEl.parentNode, { childList: true, subtree: true });
+    }
   }
-  return Math.max(0, reserve);
+  return () => {
+    if (ro) ro.disconnect();
+    if (mo) mo.disconnect();
+    ro = null;
+    mo = null;
+    host.style.removeProperty(propName);
+  };
 }
 
 /**

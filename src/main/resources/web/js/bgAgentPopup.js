@@ -41,6 +41,7 @@ import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 // body.mobile-layer；返回 null = 桌面原路径）。
 import { mountBgAgentMobileChrome, closeBgAgentMobileChrome } from './bgAgentMobileChrome.js';
 import { createVirtualList, prepareMessagesForPopup, attachMarkdownExpandButtons } from './bgAgentVirtualList.js';
+import { BGAGENT_BOTTOM_CHROME, watchBottomReserve } from './mobile/bottomChrome.js';
 
 // P2-4 cycle cut（flowAgentPopup 同款先例）：showToast 动态 import 破环。净化批
 // （2026-10-09）后本文件暂零 toast 消费点（归档入口已迁 L2 抽屉）——常量在册保留
@@ -748,7 +749,21 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
       bgMobileChromeApi = mountBgAgentMobileChrome({
         overlay: popupOverlay, modal, bar, nodeSessionId, agentName, taskDescription,
       });
-      if (bgMobileChromeApi) updateFooterStatus(entry);
+      if (bgMobileChromeApi) {
+        updateFooterStatus(entry);
+        // 流末端净空批（作者 2026-12-05 21:01「后台智能体对话窗口底部有一大段截断」）：
+        // 本弹窗的底部让位此前是**常量公式**（--ask-fab-bottom + --mtap-lg +
+        // --ds-space-3 = 84px，语义 = 给右下悬浮终止钮让位）。终止钮只在可终止态
+        // 才有盒子：冻结/已停态 display:none、盒子 0×0，常量照付 84px ⇒ 流末端
+        // 永远留一块内容吃不到的死白（实测 390×844 冻结态 84.2px，滚到底也补不平）。
+        // 改为按层实测：钮在场 = 84px（视觉逐值不变），钮缺席 = 0（死白消失）。
+        // 发布面 = overlay（.flow-agent-chat 的祖先），关窗时随 DOM 一起消失，
+        // 并由 closeStepPopup 显式停表（不留陈旧读数）。
+        if (entry.stopTailReserve) entry.stopTailReserve();
+        entry.stopTailReserve = watchBottomReserve(
+          entry.container, BGAGENT_BOTTOM_CHROME, popupOverlay, '--bgagent-chat-reserve',
+        );
+      }
       setTimeout(() => {
         if (currentStepId !== nodeSessionId || !popupOverlay || !entry.view.visible) return;
         const stripHost = bgMobileChromeApi ? bgMobileChromeApi.sheetBody : modal;
@@ -837,6 +852,7 @@ export function closeStepPopup() {
     const entry = stepViews.get(currentStepId);
     if (entry) {
       if (entry.scrollTopTimer) { clearTimeout(entry.scrollTopTimer); entry.scrollTopTimer = null; }
+      if (entry.stopTailReserve) { entry.stopTailReserve(); entry.stopTailReserve = null; }
       entry.view.visible = false; // hidden — ws.js gates DOM rendering again
       // Mark the view dirty on EVERY close, so the next open runs the existing
       // refresh branch above (resetStream + clear the stale container +
@@ -870,6 +886,7 @@ export function removeStepView(sessionId) {
   const entry = stepViews.get(sessionId);
   if (entry) {
     if (entry.scrollTopTimer) { clearTimeout(entry.scrollTopTimer); entry.scrollTopTimer = null; }
+    if (entry.stopTailReserve) { entry.stopTailReserve(); entry.stopTailReserve = null; }
     delete chatViews[entry.view.id];
     // Release card iframe observers/browsing contexts BEFORE the container
     // detaches (D1, mem-diag 20260907 — same contract as P0-1 chat paths).
