@@ -22,8 +22,10 @@
 // 会话问答路径已摘除：diff 审阅不再进 askDock 气泡列（本批把 canvas-ask-
 // restricted-edit ③ 的 diff 卡整体退役）；askDock 仅把 askEdit* 帧路由到本模块。
 
-import { activeCanvasEntry, closeTab, getCanvasPanel, getTabPane, openTab, markTabUnread, refreshFileTabByPath } from './canvas.js';
-import { sendWs } from './ws.js';
+import { activeCanvasEntry, closeTab, getCanvasPanel, getTabPane, openTab, markTabUnread, refreshFileTabByPath,
+  collectSerializableTabs, setTabAbsPath } from './canvas.js';
+import { sendWs, addAskFrameSink } from './ws.js';
+import { EVENTS } from './events.js';
 import { h } from './dom.js';
 import { key } from './branding.js';
 import { esc } from './diffRender.js';
@@ -53,6 +55,84 @@ const tabIdOf = (sid) => `askreview:${sid}`;
 
 function reviewState(sid) {
   return reviews.get(sid) || null;
+}
+
+// ── 取文状态机（预览空白修复批 2026-12-05）──────────────────────────────────
+//
+// 修前实证的失效链（作者 20:05 报障「正文区全黑全空、一直加载不出来、没有错误
+// 提示」；服务端标签存档 `<dataRoot>/canvas_tabs.json` 里确有
+// `{id:"askreview:ask-6869b9f7", type:"askreview", absPath:null}`）：
+//   ① `collectSerializableTabs`（canvas.js:7020）把审阅签当普通面板签存档；
+//   ② 重载后 `restoreFromData`→`openPanelTab`（canvas.js:7232）重建的是**空
+//      pane**——`askreview` 没有任何恢复取数腿（`canvas-tab-restore` 谁来吃？
+//      本模块此前没监听）；
+//   ③ 审阅态 `reviews` 只在内存（服务端权威只随 `askOpen` 的 `askState.review`
+//      回放），已恢复的签既没有本地态、也没人去要；
+//   ④ `render()` 首行 `if (!st) return` ⇒ 什么都不画；`mountDiff` 的 `.catch`
+//      整个吞掉 ⇒ **黑屏 + 零提示 + 无重试**。
+//
+// 本批 = 一条显式取数腿 + 三态呈现（loading / error / ready）：
+//   · `askEditState {sessionId}` → 引擎 `WsAskHandlers.handleAskEditState` 回
+//     `{type:'askEditState', sessionId, review}`（review 与 askEditApplied /
+//     askState.review 同一 wire 形；无在列审阅 = null）；
+//   · 8s 无应答 ⇒ 终态错误「内容没取到：通道 8 秒无应答」+ 重试（**区分「还在取」
+//     与「已失败」**：loading 面与 error 面是两张不同的可见面，不共用一个转圈）；
+//   · 服务端答 null = 这次审阅已了结（引擎重启清零同此形）⇒ 收签，不留空壳；
+//   · 组件装载失败（`mountDiff` reject）同样落可见错误 + 重试，不再 `.catch` 吞。
+const PULL_TIMEOUT_MS = 8000;
+
+/** sid → {phase:'loading'|'error', reason:string, timer:any}. 无此键 = 取过且成功，
+ *  或从未需要取（活帧面直接 upsert 过）。 */
+const loadStates = new Map();
+
+function dropLoadState(sid) {
+  const cur = loadStates.get(sid);
+  if (cur && cur.timer) clearTimeout(cur.timer);
+  loadStates.delete(sid);
+}
+
+/** 取内容：恢复/空壳/重试三条路共用同一条腿（在途去重，`force` 只给重试）。 */
+function pullReview(sid, opts = {}) {
+  if (reviewState(sid)) { dropLoadState(sid); return; }   // 活帧已给内容，零浪费
+  const cur = loadStates.get(sid);
+  if (cur && cur.phase === 'loading' && !opts.force) return;
+  if (cur && cur.timer) clearTimeout(cur.timer);
+  const timer = setTimeout(() => {
+    const now = loadStates.get(sid);
+    if (!now || now.phase !== 'loading') return;
+    loadStates.set(sid, {
+      phase: 'error',
+      reason: tt('通道 8 秒无应答（中转或引擎未回包）', 'no reply in 8s (relay or engine silent)'),
+      timer: null,
+    });
+    render(sid);
+  }, PULL_TIMEOUT_MS);
+  loadStates.set(sid, { phase: 'loading', reason: '', timer });
+  render(sid);
+  sendWs({ type: 'askEditState', sessionId: sid });
+}
+
+/** 可见失败面：原因 + 重试（重试走同一条取数腿，不用户内跳转）。 */
+function statePane(sid, kind, reason) {
+  const box = h('div', { class: `nf-ar-state nf-ar-state-${kind}`, role: kind === 'error' ? 'alert' : 'status' });
+  if (kind === 'loading') {
+    box.appendChild(h('span', { class: 'nf-ar-state-text' }, tt('正在取内容…', 'Loading content…')));
+    return box;
+  }
+  box.appendChild(h('span', { class: 'nf-ar-state-text' },
+    tt(`内容没取到：${reason || '未知原因'}`, `Could not load content: ${reason || 'unknown reason'}`)));
+  const retry = h('button', {
+    type: 'button',
+    class: 'nf-ar-state-retry',
+    'aria-label': tt('重新取内容', 'Reload the content'),
+  }, tt('重试', 'Retry'));
+  retry.addEventListener('click', () => {
+    // 有本地态（渲染失败面）⇒ 重挂组件；无态（取数失败面）⇒ 重新取内容。
+    if (reviewState(sid)) render(sid);
+    else pullReview(sid, { force: true });
+  });
+  box.appendChild(retry);
+  return box;
 }
 
 // ── 文件页签「Diff 视角」（canvas-diff-p0 批 2026-12-01）────────────────────
@@ -271,6 +351,7 @@ function upsertFromWire(sid, r) {
     waiting: prev ? prev.waiting : null,
   };
   reviews.set(sid, next);
+  backfillTabPath(sid, next);
   return next;
 }
 
@@ -288,11 +369,24 @@ function ensureTab(sid) {
   if (!st) return null;
   const id = tabIdOf(sid);
   const title = esc(`${st.fileName || 'review'} · ${tt('审阅', 'review')}`);
+  // 引用腿修复（预览空白修复批 2026-12-05）：`refInputForTab`（canvas.js:784）
+  // 对 `!tab.absPath` 的签一律返回 null ⇒ 审阅签此前**引用不了**（作者 20:40
+  // 「也引用不了」）。审阅态自带被审文件绝对路径，建签后立刻把身份挂上
+  // （不写进 openTab 的 opts.absPath：那条路会按文件身份去重、把审阅签并进
+  // 已开的文件签，setTabAbsPath 只标身份不参与去重）。
   const entry = openTab(id, title, { type: 'askreview', closable: true, background: true });
   if (!entry) return null;
+  backfillTabPath(sid, st);
   markTabUnread(id);
   render(sid);
   return entry;
+}
+
+/** 审阅签的文件身份回填（引用/刷新腿共用；path 未知时不动）。 */
+function backfillTabPath(sid, st) {
+  const path = st && typeof st.path === 'string' ? st.path : '';
+  if (!path) return;
+  setTabAbsPath(tabIdOf(sid), path);
 }
 
 // ── 动作（WS 外发；waiting 防双发）──────────────────────────────────────────
@@ -326,12 +420,23 @@ function send(action, sid, hunkId) {
 // 按 ≥44px 改壳渲染，D6）；行号/词级/未变段折叠/视口虚拟化全部由底座承接
 // （D2/D3/D8/D9 —— 1380 行文档不再一次性进 DOM、每次接受/拒绝不再重建整棵树）。
 
-/** 整页渲染（幂等：状态变化重挂组件；组件自身按视口虚拟化）。 */
+/** 整页渲染（幂等：状态变化重挂组件；组件自身按视口虚拟化）。
+ *
+ *  预览空白修复批 2026-12-05：**没有本地审阅态也必须画东西** —— 修前这里是
+ *  `if (!st) return`，已恢复的空壳签因此永远是一片黑（作者报障原图即此面）。
+ *  现在无态 ⇒ 画 loading/error 可见面；都没取过 ⇒ 就地发起一次取数（恢复腿）。 */
 function render(sid) {
-  const st = reviewState(sid);
-  if (!st) return;
   const pane = getTabPane(tabIdOf(sid));
   if (!pane || !pane.isConnected) return;
+  const st = reviewState(sid);
+  if (!st) {
+    const ls = loadStates.get(sid);
+    pane.textContent = '';
+    if (ls && ls.phase === 'loading') pane.appendChild(statePane(sid, 'loading'));
+    else if (ls && ls.phase === 'error') pane.appendChild(statePane(sid, 'error', ls.reason));
+    else pullReview(sid);            // 从未取过（恢复的空壳签）：就地发起，零空白窗口
+    return;
+  }
   pane.textContent = '';
   const added = st.hunks.reduce((a, x) => a + (Number(x.newCount) || 0), 0);
   const removed = st.hunks.reduce((a, x) => a + (Number(x.oldCount) || 0), 0);
@@ -390,10 +495,53 @@ function render(sid) {
   }).then((api) => {
     liveApi.set(sid, api);
     api.setWaiting(waiting);   // waiting 面（防双发）：动作钮（逐块 + 全量）整组禁用
-  }).catch(() => { /* 组件装载失败：head 仍在（可见响应面），不静默炸页 */ });
+  }).catch((e) => {
+    // 修前 `.catch(() => {})`：CodeMirror 底座装载失败（分块资源取不到 / 中转丢包）
+    // ⇒ 编辑面永远空着，用户看到的就是那块黑。现在落可见错误 + 重试。
+    if (!pane.isConnected) return;
+    pane.textContent = '';
+    pane.appendChild(statePane(sid, 'error',
+      tt(`渲染组件装载失败（${(e && e.message) || 'unknown'}）`, `renderer failed to load (${(e && e.message) || 'unknown'})`)));
+  });
 }
 
 // ── 帧消费（askDock 路由进来；会话已在本页建账的前提下）────────────────────
+
+/** askEditState：取数腿应答（预览空白修复批 2026-12-05 —— 恢复/重试的**唯一**
+ *  内容来源；与 askEditApplied / askState.review 同一 wire 形）。
+ *
+ *  三种终态都写明白：有块 ⇒ 渲染原文档内联 diff；`review === null` ⇒ 服务端
+ *  没有这份审阅了（已了结 / 引擎重启清零）⇒ 收签，绝不留空壳；`error` 键 ⇒
+ *  可见失败面（原因 + 重试）。
+ */
+export function consumeEditState(msg) {
+  const sid = typeof msg.sessionId === 'string' ? msg.sessionId : '';
+  if (!sid) return;
+  if (typeof msg.error === 'string' && msg.error) {
+    const cur = loadStates.get(sid);
+    if (cur && cur.timer) clearTimeout(cur.timer);
+    loadStates.set(sid, { phase: 'error', reason: msg.error, timer: null });
+    render(sid);
+    return;
+  }
+  const r = msg.review && typeof msg.review === 'object' ? msg.review : null;
+  if (r && Array.isArray(r.hunks) && r.hunks.length) {
+    dropLoadState(sid);
+    upsertFromWire(sid, r);
+    const entry = openTab(tabIdOf(sid), esc(`${r.fileName || r.path || 'review'} · ${tt('审阅', 'review')}`),
+      { type: 'askreview', closable: true, background: true });
+    if (entry) backfillTabPath(sid, reviewState(sid));
+    render(sid);
+    syncDiffEntryGate();
+    return;
+  }
+  // 服务端权威：无在列审阅 ⇒ 这张签没有内容可看（引擎重启会清 store）⇒ 收签。
+  dropLoadState(sid);
+  reviews.delete(sid);
+  liveApi.delete(sid);
+  closeTab(tabIdOf(sid));
+  syncDiffEntryGate();
+}
 
 /** askEditApplied：直接落盘回执 → 审阅态 upsert + 呈现（文件页签 Diff 视角在场
  *  = 原地重挂该视角（不丢当前视角，方案 §六.2「不丢失当前会话上下文」）；
@@ -476,9 +624,39 @@ export function consumeAskState(msg) {
 
 let inited = false;
 
+/** 恢复腿：已存档/已恢复的审阅签一律补一次取数（预览空白修复批 2026-12-05）。
+ *  三条触发面覆盖「模块 init 早于 / 晚于标签恢复」两种时序：
+ *    · init 时就已存在的审阅签（扫描存档面）；
+ *    · 之后由 `openPanelTab` 恢复的签（canvas-tab-restore 事件，canvas.js:7245）；
+ *    · 用户切到该签（canvas-tab-switched）——补一拍，覆盖「恢复事件早于本模块」。 */
+function adoptRestoredTab(id) {
+  if (typeof id !== 'string' || !id.startsWith('askreview:')) return;
+  pullReview(id.slice('askreview:'.length));
+}
+
+function attachRestoreLeg() {
+  for (const t of collectSerializableTabs()) {
+    if (t && t.type === 'askreview') adoptRestoredTab(t.id);
+  }
+  window.addEventListener(EVENTS.CANVAS_TAB_RESTORE, (e) => {
+    const id = /** @type {any} */ (e && /** @type {any} */ (e).detail).id;
+    adoptRestoredTab(id);
+  });
+  document.addEventListener(EVENTS.CANVAS_TAB_SWITCHED, (e) => {
+    const id = /** @type {any} */ (e && /** @type {any} */ (e).detail).id;
+    if (typeof id === 'string' && id.startsWith('askreview:') && !reviewState(id.slice('askreview:'.length))) {
+      adoptRestoredTab(id);
+    }
+  });
+}
+
 export function initAskEditReview() {
   if (inited) return;
   inited = true;
+  // 取数腿应答的旁听面（askDock 的 consumeFrame 对「本页没建账的 ask 会话」直接
+  // 早退，恢复态恰恰没有会话账 ⇒ 必须走 ws.js 的多播注册面，不能挂 askDock）。
+  addAskFrameSink((msg) => { if (msg.type === 'askEditState') consumeEditState(msg); });
+  attachRestoreLeg();
 
   // 页签内动作（委托——整树重渲后监听不丢）。
   document.addEventListener('click', (e) => {
