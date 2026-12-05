@@ -2272,6 +2272,9 @@ export function deleteSession(sessionId) {
   persistMarkedUnread();
   persistPinned();
   persistDrafts();
+  // 选区解释标注（设备本地 IDB）随会话连带清理（作者新设计口径：聊天记录/ask 属
+  // 设备级本地数据；会话删除不该在本地留下再也点不开的孤儿标记）。
+  void import('./explainStore.js').then(({ purgeSession }) => purgeSession(sessionId)).catch(() => {});
   sendWs({type: 'deleteSession', sessionId});
 }
 

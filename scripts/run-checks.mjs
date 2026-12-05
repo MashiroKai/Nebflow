@@ -105,6 +105,12 @@ export const CHECKS = [
   // 主会话多选合并 Ask 现场探针（loopback mock LLM + 隔离网关；CI 安全）。
   { name: 'selection-ask-multi-live', profiles: ['static'], timeoutMs: 300_000,
     argv: [process.execPath, 'tests/selection-ask-multi-live.mjs'] },
+  // 选区解释标注持久化闸（作者令 2026-12-05 12:15「绿色下划线……我希望它持久，让我
+  // 问完之后可以一直点击查看」）：自足 mock WS（真 Chromium，桌面 + 手机深浅两档），
+  // 判据 = 关窗/刷新/重进会话后标记仍在且可点开存档、原文改动后的重定位降级、
+  // 同段二次解释合并、正文文本流与选择零回归。改前树直跑必红（负控：WEB_DIR 指改前 web）。
+  { name: 'explain-anchor-persist', profiles: ['frontend'], timeoutMs: 300_000,
+    argv: [process.execPath, 'tests/explain-anchor-persist.spec.mjs'] },
   { name: 'canvas-favorites-core', profiles: ['static'], timeoutMs: 60_000,
     argv: [process.execPath, '--test', 'tests/canvas-favorites-core.test.mjs'] },
   // 面板缺陷批（2026-11-23）防回归·静态档：失败卡服务商名读回（④）+ 标题回填契约（③⑤）。

@@ -1134,5 +1134,22 @@ body.mobile-layer .ask-user-source { flex-wrap: wrap; white-space: normal; max-w
 }
 .bubble a.nf-term.selection-explain-chip.active { text-decoration-thickness: 2px; }
 
+/* 手机档命中区（作者令 2026-12-05「点中下划线要能命中」）：**行内元素**的纵向
+   padding 不参与行盒高度计算 ⇒ 命中区加高 ~8px（14px 字 + 行高 1.5 ≈ 21px 高
+   文字盒 ⇒ 命中带 ≈ 29px，超过 20px 下限），而版面零位移：行距不变、不推挤邻行、
+   不改变正文选择/复制的文本流（芯片里仍是同一段文字）。横向不加 padding —— 那会
+   真的改变排版宽度。 */
+.bubble a.nf-term.selection-explain-chip { padding-block: 4px; }
+
+/* 无动画口令（作者令「prefers-reduced-motion 下无动画」）：标记本身不做任何过渡，
+   显式钉死，免得将来有人给它加 transition 时把这条静默弄丢。 */
+@media (prefers-reduced-motion: reduce) {
+  .bubble a.nf-term.selection-explain-chip,
+  .bubble a.nf-term.selection-explain-chip.active {
+    transition: none;
+    animation: none;
+  }
+}
+
 /* 解释弹窗（canvas 词条弹窗同族 .nf-term-tip；定位见 selectionAsk.js explainTipShow）。 */
 .nf-term-tip.selection-explain-tip { max-width: 320px; }

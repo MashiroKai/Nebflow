@@ -42,6 +42,12 @@ import { linkifyAskAnswer } from './askTermLinks.js';
 import { createAskFab, placeAskAnchor } from './askFab.js';
 // 解释弹窗 = canvas 词条弹窗本体（自定义内容形态；见 termTip.js showTermTipCustom）。
 import { showTermTipCustom, hideTermTip } from './termTip.js';
+// 标注持久化（作者令 2026-12-05 12:15「…绿色下划线……我希望它持久，让我问完之后可以
+// 一直点击查看」）：落盘层单点 = js/explainStore.js（设备本地 IDB，按会话 id 分区）。
+// 本文件只负责「把选区变成可寻址锚点 + 把锚点画回 DOM + 点击读存档」。
+import {
+  listSessionAnchors, loadSessionAnchors, isSessionLoaded, getAnchor, saveAnchor,
+} from './explainStore.js';
 
 /** @type {Map<string, {at: number}>} sid → 在飞提问（无请求号 ⇒ 每会话至多一个）。 */
 const pending = new Map();
@@ -62,7 +68,7 @@ function tt(zh, en) { return getLocale() === 'zh-CN' ? zh : en; }
 let dlg = null;
 /** 门面句柄（askPanel.js）：开/收/是否开着经它；内核实例 = face.dialog。 */
 let face = null;
-/** @type {{sid: string, fileName: string, msgs: Array<{role: string, text: string}>, stateSent: boolean, unread: boolean, busy: boolean, lastFrameAt: number}|null} */
+/** @type {{sid: string, fileName: string, msgs: Array<{role: string, text: string, cls?: string, ts?: number, pending?: boolean}>, stateSent: boolean, unread: boolean, busy: boolean, lastFrameAt: number}|null} */
 let session = null;
 
 /** 会话账（选区档只有一份：主会话 id）。stateSent=true ⇒ 无绑定帧可发。 */
@@ -85,7 +91,10 @@ function selectionFrameKind(msg) {
 
 function ensureDialog() {
   if (dlg) return dlg;
-  face = createAskPanel({ host: document.body, onClose: () => { unwrapExplainChips(); hideTermTip(); }, dialog: {
+  // 关窗语义（作者令 2026-12-05 12:15）：**不再**撤回绿色下划线 —— 关窗只收面板、
+  // 收弹窗，并把这一轮的问答写进存档（改前这里调 `unwrapExplainChips()` 把标记整个
+  // 拆掉，正是「对话窗口一关闭就消失」的唯一代码点）。
+  face = createAskPanel({ host: document.body, onClose: () => { flushActiveAnchor(); hideTermTip(); explainWrapped = []; }, dialog: {
     tt,
     panelClass: 'ask-dock selection-dock',
     placeholder: tt('针对选中的文字提问…', 'Ask about the selection…'),
@@ -138,6 +147,8 @@ export function selectionAskFrame(type, msg) {
   const frame = msg && msg.type === type ? msg : { ...(msg || {}), type };
   if (type === 'askDone' || type === 'askError') pending.delete(session.sid);
   dlg.consume(frame, session);
+  // 本轮追问的问答随流式/终态帧落存档（关窗、刷新、重进会话后同一枚标记仍可点开）。
+  syncActiveAnchor();
   return true;
 }
 
@@ -183,6 +194,8 @@ export function openSelectionAsk(snapshot, anchor, span) {
     text: tt('解释中…', 'Explaining…'),
     cls: 'selection-explain-answer',
     ts: Date.now(),
+    // 占位行不落存档（回包到达后置 false ⇒ 才算「原回答」）。
+    pending: true,
   };
   s.msgs = [
     { role: 'user', text: selectionSummary(snapshot), cls: 'selection-explain-quote', ts: Date.now() },
@@ -201,18 +214,15 @@ export function openSelectionAsk(snapshot, anchor, span) {
   d.input.style.height = 'auto';
   seatDialogForward(d, cur, anchorRect);
   try { d.input.focus(); } catch { /* 无焦点环境（后台标签页）静默 */ }
-  // 上一次的原文词条先撤回（气泡结构回到原样），再包这一次（既有腿）。
-  unwrapExplainChips();
+  // 标注锚点（持久化，2026-12-05）：先按**尚未加芯片的正文文本流**记下「哪一行 +
+  // 起止偏移 + 目标文本指纹」，再把这段文字包成绿色下划线的词条芯片。顺序不可倒 ——
+  // 芯片一旦存在，偏移量就跨节点了，锚点与原文对不上。
+  // 改前这里是 `unwrapExplainChips()`：把上一次的标记整个撤回（同一段文字第二次解释
+  // 时前一次就没了）。现在标记属于会话，统一走 `ensureAnchorChips` 幂等补齐。
   hideTermTip();
-  if (cur && cur.range) {
-    const rows = cur.multi ? coveredRows(cur.chat, cur.startRow, cur.endRow) : [cur.startRow];
-    explainWrapped = wrapSelectedText(rows, cur.range, (a) => {
-      explainPickEl = a;
-      // 正文取点击时的解释行（回包可能晚于选中；不做快照）。
-      explainTipShow(a, tt('解释', 'Explanation'), explainRow.text);
-      explainTipBody = () => explainRow.text;
-    });
-  }
+  liveExplainRow = explainRow;
+  const anch = recordAnchor(cur, sid);
+  if (anch) ensureAnchorChips(anch);
   // 解释首答（既有小模型腿，不并发、不占 /ask 会话）。
   const requestId = 'sx' + (++explainSeq) + '-' + Date.now().toString(36);
   explainPending = { requestId, row: explainRow };
@@ -237,8 +247,9 @@ export function openSelectionAsk(snapshot, anchor, span) {
  *  还原失败（芯片已被重渲/换页擦掉）⇒ 照旧按空选区收起，不抛错。 */
 export function closeSelectionAsk() {
   if (!dlg) return;
-  // 坐标必须在 face.close() 之前取：onClose 会把芯片撤回成纯文本，芯片节点离场后
-  // Range 边界就无处可指。关完再按坐标把选区重建回来（重建失败 ⇒ 空选区收起）。
+  // 坐标必须在 face.close() 之前取：onClose 之后本轮芯片集合会被清空（**芯片本身留在
+  // DOM 里 —— 关窗不再撤回标记**，2026-12-05 持久化批），芯片节点离场后 Range 边界就
+  // 无处可指。关完再按坐标把选区重建回来（重建失败 ⇒ 空选区收起）。
   const coords = captureSelectionCoords();
   face.close();
   dlg.input.value = '';
@@ -873,58 +884,434 @@ function onAnchorClick() {
 //    现在后续提问正是这一批要的东西，见 openSelectionAsk 头注）。
 // 4. 解释输出词条化：选中的原文片段渲染为 canvas 词条样式（`a.nf-term`），点击 = 展开解释。
 let explainSeq = 0;
-/** @type {{requestId: string, row: {role: string, text: string, cls?: string, ts?: number}}|null} */
+/** @type {{requestId: string, row: {role: string, text: string, cls?: string, ts?: number, pending?: boolean}}|null} */
 let explainPending = null;
 
-/** 原始气泡里被包成词条的文字（下次选区前撤回，保证气泡结构回到原样）。 */
+/** 本轮标记的芯片（关窗后芯片留在 DOM，本数组只服务「关窗时重建选区」一腿）。 */
 let explainWrapped = [];
 /** 解释弹窗（canvas 词条弹窗同族 `.nf-term-tip`；正文 = 本段解释）。 */
 let explainPickEl = null;
 /** 弹窗正文的实时源（回包到达后弹窗随之更新）。 */
 let explainTipBody = null;
+/** 本轮的解释首答行（存档尚未落定时的点击回落文本）。 */
+let liveExplainRow = null;
 
-function unwrapExplainChips() {
-  for (const a of explainWrapped) {
-    if (!a.isConnected) continue;
-    const parent = a.parentNode;
-    while (a.firstChild) parent.insertBefore(a.firstChild, a);
-    parent.removeChild(a);
-    parent.normalize();
+// ── 标注锚点（持久化；作者令 2026-12-05 12:15）──────────────────────────────
+// 锚点 = 「会话 + 行内容指纹 + 行内文本流起止偏移 + 目标文本指纹」。**不用**
+// `data-msg-id` 寻址：历史重放行的 id 每次恢复都换（msgQuote.js 头注「id 方案」：
+// h<pageIndex>-<mount4>；live 行是 c-<rand>），跨刷新/跨重进必失配 —— 这正是
+// 「存了也找不回原文」的技术原因，故寻址必须落在**内容**上。
+//
+// 点击行为（作者要「一直点击查看」）：点标记 = 打开存档问答（原问题 + 原回答 +
+// 来源时间）。不做二次选单：一段文字**多次**解释合并为**同一个标记**（见
+// recordAnchor），点击一次即按时间序展开全部条目 —— 多一层列表就多一次点击。
+//
+// 降级（本批二选一：**按上下文片段重新定位**）：行内容被编辑/重排 ⇒ 先按
+// 偏移+指纹精确命中；不中则在该行或全列按原文字串重新定位（离原行号/原偏移最近的
+// 命中优先），并在标记里记 `relocated` ⇒ 点击时提示「原文已移动，按上下文重新定位」。
+// 理由：作者要的是**能点开看**，灰标记 + 「原文已修改」会让存档再次不可达；重新
+// 定位保住可达性，且每次命中都要求字串逐字相等（哈希校验），不会指错段。文字真的
+// 没了（行被删/被裁）⇒ 不画标记，但标注仍在本会话存档里（不丢数据）。
+
+/** @type {{id: string, sid: string, ts: number, updatedTs: number, round: string,
+ *          parts: AnchorPart[], entries: AnchorEntry[]}|null} */
+let activeAnchor = null;
+let anchorSeq = 0;
+
+/**
+ * @typedef {{rowKey: string, rowIndex: number, role: string, start: number, end: number,
+ *            hash: string, sel: string, relocated?: boolean}} AnchorPart
+ * @typedef {{ts: number, kind: string, q: string, a: string, round?: string}} AnchorEntry
+ */
+
+/** 文本指纹（FNV-1a 32 位十六进制）：同步、确定性，无需 crypto 的异步腿。 */
+function hashText(s) {
+  let h = 0x811c9dc5;
+  const str = String(s || '');
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
   }
-  explainWrapped = [];
+  return h.toString(16).padStart(8, '0');
 }
 
-/** 把 range 覆盖的文字在各气泡内包成 `a.nf-term`（canvas 词条族；绿色下划线由 `a.nf-term` 承担）。 */
-function wrapSelectedText(rows, range, onPick) {
-  const sc = range.startContainer, so = range.startOffset;
-  const ec = range.endContainer, eo = range.endOffset;
+/** 气泡内「容器/偏移」→ 正文文本流偏移（与 wrapRangeInBubble 的度量同一把尺）。 */
+function flowOffsetOf(bubble, container, offset) {
+  if (!bubble || !container) return -1;
+  try {
+    const r = document.createRange();
+    r.selectNodeContents(bubble);
+    r.setEnd(/** @type {Node} */ (container), offset);
+    return String(r.toString()).length;
+  } catch { return -1; }
+}
+
+/** 行在会话列里的序号（重定位时的「离原行最近」判据）。 */
+function rowIndexOf(row) {
+  const host = row && row.parentElement;
+  return host ? Array.prototype.indexOf.call(host.children, row) : -1;
+}
+
+/** 选区跨度 → 各行的可寻址锚点（起止偏移按该行正文气泡的文本流计）。 */
+function anchorPartsOf(span) {
+  /** @type {AnchorPart[]} */
   const out = [];
+  if (!span || !span.range) return out;
+  const rows = span.multi ? coveredRows(span.chat, span.startRow, span.endRow) : [span.startRow];
   for (const row of rows) {
-    const bubble = bodyBubbleOf(row, range);
+    const bubble = bodyBubbleOf(row, span.range);
     if (!bubble) continue;
-    const w = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT);
-    /** @type {Text[]} */
-    const nodes = [];
-    let n;
-    while ((n = w.nextNode())) { if (n instanceof Text && n.textContent.trim() && range.intersectsNode(n)) nodes.push(n); }
-    for (const t of nodes) {
-      const len = t.textContent.length;
-      const s = t === sc ? so : 0;
-      const e = t === ec ? eo : len;
-      if (e <= s) continue;
-      let mid = t;
-      if (e < len) t.splitText(e);
-      if (s > 0) mid = t.splitText(s);
-      const a = document.createElement('a');
-      a.className = 'nf-term selection-explain-chip';
-      a.href = '#';
-      a.textContent = mid.textContent;
-      mid.parentNode.replaceChild(a, mid);
-      a.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); onPick(a); });
-      out.push(a);
+    const full = String(bubble.textContent || '');
+    if (!full.trim()) continue;
+    let start = 0;
+    let end = full.length;
+    if (bubble.contains(span.range.startContainer)) {
+      const at = flowOffsetOf(bubble, span.range.startContainer, span.range.startOffset);
+      if (at >= 0) start = at;
     }
+    if (bubble.contains(span.range.endContainer)) {
+      const at = flowOffsetOf(bubble, span.range.endContainer, span.range.endOffset);
+      if (at >= 0) end = Math.max(start, at);
+    }
+    if (end <= start) continue;
+    const sel = full.slice(start, end);
+    if (!sel.trim()) continue;
+    out.push({ rowKey: hashText(full), rowIndex: rowIndexOf(row), role: rowRoleOf(row), start, end, hash: hashText(sel), sel });
   }
   return out;
+}
+
+function anchorSignature(parts) {
+  return (parts || []).map((p) => `${p.rowKey}:${p.start}-${p.end}`).join('|');
+}
+
+/** 两组锚点是否落在同一行的重叠区间（同段文字二次解释 ⇒ 合并的判据）。 */
+function anchorsOverlap(a, b) {
+  for (const pa of a || []) {
+    for (const pb of b || []) {
+      if (pa.rowKey !== pb.rowKey) continue;
+      if (pa.start < pb.end && pb.start < pa.end) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 把这次选区记成锚点（不落盘 —— 落盘在问答有内容之后，见 syncActiveAnchor）。
+ * 与既有存档**同段/重叠** ⇒ 复用那条锚点的身份（同一枚标记，条目按轮次追加）。
+ * @param {any} span
+ * @param {string} sid
+ * @returns {typeof activeAnchor}
+ */
+function recordAnchor(span, sid) {
+  const parts = anchorPartsOf(span);
+  if (!parts.length) { activeAnchor = null; return null; }
+  const round = `r-${Date.now().toString(36)}-${(++anchorSeq).toString(36)}`;
+  const prior = sid
+    ? listSessionAnchors(sid).find((a) => (a.parts && anchorSignature(a.parts) === anchorSignature(parts))
+      || (a.parts && anchorsOverlap(a.parts, parts)))
+    : null;
+  if (prior) {
+    activeAnchor = { ...prior, round, updatedTs: Date.now() };
+    return activeAnchor;
+  }
+  const id = `x-${String(sid || '').slice(0, 8)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  activeAnchor = { id, sid: sid || '', ts: Date.now(), updatedTs: Date.now(), round, parts, entries: [] };
+  return activeAnchor;
+}
+
+/** 会话列里当前的全部正文行（行级顺序 = 重定位的「最近」基准）。 */
+function anchorCandidates(chat) {
+  const out = [];
+  if (!chat) return out;
+  for (const row of Array.from(chat.children)) {
+    if (!row.classList || !row.classList.contains('row')) continue;
+    const bubble = bodyBubbleOf(row, null);
+    if (!bubble) continue;
+    const text = String(bubble.textContent || '');
+    if (!text.trim()) continue;
+    out.push({ row, bubble, text, index: rowIndexOf(row) });
+  }
+  return out;
+}
+
+/**
+ * 锚点 → 当前 DOM 的落点。①行指纹+偏移精确命中；②同行内按原文字串重定位；
+ * ③全列按原文字串重定位（离原行号/原偏移最近者优先）。
+ * @returns {{bubble: Element, start: number, end: number, relocated: boolean}|null}
+ */
+function resolvePart(chat, part) {
+  if (!chat || !part) return null;
+  const sel = String(part.sel || '');
+  if (!sel) return null;
+  const cands = anchorCandidates(chat);
+  for (const c of cands) {
+    if (hashText(c.text) !== part.rowKey) continue;
+    const at = Number(part.start);
+    if (Number.isInteger(at) && at >= 0 && c.text.slice(at, at + sel.length) === sel) {
+      return { bubble: c.bubble, start: at, end: at + sel.length, relocated: false };
+    }
+    const hit = c.text.indexOf(sel);
+    if (hit >= 0) return { bubble: c.bubble, start: hit, end: hit + sel.length, relocated: true };
+  }
+  let best = null;
+  for (const c of cands) {
+    for (let hit = c.text.indexOf(sel); hit >= 0; hit = c.text.indexOf(sel, hit + 1)) {
+      const score = Math.abs(c.index - (Number(part.rowIndex) || 0)) * 1000000 + Math.abs(hit - (Number(part.start) || 0));
+      if (!best || score < best.score) best = { score, bubble: c.bubble, start: hit, end: hit + sel.length, relocated: true };
+    }
+  }
+  return best ? { bubble: best.bubble, start: best.start, end: best.end, relocated: true } : null;
+}
+
+/**
+ * 在气泡里按**文本流偏移**把 [start,end) 包成 `a.nf-term`（绿色下划线由既有
+ * `.bubble a.nf-term.selection-explain-chip` 承担；本函数零材质值）。
+ * 已在别的标记里的文本节点跳过（不嵌套 `<a>` ⇒ 点击与选择语义都不会串）。
+ */
+function wrapRangeInBubble(bubble, start, end, anchorId, partIndex, onPick, relocated) {
+  /** @type {HTMLAnchorElement[]} */
+  const out = [];
+  if (!bubble || end <= start) return out;
+  const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT);
+  /** @type {Array<{node: Text, from: number}>} */
+  const spots = [];
+  let acc = 0;
+  let n = walker.nextNode();
+  while (n) {
+    const node = /** @type {Text} */ (n);
+    const len = node.textContent ? node.textContent.length : 0;
+    const from = acc;
+    acc += len;
+    if (len && from < end && acc > start) spots.push({ node, from });
+    n = walker.nextNode();
+  }
+  for (const { node, from } of spots) {
+    if (node.parentElement && node.parentElement.closest('a.selection-explain-chip')) continue;
+    const len = node.textContent ? node.textContent.length : 0;
+    const localStart = Math.max(0, start - from);
+    const localEnd = Math.min(len, end - from);
+    if (localEnd <= localStart) continue;
+    let mid = node;
+    if (localEnd < len) node.splitText(localEnd);
+    if (localStart > 0) mid = node.splitText(localStart);
+    const a = document.createElement('a');
+    a.className = 'nf-term selection-explain-chip';
+    a.href = '#';
+    a.textContent = mid.textContent;
+    a.dataset.explainId = anchorId;
+    a.dataset.explainPart = String(partIndex);
+    if (relocated) a.dataset.explainRelocated = '1';
+    mid.parentNode.replaceChild(a, mid);
+    a.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); onPick(a); });
+    out.push(a);
+  }
+  return out;
+}
+
+/** 标记的点击行为：打开该锚点的存档问答（原问题 + 原回答 + 来源时间）。 */
+function pickHandlerFor(anchor) {
+  return (a) => { explainPickEl = a; showAnchorArchive(a, anchor); };
+}
+
+function fmtTs(ts) {
+  const d = new Date(Number(ts) || Date.now());
+  const p = (x) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 存档问答的人读形态（多条目按时间序；带来源时间与降级说明）。 */
+function archiveTextOf(anchor) {
+  const stored = getAnchor(anchor.sid, anchor.id) || anchor;
+  /** @type {AnchorEntry[]} */
+  const entries = (stored.entries || []).filter((e) => e && String(e.a || '').trim());
+  if (!entries.length) {
+    return String((liveExplainRow && liveExplainRow.text) || tt('解释中…', 'Explaining…'));
+  }
+  const parts = entries.map((e, i) => {
+    const when = fmtTs(e.ts);
+    const q = String(e.q || '').trim();
+    const head = e.kind === 'ask'
+      ? tt(`追问 ${i + 1} · ${when}`, `Follow-up ${i + 1} · ${when}`)
+      : tt(`解释 · ${when}`, `Explanation · ${when}`);
+    return (q ? `${head}\n${tt('问：', 'Q: ')}${q}\n${String(e.a).trim()}` : `${head}\n${String(e.a).trim()}`);
+  }).join('\n\n');
+  const moved = (stored.parts || []).some((p) => p && p.relocated);
+  return moved
+    ? parts + '\n\n' + tt('（原文已移动，标记按上下文重新定位）', '(The text moved — the mark was re-located from its context.)')
+    : parts;
+}
+
+function showAnchorArchive(a, anchor) {
+  const text = archiveTextOf(anchor);
+  explainTipBody = () => text;
+  explainTipShow(a, tt('解释存档', 'Explanation archive'), text);
+}
+
+/** 已在该锚点上的芯片（幂等判据：同一锚点的同一段不再包第二层）。 */
+function chipOfPart(chat, anchorId, partIndex) {
+  try {
+    return chat.querySelector(`.selection-explain-chip[data-explain-id="${CSS.escape(anchorId)}"][data-explain-part="${partIndex}"]`);
+  } catch { return null; }
+}
+
+/** 该锚点在 DOM 上的全部芯片（文档序 = 文本序）。 */
+function chipsOfAnchor(chat, anchorId) {
+  try {
+    return Array.from(chat.querySelectorAll(`.selection-explain-chip[data-explain-id="${CSS.escape(anchorId)}"]`));
+  } catch { return []; }
+}
+
+/** 幂等补齐该锚点的标记（开面板、刷新重放、重新进会话三条腿共用）。 */
+function ensureAnchorChips(anchor) {
+  const chat = document.getElementById('chat');
+  if (!chat || !anchor || !Array.isArray(anchor.parts)) return [];
+  /** @type {HTMLElement[]} */
+  const made = [];
+  let relocated = false;
+  anchor.parts.forEach((part, i) => {
+    if (chipOfPart(chat, anchor.id, i)) return;
+    const hit = resolvePart(chat, part);
+    if (!hit) return;
+    if (hit.relocated) {
+      part.start = hit.start;
+      part.end = hit.end;
+      part.hash = hashText(part.sel);
+      part.relocated = true;
+      relocated = true;
+    }
+    made.push(...wrapRangeInBubble(hit.bubble, hit.start, hit.end, anchor.id, i, pickHandlerFor(anchor),
+      hit.relocated || !!part.relocated));
+  });
+  if (made.length && relocated && (anchor.entries || []).length) void saveAnchor(anchor);
+  // 本轮芯片集合 = 该锚点在 DOM 上的**全部**芯片（含先前轮次已存在的）：关窗重建选区
+  // 依赖这集合的首尾（captureSelectionCoords），只记「新建的」会在「同段文字第二次
+  // 解释 ⇒ 合并到既有锚点」这条路径上拿到空集，于是关窗后选区散掉（顾问闸 T4a 回红点）。
+  const all = chipsOfAnchor(chat, anchor.id);
+  if (all.length) explainWrapped = all;
+  return made;
+}
+
+/** 本轮面板里已有的问答（用户提问 + 助手回答）→ 存档条目（不落「解释中…」占位）。 */
+function derivedEntries() {
+  const s = session;
+  if (!s || !Array.isArray(s.msgs)) return [];
+  /** @type {AnchorEntry[]} */
+  const out = [];
+  /** @type {AnchorEntry|null} */
+  let cur = null;
+  for (const m of s.msgs) {
+    if (!m || typeof m.text !== 'string') continue;
+    const cls = String(m.cls || '');
+    if (cls.includes('selection-explain-quote')) continue; // 「选中的是哪几条」摘要行，不是问答
+    const text = String(m.text || '').trim();
+    if (m.role === 'user') {
+      cur = { ts: Number(m.ts) || Date.now(), kind: 'ask', q: text, a: '' };
+      out.push(cur);
+      continue;
+    }
+    if (m.role !== 'ai') continue;
+    if (cls.includes('selection-explain-answer')) {
+      if (!m.pending && text) out.push({ ts: Number(m.ts) || Date.now(), kind: 'explain', q: '', a: text });
+      cur = null;
+      continue;
+    }
+    if (!cur) { cur = { ts: Number(m.ts) || Date.now(), kind: 'ask', q: '', a: '' }; out.push(cur); }
+    if (text) cur.a = text;
+  }
+  return out.filter((e) => String(e.a || '').trim());
+}
+
+/**
+ * 把本轮问答写进存档（关窗、解释回包、追问回包、刷新前都走这里，幂等）。
+ * 同一锚点第二次解释 ⇒ 条目**追加**到既有存档（`round` 标记本轮，重复调用不重复写）。
+ */
+function syncActiveAnchor() {
+  const a = activeAnchor;
+  if (!a || !a.sid) return false;
+  if (session && session.sid && session.sid !== a.sid) return false;
+  const fresh = derivedEntries();
+  if (!fresh.length) return false;
+  const stored = getAnchor(a.sid, a.id);
+  const prior = (stored && Array.isArray(stored.entries) ? stored.entries : [])
+    .filter((e) => e && e.round !== a.round);
+  const entries = [...prior, ...fresh.map((e) => ({ ...e, round: a.round }))]
+    .sort((x, y) => (x.ts || 0) - (y.ts || 0));
+  a.entries = entries;
+  a.updatedTs = Date.now();
+  void saveAnchor({ id: a.id, sid: a.sid, ts: a.ts, updatedTs: a.updatedTs, parts: a.parts, entries });
+  return true;
+}
+
+/** 关窗/回包时的存档冲刷（面板关掉也要留住这次解释 —— 作者的核心诉求）。 */
+function flushActiveAnchor() {
+  syncActiveAnchor();
+}
+
+// ── 刷新/重进会话后的重放（会话渲染完 ⇒ 标记回来）──────────────────────────
+let applyTimer = 0;
+let applying = false;
+
+function sidOfChat() {
+  return (state.getActiveView && state.getActiveView() && state.getActiveView().sessionId)
+    || state.activeSessionId || '';
+}
+
+/**
+ * 把本会话的存档标记画回 DOM（幂等：已在的跳过；缺失的按锚点解析后补画）。
+ * @param {number} retry 第几次重试（markdown 两相渲染未落定时，稍后再试）。
+ */
+function applyAnchorsNow(retry) {
+  const chat = document.getElementById('chat');
+  const sid = sidOfChat();
+  if (!chat || !sid) return;
+  if (!isSessionLoaded(sid)) { void loadSessionAnchors(sid).then(() => scheduleAnchorApply(0)); return; }
+  const anchors = listSessionAnchors(sid);
+  if (!anchors.length) return;
+  applying = true;
+  /** @type {any[]} */
+  const touched = [];
+  let missing = 0;
+  try {
+    for (const anchor of anchors) {
+      (anchor.parts || []).forEach((part, i) => {
+        if (chipOfPart(chat, anchor.id, i)) return;
+        const hit = resolvePart(chat, part);
+        if (!hit) { missing++; return; }
+        if (hit.relocated) {
+          part.start = hit.start;
+          part.end = hit.end;
+          part.hash = hashText(part.sel);
+          part.relocated = true;
+          touched.push(anchor);
+        }
+        wrapRangeInBubble(hit.bubble, hit.start, hit.end, anchor.id, i, pickHandlerFor(anchor),
+          hit.relocated || !!part.relocated);
+      });
+    }
+  } finally { applying = false; }
+  for (const a of touched) void saveAnchor(a);
+  if (missing && (retry || 0) < 4) scheduleAnchorApply((retry || 0) + 1);
+}
+
+/** 重放调度（去抖 + 有界重试；markdown 升级批未落定时不放弃也不死循环）。 */
+function scheduleAnchorApply(retry) {
+  if (applyTimer) return;
+  const delay = retry ? Math.min(3200, 400 * Math.pow(2, retry)) : 180;
+  applyTimer = setTimeout(() => { applyTimer = 0; applyAnchorsNow(retry || 0); }, delay);
+}
+
+/** 装配重放：会话列的任何重渲（历史重放/分页/换会话）都触发一次幂等补齐。 */
+function installAnchorReplay() {
+  const chat = document.getElementById('chat');
+  if (!chat) return;
+  if (typeof MutationObserver === 'function' && !chat.dataset.nfExplainObserved) {
+    chat.dataset.nfExplainObserved = '1';
+    const mo = new MutationObserver(() => { if (!applying) scheduleAnchorApply(0); });
+    mo.observe(chat, { childList: true, subtree: true, characterData: true });
+  }
+  const sid = sidOfChat();
+  if (sid) void loadSessionAnchors(sid).then(() => scheduleAnchorApply(0));
 }
 
 /** 解释弹窗：canvas 词条弹窗本体（termTip.js 自定义内容形态）。 */
@@ -942,7 +1329,13 @@ export function selectionExplainFrame(type, msg) {
   const text = type === 'selectionExplain'
     ? String(msg.text || '')
     : tt('解释失败：', 'Explain failed: ') + String(msg.message || '');
-  if (p.row) p.row.text = text;
+  if (p.row) {
+    p.row.text = text;
+    p.row.pending = false; // 占位解除 ⇒ 这一条才算「原回答」（同步进存档）
+  }
+  // 存档（作者令「问完之后可以一直点击查看」）：回包即落盘，**不等关窗** —— 关窗只
+  // 是收面板，存档已经在了（关窗路径 flushActiveAnchor 幂等再写一次）。
+  syncActiveAnchor();
   // 面板开着 ⇒ 就地换掉那一行正文（不整列重渲：重渲会吞掉正在飞的回答 spinner）。
   const node = explainNode();
   if (node) {
@@ -1008,6 +1401,13 @@ export function initSelectionAsk() {
     window.visualViewport.addEventListener('resize', onViewport);
     window.visualViewport.addEventListener('scroll', onViewport);
   }
+  // 标注重放（2026-12-05 持久化批）：会话列重渲即把存档标记画回 DOM。`#chat` 在
+  // 首屏就已存在；万一启动早于它（后台标签页/极早调用），下一拍补装。
+  installAnchorReplay();
+  if (!document.getElementById('chat')) setTimeout(installAnchorReplay, 300);
+  // 关页/切走前再冲刷一次（流式中的回答也要落盘：作者「问完之后可以一直点击查看」）。
+  window.addEventListener('pagehide', flushActiveAnchor);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushActiveAnchor(); });
 }
 
 /** 视口变动后的重锚：选区在且覆盖段还在会话列内 ⇒ 重新落位；否则收起。 */

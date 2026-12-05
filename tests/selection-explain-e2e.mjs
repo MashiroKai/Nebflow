@@ -161,14 +161,15 @@ try {
     try { await page.waitForFunction(() => window.__frames.some(f => f.type === 'selectionExplain'), null, { timeout: 15000 }); } catch {}
     const sent = await page.evaluate(() => window.__sent.map(f => f.type));
     const frameType = await page.evaluate(() => (window.__frames.find(f => f.type === 'selectionExplain') || {}).type || null);
-    // ④ 点词条 → 展开解释
+    // ④ 点词条 → 展开解释（判据 G 的语义批注见下：2026-12-05 持久化批改判 ——
+    //    关窗只收面板/弹窗，绿色下划线标记**保留**为持久标注）
     await page.locator('.bubble a.nf-term.selection-explain-chip').first().click({ timeout: 4000 }).catch(() => {});
     try { await page.waitForFunction(() => { const t = document.querySelector('.document-term-card'); return !!t && t.style.display !== 'none' && t.textContent.includes('模拟解释'); }, null, { timeout: 6000 }); } catch {}
     const step4 = await page.evaluate(`(${READ.toString()})()`);
     await page.screenshot({ path: `${artifacts}/${vp.label}-4-chip-expanded.png` });
     await page.keyboard.press('Escape');
     const cleanup = await page.evaluate(() => ({ chips: document.querySelectorAll('#chat .selection-explain-chip').length, tipVisible: !!document.querySelector('.document-term-card') && getComputedStyle(document.querySelector('.document-term-card')).display !== 'none' }));
-    const line = { viewport: vp.label, sel: step1, dialog: step2, sentTypes: sent, selectionExplainFrame: frameType, afterChipClick: step4, cleanup, G_closeCleanup: cleanup.chips === 0 && !cleanup.tipVisible,
+    const line = { viewport: vp.label, sel: step1, dialog: step2, sentTypes: sent, selectionExplainFrame: frameType, afterChipClick: step4, cleanup, G_markPersists: cleanup.chips >= 1 && !cleanup.tipVisible,
       askFrameSent: sent.includes('ask'), A_anchorNoOverlap: !step1.anchorOverlapsBubble && step1.anchorVisible,
       B_dialogOpen: step2.dialogOpen, C_smallModelFrame: frameType === 'selectionExplain' && !sent.includes('ask'),
       // D（point 3）：原始气泡里的选中文字 = 绿色 + 下划线 词条；面板里没有 chip。
@@ -182,7 +183,7 @@ try {
     await context.close();
   }
   writeFileSync(`${artifacts}/selection-explain-e2e.json`, JSON.stringify({ repo, report, mockHits: hits }, null, 2));
-  const ok = report.every(l => l.A_anchorNoOverlap && l.B_dialogOpen && l.C_smallModelFrame && l.D_chipsAreTerms && l.E_chipExpands && l.F_anchorCentredIconChat && l.G_closeCleanup && !l.askFrameSent);
+  const ok = report.every(l => l.A_anchorNoOverlap && l.B_dialogOpen && l.C_smallModelFrame && l.D_chipsAreTerms && l.E_chipExpands && l.F_anchorCentredIconChat && l.G_markPersists && !l.askFrameSent);
   console.log(`VERDICT=${ok ? 'PASS' : 'FAIL'} report=${artifacts}/selection-explain-e2e.json mockHits=${hits}`);
   if (!ok) process.exitCode = 1;
 } finally {
