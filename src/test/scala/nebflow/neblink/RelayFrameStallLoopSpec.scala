@@ -282,7 +282,7 @@ class RelayFrameStallLoopSpec extends CatsEffectSuite:
       assert(frames.forall(_.length <= 64 * 1024))
 
   test(
-    "fix: control frame (pong) fails fast on stalled bulk instead of blocking 15s, and small frames stay zero-regression"
+    "fix: control frame (pong) is bounded by the control wait budget — no 1.5s drop, no 15s stall — and small frames stay zero-regression"
   ):
     val ws = new SlowRelayFakeWebSocket(stallThresholdChars = 1024)
     val sender = new RelayFrameSender(ws, sendTimeoutSec = 5, pendingRetryMillis = 10L)
@@ -295,13 +295,25 @@ class RelayFrameStallLoopSpec extends CatsEffectSuite:
       bulkRes <- sender.send("X" * 2048).attempt
       _ = assert(bulkRes.left.exists(_.isInstanceOf[TimeoutException]))
       _ = assert(sender.isWriteStalled)
-      // 控制帧走短排空预算（<= 1.5s），不得被 bulk 5s/15s 预算卡死
+      // 控制帧等满「控制可等预算的生效值」再如实失败，不被帧预算卡死。
+      //
+      // **这是刻意的取舍，不是把判据改松**（2026-12-05 作者裁定 (a)）：旧行为是
+      // 「1.5s 让不出就丢拍」（`ControlDrainTimeoutMs`：`controlDropped>0`，pong 静默
+      // 丢拍 ⇒ 服务端 3 拍无应答驱逐）；新行为是「控制帧最多等 `ControlWaitBudgetMs`
+      // 但不丢帧」——用**延迟**换**不丢拍**。此处 sender 把 sendTimeoutSec 压到 5s，
+      // 生效预算 = min(8000, 5000) = 5s，故读数落在 5s 档；看到 ~9s 的红先核对预算
+      // 常量与生效值，别当成回归。
+      budget = sender.effectiveControlWaitBudgetMs
       t0 <- IO.monotonic
       ctrlRes <- IO.blocking(sender.sendControlBlocking("""{"type":"pong"}""")).attempt
       t1 <- IO.monotonic
     yield
       assert(ctrlRes.left.exists(_.isInstanceOf[TimeoutException]))
-      assert((t1 - t0) < 3.seconds, s"control frame blocked too long: ${t1 - t0}")
+      assertEquals(budget, 5000L, "控制可等预算必须收敛到帧预算 min(ControlWaitBudgetMs, sendTimeoutSec*1000)")
+      assert(
+        (t1 - t0) < (budget.millis + 1500.millis),
+        s"control frame blocked beyond the control wait budget: ${t1 - t0} (budget=${budget}ms)"
+      )
       assert(PortalRelayMetrics.writeStallCount >= 1L)
       assert(PortalRelayMetrics.snapshotSummary().contains("writeStalls="))
 

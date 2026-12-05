@@ -1399,8 +1399,19 @@ private[neblink] final class RelayFrameSender(
    * 自身的写停摆（`writeStallTimeout`，那帧已交给 `sendText` 仍在飞）不重试——
    * 重发会写出重复帧。
    */
+  /**
+   * 控制帧可等预算的**生效值** = `min(controlWaitBudgetMs, sendTimeoutSec*1000)`。
+   *
+   * 控制预算大于帧预算的配置是无意义的：前驱帧自己最多等 `sendTimeoutSec` 就被判
+   * 停摆、单发位随之释放或报死，控制帧再等更久只是空等（2026-12-05 作者裁定的加固
+   * 点）。生产配比是 8s < 15s，取小值不改变生产行为；只有把 `sendTimeoutSec` 压到
+   * 8s 以下的测试/极端配置才会被这条收敛。
+   */
+  private[neblink] val effectiveControlWaitBudgetMs: Long =
+    math.max(0L, math.min(controlWaitBudgetMs, sendTimeoutSec.toLong * 1000L))
+
   private def sendControlWithDeferral(text: String): Unit =
-    val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(math.max(0L, controlWaitBudgetMs))
+    val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(effectiveControlWaitBudgetMs)
     var sent = false
     var firstAttempt = true
     while !sent do
@@ -1415,7 +1426,7 @@ private[neblink] final class RelayFrameSender(
             val n = controlDropped.incrementAndGet()
             if n % 8L == 1L then
               logger.warnSync(
-                s"relay control frame dropped after a ${controlWaitBudgetMs}ms wait — the previous frame " +
+                s"relay control frame dropped after a ${effectiveControlWaitBudgetMs}ms wait — the previous frame " +
                   s"still holds the single-send position (dropped=$n, deferred=${controlDeferred.get()}); " +
                   "the peer sees a missed pong"
               )
