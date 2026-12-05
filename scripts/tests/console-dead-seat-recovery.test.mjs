@@ -62,13 +62,35 @@ test("ws.js resets backoff when the entry carries a fresh ?ticket= (new ticket i
 });
 
 test("server side: GatePassTypes includes consoleRecovery; recovery frame shape + dead-seat predicate exist", () => {
+  // 座位自愈批（2026-12-05）后放行集多一型：`consoleRecoveryClear`（提示回收）——
+  // 被顶出/不可证的连接也必须能收到它，否则「撤卡」在半开连接上会被内容闸吞掉。
   assert.match(
     takeoverScala,
-    /Set\("takeover", "takeoverResult", "consoleRecovery"\)/,
-    "内容闸放行 consoleRecovery（协议族）"
+    /Set\("takeover", "takeoverResult", "consoleRecovery", RecoveryClearFrameType\)/,
+    "内容闸放行 consoleRecovery + consoleRecoveryClear（协议族）"
   );
   assert.match(takeoverScala, /def isRecoveryAckFrame/, "回执帧判别存在");
   assert.match(takeoverScala, /def incumbentDead\(/, "假死座位判据存在");
   assert.match(takeoverScala, /"type" -> "consoleRecovery"\.asJson/, "自愈提示帧形状单点");
   assert.match(takeoverScala, /"hint" -> "refresh-or-upgrade"\.asJson/, "提示带出路（前端文案同源）");
+  // 座位自愈的强制接管腿与提示回收腿（缺一即回到「反复显示那张卡」）
+  assert.match(takeoverScala, /def seatVacant\(/, "座位残龄判据存在（无条件接管）");
+  assert.match(takeoverScala, /seat takeover: stale=/, "接管留痕（作者令：日志行可查）");
+  assert.match(takeoverScala, /def clearRecovery\(/, "提示回收腿存在");
+  assert.match(takeoverScala, /def recoveryClearFrame\(/, "回收帧构造单点存在");
+});
+
+test("seat self-heal batch: the recovery card is retracted on the page and never accuses a window it cannot prove", () => {
+  // 前端回收消费点（缺它 = 服务端发了撤卡帧，页面照样被挡住）
+  assert.match(takeoverModalJs, /onMessage\('consoleRecoveryClear', hideRecovery\)/, "撤卡消费点注册");
+  assert.match(wsJs, /'consoleRecoveryClear'/, "ws.js GLOBAL 路由权（否则该帧被当会话内事件丢弃）");
+  // 文案不冤枉窗口：只在服务端 `other` 为真时才说「另一个已打开的窗口」
+  assert.match(takeoverModalJs, /function recoveryMsgFor\(/, "文案按服务端判据选择（单一入口）");
+  assert.match(takeoverModalJs, /takeover\.recoveryMsgOther/, "可证另有窗口的那句");
+  // 按钮只做一件事：不再出现「刷新并升级缓存」这种并列指令
+  assert.doesNotMatch(
+    read("src", "main", "resources", "web", "js", "locales", "zh-CN.js"),
+    /'takeover\.recoveryRefresh': '刷新并升级缓存'/,
+    "按钮文案不得把刷新与缓存升级并列成一条指令"
+  );
 });

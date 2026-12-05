@@ -221,6 +221,42 @@ try {
   fail(`I: ${error.message}`);
 }
 
+// ── J. 座位自愈批（2026-12-05）：提示回收帧必须两端同名，否则「刷新无效」复发 ──
+// 报障「一直进不去控制台，点了刷新升级还是反复显示这张卡」的机制：提示帧发了、身份
+// 到达后证实「座位就是我自己的」，却没有任何帧去收回那张卡 ⇒ 卡永久盖在正常内容上。
+// 回收靠一条**新帧型**，同样跨编译器边界（服务端字面量 ↔ ws.js 路由 ↔ 消费点）：
+// 任一侧改名或漏注册 ⇒ 卡再也不消失，界面看着「正常」只有人会被挡住。故机器钉死。
+const clearMatch = /val\s+RecoveryClearFrameType\s*:\s*String\s*=\s*"([^"]+)"/.exec(takeoverSrc);
+if (!clearMatch) {
+  fail('J: ConsoleTakeover.scala has no `val RecoveryClearFrameType: String = "…"` — the recovery-card retraction lost its single source');
+}
+const clearType = clearMatch ? clearMatch[1] : 'consoleRecoveryClear';
+const clearEsc = clearType.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+if (!/def\s+clearRecovery\s*\(/.test(takeoverSrc)) {
+  fail('J: ConsoleTakeover.clearRecovery is missing — a sent recovery notice can never be retracted');
+}
+// 回收必须挂在两条落地路径上：即位单点（claim）与身份到达后的确认腿（onIdentifyDeclared）。
+const clearCalls = (takeoverSrc.match(/clearRecovery\s*\(/g) || []).length;
+if (clearCalls < 3) {
+  fail(`J: clearRecovery is wired only ${Math.max(clearCalls - 1, 0)} time(s) — it must cover both the claim path and the in-band identity path`);
+}
+if (!new RegExp(`['"]${clearEsc}['"]`).test(wsJs)) {
+  fail(`J: ws.js does not route "${clearType}" — without a GLOBAL entry the clear frame is dropped and the blocking card stays forever`);
+}
+const takeoverModalJs = readIf(join(JS, 'takeoverModal.js'));
+if (takeoverModalJs === null) {
+  fail('J: missing required source: takeoverModal.js');
+} else if (!new RegExp(`onMessage\\s*\\(\\s*['"]${clearEsc}['"]`).test(takeoverModalJs)) {
+  fail(`J: takeoverModal.js does not consume "${clearType}" — the recovery card has no retraction handler`);
+}
+// 文案不冤枉窗口：提示帧必须带 `other` 判据，且前端只按它选「另一个窗口」那句。
+if (!/"other"\s*->/.test(takeoverSrc)) {
+  fail('J: recoveryFrame no longer carries the `other` flag — the page would blame "another window" on unprovable identity again');
+}
+if (!/recoveryMsgOther/.test(takeoverModalJs)) {
+  fail('J: takeoverModal.js ignores the `other` flag — the neutral wording never reaches the page');
+}
+
 if (failures.length > 0) {
   console.error('check-takeover-identify: FAIL');
   for (const f of failures) console.error(`  · ${f}`);
