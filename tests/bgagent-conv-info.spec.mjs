@@ -30,7 +30,7 @@ const argv = process.argv.slice(2);
 const valOf = (f, d = null) => { const i = argv.indexOf(f); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
 const WEB_ROOT = valOf('--web-root', 'src/main/resources/web');
 const TAG = valOf('--tag', 'after');
-const OUT = valOf('--out', 'reports-evidence/bgagent-conv-info-20261205');
+const OUT = valOf('--out', 'reports-evidence/bgagent-conv-info-20261205');  // 已 gitignore 的实拍目录（同族脚本约定）
 
 setWebRoot(isAbsolute(WEB_ROOT) ? WEB_ROOT : join(ROOT, WEB_ROOT));
 mkdirSync(OUT, { recursive: true });
