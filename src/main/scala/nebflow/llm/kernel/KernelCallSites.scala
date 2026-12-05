@@ -156,6 +156,19 @@ object KernelCallSites:
       "Stable(RuleJudgeLeg.JudgeSystemTemplate) — the constant grey-zone adjudication rules; the bare tool call under review stays in the user message"
   )
 
+  /**
+   * delegate 引用卡说明腿（`DelegateCardDigest`；delegate-ref-card 批片 2 2026-12-05）——
+   * small-llm 单次生成「卡片标题 + 一句话说明」，6 秒超时、必降级。
+   * 前缀 = 摘要指令常量整体入 system；delegate brief 正文留在 user 消息。
+   */
+  val DelegateCardDigest: Site = Site(
+    id = "delegate-card-digest",
+    logName = "nebflow.llm.delegate-card-digest",
+    logTag = "delegate-card-digest",
+    systemPrefix =
+      "Stable(DelegateCardDigest.Instruction) — the constant digest instruction; the delegate brief stays in the user message"
+  )
+
   /** 全部登记调用点。 */
   val all: List[Site] =
     List(
@@ -167,7 +180,8 @@ object KernelCallSites:
       ColdPreCompact,
       SessionAutoTitle,
       LoopJudge,
-      RuleJudge
+      RuleJudge,
+      DelegateCardDigest
     )
 
   /** 白名单缺席理由全集（K2 闸的比对基准）。 */

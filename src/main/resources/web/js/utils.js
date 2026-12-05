@@ -580,6 +580,16 @@ const RE_MSG_TOKEN_ANY = /\{\{msg(?::(?:[^{}]|\{[^{}]*\})*|\|[^{}\n]*)\}\}/g;
 // （unresolved quote / reason:，见游戏本地化注释）。
 const RE_UNRESOLVED_QUOTE = /\[(?:引用未能解析|unresolved\s+quote)[^\]\n]*\{\{msg(?::[^{}\n]*|\|[^{}\n]*)\}\}[^\]\n]*\][ \t]*(?:原因：[^\n]*|reason:[^\n]*)?/gi;
 const RE_MSGTOKEN_RESTORE = /MSGTOKENBLOCK(\d+)END/g;
+// delegate-ref-card 批片 1（2026-12-05 作者令「在消息里引用 delegate，点击就能看到那次
+// delegate 的任务具体内容与当前状态」）：`{{delegate:<id>|短名}}`（id = 续做地址 payload =
+// DelegateRegistry.validId 的字符集，1..128；短名 = 除 `{}` `|` 换行外 1..40 字）与裸形态
+// `{{delegate:<id>}}`（Delegate 回执里给的可粘牌面，短名缺省 = id 自身截断）同族受理。
+// 渲染/交互单点 = js/chat/delegateRefCard.js（文档级委托，innerHTML 重建不掉 listener）。
+// 🔴 畸形（空 id / 非法字符 / 空名）⇒ 字面透传（与 msg 牌 Plain 判据同纪律，零噪声）；
+// 合法牌面即便指向已清理的记录也**先出牌**，点开时由引擎 404 落显式「引用未能解析」。
+const RE_DELEGATE_REF_NAMED = /^\{\{delegate:([a-zA-Z0-9._-]{1,128})\|([^{}\n|]{1,40})\}\}$/;
+const RE_DELEGATE_REF_BARE = /^\{\{delegate:([a-zA-Z0-9._-]{1,128})\}\}$/;
+const RE_DELEGATE_REF_ANY = /\{\{delegate:[^{}\n]*\}\}/g;
 const RE_IMG_TAG = /<img\b(?![^>]*\bclass=)/g;
 // mermaid-md batch: marked v12 emits fenced ```mermaid exactly as this shape
 // (plain `<pre>`, single language class, escaped body). The body is captured
@@ -1017,6 +1027,34 @@ function protectMsgTokens(seg, store) {
   });
 }
 
+/** 裸形态牌面的显示名（id 截断——牌面短名缺省时的唯一确定读法）。 */
+function defaultDelegateRefName(id) {
+  return id.length <= 20 ? id : id.slice(0, 20) + '…';
+}
+
+/**
+ * delegate 引用牌提取（delegate-ref-card 批片 1）：非代码段内的
+ * `{{delegate:<id>|短名}}` / `{{delegate:<id>}}` → MSGTOKENBLOCK<i>END 占位符
+ * （与 msg 牌同一条提取/恢复腿：marked 前提取、尾部恢复；只在 prose 分段调用 ⇒
+ * 围栏与行内代码里的牌保持字面）。store 缺席或畸形 = 原样返回。
+ */
+function protectDelegateRefs(seg, store) {
+  if (!store || seg.indexOf('{{delegate:') === -1) return seg;
+  return seg.replace(RE_DELEGATE_REF_ANY, (m) => {
+    const named = RE_DELEGATE_REF_NAMED.exec(m);
+    const bare = named ? null : RE_DELEGATE_REF_BARE.exec(m);
+    const id = named ? named[1] : bare ? bare[1] : '';
+    if (!id) return m; // 畸形 ⇒ 字面透传（零噪声）
+    store.push({
+      kind: 'delegate',
+      token: m,
+      id,
+      name: named ? named[2] : defaultDelegateRefName(id),
+    });
+    return `MSGTOKENBLOCK${store.length - 1}END`;
+  });
+}
+
 // Keep this tokenizer in the existing JS module: readers and local test servers
 // already serve utils.js as JavaScript and need no extra module MIME handling.
 function createCjkEmphasisTokenizer(marked) {
@@ -1076,7 +1114,7 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
     .map((seg, i) => (i % 2 === 1
       ? seg
       : protectTodoRefs(
-        protectMentions(protectMath(protectMsgTokens(seg, msgTokens)), mentionBlocks),
+        protectMentions(protectMath(protectDelegateRefs(protectMsgTokens(seg, msgTokens), msgTokens)), mentionBlocks),
         todoBlocks)))
     .join('');
   // safe 档：**逐次调用**注入硬化渲染器（marked.parse 的 per-call option，
@@ -1196,6 +1234,16 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
     html = html.replace(RE_MSGTOKEN_RESTORE, (m, idx) => {
       const tok = msgTokens[parseInt(idx, 10)];
       if (!tok) return m;
+      // delegate 引用牌（delegate-ref-card 批片 1）：与 msg 牌同一条恢复腿，只换外壳。
+      // 牌面 = 短名（缺省 = id 截断）；点击/取数/小窗单点在 js/chat/delegateRefCard.js。
+      if (tok.kind === 'delegate') {
+        const hint = t('chat.delegateRefHint');
+        return '<span class="delegate-ref-chip" data-delegate-ref="' + escapeHtml(tok.token)
+          + '" data-delegate-id="' + escapeHtml(tok.id) + '" role="button" tabindex="0"'
+          + ' aria-label="' + escapeHtml(tok.name + ' · ' + hint)
+          + '" title="' + escapeHtml(hint) + '"><span class="delegate-ref-chip-text">'
+          + escapeHtml(tok.name) + '</span></span>';
+      }
       if (tok.invalid) {
         // 引用chip居中r2批：短名包内层 .msg-token-chip-text 承接省略号（外层
         // overflow 可见保 inline-block 基线，见 chat.css 同名注释）。

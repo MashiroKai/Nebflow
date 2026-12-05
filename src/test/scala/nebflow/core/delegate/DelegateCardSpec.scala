@@ -1,0 +1,138 @@
+package nebflow.core.delegate
+
+import munit.FunSuite
+
+/**
+ * delegate 引用卡的**状态判定单点**（delegate-ref-card 批片 1，2026-12-05 作者令：
+ * 「点击就可以查看那次 delegate 的任务具体内容是什么。目前状态如何」+ 硬要求
+ * 「状态不得撒谎」）。
+ *
+ * 本 spec 钉的是 [[DelegateCard.readingOf]] 的**优先级表**——它是「卡片显示运行中时点开
+ * 必须是运行中」的唯一实现点（前端只做文案映射）。任何判据顺序的调整都必须同步改这里：
+ *
+ *   1. 任务行终态（completed/failed/cancelled/ready-to-merge）**优先于**活性提示
+ *      （重启后 agentRegistry 必然无活体，但昨天已完成的任务不许显示成「中断」）；
+ *   2. 活体在册 ⇒ running（这是「运行中」唯一的真来源）；
+ *   3. 任务行 running/restarting 但无活体 ⇒ interrupted / restarting（**不冒充运行中**）；
+ *   4. 记录状态槽（reportStatus：finish/merge/standby/blocked）；
+ *   5. 判词行（terminal-verdict）；
+ *   6. 全无 ⇒ unknown（**不猜 running**——任务行被剪掉时这就是事实）。
+ *
+ * 另钉降级文案（片 2 的「小模型不可用必须降级为 brief 首行 + 执行器名，不许空着」）。
+ */
+class DelegateCardSpec extends FunSuite:
+
+  // ── ① 任务行终态优先（终态是既成事实）────────────────────────────────
+
+  test("task-row terminal beats a stale live reading (completed)") {
+    val r = DelegateCard.readingOf(Some("finish"), Some("completed"), liveRunning = true, None)
+    assertEquals(r.status, DelegateCard.Status.Completed)
+    assertEquals(r.source, DelegateCard.Source.TaskRow)
+  }
+
+  test("task-row terminal states map one-to-one (failed / cancelled / ready-to-merge)") {
+    assertEquals(DelegateCard.readingOf(None, Some("failed"), false, None).status, DelegateCard.Status.Failed)
+    assertEquals(DelegateCard.readingOf(None, Some("cancelled"), false, None).status, DelegateCard.Status.Cancelled)
+    assertEquals(
+      DelegateCard.readingOf(None, Some("ready-to-merge"), false, None).status,
+      DelegateCard.Status.ReadyToMerge
+    )
+  }
+
+  // ── ② 活体在册 = 运行中的唯一真来源 ─────────────────────────────────
+
+  test("live actor is the only source of 'running'") {
+    val r = DelegateCard.readingOf(None, Some("running"), liveRunning = true, None)
+    assertEquals(r.status, DelegateCard.Status.Running)
+    assertEquals(r.source, DelegateCard.Source.AgentRegistry)
+  }
+
+  test("live actor with no task row still reads running (never downgrade to unknown)") {
+    assertEquals(DelegateCard.readingOf(None, None, liveRunning = true, None).status, DelegateCard.Status.Running)
+  }
+
+  // ── ③ 无活体的 running 行 = 中断（不撒谎）────────────────────────────
+
+  test("task-row running without a live actor reads interrupted, not running") {
+    val r = DelegateCard.readingOf(None, Some("running"), liveRunning = false, None)
+    assertEquals(r.status, DelegateCard.Status.Interrupted)
+    assertEquals(r.source, DelegateCard.Source.TaskRow)
+  }
+
+  test("task-row restarting without a live actor reads restarting") {
+    assertEquals(
+      DelegateCard.readingOf(None, Some("restarting"), liveRunning = false, None).status,
+      DelegateCard.Status.Restarting
+    )
+  }
+
+  // ── ④ 记录状态槽 ────────────────────────────────────────────────────
+
+  test("record status slot maps (finish / merge / standby / blocked)") {
+    assertEquals(DelegateCard.readingOf(Some("finish"), None, false, None).status, DelegateCard.Status.Completed)
+    assertEquals(DelegateCard.readingOf(Some("merge"), None, false, None).status, DelegateCard.Status.ReadyToMerge)
+    assertEquals(DelegateCard.readingOf(Some("standby"), None, false, None).status, DelegateCard.Status.Standby)
+    assertEquals(DelegateCard.readingOf(Some("blocked"), None, false, None).status, DelegateCard.Status.Blocked)
+    assertEquals(DelegateCard.readingOf(Some("merge"), None, false, None).source, DelegateCard.Source.Record)
+  }
+
+  // ── ⑤ 判词行 ────────────────────────────────────────────────────────
+
+  test("terminal verdict row is the last non-unknown source") {
+    val r = DelegateCard.readingOf(None, None, false, Some("blocked"))
+    assertEquals(r.status, DelegateCard.Status.Blocked)
+    assertEquals(r.source, DelegateCard.Source.Verdict)
+    assertEquals(DelegateCard.readingOf(None, None, false, Some("completed")).status, DelegateCard.Status.Completed)
+  }
+
+  // ── ⑥ 全无 = unknown（不猜）────────────────────────────────────────
+
+  test("nothing on record reads unknown (never guesses running)") {
+    val r = DelegateCard.readingOf(None, None, liveRunning = false, None)
+    assertEquals(r.status, DelegateCard.Status.Unknown)
+    assertEquals(r.source, DelegateCard.Source.None_)
+  }
+
+  test("blank strings are absent readings, not values") {
+    assertEquals(DelegateCard.readingOf(Some(""), Some("  "), false, Some("")).status, DelegateCard.Status.Unknown)
+  }
+
+  // ── 失败原因首行（卡片「失败要有失败原因首行」）──────────────────────
+
+  test("failure first line takes the first non-empty candidate and only its first line") {
+    val line = DelegateCard.firstLineOf(List(None, Some("  "), Some("sbt 编译失败：A.scala:1\nstack line 2"), Some("其它")))
+    assertEquals(line, "sbt 编译失败：A.scala:1")
+    assertEquals(DelegateCard.firstLineOf(List(None, Some(""))), "")
+  }
+
+  // ── 片 2：小模型失败必降级（brief 首行 + 执行器名），永不为空 ──────────
+
+  test("digest degradation always yields title + executor, even with an empty brief") {
+    val (title, summary) = nebflow.llm.decision.DelegateCardDigest.degraded("", "nebflow")
+    assert(title.nonEmpty, "empty brief must still produce a title")
+    assertEquals(summary, "执行器 nebflow（小模型不可用，已降级为 brief 首行）")
+  }
+
+  test("digest degradation trims a long brief to its first line") {
+    val (title, _) = nebflow.llm.decision.DelegateCardDigest.degraded("第一行任务\n第二行细节", "nebflow")
+    assertEquals(title, "第一行任务")
+  }
+
+  test("digest reply parsing keeps the 2-line protocol and falls back per line") {
+    val brief = "给消息加 delegate 引用卡\n要点若干"
+    val (title, summary) = nebflow.llm.decision.DelegateCardDigest.parseReply("卡片说明\n让作者点开就能看到任务与真实状态。", brief, "nebflow")
+    assertEquals(title, "卡片说明")
+    assertEquals(summary, "让作者点开就能看到任务与真实状态。")
+    val (t2, s2) = nebflow.llm.decision.DelegateCardDigest.parseReply("只有一行", brief, "nebflow")
+    assertEquals(t2, "只有一行")
+    assert(s2.contains("执行器 nebflow"), "missing second line degrades to the executor line")
+  }
+
+  test("brief hash is stable and brief-versioned (cache key discipline)") {
+    val a = nebflow.llm.decision.DelegateCardDigest.briefHashOf("brief-A")
+    assertEquals(a, nebflow.llm.decision.DelegateCardDigest.briefHashOf("brief-A"))
+    assertNotEquals(a, nebflow.llm.decision.DelegateCardDigest.briefHashOf("brief-B"))
+    assertEquals(a.length, 32)
+  }
+
+end DelegateCardSpec

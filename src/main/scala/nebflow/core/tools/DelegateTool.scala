@@ -1523,6 +1523,16 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
       // 回执 = ACK 三行 + 模式行（参数即权威的读面）+ 附件行（附件传输批：
       // 「带了几个、叫什么、多大」，空计划 ⇒ 无此段）。
       val attachmentLine = DelegateAttachments.receiptLine(attachmentPlan)
+      // 引用卡回执行（delegate-ref-card 批片 1，2026-12-05 作者令「让它的结果可以返回可以
+      // 引用的 delegate 的块」）：回执里给出**可直接粘进回复**的引用牌面，取短名（无短名 =
+      // 任务摘要首行，字符集按牌面语法清洗：禁 {} | 换行、≤24 字）。前端把它渲染成可点的
+      // delegate 小牌，点开 = 任务原文 + 现读状态。
+      val quotableName =
+        shortName
+          .orElse(Some(description))
+          .map(s => s.replaceAll("[{}\n|]", " ").replaceAll("\\s+", " ").trim.take(24).trim)
+          .filter(_.nonEmpty)
+      val quotableToken = quotableName.fold(s"{{delegate:$subagentId}}")(n => s"{{delegate:$subagentId|$n}}")
       val ack =
         s"""Delegate task started in the background${taskId.map(n => s" (task #$n)").getOrElse("")}.
 Executor: ${agentName}; workspace: $effectiveWs${project.map(p => s" (project '$p')").getOrElse("")}.
@@ -1530,6 +1540,7 @@ Mode: ${modeDecision.mode} (${modeDecision.leg} — ${modeDecision.reason}).${
             if attachmentLine.isEmpty then "" else "\n" + attachmentLine
           }
 It runs in session $subagentId with no project context and no memory; the brief is its entire context.
+Quotable: $quotableToken — paste this token into a reply to reference this run (the author taps the chip to see the brief and its live status).
 You will be notified when it completes via a system message. Do NOT duplicate this task — wait for the result or work on something unrelated."""
       // 消息身份牌消解（msgtokens 批 2026-10-31）：brief 里的 {{msg:sid8-seq6}} 在
       // 进入子会话前展开为消息全文（映射缺失 = 显式报错行注入）。装配侧单点——

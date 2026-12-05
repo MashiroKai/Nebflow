@@ -106,6 +106,7 @@ import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
 // （分帧挂载 + 相对补偿）必须与每帧钉底互斥 —— 见下方补页分支的注释。
 import { cancelSettleBottom } from './chat/settleBottom.js';
 import { installMsgTokenChip } from './chat/msgTokenChip.js'; // msgchip 批：带短名引用小牌交互/取数腿
+import { installDelegateRefCard } from './chat/delegateRefCard.js'; // delegate-ref-card 批：delegate 引用卡交互/取数腿
 import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, isAskCertainlyClosed } from './askPending.js';
 import { initScrollUnderGlass } from './scrollUnderGlass.js'; // uifix ⑤
 import { startSelectEnhancer } from './dropdown.js'; // 下拉统一批（F 批 2026-11-17）：select → 点击展开点选
@@ -4754,6 +4755,10 @@ initInput(chatViews.primary);
 // msgchip 批（2026-11-01 作者令「消息身份牌系统升级」）：带短名引用小牌的点击委托
 // 单点安装（幂等；渲染面在 utils.js 单管线内，取数/popover 在 chat/msgTokenChip.js）。
 installMsgTokenChip();
+// delegate-ref-card 批片 1（2026-12-05 作者令「在消息里引用 delegate，点开看任务与状态」）：
+// delegate 引用小牌的点击委托单点安装（幂等；渲染面在 utils.js 同一条提取/恢复腿，
+// 取数/卡片在 chat/delegateRefCard.js）。
+installDelegateRefCard();
 // 会话头头像 + profile 面板（mobile-mockup-375 v3 批 · 扩展③）：头像/名称两端
 // 同款 —— 同一 DOM 节点（.header-center 首位），形态差异全在 CSS 层。
 initAgentProfile();

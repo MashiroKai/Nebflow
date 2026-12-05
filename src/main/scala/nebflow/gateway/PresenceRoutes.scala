@@ -1526,6 +1526,77 @@ private[gateway] object PresenceRoutes:
             }
         }
 
+      // GET /delegates/:id/card — 引用卡数据面（delegate-ref-card 批片 1，2026-12-05 作者令
+      // 「让我可以在消息里引用 delegate，点击就能看到那次 delegate 的任务具体内容与当前状态」）。
+      //
+      // 与 /delegates/:id（detail 首绘）的区别：那条是 record 全量 + live 提示，**不含**
+      // 任务行（状态的唯一权威面之一）与 brief 全文；卡片要「状态不得撒谎」，故本臂把
+      // 三面现读齐：record（[[DelegateRegistry]]）/ 任务行（SubAgentTaskStore.findByTaskId，
+      // brief 原文 + 终态 + 完成时间 + lastError）/ agentRegistry 活性判词，状态判定单点 =
+      // [[nebflow.core.delegate.DelegateCard.readingOf]]（前端只做文案映射，禁自行推导）。
+      //
+      // 404 = 记录已清理（前端渲染显式「引用未能解析」标记，绝不静默丢弃）；400 = 非法 id。
+      // 零新存储、零缓存：卡片每次点开现读（状态快照不落盘 ⇒ 不可能陈旧）。
+      case req @ GET -> Root / "delegates" / id / "card" =>
+        withAuth(req) {
+          if !nebflow.core.delegate.DelegateRegistry.validId(id) then
+            BadRequest(Json.obj("error" -> "invalid delegate id".asJson))
+          else
+            sharedResources.agentRegistry.get.flatMap { reg =>
+              nebflow.core.delegate.DelegateLiveness.adopted(sharedResources.actorSystem, reg).flatMap { adopted =>
+                nebflow.core.delegate.DelegateCard
+                  .load(
+                    id,
+                    tid => sharedResources.subAgentTaskStore.findByTaskId(tid),
+                    IO.pure(
+                      nebflow.core.delegate.DelegateLiveness
+                        .verdictOf(reg.get(id), adopted.contains(id))
+                        .running
+                    )
+                  )
+                  .flatMap {
+                    case None =>
+                      NotFound(
+                        Json.obj(
+                          "found" -> false.asJson,
+                          "id" -> id.asJson,
+                          "reason" -> "no-record".asJson
+                        )
+                      )
+                    case Some(body) => Ok(body)
+                  }
+              }
+            }
+        }
+
+      // GET /delegates/:id/card/digest — 卡片说明生成腿（delegate-ref-card 批片 2）。
+      //
+      // 输入 = 该 delegate 的 brief 原文（任务行现读）+ 执行器；输出 = 标题 + 一句话说明。
+      // 生成器 = [[nebflow.llm.decision.DelegateCardDigest]]（复用 small-llm 槽，
+      // 按 (id, briefHash) 落盘缓存，失败必降级为「brief 首行 + 执行器名」）。
+      // 本臂是**唯一**会等模型的地方（≤6s），前端先画状态卡再异步补说明 ⇒ 状态面零等待。
+      case req @ GET -> Root / "delegates" / id / "card" / "digest" =>
+        withAuth(req) {
+          if !nebflow.core.delegate.DelegateRegistry.validId(id) then
+            BadRequest(Json.obj("error" -> "invalid delegate id".asJson))
+          else
+            IO.blocking(nebflow.core.delegate.DelegateRegistry.find(id)).flatMap {
+              case None =>
+                NotFound(Json.obj("found" -> false.asJson, "id" -> id.asJson, "reason" -> "no-record".asJson))
+              case Some(rec) =>
+                sharedResources.subAgentTaskStore.findByTaskId(id).flatMap { task =>
+                  nebflow.llm.decision.DelegateCardDigest
+                    .generate(
+                      id,
+                      task.map(_.prompt).getOrElse(""),
+                      rec.executor,
+                      sharedResources.providerRegistry
+                    )
+                    .flatMap(j => Ok(j))
+                }
+            }
+        }
+
       // GET /delegates/:id/children — 星型子代理查询（delegate-ui 批 2026-10-08 · G3，
       // 视图②④星型区数据缝）：数据源 = SubAgentTaskStore.findByParent 单点（按父分
       // 文件整表读——条目 source 自带形态 subagent/subtask/delegate，过滤归消费端）。

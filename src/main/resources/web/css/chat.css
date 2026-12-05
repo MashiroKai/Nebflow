@@ -6934,7 +6934,8 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
    = .msg-quote-block 同族的克制填充面（引用面是全场最暗一层的 D1 裁定同读数），
    不加 accent bar、不用彩色强调；hover 只动边框与底色 alpha（亮档「边框+投影」
    反馈口径）。旧裸牌 {{msg:...}} 不产生该元素（现状渲染逐字节不变）。 */
-.msg-token-chip {
+.msg-token-chip,
+.delegate-ref-chip {
   display: inline-block;
   max-width: 100%;
   padding: var(--ds-space-hair) var(--ds-space-2);
@@ -6962,21 +6963,26 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
    🔴 内层必须 inline-block 而非 block（r2 五轮探针定案）：Chromium 对「inline-block
    外层 + block 内层」不按内层文字基线对齐（整牌上浮 ≈ (strut−内层行高) 量级），
    对「inline-block 内层」则与直接文字几何全等（探针⑤：delta=0／dy=0.5＝V1 基准）。 */
-.msg-token-chip-text {
+.msg-token-chip-text,
+.delegate-ref-chip-text {
   display: inline-block;
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.msg-token-chip:hover {
+.msg-token-chip:hover,
+.delegate-ref-chip:hover {
   border-color: var(--glass-etched-border-focus, rgba(91, 127, 191, 0.3));
   background: rgba(0, 0, 0, 0.06);
 }
 @media (prefers-color-scheme: dark) {
-  .msg-token-chip { background: rgba(255, 255, 255, 0.07); }
-  .msg-token-chip:hover { background: rgba(255, 255, 255, 0.1); }
+  .msg-token-chip,
+  .delegate-ref-chip { background: rgba(255, 255, 255, 0.07); }
+  .msg-token-chip:hover,
+  .delegate-ref-chip:hover { background: rgba(255, 255, 255, 0.1); }
 }
-.msg-token-chip:focus-visible {
+.msg-token-chip:focus-visible,
+.delegate-ref-chip:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
@@ -7088,6 +7094,182 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
   border-top: 1px solid var(--glass-border);
   padding-top: var(--ds-space-1h);
 }
+/* ── delegate 引用牌 + 卡片（delegate-ref-card 批片 1，2026-12-05 作者令「在消息里
+   引用 delegate，点开看任务具体内容与当前状态」）────────────────────────────
+   chip = .msg-token-chip 同一家族（克制填充，不加 accent bar）；卡片壳/定位/毛玻璃
+   与 .msg-token-pop 同源（元素上两个类同挂），此处只补 delegate 专用分区与状态徽标。
+   几何约束：chip 点击区 ≥20px（触摸下限）；卡片宽 = min(380, vw-24) 由 JS 夹取、
+   高度 ≤70vh 且 brief 区自身滚动 ⇒ 手机 390×844 上不开遮罩也永不出视口。 */
+.delegate-ref-chip.is-unresolved {
+  border-style: dashed;
+  background: rgba(0, 0, 0, 0.03);
+  color: var(--color-text-muted, #6b7280);
+}
+/* 触摸下限（硬要求「点击区 ≥20px」）：delegate 牌自带 20px 最小高度；msg 牌几何不动。 */
+.delegate-ref-chip { min-height: 20px; }
+@media (prefers-color-scheme: dark) {
+  .delegate-ref-chip.is-unresolved { background: rgba(255, 255, 255, 0.045); }
+}
+/* 高度上限必须配可滚轴（noclip 铁律：上限 + overflow hidden = 静默裁切）；
+   横向永不溢出，纵向整卡可滚。 */
+.delegate-ref-pop { max-height: 70vh; overflow-y: auto; overflow-x: hidden; }
+.delegate-ref-pop [hidden] { display: none; }
+.delegate-ref-pop-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+/* 名字允许换行（不 elide）：noclip 铁律「无截断受规面」。 */
+.delegate-ref-pop-name {
+  font-weight: 600;
+  font-size: var(--ds-fs-hint);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.delegate-ref-pop-status {
+  flex-shrink: 0;
+  padding: 0 var(--ds-space-1h);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-etched-border, rgba(91, 127, 191, 0.14));
+  font-size: var(--ds-fs-meta);
+  line-height: 1.6;
+  color: var(--color-frame-text-muted, #98a2b3);
+  white-space: nowrap;
+}
+/* 状态徽标 = 卡片里唯一带色的元素（wire 值上色，文案由 i18n 供）。 */
+.delegate-ref-pop-status[data-status="running"] {
+  color: #1d4ed8;
+  background: rgba(29, 78, 216, 0.1);
+}
+.delegate-ref-pop-status[data-status="completed"] {
+  color: #147a4b;
+  background: rgba(20, 122, 75, 0.1);
+}
+.delegate-ref-pop-status[data-status="failed"],
+.delegate-ref-pop-status[data-status="cancelled"],
+.delegate-ref-pop-status[data-status="blocked"] {
+  color: #b42318;
+  background: rgba(180, 35, 24, 0.1);
+}
+.delegate-ref-pop-status[data-status="ready-to-merge"] {
+  color: #a15c07;
+  background: rgba(161, 92, 7, 0.1);
+}
+@media (prefers-color-scheme: dark) {
+  .delegate-ref-pop-status[data-status="running"] { color: #93b4ff; }
+  .delegate-ref-pop-status[data-status="completed"] { color: #6fd39d; }
+  .delegate-ref-pop-status[data-status="failed"],
+  .delegate-ref-pop-status[data-status="cancelled"],
+  .delegate-ref-pop-status[data-status="blocked"] { color: #ff9b91; }
+  .delegate-ref-pop-status[data-status="ready-to-merge"] { color: #f0c069; }
+}
+.delegate-ref-pop-title {
+  font-size: var(--ds-fs-hint);
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+/* 卡片说明块（片 2）：小模型生成的标题 + 一句话说明；三态（pending/failed/disabled）
+   用注记行区分，不做裁切（无上限、无 overflow）——长文换行。 */
+.delegate-ref-pop-digest {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: var(--ds-space-2);
+  border-left: 2px solid var(--glass-border);
+}
+.delegate-ref-pop-digest-label {
+  font-size: var(--ds-fs-meta);
+  color: var(--color-frame-text-muted, #98a2b3);
+}
+.delegate-ref-pop-digest-title {
+  font-size: var(--ds-fs-hint);
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.delegate-ref-pop-digest-summary {
+  font-size: var(--ds-fs-hint);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.delegate-ref-pop-digest-note {
+  font-size: var(--ds-fs-meta);
+  line-height: 1.4;
+  color: var(--color-frame-text-muted, #98a2b3);
+}
+.delegate-ref-pop-digest[data-state="pending"] .delegate-ref-pop-digest-title {
+  color: var(--color-frame-text-muted, #98a2b3);
+}
+.delegate-ref-pop-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--ds-fs-meta);
+  color: var(--color-frame-text-muted, #98a2b3);
+}
+.delegate-ref-row { display: flex; gap: var(--ds-space-1h); min-width: 0; }
+.delegate-ref-row-k { flex-shrink: 0; }
+.delegate-ref-row-v { min-width: 0; overflow-wrap: anywhere; }
+.delegate-ref-brief-label {
+  font-size: var(--ds-fs-meta);
+  color: var(--color-frame-text-muted, #98a2b3);
+}
+/* brief 区：长文由 JS 侧按「前 12 行 / 400 字 + 显式 …」夹取（非 CSS 裁切——静默裁切
+   是 noclip 铁律禁止的形态），展开/收起只换文本长度；容器自身可滚，永不静默截断。 */
+.delegate-ref-pop-brief {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: var(--ds-fs-hint);
+  line-height: 1.5;
+  max-height: 40vh;
+  overflow-y: auto;
+  border-left: 2px solid var(--glass-border);
+  padding-left: var(--ds-space-2);
+}
+.delegate-ref-pop-toggle {
+  align-self: flex-start;
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: var(--ds-fs-hint);
+  font-weight: 500;
+  color: var(--color-text-muted, #6b7280);
+  cursor: pointer;
+}
+.delegate-ref-pop-toggle:hover { color: var(--color-text); }
+.delegate-ref-pop-error {
+  font-size: var(--ds-fs-hint);
+  line-height: 1.4;
+  color: #b42318;
+  overflow-wrap: anywhere;
+}
+@media (prefers-color-scheme: dark) {
+  .delegate-ref-pop-error { color: #ff9b91; }
+}
+.delegate-ref-pop-note {
+  font-size: var(--ds-fs-meta);
+  line-height: 1.4;
+  color: var(--color-frame-text-muted, #98a2b3);
+}
+.delegate-ref-pop-result {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--ds-fs-hint);
+}
+.delegate-ref-result-label { color: var(--color-frame-text-muted, #98a2b3); font-size: var(--ds-fs-meta); }
+.delegate-ref-result-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 8em; overflow-y: auto; }
+.delegate-ref-pop-miss {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--ds-fs-hint);
+}
+.delegate-ref-miss-lead { font-weight: 600; overflow-wrap: anywhere; }
+.delegate-ref-miss-why { color: var(--color-frame-text-muted, #98a2b3); font-size: var(--ds-fs-meta); }
+
 @media (prefers-reduced-motion: reduce) {
   .msg-token-chip { transition: none; }
 }

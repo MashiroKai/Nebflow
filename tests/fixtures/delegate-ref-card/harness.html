@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<!-- delegate-ref-card harness.html — delegate 引用卡（delegate-ref-card 批片 1，作者令
+     2026-12-05「让我可以在消息里引用 delegate，点击就可以查看那次 delegate 的任务具体
+     内容是什么。目前状态如何」）的静态测试 harness。
+
+     驱动**真实前端模块**（chatView.js / chat.js / utils.js / i18n.js / state.js /
+     chat/delegateRefCard.js —— 无 stub、无打包），覆盖本批前端三落点：
+       ① 渲染面：renderMarkdownWithMath 单管线把 {{delegate:<id>|短名}} / 裸形态渲染成
+          .delegate-ref-chip；畸形形态 / 代码围栏内 = 字面原样
+       ② 交互面：文档级点击委托（installDelegateRefCard）→ .delegate-ref-pop 玻璃卡片
+          （record × 引擎任务行 × 活性判词；点外/Esc/resize 关闭）
+       ③ 失效面：引擎 404（记录已清理）⇒ chip 落 is-unresolved + 卡片显式
+          「引用未能解析：<原文>」+ 原因（绝不静默丢弃）
+
+     引擎端点 GET /api/delegates/<id>/card 由 spec 侧 page.route 拦截（可编程载荷/失败）；
+     服务端兜底应答保证 WebKit fetch 泄漏也零 404。 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>delegate-ref-card harness</title>
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/design-system.css">
+  <link rel="stylesheet" href="/css/sapphire.css">
+  <link rel="stylesheet" href="/css/chat.css">
+  <script src="/vendor/marked.min.js"></script>
+  <script src="/vendor/katex.min.js"></script>
+  <style>
+    html, body { margin: 0; height: 100%; background: var(--color-bg, #f5f6f8); }
+    #wrap { position: absolute; inset: 0; display: flex; flex-direction: column; }
+    #chat { flex: 1; width: 680px; max-width: 96vw; margin: 0 auto; padding: 16px 0 36px; overflow-y: auto; }
+  </style>
+</head>
+<body>
+  <div id="wrap"><div id="chat"></div></div>
+  <script type="module">
+    const params = new URLSearchParams(location.search);
+    const SID = params.get('sid') || 'delegate-ref-harness-session';
+
+    const { chatViews, ChatView, setActiveView } = await import('/js/chatView.js');
+    const state = (await import('/js/state.js')).default;
+    const { renderMarkdownWithMath } = await import('/js/utils.js');
+    const chatMod = await import('/js/chat.js');
+    const cardMod = await import('/js/chat/delegateRefCard.js');
+    const { installDelegateRefCard } = cardMod;
+
+    const chatEl = document.getElementById('chat');
+    chatViews.primary = new ChatView('primary', { chat: chatEl });
+    setActiveView(chatViews.primary);
+    chatViews.primary.setSession(SID);
+    state.activeSessionId = SID;
+    state.ws = { readyState: 1, send: () => {} };
+    installDelegateRefCard();
+
+    const raf2 = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+    /* ── 渲染入口（真实模块） ── */
+    window.__renderAI = async (text) => {
+      const row = document.createElement('div');
+      row.className = 'row ai';
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble ai';
+      bubble.innerHTML = renderMarkdownWithMath(text);
+      row.appendChild(bubble);
+      chatEl.appendChild(row);
+      await raf2();
+      return row;
+    };
+    window.__bubbleText = (row) => (row.querySelector('.bubble.ai') || {}).textContent || '';
+    window.__lastBubbleText = () => {
+      const rows = chatEl.querySelectorAll('.row.ai');
+      const r = rows[rows.length - 1];
+      return r ? window.__bubbleText(r) : '';
+    };
+
+    /* ── 读数 ── */
+    window.__delegateChips = () => Array.from(document.querySelectorAll('.delegate-ref-chip')).map(c => {
+      const r = c.getBoundingClientRect();
+      return {
+        token: c.dataset.delegateRef || '',
+        id: c.dataset.delegateId || '',
+        name: (c.querySelector('.delegate-ref-chip-text') || {}).textContent || '',
+        role: c.getAttribute('role') || '',
+        tabindex: c.getAttribute('tabindex') || '',
+        title: c.getAttribute('title') || '',
+        unresolved: c.classList.contains('is-unresolved'),
+        rect: { w: r.width, h: r.height, left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+      };
+    });
+    window.__card = () => {
+      const p = document.querySelector('.delegate-ref-pop');
+      if (!p) return null;
+      const q = (sel) => p.querySelector(sel);
+      const txt = (sel) => (q(sel) ? q(sel).textContent : '');
+      const hidden = (sel) => (q(sel) ? !!q(sel).hidden : true);
+      const r = p.getBoundingClientRect();
+      const brief = q('.delegate-ref-pop-brief');
+      const rows = Array.from(p.querySelectorAll('.delegate-ref-row')).map(row => ({
+        k: (row.querySelector('.delegate-ref-row-k') || {}).textContent || '',
+        v: (row.querySelector('.delegate-ref-row-v') || {}).textContent || '',
+      }));
+      return {
+        state: p.dataset.state || '',
+        token: p.dataset.token || '',
+        id: p.dataset.delegateId || '',
+        name: txt('.delegate-ref-pop-name'),
+        status: q('.delegate-ref-pop-status') ? q('.delegate-ref-pop-status').dataset.status || '' : '',
+        statusText: txt('.delegate-ref-pop-status'),
+        time: txt('.delegate-ref-pop-time'),
+        title: txt('.delegate-ref-pop-title'),
+        titleHidden: hidden('.delegate-ref-pop-title'),
+        rows,
+        error: hidden('.delegate-ref-pop-error') ? '' : txt('.delegate-ref-pop-error'),
+        briefLabel: hidden('.delegate-ref-brief-label') ? '' : txt('.delegate-ref-brief-label'),
+        brief: hidden('.delegate-ref-pop-brief') ? '' : txt('.delegate-ref-pop-brief'),
+        briefClamped: !!(brief && brief.classList.contains('clamped')),
+        toggleHidden: hidden('.delegate-ref-pop-toggle'),
+        toggleText: txt('.delegate-ref-pop-toggle'),
+        result: hidden('.delegate-ref-pop-result') ? '' : txt('.delegate-ref-pop-result'),
+        note: hidden('.delegate-ref-pop-note') ? '' : txt('.delegate-ref-pop-note'),
+        miss: hidden('.delegate-ref-pop-miss') ? '' : txt('.delegate-ref-pop-miss'),
+        missLead: txt('.delegate-ref-miss-lead'),
+        missWhy: txt('.delegate-ref-miss-why'),
+        digestHidden: hidden('.delegate-ref-pop-digest'),
+        digestState: q('.delegate-ref-pop-digest') ? q('.delegate-ref-pop-digest').dataset.state || '' : '',
+        digestLabel: txt('.delegate-ref-pop-digest-label'),
+        digestTitle: txt('.delegate-ref-pop-digest-title'),
+        digestSummary: txt('.delegate-ref-pop-digest-summary'),
+        digestNote: hidden('.delegate-ref-pop-digest-note') ? '' : txt('.delegate-ref-pop-digest-note'),
+        foot: hidden('.msg-token-pop-foot') ? '' : txt('.msg-token-pop-foot'),
+        rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height },
+      };
+    };
+    window.__statusLabel = (s) => cardMod.statusLabel(s);
+    window.__parse = (raw) => cardMod.parseDelegateRef(raw);
+    window.__raf2 = raf2;
+    window.__SID = SID;
+    document.title = 'harness-ready';
+  </script>
+</body>
+</html>
