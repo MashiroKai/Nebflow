@@ -51,13 +51,15 @@ export function buildPanelTitleCapsule(label = '') {
 
 /**
  * 构建面板页顶栏。
- * @param {{ label?: string, onBack?: () => void, extraClass?: string }} [opts]
+ * @param {{ label?: string, onBack?: () => void, extraClass?: string, actions?: Array<Node|null> }} [opts]
  *   label：页名（空串 = 仅返回键的详情页顶栏，如 canvas 页详情）；
  *   onBack：返回键回调（页面壳 = backOut()；收藏页 = 关页）；
- *   extraClass：页面壳差档类（如 me 页的 sp-panel-header）。
+ *   extraClass：页面壳差档类（如 me 页的 sp-panel-header）；
+ *   actions：右动作槽成员（单圆钮；收藏页批 2026-12-05 首个消费方 = 搜索钮）。
+ *     缺省 = 空槽（既有全部调用点零变化：槽 DOM 仍由本工厂建，落位/指针归 CSS）。
  * @returns {HTMLDivElement} .mobile-page-header 零高带（子件绝对悬浮）
  */
-export function buildPanelPageHeader({ label = '', onBack, extraClass = '' } = {}) {
+export function buildPanelPageHeader({ label = '', onBack, extraClass = '', actions = null } = {}) {
   const head = document.createElement('div');
   head.className = `mobile-page-header ds-chrome-band${extraClass ? ` ${extraClass}` : ''}`;
 
@@ -66,9 +68,11 @@ export function buildPanelPageHeader({ label = '', onBack, extraClass = '' } = {
   if (label) {
     // 居中胶囊页名 + 右动作槽（槽留空 = 预留位，几何由 CSS 承担）。
     const capsule = buildPanelTitleCapsule(label);
-    const actions = document.createElement('div');
-    actions.className = 'mobile-panel-actions';
-    head.append(capsule, actions);
+    const slot = document.createElement('div');
+    slot.className = 'mobile-panel-actions';
+    // 动作槽成员由调用方给（单圆钮 = 调用方自己按 .g2-fab 族造；工厂只管槽位）。
+    if (Array.isArray(actions)) for (const node of actions) if (node) slot.appendChild(node);
+    head.append(capsule, slot);
   }
 
   if (typeof lucide !== 'undefined') createIconsIn(head);

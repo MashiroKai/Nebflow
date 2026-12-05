@@ -70,8 +70,7 @@
    （#fm-conversations / #fm-contacts-body）是兄弟，只在带上声明则滚区取不到；
    页面体是两者共同祖先 ⇒ 一处定义、两处 var() 引用（透明顶带的让位内距就用它）。 */
 body.mobile-layer .mobile-page[data-page="messages"] .mobile-page-body,
-body.mobile-layer .mobile-page[data-page="contacts"] .mobile-page-body,
-body.mobile-layer #canvas-fav-page .mobile-page-body {
+body.mobile-layer .mobile-page[data-page="contacts"] .mobile-page-body {
   --mhsc-band: calc(var(--band-d) + 2 * var(--mchrome-top));
 }
 body.mobile-layer .mh-search-dock {
@@ -119,20 +118,6 @@ body.mobile-layer .mh-search-dock.has-query {
   height: auto;
   justify-content: flex-start;
   padding-top: var(--ds-space-2);
-}
-body.mobile-layer #canvas-fav-page .mh-search-dock.has-query {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: var(--mhsc-band);
-  z-index: 2;
-  justify-content: center;
-  padding-top: 0;
-  pointer-events: none;
-}
-body.mobile-layer #canvas-fav-page .mh-search-dock.has-query .mh-search-bar {
-  pointer-events: auto;
 }
 /* 无查询 ⇒ 结果流不占位：它空着却是 `flex: 1`（mobileLayer 既有档），会把常驻
    搜索带里的条顶到带上缘、把 16px 余量据为己有 ⇒ 条无法在 60 带内垂直居中

@@ -153,7 +153,7 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 8 | 设置首页 (`settings`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`settings`) | 去除实底条覆写，统一为零高悬浮带 + 正文 `padding-top` 让位 |
 | 9 | 设置·STT 高级 (`settings-stt`) | `panelHeader` 共享族 | `js/mobile/navController.js` / `settingsSub.js` (`settings-stt`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
 | 10 | 设置·旧工具结果清理 (`settings-ttl`) | `panelHeader` 共享族 | `js/mobile/navController.js` / `settingsSub.js` (`settings-ttl`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
-| 11 | 收藏页 (`favorites`) | `panelHeader` 共享族 | `js/canvasFavoritesPage.js` | 走 `buildPanelPageHeader` 共享工厂，焦点环仅 `:focus-visible` 触发 |
+| 11 | 收藏页 (`favorites`) | `panelHeader` 共享族 | `js/canvasFavoritesPage.js` | 走 `buildPanelPageHeader` 共享工厂（右动作槽挂 `.cfp-search-btn.g2-fab` 搜索钮），焦点环仅 `:focus-visible` 触发；搜索展开体 = **页体第二行**悬浮胶囊（`.cfp-search-row` / `.nf-glass` pill，不压顶栏，生长锚点 = 右上搜索钮），见 `css/canvasFavorites.css` 顶部块 |
 | 12 | 搜索页 (`search`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`search`) | 补齐居中标题胶囊「搜索」，删正文重复大字标题（若有） |
 | 13 | 智能体资料页 (`profile`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`profile`) | 补齐居中标题胶囊「智能体资料」 |
 | 14 | 社交·好友会话 (`conversation-friend`) | `panelHeader` + `sessionHead` 身份头族 | `js/mobile/sessionHead.js` (`conversation`) | 左 `.mobile-back-btn.g2-fab` + 悬浮身份头 `.mh-idhead`（名字胶囊禁 `ellipsis`）+ `.mh-sess-more.g2-fab` |

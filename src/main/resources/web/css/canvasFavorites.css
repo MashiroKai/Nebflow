@@ -105,6 +105,10 @@ body.mobile-layer .mf-strip-chip .mf-cv-star svg { width: 18px; height: 18px; }
 
 /* ── 收藏页（r2 · 微信收藏形态）：全屏 overlay，顶栏 / 搜索 / 分类 tab / 卡片列表。 ── */
 .cfp-page {
+  /* 搜索行形变算术单源（时长/曲线/行高；消费点 = 下方 ①②块与 reduced-motion 档）。 */
+  --cfp-search-dur: 240ms;
+  --cfp-search-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --cfp-search-row-h: calc(var(--sfs-height) + var(--ds-space-4));
   position: fixed;
   inset: 0;
   z-index: 9000;
@@ -135,14 +139,6 @@ body.mobile-layer #canvas-fav-page .cfp-page-body {
   padding-bottom: 0;
   overflow-y: hidden;
 }
-body.mobile-layer #canvas-fav-page .mobile-page-header {
-  transition: opacity var(--mhsc-dur, 280ms) var(--mhsc-ease, cubic-bezier(0.4, 0, 0.2, 1));
-}
-body.mobile-layer #canvas-fav-page:has(.mh-search-dock:not(.mh-search-collapsed)) .mobile-page-header,
-body.mobile-layer #canvas-fav-page:has(.mh-search-dock:not(.mh-search-collapsed)) .mobile-page-header * {
-  opacity: 0;
-  pointer-events: none;
-}
 body.mobile-layer #canvas-fav-page .cfp-body {
   padding-bottom: var(--mobile-scroll-end);
 }
@@ -154,7 +150,76 @@ body.mobile-layer #canvas-fav-page .cfp-body {
    以下让位 = --mchrome-clear（簇顶 16 + 钮 48 + 呼吸 8）+ 安全区，
    禁自建第二套顶栏造型（check-panel-header-single-source I3）。 */
 .cfp-search { flex: none; }
-/* 搜索字段由消息面板共用的 sf-field 构建，圆角由输入面单源提供。 */
+
+/* ══ 顶栏搜索（作者 2026-12-05 08:25 四条之①③④）═══════════════════════════
+   形态（改前 → 改后）：
+   · 改前 = 搜索条与顶栏**同一行**：`.mh-search-dock` 绝对贴页顶 80 带、条在带内
+     居中（顶 18/高 44）⇒ 正压返回钮与页名胶囊（顶 16..64）；为了让开，页头整条
+     opacity 0 + pointer-events none（旧 `:has(.mh-search-dock:not(.mh-search-
+     collapsed))` 块，本批删除）—— 即作者「遮挡到返回按钮和收藏胶囊」。
+   · 改后 = 入口钮在顶栏右动作槽（`.g2-fab` 圆钮，与返回钮同材质同 48 档），
+     展开体自占**第二行**（页体流内首件，y ≥ --mchrome-clear 72）、恒不与
+     顶栏簇相交；收起 = 零高 + visibility hidden（不可见、不可点、不进 tab 序）。
+   动画锚点 = 右上入口钮：条的生长原点取 `100% − --band-d/2`（＝钮心在条内的
+   横向位置）+ 顶边，配合 scale/translate/opacity 组合读作「从那个钮长出来」，
+   收回为反向；`prefers-reduced-motion: reduce` 退化为纯淡入淡出（位移与缩放
+   整件不参与）。材质/圆角 = `.nf-glass` + `--ds-radius-pill`（与页名胶囊、
+   搜索字段同一个 glass 单源与 pill 档），零新色值。 */
+/* 入口钮：右动作槽内 48×48 全占位（槽本体零指针，钮自己接事件）。 */
+body.mobile-layer .mobile-panel-actions .cfp-search-btn {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+  color: var(--color-frame-text-bright, var(--color-frame-text));
+}
+.cfp-search-btn .cfp-search-btn-off { display: none; }
+.cfp-search-btn[aria-expanded="true"] .cfp-search-btn-on { display: none; }
+.cfp-search-btn[aria-expanded="true"] .cfp-search-btn-off { display: block; }
+/* 第二行：收起/展开两态都只翻 `.is-open`（JS 单点 setSearchOpen）。 */
+.cfp-search-row {
+  height: 0;
+  visibility: hidden;
+  transition: height var(--cfp-search-dur) var(--cfp-search-ease);
+}
+.cfp-search-row.is-open {
+  height: var(--cfp-search-row-h);
+  visibility: visible;
+}
+/* 搜索胶囊本体：几何 = 共享字段令牌（--sfs-*，与消息/联系人搜索条同源）+
+  pill 圆角（页名胶囊同档）；材质 = `.nf-glass` 单源（底/描边/浮影全在
+  glass.css，本文件零材质声明）。 */
+.cfp-search-row .cfp-search-field {
+  margin: var(--ds-space-4) var(--ds-space-4) 0;
+  /* pill 档：`.sf-field` 基座（css/searchField.css，本文件之后载入）给 12px
+     条状容器档；这里按作者「展开态同样是悬浮胶囊」抬到页名胶囊同档 ——
+     术语级选择器（.cfp-search-row .cfp-search-field）压过 `.sf-field`。 */
+  border-radius: var(--ds-radius-pill);
+  transform-origin: calc(100% - var(--band-d) / 2) 0;
+  opacity: 0;
+  transform: translateY(calc(0px - var(--ds-space-4))) scale(0.08);
+  transition:
+    opacity var(--cfp-search-dur) var(--cfp-search-ease),
+    transform var(--cfp-search-dur) var(--cfp-search-ease);
+}
+.cfp-search-row.is-open .cfp-search-field {
+  opacity: 1;
+  transform: none;
+}
+/* reduced-motion：**无位移无缩放**的淡入淡出（同长度档，语义二值保留）。 */
+@media (prefers-reduced-motion: reduce) {
+  .cfp-page { --cfp-search-dur: 160ms; }
+  /* 两端选择器与基础档同特异度（.cfp-search-row .cfp-search-field / …is-open…）：
+     开与收**都**不得带位移缩放 —— 只在 is-open 上写 none 会让「收回」回落到底档
+     scale/translate 并照样插值（reduced-motion 下仍会动）。 */
+  .cfp-search-row .cfp-search-field,
+  .cfp-search-row.is-open .cfp-search-field {
+    transform: none;
+    transition: opacity var(--cfp-search-dur) linear;
+  }
+}
+
 .cfp-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -171,6 +236,10 @@ body.mobile-layer #canvas-fav-page .cfp-body {
 .cfp-tab.is-on { color: var(--color-text); font-weight: 600; }
 .cfp-tab.is-on { box-shadow: inset 0 -2px 0 currentColor; border-radius: var(--ds-radius-thin); }
 .cfp-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--ds-space-1) var(--ds-space-4) var(--ds-space-6); -webkit-overflow-scrolling: touch; }
+/* 单类无 tab 行（见 js/canvasFavoritesPage.js paintTabs）：tab 行原本承担首件
+   与顶栏簇之间的呼吸，行撤掉后把这份呼吸移进列表顶内距 —— 首卡距顶栏簇
+   (钮底 64 + 安全区) 保持一档可见缝，不贴顶、也不留整行空洞。 */
+.cfp-tabs[hidden] + .cfp-body { padding-top: var(--ds-space-3); }
 .cfp-list { display: flex; flex-direction: column; gap: var(--ds-space-2); }
 .cfp-row {
   position: relative;

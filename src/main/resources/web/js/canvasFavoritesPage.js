@@ -15,6 +15,19 @@
 // 前缀绝对路径（`\\?\…` / `//?/…`）——显示层走 displayPath 短路径（身份键与
 // 存储不动，路径身份归一在 bug/canvas-ask-file-binding 批）；完整原始路径仍经
 // title / 悬浮 / 长按可读。
+//
+// 顶栏/搜索悬浮批量（作者 2026-12-05 08:25 手机实测 `link.mystand.space` 四条）：
+//   · 搜索展开改「第二行」（与 canvas ask 同构：入口钮在顶栏、展开体自占一行），
+//     顶栏（返回钮 / 页名胶囊）恒可见可点 —— 旧形态是搜索条压在顶栏同一行上、
+//     顶栏整条 opacity 0 让位（css/canvasFavorites.css `:has(...)` 块，本批删除），
+//     即作者所指「遮挡返回按钮和收藏胶囊」；
+//   · 生长动画锚点 = 顶栏右上搜索钮（transform-origin 对准钮心，见 CSS ②块），
+//     形变 = opacity + translate + scale 组合，reduced-motion 退化为无位移淡入；
+//   · 单一分类不渲染 tab 行（只存在「笔记」一类时那行灰字就是它的 tab 标签，
+//     作者「把下面那个笔记的文字去掉」＝单类不占位；两类以上仍照常出 tab）；
+//   · 顶栏全部悬浮件走既有共享族（`.mobile-back-btn.g2-fab` / `.mobile-panel-
+//     capsule.nf-glass` / 本批新增的 `.g2-fab` 搜索钮 / `.nf-glass` 搜索胶囊），
+//     材质与投影单源 = css/glass.css + css/searchField.css，零新造风格。
 import { t } from './i18n.js';
 import { createIconsIn } from './utils.js';
 import {
@@ -22,7 +35,6 @@ import {
 } from './canvasFavorites.js';
 import { favKind, presentTabs, filterFavorites, extOf, displayPath } from './canvasFavoritesCore.js';
 import { buildFieldShell } from './socialSearchCore.js';
-import { bindSearchCollapse } from './mobile/socialSearch.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 
 const PAGE_ID = 'canvas-fav-page';
@@ -108,31 +120,57 @@ async function buildThumb(entry) {
   return el;
 }
 
-/** 构建收藏页（overlay 根）。 */
-function buildPage(onClose, onOpened) {
+/** 构建收藏页（overlay 根）。
+ *  @param {() => void} onClose
+ *  @param {(() => void)|undefined} onOpened
+ *  @param {{ searchOpen?: boolean }} [opts] searchOpen：搜索行初始展开（桌面侧栏实例 =
+ *    true —— 它没有顶栏动作槽，唤出钮只属于手机浮层；手机浮层 = false，入口是搜索钮）。 */
+function buildPage(onClose, onOpened, opts = {}) {
   const page = document.createElement('section');
   page.id = PAGE_ID;
   page.className = 'cfp-page';
   page.setAttribute('role', 'dialog');
   page.setAttribute('aria-label', t('canvas.favPage.title'));
 
-  // 顶栏 = 共享悬浮胶囊壳（panel-header-single-source 闸；作者 23:47 标准参照
-  // = 个人主页）：左 48 圆返回键 + 居中页名胶囊 + 右动作槽。返回语义 = 关页。
-  const bar = buildPanelPageHeader({ label: t('canvas.favPage.title'), onBack: () => onClose() });
+  // 搜索钮 = 顶栏右动作槽的唯一成员（共享 .g2-fab 圆钮族：材质/描边/48 档/按压
+  // 与返回钮同源，零私有几何）。它是第二行搜索行的唤出/收回钮。
+  const SEARCH_ROW_ID = 'cfp-search-row';
+  const searchBtn = document.createElement('button');
+  searchBtn.type = 'button';
+  searchBtn.className = 'cfp-search-btn g2-fab';
+  searchBtn.title = t('canvas.favPage.search');
+  searchBtn.setAttribute('aria-label', t('canvas.favPage.search'));
+  searchBtn.setAttribute('aria-expanded', 'false');
+  searchBtn.setAttribute('aria-controls', SEARCH_ROW_ID);
+  for (const [name, cls] of [['search', 'cfp-search-btn-on'], ['x', 'cfp-search-btn-off']]) {
+    const ic = document.createElement('i');
+    ic.setAttribute('data-lucide', name);
+    ic.setAttribute('aria-hidden', 'true');
+    ic.classList.add(cls);
+    searchBtn.appendChild(ic);
+  }
 
-  // 搜索框。
+  // 顶栏 = 共享悬浮胶囊壳（panel-header-single-source 闸；作者 23:47 标准参照
+  // = 个人主页）：左 48 圆返回键 + 居中页名胶囊 + 右动作槽（本页挂搜索钮）。
+  const bar = buildPanelPageHeader({
+    label: t('canvas.favPage.title'), onBack: () => onClose(), actions: [searchBtn],
+  });
+
+  // 第二行搜索行：流内独立一行（非浮层压在顶栏上），收起 = 零高 + 不可见不可点。
   const search = document.createElement('div');
-  search.className = 'cfp-search mh-search-dock';
+  search.className = 'cfp-search cfp-search-row';
+  search.id = SEARCH_ROW_ID;
   const input = document.createElement('input');
   input.type = 'text';
   input.autocomplete = 'off';
   input.className = 'cfp-search-input';
   const { shell } = buildFieldShell(input, { placeholder: t('canvas.favPage.search') });
-  shell.classList.add('mh-search-bar', 'nf-glass');
+  shell.classList.add('cfp-search-field');
   shell.setAttribute('aria-label', t('canvas.favPage.search'));
   input.classList.add('mh-search-input');
   search.appendChild(shell);
   if (typeof lucide !== 'undefined') createIconsIn(search);
+  createIconsIn(searchBtn);
 
   // 分类 tab（仅实际存在的类型）。
   const tabs = document.createElement('div');
@@ -150,18 +188,47 @@ function buildPage(onClose, onOpened) {
   pageBody.append(search, tabs, body);
   page.append(bar, pageBody);
 
-  const state = { tab: '', query: '', shown: 0, items: [], gen: 0 };
-  const collapseDisposer = bindSearchCollapse({
-    section: page, dock: search, bar: shell, input, scrollSource: () => body,
-    hasQuery: () => !!state.query,
+  const state = { tab: '', query: '', shown: 0, items: [], gen: 0, searchOpen: !!opts.searchOpen };
+
+  /** 搜索行开合单点（收/展两态都只翻这一个判据；CSS 见 canvasFavorites.css ②块）。
+   *  收起即清查询（否则过滤后的列表留在屏上却看不出为什么）。 */
+  function setSearchOpen(open, { focus = true } = {}) {
+    if (state.searchOpen === open) return;
+    state.searchOpen = open;
+    search.classList.toggle('is-open', open);
+    searchBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      if (focus) requestAnimationFrame(() => input.focus({ preventScroll: true }));
+      return;
+    }
+    if (state.query) {
+      input.value = '';
+      state.query = '';
+      paintList();
+    }
+    input.blur();
+  }
+  searchBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setSearchOpen(!state.searchOpen);
   });
-  input.addEventListener('focus', () => { if (state.query) search.classList.add('has-query'); });
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    // Esc = 收回搜索行（不关页）；页级 Esc 关页由 closeFavoritesPage 的 document 腿管。
+    event.preventDefault();
+    event.stopPropagation();
+    setSearchOpen(false);
+  });
+  search.classList.toggle('is-open', state.searchOpen);
+  searchBtn.setAttribute('aria-expanded', state.searchOpen ? 'true' : 'false');
 
   function paintTabs() {
     const present = presentTabs(loadFavorites());
     if (state.tab && !present.includes(state.tab)) state.tab = '';
     tabs.replaceChildren();
-    tabs.hidden = present.length === 0;
+    // 单一分类不渲染 tab 行：一个 tab 不构成选择，只是把分类名重复成一行灰字
+    // （作者 2026-12-05「下面那个笔记的文字去掉」）。两类以上照常出 tab。
+    tabs.hidden = present.length <= 1;
     for (const id of present) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -290,21 +357,20 @@ function buildPage(onClose, onOpened) {
 
   input.addEventListener('input', () => {
     state.query = input.value;
-    search.classList.toggle('has-query', !!state.query);
     paintList();
   });
 
   paintTabs();
   paintList();
   const dispose = onFavoritesChange(() => { paintTabs(); paintList(); });
-  return { el: page, dispose: () => { dispose(); collapseDisposer(); } };
+  return { el: page, dispose: () => { dispose(); } };
 }
 
 /** Desktop sidebar keeps its own instance; the mobile Workbench retains the page route. */
 export function mountFavoritesSidebar() {
   const panel = document.getElementById('panel-favorites');
   if (!panel || panel.firstElementChild) return;
-  const built = buildPage(() => {});
+  const built = buildPage(() => {}, undefined, { searchOpen: true });
   // 桌面侧栏头 = panel-header / panel-title 共享族（sidebar.css 单源，与
   // #panel-messages 等面板同款）；手机悬浮胶囊壳只属于页面 overlay，在此
   // 整体替换 —— 收藏页零自建顶栏件（check-panel-header-single-source I2/I3）。
