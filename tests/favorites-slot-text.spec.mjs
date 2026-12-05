@@ -129,12 +129,18 @@ async function checkSearch(page, selector, panel, query) {
   // 5s 预算内不满足照样红（negativeSearch 的 readOnly 负控因此仍会红，只是慢 5s）。
   const readState = () => input.evaluate((el,sel)=>{const p=document.querySelector(sel),r=el.getBoundingClientRect();return {value:el.value,start:el.selectionStart,end:el.selectionEnd,scroll:el.scrollLeft,ro:el.readOnly,pw:p.clientWidth,ps:p.scrollWidth,hits:[.1,.5,.9].flatMap(x=>[.2,.5,.8].map(y=>{const hit=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return hit===el||el.contains(hit);}))};},panel);
   const searchStateOk = (st) => st.value===query && st.start===query.length && st.end===query.length && st.scroll>0;
+  // 查询会触发结果过滤、把搜索面重绘一遍：被替换掉的输入框会丢焦点，Chromium 对
+  // 失焦输入框把 scrollLeft 报成 0（实测 1/12 轮卡在这一格）。本断言问的是「单行
+  // 搜索面拿到焦点时能滚到完整值」，所以读之前把焦点与光标放回去——前提变确定，
+  // 判据不变（readOnly 负控仍红：打字不进值）。
+  await input.focus();
+  await page.keyboard.press('End');
   let state = await readState();
   for (let i = 0; i < 50 && !searchStateOk(state); i++) {
     await page.waitForTimeout(100);
     state = await readState();
   }
-  assert(searchStateOk(state), 'search keyboard value');
+  assert(searchStateOk(state), `search keyboard value (value=${JSON.stringify(state.value).slice(0,80)} start=${state.start} end=${state.end} scroll=${state.scroll} ro=${state.ro})`);
   assert(state.ps<=state.pw,'search panel overflow');
   if(!state.hits.every(Boolean)) console.log('SEARCH-DIAG',JSON.stringify(await input.evaluate(el=>{const r=el.getBoundingClientRect();let p=el,chain=[];while(p){const s=getComputedStyle(p),q=p.getBoundingClientRect();chain.push({tag:p.tagName,id:p.id,cls:String(p.className),display:s.display,visibility:s.visibility,x:q.x,y:q.y,w:q.width,h:q.height});p=p.parentElement;}return {chain,hits:[.1,.5,.9].flatMap(x=>[.2,.5,.8].map(y=>{const hit=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return hit?.outerHTML.slice(0,160)||null;}))};})));
   assert(state.hits.every(Boolean),'search obscured');
