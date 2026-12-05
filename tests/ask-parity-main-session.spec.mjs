@@ -27,6 +27,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = resolve(HERE, '../src/main/resources/web');
 const PORT = Number(process.env.PORT || 0);
 const SHOTS_DIR = process.env.ASK_SHOTS_DIR || resolve(HERE, '../.stand/tmp/ask-parity/shots');
+// 深浅两档取证（作者令「深浅各一」）：ASK_SHOTS_SCHEME=light 跑第二遍，截图落同一目录。
+const SCHEME = process.env.ASK_SHOTS_SCHEME === 'light' ? 'light' : 'dark';
 mkdirSync(SHOTS_DIR, { recursive: true });
 
 // 真载荷（隔离实例抓帧逐字；与 ask-dock-card-leg.spec.mjs 同一份 fixture）
@@ -84,7 +86,7 @@ const EXPLAIN_MD = [
   '<script>window.__mdPolluted = 1;</script>',
 ].join('\n');
 
-async function bootPage(browser, { viewport, colorScheme = 'dark', mobile = false } = {}) {
+async function bootPage(browser, { viewport, colorScheme = SCHEME, mobile = false } = {}) {
   const ctx = await browser.newContext({ viewport, colorScheme, hasTouch: mobile });
   await ctx.addInitScript(() => {
     localStorage.setItem('nebflow_token', 't'); localStorage.setItem('neblink_token', 't');
@@ -134,21 +136,35 @@ async function seedChatRow(page) {
 
 /** 真选区 + selectionchange ⇒ `.selection-ask-btn` 显形 ⇒ 点开面板。 */
 async function openSelectionDock(page) {
-  const rect = await page.evaluate(() => {
+  // 真选区（鼠标拖选气泡正文）：与用户操作同一条通路 —— 选区跨度能反查到消息段，
+  // 摘要正文才不是占位；合成 Range 只在拖选没落选中时兜底。
+  const box = await page.evaluate(() => {
     const bub = document.querySelector('#chat .bubble.ai, #chat .bubble');
     if (!bub) return null;
+    const r = bub.getBoundingClientRect();
+    return { x: r.left + 10, y: r.top + r.height / 2, right: Math.min(r.right - 10, r.left + 180) };
+  });
+  if (box) {
+    await page.mouse.move(box.x, box.y);
+    await page.mouse.down();
+    await page.mouse.move(box.right, box.y, { steps: 8 });
+    await page.mouse.up();
+  }
+  const visible = await page.evaluate(() => {
+    const btn = document.querySelector('.selection-ask-btn');
+    if (btn && !btn.hidden) return true;
+    const bub = document.querySelector('#chat .bubble.ai, #chat .bubble');
+    if (!bub) return false;
     const tn = Array.from(bub.childNodes).find((n) => n.nodeType === 3 && n.textContent.trim().length > 8);
-    const host = tn || bub;
     const range = document.createRange();
     if (tn) { range.setStart(tn, 0); range.setEnd(tn, Math.min(12, tn.textContent.length)); }
-    else range.selectNodeContents(host);
+    else range.selectNodeContents(bub);
     const sel = window.getSelection();
     sel.removeAllRanges(); sel.addRange(range);
     document.dispatchEvent(new Event('selectionchange'));
-    const r = range.getBoundingClientRect();
-    return { x: r.left, y: r.top, w: r.width, h: r.height };
+    return true;
   });
-  if (!rect) return false;
+  if (!visible) return false;
   await page.waitForSelector('.selection-ask-btn:not([hidden])', { state: 'visible', timeout: 8000 });
   // 直接在元素上派发 click（行贴顶时 #header 会拦住指针命中，与产品行为无关）
   await page.$eval('.selection-ask-btn', (el) => el.click());
@@ -256,9 +272,12 @@ const rows = await seedChatRow(desk.page);
 ok('P0 主会话会话列可用（有可选中行）', rows > 0, `rows=${rows}`);
 const opened = await openSelectionDock(desk.page);
 ok('P1 选区 Ask 面板可开（.ask-dock.selection-dock）', opened);
-await shot(desk.page, 'desktop-open');
+await shot(desk.page, `desktop-open-${SCHEME}`);
 
 // M 输出 markdown
+{ const q = [...inbound].reverse().find((m) => m.type === 'selectionExplain');
+  console.log('INFO  选区引用行:', JSON.stringify(await desk.page.evaluate(() => (document.querySelector('.selection-explain-quote') || {}).textContent)));
+  console.log('INFO  发往引擎的提问正文片段:', JSON.stringify((q && q.question || '').slice(0, 120))); }
 ok('M0 解释请求已发出（type=selectionExplain）', replyExplain());
 await sleep(600);
 const md = await mdProbe(desk.page);
@@ -267,7 +286,7 @@ ok('M1 回答按 markdown 渲染（h2/ul/table/pre 全在）',
   JSON.stringify({ h2: md.h2, ul: md.ul, table: md.table, pre: md.pre, raw: md.rawText }));
 ok('M2 走同一份净化口径（<script> 被剥、未执行）',
   md.present && md.scriptTags === 0 && md.polluted === false);
-await shot(desk.page, 'desktop-md');
+await shot(desk.page, `desktop-md-${SCHEME}`);
 
 // R 尺寸可调
 const s0 = await sizeProbe(desk.page);
@@ -283,7 +302,7 @@ ok('R3 尺寸偏好写穿同一持久键 dock:size:ask', !!s1.stored && /"w":\d+
   s1.stored ? `${s1.stored.key}=${s1.stored.val}` : 'none');
 ok('R4 拖大后不越视口（左缘 ≥0、右缘 ≤视口）',
   s1.present && s1.dockLeft >= 0 && s1.dockRight <= s1.vw + 1, `left=${s1.dockLeft}, right=${s1.dockRight}, vw=${s1.vw}`);
-await shot(desk.page, 'desktop-resized');
+await shot(desk.page, `desktop-resized-${SCHEME}`);
 
 // K 卡能力
 await desk.page.fill('.ask-dock.selection-dock textarea', '这一轮请调用一次 Card');
@@ -306,7 +325,7 @@ const k2 = await cardProbe(desk.page);
 ok('K3 非卡工具帧透明（不建第二张卡行）', k2.present && k2.rowPresent, '仍一张卡行');
 wsSend({ type: 'askDone', sessionId: 'sess-1', text: '完成' });
 await sleep(400);
-await shot(desk.page, 'desktop-card');
+await shot(desk.page, `desktop-card-${SCHEME}`);
 
 // R5 重开恢复尺寸（记住上次）
 const beforeReopen = await sizeProbe(desk.page);
@@ -345,7 +364,7 @@ ok('M6 手机档拖拽由同一状态机接收（写穿 dock:size:ask 偏好）'
 ok('M7 手机档可调尺寸不吃正文、不越界（列高 ≥120、底缘/左右缘在视口内）',
   ms1.present && ms1.colH >= 120 && ms1.dockLeft >= 0 && ms1.dockRight <= ms1.vw + 1 && ms1.dockBot <= ms1.vh + 1,
   `colH ${ms0.colH}→${ms1.colH}, left=${ms1.dockLeft}, right=${ms1.dockRight}, bot=${ms1.dockBot}, vw=${ms1.vw}, vh=${ms1.vh}`);
-await shot(mob.page, 'mobile-resized');
+await shot(mob.page, `mobile-resized-${SCHEME}`);
 ok('P3 手机档零 pageerror', mob.errors.length === 0, mob.errors.slice(0, 2).join(' | '));
 await mob.ctx.close();
 
