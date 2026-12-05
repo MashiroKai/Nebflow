@@ -3,7 +3,7 @@ package nebflow.gateway
 import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.{Version as EngineVersion}
+import nebflow.Version as EngineVersion
 import org.http4s.*
 import org.typelevel.ci.CIString
 
