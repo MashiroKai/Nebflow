@@ -7355,3 +7355,29 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
   cursor: default;
   pointer-events: none;
 }
+
+/* ── 「跳到最早未读」到达高亮（unreadjump 批 2026-12-05）────────────────────────
+   作者令：「点一下跳到最上面那条未读，并把它定位到视野内、给一次短暂的到达高亮」。
+   形态口径：**一次性**描边脉冲，落位 1 次进场 + 短暂保持，随后由 js 摘类
+   （`unreadJump.js` ARRIVE_MS=1600 / ARRIVE_CLASS）。颜色 = 未读徽标同一枚
+   `--color-primary`（同一件东西同一种颜色），与既有「点击定位闪一下」的
+   `askCardFlash` 是**同族不同触发源**（那条用 --color-warning，属于待办/询问语义）。
+   两档宿主：主会话行 `.row`、好友/群/设备气泡 `.fm-msg`（行级描边，不动内芯）。
+   reduced-motion ⇒ 关脉冲、只留静态描边（信息不丢，动效退场）。 */
+@keyframes nfUnreadArrive {
+  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-primary) 62%, transparent); }
+  60%  { box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-primary) 34%, transparent); }
+  100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 26%, transparent); }
+}
+.row.nf-unread-arrive,
+.fm-msg.nf-unread-arrive {
+  animation: nfUnreadArrive 0.7s ease-out 1 forwards;
+  border-radius: var(--ds-radius-input);
+}
+@media (prefers-reduced-motion: reduce) {
+  .row.nf-unread-arrive,
+  .fm-msg.nf-unread-arrive {
+    animation: none;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 40%, transparent);
+  }
+}

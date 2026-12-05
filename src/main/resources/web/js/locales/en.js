@@ -1904,6 +1904,13 @@ export default {
   // no unread, just scrolled far enough up (distance-to-bottom >= SHOW_AFTER_PX)
   // — the same pill's second arm.
   'chat.backToBottom': 'Back to bottom',
+  // "N unread - jump to the earliest unread" (unreadjump batch 2026-12-05; the
+  // author asked for Feishu's one-tap unread jump). Same wording for the pill's
+  // count arm and the conversation-list entry (one thing, one sentence); hidden
+  // at zero (see scrollPill / renderUnreadJumpEntry).
+  'chat.unreadJump': '{n} unread',
+  'chat.unreadJumpAria': 'Jump to the earliest unread message ({n} unread)',
+  'chat.jumpUnreadShortcut': 'Jump to earliest unread',
   // Search jump return pill (author order 2026-11-01, searchReturnPill.js):
   // anchor live => back to the pre-jump reading spot; anchor gone => honest
   // degrade to the latest message.

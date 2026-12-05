@@ -2828,3 +2828,41 @@ body:not(.mobile-layer) #profile-face-overlay {
 @media (prefers-reduced-motion: reduce) {
   #activity-avatar.is-flipping { animation: none; }
 }
+
+/* ── 消息列表「N 条未读 · 一键跳到最早未读」（unreadjump 批 2026-12-05）─────────
+   形态理由（见 js/messages.js renderUnreadJumpEntry 注）：
+   · **滚区之外的兄弟行**（紧贴 `#fm-conversations` 上方），不是浮层：列表自身就是
+     滚动容器，兄弟位天生常驻、不随列表滚走；且**零定位声明** —— 仓内
+     `check-floating-discovery` 是「新增 positioned selector 须人工复核」的棘轮，
+     在这里写 `position:sticky` 会让本批凭空多一条静态红。
+   · 不占底部 ⇒ 与手机悬浮底栏 / 返回栈零冲突（前批 mobile 返回栈与收藏顶栏的
+     落位不受影响，本段不碰它们）。
+   · 颜色沿用未读行徽标同一枚 `--color-primary`（同一件东西同一种颜色：未读）。
+   · 触控目标 ≥ 44px 高（mobile-touch-target 档），整行可点。 */
+.fm-unread-jump {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-1);
+  flex: none;
+  width: 100%;
+  min-height: 44px;
+  margin: 0 0 var(--ds-space-1);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  font: 600 var(--ds-fs-hint)/1.2 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--color-surface));
+  border: var(--ds-border-width) solid color-mix(in srgb, var(--color-primary) 38%, transparent);
+  border-radius: var(--ds-radius-pill);
+  cursor: pointer;
+  text-align: center;
+  box-sizing: border-box;
+}
+@media (hover: hover) {
+  .fm-unread-jump:hover { background: color-mix(in srgb, var(--color-primary) 20%, var(--color-surface)); }
+}
+.fm-unread-jump:active { background: color-mix(in srgb, var(--color-primary) 28%, var(--color-surface)); }
+.fm-unread-jump:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}

@@ -1,0 +1,173 @@
+// unreadJump.js — 「N 条未读 → 一键跳到最早未读」的**唯一实现**（unreadjump 批，
+// 作者 2026-12-05 17:18 逐字：「我还想做一个功能就是像飞书那样的 一键跳转到未读
+// 消息的 这个对主会话 bot 消息联系人等各种对话窗口都生效」）。
+//
+// ── 它是什么 / 不是什么 ───────────────────────────────────────────────────────
+// 它**不新增未读状态机**：未读的唯一真值仍是现役那两条 ——
+//   · 好友/群/设备会话：服务端会话行 `unreadCount`（messages.js「唯一真值」注，
+//     NeblinkModel.scala:1377-1380 解码 / FriendService.scala:2219 合并）；
+//   · 主会话（含 bot 消息）：离开贴底后到达的真实消息行（utils.js `rec.unreadRows`）。
+// 本模块只做两件现役口径里没有的事：
+//   ① **游标**——「这 N 条未读分别是哪几行」（现役只有数字，没有锚点）；
+//   ② **定位**——把某一行带到视野内并给一次到达高亮（现役只有「贴底」一个动作）。
+//
+// ── 游标的语义（与「跳 ≠ 全读」配套）────────────────────────────────────────
+// 行进入游标 = 「这条消息用户还没读到」。行离开游标（消费）只有两条腿，且都必须
+// 是**用户动作**：
+//   · `prune()`：用户往下读、该行被滚过（行底缘越过滚区可视顶缘）⇒ 已读推进；
+//   · `clear()`：用户自己回到底部（现役「贴底即全见」口径，调用方判）。
+// 🔴 `jumpToRow()` **不消费**任何一行：跳过去只定位，不把整会话标已读
+//    （作者令「避免点一下就全清了」）。
+//
+// ── 滚动纪律 ────────────────────────────────────────────────────────────────
+// 不用 `scrollIntoView`（它会把滚动写进任一 overflow:hidden 祖先；msgsend 面
+// `messages.js` 与搜索面 `chatSearch.js` 同一条纪律）。落位一律用
+// `scrollTop` 算术：目标 = 当前位 + 行相对滚区可视顶缘的偏移 − 视口高度 ×
+// 对齐比，再 clamp 进 [0, maxScroll]。clamp 是必须的：目标行贴着底部时算术值会
+// 越过 maxScroll，钳位后自然落到真底部（= 现役「最后一条未读恰好是末行」的
+// 形态，与旧「点击回底」逐像素同结果）。
+//
+// ── 几何读法（B4 单探针纪律）────────────────────────────────────────────────
+// `prune()` 内**先批量读**（滚区 1 次 + 每行 1 次），中间零写 ⇒ 同一帧只有一次
+// 布局冲刷；调用方仍只在既有滚动监听里调它一次（禁第二个 scroll 监听）。为了不
+// 让每帧都做无谓的读，调用方按「距上次 prune 已滚 ≥ PRUNE_STEP_PX」节流（见
+// messages.js / utils.js 的调用点）。
+
+/** 到达高亮驻留时长（ms）。1600 = 进场动效 220 + 阅读定位「看清是哪一条」的停留。 */
+export const ARRIVE_MS = 1600;
+
+/** 到达高亮的类名 / 数据属性（QA 断言面与 CSS 形态声明的唯一钩子）。 */
+export const ARRIVE_CLASS = 'nf-unread-arrive';
+export const ARRIVE_ATTR = 'data-nf-arrive';
+
+/** prune 的最小滚动增量（px）：低于此值不重算（滚动事件高频，读几何要有理由）。 */
+export const PRUNE_STEP_PX = 16;
+
+/** 定位对齐比：目标行落在可视区顶部往下 25% 处（既看得见上文，也不是贴身一行）。 */
+export const JUMP_ALIGN_RATIO = 0.25;
+
+/** 尊重 `prefers-reduced-motion`（每次动作现读：用户可运行中切换）。 */
+function reduceMotion() {
+  try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
+}
+
+/**
+ * 未读游标：持有「还没读到的那些行」的 DOM 引用（DOM 序 = 阅读序）。
+ *
+ * 行的身份 = **节点本身**，不做 id 映射：三面（主会话 `.row`、好友/群/设备
+ * `.fm-msg`）的行都是「一条消息一个节点」，节点被替换（重渲/差分）时游标里那条
+ * 自然 `isConnected === false` ⇒ `count()` 不再计它（诚实：不再假装它还在）。
+ */
+export function createUnreadCursor() {
+  /** @type {HTMLElement[]} */
+  let rows = [];
+
+  /** 去掉已离树 / 重复的节点（幂等；调用方不必自己判）。 */
+  function live() {
+    const seen = new Set();
+    rows = rows.filter((r) => {
+      if (!r || !r.isConnected || seen.has(r)) return false;
+      seen.add(r);
+      return true;
+    });
+    return rows;
+  }
+
+  return {
+    /** 记一条未读行（已在本游标 / 已离树 ⇒ 无操作）。 */
+    add(row) {
+      if (!(row instanceof HTMLElement) || !row.isConnected) return false;
+      if (rows.includes(row)) return false;
+      rows.push(row);
+      return true;
+    },
+    /** 批量记（调用方按键集顺序给：阅读序 = DOM 序）。 */
+    seed(list) {
+      let n = 0;
+      for (const r of list || []) if (this.add(r)) n += 1;
+      return n;
+    },
+    /** 未读条数（离树行不计）。 */
+    count() { return live().length; },
+    /** 最早那条未读的行（= 点击要跳到的目标；没有 ⇒ null）。 */
+    first() { return live()[0] || null; },
+    /** 全部未读行（阅读序快照）。 */
+    all() { return live().slice(); },
+    /** 摘掉一行（行被撤回 / 被替换的调用方腿）。 */
+    drop(row) {
+      const i = rows.indexOf(row);
+      if (i >= 0) rows.splice(i, 1);
+    },
+    /** 清空（用户自己回到底部 = 现役「贴底即全见」）。 */
+    clear() { rows = []; },
+    /**
+     * 消费「已被滚过」的行：行底缘 ≤ 滚区可视顶缘 ⇒ 用户已经读过它。
+     * @param {HTMLElement} scrollEl 滚区（`#chat` / `.fm-flow`）
+     * @returns {number} 本次消费条数（0 = 未读集无变化，调用方据此决定是否重画）
+     */
+    prune(scrollEl) {
+      if (!scrollEl) return 0;
+      const list = live();
+      if (!list.length) return 0;
+      const top = scrollEl.getBoundingClientRect().top; // 读①（滚区）
+      const consumed = list.filter((r) => r.getBoundingClientRect().bottom <= top + 1); // 读②..N（行，纯读批）
+      if (!consumed.length) return 0;
+      const gone = new Set(consumed);
+      rows = rows.filter((r) => !gone.has(r));
+      return consumed.length;
+    },
+  };
+}
+
+/**
+ * 把一行带到滚区视野内（**不消费未读、不改任何计数**）。
+ *
+ * @param {HTMLElement|null} scrollEl 滚区（`.fm-flow` / `#chat`）
+ * @param {HTMLElement|null} row 目标行
+ * @param {{alignRatio?: number, smooth?: boolean}} [opts]
+ * @returns {boolean} 是否真的落了位（滚区/行不在场 ⇒ false，调用方据此降级）
+ */
+export function jumpToRow(scrollEl, row, opts = {}) {
+  if (!scrollEl || !row || !row.isConnected) return false;
+  const ratio = Number.isFinite(opts.alignRatio) ? opts.alignRatio : JUMP_ALIGN_RATIO;
+  const box = scrollEl.getBoundingClientRect();
+  const rect = row.getBoundingClientRect();
+  const max = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+  const want = scrollEl.scrollTop + (rect.top - box.top) - box.height * ratio;
+  const target = Math.max(0, Math.min(max, Math.round(want)));
+  const smooth = opts.smooth === undefined ? !reduceMotion() : !!opts.smooth;
+  try {
+    if (smooth && typeof scrollEl.scrollTo === 'function') scrollEl.scrollTo({ top: target, behavior: 'smooth' });
+    else scrollEl.scrollTop = target;
+  } catch {
+    scrollEl.scrollTop = target; // 老引擎不认 options 对象
+  }
+  return true;
+}
+
+/**
+ * 到达高亮（一次性；重复点击同一行 = 续期不是叠加）。
+ * 形态声明只在 css/chat.css 的 `.nf-unread-arrive` 段（本模块零内联外观）。
+ *
+ * @param {HTMLElement|null} row
+ * @param {{ms?: number}} [opts]
+ * @returns {boolean}
+ */
+export function flashArrival(row, opts = {}) {
+  if (!(row instanceof HTMLElement)) return false;
+  const ms = Number.isFinite(opts.ms) ? opts.ms : ARRIVE_MS;
+  const prev = arriveTimers.get(row);
+  if (prev) clearTimeout(prev);
+  row.classList.add(ARRIVE_CLASS);
+  row.setAttribute(ARRIVE_ATTR, '1');
+  arriveTimers.set(row, setTimeout(() => {
+    row.classList.remove(ARRIVE_CLASS);
+    row.removeAttribute(ARRIVE_ATTR);
+    arriveTimers.delete(row);
+  }, ms));
+  return true;
+}
+
+/** 到达高亮的在途计时器（同一行重复点击 = 续期；行离树后计时器自己跑完即摘）。 */
+/** @type {WeakMap<HTMLElement, ReturnType<typeof setTimeout>>} */
+const arriveTimers = new WeakMap();

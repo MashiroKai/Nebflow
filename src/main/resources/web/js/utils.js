@@ -17,6 +17,10 @@ import { voiceEnabled } from './featureFlags.js';
 // `.scroll-new-pill`、同一形态声明（css/chat.css）。
 import { createScrollPill } from './scrollPill.js';
 import { countUnread } from './unreadCount.js';
+// 「N 条未读 → 跳到最上面那条未读」唯一实现（unreadjump 批 2026-12-05）：游标只是
+// 「未读行集合」的持有者（本文件仍是 `rec.unreadRows` 那一份，禁第二套计数），本行
+// 取的是定位 + 到达高亮两个原语。
+import { jumpToRow, flashArrival, PRUNE_STEP_PX } from './unreadJump.js';
 
 // ── Exported protocol typedefs (P2-3 core contracts) ──────────────────────
 
@@ -2266,7 +2270,7 @@ function viewChat(view) {
 function pillRecord(view) {
   let rec = _pillRecords.get(view);
   if (!rec) {
-    rec = { el: null, pill: null, count: 0, unreadRows: new Set(), atBottom: true, obs: null };
+    rec = { el: null, pill: null, count: 0, unreadRows: new Set(), atBottom: true, obs: null, userScrolled: false, pruneAt: 0 };
     _pillRecords.set(view, rec);
   }
   // Mirror onto the view's own stream state (per-view, as specified).
@@ -2305,6 +2309,17 @@ function ensureScrollPill(view) {
     anchor: () => (host.classList.contains('flow-agent-modal')
       ? host.querySelector('.flow-agent-footer')
       : document.getElementById('input-area')),
+    // unreadjump 批（作者 2026-12-05 17:18）：「N 条未读」这一档的点击从「回到底部」
+    // 改成「跳到**最上面**那条未读」。无未读档的行为逐字不变（仍是回到底部）；
+    // 计数来源也不变（`rec.count` / `rec.unreadRows`，见 syncScrollPill）。
+    attrs: { 'data-nf-unread-jump': 'main' },
+    labelFor: ({ count }) => (count > 0
+      ? t('chat.unreadJump', { n: count })
+      : t('chat.backToBottom')),
+    onActivate: () => {
+      if (jumpToFirstUnreadRow(view)) return;
+      rec.pill.scrollToBottom();   // 无可定位目标（行已被重渲丢弃）⇒ 退回现役回底
+    },
     onReturn: () => {
       rec.count = 0;
       rec.unreadRows.clear();
@@ -2405,6 +2420,49 @@ export function syncScrollPill(view, atBottom) {
 /** Pill click 腿已上抬组件（`scrollPill.js` 的 `scrollToBottom`：平滑贴底 +
  *  计数清零 + 尊重 reduced-motion）——本文件不再留第二份点击实现。 */
 
+// ── 「N 条未读 → 跳到最上面那条未读」（unreadjump 批 2026-12-05）────────────
+// 主会话（含 bot 消息）的未读口径**逐字不变**：离开贴底后到达的真实消息行，
+// 集合 = `rec.unreadRows`（MutationObserver 那一腿的既有产物）。本段只加两件事：
+//   ① 定位：把集合里**最早**那一行带到视野 + 一次性到达高亮（`onActivate` 腿）；
+//   ② 消费：用户往下读、某行被滚过 ⇒ 该行出集合（逐条递减，不是清零）。
+// 🔴 「跳 ≠ 全读」：定位本身不动集合、不动 `rec.count`；清零仍只发生在
+//    `syncScrollPill` 的「回到底部」判据（现役口径）。
+
+/** 主会话/agent 弹窗：跳到最早那条未读行。返回是否真的落了位。 */
+function jumpToFirstUnreadRow(view) {
+  const rec = pillRecord(view);
+  const chat = viewChat(view);
+  if (!chat) return false;
+  /** @type {HTMLElement|null} */
+  let row = null;
+  for (const r of rec.unreadRows) { if (r && r.isConnected) { row = r; break; } }
+  if (!row) return false;
+  if (!jumpToRow(chat, row)) return false;
+  flashArrival(row);
+  if (rec.pill) rec.pill.refresh();
+  syncScrollPill(view);   // 跳完仍在离底 ⇒ 计数原样（不清零）
+  return true;
+}
+
+/** 消费腿：滚过即已读（行底缘越过滚区可视顶缘 ⇒ 出集合 + 计数减 1）。
+ *  纯读批（滚区 1 次 + 行 N 次，中间零写）⇒ 同一帧一次布局冲刷；调用方按
+ *  `PRUNE_STEP_PX` 节流，本函数不自带 timer。返回消费条数。 */
+function pruneMainUnread(view, chat) {
+  const rec = pillRecord(view);
+  if (!chat || !rec.unreadRows || !rec.unreadRows.size) return 0;
+  const top = chat.getBoundingClientRect().top;
+  /** @type {Element[]} */
+  const gone = [];
+  for (const r of rec.unreadRows) {
+    if (!r) continue;
+    if (!r.isConnected) { gone.push(r); continue; }              // 已离树 ⇒ 顺手摘
+    if (r.getBoundingClientRect().bottom <= top + 1) gone.push(r); // 已滚过 ⇒ 已读
+  }
+  for (const r of gone) rec.unreadRows.delete(r);
+  if (gone.length) rec.count = Math.max(0, rec.count - gone.length);
+  return gone.length;
+}
+
 /**
  * Attach the per-view scroll-follow machinery: row-level MutationObserver +
  * the view's ONE scroll listener. Idempotent. Call once per view (primary at
@@ -2470,10 +2528,23 @@ export function initScrollFollow(view, opts = {}) {
     requestAnimationFrame(() => syncScrollPill(view));
   });
   rec.obs.observe(chat, { childList: true });
+  // unreadjump 批：用户动作判据的唯一来源（滚轮/触屏/拖动/键盘落在**这条流上**）。
+  // 为什么需要它：消费腿（滚过即已读）只该由「用户真的在读」推进；程序化滚动
+  // （进场钉底 / 跟随到底 / 本机发送）不算 —— 否则 `rec.unreadRows` 会在用户
+  // 还没看到的时候就少条。
+  for (const ev of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+    chat.addEventListener(ev, () => { rec.userScrolled = true; }, { passive: true });
+  }
   // The view's ONE scroll listener (B4). Latch + pill share this probe; the
   // caller's pagination gate rides the same event.
   chat.addEventListener('scroll', () => {
     updateScrollSnapped(view, chat);
+    // 消费腿（读几何在 pruneMainUnread 内是一整批纯读；按滚动增量节流）。
+    if (rec.userScrolled && !isNearBottom(chat)
+      && Math.abs(chat.scrollTop - rec.pruneAt) >= PRUNE_STEP_PX) {
+      rec.pruneAt = chat.scrollTop;
+      if (pruneMainUnread(view, chat)) syncScrollPill(view, false);
+    }
     if (typeof opts.onScroll === 'function') opts.onScroll();
   }, { passive: true });
   syncScrollPill(view);

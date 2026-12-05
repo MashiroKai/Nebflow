@@ -100,6 +100,10 @@ import { preserveScrollAnchor, isAtBottom } from './msgScrollAnchor.js';
 // （`js/scrollPill.js`）——与「↓ N 条新消息」「搜索回跳」同一枚 `.scroll-new-pill`。
 // 本模块只持「未读计数」宿主状态，几何/显隐/形态全在组件与 chat.css 单源。
 import { createScrollPill } from './scrollPill.js';
+// 「N 条未读 → 一键跳到最早未读」唯一实现（unreadjump 批 2026-12-05）：游标（未读行
+// 集合 = 定位锚点）+ 定位/到达高亮原语。它**不是**第二套未读状态机 —— 计数仍由上面
+// 那条现役口径产生，本模块只是补上「是哪几条」与「跳过去」两件事。
+import { createUnreadCursor, jumpToRow, flashArrival, PRUNE_STEP_PX } from './unreadJump.js';
 // 进场落底「武装窗」（手机端进场落顶修复批 · 2026-11-02）：一次性同步钉底对
 // **容器搬家/异步撑高**两类时序都只能赢一次 —— 本模块的会话窗在手机层会被
 // `navController.watchChatModal` re-parent 进页面体（迁移即把 scrollTop 归零），
@@ -690,6 +694,11 @@ function rosterSignature(list) {
   }
   parts.push(`open:${openConvId || ''}`);
   parts.push(`err:${convListError || ''}`);
+  // unreadjump 批：列表顶部「N 条未读」入口的在场与否取决于**有没有会话窗**（单一
+  // 一颗入口的口径，见 renderUnreadJumpEntry），它同样是渲染输入 —— 不进签名就会
+  // 出现「窗关了但入口没回来」（签名闸跳过重建）。开/关窗本身各自会直接调
+  // `renderList()`，本行只让签名闸与那条腿口径一致。
+  parts.push(`win:${modalEls ? 1 : 0}`);
   return signatureOf(parts);
 }
 
@@ -825,6 +834,7 @@ function renderListInner() {
   for (const entry of mixed) {
     box.appendChild(entry.kind === 'conv' ? convRow(entry.item) : botSessionRow(entry.item));
   }
+  renderUnreadJumpEntry(box);
   createIconsIn(box);
   renderedListSig = sig;
 }
@@ -914,6 +924,82 @@ function convRow(conv) {
 
 function box_rows() {
   return document.querySelectorAll('#fm-conversations .fm-conv-row');
+}
+
+// ── 「N 条未读 · 一键跳到最早未读」跨会话入口（unreadjump 批 2026-12-05）──────
+// 作者原话：「我还想做一个功能就是像飞书那样的 一键跳转到未读消息的 这个对主会话
+// bot 消息联系人等各种对话窗口都生效」。
+//
+// 口径（**不新造未读状态机**）：数字 = `totalUnread()`（会话行 `unreadCount` 之和，
+// 与侧栏角标同一读数源；免打扰会话不计）。这一步只解决「跳到哪」两个问题里
+// 「先跳到哪个会话」那半个 —— 进窗之后「跳到哪条」归会话窗那枚胶囊
+// （`fmJumpToFirstUnread`，同一个游标实现）。
+//
+// 🔴 单一一颗入口（作者对重复控件有过明确裁定：pill-dedupe「这俩功能是一样的 应该
+// 去重」）：**会话窗开着时本入口不出现**（列表与窗同时可见的桌面形态下，两枚
+// 「N 条未读」并列 = 正是那种重复）。此时入口在窗内那颗胶囊上，读数口径相同。
+//
+// 形态：**列表首行**（`#fm-conversations` 的第一个孩子）—— 本仓既有的「列表顶部入口
+// 行」形态（同族先例 = 待办入口行 buildTodoEntryRow），双端同现、零定位声明；
+// 与手机悬浮底栏/返回栈零冲突（前批 mobile 返回栈与收藏顶栏的落位不受影响）。
+const UNREAD_JUMP_LIST_ATTR = 'data-nf-unread-jump';
+
+/** 跨会话入口的落点：未读最多的会话（**确定性判据**：计数降序，同分保持
+ *  `conversations` 现有顺序 = 顶置优先 + 最近消息倒序，即用户看到的列表序）。
+ *  免打扰会话不参与（与 `totalUnread` 同一判据：不打扰 = 不报数）。 */
+function mostUnreadConversation() {
+  let best = null;
+  let bestN = 0;
+  for (const c of conversations) {
+    if (!c || convMuted(c)) continue;
+    const n = Math.max(0, Math.floor(Number(c.unreadCount) || 0));
+    if (n > bestN) { best = c; bestN = n; }
+  }
+  return best;
+}
+
+/** 列表页入口（只在「没有会话窗」且「有未读」时出现；见上方口径注）。
+ *  🔴 落位 = **列表首行**（`#fm-conversations` 的第一个孩子，prepend）：这是本仓既有的
+ *  「列表顶部入口行」形态（同族先例 = 待办入口行 `buildTodoEntryRow`，「随
+ *  #fm-conversations 双端同现」，scheduled-task.js:2144 注），所以手机层把整容器收编进
+ *  消息页时它自然跟着走，不需要任何 re-parent 钩子。
+ *  代价（明确记下）：它会随列表滚走 —— 换来的是**零定位声明**：仓内
+ *  `check-floating-discovery` 是「新增 positioned selector 须人工复核」的棘轮，
+ *  在这里写 `position:sticky` 会让本批凭空多一条静态红（基线与本批失败集必须逐条一致）。
+ *  不挂 `.fm-conv-row`（那是真会话行的定位面，混进去会污染行集断言与键盘导航，
+ *  同一条纪律见 buildTodoEntryRow 注）。 */
+function renderUnreadJumpEntry(box) {
+  if (!box) return;
+  const total = loggedIn() && !modalEls ? totalUnread() : 0;
+  if (total <= 0) return;
+  const label = t('chat.unreadJump', { n: total });
+  const btn = el('button', 'fm-unread-jump', label);
+  btn.type = 'button';
+  btn.setAttribute(UNREAD_JUMP_LIST_ATTR, 'list');
+  btn.setAttribute('aria-label', t('chat.unreadJumpAria', { n: total }));
+  btn.addEventListener('click', () => { void jumpToMostUnread(); });
+  box.prepend(btn);
+}
+
+/** 跨会话跳转：进「未读最多的会话」再由会话窗那枚游标定位（不在这里定位 DOM ——
+ *  进窗前的行还不存在，这是唯一诚实的顺序）。 */
+async function jumpToMostUnread() {
+  const target = mostUnreadConversation();
+  if (!target) return false;
+  pendingUnreadJump = String(target.conversationId);
+  await openConversation(target.conversationId, null);
+  return true;
+}
+
+/** 键盘/命令腿的入口（快捷键与命令面板共用）：有会话窗 ⇒ 定位到窗内最早未读；
+ *  没有窗 ⇒ 走跨会话入口。返回是否真的动作了（无未读 ⇒ false，不制造空动作）。 */
+export function jumpToFirstUnreadGlobal() {
+  if (modalEls) {
+    if (fmJumpToFirstUnread()) return true;
+    // 窗内没有可定位的未读（已读完/未加载）⇒ 退回跨会话入口（仍可能别处有未读）。
+  }
+  void jumpToMostUnread();
+  return true;
 }
 
 /** 会话列表**单行**就地重打（r2：名册到达时与窗头重打**并列**的那一条腿）。
@@ -1273,12 +1359,15 @@ export async function openConversation(conversationId, rowEl) {
     oldestLoadedId = chatMsgs.length ? (Number(chatMsgs[0].id) || 0) : 0;
     hasMoreHistory = false;
     renderMessages(chatMsgs);
+    seedUnreadOnOpen(conv);          // unreadjump 批：开窗基线 → 未读游标（含跨会话跳转）
     void refreshConvReceipts(conv); // R5 两格：回执面（E1）随开窗取一次（真相源）
     markConvRead(conv);
     if (modalEls) modalEls.input.focus({ preventScroll: true });
     if (chatMsgs.length && oldestLoadedId > 1) probeOlderHistory(conversationId, oldestLoadedId);
     // TTL 过期 ⇒ 条目「可疑」⇒ 允许多补几页（仍全部是增量页，绝无尾窗）。
     await syncConversation(conversationId, { pages: cached.fresh ? 1 : MAX_SYNC_PAGES, trigger: 'open_cached' });
+    // unreadjump 批：热路径的跨会话定位在增量补齐之后收口（见 fmResolvePendingJump）。
+    fmResolvePendingJump(conv);
     persistConversation(conv);
     return;
   }
@@ -1306,6 +1395,7 @@ export async function openConversation(conversationId, rowEl) {
   // 病灶）。这里先一律不渲染按钮，交给后台探针探到更早再插入。
   hasMoreHistory = false;
   renderMessages(chatMsgs);
+  seedUnreadOnOpen(conv);          // unreadjump 批：开窗基线 → 未读游标（含跨会话跳转）
   void refreshConvReceipts(conv); // R5 两格：回执面（E1）随开窗取一次（真相源）
   markConvRead(conv);
   if (modalEls) modalEls.input.focus({ preventScroll: true });
@@ -1441,6 +1531,11 @@ async function hydrateGroupSenderNames(conv) {
 }
 
 function renderChatModal(conv) {
+  // unreadjump 批：**在窗口建起来之前**取服务端未读基线（`conv.unreadCount` 是本会话
+  // 未读的唯一真值，见 `totalUnread` 头注）。必须在建窗之前取：开窗路径随后就会
+  // `markConvRead` 把它清零（现役「窗开着 ⇒ 即已读」，messages.js openConversation
+  // 两处调用点），清零之后这个数字就只存在于本游标里了。
+  fmUnreadBase = Math.max(0, Math.floor(Number(conv && conv.unreadCount) || 0));
   // Replacing the conversation that is shown: it keeps its draft and reading position.
   rememberConvUi();
   // 社交同标准批：换窗重建 composer ⇒ 旧窗预发送队列就地作废（缩略 objectURL 回收，
@@ -1723,15 +1818,35 @@ function renderChatModal(conv) {
   // 全在 `js/scrollPill.js`，主会话面（utils.js `syncScrollPill`）与搜索回跳
   // （searchReturnPill.js）走**同一个** `createScrollPill`、同一类名
   // `.scroll-new-pill`、同一形态声明（css/chat.css）。
-  // 本窗只保留「未读计数」这一项宿主状态（`fmUnseenCount`），几何零算术。
+  // 本窗只保留「未读计数」这一项宿主状态（`fmUnread` 游标），几何零算术。
   // 落位参照 = 本窗输入条 `.fm-input-bar` 顶缘（引用条/多选条/输入条三档高度
   // 变化都由它现算，零重叠，读数见批文档断言表）。
+  // ── unreadjump 批（作者 2026-12-05 17:18）：同一枚胶囊的**未读档**改语义 ──────
+  // 计数档的点击从「回到底部」改成「跳到**最上面**那条未读」（作者原话「像飞书那样
+  // 一键跳转到未读消息」）；`persistAtBottom` 让进会话瞬间（现役开窗即贴底）不清零。
+  // 计数来源换成 `fmUnread` 游标（内部仍是「未读 = 离开贴底后到达 + 服务端基线」这条
+  // 现役口径，只是补上了"是哪几条"这个锚点；见 `js/unreadJump.js` 头注）。 */
   const fmPillNew = createScrollPill({
     host: modal,
     scrollEl: flow,
     anchor: () => modal.querySelector('.fm-input-bar'),
-    onReturn: () => { fmUnseenCount = 0; },
+    persistAtBottom: true,
+    attrs: { 'data-nf-unread-jump': 'conv' },
+    labelFor: ({ count }) => (count > 0
+      ? t('chat.unreadJump', { n: count })
+      : t('chat.backToBottom')),
+    onActivate: () => {
+      if (fmJumpToFirstUnread()) return;   // 有未读 ⇒ 跳到最上面那条（跳 ≠ 全读）
+      fmPillNew.scrollToBottom();          // 没未读 ⇒ 现役行为逐字不变：回到底部
+    },
+    onReturn: () => { fmUnread.clear(); },
   });
+  // 用户动作判据的唯一来源（见 `fmSyncFollowPill` 的消费腿）：滚动**发生在这条流上**
+  // 才叫「用户在读」——胶囊是 modal 的子节点、不在 flow 里 ⇒ 点胶囊本身不算，
+  // 于是「点一下不清零」是结构事实，不靠时间窗猜。
+  for (const ev of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+    flow.addEventListener(ev, () => { fmUserScrolled = true; }, { passive: true });
+  }
 
   // ── msgmenu 一期 + visup-b（作者 2026-09-19 04:22 照案）：两个新 UI 面 ─────────
   // ① 引用态条（**D2：挂输入条下方**）—— 组件本体仍是既有输入框引用块渲染器
@@ -1824,7 +1939,12 @@ function renderChatModal(conv) {
   chatMsgs = [];
   // follow 批：跟随/胶囊态随窗同拍归零（跨窗残留 = 上个会话的未读数）。
   fmPill = fmPillNew;
-  fmUnseenCount = 0;
+  fmUnread.clear();
+  fmUnreadSeeded = false;
+  fmUnreadBaseN = 0;
+  fmUnreadProvisional = false;
+  fmUserScrolled = false;
+  fmPruneAt = 0;
   // msgmenu 一期：两个新态同拍归零（关窗重开 ⇒ 选中归零、无跨窗引用态）。
   selectionMode = false;
   selectedIds.clear();
@@ -4067,6 +4187,12 @@ function appendMessages(msgs) {
   const conv = currentConv();
   // follow 批：真正新增的条目数（去重后）在此统计；贴底判定取**渲染前**几何
   // （渲染后 preserveScrollAnchor 自会钉底/锚定，判定已失真）。
+  // unreadjump 批：本条腿的「新到」边界 = 本拍之前窗口里的最大 id（入游标时只认
+  // 严格更新的那些，历史行不得混进未读集）。
+  const priorMaxId = chatMsgs.reduce((mx, x) => {
+    const n = Number(x.id);
+    return Number.isFinite(n) && n > mx ? n : mx;
+  }, 0);
   let added = 0;
   for (const m of msgs) {
     // U-b 回显认领：REST keyset 增量先于 POST 响应到达时，就地锚定乐观项
@@ -4088,7 +4214,20 @@ function appendMessages(msgs) {
   const atBottom = modalEls ? isAtBottom(modalEls.flow) : true;
   renderMessages(chatMsgs, { stickBottom: false });
   // follow 批：非贴底且有到达 ⇒ 不强拉（锚点补偿已保住阅读位），胶囊报数。
-  if (added > 0 && !atBottom) { fmUnseenCount += added; fmSyncFollowPill(); }
+  // unreadjump 批：计数改由游标给 —— 新到的这几条按**同一条**未读判据入游标
+  // （行引用即定位锚点）；`added` 只留作「这一拍有没有新条目」的闸。
+  if (added > 0 && !atBottom) {
+    fmSeedUnread(conv, { sinceId: priorMaxId });
+    fmSyncFollowPill();
+  }
+  // unreadjump 批：基线锚若还停在过期缓存的尾巴上（真未读刚被增量补齐拉进来），
+  // 就地按同一 N 重种，并把待办的跨会话定位收口 —— 「跳过去要落在**真**最早那条
+  // 未读」的唯一保证（否则会先落在缓存里那条旧消息上）。
+  if (added > 0 && fmUnreadProvisional) {
+    fmSeedBaseline(conv);
+    fmSyncFollowPill();
+    if (!fmUnreadProvisional) fmResolvePendingJump(conv);
+  }
 }
 
 // ── 加载更早消息（keyset id-window backward walk）────────
@@ -4276,31 +4415,162 @@ function prependMessages(older) {
 }
 
 // ── 贴底跟随/回底胶囊·状态与腿（follow 批 2026-10-08；四会话统一批 2026-11-05）──
-// 状态生命周期与窗同拍：`fmPill`/`fmUnseenCount` 在 renderChatModal 的 reset 块
+// 状态生命周期与窗同拍：`fmPill`/`fmUnread` 在 renderChatModal 的 reset 块
 // 归零重挂，`closeChat` 随 overlay.remove() 一起弃置（胶囊是 modal 子节点）。
 // 计数语义与 agent 面 `syncScrollPill` 对齐：只数「离开贴底区后到达的消息条目」；
 // 本机所发不计数（本机发送即回底，计数同拍归零）。
 // 🔴 单实现批：胶囊本体/显隐口径/落位/平滑贴底全部上抬 `scrollPill.js`
 //    （与主会话面 / 搜索回跳同一个 `createScrollPill`）；本文件只剩「未读计数」一项宿主状态。
-let fmUnseenCount = 0;
+//
+// ── unreadjump 批（2026-12-05）把「计数」升成「游标」────────────────────────
+// 改前本窗只有 `fmUnseenCount` 一个数字 —— 能报数，**指不出是哪几条**，因此只可能
+// 「点一下回到底部」。作者要的是「一键跳到未读消息」，那就必须知道最上面那条未读
+// 是哪一行。现在换成 `fmUnread` 游标（`js/unreadJump.js`）：行的集合 = 服务端未读
+// 基线那几条（开窗时按现役「未读 = 非本机所发」判据取尾部 N 条）+ 离底后到达的
+// 真实消息行。数字 = 集合大小，**没有第二个计数器**。
+/** 未读游标（本窗唯一未读状态；行引用 = 定位锚点）。 */
+const fmUnread = createUnreadCursor();
 /** @type {ReturnType<typeof createScrollPill>|null} */
 let fmPill = null;
+/** 开窗时的服务端未读基线（renderChatModal 建窗前取；seed 后不再使用）。 */
+let fmUnreadBase = 0;
+/** 基线条数（重种自愈腿要按同一 N 重取；0 = 本窗无基线）。 */
+let fmUnreadBaseN = 0;
+/** 基线锚是否**临时**（首屏来自过期缓存、真未读还没进窗口 ⇒ 定位要等增量补齐）。 */
+let fmUnreadProvisional = false;
+/** 本窗是否已把基线种进游标（每次开窗只种一次；增量/补拉帧不得重复种）。 */
+let fmUnreadSeeded = false;
+/** 用户是否真正动过本窗的消息流（滚轮/触屏/拖动/键盘）。
+ *  为什么需要：`persistAtBottom` 让贴底不清零，那么「什么时候算读完」就必须只认
+ *  用户动作 —— 开窗首拍（程序钉底）与点击胶囊（modal 子节点，不在 flow 内）都不算。 */
+let fmUserScrolled = false;
+/** 上次 prune 时的 scrollTop（节流用：读几何要有理由，见 unreadJump.PRUNE_STEP_PX）。 */
+let fmPruneAt = 0;
+
+/** 该消息是否计入未读（**现役口径**：对方所发、非 agent 代发、非系统）。
+ *  WS 帧计数腿与开窗基线种游标腿共用这一处 —— 禁第二份判据。 */
+function countsAsUnreadInbound(m, conv) {
+  if (!m || !conv) return false;
+  const fromPeer = (conv.kind === 'group' || conv.kind === 'device')
+    ? oursBySenderId(m, conv) === false
+    : !!(m.senderId && conv.friend && m.senderId === conv.friend.userId);
+  return fromPeer && !isAgentSent(m) && m.origin !== 'system' && m.kind !== 'system';
+}
+
+/** 把「尚未读到的行」种进游标：`count` 非空 = 取尾部 `count` 条（服务端基线）；
+ *  `sinceId` 非空 = 取 id 大于它的全部（增量到达腿）。节点按 id 现查（不新造 DOM 面）。 */
+function fmSeedUnread(conv, { count = null, sinceId = null } = {}) {
+  if (!modalEls || !conv) return 0;
+  const flow = modalEls.flow;
+  const cand = [];
+  for (const m of chatMsgs) {
+    if (!countsAsUnreadInbound(m, conv)) continue;
+    const id = Number(m.id);
+    if (sinceId !== null && !(Number.isFinite(id) && id > sinceId)) continue;
+    cand.push(m);
+  }
+  const pick = (count === null) ? cand : cand.slice(Math.max(0, cand.length - count));
+  const rows = [];
+  for (const m of pick) {
+    const node = flow.querySelector(`.fm-msg[data-message-id="${CSS.escape(String(m.id))}"]`);
+    if (node) rows.push(node);
+  }
+  return fmUnread.seed(rows);
+}
+
+/** 跨会话跳转的待办：列表入口点下后先开窗，游标种好再定位（`seedUnreadOnOpen`）。
+ *  值 = 目标会话 id（字符串）；`null` = 本次开窗不定位。 */
+let pendingUnreadJump = null;
 
 /** 胶囊唯一同步点（滚动监听 / 到达计数 / 回底腿都汇到这里；幂等、自愈）：
- *  贴底 ⇒ 计数清零；离底 ⇒ 未读优先，其次「距底 ≥ 320px」拐点（组件内单源）。 */
+ *  离底 ⇒ 未读优先，其次「距底 ≥ 320px」拐点（组件内单源）。
+ *  🔴 unreadjump 批：贴底**不再**无条件清零（`persistAtBottom`）——清零只发生在
+ *  「用户自己回到底部」（本函数末尾那条），开窗首拍不算。 */
 function fmSyncFollowPill() {
   if (!fmPill || !modalEls) return;
   const flow = modalEls.flow;
-  if (isAtBottom(flow)) fmUnseenCount = 0;
-  fmPill.sync({ count: fmUnseenCount, atBottom: isAtBottom(flow) });
+  const atBottom = isAtBottom(flow);
+  if (fmUserScrolled) {
+    // 消费腿（现役「滚过/看见即已读」的机械落点）：
+    //   ① 滚过 = 行底缘越过可视顶缘 ⇒ 消费该行（逐条递减，不是清零）；
+    //   ② 用户自己回到底部 ⇒ 整个未读集视作已见（现役「贴底即全见」）。
+    if (atBottom) fmUnread.clear();
+    else if (Math.abs(flow.scrollTop - fmPruneAt) >= PRUNE_STEP_PX) {
+      fmPruneAt = flow.scrollTop;
+      fmUnread.prune(flow);
+    }
+  }
+  fmPill.sync({ count: fmUnread.count(), atBottom });
 }
 
-/** 「回到最新」腿（本机发送 / 本机回显 / 贴底到达共用）：钉底 + 计数归零 +
+/** 跳到**最上面**那条未读（胶囊点击 / 快捷键 / 跨会话入口三处共用）。
+ *  🔴 只定位、不清零：未读集的消费归 `fmSyncFollowPill` 的两条用户动作腿。 */
+function fmJumpToFirstUnread() {
+  if (!modalEls) return false;
+  const flow = modalEls.flow;
+  const target = fmUnread.first();
+  if (!target) return false;
+  cancelSettleBottom(flow); // 进场落底武装窗在场 ⇒ 否则下一帧就把视口拉回底部
+  if (!jumpToRow(flow, target)) return false;
+  flashArrival(target);
+  // 「跳过去」不是「用户读过」：把用户动作旗标清零，于是落地过程产生的 scroll
+  // （含钳位到真底部的那一次）既不消费行、也不触发「贴底即全见」—— 消费要等
+  // 用户**下一次真的动手**（gesture 监听在 flow 上）。这条也是「跳 ≠ 全读」的
+  // 机械保证：单条未读恰好是末行时定位会钳到底部，若不清旗标，点一下就把整会话
+  // 标成已读，正是作者要避免的「点一下就全清了」。
+  fmUserScrolled = false;
+  fmPruneAt = flow.scrollTop;
+  fmPill?.refresh();
+  return true;
+}
+
+/** 开窗一次性的游标种入（两条开窗路径共用，紧接首次 `renderMessages` 之后调）。
+ *  基线锚点 = 服务端未读条数 `N`（`renderChatModal` 建窗前取的 `fmUnreadBase`）⇒ 尾部
+ *  `N` 条对方所发的行入游标（判据 = `countsAsUnreadInbound`，与 WS 计数腿同一处）。 */
+function seedUnreadOnOpen(conv) {
+  if (!modalEls || !conv || fmUnreadSeeded) return;
+  fmUnreadSeeded = true;
+  fmUnreadBaseN = fmUnreadBase;
+  fmUnreadBase = 0;
+  fmSeedBaseline(conv);
+  fmSyncFollowPill();
+  if (!fmUnreadProvisional) fmResolvePendingJump(conv);
+}
+
+/** 基线重种（**同一锚点的自愈腿**，不是第二套状态机）：
+ *  首屏来源可能是**过期本地缓存**（窗口里最后一条 inbound 早于会话行的
+ *  `lastMessage.id`）—— 那时「尾部 N 条」取到的是旧消息，跳过去会落在真未读之前
+ *  一条。判据 = 窗口最大 inbound id < `conv.lastMessage.id` ⇒ `fmUnreadProvisional`，
+ *  增量补齐（`appendMessages`）一落地就重种，重种后才允许定位。 */
+function fmSeedBaseline(conv) {
+  if (!conv || !modalEls || fmUnreadBaseN <= 0) return 0;
+  let maxInbound = 0;
+  for (const m of chatMsgs) {
+    if (!countsAsUnreadInbound(m, conv)) continue;
+    const id = Number(m.id);
+    if (Number.isFinite(id) && id > maxInbound) maxInbound = id;
+  }
+  const lastId = Number(conv.lastMessage && conv.lastMessage.id) || 0;
+  fmUnread.clear();   // 基线重种 = 整批换锚（含此前的临时锚）
+  const n = fmSeedUnread(conv, { count: fmUnreadBaseN });
+  fmUnreadProvisional = n > 0 && lastId > 0 && maxInbound > 0 && maxInbound < lastId;
+  return n;
+}
+
+/** 待办跨会话定位的**唯一收口**（种好基线 / 增量补齐落地后才调；`null` = 无待办）。 */
+function fmResolvePendingJump(conv) {
+  if (!modalEls || !conv) return false;
+  if (pendingUnreadJump !== String(conv.conversationId)) return false;
+  pendingUnreadJump = null;
+  return fmJumpToFirstUnread();
+}
+
+/** 「回到最新」腿（本机发送 / 本机回显 / 贴底到达共用）：钉底 + 未读集清空 +
  *  胶囊收敛，一步到位（与主窗「本机消息恒回底」裁定同向）。
  *  `smooth:false` —— 这是**程序化跟随**不是用户点击，不该有缓动。 */
 function fmFollowBottom() {
   if (!modalEls) return;
-  fmUnseenCount = 0;
+  fmUnread.clear();
   if (fmPill) { fmPill.scrollToBottom({ smooth: false }); return; }
   modalEls.flow.scrollTop = modalEls.flow.scrollHeight;
 }
@@ -4330,11 +4600,16 @@ function appendMessage(m, ours = false) {
   // 同一拍纪律：先判后长）；贴底 ⇒ 跟随；已离开 ⇒ 保持原位，胶囊报数。本机所发
   // （非乐观腿的自播帧）仍恒回底 —— 主窗裁定（2026-09-11 A-branch）同向。
   const atBottom = isAtBottom(modalEls.flow);
-  modalEls.flow.appendChild(bubbleEl(m, conv));
+  const node = bubbleEl(m, conv);
+  modalEls.flow.appendChild(node);
   syncDayLines(modalEls.flow); // 日期行上移批：新到消息跨天 ⇒ 当天首条前落一行
   createIconsIn(modalEls.flow);
   if (atBottom || ours) fmFollowBottom();
-  else { fmUnseenCount++; fmSyncFollowPill(); }
+  else {
+    // 只有「算未读」的那条才进游标（对偶 = WS 帧计数腿 `countsAsUnreadInbound`）。
+    if (countsAsUnreadInbound(m, conv)) fmUnread.add(node);
+    fmSyncFollowPill();
+  }
   persistConversation(conv); // ⑨ 落盘：WS 帧自带 body，无需再问服务端
 }
 
@@ -5863,11 +6138,9 @@ async function onFriendEvent(msg, retried = false) {
       // 数据」，是「判据形状是好友形状」）。判据**不在此另写一套**——收口到同一方向单点
       // `oursBySenderId` 的设备分支（按会话类型分派，见其函数体）⇒ 三支同源。
       // 好友/群两支逐字不变（群支的表达式与修前逐字相同，仅参与条件并入设备支）。
-      const fromPeer = (conv.kind === 'group' || conv.kind === 'device')
-        ? oursBySenderId(m, conv) === false
-        : !!(m.senderId && conv.friend && m.senderId === conv.friend.userId);
-      if (fromPeer && !isAgentSent(m) && m.origin !== 'system' && m.kind !== 'system'
-        && markUnreadCounted(m.id)) conv.unreadCount = (conv.unreadCount || 0) + 1;
+      // unreadjump 批：表达式上抬到 `countsAsUnreadInbound` 单点（同一份判据同时供
+      // 「开窗基线种游标」腿用），本处语义逐字不变。
+      if (countsAsUnreadInbound(m, conv) && markUnreadCounted(m.id)) conv.unreadCount = (conv.unreadCount || 0) + 1;
     }
     // U-a 幂等：同 messageId 的重复到达不得二次上屏 / 二次自动转发（**渲染面**）。
     if (!markFrameMessageSeen(m.id)) return;
