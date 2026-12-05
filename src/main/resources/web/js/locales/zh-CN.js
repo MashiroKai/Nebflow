@@ -2903,6 +2903,7 @@ export default {
   'search.sourceUser': '用户',
   'search.sourceAgent': '助手',
   'search.groupThisWeek': '本周',
+  'search.timeToday': '今天 {time}',
   'search.groupMonth': '{n} 月',
   'search.emptyCategory': '该栏目下暂无内容',
   'search.datePickTitle': '选择日期',

@@ -55,7 +55,7 @@ import { pushLayer, popLayer } from './focusTrap.js';
 import { escapeHtml, statusIcon } from './utils.js';
 import { nfIconHtml } from './iconButtons.js';
 import { popArtifactFromInput, openPopArtifact } from './chat.js';
-import { indexMedia, entryMatchesTab, entryMatchesKeyword, groupEntriesByTime } from './popMediaIndex.js';
+import { indexMedia, entryMatchesTab, entryMatchesKeyword, groupEntriesByTime, mediaKindOf } from './popMediaIndex.js';
 import { openMediaLightbox } from './popArtifacts.js';
 // 媒体点击统一批（P16 · 2026-11-11 作者令「电脑端的媒体统一都是canvas打开，手机端
 // 的媒体统一都是直接打开」）：媒体命中项点击的分流单点——手机 = 系统直开；桌面带
@@ -1335,15 +1335,17 @@ async function fetchHistory(sessionId, signal, cursor = {}) {
 //   · type 恒 'user' —— 人类会话两条腿都是人，kind 徽标只有 user|agent|ai|tool
 //     四档，对方标 ai/agent 是撒谎 ⇒ 全部按「用户」档（方向信息由会话窗本面承载，
 //     搜索行不再重复一套方向词汇）；
-//   · 附件类型由**文件名**判（messages.js mediaFaceKindOf 同判据：图片/视频扩展名
+//   · 附件类型由**名字**判（messages.js mediaFaceKindOf 同判据：图片/视频扩展名
 //     ⇒ image/video，其余 file）——wire 行没有独立类型字段，名字就是判据；
+//     判据本身走 popMediaIndex.mediaKindOf 单点（2026-12-05 媒体类型误判批：裸按
+//     扩展名会把 `<inline image/jpeg>` 这类**历史占位文本**判成「无扩展名 ⇒ 文件」，
+//     也会漏掉 `vp-…-image` 这类网关名 —— 占位形态与词形由那个单点认）。
 //   · timestamp = createdAt 的 epoch ms（ISO/数字都吃；解析不动 = 0，排序面兜底）。
 function convRowToUiMessage(m) {
   const ts = Date.parse(m && m.createdAt);
   const atts = (Array.isArray(m && m.attachments) ? m.attachments : []).map((a) => {
     const name = String((a && a.name) || '');
-    const type = isVideoAttachmentName(name) ? 'video'
-      : (isImageAttachmentName(name) ? 'image' : 'file');
+    const type = mediaKindOf(name, (a && (a.mime || a.type)) || '') || 'file';
     return { type, name };
   }).filter((a) => a.type === 'image' || a.type === 'video' || a.name);
   // 🔴 wire id 必须随行透传（normalizeConv 把 ord 换回真实消息 id 的数据源）——
@@ -1352,12 +1354,9 @@ function convRowToUiMessage(m) {
   return { id: m && m.id, type: 'user', text: String((m && m.body) || ''), timestamp: Number.isFinite(ts) ? ts : 0, attachments: atts };
 }
 
-/** 会话行名判据（与 messages.js mediaFaceKindOf 同源的两把刷子；本地实现避免
- *  静态引 messages.js——它静态引本仓最重的模块图）。 */
-const CONV_IMG_RE = /\.(jpe?g|png|gif|webp|bmp|heic|heif|avif|svg)$/i;
-const CONV_VID_RE = /\.(mp4|mov|m4v|webm|avi|mkv)$/i;
-const isImageAttachmentName = (n) => CONV_IMG_RE.test(n || '');
-const isVideoAttachmentName = (n) => CONV_VID_RE.test(n || '');
+/** 会话行名判据已上收 popMediaIndex.mediaKindOf（2026-12-05 媒体类型误判批）——
+ *  旧的本地两把刷子（CONV_IMG_RE / CONV_VID_RE + isImage/isVideoAttachmentName）
+ *  是「按扩展名裸判」的第三份拷贝，判不到占位名与网关名，已整件退役。 */
 
 /**
  * 全量拉一个会话的消息（升序），翻页到尽（50×200=10000 行硬顶——单会话检索
@@ -1942,6 +1941,10 @@ function applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, res
         sessionName: nameOf(h.sid),
         msgOrd: typeof extra.msgOrd === 'number' ? extra.msgOrd : h.ord,
         ts: h.ts || extra.ts || 0,
+        // 类型**单点归一**（2026-12-05 媒体类型误判批）：后端下发的 type/mime 优先，
+        // 空档才落 mediaKindOf 的名字兜底 —— 网格的「时长角标 / 视频元素」只认
+        // 归一后的 'video'，图片条目永不披时长。
+        type: mediaKindOf(extra.name, extra.type || extra.mime) || extra.type || 'file',
       };
       if (currentSource && e.source !== currentSource) continue;
       entries.push(e);
@@ -2858,6 +2861,22 @@ function formatTime(ts) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${hh}:${mm}`;
 }
 
+/** 媒体卡的**时间**角标文案（2026-12-05 媒体类型误判批，作者报障①）。
+ *
+ *  改前：今天的条目只印 `00:25` —— 与视频**时长**角标同形同位（都是角上深色小胶囊），
+ *  作者把它们读成「这几张图片的时长」，于是「图片被当成视频」。改后：今天的条目印
+ *  「今天 00:25」，绝对日期档本就走 formatTime 的全日期形，两种形态都不可能再被
+ *  读作时长；时长角标只剩视频条目有，且以 ▶ 起头。*/
+function mediaTimeLabel(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const now = new Date();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  if (d.toDateString() === now.toDateString()) return t('search.timeToday', { time: `${hh}:${mm}` });
+  return formatTime(ts);
+}
+
 // ── v3.2 media grid (#491 主题二) ───────────────────────────
 // The unified-index view: one grid per typed tab, grouped 本周/按月, source
 // chips (全部来源/用户/助手), in-category keyword over entry fields. Entries
@@ -2993,6 +3012,15 @@ function filteredEntries() {
   return entries;
 }
 
+/** 本机路径形态判据：占位文本（`<inline image/jpeg>`）不是路径，禁拿去铸票；
+ *  相对名（`image.jpg`）也不是路径（没有可读的绝对位置）。 */
+function looksLikePath(ref) {
+  const s = String(ref || '');
+  if (!s || s.startsWith('<')) return false;
+  if (/^[A-Za-z]:[\\/]/.test(s)) return true;   // Windows 绝对路径
+  return s.startsWith('/') || s.includes('\\');
+}
+
 /** Thumbnail URL for one entry: inline data URI wins; user refs ride the
  *  uploads route; agent refs mint an nf-file ticket — the same two byte legs
  *  the inline faces use. Returns a promise (ticket minting is async). */
@@ -3002,8 +3030,12 @@ function resolveEntryThumb(e) {
   if (e.source === 'user') {
     let url = '';
     try { url = attachmentImageUrl(e.ref) || ''; } catch { url = ''; }
-    return Promise.resolve(url);
+    // uploads 路由只认 `…/uploads/<sid>/<file>` 一段形态；媒体网关落盘的件
+    // （`D:\stand-data\media\weixin-inbound\…`）不在这条路由上 ⇒ 落到下面的
+    // 铸票兜底（2026-12-05 黑缩略图修复：这些卡此前 img 空 src = 纯黑块）。
+    if (url) return Promise.resolve(url);
   }
+  if (!looksLikePath(e.ref)) return Promise.resolve('');
   return ticketUrl(e.ref).catch(() => '');
 }
 
@@ -3038,13 +3070,24 @@ function mediaEntryCard(e) {
   card.setAttribute('aria-selected', 'false');
   card.tabIndex = -1;
   if (e.type === 'image' || e.type === 'video') {
+    // 无字节条目兜底（`<inline image/jpeg>` 这类历史占位：索引里只有占位文本，没有
+    // 路径）⇒ 不挂空 src 的破图；破图会把 alt 文本画在角标上、盒底 = 纯黑，
+    // 正是作者 2026-12-05 报障里「整块纯黑」的那几张。
+    const markNoThumb = () => {
+      card.classList.add('search-media-nothumb');
+      card.setAttribute('aria-label', e.name);
+    };
     if (e.type === 'image') {
       const img = document.createElement('img');
       img.className = 'search-media-thumb';
       img.alt = e.name;
       img.loading = 'lazy';
       img.draggable = false;
-      resolveEntryImageThumb(e).then(url => { if (img.isConnected && url) img.src = url; }).catch(() => {});
+      resolveEntryImageThumb(e).then(url => {
+        if (!img.isConnected) return;
+        if (url) img.src = url;
+        else { img.alt = ''; markNoThumb(); }
+      }).catch(() => { img.alt = ''; markNoThumb(); });
       // 冷启动批④（2026-10-30 SVG 缩略图「?」占位案）：img 为主形态（网格
       // object-fit 尺寸语言），onerror 回退 <object type="image/svg+xml"> ——
       // 兜「旧账本 blob 无 MIME / 引擎不认 img 内 SVG」两形；object 形态下
@@ -3062,9 +3105,9 @@ function mediaEntryCard(e) {
       });
       card.appendChild(img);
     } else {
-      // Duration badge rides the browser's own metadata probe — the payload
-      // carries no duration field (PLAN §3.4: front-end lazy fill chosen over
-      // a backend read leg).
+      // 时长角标只属于**视频**条目（e.type 已由 mediaKindOf 归一：后端类型优先）。
+      // 时长取浏览器自己的 metadata 探针——payload 无 duration 字段（PLAN §3.4
+      // 前端懒填）。角标以 ▶ 起头（视频标记），空文本由 CSS :empty 收起。
       const vid = document.createElement('video');
       vid.className = 'search-media-thumb';
       vid.preload = 'metadata';
@@ -3076,7 +3119,7 @@ function mediaEntryCard(e) {
       vid.addEventListener('loadedmetadata', () => {
         const d = Math.round(vid.duration);
         if (Number.isFinite(d) && d > 0) {
-          chip.textContent = Math.floor(d / 60) + ':' + String(d % 60).padStart(2, '0');
+          chip.textContent = '▶ ' + Math.floor(d / 60) + ':' + String(d % 60).padStart(2, '0');
         }
       });
       card.appendChild(vid);
@@ -3121,7 +3164,7 @@ function mediaEntryCard(e) {
   card.appendChild(badge);
   const time = document.createElement('span');
   time.className = 'search-media-time';
-  time.textContent = e.ts ? formatTime(e.ts) : '';
+  time.textContent = mediaTimeLabel(e.ts);
   card.appendChild(time);
   // C5 多选：Cmd/Ctrl 点选、Shift 范围（卡片的直开单击语义保留给裸点）。
   card.addEventListener('click', (ev) => {
@@ -3154,22 +3197,22 @@ function routeSelectedFile(file) {
   routeMediaClick(item, openPopArtifact, () => openMediaLightbox(item));
 }
 
-/** Grid activation: media (image/video) with an absolute path opens CANVAS —
- *  the SAME single point the in-chat media card's whole-face click uses (三修 ②
- *  openMediaItemClick → openPopArtifact → workspace-open-item); the Canvas
- *  image/video viewer mints its own /api/nf-file ticket and re-mints once on a
- *  load error, so the reMint leg is the pathway's own — nothing re-wired here.
- *  Act-and-exit mirrors the file branch below (v2 ruling). A pathless entry
- *  (a live user attachment whose bytes ride inline — Canvas cannot open a
- *  pathless file) keeps the #491 主题三 lightbox zoom, the in-chat split.
- *  媒体点击统一批（P16 · 2026-11-11 作者令）：媒体格的分流上收 routeMediaClick
- *  单点——手机层 = 系统直开（与聊天流媒体同一矩阵）；桌面行为逐字保留。
- *  File → the workspace-open-item single point, link → a new tab.
+/** Grid activation: media (image/video) opens the in-app preview (gallery /
+ *  lightbox, via the routeMediaClick single point) **on top of the search
+ *  surface**: the search panel stays open so closing the preview returns to
+ *  the search state (query / tab / source / results / scroll), 2026-12-05.
+ *  File → the workspace-open-item single point, act-and-exit (v2 ruling: the
+ *  Canvas tab is a real face swap, so the panel closes); link → a new tab.
  *  mobile-image-lightbox 批（2026-11-17）：手机图片改开画廊（routeMediaClick
- *  手机腿），当前结果集内的全部图片为组（左右滑切图）；桌面逐字不变。 */
+ *  手机腿），当前结果集内的全部图片为组（左右滑切图）。 */
 function activateMediaEntry(e) {
   if (e.type === 'image' || e.type === 'video') {
-    closeSearchModal();
+    // 🔴 预览是**浮层/系统页**（gallery 灯箱 z 400 > 搜索面 z 300；视频走系统直开），
+    // 不是替身面 ⇒ 搜索面必须留在下面（2026-12-05 作者报障②「我退出图片预览应该
+    // 还是在搜索这个界面而不是回到主会话界面」）。改前这里先 closeSearchModal()
+    // 再开预览：预览一关，露出的就是主会话，且 closeSearchModal 的
+    // resetSearchState 语义会连查询词/筛选/结果/滚动位一起清掉。文件条目仍走
+    // act-and-exit（Canvas 页签是真正换面，下面那段不变）。
     const itemOf = (r) => ({
       kind: r.type,
       name: r.name,

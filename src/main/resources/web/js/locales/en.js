@@ -2965,6 +2965,7 @@ export default {
   'search.sourceUser': 'User',
   'search.sourceAgent': 'Assistant',
   'search.groupThisWeek': 'This week',
+  'search.timeToday': 'Today {time}',
   'search.groupMonth': 'Month {n}',
   'search.emptyCategory': 'Nothing in this category yet',
   'search.datePickTitle': 'Pick a date',

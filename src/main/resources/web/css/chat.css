@@ -6504,7 +6504,8 @@ object.search-media-thumb { object-fit: initial; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   min-width: 0;
 }
-/* Video duration badge (lazy <video preload=metadata> fill). */
+/* Video duration badge (lazy <video preload=metadata> fill). 文案以 ▶ 起头 ——
+   视频标记（2026-12-05 媒体类型误判批），图片条目根本不会有这个节点。 */
 .search-media-dur {
   position: absolute; right: 6px; bottom: 30px;
   padding: var(--ds-space-half) var(--ds-space-1h); border-radius: var(--ds-radius-chip);
@@ -6513,6 +6514,13 @@ object.search-media-thumb { object-fit: initial; }
   pointer-events: none;
 }
 .search-media-dur:empty { display: none; }
+/* 无字节缩略占位（2026-12-05 黑块修复）：`<inline image/jpeg>` 这类历史占位条目
+   在索引里没有路径 ⇒ 取不到字节。此前是空 src 的破图（盒底 #17191f 纯黑，alt
+   文本还画在角标上），读起来像坏掉的视频封帧；改为中性空盒。 */
+.search-media-card.search-media-nothumb .search-media-thumb {
+  background: var(--color-bg-elevated, #23252b);
+  border: 1px dashed rgba(128, 128, 128, 0.32);
+}
 /* Link / file cards: icon + text rows. */
 .search-media-ext {
   flex-shrink: 0; align-self: flex-start;

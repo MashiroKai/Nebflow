@@ -13,11 +13,11 @@
 //     entry fields (name/ext/path).
 //   索引一致性 (PLAN §3.1) — for the same history, the artifact set the
 //     message stream renders inline == the index's agent-source entry set.
-//   打开行为 — grid media card (path-bearing) → the Canvas single point,
-//     act-and-exit (检索面板媒体直开批, author 2026-10-06 16:58 order — the same
-//     opener the in-chat media card's whole-face click uses, 三修 ②); grid file
-//     card → the workspace-open-item single point. The lightbox remains only
-//     for PATHLESS entries (the in-chat split), which this harness does not seed.
+//   打开行为 — grid media card → the opener single point (Canvas / lightbox
+//     fallback in this harness) **on top of the search surface**: 2026-12-05
+//     作者报障②「我退出图片预览应该还是在搜索这个界面而不是回到主会话界面」
+//     ⇒ 预览是浮层，搜索面不关（改前的 act-and-exit 已收归**文件**条目：
+//     grid file card → the workspace-open-item single point，Canvas 换面才收面）。
 //
 // Drives the REAL modules through tests/fixtures/pop-media-index/panel.html
 // (self-spawned static server, mocked /api fetches — never the host).
@@ -309,35 +309,39 @@ test.describe('media tab — grid over the unified index', () => {
     await context.close();
   });
 
-  test('click faces: media card → Canvas single point (act-and-exit); file card → workspace-open-item', async ({ browser }) => {
+  test('click faces: media card opens the preview ON TOP of the search surface; file card → workspace-open-item', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
-    // 检索面板媒体直开批（作者 2026-10-06 16:58 令）: a grid media card with an
-    // absolute path opens CANVAS through the SAME single point the in-chat
-    // media card's whole-face click uses (三修 ② openPopArtifact →
-    // workspace-open-item), act-and-exit like the file-card face below.
+    // 媒体卡 = 应用内预览浮层（routeMediaClick 单点：手机画廊/桌面灯箱/兜底件都在
+    // 浮层里），**搜索面不关** —— 2026-12-05 作者报障②「我退出图片预览应该还是在
+    // 搜索这个界面而不是回到主会话界面」。改前这里每条媒体卡先 closeSearchModal()
+    // （检索面板媒体直开批 2026-10-06「act-and-exit」），退出预览只剩主会话。
+    // 文件卡仍走 Canvas 单一开面 + act-and-exit（那才是真正换面）。
     const clickCardByName = (name) => page.evaluate((n) => {
       const card = Array.from(document.querySelectorAll('#search-results .search-media-card'))
         .find(c => (c.querySelector('.search-media-name')?.textContent || '') === n);
       window.__openEvents.length = 0;
       card.click();
     }, name);
-    await page.evaluate(() => window.__openPanel());
-    await page.evaluate(() => window.__switchTab('media'));
-    await clickCardByName('agent.png');
-    await new Promise(r => setTimeout(r, 30));
-    const imgOpen = await page.evaluate(() => window.__openEvents);
-    expect(imgOpen.length, 'grid image card fired the Canvas single point').toBe(1);
-    expect(imgOpen[0].absPath, 'absPath = the image ref (in-chat 三修② parity)').toBe('/tmp/a/agent.png');
-    expect(await page.evaluate(() => !document.getElementById('search-overlay').classList.contains('on')),
-      'act-and-exit: the modal closed for the Canvas open').toBe(true);
+    const overlayOn = () => page.evaluate(() => document.getElementById('search-overlay').classList.contains('on'));
+    const previewOpen = () => page.waitForFunction(() => {
+      const lb = document.querySelector('.nf-lightbox');
+      return !!lb && lb.classList.contains('on');
+    }, null, { timeout: 15000 });
 
-    await page.evaluate(() => window.__openPanel());
-    await page.evaluate(() => window.__switchTab('media'));
-    await clickCardByName('agent.mp4');
-    await new Promise(r => setTimeout(r, 30));
-    const vidOpen = await page.evaluate(() => window.__openEvents);
-    expect(vidOpen.length, 'grid video card fired the Canvas single point').toBe(1);
-    expect(vidOpen[0].absPath, 'absPath = the video ref (video viewer claims it)').toBe('/tmp/a/agent.mp4');
+    for (const name of ['agent.png', 'agent.mp4']) {
+      await page.evaluate(() => window.__openPanel());
+      await page.evaluate(() => window.__switchTab('media'));
+      await clickCardByName(name);
+      await previewOpen();
+      expect(await overlayOn(), `预览浮层压在搜索面上，搜索面不关（${name}）`).toBe(true);
+      // 退出预览（作者说的那一步）⇒ 仍在搜索页。
+      await page.evaluate(() => window.__closeLightbox());
+      await page.waitForFunction(() => {
+        const lb = document.querySelector('.nf-lightbox');
+        return !lb || !lb.classList.contains('on');
+      }, null, { timeout: 15000 });
+      expect(await overlayOn(), `退出预览后仍在搜索页（${name}）`).toBe(true);
+    }
 
     await page.evaluate(() => window.__openPanel());
     await page.evaluate(() => window.__switchTab('files'));
@@ -346,10 +350,11 @@ test.describe('media tab — grid over the unified index', () => {
       const card = document.querySelector('#search-results .search-media-card');
       card.click();
     });
-    await new Promise(r => setTimeout(r, 30));
+    await page.waitForFunction(() => window.__openEvents.length > 0, null, { timeout: 15000 });
     const opened = await page.evaluate(() => window.__openEvents);
     expect(opened.length, 'grid file card fired the Canvas single point').toBe(1);
     expect(opened[0].absPath, 'absPath carried (AC-S2 parity)').toBe('/tmp/a/agent-doc.pdf');
+    expect(await overlayOn(), 'file card keeps act-and-exit (Canvas is a real face swap)').toBe(false);
     expect(pageErrors).toEqual([]);
     await context.close();
   });

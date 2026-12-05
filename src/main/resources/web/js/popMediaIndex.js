@@ -34,6 +34,61 @@ export function extOf(name) {
   return i > 0 ? n.slice(i + 1).toLowerCase() : '';
 }
 
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'avif', 'svg', 'bmp', 'heic', 'heif', 'tif', 'tiff']);
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'm4v', 'ogv', 'avi', 'mkv', '3gp']);
+/** 占位/网关形态的名字里的媒体词（`<inline image/jpeg>`、`v1-…-image`、`photo_1`）。 */
+const IMAGE_TOKENS = /(image|img|photo|picture|图片|照片|相片)/i;
+const VIDEO_TOKENS = /(video|movie|影片|视频)/i;
+/** `<inline image/jpeg>` 这类历史占位文本（不是文件名）。 */
+const INLINE_PLACEHOLDER = /^<\s*(?:inline\s+)?([a-z][a-z0-9.+-]*\/[a-z0-9.+-]+)\s*>$/i;
+
+/**
+ * 媒体种类判定 —— 全前端**唯一**判据（2026-12-05 作者报障「聊天记录搜索里 图片和
+ * 视频的区分是不是有问题」）。
+ *
+ * 判据顺序（硬纪律，禁倒置）：
+ *   ① 后端下发的类型/mime 为准（`type` / `mime` / `mimeType`）—— 引擎的媒体索引
+ *      是真相来源，前端不重新猜它已经答过的题；
+ *   ② 后端没说（空档）才落**名字**推断，且必须认占位形态：`<inline image/jpeg>`
+ *      是历史占位文本（真名丢了），按其中内嵌的媒体类型定档，不是「无扩展名 ⇒
+ *      文件/视频」；
+ *   ③ 真扩展名；
+ *   ④ 无扩展名的网关名（`v1-<数字>-image`、`photo_20261205`）按词形定档；
+ *   ⑤ 其余 ''（未知）。
+ *
+ * 返回 'image' | 'video' | 'audio' | 'link' | 'file' | ''。
+ *
+ * @param {string} name 附件/条目名（可能是占位文本，不是路径）
+ * @param {string} [explicit] 后端下发的 itemType / mime / mimeType
+ * @returns {'image'|'video'|'audio'|'link'|'file'|''}
+ */
+export function mediaKindOf(name, explicit) {
+  const raw = String(explicit || '').toLowerCase().split(';')[0].trim();
+  if (raw) {
+    if (raw === 'image' || raw.startsWith('image/')) return 'image';
+    if (raw === 'video' || raw.startsWith('video/')) return 'video';
+    if (raw === 'audio' || raw.startsWith('audio/')) return 'audio';
+    if (raw === 'link') return 'link';
+    if (raw === 'file') return 'file';   // 后端明确答了「不是媒体」⇒ 信它
+  }
+  const n = String(name || '');
+  const inline = INLINE_PLACEHOLDER.exec(n.trim());
+  if (inline) {
+    const mt = inline[1].toLowerCase();
+    if (mt.startsWith('image/')) return 'image';
+    if (mt.startsWith('video/')) return 'video';
+    if (mt.startsWith('audio/')) return 'audio';
+  }
+  const ext = extOf(n);
+  if (IMAGE_EXTS.has(ext)) return 'image';
+  if (VIDEO_EXTS.has(ext)) return 'video';
+  if (['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'opus'].includes(ext)) return 'audio';
+  // 网关/占位名：无扩展名也认词形（视频词先判 —— 'video-thumb' 这类名字里常带 image）。
+  if (VIDEO_TOKENS.test(n)) return 'video';
+  if (IMAGE_TOKENS.test(n)) return 'image';
+  return '';
+}
+
 /** UiMessage tool labels are rich display strings ("Pop(a.png)\n …"); the
  *  clean leading identifier decides the legacy Pop/Card degrade. Same shape
  *  as chatSearch.js's cleanToolName — kept local so this module stays leaf
@@ -80,10 +135,11 @@ export function indexMedia(messages, meta = {}) {
         const path = typeof att.path === 'string' ? att.path : '';
         const preview = (typeof att.preview === 'string' && att.preview.startsWith('data:')) ? att.preview : '';
         const size = Number(att.size) || undefined;
-        if (att.type === 'image' || att.type === 'video') {
+        const kind = mediaKindOf(name, att.type);
+        if (kind === 'image' || kind === 'video') {
           push({
             id: `${sessionId}:${ord}:${i}`, sessionId, sessionName, msgOrd: ord, ts,
-            type: att.type, source, name,
+            type: kind, source, name,
             ext: extOf(name), size, ref: path, thumbRef: preview,
           });
         } else if (name || path) {

@@ -163,6 +163,9 @@
     window.__pop = popArtifacts;
     window.__idx = popMediaIndex;
     window.__t = (await import(`${WEB}/i18n.js`)).t;
+    // 关预览单点（2026-12-05 媒体预览返回栈批）：预览浮层由 lightbox.js 持有，
+    // 关闭 = 它的公开单点（画廊左上角关闭钮/右滑返走的是同一个函数）。
+    window.__closeLightbox = async () => (await import(`${WEB}/lightbox.js`)).closeLightbox();
 
     const raf2 = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
