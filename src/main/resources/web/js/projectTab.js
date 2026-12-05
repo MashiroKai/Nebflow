@@ -1003,8 +1003,9 @@ async function doUnmountProject(name) {
 // 本机项目零徽标（无感缺省——存量行逐字节不变）；远端项目 title 旁一枚 `.dev-badge`：
 // hard-drive 图形 + 设备显示名（花名册异步补写，失败回落 deviceId 直显）；离线设备
 // 追加琥珀点（`.warn-dot`，色 = 既有 --status-warn-icon token）+ `is-offline` 形。
-// 徽标是**只读元数据**显示面：不可点、无行为（入口仍是既有「在文件浏览器中打开」钮，
-// 面C 的行为补全 = 该钮 additive `data-open-device`，见 bindProjectCard）。
+// 徽标是**只读元数据**显示面：不可点、无行为。去主机化批（作者 2026-12-05 11:56
+// 裁定②）之后，徽标同时是「这枚卡要不要出『在文件浏览器中打开』钮」的判据：
+// 徽标非空 = 跨设备项目 ⇒ 钮整枚不渲染（远端根的系统级应用本就打不开）。
 
 /** 行.origin → {device, path} | null（畸形/缺失 = null；设备 id 必须非空字符串）。 */
 function projectOriginOf(row) {
@@ -1074,8 +1075,10 @@ function applyDevBadges(scroll) {
 
 /** 单卡模板。摘要槽**初始为骨架态**（渐进填充），title 初始按「摘要未知」处理（可点）；
  *  真实态由 applyCardSummary / applyCardEmptyState 定点写入（不重建节点）。
- *  面C：origin 在场 ⇒ title 旁插 `.dev-badge`；工作区行 open 钮 additive
- *  `data-open-device`（bindProjectCard 据此把远端根交给 explorer 的 device 腿）。
+ *  面C：origin 在场 ⇒ title 旁插 `.dev-badge`；工作区行 open 钮**只在本机项目上出现**
+ *  （去主机化批 2026-12-05 作者裁定②：跨设备项目一律不渲染「在文件浏览器中打开」——
+ *  系统级应用本来就打不开远端，能打开的只是本机内置浏览器。判据 = [[projectBadgeOf]]
+ *  非空 ⇒ 该钮整枚不输出，见下方 `badgeOf ? ''` 条件）。
  *  台账 #920（2026-10-27）：徽标源改走 [[projectBadgeOf]]（origin 缺席时 `device`
  *  存储值兜底，本机行仍零徽标）；描述行**恒渲染**（空 = 占位文案）+ 行尾一枚
  *  编辑钮——面板侧描述写穿入口（POST description，见 startDescriptionEdit）。 */
@@ -1083,6 +1086,16 @@ function projectCardHtml(p) {
   const name = p.name;
   const badgeOf = projectBadgeOf(p);
   const badge = devBadgeHtml(badgeOf);
+  // 去主机化批（作者 2026-12-05 11:56 裁定②）：**跨设备项目一律不渲染**「在文件
+  // 浏览器中打开」。判据只认后端单点 `local`（ProjectStore.isLocalDevice，与引擎
+  // 侧 effectiveDevice 同源）——不信前端自判：`device` 是 effectiveDevice 归一值，
+  // 本机项目上面也常是具体 selfDeviceId，字面分不出本机/对端。
+  // 缺键（老引擎）⇒ 视为本机、按钮照常：控制台 JS 与网关同进程同版，缺键只会出现
+  // 在跨版本调试面，宁可多给一个入口也不无故拿走。
+  // 为什么可以安全隐藏（不是断供）：跨设备项目点这枚键时本来也只有「内置」一项
+  // （系统级应用打不开远端），替代路径 = 文件浏览器切到那台设备 / 进那台设备自己的
+  // 控制台（设计 §7.3）。
+  const hideOpenWorkspace = p.local === false;
   const desc = typeof p.description === 'string' ? p.description : '';
   return `
     <div class="team-card project-card" data-project="${esc(name)}" data-running="0">
@@ -1104,7 +1117,7 @@ function projectCardHtml(p) {
         <div class="project-field" title="${esc(p.workspace)}">
           <span class="project-field-label">${esc(t('project.workspace'))}</span>
           <span class="project-field-value mono">${esc(p.workspace)}</span>
-          <button class="project-open-btn" data-open-workspace="${esc(p.workspace || '')}"${badgeOf ? ` data-open-device="${esc(badgeOf.device)}"` : ''} title="${esc(t('project.openWorkspace'))}" aria-label="${esc(t('project.openWorkspace'))}" aria-haspopup="menu" aria-expanded="false"><i data-lucide="folder-open"></i><span aria-hidden="true">⌄</span></button>
+          ${hideOpenWorkspace ? '' : `<button class="project-open-btn" data-open-workspace="${esc(p.workspace || '')}" title="${esc(t('project.openWorkspace'))}" aria-label="${esc(t('project.openWorkspace'))}" aria-haspopup="menu" aria-expanded="false"><i data-lucide="folder-open"></i><span aria-hidden="true">⌄</span></button>`}
         </div>
         <div class="project-field">
           <span class="project-field-label">${esc(t('project.agentFileLabel'))}</span>
@@ -1242,14 +1255,13 @@ async function showProjectOpenMenu(button, name) {
   closeProjectOpenMenu();
   const path = button.getAttribute('data-open-workspace') || '';
   if (!path) return;
-  const device = button.getAttribute('data-open-device') || '';
+  // 本钮只在**本机项目**卡上存在（跨设备项目整枚不渲染，见 projectCardHtml），
+  // 因此这里恒走本机腿：可以问系统级应用清单；器菜单里的「内置」= explorer 本机根。
   let apps = [];
-  if (!device) {
-    try {
-      const response = await fetch('/api/project-open-apps', { headers: authHeaders() });
-      if (response.ok) apps = (await response.json()).apps || [];
-    } catch (_) { /* Built-in remains available offline. */ }
-  }
+  try {
+    const response = await fetch('/api/project-open-apps', { headers: authHeaders() });
+    if (response.ok) apps = (await response.json()).apps || [];
+  } catch (_) { /* Built-in remains available offline. */ }
   const menu = document.createElement('div');
   menu.className = 'project-open-menu nf-glass';
   menu.setAttribute('role', 'menu');
@@ -1273,7 +1285,7 @@ async function showProjectOpenMenu(button, name) {
       try {
         if (app.id === 'builtin') {
           const { openExplorerAt } = await import('./explorer.js');
-          openExplorerAt(path, device || undefined);
+          openExplorerAt(path);
         } else {
           const response = await fetch(`/api/projects/${encodeURIComponent(name)}/open-in-app`, {
             method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' },
@@ -1574,7 +1586,8 @@ function projectsListScroll() {
   return scroll && scroll.isConnected ? scroll : null;
 }
 
-/** 事件行 → 卡片行（§D-2 `row` 与 GET /api/projects 行同构，五字段）。
+/** 事件行 → 卡片行（§D-2 `row` 与 GET /api/projects 行同构，六字段：name/workspace/
+ *  agentFile/description/origin/device + 去主机化批的 `local`）。
  *  缺 row 时按 `project` 名兜底：仅名字可用也先立卡（摘要槽随后定点填充），
  *  避免「事件到了却因为字段缺失不立卡」这种静默丢帧。
  *  面C（ui-device-faces 批 2026-10-10）：additive `origin` = {device,path}——远端项目
@@ -1592,6 +1605,9 @@ function normalizeProjectRow(msg) {
     description: typeof row.description === 'string' ? row.description : '',
     origin: projectOriginOf(row),
     device: typeof row.device === 'string' ? row.device : '',
+    // 去主机化批：`local` 逐帧透传（后端 ProjectStore.isLocalDevice 单点判据；
+    // 缺键 = 老帧 ⇒ null = 本机，跨设备项目据此不渲染「在文件浏览器中打开」）。
+    local: typeof row.local === 'boolean' ? row.local : null,
   };
 }
 

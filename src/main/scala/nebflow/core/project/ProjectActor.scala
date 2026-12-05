@@ -399,7 +399,13 @@ object ProjectActor:
           .fold(Json.Null)(o => Json.obj("device" -> o.device.asJson, "path" -> o.path.asJson)),
         // 台账 #920（2026-10-27）：additive `device` —— 与 GET /api/projects 行同构
         // （#913 的 ProjectStore.effectiveDevice 存储值；判定单点，老前端忽略零破坏）。
-        "device" -> ProjectStore.effectiveDevice(pd).asJson
+        "device" -> ProjectStore.effectiveDevice(pd).asJson,
+        // 去主机化批（作者 2026-12-05 11:56 裁定②）：additive `local` —— 「这个项目
+        // 归属本机」的**后端单点判据**（ProjectStore.isLocalDevice，与引擎侧
+        // effectiveDevice 同源）。前端据此决定「在文件浏览器中打开」钮渲不渲染；
+        // 不许前端另立一套（device 字段是 effectiveDevice 归一值，本机项目上面是
+        // 具体 selfDeviceId，前端无从凭字面区分 self/对端）。老前端忽略未知键零破坏。
+        "local" -> ProjectStore.isLocalDevice(pd).asJson
       ),
       "mounted" -> mounted.asJson
     )

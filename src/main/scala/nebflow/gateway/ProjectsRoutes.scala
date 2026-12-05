@@ -167,6 +167,8 @@ private[gateway] object ProjectsRoutes:
                     "origin" -> pd.origin
                       .fold(Json.Null)(o => Json.obj("device" -> o.device.asJson, "path" -> o.path.asJson)),
                     "device" -> ProjectStore.effectiveDevice(pd).asJson,
+                    // 去主机化批：与 mounted 行同构的 `local`（已卸载卡同一条判据）。
+                    "local" -> ProjectStore.isLocalDevice(pd).asJson,
                     "unmountedAt" -> pd.unmountedAt.getOrElse(0L).asJson
                   )
                 )
@@ -189,7 +191,14 @@ private[gateway] object ProjectsRoutes:
                       // 设备的**存储值**（"self" = 本机 / 对端 deviceId；判定单点 =
                       // ProjectStore.effectiveDevice）。显示名由前端按需解析（面板既有
                       // origin 徽标同域）；老前端忽略未知键零破坏。
-                      "device" -> ProjectStore.effectiveDevice(p).asJson
+                      "device" -> ProjectStore.effectiveDevice(p).asJson,
+                      // 去主机化批（作者 2026-12-05 11:56 裁定②）：additive `local`
+                      // ——「项目归属本机」的后端单点判据（ProjectStore.isLocalDevice，
+                      // 与 effectiveDevice 同源）。前端只据此决定「在文件浏览器中打开」
+                      // 钮渲不渲染（跨设备项目整枚不渲染）；前端禁自判（`device` 是
+                      // effectiveDevice 归一值，本机项目上面是具体 selfDeviceId，
+                      // 字面看不出本机/对端）。老前端忽略未知键零破坏。
+                      "local" -> ProjectStore.isLocalDevice(p).asJson
                     )
                   )
                   .asJson,
