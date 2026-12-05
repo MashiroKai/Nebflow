@@ -26,7 +26,7 @@ import { installTicketMock, ticketGuard } from './nf-ticket-mock.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = resolve(process.env.WEB_DIR || resolve(HERE, '../src/main/resources/web'));   // 必须 resolve：win 分隔符与注入串不一致时 startsWith 会把全部请求 403
 const PORT = Number(process.env.PORT || 0);   // 0 = 临时端口（多会话并行不撞 8117–8300 固定档）
-const SHOTS_DIR = process.env.SHOTS_DIR || resolve(HERE, '../.stand/tmp/diff-review-ask-align-20261205/evidence');
+const SHOTS_DIR = process.env.SHOTS_DIR || resolve(HERE, '../evidence/diff-review-ask-align');
 mkdirSync(SHOTS_DIR, { recursive: true });
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf' };
