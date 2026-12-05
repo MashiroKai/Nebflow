@@ -417,6 +417,70 @@ class DelegateLedgerReconcileSpec extends CatsEffectSuite:
     }
   }
 
+  // ── L5：防断链片 1b——派发入口强制落账（所有派发腿共用；失败不静默）──────────
+
+  test("L5a: dispatch binding records delegate/worktree/branch/commit at dispatch time") {
+    withFx("l5a") { fx =>
+      var built: Option[os.Path] = None
+      try
+        for
+          seat <- IO.blocking(gitSeat(fx.tmp, "l5a", "delegate/d1"))
+          (repo, sha) = seat
+          _ <- IO { built = Some(repo) }
+          entry <- IO(newLedgerEntry(fx, "dispatch bound task"))
+          res = DelegateLedgerReconcile.recordDispatchSync(Some(entry), "delegate-x1", repo.toString, "nebflow")
+          _ = assertEquals(res, Right(()), s"dispatch binding must not fail: $res")
+          row <- IO(fx.ledger.findSync(entry))
+          _ = assertEquals(row.flatMap(_.delegateAddress), Some("delegate:delegate-x1"))
+          _ = assertEquals(row.flatMap(_.worktree), Some(repo.toString))
+          _ = assertEquals(row.flatMap(_.branch), Some("delegate/d1"), "seat branch lands at dispatch time")
+          _ = assertEquals(row.flatMap(_.commit), Some(sha), "seat head lands at dispatch time")
+          note <- IO(fx.ledger.showSync(entry, Map.empty))
+          _ = assert(
+            note.getOrElse("").contains("Delegate dispatched → delegate-x1"),
+            s"dispatch note keeps its existing wording:\n${note.getOrElse("")}"
+          )
+        yield ()
+      finally built.foreach(nebflow.testsupport.SpecCleanup.removeTree)
+      end try
+    }
+  }
+
+  test("L5b: dispatch binding reports a missing ledger entry instead of swallowing it") {
+    withFx("l5b") { fx =>
+      val seat = os.temp.dir(prefix = "recon-seat-l5b")
+      try
+        for
+          _ <- IO.unit
+          ghost = "999999"
+          res = DelegateLedgerReconcile.recordDispatchSync(Some(ghost), "delegate-x2", seat.toString, "nebflow")
+          _ = assert(res.isLeft, s"a missing ledger entry must be reported, got $res")
+          _ = assert(res.left.exists(_.contains(ghost)), s"the report must name the entry: $res")
+          // 未开条（None）= 正常情形，不是失败。
+          none = DelegateLedgerReconcile.recordDispatchSync(None, "delegate-x3", seat.toString, "nebflow")
+          _ = assertEquals(none, Right(()))
+        yield ()
+      finally nebflow.testsupport.SpecCleanup.removeTree(seat)
+    }
+  }
+
+  test("L5c: dispatch binding never invents anchors outside a git seat") {
+    withFx("l5c") { fx =>
+      val seat = os.temp.dir(prefix = "recon-seat-l5c")
+      try
+        for
+          entry <- IO(newLedgerEntry(fx, "dispatch non-git task"))
+          res = DelegateLedgerReconcile.recordDispatchSync(Some(entry), "delegate-x4", seat.toString, "nebflow")
+          _ = assertEquals(res, Right(()))
+          row <- IO(fx.ledger.findSync(entry))
+          _ = assertEquals(row.flatMap(_.worktree), Some(seat.toString))
+          _ = assertEquals(row.flatMap(_.branch), None, "non-git seat must not invent a branch")
+          _ = assertEquals(row.flatMap(_.commit), None, "non-git seat must not invent a commit")
+        yield ()
+      finally nebflow.testsupport.SpecCleanup.removeTree(seat)
+    }
+  }
+
   test("L3a: boot reconcile clears the interrupt mark of a flagged row whose ledger entry is completed") {
     withFx("l3a") { fx =>
       val seat = os.temp.dir(prefix = "recon-seat-l3a")

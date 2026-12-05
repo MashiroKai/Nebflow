@@ -146,6 +146,51 @@ object DelegateLedgerReconcile:
     resolved.getOrElse((None, None))
 
   /**
+   * **派发即落账**（防断链片 1b）：所有派发腿（内置执行器腿、外部执行器腿、跨设备腿）
+   * 共用这一个函数——两条腿各写一遍必然漂移，锚点解析口径也只有一处。
+   *
+   * 落 `delegateAddress`/`worktree` 与结构化解析出的 `branch`/`commit`
+   * （`gitAnchorsAt`：台账显式声明优先 → 记录 → 座位 git 读数；禁猜，不推进
+   * `lastEvidenceAt`），并追加与既有逐字相同的派发 note。
+   *
+   * 返回 `Left` = **看得见的失败**（台账条目不存在 / 写盘失败）：派发侧据此打 WARN 留痕，
+   * 不再像片 1a 之前那样静默吞掉。
+   */
+  def recordDispatchSync(
+    taskId: Option[String],
+    delegateId: String,
+    workspace: String,
+    executor: String
+  ): Either[String, Unit] =
+    taskId match
+      case None => Right(())
+      case Some(tid) =>
+        try
+          val ledger = TaskLedgerStore.open()
+          val existing = ledger.findSync(tid)
+          val (gitBranch, gitCommit) = gitAnchorsAt(Option(workspace).filter(_.trim.nonEmpty), None)
+          val branchOpt = existing.flatMap(_.branch).map(_.trim).filter(_.nonEmpty).orElse(gitBranch)
+          val commitOpt = existing.flatMap(_.commit).map(_.trim).filter(_.nonEmpty).orElse(gitCommit)
+          ledger.recordEvidenceSync(
+            tid,
+            delegateAddress = Some(s"delegate:$delegateId"),
+            worktree = Option(workspace).filter(_.trim.nonEmpty),
+            branch = branchOpt,
+            commit = commitOpt
+          ) match
+            case Left(err) => Left(s"ledger entry '$tid' evidence write rejected: ${err.message}")
+            case Right(_) =>
+              ledger.appendNoteSync(
+                tid,
+                s"Delegate dispatched → $delegateId (executor=$executor, workspace=$workspace)",
+                from = nebflow.core.project.TaskLedgerHistory.Origins.Nebula,
+                actor = nebflow.core.project.TaskLedgerHistory.Actors.Nebula
+              ) match
+                case Left(err) => Left(s"ledger entry '$tid' dispatch note rejected: ${err.message}")
+                case Right(_) => Right(())
+        catch case e: Throwable => Left(s"dispatch ledger write failed for '$tid': ${e.getMessage}")
+
+  /**
    * 终态交付的台账记账（`DelegateTerminal.onTerminalCleanup` verdictLine 邻位）：
    * `record.taskId` 定义时往台账 append 一条结算 note（复活注记读任务行
    * revivalCount——>0 即「经 N 次重启复活续作」）。台账条目已删 = notFound 吞 WARN

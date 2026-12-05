@@ -729,7 +729,18 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
     }.attempt
       .map {
         case Right(Right(id)) => Some(id)
-        case _ => None
+        case Right(Left(toolErr)) =>
+          // 防断链片 1b：开条失败不再静默——留痕到日志，派发仍继续（台账是记账面，
+          // 不能因记账失败拖垮派发本身），但「本次派发未绑定 taskId」必须可查。
+          logger.warn(
+            s"[delegate-dispatch] task ledger entry NOT created for '${description.take(60)}': ${toolErr.message}"
+          )
+          None
+        case Left(err) =>
+          logger.warn(
+            s"[delegate-dispatch] task ledger entry NOT created for '${description.take(60)}': ${err.getClass.getSimpleName}: ${err.getMessage}"
+          )
+          None
       }
 
   /** 调用者根会话解析（回投链与面板归桶锚点）。 */
@@ -962,6 +973,19 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
                     name = shortName
                   )
                 )
+              // 派发即落账（防断链片 1b）：跨设备腿同样走共用函数（host 侧座位路径 =
+              // 对端 workspace 形态；git 读不到就留空，绝不猜）。
+              DelegateLedgerReconcile.recordDispatchSync(
+                tid,
+                spawnId,
+                route.workspace,
+                s"device:${route.deviceName}"
+              ) match
+                case Right(_) => ()
+                case Left(reason) =>
+                  logger.warn(
+                    s"[delegate-dispatch] ledger binding miss for '$spawnId' (device ${route.deviceName}): $reason"
+                  )
               val ack =
                 s"""Delegate task dispatched to device '${route.deviceName}' (project '${route.project}', task ${tid
                     .map(n => s"#$n")
@@ -1129,12 +1153,20 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
                       deviceProject = sessionDevice.isDefined
                     )
                   )
-            yield spawned
-              .map { case (sessionId, ack) =>
-                ack + attachmentReceiptLine(staged) + DelegateRegistry.continuationLine(sessionId)
+            yield
+              // 派发即落账（防断链片 1b）：外部执行器腿与内置腿/跨设备腿同源。
+              spawned.foreach { case (sessionId, _) =>
+                DelegateLedgerReconcile.recordDispatchSync(taskId, sessionId, workspace, defn.id) match
+                  case Right(_) => ()
+                  case Left(reason) =>
+                    logger.warn(s"[delegate-dispatch] ledger binding miss for '$sessionId': $reason")
               }
-              .left
-              .map(ToolError(_))
+              spawned
+                .map { case (sessionId, ack) =>
+                  ack + attachmentReceiptLine(staged) + DelegateRegistry.continuationLine(sessionId)
+                }
+                .left
+                .map(ToolError(_))
           case None =>
             IO.pure(Left(ToolError("Delegate requires SharedResources")))
     }
@@ -1795,24 +1827,23 @@ You will be notified when it completes via a system message. Do NOT duplicate th
                 .warn(s"delegate flow-host mount failed (delegate continues without a scope map): ${e.getMessage}")
                 .as(None)
             )
-        _ <- taskId match
-          case Some(tid) =>
-            IO.blocking {
-              val ledger = TaskLedgerStore.open()
-              ledger.recordEvidenceSync(
-                tid,
-                delegateAddress = Some(s"delegate:$subagentId"),
-                worktree = Some(effectiveWs)
-              )
-              ledger.appendNoteSync(
-                tid,
-                s"Delegate dispatched → $subagentId (executor=${ExecutorRegistry.DefaultId}, workspace=$effectiveWs)",
-                from = TaskLedgerHistory.Origins.Nebula,
-                actor = TaskLedgerHistory.Actors.Nebula
-              )
-            }.attempt
-              .void
-          case None => IO.unit
+        // 派发即落账（防断链片 1b）：与外部执行器腿、跨设备腿共用同一函数
+        // `DelegateLedgerReconcile.recordDispatchSync`（锚点解析口径只有一处）；
+        // 写入失败/条目缺失必须留痕，不再静默吞掉。
+        _ <- IO
+          .blocking(
+            DelegateLedgerReconcile.recordDispatchSync(
+              taskId,
+              subagentId,
+              effectiveWs,
+              ExecutorRegistry.DefaultId
+            )
+          )
+          .flatMap {
+            case Right(_) => IO.unit
+            case Left(reason) =>
+              logger.warn(s"[delegate-dispatch] ledger binding miss for '$subagentId': $reason")
+          }
         _ <-
           if protectedMode then IO.unit
           else
