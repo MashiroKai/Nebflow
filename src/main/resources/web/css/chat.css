@@ -894,6 +894,37 @@
   min-width: 0;
   flex-shrink: 1;
 }
+/* Executor attribution chip (面板行信息补全批, 2026-12-05 作者令「后台智能体面板的
+   信息太少了…比如缺少了项目信息」): executor of the row's record — same slot family
+   as .bg-task-project (dim meta text at meta size, yields to the name, truncates by
+   ellipsis and carries the full value in title). The mark is the repo's single
+   executor icon source (executorIcons.js), sized down to chip scale; `nebflow`
+   renders the platform mark + the locale word for the built-in executor. Absent
+   executor ⇒ no chip at all (empty state = no badge, same contract). */
+.bg-task-executor {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-half);
+  font-size: var(--ds-fs-meta);
+  font-weight: var(--ds-fw-body);
+  color: var(--ds-text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 120px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+.bg-task-executor .executor-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.bg-task-executor .executor-icon img,
+.bg-task-executor .executor-icon svg {
+  width: 11px;
+  height: 11px;
+  display: block;
+}
 /* Task attribution badge (2026-09-27 taskbadge batch): `#id · title` chip on
    each row — the per-row task marker under the multi-task dispatcher
    architecture. 单一 chip 形态声明（上方）+ 本行唯一的行内强调 tint（rows from
