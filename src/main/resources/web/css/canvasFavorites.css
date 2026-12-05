@@ -165,12 +165,12 @@ body.mobile-layer #canvas-fav-page .cfp-body {
    收回为反向；`prefers-reduced-motion: reduce` 退化为纯淡入淡出（位移与缩放
    整件不参与）。材质/圆角 = `.nf-glass` + `--ds-radius-pill`（与页名胶囊、
    搜索字段同一个 glass 单源与 pill 档），零新色值。 */
-/* 入口钮：右动作槽内 48×48 全占位（槽本体零指针，钮自己接事件）。 */
+/* 入口钮：右动作槽内全占位（槽本体零指针，钮自己接事件）。几何不写 width/height
+   —— `inset: 0` + `.g2-fab` 的 48 档（glass.css 手机块）已经给出 48×48，多写一对
+   百分比尺寸会撞 noclip 闸的「绝对定位 + height 上限」判据（cap-without-scroll）。 */
 body.mobile-layer .mobile-panel-actions .cfp-search-btn {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
   pointer-events: auto;
   color: var(--color-frame-text-bright, var(--color-frame-text));
 }
