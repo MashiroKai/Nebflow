@@ -58,6 +58,74 @@ object Version:
       .filter(c => c == "stable" || c == "beta")
       .getOrElse(if versionString.contains("-beta") then "beta" else "stable")
 
+  /**
+   * 版本序比较（纯函数；客户端版本握手的相容判定单点，见
+   * `gateway/ClientVersionHandshake.scala`）。
+   *
+   * 返回 `Some(负/零/正)` = a 低于/等于/高于 b；**任一侧不可解析 ⇒ None**。
+   * None 是刻意的：判定链「不猜」——比不了就不提示，绝不假阳（与 `channelFrom`
+   * 的兜底相反：那边猜错只是标签错，这边猜错会给用户弹一条假升级提示）。
+   *
+   * 形态 `<数字段>(.<数字段>)*[-<预发布>]`（本仓 VERSION 恒此形态；`dev` 之类
+   * 构建回退串不可解析 ⇒ None）。数字段按数值逐段比较（缺段 = 0，`1.2` 与
+   * `1.2.0` 相等）；主版本相等时**无预发布 > 有预发布**，双方都有预发布则逐段
+   * 比较（纯数字段按数值、且恒低于非数字段 = SemVer §11 同一序）。
+   */
+  def compareVersions(a: String, b: String): Option[Int] =
+    for
+      x <- parseVersion(a)
+      y <- parseVersion(b)
+    // 归一成 -1/0/1：契约是「序」，不是 String.compareTo 的原始差值
+    // （判据面只读符号，但公开面给出精确值，免得调用方假设幅度）。
+    yield compareParsed(x, y).compare(0)
+
+  /** 可比较形态（解析中间量；只在本文件内构造，不外泄）。 */
+  private case class ParsedVersion(core: List[Long], pre: List[String])
+
+  private val VersionPattern = """^\s*v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.\-]+))?\s*$""".r
+
+  private def parseVersion(raw: String): Option[ParsedVersion] =
+    raw match
+      case VersionPattern(core, pre) =>
+        val nums = core.split('.').toList.map(s => s.toLongOption.filter(n => n >= 0 && n < 100000000L))
+        Option(nums).filter(_.forall(_.isDefined)).map { ok =>
+          ParsedVersion(ok.flatten, Option(pre).map(_.split('.').toList).getOrElse(Nil))
+        }
+      case _ => None
+
+  private def compareParsed(a: ParsedVersion, b: ParsedVersion): Int =
+    val width = math.max(a.core.length, b.core.length)
+    val coreCmp = (0 until width)
+      .map(i => a.core.lift(i).getOrElse(0L).compare(b.core.lift(i).getOrElse(0L)))
+      .find(_ != 0)
+      .getOrElse(0)
+    if coreCmp != 0 then coreCmp
+    else
+      (a.pre, b.pre) match
+        case (Nil, Nil) => 0
+        case (Nil, _) => 1 // 无预发布 = 正式版 > 同号预发布
+        case (_, Nil) => -1
+        case (xs, ys) =>
+          val preWidth = math.max(xs.length, ys.length)
+          (0 until preWidth)
+            .map { i =>
+              (xs.lift(i), ys.lift(i)) match
+                case (None, None) => 0
+                case (None, Some(_)) => -1 // 段少 = 更小（SemVer 同序）
+                case (Some(_), None) => 1
+                case (Some(x), Some(y)) => compareIdentifier(x, y)
+            }
+            .find(_ != 0)
+            .getOrElse(0)
+
+  /** 预发布标识符逐段序：数字段 < 非数字段；同类按数值/字典序。 */
+  private def compareIdentifier(x: String, y: String): Int =
+    (x.toLongOption, y.toLongOption) match
+      case (Some(nx), Some(ny)) => nx.compare(ny)
+      case (Some(_), None) => -1
+      case (None, Some(_)) => 1
+      case (None, None) => x.compareTo(y)
+
   /** 安装器落盘记录里的通道值（不可读 ⇒ None——启发式兜底在 [[channelFrom]]）。 */
   private def readInstalledChannel(): Option[String] =
     try

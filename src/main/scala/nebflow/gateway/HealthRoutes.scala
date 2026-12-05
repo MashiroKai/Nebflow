@@ -81,7 +81,16 @@ private[gateway] object HealthRoutes:
                   throttleKey
                     .fold(updateKey)(t => updateKey.deepMerge(Json.obj("throttle" -> t)))
                     .deepMerge(concStateKey)
-                HealthPayload.build(sharedResources.healthMonitor, extraAll.deepMerge(fleetKey))
+                // 客户端版本握手（去主机化 §6.1，作者令 2026-12-05 17:36「加版本握手，
+                // 能提示升级」）：带 `X-Nf-Client-Version` 的请求并 `clientCompat` 键
+                // （+ 一行 INFO 记录）；**缺头 ⇒ 空对象 ⇒ 载荷逐字节同基线**——与
+                // `update`/`deviceId`/`throttle`/`fleet` 同一「有状态才出现」纪律。
+                ClientVersionHandshake.readout(req).flatMap { clientKey =>
+                  HealthPayload.build(
+                    sharedResources.healthMonitor,
+                    extraAll.deepMerge(fleetKey).deepMerge(clientKey)
+                  )
+                }
               }
             }
           }

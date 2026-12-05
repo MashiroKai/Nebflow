@@ -3971,5 +3971,6 @@ export default {
   'wxsvc.stopping': 'Stopping Weixin service…',
   'wxsvc.stopped': 'Weixin service stopped. It will start automatically on the next bind attempt.',
   'wxsvc.failed': 'Could not stop service',
+  'clientVersion.upgradeNotice': 'Client {client} is older than the engine ({min}); an upgrade is suggested.',
 };
 

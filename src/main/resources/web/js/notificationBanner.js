@@ -8,11 +8,14 @@ import { statusIcon } from './utils.js';
 
 let notificationIdCounter = 0;
 const notificationTimers = new Map();
+/** @type {Map<string, () => void>} 逐条「已读」回调（onDismiss；客户端版本握手批新增）。 */
+const notificationDismissHooks = new Map();
 
 /** Add a notification to the persistent banner.
- *  @param {string} type  family tag — 'skill' | 'reminder' | 'task' | 'conn' | 'device-mail' (styling + dedup key, values are open)
+ *  @param {string} type  family tag — 'skill' | 'reminder' | 'task' | 'conn' | 'device-mail' | 'client' (styling + dedup key, values are open)
  *  @param {string} text  Notification message text
- *  @param {{ dismissAfter?: number }} [opts]  auto-dismiss delay in ms (0 = never)
+ *  @param {{ dismissAfter?: number, onDismiss?: () => void }} [opts]  auto-dismiss delay in ms (0 = never);
+ *         onDismiss = the user closed THIS row (caller-owned "已读" side effect, e.g. a device-local tier)
  */
 export function addNotification(type, text, opts = {}) {
   const id = 'notif-' + (++notificationIdCounter);
@@ -32,6 +35,7 @@ export function addNotification(type, text, opts = {}) {
     time: Date.now(),
     dismissAfter: opts.dismissAfter || 0
   });
+  if (typeof opts.onDismiss === 'function') notificationDismissHooks.set(id, opts.onDismiss);
   renderNotifications();
 
   if (opts.dismissAfter > 0) {
@@ -48,6 +52,15 @@ export function dismissNotification(id) {
   if (timer !== undefined) {
     clearTimeout(timer);
     notificationTimers.delete(id);
+  }
+  const hook = notificationDismissHooks.get(id);
+  if (hook !== undefined) {
+    notificationDismissHooks.delete(id);
+    try {
+      hook();
+    } catch (_) {
+      /* 调用方的「已读」副作用不许打断关闭动作 */
+    }
   }
   const el = document.querySelector(`.notif-item[data-id="${id}"]`);
   if (el) {

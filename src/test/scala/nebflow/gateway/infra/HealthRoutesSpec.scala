@@ -15,6 +15,7 @@ import nebflow.shared.*
 import org.http4s.*
 import org.http4s.server.Router
 import org.typelevel.ci.CIString
+import scala.jdk.CollectionConverters.*
 
 /**
  * 同机近路探测面（本地加速 M1 引擎侧批 ②/④；接口契约 = v2 §3.3 步骤1-2/5）：
@@ -493,4 +494,115 @@ class HealthRoutesSpec extends FunSuite:
     val freeJson = bodyJson(freeResp)
     assertEquals(freeJson.hcursor.downField("busy").as[Boolean].toOption, Some(false))
     assertEquals(res.gatewayShutdown.tryGet.unsafeRunSync(), None, "dryRun when idle must never trigger drain")
+
+  // ── 客户端版本握手（去主机化 §6.1，作者令 2026-12-05 17:36「加版本握手，能提示升级」）
+  //
+  // 判据面（验收①–④的引擎半边）：
+  //  · ① 带正确版本 ⇒ 服务端记录到版本（INFO 一行）+ 判定相容（upgrade=false）；
+  //  · ② 伪装旧版本 ⇒ upgrade=true，且**照常 200**、既有键逐字不动（不硬拦、不 401）；
+  //  · ③ 不发该头 ⇒ `readout` 恒空对象（deepMerge 恒等 ⇒ 载荷逐字节同基线）、
+  //       零新增日志；空白头 = 缺头（同一条老客户端腿）；
+  //  · ④ 版本串不可解析（`dev` / 乱串）⇒ 不提示（不假阳）。
+
+  private def versionReq(version: Option[String]): Request[IO] =
+    val r = req()
+    version.fold(r)(v => r.putHeaders(Header.Raw(CIString(ClientVersionHandshake.HeaderName), v)))
+
+  /** 该请求的握手读数（None = 老客户端腿：什么都不做）。 */
+  private def compatOf(r: Request[IO]): Option[Json] =
+    ClientVersionHandshake.reported(r).map(ClientVersionHandshake.compatJson)
+
+  test("no version header: the handshake leg is a no-op (empty object ⇒ payload byte-identical)"):
+    val bare = req()
+    assertEquals(ClientVersionHandshake.reported(bare), None, "缺头 = 老客户端")
+    assertEquals(ClientVersionHandshake.readout(bare).unsafeRunSync(), Json.obj(), "空对象 = deepMerge 恒等")
+    // 空白/超长头同样是老客户端腿（不因空值改变任何字节）
+    assertEquals(ClientVersionHandshake.reported(versionReq(Some("   "))), None)
+    assertEquals(ClientVersionHandshake.reported(versionReq(Some("2" * 65))), None)
+
+  test("no version header: the served payload is the base payload plus/exactly one key less (逐字 evidence)"):
+    val bare = bodyJson(serve(req()))
+    val withHeader = bodyJson(serve(versionReq(Some(nebflow.Version.string))))
+    val bareKeys = bare.asObject.map(_.keys.toSet).getOrElse(Set.empty)
+    val headerKeys = withHeader.asObject.map(_.keys.toSet).getOrElse(Set.empty)
+    assertEquals(headerKeys -- bareKeys, Set(ClientVersionHandshake.Key), "带头请求只多这一个键")
+    assertEquals(bareKeys -- headerKeys, Set.empty[String], "带头请求不得少任何既有键")
+    assert(!bare.hcursor.downField(ClientVersionHandshake.Key).succeeded, "老客户端载荷里没有该键")
+    for k <- bareKeys do
+      assertEquals(bare.hcursor.downField(k).focus, withHeader.hcursor.downField(k).focus, s"既有键 $k 逐字不变")
+
+  test("no version header: zero new log lines on the handshake logger (no WARN/ERROR either)"):
+    val lbLogger = org.slf4j.LoggerFactory
+      .getLogger("nebflow.gateway.ClientVersionHandshake")
+      .asInstanceOf[ch.qos.logback.classic.Logger]
+    val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
+    appender.start()
+    lbLogger.addAppender(appender)
+    try
+      assertEquals(serve(req()).status, Status.Ok)
+      assertEquals(appender.list.size, 0, "老客户端腿一步日志都不该打")
+    finally lbLogger.detachAppender(appender)
+
+  test("current client version: recorded in ONE INFO line and judged compatible (验收①)"):
+    val own = nebflow.Version.string
+    val lbLogger = org.slf4j.LoggerFactory
+      .getLogger("nebflow.gateway.ClientVersionHandshake")
+      .asInstanceOf[ch.qos.logback.classic.Logger]
+    val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
+    appender.start()
+    lbLogger.addAppender(appender)
+    try
+      val resp = serve(versionReq(Some(own)))
+      assertEquals(resp.status, Status.Ok)
+      val compat = bodyJson(resp).hcursor.downField(ClientVersionHandshake.Key)
+      assertEquals(compat.downField("reported").as[String].toOption, Some(own))
+      assertEquals(compat.downField("min").as[String].toOption, Some(own), "最低版本 = 本引擎包版本（单一真源）")
+      assertEquals(compat.downField("upgrade").as[Boolean].toOption, Some(false), "同版本客户端不得被提示升级")
+      val lines = appender.list.asScala.toList
+      val hits = lines.filter(_.getLoggerName == "nebflow.gateway.ClientVersionHandshake")
+      assertEquals(hits.size, 1, s"恰好一行记录，got=${hits.map(_.getFormattedMessage)}")
+      val msg = hits.head.getFormattedMessage
+      assert(msg.contains(s"reported=$own"), s"记录必须含上报版本: $msg")
+      assert(msg.contains("verdict=ok"), s"记录必须含判定: $msg")
+      assert(!lines.exists(_.getLevel.isGreaterOrEqual(ch.qos.logback.classic.Level.WARN)), "不得新增 WARN/ERROR")
+    finally lbLogger.detachAppender(appender)
+
+  test("faked old client: upgrade=true but the request is still served in full (兼容不硬拦，验收②)"):
+    val resp = serve(versionReq(Some("2020.1.1")))
+    assertEquals(resp.status, Status.Ok, "老客户端不许被拒（无 401/4xx）")
+    val served = bodyJson(resp)
+    assertEquals(served.hcursor.downField("status").as[String].toOption, Some("ok"), "既有键照旧")
+    assertEquals(served.hcursor.downField("version").as[String].toOption, Some(nebflow.Version.string))
+    val compat = served.hcursor.downField(ClientVersionHandshake.Key)
+    assertEquals(compat.downField("reported").as[String].toOption, Some("2020.1.1"))
+    assertEquals(compat.downField("min").as[String].toOption, Some(nebflow.Version.string))
+    assertEquals(compat.downField("upgrade").as[Boolean].toOption, Some(true), "落后 ⇒ 提示升级")
+    assert(served.hcursor.downField("providers").succeeded, "健康读数不因握手缺席/出现而变")
+
+  test("unparseable or newer client version: never flagged (不假阳，验收④的服务端半边)"):
+    for v <- List("dev", "garbage", "9999.9999.9") do
+      val compat = compatOf(versionReq(Some(v))).getOrElse(fail(s"header must be read: $v"))
+      assertEquals(
+        compat.hcursor.downField("upgrade").as[Boolean].toOption,
+        Some(false),
+        s"version=$v must not be reported as old"
+      )
+
+  test("version ordering: pure comparator behind the verdict (单点序定义)"):
+    // 主版本/段数：缺段 = 0
+    assertEquals(nebflow.Version.compareVersions("2026.11.28", "2026.11.28"), Some(0))
+    assertEquals(nebflow.Version.compareVersions("2026.11.28", "2026.11.28.0"), Some(0))
+    assertEquals(nebflow.Version.compareVersions("2026.11.28", "2026.12.1"), Some(-1))
+    assertEquals(nebflow.Version.compareVersions("2026.12.1", "2026.11.28"), Some(1))
+    // 预发布序：同号预发布 < 正式版；预发布逐段比较
+    assertEquals(nebflow.Version.compareVersions("2026.11.28-beta.1", "2026.11.28"), Some(-1))
+    assertEquals(nebflow.Version.compareVersions("2026.11.28", "2026.11.28-beta.1"), Some(1))
+    assertEquals(nebflow.Version.compareVersions("2026.11.28-beta.1", "2026.11.28-beta.2"), Some(-1))
+    assertEquals(nebflow.Version.compareVersions("2026.11.28-beta.1", "2026.11.28-rc.1"), Some(-1))
+    // 不可解析 ⇒ None（判定链据此不提示）
+    assertEquals(nebflow.Version.compareVersions("dev", "2026.11.28"), None)
+    assertEquals(nebflow.Version.compareVersions("2026.11.28", ""), None)
+    assertEquals(nebflow.Version.compareVersions("1.2.x", "1.2.0"), None)
+    // 现值形态自证：本引擎版本可解析（否则本批判定面形同虚设）
+    assert(nebflow.Version.compareVersions(nebflow.Version.string, nebflow.Version.string).isDefined)
 end HealthRoutesSpec

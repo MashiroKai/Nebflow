@@ -73,6 +73,7 @@ import './todoComplete.js';
 import { todoStore } from './todoStore.js';
 import { initServiceWorker } from './swReg.js'; // console-load-perf 批：温访问秒开注册器（load 后注册，降级零影响）
 import { initHotStampWatch } from './hotStamp.js'; // 台账 #919：热更新地基——asset stamp 轮询自愈（端点缺席 = 静默空转）
+import { initClientVersionHandshake } from './clientHandshake.js'; // 客户端版本握手（去主机化 §6.1）：版本上报 + 一次性升级提示
 // 冻结状态两套真相批（2026-11-05）：冻结面的合并/派生单点在 freezeState.js
 // （`mergeFreeze` 按后端权威块的 asOf 定序，允许「不再冻结」降级）。
 import { mergeFreeze } from './freezeState.js';
@@ -373,6 +374,10 @@ initScrollUnderGlass(); // uifix ⑤：浮层毛玻璃裙边降级探测器
 startSelectEnhancer(); // 下拉统一批（ui-unify-panels F 批 2026-11-17）：原生 select 全站收编为点击展开点选（观察器常驻，新 select 出生即收编）
 initServiceWorker(); // console-load-perf 批：温访问秒开（/sw.js 未上线的引擎上为静默空转）
 initHotStampWatch(); // 台账 #919：热更新地基——stamp 轮询自愈（/api/nf-asset-stamp 缺席的引擎上为静默空转）
+// 客户端版本握手（去主机化 §6.1，作者令 2026-12-05 17:36「加版本握手，能提示升级」）：
+// 独立 boot 腿——带 `X-Nf-Client-Version` 探一次 /api/health，服务端判定本端落后时
+// 出**一次性可关**的顶栏提示；老引擎没有读数 / 本端无版本 ⇒ 静默（不阻断、不弹卡）。
+initClientVersionHandshake();
 
 // ---------- 2. Init libraries ----------
 // Guard: Safari may execute module scripts before CDN scripts finish loading.
