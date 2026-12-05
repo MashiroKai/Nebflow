@@ -328,4 +328,67 @@ class LlmFailureCardSpec extends FunSuite:
     assert(s.contains("[redacted]"), s)
   }
 
+  // ── 全灭闸超时（AllProvidersDownTimeout）：现网「候选全 skip」形态的归属 ─────
+  //
+  // 作者令 2026-12-05 08:48 逐字：「不是应该报实际在用然后无法使用的那个模型吗」。
+  // 现网形态（2026-12-05 08:32–08:34，D:/stand-data/logs/stand.log）：delegate 子任务
+  // 腿在役模型 Irical/deepseek-flash 超时 ⇒ soft-avoid 45s；其余 19 个候选
+  // not-configured ⇒ interface.scala 抛 AllProvidersDownTimeout ⇒ 卡头曾错挂
+  // agents/nebflow/agent.json 的 preferred（IricalClaude/claude-haiku-5-5，本次调用
+  // 一次都没参与），真实在役模型只在 skip 表里。
+
+  private def allProvidersDownAllSkipped: AllProvidersDownTimeout =
+    val disp = CandidateDisposition(
+      chain = List("Irical/deepseek-flash"),
+      tried = Nil,
+      skipped = List(
+        "Irical/deepseek-flash" -> CandidateSkipCause.SoftAvoid(44000L, "soft-avoid"),
+        "Irical/deepseek-v4.1-flash-1017" -> CandidateSkipCause.NotConfigured("not-configured"),
+        "IricalClaude/claude-haiku-5-5" -> CandidateSkipCause.NotConfigured("not-configured")
+      ) ++ (1 to 17).toList.map(i => s"IricalGpt/gpt-6-$i" -> CandidateSkipCause.NotConfigured("not-configured")),
+      expected = List("Irical/deepseek-flash")
+    )
+    new AllProvidersDownTimeout(120000L, Some(disp.render()), disposition = Some(disp))
+
+  test("全灭闸 20 候选全跳过（0 试）：卡头不挂未参与的 preferred —— modelRefOf 空 + noAttemptOf=true") {
+    val stalePreferred = Some("IricalClaude/claude-haiku-5-5")
+    assertEquals(LlmFailureCard.modelRefOf(allProvidersDownAllSkipped, stalePreferred), "")
+    assertEquals(LlmFailureCard.noAttemptOf(allProvidersDownAllSkipped), true)
+  }
+
+  test("全灭闸 20 候选全跳过：摘要先写「未发起任何请求」，在役软回避候选排在 not-configured 之前") {
+    val s = LlmFailureCard.summaryOf(allProvidersDownAllSkipped)
+    assert(s.contains("未发起任何请求"), s)
+    assert(s.contains("Irical/deepseek-flash（软回避窗内"), s)
+    assert(s.length <= 300, s"摘要上限与旧口径一致（≤300）: ${s.length}")
+    val inPlay = s.indexOf("Irical/deepseek-flash")
+    val noise = s.indexOf("Irical/deepseek-v4.1-flash-1017")
+    assert(inPlay >= 0 && noise > inPlay, s"在役候选必须排在 not-configured 噪声之前: $s")
+    // 未参与的 preferred（haiku）只允许以「未配置」身份出现在噪声段，绝不能占据摘要首位
+    assert(!s.startsWith("IricalClaude/claude-haiku-5-5"), s)
+    if s.contains("claude-haiku") then assert(inPlay < s.indexOf("claude-haiku"), s"haiku 若出现必须在在役候选之后: $s")
+  }
+
+  test("全灭闸 20 候选全跳过：落帧 modelRef 空串 + noAttempt=true（前端据此显式「未发起请求」）") {
+    val f = LlmFailureCard.recordFailure(
+      "s-down",
+      "nebflow",
+      LlmFailureCard.summaryOf(allProvidersDownAllSkipped),
+      "llm-timeout",
+      "subtask",
+      LlmFailureCard.modelRefOf(allProvidersDownAllSkipped, Some("IricalClaude/claude-haiku-5-5")),
+      noAttempt = LlmFailureCard.noAttemptOf(allProvidersDownAllSkipped)
+    )
+    assertEquals(str(f, "modelRef"), Some(""))
+    assertEquals(f.hcursor.downField("noAttempt").as[Boolean].toOption, Some(true))
+    LlmFailureCard.recordSuccess("s-down", "nebflow")
+  }
+
+  test("全灭闸但未带账本（老调用点）：行为逐字不变 —— 回退 preferred、noAttempt=false、摘要走原错误串") {
+    val legacy = new AllProvidersDownTimeout(120000L)
+    assertEquals(LlmFailureCard.modelRefOf(legacy, Some("p/preferred")), "p/preferred")
+    assertEquals(LlmFailureCard.noAttemptOf(legacy), false)
+    assertEquals(LlmFailureCard.summaryOf(legacy), "all providers down: none recovered within 120000ms")
+  }
+
 end LlmFailureCardSpec

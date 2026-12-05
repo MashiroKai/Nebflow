@@ -1180,14 +1180,20 @@ object LlmInterface extends LlmRuntime:
                                                     // 派发钉链剔除（provider-full）这类 seeded 层会被踢出表外，
                                                     // 冻结通知又变黑箱（2026-11-06 现网形态）。
                                                     skippedRef.get.flatMap { skips =>
-                                                      val table = CandidateDisposition(Nil, Nil, skips, expectedRefs)
-                                                        .render()
+                                                      // 作者令 2026-12-05 08:48（「不是应该报实际在用然后
+                                                      // 无法使用的那个模型吗」）：账本必须随错误一起带出——
+                                                      // 失败卡据此判定「本次到底有没有发起过请求」，不再拿
+                                                      // agent.json 的 preferred 顶替（现网形态 = 20 候选全
+                                                      // skip，卡头却挂 IricalClaude/claude-haiku-5-5）。
+                                                      val disposition =
+                                                        CandidateDisposition(Nil, Nil, skips, expectedRefs)
                                                       IO.raiseError(
                                                         new AllProvidersDownTimeout(
                                                           ProviderHealthMonitor.ProbeIntervalSec * 1000L,
                                                           Some(
-                                                            s"no candidate could be tried — every candidate on the chain was skipped:\n$table"
-                                                          )
+                                                            s"no candidate could be tried — every candidate on the chain was skipped:\n${disposition.render()}"
+                                                          ),
+                                                          disposition = Some(disposition)
                                                         )
                                                       )
                                                     }

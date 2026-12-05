@@ -24,7 +24,15 @@ class AllProvidersDownTimeout(
    * 带出——否则冻结通知只写「none recovered within 120000ms」，作者看不出链上
    * 到底有谁。缺省 None ⇒ 老文案逐字不变（既有单测零改动）。
    */
-  detail: Option[String] = None
+  detail: Option[String] = None,
+  /**
+   * 候选处置账本（作者令 2026-12-05 08:48 逐字「不是应该报实际在用然后无法使用的
+   * 那个模型吗」）：本错误是「一个候选都没发起请求」的现网形态，失败卡必须据此
+   * 判定 `noAttempt`，绝不能再拿 agent.json 的 `preferred` 顶替（现网实证
+   * 2026-12-05 08:34：20 个候选全 skip，卡头却挂 `IricalClaude/claude-haiku-5-5`
+   * ——它本次调用一次都没参与）。缺省 None ⇒ 老调用点/老单测行为逐字不变。
+   */
+  val disposition: Option[CandidateDisposition] = None
 ) extends RuntimeException(
       s"all providers down: none recovered within ${waitedMs}ms" + detail.map(d => s"\n$d").getOrElse("")
     )

@@ -3,6 +3,7 @@ package nebflow.llm
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.shared.{
+  CandidateDisposition,
   CandidateSkipCause,
   FailoverReason,
   FallbackAttempt,
@@ -57,12 +58,19 @@ object LlmFailureCard:
   def modelRefOf(error: Throwable, preferred: Option[String]): String = error match
     case f: FallbackExhaustedError =>
       f.attempts.headOption.map(a => s"${a.providerId}/${a.model}").getOrElse("")
+    // 全灭闸（AllProvidersDownTimeout）= 一个候选都没发起请求的现网形态（interface.scala
+    // 只在「全 skip」分支抛它）。带账本时一律按账本裁决：有尝试取首个尝试项，全跳过交空串
+    // ——绝不再拿 agent.json 的 preferred 顶替（2026-12-05 08:34 现网实证：20 候选全 skip，
+    // 卡头却挂 IricalClaude/claude-haiku-5-5，该模型本次调用一次都没参与）。
+    case a: AllProvidersDownTimeout if a.disposition.isDefined =>
+      a.disposition.flatMap(_.tried.headOption).getOrElse("")
     case s: ModelScheduleRestrictedError => s.restricted.headOption.getOrElse(preferred.getOrElse(""))
     case _ => preferred.getOrElse("")
 
   /** 是否属于「未实际发起任何候选请求（attempts 为空）」的链穷尽失败。 */
   def noAttemptOf(error: Throwable): Boolean = error match
     case f: FallbackExhaustedError => f.attempts.isEmpty
+    case a: AllProvidersDownTimeout => a.disposition.exists(_.tried.isEmpty)
     case _ => false
 
   // ── 失败阶段与可证原因投影（作者令 2026-11-29 18:45）──────────────────────
@@ -120,30 +128,51 @@ object LlmFailureCard:
     case CandidateSkipCause.SilentExclusion => "无原因记录（审计警报）"
 
   /**
-   * 失败卡摘要（单点投影，≤300 字符，与旧 take(300) 上限一致）：
-   *   - 链穷尽：先写「已尝试 N 个候选全部失败」逐条（模型/服务商 + 耗时 + 失败阶段 +
-   *     脱敏上游原话）；有跳过候选再写「未发起请求即被跳过（不计入调用失败）」；
-   *     全跳过（attempts 空）写「未发起任何请求……不是模型调用失败」。
-   *   - 流中断（StreamInactivityTimeout）：阶段 + 最后分片年龄。
-   *   - 其余：沿用旧口径逐字（getMessage.take(300)，零行为变化）。
+   * 被跳过候选的展示序（作者令 2026-12-05 08:48「不是应该报实际在用然后无法使用的那个
+   * 模型吗」）：**真正在役/刚失败的候选排最前**（软回避 = 刚超时掉出链的现役模型、健康面
+   * 判死、provider 并发满、时段窗），「未配置」这类从未参与过本次调用的噪声垫底。摘要
+   * 上限 300 字，先看到的必须是「实际在用的模型为什么没成」，不是一串 not-configured。
+   * 组内保持账本原序（稳定、可复现）。
    */
+  private def inPlayFirst(skips: List[(String, CandidateSkipCause)]): List[(String, CandidateSkipCause)] =
+    val (noise, inPlay) = skips.partition {
+      case (_, CandidateSkipCause.NotConfigured(_) | CandidateSkipCause.SilentExclusion) => true
+      case _ => false
+    }
+    inPlay ++ noise
+
+  /**
+   * 链穷尽族摘要（单点投影，≤300 字符，与旧 take(300) 上限一致）：
+   *   - 先写「已尝试 N 个候选全部失败」逐条（模型/服务商 + 耗时 + 失败阶段 + 脱敏上游原话）；
+   *   - 有跳过候选再写「未发起请求即被跳过（不计入调用失败）」；全跳过（attempts 空）写
+   *     「未发起任何请求……不是模型调用失败」，所跳候选按 [[inPlayFirst]] 排序（在役优先）；
+   *   - 无账本时逐字回退 `fallbackMessage.take(300)`（老调用点零行为变化）。
+   */
+  private def exhaustedSummary(
+    attempts: List[FallbackAttempt],
+    disposition: Option[CandidateDisposition],
+    fallbackMessage: Option[String]
+  ): String =
+    val parts = List.newBuilder[String]
+    if attempts.nonEmpty then parts += s"已尝试 ${attempts.size} 个候选全部失败：${attempts.map(attemptLine).mkString("；")}"
+    disposition.foreach { d =>
+      val skips = inPlayFirst(d.skipped)
+      if skips.nonEmpty then
+        val head =
+          if attempts.isEmpty then "未发起任何请求——候选全部被跳过（不是模型调用失败）"
+          else s"另有 ${skips.size} 个候选未发起请求即被跳过（不计入调用失败）"
+        parts += s"$head：${skips.map { case (ref, c) => s"$ref（${skipPhrase(c)}）" }.mkString("、")}"
+    }
+    val built = parts.result().mkString("；")
+    val text = if built.isEmpty then fallbackMessage.getOrElse("unknown") else built
+    text.replaceAll("\\s+", " ").trim.take(300)
+
   def summaryOf(error: Throwable): String =
     error match
-      case f: FallbackExhaustedError =>
-        val parts = List.newBuilder[String]
-        if f.attempts.nonEmpty then
-          parts += s"已尝试 ${f.attempts.size} 个候选全部失败：${f.attempts.map(attemptLine).mkString("；")}"
-        f.disposition.foreach { d =>
-          val skips = d.skipped
-          if skips.nonEmpty then
-            val head =
-              if f.attempts.isEmpty then "未发起任何请求——候选全部被跳过（不是模型调用失败）"
-              else s"另有 ${skips.size} 个候选未发起请求即被跳过（不计入调用失败）"
-            parts += s"$head：${skips.map { case (ref, c) => s"$ref（${skipPhrase(c)}）" }.mkString("、")}"
-        }
-        val built = parts.result().mkString("；")
-        val text = if built.isEmpty then Option(f.getMessage).getOrElse("unknown") else built
-        text.replaceAll("\\s+", " ").trim.take(300)
+      case f: FallbackExhaustedError => exhaustedSummary(f.attempts, f.disposition, Option(f.getMessage))
+      // 全灭闸：账本在场就按「未发起任何请求 + 在役候选为何没成」写；账本缺省（老调用点）
+      // 逐字回退 getMessage.take(300)，零行为变化。
+      case a: AllProvidersDownTimeout => exhaustedSummary(Nil, a.disposition, Option(a.getMessage))
       case s: StreamInactivityTimeout =>
         val quoted = ProviderFailureDetail.sanitize(Option(s.message).getOrElse(""))
         s"流中断：上游输出停止（最后分片后 ${s.lastChunkAgeMs}ms 无新输出）：${quoted.take(160)}".take(300)
