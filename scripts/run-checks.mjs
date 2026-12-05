@@ -88,6 +88,24 @@ export const CHECKS = [
   // O2 断言真实 reserve ≥ 输入框高度（静止 / 8 行草稿两态），负对照 = 陈旧 reserve。
   { name: 'mobile-composer-occlusion', profiles: ['frontend'], timeoutMs: 120_000,
     argv: [process.execPath, 'tests/mobile-composer-occlusion.spec.mjs'] },
+  // 底部 chrome 足迹闸（末条被输入条/底导航遮挡批 · 作者报障 2026-12-05 17:18 手机截图）：
+  // 修前两处各自成算且都只覆盖一层 —— ①主会话 reserve 只量 #input-area（dock 那层是靠
+  // 输入卡"顺带"装座位算进来的耦合，座位一变 RO 收不到通知：content-box 观察盲区，
+  // 改前树实测 reserve 卡在 132 不动）；②社交对话页末端净空是 CSS 魔法常量 62px，
+  // 输入条长高即失效（改前树实测 reserve 134 < 需 150.4，末条净空 7.1px）。
+  // 本闸按**层清册**断言（R1/R2）+ 页壳净空随输入条真实高（S1/S2）+ 两条负对照。
+  // 改前树红：M3（reserve 132 < 需 210）、S2 深浅两档（134 < 150.4）。
+  { name: 'mobile-bottom-chrome-reserve', profiles: ['frontend'], timeoutMs: 420_000,
+    argv: [process.execPath, 'tests/mobile-bottom-chrome-reserve.spec.mjs'] },
+  // 后台智能体对话弹窗「流末端让位」闸（同族第二报障 · 作者 2026-12-05 21:01「后台智能体
+  // 对话窗口底部有一大段截断」实拍）：两条独立机制，一处修两处受益的是**测量源**
+  // （js/mobile/bottomChrome.js），闸按面分别断言——①手机层净空必须跟悬浮终止钮的实测
+  // 足迹走（改前是常量公式 84px，冻结/已停态钮没有盒子也照付 ⇒ 死白）；②长流滚到底时
+  // 虚拟列表的窗口必须取「最后 N 行」（改前按估算行高映射 scrollTop，窗口落在真实末行
+  // 之前，末条之下一大块估算占位永不渲染：实测 1440×900 死白 372.1px）。
+  // 改前树红：P1/P2（pb 84 vs 足迹 0）、P5（死白 564）、P6（死白 372.1）；负对照 N1 恒红。
+  { name: 'bgagent-popup-tail-reserve', profiles: ['frontend'], timeoutMs: 420_000,
+    argv: [process.execPath, 'tests/bgagent-popup-tail-reserve.spec.mjs'] },
   // 失败卡「恢复即过期」（项 3 · 2026-11-23）：真实 WS 桩驱动 digest + delegateWoken，断言转灰/计数/负对照。
   { name: 'provider-failure-expired', profiles: ['frontend'], timeoutMs: 180_000,
     argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/provider-failure-expired.spec.mjs', '--workers=1'] },

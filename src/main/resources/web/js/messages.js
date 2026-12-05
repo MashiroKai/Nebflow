@@ -22,6 +22,9 @@ import { onMessage, onReconnect, onDisconnect } from './ws.js';
 // chatViews 注册表，bgAgentPopup 先例模式）。出口只有 refreshConversations 的
 // 两个对账点 —— fm 三窗渲染面（fmComposer/fillBubble/发送腿）零触碰。
 import { syncFmViews } from './messages/fmChatBridge.js';
+// 输入条足迹发布（末条被输入条遮挡批 2026-12-05）：手机层会话页末端净空的输入条层
+// 由实测供给，不再用 CSS 常量（单源 = js/mobile/bottomChrome.js）。
+import { watchComposerFootprint } from './mobile/bottomChrome.js';
 import { getNeblinkState, onNeblinkStatus, presenceBadgeHTML, platformDisplay } from './neblink.js';
 import { setActivityBadge, openLoginModal, onStatusTick } from './activityBar.js';
 import { key } from './branding.js';
@@ -1047,6 +1050,9 @@ export function closeChat(opts) {
   // 解绑）—— 与 stopVoice 同拍，禁跨窗渲染上下文累积。
   if (modalEls && modalEls.disposeComposer) modalEls.disposeComposer();
   else if (modalEls && modalEls.stopVoice) modalEls.stopVoice();
+  // 输入条足迹解绑（末条被输入条遮挡批）：关窗即撤 `--mobile-composer-measured`，
+  // 不让上一窗的读数留给下一窗/其它页（幂等）。
+  if (modalEls && modalEls.stopComposerFootprint) modalEls.stopComposerFootprint();
   // 会话页头同构批：身份头滚动渐隐监听已随身份头常显批（2026-11-04）整条退役 ⇒
   // 关窗不再有渐隐解绑腿（`modalEls.unbindFade` 一并删除，见 modalEls 字面量）。
   if (modalEls) {
@@ -1914,6 +1920,12 @@ function renderChatModal(conv) {
   const input = composer.input;
   const sendBtn = composer.sendBtn;
   modal.appendChild(bar);
+  // 输入条真实高 → `--mobile-composer-measured`（末条被输入条/底导航遮挡批
+  // 2026-12-05）：手机层会话页的末端净空（`.fm-flow` 的 padding/scroll-padding =
+  // `--mobile-scroll-end`）此前把输入条层写成 CSS 魔法常量 62px —— 输入条一变高
+  // （附件预览 / 字号档 / 多行）净空就短，末条落回输入条之下。改由实测发布：
+  // 净空随输入条真实高同步，零常量。解绑随窗走（closeChat 的 disposeComposer 腿）。
+  const stopComposerFootprint = watchComposerFootprint(bar);
 
   // 引用态条宿主（**D2**：挂载点 = 输入条**之后** ⇒ DOM 序 header→flow→input-bar→strip，
   // 与「引用条在输入框下方」的参考图实测层序一致）。
@@ -1931,7 +1943,7 @@ function renderChatModal(conv) {
   } else {
     document.body.appendChild(overlay);
   }
-  modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, conv, quoteStrip, selectBar, selectCount, selectForward, selectForwardEach, selectForwardMerge, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, composer, idHead, head: header, inMain, restore: null };
+  modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, conv, quoteStrip, selectBar, selectCount, selectForward, selectForwardEach, selectForwardMerge, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, stopComposerFootprint, composer, idHead, head: header, inMain, restore: null };
   // （渐隐解绑器 `unbindFade` 已随身份头常显批 2026-11-04 删除 —— 身份头不再有
   // 滚动监听，故 modalEls 无需解绑字段，closeChat 也没有对应的解绑腿。）
   // Fresh modal → reset history-window state (a stale older conversation's

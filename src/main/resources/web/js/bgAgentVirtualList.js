@@ -170,6 +170,7 @@ export function createVirtualList(container) {
 
   function reconcile(opts = {}) {
     const anchorBottom = !!opts.anchorBottom;
+    const pinEnd = !!opts.pinEnd;
     ensureScaffold();
     const [nextStart, nextEnd] = computeRange(anchorBottom);
     const prevStart = windowStart;
@@ -247,6 +248,11 @@ export function createVirtualList(container) {
         }
       }
 
+      // 贴底分支的收尾：窗口换成「最后 N 行」后，估算占位与实测行高的差额会把视口
+      // 从末端抬起来（scrollHeight 变小）；这里按实测末端钉回去 —— 「滚到底」的语义
+      // 是末条完整贴住容器底的内垫，不是「滚到末端估值的尽头」。
+      if (pinEnd) pinToEnd();
+
       // 异步测量当前已挂载行真实高度，放到独立定时器中避免与 rAF 帧渲染叠出长任务
       setTimeout(() => {
         for (let i = nextStart; i <= nextEnd; i++) {
@@ -256,17 +262,41 @@ export function createVirtualList(container) {
             if (h > 0) it.height = h;
           }
         }
+        // 实测高度落账后几何会变（估算 72 → 实测 ~30），贴底态要再钉一次，
+        // 否则末条又会被抬离容器底（= 作者报的那条死白）。
+        if (atScrollEnd()) pinToEnd();
       }, 80);
     } finally {
       internalMutating = false;
     }
   }
 
+  /** 贴底态：容器已经在滚动末端（容差 1px = 亚像素取整，不是经验值）。 */
+  function atScrollEnd() {
+    return container.scrollHeight - container.scrollTop - container.clientHeight <= 1;
+  }
+
+  /** 把视口钉回末端（滚到底就是滚到底：不因估算高度误差停在末条之上）。 */
+  function pinToEnd() {
+    const max = container.scrollHeight - container.clientHeight;
+    if (Math.abs(max - container.scrollTop) > 0.5) container.scrollTop = max;
+  }
+
   function scheduleReconcile() {
     if (rafPending) return;
     rafPending = requestAnimationFrame(() => {
       rafPending = 0;
-      reconcile({ anchorBottom: false });
+      // ── 贴底分支（作者 2026-12-05 21:01「后台智能体对话窗口底部有一大段截断」）──
+      // 断因：滚动路径此前恒按 `computeRange(false)` 以**估算行高**
+      // （DEFAULT_ROW_HEIGHT = 72）把 scrollTop 映射成窗口起点。工具卡实测只有
+      // ~30px，估算永远偏大 ⇒ 窗口落在真实末行之前，末尾那些行留在 bottomSpacer
+      // 里按 72px 占位、永远不会被渲染：滚到底视口照样到不了末条，末条之下是一条
+      // **内容吃不到的死白**（实测 1440×900：scrollH 2015、scrollTop 1455（已在
+      // 末端）、末行 bottom 369.9、容器底 748 ⇒ 死白 378.1px）。
+      // 判定改用**实测距离**：已经在末端 ⇒ 窗口取「最后 MAX_WINDOW_ROWS 行」
+      // （computeRange(true) 分支本就在册，只是滚动路径从没走进去），并钉回末端。
+      const atEnd = atScrollEnd();
+      reconcile({ anchorBottom: atEnd, pinEnd: atEnd });
     });
   }
 
