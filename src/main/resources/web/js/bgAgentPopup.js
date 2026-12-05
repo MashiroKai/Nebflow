@@ -33,6 +33,10 @@ import { verdictToStatus } from './delegateChainStub.js';
 // #752 面板进展可见化：弹窗内「会话在做什么」条（最近动作 + 本会话后台任务行，
 // 点击行 = 输出详情卡）。挂载/卸载与 openStepPopup/closeStepPopup 成对。
 import { mountSessionWorkStrip, unmountSessionWorkStrip } from './bgAgentWorkStrip.js';
+// 会话信息头批（2026-12-05 作者令「智能体对话窗口，也缺少了比如说插件，任务，等细节」）：
+// 弹窗头下的**可折叠信息头**（项目/任务/插件/产物/状态读数）。状态读数单点 = 引擎
+// DelegateCard.readingOf（经 /delegates/:id/card），本模块零推导。
+import { mountAgentInfoHeader, unmountAgentInfoHeader } from './bgAgentInfoHeader.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层查看器铺满屏 + 左上返回（桌面零变化）。
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 // 手机端简化批（作者令 2026-11-06 10:00/12:03）：手机层 chrome 化——顶带状态胶囊
@@ -768,6 +772,9 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
         if (currentStepId !== nodeSessionId || !popupOverlay || !entry.view.visible) return;
         const stripHost = bgMobileChromeApi ? bgMobileChromeApi.sheetBody : modal;
         const stripAnchor = bgMobileChromeApi ? bgMobileChromeApi.sheetAnchor : entry.container;
+        // 信息头先挂（弹窗头正下方 / 手机 ⋯ 详情体顶部）：作者要的「项目/任务/插件/
+        // 产物」四项在这里如实可读，对话内容区零触碰。
+        mountAgentInfoHeader(nodeSessionId, stripHost, stripAnchor);
         mountDelegateStrip(nodeSessionId, stripHost, stripAnchor, { hideTask: !bgMobileChromeApi });
         if (entry.lastRawMsgs) fillStripTaskBody(nodeSessionId, entry.lastRawMsgs);
         if (bgMobileChromeApi) bgMobileChromeApi.autoExpandStrip(bgMobileChromeApi.sheetBody, nodeSessionId);
@@ -848,6 +855,7 @@ export function closeStepPopup() {
   closeBgAgentMobileChrome(); // 手机端简化批：chrome 账本（胶囊节拍）随弹窗关闭停（幂等）
   bgMobileChromeApi = null;
   unmountSessionWorkStrip(); // #752「会话在做什么」条随弹窗关闭停拍、摘除（幂等）
+  unmountAgentInfoHeader(); // 会话信息头随弹窗关闭摘除（幂等；无定时器，零残影）
   if (currentStepId) {
     const entry = stepViews.get(currentStepId);
     if (entry) {

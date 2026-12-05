@@ -123,6 +123,15 @@ export const CHECKS = [
   // 主会话多选合并 Ask 现场探针（loopback mock LLM + 隔离网关；CI 安全）。
   { name: 'selection-ask-multi-live', profiles: ['static'], timeoutMs: 300_000,
     argv: [process.execPath, 'tests/selection-ask-multi-live.mjs'] },
+  // 后台智能体面板与对话窗口信息补全批（作者令 2026-12-05 21:02「面板的信息太少了…
+  // 对话窗口也缺少插件、任务等细节」）：自足静态装置 + mock 帧，判据 = 面板行的项目与
+  // 执行器徽标来自注册行镜像、两源皆空零渲染、信息头的项目/任务/插件/产物/状态读数
+  // 逐字来自 `/delegates/:id/card` 与 `/plugins/available`、缺字段三态如实、手机层落
+  // ⋯ 详情体、零页面异常。改前树直跑 11 条红（负控：--web-root 指改前 web）。
+  // 产出目录走本仓既有截图脚本口径 `reports-evidence/`（已 gitignore；与本目录同族的
+  // bgagent-header-window 同一约定），不向工作树里写进程产物。
+  { name: 'bgagent-conv-info', profiles: ['static'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/bgagent-conv-info.spec.mjs', '--tag', 'gate'] },
   // 选区解释标注持久化闸（作者令 2026-12-05 12:15「绿色下划线……我希望它持久，让我
   // 问完之后可以一直点击查看」）：自足 mock WS（真 Chromium，桌面 + 手机深浅两档），
   // 判据 = 关窗/刷新/重进会话后标记仍在且可点开存档、原文改动后的重定位降级、

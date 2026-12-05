@@ -38,7 +38,10 @@ import { listDelegateRows, listDelegateChildren, getChainByTask } from '../deleg
 import { restoreDelegate, restoreAllDelegates, removeBgTask, clearTerminalBgTasks, clearStaleBgTasks } from '../delegateApi.js';
 // 节点子智能体可见性批（2026-11-07）：节点父的 store 子条目补拉（provider 镜像的唯一
 // 补拉口——读面仍是 delegateChainStub.listDelegateChildren 那一个）。
-import { ensureChildren, listScopedTasks, refreshScopedTasks } from '../delegateChainProvider.js';
+import { ensureChildren, listScopedTasks, refreshScopedTasks, ensureMirrorLoaded } from '../delegateChainProvider.js';
+// 执行器徽标批（2026-12-05 面板行信息补全）：执行器图形走唯一发点 executorIcons.js
+// （与任务列/链视图/执行器选择器同一族图标），零新图形表。
+import { executorIcon } from '../executorIcons.js';
 import { EVENTS } from '../events.js';
 import { taskExecutionPresentation } from '../subagentRevision.js';
 // 来源链批（作者令 2026-11-01 19:23）：孤儿行来源角标升级为名字链——父不可见行的
@@ -912,6 +915,11 @@ function bgScopeStoreInfo(child, parentSid) {
     startedAt: Number(c.spawnedAt) || 0,
     retryCount: Number(c.retryCount) || 0,
     diagnostic: String(c.diagnostic || ''),
+    // 面板行信息补全批（2026-12-05）：执行器归属原样带出（SubAgentTask.executor，
+    // /api/subagent-tasks 行投影既有键 taskVisibilityJson:92）——行渲染面读 info.executor
+    // 出既有 .bg-task-executor 槽；缺席 = 键不落（不覆盖快照已有的同名读数，不猜）。
+    ...(c.executor ? { executor: String(c.executor) } : {}),
+    ...(c.project ? { project: String(c.project) } : {}),
   };
 }
 
@@ -2327,8 +2335,28 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   // owning project's name next to the kind chip — muted plain text,
   // visually subordinate to the chip, never competing with the node name.
   // Absent (Root/direct delegates) → no badge at all.
-  const projectPart = info.project
-    ? '<span class="bg-task-project" title="' + escapeHtml(info.project) + '">' + escapeHtml(info.project) + '</span>'
+  // 面板行信息补全批（2026-12-05 作者令「后台智能体面板的信息太少了，比如缺少了项目
+  // 信息」）：本槽此前的**唯一**数据缝是快照 `info.project`——按 AgentState.project 的
+  // 取值域，只有 Project 域会话（node- / dispatcher-）有值，delegate 行因此恒无项目
+  // 归属。注册行镜像（DelegateRegistry.Record.project → delegateChainStub.rowFromRegistry
+  // 的 `project` 键）本来就在渲染入参 opts.registryRow 里（组头行由 bgRowPlan 一并给出），
+  // 本批只把这条现成读数接到既有槽位：零新存储、零新样式族、零推导。
+  // 两源皆空 ⇒ 不渲染（空位不是谎——与 taskBadge 同一条取舍纪律）。
+  const projectName = String((opts.registryRow && opts.registryRow.project) || info.project || '');
+  const projectPart = projectName
+    ? '<span class="bg-task-project" title="' + escapeHtml(projectName) + '">' + escapeHtml(projectName) + '</span>'
+    : '';
+  // 执行器（同批）：注册行镜像 `executor`（Record.executor 逐字）优先，durable 任务行
+  // `executor`（SubAgentTask.executor，经 /api/subagent-tasks 行投影）殿后。`nebflow`
+  // = 平台内建执行器（词由词表给）；其余是外部 CLI 名（逐字上屏，不翻译、不改写）。
+  // 图形走既有唯一发点 executorIcon（与任务列/链视图/执行器选择器同族）。缺席 ⇒ 零渲染。
+  const executorRaw = String((opts.registryRow && opts.registryRow.executor) || info.executor || '').trim();
+  const executorWord = executorRaw
+    ? (executorRaw === 'nebflow' ? t('subagents.executorBuiltin') : executorRaw)
+    : '';
+  const executorPart = executorWord
+    ? '<span class="bg-task-executor" title="' + escapeHtml(t('subagents.executorTip', { name: executorWord })) + '">'
+      + executorIcon(executorRaw, 11) + escapeHtml(executorWord) + '</span>'
     : '';
   // Task attribution badge (2026-09-27 taskbadge batch): `#<id> · <title>` chip
   // per row — the per-row task marker under the multi-task dispatcher
@@ -2709,7 +2737,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
         uptimePart +
       '</div>' +
       '<div class="bg-task-line bg-task-row-line2 bg-task-badges">' +
-        entityPart + kindPart + bgAddrPart(info) + projectPart + orphanPart + absentPart + taskPart + retriesPart +
+        entityPart + kindPart + bgAddrPart(info) + projectPart + executorPart + orphanPart + absentPart + taskPart + retriesPart +
       '</div>' +
       line3 +
     '</div>' +
@@ -3108,6 +3136,12 @@ export function renderBgAgentDropdown() {
   const carrier = activeView.dom.bgDropdownEl || dropdownEl;
   if (!listEl || !carrier || carrier.classList.contains('hidden')) return;
   const sid = activeView?.sessionId;
+  // 面板行信息补全批（2026-12-05）：项目归属 / 执行器徽标的数据缝 = 注册行镜像
+  // （delegateChainProvider 的 `/api/delegates` 行投影）。面板打开 = 用户在场 ⇒ 按需
+  // 拉一轮（ensureMirrorLoaded 单飞、轻档不预拉，与设备分级纪律一致）；镜像到达后由
+  // 既有 `delegate-chain-mirror-updated` 事件重渲本轮（事件只当触发器，行数据仍只从
+  // 同步读口 listDelegateRows 现读——零第二权威）。行集为空时本调用无副作用。
+  ensureMirrorLoaded();
   // Flow 会话可见性批（2026-11-01）：badge/头部计数/空态/行集全部走同一模型
   // （bgPanelModel 单点 = 主桶可见行 ∪ 作用域桶链行 ∪ 延续态组头）——计数签与
   // 列表永不打架的口径随模型单点延续。
@@ -3764,6 +3798,16 @@ export function fetchActiveAgentsOnOpen() {
   lastActiveAgentsFetchAt = now;
   sendWs({ type: 'getActiveAgents' });
   refreshScopedTasks();
+}
+
+// 面板行信息补全批（2026-12-05）：注册行镜像刷新完成 = 行徽标数据源（项目/执行器/
+// 批次短名）变了 ⇒ 重渲一轮。与 delegateChainView / taskList 同一条既有事件（provider
+// 刷新完成广播；帧只当触发器，行数据仍走同步读口）。面板未开时 renderBgAgentDropdown
+// 自行早退，零成本。
+if (typeof window !== 'undefined') {
+  window.addEventListener(EVENTS.DELEGATE_CHAIN_MIRROR_UPDATED, () => {
+    renderBgAgentDropdown();
+  });
 }
 
 // Sub-agents panel (2026-08-25): any activity on a stuck entry clears the

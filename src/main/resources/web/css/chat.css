@@ -894,6 +894,36 @@
   min-width: 0;
   flex-shrink: 1;
 }
+/* Executor attribution chip (面板行信息补全批, 2026-12-05 作者令「后台智能体面板的
+   信息太少了…比如缺少了项目信息」): executor of the row's record — same slot family
+   as .bg-task-project (dim meta text at meta size, yields to the name). The mark is
+   the repo's single executor icon source (executorIcons.js), sized down to chip
+   scale; `nebflow` renders the platform mark + the locale word for the built-in
+   executor. Absent executor ⇒ no chip at all (empty state = no badge, same contract).
+   不截断纪律（noclip-floating 闸）：执行器 id 是短标识（nebflow / claude-code /
+   codex / …），本芯片**不设** max-width + ellipsis，超宽由 .bg-task-badges 的既有
+   换行兜住——既有的 .bg-task-project 走省略号是因为它承载任意项目名，两者取
+   不同的取舍面。 */
+.bg-task-executor {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-half);
+  font-size: var(--ds-fs-meta);
+  font-weight: var(--ds-fw-body);
+  color: var(--ds-text-dim);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.bg-task-executor .executor-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.bg-task-executor .executor-icon img,
+.bg-task-executor .executor-icon svg {
+  width: 11px;
+  height: 11px;
+  display: block;
+}
 /* Task attribution badge (2026-09-27 taskbadge batch): `#id · title` chip on
    each row — the per-row task marker under the multi-task dispatcher
    architecture. 单一 chip 形态声明（上方）+ 本行唯一的行内强调 tint（rows from
