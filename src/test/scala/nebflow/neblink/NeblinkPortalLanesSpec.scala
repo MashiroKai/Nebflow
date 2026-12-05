@@ -176,7 +176,7 @@ class NeblinkPortalLanesSpec extends CatsEffectSuite:
     // sendTimeoutSec=1 ⇒ 业务帧 1s 后判停摆（beta.4 语义：不 abort socket，帧仍在飞、
     // 单发位仍被占）—— 生产 15s 停摆形态的压缩复刻。
     val sender = new RelayFrameSender(fake, sendTimeoutSec = 1, pendingRetryMillis = 5)
-    var controlFailure: Option[Throwable] = None
+    val controlFailure = new java.util.concurrent.atomic.AtomicReference[Option[Throwable]](None)
     val run =
       for
         // ① 业务帧撞停摆：1s 后失败，但在飞 future 仍占着单发位
@@ -188,29 +188,74 @@ class NeblinkPortalLanesSpec extends CatsEffectSuite:
           .sendControl(PongFrame)
           .attempt
           .flatMap { r =>
-            IO { controlFailure = r.left.toOption } *> IO.pure(r)
+            IO { controlFailure.set(r.left.toOption) } *> IO.pure(r)
           }
           .start
         _ <- IO.sleep(1200.millis) // 越过修前的 500ms 预算
         _ = assert(
-          controlFailure.isEmpty,
-          s"控制帧在 1.2s 时不得已失败（修前 0.5s 即抛 previousStallTimeout 丢帧）：$controlFailure"
+          controlFailure.get.isEmpty,
+          s"控制帧在 1.2s 时不得已失败（修前 0.5s 即抛 previousStallTimeout 丢帧）：${controlFailure.get}"
         )
         // ③ 释放前驱：控制帧必须在紧随其后的窗口内出线
         _ = fake.release()
-        outcome <- fiber.join.timeout(3.seconds)
+        outcome <- fiber.join.timeout(3.seconds).attempt
         _ = assert(outcome.isRight, s"控制帧必须在前驱释放后成功出线：$outcome")
         sent <- IO(fake.sent.toArray(Array.empty[String]).toList)
         _ = assert(sent.contains(PongFrame), s"pong 必须真的到线上（修前它在 1.5s 预算后被丢弃）：$sent")
+        // 计数器：延期发生过、且从未真丢（L5 口径，见设计卡 §4.2 `controlDropped = 0`）
+        _ = assert(sender.controlDeferredCount >= 1, "前驱占位应记一次欠帧（deferred）")
+        _ = assertEquals(sender.controlDroppedCount, 0L, "控制帧最终出线 ⇒ 一次都没丢")
       yield ()
     run
+
+  // ── L4：保序（控制队列独立 ≠ 可以抢在数据前面关流） ─────────────────────
+
+  test("L4 relay_close 必须排在本周期数据件之后：控制优先只对头部控制件生效"):
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes)
+    cycle.uplink.offer(frame(0x01))
+    cycle.uplink.offer(frame(0x02))
+    cycle.offerControl(PortalTunnelBridge.WsCycle.UplinkItem.RelayClose(1000, "bye"))
+    val seq = List.fill(3)(cycle.nextUplinkForPump()).map {
+      case _: PortalTunnelBridge.WsCycle.UplinkItem.RelayClose => "close"
+      case _: PortalTunnelBridge.WsCycle.UplinkItem.Frame => "data"
+      case other => s"other(${other.getClass.getSimpleName})"
+    }
+    assertEquals(seq, List("data", "data", "close"), "关闭帧越过未发数据帧 = 远端先关后收、尾部丢帧")
+    assertEquals(cycle.nextUplinkForPump(), null, "两条队列都空时返回 null，pump 回到唤醒点")
+
+  test("L4b ws_open_result 在数据件之前出线（周期头件的原顺序语义）"):
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes)
+    cycle.queueOpenResult(accepted = true, status = 101)
+    cycle.uplink.offer(frame(0x03))
+    val head = cycle.nextUplinkForPump()
+    assert(
+      head.isInstanceOf[PortalTunnelBridge.WsCycle.UplinkItem.OpenResult],
+      s"open_result 必须仍是本周期第一件，实际：$head"
+    )
+    val only = cycle.uplink.peek()
+    assertEquals(cycle.nextUplinkForPump(), only)
+
+  // ── L6：周期已死也不把控制件挤进死信 ────────────────────────────────────
+
+  test("L6 数据队列满 + 周期已死：控制件照样入队（不入死信）"):
+    val bridge = mkBridge(new FakeWebSocket)
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes) // 不注册 = 周期已死
+    (0 until Slots).foreach(_ => cycle.uplink.offer(frame(0x11)))
+    val close = PortalTunnelBridge.WsCycle.UplinkItem.RelayClose(1000, "bye")
+    bridge.offerUplinkAwaitCapacity(cycle, close) // 死亡周期 + 满队列：修前这里直接死信
+    for
+      _ = assertEquals(cycle.alarm.strikeCount, 0L, "控制件不进容量等待 ⇒ 不报警")
+      entries <- PortalUplinkDeadLetter.pending
+      _ = assert(entries.isEmpty, s"控制件不落死信（它已在独立队列里排队待发）：$entries")
+    yield ()
+    end for
+  end test
 
   // ── L3：控制节拍窗口 ─────────────────────────────────────────────────────
 
   test("L3 控制面过旧：数据帧让出位置一个窗口，控制帧先出线"):
     val fake = new FakeWebSocket
     val sender = new RelayFrameSender(fake)
-    val pongAt = "pong-first"
     val run =
       for
         // 数据帧先起跑；控制面自 sender 诞生起从未出线 ⇒ staleness 成立

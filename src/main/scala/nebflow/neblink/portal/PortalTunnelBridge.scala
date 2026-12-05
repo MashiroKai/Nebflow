@@ -689,9 +689,12 @@ private[neblink] final class PortalTunnelBridge(
    * relay socket (serialized through [[RelayFrameSender]]), preserving the
    * FIFO the local listener produced. Exits on the RelayClose tail marker
    * (close propagated up) or on a relay send failure (cycle dropped).
+   *
+   * 阶段 1（2026-12-05）：取件口改为**控制件优先**（[[takeUplinkItem]]），本周期
+   * 数据件仍逐件保序；关闭帧仍在数据件之后（`nextUplinkForPump` 的保序纪律）。
    */
   private def upPumpLoop(cycle: WsCycle): IO[Unit] =
-    IO.interruptible(cycle.uplink.take()).flatMap {
+    takeUplinkItem(cycle).flatMap {
       case WsCycle.UplinkItem.OpenResult(accepted, status) =>
         sender
           .send(
@@ -731,6 +734,19 @@ private[neblink] final class PortalTunnelBridge(
           .send(PortalWireCodec.encode(PortalWireCodec.WsClose(cycle.requestId, code, reason)))
           .flatMap(_ => cancelPump(cycle.downPump)) // tail: stop the other pump, this one returns
           .handleErrorWith(_ => IO.unit) // relay socket dying; teardown owns the rest
+    }
+
+  /**
+   * 阶段 1 取件口（2026-12-05，中继通路分离 C 批）：唤醒**只**由「入队」事件驱动
+   * （`WsCycle.uplinkSignal`，数据与控制入队各释放一次），没有任何轮询节拍、没有
+   * 墙钟判死——与 #949 的拍退避纪律同源（拍只用于等容量，不用于判死）。
+   * 取件顺序由 [[PortalTunnelBridge.WsCycle.nextUplinkForPump]] 单点决定。
+   */
+  private def takeUplinkItem(cycle: WsCycle): IO[WsCycle.UplinkItem] =
+    IO.interruptible(cycle.uplinkSignal.acquire()).flatMap { _ =>
+      Option(cycle.nextUplinkForPump()) match
+        case Some(item) => IO.pure(item)
+        case None => takeUplinkItem(cycle) // 信号与件数瞬态失配：再取一拍（无自旋，信号已归零）
     }
 
   /** Mailbox action for ws_frame: a non-blocking inbox offer — never blocks the consumer. */
@@ -941,31 +957,42 @@ private[neblink] final class PortalTunnelBridge(
    * 消失（#944「宁重勿丢」同款语义）。package-private：spec 直驱。
    */
   private[neblink] def offerUplinkAwaitCapacity(cycle: WsCycle, item: WsCycle.UplinkItem): Unit =
-    var accepted = cycle.uplink.offer(item)
-    var waited = false
-    while !accepted && !cycleDead(cycle) do
-      waited = true
-      PortalRelayMetrics.recordUplinkBackpressure()
-      cycle.alarm
-        .strike(cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots, cycle.itemBytes(item))
-        .foreach(logger.warnSync)
-      // 拍退避：轮次 = 本回合已历满态事件数；若 sender 正处于写停顿态，额外加速退避减少无效自旋。
-      val baseRound = cycle.alarm.strikeCount.toInt.max(1)
-      val round = if sender.isWriteStalled then baseRound + 2 else baseRound
-      UplinkBackoff.park(round = round)
-      accepted = cycle.uplink.offer(item)
-    if accepted then
-      if waited then cycle.alarm.recovered().foreach(logger.infoSync)
+    if WsCycle.isControlItem(item) then
+      // 阶段 1（中继通路分离 C 批 2026-12-05）：控制件（`relay_close` /
+      // `ws_open_result`）走**独立队列**，不参与数据容量等待——它按件数记账
+      // （容量 [[PortalTunnelBridge.UplinkControlSlots]]），永不因数据积压而死信。
+      // 修前它与数据件共用这条 64 槽 FIFO：数据打满后控制件进 capacity-wait，
+      // 周期一死就落死信（实测 `kind=relay_close bytes=0
+      // source=uplink-wait-cycle-death`）。
+      cycle.offerControl(item)
+      cycle.uplinkSignal.release()
     else
-      // 周期已死而件未走（pump 死亡/周期被摘）：死信落盘，状态变化即报。
-      PortalUplinkDeadLetter.enqueueSync(
-        cycle.requestId,
-        PortalUplinkDeadLetter.SourceWaitCycleDeath,
-        cycle.itemKind(item),
-        PortalWireCodec.encode(cycle.itemFrame(item)),
-        cycle.itemBytes(item),
-        "cycle left the registry while the uplink inbox was full (pump dead / cycle dropped)"
-      )
+      var accepted = cycle.uplink.offer(item)
+      var waited = false
+      while !accepted && !cycleDead(cycle) do
+        waited = true
+        PortalRelayMetrics.recordUplinkBackpressure()
+        cycle.alarm
+          .strike(cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots, cycle.itemBytes(item))
+          .foreach(logger.warnSync)
+        // 拍退避：轮次 = 本回合已历满态事件数；若 sender 正处于写停顿态，额外加速退避减少无效自旋。
+        val baseRound = cycle.alarm.strikeCount.toInt.max(1)
+        val round = if sender.isWriteStalled then baseRound + 2 else baseRound
+        UplinkBackoff.park(round = round)
+        accepted = cycle.uplink.offer(item)
+      if accepted then
+        cycle.uplinkSignal.release() // 数据件同样由入队事件唤醒 pump（无轮询）
+        if waited then cycle.alarm.recovered().foreach(logger.infoSync)
+      else
+        // 周期已死而件未走（pump 死亡/周期被摘）：死信落盘，状态变化即报。
+        PortalUplinkDeadLetter.enqueueSync(
+          cycle.requestId,
+          PortalUplinkDeadLetter.SourceWaitCycleDeath,
+          cycle.itemKind(item),
+          PortalWireCodec.encode(cycle.itemFrame(item)),
+          cycle.itemBytes(item),
+          "cycle left the registry while the uplink inbox was full (pump dead / cycle dropped)"
+        )
   end offerUplinkAwaitCapacity
 
   /** 周期死亡事件：注册表里已不是本周期（摘除即死——teardown/双 pump 失败路径都在此摘）。 */
@@ -1091,19 +1118,26 @@ private[neblink] final class PortalTunnelBridge(
   /**
    * #949：一个周期的 uplink inbox 全量残件进死信区（同步核心，单件写失败不抛）。
    * 顺序 = 队列 FIFO（poll 序 == 入队序，死信文件名序保序补投）。
+   *
+   * 阶段 1（2026-12-05）起**两条队列都要收**：数据队列先落盘（远端按序补投时先见
+   * 数据），控制队列随后——周期已死，其 `open_result`/`relay_close` 补投与否对
+   * 远端都是「无此周期即丢」，落盘只为可审计、不为语义。
    */
   private def preservePendingUplink(c: WsCycle): IO[Unit] = IO {
-    var item = c.uplink.poll()
-    while item != null do
-      PortalUplinkDeadLetter.enqueueSync(
-        c.requestId,
-        PortalUplinkDeadLetter.SourceTeardown,
-        c.itemKind(item),
-        PortalWireCodec.encode(c.itemFrame(item)),
-        c.itemBytes(item),
-        "connection ended with the item still queued in the uplink inbox"
-      )
-      item = c.uplink.poll()
+    def drain(queue: java.util.concurrent.BlockingQueue[WsCycle.UplinkItem]): Unit =
+      var item = queue.poll()
+      while item != null do
+        PortalUplinkDeadLetter.enqueueSync(
+          c.requestId,
+          PortalUplinkDeadLetter.SourceTeardown,
+          c.itemKind(item),
+          PortalWireCodec.encode(c.itemFrame(item)),
+          c.itemBytes(item),
+          "connection ended with the item still queued in the uplink inbox"
+        )
+        item = queue.poll()
+    drain(c.uplink)
+    drain(c.uplinkControl)
   }
 
   /**
@@ -1233,7 +1267,19 @@ private[neblink] final class RelayFrameSender(
    * 慢链路 2s 内）。线面零变化：WS 分片对接收方（tokio 自动重组）透明，portal
    * JSON 载荷逐字不变；同一发送方逐片顺序发，片间跨流重排与既有让位语义同权。
    */
-  fragmentChars: Int = RelayFrameSender.FragmentChars
+  fragmentChars: Int = RelayFrameSender.FragmentChars,
+  /**
+   * 阶段 2（中继通路分离 C 批 2026-12-05）：控制帧在「前驱帧仍占用单发位」时的
+   * **可等预算**。修前这里有 1.5s 的硬预算（`ControlDrainTimeoutMs`），一过就抛
+   * 异常丢帧——而一帧数据的在飞单元（44 KiB raw ≈60 K 字符 base64）在低速上行上
+   * 写完就要 3s 起，于是「越忙越丢 pong、越丢越被服务端驱逐」。修后：等到预算
+   * 上限为止一直重试（前驱释放的第一刻出线），预算只作为「真的救不回来」的止损。
+   */
+  controlWaitBudgetMs: Long = RelayFrameSender.ControlWaitBudgetMs,
+  /** 阶段 2：控制节拍窗口触发线（距上次控制帧出线 ≥ 此值 ⇒ 控制面「过旧」）。 */
+  controlWindowMs: Long = RelayFrameSender.ControlWindowAfterMs,
+  /** 阶段 2：控制节拍窗口让位时长（数据帧主动让出发送位的一个窗口）。 */
+  controlWindowParkMs: Long = RelayFrameSender.ControlWindowParkMs
 ):
 
   /**
@@ -1268,6 +1314,28 @@ private[neblink] final class RelayFrameSender(
   private var inFlight: CompletableFuture[WebSocket] = null
   @volatile private var stalledInFlight: Boolean = false
   private val lastStallAtMs = new java.util.concurrent.atomic.AtomicLong(0L)
+
+  // ── 阶段 2（2026-12-05）：控制面欠帧与节拍窗口读数 ──────────────────────
+
+  private val logger = NebflowLogger.forName("nebflow.neblink.relay")
+
+  /** 最近一次**隧道控制帧**成功出线的时刻（0 = 本连接从未出线）。 */
+  private val lastControlWriteAtMs = new java.util.concurrent.atomic.AtomicLong(0L)
+
+  /** 最近一次给出「控制节拍窗口」的时刻（限频：每个窗口周期至多让位一次）。 */
+  private val lastControlWindowAtMs = new java.util.concurrent.atomic.AtomicLong(0L)
+
+  /** 控制帧因前驱占位而延后重试的次数（欠帧；出线后归零不再计入）。 */
+  private val controlDeferred = new java.util.concurrent.atomic.AtomicLong(0L)
+
+  /** 控制帧用尽可等预算仍未出线的次数（真丢弃；是告警面而非正常态）。 */
+  private val controlDropped = new java.util.concurrent.atomic.AtomicLong(0L)
+
+  private[neblink] def controlDeferredCount: Long = controlDeferred.get()
+
+  private[neblink] def controlDroppedCount: Long = controlDropped.get()
+
+  private[neblink] def lastTunnelControlWriteAt: Long = lastControlWriteAtMs.get()
 
   /** 最近一次写停顿后、或当前仍有停摆在飞帧占用单发位时返回 true（供背压与恢复决策读取，无锁）。 */
   private[neblink] def isWriteStalled: Boolean =
@@ -1315,11 +1383,70 @@ private[neblink] final class RelayFrameSender(
    * ~60 KiB JSON）保证。
    */
   private def sendWithLaneBlocking(text: String, isTunnelControl: Boolean): Unit =
-    sendSingleLane(text, isTunnelControl, last = true)
+    if isTunnelControl then sendControlWithDeferral(text)
+    else sendSingleLane(text, isTunnelControl = false, last = true)
+
+  /**
+   * 阶段 2（中继通路分离 C 批 2026-12-05）——**欠帧不丢**：控制帧在前驱帧仍占用
+   * 单发位时不再一次判死，而是在 `controlWaitBudgetMs` 内持续重试（25ms 一拍，
+   * 与 `PendingRetryMillis` 同拍长），前驱一释放就抢位出线。修前这里 1.5s
+   * （`ControlDrainTimeoutMs`）一到就抛 `previousStallTimeout` 把控制帧丢掉，
+   * pong 的失败只落一条 debug ⇒ 静默丢拍 ⇒ relay 侧 3 拍无应答驱逐隧道。
+   *
+   * 只重试**可延期**异常（前驱占位 / 发送位未取到：这两种情形我们一字节都没写）。
+   * 自身的写停摆（`writeStallTimeout`，那帧已交给 `sendText` 仍在飞）不重试——
+   * 重发会写出重复帧。
+   */
+  private def sendControlWithDeferral(text: String): Unit =
+    val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(math.max(0L, controlWaitBudgetMs))
+    var sent = false
+    var firstAttempt = true
+    while !sent do
+      try
+        // 帧尺寸读数只在首拍计一次：延期重试不是「又一帧」，重复计数会污染分桶读数。
+        sendSingleLane(text, isTunnelControl = true, last = true, countFrame = firstAttempt)
+        sent = true
+      catch
+        case d: RelayFrameSender.ControlDeferrable =>
+          firstAttempt = false
+          if System.nanoTime() >= deadlineNs then
+            val n = controlDropped.incrementAndGet()
+            if n % 8L == 1L then
+              logger.warnSync(
+                s"relay control frame dropped after a ${controlWaitBudgetMs}ms wait — the previous frame " +
+                  s"still holds the single-send position (dropped=$n, deferred=${controlDeferred.get()}); " +
+                  "the peer sees a missed pong"
+              )
+            throw d
+          val _ = controlDeferred.incrementAndGet()
+          parkBeforeRetry()
+  end sendControlWithDeferral
+
+  /**
+   * 阶段 2——**控制节拍窗口**：控制面「过旧」（距上次控制帧出线 ≥ `controlWindowMs`，
+   * 或本连接从未出线过控制帧）时，数据帧先让出发送位一个窗口，让随时可能到来的
+   * 控制帧（服务端 3s 一拍 ping 的 pong）落在一个**空闲**的单发位上，而不是排在
+   * 一个刚抢占位置的大帧之后。
+   *
+   * 限频：同一窗口周期内至多让位一次（`lastControlWindowAtMs`），最坏代价 =
+   * 每 `controlWindowMs` 让出 `controlWindowParkMs`（默认 1.5s 内 100ms，约 6.7%
+   * 占空比）。已有隧道控制等待者时不再额外让位——既有让位环本就把位置先给它。
+   * 调用点必须持锁（`Condition.await` 要求）。
+   */
+  private def grantControlWindow(): Unit =
+    if tunnelControlWaiters.get() == 0 then
+      val now = System.currentTimeMillis()
+      val lastWrite = lastControlWriteAtMs.get()
+      val lastWindow = lastControlWindowAtMs.get()
+      val stale = lastWrite == 0L || (now - lastWrite) >= controlWindowMs
+      val windowFree = lastWindow == 0L || (now - lastWindow) >= controlWindowMs
+      if stale && windowFree && controlWindowParkMs > 0L then
+        lastControlWindowAtMs.set(now)
+        laneGate.await(controlWindowParkMs, TimeUnit.MILLISECONDS)
 
   /** 一片（或整帧）的车道获取与发送：既有 2026-10-26 双车道让位体原样保留。 */
-  private def sendSingleLane(text: String, isTunnelControl: Boolean, last: Boolean): Unit =
-    PortalRelayMetrics.recordFrameChars(text.length)
+  private def sendSingleLane(text: String, isTunnelControl: Boolean, last: Boolean, countFrame: Boolean = true): Unit =
+    if countFrame then PortalRelayMetrics.recordFrameChars(text.length)
     val smallBusiness = !isTunnelControl && RelayFrameSender.isControlSized(text)
     if isTunnelControl then tunnelControlWaiters.incrementAndGet()
     else if smallBusiness then controlWaiters.incrementAndGet()
@@ -1328,6 +1455,8 @@ private[neblink] final class RelayFrameSender(
       lock.lock()
       try
         if !isTunnelControl then
+          // 阶段 2：控制面过旧时先让出一个窗口（数据帧不抢那一拍的位置）。
+          grantControlWindow()
           if smallBusiness then
             // 业务小帧（含 ≤64 KiB ws_frame / 死信重放）也必须让位于真正的隧道控制帧。
             while tunnelControlWaiters.get() > 0 do laneGate.await(1, TimeUnit.SECONDS)
@@ -1346,6 +1475,7 @@ private[neblink] final class RelayFrameSender(
           else positionDeadlineNs
         drainPrevious(drainDeadlineNs)
         enqueueAndAwait(text, positionDeadlineNs, last)
+        if isTunnelControl then lastControlWriteAtMs.set(System.currentTimeMillis())
         if smallBusiness then bulkCredit += 1
         ()
       finally
@@ -1480,21 +1610,26 @@ private[neblink] final class RelayFrameSender(
         "connection left intact, frame still in flight"
     )
 
-  private def previousStallTimeout(): TimeoutException =
+  /**
+   * 阶段 2（2026-12-05）：**可延期**的前驱占位超时——「我们这一帧一字节都还没
+   * 写出去」。控制帧捕到它继续等（[[sendControlWithDeferral]]），业务帧照旧当
+   * 失败处理（行为与修前的 `TimeoutException` 完全一致：子类，`catch` 面不变）。
+   */
+  private def previousStallTimeout(): RelayFrameSender.ControlDeferrable =
     stalledInFlight = true
     val now = System.currentTimeMillis()
     lastStallAtMs.set(now)
     PortalRelayMetrics.recordWriteStall(now)
-    new TimeoutException(
+    new RelayFrameSender.ControlDeferrable(
       s"previous relay frame still in flight after ${sendTimeoutSec}s — relay write stalled (slow WAN / path stall?); " +
         "connection left intact"
     )
 
-  private def positionTimeout(lastRejection: Throwable): TimeoutException =
+  private def positionTimeout(lastRejection: Throwable): RelayFrameSender.ControlDeferrable =
     val cause =
       if lastRejection == null then ""
       else s" (last rejection: ${NeblinkRelayTunnel.describeErr(lastRejection)})"
-    new TimeoutException(
+    new RelayFrameSender.ControlDeferrable(
       s"relay send position not acquired within ${sendTimeoutSec}s$cause — connection left intact"
     )
 
@@ -1506,6 +1641,30 @@ object RelayFrameSender:
 
   /** 隧道控制帧（pong/ping）排空前驱的短预算（ms）：避免被停摆 bulk 帧卡死 15s 锁而饿死心跳窗口。 */
   val ControlDrainTimeoutMs: Long = 1500L
+
+  /**
+   * 阶段 2（中继通路分离 C 批 2026-12-05）——控制帧「欠帧」可等预算。
+   * 口径：服务端 liveness = 3s 一拍 × 3 拍无应答驱逐（`link-server/src/relay.rs`
+   * `TUNNEL_PING_INTERVAL` / `TUNNEL_MAX_MISSED_PONGS`）。控制帧在前驱占位时的
+   * 等待必须**跨得过一到两拍**才有意义（1.5s 的排空预算连一拍都跨不过，这就是
+   * 「越忙越丢 pong」的机械因）；上界压在驱逐线内（8s < 9s），超过就老实丢帧让
+   * 上层重连，而不是无限期排在一个已经死掉的 socket 上。
+   */
+  val ControlWaitBudgetMs: Long = 8000L
+
+  /** 阶段 2：控制节拍窗口触发线（距上次控制帧出线 ≥1.5s 视为控制面「过旧」）。 */
+  val ControlWindowAfterMs: Long = 1500L
+
+  /** 阶段 2：控制节拍窗口让位时长（数据帧主动让出发送位；100ms ≈ 20 KiB/s 上 2 KiB）。 */
+  val ControlWindowParkMs: Long = 100L
+
+  /**
+   * 「前驱帧仍占用单发位 / 发送位未取到」——我们这一帧**一字节都没写出去**，
+   * 可安全重试。与 `writeStallTimeout` 的 `TimeoutException`（那帧已交给
+   * `sendText`、仍在飞，重发会写出重复帧）刻意分型：控制帧只对前者重试。
+   * 它是 `TimeoutException` 的子类，既有捕获面与语义零变化。
+   */
+  final class ControlDeferrable(msg: String) extends TimeoutException(msg)
 
   /** Non-contract implementation constant: park between position retries. */
   val PendingRetryMillis: Long = 25L
@@ -1663,6 +1822,14 @@ private[neblink] object PortalTunnelBridge:
    * is the request(n) flow-control delivered by the #949 batch.
    */
   val WsQueueSlots: Int = 64
+
+  /**
+   * 阶段 1（中继通路分离 C 批 2026-12-05）——per-cycle **控制件**队列深度。
+   * 口径：单周期控制件只有 `ws_open_result` 与 `relay_close` 两件（onClose /
+   * onError 各至多一条尾件），16 是「两件 × 若干并发入队路径」的宽裕上界；
+   * 深度本身不参与背压决策（控制件永不等容量），只为异常重复入队留余量。
+   */
+  val UplinkControlSlots: Int = 16
   // Base64 plus envelope stays below the relay listener's 8 MiB frame cap.
   val MaxWsMessageBytes: Int = 4 * 1024 * 1024
 
@@ -1909,6 +2076,50 @@ private[neblink] object PortalTunnelBridge:
     val uplink = new java.util.concurrent.LinkedBlockingQueue[WsCycle.UplinkItem](WsQueueSlots)
 
     /**
+     * 阶段 1（中继通路分离 C 批 2026-12-05）——**控制件独立队列**。`ws_open_result`
+     * 与 `relay_close` 从这里走，与数据件**不共用**任何容量：数据积压不会让控制件
+     * 进 capacity-wait，周期中途死亡也不会把它挤进死信（修前两者共用一条 64 槽
+     * FIFO，实测产出 `kind=relay_close bytes=0 source=uplink-wait-cycle-death`，
+     * 紧接着浏览器侧 WS 周期失去关闭应答）。
+     *
+     * 容量 [[PortalTunnelBridge.UplinkControlSlots]] 远大于单周期控制件数（≤2）；
+     * 满则丢最旧保新——控制件语义上「最新状态有效」。
+     */
+    val uplinkControl =
+      new java.util.concurrent.LinkedBlockingQueue[WsCycle.UplinkItem](PortalTunnelBridge.UplinkControlSlots)
+
+    /**
+     * 上行取件唤醒信号：每成功入队一件（数据或控制）release 一次；pump 是唯一
+     * 消费者。用它替代两条队列上的阻塞 take —— 在两条队列上各阻塞一次必然要么
+     * 饿死控制要么饿死数据，而轮询会引入无谓节拍。
+     */
+    val uplinkSignal = new java.util.concurrent.Semaphore(0)
+
+    /** 控制件入队（免容量等待；满则丢最旧保新）。 */
+    def offerControl(item: WsCycle.UplinkItem): Unit =
+      if !uplinkControl.offer(item) then
+        uplinkControl.poll()
+        uplinkControl.offer(item)
+      ()
+
+    /**
+     * pump 取件选择（保序纪律，单点）：控制件优先；唯一例外是 `relay_close` ——
+     * 本周期数据队列非空时必须先走数据。理由：关闭帧越过未发数据帧，远端会先关后
+     * 收，尾部整段丢帧；而本地 peer 一旦 onClose/onError，listener 即置 failed 并
+     * 停止入队，所以「数据排空 → close」是有限步、且不引入任何计时器。
+     */
+    private[neblink] def nextUplinkForPump(): WsCycle.UplinkItem =
+      val head = uplinkControl.peek()
+      val dataPending = !uplink.isEmpty
+      if head != null && (!dataPending || !head.isInstanceOf[WsCycle.UplinkItem.RelayClose]) then
+        uplinkControl.poll()
+      else
+        val data = uplink.poll()
+        if data != null then data
+        else if head != null then uplinkControl.poll() // 判定与取件之间数据被排空
+        else null
+
+    /**
      * v1.3（契约 2.14）下行重组槽：cap 与 loopback 消息 cap 取等（MaxWsMessageBytes）。
      * 只被 mailbox 单消费纤维喂入；随本 cycle 摘除整体回收（无独立计时器）。
      */
@@ -1927,9 +2138,15 @@ private[neblink] object PortalTunnelBridge:
     /** Filled once the loopback connect completes (before pumps start). */
     @volatile var local: WebSocket = null
 
-    /** Queue the open result at the head of the uplink (before activation). */
+    /**
+     * Queue the open result at the head of the uplink **control** lane (before
+     * activation). 阶段 1 起控制件走独立队列：`ws_open_result` 与数据件不再共用
+     * 一条 FIFO，数据积压不再推迟 open 应答（修前它排在数据之后只是因为同在
+     * 一条队列）。控制队列此刻为空 ⇒ 入队即队头，顺序语义与修前一致。
+     */
     def queueOpenResult(accepted: Boolean, status: Int): Unit =
-      uplink.offer(WsCycle.UplinkItem.OpenResult(accepted, status))
+      offerControl(WsCycle.UplinkItem.OpenResult(accepted, status))
+      uplinkSignal.release()
 
     /** Start delivering local frames (after the open result is queued). */
     def activate(): Unit =
@@ -1990,6 +2207,18 @@ private[neblink] object PortalTunnelBridge:
 
       /** Tail item: propagate the close up to the relay, then the pump exits. */
       final case class RelayClose(code: Int, reason: String) extends UplinkItem
+
+    /**
+     * 阶段 1 分类单点（2026-12-05）：控制件 = 周期控制面（`ws_open_result` /
+     * `relay_close`）。分类只影响**本机排队**（走哪条队列、是否参与数据容量
+     * 等待），线面零变化。隧道级控制帧（ping/pong/ack/bind_confirm）不走这两条
+     * 队列——它们由 `RelayPongWriter` + `RelayFrameSender.sendControl` 直接占发送
+     * 位（2026-10/12 两批既有能力）。
+     */
+    def isControlItem(item: WsCycle.UplinkItem): Boolean = item match
+      case _: WsCycle.UplinkItem.OpenResult => true
+      case _: WsCycle.UplinkItem.RelayClose => true
+      case _ => false
   end WsCycle
 
   /**
