@@ -130,7 +130,7 @@ object DelegateLedgerReconcile:
             val revivalNote = row.flatMap(_.revivalCount).filter(_ > 0).map(n => s"，经 $n 次重启复活续作").getOrElse("")
             IO.blocking {
               val ledger = TaskLedgerStore.open()
-              val wsOpt = record.map(_.workspace).filter(_.nonEmpty)
+              val wsOpt = record.flatMap(_.worktree).filter(_.nonEmpty)
               ledger.recordEvidenceSync(
                 tid,
                 delegateAddress = Some(s"delegate:$delegateId"),
