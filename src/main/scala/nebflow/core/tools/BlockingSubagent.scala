@@ -2,22 +2,33 @@ package nebflow.core.tools
 
 import cats.effect.IO
 import cats.effect.kernel.Deferred
+import cats.effect.std.Semaphore
 import io.circe.JsonObject
 import io.circe.syntax.*
 import nebflow.actor.*
 import nebflow.agent.*
+import nebflow.core.AgentRuntimePort
 import nebflow.core.delegate.DelegateRegistry
 import nebflow.core.node.NodeRunner
 import nebflow.shared.{Defaults, NebflowLogger, SubAgentTask}
 
+import java.nio.file.{Files, Path, Paths}
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import scala.concurrent.duration.*
+import scala.jdk.CollectionConverters.*
+
+enum SubagentMode(val wireName: String):
+  case Readonly extends SubagentMode("readonly")
+  case Worker extends SubagentMode("worker")
+
+enum SubagentIsolation(val wireName: String):
+  case Workspace extends SubagentIsolation("workspace")
+  case Worktree extends SubagentIsolation("worktree")
 
 /**
- * BlockingSubagent — single spawn point for blocking reconnaissance sessions.
- *
- * Explore 同型（外部 CLI agent 的 explore 型子代理）：spawn 一个 `subagent`
- * 内置会话（固定工具面 = `AgentCore.SubagentFixedTools`），**阻塞**
- * 到它完成，把最终文本作为工具结果返回。
+ * BlockingSubagent — single spawn point for blocking subagent sessions
+ * (`subagent` recon and `subagent-worker` synchronous writable worker).
  *
  * ==完成桥（wsSend 间谍）==
  * 子会话的流事件本来就要经 `wsSend` 上行（面板渲染面）——本点在路由包装外再包
@@ -25,46 +36,49 @@ import scala.concurrent.duration.*
  * agentId 命中）即完成 Deferred。零新协议、零新 actor；超时（[[Timeout]]）
  * 是兜底而非主路径。
  *
- * ==活性判定窗（子代理等待三缺口批 2026-10-25，缺口①）==
+ * ==活性判定窗（120s）+ 硬顶（15min）==
  * spawn 后预算窗（[[Defaults.SubagentStartBudgetMs]]，默认 120s）内子会话
- * **零事件帧** = 判子死：工具以结构化失败 `subagent-never-started` 返回，
- * 父 agent 得以自行处置（重试/绕过），不再把「子会话首个 LLM 请求 provider-hang
- * 永不出声」的形态干等满 15min 硬顶（990bd848 卡死链实证）。哲学对齐 #692：
- * 有活性事实才继续等，等不到事实是「对端死亡判定」，不是超时杀。活性事实 =
- * 子会话经本间谍的**第一帧**（`agentStart` 领衔——turn 派发的第一拍即发，
- * LLM 流楔死形态之后零帧照常覆盖）；完成帧（agentDone/agentEnd）天然蕴含已
- * 活性，同样先落活性标记再走完成桥。零新协议、零新 actor——与完成桥同一间谍。
+ * **零事件帧** = 判子死（`subagent-never-started`）。
  *
- * ==叶子纪律==
- * subagent 是叶子：不注册 SupervisorAdapter（无后台续命），终态即回收；取消
- * 由 AgentControl 的 cancel 通道（Stop fallback）覆盖。
- *
- * ==终态回收==
- * 「终态即回收」此前只是一句注释，没有任何实现：桥完成（或超时）后 registry
- * 条目（kind=Delegate，source=subagent）滞留 status=Idle、task store 恒 "running"、子 actor 永驻
- * idle——getActiveAgents 快照按「registry 有记录 = 任务在飞」的契约如实上报，
- * 子智能体面板随即渲染永不消失的「空闲」行（现场实证：
- * turn-complete 的 subagent-* 子会话挂面板 5 分钟+）。现补上 [[reap]]：镜像 BackoffSupervisor.notifyParentAndStop 的
- * 结算面（task store 终态化 → registry 移除 → ask 槽清理 → child Stop），减去
- * 父通知（父的结果 = 工具返回值本身，不重投）。delegate 编排模型零改动。
+ * ==并发与隔离治理（P1 + P2）==
+ * - `mode="readonly"`：无写锁，全并发。
+ * - `mode="worker", isolation="workspace"`：按规范化工作区路径持有 `Semaphore[IO](1)`
+ *   写互斥锁，将同轮 `parTraverse` 并发写入串行化，并注入 `ResetHazardLine`。
+ * - `mode="worker", isolation="worktree"`：自动创建 `.stand/worktrees/subagent-<id>`
+ *   独立分支实现真并行；结束后无改动自动清理，有改动保留并在 `[Subagent hand-back]`
+ *   信封返回路径、分支、`git status --short` 与 `git diff --stat`。
  */
 object BlockingSubagent:
   private val logger = NebflowLogger(getClass)
 
-  /**
-   * 子会话原语（dispatcher 重设计 P0「抽件」）——单点 = [[SubagentPrimitives]]。
-   * 复用面经此 re-export 原样暴露（既有 [[BlockingSubagent.awaitResult]] /
-   * [[BlockingSubagent.startSpy]] / [[BlockingSubagent.startBudget]] /
-   * [[BlockingSubagent.NeverStartedToken]] 等调用点与既有 spec 一字未改）；判据
-   * （语义 / 阈值 / 时序）逐字保持，零行为变化。
-   */
   export SubagentPrimitives.{Timeout, NeverStartedToken, startBudget, awaitResult, reap, startSpy, spy}
 
+  private val workspaceLocks = new ConcurrentHashMap[String, Semaphore[IO]]()
+
+  private[tools] def normalizeWorkspaceKey(path: String): String =
+    val p = Paths.get(path)
+    val resolved =
+      try p.toRealPath()
+      catch case _: Throwable => p.toAbsolutePath.normalize()
+    val str = resolved.toString
+    if System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") then str.toLowerCase(Locale.ROOT)
+    else str
+
+  private[tools] def workspaceLockFor(path: String): Semaphore[IO] =
+    val key = normalizeWorkspaceKey(path)
+    workspaceLocks.computeIfAbsent(
+      key,
+      _ => Semaphore[IO](1).unsafeRunSync()(using cats.effect.unsafe.implicits.global)
+    )
+
+  final case class WorktreeResult(
+    path: String,
+    branch: String,
+    cleaned: Boolean
+  )
+
   /**
-   * 阻塞运行一次子会话。返回子会话最终文本。
-   *
-   * @param defName spawn 目标的内置定义名：`subagent`（侦察面，默认）或
-   *   `nebflow`（执行面——WorkflowTool 的步骤用这套，步骤要写要执行）。
+   * 阻塞运行一次子会话。返回子会话最终文本（向后兼容接口，默认只读侦察）。
    */
   def run(
     prompt: String,
@@ -72,118 +86,313 @@ object BlockingSubagent:
     ctx: ToolContext,
     defName: String = nebflow.core.entity.BuiltinAgents.SubagentName
   ): IO[Either[ToolError, String]] =
+    val mode =
+      if defName == nebflow.core.entity.BuiltinAgents.SubagentWorkerName then SubagentMode.Worker
+      else SubagentMode.Readonly
+    runInternal(prompt, description, ctx, defName, mode, SubagentIsolation.Workspace)
+
+  /**
+   * 带模式与隔离策略的阻塞子会话入口（SubagentTool 消费）。
+   */
+  def runWithOptions(
+    prompt: String,
+    description: String,
+    ctx: ToolContext,
+    mode: SubagentMode = SubagentMode.Readonly,
+    isolation: SubagentIsolation = SubagentIsolation.Workspace
+  ): IO[Either[ToolError, String]] =
+    val defName = mode match
+      case SubagentMode.Readonly => nebflow.core.entity.BuiltinAgents.SubagentName
+      case SubagentMode.Worker   => nebflow.core.entity.BuiltinAgents.SubagentWorkerName
+    val effectiveIsolation = mode match
+      case SubagentMode.Readonly => SubagentIsolation.Workspace
+      case SubagentMode.Worker   => isolation
+    runInternal(prompt, description, ctx, defName, mode, effectiveIsolation)
+
+  private def runInternal(
+    prompt: String,
+    description: String,
+    ctx: ToolContext,
+    defName: String,
+    mode: SubagentMode,
+    isolation: SubagentIsolation
+  ): IO[Either[ToolError, String]] =
     (ctx.actorSystem, ctx.sharedResources) match
       case (Some(system), Some(resources)) =>
         if ctx.depth >= DelegateTool.MaxDepth then
           IO.pure(Left(ToolError(s"Maximum sub-agent depth (${DelegateTool.MaxDepth}) reached.")))
         else
-          val childId = s"subagent-${java.util.UUID.randomUUID().toString.take(8)}"
-          val parentSid = ctx.sessionId
-          val childDepth = ctx.depth + 1
-          for
-            // 消息身份牌消解（msgcard-agent-expand 批 2026-11-05）：子代理 prompt 也是
-            // **面向 agent 的文本**——Subagent 的 prompt 与 Workflow 步骤的 task 都从
-            // 这里进子会话，故投递前展开成完整原文块（映射缺失 / 格式残缺 ⇒ 显式标记）。
-            // 单点覆盖两条腿（SubagentTool 直接调、WorkflowTool 以 defName 变体调）。
-            resolvedPrompt <- resources.msgTokens.resolveForAgent(prompt)
-            done <- IO.deferred[Option[String]]
-            // 缺口①（子代理等待三缺口批 2026-10-25）：活性判定窗的完成源——子会话
-            // 第一帧即落（见 startSpy）；预算窗内未落 = 判子死。
-            started <- IO.deferred[Unit]
-            childWsSend = SubagentPrimitives.startSpy(
-              started,
-              SubagentPrimitives.spy(done, childId, DelegateTool.routeWsSendFor(childId, parentSid, ctx.wsSend))
-            )
-            agentDef = nebflow.core.entity.BuiltinAgents.entry(defName).map(_.toAgentDef).get
-            params = NodeRunner.SpawnParams(
-              agentDef = agentDef,
-              resources = resources,
-              sessionId = childId,
-              sessionName = description,
-              depth = childDepth,
-              parentRef = ctx.agentActorRef,
-              wsSend = childWsSend,
-              projectRoot = Some(ctx.projectRoot),
-              sessionCwd = ctx.sessionCwd.orElse(Some(ctx.projectRoot)),
-              sessionDevice = ctx.defaultDevice,
-              projectBinding = ctx.projectBinding,
-              rootSessionId = rootOf(ctx)
-            )
-            ref <- NodeRunner.spawnAgentActor(system, params)
-            _ <- NodeRunner.registerAgent(
-              resources,
-              id = childId,
-              ref = ref,
-              // B3 换标（§4.1 Q1/Q3 衍生清单 3）：子会话的 kind 由 SubTask 换为
-              // Delegate——阻塞子代理三件套保留（作者裁定 Q1），但「SubTask」不再
-              // 是独立会话类型，统一归 subagent/Delegate 语义。
-              kind = nebflow.actor.AgentKind.Delegate,
-              rootSessionId = rootOf(ctx),
-              parentRef = ctx.agentActorRef,
-              startedAt = System.currentTimeMillis(),
-              lastActivityMs = System.currentTimeMillis(),
-              parentSessionId = parentSid.getOrElse("")
-            )
-            _ <- resources.subAgentTaskStore
-              .recordTask(
-                SubAgentTask(
-                  taskId = childId,
-                  parentSessionId = parentSid.getOrElse(""),
-                  agentName = defName,
-                  prompt = resolvedPrompt,
-                  description = description,
-                  status = "running",
-                  retryCount = 0,
-                  spawnedAt = System.currentTimeMillis(),
-                  completedAt = None,
-                  lastError = None,
-                  source = "subagent",
-                  toolCallId = Option(ctx.toolCallId).filter(_.nonEmpty)
-                )
-              )
-              .handleErrorWith(e => logger.warn(s"subAgentTaskStore.recordTask failed: ${e.getMessage}"))
-            // sleep-poll 禁令批 C 段：步/子会话首条消息注入等待纪律铁律
-            // （Defaults.NoSleepPollRule 单点——delegate brief / 节点脚注同源）。
-            // Subagent role policy overrides shared background advice: its shell
-            // reconnaissance must finish in the foreground before the final answer.
-            _ <- ref ! AgentCommand.UserInput(promptWithRule(resolvedPrompt), None)
-            // ── 缺口① 两段等待（2026-10-25）——实现单点 [[awaitResult]]（spec 判红锚）
-            result <- SubagentPrimitives.awaitResult(
-              started = started,
-              done = done,
-              childId = childId,
-              stopChild = (reason: String) => (ref ! AgentCommand.Stop(reason)).attempt.void,
-              emitPanelDone = childWsSend(
-                io.circe.Json.obj("type" -> "agentDone".asJson, "agentId" -> childId.asJson)
-              ).attempt.void
-            )
-            // 叶子终态回收——桥已定局（成功或超时），
-            // 结算 registry / task store / 子 actor。滞留即「空闲」僵尸行 + 永久
-            // running 记录 + actor 泄漏（根因取证见类注释）。
-            _ <- SubagentPrimitives.reap(
-              resources = resources,
-              parentSessionId = parentSid.getOrElse(""),
-              childId = childId,
-              childRef = ref,
-              completed = result.isRight
-            )
-          yield result
-          end for
+          val workspacePath = ctx.sessionCwd.getOrElse(ctx.projectRoot)
+          val runBody = executeSpawned(system, resources, prompt, description, ctx, defName, mode, isolation)
+          if mode == SubagentMode.Worker && isolation == SubagentIsolation.Workspace then
+            workspaceLockFor(workspacePath).permit.use(_ => runBody)
+          else runBody
       case _ =>
         IO.pure(Left(ToolError("Subagent requires ActorSystem and SharedResources")))
+
+  private def executeSpawned(
+    system: ActorSystem,
+    resources: AgentRuntimePort,
+    prompt: String,
+    description: String,
+    ctx: ToolContext,
+    defName: String,
+    mode: SubagentMode,
+    isolation: SubagentIsolation
+  ): IO[Either[ToolError, String]] =
+    val childId = s"subagent-${java.util.UUID.randomUUID().toString.take(8)}"
+    val parentSid = ctx.sessionId
+    val childDepth = ctx.depth + 1
+    val startMs = System.currentTimeMillis()
+
+    def spawnAndAwait(
+      effectiveProjectRoot: String,
+      effectiveCwd: String,
+      worktreeSetup: Option[(String, String)] // (branchName, baseSha)
+    ): IO[Either[ToolError, String]] =
+      for
+        resolvedPrompt <- resources.msgTokens.resolveForAgent(prompt)
+        done <- IO.deferred[Option[String]]
+        started <- IO.deferred[Unit]
+        childWsSend = SubagentPrimitives.startSpy(
+          started,
+          SubagentPrimitives.spy(done, childId, DelegateTool.routeWsSendFor(childId, parentSid, ctx.wsSend))
+        )
+        baseDef = nebflow.core.entity.BuiltinAgents.entry(defName).map(_.toAgentDef).get
+        agentDef =
+          if mode == SubagentMode.Worker then
+            baseDef.copy(
+              parentAllowedTools = ctx.parentAllowedTools,
+              maxTurns = Some(Defaults.SubagentWorkerMaxTurns)
+            )
+          else baseDef.copy(parentAllowedTools = ctx.parentAllowedTools)
+        params = NodeRunner.SpawnParams(
+          agentDef = agentDef,
+          resources = resources,
+          sessionId = childId,
+          sessionName = description,
+          depth = childDepth,
+          parentRef = ctx.agentActorRef,
+          wsSend = childWsSend,
+          projectRoot = Some(effectiveProjectRoot),
+          sessionCwd = Some(effectiveCwd),
+          sessionDevice = ctx.defaultDevice,
+          projectBinding = ctx.projectBinding,
+          rootSessionId = rootOf(ctx)
+        )
+        ref <- NodeRunner.spawnAgentActor(system, params)
+        _ <- NodeRunner.registerAgent(
+          resources,
+          id = childId,
+          ref = ref,
+          kind = nebflow.actor.AgentKind.Delegate,
+          rootSessionId = rootOf(ctx),
+          parentRef = ctx.agentActorRef,
+          startedAt = System.currentTimeMillis(),
+          lastActivityMs = System.currentTimeMillis(),
+          parentSessionId = parentSid.getOrElse("")
+        )
+        _ <- resources.subAgentTaskStore
+          .recordTask(
+            SubAgentTask(
+              taskId = childId,
+              parentSessionId = parentSid.getOrElse(""),
+              agentName = defName,
+              prompt = resolvedPrompt,
+              description = description,
+              status = "running",
+              retryCount = 0,
+              spawnedAt = System.currentTimeMillis(),
+              completedAt = None,
+              lastError = None,
+              source = "subagent",
+              toolCallId = Option(ctx.toolCallId).filter(_.nonEmpty)
+            )
+          )
+          .handleErrorWith(e => logger.warn(s"subAgentTaskStore.recordTask failed: ${e.getMessage}"))
+        includeResetHazard = mode == SubagentMode.Worker && isolation == SubagentIsolation.Workspace
+        firstMessage =
+          if includeResetHazard then promptWithWorkerRule(resolvedPrompt)
+          else promptWithRule(resolvedPrompt)
+        _ <- ref ! AgentCommand.UserInput(firstMessage, None)
+        result <- SubagentPrimitives.awaitResult(
+          started = started,
+          done = done,
+          childId = childId,
+          stopChild = (reason: String) => (ref ! AgentCommand.Stop(reason)).attempt.void,
+          emitPanelDone = childWsSend(
+            io.circe.Json.obj("type" -> "agentDone".asJson, "agentId" -> childId.asJson)
+          ).attempt.void
+        )
+        _ <- SubagentPrimitives.reap(
+          resources = resources,
+          parentSessionId = parentSid.getOrElse(""),
+          childId = childId,
+          childRef = ref,
+          completed = result.isRight
+        )
+        durationMs = System.currentTimeMillis() - startMs
+        finalResult <- worktreeSetup match
+          case Some((branchName, baseSha)) =>
+            finalizeWorktree(
+              repoRoot = ctx.projectRoot,
+              worktreePath = effectiveCwd,
+              branchName = branchName,
+              baseSha = baseSha,
+              durationMs = durationMs,
+              result = result
+            )
+          case None =>
+            if mode == SubagentMode.Worker then
+              result match
+                case Right(text) =>
+                  collectGitSummary(effectiveCwd, baseSha = None).map { case (statusShort, diffStat, _) =>
+                    Right(formatHandBack(mode, isolation, durationMs, None, statusShort, diffStat, text))
+                  }
+                case left => IO.pure(left)
+            else IO.pure(result)
+      yield finalResult
+
+    if mode == SubagentMode.Worker && isolation == SubagentIsolation.Worktree then
+      prepareWorktree(ctx.projectRoot, childId).flatMap {
+        case Left(err) => IO.pure(Left(err))
+        case Right((worktreePath, branchName, baseSha)) =>
+          spawnAndAwait(worktreePath, worktreePath, Some((branchName, baseSha)))
+      }
+    else
+      val cwd = ctx.sessionCwd.getOrElse(ctx.projectRoot)
+      spawnAndAwait(ctx.projectRoot, cwd, None)
+
+  private def prepareWorktree(
+    repoRoot: String,
+    childId: String
+  ): IO[Either[ToolError, (String, String, String)]] = IO.blocking {
+    val rootPath = Paths.get(repoRoot)
+    val gitCheck = runGit(rootPath, "rev-parse", "--git-dir")
+    if gitCheck._1 != 0 then Left(ToolError("Subagent isolation='worktree' requires a git repository."))
+    else
+      val shaRes = runGit(rootPath, "rev-parse", "HEAD")
+      if shaRes._1 != 0 then Left(ToolError(s"Failed to resolve HEAD for worktree: ${shaRes._2.trim}"))
+      else
+        val baseSha = shaRes._2.trim
+        val worktreePath = rootPath.resolve(".stand").resolve("worktrees").resolve(childId).toAbsolutePath.normalize
+        val branchName = s"subagent/$childId"
+        Files.createDirectories(worktreePath.getParent)
+        val addRes = runGit(rootPath, "worktree", "add", "-b", branchName, worktreePath.toString)
+        if addRes._1 != 0 then
+          Left(ToolError(s"Failed to create subagent worktree '$worktreePath': ${addRes._2.trim}"))
+        else Right((worktreePath.toString, branchName, baseSha))
+  }
+
+  private def finalizeWorktree(
+    repoRoot: String,
+    worktreePath: String,
+    branchName: String,
+    baseSha: String,
+    durationMs: Long,
+    result: Either[ToolError, String]
+  ): IO[Either[ToolError, String]] =
+    for
+      summary <- collectGitSummary(worktreePath, Some(baseSha))
+      (statusShort, diffStat, newCommits) = summary
+      hasChanges = statusShort.trim.nonEmpty || newCommits > 0
+      cleaned <-
+        if !hasChanges then cleanupWorktree(repoRoot, worktreePath, branchName).as(true)
+        else IO.pure(false)
+    yield result.map { text =>
+      val wtInfo = WorktreeResult(path = worktreePath, branch = branchName, cleaned = cleaned)
+      formatHandBack(SubagentMode.Worker, SubagentIsolation.Worktree, durationMs, Some(wtInfo), statusShort, diffStat, text)
+    }
+
+  private def cleanupWorktree(repoRoot: String, worktreePath: String, branchName: String): IO[Unit] =
+    IO.blocking {
+      val rootPath = Paths.get(repoRoot)
+      val rmRes = runGit(rootPath, "worktree", "remove", "--force", worktreePath)
+      val brRes = runGit(rootPath, "branch", "-D", branchName)
+      (rmRes, brRes)
+    }.flatMap { case ((rmCode, rmOut), (brCode, brOut)) =>
+      val logRm =
+        if rmCode != 0 then logger.warn(s"Failed to remove empty subagent worktree $worktreePath: ${rmOut.trim}")
+        else IO.unit
+      val logBr =
+        if brCode != 0 then logger.warn(s"Failed to delete empty subagent branch $branchName: ${brOut.trim}")
+        else IO.unit
+      logRm *> logBr
+    }.handleErrorWith(e => logger.warn(s"Worktree cleanup error for $worktreePath: ${e.getMessage}"))
+
+  private def collectGitSummary(dir: String, baseSha: Option[String]): IO[(String, String, Int)] =
+    IO.blocking {
+      val p = Paths.get(dir)
+      if !Files.exists(p) then ("", "", 0)
+      else
+        val check = runGit(p, "rev-parse", "--git-dir")
+        if check._1 != 0 then ("", "", 0)
+        else
+          val statusRes = runGit(p, "status", "--short")
+          val statusShort = if statusRes._1 == 0 then statusRes._2.trim else ""
+          val newCommits = baseSha match
+            case Some(sha) =>
+              val cntRes = runGit(p, "rev-list", "--count", s"$sha..HEAD")
+              if cntRes._1 == 0 then cntRes._2.trim.toIntOption.getOrElse(0) else 0
+            case None => 0
+          val diffStat = baseSha match
+            case Some(sha) if newCommits > 0 =>
+              val d1 = runGit(p, "diff", "--stat", s"$sha..HEAD")
+              val d2 = runGit(p, "diff", "--stat")
+              List(d1._2.trim, d2._2.trim).filter(_.nonEmpty).mkString("\n")
+            case _ =>
+              val d = runGit(p, "diff", "--stat")
+              if d._1 == 0 then d._2.trim else ""
+          (statusShort, diffStat, newCommits)
+    }.handleError(_ => ("", "", 0))
+
+  private def runGit(cwd: Path, args: String*): (Int, String) =
+    val cmd = ("git" +: args).asJava
+    val pb = new ProcessBuilder(cmd)
+    pb.directory(cwd.toFile)
+    pb.redirectErrorStream(true)
+    val proc = pb.start()
+    val out = new String(proc.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+    val code = proc.waitFor()
+    (code, out)
+
+  private[tools] def formatHandBack(
+    mode: SubagentMode,
+    isolation: SubagentIsolation,
+    durationMs: Long,
+    worktreeInfo: Option[WorktreeResult],
+    gitStatusShort: String,
+    gitDiffStat: String,
+    finalText: String
+  ): String =
+    val sb = new StringBuilder
+    sb.append("[Subagent hand-back]\n")
+    sb.append(s"mode: ${mode.wireName}\n")
+    sb.append(s"isolation: ${isolation.wireName}\n")
+    sb.append(s"durationMs: $durationMs\n")
+    worktreeInfo.foreach { wt =>
+      if wt.cleaned then sb.append("worktree: cleaned (no changes)\n")
+      else
+        sb.append(s"worktree: ${wt.path}\n")
+        sb.append(s"branch: ${wt.branch}\n")
+    }
+    if gitStatusShort.trim.nonEmpty then
+      sb.append("git status --short:\n")
+      gitStatusShort.linesIterator.foreach(l => sb.append("  ").append(l).append('\n'))
+    if gitDiffStat.trim.nonEmpty then
+      sb.append("git diff --stat:\n")
+      gitDiffStat.linesIterator.foreach(l => sb.append("  ").append(l).append('\n'))
+    sb.append("---\n")
+    sb.append(finalText.trim).append('\n')
+    sb.append("[/Subagent hand-back]")
+    sb.toString
 
   private def rootOf(ctx: ToolContext): String =
     ctx.rootSessionId.orElse(ctx.sessionId).getOrElse("")
 
-  /**
-   * 步/子会话首条消息铁律包装（sleep-poll 禁令批 C 段单点 + report 块语法批
-   * 追加；spec 判红锚）——铁律前缀 + report 块纪律 + 空行 + 原始任务文本
-   * （子会话无历史，首条即全部上下文）。
-   *
-   * report 块可见性批（2026-11-20）：旧的 `outputBlock.enabled` 总闸整体退役
-   * （设计稿 proposal 逐字：kill switch retired，不留「关 = 全文泄漏」回退面）
-   * ——纪律行**恒注入**，无闸态分支。
-   */
   private[tools] def promptWithRule(prompt: String): String =
     s"${Defaults.NoSleepPollRule}\n\n${Defaults.OutputBlockRule}\n\n$prompt"
+
+  private[tools] def promptWithWorkerRule(prompt: String): String =
+    s"${Defaults.NoSleepPollRule}\n\n${Defaults.OutputBlockRule}\n\n${DelegateTool.ResetHazardLine}\n\n$prompt"
 end BlockingSubagent

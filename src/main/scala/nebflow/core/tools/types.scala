@@ -201,7 +201,9 @@ case class ToolContext(
    */
   detachedExec: Boolean = false,
   /** Sealed runtime identity: only AgentSessionExecution can mint an authentic value. */
-  private[nebflow] executionIdentity: Option[ToolExecutionIdentity] = None
+  private[nebflow] executionIdentity: Option[ToolExecutionIdentity] = None,
+  /** Parent session's effective allowed tool set for one-way subagent permission tightening. */
+  parentAllowedTools: Option[Set[String]] = None
 ):
   def hasTrustedExecutionIdentity: Boolean = executionIdentity.exists(ToolExecutionIdentity.isAuthentic)
 

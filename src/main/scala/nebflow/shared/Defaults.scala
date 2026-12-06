@@ -1456,6 +1456,10 @@ object Defaults:
   def SubagentStartBudgetMs: Long =
     sys.props.getOrElse("nebflow.subagent.startBudgetMs", "120000").toLong
 
+  /** Default maxTurns cap for writable worker subagents (forces final text summary on limit). */
+  def SubagentWorkerMaxTurns: Int =
+    sys.props.getOrElse("nebflow.subagent.workerMaxTurns", "30").toInt
+
   /**
    * 工具调用自己声明的授权时长（ms）。R6 唯一取数口：读工具入参 JSON 的 `timeout`
    * 字段（Bash 工具既有授权参数，语义 = 该命令被允许跑多久）。

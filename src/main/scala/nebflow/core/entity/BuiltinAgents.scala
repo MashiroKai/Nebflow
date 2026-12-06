@@ -36,7 +36,7 @@ object BuiltinAgents:
    * 与 `kernel` 退役（磁盘死信名沿用既有读侧跳过）。`project-dispatcher`
    * 过渡保留——随 flow 引擎退役批一并删除。
    */
-  val Names: Set[String] = Set("Nebula", "project-dispatcher", "nebflow", "subagent")
+  val Names: Set[String] = Set("Nebula", "project-dispatcher", "nebflow", "subagent", "subagent-worker")
 
   /**
    * 面板隐藏名（2026-10-07 14:13 作者令②「任务分发器面板隐藏」）——枚举链
@@ -62,6 +62,9 @@ object BuiltinAgents:
 
   /** 只读侦察子 agent 名（SubagentTool 的 spawn 目标）。 */
   val SubagentName: String = "subagent"
+
+  /** 可写执行子 agent 名（SubagentTool mode="worker" 的 spawn 目标）。 */
+  val SubagentWorkerName: String = "subagent-worker"
 
   /**
    * 退役名解析表（P0-1 旧数据兼容批 2026-10-03）：`general` / `kernel` 在
@@ -140,6 +143,7 @@ object BuiltinAgents:
         case "project-dispatcher" => (DispatcherDescription, DispatcherPrompt, None, Nil)
         case "nebflow" => (NebflowDescription, NebflowNodePrompt, Some(nebflow.shared.Branding.productName), Nil)
         case "subagent" => (SubagentDescription, SubagentPrompt, Some("Subagent"), Nil)
+        case "subagent-worker" => (SubagentWorkerDescription, SubagentWorkerPrompt, Some("Subagent (Worker)"), Nil)
         case _ => ("", "", None, Nil)
       Some(
         AgentEntry(
@@ -213,6 +217,11 @@ object BuiltinAgents:
     "Recon sub-agent (the Subagent tool's target): Read/Glob/Grep/WebSearch/WebFetch/Bash, " +
       "blocking one-shot runs; finish foreground shell work before returning findings. " +
       "Reconnaissance is role policy, not a read-only shell sandbox; no separate Write/Edit, messaging or recursive agent tools."
+
+  private val SubagentWorkerDescription =
+    "Writable worker sub-agent (the Subagent tool's mode='worker' target): " +
+      "Read/Write/Edit/Glob/Grep/Bash/WebSearch/WebFetch, blocking one-shot runs; " +
+      "no recursive Subagent, AskUserQuestion/AskHost, or Delegate/Mail orchestration tools."
 
   /**
    * Nebula system prompt —— 原 seed/agents/Nebula/system.md 全文随本批上收进代码；
@@ -306,5 +315,8 @@ object BuiltinAgents:
 
   /** 只读侦察子 agent 提示词（SubagentTool 的 spawn 目标；Explore 同型）。 */
   private val SubagentPrompt: String = PromptCatalog.Roles.SubagentPrompt
+
+  /** 可写执行子 agent 提示词（SubagentTool mode="worker" 的 spawn 目标）。 */
+  private val SubagentWorkerPrompt: String = PromptCatalog.Roles.SubagentWorkerPrompt
 
 end BuiltinAgents

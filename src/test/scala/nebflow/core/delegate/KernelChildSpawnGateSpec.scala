@@ -297,21 +297,29 @@ class KernelChildSpawnGateSpec extends CatsEffectSuite:
       .flatMap(_.asObject)
       .map(_.keys.toSet)
       .getOrElse(Set.empty)
-    assertEquals(schemaKeys, Set("prompt", "description"), s"Subagent declares no def/tools parameter: $schemaKeys")
+    assertEquals(
+      schemaKeys,
+      Set("prompt", "description", "mode", "isolation"),
+      s"Subagent declares only prompt/description/mode/isolation (no def/tools): $schemaKeys"
+    )
     val src = os.read(
       os.pwd / "src" / "main" / "scala" / "nebflow" / "core" / "tools" / "SubagentTool.scala"
     )
     assert(
       !src.contains("defName"),
-      "SubagentTool must never forward a caller-supplied defName — the spawn target is the builtin `subagent` def, full stop"
+      "SubagentTool must never forward a caller-supplied defName — the spawn target is resolved from mode, full stop"
     )
-    // ③ 闸的放行判据单点 = 那一个名字（改名换不出第二个放行面）
+    // ③ 闸的放行判据单点 = 那两个内置叶子名（改名换不出第三个放行面）
     assert(
       KernelChildSpawnGate.readOnlyReconExempt(nebflow.core.entity.BuiltinAgents.SubagentName),
       "the recon def passes"
     )
+    assert(
+      KernelChildSpawnGate.readOnlyReconExempt(nebflow.core.entity.BuiltinAgents.SubagentWorkerName),
+      "the synchronous blocking worker def passes (Author ruling 3)"
+    )
     List(" nebflow", "subagent ", "Subagent", "subagent-x", "", "nebflow").foreach { n =>
-      assert(!KernelChildSpawnGate.readOnlyReconExempt(n), s"'$n' must NOT be exempt (only the exact builtin name is)")
+      assert(!KernelChildSpawnGate.readOnlyReconExempt(n), s"'$n' must NOT be exempt (only exact builtin leaf names are)")
     }
   }
 

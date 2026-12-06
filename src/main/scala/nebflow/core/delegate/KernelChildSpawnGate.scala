@@ -37,10 +37,12 @@ import nebflow.actor.{ActorRef, AgentCommand, AgentRecord}
 object KernelChildSpawnGate:
 
   /**
-   * The sole exempt builtin name. Retained identifier for compatibility; the fixed
-   * face includes Bash and does not mechanically enforce read-only behavior.
+   * Exempt blocking leaf subagent builtin names (Author ruling 3, 2026-12-07):
+   * `subagent` (recon) and `subagent-worker` (synchronous non-recursive leaf worker).
    */
   val ReadOnlyReconAgentName: String = nebflow.core.entity.BuiltinAgents.SubagentName
+  val SubagentWorkerAgentName: String = nebflow.core.entity.BuiltinAgents.SubagentWorkerName
+  val ExemptChildAgentNames: Set[String] = Set(ReadOnlyReconAgentName, SubagentWorkerAgentName)
 
   /**
    * 历史 kernel 会话 id 前缀（before-merge 存量身份；与 `AgentActor.isKernelSession`
@@ -72,22 +74,20 @@ object KernelChildSpawnGate:
   def message(parentSessionId: String, childSessionId: String, childAgent: String, evidence: String): String =
     s"kernel session '$parentSessionId' cannot spawn a child actor (child '$childSessionId', agent def '$childAgent'): " +
       "invariant R-3a (actor-tree spec v1 §13.2 #P2) — the kernel leg owns the whole task and derives nothing, " +
-      s"so fan-out is refused at spawn time. The ONE exception is the recon leg (agent def " +
-      s"'$ReadOnlyReconAgentName' — Read/Glob/Grep/WebSearch/WebFetch/Bash; reconnaissance is role policy, " +
-      s"not a read-only shell sandbox): '$childAgent' is not it. " +
+      s"so fan-out is refused at spawn time. The ONLY exceptions are synchronous blocking leaf subagents " +
+      s"('$ReadOnlyReconAgentName', '$SubagentWorkerAgentName'): '$childAgent' is not one of them. " +
       s"Judgement: $evidence. " +
-      "What to do: for reconnaissance call `Subagent(prompt=...)` (not a spawn you construct yourself); " +
+      "What to do: for reconnaissance or bounded worker tasks call `Subagent(prompt=..., mode=...)` (not a spawn you construct yourself); " +
       "if the work must fan out into sub-actors, spawn with Delegate(mode=\"dispatcher\"); " +
       "or do the work inside this session as one actor. " +
       "(KERNEL_CHILD_SPAWN_REFUSED)"
 
   /**
-   * Reconnaissance exemption (pure predicate)：**只**认子会话 def 名等于
-   * [[ReadOnlyReconAgentName]]。名字是唯一输入——不看调用方、不看会话 id、不看参数，
-   * 所以「换个说法」或「传个参」都换不出第二个放行面。
+   * Blocking leaf subagent exemption (pure predicate): accepts only exact builtin names
+   * in [[ExemptChildAgentNames]] (`subagent` and `subagent-worker`).
    */
   def readOnlyReconExempt(childAgent: String): Boolean =
-    childAgent == ReadOnlyReconAgentName
+    ExemptChildAgentNames.contains(childAgent)
 
   /**
    * 纯判据表（spec K5 的载体）：`Right(())` = 放行，`Left(text)` = 拒绝原因原文。

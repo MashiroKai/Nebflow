@@ -1124,7 +1124,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       sessionId = stateForLlm.sessionId
                     )
                   )
-          freshTools = if isCompactTurn then Some(Nil) else toolPlan.map(_.wireTools)
+          maxTurnsReached = freshDef.maxTurns.exists(max => turnId >= max)
+          freshTools = if isCompactTurn || maxTurnsReached then Some(Nil) else toolPlan.map(_.wireTools)
           // ExecutionGate 腿的尾部通告（dynload 批 2026-11-19）：动态装载、未上 wire
           // 的工具在**请求尾部**（持久历史断点之后）通告——追加在尾部不会使更早的
           // 前缀失配（探针 S5/S6：cached_tokens 稳定 7040）；模型据此按名调用，执行门
@@ -1134,15 +1135,26 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // （wireGrant=false 回退面）指令段改护栏版（禁占位等注入），开关
           // `dynload.advertGuard.enabled`。
           dynAdvertMsg =
-            toolPlan.map(_.advertisedTools).getOrElse(Nil) match
-              case Nil => Nil
-              case tools =>
-                List(
-                  Message(
-                    MessageRole.User,
-                    Left(nebflow.llm.DynamicToolLoad.advertisementText(tools, guard = dynCfg.advertGuard))
+            if maxTurnsReached then
+              List(
+                Message(
+                  MessageRole.User,
+                  Left(
+                    s"[Max turns reached] You have reached the maximum turn limit (${freshDef.maxTurns.getOrElse(turnId)}). " +
+                      "All tools are disabled for this final turn; provide your final summary now."
                   )
                 )
+              )
+            else
+              toolPlan.map(_.advertisedTools).getOrElse(Nil) match
+                case Nil => Nil
+                case tools =>
+                  List(
+                    Message(
+                      MessageRole.User,
+                      Left(nebflow.llm.DynamicToolLoad.advertisementText(tools, guard = dynCfg.advertGuard))
+                    )
+                  )
           // 冷启动路由已删除（2026-08-19 用户裁决：「这是错误的，按 preset」）：
           // 它把闲置唤醒/重启后的第一发改道到 LowCost preset，偏离用户设置的
           // preset 链。模型选择现在严格 = freshDef.model（preset 解析结果）。
@@ -1581,26 +1593,29 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       isTeamLead <- isTeamLeadStatus(effectiveDef, state.sessionId)
       guardrailsOn <- nebflow.core.Guardrails.enabled
       botRecordOpt <- BotIdentityResolver.resolveForSession(state.sessionId, resources.sessionStore)
-      allowedTools = botRecordOpt match
-        case Some(bot) =>
-          BotIdentityResolver.buildBotAllowedToolSet(state.sessionId, bot.plugins.toSet)
-        case None =>
-          buildAllowedToolSet(
-            effectiveDef,
-            depth,
-            state.isFlowNode,
-            isTeamLead,
-            userFacingNode = state.userFacingNode,
-            guardrailsOn = guardrailsOn,
-            projectBoardSession = state.isDispatcher || state.flowNodeId.isDefined,
-            flowNodeSession = state.flowNodeId.isDefined,
-            isDispatcher = state.isDispatcher,
-            delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(state.sessionId),
-            askSession = nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
-            askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(state.sessionId),
-            delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId),
-            sessionId = state.sessionId
-          )
+      allowedTools =
+        if effectiveDef.maxTurns.exists(max => state.currentTurnId >= max) then Set.empty[String]
+        else
+          botRecordOpt match
+            case Some(bot) =>
+              BotIdentityResolver.buildBotAllowedToolSet(state.sessionId, bot.plugins.toSet)
+            case None =>
+              buildAllowedToolSet(
+                effectiveDef,
+                depth,
+                state.isFlowNode,
+                isTeamLead,
+                userFacingNode = state.userFacingNode,
+                guardrailsOn = guardrailsOn,
+                projectBoardSession = state.isDispatcher || state.flowNodeId.isDefined,
+                flowNodeSession = state.flowNodeId.isDefined,
+                isDispatcher = state.isDispatcher,
+                delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(state.sessionId),
+                askSession = nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
+                askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(state.sessionId),
+                delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId),
+                sessionId = state.sessionId
+              )
       // An AskHost must not become externally visible before its original tool-use
       // boundary is durable. Mixed batches remain subject to the existing
       // RECOVERY_UNVERIFIED gate because other tools may have side effects.
@@ -1853,7 +1868,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         executionIdentity = Option.when(depth == 0 && effectiveDef.name == nebflow.actor.RootAgentIdentity.Name)(
           nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, "root")
         ),
-        sandbox = sandboxPolicy
+        sandbox = sandboxPolicy,
+        parentAllowedTools = Some(allowedTools)
       )
       _ <- sessionIdOpt.filter(resources.protectedExecutions.contains).traverse_ { sid =>
         val execution = resources.protectedExecutions(sid)
@@ -3958,9 +3974,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         agentDef.pluginMcpServers ++ nebflow.core.plugin.SessionPluginMounts.serverIdsFor(sessionId)
       )
     val ordinary = (withDelegateMail ++ pluginEngineGrant) -- nebflow.core.ask.AskSessions.AskExclusiveTools
-    if askGitViz then nebflow.core.ask.AskSessions.GitVizAllowedTools
-    else if askSession then nebflow.core.ask.AskSessions.AllowedTools
-    else ordinary + "request_plugin_mount"
+    val baseResult =
+      if askGitViz then nebflow.core.ask.AskSessions.GitVizAllowedTools
+      else if askSession then nebflow.core.ask.AskSessions.AllowedTools
+      else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName then ordinary
+      else ordinary + "request_plugin_mount"
+    agentDef.parentAllowedTools.fold(baseResult)(baseResult.intersect)
 
   end buildAllowedToolSet
   // scalafix:on DisableSyntax

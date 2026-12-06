@@ -67,5 +67,9 @@ case class AgentDef(
   // buildAllowedToolSet MCP 过滤段追加前缀来源；pluginTools = org.nebflow/tools
   // 授予的 builtin 工具名（白名单校验在 PluginRegistry 装载层，此处再过滤一次）。
   pluginMcpServers: List[String] = Nil,
-  pluginTools: List[String] = Nil
+  pluginTools: List[String] = Nil,
+  /** Runtime one-way tightening cap from parent session's allowedTools (intersection). */
+  parentAllowedTools: Option[Set[String]] = None,
+  /** Optional turn limit for blocking subagent workers (forces final text summary on limit). */
+  maxTurns: Option[Int] = None
 )

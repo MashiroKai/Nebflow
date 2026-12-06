@@ -33,7 +33,8 @@ object AgentDefCategoryBackdoorProbe:
     "Nebula" -> AgentCore.RootOrchestrationTools,
     "project-dispatcher" -> AgentCore.DispatcherFixedTools,
     "nebflow" -> AgentCore.NebflowFixedTools,
-    "subagent" -> AgentCore.SubagentFixedTools
+    "subagent" -> AgentCore.SubagentFixedTools,
+    "subagent-worker" -> AgentCore.SubagentWorkerFixedTools
   )
 
   /**
