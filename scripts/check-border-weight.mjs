@@ -142,7 +142,12 @@ const NEAR_WHITE_LITERAL_LEDGER = {
   // 16 → 15：dark-border-color 批把 #bg-indicator 环上那枚 rgba(7,193,96,.35) 字面量
   // 收进彩边族（它照亮度算 0.574，一直躺在近白表里）。台账下调即可抓住「写回字面量」。
   'src/main/resources/web/css/chat.css': 15,
-  'src/main/resources/web/css/diffView.css': 2,
+  // 2 → 0：diff 面设计统一批（2026-12-06，作者报障「这个diff界面…还在使用旧设计 得
+  // 统一到新设计吧」）把 diffView.css 里的三枚字面量边色全部收进令牌 ——
+  // `.nf-ar-state-retry` 的 `var(--glass-border, rgba(255,255,255,0.16))` 兜底字面量
+  // 直接删（令牌已有定义），审阅冲突条/重试钮的琥珀 `rgba(210,153,34,.4/.35)`（照亮度
+  // 0.614，落在近白表里）改走 `--nf-dv-warn-border`（= --status-warn-icon 的 color-mix）。
+  // 该文件两表条目随之清零，按 `--freeze` 读数删除本条目（只许降不许升，这不叫放松）。
   'src/main/resources/web/css/flowMap.css': 9,
   'src/main/resources/web/css/input.css': 4,
   'src/main/resources/web/css/modal.css': 1,
@@ -173,7 +178,8 @@ const NEAR_WHITE_LITERAL_LEDGER = {
 const COLORED_LITERAL_LEDGER = {
   '_note': '键 = 相对仓库根的路径；值 = 该文件里「边框类声明中的彩色（Lab chroma > 6）字面量颜色」条数。新增/升高 ⇒ 红。本批 tip 实测，由 --freeze 生成。',
   'src/main/resources/web/css/chat.css': 28,
-  'src/main/resources/web/css/diffView.css': 3,
+  // 3 → 0：同设计统一批（详见上表注释）—— 彩边字面量（Primer 绿/红/琥珀）全部收进
+  // `--nf-dv-*` / `--ds-*-icon` 令牌；`--freeze` 读数已无本文件条目。
   'src/main/resources/web/css/dropbox.css': 1,
   'src/main/resources/web/css/executors.css': 3,
   'src/main/resources/web/css/flowMap.css': 12,

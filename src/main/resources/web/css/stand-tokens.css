@@ -822,20 +822,44 @@ html[data-theme="dark"] {
 
    几何（D6/D7）：--nf-dv-hit = 44px 触控下限（HIG / WCAG 2.5.5）；正文
    --nf-dv-fs 13px / 行高 1.55（现状 11px/16.5px 是 D7）。--nf-dv-top-band
-   = 56px 卡头让位带（D4：ask 面沿用 delegate 面既有常量，两面对齐）。 */
+   = 56px 卡头让位带（D4：ask 面沿用 delegate 面既有常量，两面对齐）。
+
+   ── 设计统一批（2026-12-06，作者报障「这个diff界面…还在使用旧设计 得统一到
+   新设计吧」）──
+   本族此前的色值直接抄了 GitHub Primer 色板（#3fb950 / #f85149 / #58a6ff 的
+   rgba 字面量，即 `--nf-review-*-fallback` 同源那套）——那是**上一代设计**的
+   调色板，不是本仓设计体系的语义色。本批改为**只由语义令牌推出**：
+   · 增/删底 = `--status-success-icon` / `--color-danger` 的低档 color-mix；
+   · hunk 头 = `--color-info` 的低档 color-mix；
+   · 选区 = `--color-info` 的 α 档（color-mix + transparent）；
+   · 原 `--nf-dv-ok-rgb` / `--nf-dv-no-rgb` 两个 Primer 通道随之退役（零消费点）。
+   浅深两档由被别名令牌（`--status-*` / `--color-*` 已在 base.css 双档解析）自己
+   翻档 ⇒ 本族不再需要「暗档把 alpha 改大一点」的第二份色值（原暗档块随之收窄到
+   真正需要分档的两枚灰前景）。消费面（css/diffView.css 与 js/diffView/theme.js）
+   仍然只写 `var()`，零字面量。
+   · 例外（本族内保留字面量的唯一位置，理由逐条）：`--nf-dv-gutter-fg` /
+   `--nf-dv-fold-fg` 取灰族实值 —— 现盘灰令牌都过不了 4.5:1（`--color-text-muted`
+   亮 3.27:1；`--color-frame-text-muted` 暗 4.35:1），换令牌就是可读性退化；
+   字面量出生在本令牌单源行（令牌出生行放行），消费面仍只写 var()。 */
 :root {
   --nf-dv-bg: var(--color-surface);
   --nf-dv-fg: var(--color-text);
   --nf-dv-gutter-bg: var(--color-bg);
   --nf-dv-gutter-fg: #5b616b;
   --nf-dv-border: var(--color-border);
-  --nf-dv-add-bg: rgba(63, 185, 80, 0.14);
-  --nf-dv-del-bg: rgba(248, 81, 73, 0.12);
-  --nf-dv-add-word: rgba(63, 185, 80, 0.34);
-  --nf-dv-del-word: rgba(248, 81, 73, 0.30);
+  --nf-dv-add-bg: color-mix(in srgb, var(--status-success-icon) 14%, var(--nf-dv-bg));
+  --nf-dv-del-bg: color-mix(in srgb, var(--color-danger) 12%, var(--nf-dv-bg));
+  --nf-dv-add-word: color-mix(in srgb, var(--status-success-icon) 34%, var(--nf-dv-bg));
+  --nf-dv-del-word: color-mix(in srgb, var(--color-danger) 30%, var(--nf-dv-bg));
+  /* hunk 头（差异头 `@@ … @@`）：信息蓝语义档 low-alpha 底 + `--color-info` 字。 */
+  --nf-dv-hunk-bg: color-mix(in srgb, var(--color-info) 10%, var(--nf-dv-bg));
   --nf-dv-fold-bg: var(--color-bg);
   --nf-dv-fold-fg: #5b616b;
-  --nf-dv-selection: rgba(88, 166, 255, 0.22);
+  --nf-dv-selection: color-mix(in srgb, var(--color-info) 22%, transparent);
+  /* 警示面（审阅冲突条 / 重试钮）：warn 语义档，token 化后不再写琥珀字面量。 */
+  --nf-dv-warn-bg: color-mix(in srgb, var(--status-warn-icon) 12%, var(--nf-dv-bg));
+  --nf-dv-warn-bg-strong: color-mix(in srgb, var(--status-warn-icon) 20%, var(--nf-dv-bg));
+  --nf-dv-warn-border: color-mix(in srgb, var(--status-warn-icon) 40%, var(--nf-dv-bg));
   --nf-dv-fs: 13px;
   --nf-dv-lh: 1.55;
   --nf-dv-gutter-fs: 11px;
@@ -846,18 +870,16 @@ html[data-theme="dark"] {
      前景取既有语义文字档（`--status-success-icon` 亮 5.1:1 / `--color-danger` 亮 5.9:1，
      双主题 ≥4.5:1，动作标签按**文字档**判达标）；底色为同色相低透明度 tint（亮暗同值，
      由 alpha 复合随主题自动翻转）。 */
-  --nf-dv-ok-rgb: 63 185 80;
-  --nf-dv-no-rgb: 248 81 73;
   --nf-dv-accept-fg: var(--status-success-icon);
-  --nf-dv-accept-bg: color-mix(in srgb, rgb(var(--nf-dv-ok-rgb)) 12%, var(--nf-dv-bg));
-  --nf-dv-accept-bg-strong: color-mix(in srgb, rgb(var(--nf-dv-ok-rgb)) 22%, var(--nf-dv-bg));
-  --nf-dv-accept-border: color-mix(in srgb, rgb(var(--nf-dv-ok-rgb)) 34%, var(--nf-dv-bg));
+  --nf-dv-accept-bg: color-mix(in srgb, var(--status-success-icon) 12%, var(--nf-dv-bg));
+  --nf-dv-accept-bg-strong: color-mix(in srgb, var(--status-success-icon) 22%, var(--nf-dv-bg));
+  --nf-dv-accept-border: color-mix(in srgb, var(--status-success-icon) 34%, var(--nf-dv-bg));
   --nf-dv-reject-fg: var(--color-danger);
-  --nf-dv-reject-bg: color-mix(in srgb, rgb(var(--nf-dv-no-rgb)) 12%, var(--nf-dv-bg));
-  --nf-dv-reject-bg-strong: color-mix(in srgb, rgb(var(--nf-dv-no-rgb)) 22%, var(--nf-dv-bg));
-  --nf-dv-reject-border: color-mix(in srgb, rgb(var(--nf-dv-no-rgb)) 38%, var(--nf-dv-bg));
-  --nf-dv-state-ok-bg: rgb(var(--nf-dv-ok-rgb) / 0.16);
-  --nf-dv-state-no-bg: rgb(var(--nf-dv-no-rgb) / 0.16);
+  --nf-dv-reject-bg: color-mix(in srgb, var(--color-danger) 12%, var(--nf-dv-bg));
+  --nf-dv-reject-bg-strong: color-mix(in srgb, var(--color-danger) 22%, var(--nf-dv-bg));
+  --nf-dv-reject-border: color-mix(in srgb, var(--color-danger) 38%, var(--nf-dv-bg));
+  --nf-dv-state-ok-bg: color-mix(in srgb, var(--status-success-icon) 16%, transparent);
+  --nf-dv-state-no-bg: color-mix(in srgb, var(--color-danger) 16%, transparent);
   /* 多文件分节列表的高度上限（必配 overflow-y:auto —— 铁律 9「上限必有可滚轴」）。 */
   --nf-dv-filelist-max: 30vh;
 
@@ -882,19 +904,22 @@ html[data-theme="dark"] {
   --nf-dv-ctl-active-scale: var(--cv-active-scale, 0.96);
   --nf-dv-ctl-disabled-opacity: 0.35;
 }
+/* 暗档只留**真正需要分档**的两枚灰前景（设计统一批 2026-12-06：色底已由
+   语义令牌自己翻档，本块原先 8 条色值覆盖随之退役 —— 一份值只有一处出生）。 */
 @media (prefers-color-scheme: dark) {
   :root {
-    --nf-dv-bg: var(--color-surface);
-    --nf-dv-fg: var(--color-text);
-    --nf-dv-gutter-bg: var(--color-bg);
     --nf-dv-gutter-fg: #9aa2ae;
-    --nf-dv-border: var(--color-border);
-    --nf-dv-add-bg: rgba(63, 185, 80, 0.16);
-    --nf-dv-del-bg: rgba(248, 81, 73, 0.14);
-    --nf-dv-add-word: rgba(63, 185, 80, 0.34);
-    --nf-dv-del-word: rgba(248, 81, 73, 0.32);
-    --nf-dv-fold-bg: var(--color-bg);
     --nf-dv-fold-fg: #9aa2ae;
-    --nf-dv-selection: rgba(88, 166, 255, 0.28);
   }
+}
+/* 主题属主（base.css 同款 `html[data-theme]` 通路）：OS 之外的显式主题开关
+   也必须解析到暗档 —— 原「只有 @media」缺这条，暗档主题下 diff 行号会掉回
+   浅档灰。 */
+html[data-theme="dark"] {
+  --nf-dv-gutter-fg: #9aa2ae;
+  --nf-dv-fold-fg: #9aa2ae;
+}
+html[data-theme="light"] {
+  --nf-dv-gutter-fg: #5b616b;
+  --nf-dv-fold-fg: #5b616b;
 }

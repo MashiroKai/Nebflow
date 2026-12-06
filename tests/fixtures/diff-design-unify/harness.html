@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<!-- diff-design-unify/harness.html — 差异面**设计统一**判据的取景页
+     （2026-12-06 批，作者报障「这个diff界面…好像还在使用旧设计 得统一到新设计吧」）。
+
+     本页把仓内**全部四种差异面**一并挂出，供 tests/diff-design-unify.spec.mjs
+     用 getComputedStyle 实数比对「元素计算值 vs 设计体系令牌实际值」：
+       ① face-ask    ask 差异审阅卡（askEditReview.js 面壳 + 共享组件 review 模式）
+       ② face-flow   Flow Map 节点详情「变更文件」面（diffView.js / diffRender.js
+                     的 HTML 差异行：hunk 头 / 增 / 删 / 上下文 / 空态）
+       ③ face-canvas Canvas 变更文件阅读面（diffCanvas.js 的 .fcv-* 外壳 + 共享组件）
+       ④ face-panel  左栏「变更文件」面板（diffPanel.js 的 .nfp-* 列表行）
+     另含 tokenProbes（令牌解色探针）与 refCard（设计体系卡面参照件，cards.css
+     `.nfc` 单源）—— 判据拿探针解出的真值与元素计算值比对，**不硬编码期望色**。
+
+     /css /js 由 spec 从目标源码树（--web-root，可指改前树做红控）同源投送。
+-->
+<html lang="zh-CN" data-baseline="diff-design-unify">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>diff-design-unify</title>
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/stand-tokens.css">
+  <link rel="stylesheet" href="/css/diffView.css">
+  <link rel="stylesheet" href="/css/design-system.css">
+  <link rel="stylesheet" href="/css/sapphire.css">
+  <link rel="stylesheet" href="/css/glass.css">
+  <link rel="stylesheet" href="/css/cards.css">
+  <link rel="stylesheet" href="/css/keyboard.css">
+  <link rel="stylesheet" href="/css/canvasHint.css">
+  <style>
+    html, body { margin: 0; height: 100%; background: var(--color-bg); color: var(--color-text); }
+    #app { min-height: 100%; display: flex; flex-direction: column; }
+    .face { display: flex; flex-direction: column; min-width: 0; flex: none; padding: 0; }
+    /* ① ask 审阅面壳（产品接线同一让位带）。 */
+    #face-ask { height: 60vh; }
+    #face-ask > .nf-ar-shell { flex: 1 1 auto; min-height: 0; }
+    /* ② Flow Map 节点详情面：产品里是 .fm-detail（abspos 定宽 360 / max-width
+       calc(100% - 32px)），此处按同一「定宽面板」口径取景（定宽才让内层横滚容器
+       自己滚，而不是把取景页的布局视口撑开）。 */
+    #face-flow { width: 420px; max-width: 100%; }
+    /* ③ Canvas 阅读面：.fcv-view 是自持滚动列（产品同构）。 */
+    #face-canvas { height: 60vh; }
+    #face-canvas > .fcv-view { flex: 1 1 auto; min-height: 0; }
+    /* ④ 左栏面板面（产品 #panel-filechanges 定宽列）。 */
+    #face-panel { width: 300px; max-width: 100%; }
+    /* 令牌解色探针：离屏但**参与计算**（display:none 的 getComputedStyle 仍可读，
+       这里仍用 fixed 离屏，避免个别引擎对 display:none 子树的差异）。 */
+    #probes { position: fixed; left: -4000px; top: 0; width: 100px; }
+    .probe { width: 10px; height: 10px; }
+    .probe-text { font-size: 10px; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="face" id="face-ask"></div>
+    <div class="face" id="face-flow"></div>
+    <div class="face" id="face-canvas"></div>
+    <div class="face" id="face-panel"></div>
+    <div class="nfc" id="ref-card">ref card</div>
+  </div>
+  <div id="probes"></div>
+  <script type="module">
+    import { mountDiff } from '/js/diffView/index.js';
+    import { renderFileChangesHtml } from '/js/diffRender.js';
+
+    // ── 令牌解色探针清单：{key, prop, expr}。expr 一律走 var()/color-mix 组合，
+    //    与产品消费面写法同源；解出的计算值即「该设计体系里这个角色的真值」。
+    const PROBES = [
+      ['dv-bg', 'background-color', 'var(--nf-dv-bg)'],
+      ['dv-add-bg', 'background-color', 'var(--nf-dv-add-bg)'],
+      ['dv-del-bg', 'background-color', 'var(--nf-dv-del-bg)'],
+      ['dv-add-word', 'background-color', 'var(--nf-dv-add-word)'],
+      ['dv-del-word', 'background-color', 'var(--nf-dv-del-word)'],
+      ['dv-hunk-bg', 'background-color', 'var(--nf-dv-hunk-bg)'],
+      ['dv-gutter-bg', 'background-color', 'var(--nf-dv-gutter-bg)'],
+      ['dv-gutter-fg', 'color', 'var(--nf-dv-gutter-fg)'],
+      ['dv-accept-fg', 'color', 'var(--nf-dv-accept-fg)'],
+      ['dv-reject-fg', 'color', 'var(--nf-dv-reject-fg)'],
+      ['dv-border', 'border-top-color', 'var(--nf-dv-border)'],
+      ['dv-fg', 'color', 'var(--nf-dv-fg)'],
+      ['color-border', 'border-top-color', 'var(--color-border)'],
+      ['color-surface', 'background-color', 'var(--color-surface)'],
+      ['color-info', 'color', 'var(--color-info)'],
+      ['color-text-muted', 'color', 'var(--color-text-muted)'],
+      ['glass-bg', 'background-color', 'var(--glass-bg)'],
+      ['glass-border', 'border-top-color', 'var(--glass-border)'],
+      ['cv-hint-color', 'color', 'var(--cv-hint-color)'],
+      ['ds-border-width', 'border-top-width', 'var(--ds-border-width)'],
+      ['ds-radius-card-sm', 'border-top-left-radius', 'var(--ds-radius-card-sm)'],
+    ];
+    const probes = document.getElementById('probes');
+    for (const [key, prop, expr] of PROBES) {
+      const el = document.createElement('div');
+      el.className = 'probe' + (prop === 'color' ? ' probe-text' : '');
+      el.id = 'probe-' + key;
+      el.style.setProperty(prop, expr);
+      if (prop === 'border-top-color' || prop === 'border-top-width') el.style.borderTopStyle = 'solid';
+      probes.appendChild(el);
+    }
+    /** 该令牌是否在样式表里被声明过（区分「令牌缺失」与「解色不同」两种红）。 */
+    window.__tokenDeclared = (key) => {
+      const name = PROBES.find((p) => p[0] === key);
+      if (!name) return false;
+      const cssName = name[2].match(/var\((--[a-z0-9-]+)\)/i);
+      if (!cssName) return true;
+      const v = getComputedStyle(document.documentElement).getPropertyValue(cssName[1]);
+      return String(v || '').trim().length > 0;
+    };
+
+    // ── 载荷：统一差异文本（hunk 头 / 删 / 增 / 上下文 / 超长行）──
+    const ctxRun = Array.from({ length: 6 }, (_, i) => ' const ctx' + i + ' = ' + i + ';');
+    const DIFF_TEXT = [
+      'diff --git a/src/app/main.ts b/src/app/main.ts',
+      'index 1a2b3c4..5d6e7f8 100644',
+      '--- a/src/app/main.ts',
+      '+++ b/src/app/main.ts',
+      '@@ -10,7 +10,8 @@',
+      ...ctxRun,
+      '-const removedLine = "gone";',
+      '+const addedLine = "kept";',
+      '+const addedLine2 = "' + 'y'.repeat(120) + '";',
+      ' const tail = 9;',
+    ].join('\n');
+
+    const REV_BASE = ['alpha', 'beta', 'gamma', 'delta', 'epsilon'].join('\n') + '\n';
+    const REV_CURRENT = REV_BASE.replace('beta', 'BETA-NEW');
+    const REV_HUNKS = [{ id: 'h0', oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, added: 1, removed: 1 }];
+
+    const state = { apis: {} };
+
+    // ① ask 差异审阅卡
+    async function mountAsk() {
+      const host = document.getElementById('face-ask');
+      const shell = document.createElement('div');
+      shell.className = 'nf-ar-shell';
+      const editor = document.createElement('div');
+      editor.className = 'nf-ar-editor';
+      shell.appendChild(editor);
+      host.appendChild(shell);
+      state.apis.ask = await mountDiff(editor, {
+        original: REV_BASE, current: REV_CURRENT, mode: 'review', hunks: REV_HUNKS,
+        title: { file: 'review-sample.md', path: 'notes/review-sample.md', counts: '+1 −1', status: '1 块待审' },
+        onChunkAction: () => {},
+      });
+    }
+
+    // ② Flow Map 节点详情「变更文件」面（HTML 差异行）
+    function mountFlow() {
+      const host = document.getElementById('face-flow');
+      host.innerHTML = renderFileChangesHtml({
+        nodeId: 'n1',
+        files: [
+          { path: 'src/app/main.ts', changeType: 'modified', added: 2, removed: 1, source: 'git', diffText: DIFF_TEXT },
+          { path: 'src/app/large.bin', changeType: 'modified', added: 0, removed: 0, source: 'git', degradedReason: 'binary-file' },
+        ],
+      });
+      host.querySelectorAll('details.nf-fc').forEach((d) => { d.open = true; });
+      // 装载态行（产品由 diffCanvas 在首帧挂、渲染完成即移除；此处常驻取证）。
+      const loading = document.createElement('div');
+      loading.className = 'nf-diff-loading';
+      loading.textContent = 'diff 渲染中…';
+      host.appendChild(loading);
+    }
+
+    // ③ Canvas 变更文件阅读面（.fcv-* 外壳 + 共享组件 read 模式）
+    async function mountCanvas() {
+      const host = document.getElementById('face-canvas');
+      const view = document.createElement('div');
+      view.className = 'fcv-view';
+      const head = document.createElement('div');
+      head.className = 'fcv-filehead';
+      const pill = document.createElement('div');
+      pill.className = 'fcv-headpill';
+      const path = document.createElement('span');
+      path.className = 'nf-fc-path';
+      path.textContent = 'src/app/main.ts';
+      const counts = document.createElement('span');
+      counts.className = 'nf-fc-counts';
+      counts.innerHTML = '<span class="nf-fc-added">+2</span> <span class="nf-fc-removed">−1</span>';
+      pill.append(path, counts);
+      head.appendChild(pill);
+      const dvhost = document.createElement('div');
+      dvhost.className = 'fcv-dvhost';
+      const strip = document.createElement('div');
+      strip.className = 'fcv-filestrip';
+      const f1 = document.createElement('div');
+      f1.className = 'nf-fc active';
+      f1.innerHTML = '<div class="nf-fc-row"><span class="nf-fc-path">src/app/main.ts</span></div>';
+      strip.appendChild(f1);
+      view.append(strip, head, dvhost);
+      host.appendChild(view);
+      state.apis.canvas = await mountDiff(dvhost, { diffText: DIFF_TEXT, mode: 'read' });
+    }
+
+    // ④ 左栏「变更文件」面板（.nfp-*：meta / 空态 / 列表行，行内构造与 diffPanel.js 同族）
+    function mountPanel() {
+      const host = document.getElementById('face-panel');
+      const meta = document.createElement('div');
+      meta.className = 'nfp-meta';
+      meta.textContent = '2 files · +2 −1';
+      const empty = document.createElement('div');
+      empty.className = 'nfp-empty';
+      empty.textContent = '暂无变更文件';
+      const list = document.createElement('div');
+      list.className = 'nfp-list';
+      const row = document.createElement('div');
+      row.className = 'nf-fc active';
+      row.innerHTML = '<div class="nf-fc-row">'
+        + '<span class="nf-fc-badge nf-fc-badge-modified">modified</span>'
+        + '<span class="nf-fc-path">src/app/main.ts</span>'
+        + '<span class="nf-fc-counts"><span class="nf-fc-added">+2</span> <span class="nf-fc-removed">−1</span></span>'
+        + '<span class="nf-fc-src">git</span>'
+        + '</div>';
+      list.appendChild(row);
+      const body = document.createElement('div');
+      body.className = 'nfp-body';
+      body.append(meta, empty, list);
+      host.appendChild(body);
+    }
+
+    mountFlow();
+    mountPanel();
+    await mountAsk();
+    await mountCanvas();
+    window.__ready = true;
+  </script>
+</body>
+</html>
