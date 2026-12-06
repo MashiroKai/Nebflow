@@ -113,6 +113,7 @@ import { installMsgTokenChip } from './chat/msgTokenChip.js'; // msgchip 批：�
 import { installDelegateRefCard } from './chat/delegateRefCard.js'; // delegate-ref-card 批：delegate 引用卡交互/取数腿
 import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, isAskCertainlyClosed } from './askPending.js';
 import { initScrollUnderGlass } from './scrollUnderGlass.js'; // uifix ⑤
+import { initComposerCapsules } from './composerCapsules.js'; // 输入条胶囊批（作者令 2026-12-06 09:22）
 import { startSelectEnhancer } from './dropdown.js'; // 下拉统一批（F 批 2026-11-17）：select → 点击展开点选
 import {
   initNavTabs, renderSessionSidebar, renderAgentList, renderSettings,
@@ -373,6 +374,9 @@ initPendingAsks();
 // 修复批 2026-10-25「待答徽章常显」：对账请求单点化（since 戳随行）——重连、
 // 可见期节拍与页面重新可见共用一个 requestPendingAskSync，镜像不再只靠重连自愈。
 startPendingAskSync(sendWs);
+// 输入条两枚胶囊（作者令 2026-12-06 09:22：模型切换胶囊 + 语音气泡下状态胶囊）。
+// 读面：模型清单=引擎 modelOptions 帧，状态=busy/compacting/待答/连接态镜像。
+initComposerCapsules();
 initScrollUnderGlass(); // uifix ⑤：浮层毛玻璃裙边降级探测器
 startSelectEnhancer(); // 下拉统一批（ui-unify-panels F 批 2026-11-17）：原生 select 全站收编为点击展开点选（观察器常驻，新 select 出生即收编）
 initServiceWorker(); // console-load-perf 批：温访问秒开（/sw.js 未上线的引擎上为静默空转）

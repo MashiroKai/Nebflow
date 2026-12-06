@@ -2018,6 +2018,20 @@ export default {
   'chat.micOrb.frozenError': 'Freeze error',
   'chat.micOrb.micError': 'Microphone error',
   'chat.micOrb.offline': 'Offline',
+  /* Composer capsule batch (author order 2026-12-06 09:22): model switch chip +
+     status chip under the voice orb. Status words map 1:1 to the real sources in
+     js/composerCapsules.js statusSnapshot(); idle = no activity. */
+  'composer.status.title': 'Session status (source: engine runtime mirror)',
+  'composer.status.idle': 'Idle',
+  'composer.status.working': 'Working',
+  'composer.status.waiting': 'Awaiting',
+  'composer.status.compacting': 'Compacting',
+  'composer.status.offline': 'Offline',
+  'composer.modelChip.follow': 'Default model',
+  'composer.modelChip.title': 'Current model — click to switch',
+  'composer.modelChip.menuTitle': 'Session model',
+  'composer.modelChip.reason.disabled': 'disabled',
+  'composer.modelChip.reason.unknown': 'not in config',
   /* Error-recovery family (frozen-error-recovery plan §4.3/§4.4) — amber
      "recovering" language, never "frozen". Reason keys map to FreezeReason
      wire names. */

@@ -108,7 +108,12 @@ export const FAMILY = {
     //         的 `bottom: var(--mobile-dock-clearance)`（css/mobileLayer.css）。
     //   边界：仅 `bottom` 一属性、仅此页变体下的悬浮定位；不涉阈值、不改 M6–M11 判据、
     //         不放宽任何例外表。
-    variantProps: ['margin', 'margin-bottom', 'padding', 'border-color', 'background', 'outline',
+    // `padding-bottom` 为本族**具名登记**（2026-12-06 输入条胶囊批：装配了模型/状态
+    // 胶囊的输入条要在条底让出固定高度的胶囊保留带 —— 只此一属性、只经
+    // `#input-bar.composer-has-chips` 这一具名变体类生效，fm 轻量条不挂该类 ⇒ 不动
+    // 两宿主的共享外壳几何）。
+    variantProps: ['margin', 'margin-bottom', 'padding', 'padding-bottom', 'border-color',
+      'background', 'outline',
       'outline-offset', 'transition', 'transition-duration', 'content', 'position', 'top', 'left',
       'right', 'bottom', 'height', 'pointer-events', 'z-index'],
   },
