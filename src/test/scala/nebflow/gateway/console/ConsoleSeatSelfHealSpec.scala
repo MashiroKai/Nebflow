@@ -37,6 +37,7 @@ class ConsoleSeatSelfHealSpec extends CatsEffectSuite:
 
   private def fixture(
     seatStaleMs: Long = ConsoleTakeover.SeatStaleMs,
+    seatSuspendMs: Long = ConsoleTakeover.SeatSuspendGraceMs,
     activityTtlMs: Long = ConsoleTakeover.ActivityTtlMs
   ): IO[(ConsoleTakeover, Ref[IO, List[(String, Json)]])] =
     for
@@ -46,7 +47,8 @@ class ConsoleSeatSelfHealSpec extends CatsEffectSuite:
         logger,
         enabled = true,
         activityTtlMs = activityTtlMs,
-        seatStaleMs = seatStaleMs
+        seatStaleMs = seatStaleMs,
+        seatSuspendMs = seatSuspendMs
       )
     yield (reg, sent)
 
@@ -126,7 +128,10 @@ class ConsoleSeatSelfHealSpec extends CatsEffectSuite:
 
   test("S3 half-open seat (no inbound frame past the stale window) ⇒ unconditional takeover with no prompt"):
     for
-      (reg, sent) <- fixture(seatStaleMs = 40L, activityTtlMs = 600_000L) // 活动窗故意放宽 ⇒ 只有残龄腿能救人
+      // 活动窗故意放宽 ⇒ 只有残龄腿能救人。挂起宽限窗同步压到 40ms：本用例要的是「残龄
+      // 到期后的无条件接管」这一腿本身（座位误判批 2026-12-06 把身份可证的座位宽限到
+      // SeatSuspendGraceMs，见 ConsoleTakeoverBackgroundResumeSpec R1/R5 的分工）。
+      (reg, sent) <- fixture(seatStaleMs = 40L, seatSuspendMs = 40L, activityTtlMs = 600_000L)
       _ <- reg.onConnect(sidOwner, "conn-owner", Some(cidPhone))
       _ <- IO.sleep(80.millis) // 心跳（noteActivity）不再到达 ⇒ 座位残龄超过 40ms
       _ <- reg.onConnect(sidReload1, "conn-reload-1", None)

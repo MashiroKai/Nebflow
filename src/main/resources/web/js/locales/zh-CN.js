@@ -754,6 +754,14 @@ export default {
   // 本页 ws 存活），失败面错误码分类落卡面错误行 + toast——明确报错不许静默。
   'takeover.title': '控制台已在其他位置打开',
   'takeover.msg': '您在其他地方登录了控制台，此窗口已让出控制权。可退出，或重新接管。',
+  // 座位误判批（2026-12-06 作者报障「手机切后台再回来就要求重新接管」，而他端并无人接管）：
+  // 弹卡文案**必须**区分两种情形，不许共用一句——「另一台设备确实接管了」与「连接中断
+  // 期间让出了座位（含自己上一跳的残留）」在用户侧是完全不同的两件事。
+  'takeover.msgOther': '另一台设备（{device}）已于 {time} 接管控制台，此窗口已让出控制权。可退出，或重新接管。',
+  'takeover.msgOtherPlain': '另一台设备已于 {time} 接管控制台，此窗口已让出控制权。可退出，或重新接管。',
+  'takeover.msgInterrupted': '连接中断期间此窗口让出了控制权（并非另一台设备接管）。点「重新接管」继续。',
+  'takeover.deviceMobile': '手机',
+  'takeover.deviceDesktop': '电脑',
   'takeover.retake': '重新接管',
   'takeover.exit': '退出',
   'takeover.retaking': '接管中…',

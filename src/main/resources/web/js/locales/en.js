@@ -792,6 +792,14 @@ export default {
   // failures surface a classified reason on the card + toast (never silent).
   'takeover.title': 'Console opened elsewhere',
   'takeover.msg': 'You signed in to the console somewhere else. This window has yielded control — exit, or retake it.',
+  // Seat-misjudgement batch (2026-12-06, author report): the takeover card MUST distinguish
+  // "another device really took over" from "the seat was let go during an interrupted
+  // connection" — two different events to the user, never one shared sentence.
+  'takeover.msgOther': 'Another device ({device}) took over the console at {time}. This window has yielded control — exit, or retake it.',
+  'takeover.msgOtherPlain': 'Another device took over the console at {time}. This window has yielded control — exit, or retake it.',
+  'takeover.msgInterrupted': 'This window let go of the seat while the connection was interrupted (no other device took over). Press Retake Control to continue.',
+  'takeover.deviceMobile': 'phone',
+  'takeover.deviceDesktop': 'computer',
   'takeover.retake': 'Retake Control',
   'takeover.exit': 'Exit',
   'takeover.retaking': 'Retaking…',

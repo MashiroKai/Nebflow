@@ -203,7 +203,13 @@ final class ConsoleTakeover(
    * 客户心跳是 30s 一拍（`ws.js` HB_INTERVAL_MS），故缺省 = 30×2 + 30 = 90s：
    * 连丢两拍再加安全余量，活着的窗口绝不可能被误判（活窗口每拍都在刷新 lastActivity）。
    */
-  seatStaleMs: Long = ConsoleTakeover.SeatStaleMs
+  seatStaleMs: Long = ConsoleTakeover.SeatStaleMs,
+  /**
+   * 后台挂起宽限窗（座位误判批 2026-12-06）：**身份可证**的座位在入站静默未超过此窗时
+   * 一律视为「可能只是切后台被挂起」，不做空出/死亡判定。见
+   * [[ConsoleTakeover.SeatSuspendGraceMs]]（取值依据与反向红线都在那里）。
+   */
+  seatSuspendMs: Long = ConsoleTakeover.SeatSuspendGraceMs
 ):
   // Default domain combines console control and shared Canvas; subject to author review.
   // Both console ownership and Canvas fencing live in this single authoritative record.
@@ -315,11 +321,69 @@ final class ConsoleTakeover(
       )
       .flatMap(persistPending)
 
+  /**
+   * 接管帧的文案理由 + 对方端类（推帧点单源，座位误判批 2026-12-06）：查两侧实例账后按
+   * [[ConsoleTakeover.takeoverReason]] 判「可证另一台设备」还是「无法证明另有设备」。
+   * 禁各推帧点自拼字符串——第二份判据 = 漂移源。
+   */
+  private def takeoverFrameFor(mineKey: String, otherKey: String, at: Long): IO[Json] =
+    instancesRef.get.map { m =>
+      ConsoleTakeover.takeoverFrame(
+        at,
+        ConsoleTakeover.takeoverReason(m.get(mineKey), m.get(otherKey)),
+        m.get(otherKey).map(_.uaClass).getOrElse("-")
+      )
+    }
+
+  /**
+   * **回前台续租**（座位误判批 2026-12-06，作者报障「手机切后台再回来就要求重新接管」）。
+   *
+   * 触发点：带声明腿收到 `hiddenMs > 0` 的身份帧（客户端从 hidden 回 visible 的第一件事，
+   * 见 `web/js/ws.js` 的 `declareSeatIdentity`）。语义 = 「这段静默是挂起，不是我走了」。
+   *
+   * 判定（与作者令「座位是否丢失应以『是否存在另一个 clientId 实际持有』为准」同源）：
+   *   · 座位就是本键、或无人持有 ⇒ **静默续租**：清掉本键名下未确认的接管通知（否则
+   *     它会在补推腿/重连腿把那张「已被挤掉」的卡再补上来），并向本键的连接**定向发出**
+   *     `takeoverClear`（若卡已上屏，当场撤掉）——零弹卡、零整页刷新，用户直接继续用；
+   *   · 座位确实在**另一个** clientId 手里 ⇒ 什么都不做：该弹的「另一台设备接管」照弹
+   *     （负控腿：修法不是把手一盖了事）。
+   *
+   * 返回值：true = 已按本人座位静默续租（调用方据此跳过补推，别再把卡补上来）；
+   * false = 座位不在本键手里（续租无事可做）。
+   */
+  private def settleResume(key: String, hiddenMs: Long, now: Long): IO[Boolean] =
+    controlRef.get.flatMap { st =>
+      if !st.owner.forall(_ == key) then IO.pure(false)
+      else
+        for
+          res <- pendingNoticeRef.modify(m => (m - key, (m.get(key), m - key)))
+          (taken, remaining) = res
+          _ <- if taken.isDefined then persistPending(remaining) else IO.unit
+          _ <- clearRecovery(key)
+          conns <- instancesRef.get.map(_.get(key).map(_.conns.toList.sorted).getOrElse(Nil))
+          _ <- conns.traverse_(cid => sendTo(cid, ConsoleTakeover.takeoverClearFrame(now)))
+          _ <- logWith(
+            s"seat resume: ${label(key)} back after ${hiddenMs / 1000L}s in background — " +
+              s"silent renewal (owner unchanged, pending notice " +
+              s"${if taken.isDefined then "cleared" else "none"}, takeover card retracted if shown; " +
+              s"zero prompt, zero reload)",
+            key
+          )
+        yield true
+    }
+
   /** 补推：若 key 有未确认通知，经 connId 重发一次 takeover 帧（幂等，客户端 show() 不叠弹）。 */
   private def replayPending(key: String, connId: String): IO[Unit] =
-    pendingNoticeRef.get.flatMap { m =>
-      m.get(key).traverse_(at => sendTo(connId, ConsoleTakeover.takeoverFrame(at)))
-    }
+    for
+      m <- pendingNoticeRef.get
+      owner <- controlRef.get.map(_.owner)
+      _ <- m.get(key) match
+        case None => IO.unit
+        case Some(at) =>
+          // 补推的对方端 = 此刻的 owner（本键已不是 owner 时才会走补推）。文案按身份判据取，
+          // 不无条件指控「另一台设备」（座位误判批 2026-12-06）。
+          takeoverFrameFor(key, owner.getOrElse(""), at).flatMap(sendTo(connId, _))
+    yield ()
 
   /**
    * **已发但可能已不成立的自愈提示**（connId → 那次的 at；座位自愈批 2026-12-05）。
@@ -510,9 +574,14 @@ final class ConsoleTakeover(
             for
               now <- nowMs()
               moved <- migrateConn(connId, key, sessionId, full, now)
+              // 座位误判批（2026-12-06）：回前台续租申报**先于**任何「静默 ⇒ 死亡/让出」
+              // 判定——静默的最可能成因是手机被系统挂起（hidden 期零 ping），不是座位易主。
+              renewing <- if full.resuming then settleResume(key, full.hiddenMs, now) else IO.pure(false)
               // 只在真正换键（握手无 clientId ⇒ 退路键迁到身份键）时补推：握手已带身份
-              // 的连接在 onConnect 已补过，这里再推即双帧（2026-11-21 裁定 6）。
-              _ <- if moved then replayPending(key, connId) else IO.unit
+              // 的连接在 onConnect 已补过，这里再推即双帧（2026-11-21 裁定 6）。续租已成立
+              // （座位就是本键）⇒ 不再补推那张卡（否则后台回来的手机端先收到一张「已被
+              // 挤掉」再被收回——正是报障现象）；续租不成立（座位在别人手里）⇒ 照旧补推。
+              _ <- if moved && !renewing then replayPending(key, connId) else IO.unit
               cur <- controlRef.get.map(_.owner)
               _ <- if moved && !cur.contains(key) then settle(key, connId) else IO.unit
               // 座位自愈批（反挡屏）：身份到达后声明键就是 owner ⇒ 握手期那张「座位没释放」
@@ -639,20 +708,45 @@ final class ConsoleTakeover(
           val me = m.get(key)
           val prev = m.get(prevOwner)
           val automatedMe = me.exists(_.automated)
-          val prevHumanLive = prev.exists(p => !p.automated && ConsoleTakeover.isLive(p, now, activityTtlMs))
+          // 座位误判批（2026-12-06，作者报障）：**入站帧静默不是座位空出的证据**。
+          // 手机切后台时本页心跳整拍跳过、定时器被系统掐、socket 可能被杀，故「90s 无入站」
+          // 在手机上就等于「切出去两分钟」（`stand.log` 2026-12-06 08:49:06 stale=116s 实证）。
+          // 身份可证（有 clientId）的座位只认两条空出判据：①账上已无该实例；②静默超过
+          // [[ConsoleTakeover.SeatSuspendGraceMs]]（挂起宽限窗）。身份不可证的老缓存页仍用
+          // seatStaleMs——那种静默无法归因为挂起，且它的回归本来就走 Undecidable 腿。
+          val identityKnown = prev.flatMap(_.clientId).isDefined
+          val suspendMs = math.max(seatStaleMs, seatSuspendMs)
+          val vacantMs = if identityKnown then suspendMs else seatStaleMs
+          // 同一条纪律用在活人判据（批 C 观察位）：后台挂起的人类端仍算「活着的人」，
+          // 否则一次切后台就把手机端的座位让给了自动化页（实测 09:09:53 那条 takeover）。
+          val liveTtlMs = if identityKnown then math.max(activityTtlMs, suspendMs) else activityTtlMs
+          // 座位归属以「是否存在另一个 clientId 实际持有」为准：同一个 clientId 的两次入账
+          // 不是易主，静默即位、零帧、不记补推账。
+          val sameClientAsPrev = ConsoleTakeover.sameClientId(me, prev)
+          val prevHumanLive = prev.exists(p => !p.automated && ConsoleTakeover.isLive(p, now, liveTtlMs))
           val seatAgeMs = prev.map(p => math.max(0L, now - p.lastActivity)).getOrElse(-1L)
           // 座位自愈（座位自愈批 2026-12-05，作者令「任何超过『心跳周期×N + 30s』的座位
           // 一律强制接管，不询问、不挡屏」）：这条腿**先于**所有身份判据——僵尸座位不再
           // 需要人去点刷新，也不再借「身份不可证」把活人挡在门外。判据见
-          // [[ConsoleTakeover.seatVacant]]（心跳 30s 一拍，活窗口绝无可能落进来）。
-          val seatVacant = ConsoleTakeover.seatVacant(prev, now, seatStaleMs)
+          // [[ConsoleTakeover.seatVacant]]（心跳 30s 一拍；身份可证的座位按挂起宽限窗收窄，
+          // 座位误判批 2026-12-06）。
+          val seatVacant = ConsoleTakeover.seatVacant(prev, now, vacantMs)
           pastOwnersRef.get.flatMap { past =>
-            if seatVacant then
+            if sameClientAsPrev then
+              claim(key) *> logWith(
+                s"console-takeover: ${label(key)} same clientId as ${label(prevOwner)} " +
+                  "(one device, one seat — silent claim, zero frames)",
+                key,
+                prevOwner
+              )
+            else if seatVacant then
               claim(key) *> logWith(
                 s"seat takeover: stale=${if seatAgeMs < 0 then "-1" else (seatAgeMs / 1000L).toString}s — " +
                   s"${label(key)} took the seat unconditionally (owner ${label(prevOwner)} " +
                   (if prev.isEmpty then "has no live account"
-                   else s"has sent nothing for ${seatAgeMs / 1000L}s > ${seatStaleMs / 1000L}s") +
+                   else s"has sent nothing for ${seatAgeMs / 1000L}s > ${vacantMs / 1000L}s" +
+                     (if identityKnown then " — identity-known seat, background-suspend grace window"
+                      else " — identity-less seat, stale window")) +
                   "); no prompt, no blocking card",
                 key,
                 prevOwner
@@ -697,11 +791,13 @@ final class ConsoleTakeover(
                     prevOwner
                   )
                 else
-                  sendTo(connId, ConsoleTakeover.takeoverFrame(now)) *> logWith(
-                    s"console-takeover: ${label(key)} reconnected as non-owner — " +
-                      s"superseded notice sent to its connection (owner ${label(prevOwner)} untouched)",
-                    key,
-                    prevOwner
+                  takeoverFrameFor(key, prevOwner, now).flatMap(f =>
+                    sendTo(connId, f) *> logWith(
+                      s"console-takeover: ${label(key)} reconnected as non-owner — " +
+                        s"superseded notice sent to its connection (owner ${label(prevOwner)} untouched)",
+                      key,
+                      prevOwner
+                    )
                   )
               }
             else
@@ -728,10 +824,12 @@ final class ConsoleTakeover(
                     n <- nowMs()
                     _ <- claim(key)
                     _ <- if prev.exists(!_.automated) then updatePending(_ + (prevOwner -> n)) else IO.unit
-                    _ <- prevConns.traverse_(cid => sendTo(cid, ConsoleTakeover.takeoverFrame(n)))
+                    frame <- takeoverFrameFor(key, prevOwner, n)
+                    _ <- prevConns.traverse_(cid => sendTo(cid, frame))
                     _ <- logWith(
                       s"console-takeover: ${label(key)} took over from ${label(prevOwner)} — " +
                         s"takeover pushed to ${prevConns.size} known conn(s); notice pending until ack" +
+                        s" (reason=${ConsoleTakeover.takeoverReason(me, prev)})" +
                         (if prevConns.isEmpty then " (no conn now: replayed on its next connect)" else ""),
                       key,
                       prevOwner
@@ -752,7 +850,9 @@ final class ConsoleTakeover(
                   //    否则真人永远收不到 seats，只剩自愈提示循环）。
                   // ③ 活座位自愈提示：旧主仍健康 ⇒ owner 不动，向加入者推一条
                   //    consoleRecovery（刷新/升级缓存的可见出路），绝不静默。
-                  if ConsoleTakeover.incumbentDead(prev, now, activityTtlMs) then
+                  // 判死窗与座位空出窗同源（座位误判批 2026-12-06）：身份可证的座位在挂起
+                  // 宽限窗内不算死——否则「切后台两分钟」的加入者会把还活着的手机端判成死座位。
+                  if ConsoleTakeover.incumbentDead(prev, now, liveTtlMs) then
                     claim(key) *> logWith(
                       s"console-takeover: ${label(key)} claimed console control from a dead seat " +
                         s"(${label(prevOwner)} has no live console: conns=${prev.map(_.conns.size).getOrElse(0)}, " +
@@ -942,9 +1042,14 @@ final class ConsoleTakeover(
         case (Some(p), Some(inst)) if !inst.automated => updatePending(_ + (p -> now))
         case (Some(p), None) => updatePending(_ + (p -> now))
         case _ => IO.unit
+      // 文案理由按身份判据取（座位误判批 2026-12-06）：可证另一个 clientId 才是「另一台设备」。
+      mine <- instancesRef.get.map(_.get(key))
+      frame <- prevOwner.flatTraverse(p => takeoverFrameFor(key, p, now).map(Some(_)))
+      // 同 clientId 的连接不是「被顶下」的一方（座位没易主）——不推判定卡。
       _ <- prevInst
         .filterNot(_.automated)
-        .traverse_(p => p.conns.toList.sorted.traverse_(cid => sendTo(cid, ConsoleTakeover.takeoverFrame(now))))
+        .filterNot(p => ConsoleTakeover.sameClientId(mine, Some(p)))
+        .traverse_(p => p.conns.toList.sorted.traverse_(cid => frame.traverse_(f => sendTo(cid, f))))
     yield prevInst.filterNot(_.automated).map(_.conns.size).getOrElse(0)
 
   /**
@@ -1017,16 +1122,23 @@ object ConsoleTakeover:
    * 连接身份声明（握手腿/在带声明腿同一形态）：clientId + 端指纹素材 + 来源 IP +
    * 自动化声明。`automatedDeclared` 由客户端 `navigator.webdriver` 上报（批 C），
    * `ua` 侧另有兜底判据（headless UA）——两条任一命中即自动化端。
+   *
+   * `hiddenMs`（座位误判批 2026-12-06）：客户端回前台时申报的**后台挂起时长**。
+   * > 0 = 这一帧是「续租申报」而不是一次普通接入：它把「这段入站静默」归因为
+   * 「手机切后台被系统挂起」（hidden 期本页一个 ping 都不发，见 ws.js HB 腿），
+   * 而不是「持有者走了」。见 [[ConsoleTakeover]] 的 settleResume。
    */
   final case class ClientMeta(
     clientId: Option[String] = None,
     ua: Option[String] = None,
     ip: Option[String] = None,
-    automatedDeclared: Boolean = false
+    automatedDeclared: Boolean = false,
+    hiddenMs: Long = 0L
   ):
     def endprint: Option[String] = ConsoleTakeover.endprintOf(ua)
     def uaClass: String = ConsoleTakeover.uaClass(ua)
     def automated: Boolean = automatedDeclared || ConsoleTakeover.uaLooksAutomated(ua)
+    def resuming: Boolean = hiddenMs > 0L
 
   /** 实例账的字段合并核（入账/迁移单源）：身份以最近一次入账为准，连接集只增。 */
   def merged(prev: Instance, sessionId: String, meta: ClientMeta, added: Set[String], now: Long): Instance =
@@ -1074,6 +1186,27 @@ object ConsoleTakeover:
   val SeatStaleMs: Long = 90L * 1000L
 
   /**
+   * **后台挂起宽限窗**（座位误判批 2026-12-06，作者报障「手机切后台再回来就要求重新接管，
+   * 我没有在其他设备上接管」）。
+   *
+   * 事实依据：手机浏览器切到后台/被系统挂起时，本页 `visibilitychange=hidden` ⇒ 心跳整拍
+   * 跳过（`web/js/ws.js` HB 腿），移动浏览器还会把定时器掐掉，socket 也可能被直接杀掉。
+   * 由此「入站帧静默」在手机上**不是**「持有者走了」的证据：实测 `stand.log`
+   * 2026-12-06 08:49:06 `seat takeover: stale=116s … has sent nothing for 116s > 90s` 就是
+   * 一次普通的「切到其他 app 两分钟」。90s 的强制残龄对后台页必然误判。
+   *
+   * 故：**身份可证**（有 clientId）的座位只认两条空出判据——①账上已无该实例；②静默超过
+   * 本窗。取值 10 分钟 = [[ConsoleTakeover.StaleTtlMs]]（陈旧账清扫窗）同量级：账还在，
+   * 就当它「可能只是挂着」。身份不可证的老缓存页仍走 90s（[[SeatStaleMs]]），那种静默
+   * 无法归因为挂起，且它的回归本来就走 Undecidable 腿。
+   *
+   * 反向红线（负控，不许「一律不弹卡」糊过去）：座位归属以「是否存在另一个 clientId
+   * 实际持有」为准——真接管走 [[ConsoleTakeover.Verdict.Conflict]] 身份判据，与本窗无关，
+   * 仍照旧弹卡（文案带 `reason=other-device`）。
+   */
+  val SeatSuspendGraceMs: Long = 10L * 60L * 1000L
+
+  /**
    * 「座位已经空出、必须无条件接管」（座位自愈批 2026-12-05，[[ConsoleTakeover.settle]]
    * 的第一条腿）：账上已无该 owner 的实例（账被清扫/迁移走了）⇒ 空；或最后入站帧距今
    * 超过 `staleMs` ⇒ 空。落在窗外即**无条件即位**，不询问、不弹卡、不需要人点刷新。
@@ -1090,6 +1223,19 @@ object ConsoleTakeover:
   def provablyAnother(mine: Option[Instance], prev: Option[Instance]): Boolean =
     (mine.flatMap(_.clientId), prev.flatMap(_.clientId)) match
       case (Some(a), Some(b)) => a != b
+      case _ => false
+
+  /**
+   * 「就是同一个端」（座位误判批 2026-12-06）：两侧 clientId 都在场且相同 ⇒ 这是同一个
+   * 浏览器的两次入账（迁移中间态 / 上一跳残留），座位**没有易主**。
+   *
+   * 座位是否丢失的唯一权威判据是「是否存在**另一个** clientId 实际持有」
+   * （[[ConsoleTakeover.provablyAnother]] 的补集），不是入站帧静默——静默跑不赢
+   * 手机后台挂起（[[ConsoleTakeover.SeatSuspendGraceMs]]）。
+   */
+  def sameClientId(mine: Option[Instance], prev: Option[Instance]): Boolean =
+    (mine.flatMap(_.clientId), prev.flatMap(_.clientId)) match
+      case (Some(a), Some(b)) => a == b
       case _ => false
 
   /**
@@ -1254,8 +1400,48 @@ object ConsoleTakeover:
     val bare = if holder.startsWith("c:") then holder.drop(2) else holder
     bare.take(8)
 
-  /** 服务端→旧实例的接管帧（无 sessionId：前端 GLOBAL 路由，不抢 activeView）。 */
-  def takeoverFrame(atMs: Long): Json = Json.obj("type" -> "takeover".asJson, "at" -> atMs.asJson)
+  /**
+   * 服务端→旧实例的接管帧（无 sessionId：前端 GLOBAL 路由，不抢 activeView）。
+   *
+   * `reason`（座位误判批 2026-12-06，作者令「弹卡文案必须区分两种情形，不许共用一句」）：
+   *   [[TakeoverReasonOtherDevice]] ⇒ 可证**另一台设备**确实接管（两侧 clientId 都在场且不同，
+   *     即 [[ConsoleTakeover.provablyAnother]] 为真）；`otherUa` 给出对方的端类读数（可能为 "-"）。
+   *   [[TakeoverReasonInterrupted]]  ⇒ 无法证明另有设备（自己上一跳的残留 / 门户腿丢了身份）
+   *     ⇒ 前端只说「连接中断期间让出了座位」，绝不指控一台并不存在的设备。
+   *   缺省空串 ⇒ 老前端原句兜底（零漂移）。
+   */
+  def takeoverFrame(
+    atMs: Long,
+    reason: String = "",
+    otherUa: String = ""
+  ): Json =
+    val base = Json.obj("type" -> "takeover".asJson, "at" -> atMs.asJson)
+    if reason.isEmpty then base
+    else base.deepMerge(Json.obj("reason" -> reason.asJson, "otherUa" -> otherUa.asJson))
+
+  /**
+   * 服务端→**本键**的接管卡定向收回帧（座位误判批 2026-12-06）：回前台按同一 clientId
+   * 续租成功 ⇒ 那张断言「已被挤掉」的卡当场撤掉（零弹卡、零整页刷新）。`at` 与当初
+   * `takeover` 帧的 `at` 相等，前端据此只收自己那张。
+   */
+  def takeoverClearFrame(atMs: Long): Json =
+    Json.obj("type" -> TakeoverClearFrameType.asJson, "at" -> atMs.asJson)
+
+  /** 接管卡收回帧型（前端 `ws.js` GLOBAL 白名单 + `takeoverModal.js` 消费点同源比较点）。 */
+  val TakeoverClearFrameType: String = "takeoverClear"
+
+  /** 可证另一台设备接管（文案腿 ①）。 */
+  val TakeoverReasonOtherDevice: String = "other-device"
+
+  /** 无法证明另有设备（文案腿 ②）。 */
+  val TakeoverReasonInterrupted: String = "interrupted"
+
+  /**
+   * 帧文案理由：可证另一个 clientId 持有 ⇒ other-device；否则 interrupted。
+   * 两腿共用此单源，禁各自字符串比较。
+   */
+  def takeoverReason(mine: Option[Instance], prev: Option[Instance]): String =
+    if provablyAnother(mine, prev) then TakeoverReasonOtherDevice else TakeoverReasonInterrupted
 
   /** 补推账落盘编码：`{ "<holderKey>": <at ms>, … }`。 */
   def encodePending(m: Map[String, Long]): String =
@@ -1284,7 +1470,7 @@ object ConsoleTakeover:
    * 集中一处，禁各调用点自列（第二份判据 = 漂移源）。
    */
   private val GatePassTypes: Set[String] =
-    Set("takeover", "takeoverResult", "consoleRecovery", RecoveryClearFrameType)
+    Set("takeover", "takeoverResult", "consoleRecovery", RecoveryClearFrameType, TakeoverClearFrameType)
 
   /** 帧是否属于接管协议（廉价 parse + type 比对；非 JSON/异型 ⇒ false）。 */
   def isProtocolFrame(text: String): Boolean =
@@ -1363,5 +1549,19 @@ object ConsoleTakeover:
       .toOption
       .flatMap(_.hcursor.downField("automated").as[Boolean].toOption)
       .getOrElse(false)
+
+  /**
+   * 声明帧的**后台挂起时长**（座位误判批 2026-12-06，客户端腿）：`{"hiddenMs":ms}` =
+   * 本页从 hidden 回到 visible 后申报的实测后台时长（`Date.now()` 差值，客户端算）。
+   * 坏体/缺席/负数 ⇒ 0（0 = 不是续租申报，走普通接入路径）。上限 24h：防呆值只挡
+   * 明显的坏体（如把秒当毫秒），正常挂起再长也不该被当异常。
+   */
+  def declaredHiddenMs(text: String): Long =
+    io.circe.parser
+      .parse(text)
+      .toOption
+      .flatMap(_.hcursor.downField("hiddenMs").as[Long].toOption)
+      .map(ms => math.max(0L, math.min(ms, 24L * 60L * 60L * 1000L)))
+      .getOrElse(0L)
 
 end ConsoleTakeover

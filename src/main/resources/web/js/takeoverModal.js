@@ -84,14 +84,63 @@ function setTakeoverError(msg) {
   }
 }
 
+/** 被踢面已上屏的那张卡的 `at`（服务端定向收回时按它比对；0 = 非服务端帧驱动）。 */
+let takeoverShownAt = 0;
+
+/**
+ * 文案选择（座位误判批 2026-12-06，作者令「弹卡文案要能区分两种情形，不许共用一句」）：
+ *   reason='other-device' ⇒ **另一台设备**确实接管了（服务端侧可证：两侧 clientId 都在场
+ *     且不同）——带上接管时刻，能带端类（手机/电脑）时一并说清「是谁」；
+ *   reason='interrupted' ⇒ 服务端**无法**证明另有设备（身份不可证 / 自己上一跳残留）⇒
+ *     只说「连接中断期间让出了座位」，绝不指控一台并不存在的设备；
+ *   缺席（老引擎帧）⇒ 原句逐字不动（零漂移）。
+ */
+function takeoverMsgFor(msg) {
+  const at = msg && typeof msg.at === 'number' ? msg.at : 0;
+  const time = at ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  if (msg && msg.reason === 'other-device') {
+    const device = deviceWordFor(msg.otherUa);
+    if (device) return t('takeover.msgOther', { device, time: time || '—' });
+    return t('takeover.msgOtherPlain', { time: time || '—' });
+  }
+  if (msg && msg.reason === 'interrupted') return t('takeover.msgInterrupted');
+  return t('takeover.msg');
+}
+
+/** 服务端 `otherUa`（UA 类读数：iphone/android/…）⇒ 人话端类（判不出 ⇒ 空串，不猜）。 */
+function deviceWordFor(uaClass) {
+  if (!uaClass || uaClass === '-') return '';
+  if (/iphone|ipad|android|mobile/.test(String(uaClass))) return t('takeover.deviceMobile');
+  return t('takeover.deviceDesktop');
+}
+
+/**
+ * 提示回收（座位误判批 2026-12-06）：服务端已证实「座位仍在本键手里」（回前台按同一
+ * clientId 续租成功 / 静默归因为后台挂起）⇒ 那张「已被挤掉、要重新接管」的卡当场撤掉。
+ * 只收自己那张（`at` 相等），零整页刷新——用户直接继续用。
+ */
+function hideTakeoverNotice(msg) {
+  const box = boxEl();
+  if (!box || box.style.display === 'none' || box.style.display === '') return;
+  if (recoveryMode) return; // 自愈卡走 consoleRecoveryClear，不在本函数职权内
+  if (!takeoverShownAt) return; // 非服务端帧驱动的卡（canvas 夺权等）：不归本帧收回
+  if (msg && typeof msg.at === 'number' && msg.at !== takeoverShownAt) return;
+  takeoverShownAt = 0;
+  state.consoleSuperseded = false;
+  hide();
+}
+
 /** 被踢面（superseded）：强制二选一。幂等——重连补推/多连接同帧不叠弹。 */
-function show() {
+function show(msg) {
   const box = boxEl();
   if (!box) return; // 极旧入口无本盒：静默降级为现行为（无模态、连接照常）
   state.consoleSuperseded = true;
   // 座位自愈批：被顶出卡一旦上屏，就是「不可自动收回」的裁决面（互斥权真被让出），
   // 不能被随后到达的 consoleRecoveryClear 误收——故此处先摘掉自愈态。
   recoveryMode = false;
+  // 座位误判批（2026-12-06）：本卡可被服务端**定向收回**（takeoverClear）——那时
+  // 服务端已证实座位仍是本键的（后台挂起，不是被挤掉），见 hideTakeoverNotice。
+  takeoverShownAt = (msg && typeof msg.at === 'number') ? msg.at : 0;
   setRetakeLoading(false);
   setTakeoverError(null);
   // 既有模态族同拍：一次只亮一个盒（showConfirm/showConflict 同款互斥）。
@@ -100,7 +149,7 @@ function show() {
     if (el) el.style.display = 'none';
   }
   document.getElementById('takeover-title').textContent = t('takeover.title');
-  document.getElementById('takeover-msg').textContent = t('takeover.msg');
+  document.getElementById('takeover-msg').textContent = takeoverMsgFor(msg);
   const exitBtn = document.getElementById('takeover-exit');
   const retakeBtn = document.getElementById('takeover-retake');
   exitBtn.textContent = t('takeover.exit');
@@ -237,11 +286,14 @@ export function takeoverExit() {
 // 不变，!ok ⇒ 与 HTTP 腿同一失败收口（不静默）。
 
 onMessage('takeover', (msg) => {
-  show();
+  show(msg);
   // 补推账确认（2026-11-21）：卡已渲染 ⇒ 回 at，服务端据此清掉未确认通知；
   // 离线时 sendWs 入队，重连后随 identify 送达（同 at 幂等）。
   if (msg && typeof msg.at === 'number') sendWs({ type: 'takeoverAck', at: msg.at });
 });
+
+// 座位误判批（2026-12-06）：接管卡的**定向收回**（服务端已证实座位没丢）。
+onMessage('takeoverClear', hideTakeoverNotice);
 
 onMessage('takeoverResult', (msg) => {
   if (msg && msg.ok) {
