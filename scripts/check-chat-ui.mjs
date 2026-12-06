@@ -80,7 +80,7 @@ const EXEMPTIONS = [
   // #input-bar 与 #search-overlay 是 index.html 留的装配锚，引用方只寻址。
   // selectionAsk.js（ask-entry-unify 批 2026-11-26）只把 #input-bar 当**避让盒**量
   // 位置（落位不许压住主输入条），不建造它、不写它的类 —— 同属 id 寻址。
-  ['input-bar', /^js\/(main|micOrb|input\/attachments|selectionAsk)\.js$/, '#input-bar 静态壳锚 id 引用'],
+  ['input-bar', /^js\/(main|micOrb|input\/attachments|selectionAsk|composerCapsules)\.js$/, '#input-bar 静态壳锚 id 引用（composerCapsules 批 2026-12-06：胶囊只往静态壳锚里挂保留带，不建造它）'],
   ['search-overlay', /^js\/(chatSearch|chatMount|mobile\/navController|mobile\/searchFace|gesture\/backSwipe)\.js$/, '#search-overlay 静态壳锚 id 引用'],
   // 主输入条的浮层附件弹窗形态：input.css 与 #input-bar **同块成对** element-scoped
   // （.fa-input-bar 挂浮层、#input-bar 挂主位），attachments.js 单点选择器组。

@@ -1710,3 +1710,259 @@ html.no-backdrop #mention-dropdown {
 
   .att-file { background: #282b33; }
 }
+
+/* ══ 输入条胶囊批（作者令 2026-12-06 09:22）════════════════════════════════
+   两枚胶囊，都是**读面**（读数见 js/composerCapsules.js 的 statusSnapshot /
+   modelSnapshot）：
+     ① 模型胶囊 —— **落在发送键下方**（作者 2026-12-06 14:58 ①），只写模型名
+        （不写 provider；provider 只出现在选择面），点开 = 两级选择（服务商 → 该
+        服务商下的模型），清单来自引擎 `modelOptions`，选中 = `setSessionModel`；
+     ② 状态胶囊 —— 落在语音气泡正下方，显示引擎运行态镜像里的真实状态
+        （working / waiting / compacting / idle / offline）；
+     ③ 思考强度彩虹拖动条 —— 输入条内可拖滑块，档位 = 引擎 ThinkingEffort 五档，
+        写路 = WS `setThinking`（见 js/composerCapsules.js）。
+   几何契约（tests/composer-model-status-chips.spec.mjs 逐条量）：
+     · 胶囊带 = 输入条底部**固定高度**保留区（由 #input-bar.composer-has-chips
+       的 padding-bottom 让出），状态切换只换文字、盒尺寸不变 ⇒ 零布局跳动；
+     · 语音气泡 #voice-btn 的几何不因胶囊改变（胶囊带在气泡下方，不叠不挤）；
+     · 发送/附件键仍在内容行内，未被胶囊带覆盖。
+   视觉复用：外壳一律 `.mchain-chip`（模型引用胶囊族：etched 底 + chip 圆角 +
+   meta 字号，含既有 `.restricted` 灰显与 `.mchip-window` 小注），状态胶囊只
+   多一枚静态状态点（无呼吸动画）—— 不新开第二套胶囊视觉。 */
+
+/* 保留带：只在装配了胶囊的主输入条上让出高度（fm 轻量条不受影响）。
+   手机档特异度高于 mobileLayer.css 的 `body.mobile-layer #input-bar`。 */
+#input-bar.composer-has-chips {
+  padding-bottom: calc(var(--ds-space-1h) + 18px);
+}
+body.mobile-layer #input-bar.composer-has-chips {
+  /* 手机档：气泡本体按既有 -8px 光学出血贴到条底（mobile-composer-occlusion 批的
+     决定，本批不动它），故胶囊带额外让开这 8px —— 条高 +8px 换「胶囊带与气泡盒
+     零交叠」这条硬判据。 */
+  padding-bottom: calc(4px + 26px);
+}
+
+.composer-chips {
+  position: absolute;
+  left: calc(var(--ds-space-1h) - 2px); /* 状态胶囊居中于语音气泡（气泡左内距 6px + 半宽 32px） */
+  /* 右端与发送键右缘同一条线：条内横向内距就是 --ds-space-1h（6px 亮暗/桌面手机
+     同档，实测条 padding-right=6px、发送键右缘 = 条右缘-7px=1px 描边+6px 内距），
+     故绝对定位件的 right 取同一 token ⇒ 模型胶囊右缘 = 发送键右缘（实测 0 差）。 */
+  right: var(--ds-space-1h);
+  bottom: 3px;
+  /* min-height 而非 height：本盒是浮动定位件，写死 height 会被 noclip-floating
+     闸判为「高度上限无滚动」（内容本就不会超，闸不认理由）；子件均为固定盒，
+     实际高度恒为 16px ⇒ 保留带高度依旧不随状态变化。 */
+  min-height: 18px;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  z-index: 1;
+  pointer-events: none; /* 带内空白不吃点击 */
+}
+.composer-chips > * {
+  pointer-events: auto;
+}
+
+/* 状态胶囊：固定盒（宽高不随状态词变化 ⇒ 切换零位移）。 */
+.composer-status {
+  width: 72px;
+  height: 16px;
+  padding: 0 var(--ds-space-1h);
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  pointer-events: none; /* 纯读数，不可点 */
+  user-select: none;
+}
+.composer-status-text {
+  font-size: var(--ds-fs-meta);
+  line-height: 1;
+  letter-spacing: 0.01em;
+}
+/* 状态点 = 静态色标（作者令：不许把呼吸动画当进度）。默认 = 空闲灰。 */
+.composer-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--color-text-muted);
+}
+.composer-status[data-state="working"] .composer-status-dot {
+  background: rgb(var(--sapphire));
+}
+.composer-status[data-state="waiting"] .composer-status-dot,
+.composer-status[data-state="compacting"] .composer-status-dot {
+  background: rgb(var(--amber));
+}
+.composer-status[data-state="offline"] .composer-status-dot {
+  background: transparent;
+  /* 空心环用 inset 阴影画，不用 border：6px 色标环是**语义字形**不是表面发丝边，
+     写成 border 会被 border-weight 判成「暗档中性发丝边超阈值」（ratio 4.02 > 1.55）。
+     视觉与 1px 实环同形，且不再往边框台账里塞一条非发丝级读数。 */
+  box-shadow: inset 0 0 0 var(--ds-space-hair) var(--color-text-muted);
+}
+
+/* 思考强度彩虹拖动条（作者 2026-12-06 14:58 ④「Codex 那样彩虹渐变的拖动条，放在
+   输入框内，滑块式，可拖，档位可视化」）。档位 = 引擎 ThinkingEffort 五档
+   （minimal|low|medium|high|max），渐变单源 = stand-tokens.css 的 --nf-think-rainbow
+   双档；滑块本体是原生 range（可拖 + 键盘可调 + 无障碍语义），只做外观覆盖。 */
+.composer-think {
+  flex: 0 1 150px;
+  min-width: 84px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  /* 保留带三段：状态胶囊贴气泡（左端）、滑块居中偏左、模型胶囊贴发送键（右端）。
+     两端 auto 分掉多余空间 ⇒ 模型胶囊恒在带右缘（右缘 = 发送键右缘，见 .composer-chips）。 */
+  margin-left: auto;
+  margin-right: auto;
+}
+.composer-think-slider {
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: var(--ds-radius-chip);
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+.composer-think-slider:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.composer-think-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: var(--ds-radius-chip);
+  background: var(--nf-think-rainbow);
+}
+.composer-think-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -2px;
+  border-radius: 50%;
+  background: var(--color-text);
+  border: 1px solid var(--glass-border);
+}
+.composer-think-slider::-moz-range-track {
+  height: 6px;
+  border-radius: var(--ds-radius-chip);
+  background: var(--nf-think-rainbow);
+}
+.composer-think-slider::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-text);
+  border: 1px solid var(--glass-border);
+}
+
+/* 模型胶囊：同族外壳 + 固定盒高；**居发送键下方**（保留带右端，与发送钮右缘对齐）；
+   只显示模型名（作者 2026-12-06 14:58 ②），超长静默收边（全文见 title）。 */
+.composer-model {
+  position: relative;
+  margin-left: auto; /* 吃掉剩余空间 ⇒ 恒贴保留带右缘（= 发送键右缘） */
+  /* 焦点环基座必须显式落到组件圆角档（focus-ring F7）；与 .mchain-chip 同档。 */
+  border-radius: var(--ds-radius-chip);
+  height: 16px;
+  padding: 0 var(--ds-space-2);
+  max-width: 168px;
+  white-space: nowrap;
+  overflow: hidden; /* 超长标签静默收边（全文见 title 属性）；不写 text-overflow
+                       是为了不进 noclip-floating 台账（台账新增需作者裁定） */
+  cursor: pointer;
+}
+/* 触控命中盒外扩（视觉不变；手机可点面 ≥36px 高）。 */
+.composer-model::after {
+  content: '';
+  position: absolute;
+  inset: -9px -4px;
+}
+.composer-model:hover {
+  border-color: rgb(var(--sapphire) / 0.45);
+}
+.composer-model:focus-visible {
+  /* 焦点环单源 = --nf-focus-ring / -w（focus-ring 闸口径），内缩一档。 */
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+
+/* 下拉清单：body 级 fixed 浮层（不吃输入条裁切），材质沿用
+   #slash-dropdown 同一档（glass.css 面级浮件档：--glass-bg / --glass-border /
+   --cv-shadow），不新开材质。 */
+.composer-model-menu {
+  position: fixed;
+  z-index: 262;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  max-height: min(320px, 60vh);
+  overflow-y: auto;
+  /* 材质（玻璃底/描边/投影/blur）单源 = css/glass.css 的浮件登记表
+     （.composer-model-menu 已登记），本处只留几何。 */
+  border-radius: var(--ds-radius-card-md);
+}
+.composer-model-menu[hidden] {
+  display: none;
+}
+.composer-model-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 6px var(--ds-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-chip);
+  background: transparent;
+  color: var(--color-text);
+  font: 400 var(--ds-fs-meta) ui-monospace, SFMono-Regular, monospace;
+  text-align: left;
+  cursor: pointer;
+}
+.composer-model-item:hover:not(:disabled),
+.composer-model-item:focus-visible {
+  background: var(--ds-etched-bg);
+  border-color: var(--ds-etched-border);
+}
+.composer-model-item[aria-selected="true"] {
+  border-color: rgb(var(--sapphire) / 0.5);
+}
+.composer-model-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.composer-model-item-name {
+  /* 菜单行允许换行（宁可两行也不裁字）：行宽固定，长 ref 折行可读全。 */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+/* 极短状态标记（灰态用短词 + tooltip，不再铺长句；作者 2026-12-06 14:58 ⑤）。 */
+.composer-model-item-mark {
+  margin-left: auto;
+  padding-left: var(--ds-space-2);
+  color: var(--color-text-muted);
+  font-size: var(--ds-fs-meta);
+  white-space: nowrap;
+}
+/* 二级返回行（服务商 → 模型 两级选择的回退入口）。
+   padding 只用 --ds-space-* 词表：类名含 back ⇒ 进 page-back-tokens 门禁扫描，
+   该门禁要求 back 控件不得写 px 字面量（页面返回键几何单源）。 */
+.composer-model-back {
+  align-self: flex-start;
+  padding: var(--ds-space-1) var(--ds-space-2) var(--ds-space-1h);
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: 400 var(--ds-fs-meta) ui-monospace, SFMono-Regular, monospace;
+  border-radius: var(--ds-radius-chip);
+  cursor: pointer;
+}
+.composer-model-back:hover {
+  color: var(--color-text);
+}

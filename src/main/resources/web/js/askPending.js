@@ -355,6 +355,17 @@ export function pendingSnapshotFailed() {
 
 export function pendingAskCount() { return pending.size; }
 
+/** 本会话还有多少张未作答的确认卡（输入条状态胶囊批 2026-12-06：状态胶囊只读
+ *  这一份权威镜像，不各自数对话面的 DOM 卡）。 */
+export function pendingAskCountForSession(sessionId) {
+  if (!sessionId) return 0;
+  let n = 0;
+  for (const entry of pending.values()) {
+    if (entry && entry.sessionId === sessionId) n++;
+  }
+  return n;
+}
+
 // ---------- 溢出转待办：判据单点（本批） ----------
 //
 // 全部判据只在这里定义一次：`askPlacement` 是唯一「这张卡在对话面还是已转入待办」
