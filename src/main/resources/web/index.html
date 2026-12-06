@@ -967,6 +967,27 @@
            question: source · summary, click = scroll to card + highlight) -->
       <div id="ask-pending-bar" class="hidden" role="list" aria-live="polite"></div>
       <div id="notification-banner"></div>
+      <!-- 手机端控制台顶栏入口行（手机控制台入口启用批 2026-12-06，作者报障
+           08:3x 逐字「联系人 好友 项目 后台智能体 是不是还是对手机端隐藏了
+           反正我现在在手机端看不到 要启用」）。桌面这四颗入口在手机层整块退场
+           （活动条 #activity-bar / 顶栏右簇 #bgagent-indicator 都是
+           display:none），项目与后台智能体在工作台的入口行又被设备分级档
+           （css/split.css「P2 设备分级隐藏」）整行隐藏 ⇒ 手机端零可达入口。
+           本行 = 手机层专属顶带行：桌面 display:none、手机层立起
+           （css/mobileLayer.css「控制台顶栏入口行」块）。结构静态在此（不改
+           桌面结构、不新建动态 DOM），手机层激活只绑行为与文案
+           （js/mobile/navController.js wireConsoleEntries）。
+           并排按钮 = 既有共享组件 .ds-btn-row.ds-btn-row--icon（check-button-row
+           BR4 规定的新代码唯一合法形态）；钮径吃该组件自己的 --cv-size-circle
+           钩子（mobileLayer.css 把它绑到顶缘双钮同档 --band-d=48，命中 48×48），
+           不新造尺寸。末位 .mf-entry-note = toast 桥缺席时的可见失败反馈位。 -->
+      <div id="mobile-console-entries" class="ds-btn-row ds-btn-row--icon" role="toolbar" aria-label="控制台入口">
+        <button type="button" class="ds-btn-row__item ds-btn-row__item--icon" data-console-entry="contacts" title="联系人" aria-label="联系人"><i data-lucide="contact-round"></i></button>
+        <button type="button" class="ds-btn-row__item ds-btn-row__item--icon" data-console-entry="friends" title="好友" aria-label="好友"><i data-lucide="message-circle"></i></button>
+        <button type="button" class="ds-btn-row__item ds-btn-row__item--icon" data-console-entry="projects" title="项目" aria-label="项目"><i data-lucide="folder-kanban"></i></button>
+        <button type="button" class="ds-btn-row__item ds-btn-row__item--icon" data-console-entry="bgagents" title="后台智能体" aria-label="后台智能体"><i data-lucide="square-terminal"></i></button>
+        <span class="mf-entry-note" role="status" aria-live="polite" hidden></span>
+      </div>
     </div>
     <!-- daemonpanel Phase A: daemon config-panel overlay. BODY-LEVEL on purpose
          — #daemon-panel is an `overflow:hidden` + backdrop-filter container, and
