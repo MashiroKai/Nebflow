@@ -573,7 +573,7 @@ const RE_TODO_RESTORE = /TODOBLOCK(\d+)END/g;
 // 畸形/超长/空名 = 不匹配 = 原样字面透传（零解析豁免、零崩溃面）；占位符恢复与
 // MATHBLOCK 同构（marked 前提取、marked 后恢复；提取只在非代码段——RE_CODE_SPLIT
 // 奇偶分段内做，围栏/行内代码里的牌是代码内容，保持字面）。
-const RE_MSG_TOKEN_NAMED = /^\{\{msg:([0-9a-f]{8})-(\d{6})\|([^{}\n|]{1,40})\}\}$/;
+const RE_MSG_TOKEN_NAMED = /^\{\{msg:([0-9a-f]{8})-(\d{6})\\?\|([^{}\n|]{1,40})\}\}$/;
 const RE_MSG_TOKEN_BARE = /^\{\{msg:([0-9a-f]{8})-(\d{6})\}\}$/;
 const RE_MSG_TOKEN_ANY = /\{\{msg(?::(?:[^{}]|\{[^{}]*\})*|\|[^{}\n]*)\}\}/g;
 // chatmeta 批（2026-12-01 作者令）：投递面兜底残牌标记——发送方把引擎投递腿的
@@ -591,7 +591,7 @@ const RE_MSGTOKEN_RESTORE = /MSGTOKENBLOCK(\d+)END/g;
 // 渲染/交互单点 = js/chat/delegateRefCard.js（文档级委托，innerHTML 重建不掉 listener）。
 // 🔴 畸形（空 id / 非法字符 / 空名）⇒ 字面透传（与 msg 牌 Plain 判据同纪律，零噪声）；
 // 合法牌面即便指向已清理的记录也**先出牌**，点开时由引擎 404 落显式「引用未能解析」。
-const RE_DELEGATE_REF_NAMED = /^\{\{delegate:([a-zA-Z0-9._-]{1,128})\|([^{}\n|]{1,40})\}\}$/;
+const RE_DELEGATE_REF_NAMED = /^\{\{delegate:([a-zA-Z0-9._-]{1,128})\\?\|([^{}\n|]{1,40})\}\}$/;
 const RE_DELEGATE_REF_BARE = /^\{\{delegate:([a-zA-Z0-9._-]{1,128})\}\}$/;
 const RE_DELEGATE_REF_ANY = /\{\{delegate:[^{}\n]*\}\}/g;
 const RE_IMG_TAG = /<img\b(?![^>]*\bclass=)/g;
@@ -1017,7 +1017,7 @@ function protectMsgTokens(seg, store) {
   return seg.replace(RE_MSG_TOKEN_ANY, (m) => {
     const exact = RE_MSG_TOKEN_NAMED.exec(m);
     if (exact) {
-      store.push({ token: m, name: exact[3] });
+      store.push({ token: `{{msg:${exact[1]}-${exact[2]}|${exact[3]}}}`, name: exact[3] });
       return `MSGTOKENBLOCK${store.length - 1}END`;
     }
     if (RE_MSG_TOKEN_BARE.test(m)) return m;
@@ -1051,7 +1051,7 @@ function protectDelegateRefs(seg, store) {
     if (!id) return m; // 畸形 ⇒ 字面透传（零噪声）
     store.push({
       kind: 'delegate',
-      token: m,
+      token: named ? `{{delegate:${id}|${named[2]}}}` : m,
       id,
       name: named ? named[2] : defaultDelegateRefName(id),
     });
