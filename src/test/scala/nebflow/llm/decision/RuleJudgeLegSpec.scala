@@ -239,3 +239,28 @@ class RuleJudgeLegSpec extends FunSuite:
       "unbalanced quotes still refused"
     )
   }
+
+  test("kernel call uses small-LLM candidate source and compact maxTokens budget (<= 128)") {
+    var captured: Option[LlmKernel.KernelCall] = None
+    val l = new RuleJudgeLeg(
+      call =>
+        captured = Some(call)
+        IO.pure(Some(LlmKernel.KernelReply("""{"decision":"deny","reason":"opaque"}""", None, "p", "m")))
+      ,
+      5000,
+      TrieMap.empty
+    )
+    val writeReview = RuleJudgeLeg.Review(
+      gate = "AgentInstructionWriteGate",
+      userIntent = "update notes",
+      toolName = "Bash",
+      toolInput = """bash -c "echo ${VAR} > AGENTS.md"""",
+      concern = "heuristic write-target match on protected file (AGENTS.md); command shape is opaque"
+    )
+    assertEquals(l.judge(writeReview).unsafeRunSync(), RuleJudgeLeg.Deny("opaque"))
+    val call = captured.getOrElse(fail("KernelCall was not captured"))
+    assertEquals(call.source, LlmKernel.CandidateSource.SmallLlmModel)
+    assertEquals(call.site, nebflow.llm.kernel.KernelCallSites.RuleJudge)
+    assertEquals(call.maxTokensOverride, Some(RuleJudgeLeg.JudgeMaxTokens))
+    assert(RuleJudgeLeg.JudgeMaxTokens <= 128, s"JudgeMaxTokens=${RuleJudgeLeg.JudgeMaxTokens} must be <= 128")
+  }
