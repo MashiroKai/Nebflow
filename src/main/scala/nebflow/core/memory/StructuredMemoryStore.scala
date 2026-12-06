@@ -79,7 +79,7 @@ object StructuredMemoryStore:
   private val logger = NebflowLogger.forName("nebflow.core.memory.structured")
 
   /** 库 schema 版本（`meta.schema_version`；对齐 search-index / delegate-index 纪律）。 */
-  val SchemaVersion: Int = 1
+  val SchemaVersion: Int = 2
 
   val DirName: String = "structured-memory"
   val DbName: String = "structured-memory.db"
@@ -158,6 +158,112 @@ object StructuredMemoryStore:
   )
 
   final case class FamilyCount(family: String, current: Int, superseded: Int, versions: Int)
+
+  /** 阶段二：先翻后写关系（§2.5）。 */
+  enum Relation(val wire: String):
+    case New extends Relation("new")
+    case Confirms extends Relation("confirms")
+    case Supersedes extends Relation("supersedes")
+    case Refines extends Relation("refines")
+
+  object Relation:
+    def parse(wire: String): Option[Relation] = values.find(_.wire == wire)
+
+  /** 阶段二：任务/决策演化事件类型（§2.2）。 */
+  enum EventType(val wire: String):
+    case PhaseChange extends EventType("phase_change")
+    case DecisionMade extends EventType("decision_made")
+    case BlockerCleared extends EventType("blocker_cleared")
+
+  object EventType:
+    def parse(wire: String): Option[EventType] = values.find(_.wire == wire)
+
+  final case class CommitFact(
+    entry: Entry,
+    relation: Relation = Relation.New,
+    targetFactId: Option[Long] = None
+  )
+
+  final case class EvolutionEventEntry(
+    targetId: String,
+    eventType: EventType,
+    summary: String,
+    ts: Long,
+    sourceMsgId: String,
+    sessionId: Option[String] = None
+  )
+
+  final case class EvolutionEvent(
+    eventId: Long,
+    targetId: String,
+    eventType: EventType,
+    summary: String,
+    ts: Long,
+    sourceMsgId: String,
+    sessionId: Option[String],
+    windowKey: String,
+    appliedAt: Long
+  )
+
+  final case class UnlinkedMentionEntry(
+    mentionText: String,
+    ts: Long,
+    sourceMsgId: String,
+    reason: String,
+    sessionId: Option[String] = None
+  )
+
+  final case class UnlinkedMention(
+    mentionId: Long,
+    mentionText: String,
+    ts: Long,
+    sourceMsgId: String,
+    sessionId: Option[String],
+    reason: String,
+    status: String,
+    windowKey: String,
+    appliedAt: Long
+  )
+
+  final case class ProposedCaseEntry(
+    trigger: String,
+    source: String,
+    reason: String
+  )
+
+  final case class ProposedCase(
+    caseId: Long,
+    trigger: String,
+    source: String,
+    reason: String,
+    status: String,
+    windowKey: String,
+    appliedAt: Long
+  )
+
+  final case class CommitBatch(
+    facts: List[CommitFact] = Nil,
+    evolutionEvents: List[EvolutionEventEntry] = Nil,
+    unlinkedMentions: List[UnlinkedMentionEntry] = Nil,
+    proposedCases: List[ProposedCaseEntry] = Nil,
+    lastExtractedTs: Option[Long] = None,
+    lastMsgId: Option[String] = None
+  )
+
+  final case class CommitReport(
+    windowKey: String,
+    outcome: Outcome,
+    insertedFacts: Int,
+    confirmedFacts: Int,
+    supersededFacts: Int,
+    insertedEvents: Int,
+    insertedUnlinked: Int,
+    insertedProposed: Int,
+    skippedDuplicateEntries: Int,
+    appliedAt: Long
+  )
+
+  final case class SearchHit(fact: Fact, stale: Boolean)
 
   final case class Volume(
     dbPath: String,
@@ -364,6 +470,492 @@ object StructuredMemoryStore:
       "SELECT " + FactColumns + " FROM facts WHERE observed_at>=? AND observed_at<? " + cond +
         " ORDER BY observed_at ASC, version_id ASC LIMIT ?",
       Seq(fromMs, toMs, limit.max(1).toLong)
+    )
+
+  /** 阶段二单一写入口：在同一事务中提交事实（含 new/confirms/supersedes/refines）、演化事件、unlinked 提及、case 提议与水位线。 */
+  def commitBatch(dataRoot: os.Path, windowKey: String, batch: CommitBatch): CommitReport =
+    val key = checkedWindowKey(windowKey)
+    val now = System.currentTimeMillis()
+    val incomingHash = batchHashOfCommitBatch(batch)
+    writeConn(dataRoot) { conn =>
+      beginImmediate(conn)
+      try
+        val report = writeCommitBatch(conn, key, incomingHash, batch, now)
+        exec(conn, "COMMIT")
+        report
+      catch
+        case t: Throwable =>
+          try exec(conn, "ROLLBACK")
+          catch case _: Throwable => ()
+          throw t
+    }
+  end commitBatch
+
+  private def writeCommitBatch(
+    conn: Connection,
+    windowKey: String,
+    incomingHash: String,
+    batch: CommitBatch,
+    now: Long
+  ): CommitReport =
+    readWindow(conn, windowKey) match
+      case Some(w) =>
+        if w._1 != incomingHash then
+          logger.warnSync(
+            s"[structured-memory] window conflict: $windowKey (stored=${w._1.take(12)} incoming=${incomingHash.take(12)})"
+          )
+          throw StructuredMemoryError(
+            s"window '$windowKey' already applied with a different batch (stored=${w._1.take(12)}, incoming=${incomingHash.take(12)})"
+          )
+        CommitReport(windowKey, Outcome.Replayed, 0, 0, 0, 0, 0, 0, 0, w._2)
+      case None =>
+        execUpdate(
+          conn,
+          "INSERT INTO extraction_windows(window_key, batch_hash, entry_count, applied_at) VALUES(?,?,?,?)",
+          Seq(windowKey, "", 0L, now)
+        )
+        var insertedFacts = 0
+        var confirmedFacts = 0
+        var supersededFacts = 0
+        var skipped = 0
+
+        batch.facts.zipWithIndex.foreach { (cf, idx) =>
+          val normalized = normalize(idx, cf.entry)
+          cf.relation match
+            case Relation.Confirms =>
+              val tid = cf.targetFactId.getOrElse(
+                throw StructuredMemoryError(s"entry[$idx]: confirms requires targetFactId")
+              )
+              val updated = execUpdate(
+                conn,
+                "UPDATE facts SET observed_at=MAX(observed_at, ?), confidence=? WHERE version_id=? AND status='active'",
+                Seq(normalized.observedAt, normalized.confidence, tid)
+              )
+              if updated == 0 then
+                throw StructuredMemoryError(s"entry[$idx]: targetFactId=$tid not found or not active")
+              confirmedFacts += 1
+
+            case Relation.Supersedes | Relation.Refines =>
+              val tid = cf.targetFactId.getOrElse(
+                throw StructuredMemoryError(s"entry[$idx]: ${cf.relation.wire} requires targetFactId")
+              )
+              val idem = idempotencyKeyOf(normalized)
+              if findVersionByIdem(conn, idem).isDefined then skipped += 1
+              else
+                val targetExists = queryOne(conn, "SELECT version_id FROM facts WHERE version_id=?", Seq(tid))(rs =>
+                  rs.getLong(1)
+                )
+                if targetExists.isEmpty then
+                  throw StructuredMemoryError(s"entry[$idx]: targetFactId=$tid does not exist")
+                val logicalKey = logicalKeyOf(normalized)
+                val prevActive =
+                  queryOne(conn, "SELECT version_id FROM facts WHERE logical_key=? AND status='active'", Seq(logicalKey))(
+                    rs => rs.getLong(1)
+                  )
+                val nextVersion = maxVersionNo(conn, logicalKey) + 1
+                val idsToSupersede = (prevActive.toList :+ tid).distinct
+                idsToSupersede.foreach { sid =>
+                  val u = execUpdate(
+                    conn,
+                    "UPDATE facts SET status='superseded', superseded_at=? WHERE version_id=? AND status='active'",
+                    Seq(now, sid)
+                  )
+                  if u > 0 then supersededFacts += 1
+                }
+                val newId = insertVersion(conn, normalized, logicalKey, idem, windowKey, nextVersion, now)
+                idsToSupersede.foreach { sid =>
+                  execUpdate(conn, "UPDATE facts SET superseded_by=? WHERE version_id=? AND superseded_by IS NULL", Seq(newId, sid))
+                }
+                insertedFacts += 1
+
+            case Relation.New =>
+              val idem = idempotencyKeyOf(normalized)
+              if findVersionByIdem(conn, idem).isDefined then skipped += 1
+              else
+                val logicalKey = logicalKeyOf(normalized)
+                val prevActive =
+                  queryOne(conn, "SELECT version_id FROM facts WHERE logical_key=? AND status='active'", Seq(logicalKey))(
+                    rs => rs.getLong(1)
+                  )
+                val nextVersion = maxVersionNo(conn, logicalKey) + 1
+                prevActive.foreach { prevId =>
+                  execUpdate(
+                    conn,
+                    "UPDATE facts SET status='superseded', superseded_at=? WHERE version_id=?",
+                    Seq(now, prevId)
+                  )
+                  supersededFacts += 1
+                }
+                val newId = insertVersion(conn, normalized, logicalKey, idem, windowKey, nextVersion, now)
+                prevActive.foreach(prevId =>
+                  execUpdate(conn, "UPDATE facts SET superseded_by=? WHERE version_id=?", Seq(newId, prevId))
+                )
+                insertedFacts += 1
+        }
+
+        var insertedEvents = 0
+        batch.evolutionEvents.foreach { ev =>
+          execUpdate(
+            conn,
+            "INSERT INTO evolution_events(target_id, event_type, summary, ts, source_msg_id, session_id, window_key, applied_at) " +
+              "VALUES(?,?,?,?,?,?,?,?)",
+            Seq(
+              ev.targetId.trim,
+              ev.eventType.wire,
+              Redaction.mask(ev.summary.trim),
+              ev.ts,
+              ev.sourceMsgId.trim,
+              ev.sessionId.map(_.trim).filter(_.nonEmpty),
+              windowKey,
+              now
+            )
+          )
+          insertedEvents += 1
+        }
+
+        var insertedUnlinked = 0
+        batch.unlinkedMentions.foreach { u =>
+          execUpdate(
+            conn,
+            "INSERT INTO unlinked_mentions(mention_text, ts, source_msg_id, session_id, reason, status, window_key, applied_at) " +
+              "VALUES(?,?,?,?,?,'pending',?,?)",
+            Seq(
+              Redaction.mask(u.mentionText.trim),
+              u.ts,
+              u.sourceMsgId.trim,
+              u.sessionId.map(_.trim).filter(_.nonEmpty),
+              u.reason.trim,
+              windowKey,
+              now
+            )
+          )
+          insertedUnlinked += 1
+        }
+
+        var insertedProposed = 0
+        batch.proposedCases.foreach { p =>
+          execUpdate(
+            conn,
+            "INSERT INTO proposed_cases(trigger_text, source_text, reason, status, window_key, applied_at) " +
+              "VALUES(?,?,?,'pending',?,?)",
+            Seq(p.trigger.trim, p.source.trim, p.reason.trim, windowKey, now)
+          )
+          insertedProposed += 1
+        }
+
+        batch.lastExtractedTs.foreach { wmTs =>
+          val prevTs = queryOne(conn, "SELECT value FROM meta WHERE key='last_extracted_ts'")(rs =>
+            rs.getString(1).toLongOption
+          ).flatten.getOrElse(0L)
+          if wmTs >= prevTs then
+            execUpdate(conn, "INSERT OR REPLACE INTO meta(key, value) VALUES('last_extracted_ts', ?)", Seq(wmTs.toString))
+            batch.lastMsgId.foreach { mid =>
+              execUpdate(conn, "INSERT OR REPLACE INTO meta(key, value) VALUES('last_extracted_msg_id', ?)", Seq(mid))
+            }
+        }
+
+        val totalEntries = insertedFacts + confirmedFacts + insertedEvents + insertedUnlinked + insertedProposed
+        execUpdate(
+          conn,
+          "UPDATE extraction_windows SET batch_hash=?, entry_count=? WHERE window_key=?",
+          Seq(incomingHash, totalEntries.toLong, windowKey)
+        )
+        CommitReport(
+          windowKey = windowKey,
+          outcome = Outcome.Applied,
+          insertedFacts = insertedFacts,
+          confirmedFacts = confirmedFacts,
+          supersededFacts = supersededFacts,
+          insertedEvents = insertedEvents,
+          insertedUnlinked = insertedUnlinked,
+          insertedProposed = insertedProposed,
+          skippedDuplicateEntries = skipped,
+          appliedAt = now
+        )
+
+  private def batchHashOfCommitBatch(batch: CommitBatch): String =
+    val factsJson = batch.facts.map { cf =>
+      val (claimStored, fp) = redactedClaim(cf.entry)
+      JsonObject(
+        "relation" -> cf.relation.wire.asJson,
+        "targetFactId" -> cf.targetFactId.asJson,
+        "logicalKey" -> (if cf.entry.family == null then "" else logicalKeyOf(cf.entry)).asJson,
+        "claim" -> claimStored.asJson,
+        "observedAt" -> cf.entry.observedAt.asJson,
+        "sourceMsgId" -> nullToEmpty(cf.entry.sourceMsgId).trim.asJson,
+        "confidence" -> cf.entry.confidence.asJson,
+        "staleAfterDays" -> cf.entry.staleAfterDays.asJson,
+        "valueFp" -> fp.getOrElse("").asJson
+      ).asJson
+    }
+    val eventsJson = batch.evolutionEvents.map { ev =>
+      JsonObject(
+        "targetId" -> ev.targetId.trim.asJson,
+        "eventType" -> ev.eventType.wire.asJson,
+        "summary" -> Redaction.mask(ev.summary.trim).asJson,
+        "ts" -> ev.ts.asJson,
+        "sourceMsgId" -> ev.sourceMsgId.trim.asJson
+      ).asJson
+    }
+    val unlinkedJson = batch.unlinkedMentions.map { u =>
+      JsonObject(
+        "mentionText" -> Redaction.mask(u.mentionText.trim).asJson,
+        "ts" -> u.ts.asJson,
+        "sourceMsgId" -> u.sourceMsgId.trim.asJson,
+        "reason" -> u.reason.trim.asJson
+      ).asJson
+    }
+    val proposedJson = batch.proposedCases.map { p =>
+      JsonObject(
+        "trigger" -> p.trigger.trim.asJson,
+        "source" -> p.source.trim.asJson,
+        "reason" -> p.reason.trim.asJson
+      ).asJson
+    }
+    sha256Hex(
+      JsonObject(
+        "facts" -> Json.fromValues(factsJson),
+        "events" -> Json.fromValues(eventsJson),
+        "unlinked" -> Json.fromValues(unlinkedJson),
+        "proposed" -> Json.fromValues(proposedJson)
+      ).asJson.noSpaces
+    )
+
+  /** 查询窗口是否已提交（重启自愈与幂等跳过用）。 */
+  def windowExists(dataRoot: os.Path, windowKey: String): Boolean =
+    val db = dbPathOf(dataRoot)
+    if !os.isFile(db) then false
+    else readConn(db)(conn => readWindow(conn, windowKey).isDefined)
+
+  /** 读取上次提炼水位线 `(lastExtractedTs, lastMsgId)`。 */
+  def lastWatermark(dataRoot: os.Path): Option[(Long, Option[String])] =
+    val db = dbPathOf(dataRoot)
+    if !os.isFile(db) then None
+    else
+      readConn(db) { conn =>
+        val tsOpt = scala.util.Try(
+          queryOne(conn, "SELECT value FROM meta WHERE key='last_extracted_ts'")(rs => rs.getString(1).toLongOption)
+        ).toOption.flatten.flatten
+        val msgOpt = scala.util.Try(
+          queryOne(conn, "SELECT value FROM meta WHERE key='last_extracted_msg_id'")(rs => rs.getString(1))
+        ).toOption.flatten
+        tsOpt.map(ts => (ts, msgOpt))
+      }
+
+  /**
+   * 阶段二主代理只读检索（§1.2 / §2.3 / 审核意见 6）：
+   *   - 按 `family` / `entityId` / `query` 检索；
+   *   - 自动计算 `stale = (nowMs - observedAt) > staleAfterDays * 86400000L`；
+   *   - 当 `includeStale = false` 时优先返回新鲜条目；若**仅命中**超期条目，仍返回并显式标记 `stale = true`。
+   */
+  def searchFacts(
+    dataRoot: os.Path,
+    query: Option[String] = None,
+    family: Option[Family] = None,
+    entityId: Option[String] = None,
+    includeStale: Boolean = false,
+    includeSuperseded: Boolean = false,
+    limit: Int = 10,
+    nowMs: Long = System.currentTimeMillis()
+  ): List[SearchHit] =
+    val db = dbPathOf(dataRoot)
+    if !os.isFile(db) then Nil
+    else
+      val conds = scala.collection.mutable.ListBuffer.empty[String]
+      val params = scala.collection.mutable.ListBuffer.empty[Any]
+      if !includeSuperseded then conds += "status='active'"
+      family.foreach { f =>
+        conds += "family=?"
+        params += f.wire
+      }
+      entityId.map(_.trim).filter(_.nonEmpty).foreach { eid =>
+        conds += "entity_id=?"
+        params += eid
+      }
+      query.map(_.trim).filter(_.nonEmpty).foreach { q =>
+        val tokens = q.split("\\s+").toList.filter(_.nonEmpty).take(6)
+        if tokens.nonEmpty then
+          val orClause = tokens.map(_ => "(claim LIKE ? OR aspect LIKE ? OR entity_id LIKE ?)").mkString(" OR ")
+          conds += s"($orClause)"
+          tokens.foreach { tok =>
+            val pat = s"%$tok%"
+            params += pat
+            params += pat
+            params += pat
+          }
+      }
+      val whereSql = if conds.isEmpty then "" else " WHERE " + conds.mkString(" AND ")
+      val fetchLimit = (limit.max(1) * 4).min(500).toLong
+      params += fetchLimit
+      val rows = readConn(db)(conn =>
+        queryAll(
+          conn,
+          "SELECT " + FactColumns + " FROM facts" + whereSql + " ORDER BY observed_at DESC, confidence DESC, version_id DESC LIMIT ?",
+          params.toSeq
+        )(factOf)
+      )
+      val hits = rows.map { f =>
+        val ageMs = nowMs - f.observedAt
+        val ttlMs = f.staleAfterDays.toLong * 86400000L
+        SearchHit(f, stale = ageMs > ttlMs)
+      }
+      val fresh = hits.filterNot(_.stale)
+      val selected =
+        if includeStale then hits.sortBy(h => (h.stale, -h.fact.observedAt, -h.fact.confidence))
+        else if fresh.nonEmpty then fresh
+        else hits // 仅命中超期条目：返回并显式标 stale = true（§2.3）
+      selected.take(limit.max(1))
+
+  /** 按 `targetId` 查询演化事件流（新→旧）。 */
+  def eventsOf(dataRoot: os.Path, targetId: String, limit: Int = 50): List[EvolutionEvent] =
+    val db = dbPathOf(dataRoot)
+    if !os.isFile(db) then Nil
+    else
+      readConn(db)(conn =>
+        queryAll(
+          conn,
+          "SELECT event_id, target_id, event_type, summary, ts, source_msg_id, session_id, window_key, applied_at " +
+            "FROM evolution_events WHERE target_id=? ORDER BY ts DESC, event_id DESC LIMIT ?",
+          Seq(targetId.trim, limit.max(1).toLong)
+        )(eventOf)
+      )
+
+  /** 小 LLM `MemoryLookup` 专用多路检索：实体精确匹配 + 关键词匹配 + 演化事件链。 */
+  def lookupForSmallLlm(
+    dataRoot: os.Path,
+    taskIds: List[String] = Nil,
+    keywords: List[String] = Nil,
+    entityType: Option[Family] = None,
+    limit: Int = 15,
+    nowMs: Long = System.currentTimeMillis()
+  ): (List[SearchHit], List[EvolutionEvent]) =
+    val db = dbPathOf(dataRoot)
+    if !os.isFile(db) then (Nil, Nil)
+    else
+      val byEntity = taskIds.flatMap(tid =>
+        searchFacts(dataRoot, entityId = Some(tid), family = entityType, includeStale = true, limit = limit, nowMs = nowMs)
+      )
+      val kwQuery = Option(keywords.map(_.trim).filter(_.nonEmpty).mkString(" ")).filter(_.nonEmpty)
+      val byKw = kwQuery match
+        case Some(q) =>
+          searchFacts(dataRoot, query = Some(q), family = entityType, includeStale = true, limit = limit, nowMs = nowMs)
+        case None => Nil
+      val dedupHits = (byEntity ++ byKw)
+        .foldLeft(Map.empty[Long, SearchHit])((acc, h) => acc.updated(h.fact.versionId, h))
+        .values
+        .toList
+        .sortBy(h => (h.stale, -h.fact.observedAt))
+        .take(limit.max(1))
+      val entityIds = (taskIds ++ dedupHits.map(_.fact.entityId)).map(_.trim).filter(_.nonEmpty).distinct.take(10)
+      val events = entityIds.flatMap(eid => eventsOf(dataRoot, eid, limit = 5))
+      (dedupHits, events)
+
+  /** 读取待认领 `unlinked` 提及队列（审核意见 10）。 */
+  def pendingUnlinked(dataRoot: os.Path, limit: Int = 50): List[UnlinkedMention] =
+    val db = dbPathOf(dataRoot)
+    if !os.isFile(db) then Nil
+    else
+      readConn(db)(conn =>
+        queryAll(
+          conn,
+          "SELECT mention_id, mention_text, ts, source_msg_id, session_id, reason, status, window_key, applied_at " +
+            "FROM unlinked_mentions WHERE status='pending' ORDER BY ts DESC, mention_id DESC LIMIT ?",
+          Seq(limit.max(1).toLong)
+        )(unlinkedOf)
+      )
+
+  /** 将超过 `olderThanMs` 未认领的 `unlinked` 条目归档为 `archived-unlinked`（审核意见 10）。 */
+  def archiveStaleUnlinked(dataRoot: os.Path, olderThanMs: Long, nowMs: Long = System.currentTimeMillis()): Int =
+    val db = dbPathOf(dataRoot)
+    if !os.isFile(db) then 0
+    else
+      val cutoff = nowMs - olderThanMs
+      writeConn(dataRoot) { conn =>
+        beginImmediate(conn)
+        try
+          val n = execUpdate(
+            conn,
+            "UPDATE unlinked_mentions SET status='archived-unlinked' WHERE status='pending' AND applied_at < ?",
+            Seq(cutoff)
+          )
+          exec(conn, "COMMIT")
+          n
+        catch
+          case t: Throwable =>
+            try exec(conn, "ROLLBACK")
+            catch case _: Throwable => ()
+            throw t
+      }
+
+  /** 读取待审阅 `proposedCases` 队列（审核意见 10）。 */
+  def pendingProposedCases(dataRoot: os.Path, limit: Int = 50): List[ProposedCase] =
+    val db = dbPathOf(dataRoot)
+    if !os.isFile(db) then Nil
+    else
+      readConn(db)(conn =>
+        queryAll(
+          conn,
+          "SELECT case_id, trigger_text, source_text, reason, status, window_key, applied_at " +
+            "FROM proposed_cases WHERE status='pending' ORDER BY applied_at DESC, case_id DESC LIMIT ?",
+          Seq(limit.max(1).toLong)
+        )(proposedCaseOf)
+      )
+
+  /** 更新 `proposedCases` 状态（仅 `approved` / `rejected`）。 */
+  def updateProposedCaseStatus(dataRoot: os.Path, caseId: Long, status: String): Boolean =
+    if status != "approved" && status != "rejected" then
+      throw StructuredMemoryError(s"invalid proposed_cases status: $status")
+    val db = dbPathOf(dataRoot)
+    if !os.isFile(db) then false
+    else
+      writeConn(dataRoot) { conn =>
+        beginImmediate(conn)
+        try
+          val n = execUpdate(conn, "UPDATE proposed_cases SET status=? WHERE case_id=?", Seq(status, caseId))
+          exec(conn, "COMMIT")
+          n > 0
+        catch
+          case t: Throwable =>
+            try exec(conn, "ROLLBACK")
+            catch case _: Throwable => ()
+            throw t
+      }
+
+  private def eventOf(rs: ResultSet): EvolutionEvent =
+    EvolutionEvent(
+      eventId = rs.getLong("event_id"),
+      targetId = rs.getString("target_id"),
+      eventType = EventType.parse(rs.getString("event_type")).getOrElse(EventType.DecisionMade),
+      summary = rs.getString("summary"),
+      ts = rs.getLong("ts"),
+      sourceMsgId = rs.getString("source_msg_id"),
+      sessionId = Option(rs.getString("session_id")),
+      windowKey = rs.getString("window_key"),
+      appliedAt = rs.getLong("applied_at")
+    )
+
+  private def unlinkedOf(rs: ResultSet): UnlinkedMention =
+    UnlinkedMention(
+      mentionId = rs.getLong("mention_id"),
+      mentionText = rs.getString("mention_text"),
+      ts = rs.getLong("ts"),
+      sourceMsgId = rs.getString("source_msg_id"),
+      sessionId = Option(rs.getString("session_id")),
+      reason = rs.getString("reason"),
+      status = rs.getString("status"),
+      windowKey = rs.getString("window_key"),
+      appliedAt = rs.getLong("applied_at")
+    )
+
+  private def proposedCaseOf(rs: ResultSet): ProposedCase =
+    ProposedCase(
+      caseId = rs.getLong("case_id"),
+      trigger = rs.getString("trigger_text"),
+      source = rs.getString("source_text"),
+      reason = rs.getString("reason"),
+      status = rs.getString("status"),
+      windowKey = rs.getString("window_key"),
+      appliedAt = rs.getLong("applied_at")
     )
 
   /** 体积/条目读数（库文件字节数、条目数、每族条目数、最近 24h 增量）。 */
@@ -608,7 +1200,28 @@ object StructuredMemoryStore:
     "CREATE INDEX IF NOT EXISTS ix_facts_window ON facts(window_key, status)",
     "CREATE INDEX IF NOT EXISTS ix_facts_family ON facts(family, status, observed_at)",
     "CREATE INDEX IF NOT EXISTS ix_facts_observed ON facts(observed_at, status)",
-    "CREATE INDEX IF NOT EXISTS ix_facts_source ON facts(source_msg_id)"
+    "CREATE INDEX IF NOT EXISTS ix_facts_source ON facts(source_msg_id)",
+    "CREATE TABLE IF NOT EXISTS evolution_events(" +
+      "event_id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+      "target_id TEXT NOT NULL, " +
+      "event_type TEXT NOT NULL CHECK(event_type IN ('phase_change','decision_made','blocker_cleared')), " +
+      "summary TEXT NOT NULL, ts INTEGER NOT NULL, source_msg_id TEXT NOT NULL, session_id TEXT, " +
+      "window_key TEXT NOT NULL REFERENCES extraction_windows(window_key), applied_at INTEGER NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS ix_events_target ON evolution_events(target_id, ts DESC)",
+    "CREATE INDEX IF NOT EXISTS ix_events_window ON evolution_events(window_key)",
+    "CREATE TABLE IF NOT EXISTS unlinked_mentions(" +
+      "mention_id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+      "mention_text TEXT NOT NULL, ts INTEGER NOT NULL, source_msg_id TEXT NOT NULL, session_id TEXT, " +
+      "reason TEXT NOT NULL, " +
+      "status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','claimed','archived-unlinked')), " +
+      "window_key TEXT NOT NULL REFERENCES extraction_windows(window_key), applied_at INTEGER NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS ix_unlinked_status ON unlinked_mentions(status, ts DESC)",
+    "CREATE TABLE IF NOT EXISTS proposed_cases(" +
+      "case_id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+      "trigger_text TEXT NOT NULL, source_text TEXT NOT NULL, reason TEXT NOT NULL, " +
+      "status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')), " +
+      "window_key TEXT NOT NULL REFERENCES extraction_windows(window_key), applied_at INTEGER NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS ix_proposed_status ON proposed_cases(status, applied_at DESC)"
   )
 
   private def writeConn[A](dataRoot: os.Path)(f: Connection => A): A =
@@ -674,7 +1287,7 @@ object StructuredMemoryStore:
 
   private def initSchema(conn: Connection): Unit =
     DdlStatements.foreach(s => exec(conn, s))
-    execUpdate(conn, "INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', ?)", Seq(SchemaVersion.toString))
+    execUpdate(conn, "INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)", Seq(SchemaVersion.toString))
 
   /** 写事务以 IMMEDIATE 开启：写锁在事务第一条语句前就取到（多进程幂等的机制前提）。 */
   private def beginImmediate(conn: Connection): Unit = exec(conn, "BEGIN IMMEDIATE")

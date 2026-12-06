@@ -42,27 +42,46 @@ import nebflow.shared.*
  */
 object RootMemoryHook extends PreCompactionHook:
 
-  // ── 压缩后置位（本件在生产链路上的唯一现存动作）──────────────────────────
+  type MemoryExtractFn = (List[Message], Option[String]) => IO[Unit]
 
-  // Phase 5 D 步:删除未消费的 `resources: SharedResources` 形参(抽取轮停用后
-  // 本 hook 仅剩置位信号,不读定位器);签名与 PreCompactionHook 同步。
+  def withExtractor(extractor: Option[MemoryExtractFn]): PreCompactionHook =
+    extractor match
+      case None => this
+      case Some(fn) =>
+        new PreCompactionHook:
+          def run(
+            messages: List[Message],
+            agentName: String,
+            sessionId: Option[String],
+            teamName: Option[String]
+          ): IO[Unit] =
+            runWithExtractor(messages, agentName, sessionId, teamName, Some(fn))
+
   def run(
     messages: List[Message],
     agentName: String,
     sessionId: Option[String],
     teamName: Option[String]
   ): IO[Unit] =
+    runWithExtractor(messages, agentName, sessionId, teamName, None)
+
+  def runWithExtractor(
+    messages: List[Message],
+    agentName: String,
+    sessionId: Option[String],
+    teamName: Option[String],
+    extractor: Option[MemoryExtractFn]
+  ): IO[Unit] =
     if messages.size < 20 then IO.unit
     else
-      // 抽取轮已停（见类头注）：本 hook 不再发 LLM 请求、不再入队。
-      // 生命周期触发（§6.2-2.5）保留：压缩完成后置位整理提醒信号 —— 消费方
-      // ContextRefresher.buildMemoryBlock 在压缩后的首个 Nebula 注入里带
-      // 「T2/T3 清扫提示」。仅置位一行。
-      // 严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,M4):信号 object 已下沉 nebflow.shared。
-      IO {
+      val signalAndCache = IO {
         MemoryHygieneSignal.markCompacted()
         nebflow.core.project.TaskLedgerStore.open().refreshActiveSummaryCache()
         ()
       }
+      val extractIO = extractor match
+        case Some(fn) => fn(messages, sessionId).handleErrorWith(_ => IO.unit)
+        case None => IO.unit
+      signalAndCache *> extractIO
 
 end RootMemoryHook

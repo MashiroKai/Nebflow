@@ -39,15 +39,14 @@ end PreCompactionHook
 
 object PreCompactionHooks:
 
-  /**
-   * 2026-08-31 memory-system redesign: team agents have no memory anymore —
-   * ManagerProgressHook / WorkerSkillHook (which appended progress/skill
-   * entries into team memory.md) are retired. Only the Root hook
-   * (NebulaMemoryHook, merged-write User.md) remains active.
-   */
+  type MemoryExtractFn = (List[Message], Option[String]) => IO[Unit]
+
   def forProfile(profile: CompactionProfile): PreCompactionHook =
+    forProfile(profile, None)
+
+  def forProfile(profile: CompactionProfile, memoryExtract: Option[MemoryExtractFn]): PreCompactionHook =
     profile match
-      case CompactionProfile.Root => RootMemoryHook
+      case CompactionProfile.Root => RootMemoryHook.withExtractor(memoryExtract)
       case _ => NoOpHook
 
 /** No-op hook for Legacy/unprofiled agents. */
