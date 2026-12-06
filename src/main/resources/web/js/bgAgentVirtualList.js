@@ -133,6 +133,14 @@ export function createVirtualList(container) {
     return h;
   }
 
+  function measureOuterHeight(el) {
+    if (!el || !el.isConnected) return 0;
+    const h = el.offsetHeight;
+    if (!(h > 0)) return 0;
+    const cs = getComputedStyle(el);
+    return h + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
+  }
+
   function computeRange(anchorBottom) {
     const n = items.length;
     if (n === 0) return [0, -1];
@@ -196,12 +204,12 @@ export function createVirtualList(container) {
       const prevAnchorTop = anchorItem ? anchorItem.el.getBoundingClientRect().top : null;
 
       if (needsUpdate) {
-        // 先读取即将卸载节点的高度（避免先写 spacer 再读 offsetHeight 触发强制同步回流）
+        // 先读取即将卸载节点的高度（含 margin，避免卸载后 topSpacer 少算 6px/行造成回弹）
         for (let i = 0; i < items.length; i++) {
           if (i >= nextStart && i <= nextEnd) continue;
           const it = items[i];
           if (it.el.parentNode === container && !it.pinned) {
-            const h = it.el.offsetHeight;
+            const h = measureOuterHeight(it.el);
             if (h > 0) it.height = h;
           }
         }
@@ -213,14 +221,18 @@ export function createVirtualList(container) {
             it.el.remove();
           }
         }
-        // 按顺序挂载窗口内节点
+        // 按顺序挂载窗口内节点（二次回挂抑制 fadeIn 位移动画）
         /** @type {HTMLElement} */
         let cursor = topSpacer;
         for (let i = nextStart; i <= nextEnd; i++) {
           const it = items[i];
           if (!it) continue;
           if (it.el.parentNode !== container || cursor.nextElementSibling !== it.el) {
+            if (it.el.dataset.nfVirtualMountedOnce === '1' && it.el.classList.contains('row')) {
+              it.el.classList.add('prepend-skip-anim');
+            }
             cursor.after(it.el);
+            it.el.dataset.nfVirtualMountedOnce = '1';
           }
           cursor = it.el;
         }
@@ -255,10 +267,10 @@ export function createVirtualList(container) {
 
       // 异步测量当前已挂载行真实高度，放到独立定时器中避免与 rAF 帧渲染叠出长任务
       setTimeout(() => {
-        for (let i = nextStart; i <= nextEnd; i++) {
+        for (let i = windowStart; i <= windowEnd; i++) {
           const it = items[i];
-          if (it && it.el.isConnected && it.height === DEFAULT_ROW_HEIGHT) {
-            const h = it.el.offsetHeight;
+          if (it && it.el.isConnected) {
+            const h = measureOuterHeight(it.el);
             if (h > 0) it.height = h;
           }
         }
@@ -379,8 +391,39 @@ export function createVirtualList(container) {
       } finally {
         internalMutating = false;
       }
-      reconcile({ anchorBottom: true });
+      reconcile({ anchorBottom: true, pinEnd: true });
     },
+    appendRows(elements, { followBottom = false } = {}) {
+      const valid = elements.filter((el) => el instanceof HTMLElement);
+      if (valid.length === 0) return;
+      for (const el of valid) {
+        el.dataset.nfVirtualHistory = '1';
+        if (el.classList.contains('row')) el.classList.add('prepend-skip-anim');
+        items.push({ el, height: DEFAULT_ROW_HEIGHT, pinned: false });
+      }
+      reconcile({ anchorBottom: !!followBottom, pinEnd: !!followBottom });
+    },
+    replaceTailFrom(keepCount, elements, { followBottom = false } = {}) {
+      const keep = Math.max(0, Math.min(keepCount, items.length));
+      const valid = elements.filter((el) => el instanceof HTMLElement);
+      internalMutating = true;
+      try {
+        for (let i = keep; i < items.length; i++) {
+          if (items[i].el.parentNode === container) items[i].el.remove();
+        }
+        items = items.slice(0, keep);
+        windowEnd = Math.min(windowEnd, keep - 1);
+        for (const el of valid) {
+          el.dataset.nfVirtualHistory = '1';
+          if (el.classList.contains('row')) el.classList.add('prepend-skip-anim');
+          items.push({ el, height: DEFAULT_ROW_HEIGHT, pinned: false });
+        }
+      } finally {
+        internalMutating = false;
+      }
+      reconcile({ anchorBottom: !!followBottom, pinEnd: !!followBottom });
+    },
+    pinToEnd,
     prependRows(elements) {
       const valid = elements.filter((el) => el instanceof HTMLElement);
       if (valid.length === 0) return;

@@ -194,6 +194,9 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
   color: var(--ds-text-dim);
   padding: var(--ds-space-half) 0;
 }
+.bgagent-overlay .flow-agent-chat {
+  overflow-anchor: none;
+}
 .bgagent-vspacer-top,
 .bgagent-vspacer-bottom {
   flex-shrink: 0;
@@ -544,12 +547,16 @@ const dirtyDurableHistories = new Set();
 function refreshDurablePopupHistory() {
   const entry = stepViews.get(currentStepId);
   if (!entry?.view.visible) return;
-  if (entry.view.pagination.pendingInitialLoad) {
+  if (entry.view.pagination.pendingInitialLoad || entry.view.pagination.pendingRefresh) {
     dirtyDurableHistories.add(currentStepId);
     return;
   }
   dirtyDurableHistories.delete(currentStepId);
-  entry.view.pagination.pendingInitialLoad = true;
+  if (entry.historyLoaded) {
+    entry.view.pagination.pendingRefresh = true;
+  } else {
+    entry.view.pagination.pendingInitialLoad = true;
+  }
   sendWs({ type: 'getHistory', sessionId: currentStepId, limit: BG_PAGE_LIMIT, maxBytes: BG_MAX_PAGE_BYTES });
 }
 
@@ -844,8 +851,10 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
   // been started" for callers/readers of the entry), it just no longer gates.
   if (nodeSessionId) {
     entry.historyLoaded = true;
+    entry.renderedHistory = null;
     setActiveView(entry.view);
     entry.view.pagination.pendingInitialLoad = true;
+    entry.view.pagination.pendingRefresh = false;
     sendWs({ type: 'getHistory', sessionId: nodeSessionId, limit: BG_PAGE_LIMIT, maxBytes: BG_MAX_PAGE_BYTES });
   }
 }
@@ -1062,6 +1071,44 @@ function historyCarriesRenderedRows(messages) {
   return messages.some((m) => m && (m.type === 'ai' || m.type === 'tool' || m.type === 'agent'));
 }
 
+function msgSig(m) {
+  if (!m || typeof m !== 'object') return '';
+  return JSON.stringify([
+    m.type || '', m.id || '', m.timestamp || '', m.injected ? 1 : 0, m.source || '',
+    m.text || '', m.thinking || '', m.label || '', m.summary || '', m.status || '', m.toolCallId || '',
+  ]);
+}
+
+function renderSliceToStage(entry, view, sliceMsgs, sliceOpts) {
+  const { preparedMsgs, truncatedMap } = prepareMessagesForPopup(sliceMsgs);
+  const prevActive = activeView;
+  setActiveView(view);
+  const origChat = view.dom.chat;
+  const stage = createHistoryStage(entry);
+  view.dom.chat = stage;
+  restoreFromBackendHistory(preparedMsgs, sliceOpts);
+  view.dom.chat = origChat;
+  if (prevActive !== view) setActiveView(prevActive);
+  attachMarkdownExpandButtons(stage, sliceMsgs, truncatedMap);
+  return Array.from(stage.children);
+}
+
+function renderMessagesTracked(entry, view, msgsSlice, sliceOpts) {
+  const allEls = [];
+  const counts = [];
+  for (let i = 0; i < msgsSlice.length; i++) {
+    const els = renderSliceToStage(
+      entry,
+      view,
+      [msgsSlice[i]],
+      i === msgsSlice.length - 1 ? sliceOpts : { scrollToBottom: false },
+    );
+    counts.push(els.length);
+    for (const el of els) allEls.push(el);
+  }
+  return { allEls, counts };
+}
+
 export function handleBgAgentHistory(msg) {
   const entry = stepViews.get(msg.sessionId);
   if (!entry) return false;
@@ -1071,37 +1118,46 @@ export function handleBgAgentHistory(msg) {
   entry.suppressScrollGateUntil = Date.now() + 800;
 
   const isInitialLoad = view.pagination.pendingInitialLoad;
-  if (isInitialLoad) {
+  const isRefresh = !isInitialLoad && view.pagination.pendingRefresh;
+  if (isInitialLoad || isRefresh) {
     view.pagination.pendingInitialLoad = false;
+    view.pagination.pendingRefresh = false;
     entry.historyLoaded = true;
     entry.renderGen = (entry.renderGen || 0) + 1;
     if (dirtyDurableHistories.has(msg.sessionId)) {
       dirtyDurableHistories.delete(msg.sessionId);
       setTimeout(refreshDurablePopupHistory, 0);
     }
-    // ── Container reconciliation (rework round 1) ───────────────────────
-    // This branch used to wipe the container unconditionally and rebuild it
-    // from the frame alone. That is sound only when the frame can reproduce
-    // what the container holds. It is true for the families whose live rows
-    // the backend persists too (delegate/subtask/dag — their .ui.json carries
-    // the ai/tool rows), and FALSE for the dispatcher/node family: a
-    // launch-mounted engine broadcasts through a bare wsHub.broadcast, so for
-    // it only injected user rows ever reach .ui.json (see
-    // AgentActor#emitInjectedUserEvent and the /sessions census). For that
-    // family this container is the ONLY copy of the assistant text and tool
-    // rows, so the wipe destroyed them unrecoverably, and it also orphaned
-    // view.stream.currentAiBubble — chat.js then reuses the detached node
-    // (no new row) and drops the render on its `isConnected` guard, so even
-    // the in-flight tail stopped rendering.
-    //
-    // The discriminator is the FRAME's own content — never a session-id
-    // prefix: if the payload carries rows this view renders from history as
-    // non-injected content, the frame fully reproduces the container and the
-    // proven wipe + re-seed shape is kept; otherwise history is the
-    // injected-row channel only, and every row the frame cannot re-provide
-    // stays in place.
-    const preserveLive = !historyCarriesRenderedRows(msg.messages);
+
+    const followBottom = isInitialLoad ? true : shouldFollowBottom(view, entry.container);
+    const rawMsgs = Array.isArray(msg.messages) ? msg.messages : [];
+    const preserveLive = !historyCarriesRenderedRows(rawMsgs);
+
     if (preserveLive) {
+      if (isRefresh && entry.renderedHistory && entry.renderedHistory.preserveLive) {
+        const prevSigs = entry.renderedHistory.sigs || [];
+        const newSigs = rawMsgs.map(msgSig);
+        let commonLen = 0;
+        while (commonLen < prevSigs.length && commonLen < newSigs.length && prevSigs[commonLen] === newSigs[commonLen]) {
+          commonLen++;
+        }
+        view.pagination.offset = msg.offset;
+        view.pagination.total = msg.total;
+        view.pagination.hasMore = msg.hasMore;
+        entry.lastRawMsgs = rawMsgs;
+        if (commonLen === prevSigs.length && rawMsgs.length === commonLen) {
+          syncHistoryBar(entry);
+          return true;
+        }
+        if (commonLen === prevSigs.length && rawMsgs.length > commonLen) {
+          const addedEls = renderSliceToStage(entry, view, rawMsgs.slice(commonLen), { scrollToBottom: false });
+          entry.vlist.appendRows(addedEls, { followBottom });
+          entry.renderedHistory = { preserveLive: true, offset: msg.offset, sigs: newSigs, msgRowCounts: [] };
+          fillStripTaskBody(msg.sessionId, rawMsgs);
+          syncHistoryBar(entry);
+          return true;
+        }
+      }
       const keptLive = [];
       const seenLive = new Set();
       const liveCandidates = entry.vlist.items.length
@@ -1118,32 +1174,74 @@ export function handleBgAgentHistory(msg) {
       view.pagination.total = msg.total;
       view.pagination.hasMore = msg.hasMore;
 
-      const { preparedMsgs, truncatedMap } = prepareMessagesForPopup(msg.messages);
-      const prevActive = activeView;
-      setActiveView(view);
-      const origChat = view.dom.chat;
-      const stage = createHistoryStage(entry);
-      view.dom.chat = stage;
       const busyTail = ['running', 'thinking', 'tool', 'frozen', 'stuck'].includes(entry.meta.status);
-      restoreFromBackendHistory(preparedMsgs, { busyTail, scrollToBottom: false });
-      view.dom.chat = origChat;
-      if (prevActive !== view) setActiveView(prevActive);
-      attachMarkdownExpandButtons(stage, msg.messages, truncatedMap);
-      entry.lastRawMsgs = Array.isArray(msg.messages) ? msg.messages : [];
-      fillStripTaskBody(msg.sessionId, msg.messages);
+      const stageEls = renderSliceToStage(entry, view, rawMsgs, { busyTail, scrollToBottom: false });
+      entry.lastRawMsgs = rawMsgs;
+      entry.renderedHistory = { preserveLive: true, offset: msg.offset, sigs: rawMsgs.map(msgSig), msgRowCounts: [] };
+      fillStripTaskBody(msg.sessionId, rawMsgs);
 
-      entry.vlist.setInitialRows(Array.from(stage.children).concat(keptLive));
+      entry.vlist.setInitialRows(stageEls.concat(keptLive));
       syncHistoryBar(entry);
 
-      requestAnimationFrame(() => {
-        entry.container.scrollTop = entry.container.scrollHeight;
-      });
+      if (followBottom) {
+        requestAnimationFrame(() => {
+          if (entry.vlist) entry.vlist.pinToEnd();
+          else entry.container.scrollTop = entry.container.scrollHeight;
+        });
+      }
       return true;
     }
-    // Frame reproduces the container (its rows are persisted live): keep the
-    // pre-existing wipe shape, and re-seed the in-flight tail from the
-    // per-session buffers, which state.js accumulates for EVERY session — so
-    // the stream state broken by the wipe is restored, not dropped.
+
+    const busyTail = ['running', 'thinking', 'tool', 'frozen', 'stuck'].includes(entry.meta.status);
+    const newSigs = rawMsgs.map(msgSig);
+    const prev = entry.renderedHistory;
+
+    // 增量更新路径：复用已有 DOM 节点，绝不重建未变化的消息，绝不丢展开态，绝不拉回底部
+    if (isRefresh && prev && !prev.preserveLive && prev.offset === msg.offset) {
+      let commonLen = 0;
+      while (commonLen < prev.sigs.length && commonLen < newSigs.length && prev.sigs[commonLen] === newSigs[commonLen]) {
+        commonLen++;
+      }
+      view.pagination.offset = msg.offset;
+      view.pagination.total = msg.total;
+      view.pagination.hasMore = msg.hasMore;
+      entry.lastRawMsgs = rawMsgs;
+
+      if (commonLen === prev.sigs.length && rawMsgs.length === commonLen) {
+        syncHistoryBar(entry);
+        return true;
+      }
+
+      // 计算前 commonLen 条消息对应的历史 DOM 行数（其后的实时尾行与变化尾行由 replaceTailFrom 替换）
+      const prevHistStart = entry.vlist.items.findIndex((it) => it.el?.dataset?.nfVirtualHistory === '1');
+      const histBase = prevHistStart >= 0 ? prevHistStart : 0;
+      let keepHistRows = 0;
+      for (let i = 0; i < commonLen && i < prev.msgRowCounts.length; i++) {
+        keepHistRows += prev.msgRowCounts[i];
+      }
+      const keepTotal = histBase + keepHistRows;
+      const tailSlice = rawMsgs.slice(commonLen);
+      const { allEls: tailEls, counts: tailCounts } = renderMessagesTracked(
+        entry,
+        view,
+        tailSlice,
+        { busyTail, scrollToBottom: false },
+      );
+      const nextCounts = prev.msgRowCounts.slice(0, commonLen).concat(tailCounts);
+      const hasTrailingLive = keepTotal < entry.vlist.items.length;
+
+      if (!hasTrailingLive && commonLen === prev.sigs.length) {
+        entry.vlist.appendRows(tailEls, { followBottom });
+      } else {
+        entry.vlist.replaceTailFrom(keepTotal, tailEls, { followBottom });
+      }
+      entry.renderedHistory = { preserveLive: false, offset: msg.offset, sigs: newSigs, msgRowCounts: nextCounts };
+      fillStripTaskBody(msg.sessionId, rawMsgs);
+      syncHistoryBar(entry);
+      return true;
+    }
+
+    // 初次全量装载（单批构建后交由虚拟列表按需挂载，不再 64ms 分片 pumpHead 引起连续跳动）
     cleanupCardIframes(entry.container);
     view.resetStream();
     const sid = view.sessionId;
@@ -1153,67 +1251,18 @@ export function handleBgAgentHistory(msg) {
     view.pagination.total = msg.total;
     view.pagination.hasMore = msg.hasMore;
 
-    const rawMsgs = Array.isArray(msg.messages) ? msg.messages : [];
     entry.lastRawMsgs = rawMsgs;
-    const tailCount = rawMsgs.length > 1 ? 1 : rawMsgs.length;
-    const tailMsgs = rawMsgs.slice(rawMsgs.length - tailCount);
-    const headMsgs = rawMsgs.slice(0, rawMsgs.length - tailCount);
-
-    const renderSliceToStage = (sliceMsgs, sliceOpts) => {
-      const { preparedMsgs, truncatedMap } = prepareMessagesForPopup(sliceMsgs);
-      const prevActive = activeView;
-      setActiveView(view);
-      const origChat = view.dom.chat;
-      const stage = createHistoryStage(entry);
-      view.dom.chat = stage;
-      restoreFromBackendHistory(preparedMsgs, sliceOpts);
-      view.dom.chat = origChat;
-      if (prevActive !== view) setActiveView(prevActive);
-      attachMarkdownExpandButtons(stage, sliceMsgs, truncatedMap);
-      return Array.from(stage.children);
-    };
-
-    const busyTail = ['running', 'thinking', 'tool', 'frozen', 'stuck'].includes(entry.meta.status);
-    const gen = entry.renderGen;
-    setTimeout(() => {
-      if (entry.renderGen !== gen || !entry.view.visible) return;
-      const tailEls = renderSliceToStage(tailMsgs, { busyTail, scrollToBottom: false });
-      setTimeout(() => {
-        if (entry.renderGen !== gen || !entry.view.visible) return;
-        entry.vlist.setInitialRows(tailEls);
-        syncHistoryBar(entry);
-        requestAnimationFrame(() => {
-          entry.container.scrollTop = entry.container.scrollHeight;
-        });
-
-        if (headMsgs.length > 0 || rawMsgs.length > 0) {
-          setTimeout(() => {
-            if (entry.renderGen === gen && entry.view.visible) {
-              fillStripTaskBody(msg.sessionId, rawMsgs);
-            }
-          }, 30);
-          let cursor = headMsgs.length;
-          const pumpHead = () => {
-            if (entry.renderGen !== gen || !entry.view.visible || cursor <= 0) return;
-            const nextStart = Math.max(0, cursor - 1);
-            const slice = headMsgs.slice(nextStart, cursor);
-            cursor = nextStart;
-            if (slice.length > 0) {
-              const els = renderSliceToStage(slice, { scrollToBottom: false });
-              for (const el of els) {
-                if (el instanceof Element && el.classList.contains('row')) el.classList.add('prepend-skip-anim');
-              }
-              setTimeout(() => {
-                if (entry.renderGen !== gen || !entry.view.visible) return;
-                entry.vlist.prependRows(els);
-              }, 0);
-            }
-            if (cursor > 0) setTimeout(pumpHead, 64);
-          };
-          if (cursor > 0) setTimeout(pumpHead, 64);
-        }
-      }, 0);
-    }, 0);
+    const { allEls, counts } = renderMessagesTracked(entry, view, rawMsgs, { busyTail, scrollToBottom: false });
+    entry.renderedHistory = { preserveLive: false, offset: msg.offset, sigs: newSigs, msgRowCounts: counts };
+    entry.vlist.setInitialRows(allEls);
+    fillStripTaskBody(msg.sessionId, rawMsgs);
+    syncHistoryBar(entry);
+    if (followBottom) {
+      requestAnimationFrame(() => {
+        if (entry.vlist) entry.vlist.pinToEnd();
+        else entry.container.scrollTop = entry.container.scrollHeight;
+      });
+    }
     return true;
   }
 
