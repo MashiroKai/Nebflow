@@ -4,6 +4,7 @@ import { todoStore } from './todoStore.js';
 import { toggleHTML } from './toggle.js';
 import { setHtmlTree } from './dom.js';
 import { createFab } from './components/createFab.js';
+import { markCornerSurface, syncCornerClearance } from './cornerChrome.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
 import {
   getDaemons,
@@ -132,12 +133,32 @@ function applyRepeatPrefix(txt, repeat) {
   return stripped;
 }
 
+/** 内联描边图标（禁 innerHTML 面：组件契约 R5 —— 写 DOM 走 DOM 构建器）。 */
+function svgIcon(/** @type {string[]} */ ds) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  for (const d of ds) {
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', d);
+    svg.appendChild(p);
+  }
+  return svg;
+}
+
 /**
  * 挂载独立「自动任务」面板（无待办页签，桌面与手机共用）。
  * @param {HTMLElement} container
- * @param {{ isMobile?: boolean, showHeader?: boolean, onCountChange?: (runningCount: number, totalCount: number) => void }} [opts]
+ * @param {{ isMobile?: boolean, showHeader?: boolean, onCountChange?: (runningCount: number, totalCount: number) => void, onClose?: () => void }} [opts]
  */
-export function mountAutoTaskPanel(container, { isMobile = false, showHeader = true, onCountChange = undefined } = {}) {
+export function mountAutoTaskPanel(container, { isMobile = false, showHeader = true, onCountChange = undefined, onClose = undefined } = {}) {
   if (!container) return { destroy() {}, openCreate() {}, setMobile() {} };
 
   /** @type {{ mode: 'create'|'edit', id?: string, content: string, kind: 'scheduled'|'conditional', whenText: string, repeat: 'once'|'hourly'|'daily'|'weekly' } | null} */
@@ -147,6 +168,62 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
   let activeTab = 'all';
   /** @type {string|null} */
   let logDaemonId = null;
+
+  // ── 四角悬浮 chrome（「corner-chrome」标准 v1 的第一实例；几何见
+  //    css/cornerChrome.css，标准正文见 vault 文档）──────────────────────────
+  // 为什么挂在**面根**而不是滚动流里：改前那颗「新建」是 position: fixed 的视口
+  // 角标（css/todo-v2.css:390 旧行），面是 360px 顶栏下拉时它就脱面飘到视口右下
+  // 角、压在主输入条上（标准 §5 取证表，本批实测读数见批报告）。标准 §3.1 要求
+  // 角件的包含块**恒等于它服务的面** ⇒ 角件成为面根的绝对定位子件。
+  const surface = container.parentElement instanceof HTMLElement ? container.parentElement : null;
+  if (surface) markCornerSurface(surface);
+  /** @type {HTMLButtonElement|null} */
+  let closeCorner = null;
+  /** @type {HTMLButtonElement|null} */
+  let createCorner = null;
+
+  /** 角槽占用律（标准 §3.2）：左上 = 面的退出（手机层同一角槽已由页面壳返回钮
+   *  占用 ⇒ 不叠第二颗）；右下 = 主操作（新建）。空槽不造钮。 */
+  function syncCornerChrome() {
+    if (!surface) return;
+    const mobile = !!mobileMode;
+    if (!mobile && !closeCorner && typeof onClose === 'function') {
+      closeCorner = document.createElement('button');
+      closeCorner.type = 'button';
+      closeCorner.className = 'g2-fab cc-corner cc-corner--tl auto-task-close';
+      closeCorner.title = '关闭';
+      closeCorner.setAttribute('aria-label', '关闭自动任务');
+      closeCorner.appendChild(svgIcon(['M18 6 6 18', 'm6 6 12 12']));
+      closeCorner.addEventListener('click', (e) => { e.stopPropagation(); onClose(); });
+      surface.appendChild(closeCorner);
+    } else if (mobile && closeCorner) {
+      closeCorner.remove();
+      closeCorner = null;
+    }
+    if (!createCorner) {
+      createCorner = createFab({
+        label: '新建自动任务',
+        className: 'auto-task-fab cc-corner cc-corner--br',
+        onClick: openCreate,
+      });
+    }
+    // 表单在场时主操作角件退场（旧口径同：改前 `if (!autoForm)` 才挂加号）。
+    createCorner.hidden = !!autoForm;
+    if (createCorner.parentElement !== surface) surface.appendChild(createCorner);
+  }
+
+  /** 尾让位同步（标准 §4.3：值只有一个来源 = 实测）。 */
+  let measuring = false;
+  function syncClearance() {
+    if (!surface || measuring) return;
+    measuring = true;
+    try { syncCornerClearance(surface, container.querySelector('.v2-auto-scroll')); } finally { measuring = false; }
+  }
+  window.addEventListener('resize', syncClearance);
+  // 面板开合是 display 切换：挂载首帧量到 0×0（净空 = 0），开面板时尺寸才成立。
+  // 让实测跟着面的真实尺寸走（与 canvas 同一条纪律：值只能来自当场的几何）。
+  const ccObserver = surface && typeof ResizeObserver === 'function' ? new ResizeObserver(() => syncClearance()) : null;
+  ccObserver?.observe(surface);
 
   todoStore.init();
 
@@ -420,19 +497,14 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
     setHtmlTree(container, `
       <div class="v2-shell v2-auto-shell${mobileMode ? ' is-mobile' : ''}">
         ${headerHtml}
-        <div class="v2-scroll v2-auto-scroll ${!showHeader ? 'has-fab' : ''}">
+        <div class="v2-scroll v2-auto-scroll">
           ${bodyHtml}
         </div>
         ${renderLogModal(daemons)}
       </div>
     `);
-    if (!autoForm) {
-      container.querySelector('.v2-auto-scroll')?.appendChild(createFab({
-        label: '新建自动任务',
-        className: 'auto-task-fab',
-        onClick: openCreate,
-      }));
-    }
+    syncCornerChrome();
+    syncClearance();
 
     const contentInput = container.querySelector('#v2-auto-content');
     const whenInput = container.querySelector('#v2-auto-when');
@@ -647,6 +719,13 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
       container.removeEventListener('click', onClick);
       container.removeEventListener('input', onInput);
       container.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', syncClearance);
+      ccObserver?.disconnect();
+      // 角件挂在面根（不在本组件容器内）⇒ 随挂载生命周期自行退场，不留孤儿钮。
+      closeCorner?.remove();
+      createCorner?.remove();
+      closeCorner = null;
+      createCorner = null;
     },
   };
 }

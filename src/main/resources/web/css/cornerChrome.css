@@ -1,0 +1,82 @@
+/* cornerChrome.css — 「四角悬浮 chrome」标准 v1（几何/让位契约层）
+   ═══════════════════════════════════════════════════════════════════════════
+   标准正文（取证表 + 契约条款 + 判据 + 不可做事项）：
+     <dataRoot>/projects/stand/.stand/docs/canvas四角悬浮布局标准__20261206_*.md
+   本文件是该标准的**唯一几何实现**：只有定位与让位，没有材质、没有颜色、没有
+   尺寸自造值 —— 圆钮材质/尺寸/六态一律吃 css/glass.css 的 `.g2-fab` 基准类
+   （「圆钮级浮件档」成员表，与 #deck-fab / #ask-fab / #canvas-head-close 同档）。
+
+   ── 标准从哪里提炼出来的（逐条对照 canvas 既有实现）───────────────────────
+     ① 角槽落位：css/split.css:1831-1856（#deck-fab 右上 / #canvas-head-close
+        左上，right/left 12、top --cv-head-top），css/gitViz.css:494-534
+        （四角 --tl/--tr/--bl/--br，每条显式把对边置 auto），
+        css/split.css:2235-2290 / 3427-3470 / 3822-3832（底左簇：底锚 16、
+        槽距由钮径 + 8 缝派生）。
+     ② 首让位：css/sapphire.css:317-321（--cv-safe-top = 簇顶 + max(标题高,
+        钮径) + 呼吸缝）、css/split.css:4686-4710（.canvas-safe-top 同时写
+        scroll-padding-top）、css/mobileLayer.css:360-386（--mchrome-clear =
+        簇顶 16 + 钮 48 + 呼吸 8 = 72，手机档覆写同一 token）。
+     ③ 尾让位：css/split.css:4727-4764（滚动面 padding-bottom +
+        scroll-padding-bottom = --canvas-bottom-clearance，**值只有一个来源 =
+        JS 实测**：js/viewers/shared.js:918-957 measureBottomClearance /
+        syncBottomClearance，浮钮带顶到面底缘 + 12 呼吸；无浮钮 ⇒ 0），
+        css/mobileLayer.css:1046-1054（--mobile-scroll-end 内容级净空）。
+     ④ 命中面与层序：css/gitViz.css:496-521（容器不占地、钮自身 auto）、
+        css/glass.css:663-700（圆钮族材质单源）。
+
+   ── 本文件规定的两条不可做（标准条款 §6 的机读面）────────────────────────
+     · 角件不许写死像素间距/尺寸：只用本文件的 --cc-* 令牌（它们全部由既有
+       --ds-space-* / --cv-size-circle / --band-d / --mtap-lg 派生）。
+     · 角件不许进滚动流：`.cc-corner` 恒 absolute；尾让位靠
+       `--cc-bottom-clearance`（JS 实测）而非把钮塞进列表里当流内块。
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── 面令牌（唯一出生地）：消费面挂 .cc-surface 后，四角几何与让位从这里取值。
+     桌面档 = canvas 面板档（--cv-size-circle 40 / 边距 12 / 呼吸 8）；
+     手机档 = 手机页面壳档（--band-d 48 / 边距 16，与 .mobile-back-btn 的
+     absolute 16/16 同一把尺，css/mobileLayer.css:970 起）。 */
+.cc-surface {
+  --cc-corner-size: var(--cv-size-circle, 40px);
+  --cc-corner-inset: var(--ds-space-3);
+  --cc-corner-top: var(--ds-space-3);
+  --cc-corner-bottom: var(--ds-space-3);
+  --cc-corner-gap: var(--ds-space-2);
+  /* 首让位：角带高 = 顶距 + 钮径 + 呼吸缝（= canvas --cv-safe-top 的同一条算式）。 */
+  --cc-band: calc(var(--cc-corner-top) + var(--cc-corner-size) + var(--cc-corner-gap));
+  --cc-safe-top: var(--cc-band);
+  /* 尾让位：默认 0 = 无底部角件时零多余留白（标准条款 §4.4「浮件缺席即零」）。
+     真值由 js/cornerChrome.js#syncCornerClearance 实测后写内联。 */
+  --cc-bottom-clearance: 0px;
+}
+body.mobile-layer .cc-surface {
+  --cc-corner-size: var(--band-d, var(--mtap-lg, var(--ds-hit-tap-lg, 48px)));
+  --cc-corner-inset: var(--ds-space-4);
+  --cc-corner-top: var(--ds-space-4);
+  /* 底锚不取 --ds-space-4：手机页面满幅，底栏 dock 是**浮在页面上**的底带，
+     角件若只离视口底 16px 就会落到 dock 底下（本批实测：390×844 档
+     bottom=16 时角件 y=780..828，被 dock 覆盖，命中面判据直接判红）。
+     底带尺用既有 --mpage-fab-clearance（= --band-d + 两个内距，本页唯一底带
+     令牌），与改前那颗 fixed 钮的落位同值，视觉零位移。 */
+  --cc-corner-bottom: var(--mpage-fab-clearance, calc(var(--band-d, 48px) + var(--ds-space-4) + var(--ds-space-4)));
+}
+
+/* ── 角件落位：四角各一条；每条**显式**把对边置 auto（canvas 实证：只写单边时
+     继承来的 left/right 会把盒子拉到另一个角，css/gitViz.css:526-534 记的就是
+     这次实测）。position/命中面/层序在这一条里，四角共用。 */
+.cc-corner {
+  position: absolute;
+  pointer-events: auto;
+  z-index: var(--z-overlay, 20);
+}
+.cc-corner--tl { top: var(--cc-corner-top); left: var(--cc-corner-inset); right: auto; bottom: auto; }
+.cc-corner--tr { top: var(--cc-corner-top); right: var(--cc-corner-inset); left: auto; bottom: auto; }
+.cc-corner--bl { bottom: var(--cc-corner-bottom); left: var(--cc-corner-inset); right: auto; top: auto; }
+.cc-corner--br { bottom: var(--cc-corner-bottom); right: var(--cc-corner-inset); left: auto; top: auto; }
+
+/* ── 尾让位消费口径（不提供类，只提供令牌）：消费面自己写
+       padding-bottom: var(--cc-bottom-clearance);
+       scroll-padding-bottom: var(--cc-bottom-clearance);
+     两行必须同在 —— 只写 padding 会让「查找命中/引用跳转」的落点停在钮带底下
+     （canvas 同批的两条声明就是成对的，css/split.css:4756-4761）。
+     本批唯一的消费面 = #reminder-panel .v2-auto-scroll（见 css/todo-v2.css）。
+     值恒为实测（见 --cc-bottom-clearance 注），**禁止**在消费点写像素字面量。 */
