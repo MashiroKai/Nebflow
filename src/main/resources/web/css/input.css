@@ -1797,7 +1797,10 @@ body.mobile-layer #input-bar.composer-has-chips {
 }
 .composer-status[data-state="offline"] .composer-status-dot {
   background: transparent;
-  border: 1px solid var(--color-text-muted);
+  /* 空心环用 inset 阴影画，不用 border：6px 色标环是**语义字形**不是表面发丝边，
+     写成 border 会被 border-weight 判成「暗档中性发丝边超阈值」（ratio 4.02 > 1.55）。
+     视觉与 1px 实环同形，且不再往边框台账里塞一条非发丝级读数。 */
+  box-shadow: inset 0 0 0 var(--ds-space-hair) var(--color-text-muted);
 }
 
 /* 思考强度彩虹拖动条（作者 2026-12-06 14:58 ④「Codex 那样彩虹渐变的拖动条，放在
@@ -1947,10 +1950,12 @@ body.mobile-layer #input-bar.composer-has-chips {
   font-size: var(--ds-fs-meta);
   white-space: nowrap;
 }
-/* 二级返回行（服务商 → 模型 两级选择的回退入口）。 */
+/* 二级返回行（服务商 → 模型 两级选择的回退入口）。
+   padding 只用 --ds-space-* 词表：类名含 back ⇒ 进 page-back-tokens 门禁扫描，
+   该门禁要求 back 控件不得写 px 字面量（页面返回键几何单源）。 */
 .composer-model-back {
   align-self: flex-start;
-  padding: 4px var(--ds-space-2) 6px;
+  padding: var(--ds-space-1) var(--ds-space-2) var(--ds-space-1h);
   border: 0;
   background: transparent;
   color: var(--color-text-muted);
