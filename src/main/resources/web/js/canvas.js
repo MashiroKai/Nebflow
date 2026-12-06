@@ -3469,7 +3469,7 @@ function deckFlushQueuedToggle() {
   deckFabToggle();
 }
 
-function fitDesktopCapsuleTitle(nameEl) {
+function fitDesktopCapsuleTitle(nameEl, lines = 1) {
   if (!nameEl || document.body.classList.contains('mobile-layer')) return;
   const fullTitle = nameEl.title || nameEl.dataset.fullTitle || nameEl.textContent || '';
   nameEl.dataset.fullTitle = fullTitle;
@@ -3484,8 +3484,12 @@ function fitDesktopCapsuleTitle(nameEl) {
   const gaps = parseFloat(boxStyle.gap) || parseFloat(boxStyle.columnGap) || 0;
   const chrome = [icon, dot, status].filter((el) => el && getComputedStyle(el).display !== 'none')
     .reduce((sum, el) => sum + el.getBoundingClientRect().width, 0);
-  const available = Math.max(0, (inner?.clientWidth || boxRect.width)
-    - chrome - gaps * (chrome ? 1 : 0));
+  /* 尺寸恒定·两行封顶批（2026-12-06）：预算 = 单行可用宽 × 行数档。标题头与换签环
+     胶囊取 2 行（与 CSS 的 --capsule-h-2l / -webkit-line-clamp: 2 同档），其余调用
+     （堆叠卡标题等单行面）保持 1 行不变 —— 2 行档的换行与省略由 CSS clamp 兜底，
+     这里只把「文本按两行预算取 head…ext」这一步喂对，全名通道（title/dataset）不变。 */
+  const available = Math.max(0, ((inner?.clientWidth || boxRect.width)
+    - chrome - gaps * (chrome ? 1 : 0)) * Math.max(1, lines));
   if (!available) return;
   const style = getComputedStyle(nameEl);
   const canvas = document.createElement('canvas');
@@ -3554,7 +3558,7 @@ function renderCanvasHeader() {
   syncHeaderActions();
   syncRefBackButton();   // F5 返回原文档：随激活页签重sync可见性/座位
   syncFavoriteButton();  // 收藏钮：随激活页签刷新已收藏态（胶囊左座）
-  if (deckTitleNameEl) requestAnimationFrame(() => fitDesktopCapsuleTitle(deckTitleNameEl));
+  if (deckTitleNameEl) requestAnimationFrame(() => fitDesktopCapsuleTitle(deckTitleNameEl, 2));
   // 触屏常驻横向档同步（作者令 2026-11-05 12:10）：本函数是「页签集 / 激活签 /
   // 脏标记」三处变化的公共出口 ⇒ 横排胶囊环在这里对齐新状态（桌面腿 no-op）。
   if (ringSyncFn) ringSyncFn();
@@ -5221,7 +5225,7 @@ function bindDeckInput() {
   // 同步 fab 盒——否则窗口/列宽变化后浮钮钉区漂移（看起来「点了没反应」）。
   window.addEventListener('resize', () => {
     syncDeckBox();
-    if (deckTitleNameEl) fitDesktopCapsuleTitle(deckTitleNameEl);
+    if (deckTitleNameEl) fitDesktopCapsuleTitle(deckTitleNameEl, 2);
     if (!deck.open) return;
     layoutDeck();
     deckStartLoop();
@@ -5724,7 +5728,7 @@ function initCapsuleRing() {
     const n = ids.length;
     const kids = /** @type {HTMLElement[]} */ ([...root.children]);
     if (!coarsePointer()) {
-      for (const k of kids) fitDesktopCapsuleTitle(k.querySelector('.cr-name'));
+      for (const k of kids) fitDesktopCapsuleTitle(k.querySelector('.cr-name'), 2);
     }
     const centerKid = cursor >= 0 && cursor < n ? kids[cursor] : null;
     const h = centerKid ? centerKid.offsetHeight : 28;
