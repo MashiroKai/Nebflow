@@ -56,7 +56,7 @@ object PidMeta:
    * 与 `.pid` 同层的**设备层**文件（账号数据隔离批 P5）：归属元数据必须和它描述的台账
    * 同根，否则切账号后「这 pid 是谁起的」与「这 pid 是谁」两处口径分叉。
    */
-  def metaFile: os.Path = PathUtil.machineRoot / ".pid.meta"
+  def metaFile: os.Path = nebflow.core.root.DeviceLedger.metaPath(PathUtil.machineRoot)
 
   final case class Meta(
     startedBy: String,

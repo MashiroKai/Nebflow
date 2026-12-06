@@ -17,7 +17,7 @@ object ProcessManager:
    *  - 平铺档（今日生产）machineRoot == dataRoot ⇒ 磁盘路径逐字节不变；
    *  - 账号档 ⇒ 台账在机器层，切账号不丢、不双份，CLI 的探活口径与引擎的记账口径同源。
    */
-  def pidPath: os.Path = PathUtil.machineRoot / ".pid"
+  def pidPath: os.Path = nebflow.core.root.DeviceLedger.pidPath(PathUtil.machineRoot)
 
   private def pidFile: os.Path = pidPath
 
@@ -38,11 +38,7 @@ object ProcessManager:
         )
       case _ => Right(())
 
-  def readPid(): Option[Long] =
-    if os.exists(pidFile) then
-      try Some(os.read(pidFile).trim.toLong)
-      catch case _: Exception => None
-    else None
+  def readPid(): Option[Long] = nebflow.core.root.DeviceLedger.readPid(PathUtil.machineRoot)
 
   def writePid(pid: Long): Unit =
     os.write.over(pidFile, pid.toString, createFolders = true)

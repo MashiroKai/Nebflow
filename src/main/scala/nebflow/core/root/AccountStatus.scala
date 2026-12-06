@@ -123,10 +123,8 @@ object AccountStatus:
       machineLayerPresent = allowed,
       machineLayerExtras = extras,
       problems = problems,
-      enginePid =
-        if os.exists(nebflow.cli.ProcessManager.pidPath) then nebflow.cli.ProcessManager.readPid() else None
-      ,
-      pidLedgerPath = nebflow.cli.ProcessManager.pidPath.toString
+      enginePid = DeviceLedger.readPid(machineRoot),
+      pidLedgerPath = DeviceLedger.pidPath(machineRoot).toString
     )
 
   /** `problems` 的机器判定面（`stand account status` 退出码 / 健康面共用一个口径）。 */
