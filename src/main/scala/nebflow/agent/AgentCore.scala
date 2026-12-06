@@ -293,6 +293,8 @@ object AgentCore:
     "TaskSearch",
     // ConversationSearch is Nebula-root-only and read-only; block agent/plugin declaration escape.
     "ConversationSearch",
+    // StructuredMemorySearch is Nebula-root-only and read-only; block agent/plugin declaration escape.
+    "StructuredMemorySearch",
 
     // GenerateImage（imagegen 双层批 2026-10-24，调试状态）：Nebula 专属生图件——
     // 同享本集【防声明逃逸】通道（真实授能 = RootOrchestrationTools 单点；编译期
@@ -490,6 +492,8 @@ object AgentCore:
     "TaskSearch",
     // Root Nebula on-demand history search, restricted by ConversationSearchTool to current data-root index.
     "ConversationSearch",
+    // Root Nebula on-demand structured memory search (Phase 2).
+    "StructuredMemorySearch",
     // 通信（好友功能非旧体系）
     "SendMessage",
     // ListFriends（好友消息改造批 ⑩，2026-09-12）：SendMessage 的**只读**前置——
@@ -692,7 +696,7 @@ object AgentCore:
    * 第四条、工作区语义通道；授权面 = SendMessage 先例（本集单点 + RootExclusiveTools
    * 防声明逃逸 + 工具内身份闸）。
    */
-  val RootOrchestrationToolsExpectedSize: Int = 23
+  val RootOrchestrationToolsExpectedSize: Int = 24
 
   /**
    * 退役工具迁移指引表（R2「一个 Mail 统一」批，2026-09-12；设计件 §A.3 C-1）。

@@ -48,6 +48,10 @@ object Redaction:
     if text == null || text.isEmpty then text
     else Rules.foldLeft(text) { (acc, rule) => applyRule(acc, rule) }
 
+  /** 检测正文是否仍包含未脱敏的凭据形态（用于 §2.4 第 ⑥ 关「脱敏关」：命中即拒收）。 */
+  def containsCredential(text: String): Boolean =
+    text != null && text.nonEmpty && Rules.exists(_.pattern.matcher(text).find())
+
   /** 一个值的指纹（sha256 hex，全长；库里只存这一串，不存值）。 */
   def fingerprint(value: String): String =
     val md = MessageDigest.getInstance("SHA-256")

@@ -381,7 +381,18 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // (Worker profile). Depths 0 / 2+ don't need the lookup.
       isLead <- if depth == 1 then isTeamLeadForCompaction(agentDef, state.sessionId) else IO.pure(false)
       profile = CompactionProfile.fromDepth(depth, isLead)
-      hook = PreCompactionHooks.forProfile(profile)
+      memoryExtractor =
+        if profile == CompactionProfile.Root then
+          Some { (msgs: List[Message], sid: Option[String]) =>
+            val turn = nebflow.llm.memory.SmallLlmMemoryExtractor.fromRegistry(
+              resources.providerRegistry,
+              sid,
+              Some(agentDef.name)
+            )
+            nebflow.llm.memory.SmallLlmMemoryExtractor.extract(PathUtil.dataRoot, msgs, sid, turn)
+          }
+        else None
+      hook = PreCompactionHooks.forProfile(profile, memoryExtractor)
 
       // ── 1. Role-based pre-compaction extraction (fire-and-forget, non-blocking) ──
       preHookIO = hook
