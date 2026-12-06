@@ -55,10 +55,10 @@ function ok(name, cond, detail) {
   console.log(`PASS ${name}${detail ? ' :: ' + detail : ''}`);
 }
 
-/** 封存默认配置：`features.bot` 键**缺席**（作者机 / 发布包的默认姿态）。 */
-const SEALED_CONFIG = { llm: { providers: {} }, features: { friends: true } };
-/** 显式打开（作者自用 / 本地开发）：`"features": { "bot": true }`。 */
-const OPEN_CONFIG = { llm: { providers: {} }, features: { friends: true, bot: true } };
+/** 显式关闭配置：`"features": { "bot": false }`（保留手动关闭能力）。 */
+const SEALED_CONFIG = { llm: { providers: {} }, features: { friends: true, bot: false } };
+/** 默认开放配置：`features.bot` 键**缺席**（新 beta 默认开放姿态）。 */
+const OPEN_CONFIG = { llm: { providers: {} }, features: { friends: true } };
 
 const BOT_PATTERN = ['0111110', '1000001', '1010101', '1000001', '1011101', '1000001', '0111110'];
 const BOT = {

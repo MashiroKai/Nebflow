@@ -947,6 +947,7 @@ export function initBotFabs() {
         initBotFabs();
         emit(window, EVENTS.BOT_FEATURE_ENABLED);
       } else {
+        document.querySelectorAll('.bot-fab-wrap').forEach((el) => el.remove());
         emit(window, EVENTS.BOT_FEATURE_DISABLED);
       }
     });
@@ -961,7 +962,7 @@ export function initBotFabs() {
     window.addEventListener(EVENTS.BOT_RETURN_MAIN, () => returnToMainSession());
   }
 
-  if (!botEnabled()) return;
+  if (!botEnabled() || state.parsedConfig == null) return;
 
   mountPanelFab({
     panelId: 'panel-contacts',
