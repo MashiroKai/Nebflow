@@ -1,0 +1,130 @@
+{
+ "_note": "改前树（feat/base 4076464f2，本批开工基线）桌面 1440×900 指纹 —— 手机端控制台四颗入口启用批的「桌面零变化」对照组。由 tests/mobile-topbar-entries.spec.mjs --tag before 在改前树上实测生成；12 个节点（四个桌面入口 + 活动条/顶栏/侧栏/顶带/#chat/输入区/dock）取值不得手改，节点集变更须重跑改前树。",
+ "desktop": {
+  "nodes": {
+   "contacts": {
+    "present": true,
+    "rect": {
+     "x": 10,
+     "y": 115,
+     "w": 36,
+     "h": 36
+    },
+    "display": "flex",
+    "visibility": "visible",
+    "opacity": "1"
+   },
+   "friends": {
+    "present": true,
+    "rect": {
+     "x": 10,
+     "y": 71,
+     "w": 36,
+     "h": 36
+    },
+    "display": "flex",
+    "visibility": "visible",
+    "opacity": "1"
+   },
+   "projects": {
+    "present": true,
+    "rect": {
+     "x": 10,
+     "y": 711,
+     "w": 36,
+     "h": 36
+    },
+    "display": "flex",
+    "visibility": "visible",
+    "opacity": "1"
+   },
+   "bgagents": {
+    "present": true,
+    "rect": {
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    },
+    "display": "none",
+    "visibility": "visible",
+    "opacity": "1"
+   },
+   "activityBar": {
+    "present": true,
+    "rect": {
+     "x": 4,
+     "y": 16,
+     "w": 48,
+     "h": 874
+    },
+    "display": "flex",
+    "visibility": "visible",
+    "opacity": "1"
+   },
+   "header": {
+    "present": true,
+    "rect": {
+     "x": 310,
+     "y": 16,
+     "w": 548,
+     "h": 50
+    },
+    "display": "flex",
+    "visibility": "visible",
+    "opacity": "1"
+   },
+   "sidebar": {
+    "present": true,
+    "rect": {
+     "x": 60,
+     "y": 16,
+     "w": 236,
+     "h": 874
+    },
+    "display": "flex",
+    "visibility": "visible",
+    "opacity": "1"
+   },
+   "band": {
+    "present": true,
+    "rect": {
+     "x": 310,
+     "y": 68,
+     "w": 548,
+     "h": 46
+    },
+    "display": "flex",
+    "visibility": "visible",
+    "opacity": "1"
+   },
+   "chat": {
+    "present": true,
+    "rect": {
+     "x": 310,
+     "y": 0,
+     "w": 548,
+     "h": 890
+    },
+    "display": "flex",
+    "visibility": "visible",
+    "opacity": "1"
+   },
+   "inputArea": {
+    "present": true,
+    "rect": {
+     "x": 310,
+     "y": 812,
+     "w": 548,
+     "h": 78
+    },
+    "display": "block",
+    "visibility": "visible",
+    "opacity": "1"
+   },
+   "dock": {
+    "present": false
+   }
+  }
+ }
+}

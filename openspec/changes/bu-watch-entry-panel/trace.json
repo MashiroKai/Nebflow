@@ -13,7 +13,7 @@
         "src/main/resources/web/css/chat.css"
       ],
       "tests": [
-        {"path": "tests/bu-watchpanel.spec.mjs", "name": "P1+P2 (A1/A2) 未挂载零钮；挂载无会话 = 禁用态 + 逐字 tooltip"}
+        {"path": "tests/bu-watchpanel.spec.mjs", "name": "P1+P2 (A1/A2) 未挂载零钮；挂载无会话 = aria 禁用态 + 逐字 tooltip + 点击出带理由提示"}
       ]
     },
     {
