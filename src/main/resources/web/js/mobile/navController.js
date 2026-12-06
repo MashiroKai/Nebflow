@@ -2087,6 +2087,88 @@ function bindStripSwipe(strip) {
   }, true);
 }
 
+// ══ 手势仲裁优先序（高 → 低）—— 作者报障 2026-12-06 09:17 逐字
+//    「手机端canvas这种多选文字的左右拖动 目前会和 canvas标签页的左右滑动冲突」
+//    （390×844 截图：正文长按选中一段文字、拖左右手柄时画布在切标签）═════
+// 本块 = 手机 canvas 内容区**唯一**裁决口径；编号与判据同号，机械断言 =
+// tests/canvas-gesture-arbitration.spec.mjs（G1/A1、G3/A2、G2+N1/A3、G4/A4）。
+//   A1 文字选区拖动 / 长按选择（最高）—— 判据任一成立即本次手势归选区：
+//      (a) 起手点落在非空选区的行盒内（外扩档 = 手柄抓取容差）；
+//      (b) 本指针序列按住期间进入了选择态（selectionchange 生成非空选区 =
+//          真机「长按选词 → 同一根手指继续拖」的时序）。
+//      (c) **精确指针**（鼠标/触控板）在文字块（段落/标题/列表/表单元格）上起手：
+//          该输入范式下正文上的横拖恒为拖选（触摸不吃这一条，触摸横拖过正文仍
+//          归 A3 —— 真机横滑切卡的主路径）。
+//      ⇒ 零 claim：不抢 pointer capture、不写 pane 跟手位移、不切卡、不抢滚动。
+//   A2 块内横向滚动 —— 起手点落在可横滚容器内且该方向尚有行程 ⇒ 滚它，不切卡
+//      （行程用尽则回落 A3：容器不永久吃掉切卡，阈值以外的位移照样能换签）。
+//   A3 标签左右滑动 —— 仅当起手点不属于 A1/A2 且位移过既有阈值（轴锁
+//      SWIPE_AXIS_PX = 8 / 提交 SWIPE_SWITCH_PX = 48，两档一字未改：本批不靠
+//      「加大阈值」凑绿）才切卡。
+//   A4 纵向拖动 —— 恒归页面/内容原生滚动，从不切卡（轴锁 y 支路原样）。
+// 修前根因（读数见任务报告）：pointerdown 即 host.setPointerCapture() —— 指针流
+// 在起手第一步就被切卡手势整个收走，选区拖动与切卡到轴锁时已无区别；文本层
+// 为此在 viewers/pdf.js:60 单独挂了 [data-nf-content-gesture] 逃生口（旁证同一
+// 缺陷）。本批把 capture **推迟到 A1/A2 都排除且轴锁成 x 之后**，并在轴锁前
+// 跑 A1/A2 判定。
+
+/** A1(a) 手柄抓取容差：选区行盒外扩档（真机手柄落在行盒下缘 ~20px、左右 ~10px）。 */
+const SEL_HIT_PAD_X = 14;
+const SEL_HIT_PAD_Y = 28;
+
+/** 当前非空选区（真机长按选词后 getSelection() 即非空未折叠）。 */
+function liveTextSelection() {
+  if (typeof window.getSelection !== 'function') return null;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+  return sel;
+}
+
+/** A1(c)：**精确指针**（鼠标/触控板）在正文文字面上起手 ⇒ 横拖即为拖选，切卡不武装。
+ *  只对 pointerType = 'mouse' 生效：触摸横拖过正文仍归 A3（真机横滑切卡的主路径，
+ *  作者报障面），触摸的选区路径是 A1(a)/(b)，二者互不侵占。
+ *  命中判档 = 起手目标落在段落/标题/列表/表单元格这类**文字块**上（空白块/画布/图片
+ *  不匹配 ⇒ 鼠标横滑照旧切卡，见 N1/G2 负对照）。 */
+const TEXT_FACE_SELECTOR = 'p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote, dd, dt';
+
+/** A1(c) 判据：精确指针是否落在文字块上。 */
+function textFaceAt(target, pointerType) {
+  if (pointerType !== 'mouse') return false;   // 触摸不吃这一条
+  return !!(target instanceof Element && target.closest(TEXT_FACE_SELECTOR));
+}
+
+/** A1(a)：点是否落在非空选区的某一行盒内（含手柄容差）。 */
+function selectionHitAt(sel, x, y) {
+  try {
+    for (const r of sel.getRangeAt(0).getClientRects()) {
+      if (!r.width && !r.height) continue;
+      if (x >= r.left - SEL_HIT_PAD_X && x <= r.right + SEL_HIT_PAD_X
+        && y >= r.top - SEL_HIT_PAD_Y && y <= r.bottom + SEL_HIT_PAD_Y) return true;
+    }
+  } catch { /* 选区起点已失效（DOM 被换掉）：按未命中处理 */ }
+  return false;
+}
+
+/** A2：起手点的最近可横滚祖先 —— 该方向尚有行程、且原生横滑未被 touch-action
+ *  禁掉时返回该容器，否则 null（回落 A3）。dir < 0 = 手指左移（内容右移）。
+ *  `touchAction` 判档按 Chromium 的实际口径：命中目标到最近滚动盒之间的交集，
+ *  故只认「容器自己允许 pan-x / auto / manipulation」这一条（pan-y / none 的容器
+ *  原生也横不动，让位只会变成哑手势）。 */
+function horizontalScrollOwner(target, dir, stopEl) {
+  let el = target instanceof Element ? target : null;
+  for (; el && el !== stopEl; el = el.parentElement) {
+    const style = getComputedStyle(el);
+    const ox = style.overflowX;
+    if (ox !== 'auto' && ox !== 'scroll') continue;
+    const max = el.scrollWidth - el.clientWidth;
+    if (max <= 1) continue;
+    const ta = style.touchAction || '';
+    if (!(ta === 'auto' || ta.includes('pan-x') || ta.includes('manipulation'))) return null;
+    return (dir < 0 ? el.scrollLeft < max - 1 : el.scrollLeft > 1) ? el : null;
+  }
+  return null;
+}
+
 /** 文档区横滑切卡（轴锁 8px / 阈 48px；环式；纵滚零劫持 —— 卡头手势同参数）。
  *  Canvas 改造批③（2026-10-31 作者令「标签页手机端左右滑动，两边露圆环相邻
  *  页 = 桌面上下滚动的横屏变体」）：横拖跟手位移 + 拖向侧露圆环（邻卡环露
@@ -2096,9 +2178,12 @@ function bindStripSwipe(strip) {
  *   ① 内容手势面（CONTENT_GESTURE_SELECTOR）起手 = 内容操作，不接管、不抢
  *     capture（图片拖动/双指调尺寸、图谱/流程图平移全链原生）；
  *   ② 双指 = pinch：第二指落地即解除已武装的切卡手势（调尺寸永不误切卡）；
- *   ③ 边缘返回认领期（swipeSuppressed）整体让路。 */
+ *   ③ 边缘返回认领期（swipeSuppressed）整体让路。
+ *  选区仲裁批（2026-12-06 作者报障 A1–A4）在上面三闸之前先跑：选区拖动 /
+ *  块内横滚 / 纵向滚动一律不被切卡收编，详见本函数上方的优先序块。 */
 function bindDocSwipe(host) {
-  /** @type {{id: number, x0: number, y0: number, dx: number, dy: number, axis: string|null}|null} */
+  /** @type {{id: number, x0: number, y0: number, dx: number, dy: number, axis: string|null,
+   *          target: Element|null, selGen: number}|null} */
   let g = null;
   /** @type {HTMLElement|null} 当前收编 pane（跟手位移对象；换卡由 adoptActiveDoc 归位）。 */
   let paneEl = null;
@@ -2134,6 +2219,35 @@ function bindDocSwipe(host) {
     if (paneEl) { paneEl.style.transition = ''; paneEl.style.transform = ''; paneEl.style.opacity = ''; }
     paneEl = null;
   };
+  /** A1(b) 判据源：selectionchange 生成非空选区 = 选择态成立（计数只增不减）。
+   *  只记「非空」——塌陷/清空不算进入选择态，否则清完选区后的下一次横滑会被
+   *  误判成选区拖动。 */
+  let selGeneration = 0;
+  const onSelectionChange = () => { if (liveTextSelection()) selGeneration += 1; };
+  document.addEventListener('selectionchange', onSelectionChange);
+  unsubs.push(() => document.removeEventListener('selectionchange', onSelectionChange));
+  /** 只读判据面（与 __nfStripSwipe 同档，供断言/取证读）：axis 记录本次序列
+   *  落在哪条仲裁支路（'x'/'y' = 切卡/纵滚，'selection'/'scroll' = 让路）。 */
+  const probe = {
+    axis: /** @type {string|null} */ (null),
+    claims: 0,
+    switches: 0,
+    bounces: 0,
+    selBails: 0,
+    scrollBails: 0,
+    /** capture 认领点（本批契约：只允许 'axis-lock'；'pointerdown' = 修前缺陷）。 */
+    captureAt: /** @type {string|null} */ (null),
+  };
+  (/** @type {any} */ (window)).__nfDocSwipe = probe;
+  /** A1/A2 让路：本次手势交还选区拖动 / 块内横滚 —— 零 claim、零跟手位移。 */
+  const bail = (/** @type {'selection'|'scroll'} */ why) => {
+    if (why === 'selection') probe.selBails += 1;
+    else probe.scrollBails += 1;
+    probe.axis = why;
+    g = null;
+    dropSwipePane();
+    clearRings();
+  };
   host.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const target = /** @type {Element} */ (e.target);
@@ -2145,9 +2259,21 @@ function bindDocSwipe(host) {
     // 仲裁①：内容手势面起手 = 内容操作（拖图/调尺寸/拖图谱），切卡零接管、
     // 零 capture —— viewport/画布自己的 pointer 管线全链保活。
     if (target.closest(CONTENT_GESTURE_SELECTOR)) return;
-    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, axis: null };
+    // ── A1(a)：起手点落在既有非空选区内（拖正文/拖选区手柄的起手）⇒ 不武装，
+    // 后续 pointermove 完全不经过切卡判定（零位移、零圆环、零切卡）。
+    const selDown = liveTextSelection();
+    if (selDown && selectionHitAt(selDown, e.clientX, e.clientY)) { bail('selection'); return; }
+    // ── A1(c)：精确指针（鼠标/触控板）在文字块上起手 ⇒ 本次横拖是拖选（A1 同档）。
+    if (textFaceAt(target, e.pointerType)) { bail('selection'); return; }
+    g = {
+      id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, axis: null,
+      target, selGen: selGeneration,
+    };
     paneEl = /** @type {HTMLElement|null} */ (host.querySelector(':scope > .canvas-tab-pane'));
-    try { host.setPointerCapture(e.pointerId); } catch (_) {}
+    // ⚠️ capture **不在这里抢**（修前缺陷 = 作者报障的根因）：A1/A2 判定完、
+    // 轴锁成 x 才收编指针流。修前 pointerdown 即 setPointerCapture ⇒ 正文/PDF
+    // 文本层的原生拖选被 host 整个抢走（viewers/pdf.js:60 的
+    // [data-nf-content-gesture] 逃生口正是为绕开这一步而存在的旁证）。
   });
   host.addEventListener('pointermove', (e) => {
     if (!g || e.pointerId !== g.id) return;
@@ -2157,9 +2283,31 @@ function bindDocSwipe(host) {
     if (swipeSuppressed) { g = null; dropSwipePane(); clearRings(); return; }
     g.dx = e.clientX - g.x0;
     g.dy = e.clientY - g.y0;
-    if (!g.axis && (Math.abs(g.dx) > SWIPE_AXIS_PX || Math.abs(g.dy) > SWIPE_AXIS_PX)) {
-      g.axis = Math.abs(g.dx) > Math.abs(g.dy) ? 'x' : 'y';
-      if (g.axis === 'x') ensureChrome();
+    if (!g.axis) {
+      const ax = Math.abs(g.dx);
+      const ay = Math.abs(g.dy);
+      if (ax <= SWIPE_AXIS_PX && ay <= SWIPE_AXIS_PX) return;   // 死区内：不判定
+      // ── A1(b)：按住期间进入选择态（长按选词 → 同指继续拖）⇒ 归选区；并复检
+      // 起手点是否已落进（按住期间才生成/扩张的）选区行盒。
+      const selNow = liveTextSelection();
+      if (selNow && (selGeneration !== g.selGen || selectionHitAt(selNow, g.x0, g.y0))) {
+        bail('selection');
+        return;
+      }
+      const horizontal = ax > ay;
+      // ── A2：块内横向滚动优先（容器在该方向尚有行程 ⇒ 滚它）。
+      if (horizontal && horizontalScrollOwner(g.target, g.dx, host)) { bail('scroll'); return; }
+      // ── A3/A4：轴锁。横轴此刻才抢 capture（唯一认领点）；纵轴零接管。
+      g.axis = horizontal ? 'x' : 'y';
+      probe.axis = g.axis;
+      if (g.axis === 'x') {
+        ensureChrome();
+        try { host.setPointerCapture(e.pointerId); } catch (_) { /* 合成事件无 capture */ }
+        probe.captureAt = 'axis-lock';
+        probe.claims += 1;
+      } else {
+        return;   // A4：纵拖归页面/内容原生滚动
+      }
     }
     if (g.axis === 'x') {
       const docs = docTabs();
@@ -2181,12 +2329,14 @@ function bindDocSwipe(host) {
     if (hit) {
       // 过阈：即刻换卡（adoptActiveDoc 归位旧 pane、纳新 pane——松手即切是
       // 既有契约，spec T3 同步断言；跟手位移已发生在拖动段）。
+      probe.switches += 1;
       logEvent('card-switch', { via: 'page-swipe', dir: dx < 0 ? 1 : -1 });
       switchDocCard(dx < 0 ? 1 : -1);
       if (paneEl) { paneEl.style.transition = ''; paneEl.style.transform = ''; paneEl.style.opacity = ''; paneEl = null; }
       clearRings();
     } else {
       // 不过阈：弹簧回位（220ms 后清内联，避免遗留过渡影响后续纵滚）。
+      probe.bounces += 1;
       if (paneEl) {
         paneEl.style.transition = 'transform 220ms cubic-bezier(0.16, 1, 0.3, 1)';
         paneEl.style.transform = 'translate3d(0,0,0)';
