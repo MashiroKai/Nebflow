@@ -137,6 +137,13 @@ object Branding:
   val sessionEnvName: String = envPrefix + "_SESSION_ID"
 
   /**
+   * 宿主引擎 PID 环境变量名（2026-12-06 引擎自杀防护批）：BashTool 无条件注入当前
+   * 宿主引擎进程号（`STAND_HOST_PID` / `NEBFLOW_HOST_PID`），即使中间子 shell 退出
+   * 导致 `ProcessHandle.parent()` 链断裂，CLI 停机面仍能识别自己在宿主树内并拒绝自杀。
+   */
+  val hostPidEnvName: String = envPrefix + "_HOST_PID"
+
+  /**
    * Config file name — L3 batch 3 dual-read: reads prefer this name and fall
    * back to the hardcoded legacy "nebflow.json" (read in place, never
    * touched); writes always use this name.

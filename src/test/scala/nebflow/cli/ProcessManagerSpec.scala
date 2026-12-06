@@ -80,7 +80,8 @@ class ProcessManagerSpec extends FunSuite:
     homeSweep: () => List[Long] = () => Nil,
     sweepWaitMs: Long = 0L,
     pidListeningOn: Int => Option[Long] = _ => None,
-    pidExistsOverride: Option[Long => ProcessManager.PidExistence] = None
+    pidExistsOverride: Option[Long => ProcessManager.PidExistence] = None,
+    hostedAncestors: () => Set[Long] = () => ProcessManager.currentHostedAncestors()
   ): (ProcessManager.StopDeps, Recorder) =
     val rec = new Recorder
     val deps = ProcessManager.StopDeps(
@@ -103,7 +104,8 @@ class ProcessManagerSpec extends FunSuite:
       homeSweep = homeSweep,
       sweepWaitMs = sweepWaitMs,
       pidListeningOn = pidListeningOn,
-      pidExists = pidExistsOverride.getOrElse(pid => ProcessManager.pidExistence(pid))
+      pidExists = pidExistsOverride.getOrElse(pid => ProcessManager.pidExistence(pid)),
+      hostedAncestors = hostedAncestors
     )
     (deps, rec)
 
@@ -914,6 +916,64 @@ class ProcessManagerSpec extends FunSuite:
       ProcessManager.treeKillSet(List(100L, 90L), None, _ => Nil, readCmd),
       Right(List(100L))
     )
+  }
+
+  // ── hosted-tree suicide guard (2026-12-06 crash fix) ───────────────────
+
+  test("hosted-tree suicide guard: target pid is an ancestor of current process ⇒ Refused, zero signals, .pid & watchdog-paused untouched") {
+    import scala.jdk.OptionConverters.*
+    val ancestorPid = java.lang.ProcessHandle.current().parent().toScala.map(_.pid()).getOrElse {
+      fail("expected current test JVM to have a parent process")
+    }
+    withTempRoot {
+      launcherOwned(ancestorPid)
+      val (deps, rec) = stubDeps()
+      runStop(ProcessManager.StopOptions(force = true), deps) match
+        case ProcessManager.StopOutcome.Refused(reason) =>
+          assert(reason.contains("HOST-TREE-SUICIDE-REFUSED"), reason)
+          assert(reason.contains(ancestorPid.toString), reason)
+        case other => fail(s"expected Refused(HOST-TREE-SUICIDE-REFUSED), got $other")
+      assertEquals(rec.destroyed.toList, Nil)
+      assert(os.exists(PathUtil.dataRoot / ".pid"), ".pid must remain untouched on refusal")
+      assert(!os.exists(nebflow.core.GuardPlan.pauseFlagPath(PathUtil.dataRoot)), "watchdog-paused must NOT be created on refusal")
+    }
+  }
+
+  test("hosted-tree suicide guard: injected STAND_HOST_PID / hostedAncestors refuses even with --force and unread cmdline") {
+    withTempRoot {
+      launcherOwned(selfPid())
+      val (deps, rec) = stubDeps(
+        readCmd = _ => None,
+        metaRead = () => PidMeta.read(),
+        startInstantMs = pid => ProcessManager.processStartInstantMs(pid),
+        hostedAncestors = () => Set(selfPid())
+      )
+      runStop(ProcessManager.StopOptions(force = true, tree = true), deps) match
+        case ProcessManager.StopOutcome.Refused(reason) =>
+          assert(reason.contains("HOST-TREE-SUICIDE-REFUSED"), reason)
+          assert(reason.contains("stand restart"), reason)
+        case other => fail(s"expected Refused(HOST-TREE-SUICIDE-REFUSED), got $other")
+      assertEquals(rec.destroyed.toList, Nil)
+      assert(os.exists(PathUtil.dataRoot / ".pid"), ".pid must remain untouched")
+      assert(!os.exists(nebflow.core.GuardPlan.pauseFlagPath(PathUtil.dataRoot)), "watchdog-paused must NOT be created")
+    }
+  }
+
+  test("hostedSelfRefusal: catches any tree member hitting hostedPids and passes disjoint targets") {
+    val hit = ProcessManager.hostedSelfRefusal(List(100L, 200L, 300L), Set(200L))
+    assert(hit.exists(_.contains("200")), s"expected refusal naming 200, got $hit")
+    assertEquals(ProcessManager.hostedSelfRefusal(List(100L, 300L), Set(200L)), None)
+  }
+
+  test("hosted-tree suicide guard: disjoint target pid (e.g. isolated canary) proceeds normally") {
+    withTempRoot {
+      launcherOwned(selfPid())
+      val (deps, rec) = stubDeps(hostedAncestors = () => Set(99999999L))
+      runStop(ProcessManager.StopOptions(), deps) match
+        case ProcessManager.StopOutcome.Stopped(_) => ()
+        case other => fail(s"expected Stopped for disjoint target, got $other")
+      assertEquals(rec.destroyed.toList, List(selfPid()))
+    }
   }
 
 end ProcessManagerSpec
