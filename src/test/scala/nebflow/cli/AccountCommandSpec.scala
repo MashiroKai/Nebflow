@@ -54,13 +54,18 @@ class AccountCommandSpec extends munit.FunSuite:
     val cmdOpt = CommandRegistry.get("account")
     assert(cmdOpt.isDefined, "account 命令组必须在 CommandRegistry 中注册")
     val cmd = cmdOpt.get
-    assertEquals(cmd.subcommands.map(_.name), List("switch", "migrate"))
+    // P1（账号数据隔离批 2026-12-06）：新增只读的 status 子命令（当前账号 + 有效根 + 隔离自检）。
+    assertEquals(cmd.subcommands.map(_.name), List("status", "switch", "migrate"))
     cmd.subcommands.foreach { sc =>
       val pNames = sc.params.map(_.name)
-      assert(pNames.contains("force"), s"account ${sc.name} 必须支持 --force")
       assert(pNames.contains("json"), s"account ${sc.name} 必须支持 --json")
+      if sc.name != "status" then assert(pNames.contains("force"), s"account ${sc.name} 必须支持 --force")
       assert(CliRouter.isOffline("account", sc.name), s"account ${sc.name} 必须归类为离线")
     }
+    assert(
+      cmd.subcommands.find(_.name == "migrate").exists(_.params.map(_.name).contains("dry-run")),
+      "account migrate 必须支持 --dry-run 预演"
+    )
     assert(CliRouter.isOfflineCommand("account"))
 
     val (helpOut, helpErr, helpCode) = runRouter("account", "--help")

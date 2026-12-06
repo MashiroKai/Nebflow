@@ -123,7 +123,25 @@ object DeviceIdentity:
 
   // def, not val: PathUtil.dataRoot is redirectable (setDataRoot); a val would
   // freeze the path at object-init and break per-test data roots (f1cd3709 rule).
-  private def devicePath = PathUtil.dataRoot / "device.json"
+  //
+  // 🔴 账号数据隔离批（P2，2026-12-06 作者裁定）：**设备注册件钉设备层** —— 这个文件
+  // 是「本机是哪台设备」的注册凭据（deviceId/deviceName/platform/deviceSecret + 绑定的
+  // accountSub），与登录哪个账号无关的机器事实 ⇒ `PathUtil.machineRoot`。落在有效根时，
+  // 换账号等于换一份注册件（两个账号两台「设备」），中继的「一机一活登录」会把后登录的
+  // 当成抢占；钉设备层后注册件只有一份、切换时按新账号重铸 id（见 [[rebindToCurrentAccount]]），
+  // 前后两条注册永不同时在线。
+  //
+  // 平铺档（今日生产）machineRoot == dataRoot ⇒ 磁盘路径逐字节不变（零漂移红线）。
+  private def devicePath = PathUtil.machineRoot / "device.json"
+
+  /**
+   * 账号资料件（P2）：`githubLogin` / `avatarUrl` / `userDescription` —— **随账号**。
+   * 这三项名字挂在设备身份结构上，语义却是「这个账号的人是谁」；共享即 B 的控制台顶着 A
+   * 的头像和 GitHub 名。落有效根（= 账号根）⇒ 与账号生命周期同进退。
+   */
+  val AccountProfileFileName: String = "account-profile.json"
+
+  private def accountProfilePath = PathUtil.dataRoot / AccountProfileFileName
 
   /**
    * 只读身份探测（v2.1 阶段 1 出口白名单用）：读现有 device.json 的 deviceId，
@@ -136,10 +154,7 @@ object DeviceIdentity:
   def readDeviceIdOnly: Option[String] =
     if isUnauthenticatedLayer then None
     else
-      try
-        val p = devicePath
-        if !os.exists(p) then None
-        else decode[DeviceIdentity](os.read(p)).toOption.map(_.deviceId)
+      try readRegistrations().get(registrationSlot).map(_.deviceId)
       catch case _: Exception => None
 
   /**
@@ -150,12 +165,10 @@ object DeviceIdentity:
    */
   def readDeviceNameOnly: Option[String] =
     try
-      val p = devicePath
-      if !os.exists(p) then None
-      else
-        decode[DeviceIdentity](os.read(p)).toOption
-          .map(_.deviceName.trim)
-          .filter(_.nonEmpty)
+      readRegistrations()
+        .get(registrationSlot)
+        .map(_.deviceName.trim)
+        .filter(_.nonEmpty)
     catch case _: Exception => None
 
   /**
@@ -489,36 +502,144 @@ object DeviceIdentity:
 
   private def loadOnce(): Loaded =
     val path = devicePath
-    if os.exists(path) then
-      decode[DeviceIdentity](os.read(path)) match
-        case Right(saved) =>
-          val migrated = ensureSecret(ensureCleanDeviceName(saved))
-          Loaded(migrated, needsSave = migrated != saved, log = IO.unit)
-        case Left(err) =>
-          val backup = backupCorruptFile()
-          val m = mint()
-          Loaded(
-            m.identity,
-            needsSave = true,
-            log = logger.warn(
-              s"device.json at $path is not decodable (${err.getMessage}) — corrupt file moved to " +
-                s"$backup, minted deviceId=${m.identity.deviceId} (${m.source}) and persisted"
-            )
+    val slot = registrationSlot
+    // 坏件留证：文件在、但两种形态都读不出任何注册 ⇒ 先挪开再重铸（否则 save 会覆盖掉事故现场）。
+    val table =
+      try readRegistrations()
+      catch
+        case e: Exception =>
+          logger.warnSync(s"${e.getMessage} — moved aside to ${backupCorruptFile()}")
+          Map.empty[String, DeviceIdentity]
+    table.get(slot) match
+      case Some(saved) =>
+        // P2：先叠加账号资料件（随账号）。分槽表里该账号的 id/secret 成对稳定 ⇒ 不重铸。
+        val withProfile = applyAccountProfile(saved)
+        val migrated = ensureSecret(ensureCleanDeviceName(withProfile))
+        Loaded(migrated, needsSave = migrated != saved, log = IO.unit)
+      case None if table.nonEmpty || os.exists(path) =>
+        // 设备层有注册表但没有本账号的槽位（首次在本账号下起引擎）⇒ 按本账号派生铸一条新注册，
+        // **不动别的账号的槽位**（A 的 id/secret 原样留着，切回去还在）。
+        val m = mint()
+        Loaded(
+          m.identity,
+          needsSave = true,
+          log = logger.info(
+            s"no registration for slot '$slot' in $path — minted deviceId=${m.identity.deviceId} " +
+              s"(scope=${deviceIdScope}, ${m.source}); other accounts' slots untouched"
           )
-    else
-      val m = mint()
-      Loaded(
-        m.identity,
-        needsSave = true,
-        log = logger.info(
-          s"no device.json at $path — minted deviceId=${m.identity.deviceId} " +
-            s"(scope=${deviceIdScope}, ${m.source}) and persisted"
         )
-      )
-
-    end if
+      case None =>
+        // 迁移臂（P2）：设备层没有注册件、但有效根里有老式 device.json（平铺档老机器）⇒ 认它、
+        // 不重铸（老用户 deviceId 零漂移）。
+        val legacy = PathUtil.dataRoot / "device.json"
+        val adopted =
+          if legacy != path && os.exists(legacy) then decode[DeviceIdentity](os.read(legacy)).toOption else None
+        adopted match
+          case Some(id) =>
+            Loaded(
+              ensureSecret(ensureCleanDeviceName(id)),
+              needsSave = true,
+              log = logger.info(
+                s"adopted the per-account device.json at $legacy into slot '$slot' of the device layer ($path) — " +
+                  "deviceId unchanged, account profile split out"
+              )
+            )
+          case None =>
+            val m = mint()
+            Loaded(
+              m.identity,
+              needsSave = true,
+              log = logger.info(
+                s"no device.json at $path — minted deviceId=${m.identity.deviceId} " +
+                  s"(scope=${deviceIdScope}, ${m.source}) and persisted"
+              )
+            )
+    end match
 
   end loadOnce
+
+  /** 账号资料件叠加（P2）：读有效根里的 account-profile.json，缺件/坏件一律沿用入参值。 */
+  private def applyAccountProfile(id: DeviceIdentity): DeviceIdentity =
+    val p = accountProfilePath
+    if !os.exists(p) then id
+    else
+      io.circe.parser.parse(os.read(p)).toOption match
+        case None => id
+        case Some(j) =>
+          val c = j.hcursor
+          id.copy(
+            userDescription = c.get[String]("userDescription").toOption.getOrElse(id.userDescription),
+            avatarUrl = c.get[Option[String]]("avatarUrl").toOption.flatten.orElse(id.avatarUrl),
+            githubLogin = c.get[Option[String]]("githubLogin").toOption.flatten.orElse(id.githubLogin)
+          )
+
+  /**
+   * 当前有效层的设备注册槽位（P2）。设备层注册件按账号分槽：
+   *  - 账号档 ⇒ 该账号的 `accountSub`；
+   *  - 平铺档 / 未登录层 ⇒ [[DefaultSlot]]（历史单槽，老用户 deviceId 零漂移）。
+   *
+   * 为什么分槽而不是单槽+重铸：deviceId 是**确定式派生**（`acct|<sub>`），但 deviceSecret 是
+   * 随机铸的。单槽在 A→B→A 来回切换时会把 A 的 secret 覆盖成 B 的，而中继按 id(A) 校验签名
+   * ⇒ 登录静默失败。分槽让每个账号的 (id, secret) 成对稳定，串号面为零。
+   */
+  private def registrationSlot: String =
+    RootLadder.current match
+      case RootLayer.Account(_, sub, _) => sub
+      case _ => DefaultSlot
+
+  /** 平铺/未登录层的注册槽名（历史单槽语义；不含 `|`，不会与账号 sub 撞名）。 */
+  private[nebflow] val DefaultSlot: String = "default"
+
+  /**
+   * 读设备层注册件里的**分槽表**（`{"registrations":{slot: DeviceIdentity}}`）。
+   * 兼容臂：老式单对象 device.json（无 `registrations` 键）⇒ 视为 [[DefaultSlot]] 的一条，
+   * 读到即认、下次 save 顺手改写成表形态（老用户 deviceId/secret 一个字节不变）。
+   *
+   * **fail-closed**：文件在、但两种形态都读不出任何注册 ⇒ 抛（不是静默空表）。运行时的自愈
+   * （留证 + 重铸）由 [[loadOnce]] 显式做；登录腿的 staging 则直接把它浮出去，绝不用新身份
+   * 覆盖一份读不懂的老注册（一次覆盖 = 一次静默重注册）。
+   */
+  private def readRegistrations(): Map[String, DeviceIdentity] = readRegistrationsAt(devicePath)
+
+  /** 分槽表的读取实现（pa​th 显式传入：登录腿 staging 用**它自己拿到的**机器根，不读进程根）。 */
+  private def readRegistrationsAt(p: os.Path): Map[String, DeviceIdentity] =
+    if !os.exists(p) then Map.empty
+    else
+      val raw = os.read(p)
+      io.circe.parser.parse(raw) match
+        case Left(err) =>
+          throw new IllegalStateException(s"device.json at $p is not decodable JSON: ${err.message}")
+        case Right(j) =>
+          j.hcursor.downField("registrations").as[Map[String, DeviceIdentity]] match
+            case Right(m) => m
+            case Left(_) =>
+              decode[DeviceIdentity](raw) match
+                case Right(id) => Map(DefaultSlot -> id)
+                case Left(e) =>
+                  throw new IllegalStateException(
+                    s"device.json at $p has neither a registrations table nor a device identity: $e"
+                  )
+
+  /** 按槽位写回（读表 → 合并 → 整表原子写）。账号资料字段不进设备层（见 save）。 */
+  private def writeRegistration(slot: String, identity: DeviceIdentity): IO[Unit] =
+    AtomicJson.write(devicePath, registrationTableJson(devicePath, slot, identity)) *>
+      CredentialWriteAcl.bind(devicePath)
+
+  /** 分槽表的落盘形态（异步写面与登录腿的同步写面共用一份，勿复制第二份结构）。 */
+  private def registrationTableJson(p: os.Path, slot: String, identity: DeviceIdentity): String =
+    val merged = readRegistrationsAt(p).updated(slot, identity)
+    Json
+      .obj(
+        "registrations" -> Json.fromFields(
+          merged.toList.sortBy(_._1).map { case (s, id) => s -> strippedJson(id) }
+        ),
+        "activeSlot" -> slot.asJson
+      )
+      .spaces2
+
+  /** 设备层只留设备字段：账号资料（githubLogin/avatarUrl/userDescription）落账号资料件。 */
+  private def strippedJson(identity: DeviceIdentity): Json =
+    identity.asJson.mapObject(_.remove("githubLogin").remove("avatarUrl").remove("userDescription"))
 
   /**
    * Move the undecodable file aside so the failure is forensically visible
@@ -547,35 +668,74 @@ object DeviceIdentity:
    * device face trusts, and it is re-created on every write.
    */
   def save(identity: DeviceIdentity): IO[Unit] =
-    AtomicJson.write(devicePath, identity.asJson.spaces2) *>
-      CredentialWriteAcl.bind(devicePath)
+    writeRegistration(registrationSlot, identity) *>
+      saveAccountProfile(identity, accountProfilePath)
+
+  /**
+   * 账号资料件的落盘定位（P2）：一律跟随**有效根**（= 账号根）。
+   * 设备层注册件只留设备字段 —— 这是「B 的控制台不得顶着 A 的头像/GitHub 名」的机械保证。
+   */
+
+  /** 账号资料件落盘（随有效根 ⇒ 随账号）。 */
+  private def saveAccountProfile(identity: DeviceIdentity, path: os.Path): IO[Unit] =
+    AtomicJson.write(path, accountProfileJson(identity)) *> CredentialWriteAcl.bind(path)
+
+  /** 账号资料件的 JSON 形态（同步写面与异步写面共用一份，勿复制第二份字段清单）。 */
+  private def accountProfileJson(identity: DeviceIdentity): String =
+    Json
+      .obj(
+        "userDescription" -> identity.userDescription.asJson,
+        "avatarUrl" -> identity.avatarUrl.asJson,
+        "githubLogin" -> identity.githubLogin.asJson
+      )
+      .spaces2
 
   /**
    * Stage identity under an explicitly supplied account root, without touching
    * the process root. Existing identities are preserved; corrupt files fail
    * closed rather than replacing a potentially registered identity.
+   *
+   * P2（2026-12-06）：注册件写**设备层**（`<machineRoot>/device.json`），账号资料写**该账号根**
+   * （`<accountRoot>/account-profile.json`）—— 登录腿在未登录层跑，所以这里不能靠
+   * `PathUtil.dataRoot` 定位账号资料件，必须用它显式拿到的账号根。
    */
   private[nebflow] def loadOrCreateAtAccount(machineRoot: os.Path, accountSub: String): IO[DeviceIdentity] =
     IO.blocking {
       require(accountSub.trim.nonEmpty, "account identity required")
       val root = nebflow.core.root.AccountRoot.ensureAccountDir(machineRoot, accountSub)
-      val path = root / "device.json"
-      if os.exists(path) then decode[DeviceIdentity](os.read(path)).fold(throw _, id => id)
-      else
-        val nonDefault = machineRoot.toNIO.toAbsolutePath.normalize !=
-          (os.home / Branding.homeDirName).toNIO.toAbsolutePath.normalize
-        val scope =
-          if nonDefault then s"acct|$accountSub|iso|${machineScopeFingerprint(machineRoot)}" else s"acct|$accountSub"
-        val id = readMachineCode().map(code => deriveDeviceId(code, scope)).getOrElse(UUID.randomUUID().toString)
-        val identity = DeviceIdentity(
-          id,
-          mintedDeviceName(detectDeviceName, nonDefault, scope),
-          detectPlatform,
-          UUID.randomUUID().toString + UUID.randomUUID().toString
-        )
-        AtomicJson.writeSyncRestricted(path, identity.asJson.spaces2)
-        identity
-      end if
+      // 注册件在设备层、**按账号分槽**（P2）：同账号重复调用 ⇒ 同一 id/secret（稳定）；
+      // 不同账号 ⇒ 各占一槽、互不覆盖（隔离）。老式账号根 device.json 作为采纳来源。
+      val registrationPath = machineRoot / "device.json"
+      val existing = readRegistrationsAt(registrationPath).get(accountSub).orElse {
+        val legacy = root / "device.json"
+        if os.exists(legacy) then decode[DeviceIdentity](os.read(legacy)).toOption else None
+      }
+      existing match
+        case Some(id) =>
+          if !readRegistrationsAt(registrationPath).contains(accountSub) then
+            AtomicJson.writeSyncRestricted(registrationPath, registrationTableJson(registrationPath, accountSub, id))
+          val profile = root / AccountProfileFileName
+          if !os.exists(profile) then AtomicJson.writeSyncRestricted(profile, accountProfileJson(id))
+          id
+        case None =>
+          val nonDefault = machineRoot.toNIO.toAbsolutePath.normalize !=
+            (os.home / Branding.homeDirName).toNIO.toAbsolutePath.normalize
+          val scope =
+            if nonDefault then s"acct|$accountSub|iso|${machineScopeFingerprint(machineRoot)}" else s"acct|$accountSub"
+          val id = readMachineCode().map(code => deriveDeviceId(code, scope)).getOrElse(UUID.randomUUID().toString)
+          val identity = DeviceIdentity(
+            id,
+            mintedDeviceName(detectDeviceName, nonDefault, scope),
+            detectPlatform,
+            UUID.randomUUID().toString + UUID.randomUUID().toString
+          )
+          AtomicJson.writeSyncRestricted(
+            registrationPath,
+            registrationTableJson(registrationPath, accountSub, identity)
+          )
+          AtomicJson.writeSyncRestricted(root / AccountProfileFileName, accountProfileJson(identity))
+          identity
+      end match
     }
 
   /** Minted identity plus the (log-only) provenance of its device id. */

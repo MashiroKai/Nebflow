@@ -4,7 +4,7 @@ import cats.effect.{ExitCode, IO}
 import cats.syntax.all.*
 import io.circe.{Json, parser}
 import io.circe.syntax.*
-import nebflow.core.root.{AccountRoot, ActiveAccount}
+import nebflow.core.root.{AccountRoot, ActiveAccount, IsolationGuards}
 import nebflow.neblink.identity.{DeviceCredential, LogoutNotifyOutbox}
 import nebflow.net.HttpFaces
 import nebflow.shared.{Config, PathUtil, PortRefusal}
@@ -37,6 +37,18 @@ object SwitchCommand extends CliCommand:
   def examples = List("stand account switch", "stand account switch b@example.com", "stand account switch --force")
 
   case class SwitchTaskBlocker(detail: String, tasks: List[String])
+
+  /**
+   * 渠道停机的可见读数（P4）：切号时必须先停掉旧账号的渠道 sidecar，再起新账号的。
+   * 三条稳定值：`stopped` / `not-running` / `failed: …`；`problems` 非空 ⇒ 切换中止。
+   */
+  final case class ChannelStopReport(
+    weixin: String,
+    feishu: String,
+    problems: List[String]
+  ):
+    def ok: Boolean = problems.isEmpty
+    def summary: String = s"weixin=$weixin; feishu=$feishu"
 
   case class SwitchDeps(
     isEngineRunning: () => IO[Boolean],
@@ -259,11 +271,52 @@ object SwitchCommand extends CliCommand:
           } *> DeviceCredential.clearForLogout.attempt.void.as(Right(()))
       }
 
+    /**
+     * P4（渠道随账号）：切号前必须先停掉**旧账号**的渠道 sidecar，再停引擎。微信 sidecar 是
+     * 独立进程（`Start-Process` 派生，不在引擎进程树里），引擎退出它不会自己死 —— 不停就会
+     * 用旧账号的绑定继续收发，正是「A 的微信消息进 B 的会话」。飞书适配器在网关进程内，
+     * 随引擎退出，这里只记账。
+     *
+     * I4 断言在现场取真值：`resolveStopConfig` 解析出的 `cfg.home` 必须是当前有效根，否则
+     * 说明停的是别人的 sidecar ⇒ 进 `problems`，切换中止（数据与引擎一律不动）。
+     */
+    val stopChannels: () => IO[ChannelStopReport] = () =>
+      IO.blocking {
+        val root = PathUtil.dataRoot
+        val weixin =
+          nebflow.social.WeixinSidecarSupervisor.resolveStopConfig(root, None) match
+            case Left(reason) => s"skipped ($reason)"
+            case Right(cfg) =>
+              IsolationGuards.assertChannelRoot("weixin", cfg.home, root) match
+                case Left(problem) => s"failed: $problem"
+                case Right(()) =>
+                  nebflow.social.WeixinSidecarSupervisor.stopOwned(
+                    cfg,
+                    nebflow.social.WeixinSidecarSupervisor.LiveDeps
+                  ) match
+                    case Right(()) => "stopped"
+                    case Left(err) => s"failed: $err"
+        val problems =
+          if weixin.startsWith("failed:") then List(s"weixin sidecar: $weixin") else Nil
+        ChannelStopReport(weixin = weixin, feishu = "in-process (stops with the engine)", problems = problems)
+      }
+
     val stopEngine: () => IO[Either[String, Unit]] = () =>
-      ProcessManager.stopHardened(ProcessManager.StopOptions(force = true)).map {
-        case ProcessManager.StopOutcome.Stopped(_) | ProcessManager.StopOutcome.NotRunning => Right(())
-        case ProcessManager.StopOutcome.Refused(r) => Left(r)
-        case ProcessManager.StopOutcome.Failed(r) => Left(r)
+      stopChannels().flatMap { channels =>
+        if !channels.ok then
+          IO.pure(
+            Left(
+              s"channels of the current account refused to stop (${channels.problems.mkString("; ")}); " +
+                "the engine is still running and nothing else changed"
+            )
+          )
+        else
+          IO.println(s"[switch] channels: ${channels.summary}") *>
+            ProcessManager.stopHardened(ProcessManager.StopOptions(force = true)).map {
+              case ProcessManager.StopOutcome.Stopped(_) | ProcessManager.StopOutcome.NotRunning => Right(())
+              case ProcessManager.StopOutcome.Refused(r) => Left(r)
+              case ProcessManager.StopOutcome.Failed(r) => Left(r)
+            }
       }
 
     val startUnauthEngine: () => IO[Either[String, Unit]] = () =>

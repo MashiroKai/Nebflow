@@ -73,7 +73,7 @@ class LegacyRootMigrationSpec extends munit.FunSuite:
   private def topLevelNames(sample: Map[String, String]): Set[String] =
     sample.keys.map(_.split('/').head).toSet
 
-  test("V4: 平铺根 + 首个账号 ⇒ migrate 一次性归入该账号目录、原件逐条 sha256 不变、rollback 回到 flat"):
+  test("V4(copy 档): 平铺根 + 首个账号 ⇒ migrate 一次性归入该账号目录、原件逐条 sha256 不变、rollback 回到 flat"):
     val prev = PathUtil.dataRoot
     val machineRoot = tempRoot()
     try
@@ -90,7 +90,11 @@ class LegacyRootMigrationSpec extends munit.FunSuite:
       AccountRoot.writeProfile(accountDir, AccountProfile("acct-first", "first@example.com", Ts, None))
       assertEquals(AccountRoot.readPointer(machineRoot), None, "前提：migrate 发生在写指针之前")
 
-      val report: MigrationReport = RootLayout.migrate(machineRoot)
+      // 账号数据隔离批（2026-12-06 作者裁定）：migrate 默认 move（省磁盘）；本用例锁的是
+      // **copy 档（--keep）**的历史契约「源一个字节不动、可整份回滚」，故显式要 Copy。
+      val report: MigrationReport = RootLayout.migrate(machineRoot, RootLayout.MigrateMode.Copy)
+      assertEquals(report.mode, RootLayout.ModeCopy, "本用例锁定 copy 档")
+      assert(report.keptOriginals, "copy 档必须自述原件保留")
 
       // ── 迁移报告：落机器层、指向首个账号根、不是待认领区
       assertEquals(report.machineRoot, machineRoot)
@@ -137,7 +141,7 @@ class LegacyRootMigrationSpec extends munit.FunSuite:
 
     end try
 
-  test("V4: 未登录时 migrate ⇒ 落 pending-claim/<ts>/、不写指针、且不被认作生效根"):
+  test("V4(copy 档): 未登录时 migrate ⇒ 落 pending-claim/<ts>/、不写指针、且不被认作生效根"):
     val prev = PathUtil.dataRoot
     val machineRoot = tempRoot()
     try
@@ -149,7 +153,7 @@ class LegacyRootMigrationSpec extends munit.FunSuite:
       assertEquals(AccountRoot.readPointer(machineRoot), None)
       assert(!os.exists(machineRoot / "accounts"), "前提：还没有任何账号层目录")
 
-      val report = RootLayout.migrate(machineRoot)
+      val report = RootLayout.migrate(machineRoot, RootLayout.MigrateMode.Copy)
 
       // ── 待认领区：machineRoot/pending-claim/<ts>/，ts = 本地 yyyyMMdd-HHmmss
       assertEquals(report.pendingClaim, true, "未登录迁移必须标记为待认领")

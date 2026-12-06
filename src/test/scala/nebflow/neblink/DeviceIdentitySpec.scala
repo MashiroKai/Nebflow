@@ -64,10 +64,14 @@ class DeviceIdentitySpec extends FunSuite:
       assertNotEquals(first.deviceId, other.deviceId)
       assertEquals(nebflow.shared.PathUtil.dataRoot, original)
       assert(!os.exists(machine / "active-account"))
-      val path = nebflow.core.root.AccountRoot.accountRoot(machine, "acct-A") / "device.json"
+      // P2（2026-12-06）：注册件已从账号根搬去设备层分槽表 ⇒ 损坏面改测设备层文件。
+      // 契约不变：读不懂的注册 fail-closed（抛），绝不用新身份静默覆盖。
+      val path = machine / "device.json"
+      val beforeCorrupt = os.read(path)
       os.write.over(path, "bad")
       intercept[Exception](DeviceIdentity.loadOrCreateAtAccount(machine, "acct-A").unsafeRunSync())
       assertEquals(os.read(path), "bad")
+      os.write.over(path, beforeCorrupt)
     finally os.remove.all(machine)
   }
 
@@ -85,6 +89,15 @@ class DeviceIdentitySpec extends FunSuite:
   }
 
   // ===== 2026-09-11 device_id hardening (machine-code derivation + self-heal) =====
+
+  /** P2（2026-12-06）：设备层注册件已改为按账号分槽的表形态 ⇒ 断言从表里读回身份。 */
+  private def slotIdentity(home: os.Path, slot: String): Option[DeviceIdentity] =
+    if !os.exists(home / "device.json") then None
+    else
+      io.circe.parser
+        .parse(os.read(home / "device.json"))
+        .toOption
+        .flatMap(_.hcursor.downField("registrations").downField(slot).as[DeviceIdentity].toOption)
 
   private def withDataRoot[A](home: os.Path)(f: => A): A =
     val prev = nebflow.shared.PathUtil.dataRoot
@@ -206,9 +219,9 @@ class DeviceIdentitySpec extends FunSuite:
       assertEquals(backups.size, 1, s"expected exactly one backup, got ${backups.map(_.last)}")
       assertEquals(os.read(backups.head), corrupt, "backup must hold the damaged original")
       // and the live file is a decodable identity again (no more sticky re-mint)
-      val live = decode[DeviceIdentity](os.read(home / "device.json"))
-      assertEquals(live.isRight, true, s"re-minted device.json must decode: $live")
-      assertEquals(live.toOption.map(_.deviceId), Some(ids.head))
+      val live = slotIdentity(home, "default")
+      assertEquals(live.isDefined, true, "re-minted device.json must hold a decodable registration")
+      assertEquals(live.map(_.deviceId), Some(ids.head))
     }
   }
 
@@ -218,10 +231,7 @@ class DeviceIdentitySpec extends FunSuite:
       val ids = (1 to 3).map(_ => DeviceIdentity.loadOrCreate.unsafeRunSync().deviceId)
       assertEquals(ids.distinct.size, 1, s"3 boots on a fresh home must agree, got $ids")
       assert(os.exists(home / "device.json"), "the minted identity must be persisted")
-      assertEquals(
-        decode[DeviceIdentity](os.read(home / "device.json")).toOption.map(_.deviceId),
-        Some(ids.head)
-      )
+      assertEquals(slotIdentity(home, "default").map(_.deviceId), Some(ids.head))
     }
   }
 
@@ -235,7 +245,7 @@ class DeviceIdentitySpec extends FunSuite:
       assertEquals(id.deviceId, "fb104d44-7438-4e88-845e-c23d44f17b98", "id must not be re-minted")
       assertEquals(id.deviceName, "mb", "'.local' mDNS suffix must be stripped")
       assert(id.deviceSecret.nonEmpty, "deviceSecret must be backfilled")
-      val saved = decode[DeviceIdentity](os.read(home / "device.json")).toOption
+      val saved = slotIdentity(home, "default")
       assertEquals(saved.map(_.deviceSecret.isEmpty), Some(false), "migration must be persisted")
       assertEquals(saved.map(_.deviceName), Some("mb"))
       // second boot: nothing left to migrate -> file untouched
