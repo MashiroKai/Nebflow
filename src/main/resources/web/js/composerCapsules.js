@@ -1,5 +1,7 @@
 // composerCapsules.js — 主输入条胶囊组（作者令 2026-12-06 09:22 + 同日 14:58 设计修订）：
-//   B 状态胶囊（语音光球正下方，离线/等待确认/整理中/工作中/空闲）；
+//   B 状态胶囊（语音光球正下方，离线/等待确认/整理中/工作中/后台在跑/空闲）；
+//     状态色与**语音气泡同源**（作者令 2026-12-06 19:24：气泡按状态变色，胶囊只是
+//     补文字说明 ⇒ 胶囊不写色值，只挂气泡的状态类，见 BUBBLE_STATE_CLASS）；
 //   A 模型胶囊（**发送键下方**，只写模型名；点开 = 两级选择：先服务商、再该服务商
 //     下的模型）；
 //   C 思考强度彩虹拖动条（输入条内，档位可视化、可拖、写引擎现役 setThinking）。
@@ -26,6 +28,7 @@ import state from './state.js';
 import { t } from './i18n.js';
 import { onMessage, sendWs } from './ws.js';
 import { pendingAskCountForSession } from './askPending.js';
+import { bgAgentRunningCount } from './micOrb.js';
 
 export const CHIPS_ID = 'composer-chips';
 export const MODEL_CHIP_ID = 'composer-model-chip';
@@ -40,6 +43,35 @@ const STATUS_WORKING = 'working';
 const STATUS_WAITING = 'waiting';
 const STATUS_COMPACTING = 'compacting';
 const STATUS_OFFLINE = 'offline';
+const STATUS_BGAGENTS = 'bgagents';
+
+/**
+ * 状态 → 语音气泡（#mic-orb-wrap）状态类：**状态的色值只从这里来**。
+ * 气泡的 9 个状态色是 css/input.css 的单点声明（`.mic-orb-wrap.s-*` 的
+ * `--orb-dot`：安全档 :1028-1039 / 亮档 :1076-1084，`--orb-dot` 既是气泡当前
+ * 状态的语义色，也是点击涟漪色——消费点 js/micOrb.js:1416-1418），本模块**不写
+ * 任何色值**，只把同一个类名挂到胶囊上让同一批声明生效（见 css/input.css 中
+ * 与 `.mic-orb-wrap.s-*` 并列的 `.composer-status.s-*` 选择器）。
+ *
+ * 逐条对应关系（作者令 2026-12-06 19:24「跟气泡的样式类型匹配上」）：
+ *   · offline   → s-offline   气泡与胶囊同一源（state.connected）
+ *   · waiting   → s-frozen    气泡**没有**「待答」态；冻结族是它唯一的「停住、
+ *                             等外部动作」态（灰调），字面区分靠文本
+ *   · compacting→ s-processing 气泡 processing = 无产出的内部处理中
+ *   · working   → s-nebula    气泡与胶囊同一源（state.busySessionIds）
+ *   · bgagents  → s-bg        气泡与胶囊同一源（bgAgentRunningCount：面板行 store）
+ *   · idle      → s-idle      无活动
+ * 新增状态 = 本表加一行 + 气泡状态表本来就有的类名，**不许另造状态色**。
+ */
+const BUBBLE_STATE_CLASS = {
+  [STATUS_OFFLINE]: 's-offline',
+  [STATUS_WAITING]: 's-frozen',
+  [STATUS_COMPACTING]: 's-processing',
+  [STATUS_WORKING]: 's-nebula',
+  [STATUS_BGAGENTS]: 's-bg',
+  [STATUS_IDLE]: 's-idle',
+};
+
 
 /**
  * 思考强度档位阶梯 —— 与引擎 ThinkingEffort wireName 逐字同序
@@ -117,27 +149,56 @@ function labelFor(ref) {
 /**
  * 会话运行状态的**真实**来源快照，顺序即优先级：
  *   离线（WS 断开） > 等待确认（hub 待答镜像里本会话有卡） >
- *   整理中（compactStart..compactEnd） > 工作中（引擎 sessionBusy 帧置位） > 空闲。
+ *   整理中（compactStart..compactEnd） > 工作中（引擎 sessionBusy 帧置位） >
+ *   后台智能体在跑（面板行 store：bgAgentRunningCount） > 空闲。
+ *
+ * 优先级依据（不是偏好，是证据）：
+ *  ① 「工作中 > 后台在跑」与语音气泡的状态机同序（js/micOrb.js deriveState：
+ *     nebula-busy > bg-agents）——气泡是这套状态语言的权威，胶囊另立第二套排序
+ *     就会出现「胶囊说后台在跑、气泡显示工作中」的自相矛盾。
+ *     实际可达性：后台智能体跑在 delegate/子会话里，本会话回合结束后 busy=false
+ *     ⇒ 回合收尾后胶囊就显示后台在跑（作者要看见的那一面），不必与工作中抢位。
+ *  ② 离线/等待确认/整理中排在前面：离线时其余镜像全部不可信（WS 断开后不再有帧），
+ *     等待确认是**唯一需要人动手**的状态（回合被卡住等你答），整理中在引擎侧是
+ *     独占阶段（会话不能同时产出与压缩）。
  * 无任何活动 ⇔ 'idle'（绝不因为「刚跑过」就留在工作中）。
- * @returns {{state: string, source: string}}
+ * @returns {{state: string, source: string, count: number}}
  */
 export function statusSnapshot() {
   const sid = state.activeSessionId || '';
-  if (!state.connected) return { state: STATUS_OFFLINE, source: 'state.connected=false' };
-  if (sid && pendingAskCountForSession(sid) > 0) return { state: STATUS_WAITING, source: 'askPending:count>0' };
-  if (sid && state.compactingSessionIds.has(sid)) return { state: STATUS_COMPACTING, source: 'state.compactingSessionIds' };
-  if (sid && state.busySessionIds.has(sid)) return { state: STATUS_WORKING, source: 'state.busySessionIds' };
-  return { state: STATUS_IDLE, source: 'none' };
+  if (!state.connected) return { state: STATUS_OFFLINE, source: 'state.connected=false', count: 0 };
+  if (sid && pendingAskCountForSession(sid) > 0) return { state: STATUS_WAITING, source: 'askPending:count>0', count: 0 };
+  if (sid && state.compactingSessionIds.has(sid)) return { state: STATUS_COMPACTING, source: 'state.compactingSessionIds', count: 0 };
+  if (sid && state.busySessionIds.has(sid)) return { state: STATUS_WORKING, source: 'state.busySessionIds', count: 0 };
+  const bg = sid ? bgAgentRunningCount(sid) : 0;
+  if (bg > 0) return { state: STATUS_BGAGENTS, source: 'sessionBgAgents:processing', count: bg };
+  return { state: STATUS_IDLE, source: 'none', count: 0 };
 }
 
-/** @param {string} s @returns {string} */
-function statusWord(s) {
+/**
+ * 展示词。后台态必须带数量（作者令 2026-12-06 19:24：要「后台 2 个在跑」这类读数）
+ * ——数量就是 statusSnapshot 里数出来的行数，不由展示面自己估。
+ * @param {string} s 状态词
+ * @param {number} [count] 后台在跑条数
+ * @returns {string}
+ */
+function statusWord(s, count) {
   if (s === STATUS_OFFLINE) return t('composer.status.offline');
   if (s === STATUS_WAITING) return t('composer.status.waiting');
   if (s === STATUS_COMPACTING) return t('composer.status.compacting');
   if (s === STATUS_WORKING) return t('composer.status.working');
+  if (s === STATUS_BGAGENTS) return t('composer.status.bgAgents', { n: count || 0 });
   return t('composer.status.idle');
 }
+
+/**
+ * 状态色标用哪一个气泡状态类（BUBBLE_STATE_CLASS 的单点读口；未知态 ⇒ 空闲档）。
+ * @param {string} s @returns {string}
+ */
+function bubbleStateClass(s) {
+  return BUBBLE_STATE_CLASS[s] || BUBBLE_STATE_CLASS[STATUS_IDLE];
+}
+
 
 // ── 模型读面 ────────────────────────────────────────────────────────────
 /**
@@ -189,14 +250,23 @@ function disabledMarker(opt) {
 function renderStatus() {
   if (!statusChipEl || !statusTextEl) return;
   const snap = statusSnapshot();
-  const word = statusWord(snap.state);
+  const word = statusWord(snap.state, snap.count);
+  const cls = bubbleStateClass(snap.state);
   if (snap.state !== renderedStatus) {
     renderedStatus = snap.state;
     statusChipEl.dataset.state = snap.state;
-    statusChipEl.title = t('composer.status.title') + ' · ' + snap.source;
+    // 配色只换类：`.composer-status.s-*` 与 `.mic-orb-wrap.s-*` 共用同一批声明
+    // （--orb-dot），本模块零色值。
+    for (const c of Object.values(BUBBLE_STATE_CLASS)) statusChipEl.classList.toggle(c, c === cls);
+    statusChipEl.dataset.bubbleState = cls;
   }
   if (word !== statusTextEl.textContent) statusTextEl.textContent = word;
+  // 悬停补充：后台态把全句（含数量）与来源一起给，短词只占固定盒宽。
+  const title = t('composer.status.title') + ' · ' + snap.source
+    + (snap.state === STATUS_BGAGENTS ? ' · ' + t('composer.status.bgAgentsFull', { n: snap.count }) : '');
+  if (statusChipEl.title !== title) statusChipEl.title = title;
 }
+
 
 function renderModel() {
   if (!modelChipEl) return;
@@ -364,9 +434,10 @@ function buildChips(bar) {
   chipsEl.id = CHIPS_ID;
 
   statusChipEl = document.createElement('div');
-  statusChipEl.className = 'mchain-chip composer-status';
+  statusChipEl.className = 'mchain-chip composer-status ' + bubbleStateClass(STATUS_IDLE);
   statusChipEl.id = STATUS_CHIP_ID;
   statusChipEl.dataset.state = STATUS_IDLE;
+  statusChipEl.dataset.bubbleState = bubbleStateClass(STATUS_IDLE);
   statusChipEl.setAttribute('role', 'status');
   statusChipEl.setAttribute('aria-live', 'polite');
   const dot = document.createElement('span');
@@ -376,7 +447,7 @@ function buildChips(bar) {
   statusTextEl = document.createElement('span');
   statusTextEl.className = 'composer-status-text';
   statusTextEl.id = STATUS_TEXT_ID;
-  statusTextEl.textContent = statusWord(STATUS_IDLE);
+  statusTextEl.textContent = statusWord(STATUS_IDLE, 0);
   statusChipEl.appendChild(statusTextEl);
 
   // 思考强度拖动条（彩虹渐变 = --nf-think-rainbow；档位 = 引擎 ThinkingEffort）
@@ -500,8 +571,10 @@ export function initComposerCapsules() {
     }
   });
   for (const type of ['sessionModelSet', 'modelChanged', 'usageUpdate', 'done',
-    'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'askUser', 'serverConfig']) {
-    onMessage(type, () => refreshAll());
+    'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'askUser', 'serverConfig',
+    'agentStart', 'agentDone']) {
+    // 微任务延后到同一 WS 帧的 main.js 状态写入之后再读镜像，避免注册顺序导致的 1s 轮询延迟。
+    onMessage(type, () => queueMicrotask(() => refreshAll()));
   }
   window.addEventListener('session-compacting', () => renderStatus());
 
@@ -514,6 +587,7 @@ export function initComposerCapsules() {
   /** @type {any} */ (window).__composerCapsules = () => ({
     status: statusSnapshot(),
     statusText: statusTextEl ? statusTextEl.textContent || '' : '',
+    statusBubbleState: statusChipEl ? statusChipEl.dataset.bubbleState || '' : '',
     model: modelSnapshot(),
     modelText: modelChipEl ? modelChipEl.textContent || '' : '',
     think: thinkSnapshot(),

@@ -1093,6 +1093,33 @@ const dims = {
   bgAgents: false,
 };
 
+/**
+ * 后台智能体在跑计数（**单点判据**：气泡的 bg-agents 态与输入条状态胶囊的
+ * 「后台在跑」文字面共用本函数，禁第二套判据）。
+ *
+ * 数据源 = `state.sessionBgAgents[rootSid]`：即后台智能体面板行本身的同一份
+ * store（行入库/终态点见 js/main.js agentStart :2538-2660 / agentDone :2965-3010
+ * ——agentDone 置 `done=true` 后 2s 才摘行，故「在跑」必须排除 `done`：终态立即
+ * 不再计，胶囊/气泡同拍回落，不留 2s 假在跑）。
+ * 冻结（`frozen`）/卡住（`stuck`）行仍算在跑：与面板「已冻结=就地停住、会话还活着」
+ * 的语义一致，也与气泡本批之前的口径逐字相同（新增的只有 `done` 这一条）。
+ *
+ * @param {string} [sid] 会话 id（缺省 = 当前活动会话）
+ * @returns {number} 在跑的后台智能体条数（0 = 没有）
+ */
+export function bgAgentRunningCount(sid) {
+  const key = sid || state.activeSessionId;
+  const agents = (key && state.sessionBgAgents && state.sessionBgAgents[key]) || null;
+  if (!agents) return 0;
+  let n = 0;
+  for (const aid of Object.keys(agents)) {
+    const a = agents[aid];
+    if (!a || a.done) continue;
+    if (a.status === 'Processing' || a.status === 'processing') n += 1;
+  }
+  return n;
+}
+
 /** Derive the single effective orb state from the dimensional signals. */
 function deriveState() {
   if (dims.micError) return 'mic-error';
@@ -1504,14 +1531,7 @@ class MicOrb {
   pollDerived() {
     const sid = state.activeSessionId;
     const nebulaBusy = !!(sid && state.busySessionIds && state.busySessionIds.has(sid));
-    let bgAgents = false;
-    const agents = sid && state.sessionBgAgents ? state.sessionBgAgents[sid] : null;
-    if (agents) {
-      for (const aid of Object.keys(agents)) {
-        const a = agents[aid];
-        if (a && (a.status === 'Processing' || a.status === 'processing')) { bgAgents = true; break; }
-      }
-    }
+    const bgAgents = bgAgentRunningCount(sid) > 0;
     const offline = state.connected === false;
     if (nebulaBusy !== dims.nebulaBusy || bgAgents !== dims.bgAgents || offline !== dims.offline) {
       dims.nebulaBusy = nebulaBusy;

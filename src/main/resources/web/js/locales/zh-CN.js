@@ -1979,13 +1979,17 @@ export default {
   'chat.micOrb.offline': '离线',
   /* 输入条胶囊批（作者令 2026-12-06 09:22：模型切换胶囊 + 语音气泡下状态胶囊）。
      状态词 2–4 字，逐条对应 js/composerCapsules.js 的 statusSnapshot() 真实源；
-     「空闲」= 无活动（绝不默认「工作中」）。 */
+     「空闲」= 无活动（绝不默认「工作中」）。后台在跑态（同日晚 19:24 令）必须带
+     数量：胶囊固定盒宽 72px ⇒ 上屏短词「后台N个」（N = 面板行 store 数出来的条数），
+     全句只进 tooltip（composer.status.bgAgentsFull），不挤固定盒。 */
   'composer.status.title': '当前会话状态（来源：引擎运行态镜像）',
   'composer.status.idle': '空闲',
   'composer.status.working': '工作中',
   'composer.status.waiting': '等待确认',
   'composer.status.compacting': '整理中',
   'composer.status.offline': '离线',
+  'composer.status.bgAgents': '后台{n}个',
+  'composer.status.bgAgentsFull': '后台 {n} 个在跑',
   'composer.modelChip.follow': '默认模型',
   'composer.modelChip.title': '当前模型 — 点击切换',
   'composer.modelChip.back': '‹ 服务商',

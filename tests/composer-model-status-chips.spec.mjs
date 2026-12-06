@@ -76,7 +76,7 @@ const engine = {
   thinkingAtRequest: /** @type {string[]} */ ([]),
   thinkingBudgetAtRequest: /** @type {number[]} */ ([]),
   contents: /** @type {string[]} */ ([]),
-  replyDelay: 900,
+  replyDelay: 1800,
 };
 
 function engineLabel(ref) {
@@ -147,6 +147,68 @@ function serve(ws, raw) {
 }
 
 // ── 页内读数 ───────────────────────────────────────────────────────────
+/**
+ * 状态 × 状态色读数（作者令 2026-12-06 19:24「胶囊跟气泡的样式类型匹配上」）：
+ *   · chipColor  = 胶囊状态点**计算样式**背景色（rgb）
+ *   · tone       = 胶囊声明挂的气泡状态类（chip.dataset.bubbleState）在**语音气泡
+ *                  同一批声明**里的 --orb-dot 计算值（探针：把该类临时挂到
+ *                  #mic-orb-wrap 上读，读完原样还原——读的是真声明，不是硬编常量）
+ *   · orbLiveState = 气泡**当前**自己挂的状态类（s-*），空白 = 气泡未挂载/未落态
+ * 两侧都归一成 "r,g,b" 数字串再逐值比对（容差 0）。
+ */
+const STATE_READ = () => {
+  const ALL_S = ['s-idle', 's-listening', 's-processing', 's-nebula', 's-bg', 's-frozen', 's-frozenerr', 's-micerr', 's-offline'];
+  const chip = document.getElementById('composer-status-chip');
+  const dot = chip ? chip.querySelector('.composer-status-dot') : null;
+  const txt = document.getElementById('composer-status-text');
+  const wrap = document.querySelector('.mic-orb-wrap');
+  const digits = s => {
+    const str = String(s || '').trim();
+    const h = str.match(/^#([0-9a-fA-F]{6})$/);
+    if (h) {
+      const n = h[1];
+      return `${parseInt(n.slice(0, 2), 16)},${parseInt(n.slice(2, 4), 16)},${parseInt(n.slice(4, 6), 16)}`;
+    }
+    const m = str.match(/\d+/g);
+    return m && m.length >= 3 ? m.slice(0, 3).join(',') : '';
+  };
+  const probe = cls => {
+    if (!wrap || !cls) return null;
+    const saved = [...wrap.classList];
+    for (const s of ALL_S) wrap.classList.remove(s);
+    wrap.classList.add(cls);
+    const raw = getComputedStyle(wrap).getPropertyValue('--orb-dot').trim();
+    for (const s of ALL_S) wrap.classList.remove(s);
+    for (const s of saved) wrap.classList.add(s);
+    return { raw, rgb: digits(raw) ? (() => { const [r, g, b] = digits(raw).split(',').map(Number); return `rgb(${r}, ${g}, ${b})`; })() : null };
+  };
+  const rect = sel => {
+    const el = typeof sel === 'string' ? document.querySelector(sel) : sel;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: +r.left.toFixed(2), y: +r.top.toFixed(2), w: +r.width.toFixed(2), h: +r.height.toFixed(2), right: +r.right.toFixed(2), bottom: +r.bottom.toFixed(2) };
+  };
+  const bubbleState = chip ? chip.dataset.bubbleState || '' : '';
+  const tone = probe(bubbleState);
+  return {
+    state: chip ? chip.dataset.state || '' : '',
+    bubbleState,
+    text: txt ? (txt.textContent || '').trim() : '',
+    title: chip ? chip.title : '',
+    chipClass: chip ? chip.className : '',
+    chipColor: dot ? getComputedStyle(dot).backgroundColor : null,
+    chipColorRgb: dot ? digits(getComputedStyle(dot).backgroundColor) : '',
+    tone,
+    toneRgb: tone && tone.rgb ? digits(tone.rgb) : '',
+    orbLiveState: wrap ? ALL_S.find(s => wrap.classList.contains(s)) || '' : '',
+    orbDotLive: wrap ? getComputedStyle(wrap).getPropertyValue('--orb-dot').trim() : '',
+    textW: txt ? +txt.getBoundingClientRect().width.toFixed(2) : null,
+    chipRect: rect('#composer-status-chip'),
+    orbRect: rect('#voice-btn'),
+    hook: typeof window.__composerCapsules === 'function' ? window.__composerCapsules() : null,
+  };
+};
+
 const READ = () => ({
   chip: (() => {
     const el = document.getElementById('composer-model-chip');
@@ -242,6 +304,8 @@ const READ = () => ({
 });
 
 const results = [];
+/** 各视口的状态 × 状态色对照表（写进 readings.json：「胶囊色 = 气泡色」逐值证据）。 */
+const stateTables = [];
 const rec = (name, ok, detail) => {
   results.push({ name, ok, detail });
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name} :: ${JSON.stringify(detail)}`);
@@ -270,8 +334,13 @@ async function runViewport(browser, { name, width, height, scheme }) {
   engine.contents.length = 0;
   const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, hasTouch: width < 700 });
   const page = await ctx.newPage();
-  let ws = null;
-  await bootChat(page, { onWsRoute: r => { ws = r; } });
+  /** @type {any} */ let ws = null;
+  // 离线态判据（本批新增）：ws.close() 后页面会按退避重连（2000ms×jitter）——
+  // 离线读数期间拒收重连（blockReconnect），否则「离线」会在 2s 后被自己抹掉。
+  // 注意：routeWebSocket 的 onMessage 是**单监听**（后注册者覆盖），故 serve 仍在
+  // bootChat 返回后注册于首个 route 上（与既有口径逐字相同），不放进 onWsRoute。
+  let blockReconnect = false;
+  await bootChat(page, { onWsRoute: r => { ws = r; if (blockReconnect) r.close(); } });
   ws.onMessage(raw => serve(ws, raw));
   // 配置面（provider disabled ⇒ 停用标记）+ 引擎侧思考层回执（serverConfig.thinking）。
   ws.send(JSON.stringify({ type: 'configData', config: CONFIG_JSON, configured: true, onboarding: 'done', models: [], defaults: {} }));
@@ -384,13 +453,21 @@ async function runViewport(browser, { name, width, height, scheme }) {
   await page.fill('#input', '胶囊批验证');
   await page.keyboard.press('Enter');
   await waitFor(page, () => (document.getElementById('composer-status-chip')?.dataset.state || '') === 'working', 8000, 'working state');
+  // 气泡侧状态（micOrb 1s 对账节拍）到 s-nebula 再读，避免拿上一态的气泡读数。
+  await waitFor(page, () => {
+    const w = document.querySelector('.mic-orb-wrap');
+    return !!w && w.classList.contains('s-nebula');
+  }, 6000, 'orb s-nebula').catch(() => {});
+  const workingState = await page.evaluate(STATE_READ);
   const working = await page.evaluate(READ);
   rec(`[${tag}] B2 运行中文案=状态源 working`, working.status?.state === 'working' && working.status?.text === '工作中',
     { status: working.status, hook: working.hook?.status });
   await page.screenshot({ path: join(SHOTS, `${tag}-working.png`), animations: 'disabled' });
 
   await waitFor(page, () => (document.getElementById('composer-status-chip')?.dataset.state || '') === 'idle', 10000, 'idle state');
+  await page.waitForTimeout(1200); // 气泡侧回落到 idle 档（1s 节拍）
   const idle2 = await page.evaluate(READ);
+  const idleState = await page.evaluate(STATE_READ);
   rec(`[${tag}] B3 收尾回到空闲`, idle2.status?.state === 'idle' && idle2.status?.text === '空闲', { status: idle2.status });
   await page.screenshot({ path: join(SHOTS, `${tag}-idle.png`), animations: 'disabled' });
 
@@ -419,6 +496,158 @@ async function runViewport(browser, { name, width, height, scheme }) {
     effThink === 'max' && effBudget === 65536,
     { thinkingAtRequest: engine.thinkingAtRequest, budgetAtRequest: engine.thinkingBudgetAtRequest, expected: 'max / 65536' });
 
+  // ══ ⑥ 状态 × 气泡状态色（作者令 2026-12-06 19:24）══════════════════════
+  // 判据：每种真实状态的胶囊文本与状态源一致；**胶囊状态色 = 对应气泡状态色**
+  // （逐值相等，容差 0）；后台在跑态带数量且随真实行数变化；终态 1s 内回落；
+  // 六态之间胶囊/气泡矩形零位移；手机/桌面 × 深浅各一遍。
+  const waitChipState = async (want, ms = 8000) => {
+    const t0 = Date.now();
+    for (;;) {
+      const st = await page.evaluate(() => document.getElementById('composer-status-chip')?.dataset?.state || '');
+      if (st === want) return Date.now() - t0;
+      if (Date.now() - t0 > ms) return -1;
+      await page.waitForTimeout(80);
+    }
+  };
+  const waitOrbState = async (cls, ms = 6000) => {
+    const t0 = Date.now();
+    for (;;) {
+      const live = await page.evaluate(() => {
+        const w = document.querySelector('.mic-orb-wrap');
+        return w ? [...w.classList].find(c => /^s-/.test(c)) || '' : '';
+      });
+      if (live === cls) return Date.now() - t0;
+      if (Date.now() - t0 > ms) return -1;
+      await page.waitForTimeout(80);
+    }
+  };
+  const push = obj => ws.send(JSON.stringify(obj));
+  const bgFrame = i => ({
+    type: 'agentStart', sessionId: SID, rootSessionId: SID,
+    agentId: `bg-cap-${i}`, name: `bg-cap-${i}`, taskDescription: `cap ${i}`,
+    nodeSessionId: `subagent-bg-cap-${i}`,
+  });
+  /** 状态 → 对应气泡状态类（与 js/composerCapsules.js BUBBLE_STATE_CLASS 逐行同表）。 */
+  const BUBBLE_OF = {
+    idle: 's-idle', working: 's-nebula', bgagents: 's-bg',
+    waiting: 's-frozen', compacting: 's-processing', offline: 's-offline',
+  };
+  /** 气泡**真进得去**的共享态（其余两态气泡没有对应态，只比色不比活态）。 */
+  const ORB_SHARED = new Set(['idle', 'working', 'bgagents', 'offline']);
+  const colorTable = [];
+  const rects = [];
+  const noteState = (label, s) => {
+    colorTable.push({
+      label, viewport: `${name}-${scheme}`, state: s.state, bubbleState: s.bubbleState,
+      text: s.text, chipColor: s.chipColor, toneRaw: s.tone?.raw || '', toneRgb: s.tone?.rgb || '',
+      equal: !!s.chipColorRgb && s.chipColorRgb === s.toneRgb,
+      orbLiveState: s.orbLiveState, orbShared: ORB_SHARED.has(s.state), textW: s.textW,
+    });
+    rects.push({ label, chip: s.chipRect, orb: s.orbRect });
+  };
+  const judgeColor = (label, s) => {
+    const mapped = s.bubbleState === BUBBLE_OF[s.state];
+    const eq = !!s.chipColorRgb && s.chipColorRgb === s.toneRgb;
+    const orbOk = !ORB_SHARED.has(s.state) || s.orbLiveState === BUBBLE_OF[s.state];
+    noteState(label, s);
+    rec(`[${tag}] S-${label} 胶囊状态色=对应气泡状态色（${s.state}→${s.bubbleState}，容差0）`,
+      mapped && eq && orbOk,
+      { chip: s.chipColor, bubbleToken: s.tone?.raw, bubbleRgb: s.tone?.rgb, mapped, orbLive: s.orbLiveState, orbOk });
+  };
+
+  judgeColor('working', workingState);
+  judgeColor('idle', idleState);
+
+  // ① 后台智能体在跑：N=2 真实 agentStart 帧（面板行 store 的同一份行源）
+  push(bgFrame(1));
+  push(bgFrame(2));
+  const tBg = await waitChipState('bgagents');
+  await waitOrbState('s-bg');
+  const bg2 = await page.evaluate(STATE_READ);
+  rec(`[${tag}] S-bg2 后台在跑态：N=2 进入该态且计数/短词正确`,
+    bg2.state === 'bgagents' && bg2.text === '后台2个' && bg2.hook?.status?.count === 2
+      && tBg >= 0 && bg2.title.includes('后台 2 个在跑'),
+    { state: bg2.state, text: bg2.text, count: bg2.hook?.status?.count, title: bg2.title, ms: tBg });
+  judgeColor('bg2', bg2);
+  await page.screenshot({ path: join(SHOTS, `${tag}-state-bgagents.png`), animations: 'disabled' });
+
+  // ② 行数变化 ⇒ 短词跟着变（计数来自真实行集，不是常量）
+  push(bgFrame(3));
+  await waitFor(page, () => {
+    const el = document.getElementById('composer-status-chip');
+    return !!el && el.dataset?.state === 'bgagents' && (el.textContent || '').trim() === '后台3个';
+  }, 5000, 'bg3 text update').catch(() => {});
+  const bg3 = await page.evaluate(STATE_READ);
+  rec(`[${tag}] S-bg3 行数增至 3 ⇒ 短词变「后台3个」（计数随真实行集）`,
+    bg3.text === '后台3个' && bg3.hook?.status?.count === 3,
+    { text: bg3.text, count: bg3.hook?.status?.count });
+
+  // ③ 终态 1s 内回落（agentDone 帧 3 条 ⇒ 计数立即归零）
+  const tDone0 = Date.now();
+  for (const i of [1, 2, 3]) push({ type: 'agentDone', sessionId: SID, rootSessionId: SID, agentId: `bg-cap-${i}`, name: `bg-cap-${i}`, nodeSessionId: `subagent-bg-cap-${i}` });
+  const tFallback = await waitChipState('idle', 5000);
+  const elapsed = tFallback >= 0 ? tFallback : Date.now() - tDone0;
+  const afterBgDone = await page.evaluate(STATE_READ);
+  rec(`[${tag}] S-bg4 后台全部终态 ⇒ 1s 内回落空闲`,
+    afterBgDone.state === 'idle' && afterBgDone.text === '空闲' && tFallback >= 0 && elapsed <= 1000,
+    { state: afterBgDone.state, text: afterBgDone.text, ms: elapsed });
+
+  // ④ 等待确认（hub 待答镜像：真 askUser 帧）
+  push({ type: 'askUser', sessionId: SID, agentName: 'Nebula', requestId: 'cap-ask-1', items: [{ question: '继续吗？', options: [{ label: '继续' }] }] });
+  const tWait = await waitChipState('waiting');
+  const waitingState = await page.evaluate(STATE_READ);
+  rec(`[${tag}] S-wait 等待确认态文案=状态源 askPending`,
+    waitingState.state === 'waiting' && waitingState.text === '等待确认' && tWait >= 0,
+    { state: waitingState.state, text: waitingState.text, title: waitingState.title });
+  judgeColor('waiting', waitingState);
+  await page.screenshot({ path: join(SHOTS, `${tag}-state-waiting.png`), animations: 'disabled' });
+  push({ type: 'askUserClosed', sessionId: SID, requestId: 'cap-ask-1', reason: 'user-cancelled' });
+  await waitChipState('idle');
+
+  // ⑤ 整理中（compactStart/compactEnd）
+  push({ type: 'compactStart', sessionId: SID });
+  const tCompact = await waitChipState('compacting');
+  const compactingState = await page.evaluate(STATE_READ);
+  rec(`[${tag}] S-compact 整理中态文案=状态源 compactingSessionIds`,
+    compactingState.state === 'compacting' && compactingState.text === '整理中' && tCompact >= 0,
+    { state: compactingState.state, text: compactingState.text });
+  judgeColor('compacting', compactingState);
+  await page.screenshot({ path: join(SHOTS, `${tag}-state-compacting.png`), animations: 'disabled' });
+  push({ type: 'compactEnd', sessionId: SID });
+  await waitChipState('idle');
+
+  // ⑥ 离线（WS 断开 = 真实断连；重连被拒收，读数不被自己抹掉）
+  blockReconnect = true;
+  ws.close();
+  const tOff = await waitChipState('offline', 8000);
+  await waitOrbState('s-offline', 3000);
+  const offlineState = await page.evaluate(STATE_READ);
+  await page.waitForTimeout(1200);
+  const offlineStable = await page.evaluate(STATE_READ);
+  rec(`[${tag}] S-offline 离线态文案=状态源 state.connected（且持续成立）`,
+    offlineState.state === 'offline' && offlineState.text === '离线'
+      && offlineStable.state === 'offline' && tOff >= 0,
+    { state: offlineState.state, text: offlineState.text, stable: offlineStable.state, ms: tOff });
+  judgeColor('offline', offlineState);
+  await page.screenshot({ path: join(SHOTS, `${tag}-state-offline.png`), animations: 'disabled' });
+
+  // ⑦ 六态零位移 + 文本不溢出固定盒（72px 盒：内距 6+6、点 6、gap 4 ⇒ 文本 ≤50px）
+  const maxTextW = Math.max(...colorTable.map(c => c.textW || 0));
+  const dlt = (a, b) => (a && b ? Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y), Math.abs(b.w - a.w), Math.abs(b.h - a.h)) : null);
+  const chipDrift = Math.max(...rects.map(r => dlt(rects[0].chip, r.chip) || 0));
+  const orbDrift = Math.max(...rects.map(r => dlt(rects[0].orb, r.orb) || 0));
+  rec(`[${tag}] S-geom 六态切换胶囊/气泡矩形零位移（含后台3个×等待确认×整理中×离线）`,
+    rects.length >= 6 && chipDrift === 0 && orbDrift === 0,
+    { chipDrift, orbDrift, states: rects.map(r => r.label) });
+  rec(`[${tag}] S-fit 最长态文案仍在固定盒内（≤50px 文本区）`, maxTextW > 0 && maxTextW <= 50,
+    { maxTextW, table: colorTable.map(c => ({ label: c.label, text: c.text, textW: c.textW })) });
+
+  // ⑧ 对照表（"胶囊色 = 气泡色"逐值）
+  const allEqual = colorTable.length >= 6 && colorTable.every(c => c.equal);
+  rec(`[${tag}] S-color 全态「胶囊色=气泡色」逐值相等（容差 0）`, allEqual,
+    { table: colorTable.map(c => ({ label: c.label, state: c.state, bubbleState: c.bubbleState, chipColor: c.chipColor, bubbleToken: c.toneRaw, equal: c.equal, orbLive: c.orbLiveState })) });
+  stateTables.push({ tag, table: colorTable });
+
   await ctx.close();
 }
 
@@ -442,6 +671,6 @@ try {
 
 const pass = results.filter(r => r.ok).length;
 const fail = results.length - pass;
-writeFileSync(OUT, JSON.stringify({ webRoot: process.env.CHATFACE_WEB_ROOT || '(repo)', itemTextMax: ITEM_TEXT_MAX, shots: SHOTS, pass, fail, results }, null, 2));
+writeFileSync(OUT, JSON.stringify({ webRoot: process.env.CHATFACE_WEB_ROOT || '(repo)', itemTextMax: ITEM_TEXT_MAX, shots: SHOTS, pass, fail, results, stateTables }, null, 2));
 console.log(`\n== 合计 ${pass} PASS / ${fail} FAIL ==（读数已写入 ${OUT}）`);
 process.exit(fail === 0 ? 0 : 1);
