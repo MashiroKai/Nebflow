@@ -44,7 +44,13 @@
 .fm-input-bar {
   position: relative;
   pointer-events: auto;
-  border-radius: var(--ds-radius-shell);
+  /* 输入面同心圆角批（作者令 2026-12-06 19:20「这个内部的空闲和选择模型的圆角
+     要和外围的圆角是弧度平行的」）：外框圆角是**内件圆角的唯一来源** —— 内件
+     （状态胶囊 / 模型胶囊 / 彩虹轨道两端）的半径一律由本变量减去各自贴边距离
+     推导，单源定义见本文件「输入条胶囊批」段的 `--nf-conc-*` 组。外框半径改
+     一处，内件全部跟着改；内件里不再出现任何胶囊字面量。 */
+  --nf-conc-r-outer: var(--ds-radius-shell);
+  border-radius: var(--nf-conc-r-outer);
   /* 瘦身批：垂直内 padding 8px → 6px（横向不动；mic-orb 64px/图标钮 36px
      为静息态高度驱动件，本项在输入态（textarea 驱动行高）再省 4px）。
      内距收紧批（2026-11-18 作者令「两边留白边距差不多 + 文字离两边近一点、
@@ -1742,18 +1748,52 @@ body.mobile-layer #input-bar.composer-has-chips {
   padding-bottom: calc(4px + 26px);
 }
 
+/* ══ 同心圆角单源（作者令 2026-12-06 19:20「这个内部的空闲和选择模型的圆角
+   要和外围的圆角是弧度平行的」）═══════════════════════════════════════════
+   改前：两枚胶囊取 `.mchain-chip` 的 `--ds-radius-chip`（6px 静态档位），与外框
+   20px 弧是**两条不同心的弧** —— 弧线不平行、缝隙从 1.3px 到 5px 不等宽，读作
+   「浮在里面的独立药丸」（作者截图与原话）。改后按同心法则推导，本批唯一来源：
+     外框 R = --nf-conc-r-outer（= --ds-radius-shell 20px，#input-bar 的实际
+              border-radius 取值，见本文件外壳单一定义条）；
+     贴边距离 d = --nf-conc-inset（唯一一处「内件离外框多远」的数）；
+     内件贴边角 R = R − d（15px）⇒ 与外框弧同心，缝隙恒 = d，两条弧平行；
+     内件对角 = h − (R − d)（1px）：CSS 规定相邻两角半径之和不得超边长，四角
+     同取 15px 会触发等比缩放、一起缩成 8px = h/2 的硬胶囊（正是作者点名的
+     「药丸」）；余数角是**推导值**，不是手写数字。
+   取舍申报：完全对称的胶囊要同心，须 d = R − h/2 = 12px（弧心与外框角心重合），
+   那会把两枚胶囊各向内推 7px、缝隙放大到 12px（更像漂浮药丸）；本批选「贴边
+   5px + 贴边角同心」，保住贴边与缝隙宽度。
+   读数：tests/composer-radius-concentric.spec.mjs（四腿 × 四档，含改前对照腿）。 */
+#input-bar {
+  --nf-conc-inset: 5px;
+  --nf-conc-h: 16px; /* 两枚胶囊的固定盒高（下方两条规则同取） */
+  --nf-conc-band-h: 18px; /* 胶囊带高度（保留带让位与纵向居中同取） */
+  --nf-conc-r-inner: calc(var(--nf-conc-r-outer) - var(--nf-conc-inset));
+  --nf-conc-r-far: calc(var(--nf-conc-h) - var(--nf-conc-r-inner));
+  --nf-think-rail-h: 6px; /* 彩虹轨道可见高 */
+  --nf-think-slider-h: 18px; /* 轨道件盒高（原生 range，可拖） */
+  /* 轨道贴边距 = 带底距 + 轨道在滑块盒内的居中偏移（与上两行同一表达式推导）。 */
+  --nf-conc-inset-rail: calc(var(--nf-conc-inset) + (var(--nf-think-slider-h) - var(--nf-think-rail-h)) / 2);
+  /* 轨道两端：同心值 R − d，但细轨 h=6 承载不了（几何上限 = h/2）⇒ 由同一
+     表达式钳制，落 h/2 的半圆端。不写 999px、不写第二处数字。 */
+  --nf-conc-r-rail: min(calc(var(--nf-conc-r-outer) - var(--nf-conc-inset-rail)), calc(var(--nf-think-rail-h) / 2));
+}
+
 .composer-chips {
   position: absolute;
-  left: calc(var(--ds-space-1h) - 2px); /* 状态胶囊居中于语音气泡（气泡左内距 6px + 半宽 32px） */
-  /* 右端与发送键右缘同一条线：条内横向内距就是 --ds-space-1h（6px 亮暗/桌面手机
-     同档，实测条 padding-right=6px、发送键右缘 = 条右缘-7px=1px 描边+6px 内距），
-     故绝对定位件的 right 取同一 token ⇒ 模型胶囊右缘 = 发送键右缘（实测 0 差）。 */
-  right: var(--ds-space-1h);
-  bottom: 3px;
+  /* 两枚胶囊各自贴住所在角落：左/右/下三向贴边距 = 同一 --nf-conc-inset
+     （减去外框 1px 描边，见 --ds-space-hair）。改前右端取 --ds-space-1h（6px）
+     使模型胶囊右内距 7px、状态胶囊左内距 5px，两角不对称 ⇒ 同心半径无法同时
+     成立；本批统一为同一贴边距（模型胶囊右缘因此内移 2px，仍在既有判据 P1 的
+     ≤6px 容差内，见 tests/composer-model-status-chips.spec.mjs）。 */
+  left: calc(var(--nf-conc-inset) - var(--ds-space-hair)); /* 状态胶囊居中于语音气泡（气泡左内距 6px + 半宽 32px） */
+  right: calc(var(--nf-conc-inset) - var(--ds-space-hair));
+  /* 纵向：带底距 = 贴边距 − 描边 − 带内居中偏移 ⇒ 胶囊实际贴边距恒 = --nf-conc-inset。 */
+  bottom: calc(var(--nf-conc-inset) - var(--ds-space-hair) - (var(--nf-conc-band-h) - var(--nf-conc-h)) / 2);
   /* min-height 而非 height：本盒是浮动定位件，写死 height 会被 noclip-floating
      闸判为「高度上限无滚动」（内容本就不会超，闸不认理由）；子件均为固定盒，
      实际高度恒为 16px ⇒ 保留带高度依旧不随状态变化。 */
-  min-height: 18px;
+  min-height: var(--nf-conc-band-h);
   display: flex;
   align-items: center;
   gap: var(--ds-space-1);
@@ -1767,7 +1807,7 @@ body.mobile-layer #input-bar.composer-has-chips {
 /* 状态胶囊：固定盒（宽高不随状态词变化 ⇒ 切换零位移）。 */
 .composer-status {
   width: 72px;
-  height: 16px;
+  height: var(--nf-conc-h);
   padding: 0 var(--ds-space-1h);
   justify-content: center;
   gap: 4px;
@@ -1820,7 +1860,7 @@ body.mobile-layer #input-bar.composer-has-chips {
 }
 .composer-think-slider {
   width: 100%;
-  height: 18px;
+  height: var(--nf-think-slider-h);
   margin: 0;
   padding: 0;
   background: transparent;
@@ -1834,8 +1874,9 @@ body.mobile-layer #input-bar.composer-has-chips {
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 .composer-think-slider::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: var(--ds-radius-chip);
+  height: var(--nf-think-rail-h);
+  /* 轨道两端圆角 = 同心表达式（--nf-conc-r-rail，含细轨几何钳制），不再取静态档位。 */
+  border-radius: var(--nf-conc-r-rail);
   background: var(--nf-think-rainbow);
 }
 .composer-think-slider::-webkit-slider-thumb {
@@ -1848,8 +1889,8 @@ body.mobile-layer #input-bar.composer-has-chips {
   border: 1px solid var(--glass-border);
 }
 .composer-think-slider::-moz-range-track {
-  height: 6px;
-  border-radius: var(--ds-radius-chip);
+  height: var(--nf-think-rail-h);
+  border-radius: var(--nf-conc-r-rail);
   background: var(--nf-think-rainbow);
 }
 .composer-think-slider::-moz-range-thumb {
@@ -1865,15 +1906,25 @@ body.mobile-layer #input-bar.composer-has-chips {
 .composer-model {
   position: relative;
   margin-left: auto; /* 吃掉剩余空间 ⇒ 恒贴保留带右缘（= 发送键右缘） */
-  /* 焦点环基座必须显式落到组件圆角档（focus-ring F7）；与 .mchain-chip 同档。 */
-  border-radius: var(--ds-radius-chip);
-  height: 16px;
+  height: var(--nf-conc-h);
   padding: 0 var(--ds-space-2);
   max-width: 168px;
   white-space: nowrap;
   overflow: hidden; /* 超长标签静默收边（全文见 title 属性）；不写 text-overflow
                        是为了不进 noclip-floating 台账（台账新增需作者裁定） */
   cursor: pointer;
+}
+
+/* ── 两枚胶囊的圆角：同心法则落点（唯一处）────────────────────────────────
+   贴边两角 = --nf-conc-r-inner（R − d，与外框弧同心、缝隙等宽）；对角两角 =
+   --nf-conc-r-far（h − (R − d)，高度预算余数）。四角都是推导值：没有任何一处
+   再写 6px / 999px / 8px。选择器带 `.composer-chips` 前缀 ⇒ 特异性高于
+   `.mchain-chip`（sidebar.css），不受加载顺序影响；`.mchain-chip` 族本身不动
+   （/model 面板等其它消费面继续用 --ds-radius-chip）。
+   焦点环基座（focus-ring F7）也因此落到同心档：环随外框弧平行。 */
+.composer-chips .composer-status,
+.composer-chips .composer-model {
+  border-radius: var(--nf-conc-r-far) var(--nf-conc-r-far) var(--nf-conc-r-inner) var(--nf-conc-r-inner);
 }
 /* 触控命中盒外扩（视觉不变；手机可点面 ≥36px 高）。 */
 .composer-model::after {
