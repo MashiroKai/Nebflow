@@ -331,17 +331,17 @@ private[gateway] object ProjectsRoutes:
       //     （白名单在 GitGraph.ReadOnlySubcommands，越界即拒），不建提交、不 checkout、
       //     不 merge、不 fetch、不写工作区（设计稿 §七「权限口径」：写操作唯一执行者 = root）；
       //   · 非 git 工作树 → 200 state='not-a-repo'（前端在视图内给错误态，不是 404）；
-      //   · 非 self 设备（远端项目）→ 409，同 workspaces 腿口径——本机读不到远端仓库。
+      //   · 非 self 设备（远端项目）→ 经 NebLink 设备通道（P2P 优先 / Relay 兜底）代理到目标设备采集。
       case req @ GET -> Root / "projects" / name / "git-graph" =>
         withAuth(req) {
+          val limit = req.params.get("limit").flatMap(_.toIntOption).getOrElse(1200)
+          val lanes = req.params.get("lanes").flatMap(_.toIntOption).getOrElse(8)
+          val heatDays = req.params.get("heatDays").flatMap(_.toIntOption).getOrElse(371)
           ProjectStore.load(name).flatMap {
             case None => NotFound(Json.obj("error" -> "Project not found".asJson))
             case Some(project) if !ProjectStore.isLocalDevice(project) =>
-              Conflict(Json.obj("error" -> "Remote workspace git graph is not available on this device".asJson))
+              remoteGitGraph(ctx)(project, limit, lanes, heatDays)
             case Some(project) =>
-              val limit = req.params.get("limit").flatMap(_.toIntOption).getOrElse(1200)
-              val lanes = req.params.get("lanes").flatMap(_.toIntOption).getOrElse(8)
-              val heatDays = req.params.get("heatDays").flatMap(_.toIntOption).getOrElse(371)
               IO.blocking {
                 GitGraph.build(
                   project = name,
@@ -714,5 +714,78 @@ private[gateway] object ProjectsRoutes:
       }
     end if
   end chainControlRoute
+
+  private[gateway] def classifyRemoteGitGraphError(targetDevice: String, err: String): (Status, String, String) =
+    val m = Option(err).getOrElse("")
+    val lower = m.toLowerCase
+    if m.contains("Unknown tool: GitGraph") then
+      (
+        Status.NotImplemented,
+        "peer-too-old",
+        s"目标设备 '$targetDevice' 的 Stand 引擎版本过旧，暂不支持远程 Git 图查询"
+      )
+    else if lower.contains("outside the device share whitelist") || lower.contains("access denied") then
+      (Status.Forbidden, "path-refused", s"目标设备 '$targetDevice' 拒绝访问该工作区路径：$m")
+    else if lower.contains("neblink is not enabled") || lower.contains("remote executor not initialized") then
+      (Status.NotImplemented, "neblink-off", s"本机未启用 NebLink 设备网络，无法查询远端设备 '$targetDevice'：$m")
+    else if lower.contains("not found") || lower.contains("no peer devices discovered") ||
+      lower.contains("offline") || lower.contains("unreachable") || lower.contains("timed out") ||
+      lower.contains("connect") || (lower.contains("relay") && lower.contains("not connected"))
+    then
+      (Status.ServiceUnavailable, "device-offline", s"远端设备 '$targetDevice' 当前离线或不可达：$m")
+    else (Status.BadGateway, "peer-failed", s"远端设备 '$targetDevice' Git 图查询失败：$m")
+
+  private[gateway] def remoteGitGraphWith(
+    project: ProjectDef,
+    limit: Int,
+    lanes: Int,
+    heatDays: Int,
+    resolveTarget: String => IO[Either[String, Option[nebflow.shared.PeerInfo]]],
+    callPeer: (nebflow.shared.PeerInfo, String, String, Int, Int, Int) => IO[Either[String, Json]]
+  ): IO[Response[IO]] =
+    val originOpt = ProjectStore.deviceOrigin(project)
+    val targetDevice = originOpt.map(_.device).getOrElse(ProjectStore.effectiveDevice(project))
+    val remoteWs = originOpt.map(_.path).getOrElse(project.workspace)
+    resolveTarget(targetDevice).flatMap {
+      case Left(err) =>
+        val (status, code, msg) = classifyRemoteGitGraphError(targetDevice, err)
+        IO.pure(Response[IO](status).withEntity(Json.obj("error" -> msg.asJson, "code" -> code.asJson)))
+      case Right(None) =>
+        IO.blocking {
+          GitGraph.build(
+            project = project.name,
+            workspace = ProjectStore.brainWorkspace(project),
+            limit = limit,
+            lanes = lanes,
+            heatDays = heatDays
+          )
+        }.flatMap(Ok(_))
+      case Right(Some(peer)) =>
+        callPeer(peer, project.name, remoteWs, limit, lanes, heatDays).flatMap {
+          case Right(json) => Ok(json)
+          case Left(err) =>
+            val (status, code, msg) = classifyRemoteGitGraphError(peer.deviceName, err)
+            IO.pure(Response[IO](status).withEntity(Json.obj("error" -> msg.asJson, "code" -> code.asJson)))
+        }
+    }
+  end remoteGitGraphWith
+
+  private def remoteGitGraph(ctx: RestApiCtx)(
+    project: ProjectDef,
+    limit: Int,
+    lanes: Int,
+    heatDays: Int
+  ): IO[Response[IO]] =
+    remoteGitGraphWith(
+      project = project,
+      limit = limit,
+      lanes = lanes,
+      heatDays = heatDays,
+      resolveTarget = dev => WsFileOpsHandlers.resolveBrowseTargetIn(dev, ctx.neblinkService),
+      callPeer = (peer, proj, ws, lim, ln, hd) =>
+        nebflow.core.tools.RemoteExecutor.current match
+          case None => IO.pure(Left("remote executor not initialized (NebLink disabled?)"))
+          case Some(re) => re.gitGraphOnPeer(peer, proj, ws, lim, ln, hd)
+    )
 
 end ProjectsRoutes

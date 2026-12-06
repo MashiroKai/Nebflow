@@ -1174,6 +1174,11 @@ private[gateway] object NeblinkRoutes:
                     case Right(json) => Ok(Json.obj("output" -> json.noSpaces.asJson))
                     case Left(err) => Ok(Json.obj("error" -> err.asJson, "output" -> "".asJson))
                   }
+                case "GitGraph" =>
+                  nebflow.neblink.misc.GitGraphAction.handle(params).flatMap {
+                    case Right(json) => Ok(Json.obj("output" -> json.noSpaces.asJson))
+                    case Left(err) => Ok(Json.obj("error" -> err.asJson, "output" -> "".asJson))
+                  }
                 case _ =>
                   val toolOpt = nebflow.core.tools.ToolRegistry.TOOL_MAP.get(action)
                   toolOpt match

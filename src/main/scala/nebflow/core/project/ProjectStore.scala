@@ -161,11 +161,17 @@ project's OWN registration dir, not in this workspace:
 
   /**
    * 判断存储值或设备标识是否指向本机（S1 host-migration）：
-   * 显式等于 `selfDeviceId` 或兼容旧字面 `"self"` / `"local"` / 空串。
+   * 显式等于 `selfDeviceId` / `selfDeviceName` 或兼容旧字面 `"self"` / `"local"` / 空串。
    */
-  def isSelfDevice(device: String, selfDeviceId: Option[String] = currentSelfDeviceId): Boolean =
+  def isSelfDevice(
+    device: String,
+    selfDeviceId: Option[String] = currentSelfDeviceId,
+    selfDeviceName: Option[String] = currentSelfDeviceName
+  ): Boolean =
     val trimmed = Option(device).getOrElse("").trim
-    ProjectOrigin.isSelfLiteral(trimmed) || selfDeviceId.exists(_.equalsIgnoreCase(trimmed))
+    ProjectOrigin.isSelfLiteral(trimmed) ||
+    selfDeviceId.exists(_.equalsIgnoreCase(trimmed)) ||
+    selfDeviceName.exists(_.equalsIgnoreCase(trimmed))
 
   /** 判断项目是否归属当前运行主机（消费方唯一判据，替代 `!= "self"` / `isSelfLiteral`）。 */
   def isLocalDevice(pd: ProjectDef, selfDeviceId: Option[String] = currentSelfDeviceId): Boolean =
