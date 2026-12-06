@@ -132,6 +132,15 @@ export const CHECKS = [
   // bgagent-header-window 同一约定），不向工作树里写进程产物。
   { name: 'bgagent-conv-info', profiles: ['static'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/bgagent-conv-info.spec.mjs', '--tag', 'gate'] },
+  // 差异面设计统一闸（2026-12-06 批，作者报障「这个diff界面…还在使用旧设计 得统一到
+  // 新设计吧」）：四种差异面（ask 审阅卡 / Flow Map 节点详情 / Canvas 阅读面 / 左栏
+  // 文件列表）× 桌面 1440×900 深浅两档 + 手机 390×844，判据 = 关键元素计算值必须
+  // 等于该设计体系令牌的解色真值（探针 getComputedStyle，不硬编码期望色）+ 外层容器
+  // 零横向溢出 + 增删底色可区分（ΔL/色相/ΔE）+ 增删行对比度 ≥4.5:1 + diffView.css
+  // 硬编色值字面量 0 处。改前树直跑 27 条红（负控：--web-root 指改前 web）。
+  // 产物走 `reports-evidence/`（已 gitignore），与 bgagent-header-window 同约定。
+  { name: 'diff-design-unify', profiles: ['static'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/diff-design-unify.spec.mjs', '--tag', 'gate'] },
   // 选区解释标注持久化闸（作者令 2026-12-05 12:15「绿色下划线……我希望它持久，让我
   // 问完之后可以一直点击查看」）：自足 mock WS（真 Chromium，桌面 + 手机深浅两档），
   // 判据 = 关窗/刷新/重进会话后标记仍在且可点开存档、原文改动后的重定位降级、

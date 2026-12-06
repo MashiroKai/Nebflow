@@ -19,12 +19,28 @@
   margin-top: var(--ds-space-1h);
 }
 
+/* ── 设计统一批（2026-12-06，作者报障「这个diff界面…还在使用旧设计 得统一到
+   新设计吧」）────────────────────────────────────────────────────────────
+   本段（Flow Map 节点详情的 HTML 差异面）此前是**上一代调色板**：色值直接写
+   GitHub Primer 的 rgba 字面量（rgba(63,185,80,.15) / rgba(248,81,73,.15) /
+   rgba(88,166,255,.1)）、灰系兜底 `--color-bg-hover`（**该令牌仓内根本没有定义**
+   ⇒ 运行时真值就是那条 rgba(128,128,128,.12) 字面量）、`1px` 裸边宽、11px
+   字号档、`line-height: 1.5` 裸值。本批按现行设计体系改：
+   · 色 = 差异语义令牌单源（`--nf-dv-add-bg` / `--nf-dv-del-bg` /
+     `--nf-dv-hunk-bg` / `--nf-dv-accept-fg` / `--nf-dv-reject-fg`，皆由
+     `--status-success-icon` / `--color-danger` / `--color-info` 推出）；
+   · 形 = `--ds-border-width` / `--ds-radius-*` / `--ds-row-*` / `--ds-font-*` /
+     `--ds-fs-*` / `--ds-lh-*` 档；
+   · 增删行表达与共享组件面（js/diffView）同一读法：块底 tint + 左缘 2px 语义条，
+     正文仍用 `--nf-dv-fg`（对比度由令牌保证，不再用语义色当正文色）。
+   零新增样式族：本段只消费既有令牌。 */
+
 /* One file entry (details/summary = click to expand the diff) */
 .nf-fc {
-  border: 1px solid var(--color-border, var(--nf-review-border-fallback));
-  border-radius: var(--ds-radius-chip);
+  border: var(--ds-border-width) solid var(--color-border);
+  border-radius: var(--ds-radius-card-sm);
   overflow: hidden;
-  background: var(--color-bg, transparent);
+  background: var(--color-surface);
 }
 .nf-fc-row {
   display: flex;
@@ -39,7 +55,7 @@
 .nf-fc-row:hover {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
-  background: var(--color-bg-hover, rgba(128, 128, 128, 0.12));
+  background: var(--ds-row-hover);
 }
 .nf-fc-row::marker,
 .nf-fc-row::-webkit-details-marker {
@@ -47,7 +63,7 @@
   content: '';
 }
 .nf-fc-path {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ds-font-mono);
   font-size: var(--ds-fs-meta);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -56,15 +72,16 @@
   flex: 1 1 auto;
 }
 .nf-fc-counts {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ds-font-mono);
   font-size: var(--ds-fs-meta);
   white-space: nowrap;
 }
+/* +增 / −删：与共享组件面的计数（.nf-dv-count-add / -del）同一对令牌。 */
 .nf-fc-added {
-  color: var(--color-success, var(--nf-review-success-fallback));
+  color: var(--nf-dv-accept-fg);
 }
 .nf-fc-removed {
-  color: var(--color-danger, var(--nf-review-danger-fallback));
+  color: var(--nf-dv-reject-fg);
 }
 
 /* change-type badges */
@@ -73,32 +90,32 @@
   padding: var(--ds-space-hair) var(--ds-space-1h);
   border-radius: var(--ds-radius-badge);
   white-space: nowrap;
-  border: 1px solid transparent;
+  border: var(--ds-border-width) solid transparent;
 }
 .nf-fc-badge-added {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
-  color: var(--color-success, var(--nf-review-success-fallback));
-  border-color: var(--color-success, var(--nf-review-success-fallback));
+  color: var(--ds-success-icon);
+  border-color: var(--ds-success-icon);
 }
 .nf-fc-badge-modified {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
-  color: var(--color-warning, var(--nf-review-warning-fallback));
-  border-color: var(--color-warning, var(--nf-review-warning-fallback));
+  color: var(--ds-warn-icon);
+  border-color: var(--ds-warn-icon);
 }
 .nf-fc-badge-deleted {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
-  color: var(--color-danger, var(--nf-review-danger-fallback));
-  border-color: var(--color-danger, var(--nf-review-danger-fallback));
+  color: var(--ds-danger-icon);
+  border-color: var(--ds-danger-icon);
 }
 
 /* diff source tag */
 .nf-fc-src {
   font-size: var(--ds-fs-meta);
-  color: var(--color-text-muted, var(--nf-review-muted-fallback));
-  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.3));
+  color: var(--color-text-muted);
+  border: var(--ds-border-width) solid var(--color-border);
   border-radius: var(--ds-radius-badge);
   padding: 0 var(--ds-space-1h);
   white-space: nowrap;
@@ -106,7 +123,7 @@
 
 /* expanded body */
 .nf-fc-body {
-  border-top: 1px solid var(--color-border, rgba(128, 128, 128, 0.2));
+  border-top: var(--ds-border-width) solid var(--color-border);
   max-height: 320px;
   overflow: auto;
 }
@@ -120,16 +137,16 @@
   color: var(--cv-hint-color);
 }
 
-/* unified diff body */
+/* unified diff body（HTML 差异行：差异面正文档 = --ds-fs-body / --ds-lh-body） */
 .nf-diff {
   min-width: 0;
 }
 .nf-diff-body {
   margin: 0;
   padding: var(--ds-space-1h) 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--ds-fs-meta);
-  line-height: 1.5;
+  font-family: var(--ds-font-mono);
+  font-size: var(--ds-fs-body);
+  line-height: var(--ds-lh-body);
   white-space: pre;
   overflow-x: auto;
 }
@@ -139,27 +156,29 @@
 .nf-diff-add {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
-  background: rgba(63, 185, 80, 0.15);
-  color: var(--color-success, var(--nf-review-success-fallback));
+  background: var(--nf-dv-add-bg);
+  box-shadow: inset 2px 0 0 var(--nf-dv-accept-fg);
+  color: var(--nf-dv-fg);
 }
 .nf-diff-del {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
-  background: rgba(248, 81, 73, 0.15);
-  color: var(--color-danger, var(--nf-review-danger-fallback));
+  background: var(--nf-dv-del-bg);
+  box-shadow: inset 2px 0 0 var(--nf-dv-reject-fg);
+  color: var(--nf-dv-fg);
 }
 .nf-diff-ctx {
-  color: var(--color-text-muted, var(--nf-review-muted-fallback));
+  color: var(--color-text-muted);
 }
 .nf-diff-hunk {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
-  color: var(--color-info, var(--nf-review-info-fallback));
-  background: rgba(88, 166, 255, 0.1);
+  color: var(--color-info);
+  background: var(--nf-dv-hunk-bg);
   margin: var(--ds-space-1) 0;
 }
 .nf-diff-meta {
-  color: var(--color-text-muted, rgba(128, 128, 128, 0.7));
+  color: var(--color-text-muted);
   font-style: italic;
 }
 
@@ -246,7 +265,7 @@
     linear-gradient(90deg, transparent 10%, var(--sapphire-refraction) 50%, transparent 90%) center top / 80% 1px no-repeat,
     var(--glass-bg);
   box-shadow: var(--frost-shadow);
-  color: var(--color-text-muted, var(--nf-review-muted-fallback));
+  color: var(--color-text-muted);
   pointer-events: auto;
   /* 作者令③：出现 = 0.36s 温和缓出（轻位移 + 淡入，ease-out 家族曲线）；
      每次渲染（开 tab / 换文件）重建头部 ⇒ 出现动画自然重放 = 状态切换过渡。 */
@@ -256,8 +275,8 @@
 }
 .fcv-headpill .nf-fc-path {
   flex: 0 1 auto;
-  color: var(--color-text, rgba(128, 128, 128, 0.95));
-  font-weight: 500; /* visual-style 铁律 3：标题档 500 封顶 */
+  color: var(--color-text);
+  font-weight: var(--ds-fw-btn); /* visual-style 铁律 3：标题档 500 封顶 */
 }
 /* 吸顶（作者令③）：钉住瞬间零瞬变——吸顶深度用 scroll() 时间线在前 48px
    滚程内渐进爬坡（附加一档投影渐显，纯加深无位移/无缩放）；回滚对称渐退。
@@ -277,8 +296,8 @@
   to   { opacity: 1; transform: none; }
 }
 @keyframes fcv-head-stuck {
-  from { box-shadow: var(--frost-shadow), 0 0 0 0 rgba(0, 0, 0, 0); }
-  to   { box-shadow: var(--frost-shadow), 0 4px 14px rgba(0, 0, 0, 0.10); }
+  from { box-shadow: var(--frost-shadow), 0 0 0 0 transparent; }
+  to   { box-shadow: var(--frost-shadow), var(--ds-shadow-card); }
 }
 .fcv-view .nf-diff-body {
   padding: var(--ds-space-1h) var(--ds-space-2) var(--ds-space-2);
@@ -290,7 +309,7 @@
   gap: var(--ds-space-1);
   overflow-x: auto;
   padding: var(--ds-space-2) var(--ds-space-3);
-  border-bottom: 1px solid var(--color-border, rgba(128, 128, 128, 0.2));
+  border-bottom: var(--ds-border-width) solid var(--color-border);
 }
 .fcv-filestrip .nf-fc {
   flex: 0 0 auto;
@@ -298,8 +317,8 @@
   cursor: pointer;
 }
 .fcv-filestrip .nf-fc.active {
-  background: var(--color-bg-hover, rgba(128, 128, 128, 0.12));
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  background: var(--ds-row-active);
+  box-shadow: var(--ds-shadow-card);
 }
 
 /* ── 完工通知卡（2026-10-31 22:29 单行化+hover 批 → 11-01 完工卡 diff 统计恢复批，
@@ -460,7 +479,7 @@
 }
 .nf-rcpt-hash {
   flex: 0 0 auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ds-font-mono);
   font-size: var(--ds-fs-meta);
   color: var(--color-text-muted);
 }
@@ -485,7 +504,7 @@
   border: 1px solid var(--color-border);
   background: none;
   font: inherit;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ds-font-mono);
   font-size: var(--ds-fs-meta);
   /* 行距 1.3 显式落定：不落则继承泡体正文行距，mono 段撑破单行带
      （B1 ≤24px 判红实证 25.05px）。 */
@@ -538,9 +557,9 @@ span.nf-rcpt-note { cursor: default; }
    只补内容面（列表行复用 .nf-fc 行族；选中态 = 背景 + 阴影，visual-style
    铁律 5「侧边栏激活态用阴影，不用竖线」）。 */
 .nfp-meta {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ds-font-mono);
   font-size: var(--ds-fs-meta);
-  color: var(--color-text-muted, var(--nf-review-muted-fallback));
+  color: var(--color-text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -581,8 +600,8 @@ span.nf-rcpt-note { cursor: default; }
   text-align: left;
 }
 .nfp-list .nf-fc.active {
-  background: var(--color-bg-hover, rgba(128, 128, 128, 0.12));
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  background: var(--ds-row-active);
+  box-shadow: var(--ds-shadow-card);
 }
 
 /* ── 二次加载清剿批（2026-10-24 · 作者报障「点 diff … 打开还是很慢/点了没反应」）
@@ -591,7 +610,7 @@ span.nf-rcpt-note { cursor: default; }
 .nf-diff-loading {
   padding: var(--ds-space-2) var(--ds-space-1h);
   font-size: var(--ds-fs-hint);
-  color: var(--color-text-muted, var(--nf-review-muted-fallback));
+  color: var(--color-text-muted);
   animation: nf-diff-loading-pulse 1.2s ease-in-out infinite;
 }
 @keyframes nf-diff-loading-pulse {
@@ -600,21 +619,25 @@ span.nf-rcpt-note { cursor: default; }
 }
 /* 面板 meta 槽的失败文案（打开链 import/容器失败——禁静默无响应）。 */
 .nfp-meta-err {
-  color: var(--color-danger, #d64545);
+  color: var(--ds-danger-icon);
   font-size: var(--ds-fs-hint);
 }
 /* 打开失败行的行内标记（下次成功开图时移除）。 */
 .nf-fc-openfail {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
-  outline: 1px solid var(--color-danger, #d64545);
+  outline: var(--ds-border-width) solid var(--ds-danger-icon);
 }
 
 /* ── Ask edit review tab (askEditReview.js, type 'askreview') ─────────────
    canvas-inline-diff-review（2026-11-16）：ask_edit/ask_write 直接落盘后的
-   聚合审阅页签——原文档全文就地绿增红删（行级 token 词汇与 .nf-diff-* 同源：
-   --color-success/--color-danger 低饱和底 + 左缘实色条），长未变段折叠，逐块/
-   全量接受拒绝，冲突显式条。 */
+   聚合审阅页签。差异正文自 2026-11-19 迁移批起由共享组件（js/diffView）承担，
+   本段只留**页签自己的壳**（容器 / 冲突条 / 重试与保留钮 / 取文三态面）。
+   设计统一批 2026-12-06（作者报障「这个diff界面…还在使用旧设计」）：上一代
+   自研差异渲染器（`.nf-ar-body` / `.nf-ar-line` / `.nf-ar-fold*` / `.nf-ar-hunk*`
+   / `.nf-ar-headpill` / `.nf-ar-file` / `.nf-ar-counts` / `.nf-ar-added` /
+   `.nf-ar-removed`）在迁移批后**已无任何 JS 消费点**，却仍留在表里并带着
+   GitHub Primer 的 rgba 字面量 —— 本批整段删除（死样式不占位、不误导后来者）。 */
 .canvas-tab-pane[data-type="askreview"] {
   flex-direction: column;
   min-height: 0;
@@ -627,36 +650,13 @@ span.nf-rcpt-note { cursor: default; }
   gap: var(--ds-space-2);
   flex-wrap: wrap;
   padding: var(--ds-space-1h) var(--ds-space-2);
-  border-bottom: var(--ds-border-width) solid var(--color-border, var(--nf-review-border-fallback));
+  border-bottom: var(--ds-border-width) solid var(--color-border);
 }
-.nf-ar-headpill {
-  display: flex;
-  align-items: baseline;
-  gap: var(--ds-space-1h);
-  min-width: 0;
-}
-.nf-ar-file {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--ds-fs-meta);
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.nf-ar-counts {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--ds-fs-meta);
-  color: var(--color-text-muted, var(--nf-review-muted-fallback));
-  white-space: nowrap;
-}
-.nf-ar-added { color: var(--color-success, var(--nf-review-success-fallback)); }
-.nf-ar-removed { color: var(--color-danger, var(--nf-review-danger-fallback)); }
 /* 通用钮：紧凑 24px 命中档（页签内次级动作面 = 冲突条的重试/保留现状两颗）。 */
 .nf-ar-btn {
   min-height: 24px;
   padding: 0 var(--ds-space-2);
-  font: 600 var(--ds-fs-meta)/1 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  font: 600 var(--ds-fs-meta)/1 var(--ds-font-ui);
   border-radius: var(--ds-radius-chip);
   color: var(--color-primary);
   background: rgb(var(--sapphire) / 0.13);
@@ -672,7 +672,8 @@ span.nf-rcpt-note { cursor: default; }
 }
 .nf-ar-btn:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 .nf-ar-btn[disabled] { opacity: 0.5; cursor: not-allowed; }
-/* 冲突条（显式提示，绝不静默覆盖；role=alert）。 */
+/* 冲突条（显式提示，绝不静默覆盖；role=alert）：底色/描边走差异警示令牌
+   （`--nf-dv-warn-*` = `--status-warn-icon` 的低档 color-mix），不再写琥珀字面量。 */
 .nf-ar-conflict {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
@@ -681,17 +682,17 @@ span.nf-rcpt-note { cursor: default; }
   gap: var(--ds-space-1h);
   flex-wrap: wrap;
   padding: var(--ds-space-1h) var(--ds-space-2);
-  background: rgba(210, 153, 34, 0.12);
-  border-bottom: var(--ds-border-width) solid rgba(210, 153, 34, 0.4);
+  background: var(--nf-dv-warn-bg);
+  border-bottom: var(--ds-border-width) solid var(--nf-dv-warn-border);
 }
 .nf-ar-conflict-text {
   font-size: var(--ds-fs-meta);
-  color: var(--color-warning, var(--nf-review-warning-fallback));
+  color: var(--ds-warn-icon);
 }
 .nf-ar-conflict-err {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ds-font-mono);
   font-size: var(--ds-fs-hint);
-  color: var(--color-text-muted, var(--nf-review-muted-fallback));
+  color: var(--color-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -705,85 +706,16 @@ span.nf-rcpt-note { cursor: default; }
 }
 .nf-ar-retry {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); color: var(--color-warning, var(--nf-review-warning-fallback)); background: rgba(210, 153, 34, 0.12); border-color: rgba(210, 153, 34, 0.35); }
+  border-radius: var(--ds-radius-chip); color: var(--ds-warn-icon); background: var(--nf-dv-warn-bg); border-color: var(--nf-dv-warn-border); }
 @media (hover: hover) { .nf-ar-retry:hover {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); background: rgba(210, 153, 34, 0.2); } }
+  border-radius: var(--ds-radius-chip); background: var(--nf-dv-warn-bg-strong); } }
 .nf-ar-dismiss {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); color: var(--color-text-muted); background: transparent; border-color: var(--color-border, var(--nf-review-border-fallback)); }
+  border-radius: var(--ds-radius-chip); color: var(--color-text-muted); background: transparent; border-color: var(--color-border); }
 @media (hover: hover) { .nf-ar-dismiss:hover {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip); color: var(--color-text); background: var(--color-surface); } }
-/* 文档体：全文滚动面（横向可滚——diff 行不折行）。 */
-.nf-ar-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding: var(--ds-space-1h) 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--ds-fs-meta);
-  line-height: 1.5;
-}
-.nf-ar-line {
-  padding: 0 var(--ds-space-2);
-  white-space: pre;
-  color: var(--color-text);
-}
-.nf-ar-line.ctx { color: var(--color-text-muted, var(--nf-review-muted-fallback)); }
-.nf-ar-line.add {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
-  color: var(--color-success, var(--nf-review-success-fallback));
-  background: rgba(63, 185, 80, 0.15);
-  box-shadow: inset 2px 0 0 var(--color-success, var(--nf-review-success-fallback));
-}
-.nf-ar-line.del {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
-  color: var(--color-danger, var(--nf-review-danger-fallback));
-  background: rgba(248, 81, 73, 0.15);
-  box-shadow: inset 2px 0 0 var(--color-danger, var(--nf-review-danger-fallback));
-}
-/* 折叠带：长未变段只露头尾，中间收进按钮。 */
-.nf-ar-foldwrap {
-  padding: 0; }
-.nf-ar-fold {
-  display: block;
-  width: 100%;
-  /* 圆角标准批（作者令 2026-11-22 08:03；规范 §2.6）：本行是可点折叠行，不是方角件。 */
-  border-radius: var(--ds-radius-chip);
-  padding: var(--ds-space-1h) var(--ds-space-2);
-  border: 0;
-  background: transparent;
-  color: var(--color-info, var(--nf-review-info-fallback));
-  font: inherit;
-  font-size: var(--ds-fs-hint);
-  text-align: left;
-  cursor: pointer;
-}
-@media (hover: hover) { .nf-ar-fold:hover { background: rgba(88, 166, 255, 0.08); } }
-.nf-ar-fold:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
-/* 可审块：动作条 + del/add 行组。waiting 态整块降透明度（动作已发送防双发）。 */
-.nf-ar-hunk { margin: var(--ds-space-1) 0; }
-.nf-ar-hunk[data-state="waiting"] { opacity: 0.55; }
-.nf-ar-hunkbar {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-1h);
-  padding: var(--ds-space-1h) var(--ds-space-2);
-  background: rgba(88, 166, 255, 0.08);
-  box-shadow: inset 2px 0 0 var(--color-info, var(--nf-review-info-fallback));
-}
-.nf-ar-hunkmeta {
-  font-size: var(--ds-fs-meta);
-  color: var(--color-text-muted, var(--nf-review-muted-fallback));
-  white-space: nowrap;
-}
-.nf-ar-hunkbar .nf-ar-btn { margin-left: auto; }
-.nf-ar-hunkbar .nf-ar-btn + .nf-ar-btn { margin-left: 0; }
 
 /* ══ 共享差异组件（js/diffView/，2026-11-19 迁移批）═════════════════════════
    作者裁定 2026-11-18「手机diff 按推荐」：两个差异面（delegate diff =
@@ -798,7 +730,11 @@ span.nf-rcpt-note { cursor: default; }
      D4/D6 的「可点面被浮钮压住 / 目标 <44px」就在这一处消掉）。 */
 .nf-dv {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
+  border-radius: var(--ds-radius-card-sm);
+  /* 设计统一批 2026-12-06：差异阅读面按设计体系**卡面**规范落（同 `.set-card` /
+     `.nfc` 那条卡面配方）：表面底 + 发丝边 + 卡面圆角档。改前这里只有一块
+    无边的色块 —— 与面板底色同族、读不出「这是一张卡」，就是作者看到的旧观感。 */
+  border: var(--ds-border-width) solid var(--nf-dv-border);
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -830,7 +766,7 @@ span.nf-rcpt-note { cursor: default; }
 .nf-dv-foldallbtn {
   min-height: var(--nf-dv-hit);
   padding: 0 var(--ds-space-3);
-  font: 600 var(--ds-fs-meta)/1 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  font: 600 var(--ds-fs-meta)/1 var(--ds-font-ui);
   color: var(--color-primary);
   background: rgb(var(--sapphire) / 0.13);
   border: var(--ds-border-width) solid rgb(var(--sapphire) / 0.25);
@@ -958,17 +894,17 @@ body.mobile-layer .nf-dv .nf-dv-chunkbtn svg {
   min-height: 0;
   padding: var(--ds-space-6) var(--ds-space-4);
   text-align: center;
-  color: var(--color-frame-text, #d7dae0);
-  font: var(--ds-fs-body, 14px)/1.5 -apple-system, 'Segoe UI', sans-serif;
+  color: var(--color-frame-text);
+  font: var(--ds-fs-body)/var(--ds-lh-body) var(--ds-font-ui);
 }
 .nf-ar-state-text { max-width: 86%; word-break: break-word; }
-.nf-ar-state-error .nf-ar-state-text { color: var(--status-error-icon, #f26b6b); }
+.nf-ar-state-error .nf-ar-state-text { color: var(--status-error-icon); }
 .nf-ar-state-retry {
-  min-height: var(--ds-hit-tap-lg, 44px);
+  min-height: var(--ds-hit-tap-lg);
   padding: 0 var(--ds-space-4);
-  border-radius: var(--ds-radius-pill, 999px);
-  border: var(--ds-border-width, 1px) solid var(--glass-border, rgba(255,255,255,0.16));
-  background: var(--glass-bg, rgba(255,255,255,0.06));
+  border-radius: var(--ds-radius-pill);
+  border: var(--ds-border-width) solid var(--glass-border);
+  background: var(--glass-bg);
   color: inherit;
   font: inherit;
   cursor: pointer;
@@ -1051,7 +987,7 @@ body.mobile-layer .nf-dv .nf-dv-chunkbtn svg {
 }
 .nf-dv-title-counts {
   flex: 0 0 auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ds-font-mono);
   font-size: var(--ds-fs-meta);
 }
 .nf-dv-title-status {
@@ -1108,7 +1044,7 @@ body.mobile-layer .nf-dv .nf-dv-chunkbtn svg {
   min-width: var(--nf-dv-ctl-size);
   margin: 0;
   padding: 0 var(--ds-space-3);
-  font: 600 var(--ds-fs-meta)/1 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  font: 600 var(--ds-fs-meta)/1 var(--ds-font-ui);
   border-radius: var(--nf-dv-band-radius);
   border: var(--ds-border-width) solid transparent;
   background: transparent;
@@ -1147,7 +1083,7 @@ body.mobile-layer .nf-dv .nf-dv-chunkbtn svg {
   flex: 0 0 auto;
   align-self: center;
   padding: 0 var(--ds-space-2);
-  font: 600 var(--ds-fs-meta)/1 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  font: 600 var(--ds-fs-meta)/1 var(--ds-font-ui);
   color: var(--nf-dv-fg);
   white-space: nowrap;
 }
@@ -1194,12 +1130,12 @@ body.mobile-layer .nf-dv .nf-dv-chunkbtn svg {
   flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ds-font-mono);
   font-size: var(--nf-dv-gutter-fs);
 }
 .nf-dv-filecounts {
   flex: 0 0 auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ds-font-mono);
   font-size: var(--nf-dv-gutter-fs);
   white-space: nowrap;
 }
@@ -1288,10 +1224,11 @@ body.mobile-layer .canvas-tab-pane .nf-dv-subbar {
   padding: 14px 8px;
   margin: -14px 0;
   border: 0;
-  border-radius: var(--ds-radius-chip, 8px);
+  border-radius: var(--ds-radius-chip);
   background: none;
   color: inherit;
-  font: 700 var(--ds-fs-meta, 11px)/1 ui-monospace, SFMono-Regular, monospace;
+  /* 字重档 = --ds-fw-title（600）：设计体系禁 700（visual-style 铁律 2）。 */
+  font: var(--ds-fw-title) var(--ds-fs-meta)/1 var(--ds-font-mono);
   cursor: pointer;
 }
 @media (hover: hover) {
@@ -1416,7 +1353,7 @@ body.mobile-layer .canvas-tab-pane > .canvas-diff-reject-all {
   border: var(--ds-border-width) solid var(--glass-border);
   background: var(--glass-bg);
   color: var(--color-text);
-  font: 500 var(--ds-fs-hint, 12px)/1.4 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  font: 500 var(--ds-fs-hint, 12px)/1.4 var(--ds-font-ui);
   pointer-events: none;
 }
 /* Diff 视角正文底部让位：悬浮带之上可滚到底（手机 pane padding 腿，与
