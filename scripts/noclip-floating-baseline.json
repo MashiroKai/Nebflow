@@ -3,6 +3,36 @@
   "generatedAt": "2026-11-18",
   "static": [
     {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.canvas-title .t-name",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 1546,
+      "rule": "text-truncation",
+      "selector": ".canvas-title .t-name",
+      "severity": "exempt",
+      "reason": "2026-12-06 canvas 顶部标签胶囊「尺寸恒定·两行封顶」批（桌面常态头面）：作者令 2026-12-01 07:34「最多就显示两行 再多就显得非常肥大不好看了」+ 2026-12-06 08:35「最多就保持两行的高度固定吗 再长的名字也只保持这个大小」。裁断=尺寸恒定的唯一解：不裁则盒高随文件名长度变化。省略号只在两行封顶处出现；全名通道 = title / dataset.fullTitle / 悬停原生 title（head…ext 由 fitDesktopCapsuleTitle 两行预算写入），非唯一读数面",
+      "owner": "canvas-tab-pill-20261206"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.cr-capsule .cr-name",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 1690,
+      "rule": "text-truncation",
+      "selector": ".cr-capsule .cr-name",
+      "severity": "exempt",
+      "reason": "2026-12-06 同批（桌面 hover 换签环面 = 同一枚顶部标签胶囊的展开形态）：改前实测随名长涨到 178×53 / 3 行（本批报告 §①），与本批「两行封顶 + 尺寸恒定」冲突；环面与常态头同取 --capsule-h-2l 后，两行外文字裁断给省略号，全名仍在 title / 环内 center 覆层同栅格同预算",
+      "owner": "canvas-tab-pill-20261206"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mf-strip-chip.on .mf-strip-label",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 2317,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .mf-strip-chip.on .mf-strip-label",
+      "severity": "exempt",
+      "reason": "2026-12-06 canvas 顶部标签胶囊「尺寸恒定·两行封顶」批：作者令 2026-12-01 07:34 逐字「最多就显示两行 再多就显得非常肥大不好看了」+ 2026-12-06 08:35 逐字「最多就保持两行的高度固定吗 再长的名字也只保持这个大小 现在是会随着文档名长度变化」。裁断=尺寸恒定的**唯一解**：不裁则盒高随文件名长度增长（改前实测三档 151.6×48.4 / 246.0×48.4 / 246.0×128.6，124 字档越出视口上缘 top=-24.3）。省略号仅在 2 行封顶处出现，全名通道 = chip.title / aria-label / DOM 文本三处（悬停、读屏、复制仍得全名），非唯一读数面",
+      "owner": "canvas-tab-pill-20261206"
+    },
+    {
       "key": "src/main/resources/web/css/gitViz.css::text-truncation::.gitviz-subject",
       "file": "src/main/resources/web/css/gitViz.css",
       "line": 272,

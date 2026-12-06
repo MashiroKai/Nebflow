@@ -301,8 +301,8 @@ for (const vp of [{ width: 800, height: 360 }, { width: 812, height: 375 }, { wi
     const hit = list.find(([id]) => id === act);
     return hit ? hit[1] : '';
   }, DOCS);
-  ok('G3 桌面胶囊几何逐项不变（180×36 定宽 + 文字走 CSS ellipsis 纯文本全名）',
-    !!hCenter && Math.abs(hCenter.w - 180) <= 1.5 && Math.abs(hCenter.h - 36) <= 1.5
+  ok('G3 桌面胶囊几何逐项不变（180×40 定宽·两行封顶档 + 文字纯文本全名）',
+    !!hCenter && Math.abs(hCenter.w - 180) <= 1.5 && Math.abs(hCenter.h - 40) <= 1.5
     && hCenter.text === activeTitle,
     `w=${hCenter?.w} h=${hCenter?.h} text="${hCenter?.text}" want="${activeTitle}"`);
   ok('R0 桌面腿零 JS 错误', consoleErrors.filter((e) => e.startsWith(`[${tag}]`)).length === 0,

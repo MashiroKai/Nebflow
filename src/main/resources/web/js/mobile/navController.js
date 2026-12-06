@@ -1093,25 +1093,21 @@ function fitChipLabel(chip) {
   label.style.maxWidth = `${Math.ceil(keepW * 100) / 100}px`;
 }
 
-/** 活签（.on）label 的完整文件名缩放/换行对账（禁省略号，沿用 mobile-no-truncate 做法）。
- *  两行放得下则保持默认字号；超两行则按阶梯微缩字号尽量紧凑，仍超则由 CSS 放开
- *  max-height 换行完整显示，绝不插「…」省略号、绝不裁剪。 */
+/** 活签（.on）label 的对账（尺寸恒定批 2026-12-06：**只回全名，不再缩字号**）。
+ *  行数封顶与省略由 CSS 单源承担（mobileLayer.css `-webkit-line-clamp: 2` + 恒定
+ *  盒高 --mf-chip-lh × 2）。完整文件名批（2026-12-02）那套「超两行就按
+ *  12/11/10/9px 阶梯缩字号 + max-height:none 无限换行」在改后是**死代码**：
+ *  ①clamp 后签盒高恒定，缩字号只会让字更小、行更多；②作者本轮令要的是
+ *  「最多两行 + 尺寸固定」，不是「把全名挤进去」。故降级阶梯整段删除，本函数
+ *  只剩两件事：把绘制文本复位成全名（幂等基准）+ 清掉旧批写过的内联宽/字号。 */
 function fitActiveLabel(chip) {
   const label = /** @type {HTMLElement|null} */ (chip.querySelector('.mf-strip-label'));
   if (!label) return;
   const full = chip.dataset.fullLabel ?? label.textContent ?? '';
   chip.dataset.fullLabel = full;
-  if (label.textContent !== full) label.textContent = full;
-  label.style.maxWidth = '';
+  if (label.textContent !== full) label.textContent = full;    // 幂等回全名（全名通道）
+  label.style.maxWidth = '';                                   // 收束/字号内联值一律归零
   label.style.fontSize = '';
-  const lineH = parseFloat(getComputedStyle(label).lineHeight) || 0;
-  if (!(lineH > 0)) return;
-  if (label.scrollHeight <= lineH * 2 + 0.5) return;
-  for (const size of ['12px', '11px', '10px', '9px']) {
-    label.style.fontSize = size;
-    const lh = parseFloat(getComputedStyle(label).lineHeight) || 0;
-    if (lh > 0 && label.scrollHeight <= lh * 2 + 0.5) return;
-  }
 }
 
 /** 全体签的收束对账（方案 C 落地批 2026-11-06：**全组生效**，不再只收中签）。

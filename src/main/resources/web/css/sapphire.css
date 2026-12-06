@@ -105,6 +105,21 @@
      本 token 射程。 */
   --capsule-h: 36px;
   --capsule-w: 180px;
+  /* ── canvas 顶部标签胶囊「尺寸恒定·两行封顶」（2026-12-06 作者报障批）──────
+     作者逐字：「我们不是说了要让canvas的顶部标签胶囊最多就保持两行的高度固定吗
+     再长的名字也只保持这个大小 现在是会随着文档名长度变化」。两条几何恒量单源：
+       · --capsule-line-h = 活签单行行高，与 .t-name / .cr-name 的 1.25 行高、
+         --ds-fs-hint 字号同源（= 15px），行高改则高度跟着改，不另立尺码；
+       · --capsule-h-2l = 两行净高 + 既有上下内衬（--ds-capsule-end-inset，标题头
+         与换签环胶囊的既有竖向 padding 档）+ 双侧描边（--ds-border-width，border-box
+         下不进内容盒）= 2×15 + 2×4 + 2×1 = 40px。**必须把描边计入**：漏了它就只
+         得到 38px，内容盒 28px 装不下两行 30px（实测第二行被胶囊 overflow:hidden
+         裁掉 2px 下沿）。
+     标题头胶囊与环页签胶囊**同取**本档（作者 2026-10-25「全部胶囊面统一固定
+     宽高」的形态不变，只是把「一行 36」换成「两行 38」—— 统一性仍在，且短名
+     同高、长名不再撑高；文字超两行由 -webkit-line-clamp 裁断并给省略号）。 */
+  --capsule-line-h: calc(var(--ds-fs-hint) * 1.25);
+  --capsule-h-2l: calc(var(--capsule-line-h) * 2 + var(--ds-capsule-end-inset) * 2 + var(--ds-border-width) * 2);
 
   /* Overlay — fully transparent, no dim */
   --overlay-bg: transparent;
