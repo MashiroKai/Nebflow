@@ -432,7 +432,9 @@ const TERMINAL_MSG_TYPES = new Set([
   //                   （刷新 / 升级缓存），绝不许静默零帧。消费点 = takeoverModal.js。
   //   consoleRecoveryClear 座位自愈批（2026-12-05）服务端→该提示已不成立（身份到达后
   //                   证实「座位就是我自己的」/ 座位已被强制接管）⇒ 撤卡，别继续挡屏。
-  'takeover', 'takeoverResult', 'consoleRecovery', 'consoleRecoveryClear',
+  //   takeoverClear   座位误判批（2026-12-06）服务端→本键回前台后证实座位仍是自己的
+  //                   （后台挂起不是「被挤掉」）⇒ 撤掉那张断言「被接管」的卡，零刷新。
+  'takeover', 'takeoverResult', 'consoleRecovery', 'consoleRecoveryClear', 'takeoverClear',
   // model-fallback-card 批（2026-11-18 作者裁定 14:37）：统一「模型不可用」卡
   // （任何槽：small-llm / kernel / node / dispatcher / subagent 共用同一张）。
   'modelUnavailable',
@@ -1504,13 +1506,22 @@ export function connect() {
     // 与握手腿同一份 deviceClientId()（同一 localStorage 键，无第二身份源）；
     // 老引擎把未知帧型走既有回退，零破坏。
     try {
-      const cid = deviceClientId();
       // 同端判据批（2026-11-07）：声明帧同时上报「本页是不是自动化浏览器」——
       // Playwright/Puppeteer/Selenium 会把 navigator.webdriver 置 true，服务端据此让
       // 自动化验跑落**观察位**（看得见内容但不夺作者手机端的控制权，不弹接管框）；
       // 缺这个位，每次临时 profile 的新 clientId 都会把作者顶出去一次。
+      const cid = deviceClientId();
       const automated = (typeof navigator !== 'undefined' && navigator.webdriver === true) ? true : undefined;
-      if (cid) sendWs({ type: 'takeoverIdentify', clientId: cid, automated, timeZone: deviceTimeZone() });
+      // 座位误判批（2026-12-06）：后台挂起期间连接若被系统杀掉，重连的这一帧就是唯一的
+      // 挂起申报出口 —— 身份逐字不变（同一 deviceClientId），只附带挂起时长。
+      const resumeMs = pendingResumeMs;
+      if (cid) {
+        sendWs({
+          type: 'takeoverIdentify', clientId: cid, automated, timeZone: deviceTimeZone(),
+          ...(resumeMs > 0 ? { resume: true, hiddenMs: resumeMs } : {}),
+        });
+        if (resumeMs > 0) pendingResumeMs = 0;
+      }
     } catch (_) { /* 取不到身份 ⇒ 省略该帧（服务端落会话退路，行为同本批之前） */ }
     // 离线期间入队的 WS 命令按序补发（观察项① 收口；先于以下引导命令）。
     flushPendingSends();
@@ -1642,8 +1653,9 @@ export function connect() {
       // 唯一写点 = takeoverModal.js）一律不渲染新内容帧——服务端已对该会话连接断喂
       // （ConsoleTakeover.gateFrame），此处前端兜底（旧引擎 / 本连接直发帧）。放行
       // 白名单 = 接管协议帧（takeover 重弹 / takeoverResult 裁决 / consoleRecovery 自愈
-      // 提示）。放在 pong 之后：通道活性水位（lastWsInboundAt）已推进，心跳面不受影响。
-      if (state.consoleSuperseded && msg.type !== 'takeover' && msg.type !== 'takeoverResult' && msg.type !== 'consoleRecovery') {
+      // 提示 / consoleRecoveryClear 撤自愈卡 / takeoverClear 撤接管卡）。放在 pong 之后：
+      // 通道活性水位（lastWsInboundAt）已推进，心跳面不受影响。
+      if (state.consoleSuperseded && msg.type !== 'takeover' && msg.type !== 'takeoverResult' && msg.type !== 'consoleRecovery' && msg.type !== 'takeoverClear') {
         return;
       }
 
@@ -1882,7 +1894,50 @@ function notifyWake(reason) {
   catch (e) { console.error('[ws] fm-wake dispatch failed:', e.message); }
 }
 
+// ── 座位误判批（2026-12-06 作者报障）─────────────────────────────────────────
+// 作者逐字（2026-12-06 09:12）：「我们控制台的被挤掉的 重新接管的这个判断逻辑的
+// 设计应该还有问题 我没有在其他设备上接管 就是在手机浏览器上看 可能我切到其他app了
+// 然后回来就显示 要重新接管」。
+//
+// 结构性事实（本文件侧）：后台期本页**一个 ping 都不发**（见上方 HB 腿
+// `visibilityState === 'hidden' ⇒ return`，且移动浏览器还会把定时器整拍掐掉）⇒
+// 服务端只看到「入站帧静默」。若把静默当「座位空出/持有者死了」，那么每一次
+// 「切到其他 app 再回来」都会在服务端被判成一次座位让出（`stand.log` 2026-12-06
+// 08:49:06 `seat takeover: stale=116s … (owner … has sent nothing for 116s > 90s)`）。
+//
+// 修法（客户端腿）：回前台的第一件事 = 按**同一 clientId** 在数据面重申身份并申报
+// 挂起时长（`takeoverIdentify{resume:true, hiddenMs}`）——「这段静默是挂起，不是我
+// 走了」。服务端据此静默续租：座位是我的就不弹卡、不刷整页；只有确实另有 clientId
+// 持有时才弹「另一台设备接管」。同帧型、同身份源（deviceClientId），零新协议族。
+let hiddenSince = 0;       // 进后台的时刻（0 = 当前在前台）
+let pendingResumeMs = 0;   // 待上行的挂起时长（回前台时算出；下一次身份上行后清零）
+
+/** 后台挂起时长读数（ms；未进过后台 / 已回前台并上行过 ⇒ 0）。诊断与 spec 用。 */
+export function backgroundedMs() {
+  if (hiddenSince) return Math.max(0, Date.now() - hiddenSince);
+  return pendingResumeMs;
+}
+
+/** 上行一次身份重申（挂起申报只在确实进过后台时附带，其余字段逐字同 onopen 腿）。 */
+function declareSeatIdentity() {
+  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+  try {
+    const cid = deviceClientId();
+    if (!cid) return;
+    const hiddenMs = pendingResumeMs;
+    const automated = (typeof navigator !== 'undefined' && navigator.webdriver === true) ? true : undefined;
+    const frame = { type: 'takeoverIdentify', clientId: cid, automated, timeZone: deviceTimeZone() };
+    if (hiddenMs > 0) { frame.resume = true; frame.hiddenMs = hiddenMs; pendingResumeMs = 0; }
+    sendWs(frame);
+  } catch (_) { /* 取不到身份 ⇒ 省略该帧（服务端落会话退路，行为同本批之前） */ }
+}
+
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { hiddenSince = Date.now(); return; }
+  if (hiddenSince) { pendingResumeMs = Math.max(1, Date.now() - hiddenSince); hiddenSince = 0; }
+  // 先续租后探活：identity 先到，服务端的入账/裁决就不会拿一个「静默 = 死亡」的
+  // 旧读数做判断（探活若判死重连，onopen 腿会把同一份挂起申报带上）。
+  declareSeatIdentity();
   if (document.visibilityState === 'visible') { checkConnection(); notifyWake('visibility'); }
 });
 

@@ -1715,7 +1715,10 @@ class WebSocketRoutes(
                                                      clientId = Some(cid),
                                                      ua = wsUa,
                                                      ip = Some(wsIp),
-                                                     automatedDeclared = ConsoleTakeover.declaredAutomated(text)
+                                                     automatedDeclared = ConsoleTakeover.declaredAutomated(text),
+                                                     // 座位误判批（2026-12-06）：回前台的续租申报
+                                                     // （客户端实测后台时长）随身份帧上行；0 = 普通接入。
+                                                     hiddenMs = ConsoleTakeover.declaredHiddenMs(text)
                                                    )
                                                    takeover.onIdentifyDeclared(sid, hubConnId, Some(meta)).flatMap {
                                                      h =>
