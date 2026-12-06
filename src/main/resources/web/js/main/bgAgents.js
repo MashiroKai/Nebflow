@@ -2204,7 +2204,12 @@ function bgRowActionsHtml({ rowKey, state, restorable = false, watch = null, age
   const watchBtn = (watch && watch.available)
     ? '<button type="button" class="nf-ic-btn bg-row-btn nf-ic-key" data-nf-ic="watch"'
       + ' data-bg-watch="' + escapeHtml(rowKeyStr) + '" data-bg-watch-agent="' + escapeHtml(String(agentName || '')) + '"'
-      + (watch.session ? '' : ' disabled')
+      // 灰态不用原生 disabled（作者令 2026-12-06：讨厌静默失败，灰了必须给解释）：
+      // 原生 disabled 会**吞掉点击**，而触屏不渲染 title ⇒ 手机上就是一枚不会说话
+      // 的死按钮。改 aria-disabled = 语义等价（读屏「不可用」）、视觉仍走族内 0.5
+      // 档、键盘仍可聚焦，点击落到委托处理器里发有理由的 toast（见 data-bg-watch 绑
+      // 定处）。三态判据（available/session/takingOver 投影）一字未改。
+      + (watch.session ? '' : ' aria-disabled="true"')
       + ' aria-label="' + escapeHtml(t(watchTipKey)) + '" title="' + escapeHtml(t(watchTipKey)) + '">'
       + nfIconHtml('watch')
       + (watch.takingOver ? '<span class="bg-watch-dot" aria-hidden="true"></span>' : '')
@@ -3603,6 +3608,19 @@ export function renderBgAgentDropdown() {
   listEl.querySelectorAll('[data-bg-watch]').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      // 灰态（引擎快照 browserWatch.session=false）不再是死按钮（作者令 2026-12-06：
+      // 讨厌静默失败，灰了必须给解释；触屏不渲染 title）：点击即弹**带理由**的可见
+      // 提示，并且**不发索票帧**（引擎此刻也只会回一句拒绝——省一趟往返，也避免同一
+      // 事实两处播报）。文案零新增：主体走既有 subagents.watchTicketError（『围观未
+      // 开启：{error}』），{error} 取该钮渲染时已定的 tip（灰态恒为 subagents.watchTipIdle
+      // 『暂无活跃浏览器会话』）——「原因」与 tooltip 同源，前端不另立第二套说法。
+      if (btn.getAttribute('aria-disabled') === 'true') {
+        const reason = btn.getAttribute('aria-label') || t('subagents.watchTipIdle');
+        import('../modal.js')
+          .then((m) => m.showToast(t('subagents.watchTicketError', { error: reason }), 'error'))
+          .catch(() => {});
+        return;
+      }
       const sid = btn.getAttribute('data-bg-watch');
       if (!sid) return;
       const bw = findAgentWatch(sid);

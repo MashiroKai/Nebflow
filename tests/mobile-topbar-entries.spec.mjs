@@ -206,6 +206,29 @@ async function backHome(page) {
   await settle(page, 220);
 }
 
+/** 围观钮灰态测量（W 组判据）：只读 DOM/CSSOM，零推导。 */
+const WATCH_MEASURE = (sid) => {
+  const el = document.querySelector(`[data-bg-watch="${sid}"]`);
+  if (!el) return { present: false };
+  const r = el.getBoundingClientRect();
+  const cs = getComputedStyle(el);
+  const vw = window.innerWidth; const vh = window.innerHeight;
+  return {
+    present: true,
+    rect: { x: +r.x.toFixed(2), y: +r.y.toFixed(2), w: +r.width.toFixed(2), h: +r.height.toFixed(2) },
+    inViewport: r.width > 0 && r.height > 0 && r.x >= 0 && r.y >= 0 && r.x + r.width <= vw + 0.5 && r.y + r.height <= vh + 0.5,
+    ariaDisabled: el.getAttribute('aria-disabled'),
+    nativeDisabled: el.disabled === true,
+    hasDisabledAttr: el.hasAttribute('disabled'),
+    title: el.getAttribute('title'),
+    ariaLabel: el.getAttribute('aria-label'),
+    tabIndex: el.tabIndex,
+    opacity: cs.opacity,
+    pointerEvents: cs.pointerEvents,
+    focusable: (() => { el.focus(); return document.activeElement === el; })(),
+  };
+};
+
 async function run() {
   const pwRes = loadPlaywright();
   const pw = pwRes.mod.playwright || pwRes.mod;
@@ -263,6 +286,66 @@ async function run() {
       await backHome(s.page);
     }
     await s.close();
+  }
+
+  // ── 围观钮灰态（作者追加令 2026-12-06：讨厌静默失败，灰了必须给解释）────────
+  // 判据（390×844，真点击，断言 DOM 文案节点，不靠截图）：灰态必须
+  //   ① 语义灰 = aria-disabled="true" + 原生 disabled 缺席（原生 disabled 吞点击、
+  //      触屏不渲染 title ⇒ 不会说话的死按钮）；
+  //   ② 视觉灰保留族内既有 0.5 档（数值不新造）；
+  //   ③ 无障碍：title/aria-label 在、键盘可聚焦（tabIndex ≥ 0 且真的拿到焦点）；
+  //   ④ 点一下 ⇒ 出现**带理由**的已知文案可见提示，且不发索票帧（引擎此刻只会拒绝，
+  //      省一趟往返、同一事实不播报两次）。
+  {
+    const WATCH_SID = 'watch-idle-agent';
+    const w = await createSession(browser, { width: MOBILE.width, height: MOBILE.height, colorScheme: 'light', isMobile: true, hasTouch: true, apiStubs: API_STUBS });
+    await w.boot({ config: { llm: { providers: {} }, features: {} }, sessionId: 'visual-root' });
+    await settle(w.page, 500);
+    // 注入「挂载 browserWatch 但无活跃会话」的快照行（与引擎 activeAgents 同一条合并单点）。
+    await w.page.evaluate(async (sid) => {
+      const st = (await import('/js/state.js')).default;
+      st.ws.onmessage({
+        data: JSON.stringify({
+          type: 'activeAgents',
+          agents: [{
+            sessionId: sid, agentId: sid, rootSessionId: 'visual-root', agentName: 'BU-agent',
+            kind: 'Delegate', status: 'Processing', active: true,
+            browserWatch: { available: true, session: false, takingOver: false, pendingRequest: null },
+          }],
+        }),
+      });
+    }, WATCH_SID);
+    await w.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.navigateTo('background'); });
+    await waitLive(w.page, 'background');
+    await settle(w.page, 400);
+    await w.page.waitForSelector(`[data-bg-watch="${WATCH_SID}"]`, { timeout: 8000 }).catch(() => {});
+    const wm = await w.page.evaluate(WATCH_MEASURE, WATCH_SID);
+    report.runs.push({ view: 'mobile', theme: 'light', watch: wm });
+    record('W-grey-aria', !!(wm.present && wm.ariaDisabled === 'true' && wm.nativeDisabled === false
+      && !wm.hasDisabledAttr && wm.pointerEvents !== 'none'), { present: wm.present, ariaDisabled: wm.ariaDisabled, nativeDisabled: wm.nativeDisabled, hasDisabledAttr: wm.hasDisabledAttr, pointerEvents: wm.pointerEvents, rect: wm.rect, inViewport: wm.inViewport });
+    record('W-grey-visual', !!(wm.present && wm.opacity === '0.5'), { opacity: wm.opacity });
+    record('W-grey-a11y', !!(wm.present && wm.title && wm.ariaLabel && wm.tabIndex >= 0 && wm.focusable === true),
+      { title: wm.title, ariaLabel: wm.ariaLabel, tabIndex: wm.tabIndex, focusable: wm.focusable });
+    // 点击 ⇒ 已知文案可见提示 + 零索票帧。
+    const sentBefore = await w.page.evaluate(() => (window.__wsSent || []).filter((f) => f.type === 'browserWatchTicket').length);
+    if (wm.present && wm.rect && wm.rect.w > 0) await w.page.click(`[data-bg-watch="${WATCH_SID}"]`, { force: true });
+    await settle(w.page, 450);
+    const toast = await w.page.evaluate(() => {
+      const nodes = [...document.querySelectorAll('.nebflow-toast-msg, .cnx-pill-title, .cnx-pill-text')];
+      const hit = nodes.filter((n) => /暂无活跃浏览器会话/.test(n.textContent || ''));
+      return {
+        count: hit.length,
+        texts: hit.map((n) => (n.textContent || '').trim()),
+        cls: hit.map((n) => n.className),
+        visible: hit.map((n) => n.getClientRects().length > 0),
+      };
+    });
+    const sentAfter = await w.page.evaluate(() => (window.__wsSent || []).filter((f) => f.type === 'browserWatchTicket').length);
+    await shootTo(w.page, `mobile-topbar-entries-${TAG}-390x844-light-watch-grey-click`);
+    record('W-click-toast', !!(toast.count > 0 && toast.visible.every(Boolean)
+      && toast.texts.some((t) => /围观未开启/.test(t)) && sentAfter === sentBefore),
+    { toast, ticketsBefore: sentBefore, ticketsAfter: sentAfter });
+    await w.close();
   }
 
   // ── 桌面档：1440×900 零变化（与改前树逐值比对）──────────────────────────

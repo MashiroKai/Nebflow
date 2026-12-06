@@ -1181,16 +1181,23 @@
 .nf-ic-labeled[data-nf-ic="refresh"] { color: rgb(var(--sapphire)); }
 /* BU 按需围观入口批 · 支2（2026-12-02 · 设计稿 §二）：围观钮（globe 语义键）同走
    sapphire 墨（retry/refresh 族同档取色）。禁用态沿用族内既有 0.5 档
-   （.bg-row-btn:disabled），tooltip 由 title 承担；接管中状态点（.bg-watch-dot）
-   归档在下方 .bg-dot 族块（状态点单块，尺寸同既有 7px 档）。 */
+   （下方 `[aria-disabled="true"]` 腿，与原生 disabled 逐值同档），tooltip 由 title
+   承担；接管中状态点（.bg-watch-dot）归档在下方 .bg-dot 族块（状态点单块，尺寸同
+   既有 7px 档）。 */
 .nf-ic-btn[data-nf-ic="watch"],
 .bg-row-btn[data-nf-ic="watch"] { color: rgb(var(--sapphire)); position: relative; }
 /* 扁平按压（与 .set-btn 族同口径）：只换底色，不做缩放——缩放是输入面族
    （.icon-btn / .ds-turn-btn）的表达，不搬到动作族来。 */
 .nf-ic-btn:active,
 .bg-row-btn:active { background: var(--color-frame-active); }
+/* 灰态 = 族内既有 0.5 档（数值不新造）。`:disabled` 腿保留给别处仍在用原生 disabled
+   的族员；`[aria-disabled="true"]` 腿是围观钮（作者令 2026-12-06：灰了必须给解释）——
+   它把「不可用」写成 ARIA 语义而不是吞掉指针事件，故视觉必须与原生 disabled 逐值相同
+   （opacity 0.5 / 透明底 / 默认指针），否则「灰」就成了两套。 */
 .nf-ic-btn:disabled,
-.bg-row-btn:disabled { opacity: 0.5; cursor: default; background: transparent; }
+.bg-row-btn:disabled,
+.nf-ic-btn[aria-disabled="true"],
+.bg-row-btn[aria-disabled="true"] { opacity: 0.5; cursor: default; background: transparent; }
 .nf-ic-btn:focus-visible,
 .bg-row-btn:focus-visible,
 .nf-ic-labeled:focus-visible {

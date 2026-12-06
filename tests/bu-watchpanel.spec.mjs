@@ -8,8 +8,10 @@
 //
 // 断言面（P = panel；每条都是机械读数）：
 //   P1 (A1) 未挂载行（browserWatch 缺席/available=false）零围观钮。
-//   P2 (A2) 挂载无会话：钮 disabled + title = i18n subagents.watchTipIdle（zh-CN
-//      逐字「暂无活跃浏览器会话」）。
+//   P2 (A2) 挂载无会话：钮 aria-disabled="true"（**不再用原生 disabled**——原生
+//      disabled 会吞掉点击，触屏又不渲染 title，手机上就是一枚不会说话的死按钮；
+//      作者令 2026-12-06「灰了必须给解释」）+ title = i18n subagents.watchTipIdle
+//      （zh-CN 逐字「暂无活跃浏览器会话」）+ 点一下出**可见**带理由提示且不发索票帧。
 //   P3 (A3) 挂载有会话：点钮 ⇒ 主 /ws 发出 {type:'browserWatchTicket', agentSessionId}
 //      ⇒ 回执票到手 ⇒ canvas 出 `browser-watch:<sid>` 签（围观 viewer 面）；再点 ⇒
 //      签数不变（幂等聚焦）。
@@ -129,7 +131,7 @@ async function i18nValue(page, key) {
   return page.evaluate(async (k) => (await import('/js/i18n.js')).t(k), key);
 }
 
-test('P1+P2 (A1/A2) 未挂载零钮；挂载无会话 = 禁用态 + 逐字 tooltip', async ({ page }) => {
+test('P1+P2 (A1/A2) 未挂载零钮；挂载无会话 = aria 禁用态 + 逐字 tooltip + 点击出带理由提示', async ({ page }) => {
   await bootApp(page);
   await injectAgents(page, [
     agentRow(AGENT_IDLE, { available: true, session: false, takingOver: false, pendingRequest: null }),
@@ -138,14 +140,38 @@ test('P1+P2 (A1/A2) 未挂载零钮；挂载无会话 = 禁用态 + 逐字 toolt
   await openPanel(page);
   // 未挂载行：零钮（falsy 契约）。
   await expect(page.locator(`[data-bg-watch="${AGENT_OFF}"]`)).toHaveCount(0);
-  // 挂载无会话：禁用 + tooltip 逐字。
+  // 挂载无会话：灰态 = aria-disabled（不是原生 disabled：原生 disabled 吞点击，
+  // 触屏不渲染 title ⇒ 死按钮；作者令 2026-12-06「灰了必须给解释」）+ tooltip 逐字。
   const idle = page.locator(`[data-bg-watch="${AGENT_IDLE}"]`);
   await expect(idle).toHaveCount(1);
-  await expect(idle).toBeDisabled();
+  expect(await idle.getAttribute('aria-disabled')).toBe('true');
+  expect(await idle.getAttribute('disabled')).toBeNull();
+  // 原生 DOM 属性仍然是「可用」（真·disabled 才是 true）——这正是 aria-disabled 的
+  // 用途：语义上说不可用，指针/键盘事件照常到达处理器。注：Playwright 的
+  // toBeDisabled() 会把 aria-disabled 也算成 disabled（ARIA 口径），所以这里断言
+  // DOM 属性而不是那个 helper。
+  expect(await idle.evaluate((el) => el.disabled)).toBe(false);
+  expect(await idle.evaluate((el) => el.tabIndex)).toBeGreaterThanOrEqual(0);
   expect(await idle.getAttribute('title')).toBe(await i18nValue(page, 'subagents.watchTipIdle'));
   expect(await i18nValue(page, 'subagents.watchTipIdle')).toBe('暂无活跃浏览器会话');
+  // 视觉灰保留族内 0.5 档（与原生 disabled 逐值同档）。
+  expect(await idle.evaluate((el) => getComputedStyle(el).opacity)).toBe('0.5');
   // 状态点缺席（非接管中）。
   await expect(idle.locator('.bg-watch-dot')).toHaveCount(0);
+  // 灰态点击 = 可见带理由提示（『围观未开启：暂无活跃浏览器会话』），且**不发索票帧**。
+  // 注：force 是因为 Playwright 的 actionability 闸把 `aria-disabled` 也算「未启用」而
+  // 拒绝点（浏览器本身不拦——aria-disabled 只是语义，真机/触屏点击照常派发，这正是它
+  // 相对原生 disabled 的全部价值）。force 仍发送真实指针事件到元素坐标，故处理器确实
+  // 被打到：下面的 toast 就是它跑过的证据。
+  const ticketsBefore = mainFrames.filter((m) => m.type === 'browserWatchTicket').length;
+  await idle.click({ force: true });
+  // 提示面按在场画布选面（showToast 单点：canvas 在场 → #canvas-notify-host 的
+  // .cnx-pill[data-tone=error]；否则 .nebflow-toast）——断言取并集，不靠截图。
+  const toast = page.locator('.nebflow-toast-error .nebflow-toast-msg, .cnx-pill[data-tone="error"]')
+    .filter({ hasText: '暂无活跃浏览器会话' });
+  await expect(toast.first()).toBeVisible({ timeout: 4000 });
+  await expect(toast.first()).toContainText('围观未开启');
+  expect(mainFrames.filter((m) => m.type === 'browserWatchTicket').length).toBe(ticketsBefore);
 });
 
 test('P3 (A3) 点钮索票 → 建签激活；再点幂等聚焦（签数不变）', async ({ page }) => {
