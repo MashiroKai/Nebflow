@@ -855,7 +855,7 @@ export default {
   'memory.title': '记忆',
   'memory.agent': '智能体',
   'memory.user': '用户',
-  'memory.scopeAgent': '智能体 · memory.md',
+  'memory.scopeAgent': '智能体 · Soul.md',
   'memory.scopeUser': '用户 · User.md',
   'memory.edit': '编辑',
   'memory.done': '完成',

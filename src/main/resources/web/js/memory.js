@@ -134,7 +134,10 @@ export function handleMemoryChanged(data) {
   const path = data.path || '';
   let changedScope = null;
   if (path.endsWith('User.md')) changedScope = 'user';
-  else if (path.endsWith('memory.md')) changedScope = 'agent';
+  // agent 形象面的落盘 = Soul.md（MemoryStore.scala:41；WS getMemory/saveMemory 的
+  // agent scope 读写它）。`memory.md` 保留为 personal-agent 批前的旧位 ——
+  // loadSoulMemory 的双读回落位（MemoryStore.scala:130-132），两处都算 agent 变更。
+  else if (path.endsWith('Soul.md') || path.endsWith('memory.md')) changedScope = 'agent';
 
   if (changedScope) {
     cache[changedScope] = null;

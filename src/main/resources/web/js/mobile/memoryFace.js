@@ -9,8 +9,14 @@
 //   · 编辑态（开放点③采纳：唤既有编辑器、不做移动编辑器）：头部「编辑」钮
 //     ⇄ 卡读态切换 —— 编辑态 = 桌面原 textarea（#memory-content-input）+
 //     Save/Cancel 原样，零新编辑器。
-//   · scope seg 措辞（开放点②）：「智能体 · memory.md / 用户 · User.md」
-//     （新键 memory.scopeAgent/scopeUser）；拆层还原桌面原文。
+//   · scope seg 措辞（开放点②）：「智能体 · Soul.md / 用户 · User.md」
+//     （新键 memory.scopeAgent/scopeUser；拆层还原桌面原文）。条目名必须等于
+//     **真实读写的文件**：WS getMemory/saveMemory 的 agent scope 落
+//     MemoryStore.soulMemoryPath（`~/.stand/Soul.md`，MemoryStore.scala:41,167），
+//     user scope 落 userMemoryPath（`~/.stand/User.md`，MemoryStore.scala:38,158）。
+//     2026-12-06 前此处写作 memory.md —— 那是 personal-agent 批之前的旧落点，
+//     也是作者 08:45 问「为什么还是只有两种记忆 soul.md」的来处；`Memory.md`
+//     本身是纯 case 导航图（账本双库与Memory地图合流设计 §2.4），本面板不读不写。
 //
 // 数据缝（memory.js 两处加法，桌面恒 undefined 零行为改动）：内容面值由 WS
 // 异步写 textarea（handleMemoryData/loadTab 程序赋值不触发 input 事件），
@@ -50,9 +56,10 @@ function parseSections(md) {
 }
 
 function scopeFileOf() {
-  // 当前 scope 的落盘文件名（memory.js：agent→memory.md / user→User.md 同源）。
+  // 当前 scope 的落盘文件名（与后端同源：agent→Soul.md / user→User.md，
+  //  MemoryStore.scala:38,41;158,167）。
   const active = document.querySelector('.memory-tab.active')?.getAttribute('data-scope') || 'agent';
-  return active === 'user' ? 'User.md' : 'memory.md';
+  return active === 'user' ? 'User.md' : 'Soul.md';
 }
 
 function renderCards() {
