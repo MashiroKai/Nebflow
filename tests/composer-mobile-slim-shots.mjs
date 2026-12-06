@@ -21,7 +21,10 @@
 //   M5 附件条零遮挡：chip 条带底缘 ≤ textarea 顶缘（B12 红线语义）
 //   G[TAG=before] 修前态钉：手机条高 78 / bar padding 6/6 / 光球足印 64
 //   G[TAG=after]  修后态钉：手机条高 58 / bar padding 4/4 / 光球足印 48
-//   D  桌面零触碰：#input-bar padding 6/6、#input 6px、光球边距 0、条高 78
+//   D  桌面零触碰：#input-bar padding 上 6 / 下 6（含胶囊保留带时下 24）、#input 6px、
+//      光球边距 0、条高 78（含胶囊保留带时 96）
+//   · 2026-12-06 输入条胶囊批：条底固定保留带 +18（桌面）/ +26（手机）px，上列条高
+//     与下内距按 TAG=after 的实测新值钉；TAG=before 保留收窄批修前历史值。
 //   C  console 零新增 error
 //
 // 用法：TAG=before SHOTS_DIR=… node tests/composer-mobile-slim-shots.mjs
@@ -144,12 +147,20 @@ async function probe(page) {
       const sr = strip.getBoundingClientRect(), ir = input.getBoundingClientRect();
       stripOccludes = sr.bottom > ir.top + 0.5;
     }
-    // 垂直居中：钮中心 vs 条中心（flex align-items:center 契约）。
+    // 垂直居中：钮中心 vs **输入行内容盒中心**（flex align-items:center 契约）。
+    // 输入条胶囊批 2026-12-06：条底留了固定高度的胶囊保留带（padding-bottom），
+    // 钮/光球居中于内容盒而非 border 盒 —— 判据随结构改为内容盒中心，仍是
+    // 「三件与光球同一行居中对齐」的同一条真实几何。
     const attachRect = attach ? r(attach) : null;
     const canvasRect = orbCanvas ? r(orbCanvas) : null;
-    const dSend = sendRect && barRect ? Math.abs(sendRect.cy - barRect.cy) : null;
-    const dAttach = attachRect && barRect ? Math.abs(attachRect.cy - barRect.cy) : null;
-    const dOrb = canvasRect && barRect ? Math.abs(canvasRect.cy - barRect.cy) : null;
+    const padT = parseFloat(cs(bar)?.paddingTop || '0');
+    const padB = parseFloat(cs(bar)?.paddingBottom || '0');
+    const contentCy = bar
+      ? +((bar.getBoundingClientRect().top + padT) + (bar.clientHeight - padT - padB) / 2).toFixed(1)
+      : null;
+    const dSend = sendRect && contentCy !== null ? Math.abs(sendRect.cy - contentCy) : null;
+    const dAttach = attachRect && contentCy !== null ? Math.abs(attachRect.cy - contentCy) : null;
+    const dOrb = canvasRect && contentCy !== null ? Math.abs(canvasRect.cy - contentCy) : null;
     const orbBtnRect = orbBtn ? r(orbBtn) : null;
     return {
       mobileLayer: document.body.classList.contains('mobile-layer'),
@@ -170,6 +181,7 @@ async function probe(page) {
       chatPadBottom: chat ? cs(chat).paddingBottom : null,
       inputH: input ? input.offsetHeight : null,
       gapBelowBar: area && bar ? +(area.getBoundingClientRect().bottom - barRect.bottom).toFixed(1) : null,
+      contentCy,
       dSend, dAttach, dOrb,
       sendH: sendRect ? sendRect.h : null,
       attachH: attachRect ? attachRect.h : null,
@@ -184,15 +196,25 @@ async function probe(page) {
 const DESKTOP = { width: 1280, height: 860 };
 const MOBILE = { width: 375, height: 812 };
 
+// ── 几何契约表（2026-12-06 输入条胶囊批更新）─────────────────────────────
+// 条底新增固定高度的胶囊保留带（桌面 +18px / 手机 +26px，手机那 8px 是让开光球
+// 既有 -8px 光学出血），故「after」档条高与下内距按**实测新值**钉；「before」档
+// 仍是 2026-11-01 收窄批修前的历史读数（只在导出旧树时成立）。
+// 实测方法与本脚本 probe 同源（offsetHeight + getComputedStyle）。
+const CAPSULE_BAND = { desktop: 18, mobile: 26 };
+const DESK = TAG === 'after'
+  ? { barH: 78 + CAPSULE_BAND.desktop, padTop: '6px', padBottom: '24px', note: `64 光球 + 12 padding + 2 border + ${CAPSULE_BAND.desktop} 胶囊保留带` }
+  : { barH: 78, padTop: '6px', padBottom: '6px', note: '64 光球 + 12 padding + 2 border' };
+
 for (const scheme of ['light', 'dark']) {
   // ── 桌面零触碰腿：padding/条高/光球边距钉修前原值 ────────────────────
   {
     const { ctx, page } = await boot(scheme, DESKTOP, false);
     const p = await probe(page);
-    ok(`desktop-${scheme} D padding 原值（bar 6/6 · input 6）`,
-      p.barPadTop === '6px' && p.barPadBottom === '6px' && p.inputPadTop === '6px' && p.inputPadBottom === '6px',
+    ok(`desktop-${scheme} D[${TAG}] padding 契约（bar 上 ${DESK.padTop} / 下 ${DESK.padBottom} · input 6）`,
+      p.barPadTop === DESK.padTop && p.barPadBottom === DESK.padBottom && p.inputPadTop === '6px' && p.inputPadBottom === '6px',
       JSON.stringify({ bar: [p.barPadTop, p.barPadBottom], input: [p.inputPadTop, p.inputPadBottom] }));
-    ok(`desktop-${scheme} D 条高 78 原值（光球驱动；实测绘：64 光球 + 12 padding + 2 border）`, p.barH === 78, `barH=${p.barH}`);
+    ok(`desktop-${scheme} D[${TAG}] 条高 ${DESK.barH}（${DESK.note}）`, p.barH === DESK.barH, `barH=${p.barH}`);
     ok(`desktop-${scheme} D 光球边距 0 原值`, p.orbMarginTop === '0px' && p.orbMarginBottom === '0px' && p.orbFootprint === 64,
       `m=${p.orbMarginTop}/${p.orbMarginBottom} fp=${p.orbFootprint}`);
     console.log(`GEOM desktop-${scheme} TAG=${TAG} ` + JSON.stringify(p));
@@ -212,16 +234,17 @@ for (const scheme of ['light', 'dark']) {
     ok(`mobile-${scheme} M1 发送钮完整可见（rest）`, p0.sendVisible === true, JSON.stringify({ vh: p0.vh, areaH: p0.areaH }));
     // G 修前/修后几何契约钉（实测基线：条高 = 内容 + padding + 2 border）
     const expect = TAG === 'after'
-      ? { barH: 58, pad: '4px', orbMargin: '-8px', fp: 48 }
-      : { barH: 78, pad: '6px', orbMargin: '0px', fp: 64 };
-    ok(`mobile-${scheme} G[${TAG}] 条高 ${expect.barH}（收窄契约钉）`, p0.barH === expect.barH, `barH=${p0.barH}`);
-    ok(`mobile-${scheme} G[${TAG}] bar 垂直 padding ${expect.pad}`, p0.barPadTop === expect.pad && p0.barPadBottom === expect.pad,
+      ? { barH: 58 + CAPSULE_BAND.mobile, padTop: '4px', padBottom: '30px', orbMargin: '-8px', fp: 48 }
+      : { barH: 78, padTop: '6px', padBottom: '6px', orbMargin: '0px', fp: 64 };
+    ok(`mobile-${scheme} G[${TAG}] 条高 ${expect.barH}（收窄 + 胶囊保留带契约钉）`, p0.barH === expect.barH, `barH=${p0.barH}`);
+    ok(`mobile-${scheme} G[${TAG}] bar 垂直 padding 上 ${expect.padTop} / 下 ${expect.padBottom}`,
+      p0.barPadTop === expect.padTop && p0.barPadBottom === expect.padBottom,
       `${p0.barPadTop}/${p0.barPadBottom}`);
     ok(`mobile-${scheme} G[${TAG}] 光球布局足印 ${expect.fp}（边距 ${expect.orbMargin}，球体渲染盒 64 不变）`,
       p0.orbMarginTop === expect.orbMargin && p0.orbMarginBottom === expect.orbMargin && p0.orbFootprint === expect.fp && p0.orbBtnH === 64,
       `m=${p0.orbMarginTop}/${p0.orbMarginBottom} fp=${p0.orbFootprint} btn=${p0.orbBtnH}`);
     // M2 垂直居中（发送/附件/光球画布中心 = 条中心）
-    ok(`mobile-${scheme} M2 三钮垂直居中（|Δ|≤1.5px）`,
+    ok(`mobile-${scheme} M2 三钮与光球居输入行内容盒中心（|Δ|≤1.5px；保留带在 padding 内）`,
       p0.dSend !== null && p0.dSend <= 1.5 && p0.dAttach !== null && p0.dAttach <= 1.5 && p0.dOrb !== null && p0.dOrb <= 1.5,
       `Δsend=${p0.dSend} Δattach=${p0.dAttach} Δorb=${p0.dOrb}`);
     // M3 触控热区下限

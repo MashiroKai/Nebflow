@@ -1985,9 +1985,14 @@ export default {
   'composer.status.offline': '离线',
   'composer.modelChip.follow': '默认模型',
   'composer.modelChip.title': '当前模型 — 点击切换',
-  'composer.modelChip.menuTitle': '本会话模型',
-  'composer.modelChip.reason.disabled': '已摘除',
-  'composer.modelChip.reason.unknown': '配置中不存在',
+  'composer.modelChip.back': '‹ 服务商',
+  'composer.modelChip.markOff': '停用',
+  'composer.think.title': '思考强度',
+  'composer.think.level.minimal': '最小',
+  'composer.think.level.low': '低',
+  'composer.think.level.medium': '中',
+  'composer.think.level.high': '高',
+  'composer.think.level.max': '最高',
   /* Error-recovery family (frozen-error-recovery plan §4.3/§4.4) — amber
      "错误恢复中" language, never "已冻结". Reason keys map to FreezeReason
      wire names (llm-transient / network / provider-down / restart-recovery /

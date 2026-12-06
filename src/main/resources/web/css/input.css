@@ -1714,10 +1714,13 @@ html.no-backdrop #mention-dropdown {
 /* ══ 输入条胶囊批（作者令 2026-12-06 09:22）════════════════════════════════
    两枚胶囊，都是**读面**（读数见 js/composerCapsules.js 的 statusSnapshot /
    modelSnapshot）：
-     ① 模型胶囊 —— 显示引擎侧对本会话实际生效的模型短名，点开 = 引擎
-        `modelOptions` 清单（不可用项灰显 + 原因），选中 = `setSessionModel`；
+     ① 模型胶囊 —— **落在发送键下方**（作者 2026-12-06 14:58 ①），只写模型名
+        （不写 provider；provider 只出现在选择面），点开 = 两级选择（服务商 → 该
+        服务商下的模型），清单来自引擎 `modelOptions`，选中 = `setSessionModel`；
      ② 状态胶囊 —— 落在语音气泡正下方，显示引擎运行态镜像里的真实状态
-        （working / waiting / compacting / idle / offline）。
+        （working / waiting / compacting / idle / offline）；
+     ③ 思考强度彩虹拖动条 —— 输入条内可拖滑块，档位 = 引擎 ThinkingEffort 五档，
+        写路 = WS `setThinking`（见 js/composerCapsules.js）。
    几何契约（tests/composer-model-status-chips.spec.mjs 逐条量）：
      · 胶囊带 = 输入条底部**固定高度**保留区（由 #input-bar.composer-has-chips
        的 padding-bottom 让出），状态切换只换文字、盒尺寸不变 ⇒ 零布局跳动；
@@ -1742,6 +1745,10 @@ body.mobile-layer #input-bar.composer-has-chips {
 .composer-chips {
   position: absolute;
   left: calc(var(--ds-space-1h) - 2px); /* 状态胶囊居中于语音气泡（气泡左内距 6px + 半宽 32px） */
+  /* 右端与发送键右缘同一条线：条内横向内距就是 --ds-space-1h（6px 亮暗/桌面手机
+     同档，实测条 padding-right=6px、发送键右缘 = 条右缘-7px=1px 描边+6px 内距），
+     故绝对定位件的 right 取同一 token ⇒ 模型胶囊右缘 = 发送键右缘（实测 0 差）。 */
+  right: var(--ds-space-1h);
   bottom: 3px;
   /* min-height 而非 height：本盒是浮动定位件，写死 height 会被 noclip-floating
      闸判为「高度上限无滚动」（内容本就不会超，闸不认理由）；子件均为固定盒，
@@ -1793,9 +1800,68 @@ body.mobile-layer #input-bar.composer-has-chips {
   border: 1px solid var(--color-text-muted);
 }
 
-/* 模型胶囊：同族外壳 + 固定盒高；文字超长省略（不撑破输入条）。 */
+/* 思考强度彩虹拖动条（作者 2026-12-06 14:58 ④「Codex 那样彩虹渐变的拖动条，放在
+   输入框内，滑块式，可拖，档位可视化」）。档位 = 引擎 ThinkingEffort 五档
+   （minimal|low|medium|high|max），渐变单源 = stand-tokens.css 的 --nf-think-rainbow
+   双档；滑块本体是原生 range（可拖 + 键盘可调 + 无障碍语义），只做外观覆盖。 */
+.composer-think {
+  flex: 0 1 150px;
+  min-width: 84px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  /* 保留带三段：状态胶囊贴气泡（左端）、滑块居中偏左、模型胶囊贴发送键（右端）。
+     两端 auto 分掉多余空间 ⇒ 模型胶囊恒在带右缘（右缘 = 发送键右缘，见 .composer-chips）。 */
+  margin-left: auto;
+  margin-right: auto;
+}
+.composer-think-slider {
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: var(--ds-radius-chip);
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+.composer-think-slider:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.composer-think-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: var(--ds-radius-chip);
+  background: var(--nf-think-rainbow);
+}
+.composer-think-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -2px;
+  border-radius: 50%;
+  background: var(--color-text);
+  border: 1px solid var(--glass-border);
+}
+.composer-think-slider::-moz-range-track {
+  height: 6px;
+  border-radius: var(--ds-radius-chip);
+  background: var(--nf-think-rainbow);
+}
+.composer-think-slider::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-text);
+  border: 1px solid var(--glass-border);
+}
+
+/* 模型胶囊：同族外壳 + 固定盒高；**居发送键下方**（保留带右端，与发送钮右缘对齐）；
+   只显示模型名（作者 2026-12-06 14:58 ②），超长静默收边（全文见 title）。 */
 .composer-model {
   position: relative;
+  margin-left: auto; /* 吃掉剩余空间 ⇒ 恒贴保留带右缘（= 发送键右缘） */
   /* 焦点环基座必须显式落到组件圆角档（focus-ring F7）；与 .mchain-chip 同档。 */
   border-radius: var(--ds-radius-chip);
   height: 16px;
@@ -1840,11 +1906,6 @@ body.mobile-layer #input-bar.composer-has-chips {
 .composer-model-menu[hidden] {
   display: none;
 }
-.composer-model-menu-head {
-  padding: 2px 6px 6px;
-  font: 500 var(--ds-fs-meta) ui-monospace, SFMono-Regular, monospace;
-  color: var(--color-text-muted);
-}
 .composer-model-item {
   display: flex;
   flex-direction: column;
@@ -1878,9 +1939,25 @@ body.mobile-layer #input-bar.composer-has-chips {
   overflow-wrap: anywhere;
   max-width: 100%;
 }
-.composer-model-item-desc,
-.composer-model-item .mchip-window {
+/* 极短状态标记（灰态用短词 + tooltip，不再铺长句；作者 2026-12-06 14:58 ⑤）。 */
+.composer-model-item-mark {
+  margin-left: auto;
+  padding-left: var(--ds-space-2);
   color: var(--color-text-muted);
   font-size: var(--ds-fs-meta);
-  white-space: normal;
+  white-space: nowrap;
+}
+/* 二级返回行（服务商 → 模型 两级选择的回退入口）。 */
+.composer-model-back {
+  align-self: flex-start;
+  padding: 4px var(--ds-space-2) 6px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: 400 var(--ds-fs-meta) ui-monospace, SFMono-Regular, monospace;
+  border-radius: var(--ds-radius-chip);
+  cursor: pointer;
+}
+.composer-model-back:hover {
+  color: var(--color-text);
 }

@@ -64,6 +64,11 @@
   --st-control-glow: #0000000f;
   --st-control-shadow: #0000000a;
   --st-control-blur: var(--nf-glass-blur);
+  /* 思考强度彩虹渐变（输入条胶囊批 2026-12-06，作者令「彩虹渐变的拖动条」）：
+     五档 = 引擎 ThinkingEffort 五档（minimal→max），唯一消费者 =
+     css/input.css .composer-think-slider；浅档取高饱和深色，每档对浅底 ≥3:1
+     （实测 5.84/4.65/4.54/4.41/4.80，最紧一档 4.41 = 判据 3:1 的 1.47 倍余量）。 */
+  --nf-think-rainbow: linear-gradient(90deg, #1f56d6 0%, #0f7f5f 25%, #557d00 50%, #b35c00 75%, #c2347f 100%);
 }
 
 html[data-theme="dark"] {
@@ -95,6 +100,8 @@ html[data-theme="dark"] {
   --st-control-glow: #0003;
   --st-control-shadow: #00000026;
   --st-control-blur: var(--nf-glass-blur);
+  /* 思考强度彩虹渐变 · 暗档（同序、提亮度以保暗底 ≥3:1；实测 6.79/9.21/11.22/9.83/7.05）。 */
+  --nf-think-rainbow: linear-gradient(90deg, #6f9dff 0%, #3fd0a4 25%, #b6d96a 50%, #ffb02e 75%, #ff6fbc 100%);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -125,6 +132,8 @@ html[data-theme="dark"] {
     --st-control-underedge: #00000040;
     --st-control-glow: #0003;
     --st-control-shadow: #00000026;
+    /* 思考强度彩虹渐变 · 暗档（同序、提亮度以保暗底 ≥3:1；实测 6.79/9.21/11.22/9.83/7.05）。 */
+    --nf-think-rainbow: linear-gradient(90deg, #6f9dff 0%, #3fd0a4 25%, #b6d96a 50%, #ffb02e 75%, #ff6fbc 100%);
   }
 }
 

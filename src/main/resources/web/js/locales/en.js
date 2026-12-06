@@ -2029,9 +2029,14 @@ export default {
   'composer.status.offline': 'Offline',
   'composer.modelChip.follow': 'Default model',
   'composer.modelChip.title': 'Current model — click to switch',
-  'composer.modelChip.menuTitle': 'Session model',
-  'composer.modelChip.reason.disabled': 'disabled',
-  'composer.modelChip.reason.unknown': 'not in config',
+  'composer.modelChip.back': '‹ Providers',
+  'composer.modelChip.markOff': 'off',
+  'composer.think.title': 'Thinking effort',
+  'composer.think.level.minimal': 'Minimal',
+  'composer.think.level.low': 'Low',
+  'composer.think.level.medium': 'Medium',
+  'composer.think.level.high': 'High',
+  'composer.think.level.max': 'Max',
   /* Error-recovery family (frozen-error-recovery plan §4.3/§4.4) — amber
      "recovering" language, never "frozen". Reason keys map to FreezeReason
      wire names. */
