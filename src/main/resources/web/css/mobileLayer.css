@@ -5327,36 +5327,10 @@ body.mobile-layer #top-overlays {
   top: calc(96px + env(safe-area-inset-top, 0px));
 }
 
-/* ── 控制台顶栏入口行（作者报障 2026-12-06 08:3x「联系人 好友 项目 后台智能体
-   是不是还是对手机端隐藏了 … 要启用」）────────────────────────────────────
-   行本体 = 静态节点（index.html 的 #top-overlays 末位，桌面恒 display:none）；
-   落位 = 顶带既有槽位，bandBottom() 读该带实测盒 ⇒ 行高自动进 #chat 顶让位，
-   本块不写任何高度常量。行在手机层由 JS 绑语义（navController 的
-   wireConsoleEntries），结构零动态。
-   样式族零新增：容器 = 既有共享组件 .ds-btn-row.ds-btn-row--icon（并排按钮
-   唯一合法形态，check-button-row BR4），钮径走该组件自己的 --cv-size-circle
-   钩子并绑到顶缘双钮同档 --band-d（48px ⇒ 命中 48×48 > 桌面活动条 36×36 的
-   既有热区）。本块只做三件事：桌面不立起、手机层在顶带内居中、失败反馈位。
-   390×844 实测：行宽 192 ≤ 视口，四钮不重叠、不越界（判据见
-   tests/mobile-topbar-entries.spec.mjs 的 M-layout）。 */
-#mobile-console-entries { display: none; }
-body.mobile-layer #mobile-console-entries {
-  display: inline-flex;
-  align-self: center;
-  max-width: 100%;
-  pointer-events: auto;
-  z-index: 1;
-  /* 组件自持的钮径钩子 —— 绑到顶缘双钮同档，不新造数值。 */
-  --cv-size-circle: var(--band-d, 48px);
-}
-/* 打不开的可见反馈兜底（toast 桥缺席时才出现；同一行内 role=status 文本）。 */
-body.mobile-layer #mobile-console-entries .mf-entry-note {
-  padding: 0 var(--ds-space-2);
-  font-size: var(--mfs-min);
-  color: var(--color-error);
-  white-space: nowrap;
-}
-body.mobile-layer #mobile-console-entries .mf-entry-note[hidden] { display: none; }
+/* （2026-12-06 入口归属批撤除了顶带入口行 #mobile-console-entries 的本块样式：
+   地址唯一性裁定 —— 消息/联系人归底 dock 根键、项目/后台归工作台分组行，顶带
+   不再承载第二套入口。理由与实测读数见 js/mobile/navController.js「入口归属
+   裁定」注记。） */
 
 /* ── 件四：设置页身份卡（手机层适配）+ App 内个人资料面铺平 ──────────────────
    桌面形态在 sidebar.css（同一 DOM）；本块只补手机层差异：
