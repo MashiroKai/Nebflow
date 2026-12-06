@@ -95,6 +95,74 @@ export function chatBottomReserve(chatEl) {
 }
 
 /**
+ * 内容**延迟长高**的触发源（末条带图片批 · 作者报障 2026-12-06 09:19
+ * 「带图片的消息底部不能完全显示，要以 footer 完全露出来为标准」）。
+ *
+ * 为什么让位测量源必须补这一腿：让位（reserve）本身是**容器底边 − chrome 上缘**，
+ * 与内容高无关；带图片消息的缺陷不在 reserve 值，而在 reserve 发布之后内容仍会
+ * 长高——媒体卡先按 CSS 兜底盒（`.pop-media-flat` 4/3）成形，字节到达后按真实比例
+ * 重排（实测 900×1400 ⇒ 盒高 165 → 342.2）。这次长高：
+ *   · 不改变 #chat 自身盒子 ⇒ 容器 ResizeObserver 收不到；
+ *   · 长在视口下方 ⇒ 不产生 scroll 事件 ⇒ 跟随意图 latch 不刷新、贴底路径不被触发。
+ * 于是「滚到底」的读数停在被遮状态（改前实测：footer 底 879.7 / chrome 上缘 714 /
+ * 滚到底还差 178px）。本函数把这类**挂载后才发生的长高**接成一次回调，由消费面
+ * 复跑它自己的发布+贴底路径（不许另起第二套让位）。
+ *
+ * 触发面（捕获相，`load` 不冒泡但捕获相能收到）+ 稳定性收敛：
+ *   `load` / `loadedmetadata` / `resize` → 下一帧复算；只要滚动高还在变就继续
+ *   （上限 maxFrames 帧，防病态抖动），连续稳定即收手 —— 收敛判据是**实测滚动高**，
+ *   不是定时器猜的延迟。
+ *
+ * @param {Element} region 滚动容器（长高发生在其内容里）
+ * @param {(m: {scrollHeight: number}) => void} onChange 每次长高收敛帧调用一次
+ * @param {{maxFrames?: number}} [options] maxFrames = 收敛上限帧数（默认 6）
+ * @returns {() => void} 停止函数：撤监听并取消未决帧
+ */
+export function watchTailGrowth(region, onChange, options = {}) {
+  if (!region || typeof onChange !== 'function') return () => {};
+  const maxFrames = Number(options.maxFrames) > 0 ? Number(options.maxFrames) : 6;
+  /** 会改变自身盒子高的媒体元素（媒体卡 / 正文内嵌资产 / 视频封面）。 */
+  const MEDIA_TAGS = new Set(['IMG', 'VIDEO', 'IFRAME', 'CANVAS', 'PICTURE', 'SVG']);
+  /** @type {number} */
+  let frame = 0;
+  /** @type {number} */
+  let steps = 0;
+  /** @type {number} */
+  let lastHeight = -1;
+  const settle = () => {
+    frame = 0;
+    const height = region.scrollHeight;
+    // 高度稳定（上一帧同值）⇒ 长高已收敛，收手。
+    if (height === lastHeight) return;
+    lastHeight = height;
+    steps += 1;
+    onChange({ scrollHeight: height });
+    if (steps < maxFrames) frame = requestAnimationFrame(settle);
+  };
+  const schedule = () => {
+    steps = 0;
+    lastHeight = -1;
+    if (!frame) frame = requestAnimationFrame(settle);
+  };
+  const onMediaEvent = (ev) => {
+    const target = ev.target;
+    if (!target || target === region || !region.contains(target)) return;
+    if (typeof target.tagName !== 'string' || !MEDIA_TAGS.has(target.tagName)) return;
+    schedule();
+  };
+  region.addEventListener('load', onMediaEvent, true);
+  region.addEventListener('loadedmetadata', onMediaEvent, true);
+  region.addEventListener('resize', onMediaEvent, true);
+  return () => {
+    region.removeEventListener('load', onMediaEvent, true);
+    region.removeEventListener('loadedmetadata', onMediaEvent, true);
+    region.removeEventListener('resize', onMediaEvent, true);
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+  };
+}
+
+/**
  * 把某个滚动容器的实测让位发布成自定义属性（发布面 = 调用方指定的宿主元素，
  * 恒为容器的祖先，CSS 侧只写 `var(--<prop>, 0px)`）。
  * 观察面 = 容器 + 每一层（`box:'border-box'`）：浮件的显示/隐藏是盒子尺寸变化，

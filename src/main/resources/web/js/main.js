@@ -24,7 +24,7 @@ import './component.js';
 import './focusModality.js';
 // 底部 chrome 足迹单源（末条被输入条/底导航遮挡批 2026-12-05）：#chat 的底部让位
 // 与手机页面壳的末端净空（--mobile-scroll-end 的输入条层）都读这一处的实测值。
-import { CHAT_BOTTOM_CHROME, chatBottomReserve } from './mobile/bottomChrome.js';
+import { CHAT_BOTTOM_CHROME, chatBottomReserve, watchTailGrowth } from './mobile/bottomChrome.js';
 
 // Branding first: correct the tab title before any other module body runs.
 initBranding();
@@ -4826,7 +4826,7 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
       observedLayers.push(el);
     }
   };
-  const updateChatPadding = () => {
+  const updateChatPadding = (opts) => {
     // Reserve the measured overlap of the whole bottom chrome stack with #chat, not
     // the composer's full height: on mobile/keyboard viewports their bottom edges
     // need not coincide. The rendered rects include safe-area padding and fractional
@@ -4841,7 +4841,11 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
     // message would stay parked behind the taller input bar (measured: 129/129 px
     // of the last row covered). Same order as the sibling top block below
     // (read → write → correct), which is what the previous batch already did right.
-    const nearBottom = isNearBottom(chat);
+    // 带图片消息批（作者 2026-12-06 09:19）：内容**长高之后**才被叫来时，几何已经答
+    // 不出「用户原本在底」——实测增长把 tail 从 0 变成 178px，写前的 isNearBottom 会
+    // 答 false，末条就停在被遮状态。这种调用方自带长高前的跟随意图（`opts.follow`，
+    // 由应用唯一跟随判定 shouldFollowBottom 给出），缺省两条腿仍读几何。
+    const nearBottom = opts && typeof opts.follow === 'boolean' ? opts.follow : isNearBottom(chat);
     // +2px: minimal breathing room so the last message sits flush above the
     // chrome without touching the glass edge.
     chat.style.setProperty('padding-bottom', `${inputHeight + 2}px`, 'important');
@@ -4853,7 +4857,10 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
     // its height changes (multi-line input, queue bar, voice panel).
     refreshScrollPill(chatViews.primary);
   };
-  const ro = new ResizeObserver(updateChatPadding);
+  // 回调不进食 ResizeObserver 的 entries 参数：updateChatPadding 的第一参数是
+  // 「调用方自带的跟随意图」（见函数内注释），entries 数组没有 .follow 虽无害，但这
+  // 里显式空调用，免得参数形状靠巧合成立。
+  const ro = new ResizeObserver(() => updateChatPadding());
   // 项 2（2026-11-23 作者令「消息被输入框挡一半」）：reserve 公式 = #chat 底边 − chrome 上缘，
   // 两端任一移动都会改变 reserve。只观察输入框时，#chat 底边单独移动（安全区/dock/地址栏
   // 变化）不会重算 ⇒ reserve 陈旧、末条被挡。把 #chat 自身也纳入观察；底部 chrome 各层
@@ -4867,6 +4874,16 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
   window.visualViewport?.addEventListener('resize', updateChatPadding, { passive: true });
   window.visualViewport?.addEventListener('scroll', updateChatPadding, { passive: true });
   updateChatPadding();
+  // 带图片消息批（作者 2026-12-06 09:19「带图片的消息底部不能完全显示，要以 footer
+  // 完全露出来为标准」）：图片字节在挂载之后才到，媒体卡按真实比例重排（实测盒高
+  // 165 → 342.2）——增长发生在「滚到底」之后，#chat 自身盒子不变（容器 RO 收不到）、
+  // 内容长在视口下方（不产生 scroll 事件 ⇒ 跟随 latch 不刷新），末条 footer 因此停在
+  // chrome 之下（改前实测：footer 底 879.7 / chrome 上缘 714 ⇒ 被遮 165.7px、滚到底
+  // 还差 178px，且不会自愈）。这里把「内容长高」接入**同一条**发布+贴底路径
+  // （updateChatPadding），跟随判定沿用应用唯一口径 shouldFollowBottom（latch ‖ 几何）
+  // ⇒ 用户已手动上滚时 latch 已撤，不强拉；reserve 仍只由 chatBottomReserve 实测给出，
+  // 不新增第二套让位、不加任何像素常量。
+  watchTailGrowth(chat, () => updateChatPadding({ follow: shouldFollowBottom(chatViews.primary, chat) }));
 })();
 
 // Keep the FIRST chat message clear of the top overlays (the sibling of the
