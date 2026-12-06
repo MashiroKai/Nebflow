@@ -304,6 +304,19 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-tool,
   backdrop-filter: var(--nf-glass-input-filter);
   border: var(--nf-glass-border);
 }
+/* 自动任务面（autotask-visual-2026-12-06 批）：并排图标键组退回**纯排布件**。
+   本面行内功能键改成「圆钮级浮件档」的逐个成员（JS 给键挂 .g2-fab，材质由
+   下方 ③ 成员块供给），容器若再留一层玻璃 = 同一处叠两层材质（亮底压亮底、
+   描边套描边）。故这里把容器材质整条撤掉：只留排布，缝与几何在
+   css/todo-v2.css 同名选择器块（材质归包、几何留面的既有分工）。 */
+#reminder-panel .v2-row-controls > .ds-btn-row--icon,
+#reminder-panel .v2-actions > .ds-btn-row--icon {
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 0;
+  box-shadow: none;
+}
 /* The capsule is flat; only the menu and toolbar are elevated panel surfaces. */
 body.mobile-layer .mobile-page[data-page="tasks"] .ta-menu,
 body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-tool {

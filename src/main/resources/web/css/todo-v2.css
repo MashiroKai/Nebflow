@@ -383,6 +383,90 @@
   bottom: var(--cc-corner-bottom);
 }
 
+/* ── 功能键族 + 主操作归属（2026-12-06「自动任务视觉收敛」批）───────────────
+   作者令逐字：「这里如果要采用canvas的四角悬浮按钮设计 那么是应该把这些功能按
+   键都抽象成canvas那样的一个个按钮 然后每个时间的按钮 特别是那个闪电按钮 有点
+   突兀 然后整体的设计我希望符合stand的配色风格 ui圆角像苹果的卡片」。
+
+   ① 按键成族：本面全部**图标功能键**（行内执行/编辑/删除、常驻进程启停/重启/
+      日志/配置、左上退出角件、右下新建角件、弹层关闭键）是 css/glass.css
+      「圆钮级浮件档」的同一批成员 —— 材质/六态由该族单源供给（成员选择器同批
+      登记在 glass.css:301/686/710/729/756/791），几何取 css/cornerChrome.css 的
+      角件令牌（--cc-corner-size 40/48、--cc-corner-gap 8）。**不开新族**：族名、
+      配方、六态全部复用，本文件只声明「哪些键属于它、尺寸与落位取哪个令牌」。
+   ② 配色：键体一律玻璃 = --nf-glass-input-bg + --glass-border（族成员单源）；
+      文本键 = --ds-text-bright；危险键 = --ds-danger-icon（语义色，非强调色）。
+      强调色**只**落在主操作（右下新建角件）一处，用圆钮族既有的「选中/接通档」
+      口径（玻璃底 + 强调叠色 + 强调描边 + 强调字，css/glass.css:739 同族口径），
+      不引入第二种强调材质。
+   ③ 改前实测（批报告取证表逐条给读数）：行内键是「玻璃胶囊容器 + 透明成员」
+      的并排组，其中「立即触发」挂 .ds-btn-row__item--primary = **实底墨色**40px
+      圆钮（暗档 --btn-ink-bg #e6edf3 近白），14 条任务各一颗 ⇒ 与面壳/角件的
+      玻璃观感脱节 —— 这就是作者说的「孤零零一颗大圆钮、不成族、配色跳脱」。
+      本批把那颗实底墨色降回族内玻璃，并把唯一的强调档移到主操作角件上。 */
+
+/* ② 主操作档：本面唯一强调点（玻璃配方 + 强调叠色 + 强调描边 + 统一浮影令牌）。 */
+#reminder-panel .auto-task-fab {
+  background: color-mix(in srgb, var(--ds-accent) 14%, var(--nf-glass-input-bg));
+  border-color: color-mix(in srgb, var(--ds-accent) 35%, transparent);
+  /* 圆钮档：50% 的令牌等价写法（圆角静态闸 G1 要求画框规则自身带圆角声明，
+     而 `.g2-fab` 的 50% 不是本选择器；本面主操作档取 pill 令牌）。 */
+  border-radius: var(--ds-radius-pill);
+  color: var(--ds-accent-ink);
+  /* 主操作档 = 圆钮族里唯一带浮影的成员：与全站主操作钮（--btn-primary-*）同一枚
+     统一浮影令牌（button-style-unify U2 口径），族内其余成员仍零投影。 */
+  box-shadow: var(--btn-shadow);
+}
+@media (hover: hover) {
+  #reminder-panel .auto-task-fab:hover {
+    background: color-mix(in srgb, var(--ds-accent) 22%, var(--nf-glass-input-bg));
+    border-radius: var(--ds-radius-pill);
+  }
+}
+/* 表单在场 ⇒ 主操作角件退场（js 里 `createCorner.hidden = !!autoForm` 本来就是这个
+   语义，但 .g2-fab 的 display:inline-flex 压过 UA 的 [hidden]{display:none}，那句
+   一直没生效：表单开着时角件仍挂在右下，面上同时出现两个强调点（角件 + 表单保存键）。
+   本批「强调只在一处」的判据 V2e 会把它判红，故把 hidden 的语义落实。 */
+#reminder-panel .auto-task-fab[hidden] {
+  display: none;
+}
+/* 图标档与族内其余成员同一把尺（.todo-create-fab svg 的 22px 是待办面 FAB 的
+   私有档，进本面后回到圆钮族图标档 --band-icon / --cv-icon 18/20）。 */
+#reminder-panel .auto-task-fab svg {
+  width: var(--band-icon, var(--cv-icon, 18px));
+  height: var(--band-icon, var(--cv-icon, 18px));
+}
+
+/* ① 行内功能键的排布：容器退回「纯排布件」（材质在 glass.css 同批关掉，那里才
+   许写 backdrop-filter —— glass-unify G1），成员之间取角件缝 --cc-corner-gap。
+   容器的 height/min-height 不动（仍取 --cv-size-circle / --band-d，BR3 口径）。 */
+#reminder-panel .v2-row-controls > .ds-btn-row--icon,
+#reminder-panel .v2-actions > .ds-btn-row--icon {
+  gap: var(--cc-corner-gap);
+}
+/* 成员不吃容器投影（圆钮族零投影，glass.css:686 注）；按下态保留既有按压反馈。 */
+#reminder-panel .v2-row-controls > .ds-btn-row--icon > .ds-btn-row__item,
+#reminder-panel .v2-actions > .ds-btn-row--icon > .ds-btn-row__item {
+  box-shadow: none;
+}
+#reminder-panel .v2-row-controls > .ds-btn-row--icon > .ds-btn-row__item:active,
+#reminder-panel .v2-actions > .ds-btn-row--icon > .ds-btn-row__item:active {
+  background: var(--btn-press-bg);
+}
+
+/* ② 弹层（进程日志）关闭键同族：几何/材质与角件同一档（.g2-fab 由 JS 挂上，
+   这里只把 .v2-ico-btn 的私有 30px/4% 底/投影收回族口径）。 */
+#reminder-panel .v2-log-dialog .v2-ico-btn {
+  width: var(--cc-corner-size);
+  height: var(--cc-corner-size);
+  min-width: var(--cc-corner-size);
+  min-height: var(--cc-corner-size);
+  border-radius: var(--ds-radius-pill);
+  border-color: var(--glass-border);
+  background: var(--nf-glass-input-bg);
+  box-shadow: none;
+}
+
 /* Apple Reminders create FAB: one shared button, anchored to its scroll content. */
 .td-scroll { --td-fab-size: var(--mtap-lg, 48px); --td-fab-inset: var(--ds-space-4, 16px); }
 .tfl-list-wrap { --td-fab-size: 48px; --td-fab-inset: 16px; position: relative; }
@@ -560,7 +644,9 @@ body.mobile-layer .v2-scroll {
 }
 
 .v2-card-group {
-  border-radius: var(--ds-radius-card-md);
+  /* 卡面档（2026-12-06 视觉收敛批）：本面卡面 = --ds-radius-2xl 18px（Apple
+     rounded.lg 大卡档）；改前 14px 与面壳 24 / 功能键（圆钮）不在一条阶梯上。 */
+  border-radius: var(--ds-radius-2xl);
   background: var(--ds-surface);
   border: var(--ds-border-width) solid var(--ds-border);
   overflow: hidden;
@@ -854,7 +940,8 @@ body.mobile-layer .v2-scroll {
   overflow-y: auto;
   background: var(--ds-surface);
   border: var(--ds-border-width) solid var(--ds-border);
-  border-radius: var(--ds-radius-card-lg);
+  /* 弹层与面壳同档（浮面档）：弹层不从属于卡片阶梯（见 #reminder-panel 同批注）。 */
+  border-radius: var(--ds-radius-shell-2xl);
   box-shadow: var(--btn-shadow);
   display: flex;
   flex-direction: column;
@@ -912,7 +999,7 @@ body.mobile-layer .v2-top-create-btn::after {
 .v2-empty-card {
   margin-top: 20px;
   padding: 32px 20px;
-  border-radius: var(--ds-radius-card-lg);
+  border-radius: var(--ds-radius-2xl);
   background: var(--ds-surface);
   border: var(--ds-border-width) solid var(--ds-border);
   display: flex;
@@ -937,7 +1024,7 @@ body.mobile-layer .v2-top-create-btn::after {
 }
 
 .v2-inline-form {
-  border-radius: var(--ds-radius-card-md);
+  border-radius: var(--ds-radius-2xl);
   background: var(--ds-surface);
   border: var(--ds-border-width) solid var(--ds-accent);
   padding: 14px;
@@ -1038,6 +1125,14 @@ body.mobile-layer .v2-top-create-btn::after {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+}
+
+/* 文字键归「胶囊档」（2026-12-06 视觉收敛批）：本面表单的取消/保存是**文字键**，
+   与圆钮键不同档；改前它们取 --ds-radius-button 10px，在本面「面壳 24 / 卡面 18
+   / 圆钮 / 胶囊」四档体系里是第五种取值。文字键统一落 --ds-radius-pill（与同面
+   分段签、标签、开关同一档）。作用域只在本面表单内，待办面同名类不动。 */
+#reminder-panel .v2-inline-form :is(.v2-btn-ghost, .v2-btn-primary) {
+  border-radius: var(--ds-radius-pill);
 }
 
 .v2-field-label {

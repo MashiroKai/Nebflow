@@ -59,7 +59,9 @@
   width: 360px;
   max-height: min(480px, 70vh);
   background: var(--glass-bg);
-  border-radius: var(--ds-radius-card-lg);
+  /* 浮层面壳档（2026-12-06 视觉收敛批）：本面壳 ≥ 卡面 18（--ds-radius-2xl）≥
+     功能键（圆钮）三档成阶梯；角色同 .v2-log-dialog（同面弹层）同一档。 */
+  border-radius: var(--ds-radius-shell-2xl);
   border: 1px solid var(--sapphire-edge);
   box-shadow:
     inset 0 -1px 0 0 rgba(91, 127, 191, 0.025),

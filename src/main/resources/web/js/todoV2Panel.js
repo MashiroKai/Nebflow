@@ -253,13 +253,13 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
     const lastLine = recent ? `${autoText} · 最近输出：${recent}` : autoText;
 
     const primaryAction = (isRunning || isStarting)
-      ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon" data-daemon-act="stop" data-id="${esc(d.id)}" title="停止" aria-label="停止">${ICON_STOP}</button>`
-      : `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon ds-btn-row__item--primary" data-daemon-act="start" data-id="${esc(d.id)}" title="启动" aria-label="启动">${ICON_PLAY}</button>`;
+      ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="stop" data-id="${esc(d.id)}" title="停止" aria-label="停止">${ICON_STOP}</button>`
+      : `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="start" data-id="${esc(d.id)}" title="启动" aria-label="启动">${ICON_PLAY}</button>`;
     const configBtn = d.hasConfigPanel
-      ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon" data-daemon-act="config" data-id="${esc(d.id)}" title="配置" aria-label="配置">${ICON_SLIDERS}</button>`
+      ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="config" data-id="${esc(d.id)}" title="配置" aria-label="配置">${ICON_SLIDERS}</button>`
       : '';
     const deleteBtn = (!isRunning && !isStarting)
-      ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon v2-btn-danger" data-daemon-act="delete" data-id="${esc(d.id)}" title="删除" aria-label="删除">${ICON_TRASH}</button>`
+      ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab v2-btn-danger" data-daemon-act="delete" data-id="${esc(d.id)}" title="删除" aria-label="删除">${ICON_TRASH}</button>`
       : '';
 
     return `
@@ -278,8 +278,8 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
           ${toggleHTML({ on: !!d.autoStart, label: '自启动', attrs: `data-daemon-act="autostart" data-id="${esc(d.id)}"` })}
           <div class="ds-btn-row ds-btn-row--icon">
             ${primaryAction}
-            <button type="button" class="ds-btn-row__item ds-btn-row__item--icon" data-daemon-act="restart" data-id="${esc(d.id)}" title="重启" aria-label="重启">${ICON_RESTART}</button>
-            <button type="button" class="ds-btn-row__item ds-btn-row__item--icon" data-daemon-act="log" data-id="${esc(d.id)}" title="日志" aria-label="日志">${ICON_LOG}</button>
+            <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="restart" data-id="${esc(d.id)}" title="重启" aria-label="重启">${ICON_RESTART}</button>
+            <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="log" data-id="${esc(d.id)}" title="日志" aria-label="日志">${ICON_LOG}</button>
             ${configBtn}
             ${deleteBtn}
           </div>
@@ -318,9 +318,9 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
         <div class="v2-row-controls">
           ${toggleHTML({ on: isRunning, label: '开关', attrs: `data-auto="toggle" data-id="${esc(t.id)}"` })}
           <div class="ds-btn-row ds-btn-row--icon">
-            <button type="button" class="ds-btn-row__item ds-btn-row__item--icon ${isRunning ? 'ds-btn-row__item--primary' : ''}" data-auto="fire" data-id="${esc(t.id)}" title="立即触发" aria-label="立即转发一次">${ICON_ZAP}</button>
-            <button type="button" class="ds-btn-row__item ds-btn-row__item--icon" data-auto="edit" data-id="${esc(t.id)}" title="编辑" aria-label="编辑">${ICON_EDIT}</button>
-            <button type="button" class="ds-btn-row__item ds-btn-row__item--icon v2-btn-danger" data-auto="delete" data-id="${esc(t.id)}" title="删除" aria-label="删除">${ICON_TRASH}</button>
+            <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-auto="fire" data-id="${esc(t.id)}" title="立即触发" aria-label="立即转发一次">${ICON_ZAP}</button>
+            <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-auto="edit" data-id="${esc(t.id)}" title="编辑" aria-label="编辑">${ICON_EDIT}</button>
+            <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab v2-btn-danger" data-auto="delete" data-id="${esc(t.id)}" title="删除" aria-label="删除">${ICON_TRASH}</button>
           </div>
         </div>
       </div>
@@ -342,7 +342,7 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
               <span class="v2-log-title">${esc(d.name || d.id)}</span>
               <span class="v2-pill v2-pill-paused">${esc(pillLabel)}</span>
             </div>
-            <button type="button" class="v2-ico-btn" data-daemon-act="close-log" aria-label="关闭日志">${ICON_CLOSE}</button>
+            <button type="button" class="v2-ico-btn g2-fab" data-daemon-act="close-log" aria-label="关闭日志">${ICON_CLOSE}</button>
           </div>
           ${d.command ? `<div class="v2-log-cmd"><code class="v2-cmd-code">${esc(d.command)}</code></div>` : ''}
           <pre class="v2-log-pre">${output ? esc(output) : '暂无输出'}</pre>

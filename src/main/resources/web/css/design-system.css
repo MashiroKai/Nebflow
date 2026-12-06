@@ -217,6 +217,12 @@
   --ds-radius-card-md: 14px; /* 面板内卡（cfg-card 族） */
   --ds-radius-card-lg: 16px; /* 聊天浮层卡 */
   --ds-radius-shell: 20px;   /* 弹窗外壳（全站统一值） */
+  /* 浮面大圆角档（2026-12-06「自动任务视觉收敛」批新增，本批唯一新增 token）：
+     同面「面壳 ≥ 卡面 ≥ 按钮」必须成阶梯（作者令「圆角像苹果的卡片、不许一个
+     4px 一个 20px 混着」）。既有外壳档 --ds-radius-shell 20px 与最大卡面档
+     --ds-radius-2xl 18px 只差 2px（视觉不可分），且 20px 是全站弹窗唯一值不宜再改；
+     故补一档 24px（= 6×4，落在本阶梯 4 倍值域内），只服务「浮层面壳/弹层」角色。 */
+  --ds-radius-shell-2xl: 24px;
   --ds-radius-pill: 999px;
   /* 细件例外槽（design-scale-spec 2026-11-04 §2.1/§3 登记，本批出生）：
      2px 不是「差一点的 badge」，是细件几何 —— 8px 宽滚动条拇指上归 4px 会变药丸、
