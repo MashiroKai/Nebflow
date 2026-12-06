@@ -11,8 +11,10 @@
 // 样张→实机 DOM 映射（实施批口径；T1 几何已按 dock 批换代重锚）：
 //   §8-1 盒模型 …… #memory-modal：收编进 profile 页面体 in-flow 全幅
 //        （x=0 / w=375 / r0；308×560 悬浮盒形态退役，见文件头重锚注记）。
-//   scope seg 措辞（开放点②）…… .memory-tab 文案 =「智能体 · memory.md /
+//   scope seg 措辞（开放点②）…… .memory-tab 文案 =「智能体 · Soul.md /
 //        用户 · User.md」（新键 memory.scopeAgent/scopeUser；拆层还原桌面原文）。
+//        2026-12-06 订正：agent scope 的读写落盘是 Soul.md（MemoryStore.scala:41），
+//        原「智能体 · memory.md」指向本面板不读写的文件（见 memory-panel-entries.spec.mjs）。
 //   条目卡（开放点①切分规则采纳）…… .mh-memory-card =「## 标题」分节切
 //        （标题 + 摘录两行截断 + scope 文件名脚注）。
 //   「编辑」钮（开放点③）…… .mh-memory-edit ⇄ 桌面原 textarea（不做移动
@@ -196,12 +198,12 @@ test('T1 merged panel geometry: page-ized full-bleed adoption in profile page (d
   expect(errors).toEqual([]);
 });
 
-test('T2 scope seg wording「智能体 · memory.md / 用户 · User.md」(open point ②)', async ({ page }) => {
+test('T2 scope seg wording「智能体 · Soul.md / 用户 · User.md」(open point ②)', async ({ page }) => {
   const errors = watchErrors(page);
   await openPanel(page);
   const tabs = page.locator('.memory-tab');
   await expect(tabs).toHaveCount(2);
-  expect(await tabs.nth(0).textContent()).toBe('智能体 · memory.md');
+  expect(await tabs.nth(0).textContent()).toBe('智能体 · Soul.md');
   expect(await tabs.nth(1).textContent()).toBe('用户 · User.md');
   expect(errors).toEqual([]);
 });
@@ -214,7 +216,7 @@ test('T3 entry cards parsed by「##」sections: title + excerpt + scope-file foo
   const titles = await cards.locator('.mh-memory-card-title').allTextContents();
   expect(titles).toEqual(['项目背景速览。', '部署偏好', '代码风格']);
   await expect(cards.nth(1).locator('.mh-memory-card-excerpt')).toHaveText('优先使用 8111 端口启动开发服务器。');
-  await expect(cards.nth(1).locator('.mh-memory-card-foot')).toHaveText('memory.md');
+  await expect(cards.nth(1).locator('.mh-memory-card-foot')).toHaveText('Soul.md');
   expect(errors).toEqual([]);
 });
 

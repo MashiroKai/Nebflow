@@ -891,7 +891,7 @@ export default {
   'memory.title': 'Memory',
   'memory.agent': 'Agent',
   'memory.user': 'User',
-  'memory.scopeAgent': 'Agent · memory.md',
+  'memory.scopeAgent': 'Agent · Soul.md',
   'memory.scopeUser': 'User · User.md',
   'memory.edit': 'Edit',
   'memory.done': 'Done',
