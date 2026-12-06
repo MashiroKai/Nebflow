@@ -1796,6 +1796,8 @@ body.mobile-layer #input-bar.composer-has-chips {
 /* 模型胶囊：同族外壳 + 固定盒高；文字超长省略（不撑破输入条）。 */
 .composer-model {
   position: relative;
+  /* 焦点环基座必须显式落到组件圆角档（focus-ring F7）；与 .mchain-chip 同档。 */
+  border-radius: var(--ds-radius-chip);
   height: 16px;
   padding: 0 var(--ds-space-2);
   max-width: 168px;
@@ -1814,8 +1816,9 @@ body.mobile-layer #input-bar.composer-has-chips {
   border-color: rgb(var(--sapphire) / 0.45);
 }
 .composer-model:focus-visible {
-  outline: 2px solid rgb(var(--sapphire) / 0.7);
-  outline-offset: 2px;
+  /* 焦点环单源 = --nf-focus-ring / -w（focus-ring 闸口径），内缩一档。 */
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 /* 下拉清单：body 级 fixed 浮层（不吃输入条裁切），材质沿用
