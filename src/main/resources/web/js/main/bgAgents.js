@@ -2197,19 +2197,15 @@ function bgRowActionsHtml({ rowKey, state, restorable = false, watch = null, age
   const delLabel = running ? t('subagents.rowStopDelete') : t('subagents.rowDelete');
   const delTip = running ? t('subagents.rowStopDeleteTip') : t('subagents.rowDeleteTip');
   const stopAttr = running ? ' data-bg-row-stop="1"' : '';
-  // 围观钮（BU 支2 · §二）：available 缺席/ false = 未挂载 = 零钮（falsy 契约）。
-  const watchTipKey = watch && watch.available
-    ? (!watch.session ? 'subagents.watchTipIdle' : (watch.takingOver ? 'subagents.watchTipTakingOver' : 'subagents.watchTip'))
+  // 围观钮（2026-12-06）：只有该会话正在使用 BU（available && session 为真，即存在
+  // 活跃浏览器会话）时才显示；不活跃或未挂载时隐藏（零钮，不做灰态占位）。
+  const watchVisible = !!(watch && watch.available && watch.session);
+  const watchTipKey = watchVisible
+    ? (watch.takingOver ? 'subagents.watchTipTakingOver' : 'subagents.watchTip')
     : '';
-  const watchBtn = (watch && watch.available)
+  const watchBtn = watchVisible
     ? '<button type="button" class="nf-ic-btn bg-row-btn nf-ic-key" data-nf-ic="watch"'
       + ' data-bg-watch="' + escapeHtml(rowKeyStr) + '" data-bg-watch-agent="' + escapeHtml(String(agentName || '')) + '"'
-      // 灰态不用原生 disabled（作者令 2026-12-06：讨厌静默失败，灰了必须给解释）：
-      // 原生 disabled 会**吞掉点击**，而触屏不渲染 title ⇒ 手机上就是一枚不会说话
-      // 的死按钮。改 aria-disabled = 语义等价（读屏「不可用」）、视觉仍走族内 0.5
-      // 档、键盘仍可聚焦，点击落到委托处理器里发有理由的 toast（见 data-bg-watch 绑
-      // 定处）。三态判据（available/session/takingOver 投影）一字未改。
-      + (watch.session ? '' : ' aria-disabled="true"')
       + ' aria-label="' + escapeHtml(t(watchTipKey)) + '" title="' + escapeHtml(t(watchTipKey)) + '">'
       + nfIconHtml('watch')
       + (watch.takingOver ? '<span class="bg-watch-dot" aria-hidden="true"></span>' : '')
@@ -2717,7 +2713,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   const diagPart = bgTaskDiagHtml(info.diagnostic);
   const line3 = (actionPart || summaryPart || diagPart)
     ? '<div class="bg-task-line bg-task-row-line3 bg-task-subline">' + actionPart + summaryPart + diagPart + '</div>'
-    : '';
+    : (!terminal ? '<div class="bg-task-line bg-task-row-line3 bg-task-line3-placeholder" aria-hidden="true"></div>' : '');
   // 行右槽（作者令 2026-11-26 17:09）：删除钮恒在；恢复钮只给真可恢复的
   // pending-recovery 行。键 = 行会话定位键（bgRowLocatorKey 同一条缝：点击删除写进
   // 本地隐藏集合的键，必须与模型 prune 读的键逐字相同）。
@@ -3134,6 +3130,360 @@ export function bgRowLifecyclePrune(tree, now = Date.now()) {
 }
 
 
+const BG_TRANSIENT_CLASSES = ['is-expanded', 'is-copied'];
+
+function bgTopRowKey(el, fallbackIdx) {
+  if (!el || el.nodeType !== 1) return `n:${fallbackIdx}`;
+  if (el.classList.contains('bg-wakeall-bar')) return 'wakeall-bar';
+  if (el.hasAttribute('data-bg-orphan-group')) return 'orphan-head';
+  const nodeSid = el.getAttribute('data-node-session-id');
+  if (nodeSid) return `row:${nodeSid}`;
+  const childSid = el.getAttribute('data-child-session');
+  if (childSid) return `store:${childSid}`;
+  const flowKey = el.getAttribute('data-flow-delegate-key');
+  if (flowKey) return `flow:${flowKey}`;
+  const bgKey = el.getAttribute('data-bg-key');
+  if (bgKey) return `key:${bgKey}`;
+  const caret = el.querySelector('[data-bg-caret]');
+  if (caret) return `caret:${caret.getAttribute('data-bg-caret') || ''}`;
+  const remoteSid = el.getAttribute('data-bg-remote-sid');
+  if (remoteSid) return `remote:${remoteSid}`;
+  return `anon:${el.tagName}:${el.className}:${fallbackIdx}`;
+}
+
+function bgSubNodeKey(node, idx, seen) {
+  if (node.nodeType === 3) return `t:${idx}`;
+  if (node.nodeType !== 1) return `o:${idx}`;
+  const el = /** @type {Element} */ (node);
+  let base = '';
+  for (const attr of ['data-bg-watch', 'data-bg-restore', 'data-bg-row-clear', 'data-bg-caret', 'data-bg-copy', 'data-bg-wake', 'data-bg-wake-all']) {
+    if (el.hasAttribute(attr)) {
+      base = `${attr}:${el.getAttribute(attr) || ''}`;
+      break;
+    }
+  }
+  if (!base) {
+    const cls = typeof el.className === 'string' ? el.className : '';
+    base = `el:${el.tagName}:${cls}`;
+  }
+  const n = seen.get(base) || 0;
+  seen.set(base, n + 1);
+  return `${base}#${n}`;
+}
+
+function syncElementAttributes(curEl, nextEl) {
+  const preserveClasses = BG_TRANSIENT_CLASSES.filter((c) => curEl.classList.contains(c));
+  const nextAttrs = nextEl.attributes;
+  const keepNames = new Set();
+  for (let i = 0; i < nextAttrs.length; i++) {
+    const { name, value } = nextAttrs[i];
+    keepNames.add(name);
+    if (curEl.getAttribute(name) !== value) {
+      curEl.setAttribute(name, value);
+    }
+  }
+  const curAttrs = curEl.attributes;
+  for (let i = curAttrs.length - 1; i >= 0; i--) {
+    const name = curAttrs[i].name;
+    if (!keepNames.has(name)) {
+      curEl.removeAttribute(name);
+    }
+  }
+  for (const c of preserveClasses) {
+    curEl.classList.add(c);
+  }
+}
+
+function patchBgElement(curEl, nextEl) {
+  if (curEl.namespaceURI === 'http://www.w3.org/2000/svg' || curEl.tagName.toLowerCase() === 'svg') {
+    if (curEl.outerHTML === nextEl.outerHTML) return;
+    curEl.replaceWith(nextEl);
+    return;
+  }
+  syncElementAttributes(curEl, nextEl);
+  const curChildren = [...curEl.childNodes];
+  const nextChildren = [...nextEl.childNodes];
+  const curSeen = new Map();
+  const curMap = new Map();
+  for (let i = 0; i < curChildren.length; i++) {
+    const k = bgSubNodeKey(curChildren[i], i, curSeen);
+    curMap.set(k, curChildren[i]);
+  }
+  const nextSeen = new Map();
+  const desired = [];
+  const reused = new Set();
+  for (let i = 0; i < nextChildren.length; i++) {
+    const nChild = nextChildren[i];
+    const k = bgSubNodeKey(nChild, i, nextSeen);
+    const match = curMap.get(k);
+    if (match && match.nodeType === nChild.nodeType && (match.nodeType !== 1 || match.tagName === nChild.tagName)) {
+      reused.add(match);
+      if (match.nodeType === 3) {
+        if (match.nodeValue !== nChild.nodeValue) match.nodeValue = nChild.nodeValue;
+      } else if (match.nodeType === 1) {
+        patchBgElement(/** @type {Element} */ (match), /** @type {Element} */ (nChild));
+      }
+      desired.push(match);
+    } else {
+      desired.push(nChild);
+    }
+  }
+  for (const oldChild of curChildren) {
+    if (!reused.has(oldChild)) oldChild.remove();
+  }
+  for (let i = 0; i < desired.length; i++) {
+    const node = desired[i];
+    const atIndex = curEl.childNodes[i];
+    if (atIndex !== node) {
+      curEl.insertBefore(node, atIndex || null);
+    }
+  }
+}
+
+/**
+ * 稳定 Keyed 列表复用器：复用同一会话/条目的 DOM 节点与按钮节点，只就地更新
+ * 变化属性与文本，避免刷新重建 DOM 导致点击丢失或列表 scrollTop 跳动。
+ */
+function reconcileBgList(listEl, html) {
+  const scrollCarrier = listEl.closest('#bg-dropdown') || listEl;
+  const savedScrollTop = scrollCarrier.scrollTop;
+  if (!html) {
+    if (listEl.firstChild) listEl.replaceChildren();
+    if (scrollCarrier.scrollTop !== savedScrollTop) scrollCarrier.scrollTop = savedScrollTop;
+    return;
+  }
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  const nextChildren = [...tpl.content.children];
+  const curChildren = [...listEl.children];
+  const curByKey = new Map();
+  for (let i = 0; i < curChildren.length; i++) {
+    const k = bgTopRowKey(curChildren[i], i);
+    if (!curByKey.has(k)) curByKey.set(k, curChildren[i]);
+  }
+  const desired = [];
+  const reused = new Set();
+  for (let i = 0; i < nextChildren.length; i++) {
+    const nEl = nextChildren[i];
+    const k = bgTopRowKey(nEl, i);
+    const match = curByKey.get(k);
+    if (match && match.tagName === nEl.tagName) {
+      reused.add(match);
+      patchBgElement(match, nEl);
+      desired.push(match);
+    } else {
+      desired.push(nEl);
+    }
+  }
+  for (const oldEl of curChildren) {
+    if (!reused.has(oldEl)) oldEl.remove();
+  }
+  for (let i = 0; i < desired.length; i++) {
+    const node = desired[i];
+    const atIndex = listEl.children[i];
+    if (atIndex !== node) {
+      listEl.insertBefore(node, atIndex || null);
+    }
+  }
+  if (scrollCarrier.scrollTop !== savedScrollTop) {
+    scrollCarrier.scrollTop = savedScrollTop;
+  }
+}
+
+function ensureBgListDelegation(listEl) {
+  if (!listEl || listEl.dataset.bgEventsBound === '1') return;
+  listEl.dataset.bgEventsBound = '1';
+
+  listEl.addEventListener('click', (e) => {
+    const target = /** @type {HTMLElement|null} */ (e.target);
+    if (!target || !target.closest) return;
+    const ctx = listEl.__bgCtx || {};
+    const bgAgents = ctx.bgAgents || {};
+    const chainBySid = ctx.chainBySid || new Map();
+    const storeChildBySid = ctx.storeChildBySid || new Map();
+
+    // 1) 行级删除圆钮
+    const clearBtn = target.closest('[data-bg-row-clear]');
+    if (clearBtn && listEl.contains(clearBtn)) {
+      e.stopPropagation();
+      const key = clearBtn.getAttribute('data-bg-row-clear');
+      if (!key) return;
+      const hideRow = () => {
+        expireBgTerminalGrace(key);
+        const localHidden = bgRowHiddenSet();
+        localHidden.add(String(key));
+        bgRowHiddenSave(localHidden);
+        renderBgAgentDropdown();
+      };
+      if (clearBtn.getAttribute('data-bg-row-stop') !== '1') {
+        removeBgTask(key)
+          .then((r) => {
+            if (!r) return;
+            if (r.state === 'ok') hideRow();
+            else if (r.state === 'http' && (r.status === 404 || r.status === 405)) hideRow();
+          })
+          .catch(() => {});
+        return;
+      }
+      const rowEl = clearBtn.closest('.bg-task-row');
+      const nameEl = rowEl ? rowEl.querySelector('.bg-task-name') : null;
+      let unavailable = false;
+      const asked = confirmStopSession({
+        sessionId: key,
+        name: nameEl ? nameEl.textContent : '',
+        onConfirmed: hideRow,
+        onUnavailable: () => { unavailable = true; },
+      });
+      if (!asked && !unavailable) hideRow();
+      return;
+    }
+
+    // 2) 地址 chip 复制
+    const copyChip = target.closest('[data-bg-copy]');
+    if (copyChip && listEl.contains(copyChip)) {
+      e.stopPropagation();
+      const full = copyChip.getAttribute('data-bg-copy') || '';
+      if (!full) return;
+      try {
+        const p = navigator.clipboard && navigator.clipboard.writeText(full);
+        if (p && p.catch) p.catch(() => {});
+      } catch (_) { /* ignore */ }
+      copyChip.classList.add('is-copied');
+      setTimeout(() => copyChip.classList.remove('is-copied'), 1200);
+      return;
+    }
+
+    // 3) 折叠 caret
+    const caret = target.closest('[data-bg-caret]');
+    if (caret && listEl.contains(caret)) {
+      e.stopPropagation();
+      const caretKey = caret.getAttribute('data-bg-caret');
+      if (!caretKey) return;
+      const restoreFocus = document.activeElement === caret;
+      bgCollapseSet(caretKey, !caret.classList.contains('is-collapsed'));
+      renderBgAgentDropdown();
+      if (restoreFocus) {
+        const replacement = [...listEl.querySelectorAll('[data-bg-caret]')]
+          .find(el => el.getAttribute('data-bg-caret') === caretKey);
+        if (replacement) replacement.focus();
+      }
+      return;
+    }
+
+    // 4) 冻结行唤醒
+    const wakeBtn = target.closest('[data-bg-wake]');
+    if (wakeBtn && listEl.contains(wakeBtn)) {
+      e.stopPropagation();
+      const sid = wakeBtn.getAttribute('data-bg-wake');
+      if (!sid) return;
+      wakeBtn.disabled = true;
+      sendWs({ type: 'delegateWake', sessionId: sid });
+      return;
+    }
+
+    // 5) 逐个恢复
+    const restoreBtn = target.closest('[data-bg-restore]');
+    if (restoreBtn && listEl.contains(restoreBtn)) {
+      e.stopPropagation();
+      const taskId = restoreBtn.getAttribute('data-bg-restore');
+      if (!taskId) return;
+      restoreBtn.disabled = true;
+      restoreDelegate(taskId).then((r) => {
+        if (r && r.state === 'ok') {
+          bgRowHiddenForget(taskId);
+          clearBgTerminalGrace(taskId);
+        }
+        import('../modal.js').then((m) => {
+          if (r && r.state === 'ok') m.showToast(t('delegate.restoreDone', { count: 1 }));
+          else m.showToast(t('delegate.restoreFailed', { error: String((r && r.data && r.data.error) || (r && r.status) || 'network') }), 'error');
+        }).catch(() => {});
+        renderBgAgentDropdown();
+      }).catch(() => {});
+      return;
+    }
+
+    // 6) 围观按钮
+    const watchBtn = target.closest('[data-bg-watch]');
+    if (watchBtn && listEl.contains(watchBtn)) {
+      e.stopPropagation();
+      const sid = watchBtn.getAttribute('data-bg-watch');
+      if (!sid) return;
+      const bw = findAgentWatch(sid);
+      const windows = Array.isArray(bw && bw.windows) ? bw.windows : [];
+      if (windows.length > 0) {
+        const focusWin = windows.find(w => w.takingOver) || windows.find(w => w.pendingRequest) || windows[0];
+        const fs = String((focusWin && focusWin.session) || '').trim();
+        const ft = String((focusWin && focusWin.tabId) || '').trim();
+        const focusKey = (fs && ft) ? `browser-watch:${sid}:${fs}:${ft}` : (fs ? `browser-watch:${sid}:${fs}` : `browser-watch:${sid}`);
+        pendingWatchFocus.set(sid, { focusKey, remaining: windows.length });
+        for (const w of windows) {
+          sendWs({ type: 'browserWatchTicket', agentSessionId: sid, session: w.session, tabId: w.tabId });
+        }
+      } else {
+        pendingWatchFocus.delete(sid);
+        sendWs({ type: 'browserWatchTicket', agentSessionId: sid });
+      }
+      return;
+    }
+
+    // 7) 唤醒全部（模型不可用）
+    const wakeAllBtn = target.closest('[data-bg-wake-all]');
+    if (wakeAllBtn && listEl.contains(wakeAllBtn)) {
+      e.stopPropagation();
+      wakeAllBtn.disabled = true;
+      sendWs({ type: 'delegateWakeAll' });
+      return;
+    }
+
+    // 8) 行体点击：store 子行 / flow 行 / live 行
+    const childRow = target.closest('[data-child-session]');
+    if (childRow && listEl.contains(childRow)) {
+      e.stopPropagation();
+      const sid = childRow.getAttribute('data-child-session');
+      const c = sid ? storeChildBySid.get(sid) : null;
+      if (c) {
+        const dropdown = activeView && activeView.dom && activeView.dom.bgDropdownEl;
+        const rowNameEl = childRow.querySelector('.bg-task-name');
+        openBgAgentPopup(sid, rowNameEl ? rowNameEl.textContent : (String(c.agentName || '') || sid), String(c.description || c.prompt || ''));
+        if (dropdown) dropdown.classList.add('hidden');
+      }
+      return;
+    }
+
+    const flowRow = target.closest('[data-flow-delegate-key]');
+    if (flowRow && listEl.contains(flowRow)) {
+      e.stopPropagation();
+      const key = flowRow.getAttribute('data-flow-delegate-key');
+      if (!key) return;
+      const dropdown = activeView && activeView.dom && activeView.dom.bgDropdownEl;
+      import('../delegateChainView.js').then(({ openDelegateChainTask }) => {
+        openDelegateChainTask(key, {});
+      }).catch(() => {});
+      if (dropdown) dropdown.classList.add('hidden');
+      return;
+    }
+
+    const liveRow = target.closest('[data-node-session-id]');
+    if (liveRow && listEl.contains(liveRow)) {
+      e.stopPropagation();
+      const rawSessionId = liveRow.getAttribute('data-node-session-id');
+      const info = bgAgents[liveRow.getAttribute('data-bg-key')] || chainBySid.get(String(rawSessionId || '').replace(/^team-/, ''));
+      if (info && rawSessionId) {
+        const dropdown = activeView && activeView.dom && activeView.dom.bgDropdownEl;
+        const sessionId = rawSessionId.replace(/^team-/, '');
+        const rowNameEl = liveRow.querySelector('.bg-task-name');
+        const rowName = rowNameEl ? rowNameEl.textContent : '';
+        if (isBgAgentId(rawSessionId)) {
+          openBgAgentPopup(rawSessionId, rowName || info.name, info.task);
+        } else {
+          openFlowStepPopup(liveRow.getAttribute('data-bg-key'), rowName || info.name, info.name, '', sessionId);
+        }
+        if (dropdown) dropdown.classList.add('hidden');
+      }
+    }
+  });
+}
+
 export function renderBgAgentDropdown() {
   if (!activeView) return;
   const dropdownEl = activeView.dom.bgagentDropdownEl;
@@ -3262,7 +3612,9 @@ export function renderBgAgentDropdown() {
     // #929：远端行在场时本地空 ≠ 面板空——远端行使本早退失效（列表仍渲远端组）。
     // Flow 会话可见性批：total 含作用域桶链行与延续态组头——活链在场时本早退失效。
     // 收敛批第二律：空态同样写回「本帧本地行数 = 0」，签与行集任一时刻同源。
-    listEl.innerHTML = '';
+    reconcileBgList(listEl, '');
+    listEl.__bgCtx = { bgAgents, chainBySid: new Map(), storeChildBySid: new Map() };
+    ensureBgListDelegation(listEl);
     listEl.setAttribute('data-bg-row-total', '0');
     listEl.setAttribute('data-bg-running-count', '0');
     return;
@@ -3420,226 +3772,15 @@ export function renderBgAgentDropdown() {
   // 行集收敛批：远端行是**跨会话集**（不入 per-session 计数，见 main.js 红线注），
   // 与本地行不同轴——本批不动其归属。
   htmlParts.push(remoteHtml);
-  listEl.innerHTML = htmlParts.join('');
-  // 行级圆钮（作者令 2026-11-26 17:09「在各条目右边用圆形按钮来删除或者恢复」）：
-  //   · 删除 = 把该行会话定位键写进**既有本地隐藏集合**（同一 localStorage 键，不发明
-  //     第二套），下一帧模型单点即把它连同子树摘掉；运行中行的删除同时请求停止该会话
-  //     （后端无 session 级 pause 端点，删除运行行 = 停止 + 移出面板）；
-  //   · 恢复 = 既有 `data-bg-restore` 路径（POST /api/delegates/restore），成功后显式
-  //     解除隐藏（若这一行此前被删过）。
-  // 两枚都停冒泡：行体点击仍是开详情。
-  listEl.querySelectorAll('[data-bg-row-clear]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const key = btn.getAttribute('data-bg-row-clear');
-      if (!key) return;
-      const hideRow = () => {
-        expireBgTerminalGrace(key);
-        const localHidden = bgRowHiddenSet();
-        localHidden.add(String(key));
-        bgRowHiddenSave(localHidden);
-        renderBgAgentDropdown();
-      };
-      // 人工取消确认批（作者令 2026-11-28「含面板快捷入口」）：运行中行的删除 =
-      // 停止 + 移出面板，所以它是**人取消后台智能体**的一条入口——先出确认弹窗；
-      // 确认后才移行 + 发帧。Esc/返回/关闭 = 什么都没发生（行留着、零帧）。
-      // 非运行行没有取消动作。bg-lifecycle 批 C1（2026-12-01 作者裁定「× 真删」）：
-      // 非运行行 × 先走服务端剪行（POST /api/delegates/remove-task——台账剪行 +
-      // removed 墓碑外推，所有设备同步消失）。行键轴：store 子行 = taskId（与服务端
-      // findByTaskId 同轴）；合并 live 行 = sessionId（台账本无行 ⇒ 幂等 removed=false，
-      // 落本地隐藏兜底）。ok（含幂等）⇒ 本地隐藏兜住即时视觉；404/405 = 老引擎端点
-      // 未部署 ⇒ 降级回既有本地隐藏语义；其它失败 = 行留着（A1/A2 裁定：失败路径
-      // 零新增通知腿，不弹 toast——下一帧照旧可再点）。
-      if (btn.getAttribute('data-bg-row-stop') !== '1') {
-        removeBgTask(key)
-          .then((r) => {
-            if (!r) return;
-            if (r.state === 'ok') hideRow();
-            else if (r.state === 'http' && (r.status === 404 || r.status === 405)) hideRow();
-            // 其它 http / network：行留着——不发明第二套反馈面。
-          })
-          .catch(() => {});
-        return;
-      }
-      const rowEl = btn.closest('.bg-task-row');
-      const nameEl = rowEl ? rowEl.querySelector('.bg-task-name') : null;
-      // 失败关闭（续验 #3297）：确认窗打不开 ⇒ 零取消 + 可见提示，且**行留着**——
-      // 行被移走却还在跑，比一行没动的假象更难查。
-      let unavailable = false;
-      const asked = confirmStopSession({
-        sessionId: key,
-        name: nameEl ? nameEl.textContent : '',
-        onConfirmed: hideRow,
-        onUnavailable: () => { unavailable = true; },
-      });
-      // 目标已终结/消失 ⇒ 闸无害退出（不弹窗、不发帧）：删除照旧生效——
-      // 行已无活可停，不能让这一下点了没反应。确认窗打不开是不一样的情形（行要留）。
-      if (!asked && !unavailable) hideRow();
-    });
-  });
+  reconcileBgList(listEl, htmlParts.join(''));
+  ensureBgListDelegation(listEl);
   // 行集收敛批（2026-11-02 第二律）：模型单点把「本帧渲染的本地行数」写进列表
   // 属性（data-bg-row-total），与头部计数同源同值——回归可机械核对「签 vs 行集」。
-  // data-bg-row-total = 行集长度（model.total，名实相符：行总数）；
-  // data-bg-running-count = running 数（头部计数 / 智能体签的同源读数）。
-  // 行级生命周期批（2026-11-26）：total 已是**摘掉正常完成行与用户删除行之后**的行集
-  // 长度（prune 在模型单点完成）⇒ 完成行消失与头部计数同步，不需要第二套账。
   listEl.setAttribute('data-bg-row-total', String(model.total));
   listEl.setAttribute('data-bg-running-count', String(runningCount));
   listEl.setAttribute('data-bg-active-count', String(model.activeCount));
-  // ui-status-redesign：statusIcon() 兜底占位（<i data-lucide>）在此升级为真图标
-  // （vendor lib 已就绪时上面已是内联 SVG，此调用零替换、幂等）。
   createIconsIn(listEl);
 
-  // Wire click handlers for sub-agent rows
-  listEl.querySelectorAll('[data-node-session-id]').forEach(row => {
-    row.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const rawSessionId = row.getAttribute('data-node-session-id');
-      // Flow 会话可见性批：作用域桶链行不在主桶——chainBySid 兜底解析（主桶命中
-      // 优先，零行为差）。
-      const info = bgAgents[row.getAttribute('data-bg-key')] || chainBySid.get(rawSessionId.replace(/^team-/, ''));
-      if (info && rawSessionId) {
-        // Capture the dropdown BEFORE opening the popup — openStepPopup
-        // switches activeView to the popup view whose fakeDom has no dropdown.
-        // 后台合并批（2026-10-23 ⑥）：行所在面 = 合并载体 #bg-dropdown。
-        const dropdown = activeView.dom.bgDropdownEl;
-        // team-<sid> wraps the agent's bare session id (its ui.json key) —
-        // strip it, matching how the retired Team panel used to open these
-        // popups; live team-agent events keep flowing into the same view.
-        const sessionId = rawSessionId.replace(/^team-/, '');
-        // 面板命名批（2026-10-31 ② · 作者锚点）：弹窗头名 = 行首已解析显示名
-        // （短名在场 = 短名；否则 = 标题/摘要首行）——不再把执行器 def 名
-        // （「nebflow」）顶在弹窗头。
-        const rowNameEl = row.querySelector('.bg-task-name');
-        const rowName = rowNameEl ? rowNameEl.textContent : '';
-        if (isBgAgentId(rawSessionId)) {
-          // delegate-*/subtask-* → bg-agent popup (ephemeral sessions,
-          // live-rendered; history only persists at completion).
-          openBgAgentPopup(rawSessionId, rowName || info.name, info.task);
-        } else {
-          // dag-*/bare sid → flow popup — the SAME entry the Flow/Team panel
-          // uses, so live events flow into one shared view instead of
-          // building a duplicate hidden view per popup module.
-          openFlowStepPopup(row.getAttribute('data-bg-key'), rowName || info.name, info.name, '', sessionId);
-        }
-        // Close the dropdown
-        if (dropdown) dropdown.classList.add('hidden');
-      }
-    });
-  });
-
-  // name/address 批（2026-11-05）：地址 chip 点击 = 复制**完整**地址（视觉可截断，
-  // 复制绝不截断——data-bg-copy 是全文）。停冒泡：行体点击仍是开详情；复制成功给
-  // 一瞬 is-copied 着色（不弹 toast——复制是最轻的动作，反馈不该打断）。
-  listEl.querySelectorAll('[data-bg-copy]').forEach(chip => {
-    chip.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const full = chip.getAttribute('data-bg-copy') || '';
-      if (!full) return;
-      try {
-        const p = navigator.clipboard && navigator.clipboard.writeText(full);
-        if (p && p.catch) p.catch(() => {});
-      } catch (_) { /* 老引擎/无权限：粘不到剪贴板也不报错，chip 文本仍可手选 */ }
-      chip.classList.add('is-copied');
-      setTimeout(() => chip.classList.remove('is-copied'), 1200);
-    });
-  });
-
-  // 面板层级批（2026-10-31 ①）：caret 点击 = 收起/展开**整棵子树**（停冒泡——行体
-  // 点击开详情的语义不变）；偏好落 bgCollapseSet（行定位键 → localStorage 持久表，
-  // 重渲染与刷新后都保持——层级缩进批 2026-11-05 腿②改口径）。
-  listEl.querySelectorAll('[data-bg-caret]').forEach(caret => {
-    caret.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const caretKey = caret.getAttribute('data-bg-caret');
-      if (!caretKey) return;
-      const restoreFocus = document.activeElement === caret;
-      bgCollapseSet(caretKey, !caret.classList.contains('is-collapsed'));
-      renderBgAgentDropdown();
-      if (restoreFocus) {
-        const replacement = [...listEl.querySelectorAll('[data-bg-caret]')]
-          .find(el => el.getAttribute('data-bg-caret') === caretKey);
-        if (replacement) replacement.focus();
-      }
-    });
-  });
-
-  // 错误冻结批（2026-11-01）：冻结行的「唤醒」按钮 = 显式唤醒动作（WS
-  // `delegateWake`）。停冒泡（不触发行体开详情）；后端回 `delegateWakeResult`
-  // 由 main.js 收口（成功撤冻结标记，失败保留 + toast）。
-  listEl.querySelectorAll('[data-bg-wake]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const sid = btn.getAttribute('data-bg-wake');
-      if (!sid) return;
-      btn.disabled = true;
-      sendWs({ type: 'delegateWake', sessionId: sid });
-    });
-  });
-
-  // 模型粒度批（作者令 2026-11-06 20:36）：手动恢复两档的接线——
-  //   · 逐个：待恢复行 chip（`data-bg-restore` = taskId）→ POST /api/delegates/restore
-  //     body {taskId}（同 id 续原转录；资格闸/墓碑/预算照守）；
-  //   · 一键全部：头部按钮（`data-bg-restore-all`）→ POST /api/delegates/restore-all。
-  // 后端零通知（作者令「不自动恢复…我们只需要把状态保存做好」）：结果只回本响应
-  // （toast），面板行状态随 revive 自身与下一次快照翻新。停冒泡：行体点击仍是开详情。
-  listEl.querySelectorAll('[data-bg-restore]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const taskId = btn.getAttribute('data-bg-restore');
-      if (!taskId) return;
-      btn.disabled = true;
-      restoreDelegate(taskId).then((r) => {
-        // 行级圆钮批：恢复是删除的反向决定——成功即解除该行的本地隐藏（若被删过）。
-        if (r && r.state === 'ok') {
-          bgRowHiddenForget(taskId);
-          clearBgTerminalGrace(taskId);
-        }
-        import('../modal.js').then((m) => {
-          if (r && r.state === 'ok') m.showToast(t('delegate.restoreDone', { count: 1 }));
-          else m.showToast(t('delegate.restoreFailed', { error: String((r && r.data && r.data.error) || (r && r.status) || 'network') }), 'error');
-        }).catch(() => {});
-        renderBgAgentDropdown();
-      }).catch(() => {});
-    });
-  });
-  // BU 支2（设计稿 §二）：围观钮 = 人点即显式意图——索票（一次一票 120s 只驻内存），
-  // 有几个窗口就开几页，默认聚焦正在接管或有待处理请求的那一页。
-  listEl.querySelectorAll('[data-bg-watch]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      // 灰态（引擎快照 browserWatch.session=false）不再是死按钮（作者令 2026-12-06：
-      // 讨厌静默失败，灰了必须给解释；触屏不渲染 title）：点击即弹**带理由**的可见
-      // 提示，并且**不发索票帧**（引擎此刻也只会回一句拒绝——省一趟往返，也避免同一
-      // 事实两处播报）。文案零新增：主体走既有 subagents.watchTicketError（『围观未
-      // 开启：{error}』），{error} 取该钮渲染时已定的 tip（灰态恒为 subagents.watchTipIdle
-      // 『暂无活跃浏览器会话』）——「原因」与 tooltip 同源，前端不另立第二套说法。
-      if (btn.getAttribute('aria-disabled') === 'true') {
-        const reason = btn.getAttribute('aria-label') || t('subagents.watchTipIdle');
-        import('../modal.js')
-          .then((m) => m.showToast(t('subagents.watchTicketError', { error: reason }), 'error'))
-          .catch(() => {});
-        return;
-      }
-      const sid = btn.getAttribute('data-bg-watch');
-      if (!sid) return;
-      const bw = findAgentWatch(sid);
-      const windows = Array.isArray(bw && bw.windows) ? bw.windows : [];
-      if (windows.length > 0) {
-        const focusWin = windows.find(w => w.takingOver) || windows.find(w => w.pendingRequest) || windows[0];
-        const fs = String((focusWin && focusWin.session) || '').trim();
-        const ft = String((focusWin && focusWin.tabId) || '').trim();
-        const focusKey = (fs && ft) ? `browser-watch:${sid}:${fs}:${ft}` : (fs ? `browser-watch:${sid}:${fs}` : `browser-watch:${sid}`);
-        pendingWatchFocus.set(sid, { focusKey, remaining: windows.length });
-        for (const w of windows) {
-          sendWs({ type: 'browserWatchTicket', agentSessionId: sid, session: w.session, tabId: w.tabId });
-        }
-      } else {
-        pendingWatchFocus.delete(sid);
-        sendWs({ type: 'browserWatchTicket', agentSessionId: sid });
-      }
-    });
-  });
   const restoreAllBtn = headerEl ? headerEl.querySelector('[data-bg-restore-all]') : null;
   if (restoreAllBtn) {
     restoreAllBtn.addEventListener('click', () => {
@@ -3721,21 +3862,6 @@ export function renderBgAgentDropdown() {
     });
   }
   // 直出在**列表流首行**（listEl 在可见合并面板的收编子树内；ghost 头部挂点被合并
-  // 面板批滞留在 display:none 容器，见 countModelUnavailableFrozen 注）。锚不变
-  // （data-bg-wake-all → WS delegateWakeAll）；e.stopPropagation 与行内唤醒钮同款
-  //（防误触行体点击语义），disabled 防连点，按钮随下一轮列表重渲重建。
-  const wakeAllBtn = listEl ? listEl.querySelector('[data-bg-wake-all]') : null;
-  if (wakeAllBtn) {
-    wakeAllBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      wakeAllBtn.disabled = true;
-      sendWs({ type: 'delegateWakeAll' });
-    });
-  }
-
-  // delegate-ui 批（C2/R5）：store 子条目行（不在注册表的终态子）点击 = 同一套详情
-  // 承载（bgAgentPopup 历史恢复）；agentflow flow 行点击 = S10 per-task 链视图
-  // （flow 节点详情 = 卡面即详情，零新增弹层）。
   const storeChildBySid = new Map();
   for (const g of groups) {
     for (const c of g.children) {
@@ -3747,33 +3873,7 @@ export function renderBgAgentDropdown() {
       storeChildBySid.set(String(row.storeChild.taskId), row.storeChild);
     }
   }
-  listEl.querySelectorAll('[data-child-session]').forEach(row => {
-    row.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const sid = row.getAttribute('data-child-session');
-      const c = sid ? storeChildBySid.get(sid) : null;
-      if (c) {
-        const dropdown = activeView.dom.bgDropdownEl;
-        // 面板命名批（2026-10-31 ②）：弹窗头名 = 行首已解析显示名（store 子行 =
-        // 摘要首行），不再泛名「subagent」顶上头。
-        const rowNameEl = row.querySelector('.bg-task-name');
-        openBgAgentPopup(sid, rowNameEl ? rowNameEl.textContent : (String(c.agentName || '') || sid), String(c.description || c.prompt || ''));
-        if (dropdown) dropdown.classList.add('hidden');
-      }
-    });
-  });
-  listEl.querySelectorAll('[data-flow-delegate-key]').forEach(row => {
-    row.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const key = row.getAttribute('data-flow-delegate-key');
-      if (!key) return;
-      const dropdown = activeView.dom.bgDropdownEl;
-      import('../delegateChainView.js').then(({ openDelegateChainTask }) => {
-        openDelegateChainTask(key, {});
-      }).catch(() => {});
-      if (dropdown) dropdown.classList.add('hidden');
-    });
-  });
+  listEl.__bgCtx = { bgAgents, chainBySid, storeChildBySid };
 
   // Keyboard (spec §7 / APG listbox): Enter/Space opens the row's popup,
   // ArrowUp/ArrowDown move between rows. Property assignment — idempotent
@@ -3818,15 +3918,7 @@ export function fetchActiveAgentsOnOpen() {
   refreshScopedTasks();
 }
 
-// 面板行信息补全批（2026-12-05）：注册行镜像刷新完成 = 行徽标数据源（项目/执行器/
-// 批次短名）变了 ⇒ 重渲一轮。与 delegateChainView / taskList 同一条既有事件（provider
-// 刷新完成广播；帧只当触发器，行数据仍走同步读口）。面板未开时 renderBgAgentDropdown
-// 自行早退，零成本。
-if (typeof window !== 'undefined') {
-  window.addEventListener(EVENTS.DELEGATE_CHAIN_MIRROR_UPDATED, () => {
-    renderBgAgentDropdown();
-  });
-}
+// 重复无防抖监听已删除：统一由下方 MIRROR_REFRESH_DEBOUNCE_MS 尾沿防抖监听器触发重算。
 
 // Sub-agents panel (2026-08-25): any activity on a stuck entry clears the
 // stuck flag — the row falls back to its live state on the next render.

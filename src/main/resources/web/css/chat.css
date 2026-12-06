@@ -640,6 +640,7 @@
   gap: var(--ds-space-2);
   flex-wrap: nowrap;
   min-width: 0;
+  min-height: 16px;
 }
 /* L3 里的动作件（↳ 工具 / 空闲 N 分钟 / 等待合并轮 / 冻结或卡死原因）：
    ① 不再自带顶部间距（L3 本身就是那一行）；
@@ -1111,10 +1112,12 @@
 .bg-row-actions {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   align-self: center;
   gap: var(--ds-space-1);
   margin-left: var(--ds-space-2);
   flex: 0 0 auto;
+  min-width: 52px;
 }
 /* ═══ 统一图标钮族（.nf-ic-btn / .nf-ic-labeled）· 全站单一发点 ═══════════════
    作者令（2026-11-26 18:40，网页控制台，逐字）：「为什么重置按钮有些不统一」。
@@ -1224,7 +1227,9 @@
   /* 手机触控档：28px 圆钮（行高仍由既有三行结构决定，行不因按钮增高而换行）。 */
   .nf-ic-btn,
   .bg-row-btn { width: 28px; height: 28px; min-width: 28px; }
+  .bg-row-actions { min-width: 60px; }
 }
+.bg-task-line3-placeholder { margin-top: var(--ds-space-half); min-height: 16px; height: 16px; pointer-events: none; user-select: none; }
 /* Mail 续传地址 chip（AgentControl name/address 批 2026-11-05 · 作者令「工具返回
    name 与地址，方便投递」的面板面）：chip 族同一形态（值全走 --ds-* 槽，与
    .bg-task-kind 族同源，不做第二套材质）；差异只在两处真实需要：
