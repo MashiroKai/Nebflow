@@ -138,18 +138,20 @@ const t2 = await page.evaluate(async () => {
 ok('② 闩内 401 连爆不重演（3 连击派发零增量）', t2.latched === 1, `auth=${t2.latched}`);
 ok('② fm-auth-resolved 复位后下一段失效照常首派', t2.afterResolve === 2, `auth=${t2.afterResolve}`);
 
-// ── ③ 联系人失效块：关卡（已无卡可关）→ 开面板 → 展开「新的朋友」⇒ 文案两处 + 零动作键 ──
+// ── ③ 联系人失效块：关卡（已无卡可关）→ 开面板 → 展开「新的朋友」⇒ 文案两处 + 每块一枚重登键 ──
 await page.click('#contacts-btn');
 await page.waitForSelector('[data-fm-list-error="auth"]', { timeout: 10000 });
 await page.click('.fm-nf-entry');
 await page.waitForSelector('[data-fm-req-error="auth"]', { timeout: 10000 });
 const t3 = await page.evaluate(() => ({
   textBlocks: document.querySelectorAll('#fm-contacts-body [data-fm-list-error="auth"], #fm-contacts-body [data-fm-req-error="auth"]').length,
-  loginBtns: document.querySelectorAll('#fm-contacts-body .fm-login-btn').length,
+  reloginBtns: document.querySelectorAll('#fm-contacts-body .fm-auth-relogin').length,
   retryBtns: [...document.querySelectorAll('#fm-contacts-body button')].filter(b => b.textContent.trim() === '重试').length,
 }));
 ok('③ 失效文案两区仍可见（好友列表区 + 请求区）', t3.textBlocks === 2, `blocks=${t3.textBlocks}`);
-ok('③ 「重新登录」键零残留（批 A：跳转走全局链，App 内无键）', t3.loginBtns === 0, `btns=${t3.loginBtns}`);
+// 报障批 2026-12-06 改判：批 A 的「App 内无登录键」把失效面做成了零动作死字（作者手机端
+// 实报「看不了自己的好友和 bot」）⇒ 失效块必须有**可点**重登键，且每块一枚（不重复挂载）。
+ok('③ 失效块各有且仅有一枚「重新登录」键（每块一枚，单例不重复）', t3.reloginBtns === t3.textBlocks && t3.reloginBtns === 2, `btns=${t3.reloginBtns} blocks=${t3.textBlocks}`);
 ok('③ auth 态不给「重试」（重拉对已死会话无意义）', t3.retryBtns === 0, `retry=${t3.retryBtns}`);
 
 // ── ④ 控制台零登录发起面：整轮失效风暴后 auth/start 调用数必须为零 ──

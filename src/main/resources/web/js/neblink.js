@@ -36,6 +36,14 @@ let neblinkState = {
   // User login state: true when a NebLink device credential exists and
   // NebLink is enabled (reported by the backend).
   loggedIn: false,
+  // 失效态（作者报障批 2026-12-06：「手机端没有好友/bot，控制台说登录已失效」）。
+  // **与 `loggedIn === false` 不是一回事**：后者是服务端 2xx 明确答「没有登录」，
+  // 前者是**鉴权被判失效**——`/api/neblink/status` 自己吃 401/403（引擎
+  // `{"error":"Unauthorized"}`+`X-Nf-Reason`，或 relay ingress 门
+  // `{"error":"Missing token"}` 无 reason 头 = 请求根本没到引擎，
+  // PerceptionRoutesAuthGateSpec 已把两种 403 分形钉成结构事实）。
+  // 两个状态页必须给不同文案 + 可点重登（「空/未登录/失效」三态不得共用一句话）。
+  authExpired: false,
   // ①opt-A3（方案 §2.1）：relay 隧道状态进 state，供「降级增量回补」判据消费
   // （`relay.available === true` 才算通道可用）。形状 = /api/neblink/status 的
   // `relay` 对象原文 {available, authRejected, lastRejectedStatusCode,
@@ -230,12 +238,20 @@ export async function fetchNeblinkStatus() {
       // 「坏」持续存在却不可见）。现在：留可见痕迹（降级读数进 state）+ 一条归因 console。
       // 刻意**不**改写 `loggedIn`：拿不到权威读数时不猜，降级提示由渲染面承担。
       neblinkState.statusDegraded = { status: resp.status };
+      // 失效态判据（报障批 2026-12-06）：401/403 = 鉴权被判失效（两道门同族：
+      // 引擎 withAuth 拒 = 403「Unauthorized」+X-Nf-Reason；relay ingress 门拒 =
+      // 403「Missing token」无 reason 头，隧道之前就断，引擎零痕）。这不是
+      // 「没有登录」——它是「曾经登录过、现在被判死」⇒ 两页要出**失效**文案 +
+      // 可点重登，而不是「登录 stand 账号后使用……」。5xx/网络错不置该位
+      // （服务坏 ≠ 会话死，仍按降级处理，不误导用户去重登）。
+      if (resp.status === 401 || resp.status === 403) neblinkState.authExpired = true;
       console.warn('[neblink] status poll failed', { status: resp.status });
       notifyStatusSubscribers();
       return;
     }
     const data = await resp.json();
     neblinkState.statusDegraded = null;
+    neblinkState.authExpired = false;
     // C3（登录架构批 2026-12-02）：未登录读数且**非隔离**实例 ⇒ 跳官网个人主页
     // （作者口径：控制台零登录 UI，入口只有官网 —— 未登录即 bug 的自愈出口）。
     // 判据在 officialSite.js 单点（只认显式 `enrollIsolated === false`：旧网关 /
