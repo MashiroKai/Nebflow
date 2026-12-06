@@ -360,6 +360,9 @@ function renderReminderPanel() {
     autoTaskMount = mountAutoTaskPanel(body, {
       isMobile: mobileLayerOn(),
       showHeader: false,
+      // 左上角件（关闭）由本面属主给出口：面板开合状态与持久化只在本模块
+      // （closePanel 是唯一写口），组件侧不直查 #reminder-panel 之外的节点。
+      onClose: () => closePanel(),
       onCountChange: (running) => {
         const countEl = $('#reminder-panel .reminder-panel-count');
         if (countEl) countEl.textContent = running > 0 ? String(running) : '';

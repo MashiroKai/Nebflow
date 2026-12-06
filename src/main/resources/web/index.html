@@ -155,6 +155,12 @@
        --mfs-* / --mtap-* tokens; this sheet only derives from them, never
        redefines them). -->
   <link rel="stylesheet" href="css/mobile-todo-apple.css">
+  <!-- 四角悬浮 chrome 标准（corner-chrome v1，几何/让位契约层）。标准正文 =
+       <dataRoot>/projects/stand/.stand/docs/canvas四角悬浮布局标准__*。只含定位
+       与让位令牌（--cc-*，全部由 --ds-space-* / --cv-size-circle / --band-d
+       派生），材质/尺寸仍归 glass.css 的 .g2-fab 基准类。置于各面文件之前 ⇒
+       消费面可以按同一套令牌覆写落位。 -->
+  <link rel="stylesheet" href="css/cornerChrome.css">
   <link rel="stylesheet" href="css/todo-v2.css">
   <link rel="stylesheet" href="css/mobileSearchFlat.css">
   <!-- 时间滚轮选择器（time-wheel-picker 实施批 2026-11-03，作者令 22:16「把它补回来」

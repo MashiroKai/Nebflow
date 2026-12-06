@@ -339,6 +339,16 @@
   gap: 8px;
 }
 
+/* 首让位（标准 §4.2「内容起始位置」）：本面的头带是**流内**带 ⇒ 让位机制 =
+   带高取标准角带上限 --cc-safe-top，标题/计数按角槽内距侧移。于是角件只活在带
+   内、内容主体从带下缘起笔，静止态与滚动态都不与角件相交（判据见
+   tests/corner-chrome-autotask.spec.mjs C2/C3）。 */
+#reminder-panel .reminder-panel-header {
+  min-height: var(--cc-safe-top);
+  padding-inline: calc(var(--cc-corner-inset) + var(--cc-corner-size) + var(--cc-corner-gap)) var(--ds-space-3);
+  align-items: center;
+}
+
 /* ── 自动任务独立面板（.v2-shell / #reminder-panel） ──────────────────────── */
 #reminder-panel .reminder-panel-body {
   padding: 0;
@@ -354,17 +364,27 @@
 }
 
 #reminder-panel .v2-auto-scroll {
-  /* Positioning review: the task FAB's content anchor is this scrollport. */
-  position: relative;
-  padding: 10px 14px 18px;
+  /* 尾让位（标准 §4.3「内容结束位置」）：值 = 面根上实测发布的
+     --cc-bottom-clearance（js/cornerChrome.js#syncCornerClearance 只有一个来源），
+     滚到底时末条停在角件带之上、再上滑也滑不动；角件缺席 ⇒ 0，零多余留白。
+     改前这里写死 84px / 手机档 --mpage-fab-clearance，两档都与真钮带对不上
+     （标准 §5 取证表逐条给了改前读数）。 */
+  padding: 10px 14px var(--cc-bottom-clearance);
+  scroll-padding-bottom: var(--cc-bottom-clearance);
 }
 
-/* Positioning review: create actions are intentionally anchored to content or page
- * bounds: todo-create-fab sits in the active list scrollport; auto-task-fab and
- * td-list-fab use fixed page coordinates with mobile dock clearance tokens. */
+/* 自动任务面的角件几何：尺寸/落位从标准令牌派生（改前 = 48px 字面量 + 视口
+   fixed 定位，那颗钮脱面飘到视口右下角、压在输入条上）。共享 FAB 自带的
+   --td-fab-size/--td-fab-inset 在这里被标准角槽接管：右/底边分别取角槽内距与
+   底带尺（手机档 = --mpage-fab-clearance，桌面档 = 角槽内距）。 */
+#reminder-panel .auto-task-fab {
+  --td-fab-size: var(--cc-corner-size);
+  right: var(--cc-corner-inset);
+  bottom: var(--cc-corner-bottom);
+}
+
 /* Apple Reminders create FAB: one shared button, anchored to its scroll content. */
-.td-scroll,
-#reminder-panel .v2-auto-scroll { --td-fab-size: var(--mtap-lg, 48px); --td-fab-inset: var(--ds-space-4, 16px); }
+.td-scroll { --td-fab-size: var(--mtap-lg, 48px); --td-fab-inset: var(--ds-space-4, 16px); }
 .tfl-list-wrap { --td-fab-size: 48px; --td-fab-inset: 16px; position: relative; }
 .todo-create-fab {
   position: absolute;
@@ -387,13 +407,11 @@
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
-#reminder-panel .auto-task-fab { position: fixed; right: 24px; bottom: 24px; }
-#reminder-panel .v2-auto-scroll { --td-fab-inset: 16px; }
-#reminder-panel .auto-task-fab { width: 48px; height: 48px; }
 .td-list-fab { width: 48px; height: 48px; }
-body.mobile-layer #reminder-panel .auto-task-fab { position: fixed; right: 16px; bottom: var(--mpage-fab-clearance); }
 body.mobile-layer .v2-auto-shell.is-mobile { position: relative; }
-body.mobile-layer .v2-auto-shell.is-mobile .auto-task-fab { position: fixed; }
+/* 面板头「+」退场（与手机档同一条纪律：「不留两个入口」——主操作唯一落点 =
+   右下角件）。桌面改前这里与视口角标并存 = 同一动作两个入口。 */
+#reminder-panel .reminder-create-btn { display: none; }
 body.mobile-layer #reminder-panel .reminder-create-btn { display: none; }
 .td-scroll:has(.todo-create-fab) { padding-bottom: 80px; }
 .tfl-fab-add.capsule-todo-fab { width: var(--tfl-fab-size); height: var(--tfl-fab-size); z-index: 2; }
@@ -401,17 +419,11 @@ body.mobile-layer #reminder-panel .reminder-create-btn { display: none; }
 .tfl-fab-add.capsule-todo-fab svg { width: 22px; height: 22px; }
 .tfl-fab-add.capsule-todo-fab:not(.g2-fab) { pointer-events: auto; }
 .td-list-fab { position: fixed; right: 24px; bottom: 24px; }
-#reminder-panel .v2-auto-scroll.has-fab { padding-bottom: 84px; }
 body.mobile-layer .td-list-fab {
   right: 16px;
   bottom: var(--mpage-fab-clearance, 70px);
 }
 body.mobile-layer .td-scroll:has(.td-list-fab) { padding-bottom: 132px; }
-body.mobile-layer #reminder-panel .auto-task-fab {
-  right: 16px;
-  bottom: var(--mpage-fab-clearance, 70px);
-}
-body.mobile-layer #reminder-panel .v2-auto-scroll.has-fab { padding-bottom: var(--mpage-fab-clearance); }
 @media (prefers-reduced-motion: reduce) {
   .todo-create-fab, .ta-home-create-fab, .ta-list-fab, .tfl-fab-add { transition-duration: 0.01ms !important; }
 }
@@ -434,9 +446,10 @@ body.mobile-layer .td-shell:has(.td-list-fab) .td-scroll {
 body.mobile-layer .td-shell:has(.td-list-fab) { min-height: 100%; height: 100%; }
 body.mobile-layer .td-scroll:has(.td-list-fab) { padding-bottom: var(--mpage-fab-clearance); }
 body.mobile-layer .v2-auto-shell.is-mobile .v2-auto-scroll {
-  --td-fab-inset: var(--mpage-fab-inset);
-  --td-fab-size: var(--mtap-lg);
-  padding: 10px 14px var(--mpage-fab-clearance);
+  --td-fab-inset: var(--cc-corner-inset);
+  --td-fab-size: var(--cc-corner-size);
+  padding: 10px 14px var(--cc-bottom-clearance);
+  scroll-padding-bottom: var(--cc-bottom-clearance);
 }
 body.mobile-layer .mobile-page[data-page="reminder"] #reminder-panel {
   width: 100%;
@@ -674,6 +687,9 @@ body.mobile-layer .v2-scroll {
   color: var(--color-text-muted);
   font-size: 12px;
   font-weight: 600;
+  /* 统一按钮面批（button-style-unify G-U2）：计数胶囊是静止实底面，阴影走
+     共享令牌 var(--btn-shadow)，不自写字面量。 */
+  box-shadow: var(--btn-shadow);
 }
 
 .v2-seg-wrap {
@@ -822,6 +838,9 @@ body.mobile-layer .v2-scroll {
   inset: 0;
   z-index: 20;
   background: color-mix(in srgb, var(--color-bg) 55%, transparent);
+  /* 全面圆角批（round-corners G1）：铺满面内的背衬层不吃方角 —— 圆角跟随
+     宿主面（inherit = 宿主盒的圆角令牌值，不新造第二把尺）。 */
+  border-radius: inherit;
   display: flex;
   align-items: center;
   justify-content: center;
