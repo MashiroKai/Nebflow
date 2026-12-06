@@ -407,6 +407,38 @@ class RemoteExecutor(
     }
 
   /**
+   * 远端设备只读 git-graph 代理（fix/remote-git-graph-20261206）：
+   * 经 [[executeViaBestPath]]（P2P 优先 / Relay 兜底）向对端下发 `GitGraph` 动作，
+   * 对端经 `EgressWhitelist` 白名单闸与 `GitGraph.ReadOnlySubcommands` 采集后回传原形 JSON。
+   */
+  def gitGraphOnPeer(
+    peer: PeerInfo,
+    project: String,
+    workspace: String,
+    limit: Int,
+    lanes: Int,
+    heatDays: Int
+  ): IO[Either[String, Json]] =
+    executeViaBestPath(
+      peer,
+      "GitGraph",
+      JsonObject(
+        "project" -> project.asJson,
+        "workspace" -> workspace.asJson,
+        "limit" -> limit.asJson,
+        "lanes" -> lanes.asJson,
+        "heatDays" -> heatDays.asJson
+      ),
+      RemoteExecutor.GitGraphTimeout,
+      "",
+      kind = "git-graph"
+    ).map {
+      case Left(err) => Left(err.message)
+      case Right(out) =>
+        decode[Json](out).left.map(e => s"invalid git-graph json from peer: ${e.getMessage}")
+    }
+
+  /**
    * The relay client ACTUALLY in use, resolved per dispatch (F1 sweep of the
    * 2026-09-10 隧道鉴权自愈批).
    *
@@ -2970,6 +3002,9 @@ object RemoteExecutor:
    * （explorer/open/xdg-open 都是毫秒级返回），独立短档，不消费 Bash 的长档。
    */
   val RevealTimeout: FiniteDuration = 20.seconds
+
+  /** `GitGraph` 只读远端采集动作往返等待上限（fix/remote-git-graph-20261206）。 */
+  val GitGraphTimeout: FiniteDuration = 30.seconds
 
   /**
    * 本侧生命周期旗标摘除（下发对端前）：`run_in_background`（execute 分流已消费）

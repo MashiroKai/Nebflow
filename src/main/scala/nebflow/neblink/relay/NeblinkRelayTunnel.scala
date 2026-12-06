@@ -1213,6 +1213,11 @@ final class NeblinkRelayTunnel(
             case Right(json) => (json.noSpaces, "")
             case Left(err) => ("", err)
           }
+        case "GitGraph" =>
+          nebflow.neblink.misc.GitGraphAction.handle(params).map {
+            case Right(json) => (json.noSpaces, "")
+            case Left(err) => ("", err)
+          }
         case "Notify" =>
           val payload = params("payload").getOrElse(Json.Null)
           // P6 诊断探针（delegate 断点追查，腿3 定案后）②分发层：relay_request 的
