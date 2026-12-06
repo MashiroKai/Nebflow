@@ -2912,139 +2912,22 @@ function syncDockActive() {
   }
 }
 
-// ═══════════════════════════════════════════════════════════════════════
-// 手机端控制台顶栏入口（作者报障 2026-12-06 08:3x 逐字：「联系人 好友 项目
-// 后台智能体 是不是还是对手机端隐藏了 反正我现在在手机端看不到 要启用」）
-// ───────────────────────────────────────────────────────────────────────
-// 取证（改前树实测，读数见 tests/mobile-topbar-entries.spec.mjs 的改前红）：
-//   · 桌面放这四颗入口的地方在手机层**整块退场** —— 活动条 #activity-bar
-//     （#contacts-btn / #projects-btn）与 #header 右簇（#bgagent-indicator）
-//     都被 `body.mobile-layer …{display:none!important}` 摘掉；
-//   · 手机层原有的替代入口也不全：项目 / 后台智能体在工作台的行由设备分级档
-//     `html.nf-tier-mobile [data-hub-page='projects'|'background']`
-//     （css/split.css:4773/4777）整行隐藏 ⇒ 手机端**零可达入口**。
-// 处置：不动桌面结构、不动分级档、**不新建 DOM** —— 四颗入口的节点静态存在
-// index.html 的「顶栏正下方」既有槽位 #top-overlays（待办胶囊同带；bandBottom()
-// 读该带实测盒驱动 #chat 顶让位），手机层由 CSS 立起、桌面恒 display:none。
-// 本模块只绑语义（标签/点击/失败反馈），激活与拆除都不改结构。
-// 目标面全部是 PAGES 注册表里**既有的**手机页，零新建面板：
-//   联系人 → contacts 页（dock 根）    好友 → messages 页（好友/群/设备会话面）
-//   项目   → projects 页（桌面 openProjectsTab 同一入口）
-//   后台智能体 → background 页（桌面 #bg-dropdown 收编同一入口；#bgagent-dropdown
-//   是恒 display:none 的幽灵面，合并面板见 bgMergedPanel.js 头注）
-/**
- * 四颗入口定义（顺序 = 作者报障口径；zh/en 只喂 aria-label/title 与失败提示，
- * 可见形态 = 图标圆钮，与顶缘任务/搜索双钮同一表达）。
- * @type {readonly {id: string, page: string, zh: string, en: string}[]}
- */
-const CONSOLE_ENTRY_DEFS = Object.freeze([
-  { id: 'contacts', page: 'contacts', zh: '联系人', en: 'Contacts' },
-  { id: 'friends', page: 'messages', zh: '好友', en: 'Friends' },
-  { id: 'projects', page: 'projects', zh: '项目', en: 'Projects' },
-  { id: 'bgagents', page: 'background', zh: '后台智能体', en: 'Background agents' },
-]);
-
-/** @type {HTMLElement|null} 入口行（静态节点；激活时取用，拆除时只松引用）。 */
-let entryRow = null;
-/** 入口打开自检上限（ms）：超时仍未上屏 ⇒ 可见失败反馈（不许静默失败）。 */
-const ENTRY_OPEN_TIMEOUT_MS = 1500;
-
-/** 目标页是否已上屏（.live = navController 在目标页成为栈顶时挂的标记）。 */
-function entryLive(pageId) {
-  return !!document.querySelector(`.mobile-page[data-page="${pageId}"].live`);
-}
-
-/**
- * 入口点了打不开的**可见**反馈：toast error 档（js/modal.js 的既有全局桥，
- * 手机层实测可弹 —— 与「群聊功能暂不可用」同一条 toast 通路）。桥缺席（模块
- * 未载的极端态）退回行内静态 role=status 文本位，绝不留静默失败。
- * @param {{id: string, zh: string, en: string}} def 入口定义
- * @param {string} [why] 附加原因（进 console，不进用户面）
- */
-function entryOpenFailed(def, why = '') {
-  const msg = tt(`打不开：${def.zh}`, `Cannot open ${def.en}`);
-  if (why) console.error('[mobile-layer] console entry open failed:', def.id, why);
-  if (typeof window.__showToast === 'function') {
-    window.__showToast(msg, 'error');
-    return;
-  }
-  const note = entryRow ? entryRow.querySelector('.mf-entry-note') : null;
-  if (!note) return;
-  note.textContent = msg;
-  note.hidden = false;
-}
-
-/**
- * 点入口：走既有导航单点 navigateTo（dock 根 → dockTo；详情 → pushPage），
- * 然后有界自检目标页是否真上屏 —— 打不开必出可见反馈。
- * @param {{id: string, page: string, zh: string, en: string}} def 入口定义
- */
-function openConsoleEntry(def) {
-  try {
-    navigateTo(def.page);
-  } catch (e) {
-    entryOpenFailed(def, String(e && e.message ? e.message : e));
-    return;
-  }
-  if (entryLive(def.page)) return;
-  const started = performance.now();
-  const tick = () => {
-    if (entryLive(def.page)) return;
-    if (performance.now() - started >= ENTRY_OPEN_TIMEOUT_MS) {
-      entryOpenFailed(def, `page "${def.page}" never went live`);
-      return;
-    }
-    requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
-}
-
-/** 入口行文案（语言切换与首绑共用这一处；节点静态在 index.html）。 */
-function paintConsoleEntryLabels() {
-  if (!entryRow) return;
-  entryRow.setAttribute('aria-label', tt('控制台入口', 'Console entries'));
-  for (const def of CONSOLE_ENTRY_DEFS) {
-    const btn = entryRow.querySelector(`[data-console-entry="${def.id}"]`);
-    if (!btn) continue;
-    const label = tt(def.zh, def.en);
-    btn.setAttribute('aria-label', label);
-    btn.title = label;
-  }
-}
-
-/**
- * 绑定手机层顶栏入口行（幂等：重复激活不叠监听）。落位/可见性归 CSS
- * （css/mobileLayer.css「控制台顶栏入口行」块：桌面 display:none、手机层 flex），
- * 行高归 #top-overlays 的既有让位链（bandBottom() 实测），此处零布局写入。
- * @returns {HTMLElement|null} 入口行
- */
-function wireConsoleEntries() {
-  const row = document.getElementById('mobile-console-entries');
-  if (!row) return null;
-  entryRow = row;
-  const onClick = (e) => {
-    const target = e.target instanceof Element ? e.target.closest('[data-console-entry]') : null;
-    if (!target || !row.contains(target)) return;
-    // 桌面面 outside-close 监听 document 冒泡（dock/hub 行同规）：入口键停冒泡。
-    e.stopPropagation();
-    const def = CONSOLE_ENTRY_DEFS.find((d) => d.id === target.dataset.consoleEntry);
-    if (!def) return;
-    const note = row.querySelector('.mf-entry-note');
-    if (note) note.hidden = true;
-    touchLayer();
-    logEvent('console-entry', { entry: def.id, page: def.page });
-    openConsoleEntry(def);
-  };
-  row.addEventListener('click', onClick);
-  const onLocale = () => paintConsoleEntryLabels();
-  window.addEventListener('locale-changed', onLocale);
-  paintConsoleEntryLabels();
-  unsubs.push(() => {
-    row.removeEventListener('click', onClick);
-    window.removeEventListener('locale-changed', onLocale);
-  });
-  return row;
-}
+// ── 入口归属裁定（2026-12-06，作者令「项目和后台智能体应该显示在工作台」）──
+// 上一批（24e123bbd）在顶带 #top-overlays 加过一排四入口（#mobile-console-entries
+// / CONSOLE_ENTRY_DEFS / wireConsoleEntries），本批**整排撤除**，四个目的地各回
+// 唯一的归属入口：
+//   消息 / 联系人 → 底 dock 根键（DOCK_ORDER 既有，本批不动）；
+//   项目 / 后台   → 工作台分组行（HUB_ROWS + buildHubRow，本批解除手机档整行隐藏，
+//                   见 css/split.css「P2 设备分级隐藏」块）。
+// 撤除理由（改前树实测，读数见 tests/mobile-console-entries.spec.mjs --tag before）：
+//   ① 消息/联系人 = 与底 dock **同一目的地两处入口**（作者令：同一目的地只留一处）；
+//   ② 顶带行实测**点不开** —— 它落在 #top-overlays 的 z-index:1 层，被
+//      #mobile-pages（z-index:156）整块压住：390×844 在联系人页对「好友」钮中心
+//      elementFromPoint 取回的是列表行的 SPAN.fm-nf-label，点击落到下层列表行上
+//      （实测：点「好友」停在联系人页 / 从消息页点「联系人」反而进了会话页）。
+//      像素能看到 ≠ 点得到 —— 修法不是补层级常量，而是把入口放回它本来就该在的
+//      工作台与 dock（那里没有叠层竞争），零自检/零失败反馈代码。
+// 目标面全部是 PAGES 注册表既有手机页，本轮零新建面板、零新增 DOM。
 
 // ── 画板事件 → canvas 页同步（canvas-open 拦截：桌面 openCanvas ⇒ 进页）─
 
@@ -3127,8 +3010,6 @@ export function activateNav() {
   (/** @type {any} */ (window)).__nfDeckProbeReset = () => { deckSnapBuilds = 0; deckSnapMaxMs = 0; deckSnapLastMs = 0; };
   ensureContainer();
   buildDock();
-  // 顶栏入口行（本批）：与 dock 同拍绑行为（节点静态在 index.html，本步不改结构）。
-  wireConsoleEntries();
   void syncFavoritesFromEngine();
   // Measure the shared top-control size, rather than its zero-height band.
   const topProbe = document.createElement('button');
@@ -3173,9 +3054,6 @@ export function activateNav() {
     if (chatAdopted) { try { chatAdopted.modal.remove(); } catch { /* ignore */ } chatAdopted = null; }
     if (dockEl) { dockEl.remove(); dockEl = null; }
     dockKeys.clear();
-    // 顶栏入口行：节点静态在 index.html（桌面恒 display:none），本层拆除只松
-    // 引用（监听由 unsubs 摘）—— 不摘节点，重挂时重新绑定。
-    entryRow = null;
     canvasUI = null;
     // 标签栏重做批：卡叠视图/小点手势句柄随页面树一并归零（重挂时重建，
     // 防旧节点引用悬挂 + stackOpen 卡在 true 导致新页首帧就开浮面）。

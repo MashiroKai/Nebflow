@@ -1,6 +1,11 @@
 {
- "_note": "改前树（feat/base 4076464f2，本批开工基线）桌面 1440×900 指纹 —— 手机端控制台四颗入口启用批的「桌面零变化」对照组。由 tests/mobile-topbar-entries.spec.mjs --tag before 在改前树上实测生成；12 个节点（四个桌面入口 + 活动条/顶栏/侧栏/顶带/#chat/输入区/dock）取值不得手改，节点集变更须重跑改前树。",
+ "source": "改前树 b212cce30（feat/base）1440×900 实测指纹，由 tests/mobile-console-entries.spec.mjs --tag before 采集；D-zero-change 的 CI 对照源。",
  "desktop": {
+  "mobileLayer": false,
+  "viewport": {
+   "w": 1440,
+   "h": 900
+  },
   "nodes": {
    "contacts": {
     "present": true,
@@ -124,6 +129,17 @@
    },
    "dock": {
     "present": false
+   }
+  },
+  "extra": {
+   "topEntryRow": {
+    "present": true,
+    "rect": {
+     "x": 0,
+     "y": 0,
+     "w": 0,
+     "h": 0
+    }
    }
   }
  }

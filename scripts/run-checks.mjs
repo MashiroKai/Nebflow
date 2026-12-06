@@ -97,15 +97,17 @@ export const CHECKS = [
   // 改前树红：M3（reserve 132 < 需 210）、S2 深浅两档（134 < 150.4）。
   { name: 'mobile-bottom-chrome-reserve', profiles: ['frontend'], timeoutMs: 420_000,
     argv: [process.execPath, 'tests/mobile-bottom-chrome-reserve.spec.mjs'] },
-  // 手机端控制台四颗入口（联系人/好友/项目/后台智能体）启用闸（作者报障 2026-12-06
-  // 08:3x「是不是还是对手机端隐藏了 … 要启用」）：390×844 深浅两档实测四颗入口在
-  // 视口内、尺寸 > 0、display 非 none，并逐个真鼠标点击后断言目标面 .live 出现；
-  // 桌面 1440×900 用同一脚本对改前树的 12 个节点 boundingBox/computed 指纹逐值比对
-  // （--compare-tag）。改前树红读数：17 FAIL / 6 PASS；改后：23 PASS / 0 FAIL。
-  // 桌面腿需要对照组文件（<out>/before.json），缺席时该条按红计 —— 这是有意的：
-  // 没有对照就没有「零变化」的证据。
-  { name: 'mobile-topbar-entries', profiles: ['frontend'], timeoutMs: 420_000,
-    argv: [process.execPath, 'tests/mobile-topbar-entries.spec.mjs', '--tag', 'after', '--compare-tag', 'before'] },
+  // 手机端「控制台入口归属」闸（作者令 2026-12-06 14:37「消息和联系人是加载不出
+  // 数据 项目和后台智能体应该显示在工作台」）：顶带那一排重复入口整排撤除、工作台
+  // 恢复「项目 / 后台智能体」两行。判据 = 390×844 深浅两档：①顶带旧行不再存在
+  // （改前树它在场且四颗全被 #mobile-pages 压住 ⇒ elementFromPoint 取回下层列表行）；
+  // ②工作台两行可见可点且点开有真实数据（项目卡数 > 0 / #bg-dropdown 行数 > 0）；
+  // ③消息/联系人走底 dock 根键点开有条目；④空态不白屏；⑤桌面 1440×900 与改前树
+  // 11 节点指纹逐值零差异。对照组 = tests/mobile-console-entries.desktop-baseline.json
+  // （仓内登记，CI 无 before.json 时走它）。
+  // 改前树（b212cce30）红读数：15 FAIL / 13 PASS；改后：28 PASS / 0 FAIL。
+  { name: 'mobile-console-entries', profiles: ['frontend'], timeoutMs: 420_000,
+    argv: [process.execPath, 'tests/mobile-console-entries.spec.mjs', '--tag', 'after', '--compare-tag', 'before'] },
   // 后台智能体对话弹窗「流末端让位」闸（同族第二报障 · 作者 2026-12-05 21:01「后台智能体
   // 对话窗口底部有一大段截断」实拍）：两条独立机制，一处修两处受益的是**测量源**
   // （js/mobile/bottomChrome.js），闸按面分别断言——①手机层净空必须跟悬浮终止钮的实测
