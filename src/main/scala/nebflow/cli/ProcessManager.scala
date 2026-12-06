@@ -8,7 +8,35 @@ import nebflow.shared.{InstanceScope, PathUtil}
 import scala.collection.mutable.ListBuffer
 
 object ProcessManager:
-  private def pidFile: os.Path = PathUtil.dataRoot / ".pid"
+  /**
+   * pid 台账 = **设备层**文件（账号数据隔离批 P5，2026-12-06）。
+   *
+   * 语义（本批钉死，勿再改回有效根）：一个设备根同一时刻只允许一个宿主进程，判据文件因此
+   * 必须与账号无关 —— 落在有效根时，A/B 两账号各有各的 `.pid`，两个进程各写各的台账、
+   * 互相看不见，单实例约束直接失效（这正是改前的形态）。落在 [[PathUtil.machineRoot]] 后：
+   *  - 平铺档（今日生产）machineRoot == dataRoot ⇒ 磁盘路径逐字节不变；
+   *  - 账号档 ⇒ 台账在机器层，切账号不丢、不双份，CLI 的探活口径与引擎的记账口径同源。
+   */
+  def pidPath: os.Path = PathUtil.machineRoot / ".pid"
+
+  private def pidFile: os.Path = pidPath
+
+  /**
+   * 单实例闸（P5 的可检验形式，I7）：设备根台账已被**另一个活进程**占着 ⇒ `Left`。
+   *
+   * 纯判定（`alive` 注入，spec 零真实信号）。放行三种情形：台账空 / 台账 pid 已退出 /
+   * 台账 pid 就是自己（幂等重启臂）。拒绝文案带稳定码 `DEVICE-ROOT-BUSY` + 占用者 pid +
+   * 设备根路径 —— 两个进程同时指向同一设备根时，第二个必须**显式报错退出**，不许两个都跑起来。
+   */
+  def claimDeviceInstance(selfPid: Long, alive: Long => Boolean): Either[String, Unit] =
+    readPid() match
+      case Some(other) if other != selfPid && alive(other) =>
+        Left(
+          s"DEVICE-ROOT-BUSY: this device root (${PathUtil.machineRoot}) is already served by pid $other; " +
+            s"refusing to start a second instance (one machine = one instance = one active account). " +
+            s"Run 'stand stop' first, or attach to the running instance."
+        )
+      case _ => Right(())
 
   def readPid(): Option[Long] =
     if os.exists(pidFile) then

@@ -4,7 +4,7 @@ import cats.effect.{ExitCode, IO}
 import io.circe.parser
 import io.circe.syntax.*
 import io.circe.Json
-import nebflow.core.root.{MigrationReport, RootLadder, RootLayer, RootLayout}
+import nebflow.core.root.{MigrationPlan, MigrationReport, RootLadder, RootLayer, RootLayout}
 import nebflow.neblink.identity.{DeviceCredential, NeblinkEnrollment}
 import nebflow.neblink.logto.LogtoAuthCode
 import nebflow.net.HttpFaces
@@ -15,29 +15,38 @@ import java.time.{Instant, ZoneId}
 import java.time.format.DateTimeFormatter
 
 /**
- * `stand migrate [--force] [--json]` —— 平铺老用户显式迁移入口（步骤 3）：
+ * `stand migrate [--force] [--dry-run] [--keep] [--json]` —— 平铺老用户显式迁移入口（步骤 3）：
  *
  *  - 已在 `Account` 或 `Unauthenticated` 布局 ⇒ 幂等返回、零写盘；
  *  - 在 `Flat` 平铺根：
+ *    0. `--dry-run` ⇒ 只出预演（会迁哪些条目、多少文件、多少字节、落到哪），**零写盘**；
  *    1. 若网关在跑且未带 `--force`，先经 `POST /api/shutdown?intent=restart&dryRun=true`
  *       检查在跑后台任务；有阻塞任务时默认拒绝（零停机、零迁移）。
  *    2. 若网关在跑，先安全停机（`ProcessManager.stopHardened`），避免迁移期间
  *       「副本已建、原件仍在长」（禁止进程内热切）。
  *    3. 若本机已有登录凭据（`neblink/device.json` 含 `sub`），调用
- *       `NeblinkEnrollment.establishAccountRootAfterSignIn` 建账号根、复制迁移
- *       （原件不动 + sha256 记账）并写 `active-account` 指针（失败自动 rollback）。
- *       若尚未登录，调用 `RootLayout.migrate` 复制到 `pending-claim/<ts>/` 并写
+ *       `NeblinkEnrollment.establishAccountRootAfterSignIn` 建账号根、迁移（**默认 move 省磁盘**，
+ *       `--keep` 改为复制保留原件；逐条 sha256 记账）并写 `active-account` 指针（失败自动 rollback）。
+ *       若尚未登录，调用 `RootLayout.migrate` 迁到 `pending-claim/<ts>/` 并写
  *       `layout.json`，待后续首次登录由 `FirstLoginCutover` 自动认领。
  *    4. 若迁移前网关在跑，重启网关以新有效根上线。
+ *
+ * 输出必带前后对照读数（条目数/字节数）与实际使用的方式，便于事后核对。
  */
 object MigrateCommand extends CliCommand:
   def name = "migrate"
   private[cli] val DeprecationNotice = "已改名，请用 stand account migrate"
 
   def description =
-    "[deprecated — use 'stand account migrate'] Migrate a legacy flat data root into an isolated account root (originals preserved)"
+    "[deprecated — use 'stand account migrate'] Migrate a legacy flat data root into an isolated account root (moves by default; --keep keeps the originals)"
   def subcommands = List(MigrateRun)
-  def examples = List("stand account migrate", "stand account migrate --force", "stand account migrate --json")
+  def examples = List(
+    "stand account migrate --dry-run",
+    "stand account migrate",
+    "stand account migrate --keep",
+    "stand account migrate --force",
+    "stand account migrate --json"
+  )
 
   case class MigrateDeps(
     machineRoot: () => os.Path,
@@ -47,7 +56,8 @@ object MigrateCommand extends CliCommand:
     checkTasks: () => IO[Either[SwitchCommand.SwitchTaskBlocker, Unit]],
     stopEngine: () => IO[Either[String, Unit]],
     migrateSignedIn: (os.Path, String, String, String) => IO[Either[String, os.Path]],
-    migratePending: os.Path => IO[Either[String, MigrationReport]],
+    migratePending: (os.Path, RootLayout.MigrateMode) => IO[Either[String, MigrationReport]],
+    plan: os.Path => IO[MigrationPlan] = mr => IO.blocking(RootLayout.plan(mr)),
     startEngine: () => IO[Either[String, Unit]]
   )
 
@@ -60,6 +70,8 @@ object MigrateCommand extends CliCommand:
 
     def params = List(
       CliParam("force", None, "Stop running background tasks along with the engine before migrating", isFlag = true),
+      CliParam("dry-run", None, "Preview what would move (entries/files/bytes/target) — writes nothing", isFlag = true),
+      CliParam("keep", None, "Keep the original flat root (copy instead of the default move)", isFlag = true),
       CliParam("json", None, "Output result as JSON", isFlag = true)
     )
 
@@ -70,9 +82,11 @@ object MigrateCommand extends CliCommand:
   private[cli] def runMigrate(ctx: CliContext): IO[CliResult] =
     val force = ctx.args.get("force").contains("true")
     val json = ctx.json || ctx.args.get("json").contains("true")
+    val dryRun = ctx.args.get("dry-run").contains("true")
+    val mode = if ctx.args.get("keep").contains("true") then RootLayout.MigrateMode.Copy else RootLayout.MigrateMode.Move
     GatewayClient.readPort
       .flatMap { port =>
-        executeMigrate(force, json, defaultDeps(port))
+        executeMigrate(force, json, dryRun, mode, defaultDeps(port, mode))
       }
       .handleErrorWith {
         case e: PortRefusal => IO.pure(CliResult.Error(e.getMessage, 1))
@@ -82,10 +96,14 @@ object MigrateCommand extends CliCommand:
   private[cli] def executeMigrate(
     force: Boolean,
     json: Boolean,
+    dryRun: Boolean,
+    mode: RootLayout.MigrateMode,
     deps: MigrateDeps
   ): IO[CliResult] =
     val mr = deps.machineRoot()
-    deps.resolveLayer(mr) match
+    if dryRun then executeDryRun(mr, json, deps)
+    else
+      deps.resolveLayer(mr) match
       case RootLayer.Account(_, sub, accountRoot) =>
         if json then
           IO.pure(
@@ -192,17 +210,22 @@ object MigrateCommand extends CliCommand:
                                 val tail =
                                   if running then " Engine restarted on the new account root."
                                   else " Run 'stand start' to launch with the new account root."
+                                val originalsNote =
+                                  if mode == RootLayout.MigrateMode.Move then
+                                    s"originals moved out of '$mr'"
+                                  else s"originals preserved at '$mr'"
                                 CliResult.Text(
                                   List(
                                     s"Migrated flat data root to account root '$accountDir' for '$label' " +
-                                      s"(originals preserved at '$mr').$tail"
+                                      s"(mode=${if mode == RootLayout.MigrateMode.Move then RootLayout.ModeMove else RootLayout.ModeCopy}; " +
+                                      s"$originalsNote).$tail"
                                   )
                                 )
                           }
                       }
 
                     case None =>
-                      deps.migratePending(mr).flatMap {
+                      deps.migratePending(mr, mode).flatMap {
                         case Left(err) =>
                           IO.pure(
                             CliResult.Error(
@@ -228,6 +251,13 @@ object MigrateCommand extends CliCommand:
                                     "pendingClaim" -> true.asJson,
                                     "pendingClaimRoot" -> report.accountRoot.toString.asJson,
                                     "machineRoot" -> mr.toString.asJson,
+                                    "mode" -> report.mode.asJson,
+                                    "keptOriginals" -> report.keptOriginals.asJson,
+                                    "beforeEntries" -> report.beforeEntries.asJson,
+                                    "beforeBytes" -> report.beforeBytes.asJson,
+                                    "afterEntries" -> report.afterEntries.asJson,
+                                    "afterBytes" -> report.afterBytes.asJson,
+                                    "sourceEntriesLeft" -> report.sourceEntriesLeft.asJson,
                                     "movedEntries" -> report.movedEntries.asJson,
                                     "restarted" -> running.asJson
                                   )
@@ -236,8 +266,12 @@ object MigrateCommand extends CliCommand:
                                 CliResult.Text(
                                   List(
                                     s"Migrated flat data root to pending-claim directory '${report.accountRoot}' " +
-                                      s"(originals preserved at '$mr'). Sign in with 'stand login' (or 'stand start' " +
-                                      "and sign in via web) to claim it into your account root."
+                                      s"(mode=${report.mode}, originals kept=${report.keptOriginals}).",
+                                    s"Entries: ${report.beforeEntries} -> ${report.afterEntries}, " +
+                                      s"bytes: ${report.beforeBytes} -> ${report.afterBytes} " +
+                                      s"(source entries left: ${report.sourceEntriesLeft.size}).",
+                                    "Sign in with 'stand login' (or 'stand start' and sign in via web) to claim it " +
+                                      "into your account root."
                                   )
                                 )
                           }
@@ -247,7 +281,42 @@ object MigrateCommand extends CliCommand:
           }
         }
 
-  private def defaultDeps(port: Int): MigrateDeps =
+  /**
+   * `--dry-run` 分支（P3 的预演档）：**零写盘**，只报会迁什么、多大、落到哪。
+   * 已在账号/未登录布局 ⇒ 明说「无需迁移」并退出 0（与前两档的幂等口径一致）。
+   */
+  private[cli] def executeDryRun(mr: os.Path, json: Boolean, deps: MigrateDeps): IO[CliResult] =
+    deps.plan(mr).map { p =>
+      if json then
+        CliResult.Json(
+          Json.obj(
+            "dryRun" -> true.asJson,
+            "wouldMigrate" -> (!p.alreadyMigrated).asJson,
+            "alreadyMigrated" -> p.alreadyMigrated.asJson,
+            "machineRoot" -> p.machineRoot.toString.asJson,
+            "pendingClaim" -> p.pendingClaim.asJson,
+            "targetRoot" -> p.targetRoot.toString.asJson,
+            "accountSub" -> p.accountSub.asJson,
+            "entries" -> p.entries.asJson,
+            "files" -> p.files.asJson,
+            "bytes" -> p.bytes.asJson
+          )
+        )
+      else if p.alreadyMigrated then
+        CliResult.Text(List(s"Nothing to migrate - already on an account layout ($mr)."))
+      else
+        CliResult.Text(
+          List(
+            "DRY RUN - nothing was written.",
+            s"Would migrate ${p.entries.size} entries (${p.files} files, ${p.bytes} bytes) from $mr " +
+              s"to ${p.targetRoot}${if p.pendingClaim then " (pending claim - no account signed in)" else ""}.",
+            s"Entries: ${p.entries.mkString(", ")}",
+            "Re-run without --dry-run to perform it (moves by default; add --keep to keep the originals)."
+          )
+        )
+    }
+
+  private def defaultDeps(port: Int, mode: RootLayout.MigrateMode): MigrateDeps =
     val readIdentity: os.Path => IO[Option[(String, String)]] = mr =>
       IO.blocking {
         val credFile = mr / "neblink" / "device.json"
@@ -294,12 +363,14 @@ object MigrateCommand extends CliCommand:
       }
 
     val migrateSignedIn: (os.Path, String, String, String) => IO[Either[String, os.Path]] = (mr, sub, email, now) =>
-      IO.blocking(NeblinkEnrollment.establishAccountRootAfterSignIn(mr, sub, email, now))
+      IO.blocking(NeblinkEnrollment.establishAccountRootAfterSignIn(mr, sub, email, now, mode = mode))
         .attempt
         .map(_.left.map(_.getMessage))
 
-    val migratePending: os.Path => IO[Either[String, MigrationReport]] = mr =>
-      IO.blocking(RootLayout.migrate(mr)).attempt.map(_.left.map(_.getMessage))
+    val migratePending: (os.Path, RootLayout.MigrateMode) => IO[Either[String, MigrationReport]] = (mr, m) =>
+      IO.blocking(RootLayout.migrate(mr, m)).attempt.map(_.left.map(_.getMessage))
+
+    val planDeps: os.Path => IO[MigrationPlan] = mr => IO.blocking(RootLayout.plan(mr))
 
     val startEngine: () => IO[Either[String, Unit]] = () =>
       DaemonSpawn.launch(PathUtil.dataRoot, port, noBrowser = Config.noBrowser).map { ec =>
@@ -316,6 +387,7 @@ object MigrateCommand extends CliCommand:
       stopEngine = stopEngine,
       migrateSignedIn = migrateSignedIn,
       migratePending = migratePending,
+      plan = planDeps,
       startEngine = startEngine
     )
 

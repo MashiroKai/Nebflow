@@ -62,11 +62,11 @@ class MigrateCommandSpec extends munit.FunSuite:
         checkTasks = () => IO.pure(Right(())),
         stopEngine = () => IO.pure(Right(())),
         migrateSignedIn = (_, _, _, _) => IO { migrateCalled = true; Right(dir) },
-        migratePending = _ => IO { migrateCalled = true; Right(RootLayout.migrate(mr)) },
+        migratePending = (_, _) => IO { migrateCalled = true; Right(RootLayout.migrate(mr)) },
         startEngine = () => IO.pure(Right(()))
       )
 
-      val res = MigrateCommand.executeMigrate(force = false, json = true, deps).unsafeRunSync()
+      val res = MigrateCommand.executeMigrate(force = false, json = true, dryRun = false, mode = RootLayout.MigrateMode.Move, deps = deps).unsafeRunSync()
       assert(!migrateCalled)
       res match
         case CliResult.Json(j) =>
@@ -90,11 +90,11 @@ class MigrateCommandSpec extends munit.FunSuite:
         checkTasks = () => IO.pure(Left(SwitchCommand.SwitchTaskBlocker("busy", List("task-1 (running)")))),
         stopEngine = () => IO { stopped = true; Right(()) },
         migrateSignedIn = (_, _, _, _) => IO { migrated = true; Right(mr) },
-        migratePending = _ => IO { migrated = true; Right(RootLayout.migrate(mr)) },
+        migratePending = (_, _) => IO { migrated = true; Right(RootLayout.migrate(mr)) },
         startEngine = () => IO.pure(Right(()))
       )
 
-      val res = MigrateCommand.executeMigrate(force = false, json = false, deps).unsafeRunSync()
+      val res = MigrateCommand.executeMigrate(force = false, json = false, dryRun = false, mode = RootLayout.MigrateMode.Move, deps = deps).unsafeRunSync()
       assert(!stopped, "must not stop engine when tasks are running without --force")
       assert(!migrated, "must not migrate when blocked by running tasks")
       res match
@@ -105,7 +105,7 @@ class MigrateCommandSpec extends munit.FunSuite:
         case other => fail(s"expected Error, got $other")
     finally os.remove.all(mr)
 
-  test("Flat 层已登录老用户：停引擎 → migrate 到账号根 + 写指针 → 原件 sha256 不变 → 重启引擎"):
+  test("Flat 层已登录老用户：停引擎 → migrate(move) 到账号根 + 写指针 → 数据逐字节搬入 → 重启引擎"):
     val mr = tempRoot()
     try
       val sample = flatSample(mr)
@@ -124,11 +124,11 @@ class MigrateCommandSpec extends munit.FunSuite:
             events += "migrate"
             Right(NeblinkEnrollment.establishAccountRootAfterSignIn(m, sub, email, now))
           },
-        migratePending = _ => IO.pure(Left("unexpected pending")),
+        migratePending = (_, _) => IO.pure(Left("unexpected pending")),
         startEngine = () => IO { events += "start"; Right(()) }
       )
 
-      val res = MigrateCommand.executeMigrate(force = false, json = true, deps).unsafeRunSync()
+      val res = MigrateCommand.executeMigrate(force = false, json = true, dryRun = false, mode = RootLayout.MigrateMode.Move, deps = deps).unsafeRunSync()
       assertEquals(events.toList, List("stop", "migrate", "start"))
       res match
         case CliResult.Json(j) =>
@@ -137,11 +137,11 @@ class MigrateCommandSpec extends munit.FunSuite:
           assertEquals(j.hcursor.downField("restarted").as[Boolean], Right(true))
         case other => fail(s"expected Json, got $other")
 
-      // 原件逐条 sha256 不变，副本一致，阶梯升为 Account
+      // 默认 move（2026-12-06 作者裁定「移动省磁盘」）：原件已移走、账号根里的数据逐字节相等
       val acctRoot = AccountRoot.accountRoot(mr, "sub-legacy")
       originals.foreach { case (rel, digest) =>
-        assertEquals(sha256(mr / os.RelPath(rel)), digest)
-        assertEquals(sha256(acctRoot / os.RelPath(rel)), digest)
+        assert(!os.exists(mr / os.RelPath(rel)), s"move 档迁移后原件必须已移走：$rel")
+        assertEquals(sha256(acctRoot / os.RelPath(rel)), digest, s"迁移后的数据必须逐字节相等：$rel")
       }
       RootLadder.resolve(mr) match
         case RootLayer.Account(_, sub, r) =>
@@ -164,11 +164,11 @@ class MigrateCommandSpec extends munit.FunSuite:
         checkTasks = () => IO.pure(Right(())),
         stopEngine = () => IO.pure(Right(())),
         migrateSignedIn = (_, _, _, _) => IO.pure(Left("unexpected signed-in")),
-        migratePending = m => IO.blocking(Right(RootLayout.migrate(m))),
+        migratePending = (m, _) => IO.blocking(Right(RootLayout.migrate(m))),
         startEngine = () => IO.pure(Right(()))
       )
 
-      val res = MigrateCommand.executeMigrate(force = false, json = true, deps).unsafeRunSync()
+      val res = MigrateCommand.executeMigrate(force = false, json = true, dryRun = false, mode = RootLayout.MigrateMode.Move, deps = deps).unsafeRunSync()
       res match
         case CliResult.Json(j) =>
           assertEquals(j.hcursor.downField("migrated").as[Boolean], Right(true))

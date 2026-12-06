@@ -695,8 +695,8 @@ object DoctorCommand extends CliCommand:
           .getOrElse(nebflow.shared.Defaults.brandDefaultPort)
         if gatewayRunning then checks += Diagnostic("Gateway", true, s"Running (pid=${pidOpt.get}, port=$port)", "")
         else
-          // Stale PID file?
-          val pidExists = os.exists(configDir / ".pid")
+          // Stale PID file? 台账在设备层（账号数据隔离批 P5），探活与清账同源走 ProcessManager.pidPath
+          val pidExists = os.exists(ProcessManager.pidPath)
           if pidExists && fix then
             ProcessManager.removePid()
             fixes += "Removed stale PID file"

@@ -134,10 +134,11 @@ class StartupLadderSpec extends munit.FunSuite:
         AccountRoot.readLayoutMarker(root).isDefined,
         "登录腿必须写 layout.json（否则下次起来仍是 flat，指针永远不被认）"
       )
-      // 迁移 = 复制不是移动：原件一个字节不动
+      // 迁移方式（账号数据隔离批 2026-12-06 作者裁定「移动省磁盘」）：**默认 move**。
+      // 因此「原件不动」改判为：原件已移走、账号根里的数据逐字节相等（内容一条不丢）；回滚是搬回。
       originals.foreach { case (rel, digest) =>
-        assertEquals(sha256(root / os.RelPath(rel)), digest, s"migrate 后原件必须逐字节不变：$rel")
-        assertEquals(sha256(dir / os.RelPath(rel)), digest, s"副本必须逐字节相等：$rel")
+        assert(!os.exists(root / os.RelPath(rel)), s"move 档迁移后原件必须已移走：$rel")
+        assertEquals(sha256(dir / os.RelPath(rel)), digest, s"迁移后的数据必须逐字节相等：$rel")
       }
 
       // 启动面（Main §8.1 定档的等价调用：setMachineRoot ⇒ 阶梯派生有效根，进程级单值）

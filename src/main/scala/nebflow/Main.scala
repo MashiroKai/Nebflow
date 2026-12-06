@@ -549,6 +549,19 @@ private object MainBoot:
   private def bootGateway(startedBy: String, mode: String): IO[ExitCode] =
     nebflow.core.LauncherRefresh.reconcileRunningInstallDir()
     val pid = java.lang.ProcessHandle.current().pid()
+    // I1 启动定根闸（账号数据隔离批，2026-12-06）：账号/未登录档的有效根必须落在各自分区内
+    // 且真实存在。这是**断言**不是注释 —— 不成立就拒启并点名（fail-closed，绝不静默跑在错误根上）。
+    nebflow.core.root.IsolationGuards.assertCurrentEffectiveRoot() match
+      case Left(problem) => IO.println(s"ERROR: $problem") *> IO.pure(ExitCode.Error)
+      case Right(()) =>
+        // 单实例闸（账号数据隔离批 P5，2026-12-06）：设备层台账已有**活**的外来进程 ⇒ 显式拒绝
+        // 启动（稳定码 DEVICE-ROOT-BUSY + 点名占用者 pid），绝不「两个都跑起来」。这条闸比端口
+        // 分类更早也更准：端口只挡同端口，设备根挡同一台机器上的同一份数据面。
+        ProcessManager.claimDeviceInstance(pid, ProcessManager.isRunning) match
+          case Right(()) => bootAfterInstanceClaim(startedBy, mode, pid)
+          case Left(refusal) => IO.println(s"ERROR: $refusal") *> IO.pure(ExitCode.Error)
+
+  private def bootAfterInstanceClaim(startedBy: String, mode: String, pid: Long): IO[ExitCode] =
     // Phase 2 (§2.2, F-1): meta writeFresh BEFORE writePid — at this point
     // `.pid` is absent or stale (the start path focused-and-exited on a live
     // one), so the writeFresh rule allows it; the self-exemption in the rule
@@ -586,7 +599,7 @@ private object MainBoot:
     nebflow.gateway.GatewayMain
       .run(Nil)
       .guarantee(IO.blocking(ProcessManager.removePidIfSelf(pid)))
-  end bootGateway
+  end bootAfterInstanceClaim
 end MainBoot
 
 // ── 入口（文件末尾，对应 Python 的 `if __name__ == "__main__": main()`）──────

@@ -437,20 +437,21 @@ object NeblinkEnrollment:
     accountSub: String,
     email: String,
     switchedAt: String,
-    writePointer: (os.Path, ActiveAccount) => Unit = AccountRoot.writePointer
+    writePointer: (os.Path, ActiveAccount) => Unit = AccountRoot.writePointer,
+    mode: RootLayout.MigrateMode = RootLayout.MigrateMode.Move
   ): os.Path =
     val acct = ActiveAccount(accountSub, email, switchedAt)
     RootLadder.resolve(machineRoot) match
       case RootLayer.Flat(mr, _) =>
-        // 平铺机器首次登录（契约 §4.1）：先建账号根（指针不写）→ 迁移（复制记账，原件不动）
-        // → 写指针。
+        // 平铺机器首次登录（契约 §4.1）：先建账号根（指针不写）→ 迁移（默认 move 省磁盘，
+        // `--keep` 才复制保留原件；逐条 sha256 记账）→ 写指针。
         establishAccountDirAndProfile(mr, acct)
-        val report = RootLayout.migrate(mr)
+        val report = RootLayout.migrate(mr, mode)
         try writePointer(mr, acct)
         catch
           case e: Throwable =>
-            // 迁移流程失败 ⇒ 回滚：按账校验后删副本 + clearPointer + 删 layout.json ⇒
-            // 旧根字节不变（migrate 本就只复制不动源）、指针清空，下次进程起来回到 flat。
+            // 迁移流程失败 ⇒ 回滚：按账校验后把数据搬回/删副本 + clearPointer + 删 layout.json ⇒
+            // 旧根恢复、指针清空，下次进程起来回到 flat（move 档是搬回，不是删副本）。
             RootLayout.rollback(report)
             throw e
         AccountRoot.accountRoot(mr, acct.accountSub)
