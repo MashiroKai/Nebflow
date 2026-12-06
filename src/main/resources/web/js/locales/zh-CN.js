@@ -692,6 +692,9 @@ export default {
   'messages.attachUnsupportedGroup': '群聊窗暂无附件发送入口（附件可正常接收与下载）',
   'messages.notFriendBlocked': '对方已不是你的好友，无法发送消息',
   'messages.loginRequired': '登录 {lowerBrand} 账号后使用消息与联系人',
+  // 失效态 ≠ 未登录态（报障批 2026-12-06：两态原先共用上面这句 ⇒ 用户被告诉
+  // 「你没登录」，而事实是「登录被判失效」）。会话列表自身 401/403 也落这句。
+  'messages.sessionExpired': '登录已失效，会话列表已停止刷新',
   // 登录架构落地批 A（2026-12-02 作者令）：控制台零登录 UI —— App 内登录卡整件退役，
   // 登录一律跳官网账号页；`login.*` 全族（登录卡/三段式失败面文案，64 键）连同
   // 7 个孤儿键（messages.login / contacts.relogin / plugins.relogin /
@@ -2493,6 +2496,9 @@ export default {
   // 通用「移除」可访问名（visup-b 批：主窗口附件 ❌ 的 aria-label/title —— 图形式 ❌
   // 无文本可读，必须挂可访问名；与 `ref.remove`（语义化「移除引用」）分开）。
   'common.remove': '移除',
+  // 重登键（报障批 2026-12-06）：失效态的**唯一可点出口**。文案只描述动作，
+  // 不描述机制（跳官网 / 静默重座 / ingress 登录腿由 sessionGate.reloginNow 选）。
+  'common.relogin': '重新登录',
   'ref.cardAria': '引用',
   'ref.expand': '展开',
   'ref.collapse': '收起',

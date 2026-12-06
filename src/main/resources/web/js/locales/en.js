@@ -694,6 +694,10 @@ export default {
   'messages.attachUnsupportedGroup': 'No attachment entry point in the group window yet (attachments can be received and downloaded)',
   'messages.notFriendBlocked': 'You can no longer message this contact',
   'messages.loginRequired': 'Log in to your {lowerBrand} account to use messages and contacts',
+  // Expired ≠ never-logged-in (2026-12-06 report batch): both used to share the
+  // sentence above, telling the user "you are not logged in" when the truth was
+  // "your session was judged dead".
+  'messages.sessionExpired': 'Your session has expired — the conversation list stopped refreshing',
   // Login-arch batch A (2026-12-02, author order): the console carries NO login UI —
   // sign-in always jumps to the website account page. The whole `login.*` family
   // (login card / three-part failure copy, 64 keys) was removed with the card,
@@ -2548,6 +2552,8 @@ export default {
   // — the icon-only ❌ carries no text, so it must have an accessible name; kept
   // separate from `ref.remove`, which is the semantic "Remove reference").
   'common.remove': 'Remove',
+  // Re-login action for the expired state (2026-12-06 report batch).
+  'common.relogin': 'Log in again',
   'ref.cardAria': 'Reference',
   'ref.expand': 'Expand',
   'ref.collapse': 'Collapse',

@@ -787,6 +787,37 @@ function botSessionRow(s) {
   return row;
 }
 
+/**
+ * 登录面空态单点（报障批 2026-12-06：手机端会话列表=一句灰死字，零动作）。
+ *
+ * 三态必须可分且**互不冒充**（「空列表冒充没登录」「没登录冒充失效」都是本族缺陷）：
+ *  · `login`   —— 服务端 2xx 明确答未登录 ⇒ `messages.loginRequired`；
+ *  · `expired` —— 鉴权被判失效（status/列表腿 401/403；含 relay ingress 门
+ *                 403「Missing token」）⇒ `messages.sessionExpired`，**不同一句话**；
+ *  · 真·空会话仍由 `messages.empty` 承担（下方 :828 起，不在本函数面内）。
+ * 两态都带**可点重登键**：动作走 sessionGate.reloginNow（既有静默重座 → ingress
+ * 登录腿 → reload 兜底），不新造第二份登录实现。
+ * @param {HTMLElement} box 列表容器
+ * @param {'login'|'expired'} kind
+ * @param {string} [extraCls] 追加类（失效态沿用 `fm-list-auth` 断言/样式钩子）
+ */
+function mountAuthNotice(box, kind, extraCls) {
+  const wrap = el('div', `fm-login-empty${extraCls ? ` ${extraCls}` : ''}`);
+  wrap.dataset.authNotice = kind; // 断言契约（与视觉文案解耦）
+  const expired = kind === 'expired';
+  wrap.appendChild(el('div', 'fm-login-text',
+    t(expired ? 'messages.sessionExpired' : 'messages.loginRequired')));
+  const btn = el('button', 'glass-control fm-auth-relogin', t('common.relogin'));
+  btn.type = 'button';
+  btn.addEventListener('click', () => {
+    void import('./sessionGate.js')
+      .then((sg) => sg.reloginNow('messages-auth'))
+      .catch(() => { try { window.location.reload(); } catch (_) { /* 无导航域 */ } });
+  });
+  wrap.appendChild(btn);
+  box.appendChild(wrap);
+}
+
 /** 列表重建本体（重渲保焦包装见 renderList）。 */
 function renderListInner() {
   const box = document.getElementById('fm-conversations');
@@ -797,17 +828,18 @@ function renderListInner() {
   const botTempSessions = getBotAndTempSessions();
 
   if (!loggedIn()) {
-    const empty = el('div', 'fm-login-empty');
-    empty.appendChild(el('div', 'fm-login-text', t('messages.loginRequired')));
-    box.appendChild(empty);
+    // 三态分离（报障批 2026-12-06）：`authExpired`（鉴权被判失效：status 端点
+    // 自己吃 401/403）= 与「从来没有登录」**不同的事实**，必须不同文案 + 可点重登。
+    // 修前两条分支都印 `messages.loginRequired`（「登录 stand 账号后使用消息与
+    // 联系人」）⇒ 失效被说成未登录，且整块**零可点动作**，作者只能困在原页。
+    mountAuthNotice(box, getNeblinkState().authExpired ? 'expired' : 'login');
     renderedListSig = sig;
     return;
   }
   if (convListError) {
     if (convListError === 'auth') {
-      const relogin = el('div', 'fm-login-empty fm-list-auth');
-      relogin.appendChild(el('div', 'fm-login-text', t('messages.loginRequired')));
-      box.appendChild(relogin);
+      // 列表腿自身 401/403 = 会话已失效（同一事实，同一文案面）。
+      mountAuthNotice(box, 'expired', 'fm-list-auth');
       renderedListSig = sig;
       return;
     }

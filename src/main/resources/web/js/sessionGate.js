@@ -218,6 +218,30 @@ function showBanner(source) {
   (document.body || document.documentElement).appendChild(bar);
 }
 
+/**
+ * 用户手势重登腿（报障批 2026-12-06：「手机端查看不了自己的好友和 bot」）。
+ *
+ * 报障现场：`link.mystand.space` 上 `/api/neblink/status` 与 `/api/friends` 全是
+ * ingress 门的 403 `{"error":"Missing token"}`（无 `X-Nf-Reason` ⇒ 请求**没到引擎**，
+ * 是 relay 会话面死亡），而两页只印一句灰字（消息页甚至印「登录 stand 账号后使用
+ * 消息与联系人」= 把失效说成未登录），**没有任何可点动作** ⇒ 用户只能困在原页。
+ *
+ * 本腿**不新造登录实现**：先复用既有静默重座链（ws.js `attemptSilentReseat` =
+ * portal status → console-ticket → consoleUrl；relay 门真死时它自己走 ingress
+ * 登录腿 `/api/auth/login?return_to=`），重座不可用才落本模块既有可见面（reload
+ * 重回登录腿/未登录卡，二者都是**已设计状态**）。单飞/冷却纪律由被调方自持。
+ *
+ * @param {string} source 触发面标记（排障用，透传给静默重座链）
+ * @returns {Promise<boolean>} true = 重座已接管导航；false = 走了 reload 兜底
+ */
+export async function reloginNow(source = 'relogin') {
+  try {
+    if (await reseatImpl(source)) return true;
+  } catch (e) { /* 重座链自身异常 ⇒ 仍要给用户一个出口，落 reload */ }
+  reloadImpl();
+  return false;
+}
+
 /** 测试缝：替换 reload 实现 / 静默重座腿 / 复位单飞与冷却（仅 specs 使用）。 */
 export function _sessionGateTestHooks() {
   return {

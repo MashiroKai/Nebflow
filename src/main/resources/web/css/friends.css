@@ -257,6 +257,31 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
   line-height: 1.6;
 }
 
+/* 失效/未登录态重登键（报障批 2026-12-06）：`.glass-control` 只管材质，几何/字色/
+   内边距由本规则按同族主操作键补齐（不吃 UA 默样式）。 */
+button.fm-auth-relogin {
+  font-size: var(--ds-fs-btn);
+  font-family: inherit;
+  font-weight: 500;
+  padding: var(--ds-space-2) var(--ds-space-4);
+  min-height: 36px;
+  border-radius: var(--ds-radius-button);
+  color: var(--color-text);
+  background: var(--glass-send-bg-active);
+  border: 1px solid var(--glass-send-border);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+  box-shadow: var(--btn-shadow);
+}
+@media (hover: hover) {
+  button.fm-auth-relogin:hover { border-color: var(--glass-send-border-hover); }
+}
+button.fm-auth-relogin:active { border-color: var(--glass-send-border-active); }
+button.fm-auth-relogin:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+
 /* ── Contacts panel (§3.1) ──────────────────────────────── */
 #fm-contacts-body {
   flex: 1;
