@@ -157,8 +157,31 @@ object ProcessManager:
      * 「打不开（多半提权实例）」与「真死」。生产默认 = [[ProcessManager.pidExistence]]；
      * spec 注入即零真实进程依赖。
      */
-    pidExists: Long => PidExistence = ProcessManager.pidExistence
+    pidExists: Long => PidExistence = ProcessManager.pidExistence,
+    /**
+     * 宿主进程树防自杀集合（2026-12-06 停机自杀事故修面）：返回当前 CLI 的
+     * 所有严格祖先 PID 与 `STAND_HOST_PID` 环境变量记录的宿主 PID。目标或
+     * `--tree` 杀伤集命中此集合 ⇒ 一律 `Refused(HOST-TREE-SUICIDE-REFUSED)`，
+     * 零信号、`--force` 不可绕过。spec 可注入自定义集合测零信号边界。
+     */
+    hostedAncestors: () => Set[Long] = () => ProcessManager.currentHostedAncestors()
   )
+
+  /** 当前进程的宿主祖先集合：OS 严格父链（不含自身）∪ `STAND_HOST_PID`/`NEBFLOW_HOST_PID`。 */
+  def currentHostedAncestors(): Set[Long] =
+    val self = java.lang.ProcessHandle.current().pid()
+    val ancestors = parentChain(self, maxDepth = 32).drop(1).toSet
+    val envHost = nebflow.shared.Branding.env("HOST_PID").flatMap(_.trim.toLongOption).toSet
+    ancestors ++ envHost
+
+  /** 纯判定：目标集合命中宿主进程树 ⇒ 拒绝自杀，零信号。 */
+  private[cli] def hostedSelfRefusal(targets: List[Long], hostedPids: Set[Long]): Option[String] =
+    targets.find(hostedPids.contains).map { hit =>
+      s"HOST-TREE-SUICIDE-REFUSED: refusing to stop pid $hit because this command is running inside its own " +
+        "process tree (hosted agent/subshell). Stopping the host engine from within would terminate this session " +
+        "mid-flight and leave the engine dead with no survivor to continue or restart. Run 'stand restart' " +
+        "(OS-detached apply) instead, or run stop/migrate/switch from an external terminal outside the engine."
+    }
 
   /**
    * 同 home 的 stand jar 进程（不含本 CLI 进程）。判据与 stop 的身份门同源：
@@ -327,19 +350,22 @@ object ProcessManager:
         .flatMap {
           case Left(early) => IO.pure(early)
           case Right(pid) =>
-            deps.readCmd(pid) match
-              case Some(cmd) if StaleProcessGuard.isNebflowCommandLine(cmd) =>
-                homeGate(pid, Some(cmd), deps) match
-                  case Some(refusal) => IO.pure(StopOutcome.Refused(refusal))
-                  case None => IO.blocking(stopVerified(pid, cmd, opts, deps))
-              case Some(cmd) =>
-                IO.pure(StopOutcome.Refused(refusalLine(pid, Some(cmd))))
+            hostedSelfRefusal(List(pid), deps.hostedAncestors()) match
+              case Some(refusal) => IO.pure(StopOutcome.Refused(refusal))
               case None =>
-                // Command line unreadable on every leg (Windows foreign-pid
-                // shape, or a hardened sandbox) — degraded identity chain.
-                homeGate(pid, None, deps) match
-                  case Some(refusal) => IO.pure(StopOutcome.Refused(refusal))
-                  case None => degradedOutcome(pid, opts, deps)
+                deps.readCmd(pid) match
+                  case Some(cmd) if StaleProcessGuard.isNebflowCommandLine(cmd) =>
+                    homeGate(pid, Some(cmd), deps) match
+                      case Some(refusal) => IO.pure(StopOutcome.Refused(refusal))
+                      case None => IO.blocking(stopVerified(pid, cmd, opts, deps))
+                  case Some(cmd) =>
+                    IO.pure(StopOutcome.Refused(refusalLine(pid, Some(cmd))))
+                  case None =>
+                    // Command line unreadable on every leg (Windows foreign-pid
+                    // shape, or a hardened sandbox) — degraded identity chain.
+                    homeGate(pid, None, deps) match
+                      case Some(refusal) => IO.pure(StopOutcome.Refused(refusal))
+                      case None => degradedOutcome(pid, opts, deps)
         }
     }
 
@@ -690,9 +716,15 @@ object ProcessManager:
         val targetsEither =
           if opts.tree then treeTargets(pid, deps)
           else Right((List(pid), None))
-        targetsEither match
+        val checkedTargets =
+          targetsEither.left
+            .map(refusal => s"refusing tree stop of pid $pid: $refusal")
+            .flatMap { case (targets, declaration) =>
+              hostedSelfRefusal(targets, deps.hostedAncestors()).toLeft((targets, declaration))
+            }
+        checkedTargets match
           case Left(refusal) =>
-            StopOutcome.Refused(s"refusing tree stop of pid $pid: $refusal")
+            StopOutcome.Refused(refusal)
           case Right((targets, declaration)) =>
             // Restart/update safety: never escalate a graceful stop to SIGKILL.
             // A draining child may be doing user work; preserve the running service
