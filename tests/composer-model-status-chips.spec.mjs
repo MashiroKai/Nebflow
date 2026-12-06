@@ -74,6 +74,7 @@ const engine = {
   thinking: /** @type {{enabled?: boolean, effort?: string}|null} */ (null),
   thinkingSets: /** @type {any[]} */ ([]),
   thinkingAtRequest: /** @type {string[]} */ ([]),
+  thinkingBudgetAtRequest: /** @type {number[]} */ ([]),
   contents: /** @type {string[]} */ ([]),
   replyDelay: 900,
 };
@@ -132,6 +133,7 @@ function serve(ws, raw) {
     engine.contents.push(m.content);
     engine.effectiveAtRequest.push(effective);
     engine.thinkingAtRequest.push((engine.thinking && engine.thinking.effort) || '');
+    engine.thinkingBudgetAtRequest.push(Number((engine.thinking && engine.thinking.budgetTokens) || 0));
     ws.send(JSON.stringify({ type: 'sessionBusy', sessionId: m.sessionId, busy: true }));
     setTimeout(() => {
       ws.send(JSON.stringify({
@@ -264,6 +266,7 @@ async function runViewport(browser, { name, width, height, scheme }) {
   engine.thinkingSets.length = 0;
   engine.effectiveAtRequest.length = 0;
   engine.thinkingAtRequest.length = 0;
+  engine.thinkingBudgetAtRequest.length = 0;
   engine.contents.length = 0;
   const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, hasTouch: width < 700 });
   const page = await ctx.newPage();
@@ -409,9 +412,12 @@ async function runViewport(browser, { name, width, height, scheme }) {
 
   const eff = engine.effectiveAtRequest[engine.effectiveAtRequest.length - 1];
   const effThink = engine.thinkingAtRequest[engine.thinkingAtRequest.length - 1];
+  const effBudget = engine.thinkingBudgetAtRequest[engine.thinkingBudgetAtRequest.length - 1];
   rec(`[${tag}] A6 后续请求落在新模型（引擎请求时记录）`, eff === target, { effectiveAtRequest: engine.effectiveAtRequest, expected: target });
   rec(`[${tag}] A7 回复后显示值仍=引擎生效值`, idle2.chip?.text === modelName(target), { chipText: idle2.chip?.text, expected: modelName(target) });
-  rec(`[${tag}] T4 请求时思考档位在效（引擎请求时读数）`, effThink === 'max', { thinkingAtRequest: engine.thinkingAtRequest, expected: 'max' });
+  rec(`[${tag}] T4 请求时思考档位在效（引擎请求时读数：档位 + 预算 token）`,
+    effThink === 'max' && effBudget === 65536,
+    { thinkingAtRequest: engine.thinkingAtRequest, budgetAtRequest: engine.thinkingBudgetAtRequest, expected: 'max / 65536' });
 
   await ctx.close();
 }

@@ -48,6 +48,9 @@ const STATUS_OFFLINE = 'offline';
  */
 const EFFORT_LADDER = ['minimal', 'low', 'medium', 'high', 'max'];
 
+/** 档位 → 预算（token）：与设置页 js/sidebar.js:1268 同表，随 effort 一起写引擎。 */
+const EFFORT_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, max: 65536 };
+
 /**
  * modelOptions 帧的选项行（引擎 getAllModelsDetailed + label）。
  * @typedef {Object} ModelOption
@@ -341,11 +344,17 @@ function chooseModel(ref) {
 
 /**
  * 写思考强度（引擎现役 setThinking 全局层；payload 形同设置页 js/sidebar.js:1273-1275）。
+ * budgetTokens 必须随 effort 一起给：全局写路在缺席时回落 32000
+ * （gateway/WsConfigHandlers.scala:113 的 getOrElse(32000)），只发 effort 会把
+ * 预算悄悄打回 32000 —— 对 anthropic 族 thinking budget 是**实际生效值**，
+ * 等价于「只改颜色不生效」。档位→预算表与设置页同表（js/sidebar.js:1268 是设置页
+ * 局部常量，此处逐字复用该阶梯；表内容由 ThinkingEffort 语义固定，不另立口径）。
  * @param {string} effort wire 名（EFFORT_LADDER 之一）
  */
 function commitThink(effort) {
   if (!effort) return;
-  sendWs({ type: 'setThinking', thinking: { enabled: true, effort } });
+  const budgetTokens = EFFORT_BUDGETS[effort] ?? 32000;
+  sendWs({ type: 'setThinking', thinking: { enabled: true, effort, budgetTokens } });
 }
 
 // ── 装配 ────────────────────────────────────────────────────────────────
