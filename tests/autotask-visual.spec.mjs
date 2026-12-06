@@ -368,7 +368,14 @@ async function runLeg(browser, spec, log) {
       // 继续跑其它判据（其余读数仍可参考）
     }
     const sizes = uniq(fam.map((f) => f.size));
-    const radii = uniq(fam.map((f) => f.radius));
+    /** 计算圆角 → 生效 px（50% 与 999 档都按短边钳到 r=边/2，两者是同一「圆钮档」的
+     *  两种写法：`.g2-fab` 用 50%，本面主操作档用 pill 令牌满足圆角静态闸 G1）。 */
+    const radPx = (/** @type {any} */ f) => {
+      const v = String(f.radius);
+      const raw = v.endsWith('%') ? (parseFloat(v) / 100) * f.rect.w : parseFloat(v);
+      return Math.min(raw, Math.min(f.rect.w, f.rect.h) / 2);
+    };
+    const radii = uniq(fam.map((f) => `${Math.round(radPx(f) * 10) / 10}px`));
     // 主操作角件是**同一配方的强调档变体**（玻璃底 + 强调叠色/描边），故材质相等性
     // 判在中性成员上，强调档另由 V2 判「唯一且来自 token 派生」。
     const MAIN = /auto-task-fab/;
@@ -379,8 +386,6 @@ async function runLeg(browser, spec, log) {
     const filters = uniq(fam.map((f) => f.filter));
     const neutralShadows = uniq(neutralFam.map((f) => f.shadow));
     const mainShadows = uniq(mainFam.map((f) => f.shadow));
-    /** 计算圆角 → px（50% 档按边长换算，便于与「r=边/2」判据同尺）。 */
-    const radPx = (/** @type {any} */ f) => (String(f.radius).endsWith('%') ? (parseFloat(f.radius) / 100) * f.rect.w : parseFloat(f.radius));
     const iconSizes = uniq(await session.page.evaluate((sels) => {
       const surface = document.querySelector(sels.surfaceSel);
       if (!surface) return [];
@@ -393,7 +398,7 @@ async function runLeg(browser, spec, log) {
     }, { surfaceSel: cfg.surfaceSel, familySel: cfg.familySel }));
 
     check(`${tag} V1b 尺寸档唯一`, sizes.length === 1, `实测尺寸档=${sizes.join(' / ') || '无'}（族成员 ${famCount}）`);
-    check(`${tag} V1c 圆角档唯一`, radii.length === 1, `实测圆角=${radii.join(' / ') || '无'}`);
+    check(`${tag} V1c 圆角档唯一（生效半径）`, radii.length === 1, `实测生效圆角=${radii.join(' / ') || '无'}`);
     check(`${tag} V1d 中性成员材质底唯一`, bgs.length === 1, `实测底色=${bgs.join(' / ') || '无'}（中性成员 ${neutralFam.length}）`);
     check(`${tag} V1e 中性成员描边档唯一`, bds.length === 1, `实测描边=${bds.join(' / ') || '无'}`);
     check(`${tag} V1f 材质(backdrop)唯一`, filters.length === 1, `实测 backdrop=${filters.join(' / ') || '无'}`);
@@ -470,7 +475,7 @@ async function runLeg(browser, spec, log) {
     check(`${tag} V4c 文字键/胶囊=${DECLARED.capsule}(${data.tokens.capsule})`,
       data.capsules.length > 0 && data.capsules.every(capOkOne),
       `实测=${capMeasured.join(' / ') || '无胶囊'}（圆档两种表达同表：pill 999 / r=短边/2）`);
-    const keyRadii = uniq(fam.map((f) => `${f.size}:${f.radius}`));
+    const keyRadii = uniq(fam.map((f) => `${f.size}:${Math.round(radPx(f) * 10) / 10}px`));
     check(`${tag} V4d 图标键=圆钮档（同尺寸同半径）`, keyRadii.length === 1, `实测 ${keyRadii.join(' / ')}`);
 
     // ── V5 不破标准（复核）─────────────────────────────────────────────────
