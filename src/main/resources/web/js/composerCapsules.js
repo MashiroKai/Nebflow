@@ -412,7 +412,8 @@ function buildChips(bar) {
     toggleMenu();
   });
   modelMenuEl.addEventListener('click', ev => {
-    const row = ev.target instanceof Element ? /** @type {HTMLElement|null} */ (ev.target.closest('button')) : null;
+    // 菜单行恒为 <button>（menuRow 构建器），按 HTMLButtonElement 收窄才拿得到 .disabled
+    const row = ev.target instanceof Element ? /** @type {HTMLButtonElement|null} */ (ev.target.closest('button')) : null;
     if (!row) return;
     if (row.dataset.action === 'back') {
       menuLevel = 'providers';
