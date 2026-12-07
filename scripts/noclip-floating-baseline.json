@@ -2543,11 +2543,11 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/modal.css::cap-without-scroll::#modal-box::before, #delete-box::before, #conflict-box::before, #memory-modal::before, #rules-modal::before, #settings-modal::before, #search-modal::before, #onboarding-panel::before, .model-panel::before, .wsp-panel::before",
+      "key": "src/main/resources/web/css/modal.css::cap-without-scroll::#modal-box::before, #delete-box::before, #conflict-box::before, #memory-modal::before, #rules-modal::before, #settings-modal::before, #search-modal::before, .model-panel::before, .wsp-panel::before",
       "file": "src/main/resources/web/css/modal.css",
       "line": 58,
       "rule": "cap-without-scroll",
-      "selector": "#modal-box::before, #delete-box::before, #conflict-box::before, #memory-modal::before, #rules-modal::before, #settings-modal::before, #search-modal::before, #onboarding-panel::before, .model-panel::before, .wsp-panel::before",
+      "selector": "#modal-box::before, #delete-box::before, #conflict-box::before, #memory-modal::before, #rules-modal::before, #settings-modal::before, #search-modal::before, .model-panel::before, .wsp-panel::before",
       "severity": "P3",
       "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
       "owner": "noclip-unified-fix (作者排期)"

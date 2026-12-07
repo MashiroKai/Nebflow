@@ -123,7 +123,6 @@ import {
   computeAgentStates,
   openSettingsPanel
 } from './sidebar.js';
-import { initOnboarding } from './onboarding.js';
 // 卡内快捷设置（provider-notice-card-unify 增量批；作者 09:48「卡片上应该要可以直接设置」）：
 // 窗口受限卡直接读写 provider unavailableWindows —— 写走 sidebar/providersUi.js 的
 // saveProviderWindowsWithAck（与设置面板同一条 saveProviderWithAck 写入链路）。
@@ -3351,9 +3350,6 @@ onMessage('configData', (msg, view) => {
   if (settingsOverlay && settingsOverlay.classList.contains('on')) {
     renderSettings();
   }
-  // First-run onboarding: fixed wizard (new user) or one-time greeting offer
-  // (returning user). Triggers once per boot — configData re-fires on save.
-  initOnboarding(msg);
 });
 
 onMessage('configUpdated', (msg, view) => {

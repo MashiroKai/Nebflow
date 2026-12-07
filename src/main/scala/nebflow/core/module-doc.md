@@ -31,9 +31,6 @@
 | [`McpToolGate.scala`](McpToolGate.scala) | 操作风险分级（spec §2.1）。判据 = 动作损害面 × 可逆性 × 目标边界。 |
 | [`MemoryRecallDaemon.scala`](MemoryRecallDaemon.scala) | 记忆检索库自动入库守护（memory-recall 批 2026-10-22）。 作者令：「这个进库 应该要是我们使用stand自动的能力」——主 agent 会话消息落盘后 |
 | [`ModelChainMigration.scala`](ModelChainMigration.scala) | One-time migration from named model presets to per-role model chains. Runs at gateway boot and is idempotent:  |
-| [`OnboardingArtifacts.scala`](OnboardingArtifacts.scala) | Onboarding 产物落盘单点（personal-agent 批 2026-10-04，方案 §2.1 / 作者第 2 条）。 问卷答案 → 两份文件的映射（真源 = v2 交互设计说明的「五条映射表」，逐字对齐）： |
-| [`OnboardingModelStep.scala`](OnboardingModelStep.scala) | Onboarding 模型步骤的引擎侧单点（personal-agent 批 2026-10-04，作者第 2 条）。 与设置系统对齐**（硬要求）：不再自由填空——从**已配置 provider** 检出可用模型 |
-| [`OnboardingService.scala`](OnboardingService.scala) | First-run onboarding state machine (F3, backend slice). State lives in `<dataRoot>/onboarding.json`: |
 | [`PathParamCodec.scala`](PathParamCodec.scala) | The ONE source of truth for the "filesystem path ⇄ URL query parameter" pair (imgref batch, 2026-09-18 作者令). |
 | [`RestartHelper.scala`](RestartHelper.scala) | Cross-platform restart helper for remote updates. When triggered, spawns a detached background process that: |
 | [`SchemePolicy.scala`](SchemePolicy.scala) | Name-aware model-chain resolution policy (single source of truth for "which model chain does agent X run on"). |

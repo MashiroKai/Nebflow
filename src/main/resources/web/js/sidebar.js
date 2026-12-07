@@ -109,7 +109,7 @@ import { mountModelChainSection } from './modelPanel.js';
 // 测试按钮应放到 LLM provider 配置页面里」）迁入 provider 编辑弹窗——设置页
 // provider 卡模型行不再携带测试钮；模块 = sidebar/modelTestButton.js（弹窗面
 // 自行 import）。
-export { saveNewProvider, openProviderWizard, validateContextWindow, CTX_WINDOW_HARD_CEILING } from './sidebar/providersUi.js';
+export { saveNewProvider, validateContextWindow, CTX_WINDOW_HARD_CEILING } from './sidebar/providersUi.js';
 import { openRulesEditor, openPathPicker, injectRenderSessionSidebar } from './sidebar/pathRules.js';
 export { handleRulesData, handleRulesSaved, handleRulesDeleted, initRulesModal, openPathPicker, openPathPickerCallback, handleBrowseResult, initPathPicker } from './sidebar/pathRules.js';
 // pathRules 的 handleRulesSaved/handleRulesDeleted 需重渲会话侧栏(该段留守本
@@ -120,14 +120,6 @@ injectRenderSessionSidebar(renderSessionSidebar);
 // 仅 UI 门控——orbSettingsUI/orbPresets/micOrb 代码与配置读取逻辑全部保留，
 // 用户本地已存自定义配置照常生效；翻回 true 即恢复配置区。
 const ORB_SETTINGS_VISIBLE = false;
-
-// 2026-09-05 作者裁定（设置页清理批②）曾将此入口隐藏封存；2026-10-30
-// 「Onboarding 跳过批」作者令（更新、更具体）要求设置里保留重新进入
-// Onboarding 的入口 —— 跳过用户唯一的回归面，故翻回 true 原样回归。
-// 与 SIDEBAR_LEGACY_ENTRIES 同款 flag 形态；按钮/绑定与 i18n 键
-// settings.rerunOnboarding 从未删除（隐藏 ≠ 删除）。onboarding 本体与
-// /onboarding slash 命令零触碰。
-const SHOW_RERUN_ONBOARDING = true;
 
 // ---------- Active Folder (VSCode-style) ----------
 export function setActiveFolder(folderId) {
@@ -1011,7 +1003,6 @@ export function renderSettings() {
       }))}
       <div class="set-actions">
         <button class="cfg-btn set-btn" id="btn-toggle-json" title="${t('settings.editRawJson')}">${t('settings.editRawJson')}</button>
-        ${SHOW_RERUN_ONBOARDING ? `<button class="cfg-btn set-btn" id="btn-rerun-onboarding" title="${t('settings.rerunOnboarding')}">${t('settings.rerunOnboarding')}</button>` : ''}
         <!-- 文件缓存清空键（M2 · 设计 v1 §6.4/§7 表5）：nfCacheReset seam，
              两段式确认 = 按钮第二击即确认位（逻辑零改动，只换落位）。 -->
         <button class="cfg-btn set-btn set-btn-block" id="btn-clear-nf-cache" type="button" title="${t('settings.fileCacheClear')}">${t('settings.fileCacheClear')}</button>
@@ -1466,16 +1457,6 @@ function bindSettingsEvents(content, cfg) {
     const sec = document.getElementById('json-editor-section');
     if (sec) sec.style.display = state.settingsShowJson ? 'block' : 'none';
   });
-
-  // Re-run onboarding (sealed behind SHOW_RERUN_ONBOARDING — 09-05 裁定②):
-  // reset the marker to pending and reload — the boot sequence picks it up
-  // and shows the wizard (or returning-user prompt).
-  if (SHOW_RERUN_ONBOARDING) {
-    document.getElementById('btn-rerun-onboarding')?.addEventListener('click', () => {
-      sendWs({ type: 'setOnboardingState', state: 'pending' });
-      setTimeout(() => location.reload(), 300);
-    });
-  }
 
   document.getElementById('btn-save-config')?.addEventListener('click', () => {
     const cfg = (/** @type {HTMLTextAreaElement} */ (document.getElementById('config-editor'))).value;
