@@ -35,8 +35,9 @@ const MIME = {
 };
 
 const SID = 'restore-focus-root';
-// key('canvas_tabs')：branding.js key() = `${brand.lowerName}_${suffix}`，lowerName = stand。
-const TABS_KEY = 'stand_canvas_tabs';
+const TEST_DEVICE_ID = 'test-mobile-dev';
+// key('canvas_tabs')：branding.js deviceKey() = `${brand.lowerName}_${suffix}::${deviceId}`。
+const TABS_KEY = `stand_canvas_tabs::${TEST_DEVICE_ID}`;
 
 /** 存档中的卡：第一张 = 「当前显示的第一张」，其余 = 后台卡。
  *  itemType 故意混型（md / 图 / pdf / html / txt）：改前只有 md/txt 走懒加载，
@@ -125,6 +126,9 @@ async function bootApp(page, opts = {}) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
     }
     if (p.startsWith('/api/')) {
+      if (p === '/api/neblink/status') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ loggedIn: true, enrollIsolated: true, device: { id: TEST_DEVICE_ID, name: 'TestMobile' } }) });
+      }
       if (p === '/api/sessions') {
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sessions: [{ id: SID, name: 'root', agentName: 'Nebula' }], activeId: SID }) });
       }
@@ -144,9 +148,16 @@ async function bootApp(page, opts = {}) {
   await page.routeWebSocket(/\/ws/, (ws) => {
     rec.sockets++;
     servers.push(ws);
-    const sendConfig = () => ws.send(JSON.stringify({
-      type: 'configData', config: '{}', configured: true, onboarding: 'done',
-    }));
+    const sendConfig = () => {
+      ws.send(JSON.stringify({
+        type: 'serverConfig', deviceId: TEST_DEVICE_ID, version: '0.0.0-test',
+        thinking: { mode: 'off' }, workSchedule: { enabled: false, segments: [] },
+        freezeState: { enabled: false, frozen: false }, stt: { sttConfigured: false }, mcpServers: [],
+      }));
+      ws.send(JSON.stringify({
+        type: 'configData', config: '{}', configured: true, onboarding: 'done',
+      }));
+    };
     const sendSessions = () => ws.send(JSON.stringify({
       type: 'sessionList',
       sessions: [{ id: SID, name: 'root', agentName: 'Nebula' }],
@@ -470,7 +481,7 @@ test('A7 多标签并发乱序：连续切卡触发多张懒加载，后到者�
 });
 
 test('A8 写席失权草稿 + 服务端权威快照：不触发 pending-replay 跳页、仅读服务端第一签、不丢草稿正文', async ({ page }) => {
-  const draftSlot = 'stand_canvas_seat_draft:tab-draft-a8';
+  const draftSlot = 'stand_canvas_seat_draft::${TEST_DEVICE_ID}:tab-draft-a8';
   const draftRecord = {
     v: 2,
     at: Date.now(),
@@ -507,7 +518,7 @@ test('A8 写席失权草稿 + 服务端权威快照：不触发 pending-replay �
 });
 
 test('A9 到达顺序反转 + 慢服务端回调：草稿早到不抢先读签、服务端晚到后仍只读一签', async ({ page }) => {
-  const draftSlot = 'stand_canvas_seat_draft:tab-draft-a9';
+  const draftSlot = 'stand_canvas_seat_draft::${TEST_DEVICE_ID}:tab-draft-a9';
   const draftRecord = {
     v: 2,
     at: Date.now(),
@@ -544,7 +555,7 @@ test('A9 到达顺序反转 + 慢服务端回调：草稿早到不抢先读签�
 });
 
 test('A10 无服务端快照时本地+草稿兜底恢复不跳页、仅读一签，且后续主动 Pop 仍正常跳 Canvas', async ({ page }) => {
-  const draftSlot = 'stand_canvas_seat_draft:tab-draft-a10';
+  const draftSlot = 'stand_canvas_seat_draft::${TEST_DEVICE_ID}:tab-draft-a10';
   const draftRecord = {
     v: 2,
     at: Date.now(),

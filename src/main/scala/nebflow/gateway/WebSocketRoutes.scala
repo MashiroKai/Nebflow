@@ -1995,6 +1995,7 @@ class WebSocketRoutes(
                         io.circe.Json.obj("id" -> id.asJson, "enabled" -> enabled.asJson)
                       })
                       sttNode <- SttService.serverConfigNode(sttSvc)
+                      localDeviceJson <- LocalDeviceReport.json
                       _ <- perConnWsSend(
                         io.circe.Json
                           .obj(
@@ -2037,6 +2038,7 @@ class WebSocketRoutes(
                               io.circe.Json.obj("fleetUpdate" -> fleetSnapshot)
                             else io.circe.Json.obj()
                           )
+                          .deepMerge(localDeviceJson)
                           .noSpaces,
                         false
                       )
@@ -2373,6 +2375,7 @@ class WebSocketRoutes(
         io.circe.Json.obj("id" -> id.asJson, "enabled" -> enabled.asJson)
       })
       sttNode <- SttService.serverConfigNode(sttSvc)
+      localDeviceJson <- LocalDeviceReport.json
       _ <- wsHub.broadcast(
         io.circe.Json.obj(
           "type" -> "serverConfig".asJson,
@@ -2395,7 +2398,7 @@ class WebSocketRoutes(
           // A4: `tools` intentionally NOT here — see the note above the helper
           // (it was ~93.5 KB on every broadcast; now served by `getToolsList`).
           "mcpServers" -> mcpServers.asJson
-        )
+        ).deepMerge(localDeviceJson)
       )
     yield ()
 

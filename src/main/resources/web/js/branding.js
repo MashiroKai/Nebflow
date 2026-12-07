@@ -26,6 +26,78 @@ export function key(suffix) {
   return `${brand.lowerName}_${suffix}`;
 }
 
+// --- Device-scoped storage namespace (cross-device console isolation) ---
+
+let currentDeviceId = '';
+const deviceScopeListeners = new Set();
+const LEGACY_CANVAS_BARE_KEYS = [
+  'nebflow_canvas_tabs',
+  'neblink_canvas_tabs',
+  'stand_canvas_tabs',
+  'nebflow_canvas_favorites_v1',
+  'neblink_canvas_favorites_v1',
+  'stand_canvas_favorites_v1',
+  'nebflow_canvas_seat_draft',
+  'neblink_canvas_seat_draft',
+  'stand_canvas_seat_draft',
+];
+let legacyCanvasCleaned = false;
+
+function cleanupLegacyCanvasBareKeys() {
+  if (legacyCanvasCleaned) return;
+  legacyCanvasCleaned = true;
+  try {
+    for (const k of LEGACY_CANVAS_BARE_KEYS) localStorage.removeItem(k);
+  } catch { /* storage unavailable */ }
+}
+
+/** Current authoritative console deviceId (empty string = not yet known). */
+export function getDeviceScopeId() {
+  return currentDeviceId;
+}
+
+/**
+ * Set the authoritative deviceId for the currently connected console engine.
+ * Returns true when the deviceId actually changed.
+ */
+export function setDeviceScopeId(id) {
+  const next = typeof id === 'string' ? id.trim() : '';
+  if (!next) return false;
+  cleanupLegacyCanvasBareKeys();
+  if (next === currentDeviceId) return false;
+  const prev = currentDeviceId;
+  currentDeviceId = next;
+  for (const fn of [...deviceScopeListeners]) {
+    try { fn(next, prev); } catch { /* listener error must not break boot */ }
+  }
+  return true;
+}
+
+/** Subscribe to authoritative deviceId updates: fn(nextDeviceId, prevDeviceId). */
+export function onDeviceScopeChange(fn) {
+  if (typeof fn !== 'function') return () => {};
+  deviceScopeListeners.add(fn);
+  return () => deviceScopeListeners.delete(fn);
+}
+
+/**
+ * Device-scoped storage key: `<brand>_<suffix>::<deviceId>`.
+ * Returns `''` when deviceId is unknown so callers never read/write bare keys.
+ */
+export function deviceKey(suffix, devId = currentDeviceId) {
+  const id = typeof devId === 'string' ? devId.trim() : '';
+  return id ? `${key(suffix)}::${id}` : '';
+}
+
+/**
+ * Device-scoped key prefix: `<prefix><deviceId>:`.
+ * Returns `''` when deviceId is unknown.
+ */
+export function deviceScopePrefix(prefix, devId = currentDeviceId) {
+  const id = typeof devId === 'string' ? devId.trim() : '';
+  return id ? `${prefix}${id}:` : '';
+}
+
 // --- Legacy namespace (the compatibility layer) ---
 
 const LEGACY_PREFIX = 'nebflow_';

@@ -24,7 +24,7 @@ import { hasPinnedWidth } from './colResizer.js';
 import { canonicalFileKey } from './canvasPath.js';
 import { EVENTS } from './events.js';
 import { registerCanvasPanelGetter } from './viewers/shared.js';
-import { key } from './branding.js';
+import { key, deviceKey, deviceScopePrefix, getDeviceScopeId, onDeviceScopeChange } from './branding.js';
 import { t } from './i18n.js';
 import { makeReference } from './reference.js';
 import { initCanvasDrop } from './canvasDrop.js';
@@ -69,7 +69,7 @@ const MAX_CANVAS_WIDTH = 1200;
 // still possible?", so the threshold below and the drag clamp agree.
 const MIN_CHAT_WIDTH = 320;
 const LS_KEY = key('col_widths');
-const LS_TABS_KEY = key('canvas_tabs');
+const tabsStorageKey = () => deviceKey('canvas_tabs');
 // F1 (2026-08-30 作者裁定 + 方案 §8.4 F1): 服务端作为权威标签存档，localStorage 仅作降级缓存。
 // 根治 Safari 无痕/多窗口清空 localStorage 导致的标签重启丢失。
 const TABS_API = '/api/canvas-tabs';
@@ -321,15 +321,21 @@ const canvasDraftTabId = (() => {
   } catch { /* 无 sessionStorage：退回本次加载的页签实例 id */ }
   return canvasTabInstanceId;
 })();
-const seatDraftSlotKey = () => `${LS_DRAFT_PREFIX}:${canvasDraftTabId}`;
+const seatDraftPrefix = () => deviceKey('canvas_seat_draft');
+const seatDraftSlotKey = () => {
+  const prefix = seatDraftPrefix();
+  return prefix ? `${prefix}:${canvasDraftTabId}` : '';
+};
 
-/** 列出本机全部页签草稿槽键（不含旧单槽键）。 */
+/** 列出本机本设备全部页签草稿槽键（不含旧单槽键）。 */
 function seatDraftSlotKeys() {
+  const prefix = seatDraftPrefix();
+  if (!prefix) return [];
   const out = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k.startsWith(`${LS_DRAFT_PREFIX}:`)) out.push(k);
+      if (k && k.startsWith(`${prefix}:`)) out.push(k);
     }
   } catch { /* 存储不可用 */ }
   return out;
@@ -360,26 +366,20 @@ function writeSeatDraftSlot(slotKey, json) {
   try { localStorage.setItem(slotKey, json); return true; } catch { return false; }
 }
 
-/** 旧单槽一次性迁移（见上方块注释）。只在本页签还没有自有槽时收编。 */
+/** 旧单槽无设备归属：绝不盲目迁入当前设备，直接安全清除以防串台。 */
 function migrateLegacySeatDraft() {
   try {
-    const legacy = localStorage.getItem(LS_DRAFT_PREFIX);
-    if (legacy === null) return;
-    const slot = seatDraftSlotKey();
-    if (localStorage.getItem(slot) !== null) return;   // 自有槽优先
-    let rec = null;
-    try { rec = JSON.parse(legacy); } catch { rec = null; }
-    const usable = rec && rec.v === 2 && Array.isArray(rec.tabs) && rec.tabs.length > 0;
-    if (!usable) { localStorage.removeItem(LS_DRAFT_PREFIX); return; }   // 不可读 ⇒ 丢弃
-    evictSeatDraftSlots(slot, SEAT_DRAFT_SLOT_MAX - 1);
-    if (writeSeatDraftSlot(slot, legacy)) localStorage.removeItem(LS_DRAFT_PREFIX); // 写不进则保留旧键，等下次
-  } catch { /* 迁移尽力而为 */ }
+    if (!getDeviceScopeId()) return;
+    localStorage.removeItem(LS_DRAFT_PREFIX);
+  } catch { /* ignore */ }
 }
 
-/** 读回**本页签**的未合并草稿（无/坏体 ⇒ null，绝不清空既有）。 */
+/** 读回**本页签**的未合并草稿（无/坏体/deviceId未知 ⇒ null，绝不清空既有）。 */
 function readSeatDraft() {
   try {
-    const raw = localStorage.getItem(seatDraftSlotKey());
+    const slot = seatDraftSlotKey();
+    if (!slot) return null;
+    const raw = localStorage.getItem(slot);
     if (!raw) return null;
     const rec = JSON.parse(raw);
     if (!rec || rec.v !== 2 || !Array.isArray(rec.tabs) || rec.tabs.length === 0) return null;
@@ -432,6 +432,7 @@ function captureSeatDraft() {
     const buffers = collectSeatDraftBuffers();
     if (buffers.length > 0) rec.buffers = buffers;
     const slot = seatDraftSlotKey();
+    if (!slot) return;
     evictSeatDraftSlots(slot, SEAT_DRAFT_SLOT_MAX - 1);   // 本槽 + 他页 ≤ 8
     writeSeatDraftSlot(slot, JSON.stringify(rec));
   } catch { /* storage 满/不可用：草稿尽力而为，绝不阻断 */ }
@@ -439,7 +440,9 @@ function captureSeatDraft() {
 
 /** 清掉本页签的草稿（取回成功 / 用户忽略）。只动自己的槽，绝不碰他页槽。 */
 function clearSeatDraft() {
-  try { localStorage.removeItem(seatDraftSlotKey()); } catch { /* ignore */ }
+  const slot = seatDraftSlotKey();
+  if (!slot) return;
+  try { localStorage.removeItem(slot); } catch { /* ignore */ }
 }
 
 /** 试着把暂存的草稿正文写回落回的页签（一 tick 一次；由 restoreSeatDraft 循环驱动）。
@@ -603,13 +606,19 @@ let activeTabId = null;
 let restoreActiveId = null;
 let restoringOpen = false;
 let restoreTabsPromise = null;
-const scrollKeyPrefix = `canvas_scroll:${location.origin}:`;
+const getScrollKeyPrefix = () => deviceScopePrefix(`canvas_scroll:${location.origin}:`);
+const getScrollPathKey = (absPath) => {
+  const devId = getDeviceScopeId();
+  return (absPath && devId) ? `canvas_scroll_path:${location.origin}:${devId}:${absPath}` : null;
+};
 
 function pruneScrollRecords(archive) {
+  const prefix = getScrollKeyPrefix();
+  if (!prefix) return;
   const ids = new Set(archive.tabs.map(t => t.id));
   try {
     for (const k of Object.keys(localStorage)) {
-      if (k.startsWith(scrollKeyPrefix) && !ids.has(k.slice(scrollKeyPrefix.length))) localStorage.removeItem(k);
+      if (k.startsWith(prefix) && !ids.has(k.slice(prefix.length))) localStorage.removeItem(k);
     }
   } catch { /* unavailable storage */ }
 }
@@ -619,10 +628,13 @@ function attachReadingPosition(entry) {
   const scroller = pane.querySelector('.canvas-md-scroll, .canvas-txt-scroll, .nf-reader-scroll');
   if (!scroller || entry._readingPositionBound) return;
   entry._readingPositionBound = true;
-  const storageKey = scrollKeyPrefix + entry.id;
-  const pathKey = entry.absPath ? `canvas_scroll_path:${location.origin}:${entry.absPath}` : null;
+  const prefix = getScrollKeyPrefix();
+  const storageKey = prefix ? prefix + entry.id : '';
+  const pathKey = getScrollPathKey(entry.absPath);
   let position = null;
-  try { position = JSON.parse(localStorage.getItem(storageKey) || (pathKey && localStorage.getItem(pathKey)) || 'null'); } catch { /* invalid record */ }
+  if (storageKey) {
+    try { position = JSON.parse(localStorage.getItem(storageKey) || (pathKey && localStorage.getItem(pathKey)) || 'null'); } catch { /* invalid record */ }
+  }
   if (position && Number.isFinite(position.top)) {
     let stopped = false;
     let expectedTop = scroller.scrollTop;
@@ -661,9 +673,14 @@ function attachReadingPosition(entry) {
     clearTimeout(timer);
     if (pendingTop === null) return;
     try {
-      const record = JSON.stringify({ top: pendingTop });
-      localStorage.setItem(storageKey, record);
-      if (pathKey) localStorage.setItem(pathKey, record);
+      const livePrefix = getScrollKeyPrefix();
+      const liveStorageKey = livePrefix ? livePrefix + entry.id : '';
+      const livePathKey = getScrollPathKey(entry.absPath);
+      if (liveStorageKey) {
+        const record = JSON.stringify({ top: pendingTop });
+        localStorage.setItem(liveStorageKey, record);
+        if (livePathKey) localStorage.setItem(livePathKey, record);
+      }
     } catch { /* unavailable storage */ }
     pendingTop = null;
   };
@@ -7107,7 +7124,8 @@ function persistTabs() {
     // tombstones 条目（openTab 显式腿已并入），跨会话重开态判据正确。
     const lsRecord = { v: 2, tabs: serializable, activeTabId: readerLocalTabs.has(activeTabId) ? null : activeTabId };
     if (wireTombstones) lsRecord.tombstones = wireTombstones;
-    localStorage.setItem(LS_TABS_KEY, JSON.stringify(lsRecord));
+    const lsKey = tabsStorageKey();
+    if (lsKey) localStorage.setItem(lsKey, JSON.stringify(lsRecord));
     console.log('[persistTabs] saved', serializable.length, 'tabs', serializable.map(t => t.id));
     // F1 (2026-08-30 作者裁定 + 方案 §8.4 F1): 服务端权威存档，防抖 PUT。
     const payloadJson = JSON.stringify(payload);
@@ -7470,7 +7488,8 @@ function reconcileFromServer(serverData, opts = {}) {
     sendFileRestoreRequests(fileToOpen.filter(t => !lazyEligible(t)));
     openedAny = true;
   }
-  if (!opts.skipLocalStorage) {
+  const lsKey = tabsStorageKey();
+  if (!opts.skipLocalStorage && lsKey) {
     // 刷新本地缓存（服务端权威）。#910 追补：墓碑账随写 —— 服务端存档若带
     // tombstones 用服务端的（权威），否则沿用缓存里已有的（陈旧窗口回写后
     // 账不丢，本地恢复腿才有判据）。
@@ -7478,9 +7497,9 @@ function reconcileFromServer(serverData, opts = {}) {
       const lsRecord = { v: 2, tabs: serverData.tabs, activeTabId };
       const lsTombs = Array.isArray(serverData.tombstones)
         ? serverData.tombstones
-        : (() => { try { return parseTabsData(localStorage.getItem(LS_TABS_KEY))?.tombstones || undefined; } catch { return undefined; } })();
+        : (() => { try { return parseTabsData(localStorage.getItem(lsKey))?.tombstones || undefined; } catch { return undefined; } })();
       if (lsTombs) lsRecord.tombstones = lsTombs;
-      localStorage.setItem(LS_TABS_KEY, JSON.stringify(lsRecord));
+      localStorage.setItem(lsKey, JSON.stringify(lsRecord));
     } catch (e) { /* storage full — non-critical */ }
   }
   return openedAny;
@@ -7508,18 +7527,103 @@ function resolveArchiveTabId(archive, targetId) {
   return targetId;
 }
 
+let restoreGeneration = 0;
+let lastServerArchive = null;
+let restoredFromArchive = false;
+let restoreFetchSettled = false;
+
+function restoreFromScopedLocalStorage() {
+  const lsKey = tabsStorageKey();
+  if (!lsKey) return false;
+  try {
+    const raw = localStorage.getItem(lsKey);
+    console.log('[restoreTabs] localStorage:', raw);
+    const localData = parseTabsData(raw);
+    const did = restoreFromData(localData, { deferActivate: true });
+    if (did) restoredFromArchive = true;
+    return did;
+  } catch (e) { /* corrupt data — ignore */ }
+  return false;
+}
+
+function resetCanvasForDeviceSwitch() {
+  restoreGeneration++;
+  lastServerArchive = null;
+  restoredFromArchive = false;
+  restoreFetchSettled = false;
+  if (serverPersistTimer) {
+    clearTimeout(serverPersistTimer);
+    serverPersistTimer = null;
+  }
+  pendingPersistPayload = null;
+  persistDirty = false;
+  lastAckedPayloadJson = null;
+  localUnsynced = false;
+  for (const [id, entry] of [...tabs.entries()]) {
+    clearTimeout(entry._autoRefreshTimer);
+    closeFileReadTab(id);
+    disposeTabEditor(entry);
+    document.dispatchEvent(new CustomEvent(EVENTS.CANVAS_TAB_CLOSED, { detail: { id } }));
+    entry.paneEl.remove();
+    entry.tabEl.remove();
+    deckNotifyRemoved(id);
+  }
+  tabs.clear();
+  previewTabs.clear();
+  readerLocalTabs.clear();
+  sessionTombstones.clear();
+  sessionReopens.clear();
+  pendingCardHellos.clear();
+  requestedFilePaths.clear();
+  activeTabId = null;
+  restoreActiveId = null;
+  syncRefBackButton();
+}
+
+onDeviceScopeChange((next, prev) => {
+  if (cardWindowMode) return;
+  if (prev && next !== prev) {
+    resetCanvasForDeviceSwitch();
+    restoreTabs().then((restored) => {
+      if (!restored && tabs.size === 0) closeCanvas();
+      restoreOwnSeatDraft();
+    });
+  } else if (!prev && next) {
+    const lsKey = tabsStorageKey();
+    if (lastServerArchive && lastServerArchive.tabs.length > 0 && lsKey) {
+      try {
+        const lsRecord = { v: 2, tabs: lastServerArchive.tabs, activeTabId };
+        if (Array.isArray(lastServerArchive.tombstones)) lsRecord.tombstones = lastServerArchive.tombstones;
+        localStorage.setItem(lsKey, JSON.stringify(lsRecord));
+      } catch { /* storage full */ }
+    } else if (restoreFetchSettled && !restoredFromArchive) {
+      if (tabs.size === 1 && tabs.has('plugins')) {
+        const pluginsEntry = tabs.get('plugins');
+        pluginsEntry.paneEl.remove();
+        pluginsEntry.tabEl.remove();
+        tabs.delete('plugins');
+        activeTabId = null;
+      }
+      if (withCanvasIntent('restore', restoreFromScopedLocalStorage)) {
+        const targetId = (restoreActiveId && tabs.has(restoreActiveId))
+          ? restoreActiveId
+          : (tabs.size > 0 ? [...tabs.keys()][0] : null);
+        if (targetId) activateRestoredTab(targetId);
+      }
+    }
+    restoreOwnSeatDraft();
+  }
+});
+
 export function restoreTabs() {
+  const gen = ++restoreGeneration;
+  restoreFetchSettled = false;
   const p = new Promise((resolve) => {
     // UI 批⑧：独立卡窗不恢复主窗标签组（只承载 ?path= 单卡）；返回 true 让
     // main.js 跳过「恢复失败 → 开 Teams 面板」兜底。
     if (cardWindowMode) { resolve(true); return; }
-    let didLocal = false;
-    try {
-      const raw = localStorage.getItem(LS_TABS_KEY);
-      console.log('[restoreTabs] localStorage:', raw);
-      const localData = parseTabsData(raw);
-      didLocal = restoreFromData(localData, { deferActivate: true });
-    } catch (e) { /* corrupt data — ignore */ }
+    // 严格按 deviceId 隔离：deviceId 未知时绝不盲读裸键 localStorage（防冷启动串台）。
+    let didLocal = restoreFromScopedLocalStorage();
 
     const activateFallback = () => {
       if (activeTabId) return;
@@ -7535,7 +7639,10 @@ export function restoreTabs() {
     fetch(TABS_API, { headers: { ...authHeaders() } })
       .then((r) => (r.ok ? r.json() : null))
       .then((serverData) => {
+        if (gen !== restoreGeneration) { resolve(false); return; }
+        restoreFetchSettled = true;
         const parsed = parseTabsData(serverData);
+        lastServerArchive = parsed;
         if (parsed) {
           // #910 追补：服务端权威墓碑先播种，再把「先恢复进来、但带生效
           // 墓碑」的页签压掉（本地缓存陈旧/老缓存不带墓碑的恢复时序洞），
@@ -7551,13 +7658,15 @@ export function restoreTabs() {
             restoreActiveId = null;
           }
           const didServer = withCanvasIntent('restore', () => reconcileFromServer(parsed));
+          if (didServer) restoredFromArchive = true;
           const targetId = (restoreActiveId && tabs.has(restoreActiveId))
             ? restoreActiveId
             : (!activeTabId && tabs.size > 0 ? [...tabs.keys()][0] : null);
           if (targetId) activateRestoredTab(targetId);
           resolve(didLocal || didServer);
         } else {
-          // 无服务端存档（404/空）或网络失败 → 回退本地结果。
+          // 无服务端存档（404/空）或网络失败 → 若 deviceId 已到达且此前未读本地，补读本设备缓存。
+          if (!didLocal) didLocal = restoreFromScopedLocalStorage();
           activateFallback();
           resolve(didLocal);
         }
@@ -7567,6 +7676,9 @@ export function restoreTabs() {
         }
       })
       .catch(() => {
+        if (gen !== restoreGeneration) { resolve(false); return; }
+        restoreFetchSettled = true;
+        if (!didLocal) didLocal = restoreFromScopedLocalStorage();
         activateFallback();
         resolve(didLocal);
       });

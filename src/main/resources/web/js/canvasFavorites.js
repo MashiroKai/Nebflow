@@ -7,7 +7,7 @@
 // 数据模型（作者裁定：存储按仓内惯例 = 既有 UI 状态存储 localStorage，版本化 key）：
 //   key = key('canvas_favorites_v1') → JSON FavoriteEntry[]（见 canvasFavoritesCore.js）。
 // 纯逻辑（增删/去重/归一化）在 canvasFavoritesCore.js；本文件只做 IO 与 DOM。
-import { key } from './branding.js';
+import { key, deviceKey, onDeviceScopeChange } from './branding.js';
 import { t } from './i18n.js';
 import { showToast } from './modal.js';
 import {
@@ -19,7 +19,7 @@ export const FAVORITES_CHANGE_EVENT = 'nebflow-favorites-change';
 /** 收藏星形 path 字面量单源（pop-favorite-star 批 2026-12-01）：canvas 胶囊星钮、
  *  收藏页移除钮、Pop 交付行 footer 星标钮共用这一份——字形漂移即第二套样式，禁。 */
 export const FAV_STAR_PATH = 'M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z';
-const STORAGE_KEY = key('canvas_favorites_v1');
+const storageKey = () => deviceKey('canvas_favorites_v1');
 
 /** @typedef {import('./canvasFavoritesCore.js').FavoriteEntry} FavoriteEntry */
 
@@ -33,7 +33,9 @@ let cache = null;
 let cacheRaw = null;
 
 function readRaw() {
-  try { return localStorage.getItem(STORAGE_KEY); } catch (_) { return null; }
+  const k = storageKey();
+  if (!k) return null;
+  try { return localStorage.getItem(k); } catch (_) { return null; }
 }
 
 /** 记住一份视图：缓存 + 其对应的 storage 原始串（写镜像之后调用）。 */
@@ -55,15 +57,41 @@ function favoritesAuthHeaders() {
 }
 
 function applyFavoritesView(list) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-  } catch (_) { /* 配额/隐私模式：镜像失效不影响内存与引擎真源 */ }
+  const k = storageKey();
+  if (k) {
+    try {
+      localStorage.setItem(k, JSON.stringify(list));
+    } catch (_) { /* 配额/隐私模式：镜像失效不影响内存与引擎真源 */ }
+  }
   remember(list);
   window.dispatchEvent(new CustomEvent(FAVORITES_CHANGE_EVENT));
 }
 
+onDeviceScopeChange((next, prev) => {
+  if (prev && next !== prev) {
+    cache = null;
+    cacheRaw = null;
+    syncPromise = null;
+    hasSyncedOnce = false;
+    remoteVersion = 0;
+    window.dispatchEvent(new CustomEvent(FAVORITES_CHANGE_EVENT));
+    void syncFavoritesFromEngine({ force: true });
+  } else if (!prev && next) {
+    if (hasSyncedOnce && Array.isArray(cache)) {
+      const k = storageKey();
+      if (k) {
+        try { localStorage.setItem(k, JSON.stringify(cache)); } catch (_) {}
+        remember(cache);
+      }
+    } else {
+      void syncFavoritesFromEngine({ force: true });
+    }
+  }
+});
+
 /** @returns {FavoriteEntry[]} */
 export function loadFavorites() {
+  if (!storageKey()) return cache || [];
   const raw = readRaw();
   if (cache && raw === cacheRaw) return cache;   // 缓存与 storage 一致 ⇒ 直接用
   try {
