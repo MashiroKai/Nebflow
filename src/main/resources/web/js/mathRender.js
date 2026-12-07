@@ -51,31 +51,62 @@ function ensureKatexCss() {
 
 /** 按需装载 vendor KaTeX（单飞）。
  *
- *  ⚠ 这里**不能**用 `<script src>` 注入：页面上 monaco 的 AMD loader 定义了
- *  `window.define.amd`，katex 的 UMD 头会走 `define([], factory)` 分支 —— 模块
- *  值进了 loader，`window.katex` 永远不出现（实测 data-math-error =
+ *  ⚠ 这里**不能**直接在主文档用 `<script src>` 注入：页面上 monaco 的 AMD loader
+ *  定义了 `window.define.amd`，katex 的 UMD 头会走 `define([], factory)` 分支 ——
+ *  模块值进了 loader，`window.katex` 永远不出现（实测 data-math-error =
  *  "katex global missing after load"，且是否命中取决于 monaco 装载时序，属竞态）。
- *  所以改为：取源码 → 在一个**有界函数作用域**里求值，并把 UMD 的三个探测点
- *  （define / module / exports）显式遮成 undefined ⇒ UMD 自动落到
- *  `self.katex = factory()` 分支。不碰全局 define，不与 monaco 抢，也不依赖时序。
+ *  ⚠ 也**不能**用 `fetch + new Function(...)`：StaticRoutes 下发的 CSP 策略为
+ *  `script-src 'self' 'unsafe-inline'`（无 `'unsafe-eval'`），`new Function`
+ *  在生产环境会直接抛 `EvalError` 导致所有公式降级为红字源码（`.nf-math-error`）。
+ *
+ *  正解：在临时同源隐藏 `<iframe>` 内通过标准 `<script src="/vendor/katex.min.js">`
+ *  装载 —— iframe 全局没有 Monaco 的 `define.amd` / `module` / `exports`，UMD 自动
+ *  落到 `self.katex = factory()` 分支，且完全满足 CSP `script-src 'self'`，零竞态、
+ *  零 `unsafe-eval`。装载完后挂到 `window.katex` 并移除临时 iframe。
  */
 function loadKatex() {
   if (katexReady) return katexReady;
-  katexReady = (async () => {
+  katexReady = new Promise((resolve, reject) => {
     const w = /** @type {any} */ (window);
-    if (w.katex) return w.katex;
     ensureKatexCss();
-    const res = await fetch(KATEX_SCRIPT);
-    if (!res.ok) throw new Error('katex fetch failed: ' + res.status);
-    const src = await res.text();
-    // 作用域内 define/module/exports 皆为形参（= undefined）⇒ UMD 走全局赋值分支。
-    const run = new Function('define', 'module', 'exports', src + '\n;return self.katex;');
-    const api = run(undefined, undefined, undefined);
-    if (!api || typeof api.renderToString !== 'function') throw new Error('katex global missing after eval');
-    return api;
-  })().catch((e) => {
-    katexReady = null;
-    throw e;
+    if (w.katex && typeof w.katex.renderToString === 'function') {
+      resolve(w.katex);
+      return;
+    }
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.tabIndex = -1;
+    iframe.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden;pointer-events:none;';
+    const cleanup = () => {
+      try { iframe.remove(); } catch {}
+    };
+    const fail = (msg) => {
+      cleanup();
+      katexReady = null;
+      reject(new Error(msg));
+    };
+    const host = document.body || document.documentElement;
+    host.appendChild(iframe);
+    const doc = iframe.contentDocument;
+    const win = /** @type {any} */ (iframe.contentWindow);
+    if (!doc || !win) {
+      fail('katex sandbox iframe unavailable');
+      return;
+    }
+    const s = doc.createElement('script');
+    s.src = KATEX_SCRIPT;
+    s.onload = () => {
+      const api = win.katex;
+      if (!api || typeof api.renderToString !== 'function') {
+        fail('katex global missing after load');
+        return;
+      }
+      w.katex = api;
+      cleanup();
+      resolve(api);
+    };
+    s.onerror = () => fail('katex script load failed');
+    (doc.head || doc.body || doc.documentElement).appendChild(s);
   });
   return katexReady;
 }

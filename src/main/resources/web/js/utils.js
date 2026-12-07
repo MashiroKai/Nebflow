@@ -563,7 +563,7 @@ const RE_CODE_SPLIT = /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`+[^`\n]*?`+)/
 const RE_MATH_DISPLAY_DOLLAR = /\$\$([\s\S]+?)\$\$/g;
 const RE_MATH_DISPLAY_BRACKET = /\\\[([\s\S]+?)\\\]/g;
 const RE_MATH_INLINE_DOLLAR = /(^|[^\\$])\$(?![\s$])((?:\\\$|[^$\n])*?[^\s$])\$(?!\d)/g;
-const RE_MATH_INLINE_PAREN = /(^|[^\\])\\\((\S(?:[^\n]*\S)?)\\\)/g;
+const RE_MATH_INLINE_PAREN = /(^|[^\\])\\\(\s*(\S(?:[^\n]*?\S)?)\s*\\\)/g;
 // The <pre> wrap + close pair used to run as TWO whole-string replace passes.
 // They are disjoint (an opening tag can never be a `</pre>`), so ONE alternation
 // pass emits byte-identical output while scanning the HTML only once.

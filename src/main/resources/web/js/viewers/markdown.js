@@ -36,6 +36,7 @@ import { isMdHtmlFile } from '../mdHtmlGate.js';
 // face (this viewer + wiki doc opens). The global observer in main.js covers
 // every other markdown face; this call is idempotent (state-attribute guard).
 import { hydrateMermaidIn } from '../mermaidRenderer.js';
+import { hydrateMathIn } from '../mathRender.js';
 import { transform, serializeRuleGraph } from './ruleSource.js';
 
 /** Scroll one heading to the TOP of the markdown content scroller — and of nothing
@@ -1552,6 +1553,7 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
     // Mermaid face: hydrate ```mermaid placeholders (lazy viewport render —
     // js/mermaidRenderer.js). Idempotent; no-op when the doc has no fences.
     hydrateMermaidIn(mdViewer);
+    hydrateMathIn(mdViewer);
   }
 
   addSourceToggle(pane, viewMarkdown, { content, absPath, fileName, readOnly: readOnly === true, lang, ruleGraph });
