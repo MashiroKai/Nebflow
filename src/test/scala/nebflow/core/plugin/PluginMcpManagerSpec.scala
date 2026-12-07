@@ -110,7 +110,7 @@ class PluginMcpManagerSpec extends CatsEffectSuite:
       .getOrElse("python3")
 
   private val goodPlugin = mkPlugin("echo-plugin", "srv", pythonCmd, List(serverFile.toString))
-  private val badPlugin = mkPlugin("bad-plugin", "srv", "/nonexistent-binary-xyz", Nil)
+  private val badPlugin = mkPlugin("bad-plugin", "srv", pythonCmd, List("-c", "import sys; print('startup fixture failed', file=sys.stderr); sys.exit(2)"))
 
   // Engine IDs are static labels, not revocable manager handles: session lifetime is the
   // authority boundary. Releasing an engine-only session must not interrupt later MCP cleanup.
@@ -216,16 +216,22 @@ class PluginMcpManagerSpec extends CatsEffectSuite:
 
   // ── 启动失败语义（§B.5）────────────────────────────────
 
-  test("§B.5 启动失败: MCP server 起不来 → Left（failNode 载体），不静默跳过") {
+  test("§B.5 startup failure is explicit with child stderr/exit code and repeated failure advice") {
     for
       mgr <- PluginMcpManager.create
-      result <- mgr.acquire("sess-bad", List(badPlugin))
+      first <- mgr.acquire("sess-bad-1", List(badPlugin))
+      second <- mgr.acquire("sess-bad-2", List(badPlugin))
       running <- mgr.runningServers
-    yield result match
-      case Right(g) => fail(s"bad command must fail the acquire, got $g")
-      case Left(err) =>
-        assert(err.contains("PLUGIN_MCP_START_FAILED"), s"error must carry the failure code, got: $err")
-        assert(!running.contains("plugin_bad-plugin_srv"), "failed server must leave no refcount residue")
+    yield
+      val firstError = first.swap.toOption.getOrElse(fail(s"bad command must fail the acquire, got $first"))
+      assert(firstError.contains("PLUGIN_MCP_START_FAILED"), s"error must carry the failure code, got: $firstError")
+      assert(firstError.contains("plugin_bad-plugin_srv"), s"error must identify the failed server, got: $firstError")
+      assert(firstError.contains("exitCode=2"), s"error must report the child exit status, got: $firstError")
+      assert(firstError.contains("startup fixture failed"), s"error must include stderr tail, got: $firstError")
+      assert(!firstError.contains("Advice:"), s"first failure should not advise repeat handling, got: $firstError")
+      val secondError = second.swap.toOption.getOrElse(fail(s"bad command must fail the acquire, got $second"))
+      assert(secondError.contains("do not retry unchanged"), s"repeat failure must recommend not retrying: $secondError")
+      assert(!running.contains("plugin_bad-plugin_srv"), "failed server must leave no refcount residue")
   }
 
   // ── 内容面运行时联动（§B.5；无审批批 2026-09-13 闸 D 判据放宽）────────

@@ -105,8 +105,28 @@ class McpManager private (
       _ <- logger.info(
         s"MCP server '$id' tools/call budget: ${callTimeout.map(t => s"${t.toMillis}ms (from config timeoutMs)").getOrElse("none (unbounded)")}"
       )
-      _ <- client.initialize()
-      tools <- client.listTools()
+      _ <- client.initialize().handleErrorWith { error =>
+        val diagnostics = transport match
+          case stdio: StdioTransport => s"; ${stdio.startupDiagnostics}"
+          case _ => ""
+        IO.raiseError(
+          new RuntimeException(
+            s"MCP initialize failed${diagnostics}: ${Option(error.getMessage).getOrElse(error.toString)}",
+            error
+          )
+        )
+      }
+      tools <- client.listTools().handleErrorWith { error =>
+        val diagnostics = transport match
+          case stdio: StdioTransport => s"; ${stdio.startupDiagnostics}"
+          case _ => ""
+        IO.raiseError(
+          new RuntimeException(
+            s"MCP tools/list failed${diagnostics}: ${Option(error.getMessage).getOrElse(error.toString)}",
+            error
+          )
+        )
+      }
       wrapped = tools.map(t => createMcpToolWrapper(id, t, client))
       _ <- IO.delay(ToolRegistry.registerTools(wrapped)) *>
         logger.info(s"MCP server '$id' connected, ${wrapped.size} tools registered")

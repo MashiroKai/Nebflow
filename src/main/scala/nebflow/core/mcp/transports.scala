@@ -36,6 +36,15 @@ class StdioTransport private (
 ) extends McpTransport:
 
   private val logger = NebflowLogger.forName("nebflow.mcp.stdio")
+  private val stderrTail = new java.util.concurrent.ConcurrentLinkedDeque[String]()
+  private val stderrTailLimit = 20
+  @volatile private var exitCode: Option[Int] = None
+
+  private[mcp] def startupDiagnostics: String =
+    val tail = stderrTail.toArray(new Array[String](0)).mkString(" | ")
+    s"exitCode=${exitCode.map(_.toString).getOrElse("running/unknown")}, stderrTail=${
+        if tail.isEmpty then "<empty>" else tail
+      }"
 
   private val counter = new atomic.AtomicInteger(0)
   private val pending = new ConcurrentHashMap[String, Promise[JsonRpcResponse]]()
@@ -44,6 +53,15 @@ class StdioTransport private (
 
   /** Called by factory after construction to start reader threads. */
   private[mcp] def startReaderThreads(): Unit =
+    // Capture exit status independently of stderr/stdout draining.
+    val exitThread = new Thread(
+      () =>
+        try exitCode = Some(proc.waitFor())
+        catch case _: InterruptedException => (), "mcp-process-exit"
+    )
+    exitThread.setDaemon(true)
+    exitThread.start()
+
     // stderr reader thread — logs server stderr through nebflow logger
     val stderrThread = new Thread(
       () =>
@@ -54,7 +72,10 @@ class StdioTransport private (
           var line: String = null
           while running do
             line = errReader.readLine()
-            if line != null then logger.info(s"[stderr] $line")
+            if line != null then
+              stderrTail.addLast(line.take(1000))
+              while stderrTail.size() > stderrTailLimit do stderrTail.pollFirst()
+              logger.info(s"[stderr] $line")
             else running = false
         catch case _: Exception => () // stderr closed, that's fine
       ,
@@ -77,15 +98,21 @@ class StdioTransport private (
                   // Distinguish: messages with "id" are responses, without are notifications
                   val hasId = json.hcursor.downField("id").as[Json].toOption.exists(_ != Json.Null)
                   if hasId then dispatchResponse(json) else dispatchNotification(json)
-            else running = false
+            else
+              running = false
+              val remaining = new java.util.ArrayList(pending.values())
+              pending.clear()
+              remaining.forEach(_.failure(new RuntimeException(s"MCP subprocess stdout closed; ${startupDiagnostics}")))
         catch
           case _: InterruptedException => () // normal shutdown
           case e: Exception =>
             running = false
             // Notify all pending promises so callers don't hang forever
+            val failure =
+              new RuntimeException(s"MCP subprocess stdout reader failed; ${startupDiagnostics}: ${e.getMessage}", e)
             val remaining = new java.util.ArrayList(pending.values())
             pending.clear()
-            remaining.forEach(_.failure(e))
+            remaining.forEach(_.failure(failure))
       ,
       "mcp-stdout-reader"
     )
