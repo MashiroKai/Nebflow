@@ -6,7 +6,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { resolve, join, extname } from 'node:path';
 
 const WEB = resolve('src/main/resources/web');
-const EVIDENCE_DIR = resolve('../../tmp/web-search-settings-20261207/evidence');
+const EVIDENCE_DIR = resolve('../../tmp/web-search-coding-plan-20261207/evidence');
 let PORT = 0;
 let BASE = '';
 
@@ -95,6 +95,7 @@ function projectSearchStatus(state) {
     provs[name] = {
       type: p.type,
       baseUrl: p.baseUrl || null,
+      plan: p.plan || null,
       keyConfigured: Boolean(p.apiKey),
     };
   }
@@ -147,6 +148,7 @@ async function setupApp(page, { width, height, theme, state }) {
               type: entry.type || 'zhipu',
               apiKey: nextKey,
               baseUrl: entry.baseUrl || null,
+              plan: entry.plan || null,
             };
           }
         }
@@ -285,23 +287,42 @@ test('WebSearch settings: Desktop 1440x900 light & dark — minimal modal (no ba
   await expect(page.locator('#web-search-section #btn-test-web-search')).toHaveCount(0);
   await assertNoOverflow(page, 'desktop-1440-light-builtin');
 
-  // 1. Add Zhipu provider: no baseUrl field, single vendor select (6 vendors), optional name auto-defaults
+  // 1. Add Zhipu provider: no baseUrl field, conditional plan selector for multi-scheme vendors
   await page.click('#btn-add-web-search-provider');
   await expect(page.locator('#cfg-modal')).toBeVisible();
   await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveCount(0);
-  await expect(page.locator('#cfg-modal select')).toHaveCount(1);
   const vendorValues = await page.locator('#cfg-modal select[data-field="type"] option').evaluateAll((opts) => opts.map((o) => o.value));
   expect(vendorValues).toEqual(['zhipu', 'deepseek', 'kimi', 'openai', 'anthropic', 'minimax']);
 
+  // Zhipu shows plan selector (coding_plan / payg)
+  const planSelect = page.locator('#cfg-modal select[data-field="plan"]');
+  await expect(planSelect).toBeVisible();
+  await expect(planSelect).toBeEnabled();
+  await expect(planSelect).toHaveValue('coding_plan');
+  const zhipuPlans = await planSelect.locator('option').evaluateAll((opts) => opts.map((o) => o.value));
+  expect(zhipuPlans).toEqual(['coding_plan', 'payg']);
+
+  // DeepSeek (single-scheme) hides & disables plan selector
   await expect(page.locator('#cfg-modal input[data-field="name"]')).toHaveValue('');
   await page.selectOption('#cfg-modal select[data-field="type"]', 'deepseek');
+  await expect(planSelect).toBeHidden();
+  await expect(planSelect).toBeDisabled();
   await expect(page.locator('#cfg-modal input[data-field="name"]')).toHaveValue('');
+
+  // MiniMax shows plan selector (cn / global)
+  await page.selectOption('#cfg-modal select[data-field="type"]', 'minimax');
+  await expect(planSelect).toBeVisible();
+  await expect(planSelect).toHaveValue('cn');
+
+  // Switch back to Zhipu and test Coding Plan
   await page.selectOption('#cfg-modal select[data-field="type"]', 'zhipu');
+  await expect(planSelect).toBeVisible();
+  await expect(planSelect).toHaveValue('coding_plan');
 
   await page.fill('#cfg-modal input[data-field="apiKey"]', 'sk-zhipu-plain-test');
   await page.click('#cfg-modal #btn-test-web-search');
   await expect(page.locator('#cfg-modal .cfg-test-result-line.ok')).toContainText('联网搜索连接正常');
-  expect(state.testPayloads[0]).toEqual({ type: 'zhipu', apiKey: 'sk-zhipu-plain-test' });
+  expect(state.testPayloads[0]).toEqual({ type: 'zhipu', plan: 'coding_plan', apiKey: 'sk-zhipu-plain-test' });
   await page.waitForTimeout(200);
   await page.screenshot({ path: join(EVIDENCE_DIR, 'settings-websearch-modal-desktop-1440-light.png') });
   await page.click('#cfg-modal-save');
@@ -311,6 +332,7 @@ test('WebSearch settings: Desktop 1440x900 light & dark — minimal modal (no ba
   const zhipuCard = page.locator('#web-search-provider-list .cfg-card[data-provider="zhipu"]');
   await expect(zhipuCard).toHaveAttribute('data-active', '1');
   await expect(zhipuCard).toContainText('搜索 + 抓取');
+  await expect(zhipuCard).toContainText('Coding Plan 套餐');
 
   // 2. Add OpenAI provider with custom optional label (no baseUrl in PUT payload)
   await page.click('#btn-add-web-search-provider');
@@ -366,8 +388,14 @@ test('WebSearch settings: Mobile 390x844 light & dark — minimal modal, auto-na
   await page.click('#btn-add-web-search-provider');
   await expect(page.locator('#cfg-modal')).toBeVisible();
   await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveCount(0);
-  await expect(page.locator('#cfg-modal select')).toHaveCount(1);
+  const mPlanSelect = page.locator('#cfg-modal select[data-field="plan"]');
+  await expect(mPlanSelect).toBeVisible();
+  await expect(mPlanSelect).toHaveValue('coding_plan');
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: join(EVIDENCE_DIR, 'settings-websearch-modal-mobile-390-light.png') });
   await page.selectOption('#cfg-modal select[data-field="type"]', 'anthropic');
+  await expect(mPlanSelect).toBeHidden();
+  await expect(mPlanSelect).toBeDisabled();
   await page.fill('#cfg-modal input[data-field="apiKey"]', 'sk-ant-mobile-key');
   await page.click('#cfg-modal-save');
 

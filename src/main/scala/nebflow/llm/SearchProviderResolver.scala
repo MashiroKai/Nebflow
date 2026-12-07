@@ -47,6 +47,7 @@ enum StandaloneSearchKind:
    * (zhipu 1310 / qwen insufficient_quota) no longer takes search down.
    */
   case ZhipuWebSearch
+  case ZhipuCodingPlanMcp
   case DeepSeekWebSearch
   case KimiWebSearch
   case OpenAiResponsesWebSearch
@@ -56,6 +57,7 @@ enum StandaloneSearchKind:
 /** Which standalone fetch API adapter to use. */
 enum StandaloneFetchKind:
   case ZhipuReader
+  case ZhipuCodingPlanMcp
   case DeepSeekFetch
   case KimiFetch
   case AnthropicWebFetch
@@ -80,6 +82,8 @@ case class StandaloneFetchConfig(
 object StandaloneSearchConfig:
   val DefaultZhipuBaseUrl = "https://open.bigmodel.cn/api/paas/v4/web_search"
   val DefaultZhipuReaderBaseUrl = "https://open.bigmodel.cn/api/paas/v4/reader"
+  val DefaultZhipuCodingPlanSearchUrl = "https://open.bigmodel.cn/api/mcp/web_search_prime/mcp"
+  val DefaultZhipuCodingPlanReaderUrl = "https://open.bigmodel.cn/api/mcp/web_reader/mcp"
   val DefaultDeepSeekBaseUrl = "https://api.deepseek.com/v1/tools/search"
   val DefaultDeepSeekFetchBaseUrl = "https://api.deepseek.com/v1/tools/fetch"
   val DefaultKimiSearchBaseUrl = "https://api.moonshot.cn/v1/tools/search"
@@ -87,6 +91,7 @@ object StandaloneSearchConfig:
   val DefaultOpenAiResponsesBaseUrl = "https://api.openai.com/v1/responses"
   val DefaultAnthropicMessagesBaseUrl = "https://api.anthropic.com/v1/messages"
   val DefaultMiniMaxSearchBaseUrl = "https://api.minimaxi.com/v1/coding_plan/search"
+  val DefaultMiniMaxGlobalSearchBaseUrl = "https://api.minimax.io/v1/coding_plan/search"
   val DefaultEngine = "search_std"
   val TimeoutMs = 15_000
   val FetchTimeoutMs = 30_000
@@ -253,6 +258,20 @@ object SearchProviderResolver:
         else if base.endsWith("/api/paas/v4") then s"$base/reader"
         else s"$base/api/paas/v4/reader"
 
+  private[llm] def resolveZhipuCodingPlanReaderEndpoint(rawBase: Option[String]): String =
+    rawBase.map(_.trim.replaceAll("/+$", "")).filter(_.nonEmpty) match
+      case None => StandaloneSearchConfig.DefaultZhipuCodingPlanReaderUrl
+      case Some(base) =>
+        if base.endsWith("/web_reader/mcp") then base
+        else if base.endsWith("/web_search_prime/mcp") then
+          base.stripSuffix("/web_search_prime/mcp") + "/web_reader/mcp"
+        else if base.endsWith("/api/mcp") then s"$base/web_reader/mcp"
+        else if base.contains("/api/mcp/") then base
+        else StandaloneSearchConfig.DefaultZhipuCodingPlanReaderUrl
+
+  private[llm] def isZhipuCodingPlan(plan: Option[String], cleanBase: Option[String]): Boolean =
+    plan.exists(_.trim.equalsIgnoreCase("coding_plan")) || cleanBase.exists(_.contains("/api/mcp/"))
+
   private def resolveActiveEntry(c: SearchConfig): Option[(String, SearchProviderEntry)] =
     val active = c.activeProvider.map(_.trim).filter(_.nonEmpty).getOrElse(c.provider.trim)
     if active.isEmpty || active.equalsIgnoreCase("builtin") then None
@@ -262,7 +281,8 @@ object SearchProviderResolver:
       providerType: String,
       apiKey: String,
       baseUrl: Option[String],
-      engine: Option[String] = None
+      engine: Option[String] = None,
+      plan: Option[String] = None
   ): Option[StandaloneSearchConfig] =
     val resolvedKey = resolveSecretKey(None, apiKey)
     if resolvedKey.trim.isEmpty then None
@@ -270,13 +290,19 @@ object SearchProviderResolver:
       val cleanBase = baseUrl.map(_.trim.replaceAll("/+$", "")).filter(_.nonEmpty)
       normalizeStandaloneVendor(providerType) match
         case "zhipu" =>
+          val codingPlan = isZhipuCodingPlan(plan, cleanBase)
           Some(
             StandaloneSearchConfig(
               provider = "zhipu",
               apiKey = resolvedKey,
-              baseUrl = cleanBase.getOrElse(StandaloneSearchConfig.DefaultZhipuBaseUrl),
+              baseUrl = cleanBase.getOrElse(
+                if codingPlan then StandaloneSearchConfig.DefaultZhipuCodingPlanSearchUrl
+                else StandaloneSearchConfig.DefaultZhipuBaseUrl
+              ),
               engine = engine.map(_.trim).filter(_.nonEmpty).getOrElse(StandaloneSearchConfig.DefaultEngine),
-              kind = StandaloneSearchKind.ZhipuWebSearch
+              kind =
+                if codingPlan then StandaloneSearchKind.ZhipuCodingPlanMcp
+                else StandaloneSearchKind.ZhipuWebSearch
             )
           )
         case "deepseek" =>
@@ -320,11 +346,15 @@ object SearchProviderResolver:
             )
           )
         case "minimax" =>
+          val defaultUrl =
+            if plan.exists(_.trim.equalsIgnoreCase("global")) then
+              StandaloneSearchConfig.DefaultMiniMaxGlobalSearchBaseUrl
+            else StandaloneSearchConfig.DefaultMiniMaxSearchBaseUrl
           Some(
             StandaloneSearchConfig(
               provider = "minimax",
               apiKey = resolvedKey,
-              baseUrl = cleanBase.getOrElse(StandaloneSearchConfig.DefaultMiniMaxSearchBaseUrl),
+              baseUrl = cleanBase.getOrElse(defaultUrl),
               engine = engine.map(_.trim).filter(_.nonEmpty).getOrElse("minimax_search"),
               kind = StandaloneSearchKind.MiniMaxWebSearch
             )
@@ -334,7 +364,8 @@ object SearchProviderResolver:
   def standaloneFetchConfigForEntry(
       providerType: String,
       apiKey: String,
-      baseUrl: Option[String]
+      baseUrl: Option[String],
+      plan: Option[String] = None
   ): Option[StandaloneFetchConfig] =
     val resolvedKey = resolveSecretKey(None, apiKey)
     if resolvedKey.trim.isEmpty then None
@@ -342,12 +373,17 @@ object SearchProviderResolver:
       val cleanBase = baseUrl.map(_.trim.replaceAll("/+$", "")).filter(_.nonEmpty)
       normalizeStandaloneVendor(providerType) match
         case "zhipu" =>
+          val codingPlan = isZhipuCodingPlan(plan, cleanBase)
           Some(
             StandaloneFetchConfig(
               provider = "zhipu",
               apiKey = resolvedKey,
-              baseUrl = resolveZhipuReaderEndpoint(baseUrl),
-              kind = StandaloneFetchKind.ZhipuReader
+              baseUrl =
+                if codingPlan then resolveZhipuCodingPlanReaderEndpoint(baseUrl)
+                else resolveZhipuReaderEndpoint(baseUrl),
+              kind =
+                if codingPlan then StandaloneFetchKind.ZhipuCodingPlanMcp
+                else StandaloneFetchKind.ZhipuReader
             )
           )
         case "deepseek" =>
@@ -391,7 +427,7 @@ object SearchProviderResolver:
     else
       resolveActiveEntry(c) match
         case Some((_, entry)) =>
-          standaloneConfigForEntry(entry.`type`, entry.apiKey, entry.baseUrl, c.engine)
+          standaloneConfigForEntry(entry.`type`, entry.apiKey, entry.baseUrl, c.engine, entry.plan.orElse(c.plan))
         case None =>
           val active = c.activeProvider.map(_.trim).filter(_.nonEmpty)
           if active.exists(_.equalsIgnoreCase("builtin")) then None
@@ -402,7 +438,7 @@ object SearchProviderResolver:
               c.provider.trim.toLowerCase match
                 case "" | "builtin" => None
                 case other =>
-                  val res = standaloneConfigForEntry(other, resolvedKey, c.baseUrl, c.engine)
+                  val res = standaloneConfigForEntry(other, resolvedKey, c.baseUrl, c.engine, c.plan)
                   if res.isEmpty then
                     logger.warnSync(
                       s"search config references unsupported standalone provider '$other' — Tier 2a skipped"
@@ -420,7 +456,7 @@ object SearchProviderResolver:
     else
       resolveActiveEntry(c) match
         case Some((_, entry)) =>
-          standaloneFetchConfigForEntry(entry.`type`, entry.apiKey, entry.baseUrl)
+          standaloneFetchConfigForEntry(entry.`type`, entry.apiKey, entry.baseUrl, entry.plan.orElse(c.plan))
         case None =>
           val active = c.activeProvider.map(_.trim).filter(_.nonEmpty)
           if active.exists(_.equalsIgnoreCase("builtin")) then None
@@ -434,7 +470,7 @@ object SearchProviderResolver:
                     resolveSecretKey(c.keyRef, c.apiKey)
                   else ""
                 if fallbackKey.trim.isEmpty then None
-                else standaloneFetchConfigForEntry(fp, fallbackKey, c.fetchBaseUrl)
+                else standaloneFetchConfigForEntry(fp, fallbackKey, c.fetchBaseUrl, c.plan)
               case _ => None
 
   /**
@@ -587,6 +623,10 @@ object SearchProviderResolver:
           "search_intent" -> true.asJson,
           "count" -> StandaloneSearchConfig.Count.asJson
         )
+      case StandaloneSearchKind.ZhipuCodingPlanMcp =>
+        Json.obj(
+          "search_query" -> query.asJson
+        )
       case StandaloneSearchKind.DeepSeekWebSearch =>
         Json.obj(
           "query" -> query.asJson,
@@ -660,6 +700,7 @@ object SearchProviderResolver:
           .orElse(h.downField("search_results").as[List[Json]].toOption)
           .orElse(h.downField("organic").as[List[Json]].toOption)
           .orElse(h.downField("data").as[List[Json]].toOption)
+          .orElse(json.as[List[Json]].toOption)
           .map(_.flatMap { entry =>
             val eh = entry.hcursor
             val url = eh.downField("link").as[String].toOption.orElse(eh.downField("url").as[String].toOption)
@@ -740,6 +781,121 @@ object SearchProviderResolver:
       }
     }.filter(_.nonEmpty)
 
+  private[llm] def parseMcpJsonRpcPayload(body: String): Option[Json] =
+    val trimmed = body.trim
+    if trimmed.isEmpty then None
+    else if trimmed.startsWith("{") || trimmed.startsWith("[") then
+      io.circe.parser.parse(trimmed).toOption
+    else
+      val dataJsons = trimmed.linesIterator
+        .map(_.trim)
+        .filter(_.startsWith("data:"))
+        .map(_.stripPrefix("data:").trim)
+        .filter(d => d.nonEmpty && d != "[DONE]")
+        .flatMap(io.circe.parser.parse(_).toOption)
+        .toList
+      dataJsons.reverse
+        .find { j =>
+          val h = j.hcursor
+          h.downField("result").focus.isDefined || h.downField("error").focus.isDefined
+        }
+        .orElse(dataJsons.lastOption)
+
+  private[llm] def checkMcpEnvelopeError(json: Json): Option[String] =
+    val h = json.hcursor
+    val successFalse = h.downField("success").as[Boolean].toOption.contains(false)
+    val envelopeCode = h.downField("code").as[Int].toOption
+    if successFalse || envelopeCode.exists(_ >= 400) then
+      val c = envelopeCode.getOrElse(400)
+      val msg = h.downField("msg").as[String].toOption
+        .orElse(h.downField("message").as[String].toOption)
+        .getOrElse(json.noSpaces.take(200))
+      if c == 401 || c == 403 then Some(s"standalone search API auth failed (code $c): $msg")
+      else if c == 429 then Some(s"standalone search API quota/rate limited (code 429): $msg")
+      else Some(s"standalone search API error (code $c): $msg")
+    else
+      val rpcErr = h.downField("error")
+      if rpcErr.focus.isDefined then
+        val msg = rpcErr.downField("message").as[String].toOption
+          .getOrElse(rpcErr.focus.map(_.noSpaces).getOrElse("MCP error"))
+        Some(s"MCP tool error: ${msg.take(200)}")
+      else None
+
+  private[llm] def extractMcpResultText(json: Json): Either[String, String] =
+    checkMcpEnvelopeError(json) match
+      case Some(err) => Left(err)
+      case None =>
+        val resH = json.hcursor.downField("result")
+        val isErr = resH.downField("isError").as[Boolean].toOption.contains(true)
+        val texts = resH.downField("content").as[List[Json]].toOption.getOrElse(Nil).flatMap { blk =>
+          blk.hcursor.downField("text").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+        }
+        val combined =
+          if texts.nonEmpty then texts.mkString("\n\n")
+          else resH.downField("text").as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse("")
+        if isErr then Left(s"MCP tool returned error: ${combined.take(200)}")
+        else if combined.isEmpty then Left("MCP tool returned empty content")
+        else Right(combined)
+
+  private[llm] def executeMcpToolCall(
+      endpointUrl: String,
+      apiKey: String,
+      toolName: String,
+      arguments: Json,
+      timeoutMs: Int
+  ): Either[String, String] =
+    try
+      val backend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
+      def sendRpc(payload: Json, sessionId: Option[String]): Response[String] =
+        val req0 = basicRequest
+          .post(uri"$endpointUrl")
+          .header("Content-Type", "application/json")
+          .header("Accept", "application/json, text/event-stream")
+          .header("Authorization", s"Bearer $apiKey")
+        val req1 = sessionId.fold(req0)(sid => req0.header("Mcp-Session-Id", sid))
+        req1.body(payload.noSpaces).readTimeout(timeoutMs.millis).response(asStringAlways).send(backend)
+
+      val initPayload = Json.obj(
+        "jsonrpc" -> "2.0".asJson,
+        "id" -> 1.asJson,
+        "method" -> "initialize".asJson,
+        "params" -> Json.obj(
+          "protocolVersion" -> "2024-11-05".asJson,
+          "capabilities" -> Json.obj(),
+          "clientInfo" -> Json.obj("name" -> "stand".asJson, "version" -> "1.0".asJson)
+        )
+      )
+      val initResp = sendRpc(initPayload, None)
+      if !initResp.code.isSuccess then
+        Left(classifyStandaloneError(initResp.code.code, initResp.body, timeout = false))
+      else
+        val initErr = parseMcpJsonRpcPayload(initResp.body).flatMap(checkMcpEnvelopeError)
+        initErr match
+          case Some(err) => Left(err)
+          case None =>
+            val sid = initResp.header("Mcp-Session-Id").orElse(initResp.header("mcp-session-id")).map(_.trim).filter(_.nonEmpty)
+            val callPayload = Json.obj(
+              "jsonrpc" -> "2.0".asJson,
+              "id" -> 2.asJson,
+              "method" -> "tools/call".asJson,
+              "params" -> Json.obj(
+                "name" -> toolName.asJson,
+                "arguments" -> arguments
+              )
+            )
+            val callResp = sendRpc(callPayload, sid)
+            if !callResp.code.isSuccess then
+              Left(classifyStandaloneError(callResp.code.code, callResp.body, timeout = false))
+            else
+              parseMcpJsonRpcPayload(callResp.body) match
+                case Some(json) => extractMcpResultText(json)
+                case None => Left(s"MCP tool call returned unparseable body: ${callResp.body.take(200)}")
+    catch
+      case e: Exception =>
+        val raw = Option(e.getMessage).getOrElse(e.getClass.getSimpleName)
+        val isTimeout = raw.toLowerCase.contains("timed out") || raw.toLowerCase.contains("timeout")
+        Left(classifyStandaloneError(0, raw.take(120), timeout = isTimeout))
+
   /**
    * Synchronous standalone search call (sttp over the layer sharedToolsSync
    * backend — SharedBackend.instance 的阶段 2 层内承接，构造参数逐字一致；no
@@ -748,34 +904,52 @@ object SearchProviderResolver:
    * Left(diagnostic).
    */
   def executeStandaloneSearch(query: String, cfg: StandaloneSearchConfig): Either[String, String] =
-    try
-      val backend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
-      val baseReq = basicRequest
-        .post(uri"${cfg.baseUrl}")
-        .header("Content-Type", "application/json")
-      val authedReq = cfg.kind match
-        case StandaloneSearchKind.AnthropicWebSearch =>
-          baseReq
-            .header("x-api-key", cfg.apiKey)
-            .header("anthropic-version", "2023-06-01")
-        case _ =>
-          baseReq.header("Authorization", s"Bearer ${cfg.apiKey}")
-      val request = authedReq
-        .body(standaloneRequestBody(query, cfg.engine, cfg.kind).noSpaces)
-        .readTimeout(StandaloneSearchConfig.TimeoutMs.millis)
-        .response(asStringAlways)
-      val resp = request.send(backend)
-      if !resp.code.isSuccess then Left(classifyStandaloneError(resp.code.code, resp.body, timeout = false))
-      else
-        parseStandaloneResults(resp.body) match
-          case Some(entries) if entries.nonEmpty =>
-            Right(formatStandaloneResult(cfg.provider, formatEntries(entries)))
-          case _ => Left(s"standalone search API returned no parseable results (${cfg.provider})")
-    catch
-      case e: Exception =>
-        val raw = Option(e.getMessage).getOrElse(e.getClass.getSimpleName)
-        val isTimeout = raw.toLowerCase.contains("timed out") || raw.toLowerCase.contains("timeout")
-        Left(classifyStandaloneError(0, raw.take(120), timeout = isTimeout))
+    cfg.kind match
+      case StandaloneSearchKind.ZhipuCodingPlanMcp =>
+        executeMcpToolCall(
+          cfg.baseUrl,
+          cfg.apiKey,
+          "webSearchPrime",
+          standaloneRequestBody(query, cfg.engine, cfg.kind),
+          StandaloneSearchConfig.TimeoutMs
+        ).flatMap { text =>
+          parseStandaloneResults(text) match
+            case Some(entries) if entries.nonEmpty =>
+              Right(formatStandaloneResult(cfg.provider, formatEntries(entries)))
+            case _ if text.trim.nonEmpty =>
+              Right(formatStandaloneResult(cfg.provider, text.trim))
+            case _ =>
+              Left(s"standalone search API returned no parseable results (${cfg.provider})")
+        }
+      case _ =>
+        try
+          val backend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
+          val baseReq = basicRequest
+            .post(uri"${cfg.baseUrl}")
+            .header("Content-Type", "application/json")
+          val authedReq = cfg.kind match
+            case StandaloneSearchKind.AnthropicWebSearch =>
+              baseReq
+                .header("x-api-key", cfg.apiKey)
+                .header("anthropic-version", "2023-06-01")
+            case _ =>
+              baseReq.header("Authorization", s"Bearer ${cfg.apiKey}")
+          val request = authedReq
+            .body(standaloneRequestBody(query, cfg.engine, cfg.kind).noSpaces)
+            .readTimeout(StandaloneSearchConfig.TimeoutMs.millis)
+            .response(asStringAlways)
+          val resp = request.send(backend)
+          if !resp.code.isSuccess then Left(classifyStandaloneError(resp.code.code, resp.body, timeout = false))
+          else
+            parseStandaloneResults(resp.body) match
+              case Some(entries) if entries.nonEmpty =>
+                Right(formatStandaloneResult(cfg.provider, formatEntries(entries)))
+              case _ => Left(s"standalone search API returned no parseable results (${cfg.provider})")
+        catch
+          case e: Exception =>
+            val raw = Option(e.getMessage).getOrElse(e.getClass.getSimpleName)
+            val isTimeout = raw.toLowerCase.contains("timed out") || raw.toLowerCase.contains("timeout")
+            Left(classifyStandaloneError(0, raw.take(120), timeout = isTimeout))
 
   private[llm] def standaloneFetchRequestBody(url: String): Json =
     standaloneFetchRequestBody(url, StandaloneFetchKind.DeepSeekFetch)
@@ -789,6 +963,8 @@ object SearchProviderResolver:
           "retain_images" -> false.asJson,
           "timeout" -> 20.asJson
         )
+      case StandaloneFetchKind.ZhipuCodingPlanMcp =>
+        Json.obj("url" -> url.asJson)
       case StandaloneFetchKind.DeepSeekFetch | StandaloneFetchKind.KimiFetch =>
         Json.obj("url" -> url.asJson)
       case StandaloneFetchKind.AnthropicWebFetch =>
@@ -859,36 +1035,53 @@ object SearchProviderResolver:
     cfg: StandaloneFetchConfig,
     maxChars: Int = 20_000
   ): Either[String, String] =
-    try
-      val backend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
-      val baseReq = basicRequest
-        .post(uri"${cfg.baseUrl}")
-        .header("Content-Type", "application/json")
-      val authedReq = cfg.kind match
-        case StandaloneFetchKind.AnthropicWebFetch =>
-          baseReq
-            .header("x-api-key", cfg.apiKey)
-            .header("anthropic-version", "2023-06-01")
-            .header("anthropic-beta", "web-fetch-2025-09-10")
-        case _ =>
-          baseReq.header("Authorization", s"Bearer ${cfg.apiKey}")
-      val request = authedReq
-        .body(standaloneFetchRequestBody(url, cfg.kind).noSpaces)
-        .readTimeout(StandaloneSearchConfig.FetchTimeoutMs.millis)
-        .response(asStringAlways)
-      val resp = request.send(backend)
-      if !resp.code.isSuccess then Left(classifyStandaloneError(resp.code.code, resp.body, timeout = false))
-      else
-        parseStandaloneFetchContent(resp.body) match
-          case Some(content) =>
-            val capped = if maxChars > 0 && content.length > maxChars then content.take(maxChars) else content
-            Right(s"Fetch source: fetch-api:${cfg.provider} (standalone fetch API)\n\n$capped")
-          case None => Left(s"standalone fetch API returned empty content (${cfg.provider})")
-    catch
-      case e: Exception =>
-        val raw = Option(e.getMessage).getOrElse(e.getClass.getSimpleName)
-        val isTimeout = raw.toLowerCase.contains("timed out") || raw.toLowerCase.contains("timeout")
-        Left(classifyStandaloneError(0, raw.take(120), timeout = isTimeout))
+    cfg.kind match
+      case StandaloneFetchKind.ZhipuCodingPlanMcp =>
+        executeMcpToolCall(
+          cfg.baseUrl,
+          cfg.apiKey,
+          "webReader",
+          standaloneFetchRequestBody(url, cfg.kind),
+          StandaloneSearchConfig.FetchTimeoutMs
+        ).flatMap { text =>
+          parseStandaloneFetchContent(text) match
+            case Some(content) =>
+              val capped = if maxChars > 0 && content.length > maxChars then content.take(maxChars) else content
+              Right(s"Fetch source: fetch-api:${cfg.provider} (standalone fetch API)\n\n$capped")
+            case None =>
+              Left(s"standalone fetch API returned empty content (${cfg.provider})")
+        }
+      case _ =>
+        try
+          val backend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
+          val baseReq = basicRequest
+            .post(uri"${cfg.baseUrl}")
+            .header("Content-Type", "application/json")
+          val authedReq = cfg.kind match
+            case StandaloneFetchKind.AnthropicWebFetch =>
+              baseReq
+                .header("x-api-key", cfg.apiKey)
+                .header("anthropic-version", "2023-06-01")
+                .header("anthropic-beta", "web-fetch-2025-09-10")
+            case _ =>
+              baseReq.header("Authorization", s"Bearer ${cfg.apiKey}")
+          val request = authedReq
+            .body(standaloneFetchRequestBody(url, cfg.kind).noSpaces)
+            .readTimeout(StandaloneSearchConfig.FetchTimeoutMs.millis)
+            .response(asStringAlways)
+          val resp = request.send(backend)
+          if !resp.code.isSuccess then Left(classifyStandaloneError(resp.code.code, resp.body, timeout = false))
+          else
+            parseStandaloneFetchContent(resp.body) match
+              case Some(content) =>
+                val capped = if maxChars > 0 && content.length > maxChars then content.take(maxChars) else content
+                Right(s"Fetch source: fetch-api:${cfg.provider} (standalone fetch API)\n\n$capped")
+              case None => Left(s"standalone fetch API returned empty content (${cfg.provider})")
+        catch
+          case e: Exception =>
+            val raw = Option(e.getMessage).getOrElse(e.getClass.getSimpleName)
+            val isTimeout = raw.toLowerCase.contains("timed out") || raw.toLowerCase.contains("timeout")
+            Left(classifyStandaloneError(0, raw.take(120), timeout = isTimeout))
 
   def executeProviderFetchFor(
     url: String,

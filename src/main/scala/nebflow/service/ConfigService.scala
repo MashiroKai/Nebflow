@@ -1088,7 +1088,9 @@ object ConfigService:
                     else nebflow.core.secrets.ConfigCredentialStore.persist(PathUtil.dataRoot, incomingKey)
                   val cleanedEntry = pObj
                     .add("apiKey", Json.fromString(finalKey))
-                    .filter { case (k, v) => k != "baseUrl" || v.asString.exists(_.trim.nonEmpty) }
+                    .filter { case (k, v) =>
+                      (k != "baseUrl" && k != "plan") || v.asString.exists(_.trim.nonEmpty)
+                    }
                   acc.updated(name, Json.fromJsonObject(cleanedEntry))
               }
               JsonObject.fromMap(updated)
@@ -1188,6 +1190,7 @@ object ConfigService:
         name -> Json.obj(
           "type" -> entry.`type`.trim.toLowerCase.asJson,
           "baseUrl" -> entry.baseUrl.filter(_.trim.nonEmpty).asJson,
+          "plan" -> entry.plan.map(_.trim.toLowerCase).filter(_.nonEmpty).asJson,
           "keyConfigured" -> searchSecretConfigured(None, entry.apiKey).asJson
         )
       })
