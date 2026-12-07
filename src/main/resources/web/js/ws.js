@@ -420,7 +420,7 @@ const TERMINAL_MSG_TYPES = new Set([
   //     队列缺戳滞留。入 TERMINAL = 回执族路由权（与 done/error 同律）。
   //   timeout — 客户端终态处理器（main.js clearBusyFor 族）在册帧型；引擎现无
   //     生产点（兜底语义：后端补发/中继转换的 timeout 终态帧不再被入口过滤丢弃）。
-  'timeout', 'messageDuplicate',
+  'timeout', 'messageDuplicate', 'messageTooLarge',
   // taskListUpdate 已移出（2026-09-05 10:54 裁定：旧任务区退役）——非活跃
   // 会话帧被入口过滤器丢弃，活跃会话帧无订阅者 no-op（后端照发，零触碰）。
   'backgroundTaskUpdate',

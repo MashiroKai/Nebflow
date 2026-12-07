@@ -2772,7 +2772,8 @@ class WebSocketRoutes(
                     wsSend(
                       io.circe.Json.obj(
                         "type" -> "error".asJson,
-                        "message" -> NebflowError.toUserMessage(NebflowError.RateLimited("websocket")).asJson
+                        "message" -> NebflowError.toUserMessage(NebflowError.RateLimited("websocket")).asJson,
+                        "sessionId" -> (if msgSessionId.nonEmpty then msgSessionId.asJson else io.circe.Json.Null)
                       )
                     )
                 else

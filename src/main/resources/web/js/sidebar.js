@@ -37,7 +37,9 @@ import { sendWs, onMessage } from './ws.js';
 function showBatchDeleteModalLazy() {
   import('./modal.js').then(({ showBatchDeleteModal }) => showBatchDeleteModal());
 }
-import { renderMarkdownWithMath, smartScroll, stopSpinner, createIconsIn, statusIcon } from './utils.js';
+import { renderMarkdownWithMath, smartScroll, stopSpinner, createIconsIn, statusIcon, syncScrollPill } from './utils.js';
+import { syncNotificationsForSession } from './notificationBanner.js';
+import { syncAskPlacement } from './askPending.js';
 import { applyReplayFace } from './outputTag.js';
 import { finishAgent, setStatus, renderToolPending, cancelThinkingRAF, bindCollapsibleToggle } from './chat.js';
 import { restoreFromStorage, loadMsgs } from './persistence.js';
@@ -2106,7 +2108,11 @@ export function resetChatForActiveSession() {
   window.dispatchEvent(new CustomEvent('queuebar-refresh', { detail: { sessionId: state.activeSessionId } }));
   cleanupCardIframes(pv.dom.chat);
   pv.dom.chat.innerHTML = '';
+  pv.dom.chat.scrollTop = 0;
   pv.dom.chat.querySelectorAll('.history-loader, .history-end').forEach(el => el.remove());
+  syncScrollPill(pv, true);
+  syncNotificationsForSession();
+  syncAskPlacement();
 
   const sid = state.activeSessionId;
   const isStreaming = state.busySessionIds.has(sid);

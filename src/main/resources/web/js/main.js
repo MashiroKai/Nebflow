@@ -1861,7 +1861,7 @@ onMessage('messageTooLarge', (msg) => {
     size: Math.round((msg.sizeBytes || 0) / 1048576),
     limit: Math.round((msg.limitBytes || 0) / 1048576)
   });
-  addNotification('reminder', text, { dismissAfter: 0 });
+  addNotification('reminder', text, { dismissAfter: 0, sessionId: sid });
   // 乐观置位的 busy 是幻影（服务端从未受理 turn）⇒ 按 messageDuplicate 同款
   // 口径收掉：撤确认网、清看门槽、清 busy、照常 drain 排队件。
   if (!sid) return;
@@ -1961,10 +1961,12 @@ onMessage('maxTokens', (msg, view) => {
 // --- AskUser / Permission ---
 onMessage('modelUnavailable', (msg, view) => {
   // model-fallback-card 批（2026-11-18 作者裁定 14:37）：统一「模型不可用」卡
-  // ——任何槽共用同一张（`msg.slot` 是载荷字段）。best-effort 追加进当前会话流
-  // （容器缺失 = 不抛，卡仍可就地由调用方挂载）。
+  // ——任何槽共用同一张（`msg.slot` 是载荷字段）。仅在所属会话当前可见时挂载，
+  // 严禁跨会话串入其他 Bot/主会话的 #chat。
+  if (msg.sessionId && state.activeSessionId && msg.sessionId !== state.activeSessionId) return;
+  if (!view) return;
   try {
-    const host = llmFailureHost();
+    const host = view.dom?.chat || llmFailureHost();
     const card = renderModelUnavailable(msg);
     if (host && card) host.appendChild(card);
     else console.warn('[modelUnavailable] no chat container; card not mounted', msg && msg.slot);
@@ -1983,9 +1985,11 @@ function llmFailureHost() {
 // 已消失的组（正文点按 / 关闭钮 / 换模型成功淡出）：同组在本次失败期内不再复出；
 // llmFailureRecovered 清除该组记录。与卡片同口径，纯内存（不落盘；页面重载后以后端快照为准）。
 const llmDismissed = createLlmDismissStore();
-onMessage('llmFailure', (msg) => {
+onMessage('llmFailure', (msg, view) => {
+  if (msg.sessionId && state.activeSessionId && msg.sessionId !== state.activeSessionId) return;
+  if (!view) return;
   try {
-    const host = llmFailureHost();
+    const host = view.dom?.chat || llmFailureHost();
     const key = llmFailureKey(msg.layer, msg.modelRef);
     if (!host) return console.warn('[llmFailure] no chat container; card not mounted', key);
     if (llmDismissed.has(key)) return;
@@ -2009,11 +2013,13 @@ onMessage('llmFailure', (msg) => {
   }
 });
 
-onMessage('llmFailureRecovered', (msg) => {
+onMessage('llmFailureRecovered', (msg, view) => {
   try {
     const key = llmFailureKey(msg.layer, msg.modelRef);
     llmDismissed.clear(key);
-    const host = llmFailureHost();
+    if (msg.sessionId && state.activeSessionId && msg.sessionId !== state.activeSessionId) return;
+    if (!view) return;
+    const host = view.dom?.chat || llmFailureHost();
     const card = host && findLlmFailureCard(host, key);
     if (card) card.remove();
   } catch (e) {
@@ -4514,7 +4520,7 @@ onMessage('askDone', (msg, view) => {
   // Clean up thinking buffer so the subsequent 'done' event doesn't save
   // ask-mode thinking as a separate AI message (stray thinking fragment).
   if (sid && state.sessionThinkingBuffers[sid]) delete state.sessionThinkingBuffers[sid];
-  if (activeView?.stream?.currentThinkingBubble) finishThinking();
+  if (view && activeView?.stream?.currentThinkingBubble) finishThinking();
 });
 onMessage('askError', (msg, view) => {
   if (selectionAskFrame('askError', msg)) return;

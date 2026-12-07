@@ -348,7 +348,7 @@ export function clearErrorFrozen(sid) {
 export function renderEscalationCard(msg) {
   const sid = msg.sessionId;
   if (!sid) return;
-  const v = findViewBySessionIdSafe(sid) || state.getActiveView && state.getActiveView();
+  const v = findViewBySessionIdSafe(sid);
   const chat = (v && v.dom && v.dom.chat) || null;
   if (!chat) return;
 
