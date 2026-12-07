@@ -329,18 +329,32 @@ async function refreshBots({ force = false } = {}) {
   }
 }
 
-function buildBotsEntry() {
+function filterBotsByQuery(q) {
+  const needle = String(q || '').trim();
+  if (!needle) return botsCache;
+  return botsCache.filter((bot) => descMatches(needle, [
+    bot?.name,
+    bot?.id,
+    bot?.intro,
+    bot?.sessionId,
+    bot?.modelRef,
+    ...(Array.isArray(bot?.projectIds) ? bot.projectIds : []),
+  ]));
+}
+
+function buildBotsEntry(count = botsCache.length, q = '') {
+  const expanded = botsExpanded || (Boolean(q) && count > 0);
   const entry = el('div', 'fm-nf-entry fm-bots-entry');
   entry.setAttribute('role', 'button');
   entry.setAttribute('tabindex', '0');
-  entry.setAttribute('aria-expanded', String(botsExpanded));
+  entry.setAttribute('aria-expanded', String(expanded));
   entry.dataset.botsEntry = '1';
 
   const icon = el('span', 'fm-nf-icon');
   icon.replaceChildren(h('i', { 'data-lucide': 'bot' }));
   entry.appendChild(icon);
 
-  const labelText = botsCache.length > 0 ? `Bot (${botsCache.length})` : 'Bot';
+  const labelText = (count > 0 || q) ? `Bot (${count})` : 'Bot';
   entry.appendChild(el('span', 'fm-nf-label', labelText));
 
   const addBtn = el('button', 'fm-nf-add-btn', t('contacts.botNew'));
@@ -353,7 +367,7 @@ function buildBotsEntry() {
   entry.appendChild(addBtn);
 
   const chevron = el('span', 'fm-nf-chevron', '');
-  chevron.replaceChildren(h('i', { 'data-lucide': botsExpanded ? 'chevron-down' : 'chevron-right' }));
+  chevron.replaceChildren(h('i', { 'data-lucide': expanded ? 'chevron-down' : 'chevron-right' }));
   entry.appendChild(chevron);
 
   const toggle = () => {
@@ -387,7 +401,10 @@ function botContactRow(bot) {
   row.appendChild(avatarWrap);
 
   const meta = el('div', 'fm-row-meta');
-  meta.appendChild(el('div', 'fm-row-name', bot.name || 'Bot'));
+  const titleRow = el('div', 'fm-bot-title-row');
+  titleRow.appendChild(el('div', 'fm-row-name', bot.name || 'Bot'));
+  titleRow.appendChild(el('span', 'bot-conv-badge', 'Bot'));
+  meta.appendChild(titleRow);
   const pluginCount = Array.isArray(bot.plugins) ? bot.plugins.length : 0;
   const subKey = pluginCount === 1 ? 'contacts.botRowSubOne' : 'contacts.botRowSub';
   const baseSub = t(subKey, { n: pluginCount });
@@ -439,15 +456,15 @@ function botContactRow(bot) {
   return row;
 }
 
-function buildBotRows() {
+function buildBotRows(list = botsCache, q = '') {
   const wrap = el('div', 'fm-bot-list');
   wrap.dataset.botSection = '1';
-  wrap.dataset.botCount = String(botsCache.length);
-  if (botsCache.length === 0) {
-    wrap.appendChild(el('div', 'fm-empty', t('contacts.botEmpty')));
+  wrap.dataset.botCount = String(list.length);
+  if (list.length === 0) {
+    wrap.appendChild(el('div', 'fm-empty', t(q ? 'contacts.botSearchEmpty' : 'contacts.botEmpty')));
     return wrap;
   }
-  for (const bot of botsCache) wrap.appendChild(botContactRow(bot));
+  for (const bot of list) wrap.appendChild(botContactRow(bot));
   return wrap;
 }
 
@@ -460,8 +477,10 @@ function render() {
   if (!loggedIn()) {
     // 本地常驻 Bot 存在本机且走 /api/bots，不依赖 NebLink 登录。
     if (botEnabled()) {
-      body.appendChild(buildBotsEntry());
-      if (botsExpanded) body.appendChild(buildBotRows());
+      const q = String(searchQ || '').trim();
+      const shownBots = filterBotsByQuery(q);
+      body.appendChild(buildBotsEntry(shownBots.length, q));
+      if (botsExpanded || (q && shownBots.length > 0)) body.appendChild(buildBotRows(shownBots, q));
     }
     // 登录架构落地批 A：App 内无登录键；未登录跳转 = neblink.js status 单点自动跳官网。
     // 🔴 报障批 2026-12-06（手机端看不了好友与 bot）：本分支原先把**失效**（status
@@ -533,8 +552,10 @@ function render() {
   // 封存 ⇒ 联系人页零 bot 入口（「Bot」入口行 / 「新建」钮 / bot 行 / 行右键菜单全随
   // 本段一起消失）；buildBotsEntry / buildBotRows 一行未删，开关打开即原样挂回。
   if (botEnabled()) {
-    body.appendChild(buildBotsEntry());
-    if (botsExpanded) body.appendChild(buildBotRows());
+    const q = String(searchQ || '').trim();
+    const shownBots = filterBotsByQuery(q);
+    body.appendChild(buildBotsEntry(shownBots.length, q));
+    if (botsExpanded || (q && shownBots.length > 0)) body.appendChild(buildBotRows(shownBots, q));
   }
 
   // ── 群组一期（friendgroups 客户端腿）──

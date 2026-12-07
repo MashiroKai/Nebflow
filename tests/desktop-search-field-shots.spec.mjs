@@ -283,10 +283,11 @@ for (const [theme, themeName] of [['light', 'light'], ['dark', 'dark']]) {
     await expect(input).toHaveAttribute('placeholder', '搜索聊天记录');
     await expect(shell.locator('svg').first()).toBeVisible();
     const chips = wrap.locator('.mh-scope-chip');
-    await expect(chips).toHaveCount(4);
+    await expect(chips).toHaveCount(5);
     await expect(chips.first()).toHaveText('全部');
     await expect(chips.first()).toHaveAttribute('aria-pressed', 'true');
-    await expect(chips.nth(3)).toHaveText('群聊');
+    await expect(chips.nth(1)).toHaveText('Bot');
+    await expect(chips.nth(4)).toHaveText('群聊');
 
     // 空态：列表照常（chips/状态/结果/脚注不占位），清空键隐藏。
     await expect(convList).toBeVisible();
@@ -323,7 +324,7 @@ for (const [theme, themeName] of [['light', 'light'], ['dark', 'dark']]) {
     await shot(page, `after-desktop-messages-${themeName}-results.png`);
 
     // 范围 chips 换档即重搜：群聊档只留 g-1 组。
-    await chips.nth(3).click();
+    await chips.nth(4).click();
     await expect(wrap.locator('.mh-sr-group').first()).toContainText('周末球局', { timeout: 8000 });
     await shot(page, `after-desktop-messages-${themeName}-scope-group.png`);
     await chips.first().click();

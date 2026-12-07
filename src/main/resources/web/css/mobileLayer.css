@@ -4066,6 +4066,9 @@ body.mobile-layer .mh-search-results {
 }
 body.mobile-layer .mh-search-results::-webkit-scrollbar { display: none; }
 body.mobile-layer .mh-sr-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: var(--mfs-min);
   font-weight: 600;
   color: var(--color-frame-text-muted);

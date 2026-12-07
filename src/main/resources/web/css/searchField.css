@@ -169,6 +169,9 @@
   gap: var(--ds-space-half);
 }
 #panel-messages .mh-sr-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: var(--ds-fs-hint);
   font-weight: 600;
   color: var(--color-frame-text-muted);

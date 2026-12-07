@@ -572,6 +572,18 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
 }
 
 /* Contacts Bot section add button & row profile card button */
+.fm-bot-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fm-bot-title-row .fm-row-name {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
 .fm-nf-add-btn {
   margin-left: auto;
   margin-right: 6px;
