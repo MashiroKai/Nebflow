@@ -3376,7 +3376,21 @@ class WebSocketRoutes(
             clientMessageId = clientMessageId,
             deviceZone = deviceZone
           )
-        )
+        ) *>
+          (if fromUser && sessionId.nonEmpty && resolvedContent.nonEmpty then
+             nebflow.llm.decision.SessionAutoTitleLeg
+               .autoTitleFromUserText(
+                 sharedResources.sessionStore,
+                 sharedResources.providerRegistry,
+                 wsHub.broadcast,
+                 sessionId,
+                 resolvedContent
+               )
+               .void
+               .handleErrorWith(_ => IO.unit)
+               .start
+               .void
+           else IO.unit)
       }
 
   /**

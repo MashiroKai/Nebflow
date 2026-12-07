@@ -6674,7 +6674,15 @@ export function initMessages() {
       state.sessions.some((s) => s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && !s.lastPreview);
     if (needsPreview) void refreshSessionPreviews();
   });
-  onMessage('sessionRenamed', () => renderList());
+  onMessage('sessionRenamed', (msg) => {
+    if (msg && msg.sessionId && msg.name && Array.isArray(state.sessions)) {
+      state.sessions = state.sessions.map((s) =>
+        s && s.id === msg.sessionId ? { ...s, name: msg.name } : s
+      );
+      writeBotSessionsSnapshot(state.sessions);
+    }
+    renderList();
+  });
   onMessage('done', () => { void refreshSessionPreviews(); });
   onMessage('agentDone', () => { void refreshSessionPreviews(); });
   void refreshSessionPreviews();
