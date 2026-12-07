@@ -327,6 +327,24 @@ end NeblinkServicePort
  * SharedResources 字段(FriendService 具体型)经子类型继续编译。
  */
 // 严格DAG第⑥步第二批裁定(2026-09-27):窄口倒置,签名镜像现实现,行为保持
+final case class SocialSearchMessageHit(
+  conversationId: String,
+  messageId: Long,
+  senderId: String,
+  kind: String,
+  body: String,
+  createdAt: Long,
+  scope: String = "friend",
+  sourceName: String = ""
+)
+
+final case class SocialSearchScanOutcome(
+  hits: List[SocialSearchMessageHit],
+  pages: Int,
+  truncated: Boolean,
+  failed: Boolean
+)
+
 trait FriendServicePort:
   def searchUser(q: String): IO[Either[String, Json]]
   def sendAsAgent(friendUserId: String, body: String, attachments: List[os.Path] = Nil): IO[Either[String, String]]
@@ -334,6 +352,15 @@ trait FriendServicePort:
   def listGroups: IO[Either[String, List[GroupSummary]]]
   def sendGroupAsAgent(groupId: String, body: String): IO[Either[String, String]]
   def listFriends: IO[Either[String, FriendListResponse]]
+  def searchSocialMessages(query: String, ids: List[String]): IO[Either[String, SocialSearchScanOutcome]] =
+    IO.pure(Left("Social message search unavailable"))
+  def searchSocialByScope(
+    query: String,
+    scope: String,
+    targetId: Option[String] = None,
+    targetName: Option[String] = None
+  ): IO[Either[String, SocialSearchScanOutcome]] =
+    IO.pure(Left("Social message search unavailable"))
 end FriendServicePort
 
 /**

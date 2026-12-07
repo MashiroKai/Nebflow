@@ -53,10 +53,9 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
       AskSessions.AllowedTools,
       "the ask face must be exactly AskSessions.AllowedTools (closed set)"
     )
-    // 单点：名字必须在 AskExclusiveTools 里——它同时是「带上 ask 面」与
-    // 「从其余身份剥净」两个机制的同一来源；写进 AllowedTools 之外的任何地方
-    // 都会让两侧失配。
-    assert(AskSessions.AskExclusiveTools.contains("Card"), "Card must ride AskExclusiveTools (the single point)")
+    // Phase 3: Card decoupled from AskExclusiveTools, shared across Bot, Temp, and Canvas Ask.
+    assert(!AskSessions.AskExclusiveTools.contains("Card"), "Card must no longer be Ask-exclusive")
+    assert(AskSessions.TempSessionAllowedTools.contains("Card"), "Card must be in TempSessionAllowedTools")
     // LLM 实际面：注册表里能取到 Card 的 schema（否则名字进集也发不出去）。
     assert(
       ask.llmFaceHas("Card"),
@@ -73,8 +72,8 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
 
   // ── ② 其余身份一律拿不到 ────────────────────────────────────────────────
 
-  test("② no non-ask identity can see Card — neither in the allowed set nor on the LLM face"):
-    val rows = nonAskRows
+  test("② no background/node/delegate identity can see Card — neither in the allowed set nor on the LLM face"):
+    val rows = nonAskRows.filterNot(_.label.startsWith("Nebula root"))
     assert(rows.nonEmpty, "the shared readings table lost its non-ask identities")
     rows.foreach { r =>
       assert(
@@ -122,15 +121,15 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
         )
         .unsafeRunSync()
     assert(refusedDelegate.isLeft, "a delegate- session must be refused by the in-tool gate")
-    // 主会话 uuid 形态同样拒。
-    val refusedUuid =
+    // Phase 3: main-session uuid (Bot / Temp) IS allowed by the in-tool gate.
+    val allowedUuid =
       cardTool
         .call(
           JsonObject("html" -> io.circe.Json.fromString("<div>x</div>")),
           ToolContext(projectRoot = "/tmp", sessionId = Some("3f2b0c1a-1111-2222-3333-444455556666"))
         )
         .unsafeRunSync()
-    assert(refusedUuid.isLeft, "a main-session uuid must be refused by the in-tool gate")
+    assert(allowedUuid.isRight, "a main-session uuid (Bot/Temp) must be allowed by the in-tool gate")
 
   // ── ④ Pop 语义零触碰（红线回归锚）───────────────────────────────────────
 
@@ -142,10 +141,10 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
     assert(ToolRegistry.TOOL_MAP.contains("Pop"), "Pop stays registered")
     // Pop 不在 ask 面（ask 面是封闭集，Card 的复活不得顺带把 Pop 带进去）。
     assert(!AskSessions.AllowedTools.contains("Pop"), "Pop must NOT enter the ask face")
-    // Pop 仍只挂在 Nebula 的编排面上；Card 仍不在 Nebula 面。
+    // Pop 仍只挂在 Nebula 的编排面上；Phase 3: Card 开放给 Bot/Root 面。
     val nb = ToolFaceReadings.row("Nebula root (converged, decl=[])")
     assert(nb.allowedHas("Pop"), "Pop stays on the Nebula root face")
-    assert(!nb.allowedHas("Card"), "Nebula root face must stay Card-free")
+    assert(nb.allowedHas("Card"), "Phase 3: Nebula root/Bot face carries Card")
     val general = ToolFaceReadings.row("general (tools=[*])")
     assert(!general.allowedHas("Pop"), "Pop stays off the general face")
 

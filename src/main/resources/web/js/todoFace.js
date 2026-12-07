@@ -3020,23 +3020,13 @@ let desktopFace = null;
  * （Nebula 统一面）——非门会话摘面（旧 delegate 面同门同语义）。
  * @param {string} [sessionId]
  */
-export function renderTodoTaskList(sessionId) {
+export function renderTodoTaskList(_sessionId) {
   const container = document.getElementById('task-list');
   if (!container) return;
-  const show = sessionShowsNodeEntries(sessionId);
-  if (!show) {
-    if (desktopFace) { desktopFace.destroy(); desktopFace = null; }
-    container.classList.remove('has-tasks');
-    container.textContent = '';
-    return;
-  }
-  if (!desktopFace) {
-    container.classList.add('has-tasks');
-    container.textContent = '';
-    desktopFace = new TodoFace({});
-    container.appendChild(desktopFace.root);
-  }
-  desktopFace.renderCapsule();
+  if (desktopFace) { desktopFace.destroy(); desktopFace = null; }
+  container.classList.remove('has-tasks');
+  container.textContent = '';
+  container.hidden = true;
 }
 
 /** 桌面面实例缝（测试取证用；产品路径零调用）。 */

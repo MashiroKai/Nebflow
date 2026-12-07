@@ -1072,14 +1072,14 @@ Example (render a card from a file on disk — including one you saved earlier a
    * 判据单点仍只有 `AskSessions.isAskSession`（`ask-` 前缀），禁写第二份。
    */
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
-    if nebflow.core.ask.AskSessions.isAskSession(ctx.sessionId) then renderCard(input)
+    if nebflow.core.ask.AskSessions.isAskSession(ctx.sessionId) ||
+      ctx.sessionId.exists(nebflow.shared.SessionScope.isMainSession)
+    then renderCard(input)
     else
       IO.pure(
         Left(
           ToolError(
-            "Card is granted to Canvas Ask sessions only — this session has no Card face "
-              + "(its show face for the Nebula root is Pop: media renders in the chat, other files "
-              + "render as file cards). Ask again from the canvas file-ask panel."
+            "Card is granted to Bot, Temp, and Canvas Ask sessions only — background/node sessions have no Card face. (CARD_FORBIDDEN)"
           )
         )
       )

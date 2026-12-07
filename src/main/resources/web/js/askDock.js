@@ -101,6 +101,7 @@ import { askSidFor } from './askSid.js';
 // 页锚备注走既有 /api/pdf 域（复用路由，零新增），认证头走 flowHelpers 单点
 // （与全站 REST 调用同源）。
 import { authHeaders } from './flowHelpers.js';
+import { renderBotAvatarNode, getCachedBots } from './botMode.js';
 // 输入行为包批（2026-11-02 作者令「文字输入框的逻辑做成一个包，参考主 agent
 // 会话窗口的输入模式」）：键盘/IME 组字态/发送判定/中断状态机 = input/composer.js
 // 统一实现（主会话同源）——组字期 Enter 只确认候选不发送、组字结束后才发送、
@@ -508,7 +509,9 @@ function buildDialog() {
   // 改为经 dlg.inputRow 槽位插入——DOM 形态（`.ask-handoff`[data-ask-handoff]）与
   // 作者线逐字相同。
   const handoffLine = buildHandoffLine();
+  const botTargetBar = buildBotTargetBar();
   const anchor = (dlg.inputRow && dlg.inputRow.parentNode === dlg.panel) ? dlg.inputRow : null;
+  dlg.panel.insertBefore(botTargetBar, anchor);
   dlg.panel.insertBefore(handoffLine, anchor); // anchor=null ⇒ 落到面板尾
   dlg.panel.insertBefore(stateLine, anchor);
   return dlg.panel;
@@ -621,6 +624,108 @@ function buildHandoffLine() {
     role: 'status',
     'aria-live': 'polite',
   });
+}
+
+let botPickerOpen = false;
+
+function buildBotTargetBar() {
+  return h('div', {
+    class: 'ask-bot-target-bar',
+    'data-ask-bot-bar': true,
+    hidden: true,
+  });
+}
+
+function renderBotTargetBar() {
+  const bar = dlg?.panel?.querySelector('[data-ask-bot-bar]');
+  if (!(bar instanceof HTMLElement)) return;
+  const s = activeSession();
+  const botsPool = (s?.boundBots && s.boundBots.length) ? s.boundBots : getCachedBots();
+  if (!s || (!botsPool.length && !s.targetBotId)) {
+    bar.hidden = true;
+    bar.textContent = '';
+    return;
+  }
+  bar.hidden = false;
+  bar.textContent = '';
+
+  const row = h('div', { class: 'ask-bot-bar-row' });
+  const targetBtn = h('button', {
+    type: 'button',
+    class: 'ask-bot-target-pill',
+    'data-ask-bot-picker-btn': true,
+  });
+  const matchedBot = s.targetBot || botsPool.find((b) => b.id === s.targetBotId || b.sessionId === s.targetBotId);
+  if (matchedBot) {
+    targetBtn.appendChild(renderBotAvatarNode(matchedBot, 18));
+    const lbl = document.createElement('span');
+    lbl.textContent = `${matchedBot.name}${s.projectName ? ` (${s.projectName})` : ''}`;
+    targetBtn.appendChild(lbl);
+  } else {
+    const lbl = document.createElement('span');
+    lbl.textContent = s.boundBots && s.boundBots.length > 1
+      ? `选择转交 Bot (${s.boundBots.length})`
+      : '选择转交 Bot';
+    targetBtn.appendChild(lbl);
+  }
+  targetBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    botPickerOpen = !botPickerOpen;
+    renderBotTargetBar();
+  });
+
+  const handoffBtn = h('button', {
+    type: 'button',
+    class: 'ask-bot-handoff-btn',
+    'data-ask-bot-handoff-btn': true,
+  }, ['转交']);
+  handoffBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const text = (el.input?.value || '').trim() || `请处理文档 ${s.fileName || ''} 的相关任务`;
+    if (!s.targetBotId && botsPool.length !== 1) {
+      botPickerOpen = true;
+      renderBotTargetBar();
+      return;
+    }
+    const chosenId = s.targetBotId || botsPool[0]?.id;
+    sendWs({
+      type: 'askHandoff',
+      sessionId: s.sid,
+      task: text,
+      targetBotId: chosenId || undefined,
+    });
+    if (el.input && el.input.value.trim()) {
+      el.input.value = '';
+    }
+  });
+
+  row.append(targetBtn, handoffBtn);
+  bar.appendChild(row);
+
+  if (botPickerOpen) {
+    const picker = h('div', { class: 'ask-bot-picker', 'data-ask-bot-picker': true });
+    const allBots = getCachedBots();
+    const listBots = botsPool.length ? botsPool : allBots;
+    listBots.forEach((b) => {
+      const item = h('button', {
+        type: 'button',
+        class: `ask-bot-picker-item${s.targetBotId === b.id ? ' active' : ''}`,
+      });
+      item.appendChild(renderBotAvatarNode(b, 22));
+      const nm = document.createElement('span');
+      nm.textContent = b.name || b.id;
+      item.appendChild(nm);
+      item.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        s.targetBotId = b.id;
+        s.targetBot = b;
+        botPickerOpen = false;
+        renderBotTargetBar();
+      });
+      picker.appendChild(item);
+    });
+    bar.appendChild(picker);
+  }
 }
 
 /**
@@ -1218,6 +1323,7 @@ async function open() {
   prefillAskFromSelection(selAtOpen); // 文本层批：PDF 选中正文直接成为提问正文（同一组装件）
   syncTurnStatus(); // 状态可见性批：开窗即落当前状态（含「会话未连接」前置口径）
   renderHandoff(); // ask-scope 批：开窗即落当前会话的转交事实
+  renderBotTargetBar();
   syncSeat();
   setTimeout(() => { try { el.input.focus(); } catch { /* detached */ } }, 260);
 }
@@ -2238,7 +2344,14 @@ function consumeFrame(msg) {
       }
     }
     entry.bound = true;
+    entry.projectName = msg.projectName || entry.projectName || '';
+    entry.boundBots = Array.isArray(msg.boundBots) ? msg.boundBots : (entry.boundBots || []);
+    if (entry.boundBots.length === 1 && !entry.targetBotId) {
+      entry.targetBotId = entry.boundBots[0].id;
+      entry.targetBot = entry.boundBots[0];
+    }
     settlePendingAskOpen(entry, true, msg.requestId);
+    if (entry === activeSession() && dlg.isOpen()) renderBotTargetBar();
   } else if (msg.type === 'askError') {
     settlePendingAskOpen(entry, false, msg.requestId);
   }

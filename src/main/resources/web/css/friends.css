@@ -13,7 +13,7 @@
   height: 18px;
   padding: 0 var(--ds-space-1h);
   border-radius: var(--ds-radius-pill);
-  background: var(--color-danger);
+  background: var(--color-primary);
   color: #fff;
   font-size: var(--ds-fs-meta);
   font-weight: 600;
@@ -159,7 +159,7 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
   height: 16px;
   padding: 0 var(--ds-space-1);
   border-radius: var(--ds-radius-pill);
-  background: var(--color-danger);
+  background: var(--color-primary);
   color: #fff;
   font-size: var(--ds-fs-meta);
   font-weight: 600;

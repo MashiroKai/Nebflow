@@ -68,6 +68,8 @@ import { brand, getProfileUrl } from './brand.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 import { buildDeviceList, paintDeviceList, ensureDeviceListLive, deviceIdKey } from './profileDevices.js';
 
+let profileMemoryUnmount = null;
+
 // ── 自身身份读数（用户名 / userId）─────────────────────────────────────────
 // 缓存键 = 当前账号 email（登录态改变或 email 改变才重探）。结论只有两种：
 // ok（拿到 relation_status==='self' 的 username）/ unavailable（读不到 ⇒ 界面显
@@ -445,6 +447,8 @@ function ensureProfileFace() {
       <p class="sp-note sp-note-bind" id="settings-profile-bindnote" role="note" hidden></p>
       <div class="pd-section-label" role="heading" aria-level="3">${escapeHtml(t('profile.deviceSection'))}</div>
       <div class="sp-fields" id="settings-profile-devices"></div>
+      <div class="pd-section-label" role="heading" aria-level="3">个人资料与记忆</div>
+      <div class="sp-memory-card" id="settings-profile-memory"></div>
     </div>`;
   document.body.appendChild(overlay);
 
@@ -552,6 +556,8 @@ function paintBindingGapNote(overlay, id) {
 export function openProfileFace() {
   const overlay = ensureProfileFace();
   overlay.hidden = false;
+  const settingsModal = document.getElementById('settings-modal');
+  if (settingsModal instanceof HTMLElement) settingsModal.style.visibility = 'hidden';
   // 3(d) 开面对账（panel-language 批 2026-11-06）：壳只建一次（ensureProfileFace 幂等），
   // 视口跨档（桌面建壳 → 缩进手机层重开）时 X 会残留 ⇒ 每次打开对账一次：
   // 手机层返回键在（mobileSheetBack 注入 .mfs-back）⇒ X 摘除（判定与建壳 ternary 同源
@@ -559,6 +565,13 @@ export function openProfileFace() {
   if (isMobileLayer()) overlay.querySelector('#settings-profile-close')?.remove();
   paintProfileFace();
   ensureIdentityLive();
+  const memHost = overlay.querySelector('#settings-profile-memory');
+  if (memHost instanceof HTMLElement) {
+    void import('./userMemoryEntry.js').then(({ mountSharedPersonalMemory }) => {
+      profileMemoryUnmount?.();
+      profileMemoryUnmount = mountSharedPersonalMemory(memHost);
+    });
+  }
   return overlay;
 }
 
@@ -566,4 +579,6 @@ export function openProfileFace() {
 export function closeProfileFace() {
   const overlay = document.getElementById('settings-profile-overlay');
   if (overlay instanceof HTMLElement) overlay.hidden = true;
+  const settingsModal = document.getElementById('settings-modal');
+  if (settingsModal instanceof HTMLElement) settingsModal.style.visibility = '';
 }

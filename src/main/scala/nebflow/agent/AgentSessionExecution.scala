@@ -661,6 +661,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // Synchronous context preparation (fast: file reads with mtime cache)
         val contextIo = for
           botRecordOpt <- BotIdentityResolver.resolveForSession(stateForLlm.sessionId, resources.sessionStore)
+          isTempSession <- BotIdentityResolver.isTempSession(stateForLlm.sessionId, resources.sessionStore)
           turnCtx <- ContextRefresher.refreshTurn(
             stateForLlm,
             resources,
@@ -740,6 +741,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(stateForLlm.sessionId),
             askSession = nebflow.core.ask.AskSessions.isAskSession(stateForLlm.sessionId),
             askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(stateForLlm.sessionId),
+            tempSession = isTempSession,
             delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId),
             sessionId = stateForLlm.sessionId
           )
@@ -1572,6 +1574,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       isTeamLead <- isTeamLeadStatus(effectiveDef, state.sessionId)
       guardrailsOn <- nebflow.core.Guardrails.enabled
       botRecordOpt <- BotIdentityResolver.resolveForSession(state.sessionId, resources.sessionStore)
+      isTempSession <- BotIdentityResolver.isTempSession(state.sessionId, resources.sessionStore)
       baseAllowedTools = buildAllowedToolSet(
         effectiveDef,
         depth,
@@ -1585,6 +1588,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(state.sessionId),
         askSession = nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
         askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(state.sessionId),
+        tempSession = isTempSession,
         delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId),
         sessionId = state.sessionId
       )
@@ -3765,6 +3769,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     askSession: Boolean = false,
     /** GitViz retains scoped extra tools in addition to ordinary grants. */
     askGitViz: Boolean = false,
+    /** Phase 3: temp session (sessionKind = "temp") gets unified kernel base + Card + WebSearch + ChatHistorySearch + HandoffToBot. */
+    tempSession: Boolean = false,
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定——本参数全部分叉即失效）。 */
     delegateMode: Option[String] = None,
     /** dynload-layer2 批：所属会话 id（第二层挂载账本判据腿；None = 旧形态逐字节）。 */
@@ -3948,9 +3954,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       nebflow.core.plugin.PluginRegistry.engineGrantFor(
         agentDef.pluginMcpServers ++ nebflow.core.plugin.SessionPluginMounts.serverIdsFor(sessionId)
       )
-    val ordinary = (withDelegateMail ++ pluginEngineGrant) -- nebflow.core.ask.AskSessions.AskExclusiveTools
+    val stripSet =
+      if isRoot then nebflow.core.ask.AskSessions.AskExclusiveTools
+      else nebflow.core.ask.AskSessions.AskExclusiveTools ++ nebflow.core.ask.AskSessions.UserFacingOnlyTools
+    val ordinary = (withDelegateMail ++ pluginEngineGrant) -- stripSet
     if askGitViz then nebflow.core.ask.AskSessions.GitVizAllowedTools
     else if askSession then nebflow.core.ask.AskSessions.AllowedTools
+    else if tempSession then nebflow.core.ask.AskSessions.TempSessionAllowedTools
     else ordinary + "request_plugin_mount"
 
   end buildAllowedToolSet
@@ -4047,6 +4057,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       delegateSession,
       askSession,
       askGitViz,
+      tempSession = false,
       delegateMode,
       sessionId = sessionId
     )

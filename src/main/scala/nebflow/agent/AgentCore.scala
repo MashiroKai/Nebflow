@@ -492,6 +492,8 @@ object AgentCore:
     "TaskSearch",
     // Root Nebula on-demand history search, restricted by ConversationSearchTool to current data-root index.
     "ConversationSearch",
+    // Unified public chat history search across bot, friend, and group scopes.
+    "ChatHistorySearch",
     // Root Nebula on-demand structured memory search (Phase 2).
     "StructuredMemorySearch",
     // 通信（好友功能非旧体系）
@@ -540,6 +542,7 @@ object AgentCore:
     // 用户面（Pop = Nebula 专属可视化出口，2026-09-10 作者裁定——Nebula 本体
     // 专属保留；非 Nebula 身份由 NebulaExclusiveTools 剥 + PopTool 身份闸兜底）
     "AskUserQuestion",
+    "Card",
     "Pop",
     // 平台
     "Schedule",
@@ -696,7 +699,7 @@ object AgentCore:
    * 第四条、工作区语义通道；授权面 = SendMessage 先例（本集单点 + RootExclusiveTools
    * 防声明逃逸 + 工具内身份闸）。
    */
-  val RootOrchestrationToolsExpectedSize: Int = 24
+  val RootOrchestrationToolsExpectedSize: Int = 26
 
   /**
    * 退役工具迁移指引表（R2「一个 Mail 统一」批，2026-09-12；设计件 §A.3 C-1）。

@@ -810,13 +810,13 @@ body.mobile-layer .dock-badge {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--color-danger);
+  background: var(--color-primary);
   pointer-events: none;
 }
 /* [hidden] 契约压过两条形态：.is-count 的 display:flex 特异度高于本行，
    !important 是既有同族守卫（见页面体 [hidden] 规则）—— 角标清零必须真隐。 */
 body.mobile-layer .dock-badge[hidden] { display: none !important; }
-/* 数字角标形态：微信式——图标右上角，红色实心胶囊 + 白字；宽度随位数自适应
+/* 数字角标形态：统一主题色实心胶囊 + 白字；宽度随位数自适应
    （单字符 = 16px 圆），描边取自 dock 底色（不透明 surface token）把胶囊从图标
    上「托出来」，与白字的可读性同一条来源。 */
 body.mobile-layer .dock-badge.is-count {
@@ -831,7 +831,7 @@ body.mobile-layer .dock-badge.is-count {
   display: flex;          /* 居中不靠 line-height：描边吃掉盒高后仍垂直居中 */
   align-items: center;
   justify-content: center;
-  background: var(--color-danger);
+  background: var(--color-primary);
   color: var(--ds-ink-inverse);
   font-size: var(--mfs-min);
   font-weight: 600;

@@ -246,21 +246,8 @@ export function activateChatChrome() {
      底下穿过（本层无背景、无拦截面，只有圆钮本体 pointer-events:auto）。
      Click = pushPage('tasks'): the tasks page body is the Apple-Reminders-style
      todo face (mobile/todoAppleFace.js), mounted by navController.ensurePanelContent. */
-  taskBtn = document.createElement('button');
-  taskBtn.type = 'button';
-  taskBtn.className = 'mh-chrome-btn g2-fab';
-  taskBtn.dataset.chrome = 'tasks';
-  taskBtn.title = t('taskpanel.title');
-  taskBtn.setAttribute('aria-label', t('taskpanel.title'));
-  taskBtn.innerHTML =
-    '<i data-lucide="list-todo"></i>';
-  taskBtn.addEventListener('click', (e) => {
-    // 桌面面 outside-close 监听 document 冒泡 —— 入口键停冒泡防误关（hub 行同款）。
-    e.stopPropagation();
-    touchLayer();
-    logEvent('chrome-click', { face: 'tasks' });
-    pushPage('tasks');
-  });
+  // Phase 3: 待办前端剔除，手机端不再显示任务圆钮
+  taskBtn = null;
 
   searchBtn = document.createElement('button');
   searchBtn.type = 'button';
@@ -280,8 +267,6 @@ export function activateChatChrome() {
   mobileReturnBtn.id = 'bot-mobile-return-btn';
   mobileReturnBtn.title = t('common.back') || '返回';
   mobileReturnBtn.setAttribute('aria-label', mobileReturnBtn.title);
-  const k = main.dataset.sessionKind;
-  taskBtn.hidden = k === 'temp';
   mobileReturnBtn.hidden = false;
   mobileReturnBtn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -290,9 +275,8 @@ export function activateChatChrome() {
     popPage();
   });
 
-  // 双键同层（恢复：作者令 2026-11-05 09:28 —— 左任务 / 右搜索）。
   searchBtn.hidden = !canUseChatSearch();
-  fabLayer.append(taskBtn, mobileReturnBtn, searchBtn);
+  fabLayer.append(mobileReturnBtn, searchBtn);
   main.appendChild(fabLayer);
   if (typeof lucide !== 'undefined') createIconsIn(fabLayer);
 

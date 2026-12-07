@@ -6,6 +6,12 @@ import state from './state.js';
 import { t } from './i18n.js';
 import { smartScroll, isNearBottom } from './utils.js';
 import { mintTickets, reMintAll, stripCredentialParams, nfFilePathsIn, injectTickets } from './nfTicket.js';
+import {
+  parseHandoffReceiptPayload,
+  parseBotSelectionPayload,
+  renderHandoffReceiptCard,
+  renderBotSelectionCard
+} from './handoffCards.js';
 // Local-link routing (2026-09-12, canvas-preview nav parity). A card is a
 // second surface that renders agent HTML, so it injects the SAME in-frame
 // handler the Canvas HTML viewer does (viewers/shared.js) and binds the same
@@ -661,6 +667,17 @@ export function renderWithRegistry(container, text, toolName) {
     text = text.content || text.summary || '';
   }
   if (typeof text !== 'string') text = '';
+
+  const receipt = parseHandoffReceiptPayload(text);
+  if (receipt) {
+    return renderHandoffReceiptCard(container, receipt);
+  }
+  if (toolName === 'HandoffToBot') {
+    const sel = parseBotSelectionPayload(text);
+    if (sel) {
+      return renderBotSelectionCard(container, sel);
+    }
+  }
 
   const htmlMatch = text && text.match(/^___\w+_HTML___/);
   if (htmlMatch) {

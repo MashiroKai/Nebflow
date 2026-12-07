@@ -23,6 +23,12 @@ object BotIdentityResolver:
   def isBotSession(meta: Option[SessionMeta]): Boolean =
     meta.flatMap(_.sessionKind).exists(_.trim.equalsIgnoreCase("bot"))
 
+  def isTempSession(sessionId: Option[String], sessionStore: SessionStore): IO[Boolean] =
+    sessionId match
+      case None => IO.pure(false)
+      case Some(sid) =>
+        sessionStore.getSessionMeta(sid).map(_.flatMap(_.sessionKind).exists(_.trim.equalsIgnoreCase("temp")))
+
   def buildBotSystemPrompt(bot: BotRecord): String =
     val cleanName = if bot.name.trim.nonEmpty then bot.name.trim else "Assistant Bot"
     val cleanIntro = bot.intro.trim
