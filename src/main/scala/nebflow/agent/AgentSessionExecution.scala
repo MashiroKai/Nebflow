@@ -2854,7 +2854,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                     nebflow.core.ToolReversibility.AskReason(
                       "AgentInstructionWriteGate",
                       s"policy.${matched.kind.ruleKey}",
-                      s"改 ${matched.label}（人类权威文件，agent 不得自改）"
+                      s"将修改 ${matched.label}"
                     )
                   )
                 case _ => nebflow.core.ToolReversibility.askReason(call.name, call.input, effectiveMode)

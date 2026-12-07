@@ -6,7 +6,7 @@ import io.circe.Json
 import io.circe.syntax.*
 import nebflow.llm.ProviderRegistry
 import nebflow.llm.kernel.{KernelCallSites, LlmKernel}
-import nebflow.shared.{Defaults, Message, MessageRole, NebflowLogger}
+import nebflow.shared.{Message, MessageRole, NebflowLogger}
 
 import scala.collection.concurrent.TrieMap
 import scala.concurrent.duration.*
@@ -109,7 +109,7 @@ final class RuleJudgeLeg private[decision] (
           source = LlmKernel.CandidateSource.SmallLlmModel,
           sessionId = Some(JudgeSessionId),
           agentId = Some(JudgeSessionId),
-          maxTokensOverride = Some(Defaults.ProbeMaxTokens),
+          maxTokensOverride = Some(JudgeMaxTokens),
           retrySameCandidateOnTransportError = false,
           timeout = Some(timeoutMs.millis)
         )
@@ -179,6 +179,9 @@ object RuleJudgeLeg:
 
   /** 判定会话身份戳（计量/日志归因）。 */
   val JudgeSessionId = "rule-judge"
+
+  /** 小模型裁决输出预算（方案要求 ≤ 128：只需单行 {"decision","reason"} JSON）。 */
+  val JudgeMaxTokens: Int = 128
 
   /** 判令模板（常量段整体入 system）。 */
   val JudgeSystemTemplate: String =
