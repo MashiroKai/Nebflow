@@ -8,7 +8,7 @@ import { armSessionKeepalive, takeReseatSlot } from './sessionGate.js';
 // 的 miss 走传输遮蔽同款旁路（不放松 HB_MAX_MISSES 与 sessionGate 重座阈值）。
 // renderGate 是零依赖叶子模块 —— 静态环零增量（check-circular）。
 import { renderGateBegin, renderGateEnd, renderGateBusy } from './chat/renderGate.js';
-import { key } from './branding.js';
+import { key, setDeviceScopeId } from './branding.js';
 import { t } from './i18n.js';
 // 设备识别快速通道（console-fastpath 批 2026-10-23·作者令腿①）：nearpath.js
 // 只依赖 deviceIdentity/branding（无 ws.js 回边——零环）；ws.js 负责「何时
@@ -810,6 +810,7 @@ async function remintHostSessionOutcome() {
     }
     const deviceId = (await status.json())?.boundHost?.deviceId;
     if (typeof deviceId !== 'string' || deviceId === '') return 'auth_failed';
+    setDeviceScopeId(deviceId);
     const mint = await fetch('/api/portal/console-ticket', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1099,6 +1100,7 @@ async function attemptLoopbackNearPath() {
       if (!r.ok) return { ok: false, reason: `portal_status_http_${r.status}` };
       const id = (await r.json().catch(() => null))?.boundHost?.deviceId;
       if (typeof id !== 'string' || id === '') return { ok: false, reason: 'no_bound_host' };
+      setDeviceScopeId(id);
       return { ok: true, deviceId: id };
     }).catch(() => ({ ok: false, reason: 'portal_status_unreachable' }));
 
@@ -1218,6 +1220,7 @@ async function attemptLanNearPathJump() {
     if (!status.ok) return false;
     const deviceId = (await status.json())?.boundHost?.deviceId;
     if (typeof deviceId !== 'string' || deviceId === '') return false;
+    setDeviceScopeId(deviceId);
     const mint = await fetch('/api/portal/console-ticket', {
       method: 'POST',
       credentials: 'same-origin',

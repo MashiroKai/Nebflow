@@ -3,7 +3,7 @@
  * Device pairing: mystand.space login → auto-configure NebLink.
  */
 import state from './state.js';
-import { key } from './branding.js';
+import { key, setDeviceScopeId } from './branding.js';
 // ⑨ 消息缓存生命周期挂靠点（作者 2026-09-12 口径：v1 介质 = localStorage 持久
 // 落盘；登出清缓存）。方向是单向的：fmMessageCache 只依赖 branding.js，
 // 本模块依赖它 —— 无环（scripts/check-circular.mjs 守）。
@@ -273,6 +273,7 @@ export async function fetchNeblinkStatus() {
     // consumer existed; the profile surfaces now render it as the GitHub
     // binding, so it is threaded through here instead of being dropped.
     const d = data.device;
+    if (d && d.id) setDeviceScopeId(d.id);
     neblinkState.device = d ? {
       deviceId: d.id,
       deviceName: d.name,
