@@ -2540,8 +2540,10 @@ body:not(.mobile-layer) #profile-face-overlay {
    在本枚圆钮上显式退役，否则同一族里会长出「有影的第二种圆钮」。 */
 .fm-pick-fab {
   position: absolute;
-  right: var(--ask-fab-gap, 14px);
-  bottom: calc(var(--ask-fab-bottom, 24px) + env(safe-area-inset-bottom, 0px));
+  right: var(--fab-corner-right, 14px);
+  bottom: calc(var(--fab-corner-bottom, 24px) + env(safe-area-inset-bottom, 0px));
+  width: var(--fab-size, 40px);
+  height: var(--fab-size, 40px);
   z-index: 2;
 }
 /* 悬浮圆钮统一标准（2026-12-07 作者令）：覆盖 `.nf-glass` 自带的 `--nf-glass-shadow`

@@ -59,13 +59,13 @@
    * 处置：ask/note 不再有自己的一档，直接吃同一个尺寸 token；这样「主按钮更大」
    * 之类意图将来也只能由**同一个 token** 表达，不许出现第二个尺寸档。
    * 手机档（body.mobile-layer）两边同为 --mtap-lg 48，本来就一致，不动。 */
-  --ask-fab-size: var(--cv-size-circle, 40px);   /* 入口钮（命中盒=视觉径） */
-  --ask-fab-gap: 14px;           /* 钮距画布右缘 */
+  --ask-fab-size: var(--fab-size, var(--cv-size-circle, 40px));   /* 入口钮（命中盒=视觉径） */
+  --ask-fab-gap: var(--fab-corner-right, 14px);           /* 钮距画布右缘 */
   /* 单行排布批（2026-11-01 作者令 16:18）：与左锚文档工具簇行共中线——
    * 簇在 pane 内 bottom:16、pane 底=面板底上 8px（壳 padding-bottom）→ 面板系
    * 行带 [24..72]、中线 48px；fab 48px 时 bottom = 48−24 = 24（原 44 钮的 22
    * 随本批 +2，中线不变）。JS 让位腿只剩通栏 epub 底栏。 */
-  --ask-fab-bottom: 24px;        /* 钮距画布下缘（JS 随通栏底栏实测让位） */
+  --ask-fab-bottom: var(--fab-corner-bottom, 24px);        /* 钮距画布下缘（JS 随通栏底栏实测让位） */
   --ask-dock-w: 372px;           /* 覆盖层宽（= 输入框档宽） */
   /* canvas-ask-glass 批（2026-12-01）：面板本体成为玻璃卡（材质在 glass.css
      .ask-dock 块 + 成员表），卡内内距单源一条 —— 气泡列与输入条的内缘一致由它
@@ -962,25 +962,12 @@ body.mobile-layer .note-dock .ds-resize-handle {
    dock 顶缘自 dock-h+env 上移 inset-b（胶囊底距），FAB/输入条与左锚工具簇
    「同带共中线」的 16px 对齐关系原样保留（pane 底 = 页底 = 新顶缘，同批扩面）。 */
 body.mobile-layer .ask-fab {
-  --ask-fab-gap: 12px;
-  /* 尺寸归一修正（持久化缺陷批 2026-11-05 实测）：本档把宽度/高度硬写 48px，
-     而 `--ask-fab-size` 仍是桌面 40 档（2026-11-05 件3 批把桌面档落到 40）⇒
-     两条**依赖该 token 的几何**在手机档各偏 8px：记事本钮 margin-right
-     =「一格钮宽 + 8」算成 48（实测两钮水平缝 0，spec m1 变红），dock bottom
-     =「钮高 + 10」算成 50（实测窗底压住钮 8px）。本档把 token 对齐到实际尺寸，
-     两条几何一并归位——不在各自的选择器里各打一次补丁（token 单源）。 */
-  --ask-fab-size: 48px;
-  /* canvas 控件尺寸对齐批（2026-11-02）② 全站悬浮圆钮单一真值 48：本档原写死
-     44（mobileLayer.css 01 块同值 48 覆盖生效），两处并一 —— 手机层 48 与
-     --mtap-lg 同档，桌面档本批也升到 48（--ask-fab-size），全站一个真值。 */
-  width: 48px; height: 48px;
+  --ask-fab-gap: var(--fab-corner-right, 16px);
+  --ask-fab-size: var(--fab-size, 48px);
+  width: var(--ask-fab-size); height: var(--ask-fab-size);
   position: fixed;
   right: var(--ask-fab-gap);
-  /* dock 座位消费单源 token（`--mobile-dock-top` = dock 高 + 底内距 + 安全区，
-     定义在 mobileLayer.css L599 块）。改前 = 同一表达式手写展开 —— 与
-     mobileLayer.css 的插件加号 / dock 背板带 / 输入卡三处逐字重复
-     （「改一处必须同步另一处」，滚域末端净空单源批 2026-11-18 一并消掉）。 */
-  bottom: calc(var(--mobile-dock-top) + 16px);
+  bottom: var(--fab-corner-bottom, calc(var(--mobile-dock-top) + 16px));
   /* Closed morph seeds live in the dock below their action buttons. */
   z-index: 261;
 }
@@ -988,9 +975,9 @@ body.mobile-layer .ask-fab {
    多选档气泡**同尺寸**（48 = --mtap-lg 命中盒档）；座位仍归各族（canvas 档 = 上一块
    的 fixed 右下；多选档 = `.selection-ask-btn` 的 fixed + JS left/top）。 */
 body.mobile-layer .ask-fab-base {
-  --ask-fab-size: 48px;
-  width: 48px;
-  height: 48px;
+  --ask-fab-size: var(--fab-size, 48px);
+  width: var(--ask-fab-size);
+  height: var(--ask-fab-size);
 }
 body.mobile-layer .ask-dock,
 body.mobile-layer .note-dock {

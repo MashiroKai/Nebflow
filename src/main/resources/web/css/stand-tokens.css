@@ -509,6 +509,16 @@ html[data-theme="dark"] {
   --fab-glass-border: var(--glass-border);
   --fab-glass-shadow: var(--btn-shadow);
   --fab-glass-radius: var(--ds-radius-pill);
+  /* 全局四角悬浮圆钮（FAB）位置与尺寸唯一真源（对齐 Canvas .ask-fab 标准）：
+     桌面端 40px 圆（--cv-size-circle），右下角 right: 14px / bottom: 24px；
+     手机端在 mobileLayer.css 覆写为 48px 圆、right: 16px / bottom: calc(--mobile-dock-top + 16px)。 */
+  --fab-size: var(--cv-size-circle, 40px);
+  --fab-icon-size: var(--cv-icon, 18px);
+  --fab-corner-right: 14px;
+  --fab-corner-bottom: 24px;
+  --fab-corner-left: var(--ds-space-4, 16px);
+  --fab-corner-top: var(--ds-space-3, 12px);
+  --fab-corner-gap: var(--ds-space-2, 8px);
   --nf-glass-bg: var(--nf-glass-input-bg);   /* 别名：唯一底（旧消费链随材质） */
   /* hover 升一档（唯一材质上的交互层级，单一材质批 2026-11-15 补正）：质感 =
      blur/描边配方不动，层级 = 底色α 只提不透。旧批（单一材质首版）曾把本槽

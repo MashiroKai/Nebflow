@@ -16,8 +16,8 @@
 
 .bot-fab-wrap {
   position: absolute;
-  right: 16px;
-  bottom: 16px;
+  right: var(--fab-corner-right, 14px);
+  bottom: var(--fab-corner-bottom, 24px);
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -28,8 +28,8 @@
 
 body.mobile-layer .mobile-page > .bot-fab-wrap {
   position: fixed;
-  right: 16px;
-  bottom: calc(var(--mobile-dock-measured, 72px) + 16px);
+  right: var(--fab-corner-right, 16px);
+  bottom: var(--fab-corner-bottom, calc(var(--mobile-dock-top) + 16px));
   z-index: 25;
 }
 
