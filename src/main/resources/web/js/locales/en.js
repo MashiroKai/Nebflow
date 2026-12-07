@@ -3822,6 +3822,8 @@ export default {
   'perception.sendAsIs': 'Send as is',
   'perception.openCanvas': 'Edit in Canvas',
   'perception.abandon': 'Discard',
+  'perception.showDetails': 'Show details',
+  'perception.hideDetails': 'Hide details',
   'perception.staleNote': 'This mail changed — review it in Canvas before sending.',
   'perception.sendFailed': 'Send failed',
   'perception.draftGone': 'Draft no longer exists',

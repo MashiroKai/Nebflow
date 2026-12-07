@@ -686,7 +686,7 @@ function removeOtpChip(bubble) {
   bubble.querySelectorAll('.otp-chip').forEach(el => el.remove());
 }
 
-// ── 快照卡（只读；两动作 + 放弃）───────────────────────────────────────
+// ── 快照卡（只读；极简首屏 + 渐进式披露 + 两动作与放弃）────────────────────
 
 function renderSnapshotFace(bubble, items, draftItem, draftId, targetSid, requestId) {
   // 默认选项区（fallback 面）隐藏——快照面接管；CLI/降级不受影响（后端 options 仍在）
@@ -697,32 +697,59 @@ function renderSnapshotFace(bubble, items, draftItem, draftId, targetSid, reques
   if (optionsBox && optionsBox.parentNode === bubble) optionsBox.style.display = 'none';
 
   const head = document.createElement('div');
+  head.className = 'pdraft-head';
   head.innerHTML = `
-    <div class="pdraft-mailhead">
-      <div class="pdraft-mrow"><span class="pdraft-mlabel">${esc(t('perception.to'))}</span><span class="pdraft-mval" data-f="to"></span></div>
-      <div class="pdraft-mrow" data-cc-row hidden><span class="pdraft-mlabel">${esc(t('perception.cc'))}</span><span class="pdraft-mval" data-f="cc"></span></div>
-      <div class="pdraft-mrow"><span class="pdraft-mlabel">${esc(t('perception.subject'))}</span><span class="pdraft-mval pdraft-subject" data-f="subject"></span></div>
-    </div>`;
+    <div class="pdraft-subject" data-f="subject"></div>
+    <div class="pdraft-to-row"><span class="pdraft-mlabel">${esc(t('perception.to'))}</span><span class="pdraft-mval" data-f="to"></span></div>
+    <div class="pdraft-preview" data-f="preview" hidden></div>`;
   face.appendChild(head);
-  const bodyEl = document.createElement('div');
-  bodyEl.className = 'pdraft-body';
-  face.appendChild(bodyEl);
-  const attWrap = document.createElement('div');
-  face.appendChild(attWrap);
+
+  const disclosureBtn = document.createElement('button');
+  disclosureBtn.type = 'button';
+  disclosureBtn.className = 'pdraft-disclosure-btn';
+  disclosureBtn.setAttribute('aria-expanded', 'false');
+  disclosureBtn.innerHTML = `
+    <span class="pdraft-disclosure-label">${esc(t('perception.showDetails'))}</span>
+    <span class="pdraft-disclosure-right">
+      <span class="pdraft-disclosure-meta" hidden></span>
+      <svg class="pdraft-disclosure-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>
+    </span>`;
+  face.appendChild(disclosureBtn);
+
+  const detailsEl = document.createElement('div');
+  detailsEl.className = 'pdraft-details';
+  detailsEl.hidden = true;
+  detailsEl.innerHTML = `
+    <div class="pdraft-mrow" data-cc-row hidden><span class="pdraft-mlabel">${esc(t('perception.cc'))}</span><span class="pdraft-mval" data-f="cc"></span></div>
+    <div class="pdraft-body"></div>
+    <div class="pdraft-atts" hidden></div>`;
+  face.appendChild(detailsEl);
+
+  const previewEl = head.querySelector('[data-f="preview"]');
+  const disclosureLabel = disclosureBtn.querySelector('.pdraft-disclosure-label');
+  disclosureBtn.addEventListener('click', () => {
+    const expanded = disclosureBtn.getAttribute('aria-expanded') === 'true';
+    const next = !expanded;
+    disclosureBtn.setAttribute('aria-expanded', String(next));
+    detailsEl.hidden = !next;
+    if (previewEl) previewEl.hidden = next || !previewEl.textContent;
+    if (disclosureLabel) disclosureLabel.textContent = next ? t('perception.hideDetails') : t('perception.showDetails');
+  });
+
   const staleEl = document.createElement('div');
   staleEl.className = 'pdraft-stale';
   staleEl.innerHTML = `<i></i><span>${esc(t('perception.staleNote'))}</span>`;
   face.appendChild(staleEl);
+
   const btnrow = document.createElement('div');
-  btnrow.className = 'pp-actions';
+  btnrow.className = 'pdraft-actions';
   btnrow.innerHTML = `
-    <button class="pp-btn primary" data-act="send">${esc(t('perception.sendAsIs'))}</button>
-    <button class="pp-btn" data-act="canvas">${esc(t('perception.openCanvas'))}</button>
-    <button class="pp-btn danger-line" data-act="abandon">${esc(t('perception.abandon'))}</button>`;
+    <button type="button" class="pdraft-btn-ghost" data-act="abandon">${esc(t('perception.abandon'))}</button>
+    <div class="pdraft-actions-right">
+      <button type="button" class="pdraft-btn-secondary" data-act="canvas">${esc(t('perception.openCanvas'))}</button>
+      <button type="button" class="pdraft-btn-primary" data-act="send">${esc(t('perception.sendAsIs'))}</button>
+    </div>`;
   face.appendChild(btnrow);
-  const foot = document.createElement('div');
-  foot.className = 'pdraft-foot';
-  face.appendChild(foot);
 
   const answer = (label) => answerAsk(targetSid, requestId, [label]);
   // 快照正文 doc（loadDraft 后填充；回执「收件人/附件数」口径来源）
@@ -745,7 +772,7 @@ function renderSnapshotFace(bubble, items, draftItem, draftId, targetSid, reques
     else if (r.status === 409) markStale();
     else showReceipt(face, false, null, authErrMsg(r, t('perception.sendFailed')));
   });
-  btnrow.querySelector('[data-act="canvas"]').addEventListener('click', () => {
+  btnrow.querySelector('[data-act="canvas"]')?.addEventListener('click', () => {
     openMailEditor(draftId);
   });
   const abandonBtn = asBtn(btnrow.querySelector('[data-act="abandon"]'));
@@ -768,7 +795,10 @@ function renderSnapshotFace(bubble, items, draftItem, draftId, targetSid, reques
 
   loadDraft(draftId).then(d => {
     if (!d) {
-      bodyEl.textContent = t('perception.draftGone');
+      const bodyEl = detailsEl.querySelector('.pdraft-body');
+      if (bodyEl) bodyEl.textContent = t('perception.draftGone');
+      if (previewEl) { previewEl.textContent = t('perception.draftGone'); previewEl.hidden = false; }
+      disclosureBtn.hidden = true;
       btnrow.querySelectorAll('button').forEach(b => { b.disabled = true; });
       return;
     }
@@ -784,13 +814,30 @@ async function loadDraft(draftId) {
   return null;
 }
 
+function mailHtmlToSnippet(html) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = sanitizeMailHtml(html || '');
+  return (tpl.content.textContent || '').replace(/\s+/g, ' ').trim();
+}
+
 function fillSnapshot(face, d) {
   const doc = d.doc || {};
   const setF = (f, v) => { const el = face.querySelector(`[data-f="${f}"]`); if (el) el.textContent = v || '—'; };
-  setF('to', (doc.to || []).join('、'));
-  const ccRow = face.querySelector('[data-cc-row]');
-  if (ccRow) { if ((doc.cc || []).length) { ccRow.hidden = false; setF('cc', doc.cc.join('、')); } else ccRow.hidden = true; }
   setF('subject', doc.subject);
+  setF('to', (doc.to || []).join('、'));
+  const ccList = doc.cc || [];
+  const ccRow = face.querySelector('[data-cc-row]');
+  if (ccRow) {
+    if (ccList.length) { ccRow.hidden = false; setF('cc', ccList.join('、')); }
+    else ccRow.hidden = true;
+  }
+  const previewEl = face.querySelector('[data-f="preview"]');
+  const snippet = mailHtmlToSnippet(doc.bodyHtml || '');
+  if (previewEl) {
+    previewEl.textContent = snippet;
+    const expanded = face.querySelector('.pdraft-disclosure-btn')?.getAttribute('aria-expanded') === 'true';
+    previewEl.hidden = expanded || !snippet;
+  }
   const bodyEl = face.querySelector('.pdraft-body');
   if (bodyEl) {
     bodyEl.innerHTML = sanitizeMailHtml(doc.bodyHtml || '');
@@ -802,10 +849,31 @@ function fillSnapshot(face, d) {
       bodyEl.appendChild(q);
     }
   }
-  const attWrap = face.querySelector('.pdraft-att') ? face : null;
   const atts = doc.attachments || [];
-  const foot = face.querySelector('.pdraft-foot');
-  if (foot) foot.textContent = atts.length ? `${t('perception.attachments')}：${atts.map(a => String(a).split('/').pop()).join('、')}` : '';
+  const attsWrap = face.querySelector('.pdraft-atts');
+  if (attsWrap) {
+    attsWrap.innerHTML = '';
+    if (atts.length) {
+      attsWrap.hidden = false;
+      atts.forEach(a => {
+        const chip = document.createElement('div');
+        chip.className = 'pdraft-att';
+        const name = String(a).split('/').pop() || String(a);
+        chip.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 4.5l-5.6 5.6a1.8 1.8 0 0 1-2.5-2.5l6.3-6.3a3 3 0 0 1 4.2 4.2L7.6 11.8a4.2 4.2 0 0 1-5.9-5.9L7.3.3"/></svg><span class="nm">${esc(name)}</span>`;
+        attsWrap.appendChild(chip);
+      });
+    } else {
+      attsWrap.hidden = true;
+    }
+  }
+  const metaParts = [];
+  if (ccList.length) metaParts.push(`${t('perception.cc')} ${ccList.length}`);
+  if (atts.length) metaParts.push(`${t('perception.attachments')} ${atts.length}`);
+  const metaEl = face.querySelector('.pdraft-disclosure-meta');
+  if (metaEl) {
+    metaEl.textContent = metaParts.join(' · ');
+    metaEl.hidden = metaParts.length === 0;
+  }
 }
 
 function showReceipt(face, ok, data, errMsg, doc) {
@@ -832,7 +900,8 @@ function showReceipt(face, ok, data, errMsg, doc) {
   // 终态只认成功：失败卡保留全部动作（重试=再点「照此发送」、放弃、画布）——
   // r2 §7.5「失败卡带 [重试] 与 [放弃并告知 agent]」，修前失败把按钮一并禁死。
   if (ok) {
-    const btnrow = face.querySelector('.pp-actions');
+    face.classList.add('resolved');
+    const btnrow = face.querySelector('.pdraft-actions');
     if (btnrow) btnrow.querySelectorAll('button').forEach(b => { b.disabled = true; });
   }
 }
