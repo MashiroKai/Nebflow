@@ -1,9 +1,11 @@
 package nebflow.gateway
 
 import cats.effect.IO
+import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.{BotAvatar, BotStore}
+import nebflow.core.plugin.PluginRegistry
 import nebflow.shared.{MemoryStore, MemoryWriteGate}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -52,6 +54,32 @@ private[gateway] object BotRoutes:
     else if alias.succeeded then alias.as[Option[List[String]]].toOption.flatten
     else None
 
+  private def parseBotPlugins(c: io.circe.HCursor): Option[List[String]] =
+    val primary = c.downField("botPluginIds")
+    val alias = c.downField("plugins")
+    val raw =
+      if primary.succeeded then primary.as[Option[List[String]]].toOption.flatten
+      else if alias.succeeded then alias.as[Option[List[String]]].toOption.flatten
+      else None
+    raw.map(_.map(_.trim).filter(_.nonEmpty).distinct)
+
+  private[gateway] def validateBotPlugins(plugins: List[String]): IO[Either[String, List[String]]] =
+    val clean = plugins.map(_.trim).filter(_.nonEmpty).distinct
+    if clean.isEmpty then IO.pure(Right(Nil))
+    else
+      clean.traverse { pluginName =>
+        PluginRegistry.resolve(pluginName).map {
+          case Left(reason) =>
+            Left(s"Unknown or invalid bot plugin '$pluginName': $reason")
+          case Right(p) if !p.trust.trusted =>
+            Left(s"Plugin '${p.name}' is blocked and cannot be assigned to a Bot")
+          case Right(p) if p.pluginType != PluginRegistry.PluginType.Bot =>
+            Left(s"Plugin '${p.name}' has type '${p.pluginType.wireName}'; only 'bot' type plugins can be assigned to a Bot")
+          case Right(p) =>
+            Right(p.name)
+        }
+      }.map(_.sequence)
+
   def routes(ctx: RestApiCtx, store: BotStore = BotStore.default): HttpRoutes[IO] =
     import ctx.*
     HttpRoutes.of[IO] {
@@ -75,27 +103,31 @@ private[gateway] object BotRoutes:
             val name = c.downField("name").as[String].getOrElse("")
             val avatar = c.downField("avatar").as[Option[BotAvatar]].toOption.flatten.getOrElse(BotAvatar())
             val intro = c.downField("intro").as[Option[String]].toOption.flatten.getOrElse("")
-            val plugins = c.downField("plugins").as[Option[List[String]]].toOption.flatten.getOrElse(Nil)
+            val plugins = parseBotPlugins(c).getOrElse(Nil)
             val modelRef = c.downField("modelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             val projectIds = parseProjectIds(c).getOrElse(Nil)
             val avatarUrl = c.downField("avatarUrl").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
-            store
-              .create(
-                name = name,
-                avatar = avatar,
-                intro = intro,
-                plugins = plugins,
-                modelRef = modelRef,
-                avatarUrl = avatarUrl,
-                projectIds = projectIds
-              )
-              .flatMap {
-                case Right(bot) =>
-                  (sessionStore.getOrCreateSession(bot.sessionId, bot.name, sessionKind = Some("bot")) *>
-                    sessionStore.promoteToBotSession(bot.sessionId, bot.id)).attempt *>
-                    Ok(Json.obj("bot" -> bot.asJson))
-                case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-              }
+            validateBotPlugins(plugins).flatMap {
+              case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+              case Right(validPlugins) =>
+                store
+                  .create(
+                    name = name,
+                    avatar = avatar,
+                    intro = intro,
+                    plugins = validPlugins,
+                    modelRef = modelRef,
+                    avatarUrl = avatarUrl,
+                    projectIds = projectIds
+                  )
+                  .flatMap {
+                    case Right(bot) =>
+                      (sessionStore.getOrCreateSession(bot.sessionId, bot.name, sessionKind = Some("bot")) *>
+                        sessionStore.promoteToBotSession(bot.sessionId, bot.id)).attempt *>
+                        Ok(Json.obj("bot" -> bot.asJson))
+                    case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                  }
+            }
           }
         }
 
@@ -106,7 +138,7 @@ private[gateway] object BotRoutes:
             val name = c.downField("name").as[Option[String]].toOption.flatten
             val avatar = c.downField("avatar").as[Option[BotAvatar]].toOption.flatten
             val intro = c.downField("intro").as[Option[String]].toOption.flatten
-            val plugins = c.downField("plugins").as[Option[List[String]]].toOption.flatten
+            val pluginsOpt = parseBotPlugins(c)
             val modelRefField = c.downField("modelRef")
             val modelRef =
               if modelRefField.succeeded then
@@ -118,21 +150,28 @@ private[gateway] object BotRoutes:
                 Some(avatarUrlField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
               else None
             val projectIds = parseProjectIds(c)
-            store
-              .update(
-                botId,
-                name = name,
-                avatar = avatar,
-                intro = intro,
-                plugins = plugins,
-                modelRef = modelRef,
-                avatarUrl = avatarUrl,
-                projectIds = projectIds
-              )
-              .flatMap {
-                case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
-                case Left(err) => NotFound(Json.obj("error" -> err.asJson))
-              }
+            val validatedPluginsIO: IO[Either[String, Option[List[String]]]] = pluginsOpt match
+              case Some(ps) => validateBotPlugins(ps).map(_.map(Some(_)))
+              case None => IO.pure(Right(None))
+            validatedPluginsIO.flatMap {
+              case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+              case Right(validPlugins) =>
+                store
+                  .update(
+                    botId,
+                    name = name,
+                    avatar = avatar,
+                    intro = intro,
+                    plugins = validPlugins,
+                    modelRef = modelRef,
+                    avatarUrl = avatarUrl,
+                    projectIds = projectIds
+                  )
+                  .flatMap {
+                    case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
+                    case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+                  }
+            }
           }
         }
 

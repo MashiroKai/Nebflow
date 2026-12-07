@@ -2499,6 +2499,15 @@ body.mobile-layer .plugins-add-fab { bottom: calc(var(--ds-space-6) + var(--ds-h
   box-shadow: var(--btn-shadow);
 }
 .plugins-state-pill.blocked .st-ic { width: 10px; height: 10px; margin-right: var(--ds-space-1); }
+.plugins-state-pill.bot {
+  display: inline-flex;
+  align-items: center;
+  color: rgb(var(--sapphire));
+  background: rgb(var(--sapphire) / 0.1);
+  border-color: rgb(var(--sapphire) / 0.22);
+  box-shadow: var(--btn-shadow);
+}
+.plugins-state-pill.bot .st-ic { width: 10px; height: 10px; margin-right: var(--ds-space-1); }
 .plugins-card-desc {
   font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
   color: var(--color-frame-text-muted);

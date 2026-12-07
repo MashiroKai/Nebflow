@@ -824,7 +824,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // 既有会话字节零变化。
           identitySelfText <-
             botRecordOpt match
-              case Some(bot) => IO.pure(BotIdentityResolver.buildBotIdentitySection(bot))
+              case Some(bot) => BotIdentityResolver.buildBotIdentityWithPlugins(bot)
               case None => nebflow.core.entity.AgentIdentityStore.readSelfSection(freshDef.name, freshDef.displayName)
           // 时间锚闸（时间感知修复批 2026-11-05）：见 `TimeAnchorInjection` 头注——
           // 起始轮一律注入，不再有 1 小时 gap；工具往返轮靠请求级 systemDynamic 锚。
@@ -1215,7 +1215,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // 本段只承载技能入口（名称/描述/SKILL.md 路径）。
           dynMountSkillsMsg =
             if dynCfg.agentLoad then nebflow.core.plugin.SessionPluginMounts.tailContextFor(stateForLlm.sessionId)
-            else Nil
+            else
+              botRecordOpt match
+                case Some(bot) if bot.plugins.nonEmpty =>
+                  BotIdentityResolver.buildBotTailContext(stateForLlm.sessionId, bot.plugins.toSet)
+                case _ => Nil
           request = LlmRequest(
             // cache-warmup 批（2026-11-06）：messages 只装**持久历史**（会与
             // stateWithReminder 一起落盘/下一轮重放的序列），REQUEST-ONLY 提醒段

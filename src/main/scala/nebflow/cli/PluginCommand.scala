@@ -79,9 +79,11 @@ object PluginCommand extends CliCommand:
               val pluginLines = plugins.map { p =>
                 val name = p.hcursor.downField("name").as[String].getOrElse("?")
                 val version = p.hcursor.downField("version").as[String].getOrElse("-")
+                val pluginType = p.hcursor.downField("type").as[String].getOrElse("project")
                 val trust = p.hcursor.downField("trust").downField("status").as[String].getOrElse("blocked")
                 // 无审批批（2026-09-13）：blocked / contentChanged 为独立维度，逐项打标
                 val marks = List(
+                  Option.when(pluginType == "bot")("bot"),
                   Option.when(p.hcursor.downField("blocked").as[Boolean].getOrElse(false))("BLOCKED"),
                   Option.when(p.hcursor.downField("contentChanged").as[Boolean].getOrElse(false))("content-changed")
                 ).flatten

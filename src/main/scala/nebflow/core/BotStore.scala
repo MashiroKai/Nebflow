@@ -77,7 +77,9 @@ object BotRecord:
       name <- c.downField("name").as[String]
       avatar <- c.downField("avatar").as[Option[BotAvatar]].map(_.getOrElse(BotAvatar()))
       intro <- c.downField("intro").as[Option[String]].map(_.getOrElse(""))
-      plugins <- c.downField("plugins").as[Option[List[String]]].map(_.getOrElse(Nil))
+      pluginsRaw <- c.downField("plugins").as[Option[List[String]]]
+      botPluginIdsAlias <- c.downField("botPluginIds").as[Option[List[String]]]
+      plugins = pluginsRaw.orElse(botPluginIdsAlias).getOrElse(Nil).map(_.trim).filter(_.nonEmpty).distinct
       modelRef <- c.downField("modelRef").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty))
       sessionId <- c
         .downField("sessionId")
