@@ -66,6 +66,7 @@
 //   挂出全部自动跟上；两处渲染只在**归属签名变化**时才重建（防抖环）。
 
 import { t } from './i18n.js';
+import state from './state.js';
 import { findViewBySessionId, activeView, chatViews } from './chatView.js';
 import { isRootNamed, rootDisplayName, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 import { EVENTS } from './events.js';
@@ -424,9 +425,35 @@ export function askPlacement(requestId) {
   return 'inline';
 }
 
-/** 仍在对话面（待办条 + 计数气泡）的那批，hub 序（旧在前）。 */
+function isBotOrTempSessionId(sid) {
+  if (!sid || typeof sid !== 'string') return false;
+  if (sid.startsWith('bot-sess-')) return true;
+  const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+  const s = sessions.find((item) => item && item.id === sid);
+  return !!(s && (s.sessionKind === 'bot' || s.sessionKind === 'temp'));
+}
+
+function isAskVisibleInCurrentSession(entry) {
+  if (!entry) return false;
+  const d = doc();
+  const mainEl = d && d.getElementById ? d.getElementById('main') : null;
+  if (mainEl && mainEl.classList && mainEl.classList.contains('fm-social-main')) return false;
+
+  const activeSid = state.activeSessionId || (activeView && activeView.sessionId) || '';
+  if (!activeSid) return true;
+
+  const activeKind = mainEl && mainEl.dataset ? mainEl.dataset.sessionKind : '';
+  const activeIsBotOrTemp = activeKind === 'bot' || activeKind === 'temp' || isBotOrTempSessionId(activeSid);
+  if (activeIsBotOrTemp) {
+    return entry.sessionId === activeSid;
+  }
+  if (entry.sessionId && isBotOrTempSessionId(entry.sessionId)) return false;
+  return true;
+}
+
+/** 仍在对话面（待办条 + 计数气泡）的那批，hub 序（旧在前），按 Bot/临时会话严格隔离。 */
 export function inlineAsks() {
-  return orderedEntries().filter(e => askPlacement(e.requestId) === 'inline');
+  return orderedEntries().filter(e => askPlacement(e.requestId) === 'inline' && isAskVisibleInCurrentSession(e));
 }
 
 /** 已转入待办面（弹窗/计数气泡都不得再出现）的那批，hub 序（旧在前）。 */
@@ -846,5 +873,14 @@ export function initPendingAsks() {
         badge.click();
       }
     });
+  }
+  const onSessionChange = () => {
+    renderBar();
+    schedulePlacementRerender();
+  };
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('nf:session-switched', onSessionChange);
+    window.addEventListener(EVENTS.SESSION_CHANGE, onSessionChange);
+    window.addEventListener(EVENTS.AGENT_VIEW_REQUESTED, onSessionChange);
   }
 }

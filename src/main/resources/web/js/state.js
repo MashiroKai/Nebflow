@@ -311,6 +311,8 @@ const state = {
   agentAvailableTools: [],
   // Per-agent unread count: { agentName: count }
   agentUnreadCounts: {},
+  // Per-session unread count (Bot sessions): { sessionId: count }
+  sessionUnreadCounts: safeParse(localStorage.getItem(deviceScopedKey('session_unread_counts')), {}),
   // sessionId -> agentName mapping (across all agents)
   sessionAgentMap: {},
 
@@ -463,6 +465,7 @@ onDeviceSwitch(() => {
   state.inputHistory = safeParse(localStorage.getItem(getLsHistoryKey()), []);
   state.expandedFolders = new Set(safeParse(localStorage.getItem(deviceScopedKey('expanded_folders')), []));
   state.unreadSessions = new Set(safeParse(localStorage.getItem(deviceScopedKey('unread')), []));
+  state.sessionUnreadCounts = safeParse(localStorage.getItem(deviceScopedKey('session_unread_counts')), {});
   state.markedUnreadSessions = new Set(safeParse(localStorage.getItem(deviceScopedKey('marked_unread')), []));
   state.pinnedSessions = new Set(safeParse(localStorage.getItem(deviceScopedKey('pinned')), []));
   state.pinnedFolders = new Set(safeParse(localStorage.getItem(deviceScopedKey('pinned_folders')), []));

@@ -55,6 +55,7 @@ export const EVENTS = Object.freeze({
   NEBFLOW_ROOT_NAME_CHANGE: 'nebflow-root-name-change',
   NF_DEVICE_TIER_CHANGED: 'nf:device-tier-changed',
   BOT_CACHE_UPDATED: 'bot-cache-updated',
+  BOT_UNREAD_CHANGED: 'bot-unread-changed',
   FM_REMARK_CHANGED: 'fm-remark-changed',
   VOICEPLAYER_START: 'voiceplayer:start',
   VOICEPLAYER_END: 'voiceplayer:end',

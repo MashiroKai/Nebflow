@@ -112,6 +112,7 @@ import { cancelSettleBottom } from './chat/settleBottom.js';
 import { installMsgTokenChip } from './chat/msgTokenChip.js'; // msgchip 批：带短名引用小牌交互/取数腿
 import { installDelegateRefCard } from './chat/delegateRefCard.js'; // delegate-ref-card 批：delegate 引用卡交互/取数腿
 import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, isAskCertainlyClosed } from './askPending.js';
+import { isBotSessionId, isBotSessionFocused, incrementBotUnread, initBotUnread } from './botUnread.js';
 import { initScrollUnderGlass } from './scrollUnderGlass.js'; // uifix ⑤
 import { initComposerCapsules } from './composerCapsules.js'; // 输入条胶囊批（作者令 2026-12-06 09:22）
 import { startSelectEnhancer } from './dropdown.js'; // 下拉统一批（F 批 2026-11-17）：select → 点击展开点选
@@ -370,6 +371,7 @@ initChatView(
 
 // D6 批 F2: pending-ask bar + header badge wiring (click = jump to oldest ask).
 initPendingAsks();
+initBotUnread();
 // 修复批 2026-10-25「待答徽章常显」：对账请求单点化（since 戳随行）——重连、
 // 可见期节拍与页面重新可见共用一个 requestPendingAskSync，镜像不再只靠重连自愈。
 startPendingAskSync(sendWs);
@@ -1570,6 +1572,11 @@ onMessage('done', (msg, view) => {
   // 真人消息腿（r2）：**不得 || 短路**（取用即清要走到；活动会话侧也要收口）。
   // 该痕迹 = input.js 的 per-session Set，与本次 flush 无关（无时序脆弱性）。
   const turnHadRealUserMessage = takeRealUserTurn(msg.sessionId);
+  const nonViewPreview = view ? '' : (
+    state.sessionTexts[msg.sessionId] ||
+    (state.sessionPendingAiMessages[msg.sessionId] || []).map(seg => seg && seg.text ? seg.text : '').filter(Boolean).pop() ||
+    ''
+  );
   // Flush any remaining buffered text/thinking for this session
   if (msg.sessionId) {
     if (!view) {
@@ -1664,11 +1671,17 @@ onMessage('done', (msg, view) => {
     // 在场流式块全数 final 化 —— 终态后仍有流式残片 = 渲染器 bug 形态（晚到帧
     // 开出的第二块 / 指针不在场的重建面），一视同仁就地收口。
     finalizeStreamingFaces(activeView);
+    if (isBotSessionId(sid) && !isBotSessionFocused(sid) && (!!data || turnHadRealUserMessage)) {
+      incrementBotUnread(sid, { count: 1, preview: (data && data.text) || '' });
+    }
   } else if (turnHadRealMessage || turnHadRealUserMessage) {
     // 未读门（2026-09-16 msunread）：**只计真消息** ⇒ 纯工具 turn（thinking +
     // 工具、没有正文，也不含真实用户消息，本 turn 不产出任何被 countsAsRealMessage
     // 接受的行）不置未读。r2：加性并入「真人消息腿」（见 takeRealUserTurn / input.js）。
     markSessionUnread(msg.sessionId);
+    if (isBotSessionId(msg.sessionId) && !isBotSessionFocused(msg.sessionId)) {
+      incrementBotUnread(msg.sessionId, { count: 1, preview: nonViewPreview });
+    }
   }
   // Queue drainage handled by clearBusyFor above — no duplicate call here.
 });
@@ -2017,6 +2030,16 @@ onMessage('askUser', (msg, view) => {
   // 附件在那里零消费者；会话切换后的补渲染由 hub 的订阅重放帧（本文件 :1520 腿，
   // 附完整 payload 含 attachments）承担 ⇒ 登记=多一份无消费方的状态。
   notePendingAsk(msg);
+  if (!msg.replayed && !msg.replaces && isBotSessionId(sid) && !isBotSessionFocused(sid)) {
+    const q0 = (Array.isArray(msg.items) && msg.items[0] && typeof msg.items[0].question === 'string')
+      ? msg.items[0].question
+      : '';
+    incrementBotUnread(sid, {
+      count: 1,
+      preview: q0 || '待回答问题',
+      dedupKey: msg.requestId ? `ask:${msg.requestId}` : '',
+    });
+  }
   // AskUser waits for human response — suppress stream timeout indefinitely
   if (sid && state.sessionBusyTimeouts[sid]) {
     clearTimeout(state.sessionBusyTimeouts[sid]);

@@ -4,6 +4,7 @@ import { sendWs, onMessage } from './ws.js';
 import { resetChatForActiveSession } from './sidebar.js';
 import { flipAvatarToAgent, restoreAvatarAccountFace } from './activityBar.js';
 import { EVENTS, emit } from './events.js';
+import { clearBotUnread } from './botUnread.js';
 // 发布隐藏开关（bot-release-hide 批）：封存判据唯一真源，本文件只读不另立（见
 // featureFlags.js:botEnabled）。封存时 **入口不挂**、渲染腿整支不动（零删除）。
 import { botEnabled } from './featureFlags.js';
@@ -1045,6 +1046,7 @@ export function returnToMainSession() {
     sessions.find(isMainSession);
   if (!target) return;
   state.activeSessionId = target.id;
+  clearBotUnread(target.id);
   resetChatForActiveSession();
   syncMainSessionChrome();
   queueMicrotask(() => syncMainSessionChrome());
@@ -1053,12 +1055,14 @@ export function returnToMainSession() {
 
 export function openSessionInMainWindow(sessionMeta) {
   if (!sessionMeta || !sessionMeta.id) return;
+  emit(window, 'AGENT_VIEW_REQUESTED', { sessionId: sessionMeta.id });
   rememberMainSessionIfApplicable();
   if (!Array.isArray(state.sessions)) state.sessions = [];
   if (!state.sessions.some((s) => s.id === sessionMeta.id)) {
     state.sessions = [sessionMeta, ...state.sessions];
   }
   state.activeSessionId = sessionMeta.id;
+  clearBotUnread(sessionMeta.id);
   resetChatForActiveSession();
   syncMainSessionChrome();
   queueMicrotask(() => syncMainSessionChrome());

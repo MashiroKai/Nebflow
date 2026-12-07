@@ -85,7 +85,8 @@ import { avatarImgNode } from '../avatarRender.js';
 // —— 与 composer footer 引用键 / 气泡引用牌同一枚（quoteLogo.js 是叶子方向：只 import
 // i18n.js / fileIcon.js，对本模块零回边 ⇒ scripts/check-circular.mjs 不新增环）。
 import { quoteEntryIconNode } from '../quoteLogo.js';
-import { uiBridge } from '../state.js';
+import state, { uiBridge } from '../state.js';
+import { clearBotUnread } from '../botUnread.js';
 
 /**
  * 底 dock 四栏（Phase 2 微信式 4 入口：消息 / 联系人 / 看板 / 工作台）。
@@ -2703,6 +2704,7 @@ export function popToPage(pageId) {
  */
 function openMobileChat() {
   ensureContainer();
+  if (state.activeSessionId) clearBotUnread(state.activeSessionId);
   if (stack[stack.length - 1] === 'chat') { emitNav('push-noop'); return; }
   const displaced = [];
   stack = stack.filter((p) => (p === 'chat' ? (displaced.push(p), false) : true));
@@ -3175,3 +3177,4 @@ export function getMobileDockRect() {
 }
 uiBridge.focusMobileChatDock = focusMobileChatDock;
 uiBridge.getMobileDockRect = getMobileDockRect;
+uiBridge.isMobileChatActive = () => stack[stack.length - 1] === 'chat';
