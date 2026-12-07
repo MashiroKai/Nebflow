@@ -4,6 +4,7 @@ import { authHeaders } from '../flowHelpers.js';
 import { setRow } from '../settingsRows.js';
 import { providerCardHTML, addProviderButtonHTML, bindCardRemove, bindCardSelect } from '../cfgProviderCard.js';
 import { showProviderForm } from './providersUi.js';
+import { testResultsBlockHTML, paintTestingLine, paintTestResultLine } from './modelTestButton.js';
 
 function esc(s) {
   return String(s ?? '')
@@ -66,7 +67,6 @@ export function webSearchSettingsHTML() {
     <div id="web-search-provider-list" class="cfg-provider-list"></div>
     <div class="set-actions">
       ${addProviderButtonHTML({ id: 'btn-add-web-search-provider', face: 'websearch' })}
-      <button type="button" class="cfg-btn set-btn set-btn-block" id="btn-test-web-search">${esc(t('settings.webSearchTest'))}</button>
     </div>
     <div id="web-search-action-status" class="set-row-hint" role="status"></div>
   </div>`;
@@ -184,19 +184,15 @@ function openWebSearchProviderModal(existingName = null) {
       {
         key: 'name',
         label: t('settings.webSearchModalName'),
-        value: existingName || 'zhipu',
+        value: existingName || '',
         placeholder: 'zhipu / deepseek',
         disabled: isEdit,
       },
       {
-        key: 'type',
-        label: t('settings.webSearchModalType'),
-        type: 'select',
-        value: existing?.type || 'zhipu',
-        options: [
-          { value: 'zhipu', label: t('settings.webSearchTypeZhipu') },
-          { value: 'deepseek', label: t('settings.webSearchTypeDeepSeek') },
-        ],
+        key: 'baseUrl',
+        label: t('settings.webSearchModalBaseUrl'),
+        value: existing?.baseUrl || '',
+        placeholder: t('settings.webSearchModalBaseUrlPlaceholder'),
       },
       {
         key: 'apiKey',
@@ -208,12 +204,17 @@ function openWebSearchProviderModal(existingName = null) {
           : t('settings.cfgCard.keyPlaceholder'),
       },
       {
-        key: 'baseUrl',
-        label: t('settings.webSearchModalBaseUrl'),
-        value: existing?.baseUrl || '',
-        placeholder: t('settings.webSearchModalBaseUrlPlaceholder'),
+        key: 'type',
+        label: t('settings.webSearchModalType'),
+        type: 'select',
+        value: existing?.type || 'zhipu',
+        options: [
+          { value: 'zhipu', label: t('settings.webSearchTypeZhipu') },
+          { value: 'deepseek', label: t('settings.webSearchTypeDeepSeek') },
+        ],
       },
     ],
+    extraActionsHTML: `<button type="button" class="cfg-btn" id="btn-test-web-search">${esc(t('settings.webSearchTest'))}</button>`,
     bindExtra(overlay) {
       if (isEdit && keyConfigured) {
         const keyInput = overlay.querySelector('input[data-field="apiKey"]');
@@ -221,16 +222,14 @@ function openWebSearchProviderModal(existingName = null) {
           keyInput.dataset.revealEndpoint = `/api/config/search/keys/${encodeURIComponent(existingName)}`;
         }
       }
-      if (!isEdit) {
-        const nameInput = overlay.querySelector('input[data-field="name"]');
-        const typeSelect = overlay.querySelector('select[data-field="type"]');
-        if (nameInput instanceof HTMLInputElement && typeSelect instanceof HTMLSelectElement) {
-          typeSelect.addEventListener('change', () => {
-            if (nameInput.value === 'zhipu' || nameInput.value === 'deepseek' || !nameInput.value.trim()) {
-              nameInput.value = typeSelect.value;
-            }
-          });
-        }
+      const modalBody = overlay.querySelector('.cfg-modal-body');
+      if (modalBody) modalBody.insertAdjacentHTML('beforeend', testResultsBlockHTML());
+      const testBtn = /** @type {HTMLButtonElement|null} */ (overlay.querySelector('#btn-test-web-search'));
+      const resultsEl = /** @type {HTMLElement|null} */ (overlay.querySelector('[data-role="test-results"]'));
+      if (testBtn && resultsEl) {
+        testBtn.addEventListener('click', () => {
+          void handleModalTest(overlay, testBtn, resultsEl, isEdit ? existingName : '');
+        });
       }
     },
     async onConfirm(values) {
@@ -281,24 +280,57 @@ async function handleActiveChange(value) {
   }
 }
 
-async function handleTest() {
-  const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-test-web-search'));
-  const statusEl = document.getElementById('web-search-action-status');
-  if (btn) btn.disabled = true;
-  if (statusEl) statusEl.textContent = t('settings.webSearchTesting');
+async function handleModalTest(overlay, btn, resultsEl, fixedName) {
+  const fieldVal = (key) => /** @type {HTMLInputElement|HTMLSelectElement|null} */ (overlay.querySelector(`[data-field="${key}"]`))?.value?.trim() || '';
+  const name = fixedName || fieldVal('name');
+  const type = fieldVal('type') || 'zhipu';
+  const baseUrl = fieldVal('baseUrl');
+  const apiKey = fieldVal('apiKey');
+  if (!fixedName && !apiKey) {
+    window.__showToast?.(t('settings.webSearchKeyRequired'), 'error');
+    return;
+  }
+  const labelKey = name || type;
+  const started = Date.now();
+  btn.disabled = true;
+  paintTestingLine(resultsEl, labelKey);
   try {
+    const payload = {
+      ...(name ? { provider: name } : {}),
+      type,
+      ...(baseUrl ? { baseUrl } : {}),
+      ...(apiKey ? { apiKey } : {}),
+    };
     const res = await fetch('/api/config/search/test', {
       method: 'POST',
-      headers: authHeaders(),
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
     });
     const body = await res.json().catch(() => ({}));
+    const latencyMs = Date.now() - started;
     if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-    if (statusEl) statusEl.textContent = body.ok ? (body.message || t('settings.webSearchTestOk')) : (body.error || t('settings.webSearchTestFail'));
-    await loadWebSearchSettings();
+    const ok = Boolean(body.ok);
+    paintTestResultLine(resultsEl, labelKey, {
+      ok,
+      latencyMs,
+      error: body.error || t('settings.webSearchTestFail'),
+    });
+    if (ok && body.message) {
+      const textEl = resultsEl.querySelector('.cfg-test-result-line.ok .cfg-test-line-text');
+      if (textEl) {
+        const msg = String(body.message).startsWith(`${labelKey} `)
+          ? String(body.message).slice(labelKey.length + 1)
+          : String(body.message);
+        textEl.textContent = `${msg} · ${latencyMs}ms`;
+      }
+    }
   } catch (err) {
-    if (statusEl) statusEl.textContent = `${t('settings.webSearchTestFail')}: ${err instanceof Error ? err.message : String(err)}`;
+    paintTestResultLine(resultsEl, labelKey, {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
   } finally {
-    if (btn) btn.disabled = false;
+    btn.disabled = false;
   }
 }
 
@@ -310,10 +342,6 @@ export function initWebSearchSettings() {
       if (!(target instanceof Element)) return;
       if (target.closest('#btn-add-web-search-provider')) {
         openWebSearchProviderModal(null);
-        return;
-      }
-      if (target.closest('#btn-test-web-search')) {
-        void handleTest();
       }
     });
     document.addEventListener('change', (event) => {

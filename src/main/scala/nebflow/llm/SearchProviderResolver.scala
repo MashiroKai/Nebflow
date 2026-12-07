@@ -221,6 +221,38 @@ object SearchProviderResolver:
     if active.isEmpty || active.equalsIgnoreCase("builtin") then None
     else c.providers.flatMap(_.get(active)).map(e => (active, e))
 
+  def standaloneConfigForEntry(
+      providerType: String,
+      apiKey: String,
+      baseUrl: Option[String],
+      engine: Option[String] = None
+  ): Option[StandaloneSearchConfig] =
+    val resolvedKey = resolveSecretKey(None, apiKey)
+    if resolvedKey.trim.isEmpty then None
+    else
+      providerType.trim.toLowerCase match
+        case "zhipu" =>
+          Some(
+            StandaloneSearchConfig(
+              provider = "zhipu",
+              apiKey = resolvedKey,
+              baseUrl = baseUrl.map(_.trim).filter(_.nonEmpty).getOrElse(StandaloneSearchConfig.DefaultZhipuBaseUrl).replaceAll("/+$", ""),
+              engine = engine.map(_.trim).filter(_.nonEmpty).getOrElse(StandaloneSearchConfig.DefaultEngine),
+              kind = StandaloneSearchKind.ZhipuWebSearch
+            )
+          )
+        case "deepseek" =>
+          Some(
+            StandaloneSearchConfig(
+              provider = "deepseek",
+              apiKey = resolvedKey,
+              baseUrl = resolveDeepSeekEndpoint(baseUrl, "/v1/tools/search", StandaloneSearchConfig.DefaultDeepSeekBaseUrl),
+              engine = engine.map(_.trim).filter(_.nonEmpty).getOrElse("deepseek_search"),
+              kind = StandaloneSearchKind.DeepSeekWebSearch
+            )
+          )
+        case _ => None
+
   /**
    * Pure mapping from the configured `search` block to a ready-to-call
    * standalone config (P2-4). None when disabled / empty key / unknown
@@ -233,31 +265,7 @@ object SearchProviderResolver:
     else
       resolveActiveEntry(c) match
         case Some((_, entry)) =>
-          val resolvedKey = resolveSecretKey(None, entry.apiKey)
-          if resolvedKey.trim.isEmpty then None
-          else
-            entry.`type`.trim.toLowerCase match
-              case "zhipu" =>
-                Some(
-                  StandaloneSearchConfig(
-                    provider = "zhipu",
-                    apiKey = resolvedKey,
-                    baseUrl = entry.baseUrl.map(_.trim).filter(_.nonEmpty).getOrElse(StandaloneSearchConfig.DefaultZhipuBaseUrl).replaceAll("/+$", ""),
-                    engine = c.engine.map(_.trim).filter(_.nonEmpty).getOrElse(StandaloneSearchConfig.DefaultEngine),
-                    kind = StandaloneSearchKind.ZhipuWebSearch
-                  )
-                )
-              case "deepseek" =>
-                Some(
-                  StandaloneSearchConfig(
-                    provider = "deepseek",
-                    apiKey = resolvedKey,
-                    baseUrl = resolveDeepSeekEndpoint(entry.baseUrl, "/v1/tools/search", StandaloneSearchConfig.DefaultDeepSeekBaseUrl),
-                    engine = "deepseek_search",
-                    kind = StandaloneSearchKind.DeepSeekWebSearch
-                  )
-                )
-              case _ => None
+          standaloneConfigForEntry(entry.`type`, entry.apiKey, entry.baseUrl, c.engine)
         case None =>
           val active = c.activeProvider.map(_.trim).filter(_.nonEmpty)
           if active.exists(_.equalsIgnoreCase("builtin")) then None

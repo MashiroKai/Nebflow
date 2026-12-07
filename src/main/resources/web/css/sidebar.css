@@ -1514,6 +1514,7 @@
 .cfg-modal-actions .cfg-btn { padding: var(--ds-space-1h) var(--ds-space-4); }
 /* Provider editor action family: two columns rather than four squeezed labels. */
 #cfg-modal .cfg-modal-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#cfg-modal .cfg-modal-actions:has(> :nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #cfg-modal .cfg-modal-actions .cfg-btn {
   min-width: var(--mtap, 44px);
   min-height: var(--mtap, 44px);

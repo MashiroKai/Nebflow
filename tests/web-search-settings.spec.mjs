@@ -85,6 +85,7 @@ function createBackendState() {
     activeProvider: 'builtin',
     providers: {}, // { [name]: { type, apiKey, baseUrl } }
     putPayloads: [],
+    testPayloads: [],
   };
 }
 
@@ -156,6 +157,17 @@ async function setupApp(page, { width, height, theme, state }) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{"updated":true}' });
     }
     if (p === '/api/config/search/test' && req.method() === 'POST') {
+      let body = null;
+      try { body = req.postDataJSON(); } catch { body = null; }
+      state.testPayloads.push(body);
+      if (body && body.type) {
+        const pname = body.provider || body.type;
+        const storedKey = body.provider ? state.providers[body.provider]?.apiKey : '';
+        if (!body.apiKey && !storedKey) {
+          return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '请先填写 API Key' }) });
+        }
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, provider: pname, message: `${pname} 联网搜索连接正常` }) });
+      }
       const active = state.activeProvider;
       const entry = state.providers[active];
       const msg = !entry || active === 'builtin'
@@ -220,43 +232,51 @@ async function assertNoOverflow(page, label) {
   const metrics = await page.evaluate(() => {
     const sec = document.getElementById('web-search-section');
     const addBtn = document.getElementById('btn-add-web-search-provider');
-    const testBtn = document.getElementById('btn-test-web-search');
     const content = document.getElementById('settings-content');
     const vw = window.innerWidth;
     const sr = sec.getBoundingClientRect();
     const ab = addBtn.getBoundingClientRect();
-    const tb = testBtn.getBoundingClientRect();
     return {
       vw,
       contentOverflow: content ? content.scrollWidth - content.clientWidth : 0,
       secLeft: sr.left,
       secRight: sr.right,
       addBox: { w: ab.width, h: ab.height, right: ab.right },
-      testBox: { w: tb.width, h: tb.height, right: tb.right },
     };
   });
   expect(metrics.contentOverflow, `${label} horizontal overflow`).toBeLessThanOrEqual(2);
   expect(metrics.secLeft, `${label} left edge`).toBeGreaterThanOrEqual(-1);
   expect(metrics.secRight, `${label} right edge`).toBeLessThanOrEqual(metrics.vw + 1);
   expect(metrics.addBox.w, `${label} add btn width`).toBeGreaterThan(40);
-  expect(metrics.testBox.w, `${label} test btn width`).toBeGreaterThan(40);
-  expect(metrics.testBox.right, `${label} test btn right edge`).toBeLessThanOrEqual(metrics.vw + 1);
+  expect(metrics.addBox.right, `${label} add btn right edge`).toBeLessThanOrEqual(metrics.vw + 1);
 }
 
-test('WebSearch settings: Desktop 1440x900 light & dark — provider modal, plain API key, switch & fallback', async ({ page }) => {
+test('WebSearch settings: Desktop 1440x900 light & dark — empty baseUrl default, modal test, custom relay & fallback', async ({ page }) => {
   const state = createBackendState();
   await setupApp(page, { width: 1440, height: 900, theme: 'light', state });
   await openSettings(page, false);
 
   await expect(page.locator('#web-search-status-badge')).toContainText('系统自带');
   await expect(page.locator('#web-search-active')).toHaveValue('builtin');
+  await expect(page.locator('#web-search-section #btn-test-web-search')).toHaveCount(0);
   await assertNoOverflow(page, 'desktop-1440-light-builtin');
 
-  // 1. Add Zhipu provider via reused provider modal
+  // 1. Add Zhipu provider: name & baseUrl must start empty, switching type must not prefill baseUrl/name
   await page.click('#btn-add-web-search-provider');
   await expect(page.locator('#cfg-modal')).toBeVisible();
+  await expect(page.locator('#cfg-modal input[data-field="name"]')).toHaveValue('');
+  await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveValue('');
+  await page.selectOption('#cfg-modal select[data-field="type"]', 'deepseek');
+  await expect(page.locator('#cfg-modal input[data-field="name"]')).toHaveValue('');
+  await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveValue('');
+  await page.selectOption('#cfg-modal select[data-field="type"]', 'zhipu');
+
+  await page.fill('#cfg-modal input[data-field="name"]', 'zhipu');
   await page.fill('#cfg-modal input[data-field="apiKey"]', 'sk-zhipu-plain-test');
-  await page.waitForTimeout(250);
+  await page.click('#cfg-modal #btn-test-web-search');
+  await expect(page.locator('#cfg-modal .cfg-test-result-line.ok')).toContainText('联网搜索连接正常');
+  expect(state.testPayloads[0]).toEqual({ provider: 'zhipu', type: 'zhipu', apiKey: 'sk-zhipu-plain-test' });
+  await page.waitForTimeout(200);
   await page.screenshot({ path: join(EVIDENCE_DIR, 'settings-websearch-modal-desktop-1440-light.png') });
   await page.click('#cfg-modal-save');
   await expect(page.locator('#cfg-modal')).toBeHidden();
@@ -264,52 +284,61 @@ test('WebSearch settings: Desktop 1440x900 light & dark — provider modal, plai
   await expect(page.locator('#web-search-status-badge')).toContainText('已启用 · zhipu（智谱搜索）');
   await expect(page.locator('#web-search-provider-list .cfg-card[data-provider="zhipu"]')).toHaveAttribute('data-active', '1');
 
-  // 2. Add DeepSeek provider via modal (auto-enables Search + Fetch)
+  // 2. Add custom-relay DeepSeek provider with arbitrary baseUrl (must not be overwritten by type switch)
   await page.click('#btn-add-web-search-provider');
+  await page.fill('#cfg-modal input[data-field="name"]', 'relay-ds');
+  await page.fill('#cfg-modal input[data-field="baseUrl"]', 'https://relay.example.com/v1');
   await page.selectOption('#cfg-modal select[data-field="type"]', 'deepseek');
-  await expect(page.locator('#cfg-modal input[data-field="name"]')).toHaveValue('deepseek');
+  await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveValue('https://relay.example.com/v1');
   await page.fill('#cfg-modal input[data-field="apiKey"]', 'sk-ds-plain-test');
   await page.click('#cfg-modal-save');
 
-  // Switch active provider to deepseek
-  await page.selectOption('#web-search-active', 'deepseek');
-  await expect(page.locator('#web-search-status-badge')).toContainText('已启用 · deepseek（搜索 + 抓取）');
-  await expect(page.locator('#web-search-provider-list .cfg-card[data-provider="deepseek"]')).toHaveAttribute('data-active', '1');
+  // Switch active provider to relay-ds and verify custom baseUrl echo on card
+  await page.selectOption('#web-search-active', 'relay-ds');
+  await expect(page.locator('#web-search-status-badge')).toContainText('已启用 · relay-ds（搜索 + 抓取）');
+  const relayCard = page.locator('#web-search-provider-list .cfg-card[data-provider="relay-ds"]');
+  await expect(relayCard).toHaveAttribute('data-active', '1');
+  await expect(relayCard).toContainText('https://relay.example.com/v1');
 
   await page.locator('#web-search-section').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(EVIDENCE_DIR, 'settings-websearch-desktop-1440-light.png') });
 
-  // 3. Edit deepseek card and reveal API key via eye button
-  await page.click('#web-search-provider-list .cfg-card[data-provider="deepseek"]');
+  // 3. Edit relay-ds card: test using stored key without re-typing, and reveal API key via eye button
+  await relayCard.click();
   await expect(page.locator('#cfg-modal')).toBeVisible();
+  await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveValue('https://relay.example.com/v1');
+  await page.click('#cfg-modal #btn-test-web-search');
+  await expect(page.locator('#cfg-modal .cfg-test-result-line.ok')).toContainText('联网搜索连接正常');
   await page.click('#cfg-modal .cfg-eye-btn');
   await expect(page.locator('#cfg-modal input[data-field="apiKey"]')).toHaveValue('sk-ds-plain-test');
   await page.click('#cfg-modal-cancel');
 
-  // 4. Test connection + dark mode screenshot
-  await page.click('#btn-test-web-search');
-  await expect(page.locator('#web-search-action-status')).toContainText('deepseek 联网搜索连接正常');
+  // 4. Dark mode screenshot + overflow check
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.waitForTimeout(150);
   await page.locator('#web-search-section').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(EVIDENCE_DIR, 'settings-websearch-desktop-1440-dark.png') });
-  await assertNoOverflow(page, 'desktop-1440-dark-deepseek');
+  await assertNoOverflow(page, 'desktop-1440-dark-relay-ds');
 
   // 5. Switch back to builtin -> falls back cleanly
   await page.selectOption('#web-search-active', 'builtin');
   await expect(page.locator('#web-search-status-badge')).toContainText('系统自带');
 });
 
-test('WebSearch settings: Mobile 390x844 light & dark — add modal, switch active, zero overflow', async ({ page }) => {
+test('WebSearch settings: Mobile 390x844 light & dark — add modal, custom baseUrl, zero overflow', async ({ page }) => {
   const state = createBackendState();
   await setupApp(page, { width: 390, height: 844, theme: 'light', state });
   await openSettings(page, true);
 
   await expect(page.locator('#web-search-section')).toBeVisible();
+  await expect(page.locator('#web-search-section #btn-test-web-search')).toHaveCount(0);
   await page.click('#btn-add-web-search-provider');
   await expect(page.locator('#cfg-modal')).toBeVisible();
-  await page.selectOption('#cfg-modal select[data-field="type"]', 'deepseek');
+  await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveValue('');
+  await page.fill('#cfg-modal input[data-field="name"]', 'deepseek');
+  await page.fill('#cfg-modal input[data-field="baseUrl"]', 'https://proxy.ds.local');
   await page.fill('#cfg-modal input[data-field="apiKey"]', 'sk-ds-mobile-key');
+  await page.selectOption('#cfg-modal select[data-field="type"]', 'deepseek');
   await page.click('#cfg-modal-save');
 
   await expect(page.locator('#web-search-status-badge')).toContainText('已启用 · deepseek（搜索 + 抓取）');
