@@ -275,7 +275,7 @@ async function assertNoOverflow(page, label) {
   }
 }
 
-test('WebSearch settings: Desktop 1440x900 light & dark — empty baseUrl default, modal test, custom relay & fallback', async ({ page }) => {
+test('WebSearch settings: Desktop 1440x900 light & dark — minimal modal (no baseUrl/protocol), auto-name, modal test & fallback', async ({ page }) => {
   const state = createBackendState();
   await setupApp(page, { width: 1440, height: 900, theme: 'light', state });
   await openSettings(page, false);
@@ -285,56 +285,63 @@ test('WebSearch settings: Desktop 1440x900 light & dark — empty baseUrl defaul
   await expect(page.locator('#web-search-section #btn-test-web-search')).toHaveCount(0);
   await assertNoOverflow(page, 'desktop-1440-light-builtin');
 
-  // 1. Add Zhipu provider: name & baseUrl must start empty, switching type must not prefill baseUrl/name
+  // 1. Add Zhipu provider: no baseUrl field, single vendor select (6 vendors), optional name auto-defaults
   await page.click('#btn-add-web-search-provider');
   await expect(page.locator('#cfg-modal')).toBeVisible();
+  await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveCount(0);
+  await expect(page.locator('#cfg-modal select')).toHaveCount(1);
+  const vendorValues = await page.locator('#cfg-modal select[data-field="type"] option').evaluateAll((opts) => opts.map((o) => o.value));
+  expect(vendorValues).toEqual(['zhipu', 'deepseek', 'kimi', 'openai', 'anthropic', 'minimax']);
+
   await expect(page.locator('#cfg-modal input[data-field="name"]')).toHaveValue('');
-  await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveValue('');
   await page.selectOption('#cfg-modal select[data-field="type"]', 'deepseek');
   await expect(page.locator('#cfg-modal input[data-field="name"]')).toHaveValue('');
-  await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveValue('');
   await page.selectOption('#cfg-modal select[data-field="type"]', 'zhipu');
 
-  await page.fill('#cfg-modal input[data-field="name"]', 'zhipu');
   await page.fill('#cfg-modal input[data-field="apiKey"]', 'sk-zhipu-plain-test');
   await page.click('#cfg-modal #btn-test-web-search');
   await expect(page.locator('#cfg-modal .cfg-test-result-line.ok')).toContainText('联网搜索连接正常');
-  expect(state.testPayloads[0]).toEqual({ provider: 'zhipu', type: 'zhipu', apiKey: 'sk-zhipu-plain-test' });
+  expect(state.testPayloads[0]).toEqual({ type: 'zhipu', apiKey: 'sk-zhipu-plain-test' });
   await page.waitForTimeout(200);
   await page.screenshot({ path: join(EVIDENCE_DIR, 'settings-websearch-modal-desktop-1440-light.png') });
   await page.click('#cfg-modal-save');
   await expect(page.locator('#cfg-modal')).toBeHidden();
 
-  await expect(page.locator('#web-search-status-badge')).toContainText('已启用 · zhipu（智谱搜索）');
-  await expect(page.locator('#web-search-provider-list .cfg-card[data-provider="zhipu"]')).toHaveAttribute('data-active', '1');
+  await expect(page.locator('#web-search-status-badge')).toContainText('已启用 · zhipu（搜索 + 抓取）');
+  const zhipuCard = page.locator('#web-search-provider-list .cfg-card[data-provider="zhipu"]');
+  await expect(zhipuCard).toHaveAttribute('data-active', '1');
+  await expect(zhipuCard).toContainText('搜索 + 抓取');
 
-  // 2. Add custom-relay DeepSeek provider with arbitrary baseUrl (must not be overwritten by type switch)
+  // 2. Add OpenAI provider with custom optional label (no baseUrl in PUT payload)
   await page.click('#btn-add-web-search-provider');
-  await page.fill('#cfg-modal input[data-field="name"]', 'relay-ds');
-  await page.fill('#cfg-modal input[data-field="baseUrl"]', 'https://relay.example.com/v1');
-  await page.selectOption('#cfg-modal select[data-field="type"]', 'deepseek');
-  await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveValue('https://relay.example.com/v1');
-  await page.fill('#cfg-modal input[data-field="apiKey"]', 'sk-ds-plain-test');
+  await page.selectOption('#cfg-modal select[data-field="type"]', 'openai');
+  await page.fill('#cfg-modal input[data-field="apiKey"]', 'sk-openai-plain-test');
+  await page.fill('#cfg-modal input[data-field="name"]', 'my-openai');
   await page.click('#cfg-modal-save');
 
-  // Switch active provider to relay-ds and verify custom baseUrl echo on card
-  await page.selectOption('#web-search-active', 'relay-ds');
-  await expect(page.locator('#web-search-status-badge')).toContainText('已启用 · relay-ds（搜索 + 抓取）');
-  const relayCard = page.locator('#web-search-provider-list .cfg-card[data-provider="relay-ds"]');
-  await expect(relayCard).toHaveAttribute('data-active', '1');
-  await expect(relayCard).toContainText('https://relay.example.com/v1');
+  expect(state.putPayloads[1].providers['my-openai']).toEqual({ type: 'openai', apiKey: 'sk-openai-plain-test' });
+
+  // Switch active provider to my-openai and verify capability text on card & badge
+  await page.selectOption('#web-search-active', 'my-openai');
+  await expect(page.locator('#web-search-status-badge')).toContainText('已启用 · my-openai（搜索（抓取回落系统自带））');
+  const openaiCard = page.locator('#web-search-provider-list .cfg-card[data-provider="my-openai"]');
+  await expect(openaiCard).toHaveAttribute('data-active', '1');
+  await expect(openaiCard).toContainText('搜索（抓取回落系统自带）');
 
   await page.locator('#web-search-section').scrollIntoViewIfNeeded();
+  await assertNoOverflow(page, 'desktop-1440-light-multi');
   await page.screenshot({ path: join(EVIDENCE_DIR, 'settings-websearch-desktop-1440-light.png') });
 
-  // 3. Edit relay-ds card: test using stored key without re-typing, and reveal API key via eye button
-  await relayCard.click();
+  // 3. Edit my-openai card: test using stored key without re-typing, and reveal API key via eye button
+  await openaiCard.click();
   await expect(page.locator('#cfg-modal')).toBeVisible();
-  await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveValue('https://relay.example.com/v1');
+  await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveCount(0);
+  await expect(page.locator('#cfg-modal select[data-field="type"]')).toHaveValue('openai');
+  await expect(page.locator('#cfg-modal input[data-field="name"]')).toBeDisabled();
   await page.click('#cfg-modal #btn-test-web-search');
   await expect(page.locator('#cfg-modal .cfg-test-result-line.ok')).toContainText('联网搜索连接正常');
   await page.click('#cfg-modal .cfg-eye-btn');
-  await expect(page.locator('#cfg-modal input[data-field="apiKey"]')).toHaveValue('sk-ds-plain-test');
+  await expect(page.locator('#cfg-modal input[data-field="apiKey"]')).toHaveValue('sk-openai-plain-test');
   await page.click('#cfg-modal-cancel');
 
   // 4. Dark mode screenshot + overflow check
@@ -342,14 +349,14 @@ test('WebSearch settings: Desktop 1440x900 light & dark — empty baseUrl defaul
   await page.waitForTimeout(150);
   await page.locator('#web-search-section').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(EVIDENCE_DIR, 'settings-websearch-desktop-1440-dark.png') });
-  await assertNoOverflow(page, 'desktop-1440-dark-relay-ds');
+  await assertNoOverflow(page, 'desktop-1440-dark-my-openai');
 
   // 5. Switch back to builtin -> falls back cleanly
   await page.selectOption('#web-search-active', 'builtin');
   await expect(page.locator('#web-search-status-badge')).toContainText('系统自带');
 });
 
-test('WebSearch settings: Mobile 390x844 light & dark — add modal, custom baseUrl, zero overflow', async ({ page }) => {
+test('WebSearch settings: Mobile 390x844 light & dark — minimal modal, auto-name, zero overflow', async ({ page }) => {
   const state = createBackendState();
   await setupApp(page, { width: 390, height: 844, theme: 'light', state });
   await openSettings(page, true);
@@ -358,14 +365,13 @@ test('WebSearch settings: Mobile 390x844 light & dark — add modal, custom base
   await expect(page.locator('#web-search-section #btn-test-web-search')).toHaveCount(0);
   await page.click('#btn-add-web-search-provider');
   await expect(page.locator('#cfg-modal')).toBeVisible();
-  await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveValue('');
-  await page.fill('#cfg-modal input[data-field="name"]', 'deepseek');
-  await page.fill('#cfg-modal input[data-field="baseUrl"]', 'https://proxy.ds.local');
-  await page.fill('#cfg-modal input[data-field="apiKey"]', 'sk-ds-mobile-key');
-  await page.selectOption('#cfg-modal select[data-field="type"]', 'deepseek');
+  await expect(page.locator('#cfg-modal input[data-field="baseUrl"]')).toHaveCount(0);
+  await expect(page.locator('#cfg-modal select')).toHaveCount(1);
+  await page.selectOption('#cfg-modal select[data-field="type"]', 'anthropic');
+  await page.fill('#cfg-modal input[data-field="apiKey"]', 'sk-ant-mobile-key');
   await page.click('#cfg-modal-save');
 
-  await expect(page.locator('#web-search-status-badge')).toContainText('已启用 · deepseek（搜索 + 抓取）');
+  await expect(page.locator('#web-search-status-badge')).toContainText('已启用 · anthropic（搜索 + 抓取）');
   await page.locator('#web-search-section').scrollIntoViewIfNeeded();
   await assertNoOverflow(page, 'mobile-390-light');
   await page.screenshot({ path: join(EVIDENCE_DIR, 'settings-websearch-mobile-390-light.png') });

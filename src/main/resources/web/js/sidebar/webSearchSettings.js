@@ -20,8 +20,37 @@ let currentState = {
   health: { status: 'unconfigured' },
 };
 
+const VENDOR_ORDER = ['zhipu', 'deepseek', 'kimi', 'openai', 'anthropic', 'minimax'];
+const VENDOR_META = {
+  zhipu: { label: '智谱', typeKey: 'settings.webSearchTypeZhipu', capKey: 'settings.webSearchCapZhipu' },
+  deepseek: { label: 'DeepSeek', typeKey: 'settings.webSearchTypeDeepSeek', capKey: 'settings.webSearchCapDeepSeek' },
+  kimi: { label: 'Kimi', typeKey: 'settings.webSearchTypeKimi', capKey: 'settings.webSearchCapKimi' },
+  openai: { label: 'OpenAI', typeKey: 'settings.webSearchTypeOpenAi', capKey: 'settings.webSearchCapOpenAi' },
+  anthropic: { label: 'Claude', typeKey: 'settings.webSearchTypeAnthropic', capKey: 'settings.webSearchCapAnthropic' },
+  minimax: { label: 'MiniMax', typeKey: 'settings.webSearchTypeMiniMax', capKey: 'settings.webSearchCapMiniMax' },
+};
+
+function normalizeVendor(type) {
+  const raw = String(type || '').trim().toLowerCase();
+  if (raw === 'claude') return 'anthropic';
+  if (raw === 'moonshot') return 'kimi';
+  return VENDOR_META[raw] ? raw : 'zhipu';
+}
+
 function typeDisplayName(type) {
-  return type === 'deepseek' ? 'DeepSeek' : '智谱';
+  return VENDOR_META[normalizeVendor(type)].label;
+}
+
+function capTextFor(type) {
+  return t(VENDOR_META[normalizeVendor(type)].capKey);
+}
+
+function nextDefaultProviderName(tpe) {
+  const provs = currentState.providers || {};
+  if (!provs[tpe]) return tpe;
+  let idx = 2;
+  while (provs[`${tpe}-${idx}`]) idx += 1;
+  return `${tpe}-${idx}`;
 }
 
 function statusBadgeMeta(data) {
@@ -46,10 +75,7 @@ function statusBadgeMeta(data) {
   if (!entry.keyConfigured) {
     return { tone: 'warn', text: t('settings.webSearchStatusMissingKey') };
   }
-  const capText = entry.type === 'deepseek'
-    ? t('settings.webSearchCapDeepSeek')
-    : t('settings.webSearchCapZhipu');
-  return { tone: 'ok', text: `${t('settings.webSearchStatusReady')} · ${active}（${capText}）` };
+  return { tone: 'ok', text: `${t('settings.webSearchStatusReady')} · ${active}（${capTextFor(entry.type)}）` };
 }
 
 export function webSearchSettingsHTML() {
@@ -93,16 +119,15 @@ function renderProviderCards(active, provs) {
     return;
   }
   list.innerHTML = entries.map(([name, p]) => {
-    const tpe = p?.type === 'deepseek' ? 'deepseek' : 'zhipu';
+    const tpe = normalizeVendor(p?.type);
     const keyBadge = p?.keyConfigured
       ? `<span class="cfg-card-badge">${esc(t('settings.webSearchKeyOk'))}</span>`
       : `<span class="cfg-card-badge">${esc(t('settings.webSearchKeyMissing'))}</span>`;
-    const ep = p?.baseUrl ? esc(p.baseUrl) : esc(t('settings.cfgCard.endpointDefault'));
     return providerCardHTML({
       name,
       face: 'websearch',
       protocolBadge: typeDisplayName(tpe),
-      metaExtra: `${keyBadge}<span class="cfg-card-sub">${ep}</span>`,
+      metaExtra: `${keyBadge}<span class="cfg-card-sub">${esc(capTextFor(tpe))}</span>`,
       models: [],
       active: name === active,
     });
@@ -176,23 +201,22 @@ function openWebSearchProviderModal(existingName = null) {
   const existing = isEdit ? currentState.providers[existingName] : null;
   const keyConfigured = Boolean(existing?.keyConfigured);
 
+  const vendorOptions = VENDOR_ORDER.map((v) => ({
+    value: v,
+    label: t(VENDOR_META[v].typeKey),
+  }));
+
   showProviderForm({
     title: isEdit
       ? t('settings.webSearchEditTitle', { name: existingName })
       : t('settings.webSearchAddTitle'),
     fields: [
       {
-        key: 'name',
-        label: t('settings.webSearchModalName'),
-        value: existingName || '',
-        placeholder: 'zhipu / deepseek',
-        disabled: isEdit,
-      },
-      {
-        key: 'baseUrl',
-        label: t('settings.webSearchModalBaseUrl'),
-        value: existing?.baseUrl || '',
-        placeholder: t('settings.webSearchModalBaseUrlPlaceholder'),
+        key: 'type',
+        label: t('settings.webSearchModalType'),
+        type: 'select',
+        value: normalizeVendor(existing?.type || 'zhipu'),
+        options: vendorOptions,
       },
       {
         key: 'apiKey',
@@ -204,14 +228,11 @@ function openWebSearchProviderModal(existingName = null) {
           : t('settings.cfgCard.keyPlaceholder'),
       },
       {
-        key: 'type',
-        label: t('settings.webSearchModalType'),
-        type: 'select',
-        value: existing?.type || 'zhipu',
-        options: [
-          { value: 'zhipu', label: t('settings.webSearchTypeZhipu') },
-          { value: 'deepseek', label: t('settings.webSearchTypeDeepSeek') },
-        ],
+        key: 'name',
+        label: t('settings.webSearchModalName'),
+        value: existingName || '',
+        placeholder: t('settings.webSearchModalNamePlaceholder'),
+        disabled: isEdit,
       },
     ],
     extraActionsHTML: `<button type="button" class="cfg-btn" id="btn-test-web-search">${esc(t('settings.webSearchTest'))}</button>`,
@@ -233,7 +254,9 @@ function openWebSearchProviderModal(existingName = null) {
       }
     },
     async onConfirm(values) {
-      const name = String(isEdit ? existingName : values.name || '').trim();
+      const tpe = normalizeVendor(values.type || 'zhipu');
+      const rawName = String(isEdit ? existingName : values.name || '').trim();
+      const name = isEdit ? rawName : (rawName || nextDefaultProviderName(tpe));
       if (!name || name === 'builtin') {
         window.__showToast?.(t('settings.webSearchNameRequired'), 'error');
         return false;
@@ -244,9 +267,8 @@ function openWebSearchProviderModal(existingName = null) {
         return false;
       }
       const entry = {
-        type: values.type || 'zhipu',
+        type: tpe,
         apiKey: apiKey || '***',
-        ...(String(values.baseUrl || '').trim() ? { baseUrl: String(values.baseUrl).trim() } : {}),
       };
       const shouldActivate = !isEdit && (currentState.activeProvider === 'builtin' || !currentState.activeProvider);
       try {
@@ -282,9 +304,8 @@ async function handleActiveChange(value) {
 
 async function handleModalTest(overlay, btn, resultsEl, fixedName) {
   const fieldVal = (key) => /** @type {HTMLInputElement|HTMLSelectElement|null} */ (overlay.querySelector(`[data-field="${key}"]`))?.value?.trim() || '';
+  const type = normalizeVendor(fieldVal('type') || 'zhipu');
   const name = fixedName || fieldVal('name');
-  const type = fieldVal('type') || 'zhipu';
-  const baseUrl = fieldVal('baseUrl');
   const apiKey = fieldVal('apiKey');
   if (!fixedName && !apiKey) {
     window.__showToast?.(t('settings.webSearchKeyRequired'), 'error');
@@ -298,7 +319,6 @@ async function handleModalTest(overlay, btn, resultsEl, fixedName) {
     const payload = {
       ...(name ? { provider: name } : {}),
       type,
-      ...(baseUrl ? { baseUrl } : {}),
       ...(apiKey ? { apiKey } : {}),
     };
     const res = await fetch('/api/config/search/test', {

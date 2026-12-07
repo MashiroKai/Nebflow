@@ -1032,8 +1032,9 @@ object ConfigService:
 
   def searchWritableKeys: List[String] = SEARCH_WRITABLE_KEYS
 
-  private val VALID_SEARCH_PROVIDERS = Set("", "builtin", "zhipu", "deepseek")
-  private val VALID_FETCH_PROVIDERS = Set("", "builtin", "deepseek")
+  private val VALID_SEARCH_TYPES = Set("zhipu", "deepseek", "kimi", "moonshot", "openai", "anthropic", "claude", "minimax")
+  private val VALID_SEARCH_PROVIDERS = Set("", "builtin") ++ VALID_SEARCH_TYPES
+  private val VALID_FETCH_PROVIDERS = Set("", "builtin", "zhipu", "deepseek", "kimi", "moonshot", "anthropic", "claude")
 
   def validateSearchSection(json: Json): Either[String, Unit] =
     json.asObject match
@@ -1046,8 +1047,8 @@ object ConfigService:
           val providersInvalid = obj("providers").flatMap(_.asObject).toList.flatMap(_.toMap.toList).collectFirst {
             case (name, pJson) if !pJson.isNull =>
               val tpe = pJson.hcursor.downField("type").as[String].toOption.map(_.trim.toLowerCase).getOrElse("")
-              if !Set("zhipu", "deepseek").contains(tpe) then
-                s"unsupported search provider type '$tpe' for '$name' (allowed: zhipu, deepseek)"
+              if !VALID_SEARCH_TYPES.contains(tpe) then
+                s"unsupported search provider type '$tpe' for '$name' (allowed: zhipu, deepseek, kimi, openai, anthropic, minimax)"
               else ""
           }.filter(_.nonEmpty)
           providersInvalid match
@@ -1056,9 +1057,9 @@ object ConfigService:
               val sp = obj("provider").flatMap(_.asString).map(_.trim.toLowerCase).getOrElse("")
               val fp = obj("fetchProvider").flatMap(_.asString).map(_.trim.toLowerCase).getOrElse("")
               if !VALID_SEARCH_PROVIDERS.contains(sp) then
-                Left(s"unsupported search provider '$sp' (allowed: builtin, zhipu, deepseek)")
+                Left(s"unsupported search provider '$sp' (allowed: builtin, zhipu, deepseek, kimi, openai, anthropic, minimax)")
               else if !VALID_FETCH_PROVIDERS.contains(fp) then
-                Left(s"unsupported fetch provider '$fp' (allowed: builtin, deepseek)")
+                Left(s"unsupported fetch provider '$fp' (allowed: builtin, zhipu, deepseek, kimi, anthropic)")
               else Right(())
 
   def setSearchSection(section: Json): IO[Either[String, Unit]] =
@@ -1157,12 +1158,12 @@ object ConfigService:
         else
           c.providers.flatMap(_.get(active)) match
             case Some(entry) =>
-              Set("zhipu", "deepseek").contains(entry.`type`.trim.toLowerCase) && searchSecretConfigured(None, entry.apiKey)
+              VALID_SEARCH_TYPES.contains(entry.`type`.trim.toLowerCase) && searchSecretConfigured(None, entry.apiKey)
             case None =>
-              (Set("zhipu", "deepseek").contains(c.provider.trim.toLowerCase) && searchSecretConfigured(c.keyRef, c.apiKey)) ||
-                (c.fetchProvider.exists(_.trim.equalsIgnoreCase("deepseek")) &&
+              (VALID_SEARCH_TYPES.contains(c.provider.trim.toLowerCase) && searchSecretConfigured(c.keyRef, c.apiKey)) ||
+                (c.fetchProvider.exists(fp => VALID_SEARCH_TYPES.contains(fp.trim.toLowerCase)) &&
                   (searchSecretConfigured(c.fetchKeyRef, c.fetchApiKey.getOrElse("")) ||
-                    (c.provider.trim.equalsIgnoreCase("deepseek") && searchSecretConfigured(c.keyRef, c.apiKey))))
+                    (VALID_SEARCH_TYPES.contains(c.provider.trim.toLowerCase) && searchSecretConfigured(c.keyRef, c.apiKey))))
     }
 
   def searchStatus(health: IO[SearchApiHealth]): IO[Json] =
