@@ -55,6 +55,117 @@ private[gateway] object WsSessionChatHandlers:
   private[gateway] val DefaultHistoryPage = 50
 
   /**
+   * Portal / 中继 WS 单帧上限保护（PortalTunnelBridge.MaxWsMessageBytes = 4 MiB）：
+   * 1) `DefaultHistoryMaxBytes`：未传或超限的 `maxBytes` 夹在 2 MiB，避免多条消息合帧超 4 MiB；
+   * 2) `MaxHistorySingleMessageBytes`：单条消息 JSON 超过 1 MiB 时仅对 WS 投影裁剪重字段
+   *    （先剥离 `fileChanges.files[].diff/patch/content/before/after/hunks`，仍超则截断超长文本字段），
+   *    磁盘 `.ui.json` 保持完整；
+   * 3) `MaxHistoryPageFrameBytes`：整页 `historyPage` 消息数组总字节兜底 ≤ 3 MiB，确保经过
+   *    `PortalWsMessageAssembler` 时绝不触发 `1009 message-too-large` 断连重连。
+   */
+  private[gateway] val DefaultHistoryMaxBytes: Int = 2 * 1024 * 1024
+  private[gateway] val MaxHistorySingleMessageBytes: Int = 1024 * 1024
+  private[gateway] val MaxHistoryPageFrameBytes: Int = 3 * 1024 * 1024
+
+  private val HeavyDiffFields = Set("diff", "patch", "content", "before", "after", "hunks")
+  private val TruncatableTextFields = List("output", "text", "thinking", "content", "result", "error")
+  private val WsTruncateSuffix = "\n… [truncated for WebSocket frame size]"
+
+  private def jsonUtf8Bytes(j: Json): Int =
+    j.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+
+  private def compactFileChangesJson(fc: Json, maxBytes: Int): Json =
+    fc.asObject match
+      case None => fc
+      case Some(obj) =>
+        val strippedFiles = obj("files").flatMap(_.asArray).map { arr =>
+          Json.fromValues(arr.map { item =>
+            item.asObject match
+              case Some(fObj) =>
+                val cleaned = HeavyDiffFields.foldLeft(fObj)(_ remove _)
+                Json.fromJsonObject(cleaned.add("diffTruncated", Json.True))
+              case None => item
+          })
+        }
+        val compactedObj = strippedFiles
+          .map(fs => obj.add("files", fs).add("truncated", Json.True))
+          .getOrElse(obj.add("truncated", Json.True))
+        val candidate = Json.fromJsonObject(compactedObj)
+        if jsonUtf8Bytes(candidate) <= maxBytes then candidate
+        else
+          val fileCount = obj("files").flatMap(_.asArray).map(_.size).getOrElse(0)
+          Json.obj(
+            "truncated" -> Json.True,
+            "fileCount" -> fileCount.asJson
+          )
+
+  private def truncateUtf8Prefix(s: String, maxBytes: Int): String =
+    if maxBytes <= 0 then ""
+    else
+      val bytes = s.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+      if bytes.length <= maxBytes then s
+      else
+        var end = maxBytes
+        // Avoid splitting a multi-byte UTF-8 sequence (continuation bytes 10xxxxxx)
+        while end > 0 && (bytes(end) & 0xc0) == 0x80 do end -= 1
+        new String(bytes, 0, end, java.nio.charset.StandardCharsets.UTF_8)
+
+  private[gateway] def compactOversizedMessageJson(
+    j: Json,
+    maxBytes: Int = MaxHistorySingleMessageBytes
+  ): Json =
+    if jsonUtf8Bytes(j) <= maxBytes then j
+    else
+      val afterFc = j.asObject match
+        case Some(obj) if obj.contains("fileChanges") =>
+          val fc = obj("fileChanges").getOrElse(Json.Null)
+          val compactedFc = compactFileChangesJson(fc, math.max(1024, maxBytes / 4))
+          Json.fromJsonObject(obj.add("fileChanges", compactedFc))
+        case _ => j
+      if jsonUtf8Bytes(afterFc) <= maxBytes then afterFc
+      else
+        afterFc.asObject match
+          case None => afterFc
+          case Some(initialObj) =>
+            var cur = initialObj
+            var curSize = jsonUtf8Bytes(Json.fromJsonObject(cur))
+            for field <- TruncatableTextFields if curSize > maxBytes do
+              cur(field).flatMap(_.asString).foreach { str =>
+                val excess = curSize - maxBytes
+                val strBytes = str.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                val suffixBytes = WsTruncateSuffix.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                val targetBytes = math.max(0, strBytes - excess - suffixBytes - 64)
+                if targetBytes < strBytes then
+                  val truncated = truncateUtf8Prefix(str, targetBytes) + WsTruncateSuffix
+                  cur = cur.add(field, Json.fromString(truncated))
+                  curSize = jsonUtf8Bytes(Json.fromJsonObject(cur))
+              }
+            Json.fromJsonObject(cur)
+
+  private[gateway] def compactHistoryMessagesForWs(
+    msgs: List[UiMessage],
+    offset: Int,
+    maxSingleMsgBytes: Int = MaxHistorySingleMessageBytes,
+    maxFrameBytes: Int = MaxHistoryPageFrameBytes
+  ): (List[Json], List[UiMessage], Int) =
+    val compacted = msgs.map(m => compactOversizedMessageJson(m.asJson, maxSingleMsgBytes))
+    val sizes = compacted.map(jsonUtf8Bytes)
+    // Keep as many trailing (newest) messages as fit in maxFrameBytes, always keeping at least 1
+    var totalBytes = 0
+    var keepFrom = compacted.size
+    var i = compacted.size - 1
+    var stop = false
+    while i >= 0 && !stop do
+      val sz = sizes(i)
+      if i == compacted.size - 1 || totalBytes + sz <= maxFrameBytes then
+        totalBytes += sz
+        keepFrom = i
+        i -= 1
+      else stop = true
+    if keepFrom == 0 || compacted.isEmpty then (compacted, msgs, offset)
+    else (compacted.drop(keepFrom), msgs.drop(keepFrom), offset + keepFrom)
+
+  /**
    * `limit` 入参归一：`None`/坏值/`≤0` → [[DefaultHistoryPage]]；超上界 → [[MaxHistoryPage]]。
    * 纯函数（无 IO、无状态），入口级验红可直接钉 [[MaxHistoryPage]] 这条边。
    */
@@ -1835,23 +1946,26 @@ private[gateway] object WsSessionChatHandlers:
     val limit = clampHistoryLimit(json.hcursor.downField("limit").as[Int].toOption)
     val beforeIndex = json.hcursor.downField("beforeIndex").as[Option[Int]].getOrElse(None)
     val maxBytes = json.hcursor.downField("maxBytes").as[Option[Int]].getOrElse(None).filter(_ > 0)
+    val effectiveMaxBytes = Some(maxBytes.map(m => math.min(m, DefaultHistoryMaxBytes)).getOrElse(DefaultHistoryMaxBytes))
     if sessionId.nonEmpty then
       (sharedResources.sessionStore
-        .getHistoryPage(sessionId, limit, beforeIndex, maxBytes)
+        .getHistoryPage(sessionId, limit, beforeIndex, effectiveMaxBytes)
         .attempt
         .flatMap {
-          case Right((msgs, total, offset, hasMore)) =>
+          case Right((msgs, total, offset, _)) =>
+            val (msgsJson, keptMsgs, finalOffset) = compactHistoryMessagesForWs(msgs, offset)
+            val finalHasMore = finalOffset > 0
             wsSend(
               io.circe.Json.obj(
                 "type" -> "historyPage".asJson,
                 "sessionId" -> sessionId.asJson,
-                "messages" -> msgs.asJson,
+                "messages" -> msgsJson.asJson,
                 "total" -> total.asJson,
-                "offset" -> offset.asJson,
-                "hasMore" -> hasMore.asJson,
+                "offset" -> finalOffset.asJson,
+                "hasMore" -> finalHasMore.asJson,
                 // M2 缓存语义小刀（v2 §3.1 ① · 历史页行）：页指纹（append-only 历史
                 // 的对账键；语义与「候作者裁」边界见 HistoryPageFingerprint 头注）。
-                "pageFingerprint" -> HistoryPageFingerprint.of(msgs, total, offset)
+                "pageFingerprint" -> HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
               )
             )
           case Left(_) =>
