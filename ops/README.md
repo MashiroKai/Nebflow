@@ -546,6 +546,15 @@ python3 -B ops/test/restart-source-guard.test.py
 现网在跑的包没有门，所以第一次升级必然是 TERM→KILL；③ `--hot` 仍不做版本比对：
 它比的是 SHA 与 boot，版本号留给人读。
 
+### Windows 脱钩拉起规范与 `STAND_HOME` 提醒（2026-12-07 实踩避坑）
+
+1. **禁止内联长命令**：在 Windows 上从代理 Bash 经 PowerShell `Start-Process` 脱钩拉起 `ops/stand-restart.sh` 时，严禁通过 `-ArgumentList @('-lc', 'sleep 4; ... NEBFLOW_RESTART_CANDIDATE_JAR="..." ...')` 传递含引号和环境变量赋值的长内联命令。PowerShell / Git Bash 参数转义极易吞掉引号或解析失败，导致脚本静默未执行、旧进程纹丝不动。
+2. **临时 `.sh` 包装脚本（铁律）**：必须先将重启命令落盘为一个独立的临时 `.sh` 包装脚本（如 `C:\Users\admin\.stand\logs\do-hot-restart-<ts>.sh`，头部写 `exec >> "<log>" 2>&1` 落盘日志，内部 `export` 各环境变量后再执行 `bash ops/stand-restart.sh --hot --no-compile`），再用以下命令拉起：
+   ```powershell
+   Start-Process -FilePath 'C:\Program Files\Git\bin\bash.exe' -ArgumentList 'C:\Users\admin\.stand\logs\do-hot-restart-<ts>.sh' -WindowStyle Hidden -PassThru
+   ```
+3. **数据根变量名**：`ops/stand-restart.sh` 读取数据根的环境变量是 `STAND_HOME`（缺省 `$HOME/.stand`），**不是** `NEBFLOW_HOME`（传 `NEBFLOW_HOME` 会被静默忽略）。
+
 ## 宿主保护第一期落地记录（2026-12-02 · heap/guard/audit 三支）
 
 方案稿 `宿主保护策略-方案稿__20261201_150804.md`（vault）第一期的仓内落地记录。三支各自

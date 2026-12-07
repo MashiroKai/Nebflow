@@ -189,7 +189,16 @@
 #   宿主实例 cwd 也在项目目录，隔离验证不允许触碰宿主；真实重启默认行为不变）。
 #   环境变量名保留 NEBFLOW_RESTART_* 旧前缀不改（兼容既有注入面；引擎侧 DetachedApply.scala
 #   注记也引用 NEBFLOW_RESTART_PORT——改名不改契约）。数据根可用 STAND_HOME 注入（与 CLI
-#   stand 品牌解析链同源），缺省 ~/.stand。
+#   stand 品牌解析链同源），缺省 ~/.stand——注意是 STAND_HOME，不是 NEBFLOW_HOME（传 NEBFLOW_HOME 会被静默忽略）。
+# ⚠️ Windows 脱钩拉起规范（2026-12-07 实踩避坑铁律）:
+#   - 从代理 Bash 经 PowerShell Start-Process 脱钩拉起本脚本时，严禁通过
+#     `-ArgumentList @('-lc', 'sleep 4; ... NEBFLOW_RESTART_CANDIDATE_JAR="..." ...')`
+#     传递含引号与环境变量赋值的长内联命令——PowerShell / Git Bash 参数转义极易吞掉引号或解析失败，
+#     导致脚本静默未执行、旧进程纹丝不动。
+#   - 正确做法（铁律）: 必须先将重启命令落盘为一个独立的临时 `.sh` 包装脚本
+#     （如 `C:\Users\admin\.stand\logs\do-hot-restart-<ts>.sh`，头部 `exec >> "<log>" 2>&1`
+#     落盘日志，内部 `export` 各变量后 `bash ops/stand-restart.sh --hot --no-compile`），再用
+#     `Start-Process -FilePath 'C:\Program Files\Git\bin\bash.exe' -ArgumentList 'C:\Users\admin\.stand\logs\do-hot-restart-<ts>.sh' -WindowStyle Hidden -PassThru` 拉起。
 # 用法（v4.4: 主路径 = --hot；四信号守候降为显式可选）:
 #   stand-restart.sh [无参数]           等价 --check：仅检测四信号状态，不动作（安全默认）
 #   stand-restart.sh --check            仅检测四信号状态，不动作
