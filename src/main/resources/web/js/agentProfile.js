@@ -33,6 +33,7 @@
 //     ——另一台机器改完，这台在会话恢复/重连后即可见。
 
 import { key } from './branding.js';
+import { deviceScopedKey, appendDeviceQuery, onDeviceSwitch } from './deviceScope.js';
 import { brand } from './brand.js';
 import state from './state.js';
 import { avatarImgNode } from './avatarRender.js';
@@ -40,8 +41,8 @@ import { rootDisplayName, isRootNamed, agentDisplayName, ROOT_AGENT_KEY } from '
 import { t } from './i18n.js';
 import { onReconnect } from './ws.js';
 
-/** 头像存储键（镜像 avatarCache.js：branding 命名空间 + 按身份键一条目）。 */
-function avatarKey(agentName) { return key(`agent_avatar_${agentName || ROOT_AGENT_KEY}`); }
+/** 头像存储键（按 deviceId 命名空间隔离 + 按身份键一条目）。 */
+function avatarKey(agentName) { return deviceScopedKey(`agent_avatar_${agentName || ROOT_AGENT_KEY}`); }
 
 /** Bearer 文件令牌头（agentManager.js 同款镜像；控制台会话腿同源 cookie，双保险）。 */
 function authHeaders() {
@@ -102,7 +103,7 @@ const META_CHECK_THROTTLE_MS = 30000;
  * 引擎落盘后会外推到全部已配对设备（identity-sync 通道），另一台机器按戳收敛。
  */
 function pushAvatar(agentName, dataUrl) {
-  const path = `/api/agents/${encodeURIComponent(agentName || ROOT_AGENT_KEY)}/avatar`;
+  const path = appendDeviceQuery(`/api/agents/${encodeURIComponent(agentName || ROOT_AGENT_KEY)}/avatar`);
   const opts = dataUrl
     ? { method: 'PUT', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ dataUrl }) }
     : { method: 'DELETE', headers: authHeaders() };
@@ -124,7 +125,7 @@ function convergeAvatar(agentName, repaint, force) {
   if (!force && Date.now() - last < META_CHECK_THROTTLE_MS) return;
   avatarSyncInFlight.add(name);
   lastMetaCheckAt.set(name, Date.now());
-  fetch(`/api/agents/${encodeURIComponent(name)}/avatar/meta`, { headers: authHeaders() })
+  fetch(appendDeviceQuery(`/api/agents/${encodeURIComponent(name)}/avatar/meta`), { headers: authHeaders(), cache: 'no-store' })
     .then(async (r) => {
       if (r.status === 404) {
         // 服务端无自定义头像：本地还有值 ⇒ 他端清除已落引擎，本地收敛清掉。
@@ -137,8 +138,8 @@ function convergeAvatar(agentName, repaint, force) {
       if (!sha) return;
       const e = readEntry(name);
       if (e && e.sha === sha) return; // 已收敛（含 v1 旧值补戳后的常态）
-      // sha 异/缺：拉一次字节回填（引擎回字节；mime 以 Blob 嗅探为准，回落 jpeg）。
-      const resp = await fetch(`/api/agents/${encodeURIComponent(name)}/avatar`, { headers: authHeaders() });
+      // sha 异/缺：拉一次字节回填（携带 ?d=<deviceId>&v=<sha> 防同源 HTTP 缓存串台）。
+      const resp = await fetch(appendDeviceQuery(`/api/agents/${encodeURIComponent(name)}/avatar`, { v: sha }), { headers: authHeaders(), cache: 'no-store' });
       if (!resp.ok) return;
       const buf = await resp.arrayBuffer();
       if (!buf.byteLength) return;
@@ -502,6 +503,17 @@ export function initAgentProfile() {
   });
   // WS 重连 = 会话恢复：强制对账一次（离线期间他端的改名/换头像/清除在此收敛）。
   onReconnect(() => {
+    const name = currentAgentName();
+    paintSlot();
+    convergeAvatar(name, paintSlot, true);
+    fillName();
+    paintPreview();
+  });
+  // 跨设备切换：立即清空内存节流/写锁并重绘目标设备的头像与名称（零残留上一台设备图像）。
+  onDeviceSwitch(() => {
+    localWriteAt.clear();
+    lastMetaCheckAt.clear();
+    avatarSyncInFlight.clear();
     const name = currentAgentName();
     paintSlot();
     convergeAvatar(name, paintSlot, true);

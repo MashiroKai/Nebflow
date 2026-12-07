@@ -19,6 +19,7 @@
 import { addNotification } from './notificationBanner.js';
 import { t } from './i18n.js';
 import { DISMISSED_KEY, evaluateUpgradeHint } from './clientVersionGate.js';
+import { setActiveDeviceId } from './deviceScope.js';
 
 /** 与引擎 `ClientVersionHandshake.HeaderName` 同一字面量（协议面）。 */
 const VERSION_HEADER = 'X-Nf-Client-Version';
@@ -62,7 +63,12 @@ export async function handshake() {
       cache: 'no-store',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (res.ok) payload = await res.json();
+    if (res.ok) {
+      payload = await res.json();
+      if (payload && typeof payload.deviceId === 'string' && payload.deviceId.trim()) {
+        setActiveDeviceId(payload.deviceId);
+      }
+    }
   } catch (_) {
     return null; // 断网/超时/老引擎 404 ⇒ 静默（老服务端不认识该头也不报错）
   }

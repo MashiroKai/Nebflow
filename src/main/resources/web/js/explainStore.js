@@ -39,7 +39,9 @@
 //  的 `updatedTs` 起淘汰 —— 500 条 × 1.1 KB ≈ 550 KB/会话，全局 20000 条 ≈ 22 MB，
 //  远低于 IDB 配额，同时给「长期使用」一个确定的界。
 
-const DB_NAME = 'nebflow-explain';
+import { deviceScopedRawKey, onDeviceSwitch } from './deviceScope.js';
+
+function dbName() { return deviceScopedRawKey('nebflow-explain'); }
 const DB_VERSION = 1;
 const STORE = 'anchors';
 const IDX_SID = 'sid';
@@ -82,6 +84,17 @@ function txDone(/** @type {IDBTransaction} */ tx) {
   });
 }
 
+onDeviceSwitch(() => {
+  try { if (db) db.close(); } catch { /* noop */ }
+  db = null;
+  opening = null;
+  available = false;
+  degraded = false;
+  mirror.clear();
+  loaded.clear();
+  loading.clear();
+});
+
 function openDb() {
   const factory = idb();
   if (!factory) return Promise.resolve(null);
@@ -89,7 +102,7 @@ function openDb() {
     /** @type {IDBOpenDBRequest} */
     let req;
     try {
-      req = factory.open(DB_NAME, DB_VERSION);
+      req = factory.open(dbName(), DB_VERSION);
     } catch {
       res(null);
       return;

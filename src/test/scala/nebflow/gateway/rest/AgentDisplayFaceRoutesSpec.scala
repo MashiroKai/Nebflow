@@ -188,6 +188,11 @@ class AgentDisplayFaceRoutesSpec extends FunSuite:
     assertEquals(bytes, scodec.bits.ByteVector(os.read.bytes(avatarPath("Nebula"))), "字节逐等（非 JSON 数字数组）")
     val etag = resp.headers.get(CIString("ETag")).map(_.head.value).getOrElse(fail("ETag header missing"))
     assert(etag.startsWith("\"") && etag.length > 20, s"强 ETag=内容 sha: $etag")
+    assertEquals(resp.headers.get(CIString("Cache-Control")).map(_.head.value), Some("private, no-cache"))
+    assertEquals(resp.headers.get(CIString("Vary")).map(_.head.value), Some("Authorization, Cookie"))
+    val metaResp = run(Request[IO](method = Method.GET, uri = Uri.unsafeFromString("/agents/Nebula/avatar/meta")))
+    assertEquals(metaResp.status, Status.Ok)
+    assertEquals(metaResp.headers.get(CIString("Cache-Control")).map(_.head.value), Some("private, no-store"))
     val notMod = run(
       Request[IO](method = Method.GET, uri = Uri.unsafeFromString("/agents/Nebula/avatar"))
         .putHeaders(Header.Raw(CIString("If-None-Match"), etag))

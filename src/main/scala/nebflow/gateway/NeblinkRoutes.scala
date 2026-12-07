@@ -381,30 +381,43 @@ private[gateway] object NeblinkRoutes:
               case Some(url) =>
                 val avatarCache = AvatarByteCache.shared
                 def renderAvatar(entry: AvatarByteCache.Entry, cacheState: String): IO[Response[IO]] =
-                  // Explicit byte-stream entity: bare Ok(Array[Byte]) resolves to
-                  // the circe generic encoder in this scope (circe encodes byte
-                  // arrays as JSON number arrays — the bytes would be mangled).
-                  val ct = org.http4s.headers.`Content-Type`
-                    .parse(entry.contentType)
-                    .getOrElse(org.http4s.headers.`Content-Type`(MediaType.application.`octet-stream`))
-                  IO.pure(
-                    Response[IO](Status.Ok)
-                      .withEntity(fs2.Stream.emits(entry.bytes).covary[IO])
-                      .withHeaders(
-                        Headers(
-                          ct,
-                          Header.Raw(CIString("X-Avatar-Sha256"), entry.sha256),
-                          // 自证头（客户端不消费；排障/验收可读）：hit = 零上游往返。
-                          Header.Raw(CIString("X-Avatar-Cache"), cacheState),
-                          // 二次加载清剿批（2026-10-24）：同族对端路由
-                          // /api/neblink/avatars/:userId 早已带 ETag+304 + private,
-                          // max-age=3600（line ~390）；本路由（自己的头像）此前零缓存
-                          // 策略 ⇒ 设置页/列表每次开都全额重拉远源头像。对齐 #538 家族
-                          // 的保守值（300 ≪ 身份切换窗）：5 分钟内零往返。
-                          Header.Raw(CIString("Cache-Control"), "private, max-age=300")
+                  val inm = req.headers.get(CIString("If-None-Match")).map(_.head.value.trim).getOrElse("")
+                  if inm.nonEmpty && inm.contains(entry.sha256) then
+                    IO.pure(
+                      Response[IO](Status.NotModified)
+                        .withHeaders(
+                          Headers(
+                            Header.Raw(CIString("ETag"), entry.etag),
+                            Header.Raw(CIString("X-Avatar-Cache"), cacheState),
+                            Header.Raw(CIString("Cache-Control"), "private, no-cache"),
+                            Header.Raw(CIString("Vary"), "Authorization, Cookie")
+                          )
                         )
-                      )
-                  )
+                    )
+                  else
+                    // Explicit byte-stream entity: bare Ok(Array[Byte]) resolves to
+                    // the circe generic encoder in this scope (circe encodes byte
+                    // arrays as JSON number arrays — the bytes would be mangled).
+                    val ct = org.http4s.headers.`Content-Type`
+                      .parse(entry.contentType)
+                      .getOrElse(org.http4s.headers.`Content-Type`(MediaType.application.`octet-stream`))
+                    IO.pure(
+                      Response[IO](Status.Ok)
+                        .withEntity(fs2.Stream.emits(entry.bytes).covary[IO])
+                        .withHeaders(
+                          Headers(
+                            ct,
+                            Header.Raw(CIString("ETag"), entry.etag),
+                            Header.Raw(CIString("X-Avatar-Sha256"), entry.sha256),
+                            // 自证头（客户端不消费；排障/验收可读）：hit = 零上游往返。
+                            Header.Raw(CIString("X-Avatar-Cache"), cacheState),
+                            // 跨设备切换隔离：禁止强缓存跨设备复用旧图，改用 no-cache + ETag 再验证 + Vary。
+                            Header.Raw(CIString("Cache-Control"), "private, no-cache"),
+                            Header.Raw(CIString("Vary"), "Authorization, Cookie")
+                          )
+                        )
+                    )
+                  end if
                 end renderAvatar
                 avatarCache.get(url).flatMap {
                   case Some(hit) => renderAvatar(hit, "hit")
@@ -503,7 +516,8 @@ private[gateway] object NeblinkRoutes:
                                     Header.Raw(CIString("ETag"), entry.etag),
                                     Header.Raw(CIString("X-Avatar-Sha256"), entry.sha256),
                                     Header.Raw(CIString("X-Avatar-Cache"), cacheState),
-                                    Header.Raw(CIString("Cache-Control"), "private, max-age=3600")
+                                    Header.Raw(CIString("Cache-Control"), "private, no-cache"),
+                                    Header.Raw(CIString("Vary"), "Authorization, Cookie")
                                   )
                                 )
                             )

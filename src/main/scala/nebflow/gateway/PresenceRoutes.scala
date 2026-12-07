@@ -2206,12 +2206,20 @@ private[gateway] object PresenceRoutes:
           else
             IO.blocking(AgentIdentityStore.readRec(agentName)).flatMap { rec =>
               rec.avatarSha256 match
-                case None => NotFound(Json.obj("error" -> "no custom avatar".asJson))
+                case None =>
+                  NotFound(Json.obj("error" -> "no custom avatar".asJson)).map(
+                    _.putHeaders(Header.Raw(CIString("Cache-Control"), "private, no-store"))
+                  )
                 case Some(sha) =>
                   Ok(
                     Json
                       .obj("sha256" -> sha.asJson, "updatedAt" -> rec.updatedAt.asJson)
                       .deepMerge(Json.obj("displayName" -> rec.displayName.asJson))
+                  ).map(
+                    _.putHeaders(
+                      Header.Raw(CIString("Cache-Control"), "private, no-store"),
+                      Header.Raw(CIString("Vary"), "Authorization, Cookie")
+                    )
                   )
             }
         }
@@ -2247,7 +2255,8 @@ private[gateway] object PresenceRoutes:
                           Header.Raw(CIString("X-Avatar-Sha256"), sha),
                           Header.Raw(CIString("X-Avatar-Content-Type"), "image/*"),
                           Header.Raw(CIString("ETag"), etag),
-                          Header.Raw(CIString("Cache-Control"), "private, max-age=300")
+                          Header.Raw(CIString("Cache-Control"), "private, no-cache"),
+                          Header.Raw(CIString("Vary"), "Authorization, Cookie")
                         )
                       )
                   )

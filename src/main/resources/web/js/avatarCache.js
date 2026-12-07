@@ -32,8 +32,9 @@
 // 远端 URL（源标记/失效语义不变），仅拉取路径变化。
 
 import { key } from './branding.js';
+import { deviceScopedKey, appendDeviceQuery, onDeviceSwitch } from './deviceScope.js';
 
-const LS_KEY = key('avatar_cache');
+function lsKey() { return deviceScopedKey('avatar_cache'); }
 /** Cache entries older than this get a silent background refresh (rendering
  *  keeps using the cached dataURL — never blocks, never flickers). */
 const TTL_MS = 24 * 60 * 60 * 1000;
@@ -46,23 +47,35 @@ const RETRY_BACKOFF_MS = 60 * 60 * 1000;
 /** @typedef {{ url: string, dataUrl: string, fetchedAt: number, loggedIn: boolean, failedAt?: number }} AvatarEntry */
 let memo = null;        // parsed entry (localStorage is sync — cache the parse)
 let memoLoaded = false;
+let memoKey = '';
 let inflight = '';      // sourceUrl currently being fetched (dedup)
 
+onDeviceSwitch(() => {
+  memo = null;
+  memoLoaded = false;
+  memoKey = '';
+  inflight = '';
+});
+
 function loadEntry() {
-  if (memoLoaded) return memo;
+  const k = lsKey();
+  if (memoLoaded && memoKey === k) return memo;
   memoLoaded = true;
+  memoKey = k;
   memo = null;
   try {
-    const raw = localStorage.getItem(LS_KEY);
+    const raw = localStorage.getItem(k);
     if (raw) memo = JSON.parse(raw);
   } catch { /* corrupted or unavailable — behave as no-cache */ }
   return memo;
 }
 
 function saveEntry(entry) {
+  const k = lsKey();
   memo = entry;
   memoLoaded = true;
-  try { localStorage.setItem(LS_KEY, JSON.stringify(entry)); } catch { /* quota — cache is best-effort */ }
+  memoKey = k;
+  try { localStorage.setItem(k, JSON.stringify(entry)); } catch { /* quota — cache is best-effort */ }
 }
 
 /** Same-origin gateway route that proxies the account avatar bytes
@@ -102,7 +115,7 @@ async function refreshDataUrl(sourceUrl) {
     // Same-origin proxy — never the remote URL directly (no CORS there).
     // The proxy serves the CURRENT identity avatar, which is exactly what
     // sourceUrl points at (both are read from the same status snapshot).
-    const resp = await fetch(PROXY_URL, { headers: proxyHeaders(), cache: 'no-store' });
+    const resp = await fetch(appendDeviceQuery(PROXY_URL), { headers: proxyHeaders(), cache: 'no-store' });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const dataUrl = await blobToDataUrl(await resp.blob());
     if (dataUrl) {
@@ -170,7 +183,9 @@ export function lastKnownAvatarProfile() {
 /** Logout path: drop the snapshot so an offline refresh right after logout
  *  cannot resurrect the old avatar. */
 export function forgetAvatarProfile() {
+  const k = lsKey();
   memo = null;
   memoLoaded = true;
-  try { localStorage.removeItem(LS_KEY); } catch { /* non-critical */ }
+  memoKey = k;
+  try { localStorage.removeItem(k); } catch { /* non-critical */ }
 }

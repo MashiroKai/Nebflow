@@ -19,6 +19,7 @@
 // name without risking an import cycle.
 import state from './state.js';
 import { t } from './i18n.js';
+import { appendDeviceQuery, onDeviceSwitch } from './deviceScope.js';
 
 /** The root agent's MECHANISM identity key (protocol / judgement / API path).
  *  🔴 Display code must never render it — call [[rootDisplayName]] or
@@ -108,7 +109,7 @@ export function isRootNamed() {
 let probePromise = null;
 export function initRootNameProbe() {
   if (probePromise) return probePromise;
-  probePromise = fetch(`agents/${ROOT_AGENT_KEY}/agent.json`, { cache: 'no-store' })
+  probePromise = fetch(appendDeviceQuery(`agents/${ROOT_AGENT_KEY}/agent.json`), { cache: 'no-store' })
     .then((r) => (r.ok ? r.json() : null))
     .then((j) => {
       const dn = (j && typeof j === 'object') ? j.displayName : null;
@@ -134,6 +135,10 @@ export function reprobeRootName() {
   probePromise = null;
   return initRootNameProbe();
 }
+
+onDeviceSwitch(() => {
+  reprobeRootName();
+});
 
 /** i18n param bag for strings carrying the agent's name (`{agent}` placeholder). */
 export function rootNameParams() {

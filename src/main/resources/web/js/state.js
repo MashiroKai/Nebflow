@@ -6,6 +6,7 @@
 // migration lives there too, as a module-init side effect ordered first in
 // main.js so it runs before the reads below).
 import { key } from './branding.js';
+import { deviceScopedKey, onDeviceSwitch } from './deviceScope.js';
 
 /**
  * A chat session as returned by /api/sessions and the sessionList WS event.
@@ -40,12 +41,17 @@ import { key } from './branding.js';
  * @property {number} [compactThreshold]
  */
 
-// Constants
+// Constants (静态别名保留兼容；运行时读写一律走 getLs*Key() 以按 deviceId 隔离)
 export const LS_KEY = key('v3');
 export const LS_SESSIONS_KEY = key('sessions');
 export const LS_HISTORY_KEY = key('input_history');
 export const LS_DRAFTS_KEY = key('input_drafts');
 export const LS_MODEL_INFO_KEY = key('model_info');
+export function getLsKey() { return deviceScopedKey('v3'); }
+export function getLsSessionsKey() { return deviceScopedKey('sessions'); }
+export function getLsHistoryKey() { return deviceScopedKey('input_history'); }
+export function getLsDraftsKey() { return deviceScopedKey('input_drafts'); }
+export function getLsModelInfoKey() { return deviceScopedKey('model_info'); }
 export const AGENT_PALETTE = ['#6C8EBF', '#D4A574', '#82B366', '#B5739D', '#9678B6', '#D6B656'];
 
 function safeParse(json, fallback) {
@@ -100,7 +106,7 @@ function sameValue(a, b) {
 }
 
 // Shared mutable state
-export default {
+const state = {
   // WebSocket
   ws: null,
   heartbeat: null,
@@ -119,12 +125,12 @@ export default {
   autostartStatus: null,
   sessions: [],
   folders: [],
-  expandedFolders: new Set(safeParse(localStorage.getItem(key('expanded_folders')), [])),
-  unreadSessions: new Set(safeParse(localStorage.getItem(key('unread')), [])),
-  markedUnreadSessions: new Set(safeParse(localStorage.getItem(key('marked_unread')), [])),
-  pinnedSessions: new Set(safeParse(localStorage.getItem(key('pinned')), [])),
+  expandedFolders: new Set(safeParse(localStorage.getItem(deviceScopedKey('expanded_folders')), [])),
+  unreadSessions: new Set(safeParse(localStorage.getItem(deviceScopedKey('unread')), [])),
+  markedUnreadSessions: new Set(safeParse(localStorage.getItem(deviceScopedKey('marked_unread')), [])),
+  pinnedSessions: new Set(safeParse(localStorage.getItem(deviceScopedKey('pinned')), [])),
   foldersWithRules: new Set(),
-  pinnedFolders: new Set(safeParse(localStorage.getItem(key('pinned_folders')), [])),
+  pinnedFolders: new Set(safeParse(localStorage.getItem(deviceScopedKey('pinned_folders')), [])),
   attentionSessions: new Set(),
   /** Tracks sessions whose askPermission has been answered by the user.
    *  Prevents re-creating interactive permission prompts on session switch-back
@@ -309,11 +315,11 @@ export default {
   sessionAgentMap: {},
 
   // Per-session input drafts: sessionId -> { text, attachments }
-  sessionInputDrafts: safeParse(localStorage.getItem(key('input_drafts')), {}),
+  sessionInputDrafts: safeParse(localStorage.getItem(getLsDraftsKey()), {}),
 
   // Input (view-level state lives on ChatView; only global input state here)
   thinkingMode: null,
-  inputHistory: safeParse(localStorage.getItem(key('input_history')), []),
+  inputHistory: safeParse(localStorage.getItem(getLsHistoryKey()), []),
   pendingDeleteId: null,
 
 
@@ -386,7 +392,7 @@ export default {
   // Per-session model info: sessionId -> { model, contextWindow, inputTokens }
   // (pipeline kept after the 2026-10-23 usage-ring display removal — popup
   // model badges still consume `.model`.)
-  sessionModelInfo: safeParse(localStorage.getItem(key('model_info')), {}),
+  sessionModelInfo: safeParse(localStorage.getItem(getLsModelInfoKey()), {}),
   updateBypassToggle: null,
   updateSafetyToggle: null,
 
@@ -440,6 +446,27 @@ export default {
     return true;
   },
 };
+
+export default state;
+
+onDeviceSwitch(() => {
+  state.activeSessionId = null;
+  state.activeFolderId = null;
+  state.sessions = [];
+  state.folders = [];
+  state.agentsData = [];
+  state.rootDisplayName = null;
+  state.rootAgentFileName = null;
+  state.rootAgentFileNamed = null;
+  state.sessionModelInfo = safeParse(localStorage.getItem(getLsModelInfoKey()), {});
+  state.sessionInputDrafts = safeParse(localStorage.getItem(getLsDraftsKey()), {});
+  state.inputHistory = safeParse(localStorage.getItem(getLsHistoryKey()), []);
+  state.expandedFolders = new Set(safeParse(localStorage.getItem(deviceScopedKey('expanded_folders')), []));
+  state.unreadSessions = new Set(safeParse(localStorage.getItem(deviceScopedKey('unread')), []));
+  state.markedUnreadSessions = new Set(safeParse(localStorage.getItem(deviceScopedKey('marked_unread')), []));
+  state.pinnedSessions = new Set(safeParse(localStorage.getItem(deviceScopedKey('pinned')), []));
+  state.pinnedFolders = new Set(safeParse(localStorage.getItem(deviceScopedKey('pinned_folders')), []));
+});
 
 /**
  * 跨面 UI 桥接槽（由各面模块在初始化时注入，避免静态循环依赖）。
