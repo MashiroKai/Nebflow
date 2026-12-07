@@ -680,6 +680,19 @@ object SearchProviderResolver:
     else if code >= 500 then s"standalone search API server error (HTTP $code)"
     else s"standalone search API error (HTTP $code): ${body.take(200)}"
 
+  private[llm] def parseJsonUnwrappingString(raw: String, maxUnwraps: Int = 2): Option[Json] =
+    def loop(j: Json, remaining: Int): Json =
+      if remaining <= 0 then j
+      else
+        j.asString match
+          case Some(inner) =>
+            val t = inner.trim
+            if t.startsWith("{") || t.startsWith("[") || t.startsWith("\"") then
+              io.circe.parser.parse(t).toOption.map(loop(_, remaining - 1)).getOrElse(j)
+            else j
+          case None => j
+    io.circe.parser.parse(raw).toOption.map(loop(_, maxUnwraps))
+
   /**
    * Parse the standalone API's structured result envelope:
    * - zhipu `search_result[]`: title/content/link
@@ -687,9 +700,7 @@ object SearchProviderResolver:
    * URL-less entries are dropped — a source-less entry cannot be cited.
    */
   private[llm] def parseStandaloneResults(body: String): Option[List[(String, String, String)]] =
-    io.circe.parser
-      .parse(body)
-      .toOption
+    parseJsonUnwrappingString(body)
       .flatMap { json =>
         val h = json.hcursor
         val standardArr = h
@@ -837,12 +848,39 @@ object SearchProviderResolver:
         else if combined.isEmpty then Left("MCP tool returned empty content")
         else Right(combined)
 
+  private[llm] def selectMcpToolName(
+      availableTools: List[String],
+      preferredNames: Seq[String],
+      matchKeywords: Seq[String] = Nil
+  ): Option[String] =
+    val nonEmpty = availableTools.map(_.trim).filter(_.nonEmpty)
+    if nonEmpty.isEmpty then None
+    else
+      def norm(s: String): String = s.toLowerCase.replace("_", "").replace("-", "")
+      preferredNames.collectFirst(Function.unlift(p => nonEmpty.find(_ == p)))
+        .orElse {
+          val byNorm = nonEmpty.map(t => norm(t) -> t).toMap
+          preferredNames.collectFirst(Function.unlift(p => byNorm.get(norm(p))))
+        }
+        .orElse {
+          val normKw = matchKeywords.map(norm).filter(_.nonEmpty)
+          if normKw.isEmpty then None
+          else nonEmpty.find(t => normKw.exists(kw => norm(t).contains(kw)))
+        }
+        .orElse(if nonEmpty.size == 1 then nonEmpty.headOption else None)
+
+  private def isMcpToolNotFoundError(err: String): Boolean =
+    val lower = err.toLowerCase
+    lower.contains("tool not found") || lower.contains("unknown tool") || lower.contains("method not found")
+
   private[llm] def executeMcpToolCall(
       endpointUrl: String,
       apiKey: String,
       toolName: String,
       arguments: Json,
-      timeoutMs: Int
+      timeoutMs: Int,
+      fallbackToolNames: Seq[String] = Nil,
+      matchKeywords: Seq[String] = Nil
   ): Either[String, String] =
     try
       val backend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
@@ -854,6 +892,44 @@ object SearchProviderResolver:
           .header("Authorization", s"Bearer $apiKey")
         val req1 = sessionId.fold(req0)(sid => req0.header("Mcp-Session-Id", sid))
         req1.body(payload.noSpaces).readTimeout(timeoutMs.millis).response(asStringAlways).send(backend)
+
+      def invokeTool(name: String, sid: Option[String], rpcId: Int): Either[String, String] =
+        val callPayload = Json.obj(
+          "jsonrpc" -> "2.0".asJson,
+          "id" -> rpcId.asJson,
+          "method" -> "tools/call".asJson,
+          "params" -> Json.obj(
+            "name" -> name.asJson,
+            "arguments" -> arguments
+          )
+        )
+        val callResp = sendRpc(callPayload, sid)
+        if !callResp.code.isSuccess then
+          Left(classifyStandaloneError(callResp.code.code, callResp.body, timeout = false))
+        else
+          parseMcpJsonRpcPayload(callResp.body) match
+            case Some(json) => extractMcpResultText(json)
+            case None => Left(s"MCP tool call returned unparseable body: ${callResp.body.take(200)}")
+
+      def discoverTools(sid: Option[String]): Either[String, List[String]] =
+        val listPayload = Json.obj(
+          "jsonrpc" -> "2.0".asJson,
+          "id" -> 3.asJson,
+          "method" -> "tools/list".asJson,
+          "params" -> Json.obj()
+        )
+        val listResp = sendRpc(listPayload, sid)
+        if !listResp.code.isSuccess then
+          Left(classifyStandaloneError(listResp.code.code, listResp.body, timeout = false))
+        else
+          parseMcpJsonRpcPayload(listResp.body) match
+            case None => Left(s"MCP tools/list returned unparseable body: ${listResp.body.take(200)}")
+            case Some(json) =>
+              checkMcpEnvelopeError(json) match
+                case Some(err) => Left(err)
+                case None =>
+                  val tools = json.hcursor.downField("result").downField("tools").as[List[Json]].toOption.getOrElse(Nil)
+                  Right(tools.flatMap(_.hcursor.downField("name").as[String].toOption.map(_.trim).filter(_.nonEmpty)))
 
       val initPayload = Json.obj(
         "jsonrpc" -> "2.0".asJson,
@@ -874,22 +950,19 @@ object SearchProviderResolver:
           case Some(err) => Left(err)
           case None =>
             val sid = initResp.header("Mcp-Session-Id").orElse(initResp.header("mcp-session-id")).map(_.trim).filter(_.nonEmpty)
-            val callPayload = Json.obj(
-              "jsonrpc" -> "2.0".asJson,
-              "id" -> 2.asJson,
-              "method" -> "tools/call".asJson,
-              "params" -> Json.obj(
-                "name" -> toolName.asJson,
-                "arguments" -> arguments
-              )
-            )
-            val callResp = sendRpc(callPayload, sid)
-            if !callResp.code.isSuccess then
-              Left(classifyStandaloneError(callResp.code.code, callResp.body, timeout = false))
-            else
-              parseMcpJsonRpcPayload(callResp.body) match
-                case Some(json) => extractMcpResultText(json)
-                case None => Left(s"MCP tool call returned unparseable body: ${callResp.body.take(200)}")
+            invokeTool(toolName, sid, rpcId = 2) match
+              case Right(ok) => Right(ok)
+              case Left(err) if isMcpToolNotFoundError(err) =>
+                discoverTools(sid) match
+                  case Left(_) => Left(err)
+                  case Right(discovered) =>
+                    selectMcpToolName(discovered, toolName +: fallbackToolNames, matchKeywords) match
+                      case Some(resolved) if resolved != toolName =>
+                        invokeTool(resolved, sid, rpcId = 4)
+                      case _ =>
+                        val avail = if discovered.isEmpty then "none" else discovered.mkString(", ")
+                        Left(s"$err (available MCP tools: $avail)")
+              case Left(err) => Left(err)
     catch
       case e: Exception =>
         val raw = Option(e.getMessage).getOrElse(e.getClass.getSimpleName)
@@ -909,9 +982,11 @@ object SearchProviderResolver:
         executeMcpToolCall(
           cfg.baseUrl,
           cfg.apiKey,
-          "webSearchPrime",
+          "web_search_prime",
           standaloneRequestBody(query, cfg.engine, cfg.kind),
-          StandaloneSearchConfig.TimeoutMs
+          StandaloneSearchConfig.TimeoutMs,
+          fallbackToolNames = Seq("webSearchPrime"),
+          matchKeywords = Seq("search")
         ).flatMap { text =>
           parseStandaloneResults(text) match
             case Some(entries) if entries.nonEmpty =>
@@ -987,7 +1062,7 @@ object SearchProviderResolver:
     val trimmed = body.trim
     if trimmed.isEmpty then None
     else
-      io.circe.parser.parse(trimmed).toOption match
+      parseJsonUnwrappingString(trimmed) match
         case Some(json) =>
           val h = json.hcursor
           val zhipuReader = h.downField("reader_result").downField("content").as[String].toOption
@@ -995,6 +1070,15 @@ object SearchProviderResolver:
             .filter(_.nonEmpty)
             .map { content =>
               val title = h.downField("reader_result").downField("title").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+              title match
+                case Some(t) if !content.startsWith(s"# $t") => s"# $t\n\n$content"
+                case _ => content
+            }
+          val topContentWithTitle = h.downField("content").as[String].toOption
+            .map(_.trim)
+            .filter(_.nonEmpty)
+            .map { content =>
+              val title = h.downField("title").as[String].toOption.map(_.trim).filter(_.nonEmpty)
               title match
                 case Some(t) if !content.startsWith(s"# $t") => s"# $t\n\n$content"
                 case _ => content
@@ -1018,7 +1102,7 @@ object SearchProviderResolver:
           }
           zhipuReader
             .orElse(h.downField("markdown").as[String].toOption.map(_.trim).filter(_.nonEmpty))
-            .orElse(h.downField("content").as[String].toOption.map(_.trim).filter(_.nonEmpty))
+            .orElse(topContentWithTitle)
             .orElse(h.downField("text").as[String].toOption.map(_.trim).filter(_.nonEmpty))
             .orElse(h.downField("result").as[String].toOption.map(_.trim).filter(_.nonEmpty))
             .orElse(h.downField("data").downField("content").as[String].toOption.map(_.trim).filter(_.nonEmpty))
@@ -1042,7 +1126,9 @@ object SearchProviderResolver:
           cfg.apiKey,
           "webReader",
           standaloneFetchRequestBody(url, cfg.kind),
-          StandaloneSearchConfig.FetchTimeoutMs
+          StandaloneSearchConfig.FetchTimeoutMs,
+          fallbackToolNames = Seq("web_reader"),
+          matchKeywords = Seq("reader", "fetch")
         ).flatMap { text =>
           parseStandaloneFetchContent(text) match
             case Some(content) =>

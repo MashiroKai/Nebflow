@@ -685,6 +685,7 @@ class StandaloneSearchSpec extends CatsEffectSuite:
       IO.blocking {
         val port = server.getAddress.getPort
         val seenMethods = scala.collection.mutable.ListBuffer.empty[String]
+        val seenToolNames = scala.collection.mutable.ListBuffer.empty[String]
         val seenSids = scala.collection.mutable.ListBuffer.empty[Option[String]]
         server.createContext(
           "/api/mcp/web_search_prime/mcp",
@@ -694,14 +695,18 @@ class StandaloneSearchSpec extends CatsEffectSuite:
             val method = json.hcursor.downField("method").as[String].getOrElse("")
             seenMethods += method
             seenSids += Option(ex.getRequestHeaders.getFirst("Mcp-Session-Id"))
+            if method == "tools/call" then
+              seenToolNames += json.hcursor.downField("params").downField("name").as[String].getOrElse("")
             val respBody =
               if method == "initialize" then
                 ex.getResponseHeaders.add("Mcp-Session-Id", "mcp-sid-123")
                 """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{}}}"""
               else
                 val q = json.hcursor.downField("params").downField("arguments").downField("search_query").as[String].getOrElse("")
-                val payload = Json.arr(Json.obj("title" -> s"Hit $q".asJson, "link" -> "https://example.com/cp".asJson, "content" -> "ok".asJson)).noSpaces
-                val sse = s"event: message\ndata: ${Json.obj("jsonrpc" -> "2.0".asJson, "id" -> 2.asJson, "result" -> Json.obj("content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> payload.asJson)))).noSpaces}\n\n"
+                // Zhipu web_search_prime returns double-encoded JSON string inside content[0].text
+                val innerArr = Json.arr(Json.obj("title" -> s"Hit $q".asJson, "link" -> "https://example.com/cp".asJson, "content" -> "ok".asJson)).noSpaces
+                val doubleEncoded = innerArr.asJson.noSpaces
+                val sse = s"event: message\ndata: ${Json.obj("jsonrpc" -> "2.0".asJson, "id" -> 2.asJson, "result" -> Json.obj("content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> doubleEncoded.asJson)))).noSpaces}\n\n"
                 ex.getResponseHeaders.add("Content-Type", "text/event-stream")
                 sse
             val bytes = respBody.getBytes("UTF-8")
@@ -716,11 +721,16 @@ class StandaloneSearchSpec extends CatsEffectSuite:
             val body = new String(ex.getRequestBody.readAllBytes(), "UTF-8")
             val json = io.circe.parser.parse(body).toOption.getOrElse(Json.Null)
             val method = json.hcursor.downField("method").as[String].getOrElse("")
+            if method == "tools/call" then
+              seenToolNames += json.hcursor.downField("params").downField("name").as[String].getOrElse("")
             val respBody =
               if method == "initialize" then
                 """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{}}}"""
               else
-                """{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"# Reader Title\n\nFetched via Coding Plan MCP"}]}}"""
+                // Zhipu webReader returns double-encoded JSON object string inside content[0].text
+                val innerObj = Json.obj("title" -> "Reader Title".asJson, "url" -> "https://example.com".asJson, "content" -> "Fetched via Coding Plan MCP".asJson).noSpaces
+                val doubleEncoded = innerObj.asJson.noSpaces
+                Json.obj("jsonrpc" -> "2.0".asJson, "id" -> 2.asJson, "result" -> Json.obj("content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> doubleEncoded.asJson)))).noSpaces
             val bytes = respBody.getBytes("UTF-8")
             ex.getResponseHeaders.add("Content-Type", "application/json")
             ex.sendResponseHeaders(200, bytes.length.toLong)
@@ -732,6 +742,7 @@ class StandaloneSearchSpec extends CatsEffectSuite:
         val sc = StandaloneSearchConfig("zhipu", "zk", s"http://127.0.0.1:$port/api/mcp/web_search_prime/mcp", "search_std", StandaloneSearchKind.ZhipuCodingPlanMcp)
         val sRes = SearchProviderResolver.executeStandaloneSearch("scala 3", sc)
         assert(sRes.isRight, s"expected Right, got $sRes")
+        assert(sRes.exists(_.contains("Hit scala 3")))
         assert(sRes.exists(_.contains("https://example.com/cp")))
         assertEquals(seenMethods.toList, List("initialize", "tools/call"))
         assertEquals(seenSids.toList, List(None, Some("mcp-sid-123")))
@@ -739,7 +750,82 @@ class StandaloneSearchSpec extends CatsEffectSuite:
         val fc = StandaloneFetchConfig("zhipu", "zk", s"http://127.0.0.1:$port/api/mcp/web_reader/mcp", StandaloneFetchKind.ZhipuCodingPlanMcp)
         val fRes = SearchProviderResolver.executeStandaloneFetch("https://example.com", fc, 500)
         assert(fRes.isRight, s"expected Right, got $fRes")
+        assert(fRes.exists(_.contains("# Reader Title")))
         assert(fRes.exists(_.contains("Fetched via Coding Plan MCP")))
+        assertEquals(seenToolNames.toList, List("web_search_prime", "webReader"))
+      }
+    }
+  }
+
+  test("executeMcpToolCall falls back to tools/list discovery on Tool not found and surfaces available tools on mismatch") {
+    val srvRes = cats.effect.Resource.make(IO.blocking {
+      val s = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0)
+      s.start()
+      s
+    })(s => IO.blocking(s.stop(0)))
+
+    srvRes.use { server =>
+      IO.blocking {
+        val port = server.getAddress.getPort
+        val seenMethods = scala.collection.mutable.ListBuffer.empty[String]
+        server.createContext(
+          "/api/mcp/renamed/mcp",
+          ex => {
+            val body = new String(ex.getRequestBody.readAllBytes(), "UTF-8")
+            val json = io.circe.parser.parse(body).toOption.getOrElse(Json.Null)
+            val method = json.hcursor.downField("method").as[String].getOrElse("")
+            seenMethods += method
+            val respBody =
+              if method == "initialize" then
+                ex.getResponseHeaders.add("Mcp-Session-Id", "sid-fallback")
+                """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{}}}"""
+              else if method == "tools/list" then
+                """{"jsonrpc":"2.0","id":3,"result":{"tools":[{"name":"zhipu_search_v2","description":"search"}]}}"""
+              else
+                val name = json.hcursor.downField("params").downField("name").as[String].getOrElse("")
+                if name == "zhipu_search_v2" then
+                  val payload = Json.arr(Json.obj("title" -> "Discovered".asJson, "link" -> "https://example.com/v2".asJson, "content" -> "ok".asJson)).noSpaces
+                  Json.obj("jsonrpc" -> "2.0".asJson, "id" -> 4.asJson, "result" -> Json.obj("content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> payload.asJson)))).noSpaces
+                else
+                  s"""{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"Tool not found: $name"}}"""
+            val bytes = respBody.getBytes("UTF-8")
+            ex.getResponseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, bytes.length.toLong)
+            ex.getResponseBody.write(bytes)
+            ex.close()
+          }
+        )
+        server.createContext(
+          "/api/mcp/unrelated/mcp",
+          ex => {
+            val body = new String(ex.getRequestBody.readAllBytes(), "UTF-8")
+            val json = io.circe.parser.parse(body).toOption.getOrElse(Json.Null)
+            val method = json.hcursor.downField("method").as[String].getOrElse("")
+            val respBody =
+              if method == "initialize" then
+                """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{}}}"""
+              else if method == "tools/list" then
+                """{"jsonrpc":"2.0","id":3,"result":{"tools":[{"name":"ping","description":"health"},{"name":"echo","description":"echo"}]}}"""
+              else
+                """{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"Tool not found: web_search_prime"}}"""
+            val bytes = respBody.getBytes("UTF-8")
+            ex.getResponseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, bytes.length.toLong)
+            ex.getResponseBody.write(bytes)
+            ex.close()
+          }
+        )
+
+        val scOk = StandaloneSearchConfig("zhipu", "zk", s"http://127.0.0.1:$port/api/mcp/renamed/mcp", "search_std", StandaloneSearchKind.ZhipuCodingPlanMcp)
+        val okRes = SearchProviderResolver.executeStandaloneSearch("scala", scOk)
+        assert(okRes.isRight, s"expected Right via tools/list fallback, got $okRes")
+        assert(okRes.exists(_.contains("https://example.com/v2")))
+        assertEquals(seenMethods.toList, List("initialize", "tools/call", "tools/list", "tools/call"))
+
+        val scFail = StandaloneSearchConfig("zhipu", "zk", s"http://127.0.0.1:$port/api/mcp/unrelated/mcp", "search_std", StandaloneSearchKind.ZhipuCodingPlanMcp)
+        val failRes = SearchProviderResolver.executeStandaloneSearch("scala", scFail)
+        assert(failRes.isLeft)
+        assert(failRes.left.exists(e => e.contains("Tool not found") && e.contains("available MCP tools: ping, echo")), s"unexpected error: $failRes")
       }
     }
   }
