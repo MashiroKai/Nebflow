@@ -28,6 +28,7 @@ import { statusIcon } from './utils.js'; // escapeHtml = 本文件既有本地�
 import { addNotification } from './notificationBanner.js';
 import { createIconsIn } from './utils.js';
 import { jumpToAsk } from './askPending.js'; // 待办分家批：ask- 镜像行跳转提问卡
+import { createPlusIcon } from './components/createFab.js';
 // 认知二期产品批②角标可行动判据（P6）：本面板注册「待销账待办」计数提供者；
 // 提醒徽标只报可行动量（待办 + 已超时定时任务），未来时间任务不上徽标。
 import { registerActionableProvider, notifyActionableChanged } from './actionable.js';
@@ -1502,10 +1503,10 @@ function ensureMobileChrome(panel) {
 
   const fab = document.createElement('button');
   fab.type = 'button';
-  fab.className = 'g2-fab reminder-fab-add';
+  fab.className = 'stand-fab g2-fab reminder-fab-add';
   fab.title = t('task.sheetTitle');
   fab.setAttribute('aria-label', t('task.sheetTitle'));
-  fab.appendChild(lucideIconEl('plus'));
+  fab.appendChild(createPlusIcon());
   fab.addEventListener('click', (e) => {
     e.stopPropagation();
     if (isCreating) saveInlineTask();

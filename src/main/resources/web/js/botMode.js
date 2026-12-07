@@ -7,6 +7,7 @@ import { EVENTS, emit } from './events.js';
 // 发布隐藏开关（bot-release-hide 批）：封存判据唯一真源，本文件只读不另立（见
 // featureFlags.js:botEnabled）。封存时 **入口不挂**、渲染腿整支不动（零删除）。
 import { botEnabled } from './featureFlags.js';
+import { createPlusIcon } from './components/createFab.js';
 
 let botReturnBound = false;
 let botFabConfigBound = false;
@@ -1103,34 +1104,10 @@ export async function createTempSession() {
   return meta;
 }
 
-function createPlusSvg() {
-  const svgNS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(svgNS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '20');
-  svg.setAttribute('height', '20');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  const l1 = document.createElementNS(svgNS, 'line');
-  l1.setAttribute('x1', '12'); l1.setAttribute('y1', '5');
-  l1.setAttribute('x2', '12'); l1.setAttribute('y2', '19');
-  const l2 = document.createElementNS(svgNS, 'line');
-  l2.setAttribute('x1', '5'); l2.setAttribute('y1', '12');
-  l2.setAttribute('x2', '19'); l2.setAttribute('y2', '12');
-  svg.append(l1, l2);
-  return svg;
-}
-
 function createDashedBubbleSvg() {
   const svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '22');
-  svg.setAttribute('height', '22');
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
   svg.setAttribute('stroke-width', '2.1');
@@ -1165,7 +1142,7 @@ function mountPanelFab({ panelId, fabKey, label, items = null, onClick = null, i
     : 'canvas-button stand-fab g2-fab ask-fab-base bot-fab-btn';
   btn.title = label;
   btn.setAttribute('aria-label', label);
-  btn.appendChild(iconType === 'bubble' ? createDashedBubbleSvg() : createPlusSvg());
+  btn.appendChild(iconType === 'bubble' ? createDashedBubbleSvg() : createPlusIcon());
 
   if (Array.isArray(items) && items.length > 0) {
     const menu = document.createElement('div');

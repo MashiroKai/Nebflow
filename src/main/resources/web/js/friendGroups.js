@@ -37,6 +37,7 @@ import { bindImeGuard, isImeComposing } from './imeGuard.js';
 // 唯一入口 = avatarRender.js（本模块只消费，不复制池/判定）。
 import { avatarNodeFor, attachAvatarFallback } from './avatarRender.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
+import { createPlusIcon } from './components/createFab.js';
 
 // ── 九项裁定常量（唯一落点）────────────────────────────────
 // 成员上限 50（O①，root 裁定 ④「成员上限 50」）：权威闸在服务端；客户端只在
@@ -465,9 +466,9 @@ export function openCreateGroupDialog() {
   // 类面与返回钮同一族：`.g2-fab`（悬浮圆钮基准 + 四态 + 焦点环单源）+ `.nf-glass`
   // （毛玻璃唯一工具类）+ `.fm-pick-fab`（本面落位：与 Canvas 右下悬浮圆钮同档的
   // 尺寸/离边距/命中盒，见 friends.css 同名块）。**不许自造第二种圆钮**。
-  const fab = el('button', 'g2-fab nf-glass fm-pick-fab');
+  const fab = el('button', 'stand-fab g2-fab nf-glass fm-pick-fab');
   fab.type = 'button';
-  fab.appendChild(lucideStub('plus'));   // 同 R5：图标占位节点，不走裸 innerHTML
+  fab.appendChild(createPlusIcon());
   fab.title = t('contacts.createGroupSubmit');
   fab.setAttribute('aria-label', t('contacts.createGroupSubmit'));
 

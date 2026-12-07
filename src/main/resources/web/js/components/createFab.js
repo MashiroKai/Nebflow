@@ -5,10 +5,15 @@
 // 属性，零视觉变化）。
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-/** 加号图标（描边十字）：node 形式，不再拼字符串。 @returns {SVGElement} */
-function plusIcon() {
+/** 唯一标准加号 SVG 图标源（全站所有 `+` FAB 共用；尺寸由 `.stand-fab svg` 单源控制）。 @returns {SVGElement} */
+export function createPlusIcon() {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('focusable', 'false');
   const path = document.createElementNS(SVG_NS, 'path');
@@ -24,7 +29,7 @@ export function createFab({ label, onClick, className = '' }) {
   button.className = `stand-fab g2-fab todo-create-fab ${className}`.trim();
   button.setAttribute('aria-label', label);
   button.title = label;
-  button.appendChild(plusIcon());
+  button.appendChild(createPlusIcon());
   button.addEventListener('click', onClick);
   return button;
 }

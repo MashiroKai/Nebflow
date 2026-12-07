@@ -3750,10 +3750,6 @@ body.mobile-layer .fm-pick-fab {
   height: var(--mtap-lg, 48px);
   right: var(--ds-space-4);
 }
-body.mobile-layer .fm-pick-fab svg {
-  width: var(--micon-sm, 20px);
-  height: var(--micon-sm, 20px);
-}
 body.mobile-layer .fm-pick-modal .fm-pick-body {
   padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
   padding-bottom: calc(var(--ask-fab-bottom, 24px) + var(--mtap-lg, 48px) + var(--ds-space-3));
@@ -5061,11 +5057,6 @@ body.mobile-layer .proj-flowmap-fab {
    桌面零命中（规则挂 body.mobile-layer）。 */
 body.mobile-layer .proj-create-fab {
   bottom: var(--mobile-dock-clearance);
-}
-body.mobile-layer .proj-create-fab svg,
-body.mobile-layer .proj-flowmap-fab svg {
-  width: var(--micon);
-  height: var(--micon);
 }
 
 /* ── 搜索面：类型行 tabs（44×31）与「重试」小键（50×27）───────────────── */

@@ -1236,9 +1236,7 @@ button.tfl-row-title:focus-visible { outline: var(--nf-focus-ring-w) solid var(-
   color: var(--color-text);
   cursor: pointer;
 }
-/* C 批：图标占比单源 = 直径 45%（手机腿由 body.mobile-layer .g2-fab svg
-   （--band-icon，同为 45%）接管，双档同比例）。 */
-.tfl-fab-add svg { width: calc(var(--tfl-fab-size) * 0.45); height: calc(var(--tfl-fab-size) * 0.45); }
+/* C 批：图标尺寸收归 .stand-fab svg（css/glass.css 单源）。 */
 .tfl-fab-add[hidden] { display: none; }
 
 /* ── 行尾删除钮（作者令 2026-11-04 ④「删除」）────────────────────────────
