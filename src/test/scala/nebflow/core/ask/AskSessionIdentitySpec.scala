@@ -129,6 +129,20 @@ final class AskSessionIdentitySpec extends munit.FunSuite:
     assertEquals(rebound.id, legacyId, clue("bind 复用旧绑定"))
   }
 
+  test("远端 Ask binding 以 canonical pointer 持久化并可重启恢复，仍兼容旧字段") {
+    val root = tempRoot()
+    val registry = new AskSessionRegistry(root)
+    val bound = registry.bind("/vault/docs/guide.md", "guide.md", device = Some("peer-a")).unsafeRunSync()
+    val persisted = io.circe.parser.parse(os.read(root / "ask" / "index.json")).toOption.get
+    val entry = persisted.hcursor.downField("bindings").downArray
+    assertEquals(entry.downField("pointer").downField("device").as[String].toOption, Some("peer-a"))
+    assertEquals(entry.downField("pointer").downField("path").as[String].toOption, Some("/vault/docs/guide.md"))
+
+    val restored = new AskSessionRegistry(root).byId(bound.id).unsafeRunSync().get
+    assertEquals(restored.pointer, Some("peer-a" -> "/vault/docs/guide.md"))
+    assertEquals(restored.file, "/vault/docs/guide.md")
+  }
+
   test("K7 规范 id 已被真绑定时别名表不建（不遮蔽真绑定）") {
     val root = tempRoot()
     // 盘上两条（改前历史混合形态）：真绑定（规范拼写、规范 id）+ 同文件的旧 id

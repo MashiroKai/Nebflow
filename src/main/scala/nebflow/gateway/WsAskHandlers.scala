@@ -199,10 +199,12 @@ private[gateway] object WsAskHandlers:
   ): IO[Unit] =
     import ctx.*
     val raw = WsDispatch.parsedJson(text)
-    val absPath = raw.hcursor
+    val requestedPath = raw.hcursor
       .downField("file")
       .downField("absPath")
       .as[String]
+      .toOption
+      .orElse(raw.hcursor.downField("file").downField("path").as[String].toOption)
       .getOrElse(
         raw.hcursor.downField("absPath").as[String].getOrElse("")
       )
@@ -215,9 +217,11 @@ private[gateway] object WsAskHandlers:
       )
     val mainSessionId = raw.hcursor.downField("mainSessionId").as[String].getOrElse("")
     val device = raw.hcursor
+      .downField("file")
       .downField("device")
       .as[String]
       .toOption
+      .orElse(raw.hcursor.downField("device").as[String].toOption)
       .map(_.trim)
       .filter(d => d.nonEmpty && !d.equalsIgnoreCase("local"))
     // ── 分支管理问答批（gitviz，2026-11-19 第二轮）──────────────────────────
@@ -289,12 +293,12 @@ private[gateway] object WsAskHandlers:
                 end for
             }
       end if
-    else if absPath.trim.isEmpty then openError("", "askOpen: file.absPath is required")
+    else if requestedPath.trim.isEmpty then openError("", "askOpen: file path is required")
     else
       AskGatewayServices.instance match
         case None => openError("", "ask mode unavailable on this instance")
         case Some(svc) =>
-          val canonical = ctx.expandTilde(absPath.trim)
+          val canonical = if device.nonEmpty then requestedPath.trim else ctx.expandTilde(requestedPath.trim)
           // 可问面硬闸（设计稿 §2；调研稿 §7-A2；批⑩ 2026-10-31 扩列电子书
           // epub/mobi/azw3）：canonicalize 之后、bind 之前拒非白名单——既有
           // askError 通道，绑定表零写入（仅闸新问题：存量绑定不清理，自然
@@ -322,8 +326,14 @@ private[gateway] object WsAskHandlers:
                   Json.obj(
                     "type" -> "askState".asJson,
                     "sessionId" -> sid.asJson,
-                    "sessionKey" -> AskSessions.displayKey(AskSessions.canonicalOrSelf(canonical)).asJson,
+                    "sessionKey" -> AskSessions
+                      .displayKey(if device.nonEmpty then canonical else AskSessions.canonicalOrSelf(canonical))
+                      .asJson,
                     "file" -> freshBinding.file.asJson,
+                    "device" -> freshBinding.device.asJson,
+                    "pointer" -> freshBinding.pointer.map { case (pointerDevice, pointerPath) =>
+                      Json.obj("device" -> pointerDevice.asJson, "path" -> pointerPath.asJson)
+                    }.asJson,
                     "fileName" -> freshBinding.fileName.asJson,
                     "projectName" -> projRes.projectName.asJson,
                     "boundBots" -> projRes.boundBots.map { b =>

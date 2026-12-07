@@ -344,7 +344,7 @@ export function mountModelRulesSection(host, footer) {
     positionAsk();
     requestAnimationFrame(positionAsk);
     const wrap = /** @type {HTMLElement} */ (host.querySelector('.mr-source-wrap'));
-    void markdownViewer.render(wrap, { content: saved, absPath: '', anchor: null, fileName: 'model-rules.dsl', readOnly: true, lang: 'model-rules', ruleGraph: diagram })
+    void markdownViewer.render(wrap, { content: saved, absPath: '', anchor: null, fileName: 'model-rules.dsl', readOnly: true, remoteSaveDisabled: false, lang: 'model-rules', ruleGraph: diagram })
       .catch((err) => { if (!disposed && generation === editorGeneration) wrap.textContent = String(err); });
     bind();
   };

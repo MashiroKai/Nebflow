@@ -17,7 +17,7 @@ import { observeBottomClearance } from './viewers/shared.js';
 // 进度占位撤除单点（card-visible-reconcile 批 2026-11-21）：renderFile 是全体
 // viewer 的唯一渲染入口 ⇒ 占位解除挂在这里（叶子模块，无环：progressPane 只
 // import i18n）。
-import { dismissProgressPane } from './progressPane.js';
+import { dismissProgressPane, renderProgressPane, renderProgressFailure } from './progressPane.js';
 import codeViewer, { jsonViewer, csvViewer } from './viewers/monaco.js';
 import markdownViewer from './viewers/markdown.js';
 import textReaderViewer from './viewers/textReader.js';
@@ -189,12 +189,58 @@ export async function renderFile(pane, ctx) {
   // （epub/txt/md 共内核）。判据 = itemType 回落 'code' + .txt 扩展名——
   // 注册表（服务端 FileTypeRegistry）不动，单点分流在此（stream 腿优先，
   // 大文本仍走 largeText 分块读取视图）。
-  const ext = String(ctx.fileName || ctx.absPath || '').split('.').pop().toLowerCase();
+  const ext = String(ctx.fileName || ctx.remotePath || ctx.absPath || '').split('.').pop().toLowerCase();
+  const resolvedType = ctx.itemType || itemTypeForFileName(ctx.fileName || ctx.remotePath || ctx.absPath || '') || 'code';
   const viewer = (stream && stream.kind === 'text')
     ? largeTextViewer
-    : (ext === 'txt' && ctx.itemType === 'code')
+    : (ext === 'txt' && resolvedType === 'code')
       ? textReaderViewer
-      : (registry.get(ctx.itemType) || registry.get('code'));
+      : (registry.get(resolvedType) || registry.get('code'));
+  // Remote viewers share the canonical pointer byte route. Text viewers consume
+  // decoded text; binary viewers receive an in-memory Blob URL (never a pickup).
+  const remotePointer = ctx.pointer || ((ctx.device && ctx.remotePath) ? { device: ctx.device, path: ctx.remotePath } : null);
+  const needsRemoteFetch = !!(
+    remotePointer
+    && !ctx.objectUrl
+    && !(/** @type {any} */ (ctx)._remotePointerFetched)
+    && (ctx.content == null || ctx.content === '')
+    && !(stream && stream.kind === 'text')
+  );
+  if (needsRemoteFetch) {
+    renderProgressPane(pane, t('canvas.loadingFile'));
+    try {
+      const { readRemotePointer } = await import('./remotePointer.js');
+      const fetched = await readRemotePointer(remotePointer);
+      const remoteCtx = /** @type {any} */ ({
+        ...ctx,
+        itemType: resolvedType,
+        pointer: fetched.pointer,
+        readOnly: true,
+        remoteSaveDisabled: true,
+        _remotePointerFetched: true,
+      });
+      if (viewer && !viewer.binary) {
+        remoteCtx.content = await fetched.blob.text();
+        remoteCtx.objectUrl = undefined;
+        try { URL.revokeObjectURL(fetched.url); } catch { /* ignore */ }
+      } else {
+        remoteCtx.objectUrl = fetched.url;
+        const urls = /** @type {any} */ (pane)._remotePointerObjectUrls || new Set();
+        urls.add(fetched.url);
+        /** @type {any} */ (pane)._remotePointerObjectUrls = urls;
+      }
+      ctx = remoteCtx;
+    } catch (err) {
+      console.warn('Remote pointer fetch failed:', err);
+      renderProgressFailure(
+        pane,
+        err,
+        ctx.fileName || ctx.remotePath || '',
+        () => { void renderFile(pane, ctx); }
+      );
+      return;
+    }
+  }
   try {
     // 记账：本 viewer 声明了 dispose 才记（否则 pane 之外无残留，无事可做）。
     const withDispose = /** @type {any} */ (viewer);

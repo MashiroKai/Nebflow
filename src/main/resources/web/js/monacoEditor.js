@@ -241,6 +241,7 @@ export function releaseModelIfUnused(path) {
  * @returns {Promise<Object>} — editor handle with methods
  */
 export async function createEditor(container, opts) {
+  const isRemote = !!(opts.remoteSaveDisabled || (opts.device && opts.remotePath));
   const monaco = await loadMonaco();
 
   const language = getLanguage(opts.fileName);
@@ -273,7 +274,7 @@ export async function createEditor(container, opts) {
     renderWhitespace: 'selection',
     tabSize: 2,
     wordWrap: 'on',
-    readOnly: opts.readOnly || false,
+    readOnly: Boolean(opts.readOnly || isRemote),
     lineNumbers: 'on',
     glyphMargin: false,
     folding: true,
@@ -356,6 +357,7 @@ export async function createEditor(container, opts) {
 
   // ── Save handler ──
   async function save() {
+    if (isRemote) throw new Error('暂不支持在控制台编辑远端文件，请让 agent 改');
     const content = model.getValue();
     const sessionId = state.activeSessionId;
     // Over-cap frame ⇒ the server would drop it in silence (:1241). Refuse locally

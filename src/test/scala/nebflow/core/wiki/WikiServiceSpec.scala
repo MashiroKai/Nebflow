@@ -1,6 +1,7 @@
 package nebflow.core.wiki
 
 import cats.effect.IO
+import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.shared.PathUtil
 
@@ -75,10 +76,28 @@ class WikiServiceSpec extends CatsEffectSuite:
   private def long(json: io.circe.Json, field: String): Option[Long] =
     json.hcursor.downField(field).as[Long].toOption
 
+  test("remoteBytes rejects unsafe pointer paths before peer lookup or local access") {
+    val svc = new WikiService()
+    val unsafe =
+      List("", "/workspace/../secret", "/workspace/%2e%2e/secret", "/workspace\\\\secret", "/workspace/%00secret")
+    unsafe
+      .traverse(path => svc.remoteBytes("device-A", path))
+      .map { results =>
+        assert(results.forall(_.isLeft), s"unsafe pointers must fail closed: $results")
+        results.foreach(result => assert(result.left.toOption.exists(_.nonEmpty)))
+      }
+      .flatMap { _ =>
+        svc.remoteBytes("", "/workspace/a.png").map(result => assert(result.isLeft, "empty device must fail closed"))
+      }
+  }
+
   test("WS-1 merged view stays byte-compatible in shape and excludes sub-vault docs") {
     svc.graph().map { g =>
       val projects = g.hcursor.downField("projects").as[List[io.circe.Json]].getOrElse(Nil)
       assertEquals(projects.map(p => str(p, "name").get).sorted, List("alpha", "beta"))
+      val alphaNodes = g.hcursor.downField("nodes").as[List[io.circe.Json]].getOrElse(Nil)
+      val alphaDoc = alphaNodes.find(n => str(n, "rel").contains("a.md")).get
+      assertEquals(alphaDoc.hcursor.downField("pointer").focus, Some(io.circe.Json.Null))
       // beta has no vault → stub project (legacy face preserved)
       val beta = projects.find(p => str(p, "name").contains("beta")).get
       assertEquals(beta.hcursor.get[Boolean]("stub").toOption, Some(true))

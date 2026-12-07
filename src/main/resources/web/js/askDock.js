@@ -226,8 +226,8 @@ const ICONS = {
     ]),
 };
 
-/** @type {Map<string, {sid: string, absPath?: string, fileName: string, msgs: Array<{role: string, text: string}>, stateSent: boolean, bound?: boolean, openPromise?: Promise<boolean>|null, unread: boolean, busy?: boolean, askBufferedText?: string, lastFrameAt?: number, mailAddress?: string, turn?: object|null, handoff?: {ok: boolean, task: string, paths: Array<string>, reason: string, expected: string, summary: string, error: string}|null}>} */
-const sessions = new Map(); // key: absPath
+/** @type {Map<string, {sid: string, absPath?: string, device?: string, fileName: string, objectUrl?: string, msgs: Array<{role: string, text: string}>, stateSent: boolean, bound?: boolean, openPromise?: Promise<boolean>|null, unread: boolean, busy?: boolean, recoveryUnknown?: boolean, askBufferedText?: string, lastFrameAt?: number, mailAddress?: string, turn?: object|null, handoff?: {ok: boolean, task: string, paths: Array<string>, reason: string, expected: string, summary: string, error: string}|null}>} */
+const sessions = new Map(); // key: canonical local path or device+remote source path
 let el = null; // 组件内部节点引用 { fab, dock, col, colwrap, inputRow, resize, input, send, stop }（建一次，跨宿主迁移复用）
 let root = null; // 组件宿主元素 <nf-ask-dock>（迁移时搬它）
 let wired = false; // 元素级监听/观察器已绑（节点复用 ⇒ 只绑一次）
@@ -238,7 +238,8 @@ let wired = false; // 元素级监听/观察器已绑（节点复用 ⇒ 只绑�
 let askFace = null;
 /** @type {ReturnType<typeof createAskPanel>['dialog']|null} */
 let dlg = null;
-let currentFile = ''; // absPath of the active file entry ('' = 非文件卡)
+let currentFile = ''; // canonical local path or remote source path of active file
+let currentFileDevice = '';
 let inited = false;
 // 记事本批（2026-11-05）：当前草稿归属（absPath + 与 ask 同式的 sid）与落盘防抖拍。
 let notePath = '';
@@ -371,15 +372,17 @@ function ensureSid(absPath) {
   return sidPromises.get(absPath);
 }
 
-async function sessionFor(absPath, fileName) {
-  let s = sessions.get(absPath);
+async function sessionFor(absPath, fileName, device = '') {
+  const sessionKey = device ? `device:${device}:${absPath}` : absPath;
+  let s = sessions.get(sessionKey);
   if (!s) {
     // 建账即注水（持久批 2026-11-01）：本地转录先上台，切回即现——askOpen 回放
     // 只是后续对账（服务端为权威），不再是恢复的唯一腿。
-    const sid = await ensureSid(absPath);
+    const sid = device ? await askSidFor(`${device}\0${absPath}`) : await ensureSid(absPath);
     s = {
       sid,
       absPath,
+      device,
       fileName: fileName || absPath.split(/[/\\]/).pop() || absPath,
       msgs: loadPersisted(sid) || [],
       stateSent: false,
@@ -390,7 +393,7 @@ async function sessionFor(absPath, fileName) {
       // 会话内事实（非持久语义——服务端才是转交权威；重载后面板不再自称「已转交」）。
       handoff: null,
     };
-    sessions.set(absPath, s);
+    sessions.set(sessionKey, s);
   }
   if (fileName && s.fileName !== fileName) s.fileName = fileName;
   return s;
@@ -399,14 +402,14 @@ async function sessionFor(absPath, fileName) {
 /** 同步取当前文件 session（未派生完 = null——渲染面忽略，流式面按 sid 反查）。 */
 function activeSession() {
   if (!currentFile) return null;
-  return sessions.get(currentFile) || null;
+  return sessions.get(currentFileDevice ? `device:${currentFileDevice}:${currentFile}` : currentFile) || null;
 }
 
 /** 打开/发问前确保 session 记录就绪（sid 派生 + 记录入 map）。 */
 async function ensureActiveSession() {
   if (!currentFile) return null;
   const entry = activeCanvasEntry();
-  return sessionFor(currentFile, entry ? entry.title : '');
+  return sessionFor(currentFile, entry ? entry.title : '', entry?.device || '');
 }
 
 // ── 挂载（幂等；桌面 = #canvas-panel 内右下角；手机层 = body 级 fixed——
@@ -1154,7 +1157,10 @@ function syncToActiveTab() {
   // 可问面硬闸在赋值处生效（批⑩ 2026-10-31：md/html + 电子书 epub/mobi/azw3；
   // §7-A4 同律）：非白名单扩展名 = 视同非文件卡（''）。
   const file = entry && entry.absPath && isAskableFile(entry.absPath) ? entry.absPath : '';
-  const switched = file !== currentFile;
+  const device = entry?.device || '';
+  const identity = `${device}\0${file}`;
+  const switched = identity !== `${currentFileDevice}\0${currentFile}`;
+  currentFileDevice = device;
   currentFile = file;
   syncGate(); // 可见性闸每拍落位（幂等；含初始无卡态与切回文件卡复现）
     syncTurnStatus(); // 状态可见性批：切卡即重投影（新会话的回合事实与草稿各归各位）
@@ -1984,7 +1990,7 @@ function askOpen(s, opts) {
   const sent = sendWs({
     type: 'askOpen',
     requestId,
-    file: { absPath: s.absPath || currentFile, name: s.fileName },
+    file: { absPath: s.absPath || currentFile, name: s.fileName, ...(s.device ? { device: s.device } : {}) },
     mainSessionId: state.activeSessionId || '',
   });
   if (!sent) return Promise.resolve(true);
@@ -2444,7 +2450,7 @@ function consumeFrame(msg) {
   if (!entry && msg.type === 'askState' && msg.file) {
     const targetPath = normAskPath(msg.file);
     for (const s of sessions.values()) {
-      if (s.absPath && normAskPath(s.absPath) === targetPath) { entry = s; break; }
+      if (s.absPath && normAskPath(s.absPath) === targetPath && (s.device || '') === (msg.device || '')) { entry = s; break; }
     }
   }
   if (!entry) return; // 本页未见过的 ask 会话（其它设备/页面）——忽略。

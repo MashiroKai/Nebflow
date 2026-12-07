@@ -260,6 +260,18 @@ body links [[real]]"""
     assertEquals(b.hcursor.get[Option[String]]("summary").toOption, Some(None))
   }
 
+  test("WI-17b nodeJson exposes remote document pointer and no pointer for local or stub nodes") {
+    val remote = WikiIndex.buildVaultScan("proj", "peer-A", List("docs/a.md" -> "# A")).nodes.head
+    val remoteJson = WikiIndex.nodeJson(remote)
+    assertEquals(remoteJson.hcursor.downField("pointer").downField("device").as[String].toOption, Some("peer-A"))
+    assertEquals(remoteJson.hcursor.downField("pointer").downField("path").as[String].toOption, Some("docs/a.md"))
+
+    val local = WikiIndex.buildVaultScan("proj", "self", List("a.md" -> "# A")).nodes.head
+    assertEquals(WikiIndex.nodeJson(local).hcursor.downField("pointer").focus, Some(io.circe.Json.Null))
+    val stub = WikiIndex.phantomNode("proj", "peer-A", "missing.md")
+    assertEquals(WikiIndex.nodeJson(stub).hcursor.downField("pointer").focus, Some(io.circe.Json.Null))
+  }
+
   // ───────────────────── #744-B multi-vault ─────────────────────
 
   test("WI-18 classifyExternals flips only cross-vault phantoms; true broken links stay broken") {

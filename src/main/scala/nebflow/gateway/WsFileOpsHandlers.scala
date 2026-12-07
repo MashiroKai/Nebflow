@@ -469,7 +469,9 @@ private[gateway] object WsFileOpsHandlers:
         "type" -> io.circe.Json.fromString("fileContent"),
         "error" -> io.circe.Json.fromString(msg),
         "path" -> io.circe.Json.fromString(remotePath),
-        "device" -> io.circe.Json.fromString(device)
+        "device" -> io.circe.Json.fromString(device),
+        "pointer" -> io.circe.Json
+          .obj("device" -> io.circe.Json.fromString(device), "path" -> io.circe.Json.fromString(remotePath))
       )
       // 跨机 Pop 批（2026-11-29）：拉取阶段的失败帧带确定性 pickup 落点
       // （PointerPickup 幂等键可先算）——前端错误骨架据此落回 pickup 身份的
@@ -482,6 +484,7 @@ private[gateway] object WsFileOpsHandlers:
         "type" -> "fileProgress".asJson,
         "path" -> remotePath.asJson,
         "device" -> device.asJson,
+        "pointer" -> Json.obj("device" -> device.asJson, "path" -> remotePath.asJson),
         "bytesReceived" -> bytes.asJson,
         "totalBytes" -> total.asJson,
         "chunkMs" -> chunkMs.asJson
@@ -507,7 +510,8 @@ private[gateway] object WsFileOpsHandlers:
         "size" -> bytes.length.asJson,
         "mtimeMs" -> mtimeMs.asJson,
         "wholeSha256" -> wholeSha.take(16).asJson,
-        "device" -> device.asJson
+        "device" -> device.asJson,
+        "pointer" -> Json.obj("device" -> device.asJson, "path" -> remotePath.asJson)
       )
       val withCached = if cached then base.add("cached", Json.True) else base
       if entry.binary then Json.fromJsonObject(withCached)

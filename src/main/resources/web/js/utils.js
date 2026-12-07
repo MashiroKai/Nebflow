@@ -47,10 +47,19 @@ import { jumpToRow, flashArrival, PRUNE_STEP_PX } from './unreadJump.js';
  * @property {number} [size] - bytes
  * @property {string} [path] - path relative to the workspace root
  * @property {string} [rootPath] - workspace root
+ * @property {{device:string,path:string}} [pointer] - canonical remote source identity
+ * @property {string} [device] - legacy remote source device
+ * @property {string} [remotePath] - legacy remote source path
+ * @property {string} [objectUrl] - in-memory viewer resource URL
  * @property {{pageStart?: number}} [anchor] - #303 C3: document-reference jump target (pdf page)
  * @property {FileRefWarning[]} [warnings] - unresolved local references (Pop's popFile item); rendered as the html-card-warning notice above the frame
  * @property {string} [ticket] - nf-file byte-leg access ticket (browser-takeover viewer: mountBrowserTakeover(pane, ctx.ticket, ctx.correlationId)); real runtime field, previously undeclared → canvas.js renderFile call TS2353
  * @property {string} [correlationId] - correlation id paired with `ticket` on the same leg (also used by openWorkspaceItem dedup keys)
+ * @property {string} [device] - remote source device; absent for local files
+ * @property {string} [remotePath] - remote source path; absent for local files
+ * @property {boolean} [readOnly] - remote pointer viewers are read-only
+ * @property {boolean} [remoteSaveDisabled] - whether writing back is disabled
+ * @property {string|Blob} [objectUrl] - existing object URL or binary Blob for viewer handoff
  */
 
 /**

@@ -398,6 +398,13 @@ export async function ticketUrl(path) {
   return t ? base + '&ticket=' + encodeURIComponent(t) : base;
 }
 
+/** Pointer resources use the authenticated remote byte route, never local nf-file tickets. */
+export async function remotePointerObjectUrl(device, path, signal) {
+  const { readRemotePointer } = await import('./remotePointer.js');
+  return readRemotePointer({ device, path }, signal);
+}
+
+
 /**
  * Forget the cached tickets for these paths and mint fresh ones.
  *

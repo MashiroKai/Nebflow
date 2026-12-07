@@ -1079,6 +1079,9 @@ object WikiIndex:
       "project" -> n.project.asJson,
       "device" -> n.device.asJson,
       "rel" -> n.rel.asJson,
+      "pointer" -> (if !nebflow.core.project.ProjectStore.isSelfDevice(n.device) && !n.stub then
+                      Json.obj("device" -> n.device.asJson, "path" -> n.rel.asJson)
+                    else Json.Null),
       "title" -> n.title.asJson,
       "headings" -> n.headings.map(h => Json.obj("t" -> h.text.asJson, "line" -> h.line.asJson)).asJson,
       "blocks" -> n.blocks.map(b => Json.obj("id" -> b.id.asJson, "line" -> b.line.asJson)).asJson,

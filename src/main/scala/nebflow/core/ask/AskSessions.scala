@@ -322,6 +322,9 @@ final case class AskBinding(
 
   def displayKey: String = AskSessions.displayKey(file)
 
+  /** Pointer identity for remote bindings; `file` stays the canonical source path. */
+  def pointer: Option[(String, String)] = device.map(_ -> file)
+
   /** 本绑定是不是分支管理问答域（判据单点；禁在别处比较字符串）。 */
   def isGitViz: Boolean = kind == AskBinding.KindGitViz
 end AskBinding
@@ -456,7 +459,15 @@ final class AskSessionRegistry(dataRoot: os.Path):
                         .toOption
                         .filter(AskBinding.KindGitViz == _)
                         .getOrElse(AskBinding.KindFile)
-                      device = item.hcursor.downField("device").as[Option[String]].toOption.flatten
+                      pointer = item.hcursor.downField("pointer").focus.flatMap { value =>
+                        for
+                          pointerDevice <- value.hcursor.downField("device").as[String].toOption
+                          pointerPath <- value.hcursor.downField("path").as[String].toOption
+                        yield pointerDevice -> pointerPath
+                      }
+                      legacyDevice = item.hcursor.downField("device").as[Option[String]].toOption.flatten
+                      device = pointer.map(_._1).orElse(legacyDevice)
+                      path = pointer.map(_._2).getOrElse(f)
                       terminal = item.hcursor.downField("terminal").focus.flatMap { tj =>
                         val tc = tj.hcursor
                         for
@@ -469,7 +480,7 @@ final class AskSessionRegistry(dataRoot: os.Path):
                           resultPreview = tc.downField("resultPreview").as[String].getOrElse("")
                         )
                       }
-                    yield AskBinding(id, f, n, c, m, k, device, terminal)
+                    yield AskBinding(id, path, n, c, m, k, device, terminal)
                   }
                   .map(b => b.id -> b)
                   .toMap
@@ -494,7 +505,10 @@ final class AskSessionRegistry(dataRoot: os.Path):
               "createdAt" -> b.createdAt.asJson,
               "mainSessionId" -> b.mainSessionId.asJson,
               "kind" -> b.kind.asJson,
-              "device" -> b.device.asJson
+              "device" -> b.device.asJson,
+              "pointer" -> b.pointer.map { case (pointerDevice, pointerPath) =>
+                Json.obj("device" -> pointerDevice.asJson, "path" -> pointerPath.asJson)
+              }.asJson
             )
             b.terminal match
               case Some(t) =>
@@ -574,7 +588,7 @@ final class AskSessionRegistry(dataRoot: os.Path):
     kind: String = AskBinding.KindFile,
     device: Option[String] = None
   ): IO[AskBinding] =
-    val spelling = AskSessions.canonicalOrSelf(canonicalFile)
+    val spelling = if device.isDefined then canonicalFile.trim else AskSessions.canonicalOrSelf(canonicalFile)
     val id =
       if explicitId.trim.nonEmpty then explicitId
       else
