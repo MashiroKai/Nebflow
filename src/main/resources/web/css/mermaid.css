@@ -265,3 +265,10 @@ body > [id^='dnf-mermaid-svg-'] {
 .nf-math-error {
   color: var(--color-danger);
 }
+
+.canvas-md-viewer .katex-display,
+.nf-math .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+}
