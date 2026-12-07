@@ -8,6 +8,7 @@ import nebflow.llm.ProviderRegistry
 import nebflow.llm.kernel.{KernelCallSites, LlmKernel}
 import nebflow.shared.{Defaults, Message, MessageRole}
 
+import java.util.concurrent.ConcurrentHashMap
 import scala.concurrent.duration.*
 
 /**
@@ -23,14 +24,20 @@ object SessionAutoTitleLeg:
   val MaxFallbackChars: Int = 16
   val MaxTitleChars: Int = 24
 
-  val DefaultTempNames: Set[String] = Set("新对话", "New Session", "新临时会话", "")
+  val DefaultTempNames: Set[String] = Set("新对话", "New Session", "New Chat", "新临时会话", "临时会话", "")
+
+  private val SystemReminderRegex = """(?s)<system-reminder>.*?</system-reminder>""".r
+  private val inFlightSessions = ConcurrentHashMap.newKeySet[String]()
 
   val Instruction: String =
     "你是对话标题生成助手。根据用户的第一条消息，生成一个简短的对话标题（不超过12个汉字或6个英文单词）。" +
       "只输出标题文本本身，不要加引号、句号或任何解释。"
 
+  def stripSystemReminders(raw: String): String =
+    SystemReminderRegex.replaceAllIn(raw, " ").trim.replaceAll("\\s+", " ")
+
   def fallbackTitle(firstUserText: String): String =
-    val clean = firstUserText.trim.replaceAll("\\s+", " ")
+    val clean = stripSystemReminders(firstUserText)
     if clean.isEmpty then "新对话"
     else if clean.length <= MaxFallbackChars then clean
     else clean.take(MaxFallbackChars) + "…"
@@ -50,13 +57,14 @@ object SessionAutoTitleLeg:
     firstUserText: String,
     timeout: FiniteDuration = DefaultTimeout
   ): IO[String] =
-    val fallback = fallbackTitle(firstUserText)
-    if firstUserText.trim.isEmpty || registry == null then IO.pure(fallback)
+    val cleanText = stripSystemReminders(firstUserText)
+    val fallback = fallbackTitle(cleanText)
+    if cleanText.isEmpty || registry == null then IO.pure(fallback)
     else
       val call = LlmKernel.KernelCall(
         site = KernelCallSites.SessionAutoTitle,
         systemPrefix = LlmKernel.SystemPrefix.Stable(Instruction),
-        messages = List(Message(MessageRole.User, Left(firstUserText.trim.take(500)))),
+        messages = List(Message(MessageRole.User, Left(cleanText.take(500)))),
         source = LlmKernel.CandidateSource.SmallLlmModel,
         sessionId = Some("session-auto-title"),
         agentId = Some("session-auto-title"),
@@ -74,9 +82,58 @@ object SessionAutoTitleLeg:
 
   def firstUserMessageText(messages: List[Message]): Option[String] =
     messages
-      .find(m => m.role == MessageRole.User && m.source.isEmpty)
-      .map(_.textContent.trim)
-      .filter(_.nonEmpty)
+      .iterator
+      .filter(m => m.role == MessageRole.User && m.source.isEmpty)
+      .map(m => stripSystemReminders(m.textContent))
+      .find(_.nonEmpty)
+
+  private def autoTitleWithText(
+    sessionStore: SessionStore,
+    registry: ProviderRegistry,
+    wsSend: Json => IO[Unit],
+    sessionId: String,
+    rawUserText: String,
+    timeout: FiniteDuration
+  ): IO[Option[String]] =
+    val cleanText = stripSystemReminders(rawUserText)
+    if cleanText.isEmpty then IO.pure(None)
+    else
+      IO(inFlightSessions.add(sessionId)).flatMap {
+        case false => IO.pure(None)
+        case true =>
+          val run = sessionStore.getSessionMeta(sessionId).flatMap {
+            case Some(meta) if meta.sessionKind.contains("temp") && DefaultTempNames.contains(meta.name.trim) =>
+              generateTitle(registry, cleanText, timeout).flatMap { title =>
+                // Re-check meta after async LLM call so a manual rename or concurrent update is never overwritten.
+                sessionStore.getSessionMeta(sessionId).flatMap {
+                  case Some(latest)
+                      if latest.sessionKind.contains("temp") && DefaultTempNames.contains(latest.name.trim) =>
+                    sessionStore.renameSession(sessionId, title) *>
+                      wsSend(
+                        Json.obj(
+                          "type" -> "sessionRenamed".asJson,
+                          "sessionId" -> sessionId.asJson,
+                          "name" -> title.asJson
+                        )
+                      ).handleErrorWith(_ => IO.unit) *>
+                      IO.pure(Some(title))
+                  case _ => IO.pure(None)
+                }
+              }
+            case _ => IO.pure(None)
+          }
+          run.guarantee(IO(inFlightSessions.remove(sessionId)).void)
+      }
+
+  def autoTitleFromUserText(
+    sessionStore: SessionStore,
+    registry: ProviderRegistry,
+    wsSend: Json => IO[Unit],
+    sessionId: String,
+    userText: String,
+    timeout: FiniteDuration = DefaultTimeout
+  ): IO[Option[String]] =
+    autoTitleWithText(sessionStore, registry, wsSend, sessionId, userText, timeout)
 
   def autoTitleIfNeeded(
     sessionStore: SessionStore,
@@ -86,23 +143,9 @@ object SessionAutoTitleLeg:
     messages: List[Message],
     timeout: FiniteDuration = DefaultTimeout
   ): IO[Option[String]] =
-    sessionStore.getSessionMeta(sessionId).flatMap {
-      case Some(meta) if meta.sessionKind.contains("temp") && DefaultTempNames.contains(meta.name.trim) =>
-        firstUserMessageText(messages) match
-          case None => IO.pure(None)
-          case Some(userText) =>
-            for
-              title <- generateTitle(registry, userText, timeout)
-              _ <- sessionStore.renameSession(sessionId, title)
-              _ <- wsSend(
-                Json.obj(
-                  "type" -> "sessionRenamed".asJson,
-                  "sessionId" -> sessionId.asJson,
-                  "name" -> title.asJson
-                )
-              ).handleErrorWith(_ => IO.unit)
-            yield Some(title)
-      case _ => IO.pure(None)
-    }
+    firstUserMessageText(messages) match
+      case None => IO.pure(None)
+      case Some(userText) =>
+        autoTitleWithText(sessionStore, registry, wsSend, sessionId, userText, timeout)
 
 end SessionAutoTitleLeg
