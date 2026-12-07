@@ -14,12 +14,13 @@ status: active
 
 ```
 design-language/
-  references/frontend/          规范条文（9 篇）
+  references/frontend/          规范条文（10 篇）
     flat-button-spec.md         按钮扁平化 + 统一来源（§5/§6 族登记表）
     glass-spec.md               毛玻璃唯一形态 + §9 运行时判据 R1–R3
     input-surface-spec.md       输入面唯一造型
     panel-spec.md               面板族版式
     mobile-chrome-spec.md       移动端 dock 悬浮 + 页面内浮条座位（§1.3/§1.4 两张表）
+    edge-padding-spec.md        边缘留白规范（设置页 / Provider 卡片 / 弹窗 / 手机端抽屉）
     disclosure-dedup-spec.md    渐进式披露 · 单一来源无重复
     explanatory-copy-spec.md    解释性文字写作与长度预算
     design-tokens-ledger.md     几何刻度账本（四表 + 迁移清单 + 取值流）
@@ -42,6 +43,7 @@ design-language/
 | `scripts/check-copy-budget.mjs` | `references/frontend/explanatory-copy-spec.md`（§2 长度预算表） |
 | `scripts/check-design-spec-sync.mjs` | `references/frontend/design-tokens-ledger.md` + `assets/design-system/tokens.css` |
 | `scripts/check-mobile-dock-float.mjs` | `references/frontend/mobile-chrome-spec.md`（§1.3 浮条座位表 / §1.4 垫层豁免表） |
+| `scripts/check-edge-padding.mjs` | `references/frontend/edge-padding-spec.md`（§3 边缘留白机检登记表） |
 
 > **闸的数法**：前 8 道 = 2026-11-21 取回批的实跑化名单（读「件自己的声明」）；
 > `check-mobile-dock-float` 是**同批追加的第 9 道**（作者裁定 10:41 dock 悬浮），

@@ -470,6 +470,7 @@ export const CHECKS = [
     argv: [process.execPath, 'tests/mobile-top-chrome.spec.mjs'] },
   nodeCheck('panel-unify', 'check-panel-unify', ['static', 'frontend']),
   nodeCheck('settings-ios-rows', 'check-settings-ios-rows'),
+  nodeCheck('edge-padding', 'check-edge-padding'),
   // 前端设计要求批（ui-design-requirements 2026-11-18）：作者令「浮现式披露 / 不要有重复的
   // 功能和信息 / 统一按钮 / 解释性文字写作要求」四条规范的可执行面。三条都是纯静态扫描
   // （无浏览器、无实例），故与其它前端闸同在 static+frontend 两个 profile 下跑。

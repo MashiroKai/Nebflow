@@ -994,7 +994,7 @@
   display: flex;
   align-items: flex-start;
   gap: var(--ds-space-2);
-  padding: var(--ds-space-1h) var(--ds-space-inline-x);
+  padding: var(--ds-space-1h) var(--ds-space-3);
   border-top: 1px solid var(--color-frame-border-light);
 }
 .cfg-model-name {
@@ -1024,8 +1024,15 @@
   display: flex;
   align-items: center;
   gap: var(--ds-space-1h);
-  padding: var(--ds-space-2) var(--ds-space-inline-x);
+  padding: var(--ds-space-2) var(--ds-space-3);
   border-bottom: 1px solid var(--color-frame-border-light);
+}
+.cfg-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1h);
+  padding: var(--ds-space-1h) var(--ds-space-3);
 }
 .cfg-card-title {
   font-size: var(--ds-fs-body);
@@ -1055,7 +1062,7 @@
 .cfg-empty {
   color: var(--color-frame-text-muted);
   font-size: var(--ds-fs-hint);
-  padding: var(--ds-space-2) 0;
+  padding: var(--ds-space-2) var(--ds-space-3);
 }
 /* 配置提供方卡片 · 三面共用态（jev-imagegen-align-llm 批 · card 件，契约 §A.3）：
    追加到 Config Cards 段尾，零新字面量 ——
@@ -1077,6 +1084,19 @@
    禁裸 white-space:nowrap（除已配 text-overflow:ellipsis 的徽标槽）。
    判据 = tests/provider-panel-overflow.spec.mjs（320/375/1440 × 亮暗，真渲染）。 */
 .nf-provider-panel { display: flex; flex-direction: column; gap: var(--ds-space-2); min-width: 0; }
+.nf-provider-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  min-height: var(--ds-hit-row);
+  padding: var(--ds-space-1) 0;
+}
+.nf-provider-toggle-label {
+  font-size: var(--ds-fs-body);
+  color: var(--ds-text);
+  min-width: 0;
+}
 .nf-provider-face-error { color: var(--ds-warn-icon); }
 /* 类型标签 = 分段控件：一条胶囊轨道，选中项落墨族实底（与主钮同一材质）。 */
 .nf-ptabs {
@@ -1123,7 +1143,7 @@
   font-size: var(--ds-fs-meta);
   font-weight: var(--ds-fw-title);
   letter-spacing: 0.02em;
-  padding: 0 var(--ds-space-1h);
+  padding: var(--ds-space-half) var(--ds-space-1h);
   border-radius: var(--ds-radius-badge);
   background: var(--ds-etched-bg);
   border: 1px solid var(--ds-etched-border);

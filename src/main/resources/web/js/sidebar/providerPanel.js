@@ -425,8 +425,8 @@ export function providerPanelDOM() {
     typeFaceError && h('div', { class: 'cfg-hint nf-provider-face-error', id: 'provider-face-error' }, t('settings.providerTypesError')),
     drift && h('div', { class: 'cfg-hint nf-provider-face-error', id: 'provider-face-drift' }, t('settings.providerTypesDrift')),
     h('div', { id: 'provider-type-extra' }, [
-      spec && spec.enabledSwitch && h('div', { class: 'settings-row' }, [
-        h('span', { class: 'settings-label' }, t('settings.imagegenEnabled')),
+      spec && spec.enabledSwitch && h('div', { class: 'nf-provider-toggle-row' }, [
+        h('span', { class: 'nf-provider-toggle-label' }, t('settings.imagegenEnabled')),
         document.createRange().createContextualFragment(toggleHTML({ on: enabledSwitchOn(current), id: 'toggle-provider-enabled', label: t('settings.enabled') })),
       ]),
     ]),
