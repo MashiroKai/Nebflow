@@ -427,7 +427,7 @@ button.fm-auth-relogin:focus-visible {
 .fm-searching i:nth-child(2) { animation-delay: 0.2s; }
 .fm-searching i:nth-child(3) { animation-delay: 0.4s; }
 
-/* 加好友：极简清新绿主行动胶囊按钮（--ds-accent / --ds-radius-pill） */
+/* 加好友：纯扁平系统蓝胶囊按钮（零边框、零阴影、--ds-radius-pill） */
 button.fm-add-btn {
   flex-shrink: 0;
   display: inline-flex;
@@ -438,31 +438,38 @@ button.fm-add-btn {
   font-weight: 500;
   line-height: 1.2;
   white-space: nowrap;
-  padding: var(--ds-space-1h) var(--ds-space-3);
+  padding: var(--ds-space-1h) 14px;
   border-radius: var(--ds-radius-pill);
-  border: 1px solid transparent;
-  background: var(--ds-accent);
+  border: none;
+  background: #007aff;
   color: #fff;
   cursor: pointer;
   box-shadow: none;
-  transition: background-color var(--btn-dur-state, 0.15s) ease,
+  transition: filter var(--btn-dur-state, 0.15s) ease,
+              background-color var(--btn-dur-state, 0.15s) ease,
               transform var(--btn-dur-state, 0.15s) ease,
               opacity var(--btn-dur-state, 0.15s) ease;
 }
+@media (prefers-color-scheme: dark) {
+  button.fm-add-btn {
+    background: #0a84ff;
+  }
+}
 @media (hover: hover) {
   button.fm-add-btn:hover {
-    background: color-mix(in srgb, var(--ds-accent) 88%, #000);
+    filter: brightness(0.92);
     color: #fff;
   }
 }
 button.fm-add-btn:active {
-  background: color-mix(in srgb, var(--ds-accent) 78%, #000);
+  filter: brightness(0.86);
   transform: scale(var(--btn-press-scale, 0.98));
 }
 button.fm-add-btn:disabled,
 button.fm-add-btn[aria-disabled="true"] {
   opacity: var(--btn-disabled-opacity, 0.5);
   cursor: not-allowed;
+  filter: none;
   transform: none;
 }
 button.fm-add-btn:focus-visible {
@@ -470,7 +477,7 @@ button.fm-add-btn:focus-visible {
   outline-offset: 2px;
 }
 
-/* 同卡态次要胶囊按钮（发消息 / 取消拉黑） */
+/* 同卡态扁平胶囊按钮（发消息 / 取消拉黑；配色与六态由 flatButtons.css 末层统一兜底） */
 button.fm-msg-btn,
 button.fm-unblock-btn {
   flex-shrink: 0;
@@ -479,8 +486,10 @@ button.fm-unblock-btn {
   font-weight: 500;
   line-height: 1.2;
   white-space: nowrap;
-  padding: var(--ds-space-1) var(--ds-space-3);
+  padding: var(--ds-space-1) 14px;
   border-radius: var(--ds-radius-pill);
+  border: none;
+  box-shadow: none;
 }
 
 /* ② 验证附言框入场：旧形态「点加好友 → 框瞬间出现」是突兀跳变。淡入 + 2px 上浮
