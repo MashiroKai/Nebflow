@@ -33,7 +33,7 @@ import { brand } from './brand.js';
 import { agentAvatarDataUrl, onAgentAvatarChange } from './agentProfile.js';
 // 件四（作者令 2026-11-02）：设置页身份卡的头像引擎（换头像流程触发）+ App 内个人资料面。
 // 无环：该模块是叶子（只依 neblink/friendsApi/utils/i18n/brand/mobile-popSheet）。
-import { openSettingsAvatarPicker, openProfileFace } from './settingsIdentity.js';
+import { openProfileFace, closeProfileFace } from './settingsIdentity.js';
 import { t } from './i18n.js';
 // 好友入口闸的编译期缺省读数（release marker vs. dev config chain）——入口可见性
 // 与判定解耦修复批从这里取「判定未到时怎么渲染」，不另立第二份名单。
@@ -85,7 +85,7 @@ export function initActivityBar() {
   initSidePanels();
   bindSettingsButton();
   bindAvatar();
-  bindSettingsAccountEntry();
+  bindProfileFaceState();
   initMobileDrawer();
 
   // Refresh NebLink state now and periodically (only while the page is visible)
@@ -581,22 +581,16 @@ function observeSettingsModal() {
  * @param {Element|null} [anchorEl] 菜单锚点（调用者传入自己那个入口元素；
  *   缺省回退到活动条头像）。
  */
-export function activateAccountEntry(anchorEl) {
+export function activateAccountEntry(_anchorEl) {
   const st = getNeblinkState();
   if (st.pairing) return; // pairing in progress — ignore
   if (st.loggedIn) {
-    // 设置页身份卡的头像点击 = 「直接换头像」（作者令 2026-11-02：「点击头像就是
-    // 直接换头像进去就是自己的 profile 设置页」—— 头像本体走换头像流程，胶囊才是 profile 面）。
-    // 只对**设置页那枚入口**生效：活动条头像仍是账号菜单（那里没有身份卡语境，且菜单里
-    // 的「个人资料」已是 App 内面）。换头像函数返回 false = 该入口不在场⇒ 回退菜单。
-    if (anchorEl instanceof Element && anchorEl.id === 'settings-avatar-entry' && openSettingsAvatarPicker()) {
-      return;
+    const overlay = document.getElementById('settings-profile-overlay');
+    if (overlay && !overlay.hidden) {
+      closeProfileFace();
+    } else {
+      openProfileFace();
     }
-    // 2026-11-26 17:15 作者令（登录入口统一到官网登录卡）：账号菜单两枚键退役 ⇒
-    // 已登录态一次点击 = 直接进 App 内个人资料面（`openProfileFace`，件四的既有链路）。
-    // 「退出登录」键随之撤除：登出的权威面 = 个人主页设备清单的逐设备退出 /
-    // 官网；本机 CLI 面仍有 `stand logout`（网关链 `openEndSessionHandoff` 本体未删）。
-    openProfileFace();
     return;
   }
   // 未登录（登录架构批 2026-12-02）：同窗跳官网个人主页（作者口径：控制台零登录
@@ -741,25 +735,27 @@ export function restoreAvatarAccountFace() {
 }
 
 /**
- * The settings page's avatar entry (second entry point, same behaviour).
- *
- * WHY delegation instead of a direct binding: sidebar.js renders
- * #settings-avatar-entry lazily (renderSettings), so the element does not exist
- * when this module initialises; and sidebar.js may not statically import this
- * module — `scripts/check-circular.mjs` fails any static sidebar <-> activityBar
- * cycle. The sanctioned escape hatch (dynamic import()) is unusable here: it
- * would move the popup reservation out of the gesture stack.
- * A document-level delegated listener keeps the popup reservation synchronous
- * inside the user's own click and follows re-renders for free.
+ * Mirror `#settings-profile-overlay` open state onto `#activity-avatar.active`
+ * and `aria-pressed`, matching `observeSettingsModal()`.
  */
-function bindSettingsAccountEntry() {
-  document.addEventListener('click', (e) => {
-    const target = e.target instanceof Element ? e.target : null;
-    // 锚点 = 设置里那个头像入口本身。未登录 ⇒ 登录卡（与活动条头像同一肿）；
-    // 已登录 ⇒ 「直接换头像」（件四，只对本入口生效；见 activateAccountEntry）。
-    const entry = target ? target.closest('#settings-avatar-entry') : null;
-    if (entry) activateAccountEntry(entry);
+function bindProfileFaceState() {
+  const sync = (open) => {
+    const avatar = document.getElementById('activity-avatar');
+    if (!avatar) return;
+    const isOpen = typeof open === 'boolean'
+      ? open
+      : (() => {
+          const overlay = document.getElementById('settings-profile-overlay');
+          return !!(overlay && !overlay.hidden);
+        })();
+    avatar.classList.toggle('active', isOpen);
+    avatar.setAttribute('aria-pressed', isOpen ? 'true' : 'false');
+  };
+  document.addEventListener('profile-face-change', (e) => {
+    const open = e instanceof CustomEvent && e.detail ? !!e.detail.open : undefined;
+    sync(open);
   });
+  sync();
 }
 
 /**

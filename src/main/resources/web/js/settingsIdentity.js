@@ -231,160 +231,14 @@ export function ensureIdentityLive() {
   ensureSelfProbe();
 }
 
-// ── ① 身份卡（设置页账号段顶部）──────────────────────────────────────────
+// ── ① 身份卡（已从设置页移除：桌面端改由侧边栏 #activity-avatar 进入，手机端由工作台 hero 进入）──
 
-/**
- * 身份卡 HTML（每次 renderSettings 重建；头像按钮 id 沿用既有 `#settings-avatar-entry`，
- * 保住 settings-cleanup / 截图脚本等既有选择器链）。
- * @returns {string}
- */
-export function settingsIdentityCardHTML() {
-  return `
-    <div class="settings-identity-card" id="settings-identity-card">
-      <button class="settings-avatar-entry" id="settings-avatar-entry" type="button"
-        aria-label="${escapeHtml(t('settings.identityChangeAvatar'))}" title="${escapeHtml(t('settings.identityChangeAvatar'))}">
-        <span class="settings-avatar-frame">
-          <picture>
-            <source media="(prefers-color-scheme: dark)" srcset="${brand.logoDarkUrl}">
-            <img class="settings-avatar-logo" src="${brand.logoUrl}" alt="">
-          </picture>
-          <img class="settings-avatar-photo" alt="" hidden>
-        </span>
-      </button>
-      <button class="settings-identity-capsule" id="settings-identity-capsule" type="button"
-        aria-label="${escapeHtml(t('settings.identityCardLabel'))}">
-        <span class="settings-identity-username"></span>
-        <span class="settings-identity-sep" aria-hidden="true">·</span>
-        <span class="settings-identity-email"></span>
-        <i data-lucide="chevron-right" class="settings-identity-chev"></i>
-      </button>
-      <div class="settings-identity-notice" id="settings-identity-notice" role="status" hidden></div>
-    </div>`;
-}
-
-/** 已绑定的胶囊（WeakSet：每次重渲染是新节点，绑定不重复）。 */
-const boundCapsules = new WeakSet();
-
-/**
- * 换头像流程的隐藏文件选择器（**单例**，挂 body）。与 `agentProfile.js` 的
- * `fileInput` 同款机械形态（type=file + accept=image/* + hidden，点头像 →
- * `input.click()` → change）；挂 body 而非挂卡片内，是为了让**三个入口**
- * （设置页身份卡 / 资料面 / 手机 me-avatar 子页）共用同一枚选择器，
- * 避免每个入口各自造一份（双真源必然分叉）。重复调用幂等。
- * @returns {HTMLInputElement}
- */
-function ensureAvatarInput() {
-  const existing = document.getElementById('settings-avatar-file');
-  if (existing instanceof HTMLInputElement) return existing;
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.id = 'settings-avatar-file';
-  input.accept = 'image/*';
-  input.hidden = true;
-  input.setAttribute('aria-hidden', 'true');
-  input.addEventListener('change', () => {
-    const f = input.files && input.files[0];
-    input.value = ''; // 允许重复选同一张
-    onAvatarFilePicked(f);
-  });
-  document.body.appendChild(input);
-  return input;
-}
-
-/**
- * 头像「换头像流程」入口：触发隐藏 file input 的点击。三个入口共用
- * （设置页身份卡 / 资料面 / 手机 me-avatar）。
- * @returns {boolean} 模块未就位时 false（调用方可退回菜单）
- */
-export function openSettingsAvatarPicker() {
-  if (typeof document === 'undefined' || !document.body) return false;
-  ensureAvatarInput().click();
-  return true;
-}
-
-/** 卡片内可见提示（自动 6s 收起；不计入 DOM 外链面）。 */
-function showIdentityNotice(text) {
-  const el = document.getElementById('settings-identity-notice');
-  if (!(el instanceof HTMLElement)) return;
-  el.textContent = text;
-  el.hidden = false;
-  if (noticeTimer) clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => { if (el.isConnected) el.hidden = true; }, 6000);
-}
-/** @type {ReturnType<typeof setTimeout> | null} */
-let noticeTimer = null;
-
-/**
- * 选定文件后的处理：**账号头像写面不存在**（见头注实测）⇒ 不读字节、不降采样、
- * 不写任何地方、不 window.open；只给一句可见提示。宁可「看得到改不了」，
- * 也不做「看着改了其实没改」的假上传。
- */
-function onAvatarFilePicked(file) {
-  if (!file) return;
-  if (!String(file.type || '').startsWith('image/')) return;
-  showIdentityNotice(t('settings.avatarChangeUnavailable'));
-}
-
-/**
- * 绑定卡片内交互（幂等）。头像按钮本身**不在**这里绑：已登录 = 换头像流程、
- * 未登录 = 跳官网登录（批 A：控制台零登录 UI），两条腿都由 activityBar 的既有
- * document 级委托统一承担（`bindSettingsAccountEntry`），避免两个监听器抢同一击。
- */
-function ensureBound() {
-  const capsule = document.getElementById('settings-identity-capsule');
-  if (capsule instanceof HTMLElement && !boundCapsules.has(capsule)) {
-    boundCapsules.add(capsule);
-    capsule.addEventListener('click', (e) => { e.stopPropagation(); openProfileFace(); });
-  }
-}
-
-/**
- * 绘制身份卡（每次 renderSettings 之后 + 每次状态拍）。元素不在场零成本。
- * 同时确保状态订阅与自证探针就位。
- */
-export function paintSettingsIdentity() {
-  const root = document.getElementById('settings-identity-card');
-  if (!root) return;
-  ensureBound();
-  ensureAvatarInput(); // 换头像流程的选择器随身份卡一起就位（卡片在场即可用）
-  const id = getIdentityReadout();
-
-  // 头像双态 —— 与活动条/工作台同一个判定（avatarViewState）与同一个就绪门
-  // （paintAvatarSlot：照片字节可绘制前由 logo 占槽，槽位永不空）。
-  const { url: validAvatarUrl, showPhoto } = avatarViewState();
-  const logoEl = root.querySelector('.settings-avatar-logo');
-  const photoEl = root.querySelector('.settings-avatar-photo');
-  if (photoEl instanceof HTMLImageElement) {
-    paintAvatarSlot(photoEl, logoEl instanceof HTMLElement ? logoEl : null, validAvatarUrl, showPhoto, () => {
-      noteAvatarFailure(validAvatarUrl);
-      const view = avatarViewState();
-      photoEl.hidden = true;
-      if (logoEl instanceof HTMLElement) logoEl.hidden = view.showPhoto;
-    });
-  }
-
-  // 胶囊 = 用户名 + 邮箱（同一枚按钮内，作者令「用户名和邮箱的这个胶囊」）。
-  const unEl = root.querySelector('.settings-identity-username');
-  const emEl = root.querySelector('.settings-identity-email');
-  if (unEl instanceof HTMLElement) {
-    unEl.textContent = id.loggedIn ? (id.username || t('settings.identityUnknown')) : t('settings.identityNotSignedIn');
-  }
-  if (emEl instanceof HTMLElement) {
-    emEl.textContent = id.loggedIn ? orUnknown(id.email) : '';
-  }
-  const sep = root.querySelector('.settings-identity-sep');
-  if (sep instanceof HTMLElement) sep.hidden = !id.loggedIn;
-
-  ensureIdentityLive();
-}
-
-/** 状态订阅 + 两个绘制器注册（模块级单飞；**禁**在每次绘制里 add 新闭包，
+/** 状态订阅 + 资料面绘制器注册（模块级单飞；**禁**在每次绘制里 add 新闭包，
  *  否则订阅集合会随绘制次数无界增长）。 */
 function subscribeOnce() {
   if (subscribed) return;
   subscribed = true;
   onNeblinkStatus(() => notify());
-  paintCbs.add(() => paintSettingsIdentity());
   paintCbs.add(() => paintProfileFace());
 }
 
@@ -572,6 +426,7 @@ export function openProfileFace() {
       profileMemoryUnmount = mountSharedPersonalMemory(memHost);
     });
   }
+  document.dispatchEvent(new CustomEvent('profile-face-change', { detail: { open: true } }));
   return overlay;
 }
 
@@ -581,4 +436,5 @@ export function closeProfileFace() {
   if (overlay instanceof HTMLElement) overlay.hidden = true;
   const settingsModal = document.getElementById('settings-modal');
   if (settingsModal instanceof HTMLElement) settingsModal.style.visibility = '';
+  document.dispatchEvent(new CustomEvent('profile-face-change', { detail: { open: false } }));
 }

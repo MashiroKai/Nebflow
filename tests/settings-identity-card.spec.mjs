@@ -71,26 +71,35 @@ for (const mobile of [false, true]) {
     expect(await overlay.locator('a[href*="mystand.space"]').count()).toBe(0);
   });
 
-  test(`${mobile ? 'mobile' : 'desktop'} shared avatar picker opens a file chooser`, async ({ page }) => {
-    await boot(page, mobile);
-    const chooser = page.waitForEvent('filechooser');
-    await page.evaluate(async () => (await import('/js/settingsIdentity.js')).openSettingsAvatarPicker());
-    const file = await chooser;
-    expect(await file.element().getAttribute('accept')).toBe('image/*');
-    await expect(page.locator('#settings-profile-overlay')).toHaveCount(0);
-  });
-  test(`${mobile ? 'mobile' : 'desktop'} settings ordered groups with top identity card and no account column`, async ({ page }) => {
+  if (!mobile) {
+    test('desktop sidebar avatar opens profile face and toggles active state', async ({ page }) => {
+      await boot(page, false, true);
+      await page.keyboard.press('Escape');
+      await expect(page.locator('#settings-overlay')).not.toHaveClass(/on/);
+      const avatar = page.locator('#activity-avatar');
+      await expect(avatar).toBeVisible();
+      await avatar.click();
+      const overlay = page.locator('#settings-profile-overlay');
+      await expect(overlay).toBeVisible();
+      await expect(avatar).toHaveClass(/active/);
+      await page.locator('#settings-profile-close').click();
+      await expect(overlay).toBeHidden();
+      await expect(avatar).not.toHaveClass(/active/);
+    });
+  }
+
+  test(`${mobile ? 'mobile' : 'desktop'} settings ordered groups with no identity card or account column`, async ({ page }) => {
     await boot(page, mobile);
     const groups = page.locator('#settings-content > [data-panel-group]');
     const names = await groups.evaluateAll(nodes => nodes.map(n => n.dataset.panelGroup));
-    expect(names[0]).toBe('identity');
-    expect(names).toEqual(expect.arrayContaining(['identity', 'general', 'models', 'advanced', 'about']));
-    // 账户栏整件退役（作者令 2026-11-18 16:36/16:45）：账号分组、账号卡、只读
-    // 「登录账号」读数行一律不存在（不是隐藏——DOM 为零命中）。
+    expect(names[0]).toBe('general');
+    expect(names).toEqual(expect.arrayContaining(['general', 'models', 'advanced', 'about']));
+    // 账户栏与设置内身份卡整件退役：账号分组、账号卡、设置内身份卡一律不存在（DOM 为零命中）。
+    await expect(page.locator('#settings-content [data-panel-group="identity"]')).toHaveCount(0);
     await expect(page.locator('#settings-content [data-panel-group="account"]')).toHaveCount(0);
     await expect(page.locator('#account-card')).toHaveCount(0);
     await expect(page.locator('#settings-content .neblink-account-ro, #settings-content .neblink-logged-in, #settings-content .neblink-login-section')).toHaveCount(0);
     await expect(page.locator('#cfg-language')).toHaveCount(1);
-    await expect(page.locator('#settings-identity-card')).toHaveCount(1);
+    await expect(page.locator('#settings-identity-card')).toHaveCount(0);
   });
 }
