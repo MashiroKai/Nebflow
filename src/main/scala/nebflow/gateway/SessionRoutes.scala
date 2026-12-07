@@ -192,6 +192,23 @@ private[gateway] object SessionRoutes:
           }
         }
 
+      // Clear session messages/history without deleting the session itself
+      case req @ DELETE -> Root / "sessions" / sessionId / "messages" =>
+        withAuth(req) {
+          sessionStore.getSessionMeta(sessionId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"session not found: $sessionId".asJson))
+            case Some(_) =>
+              sessionStore.clearSessionHistory(sessionId) *>
+                wsHub.broadcast(
+                  Json.obj(
+                    "type" -> "sessionHistoryCleared".asJson,
+                    "sessionId" -> sessionId.asJson
+                  )
+                ) *>
+                Ok(Json.obj("ok" -> true.asJson, "sessionId" -> sessionId.asJson))
+          }
+        }
+
       // Delete session
       case req @ DELETE -> Root / "sessions" / sessionId =>
         withAuth(req) {

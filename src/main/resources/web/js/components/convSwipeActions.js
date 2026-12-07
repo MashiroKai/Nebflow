@@ -1,0 +1,521 @@
+// convSwipeActions.js — WeChat-style horizontal swipe actions (mark unread/read,
+// hide from list, delete with confirmation) + desktop right-click context menu.
+
+import { showPopupMenu } from '../contextMenu.js';
+import { getCacheAccount } from '../fmMessageCache.js';
+import { key as brandKey } from '../branding.js';
+
+const LS_MANUAL_UNREAD = brandKey('conv_manual_unread');
+const LS_HIDDEN = brandKey('conv_hidden');
+const LS_CLEARED_BEFORE = brandKey('conv_cleared_before');
+
+function readScopedMap(storageKey) {
+  const acct = getCacheAccount();
+  try {
+    const raw = JSON.parse(localStorage.getItem(storageKey) || 'null');
+    if (raw && typeof raw === 'object' && raw[acct] && typeof raw[acct] === 'object') {
+      return raw[acct];
+    }
+  } catch { /* ignore */ }
+  return {};
+}
+
+function writeScopedMap(storageKey, map) {
+  const acct = getCacheAccount();
+  try {
+    let root = {};
+    try {
+      const parsed = JSON.parse(localStorage.getItem(storageKey) || 'null');
+      if (parsed && typeof parsed === 'object') root = parsed;
+    } catch { /* ignore */ }
+    root[acct] = map;
+    localStorage.setItem(storageKey, JSON.stringify(root));
+  } catch { /* ignore quota */ }
+}
+
+export function convItemKey(kind, id) {
+  return `${kind}:${String(id || '')}`;
+}
+
+// ── Manual unread ("标为未读 / 标为已读") ─────────────────────────────
+
+export function isManualUnread(itemKey) {
+  if (!itemKey) return false;
+  const map = readScopedMap(LS_MANUAL_UNREAD);
+  return Boolean(map[itemKey]);
+}
+
+export function setManualUnread(itemKey, unread) {
+  if (!itemKey) return;
+  const map = readScopedMap(LS_MANUAL_UNREAD);
+  if (unread) map[itemKey] = Date.now();
+  else delete map[itemKey];
+  writeScopedMap(LS_MANUAL_UNREAD, map);
+}
+
+export function clearManualUnread(itemKey) {
+  if (!itemKey) return;
+  const map = readScopedMap(LS_MANUAL_UNREAD);
+  if (itemKey in map) {
+    delete map[itemKey];
+    writeScopedMap(LS_MANUAL_UNREAD, map);
+  }
+}
+
+// ── Hidden conversations ("不显示") ───────────────────────────────────
+
+export function isConvHidden(itemKey, lastMessageTs = 0) {
+  if (!itemKey) return false;
+  const map = readScopedMap(LS_HIDDEN);
+  const hiddenAt = Number(map[itemKey]) || 0;
+  if (!hiddenAt) return false;
+  if (lastMessageTs > hiddenAt) {
+    delete map[itemKey];
+    writeScopedMap(LS_HIDDEN, map);
+    return false;
+  }
+  return true;
+}
+
+export function hideConv(itemKey) {
+  if (!itemKey) return;
+  const map = readScopedMap(LS_HIDDEN);
+  map[itemKey] = Date.now();
+  writeScopedMap(LS_HIDDEN, map);
+}
+
+export function unhideConv(itemKey) {
+  if (!itemKey) return;
+  const map = readScopedMap(LS_HIDDEN);
+  if (itemKey in map) {
+    delete map[itemKey];
+    writeScopedMap(LS_HIDDEN, map);
+  }
+}
+
+// ── Cleared-before watermark ("删除" for friend / group / device) ───────
+
+export function getClearedBeforeTs(itemKey) {
+  if (!itemKey) return 0;
+  const map = readScopedMap(LS_CLEARED_BEFORE);
+  return Number(map[itemKey]) || 0;
+}
+
+export function setClearedBeforeTs(itemKey, ts = Date.now()) {
+  if (!itemKey) return;
+  const map = readScopedMap(LS_CLEARED_BEFORE);
+  map[itemKey] = Math.max(Number(map[itemKey]) || 0, Number(ts) || Date.now());
+  writeScopedMap(LS_CLEARED_BEFORE, map);
+}
+
+export function isClearedBefore(itemKey, msgTs) {
+  const cut = getClearedBeforeTs(itemKey);
+  if (!cut) return false;
+  return (Number(msgTs) || 0) <= cut;
+}
+
+export function swipeStateSignature() {
+  const u = readScopedMap(LS_MANUAL_UNREAD);
+  const h = readScopedMap(LS_HIDDEN);
+  const c = readScopedMap(LS_CLEARED_BEFORE);
+  return `${Object.keys(u).sort().join(',')}|${Object.entries(h).map(([k, v]) => `${k}:${v}`).sort().join(',')}|${Object.entries(c).map(([k, v]) => `${k}:${v}`).sort().join(',')}`;
+}
+
+// ── Global single-open swipe state ────────────────────────────────────
+
+let activeOpenRow = null;
+let docDismissBound = false;
+
+export function closeActiveSwipe(exceptRow = null) {
+  if (activeOpenRow && activeOpenRow !== exceptRow) {
+    const fn = activeOpenRow.__closeSwipe;
+    if (typeof fn === 'function') fn(true);
+    activeOpenRow = null;
+  }
+}
+
+function ensureDocDismissBound() {
+  if (docDismissBound || typeof document === 'undefined') return;
+  docDismissBound = true;
+  document.addEventListener('pointerdown', (e) => {
+    if (!activeOpenRow) return;
+    const target = e.target;
+    if (target instanceof Node && activeOpenRow.contains(target)) return;
+    closeActiveSwipe();
+  }, { capture: true, passive: true });
+}
+
+export function bindSwipeListContainer(box) {
+  if (!box || box.__swipeScrollBound) return;
+  box.__swipeScrollBound = true;
+  box.addEventListener('scroll', () => {
+    if (activeOpenRow) closeActiveSwipe();
+  }, { passive: true });
+}
+
+// ── Delete confirmation copy & glass dialog ───────────────────────────
+
+function deleteConfirmCopy(deleteKind, title) {
+  const label = title ? `「${title}」` : '该会话';
+  if (deleteKind === 'bot') {
+    return {
+      title: `清空 ${label} 的聊天记录？`,
+      desc: '将清空该常驻 Bot 的全部聊天记录与对话上下文并从消息列表移除；常驻 Bot 本身（Soul、头像、项目绑定与插件）不会被删除，可随时从联系人重新发起对话。',
+      confirmLabel: '确认清空',
+    };
+  }
+  if (deleteKind === 'temp') {
+    return {
+      title: `删除临时会话 ${label}？`,
+      desc: '将永久删除该临时会话及其全部聊天记录，无法恢复。',
+      confirmLabel: '确认删除',
+    };
+  }
+  if (deleteKind === 'group') {
+    return {
+      title: `删除群聊 ${label} 的聊天记录？`,
+      desc: '将清空本地聊天记录并从消息列表移除，不会退出该群聊。',
+      confirmLabel: '确认删除',
+    };
+  }
+  if (deleteKind === 'device') {
+    return {
+      title: `删除设备 ${label} 的聊天记录？`,
+      desc: '将清空本地消息记录并从消息列表移除，不会解绑该设备。',
+      confirmLabel: '确认删除',
+    };
+  }
+  return {
+    title: `删除与 ${label} 的聊天记录？`,
+    desc: '将清空该好友的聊天记录并从消息列表移除，不会删除好友关系。',
+    confirmLabel: '确认删除',
+  };
+}
+
+export function showDeleteConfirmModal(deleteKind, title, onConfirm) {
+  const copy = deleteConfirmCopy(deleteKind, title);
+  const overlay = document.createElement('div');
+  overlay.className = 'conv-delete-confirm-overlay';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+
+  const card = document.createElement('div');
+  card.className = 'conv-delete-confirm-card';
+
+  const h3 = document.createElement('h3');
+  h3.className = 'conv-delete-confirm-title';
+  h3.textContent = copy.title;
+
+  const p = document.createElement('p');
+  p.className = 'conv-delete-confirm-desc';
+  p.textContent = copy.desc;
+
+  const btns = document.createElement('div');
+  btns.className = 'conv-delete-confirm-actions';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'conv-delete-confirm-btn conv-delete-confirm-btn-cancel';
+  cancelBtn.textContent = '取消';
+
+  const okBtn = document.createElement('button');
+  okBtn.type = 'button';
+  okBtn.className = 'conv-delete-confirm-btn conv-delete-confirm-btn-danger';
+  okBtn.textContent = copy.confirmLabel;
+
+  const cleanup = () => {
+    document.removeEventListener('keydown', onKey);
+    overlay.remove();
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      cleanup();
+    }
+  };
+  document.addEventListener('keydown', onKey);
+
+  cancelBtn.addEventListener('click', cleanup);
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) cleanup();
+  });
+  okBtn.addEventListener('click', async () => {
+    okBtn.disabled = true;
+    try {
+      await onConfirm?.();
+    } finally {
+      cleanup();
+    }
+  });
+
+  btns.append(cancelBtn, okBtn);
+  card.append(h3, p, btns);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+  okBtn.focus();
+}
+
+// ── Row enhancer: swipe track + 3 action buttons + contextmenu ────────
+
+export function enhanceConvRowSwipe(row, opts) {
+  const {
+    unreadCount = 0,
+    deleteKind = 'direct',
+    title = '',
+    onToggleRead,
+    onHide,
+    onDelete,
+  } = opts || {};
+
+  ensureDocDismissBound();
+
+  row.classList.add('conv-swipe-item');
+
+  const content = document.createElement('div');
+  content.className = 'conv-swipe-content';
+  while (row.firstChild) {
+    content.appendChild(row.firstChild);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'conv-swipe-actions';
+  actions.setAttribute('aria-hidden', 'true');
+
+  const readBtn = document.createElement('button');
+  readBtn.type = 'button';
+  readBtn.className = 'conv-swipe-btn conv-swipe-btn-read';
+  readBtn.dataset.swipeAction = 'toggle-read';
+  readBtn.textContent = unreadCount > 0 ? '标为已读' : '标为未读';
+
+  const hideBtn = document.createElement('button');
+  hideBtn.type = 'button';
+  hideBtn.className = 'conv-swipe-btn conv-swipe-btn-hide';
+  hideBtn.dataset.swipeAction = 'hide';
+  hideBtn.textContent = '不显示';
+
+  const delBtn = document.createElement('button');
+  delBtn.type = 'button';
+  delBtn.className = 'conv-swipe-btn conv-swipe-btn-delete';
+  delBtn.dataset.swipeAction = 'delete';
+  delBtn.textContent = '删除';
+
+  const cancelDelBtn = document.createElement('button');
+  cancelDelBtn.type = 'button';
+  cancelDelBtn.className = 'conv-swipe-btn conv-swipe-btn-cancel';
+  cancelDelBtn.dataset.swipeAction = 'cancel-delete';
+  cancelDelBtn.textContent = '取消';
+  cancelDelBtn.hidden = true;
+
+  const confirmDelBtn = document.createElement('button');
+  confirmDelBtn.type = 'button';
+  confirmDelBtn.className = 'conv-swipe-btn conv-swipe-btn-confirm-del';
+  confirmDelBtn.dataset.swipeAction = 'confirm-delete';
+  confirmDelBtn.textContent = deleteKind === 'bot' ? '确认清空' : '确认删除';
+  confirmDelBtn.hidden = true;
+
+  actions.append(readBtn, hideBtn, delBtn, cancelDelBtn, confirmDelBtn);
+  row.append(content, actions);
+
+  let currentOffset = 0;
+  let suppressClickUntil = 0;
+
+  function measureActionsWidth() {
+    const w = actions.getBoundingClientRect().width;
+    return w > 0 ? w : 222;
+  }
+
+  function setConfirmMode(on) {
+    readBtn.hidden = on;
+    hideBtn.hidden = on;
+    delBtn.hidden = on;
+    cancelDelBtn.hidden = !on;
+    confirmDelBtn.hidden = !on;
+    row.classList.toggle('is-confirm-delete', on);
+  }
+
+  function applyOffset(px, animate) {
+    currentOffset = px;
+    row.classList.toggle('is-animating', Boolean(animate));
+    content.style.transform = `translate3d(${px}px, 0, 0)`;
+    const open = px < 0;
+    row.classList.toggle('is-open', open);
+    actions.setAttribute('aria-hidden', open ? 'false' : 'true');
+  }
+
+  function openSwipe() {
+    closeActiveSwipe(row);
+    activeOpenRow = row;
+    const w = measureActionsWidth();
+    row.classList.remove('is-swiping');
+    applyOffset(-w, true);
+  }
+
+  function closeSwipe(animate = true) {
+    setConfirmMode(false);
+    row.classList.remove('is-swiping');
+    applyOffset(0, animate);
+    if (activeOpenRow === row) activeOpenRow = null;
+  }
+
+  row.__closeSwipe = closeSwipe;
+  row.__openSwipe = openSwipe;
+
+  // Button handlers
+  readBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeSwipe(true);
+    onToggleRead?.();
+  });
+
+  hideBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeSwipe(false);
+    onHide?.();
+  });
+
+  delBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setConfirmMode(true);
+    const w = measureActionsWidth();
+    applyOffset(-w, true);
+  });
+
+  cancelDelBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setConfirmMode(false);
+    const w = measureActionsWidth();
+    applyOffset(-w, true);
+  });
+
+  confirmDelBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    confirmDelBtn.disabled = true;
+    try {
+      await onDelete?.();
+    } finally {
+      closeSwipe(false);
+    }
+  });
+
+  // Clicking row content while open closes swipe instead of opening conversation
+  row.addEventListener('click', (e) => {
+    if (Date.now() < suppressClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    const target = e.target;
+    if (target instanceof Node && actions.contains(target)) return;
+    if (row.classList.contains('is-open')) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSwipe(true);
+    }
+  }, true);
+
+  // Horizontal swipe gesture (Pointer Events)
+  let pointerId = null;
+  let startX = 0;
+  let startY = 0;
+  let startTime = 0;
+  let baseOffset = 0;
+  let lock = null; // null | 'horizontal' | 'vertical'
+
+  row.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const target = e.target;
+    if (target instanceof Node && actions.contains(target)) return;
+    pointerId = e.pointerId;
+    startX = e.clientX;
+    startY = e.clientY;
+    startTime = Date.now();
+    baseOffset = currentOffset;
+    lock = null;
+  });
+
+  row.addEventListener('pointermove', (e) => {
+    if (pointerId === null || e.pointerId !== pointerId) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+
+    if (lock === null) {
+      if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) {
+        lock = 'vertical';
+        pointerId = null;
+        return;
+      }
+      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+        lock = 'horizontal';
+        closeActiveSwipe(row);
+        row.classList.add('is-swiping');
+        row.classList.remove('is-animating');
+        try { row.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      } else {
+        return;
+      }
+    }
+
+    if (lock === 'horizontal') {
+      e.preventDefault();
+      const maxW = measureActionsWidth();
+      let next = baseOffset + dx;
+      if (next > 0) next = next * 0.2;
+      if (next < -maxW) next = -maxW + (next + maxW) * 0.2;
+      currentOffset = next;
+      content.style.transform = `translate3d(${next}px, 0, 0)`;
+      actions.setAttribute('aria-hidden', next < 0 ? 'false' : 'true');
+    }
+  });
+
+  function finishPointer(e) {
+    if (pointerId === null || e.pointerId !== pointerId) return;
+    const wasHorizontal = lock === 'horizontal';
+    const dx = e.clientX - startX;
+    const dt = Date.now() - startTime;
+    pointerId = null;
+    lock = null;
+    try {
+      if (row.hasPointerCapture(e.pointerId)) row.releasePointerCapture(e.pointerId);
+    } catch { /* ignore */ }
+
+    if (!wasHorizontal) return;
+    suppressClickUntil = Date.now() + 80;
+    const maxW = measureActionsWidth();
+    const fastLeft = dx < -28 && dt < 240;
+    const fastRight = dx > 28 && dt < 240;
+    if (fastRight) {
+      closeSwipe(true);
+    } else if (fastLeft || currentOffset < -maxW * 0.38) {
+      openSwipe();
+    } else {
+      closeSwipe(true);
+    }
+  }
+
+  row.addEventListener('pointerup', finishPointer);
+  row.addEventListener('pointercancel', finishPointer);
+
+  // Desktop right-click context menu
+  row.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    closeActiveSwipe();
+    showPopupMenu(e.clientX, e.clientY, [
+      {
+        label: unreadCount > 0 ? '标为已读' : '标为未读',
+        onClick: () => onToggleRead?.(),
+      },
+      {
+        label: '不显示',
+        onClick: () => onHide?.(),
+      },
+      {
+        label: '删除',
+        danger: true,
+        onClick: () => showDeleteConfirmModal(deleteKind, title, onDelete),
+      },
+    ]);
+  });
+
+  return row;
+}

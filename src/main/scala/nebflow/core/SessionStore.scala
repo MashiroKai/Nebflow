@@ -1588,6 +1588,37 @@ class SessionStore(
                                         else IO.unit) *> TurnStateStore.clear(id) *> saveIndex
       }
 
+  /** Clear a session's messages, UI history, turn state, and conversation context
+   *  while preserving the SessionMeta entry (used by resident Bot clear-history).
+   */
+  def clearSessionHistory(id: String): IO[Unit] =
+    withLegacyWrite(id)(clearSessionHistoryData(id))
+
+  private def clearSessionHistoryData(id: String): IO[Unit] =
+    indexRef
+      .modify { case (activeId, sessions, folders) =>
+        val updated = sessions.map(s => if s.id == id then s.copy(hasUnread = false) else s)
+        ((activeId, updated, folders), id == activeId)
+      }
+      .flatMap { isActive =>
+        dirtyMsgSessions.update(_ - id) *> pendingMsgs.update(_ - id) *>
+          IO.blocking {
+            val f = sessionFile(id)
+            if os.exists(f) then os.remove(f)
+            val td = tasksDir / id
+            if os.exists(td) then os.remove.all(td)
+            val ud = PathUtil.dataRoot / "uploads" / id
+            if os.exists(ud) then os.remove.all(ud)
+            val trd = PathUtil.dataRoot / "tool-results" / id
+            if os.exists(trd) then os.remove.all(trd)
+            val mt = sessionsDir / id / "msg-tokens.jsonl"
+            if os.exists(mt) then os.remove(mt)
+          } *> deleteUiMessages(id) *>
+          (if isActive then activeMessagesRef.set(Nil) else IO.unit) *>
+          TurnStateStore.clear(id) *>
+          saveIndex
+      }
+
   def markUnread(id: String): IO[Unit] =
     indexRef.update { case (activeId, sessions, folders) =>
       val updated = sessions.map(s => if s.id == id then s.copy(hasUnread = true) else s)
