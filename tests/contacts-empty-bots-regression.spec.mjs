@@ -94,8 +94,9 @@ const MOCK_SESSIONS = [
   },
 ];
 
-async function bootMobile(page) {
+async function bootMobile(page, { failFirstBotsFetch = false } = {}) {
   const pageErrors = [];
+  let botsFetchCount = 0;
   page.on('pageerror', (err) => {
     pageErrors.push(err?.message || String(err));
   });
@@ -157,6 +158,10 @@ async function bootMobile(page) {
       });
     }
     if (p === '/api/bots' && method === 'GET') {
+      botsFetchCount += 1;
+      if (failFirstBotsFetch && botsFetchCount === 1) {
+        return route.fulfill({ status: 502, json: { error: 'relay timeout' } });
+      }
       return route.fulfill({ json: { bots: MOCK_BOTS } });
     }
     if (p === '/api/bots/bot-default/avatar' && method === 'GET') {
@@ -269,5 +274,85 @@ test('Mobile Messages tab clicking Bot row opens Bot session without runtime err
 
   await expect(page.locator('#main')).toHaveAttribute('data-session-kind', 'bot');
   await expect(page.locator('#session-name')).toHaveText('Spider');
+  expect(pageErrors).toEqual([]);
+});
+
+test('Mobile Messages and Contacts FABs remain visible and singleton under delayed WS configData', async ({ page }) => {
+  const pageErrors = [];
+  page.on('pageerror', (err) => pageErrors.push(err?.message || String(err)));
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    try { localStorage.setItem('nebflow_lang', 'zh'); } catch { /* ignore */ }
+  });
+
+  await page.routeWebSocket(/\/ws/, (ws) => {
+    ws.onMessage((msg) => {
+      const parsed = JSON.parse(String(msg));
+      if (parsed.type === 'getConfig') {
+        setTimeout(() => {
+          ws.send(JSON.stringify({
+            type: 'configData',
+            config: JSON.stringify({ configured: true, features: { friends: true, bot: true } }),
+          }));
+        }, 1200);
+      } else if (parsed.type === 'getSessions') {
+        setTimeout(() => {
+          ws.send(JSON.stringify({ type: 'sessionList', sessions: MOCK_SESSIONS, activeId: 'main-1' }));
+        }, 1200);
+      }
+    });
+  });
+
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== '127.0.0.1' || url.port !== '4173') return route.continue();
+    const path = url.pathname;
+    if (path === '/api/neblink/status') {
+      return route.fulfill({ json: { loggedIn: true, user: { userId: 'u1', username: 'kai', displayName: 'Kai' }, relay: { available: true } } });
+    }
+    if (path === '/api/bots') return route.fulfill({ json: { bots: MOCK_BOTS } });
+    if (path === '/api/sessions') return route.fulfill({ json: { sessions: MOCK_SESSIONS, activeId: 'main-1' } });
+    if (path === '/api/friends') return route.fulfill({ json: { friends: [], incoming: [], outgoing: [] } });
+    if (path === '/api/conversations') return route.fulfill({ json: { conversations: [] } });
+    if (path === '/api/groups') return route.fulfill({ json: { groups: [], pendingInvites: [] } });
+    if (path === '/api/bots/bot-default/avatar') return route.fulfill({ status: 200, contentType: 'image/png', body: TINY_PNG });
+    if (path.startsWith('/api/')) return route.fulfill({ json: {} });
+    const rel = path === '/' ? 'index.html' : path.replace(/^\/+/, '');
+    const abs = normalize(join(web, rel));
+    if (!abs.startsWith(web)) return route.fulfill({ status: 403, body: 'Forbidden' });
+    try {
+      const body = readFileSync(abs);
+      return route.fulfill({ status: 200, contentType: mime[extname(abs)] || 'application/octet-stream', body });
+    } catch {
+      return route.fulfill({ status: 404, body: 'Not found' });
+    }
+  });
+
+  await page.goto('http://127.0.0.1:4173/', { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.body.classList.contains('mobile-layer'));
+
+  const msgFab = page.locator('#mobile-pages .mobile-page[data-page="messages"] > .bot-fab-wrap[data-bot-fab="messages"]');
+  await expect(msgFab).toBeVisible({ timeout: 5000 });
+  await expect(msgFab).toHaveCount(1);
+
+  // Wait past delayed configData arrival and verify singleton FAB remains adopted on messages page
+  await page.waitForTimeout(1600);
+  await expect(msgFab).toHaveCount(1);
+  await expect(msgFab).toBeVisible();
+
+  await page.locator('#mobile-dock .dock-key[data-dock="contacts"]').click();
+  const contactsFab = page.locator('#mobile-pages .mobile-page[data-page="contacts"] > .bot-fab-wrap[data-bot-fab="contacts"]');
+  await expect(contactsFab).toHaveCount(1);
+  await expect(contactsFab).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
+
+test('Mobile Contacts retries /api/bots on tab activation after initial failure', async ({ page }) => {
+  const pageErrors = await bootMobile(page, { failFirstBotsFetch: true });
+  await page.locator('#mobile-dock .dock-key[data-dock="contacts"]').click();
+  const contactsPage = page.locator('.mobile-page[data-page="contacts"]');
+  await expect(contactsPage).toBeVisible();
+  await expect(contactsPage.locator('.fm-bot-row')).toHaveCount(3, { timeout: 10000 });
   expect(pageErrors).toEqual([]);
 });

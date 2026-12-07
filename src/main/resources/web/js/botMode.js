@@ -1199,7 +1199,9 @@ export function syncMainSessionChrome() {
   const mainEl = document.getElementById('main');
   if (!mainEl) return;
   if (botEnabled() && botsFetchedAt === 0 && !botsFetchInFlight && cachedBots.length === 0) {
-    void ensureBotsLoaded();
+    void ensureBotsLoaded().catch((err) => {
+      console.warn('[botMode] ensureBotsLoaded failed:', err);
+    });
   }
   const active = Array.isArray(state.sessions)
     ? state.sessions.find((s) => s.id === state.activeSessionId)
@@ -1369,7 +1371,7 @@ function createDashedBubbleSvg() {
 
 function mountPanelFab({ panelId, fabKey, label, items = null, onClick = null, iconType = 'plus' }) {
   const panel = document.getElementById(panelId);
-  if (!panel || panel.querySelector(`.bot-fab-wrap[data-bot-fab="${fabKey}"]`)) return;
+  if (!panel || document.querySelector(`.bot-fab-wrap[data-bot-fab="${fabKey}"]`)) return;
 
   const wrap = document.createElement('div');
   wrap.className = 'bot-fab-wrap';
@@ -1450,7 +1452,7 @@ export function initBotFabs() {
     });
   }
 
-  if (!botEnabled() || state.parsedConfig == null) return;
+  if (!botEnabled()) return;
 
   mountPanelFab({
     panelId: 'panel-contacts',

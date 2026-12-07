@@ -35,6 +35,7 @@
 
 import { friendsEnabled } from '../featureFlags.js';
 import { key } from '../branding.js';
+import { EVENTS } from '../events.js';
 
 /** @type {Map<string, {face: Element, parent: Element, next: Node|null, activePrev: boolean}>} */
 const anchors = new Map();
@@ -186,10 +187,25 @@ function tryRemountWatch() {
 
 export function activateSocialFaces() {
   tryRemountWatch();
+  const onBotEnabled = () => {
+    const inc = (id) => !!document.querySelector(`#mobile-pages .mobile-page.live[data-page="${id}"]`);
+    syncSocialFaces(inc);
+  };
+  const onBotDisabled = () => {
+    restoreBotFab('messages');
+    restoreBotFab('contacts');
+  };
+  window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, onBotEnabled);
+  window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, onBotDisabled);
+  unsubs.push(
+    () => window.removeEventListener(EVENTS.BOT_FEATURE_ENABLED, onBotEnabled),
+    () => window.removeEventListener(EVENTS.BOT_FEATURE_DISABLED, onBotDisabled),
+  );
   return function teardownSocialFaces() {
     for (const fn of unsubs.splice(0)) { try { fn(); } catch { /* ignore */ } }
     if (remountMo) { remountMo.disconnect(); remountMo = null; }
     for (const id of [...anchors.keys()]) restorePanelFace(id);
+    for (const id of [...fabAnchors.keys()]) restoreBotFab(id);
     anchors.clear();
   };
 }
