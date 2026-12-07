@@ -126,7 +126,17 @@ class InboxMirrorDeliveryRiskSpec extends FunSuite:
         yield ()
       }
       .guarantee(system.stopAll)
-    try program.unsafeRunSync()
-    finally os.remove.all(tmp)
+    // Mail 根收件串显修复批（裁定 A 2026-12-01）：镜像腿**缺省关**。本 spec 验的是
+    // 镜像腿自身的投递风险语义（折叠/失败后仍镜像）⇒ 显式置开（保存/恢复现场，
+    // 不泄漏到其他用例；缺省关形态由 SubAgentInboxMirrorSpec ①-1/② 负控）。
+    val prevSwitch = sys.props.get(InjectedInboxMirror.SwitchProp)
+    try
+      sys.props(InjectedInboxMirror.SwitchProp) = "on"
+      try program.unsafeRunSync()
+      finally os.remove.all(tmp)
+    finally
+      prevSwitch match
+        case Some(v) => sys.props(InjectedInboxMirror.SwitchProp) = v
+        case None => sys.props.remove(InjectedInboxMirror.SwitchProp)
   }
 end InboxMirrorDeliveryRiskSpec
