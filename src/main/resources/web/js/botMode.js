@@ -1198,7 +1198,7 @@ export function syncMainSessionChrome() {
   initBotTopbarPill();
   const mainEl = document.getElementById('main');
   if (!mainEl) return;
-  if (botEnabled() && !botsLoadedOnce && cachedBots.length === 0) {
+  if (botEnabled() && botsFetchedAt === 0 && !botsFetchInFlight && cachedBots.length === 0) {
     void ensureBotsLoaded();
   }
   const active = Array.isArray(state.sessions)
