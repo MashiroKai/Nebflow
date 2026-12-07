@@ -4800,15 +4800,13 @@ body.mobile-layer .canvas-viewer-safe-top:not(.canvas-monaco-container) {
    对象**；#3 图谱是设计里唯一被点名「手机隐藏工作台入口」的行。重数据预拉另由
    js/deviceTier.js 的 canPrefetchHeavyData()（数据面批 2026-12-05）按「真打开才
    拉」收口 ⇒ 入口常在、字节按需，两件事不冲突。
-   仍在表内的两行：plugins（设计 §4.2 #7 手机档「默认收口」，移入设置二级）、
-   usage（§4.2 #10 手机档「隐藏图表留数字」= 图表面不进首屏）。
-   `[data-hub-page="daemon"]` 随本批一并摘除：该行 2026-10-30 起已不在 HUB_ROWS
+   仍在表内的只有桌面左侧栏/文件树三项（手机端由底 dock + 工作台承担）；
+   工作台 `plugins`、`usage` 两行已按 2026-12-07 作者令放回工作台，不再整行隐藏。
+   `[data-hub-page="daemon"]` 随上批一并摘除：该行 2026-10-30 起已不在 HUB_ROWS
    （常驻进程并入自动任务），选择器早已零匹配。 */
 html.nf-tier-mobile #files-btn,
 html.nf-tier-mobile #explorer-section,
-html.nf-tier-mobile #panel-sessions,
-html.nf-tier-mobile [data-hub-page="plugins"],
-html.nf-tier-mobile [data-hub-page="usage"] {
+html.nf-tier-mobile #panel-sessions {
   display: none !important;
 }
 /* remote-lite：重功能入口与文件/会话内容整块不渲染（轻入口照旧在场上）。
