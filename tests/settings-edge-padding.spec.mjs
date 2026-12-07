@@ -305,3 +305,156 @@ test('settings blocks keep the shared row inset at their card edges (desktop + m
     await page.close();
   }
 });
+
+test('provider cards and modal follow edge padding spec (desktop + mobile)', async ({ browser }) => {
+  const port = server.address().port;
+  const PROVIDER_CFG = {
+    llm: {
+      providers: {
+        anthropic: {
+          baseUrl: 'https://api.anthropic.example/v1/',
+          apiKey: '***',
+          protocol: 'anthropic',
+          models: [{ id: 'claude-3-7-sonnet', contextWindow: 200000 }],
+        },
+      },
+    },
+  };
+  const PROVIDER_TYPES = {
+    domains: [{ id: 'llm', enabledSwitch: false }, { id: 'imagegen', enabledSwitch: true }],
+    adapters: { llm: ['anthropic', 'openai'], imagegen: ['cogview', 'openai-images'] },
+  };
+  const IMAGEGEN_CFG = {
+    compiledIn: true, enabled: true, defaultProvider: 'zhipu',
+    providers: { zhipu: { type: 'cogview', model: 'cogview-4', keyConfigured: true } },
+  };
+
+  async function openWithProviders(page, mobile) {
+    await page.addInitScript(() => {
+      localStorage.setItem('nebflow_token', 'e2e');
+      localStorage.setItem('nebflow_locale', 'zh-CN');
+      localStorage.setItem('stand_sw', '0');
+    });
+    await page.route('**/api/**', (route) => {
+      const p = new URL(route.request().url()).pathname;
+      if (p === '/api/config/provider-types') return route.fulfill({ json: PROVIDER_TYPES });
+      if (p === '/api/config/imagegen') return route.fulfill({ json: IMAGEGEN_CFG });
+      if (p === '/api/config/provider-keys') return route.fulfill({ json: { providers: {} } });
+      if (p === '/api/secrets') return route.fulfill({ json: { secrets: [] } });
+      if (p === '/api/sessions') return route.fulfill({ json: { sessions: [{ id: 's', name: 'root', agentName: 'Nebula' }], activeId: 's' } });
+      return route.fulfill({ json: {} });
+    });
+    await page.routeWebSocket(/\/ws/, (ws) => {
+      const cfg = () => ws.send(JSON.stringify({
+        type: 'configData',
+        config: JSON.stringify(PROVIDER_CFG),
+        configured: true,
+        onboarding: 'done',
+      }));
+      cfg();
+      ws.send(JSON.stringify({ type: 'sessionList', sessions: [{ id: 's', name: 'root', agentName: 'Nebula' }], folders: [], activeId: 's' }));
+      ws.onMessage((raw) => {
+        let m; try { m = JSON.parse(raw); } catch { return; }
+        if (m.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
+        if (m.type === 'getConfig') cfg();
+        if (m.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: [], hasMore: false, offset: 0 }));
+      });
+    });
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForFunction(() => {
+      const gate = document.getElementById('nf-boot-gate');
+      return !document.documentElement.classList.contains('nf-boot-gate')
+        && (!gate || getComputedStyle(gate).display === 'none')
+        && document.body.classList.contains('mobile-layer') === (innerWidth <= 768);
+    }, { timeout: 20000 });
+    if (mobile) {
+      await page.locator('#mobile-dock .dock-key[data-dock="workbench"]').click();
+      await page.locator('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="settings"]').click();
+    } else {
+      await page.locator('#settings-btn').click();
+    }
+    await expect(page.locator('#settings-content')).toBeVisible();
+  }
+
+  for (const [label, vp, mobile] of [
+    ['desktop-1280', { width: 1280, height: 900 }, false],
+    ['mobile-390', { width: 390, height: 844 }, true],
+  ]) {
+    const page = await browser.newPage({ viewport: vp });
+    await openWithProviders(page, mobile);
+    const disc = page.locator('[data-settings-disclosure="providers"]');
+    await disc.scrollIntoViewIfNeeded();
+    await disc.click();
+    await expect(page.locator('.cfg-card').first()).toBeVisible();
+
+    const cardMetrics = await page.evaluate(() => {
+      const px = (v) => Number.parseFloat(v) || 0;
+      const rootCs = getComputedStyle(document.documentElement);
+      const minCardX = px(rootCs.getPropertyValue('--ds-space-3')); // 12
+      const minCardY = px(rootCs.getPropertyValue('--ds-space-1h')); // 6
+      const minModalX = px(rootCs.getPropertyValue('--ds-space-4')); // 16
+      const card = document.querySelector('.cfg-card');
+      const cardRect = card.getBoundingClientRect();
+      const rows = ['.cfg-card-header', '.cfg-card-meta', '.cfg-model-row'].map((sel) => {
+        const el = card.querySelector(sel);
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return {
+          sel,
+          padL: px(cs.paddingLeft),
+          padR: px(cs.paddingRight),
+          padT: px(cs.paddingTop),
+          padB: px(cs.paddingBottom),
+          leftInCard: r.left - cardRect.left,
+          rightInCard: cardRect.right - r.right,
+        };
+      });
+      const meta = card.querySelector('.cfg-card-meta');
+      const badge = meta.querySelector('.cfg-card-badge');
+      const bRect = badge.getBoundingClientRect();
+      return {
+        minCardX,
+        minCardY,
+        minModalX,
+        rows,
+        badgeLeftInCard: bRect.left - cardRect.left,
+        badgeTopInMeta: bRect.top - meta.getBoundingClientRect().top,
+      };
+    });
+
+    for (const r of cardMetrics.rows) {
+      expect(r.padL, `${label} ${r.sel} padL`).toBeGreaterThanOrEqual(cardMetrics.minCardX - TOLERANCE_PX);
+      expect(r.padR, `${label} ${r.sel} padR`).toBeGreaterThanOrEqual(cardMetrics.minCardX - TOLERANCE_PX);
+      expect(r.padT, `${label} ${r.sel} padT`).toBeGreaterThanOrEqual(cardMetrics.minCardY - TOLERANCE_PX);
+      expect(r.padB, `${label} ${r.sel} padB`).toBeGreaterThanOrEqual(cardMetrics.minCardY - TOLERANCE_PX);
+    }
+    expect(cardMetrics.badgeLeftInCard, `${label} .cfg-card-badge clears card border`).toBeGreaterThanOrEqual(cardMetrics.minCardX);
+    expect(cardMetrics.badgeTopInMeta, `${label} .cfg-card-badge clears divider`).toBeGreaterThanOrEqual(cardMetrics.minCardY - TOLERANCE_PX);
+
+    // Imagegen tab toggle row check
+    await page.locator('.nf-ptab[data-provider-type="imagegen"]').click();
+    const toggleRow = page.locator('#provider-type-extra .nf-provider-toggle-row');
+    await expect(toggleRow).toBeVisible();
+    const igDisplay = await toggleRow.evaluate((el) => getComputedStyle(el).display);
+    expect(igDisplay, `${label} imagegen toggle row uses flex`).toBe('flex');
+
+    // Modal edge padding check
+    await page.locator('.nf-ptab[data-provider-type="llm"]').click();
+    await page.locator('#btn-add-provider').click();
+    const modal = page.locator('.cfg-modal:visible').first();
+    await expect(modal).toBeVisible();
+    const modalMetrics = await modal.evaluate((el) => {
+      const px = (v) => Number.parseFloat(v) || 0;
+      return ['.cfg-modal-title', '.cfg-modal-body', '.cfg-modal-actions'].map((sel) => {
+        const node = el.querySelector(sel);
+        const cs = node ? getComputedStyle(node) : null;
+        return { sel, padL: cs ? px(cs.paddingLeft) : 0, padR: cs ? px(cs.paddingRight) : 0 };
+      });
+    });
+    for (const m of modalMetrics) {
+      expect(m.padL, `${label} ${m.sel} padL`).toBeGreaterThanOrEqual(cardMetrics.minModalX - TOLERANCE_PX);
+      expect(m.padR, `${label} ${m.sel} padR`).toBeGreaterThanOrEqual(cardMetrics.minModalX - TOLERANCE_PX);
+    }
+    await page.close();
+  }
+});
