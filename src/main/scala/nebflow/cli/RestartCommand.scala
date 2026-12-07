@@ -2,13 +2,22 @@ package nebflow.cli
 
 import cats.effect.{ExitCode, IO}
 import cats.syntax.all.*
+import io.circe.Json
+import io.circe.syntax.*
 import nebflow.gateway.GatewayConfig
 import nebflow.shared.PathUtil
 
 /**
  * `stand restart` (phase 2 daemon plan §3.4; 台账 #916 2026-10-26 detached
- * apply 重地基) = stop + start as ONE command. TWO faces:
+ * apply 重地基). THREE faces:
  *
+ *  - '''hot (--hot)''': the in-place hot-restart face (热重启恢复批 2026-11-30) —
+ *    asks the RUNNING gateway to restart itself (POST /api/command → the WS
+ *    restart handler's same orchestrator, RestartNow mode): no stop, the
+ *    successor is spawned and takes over the port; in-flight sessions resume
+ *    on the new instance (F5 background tasks that cannot survive a restart
+ *    are named and refuse). Needs a live gateway — without one there is
+ *    nothing to hand over, use the cold face.
  *  - '''detached (default)''': the apply phase (stop→start→health) is executed
  *    by an OS-managed one-shot job (macOS launchd agent / Windows scheduled
  *    task — [[DetachedApply]]), not by this process. The CLI only REGISTERS
@@ -22,20 +31,32 @@ import nebflow.shared.PathUtil
  *    THIS process (spec-driven; kept for callers that script around the old
  *    synchronous confirmation line).
  *
- * Hot-restart (`--succeed` / SuccessorGate) is NOT touched by this command —
- * that is the in-place update mechanism, this is the cold stop-and-start face.
+ * The engine-side successor handoff (`--succeed` / SuccessorGate) is driven
+ * by the hot face; this command never passes that flag itself.
  */
 object RestartCommand extends CliCommand:
   def name = "restart"
-  def description = "Stop the running Gateway and start it again (OS-detached apply by default)"
+
+  def description =
+    "Restart the Gateway: --hot asks the running instance to hot-restart in place (sessions resume); " +
+      "otherwise stop-and-start via the OS-detached apply job"
   def subcommands = List(RestartRun)
-  def examples = List("stand restart", "stand restart --inline", "stand restart --force")
+  def examples = List("stand restart", "stand restart --hot", "stand restart --inline", "stand restart --force")
 
   private object RestartRun extends CliSubcommand:
     def name = "run"
-    def description = "Stop then start the Gateway (stop flags pass through; default apply is OS-detached)"
+
+    def description =
+      "Hot-restart a running gateway (--hot) or stop then start it (default apply is OS-detached)"
 
     def params = List(
+      CliParam(
+        "hot",
+        None,
+        "Hot-restart face: the RUNNING gateway spawns its successor and hands the port over; " +
+          "in-flight sessions resume automatically (needs a live gateway)",
+        isFlag = true
+      ),
       CliParam("force", None, "Skip the stop ownership gate (identity and dev-host gates always apply)", isFlag = true),
       CliParam("tree", None, "Stop the whole sbt-managed process chain before starting", isFlag = true),
       CliParam(
@@ -47,21 +68,65 @@ object RestartCommand extends CliCommand:
     )
 
     def run(ctx: CliContext): IO[CliResult] =
-      val opts = ProcessManager.StopOptions(
-        force = ctx.args.get("force").contains("true"),
-        tree = ctx.args.get("tree").contains("true")
-      )
-      if ctx.args.get("inline").contains("true") then runRestart(opts, launch = DaemonSpawn.launch)
-      else if opts.force || opts.tree then
+      if ctx.args.get("hot").contains("true") then runHot(ctx.client)
+      else
+        val opts = ProcessManager.StopOptions(
+          force = ctx.args.get("force").contains("true"),
+          tree = ctx.args.get("tree").contains("true")
+        )
+        if ctx.args.get("inline").contains("true") then runRestart(opts, launch = DaemonSpawn.launch)
+        else if opts.force || opts.tree then
+          IO.pure(
+            CliResult.Error(
+              "--force/--tree belong to the inline face (--inline); the detached apply stop leg always runs the launcher's hardened stop",
+              1
+            )
+          )
+        else runDetached(opts)
+
+  end RestartRun
+
+  /**
+   * `--hot` face（热重启恢复批 2026-11-30）：对**运行中**网关发就地热重启命令
+   * （POST /api/command → WS restart handler 同一台编排器，RestartNow——直接重启，
+   * 在飞会话由恢复面续跑；F5 不可接管 bg 任务列名拒绝）。无活网关 ⇒ 报错指冷面：
+   * 热重启需要一个活实例来完成 spawn/让渡，没有可热重启的对象。
+   */
+  private[cli] def runHot(client: Option[GatewayClient]): IO[CliResult] =
+    client match
+      case None =>
         IO.pure(
           CliResult.Error(
-            "--force/--tree belong to the inline face (--inline); the detached apply stop leg always runs the launcher's hardened stop",
+            "hot restart needs a running gateway — none reachable (no live pid/port). " +
+              "Use the cold face instead: stand restart",
             1
           )
         )
-      else runDetached(opts)
-
-  end RestartRun
+      case Some(client) =>
+        client
+          .command(
+            Json.obj(
+              "type" -> "restart".asJson,
+              "confirm" -> true.asJson,
+              "waitIdle" -> false.asJson
+            )
+          )
+          .map { resp =>
+            val ok = resp.hcursor.downField("ok").as[Boolean].getOrElse(false)
+            if ok then
+              CliResult.text(
+                resp.hcursor
+                  .downField("message")
+                  .as[String]
+                  .toOption
+                  .getOrElse(
+                    "hot restart underway — the gateway restarts in place; in-flight sessions resume automatically"
+                  )
+              )
+            else CliResult.Error(resp.hcursor.downField("error").as[String].getOrElse("hot restart refused"), 1)
+          }
+          // 非 2xx（网关拒绝/旧版本无此命令面）→ 真错误非零退出（A1 教训同款）
+          .handleErrorWith(e => IO.pure(CliResult.Error(s"hot restart failed: ${e.getMessage}", 1)))
 
   /**
    * Orchestration core of the INLINE face (spec-driven): `launch` injectable

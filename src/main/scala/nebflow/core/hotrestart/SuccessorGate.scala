@@ -43,7 +43,16 @@ final case class HotRestartIntent(
    * 观察。None = 探针端点不可用（legacy 后继 / 起步失败）——旧实例把该两档报
    * `unverified`，**不静默通过**。向后兼容：旧 intent 无本字段 ⇒ 解码为 None。
    */
-  probePort: Option[Int] = None
+  probePort: Option[Int] = None,
+  /**
+   * **后继包路径覆盖**（热重启恢复批 2026-12-01 · D 项「热重启能换新版本」）：
+   * 安装指针指向**已晋升的新包**（≠ 本进程版本，且 `versions/<v>/` 里有包）时，
+   * 旧实例在 intent 里登记该包路径，spawn 腿据此起**新包**（`defaultSpawn` 消费）。
+   * None = 无覆盖 ⇒ 后继 = 当前运行 jar（既有语义逐字节保留）。向后兼容：旧 intent
+   * 无本字段 ⇒ 解码为 None（probePort 同款先例）。选择语义与 fail-open 收口见
+   * `HotRestart.selectSuccessorJar`。
+   */
+  successorJar: Option[String] = None
 )
 
 object HotRestartIntent:

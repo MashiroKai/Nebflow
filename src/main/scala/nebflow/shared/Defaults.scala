@@ -1734,16 +1734,19 @@ object Defaults:
     sys.props.getOrElse("nebflow.delegate.revival.enabled", "true").toBoolean
 
   /**
-   * 重启/崩溃恢复**手动模式**（重启手动恢复批，作者令 2026-11-06 20:36 逐字「由于
-   * 重启/软件崩溃导致的错误，不用向上通知，不自动恢复，保存状态后，由用户手动恢复，
-   * 粒度可以是逐个点击，也可以是子agent面板一键全部恢复」）：true（缺省）= boot
-   * sweep 不自动复活、不收殓判死、零向上通知——在飞孤儿一律标
+   * 重启/崩溃恢复**手动模式**（缺省裁定沿革：2026-11-06 20:36 逐字令「由于重启/软件
+   * 崩溃导致的错误，不用向上通知，不自动恢复，保存状态后，由用户手动恢复」缺省 true；
+   * **2026-11-30 22:57 作者令「回到 9.19 那套直接重启 + 断点续跑（传回最后一轮工具调用
+   * 结果）」取代之**，23:19 补充口径＝原机制原样保留、只加一个开关决定重启后由谁触发
+   * 恢复）：false（缺省）= boot sweep 走既有自动复活腿（同 id、从 transcript checkpoint
+   * 续跑，父会话收续作结果）——9.19 缺省手感。true = 手动闸（逐字节保留 2026-11-06
+   * 形态）：boot sweep 不自动复活、不收殓判死、零向上通知——在飞孤儿一律标
    * `pending-recovery`（失效/待恢复态，子 agent 面板可见），由用户经
-   * `ManualRevival`（逐个 / 一键全部）手动复活。false = 既有自动复活腿逐字节不变
-   * （测试/回退开关）。system prop `nebflow.startup.recovery.manual`（每次调用现读）。
+   * `ManualRevival`（逐个 / 一键全部）手动复活。system prop
+   * `nebflow.startup.recovery.manual`（每次调用现读）＝手动闸开关。
    */
   def RestartRecoveryManual: Boolean =
-    sys.props.getOrElse("nebflow.startup.recovery.manual", "true").toBoolean
+    sys.props.getOrElse("nebflow.startup.recovery.manual", "false").toBoolean
 
   /**
    * 单 delegate 复活次数上限（判据 §2.2 #6）：达限后不再复活、落收殓链。
@@ -1751,6 +1754,34 @@ object Defaults:
    */
   def DelegateRevivalMaxPerTask: Int =
     sys.props.getOrElse("nebflow.delegate.revival.maxPerTask", "2").toInt
+
+  // ---- root 会话 boot 续跑腿（热重启恢复批 2026-12-01，作者令 2026-11-30 22:57
+  //      「回到 9.19 那套直接重启 + 断点续跑」——9.19 腿只覆盖 delegate，root 会话
+  //      被打断就只是断了；本组开关配 [[nebflow.agent.RootSessionRevival]]）----
+
+  /**
+   * root 会话 boot 续跑总开关（默认 true）。false = 整腿旁路（逐字节回本批前现状：
+   * root 会话重启后不自动续上一轮）。手动闸联动：`[[RestartRecoveryManual]]`=true
+   * （显式 prop）时本腿同样旁路——手动模式下 root 的恢复 = 用户下一条消息。
+   * system prop `nebflow.root.resume.enabled`（每次调用现读）。
+   */
+  def RootResumeEnabled: Boolean =
+    sys.props.getOrElse("nebflow.root.resume.enabled", "true").toBoolean
+
+  /**
+   * root 会话单 boot 续跑总数上限（ DelegateRevivalBootCap 同款护栏：病态盘面批量
+   * 复活的 LLM 洪峰闸）。system prop `nebflow.root.resume.bootCap` 可调。
+   */
+  def RootResumeBootCap: Int =
+    sys.props.getOrElse("nebflow.root.resume.bootCap", "4").toInt
+
+  /**
+   * root 会话续跑年龄预算（毫秒）：会话 `updatedAt` 距今超龄的不续跑（陈年断点多半
+   * 意图已过期；delegate 复活同款 7 天缺省）。system prop `nebflow.root.resume.maxAgeMs`
+   * 可调。
+   */
+  def RootResumeMaxAgeMs: Long =
+    sys.props.getOrElse("nebflow.root.resume.maxAgeMs", (7L * 24 * 3600 * 1000).toString).toLong
 
   /**
    * 复活年龄预算（毫秒，判据 §2.2 #7）：spawnedAt 距今超龄的孤儿不诈尸（陈年

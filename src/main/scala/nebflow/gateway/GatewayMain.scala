@@ -2978,7 +2978,14 @@ object GatewayMain extends IOApp:
                                                                       Some(wsRoutes.handleBridgeMessage(_, _, _, _, _))
                                                                     )
                                                                   case None => IO.unit
-                                                                wireBridge *> (for
+                                                                val wireRootResume = wsRoutesHolder match
+                                                                  case Some(routes) =>
+                                                                    routes
+                                                                      .bootResumeInterruptedRootSessions()
+                                                                      .start
+                                                                      .void
+                                                                  case None => IO.unit
+                                                                wireBridge *> wireRootResume *> (for
                                                                   _ <- logger.info(
                                                                     s"gateway listening on ${cfg.host}:${cfg.port}"
                                                                   )

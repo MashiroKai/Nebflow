@@ -170,9 +170,10 @@ object SubAgentStartupRecovery:
    * 台账↔面板对账批（增补）：三条路径统一收尾 [[DelegateLedgerReconcile.reconcileInterruptedRecords]]
    * （假中断候选的逐条裁定——旗先落、对账后收敛；fail-soft 绝不阻断 boot）。
    *
-   * **手动模式（重启手动恢复批，作者令 2026-11-06 20:36 逐字「由于重启/软件崩溃
-   * 导致的错误，不用向上通知，不自动恢复，保存状态后，由用户手动恢复」）**：
-   * `manual = true`（生产缺省 [[Defaults.RestartRecoveryManual]]）⇒ 在飞孤儿与
+   * **手动模式（重启手动恢复批，作者令 2026-11-06 20:36；缺省裁定 2026-11-30 22:57
+   * 「回到 9.19 直接重启 + 断点续跑」翻回自动——本手动形态由 prop
+   * `nebflow.startup.recovery.manual=true` 显式启用）**：
+   * `manual = true`（[[Defaults.RestartRecoveryManual]]，现缺省 false）⇒ 在飞孤儿与
    * ready-to-merge 僵尸**不复活、不收殓、零向上通知**——一律标
    * [[PendingRecoveryStatus]]（失效/待恢复态，子 agent 面板可见），现场四件
    * （任务行/registry 记录/转录/worktree 指针）原样在盘；用户经 `ManualRevival`

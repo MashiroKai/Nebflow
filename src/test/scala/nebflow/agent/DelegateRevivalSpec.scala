@@ -166,10 +166,13 @@ class DelegateRevivalSpec extends CatsEffectSuite:
     try io.unsafeRunSync()
     finally
       system.stopAll.attempt.void.unsafeRunSync()
+      // sweep/录行路径会惰性打开 <数据根>/delegate-index/delegates.db（进程级单例）。
+      // POSIX 允许删打开中的文件所以主平台看不见；Windows 上 os.remove.all 会以
+      // FileSystemException 炸掉整个测试。收尾先关单例句柄（下次访问自动重开）。
+      nebflow.core.delegate.DelegateIndex.unsafeResetForTests()
       PathUtil.setDataRoot(originalRoot)
-      // Windows：DelegateIndex 单连接 + DbHost 句柄未放 ⇒ delegates.db 删除报
-      // ERROR_SHARING_VIOLATION；git 夹具 pack/idx 只读位 ⇒ AccessDenied。
-      // 删树前先放句柄 + 清只读（nebflow.testsupport.SpecCleanup）。
+      // Windows：先关闭 DelegateIndex 单例句柄，再用 SpecCleanup 清理数据库与只读 git 文件。
+      // SpecCleanup 覆盖 ERROR_SHARING_VIOLATION 与 AccessDenied 两类 Windows 清理失败。
       nebflow.testsupport.SpecCleanup.removeTree(tmp)
       nebflow.testsupport.SpecCleanup.removeTree(seat)
 
@@ -700,6 +703,40 @@ class DelegateRevivalSpec extends CatsEffectSuite:
       yield ()
       end for
     }
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // StandbyEvidence 纯判据钉住（热重启恢复批 2026-11-30 · B 项）：V10–V14 已在
+  // 集成层（经 eligibility + 真实盘上读数）钉住 standby 分型；这里在**纯判据层**
+  // 钉住 StandbyEvidence.inFlight 的三条目逻辑——任何一条在场即在飞、全零即纯
+  // 待命（案A 语义的机械锚）。负控演示见 progress.md（临时把 eligibility 的
+  // standby 闸改回旧「standby ⇒ 一律拒绝」形态 ⇒ V11/V12/V13 转 red → 还原）。
+  // ══════════════════════════════════════════════════════════════════════════
+
+  test("B1: StandbyEvidence.inFlight — any single criterion ⇒ in flight; all-zero ⇒ pure standby") {
+    assertEquals(
+      DelegateRevival.StandbyEvidence(1, 0, 0).inFlight,
+      true,
+      "① open chain node (waiting on its own chain) ⇒ in flight"
+    )
+    assertEquals(
+      DelegateRevival.StandbyEvidence(0, 1, 0).inFlight,
+      true,
+      "② dirty worktree path (unfinished work in hand) ⇒ in flight"
+    )
+    assertEquals(
+      DelegateRevival.StandbyEvidence(0, 0, 1).inFlight,
+      true,
+      "③ unmerged commit (undelivered work) ⇒ in flight"
+    )
+    assertEquals(
+      DelegateRevival.StandbyEvidence(0, 0, 0).inFlight,
+      false,
+      "all-zero ⇒ pure standby awaiting the author — not revivable (案A semantics preserved)"
+    )
+    // 判词一行机械可核（triage 日志/拒绝原因共用）
+    val d = DelegateRevival.StandbyEvidence(1, 2, 3).describe
+    assert(d.contains("openChainNodes=1") && d.contains("dirtyWorktreePaths=2") && d.contains("unmergedCommits=3"), d)
   }
 
   // ══════════════════════════════════════════════════════════════════════════
