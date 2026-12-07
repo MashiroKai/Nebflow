@@ -210,6 +210,10 @@ body.sidebar-collapsed #activity-bar {
 }
 .activity-avatar:hover { background: var(--color-frame-hover); transform: scale(1.04); }
 .activity-avatar:active { transform: scale(0.97); }
+.activity-avatar.active {
+  background: var(--color-frame-active);
+  box-shadow: 0 0 0 2px rgb(var(--sapphire) / 0.65);
+}
 .activity-avatar-logo {
   width: 24px;
   height: 24px;
@@ -222,8 +226,8 @@ body.sidebar-collapsed #activity-bar {
 }
 /* Account avatar photo (shown after login, when an avatarUrl is available). */
 .activity-avatar-photo {
-  width: 32px;
-  height: 32px;
+  width: 100%;
+  height: 100%;
   border-radius: 50%;
   object-fit: cover;
   pointer-events: none;

@@ -916,9 +916,6 @@ export function renderSettings() {
   // 卡内不再发射第二个卡标题（栏目名去重：分区头 = 唯一栏目名，机检见
   // scripts/check-settings-section-dedupe.mjs）。
   content.innerHTML = `
-    <section class="sp-panel-group sp-identity-top" data-panel-group="identity">
-      <div id="settings-identity-host"></div>
-    </section>
     <section class="sp-panel-group" data-panel-group="general"><h2>${t('settings.general')}</h2>
     ${setCard({ body: `
       ${setGroup(setRow({ title: t('settings.language'), control: `<select class="cfg-select set-field" id="cfg-language" style="width:auto">${langOpts}</select>` }))}
@@ -1055,17 +1052,10 @@ export function renderSettings() {
       </div>
     ` })}</section>`;
 
-  for (const name of ['identity', 'general', 'models', 'advanced', 'migration', 'about']) {
+  for (const name of ['general', 'models', 'advanced', 'migration', 'about']) {
     const group = content.querySelector(`[data-panel-group="${name}"]`);
     if (group) content.appendChild(group);
   }
-  void import('./settingsIdentity.js').then(({ settingsIdentityCardHTML, paintSettingsIdentity }) => {
-    const host = document.getElementById('settings-identity-host');
-    if (host) {
-      host.innerHTML = settingsIdentityCardHTML();
-      paintSettingsIdentity();
-    }
-  });
   bindSettingsDisclosure(content);
   initWeixinServiceSettings();
   initWebSearchSettings();
