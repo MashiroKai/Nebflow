@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "change": "bu-p2-restart-hint",
+  "mappings": [
+    {
+      "requirement": "RST-REQ-001",
+      "scenario": "RST-SCN-001",
+      "implementation": [
+        "src/main/resources/web/js/viewers/browserTakeover.js",
+        "src/main/resources/web/js/locales/zh-CN.js",
+        "src/main/resources/web/js/locales/en.js"
+      ],
+      "tests": [
+        {"path": "tests/bu-restart-gap.spec.mjs", "name": "G1+G2 (围观签) 异断翻空窗如实文案；后到快照不得覆写；桥隐藏"}
+      ]
+    },
+    {
+      "requirement": "RST-REQ-001",
+      "scenario": "RST-SCN-002",
+      "implementation": [
+        "src/main/resources/web/js/viewers/browserTakeover.js"
+      ],
+      "tests": [
+        {"path": "tests/bu-restart-gap.spec.mjs", "name": "G3 (接管签) 正常关断不翻空窗；异断翻接管语态文案"}
+      ]
+    },
+    {
+      "requirement": "RST-REQ-002",
+      "scenario": "RST-SCN-003",
+      "implementation": [
+        "src/main/resources/web/js/viewers/browserTakeover.js"
+      ],
+      "tests": [
+        {"path": "tests/bu-restart-gap.spec.mjs", "name": "G1+G2 (围观签) 异断翻空窗如实文案；后到快照不得覆写；桥隐藏"}
+      ]
+    },
+    {
+      "requirement": "RST-REQ-003",
+      "scenario": "RST-SCN-004",
+      "implementation": [
+        "src/main/resources/web/js/viewers/browserTakeover.js"
+      ],
+      "tests": [
+        {"path": "tests/bu-restart-gap.spec.mjs", "name": "G3 (接管签) 正常关断不翻空窗；异断翻接管语态文案"}
+      ]
+    }
+  ]
+}
