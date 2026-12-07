@@ -2,6 +2,7 @@
 // mobile Workbench Profile (mobile/meFace.js) and desktop Settings (sidebar.js).
 
 import { sendWs, onMessage } from './ws.js';
+import { createMdDocToggle } from './components/mdDocToggle.js';
 
 /**
  * Mounts the shared User.md & Memory.md editor into `host`.
@@ -13,6 +14,14 @@ export function mountSharedPersonalMemory(host) {
   if (!host) return () => {};
   let activeScope = 'user';
   const cache = { user: null, memory: null };
+
+  const placeholderFor = (scope) => (scope === 'user'
+    ? '输入你的称呼、交流偏好与背景信息…'
+    : '- 当需要某类信息时 → 对应记忆来源');
+
+  const emptyTextFor = (scope) => (scope === 'user'
+    ? '暂无 User.md 内容，点击右上角「源码」即可编写'
+    : '暂无 Memory.md 内容，点击右上角「源码」即可编写');
 
   const wrap = document.createElement('div');
   wrap.className = 'shared-personal-memory';
@@ -42,10 +51,15 @@ export function mountSharedPersonalMemory(host) {
   const hint = document.createElement('div');
   hint.className = 'set-row-hint spm-hint';
 
-  const textarea = document.createElement('textarea');
-  textarea.className = 'cfg-input set-field spm-textarea';
-  textarea.rows = 7;
-  textarea.placeholder = '加载中…';
+  const mdDoc = createMdDocToggle({
+    value: '',
+    placeholder: '加载中…',
+    emptyText: '加载中…',
+    disabled: true,
+    rows: 7,
+    textareaClass: 'cfg-input set-field spm-textarea',
+    ariaLabel: 'User.md 与 Memory.md 编辑器',
+  });
 
   const footer = document.createElement('div');
   footer.className = 'set-actions spm-footer';
@@ -60,7 +74,7 @@ export function mountSharedPersonalMemory(host) {
   saveBtn.textContent = '保存';
 
   footer.append(statusEl, saveBtn);
-  wrap.append(tabBar, hint, textarea, footer);
+  wrap.append(tabBar, hint, mdDoc.root, footer);
   host.replaceChildren(wrap);
 
   const updateHint = () => {
@@ -78,25 +92,34 @@ export function mountSharedPersonalMemory(host) {
     updateHint();
     statusEl.textContent = '';
     if (cache[scope] !== null) {
-      textarea.value = cache[scope];
+      mdDoc.setValue(cache[scope], {
+        placeholder: placeholderFor(scope),
+        emptyText: emptyTextFor(scope),
+        disabled: false,
+      });
     } else {
-      textarea.value = '';
-      textarea.placeholder = '加载中…';
+      mdDoc.setValue('', {
+        placeholder: '加载中…',
+        emptyText: '加载中…',
+        disabled: true,
+      });
       sendWs({ type: 'getMemory', scope });
     }
   };
 
   btnUser.addEventListener('click', () => {
-    cache[activeScope] = textarea.value;
+    if (activeScope === 'user') return;
+    if (cache[activeScope] !== null) cache[activeScope] = mdDoc.getValue();
     loadScope('user');
   });
   btnMem.addEventListener('click', () => {
-    cache[activeScope] = textarea.value;
+    if (activeScope === 'memory') return;
+    if (cache[activeScope] !== null) cache[activeScope] = mdDoc.getValue();
     loadScope('memory');
   });
 
   saveBtn.addEventListener('click', () => {
-    const content = textarea.value;
+    const content = mdDoc.getValue();
     cache[activeScope] = content;
     saveBtn.disabled = true;
     statusEl.textContent = '保存中…';
@@ -108,10 +131,11 @@ export function mountSharedPersonalMemory(host) {
     if (msg.scope !== 'user' && msg.scope !== 'memory') return;
     cache[msg.scope] = msg.content || '';
     if (msg.scope === activeScope) {
-      textarea.value = msg.content || '';
-      textarea.placeholder = msg.scope === 'user'
-        ? '输入你的称呼、交流偏好与背景信息…'
-        : '- 当需要某类信息时 → 对应记忆来源';
+      mdDoc.setValue(cache[msg.scope], {
+        placeholder: placeholderFor(msg.scope),
+        emptyText: emptyTextFor(msg.scope),
+        disabled: false,
+      });
     }
   });
 
@@ -120,6 +144,7 @@ export function mountSharedPersonalMemory(host) {
     if (msg.scope === activeScope) {
       saveBtn.disabled = false;
       statusEl.textContent = '已保存';
+      mdDoc.setMode('preview');
       setTimeout(() => {
         if (statusEl.textContent === '已保存') statusEl.textContent = '';
       }, 2000);
