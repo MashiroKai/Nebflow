@@ -400,15 +400,18 @@ When to use:
           IO.pure(missingError(registry))
         case None =>
           resources.subAgentTaskStore.findByTaskId(sessionId).flatMap {
-            case Some(task) if task.status == "running" || task.status == "restarting" =>
+            case Some(task)
+                if Set("running", "restarting", "pending-recovery", "frozen").contains(task.status) =>
               val parentRoot =
-                if task.parentSessionId.isEmpty then ""
-                else
-                  registry
-                    .get(task.parentSessionId)
-                    .map(_.rootSessionId)
-                    .filter(_.nonEmpty)
-                    .getOrElse(task.parentSessionId)
+                task.rootSessionId.map(_.trim).filter(_.nonEmpty).getOrElse {
+                  if task.parentSessionId.isEmpty then ""
+                  else
+                    registry
+                      .get(task.parentSessionId)
+                      .map(_.rootSessionId)
+                      .filter(_.nonEmpty)
+                      .getOrElse(task.parentSessionId)
+                }
               if task.taskId == callerSessionId then
                 IO.pure(Left(ToolError(s"Self-guard: you cannot $action your own session.")))
               else if !rootBucket then
@@ -1158,10 +1161,13 @@ When to use:
   ): IO[Either[ToolError, String]] =
     val reasonSuffix = if reason.nonEmpty then s" — $reason" else ""
     resources.subAgentTaskStore.findByTaskId(sessionId).flatMap {
-      case Some(task) if task.status == "running" || task.status == "restarting" =>
+      case Some(task) if Set("running", "restarting", "pending-recovery", "frozen").contains(task.status) =>
         val source = if task.source.nonEmpty then task.source else "delegate"
         val tombstoneWrite = IO
-          .blocking(nebflow.core.delegate.DelegateRegistry.markCancelRequested(sessionId, by))
+          .blocking {
+            nebflow.core.delegate.DelegateRegistry.clearFrozen(sessionId)
+            nebflow.core.delegate.DelegateRegistry.markCancelRequested(sessionId, by)
+          }
           .attempt
           .flatMap {
             case Right(_) => IO.unit

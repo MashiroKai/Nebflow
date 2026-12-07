@@ -3027,29 +3027,78 @@ object GatewayMain extends IOApp:
                                                                           s"seed drift summary failed: ${e.getMessage}"
                                                                         )
                                                                     )
-                                                                  // ── 看门狗自动拉起通知（watchdog-restart-notice 批）──
-                                                                  // 若本实例由看门狗自动拉起，消费 `<dataRoot>/logs/guard/watchdog-restart-notice.json`
-                                                                  // 并通过既有根会话（bootRoot / Nebula）向作者主动汇报一行事实。
-                                                                  _ <- nebflow.core.WatchdogRestartNotice
-                                                                    .consumeAndNotify(
-                                                                      PathUtil.dataRoot,
-                                                                      bootRoot.id,
-                                                                      ProcessHandle.current.pid
+                                                                  // ── 统一重启通报（restart-notice 批，合并看门狗拉起通知 a089d0702）──
+                                                                  // 消费停机标记 / 看门狗通知 / 上一实例活动戳 / 被杀后台任务快照，
+                                                                  // 当存在待恢复工作或根会话中断或看门狗拉起时，向对应 owner 根会话发一条通报。
+                                                                  _ <- (for
+                                                                    hotRestartActive <- nebflow.core.hotrestart.SuccessorContext.get
+                                                                      .map(_.isDefined)
+                                                                    procStartMs = ProcessHandle.current
+                                                                      .info()
+                                                                      .startInstant()
+                                                                      .map(_.toEpochMilli)
+                                                                      .orElse(System.currentTimeMillis())
+                                                                    selfPid = ProcessHandle.current.pid
+                                                                    bootId = nebflow.core.project.BootDispatcherWake.instanceId
+                                                                    summary <- nebflow.agent.RestartRecoveryNotice.notifyOnStartup(
+                                                                      dataRoot = PathUtil.dataRoot,
+                                                                      store = sharedResourcesWithDaemon.subAgentTaskStore,
+                                                                      sessionStore = sessionStore,
+                                                                      defaultRootSessionId = bootRoot.id,
+                                                                      bootId = bootId,
+                                                                      currentStartedAtMs = procStartMs,
+                                                                      actualNewPid = selfPid,
+                                                                      hotRestartActive = hotRestartActive
                                                                     ) { (sid, msg) =>
                                                                       wsRoutesHolder match
                                                                         case Some(wsRoutes) =>
                                                                           wsRoutes.handleBridgeMessage(
                                                                             sessionId = sid,
                                                                             content = msg,
-                                                                            senderId = Some("watchdog"),
+                                                                            senderId = Some("restart-notice"),
                                                                             origin = None,
                                                                             attachments = Nil
                                                                           )
                                                                         case None => IO.unit
                                                                     }
+                                                                    _ <- IO.whenA(summary.notifiedRoots.nonEmpty)(
+                                                                      logger.info(
+                                                                        s"[restart-notice] notified ${summary.notifiedRoots.size} root(s) " +
+                                                                          s"(cause=${summary.cause.label}): ${summary.notifiedRoots.mkString(",")}"
+                                                                      )
+                                                                    )
+                                                                    _ <- nebflow.core.RestartNotice.writeInstanceActivity(
+                                                                      PathUtil.dataRoot,
+                                                                      nebflow.core.RestartNotice.InstanceActivity(
+                                                                        pid = selfPid,
+                                                                        bootId = bootId,
+                                                                        startedAtMs = procStartMs,
+                                                                        lastActiveAtMs = System.currentTimeMillis()
+                                                                      )
+                                                                    )
+                                                                    _ = nebflow.core.tools.BgTaskRegistry.enableSnapshotPersistence(
+                                                                      PathUtil.dataRoot
+                                                                    )
+                                                                    _ <- fs2.Stream
+                                                                      .fixedRate[IO](30.seconds)
+                                                                      .evalMap(_ =>
+                                                                        nebflow.core.RestartNotice.writeInstanceActivity(
+                                                                          PathUtil.dataRoot,
+                                                                          nebflow.core.RestartNotice.InstanceActivity(
+                                                                            pid = selfPid,
+                                                                            bootId = bootId,
+                                                                            startedAtMs = procStartMs,
+                                                                            lastActiveAtMs = System.currentTimeMillis()
+                                                                          )
+                                                                        )
+                                                                      )
+                                                                      .compile
+                                                                      .drain
+                                                                      .start
+                                                                  yield ())
                                                                     .handleErrorWith(e =>
                                                                       logger.warn(
-                                                                        s"watchdog restart notice failed: ${e.getMessage}"
+                                                                        s"restart notice failed: ${e.getMessage}"
                                                                       )
                                                                     )
                                                                   // ── 热重启握手终态（[s7]，hot-restart 批设计 §3.3）──

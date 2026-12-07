@@ -1274,6 +1274,35 @@ private[gateway] object PresenceRoutes:
                   }
         }
 
+      // POST /delegates/abandon — 终态放弃入口（针对历史彻底缺失、无法回退检查点的僵尸行）：
+      // body `{"taskId": "<delegate-id>", "reason": "..."}` → [[nebflow.agent.ManualRevival.abandonOne]]。
+      case req @ POST -> Root / "delegates" / "abandon" =>
+        withAuth(req) {
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            IO(nebflow.core.ExecutorRoleGate.noteSkipped("route.delegates.abandon")) *>
+              Forbidden(
+                Json.obj(
+                  "error" -> "executor_role_denied".asJson,
+                  "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); abandoning old master-side delegate jobs is refused".asJson
+                )
+              )
+          else
+            req.as[Json].flatMap { body =>
+              val c = body.hcursor
+              val taskId = c.downField("taskId").as[String].getOrElse("").trim
+              val reason = c.downField("reason").as[String].getOrElse("RECOVERY_UNVERIFIED: abandoned after restart")
+              if taskId.isEmpty then BadRequest(Json.obj("error" -> "missing taskId".asJson))
+              else
+                nebflow.agent.ManualRevival
+                  .abandonOne(sharedResources.subAgentTaskStore, taskId, reason)
+                  .flatMap {
+                    case Right(row) =>
+                      Ok(Json.obj("ok" -> true.asJson, "taskId" -> row.taskId.asJson, "status" -> row.status.asJson))
+                    case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                  }
+            }
+        }
+
       // POST /delegates/remove-task — 面板 ×（非运行行）升级为服务端动作（bg-lifecycle
       // 批 C1 · 2026-12-01 作者裁定「× 真删」；此前 × = 浏览器本地隐藏
       // `bg_history_hidden_v1`，跨端永不收敛——审计 §2.3 已证）。body

@@ -119,24 +119,12 @@ object GracefulInterruptHook:
    * 既有步骤。
    */
   private def writeShutdownMarker(): Unit =
-    try
-      val m = BootDispatcherWake.ShutdownMarker(
-        v = 1,
-        kind = "graceful",
-        at = System.currentTimeMillis(),
-        bootId = BootDispatcherWake.instanceId,
-        cause = "SIGINT/SIGTERM"
-      )
-      AtomicJson
-        .write(BootDispatcherWake.shutdownMarkerPath, m.asJson.noSpaces)
-        .unsafeRunSync()(using global)
-      logger.info(s"shutdown marker written (kind=graceful at=${m.at} boot=${m.bootId})")
-    catch
-      case e: Throwable =>
-        logger.warn(
-          s"shutdown marker write failed (fail-soft; next boot infers unclean): " +
-            s"${Option(e.getMessage).getOrElse(e.toString)}"
-        )
+    nebflow.core.RestartNotice.writeShutdownMarker(
+      dataRoot = nebflow.core.PathUtil.dataRoot,
+      bootId = BootDispatcherWake.instanceId,
+      cause = "SIGINT/SIGTERM",
+      overwriteIfRecent = false
+    )
 
   /**
    * 翻态主体（IO 形态，可测）：遍历全部已挂载项目的 Running 节点逐个 CAS。

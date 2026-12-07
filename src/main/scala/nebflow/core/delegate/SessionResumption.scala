@@ -345,15 +345,11 @@ object SessionResumption:
           transcriptAttempt <-
             if bindingCheck.isLeft then IO.pure(Right(Nil))
             else deps.resources.sessionStore.loadMessagesForSession(id).attempt
-          result: Either[String, InPlaceOutcome] <- (bindingCheck, transcriptAttempt) match
-            case (Left(msg), _) =>
-              IO.pure(Left(msg))
-            case (_, Left(err)) =>
-              IO.pure(Left(s"transcript read failed for '$id': ${err.getMessage}"))
-            case (_, Right(transcript))
-                if transcript.isEmpty || nebflow.core.ResumeHandoff.hasUnresolvedToolCalls(transcript) =>
-              IO.pure(Left("Saved history or a tool outcome is unknown (RECOVERY_UNVERIFIED)"))
-            case (_, Right(transcript)) =>
+          result: Either[String, InPlaceOutcome] <- {
+            def runResume(
+              transcript: List[nebflow.shared.Message],
+              effectiveMessage: String
+            ): IO[Either[String, InPlaceOutcome]] =
               for
                 // ① 行先翻 running（复活半途再崩 ⇒ 下一 boot 看到诚实的 running 行）。
                 _ <- taskOpt.fold(IO.unit)(deps.resources.subAgentTaskStore.resumeObserved)
@@ -375,11 +371,11 @@ object SessionResumption:
                 handoff = ResumeHandoff.plan(
                   transcript = transcript,
                   cause = ResumeHandoff.Cause.Continuation,
-                  instruction = message,
+                  instruction = effectiveMessage,
                   legacyText = s"[system] A supplement arrived while no live actor was holding this session. " +
                     s"Your full history (${transcript.size} transcript messages) is loaded above — this is the SAME session " +
                     s"(id unchanged, the batch's chain nodes still belong to it). Treat the following as your next input; " +
-                    s"do not re-plan from scratch and do not redo finished work.\n\n$message"
+                    s"do not re-plan from scratch and do not redo finished work.\n\n$effectiveMessage"
                 )
                 childWsSend = nebflow.core.tools.DelegateTool.routeWsSendFor(id, Some(parentSid), deps.wsSend)
                 params = NodeRunner.SpawnParams(
@@ -525,15 +521,38 @@ object SessionResumption:
                     s"scopeMounted=${mounted.isDefined}, title='$title') — same session id, chain ownership untouched"
                 )
               yield Right(
-                InPlaceOutcome(
-                  delegateId = id,
-                  parentSessionId = parentSid,
-                  transcriptMessages = transcript.size,
-                  displayTitle = title,
-                  parentLive = parentRef.isDefined,
-                  scopeMounted = mounted.isDefined
+                  InPlaceOutcome(
+                    delegateId = id,
+                    parentSessionId = parentSid,
+                    transcriptMessages = transcript.size,
+                    displayTitle = title,
+                    parentLive = parentRef.isDefined,
+                    scopeMounted = mounted.isDefined
+                  )
                 )
-              )
+            (bindingCheck, transcriptAttempt) match
+              case (Left(msg), _) =>
+                IO.pure(Left(msg))
+              case (_, Left(err)) =>
+                IO.pure(Left(s"transcript read failed for '$id': ${err.getMessage}"))
+              case (_, Right(rawTranscript)) if rawTranscript.isEmpty =>
+                IO.pure(Left("Saved history or a tool outcome is unknown (RECOVERY_UNVERIFIED)"))
+              case (_, Right(rawTranscript)) =>
+                val rollback = nebflow.core.ResumeHandoff.rollbackToCheckpoint(rawTranscript)
+                if !rollback.rolledBack then runResume(rawTranscript, message)
+                else
+                  nebflow.core.ResumeHandoff.recoverableAskHostOnly(id, rawTranscript).flatMap {
+                    case true => runResume(rawTranscript, message)
+                    case false if rollback.verifiedMessages.isEmpty =>
+                      IO.pure(Left("Saved history or a tool outcome is unknown (RECOVERY_UNVERIFIED)"))
+                    case false =>
+                      val notice = nebflow.core.ResumeHandoff.formatCheckpointRollbackNotice(rollback)
+                      val combinedMsg = if message.trim.isEmpty then notice else s"$notice\n\n$message"
+                      deps.resources.sessionStore
+                        .durableSwapMessages(id, rollback.verifiedMessages) *>
+                        runResume(rollback.verifiedMessages, combinedMsg)
+                  }
+          }
         yield result
 
       val failed = cleanup.get.flatten *> DelegateFlowHosts.unmount(id) *>
