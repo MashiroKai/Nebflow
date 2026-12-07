@@ -4,11 +4,11 @@
 //     补文字说明 ⇒ 胶囊不写色值，只挂气泡的状态类，见 BUBBLE_STATE_CLASS）；
 //   A 模型胶囊（**发送键下方**，只写模型名；点开 = 两级选择：先服务商、再该服务商
 //     下的模型）；
-//   C 思考强度彩虹拖动条（输入条内，档位可视化、可拖、写引擎现役 setThinking）。
+//   C 思考强度选择胶囊（输入条内，与模型选择胶囊同款弹出选择框，写引擎现役 setThinking）。
 //
 // 纪律（本批硬约束）：
 // ① 三件都是**读面 + 现役写接口**：显示值只取引擎/状态镜像里的真值；前端不猜、不
-//    写死、不编档位。思考强度档位 = 引擎 ThinkingEffort（minimal|low|medium|high|max，
+//    写死、不编档位。思考强度档位 = 引擎 ThinkingEffort（off|minimal|low|medium|high|max，
 //    shared/ThinkingMode.scala:27-48），写路 = WS `setThinking`
 //    （gateway/WsConfigHandlers.scala:86-137 全局层），回执 = `serverConfig{thinking}`
 //    （js/main.js:3211-3214 落 state.thinkingMode）——前端零新增字段、后端零改动。
@@ -18,8 +18,8 @@
 //    SessionIds ← compactStart/End；askPending 待答镜像 ← hub 权威快照；state.connected
 //    ← WS 连接态）。**只走高优先级真实态，不加「思考中」这类推断词**（作者 2026-12-06
 //    14:58 口径确认）。
-// ④ 视觉不新开族：两枚胶囊外壳一律 `.mchain-chip`（含 .restricted/.mchip-window），
-//    拖动条只用 --ds-radius-* / --nf-focus-ring-* / 新增单一渐变 token --nf-think-rainbow。
+// ④ 视觉不新开族：三枚胶囊外壳一律 `.mchain-chip`（含 .restricted/.mchip-window），
+//    弹出菜单共用 `.composer-model-menu`（glass.css 单源注册）。
 //
 // 装配：main.js 在 initPendingAskSync 之后调 initComposerCapsules()（chatMount 已填好
 // #input-bar）。chatUi 的 MAIN_COMPOSER_SHELL 保持零字节差，本模块在 #input-bar 内建
@@ -35,7 +35,8 @@ export const MODEL_CHIP_ID = 'composer-model-chip';
 export const STATUS_CHIP_ID = 'composer-status-chip';
 export const STATUS_TEXT_ID = 'composer-status-text';
 export const MODEL_MENU_ID = 'composer-model-menu';
-export const THINK_SLIDER_ID = 'composer-think-slider';
+export const THINK_CHIP_ID = 'composer-think-chip';
+export const THINK_MENU_ID = 'composer-think-menu';
 
 /** 状态词（展示面）——映射表见 statusSnapshot。 */
 const STATUS_IDLE = 'idle';
@@ -79,6 +80,7 @@ const BUBBLE_STATE_CLASS = {
  * 只做「滑块位置 → wire 名」的映射，不引入本地语义。
  */
 const EFFORT_LADDER = ['minimal', 'low', 'medium', 'high', 'max'];
+const EFFORT_OPTIONS = ['off', ...EFFORT_LADDER];
 
 /** 档位 → 预算（token）：与设置页 js/sidebar.js:1268 同表，随 effort 一起写引擎。 */
 const EFFORT_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, max: 65536 };
@@ -110,11 +112,14 @@ let statusChipEl = null;
 let statusTextEl = null;
 /** @type {HTMLElement|null} */
 let modelMenuEl = null;
-/** @type {HTMLInputElement|null} */
-let thinkSliderEl = null;
+/** @type {HTMLButtonElement|null} */
+let thinkChipEl = null;
+/** @type {HTMLElement|null} */
+let thinkMenuEl = null;
 
 let renderedStatus = '';
 let renderedModel = '';
+let renderedThink = '';
 /** @type {number|null} */
 let pollTimer = null;
 
@@ -218,21 +223,22 @@ export function modelSnapshot() {
 }
 
 /**
- * 思考强度读面（引擎侧权威值 → 滑块位置）。state.thinkingMode 由 serverConfig 帧
- * 落地（js/main.js:3211-3214），本函数只做读。
+ * 思考强度读面（引擎侧权威值 → 胶囊文案与选中态）。state.thinkingMode 由 serverConfig 帧
+ * 落地（js/main.js:3222），本函数只做读。
  * @returns {{effort: string, level: number, enabled: boolean, label: string}}
  */
 export function thinkSnapshot() {
   const tm = state.thinkingMode || null;
   const enabled = !!(tm && tm.enabled !== false);
-  const effort = (tm && tm.effort) || '';
-  let level = EFFORT_LADDER.indexOf(effort);
-  if (level < 0) level = 2; // 缺省落中档位置（只是滑块位置，不代表已写入的值）
+  const rawEffort = (tm && tm.effort) || '';
+  let level = enabled ? EFFORT_LADDER.indexOf(rawEffort) : -1;
+  if (enabled && level < 0) level = 2; // 缺省落中档位置
+  const effort = enabled ? EFFORT_LADDER[level] : 'off';
   return {
     effort,
     level,
     enabled,
-    label: enabled ? t('composer.think.level.' + EFFORT_LADDER[level]) : t('settings.thinkingEffort.off'),
+    label: enabled ? t('composer.think.level.' + effort) : t('settings.thinkingEffort.off'),
   };
 }
 
@@ -280,14 +286,17 @@ function renderModel() {
 }
 
 function renderThink() {
-  if (!thinkSliderEl) return;
-  if (document.activeElement === thinkSliderEl) return; // 拖动中不抢位置
+  if (!thinkChipEl) return;
   const snap = thinkSnapshot();
-  const v = String(snap.level);
-  if (thinkSliderEl.value !== v) thinkSliderEl.value = v;
-  thinkSliderEl.dataset.level = EFFORT_LADDER[snap.level];
-  thinkSliderEl.setAttribute('aria-valuetext', snap.label);
-  thinkSliderEl.title = t('composer.think.title') + ' · ' + snap.label;
+  const text = t('composer.think.chip', { label: snap.label });
+  const key = snap.effort + '|' + text;
+  if (key !== renderedThink) {
+    renderedThink = key;
+    thinkChipEl.textContent = text;
+    thinkChipEl.dataset.level = snap.effort;
+    thinkChipEl.title = t('composer.think.title') + ' · ' + snap.label;
+    if (thinkMenuEl && !thinkMenuEl.hidden) renderThinkMenu();
+  }
 }
 
 /** 菜单行（DOM 构建器写法，文本全走 textContent —— 组件契约 R5）。 */
@@ -363,20 +372,56 @@ function renderMenu() {
   }
 }
 
+function renderThinkMenu() {
+  if (!thinkMenuEl) return;
+  const snap = thinkSnapshot();
+  thinkMenuEl.textContent = '';
+  for (const effort of EFFORT_OPTIONS) {
+    const label = effort === 'off'
+      ? t('settings.thinkingEffort.off')
+      : t('composer.think.level.' + effort);
+    const row = menuRow({
+      ref: effort,
+      text: label,
+      current: snap.effort === effort,
+    });
+    row.dataset.effort = effort;
+    thinkMenuEl.appendChild(row);
+  }
+}
+
+/**
+ * @param {HTMLElement} menuEl
+ * @param {HTMLElement} anchorEl
+ * @param {{maxWidth: number, minWidth: number, align: 'right'|'center'}} opts
+ */
+function placePopover(menuEl, anchorEl, opts) {
+  const r = anchorEl.getBoundingClientRect();
+  const width = Math.min(opts.maxWidth, Math.max(opts.minWidth, window.innerWidth - 24));
+  menuEl.style.width = width + 'px';
+  const rawLeft = opts.align === 'center'
+    ? (r.left + r.width / 2 - width / 2)
+    : (r.right - width);
+  menuEl.style.left = Math.max(6, Math.min(rawLeft, window.innerWidth - width - 6)) + 'px';
+  menuEl.style.bottom = 'auto';
+  const h = menuEl.offsetHeight || 200;
+  if (r.top - h - 6 < 6) menuEl.style.top = Math.round(r.bottom + 6) + 'px';
+  else menuEl.style.top = Math.round(r.top - h - 6) + 'px';
+}
+
 function placeMenu() {
   if (!modelMenuEl || !modelChipEl) return;
-  const r = modelChipEl.getBoundingClientRect();
-  const width = Math.min(260, Math.max(180, window.innerWidth - 24));
-  modelMenuEl.style.width = width + 'px';
-  modelMenuEl.style.left = Math.max(6, Math.min(r.right - width, window.innerWidth - width - 6)) + 'px';
-  modelMenuEl.style.bottom = 'auto';
-  const h = modelMenuEl.offsetHeight || 200;
-  if (r.top - h - 6 < 6) modelMenuEl.style.top = Math.round(r.bottom + 6) + 'px';
-  else modelMenuEl.style.top = Math.round(r.top - h - 6) + 'px';
+  placePopover(modelMenuEl, modelChipEl, { maxWidth: 260, minWidth: 180, align: 'right' });
+}
+
+function placeThinkMenu() {
+  if (!thinkMenuEl || !thinkChipEl) return;
+  placePopover(thinkMenuEl, thinkChipEl, { maxWidth: 180, minWidth: 140, align: 'center' });
 }
 
 function openMenu() {
   if (!modelMenuEl || !modelChipEl) return;
+  closeThinkMenu();
   menuLevel = 'providers';
   menuProvider = '';
   const sid = state.activeSessionId || '';
@@ -400,6 +445,28 @@ function toggleMenu() {
   else closeModelMenu();
 }
 
+function openThinkMenu() {
+  if (!thinkMenuEl || !thinkChipEl) return;
+  closeModelMenu();
+  renderThinkMenu();
+  thinkMenuEl.hidden = false;
+  thinkChipEl.setAttribute('aria-expanded', 'true');
+  placeThinkMenu();
+}
+
+export function closeThinkMenu() {
+  if (!thinkMenuEl || !thinkChipEl) return;
+  if (thinkMenuEl.hidden) return;
+  thinkMenuEl.hidden = true;
+  thinkChipEl.setAttribute('aria-expanded', 'false');
+}
+
+function toggleThinkMenu() {
+  if (!thinkMenuEl) return;
+  if (thinkMenuEl.hidden) openThinkMenu();
+  else closeThinkMenu();
+}
+
 /**
  * 选中一项：把选择交给引擎（setSessionModel），显示值等引擎回执帧后再更新 ——
  * 「选中即生效」由服务端确认，不由前端自答。
@@ -413,16 +480,22 @@ function chooseModel(ref) {
 }
 
 /**
- * 写思考强度（引擎现役 setThinking 全局层；payload 形同设置页 js/sidebar.js:1273-1275）。
+ * 写思考强度（引擎现役 setThinking 全局层；payload 形同设置页 js/sidebar.js:1270-1275）。
  * budgetTokens 必须随 effort 一起给：全局写路在缺席时回落 32000
  * （gateway/WsConfigHandlers.scala:113 的 getOrElse(32000)），只发 effort 会把
  * 预算悄悄打回 32000 —— 对 anthropic 族 thinking budget 是**实际生效值**，
  * 等价于「只改颜色不生效」。档位→预算表与设置页同表（js/sidebar.js:1268 是设置页
  * 局部常量，此处逐字复用该阶梯；表内容由 ThinkingEffort 语义固定，不另立口径）。
- * @param {string} effort wire 名（EFFORT_LADDER 之一）
+ * 显示值等引擎 serverConfig 回执后再更新（「选中即生效」由服务端确认）。
+ * @param {string} effort wire 名（EFFORT_OPTIONS 之一）
  */
 function commitThink(effort) {
+  closeThinkMenu();
   if (!effort) return;
+  if (effort === 'off') {
+    sendWs({ type: 'setThinking', thinking: null });
+    return;
+  }
   const budgetTokens = EFFORT_BUDGETS[effort] ?? 32000;
   sendWs({ type: 'setThinking', thinking: { enabled: true, effort, budgetTokens } });
 }
@@ -450,19 +523,16 @@ function buildChips(bar) {
   statusTextEl.textContent = statusWord(STATUS_IDLE, 0);
   statusChipEl.appendChild(statusTextEl);
 
-  // 思考强度拖动条（彩虹渐变 = --nf-think-rainbow；档位 = 引擎 ThinkingEffort）
-  const thinkWrap = document.createElement('div');
-  thinkWrap.className = 'composer-think';
-  thinkSliderEl = document.createElement('input');
-  thinkSliderEl.type = 'range';
-  thinkSliderEl.className = 'composer-think-slider';
-  thinkSliderEl.id = THINK_SLIDER_ID;
-  thinkSliderEl.min = '0';
-  thinkSliderEl.max = String(EFFORT_LADDER.length - 1);
-  thinkSliderEl.step = '1';
-  thinkSliderEl.value = '2';
-  thinkSliderEl.setAttribute('aria-label', t('composer.think.title'));
-  thinkWrap.appendChild(thinkSliderEl);
+  // 思考强度选择胶囊（与模型选择胶囊同款 `.mchain-chip` + `.composer-model-menu` 选择框）
+  thinkChipEl = document.createElement('button');
+  thinkChipEl.type = 'button';
+  thinkChipEl.className = 'mchain-chip composer-model composer-think';
+  thinkChipEl.id = THINK_CHIP_ID;
+  thinkChipEl.setAttribute('aria-haspopup', 'listbox');
+  thinkChipEl.setAttribute('aria-expanded', 'false');
+  thinkChipEl.setAttribute('aria-controls', THINK_MENU_ID);
+  thinkChipEl.setAttribute('aria-label', t('composer.think.title'));
+  thinkChipEl.textContent = t('composer.think.chip', { label: t('composer.think.level.medium') });
 
   modelChipEl = document.createElement('button');
   modelChipEl.type = 'button';
@@ -474,10 +544,18 @@ function buildChips(bar) {
   modelChipEl.textContent = t('composer.modelChip.follow');
 
   chipsEl.appendChild(statusChipEl);
-  chipsEl.appendChild(thinkWrap);
+  chipsEl.appendChild(thinkChipEl);
   chipsEl.appendChild(modelChipEl);
   bar.appendChild(chipsEl);
   bar.classList.add('composer-has-chips');
+
+  thinkMenuEl = document.createElement('div');
+  thinkMenuEl.className = 'composer-model-menu';
+  thinkMenuEl.id = THINK_MENU_ID;
+  thinkMenuEl.setAttribute('role', 'listbox');
+  thinkMenuEl.setAttribute('aria-label', t('composer.think.title'));
+  thinkMenuEl.hidden = true;
+  document.body.appendChild(thinkMenuEl);
 
   modelMenuEl = document.createElement('div');
   modelMenuEl.className = 'composer-model-menu';
@@ -485,6 +563,18 @@ function buildChips(bar) {
   modelMenuEl.setAttribute('role', 'listbox');
   modelMenuEl.hidden = true;
   document.body.appendChild(modelMenuEl);
+
+  thinkChipEl.addEventListener('click', ev => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    toggleThinkMenu();
+  });
+  thinkMenuEl.addEventListener('click', ev => {
+    const row = ev.target instanceof Element ? /** @type {HTMLButtonElement|null} */ (ev.target.closest('button')) : null;
+    if (!row || row.disabled) return;
+    const effort = row.dataset.effort || row.dataset.ref || '';
+    commitThink(effort);
+  });
 
   modelChipEl.addEventListener('click', ev => {
     ev.preventDefault();
@@ -514,28 +604,24 @@ function buildChips(bar) {
     }
     chooseModel(ref);
   });
-  // 拖动只更新可视化；松手（change）才写引擎 —— 不在拖动过程中刷请求。
-  thinkSliderEl.addEventListener('input', () => {
-    const idx = Number(thinkSliderEl.value) || 0;
-    thinkSliderEl.dataset.level = EFFORT_LADDER[idx];
-    const label = t('composer.think.level.' + EFFORT_LADDER[idx]);
-    thinkSliderEl.setAttribute('aria-valuetext', label);
-    thinkSliderEl.title = t('composer.think.title') + ' · ' + label;
-  });
-  thinkSliderEl.addEventListener('change', () => {
-    commitThink(EFFORT_LADDER[Number(thinkSliderEl.value) || 0]);
-  });
   document.addEventListener('pointerdown', ev => {
     const node = ev.target instanceof Node ? ev.target : null;
     if (!node) return;
-    if (modelMenuEl && modelMenuEl.contains(node)) return;
-    if (modelChipEl && modelChipEl.contains(node)) return;
-    closeModelMenu();
+    const inModel = (modelMenuEl && modelMenuEl.contains(node)) || (modelChipEl && modelChipEl.contains(node));
+    const inThink = (thinkMenuEl && thinkMenuEl.contains(node)) || (thinkChipEl && thinkChipEl.contains(node));
+    if (!inModel) closeModelMenu();
+    if (!inThink) closeThinkMenu();
   });
   document.addEventListener('keydown', ev => {
-    if (ev.key === 'Escape') closeModelMenu();
+    if (ev.key === 'Escape') {
+      closeModelMenu();
+      closeThinkMenu();
+    }
   });
-  window.addEventListener('resize', () => closeModelMenu());
+  window.addEventListener('resize', () => {
+    closeModelMenu();
+    closeThinkMenu();
+  });
 }
 
 function refreshAll() {
@@ -591,7 +677,7 @@ export function initComposerCapsules() {
     model: modelSnapshot(),
     modelText: modelChipEl ? modelChipEl.textContent || '' : '',
     think: thinkSnapshot(),
-    thinkValue: thinkSliderEl ? thinkSliderEl.value : '',
+    thinkText: thinkChipEl ? thinkChipEl.textContent || '' : '',
     menuLevel,
     catalogCount: catalog.length,
   });

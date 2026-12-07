@@ -68,7 +68,7 @@ async function runViewport(browser, { name, width, height, scheme }) {
     const bar = document.getElementById('input-bar');
     const status = document.getElementById('composer-status-chip');
     const model = document.getElementById('composer-model-chip');
-    const slider = document.getElementById('composer-think-slider');
+    const think = document.getElementById('composer-think-chip');
     const attach = document.getElementById('attach-btn');
     const send = document.getElementById('send-btn');
     const voice = document.getElementById('voice-btn');
@@ -100,36 +100,10 @@ async function runViewport(browser, { name, width, height, scheme }) {
 
     const st = geom(status);
     const md = geom(model);
-    const sl = geom(slider);
+    const th = geom(think);
     const att = geom(attach);
     const snd = geom(send);
     const vce = geom(voice);
-
-    // 读样式表中 ::-webkit-slider-runnable-track 的 border-radius 声明与解析值
-    let trackRuleRadius = null;
-    for (const sheet of document.styleSheets) {
-      let rules;
-      try { rules = sheet.cssRules; } catch { continue; }
-      for (const rule of rules) {
-        if (rule.selectorText && rule.selectorText.includes('.composer-think-slider::-webkit-slider-runnable-track')) {
-          trackRuleRadius = rule.style.borderRadius || rule.style.getPropertyValue('border-radius');
-        }
-      }
-    }
-    // 解析 --nf-conc-r-rail 与 --nf-think-rail-h 在 #input-bar 上的实际像素值
-    const probeEl = document.createElement('div');
-    probeEl.style.position = 'absolute';
-    probeEl.style.visibility = 'hidden';
-    probeEl.style.height = 'var(--nf-think-rail-h, 6px)';
-    probeEl.style.borderRadius = trackRuleRadius || '0px';
-    bar.appendChild(probeEl);
-    const probeCs = getComputedStyle(probeEl);
-    const trackResolvedRadius = num(probeCs.borderTopLeftRadius);
-    const trackHeight = num(probeCs.height);
-    probeEl.remove();
-
-    const insetRail = +(sl.insetBottom + (sl.h - trackHeight) / 2).toFixed(2);
-    const expectedRail = +Math.min(rOuterBL - insetRail, trackHeight / 2).toFixed(2);
 
     // 单源联动探针：临时改 --nf-conc-r-outer 为 18px，读状态/模型胶囊是否同步变为 13px
     const prevOuter = bar.style.getPropertyValue('--nf-conc-r-outer');
@@ -143,8 +117,7 @@ async function runViewport(browser, { name, width, height, scheme }) {
       rOuterBL, rOuterBR,
       status: st,
       model: md,
-      slider: sl,
-      track: { ruleRadius: trackRuleRadius, resolvedRadius: trackResolvedRadius, height: trackHeight, insetRail, expectedRail },
+      think: th,
       attach: att,
       send: snd,
       voice: vce,
@@ -168,15 +141,12 @@ async function runViewport(browser, { name, width, height, scheme }) {
     mdDiff <= 0.5 && mdSym <= 0.5,
     { rOuter: probe.rOuterBR, d_right: probe.model.insetRight, d_bottom: probe.model.insetBottom, rInner_br: probe.model.br, rInner_tr: probe.model.tr, expected: mdExpected, diff: +mdDiff.toFixed(2) });
 
-  // Leg 3: 彩虹拖条轨道两端同心推导（非 999px / 非静态 --ds-radius-chip）
-  const trDiff = Math.abs(probe.track.resolvedRadius - probe.track.expectedRail);
-  const trSourceOk = typeof probe.track.ruleRadius === 'string'
-    && probe.track.ruleRadius.includes('--nf-conc-r-rail')
-    && !probe.track.ruleRadius.includes('999px')
-    && !probe.track.ruleRadius.includes('--ds-radius-chip');
-  rec(`[${tag}] L3 彩虹轨道同心表达式 (|R_rail - min(R_outer - d, h/2)| <= 0.5)`,
-    trDiff <= 0.5 && trSourceOk,
-    { ruleRadius: probe.track.ruleRadius, rOuter: probe.rOuterBL, d_rail: probe.track.insetRail, rRail: probe.track.resolvedRadius, expected: probe.track.expectedRail });
+  // Leg 3: 思考强度胶囊位于底边中部（角弧外），保持与模型胶囊同款芯片圆角（< h/2，非硬胶囊）
+  const thOutsideCorner = probe.think.insetLeft > probe.rOuterBL && probe.think.insetRight > probe.rOuterBR;
+  const thNotPill = probe.think.bl < probe.think.h / 2 && probe.think.h === probe.model.h;
+  rec(`[${tag}] L3 思考强度胶囊位于角弧外且与模型胶囊同高（非硬胶囊）`,
+    thOutsideCorner && thNotPill,
+    { think: probe.think, modelH: probe.model.h, rOuterBL: probe.rOuterBL, rOuterBR: probe.rOuterBR });
 
   // Leg 4: 附件按钮命中区 + 语音光球/发送键正圆几何关系
   const attOutsideCorner = probe.attach.insetRight > probe.rOuterBR;
@@ -194,12 +164,13 @@ async function runViewport(browser, { name, width, height, scheme }) {
   // 负例：禁止胶囊硬圆（border-radius >= h/2 且 != 同心值，或 999px）
   const statusIsHardPill = probe.status.bl >= probe.status.h / 2 && Math.abs(probe.status.bl - stExpected) > 0.5;
   const modelIsHardPill = probe.model.br >= probe.model.h / 2 && Math.abs(probe.model.br - mdExpected) > 0.5;
+  const thinkIsHardPill = probe.think.bl >= probe.think.h / 2;
   const no999 = !String(probe.status.rawRadius).includes('999')
     && !String(probe.model.rawRadius).includes('999')
-    && !String(probe.track.ruleRadius).includes('999');
+    && !String(probe.think.rawRadius).includes('999');
   rec(`[${tag}] N1 负例：无胶囊硬圆（>=h/2 且非同心值 / 无 999px）`,
-    !statusIsHardPill && !modelIsHardPill && no999 && trSourceOk,
-    { statusIsHardPill, modelIsHardPill, no999, trackRule: probe.track.ruleRadius });
+    !statusIsHardPill && !modelIsHardPill && !thinkIsHardPill && no999,
+    { statusIsHardPill, modelIsHardPill, thinkIsHardPill, no999 });
 
   // 单源联动
   rec(`[${tag}] S1 单源联动（改外框 18px -> 内件同步 13px）`,

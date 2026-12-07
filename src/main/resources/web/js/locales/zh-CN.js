@@ -1995,6 +1995,7 @@ export default {
   'composer.modelChip.back': '‹ 服务商',
   'composer.modelChip.markOff': '停用',
   'composer.think.title': '思考强度',
+  'composer.think.chip': '思考 · {label}',
   'composer.think.level.minimal': '最小',
   'composer.think.level.low': '低',
   'composer.think.level.medium': '中',
