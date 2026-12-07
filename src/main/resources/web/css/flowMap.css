@@ -913,15 +913,15 @@
 
 /* ── 归档悬浮钮（§4：画布内右上角 40px 圆形玻璃钮，材质归 css/glass.css 单源）── */
 .fm-fab {
-  position: absolute; top: 16px; right: 16px;
-  width: var(--cv-size-circle, 40px); height: var(--cv-size-circle, 40px); border-radius: var(--ds-radius-pill);
+  position: absolute; top: var(--fab-corner-top, 12px); right: var(--fab-corner-right, 14px);
+  width: var(--fab-size, var(--cv-size-circle, 40px)); height: var(--fab-size, var(--cv-size-circle, 40px)); border-radius: var(--ds-radius-pill);
   display: flex; align-items: center; justify-content: center;
   cursor: pointer; z-index: 45;
   color: var(--color-text);
   padding: 0;
   box-shadow: var(--btn-shadow);
 }
-.fm-fab svg { width: 18px; height: 18px; display: block; }
+.fm-fab svg { width: var(--fab-icon-size, 18px); height: var(--fab-icon-size, 18px); display: block; }
 
 /* 面板开 = active：sapphire 染色（.canvas-ref-select.active 同式，§4.2） */
 .fm-fab.active {

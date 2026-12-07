@@ -634,6 +634,12 @@ body.mobile-layer {
         （见 L4915 块：`--mf-ctrl-row` + 12px 呼吸）。 */
   --mobile-dock-top: calc(var(--mobile-dock-measured, var(--dock-h)) + var(--dock-inset-b) + env(safe-area-inset-bottom, 0px));
   --mobile-dock-clearance: calc(var(--mobile-dock-top) + var(--dock-gap));
+  --fab-size: var(--band-d, 48px);
+  --fab-icon-size: var(--band-icon, 20px);
+  --fab-corner-right: var(--ds-space-4, 16px);
+  --fab-corner-left: var(--ds-space-4, 16px);
+  --fab-corner-bottom: calc(var(--mobile-dock-top) + var(--ds-space-4, 16px));
+  --fab-corner-top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
   --mobile-fab-layer: 0px;
   --mobile-composer-layer: 0px;
 }
@@ -3599,10 +3605,12 @@ body.mobile-layer #mobile-pages #plugins-content {
   scroll-padding-bottom: var(--mobile-scroll-end);
 }
 body.mobile-layer #mobile-pages [data-plugins-add] {
-  min-width: var(--mtap);
-  min-height: var(--mtap);
-  /* dock 座位消费单源 token（改前 = dock 足迹的手写展开，与 clearance 同值两份）。 */
-  bottom: var(--mobile-dock-clearance) !important;
+  width: var(--fab-size, 48px);
+  height: var(--fab-size, 48px);
+  min-width: var(--fab-size, 48px);
+  min-height: var(--fab-size, 48px);
+  right: var(--fab-corner-right, 16px) !important;
+  bottom: var(--fab-corner-bottom, calc(var(--mobile-dock-top) + 16px)) !important;
 }
 body.mobile-layer #mobile-pages .plugins-card-list {
   display: flex;
@@ -3746,9 +3754,10 @@ body.mobile-layer #fm-group-create-overlay .fm-pick-modal {
   padding-top: 0;
 }
 body.mobile-layer .fm-pick-fab {
-  width: var(--mtap-lg, 48px);
-  height: var(--mtap-lg, 48px);
-  right: var(--ds-space-4);
+  width: var(--fab-size, 48px);
+  height: var(--fab-size, 48px);
+  right: var(--fab-corner-right, 16px);
+  bottom: var(--fab-corner-bottom, calc(var(--mobile-dock-top) + 16px));
 }
 body.mobile-layer .fm-pick-modal .fm-pick-body {
   padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
@@ -5044,19 +5053,17 @@ body.mobile-layer #mobile-pages .project-link-btn:not([hidden]) {
 /* 浮动圆钮 40 → 48（与站内全部悬浮圆钮 --mtap-lg 同档）。 */
 body.mobile-layer .proj-create-fab,
 body.mobile-layer .proj-flowmap-fab {
-  width: var(--mtap-lg);
-  height: var(--mtap-lg);
-  min-width: var(--mtap-lg);
-  min-height: var(--mtap-lg);
+  width: var(--fab-size, var(--mtap-lg));
+  height: var(--fab-size, var(--mtap-lg));
+  min-width: var(--fab-size, var(--mtap-lg));
+  min-height: var(--fab-size, var(--mtap-lg));
+  right: var(--fab-corner-right, 16px);
 }
-/* 落位改锚 dock（滚域末端净空单源批 2026-11-18）：桌面档 `bottom:16px` 锚的是
-   **pane 底缘**；手机页面态里 pane 现在吃满到屏底（内容从 dock 下方穿过）
-   ⇒ 16px 会把钮推进 dock 带里（改前实测 748–796，dock 750–804 压住整颗）。
-   手机腿锚 dock 座：`--mobile-dock-clearance` = dock 上缘 + 呼吸缝
-   ⇒ 钮底缘 740、与 dock 顶 750 留 10px，与 .ta-fab-wrap 同一条座位语言。
-   桌面零命中（规则挂 body.mobile-layer）。 */
 body.mobile-layer .proj-create-fab {
-  bottom: var(--mobile-dock-clearance);
+  bottom: var(--fab-corner-bottom, calc(var(--mobile-dock-top) + 16px));
+}
+body.mobile-layer .proj-flowmap-fab {
+  bottom: calc(var(--fab-corner-bottom, calc(var(--mobile-dock-top) + 16px)) + var(--fab-size, 48px) + var(--fab-corner-gap, 8px));
 }
 
 /* ── 搜索面：类型行 tabs（44×31）与「重试」小键（50×27）───────────────── */
@@ -6029,8 +6036,8 @@ body.mobile-layer #reminder-panel .reminder-row {
    --mpage-fab-inset（16）—— 列表包裹层已铺满页体余量 ⇒ 视觉落点 = 页面右下角，
    且底缘恒在 Tab 栏胶囊上缘之上一整档（tab 栏交叠实测 0，见批报告）。 */
 body.mobile-layer .tfl-fab-add {
-  right: var(--mpage-fab-inset);
-  bottom: var(--mpage-fab-inset);
+  right: var(--fab-corner-right, 16px);
+  bottom: var(--fab-corner-bottom, calc(var(--mobile-dock-top) + 16px));
 }
 /* 定时任务页那颗（JS 建 `.g2-fab.reminder-fab-add`）。桌面腿不显形：桌面
    #reminder-panel 是 360px 顶栏下拉，入口仍是页头「+」（本批不动桌面）。 */
@@ -6038,8 +6045,8 @@ body.mobile-layer .tfl-fab-add {
 body.mobile-layer #reminder-panel .reminder-fab-add {
   display: inline-flex;
   position: absolute;
-  right: var(--mpage-fab-inset);
-  bottom: calc(var(--mobile-dock-clearance) + var(--ds-space-2));
+  right: var(--fab-corner-right, 16px);
+  bottom: calc(var(--mobile-dock-clearance) + 6px);
   z-index: 2;
 }
 

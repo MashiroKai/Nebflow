@@ -842,11 +842,11 @@ html[data-theme="light"] {
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
-/* .stand-fab / .g2-fab 基准几何（40px 圆 / 图标 18——原 17px 对齐 --cv-icon 单源） */
+/* .stand-fab / .g2-fab 基准几何（唯一真源 --fab-size / --fab-icon-size） */
 .stand-fab,
 .g2-fab {
-  width: var(--cv-size-circle, 40px);
-  height: var(--cv-size-circle, 40px);
+  width: var(--fab-size, var(--cv-size-circle, 40px));
+  height: var(--fab-size, var(--cv-size-circle, 40px));
   padding: 0;
   border-radius: var(--fab-glass-radius, var(--ds-radius-pill));
   /* 悬浮圆钮统一标准（2026-12-07 作者令：以 Canvas 底部悬浮按钮为唯一标准） */
@@ -864,9 +864,13 @@ html[data-theme="light"] {
 }
 .stand-fab svg,
 .g2-fab svg {
-  width: var(--cv-icon, 18px);
-  height: var(--cv-icon, 18px);
+  width: var(--fab-icon-size, var(--cv-icon, 18px));
+  height: var(--fab-icon-size, var(--cv-icon, 18px));
 }
+.stand-fab--br { position: absolute; right: var(--fab-corner-right, 14px); bottom: var(--fab-corner-bottom, 24px); left: auto; top: auto; }
+.stand-fab--bl { position: absolute; left: var(--fab-corner-left, 16px); bottom: var(--fab-corner-bottom, 24px); right: auto; top: auto; }
+.stand-fab--tr { position: absolute; top: var(--fab-corner-top, 12px); right: var(--fab-corner-right, 14px); left: auto; bottom: auto; }
+.stand-fab--tl { position: absolute; top: var(--fab-corner-top, 12px); left: var(--fab-corner-left, 16px); right: auto; bottom: auto; }
 
 /* ── Canvas 单钮共享面（canvas-button-unify 回归修复 2026-11-18）─────────────
    退役的私有定义 `.canvas-button.canvas-button`（split.css，本批删）此前把
@@ -1073,13 +1077,13 @@ html[data-theme="dark"] {
    缺 token 的边缘加载位回落旧 48/20 档；发送/停止另用保留的底带档。 */
 body.mobile-layer .stand-fab,
 body.mobile-layer .g2-fab {
-  width: var(--band-d, 48px);
-  height: var(--band-d, 48px);
+  width: var(--fab-size, var(--band-d, 48px));
+  height: var(--fab-size, var(--band-d, 48px));
 }
 body.mobile-layer .stand-fab svg,
 body.mobile-layer .g2-fab svg {
-  width: var(--band-icon, 20px);
-  height: var(--band-icon, 20px);
+  width: var(--fab-icon-size, var(--band-icon, 20px));
+  height: var(--fab-icon-size, var(--band-icon, 20px));
 }
 body.mobile-layer .g2-pill {
   height: 44px;

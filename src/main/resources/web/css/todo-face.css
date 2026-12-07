@@ -1222,14 +1222,14 @@ button.tfl-row-title:focus-visible { outline: var(--nf-focus-ring-w) solid var(-
    毛玻璃底：滚动行会从钮下穿过，纯半透明底会透出文字 ⇒ 补 blur（卡片同源）。 */
 .tfl-fab-add {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
+  right: var(--fab-corner-right, 14px);
+  bottom: var(--fab-corner-bottom, 24px);
   z-index: 4;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--tfl-fab-size);
-  height: var(--tfl-fab-size);
+  width: var(--fab-size, var(--tfl-fab-size, 40px));
+  height: var(--fab-size, var(--tfl-fab-size, 40px));
   padding: 0;
   border-radius: var(--ds-radius-pill);
   box-shadow: var(--btn-shadow);

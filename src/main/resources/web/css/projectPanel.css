@@ -357,10 +357,10 @@
    z-index 沿既有浮层档 45（flowMap.css `.fm-fab` 同档；本 pane 现读零竞争件）。 */
 .proj-create-fab {
   position: absolute;
-  bottom: 16px;
-  right: 16px;
-  width: var(--cv-size-circle, 40px);
-  height: var(--cv-size-circle, 40px);
+  bottom: var(--fab-corner-bottom, 24px);
+  right: var(--fab-corner-right, 14px);
+  width: var(--fab-size, var(--cv-size-circle, 40px));
+  height: var(--fab-size, var(--cv-size-circle, 40px));
   border-radius: var(--ds-radius-pill);
   display: flex;
   align-items: center;
@@ -374,15 +374,15 @@
 
 /* ── 「项目流程图」圆钮（任务列表文件夹树批 · 方案 A2 · 2026-10-09）────────────
    L1 顶栏结构入口钮退役（R7）后，L2 唯一命名入口迁挂项目面板列表视图：叠在「+」
-   钮上方 10px（16+40+10=66），材质 = .proj-create-fab 逐值克隆（Canvas 玻璃族，
+   钮上方 --fab-corner-gap，材质 = .proj-create-fab 逐值克隆（Canvas 玻璃族，
    零新色值）；icon = lucide network 同源描边（inline svg 17px）。
    幂等+视图守卫范式复用 attachProjectsCreateFab（delegate-chain 视图摘钮早退）。 */
 .proj-flowmap-fab {
   position: absolute;
-  bottom: 66px;
-  right: 16px;
-  width: var(--cv-size-circle, 40px);
-  height: var(--cv-size-circle, 40px);
+  bottom: calc(var(--fab-corner-bottom, 24px) + var(--fab-size, 40px) + var(--fab-corner-gap, 8px));
+  right: var(--fab-corner-right, 14px);
+  width: var(--fab-size, var(--cv-size-circle, 40px));
+  height: var(--fab-size, var(--cv-size-circle, 40px));
   border-radius: var(--ds-radius-pill);
   display: flex;
   align-items: center;
