@@ -763,17 +763,13 @@ body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
 :is(.ask-fab, .ask-fab-base):active,
 #deck-fab:active,
 #canvas-head-close:active,
-<<<<<<< HEAD
 .proj-create-fab:active,
 .proj-flowmap-fab:active,
 .fm-fab:active,
 .tfl-fab-add:active,
 .stand-fab:active,
-.g2-fab:active {
-=======
 .g2-fab:active,
 body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle:active {
->>>>>>> feat/bot-topbar-pill-and-status-20261207
   transform: scale(var(--cv-active-scale, 0.96));
 }
 

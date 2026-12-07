@@ -133,12 +133,8 @@ private[gateway] object BotRoutes:
                           }
                         case None => IO.unit
                       (sessionStore.getOrCreateSession(bot.sessionId, bot.name, sessionKind = Some("bot")) *>
-<<<<<<< HEAD
-                        sessionStore.promoteToBotSession(bot.sessionId, bot.id, Some(bot.name))).attempt *>
-=======
-                        sessionStore.promoteToBotSession(bot.sessionId, bot.id) *>
+                        sessionStore.promoteToBotSession(bot.sessionId, bot.id, Some(bot.name)) *>
                         syncModel).attempt *>
->>>>>>> feat/bot-model-isolation-20261207
                         Ok(Json.obj("bot" -> bot.asJson))
                     case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                   }
@@ -184,10 +180,6 @@ private[gateway] object BotRoutes:
                   )
                   .flatMap {
                     case Right(bot) =>
-<<<<<<< HEAD
-                      sessionStore.promoteToBotSession(bot.sessionId, bot.id, Some(bot.name)).attempt *>
-                        Ok(Json.obj("bot" -> bot.asJson))
-=======
                       val syncModel =
                         if !modelRefField.succeeded then IO.unit
                         else
@@ -226,8 +218,8 @@ private[gateway] object BotRoutes:
                                     "modelRef" -> "default".asJson
                                   )
                                 )
-                      syncModel.attempt *> Ok(Json.obj("bot" -> bot.asJson))
->>>>>>> feat/bot-model-isolation-20261207
+                      (sessionStore.promoteToBotSession(bot.sessionId, bot.id, Some(bot.name)) *>
+                        syncModel).attempt *> Ok(Json.obj("bot" -> bot.asJson))
                     case Left(err) => NotFound(Json.obj("error" -> err.asJson))
                   }
             }

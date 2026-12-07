@@ -4,12 +4,8 @@
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
 import { nfIconEl } from './iconButtons.js';
-<<<<<<< HEAD
-import { getCachedBots, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode } from './botMode.js';
+import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode } from './botMode.js';
 import { getBotSessionUnreadCount, totalBotUnreadCount } from './botUnread.js';
-=======
-import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, renderBotAvatarNode } from './botMode.js';
->>>>>>> feat/sync-msg-list-bot-friends-20261207
 import { fmBubbleRowClass } from './chatUi.js';
 import { bindComposerDrop } from './input/pasteDrop.js';
 // 消息条目统一批 2026-11-18：气泡节点 / 附件区 / footer 基座 / 叠卡 footer 分态
@@ -940,17 +936,7 @@ function botSessionRow(s) {
   const ts = s.lastMessageAt || s.updatedAt || s.createdAt;
   if (ts) top.appendChild(el('span', 'fm-conv-time bot-conv-time', fmtTime(ts)));
   main.appendChild(top);
-<<<<<<< HEAD
   const bottom = el('div', 'fm-conv-bottom bot-conv-bottom');
-  bottom.appendChild(el('div', 'bot-conv-sub', normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'))));
-  const unread = getBotSessionUnreadCount(s.id);
-  if (unread > 0) {
-    const b = el('span', 'fm-row-badge', unread > 99 ? '99+' : String(unread));
-    b.setAttribute('aria-label', t('messages.ariaUnread', { n: unread }));
-    bottom.appendChild(b);
-  }
-  main.appendChild(bottom);
-=======
   const subRow = el('div', 'bot-conv-sub-row');
   if (isWorking || bgRunning > 0) {
     const statusChip = el('span', `bot-conv-status${isWorking ? ' is-working' : ''}`);
@@ -962,8 +948,14 @@ function botSessionRow(s) {
     subRow.appendChild(statusChip);
   }
   subRow.appendChild(el('div', 'bot-conv-sub', normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'))));
-  main.appendChild(subRow);
->>>>>>> feat/bot-topbar-pill-and-status-20261207
+  bottom.appendChild(subRow);
+  const unread = getBotSessionUnreadCount(s.id);
+  if (unread > 0) {
+    const b = el('span', 'fm-row-badge', unread > 99 ? '99+' : String(unread));
+    b.setAttribute('aria-label', t('messages.ariaUnread', { n: unread }));
+    bottom.appendChild(b);
+  }
+  main.appendChild(bottom);
 
   const open = () => openSessionInMainWindow(s);
   row.addEventListener('click', open);
@@ -6676,16 +6668,12 @@ export function initMessages() {
   onMessage('sessionRenamed', () => renderList());
   onMessage('done', () => { void refreshSessionPreviews(); });
   onMessage('agentDone', () => { void refreshSessionPreviews(); });
-<<<<<<< HEAD
   void refreshSessionPreviews();
-  window.addEventListener('bot-cache-updated', () => renderList());
+  window.addEventListener('bot-cache-updated', () => { if (!initialListSyncPending) renderListIfChanged(); });
   window.addEventListener(EVENTS.BOT_UNREAD_CHANGED, () => {
     updateBadge();
     renderList();
   });
-=======
-  window.addEventListener('bot-cache-updated', () => { if (!initialListSyncPending) renderListIfChanged(); });
->>>>>>> feat/sync-msg-list-bot-friends-20261207
   window.addEventListener('bot-temp-session-created', () => renderList());
   window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => renderList());
   window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => renderList());
