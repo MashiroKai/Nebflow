@@ -152,6 +152,10 @@ function main() {
     '.mobile-back-btn',
     '.mobile-panel-capsule',
     '.mobile-panel-actions',
+    '.mobile-subpage',
+    '.mobile-subpage-scroll',
+    '.mobile-subpage-seg',
+    '.stand-fab-group.is-pill',
     '.g2-fab',
     '.nf-glass',
   ];
@@ -160,10 +164,46 @@ function main() {
       problems.push(`R2 共享类 ${cls} 在 CSS 中缺失`);
     }
   }
-  const requiredTokens = ['--mchrome-top:', '--band-d:', '--band-icon:', '--ds-radius-pill:'];
+  const requiredTokens = ['--mchrome-top:', '--mchrome-clear-seg:', '--band-d:', '--band-icon:', '--ds-radius-pill:'];
   for (const tok of requiredTokens) {
     if (!allCss.includes(tok)) {
       problems.push(`R2 核心令牌 ${tok} 在 CSS 中缺失`);
+    }
+  }
+
+  // R4: §4 统一次级面板、通顶无截断与二级切换悬浮胶囊检查
+  const panelHeaderPath = join(JS_DIR, 'mobile', 'panelHeader.js');
+  if (existsSync(panelHeaderPath)) {
+    const phSrc = stripComments(readFileSync(panelHeaderPath, 'utf8'));
+    if (!/export\s+function\s+mountCornerFabs\b/.test(phSrc)) {
+      problems.push('R4 js/mobile/panelHeader.js 缺失 mountCornerFabs 四角悬浮挂载器');
+    }
+  }
+  const favCssPath = join(CSS_DIR, 'canvasFavorites.css');
+  if (existsSync(favCssPath)) {
+    const favCss = stripComments(readFileSync(favCssPath, 'utf8'));
+    if (!/body\.mobile-layer\s+#canvas-fav-page\s+\.cfp-tabs\s*\{[^}]*position:\s*absolute/s.test(favCss)) {
+      problems.push('R4 css/canvasFavorites.css 手机端 .cfp-tabs 未设为 position: absolute 悬浮胶囊（会截断下方列表）');
+    }
+    if (!/body\.mobile-layer\s+#canvas-fav-page\s+\.cfp-body\s*\{[^}]*padding-top:[^}]*--mchrome-clear-seg/s.test(favCss)) {
+      problems.push('R4 css/canvasFavorites.css 手机端 .cfp-body 未使用 --mchrome-clear-seg 留出通顶滚动净空');
+    }
+  }
+  const todoV2Path = join(CSS_DIR, 'todo-v2.css');
+  if (existsSync(todoV2Path)) {
+    const tv2Css = stripComments(readFileSync(todoV2Path, 'utf8'));
+    if (!/body\.mobile-layer\s+\.v2-auto-shell\.is-mobile\s+\.v2-seg-wrap\s*\{[^}]*position:\s*absolute/s.test(tv2Css)) {
+      problems.push('R4 css/todo-v2.css 手机端 .v2-seg-wrap 未设为 position: absolute 悬浮胶囊');
+    }
+    if (!/body\.mobile-layer\s+\.v2-auto-shell\.is-mobile\s+\.v2-auto-scroll\s*\{[^}]*padding-top:[^}]*--mchrome-clear-seg/s.test(tv2Css)) {
+      problems.push('R4 css/todo-v2.css 手机端 .v2-auto-scroll 未使用 --mchrome-clear-seg 留出通顶滚动净空');
+    }
+  }
+  const botModePath = join(JS_DIR, 'botMode.js');
+  if (existsSync(botModePath)) {
+    const bmSrc = stripComments(readFileSync(botModePath, 'utf8'));
+    if (!/\bmobile-subpage\b/.test(bmSrc) || !/\bmountCornerFabs\b/.test(bmSrc)) {
+      problems.push('R4 js/botMode.js 手机端 Bot 资料/编辑弹窗未接入 .mobile-subpage 与 mountCornerFabs');
     }
   }
 

@@ -373,6 +373,7 @@ body.mobile-layer {
   --mchrome-btn: var(--band-d);
   --mchrome-breathe: var(--ds-space-2);  /* 8 —— 同上（簇顶/呼吸两字面量随批归 --ds-* 桥） */
   --mchrome-clear: calc(var(--mchrome-top) + var(--mobile-top-measured, var(--mchrome-btn)) + var(--mchrome-breathe));
+  --mchrome-clear-seg: calc(var(--mchrome-clear) + 40px + var(--ds-space-2));
   --mchrome-inset: var(--mchrome-clear);
   /* canvas 正文顶部安全区（canvas-overlap-fix 批 2026-11-05）：**手机档唯一覆写点**。
      桌面值在 sapphire.css 出生（= --cv-head-clear 56）；手机层顶栏是 48 圆钮簇 +
@@ -997,6 +998,81 @@ body.mobile-layer .mobile-back-btn svg {
   display: block;
   width: var(--band-icon, 20px);
   height: var(--band-icon, 20px);
+}
+
+/* ── 统一次级面板抽象（.mobile-subpage / .mobile-subpage-scroll / .mobile-subpage-seg）──
+   全屏推入次级页（非遮罩弹窗）：滚动体通顶铺满（top:0; height:100%），仅通过内部
+   padding-top 让出首屏初始位置；滚动时内容从悬浮标题胶囊、二级切换胶囊与四角浮钮下方
+   穿过并透过毛玻璃折射，零顶部硬切截断。 */
+body.mobile-layer .mobile-subpage {
+  --mobile-scroll-end: calc(var(--ds-space-6, 24px) + env(safe-area-inset-bottom, 0px));
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg);
+  color: var(--color-text);
+  overflow: hidden;
+}
+body.mobile-layer .mobile-subpage-scroll {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  padding-left: var(--ds-space-4, 16px);
+  padding-right: var(--ds-space-4, 16px);
+  padding-bottom: var(--mobile-scroll-end, calc(var(--ds-space-6, 24px) + env(safe-area-inset-bottom, 0px)));
+  scroll-padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  box-sizing: border-box;
+}
+body.mobile-layer .mobile-subpage-scroll.has-seg {
+  padding-top: calc(var(--mchrome-clear-seg) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear-seg) + env(safe-area-inset-top, 0px));
+}
+body.mobile-layer .mobile-subpage-seg {
+  position: absolute;
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px) + var(--band-d, 48px) + var(--ds-space-2, 8px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 19;
+  max-width: calc(100% - var(--ds-space-8, 32px));
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 3px 4px;
+  border-radius: var(--ds-radius-pill);
+  pointer-events: auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+  box-sizing: border-box;
+}
+body.mobile-layer .mobile-subpage-seg::-webkit-scrollbar { display: none; }
+body.mobile-layer .mobile-subpage-seg > button {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 var(--ds-space-3h, 14px);
+  border: 0;
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+body.mobile-layer .mobile-subpage-seg > button.is-on,
+body.mobile-layer .mobile-subpage-seg > button.is-selected,
+body.mobile-layer .mobile-subpage-seg > button.active,
+body.mobile-layer .mobile-subpage-seg > button[aria-selected="true"] {
+  background: var(--ds-control-bg-hover);
+  color: var(--color-text);
+  font-weight: 600;
 }
 /* 玻璃空间居中清查（顶部胶囊语言统一批「玻璃空间相对按钮图标居中…全清查」）：
    顶栏/页面族全部圆形玻璃键的图标块统一 display:block + flex 居中口径——
@@ -1756,12 +1832,48 @@ body.mobile-layer.mh-memory-editing .mh-memory-cards { display: none; }
 /* 合并面板分区：智能体分区在场时收起手机记忆读态件。 */
 body.mobile-layer #memory-modal[data-pane='agent'] .mh-memory-cards,
 body.mobile-layer #memory-modal[data-pane='agent'] .mh-memory-edit { display: none; }
+/* 记忆/智能体资料页：分段切换胶囊悬浮于标题胶囊下方，内容通顶滚动不截断。 */
+body.mobile-layer .mobile-page[data-page="profile"] .mobile-page-body {
+  padding-top: 0;
+  overflow: hidden;
+}
+body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal {
+  position: relative;
+}
+body.mobile-layer #memory-modal .memory-tabs {
+  position: absolute;
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px) + var(--band-d, 48px) + var(--ds-space-2, 8px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 19;
+  max-width: calc(100% - var(--ds-space-8, 32px));
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 3px 4px;
+  margin: 0;
+  border-radius: var(--ds-radius-pill);
+  overflow-x: auto;
+  scrollbar-width: none;
+  box-sizing: border-box;
+  pointer-events: auto;
+}
+body.mobile-layer #memory-modal .memory-tabs::-webkit-scrollbar { display: none; }
+body.mobile-layer #memory-modal .memory-tab {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 var(--ds-space-3h, 14px);
+  border-radius: var(--ds-radius-pill);
+  white-space: nowrap;
+}
 /* 智能体分区手机形：分区体吃满余高并自滚。 */
 body.mobile-layer #memory-modal .ap-pane {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--ds-space-1) var(--ds-space-1) var(--ds-space-block-y);
+  padding: calc(var(--mchrome-clear-seg) + env(safe-area-inset-top, 0px)) var(--ds-space-1) var(--ds-space-block-y);
+  scroll-padding-top: calc(var(--mchrome-clear-seg) + env(safe-area-inset-top, 0px));
   scrollbar-width: none;
 }
 body.mobile-layer #memory-modal .ap-pane::-webkit-scrollbar { display: none; }
@@ -1771,25 +1883,18 @@ body.mobile-layer #memory-modal .ap-pane .ap-avatar-box .agent-avatar-stand-logo
   width: 64px;
   height: 64px;
 }
-/* 头部「编辑/完成」钮（memoryFace.js 建）。 */
+/* 右上角悬浮「编辑/完成」圆钮（memoryFace.js 建，走 .g2-fab.stand-fab--tr 共享族）。 */
 body.mobile-layer .mh-memory-edit {
-  margin-left: auto;
-  height: 26px;
-  padding: 0 var(--ds-space-3);
-  border-radius: var(--ds-radius-card-md);
-  border: 1px solid var(--glass-control-border);
-  background: var(--glass-control-bg);
-  color: var(--color-frame-text);
-  font-size: var(--mfs-sub);
-  font-weight: 500;
-  cursor: pointer;
+  z-index: 20;
+  color: var(--color-frame-text-bright, var(--color-frame-text));
 }
 /* 卡读态（读态卡列表 = 面板体的滚动域）。 */
 body.mobile-layer .mh-memory-cards {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--ds-space-1h) var(--ds-space-inline-x) var(--ds-space-3);
+  padding: calc(var(--mchrome-clear-seg) + env(safe-area-inset-top, 0px)) var(--ds-space-inline-x) var(--ds-space-3);
+  scroll-padding-top: calc(var(--mchrome-clear-seg) + env(safe-area-inset-top, 0px));
   scrollbar-width: none;
   display: flex;
   flex-direction: column;

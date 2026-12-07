@@ -136,11 +136,72 @@ body.mobile-layer #canvas-fav-page.cfp-page.mobile-page {
   flex-direction: column;
 }
 body.mobile-layer #canvas-fav-page .cfp-page-body {
-  padding-bottom: 0;
-  overflow-y: hidden;
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+}
+body.mobile-layer #canvas-fav-page .cfp-search-row {
+  position: absolute;
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px) + var(--band-d, 48px));
+  left: 0;
+  right: 0;
+  z-index: 20;
+  pointer-events: none;
+}
+body.mobile-layer #canvas-fav-page .cfp-search-row.is-open .cfp-search-field {
+  pointer-events: auto;
+}
+body.mobile-layer #canvas-fav-page .cfp-tabs {
+  position: absolute;
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px) + var(--band-d, 48px) + var(--ds-space-2, 8px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 19;
+  max-width: calc(100% - var(--ds-space-8, 32px));
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 3px 4px;
+  border-radius: var(--ds-radius-pill);
+  overflow-x: auto;
+  scrollbar-width: none;
+  box-sizing: border-box;
+  pointer-events: auto;
+  transition: transform var(--cfp-search-dur) var(--cfp-search-ease);
+}
+body.mobile-layer #canvas-fav-page .cfp-tabs::-webkit-scrollbar { display: none; }
+body.mobile-layer #canvas-fav-page .cfp-tabs[hidden] { display: none; }
+body.mobile-layer #canvas-fav-page .cfp-search-row.is-open + .cfp-tabs {
+  transform: translate(-50%, var(--cfp-search-row-h));
+}
+body.mobile-layer #canvas-fav-page .cfp-tab {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 var(--ds-space-3h, 14px);
+  border-radius: var(--ds-radius-pill);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+body.mobile-layer #canvas-fav-page .cfp-tab.is-on {
+  background: var(--ds-control-bg-hover);
+  color: var(--color-text);
+  font-weight: 600;
+  box-shadow: none;
 }
 body.mobile-layer #canvas-fav-page .cfp-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  padding-top: calc(var(--mchrome-clear-seg) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear-seg) + env(safe-area-inset-top, 0px));
   padding-bottom: var(--mobile-scroll-end);
+}
+body.mobile-layer #canvas-fav-page .cfp-tabs[hidden] + .cfp-body {
+  padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
 }
 .cfp-page.is-open { opacity: 1; transform: none; }
 /* 页面顶栏 = 共享悬浮胶囊壳（panelHeader.js 工厂挂载；手机面板顶栏单源批
