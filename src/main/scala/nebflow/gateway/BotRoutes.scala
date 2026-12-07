@@ -4,9 +4,9 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.core.{BotAvatar, BotStore}
+import nebflow.core.{BotAvatar, BotOnboardingService, BotStore}
 import nebflow.core.plugin.PluginRegistry
-import nebflow.shared.{MemoryStore, MemoryWriteGate}
+import nebflow.shared.{PathUtil, MemoryStore, MemoryWriteGate}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
@@ -295,6 +295,78 @@ private[gateway] object BotRoutes:
           store.clearBotAvatar(botId).flatMap {
             case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
             case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+          }
+        }
+
+      case req @ GET -> Root / "onboarding" / "v2" =>
+        withAuth(req) {
+          for
+            st <- BotOnboardingService.getState(PathUtil.dataRoot)
+            defBot <- store.defaultBot
+            configured <- nebflow.service.ConfigService.isConfigured.handleError(_ => false)
+            userName <- IO.delay(MemoryStore.loadUserMemory.map(BotOnboardingService.extractUserNameFromMarkdown).getOrElse(""))
+            resp <- Ok(
+              Json.obj(
+                "state" -> st.state.asJson,
+                "profileSaved" -> st.profileSaved.asJson,
+                "injectedSessionId" -> st.injectedSessionId.asJson,
+                "botId" -> defBot.map(_.id).asJson,
+                "botName" -> defBot.map(_.name).asJson,
+                "userName" -> userName.asJson,
+                "configured" -> configured.asJson
+              )
+            )
+          yield resp
+        }
+
+      case req @ POST -> Root / "onboarding" / "v2" / "profile" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            val c = body.hcursor
+            val reqBotId = c.downField("botId").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            val botName = c.downField("botName").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            val userName = c.downField("userName").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            for
+              targetBot <- reqBotId match
+                case Some(id) => store.get(id)
+                case None => store.defaultBot
+              updatedBotRes <- (targetBot, botName) match
+                case (Some(b), Some(newName)) if newName != b.name =>
+                  store.update(b.id, name = Some(newName))
+                case (Some(b), _) =>
+                  IO.pure(Right(b))
+                case (None, _) =>
+                  IO.pure(Left("Default bot not found"))
+              resp <- updatedBotRes match
+                case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                case Right(savedBot) =>
+                  val saveUserIo = userName match
+                    case Some(uName) =>
+                      val nextMd = BotOnboardingService.upsertUserNameInMarkdown(MemoryStore.loadUserMemory, uName)
+                      MemoryStore.saveUserMemory(nextMd)
+                    case None => IO.unit
+                  for
+                    _ <- saveUserIo
+                    st <- BotOnboardingService.markProfileSaved(PathUtil.dataRoot)
+                    finalUser <- IO.delay(MemoryStore.loadUserMemory.map(BotOnboardingService.extractUserNameFromMarkdown).getOrElse(userName.getOrElse("")))
+                    r <- Ok(
+                      Json.obj(
+                        "ok" -> true.asJson,
+                        "bot" -> savedBot.asJson,
+                        "userName" -> finalUser.asJson,
+                        "profileSaved" -> st.profileSaved.asJson,
+                        "state" -> st.state.asJson
+                      )
+                    )
+                  yield r
+            yield resp
+          }
+        }
+
+      case req @ POST -> Root / "onboarding" / "v2" / "done" =>
+        withAuth(req) {
+          BotOnboardingService.markDone(PathUtil.dataRoot).flatMap { st =>
+            Ok(Json.obj("ok" -> true.asJson, "state" -> st.state.asJson))
           }
         }
     }

@@ -1137,3 +1137,216 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Phase 4: Discrete pop-in onboarding cards & animation */
+@keyframes ob-discrete-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.row.ai.ob-discrete-pop {
+  opacity: 0;
+  animation: ob-discrete-pop 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.nf-bot-ob-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--ds-radius-card);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow: var(--ds-shadow-card);
+  width: min(360px, 100%);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.nf-bot-ob-card [hidden] {
+  display: none !important;
+}
+
+.nf-bot-ob-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nf-bot-ob-title {
+  font-size: var(--ds-fs-body);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.nf-bot-ob-badge {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: var(--ds-radius-pill);
+  font-size: var(--ds-fs-hint);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--color-text-muted) 12%, transparent);
+  color: var(--color-text-secondary);
+}
+
+.nf-bot-ob-badge.is-done {
+  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+  color: var(--color-primary);
+}
+
+.nf-bot-ob-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.nf-bot-ob-avatar-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1px solid var(--color-border-subtle);
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  color: var(--color-primary);
+  padding: 0;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.nf-bot-ob-avatar-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.nf-bot-ob-avatar-glyph {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.nf-bot-ob-avatar-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.nf-bot-ob-avatar-label {
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-muted);
+}
+
+.nf-bot-ob-upload-btn {
+  padding: 4px 10px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: var(--ds-fs-hint);
+  cursor: pointer;
+}
+
+.nf-bot-ob-upload-btn:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.nf-bot-ob-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nf-bot-ob-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nf-bot-ob-field-label {
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-secondary);
+  font-weight: 500;
+}
+
+.nf-bot-ob-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: var(--ds-fs-body);
+}
+
+.nf-bot-ob-input:focus {
+  outline: none;
+  border-color: var(--color-primary);
+}
+
+.nf-bot-ob-status-msg {
+  font-size: var(--ds-fs-hint);
+  color: var(--color-primary);
+  min-height: 0;
+}
+
+.nf-bot-ob-status-msg:empty {
+  display: none;
+}
+
+.nf-bot-ob-status-msg.is-error {
+  color: var(--color-danger);
+}
+
+.nf-bot-ob-receipt {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--ds-radius-input);
+  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-secondary);
+}
+
+.nf-bot-ob-model-desc {
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+.nf-bot-ob-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.nf-bot-ob-primary-btn {
+  padding: 7px 14px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid transparent;
+  background: var(--color-primary);
+  color: var(--color-on-primary, var(--color-bg));
+  font-size: var(--ds-fs-hint);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nf-bot-ob-primary-btn.is-secondary {
+  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  border-color: color-mix(in srgb, var(--color-primary) 35%, transparent);
+  color: var(--color-primary);
+}

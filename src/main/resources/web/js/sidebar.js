@@ -148,9 +148,11 @@ export function showPanel(tab) {
  * Open the Settings modal: show the centered overlay, fetch fresh config,
  * and render. Shared by the Activity Bar settings button.
  */
-export function openSettingsPanel() {
+export function openSettingsPanel(opts = {}) {
   const ov = document.getElementById('settings-overlay');
-  window.__settingsDisclosure = { providers: false, models: false };
+  const expandProviders = !!(opts && opts.expandProviders);
+  const expandModels = !!(opts && opts.expandModels);
+  window.__settingsDisclosure = { providers: expandProviders, models: expandModels };
   ov?.classList.add('on');
   // B4：设置面板入层栈（本壳有 6 个打开入口：活动栏 / 命令面板 / 会话头 / 移动层，
   // 全部汇到本函数 ⇒ 单点接线）。Esc 仍由本模块既有 document keydown 收口。
@@ -159,6 +161,18 @@ export function openSettingsPanel() {
   sendWs({type: 'getToolResultTtl'}); // #341: fresh TTL echo every open
   renderSettings();
   refreshMigrationStatus(() => { if (isSettingsPanelActive()) renderSettings(); });
+  if (expandProviders || expandModels) {
+    requestAnimationFrame(() => {
+      const target = document.querySelector(
+        expandProviders
+          ? '#settings-content [data-settings-disclosure="providers"]'
+          : '#settings-content [data-settings-disclosure="models"]'
+      );
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+  }
 }
 
 /** Close the Settings modal. */

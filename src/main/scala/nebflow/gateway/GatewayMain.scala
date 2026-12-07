@@ -767,7 +767,8 @@ object GatewayMain extends IOApp:
                             sessionStore,
                             mountedNames,
                             preferredSessionId = Some(bootRoot.id)
-                          )
+                          ) *>
+                            nebflow.core.BotOnboardingService.runAtBoot(sessionStore)
                         } *>
                         // Clear per-session model overrides on restart so all sessions
                         // follow the global fallback order from config.

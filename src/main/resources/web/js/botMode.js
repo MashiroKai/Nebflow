@@ -249,14 +249,15 @@ export async function fetchAvailableModels() {
 
 export async function fetchAvailablePlugins() {
   try {
-    const res = await fetch('/api/plugins', {
+    const res = await fetch('/api/plugins?type=bot', {
       method: 'GET',
       credentials: 'same-origin',
       headers: apiHeaders(false),
     });
     if (!res.ok) return [];
     const data = await res.json();
-    return Array.isArray(data.plugins) ? data.plugins : [];
+    const list = Array.isArray(data.plugins) ? data.plugins : [];
+    return list.filter((p) => p && p.type === 'bot');
   } catch {
     return [];
   }
@@ -272,7 +273,7 @@ export async function deleteBot(id) {
   return res.json();
 }
 
-function syncUpdatedBotCache(updated) {
+export function syncUpdatedBotCache(updated) {
   if (!updated || !updated.id) return;
   const idx = cachedBots.findIndex((b) => b && b.id === updated.id);
   if (idx >= 0) {
@@ -522,6 +523,73 @@ function openBotFormModal(opts = {}) {
     }
   });
 
+  // Bot-type plugins selector (strictly GET /api/plugins?type=bot)
+  const pluginsField = document.createElement('div');
+  pluginsField.className = 'bot-field';
+  const pluginsLabel = document.createElement('span');
+  pluginsLabel.className = 'bot-field-label';
+  pluginsLabel.textContent = 'Bot 型插件（仅展示可用于 Bot 的专有插件）';
+  const pluginsList = document.createElement('div');
+  pluginsList.className = 'bot-plugin-picker bot-type-plugin-picker';
+  pluginsList.textContent = '加载 Bot 型插件列表中…';
+  pluginsField.append(pluginsLabel, pluginsList);
+  modal.appendChild(pluginsField);
+
+  const initialPlugins = isEdit && Array.isArray(bot.plugins) ? bot.plugins : [];
+  const selectedPlugins = new Set(initialPlugins);
+  void fetchAvailablePlugins().then((plugins) => {
+    pluginsList.replaceChildren();
+    const listToRender = [];
+    const seen = new Set();
+    for (const p of plugins) {
+      const pname = p && p.name;
+      if (!pname || p.type !== 'bot' || seen.has(pname)) continue;
+      seen.add(pname);
+      listToRender.push({
+        name: pname,
+        description: p.description || '',
+      });
+    }
+    for (const pname of selectedPlugins) {
+      if (!seen.has(pname)) {
+        seen.add(pname);
+        listToRender.push({ name: pname, description: '已绑定插件' });
+      }
+    }
+    if (!listToRender.length) {
+      const empty = document.createElement('div');
+      empty.className = 'bot-plugin-empty';
+      empty.textContent = '暂无可用 Bot 型插件';
+      pluginsList.appendChild(empty);
+      return;
+    }
+    for (const p of listToRender) {
+      const item = document.createElement('label');
+      item.className = 'bot-plugin-item';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = p.name;
+      cb.checked = selectedPlugins.has(p.name);
+      cb.addEventListener('change', () => {
+        if (cb.checked) selectedPlugins.add(p.name);
+        else selectedPlugins.delete(p.name);
+      });
+      const textWrap = document.createElement('span');
+      textWrap.className = 'bot-plugin-item-text';
+      const pname = document.createElement('strong');
+      pname.textContent = p.name;
+      textWrap.appendChild(pname);
+      if (p.description) {
+        const pdesc = document.createElement('span');
+        pdesc.className = 'bot-plugin-item-desc';
+        pdesc.textContent = p.description;
+        textWrap.appendChild(pdesc);
+      }
+      item.append(cb, textWrap);
+      pluginsList.appendChild(item);
+    }
+  });
+
   const errEl = document.createElement('div');
   errEl.className = 'bot-modal-error';
   modal.appendChild(errEl);
@@ -567,6 +635,7 @@ function openBotFormModal(opts = {}) {
             avatar: { color, pattern },
             intro: introInput.value.trim(),
             projectIds: Array.from(selectedProjects),
+            plugins: Array.from(selectedPlugins),
             modelRef: modelSelect.value.trim() || null,
           })
         : await createBot({
@@ -574,6 +643,7 @@ function openBotFormModal(opts = {}) {
             avatar: { color, pattern },
             intro: introInput.value.trim(),
             projectIds: Array.from(selectedProjects),
+            plugins: Array.from(selectedPlugins),
             modelRef: modelSelect.value.trim() || null,
           });
       close();
@@ -623,7 +693,7 @@ export function openEditBotModal(bot, opts = {}) {
 }
 
 /** Crop an image File to 256x256 square dataUrl (matching agentProfile.js). */
-async function cropSquareAvatarDataUrl(file) {
+export async function cropSquareAvatarDataUrl(file) {
   const dataUrl = await new Promise((resolve, reject) => {
     const fr = new FileReader();
     fr.onload = () => resolve(String(fr.result || ''));

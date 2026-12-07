@@ -3350,6 +3350,11 @@ onMessage('configData', (msg, view) => {
   if (settingsOverlay && settingsOverlay.classList.contains('on')) {
     renderSettings();
   }
+  window.dispatchEvent(new CustomEvent('nf:config-updated'));
+});
+
+window.addEventListener('nf:open-settings-models', () => {
+  openSettingsPanel({ expandProviders: true, expandModels: true });
 });
 
 onMessage('configUpdated', (msg, view) => {
