@@ -24,7 +24,7 @@ import { showPopupMenu } from './contextMenu.js';
 // 谓词单开在 `descSearch.js`（零依赖叶子）—— 三个过滤面共用一份，禁各写一套 includes。
 import { openFriendProfile } from './profileFace.js';
 import { descMatches } from './descSearch.js';
-import { fetchBots, deleteBot, renderBotAvatarNode, openBotSession, openBotProfileModal, openCreateBotModal, setCachedBots } from './botMode.js';
+import { deleteBot, renderBotAvatarNode, openBotSession, openBotProfileModal, openCreateBotModal, setCachedBots, seedBotsFromCache, ensureBotsLoaded } from './botMode.js';
 
 // ⑥ 信任好友封存（作者裁定 2026-09-12）：静态常量，非配置读取、不过 latch。
 // bot 段发布隐藏（bot-release-hide 批，作者 2026-12-03 13:01）：配置通道开关，缺省封存。
@@ -316,13 +316,12 @@ function avatarEl(person, size) {
 let botsCache = [];
 let botsExpanded = true;
 
-async function refreshBots() {
+async function refreshBots({ force = false } = {}) {
   // 封存（bot-release-hide 批）：连 `/api/bots` 都不拉 —— 隐藏 = 不上入口，不是
   // 白拉一次数据（同 projectWorkspaces 封存的 C3 口径）。端点与 BotStore 全在。
   if (!botEnabled()) return;
   try {
-    botsCache = await fetchBots();
-    setCachedBots(botsCache);
+    botsCache = await ensureBotsLoaded({ force, emitUpdate: false });
     render();
     emit(window, EVENTS.BOT_CACHE_UPDATED);
   } catch (err) {
@@ -1498,10 +1497,11 @@ export function initContacts() {
     dismissSearchCard('escape');
   });
 
-  window.addEventListener('bot-list-changed', () => { if (botEnabled()) void refreshBots(); });
-  window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => { void refreshBots(); render(); });
+  window.addEventListener('bot-list-changed', () => { if (botEnabled()) void refreshBots({ force: true }); });
+  window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => { void refreshBots({ force: true }); render(); });
   window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => { botsCache = []; setCachedBots([]); render(); });
 
+  botsCache = seedBotsFromCache();
   render();
   void refreshBots();
   if (loggedIn()) refresh();
