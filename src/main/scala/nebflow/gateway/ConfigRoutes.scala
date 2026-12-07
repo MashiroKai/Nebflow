@@ -713,6 +713,62 @@ private[gateway] object ConfigRoutes:
           }
         }
 
+      // ── 联网工具（search）设置面（2026-12-07）─────────────────────────────────
+      case req @ GET -> Root / "config" / "search" =>
+        withAuth(req) {
+          ConfigService.searchStatus(sharedResources.healthMonitor.getSearchHealth).flatMap(Ok(_))
+        }
+
+      case req @ PUT -> Root / "config" / "search" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            ConfigService.setSearchSection(body).flatMap {
+              case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+              case Right(_) =>
+                val active = ConfigService.isSearchConfiguredFromFile
+                sharedResources.healthMonitor.syncSearchConfig(active, resetDown = true) *>
+                  wsHub.broadcast(Json.obj("type" -> "configUpdated".asJson, "success" -> true.asJson)) *>
+                  Ok(Json.obj("updated" -> true.asJson))
+            }
+          }
+        }
+
+      case req @ POST -> Root / "config" / "search" / "test" =>
+        withAuth(req) {
+          IO.blocking {
+            val searchCfg = nebflow.llm.SearchProviderResolver.loadStandaloneSearchConfig()
+            val fetchCfg = nebflow.llm.SearchProviderResolver.loadStandaloneFetchConfig()
+            (searchCfg, fetchCfg)
+          }.flatMap {
+            case (None, None) =>
+              Ok(
+                Json.obj(
+                  "ok" -> true.asJson,
+                  "mode" -> "builtin".asJson,
+                  "message" -> "未启用外部联网提供方，当前使用系统自带联网工具（WebSearch / WebFetch）".asJson
+                )
+              )
+            case (Some(sc), _) =>
+              IO.blocking(nebflow.llm.SearchProviderResolver.executeStandaloneSearch("stand test", sc)).flatMap {
+                case Right(_) =>
+                  sharedResources.healthMonitor.recordSearchSuccess() *>
+                    Ok(Json.obj("ok" -> true.asJson, "provider" -> sc.provider.asJson, "message" -> s"${sc.provider} 联网搜索连接正常".asJson))
+                case Left(err) =>
+                  sharedResources.healthMonitor.recordSearchFailure(err) *>
+                    Ok(Json.obj("ok" -> false.asJson, "provider" -> sc.provider.asJson, "error" -> err.asJson))
+              }
+            case (None, Some(fc)) =>
+              IO.blocking(nebflow.llm.SearchProviderResolver.executeStandaloneFetch("https://example.com", fc, 500)).flatMap {
+                case Right(_) =>
+                  sharedResources.healthMonitor.recordSearchSuccess() *>
+                    Ok(Json.obj("ok" -> true.asJson, "provider" -> fc.provider.asJson, "message" -> s"${fc.provider} 网页抓取连接正常".asJson))
+                case Left(err) =>
+                  sharedResources.healthMonitor.recordSearchFailure(err) *>
+                    Ok(Json.obj("ok" -> false.asJson, "provider" -> fc.provider.asJson, "error" -> err.asJson))
+              }
+          }
+        }
+
       // GET /api/decision/health —— 分配决策通道探活（jev-plugins 批 #1226；设置页
       // Jev 区探活显示的读通道）。读 sharedResources.decisionHealth 单实例（写腿 =
       // 插件分配器两腿）。凭证无关：payload 只含 status/reason/since + 可选 legs

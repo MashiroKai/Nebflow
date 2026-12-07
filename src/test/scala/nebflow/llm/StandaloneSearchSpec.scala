@@ -315,4 +315,137 @@ class StandaloneSearchSpec extends CatsEffectSuite:
       case other => fail(s"expected Down, got: $other")
   }
 
+  // ── 2026-12-07: DeepSeek Search / Fetch, dual-leg & fallback ────────
+
+  private val mockDeepSeekResult =
+    """{"results":[{"title":"DeepSeek API Docs","url":"https://api-docs.deepseek.com","snippet":"Official API reference"}]}"""
+
+  private val mockDeepSeekFetchResult =
+    """{"markdown":"# Example Page\n\nFetched cleanly via DeepSeek Fetch."}"""
+
+  test("DeepSeek Search: standaloneConfigFrom & resolveDeepSeekEndpoint normalize base URL") {
+    val cfg = SearchProviderResolver.standaloneConfigFrom(
+      SearchConfig(
+        provider = "deepseek",
+        apiKey = "ds-test",
+        baseUrl = Some("https://api.deepseek.com"),
+        enabled = Some(true)
+      )
+    )
+    assertEquals(
+      cfg,
+      Some(
+        StandaloneSearchConfig(
+          "deepseek",
+          "ds-test",
+          "https://api.deepseek.com/v1/tools/search",
+          "deepseek_search",
+          StandaloneSearchKind.DeepSeekWebSearch
+        )
+      )
+    )
+  }
+
+  test("DeepSeek Search: executeProviderSearchFor sends POST /v1/tools/search and formats provenance") {
+    val reqBodies = new java.util.concurrent.CopyOnWriteArrayList[String]()
+    mockServer(200, mockDeepSeekResult, reqBodies).bracket { case (port, _) =>
+      val cfg = StandaloneSearchConfig(
+        "deepseek",
+        "ds-test",
+        s"http://127.0.0.1:$port/v1/tools/search",
+        "deepseek_search",
+        StandaloneSearchKind.DeepSeekWebSearch
+      )
+      SearchProviderResolver
+        .executeProviderSearchFor("deepseek api", None, "s", "a", deepseekModel, standalone = Some(cfg))
+        .map { res =>
+          assert(res.isDefined, "DeepSeek Search must return formatted results")
+          assert(res.get.contains("Search source: search-api:deepseek"), res.get)
+          assert(res.get.contains("https://api-docs.deepseek.com"), res.get)
+          assertEquals(reqBodies.size(), 1)
+          assert(reqBodies.get(0).contains("\"query\":\"deepseek api\""), reqBodies.get(0))
+        }
+    } { case (_, server) => IO.blocking(server.stop(0)) }
+  }
+
+  test("DeepSeek Fetch: standaloneFetchConfigFrom & executeProviderFetchFor work and degrade on failure") {
+    val fetchCfg = SearchProviderResolver.standaloneFetchConfigFrom(
+      SearchConfig(
+        provider = "deepseek",
+        apiKey = "ds-key",
+        fetchProvider = Some("deepseek"),
+        fetchBaseUrl = Some("http://127.0.0.1:9000"),
+        enabled = Some(true)
+      )
+    )
+    assertEquals(
+      fetchCfg,
+      Some(StandaloneFetchConfig("deepseek", "ds-key", "http://127.0.0.1:9000/v1/tools/fetch"))
+    )
+
+    val disabledFetch = SearchProviderResolver.standaloneFetchConfigFrom(
+      SearchConfig(
+        provider = "deepseek",
+        apiKey = "ds-key",
+        fetchProvider = Some("deepseek"),
+        enabled = Some(false)
+      )
+    )
+    assertEquals(disabledFetch, None)
+
+    val reqBodies = new java.util.concurrent.CopyOnWriteArrayList[String]()
+    mockServer(200, mockDeepSeekFetchResult, reqBodies).bracket { case (port, _) =>
+      val cfg = StandaloneFetchConfig("deepseek", "ds-key", s"http://127.0.0.1:$port/v1/tools/fetch")
+      SearchProviderResolver.executeProviderFetchFor("https://example.com", standalone = Some(cfg)).map { res =>
+        assert(res.isDefined)
+        assert(res.get.contains("Fetch source: fetch-api:deepseek"), res.get)
+        assert(res.get.contains("Fetched cleanly via DeepSeek Fetch."), res.get)
+      }
+    } { case (_, server) => IO.blocking(server.stop(0)) }
+
+    mockServer(500, "fetch error", reqBodies).bracket { case (port, _) =>
+      val cfg = StandaloneFetchConfig("deepseek", "ds-key", s"http://127.0.0.1:$port/v1/tools/fetch")
+      val monitor = ProviderHealthMonitor(null)
+      SearchProviderResolver
+        .executeProviderFetchFor("https://example.com", standalone = Some(cfg), health = Some(monitor))
+        .flatMap { res =>
+          monitor.getSearchHealth.map { h =>
+            assertEquals(res, None, "failed external fetch must return None to fall back to builtin WebFetch")
+            assert(h.isInstanceOf[SearchApiHealth.Down], s"expected Down, got $h")
+          }
+        }
+    } { case (_, server) => IO.blocking(server.stop(0)) }
+  }
+
+  test("HealthMonitor.syncSearchConfig reflects configured vs unconfigured state") {
+    val monitor = ProviderHealthMonitor(null)
+    for
+      _ <- monitor.syncSearchConfig(configured = true)
+      up <- monitor.getSearchHealth
+      _ <- monitor.syncSearchConfig(configured = false)
+      unconf <- monitor.getSearchHealth
+    yield
+      assertEquals(up, SearchApiHealth.Up)
+      assertEquals(unconf, SearchApiHealth.Unconfigured)
+  }
+
+  test("ConfigService.validateSearchSection rejects plaintext apiKey and accepts keyRef pointer") {
+    val plainErr = nebflow.service.ConfigService.validateSearchSection(
+      Json.obj("enabled" -> true.asJson, "provider" -> "zhipu".asJson, "apiKey" -> "sk-plaintext".asJson)
+    )
+    assert(plainErr.isLeft, s"expected plaintext rejection, got $plainErr")
+    assert(plainErr.left.exists(_.contains("plaintext apiKey is not allowed")))
+
+    val validRef = nebflow.service.ConfigService.validateSearchSection(
+      Json.obj(
+        "enabled" -> true.asJson,
+        "provider" -> "zhipu".asJson,
+        "keyRef" -> "search-zhipu-key".asJson,
+        "fetchProvider" -> "deepseek".asJson,
+        "fetchKeyRef" -> "search-deepseek-key".asJson
+      )
+    )
+    assertEquals(validRef, Right(()))
+  }
+
 end StandaloneSearchSpec

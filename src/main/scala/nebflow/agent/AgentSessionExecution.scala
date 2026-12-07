@@ -3629,6 +3629,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       val baseCall: IO[Either[ToolError, String]] = tool.call(finalInput, ctx)
                       val routedCall: IO[Either[ToolError, String]] =
                         if call.name == "WebSearch" then routeWebSearchThroughProvider(finalInput, ctx, baseCall)
+                        else if call.name == "WebFetch" then routeWebFetchThroughProvider(finalInput, ctx, baseCall)
                         else baseCall
                       strayDeviceNotice *> routedCall.flatMap {
                         case Left(err) =>
@@ -3758,6 +3759,32 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     end if
 
   end routeWebSearchThroughProvider
+
+  /**
+   * Standalone fetch routing (DeepSeek Fetch leg): when `search.fetchProvider`
+   * is configured & enabled, routes WebFetch through `executeProviderFetchFor`.
+   * Unconfigured, disabled, or failed calls degrade cleanly to built-in `WebFetchTool`.
+   */
+  private def routeWebFetchThroughProvider(
+    input: JsonObject,
+    ctx: ToolContext,
+    fallback: IO[Either[ToolError, String]]
+  ): IO[Either[ToolError, String]] =
+    val url = input("url").flatMap(_.asString).getOrElse("").trim
+    val maxChars = input("maxChars").flatMap(_.asNumber).flatMap(_.toInt).getOrElse(20_000)
+    if url.isEmpty then fallback
+    else
+      nebflow.llm.SearchProviderResolver
+        .executeProviderFetchFor(
+          url,
+          maxChars = maxChars,
+          health = ctx.sharedResources.map(_.healthMonitor)
+        )
+        .flatMap {
+          case Some(result) => IO.pure(Right(result))
+          case None => fallback
+        }
+  end routeWebFetchThroughProvider
 
   // scalafix:off DisableSyntax
   protected def buildAllowedToolSet(
