@@ -2290,9 +2290,17 @@ private[gateway] object PresenceRoutes:
       // 值打码）/ org.nebflow/tools 申请 / 信任状态与 digest。
       case req @ GET -> Root / "plugins" =>
         withAuth(req) {
+          val typeFilter = req.params
+            .get("type")
+            .orElse(req.params.get("kind"))
+            .map(_.trim.toLowerCase)
+            .filter(_.nonEmpty)
           for
             (plugins, rejected) <- nebflow.core.plugin.PluginRegistry.listWithRejected()
-            entries = plugins.sortBy(_.name).map(nebflow.core.plugin.PluginRegistry.approvalManifest)
+            filtered = typeFilter match
+              case Some(t) => plugins.filter(_.pluginType.wireName.equalsIgnoreCase(t))
+              case None => plugins
+            entries = filtered.sortBy(_.name).map(nebflow.core.plugin.PluginRegistry.approvalManifest)
             rejectedEntries = rejected.sortBy(_._1).map { case (n, r) =>
               Json.obj("name" -> n.asJson, "reason" -> r.asJson)
             }

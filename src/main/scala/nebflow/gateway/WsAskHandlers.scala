@@ -178,6 +178,7 @@ private[gateway] object WsAskHandlers:
                 .assembleIfDue(sid, freshBinding)
                 .handleErrorWith(e => logger.warn(s"ask assemble failed (non-fatal,问答继续): ${e.getMessage}"))
               msgs <- sessionStore.getUiMessages(sid, 0, 200).map(_._1)
+              projRes <- AskSessions.resolveProjectBotsForFile(canonical).handleError(_ => AskSessions.ProjectBotResolution(None, Nil))
               _ <- send(
                 wsSend,
                 withRequestId(
@@ -187,6 +188,17 @@ private[gateway] object WsAskHandlers:
                     "sessionKey" -> AskSessions.displayKey(AskSessions.canonicalOrSelf(canonical)).asJson,
                     "file" -> freshBinding.file.asJson,
                     "fileName" -> freshBinding.fileName.asJson,
+                    "projectName" -> projRes.projectName.asJson,
+                    "boundBots" -> projRes.boundBots.map { b =>
+                      Json.obj(
+                        "id" -> b.id.asJson,
+                        "name" -> b.name.asJson,
+                        "sessionId" -> b.sessionId.asJson,
+                        "avatar" -> b.avatar.asJson,
+                        "avatarUrl" -> b.avatarUrl.asJson,
+                        "intro" -> b.intro.asJson
+                      )
+                    }.asJson,
                     // ask-mail 批（2026-11-16）：会话的 Mail 续聊地址（单源 =
                     // MailAddress.AskPrefix + sid）——dock 头部渲染可复制地址行，
                     // 编排方/用户可经 Mail(ask:<会话id>) 续聊。
@@ -263,6 +275,9 @@ private[gateway] object WsAskHandlers:
             "role" -> "ai".asJson,
             "text" -> "Card too large to replay (limit: 2097152 characters).".asJson
           )
+      case t: nebflow.shared.UiMessage.Tool
+          if !mergeAi && !t.isError && t.content.startsWith("___HANDOFF_RECEIPT_JSON___") =>
+        rows += Json.obj("role" -> "card".asJson, "text" -> t.content.asJson, "toolName" -> "HandoffToBot".asJson)
       case _ => () // other tool / agent / ask / system rows remain transparent
     }
     rows.toList
@@ -368,6 +383,7 @@ private[gateway] object WsAskHandlers:
     val paths = raw.hcursor.downField("paths").as[List[String]].toOption.getOrElse(Nil).map(_.trim).filter(_.nonEmpty)
     val reason = raw.hcursor.downField("reason").as[String].toOption.getOrElse("")
     val expected = raw.hcursor.downField("expected").as[String].toOption.getOrElse("")
+    val targetBotId = raw.hcursor.downField("targetBotId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
     // gitviz 批（2026-11-19 第二轮）· 结构化 git 件：面板「多选 + 合并」钮与问答
     // agent 的对话交办**产出同一份字段**（作者令「两个入口收敛到同一个出口」）。
     // 它是**请求**不是执行凭据：本处理器只把四件投进主会话，零 git 操作。
@@ -405,7 +421,8 @@ private[gateway] object WsAskHandlers:
                 paths = paths,
                 reason = reason,
                 expected = expected,
-                git = gitReq
+                git = gitReq,
+                targetBotId = targetBotId
               )
               AskHandoffPort.deliver(req).flatMap {
                 case Right(_) =>

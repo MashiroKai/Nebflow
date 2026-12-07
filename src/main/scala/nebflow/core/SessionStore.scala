@@ -1648,6 +1648,46 @@ class SessionStore(
       (activeId, updated, folders)
     } *> saveIndex
 
+  /**
+   * Bot unify Phase 1: promote an existing (or newly created) session to a Bot session
+   * in-place without touching message history files.
+   */
+  def promoteToBotSession(id: String, botId: String, name: Option[String] = None): IO[Option[SessionMeta]] =
+    indexRef
+      .modify { case (activeId, sessions, folders) =>
+        var matched: Option[SessionMeta] = None
+        val updated = sessions.map { s =>
+          if s.id == id then
+            val next = s.copy(
+              sessionKind = Some("bot"),
+              botId = Some(botId),
+              name = name.map(_.trim).filter(_.nonEmpty).getOrElse(s.name),
+              updatedAt = System.currentTimeMillis()
+            )
+            matched = Some(next)
+            next
+          else s
+        }
+        ((activeId, updated, folders), matched)
+      }
+      .flatTap(res => if res.isDefined then saveIndex else IO.unit)
+
+  /**
+   * Find the legacy Nebula main session (non-background, `sessionKind` unset, agentName empty or Nebula),
+   * preferring `preferredId` / active session when it matches.
+   */
+  def findLegacyRootSession(preferredId: Option[String] = None): IO[Option[SessionMeta]] =
+    indexRef.get.map { case (activeId, sessions, _) =>
+      def isLegacyMain(s: SessionMeta): Boolean =
+        s.sessionKind.isEmpty &&
+          nebflow.shared.SessionScope.isMainSession(s.id) &&
+          s.agentName.forall(_ == nebflow.actor.RootAgentIdentity.Name)
+
+      val byPreferred = preferredId.flatMap(pid => sessions.find(s => s.id == pid && isLegacyMain(s)))
+      val byActive = Option(activeId).map(_.trim).filter(_.nonEmpty).flatMap(aid => sessions.find(s => s.id == aid && isLegacyMain(s)))
+      byPreferred.orElse(byActive).orElse(sessions.find(isLegacyMain))
+    }
+
   // ===== Folder Management =====
 
   def createFolder(name: String, parentId: Option[String] = None, agentName: String = ""): IO[Folder] =

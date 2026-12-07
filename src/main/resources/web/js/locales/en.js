@@ -3207,6 +3207,7 @@ export default {
   'plugins.listHint': 'Unified plugin system: skills and MCP enable per plugin. Installed plugins are ready to use. This switch only affects what the dispatcher sees for FUTURE dispatches (nodes already running keep their grant); stopping a plugin goes through the API / CLI (the panel offers no block entry)',
   'plugins.empty': 'No plugins',
   'plugins.stateBlocked': 'Blocked',
+  'plugins.typeBot': 'Bot',
   'plugins.blockedHint': 'Blocked — this plugin is out of the dispatcher catalog and will not be dispatched. Unblocking goes through the API / CLI (no panel entry).',
   'plugins.dispatchLabel': 'Dispatcher visibility',
   'plugins.dispatchOnTitle': 'Dispatch permission ON — this plugin may be assigned to NEW nodes. Click to stop future dispatches; nodes already running keep their grant',

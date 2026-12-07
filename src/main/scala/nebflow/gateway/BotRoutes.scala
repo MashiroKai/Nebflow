@@ -1,22 +1,84 @@
 package nebflow.gateway
 
 import cats.effect.IO
+import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.core.{BotAvatar, BotStore}
+import nebflow.core.{BotAvatar, BotOnboardingService, BotStore}
+import nebflow.core.plugin.PluginRegistry
+import nebflow.shared.{PathUtil, MemoryStore, MemoryWriteGate}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
+import org.http4s.headers.`Content-Type`
+
+import java.util.Base64
 
 /**
- * `/api/bots` — Resident Bot CRUD endpoints (Bot v2 P0).
+ * `/api/bots` — Resident Bot CRUD, M:N project binding, per-bot Soul, and avatar endpoints.
  *
- * - `GET  /api/bots`     -> `{ "bots": [...] }`
- * - `POST /api/bots`     -> `{ "bot": {...} }`
- * - `PUT  /api/bots/:id` -> `{ "bot": {...} }`
- * - `DELETE /api/bots/:id` -> `{ "ok": true }`
+ * - `GET    /api/bots`             -> `{ "bots": [...] }`
+ * - `GET    /api/bots/:id`         -> `{ "bot": {...} }`
+ * - `POST   /api/bots`             -> `{ "bot": {...} }`
+ * - `PUT    /api/bots/:id`         -> `{ "bot": {...} }`
+ * - `DELETE /api/bots/:id`         -> `{ "ok": true, "id": "..." }`
+ * - `GET    /api/bots/:id/profile` -> `{ "bot": {...}, "soul": "..." }`
+ * - `PUT    /api/bots/:id/profile` -> `{ "bot": {...}, "soul": "..." }`
+ * - `GET    /api/bots/:id/soul`    -> `{ "botId": "...", "content": "..." }`
+ * - `PUT    /api/bots/:id/soul`    -> `{ "ok": true, "botId": "..." }`
+ * - `GET    /api/bots/:id/avatar`  -> image bytes
+ * - `PUT    /api/bots/:id/avatar`  -> `{ "bot": {...} }`
+ * - `DELETE /api/bots/:id/avatar` -> `{ "bot": {...} }`
  */
 private[gateway] object BotRoutes:
+
+  private val MaxAvatarBytes = 200 * 1024
+  private val DataUrlPattern = """^data:image/(png|jpeg|jpg|webp);base64,(.+)$""".r
+
+  private def decodeAvatarDataUrl(raw: String): Either[String, Array[Byte]] =
+    raw.trim match
+      case DataUrlPattern(_, b64) =>
+        scala.util.Try(Base64.getDecoder.decode(b64)).toEither.left
+          .map(_ => "Invalid base64 avatar payload")
+          .flatMap { bytes =>
+            if bytes.isEmpty then Left("Avatar image must not be empty")
+            else if bytes.length > MaxAvatarBytes then Left(s"Avatar image exceeds ${MaxAvatarBytes / 1024}KB limit")
+            else Right(bytes)
+          }
+      case _ => Left("Avatar must be a base64 data:image/(png|jpeg|jpg|webp) URL")
+
+  private def parseProjectIds(c: io.circe.HCursor): Option[List[String]] =
+    val primary = c.downField("projectIds")
+    val alias = c.downField("projects")
+    if primary.succeeded then primary.as[Option[List[String]]].toOption.flatten
+    else if alias.succeeded then alias.as[Option[List[String]]].toOption.flatten
+    else None
+
+  private def parseBotPlugins(c: io.circe.HCursor): Option[List[String]] =
+    val primary = c.downField("botPluginIds")
+    val alias = c.downField("plugins")
+    val raw =
+      if primary.succeeded then primary.as[Option[List[String]]].toOption.flatten
+      else if alias.succeeded then alias.as[Option[List[String]]].toOption.flatten
+      else None
+    raw.map(_.map(_.trim).filter(_.nonEmpty).distinct)
+
+  private[gateway] def validateBotPlugins(plugins: List[String]): IO[Either[String, List[String]]] =
+    val clean = plugins.map(_.trim).filter(_.nonEmpty).distinct
+    if clean.isEmpty then IO.pure(Right(Nil))
+    else
+      clean.traverse { pluginName =>
+        PluginRegistry.resolve(pluginName).map {
+          case Left(reason) =>
+            Left(s"Unknown or invalid bot plugin '$pluginName': $reason")
+          case Right(p) if !p.trust.trusted =>
+            Left(s"Plugin '${p.name}' is blocked and cannot be assigned to a Bot")
+          case Right(p) if p.pluginType != PluginRegistry.PluginType.Bot =>
+            Left(s"Plugin '${p.name}' has type '${p.pluginType.wireName}'; only 'bot' type plugins can be assigned to a Bot")
+          case Right(p) =>
+            Right(p.name)
+        }
+      }.map(_.sequence)
 
   def routes(ctx: RestApiCtx, store: BotStore = BotStore.default): HttpRoutes[IO] =
     import ctx.*
@@ -26,6 +88,14 @@ private[gateway] object BotRoutes:
           store.list.flatMap(bots => Ok(Json.obj("bots" -> bots.asJson)))
         }
 
+      case req @ GET -> Root / "bots" / botId =>
+        withAuth(req) {
+          store.get(botId).flatMap {
+            case Some(bot) => Ok(Json.obj("bot" -> bot.asJson))
+            case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+          }
+        }
+
       case req @ POST -> Root / "bots" =>
         withAuth(req) {
           req.as[Json].flatMap { body =>
@@ -33,14 +103,30 @@ private[gateway] object BotRoutes:
             val name = c.downField("name").as[String].getOrElse("")
             val avatar = c.downField("avatar").as[Option[BotAvatar]].toOption.flatten.getOrElse(BotAvatar())
             val intro = c.downField("intro").as[Option[String]].toOption.flatten.getOrElse("")
-            val plugins = c.downField("plugins").as[Option[List[String]]].toOption.flatten.getOrElse(Nil)
+            val plugins = parseBotPlugins(c).getOrElse(Nil)
             val modelRef = c.downField("modelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
-            store.create(name = name, avatar = avatar, intro = intro, plugins = plugins, modelRef = modelRef).flatMap {
-              case Right(bot) =>
-                sessionStore
-                  .getOrCreateSession(bot.sessionId, bot.name, sessionKind = Some("bot"))
-                  .attempt *> Ok(Json.obj("bot" -> bot.asJson))
+            val projectIds = parseProjectIds(c).getOrElse(Nil)
+            val avatarUrl = c.downField("avatarUrl").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            validateBotPlugins(plugins).flatMap {
               case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+              case Right(validPlugins) =>
+                store
+                  .create(
+                    name = name,
+                    avatar = avatar,
+                    intro = intro,
+                    plugins = validPlugins,
+                    modelRef = modelRef,
+                    avatarUrl = avatarUrl,
+                    projectIds = projectIds
+                  )
+                  .flatMap {
+                    case Right(bot) =>
+                      (sessionStore.getOrCreateSession(bot.sessionId, bot.name, sessionKind = Some("bot")) *>
+                        sessionStore.promoteToBotSession(bot.sessionId, bot.id)).attempt *>
+                        Ok(Json.obj("bot" -> bot.asJson))
+                    case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                  }
             }
           }
         }
@@ -52,18 +138,40 @@ private[gateway] object BotRoutes:
             val name = c.downField("name").as[Option[String]].toOption.flatten
             val avatar = c.downField("avatar").as[Option[BotAvatar]].toOption.flatten
             val intro = c.downField("intro").as[Option[String]].toOption.flatten
-            val plugins = c.downField("plugins").as[Option[List[String]]].toOption.flatten
+            val pluginsOpt = parseBotPlugins(c)
             val modelRefField = c.downField("modelRef")
             val modelRef =
               if modelRefField.succeeded then
                 Some(modelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
               else None
-            store
-              .update(botId, name = name, avatar = avatar, intro = intro, plugins = plugins, modelRef = modelRef)
-              .flatMap {
-                case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
-                case Left(err) => NotFound(Json.obj("error" -> err.asJson))
-              }
+            val avatarUrlField = c.downField("avatarUrl")
+            val avatarUrl =
+              if avatarUrlField.succeeded then
+                Some(avatarUrlField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
+              else None
+            val projectIds = parseProjectIds(c)
+            val validatedPluginsIO: IO[Either[String, Option[List[String]]]] = pluginsOpt match
+              case Some(ps) => validateBotPlugins(ps).map(_.map(Some(_)))
+              case None => IO.pure(Right(None))
+            validatedPluginsIO.flatMap {
+              case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+              case Right(validPlugins) =>
+                store
+                  .update(
+                    botId,
+                    name = name,
+                    avatar = avatar,
+                    intro = intro,
+                    plugins = validPlugins,
+                    modelRef = modelRef,
+                    avatarUrl = avatarUrl,
+                    projectIds = projectIds
+                  )
+                  .flatMap {
+                    case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
+                    case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+                  }
+            }
           }
         }
 
@@ -72,6 +180,193 @@ private[gateway] object BotRoutes:
           store.delete(botId).flatMap {
             case true => Ok(Json.obj("ok" -> true.asJson, "id" -> botId.asJson))
             case false => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+          }
+        }
+
+      case req @ GET -> Root / "bots" / botId / "profile" =>
+        withAuth(req) {
+          store.get(botId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+            case Some(bot) =>
+              IO.blocking(MemoryStore.loadBotSoulMemory(botId).getOrElse("")).flatMap { soul =>
+                Ok(Json.obj("bot" -> bot.asJson, "soul" -> soul.asJson))
+              }
+          }
+        }
+
+      case req @ PUT -> Root / "bots" / botId / "profile" =>
+        withAuth(req) {
+          store.get(botId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+            case Some(existing) =>
+              req.as[Json].flatMap { body =>
+                val c = body.hcursor
+                val name = c.downField("name").as[Option[String]].toOption.flatten
+                val intro = c.downField("intro").as[Option[String]].toOption.flatten
+                val soulOpt = c.downField("soul").as[Option[String]].toOption.flatten
+                val saveSoulIo: IO[Either[String, Unit]] = soulOpt match
+                  case None => IO.pure(Right(()))
+                  case Some(content) =>
+                    MemoryStore
+                      .saveBotSoulMemory(botId, content)
+                      .as(Right(()))
+                      .recover { case rej: MemoryWriteGate.Rejected => Left(rej.detail) }
+                saveSoulIo.flatMap {
+                  case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                  case Right(_) =>
+                    val updateIo =
+                      if name.isDefined || intro.isDefined then store.update(botId, name = name, intro = intro)
+                      else IO.pure(Right(existing))
+                    updateIo.flatMap {
+                      case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+                      case Right(updatedBot) =>
+                        IO.blocking(MemoryStore.loadBotSoulMemory(botId).getOrElse("")).flatMap { soul =>
+                          Ok(Json.obj("bot" -> updatedBot.asJson, "soul" -> soul.asJson))
+                        }
+                    }
+                }
+              }
+          }
+        }
+
+      case req @ GET -> Root / "bots" / botId / "soul" =>
+        withAuth(req) {
+          store.get(botId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+            case Some(_) =>
+              IO.blocking(MemoryStore.loadBotSoulMemory(botId).getOrElse("")).flatMap { content =>
+                Ok(Json.obj("botId" -> botId.asJson, "content" -> content.asJson))
+              }
+          }
+        }
+
+      case req @ PUT -> Root / "bots" / botId / "soul" =>
+        withAuth(req) {
+          store.get(botId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+            case Some(_) =>
+              req.as[Json].flatMap { body =>
+                val content = body.hcursor.downField("content").as[String].getOrElse("")
+                MemoryStore
+                  .saveBotSoulMemory(botId, content)
+                  .flatMap(_ => Ok(Json.obj("ok" -> true.asJson, "botId" -> botId.asJson)))
+                  .recoverWith { case rej: MemoryWriteGate.Rejected =>
+                    BadRequest(Json.obj("error" -> rej.detail.asJson, "code" -> rej.code.toString.asJson))
+                  }
+              }
+          }
+        }
+
+      case req @ GET -> Root / "bots" / botId / "avatar" =>
+        withAuth(req) {
+          store.readBotAvatar(botId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Avatar not found for bot: $botId".asJson))
+            case Some(bytes) =>
+              val mediaType =
+                if bytes.length >= 4 && bytes(0) == 0x89.toByte && bytes(1) == 0x50.toByte then MediaType.image.png
+                else MediaType.image.jpeg
+              Ok(bytes).map(
+                _.withContentType(`Content-Type`(mediaType))
+                  .putHeaders(Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "private, max-age=300"))
+              )
+          }
+        }
+
+      case req @ PUT -> Root / "bots" / botId / "avatar" =>
+        withAuth(req) {
+          store.get(botId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+            case Some(_) =>
+              req.as[Json].flatMap { body =>
+                val dataUrl = body.hcursor.downField("dataUrl").as[String].getOrElse("")
+                decodeAvatarDataUrl(dataUrl) match
+                  case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                  case Right(bytes) =>
+                    store.writeBotAvatar(botId, bytes).flatMap {
+                      case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
+                      case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+                    }
+              }
+          }
+        }
+
+      case req @ DELETE -> Root / "bots" / botId / "avatar" =>
+        withAuth(req) {
+          store.clearBotAvatar(botId).flatMap {
+            case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
+            case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+          }
+        }
+
+      case req @ GET -> Root / "onboarding" / "v2" =>
+        withAuth(req) {
+          for
+            st <- BotOnboardingService.getState(PathUtil.dataRoot)
+            defBot <- store.defaultBot
+            configured <- nebflow.service.ConfigService.isConfigured.handleError(_ => false)
+            userName <- IO.delay(MemoryStore.loadUserMemory.map(BotOnboardingService.extractUserNameFromMarkdown).getOrElse(""))
+            resp <- Ok(
+              Json.obj(
+                "state" -> st.state.asJson,
+                "profileSaved" -> st.profileSaved.asJson,
+                "injectedSessionId" -> st.injectedSessionId.asJson,
+                "botId" -> defBot.map(_.id).asJson,
+                "botName" -> defBot.map(_.name).asJson,
+                "userName" -> userName.asJson,
+                "configured" -> configured.asJson
+              )
+            )
+          yield resp
+        }
+
+      case req @ POST -> Root / "onboarding" / "v2" / "profile" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            val c = body.hcursor
+            val reqBotId = c.downField("botId").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            val botName = c.downField("botName").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            val userName = c.downField("userName").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            for
+              targetBot <- reqBotId match
+                case Some(id) => store.get(id)
+                case None => store.defaultBot
+              updatedBotRes <- (targetBot, botName) match
+                case (Some(b), Some(newName)) if newName != b.name =>
+                  store.update(b.id, name = Some(newName))
+                case (Some(b), _) =>
+                  IO.pure(Right(b))
+                case (None, _) =>
+                  IO.pure(Left("Default bot not found"))
+              resp <- updatedBotRes match
+                case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                case Right(savedBot) =>
+                  val saveUserIo = userName match
+                    case Some(uName) =>
+                      val nextMd = BotOnboardingService.upsertUserNameInMarkdown(MemoryStore.loadUserMemory, uName)
+                      MemoryStore.saveUserMemory(nextMd)
+                    case None => IO.unit
+                  for
+                    _ <- saveUserIo
+                    st <- BotOnboardingService.markProfileSaved(PathUtil.dataRoot)
+                    finalUser <- IO.delay(MemoryStore.loadUserMemory.map(BotOnboardingService.extractUserNameFromMarkdown).getOrElse(userName.getOrElse("")))
+                    r <- Ok(
+                      Json.obj(
+                        "ok" -> true.asJson,
+                        "bot" -> savedBot.asJson,
+                        "userName" -> finalUser.asJson,
+                        "profileSaved" -> st.profileSaved.asJson,
+                        "state" -> st.state.asJson
+                      )
+                    )
+                  yield r
+            yield resp
+          }
+        }
+
+      case req @ POST -> Root / "onboarding" / "v2" / "done" =>
+        withAuth(req) {
+          BotOnboardingService.markDone(PathUtil.dataRoot).flatMap { st =>
+            Ok(Json.obj("ok" -> true.asJson, "state" -> st.state.asJson))
           }
         }
     }

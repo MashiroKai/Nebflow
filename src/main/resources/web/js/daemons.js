@@ -19,26 +19,6 @@ import { openDaemonConfig } from './daemonPanel.js';
 // ── Inline CSS ─────────────────────────────────────────────
 const DAEMON_CSS = `
 <style id="daemon-css">
-/* ── Header Trigger Button ── */
-#daemon-btn {
-  background: none; border: 1px solid transparent; cursor: pointer; padding: 0;
-  width: 28px; height: 28px; display: flex; align-items: center;
-  justify-content: center; border-radius: var(--ds-radius-chip);
-  color: var(--color-frame-text-muted); position: relative;
-  flex-shrink: 0; transition: background 0.15s, color 0.15s, border-color 0.15s, box-shadow 0.15s;
-}
-#daemon-btn:hover {
-  background: var(--glass-control-bg-hover);
-  border-color: var(--glass-control-border);
-  box-shadow:
-    inset 0 1px 0 var(--glass-control-highlight),
-    inset 0 -1px 0 var(--glass-control-underedge);
-  color: var(--color-frame-text);
-}
-#daemon-btn svg { width: 16px; height: 16px; stroke-width: 2; opacity: 0.7; }
-#daemon-btn.active svg { opacity: 1; color: rgb(91, 127, 191); }
-@media (prefers-color-scheme: dark) { #daemon-btn svg { opacity: 0.5; } }
-
 /* ── Panel Container (sapphire glass) ── */
 #daemon-panel {
   position: absolute; top: 56px; right: 16px; width: 400px;
@@ -544,7 +524,6 @@ function openPanel() {
   if (!panel) return;
   panelOpen = true;
   panel.classList.add('open');
-  document.getElementById('daemon-btn')?.classList.add('active');
   if (typeof lucide !== 'undefined') createIconsIn(panel);
   fetchDaemons({ rerender: false }).then(() => renderList(true));
   // Poll every 5 seconds while open — only re-renders when something changed
@@ -557,7 +536,6 @@ function closePanel() {
   if (!panel) return;
   panelOpen = false;
   panel.classList.remove('open');
-  document.getElementById('daemon-btn')?.classList.remove('active');
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
 }
 
@@ -573,14 +551,6 @@ export function initDaemons() {
     document.head.insertAdjacentHTML('beforeend', DAEMON_CSS);
   }
 
-  const btn = document.getElementById('daemon-btn');
-  if (btn) {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      togglePanel();
-    });
-  }
-
   // Close button in panel header
   document.getElementById('daemon-close-btn')?.addEventListener('click', (e) => {
     e.stopPropagation(); closePanel();
@@ -590,7 +560,7 @@ export function initDaemons() {
   document.addEventListener('click', (e) => {
     const panel = document.getElementById('daemon-panel');
     const hit = /** @type {Element|null} */ (e.target);
-    if (panel && panelOpen && !panel.contains(hit) && !hit?.closest('#daemon-btn')) {
+    if (panel && panelOpen && !panel.contains(hit)) {
       closePanel();
     }
   });

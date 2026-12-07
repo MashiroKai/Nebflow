@@ -324,3 +324,10 @@ export function exitVoiceMode() {
 export function isVoiceModeActive() {
   return active;
 }
+
+window.addEventListener('nf:session-switched', (e) => {
+  const nextSid = (/** @type {CustomEvent<{sessionId?: string}>} */ (e))?.detail?.sessionId || null;
+  if (active && modeSessionId && nextSid && nextSid !== modeSessionId) {
+    exitVoiceMode();
+  }
+});

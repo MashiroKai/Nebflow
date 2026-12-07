@@ -642,7 +642,8 @@ export function createAskDialog(cfg) {
           if (row.dataset) row.dataset.nfCardKey = d.key;
           const host = h('div', { class: 'ask-card-host' });
           row.appendChild(host);
-          renderWithRegistry(host, d.text, 'Card');
+          const inferredTool = d.text && d.text.includes('"selection_required"') ? 'HandoffToBot' : 'Card';
+          renderWithRegistry(host, d.text, inferredTool);
           node = row;
         } else if (d.kind === 'divider') {
           // 时间分隔线：细横线 + 居中浅色小字（ask.css `.ask-time-divider*`）。
@@ -1154,7 +1155,10 @@ export function createAskDialog(cfg) {
           // cardRegistry 同一认脸口径），非卡载荷返回 false ⇒ 原样透明（消费者照旧
           // 处理工具帧），零副作用。
           const content = typeof msg.content === 'string' ? msg.content : '';
-          if (msg.isError || !CARD_SENTINEL.test(content.trim())) return false;
+          const trimmed = content.trim();
+          const isHandoffCard = trimmed.startsWith('___HANDOFF_RECEIPT_JSON___') ||
+            (msg.label === 'HandoffToBot' && trimmed.includes('"selection_required"'));
+          if (msg.isError || (!CARD_SENTINEL.test(trimmed) && !isHandoffCard)) return false;
           if (!(entry === cfg.activeSession() && dlg.isOpen())) entry.unread = true;
           // 转录项只带 role/text 两字段（与既有帧模型、本地持久面同形）；卡按事件
           // 顺序排在正文之间 —— 与 canvas 档改前的落列写点逐字同义。

@@ -2313,7 +2313,7 @@ function ensureScrollPill(view) {
     // 改成「跳到**最上面**那条未读」。无未读档的行为逐字不变（仍是回到底部）；
     // 计数来源也不变（`rec.count` / `rec.unreadRows`，见 syncScrollPill）。
     attrs: { 'data-nf-unread-jump': 'main' },
-    labelFor: ({ count }) => (count > 0
+    labelFor: ({ count }) => (count >= 2
       ? t('chat.unreadJump', { n: count })
       : t('chat.backToBottom')),
     onActivate: () => {

@@ -141,7 +141,7 @@ export function createScrollPill(opts) {
   function paint() {
     const label = labelFor
       ? labelFor({ count, state: el.dataset.state || '' })
-      : (count > 0 ? t('chat.newMessages', { n: count }) : t('chat.backToBottom'));
+      : (count >= 2 ? t('chat.newMessages', { n: count }) : t('chat.backToBottom'));
     if (el.textContent !== label) el.textContent = label;
     el.setAttribute('aria-label', label);
     el.dataset.unread = String(count);
@@ -174,7 +174,7 @@ export function createScrollPill(opts) {
   /** 本枚当前的优先级档（见 show() 的互斥表）。 */
   function prec() {
     if (stack === 'above') return 1;
-    return count > 0 ? 2 : 0;
+    return count >= 2 ? 2 : 0;
   }
 
   /** 收起但**不清零**（互斥让位用；hide() 是语义收起，会清计数）。 */
@@ -220,7 +220,7 @@ export function createScrollPill(opts) {
     // 作者要的「跳到未读」就没有落点。消费该留给**用户动作**（滚过 / 自己回底），
     // 判据在 unreadJump.js 游标的 prune()/clear() 两个调用点。
     if (atBottom && !persistAtBottom) { count = 0; hide(); return; }
-    if (count > 0 || (!atBottom && scrolledUpBeyond(scrollEl))) show();
+    if (count >= 2 || (!atBottom && scrolledUpBeyond(scrollEl))) show();
     else hide();
     if (visible) paint();
   }

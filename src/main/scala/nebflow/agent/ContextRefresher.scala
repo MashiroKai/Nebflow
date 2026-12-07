@@ -257,9 +257,34 @@ object ContextRefresher:
    */
   def shouldInjectMemory(
     agentName: String,
-    headless: Boolean = HeadlessMode.enabled
+    headless: Boolean = HeadlessMode.enabled,
+    isBot: Boolean = false
   ): Boolean =
-    !headless && agentName == RootAgentIdentity.Name
+    !headless && (isBot || agentName == RootAgentIdentity.Name)
+
+  /**
+   * Bot unify Phase 1: build the `# Memory` block for a Bot session using:
+   *   - Per-bot independent `Soul.md` (`<dataRoot>/bots/<botId>/Soul.md`)
+   *   - Global shared `User.md` (`<dataRoot>/User.md`)
+   */
+  def buildMemoryBlockForBot(
+    botId: String,
+    contextWindow: Int = nebflow.shared.Defaults.ContextWindow
+  ): String =
+    val botSoul = MemoryStore.loadBotSoulMemory(botId)
+    val cfg = nebflow.shared.MemoryMergeConfig.current()
+    val ledger = nebflow.core.project.TaskLedgerStore.open()
+    val tasksBlock =
+      if cfg.isActiveInjectionEnabled then ledger.activeSummaryBlock(cfg)
+      else ledger.openSummaryLine()
+    renderMemoryBlock(
+      MemoryStore.loadUserMemory,
+      botSoul,
+      MemoryHygieneSignal.takePending(),
+      tasksBlock,
+      contextWindow
+    )
+  end buildMemoryBlockForBot
 
   /**
    * Build a memory block string for system prompt injection.
@@ -481,7 +506,8 @@ object ContextRefresher:
   def refreshTurn(
     state: AgentState,
     resources: SharedResources,
-    agentDef: AgentDef
+    agentDef: AgentDef,
+    botId: Option[String] = None
   ): IO[TurnContext] =
     for
       // 团队类型面删除批阶段 B2：`teamNameOpt` 自团队会话登记表退役（阶段 3）起
@@ -543,8 +569,11 @@ object ContextRefresher:
       // ModelCandidate.contextWindow → spawn/update 写入状态；🔴 既有单点链，
       // 不另立旁路，本处只**消费**）。
       memoryBlock =
-        if shouldInjectMemory(globalDef.name) then buildMemoryBlock(globalDef.name, state.contextWindow)
-        else ""
+        if !shouldInjectMemory(globalDef.name, isBot = botId.isDefined) then ""
+        else
+          botId match
+            case Some(id) => buildMemoryBlockForBot(id, state.contextWindow)
+            case None => buildMemoryBlock(globalDef.name, state.contextWindow)
     yield TurnContext(
       globalDef,
       "", // systemPrefix：阶段 2 批 A 整层退役——恒空串；字段保留至阶段 3

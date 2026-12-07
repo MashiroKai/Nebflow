@@ -660,7 +660,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
 
         // Synchronous context preparation (fast: file reads with mtime cache)
         val contextIo = for
-          turnCtx <- ContextRefresher.refreshTurn(stateForLlm, resources, agentDef)
+          botRecordOpt <- BotIdentityResolver.resolveForSession(stateForLlm.sessionId, resources.sessionStore)
+          isTempSession <- BotIdentityResolver.isTempSession(stateForLlm.sessionId, resources.sessionStore)
+          turnCtx <- ContextRefresher.refreshTurn(
+            stateForLlm,
+            resources,
+            agentDef,
+            botId = botRecordOpt.map(_.id)
+          )
           freshDef = turnCtx.agentDef
           voiceMuted <- resources.voiceMutedRef.get
           voiceEnabled = freshDef.voiceEnabled && !voiceMuted
@@ -717,31 +724,31 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             )
           }
           stateForCold = coldOutcome.map(o => stateForLlm.withMessages(o.messages)).getOrElse(stateForLlm)
-          botRecordOpt <- BotIdentityResolver.resolveForSession(stateForLlm.sessionId, resources.sessionStore)
           _ <- (botRecordOpt, stateForLlm.sessionId) match
             case (Some(bot), Some(sid)) if bot.plugins.nonEmpty =>
               BotIdentityResolver.ensureBotPluginsMounted(sid, bot.plugins, resources.pluginMcp)
             case _ => IO.unit
+          baseAllowedTools = buildAllowedToolSet(
+            freshDef,
+            depth,
+            isFlowNode = stateForLlm.isFlowNode,
+            isTeamLead = isTeamLead,
+            userFacingNode = stateForLlm.userFacingNode,
+            guardrailsOn = guardrailsOn,
+            projectBoardSession = stateForLlm.isDispatcher || stateForLlm.flowNodeId.isDefined,
+            flowNodeSession = stateForLlm.flowNodeId.isDefined,
+            isDispatcher = stateForLlm.isDispatcher,
+            delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(stateForLlm.sessionId),
+            askSession = nebflow.core.ask.AskSessions.isAskSession(stateForLlm.sessionId),
+            askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(stateForLlm.sessionId),
+            tempSession = isTempSession,
+            delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId),
+            sessionId = stateForLlm.sessionId
+          )
           allowedTools = botRecordOpt match
-            case Some(bot) =>
-              BotIdentityResolver.buildBotAllowedToolSet(stateForLlm.sessionId, bot.plugins.toSet)
-            case None =>
-              buildAllowedToolSet(
-                freshDef,
-                depth,
-                isFlowNode = stateForLlm.isFlowNode,
-                isTeamLead = isTeamLead,
-                userFacingNode = stateForLlm.userFacingNode,
-                guardrailsOn = guardrailsOn,
-                projectBoardSession = stateForLlm.isDispatcher || stateForLlm.flowNodeId.isDefined,
-                flowNodeSession = stateForLlm.flowNodeId.isDefined,
-                isDispatcher = stateForLlm.isDispatcher,
-                delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(stateForLlm.sessionId),
-                askSession = nebflow.core.ask.AskSessions.isAskSession(stateForLlm.sessionId),
-                askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(stateForLlm.sessionId),
-                delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId),
-                sessionId = stateForLlm.sessionId
-              )
+            case Some(bot) if bot.plugins.nonEmpty =>
+              baseAllowedTools ++ BotIdentityResolver.buildBotAllowedToolSet(stateForLlm.sessionId, bot.plugins.toSet)
+            case _ => baseAllowedTools
           // #16 observability: one log line per LLM call when MCP tools are
           // injected — names the servers explicitly so phantom-tool suspicion
           // can be settled by grepping the log instead of reconstructing
@@ -755,8 +762,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 s"injecting ${mcpInjected.size} MCP tools from servers: ${servers.mkString(", ")} " +
                   s"(agent=${freshDef.name}, session=${stateForLlm.sessionId.getOrElse("-")})"
               )
-          devInfo = if botRecordOpt.isDefined then "" else deviceInfoBlock
-          sessionsText = if botRecordOpt.isDefined then "" else formatAgentSessions(stateForLlm.agentSessions)
+          devInfo = deviceInfoBlock
+          sessionsText = formatAgentSessions(stateForLlm.agentSessions)
           // Lifecycle nodes (new session / compaction / restart): rebuild the
           // whole systemStable and refresh the snapshot — mid-session changes
           // are reported via reminders instead of invalidating the cache.
@@ -774,23 +781,19 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             m.role == MessageRole.User && !m.content.toOption.exists(_.exists(_.isInstanceOf[ContentBlock.ToolResult]))
           }
           isRealUserTurn = isUserTurn && lastMsgOpt.exists(_.source.isEmpty)
-          isRootAgent = botRecordOpt.isEmpty && freshDef.name == RootAgentIdentity.Name
-          // Mounted-project list (progressive disclosure 2026-09-07): Nebula
-          // only — dispatcher/node sessions skip the registry read (text stays
-          // "" → section not injected, no reminder). Root agent always gets an
-          // explicit state (sorted bullet lines or the 当前无挂载项目 placeholder).
-          // 台账 #913 ②（2026-10-26）：每行携带项目 device 标注——跨设备项目渲染为
-          // `- name (on device <显示名>): desc`（显示名经名册现查，未命中 = 原始
-          // id 诚实降级）；本机项目维持既有行形（零噪声）。归属判定单点 =
-          // ProjectStore.effectiveDevice。
-          // #4017：名册一次读数（Mounted Projects 位置标注与 # Environment 目标环境共用，
-          // 两处必须同帧事实——分两次读会让设备名与平台错位）。
+          isRootAgent = botRecordOpt.isDefined || freshDef.name == RootAgentIdentity.Name
+          // Mounted-project list (progressive disclosure 2026-09-07): Nebula / Bot
+          // unified — only projects bound to this Bot (M:N `bot.projectIds`) are
+          // injected into `# Mounted Projects`.
           devInfoMap <- rosterDeviceInfo
           mountedProjectsText <-
             if isRootAgent then
               ProjectRuntimeRegistry.all.map { rts =>
+                val visibleRts = botRecordOpt match
+                  case Some(bot) => BotIdentityResolver.filterProjectsForBot(rts, bot)(_.project.name)
+                  case None => rts
                 val nameOf: String => Option[String] = id => devInfoMap.get(id).map(_._1)
-                MountedProjectList.renderLinesWithLocation(rts.map { rt =>
+                MountedProjectList.renderLinesWithLocation(visibleRts.map { rt =>
                   MountedProjectList.entryFor(
                     name = rt.project.name,
                     workspace = rt.project.workspace,
@@ -822,8 +825,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // agent 无非默认身份（未起名且无自定义头像）= 段不注入、提醒不产生 =
           // 既有会话字节零变化。
           identitySelfText <-
-            if botRecordOpt.isDefined then IO.pure("")
-            else nebflow.core.entity.AgentIdentityStore.readSelfSection(freshDef.name, freshDef.displayName)
+            botRecordOpt match
+              case Some(bot) => BotIdentityResolver.buildBotIdentityWithPlugins(bot)
+              case None => nebflow.core.entity.AgentIdentityStore.readSelfSection(freshDef.name, freshDef.displayName)
           // 时间锚闸（时间感知修复批 2026-11-05）：见 `TimeAnchorInjection` 头注——
           // 起始轮一律注入，不再有 1 小时 gap；工具往返轮靠请求级 systemDynamic 锚。
           // Plugin surface live convergence (plugins-live 批 2026-09-12). The Plugin
@@ -931,28 +935,22 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               if prevIdentity == identitySelfText then ""
               else SystemReminders.renderIdentityChange(prevIdentity, identitySelfText)
           (systemStable, changeDevices, changeLanguage, changeProjects) =
-            botRecordOpt match
-              case Some(bot) =>
-                (BotIdentityResolver.buildBotSystemPrompt(bot), "", Option.empty[String], "")
-              case None if isLifecycleRebuild =>
-                (buildSystemPrompt(freshDef, promptCtx), "", Option.empty[String], "")
-              case None =>
-                val cached = stateForLlm.cachedSystemStable.getOrElse(
-                  buildSystemPrompt(freshDef, promptCtx)
-                )
-                val snap = stateForLlm.stableSnapshot.getOrElse(currentSnapshot)
-                (
-                  cached,
-                  if snap.devices != devInfo then devicesDeltaLines(snap.devices, devInfo) else "",
-                  if snap.language != stateForLlm.language then stateForLlm.language else None,
-                  if snap.mountedProjects != mountedProjectsText then
-                    MountedProjectList.delta(snap.mountedProjects, mountedProjectsText)
-                  else ""
-                )
-          reminders <-
-            if botRecordOpt.isDefined then IO.pure(Nil)
+            if isLifecycleRebuild then (buildSystemPrompt(freshDef, promptCtx), "", Option.empty[String], "")
             else
-              SystemReminders.collectAllIO(
+              val cached = stateForLlm.cachedSystemStable.getOrElse(
+                buildSystemPrompt(freshDef, promptCtx)
+              )
+              val snap = stateForLlm.stableSnapshot.getOrElse(currentSnapshot)
+              (
+                cached,
+                if snap.devices != devInfo then devicesDeltaLines(snap.devices, devInfo) else "",
+                if snap.language != stateForLlm.language then stateForLlm.language else None,
+                if snap.mountedProjects != mountedProjectsText then
+                  MountedProjectList.delta(snap.mountedProjects, mountedProjectsText)
+                else ""
+              )
+          reminders <-
+            SystemReminders.collectAllIO(
                 isUserTurn,
                 resources.scheduledTaskStore,
                 stateForLlm.sessionId,
@@ -1230,12 +1228,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // ⇒ Nil（请求面逐字节不变）。工具面本体走 tools 数组（StaticWire 批量），
           // 本段只承载技能入口（名称/描述/SKILL.md 路径）。
           dynMountSkillsMsg =
-            botRecordOpt match
-              case Some(bot) =>
-                BotIdentityResolver.buildBotTailContext(stateForLlm.sessionId, bot.plugins.toSet)
-              case None =>
-                if dynCfg.agentLoad then nebflow.core.plugin.SessionPluginMounts.tailContextFor(stateForLlm.sessionId)
-                else Nil
+            if dynCfg.agentLoad then nebflow.core.plugin.SessionPluginMounts.tailContextFor(stateForLlm.sessionId)
+            else
+              botRecordOpt match
+                case Some(bot) if bot.plugins.nonEmpty =>
+                  BotIdentityResolver.buildBotTailContext(stateForLlm.sessionId, bot.plugins.toSet)
+                case _ => Nil
           request = LlmRequest(
             // cache-warmup 批（2026-11-06）：messages 只装**持久历史**（会与
             // stateWithReminder 一起落盘/下一轮重放的序列），REQUEST-ONLY 提醒段
@@ -1294,8 +1292,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // WebSearch P0: housekeeping turns (compact/ask) opt out of
             // provider-native search injection — a server-side search tool
             // must never leak into summarization loops.
-            searchAllowed = botRecordOpt.isEmpty &&
-              !(isCompactTurn || isAskTurn || sessionIdOpt.exists(resources.protectedExecutions.contains)),
+            searchAllowed = !(isCompactTurn || isAskTurn || sessionIdOpt.exists(resources.protectedExecutions.contains)),
             requestId = Some(llmRequestId),
             ruleContext = nebflow.llm.ModelDecision.ruleContext(
               stateForLlm.session.ruleKind,
@@ -1593,29 +1590,31 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       isTeamLead <- isTeamLeadStatus(effectiveDef, state.sessionId)
       guardrailsOn <- nebflow.core.Guardrails.enabled
       botRecordOpt <- BotIdentityResolver.resolveForSession(state.sessionId, resources.sessionStore)
+      isTempSession <- BotIdentityResolver.isTempSession(state.sessionId, resources.sessionStore)
       allowedTools =
         if effectiveDef.maxTurns.exists(max => state.currentTurnId >= max) then Set.empty[String]
         else
+          val baseAllowedTools = buildAllowedToolSet(
+            effectiveDef,
+            depth,
+            state.isFlowNode,
+            isTeamLead,
+            userFacingNode = state.userFacingNode,
+            guardrailsOn = guardrailsOn,
+            projectBoardSession = state.isDispatcher || state.flowNodeId.isDefined,
+            flowNodeSession = state.flowNodeId.isDefined,
+            isDispatcher = state.isDispatcher,
+            delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(state.sessionId),
+            askSession = nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
+            askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(state.sessionId),
+            tempSession = isTempSession,
+            delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId),
+            sessionId = state.sessionId
+          )
           botRecordOpt match
-            case Some(bot) =>
-              BotIdentityResolver.buildBotAllowedToolSet(state.sessionId, bot.plugins.toSet)
-            case None =>
-              buildAllowedToolSet(
-                effectiveDef,
-                depth,
-                state.isFlowNode,
-                isTeamLead,
-                userFacingNode = state.userFacingNode,
-                guardrailsOn = guardrailsOn,
-                projectBoardSession = state.isDispatcher || state.flowNodeId.isDefined,
-                flowNodeSession = state.flowNodeId.isDefined,
-                isDispatcher = state.isDispatcher,
-                delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(state.sessionId),
-                askSession = nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
-                askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(state.sessionId),
-                delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId),
-                sessionId = state.sessionId
-              )
+            case Some(bot) if bot.plugins.nonEmpty =>
+              baseAllowedTools ++ BotIdentityResolver.buildBotAllowedToolSet(state.sessionId, bot.plugins.toSet)
+            case _ => baseAllowedTools
       // An AskHost must not become externally visible before its original tool-use
       // boundary is durable. Mixed batches remain subject to the existing
       // RECOVERY_UNVERIFIED gate because other tools may have side effects.
@@ -3817,6 +3816,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     askSession: Boolean = false,
     /** GitViz retains scoped extra tools in addition to ordinary grants. */
     askGitViz: Boolean = false,
+    /** Phase 3: temp session (sessionKind = "temp") gets unified kernel base + Card + WebSearch + ChatHistorySearch + HandoffToBot. */
+    tempSession: Boolean = false,
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定——本参数全部分叉即失效）。 */
     delegateMode: Option[String] = None,
     /** dynload-layer2 批：所属会话 id（第二层挂载账本判据腿；None = 旧形态逐字节）。 */
@@ -4000,10 +4001,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       nebflow.core.plugin.PluginRegistry.engineGrantFor(
         agentDef.pluginMcpServers ++ nebflow.core.plugin.SessionPluginMounts.serverIdsFor(sessionId)
       )
-    val ordinary = (withDelegateMail ++ pluginEngineGrant) -- nebflow.core.ask.AskSessions.AskExclusiveTools
+    val stripSet =
+      if isRoot then nebflow.core.ask.AskSessions.AskExclusiveTools
+      else nebflow.core.ask.AskSessions.AskExclusiveTools ++ nebflow.core.ask.AskSessions.UserFacingOnlyTools
+    val ordinary = (withDelegateMail ++ pluginEngineGrant) -- stripSet
     val baseResult =
       if askGitViz then nebflow.core.ask.AskSessions.GitVizAllowedTools
       else if askSession then nebflow.core.ask.AskSessions.AllowedTools
+      else if tempSession then nebflow.core.ask.AskSessions.TempSessionAllowedTools
       else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName then ordinary
       else ordinary + "request_plugin_mount"
     agentDef.parentAllowedTools.fold(baseResult)(baseResult.intersect)
@@ -4102,6 +4107,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       delegateSession,
       askSession,
       askGitViz,
+      tempSession = false,
       delegateMode,
       sessionId = sessionId
     )

@@ -4,7 +4,7 @@
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
 import { nfIconEl } from './iconButtons.js';
-import { getCachedBots, openSessionInMainWindow, renderBotAvatarSvg } from './botMode.js';
+import { getCachedBots, openSessionInMainWindow, renderBotAvatarNode } from './botMode.js';
 import { fmBubbleRowClass } from './chatUi.js';
 import { bindComposerDrop } from './input/pasteDrop.js';
 // 消息条目统一批 2026-11-18：气泡节点 / 附件区 / footer 基座 / 叠卡 footer 分态
@@ -765,7 +765,7 @@ function botSessionRow(s) {
 
   const av = el('div', 'bot-avatar-wrap');
   if (s.sessionKind === 'bot' || botMatch) {
-    av.appendChild(renderBotAvatarSvg(botMatch?.avatar, 36));
+    av.appendChild(renderBotAvatarNode(botMatch, 36));
   } else {
     av.innerHTML = '<i data-lucide="message-square"></i>';
   }
@@ -1007,17 +1007,8 @@ function mostUnreadConversation() {
  *  在这里写 `position:sticky` 会让本批凭空多一条静态红（基线与本批失败集必须逐条一致）。
  *  不挂 `.fm-conv-row`（那是真会话行的定位面，混进去会污染行集断言与键盘导航，
  *  同一条纪律见 buildTodoEntryRow 注）。 */
-function renderUnreadJumpEntry(box) {
-  if (!box) return;
-  const total = loggedIn() && !modalEls ? totalUnread() : 0;
-  if (total <= 0) return;
-  const label = t('chat.unreadJump', { n: total });
-  const btn = el('button', 'fm-unread-jump', label);
-  btn.type = 'button';
-  btn.setAttribute(UNREAD_JUMP_LIST_ATTR, 'list');
-  btn.setAttribute('aria-label', t('chat.unreadJumpAria', { n: total }));
-  btn.addEventListener('click', () => { void jumpToMostUnread(); });
-  box.prepend(btn);
+function renderUnreadJumpEntry(_box) {
+  // Phase 2: 移除消息列表顶部「N 条未读」冗余横幅（保留单条会话行角标与会话内多条未读跳转提示）。
 }
 
 /** 跨会话跳转：进「未读最多的会话」再由会话窗那枚游标定位（不在这里定位 DOM ——
@@ -1874,7 +1865,7 @@ function renderChatModal(conv) {
     anchor: () => modal.querySelector('.fm-input-bar'),
     persistAtBottom: true,
     attrs: { 'data-nf-unread-jump': 'conv' },
-    labelFor: ({ count }) => (count > 0
+    labelFor: ({ count }) => (count >= 2
       ? t('chat.unreadJump', { n: count })
       : t('chat.backToBottom')),
     onActivate: () => {

@@ -510,7 +510,9 @@ object AskHandoffPort:
      * `expected` 仍照旧携带压扁版，机器读本字段）。`None` = 非 gitviz 交办（既有
      * 文件 ask 行为逐字不变）。
      */
-    git: Option[GitRequest] = None
+    git: Option[GitRequest] = None,
+    /** Phase 3: optional explicit target Bot ID (or bot sessionId) when handing off from Canvas Ask. */
+    targetBotId: Option[String] = None
   )
 
   /**
@@ -564,6 +566,39 @@ object AskHandoffPort:
       case None =>
         IO.pure(Left(nebflow.core.tools.ToolError("主会话转交通道未就绪（AskHandoffPort 未注册）——请稍后再试")))
 end AskHandoffPort
+
+/**
+ * Phase 3: HandoffToBot delivery port (core -> gateway bridge).
+ * Delivers structured tasks from Temp / Canvas Ask / Bot sessions into a target Bot's session.
+ */
+object HandoffToBotPort:
+
+  final case class Request(
+    sourceSessionId: String,
+    targetBotId: String,
+    targetBotName: String,
+    targetSessionId: String,
+    taskTitle: String,
+    taskDetail: String,
+    contextRefs: List[io.circe.Json] = Nil
+  )
+
+  trait Face:
+    def deliver(req: Request): IO[Either[nebflow.core.tools.ToolError, String]]
+  end Face
+
+  private val face = new AtomicReference[Option[Face]](None)
+
+  def install(f: Face): Unit = face.set(Some(f))
+
+  def clear(): Unit = face.set(None)
+
+  def deliver(req: Request): IO[Either[nebflow.core.tools.ToolError, String]] =
+    face.get match
+      case Some(f) => f.deliver(req)
+      case None =>
+        IO.pure(Left(nebflow.core.tools.ToolError("Bot handoff channel unavailable (HandoffToBotPort not installed).")))
+end HandoffToBotPort
 
 // 严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,M2):注册器倒置,签名镜像现实现,行为保持。
 /**

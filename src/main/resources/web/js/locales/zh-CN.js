@@ -3123,6 +3123,7 @@ export default {
   'plugins.listHint': '统一插件系统：技能与 MCP 以插件为单位。装好即可用。本开关只影响任务分发器对未来节点的派发（已在跑的节点保持其许可）；停用某个插件走 API / CLI（面板不提供封禁入口）',
   'plugins.empty': '暂无插件',
   'plugins.stateBlocked': '已封禁',
+  'plugins.typeBot': 'Bot 型',
   'plugins.blockedHint': '已封禁——该插件不进分发器目录、不会被派发；解封走 API / CLI（面板不提供入口）。',
   'plugins.dispatchLabel': '任务分发器可见性',
   'plugins.dispatchOnTitle': '派发许可已开启——可派给新节点。点击后只挡未来派发；已在跑的节点保持其许可',

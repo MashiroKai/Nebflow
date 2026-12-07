@@ -28,6 +28,7 @@ import { findViewBySessionId, activeView, setActiveView, chatViews } from '../ch
 import { fmtUptime, isFailedSnapshotStatus, confirmStopSession } from '../managePanel.js';
 import { openStepPopup as openFlowStepPopup } from '../flowAgentPopup.js';
 import { openStepPopup as openBgAgentPopup } from '../bgAgentPopup.js';
+import { getBotBySessionId, getCachedBots } from '../botMode.js';
 import { resolveProviderLabel } from '../providerFailureStatus.js';
 // 两级面板数据侧 stub 读取口（delegate-ui 批：rows/children/chain——provider 镜像；
 // liveSource 挂载在 delegateChainProvider.js，由 main.js 侧 import 触发）。
@@ -2725,6 +2726,24 @@ export function bgTaskRowHtml(id, info, opts = {}) {
     watch: (info && info.browserWatch) || null,
     agentName: (info && info.name) || '',
   });
+  const parentSid = String((info && info.parentSessionId) || '').replace(/^team-/, '').trim();
+  const botsList = getCachedBots();
+  const ownerBot = getBotBySessionId(parentSid)
+    || getBotBySessionId(opts.bucketSid)
+    || getBotBySessionId(opts.absentParent && opts.absentParent.parentSid)
+    || getBotBySessionId(sid)
+    || botsList.find((b) => b && b.isDefault)
+    || botsList[0]
+    || null;
+  const botOwnerPart = ownerBot
+    ? (() => {
+      const bName = escapeHtml(String(ownerBot.name || 'Bot'));
+      const avHtml = ownerBot.avatarUrl
+        ? '<img class="bg-task-bot-av" src="' + escapeHtml(String(ownerBot.avatarUrl)) + '" alt="" width="14" height="14">'
+        : '<span class="bg-task-bot-dot" style="background:' + escapeHtml(String(ownerBot.avatar?.color || 'var(--ds-accent)')) + '"></span>';
+      return '<span class="bg-task-bot" title="归属 Bot: ' + bName + '">' + avHtml + '<span class="bg-task-bot-name">' + bName + '</span></span>';
+    })()
+    : '';
   return    '<div class="bg-task-row' + ((rawState === 'done' || rawState === 'cancelled') && !chainContinued ? ' done' : '') + levelCls + '"' + levelAttr + wildAttr + absentAttr + agentflowAttr + bgDepthAttrs(Number(opts.depth) || 0) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" ' + clickAttr + '>' +
     bgDepthText(opts.depth) +
     railPart +
@@ -2738,7 +2757,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
         uptimePart +
       '</div>' +
       '<div class="bg-task-line bg-task-row-line2 bg-task-badges">' +
-        entityPart + kindPart + bgAddrPart(info) + projectPart + executorPart + orphanPart + absentPart + taskPart + retriesPart +
+        botOwnerPart + entityPart + kindPart + bgAddrPart(info) + projectPart + executorPart + orphanPart + absentPart + taskPart + retriesPart +
       '</div>' +
       line3 +
     '</div>' +

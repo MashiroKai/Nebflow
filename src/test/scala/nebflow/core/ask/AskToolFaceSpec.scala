@@ -40,7 +40,6 @@ final class AskToolFaceSpec extends munit.FunSuite:
       "ask_edit",
       "ask_write",
       "PdfPage",
-      "Card",
       "gitviz_graph",
       "gitviz_handoff"
     )

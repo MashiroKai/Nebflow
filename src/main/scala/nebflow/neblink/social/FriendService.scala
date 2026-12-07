@@ -1881,6 +1881,105 @@ final class FriendService(
             }
     }
 
+  override def searchSocialMessages(
+    query: String,
+    ids: List[String]
+  ): IO[Either[String, nebflow.core.SocialSearchScanOutcome]] =
+    searchSocial(query, ids).map(_.map { res =>
+      nebflow.core.SocialSearchScanOutcome(
+        hits = res.hits.map { h =>
+          nebflow.core.SocialSearchMessageHit(
+            conversationId = h.conversationId,
+            messageId = h.message.id,
+            senderId = h.message.senderId,
+            kind = h.message.kind,
+            body = h.message.body,
+            createdAt = h.message.createdAt
+          )
+        },
+        pages = res.pages,
+        truncated = res.truncated,
+        failed = res.failed
+      )
+    })
+
+  override def searchSocialByScope(
+    query: String,
+    scope: String,
+    targetId: Option[String] = None,
+    targetName: Option[String] = None
+  ): IO[Either[String, nebflow.core.SocialSearchScanOutcome]] =
+    val normalizedScope = scope.trim.toLowerCase
+    val tid = targetId.map(_.trim).filter(_.nonEmpty)
+    val tname = targetName.map(_.trim.toLowerCase).filter(_.nonEmpty)
+    val needFriends = normalizedScope == "all" || normalizedScope == "friend"
+    val needGroups = normalizedScope == "all" || normalizedScope == "group"
+
+    val friendsIo: IO[Either[String, List[(String, String, String)]]] =
+      if !needFriends then IO.pure(Right(Nil))
+      else
+        listConversations.map(_.map { convs =>
+          convs.flatMap { c =>
+            val name = c.friend.remark.filter(_.trim.nonEmpty).getOrElse(
+              if c.friend.displayName.trim.nonEmpty then c.friend.displayName.trim else c.friend.username
+            )
+            val idMatch = tid.forall(id => c.conversationId == id || c.friend.userId == id)
+            val nameMatch = tname.forall(n =>
+              name.toLowerCase.contains(n) ||
+                c.friend.displayName.toLowerCase.contains(n) ||
+                c.friend.username.toLowerCase.contains(n)
+            )
+            if idMatch && nameMatch then Some((c.conversationId, "friend", name)) else None
+          }
+        })
+
+    val groupsIo: IO[Either[String, List[(String, String, String)]]] =
+      if !needGroups then IO.pure(Right(Nil))
+      else
+        listGroups.map(_.map { groups =>
+          groups.flatMap { g =>
+            val idMatch = tid.forall(id => g.groupId == id)
+            val nameMatch = tname.forall(n => g.title.toLowerCase.contains(n))
+            if idMatch && nameMatch then Some((g.groupId, "group", g.title)) else None
+          }
+        })
+
+    for
+      fr <- friendsIo
+      gr <- groupsIo
+      res <- (fr, gr) match
+        case (Left(err), _) if normalizedScope == "friend" => IO.pure(Left(err))
+        case (_, Left(err)) if normalizedScope == "group"  => IO.pure(Left(err))
+        case (Left(err), Left(_))                          => IO.pure(Left(err))
+        case _ =>
+          val entries = fr.getOrElse(Nil) ++ gr.getOrElse(Nil)
+          val metaById = entries.map { case (cid, sc, nm) => cid -> (sc, nm) }.toMap
+          val ids = entries.map(_._1).distinct
+          if ids.isEmpty then
+            IO.pure(Right(nebflow.core.SocialSearchScanOutcome(Nil, 0, truncated = false, failed = false)))
+          else
+            searchSocial(query, ids).map(_.map { scan =>
+              nebflow.core.SocialSearchScanOutcome(
+                hits = scan.hits.map { h =>
+                  val (sc, nm) = metaById.getOrElse(h.conversationId, ("friend", h.conversationId))
+                  nebflow.core.SocialSearchMessageHit(
+                    conversationId = h.conversationId,
+                    messageId = h.message.id,
+                    senderId = h.message.senderId,
+                    kind = h.message.kind,
+                    body = h.message.body,
+                    createdAt = h.message.createdAt,
+                    scope = sc,
+                    sourceName = nm
+                  )
+                },
+                pages = scan.pages,
+                truncated = scan.truncated,
+                failed = scan.failed
+              )
+            })
+    yield res
+
   def lookupUser(q: String): IO[Either[String, Json]] = withClient(_.lookupUser(q))
 
   /**

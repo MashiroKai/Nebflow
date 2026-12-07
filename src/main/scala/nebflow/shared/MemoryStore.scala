@@ -37,8 +37,14 @@ object MemoryStore:
 
   def userMemoryPath: os.Path = PathUtil.dataRoot / "User.md"
 
+  /** `Memory.md` —— 全局共享索引地图（与 User.md 同级，所有 Bot 共享）。 */
+  def memoryIndexPath: os.Path = PathUtil.dataRoot / "Memory.md"
+
   /** `Soul.md` —— 新位（根层，与 User.md 同级）。personal-agent 批起的权威 agent 记忆面。 */
   def soulMemoryPath: os.Path = PathUtil.dataRoot / "Soul.md"
+
+  /** Bot unify Phase 1: per-bot independent `Soul.md` (`<dataRoot>/bots/<botId>/Soul.md`). */
+  def botSoulPath(botId: String): os.Path = PathUtil.dataRoot / "bots" / botId / "Soul.md"
 
   /** 旧位：`agents/<name>/memory.md`。双读过渡的回落腿 + 迁移源。 */
   def legacyAgentMemoryPath(agentName: String): os.Path =
@@ -85,6 +91,8 @@ object MemoryStore:
 
   private val agentCaches = new ConcurrentHashMap[String, MtimeFileCache[Option[String]]]()
 
+  private val botSoulCaches = new ConcurrentHashMap[String, MtimeFileCache[Option[String]]]()
+
   private val teamAgentCaches = new ConcurrentHashMap[String, MtimeFileCache[Option[String]]]()
 
   /** Re-bind caches to the current `dataRoot` when it moved (test isolation). */
@@ -95,11 +103,16 @@ object MemoryStore:
       userCache = MtimeCache.file(userMemoryPath, parseMemory)
       soulCache = MtimeCache.file(soulMemoryPath, parseMemory)
       agentCaches.clear()
+      botSoulCaches.clear()
       teamAgentCaches.clear()
 
   private def getAgentCache(agentName: String): MtimeFileCache[Option[String]] =
     rebindIfRootChanged()
     agentCaches.asScala.getOrElseUpdate(agentName, MtimeCache.file(agentMemoryPath(agentName), parseMemory))
+
+  private def getBotSoulCache(botId: String): MtimeFileCache[Option[String]] =
+    rebindIfRootChanged()
+    botSoulCaches.asScala.getOrElseUpdate(botId, MtimeCache.file(botSoulPath(botId), parseMemory))
 
   private def teamCacheKey(teamName: String, agentName: String): String = s"$teamName/$agentName"
 
@@ -131,6 +144,12 @@ object MemoryStore:
     rebindIfRootChanged()
     soulCache.get.unsafeRunSync().flatten.orElse(getAgentCache(agentName).get.unsafeRunSync().flatten)
 
+  /** Bot unify Phase 1: load per-bot independent Soul (`<dataRoot>/bots/<botId>/Soul.md`). */
+  def loadBotSoulMemory(botId: String): Option[String] =
+    val clean = botId.trim
+    if clean.isEmpty then None
+    else getBotSoulCache(clean).get.unsafeRunSync().flatten
+
   /**
    * 旧位读取（`agents/<name>/memory.md`）——**归档/诊断面**用（孤儿记忆清单、
    * 迁移前快照）。注入路径请用 [[loadSoulMemory]]（含回落语义）。
@@ -159,6 +178,13 @@ object MemoryStore:
     IO.delay(rebindIfRootChanged()) *>
       saveFile(userMemoryPath, "user", content, () => userCache.invalidate)
 
+  def loadMemoryIndex: Option[String] =
+    if !os.exists(memoryIndexPath) then None
+    else parseMemory(os.read(memoryIndexPath))
+
+  def saveMemoryIndex(content: String): IO[Unit] =
+    IO.blocking(os.write.over(memoryIndexPath, content, createFolders = true))
+
   /**
    * 落盘 `~/.nebflow/Soul.md`（personal-agent 批起 agent 记忆的**新位**）。
    * target 口径仍为 `"agent"`：预算常量与闸判据按「agent 级」定价（30KB/24KB），
@@ -173,6 +199,14 @@ object MemoryStore:
     IO.delay(rebindIfRootChanged()) *>
       saveFile(agentMemoryPath(agentName), "agent", content, () => getAgentCache(agentName).invalidate)
 
+  /** Bot unify Phase 1: persist per-bot independent Soul (`<dataRoot>/bots/<botId>/Soul.md`). */
+  def saveBotSoulMemory(botId: String, content: String): IO[Unit] =
+    val clean = botId.trim
+    if clean.isEmpty then IO.raiseError(new IllegalArgumentException("botId must not be empty"))
+    else
+      IO.delay(rebindIfRootChanged()) *>
+        saveFile(botSoulPath(clean), "agent", content, () => getBotSoulCache(clean).invalidate)
+
   // --- Cache invalidation ---
 
   def invalidateUserCache(): Unit =
@@ -186,6 +220,12 @@ object MemoryStore:
   def invalidateAgentCache(agentName: String): Unit =
     rebindIfRootChanged()
     getAgentCache(agentName).invalidate.unsafeRunSync()
+
+  def invalidateBotSoulCache(botId: String): Unit =
+    val clean = botId.trim
+    if clean.nonEmpty then
+      rebindIfRootChanged()
+      getBotSoulCache(clean).invalidate.unsafeRunSync()
 
   // --- Preview (first non-heading, non-empty line, max 80 chars) ---
 
@@ -210,6 +250,10 @@ object MemoryStore:
   def soulPreview(agentName: String): Option[String] =
     preview(soulMemoryPath).orElse(preview(agentMemoryPath(agentName)))
 
+  def botSoulPreview(botId: String): Option[String] =
+    val clean = botId.trim
+    if clean.isEmpty then None else preview(botSoulPath(clean))
+
   def teamAgentPreview(teamName: String, agentName: String): Option[String] =
     preview(teamAgentMemoryPath(teamName, agentName))
 
@@ -224,6 +268,10 @@ object MemoryStore:
   /** Soul 存在性（双读）。 */
   def soulExists(agentName: String): Boolean =
     fileExists(soulMemoryPath) || fileExists(agentMemoryPath(agentName))
+
+  def botSoulExists(botId: String): Boolean =
+    val clean = botId.trim
+    clean.nonEmpty && fileExists(botSoulPath(clean))
 
   def teamAgentExists(teamName: String, agentName: String): Boolean =
     fileExists(teamAgentMemoryPath(teamName, agentName))

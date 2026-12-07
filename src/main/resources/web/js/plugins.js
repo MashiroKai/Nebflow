@@ -538,11 +538,19 @@ function renderPluginCard(manifest, updates) {
   if (manifest.version) metaBits.push(`v${manifest.version}`);
   if (manifest.author) metaBits.push(t('plugins.author', { author: manifest.author }));
 
+  const isBotPlugin = String(manifest.type || '').trim().toLowerCase() === 'bot';
+  const botMeta = isBotPlugin && manifest.bot && typeof manifest.bot === 'object' ? manifest.bot : null;
+  const botCapabilities = botMeta && Array.isArray(botMeta.capabilities) ? botMeta.capabilities.filter(Boolean) : [];
+  const botPrompt = botMeta && typeof botMeta.prompt === 'string' ? botMeta.prompt.trim() : '';
+
   const desc = contentText('plugin', name, 'desc', manifest.description || '');
   const composition = compositionSkills(skills) + compositionMcp(servers)
     + compositionTools(tools) + compositionEngineTools(engineTools)
     + compositionNoTools(servers, tools, engineTools) + compositionViewers(manifest);
   const capabilities = capabilitiesHtml(name, servers, tools, engineTools, status, disp);
+  const botDetailHtml = isBotPlugin && (botCapabilities.length || botPrompt)
+    ? `<div class="plugins-card-desc">${botCapabilities.length ? esc(botCapabilities.join(' · ')) : ''}${botCapabilities.length && botPrompt ? ' — ' : ''}${botPrompt ? esc(botPrompt) : ''}</div>`
+    : '';
 
   return `<div class="plugins-card${status.blocked ? ' blocked' : ' on'}" data-plugin="${esc(name)}">
     <div class="plugins-card-head" data-plugin-item="${esc(name)}" role="button" tabindex="0"
@@ -550,6 +558,7 @@ function renderPluginCard(manifest, updates) {
       <div class="plugins-item-id">
         ${statusIcon('puzzle', 14, 'plugins-item-icon')}
         <span class="plugins-card-name">${esc(contentText('plugin', name, 'name', name))}</span>
+        ${isBotPlugin ? `<span class="plugins-state-pill bot">${statusIcon('bot', 10, 'st-ic')}${esc(t('plugins.typeBot'))}</span>` : ''}
         ${metaBits.length ? `<span class="plugins-card-meta">${esc(metaBits.join(' · '))}</span>` : ''}
       </div>
       <div class="plugins-card-state">
@@ -560,6 +569,7 @@ function renderPluginCard(manifest, updates) {
     </div>
     <div class="plugins-item-detail" id="${esc(detailId)}" hidden>
       ${manifest.description ? `<div class="plugins-card-desc">${esc(desc)}</div>` : ''}
+      ${botDetailHtml}
       <div class="plugins-dispatch-note"${disp.note ? '' : ' hidden'}>${esc(disp.note)}</div>
       ${status.blocked ? `<div class="plugins-card-hint blocked">${esc(t('plugins.blockedHint'))}</div>` : ''}
       ${composition ? `<div class="plugins-card-composition">${composition}</div>` : ''}

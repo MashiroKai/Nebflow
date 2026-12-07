@@ -182,14 +182,29 @@ private[gateway] object RegistryRoutes:
       case req @ GET -> Root / "memory" =>
         withAuth(req) {
           val scope = req.params.get("scope").getOrElse("agent")
+          val botIdParam = req.params.get("botId").map(_.trim).filter(_.nonEmpty)
           sessionStore.getActiveMeta.flatMap { metaOpt =>
             val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
-            val folderId = metaOpt.flatMap(_.folderId).getOrElse("")
-            val content = scope match
-              case "user" => nebflow.shared.MemoryStore.loadUserMemory.getOrElse("")
-              case "agent" => nebflow.shared.MemoryStore.loadSoulMemory(agentName).getOrElse("")
-              case _ => ""
-            Ok(Json.obj("scope" -> scope.asJson, "content" -> content.asJson))
+            val resolvedBotIdIo: IO[Option[String]] = botIdParam match
+              case some @ Some(_) => IO.pure(some)
+              case None =>
+                metaOpt match
+                  case Some(m) if m.sessionKind.contains("bot") =>
+                    m.botId.filter(_.trim.nonEmpty) match
+                      case some @ Some(_) => IO.pure(some)
+                      case None => nebflow.core.BotStore.default.findBySessionId(m.id).map(_.map(_.id))
+                  case _ => IO.pure(None)
+            resolvedBotIdIo.flatMap { botIdOpt =>
+              val content = scope match
+                case "user" => nebflow.shared.MemoryStore.loadUserMemory.getOrElse("")
+                case "agent" | "soul" =>
+                  botIdOpt
+                    .flatMap(nebflow.shared.MemoryStore.loadBotSoulMemory)
+                    .orElse(nebflow.shared.MemoryStore.loadSoulMemory(agentName))
+                    .getOrElse("")
+                case _ => ""
+              Ok(Json.obj("scope" -> scope.asJson, "content" -> content.asJson))
+            }
           }
         }
 

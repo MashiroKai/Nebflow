@@ -26,6 +26,7 @@ import { setHtmlTree } from './dom.js';
 // 平衡 <output> 对 ⇒ 正常态只渲染块内，角标展开回原文（turnGroup toggle）。
 import { applyOutputFace, hasOutputBlock, markZeroBlockFace, outputFirstPaintText } from './outputTag.js';
 import { renderWithRegistry, cleanupCardIframes } from './cardRegistry.js';
+import { isBotOnboardingMarker, renderBotOnboardingMessage, applyDiscreteOnboardingPop } from './botOnboardingCard.js';
 // schedule-created-card 批（2026-11-05）：历史重放两腿与 live renderTool 共用
 // 同一个卡片行 builder（零第二套判据）。
 import { scheduleCardRowForTool } from './scheduleCard.js';
@@ -794,6 +795,14 @@ export function restoreFromStorage(opts = {}) {
         // 零正文终轮行（footer-leak 批 2026-11-22）：无气泡、仅余徽章 ⇒ 整行收起
         // （display:none，DOM 保留：turnGroup 仍读 terminal/nfPhrase 判 done）。
         if (!m.text) row.classList.add('row-empty-final');
+        if (m.text && isBotOnboardingMarker(m.text)) {
+          const bubble = document.createElement('div');
+          bubble.className = 'bubble ai ob-ghost-seat';
+          renderBotOnboardingMessage(bubble, m.text);
+          row.appendChild(bubble);
+          chat.appendChild(row);
+          return;
+        }
         if (m.text) {
           const bubble = document.createElement('div');
           bubble.className = 'bubble ai';
@@ -1310,6 +1319,14 @@ function buildHistoryRow(m, i, ctx) {
         row.className = 'row ai';
         // 零正文终轮行（footer-leak 批 2026-11-22）：同上，收起整行、DOM 保留。
         if (!m.text) row.classList.add('row-empty-final');
+        if (m.text && isBotOnboardingMarker(m.text)) {
+          const bubble = document.createElement('div');
+          bubble.className = 'bubble ai ob-ghost-seat';
+          renderBotOnboardingMessage(bubble, m.text);
+          row.appendChild(bubble);
+          fragment.appendChild(row);
+          return;
+        }
         if (m.text) {
           // quote-message 一期：助手文本行挂 id + 右键（复制 + 引用）。
           row.dataset.msgId = historyMsgId(i);
@@ -1752,6 +1769,7 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
     buildHistoryRow(msgs[i], i, rowCtx);
   }
   chat.appendChild(fragment);
+  applyDiscreteOnboardingPop(chat, ownerSessionId);
   // quote-message 一期：fragment 已入 DOM ⇒ 引用块可点性统一收敛（挂载时目标行
   // 可能在本页靠后位置，创建顺序倒挂 ⇒ 此刻才有完整答案）。
   syncQuoteJumpStates(chat);

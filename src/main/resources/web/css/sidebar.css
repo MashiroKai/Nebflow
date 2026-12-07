@@ -792,12 +792,20 @@
    + 下面一行胶囊（用户名 · 邮箱同胶囊，点 = App 内个人资料面）。桌面与手机层
    同一 DOM，手机层差异只在 mobileLayer.css 的触控最小高与断点（禁两份结构）。
    颜色全部取既有 token —— 禁裸 hex（与本文件其余区块同纪律）。 */
+.sp-panel-group.sp-identity-top {
+  margin-bottom: var(--ds-space-2);
+}
 .settings-identity-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--ds-space-1h);
-  margin: var(--ds-space-half) 0 var(--ds-space-2);
+  gap: var(--ds-space-2);
+  padding: 18px 16px 14px;
+  margin: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--ds-radius-card);
+  box-shadow: var(--ds-shadow-card);
 }
 /* 胶囊：一行文字 + 右侧 chevron；宽度随内容（不铺满，作者「胶囊」语义）。 */
 .settings-identity-capsule {
@@ -862,8 +870,18 @@
    壳 = 既有 `.cfg-modal-overlay` + `.cfg-modal`（dropbox / friendGroups 同族，
    零新弹层形态）；手机层铺平由 mobileLayer.css 的 A 族既有规则覆盖（两个类名
    都在该族选择器里），此处只补本面自己的字段/英雄区样式。 */
+#settings-profile-overlay { z-index: 10020; }
 #settings-profile-overlay[hidden] { display: none; }
-.settings-profile-modal { width: 420px; }
+#settings-profile-overlay .settings-profile-modal {
+  width: 520px;
+  max-width: calc(100vw - 32px);
+  max-height: 86vh;
+  overflow-y: auto;
+  background: var(--color-surface);
+}
+.sp-memory-card {
+  margin-top: var(--ds-space-1);
+}
 .settings-profile-close {
   float: right;
   display: inline-flex;
@@ -2520,6 +2538,15 @@ body.mobile-layer .plugins-add-fab { bottom: calc(var(--ds-space-6) + var(--ds-h
   box-shadow: var(--btn-shadow);
 }
 .plugins-state-pill.blocked .st-ic { width: 10px; height: 10px; margin-right: var(--ds-space-1); }
+.plugins-state-pill.bot {
+  display: inline-flex;
+  align-items: center;
+  color: rgb(var(--sapphire));
+  background: rgb(var(--sapphire) / 0.1);
+  border-color: rgb(var(--sapphire) / 0.22);
+  box-shadow: var(--btn-shadow);
+}
+.plugins-state-pill.bot .st-ic { width: 10px; height: 10px; margin-right: var(--ds-space-1); }
 .plugins-card-desc {
   font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
   color: var(--color-frame-text-muted);

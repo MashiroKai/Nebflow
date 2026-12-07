@@ -218,7 +218,6 @@ status: active
 | `.mp-mode-btn` | 按焦禁hover过减 | — |
 | `.panel-btn` | 按焦禁hover过减 | — |
 | `.panel-toggle-btn` | 按禁 | — |
-| `#perception-btn` | 按焦禁 | ID 承载族（单独成块，避免 ID 特异性污染类清单） |
 | `.pp-btn` | 按焦hover过减 | — |
 | `.proj-create-fab` | 按禁hover过减 | — |
 | `.proj-flowmap-fab` | 按禁hover过减 | — |

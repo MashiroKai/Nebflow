@@ -95,7 +95,6 @@ export function applyLocaleToHtml() {
     'memory-modal-cancel': ['text', 'modal.cancel'],
     'memory-modal-save': ['text', 'memory.save'],
     'memory-content-input': ['placeholder', 'memory.placeholder'],
-    'daemon-btn': ['title', 'daemons.title'],
     'bgagent-indicator': ['title', 'subagents.indicatorTitle'],
     // ── UI remnant localization (activity bar / explorer / header / modals) ──
     'activity-avatar': ['title', 'activity.login'],

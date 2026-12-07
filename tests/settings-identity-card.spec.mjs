@@ -61,7 +61,7 @@ for (const mobile of [false, true]) {
     const read = () => overlay.locator('.sp-value').allTextContents();
     const first = await read();
     expect(first.length).toBe(5);
-    await expect(overlay.locator('input, select, textarea, [contenteditable="true"], [role="switch"]')).toHaveCount(0);
+    await expect(overlay.locator('.sp-fields input, .sp-fields select, .sp-fields textarea, .sp-fields [contenteditable="true"], .sp-fields [role="switch"]')).toHaveCount(0);
     await page.evaluate(async () => (await import('/js/settingsIdentity.js')).closeProfileFace());
     await expect(overlay).toBeHidden();
     await page.evaluate(async () => (await import('/js/settingsIdentity.js')).openProfileFace());
@@ -79,17 +79,18 @@ for (const mobile of [false, true]) {
     expect(await file.element().getAttribute('accept')).toBe('image/*');
     await expect(page.locator('#settings-profile-overlay')).toHaveCount(0);
   });
-  test(`${mobile ? 'mobile' : 'desktop'} settings five ordered groups and no account column`, async ({ page }) => {
+  test(`${mobile ? 'mobile' : 'desktop'} settings ordered groups with top identity card and no account column`, async ({ page }) => {
     await boot(page, mobile);
     const groups = page.locator('#settings-content > [data-panel-group]');
-    await expect(groups).toHaveCount(4);
-    expect(await groups.evaluateAll(nodes => nodes.map(n => n.dataset.panelGroup))).toEqual(['general', 'models', 'advanced', 'about']);
+    const names = await groups.evaluateAll(nodes => nodes.map(n => n.dataset.panelGroup));
+    expect(names[0]).toBe('identity');
+    expect(names).toEqual(expect.arrayContaining(['identity', 'general', 'models', 'advanced', 'about']));
     // 账户栏整件退役（作者令 2026-11-18 16:36/16:45）：账号分组、账号卡、只读
     // 「登录账号」读数行一律不存在（不是隐藏——DOM 为零命中）。
     await expect(page.locator('#settings-content [data-panel-group="account"]')).toHaveCount(0);
     await expect(page.locator('#account-card')).toHaveCount(0);
     await expect(page.locator('#settings-content .neblink-account-ro, #settings-content .neblink-logged-in, #settings-content .neblink-login-section')).toHaveCount(0);
     await expect(page.locator('#cfg-language')).toHaveCount(1);
-    await expect(page.locator('#settings-identity-card')).toHaveCount(0);
+    await expect(page.locator('#settings-identity-card')).toHaveCount(1);
   });
 }

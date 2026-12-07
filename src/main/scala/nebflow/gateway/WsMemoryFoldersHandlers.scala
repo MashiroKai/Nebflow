@@ -288,6 +288,7 @@ private[gateway] object WsMemoryFoldersHandlers:
     import ctx.*
     val json = parsedJson(text)
     val scope = json.hcursor.downField("scope").as[String].getOrElse("session")
+    val botIdParam = json.hcursor.downField("botId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
     // 未走信封助手:toOption.filter(_.nonEmpty) 把空串归一为 None(缺席走活跃会话回退),非空串回退同形,保持原样(2026-09-24)
     val sessionIdParam = json.hcursor.downField("sessionId").as[String].toOption.filter(_.nonEmpty)
     val metaIO = sessionIdParam match
@@ -297,21 +298,34 @@ private[gateway] object WsMemoryFoldersHandlers:
       .flatMap { metaOpt =>
         val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
         val teamName = metaOpt.flatMap(_.flowName)
-        val content = scope match
-          case "user" => MemoryStore.loadUserMemory.getOrElse("")
-          case "agent" =>
-            teamName match
-              case Some(tn) => MemoryStore.loadTeamAgentMemory(tn, agentName).getOrElse("")
-              // personal-agent 批：agent 级记忆已上收到根层 Soul.md（双读回落旧位）
-              case None => MemoryStore.loadSoulMemory(agentName).getOrElse("")
-          case _ => ""
-        wsSend(
-          io.circe.Json.obj(
-            "type" -> "memoryData".asJson,
-            "scope" -> scope.asJson,
-            "content" -> content.asJson
+        val resolvedBotIdIo: IO[Option[String]] = botIdParam match
+          case some @ Some(_) => IO.pure(some)
+          case None =>
+            metaOpt match
+              case Some(m) if m.sessionKind.contains("bot") =>
+                m.botId.filter(_.trim.nonEmpty) match
+                  case some @ Some(_) => IO.pure(some)
+                  case None => nebflow.core.BotStore.default.findBySessionId(m.id).map(_.map(_.id))
+              case _ => IO.pure(None)
+        resolvedBotIdIo.flatMap { botIdOpt =>
+          val content = scope match
+            case "user" => MemoryStore.loadUserMemory.getOrElse("")
+            case "memory" => MemoryStore.loadMemoryIndex.getOrElse("")
+            case "agent" | "soul" =>
+              (botIdOpt, teamName) match
+                case (Some(bid), _) => MemoryStore.loadBotSoulMemory(bid).getOrElse("")
+                case (None, Some(tn)) => MemoryStore.loadTeamAgentMemory(tn, agentName).getOrElse("")
+                // personal-agent 批：agent 级记忆已上收到根层 Soul.md（双读回落旧位）
+                case (None, None) => MemoryStore.loadSoulMemory(agentName).getOrElse("")
+            case _ => ""
+          wsSend(
+            io.circe.Json.obj(
+              "type" -> "memoryData".asJson,
+              "scope" -> scope.asJson,
+              "content" -> content.asJson
+            )
           )
-        )
+        }
       })
       .handleErrorWith { e =>
         logger.warn(s"getMemory error: ${e.getMessage}")
@@ -331,6 +345,7 @@ private[gateway] object WsMemoryFoldersHandlers:
     val json = parsedJson(text)
     val scope = json.hcursor.downField("scope").as[String].getOrElse("session")
     val content = json.hcursor.downField("content").as[String].getOrElse("")
+    val botIdParam = json.hcursor.downField("botId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
     // 未走信封助手:toOption.filter(_.nonEmpty) 把空串归一为 None(缺席走活跃会话回退),非空串回退同形,保持原样(2026-09-24)
     val sessionIdParam = json.hcursor.downField("sessionId").as[String].toOption.filter(_.nonEmpty)
     val metaIO = sessionIdParam match
@@ -338,19 +353,31 @@ private[gateway] object WsMemoryFoldersHandlers:
       case None => sessionStore.getActiveMeta
     (metaIO
       .flatMap { metaOpt =>
-        val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
         val teamName = metaOpt.flatMap(_.flowName)
-        val save = scope match
-          case "user" => MemoryStore.saveUserMemory(content)
-          case "agent" =>
-            teamName match
-              // 2026-08-31 裁定①: team agents have no memory — refuse to
-              // resurrect deleted team memory.md files via the modal.
-              case Some(_) => IO.unit
-              // personal-agent 批：agent 级记忆落盘到根层 Soul.md（新位单点）
-              case None => MemoryStore.saveSoulMemory(content)
-          case _ => IO.unit
-        save *> wsSend(io.circe.Json.obj("type" -> "memorySaved".asJson, "scope" -> scope.asJson))
+        val resolvedBotIdIo: IO[Option[String]] = botIdParam match
+          case some @ Some(_) => IO.pure(some)
+          case None =>
+            metaOpt match
+              case Some(m) if m.sessionKind.contains("bot") =>
+                m.botId.filter(_.trim.nonEmpty) match
+                  case some @ Some(_) => IO.pure(some)
+                  case None => nebflow.core.BotStore.default.findBySessionId(m.id).map(_.map(_.id))
+              case _ => IO.pure(None)
+        resolvedBotIdIo.flatMap { botIdOpt =>
+          val save = scope match
+            case "user" => MemoryStore.saveUserMemory(content)
+            case "memory" => MemoryStore.saveMemoryIndex(content)
+            case "agent" | "soul" =>
+              (botIdOpt, teamName) match
+                case (Some(bid), _) => MemoryStore.saveBotSoulMemory(bid, content)
+                // 2026-08-31 裁定①: team agents have no memory — refuse to
+                // resurrect deleted team memory.md files via the modal.
+                case (None, Some(_)) => IO.unit
+                // personal-agent 批：agent 级记忆落盘到根层 Soul.md（新位单点）
+                case (None, None) => MemoryStore.saveSoulMemory(content)
+            case _ => IO.unit
+          save *> wsSend(io.circe.Json.obj("type" -> "memorySaved".asJson, "scope" -> scope.asJson))
+        }
       })
       .handleErrorWith { e =>
         // M4 落盘单点闸（MemoryWriteGate）：预算超硬顶 / 快照失败 = **结构化拒绝**，

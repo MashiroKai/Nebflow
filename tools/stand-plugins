@@ -221,7 +221,13 @@ def load_plugin(dirpath):
     extensions = manifest.get("extensions") if isinstance(manifest.get("extensions"), dict) else {}
     raw_engine_tools = extensions.get("org.nebflow/engine-tools")
     engine_tools = [t for t in raw_engine_tools if isinstance(t, str)] if isinstance(raw_engine_tools, list) else []
-    if not skills and not servers and not engine_tools:
+    raw_type = first_text(manifest.get("type")).strip().lower()
+    plugin_type = "bot" if raw_type == "bot" else "project"
+    bot_ext = extensions.get("org.nebflow/bot") if isinstance(extensions.get("org.nebflow/bot"), dict) else {}
+    bot_prompt = first_text(bot_ext.get("prompt")).strip() if bot_ext else ""
+    bot_capabilities = [c for c in bot_ext.get("capabilities", []) if isinstance(c, str) and c.strip()] if isinstance(bot_ext.get("capabilities"), list) else []
+    has_bot_content = plugin_type == "bot" and (bool(bot_prompt) or bool(bot_capabilities) or bool(tools) or bool(engine_tools))
+    if not skills and not servers and not engine_tools and not has_bot_content:
         return None, "no skills/ and no mcp.json (nothing to load)"
     author = manifest.get("author")
     author_name = author.get("name") if isinstance(author, dict) else (author or "")
@@ -230,6 +236,7 @@ def load_plugin(dirpath):
             "name": first_text(manifest.get("name")).strip(),
             "dir_name": name,
             "version": first_text(manifest.get("version")),
+            "type": plugin_type,
             "description": first_text(manifest.get("description")),
             "author": first_text(author_name),
             "keywords": [k for k in manifest.get("keywords", []) if isinstance(k, str)],
@@ -365,8 +372,9 @@ def status_tag(p):
 
 
 def render_plugin(p, matched=None):
+    ptype = p.get("type") or "project"
     lines = [
-        f"{p['name']} {p['version'] or '-'} {status_tag(p)}",
+        f"{p['name']} {p['version'] or '-'} [{ptype}] {status_tag(p)}",
         f"   {p['description'] or '(no description)'}",
     ]
     if p["skills"]:
@@ -397,11 +405,11 @@ def search_description(desc):
 
 
 def searchable_fields(p):
-    """→ [(field, text)]；field ∈ name/keyword/description/skill/mcp/tool。
+    """→ [(field, text)]；field ∈ name/type/keyword/description/skill/mcp/tool。
 
     description 走 search_description（组件面反句剥离）；真正带 MCP 的包由
     mcp_servers 字段（server 名）自然命中——`search mcp` 的正例面。"""
-    fields = [("name", p["name"]), ("description", search_description(p["description"]))]
+    fields = [("name", p["name"]), ("type", p.get("type") or "project"), ("description", search_description(p["description"]))]
     fields += [("keyword", k) for k in p["keywords"]]
     for s in p["skills"]:
         fields.append(("skill", s["id"]))
@@ -414,7 +422,7 @@ def searchable_fields(p):
     return fields
 
 
-FIELD_RANK = {"name": 0, "keyword": 1, "description": 2, "skill": 3, "mcp": 4, "tool": 5}
+FIELD_RANK = {"name": 0, "type": 1, "keyword": 2, "description": 3, "skill": 4, "mcp": 5, "tool": 6}
 
 
 def search_plugins(plugins, query):

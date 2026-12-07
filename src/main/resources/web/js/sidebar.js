@@ -150,9 +150,11 @@ export function showPanel(tab) {
  * Open the Settings modal: show the centered overlay, fetch fresh config,
  * and render. Shared by the Activity Bar settings button.
  */
-export function openSettingsPanel() {
+export function openSettingsPanel(opts = {}) {
   const ov = document.getElementById('settings-overlay');
-  window.__settingsDisclosure = { providers: false, models: false };
+  const expandProviders = !!(opts && opts.expandProviders);
+  const expandModels = !!(opts && opts.expandModels);
+  window.__settingsDisclosure = { providers: expandProviders, models: expandModels };
   ov?.classList.add('on');
   // B4：设置面板入层栈（本壳有 6 个打开入口：活动栏 / 命令面板 / 会话头 / 移动层，
   // 全部汇到本函数 ⇒ 单点接线）。Esc 仍由本模块既有 document keydown 收口。
@@ -161,6 +163,18 @@ export function openSettingsPanel() {
   sendWs({type: 'getToolResultTtl'}); // #341: fresh TTL echo every open
   renderSettings();
   refreshMigrationStatus(() => { if (isSettingsPanelActive()) renderSettings(); });
+  if (expandProviders || expandModels) {
+    requestAnimationFrame(() => {
+      const target = document.querySelector(
+        expandProviders
+          ? '#settings-content [data-settings-disclosure="providers"]'
+          : '#settings-content [data-settings-disclosure="models"]'
+      );
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+  }
 }
 
 /** Close the Settings modal. */
@@ -902,6 +916,9 @@ export function renderSettings() {
   // 卡内不再发射第二个卡标题（栏目名去重：分区头 = 唯一栏目名，机检见
   // scripts/check-settings-section-dedupe.mjs）。
   content.innerHTML = `
+    <section class="sp-panel-group sp-identity-top" data-panel-group="identity">
+      <div id="settings-identity-host"></div>
+    </section>
     <section class="sp-panel-group" data-panel-group="general"><h2>${t('settings.general')}</h2>
     ${setCard({ body: `
       ${setGroup(setRow({ title: t('settings.language'), control: `<select class="cfg-select set-field" id="cfg-language" style="width:auto">${langOpts}</select>` }))}
@@ -1038,10 +1055,17 @@ export function renderSettings() {
       </div>
     ` })}</section>`;
 
-  for (const name of ['general', 'models', 'advanced', 'migration', 'about']) {
+  for (const name of ['identity', 'general', 'models', 'advanced', 'migration', 'about']) {
     const group = content.querySelector(`[data-panel-group="${name}"]`);
     if (group) content.appendChild(group);
   }
+  void import('./settingsIdentity.js').then(({ settingsIdentityCardHTML, paintSettingsIdentity }) => {
+    const host = document.getElementById('settings-identity-host');
+    if (host) {
+      host.innerHTML = settingsIdentityCardHTML();
+      paintSettingsIdentity();
+    }
+  });
   bindSettingsDisclosure(content);
   initWeixinServiceSettings();
   initWebSearchSettings();

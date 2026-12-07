@@ -23,6 +23,12 @@ object BotIdentityResolver:
   def isBotSession(meta: Option[SessionMeta]): Boolean =
     meta.flatMap(_.sessionKind).exists(_.trim.equalsIgnoreCase("bot"))
 
+  def isTempSession(sessionId: Option[String], sessionStore: SessionStore): IO[Boolean] =
+    sessionId match
+      case None => IO.pure(false)
+      case Some(sid) =>
+        sessionStore.getSessionMeta(sid).map(_.flatMap(_.sessionKind).exists(_.trim.equalsIgnoreCase("temp")))
+
   def buildBotSystemPrompt(bot: BotRecord): String =
     val cleanName = if bot.name.trim.nonEmpty then bot.name.trim else "Assistant Bot"
     val cleanIntro = bot.intro.trim
@@ -102,6 +108,59 @@ object BotIdentityResolver:
         }
       }
 
+  def filterProjectsForBot[T](items: List[T], bot: BotRecord)(nameOf: T => String): List[T] =
+    val bound = bot.projectIds.map(_.trim).filter(_.nonEmpty).toSet
+    if bound.isEmpty then Nil
+    else items.filter(item => bound.contains(nameOf(item).trim))
+
+  def buildBotIdentitySection(bot: BotRecord): String =
+    val cleanName = if bot.name.trim.nonEmpty then bot.name.trim else "Stand"
+    val cleanIntro = bot.intro.trim
+    val avatarLine = bot.avatarUrl.map(_.trim).filter(_.nonEmpty).map(u => s"\n- Avatar: $u").getOrElse("")
+    val introLine = if cleanIntro.nonEmpty then s"\n- Persona & Scope: $cleanIntro" else ""
+    s"""## Self
+       |- Bot ID: ${bot.id}
+       |- Display name: $cleanName$avatarLine$introLine""".stripMargin
+
+  def resolveBotPluginDefs(plugins: List[String]): IO[List[PluginRegistry.PluginDef]] =
+    val clean = plugins.map(_.trim).filter(_.nonEmpty).distinct
+    if clean.isEmpty then IO.pure(Nil)
+    else
+      clean.traverse { name =>
+        PluginRegistry.resolve(name).map {
+          case Right(p) if p.trust.trusted => Some(p)
+          case _ => None
+        }
+      }.map(_.flatten)
+
+  def buildBotPluginContextSection(pluginDefs: List[PluginRegistry.PluginDef]): String =
+    if pluginDefs.isEmpty then ""
+    else
+      val entries = pluginDefs.map { p =>
+        val header = s"- ${p.name} (type: ${p.pluginType.wireName})${if p.description.trim.nonEmpty then s": ${p.description.trim}" else ""}"
+        val details = List(
+          p.useWhen.map(_.trim).filter(_.nonEmpty).map(u => s"  - Use when: $u"),
+          Option.when(p.botCapabilities.nonEmpty)(s"  - Capabilities: ${p.botCapabilities.mkString(", ")}"),
+          p.botPrompt.map(_.trim).filter(_.nonEmpty).map(pr => s"  - Instructions: $pr"),
+          Option.when(p.skills.nonEmpty)(
+            s"  - Skills: ${p.skills.map(s => if s.description.trim.nonEmpty then s"${s.id} (${s.description.trim})" else s.id).mkString("; ")}"
+          ),
+          Option.when(p.toolsExtension.nonEmpty || p.engineTools.nonEmpty)(
+            s"  - Tools: ${(p.toolsExtension ++ p.engineTools).distinct.mkString(", ")}"
+          ),
+          Option.when(p.mcpServers.nonEmpty)(s"  - MCP servers: ${p.mcpServers.keys.toList.sorted.mkString(", ")}")
+        ).flatten
+        (header :: details).mkString("\n")
+      }
+      ("## Bot Plugins" :: entries).mkString("\n")
+
+  def buildBotIdentityWithPlugins(bot: BotRecord): IO[String] =
+    val self = buildBotIdentitySection(bot)
+    resolveBotPluginDefs(bot.plugins).map { defs =>
+      val pluginSec = buildBotPluginContextSection(defs)
+      if pluginSec.isEmpty then self else s"$self\n\n$pluginSec"
+    }
+
   def resolveForSession(
     sessionId: Option[String],
     sessionStore: SessionStore,
@@ -113,11 +172,20 @@ object BotIdentityResolver:
         sessionStore.getSessionMeta(sid).flatMap { metaOpt =>
           if !isBotSession(metaOpt) then IO.pure(None)
           else
-            botStore.findBySessionId(sid).flatMap {
+            val byBotId = metaOpt.flatMap(_.botId).map(_.trim).filter(_.nonEmpty) match
+              case Some(bid) => botStore.get(bid)
+              case None => IO.pure(None)
+            byBotId.flatMap {
               case some @ Some(_) => IO.pure(some)
               case None =>
-                logger
-                  .warn(s"BotRecord not found for bot sessionId=$sid; falling back to default agent prompt/model/tools")
-                  .as(None)
+                botStore.findBySessionId(sid).flatMap {
+                  case some @ Some(_) => IO.pure(some)
+                  case None =>
+                    logger
+                      .warn(
+                        s"BotRecord not found for bot sessionId=$sid; falling back to default agent prompt/model/tools"
+                      )
+                      .as(None)
+                }
             }
         }
