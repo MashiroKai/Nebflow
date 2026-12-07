@@ -1630,28 +1630,21 @@ body:not(.mobile-layer) #header.bot-frameless-header .header-right {
   min-width: 0;
   max-width: 148px;
   padding: var(--ds-space-half) var(--ds-space-1h);
-  border-radius: var(--ds-radius-pill);
-  border: 1px solid color-mix(in srgb, var(--st-primary) 20%, transparent);
-  background: color-mix(in srgb, var(--st-primary) 6%, transparent);
-  color: color-mix(in srgb, var(--st-primary) 82%, var(--st-text));
+  border-radius: var(--ds-radius-badge);
+  background: rgb(var(--sapphire) / 0.12);
+  color: rgb(var(--sapphire) / 0.95);
   font-size: var(--ds-fs-meta);
-  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.bot-conv-status.is-working {
-  border-color: color-mix(in srgb, var(--st-primary) 26%, transparent);
-  background: color-mix(in srgb, var(--st-primary) 8%, transparent);
-}
-
 .bot-status-dot {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--st-primary);
+  background: rgb(var(--sapphire) / 0.95);
   flex-shrink: 0;
   animation: botStatusPulse 1.6s ease-in-out infinite;
 }

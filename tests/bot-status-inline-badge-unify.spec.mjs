@@ -353,6 +353,8 @@ for (const theme of ['light', 'dark']) {
         statusBox: box(status),
         timeBox: box(time),
         botTagStyle: styleOf(botTag),
+        statusStyle: styleOf(status),
+        statusDotBg: getComputedStyle(status.querySelector('.bot-status-dot')).backgroundColor,
         groupTagStyle: styleOf(groupTag),
         badgeStyles,
         topOverflow: top.scrollWidth - top.clientWidth,
@@ -366,8 +368,10 @@ for (const theme of ['light', 'dark']) {
     expect(metrics.timeBox.x).toBeGreaterThanOrEqual(metrics.statusBox.right - 1);
     expect(metrics.topOverflow).toBeLessThanOrEqual(1);
 
-    // Bot badge === Group badge exact parity
+    // Bot badge === Group badge === Status chip exact parity
     expect(metrics.botTagStyle).toEqual(metrics.groupTagStyle);
+    expect(metrics.statusStyle).toEqual(metrics.groupTagStyle);
+    expect(metrics.statusDotBg).toBe(metrics.groupTagStyle.fg);
 
     // Unified fresh-green count badges
     for (const [k, st] of Object.entries(metrics.badgeStyles)) {
@@ -414,17 +418,19 @@ for (const theme of ['light', 'dark']) {
       });
 
       const botTag = document.querySelector('#fm-conversations .bot-conv-row .bot-conv-badge');
+      const statusChip = document.querySelector('#fm-conversations .bot-conv-row[data-session-id="bot-sess-spider"] .bot-conv-status');
       const groupTag = document.querySelector('#fm-conversations .fm-conv-row:not(.bot-conv-row) .fm-group-tag');
       const dockBadge = document.querySelector('#mobile-dock .dock-badge.is-count');
       const rowBadge = document.querySelector('#fm-conversations .bot-conv-row .fm-row-badge');
       const pick = (el) => {
         const cs = getComputedStyle(el);
-        return { bg: cs.backgroundColor, fg: cs.color, fs: cs.fontSize, radius: cs.borderRadius };
+        return { bg: cs.backgroundColor, fg: cs.color, fs: cs.fontSize, radius: cs.borderRadius, borderWidth: cs.borderTopWidth, pt: cs.paddingTop, pr: cs.paddingRight, pb: cs.paddingBottom, pl: cs.paddingLeft };
       };
 
       return {
         rowChecks,
         botTagStyle: pick(botTag),
+        statusStyle: pick(statusChip),
         groupTagStyle: pick(groupTag),
         dockBadgeStyle: dockBadge ? pick(dockBadge) : null,
         rowBadgeStyle: rowBadge ? pick(rowBadge) : null,
@@ -442,6 +448,7 @@ for (const theme of ['light', 'dark']) {
     }
 
     expect(metrics.botTagStyle).toEqual(metrics.groupTagStyle);
+    expect(metrics.statusStyle).toEqual(metrics.groupTagStyle);
     expect(metrics.dockBadgeStyle?.bg).toBe('rgb(7, 193, 96)');
     expect(metrics.rowBadgeStyle?.bg).toBe('rgb(7, 193, 96)');
 
