@@ -69,7 +69,7 @@ async function runViewport(browser, { name, width, height, scheme }) {
     const bar = document.getElementById('input-bar');
     const status = document.getElementById('composer-status-chip');
     const model = document.getElementById('composer-model-chip');
-    const slider = document.getElementById('composer-think-slider');
+    const think = document.getElementById('composer-think-chip');
     const attach = document.getElementById('attach-btn');
     const send = document.getElementById('send-btn');
     const voice = document.getElementById('voice-btn');
@@ -101,11 +101,12 @@ async function runViewport(browser, { name, width, height, scheme }) {
 
     const st = geom(status);
     const md = geom(model);
-    const sl = geom(slider);
+    const th = geom(think);
     const att = geom(attach);
     const snd = geom(send);
     const vce = geom(voice);
 
+<<<<<<< HEAD
     // 读样式表中 ::-webkit-slider-runnable-track 的 border-radius 声明与解析值
     let trackRuleRadius = null;
     for (const sheet of document.styleSheets) {
@@ -143,13 +144,21 @@ async function runViewport(browser, { name, width, height, scheme }) {
     const mdAfterR = num(mdAfterCs.borderTopLeftRadius);
     if (prevH) bar.style.setProperty('--nf-conc-h', prevH);
     else bar.style.removeProperty('--nf-conc-h');
+=======
+    // 单源联动探针：临时改 --nf-conc-r-outer 为 18px，读状态/模型胶囊是否同步变为 13px
+    const prevOuter = bar.style.getPropertyValue('--nf-conc-r-outer');
+    bar.style.setProperty('--nf-conc-r-outer', '18px');
+    const stAfter = num(getComputedStyle(status).borderBottomLeftRadius);
+    const mdAfter = num(getComputedStyle(model).borderBottomRightRadius);
+    if (prevOuter) bar.style.setProperty('--nf-conc-r-outer', prevOuter);
+    else bar.style.removeProperty('--nf-conc-r-outer');
+>>>>>>> feat/thinking-effort-select-20261207
 
     return {
       rOuterBL, rOuterBR,
       status: st,
       model: md,
-      slider: sl,
-      track: { ruleRadius: trackRuleRadius, resolvedRadius: trackResolvedRadius, height: trackHeight, insetRail, expectedRail },
+      think: th,
       attach: att,
       send: snd,
       voice: vce,
@@ -184,6 +193,7 @@ async function runViewport(browser, { name, width, height, scheme }) {
     mdSymPill && mdDiff <= 0.5 && mdSymInset <= 0.5,
     { rOuter: probe.rOuterBR, h: probe.model.h, d_right: probe.model.insetRight, d_bottom: probe.model.insetBottom, tl: probe.model.tl, tr: probe.model.tr, br: probe.model.br, bl: probe.model.bl, expected: mdExpected, diff: +mdDiff.toFixed(2) });
 
+<<<<<<< HEAD
   // Leg 3: 彩虹拖条轨道两端同心推导 + 纵向与胶囊居中对齐
   const trDiff = Math.abs(probe.track.resolvedRadius - probe.track.expectedRail);
   const trSourceOk = typeof probe.track.ruleRadius === 'string'
@@ -196,6 +206,14 @@ async function runViewport(browser, { name, width, height, scheme }) {
   rec(`[${tag}] L3 彩虹轨道同心表达式 + 纵向居中对齐`,
     trDiff <= 0.5 && trSourceOk && slAlignDiff <= 0.5,
     { ruleRadius: probe.track.ruleRadius, rOuter: probe.rOuterBL, d_rail: probe.track.insetRail, rRail: probe.track.resolvedRadius, expected: probe.track.expectedRail, slCy: +slCy.toFixed(2), stCy: +stCy.toFixed(2), alignDiff: +slAlignDiff.toFixed(2) });
+=======
+  // Leg 3: 思考强度胶囊位于底边中部（角弧外），保持与模型胶囊同款芯片圆角（< h/2，非硬胶囊）
+  const thOutsideCorner = probe.think.insetLeft > probe.rOuterBL && probe.think.insetRight > probe.rOuterBR;
+  const thNotPill = probe.think.bl < probe.think.h / 2 && probe.think.h === probe.model.h;
+  rec(`[${tag}] L3 思考强度胶囊位于角弧外且与模型胶囊同高（非硬胶囊）`,
+    thOutsideCorner && thNotPill,
+    { think: probe.think, modelH: probe.model.h, rOuterBL: probe.rOuterBL, rOuterBR: probe.rOuterBR });
+>>>>>>> feat/thinking-effort-select-20261207
 
   // Leg 4: 附件按钮命中区 + 语音光球/发送键正圆几何关系
   const attOutsideCorner = probe.attach.insetRight > probe.rOuterBR;
@@ -210,12 +228,25 @@ async function runViewport(browser, { name, width, height, scheme }) {
       send: { w: probe.send.w, h: probe.send.h, insetRight: probe.send.insetRight, insetTop: probe.send.insetTop, r: probe.send.bl },
     });
 
+<<<<<<< HEAD
   // 负例：禁止上下不对称平顶/尖顶角（tl/tr 远小于 bl/br 或 < h/2）
   const statusFlatTop = Math.abs(probe.status.tl - probe.status.bl) > 0.5 || probe.status.tl < probe.status.h / 2 - 0.5;
   const modelFlatTop = Math.abs(probe.model.tr - probe.model.br) > 0.5 || probe.model.tr < probe.model.h / 2 - 0.5;
   rec(`[${tag}] N1 负例：无平顶/尖顶不对称异形角`,
     !statusFlatTop && !modelFlatTop && trSourceOk,
     { statusFlatTop, modelFlatTop, status: { tl: probe.status.tl, bl: probe.status.bl }, model: { tr: probe.model.tr, br: probe.model.br } });
+=======
+  // 负例：禁止胶囊硬圆（border-radius >= h/2 且 != 同心值，或 999px）
+  const statusIsHardPill = probe.status.bl >= probe.status.h / 2 && Math.abs(probe.status.bl - stExpected) > 0.5;
+  const modelIsHardPill = probe.model.br >= probe.model.h / 2 && Math.abs(probe.model.br - mdExpected) > 0.5;
+  const thinkIsHardPill = probe.think.bl >= probe.think.h / 2;
+  const no999 = !String(probe.status.rawRadius).includes('999')
+    && !String(probe.model.rawRadius).includes('999')
+    && !String(probe.think.rawRadius).includes('999');
+  rec(`[${tag}] N1 负例：无胶囊硬圆（>=h/2 且非同心值 / 无 999px）`,
+    !statusIsHardPill && !modelIsHardPill && !thinkIsHardPill && no999,
+    { statusIsHardPill, modelIsHardPill, thinkIsHardPill, no999 });
+>>>>>>> feat/thinking-effort-select-20261207
 
   // 单源联动
   rec(`[${tag}] S1 单源联动（改 --nf-conc-h 20px -> 盒高 20px / 圆角 10px）`,

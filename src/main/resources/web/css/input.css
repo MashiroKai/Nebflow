@@ -1785,13 +1785,6 @@ body.mobile-layer #input-bar.composer-has-chips {
   --nf-conc-h: 22px; /* 两枚胶囊的固定盒高（下方两条规则同取） */
   --nf-conc-band-h: var(--nf-conc-h); /* 胶囊带高度（保留带让位与纵向居中同取） */
   --nf-conc-r-pill: calc(var(--nf-conc-h) / 2);
-  --nf-think-rail-h: 6px; /* 彩虹轨道可见高 */
-  --nf-think-slider-h: var(--nf-conc-band-h); /* 轨道件盒高（与胶囊同高居中对齐） */
-  /* 轨道贴边距 = 带底距 + 轨道在滑块盒内的居中偏移（与上两行同一表达式推导）。 */
-  --nf-conc-inset-rail: calc(var(--nf-conc-inset) + (var(--nf-think-slider-h) - var(--nf-think-rail-h)) / 2);
-  /* 轨道两端：同心值 R − d，但细轨 h=6 承载不了（几何上限 = h/2）⇒ 由同一
-     表达式钳制，落 h/2 的半圆端。不写 999px、不写第二处数字。 */
-  --nf-conc-r-rail: min(calc(var(--nf-conc-r-outer) - var(--nf-conc-inset-rail)), calc(var(--nf-think-rail-h) / 2));
 }
 
 .composer-chips {
@@ -1848,62 +1841,15 @@ body.mobile-layer #input-bar.composer-has-chips {
   background: var(--orb-dot, var(--color-text-muted));
 }
 
-/* 思考强度彩虹拖动条（作者 2026-12-06 14:58 ④「Codex 那样彩虹渐变的拖动条，放在
-   输入框内，滑块式，可拖，档位可视化」）。档位 = 引擎 ThinkingEffort 五档
-   （minimal|low|medium|high|max），渐变单源 = stand-tokens.css 的 --nf-think-rainbow
-   双档；滑块本体是原生 range（可拖 + 键盘可调 + 无障碍语义），只做外观覆盖。 */
-.composer-think {
-  flex: 0 1 150px;
-  min-width: 84px;
-  height: var(--nf-conc-band-h);
-  display: flex;
-  align-items: center;
-  /* 保留带三段：状态胶囊贴气泡（左端）、滑块居中偏左、模型胶囊贴发送键（右端）。
-     两端 auto 分掉多余空间 ⇒ 模型胶囊恒在带右缘（右缘 = 发送键右缘，见 .composer-chips）。 */
+/* 思考强度选择胶囊：复用 .mchain-chip + .composer-model 同款选择框样式、触控命中盒与交互态；
+   靠右排列并紧挨着模型选择胶囊（右侧紧凑芯片组），保持角弧外标准芯片圆角（< h/2，非硬胶囊）。 */
+.composer-chips .composer-think {
   margin-left: auto;
-  margin-right: auto;
+  margin-right: 0;
+  max-width: 132px;
 }
-.composer-think-slider {
-  width: 100%;
-  height: var(--nf-think-slider-h);
-  margin: 0;
-  padding: 0;
-  background: transparent;
-  border-radius: var(--ds-radius-chip);
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-}
-.composer-think-slider:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
-}
-.composer-think-slider::-webkit-slider-runnable-track {
-  height: var(--nf-think-rail-h);
-  /* 轨道两端圆角 = 同心表达式（--nf-conc-r-rail，含细轨几何钳制），不再取静态档位。 */
-  border-radius: var(--nf-conc-r-rail);
-  background: var(--nf-think-rainbow);
-}
-.composer-think-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 10px;
-  height: 10px;
-  margin-top: -2px;
-  border-radius: 50%;
-  background: var(--color-text);
-  border: 1px solid var(--glass-border);
-}
-.composer-think-slider::-moz-range-track {
-  height: var(--nf-think-rail-h);
-  border-radius: var(--nf-conc-r-rail);
-  background: var(--nf-think-rainbow);
-}
-.composer-think-slider::-moz-range-thumb {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--color-text);
-  border: 1px solid var(--glass-border);
+.composer-chips .composer-think + .composer-model {
+  margin-left: 0;
 }
 
 /* 模型胶囊：同族外壳 + 固定盒高；**居发送键下方**（保留带右端，与发送钮右缘对齐）；
@@ -1927,6 +1873,9 @@ body.mobile-layer #input-bar.composer-has-chips {
 .composer-chips .composer-status,
 .composer-chips .composer-model {
   border-radius: var(--nf-conc-r-pill);
+}
+.composer-chips .composer-model.composer-think {
+  border-radius: var(--ds-radius-chip);
 }
 /* 触控命中盒外扩（视觉不变；手机可点面 ≥36px 高）。 */
 .composer-model::after {

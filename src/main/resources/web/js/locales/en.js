@@ -1856,6 +1856,7 @@ export default {
   'composer.modelChip.back': '‹ Providers',
   'composer.modelChip.markOff': 'off',
   'composer.think.title': 'Thinking effort',
+  'composer.think.chip': 'Think · {label}',
   'composer.think.level.minimal': 'Minimal',
   'composer.think.level.low': 'Low',
   'composer.think.level.medium': 'Medium',

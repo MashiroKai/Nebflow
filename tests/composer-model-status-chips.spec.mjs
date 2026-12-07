@@ -220,8 +220,29 @@ const READ = () => ({
     return el ? { state: el.dataset.state || '', text: txt ? (txt.textContent || '').trim() : '' } : null;
   })(),
   think: (() => {
-    const el = document.getElementById('composer-think-slider');
-    return el ? { value: /** @type {HTMLInputElement} */ (el).value, level: el.dataset.level || '', label: el.getAttribute('aria-valuetext') || '' } : null;
+    const el = document.getElementById('composer-think-chip');
+    const menu = document.getElementById('composer-think-menu');
+    const cs = el ? getComputedStyle(el) : null;
+    const mcs = document.getElementById('composer-model-chip') ? getComputedStyle(document.getElementById('composer-model-chip')) : null;
+    return el ? {
+      text: (el.textContent || '').trim(),
+      level: el.dataset.level || '',
+      title: el.title || '',
+      expanded: el.getAttribute('aria-expanded') || '',
+      menuHidden: menu ? menu.hidden : null,
+      menuRows: menu ? [...menu.querySelectorAll('.composer-model-item')].map(r => ({
+        effort: r.dataset.effort || r.dataset.ref || '',
+        text: (r.textContent || '').trim(),
+        selected: r.getAttribute('aria-selected') === 'true',
+      })) : [],
+      styleMatch: cs && mcs ? {
+        height: cs.height === mcs.height,
+        fontSize: cs.fontSize === mcs.fontSize,
+        fontFamily: cs.fontFamily === mcs.fontFamily,
+        backgroundColor: cs.backgroundColor === mcs.backgroundColor,
+        borderColor: cs.borderColor === mcs.borderColor,
+      } : null,
+    } : null;
   })(),
   hook: typeof window.__composerCapsules === 'function' ? window.__composerCapsules() : null,
   menu: (() => {
@@ -243,7 +264,7 @@ const READ = () => ({
       const b = el.getBoundingClientRect();
       return { x: +b.left.toFixed(2), y: +b.top.toFixed(2), w: +b.width.toFixed(2), h: +b.height.toFixed(2), right: +b.right.toFixed(2), bottom: +b.bottom.toFixed(2) };
     };
-    return { chip: r('#composer-status-chip'), model: r('#composer-model-chip'), think: r('#composer-think-slider'), orb: r('#voice-btn'), input: r('#input'), send: r('#send-btn'), bar: r('#input-bar') };
+    return { chip: r('#composer-status-chip'), model: r('#composer-model-chip'), think: r('#composer-think-chip'), thinkMenu: r('#composer-think-menu'), orb: r('#voice-btn'), input: r('#input'), send: r('#send-btn'), bar: r('#input-bar') };
   })(),
   contrast: (() => {
     const parse = s => {
@@ -290,16 +311,7 @@ const READ = () => ({
       const bg = backdrop(el);
       return { fg: `rgb(${Math.round(fg.r)},${Math.round(fg.g)},${Math.round(fg.b)})`, bg: `rgb(${Math.round(bg.r)},${Math.round(bg.g)},${Math.round(bg.b)})`, ratio: ratio(fg, bg) };
     };
-    // 彩虹档位可读性：渐变 token 的每个色标 vs 输入条底（图形对比 AA ≥3:1）。
-    const rainbow = (() => {
-      const raw = getComputedStyle(document.documentElement).getPropertyValue('--nf-think-rainbow');
-      const stops = [...String(raw).matchAll(/#[0-9a-fA-F]{3,8}/g)].map(m => hex(m[0])).filter(Boolean);
-      const bar = document.getElementById('input-bar');
-      if (!stops.length || !bar) return null;
-      const bg = backdrop(bar);
-      return { count: stops.length, min: Math.min(...stops.map(c => ratio(c, bg))), stops: stops.map(c => `rgb(${c.r},${c.g},${c.b})`) };
-    })();
-    return { status: measure('#composer-status-text'), model: measure('#composer-model-chip'), rainbow };
+    return { status: measure('#composer-status-text'), model: measure('#composer-model-chip'), think: measure('#composer-think-chip') };
   })(),
 });
 
@@ -354,20 +366,29 @@ async function runViewport(browser, { name, width, height, scheme }) {
   rec(`[${tag}] A1 首屏模型胶囊=跟随配置（只模型名/无 provider）`,
     !!boot.chip && boot.chip.source === 'follow' && !/\//.test(boot.chip.text) && !/irical|retired-lab/.test(boot.chip.text),
     { chip: boot.chip });
-  rec(`[${tag}] T1 拖动条位置=引擎侧思考层回执值（low→档位1）`,
-    !!boot.think && boot.think.value === '1' && boot.think.level === 'low' && boot.hook?.think?.effort === 'low',
-    { slider: boot.think, hook: boot.hook?.think });
+  rec(`[${tag}] T1 思考强度选择框=引擎侧回执值且与模型胶囊同款样式（low）`,
+    !!boot.think && boot.think.level === 'low' && boot.think.text === '思考 · 低'
+      && boot.hook?.think?.effort === 'low'
+      && !!boot.think.styleMatch && Object.values(boot.think.styleMatch).every(Boolean),
+    { think: boot.think, hook: boot.hook?.think });
   rec(`[${tag}] B1 空闲态文案=状态源 idle`, !!boot.status && boot.status.state === 'idle' && boot.status.text === '空闲', { status: boot.status });
   rec(`[${tag}] C1 状态胶囊对比度≥4.5`, !!boot.contrast?.status && boot.contrast.status.ratio >= 4.5, boot.contrast?.status);
   rec(`[${tag}] C2 模型胶囊对比度≥4.5`, !!boot.contrast?.model && boot.contrast.model.ratio >= 4.5, boot.contrast?.model);
-  rec(`[${tag}] C3 彩虹渐变每档对底≥3:1（浅/深同判）`,
-    !!boot.contrast?.rainbow && boot.contrast.rainbow.count === 5 && boot.contrast.rainbow.min >= 3,
-    boot.contrast?.rainbow);
+  rec(`[${tag}] C3 思考强度胶囊对比度≥4.5（浅/深同判）`,
+    !!boot.contrast?.think && boot.contrast.think.ratio >= 4.5,
+    boot.contrast?.think);
   rec(`[${tag}] P1 模型胶囊位于发送键下方（右缘对齐且纵向在发送键之下）`,
     !!boot.rects?.model && !!boot.rects?.send
       && Math.abs(boot.rects.model.right - boot.rects.send.right) <= 6
       && boot.rects.model.y >= boot.rects.send.bottom - 0.5,
     { model: boot.rects?.model, send: boot.rects?.send });
+  rec(`[${tag}] P2 思考强度胶囊靠右紧挨模型胶囊（同基线、间距紧凑且不挤状态胶囊）`,
+    !!boot.rects?.think && !!boot.rects?.model && !!boot.rects?.chip
+      && (boot.rects.model.x - boot.rects.think.right) >= 0
+      && (boot.rects.model.x - boot.rects.think.right) <= 12
+      && Math.abs(boot.rects.think.y - boot.rects.model.y) <= 0.5
+      && boot.rects.think.x > boot.rects.chip.right,
+    { status: boot.rects?.chip, think: boot.rects?.think, model: boot.rects?.model, gapToModel: boot.rects?.model && boot.rects?.think ? +(boot.rects.model.x - boot.rects.think.right).toFixed(2) : null });
 
   if (!mounted) {
     for (const n of ['A2 一级=服务商列表', 'A3 二级=该服务商模型（文本≤32/无长句）', 'A4 切换落到引擎 override',
@@ -422,32 +443,44 @@ async function runViewport(browser, { name, width, height, scheme }) {
   rec(`[${tag}] A5 显示值=引擎生效值的模型名`, afterSet.chip?.text === modelName(target) && !afterSet.chip.text.includes('/'),
     { chipText: afterSet.chip?.text, expected: modelName(target), engineLabel: engineLabel(target) });
 
-  // ④ 拖动条：拖到最高档 ⇒ 引擎收到 setThinking{effort:max}；回执改位置
+  // ④ 思考强度选择框：点开弹出 6 档（off..max）⇒ 选「最高」⇒ 引擎收到 setThinking{effort:max}；回执改显示态；支持 Escape/点外关闭
+  await page.click('#composer-think-chip');
+  await waitFor(page, () => { const m = document.getElementById('composer-think-menu'); return !!m && !m.hidden; }, 6000, 'think menu open');
+  await page.waitForTimeout(250);
+  const thinkOpen = await page.evaluate(READ);
+  const thinkMenuFits = !!thinkOpen.rects?.thinkMenu
+    && thinkOpen.rects.thinkMenu.x >= 0
+    && thinkOpen.rects.thinkMenu.y >= 0
+    && thinkOpen.rects.thinkMenu.right <= width
+    && thinkOpen.rects.thinkMenu.bottom <= height;
+  await page.screenshot({ path: join(SHOTS, `${tag}-think-menu.png`), animations: 'disabled' });
+
   await page.evaluate(() => {
-    const el = document.getElementById('composer-think-slider');
-    if (!el) return; // 改前树没有拖动条：留空读数，由 T1/T2/T3 判红（不让整轮抛异常）
-    el.value = '4';
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
+    const row = [...document.querySelectorAll('#composer-think-menu .composer-model-item')].find(r => r.dataset.effort === 'max');
+    if (row) /** @type {HTMLElement} */ (row).click();
   });
-  // 等引擎回执落进前端读面（state.thinkingMode ⇒ 钩子 effort=max），再把 DOM 值**故意改错**，
-  // 看它是否被回执驱动的 render 改回来 —— 位置只能来自引擎回执，不可能是拖拽自答。
-  await waitFor(page, () => {
-    if (!document.getElementById('composer-think-slider')) return true; // 改前树：无条可等
-    return (window.__composerCapsules?.().think?.effort || '') === 'max';
-  }, 8000, 'thinking receipt=frontend state').catch(() => {});
+  await waitFor(page, () => (window.__composerCapsules?.().think?.effort || '') === 'max', 8000, 'thinking receipt=frontend state').catch(() => {});
   const receiptLanded = await page.evaluate(() => (window.__composerCapsules?.().think || null));
-  await page.evaluate(() => { const el = document.getElementById('composer-think-slider'); if (el) el.value = '0'; });
-  const tampered = await page.evaluate(() => document.getElementById('composer-think-slider')?.value ?? '');
-  await waitFor(page, () => (document.getElementById('composer-think-slider')?.value || '') === '4', 5000, 'slider restored from receipt').catch(() => {});
+  // 边界态：Escape 关闭菜单 + off 档位往返不回归
+  await page.click('#composer-think-chip');
+  await waitFor(page, () => { const m = document.getElementById('composer-think-menu'); return !!m && !m.hidden; }, 6000, 'think menu reopen');
+  await page.keyboard.press('Escape');
+  await waitFor(page, () => { const m = document.getElementById('composer-think-menu'); return !!m && m.hidden; }, 4000, 'think menu closed by Escape').catch(() => {});
   const afterThink = await page.evaluate(READ);
-  rec(`[${tag}] T2 拖动写引擎 setThinking（引擎侧生效值）`,
-    (engine.thinking && engine.thinking.effort) === 'max' && (engine.thinkingSets.at(-1) || {}).effort === 'max',
-    { engineThinking: engine.thinking, sets: engine.thinkingSets });
-  rec(`[${tag}] T3 位置来自引擎回执（非本地自答：篡改 DOM 后被回执改回）`,
-    afterThink.think?.level === 'max' && afterThink.think?.value === '4' && afterThink.hook?.think?.effort === 'max'
-      && tampered === '0' && (receiptLanded?.effort || '') === 'max',
-    { slider: afterThink.think, hook: afterThink.hook?.think, tamperedTo: tampered, receiptLanded });
+  rec(`[${tag}] T2 思考强度选择框展开/选中写引擎 setThinking（含视口内弹出与 Escape 关闭）`,
+    thinkOpen.think?.menuHidden === false
+      && thinkOpen.menu?.hidden === true
+      && (thinkOpen.think?.menuRows?.length || 0) === 6
+      && thinkOpen.think?.menuRows?.some(r => r.effort === 'low' && r.selected)
+      && thinkMenuFits
+      && afterThink.think?.menuHidden === true
+      && (engine.thinking && engine.thinking.effort) === 'max'
+      && (engine.thinkingSets.at(-1) || {}).effort === 'max',
+    { openRows: thinkOpen.think?.menuRows, thinkMenuFits, engineThinking: engine.thinking, menuHiddenAfter: afterThink.think?.menuHidden });
+  rec(`[${tag}] T3 显示值来自引擎回执（非本地自答）`,
+    afterThink.think?.level === 'max' && afterThink.think?.text === '思考 · 最高' && afterThink.hook?.think?.effort === 'max'
+      && (receiptLanded?.effort || '') === 'max',
+    { think: afterThink.think, hook: afterThink.hook?.think, receiptLanded });
 
   // ⑤ 真发一条消息：引擎在收到帧时记录的生效模型 + 思考档位
   await page.fill('#input', '胶囊批验证');
@@ -480,7 +513,7 @@ async function runViewport(browser, { name, width, height, scheme }) {
 
   const overlap = await page.evaluate(() => {
     const r = sel => { const el = document.querySelector(sel); if (!el) return null; const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
-    const parts = ['#composer-status-chip', '#composer-think-slider', '#composer-model-chip'].map(r).filter(Boolean);
+    const parts = ['#composer-status-chip', '#composer-think-chip', '#composer-model-chip'].map(r).filter(Boolean);
     const band = parts.length ? { l: Math.min(...parts.map(p => p.l)), t: Math.min(...parts.map(p => p.t)), r: Math.max(...parts.map(p => p.r)), b: Math.max(...parts.map(p => p.b)) } : null;
     const hit = (a, b) => !!a && !!b && a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
     return { band, inputHit: hit(band, r('#input')), sendHit: hit(band, r('#send-btn')), orbHit: hit(band, r('#voice-btn')) };
