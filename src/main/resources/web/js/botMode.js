@@ -1004,38 +1004,10 @@ export function syncBotPillBadges(sid = state.activeSessionId) {
 
 let botTopbarPillBound = false;
 
-function closeBotMoreMenu() {
-  const menu = document.getElementById('bot-topbar-more-menu');
-  if (menu) {
-    menu.hidden = true;
-    menu.classList.remove('open');
-  }
-  document.querySelectorAll('.bot-topbar-pill [data-bot-action="more"]').forEach((btn) => {
-    btn.setAttribute('aria-expanded', 'false');
-  });
-}
-
-export function toggleBotMoreMenu(anchorEl) {
-  const menu = document.getElementById('bot-topbar-more-menu');
-  if (!menu) return;
-  const opening = menu.hidden || !menu.classList.contains('open');
-  if (!opening) {
-    closeBotMoreMenu();
-    return;
-  }
-  if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
-    const rect = anchorEl.getBoundingClientRect();
-    menu.style.top = `${Math.round(rect.bottom + 8)}px`;
-    menu.style.right = `${Math.max(12, Math.round(window.innerWidth - rect.right))}px`;
-    menu.style.left = 'auto';
-  }
-  const canvasBtn = menu.querySelector('[data-bot-more="canvas"]');
-  if (canvasBtn) canvasBtn.hidden = document.body.classList.contains('mobile-layer');
-  menu.hidden = false;
-  menu.classList.add('open');
-  if (anchorEl) anchorEl.setAttribute('aria-expanded', 'true');
-}
-
+/**
+ * 顶栏右侧横排胶囊（最多 3 枚按钮：搜索 / 自动任务 / 后台智能体）。
+ * 已移除第 4 枚「更多（...）」按钮及弹出菜单，保持与四角悬浮圆钮高度严格一致。
+ */
 function initBotTopbarPill() {
   if (botTopbarPillBound) return;
   botTopbarPillBound = true;
@@ -1047,46 +1019,14 @@ function initBotTopbarPill() {
       e.stopPropagation();
       const action = btn.getAttribute('data-bot-action');
       if (action === 'search') {
-        closeBotMoreMenu();
         document.getElementById('search-btn')?.click();
       } else if (action === 'auto-tasks') {
-        closeBotMoreMenu();
         document.getElementById('reminder-btn')?.click();
       } else if (action === 'bg-agents') {
-        closeBotMoreMenu();
         document.getElementById('bgagent-indicator')?.click();
-      } else if (action === 'more') {
-        toggleBotMoreMenu(btn);
       }
     });
   }
-  const menu = document.getElementById('bot-topbar-more-menu');
-  if (menu) {
-    menu.addEventListener('click', (e) => {
-      const btn = e.target instanceof Element ? e.target.closest('[data-bot-more]') : null;
-      if (!btn) return;
-      e.stopPropagation();
-      const act = btn.getAttribute('data-bot-more');
-      closeBotMoreMenu();
-      if (act === 'profile') {
-        const bot = getBotBySessionId(state.activeSessionId);
-        if (bot) openBotProfileModal(bot);
-      } else if (act === 'memory') {
-        document.getElementById('memory-btn')?.click();
-      } else if (act === 'canvas') {
-        document.getElementById('canvas-toggle-btn')?.click();
-      } else if (act === 'voice') {
-        document.getElementById('voice-toggle-btn')?.click();
-      } else if (act === 'bypass') {
-        document.getElementById('bypass-toggle')?.click();
-      }
-    });
-  }
-  document.addEventListener('pointerdown', (e) => {
-    const t = e.target;
-    if (t instanceof Element && t.closest('#bot-topbar-more-menu, .bot-topbar-pill [data-bot-action="more"]')) return;
-    closeBotMoreMenu();
-  });
   window.addEventListener('nf:bg-agents-updated', () => syncBotPillBadges());
 }
 
@@ -1111,11 +1051,16 @@ export function syncMainSessionChrome() {
   }
   state.activeBotId = (isSpecial && kind === 'bot' && botMatch?.id) ? botMatch.id : null;
 
+  const isBotSession = isSpecial && kind === 'bot';
+  const headerEl = document.getElementById('header');
+  if (headerEl) {
+    headerEl.classList.toggle('bot-frameless-header', isBotSession);
+  }
+
   const pillEl = document.getElementById('bot-topbar-pill');
   if (pillEl) {
-    pillEl.hidden = !(isSpecial && kind === 'bot');
+    pillEl.hidden = !isBotSession;
   }
-  closeBotMoreMenu();
   syncBotPillBadges(state.activeSessionId);
 
   uiBridge.setMobileChromeTaskHidden?.(kind === 'temp');
@@ -1124,13 +1069,13 @@ export function syncMainSessionChrome() {
   const agentAvatarBtn = document.getElementById('agent-avatar-btn');
   if (avatarEl) {
     avatarEl.replaceChildren();
-    if (kind === 'bot') {
-      avatarEl.appendChild(renderBotAvatarNode(botMatch, 24));
+    if (isBotSession) {
+      avatarEl.appendChild(renderBotAvatarNode(botMatch, 40));
       avatarEl.hidden = false;
       avatarEl.title = 'Bot 资料与 Soul';
       avatarEl.onclick = () => { if (botMatch) openBotProfileModal(botMatch); };
       if (agentAvatarBtn) agentAvatarBtn.style.display = 'none';
-    } else if (kind === 'temp') {
+    } else if (isSpecial && kind === 'temp') {
       avatarEl.appendChild(renderTempSessionIcon(20));
       avatarEl.hidden = false;
       avatarEl.title = '临时会话（不保留长期编排上下文）';
@@ -1144,9 +1089,18 @@ export function syncMainSessionChrome() {
   }
 
   const sessionNameEl = document.getElementById('session-name');
-  if (sessionNameEl && isSpecial) {
-    sessionNameEl.textContent = (botMatch?.name || active?.name || '新对话');
-    sessionNameEl.style.display = '';
+  if (sessionNameEl) {
+    if (isSpecial) {
+      sessionNameEl.textContent = (botMatch?.name || active?.name || '新对话');
+      sessionNameEl.style.display = '';
+    }
+    if (isBotSession && botMatch) {
+      sessionNameEl.title = 'Bot 资料与 Soul';
+      sessionNameEl.onclick = () => openBotProfileModal(botMatch);
+    } else {
+      sessionNameEl.title = '';
+      sessionNameEl.onclick = null;
+    }
   }
 
   const nextSid = state.activeSessionId || null;

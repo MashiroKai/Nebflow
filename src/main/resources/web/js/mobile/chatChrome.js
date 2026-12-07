@@ -275,9 +275,10 @@ export function activateChatChrome() {
     popPage();
   });
 
+  // 手机端右侧横排悬浮胶囊：最多 3 枚按钮（① 搜索 ② 自动任务 ③ 后台智能体），高度 48px 与左侧返回圆钮严格对齐
   const botMobilePill = document.createElement('div');
   botMobilePill.id = 'bot-mobile-topbar-pill';
-  botMobilePill.className = 'bot-topbar-pill bot-mobile-topbar-pill g2-fab-pill';
+  botMobilePill.className = 'bot-topbar-pill bot-mobile-topbar-pill';
   botMobilePill.setAttribute('role', 'toolbar');
   botMobilePill.setAttribute('aria-label', 'Bot Actions');
   botMobilePill.innerHTML = [
@@ -290,9 +291,6 @@ export function activateChatChrome() {
     '<button type="button" class="bot-pill-btn" data-bot-action="bg-agents" title="后台智能体" aria-label="后台智能体">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><circle cx="9.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><path d="M2 13h2M20 13h2"/></svg>',
     '  <span class="bot-pill-badge" hidden>0</span>',
-    '</button>',
-    '<button type="button" class="bot-pill-btn" data-bot-action="more" title="更多" aria-label="更多" aria-haspopup="true" aria-expanded="false">',
-    '  <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/></svg>',
     '</button>'
   ].join('');
   botMobilePill.addEventListener('click', (e) => {
@@ -310,8 +308,6 @@ export function activateChatChrome() {
     } else if (action === 'bg-agents') {
       logEvent('chrome-click', { face: 'background' });
       pushPage('background');
-    } else if (action === 'more') {
-      void import('../botMode.js').then((m) => m.toggleBotMoreMenu(btn));
     }
   });
 

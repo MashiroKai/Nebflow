@@ -1402,19 +1402,30 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
   color: var(--color-primary);
 }
 
-/* ── Bot Topbar Capsule Pill (Desktop & Mobile) ─────────────────────────── */
+/* ── Bot Topbar Capsule Pill (Desktop & Mobile) ───────────────────────────
+ * 设计规范：
+ *   1. 横排胶囊按钮组最多 3 枚按钮（① 搜索 ② 自动任务 ③ 后台智能体），禁止第 4 枚「更多」按钮。
+ *   2. 尺寸与四角悬浮按钮严格对齐：桌面端高度 40px（--cv-size-circle），手机端高度 48px（--band-d）。
+ *   3. 圆角（--ds-radius-pill / 999px）与清透毛玻璃材质（--nf-glass-input-bg /
+ *      --nf-glass-input-filter / 1px solid var(--glass-border) / var(--btn-shadow)）
+ *      由 css/glass.css .g2-fab 共享块统一供给。
+ * ─────────────────────────────────────────────────────────────────────────── */
 .bot-topbar-pill {
   --bot-pill-plus-fg: var(--color-bg, #ffffff);
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 2px;
-  padding: 3px 6px;
+  height: var(--cv-size-circle, 40px);
+  padding: 0 5px;
   border-radius: var(--ds-radius-pill);
-  background: color-mix(in srgb, var(--color-surface, #ffffff) 88%, transparent);
-  border: 1px solid var(--ds-control-border, color-mix(in srgb, var(--color-text) 10%, transparent));
-  box-shadow: 0 2px 12px color-mix(in srgb, var(--color-text) 8%, transparent);
-  backdrop-filter: blur(18px) saturate(1.4);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-sizing: border-box;
+  overflow: visible;
+}
+
+/* 硬性布局约束：横排胶囊按钮组最多支持 3 枚按钮 */
+.bot-topbar-pill .bot-pill-btn:nth-child(n+4) {
+  display: none !important;
 }
 
 .bot-topbar-pill[hidden],
@@ -1428,15 +1439,21 @@ body.mobile-layer .mh-chrome-btn[hidden] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: none;
   border-radius: var(--ds-radius-pill);
   background: transparent;
   color: var(--color-text);
   cursor: pointer;
+  overflow: visible;
   transition: background-color 0.16s ease, transform 0.12s ease;
+}
+
+.bot-pill-btn svg {
+  width: var(--cv-icon, 18px);
+  height: var(--cv-icon, 18px);
 }
 
 .bot-pill-btn:hover,
@@ -1451,17 +1468,17 @@ body.mobile-layer .mh-chrome-btn[hidden] {
 
 .bot-pill-badge {
   position: absolute;
-  top: 1px;
-  right: 1px;
-  min-width: 15px;
-  height: 15px;
+  top: -2px;
+  right: -2px;
+  min-width: 16px;
+  height: 16px;
   padding: 0 4px;
   border-radius: var(--ds-radius-pill);
   background: var(--ds-accent, var(--color-primary));
   color: var(--color-on-primary, #ffffff);
   font-size: 10px;
   font-weight: 700;
-  line-height: 15px;
+  line-height: 16px;
   text-align: center;
   pointer-events: none;
 }
@@ -1470,21 +1487,27 @@ body.mobile-layer .mh-chrome-btn[hidden] {
   display: none !important;
 }
 
+/* 手机端右侧 3 钮悬浮胶囊：高度 48px（--band-d）与左侧返回圆钮严格对齐 */
 .bot-mobile-topbar-pill {
   position: absolute;
   right: var(--mchrome-top, 16px);
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
-  height: 40px;
-  padding: 0 4px;
-  gap: 1px;
+  height: var(--band-d, 48px);
+  padding: 0 6px;
+  gap: 2px;
   pointer-events: auto;
 }
 
 .bot-mobile-topbar-pill .bot-pill-btn {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   min-width: 0;
   min-height: 0;
+}
+
+.bot-mobile-topbar-pill .bot-pill-btn svg {
+  width: var(--band-icon, 20px);
+  height: var(--band-icon, 20px);
 }
 
 .bot-conv-sub-row {
@@ -1498,7 +1521,87 @@ body.mobile-layer .mh-chrome-btn[hidden] {
   flex: 1 1 auto;
 }
 
-/* Bot session desktop header: replace scattered right buttons with unified pill */
+/* Bot session desktop header: sync with mobile "center avatar+name + left/right floating glass controls" */
+body:not(.mobile-layer) #header.bot-frameless-header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+  gap: 12px;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  pointer-events: none;
+}
+
+body:not(.mobile-layer) #header.bot-frameless-header .header-left {
+  justify-self: start;
+  pointer-events: auto;
+}
+
+body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
+  width: var(--cv-size-circle, 40px);
+  height: var(--cv-size-circle, 40px);
+  padding: 0;
+  margin-right: 0;
+  border-radius: var(--ds-radius-pill);
+  color: var(--color-text);
+}
+
+body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle svg {
+  width: var(--cv-icon, 18px);
+  height: var(--cv-icon, 18px);
+}
+
+body:not(.mobile-layer) #header.bot-frameless-header .header-center {
+  position: static;
+  left: auto;
+  transform: none;
+  max-width: none;
+  overflow: visible;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+body:not(.mobile-layer) #header.bot-frameless-header .bot-header-avatar {
+  width: var(--cv-size-circle, 40px);
+  height: var(--cv-size-circle, 40px);
+  margin-right: 0;
+  box-shadow: var(--btn-shadow);
+  pointer-events: auto;
+}
+
+body:not(.mobile-layer) #header.bot-frameless-header .bot-header-avatar svg,
+body:not(.mobile-layer) #header.bot-frameless-header .bot-header-avatar img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+body:not(.mobile-layer) #header.bot-frameless-header #session-name {
+  padding: var(--ds-space-1) 14px;
+  border-radius: var(--ds-radius-pill);
+  font-size: var(--ds-fs-hint, 12px);
+  font-weight: 600;
+  line-height: 1.2;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+body:not(.mobile-layer) #header.bot-frameless-header .header-right {
+  justify-self: end;
+  margin-left: 0;
+  pointer-events: auto;
+}
+
 #main[data-session-kind="bot"] #header .header-right > #search-btn,
 #main[data-session-kind="bot"] #header .header-right > #bypass-dropdown,
 #main[data-session-kind="bot"] #header .header-right > #voice-toggle-btn,
@@ -1506,16 +1609,6 @@ body.mobile-layer .mh-chrome-btn[hidden] {
 #main[data-session-kind="bot"] #header .header-right > #bg-indicator,
 #main[data-session-kind="bot"] #header .header-right > #bgagent-indicator,
 #main[data-session-kind="bot"] #header .header-right > #canvas-toggle-btn {
-  display: none !important;
-}
-
-.bot-topbar-more-menu {
-  position: fixed;
-  z-index: 420;
-  min-width: 168px;
-}
-
-.bot-topbar-more-menu[hidden] {
   display: none !important;
 }
 

@@ -7,6 +7,7 @@ const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 const web = join(rootDir, 'src', 'main', 'resources', 'web');
 const evidenceDir = join(rootDir, '..', '..', 'tmp', 'bot-topbar-pill-and-status-20261207', 'evidence');
 mkdirSync(evidenceDir, { recursive: true });
+test.use({ deviceScaleFactor: 1 });
 
 const mime = {
   '.html': 'text/html; charset=utf-8',
@@ -348,11 +349,55 @@ test('Desktop: Bot topbar pill, strict bot isolation, temp session unchanged, an
   const scenario = createScenario();
   const { getWs } = await boot(page, { mobile: false, theme: 'light', scenario });
 
-  // 1. Desktop Bot topbar pill visible & badge = 2
+  // 1. Desktop Bot topbar pill visible, max 3 buttons (no more button), 40px height aligned with left 40px FAB, centered avatar+name
   const pill = page.locator('#bot-topbar-pill');
   await expect(pill).toBeVisible();
+  await expect(pill.locator('.bot-pill-btn')).toHaveCount(3);
+  await expect(pill.locator('[data-bot-action="more"]')).toHaveCount(0);
+  await expect(page.locator('#bot-topbar-more-menu')).toHaveCount(0);
   await expect(pill.locator('[data-bot-action="bg-agents"] .bot-pill-badge')).toHaveText('2');
+
+  const desktopGeom = await page.evaluate(() => {
+    const header = document.getElementById('header');
+    const leftBtn = document.getElementById('sidebar-toggle');
+    const centerEl = header?.querySelector('.header-center');
+    const avatarEl = document.getElementById('bot-header-avatar');
+    const pillEl = document.getElementById('bot-topbar-pill');
+    const hBox = header.getBoundingClientRect();
+    const lBox = leftBtn.getBoundingClientRect();
+    const cBox = centerEl.getBoundingClientRect();
+    const aBox = avatarEl.getBoundingClientRect();
+    const pBox = pillEl.getBoundingClientRect();
+    const cs = getComputedStyle(pillEl);
+    const lcs = getComputedStyle(leftBtn);
+    return {
+      pillH: Math.round(pBox.height),
+      leftH: Math.round(lBox.height),
+      leftW: Math.round(lBox.width),
+      pillRadius: cs.borderRadius,
+      pillBackdrop: cs.backdropFilter || cs.webkitBackdropFilter,
+      leftBackdrop: lcs.backdropFilter || lcs.webkitBackdropFilter,
+      avatarCenterOffset: Math.abs((aBox.left + aBox.width / 2) - (hBox.left + hBox.width / 2)),
+      leftClearOfCenter: lBox.right < cBox.left,
+      centerClearOfPill: cBox.right < pBox.left,
+    };
+  });
+  expect(desktopGeom.pillH).toBe(40);
+  expect(desktopGeom.leftH).toBe(40);
+  expect(desktopGeom.leftW).toBe(40);
+  expect(desktopGeom.pillRadius).toBe('999px');
+  expect(desktopGeom.pillBackdrop).toContain('blur(24px)');
+  expect(desktopGeom.leftBackdrop).toContain('blur(24px)');
+  expect(desktopGeom.avatarCenterOffset).toBeLessThanOrEqual(4);
+  expect(desktopGeom.leftClearOfCenter).toBe(true);
+  expect(desktopGeom.centerClearOfPill).toBe(true);
+
   await page.screenshot({ path: join(evidenceDir, '01-desktop-bot-topbar-pill.png') });
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: join(evidenceDir, '01b-desktop-bot-topbar-pill-dark.png') });
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+  await page.waitForTimeout(80);
 
   // 2. Message list shows live status: Bot A = 工作中 · 后台 2 个, Bot B = 后台 2 个在跑
   await page.locator('#messages-btn').click();
@@ -417,13 +462,47 @@ test('Mobile: Bot topbar pill, isolation, temp session unchanged, and live messa
   await expect(botBRow.locator('.bot-conv-status')).toContainText('后台 2 个在跑');
   await page.screenshot({ path: join(evidenceDir, '07-mobile-message-list-status.png') });
 
-  // 2. Open Bot A chat -> Mobile Bot topbar pill visible
+  // 2. Open Bot A chat -> Mobile Bot topbar pill visible, 3 buttons only, 48px height aligned with back FAB, no overlap
   await botARow.click();
   const mobilePill = page.locator('#bot-mobile-topbar-pill');
   await expect(mobilePill).toBeVisible();
+  await expect(mobilePill.locator('.bot-pill-btn')).toHaveCount(3);
+  await expect(mobilePill.locator('[data-bot-action="more"]')).toHaveCount(0);
   await expect(mobilePill.locator('[data-bot-action="bg-agents"] .bot-pill-badge')).toHaveText('2');
   await expect(page.locator('.mh-chrome-btn[data-chrome="search"]')).toBeHidden();
+
+  const mobileGeom = await page.evaluate(() => {
+    const backBtn = document.getElementById('bot-mobile-return-btn');
+    const idHead = document.querySelector('.mh-idhead');
+    const pillEl = document.getElementById('bot-mobile-topbar-pill');
+    const bBox = backBtn.getBoundingClientRect();
+    const aBox = (idHead?.querySelector('.bot-header-avatar') || idHead).getBoundingClientRect();
+    const pBox = pillEl.getBoundingClientRect();
+    const cs = getComputedStyle(pillEl);
+    return {
+      pillH: Math.round(pBox.height),
+      backH: Math.round(bBox.height),
+      backW: Math.round(bBox.width),
+      pillRadius: cs.borderRadius,
+      pillBackdrop: cs.backdropFilter || cs.webkitBackdropFilter,
+      backClearOfAvatar: bBox.right < aBox.left,
+      avatarClearOfPill: aBox.right < pBox.left,
+    };
+  });
+  expect(mobileGeom.pillH).toBe(48);
+  expect(mobileGeom.backH).toBe(48);
+  expect(mobileGeom.backW).toBe(48);
+  expect(mobileGeom.pillRadius).toBe('999px');
+  expect(mobileGeom.pillBackdrop).toContain('blur(24px)');
+  expect(mobileGeom.backClearOfAvatar).toBe(true);
+  expect(mobileGeom.avatarClearOfPill).toBe(true);
+
   await page.screenshot({ path: join(evidenceDir, '08-mobile-bot-topbar-pill.png') });
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: join(evidenceDir, '08b-mobile-bot-topbar-pill-dark.png') });
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+  await page.waitForTimeout(80);
 
   // 3. Mobile Auto Tasks page -> isolated to Bot A
   await mobilePill.locator('[data-bot-action="auto-tasks"]').click();

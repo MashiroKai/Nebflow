@@ -183,6 +183,7 @@ body.mobile-layer .mf-stack-view,
 body.mobile-layer .mf-deck-card,
 body.mobile-layer .mh-search-bar:not(.g2-fab),
 body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name),
+body:not(.mobile-layer) #header.bot-frameless-header #session-name,
 #delete-box.confirm-neutral #delete-confirm,
 #search-date-popover,
 .cal-pill-listbox,
@@ -697,11 +698,14 @@ html[data-theme="light"] {
 :is(.ask-fab, .ask-fab-base),
 #deck-fab,
 #canvas-head-close,
-.g2-fab {
+.g2-fab,
+.bot-topbar-pill,
+body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
   background: var(--nf-glass-input-bg);
   -webkit-backdrop-filter: var(--nf-glass-input-filter);
   backdrop-filter: var(--nf-glass-input-filter);
   border: 1px solid var(--glass-border);
+  box-shadow: var(--btn-shadow);
 }
 #deck-fab {
 }
@@ -719,7 +723,8 @@ html[data-theme="light"] {
   :is(.ask-fab, .ask-fab-base):hover,
   #deck-fab:hover,
   #canvas-head-close:hover,
-  .g2-fab:hover {
+  .g2-fab:hover,
+  body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle:hover {
     background: var(--cv-hover-bg, var(--glass-control-bg-hover));
     transform: scale(var(--cv-hover-scale, 1.05));
   }
@@ -738,7 +743,8 @@ html[data-theme="light"] {
 :is(.ask-fab, .ask-fab-base):active,
 #deck-fab:active,
 #canvas-head-close:active,
-.g2-fab:active {
+.g2-fab:active,
+body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle:active {
   transform: scale(var(--cv-active-scale, 0.96));
 }
 
