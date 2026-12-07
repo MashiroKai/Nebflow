@@ -519,9 +519,11 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .bot-conv-name {
+  flex: 0 1 auto;
   min-width: 0;
   font-size: 13.5px;
   font-weight: 600;
@@ -531,15 +533,8 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
   white-space: nowrap;
 }
 
-.bot-conv-badge {
-  flex-shrink: 0;
-  font-size: 11px;
-  font-weight: 500;
-  padding: 1px 6px;
-  border-radius: var(--ds-radius-pill);
-  background: color-mix(in srgb, var(--ds-accent) 14%, transparent);
-  color: var(--ds-accent);
-}
+/* .bot-conv-badge 与消息列表「群/设备」标识共用 .fm-group-tag 单源（css/friends.css），
+   此处不再另写背景/字色/字号/圆角覆写。 */
 
 .bot-conv-time {
   margin-left: auto;
@@ -1503,18 +1498,8 @@ body.mobile-layer .mh-chrome-btn[hidden] {
 
 .bot-pill-badge {
   position: absolute;
-  top: -2px;
-  right: -2px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: var(--ds-radius-pill);
-  background: var(--ds-accent, var(--color-primary));
-  color: var(--color-on-primary, #ffffff);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 16px;
-  text-align: center;
+  top: -3px;
+  right: -3px;
   pointer-events: none;
 }
 
@@ -1543,17 +1528,6 @@ body.mobile-layer .mh-chrome-btn[hidden] {
 .bot-mobile-topbar-pill .bot-pill-btn svg {
   width: var(--band-icon, 20px);
   height: var(--band-icon, 20px);
-}
-
-.bot-conv-sub-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.bot-conv-sub-row .bot-conv-sub {
-  flex: 1 1 auto;
 }
 
 /* Bot session desktop header: sync with mobile "center avatar+name + left/right floating glass controls" */
@@ -1651,33 +1625,35 @@ body:not(.mobile-layer) #header.bot-frameless-header .header-right {
 .bot-conv-status {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-  max-width: 160px;
-  padding: 1px 7px;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 148px;
+  padding: var(--ds-space-half) var(--ds-space-1h);
   border-radius: var(--ds-radius-pill);
-  background: color-mix(in srgb, var(--color-primary, #10b981) 12%, transparent);
-  color: var(--color-primary, #10b981);
-  font-size: 11px;
+  border: 1px solid color-mix(in srgb, var(--st-primary) 20%, transparent);
+  background: color-mix(in srgb, var(--st-primary) 6%, transparent);
+  color: color-mix(in srgb, var(--st-primary) 82%, var(--st-text));
+  font-size: var(--ds-fs-meta);
   font-weight: 500;
-  line-height: 16px;
+  line-height: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .bot-conv-status.is-working {
-  background: color-mix(in srgb, var(--ds-success, #10b981) 14%, transparent);
-  color: var(--ds-success, #10b981);
+  border-color: color-mix(in srgb, var(--st-primary) 26%, transparent);
+  background: color-mix(in srgb, var(--st-primary) 8%, transparent);
 }
 
 .bot-status-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--st-primary);
   flex-shrink: 0;
-  animation: botStatusPulse 1.5s ease-in-out infinite;
+  animation: botStatusPulse 1.6s ease-in-out infinite;
 }
 
 .bot-status-text {

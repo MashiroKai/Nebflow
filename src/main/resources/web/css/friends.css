@@ -9,19 +9,7 @@
   position: absolute;
   top: -3px;
   right: -3px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 var(--ds-space-1h);
-  border-radius: var(--ds-radius-pill);
-  background: var(--color-primary);
-  color: #fff;
-  font-size: var(--ds-fs-meta);
-  font-weight: 600;
-  line-height: 18px;
-  text-align: center;
   pointer-events: none;
-  font-variant-numeric: tabular-nums;
-  box-sizing: border-box;
 }
 
 /* ── 条目字号放大批（作者 2026-10-31 12:50 令：联系人/消息列表条目内容
@@ -155,18 +143,6 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
 
 .fm-row-badge {
   flex-shrink: 0;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 var(--ds-space-1);
-  border-radius: var(--ds-radius-pill);
-  background: var(--color-primary);
-  color: #fff;
-  font-size: var(--ds-fs-meta);
-  font-weight: 600;
-  line-height: 16px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  box-sizing: border-box;
 }
 
 .fm-status-text {

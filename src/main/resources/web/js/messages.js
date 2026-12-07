@@ -941,12 +941,7 @@ function botSessionRow(s) {
   const main = el('div', 'bot-conv-main');
   const top = el('div', 'bot-conv-top');
   top.appendChild(el('span', 'bot-conv-name', (botMatch && botMatch.name) || s.name || '新对话'));
-  top.appendChild(el('span', 'bot-conv-badge', s.sessionKind === 'bot' ? 'Bot' : '临时会话'));
-  const ts = s.lastMessageAt || s.updatedAt || s.createdAt;
-  if (ts) top.appendChild(el('span', 'fm-conv-time bot-conv-time', fmtTime(ts)));
-  main.appendChild(top);
-  const bottom = el('div', 'fm-conv-bottom bot-conv-bottom');
-  const subRow = el('div', 'bot-conv-sub-row');
+  top.appendChild(el('span', 'fm-group-tag bot-conv-badge', s.sessionKind === 'bot' ? 'Bot' : '临时会话'));
   if (isWorking || bgRunning > 0) {
     const statusChip = el('span', `bot-conv-status${isWorking ? ' is-working' : ''}`);
     if (isWorking) statusChip.appendChild(el('span', 'bot-status-dot'));
@@ -954,10 +949,13 @@ function botSessionRow(s) {
       ? `工作中 · 后台 ${bgRunning} 个`
       : (isWorking ? '工作中' : `后台 ${bgRunning} 个在跑`);
     statusChip.appendChild(el('span', 'bot-status-text', label));
-    subRow.appendChild(statusChip);
+    top.appendChild(statusChip);
   }
-  subRow.appendChild(el('div', 'bot-conv-sub', normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'))));
-  bottom.appendChild(subRow);
+  const ts = s.lastMessageAt || s.updatedAt || s.createdAt;
+  if (ts) top.appendChild(el('span', 'fm-conv-time bot-conv-time', fmtTime(ts)));
+  main.appendChild(top);
+  const bottom = el('div', 'fm-conv-bottom bot-conv-bottom');
+  bottom.appendChild(el('div', 'bot-conv-sub', normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'))));
   const unread = getBotSessionUnreadCount(s.id);
   if (unread > 0) {
     const b = el('span', 'fm-row-badge', unread > 99 ? '99+' : String(unread));
