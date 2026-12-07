@@ -31,7 +31,8 @@ class AgentDefCategoryBackdoorSpec extends CatsEffectSuite:
     "Nebula" -> AgentCore.RootOrchestrationTools,
     "project-dispatcher" -> AgentCore.DispatcherFixedTools,
     "nebflow" -> AgentCore.NebflowFixedTools,
-    "subagent" -> AgentCore.SubagentFixedTools
+    "subagent" -> AgentCore.SubagentFixedTools,
+    "subagent-worker" -> AgentCore.SubagentWorkerFixedTools
     // E5 batch 2026-10-01: the fifth registry entry (the memory-consolidation agent
     // name -> KernelFixedTools) was removed together with the name itself. That agent
     // retired on 2026-09-25 (govmemory batch); the dangling member it left inside

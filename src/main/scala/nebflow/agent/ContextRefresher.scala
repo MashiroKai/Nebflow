@@ -473,7 +473,9 @@ object ContextRefresher:
       // （NodeEngine 写入 pluginMcpServers/pluginTools，不落 agent.json）——
       // 每 turn 热重载不得冲掉（flowContract 同款保活先例）。
       pluginMcpServers = if running.pluginMcpServers.nonEmpty then running.pluginMcpServers else fresh.pluginMcpServers,
-      pluginTools = if running.pluginTools.nonEmpty then running.pluginTools else fresh.pluginTools
+      pluginTools = if running.pluginTools.nonEmpty then running.pluginTools else fresh.pluginTools,
+      parentAllowedTools = running.parentAllowedTools.orElse(fresh.parentAllowedTools),
+      maxTurns = running.maxTurns.orElse(fresh.maxTurns)
     )
 
   def refreshTurn(

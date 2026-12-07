@@ -834,6 +834,13 @@ object AgentCore:
   val SubagentFixedTools: Set[String] = Set("Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash")
 
   /**
+   * Fixed writable worker face for `SubagentTool(mode = "worker")`.
+   * Opens BaseTools (including Edit/Write/Bash) + WebSearch + WebFetch;
+   * still strips Subagent (no recursion), AskUserQuestion/AskHost, and Delegate/Mail/orchestration.
+   */
+  val SubagentWorkerFixedTools: Set[String] = BaseTools + "WebSearch" + "WebFetch"
+
+  /**
    * 通用模版固定工具集（§C.1/§C.5）：沿革「恰七件 = BaseTools 六件 + AskUserQuestion」；
    * bash overhaul T1（2026-11-04）BaseTools 变七件 ⇒ 本面若仍在册即八件（其授权面早已
    * 由 `NebflowFixedTools` 单点收口——general/kernel 合并为 nebflow，本常量本体已删，
@@ -929,6 +936,8 @@ object AgentCore:
           case "nebflow" => AgentCore.NebflowFixedTools
           // SubagentTool target: fixed six-tool reconnaissance face, including Bash.
           case "subagent" => AgentCore.SubagentFixedTools
+          // SubagentTool mode="worker" target: fixed eight-tool writable face (BaseTools + WebSearch + WebFetch).
+          case "subagent-worker" => AgentCore.SubagentWorkerFixedTools
           // E5 batch 2026-10-01: the former fifth member's by-name branch is deleted
           // together with that name -- the agent retired on 2026-09-25 (`aa371d68f`)
           // and its name constant in AgentDef went with it in this batch, so the
