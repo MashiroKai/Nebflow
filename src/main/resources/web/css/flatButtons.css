@@ -281,3 +281,70 @@
     transition-duration: 0.01s;
   }
 }
+
+/* ── ⑧ 联系人社交操作纯扁平胶囊组（加载于 sapphire.css 之后，零阴影零边框）────
+   主行动胶囊（同意 / 发消息）：Stand 常用蓝宝石色 rgb(var(--sapphire)) + 白字；
+   次级胶囊（拒绝 / 取消拉黑）：柔和浅灰/深灰实底 + 深浅自适应文字。 */
+:is(button.fm-req-accept, button.fm-msg-btn) {
+  border: none;
+  box-shadow: none;
+  border-radius: var(--ds-radius-pill);
+  background: rgb(var(--sapphire));
+  color: #fff;
+  cursor: pointer;
+  transition: filter var(--btn-dur-state) ease,
+              transform var(--btn-dur-state) ease,
+              opacity var(--btn-dur-state) ease;
+}
+@media (hover: hover) {
+  :is(button.fm-req-accept, button.fm-msg-btn):hover {
+    filter: brightness(0.92);
+    color: #fff;
+  }
+}
+:is(button.fm-req-accept, button.fm-msg-btn):active {
+  filter: brightness(0.86);
+  transform: scale(var(--btn-press-scale));
+}
+:is(button.fm-req-accept, button.fm-msg-btn):is(:disabled, [aria-disabled="true"]) {
+  opacity: var(--btn-disabled-opacity);
+  cursor: not-allowed;
+  filter: none;
+  transform: none;
+}
+
+:is(button.fm-req-decline, button.fm-unblock-btn) {
+  border: none;
+  box-shadow: none;
+  border-radius: var(--ds-radius-pill);
+  background: color-mix(in srgb, var(--color-text, #000) 8%, transparent);
+  color: var(--color-text, #000);
+  cursor: pointer;
+  transition: background-color var(--btn-dur-state) ease,
+              transform var(--btn-dur-state) ease,
+              opacity var(--btn-dur-state) ease;
+}
+@media (prefers-color-scheme: dark) {
+  :is(button.fm-req-decline, button.fm-unblock-btn) {
+    background: color-mix(in srgb, var(--color-text, #fff) 14%, transparent);
+  }
+}
+@media (hover: hover) {
+  :is(button.fm-req-decline, button.fm-unblock-btn):hover {
+    background: color-mix(in srgb, var(--color-text, #000) 14%, transparent);
+    color: var(--color-text, #000);
+  }
+}
+:is(button.fm-req-decline, button.fm-unblock-btn):active {
+  background: color-mix(in srgb, var(--color-text, #000) 18%, transparent);
+  transform: scale(var(--btn-press-scale));
+}
+:is(button.fm-req-decline, button.fm-unblock-btn):is(:disabled, [aria-disabled="true"]) {
+  opacity: var(--btn-disabled-opacity);
+  cursor: not-allowed;
+  transform: none;
+}
+:is(button.fm-req-decline, button.fm-unblock-btn):focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: 2px;
+}

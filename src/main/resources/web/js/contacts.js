@@ -1105,7 +1105,7 @@ function buildResultCard() {
   if (rs === 'already_friends') {
     // 已好友 → 状态「已是好友」+「发消息」（复用好友行同款 openChatWithFriend 链路）
     foot.appendChild(el('span', 'fm-status-text', t('contacts.alreadyFriends')));
-    const msgBtn = el('button', 'glass-control fm-msg-btn', t('contacts.sendMessage'));
+    const msgBtn = el('button', 'fm-msg-btn', t('contacts.sendMessage'));
     msgBtn.addEventListener('click', () => {
       const fr = friends.find(f => f.userId === r.userId)
         || { userId: r.userId, neblinkId: username, name: r.displayName, avatarUrl: r.avatar };
@@ -1129,7 +1129,7 @@ function buildResultCard() {
     const rq = incoming.find(x => x.from?.userId === r.userId && (x.status || 'pending') === 'pending');
     if (!rq) { refresh(); return card; }
     foot.appendChild(el('span', 'fm-status-text', t('contacts.respondRequest')));
-    const accept = el('button', 'glass-control fm-req-accept', t('contacts.accept'));
+    const accept = el('button', 'fm-req-accept', t('contacts.accept'));
     accept.addEventListener('click', async () => {
       accept.disabled = true;
       try { await api.acceptFriendRequest(rq.requestId); } catch { /* keep */ }
@@ -1153,7 +1153,7 @@ function buildResultCard() {
   if (rs === 'blocked_by_me') {
     // 我拉黑对方（调用者私有信息可安全显示）→ 禁用添加 + 「取消拉黑」入口
     foot.appendChild(el('span', 'fm-status-text fm-blocked-tag', t('contacts.blocked')));
-    const ub = el('button', 'glass-control fm-unblock-btn', t('contacts.unblock'));
+    const ub = el('button', 'fm-unblock-btn', t('contacts.unblock'));
     ub.addEventListener('click', async () => {
       ub.disabled = true;
       try {
@@ -1254,7 +1254,7 @@ function buildResultCard() {
     setTimeout(() => input.focus(), 0);
     return card;
   }
-  const addBtn = el('button', 'glass-control fm-add-btn', t('contacts.addFriend'));
+  const addBtn = el('button', 'fm-add-btn', t('contacts.addFriend'));
   addBtn.addEventListener('click', () => { verifyFor = username; render(); });
   foot.appendChild(addBtn);
   card.appendChild(foot);
@@ -1321,7 +1321,7 @@ function requestRow(rq, dir) {
     row.appendChild(el('span', 'fm-status-text', t('contacts.outgoingPending')));
     return row;
   }
-  const accept = el('button', 'glass-control fm-req-accept', t('contacts.accept'));
+  const accept = el('button', 'fm-req-accept', t('contacts.accept'));
   accept.addEventListener('click', async (e) => {
     e.stopPropagation();
     accept.disabled = true;
@@ -1380,7 +1380,7 @@ function buildGroupInvites() {
     meta.appendChild(el('div', 'fm-row-sub', t('contacts.groupInviteFrom', { name: String(inviterName) })));
     row.appendChild(meta);
     const btns = el('span', 'fm-req-btns');
-    const accept = el('button', 'glass-control fm-req-accept', t('contacts.accept'));
+    const accept = el('button', 'fm-req-accept', t('contacts.accept'));
     accept.addEventListener('click', async (e) => {
       e.stopPropagation();
       accept.disabled = true;
