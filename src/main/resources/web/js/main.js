@@ -184,6 +184,7 @@ import { applyLocaleToHtml } from './i18n.js';
 // M2 本地加速批：引擎侧文件失效广播 → 账本精确淘汰（v1 §6.1 事件失效腿）；
 // 历史页指纹账（v2 §3.1 ① 历史页行——对账基础，渲染语义候 Q18 裁）。
 import { nfCacheInvalidatePath, noteHistoryFingerprint } from './nfFileCache.js';
+import { getCachedSessionHistory, setCachedSessionHistory, prependCachedSessionHistory } from './chat/sessionHistoryCache.js';
 // #27 Project 标签页 + Flow Map 标签页（方向调整：均为 Canvas 标签页形态）
 import { registerCanvasPanelButton } from './canvas.js';
 import { openProjectsTab } from './projectTab.js';
@@ -2401,15 +2402,35 @@ onMessage('historyPage', (msg, view) => {
   if (handleFlowAgentHistory(msg)) return;
 
   const sid = msg.sessionId;
+  if (!view) {
+    // User switched away while getHistory was in flight: cache tail page for sid
+    // without touching the active session's DOM or hiding its loader.
+    if (sid && !msg.unchanged && Array.isArray(msg.messages)) {
+      const isTailPage = (msg.offset || 0) + msg.messages.length >= (msg.total || 0);
+      if (isTailPage || !getCachedSessionHistory(sid)) {
+        setCachedSessionHistory(sid, msg);
+      }
+    }
+    return;
+  }
   hideHistoryLoader();
-  if (!view) return;
+
+  if (msg.unchanged === true) {
+    view.pagination.pendingInitialLoad = false;
+    view.pagination.pendingReconcile = false;
+    view.pagination.loading = false;
+    return;
+  }
 
   // Use explicit flag instead of historyOffset === 0 to prevent double-clear.
-  const isInitialLoad = view.pagination.pendingInitialLoad;
+  const isInitialLoad = view.pagination.pendingInitialLoad || view.pagination.pendingReconcile;
   // perf 台账 #922（2026-10-26）：放闸只发生在初载腿与迟到/重复帧——补页腿的
   // `loading` 闸必须跨**异步挂载**保持 true（改前 = 帧到即无条件 loading=false，
   // 挂载窗内任何滚动事件都会打出同游标重复请求 ⇒ 同页双挂载 ⇒ 历史行成对重复）。
-  if (isInitialLoad) view.pagination.loading = false;
+  if (isInitialLoad) {
+    view.pagination.loading = false;
+    view.pagination.pendingReconcile = false;
+  }
   if (isInitialLoad) {
     // 重连折叠持久批（2026-10-20，续作 chain 69e5e2e1）：初载重放腿整体迁至
     // chat/historyReplay.js —— main.js 与 reconnect-collapse harness 同源驱动
@@ -2492,6 +2513,7 @@ onMessage('historyPage', (msg, view) => {
         chat.style.overflowAnchor = previousOverflowAnchor;
         view.pagination.offset = msg.offset;
         view.pagination.hasMore = msg.hasMore;
+        prependCachedSessionHistory(sid, fresh, msg.offset, msg.hasMore);
         if (!view.pagination.hasMore) showHistoryEnd();
         return true;
       },
@@ -5432,8 +5454,16 @@ onReconnect((isReconnect) => {
   if (sid) {
     const view = findViewBySessionId(sid);
     if (view) {
-      view.pagination.pendingInitialLoad = true;
-      sendWs({ type: 'getHistory', sessionId: sid, limit: 50, maxBytes: 2 * 1024 * 1024 });
+      const cached = getCachedSessionHistory(sid);
+      view.pagination.pendingInitialLoad = !cached;
+      view.pagination.pendingReconcile = !!cached;
+      sendWs({
+        type: 'getHistory',
+        sessionId: sid,
+        limit: 50,
+        maxBytes: 2 * 1024 * 1024,
+        ...(cached?.pageFingerprint ? { knownFingerprint: cached.pageFingerprint } : {}),
+      });
     }
     // Re-fetch explorer tree — the initial load may have been dropped
     // if WS wasn't open when nebflow-session-change fired.

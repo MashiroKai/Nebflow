@@ -34,6 +34,7 @@ import {
 import { isAskCertainlyClosed } from '../askPending.js';
 import { cleanupCardIframes } from '../cardRegistry.js';
 import { clearHistoryIndicators } from '../main/historyIndicators.js';
+import { setCachedSessionHistory } from './sessionHistoryCache.js';
 
 /**
  * Replay one `historyPage` frame as the INITIAL load of `view`: wipe the chat
@@ -48,7 +49,11 @@ import { clearHistoryIndicators } from '../main/historyIndicators.js';
  */
 export function replayHistoryPageInitialLoad(msg, view) {
   const sid = msg.sessionId;
+  if (sid && view.sessionId && sid !== view.sessionId) return;
   view.pagination.pendingInitialLoad = false;
+  if (!msg._fromCache && sid) {
+    setCachedSessionHistory(sid, msg);
+  }
 
   // ── 幂等重放签名 ─────────────────────────────────────────────────────
   // 输入集 = 这一帧重放会消费的**全部**状态：历史消息本体 + busy 态 + 两个
@@ -355,6 +360,11 @@ export function replayHistoryPageInitialLoad(msg, view) {
   // markdown/iframe layout settle.
   requestAnimationFrame(() => {
     const chat = view.dom.chat;
+    if (msg._fromCache && msg._atBottom === false && typeof msg._scrollTop === 'number') {
+      chat.scrollTop = msg._scrollTop;
+      view.stream.scrollSnapped = false;
+      return;
+    }
     if (shouldFollowBottom(view, chat)) {
       chat.scrollTop = chat.scrollHeight;
       view.stream.scrollSnapped = true;

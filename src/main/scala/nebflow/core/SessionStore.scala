@@ -341,7 +341,12 @@ class SessionStore(
   // silently evicted before its debounced flush lands. The flag clears in the
   // same modify that captures the value for the disk write.
   private val uiCacheState: Ref[IO, UiCacheState] =
-    Ref.unsafe[IO, UiCacheState](UiCacheState(0L, Map.empty, Set.empty))
+    Ref.unsafe[IO, UiCacheState](UiCacheState(0L, Map.empty, Set.empty, Map.empty))
+
+  // Per-session singleflight for cold .ui.json reads so concurrent getHistory
+  // requests for the same uncached session share one disk read + JSON decode.
+  private val inFlightUiLoads: Ref[IO, Map[String, cats.effect.Deferred[IO, Either[Throwable, List[UiMessage]]]]] =
+    Ref.unsafe[IO, Map[String, cats.effect.Deferred[IO, Either[Throwable, List[UiMessage]]]]](Map.empty)
 
   /**
    * One cached session's UI messages.
@@ -370,11 +375,15 @@ class SessionStore(
   private case class UiCacheState(
     tick: Long, // logical clock, bumped on every touch/put
     entries: Map[String, UiCacheEntry],
-    dirty: Set[String] // sessions whose cache diverged from disk (pinned against eviction)
+    dirty: Set[String], // sessions whose cache diverged from disk (pinned against eviction)
+    revisions: Map[String, Long] = Map.empty // monotonic per-session revision for downstream WS page cache
   ):
     def size: Int = entries.size
     def totalBytes: Long = entries.values.foldLeft(0L)(_ + _.bytes)
     def get(id: String): Option[List[UiMessage]] = entries.get(id).map(_.msgs)
+    def revisionOf(id: String): Long = revisions.getOrElse(id, 0L)
+    private def bumpRev(revs: Map[String, Long], id: String): Map[String, Long] =
+      revs.updated(id, revs.getOrElse(id, 0L) + 1L)
 
     /** Read-hit touch: bump the id's tick (LRU reorder). Missing id = no-op. */
     def touch(id: String): UiCacheState =
@@ -388,13 +397,15 @@ class SessionStore(
      * exactly as the old two-ref form left `dirtyUiSessions` untouched. A
      * missing id is a no-op, and the LRU order simply heals around the gap.
      */
-    def removeEntry(id: String): UiCacheState = copy(entries = entries - id)
+    def removeEntry(id: String): UiCacheState =
+      copy(entries = entries - id, revisions = bumpRev(revisions, id))
 
     /**
      * Remove entry AND dirty flag (deleteUiMessages — now one atomic step
      * instead of two separate ref updates). Missing id = no-op.
      */
-    def removeAll(id: String): UiCacheState = copy(entries = entries - id, dirty = dirty - id)
+    def removeAll(id: String): UiCacheState =
+      copy(entries = entries - id, dirty = dirty - id, revisions = bumpRev(revisions, id))
 
     /**
      * Insert + evict to within both gates, in ONE pure step (the caller runs
@@ -420,7 +431,8 @@ class SessionStore(
       val afterPut = copy(
         tick = nextTick,
         entries = entries.updated(id, entry),
-        dirty = if isDirty then dirty + id else dirty
+        dirty = if isDirty then dirty + id else dirty,
+        revisions = bumpRev(revisions, id)
       )
       val entryGate = afterPut.size > maxEntries
       val byteGate = afterPut.totalBytes > maxBytes
@@ -438,7 +450,7 @@ class SessionStore(
         while (count > maxEntries || bytes > maxBytes) && it.hasNext do
           val (eid, e) = it.next()
           evicted += eid
-          st = st.copy(entries = st.entries - eid)
+          st = st.copy(entries = st.entries - eid, revisions = bumpRev(st.revisions, eid))
           count -= 1
           bytes -= e.bytes
         val res = st
@@ -1954,6 +1966,10 @@ class SessionStore(
 
   private def uiFile(id: String): os.Path = sessionsDir / s"$id.ui.json"
 
+  /** Current monotonic cache revision for `sessionId` (0 if never cached/mutated). */
+  def uiCacheRevision(sessionId: String): IO[Long] =
+    uiCacheState.get.map(_.revisionOf(sessionId))
+
   private def loadUiMessages(id: String): IO[List[UiMessage]] =
     // Read-hit touch runs inside the same atomic modify (LRU reorder); a miss
     // leaves the order untouched.
@@ -1965,25 +1981,43 @@ class SessionStore(
       .flatMap {
         case Some(cached) => IO.pure(cached)
         case None =>
-          // db 接线收编（D-5 R1 病灶本体，实测 :1480 形）：旧形
-          // `decode.getOrElse(Nil)` ⇒ 坏档折空 → 回填缓存 → debounce 整档覆盖
-          // = 渲染史永久销毁。三态化：坏档先隔离（字节保全，坏≠无）；隔离后
-          // 若有 db 影子面（C8）⇒ 从影子恢复（销毁改判为可恢复）；无影子 ⇒
-          // 按缺席起步（旁档可查）。
-          IO.blocking {
-            val f = uiFile(id)
-            if !os.exists(f) then Right(Nil)
-            else
-              decode[List[UiMessage]](os.read(f)) match
-                case Right(msgs) => Right(msgs)
-                case Left(err) =>
-                  quarantineEvidence(f, s"ui-messages $id", s"decode: ${err.getMessage}")
-                  Left(()) // Corrupt（已隔离）：走影子恢复腿
-          }.flatMap {
-            case Right(msgs) => IO.pure(msgs)
-            case Left(_) => uiShadow(id)
-          }.flatTap(msgs => updateUiCache(id, msgs, dirty = false))
+          cats.effect.Deferred[IO, Either[Throwable, List[UiMessage]]].flatMap { fresh =>
+            inFlightUiLoads
+              .modify { m =>
+                m.get(id) match
+                  case Some(existing) => (m, Left(existing))
+                  case None => (m.updated(id, fresh), Right(fresh))
+              }
+              .flatMap {
+                case Left(existing) => existing.get.rethrow
+                case Right(leader) =>
+                  loadUiMessagesFromDisk(id).attempt
+                    .flatTap(res => leader.complete(res).void)
+                    .guarantee(inFlightUiLoads.update(_ - id))
+                    .rethrow
+              }
+          }
       }
+
+  private def loadUiMessagesFromDisk(id: String): IO[List[UiMessage]] =
+    // db 接线收编（D-5 R1 病灶本体，实测 :1480 形）：旧形
+    // `decode.getOrElse(Nil)` ⇒ 坏档折空 → 回填缓存 → debounce 整档覆盖
+    // = 渲染史永久销毁。三态化：坏档先隔离（字节保全，坏≠无）；隔离后
+    // 若有 db 影子面（C8）⇒ 从影子恢复（销毁改判为可恢复）；无影子 ⇒
+    // 按缺席起步（旁档可查）。
+    IO.blocking {
+      val f = uiFile(id)
+      if !os.exists(f) then Right(Nil)
+      else
+        decode[List[UiMessage]](os.read(f)) match
+          case Right(msgs) => Right(msgs)
+          case Left(err) =>
+            quarantineEvidence(f, s"ui-messages $id", s"decode: ${err.getMessage}")
+            Left(()) // Corrupt（已隔离）：走影子恢复腿
+    }.flatMap {
+      case Right(msgs) => IO.pure(msgs)
+      case Left(_) => uiShadow(id)
+    }.flatTap(msgs => updateUiCache(id, msgs, dirty = false))
 
   /**
    * Update the in-memory cache only (no disk write). Insert + LRU eviction run

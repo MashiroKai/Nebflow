@@ -46,6 +46,8 @@ import { clearMemoryCache } from './memory.js';
 import { chatViews, setActiveView, activeView } from './chatView.js';
 import { emit } from './events.js';
 import { cleanupCardIframes, resetCardAccumulator } from './cardRegistry.js';
+import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
+import { getCachedSessionHistory, saveSessionScrollState, evictSessionHistoryCache } from './chat/sessionHistoryCache.js';
 import { t, getLocale, setLocale, getAvailableLocales } from './i18n.js';
 // neblink 设置页取数/绑定面（`fetchNeblinkStatus` / `neblinkSettingsHTML` /
 // `accountCardHTML` / `bindNeblinkEvents`）随账户栏整件退役（2026-11-18 16:36 作者令）
@@ -216,8 +218,9 @@ export function switchToSession(sessionId) {
     return;
   }
 
-  // Different session: save draft, switch, reset
+  // Different session: save draft & scroll, switch, reset
   const prevId = state.activeSessionId;
+  saveSessionScrollState(prevId, chatViews.primary?.dom?.chat);
   state.activeSessionId = sessionId;
   window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId } }));
   setActiveView(chatViews.primary);
@@ -1782,6 +1785,7 @@ function renderSessionSidebarInner(sessionData, activeId) {
   }
   // If active session changed (new session, agent session, delete active), reset chat area
   if (activeId && activeId !== prevActiveId) {
+    saveSessionScrollState(prevActiveId, chatViews.primary?.dom?.chat);
     emit(window, 'AGENT_VIEW_REQUESTED', { sessionId: activeId });
     setActiveView(chatViews.primary);
     saveInputDraft(prevActiveId);
@@ -2096,7 +2100,18 @@ export function resetChatForActiveSession() {
     if (state.sessionToolCards[sid]) state.sessionToolCards[sid].remove();
   });
   state.sessionToolCards = {};
-  pv.pagination = { offset: 0, total: 0, hasMore: false, loading: false, pendingInitialLoad: true };
+  const sid = state.activeSessionId;
+  const isStreaming = state.busySessionIds.has(sid);
+  const cached = sid ? getCachedSessionHistory(sid) : null;
+
+  pv.pagination = {
+    offset: cached ? cached.offset : 0,
+    total: cached ? cached.total : 0,
+    hasMore: cached ? !!cached.hasMore : false,
+    loading: false,
+    pendingInitialLoad: !cached,
+    pendingReconcile: !!cached,
+  };
   cancelThinkingRAF();
   // Clear queue bar for the new session and re-render with this session's queue
   if (pv.dom.queueBar) {
@@ -2104,99 +2119,121 @@ export function resetChatForActiveSession() {
     pv.dom.queueBar.classList.remove('visible');
   }
   window.dispatchEvent(new CustomEvent('queuebar-refresh', { detail: { sessionId: state.activeSessionId } }));
-  cleanupCardIframes(pv.dom.chat);
-  pv.dom.chat.innerHTML = '';
-  pv.dom.chat.querySelectorAll('.history-loader, .history-end').forEach(el => el.remove());
 
-  const sid = state.activeSessionId;
-  const isStreaming = state.busySessionIds.has(sid);
+  if (cached && Array.isArray(cached.messages)) {
+    // Cache HIT: render immediately (0ms), keep spinner hidden, and reconcile silently in background.
+    replayHistoryPageInitialLoad({
+      type: 'historyPage',
+      sessionId: sid,
+      messages: cached.messages,
+      total: cached.total,
+      offset: cached.offset,
+      hasMore: cached.hasMore,
+      pageFingerprint: cached.pageFingerprint,
+      _fromCache: true,
+      _scrollTop: cached.scrollTop,
+      _atBottom: cached.atBottom,
+    }, pv);
+    pv.pagination.pendingReconcile = true;
+    sendWs({
+      type: 'getHistory',
+      sessionId: sid,
+      limit: 50,
+      maxBytes: 2 * 1024 * 1024,
+      ...(cached.pageFingerprint ? { knownFingerprint: cached.pageFingerprint } : {}),
+    });
+  } else {
+    cleanupCardIframes(pv.dom.chat);
+    pv.dom.chat.innerHTML = '';
+    pv.dom.chat.querySelectorAll('.history-loader, .history-end').forEach(el => el.remove());
 
-  if (sid) {
-    sendWs({ type: 'getHistory', sessionId: sid, limit: 50, maxBytes: 2 * 1024 * 1024 });
-  }
-
-  // Restore buffered thinking + text
-  const pendingData = state.pendingRestore[sid];
-  const thinkingBuf = state.sessionThinkingBuffers[sid] || pendingData?.thinking;
-  const textBuf = state.sessionTexts[sid] || pendingData?.text;
-  if (thinkingBuf || textBuf) {
-    const chat = pv.dom.chat;
-
-    if (thinkingBuf) {
-      pv.stream.thinkingText = thinkingBuf;
-      const hasText = !!textBuf;
-      const done = hasText || !isStreaming;
-      const row = document.createElement('div');
-      row.className = 'row ai thinking-row';
-      const bubble = document.createElement('div');
-      bubble.className = 'bubble ai thinking-bubble' + (done ? ' thinking-done' : '');
-      const label = document.createElement('div');
-      label.className = 'thinking-label' + (done ? ' collapsible' : '');
-      label.textContent = t('chat.thinkingLabel');
-      const content = document.createElement('div');
-      content.className = 'thinking-content';
-      if (done) {
-        content.style.display = 'none';
-        label.classList.add('expanded');
-        label.onclick = () => {
-          const visible = content.style.display !== 'none';
-          content.style.display = visible ? 'none' : '';
-          label.classList.toggle('expanded', !visible);
-        };
-      } else {
-        // 重连折叠持久批（2026-10-20）口径对齐（残片清理批 2026-10-29）：busy
-        // 重建面恒折叠 —— 会话切换重放腿与 historyReplay 同一契约，不得把缓冲
-        // 的思考全文摊开；用户可点 label 手动展开。
-        content.style.display = 'none';
-        bindCollapsibleToggle(label, () => content);
-      }
-      // 残片清理批：重放补发的 thinking 段按历史渲染，不带流式游标（与
-      // historyReplay 同批语义；真仍在飞的轮次由 live 增量帧的 rAF 自带游标）。
-      content.innerHTML = renderMarkdownWithMath(pv.stream.thinkingText, true, { cache: done });
-      bubble.appendChild(label);
-      bubble.appendChild(content);
-      row.appendChild(bubble);
-      chat.appendChild(row);
-      pv.stream.currentThinkingBubble = done ? null : bubble;
+    if (sid) {
+      sendWs({ type: 'getHistory', sessionId: sid, limit: 50, maxBytes: 2 * 1024 * 1024 });
     }
 
-    if (textBuf) {
-      pv.stream.aiText = textBuf;
-      const row = document.createElement('div');
-      row.className = 'row ai';
-      pv.stream.currentAiBubble = document.createElement('div');
-      pv.stream.currentAiBubble.className = 'bubble ai';
-      // 追加批（2026-11-22）：身份取服务端戳（sessionTextIdentity 与 sessionTexts 同写；
-      // 仅剩 pendingRestore 时取其落盘的 isRoot）。root ⇒ 报告面（与主腿同款）；
-      // 非 root / 缺戳 ⇒ 下方原全文渲染逐字不变。
-      const txtRoot = state.sessionTexts[sid] ? state.sessionTextIdentity[sid] === true : pendingData?.isRoot === true;
-      if (!applyReplayFace(pv.stream.currentAiBubble, pv.stream.aiText, { root: txtRoot, streaming: isStreaming, cache: !isStreaming })) {
-        pv.stream.currentAiBubble.innerHTML = renderMarkdownWithMath(pv.stream.aiText, true, { cache: !isStreaming, stream: isStreaming }) + (isStreaming ? '<span class="cursor"></span>' : '');
+    // Restore buffered thinking + text
+    const pendingData = state.pendingRestore[sid];
+    const thinkingBuf = state.sessionThinkingBuffers[sid] || pendingData?.thinking;
+    const textBuf = state.sessionTexts[sid] || pendingData?.text;
+    if (thinkingBuf || textBuf) {
+      const chat = pv.dom.chat;
+
+      if (thinkingBuf) {
+        pv.stream.thinkingText = thinkingBuf;
+        const hasText = !!textBuf;
+        const done = hasText || !isStreaming;
+        const row = document.createElement('div');
+        row.className = 'row ai thinking-row';
+        const bubble = document.createElement('div');
+        bubble.className = 'bubble ai thinking-bubble' + (done ? ' thinking-done' : '');
+        const label = document.createElement('div');
+        label.className = 'thinking-label' + (done ? ' collapsible' : '');
+        label.textContent = t('chat.thinkingLabel');
+        const content = document.createElement('div');
+        content.className = 'thinking-content';
+        if (done) {
+          content.style.display = 'none';
+          label.classList.add('expanded');
+          label.onclick = () => {
+            const visible = content.style.display !== 'none';
+            content.style.display = visible ? 'none' : '';
+            label.classList.toggle('expanded', !visible);
+          };
+        } else {
+          // 重连折叠持久批（2026-10-20）口径对齐（残片清理批 2026-10-29）：busy
+          // 重建面恒折叠 —— 会话切换重放腿与 historyReplay 同一契约，不得把缓冲
+          // 的思考全文摊开；用户可点 label 手动展开。
+          content.style.display = 'none';
+          bindCollapsibleToggle(label, () => content);
+        }
+        // 残片清理批：重放补发的 thinking 段按历史渲染，不带流式游标（与
+        // historyReplay 同批语义；真仍在飞的轮次由 live 增量帧的 rAF 自带游标）。
+        content.innerHTML = renderMarkdownWithMath(pv.stream.thinkingText, true, { cache: done });
+        bubble.appendChild(label);
+        bubble.appendChild(content);
+        row.appendChild(bubble);
+        chat.appendChild(row);
+        pv.stream.currentThinkingBubble = done ? null : bubble;
       }
-      row.appendChild(pv.stream.currentAiBubble);
-      chat.appendChild(row);
-      if (!isStreaming) {
-        pv.stream.currentAiBubble = null;
-        pv.stream.aiText = '';
+
+      if (textBuf) {
+        pv.stream.aiText = textBuf;
+        const row = document.createElement('div');
+        row.className = 'row ai';
+        pv.stream.currentAiBubble = document.createElement('div');
+        pv.stream.currentAiBubble.className = 'bubble ai';
+        // 追加批（2026-11-22）：身份取服务端戳（sessionTextIdentity 与 sessionTexts 同写；
+        // 仅剩 pendingRestore 时取其落盘的 isRoot）。root ⇒ 报告面（与主腿同款）；
+        // 非 root / 缺戳 ⇒ 下方原全文渲染逐字不变。
+        const txtRoot = state.sessionTexts[sid] ? state.sessionTextIdentity[sid] === true : pendingData?.isRoot === true;
+        if (!applyReplayFace(pv.stream.currentAiBubble, pv.stream.aiText, { root: txtRoot, streaming: isStreaming, cache: !isStreaming })) {
+          pv.stream.currentAiBubble.innerHTML = renderMarkdownWithMath(pv.stream.aiText, true, { cache: !isStreaming, stream: isStreaming }) + (isStreaming ? '<span class="cursor"></span>' : '');
+        }
+        row.appendChild(pv.stream.currentAiBubble);
+        chat.appendChild(row);
+        if (!isStreaming) {
+          pv.stream.currentAiBubble = null;
+          pv.stream.aiText = '';
+        }
       }
+
+      smartScroll();
+    } else if (sid) {
+      // 骨架占位卡整件退役（作者令 2026-11-05 12:28「我们目前的逻辑是通过一个卡片来
+      // 显示加载过程 进来就应该是加载好的 这个占位逻辑多余了」；实拍形态 = 聊天流顶部
+      // 4 条大圆角占位泡，含右侧用户位**绿泡**）。
+      // 🔴 旧形态的真 bug：本支每次重渲都挂，摘除却只发生在 historyPage 帧 ⇒ 已渲染
+      // 真消息的会话重渲后「占位与真内容同框」，且没有新 historyPage 到达时占位永不
+      // 退场。现在：线程**真的空**（一条消息都没渲染）才出一条细加载行 —— 既有
+      // `.history-loader`（spinner + 「加载中…」，与翻页加载同一个件，非卡片/非气泡
+      // 形态），historyPage 到场由 main.js 处理器同帧摘除。三档判据因此仍分开：
+      // 加载中 = 这一行；有内容 = 零占位；失败/空态各有自己的面（不吃本条）。
+      if (!pv.dom.chat.children.length) showHistoryLoader();
     }
 
-    smartScroll();
-  } else if (sid) {
-    // 骨架占位卡整件退役（作者令 2026-11-05 12:28「我们目前的逻辑是通过一个卡片来
-    // 显示加载过程 进来就应该是加载好的 这个占位逻辑多余了」；实拍形态 = 聊天流顶部
-    // 4 条大圆角占位泡，含右侧用户位**绿泡**）。
-    // 🔴 旧形态的真 bug：本支每次重渲都挂，摘除却只发生在 historyPage 帧 ⇒ 已渲染
-    // 真消息的会话重渲后「占位与真内容同框」，且没有新 historyPage 到达时占位永不
-    // 退场。现在：线程**真的空**（一条消息都没渲染）才出一条细加载行 —— 既有
-    // `.history-loader`（spinner + 「加载中…」，与翻页加载同一个件，非卡片/非气泡
-    // 形态），historyPage 到场由 main.js 处理器同帧摘除。三档判据因此仍分开：
-    // 加载中 = 这一行；有内容 = 零占位；失败/空态各有自己的面（不吃本条）。
-    if (!pv.dom.chat.children.length) showHistoryLoader();
-  }
-
-  if (state.sessionPendingTools[sid]) {
-    renderToolPending(state.sessionPendingTools[sid].label, sid);
+    if (state.sessionPendingTools[sid]) {
+      renderToolPending(state.sessionPendingTools[sid].label, sid);
+    }
   }
 
   const isBusy = isStreaming;
@@ -2225,6 +2262,7 @@ export function deleteSession(sessionId) {
     cleanupCardIframes(activeView.dom.chat);
   }
   delete state.sessionInputDrafts[sessionId];
+  evictSessionHistoryCache(sessionId);
   state.unreadSessions.delete(sessionId);
   state.markedUnreadSessions.delete(sessionId);
   state.pinnedSessions.delete(sessionId);
