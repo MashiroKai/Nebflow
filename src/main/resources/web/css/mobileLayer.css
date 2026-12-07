@@ -4938,20 +4938,20 @@ body.mobile-layer .fm-row {
   padding: 0 var(--ds-space-inline-x);
 }
 
-/* 社交/好友请求动作钮与行内按钮族。 */
+/* 社交/好友请求动作钮与行内按钮族：视觉保持紧凑胶囊，触控热区通过 ::after 外扩至 ≥44px。 */
 body.mobile-layer #mobile-pages .fm-req-accept,
 body.mobile-layer #mobile-pages .fm-req-decline,
-body.mobile-layer #mobile-pages .fm-msg-btn {
-  min-width: var(--mtap);
-  min-height: var(--mtap);
-}
+body.mobile-layer #mobile-pages .fm-msg-btn,
 body.mobile-layer #mobile-pages .fm-add-btn {
   position: relative;
 }
+body.mobile-layer #mobile-pages .fm-req-accept::after,
+body.mobile-layer #mobile-pages .fm-req-decline::after,
+body.mobile-layer #mobile-pages .fm-msg-btn::after,
 body.mobile-layer #mobile-pages .fm-add-btn::after {
   content: '';
   position: absolute;
-  inset: -6px -4px;
+  inset: -8px -4px;
 }
 
 /* 弹窗退场批：上下文动作表行 = 44 触控行。 */

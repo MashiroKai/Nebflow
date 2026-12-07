@@ -283,23 +283,18 @@
 }
 
 /* ── ⑧ 联系人社交操作纯扁平胶囊组（加载于 sapphire.css 之后，零阴影零边框）────
-   主行动胶囊（加好友 / 同意 / 发消息）：纯系统蓝底 + 白字；
-   次级胶囊（拒绝 / 取消拉黑）：浅灰实底 + 深字（深浅主题自适应）。 */
+   主行动胶囊（同意 / 发消息）：Stand 常用蓝宝石色 rgb(var(--sapphire)) + 白字；
+   次级胶囊（拒绝 / 取消拉黑）：柔和浅灰/深灰实底 + 深浅自适应文字。 */
 :is(button.fm-req-accept, button.fm-msg-btn) {
   border: none;
   box-shadow: none;
   border-radius: var(--ds-radius-pill);
-  background: #007aff;
+  background: rgb(var(--sapphire));
   color: #fff;
   cursor: pointer;
   transition: filter var(--btn-dur-state) ease,
               transform var(--btn-dur-state) ease,
               opacity var(--btn-dur-state) ease;
-}
-@media (prefers-color-scheme: dark) {
-  :is(button.fm-req-accept, button.fm-msg-btn) {
-    background: #0a84ff;
-  }
 }
 @media (hover: hover) {
   :is(button.fm-req-accept, button.fm-msg-btn):hover {

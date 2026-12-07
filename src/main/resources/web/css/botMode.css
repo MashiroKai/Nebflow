@@ -566,19 +566,13 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
   border-radius: var(--ds-radius-pill);
   border: none;
   box-shadow: none;
-  background: #007aff;
+  background: rgb(var(--sapphire));
   color: #fff;
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
   transition: filter var(--btn-dur-state, 0.15s) ease,
               transform var(--btn-dur-state, 0.15s) ease;
-}
-
-@media (prefers-color-scheme: dark) {
-  .fm-nf-add-btn {
-    background: #0a84ff;
-  }
 }
 
 @media (hover: hover) {
