@@ -37,7 +37,9 @@ import { sendWs, onMessage } from './ws.js';
 function showBatchDeleteModalLazy() {
   import('./modal.js').then(({ showBatchDeleteModal }) => showBatchDeleteModal());
 }
-import { renderMarkdownWithMath, smartScroll, stopSpinner, createIconsIn, statusIcon } from './utils.js';
+import { renderMarkdownWithMath, smartScroll, stopSpinner, createIconsIn, statusIcon, syncScrollPill } from './utils.js';
+import { syncNotificationsForSession } from './notificationBanner.js';
+import { syncAskPlacement } from './askPending.js';
 import { applyReplayFace } from './outputTag.js';
 import { finishAgent, setStatus, renderToolPending, cancelThinkingRAF, bindCollapsibleToggle } from './chat.js';
 import { restoreFromStorage, loadMsgs } from './persistence.js';
@@ -2119,6 +2121,8 @@ export function resetChatForActiveSession() {
     pv.dom.queueBar.classList.remove('visible');
   }
   window.dispatchEvent(new CustomEvent('queuebar-refresh', { detail: { sessionId: state.activeSessionId } }));
+  syncNotificationsForSession();
+  syncAskPlacement();
 
   if (cached && Array.isArray(cached.messages)) {
     // Cache HIT: render immediately (0ms), keep spinner hidden, and reconcile silently in background.
@@ -2145,7 +2149,9 @@ export function resetChatForActiveSession() {
   } else {
     cleanupCardIframes(pv.dom.chat);
     pv.dom.chat.innerHTML = '';
+    pv.dom.chat.scrollTop = 0;
     pv.dom.chat.querySelectorAll('.history-loader, .history-end').forEach(el => el.remove());
+    syncScrollPill(pv, true);
 
     if (sid) {
       sendWs({ type: 'getHistory', sessionId: sid, limit: 50, maxBytes: 2 * 1024 * 1024 });

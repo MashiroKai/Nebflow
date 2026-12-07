@@ -440,7 +440,7 @@ function isAskVisibleInCurrentSession(entry) {
   if (mainEl && mainEl.classList && mainEl.classList.contains('fm-social-main')) return false;
 
   const activeSid = state.activeSessionId || (activeView && activeView.sessionId) || '';
-  if (!activeSid) return true;
+  if (!activeSid) return !isBotOrTempSessionId(entry.sessionId);
 
   const activeKind = mainEl && mainEl.dataset ? mainEl.dataset.sessionKind : '';
   const activeIsBotOrTemp = activeKind === 'bot' || activeKind === 'temp' || isBotOrTempSessionId(activeSid);
@@ -513,6 +513,23 @@ function schedulePlacementRerender() {
 
 /** 显式重估（历史页加载 / 会话切换等外部时机可调用；本身也幂等）。 */
 export function notifyAskPlacement() { schedulePlacementRerender(); }
+
+/** 同步立即重估（会话切换时调用，确保非当前会话条幅零帧延迟立即隐藏、当前会话条幅立即恢复）。 */
+export function syncAskPlacement() {
+  const d = doc();
+  if (!d) return;
+  if (rafId) {
+    const caf = d.defaultView && d.defaultView.cancelAnimationFrame;
+    if (caf) caf.call(d.defaultView, rafId);
+    else clearTimeout(rafId);
+    rafId = 0;
+  }
+  const sig = placementSignature();
+  if (sig === lastSignature) return;
+  lastSignature = sig;
+  renderBar();
+  firePlacementChange();
+}
 
 function ensureAskObserver() {
   const d = doc();

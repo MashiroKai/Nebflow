@@ -14,14 +14,18 @@ const notificationDismissHooks = new Map();
 /** Add a notification to the persistent banner.
  *  @param {string} type  family tag — 'skill' | 'reminder' | 'task' | 'conn' | 'device-mail' | 'client' (styling + dedup key, values are open)
  *  @param {string} text  Notification message text
- *  @param {{ dismissAfter?: number, onDismiss?: () => void }} [opts]  auto-dismiss delay in ms (0 = never);
- *         onDismiss = the user closed THIS row (caller-owned "已读" side effect, e.g. a device-local tier)
+ *  @param {{ dismissAfter?: number, onDismiss?: () => void, sessionId?: string }} [opts]  auto-dismiss delay in ms (0 = never);
+ *         onDismiss = the user closed THIS row (caller-owned "已读" side effect, e.g. a device-local tier);
+ *         sessionId = optional owning sessionId (banner only renders while that session is active)
  */
 export function addNotification(type, text, opts = {}) {
   const id = 'notif-' + (++notificationIdCounter);
+  const sessionId = typeof opts.sessionId === 'string' && opts.sessionId ? opts.sessionId : '';
 
-  // Deduplicate: if same type+text already exists, just bump its timestamp
-  const existingIdx = state.notifications.findIndex(n => n.type === type && n.text === text);
+  // Deduplicate: if same type+text+sessionId already exists, just bump its timestamp
+  const existingIdx = state.notifications.findIndex(
+    n => n.type === type && n.text === text && (n.sessionId || '') === sessionId
+  );
   if (existingIdx >= 0) {
     state.notifications[existingIdx].time = Date.now();
     renderNotifications();
@@ -32,6 +36,7 @@ export function addNotification(type, text, opts = {}) {
     id,
     type,
     text,
+    sessionId: sessionId || undefined,
     time: Date.now(),
     dismissAfter: opts.dismissAfter || 0
   });
@@ -45,6 +50,10 @@ export function addNotification(type, text, opts = {}) {
     }, opts.dismissAfter);
     notificationTimers.set(id, timer);
   }
+}
+
+export function syncNotificationsForSession() {
+  renderNotifications();
 }
 
 export function dismissNotification(id) {
@@ -76,17 +85,19 @@ export function dismissNotification(id) {
 }
 
 function renderNotifications() {
-  // Notifications are global — render into the primary banner.
+  // Notifications are global unless scoped to a specific sessionId.
   const banner = document.getElementById('notification-banner');
   if (!banner) return;
 
-  if (state.notifications.length === 0) {
+  const activeSid = state.activeSessionId || '';
+  const visible = state.notifications.filter(n => !n.sessionId || n.sessionId === activeSid);
+  if (visible.length === 0) {
     banner.innerHTML = '';
     return;
   }
 
-  // Show the latest 3 notifications (newest first)
-  const toShow = state.notifications.slice(-3).reverse();
+  // Show the latest 3 visible notifications (newest first)
+  const toShow = visible.slice(-3).reverse();
 
   let html = '';
   toShow.forEach(n => {

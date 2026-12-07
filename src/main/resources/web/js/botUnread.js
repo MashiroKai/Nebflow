@@ -2,7 +2,6 @@ import state, { uiBridge } from './state.js';
 import { deviceScopedKey } from './deviceScope.js';
 import { EVENTS } from './events.js';
 import { botEnabled } from './featureFlags.js';
-import { addNotification } from './notificationBanner.js';
 
 const STORAGE_KEY = 'session_unread_counts';
 const DEDUP_LIMIT = 500;
@@ -93,11 +92,12 @@ function emitUnreadChanged(sid, count) {
 }
 
 function notifyBotMessage(sid, botName, preview) {
+  // Cross-bot new messages only update the message-list unread badge (never
+  // pop a top-bar #notification-banner into another active bot's chat window).
+  if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') return;
   const session = Array.isArray(state.sessions) ? state.sessions.find((s) => s && s.id === sid) : null;
   const title = (botName || session?.name || 'Bot').trim() || 'Bot';
   const body = String(preview || '').trim().replace(/\s+/g, ' ').slice(0, 120) || '收到新消息';
-
-  addNotification('bot-msg', `${title}: ${body}`, { dismissAfter: 5000 });
 
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
     try {

@@ -211,7 +211,8 @@ test.describe('Bot AskUser 隔离与未读角标/通知闭环', () => {
     const tabBg = await msgTabBadge.evaluate((el) => getComputedStyle(el).backgroundColor);
     expect(tabBg).toBe('rgb(7, 193, 96)');
 
-    await expect(page.locator('#notification-banner .notif-item')).toHaveCount(3);
+    // Cross-bot new messages must NOT leak a #notification-banner into Bot A's window
+    await expect(page.locator('#notification-banner .notif-item')).toHaveCount(0);
     await page.screenshot({ path: join(evidenceDir, 'desktop-bot-unread-badge-3.png') });
 
     // 点击进入 Bot B -> 未读清零，总未读角标同步清零，且仅显示 Bot B 自己的 AskUser
