@@ -492,40 +492,40 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
   display: none !important;
 }
 
-/* Mixed Bot/Temp session rows in Messages (#fm-conversations) */
+/* Mixed Bot/Temp session rows in Messages (#fm-conversations) — 消费统一 --conv-row-* 令牌 */
 .bot-conv-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--ds-radius-button);
+  gap: var(--conv-row-gap);
+  padding: var(--conv-row-pad-y) var(--conv-row-pad-x);
+  min-height: var(--conv-row-min-h);
+  border-radius: var(--conv-row-radius);
   cursor: pointer;
 }
 
-.bot-conv-row:hover,
-.bot-conv-row:focus-visible {
-  background: var(--ds-control-bg-hover);
+.bot-conv-row .bot-avatar-wrap > svg:not(.bot-avatar-svg),
+.bot-conv-row .bot-avatar-wrap > i svg {
+  width: 20px;
+  height: 20px;
 }
 
 .bot-conv-main {
-  flex: 1 1 auto;
+  flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .bot-conv-top {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: baseline;
+  gap: var(--conv-row-top-gap);
 }
 
 .bot-conv-name {
   min-width: 0;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--color-text);
+  font-size: var(--conv-row-title-fs);
+  font-weight: var(--conv-row-title-fw);
+  line-height: var(--conv-row-title-lh);
+  color: var(--conv-row-title-color);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -544,15 +544,18 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
 .bot-conv-time {
   margin-left: auto;
   flex-shrink: 0;
-  font-size: 11px;
-  color: var(--color-text-muted);
+  font-size: var(--conv-row-time-fs);
+  color: var(--conv-row-time-color);
+  font-variant-numeric: tabular-nums;
 }
 
 .bot-conv-sub {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 12px;
-  color: var(--color-text-muted);
+  font-size: var(--conv-row-preview-fs);
+  font-weight: var(--conv-row-preview-fw);
+  line-height: var(--conv-row-preview-lh);
+  color: var(--conv-row-preview-color);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1548,7 +1551,8 @@ body.mobile-layer .mh-chrome-btn[hidden] {
 .bot-conv-sub-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--ds-space-1h);
+  flex: 1 1 auto;
   min-width: 0;
 }
 

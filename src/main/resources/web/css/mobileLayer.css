@@ -402,6 +402,11 @@ body.mobile-layer {
   );
   /* 行高与间距（列表行最小高同源桥 --ds-hit-row；本批起禁再写 44 字面） */
   --mrow: var(--ds-hit-row);
+  --conv-row-pad-y: 0px;
+  --conv-row-min-h: var(--mrow);
+  --conv-row-title-fs: var(--mfs-body);
+  --conv-row-preview-fs: var(--ds-fs-subtitle);
+  --conv-row-time-fs: var(--ds-fs-hint);
   --mpad-x: 16px;
   --mpad-y: 12px;
   --mgap: 8px;

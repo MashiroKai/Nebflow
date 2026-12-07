@@ -192,6 +192,25 @@
   --ds-density-row-compact: 36px; /* 紧凑行档（= --cv-head-h 胶囊行带值 36px） */
   --ds-row-pad: 8px 12px;              /* 列表行静息档 */
   --ds-row-pad-tight: 8px 10px;
+  /* ── 会话列表行统一令牌（Bot / 临时会话 / 好友 / 群聊 / 设备唯一真源） ── */
+  --conv-row-avatar-size: 40px;
+  --conv-row-pad-y: var(--ds-space-2);
+  --conv-row-pad-x: var(--ds-space-inline-x);
+  --conv-row-min-h: 0px;
+  --conv-row-gap: var(--ds-space-inline-gap);
+  --conv-row-top-gap: var(--ds-space-2);
+  --conv-row-bottom-gap: var(--ds-space-2);
+  --conv-row-radius: var(--ds-radius-button);
+  --conv-row-title-fs: var(--ds-fs-body);
+  --conv-row-title-fw: var(--ds-fw-btn);
+  --conv-row-title-lh: 1.4;
+  --conv-row-title-color: var(--color-text);
+  --conv-row-preview-fs: var(--ds-fs-hint);
+  --conv-row-preview-fw: var(--ds-fw-body);
+  --conv-row-preview-lh: 1.4;
+  --conv-row-preview-color: var(--color-text-muted);
+  --conv-row-time-fs: var(--ds-fs-meta);
+  --conv-row-time-color: var(--color-text-muted);
   --ds-section-gap: var(--ds-space-4);
   --ds-card-gap: var(--ds-space-3);
   --ds-modal-head-pad: 12px 16px 12px 20px;  /* 左 20 光学对齐内容 */
