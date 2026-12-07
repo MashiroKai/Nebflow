@@ -208,10 +208,18 @@ object SearchProviderResolver:
   ): String =
     rawBase.map(_.trim.replaceAll("/+$", "")).filter(_.nonEmpty) match
       case None => defaultUrl
-      case Some(base) if base.endsWith(toolSuffix) => base
-      case Some(base) if base.endsWith("/v1/tools/search") || base.endsWith("/v1/tools/fetch") => base
-      case Some(base) if base.endsWith("/v1") => s"$base/tools/${toolSuffix.stripPrefix("/v1/tools/")}"
-      case Some(base) => s"$base$toolSuffix"
+      case Some(base) =>
+        val normalized =
+          if base.endsWith("/v1/tools/search") then base.stripSuffix("/v1/tools/search")
+          else if base.endsWith("/v1/tools/fetch") then base.stripSuffix("/v1/tools/fetch")
+          else base
+        if normalized.endsWith("/v1") then s"$normalized/tools/${toolSuffix.stripPrefix("/v1/tools/")}"
+        else s"$normalized$toolSuffix"
+
+  private def resolveActiveEntry(c: SearchConfig): Option[(String, SearchProviderEntry)] =
+    val active = c.activeProvider.map(_.trim).filter(_.nonEmpty).getOrElse(c.provider.trim)
+    if active.isEmpty || active.equalsIgnoreCase("builtin") then None
+    else c.providers.flatMap(_.get(active)).map(e => (active, e))
 
   /**
    * Pure mapping from the configured `search` block to a ready-to-call
@@ -223,62 +231,112 @@ object SearchProviderResolver:
   private[llm] def standaloneConfigFrom(c: SearchConfig): Option[StandaloneSearchConfig] =
     if !c.enabled.getOrElse(true) then None
     else
-      val resolvedKey = resolveSecretKey(c.keyRef, c.apiKey)
-      if resolvedKey.trim.isEmpty then None
-      else
-        c.provider.trim.toLowerCase match
-          case "zhipu" =>
-            Some(
-              StandaloneSearchConfig(
-                provider = "zhipu",
-                apiKey = resolvedKey,
-                baseUrl = c.baseUrl.map(_.trim).filter(_.nonEmpty).getOrElse(StandaloneSearchConfig.DefaultZhipuBaseUrl).replaceAll("/+$", ""),
-                engine = c.engine.map(_.trim).filter(_.nonEmpty).getOrElse(StandaloneSearchConfig.DefaultEngine),
-                kind = StandaloneSearchKind.ZhipuWebSearch
-              )
-            )
-          case "deepseek" =>
-            Some(
-              StandaloneSearchConfig(
-                provider = "deepseek",
-                apiKey = resolvedKey,
-                baseUrl = resolveDeepSeekEndpoint(c.baseUrl, "/v1/tools/search", StandaloneSearchConfig.DefaultDeepSeekBaseUrl),
-                engine = c.engine.map(_.trim).filter(_.nonEmpty).getOrElse("deepseek_search"),
-                kind = StandaloneSearchKind.DeepSeekWebSearch
-              )
-            )
-          case "" | "builtin" => None
-          case other =>
-            logger.warnSync(
-              s"search config references unsupported standalone provider '$other' — Tier 2a skipped"
-            )
-            None
+      resolveActiveEntry(c) match
+        case Some((_, entry)) =>
+          val resolvedKey = resolveSecretKey(None, entry.apiKey)
+          if resolvedKey.trim.isEmpty then None
+          else
+            entry.`type`.trim.toLowerCase match
+              case "zhipu" =>
+                Some(
+                  StandaloneSearchConfig(
+                    provider = "zhipu",
+                    apiKey = resolvedKey,
+                    baseUrl = entry.baseUrl.map(_.trim).filter(_.nonEmpty).getOrElse(StandaloneSearchConfig.DefaultZhipuBaseUrl).replaceAll("/+$", ""),
+                    engine = c.engine.map(_.trim).filter(_.nonEmpty).getOrElse(StandaloneSearchConfig.DefaultEngine),
+                    kind = StandaloneSearchKind.ZhipuWebSearch
+                  )
+                )
+              case "deepseek" =>
+                Some(
+                  StandaloneSearchConfig(
+                    provider = "deepseek",
+                    apiKey = resolvedKey,
+                    baseUrl = resolveDeepSeekEndpoint(entry.baseUrl, "/v1/tools/search", StandaloneSearchConfig.DefaultDeepSeekBaseUrl),
+                    engine = "deepseek_search",
+                    kind = StandaloneSearchKind.DeepSeekWebSearch
+                  )
+                )
+              case _ => None
+        case None =>
+          val active = c.activeProvider.map(_.trim).filter(_.nonEmpty)
+          if active.exists(_.equalsIgnoreCase("builtin")) then None
+          else
+            val resolvedKey = resolveSecretKey(c.keyRef, c.apiKey)
+            if resolvedKey.trim.isEmpty then None
+            else
+              c.provider.trim.toLowerCase match
+                case "zhipu" =>
+                  Some(
+                    StandaloneSearchConfig(
+                      provider = "zhipu",
+                      apiKey = resolvedKey,
+                      baseUrl = c.baseUrl.map(_.trim).filter(_.nonEmpty).getOrElse(StandaloneSearchConfig.DefaultZhipuBaseUrl).replaceAll("/+$", ""),
+                      engine = c.engine.map(_.trim).filter(_.nonEmpty).getOrElse(StandaloneSearchConfig.DefaultEngine),
+                      kind = StandaloneSearchKind.ZhipuWebSearch
+                    )
+                  )
+                case "deepseek" =>
+                  Some(
+                    StandaloneSearchConfig(
+                      provider = "deepseek",
+                      apiKey = resolvedKey,
+                      baseUrl = resolveDeepSeekEndpoint(c.baseUrl, "/v1/tools/search", StandaloneSearchConfig.DefaultDeepSeekBaseUrl),
+                      engine = c.engine.map(_.trim).filter(_.nonEmpty).getOrElse("deepseek_search"),
+                      kind = StandaloneSearchKind.DeepSeekWebSearch
+                    )
+                  )
+                case "" | "builtin" => None
+                case other =>
+                  logger.warnSync(
+                    s"search config references unsupported standalone provider '$other' — Tier 2a skipped"
+                  )
+                  None
 
   /**
    * Pure mapping from the configured `search` block to a ready-to-call
    * standalone fetch config (DeepSeek Fetch leg: POST {base}/v1/tools/fetch).
-   * None when disabled / builtin / missing key.
+   * Automatically enabled when active provider is DeepSeek; None when builtin /
+   * Zhipu / disabled / missing key.
    */
   private[llm] def standaloneFetchConfigFrom(c: SearchConfig): Option[StandaloneFetchConfig] =
     if !c.enabled.getOrElse(true) then None
     else
-      c.fetchProvider.map(_.trim.toLowerCase).filter(_.nonEmpty) match
-        case Some("deepseek") =>
-          val ownKey = resolveSecretKey(c.fetchKeyRef, c.fetchApiKey.getOrElse(""))
-          val fallbackKey =
-            if ownKey.nonEmpty then ownKey
-            else if c.provider.trim.equalsIgnoreCase("deepseek") then resolveSecretKey(c.keyRef, c.apiKey)
-            else ""
-          if fallbackKey.trim.isEmpty then None
-          else
-            Some(
-              StandaloneFetchConfig(
-                provider = "deepseek",
-                apiKey = fallbackKey,
-                baseUrl = resolveDeepSeekEndpoint(c.fetchBaseUrl, "/v1/tools/fetch", StandaloneSearchConfig.DefaultDeepSeekFetchBaseUrl)
+      resolveActiveEntry(c) match
+        case Some((_, entry)) =>
+          if entry.`type`.trim.equalsIgnoreCase("deepseek") then
+            val resolvedKey = resolveSecretKey(None, entry.apiKey)
+            if resolvedKey.trim.isEmpty then None
+            else
+              Some(
+                StandaloneFetchConfig(
+                  provider = "deepseek",
+                  apiKey = resolvedKey,
+                  baseUrl = resolveDeepSeekEndpoint(entry.baseUrl, "/v1/tools/fetch", StandaloneSearchConfig.DefaultDeepSeekFetchBaseUrl)
+                )
               )
-            )
-        case _ => None
+          else None
+        case None =>
+          val active = c.activeProvider.map(_.trim).filter(_.nonEmpty)
+          if active.exists(_.equalsIgnoreCase("builtin")) then None
+          else
+            c.fetchProvider.map(_.trim.toLowerCase).filter(_.nonEmpty) match
+              case Some("deepseek") =>
+                val ownKey = resolveSecretKey(c.fetchKeyRef, c.fetchApiKey.getOrElse(""))
+                val fallbackKey =
+                  if ownKey.nonEmpty then ownKey
+                  else if c.provider.trim.equalsIgnoreCase("deepseek") then resolveSecretKey(c.keyRef, c.apiKey)
+                  else ""
+                if fallbackKey.trim.isEmpty then None
+                else
+                  Some(
+                    StandaloneFetchConfig(
+                      provider = "deepseek",
+                      apiKey = fallbackKey,
+                      baseUrl = resolveDeepSeekEndpoint(c.fetchBaseUrl, "/v1/tools/fetch", StandaloneSearchConfig.DefaultDeepSeekFetchBaseUrl)
+                    )
+                  )
+              case _ => None
 
   /**
    * Read the standalone search config from nebflow.json on every call (the

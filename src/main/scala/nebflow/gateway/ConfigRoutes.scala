@@ -719,6 +719,14 @@ private[gateway] object ConfigRoutes:
           ConfigService.searchStatus(sharedResources.healthMonitor.getSearchHealth).flatMap(Ok(_))
         }
 
+      case req @ GET -> Root / "config" / "search" / "keys" / name =>
+        withAuth(req) {
+          ConfigService.revealSearchApiKey(name).flatMap {
+            case Some(value) => Ok(Json.obj("value" -> value.asJson))
+            case None => NotFound(Json.obj("error" -> s"no apiKey configured for search provider '$name'".asJson))
+          }
+        }
+
       case req @ PUT -> Root / "config" / "search" =>
         withAuth(req) {
           req.as[Json].flatMap { body =>

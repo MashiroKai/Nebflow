@@ -429,23 +429,51 @@ class StandaloneSearchSpec extends CatsEffectSuite:
       assertEquals(unconf, SearchApiHealth.Unconfigured)
   }
 
-  test("ConfigService.validateSearchSection rejects plaintext apiKey and accepts keyRef pointer") {
-    val plainErr = nebflow.service.ConfigService.validateSearchSection(
-      Json.obj("enabled" -> true.asJson, "provider" -> "zhipu".asJson, "apiKey" -> "sk-plaintext".asJson)
-    )
-    assert(plainErr.isLeft, s"expected plaintext rejection, got $plainErr")
-    assert(plainErr.left.exists(_.contains("plaintext apiKey is not allowed")))
-
-    val validRef = nebflow.service.ConfigService.validateSearchSection(
+  test("ConfigService.validateSearchSection accepts plain apiKey and providers map") {
+    val plainOk = nebflow.service.ConfigService.validateSearchSection(
       Json.obj(
-        "enabled" -> true.asJson,
-        "provider" -> "zhipu".asJson,
-        "keyRef" -> "search-zhipu-key".asJson,
-        "fetchProvider" -> "deepseek".asJson,
-        "fetchKeyRef" -> "search-deepseek-key".asJson
+        "activeProvider" -> "zhipu".asJson,
+        "providers" -> Json.obj(
+          "zhipu" -> Json.obj("type" -> "zhipu".asJson, "apiKey" -> "sk-plain-zhipu".asJson),
+          "deepseek" -> Json.obj("type" -> "deepseek".asJson, "apiKey" -> "sk-plain-ds".asJson, "baseUrl" -> "https://api.deepseek.com".asJson)
+        )
       )
     )
-    assertEquals(validRef, Right(()))
+    assertEquals(plainOk, Right(()))
+
+    val badType = nebflow.service.ConfigService.validateSearchSection(
+      Json.obj(
+        "activeProvider" -> "unknown".asJson,
+        "providers" -> Json.obj(
+          "unknown" -> Json.obj("type" -> "bing".asJson, "apiKey" -> "sk".asJson)
+        )
+      )
+    )
+    assert(badType.isLeft, s"expected unsupported type error, got $badType")
+  }
+
+  test("providers map: selecting deepseek auto-enables Search + Fetch; builtin falls back to None") {
+    val dsCfg = SearchConfig(
+      activeProvider = Some("my-ds"),
+      providers = Some(Map(
+        "my-ds" -> SearchProviderEntry(`type` = "deepseek", apiKey = "ds-k", baseUrl = Some("https://api.deepseek.com")),
+        "my-zp" -> SearchProviderEntry(`type` = "zhipu", apiKey = "zp-k")
+      ))
+    )
+    val s1 = SearchProviderResolver.standaloneConfigFrom(dsCfg)
+    val f1 = SearchProviderResolver.standaloneFetchConfigFrom(dsCfg)
+    assertEquals(s1.map(_.baseUrl), Some("https://api.deepseek.com/v1/tools/search"))
+    assertEquals(f1.map(_.baseUrl), Some("https://api.deepseek.com/v1/tools/fetch"))
+
+    val zpCfg = dsCfg.copy(activeProvider = Some("my-zp"))
+    val s2 = SearchProviderResolver.standaloneConfigFrom(zpCfg)
+    val f2 = SearchProviderResolver.standaloneFetchConfigFrom(zpCfg)
+    assertEquals(s2.map(_.provider), Some("zhipu"))
+    assertEquals(f2, None)
+
+    val builtinCfg = dsCfg.copy(activeProvider = Some("builtin"))
+    assertEquals(SearchProviderResolver.standaloneConfigFrom(builtinCfg), None)
+    assertEquals(SearchProviderResolver.standaloneFetchConfigFrom(builtinCfg), None)
   }
 
 end StandaloneSearchSpec
