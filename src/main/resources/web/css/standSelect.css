@@ -1,0 +1,222 @@
+/* standSelect.css — 全站唯一选择框设计样式（单源真源：主会话思考/模型胶囊 + 玻璃弹层）
+   ═══════════════════════════════════════════════════════════════════════════
+   材质（玻璃底 / 描边 / 投影 / blur）单源在 css/glass.css（.stand-select-menu 与
+   .composer-model-menu 同块注册），本文件只承载触发胶囊与选项菜单的几何与交互态。 */
+
+.stand-select-wrap {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.stand-select-wrap.is-full {
+  display: flex;
+  width: 100%;
+}
+
+/* ── 触发胶囊（与主会话 .mchain-chip / .composer-model 同源）─────────────── */
+.stand-select-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-1);
+  min-height: 28px;
+  max-width: 100%;
+  padding: 4px var(--ds-space-inline-x);
+  background: var(--ds-etched-bg);
+  border: 1px solid var(--ds-etched-border);
+  border-radius: var(--ds-radius-pill);
+  color: var(--color-text);
+  font: 400 var(--ds-fs-meta) inherit;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.stand-select-wrap.is-full .stand-select-trigger,
+.nf-select:has(> select.cfg-input) .stand-select-trigger,
+.nf-select:has(> select.bot-select) .stand-select-trigger,
+.nf-select:has(> select.social-select) .stand-select-trigger {
+  width: 100%;
+}
+.stand-select-trigger:hover:not(:disabled),
+.stand-select-trigger[aria-expanded="true"] {
+  border-color: rgb(var(--sapphire) / 0.45);
+}
+.stand-select-trigger:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.stand-select-trigger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.stand-select-trigger.is-placeholder .stand-select-val {
+  color: var(--color-text-muted);
+}
+
+.stand-select-val {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.stand-select-caret {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  color: var(--color-text-muted);
+  transition: transform 140ms ease, color 140ms ease;
+}
+.stand-select-trigger[aria-expanded="true"] .stand-select-caret {
+  transform: rotate(180deg);
+  color: var(--color-text);
+}
+
+/* ── 弹出菜单（材质单源见 css/glass.css .stand-select-menu）───────────────── */
+.stand-select-menu {
+  position: fixed;
+  z-index: 10001;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  max-height: min(320px, 60vh);
+  overflow-y: auto;
+  border-radius: var(--ds-radius-card-md);
+}
+.stand-select-menu[hidden] {
+  display: none;
+}
+
+.stand-select-menu-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  padding: 2px 2px 4px;
+}
+.stand-select-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px var(--ds-space-2);
+  border: 1px solid var(--ds-etched-border);
+  border-radius: var(--ds-radius-chip);
+  background: var(--ds-etched-bg);
+  color: var(--color-text);
+  font: 400 var(--ds-fs-meta) inherit;
+}
+.stand-select-search:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.stand-select-clear {
+  flex-shrink: 0;
+  padding: 4px var(--ds-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-chip);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: 400 var(--ds-fs-hint) inherit;
+  cursor: pointer;
+}
+.stand-select-clear:hover {
+  color: var(--color-text);
+  background: var(--ds-etched-bg);
+}
+
+.stand-select-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+}
+
+.stand-select-group {
+  padding: var(--ds-space-1) var(--ds-space-2) var(--ds-space-half);
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.stand-select-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  width: 100%;
+  padding: 6px var(--ds-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-chip);
+  background: transparent;
+  color: var(--color-text);
+  font: 400 var(--ds-fs-meta) inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.stand-select-item:hover:not(:disabled),
+.stand-select-item:focus-visible {
+  background: var(--ds-etched-bg);
+  border-color: var(--ds-etched-border);
+}
+.stand-select-item:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.stand-select-item[aria-selected="true"] {
+  border-color: rgb(var(--sapphire) / 0.5);
+  font-weight: 500;
+}
+.stand-select-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.stand-select-item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.stand-select-item-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.stand-select-item-desc {
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.stand-select-item-mark {
+  margin-left: auto;
+  padding-left: var(--ds-space-2);
+  color: var(--color-text-muted);
+  font-size: var(--ds-fs-meta);
+  white-space: nowrap;
+}
+.stand-select-check {
+  flex-shrink: 0;
+  color: var(--color-primary);
+  font-size: var(--ds-fs-meta);
+  line-height: 1;
+}
+
+.stand-select-empty {
+  padding: var(--ds-space-2);
+  color: var(--color-text-muted);
+  font-size: var(--ds-fs-hint);
+  text-align: center;
+}
+
+/* ── 手机端触控友好 ──────────────────────────────────────────────────────── */
+body.mobile-layer .stand-select-trigger,
+body.mobile-layer .stand-select-item {
+  min-height: var(--mtap);
+}
+body.mobile-layer .stand-select-menu {
+  max-height: min(360px, 65vh);
+}

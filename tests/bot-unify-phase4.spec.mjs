@@ -299,15 +299,20 @@ test.describe('Phase 4: Discrete Bot Onboarding & Bot-type Plugin Picker', () =>
     });
     const botModal = page.locator('.bot-modal');
     await expect(botModal).toBeVisible();
-    await expect(botModal.locator('.bot-project-picker')).toContainText('stand');
-    await expect(botModal.locator('.bot-type-plugin-picker')).toContainText('bot-researcher');
-    await expect(botModal.locator('.bot-type-plugin-picker')).not.toContainText('project-only-plugin');
+    await botModal.locator('.bot-project-picker .stand-select-trigger').click();
+    await expect(page.locator('.stand-select-menu')).toContainText('stand');
+    await page.locator('.stand-select-menu .stand-select-item[data-value="stand"]').click();
+    await page.keyboard.press('Escape');
+
+    await botModal.locator('.bot-type-plugin-picker .stand-select-trigger').click();
+    await expect(page.locator('.stand-select-menu')).toContainText('bot-researcher');
+    await expect(page.locator('.stand-select-menu')).not.toContainText('project-only-plugin');
     await page.screenshot({ path: join(evidenceDir, 'desktop-bot-modal-plugins.png'), fullPage: false });
 
     // Submit creation with project + bot plugin
+    await page.locator('.stand-select-menu .stand-select-item[data-value="bot-researcher"]').click();
+    await page.keyboard.press('Escape');
     await botModal.locator('input[type="text"]').first().fill('ResearchBot');
-    await botModal.locator('.bot-project-picker input[value="stand"]').check();
-    await botModal.locator('.bot-type-plugin-picker input[value="bot-researcher"]').check();
     await botModal.locator('.bot-btn-primary').click();
     await expect(botModal).toBeHidden();
     expect(scenario.createdBotPayloads.length).toBe(1);

@@ -1,0 +1,433 @@
+// standSelect.js — 全站唯一选择框组件（以主会话「思考模式 / 选择模型」为唯一设计真源）
+import { pushLayer } from '../focusTrap.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/**
+ * 构建轻盈下拉箭头 SVG（无 innerHTML，符合组件契约）。
+ * @returns {SVGSVGElement}
+ */
+export function createStandCaret() {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'stand-select-caret');
+  svg.setAttribute('viewBox', '0 0 10 10');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', 'M2.25 3.75L5 6.5L7.75 3.75');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.35');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.appendChild(path);
+  return svg;
+}
+
+/**
+ * 自适应上下翻转 + 视口钳位定位（桌面与手机端共用，防裁切）。
+ * @param {HTMLElement} menuEl
+ * @param {HTMLElement} anchorEl
+ * @param {{maxWidth?: number, minWidth?: number, align?: 'left'|'right'|'center', prefer?: 'down'|'up'}} [opts]
+ */
+export function placeStandPopover(menuEl, anchorEl, opts = {}) {
+  const r = anchorEl.getBoundingClientRect();
+  const maxW = opts.maxWidth ?? 320;
+  const minW = opts.minWidth ?? Math.max(140, Math.round(r.width));
+  const width = Math.min(maxW, Math.max(minW, Math.round(r.width)), window.innerWidth - 16);
+  menuEl.style.minWidth = `${Math.round(Math.min(minW, window.innerWidth - 16))}px`;
+  menuEl.style.width = opts.fitWidth ? `${width}px` : '';
+  menuEl.style.maxWidth = `${Math.max(160, window.innerWidth - 16)}px`;
+
+  const measuredW = menuEl.offsetWidth || width;
+  let rawLeft = r.left;
+  if (opts.align === 'right') rawLeft = r.right - measuredW;
+  else if (opts.align === 'center') rawLeft = r.left + r.width / 2 - measuredW / 2;
+  menuEl.style.left = `${Math.max(8, Math.min(Math.round(rawLeft), window.innerWidth - measuredW - 8))}px`;
+  menuEl.style.bottom = 'auto';
+
+  const gap = 6;
+  const availBelow = Math.max(0, window.innerHeight - r.bottom - gap - 8);
+  const availAbove = Math.max(0, r.top - gap - 8);
+  const h = menuEl.offsetHeight || 200;
+  const preferUp = opts.prefer === 'up';
+
+  const openUp = preferUp
+    ? (availAbove >= h || availAbove > availBelow)
+    : (availBelow < h && availAbove > availBelow);
+
+  if (openUp) {
+    const top = Math.max(8, Math.round(r.top - Math.min(h, availAbove) - gap));
+    menuEl.style.top = `${top}px`;
+  } else {
+    const top = Math.min(window.innerHeight - Math.min(h, availBelow) - 8, Math.round(r.bottom + gap));
+    menuEl.style.top = `${Math.max(8, top)}px`;
+  }
+}
+
+/**
+ * 构建菜单选项行（与主会话 .composer-model-item 同款）。
+ * @param {{value: string, label: string, desc?: string, mark?: string, selected?: boolean, disabled?: boolean, extraClass?: string}} spec
+ * @returns {HTMLButtonElement}
+ */
+export function createStandMenuRow(spec) {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = spec.extraClass ? `stand-select-item ${spec.extraClass}` : 'stand-select-item';
+  row.dataset.value = spec.value;
+  row.setAttribute('role', 'option');
+  row.setAttribute('aria-selected', spec.selected ? 'true' : 'false');
+
+  const body = document.createElement('span');
+  body.className = 'stand-select-item-body';
+  const name = document.createElement('span');
+  name.className = 'stand-select-item-name';
+  name.textContent = spec.label || '\u00A0';
+  body.appendChild(name);
+  if (spec.desc) {
+    const desc = document.createElement('span');
+    desc.className = 'stand-select-item-desc';
+    desc.textContent = spec.desc;
+    body.appendChild(desc);
+  }
+  row.appendChild(body);
+
+  if (spec.mark) {
+    const mark = document.createElement('span');
+    mark.className = 'stand-select-item-mark';
+    mark.textContent = spec.mark;
+    row.appendChild(mark);
+  }
+
+  if (spec.selected) {
+    const check = document.createElement('span');
+    check.className = 'stand-select-check';
+    check.setAttribute('aria-hidden', 'true');
+    check.textContent = '✓';
+    row.appendChild(check);
+  }
+
+  if (spec.disabled) {
+    row.disabled = true;
+    row.setAttribute('aria-disabled', 'true');
+  }
+  return row;
+}
+
+/**
+ * 统一可复用选择器（支持单选 / 多选 / 分组 / 搜索 / 清空）。
+ * @param {{
+ *   multiple?: boolean,
+ *   searchable?: boolean,
+ *   clearable?: boolean,
+ *   fullWidth?: boolean,
+ *   placeholder?: string,
+ *   emptyText?: string,
+ *   searchPlaceholder?: string,
+ *   clearLabel?: string,
+ *   ariaLabel?: string,
+ *   className?: string,
+ *   options?: Array<{value: string, label: string, desc?: string, mark?: string, disabled?: boolean, group?: string}>,
+ *   value?: string | string[],
+ *   disabled?: boolean,
+ *   onChange?: (val: any, selected: any[]) => void,
+ * }} config
+ */
+export function createStandSelect(config = {}) {
+  const multiple = !!config.multiple;
+  const searchable = !!config.searchable;
+  const clearable = !!config.clearable;
+  let options = Array.isArray(config.options) ? [...config.options] : [];
+  let disabled = !!config.disabled;
+  let searchQuery = '';
+
+  const selectedSet = new Set(
+    multiple
+      ? (Array.isArray(config.value) ? config.value.map(String) : [])
+      : (config.value !== undefined && config.value !== null && config.value !== '' ? [String(config.value)] : [])
+  );
+
+  const wrap = document.createElement('div');
+  wrap.className = ['stand-select-wrap', config.fullWidth ? 'is-full' : '', config.className || ''].filter(Boolean).join(' ');
+
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'stand-select-trigger';
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+  if (multiple) trigger.setAttribute('aria-multiselectable', 'true');
+  if (config.ariaLabel) trigger.setAttribute('aria-label', config.ariaLabel);
+  trigger.disabled = disabled;
+
+  const valEl = document.createElement('span');
+  valEl.className = 'stand-select-val';
+  trigger.appendChild(valEl);
+  trigger.appendChild(createStandCaret());
+  wrap.appendChild(trigger);
+
+  /** @type {HTMLElement|null} */
+  let menuEl = null;
+  /** @type {import('../focusTrap.js').Layer|null} */
+  let menuLayer = null;
+  let suppressReopen = false;
+
+  function syncFace() {
+    if (!options.length && config.emptyText) {
+      valEl.textContent = config.emptyText;
+      trigger.classList.add('is-placeholder');
+      return;
+    }
+    const chosen = options.filter((o) => selectedSet.has(String(o.value)));
+    if (!chosen.length) {
+      // Preserve selected values even if options haven't loaded yet
+      if (selectedSet.size > 0) {
+        valEl.textContent = [...selectedSet].join(', ');
+        trigger.classList.remove('is-placeholder');
+      } else {
+        valEl.textContent = config.placeholder || '';
+        trigger.classList.add('is-placeholder');
+      }
+      return;
+    }
+    trigger.classList.remove('is-placeholder');
+    if (multiple) {
+      valEl.textContent = chosen.length <= 2
+        ? chosen.map((o) => o.label).join(', ')
+        : `${chosen[0].label} +${chosen.length - 1}`;
+    } else {
+      valEl.textContent = chosen[0].label;
+    }
+  }
+
+  function emitChange() {
+    if (typeof config.onChange !== 'function') return;
+    const chosen = options.filter((o) => selectedSet.has(String(o.value)));
+    if (multiple) config.onChange([...selectedSet], chosen);
+    else config.onChange([...selectedSet][0] ?? '', chosen[0] ?? null);
+  }
+
+  function renderList(listEl) {
+    listEl.textContent = '';
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = q
+      ? options.filter((o) =>
+          String(o.label || '').toLowerCase().includes(q) ||
+          String(o.value || '').toLowerCase().includes(q) ||
+          String(o.desc || '').toLowerCase().includes(q))
+      : options;
+
+    if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'stand-select-empty';
+      empty.textContent = config.emptyText || '无匹配项';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    let lastGroup = null;
+    for (const opt of filtered) {
+      const g = opt.group || '';
+      if (g && g !== lastGroup) {
+        lastGroup = g;
+        const head = document.createElement('div');
+        head.className = 'stand-select-group';
+        head.textContent = g;
+        listEl.appendChild(head);
+      }
+      const val = String(opt.value);
+      const row = createStandMenuRow({
+        value: val,
+        label: opt.label,
+        desc: opt.desc,
+        mark: opt.mark,
+        selected: selectedSet.has(val),
+        disabled: !!opt.disabled,
+      });
+      row.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (opt.disabled) return;
+        if (multiple) {
+          if (selectedSet.has(val)) selectedSet.delete(val);
+          else selectedSet.add(val);
+          syncFace();
+          renderList(listEl);
+          emitChange();
+        } else {
+          selectedSet.clear();
+          selectedSet.add(val);
+          syncFace();
+          close();
+          emitChange();
+          trigger.focus();
+        }
+      });
+      listEl.appendChild(row);
+    }
+  }
+
+  function onDocClickCapture(e) {
+    if (!menuEl) return;
+    const t = e.target;
+    if (!(t instanceof Node)) return;
+    if (menuEl.contains(t)) return;
+    if (trigger.contains(t)) {
+      suppressReopen = true;
+      return;
+    }
+    close();
+  }
+
+  function onDocKeyCapture(e) {
+    if (!menuEl) return;
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      close();
+      return;
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+    const opts = [...menuEl.querySelectorAll('.stand-select-item:not(:disabled)')];
+    if (!opts.length) return;
+    e.preventDefault();
+    const idx = opts.indexOf(document.activeElement);
+    let next = 0;
+    if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = opts.length - 1;
+    else if (idx < 0) next = e.key === 'ArrowUp' ? opts.length - 1 : 0;
+    else next = e.key === 'ArrowUp' ? (idx - 1 + opts.length) % opts.length : (idx + 1) % opts.length;
+    opts[next].focus();
+  }
+
+  const onWinResize = () => close();
+
+  function close() {
+    const l = menuLayer;
+    menuLayer = null;
+    if (l) l.release();
+    if (menuEl) {
+      menuEl.remove();
+      menuEl = null;
+    }
+    trigger.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('click', onDocClickCapture, true);
+    document.removeEventListener('keydown', onDocKeyCapture, true);
+    window.removeEventListener('resize', onWinResize);
+    window.removeEventListener('blur', onWinResize);
+  }
+
+  function open() {
+    if (disabled) return;
+    close();
+    searchQuery = '';
+    menuEl = document.createElement('div');
+    menuEl.className = 'stand-select-menu';
+    menuEl.setAttribute('role', 'listbox');
+    if (multiple) menuEl.setAttribute('aria-multiselectable', 'true');
+    if (config.ariaLabel) menuEl.setAttribute('aria-label', config.ariaLabel);
+
+    const listEl = document.createElement('div');
+    listEl.className = 'stand-select-list';
+
+    if (searchable || (clearable && multiple)) {
+      const head = document.createElement('div');
+      head.className = 'stand-select-menu-head';
+      if (searchable) {
+        const input = document.createElement('input');
+        input.type = 'search';
+        input.className = 'stand-select-search';
+        input.placeholder = config.searchPlaceholder || '搜索…';
+        input.addEventListener('input', () => {
+          searchQuery = input.value;
+          renderList(listEl);
+          placeStandPopover(menuEl, trigger, { align: 'left', fitWidth: !!config.fullWidth, maxWidth: 360 });
+        });
+        head.appendChild(input);
+      }
+      if (clearable && multiple) {
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'stand-select-clear';
+        clearBtn.textContent = config.clearLabel || '清空';
+        clearBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectedSet.clear();
+          syncFace();
+          renderList(listEl);
+          emitChange();
+        });
+        head.appendChild(clearBtn);
+      }
+      menuEl.appendChild(head);
+    }
+
+    renderList(listEl);
+    menuEl.appendChild(listEl);
+    document.body.appendChild(menuEl);
+    placeStandPopover(menuEl, trigger, { align: 'left', fitWidth: !!config.fullWidth, maxWidth: 360 });
+    trigger.setAttribute('aria-expanded', 'true');
+
+    document.addEventListener('click', onDocClickCapture, true);
+    document.addEventListener('keydown', onDocKeyCapture, true);
+    window.addEventListener('resize', onWinResize);
+    window.addEventListener('blur', onWinResize);
+
+    const initialFocus = menuEl.querySelector('.stand-select-search')
+      || menuEl.querySelector('.stand-select-item[aria-selected="true"]')
+      || menuEl.querySelector('.stand-select-item');
+    menuLayer = pushLayer(menuEl, {
+      initial: initialFocus,
+      contain: true,
+      name: 'stand-select-menu',
+    });
+  }
+
+  trigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (suppressReopen) {
+      suppressReopen = false;
+      return;
+    }
+    if (menuEl) close();
+    else open();
+  });
+
+  syncFace();
+
+  return {
+    el: wrap,
+    trigger,
+    getValue() {
+      return multiple ? [...selectedSet] : ([...selectedSet][0] ?? '');
+    },
+    setValue(val) {
+      selectedSet.clear();
+      if (multiple) {
+        if (Array.isArray(val)) for (const v of val) selectedSet.add(String(v));
+      } else if (val !== undefined && val !== null && val !== '') {
+        selectedSet.add(String(val));
+      }
+      syncFace();
+      if (menuEl) {
+        const listEl = menuEl.querySelector('.stand-select-list');
+        if (listEl) renderList(listEl);
+      }
+    },
+    setOptions(nextOptions) {
+      options = Array.isArray(nextOptions) ? [...nextOptions] : [];
+      syncFace();
+      if (menuEl) {
+        const listEl = menuEl.querySelector('.stand-select-list');
+        if (listEl) renderList(listEl);
+      }
+    },
+    setDisabled(nextDisabled) {
+      disabled = !!nextDisabled;
+      trigger.disabled = disabled;
+      if (disabled) close();
+    },
+    open,
+    close,
+    destroy() {
+      close();
+      wrap.remove();
+    },
+  };
+}
