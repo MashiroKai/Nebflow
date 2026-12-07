@@ -1161,8 +1161,8 @@ function mountPanelFab({ panelId, fabKey, label, items = null, onClick = null, i
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = iconType === 'bubble'
-    ? 'canvas-button ask-fab-base bot-fab-btn bot-fab-btn--bubble'
-    : 'canvas-button ask-fab-base bot-fab-btn';
+    ? 'canvas-button stand-fab g2-fab ask-fab-base bot-fab-btn bot-fab-btn--bubble'
+    : 'canvas-button stand-fab g2-fab ask-fab-base bot-fab-btn';
   btn.title = label;
   btn.setAttribute('aria-label', label);
   btn.appendChild(iconType === 'bubble' ? createDashedBubbleSvg() : createPlusSvg());

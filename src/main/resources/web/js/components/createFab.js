@@ -21,7 +21,7 @@ function plusIcon() {
 export function createFab({ label, onClick, className = '' }) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = `g2-fab todo-create-fab ${className}`.trim();
+  button.className = `stand-fab g2-fab todo-create-fab ${className}`.trim();
   button.setAttribute('aria-label', label);
   button.title = label;
   button.appendChild(plusIcon());
