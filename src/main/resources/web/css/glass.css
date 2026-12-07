@@ -704,8 +704,6 @@ html[data-theme="light"] {
   -webkit-backdrop-filter: var(--nf-glass-input-filter);
   backdrop-filter: var(--nf-glass-input-filter);
   border: 1px solid var(--glass-border);
-  /* 圆钮族零投影（扁平化批 2026-11-05）：原 `box-shadow: var(--cv-shadow)` 退役。
-     圆钮的"浮"由 backdrop 玻璃采样 + 1px 描边表达，不靠投影造厚度。 */
 }
 #deck-fab {
 }
@@ -814,7 +812,9 @@ html[data-theme="light"] {
   width: var(--cv-size-circle, 40px);
   height: var(--cv-size-circle, 40px);
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--ds-radius-pill);
+  /* 悬浮圆钮统一标准（2026-12-07 作者令：以 Canvas 底部悬浮按钮为唯一标准） */
+  box-shadow: var(--btn-shadow);
   display: inline-flex;
   align-items: center;
   justify-content: center;

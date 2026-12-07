@@ -2,7 +2,7 @@
 // mobile-top-chrome.spec.mjs — 手机端顶部悬浮件全量运行时几何闸（mobile-chrome-spec.md §3）。
 //
 // 判据（真实 Chromium，390×844 / 360×780 / 430×932 × dark / light + 桌面对照）：
-//   G1 左返回/关闭圆钮：48×48px、border-radius: 50%、box-shadow: none、backdrop-filter !== none、
+//   G1 左返回/关闭圆钮：48×48px、border-radius: 50%/999px、box-shadow !== none（统一 --btn-shadow）、backdrop-filter !== none、
 //      top === 16、left === 16（含 safe-area）、无打开自动焦点环、与标题胶囊零重叠。
 //   G2 居中标题胶囊：height >= 48px、border-radius: 999px、top === 16、居中且不越界、
 //      不出现 text-overflow: ellipsis + nowrap 截断、不含省略号、scrollWidth/scrollHeight <= client + 1。
@@ -825,7 +825,7 @@ try {
             else {
               if (Math.abs(m.left.w - 48) > 1 || Math.abs(m.left.h - 48) > 1) failures.push(`${tag} 左按钮尺寸 ${m.left.w}x${m.left.h} !== 48x48`);
               if (m.left.radius !== '50%' && m.left.radius !== '999px') failures.push(`${tag} 左按钮圆角 ${m.left.radius} 非圆形`);
-              if (m.left.shadow !== 'none') failures.push(`${tag} 左按钮带多余阴影 ${m.left.shadow}`);
+              if (!m.left.shadow || m.left.shadow === 'none') failures.push(`${tag} 左按钮缺失统一阴影 (--btn-shadow)`);
               if (!m.left.blur || m.left.blur === 'none') failures.push(`${tag} 左按钮无毛玻璃`);
               if (m.left.focusVisible || (m.left.outlineStyle !== 'none' && m.left.outlineW > 0)) {
                 failures.push(`${tag} 左按钮打开时不得自动出现焦点环 (focusVisible=${m.left.focusVisible}, outline=${m.left.outlineW}px ${m.left.outlineStyle})`);

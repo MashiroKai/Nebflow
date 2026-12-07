@@ -2405,8 +2405,6 @@ body.mobile-layer .mf-cv-toolbar[hidden] { display: none; }
 body.mobile-layer .mf-cv-toolbar .g2-fab {
   position: absolute;
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
-  border-radius: 50%;
-  box-shadow: none;
   pointer-events: auto;
 }
 body.mobile-layer .mf-cv-toolbar .mf-cv-close { left: var(--mchrome-top, 16px); }
@@ -5286,7 +5284,6 @@ body.mobile-layer .mh-sess-more {
   width: var(--band-d, 48px);
   height: var(--band-d, 48px);
   padding: 0;
-  border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
