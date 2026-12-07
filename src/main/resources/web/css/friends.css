@@ -2544,15 +2544,12 @@ body:not(.mobile-layer) #profile-face-overlay {
   bottom: calc(var(--ask-fab-bottom, 24px) + env(safe-area-inset-bottom, 0px));
   z-index: 2;
 }
-/* 圆钮族零投影（flat-button 批 2026-11-05）：`.nf-glass` 是**面级**浮件的玻璃工具类，
-   它自带 `--nf-glass-shadow` 三档栈；同一族里的圆钮（#deck-fab / .ask-fab /
-   .mobile-back-btn）实测 box-shadow = none。本面两枚圆钮因此显式摘影 —— 不摘就会在
-   「同一份毛玻璃」里长出**有影的第二种圆钮**（正是作者判死的那种分裂）。
-   特异性 (0,2,0) > `.nf-glass` (0,1,0)：friends.css 在 glass.css 之前加载
-   （index.html:69 vs :117），故必须压过它，不能靠文件序。 */
+/* 悬浮圆钮统一标准（2026-12-07 作者令）：覆盖 `.nf-glass` 自带的 `--nf-glass-shadow`
+   面级浮影，对齐 Canvas 底部悬浮按钮单源 `--btn-shadow`。 */
 .fm-pick-modal .fm-pick-back,
 .fm-pick-modal .fm-pick-fab {
-  box-shadow: none;
+  border-radius: var(--ds-radius-pill);
+  box-shadow: var(--btn-shadow);
 }
 /* 主体底部让位：加号压在列表右下角之上 ⇒ 末行不得落进它的命中盒
    （让位 = 钮下离距 + 钮径 + 一档缝）。 */
