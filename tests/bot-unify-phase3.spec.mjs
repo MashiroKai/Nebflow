@@ -226,3 +226,40 @@ test('HandoffToBot receipt card & Bot selection card render cleanly', async ({ p
 
   await page.screenshot({ path: join(evidenceDir, 'handoff-receipt-and-selection.png') });
 });
+
+test('persistence.js history replay renders ___HANDOFF_RECEIPT_JSON___ and selection_required cards', async ({ page }) => {
+  await boot(page, false);
+
+  await page.evaluate(async () => {
+    const { restoreFromBackendHistory } = await import('/js/persistence.js');
+    const receiptPayload = '___HANDOFF_RECEIPT_JSON___' + JSON.stringify({
+      handoffReceipt: {
+        botId: 'bot-alpha',
+        botName: 'AlphaBot',
+        botSessionId: 'bot-sess-alpha',
+        avatar: { color: '#10b981', pattern: [] },
+        taskTitle: '历史回放转发任务',
+        taskDetail: '验证历史消息回放中的转发回执卡片。',
+        deliveredAt: Date.now()
+      }
+    });
+    const selectionPayload = JSON.stringify({
+      status: 'selection_required',
+      taskTitle: '历史回放选择 Bot',
+      availableBots: [
+        { id: 'bot-alpha', name: 'AlphaBot', intro: '代码与构建助手', avatar: { color: '#10b981', pattern: [] } },
+        { id: 'bot-beta', name: 'BetaBot', intro: '文档与测试助手', avatar: { color: '#6366f1', pattern: [] } }
+      ]
+    });
+    restoreFromBackendHistory([
+      { type: 'user', text: '帮我把这个任务转交给合适的 Bot' },
+      { type: 'tool', label: 'HandoffToBot(选择 Bot)', summary: '需要选择 Bot', content: selectionPayload, isError: false },
+      { type: 'tool', label: 'HandoffToBot(AlphaBot)', summary: '已转发', content: receiptPayload, isError: false }
+    ], { sessionId: 'temp-sess-1' });
+  });
+
+  await expect(page.locator('#chat .nf-bot-select-card')).toBeVisible();
+  await expect(page.locator('#chat .nf-bs-item')).toHaveCount(2);
+  await expect(page.locator('#chat .nf-handoff-receipt-card')).toBeVisible();
+  await expect(page.locator('#chat .nf-hr-bot-name')).toHaveText('AlphaBot');
+});

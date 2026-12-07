@@ -612,24 +612,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // Phase-aware compaction: Compact turn disables tools (existing behavior).
         val isCompactTurn = runState.pendingCompaction.exists(_.phase == CompactionPhase.Compact)
         val isAskTurn = runState.askMode.isDefined
-        val tools =
-          if isCompactTurn then Some(Nil)
-          else
-            buildToolList(
-              agentDef,
-              depth,
-              runState.isFlowNode,
-              projectBoardSession = runState.isDispatcher || runState.flowNodeId.isDefined,
-              flowNodeSession = runState.flowNodeId.isDefined,
-              flowNodeRole = runState.session.flowNodeRole,
-              isDispatcher = runState.isDispatcher,
-              delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(runState.sessionId),
-              askSession = nebflow.core.ask.AskSessions.isAskSession(runState.sessionId),
-              askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(runState.sessionId),
-              delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(runState.sessionId),
-              dynCfg = dynCfg,
-              sessionId = runState.sessionId
-            )
         val isSubagent = depth > 0
         val sessionIdOpt = runState.sessionId
         // Track the first model that failed (for modelChanged notification)
@@ -685,11 +667,31 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         val contextIo = for
           botRecordOpt <- BotIdentityResolver.resolveForSession(stateForLlm.sessionId, resources.sessionStore)
           isTempSession <- BotIdentityResolver.isTempSession(stateForLlm.sessionId, resources.sessionStore)
+          tools =
+            if isCompactTurn then Some(Nil)
+            else
+              buildToolList(
+                agentDef,
+                depth,
+                runState.isFlowNode,
+                projectBoardSession = runState.isDispatcher || runState.flowNodeId.isDefined,
+                flowNodeSession = runState.flowNodeId.isDefined,
+                flowNodeRole = runState.session.flowNodeRole,
+                isDispatcher = runState.isDispatcher,
+                delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(runState.sessionId),
+                askSession = nebflow.core.ask.AskSessions.isAskSession(runState.sessionId),
+                askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(runState.sessionId),
+                tempSession = isTempSession,
+                delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(runState.sessionId),
+                dynCfg = dynCfg,
+                sessionId = runState.sessionId
+              )
           turnCtx <- ContextRefresher.refreshTurn(
             stateForLlm,
             resources,
             agentDef,
-            botId = botRecordOpt.map(_.id)
+            botId = botRecordOpt.map(_.id),
+            isTempSession = isTempSession
           )
           freshDef = turnCtx.agentDef
           voiceMuted <- resources.voiceMutedRef.get
@@ -804,7 +806,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             m.role == MessageRole.User && !m.content.toOption.exists(_.exists(_.isInstanceOf[ContentBlock.ToolResult]))
           }
           isRealUserTurn = isUserTurn && lastMsgOpt.exists(_.source.isEmpty)
-          isRootAgent = botRecordOpt.isDefined || freshDef.name == RootAgentIdentity.Name
+          isRootAgent = !isTempSession && (botRecordOpt.isDefined || freshDef.name == RootAgentIdentity.Name)
           // Mounted-project list (progressive disclosure 2026-09-07): Nebula / Bot
           // unified — only projects bound to this Bot (M:N `bot.projectIds`) are
           // injected into `# Mounted Projects`.
@@ -929,6 +931,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             userFacingNode = stateForLlm.userFacingNode,
             isTeamLead = isTeamLead,
             isRootAgent = isRootAgent,
+            isTempSession = isTempSession,
             mountedProjectsText = mountedProjectsText,
             executorsText = executorsText,
             identitySelfText = identitySelfText,
@@ -1140,6 +1143,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(stateForLlm.sessionId),
                       askSession = nebflow.core.ask.AskSessions.isAskSession(stateForLlm.sessionId),
                       askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(stateForLlm.sessionId),
+                      tempSession = isTempSession,
                       delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId),
                       dynCfg = dynCfg,
                       sessionId = stateForLlm.sessionId
@@ -4070,6 +4074,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     askSession: Boolean = false,
     /** gitviz 分支管理问答批（2026-11-19 第二轮）：更窄的 ask 工具面（无 Bash）。 */
     askGitViz: Boolean = false,
+    /** temp 会话（sessionKind = "temp"）：仅保留 TempSessionAllowedTools。 */
+    tempSession: Boolean = false,
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定）。 */
     delegateMode: Option[String] = None,
     /** browser-tools-wire-grant 批：dynload 开关快照（缺省 = 读盘；测试显式传）。 */
@@ -4092,6 +4098,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         delegateSession,
         askSession,
         askGitViz,
+        tempSession,
         delegateMode,
         dynCfg,
         sessionId
@@ -4126,6 +4133,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     delegateSession: Boolean = false,
     askSession: Boolean = false,
     askGitViz: Boolean = false,
+    /** temp 会话（sessionKind = "temp"）：仅保留 TempSessionAllowedTools。 */
+    tempSession: Boolean = false,
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定）。 */
     delegateMode: Option[String] = None,
     /** browser-tools-wire-grant 批：dynload 开关快照（缺省 = 读盘；测试显式传）。 */
@@ -4146,7 +4155,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       delegateSession,
       askSession,
       askGitViz,
-      tempSession = false,
+      tempSession = tempSession,
       delegateMode,
       sessionId = sessionId
     )
