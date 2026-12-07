@@ -12,6 +12,8 @@ import { readRoster, writeRoster, isLocalStoreEnabled } from './localStore.js';
 // featureFlags.js:botEnabled）。封存时 **入口不挂**、渲染腿整支不动（零删除）。
 import { botEnabled } from './featureFlags.js';
 import { createPlusIcon } from './components/createFab.js';
+import { createMdDocToggle } from './components/mdDocToggle.js';
+import { setHtmlTree } from './dom.js';
 
 let botReturnBound = false;
 let botFabConfigBound = false;
@@ -801,13 +803,23 @@ export function openBotProfileModal(bot) {
   const pane = document.createElement('section');
   pane.className = 'ap-pane bot-profile-ap-pane';
 
+  const CAMERA_BADGE_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
+
   const avatarBtn = document.createElement('button');
   avatarBtn.type = 'button';
   avatarBtn.className = 'ap-avatar-box bot-profile-avatar-box';
   avatarBtn.title = '点击更换头像';
   avatarBtn.setAttribute('aria-label', '点击更换头像');
   const renderAvatar = () => {
-    avatarBtn.replaceChildren(renderBotAvatarNode(currentBot, 72));
+    const ring = document.createElement('span');
+    ring.className = 'bot-profile-avatar-ring';
+    ring.appendChild(renderBotAvatarNode(currentBot, 72));
+    const badge = document.createElement('span');
+    badge.className = 'bot-profile-avatar-badge';
+    badge.setAttribute('aria-hidden', 'true');
+    setHtmlTree(badge, CAMERA_BADGE_SVG);
+    ring.appendChild(badge);
+    avatarBtn.replaceChildren(ring);
   };
   renderAvatar();
 
@@ -840,17 +852,12 @@ export function openBotProfileModal(bot) {
   addrEl.textContent = `bot:${currentBot.id}${currentBot.isDefault ? ' · 默认' : ''}`;
   const avatarActions = document.createElement('div');
   avatarActions.className = 'bot-profile-avatar-actions';
-  const uploadHint = document.createElement('button');
-  uploadHint.type = 'button';
-  uploadHint.className = 'bot-profile-inline-btn';
-  uploadHint.textContent = '更换头像';
-  uploadHint.addEventListener('click', () => fileInput.click());
   const resetAvatarBtn = document.createElement('button');
   resetAvatarBtn.type = 'button';
   resetAvatarBtn.className = 'bot-profile-inline-btn';
   resetAvatarBtn.textContent = '恢复默认';
   resetAvatarBtn.hidden = !currentBot.avatarUrl;
-  avatarActions.append(uploadHint, resetAvatarBtn);
+  avatarActions.append(resetAvatarBtn);
   metaRow.append(addrEl, avatarActions);
 
   pane.append(avatarBtn, fileInput, nameRow, metaRow);
@@ -864,12 +871,16 @@ export function openBotProfileModal(bot) {
   soulLbl.className = 'bot-field-label';
   soulLbl.textContent = 'Soul.md（该 Bot 独立人格设定）';
   soulHead.appendChild(soulLbl);
-  const soulInput = document.createElement('textarea');
-  soulInput.className = 'bot-input bot-textarea bot-profile-soul-input';
-  soulInput.rows = 10;
-  soulInput.placeholder = '加载中…';
-  soulInput.disabled = true;
-  soulSec.append(soulHead, soulInput);
+  const soulDoc = createMdDocToggle({
+    value: '',
+    placeholder: '加载中…',
+    emptyText: '暂无 Soul.md 内容，点击右上角「源码」即可编写',
+    disabled: true,
+    rows: 10,
+    textareaClass: 'bot-input bot-textarea bot-profile-soul-input',
+    ariaLabel: 'Soul.md（该 Bot 独立人格设定）',
+  });
+  soulSec.append(soulHead, soulDoc.root);
   modal.appendChild(soulSec);
 
   const errEl = document.createElement('div');
@@ -920,13 +931,16 @@ export function openBotProfileModal(bot) {
         renderAvatar();
         resetAvatarBtn.hidden = !currentBot.avatarUrl;
       }
-      soulInput.value = typeof data?.soul === 'string' ? data.soul : '';
-      soulInput.placeholder = '描述该 Bot 的身份、语气与行为边界（仅属于该 Bot）';
-      soulInput.disabled = false;
+      soulDoc.setValue(typeof data?.soul === 'string' ? data.soul : '', {
+        placeholder: '描述该 Bot 的身份、语气与行为边界（仅属于该 Bot）',
+        disabled: false,
+      });
     })
     .catch((e) => {
-      soulInput.placeholder = '加载 Soul 失败';
-      soulInput.disabled = false;
+      soulDoc.setValue('', {
+        placeholder: '加载 Soul 失败',
+        disabled: false,
+      });
       errEl.textContent = e?.message || '加载资料失败';
     });
 
@@ -974,7 +988,7 @@ export function openBotProfileModal(bot) {
     try {
       const res = await saveBotProfile(currentBot.id, {
         name: nextName,
-        soul: soulInput.value,
+        soul: soulDoc.getValue(),
       });
       if (res && res.bot) {
         currentBot = res.bot;
