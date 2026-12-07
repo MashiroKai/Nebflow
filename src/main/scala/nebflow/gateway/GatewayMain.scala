@@ -3031,8 +3031,8 @@ object GatewayMain extends IOApp:
                                                                   // 消费停机标记 / 看门狗通知 / 上一实例活动戳 / 被杀后台任务快照，
                                                                   // 当存在待恢复工作或根会话中断或看门狗拉起时，向对应 owner 根会话发一条通报。
                                                                   _ <- (for
-                                                                    hotRestartActive <- nebflow.core.hotrestart.SuccessorContext.get
-                                                                      .map(_.isDefined)
+                                                                    _ <- IO.unit
+                                                                    hotRestartActive = nebflow.core.hotrestart.SuccessorContext.get.isDefined
                                                                     procStartMs = ProcessHandle.current
                                                                       .info()
                                                                       .startInstant()

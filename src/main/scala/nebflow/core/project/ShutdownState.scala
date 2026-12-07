@@ -120,7 +120,7 @@ object GracefulInterruptHook:
    */
   private def writeShutdownMarker(): Unit =
     nebflow.core.RestartNotice.writeShutdownMarker(
-      dataRoot = nebflow.core.PathUtil.dataRoot,
+      dataRoot = nebflow.shared.PathUtil.dataRoot,
       bootId = BootDispatcherWake.instanceId,
       cause = "SIGINT/SIGTERM",
       overwriteIfRecent = false

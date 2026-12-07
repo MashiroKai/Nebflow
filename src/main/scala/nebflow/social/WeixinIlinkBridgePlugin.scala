@@ -2373,7 +2373,7 @@ object WeixinIlinkBridgePlugin:
           WeixinIngressToken
             .ensure(root)
             .handleErrorWith(e =>
-              logger.warn(
+              log.warn(
                 s"weixin-ilink bridge: ingress token ensure failed during default sidecar arm (${e.getClass.getSimpleName}) — contained"
               )
             ) *>

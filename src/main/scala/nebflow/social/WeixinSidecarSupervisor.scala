@@ -332,6 +332,23 @@ object WeixinSidecarSupervisor:
       val ps = s"$$p = Get-CimInstance Win32_Process -Filter 'ProcessId = ${record.pid}'; $$needle = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$encoded')); if ($$p -and $$p.Name -match '^node(\\.exe)?$$' -and $$p.CommandLine.Contains($$needle) -and $$p.CommandLine.Contains('--port ${cfg.port}')) { exit 0 } else { exit 1 }"
       powershellExit(ps)
 
+  private def liveStopProcess(cfg: Config, record: PidRecord): Boolean =
+    if !liveProcessMatches(cfg, record) then false
+    else
+      val ps = s"$$p = Get-CimInstance Win32_Process -Filter 'ProcessId = ${record.pid}'; if ($$p -and $$p.Name -match '^node(\\.exe)?$$') { Stop-Process -Id ${record.pid} -ErrorAction Stop; exit 0 } else { exit 1 }"
+      powershellExit(ps)
+
+  def stopOwned(cfg: Config, @annotation.unused deps: Deps): Either[String, Unit] =
+    readPidRecord(cfg) match
+      case None => Right(())
+      case Some(record) if !validateClaim(cfg, record, liveProcessMatches) =>
+        try os.remove(pidFile(cfg)) catch { case _: Exception => () }
+        Left("recorded PID no longer matches the sidecar command; refused to stop")
+      case Some(record) if liveStopProcess(cfg, record) =>
+        try os.remove(pidFile(cfg)) catch { case _: Exception => () }
+        Right(())
+      case Some(_) => Left("PID-verified sidecar stop failed")
+
   // ───────────────── the single-instance lock (ruling ⑥) ─────────────────
 
   /**
@@ -604,6 +621,24 @@ object WeixinSidecarSupervisor:
               )
         }
         .getOrElse(Left("gateway listening port unknown (nebflow.gateway.port not set) — refusing to spawn toward a guessed ingress"))
+
+  def resolveStopConfig(
+    root: os.Path,
+    gatewayPortOverride: Option[Int],
+    osName: String = sys.props.getOrElse("os.name", ""),
+    gatewayPortProp: Option[String] = sys.props.get("nebflow.gateway.port"),
+    nodeProp: Option[String] = sys.props.get("nebflow.weixin.sidecar.nodeBin"),
+    nodeEnv: Option[String] = sys.env.get("WEIXIN_SIDECAR_NODE"),
+    scriptStarts: Seq[os.Path] = Seq(Try(os.Path(sys.props("user.dir"), os.pwd)).toOption, Some(os.pwd)).flatten
+  ): Either[String, Config] =
+    val port = WeixinBindAutoWire.sidecarPort(root)
+    val gateway = gatewayPortOverride.orElse(gatewayPortProp.flatMap(p => Try(p.trim.toInt).toOption.filter(_ > 0)))
+    val bundled = resolveBundledRuntime
+    val script = bundled.map(_._2).orElse(resolveShimScript(scriptStarts*))
+    if !osName.toLowerCase.contains("win") then Left(s"PID stop is Windows-only (os=$osName)")
+    else if gateway.isEmpty then Left("gateway listening port unknown (nebflow.gateway.port not set)")
+    else if script.isEmpty then Left(s"shim script tools/weixin-sidecar/shim.mjs not discoverable from ${scriptStarts.mkString(", ")}")
+    else Right(Config(port, gateway.get, WeixinIngressToken.path(root), root, bundled.map(_._1).getOrElse(resolveNodeBin(nodeProp, nodeEnv)), script.get, root / "logs" / "weixin-sidecar", None))
 
   // ───────────────── the Ops face (plugin wiring; never raises — ruling ⑤) ─────────────────
 

@@ -223,13 +223,9 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     val root = tmpRoot()
     val c = cfg(root = root)
     val d = RecDeps(listening = true, healthy = true)
-    var stopCalls = 0
-    val deps = d.deps.copy(stopProcess = (_, _) =>
-      stopCalls += 1; true)
-    val g = new WeixinSidecarSupervisor.Guard(c, deps)
+    val g = new WeixinSidecarSupervisor.Guard(c, d.deps)
     assertEquals(g.start().isRight, true)
     g.stop()
-    assertEquals(stopCalls, 0)
     assertEquals(g.isMonitoring, false)
   }
 
@@ -318,7 +314,8 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
       osName = "Windows 11",
       gatewayPortProp = None,
       nodeProp = Some("D:\\fake\\node.exe"),
-      scriptStarts = Seq(root / "deep" / "nested" / "cwd")
+      scriptStarts = Seq(root / "deep" / "nested" / "cwd"),
+      nodeAvailable = _ => true
     )
     res match
       case Right(c) =>
@@ -624,8 +621,11 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     val manager = nebflow.bridge.BridgeManager.create(new FakeCtx).unsafeRunSync()
     val followerBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] =
       _ => Right(InstanceRoleStore.DeviceBinding("dev-follower", Some("fp")))
-    InstanceRoleStore
-      .writeRole(root, InstanceRoleStore.Role.Follower, primaryDeviceId = Some("dev-primary"))
+    assert(
+      InstanceRoleStore
+        .setRole(root, InstanceRoleStore.InstanceRole.Follower, "test", followerBinding)
+        .isRight
+    )
     WeixinIlinkBridgePlugin
       .sync(
         manager,

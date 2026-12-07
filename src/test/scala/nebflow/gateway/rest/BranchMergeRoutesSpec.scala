@@ -136,9 +136,12 @@ class BranchMergeRoutesSpec extends CatsEffectSuite:
     for
       captured <- Ref.of[IO, List[InteractionHubCommand]](Nil)
       fakeHub = new ActorRef[InteractionHubCommand]:
-        override def tell(msg: InteractionHubCommand): Unit = ()
-        override def !(msg: InteractionHubCommand): Unit =
-          captured.update(_ :+ msg).unsafeRunSync()(using cats.effect.unsafe.implicits.global)
+        val path: nebflow.actor.ActorPath = nebflow.actor.ActorPath("test", "hub")
+        def !(msg: InteractionHubCommand): IO[Unit] = captured.update(_ :+ msg)
+        def ?[Reply](
+          makeMsg: ActorRef[Reply] => InteractionHubCommand,
+          timeout: Option[scala.concurrent.duration.FiniteDuration]
+        ): IO[Reply] = IO.raiseError(new UnsupportedOperationException("?"))
       _ <- currentResources.interactionHubRef.set(Some(fakeHub))
       _ <- IO(setupRepo(ws, policy, integration = "main"))
       _ <- ProjectStore.create("example", ws.toString, None, "# example\n")

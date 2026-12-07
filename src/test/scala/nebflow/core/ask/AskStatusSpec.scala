@@ -2,8 +2,8 @@ package nebflow.core.ask
 
 import cats.effect.{Deferred, IO, Ref}
 import cats.effect.unsafe.implicits.global
-import nebflow.actor.{ActorRef, AgentCommand, AgentKind, AgentRecord, AgentState, AgentStatus}
-import nebflow.agent.{AgentActor, SharedResources}
+import nebflow.actor.{ActorPath, ActorRef, AgentCommand, AgentKind, AgentRecord, AgentState, AgentStatus}
+import nebflow.agent.{AgentActor, SharedResources, SpecResources}
 import nebflow.gateway.WsAskHandlers
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.ThinkingConfig
@@ -92,16 +92,22 @@ final class AskStatusSpec extends munit.FunSuite:
 
   test("AgentActor.queryAskStatusStay reports running, queued, and error details") {
     val root = tempRoot()
-    val resources = SharedResources.createForTest(root).unsafeRunSync()
+    val resources = SpecResources.mkResources(null, root, null).unsafeRunSync()
     val sid = "ask-deadbeef"
-    val dummyRef: ActorRef[AgentCommand] = _ => IO.unit
+    val dummyRef: ActorRef[AgentCommand] = new ActorRef[AgentCommand]:
+      val path: ActorPath = ActorPath("test", "ask")
+      def !(msg: AgentCommand): IO[Unit] = IO.unit
+      def ?[Reply](
+        makeMsg: ActorRef[Reply] => AgentCommand,
+        timeout: Option[scala.concurrent.duration.FiniteDuration]
+      ): IO[Reply] = IO.raiseError(new UnsupportedOperationException("?"))
     resources.agentRegistry
       .update(
         _ + (sid -> AgentRecord(
           sessionId = sid,
-          agentName = "ask",
-          status = AgentStatus.Processing,
           ref = dummyRef,
+          kind = AgentKind.Root,
+          rootSessionId = sid,
           lastActivityMs = 900L,
           turnStartedAt = 500L,
           currentToolName = Some("Grep")
@@ -109,16 +115,16 @@ final class AskStatusSpec extends munit.FunSuite:
       )
       .unsafeRunSync()
 
-    val baseState = AgentState.empty(sid)
+    val baseState = AgentState(sessionId = Some(sid))
     val runningState = baseState.copy(
       execution = baseState.execution.copy(
         status = AgentStatus.Processing,
-        turnIdx = 3,
-        interaction = Some(InteractionState.AwaitingTools(Nil, Nil, Nil))
+        turnIdx = 3
       )
     )
     val d1 = Deferred.unsafe[IO, AgentCommand.AskActorStatus]
-    AgentActor.queryAskStatusStay(resources, runningState, d1)(IO.unit).unsafeRunSync()
+    val sameBehavior = IO.pure(nebflow.actor.Behaviors.stopped[AgentCommand])
+    AgentActor.queryAskStatusStay(resources, runningState, d1)(sameBehavior).unsafeRunSync()
     val s1 = d1.get.unsafeRunSync()
     assertEquals(s1.running, true)
     assertEquals(s1.status, "running")
@@ -130,7 +136,7 @@ final class AskStatusSpec extends munit.FunSuite:
       execution = baseState.execution.copy(status = AgentStatus.Error("API key invalid"))
     )
     val d2 = Deferred.unsafe[IO, AgentCommand.AskActorStatus]
-    AgentActor.queryAskStatusStay(resources, errState, d2)(IO.unit).unsafeRunSync()
+    AgentActor.queryAskStatusStay(resources, errState, d2)(sameBehavior).unsafeRunSync()
     val s2 = d2.get.unsafeRunSync()
     assertEquals(s2.running, false)
     assertEquals(s2.status, "failed")

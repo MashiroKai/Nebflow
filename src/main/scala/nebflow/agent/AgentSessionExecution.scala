@@ -564,7 +564,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 逐字落回本派发体（FastMicroCompact/ContextRefresher 等零漂移）。
     val protectedHandle = state.sessionId.flatMap(resources.protectedExecutions.get)
     val slotPinIO: IO[Option[nebflow.core.SlotModelPin]] =
-      val mode = state.sessionId.flatMap(nebflow.core.delegate.DelegateRegistry.rawModeOf)
+      val mode = nebflow.core.delegate.DelegateRegistry.rawModeOf(state.sessionId)
       val slot = nebflow.core.ModelRoles.slotOfSessionId(state.sessionId, mode)
       val currentRunId = state.slotModelPin.filter(_ => state.slotModelRunActive).map(_.runId)
       def resolve(slotName: String): IO[Option[nebflow.core.SlotModelPin]] =
@@ -576,7 +576,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         case None if state.slotModelRunActive => IO.pure(None)
         case None =>
           slot.fold(IO.pure(Option.empty[nebflow.core.SlotModelPin])) { slotName =>
-            state.sessionId.flatMap(id => resources.sessionStore.readSlotModelPin(id)).flatMap {
+            state.sessionId.flatTraverse(id => resources.sessionStore.readSlotModelPin(id)).flatMap {
               case Some(pin) if pin.slot == slotName && pin.running && currentRunId.contains(pin.runId) => IO.pure(Some(pin))
               case Some(pin) if pin.slot == slotName && pin.running && currentRunId.isEmpty => IO.pure(Some(pin))
               case _ => resolve(slotName)
@@ -1568,6 +1568,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         yield result
 
         end for
+      }
     }
 
   end pipeLlmCall
@@ -2300,7 +2301,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // [[AgentCore.projectLoopCounters]]，不在此二次派生。**只读不回流判据**：
       // 两个新字段都不进任何判死不等式，只供 watcher 识别「恢复 → 立刻又被
       // LoopGuard 冻结」的自激循环（停恢复链的互斥信号）。
-      _ <- touchRegistryActivity(resources, sessionIdOpt, AgentStatus.Processing, clearToolPhase = true, modelSlot = runState.slotModelPin.map(_.slot)) *>
+      _ <- touchRegistryActivity(resources, sessionIdOpt, AgentStatus.Processing, clearToolPhase = true, modelSlot = state.slotModelPin.map(_.slot)) *>
         sessionIdOpt.fold(IO.unit) { sid =>
           resources.agentRegistry.update { m =>
             m.get(sid) match

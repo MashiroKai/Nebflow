@@ -396,7 +396,7 @@ private[gateway] object ProjectsRoutes:
                                 case Some(sid) => IO.pure(sid)
                                 case None =>
                                   Option(ctx.sharedResources.agentRegistry)
-                                    .map(_.get.map(_.values.find(_.role == "root").map(_.sessionId).getOrElse("main")))
+                                    .map(_.get.map(_.values.find(_.kind == nebflow.actor.AgentKind.Root).map(_.sessionId).getOrElse("main")))
                                     .getOrElse(IO.pure("main"))
                               cardPayload = Json.obj(
                                 "type" -> "permission".asJson,
@@ -408,17 +408,15 @@ private[gateway] object ProjectsRoutes:
                                 "worktreeId" -> worktreeId.asJson,
                                 "protected" -> isProtected.asJson
                               )
-                              _ <- IO(
-                                hub ! InteractionHubCommand.Request(
-                                  InteractionRequest(
-                                    requestId = rid,
-                                    kind = InteractionKind.Permission,
-                                    payload = cardPayload,
-                                    reply = InteractionReply.PermissionReply(deferred),
-                                    rootSessionId = rootId,
-                                    sourceAgent = "project-merge",
-                                    sourceSession = s"project:$name"
-                                  )
+                              _ <- hub ! InteractionHubCommand.Request(
+                                InteractionRequest(
+                                  requestId = rid,
+                                  kind = InteractionKind.Permission,
+                                  payload = cardPayload,
+                                  reply = InteractionReply.PermissionReply(deferred),
+                                  rootSessionId = rootId,
+                                  sourceAgent = "project-merge",
+                                  sourceSession = s"project:$name"
                                 )
                               )
                               _ <- deferred.get.flatMap { approved =>

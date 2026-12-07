@@ -166,7 +166,7 @@ object ProcessManager:
      */
     hostedAncestors: () => Set[Long] = () => ProcessManager.currentHostedAncestors(),
     writeShutdownMarker: String => Unit = cause =>
-      nebflow.core.RestartNotice.writeShutdownMarker(nebflow.core.PathUtil.dataRoot, "cli-stop", cause)
+      nebflow.core.RestartNotice.writeShutdownMarker(nebflow.shared.PathUtil.dataRoot, "cli-stop", cause)
   )
 
   /** 当前进程的宿主祖先集合：OS 严格父链（不含自身）∪ `STAND_HOST_PID`/`NEBFLOW_HOST_PID`。 */

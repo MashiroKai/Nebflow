@@ -775,8 +775,8 @@ private[agent] object AgentFinishTurn:
             .flatMap(mailboxIdleTaken =>
               MailboxDrain
                 .injectIdleTurn(agentDef, resources, depth, parentRef, updatedState, mailboxIdleTaken)
-                .map {
-                  case Some(b) => b // pi-logic：注入轮续 run（同 loopTurnKey）——不发 RunEnded
+                .flatMap {
+                  case Some(b) => IO.pure(b) // pi-logic：注入轮续 run（同 loopTurnKey）——不发 RunEnded
                   case None =>
                     // ── pi-logic 接线点 1（轮 A 织入）：真 idle = run 自然收口
                     //     （RunEnded 审计行 + run-ended KernelEvent + 账本关 run）。──

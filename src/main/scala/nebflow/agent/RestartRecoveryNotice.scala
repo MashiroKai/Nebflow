@@ -3,7 +3,7 @@ package nebflow.agent
 import cats.effect.IO
 import cats.syntax.all.*
 import nebflow.core.delegate.{DelegateRegistry, SessionResumption}
-import nebflow.core.{RestartNotice, ResumeHandoff, WatchdogRestartNotice}
+import nebflow.core.{RestartNotice, ResumeHandoff, SessionStore, WatchdogRestartNotice}
 import nebflow.shared.{Message, MessageRole, NebflowLogger, SubAgentTask}
 
 /**

@@ -4,7 +4,7 @@ import cats.effect.{IO, Ref}
 import io.circe.JsonObject
 import munit.CatsEffectSuite
 import nebflow.core.delegate.DelegateRegistry
-import nebflow.core.{RestartNotice, WatchdogRestartNotice}
+import nebflow.core.{RestartNotice, SessionStore, WatchdogRestartNotice}
 import nebflow.shared.{ContentBlock, Message, MessageRole, SubAgentTask}
 
 class RestartRecoveryNoticeSpec extends CatsEffectSuite:
@@ -65,7 +65,7 @@ class RestartRecoveryNoticeSpec extends CatsEffectSuite:
       val idMissing = "delegate-missing-3"
 
       val regMap = Map(
-        idInPlace -> mkReg(idInPlace, rootId, "这是一个非常非常长的测试标题用于验证超过四十个字符之后会被正确截断并加省略号", Some("3994")),
+        idInPlace -> mkReg(idInPlace, rootId, "这是一个非常非常长的测试标题用于验证超过四十个字符之后会被正确截断并加省略号对不对呢啊", Some("3994")),
         idRollback -> mkReg(idRollback, rootId, "检查点回退测试任务", Some("3995")),
         idMissing -> mkReg(idMissing, rootId, "历史缺失僵尸任务", Some("3996"))
       )

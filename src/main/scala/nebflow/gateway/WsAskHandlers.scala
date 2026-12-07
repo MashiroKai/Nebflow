@@ -32,7 +32,7 @@ import scala.concurrent.duration.*
  *   askReply    {sessionId, content} → §7 回问（主会话侧 → ask 会话，
  *               ExternalEvent(source="main")，「主会话回问：」前缀在注入文本）
  * ═══════════════════════════════════════════════════════════════════════════ */
-private[gateway] object WsAskHandlers:
+private[nebflow] object WsAskHandlers:
 
   private val pdfLogger = nebflow.shared.NebflowLogger.forName("nebflow.pdf.asktrigger")
 

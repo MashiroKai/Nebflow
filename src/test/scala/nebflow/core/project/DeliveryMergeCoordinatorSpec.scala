@@ -16,7 +16,7 @@ class DeliveryMergeCoordinatorSpec extends FunSuite:
     tmpRoot = os.temp.dir(prefix = "delivery-merge-spec-")
     PathUtil.setDataRoot(tmpRoot / "data")
 
-  override def afterEach(context: BeforeEach): Unit =
+  override def afterEach(context: AfterEach): Unit =
     PathUtil.setDataRoot(previousDataRoot)
     os.remove.all(tmpRoot)
 
@@ -48,7 +48,7 @@ class DeliveryMergeCoordinatorSpec extends FunSuite:
       Files.writeString(repo.resolve(".nebflow/branch-policy.json"), raw, StandardCharsets.UTF_8)
       git(repo, "add", "-f", ".nebflow/branch-policy.json")
       git(repo, "commit", "-m", "add policy")
-      git(repo, "branch", "-f", baseBranch, "HEAD")
+      if baseBranch != "main" then git(repo, "branch", "-f", baseBranch, "HEAD")
     }
     val wtDir = repo.resolve(".stand/worktrees").resolve(wtName)
     Files.createDirectories(wtDir.getParent)
@@ -144,7 +144,7 @@ class DeliveryMergeCoordinatorSpec extends FunSuite:
       "3975", "demo-wt", "stand", sourceSha, "feat/demo", "feat/base", "engine-auto", 1
     )
     val blocked = DeliveryMergeCoordinator.accept(repo, ev, gateCommand = Some("test ! -f feature.txt || (echo 'FAIL suite_new' && exit 1)"))
-    assertEquals(blocked.status, "new_red_blocked")
+    assertEquals(blocked.status, "new_red_blocked", s"detail=${blocked.detail}")
     assert(blocked.testNames.exists(_.contains("suite_new")))
 
     val baselineRed = DeliveryMergeCoordinator.accept(repo, ev, gateCommand = Some("echo 'FAIL baseline_known' && exit 1"))

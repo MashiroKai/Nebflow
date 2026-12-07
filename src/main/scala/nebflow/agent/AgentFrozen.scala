@@ -127,7 +127,7 @@ private[agent] object AgentFrozen:
                 .handleErrorWith(_ => IO.unit)
             )
             .handleErrorWith(e =>
-              IO(AgentActor.logger.warn(s"[error-freeze] delegate park skipped for $sid: ${e.getMessage}"))
+              AgentActor.logger.warn(s"[error-freeze] delegate park skipped for $sid: ${e.getMessage}")
             )
         )
       }
@@ -1098,8 +1098,8 @@ private[agent] object AgentFrozen:
           )
         )
 
-      case AgentCommand.QueryAskStatus(replyTo) =>
-        queryAskStatusStay(resources, state, replyTo)(
+      case AgentCommand.QueryAskStatus(statusReplyTo) =>
+        queryAskStatusStay(resources, state, statusReplyTo)(
           IO.pure(
             frozen(agentDef, resources, depth, parentRef, state, replyTo, resumeAt, reason, retryCount, escalation)
           )

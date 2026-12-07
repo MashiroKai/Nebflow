@@ -235,9 +235,9 @@ class WebSocketRoutes(
             .resumeAll(RootSessionRevival.Deps(sessionStore, ensureRootAgent))
             .attempt
             .flatMap:
-              case Right(resumed) => IO(logger.info(RootSessionRevival.summary(resumed))).as(resumed)
+              case Right(resumed) => logger.info(RootSessionRevival.summary(resumed)).as(resumed)
               case Left(e) =>
-                IO(logger.warn(s"root resume sweep failed (non-blocking): ${e.getMessage}")).as(Nil)
+                logger.warn(s"root resume sweep failed (non-blocking): ${e.getMessage}").as(Nil)
 
   /** The actual spawn half of ensureRootAgent (single-flight). */
   private def doSpawnRootAgent(sessionId: String): IO[nebflow.actor.ActorRef[AgentCommand]] =
@@ -3301,7 +3301,7 @@ class WebSocketRoutes(
         if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
           val now = System.currentTimeMillis()
           nebflow.core.ask.AskGatewayServices.instance.traverse_(_.registry.clearTerminal(sessionId)) *>
-            broadcastWsSend(
+            wsHub.broadcast(
               WsAskHandlers.askStatusJson(
                 sessionId,
                 status = "running",

@@ -860,7 +860,7 @@ case class AgentState(
    */
   providerChainPin: Option[nebflow.llm.PinnedChain],
   /** 当前运行段的类别槽模型快照；独立于并发分配 pin，运行结束时清除。 */
-  slotModelPin: Option[nebflow.core.SlotModelPin],
+  slotModelPin: Option[nebflow.shared.SlotModelPin],
   slotModelRunActive: Boolean
 )
 
@@ -962,7 +962,7 @@ object AgentState:
     projectBinding: Option[nebflow.shared.project.ProjectBinding] = None,
     /** 派发时刻钉定的模型链快照（provider-concurrency 批）。None = 不钉（既有行为零改动）。 */
     providerChainPin: Option[nebflow.llm.PinnedChain] = None,
-    slotModelPin: Option[nebflow.core.SlotModelPin] = None,
+    slotModelPin: Option[nebflow.shared.SlotModelPin] = None,
     slotModelRunActive: Boolean = false,
     loopTurnKey: Long = 0L,
     /** 乒乓压缩旁车状态（spec §H1-1）：默认空 = 全部既有构造点零改动。 */

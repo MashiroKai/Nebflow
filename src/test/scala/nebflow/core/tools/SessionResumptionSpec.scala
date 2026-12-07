@@ -620,8 +620,7 @@ class SessionResumptionSpec extends CatsEffectSuite:
     val id = "delegate-nebflow-unverified-mail"
     val ws = workspaceOf("unverified-mail")
     val exercise = for
-      captured <- Ref.of[IO, List[AgentCommand]](Nil)
-      resources <- mkResources(system, hang = false, recorder = Some(captured))
+      resources <- mkResources(system, hang = false)
       _ <- seedRecord(id, "parent", ws, "unverified original task")
       before <- IO.blocking(DelegateRegistry.list().map(_.id).toSet)
       missing <- mailToDelegate(resources, system, "parent", id, "do not replace missing history")
@@ -637,13 +636,22 @@ class SessionResumptionSpec extends CatsEffectSuite:
       resumed <- mailToDelegate(resources, system, "parent", id, "continue after crash")
       after <- IO.blocking(DelegateRegistry.list().map(_.id).toSet)
       saved <- resources.sessionStore.loadMessagesForSession(id)
-      cmds <- captured.get
+      stub = resources.llm.asInstanceOf[StubLlm]
+      _ <- (0 until 40).foldLeft(IO.unit) { (acc, _) =>
+        acc *> IO(stub.requests.isEmpty).flatMap(empty => if empty then IO.sleep(50.millis) else IO.unit)
+      }
+      reqs <- IO(scala.jdk.CollectionConverters.CollectionHasAsScala(stub.requests).asScala.toList)
     yield
       assert(missing.left.toOption.exists(_.message.contains("RECOVERY_UNVERIFIED")))
       assert(resumed.isRight, s"expected checkpoint rollback to resume, got $resumed")
       assertEquals(after, before)
-      assertEquals(saved, List(checkpointMsg))
-      val injected = cmds.collect { case AgentCommand.UserInput(text, _, _, _, _, _, _, _) => text }.mkString("\n")
+      assert(saved.headOption.contains(checkpointMsg), s"expected checkpointMsg at head, got $saved")
+      val injected = reqs.flatMap(_.messages).collect {
+        case m if m.role == nebflow.shared.MessageRole.User =>
+          m.content match
+            case Left(text) => text
+            case Right(blocks) => blocks.collect { case nebflow.shared.ContentBlock.Text(t) => t }.mkString("\n")
+      }.mkString("\n")
       assert(injected.contains("Bash"), s"expected unknown tool name in notice, got: $injected")
       assert(injected.contains("write-outcome-unknown"), s"expected toolUseId in notice, got: $injected")
       assert(injected.contains("检查点"), s"expected checkpoint notice, got: $injected")

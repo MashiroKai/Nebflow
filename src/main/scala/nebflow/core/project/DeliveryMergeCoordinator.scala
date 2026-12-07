@@ -27,6 +27,19 @@ object DeliveryMergeCoordinator:
     acceptCheck: Option[String] = None
   )
 
+  object BranchPolicy:
+    given io.circe.Decoder[BranchPolicy] = io.circe.Decoder.instance { c =>
+      for
+        version <- c.downField("version").as[Option[Int]].map(_.getOrElse(1))
+        integrationLine <- c.downField("integrationLine").as[String]
+        mergeOnComplete <- c.downField("mergeOnComplete").as[Option[Boolean]].map(_.getOrElse(true))
+        protectedTargets <- c.downField("protectedTargets").as[Option[List[String]]].map(_.getOrElse(Nil))
+        protectedPush <- c.downField("protectedPush").as[Option[List[String]]].map(_.getOrElse(List("*")))
+        gateTier <- c.downField("gateTier").as[Option[String]].map(_.getOrElse("two-tier-format-affected-tests"))
+        acceptCheck <- c.downField("acceptCheck").as[Option[String]]
+      yield BranchPolicy(version, integrationLine, mergeOnComplete, protectedTargets, protectedPush, gateTier, acceptCheck)
+    }
+
   final case class DeliveryAccepted(
     taskId: String,
     worktreeId: String,
@@ -106,7 +119,7 @@ object DeliveryMergeCoordinator:
 
   private def runShell(dir: Path, command: String): (Int, String) =
     val isWindows = System.getProperty("os.name", "").toLowerCase.contains("win")
-    val cmd = if isWindows then Seq("bash", "-lc", command) else Seq("sh", "-c", command)
+    val cmd = if isWindows then Seq("cmd", "/c", command) else Seq("sh", "-c", command)
     val process = new ProcessBuilder(cmd*).directory(dir.toFile).redirectErrorStream(true).start()
     val output = new String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8).trim
     (process.waitFor(), output)
@@ -140,8 +153,9 @@ object DeliveryMergeCoordinator:
     val eventsFile = root.resolve(".stand/registry/delivery-events.jsonl")
     if !Files.isRegularFile(registryFile) then return Result("rejected", None, "registered worktree missing")
     val registry = decode[Json](Files.readString(registryFile, StandardCharsets.UTF_8)).toOption
-      .flatMap(_.asObject)
-      .getOrElse(return Result("rejected", None, "invalid worktree registry"))
+      .flatMap(_.asObject) match
+      case Some(obj) => obj
+      case None => return Result("rejected", None, "invalid worktree registry")
     val policy = resolvePolicy(root, registry("base_ref").flatMap(_.asString)) match
       case Left(err) => return Result("rejected", None, err)
       case Right(value) => value
@@ -153,7 +167,9 @@ object DeliveryMergeCoordinator:
       return Result("approval_required", None, s"protected target $target requires author confirmation")
     if !policy.mergeOnComplete && event.acceptedBy == "engine-auto" then
       return Result("merge_disabled", None, "mergeOnComplete=false")
-    val branch = registry("branch").flatMap(_.asString).getOrElse(return Result("rejected", None, "worktree branch missing"))
+    val branch = registry("branch").flatMap(_.asString) match
+      case Some(b) => b
+      case None => return Result("rejected", None, "worktree branch missing")
     if event.integrationLine.nonEmpty && event.integrationLine != target then
       return Result("rejected", None, "event integration line does not match project policy")
     if branch != event.sourceBranch then
@@ -287,7 +303,7 @@ object DeliveryMergeCoordinator:
       policy.gateTier, gateResult, baseSha, Some(mergeSha), "merged", Nil
     )
     if stored.isLeft then
-      Result("merged_ledger_pending", Some(mergeSha), stored.left.toOption.map(_.getMessage).getOrElse("task history append failed"))
+      Result("merged_ledger_pending", Some(mergeSha), stored.left.toOption.map(_.message).getOrElse("task history append failed"))
     else
       Result("merged", Some(mergeSha), receipt.noSpaces)
 

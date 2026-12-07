@@ -2428,7 +2428,7 @@ object AgentActor extends AgentCore with AgentSession:
   )(stay: AgentState => IO[Behavior[AgentCommand]]): IO[Behavior[AgentCommand]] =
     stay(state.withAgentSessions(sessions))
 
-  private[agent] def queryAskStatusStay(
+  private[nebflow] def queryAskStatusStay(
     resources: SharedResources,
     state: AgentState,
     replyTo: cats.effect.Deferred[IO, AgentCommand.AskActorStatus]
@@ -2457,9 +2457,8 @@ object AgentActor extends AgentCore with AgentSession:
             case _ => "idle"
       val activity = rec.flatMap(_.currentToolName).filter(_.nonEmpty).getOrElse {
         state.execution.interaction match
-          case Some(InteractionState.AwaitingTools(_, _, _)) => "Executing tools"
-          case Some(InteractionState.AwaitingLlm(_, _)) => "Thinking"
-          case Some(InteractionState.AwaitingUser(_, _)) => "Waiting for input"
+          case Some(inter) if inter.pendingAskUser.nonEmpty || inter.pendingPermission.nonEmpty => "Waiting for input"
+          case _ if running => "Thinking"
           case _ => ""
       }
       replyTo.complete(
