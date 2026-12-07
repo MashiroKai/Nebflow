@@ -278,6 +278,40 @@ export async function deleteBot(id) {
   return res.json();
 }
 
+function syncBotSessionModelState(bot) {
+  if (!bot || !bot.id) return;
+  const sid = bot.sessionId || `bot-sess-${bot.id}`;
+  const nextRef = typeof bot.modelRef === 'string' ? bot.modelRef.trim() : '';
+  state.sessionModelSelections ||= {};
+  const prevRef = state.sessionModelSelections[sid] || '';
+  state.sessionModelSelections[sid] = nextRef;
+  if (state.sessionModelInfo && state.sessionModelInfo[sid] && state.sessionModelInfo[sid].model) {
+    if (!nextRef || (prevRef && prevRef !== nextRef) || state.sessionModelInfo[sid].model !== nextRef) {
+      delete state.sessionModelInfo[sid].model;
+    }
+  }
+}
+
+export function syncBotModelInCache(sessionId, modelRef) {
+  if (!sessionId) return;
+  const cleanRef = typeof modelRef === 'string' && modelRef.trim() && modelRef !== 'default' ? modelRef.trim() : null;
+  let updatedBot = null;
+  cachedBots = cachedBots.map((b) => {
+    if (!b) return b;
+    const sid = b.sessionId || `bot-sess-${b.id}`;
+    if (sid !== sessionId) return b;
+    if ((b.modelRef || null) === cleanRef) {
+      updatedBot = b;
+      return b;
+    }
+    updatedBot = { ...b, modelRef: cleanRef };
+    return updatedBot;
+  });
+  if (updatedBot) {
+    emit(window, EVENTS.BOT_LIST_CHANGED, { bot: updatedBot });
+  }
+}
+
 export function syncUpdatedBotCache(updated) {
   if (!updated || !updated.id) return;
   const idx = cachedBots.findIndex((b) => b && b.id === updated.id);
@@ -286,6 +320,7 @@ export function syncUpdatedBotCache(updated) {
   } else {
     cachedBots = [...cachedBots, updated];
   }
+  syncBotSessionModelState(updated);
   emit(window, EVENTS.BOT_LIST_CHANGED, { bot: updated });
   syncMainSessionChrome();
 }
@@ -706,7 +741,8 @@ export function openCreateBotModal(opts = {}) {
  */
 export function openEditBotModal(bot, opts = {}) {
   if (!bot) return;
-  openBotFormModal({ mode: 'edit', bot, onSaved: opts.onUpdated, focusSection: opts.focusSection || null });
+  const freshBot = (bot.id && cachedBots.find((b) => b && b.id === bot.id)) || bot;
+  openBotFormModal({ mode: 'edit', bot: freshBot, onSaved: opts.onUpdated, focusSection: opts.focusSection || null });
 }
 
 /** Crop an image File to 256x256 square dataUrl (matching agentProfile.js). */
@@ -740,7 +776,8 @@ export async function cropSquareAvatarDataUrl(file) {
 export function openBotProfileModal(bot) {
   if (!bot) return;
   document.querySelector('.bot-modal-backdrop')?.remove();
-  let currentBot = { ...bot };
+  const freshBot = (bot.id && cachedBots.find((b) => b && b.id === bot.id)) || bot;
+  let currentBot = { ...freshBot };
 
   const backdrop = document.createElement('div');
   backdrop.className = 'bot-modal-backdrop';
@@ -959,6 +996,7 @@ let botsLoadedOnce = false;
 export function setCachedBots(bots) {
   cachedBots = Array.isArray(bots) ? bots : [];
   botsLoadedOnce = true;
+  for (const b of cachedBots) syncBotSessionModelState(b);
   syncMainSessionChrome();
   emit(window, EVENTS.BOT_CACHE_UPDATED);
 }
@@ -1123,17 +1161,19 @@ export function openSessionInMainWindow(sessionMeta) {
 
 export function openBotSession(bot) {
   if (!bot || !botEnabled()) return;
-  if (!cachedBots.some((b) => b.id === bot.id)) {
-    cachedBots = [bot, ...cachedBots];
+  const freshBot = (bot.id && cachedBots.find((b) => b && b.id === bot.id)) || bot;
+  if (!cachedBots.some((b) => b.id === freshBot.id)) {
+    cachedBots = [freshBot, ...cachedBots];
   }
-  const sid = bot.sessionId || `bot-sess-${bot.id}`;
+  syncBotSessionModelState(freshBot);
+  const sid = freshBot.sessionId || `bot-sess-${freshBot.id}`;
   openSessionInMainWindow({
     id: sid,
-    botId: bot.id,
-    name: bot.name || 'Bot',
+    botId: freshBot.id,
+    name: freshBot.name || 'Bot',
     sessionKind: 'bot',
-    createdAt: bot.createdAt || Date.now(),
-    updatedAt: bot.updatedAt || Date.now(),
+    createdAt: freshBot.createdAt || Date.now(),
+    updatedAt: freshBot.updatedAt || Date.now(),
     hasUnread: false,
   });
 }

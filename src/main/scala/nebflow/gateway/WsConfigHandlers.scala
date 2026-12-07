@@ -436,26 +436,29 @@ private[gateway] object WsConfigHandlers:
   ): IO[Unit] =
     import ctx.*
     val sessionId = inboundEnvelope(text).sessionId
-    sharedResources.providerRegistry.getAllModelsDetailed().flatMap { models =>
-      sharedResources.sessionModelOverrides.get.flatMap { overrides =>
-        val currentOpt = overrides.get(sessionId).map(c => s"${c.providerId}/${c.model}")
-        wsSend(
-          io.circe.Json.obj(
-            "type" -> "modelOptions".asJson,
-            "sessionId" -> sessionId.asJson,
-            "models" -> models.map { case (ref, label, desc) =>
-              io.circe.Json.obj(
-                "ref" -> ref.asJson,
-                "label" -> label.asJson,
-                "description" -> desc.asJson
-              )
-            }.asJson,
-            "current" -> currentOpt.asJson,
-            "source" -> (if currentOpt.isDefined then "override" else "follow").asJson
-          )
+    for
+      models <- sharedResources.providerRegistry.getAllModelsDetailed()
+      overrides <- sharedResources.sessionModelOverrides.get
+      botOpt <- nebflow.agent.BotIdentityResolver.resolveForSession(Some(sessionId), sessionStore)
+      currentOpt = botOpt match
+        case Some(bot) => bot.modelRef.map(_.trim).filter(_.nonEmpty)
+        case None => overrides.get(sessionId).map(c => s"${c.providerId}/${c.model}")
+      _ <- wsSend(
+        io.circe.Json.obj(
+          "type" -> "modelOptions".asJson,
+          "sessionId" -> sessionId.asJson,
+          "models" -> models.map { case (ref, label, desc) =>
+            io.circe.Json.obj(
+              "ref" -> ref.asJson,
+              "label" -> label.asJson,
+              "description" -> desc.asJson
+            )
+          }.asJson,
+          "current" -> currentOpt.asJson,
+          "source" -> (if currentOpt.isDefined then "override" else "follow").asJson
         )
-      }
-    }
+      )
+    yield ()
   end handleGetModelOptions
 
   private def handleSetSessionModel(
@@ -467,37 +470,50 @@ private[gateway] object WsConfigHandlers:
     import ctx.*
     val json = parsedJson(text)
     val sessionId = json.hcursor.downField("sessionId").as[String].getOrElse("")
-    val modelRef = json.hcursor.downField("modelRef").as[Option[String]].getOrElse(None)
+    val modelRef = json.hcursor.downField("modelRef").as[Option[String]].getOrElse(None).map(_.trim).filter(_.nonEmpty)
     if sessionId.nonEmpty then
-      (modelRef match
-        case Some(ref) =>
-          sharedResources.providerRegistry.getCandidateForRef(ref).flatMap {
-            case Some(candidate) =>
-              sessionStore.updateSessionModel(sessionId, Some(ref)) *>
-                sharedResources.sessionModelOverrides.update(_ + (sessionId -> candidate)) *>
-                IO.pure(Right(s"${candidate.providerId}/${candidate.model}"))
-            case None =>
-              IO.pure(Left(s"Unknown model: $ref"))
-          }
-        case None =>
-          sessionStore.updateSessionModel(sessionId, None) *>
-            sharedResources.sessionModelOverrides.update(_ - sessionId).as(Right("default"))
-      ).flatMap {
-        case Right(ref) =>
-          // Notify agent actor of context window change for compaction threshold
-          val notifyAgent = sharedResources.sessionModelOverrides.get.flatMap { overrides =>
-            overrides.get(sessionId) match
+      nebflow.agent.BotIdentityResolver.resolveForSession(Some(sessionId), sessionStore).flatMap { botOpt =>
+        (modelRef match
+          case Some(ref) =>
+            sharedResources.providerRegistry.getCandidateForRef(ref).flatMap {
               case Some(candidate) =>
-                ensureAgent(sessionId)(ref => ref ! AgentCommand.UpdateContextWindow(candidate.contextWindow))
+                val canonical = s"${candidate.providerId}/${candidate.model}"
+                val syncBot = botOpt match
+                  case Some(bot) =>
+                    nebflow.core.BotStore.default.update(bot.id, modelRef = Some(Some(canonical))).void
+                  case None => IO.unit
+                syncBot *>
+                  sessionStore.updateSessionModel(sessionId, Some(canonical)) *>
+                  sharedResources.sessionModelOverrides.update(_ + (sessionId -> candidate)) *>
+                  IO.pure(Right(canonical))
+              case None =>
+                IO.pure(Left(s"Unknown model: $ref"))
+            }
+          case None =>
+            val syncBot = botOpt match
+              case Some(bot) =>
+                nebflow.core.BotStore.default.update(bot.id, modelRef = Some(None)).void
               case None => IO.unit
-          }
-          notifyAgent *> wsSend(
-            io.circe.Json
-              .obj("type" -> "sessionModelSet".asJson, "sessionId" -> sessionId.asJson, "modelRef" -> ref.asJson)
-          )
-        case Left(err) =>
-          // 未走 ApiJson 信封助手:{type:error,message} 是通用错误帧族(type 值不同,不与 configUpdateFailed 收敛集混并),保持手写(2026-09-25)
-          wsSend(io.circe.Json.obj("type" -> "error".asJson, "message" -> err.asJson))
+            syncBot *>
+              sessionStore.updateSessionModel(sessionId, None) *>
+              sharedResources.sessionModelOverrides.update(_ - sessionId).as(Right("default"))
+        ).flatMap {
+          case Right(ref) =>
+            // Notify agent actor of context window change for compaction threshold
+            val notifyAgent = sharedResources.sessionModelOverrides.get.flatMap { overrides =>
+              overrides.get(sessionId) match
+                case Some(candidate) =>
+                  ensureAgent(sessionId)(ref => ref ! AgentCommand.UpdateContextWindow(candidate.contextWindow))
+                case None => IO.unit
+            }
+            notifyAgent *> wsSend(
+              io.circe.Json
+                .obj("type" -> "sessionModelSet".asJson, "sessionId" -> sessionId.asJson, "modelRef" -> ref.asJson)
+            )
+          case Left(err) =>
+            // 未走 ApiJson 信封助手:{type:error,message} 是通用错误帧族(type 值不同,不与 configUpdateFailed 收敛集混并),保持手写(2026-09-25)
+            wsSend(io.circe.Json.obj("type" -> "error".asJson, "message" -> err.asJson))
+        }
       }
     else IO.unit
     end if

@@ -122,8 +122,23 @@ private[gateway] object BotRoutes:
                   )
                   .flatMap {
                     case Right(bot) =>
+                      val syncModel = bot.modelRef.map(_.trim).filter(_.nonEmpty) match
+                        case Some(ref) =>
+                          sharedResources.providerRegistry.getCandidateForRef(ref).flatMap {
+                            case Some(cand) =>
+                              val canonical = s"${cand.providerId}/${cand.model}"
+                              sessionStore.updateSessionModel(bot.sessionId, Some(canonical)) *>
+                                sharedResources.sessionModelOverrides.update(_ + (bot.sessionId -> cand))
+                            case None => IO.unit
+                          }
+                        case None => IO.unit
                       (sessionStore.getOrCreateSession(bot.sessionId, bot.name, sessionKind = Some("bot")) *>
+<<<<<<< HEAD
                         sessionStore.promoteToBotSession(bot.sessionId, bot.id, Some(bot.name))).attempt *>
+=======
+                        sessionStore.promoteToBotSession(bot.sessionId, bot.id) *>
+                        syncModel).attempt *>
+>>>>>>> feat/bot-model-isolation-20261207
                         Ok(Json.obj("bot" -> bot.asJson))
                     case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                   }
@@ -169,8 +184,50 @@ private[gateway] object BotRoutes:
                   )
                   .flatMap {
                     case Right(bot) =>
+<<<<<<< HEAD
                       sessionStore.promoteToBotSession(bot.sessionId, bot.id, Some(bot.name)).attempt *>
                         Ok(Json.obj("bot" -> bot.asJson))
+=======
+                      val syncModel =
+                        if !modelRefField.succeeded then IO.unit
+                        else
+                          bot.modelRef.map(_.trim).filter(_.nonEmpty) match
+                            case Some(ref) =>
+                              sharedResources.providerRegistry.getCandidateForRef(ref).flatMap {
+                                case Some(cand) =>
+                                  val canonical = s"${cand.providerId}/${cand.model}"
+                                  sessionStore.updateSessionModel(bot.sessionId, Some(canonical)) *>
+                                    sharedResources.sessionModelOverrides.update(_ + (bot.sessionId -> cand)) *>
+                                    wsHub.broadcast(
+                                      Json.obj(
+                                        "type" -> "sessionModelSet".asJson,
+                                        "sessionId" -> bot.sessionId.asJson,
+                                        "modelRef" -> canonical.asJson
+                                      )
+                                    )
+                                case None =>
+                                  sessionStore.updateSessionModel(bot.sessionId, Some(ref)) *>
+                                    sharedResources.sessionModelOverrides.update(_ - bot.sessionId) *>
+                                    wsHub.broadcast(
+                                      Json.obj(
+                                        "type" -> "sessionModelSet".asJson,
+                                        "sessionId" -> bot.sessionId.asJson,
+                                        "modelRef" -> ref.asJson
+                                      )
+                                    )
+                              }
+                            case None =>
+                              sessionStore.updateSessionModel(bot.sessionId, None) *>
+                                sharedResources.sessionModelOverrides.update(_ - bot.sessionId) *>
+                                wsHub.broadcast(
+                                  Json.obj(
+                                    "type" -> "sessionModelSet".asJson,
+                                    "sessionId" -> bot.sessionId.asJson,
+                                    "modelRef" -> "default".asJson
+                                  )
+                                )
+                      syncModel.attempt *> Ok(Json.obj("bot" -> bot.asJson))
+>>>>>>> feat/bot-model-isolation-20261207
                     case Left(err) => NotFound(Json.obj("error" -> err.asJson))
                   }
             }
