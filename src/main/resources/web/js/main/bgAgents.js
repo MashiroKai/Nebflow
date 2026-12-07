@@ -152,6 +152,7 @@ export function updateBgAgentIndicator(targetSid, opts) {
     if (dropdown && !(opts && opts.keepDropdownOpen)) dropdown.classList.add('hidden');
   }
   if (view === activeView) renderBgAgentDropdown();
+  window.dispatchEvent(new CustomEvent('nf:bg-agents-updated', { detail: { sessionId: sid, activeCount: count, total: model.total } }));
 }
 
 /**

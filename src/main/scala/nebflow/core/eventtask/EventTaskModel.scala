@@ -196,6 +196,7 @@ final case class EventTask(
   lastError: Option[String] = None,
   revision: Long = 0L,
   executionPolicy: Option[String] = None,
+  botId: Option[String] = None,
   version: Int = EventTask.CurrentVersion
 ):
   def isRunnable: Boolean = status == EventTaskStatus.Running
@@ -227,7 +228,8 @@ object EventTask:
     detail: Option[String] = None,
     name: Option[String] = None,
     now: Long = System.currentTimeMillis(),
-    id: String = UUID.randomUUID().toString.take(8)
+    id: String = UUID.randomUUID().toString.take(8),
+    botId: Option[String] = None
   ): EventTask =
     val nextAt = triggerSpec match
       case EventTriggerSpec.Scheduled(at, _, _) => Some(at)
@@ -247,7 +249,8 @@ object EventTask:
       source = source,
       createdAt = now,
       updatedAt = now,
-      name = name.map(_.trim).filter(_.nonEmpty)
+      name = name.map(_.trim).filter(_.nonEmpty),
+      botId = botId.map(_.trim).filter(_.nonEmpty)
     )
 end EventTask
 

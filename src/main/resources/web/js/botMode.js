@@ -1068,9 +1068,59 @@ function renderTempSessionIcon(size = 22) {
   return svg;
 }
 
+function countActiveBgAgentsForSession(sid) {
+  const agents = (sid && state.sessionBgAgents && state.sessionBgAgents[sid]) || null;
+  if (!agents) return 0;
+  let n = 0;
+  for (const aid of Object.keys(agents)) {
+    const a = agents[aid];
+    if (!a || a.done || a.ended) continue;
+    const st = String(a.status || '').toLowerCase();
+    if (st === 'processing' || st === 'running' || a.active === true) n += 1;
+  }
+  return n;
+}
+
+export function syncBotPillBadges(sid = state.activeSessionId) {
+  const count = countActiveBgAgentsForSession(sid);
+  document.querySelectorAll('.bot-topbar-pill [data-bot-action="bg-agents"] .bot-pill-badge').forEach((badge) => {
+    badge.textContent = count > 99 ? '99+' : String(count);
+    badge.hidden = count <= 0;
+  });
+}
+
+let botTopbarPillBound = false;
+
+/**
+ * 顶栏右侧横排胶囊（最多 3 枚按钮：搜索 / 自动任务 / 后台智能体）。
+ * 已移除第 4 枚「更多（...）」按钮及弹出菜单，保持与四角悬浮圆钮高度严格一致。
+ */
+function initBotTopbarPill() {
+  if (botTopbarPillBound) return;
+  botTopbarPillBound = true;
+  const pill = document.getElementById('bot-topbar-pill');
+  if (pill) {
+    pill.addEventListener('click', (e) => {
+      const btn = e.target instanceof Element ? e.target.closest('[data-bot-action]') : null;
+      if (!btn) return;
+      e.stopPropagation();
+      const action = btn.getAttribute('data-bot-action');
+      if (action === 'search') {
+        document.getElementById('search-btn')?.click();
+      } else if (action === 'auto-tasks') {
+        document.getElementById('reminder-btn')?.click();
+      } else if (action === 'bg-agents') {
+        document.getElementById('bgagent-indicator')?.click();
+      }
+    });
+  }
+  window.addEventListener('nf:bg-agents-updated', () => syncBotPillBadges());
+}
+
 let lastSyncedSessionId = null;
 
 export function syncMainSessionChrome() {
+  initBotTopbarPill();
   const mainEl = document.getElementById('main');
   if (!mainEl) return;
   if (botEnabled() && !botsLoadedOnce && cachedBots.length === 0) {
@@ -1089,6 +1139,19 @@ export function syncMainSessionChrome() {
   } else {
     delete mainEl.dataset.sessionKind;
   }
+  state.activeBotId = (isSpecial && kind === 'bot' && botMatch?.id) ? botMatch.id : null;
+
+  const isBotSession = isSpecial && kind === 'bot';
+  const headerEl = document.getElementById('header');
+  if (headerEl) {
+    headerEl.classList.toggle('bot-frameless-header', isBotSession);
+  }
+
+  const pillEl = document.getElementById('bot-topbar-pill');
+  if (pillEl) {
+    pillEl.hidden = !isBotSession;
+  }
+  syncBotPillBadges(state.activeSessionId);
 
   uiBridge.setMobileChromeTaskHidden?.(kind === 'temp');
 
@@ -1096,13 +1159,13 @@ export function syncMainSessionChrome() {
   const agentAvatarBtn = document.getElementById('agent-avatar-btn');
   if (avatarEl) {
     avatarEl.replaceChildren();
-    if (kind === 'bot') {
-      avatarEl.appendChild(renderBotAvatarNode(botMatch, 24));
+    if (isBotSession) {
+      avatarEl.appendChild(renderBotAvatarNode(botMatch, 40));
       avatarEl.hidden = false;
       avatarEl.title = 'Bot 资料与 Soul';
       avatarEl.onclick = () => { if (botMatch) openBotProfileModal(botMatch); };
       if (agentAvatarBtn) agentAvatarBtn.style.display = 'none';
-    } else if (kind === 'temp') {
+    } else if (isSpecial && kind === 'temp') {
       avatarEl.appendChild(renderTempSessionIcon(20));
       avatarEl.hidden = false;
       avatarEl.title = '临时会话（不保留长期编排上下文）';
@@ -1116,9 +1179,18 @@ export function syncMainSessionChrome() {
   }
 
   const sessionNameEl = document.getElementById('session-name');
-  if (sessionNameEl && isSpecial) {
-    sessionNameEl.textContent = (botMatch?.name || active?.name || '新对话');
-    sessionNameEl.style.display = '';
+  if (sessionNameEl) {
+    if (isSpecial) {
+      sessionNameEl.textContent = (botMatch?.name || active?.name || '新对话');
+      sessionNameEl.style.display = '';
+    }
+    if (isBotSession && botMatch) {
+      sessionNameEl.title = 'Bot 资料与 Soul';
+      sessionNameEl.onclick = () => openBotProfileModal(botMatch);
+    } else {
+      sessionNameEl.title = '';
+      sessionNameEl.onclick = null;
+    }
   }
 
   const nextSid = state.activeSessionId || null;

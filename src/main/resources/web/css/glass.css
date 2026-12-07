@@ -183,6 +183,7 @@ body.mobile-layer .mf-stack-view,
 body.mobile-layer .mf-deck-card,
 body.mobile-layer .mh-search-bar:not(.g2-fab),
 body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name),
+body:not(.mobile-layer) #header.bot-frameless-header #session-name,
 #delete-box.confirm-neutral #delete-confirm,
 #search-date-popover,
 .cal-pill-listbox,
@@ -702,11 +703,17 @@ html[data-theme="light"] {
 .fm-fab,
 .tfl-fab-add,
 .stand-fab,
-.g2-fab {
+.g2-fab,
+.bot-topbar-pill,
+body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
   background: var(--fab-glass-bg, var(--nf-glass-input-bg));
   -webkit-backdrop-filter: var(--nf-glass-input-filter);
   backdrop-filter: var(--nf-glass-input-filter);
   border: 1px solid var(--fab-glass-border, var(--glass-border));
+}
+.bot-topbar-pill,
+body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
+  box-shadow: var(--btn-shadow);
 }
 /* 聊天区「新消息 / 滚到底部」胶囊：仅取 Canvas 毛玻璃材质（居中位移 translateX(-50%) 留在 chat.css） */
 .scroll-new-pill {
@@ -736,7 +743,8 @@ html[data-theme="light"] {
   .fm-fab:hover,
   .tfl-fab-add:hover,
   .stand-fab:hover,
-  .g2-fab:hover {
+  .g2-fab:hover,
+  body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle:hover {
     background: var(--fab-glass-bg-hover, var(--cv-hover-bg, var(--glass-control-bg-hover)));
     transform: scale(var(--cv-hover-scale, 1.05));
   }
@@ -755,12 +763,17 @@ html[data-theme="light"] {
 :is(.ask-fab, .ask-fab-base):active,
 #deck-fab:active,
 #canvas-head-close:active,
+<<<<<<< HEAD
 .proj-create-fab:active,
 .proj-flowmap-fab:active,
 .fm-fab:active,
 .tfl-fab-add:active,
 .stand-fab:active,
 .g2-fab:active {
+=======
+.g2-fab:active,
+body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle:active {
+>>>>>>> feat/bot-topbar-pill-and-status-20261207
   transform: scale(var(--cv-active-scale, 0.96));
 }
 

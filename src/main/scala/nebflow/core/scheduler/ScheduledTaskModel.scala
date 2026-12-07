@@ -297,7 +297,8 @@ case class ScheduledTask(
   dueRuleHistory: List[TodoRuleSnapshot] = Nil,
   dueZoneSource: Option[DueZoneSource] = None,
   originalInput: Option[String] = None,
-  executionPolicy: Option[String] = None
+  executionPolicy: Option[String] = None,
+  botId: Option[String] = None
 ):
 
   /** Resolve the rule frozen at an occurrence's creation; missing versions are not guessed. */

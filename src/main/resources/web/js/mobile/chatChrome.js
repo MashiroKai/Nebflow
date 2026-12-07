@@ -52,7 +52,7 @@ import { logEvent } from './navEvents.js';
 import { paintSlot } from '../agentProfile.js';
 import { brand } from '../brand.js';
 import { canUseChatSearch } from '../deviceTier.js';
-import { uiBridge } from '../state.js';
+import state, { uiBridge } from '../state.js';
 
 /** @type {HTMLButtonElement|null} */
 let taskBtn = null;
@@ -275,13 +275,81 @@ export function activateChatChrome() {
     popPage();
   });
 
-  searchBtn.hidden = !canUseChatSearch();
-  fabLayer.append(mobileReturnBtn, searchBtn);
+  // 手机端右侧横排悬浮胶囊：最多 3 枚按钮（① 搜索 ② 自动任务 ③ 后台智能体），高度 48px 与左侧返回圆钮严格对齐
+  const botMobilePill = document.createElement('div');
+  botMobilePill.id = 'bot-mobile-topbar-pill';
+  botMobilePill.className = 'bot-topbar-pill bot-mobile-topbar-pill';
+  botMobilePill.setAttribute('role', 'toolbar');
+  botMobilePill.setAttribute('aria-label', 'Bot Actions');
+  botMobilePill.innerHTML = [
+    '<button type="button" class="bot-pill-btn" data-bot-action="search" title="搜索" aria-label="搜索">',
+    '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.5-3.5"/></svg>',
+    '</button>',
+    '<button type="button" class="bot-pill-btn" data-bot-action="auto-tasks" title="自动任务" aria-label="自动任务">',
+    '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5"/><circle cx="8.5" cy="9.5" r="1.2" fill="currentColor" stroke="none"/><path d="M12 9.5h4"/><circle cx="8.5" cy="14.5" r="1.2"/><path d="M12 14.5h1.5"/><circle cx="17.5" cy="17.5" r="4" fill="currentColor" stroke="none"/><path d="M17.5 15.8v3.4M15.8 17.5h3.4" stroke="var(--bot-pill-plus-fg, #fff)" stroke-width="1.8"/></svg>',
+    '</button>',
+    '<button type="button" class="bot-pill-btn" data-bot-action="bg-agents" title="后台智能体" aria-label="后台智能体">',
+    '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><circle cx="9.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><path d="M2 13h2M20 13h2"/></svg>',
+    '  <span class="bot-pill-badge" hidden>0</span>',
+    '</button>'
+  ].join('');
+  botMobilePill.addEventListener('click', (e) => {
+    const btn = e.target instanceof Element ? e.target.closest('[data-bot-action]') : null;
+    if (!btn) return;
+    e.stopPropagation();
+    touchLayer();
+    const action = btn.getAttribute('data-bot-action');
+    if (action === 'search') {
+      logEvent('chrome-click', { face: 'search' });
+      pushPage('search');
+    } else if (action === 'auto-tasks') {
+      logEvent('chrome-click', { face: 'reminder' });
+      pushPage('reminder');
+    } else if (action === 'bg-agents') {
+      logEvent('chrome-click', { face: 'background' });
+      pushPage('background');
+    }
+  });
+
+  const syncMobileBotPill = () => {
+    const isBot = main.dataset.sessionKind === 'bot';
+    botMobilePill.hidden = !isBot;
+    searchBtn.hidden = isBot ? true : !canUseChatSearch();
+    const badge = botMobilePill.querySelector('[data-bot-action="bg-agents"] .bot-pill-badge');
+    if (badge) {
+      const sid = state.activeSessionId;
+      const agents = (sid && state.sessionBgAgents && state.sessionBgAgents[sid]) || null;
+      let count = 0;
+      if (agents) {
+        for (const aid of Object.keys(agents)) {
+          const a = agents[aid];
+          if (!a || a.done || a.ended) continue;
+          const st = String(a.status || '').toLowerCase();
+          if (st === 'processing' || st === 'running' || a.active === true) count += 1;
+        }
+      }
+      badge.textContent = count > 99 ? '99+' : String(count);
+      badge.hidden = count <= 0;
+    }
+  };
+
+  syncMobileBotPill();
+  fabLayer.append(mobileReturnBtn, searchBtn, botMobilePill);
   main.appendChild(fabLayer);
   if (typeof lucide !== 'undefined') createIconsIn(fabLayer);
 
+  const kindMo = new MutationObserver(syncMobileBotPill);
+  kindMo.observe(main, { attributes: true, attributeFilter: ['data-session-kind'] });
+  window.addEventListener('nf:session-switched', syncMobileBotPill);
+  window.addEventListener('nf:bg-agents-updated', syncMobileBotPill);
+  unsubs.push(() => {
+    kindMo.disconnect();
+    window.removeEventListener('nf:session-switched', syncMobileBotPill);
+    window.removeEventListener('nf:bg-agents-updated', syncMobileBotPill);
+  });
+
   const onTierChanged = () => {
-    if (searchBtn) searchBtn.hidden = !canUseChatSearch();
+    syncMobileBotPill();
   };
   const onLocale = () => {
     syncTaskBadge();

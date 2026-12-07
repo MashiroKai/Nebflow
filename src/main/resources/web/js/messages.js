@@ -763,6 +763,19 @@ function getBotAndTempSessions() {
   return Array.from(map.values());
 }
 
+function countRunningBgAgentsForSession(sid) {
+  const agents = (sid && state.sessionBgAgents && state.sessionBgAgents[sid]) || null;
+  if (!agents) return 0;
+  let n = 0;
+  for (const aid of Object.keys(agents)) {
+    const a = agents[aid];
+    if (!a || a.done || a.ended) continue;
+    const st = String(a.status || '').toLowerCase();
+    if (st === 'processing' || st === 'running' || a.active === true) n += 1;
+  }
+  return n;
+}
+
 function botSessionRow(s) {
   const row = el('div', 'fm-row fm-conv-row bot-conv-row');
   row.setAttribute('role', 'option');
@@ -789,6 +802,9 @@ function botSessionRow(s) {
     av.innerHTML = '<i data-lucide="message-square"></i>';
   }
 
+  const isWorking = Boolean(state.busySessionIds && state.busySessionIds.has(s.id));
+  const bgRunning = (s.sessionKind === 'bot' || botMatch) ? countRunningBgAgentsForSession(s.id) : 0;
+
   const main = el('div', 'bot-conv-main');
   const top = el('div', 'bot-conv-top');
   top.appendChild(el('span', 'bot-conv-name', (botMatch && botMatch.name) || s.name || '新对话'));
@@ -796,6 +812,7 @@ function botSessionRow(s) {
   const ts = s.lastMessageAt || s.updatedAt || s.createdAt;
   if (ts) top.appendChild(el('span', 'fm-conv-time bot-conv-time', fmtTime(ts)));
   main.appendChild(top);
+<<<<<<< HEAD
   const bottom = el('div', 'fm-conv-bottom bot-conv-bottom');
   bottom.appendChild(el('div', 'bot-conv-sub', normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'))));
   const unread = getBotSessionUnreadCount(s.id);
@@ -805,6 +822,20 @@ function botSessionRow(s) {
     bottom.appendChild(b);
   }
   main.appendChild(bottom);
+=======
+  const subRow = el('div', 'bot-conv-sub-row');
+  if (isWorking || bgRunning > 0) {
+    const statusChip = el('span', `bot-conv-status${isWorking ? ' is-working' : ''}`);
+    if (isWorking) statusChip.appendChild(el('span', 'bot-status-dot'));
+    const label = isWorking && bgRunning > 0
+      ? `工作中 · 后台 ${bgRunning} 个`
+      : (isWorking ? '工作中' : `后台 ${bgRunning} 个在跑`);
+    statusChip.appendChild(el('span', 'bot-status-text', label));
+    subRow.appendChild(statusChip);
+  }
+  subRow.appendChild(el('div', 'bot-conv-sub', normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'))));
+  main.appendChild(subRow);
+>>>>>>> feat/bot-topbar-pill-and-status-20261207
 
   const open = () => openSessionInMainWindow(s);
   row.addEventListener('click', open);
@@ -6542,6 +6573,8 @@ export function initMessages() {
   window.addEventListener('bot-temp-session-created', () => renderList());
   window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => renderList());
   window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => renderList());
+  window.addEventListener(EVENTS.SESSION_BUSY, () => renderList());
+  window.addEventListener('nf:bg-agents-updated', () => renderList());
   window.addEventListener('fm-refs-sent', onRefsSent);
   // ①opt-A3：挂上既有 10s beacon（返回的注销函数本模块生命周期内不需要 ——
   // initMessages 本身是一次性 latch，整页生命周期只装一次）。

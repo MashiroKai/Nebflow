@@ -542,13 +542,17 @@ private[gateway] object WsTasksWorkspaceHandlers:
         due = due,
         nextDueAt = due.map(_ => crTriggerAt)
       )
+      val reqBotId = hc.get[String]("botId").toOption
       (for
+        bots <- nebflow.core.BotStore.default.list.handleError(_ => Nil)
+        resolvedBotId = nebflow.core.BotTaskIsolation.resolveBotId(reqBotId, crSessionId, bots)
+        todoWithBot = userTodo.copy(botId = resolvedBotId)
         saved <- createRequestId match
-          case Some(_) => sharedResources.scheduledTaskStore.addUserTodoOnce(userTodo, requireFutureDue = true)
+          case Some(_) => sharedResources.scheduledTaskStore.addUserTodoOnce(todoWithBot, requireFutureDue = true)
           case None =>
             if crTriggerAt != 0L && crTriggerAt <= System.currentTimeMillis() then
               IO.raiseError(new IllegalArgumentException("Please clarify a future reminder time"))
-            else sharedResources.scheduledTaskStore.addTask(userTodo).as(userTodo)
+            else sharedResources.scheduledTaskStore.addTask(todoWithBot).as(todoWithBot)
         removed = List.empty[nebflow.core.scheduler.ScheduledTask]
         _ <- sharedResources.scheduledTaskService.traverse_(_.notifyTaskChange())
         _ <- removed.traverse_(old =>
@@ -615,7 +619,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
       // 迁移批（Slice 3'）：agent 侧新写入已全部走 ScheduleTool→EventTaskTool；
       // 本帧保留原语义（非待办 create 仍落旧 store），旧客户端与既有 spec 零感知。
       val eventTask = hc.get[Boolean]("eventTask").getOrElse(false)
-      val task = nebflow.core.scheduler.ScheduledTask
+      val reqBotId = hc.get[String]("botId").toOption
+      val baseTask = nebflow.core.scheduler.ScheduledTask
         .create(
           crSessionId,
           crContent,
@@ -633,31 +638,31 @@ private[gateway] object WsTasksWorkspaceHandlers:
           originalInput = Option.when(eventTask)(hc.get[String]("originalInput").toOption).flatten,
           executionPolicy = Option.when(eventTask)(executionPolicy).flatten
         )
-      sharedResources.scheduledTaskStore.addTask(task).flatMap { _ =>
-        // Creation audit trail: without this line a lost WS create (fire-and-forget
-        // client, no ack retry) is indistinguishable from a persistence failure —
-        // see the 2026-08-17 P0 where the file was never written and no server-side
-        // trace existed to separate "message never arrived" from "arrived and broke".
-        // NOTE: infoSync/warnSync — the IO-returning info/warn would be discarded
-        // as bare statements (effect never runs).
-        logger.infoSync(
-          s"Scheduled task created: ${task.id} session=${task.sessionId} " +
-            s"triggerAt=${task.triggerAt} content=${task.content.take(40)}"
-        )
-        sharedResources.scheduledTaskService.foreach(_.notifyTaskChange())
-        wsSend(
-          io.circe.Json.obj(
-            "type" -> "scheduledTaskCreated".asJson,
-            "task" -> io.circe.Json.obj(
-              "id" -> task.id.asJson,
-              "content" -> task.content.asJson,
-              "triggerAt" -> task.triggerAt.asJson,
-              "createdAt" -> task.createdAt.asJson,
-              "referencePath" -> task.referencePath.asJson,
-              "repeat" -> task.repeat.asJson
+      nebflow.core.BotStore.default.list.handleError(_ => Nil).flatMap { bots =>
+        val resolvedBotId = nebflow.core.BotTaskIsolation.resolveBotId(reqBotId, crSessionId, bots)
+        val task = baseTask.copy(botId = resolvedBotId)
+        sharedResources.scheduledTaskStore.addTask(task).flatMap { _ =>
+          logger.infoSync(
+            s"Scheduled task created: ${task.id} session=${task.sessionId} " +
+              s"triggerAt=${task.triggerAt} content=${task.content.take(40)}"
+          )
+          sharedResources.scheduledTaskService.foreach(_.notifyTaskChange())
+          wsSend(
+            io.circe.Json.obj(
+              "type" -> "scheduledTaskCreated".asJson,
+              "task" -> io.circe.Json.obj(
+                "id" -> task.id.asJson,
+                "content" -> task.content.asJson,
+                "triggerAt" -> task.triggerAt.asJson,
+                "createdAt" -> task.createdAt.asJson,
+                "referencePath" -> task.referencePath.asJson,
+                "repeat" -> task.repeat.asJson,
+                "sessionId" -> Option(task.sessionId).filter(_.nonEmpty).asJson,
+                "botId" -> task.botId.asJson
+              )
             )
           )
-        )
+        }
       }
     else
       val reason =
@@ -714,9 +719,17 @@ private[gateway] object WsTasksWorkspaceHandlers:
       .map(_.trim.equalsIgnoreCase("all"))
       .getOrElse(false)
     val scopeEventTasks = json.hcursor.get[String]("scope").toOption.exists(_.trim.equalsIgnoreCase("event-tasks"))
+    val filterBotId = json.hcursor.get[String]("botId").toOption
+    val filterSessionId =
+      json.hcursor.get[String]("targetSessionId").toOption.orElse(Option(lrSessionId).filter(_.nonEmpty))
     if scopeEventTasks then
-      sharedResources.scheduledTaskStore.getAllPendingTasks.flatMap { rows =>
-        val tasks = rows.filterNot(_.isTodo).sortBy(t => (t.triggerAt, t.createdAt, t.id)).map { t =>
+      for
+        rows <- sharedResources.scheduledTaskStore.getAllPendingTasks
+        bots <- nebflow.core.BotStore.default.list.handleError(_ => Nil)
+        filtered = rows.filterNot(_.isTodo).filter { t =>
+          nebflow.core.BotTaskIsolation.matchesScope(t.botId, t.sessionId, filterBotId, filterSessionId, bots)
+        }
+        tasks = filtered.sortBy(t => (t.triggerAt, t.createdAt, t.id)).map { t =>
           val origin = t.source match
             case Some("user") => "user"
             case Some("tool") => "agent"
@@ -728,15 +741,16 @@ private[gateway] object WsTasksWorkspaceHandlers:
             )
           )
         }
-        wsSend(
+        _ <- wsSend(
           io.circe.Json.obj(
             "type" -> "scheduledTaskList".asJson,
             "tasks" -> tasks.asJson,
             "sessionId" -> lrSessionId.asJson,
+            "botId" -> filterBotId.asJson,
             "scope" -> "event-tasks".asJson
           )
         )
-      }
+      yield ()
     else if scopeAll then
       val includeCompleted = json.hcursor
         .downField("includeCompleted")
