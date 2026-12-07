@@ -17,6 +17,8 @@ import { createPlusIcon } from './components/createFab.js';
 import { createMdDocToggle } from './components/mdDocToggle.js';
 import { setHtmlTree } from './dom.js';
 import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
+import { createStandSelect } from './components/standSelect.js';
+import { syncSelectFace } from './dropdown.js';
 
 let botReturnBound = false;
 let botFabConfigBound = false;
@@ -662,14 +664,28 @@ function openBotFormModal(opts = {}) {
   const projectsLabel = document.createElement('span');
   projectsLabel.className = 'bot-field-label';
   projectsLabel.textContent = '归属项目（支持多选，仅勾选项目会注入该 Bot 上下文）';
-  const projectsList = document.createElement('div');
-  projectsList.className = 'bot-plugin-picker bot-project-picker';
-  projectsList.textContent = '加载项目列表中…';
-  projectsField.append(projectsLabel, projectsList);
-  modal.appendChild(projectsField);
-
   const initialProjects = isEdit && Array.isArray(bot.projectIds) ? bot.projectIds : [];
   const selectedProjects = new Set(initialProjects);
+  const projectsPicker = createStandSelect({
+    multiple: true,
+    searchable: true,
+    clearable: true,
+    fullWidth: true,
+    className: 'bot-project-picker',
+    placeholder: '选择归属项目…',
+    emptyText: '加载项目列表中…',
+    searchPlaceholder: '搜索项目…',
+    clearLabel: '清空',
+    ariaLabel: '归属项目',
+    value: initialProjects,
+    onChange: (vals) => {
+      selectedProjects.clear();
+      for (const v of vals) selectedProjects.add(v);
+    },
+  });
+  projectsField.append(projectsLabel, projectsPicker.el);
+  modal.appendChild(projectsField);
+
   void fetchAvailableModels().then((models) => {
     const seen = new Set();
     for (const m of models) {
@@ -689,54 +705,27 @@ function openBotFormModal(opts = {}) {
     if (initialModelRef && seen.has(initialModelRef)) {
       modelSelect.value = initialModelRef;
     }
+    syncSelectFace(modelSelect);
   });
   void fetchAvailableProjects().then((projects) => {
-    projectsList.replaceChildren();
     const listToRender = [];
     const seen = new Set();
     for (const p of projects) {
       const pname = p && (p.name || p.id);
       if (!pname || seen.has(pname)) continue;
       seen.add(pname);
-      listToRender.push({ name: pname, workspace: p.workspace || '' });
+      listToRender.push({ value: pname, label: pname, desc: p.workspace || '' });
     }
     for (const name of selectedProjects) {
       if (!seen.has(name)) {
         seen.add(name);
-        listToRender.push({ name, workspace: '已绑定项目' });
+        listToRender.push({ value: name, label: name, desc: '已绑定项目' });
       }
     }
+    projectsPicker.setOptions(listToRender);
     if (!listToRender.length) {
-      const empty = document.createElement('div');
-      empty.className = 'bot-plugin-empty';
-      empty.textContent = '暂无已挂载项目（可在项目面板添加后再绑定）';
-      projectsList.appendChild(empty);
-      return;
-    }
-    for (const p of listToRender) {
-      const item = document.createElement('label');
-      item.className = 'bot-plugin-item';
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.value = p.name;
-      cb.checked = selectedProjects.has(p.name);
-      cb.addEventListener('change', () => {
-        if (cb.checked) selectedProjects.add(p.name);
-        else selectedProjects.delete(p.name);
-      });
-      const textWrap = document.createElement('span');
-      textWrap.className = 'bot-plugin-item-text';
-      const pname = document.createElement('strong');
-      pname.textContent = p.name;
-      textWrap.appendChild(pname);
-      if (p.workspace) {
-        const pdesc = document.createElement('span');
-        pdesc.className = 'bot-plugin-item-desc';
-        pdesc.textContent = p.workspace;
-        textWrap.appendChild(pdesc);
-      }
-      item.append(cb, textWrap);
-      projectsList.appendChild(item);
+      projectsPicker.setDisabled(true);
+      projectsPicker.trigger.querySelector('.stand-select-val').textContent = '暂无已挂载项目（可在项目面板添加后再绑定）';
     }
   });
 
@@ -746,16 +735,29 @@ function openBotFormModal(opts = {}) {
   const pluginsLabel = document.createElement('span');
   pluginsLabel.className = 'bot-field-label';
   pluginsLabel.textContent = 'Bot 型插件（仅展示可用于 Bot 的专有插件）';
-  const pluginsList = document.createElement('div');
-  pluginsList.className = 'bot-plugin-picker bot-type-plugin-picker';
-  pluginsList.textContent = '加载 Bot 型插件列表中…';
-  pluginsField.append(pluginsLabel, pluginsList);
-  modal.appendChild(pluginsField);
-
   const initialPlugins = isEdit && Array.isArray(bot.plugins) ? bot.plugins : [];
   const selectedPlugins = new Set(initialPlugins);
+  const pluginsPicker = createStandSelect({
+    multiple: true,
+    searchable: true,
+    clearable: true,
+    fullWidth: true,
+    className: 'bot-type-plugin-picker',
+    placeholder: '选择 Bot 型插件…',
+    emptyText: '加载 Bot 型插件列表中…',
+    searchPlaceholder: '搜索 Bot 型插件…',
+    clearLabel: '清空',
+    ariaLabel: 'Bot 型插件',
+    value: initialPlugins,
+    onChange: (vals) => {
+      selectedPlugins.clear();
+      for (const v of vals) selectedPlugins.add(v);
+    },
+  });
+  pluginsField.append(pluginsLabel, pluginsPicker.el);
+  modal.appendChild(pluginsField);
+
   void fetchAvailablePlugins().then((plugins) => {
-    pluginsList.replaceChildren();
     const listToRender = [];
     const seen = new Set();
     for (const p of plugins) {
@@ -763,47 +765,21 @@ function openBotFormModal(opts = {}) {
       if (!pname || p.type !== 'bot' || seen.has(pname)) continue;
       seen.add(pname);
       listToRender.push({
-        name: pname,
-        description: p.description || '',
+        value: pname,
+        label: pname,
+        desc: p.description || '',
       });
     }
     for (const pname of selectedPlugins) {
       if (!seen.has(pname)) {
         seen.add(pname);
-        listToRender.push({ name: pname, description: '已绑定插件' });
+        listToRender.push({ value: pname, label: pname, desc: '已绑定插件' });
       }
     }
+    pluginsPicker.setOptions(listToRender);
     if (!listToRender.length) {
-      const empty = document.createElement('div');
-      empty.className = 'bot-plugin-empty';
-      empty.textContent = '暂无可用 Bot 型插件';
-      pluginsList.appendChild(empty);
-      return;
-    }
-    for (const p of listToRender) {
-      const item = document.createElement('label');
-      item.className = 'bot-plugin-item';
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.value = p.name;
-      cb.checked = selectedPlugins.has(p.name);
-      cb.addEventListener('change', () => {
-        if (cb.checked) selectedPlugins.add(p.name);
-        else selectedPlugins.delete(p.name);
-      });
-      const textWrap = document.createElement('span');
-      textWrap.className = 'bot-plugin-item-text';
-      const pname = document.createElement('strong');
-      pname.textContent = p.name;
-      textWrap.appendChild(pname);
-      if (p.description) {
-        const pdesc = document.createElement('span');
-        pdesc.className = 'bot-plugin-item-desc';
-        pdesc.textContent = p.description;
-        textWrap.appendChild(pdesc);
-      }
-      item.append(cb, textWrap);
-      pluginsList.appendChild(item);
+      pluginsPicker.setDisabled(true);
+      pluginsPicker.trigger.querySelector('.stand-select-val').textContent = '暂无可用 Bot 型插件';
     }
   });
 

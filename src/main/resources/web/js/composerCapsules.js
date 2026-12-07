@@ -29,6 +29,7 @@ import { t } from './i18n.js';
 import { onMessage, sendWs } from './ws.js';
 import { pendingAskCountForSession } from './askPending.js';
 import { bgAgentRunningCount } from './micOrb.js';
+import { placeStandPopover } from './components/standSelect.js';
 
 export const CHIPS_ID = 'composer-chips';
 export const MODEL_CHIP_ID = 'composer-model-chip';
@@ -396,17 +397,7 @@ function renderThinkMenu() {
  * @param {{maxWidth: number, minWidth: number, align: 'right'|'center'}} opts
  */
 function placePopover(menuEl, anchorEl, opts) {
-  const r = anchorEl.getBoundingClientRect();
-  const width = Math.min(opts.maxWidth, Math.max(opts.minWidth, window.innerWidth - 24));
-  menuEl.style.width = width + 'px';
-  const rawLeft = opts.align === 'center'
-    ? (r.left + r.width / 2 - width / 2)
-    : (r.right - width);
-  menuEl.style.left = Math.max(6, Math.min(rawLeft, window.innerWidth - width - 6)) + 'px';
-  menuEl.style.bottom = 'auto';
-  const h = menuEl.offsetHeight || 200;
-  if (r.top - h - 6 < 6) menuEl.style.top = Math.round(r.bottom + 6) + 'px';
-  else menuEl.style.top = Math.round(r.top - h - 6) + 'px';
+  placeStandPopover(menuEl, anchorEl, { ...opts, fitWidth: true, prefer: 'up' });
 }
 
 function placeMenu() {

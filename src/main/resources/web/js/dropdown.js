@@ -30,7 +30,7 @@
 // syncSelectFace(select)（providersUi 填 context 即用）。
 
 import { pushLayer } from './focusTrap.js';
-import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
+import { createStandCaret, createStandMenuRow, placeStandPopover } from './components/standSelect.js';
 
 const WRAP_CLASS = 'nf-select';
 const TRIGGER_CLASS = 'nf-select-trigger';
@@ -130,49 +130,36 @@ function openMenu(select, trigger) {
   const opts = groups.flatMap((g) => g.options);
   if (!opts.length) return;
   menuEl = document.createElement('div');
-  menuEl.className = `fm-context-menu ${MENU_CLASS}`;
+  menuEl.className = `stand-select-menu ${MENU_CLASS}`;
   menuEl.setAttribute('role', 'listbox');
   menuSelect = select;
   menuTrigger = trigger;
   for (const g of groups) {
     if (g.label) {
       const head = document.createElement('div');
-      head.className = GROUP_CLASS;
+      head.className = `stand-select-group ${GROUP_CLASS}`;
       head.textContent = g.label;
       menuEl.appendChild(head);
     }
     for (const opt of g.options) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = OPT_CLASS;
-      btn.setAttribute('role', 'option');
-      const text = opt.textContent || '\u00A0';
-      btn.textContent = text;
-      if (opt.value === select.value) {
-        btn.classList.add('is-cur');
-        btn.setAttribute('aria-selected', 'true');
-      }
+      const isCur = opt.value === select.value;
+      const btn = createStandMenuRow({
+        value: opt.value,
+        label: opt.textContent || '\u00A0',
+        selected: isCur,
+        disabled: opt.disabled,
+        extraClass: isCur ? `${OPT_CLASS} is-cur` : OPT_CLASS,
+      });
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (opt.disabled) return;
         pickOption(select, trigger, opt.value);
       });
       menuEl.appendChild(btn);
     }
   }
   document.body.appendChild(menuEl);
-  if (isMobileLayer()) mobileSheetBack(menuEl, closeSelectMenu);
-
-  // 定位：桌面 = trigger 正下、左对齐、视口钳位（放不下翻上）；手机层由
-  // mobileLayer.css 的 fm-context-menu 全屏表接管，坐标无意义。
-  if (!isMobileLayer()) {
-    const r = trigger.getBoundingClientRect();
-    menuEl.style.minWidth = `${Math.round(r.width)}px`;
-    menuEl.style.left = `${Math.round(r.left)}px`;
-    menuEl.style.top = `${Math.round(r.bottom + 4)}px`;
-    const m = menuEl.getBoundingClientRect();
-    if (m.right > window.innerWidth - 8) menuEl.style.left = `${Math.max(8, window.innerWidth - 8 - m.width)}px`;
-    if (m.bottom > window.innerHeight - 8) menuEl.style.top = `${Math.max(8, r.top - m.height - 4)}px`;
-  }
+  placeStandPopover(menuEl, trigger, { align: 'left', maxWidth: 360 });
   trigger.setAttribute('aria-expanded', 'true');
   bindDismiss();
   menuLayer = pushLayer(menuEl, {
@@ -250,12 +237,13 @@ function enhance(select) {
 
   const trigger = document.createElement('button');
   trigger.type = 'button';
-  trigger.className = `${TRIGGER_CLASS} nf-field nf-field--select`;
+  trigger.className = `${TRIGGER_CLASS} stand-select-trigger`;
   trigger.setAttribute('aria-haspopup', 'listbox');
   trigger.setAttribute('aria-expanded', 'false');
   const val = document.createElement('span');
-  val.className = VAL_CLASS;
+  val.className = `${VAL_CLASS} stand-select-val`;
   trigger.appendChild(val);
+  trigger.appendChild(createStandCaret());
   trigger.addEventListener('click', (e) => {
     e.stopPropagation();
     if (suppressReopen) { suppressReopen = false; return; } // 点外闭合路径已收

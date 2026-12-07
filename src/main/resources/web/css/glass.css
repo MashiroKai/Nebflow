@@ -665,6 +665,7 @@ html[data-theme="light"] {
 /* 输入条模型胶囊的下拉清单（胶囊批 2026-12-06）：与 #slash-dropdown 同为
    「输入条正上方的 body 级浮层」，材质同档单源在本登记表 —— 不在 input.css
    自写 backdrop-filter（glass-unify 双源禁令）。 */
+.stand-select-menu,
 .composer-model-menu {
   background: var(--glass-bg);
   -webkit-backdrop-filter: var(--nf-glass-input-filter);
