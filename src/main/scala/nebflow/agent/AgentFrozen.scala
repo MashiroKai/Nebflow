@@ -1094,6 +1094,13 @@ private[agent] object AgentFrozen:
           )
         )
 
+      case AgentCommand.QueryAskStatus(replyTo) =>
+        queryAskStatusStay(resources, state, replyTo)(
+          IO.pure(
+            frozen(agentDef, resources, depth, parentRef, state, replyTo, resumeAt, reason, retryCount, escalation)
+          )
+        )
+
       // F（2026-09-25 命令消重）：与 processing 态逐字同形,收敛至
       // AgentActor.resetSessionHandler。
       case AgentCommand.ResetSession =>

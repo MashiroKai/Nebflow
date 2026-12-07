@@ -737,4 +737,19 @@ object AgentCommand:
    * 消息幂等：非 frozen/无 escalation 时 no-op。
    */
   case object Escalate extends AgentCommand
+
+  /** Canvas Ask 会话 actor 运行细节快照（由 [[QueryAskStatus]] 返回）。 */
+  final case class AskActorStatus(
+    running: Boolean,
+    queued: Boolean,
+    status: String,
+    startedAt: Long = 0L,
+    lastActivityAt: Long = 0L,
+    activity: String = "",
+    reason: String = "",
+    round: Int = 0
+  )
+
+  /** 查询 Canvas Ask 会话 actor 的实时运行细节。 */
+  case class QueryAskStatus(replyTo: cats.effect.Deferred[IO, AskActorStatus]) extends AgentCommand
 end AgentCommand

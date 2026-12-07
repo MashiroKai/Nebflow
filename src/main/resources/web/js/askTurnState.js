@@ -305,8 +305,9 @@ export function askTurnState(input) {
     // 中止是**临时**终态：驻留到期即回空闲/待发送——它不是失败，不需要常驻提醒
     // （已生成的部分留在转录里，可继续追问）。failed/timeout 相反：常驻到下一次
     // 提交为止（出问题了必须一直看得见，直到用户采取行动）。
-    if (!t.settledAt || now - t.settledAt < dwell) return ASK_STATE.ABORTED;
-    return typeof i.draft === 'string' && i.draft.trim() ? ASK_STATE.DRAFT : ASK_STATE.IDLE;
+    const hasDraft = typeof i.draft === 'string' && i.draft.trim();
+    if (!t.settledAt || (t.stickyTerminal && !hasDraft) || now - t.settledAt < dwell) return ASK_STATE.ABORTED;
+    return hasDraft ? ASK_STATE.DRAFT : ASK_STATE.IDLE;
   }
   if (t && t.timedOut) return ASK_STATE.TIMEOUT;
   if (t && t.inflight) {
@@ -322,7 +323,7 @@ export function askTurnState(input) {
     return ASK_STATE.WAITING;
   }
   if (i.connected === false) return ASK_STATE.OFFLINE;
-  if (t && t.settledAt && now - t.settledAt < dwell) return ASK_STATE.DONE;
+  if (t && t.settledAt && ((t.stickyTerminal && !(typeof i.draft === 'string' && i.draft.trim())) || now - t.settledAt < dwell)) return ASK_STATE.DONE;
   if (typeof i.draft === 'string' && i.draft.trim()) return ASK_STATE.DRAFT;
   return ASK_STATE.IDLE;
 }
@@ -360,11 +361,13 @@ export function askStateView(state, ctx) {
     hint = askFailureNext(t.failure, c.lang);
     diagnostic = t.failure.diagnostic || '';
   } else if (state === ASK_STATE.WAITING) {
-    detail = isEn ? `waiting ${secsText(elapsed)}s` : `已等 ${secsText(elapsed)} 秒`;
+    const base = isEn ? `waiting ${secsText(elapsed)}s` : `已等 ${secsText(elapsed)} 秒`;
+    detail = t && t.activity ? `${base} · ${t.activity}` : base;
   } else if (state === ASK_STATE.STREAMING) {
-    detail = isEn
+    const base = isEn
       ? `${chars} chars · ${secsText(elapsed)}s`
       : `已 ${chars} 字 · ${secsText(elapsed)} 秒`;
+    detail = t && t.activity ? `${base} · ${t.activity}` : base;
   } else if (state === ASK_STATE.UNVERIFIED) {
     // 「为什么现在还不能给你答案」必须看得见（作者令：核对不了要说明一句）。
     if (elapsed) detail = isEn ? `sent ${secsText(elapsed)}s ago, no reply` : `已发出 ${secsText(elapsed)} 秒，无回执`;
@@ -373,8 +376,9 @@ export function askStateView(state, ctx) {
     if (t && t.inflight) detail = isEn ? `queued ${secsText(elapsed)}s` : `已排队 ${secsText(elapsed)} 秒`;
   } else if (state === ASK_STATE.DONE || state === ASK_STATE.ABORTED) {
     if (elapsed) detail = isEn ? `took ${secsText(elapsed)}s` : `耗时 ${secsText(elapsed)} 秒`;
+    if (state === ASK_STATE.DONE && t && t.resultPreview && !hint) hint = t.resultPreview;
   }
-  if (isEn && row.en) label = row.en;
+  if (isEn && row.en && !((state === ASK_STATE.FAILED || state === ASK_STATE.TIMEOUT) && t && t.failure)) label = row.en;
   return {
     state,
     category: row.category,

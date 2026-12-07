@@ -521,6 +521,7 @@ function buildDialog() {
 function canvasFrameKind(msg) {
   switch (msg.type) {
     case 'askState': return 'state';
+    case 'askStatus': return null;
     case 'textDelta': return 'delta';
     case 'done': return 'done';
     case 'interrupted': return 'interrupted';
@@ -574,6 +575,7 @@ function buildStateLine() {
       s.bound = false;
       s.stateSent = false;
       askOpen(s);
+      if (s.sid) requestAskStatus(s);
       syncTurnStatus();
     });
   const stateDiag = h('button', {
@@ -1039,12 +1041,20 @@ function wireObserversOnce() {
     syncTurnStatus();
   });
   onReconnect(() => {
-    for (const s of sessions.values()) { s.stateSent = false; s.bound = false; s.openPromise = null; }
+    const cur = isOpen() ? activeSession() : null;
+    for (const s of sessions.values()) {
+      s.stateSent = false;
+      s.bound = false;
+      s.openPromise = null;
+    }
     // 能自动恢复就必须自动恢复（作者令 2026-12-05「重连后要自动核对」）：把仍处
     // 「结果未知」的会话拉一次**权威回放**（askOpen 只重放绑定 + askState 回放，
     // 不重发提问）——回放落地后由 reconcileAfterReplay 落真实终态，核对不了才留提示。
     for (const s of sessions.values()) {
-      if (s.turn && s.turn.inflight && s.turn.unconfirmed) askOpen(s);
+      const unconfirmed = !!(s.turn && s.turn.inflight && s.turn.unconfirmed);
+      if (s === cur) askOpen(s, { force: true });
+      else if (unconfirmed) askOpen(s);
+      if ((s === cur || s.recoveryUnknown || unconfirmed) && s.sid) requestAskStatus(s);
     }
     syncTurnStatus();
     // 持久化缺陷批：断连期间没推上去的记事本编辑在重连后补推（含「本机离线写过
@@ -1320,6 +1330,7 @@ async function open() {
   // 重复帧幂等，零副作用。submit 的 ensureBound 走**非 force** 路径：未绑定才发，
   // 且与在飞打开共用同一 promise（发出 askQuestion 前等 askState 回绑 = 服务端权威 sid）。
   askOpen(s, { force: true });
+  if (s.sid && state.connected) requestAskStatus(s);
   prefillAskFromSelection(selAtOpen); // 文本层批：PDF 选中正文直接成为提问正文（同一组装件）
   syncTurnStatus(); // 状态可见性批：开窗即落当前状态（含「会话未连接」前置口径）
   renderHandoff(); // ask-scope 批：开窗即落当前会话的转交事实
@@ -2008,6 +2019,7 @@ function turnOf(s) {
     s.turn = {
       inflight: false, queued: false, sentAt: 0, firstTokenAt: 0, lastFrameAt: 0,
       chars: 0, failure: null, aborted: false, timedOut: false, settledAt: 0,
+      stickyTerminal: false, activity: '', round: 0, resultPreview: '',
     };
   }
   return s.turn;
@@ -2031,6 +2043,10 @@ function armTurn(s, opts) {
     t.aborted = false;
     t.timedOut = false;
     t.settledAt = 0;
+    t.stickyTerminal = false;
+    t.activity = '';
+    t.round = 0;
+    t.resultPreview = '';
   }
   t.inflight = true;
   t.lastFrameAt = Date.now();
@@ -2053,9 +2069,10 @@ function settleTurn(s, outcome) {
   t.inflight = false;
   t.queued = false;
   t.settledAt = Date.now();
-  if (o.cancel) t.aborted = true; // 用户/服务端主动中止：**不是失败**
-  if (o.timeout) t.timedOut = true;
+  t.aborted = !!o.cancel;
+  t.timedOut = !!o.timeout;
   t.failure = o.failure || null;
+  t.stickyTerminal = !!o.stickyTerminal;
   dlg?.settleTurn(s); // 机制唯一实现在内核
   syncTurnStatus();
 }
@@ -2213,9 +2230,104 @@ function askSilenceWatch(now) {
     }
   }
 }
-// 1s 一拍：既续看门，也让「已等 N 秒 / 已 N 字」与终态驻留到期（→ 空闲）跟着走。
+let askStatusRequestSeq = 0;
+const ASK_STATUS_POLL_MS = 5000;
+
+function requestAskStatus(s) {
+  if (!s || !s.sid || !state.connected) return false;
+  const requestId = 'askstatus-' + (++askStatusRequestSeq);
+  s.statusRequestId = requestId;
+  s.lastStatusPollAt = Date.now();
+  return sendWs({ type: 'askStatusGet', sessionId: s.sid, requestId });
+}
+
+function applyAskStatusSnapshot(s, msg, opts) {
+  if (!s || !msg) return;
+  if (msg.requestId && s.statusRequestId && msg.requestId !== s.statusRequestId) return;
+  const o = opts || {};
+  const tr = turnOf(s);
+  s.lastStatusPollAt = Date.now();
+  if (msg.exists === false || msg.status === 'ended') {
+    if (tr.inflight || s.busy || s.recoveryUnknown) settleTurn(s);
+    s.recoveryUnknown = false;
+    syncTurnStatus();
+    return;
+  }
+  if (msg.running === true) {
+    const startedAt = Number(msg.startedAt) || tr.sentAt || Date.now();
+    armTurn(s, { queued: false, sentAt: startedAt });
+    tr.queued = false;
+    tr.stickyTerminal = false;
+    tr.activity = typeof msg.activity === 'string' ? msg.activity : '';
+    tr.round = Number(msg.round) || 0;
+    if (msg.startedAt) tr.sentAt = Number(msg.startedAt);
+    if (msg.lastActivityAt) tr.lastFrameAt = Math.max(tr.lastFrameAt || 0, Number(msg.lastActivityAt));
+    s.recoveryUnknown = false;
+    syncTurnStatus();
+    return;
+  }
+  if (msg.queued === true) {
+    const startedAt = Number(msg.startedAt) || tr.sentAt || Date.now();
+    armTurn(s, { queued: true, sentAt: startedAt });
+    tr.stickyTerminal = false;
+    tr.activity = typeof msg.activity === 'string' ? msg.activity : '';
+    s.recoveryUnknown = false;
+    syncTurnStatus();
+    return;
+  }
+  if (msg.status === 'failed') {
+    const reason = typeof msg.reason === 'string' && msg.reason ? msg.reason : 'Request failed';
+    if (!o.fromSnapshot || tr.inflight || s.busy) {
+      reportAskFailure(s, { message: reason });
+    } else {
+      const failure = classifyAskFailure({ message: reason, sid: s.sid });
+      settleTurn(s, { failure, stickyTerminal: true });
+      if (msg.endedAt) tr.settledAt = Number(msg.endedAt);
+    }
+    s.recoveryUnknown = false;
+    syncTurnStatus();
+    return;
+  }
+  if (msg.status === 'cancelled') {
+    if (o.fromSnapshot || tr.inflight || s.busy || s.recoveryUnknown) {
+      settleTurn(s, { cancel: true, stickyTerminal: !!o.fromSnapshot });
+      if (msg.endedAt) tr.settledAt = Number(msg.endedAt);
+    }
+    s.recoveryUnknown = false;
+    syncTurnStatus();
+    return;
+  }
+  if (msg.status === 'completed') {
+    if (o.fromSnapshot || tr.inflight || s.busy || s.recoveryUnknown) {
+      settleTurn(s, { stickyTerminal: !!o.fromSnapshot });
+      if (msg.endedAt) tr.settledAt = Number(msg.endedAt);
+      tr.resultPreview = typeof msg.resultPreview === 'string' ? msg.resultPreview : '';
+    }
+    s.recoveryUnknown = false;
+    syncTurnStatus();
+    return;
+  }
+  if (msg.status === 'idle') {
+    if (tr.inflight || s.busy || s.recoveryUnknown) {
+      settleTurn(s);
+    }
+    s.recoveryUnknown = false;
+    syncTurnStatus();
+  }
+}
+
+// 1s 一拍：既续看门，也让「已等 N 秒 / 已 N 字」与终态驻留到期（→ 空闲）跟着走，
+// 并在运行中/未知态时按 5s 节流兜底轮询服务端真值。
 setInterval(() => {
-  askSilenceWatch(Date.now());
+  const now = Date.now();
+  askSilenceWatch(now);
+  if (state.connected) {
+    for (const s of sessions.values()) {
+      if (s.sid && (s.turn?.inflight || s.recoveryUnknown) && now - (s.lastStatusPollAt || 0) >= ASK_STATUS_POLL_MS) {
+        requestAskStatus(s);
+      }
+    }
+  }
   syncTurnStatus();
 }, 1000);
 
@@ -2256,6 +2368,7 @@ function reconcileAfterReplay(s, msg) {
 function onKernelFrame(kind, msg, entry) {
   switch (msg.type) {
     case 'askState': {
+      if (msg.askStatus) applyAskStatusSnapshot(entry, msg.askStatus, { fromSnapshot: true });
       // 回放可能刚把回合判终（内核同一帧内 settleTurn）⇒ 重投影一拍。
       // 断连后「结果未知」的回合在这里**自动对账**（服务端回放 = 权威事实）。
       reconcileAfterReplay(entry, msg);
@@ -2335,6 +2448,10 @@ function consumeFrame(msg) {
     }
   }
   if (!entry) return; // 本页未见过的 ask 会话（其它设备/页面）——忽略。
+  if (msg.type === 'askStatus') {
+    applyAskStatusSnapshot(entry, msg, { fromSnapshot: !!msg.requestId });
+    return;
+  }
   if (msg.type === 'askState') {
     if (sid && entry.sid !== sid) {
       entry.sid = sid;

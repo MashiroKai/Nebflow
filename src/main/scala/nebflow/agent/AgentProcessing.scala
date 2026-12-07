@@ -1508,6 +1508,9 @@ private[agent] object AgentProcessing:
       case AgentCommand.ClearReadTracker =>
         clearReadTrackerStay(state)(IO.pure(processing(agentDef, resources, depth, parentRef, state, pending)))
 
+      case AgentCommand.QueryAskStatus(replyTo) =>
+        queryAskStatusStay(resources, state, replyTo)(IO.pure(processing(agentDef, resources, depth, parentRef, state, pending)))
+
       // F (2026-09-25 命令消重): 与 frozen 态逐字同形,收敛至
       // AgentActor.resetSessionHandler（实现体原样迁入,R2 注释随行）。
       case AgentCommand.ResetSession =>
