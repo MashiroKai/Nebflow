@@ -92,7 +92,7 @@ export function avatarViewState() {
   let loggedIn = !!neblinkState.loggedIn;
   if (validAvatarUrl) {
     const cached = lookupAvatar(validAvatarUrl);
-    if (cached) displayUrl = cached;
+    displayUrl = cached || '/api/neblink/avatar';
     rememberAvatarProfile(loggedIn, validAvatarUrl); // value-change short-circuited inside
   } else if (!neblinkState.device) {
     // No live status this session (offline boot / gateway restarting) — fall
@@ -100,7 +100,7 @@ export function avatarViewState() {
     const known = lastKnownAvatarProfile();
     if (known) { loggedIn = true; displayUrl = known.dataUrl; }
   }
-  const showPhoto = loggedIn && !!displayUrl && avatarFailedUrl !== validAvatarUrl;
+  const showPhoto = loggedIn && !!displayUrl && avatarFailedUrl !== validAvatarUrl && avatarFailedUrl !== displayUrl;
   return { loggedIn, url: showPhoto ? displayUrl : '', showPhoto };
 }
 
