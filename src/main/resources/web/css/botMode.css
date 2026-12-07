@@ -482,6 +482,16 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
   display: block !important;
 }
 
+#main[data-session-kind="bot"] #chat .row:has(> .bubble[data-nf-zero-output]) > .duration-badge,
+#main[data-session-kind="temp"] #chat .row:has(> .bubble[data-nf-zero-output]) > .duration-badge {
+  display: inline-flex !important;
+}
+
+#main[data-session-kind="bot"] #chat .row:has(> .bubble[data-nf-empty-output]),
+#main[data-session-kind="temp"] #chat .row:has(> .bubble[data-nf-empty-output]) {
+  display: flex !important;
+}
+
 #main[data-session-kind="bot"] #chat .nf-main-original,
 #main[data-session-kind="temp"] #chat .nf-main-original {
   display: block !important;

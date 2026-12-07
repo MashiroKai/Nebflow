@@ -252,7 +252,13 @@ export function replayHistoryPageInitialLoad(msg, view) {
         // 追加批（2026-11-22）：缓冲身份取服务端戳（sessionTextIdentity 与 sessionTexts 同写；
         // 仅剩 pendingRestore 时取其落盘的 isRoot）。root ⇒ 报告面（与主腿同款）；
         // 非 root / 缺戳 ⇒ 下方原全文渲染逐字不变。
-        const txtRoot = state.sessionTexts[sid] ? state.sessionTextIdentity[sid] === true : pd?.isRoot === true;
+        const domKind = activeView?.dom?.main?.dataset?.sessionKind
+          || (chat?.id === 'chat' ? document.getElementById('main')?.dataset?.sessionKind : '');
+        const metaKind = Array.isArray(state.sessions)
+          ? state.sessions.find((s) => s && s.id === sid)?.sessionKind
+          : '';
+        const isConvSession = domKind === 'bot' || domKind === 'temp' || metaKind === 'bot' || metaKind === 'temp';
+        const txtRoot = !isConvSession && (state.sessionTexts[sid] ? state.sessionTextIdentity[sid] === true : pd?.isRoot === true);
         if (isStillBusy && activeView.id === 'primary') {
           // Restore the buffer, not its visible face: finishAi owns the boundary paint.
           activeView.stream.currentAiBubble._nfIsRoot = txtRoot;

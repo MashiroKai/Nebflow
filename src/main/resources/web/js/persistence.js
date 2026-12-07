@@ -62,6 +62,19 @@ function createAiCopyBadge(timestamp, text) {
   return createMsgFooterBadge(timestamp, text);
 }
 
+function isConversationalSession(sessionId, chatEl) {
+  const domKind = chatEl?.id === 'chat'
+    ? (chatEl.closest('#main') || document.getElementById('main'))?.dataset?.sessionKind
+    : '';
+  if (domKind === 'bot' || domKind === 'temp') return true;
+  const sid = sessionId || state.activeSessionId;
+  if (sid && Array.isArray(state.sessions)) {
+    const meta = state.sessions.find((s) => s && s.id === sid);
+    if (meta && (meta.sessionKind === 'bot' || meta.sessionKind === 'temp')) return true;
+  }
+  return false;
+}
+
 // ---------- Safe localStorage write with quota handling ----------
 function safeSetItem(key, value) {
   try {
@@ -812,7 +825,7 @@ export function restoreFromStorage(opts = {}) {
           // 摘除面生效（`m.isRoot === true`，缺席 = 旧存量/子会话 ⇒ 全文渲染，
           // 与改前逐字一致）。无平衡块 ⇒ 全文，但 root 面照过 `report:true` 管线
           // （散标签转义字面，防 marked 当 HTML 块吞文）。
-          const rootFace = m.isRoot === true;
+          const rootFace = !isConversationalSession(state.activeSessionId, chat) && m.isRoot === true;
           if (!rootFace || !applyOutputFace(bubble, m.text || '', chat.id === 'chat')) {
             bubble.innerHTML = renderMarkdownWithMath(m.text || '', true, rootFace ? { report: true } : undefined);
             if (rootFace && m.text) markZeroBlockFace(bubble, m.text || '');
@@ -1340,7 +1353,8 @@ function buildHistoryRow(m, i, ctx) {
           });
           const bubble = document.createElement('div');
           bubble.className = 'bubble ai';
-          if (chatEl.id === 'chat' && m.isRoot !== true) {
+          const rootFace = !isConversationalSession(ownerSessionId, chatEl) && m.isRoot === true;
+          if (chatEl.id === 'chat' && !rootFace) {
             const filtered = document.createElement('div');
             filtered.className = 'bubble ai nf-main-filtered';
             const inner = extractOutputInner(m.text || '');
@@ -1351,7 +1365,7 @@ function buildHistoryRow(m, i, ctx) {
           }
           // report 面标记：升级批渲染时走 applyOutputFace（与 live/sync 两腿同面）。
           // 只对源头身份为 root 的行落标（非 root / 旧存量行逐字保留原展示）。
-          if (m.isRoot === true && m.text) {
+          if (rootFace && m.text) {
             if (hasOutputBlock(m.text)) {
               bubble.dataset.nfDeferOutput = '1';
               // footer-leak 二批（2026-12-01）：inner 纯空白的空 report ⇒ 第一相就盖
@@ -1363,7 +1377,7 @@ function buildHistoryRow(m, i, ctx) {
             }
             else markZeroBlockFace(bubble, m.text); // 零块 root：折进角标（戳 + hidden；角标展开见原文）
           }
-          deferMd(bubble, m.text || '', true, m.isRoot === true ? { report: true } : undefined);
+          deferMd(bubble, m.text || '', true, rootFace ? { report: true } : undefined);
           row.appendChild(bubble);
         }
         if (isTurnTerminal) {

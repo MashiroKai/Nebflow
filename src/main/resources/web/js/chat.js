@@ -865,8 +865,9 @@ export function appendAiText(text, mark) {
         // 流式期：root 无 report 块的文本先照常流出（不吞）；仅当出现了标签但尚未配平
         // （流式中间态）时才隐藏，免得裸标签闪现。终态（finishAi）零块 root 折进角标。
         const rawStream = target.bubble._nfText || '';
-        const streamInner = target.bubble._nfIsRoot === true ? extractOutputInner(rawStream) : null;
-        const visible = target.bubble._nfIsRoot !== true ? rawStream
+        const isConv = isConversationalSession(view);
+        const streamInner = (!isConv && target.bubble._nfIsRoot === true) ? extractOutputInner(rawStream) : null;
+        const visible = (isConv || target.bubble._nfIsRoot !== true) ? rawStream
           : (streamInner !== null ? streamInner : (/<\/?report>/.test(rawStream) ? '' : rawStream));
         target.bubble.hidden = !visible;
         renderStreamMarkdown(target.bubble, visible, true,
@@ -894,6 +895,18 @@ export function appendAiText(text, mark) {
   }
 }
 
+function isConversationalSession(view) {
+  const kind = view?.dom?.main?.dataset?.sessionKind
+    || (view?.dom?.chat?.id === 'chat' ? document.getElementById('main')?.dataset?.sessionKind : '');
+  if (kind === 'bot' || kind === 'temp') return true;
+  const sid = view?.sessionId || state.activeSessionId;
+  if (sid && Array.isArray(state.sessions)) {
+    const meta = state.sessions.find((s) => s && s.id === sid);
+    if (meta && (meta.sessionKind === 'bot' || meta.sessionKind === 'temp')) return true;
+  }
+  return false;
+}
+
 export function finishAi(durationMs, model) {
   // Cancel any pending throttled render — this final render supersedes it.
   // stream-latency 批（2026-11-19）：本腿现在是**主窗正文**的常规在飞渲染槽
@@ -916,7 +929,7 @@ export function finishAi(durationMs, model) {
     // 的那条消息——帧上 `isRoot === true` 才走摘除面；`false` 或旧帧（无戳）一律
     // 全文渲染，与改前逐字一致。无平衡块 ⇒ 全文渲染，但 root 面仍以 `report:true`
     // 过管线（散标签转义为字面文本，防被当成 HTML 块吞文）。
-    const rootFace = bubble._nfIsRoot === true;
+    const rootFace = !isConversationalSession(activeView) && bubble._nfIsRoot === true;
     if (!rootFace || !applyOutputFace(bubble, activeView.stream.aiText || '')) {
       // 零块 root（无平衡块）：过程叙述 ⇒ 盖零块戳并**折进角标**（markZeroBlockFace 置
       // hidden；turn-header 角标展开见原文，turnGroup 读戳）。非 root 逐字不变。
