@@ -30,6 +30,17 @@ const VENDOR_META = {
   minimax: { label: 'MiniMax', typeKey: 'settings.webSearchTypeMiniMax', capKey: 'settings.webSearchCapMiniMax' },
 };
 
+const VENDOR_PLANS = {
+  zhipu: [
+    { value: 'coding_plan', labelKey: 'settings.webSearchPlanZhipuCoding' },
+    { value: 'payg', labelKey: 'settings.webSearchPlanZhipuPayg' },
+  ],
+  minimax: [
+    { value: 'cn', labelKey: 'settings.webSearchPlanMiniMaxCn' },
+    { value: 'global', labelKey: 'settings.webSearchPlanMiniMaxGlobal' },
+  ],
+};
+
 function normalizeVendor(type) {
   const raw = String(type || '').trim().toLowerCase();
   if (raw === 'claude') return 'anthropic';
@@ -43,6 +54,19 @@ function typeDisplayName(type) {
 
 function capTextFor(type) {
   return t(VENDOR_META[normalizeVendor(type)].capKey);
+}
+
+function planOptionsFor(type) {
+  const list = VENDOR_PLANS[normalizeVendor(type)];
+  return list ? list.map((p) => ({ value: p.value, label: t(p.labelKey) })) : [];
+}
+
+function planLabelFor(type, plan) {
+  const pVal = String(plan || '').trim().toLowerCase();
+  if (!pVal) return '';
+  const list = VENDOR_PLANS[normalizeVendor(type)];
+  const hit = list?.find((p) => p.value === pVal);
+  return hit ? t(hit.labelKey) : '';
 }
 
 function nextDefaultProviderName(tpe) {
@@ -123,11 +147,13 @@ function renderProviderCards(active, provs) {
     const keyBadge = p?.keyConfigured
       ? `<span class="cfg-card-badge">${esc(t('settings.webSearchKeyOk'))}</span>`
       : `<span class="cfg-card-badge">${esc(t('settings.webSearchKeyMissing'))}</span>`;
+    const planLabel = planLabelFor(tpe, p?.plan);
+    const subText = planLabel ? `${capTextFor(tpe)} · ${planLabel}` : capTextFor(tpe);
     return providerCardHTML({
       name,
       face: 'websearch',
       protocolBadge: typeDisplayName(tpe),
-      metaExtra: `${keyBadge}<span class="cfg-card-sub">${esc(capTextFor(tpe))}</span>`,
+      metaExtra: `${keyBadge}<span class="cfg-card-sub">${esc(subText)}</span>`,
       models: [],
       active: name === active,
     });
@@ -196,10 +222,27 @@ async function removeProvider(name) {
   }
 }
 
+function defaultPlanFor(type, existing) {
+  const tpe = normalizeVendor(type);
+  const opts = VENDOR_PLANS[tpe];
+  if (!opts || opts.length === 0) return '';
+  if (existing) {
+    const saved = String(existing.plan || '').trim().toLowerCase();
+    if (saved && opts.some((o) => o.value === saved)) return saved;
+    if (tpe === 'zhipu') {
+      return String(existing.baseUrl || '').includes('/api/mcp/') ? 'coding_plan' : 'payg';
+    }
+    return opts[0].value;
+  }
+  return opts[0].value;
+}
+
 function openWebSearchProviderModal(existingName = null) {
   const isEdit = Boolean(existingName && currentState.providers?.[existingName]);
   const existing = isEdit ? currentState.providers[existingName] : null;
   const keyConfigured = Boolean(existing?.keyConfigured);
+  const initialType = normalizeVendor(existing?.type || 'zhipu');
+  const initialPlan = defaultPlanFor(initialType, existing);
 
   const vendorOptions = VENDOR_ORDER.map((v) => ({
     value: v,
@@ -215,8 +258,15 @@ function openWebSearchProviderModal(existingName = null) {
         key: 'type',
         label: t('settings.webSearchModalType'),
         type: 'select',
-        value: normalizeVendor(existing?.type || 'zhipu'),
+        value: initialType,
         options: vendorOptions,
+      },
+      {
+        key: 'plan',
+        label: t('settings.webSearchModalPlan'),
+        type: 'select',
+        value: initialPlan,
+        options: planOptionsFor(initialType),
       },
       {
         key: 'apiKey',
@@ -237,6 +287,35 @@ function openWebSearchProviderModal(existingName = null) {
     ],
     extraActionsHTML: `<button type="button" class="cfg-btn" id="btn-test-web-search">${esc(t('settings.webSearchTest'))}</button>`,
     bindExtra(overlay) {
+      const typeSelect = /** @type {HTMLSelectElement|null} */ (overlay.querySelector('select[data-field="type"]'));
+      const planSelect = /** @type {HTMLSelectElement|null} */ (overlay.querySelector('select[data-field="plan"]'));
+      const planGroup = /** @type {HTMLElement|null} */ (planSelect?.closest('.cfg-form-group'));
+
+      const syncPlanField = (vendorType, preferredPlan) => {
+        if (!planSelect || !planGroup) return;
+        const opts = planOptionsFor(vendorType);
+        if (opts.length === 0) {
+          planGroup.hidden = true;
+          planSelect.disabled = true;
+          planSelect.innerHTML = '';
+          return;
+        }
+        planGroup.hidden = false;
+        planSelect.disabled = false;
+        planSelect.innerHTML = opts
+          .map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`)
+          .join('');
+        const target = preferredPlan && opts.some((o) => o.value === preferredPlan)
+          ? preferredPlan
+          : opts[0].value;
+        planSelect.value = target;
+      };
+
+      syncPlanField(initialType, initialPlan);
+      typeSelect?.addEventListener('change', () => {
+        syncPlanField(typeSelect.value, '');
+      });
+
       if (isEdit && keyConfigured) {
         const keyInput = overlay.querySelector('input[data-field="apiKey"]');
         if (keyInput instanceof HTMLInputElement) {
@@ -266,9 +345,12 @@ function openWebSearchProviderModal(existingName = null) {
         window.__showToast?.(t('settings.webSearchKeyRequired'), 'error');
         return false;
       }
+      const planOpts = VENDOR_PLANS[tpe];
+      const plan = planOpts ? String(values.plan || planOpts[0].value).trim() : '';
       const entry = {
         type: tpe,
         apiKey: apiKey || '***',
+        ...(plan ? { plan } : {}),
       };
       const shouldActivate = !isEdit && (currentState.activeProvider === 'builtin' || !currentState.activeProvider);
       try {
@@ -305,6 +387,7 @@ async function handleActiveChange(value) {
 async function handleModalTest(overlay, btn, resultsEl, fixedName) {
   const fieldVal = (key) => /** @type {HTMLInputElement|HTMLSelectElement|null} */ (overlay.querySelector(`[data-field="${key}"]`))?.value?.trim() || '';
   const type = normalizeVendor(fieldVal('type') || 'zhipu');
+  const plan = VENDOR_PLANS[type] ? fieldVal('plan') : '';
   const name = fixedName || fieldVal('name');
   const apiKey = fieldVal('apiKey');
   if (!fixedName && !apiKey) {
@@ -319,6 +402,7 @@ async function handleModalTest(overlay, btn, resultsEl, fixedName) {
     const payload = {
       ...(name ? { provider: name } : {}),
       type,
+      ...(plan ? { plan } : {}),
       ...(apiKey ? { apiKey } : {}),
     };
     const res = await fetch('/api/config/search/test', {

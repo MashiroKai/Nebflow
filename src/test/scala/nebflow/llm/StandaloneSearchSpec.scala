@@ -637,4 +637,111 @@ class StandaloneSearchSpec extends CatsEffectSuite:
     assertEquals(ok, Right(()))
   }
 
+  test("zhipu plan=coding_plan vs payg and minimax plan=cn vs global routing") {
+    val zCoding = SearchProviderResolver.standaloneConfigForEntry("zhipu", "zk", None, None, Some("coding_plan"))
+    assertEquals(zCoding.map(_.kind), Some(StandaloneSearchKind.ZhipuCodingPlanMcp))
+    assertEquals(zCoding.map(_.baseUrl), Some(StandaloneSearchConfig.DefaultZhipuCodingPlanSearchUrl))
+
+    val zCodingFetch = SearchProviderResolver.standaloneFetchConfigForEntry("zhipu", "zk", None, Some("coding_plan"))
+    assertEquals(zCodingFetch.map(_.kind), Some(StandaloneFetchKind.ZhipuCodingPlanMcp))
+    assertEquals(zCodingFetch.map(_.baseUrl), Some(StandaloneSearchConfig.DefaultZhipuCodingPlanReaderUrl))
+
+    val zLegacy = SearchProviderResolver.standaloneConfigForEntry("zhipu", "zk", None, None, None)
+    assertEquals(zLegacy.map(_.kind), Some(StandaloneSearchKind.ZhipuWebSearch))
+    assertEquals(zLegacy.map(_.baseUrl), Some(StandaloneSearchConfig.DefaultZhipuBaseUrl))
+
+    val mmCn = SearchProviderResolver.standaloneConfigForEntry("minimax", "mk", None, None, None)
+    assertEquals(mmCn.map(_.baseUrl), Some(StandaloneSearchConfig.DefaultMiniMaxSearchBaseUrl))
+    val mmGlobal = SearchProviderResolver.standaloneConfigForEntry("minimax", "mk", None, None, Some("global"))
+    assertEquals(mmGlobal.map(_.baseUrl), Some(StandaloneSearchConfig.DefaultMiniMaxGlobalSearchBaseUrl))
+  }
+
+  test("parseMcpJsonRpcPayload handles SSE stream and Zhipu 200 error envelope") {
+    val sse =
+      """event: message
+        |data: {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"[{\"title\":\"Doc\",\"link\":\"https://docs.bigmodel.cn\",\"content\":\"Coding Plan\"}]"}],"isError":false}}
+        |""".stripMargin
+    val parsed = SearchProviderResolver.parseMcpJsonRpcPayload(sse)
+    assert(parsed.isDefined)
+    val extracted = parsed.toRight("missing").flatMap(SearchProviderResolver.extractMcpResultText)
+    assert(extracted.isRight)
+    val results = SearchProviderResolver.parseStandaloneResults(extracted.getOrElse(""))
+    assertEquals(results.map(_.head._2), Some("https://docs.bigmodel.cn"))
+
+    val errJson = io.circe.parser.parse("""{"code":401,"msg":"令牌已过期或验证不正确","success":false}""").toOption.get
+    val errRes = SearchProviderResolver.extractMcpResultText(errJson)
+    assert(errRes.isLeft)
+    assert(errRes.left.exists(_.contains("401")))
+  }
+
+  test("executeStandaloneSearch and executeStandaloneFetch run ZhipuCodingPlanMcp over Streamable HTTP") {
+    val srvRes = cats.effect.Resource.make(IO.blocking {
+      val s = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0)
+      s.start()
+      s
+    })(s => IO.blocking(s.stop(0)))
+
+    srvRes.use { server =>
+      IO.blocking {
+        val port = server.getAddress.getPort
+        val seenMethods = scala.collection.mutable.ListBuffer.empty[String]
+        val seenSids = scala.collection.mutable.ListBuffer.empty[Option[String]]
+        server.createContext(
+          "/api/mcp/web_search_prime/mcp",
+          ex => {
+            val body = new String(ex.getRequestBody.readAllBytes(), "UTF-8")
+            val json = io.circe.parser.parse(body).toOption.getOrElse(Json.Null)
+            val method = json.hcursor.downField("method").as[String].getOrElse("")
+            seenMethods += method
+            seenSids += Option(ex.getRequestHeaders.getFirst("Mcp-Session-Id"))
+            val respBody =
+              if method == "initialize" then
+                ex.getResponseHeaders.add("Mcp-Session-Id", "mcp-sid-123")
+                """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{}}}"""
+              else
+                val q = json.hcursor.downField("params").downField("arguments").downField("search_query").as[String].getOrElse("")
+                val payload = Json.arr(Json.obj("title" -> s"Hit $q".asJson, "link" -> "https://example.com/cp".asJson, "content" -> "ok".asJson)).noSpaces
+                val sse = s"event: message\ndata: ${Json.obj("jsonrpc" -> "2.0".asJson, "id" -> 2.asJson, "result" -> Json.obj("content" -> Json.arr(Json.obj("type" -> "text".asJson, "text" -> payload.asJson)))).noSpaces}\n\n"
+                ex.getResponseHeaders.add("Content-Type", "text/event-stream")
+                sse
+            val bytes = respBody.getBytes("UTF-8")
+            ex.sendResponseHeaders(200, bytes.length.toLong)
+            ex.getResponseBody.write(bytes)
+            ex.close()
+          }
+        )
+        server.createContext(
+          "/api/mcp/web_reader/mcp",
+          ex => {
+            val body = new String(ex.getRequestBody.readAllBytes(), "UTF-8")
+            val json = io.circe.parser.parse(body).toOption.getOrElse(Json.Null)
+            val method = json.hcursor.downField("method").as[String].getOrElse("")
+            val respBody =
+              if method == "initialize" then
+                """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{}}}"""
+              else
+                """{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"# Reader Title\n\nFetched via Coding Plan MCP"}]}}"""
+            val bytes = respBody.getBytes("UTF-8")
+            ex.getResponseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, bytes.length.toLong)
+            ex.getResponseBody.write(bytes)
+            ex.close()
+          }
+        )
+
+        val sc = StandaloneSearchConfig("zhipu", "zk", s"http://127.0.0.1:$port/api/mcp/web_search_prime/mcp", "search_std", StandaloneSearchKind.ZhipuCodingPlanMcp)
+        val sRes = SearchProviderResolver.executeStandaloneSearch("scala 3", sc)
+        assert(sRes.isRight, s"expected Right, got $sRes")
+        assert(sRes.exists(_.contains("https://example.com/cp")))
+        assertEquals(seenMethods.toList, List("initialize", "tools/call"))
+        assertEquals(seenSids.toList, List(None, Some("mcp-sid-123")))
+
+        val fc = StandaloneFetchConfig("zhipu", "zk", s"http://127.0.0.1:$port/api/mcp/web_reader/mcp", StandaloneFetchKind.ZhipuCodingPlanMcp)
+        val fRes = SearchProviderResolver.executeStandaloneFetch("https://example.com", fc, 500)
+        assert(fRes.isRight, s"expected Right, got $fRes")
+        assert(fRes.exists(_.contains("Fetched via Coding Plan MCP")))
+      }
+    }
+  }
+
 end StandaloneSearchSpec

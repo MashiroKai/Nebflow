@@ -751,6 +751,7 @@ private[gateway] object ConfigRoutes:
                 val providerName = jsonOpt.flatMap(_.hcursor.downField("provider").as[String].toOption).map(_.trim).filter(_.nonEmpty)
                 val rawKey = jsonOpt.flatMap(_.hcursor.downField("apiKey").as[String].toOption).map(_.trim).filter(k => k.nonEmpty && k != "***")
                 val baseUrl = jsonOpt.flatMap(_.hcursor.downField("baseUrl").as[String].toOption).map(_.trim).filter(_.nonEmpty)
+                val plan = jsonOpt.flatMap(_.hcursor.downField("plan").as[String].toOption).map(_.trim).filter(_.nonEmpty)
                 val resolveKeyIO: IO[Option[String]] = rawKey match
                   case Some(k) => IO.pure(Some(k))
                   case None =>
@@ -761,7 +762,7 @@ private[gateway] object ConfigRoutes:
                   case None =>
                     Ok(Json.obj("ok" -> false.asJson, "error" -> "请先填写 API Key".asJson))
                   case Some(key) =>
-                    nebflow.llm.SearchProviderResolver.standaloneConfigForEntry(tpe, key, baseUrl) match
+                    nebflow.llm.SearchProviderResolver.standaloneConfigForEntry(tpe, key, baseUrl, plan = plan) match
                       case None =>
                         Ok(Json.obj("ok" -> false.asJson, "error" -> s"不支持的联网协议类型: $tpe".asJson))
                       case Some(sc) =>

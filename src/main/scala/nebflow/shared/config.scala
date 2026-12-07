@@ -308,7 +308,8 @@ object McpServerConfig:
 case class SearchProviderEntry(
   `type`: String = "",
   apiKey: String = "",
-  baseUrl: Option[String] = None
+  baseUrl: Option[String] = None,
+  plan: Option[String] = None
 )
 
 object SearchProviderEntry:
@@ -317,7 +318,8 @@ object SearchProviderEntry:
       tpe <- c.getOrElse[String]("type")("")
       apiKey <- c.getOrElse[String]("apiKey")("")
       baseUrl <- c.get[Option[String]]("baseUrl")
-    yield SearchProviderEntry(`type` = tpe, apiKey = apiKey, baseUrl = baseUrl)
+      plan <- c.get[Option[String]]("plan")
+    yield SearchProviderEntry(`type` = tpe, apiKey = apiKey, baseUrl = baseUrl, plan = plan)
   }
   given io.circe.Encoder[SearchProviderEntry] = deriveEncoder[SearchProviderEntry]
 
@@ -334,7 +336,8 @@ case class SearchConfig(
   fetchKeyRef: Option[String] = None,
   fetchApiKey: Option[String] = None,
   activeProvider: Option[String] = None,
-  providers: Option[Map[String, SearchProviderEntry]] = None
+  providers: Option[Map[String, SearchProviderEntry]] = None,
+  plan: Option[String] = None
 )
 
 object SearchConfig:
@@ -353,6 +356,7 @@ object SearchConfig:
       fetchApiKey <- c.get[Option[String]]("fetchApiKey")
       activeProvider <- c.get[Option[String]]("activeProvider")
       providers <- c.get[Option[Map[String, SearchProviderEntry]]]("providers")
+      plan <- c.get[Option[String]]("plan")
     yield SearchConfig(
       provider = provider,
       apiKey = apiKey,
@@ -366,7 +370,8 @@ object SearchConfig:
       fetchKeyRef = fetchKeyRef,
       fetchApiKey = fetchApiKey,
       activeProvider = activeProvider,
-      providers = providers
+      providers = providers,
+      plan = plan
     )
   }
   given io.circe.Encoder[SearchConfig] = deriveEncoder[SearchConfig]
