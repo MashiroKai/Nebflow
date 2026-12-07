@@ -3412,6 +3412,18 @@ async function jumpToConvResult(res) {
   }
 }
 
+/**
+ * 在主会话/Bot 会话窗口内定位并高亮一条已切换到该会话的消息（供 socialSearchCore 跳转复用）。
+ * @param {{ sessionId: string, text?: string, ts?: number }} opts
+ */
+export function revealSessionMessage({ sessionId, text = '', ts = 0 }) {
+  if (!sessionId) return;
+  scrollToMessage(
+    { sessionId, kind: 'message', text: String(text || ''), ts: Number(ts) || 0 },
+    { pages: 0, start: Date.now(), settleTicks: 0 }
+  );
+}
+
 /** @param {HTMLElement} el */
 function flashRow(el) {
   expandGroupContaining(el); // #346 E10: reveal collapsed turn before scrolling

@@ -22,6 +22,9 @@
 
 import { t } from './i18n.js';
 import * as api from './friendsApi.js';
+import { authHeaders } from './flowHelpers.js';
+import { botEnabled } from './featureFlags.js';
+import { ensureBotsLoaded, openBotSession } from './botMode.js';
 import {
   openConversation, revealMessage, personLabel, deviceLabel, fmtTime, conversationSnapshot,
 } from './messages.js';
@@ -32,10 +35,13 @@ import { descMatches, convDescribeFields } from './descSearch.js';
 const PAGE_SIZE = 50;
 const CHUNK_PAGES = 20;
 const DEBOUNCE_MS = 300;
+const BOT_LATEST_LIMIT = 200;
+const BOT_FULL_PAGE_LIMIT = 500;
 
-/** 范围档位（值 ↔ conversation.kind：friend = 缺省非 group/device 行）。 */
+/** 范围档位（值 ↔ conversation.kind / bot：friend = 缺省非 group/device 行）。 */
 export const SCOPES = [
   { value: 'all', labelKey: 'mhsearch.scopeAll' },
+  { value: 'bot', labelKey: 'mhsearch.scopeBot' },
   { value: 'friend', labelKey: 'mhsearch.scopeFriend' },
   { value: 'device', labelKey: 'mhsearch.scopeDevice' },
   { value: 'group', labelKey: 'mhsearch.scopeGroup' },
@@ -63,9 +69,14 @@ export function buildSnippet(body, q) {
   const lower = body.toLowerCase();
   const ql = q.toLowerCase();
   const idx = lower.indexOf(ql);
+  const frag = document.createDocumentFragment();
+  if (idx === -1) {
+    const end = Math.min(body.length, 56);
+    frag.appendChild(document.createTextNode(body.slice(0, end) + (end < body.length ? '…' : '')));
+    return frag;
+  }
   const start = Math.max(0, idx - 28);
   const end = Math.min(body.length, idx + ql.length + 28);
-  const frag = document.createDocumentFragment();
   if (start > 0) frag.appendChild(document.createTextNode('…'));
   let pos = start;
   while (pos < end) {
@@ -147,6 +158,170 @@ export function buildDescHitRow(conv, log = logEvent) {
   return row;
 }
 
+function botSessionIdOf(bot) {
+  return (bot && bot.sessionId) || `bot-sess-${bot && bot.id}`;
+}
+
+function botDescribeFields(bot) {
+  if (!bot || typeof bot !== 'object') return [];
+  const projects = Array.isArray(bot.projectIds) ? bot.projectIds : [];
+  return [bot.name, bot.id, bot.intro, ...projects, bot.sessionId];
+}
+
+function buildBotBadge() {
+  const badge = document.createElement('span');
+  badge.className = 'bot-conv-badge';
+  badge.textContent = t('mhsearch.scopeBot');
+  return badge;
+}
+
+/** Bot 资料命中行（名称 / ID / intro / 绑定项目），点击直达 Bot 会话。 */
+export function buildBotDescHitRow(bot, q, log = logEvent) {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'mh-sr-row mh-sr-row-desc mh-sr-row-bot';
+  row.dataset.mhDesc = '1';
+  row.dataset.botId = String(bot.id || '');
+  const meta = document.createElement('div');
+  meta.className = 'mh-sr-meta';
+  const name = document.createElement('span');
+  name.className = 'mh-sr-sender';
+  name.textContent = bot.name || 'Bot';
+  meta.append(name, buildBotBadge());
+  const kind = document.createElement('span');
+  kind.className = 'mh-sr-time';
+  kind.textContent = t('mhsearch.botIntroLabel');
+  meta.appendChild(kind);
+  row.appendChild(meta);
+  const ql = String(q || '').trim().toLowerCase();
+  const candidates = [
+    typeof bot.intro === 'string' ? bot.intro.trim() : '',
+    Array.isArray(bot.projectIds) && bot.projectIds.length ? bot.projectIds.join(', ') : '',
+    typeof bot.id === 'string' ? bot.id : '',
+  ].filter(Boolean);
+  const preview = candidates.find((c) => ql && c.toLowerCase().includes(ql)) || candidates[0] || '';
+  if (preview) {
+    const snippet = document.createElement('div');
+    snippet.className = 'mh-sr-snippet';
+    snippet.appendChild(buildSnippet(preview, q));
+    row.appendChild(snippet);
+  }
+  row.addEventListener('click', () => {
+    log('mh-bot-desc-jump', { botId: String(bot.id || '') });
+    try {
+      openBotSession(bot);
+    } catch {
+      window.__showToast?.(t('mhsearch.jumpFail'), 'error');
+    }
+  });
+  return row;
+}
+
+/** Bot 聊天消息命中行（<mark> 高亮），点击打开 Bot 会话并定位/高亮原消息。 */
+export function buildBotMsgResultRow(bot, match, q, log = logEvent) {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'mh-sr-row mh-sr-row-bot';
+  row.dataset.botId = String(bot.id || '');
+  const meta = document.createElement('div');
+  meta.className = 'mh-sr-meta';
+  const senderEl = document.createElement('span');
+  senderEl.className = 'mh-sr-sender';
+  senderEl.textContent = match.type === 'user' ? t('mhsearch.me') : (bot.name || 'Bot');
+  meta.append(senderEl, buildBotBadge());
+  const time = document.createElement('span');
+  time.className = 'mh-sr-time';
+  time.textContent = match.timestamp ? fmtTime(match.timestamp) : '';
+  meta.appendChild(time);
+  const snippet = document.createElement('div');
+  snippet.className = 'mh-sr-snippet';
+  snippet.appendChild(buildSnippet(match.body, q));
+  row.append(meta, snippet);
+  row.addEventListener('click', async () => {
+    const sid = botSessionIdOf(bot);
+    log('mh-bot-result-jump', { botId: String(bot.id || ''), sid });
+    try {
+      openBotSession(bot);
+      const { revealSessionMessage } = await import('./chatSearch.js');
+      revealSessionMessage({
+        sessionId: sid,
+        text: match.rawText || match.body,
+        ts: Number(match.timestamp) || 0,
+      });
+    } catch {
+      window.__showToast?.(t('mhsearch.jumpFail'), 'error');
+    }
+  });
+  return row;
+}
+
+function extractBotMessageBody(m) {
+  if (!m || (m.type !== 'user' && m.type !== 'ai')) return null;
+  const rawText = typeof m.text === 'string' ? m.text : '';
+  const thinking = m.type === 'ai' && typeof m.thinking === 'string' ? m.thinking : '';
+  const attNames = m.type === 'user' && Array.isArray(m.attachments)
+    ? m.attachments.map((a) => (a && a.name ? `📎 ${a.name}` : '')).filter(Boolean).join('\n')
+    : '';
+  const body = [rawText, thinking, attNames].filter(Boolean).join('\n');
+  if (!body) return null;
+  return { type: m.type, body, rawText: rawText || body, timestamp: m.timestamp || 0 };
+}
+
+async function fetchBotHistoryPage(sid, opts, signal) {
+  const params = new URLSearchParams();
+  if (opts.latest) {
+    params.set('latest', 'true');
+    params.set('limit', String(opts.limit || BOT_LATEST_LIMIT));
+  } else {
+    params.set('offset', String(opts.offset || 0));
+    params.set('limit', String(opts.limit || BOT_FULL_PAGE_LIMIT));
+  }
+  const resp = await fetch(`/api/sessions/${encodeURIComponent(sid)}/history?${params.toString()}`, {
+    method: 'GET',
+    credentials: 'same-origin',
+    headers: authHeaders(),
+    signal,
+  });
+  if (resp.status === 404) return null;
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const data = await resp.json();
+  return data && Array.isArray(data.messages) ? data : null;
+}
+
+async function scanBotSessionHistory(bot, q, signal, bounded) {
+  const sid = botSessionIdOf(bot);
+  const ql = q.toLowerCase();
+  const matches = [];
+  let hasOlder = false;
+  try {
+    if (bounded) {
+      const page = await fetchBotHistoryPage(sid, { latest: true, limit: BOT_LATEST_LIMIT }, signal);
+      if (!page) return { bot, matches, hasOlder: false };
+      hasOlder = Number(page.offset) > 0;
+      for (const m of page.messages) {
+        const extracted = extractBotMessageBody(m);
+        if (extracted && extracted.body.toLowerCase().includes(ql)) matches.push(extracted);
+      }
+    } else {
+      let offset = 0;
+      while (!signal.aborted) {
+        const page = await fetchBotHistoryPage(sid, { offset, limit: BOT_FULL_PAGE_LIMIT }, signal);
+        if (!page || !page.messages.length) break;
+        for (const m of page.messages) {
+          const extracted = extractBotMessageBody(m);
+          if (extracted && extracted.body.toLowerCase().includes(ql)) matches.push(extracted);
+        }
+        if (!page.hasMore) break;
+        offset = Number(page.offset || 0) + page.messages.length;
+      }
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw err;
+    // 单 Bot 会话取数失败不拖垮全局
+  }
+  return { bot, matches, hasOlder };
+}
+
 // ── 引擎实例 ────────────────────────────────────────────────────────
 
 /**
@@ -211,6 +386,7 @@ export function createSocialMessageSearch(host) {
 
   function scopeFilter(conv) {
     if (scope === 'all') return true;
+    if (scope === 'bot') return false;
     if (scope === 'device') return conv.kind === 'device';
     if (scope === 'group') return conv.kind === 'group';
     return conv.kind !== 'device' && conv.kind !== 'group';
@@ -316,7 +492,20 @@ export function createSocialMessageSearch(host) {
     cur.moreBtn = btn;
   }
 
-  /** 渐进主检索：快照会话表 → 并发 2 逐会话翻页扫描 → 命中即增量上屏（按会话分组）。 */
+  function paintBotResultGroup(bot, matches, q) {
+    if (!matches.length) return 0;
+    const header = document.createElement('div');
+    header.className = 'mh-sr-group mh-sr-group-bot';
+    const title = document.createElement('span');
+    title.className = 'mh-sr-group-title';
+    title.textContent = `${bot.name || 'Bot'} · ${t('mhsearch.resultCount', { n: matches.length })}`;
+    header.append(title, buildBotBadge());
+    resultsHost.appendChild(header);
+    for (const m of matches) resultsHost.appendChild(buildBotMsgResultRow(bot, m, q, log));
+    return matches.length;
+  }
+
+  /** 渐进主检索：快照会话表 + Bot 列表 → 并发 2 逐会话/Bot 扫描 → 命中即增量上屏。 */
   async function runSearch(fullScan = false) {
     const q = (input.value || '').trim();
     const mySeq = ++seq;
@@ -326,32 +515,79 @@ export function createSocialMessageSearch(host) {
     resultsHost.replaceChildren();
     if (!q) { setStatus(''); return; }
     setStatus(t('mhsearch.searching'));
-    let convs = conversationSnapshot();
-    if (!convs.length) {
-      // 名册未初始化（极早首次进入）——回落直连快照；此后随列表刷新自然有值。
-      try { convs = (await api.getConversations()) || []; } catch { convs = []; }
-    }
-    if (mySeq !== seq) return;
-    convs = convs.filter(scopeFilter);
 
-    // 描述命中段：会话档案描述不进正文检索，作为会话级命中单独成组。
+    const wantSocial = scope !== 'bot';
+    const wantBot = (scope === 'all' || scope === 'bot') && botEnabled();
+
+    let convs = [];
+    if (wantSocial) {
+      convs = conversationSnapshot();
+      if (!convs.length) {
+        // 名册未初始化（极早首次进入）——回落直连快照；此后随列表刷新自然有值。
+        try { convs = (await api.getConversations()) || []; } catch { convs = []; }
+      }
+      if (mySeq !== seq || signal.aborted) return;
+      convs = convs.filter(scopeFilter);
+    }
+
+    let bots = [];
+    if (wantBot) {
+      try { bots = (await ensureBotsLoaded()) || []; } catch { bots = []; }
+      if (mySeq !== seq || signal.aborted) return;
+    }
+
+    // 描述命中段：会话档案描述 + Bot 名称/ID/简介/绑定项目，作为会话级命中单独成组。
     const descHits = convs.filter((c) => descMatches(q, convDescribeFields(c)));
-    if (descHits.length) {
+    const botDescHits = bots.filter((b) => descMatches(q, botDescribeFields(b)));
+    const descTotal = descHits.length + botDescHits.length;
+    if (descTotal) {
       const g = document.createElement('div');
       g.className = 'mh-sr-group mh-sr-group-desc';
-      g.textContent = `${t('mhsearch.descHits', { n: descHits.length })}`;
+      g.textContent = `${t('mhsearch.descHits', { n: descTotal })}`;
       resultsHost.appendChild(g);
+      for (const bot of botDescHits) resultsHost.appendChild(buildBotDescHitRow(bot, q, log));
       for (const conv of descHits) resultsHost.appendChild(buildDescHitRow(conv, log));
     }
 
     if (host.boundedGateway && !fullScan) {
-      try {
-        const result = await api.searchSocialMessages(q, convs.map(c => String(c.conversationId)));
-        if (mySeq !== seq || signal.aborted) return;
+      const botScanPromise = wantBot && bots.length
+        ? (async () => {
+            const out = [];
+            let idx = 0;
+            await Promise.all([0, 1].map(async () => {
+              while (idx < bots.length) {
+                if (mySeq !== seq || signal.aborted) return;
+                const b = bots[idx++];
+                out.push(await scanBotSessionHistory(b, q, signal, true));
+              }
+            }));
+            return out;
+          })()
+        : Promise.resolve([]);
+
+      let socialResult = null;
+      let socialErr = false;
+      if (wantSocial && convs.length) {
+        try {
+          socialResult = await api.searchSocialMessages(q, convs.map(c => String(c.conversationId)));
+        } catch {
+          socialErr = true;
+        }
+      }
+      const botScans = await botScanPromise;
+      if (mySeq !== seq || signal.aborted) return;
+
+      let total = 0;
+      let botHasOlder = false;
+      for (const res of botScans) {
+        if (res.hasOlder) botHasOlder = true;
+        if (res.matches.length) total += paintBotResultGroup(res.bot, res.matches, q);
+      }
+
+      if (socialResult) {
         const byId = new Map(convs.map(c => [String(c.conversationId), c]));
-        let total = 0;
         for (const conv of convs) {
-          const hits = (result.hits || []).filter(h => String(h.conversationId) === String(conv.conversationId));
+          const hits = (socialResult.hits || []).filter(h => String(h.conversationId) === String(conv.conversationId));
           if (!hits.length || !byId.has(String(conv.conversationId))) continue;
           const header = document.createElement('div');
           header.className = 'mh-sr-group';
@@ -359,30 +595,47 @@ export function createSocialMessageSearch(host) {
           resultsHost.appendChild(header);
           for (const hit of hits) { resultsHost.appendChild(buildResultRow(conv, hit.message, q, log)); total++; }
         }
-        setStatus(`${total ? t('mhsearch.resultCount', { n: total }) : t('mhsearch.noResults')} · ${t('mhsearch.scanScope', { pages: result.pages })}${result.truncated ? ' · ' + t('mhsearch.scanPartial') : ''}${result.failed ? ' · ' + t('mhsearch.scanFailed') : ''}`);
-        if (result.truncated || result.failed) {
-          const more = document.createElement('button');
-          more.type = 'button';
-          more.className = 'mh-sr-more';
-          more.textContent = t('mhsearch.fullScan');
-          more.addEventListener('click', () => runSearch(true));
-          resultsHost.appendChild(more);
-        }
-      } catch {
-        if (mySeq === seq) {
-          setStatus(t('mhsearch.scanFailed'));
-          const more = document.createElement('button');
-          more.type = 'button';
-          more.className = 'mh-sr-more';
-          more.textContent = t('mhsearch.fullScan');
-          more.addEventListener('click', () => runSearch(true));
-          resultsHost.appendChild(more);
-        }
+      }
+
+      const needMore = Boolean(socialErr || socialResult?.truncated || socialResult?.failed || botHasOlder);
+      if (socialErr && !socialResult) {
+        setStatus(total ? `${t('mhsearch.resultCount', { n: total })} · ${t('mhsearch.scanFailed')}` : t('mhsearch.scanFailed'));
+      } else if (socialResult) {
+        setStatus(`${total ? t('mhsearch.resultCount', { n: total }) : t('mhsearch.noResults')} · ${t('mhsearch.scanScope', { pages: socialResult.pages })}${socialResult.truncated ? ' · ' + t('mhsearch.scanPartial') : ''}${socialResult.failed ? ' · ' + t('mhsearch.scanFailed') : ''}`);
+      } else {
+        setStatus(total
+          ? t('mhsearch.resultCount', { n: total })
+          : `${t('mhsearch.noResults')}${descTotal ? '' : ' · ' + t('mhsearch.noResultsHint')}`);
+      }
+
+      if (needMore) {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'mh-sr-more';
+        more.textContent = t('mhsearch.fullScan');
+        more.addEventListener('click', () => runSearch(true));
+        resultsHost.appendChild(more);
       }
       return;
     }
 
     let total = 0;
+    let botCursor = 0;
+    const botWorkers = wantBot && bots.length
+      ? [0, 1].map(async () => {
+          while (botCursor < bots.length) {
+            if (mySeq !== seq || signal.aborted) return;
+            const b = bots[botCursor++];
+            const res = await scanBotSessionHistory(b, q, signal, false);
+            if (mySeq !== seq || signal.aborted) return;
+            if (res.matches.length) {
+              total += paintBotResultGroup(res.bot, res.matches, q);
+              setStatus(t('mhsearch.resultCount', { n: total }));
+            }
+          }
+        })
+      : [];
+
     let cursor = 0;
     const workers = [0, 1].map(async () => {
       while (cursor < convs.length) {
@@ -409,7 +662,7 @@ export function createSocialMessageSearch(host) {
         setStatus(t('mhsearch.resultCount', { n: total }));
       }
     });
-    await Promise.all(workers);
+    await Promise.all([...botWorkers, ...workers]);
     if (mySeq !== seq || signal.aborted) return;
     setStatus(total
       ? t('mhsearch.resultCount', { n: total })
