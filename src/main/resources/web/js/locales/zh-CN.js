@@ -3740,6 +3740,8 @@ export default {
   'perception.sendAsIs': '照此发送',
   'perception.openCanvas': '在看板中编辑',
   'perception.abandon': '放弃',
+  'perception.showDetails': '查看正文与详情',
+  'perception.hideDetails': '收起详情',
   'perception.staleNote': '邮件已有更新，请回到看板确认后再发送。',
   'perception.sendFailed': '发送失败',
   'perception.draftGone': '草稿已不存在',
