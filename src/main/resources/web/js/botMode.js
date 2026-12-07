@@ -2,6 +2,8 @@ import { authHeaders } from './flowHelpers.js';
 import state, { uiBridge } from './state.js';
 import { sendWs, onMessage } from './ws.js';
 import { resetChatForActiveSession } from './sidebar.js';
+import { chatViews } from './chatView.js';
+import { saveSessionScrollState } from './chat/sessionHistoryCache.js';
 import { flipAvatarToAgent, restoreAvatarAccountFace } from './activityBar.js';
 import { EVENTS, emit } from './events.js';
 import { clearBotUnread } from './botUnread.js';
@@ -1283,6 +1285,9 @@ export function returnToMainSession() {
     (savedMainSessionId && sessions.find((s) => s.id === savedMainSessionId && isMainSession(s))) ||
     sessions.find(isMainSession);
   if (!target) return;
+  if (state.activeSessionId && state.activeSessionId !== target.id) {
+    saveSessionScrollState(state.activeSessionId, chatViews.primary?.dom?.chat);
+  }
   state.activeSessionId = target.id;
   clearBotUnread(target.id);
   resetChatForActiveSession();
@@ -1298,6 +1303,9 @@ export function openSessionInMainWindow(sessionMeta) {
   if (!Array.isArray(state.sessions)) state.sessions = [];
   if (!state.sessions.some((s) => s.id === sessionMeta.id)) {
     state.sessions = [sessionMeta, ...state.sessions];
+  }
+  if (state.activeSessionId && state.activeSessionId !== sessionMeta.id) {
+    saveSessionScrollState(state.activeSessionId, chatViews.primary?.dom?.chat);
   }
   state.activeSessionId = sessionMeta.id;
   clearBotUnread(sessionMeta.id);

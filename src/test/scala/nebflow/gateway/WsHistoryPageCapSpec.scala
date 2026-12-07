@@ -190,3 +190,96 @@ class WsHistoryPageCapSpec extends CatsEffectSuite:
     assertEquals(finalOffset, 12)
     val totalBytes = compactedJson.asJson.noSpaces.getBytes(UTF_8).length
     assert(totalBytes < PortalMaxWsBytes, s"expected <4MiB, got $totalBytes")
+
+  test("large 8.2MB .ui.json warm history cache hits in <20ms, supports knownFingerprint unchanged fast-path, and invalidates on append"):
+    val savedRoot = PathUtil.dataRoot
+    val tmpDir = Files.createTempDirectory("nb-history-cache-perf")
+    PathUtil.setDataRoot(os.Path(tmpDir, os.pwd))
+    val hugeDiff = "d" * (8 * 1024 * 1024 + 200 * 1024)
+    val fc = Json.obj(
+      "nodeId" -> "delegate-pscube".asJson,
+      "generatedAt" -> 1796634750110L.asJson,
+      "files" -> Json.arr(
+        Json.obj(
+          "path" -> "01_data/orbit.txt".asJson,
+          "changeType" -> "added".asJson,
+          "added" -> 1500.asJson,
+          "removed" -> 0.asJson,
+          "diffText" -> hugeDiff.asJson
+        )
+      )
+    )
+    val bigUser = UiMessage.User("run sim", timestamp = 1796634750110L, injected = true, fileChanges = Some(fc))
+    val tailMsgs = (1 to 49).toList.map(i => UiMessage.Ai(text = s"reply-$i", timestamp = 1796634750110L + i))
+    val allMsgs = bigUser :: tailMsgs
+    val root = os.Path(tmpDir, os.pwd)
+    val sid = "bot-sess-pscube-perf"
+    // Write 8.2MB+ .ui.json directly to disk so we test cold-read -> warm-cache transition
+    os.makeDir.all(root / "sessions")
+    os.write.over(root / "sessions" / s"$sid.ui.json", allMsgs.asJson.noSpaces)
+    (for
+      store <- IO(new SessionStore(root / "sessions", root / "tasks"))
+      // Cold fetch (populates SessionStore uiCacheState + WsSessionChatHandlers wsHistoryPageCache)
+      coldFrame <- WsSessionChatHandlers.fetchHistoryPageFrame(
+        store, sid, limit = 50, beforeIndex = None, effectiveMaxBytes = 2 * 1024 * 1024, knownFingerprint = None
+      )
+      fp = coldFrame.hcursor.downField("pageFingerprint").focus.get
+      _ = assertEquals(coldFrame.hcursor.get[Int]("total").toOption, Some(50))
+      _ = assertEquals(coldFrame.hcursor.downField("messages").values.map(_.size), Some(50))
+
+      // Warm fetch (without knownFingerprint) must hit cache in < 20ms
+      t0 = System.nanoTime()
+      warmFrame <- WsSessionChatHandlers.fetchHistoryPageFrame(
+        store, sid, limit = 50, beforeIndex = None, effectiveMaxBytes = 2 * 1024 * 1024, knownFingerprint = None
+      )
+      warmMs = (System.nanoTime() - t0) / 1e6
+      _ = assert(warmMs < 20.0, s"expected warm cache hit <20ms, got ${warmMs}ms")
+      _ = assertEquals(warmFrame.hcursor.downField("pageFingerprint").focus, Some(fp))
+
+      // Warm fetch WITH matching knownFingerprint returns tiny unchanged=true frame in < 20ms
+      t1 = System.nanoTime()
+      unchangedFrame <- WsSessionChatHandlers.fetchHistoryPageFrame(
+        store, sid, limit = 50, beforeIndex = None, effectiveMaxBytes = 2 * 1024 * 1024, knownFingerprint = Some(fp)
+      )
+      unchangedMs = (System.nanoTime() - t1) / 1e6
+      _ = assert(unchangedMs < 20.0, s"expected unchanged fast-path <20ms, got ${unchangedMs}ms")
+      _ = assertEquals(unchangedFrame.hcursor.get[Boolean]("unchanged").toOption, Some(true))
+      _ = assert(unchangedFrame.hcursor.downField("messages").focus.isEmpty)
+
+      // Incremental append invalidates cache revision; old knownFingerprint must return full updated page
+      _ <- store.appendUiMessages(sid, List(UiMessage.Ai("new-turn", timestamp = 1796634759999L)))
+      afterAppend <- WsSessionChatHandlers.fetchHistoryPageFrame(
+        store, sid, limit = 50, beforeIndex = None, effectiveMaxBytes = 2 * 1024 * 1024, knownFingerprint = Some(fp)
+      )
+      _ = assert(afterAppend.hcursor.get[Boolean]("unchanged").toOption.isEmpty)
+      _ = assertEquals(afterAppend.hcursor.get[Int]("total").toOption, Some(51))
+    yield ()).guarantee(IO.blocking {
+      PathUtil.setDataRoot(savedRoot)
+      os.remove.all(os.Path(tmpDir, os.pwd))
+    })
+
+  test("concurrent cold-read getHistoryPage shares singleflight load cleanly"):
+    val savedRoot = PathUtil.dataRoot
+    val tmpDir = Files.createTempDirectory("nb-history-singleflight")
+    PathUtil.setDataRoot(os.Path(tmpDir, os.pwd))
+    val root = os.Path(tmpDir, os.pwd)
+    val sid = "cold-singleflight"
+    val msgs: List[UiMessage] = (1 to 30).toList.map(i => UiMessage.Ai(text = s"msg-$i", timestamp = 1000L + i))
+    os.makeDir.all(root / "sessions")
+    os.write.over(root / "sessions" / s"$sid.ui.json", msgs.asJson.noSpaces)
+    import cats.syntax.parallel.*
+    (for
+      store <- IO(new SessionStore(root / "sessions", root / "tasks"))
+      pages <- (1 to 8).toList.parTraverse(_ => store.getHistoryPage(sid, limit = 50, beforeIndex = None))
+      _ = pages.foreach { case (p, total, offset, hasMore) =>
+        assertEquals(total, 30)
+        assertEquals(offset, 0)
+        assertEquals(hasMore, false)
+        assertEquals(p.size, 30)
+      }
+      rev <- store.uiCacheRevision(sid)
+      _ = assert(rev >= 1L)
+    yield ()).guarantee(IO.blocking {
+      PathUtil.setDataRoot(savedRoot)
+      os.remove.all(os.Path(tmpDir, os.pwd))
+    })

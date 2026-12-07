@@ -1926,6 +1926,151 @@ private[gateway] object WsSessionChatHandlers:
 
   end handleGetHeldReceipts
 
+  private final case class CachedWsHistoryPage(
+    storeRef: java.lang.ref.WeakReference[SessionStore],
+    revision: Long,
+    total: Int,
+    offset: Int,
+    hasMore: Boolean,
+    fingerprint: Json,
+    frameJson: Json
+  )
+
+  private val MaxCachedWsHistoryPages = 64
+
+  // Bounded LRU cache for compacted initial/tail historyPage frames.
+  // Invalidated automatically when SessionStore.uiCacheRevision(sessionId) advances.
+  private val wsHistoryPageCache: java.util.Map[(Int, String, Int, Int), CachedWsHistoryPage] =
+    java.util.Collections.synchronizedMap(
+      new java.util.LinkedHashMap[(Int, String, Int, Int), CachedWsHistoryPage](MaxCachedWsHistoryPages + 1, 0.75f, true):
+        override def removeEldestEntry(
+          eldest: java.util.Map.Entry[(Int, String, Int, Int), CachedWsHistoryPage]
+        ): Boolean = size() > MaxCachedWsHistoryPages
+    )
+
+  private def unchangedHistoryFrame(
+    sessionId: String,
+    total: Int,
+    offset: Int,
+    hasMore: Boolean,
+    fingerprint: Json
+  ): Json =
+    Json.obj(
+      "type" -> "historyPage".asJson,
+      "sessionId" -> sessionId.asJson,
+      "unchanged" -> true.asJson,
+      "total" -> total.asJson,
+      "offset" -> offset.asJson,
+      "hasMore" -> hasMore.asJson,
+      "pageFingerprint" -> fingerprint
+    )
+
+  private[gateway] def fetchHistoryPageFrame(
+    store: SessionStore,
+    sessionId: String,
+    limit: Int,
+    beforeIndex: Option[Int],
+    effectiveMaxBytes: Int,
+    knownFingerprint: Option[Json]
+  ): IO[Json] =
+    val cacheKey = (System.identityHashCode(store), sessionId, limit, effectiveMaxBytes)
+    if beforeIndex.isEmpty then
+      store.uiCacheRevision(sessionId).flatMap { rev =>
+        val cachedOpt =
+          if rev > 0L then
+            Option(wsHistoryPageCache.get(cacheKey)).filter { c =>
+              c.revision == rev && (c.storeRef.get eq store)
+            }
+          else None
+        cachedOpt match
+          case Some(cached) =>
+            val outFrame =
+              if knownFingerprint.contains(cached.fingerprint) then
+                unchangedHistoryFrame(sessionId, cached.total, cached.offset, cached.hasMore, cached.fingerprint)
+              else cached.frameJson
+            IO.pure(outFrame)
+          case None =>
+            store
+              .getHistoryPage(sessionId, limit, None, Some(effectiveMaxBytes))
+              .attempt
+              .flatMap {
+                case Right((msgs, total, offset, _)) =>
+                  val (msgsJson, keptMsgs, finalOffset) = compactHistoryMessagesForWs(msgs, offset)
+                  val finalHasMore = finalOffset > 0
+                  val fp = HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
+                  val frameJson = io.circe.Json.obj(
+                    "type" -> "historyPage".asJson,
+                    "sessionId" -> sessionId.asJson,
+                    "messages" -> msgsJson.asJson,
+                    "total" -> total.asJson,
+                    "offset" -> finalOffset.asJson,
+                    "hasMore" -> finalHasMore.asJson,
+                    // M2 缓存语义小刀（v2 §3.1 ① · 历史页行）：页指纹（append-only 历史
+                    // 的对账键；语义与「候作者裁」边界见 HistoryPageFingerprint 头注）。
+                    "pageFingerprint" -> fp
+                  )
+                  store.uiCacheRevision(sessionId).map { newRev =>
+                    if newRev > 0L then
+                      wsHistoryPageCache.put(
+                        cacheKey,
+                        CachedWsHistoryPage(
+                          new java.lang.ref.WeakReference(store),
+                          newRev,
+                          total,
+                          finalOffset,
+                          finalHasMore,
+                          fp,
+                          frameJson
+                        )
+                      )
+                    if knownFingerprint.contains(fp) then
+                      unchangedHistoryFrame(sessionId, total, finalOffset, finalHasMore, fp)
+                    else frameJson
+                  }
+                case Left(_) =>
+                  // Send empty historyPage so the frontend doesn't get stuck
+                  IO.pure(
+                    io.circe.Json.obj(
+                      "type" -> "historyPage".asJson,
+                      "sessionId" -> sessionId.asJson,
+                      "messages" -> List.empty[io.circe.Json].asJson,
+                      "total" -> 0.asJson,
+                      "offset" -> 0.asJson,
+                      "hasMore" -> false.asJson,
+                      "pageFingerprint" -> HistoryPageFingerprint.of(List.empty, 0L, 0L)
+                    )
+                  )
+              }
+      }
+    else
+      store
+        .getHistoryPage(sessionId, limit, beforeIndex, Some(effectiveMaxBytes))
+        .attempt
+        .map {
+          case Right((msgs, total, offset, _)) =>
+            val (msgsJson, keptMsgs, finalOffset) = compactHistoryMessagesForWs(msgs, offset)
+            val finalHasMore = finalOffset > 0
+            io.circe.Json.obj(
+              "type" -> "historyPage".asJson,
+              "sessionId" -> sessionId.asJson,
+              "messages" -> msgsJson.asJson,
+              "total" -> total.asJson,
+              "offset" -> finalOffset.asJson,
+              "hasMore" -> finalHasMore.asJson,
+              "pageFingerprint" -> HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
+            )
+          case Left(_) =>
+            io.circe.Json.obj(
+              "type" -> "historyPage".asJson,
+              "sessionId" -> sessionId.asJson,
+              "messages" -> List.empty[io.circe.Json].asJson,
+              "total" -> 0.asJson,
+              "offset" -> 0.asJson,
+              "hasMore" -> false.asJson,
+              "pageFingerprint" -> HistoryPageFingerprint.of(List.empty, 0L, 0L)
+            )
+        }
+
   private def handleGetHistory(
     ctx: WsDispatchCtx,
     text: String,
@@ -1940,42 +2085,17 @@ private[gateway] object WsSessionChatHandlers:
     val limit = clampHistoryLimit(json.hcursor.downField("limit").as[Int].toOption)
     val beforeIndex = json.hcursor.downField("beforeIndex").as[Option[Int]].getOrElse(None)
     val maxBytes = json.hcursor.downField("maxBytes").as[Option[Int]].getOrElse(None).filter(_ > 0)
-    val effectiveMaxBytes = Some(maxBytes.map(m => math.min(m, DefaultHistoryMaxBytes)).getOrElse(DefaultHistoryMaxBytes))
+    val effectiveMaxBytes = maxBytes.map(m => math.min(m, DefaultHistoryMaxBytes)).getOrElse(DefaultHistoryMaxBytes)
+    val knownFingerprint = json.hcursor.downField("knownFingerprint").focus.filter(!_.isNull)
     if sessionId.nonEmpty then
-      (sharedResources.sessionStore
-        .getHistoryPage(sessionId, limit, beforeIndex, effectiveMaxBytes)
-        .attempt
-        .flatMap {
-          case Right((msgs, total, offset, _)) =>
-            val (msgsJson, keptMsgs, finalOffset) = compactHistoryMessagesForWs(msgs, offset)
-            val finalHasMore = finalOffset > 0
-            wsSend(
-              io.circe.Json.obj(
-                "type" -> "historyPage".asJson,
-                "sessionId" -> sessionId.asJson,
-                "messages" -> msgsJson.asJson,
-                "total" -> total.asJson,
-                "offset" -> finalOffset.asJson,
-                "hasMore" -> finalHasMore.asJson,
-                // M2 缓存语义小刀（v2 §3.1 ① · 历史页行）：页指纹（append-only 历史
-                // 的对账键；语义与「候作者裁」边界见 HistoryPageFingerprint 头注）。
-                "pageFingerprint" -> HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
-              )
-            )
-          case Left(_) =>
-            // Send empty historyPage so the frontend doesn't get stuck
-            wsSend(
-              io.circe.Json.obj(
-                "type" -> "historyPage".asJson,
-                "sessionId" -> sessionId.asJson,
-                "messages" -> List.empty[io.circe.Json].asJson,
-                "total" -> 0.asJson,
-                "offset" -> 0.asJson,
-                "hasMore" -> false.asJson,
-                "pageFingerprint" -> HistoryPageFingerprint.of(List.empty, 0L, 0L)
-              )
-            )
-        })
+      fetchHistoryPageFrame(
+        sharedResources.sessionStore,
+        sessionId,
+        limit,
+        beforeIndex,
+        effectiveMaxBytes,
+        knownFingerprint
+      ).flatMap(wsSend)
         // 刷新存活 (2026-09-03): after the initial history page of a
         // session (re)subscribe — browser refresh, WS reconnect
         // (frontend onReconnect re-fetches history) or session switch —
