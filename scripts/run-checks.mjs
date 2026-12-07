@@ -508,6 +508,10 @@ export const CHECKS = [
     ['provider-models', 'check-provider-modellist'],
     ['local-coupling', 'check-local-coupling'], ['tag-format', 'check-tag-format'],
     ['evidence-manifests', 'check-evidence-manifests'], ['scala-layers', 'check-scala-layers'],
+    // Scala PascalCase 工具命名门禁（2026-12-07 作者裁定）：内置工具、Ask/GitViz 工具与自研 MCP 工具
+    // 必须使用 PascalCase（^[A-Z][A-Za-z0-9]*$），禁止新增 snake_case / kebab-case；
+    // 历史遗留非 PascalCase 冻结在 scripts/tool-naming-exemptions.json（只减不增）。
+    ['tool-naming', 'check-tool-naming'],
     ['dispatcher-seal', 'check-dispatcher-seal'],
     // dispatcher 重设计 P0「抽件」外壳闸（2026-11-19）：只断言子会话原语的
     // 抽取面 + 单源（行为断言在 Scala 行为闸 SubagentPrimitiveSpec.scala）。
