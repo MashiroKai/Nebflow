@@ -5,6 +5,7 @@
 import { t } from './i18n.js';
 import { nfIconEl } from './iconButtons.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode } from './botMode.js';
+import { authHeaders } from './flowHelpers.js';
 import { getBotSessionUnreadCount, totalBotUnreadCount } from './botUnread.js';
 import { fmBubbleRowClass } from './chatUi.js';
 import { bindComposerDrop } from './input/pasteDrop.js';
@@ -632,7 +633,11 @@ async function refreshSessionPreviews() {
   if (previewSyncInFlight) return previewSyncInFlight;
   previewSyncInFlight = (async () => {
     try {
-      const resp = await fetch('/api/sessions');
+      const resp = await fetch('/api/sessions', {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: authHeaders(),
+      });
       if (!resp.ok) return;
       const data = await resp.json();
       if (Array.isArray(data.sessions)) {
@@ -875,7 +880,11 @@ function getBotAndTempSessions() {
       if (typeof renderList === 'function') renderList();
     });
   }
-  if (getCachedBots().length === 0) void ensureBotsLoaded();
+  if (getCachedBots().length === 0) {
+    void ensureBotsLoaded().catch((err) => {
+      console.warn('[messages] ensureBotsLoaded failed:', err);
+    });
+  }
   const map = new Map();
   if (Array.isArray(state.sessions)) {
     for (const s of state.sessions) {

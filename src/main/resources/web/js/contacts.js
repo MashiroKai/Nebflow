@@ -24,7 +24,7 @@ import { showPopupMenu } from './contextMenu.js';
 // 谓词单开在 `descSearch.js`（零依赖叶子）—— 三个过滤面共用一份，禁各写一套 includes。
 import { openFriendProfile } from './profileFace.js';
 import { descMatches } from './descSearch.js';
-import { deleteBot, renderBotAvatarNode, openBotSession, openBotProfileModal, openCreateBotModal, setCachedBots, seedBotsFromCache, ensureBotsLoaded } from './botMode.js';
+import { deleteBot, renderBotAvatarNode, openBotSession, openBotProfileModal, openCreateBotModal, setCachedBots, seedBotsFromCache, ensureBotsLoaded, getCachedBots } from './botMode.js';
 
 // ⑥ 信任好友封存（作者裁定 2026-09-12）：静态常量，非配置读取、不过 latch。
 // bot 段发布隐藏（bot-release-hide 批，作者 2026-12-03 13:01）：配置通道开关，缺省封存。
@@ -325,7 +325,7 @@ async function refreshBots({ force = false } = {}) {
     render();
     emit(window, EVENTS.BOT_CACHE_UPDATED);
   } catch (err) {
-    console.debug('[contacts] refreshBots failed:', err);
+    console.warn('[contacts] refreshBots failed:', err);
   }
 }
 
@@ -1443,6 +1443,7 @@ export function initContacts() {
           console.debug('[contacts] panel activated while relation-state refresh had failed — re-fetching');
         }
         refresh();
+        if (botEnabled() && botsCache.length === 0) void refreshBots();
       }
     }).observe(panel, { attributes: true, attributeFilter: ['class'] });
   }
@@ -1498,6 +1499,14 @@ export function initContacts() {
   });
 
   window.addEventListener('bot-list-changed', () => { if (botEnabled()) void refreshBots({ force: true }); });
+  window.addEventListener(EVENTS.BOT_CACHE_UPDATED, () => {
+    if (!botEnabled()) return;
+    const next = getCachedBots();
+    if (next !== botsCache) {
+      botsCache = next;
+      render();
+    }
+  });
   window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => { void refreshBots({ force: true }); render(); });
   window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => { botsCache = []; setCachedBots([]); render(); });
 
