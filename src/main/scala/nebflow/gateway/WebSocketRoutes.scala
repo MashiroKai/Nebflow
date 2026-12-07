@@ -2843,6 +2843,53 @@ class WebSocketRoutes(
                           val name = att.hcursor.downField("name").as[String].getOrElse("")
                           val hash = att.hcursor.downField("hash").as[String].getOrElse("")
                           val fileSize = att.hcursor.downField("size").as[Long].getOrElse(0L)
+                          val uploadPath = att.hcursor
+                            .downField("path")
+                            .as[String]
+                            .orElse(att.hcursor.downField("uploadPath").as[String])
+                            .getOrElse("")
+                            .trim
+                          val resolvedUploadIO: IO[Option[java.nio.file.Path]] =
+                            if uploadPath.nonEmpty && data.isEmpty then
+                              IO.blocking {
+                                val candidate = java.nio.file.Paths.get(uploadPath)
+                                if !java.nio.file.Files.isDirectory(uploadRoot) ||
+                                  java.nio.file.Files.isSymbolicLink(candidate) ||
+                                  !java.nio.file.Files.isRegularFile(candidate)
+                                then None
+                                else
+                                  val realRoot = uploadRoot.toRealPath()
+                                  val realTarget = candidate.toRealPath()
+                                  if realTarget.getParent == realRoot && realTarget.startsWith(realRoot) then
+                                    Some(realTarget)
+                                  else None
+                              }.handleError(_ => None).flatMap {
+                                case Some(realTarget) =>
+                                  (ownerAccess, attachmentScope) match
+                                    case (Some(access), Some(sid)) =>
+                                      access.ownsResource("attachment", s"$sid/${realTarget.getFileName.toString}").map {
+                                        case true  => Some(realTarget)
+                                        case false => None
+                                      }
+                                    case _ => IO.pure(Some(realTarget))
+                                case None => IO.pure(None)
+                              }
+                            else IO.pure(None)
+
+                          resolvedUploadIO.flatMap {
+                            case Some(preUploaded) =>
+                              IO.blocking {
+                                savedPaths(attIdx) = preUploaded.toString
+                                if mimeType.startsWith("image/") then
+                                  val size = java.nio.file.Files.size(preUploaded)
+                                  if size > 0 && size <= 20L * 1024 * 1024 then
+                                    val b64 = java.util.Base64.getEncoder.encodeToString(java.nio.file.Files.readAllBytes(preUploaded))
+                                    blocks += ContentBlock.Image(b64, mimeType)
+                                  blocks += ContentBlock.Text(s"[用户附加图片: $preUploaded]")
+                                else
+                                  blocks += ContentBlock.Text(s"[用户附加文件: $preUploaded]")
+                              } *> logger.info(s"Resolved pre-uploaded attachment '$name' at $preUploaded")
+                            case None => {
                           if mimeType.startsWith("image/") && data.nonEmpty then
                             val ext =
                               if mimeType.contains("png") then "png"
@@ -2950,6 +2997,8 @@ class WebSocketRoutes(
                                 }
                             end match
                           end if
+                            }
+                          }
                         }
 
                         // IO.defer：本块**必须**在 attachmentWrites 跑完之后才求值。

@@ -6,6 +6,7 @@ import io.circe.{Json, parser}
 
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.{Files, Path, StandardCopyOption}
+import java.util.concurrent.ConcurrentHashMap
 
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
@@ -114,5 +115,8 @@ end OwnerStore
 
 object OwnerStore:
   private val Version = 1
-  def at(file: Path): OwnerStore = new OwnerStore(file.toAbsolutePath.normalize())
+  private val instances = new ConcurrentHashMap[Path, OwnerStore]()
+  def at(file: Path): OwnerStore =
+    val normalized = file.toAbsolutePath.normalize()
+    instances.computeIfAbsent(normalized, p => new OwnerStore(p))
   def forDataRoot(dataRoot: Path): OwnerStore = at(dataRoot.resolve("gateway-owners.json"))
