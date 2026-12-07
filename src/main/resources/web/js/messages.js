@@ -5,6 +5,7 @@
 import { t } from './i18n.js';
 import { nfIconEl } from './iconButtons.js';
 import { getCachedBots, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode } from './botMode.js';
+import { getBotSessionUnreadCount, totalBotUnreadCount } from './botUnread.js';
 import { fmBubbleRowClass } from './chatUi.js';
 import { bindComposerDrop } from './input/pasteDrop.js';
 // 消息条目统一批 2026-11-18：气泡节点 / 附件区 / footer 基座 / 叠卡 footer 分态
@@ -530,10 +531,11 @@ function groupEventText(ev) {
 function totalUnread() {
   // 三点入口批（2026-11-05）：消息免打扰的会话**不计入**未读读数（作者令的
   // 「消息免打扰」在本产品里唯一可观测语义 = 不打扰：列表行徽标与侧栏角标）。
-  return conversations.reduce((s, c) => {
+  const convSum = conversations.reduce((s, c) => {
     if (convMuted(c)) return s;
     return s + Math.max(0, Math.floor(Number(c && c.unreadCount) || 0));
   }, 0);
+  return convSum + totalBotUnreadCount();
 }
 
 // ── 会话级本地偏好（三点入口批 2026-11-05；真源 = 好友行的 muted/pinned）──
@@ -753,7 +755,7 @@ function getBotAndTempSessions() {
   const map = new Map();
   if (Array.isArray(state.sessions)) {
     for (const s of state.sessions) {
-      if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && (s.lastMessageAt || s.lastPreview)) {
+      if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && (s.lastMessageAt || s.lastPreview || getBotSessionUnreadCount(s.id) > 0)) {
         map.set(s.id, s);
       }
     }
@@ -794,7 +796,15 @@ function botSessionRow(s) {
   const ts = s.lastMessageAt || s.updatedAt || s.createdAt;
   if (ts) top.appendChild(el('span', 'fm-conv-time bot-conv-time', fmtTime(ts)));
   main.appendChild(top);
-  main.appendChild(el('div', 'bot-conv-sub', normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'))));
+  const bottom = el('div', 'fm-conv-bottom bot-conv-bottom');
+  bottom.appendChild(el('div', 'bot-conv-sub', normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'))));
+  const unread = getBotSessionUnreadCount(s.id);
+  if (unread > 0) {
+    const b = el('span', 'fm-row-badge', unread > 99 ? '99+' : String(unread));
+    b.setAttribute('aria-label', t('messages.ariaUnread', { n: unread }));
+    bottom.appendChild(b);
+  }
+  main.appendChild(bottom);
 
   const open = () => openSessionInMainWindow(s);
   row.addEventListener('click', open);
@@ -6525,6 +6535,10 @@ export function initMessages() {
   onMessage('agentDone', () => { void refreshSessionPreviews(); });
   void refreshSessionPreviews();
   window.addEventListener('bot-cache-updated', () => renderList());
+  window.addEventListener(EVENTS.BOT_UNREAD_CHANGED, () => {
+    updateBadge();
+    renderList();
+  });
   window.addEventListener('bot-temp-session-created', () => renderList());
   window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => renderList());
   window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => renderList());

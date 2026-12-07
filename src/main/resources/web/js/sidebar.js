@@ -4,6 +4,7 @@ import state, { getLsSessionsKey, getLsDraftsKey, uiBridge } from './state.js';
 import { brand } from './brand.js';
 import { key } from './branding.js';
 import { deviceScopedKey } from './deviceScope.js';
+import { clearBotUnread } from './botUnread.js';
 
 /** 消息展示两开关的**缺省 = 关**读取口（作者令 2026-11-26 18:40 网页控制台，逐字：
  *  「消息展示的事件注入消息和过程性文本要默认关闭」）。
@@ -204,6 +205,7 @@ export function switchToSession(sessionId) {
   if (sessionId === state.activeSessionId) {
     state.unreadSessions.delete(sessionId);
     state.markedUnreadSessions.delete(sessionId);
+    clearBotUnread(sessionId);
     persistUnread();
     persistMarkedUnread();
     updateSessionStatus(sessionId);
@@ -238,6 +240,7 @@ export function switchToSession(sessionId) {
   // Clear unread for the newly active session
   state.unreadSessions.delete(sessionId);
   state.markedUnreadSessions.delete(sessionId);
+  clearBotUnread(sessionId);
   persistUnread();
   persistMarkedUnread();
   updateSessionStatus(sessionId);

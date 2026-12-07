@@ -94,7 +94,7 @@ function renderNotifications() {
     // 真图标（红 = 图标载体 token），skill/reminder 首字母方块照旧；正文行不动。
     const iconHtml = n.type === 'conn'
       ? statusIcon('wifi-off', 13, 'st-err')
-      : (n.type === 'skill' ? 'S' : (n.type === 'reminder' ? 'R' : 'N'));
+      : (n.type === 'skill' ? 'S' : (n.type === 'reminder' ? 'R' : (n.type === 'bot-msg' ? 'B' : 'N')));
     const escapedText = escapeHtml(n.text);
     html += `
       <div class="notif-item" data-id="${escapeHtml(n.id)}">
