@@ -390,8 +390,37 @@ function openToolMenu(button) {
   closeToolMenu = openDropdownMenu(button, menu);
 }
 
-// 会话档（convScope）恒单会话 ⇒ 无分组形态（与 scope=current 同视）。
-const isGrouped = () => !convScope && (selectById('search-scope')?.value || 'current') === 'all';
+/** Resolve active session's isolation kind (Bot / Temp) and real display name. */
+function activeSessionMeta() {
+  const sid = state.activeSessionId || '';
+  const sess = (state.sessions || []).find(s => s.id === sid) || null;
+  const bot = (state.bots || []).find(b => b.sessionId === sid || (sess?.botId && b.id === sess.botId)) || null;
+  const isBot = sess?.sessionKind === 'bot' || sid.startsWith('bot-sess-') || !!bot;
+  const isTemp = sess?.sessionKind === 'temp';
+  const isIsolated = isBot || isTemp;
+  const rawName = isBot
+    ? (bot?.name || sess?.name || '')
+    : (sess?.name || '');
+  const displayName = rawName.trim() || (isIsolated ? t('search.scopeCurrent') : t('search.scopeMain'));
+  return { sid, sess, bot, isBot, isTemp, isIsolated, displayName };
+}
+
+function effectiveScope() {
+  if (convScope || activeSessionMeta().isIsolated) return 'current';
+  return selectById('search-scope')?.value || 'current';
+}
+
+function syncIsolatedScopeAttr(isolated) {
+  for (const id of ['search-overlay', 'search-modal']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    if (isolated) el.dataset.isolatedScope = '1';
+    else delete el.dataset.isolatedScope;
+  }
+}
+
+// 会话档（convScope）或 Bot/临时会话恒单会话 ⇒ 无分组形态（与 scope=current 同视）。
+const isGrouped = () => !convScope && !activeSessionMeta().isIsolated && (selectById('search-scope')?.value || 'current') === 'all';
 
 // ── Init ───────────────────────────────────────────────────
 export function initChatSearch() {
@@ -472,6 +501,12 @@ export function initChatSearch() {
   document.getElementById('search-keyword')?.addEventListener('input', scheduleSearch);
   // ⑤ 元素级组字登记：模态键盘契约（capture 阶段）读同一个谓词。
   bindImeGuard(document.getElementById('search-keyword'));
+  window.addEventListener('nebflow-session-change', () => {
+    cachedSessionList = null;
+    cachedSessionListAt = 0;
+    searchPageMemCache.clear();
+    searchEtagCache.clear();
+  });
   for (const id of ['search-scope', 'search-agent', 'search-tool']) {
     document.getElementById(id)?.addEventListener('change', scheduleSearch);
   }
@@ -625,11 +660,12 @@ export function openSearchModal(scope = null) {
   const eff = scope || pendingConvScope || null; // 手机页面化入口的暂存消费（见上）
   pendingConvScope = null;
   setConvScope(eff || null); // 3(b)：会话档先落位（resetSearchState 不清它）
+  const isolated = !eff && activeSessionMeta().isIsolated;
+  syncIsolatedScopeAttr(isolated);
   // 手机层两件归位（v3.6 裁定② 恒主会话 + search-page-density 批 作者令② 同行化）。
-  // 落点从 mobile/searchFace.js 收回**属主**：那座 DOM 是本模块建的，R2
-  // cross-face-dom 不许 mobile 面直查它 ⇒ 「什么时候归位」也归这里（开面板 /
-  // 语言切换 / 收编重挂三处同一个幂等调用）。
-  if (isMobileLayer()) { pinScopeToCurrent(); seatSelectFilesInline(); }
+  // Bot/临时会话在桌面端也严格锁定当前会话（隔离）。
+  if (isMobileLayer() || isolated) pinScopeToCurrent();
+  if (isMobileLayer()) seatSelectFilesInline();
   resetSearchState();   // Spotlight mode: every open is a fresh session
   renderStaticLabels();
   syncTabsUI();
@@ -652,6 +688,8 @@ export function closeSearchModal() {
   cachedSessionList = null;
   cachedSessionListAt = 0;
   searchPageMemCache.clear();
+  searchEtagCache.clear();
+  syncIsolatedScopeAttr(false);
   if (calOpen) closeCalendar(false);
   sentinelObserver?.disconnect();
   sentinelEl = null;
@@ -704,10 +742,11 @@ function resetSearchState() {
 
 /** Fill labels/placeholders that depend on the current locale. */
 function renderStaticLabels() {
+  const defaultScope = (isMobileLayer() || (!convScope && activeSessionMeta().isIsolated)) ? 'current' : 'all';
   setFilterOptions('search-scope', [
     { value: 'current', label: t('search.scopeCurrent') },
     { value: 'all', label: t('search.scopeAll') }
-  ], isMobileLayer() ? 'current' : 'all');
+  ], defaultScope);
   setToolOptions([{ value: '', label: t('search.allTypes') }]);
   setFilterOptions('search-agent', [{ value: '', label: t('search.allAgents') }]);
   for (const tab of CONTENT_TABS) {
@@ -908,7 +947,10 @@ function positionCalendar(pop, tab) {
 function earliestMessageYear() {
   let min = Infinity;
   for (const s of streamSessions) {
-    for (const m of s.all) {
+    for (const m of (s.all || [])) {
+      if (m.ts > 0) min = Math.min(min, new Date(m.ts).getFullYear());
+    }
+    for (const m of (s.view || [])) {
       if (m.ts > 0) min = Math.min(min, new Date(m.ts).getFullYear());
     }
   }
@@ -1545,7 +1587,7 @@ function matchesSource(m) {
 
 /** chips 在场判据（= 来源筛选可用判据）。 */
 function sourceChipsVisible() {
-  return isMobileLayer() || MEDIA_TABS.includes(currentTab);
+  return isMobileLayer() || MEDIA_TABS.includes(currentTab) || (!convScope && activeSessionMeta().isIsolated);
 }
 
 /** 来源筛选正在改变结果集（chips 在场且选了具体档）。 */
@@ -1613,7 +1655,7 @@ async function runStream() {
   const ac = new AbortController();
   searchAbort = ac;
 
-  const scope = selectById('search-scope')?.value || 'current';
+  const scope = effectiveScope();
   const agentSel = selectById('search-agent')?.value || '';
   const statusEl = document.getElementById('search-status');
   const resultsEl = document.getElementById('search-results');
@@ -1649,8 +1691,8 @@ async function runStream() {
         lastTotal = 0;
         return;
       }
-      const local = (state.sessions || []).find(s => s.id === sid);
-      sessions = [{ id: sid, name: local?.name || sid }];
+      const meta = activeSessionMeta();
+      sessions = [{ id: sid, name: meta.displayName }];
     } else {
       sessions = await fetchSessionList(ac.signal);
       if (mySeq === searchSeq) populateAgentFilter(sessions, agentSel);
@@ -1863,9 +1905,9 @@ async function runSearchIndex(kw, scope, agentSel, ac, mySeq, statusEl, resultsE
         lastTotal = 0;
         return true;
       }
-      const local = (state.sessions || []).find(s => s.id === sid);
-      sessions = [{ id: sid, name: local?.name || sid }];
-      sessionNameById = new Map([[sid, local?.name || sid]]);
+      const meta = activeSessionMeta();
+      sessions = [{ id: sid, name: meta.displayName }];
+      sessionNameById = new Map([[sid, meta.displayName]]);
     } else {
       sessions = await fetchSessionList(ac.signal);
       if (mySeq === searchSeq) populateAgentFilter(sessions, agentSel);
@@ -2258,7 +2300,7 @@ async function runSearch() {
   searchAbort = ac;
 
   const kw = (inputById('search-keyword')?.value || '').trim();
-  const scope = selectById('search-scope')?.value || 'current';
+  const scope = effectiveScope();
   const agentSel = selectById('search-agent')?.value || '';
   const statusEl = document.getElementById('search-status');
   const resultsEl = document.getElementById('search-results');
@@ -2305,8 +2347,8 @@ async function runSearch() {
         lastTotal = 0;
         return;
       }
-      const local = (state.sessions || []).find(s => s.id === sid);
-      sessions = [{ id: sid, name: local?.name || sid }];
+      const meta = activeSessionMeta();
+      sessions = [{ id: sid, name: meta.displayName }];
     } else {
       sessions = await fetchSessionList(ac.signal);
       if (mySeq === searchSeq) populateAgentFilter(sessions, agentSel);
@@ -2620,11 +2662,15 @@ function updateStatus() {
 
 /** Status line: 已加载/总数（检索全覆盖批——不再有「仅显示前 N 条」的截断尾注）。 */
 function statusSummary() {
-  // 3(b) 会话档：前缀 = 会话名（scope 隔离可见化——「只搜当前会话」要读得出来）。
-  // 手机层 P2 计数行（v3.6 作者裁定②）全局档仍带「主会话」前缀；桌面全局档零改动。
+  // 3(b) 会话档：前缀 = 会话名（scope 隔离可见化）；
+  // Bot/临时会话或 current 档：前缀 = 当前会话真实名称（绝不硬编码「主会话」）；
+  // 手机层全局档仍带「主会话」前缀；桌面全局档零改动。
+  const meta = activeSessionMeta();
   const prefix = convScope
     ? convScope.name
-    : (document.body.classList.contains('mobile-layer') ? t('search.scopeMain') : '');
+    : (meta.isIsolated || effectiveScope() === 'current'
+        ? meta.displayName
+        : (isMobileLayer() ? t('search.scopeMain') : ''));
   const pager = streamMode === 'search' ? searchPager : null;
   // 来源筛选生效 ⇒ 读数 = 屏上可见条目（2026-11-21 批：筛选后的计数必须与所见
   // 一致，不报未过滤的 pager.total）；未筛选 ⇒ 既有分页口径逐值不变。
@@ -2976,6 +3022,10 @@ function rerenderForSource() {
   if (MEDIA_TABS.includes(currentTab)) {
     clearResults(resultsEl);
     renderMediaGrid(resultsEl, statusEl);
+    return;
+  }
+  if (streamSessions.every(s => !s.all || s.all.length === 0)) {
+    triggerSearch();
     return;
   }
   for (const s of streamSessions) {

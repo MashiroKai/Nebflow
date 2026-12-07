@@ -150,6 +150,36 @@ export function indexMedia(messages, meta = {}) {
           });
         }
       });
+      if (typeof m.text === 'string' && (m.text.includes('http://') || m.text.includes('https://'))) {
+        const seenUrls = new Set();
+        const matches = m.text.match(/https?:\/\/[^\s<>"'\])`]+/g) || [];
+        matches.forEach((rawUrl, ui) => {
+          const url = rawUrl.replace(/[.,;:!?，。；：！？]+$/, '');
+          if (!url || seenUrls.has(url)) return;
+          seenUrls.add(url);
+          push({
+            id: `${sessionId}:${ord}:u${ui}`, sessionId, sessionName, msgOrd: ord, ts,
+            type: 'link', source,
+            name: url, ext: '', size: undefined, ref: url, thumbRef: '',
+          });
+        });
+      }
+      return;
+    }
+
+    if (m.type === 'ai' && typeof m.text === 'string' && (m.text.includes('http://') || m.text.includes('https://'))) {
+      const seenUrls = new Set();
+      const matches = m.text.match(/https?:\/\/[^\s<>"'\])`]+/g) || [];
+      matches.forEach((rawUrl, ui) => {
+        const url = rawUrl.replace(/[.,;:!?，。；：！？]+$/, '');
+        if (!url || seenUrls.has(url)) return;
+        seenUrls.add(url);
+        push({
+          id: `${sessionId}:${ord}:a${ui}`, sessionId, sessionName, msgOrd: ord, ts,
+          type: 'link', source: 'agent',
+          name: url, ext: '', size: undefined, ref: url, thumbRef: '',
+        });
+      });
       return;
     }
 

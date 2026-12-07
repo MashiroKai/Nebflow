@@ -150,4 +150,92 @@ class ChatSearchHistorySpec extends FunSuite:
     }
   }
 
+  test("Bot 与临时会话严格按 sid 隔离检索（关键词/图片/文件/链接/日期），且不串入 stand recall") {
+    withTempRoot { root =>
+      val sessions = root / "sessions"
+      val botA = "bot-sess-alpha"
+      val botB = "bot-sess-beta"
+      val tempC = "temp-uuid-gamma"
+      val tsDay1 = T0 + 10000L
+      val tsDay2 = T0 + 86400000L + 10000L
+
+      os.write(
+        sessions / s"$botA.json",
+        s"""[{"role":"user","content":"Alpha专属文本 https://alpha.example.com/a","timestamp":$tsDay1}]"""
+      )
+      os.write(
+        sessions / s"$botB.json",
+        "[" +
+          s"""{"role":"user","content":"Beta专属暗号Day1 https://beta.example.com/doc [用户附加文件: /tmp/beta-spec.pdf]","timestamp":$tsDay1},""" +
+          s"""{"role":"assistant","content":[{"type":"text","text":"Beta助手回复Day2"},{"type":"tool_use","id":"pb1","name":"Pop","input":{"filePath":"/tmp/beta-chart.png","kind":"image","title":"beta-chart.png"}}],"timestamp":$tsDay2}""" +
+          "]"
+      )
+      os.write(
+        sessions / s"$tempC.json",
+        s"""[{"role":"user","content":"Temp专属暗号 https://temp.example.com/tool [用户附加图片: /tmp/temp-shot.jpg]","timestamp":$tsDay2}]"""
+      )
+
+      val idxJson =
+        s"""{
+           |  "activeId": "$MainId",
+           |  "sessions": [
+           |    {"id":"$MainId","name":"主会话","agentName":"Nebula","createdAt":$T0,"updatedAt":${T0 + 100000L}},
+           |    {"id":"$botA","name":"Bot Alpha","agentName":"BotAlpha","sessionKind":"bot","createdAt":$T0,"updatedAt":$tsDay1},
+           |    {"id":"$botB","name":"PsCube","agentName":"PsCube","sessionKind":"bot","createdAt":$T0,"updatedAt":$tsDay2},
+           |    {"id":"$tempC","name":"可用工具介绍","sessionKind":"temp","createdAt":$T0,"updatedAt":$tsDay2}
+           |  ],
+           |  "folders": []
+           |}""".stripMargin
+      os.write.over(sessions / "_index.json", idxJson)
+
+      RecallEngine.update(root, source = "test")
+
+      // Bot B 按 sid 隔离检索：全部/关键词/图片/文件/链接/日期
+      val bAll = RecallEngine.queryChatSearch(root, q = "", kinds = List("message"), sid = Some(botB)).toOption.get
+      assertEquals(bAll.hits.map(_.sid).toSet, Set(botB))
+      assertEquals(bAll.total, 2)
+
+      val bKw = RecallEngine.queryChatSearch(root, q = "Alpha专属", kinds = List("message"), sid = Some(botB)).toOption.get
+      assertEquals(bKw.hits, Nil)
+
+      val bMedia = RecallEngine.queryChatSearch(root, q = "", kinds = List("media"), sid = Some(botB)).toOption.get
+      assertEquals(bMedia.hits.map(_.sid), List(botB))
+      assert(bMedia.hits.exists(_.snippet.contains("beta-chart.png")))
+
+      val bFiles = RecallEngine.queryChatSearch(root, q = "", kinds = List("file"), sid = Some(botB)).toOption.get
+      assertEquals(bFiles.hits.map(_.sid), List(botB))
+      assert(bFiles.hits.exists(_.snippet.contains("beta-spec.pdf")))
+
+      val bLinks = RecallEngine.queryChatSearch(root, q = "", kinds = List("link"), sid = Some(botB)).toOption.get
+      assertEquals(bLinks.hits.map(_.sid), List(botB))
+      assert(bLinks.hits.exists(_.snippet.contains("https://beta.example.com/doc")))
+
+      val bDay1 = RecallEngine.queryChatSearch(root, q = "", kinds = List("message"), sid = Some(botB), until = Some(tsDay1)).toOption.get
+      assertEquals(bDay1.hits.length, 1)
+      assertEquals(bDay1.hits.head.ts, tsDay1)
+
+      // Temp C 按 sid 隔离检索
+      val cAll = RecallEngine.queryChatSearch(root, q = "", kinds = List("message"), sid = Some(tempC)).toOption.get
+      assertEquals(cAll.hits.map(_.sid), List(tempC))
+      val cMedia = RecallEngine.queryChatSearch(root, q = "", kinds = List("media"), sid = Some(tempC)).toOption.get
+      assertEquals(cMedia.hits.map(_.sid), List(tempC))
+      val cLinks = RecallEngine.queryChatSearch(root, q = "", kinds = List("link"), sid = Some(tempC)).toOption.get
+      assert(cLinks.hits.exists(_.snippet.contains("https://temp.example.com/tool")))
+
+      // stand recall 原生检索不串 Bot / Temp
+      assertEquals(RecallEngine.search(root, "Beta专属暗号Day1"), Nil)
+      assertEquals(RecallEngine.search(root, "Temp专属暗号"), Nil)
+
+      // 按需增量同步：新消息落盘后直接 queryChatSearch(sid) 即可命中
+      val tsNew = tsDay2 + 5000L
+      os.write.over(
+        sessions / s"$tempC.json",
+        s"""[{"role":"user","content":"Temp专属暗号 https://temp.example.com/tool [用户附加图片: /tmp/temp-shot.jpg]","timestamp":$tsDay2},{"role":"assistant","content":"实时新增Temp回复","timestamp":$tsNew}]"""
+      )
+      val cLive = RecallEngine.queryChatSearch(root, q = "实时新增Temp回复", kinds = List("message"), sid = Some(tempC)).toOption.get
+      assertEquals(cLive.hits.length, 1)
+      assertEquals(cLive.hits.head.sid, tempC)
+    }
+  }
+
 end ChatSearchHistorySpec
