@@ -382,6 +382,13 @@ async function runViewport(browser, { name, width, height, scheme }) {
       && Math.abs(boot.rects.model.right - boot.rects.send.right) <= 6
       && boot.rects.model.y >= boot.rects.send.bottom - 0.5,
     { model: boot.rects?.model, send: boot.rects?.send });
+  rec(`[${tag}] P2 思考强度胶囊靠右紧挨模型胶囊（同基线、间距紧凑且不挤状态胶囊）`,
+    !!boot.rects?.think && !!boot.rects?.model && !!boot.rects?.chip
+      && (boot.rects.model.x - boot.rects.think.right) >= 0
+      && (boot.rects.model.x - boot.rects.think.right) <= 12
+      && Math.abs(boot.rects.think.y - boot.rects.model.y) <= 0.5
+      && boot.rects.think.x > boot.rects.chip.right,
+    { status: boot.rects?.chip, think: boot.rects?.think, model: boot.rects?.model, gapToModel: boot.rects?.model && boot.rects?.think ? +(boot.rects.model.x - boot.rects.think.right).toFixed(2) : null });
 
   if (!mounted) {
     for (const n of ['A2 一级=服务商列表', 'A3 二级=该服务商模型（文本≤32/无长句）', 'A4 切换落到引擎 override',

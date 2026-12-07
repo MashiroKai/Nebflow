@@ -1851,11 +1851,14 @@ body.mobile-layer #input-bar.composer-has-chips {
 }
 
 /* 思考强度选择胶囊：复用 .mchain-chip + .composer-model 同款选择框样式、触控命中盒与交互态；
-   仅覆盖居中定位、最大宽度与角弧外标准芯片圆角（< h/2，非硬胶囊）。 */
+   靠右排列并紧挨着模型选择胶囊（右侧紧凑芯片组），保持角弧外标准芯片圆角（< h/2，非硬胶囊）。 */
 .composer-chips .composer-think {
   margin-left: auto;
-  margin-right: auto;
+  margin-right: 0;
   max-width: 132px;
+}
+.composer-chips .composer-think + .composer-model {
+  margin-left: 0;
 }
 
 /* 模型胶囊：同族外壳 + 固定盒高；**居发送键下方**（保留带右端，与发送钮右缘对齐）；
