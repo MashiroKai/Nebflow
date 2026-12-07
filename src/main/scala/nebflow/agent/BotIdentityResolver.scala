@@ -122,6 +122,45 @@ object BotIdentityResolver:
        |- Bot ID: ${bot.id}
        |- Display name: $cleanName$avatarLine$introLine""".stripMargin
 
+  def resolveBotPluginDefs(plugins: List[String]): IO[List[PluginRegistry.PluginDef]] =
+    val clean = plugins.map(_.trim).filter(_.nonEmpty).distinct
+    if clean.isEmpty then IO.pure(Nil)
+    else
+      clean.traverse { name =>
+        PluginRegistry.resolve(name).map {
+          case Right(p) if p.trust.trusted => Some(p)
+          case _ => None
+        }
+      }.map(_.flatten)
+
+  def buildBotPluginContextSection(pluginDefs: List[PluginRegistry.PluginDef]): String =
+    if pluginDefs.isEmpty then ""
+    else
+      val entries = pluginDefs.map { p =>
+        val header = s"- ${p.name} (type: ${p.pluginType.wireName})${if p.description.trim.nonEmpty then s": ${p.description.trim}" else ""}"
+        val details = List(
+          p.useWhen.map(_.trim).filter(_.nonEmpty).map(u => s"  - Use when: $u"),
+          Option.when(p.botCapabilities.nonEmpty)(s"  - Capabilities: ${p.botCapabilities.mkString(", ")}"),
+          p.botPrompt.map(_.trim).filter(_.nonEmpty).map(pr => s"  - Instructions: $pr"),
+          Option.when(p.skills.nonEmpty)(
+            s"  - Skills: ${p.skills.map(s => if s.description.trim.nonEmpty then s"${s.id} (${s.description.trim})" else s.id).mkString("; ")}"
+          ),
+          Option.when(p.toolsExtension.nonEmpty || p.engineTools.nonEmpty)(
+            s"  - Tools: ${(p.toolsExtension ++ p.engineTools).distinct.mkString(", ")}"
+          ),
+          Option.when(p.mcpServers.nonEmpty)(s"  - MCP servers: ${p.mcpServers.keys.toList.sorted.mkString(", ")}")
+        ).flatten
+        (header :: details).mkString("\n")
+      }
+      ("## Bot Plugins" :: entries).mkString("\n")
+
+  def buildBotIdentityWithPlugins(bot: BotRecord): IO[String] =
+    val self = buildBotIdentitySection(bot)
+    resolveBotPluginDefs(bot.plugins).map { defs =>
+      val pluginSec = buildBotPluginContextSection(defs)
+      if pluginSec.isEmpty then self else s"$self\n\n$pluginSec"
+    }
+
   def resolveForSession(
     sessionId: Option[String],
     sessionStore: SessionStore,

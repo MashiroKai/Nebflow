@@ -174,6 +174,7 @@ object PluginRegistry:
     "name",
     "version",
     "description",
+    "type",
     "capability",
     "author",
     "homepage",
@@ -235,6 +236,17 @@ object PluginRegistry:
     )
 
   // ── 数据模型 ──────────────────────────────────────────────
+
+  enum PluginType(val wireName: String):
+    case Project extends PluginType("project")
+    case Bot extends PluginType("bot")
+
+  object PluginType:
+    def parse(raw: String): Option[PluginType] =
+      raw.trim.toLowerCase match
+        case "project" => Some(Project)
+        case "bot" => Some(Bot)
+        case _ => None
 
   final case class PluginSkill(
     id: String, // <plugin>/<skill>
@@ -317,7 +329,19 @@ object PluginRegistry:
      * [[EngineToolWhitelist]] 过滤）。非空 ⇒ 挂载该插件即授予这些工具（经
      * `plugin_<p>_engine` 前缀来源），缺键 = Nil（旧插件逐字节不变）。
      */
-    engineTools: List[String] = Nil
+    engineTools: List[String] = Nil,
+    /**
+     * Bot 型插件分类（2026-12-07）：`Project`（默认，向后兼容所有老插件）或 `Bot`（专用于创建/分配给 Bot）。
+     */
+    pluginType: PluginType = PluginType.Project,
+    /**
+     * Bot 型插件专用提示词声明（`extensions["org.nebflow/bot"].prompt`）。
+     */
+    botPrompt: Option[String] = None,
+    /**
+     * Bot 型插件专用能力声明列表（`extensions["org.nebflow/bot"].capabilities`）。
+     */
+    botCapabilities: List[String] = Nil
   )
 
   /**
@@ -330,6 +354,7 @@ object PluginRegistry:
       "name" -> p.name.asJson,
       "version" -> p.version.asJson,
       "description" -> p.description.asJson,
+      "type" -> p.pluginType.wireName.asJson,
       "author" -> p.author.asJson,
       "homepage" -> p.homepage.asJson,
       "repository" -> p.repository.asJson,
@@ -391,6 +416,9 @@ object PluginRegistry:
       }.asJson,
       "toolsExtension" -> p.toolsExtension.asJson,
       "engineTools" -> p.engineTools.asJson,
+      "bot" -> (if p.pluginType == PluginType.Bot || p.botPrompt.isDefined || p.botCapabilities.nonEmpty then
+                  Json.obj("prompt" -> p.botPrompt.asJson, "capabilities" -> p.botCapabilities.asJson)
+                else Json.Null),
       // canvas-media 批（2026-10-05，OD-2=V-C）：viewer 贡献声明（小体积控制面）
       // 随本清单**内联**下发；执行体资产另走令牌化静态路由
       // /api/plugin-assets/<name>/…（StaticRoutes.pluginAssetsRoutes，token 必带）。
@@ -946,6 +974,29 @@ object PluginRegistry:
       // 双模式批（2026-10-28 · 设计 §7）：description 增量键 useWhen——**容忍读法**
       // （缺键 = None；值类型错 = 忽略不致命，增量键永不成为拒载面）。
       useWhen = c.downField("useWhen").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+      pluginType =
+        c.downField("type").as[Option[String]] match
+          case Right(None) => PluginType.Project
+          case Right(Some(raw)) if raw.trim.isEmpty => PluginType.Project
+          case Right(Some(raw)) =>
+            PluginType.parse(raw) match
+              case Some(pt) => pt
+              case None =>
+                warnings += s"manifest field 'type' has unknown value '${raw.trim}' — defaulting to 'project'"
+                PluginType.Project
+          case Left(_) =>
+            warnings += "manifest field 'type' must be a string ('project' or 'bot') — defaulting to 'project'"
+            PluginType.Project
+      botExt = c.downField("extensions").downField("org.nebflow/bot")
+      botPrompt =
+        if botExt.succeeded then botExt.downField("prompt").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+        else None
+      botCapabilities =
+        if botExt.succeeded then
+          botExt.downField("capabilities").as[Option[List[String]]].toOption.flatten
+            .map(_.map(_.trim).filter(_.nonEmpty).distinct)
+            .getOrElse(Nil)
+        else Nil
       // §5.4 author object：仅 name/email/url 三个 string 字段（其余字段或
       // 值类型 → manifest invalid → 拒载）；渲染为可读字符串供审批清单。
       author <- c.downField("author").as[Option[Json]] match
@@ -1112,9 +1163,10 @@ object PluginRegistry:
               case Right(vjson) =>
                 (Right(Some(vjson)): Either[(String, String), Option[Json]])
 
-      // 装载校验（裁定 12）：skills 与 mcp 至少其一
+      // 装载校验（裁定 12）：skills 与 mcp 至少其一（Bot 型插件亦允许声明 bot prompt/capabilities 或工具扩展）
+      hasBotContent = pluginType == PluginType.Bot && (botPrompt.nonEmpty || botCapabilities.nonEmpty || toolsExtension.nonEmpty || engineTools.nonEmpty)
       _ <- pass(
-        skills.nonEmpty || mcpServers.nonEmpty,
+        skills.nonEmpty || mcpServers.nonEmpty || hasBotContent,
         pname -> "plugin has neither skills/ nor mcp.json — nothing to allocate (refused at load)"
       )
 
@@ -1165,7 +1217,10 @@ object PluginRegistry:
       trust = trust,
       dir = dir.toString,
       contentChanged = contentChanged,
-      engineTools = engineTools
+      engineTools = engineTools,
+      pluginType = pluginType,
+      botPrompt = botPrompt,
+      botCapabilities = botCapabilities
     )
     end for
   end loadPlugin
