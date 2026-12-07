@@ -3,6 +3,7 @@ import { mountBranchMerge } from './branchMerge.js';
 import { panelWorkspaceSectionsHidden, gitvizSealed } from './featureFlags.js';
 import { openDropdownMenu } from './dropdownMenu.js';
 import { mobileSheetBack } from './mobile/popSheet.js';
+import { createPlusIcon } from './components/createFab.js';
 // projectTab.js — Project 标签页（#27 方向调整：项目入口以标签页呈现，参考 team 面板设计）。
 // 点击侧边栏 Project 按钮 → 打开 `projects` Canvas 标签页；一行/卡片一个 project，
 // 沿用 .team-card 视觉与交互范式。点击 project name → 同一标签页就地切换到
@@ -181,9 +182,8 @@ function attachProjectsCreateFab(pane) {
   if (pane.querySelector(`.${PROJECTS_CREATE_FAB}`)) return; // 已在场 ⇒ 幂等早退
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = PROJECTS_CREATE_FAB;
-  // 图标沿本文件既有范式（`<i data-lucide>` + `createIconsIn`），不新引图标库。
-  btn.innerHTML = '<i data-lucide="plus"></i>';
+  btn.className = `stand-fab g2-fab ${PROJECTS_CREATE_FAB}`;
+  btn.appendChild(createPlusIcon());
   // title 与 aria-label **同键双挂**：读屏与悬停同源，不可能不一致。
   btn.title = t('project.createOpen');
   btn.setAttribute('aria-label', t('project.createOpen'));
@@ -193,7 +193,6 @@ function attachProjectsCreateFab(pane) {
     openProjectsCreateDialog(btn);
   });
   pane.appendChild(btn);
-  import('./utils.js').then(({ createIconsIn }) => createIconsIn(btn));
 }
 
 /** 打开轻弹层（单例）。结构 = `chat.css` 既有 `.wsp-*` 族（不自造弹层），

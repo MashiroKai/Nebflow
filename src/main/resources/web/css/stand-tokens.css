@@ -501,6 +501,14 @@ html[data-theme="dark"] {
   --nf-glass-dots-shadow: var(--ds-shadow-dots);
   --nf-glass-dots-radius: var(--ds-radius-pill);
   --nf-glass-dots-filter: var(--nf-glass-input-filter);
+  /* 全局悬浮圆钮（FAB）唯一毛玻璃令牌（2026-12-07 作者令：100% 对齐 Canvas 悬浮圆钮）：
+     所有值均为主题切换令牌的别名，亮/暗主题自动跟随，零新增字面色。 */
+  --fab-glass-bg: var(--nf-glass-input-bg);
+  --fab-glass-bg-hover: var(--nf-glass-bg-hover);
+  --fab-glass-filter: var(--nf-glass-input-filter);
+  --fab-glass-border: var(--glass-border);
+  --fab-glass-shadow: var(--btn-shadow);
+  --fab-glass-radius: var(--ds-radius-pill);
   --nf-glass-bg: var(--nf-glass-input-bg);   /* 别名：唯一底（旧消费链随材质） */
   /* hover 升一档（唯一材质上的交互层级，单一材质批 2026-11-15 补正）：质感 =
      blur/描边配方不动，层级 = 底色α 只提不透。旧批（单一材质首版）曾把本槽

@@ -697,11 +697,23 @@ html[data-theme="light"] {
 :is(.ask-fab, .ask-fab-base),
 #deck-fab,
 #canvas-head-close,
+.proj-create-fab,
+.proj-flowmap-fab,
+.fm-fab,
+.tfl-fab-add,
+.stand-fab,
 .g2-fab {
-  background: var(--nf-glass-input-bg);
+  background: var(--fab-glass-bg, var(--nf-glass-input-bg));
   -webkit-backdrop-filter: var(--nf-glass-input-filter);
   backdrop-filter: var(--nf-glass-input-filter);
-  border: 1px solid var(--glass-border);
+  border: 1px solid var(--fab-glass-border, var(--glass-border));
+}
+/* 聊天区「新消息 / 滚到底部」胶囊：仅取 Canvas 毛玻璃材质（居中位移 translateX(-50%) 留在 chat.css） */
+.scroll-new-pill {
+  background: var(--fab-glass-bg, var(--nf-glass-input-bg));
+  -webkit-backdrop-filter: var(--nf-glass-input-filter);
+  backdrop-filter: var(--nf-glass-input-filter);
+  border: 1px solid var(--fab-glass-border, var(--glass-border));
 }
 #deck-fab {
 }
@@ -719,8 +731,13 @@ html[data-theme="light"] {
   :is(.ask-fab, .ask-fab-base):hover,
   #deck-fab:hover,
   #canvas-head-close:hover,
+  .proj-create-fab:hover,
+  .proj-flowmap-fab:hover,
+  .fm-fab:hover,
+  .tfl-fab-add:hover,
+  .stand-fab:hover,
   .g2-fab:hover {
-    background: var(--cv-hover-bg, var(--glass-control-bg-hover));
+    background: var(--fab-glass-bg-hover, var(--cv-hover-bg, var(--glass-control-bg-hover)));
     transform: scale(var(--cv-hover-scale, 1.05));
   }
 }
@@ -738,6 +755,11 @@ html[data-theme="light"] {
 :is(.ask-fab, .ask-fab-base):active,
 #deck-fab:active,
 #canvas-head-close:active,
+.proj-create-fab:active,
+.proj-flowmap-fab:active,
+.fm-fab:active,
+.tfl-fab-add:active,
+.stand-fab:active,
 .g2-fab:active {
   transform: scale(var(--cv-active-scale, 0.96));
 }
@@ -765,6 +787,11 @@ html[data-theme="light"] {
 :is(.ask-fab, .ask-fab-base):disabled,
 #deck-fab:disabled,
 #canvas-head-close:disabled,
+.proj-create-fab:disabled,
+.proj-flowmap-fab:disabled,
+.fm-fab:disabled,
+.tfl-fab-add:disabled,
+.stand-fab:disabled,
 .g2-fab:disabled {
   cursor: not-allowed;
   opacity: 0.35;
@@ -781,9 +808,14 @@ html[data-theme="light"] {
   :is(.ask-fab, .ask-fab-base):disabled:hover,
   #deck-fab:disabled:hover,
   #canvas-head-close:disabled:hover,
+  .proj-create-fab:disabled:hover,
+  .proj-flowmap-fab:disabled:hover,
+  .fm-fab:disabled:hover,
+  .tfl-fab-add:disabled:hover,
+  .stand-fab:disabled:hover,
   .g2-fab:disabled:hover {
     transform: none;
-    background: var(--cv-bg, var(--glass-bg));
+    background: var(--fab-glass-bg, var(--cv-bg, var(--glass-bg)));
   }
 }
 
@@ -800,19 +832,25 @@ html[data-theme="light"] {
 :is(.ask-fab, .ask-fab-base):focus-visible,
 #deck-fab:focus-visible,
 #canvas-head-close:focus-visible,
+.proj-create-fab:focus-visible,
+.proj-flowmap-fab:focus-visible,
+.fm-fab:focus-visible,
+.tfl-fab-add:focus-visible,
+.stand-fab:focus-visible,
 .g2-fab:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
-/* .g2-fab 基准几何（40px 圆 / 图标 18——原 17px 对齐 --cv-icon 单源） */
+/* .stand-fab / .g2-fab 基准几何（40px 圆 / 图标 18——原 17px 对齐 --cv-icon 单源） */
+.stand-fab,
 .g2-fab {
   width: var(--cv-size-circle, 40px);
   height: var(--cv-size-circle, 40px);
   padding: 0;
-  border-radius: var(--ds-radius-pill);
+  border-radius: var(--fab-glass-radius, var(--ds-radius-pill));
   /* 悬浮圆钮统一标准（2026-12-07 作者令：以 Canvas 底部悬浮按钮为唯一标准） */
-  box-shadow: var(--btn-shadow);
+  box-shadow: var(--fab-glass-shadow, var(--btn-shadow));
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -824,6 +862,7 @@ html[data-theme="light"] {
   transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1),
     background-color 0.18s ease;
 }
+.stand-fab svg,
 .g2-fab svg {
   width: var(--cv-icon, 18px);
   height: var(--cv-icon, 18px);
@@ -1032,10 +1071,12 @@ html[data-theme="dark"] {
 /* ── 手机尺寸/弹簧档（body.mobile-layer 总开关，桌面零命中）──────────────
    手机圆钮吃 mobileLayer.css --band-d，图标 = 直径 45%（--band-icon）。
    缺 token 的边缘加载位回落旧 48/20 档；发送/停止另用保留的底带档。 */
+body.mobile-layer .stand-fab,
 body.mobile-layer .g2-fab {
   width: var(--band-d, 48px);
   height: var(--band-d, 48px);
 }
+body.mobile-layer .stand-fab svg,
 body.mobile-layer .g2-fab svg {
   width: var(--band-icon, 20px);
   height: var(--band-icon, 20px);
@@ -1051,6 +1092,11 @@ body.mobile-layer .canvas-source-toggle,
 body.mobile-layer .canvas-ref-select,
 body.mobile-layer .canvas-find-toggle,
 body.mobile-layer :is(.ask-fab, .ask-fab-base),
+body.mobile-layer .proj-create-fab,
+body.mobile-layer .proj-flowmap-fab,
+body.mobile-layer .fm-fab,
+body.mobile-layer .tfl-fab-add,
+body.mobile-layer .stand-fab,
 body.mobile-layer .g2-fab {
   transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1),
     background-color 0.18s ease;
@@ -1059,6 +1105,11 @@ body.mobile-layer .canvas-source-toggle:active,
 body.mobile-layer .canvas-ref-select:active,
 body.mobile-layer .canvas-find-toggle:active,
 body.mobile-layer :is(.ask-fab, .ask-fab-base):active,
+body.mobile-layer .proj-create-fab:active,
+body.mobile-layer .proj-flowmap-fab:active,
+body.mobile-layer .fm-fab:active,
+body.mobile-layer .tfl-fab-add:active,
+body.mobile-layer .stand-fab:active,
 body.mobile-layer .g2-fab:active {
   transform: scale(0.88);
 }
@@ -1067,6 +1118,11 @@ body.mobile-layer .g2-fab:active {
   body.mobile-layer .canvas-ref-select:active,
   body.mobile-layer .canvas-find-toggle:active,
   body.mobile-layer :is(.ask-fab, .ask-fab-base):active,
+  body.mobile-layer .proj-create-fab:active,
+  body.mobile-layer .proj-flowmap-fab:active,
+  body.mobile-layer .fm-fab:active,
+  body.mobile-layer .tfl-fab-add:active,
+  body.mobile-layer .stand-fab:active,
   body.mobile-layer .g2-fab:active {
     transform: none;
     opacity: 0.8;
@@ -1075,14 +1131,21 @@ body.mobile-layer .g2-fab:active {
   body.mobile-layer .canvas-ref-select,
   body.mobile-layer .canvas-find-toggle,
   body.mobile-layer :is(.ask-fab, .ask-fab-base),
+  body.mobile-layer .proj-create-fab,
+  body.mobile-layer .proj-flowmap-fab,
+  body.mobile-layer .fm-fab,
+  body.mobile-layer .tfl-fab-add,
+  body.mobile-layer .stand-fab,
   body.mobile-layer .g2-fab {
     transition-duration: 0.01s;
   }
+  .stand-fab:active,
   .g2-fab:active,
   .g2-pill:active {
     transform: none;
     opacity: 0.8;
   }
+  .stand-fab,
   .g2-fab,
   .g2-pill {
     transition-duration: 0.01s;
@@ -1154,6 +1217,12 @@ body.mobile-layer #g2-edge-fade {
   :is(.ask-fab, .ask-fab-base),
   #deck-fab,
   #canvas-head-close,
+  .proj-create-fab,
+  .proj-flowmap-fab,
+  .fm-fab,
+  .tfl-fab-add,
+  .scroll-new-pill,
+  .stand-fab,
   .g2-fab,
   .cfp-search-bar.g2-fab,
   .g2-pill:not(.g2-pill-primary),
@@ -1252,6 +1321,12 @@ html.no-backdrop .canvas-find-toggle,
 html.no-backdrop :is(.ask-fab, .ask-fab-base),
 html.no-backdrop #deck-fab,
 html.no-backdrop #canvas-head-close,
+html.no-backdrop .proj-create-fab,
+html.no-backdrop .proj-flowmap-fab,
+html.no-backdrop .fm-fab,
+html.no-backdrop .tfl-fab-add,
+html.no-backdrop .scroll-new-pill,
+html.no-backdrop .stand-fab,
 html.no-backdrop .g2-fab,
 html.no-backdrop .g2-pill:not(.g2-pill-primary),
 /* 会话页头同构批（件二+件三，2026-11-02）：见上一条 @supports 块同注 —— 身份头

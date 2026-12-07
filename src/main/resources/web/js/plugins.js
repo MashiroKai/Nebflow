@@ -150,6 +150,7 @@ import { key } from './branding.js';
 // friendsApi.js 的全局闩 —— 同一失效回合全站只派一次 fm-auth-required，
 // 面板不再各自为政、不各自拉登录弹窗。
 import { notifyAuthRequired } from './friendsApi.js';
+import { createPlusIcon } from './components/createFab.js';
 
 // ── Helpers ────────────────────────────────────────────────
 function esc(s) { return escapeHtml(s); }
@@ -671,7 +672,7 @@ export function renderPlugins() {
         ${topStatsHtml(plugins)}
       </div>
       ${listHtml}
-      <button type="button" class="g2-fab plugins-add-fab" data-plugins-add aria-label="${esc(t('plugins.addTitle'))}" title="${esc(t('plugins.addTitle'))}">${statusIcon('plus', 20, '')}</button>
+      <button type="button" class="stand-fab g2-fab plugins-add-fab" data-plugins-add aria-label="${esc(t('plugins.addTitle'))}" title="${esc(t('plugins.addTitle'))}">${createPlusIcon().outerHTML}</button>
       <div class="cfg-modal-overlay plugins-add-overlay" data-plugins-add-dialog hidden role="dialog" aria-modal="true" aria-label="${esc(t('plugins.addTitle'))}">
         <div class="cfg-modal plugins-add-modal">
           <div class="cfg-modal-title">${esc(t('plugins.addTitle'))}</div>

@@ -747,17 +747,7 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
   color: var(--color-text-muted);
 }
 
-/* Phase 2: Messages dashed-bubble FAB (white circle + dark 3-arc dashed speech bubble) */
-.bot-fab-btn--bubble {
-  background: var(--color-surface, var(--glass-control-bg));
-  color: var(--color-text);
-  border: 1px solid var(--glass-control-border, var(--color-border));
-  box-shadow: var(--cv-shadow, 0 4px 16px rgba(0, 0, 0, 0.12));
-}
-
-.bot-fab-btn--bubble:hover {
-  background: var(--glass-control-bg-hover, var(--color-surface));
-}
+/* Phase 2: Messages dashed-bubble FAB inherits 100% Canvas glass standard via .stand-fab / .g2-fab (css/glass.css) */
 
 /* Phase 2: Bot profile sheet avatar & Soul.md editor (replicates .ap-pane + #memory-modal) */
 .bot-profile-ap-shell {

@@ -660,13 +660,12 @@ class TodoFace {
   buildFab() {
     const fab = createFab({
       label: t('todoface.fabAdd'),
-      className: `tfl-fab-add capsule-todo-fab${this.mobile ? ' g2-fab' : ''}`,
+      className: 'tfl-fab-add capsule-todo-fab',
       onClick: () => {
         if (!this.expanded) return;
         this.startCreate();
       },
     });
-    fab.appendChild(lucideIcon('plus'));
     this.fabAdd = fab;
     this.listWrap.appendChild(fab);
   }

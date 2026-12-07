@@ -359,75 +359,41 @@
   position: absolute;
   bottom: 16px;
   right: 16px;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  border: 1px solid var(--glass-control-border);
-  background: var(--glass-control-bg);
+  width: var(--cv-size-circle, 40px);
+  height: var(--cv-size-circle, 40px);
+  border-radius: var(--ds-radius-pill);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   z-index: 45;
   color: var(--color-text);
-  transition: all 0.2s ease;
-  opacity: 0.6;
+  padding: 0;
   box-shadow: var(--btn-shadow);
-}
-@media (hover: hover) {
-  .proj-create-fab:hover {
-    background: var(--glass-control-bg-hover);
-    opacity: 1;
-    transform: scale(1.05);
-  }
-}
-
-
-.proj-create-fab:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
-  opacity: 1;
 }
 
 /* ── 「项目流程图」圆钮（任务列表文件夹树批 · 方案 A2 · 2026-10-09）────────────
    L1 顶栏结构入口钮退役（R7）后，L2 唯一命名入口迁挂项目面板列表视图：叠在「+」
-   钮上方 10px（16+40+10=66），材质 = .proj-create-fab 逐值克隆（--glass-control-*
-   玻璃族，零新色值）；icon = lucide network 同源描边（inline svg 17px）。
+   钮上方 10px（16+40+10=66），材质 = .proj-create-fab 逐值克隆（Canvas 玻璃族，
+   零新色值）；icon = lucide network 同源描边（inline svg 17px）。
    幂等+视图守卫范式复用 attachProjectsCreateFab（delegate-chain 视图摘钮早退）。 */
 .proj-flowmap-fab {
   position: absolute;
   bottom: 66px;
   right: 16px;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  border: 1px solid var(--glass-control-border);
-  background: var(--glass-control-bg);
+  width: var(--cv-size-circle, 40px);
+  height: var(--cv-size-circle, 40px);
+  border-radius: var(--ds-radius-pill);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   z-index: 45;
   color: var(--color-text);
-  transition: all 0.2s ease;
-  opacity: 0.6;
   padding: 0;
   box-shadow: var(--btn-shadow);
 }
 .proj-flowmap-fab svg { width: 17px; height: 17px; }
-@media (hover: hover) {
-  .proj-flowmap-fab:hover {
-    background: var(--glass-control-bg-hover);
-    opacity: 1;
-    transform: scale(1.05);
-  }
-}
-
-.proj-flowmap-fab:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
-  opacity: 1;
-}
 
 /* 让位：列表底部为「+」钮留空，防遮挡末行卡。
    🔴 判据（上游 §三.5 实算）：`.team-scroll` 内容盒底边 = 12 + 24 = 36（距面板底），

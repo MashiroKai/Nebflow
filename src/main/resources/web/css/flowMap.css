@@ -911,38 +911,26 @@
 }
 .fm-float-layer > * { pointer-events: auto; }
 
-/* ── 归档悬浮钮（§4：画布内右上角 40px 圆形玻璃钮，opacity .6 → hover 1）── */
+/* ── 归档悬浮钮（§4：画布内右上角 40px 圆形玻璃钮，材质归 css/glass.css 单源）── */
 .fm-fab {
   position: absolute; top: 16px; right: 16px;
-  width: 40px; height: 40px; border-radius: 50%;
-  border: 1px solid var(--glass-control-border);
-  background: var(--glass-control-bg);
+  width: var(--cv-size-circle, 40px); height: var(--cv-size-circle, 40px); border-radius: var(--ds-radius-pill);
   display: flex; align-items: center; justify-content: center;
   cursor: pointer; z-index: 45;
-  color: var(--color-text); opacity: 0.6;
-  transition: all 0.2s ease;
+  color: var(--color-text);
   padding: 0;
   box-shadow: var(--btn-shadow);
 }
 .fm-fab svg { width: 18px; height: 18px; display: block; }
-@media (hover: hover) {
-  .fm-fab:hover {
-    background: var(--glass-control-bg-hover);
-    opacity: 1; transform: scale(1.05);
-  }
-}
 
 /* 面板开 = active：sapphire 染色（.canvas-ref-select.active 同式，§4.2） */
 .fm-fab.active {
-  opacity: 1; color: var(--color-primary);
+  color: var(--color-primary);
   border-color: rgb(var(--sapphire) / 0.35);
   background: rgb(var(--sapphire) / 0.12);
   transform: none;
   box-shadow: var(--btn-shadow);
 }
-.fm-fab:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
 /* 计数徽章（§4.3：team-mail-badge 构型；计数 = 面板链条目数，TTL 清理同步减） */
 .fm-archive-badge {
