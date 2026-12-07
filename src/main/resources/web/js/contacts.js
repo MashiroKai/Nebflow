@@ -378,8 +378,13 @@ function botContactRow(bot) {
   row.setAttribute('tabindex', '0');
   row.setAttribute('aria-selected', 'false');
 
-  const avatarWrap = el('div', 'bot-avatar-wrap');
+  const avatarWrap = el('div', 'fm-avatar fm-avatar-36 bot-avatar-wrap bot-avatar-clickable');
+  avatarWrap.title = t('contacts.botProfileCard');
   avatarWrap.appendChild(renderBotAvatarNode(bot, 36));
+  avatarWrap.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openBotProfileModal(bot);
+  });
   row.appendChild(avatarWrap);
 
   const meta = el('div', 'fm-row-meta');
@@ -721,7 +726,14 @@ function friendRow(f) {
   row.setAttribute('role', 'option');
   row.setAttribute('tabindex', '0');
   row.setAttribute('aria-selected', 'false');
-  row.appendChild(avatarEl(f, 36));
+  const friendAv = avatarEl(f, 36);
+  friendAv.title = t('profile.open');
+  friendAv.style.cursor = 'pointer';
+  friendAv.addEventListener('click', (e) => {
+    e.stopPropagation();
+    void openFriendProfile(f);
+  });
+  row.appendChild(friendAv);
   const meta = el('div', 'fm-row-meta');
   // ⑦ 显示优先级：备注 > 显示名（第三字段 username/NL 号不变，仍在次行）。
   meta.appendChild(el('div', 'fm-row-name', f.remark || f.name || f.neblinkId));

@@ -138,9 +138,12 @@ class BotUnifyRoutesAndScopeSpec extends CatsEffectSuite:
       .unsafeRunSync()
     assertEquals(putAvatar.status, Status.Ok)
     val getAvatar = routes
-      .run(authed(Request[IO](Method.GET, Uri.unsafeFromString(s"/api/bots/${botA.id}/avatar"))))
+      .run(Request[IO](Method.GET, Uri.unsafeFromString(s"/api/bots/${botA.id}/avatar")))
       .unsafeRunSync()
     assertEquals(getAvatar.status, Status.Ok)
+    assertEquals(getAvatar.contentType.map(_.mediaType), Some(MediaType.image.png))
+    val bodyBytes = getAvatar.body.compile.to(Array).unsafeRunSync()
+    assertEquals(bodyBytes.toSeq, Seq[Byte](0x89.toByte, 0x50, 0x4e, 0x47, 1, 2))
   }
 
   test("M:N project <-> bot binding filters # Mounted Projects and enriches GET /api/projects with botNames") {

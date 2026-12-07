@@ -76,7 +76,7 @@ object BotMainUnifyMigration:
     botStore.defaultBot.flatMap {
       case Some(existing) =>
         sessionStore
-          .promoteToBotSession(existing.sessionId, existing.id)
+          .promoteToBotSession(existing.sessionId, existing.id, Some(existing.name))
           .as(Result.AlreadyMigrated(existing))
       case None =>
         for
@@ -119,7 +119,7 @@ object BotMainUnifyMigration:
             projectIds = cleanProjects
           )
           saved <- botStore.upsertDefaultBot(record)
-          _ <- sessionStore.promoteToBotSession(saved.sessionId, saved.id)
+          _ <- sessionStore.promoteToBotSession(saved.sessionId, saved.id, Some(saved.name))
           _ <- IO.blocking {
             val marker = dataRoot / "bots" / MarkerFileName
             val payload = Json.obj(
