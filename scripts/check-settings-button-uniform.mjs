@@ -65,7 +65,7 @@ const rules = [
   ['B1 bg-agent stop registered into action family', /'fa-mgmt-btn fa-mgmt-stop cfg-btn set-btn'/.test(manage)],
   ['B1 bg-agent retry registered into action family', /'fa-mgmt-btn fa-mgmt-retry cfg-btn set-btn'/.test(manage)],
   ['B1 bg-agent buttons dropped glass-control', !/(?:class|className)\s*[:=]\s*'[^']*glass-control/.test(manage)],
-  ['B1 advanced actions registered', /class="cfg-btn set-btn" id="btn-toggle-json"/.test(sidebar) && /class="cfg-btn set-btn" id="btn-rerun-onboarding"/.test(sidebar)],
+  ['B1 advanced actions registered', /class="cfg-btn set-btn" id="btn-toggle-json"/.test(sidebar) && !/btn-rerun-onboarding/.test(sidebar)],
   ['B1 cache-clear registered as full-width row button', /class="cfg-btn set-btn set-btn-block" id="btn-clear-nf-cache"/.test(sidebar)],
 
   // ── B2 禁内联几何（按钮规则只认令牌）─────────────────────────────────
@@ -85,7 +85,7 @@ const rules = [
   ['B3 set-btn block has no literal geometry', setBtn.length > 0 && !hasLiteralGeom(setBtn)],
   ['B3 set-btn-block spans the action grid row', /\.set-actions\s+\.set-btn\.set-btn-block\s*\{\s*flex:\s*1\s+1\s+100%/.test(stripComments(rows))],
   ['B3 advanced cache row is readout-only (zero buttons)', cacheReadout.length > 0 && !/<button/i.test(cacheReadout)],
-  ['B3 three advanced actions share one action grid', ['btn-toggle-json', 'btn-clear-nf-cache', 'btn-rerun-onboarding'].every((id) => advActionsBody.includes(id))],
+  ['B3 advanced actions share one action grid', ['btn-toggle-json', 'btn-clear-nf-cache'].every((id) => advActionsBody.includes(id))],
   ['B3 tokens single-sourced', tokenRule(tokens, '--set-btn-h') === 'var(--mtap, 44px)' && tokenRule(tokens, '--set-btn-pad-x') === 'var(--ds-space-3)'],
 ];
 

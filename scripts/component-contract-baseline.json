@@ -548,13 +548,6 @@
       "componentDomLeak": 0,
       "bareInnerHtml": 3
     },
-    "js/onboarding.js": {
-      "attachShadow": 0,
-      "crossFaceDom": 0,
-      "eventLiteral": 1,
-      "componentDomLeak": 0,
-      "bareInnerHtml": 1
-    },
     "js/orbSettingsUI.js": {
       "attachShadow": 0,
       "crossFaceDom": 0,

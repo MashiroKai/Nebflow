@@ -565,7 +565,6 @@ html[data-theme="light"] {
 #rules-modal,
 #settings-modal,
 #search-modal,
-#onboarding-panel,
 .model-panel,
 .wsp-panel {
   /* 全面圆角批 2026-11-22（§2.6）：弹窗外壳档（20px，`--ds-radius-shell`）——
@@ -1144,7 +1143,6 @@ body.mobile-layer #g2-edge-fade {
   #rules-modal,
   #settings-modal,
   #search-modal,
-  #onboarding-panel,
   .model-panel,
   .wsp-panel,
   .ask-input,
@@ -1243,7 +1241,6 @@ html.no-backdrop #memory-modal,
 html.no-backdrop #rules-modal,
 html.no-backdrop #settings-modal,
 html.no-backdrop #search-modal,
-html.no-backdrop #onboarding-panel,
 html.no-backdrop .model-panel,
 html.no-backdrop .wsp-panel,
 html.no-backdrop .ask-input,
