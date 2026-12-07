@@ -22,10 +22,11 @@ object AgentActor extends AgentCore with AgentSession:
 
   private[agent] val MaxEmptyResponseRetries = 5
 
-  private[agent] def stampSourceIdentity(json: Json, agentDef: AgentDef, depth: Int): Json =
+  private[agent] def stampSourceIdentity(json: Json, agentDef: AgentDef, depth: Int, isTempOrBot: Boolean = false): Json =
     json.asObject match
       case Some(obj) if !obj.contains("isRoot") =>
-        Json.fromJsonObject(obj.add("isRoot", RootAgentIdentity.isRootAgent(Some(agentDef), depth).asJson))
+        val isRoot = !isTempOrBot && RootAgentIdentity.isRootAgent(Some(agentDef), depth)
+        Json.fromJsonObject(obj.add("isRoot", isRoot.asJson))
       case _ => json
 
   /** Overload-class reasons: provider saturated, backoff can heal it. */
@@ -1238,109 +1239,118 @@ object AgentActor extends AgentCore with AgentSession:
       // NOTE: `ctx.self !` returns IO[Unit] — a bare statement would be
       // built-not-run (2026-08-30 probe: setup-time self-send silently
       // dropped), so it MUST be sequenced into the factory's IO.
-      (if sessionId.exists(resources.protectedExecutions.contains) then IO.unit
-       else ctx.self ! AgentCommand.RecoverPersistedQueues) *>
-        // 乒乓压缩重启恢复自投（主会话无感上下文压缩一期，2026-10-09 spec §E-7/8）：
-        // phase=compacting → 作废重触发；phase=s-ready → S 续用换入（幂等闸防重换）。
-        // 仅根会话非 no-op（recoverAtIdle 内含 RootAgentIdentity 谓词闸，此处
-        // 同谓词预筛避免无谓 IO）；邮箱序保证先于任何外部投递处理。
-        (if RootAgentIdentity.isRootAgent(Some(agentDef), depth) then ctx.self ! AgentCommand.PingpongRecover
-         else IO.unit) *>
-        (if continueOnSpawn && sessionId.exists(resources.protectedExecutions.contains) then
-           ctx.self ! AgentCommand.ContinueProtectedRun
-         else IO.unit) *>
-        // child-report 残槽收口（checkpoint-restart 批 2026-11-21）：**同一 sessionId
-        // 换 actor 实例续跑**时（flow 层 retryable 失败 → FlowDagExecutor 恢复消息后
-        // 派生新 actor；BackoffSupervisor respawn 同形），上一个实例被取消的 turn 若已
-        // 消费过 open 槽就再没人会写报告 ⇒ 槽永久 open ⇒ 本实例首个 turn 的
-        // `ChildReportJournal.beginRequest` 的 require（"open request must be
-        // recovered before allocation"）把它直接打回 idle（实测日志：spawn 后
-        // turn=1 立刻 `Actor error: requirement failed: open request must be
-        // recovered before allocation`，FlowNodeSupervisionSpec P2-1/P1-backoff 120s 超时）。
-        // 判据 = `initialMessages` 非空（恢复续跑；全新派发无残槽）；收口实现单点 =
-        // [[ChildReportJournal.closeAllOpenAsNoReport]]（与 RestartAgent 腿同一幂等口径）。
-        (if initialMessages.nonEmpty then
-           sessionId match
-             case Some(sid) if sid.nonEmpty =>
-               IO.blocking {
-                 val journal = ChildReportJournal.open(
-                   (nebflow.shared.PathUtil.dataRoot / "child-report-journal").toNIO,
-                   sid
-                 )
-                 val closed = journal.closeAllOpenAsNoReport()
-                 if closed.nonEmpty then
-                   logger.info(
-                     s"child-report: closed ${closed.size} orphan open slot(s) on respawn for $sid: ${closed.mkString(",")}"
+      (sessionId match
+        case Some(sid) if sid.nonEmpty =>
+          resources.sessionStore
+            .getSessionMeta(sid)
+            .map(_.flatMap(_.sessionKind).exists(k => k.trim.equalsIgnoreCase("temp") || k.trim.equalsIgnoreCase("bot")))
+        case _ => IO.pure(false)
+      ).flatMap { isTempOrBotSession =>
+        (if sessionId.exists(resources.protectedExecutions.contains) then IO.unit
+         else ctx.self ! AgentCommand.RecoverPersistedQueues) *>
+          // 乒乓压缩重启恢复自投（主会话无感上下文压缩一期，2026-10-09 spec §E-7/8）：
+          // phase=compacting → 作废重触发；phase=s-ready → S 续用换入（幂等闸防重换）。
+          // 仅根会话非 no-op（recoverAtIdle 内含 RootAgentIdentity 谓词闸，此处
+          // 同谓词预筛避免无谓 IO）；邮箱序保证先于任何外部投递处理。
+          (if !isTempOrBotSession && RootAgentIdentity.isRootAgent(Some(agentDef), depth) then
+             ctx.self ! AgentCommand.PingpongRecover
+           else IO.unit) *>
+          (if continueOnSpawn && sessionId.exists(resources.protectedExecutions.contains) then
+             ctx.self ! AgentCommand.ContinueProtectedRun
+           else IO.unit) *>
+          // child-report 残槽收口（checkpoint-restart 批 2026-11-21）：**同一 sessionId
+          // 换 actor 实例续跑**时（flow 层 retryable 失败 → FlowDagExecutor 恢复消息后
+          // 派生新 actor；BackoffSupervisor respawn 同形），上一个实例被取消的 turn 若已
+          // 消费过 open 槽就再没人会写报告 ⇒ 槽永久 open ⇒ 本实例首个 turn 的
+          // `ChildReportJournal.beginRequest` 的 require（"open request must be
+          // recovered before allocation"）把它直接打回 idle（实测日志：spawn 后
+          // turn=1 立刻 `Actor error: requirement failed: open request must be
+          // recovered before allocation`，FlowNodeSupervisionSpec P2-1/P1-backoff 120s 超时）。
+          // 判据 = `initialMessages` 非空（恢复续跑；全新派发无残槽）；收口实现单点 =
+          // [[ChildReportJournal.closeAllOpenAsNoReport]]（与 RestartAgent 腿同一幂等口径）。
+          (if initialMessages.nonEmpty then
+             sessionId match
+               case Some(sid) if sid.nonEmpty =>
+                 IO.blocking {
+                   val journal = ChildReportJournal.open(
+                     (nebflow.shared.PathUtil.dataRoot / "child-report-journal").toNIO,
+                     sid
                    )
-               }.handleErrorWith(e =>
-                 logger.warn(s"child-report orphan open-slot close on respawn failed for $sid: ${e.getMessage}")
-               )
-             case _ => IO.unit
-         else IO.unit) *>
-        IO.pure(
-          idle(
-            agentDef,
-            resources,
-            depth,
-            parentRef, {
-              val base = AgentState(
-                messages = initialMessages,
-                status = AgentStatus.Idle,
-                depth = depth,
-                sessionId = sessionId,
-                sessionName = sessionName,
-                pendingCompaction = None,
-                latestUsage = None,
-                pendingAskUser = None,
-                pendingPermission = None,
-                wsSend = json => wsSend(stampSourceIdentity(json, agentDef, depth)),
-                readTracker = readTracker,
-                fileHistory = fileHistory,
-                contextWindow = contextWindow,
-                projectRoot = projectRoot,
-                rulesMd = rulesMd,
-                agentsMd = agentsMd,
-                folderId = folderId,
-                safetyMode = safetyMode,
-                gitBranch = gitBranch,
-                expectsMail = expectsMail,
-                rootSessionId = effectiveRootSessionId,
-                freezeExempt = freezeExempt,
-                isFlowNode = isFlowNode,
-                userFacingNode = userFacingNode,
-                flowNodeId = flowNodeId,
-                isDispatcher = isDispatcher,
-                ruleKind = ruleKind,
-                flowNodeRole = flowNodeRole,
-                projectName = projectName,
-                taskId = taskId,
-                flowNodeName = flowNodeName,
-                flowChainId = flowChainId,
-                sandboxEnabled = sandboxEnabled,
-                sandboxRoot = sandboxRoot,
-                sessionCwd = sessionCwd,
-                projectSession = projectSession,
-                compactThresholdRatio = compactThresholdRatio,
-                sessionDevice = sessionDevice,
-                sessionDeviceWorkspace = sessionDeviceWorkspace,
-                projectBinding = projectBinding,
-                providerChainPin = providerChainPin
-              )
-              initialState match
-                case Some(restored) =>
-                  base.copy(
-                    execution = restored.execution,
-                    loopTurnKey = restored.loopTurnKey,
-                    loopCounters = restored.loopCounters,
-                    pingpong = restored.pingpong,
-                    pilogicLedger = restored.pilogicLedger,
-                    cachedSystemStable = None,
-                    stableSnapshot = None
-                  )
-                case None => base
-            }
-          )(using ctx)
-        )
+                   val closed = journal.closeAllOpenAsNoReport()
+                   if closed.nonEmpty then
+                     logger.info(
+                       s"child-report: closed ${closed.size} orphan open slot(s) on respawn for $sid: ${closed.mkString(",")}"
+                     )
+                 }.handleErrorWith(e =>
+                   logger.warn(s"child-report orphan open-slot close on respawn failed for $sid: ${e.getMessage}")
+                 )
+               case _ => IO.unit
+           else IO.unit) *>
+          IO.pure(
+            idle(
+              agentDef,
+              resources,
+              depth,
+              parentRef, {
+                val base = AgentState(
+                  messages = initialMessages,
+                  status = AgentStatus.Idle,
+                  depth = depth,
+                  sessionId = sessionId,
+                  sessionName = sessionName,
+                  pendingCompaction = None,
+                  latestUsage = None,
+                  pendingAskUser = None,
+                  pendingPermission = None,
+                  wsSend = json => wsSend(stampSourceIdentity(json, agentDef, depth, isTempOrBotSession)),
+                  readTracker = readTracker,
+                  fileHistory = fileHistory,
+                  contextWindow = contextWindow,
+                  projectRoot = projectRoot,
+                  rulesMd = rulesMd,
+                  agentsMd = agentsMd,
+                  folderId = folderId,
+                  safetyMode = safetyMode,
+                  gitBranch = gitBranch,
+                  expectsMail = expectsMail,
+                  rootSessionId = effectiveRootSessionId,
+                  freezeExempt = freezeExempt,
+                  isFlowNode = isFlowNode,
+                  userFacingNode = userFacingNode,
+                  flowNodeId = flowNodeId,
+                  isDispatcher = isDispatcher,
+                  ruleKind = ruleKind,
+                  flowNodeRole = flowNodeRole,
+                  projectName = projectName,
+                  taskId = taskId,
+                  flowNodeName = flowNodeName,
+                  flowChainId = flowChainId,
+                  sandboxEnabled = sandboxEnabled,
+                  sandboxRoot = sandboxRoot,
+                  sessionCwd = sessionCwd,
+                  projectSession = projectSession,
+                  compactThresholdRatio = compactThresholdRatio,
+                  sessionDevice = sessionDevice,
+                  sessionDeviceWorkspace = sessionDeviceWorkspace,
+                  projectBinding = projectBinding,
+                  providerChainPin = providerChainPin
+                )
+                initialState match
+                  case Some(restored) =>
+                    base.copy(
+                      execution = restored.execution,
+                      loopTurnKey = restored.loopTurnKey,
+                      loopCounters = restored.loopCounters,
+                      pingpong = restored.pingpong,
+                      pilogicLedger = restored.pilogicLedger,
+                      cachedSystemStable = None,
+                      stableSnapshot = None
+                    )
+                  case None => base
+              }
+            )(using ctx)
+          )
+      }
     }
 
   private def buildHookContext(state: AgentState): nebflow.core.hooks.HookContext =
