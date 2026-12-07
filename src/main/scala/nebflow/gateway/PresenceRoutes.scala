@@ -2338,11 +2338,18 @@ private[gateway] object PresenceRoutes:
             .orElse(req.params.get("kind"))
             .map(_.trim.toLowerCase)
             .filter(_.nonEmpty)
+          val scopeFilter = req.params
+            .get("scope")
+            .map(_.trim.toLowerCase)
+            .filter(_.nonEmpty)
           for
             (plugins, rejected) <- nebflow.core.plugin.PluginRegistry.listWithRejected()
-            filtered = typeFilter match
+            byType = typeFilter match
               case Some(t) => plugins.filter(_.pluginType.wireName.equalsIgnoreCase(t))
               case None => plugins
+            filtered = scopeFilter match
+              case Some(s) => byType.filter(p => nebflow.core.plugin.PluginRegistry.scopeOf(p).equalsIgnoreCase(s))
+              case None => byType
             entries = filtered.sortBy(_.name).map(nebflow.core.plugin.PluginRegistry.approvalManifest)
             rejectedEntries = rejected.sortBy(_._1).map { case (n, r) =>
               Json.obj("name" -> n.asJson, "reason" -> r.asJson)
@@ -2704,6 +2711,53 @@ private[gateway] object PresenceRoutes:
       case req @ POST -> Root / "plugins" / name / "enable" =>
         withAuth(req) {
           dispatchSwitch(name, enable = true)
+        }
+
+      // PUT /plugins/:name/projects — 配置非 Bot 插件的归属项目列表（支持 0 / 1 / >1 个；
+      // 空数组即恢复为通用插件；Bot 型插件拒绝配置）。持久化落 nebflow.json → plugins.projects.<name>。
+      case req @ PUT -> Root / "plugins" / name / "projects" =>
+        withAuth(req) {
+          if !isValidAgentName(name) then BadRequest(Json.obj("error" -> "Invalid plugin name".asJson))
+          else
+            req.as[Json].attempt.flatMap {
+              case Left(_) => BadRequest(Json.obj("error" -> "Invalid JSON body; expected {\"projects\": [...]}".asJson))
+              case Right(body) =>
+                body.hcursor.downField("projects").as[List[String]] match
+                  case Left(_) =>
+                    BadRequest(Json.obj("error" -> "Field 'projects' must be an array of strings".asJson))
+                  case Right(rawProjects) =>
+                    nebflow.core.plugin.PluginRegistry.listWithRejected().flatMap { case (plugins, _) =>
+                      plugins.find(_.name == name) match
+                        case None =>
+                          NotFound(Json.obj("error" -> s"Plugin '$name' not found".asJson))
+                        case Some(p) if p.pluginType == nebflow.core.plugin.PluginRegistry.PluginType.Bot =>
+                          BadRequest(
+                            Json.obj("error" -> s"Bot-type plugin '$name' cannot be assigned to projects".asJson)
+                          )
+                        case Some(_) =>
+                          nebflow.core.plugin.PluginProjectScopePolicy
+                            .setProjects(name, rawProjects, "panel/rest")
+                            .flatMap {
+                              case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                              case Right(normalized) =>
+                                nebflow.core.plugin.PluginRegistry.listWithRejected().flatMap { case (updated, _) =>
+                                  val manifestOpt = updated
+                                    .find(_.name == name)
+                                    .map(nebflow.core.plugin.PluginRegistry.approvalManifest)
+                                  val scope = if normalized.nonEmpty then "project" else "general"
+                                  Ok(
+                                    Json.obj(
+                                      "ok" -> true.asJson,
+                                      "name" -> name.asJson,
+                                      "projects" -> normalized.asJson,
+                                      "scope" -> scope.asJson,
+                                      "plugin" -> manifestOpt.getOrElse(Json.Null)
+                                    )
+                                  )
+                                }
+                            }
+                    }
+            }
         }
 
       // POST /plugins/:name/dispatch/grant — **过渡期临时派发授权**（设计 R8：

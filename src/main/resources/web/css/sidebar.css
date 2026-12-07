@@ -2542,15 +2542,100 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   box-shadow: var(--btn-shadow);
 }
 .plugins-state-pill.blocked .st-ic { width: 10px; height: 10px; margin-right: var(--ds-space-1); }
-.plugins-state-pill.bot {
+.plugins-state-pill.bot,
+.plugins-type-pill {
   display: inline-flex;
   align-items: center;
+  font: 500 var(--ds-fs-meta) -apple-system, sans-serif;
+  padding: var(--ds-space-hair) var(--ds-space-2);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid transparent;
+  white-space: nowrap;
+  box-shadow: var(--btn-shadow);
+}
+.plugins-state-pill.bot,
+.plugins-type-pill.bot {
   color: rgb(var(--sapphire));
   background: rgb(var(--sapphire) / 0.1);
   border-color: rgb(var(--sapphire) / 0.22);
-  box-shadow: var(--btn-shadow);
 }
-.plugins-state-pill.bot .st-ic { width: 10px; height: 10px; margin-right: var(--ds-space-1); }
+.plugins-type-pill.project {
+  color: var(--ds-accent-text, rgb(var(--sapphire)));
+  background: color-mix(in srgb, var(--ds-accent, rgb(var(--sapphire))) 10%, transparent);
+  border-color: color-mix(in srgb, var(--ds-accent, rgb(var(--sapphire))) 24%, transparent);
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.plugins-type-pill.general {
+  color: var(--color-frame-text-muted);
+  background: color-mix(in srgb, var(--color-frame-text-muted) 10%, transparent);
+  border-color: color-mix(in srgb, var(--color-frame-text-muted) 18%, transparent);
+}
+.plugins-state-pill.bot .st-ic,
+.plugins-type-pill .st-ic { width: 10px; height: 10px; margin-right: var(--ds-space-1); flex-shrink: 0; }
+.plugins-project-scope {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-control-border);
+  background: var(--glass-control-bg);
+}
+.plugins-project-scope-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ds-space-1) var(--ds-space-2);
+}
+.plugins-project-scope-label {
+  font: 600 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-frame-text);
+}
+.plugins-project-scope-hint {
+  font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-frame-text-muted);
+}
+.plugins-project-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1);
+  align-items: center;
+}
+.plugins-project-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-hair) var(--ds-space-2);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-control-border);
+  background: var(--color-frame-bg, transparent);
+  color: var(--color-frame-text-muted);
+  font: 500 var(--ds-fs-meta) -apple-system, sans-serif;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+.plugins-project-chip input[type="checkbox"] {
+  margin: 0;
+  accent-color: rgb(var(--sapphire));
+  cursor: pointer;
+}
+.plugins-project-chip.checked {
+  color: rgb(var(--sapphire));
+  background: rgb(var(--sapphire) / 0.1);
+  border-color: rgb(var(--sapphire) / 0.28);
+}
+.plugins-project-empty {
+  font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-frame-text-muted);
+}
+.plugins-project-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ds-space-2);
+}
 .plugins-card-desc {
   font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
   color: var(--color-frame-text-muted);

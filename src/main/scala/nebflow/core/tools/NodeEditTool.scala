@@ -841,7 +841,11 @@ object NodeEditTool extends Tool:
                                 // 引擎代行分配（0 spawn 阶段——createNode 落库前）。分配失败 =
                                 // fail-open 空集照走（台账留痕）；解析/注入失败 = Left 显式拒。
                                 nebflow.core.project.PluginInjection
-                                  .allocatePreparation(subject = s"node:$nodename", taskText = task.getOrElse(nodename))
+                                  .allocatePreparation(
+                                    subject = s"node:$nodename",
+                                    taskText = task.getOrElse(nodename),
+                                    project = rt.engine.effectiveProjectScope
+                                  )
                                   .flatMap {
                                     case Left(err) =>
                                       IO.pure(Left(ToolError(s"plugin allocation refused for node '$nodename' — $err")))

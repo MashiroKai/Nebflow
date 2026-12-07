@@ -192,7 +192,13 @@ class NodeEngine(
    * （[[PluginInjection.forNode]]——delegate spawn ＋ flow/链每步 spawn 是分配
    * 触发点全集；声明集在场仍恒为权威，派发许可判定点在落库时刻的既有口径不变）。
    */
-  val delegateScope: Boolean = false
+  val delegateScope: Boolean = false,
+  /**
+   * 显式目标项目作用域（`DelegateFlowHosts.mount` 传入 `project: Option[String]`；
+   * `None` 且 `delegateScope = true` 表示无归属项目的通用 delegate，仅可见通用插件；
+   * per-project 引擎缺省回落 `Some(projectName)`）。
+   */
+  val projectScope: Option[String] = None
 ) extends NodeCanceller
     with NodeRecovery
     with NodeDelivery
@@ -201,6 +207,9 @@ class NodeEngine(
     with NodeCompletion
     with NodeStarter:
   private[project] val logger = NebflowLogger.forName("nebflow.node.engine")
+
+  def effectiveProjectScope: Option[String] =
+    projectScope.orElse(if delegateScope then None else Some(projectName))
 
   /**
    * **属主边槽**（面板代际层级批 2026-11-06 · design 裁定 A②）：本项目「当前分发器」

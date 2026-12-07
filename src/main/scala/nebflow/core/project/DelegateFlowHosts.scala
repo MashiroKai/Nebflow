@@ -213,7 +213,8 @@ object DelegateFlowHosts:
                   // jev-plugins 批 #1226（S9 扩面）：作用域引擎 = 分配触发点（链每步
                   // spawn）——节点空声明走分配面（PluginInjection.forNode）；per-project
                   // 引擎不传（缺省 false = 逐字节旧行为）。
-                  delegateScope = true
+                  delegateScope = true,
+                  projectScope = project
                 )
                 rt = DelegateFlowRuntime(delegateId, project, baseWorkspace, engineCwd, store, engine)
                 _ <- hosts.update(_ + (delegateId -> rt))

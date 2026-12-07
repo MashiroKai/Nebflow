@@ -223,6 +223,15 @@ def load_plugin(dirpath):
     engine_tools = [t for t in raw_engine_tools if isinstance(t, str)] if isinstance(raw_engine_tools, list) else []
     raw_type = first_text(manifest.get("type")).strip().lower()
     plugin_type = "bot" if raw_type == "bot" else "project"
+    raw_projects = manifest.get("projects") if isinstance(manifest.get("projects"), list) else []
+    manifest_projects = []
+    seen_projects = set()
+    for item in raw_projects:
+        if isinstance(item, str) and item.strip():
+            key = item.strip().lower()
+            if key not in seen_projects:
+                seen_projects.add(key)
+                manifest_projects.append(item.strip())
     bot_ext = extensions.get("org.nebflow/bot") if isinstance(extensions.get("org.nebflow/bot"), dict) else {}
     bot_prompt = first_text(bot_ext.get("prompt")).strip() if bot_ext else ""
     bot_capabilities = [c for c in bot_ext.get("capabilities", []) if isinstance(c, str) and c.strip()] if isinstance(bot_ext.get("capabilities"), list) else []
@@ -237,6 +246,7 @@ def load_plugin(dirpath):
             "dir_name": name,
             "version": first_text(manifest.get("version")),
             "type": plugin_type,
+            "projects": manifest_projects,
             "description": first_text(manifest.get("description")),
             "author": first_text(author_name),
             "keywords": [k for k in manifest.get("keywords", []) if isinstance(k, str)],
@@ -346,7 +356,26 @@ def scan_registry(root):
                 ),
             }
         )
+    projects_cfg = cfg.get("projects") if isinstance(cfg.get("projects"), dict) else {}
     for p in plugins:
+        if p.get("type") == "bot":
+            p["projects"] = []
+            p["scope"] = "bot"
+        else:
+            raw_override = projects_cfg.get(p["name"])
+            if isinstance(raw_override, list):
+                norm = []
+                seen_p = set()
+                for item in raw_override:
+                    if isinstance(item, str) and item.strip():
+                        k = item.strip().lower()
+                        if k not in seen_p:
+                            seen_p.add(k)
+                            norm.append(item.strip())
+                p["projects"] = norm
+            else:
+                p["projects"] = list(p.get("projects") or [])
+            p["scope"] = "project" if p["projects"] else "general"
         (
             p["trusted"],
             p["approved_at"],
@@ -371,10 +400,18 @@ def status_tag(p):
     return "[dispatchable]"
 
 
+def scope_tag(p):
+    scope = p.get("scope") or ("bot" if p.get("type") == "bot" else ("project" if p.get("projects") else "general"))
+    if scope == "bot":
+        return "「Bot 型」"
+    if scope == "project":
+        return f"「项目型: {', '.join(p.get('projects') or [])}」"
+    return "「通用」"
+
+
 def render_plugin(p, matched=None):
-    ptype = p.get("type") or "project"
     lines = [
-        f"{p['name']} {p['version'] or '-'} [{ptype}] {status_tag(p)}",
+        f"{p['name']} {p['version'] or '-'} {scope_tag(p)} {status_tag(p)}",
         f"   {p['description'] or '(no description)'}",
     ]
     if p["skills"]:
@@ -409,7 +446,13 @@ def searchable_fields(p):
 
     description 走 search_description（组件面反句剥离）；真正带 MCP 的包由
     mcp_servers 字段（server 名）自然命中——`search mcp` 的正例面。"""
-    fields = [("name", p["name"]), ("type", p.get("type") or "project"), ("description", search_description(p["description"]))]
+    fields = [
+        ("name", p["name"]),
+        ("type", p.get("type") or "project"),
+        ("scope", p.get("scope") or "general"),
+        ("description", search_description(p["description"])),
+    ]
+    fields += [("project", proj) for proj in (p.get("projects") or [])]
     fields += [("keyword", k) for k in p["keywords"]]
     for s in p["skills"]:
         fields.append(("skill", s["id"]))

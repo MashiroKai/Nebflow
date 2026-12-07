@@ -80,10 +80,18 @@ object PluginCommand extends CliCommand:
                 val name = p.hcursor.downField("name").as[String].getOrElse("?")
                 val version = p.hcursor.downField("version").as[String].getOrElse("-")
                 val pluginType = p.hcursor.downField("type").as[String].getOrElse("project")
+                val projects = p.hcursor.downField("projects").as[List[String]].getOrElse(Nil)
+                val scope = p.hcursor.downField("scope").as[String].getOrElse(
+                  if pluginType == "bot" then "bot" else if projects.nonEmpty then "project" else "general"
+                )
+                val scopeMark = scope match
+                  case "bot" => "Bot 型"
+                  case "project" => s"项目型: ${projects.mkString(", ")}"
+                  case _ => "通用"
                 val trust = p.hcursor.downField("trust").downField("status").as[String].getOrElse("blocked")
                 // 无审批批（2026-09-13）：blocked / contentChanged 为独立维度，逐项打标
                 val marks = List(
-                  Option.when(pluginType == "bot")("bot"),
+                  Some(scopeMark),
                   Option.when(p.hcursor.downField("blocked").as[Boolean].getOrElse(false))("BLOCKED"),
                   Option.when(p.hcursor.downField("contentChanged").as[Boolean].getOrElse(false))("content-changed")
                 ).flatten

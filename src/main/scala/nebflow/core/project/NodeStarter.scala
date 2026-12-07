@@ -543,7 +543,12 @@ private[project] trait NodeStarter:
     // spawn 腿与步级会话同源——「prepareNodePlugins 等价路径」单一真相源）。本处
     // 仅传引擎作用域事实：delegate 作用域引擎（delegateScope=true）空声明走分配面，
     // per-project 引擎逐字节旧行为。
-    PluginInjection.forNode(node, delegateScope = delegateScope, scopeKey = rootSessionId)
+    PluginInjection.forNode(
+      node,
+      delegateScope = delegateScope,
+      scopeKey = rootSessionId,
+      project = effectiveProjectScope
+    )
 
   /**
    * 内容面运行时重验（§B.5 信任联动，ProjectActor.TtlTick 30s 驱动）：停用**被封禁**
