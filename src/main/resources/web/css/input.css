@@ -1763,39 +1763,30 @@ html.no-backdrop #mention-dropdown {
 /* 保留带：只在装配了胶囊的主输入条上让出高度（fm 轻量条不受影响）。
    手机档特异度高于 mobileLayer.css 的 `body.mobile-layer #input-bar`。 */
 #input-bar.composer-has-chips {
-  padding-bottom: calc(var(--ds-space-1h) + 18px);
+  padding-bottom: calc(var(--nf-conc-inset) + var(--nf-conc-h) + 3px);
 }
 body.mobile-layer #input-bar.composer-has-chips {
   /* 手机档：气泡本体按既有 -8px 光学出血贴到条底（mobile-composer-occlusion 批的
      决定，本批不动它），故胶囊带额外让开这 8px —— 条高 +8px 换「胶囊带与气泡盒
      零交叠」这条硬判据。 */
-  padding-bottom: calc(4px + 26px);
+  padding-bottom: calc(var(--nf-conc-inset) + var(--nf-conc-h) + 9px);
 }
 
-/* ══ 同心圆角单源（作者令 2026-12-06 19:20「这个内部的空闲和选择模型的圆角
-   要和外围的圆角是弧度平行的」）═══════════════════════════════════════════
-   改前：两枚胶囊取 `.mchain-chip` 的 `--ds-radius-chip`（6px 静态档位），与外框
-   20px 弧是**两条不同心的弧** —— 弧线不平行、缝隙从 1.3px 到 5px 不等宽，读作
-   「浮在里面的独立药丸」（作者截图与原话）。改后按同心法则推导，本批唯一来源：
-     外框 R = --nf-conc-r-outer（= --ds-radius-shell 20px，#input-bar 的实际
-              border-radius 取值，见本文件外壳单一定义条）；
-     贴边距离 d = --nf-conc-inset（唯一一处「内件离外框多远」的数）；
-     内件贴边角 R = R − d（15px）⇒ 与外框弧同心，缝隙恒 = d，两条弧平行；
-     内件对角 = h − (R − d)（1px）：CSS 规定相邻两角半径之和不得超边长，四角
-     同取 15px 会触发等比缩放、一起缩成 8px = h/2 的硬胶囊（正是作者点名的
-     「药丸」）；余数角是**推导值**，不是手写数字。
-   取舍申报：完全对称的胶囊要同心，须 d = R − h/2 = 12px（弧心与外框角心重合），
-   那会把两枚胶囊各向内推 7px、缝隙放大到 12px（更像漂浮药丸）；本批选「贴边
-   5px + 贴边角同心」，保住贴边与缝隙宽度。
-   读数：tests/composer-radius-concentric.spec.mjs（四腿 × 四档，含改前对照腿）。 */
+/* ══ 对称胶囊 + 同心和谐单源（作者令 2026-12-07 05:40「输入框的那个胶囊的样式
+   尽量和外边的框保持和谐 但是也还是要维持胶囊的样式」）════════════════════════
+   几何关系（唯一来源）：
+     外框 R = --nf-conc-r-outer（= --ds-radius-shell 20px）；
+     胶囊高 h = --nf-conc-h（22px）⇒ 四角对称胶囊半径 R_pill = h / 2 = 11px；
+     贴边距离 d = --nf-conc-inset（9px）⇒ R_outer − d = 20 − 9 = 11px = R_pill；
+   四角全部对称圆润（11px），同时与外框 20px 圆角保持同心弧度平行（差值 0px），
+   既保留完整胶囊造型，又消除角部平顶/尖顶异形角与不均留白。 */
 #input-bar {
-  --nf-conc-inset: 5px;
-  --nf-conc-h: 16px; /* 两枚胶囊的固定盒高（下方两条规则同取） */
-  --nf-conc-band-h: 18px; /* 胶囊带高度（保留带让位与纵向居中同取） */
-  --nf-conc-r-inner: calc(var(--nf-conc-r-outer) - var(--nf-conc-inset));
-  --nf-conc-r-far: calc(var(--nf-conc-h) - var(--nf-conc-r-inner));
+  --nf-conc-inset: 9px;
+  --nf-conc-h: 22px; /* 两枚胶囊的固定盒高（下方两条规则同取） */
+  --nf-conc-band-h: var(--nf-conc-h); /* 胶囊带高度（保留带让位与纵向居中同取） */
+  --nf-conc-r-pill: calc(var(--nf-conc-h) / 2);
   --nf-think-rail-h: 6px; /* 彩虹轨道可见高 */
-  --nf-think-slider-h: 18px; /* 轨道件盒高（原生 range，可拖） */
+  --nf-think-slider-h: var(--nf-conc-band-h); /* 轨道件盒高（与胶囊同高居中对齐） */
   /* 轨道贴边距 = 带底距 + 轨道在滑块盒内的居中偏移（与上两行同一表达式推导）。 */
   --nf-conc-inset-rail: calc(var(--nf-conc-inset) + (var(--nf-think-slider-h) - var(--nf-think-rail-h)) / 2);
   /* 轨道两端：同心值 R − d，但细轨 h=6 承载不了（几何上限 = h/2）⇒ 由同一
@@ -1864,7 +1855,7 @@ body.mobile-layer #input-bar.composer-has-chips {
 .composer-think {
   flex: 0 1 150px;
   min-width: 84px;
-  height: 18px;
+  height: var(--nf-conc-band-h);
   display: flex;
   align-items: center;
   /* 保留带三段：状态胶囊贴气泡（左端）、滑块居中偏左、模型胶囊贴发送键（右端）。
@@ -1929,22 +1920,19 @@ body.mobile-layer #input-bar.composer-has-chips {
   cursor: pointer;
 }
 
-/* ── 两枚胶囊的圆角：同心法则落点（唯一处）────────────────────────────────
-   贴边两角 = --nf-conc-r-inner（R − d，与外框弧同心、缝隙等宽）；对角两角 =
-   --nf-conc-r-far（h − (R − d)，高度预算余数）。四角都是推导值：没有任何一处
-   再写 6px / 999px / 8px。选择器带 `.composer-chips` 前缀 ⇒ 特异性高于
-   `.mchain-chip`（sidebar.css），不受加载顺序影响；`.mchain-chip` 族本身不动
-   （/model 面板等其它消费面继续用 --ds-radius-chip）。
-   焦点环基座（focus-ring F7）也因此落到同心档：环随外框弧平行。 */
+/* ── 两枚胶囊的圆角：对称胶囊 + 同心和谐（唯一处）──────────────────────────
+   四角同取 --nf-conc-r-pill（= h / 2 = 11px），与外框 R_outer − inset（20 − 9 = 11px）
+   精确同心。选择器带 `.composer-chips` 前缀 ⇒ 特异性高于 `.mchain-chip`（sidebar.css），
+   不受加载顺序影响；`.mchain-chip` 族本身不动。 */
 .composer-chips .composer-status,
 .composer-chips .composer-model {
-  border-radius: var(--nf-conc-r-far) var(--nf-conc-r-far) var(--nf-conc-r-inner) var(--nf-conc-r-inner);
+  border-radius: var(--nf-conc-r-pill);
 }
 /* 触控命中盒外扩（视觉不变；手机可点面 ≥36px 高）。 */
 .composer-model::after {
   content: '';
   position: absolute;
-  inset: -9px -4px;
+  inset: -7px -4px;
 }
 .composer-model:hover {
   border-color: rgb(var(--sapphire) / 0.45);

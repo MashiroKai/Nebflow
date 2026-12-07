@@ -1,14 +1,15 @@
 #!/usr/bin/env node
-// composer-radius-concentric.spec.mjs — 输入条内件圆角与外框同心（弧度平行）判据
-// （作者令 2026-12-06 19:20：「这个内部的空闲和选择模型的圆角 要和外围的圆角是弧度平行的」）
+// composer-radius-concentric.spec.mjs — 输入条胶囊「对称圆润 + 与外框和谐」判据
+// （作者令 2026-12-07 05:40：「输入框的那个胶囊的样式 尽量和外边的框保持和谐 但是也还是要维持胶囊的样式」）
 //
 // 判据（先红后绿）：
-//   1. 四内件（左下状态胶囊 / 右下模型胶囊 / 彩虹拖条轨道两端 / 附件按钮命中区）
-//      取 computed border-radius 与几何 inset，断言 |R_inner - (R_outer - inset)| <= 0.5px；
-//      附件按钮位于角落弧区外（insetRight > R_outer），保持正圆（与语音光球、发送键同给出圆心/半径读数）。
-//   2. 负例：没有任何内件使用胶囊形硬圆（border-radius >= h/2 且 != 同心值，或 999px / --ds-radius-pill）。
-//   3. 单源联动：改 #input-bar 的 --nf-conc-r-outer（如 20px -> 18px），内件贴边圆角同步变为 13px。
-//   4. 桌面 1440×900 / 手机 390×844 × 浅/深 四档全成立。
+//   1. 四角对称胶囊：左下状态胶囊与右下模型胶囊四角圆角相等且等于 h/2（|tl - h/2| <= 0.5，
+//      |tl - tr| <= 0.5, |tl - br| <= 0.5, |tl - bl| <= 0.5），绝无 1px 尖顶/平顶角。
+//   2. 与外框和谐同心：|R_pill - (R_outer - inset)| <= 0.5px，且左/右贴边距与底贴边距相等（<= 0.5px）。
+//   3. 彩虹拖条轨道：两端圆角由 --nf-conc-r-rail 推导，且滑块与两枚胶囊纵向居中对齐（|cy_slider - cy_chip| <= 0.5px）。
+//   4. 附件/语音光球/发送键保持正圆，附件按钮位于角弧外。
+//   5. 单源联动：改 #input-bar 的 --nf-conc-h（如 22px -> 20px），两枚胶囊高度与四角圆角同步变为 20px / 10px。
+//   6. 桌面 1440×900 / 手机 390×844 × 浅/深 四档全成立。
 //
 // 用法：
 //   node tests/composer-radius-concentric.spec.mjs [--web-root <dir>] [--shots <dir>] [--out <json>]
@@ -131,13 +132,17 @@ async function runViewport(browser, { name, width, height, scheme }) {
     const insetRail = +(sl.insetBottom + (sl.h - trackHeight) / 2).toFixed(2);
     const expectedRail = +Math.min(rOuterBL - insetRail, trackHeight / 2).toFixed(2);
 
-    // 单源联动探针：临时改 --nf-conc-r-outer 为 18px，读状态/模型胶囊是否同步变为 13px
-    const prevOuter = bar.style.getPropertyValue('--nf-conc-r-outer');
-    bar.style.setProperty('--nf-conc-r-outer', '18px');
-    const stAfter = num(getComputedStyle(status).borderBottomLeftRadius);
-    const mdAfter = num(getComputedStyle(model).borderBottomRightRadius);
-    if (prevOuter) bar.style.setProperty('--nf-conc-r-outer', prevOuter);
-    else bar.style.removeProperty('--nf-conc-r-outer');
+    // 单源联动探针：临时改 --nf-conc-h 为 20px，读状态/模型胶囊高度与四角圆角是否同步变为 20px / 10px
+    const prevH = bar.style.getPropertyValue('--nf-conc-h');
+    bar.style.setProperty('--nf-conc-h', '20px');
+    const stAfterCs = getComputedStyle(status);
+    const mdAfterCs = getComputedStyle(model);
+    const stAfterH = +status.getBoundingClientRect().height.toFixed(2);
+    const mdAfterH = +model.getBoundingClientRect().height.toFixed(2);
+    const stAfterR = num(stAfterCs.borderTopLeftRadius);
+    const mdAfterR = num(mdAfterCs.borderTopLeftRadius);
+    if (prevH) bar.style.setProperty('--nf-conc-h', prevH);
+    else bar.style.removeProperty('--nf-conc-h');
 
     return {
       rOuterBL, rOuterBR,
@@ -148,35 +153,49 @@ async function runViewport(browser, { name, width, height, scheme }) {
       attach: att,
       send: snd,
       voice: vce,
-      singleSource: { testOuter: 18, statusBL: stAfter, modelBR: mdAfter, expected: 13 },
+      singleSource: { testH: 20, statusH: stAfterH, modelH: mdAfterH, statusR: stAfterR, modelR: mdAfterR, expectedH: 20, expectedR: 10 },
     };
   });
 
-  // Leg 1: 左下状态胶囊同心
+  const isSymPill = (g) => {
+    const target = g.h / 2;
+    return Math.abs(g.tl - target) <= 0.5
+      && Math.abs(g.tr - target) <= 0.5
+      && Math.abs(g.br - target) <= 0.5
+      && Math.abs(g.bl - target) <= 0.5
+      && g.tl >= 8;
+  };
+
+  // Leg 1: 左下状态胶囊对称圆润 + 与外框和谐同心
   const stExpected = +(probe.rOuterBL - probe.status.insetBottom).toFixed(2);
   const stDiff = Math.abs(probe.status.bl - stExpected);
-  const stSym = Math.abs(probe.status.insetLeft - probe.status.insetBottom);
-  rec(`[${tag}] L1 状态胶囊同心 (|R_bl - (R_outer - d)| <= 0.5)`,
-    stDiff <= 0.5 && stSym <= 0.5,
-    { rOuter: probe.rOuterBL, d_left: probe.status.insetLeft, d_bottom: probe.status.insetBottom, rInner_bl: probe.status.bl, rInner_tl: probe.status.tl, expected: stExpected, diff: +stDiff.toFixed(2) });
+  const stSymInset = Math.abs(probe.status.insetLeft - probe.status.insetBottom);
+  const stSymPill = isSymPill(probe.status);
+  rec(`[${tag}] L1 状态胶囊对称圆润且与外框和谐 (|R_pill - (R_outer - d)| <= 0.5)`,
+    stSymPill && stDiff <= 0.5 && stSymInset <= 0.5,
+    { rOuter: probe.rOuterBL, h: probe.status.h, d_left: probe.status.insetLeft, d_bottom: probe.status.insetBottom, tl: probe.status.tl, tr: probe.status.tr, br: probe.status.br, bl: probe.status.bl, expected: stExpected, diff: +stDiff.toFixed(2) });
 
-  // Leg 2: 右下模型胶囊同心
+  // Leg 2: 右下模型胶囊对称圆润 + 与外框和谐同心
   const mdExpected = +(probe.rOuterBR - probe.model.insetBottom).toFixed(2);
   const mdDiff = Math.abs(probe.model.br - mdExpected);
-  const mdSym = Math.abs(probe.model.insetRight - probe.model.insetBottom);
-  rec(`[${tag}] L2 模型胶囊同心 (|R_br - (R_outer - d)| <= 0.5)`,
-    mdDiff <= 0.5 && mdSym <= 0.5,
-    { rOuter: probe.rOuterBR, d_right: probe.model.insetRight, d_bottom: probe.model.insetBottom, rInner_br: probe.model.br, rInner_tr: probe.model.tr, expected: mdExpected, diff: +mdDiff.toFixed(2) });
+  const mdSymInset = Math.abs(probe.model.insetRight - probe.model.insetBottom);
+  const mdSymPill = isSymPill(probe.model);
+  rec(`[${tag}] L2 模型胶囊对称圆润且与外框和谐 (|R_pill - (R_outer - d)| <= 0.5)`,
+    mdSymPill && mdDiff <= 0.5 && mdSymInset <= 0.5,
+    { rOuter: probe.rOuterBR, h: probe.model.h, d_right: probe.model.insetRight, d_bottom: probe.model.insetBottom, tl: probe.model.tl, tr: probe.model.tr, br: probe.model.br, bl: probe.model.bl, expected: mdExpected, diff: +mdDiff.toFixed(2) });
 
-  // Leg 3: 彩虹拖条轨道两端同心推导（非 999px / 非静态 --ds-radius-chip）
+  // Leg 3: 彩虹拖条轨道两端同心推导 + 纵向与胶囊居中对齐
   const trDiff = Math.abs(probe.track.resolvedRadius - probe.track.expectedRail);
   const trSourceOk = typeof probe.track.ruleRadius === 'string'
     && probe.track.ruleRadius.includes('--nf-conc-r-rail')
     && !probe.track.ruleRadius.includes('999px')
     && !probe.track.ruleRadius.includes('--ds-radius-chip');
-  rec(`[${tag}] L3 彩虹轨道同心表达式 (|R_rail - min(R_outer - d, h/2)| <= 0.5)`,
-    trDiff <= 0.5 && trSourceOk,
-    { ruleRadius: probe.track.ruleRadius, rOuter: probe.rOuterBL, d_rail: probe.track.insetRail, rRail: probe.track.resolvedRadius, expected: probe.track.expectedRail });
+  const slCy = probe.slider.insetBottom + probe.slider.h / 2;
+  const stCy = probe.status.insetBottom + probe.status.h / 2;
+  const slAlignDiff = Math.abs(slCy - stCy);
+  rec(`[${tag}] L3 彩虹轨道同心表达式 + 纵向居中对齐`,
+    trDiff <= 0.5 && trSourceOk && slAlignDiff <= 0.5,
+    { ruleRadius: probe.track.ruleRadius, rOuter: probe.rOuterBL, d_rail: probe.track.insetRail, rRail: probe.track.resolvedRadius, expected: probe.track.expectedRail, slCy: +slCy.toFixed(2), stCy: +stCy.toFixed(2), alignDiff: +slAlignDiff.toFixed(2) });
 
   // Leg 4: 附件按钮命中区 + 语音光球/发送键正圆几何关系
   const attOutsideCorner = probe.attach.insetRight > probe.rOuterBR;
@@ -191,19 +210,19 @@ async function runViewport(browser, { name, width, height, scheme }) {
       send: { w: probe.send.w, h: probe.send.h, insetRight: probe.send.insetRight, insetTop: probe.send.insetTop, r: probe.send.bl },
     });
 
-  // 负例：禁止胶囊硬圆（border-radius >= h/2 且 != 同心值，或 999px）
-  const statusIsHardPill = probe.status.bl >= probe.status.h / 2 && Math.abs(probe.status.bl - stExpected) > 0.5;
-  const modelIsHardPill = probe.model.br >= probe.model.h / 2 && Math.abs(probe.model.br - mdExpected) > 0.5;
-  const no999 = !String(probe.status.rawRadius).includes('999')
-    && !String(probe.model.rawRadius).includes('999')
-    && !String(probe.track.ruleRadius).includes('999');
-  rec(`[${tag}] N1 负例：无胶囊硬圆（>=h/2 且非同心值 / 无 999px）`,
-    !statusIsHardPill && !modelIsHardPill && no999 && trSourceOk,
-    { statusIsHardPill, modelIsHardPill, no999, trackRule: probe.track.ruleRadius });
+  // 负例：禁止上下不对称平顶/尖顶角（tl/tr 远小于 bl/br 或 < h/2）
+  const statusFlatTop = Math.abs(probe.status.tl - probe.status.bl) > 0.5 || probe.status.tl < probe.status.h / 2 - 0.5;
+  const modelFlatTop = Math.abs(probe.model.tr - probe.model.br) > 0.5 || probe.model.tr < probe.model.h / 2 - 0.5;
+  rec(`[${tag}] N1 负例：无平顶/尖顶不对称异形角`,
+    !statusFlatTop && !modelFlatTop && trSourceOk,
+    { statusFlatTop, modelFlatTop, status: { tl: probe.status.tl, bl: probe.status.bl }, model: { tr: probe.model.tr, br: probe.model.br } });
 
   // 单源联动
-  rec(`[${tag}] S1 单源联动（改外框 18px -> 内件同步 13px）`,
-    Math.abs(probe.singleSource.statusBL - 13) <= 0.5 && Math.abs(probe.singleSource.modelBR - 13) <= 0.5,
+  rec(`[${tag}] S1 单源联动（改 --nf-conc-h 20px -> 盒高 20px / 圆角 10px）`,
+    Math.abs(probe.singleSource.statusH - 20) <= 0.5
+    && Math.abs(probe.singleSource.modelH - 20) <= 0.5
+    && Math.abs(probe.singleSource.statusR - 10) <= 0.5
+    && Math.abs(probe.singleSource.modelR - 10) <= 0.5,
     probe.singleSource);
 
   // 截图：聚焦左下角 + 右下角，另存全底边对照
