@@ -664,6 +664,7 @@ export function initComposerCapsules() {
   }
   window.addEventListener('session-compacting', () => renderStatus());
   window.addEventListener('nf:session-switched', () => refreshAll());
+  window.addEventListener('bot-list-changed', () => refreshAll());
 
   // 对账节拍（只读：同值不写 DOM）。状态/待答镜像/会话切换由多处状态变更驱动，
   // 引擎帧分散在 main.js 各处理器里 —— 这里只把镜像读出来，不另存第二份状态。

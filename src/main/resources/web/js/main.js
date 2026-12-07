@@ -212,7 +212,7 @@ import { initFleetUpdate } from './fleetUpdate.js';
 import { initDropbox } from './dropbox.js';
 import { initContacts } from './contacts.js';
 import { initMessages } from './messages.js';
-import { initBotFabs, syncMainSessionChrome } from './botMode.js';
+import { initBotFabs, syncMainSessionChrome, syncBotModelInCache } from './botMode.js';
 // desktop-search-field 批（2026-11-17）：「消息」面板顶部搜索框（社交消息检索，
 // 与手机常驻条同一引擎 js/socialSearchCore.js）；随好友门控同拍装配。
 import { initPanelSearch } from './panelSearch.js';
@@ -3378,8 +3378,16 @@ onMessage('modelOptions', (msg, view) => {
 
 onMessage('sessionModelSet', (msg, view) => {
   if (!msg.sessionId) return;
+  const nextRef = msg.modelRef === 'default' ? '' : (msg.modelRef || '');
   state.sessionModelSelections ||= {};
-  state.sessionModelSelections[msg.sessionId] = msg.modelRef === 'default' ? '' : msg.modelRef;
+  state.sessionModelSelections[msg.sessionId] = nextRef;
+  if (state.sessionModelInfo && state.sessionModelInfo[msg.sessionId] && state.sessionModelInfo[msg.sessionId].model) {
+    if (!nextRef || state.sessionModelInfo[msg.sessionId].model !== nextRef) {
+      delete state.sessionModelInfo[msg.sessionId].model;
+      try { localStorage.setItem(getLsModelInfoKey(), JSON.stringify(state.sessionModelInfo)); } catch(e) {}
+    }
+  }
+  syncBotModelInCache(msg.sessionId, nextRef || null);
 });
 
 // --- Runtime model change (fallback kicked in) ---
