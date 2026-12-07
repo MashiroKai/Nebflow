@@ -37,6 +37,9 @@ let batchGeneration = 0;
 /** 当前批次的载荷（行点击 → canvas 聚焦用）。
  *  @type {any} */
 let currentPayload = null;
+/** 当前批次的按需拉取定位上下文（sessionId / messageTimestamp）。
+ *  @type {{ sessionId?: string, messageTimestamp?: number }} */
+let currentBatchCtx = {};
 /** init 幂等闸。 */
 let initialized = false;
 /** locale 监听幂等闸（面板重建不叠加监听）。 */
@@ -248,7 +251,7 @@ function renderBatch(payload) {
       list.querySelectorAll('.nf-fc-openfail').forEach((el) => el.classList.remove('nf-fc-openfail'));
       import('./diffCanvas.js').then(({ openFileChangesCanvas }) => {
         if (generation !== batchGeneration) return;
-        const entry = openFileChangesCanvas(payload, { focusIndex: i });
+        const entry = openFileChangesCanvas(payload, { focusIndex: i, ...currentBatchCtx });
         if (!entry) setMetaError(row); // canvas 容器不在（openTab null）——可见失败，禁静默
         else setMetaTotals(); // 成功 = 失败面清除（错误态不残留）
       }).catch(() => setMetaError(row));
@@ -286,6 +289,7 @@ export function initDiffPanel() {
     const closeGeneration = ++batchGeneration;
     currentBatchKey = null;
     currentPayload = null;
+    currentBatchCtx = {};
     syncChipActive(null);
     clearBatch();
     try {
@@ -312,6 +316,10 @@ export async function openDiffBatch(payload, opts = {}) {
   const generation = ++batchGeneration;
   currentBatchKey = key;
   currentPayload = payload;
+  currentBatchCtx = {
+    sessionId: opts?.sessionId || '',
+    messageTimestamp: opts?.messageTimestamp,
+  };
   ensurePanelDom();
   try {
     renderBatch(payload);
@@ -333,7 +341,7 @@ export async function openDiffBatch(payload, opts = {}) {
   try {
     const { openFileChangesCanvas } = await import('./diffCanvas.js');
     if (generation !== batchGeneration) return;
-    const entry = openFileChangesCanvas(payload, { focusIndex: Number(opts.focusIndex) || 0 });
+    const entry = openFileChangesCanvas(payload, { focusIndex: Number(opts.focusIndex) || 0, ...currentBatchCtx });
     if (!entry) {
       // 二次加载清剿批：canvas 通道不可用（容器不在）不再静默——meta 槽可见失败
       // 文案（左栏列表照常成立；作者令②禁静默无响应）。

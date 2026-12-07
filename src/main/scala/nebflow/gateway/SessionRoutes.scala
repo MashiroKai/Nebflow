@@ -130,6 +130,21 @@ private[gateway] object SessionRoutes:
           }
         }
 
+      // On-demand fileChanges diff lookup (WS historyPage / injected frames omit
+      // heavy `diffText` bodies by default; clicking a file fetches its full diff
+      // from `.ui.json` over HTTP GET).
+      case req @ GET -> Root / "sessions" / sessionId / "file-changes" =>
+        withAuth(req) {
+          val pathOpt = req.params.get("path").map(_.trim).filter(_.nonEmpty)
+          val nodeIdOpt = req.params.get("nodeId").map(_.trim).filter(_.nonEmpty)
+          val generatedAtOpt = req.params.get("generatedAt").flatMap(_.trim.toLongOption)
+          val timestampOpt = req.params.get("timestamp").flatMap(_.trim.toLongOption)
+          queryFileChanges(sessionStore, sessionId, pathOpt, nodeIdOpt, generatedAtOpt, timestampOpt).flatMap {
+            case Right(json) => Ok(json)
+            case Left(errJson) => NotFound(errJson)
+          }
+        }
+
       // 按牌取原消息（msgchip 批 2026-11-01，作者令「消息身份牌系统升级」取数腿）：
       // **只读**端点——前端聊天气泡里的短名牌 chip（{{msg:sid8-seq6|短名}} 渲染形态）
       // 点击弹小窗时，跨会话/后台 agent 的牌经此按牌号取映射全文。同会话优先前端
@@ -188,5 +203,43 @@ private[gateway] object SessionRoutes:
 
     }
   end routes
+
+  private[gateway] def queryFileChanges(
+    sessionStore: nebflow.core.SessionStore,
+    sessionId: String,
+    pathOpt: Option[String],
+    nodeIdOpt: Option[String],
+    generatedAtOpt: Option[Long],
+    timestampOpt: Option[Long]
+  ): IO[Either[Json, Json]] =
+    sessionStore.findFileChanges(sessionId, nodeIdOpt, generatedAtOpt, timestampOpt).map {
+      case None =>
+        Left(Json.obj("found" -> false.asJson, "error" -> "fileChanges not found".asJson))
+      case Some(fc) =>
+        pathOpt match
+          case None =>
+            Right(Json.obj("found" -> true.asJson, "sessionId" -> sessionId.asJson, "fileChanges" -> fc))
+          case Some(targetPath) =>
+            val files = fc.hcursor.downField("files").as[List[Json]].getOrElse(Nil)
+            files.find(_.hcursor.get[String]("path").toOption.contains(targetPath)) match
+              case Some(fileJson) =>
+                Right(
+                  Json.obj(
+                    "found" -> true.asJson,
+                    "sessionId" -> sessionId.asJson,
+                    "nodeId" -> fc.hcursor.get[String]("nodeId").toOption.asJson,
+                    "generatedAt" -> fc.hcursor.get[Long]("generatedAt").toOption.asJson,
+                    "file" -> fileJson
+                  )
+                )
+              case None =>
+                Left(
+                  Json.obj(
+                    "found" -> false.asJson,
+                    "error" -> s"file not found in fileChanges: $targetPath".asJson,
+                    "path" -> targetPath.asJson
+                  )
+                )
+    }
 
 end SessionRoutes

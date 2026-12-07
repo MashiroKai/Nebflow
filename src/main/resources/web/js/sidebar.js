@@ -2122,7 +2122,7 @@ export function resetChatForActiveSession() {
   const isStreaming = state.busySessionIds.has(sid);
 
   if (sid) {
-    sendWs({ type: 'getHistory', sessionId: sid, limit: 50 });
+    sendWs({ type: 'getHistory', sessionId: sid, limit: 50, maxBytes: 2 * 1024 * 1024 });
   }
 
   // Restore buffered thinking + text

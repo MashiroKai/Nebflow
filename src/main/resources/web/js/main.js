@@ -2342,9 +2342,28 @@ onMessage('sessionList', (msg, view) => {
   state.folders = allFolders;
   state.foldersWithRules = new Set(msg.foldersWithRules || []);
 
-  const activeId = msg.activeId;
+  // Preserve the user's current active session (especially custom bot / temp sessions
+  // or any still-valid session) across WS reconnects and listSessions refreshes so a
+  // reconnect never forcibly kicks the user back to the default bot (Spider).
+  const curId = state.activeSessionId;
+  const curMeta = curId && Array.isArray(state.sessions)
+    ? state.sessions.find(s => s.id === curId)
+    : null;
+  const curIsSpecial = Boolean(
+    curId && (
+      curId.startsWith('bot-sess-') ||
+      curMeta?.sessionKind === 'bot' ||
+      curMeta?.sessionKind === 'temp' ||
+      allSessions.some(s => s.id === curId && (s.sessionKind === 'bot' || s.sessionKind === 'temp'))
+    )
+  );
+  const keepCur = Boolean(curId && (curIsSpecial || allSessions.some(s => s.id === curId)));
+  const activeId = keepCur ? curId : msg.activeId;
+  const sessionsForSidebar = (curIsSpecial && curMeta && !allSessions.some(s => s.id === curId))
+    ? [curMeta, ...allSessions]
+    : allSessions;
 
-  renderSessionSidebar(allSessions, activeId);
+  renderSessionSidebar(sessionsForSidebar, activeId);
   syncMainSessionChrome();
   // F-1 (permshield F1, 2026-09-13): a session list frame is one of the two
   // "another writer changed the global mode" arrival paths (the other is
@@ -5414,7 +5433,7 @@ onReconnect((isReconnect) => {
     const view = findViewBySessionId(sid);
     if (view) {
       view.pagination.pendingInitialLoad = true;
-      sendWs({ type: 'getHistory', sessionId: sid, limit: 50 });
+      sendWs({ type: 'getHistory', sessionId: sid, limit: 50, maxBytes: 2 * 1024 * 1024 });
     }
     // Re-fetch explorer tree — the initial load may have been dropped
     // if WS wasn't open when nebflow-session-change fired.

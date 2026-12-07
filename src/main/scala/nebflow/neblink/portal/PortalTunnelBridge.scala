@@ -879,9 +879,13 @@ private[neblink] final class PortalTunnelBridge(
       case None =>
         logger.debug(s"portal ws_close for unknown cycle requestId=${frame.requestId} — ignored")
       case Some(cycle) =>
-        if !cycle.toLocal.offer(WsCycle.DownlinkItem.LocalClose(frame.code, frame.reason)) then
-          dropWsCycle(cycle, "downlink inbox full at ws_close")
-        else IO.unit
+        logger.info(
+          s"portal ws_close from relay: requestId=${frame.requestId} code=${frame.code} reason=${frame.reason}"
+        ) *> (
+          if !cycle.toLocal.offer(WsCycle.DownlinkItem.LocalClose(frame.code, frame.reason)) then
+            dropWsCycle(cycle, "downlink inbox full at ws_close")
+          else IO.unit
+        )
 
   /**
    * EXTERNAL drop (mailbox consumer / teardown-adjacent paths — NOT on a pump
@@ -969,6 +973,9 @@ private[neblink] final class PortalTunnelBridge(
           messages.reset()
           wsCycles.remove(requestId, cycle)
           val code = if reason == "message-too-large" then 1009 else 1002
+          logger.warnSync(
+            s"portal local ws rejected frame: requestId=$requestId source=assembler-left code=$code reason=$reason"
+          )
           offerUp(WsCycle.UplinkItem.RelayClose(code, reason))
           cycle.toLocal.offer(WsCycle.DownlinkItem.LocalGone)
           ws.abort()
@@ -985,6 +992,9 @@ private[neblink] final class PortalTunnelBridge(
       messages.reset()
       if !failed then
         failed = true
+        logger.infoSync(
+          s"portal local ws closed: requestId=$requestId source=local-onClose code=$statusCode reason=$reason"
+        )
         wsCycles.remove(requestId, cycle)
         offerUp(WsCycle.UplinkItem.RelayClose(statusCode, reason))
         cycle.toLocal.offer(WsCycle.DownlinkItem.LocalGone)
@@ -994,7 +1004,9 @@ private[neblink] final class PortalTunnelBridge(
       messages.reset()
       if !failed then
         failed = true
-        logger.debugSync(s"portal local ws error: requestId=$requestId error=${NeblinkRelayTunnel.describeErr(error)}")
+        logger.warnSync(
+          s"portal local ws error: requestId=$requestId source=local-onError code=1011 err=${NeblinkRelayTunnel.describeErr(error)}"
+        )
         wsCycles.remove(requestId, cycle)
         offerUp(WsCycle.UplinkItem.RelayClose(1011, error.getClass.getSimpleName))
         cycle.toLocal.offer(WsCycle.DownlinkItem.LocalGone)

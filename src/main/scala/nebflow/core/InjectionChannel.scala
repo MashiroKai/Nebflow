@@ -179,7 +179,9 @@ object InjectionChannel:
     val withDelivery = row.delivery.fold(withTeam)(d => withTeam.deepMerge(Json.obj("delivery" -> d.asJson)))
     val withIntake = row.intake.fold(withDelivery)(i => withDelivery.deepMerge(Json.obj("intake" -> i.asJson)))
     val withHeader = row.header.fold(withIntake)(h => withIntake.deepMerge(Json.obj("header" -> h.asJson)))
-    val withDiff = row.fileChanges.fold(withHeader)(fc => withHeader.deepMerge(Json.obj("fileChanges" -> fc)))
+    val withDiff = row.fileChanges.fold(withHeader)(fc =>
+      withHeader.deepMerge(Json.obj("fileChanges" -> nebflow.shared.FileChangesProjection.toLightweightSummary(fc)))
+    )
     // ask-mail 批（2026-11-16）：ask 会话的 Mail 续聊地址——缺席即不落键
     // ⇒ 非 ask 帧字节形态逐字不变。
     val withAskAddr = row.askAddress.fold(withDiff)(a => withDiff.deepMerge(Json.obj("askAddress" -> a.asJson)))
