@@ -1233,7 +1233,7 @@ function buildResultCard() {
     setTimeout(() => input.focus(), 0);
     return card;
   }
-  const addBtn = el('button', 'glass-control fm-add-btn', t('contacts.addFriend'));
+  const addBtn = el('button', 'fm-add-btn', t('contacts.addFriend'));
   addBtn.addEventListener('click', () => { verifyFor = username; render(); });
   foot.appendChild(addBtn);
   card.appendChild(foot);

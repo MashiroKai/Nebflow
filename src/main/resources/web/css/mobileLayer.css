@@ -4073,7 +4073,7 @@ body.mobile-layer .fm-flow .fm-msg.fm-reveal-flash {
    为免同页两枚输入框并存，手机层把桌面块内输入行（.fm-search）收起，只保留
    其结果卡（.fm-result-card，in-flow 推挤下方好友列表）；桌面零改动。 */
 body.mobile-layer #mobile-pages .mobile-page[data-page="contacts"] .fm-search-block {
-  padding: var(--ds-space-block-y) var(--ds-space-half) 0;
+  padding: var(--ds-space-1) var(--ds-space-half) var(--ds-space-1);
 }
 body.mobile-layer #mobile-pages .mobile-page[data-page="contacts"] .fm-search-block > .fm-search {
   display: none;
@@ -4944,6 +4944,14 @@ body.mobile-layer #mobile-pages .fm-req-decline,
 body.mobile-layer #mobile-pages .fm-msg-btn {
   min-width: var(--mtap);
   min-height: var(--mtap);
+}
+body.mobile-layer #mobile-pages .fm-add-btn {
+  position: relative;
+}
+body.mobile-layer #mobile-pages .fm-add-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px -4px;
 }
 
 /* 弹窗退场批：上下文动作表行 = 44 触控行。 */

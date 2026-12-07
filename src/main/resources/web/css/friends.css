@@ -131,8 +131,6 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
    scrollWidth > clientWidth（R6，禁用 overflow-x:hidden 掩盖）。 */
 .fm-req-row .fm-row-name,
 .fm-req-row .fm-row-sub,
-.fm-result-card .fm-row-name,
-.fm-result-card .fm-row-sub,
 .fm-friend-row .fm-row-name,
 .fm-friend-row .fm-row-sub {
   display: -webkit-box;
@@ -147,10 +145,23 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
 }
 
 .fm-req-row .fm-row-meta,
-.fm-result-card .fm-row-meta,
 .fm-friend-row .fm-row-meta {
   flex: 1 1 96px;
   min-width: 72px;
+}
+
+.fm-result-card .fm-row-meta {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.fm-result-card .fm-row-name,
+.fm-result-card .fm-row-sub {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  line-height: 1.4;
 }
 
 .fm-row-badge {
@@ -358,27 +369,38 @@ button.fm-auth-relogin:focus-visible {
   animation: fm-card-in 160ms ease-out both;
 }
 
+.fm-result-card:has(> .fm-result-person) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+}
+
 @keyframes fm-card-in {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 
-/* 结果人区块（微信式分层）：头像 / 显示名 / @Username 两行 */
+/* 结果人区块（微信式分层）：头像 / 显示名 / @Username */
 .fm-result-person {
   display: flex;
   align-items: center;
   gap: var(--ds-space-inline-gap);
+  flex: 1 1 110px;
   min-width: 0;
 }
 
-/* 状态文案 + 动作按钮：独立一行右对齐 */
+/* 状态文案 + 动作按钮：单行内与左侧信息垂直居中对齐，多按钮时右对齐 */
 .fm-result-foot {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: var(--ds-space-1h);
-  margin-top: var(--ds-space-2);
+  flex: 0 0 auto;
+  margin-left: auto;
+  margin-top: 0;
 }
 
 /* 卡内空态文案收紧（列表级 .fm-empty 的 24px 竖排距在卡内过大） */
@@ -405,15 +427,71 @@ button.fm-auth-relogin:focus-visible {
 .fm-searching i:nth-child(2) { animation-delay: 0.2s; }
 .fm-searching i:nth-child(3) { animation-delay: 0.4s; }
 
-.fm-add-btn { flex-shrink: 0; font-size: var(--ds-fs-btn); padding: var(--ds-space-1h) var(--ds-space-3); }
+/* 加好友：极简清新绿主行动胶囊按钮（--ds-accent / --ds-radius-pill） */
+button.fm-add-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  font-size: var(--ds-fs-btn);
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  padding: var(--ds-space-1h) var(--ds-space-3);
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid transparent;
+  background: var(--ds-accent);
+  color: #fff;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color var(--btn-dur-state, 0.15s) ease,
+              transform var(--btn-dur-state, 0.15s) ease,
+              opacity var(--btn-dur-state, 0.15s) ease;
+}
+@media (hover: hover) {
+  button.fm-add-btn:hover {
+    background: color-mix(in srgb, var(--ds-accent) 88%, #000);
+    color: #fff;
+  }
+}
+button.fm-add-btn:active {
+  background: color-mix(in srgb, var(--ds-accent) 78%, #000);
+  transform: scale(var(--btn-press-scale, 0.98));
+}
+button.fm-add-btn:disabled,
+button.fm-add-btn[aria-disabled="true"] {
+  opacity: var(--btn-disabled-opacity, 0.5);
+  cursor: not-allowed;
+  transform: none;
+}
+button.fm-add-btn:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: 2px;
+}
+
+/* 同卡态次要胶囊按钮（发消息 / 取消拉黑） */
+button.fm-msg-btn,
+button.fm-unblock-btn {
+  flex-shrink: 0;
+  font-family: inherit;
+  font-size: var(--ds-fs-btn);
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  padding: var(--ds-space-1) var(--ds-space-3);
+  border-radius: var(--ds-radius-pill);
+}
 
 /* ② 验证附言框入场：旧形态「点加好友 → 框瞬间出现」是突兀跳变。淡入 + 2px 上浮
    220ms ease-out（作者常例 200–400ms ease-out）；只在用户动作后出现
    （verify 态仅由「加好友」/ 搜索提交进入，非背景刷新重建）。 */
 .fm-verify-box {
   display: flex;
+  flex: 1 0 100%;
+  width: 100%;
   gap: var(--ds-space-1h);
-  margin-top: var(--ds-space-2);
+  margin-top: 0;
   animation: fm-rise-in 220ms ease-out both;
 }
 
@@ -533,13 +611,13 @@ button.fm-verify-cancel:focus-visible {
 
 .fm-req-btns { display: flex; gap: var(--ds-space-1h); flex: 0 0 auto; margin-left: auto; }
 
-/* 同意 = 主操作（中性玻璃顶档 + 500 字重；描边随态递进） */
+/* 同意 = 主操作（中性玻璃顶档 + 500 字重；描边随态递进；胶囊圆角统一） */
 button.fm-req-accept {
   font-size: var(--ds-fs-btn);
   font-family: inherit;
   font-weight: 500;
   padding: var(--ds-space-1) var(--ds-space-3);
-  border-radius: var(--ds-radius-input);
+  border-radius: var(--ds-radius-pill);
   color: var(--color-text, #000);
   background: var(--glass-send-bg-active);
   border: 1px solid var(--glass-send-border);
@@ -563,13 +641,13 @@ button.fm-req-accept:focus-visible {
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
-/* 拒绝 = 次操作（中性玻璃 rest 档 + 400 字重 + 全量四态 ramp） */
+/* 拒绝 = 次操作（中性玻璃 rest 档 + 400 字重 + 全量四态 ramp；胶囊圆角统一） */
 button.fm-req-decline {
   font-size: var(--ds-fs-btn);
   font-family: inherit;
   font-weight: 400;
   padding: var(--ds-space-1) var(--ds-space-3);
-  border-radius: var(--ds-radius-input);
+  border-radius: var(--ds-radius-pill);
   color: var(--color-text, #000);
   background: var(--glass-send-bg);
   border: 1px solid var(--glass-send-border);

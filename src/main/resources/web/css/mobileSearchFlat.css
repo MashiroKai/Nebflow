@@ -109,8 +109,8 @@ body.mobile-layer .mobile-page[data-page="contacts"] .mobile-page-body > #fm-con
   padding-top: calc(var(--mhsc-band) + var(--ds-space-1));
 }
 /* 查询态带回到流内（占位）⇒ 让位内距撤销，列表按原有 4px 顶缝起排。 */
-body.mobile-layer .mh-search-dock.has-query ~ #fm-conversations,
-body.mobile-layer .mh-search-dock.has-query ~ #fm-contacts-body {
+body.mobile-layer .mobile-page[data-page="messages"] .mobile-page-body > .mh-search-dock.has-query ~ #fm-conversations,
+body.mobile-layer .mobile-page[data-page="contacts"] .mobile-page-body > .mh-search-dock.has-query ~ #fm-contacts-body {
   padding-top: var(--ds-space-1);
 }
 /* 有查询 = 条吃满余量（既有语义：结果区自滚、列表让位；此时不收起，JS 同判据）。 */
