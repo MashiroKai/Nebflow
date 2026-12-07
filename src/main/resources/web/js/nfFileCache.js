@@ -619,6 +619,35 @@ function trackViewerUrl(pane, url) {
 }
 
 /**
+ * 同步内存账本快路（0ms 秒开）：仅查会话内 `memoryBlobs`（不触 IndexedDB/CacheStorage，
+ * 不发网络铸票），命中即返回同步创建的 `blob:` URL；未命中返回 `null`（回落 `nfViewerSource`）。
+ * @param {{ absPath: ?string, objectUrl?: ?string, pane?: Element, width?: number, expectedCid?: string }} p
+ * @returns {{ url: string, cached: boolean }|null}
+ */
+export function nfViewerSourceSync(p) {
+  const { absPath, objectUrl, pane, width, expectedCid } = p || {};
+  if (objectUrl) return { url: objectUrl, cached: false };
+  if (!absPath || !configNow().enabled) return null;
+  const wNum = Number(width);
+  const previewW = Number.isFinite(wNum) && wNum > 0 ? Math.round(wNum) : 0;
+  const cacheKey = 'nf:' + absPath + (previewW ? '@w' + previewW : '');
+  loadIndex();
+  const meta = index.meta[cacheKey];
+  if (!meta) return null;
+  const now = Date.now();
+  const cfg = configNow();
+  const ttlMs = hasContentFingerprint(meta, cacheKey) ? cfg.mediaTtlMs : cfg.ttlMs;
+  if (now - meta.at >= ttlMs) return null;
+  if (expectedCid && meta.contentCid !== expectedCid) return null;
+  const mem = memoryBlobs.get(meta.cid);
+  if (!mem) return null;
+  touch(cacheKey, now);
+  const typed = ensureBlobType(mem, absPath);
+  const url = trackViewerUrl(pane || document.body, URL.createObjectURL(typed));
+  return { url, cached: true };
+}
+
+/**
  * viewer 取数单点（**字节路由零新增**：票据腿仍走 `/api/nf-file?path&ticket`）。
  * @param {{ absPath: ?string, objectUrl: ?string, onProgress?: ((loaded: number, total: number) => void)|null, pane?: Element, width?: number }} p
  * @returns {Promise<{ url: string, cached: boolean }>} `url` = objectUrl（腿A 原样 /
@@ -637,9 +666,20 @@ export async function nfViewerSource(p) {
   const previewW = Number.isFinite(wNum) && wNum > 0 ? Math.round(wNum) : 0;
   const cacheKey = 'nf:' + absPath + (previewW ? '@w' + previewW : '');
   const nfTicket = await import('./nfTicket.js');
-  const ticketedUrl = await nfTicket.contentAddressedUrl(absPath, previewW || undefined, { freshMeta: true });
   let currentCid = nfTicket.cidOf(absPath);
-  const hit = await nfCachedBlob(cacheKey, currentCid);
+  const fastHit = await nfCachedBlob(cacheKey, currentCid);
+  if (fastHit) {
+    const typed = ensureBlobType(fastHit, absPath);
+    const url = trackViewerUrl(pane || document.body, URL.createObjectURL(typed));
+    return { url, cached: true };
+  }
+  const ticketedUrl = await nfTicket.contentAddressedUrl(
+    absPath,
+    previewW || undefined,
+    freshOnce.has(cacheKey) ? { freshMeta: true } : undefined
+  );
+  currentCid = nfTicket.cidOf(absPath);
+  const hit = currentCid ? await nfCachedBlob(cacheKey, currentCid) : null;
   if (hit) {
     const typed = ensureBlobType(hit, absPath);
     const url = trackViewerUrl(pane || document.body, URL.createObjectURL(typed));

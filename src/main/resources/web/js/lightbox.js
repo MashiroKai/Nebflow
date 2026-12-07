@@ -54,7 +54,7 @@ import { saveFileBlob, notifyLanding } from './downloadSave.js';
 // 二次加载清剿批（2026-10-24 · #816 同法）：本地路径的字节改经 **nfFileCache 账本
 // 单点**先行——`nf:<path>` 命中零抓取直显（气泡/文档渲染已入账的同件）；未命中 =
 // 账本票据链取数 + 入账（恰一次）。失败回落既有 reMint 直取腿（下方逐字保留）。
-import { nfViewerSource, nfCacheDrop } from './nfFileCache.js';
+import { nfViewerSource, nfViewerSourceSync, nfCacheDrop } from './nfFileCache.js';
 // 媒体查看器缩放批（2026-11-18 作者令逐字「媒体素材 图片 视频这些 手机端要支持手势
 // 放大缩小 电脑端也要支持鼠标滚轮以及触控板手势」）：缩放/平移的**纯算术与判定表**
 // 在 js/mediaZoom.js（零 DOM，可被 node --test 直接断言）；本文件只做事件分流与
@@ -832,26 +832,22 @@ export function openLightbox(src, alt, path) {
  * src。画廊滑进来时浮层已 on，本函数只换内容不碰层栈。
  * @param {string} src @param {string} [alt] @param {string} [path]
  */
-function presentImage(src, alt, path) {
-  if (!src && !path) return;
-  // Reset to loading state
-  // 缩放/平移 + 跟手层复位到初始档（换图/重开同一张不残留上一张的缩放与位移）；
-  // 内联 transition/transform/opacity 一并清零，让 CSS 的 loaded 过渡重新接管。
+function presentImage(src, alt, path, opts) {
+  if (!src && !path && !(opts && opts.previewSrc)) return;
+  // Reset to initial fit state
   galGesture = null;
   galSnapToFit();
-  imgEl.classList.remove('loaded');
-  imgEl.removeAttribute('src');
   delete imgEl.dataset.nfLbRetried; // 账本自愈旗标按次开清零（每开恰一次自愈机会）
-  statusEl.className = 'nf-lightbox-status loading';
-  statusEl.textContent = t('lightbox.loading');
-  statusEl.style.display = '';
   releaseObjectUrl();
 
   const seq = ++openSeq;
+  const localPath = path || nfPathOf(src);
+  const previewSrc = (opts && opts.previewSrc) || '';
   const fail = () => {
     if (seq !== openSeq) return;
     statusEl.className = 'nf-lightbox-status error';
     statusEl.textContent = t('lightbox.loadError');
+    statusEl.style.display = '';
   };
   /** 既有直取腿（C2-20 语义逐字：本腿永远新铸票据、字节自取）——现在只由账本腿
    *  失败/自愈时出场（二次加载清剿批），修前它是本地路径的**唯一**腿：每次开图
@@ -881,6 +877,7 @@ function presentImage(src, alt, path) {
       });
   };
   imgEl.onload = () => {
+    if (seq !== openSeq) return;
     imgEl.classList.add('loaded');
     statusEl.style.display = 'none';
   };
@@ -898,20 +895,49 @@ function presentImage(src, alt, path) {
   };
   imgEl.alt = alt || '';
 
-  const localPath = path || nfPathOf(src);
+  const showSyncOrReady = (readyUrl) => {
+    statusEl.style.display = 'none';
+    imgEl.src = readyUrl;
+    if (imgEl.complete && imgEl.naturalWidth > 0) {
+      imgEl.classList.add('loaded');
+    } else {
+      imgEl.classList.add('loaded');
+    }
+  };
+
   if (localPath) {
-    // 2026-09-11 (C batch, C2-20 / self-correction ⑧): the card's iframe used
-    // to hand the parent a fully-formed URL — credential included — which was
-    // then written straight into this img element: a live ticket parked in the
-    // parent document (serializable, screenshot-able, visible in devtools) and
-    // reused later, so a lightbox opened after the TTL just showed `loadError`.
-    // Now the parent mints a FRESH ticket for this path, fetches the bytes
-    // itself, and shows a `blob:` URL — `img.src` carries no credential at all,
-    // while the one request that mattered carried a newly issued one.
-    //
-    // 二次加载清剿批（2026-10-24）：字节面改经 **账本单点**（上方 import 处注释）。
-    // C2-20 的凭据纪律原样保留——账本命中根本不碰票据；账本腿内部取数仍走
-    // 票据链新铸；本函数自己的 reMint 腿降级为失败/自愈回落。
+    // 0ms 快路①：内存账本已有原图字节 ⇒ 同步命中，零网络请求、零转圈。
+    const syncHit = nfViewerSourceSync({ absPath: localPath, objectUrl: null, pane: overlayEl });
+    if (syncHit && syncHit.url) {
+      objectUrl = syncHit.url;
+      showSyncOrReady(syncHit.url);
+      return;
+    }
+    // 0ms 快路②：聊天流/卡片预览图已解码（complete && naturalWidth > 0）⇒
+    // 立即 0ms 显示预览图（不弹 loading 转圈），后台静默升级原图。
+    const instantSrc = previewSrc || (src && !nfPathOf(src) ? src : '');
+    if (instantSrc) {
+      showSyncOrReady(instantSrc);
+      nfViewerSource({ absPath: localPath, objectUrl: null, pane: overlayEl })
+        .then(({ url }) => {
+          if (seq !== openSeq) {
+            if (url && url !== instantSrc) { try { URL.revokeObjectURL(url); } catch (e) { /* already dead */ } }
+            return;
+          }
+          if (url && url !== instantSrc) {
+            objectUrl = url;
+            imgEl.src = url;
+          }
+        })
+        .catch(() => { /* 预览已显示，静默保留 */ });
+      return;
+    }
+    // 冷启动未缓存：显示 loading 并异步取数。
+    imgEl.classList.remove('loaded');
+    imgEl.removeAttribute('src');
+    statusEl.className = 'nf-lightbox-status loading';
+    statusEl.textContent = t('lightbox.loading');
+    statusEl.style.display = '';
     nfViewerSource({ absPath: localPath, objectUrl: null, pane: overlayEl })
       .then(({ url }) => {
         if (seq !== openSeq) { try { URL.revokeObjectURL(url); } catch (e) { /* already dead */ } return; }
@@ -920,7 +946,17 @@ function presentImage(src, alt, path) {
       })
       .catch(() => { if (seq === openSeq) legacyFetch(); });
   } else {
-    imgEl.src = src;  // remote / data: URL — nothing to mint, nothing to strip
+    const direct = src || previewSrc;
+    imgEl.src = direct;  // remote / data: URL — nothing to mint, nothing to strip
+    if (imgEl.complete && imgEl.naturalWidth > 0) {
+      imgEl.classList.add('loaded');
+      statusEl.style.display = 'none';
+    } else {
+      imgEl.classList.remove('loaded');
+      statusEl.className = 'nf-lightbox-status loading';
+      statusEl.textContent = t('lightbox.loading');
+      statusEl.style.display = '';
+    }
   }
 }
 
@@ -1117,13 +1153,14 @@ function galPrefetch(center) {
         pre.src = it.src;
       }
     } else if (it.kind === 'video' && it.path && typeof it.resolver !== 'function') {
-      contentAddressedUrl(it.path, undefined, { freshMeta: true }).catch(() => {});
+      contentAddressedUrl(it.path).catch(() => {});
     }
   }
 }
 
-/** 视频/音频装载（画廊态）：本地路径走 contentAddressedUrl({ freshMeta: true }) 校验
- *  内容版本并带退避自愈重铸；其余走 mediaDirectUrl。视频在大图内直接可播。 */
+/** 视频/音频装载（画廊态）：优先复用卡片已水合的 `item.previewSrc`（同源稳定 URL，
+ *  直接命中浏览器已缓冲数据，零重铸、零重拉）；缺省时走 `contentAddressedUrl`
+ *  （不强刷 freshMeta），失败带退避自愈重铸。视频在大图内直接可播。 */
 function loadGalleryAv(item, media, seq) {
   let attempt = 0;
   const fail = () => {
@@ -1133,13 +1170,16 @@ function loadGalleryAv(item, media, seq) {
     statusEl.style.display = '';
   };
   const resolveUrl = async (forceRemint) => {
+    if (!forceRemint && typeof item.previewSrc === 'string' && item.previewSrc) {
+      return item.previewSrc;
+    }
     if (item.path && typeof item.resolver !== 'function') {
       if (forceRemint) {
         const u = await reMint(item.path);
         const sep = u.includes('?') ? '&' : '?';
         return `${u}${sep}v=${Date.now()}`;
       }
-      return contentAddressedUrl(item.path, undefined, { freshMeta: true });
+      return contentAddressedUrl(item.path);
     }
     return mediaDirectUrl(item);
   };
@@ -1148,6 +1188,7 @@ function loadGalleryAv(item, media, seq) {
       if (seq !== galSlideSeq) return;
       if (url) {
         media.src = url;
+        if (media.readyState >= 2) statusEl.style.display = 'none';
         if (item.kind === 'video') media.play().catch(() => {});
       } else {
         fail();
@@ -1207,15 +1248,20 @@ function galGo(i) {
   if (item.kind === 'video' || item.kind === 'audio') {
     ++openSeq;
     imgEl.removeAttribute('src'); releaseObjectUrl();
-    statusEl.className = 'nf-lightbox-status loading';
-    statusEl.textContent = t('lightbox.loading');
-    statusEl.style.display = '';
+    if (item.previewReady) {
+      statusEl.style.display = 'none';
+    } else {
+      statusEl.className = 'nf-lightbox-status loading';
+      statusEl.textContent = t('lightbox.loading');
+      statusEl.style.display = '';
+    }
     galMediaEl = document.createElement(item.kind);
     galMediaEl.className = 'nf-lightbox-av';
     galMediaEl.controls = true;
     if (item.kind === 'video') {
       galMediaEl.setAttribute('playsinline', '');
       galMediaEl.autoplay = true;
+      if (item.poster) galMediaEl.poster = item.poster;
     }
     overlayEl.appendChild(galMediaEl);
     loadGalleryAv(item, galMediaEl, seq);
@@ -1224,7 +1270,7 @@ function galGo(i) {
   }
   const apply = (src, path) => {
     if (seq !== galSlideSeq) return;
-    presentImage(src, item.name || '', path || '');
+    presentImage(src, item.name || '', path || '', { previewSrc: item.previewSrc || '' });
     galPrefetch(galIndex);
   };
   const fail = () => {

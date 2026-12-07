@@ -183,14 +183,20 @@ object NfFileRoutes:
    * END-EXCLUSIVE bound) and Content-Length is set to match, so Ember emits a
    * plain fixed-length body.
    */
-  private def serveRange(real: fs2.io.file.Path, size: Long, start: Long, end: Long): Response[IO] =
+  private def serveRange(real: fs2.io.file.Path, size: Long, mtimeMs: Long, start: Long, end: Long): Response[IO] =
     val len = end - start + 1
+    val etag = s""""${size}-${mtimeMs}""""
     Response[IO](Status.PartialContent)
       .putHeaders(
         org.http4s.headers
           .`Content-Range`(org.http4s.RangeUnit.Bytes, org.http4s.headers.Range.SubRange(start, end), Some(size)),
         org.http4s.headers.`Accept-Ranges`.bytes,
         cacheHeader(NfCacheControl),
+        Header.Raw(org.typelevel.ci.CIString("ETag"), etag),
+        Header.Raw(
+          org.typelevel.ci.CIString("Last-Modified"),
+          HttpDateFormat.format(java.time.Instant.ofEpochMilli(mtimeMs))
+        ),
         Header.Raw(org.typelevel.ci.CIString("Content-Length"), len.toString)
       )
       .withBodyStream(fs2.io.file.Files[IO].readRange(real, 64 * 1024, start, end + 1))
@@ -271,12 +277,14 @@ object NfFileRoutes:
                             // Stage 2: satisfiability against the REAL size (the file may
                             // have changed or vanished since the verdict — re-reading is
                             // the honest answer, a stale size would corrupt Content-Range).
-                            IO.blocking(java.nio.file.Files.size(real)).attempt.flatMap {
+                            IO.blocking {
+                              (java.nio.file.Files.size(real), java.nio.file.Files.getLastModifiedTime(real).toMillis)
+                            }.attempt.flatMap {
                               case Left(_) => IO.pure(Response[IO](Status.NotFound))
-                              case Right(size) =>
+                              case Right((size, mtimeMs)) =>
                                 requestedRange(req).flatMap(parseByteRange(_, size)) match
                                   case Some((start, end)) =>
-                                    val base = serveRange(fsReal, size, start, end)
+                                    val base = serveRange(fsReal, size, mtimeMs, start, end)
                                     IO.pure(contentTypeFor(fsReal).fold(base)(base.putHeaders(_)))
                                   case None =>
                                     // Well-formed-looking but unsatisfiable against the

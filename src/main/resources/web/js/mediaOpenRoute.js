@@ -140,8 +140,27 @@ export function mediaKind(item) {
   return ['image', 'video', 'audio'].includes(item.kind) ? item.kind : '';
 }
 
-function normalizeGalleryItem(it) {
-  return { ...it, kind: mediaKind(it) };
+function normalizeGalleryItem(it, el) {
+  const out = { ...it, kind: mediaKind(it) };
+  if (el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0) {
+    const s = el.currentSrc || el.src || '';
+    if (s) out.previewSrc = s;
+  } else if (el instanceof HTMLVideoElement) {
+    const s = el.currentSrc || el.src || '';
+    if (s) out.previewSrc = s;
+    if (el.readyState >= 2) out.previewReady = true;
+    if (el.poster) out.poster = el.poster;
+  }
+  return out;
+}
+
+function pickHydratedFaceEl(els, fallbackEl) {
+  if (!Array.isArray(els) || !els.length) return fallbackEl;
+  for (const el of els) {
+    if (el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0 && (el.currentSrc || el.src)) return el;
+    if (el instanceof HTMLVideoElement && (el.currentSrc || el.src)) return el;
+  }
+  return els[0] || fallbackEl;
 }
 
 /**
@@ -169,10 +188,11 @@ export function collectSessionMedia(anchorItem, anchorEl) {
         if (!face || !face.item) continue;
         const k = mediaKind(face.item);
         if (k !== 'image' && k !== 'video') continue;
+        const faceEl = pickHydratedFaceEl(face.els, el);
         entries.push({
-          item: normalizeGalleryItem(face.item),
+          item: normalizeGalleryItem(face.item, faceEl),
           raw: face.item,
-          el: (Array.isArray(face.els) && face.els[0]) || el,
+          el: faceEl,
         });
       }
       continue;
@@ -188,6 +208,7 @@ export function collectSessionMedia(anchorItem, anchorEl) {
         name: img.alt || (path ? path.split('/').pop() : '') || '',
         src,
         path,
+        previewSrc: (img.complete && img.naturalWidth > 0 && src) ? src : '',
       };
       entries.push({ item, raw: null, el: img });
     }
@@ -210,7 +231,7 @@ export function routeMediaClick(item, openCanvas, fallback, group, index, anchor
     } else fallback();
     return;
   }
-  let list = (Array.isArray(group) && group.length ? group : [item]).filter(it => mediaKind(it)).map(normalizeGalleryItem);
+  let list = (Array.isArray(group) && group.length ? group : [item]).filter(it => mediaKind(it)).map(it => normalizeGalleryItem(it, it === item ? anchorEl : null));
   let i = Math.max(0, (Array.isArray(group) && group.length ? group : [item]).filter(it => mediaKind(it)).indexOf(item));
   if (kind === 'image' || kind === 'video') {
     const session = collectSessionMedia(item, anchorEl);
