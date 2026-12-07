@@ -1621,6 +1621,7 @@ function submitCreate(content, triggerAt, repeat, kind, project) {
     triggerAt: triggerAt,
     referencePath: undefined
   };
+  if (state.activeBotId) payload.botId = state.activeBotId;
   // "once" = one-shot = omit repeat (ScheduleTool schema: optional field);
   // hourly/daily/weekly are sent verbatim.
   if (repeat && repeat !== 'once') payload.repeat = repeat;

@@ -823,6 +823,21 @@
         <button id="memory-btn" class="memory-btn" title="Memory" hidden><i data-lucide="brain"></i></button>
       </div>
       <div class="header-right">
+        <div id="bot-topbar-pill" class="bot-topbar-pill" hidden role="toolbar" aria-label="Bot Actions">
+          <button type="button" class="bot-pill-btn" data-bot-action="search" title="搜索" aria-label="搜索">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.5-3.5"/></svg>
+          </button>
+          <button type="button" class="bot-pill-btn" data-bot-action="auto-tasks" title="自动任务" aria-label="自动任务">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5"/><circle cx="8.5" cy="9.5" r="1.2" fill="currentColor" stroke="none"/><path d="M12 9.5h4"/><circle cx="8.5" cy="14.5" r="1.2"/><path d="M12 14.5h1.5"/><circle cx="17.5" cy="17.5" r="4" fill="currentColor" stroke="none"/><path d="M17.5 15.8v3.4M15.8 17.5h3.4" stroke="var(--bot-pill-plus-fg, #fff)" stroke-width="1.8"/></svg>
+          </button>
+          <button type="button" class="bot-pill-btn" data-bot-action="bg-agents" title="后台智能体" aria-label="后台智能体">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><circle cx="9.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><path d="M2 13h2M20 13h2"/></svg>
+            <span class="bot-pill-badge" hidden>0</span>
+          </button>
+          <button type="button" class="bot-pill-btn" data-bot-action="more" title="更多" aria-label="更多" aria-haspopup="true" aria-expanded="false">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/></svg>
+          </button>
+        </div>
         <button id="search-btn" title="搜索"><i data-lucide="search"></i></button>
         <div id="bypass-dropdown" class="header-dropdown">
           <button id="bypass-toggle" class="bypass-toggle" data-mode="confirm-edits" title="安全模式">
@@ -876,6 +891,13 @@
       <button data-mode="confirm-edits" data-i18n="bypass.confirmEdits">确认编辑</button>
       <button data-mode="auto-edits" data-i18n="bypass.autoEdits">编辑放行</button>
       <button data-mode="auto-all" data-i18n="bypass.autoAll">全部放行</button>
+    </div>
+    <div class="header-dropdown-menu bot-topbar-more-menu" id="bot-topbar-more-menu" hidden>
+      <button type="button" data-bot-more="profile">Bot 资料与 Soul</button>
+      <button type="button" data-bot-more="memory">记忆与上下文</button>
+      <button type="button" data-bot-more="canvas">切换 Canvas</button>
+      <button type="button" data-bot-more="voice">语音播报</button>
+      <button type="button" data-bot-more="bypass">安全模式</button>
     </div>
     <div id="bgagent-dropdown" class="hidden">
       <div class="bg-dropdown-header" aria-live="polite">Sub-agents</div>

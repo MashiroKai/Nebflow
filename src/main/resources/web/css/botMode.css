@@ -1401,3 +1401,164 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
   border-color: color-mix(in srgb, var(--color-primary) 35%, transparent);
   color: var(--color-primary);
 }
+
+/* ── Bot Topbar Capsule Pill (Desktop & Mobile) ─────────────────────────── */
+.bot-topbar-pill {
+  --bot-pill-plus-fg: var(--color-bg, #ffffff);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px;
+  border-radius: var(--ds-radius-pill);
+  background: color-mix(in srgb, var(--color-surface, #ffffff) 88%, transparent);
+  border: 1px solid var(--ds-control-border, color-mix(in srgb, var(--color-text) 10%, transparent));
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--color-text) 8%, transparent);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+}
+
+.bot-topbar-pill[hidden],
+.mh-chrome-btn[hidden],
+body.mobile-layer .mh-chrome-btn[hidden] {
+  display: none !important;
+}
+
+.bot-pill-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+  transition: background-color 0.16s ease, transform 0.12s ease;
+}
+
+.bot-pill-btn:hover,
+.bot-pill-btn:focus-visible {
+  background: var(--ds-control-bg-hover, color-mix(in srgb, var(--color-text) 8%, transparent));
+  outline: none;
+}
+
+.bot-pill-btn:active {
+  transform: scale(0.94);
+}
+
+.bot-pill-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-accent, var(--color-primary));
+  color: var(--color-on-primary, #ffffff);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.bot-pill-badge[hidden] {
+  display: none !important;
+}
+
+.bot-mobile-topbar-pill {
+  position: absolute;
+  right: var(--mchrome-top, 16px);
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
+  height: 40px;
+  padding: 0 4px;
+  gap: 1px;
+  pointer-events: auto;
+}
+
+.bot-mobile-topbar-pill .bot-pill-btn {
+  width: 32px;
+  height: 32px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.bot-conv-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bot-conv-sub-row .bot-conv-sub {
+  flex: 1 1 auto;
+}
+
+/* Bot session desktop header: replace scattered right buttons with unified pill */
+#main[data-session-kind="bot"] #header .header-right > #search-btn,
+#main[data-session-kind="bot"] #header .header-right > #bypass-dropdown,
+#main[data-session-kind="bot"] #header .header-right > #voice-toggle-btn,
+#main[data-session-kind="bot"] #header .header-right > #reminder-btn,
+#main[data-session-kind="bot"] #header .header-right > #bg-indicator,
+#main[data-session-kind="bot"] #header .header-right > #bgagent-indicator,
+#main[data-session-kind="bot"] #header .header-right > #canvas-toggle-btn {
+  display: none !important;
+}
+
+.bot-topbar-more-menu {
+  position: fixed;
+  z-index: 420;
+  min-width: 168px;
+}
+
+.bot-topbar-more-menu[hidden] {
+  display: none !important;
+}
+
+/* ── Bot Live Status in Message List ────────────────────────────────────── */
+.bot-conv-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  max-width: 160px;
+  padding: 1px 7px;
+  border-radius: var(--ds-radius-pill);
+  background: color-mix(in srgb, var(--color-primary, #10b981) 12%, transparent);
+  color: var(--color-primary, #10b981);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bot-conv-status.is-working {
+  background: color-mix(in srgb, var(--ds-success, #10b981) 14%, transparent);
+  color: var(--ds-success, #10b981);
+}
+
+.bot-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+  animation: botStatusPulse 1.5s ease-in-out infinite;
+}
+
+.bot-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes botStatusPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.82); }
+}

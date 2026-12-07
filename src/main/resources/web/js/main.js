@@ -2513,7 +2513,7 @@ Object.values(chatViews).forEach(v => {
 // Close dropdown on outside click (guard against pointerdown starting inside the panel)
 let _bgPointerDownInside = false;
 document.addEventListener('pointerdown', (e) => {
-  _bgPointerDownInside = !!(e.target && e.target.closest && e.target.closest('#bg-dropdown, #bgagent-dropdown, #bgagent-indicator'));
+  _bgPointerDownInside = !!(e.target && e.target.closest && e.target.closest('#bg-dropdown, #bgagent-dropdown, #bgagent-indicator, #bot-topbar-pill'));
 }, true);
 document.addEventListener('click', (e) => {
   if (_bgPointerDownInside) {

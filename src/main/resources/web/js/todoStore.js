@@ -209,6 +209,20 @@ function emit() { for (const fn of listeners) { try { fn(); } catch { /* listene
 
 function clampPriority(p) { return Math.min(3, Math.max(0, (p | 0) || 0)); }
 function currentSessionId() { return (state && state.activeSessionId) || ''; }
+function currentBotId() { return (state && state.activeBotId) || ''; }
+function matchesCurrentBotScope(task) {
+  if (!task) return false;
+  const bid = currentBotId();
+  const sid = currentSessionId();
+  if (!bid && !sid) return true;
+  const tBid = String(task.botId || '').trim();
+  const tSid = String(task.targetSessionId || task.sessionId || '').trim();
+  if (bid) {
+    if (tBid) return tBid === bid;
+    return bid === 'bot-default' || (sid && tSid === sid);
+  }
+  return !sid || tSid === sid;
+}
 
 /** 分组 id（真源面 = `g:<project>`；夹具面沿用 __seed 给定 id）。 */
 function groupId(project) { return `g:${project}`; }
@@ -1044,7 +1058,7 @@ function forwardItem(id, targetSessionId) {
 // ── 自动任务（面向 Spider：EventTask）写口 ──────────────────────────────────
 
 /** @param {{ title?: string, content?: string, kind?: string, triggerAt?: number|null, repeat?: string|null, probeParam?: string|null, intervalMs?: number|null, targetSessionId?: string|null }} [opts] */
-function createEventTask({ title, content, kind = 'scheduled', triggerAt, repeat, probeParam, intervalMs, targetSessionId } = {}) {
+function createEventTask({ title, content, kind = 'scheduled', triggerAt, repeat, probeParam, intervalMs, targetSessionId, botId } = {}) {
   const cleanContent = String(content || title || '').trim();
   if (!cleanContent) return false;
   const cleanTitle = String(title || '').trim() || cleanContent.split('\n')[0].slice(0, 48);
@@ -1060,6 +1074,8 @@ function createEventTask({ title, content, kind = 'scheduled', triggerAt, repeat
   if (Number.isFinite(intervalMs)) frame.intervalMs = intervalMs;
   const sid = targetSessionId || currentSessionId();
   if (sid) frame.targetSessionId = sid;
+  const bid = botId || currentBotId();
+  if (bid) frame.botId = bid;
   if (!fixtureMode) sendWs(frame);
   return true;
 }
@@ -1318,8 +1334,8 @@ export const todoStore = {
   createItem, createItemConfirmed, updateItem, completeItem, uncompleteItem, removeItem, forwardItem,
   /** @type {(id: string, opts?: { selectedOptionIds?: string[], otherText?: string, via?: string }) => Promise<{ ok: boolean, code?: string, message?: string }>} */
   answerItem: () => Promise.resolve({ ok: false, code: 'removed', message: '' }),
-  eventTasks: () => eventTasks.slice(),
-  legacyEventTasks: () => legacyEventTasks.slice(),
+  eventTasks: () => eventTasks.filter(matchesCurrentBotScope),
+  legacyEventTasks: () => legacyEventTasks.filter(matchesCurrentBotScope),
   refreshEventTasks, createEventTask, updateEventTask, toggleEventTask, deleteEventTask, fireEventTaskNow, claimLegacyTask,
   createTag, updateTag, deleteTag, reorderTag,
   subscribe,
