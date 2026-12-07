@@ -1063,6 +1063,9 @@ class TaskLedgerStore private ():
         if wRec == 0.0 then activeSummaryCache = Some(ActiveCacheSnapshot(cacheKey, finalBlock))
         finalBlock
 
+  /** Read-only snapshot of all ledger tasks (for scheduler due-reminder evaluation). */
+  def allTasksSync(): List[TaskEntry] = readViewSync().tasks
+
   /** Fresh, bounded reminder sourced directly from this ledger (never prompt snapshots). */
   def passiveReminderSummary(maxItems: Int = 5): String =
     val open = readViewSync().tasks.filter(_.status == Status.Open)

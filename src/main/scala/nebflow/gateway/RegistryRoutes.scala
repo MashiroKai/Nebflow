@@ -193,6 +193,50 @@ private[gateway] object RegistryRoutes:
           }
         }
 
+      case req @ GET -> Root / "memory" / "proposed-cases" =>
+        withAuth(req) {
+          val limit = req.params.get("limit").flatMap(_.toIntOption).getOrElse(50).max(1).min(500)
+          IO.blocking {
+            val items = nebflow.core.memory.MemoryIndexSeed.listPendingProposedCases(nebflow.shared.PathUtil.dataRoot, limit)
+            Json.obj(
+              "count" -> items.size.asJson,
+              "items" -> items.map { c =>
+                Json.obj(
+                  "caseId" -> c.caseId.asJson,
+                  "trigger" -> c.trigger.asJson,
+                  "source" -> c.source.asJson,
+                  "reason" -> c.reason.asJson,
+                  "status" -> c.status.asJson,
+                  "windowKey" -> c.windowKey.asJson,
+                  "appliedAt" -> c.appliedAt.asJson
+                )
+              }.asJson
+            )
+          }.flatMap(Ok(_))
+        }
+
+      case req @ POST -> Root / "memory" / "proposed-cases" / LongVar(caseId) / "approve" =>
+        withAuth(req) {
+          IO.blocking {
+            val root = nebflow.shared.PathUtil.dataRoot
+            nebflow.core.memory.MemoryIndexSeed.approveProposedCase(root, root / "Memory.md", caseId, dryRun = false)
+          }.flatMap {
+            case Right(res) => Ok(res.toJson)
+            case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+          }
+        }
+
+      case req @ POST -> Root / "memory" / "proposed-cases" / LongVar(caseId) / "reject" =>
+        withAuth(req) {
+          IO.blocking {
+            val root = nebflow.shared.PathUtil.dataRoot
+            nebflow.core.memory.MemoryIndexSeed.rejectProposedCase(root, caseId)
+          }.flatMap {
+            case Right(_) => Ok(Json.obj("caseId" -> caseId.asJson, "status" -> "rejected".asJson))
+            case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+          }
+        }
+
     }
   end routes
 

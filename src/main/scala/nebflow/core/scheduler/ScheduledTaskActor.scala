@@ -130,7 +130,12 @@ class ScheduledTaskService(
    * 认知二期产品批·周报生成器：挂在既有调度循环尾（一周一应谓词，marker
    * 持久化判重）。None = 未装配（存量测试构造零改动）⇒ tick 不跑。
    */
-  weeklyReport: Option[WeeklyReportGenerator] = None
+  weeklyReport: Option[WeeklyReportGenerator] = None,
+  /**
+   * 阶段三：任务账本到期/超期提醒监视器（统一接入既有 Schedule 注入管线，不另起第二套定时体系）。
+   * None = 未装配（存量测试构造零改动）。
+   */
+  taskLedgerDueReminder: Option[TaskLedgerDueReminder] = None
 ):
 
   private val logger = NebflowLogger.forName("nebflow.scheduled-task")
@@ -203,7 +208,31 @@ class ScheduledTaskService(
       // 认知二期产品批·周报生成器：一周一应谓词（marker 持久化判重），非生成
       // 周零成本早退。接在待办面之后 = 与既有调度同节奏，不新造循环。
       _ <- weeklyReport.fold(IO.unit)(_.tick())
+      _ <- fireTaskLedgerDueReminders(System.currentTimeMillis())
     yield ()
+
+  private def fireTaskLedgerDueReminders(nowMs: Long): IO[Unit] =
+    taskLedgerDueReminder.traverse_ { monitor =>
+      monitor
+        .tick(nowMs)
+        .flatMap {
+          case None => IO.unit
+          case Some(dispatch) =>
+            sessionStore.getActiveId.flatMap { sid =>
+              if sid.trim.isEmpty then IO.unit
+              else
+                val event = AgentCommand.ExternalEvent(
+                  source = "scheduled-task",
+                  eventType = "trigger",
+                  payload = dispatch.payload,
+                  metadata = dispatch.scheduleMeta.asObject.getOrElse(JsonObject.empty),
+                  correlationId = Some(dispatch.correlationId)
+                )
+                injectScheduleCard(sid, dispatch.payload, event, dispatch.scheduleMeta)
+            }
+        }
+        .handleErrorWith(e => logger.warn(s"TaskLedgerDueReminder tick failed: ${e.getMessage}"))
+    }
 
   // ------------------------------------------------------------
   // Session resolution + injection (shared by both faces)
