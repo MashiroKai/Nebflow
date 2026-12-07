@@ -543,11 +543,46 @@ body.mobile-layer .mobile-page[data-page="reminder"] #reminder-panel {
   flex-direction: column;
 }
 
+body.mobile-layer .mobile-page[data-page="reminder"] .mobile-page-body {
+  padding-top: 0;
+  overflow: hidden;
+}
 body.mobile-layer .mobile-page[data-page="reminder"] #reminder-panel .reminder-panel-header {
   display: none;
 }
 body.mobile-layer .v2-auto-shell.is-mobile { position: relative; }
-body.mobile-layer .v2-auto-shell.is-mobile .v2-auto-scroll { min-height: 0; height: 100%; }
+body.mobile-layer .v2-auto-shell.is-mobile .v2-seg-wrap {
+  position: absolute;
+  top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px) + var(--band-d, 48px) + var(--ds-space-2, 8px));
+  left: 0;
+  right: 0;
+  z-index: 19;
+  display: flex;
+  justify-content: center;
+  padding: 0 var(--ds-space-4, 16px);
+  pointer-events: none;
+  background: transparent;
+}
+body.mobile-layer .v2-auto-shell.is-mobile .v2-seg-bar {
+  pointer-events: auto;
+  border-radius: var(--ds-radius-pill);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 3px 4px;
+  height: 40px;
+}
+body.mobile-layer .v2-auto-shell.is-mobile .v2-seg-bar::-webkit-scrollbar { display: none; }
+body.mobile-layer .v2-auto-shell.is-mobile .v2-auto-scroll {
+  min-height: 0;
+  height: 100%;
+  padding-top: calc(var(--mchrome-clear-seg) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear-seg) + env(safe-area-inset-top, 0px));
+}
+body.mobile-layer .v2-auto-shell.is-mobile:not(:has(.v2-seg-wrap)) .v2-auto-scroll {
+  padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+}
 
 .v2-auto-toolbar {
   display: flex;

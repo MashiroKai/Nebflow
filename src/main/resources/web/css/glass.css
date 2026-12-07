@@ -705,6 +705,11 @@ html[data-theme="light"] {
 .stand-fab,
 .g2-fab,
 .bot-topbar-pill,
+.stand-fab-group.is-pill,
+.mobile-subpage-seg,
+body.mobile-layer #canvas-fav-page .cfp-tabs,
+body.mobile-layer .v2-auto-shell.is-mobile .v2-seg-bar,
+body.mobile-layer #memory-modal .memory-tabs,
 body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
   background: var(--fab-glass-bg, var(--nf-glass-input-bg));
   -webkit-backdrop-filter: var(--nf-glass-input-filter);
@@ -712,6 +717,11 @@ body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
   border: 1px solid var(--fab-glass-border, var(--glass-border));
 }
 .bot-topbar-pill,
+.stand-fab-group.is-pill,
+.mobile-subpage-seg,
+body.mobile-layer #canvas-fav-page .cfp-tabs,
+body.mobile-layer .v2-auto-shell.is-mobile .v2-seg-bar,
+body.mobile-layer #memory-modal .memory-tabs,
 body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
   box-shadow: var(--btn-shadow);
 }
@@ -880,6 +890,80 @@ body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle:active {
 .stand-fab--bl { position: absolute; left: var(--fab-corner-left, 16px); bottom: var(--fab-corner-bottom, 24px); right: auto; top: auto; }
 .stand-fab--tr { position: absolute; top: var(--fab-corner-top, 12px); right: var(--fab-corner-right, 14px); left: auto; bottom: auto; }
 .stand-fab--tl { position: absolute; top: var(--fab-corner-top, 12px); left: var(--fab-corner-left, 16px); right: auto; bottom: auto; }
+
+/* 四角悬浮组合容器（多钮自动合并为与 .bot-topbar-pill 同源的清透毛玻璃联合胶囊，最多 3 枚） */
+.stand-fab-group {
+  position: absolute;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+.stand-fab-group--tl { top: var(--fab-corner-top, 12px); left: var(--fab-corner-left, 16px); right: auto; bottom: auto; }
+.stand-fab-group--tr { top: var(--fab-corner-top, 12px); right: var(--fab-corner-right, 14px); left: auto; bottom: auto; }
+.stand-fab-group--bl { bottom: var(--fab-corner-bottom, 24px); left: var(--fab-corner-left, 16px); right: auto; top: auto; }
+.stand-fab-group--br { bottom: var(--fab-corner-bottom, 24px); right: var(--fab-corner-right, 14px); left: auto; top: auto; }
+.stand-fab-group.is-pill {
+  height: var(--fab-size, var(--cv-size-circle, 40px));
+  padding: 0 5px;
+  gap: 2px;
+  border-radius: var(--ds-radius-pill);
+  box-sizing: border-box;
+  overflow: visible;
+}
+body.mobile-layer .stand-fab-group.is-pill {
+  height: var(--band-d, 48px);
+  padding: 0 6px;
+}
+.stand-fab-group.is-pill .stand-fab-pill-btn:nth-child(n+4) {
+  display: none !important;
+}
+.stand-fab-pill-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  color: var(--color-frame-text-bright, var(--color-text));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.16s ease, transform 0.14s ease;
+}
+body.mobile-layer .stand-fab-pill-btn {
+  width: 36px;
+  height: 36px;
+}
+.stand-fab-pill-btn svg {
+  display: block;
+  width: var(--fab-icon-size, var(--cv-icon, 18px));
+  height: var(--fab-icon-size, var(--cv-icon, 18px));
+}
+.stand-fab-pill-btn:hover,
+.stand-fab-pill-btn:focus-visible {
+  background: var(--ds-control-bg-hover);
+}
+.stand-fab-pill-btn:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.stand-fab-pill-btn:active {
+  transform: scale(0.94);
+}
+.stand-fab-pill-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.stand-fab-pill-btn[aria-pressed="true"] {
+  color: var(--color-primary);
+  background: var(--ds-control-bg-hover);
+}
 
 /* ── Canvas 单钮共享面（canvas-button-unify 回归修复 2026-11-18）─────────────
    退役的私有定义 `.canvas-button.canvas-button`（split.css，本批删）此前把

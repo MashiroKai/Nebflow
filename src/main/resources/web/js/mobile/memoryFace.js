@@ -107,8 +107,12 @@ function syncTabsWording() {
 function setEditing(on) {
   document.body.classList.toggle('mh-memory-editing', on);
   if (editBtn) {
-    editBtn.textContent = on ? t('memory.done') : t('memory.edit');
+    const label = on ? t('memory.done') : t('memory.edit');
+    editBtn.title = label;
+    editBtn.setAttribute('aria-label', label);
     editBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    editBtn.innerHTML = `<i data-lucide="${on ? 'check' : 'pencil'}" aria-hidden="true"></i>`;
+    if (typeof window.lucide !== 'undefined') window.lucide.createIcons({ nodes: [editBtn] });
   }
 }
 
@@ -116,19 +120,17 @@ export function activateMemoryFace() {
   const modal = document.getElementById('memory-modal');
   if (!modal) return () => {};
 
-  // 头部「编辑」钮（.memory-tabs 行尾；桌面无此钮 —— 手机层自建）。
-  const tabs = modal.querySelector('.memory-tabs');
-  if (tabs && !modal.querySelector('.mh-memory-edit')) {
+  // 右上角悬浮「编辑/完成」圆钮（.g2-fab.stand-fab--tr，脱离 .memory-tabs 胶囊）。
+  if (!modal.querySelector('.mh-memory-edit')) {
     editBtn = document.createElement('button');
     editBtn.type = 'button';
-    editBtn.className = 'mh-memory-edit';
+    editBtn.className = 'mh-memory-edit g2-fab stand-fab--tr';
     editBtn.setAttribute('aria-pressed', 'false');
-    editBtn.textContent = t('memory.edit');
     editBtn.addEventListener('click', () => {
       setEditing(!document.body.classList.contains('mh-memory-editing'));
       renderCards(); // 编辑态回读态时按最新内容重切
     });
-    tabs.appendChild(editBtn);
+    modal.appendChild(editBtn);
   }
 
   // 卡读态容器（textarea 体之前；编辑态由 CSS 隐）。

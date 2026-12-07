@@ -16,6 +16,7 @@ import { botEnabled } from './featureFlags.js';
 import { createPlusIcon } from './components/createFab.js';
 import { createMdDocToggle } from './components/mdDocToggle.js';
 import { setHtmlTree } from './dom.js';
+import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
 
 let botReturnBound = false;
 let botFabConfigBound = false;
@@ -475,7 +476,9 @@ export function syncUpdatedBotCache(updated) {
 function openBotFormModal(opts = {}) {
   const { mode = 'create', bot = null, onSaved = undefined, focusSection = null } = opts;
   const isEdit = mode === 'edit' && bot;
+  const isMobile = document.body.classList.contains('mobile-layer');
   document.querySelector('.bot-modal-backdrop')?.remove();
+  document.querySelectorAll('.mobile-subpage[data-subpage="bot-form"]').forEach((el) => el.remove());
 
   let color = (isEdit && bot.avatar && bot.avatar.color) || BOT_AVATAR_COLORS[0];
   let presetIdx = 0;
@@ -494,12 +497,16 @@ function openBotFormModal(opts = {}) {
   backdrop.setAttribute('aria-label', modalTitleText);
 
   const modal = document.createElement('div');
-  modal.className = 'bot-modal' + (isEdit ? ' bot-edit-modal' : '');
+  modal.className = isMobile
+    ? 'mobile-subpage-scroll bot-subpage-scroll' + (isEdit ? ' bot-edit-modal' : '')
+    : 'bot-modal' + (isEdit ? ' bot-edit-modal' : '');
 
-  const title = document.createElement('h3');
-  title.className = 'bot-modal-title';
-  title.textContent = modalTitleText;
-  modal.appendChild(title);
+  if (!isMobile) {
+    const title = document.createElement('h3');
+    title.className = 'bot-modal-title';
+    title.textContent = modalTitleText;
+    modal.appendChild(title);
+  }
 
   // Name field
   const nameField = document.createElement('div');
@@ -804,6 +811,17 @@ function openBotFormModal(opts = {}) {
   errEl.className = 'bot-modal-error';
   modal.appendChild(errEl);
 
+  let hostEl = backdrop;
+  let mobileSaveBtn = null;
+  const close = () => {
+    hostEl.remove();
+    document.removeEventListener('keydown', onKey);
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  document.addEventListener('keydown', onKey);
+
   const actions = document.createElement('div');
   actions.className = 'bot-modal-actions';
   const cancelBtn = document.createElement('button');
@@ -815,20 +833,7 @@ function openBotFormModal(opts = {}) {
   submitBtn.className = 'bot-btn-primary';
   submitBtn.textContent = isEdit ? '保存修改' : '创建 Bot';
 
-  const close = () => {
-    backdrop.remove();
-    document.removeEventListener('keydown', onKey);
-  };
-  const onKey = (e) => {
-    if (e.key === 'Escape') close();
-  };
-  document.addEventListener('keydown', onKey);
-  cancelBtn.addEventListener('click', close);
-  backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) close();
-  });
-
-  submitBtn.addEventListener('click', async () => {
+  const handleSubmit = async () => {
     const name = nameInput.value.trim();
     if (!name) {
       errEl.textContent = '请输入 Bot 名称';
@@ -837,6 +842,7 @@ function openBotFormModal(opts = {}) {
     }
     errEl.textContent = '';
     submitBtn.disabled = true;
+    if (mobileSaveBtn) mobileSaveBtn.disabled = true;
     try {
       const pattern = currentGridPattern();
       const saved = isEdit
@@ -868,13 +874,41 @@ function openBotFormModal(opts = {}) {
     } catch (e) {
       errEl.textContent = e?.message || (isEdit ? '保存失败，请重试' : '创建失败，请重试');
       submitBtn.disabled = false;
+      if (mobileSaveBtn) mobileSaveBtn.disabled = false;
     }
-  });
+  };
 
-  actions.append(cancelBtn, submitBtn);
-  modal.appendChild(actions);
-  backdrop.appendChild(modal);
-  document.body.appendChild(backdrop);
+  if (isMobile) {
+    const subpage = document.createElement('section');
+    subpage.className = 'mobile-subpage bot-mobile-subpage';
+    subpage.dataset.subpage = 'bot-form';
+    subpage.setAttribute('role', 'dialog');
+    subpage.setAttribute('aria-modal', 'true');
+    subpage.setAttribute('aria-label', modalTitleText);
+    hostEl = subpage;
+    const header = buildPanelPageHeader({ label: modalTitleText, onBack: close });
+    subpage.append(header, modal);
+    mountCornerFabs(subpage, {
+      tr: [{
+        id: 'bot-form-save-fab',
+        icon: 'check',
+        label: isEdit ? '保存修改' : '创建 Bot',
+        onClick: handleSubmit,
+      }],
+    });
+    mobileSaveBtn = subpage.querySelector('#bot-form-save-fab');
+    document.body.appendChild(subpage);
+  } else {
+    cancelBtn.addEventListener('click', close);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) close();
+    });
+    submitBtn.addEventListener('click', handleSubmit);
+    actions.append(cancelBtn, submitBtn);
+    modal.appendChild(actions);
+    backdrop.appendChild(modal);
+    document.body.appendChild(backdrop);
+  }
   if (focusSection === 'projects') {
     projectsField.scrollIntoView({ block: 'center' });
   } else {
@@ -933,7 +967,9 @@ export async function cropSquareAvatarDataUrl(file) {
 /** Unified Bot Profile Sheet: Avatar (crop/upload) + Name + per-bot Soul.md only (no User/Memory). */
 export function openBotProfileModal(bot) {
   if (!bot) return;
+  const isMobile = document.body.classList.contains('mobile-layer');
   document.querySelector('.bot-modal-backdrop')?.remove();
+  document.querySelectorAll('.mobile-subpage[data-subpage="bot-profile"]').forEach((el) => el.remove());
   const freshBot = (bot.id && cachedBots.find((b) => b && b.id === bot.id)) || bot;
   let currentBot = { ...freshBot };
 
@@ -944,12 +980,15 @@ export function openBotProfileModal(bot) {
   backdrop.setAttribute('aria-label', `${currentBot.name || 'Bot'} 资料`);
 
   const modal = document.createElement('div');
-  modal.className = 'bot-modal bot-profile-modal bot-profile-ap-shell';
+  modal.className = isMobile
+    ? 'mobile-subpage-scroll bot-subpage-scroll bot-profile-ap-shell'
+    : 'bot-modal bot-profile-modal bot-profile-ap-shell';
 
+  let capsuleEl = null;
   const modalTitle = document.createElement('h3');
   modalTitle.className = 'bot-profile-modal-title';
   modalTitle.textContent = currentBot.name || 'Bot';
-  modal.appendChild(modalTitle);
+  if (!isMobile) modal.appendChild(modalTitle);
 
   const pane = document.createElement('section');
   pane.className = 'ap-pane bot-profile-ap-pane';
@@ -992,7 +1031,9 @@ export function openBotProfileModal(bot) {
   nameInput.placeholder = 'Bot 名称';
   nameInput.setAttribute('aria-label', 'Bot 名称');
   nameInput.addEventListener('input', () => {
-    modalTitle.textContent = nameInput.value.trim() || 'Bot';
+    const next = nameInput.value.trim() || 'Bot';
+    modalTitle.textContent = next;
+    if (capsuleEl) capsuleEl.textContent = next;
   });
   nameRow.append(nameLabel, nameInput);
 
@@ -1095,8 +1136,10 @@ export function openBotProfileModal(bot) {
       errEl.textContent = e?.message || '加载资料失败';
     });
 
+  let hostEl = backdrop;
+  let mobileSaveBtn = null;
   const close = () => {
-    backdrop.remove();
+    hostEl.remove();
     document.removeEventListener('keydown', onKey);
   };
 
@@ -1119,15 +1162,12 @@ export function openBotProfileModal(bot) {
     if (e.key === 'Escape') close();
   };
   document.addEventListener('keydown', onKey);
-  closeBtn.addEventListener('click', close);
-  backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) close();
-  });
-  editProjectsBtn.addEventListener('click', () => {
+
+  const openEditProjects = () => {
     close();
     openEditBotModal(currentBot, { focusSection: 'projects' });
-  });
-  saveBtn.addEventListener('click', async () => {
+  };
+  const handleSave = async () => {
     const nextName = nameInput.value.trim();
     if (!nextName) {
       errEl.textContent = '请输入 Bot 名称';
@@ -1136,6 +1176,7 @@ export function openBotProfileModal(bot) {
     }
     errEl.textContent = '';
     saveBtn.disabled = true;
+    if (mobileSaveBtn) mobileSaveBtn.disabled = true;
     try {
       const res = await saveBotProfile(currentBot.id, {
         name: nextName,
@@ -1149,13 +1190,51 @@ export function openBotProfileModal(bot) {
     } catch (e) {
       errEl.textContent = e?.message || '保存失败，请重试';
       saveBtn.disabled = false;
+      if (mobileSaveBtn) mobileSaveBtn.disabled = false;
     }
-  });
+  };
 
-  actions.append(closeBtn, editProjectsBtn, saveBtn);
-  modal.appendChild(actions);
-  backdrop.appendChild(modal);
-  document.body.appendChild(backdrop);
+  if (isMobile) {
+    const subpage = document.createElement('section');
+    subpage.className = 'mobile-subpage bot-mobile-subpage';
+    subpage.dataset.subpage = 'bot-profile';
+    subpage.setAttribute('role', 'dialog');
+    subpage.setAttribute('aria-modal', 'true');
+    subpage.setAttribute('aria-label', `${currentBot.name || 'Bot'} 资料`);
+    hostEl = subpage;
+    const header = buildPanelPageHeader({ label: currentBot.name || 'Bot', onBack: close });
+    capsuleEl = header.querySelector('.mobile-panel-capsule');
+    subpage.append(header, modal);
+    mountCornerFabs(subpage, {
+      tr: [
+        {
+          id: 'bot-profile-projects-fab',
+          icon: 'sliders-horizontal',
+          label: '项目与模型',
+          onClick: openEditProjects,
+        },
+        {
+          id: 'bot-profile-save-fab',
+          icon: 'check',
+          label: '保存',
+          onClick: handleSave,
+        },
+      ],
+    });
+    mobileSaveBtn = subpage.querySelector('#bot-profile-save-fab');
+    document.body.appendChild(subpage);
+  } else {
+    closeBtn.addEventListener('click', close);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) close();
+    });
+    editProjectsBtn.addEventListener('click', openEditProjects);
+    saveBtn.addEventListener('click', handleSave);
+    actions.append(closeBtn, editProjectsBtn, saveBtn);
+    modal.appendChild(actions);
+    backdrop.appendChild(modal);
+    document.body.appendChild(backdrop);
+  }
 }
 
 const LS_BOT_LIST_KEY = key('bot_list_cache');

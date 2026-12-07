@@ -78,3 +78,81 @@ export function buildPanelPageHeader({ label = '', onBack, extraClass = '', acti
   if (typeof lucide !== 'undefined') createIconsIn(head);
   return head;
 }
+
+/**
+ * 四角悬浮控件挂载器（单源）：
+ * - 同角 1 枚按钮 -> 标准 48px `.g2-fab.stand-fab--<corner>` 圆钮；
+ * - 同角 2~3 枚按钮 -> 自动合并为与 `.bot-topbar-pill` 同源的清透毛玻璃联合胶囊（`.stand-fab-group.is-pill.stand-fab-group--<corner>`）。
+ * @param {HTMLElement} container
+ * @param {Partial<Record<'tl'|'tr'|'bl'|'br', Array<{
+ *   id?: string,
+ *   icon?: string,
+ *   text?: string,
+ *   label?: string,
+ *   title?: string,
+ *   className?: string,
+ *   pressed?: boolean,
+ *   disabled?: boolean,
+ *   hidden?: boolean,
+ *   onClick?: (e: MouseEvent, btn: HTMLButtonElement) => void,
+ * }>>>} corners
+ */
+export function mountCornerFabs(container, corners = {}) {
+  const mounted = [];
+  const validCorners = ['tl', 'tr', 'bl', 'br'];
+  for (const corner of validCorners) {
+    const raw = Array.isArray(corners[corner]) ? corners[corner].filter(Boolean) : [];
+    const items = raw.slice(0, 3);
+    if (!items.length) continue;
+
+    const buildBtn = (item, isPillMember) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      if (item.id) btn.id = item.id;
+      const baseClass = isPillMember ? 'stand-fab-pill-btn' : `g2-fab stand-fab--${corner}`;
+      btn.className = `${baseClass}${item.className ? ` ${item.className}` : ''}`;
+      const aria = item.label || item.title || item.text || '';
+      if (aria) {
+        btn.title = item.title || aria;
+        btn.setAttribute('aria-label', aria);
+      }
+      if (item.pressed !== undefined) btn.setAttribute('aria-pressed', item.pressed ? 'true' : 'false');
+      if (item.disabled) btn.disabled = true;
+      if (item.hidden) btn.hidden = true;
+      if (item.icon) {
+        const ic = document.createElement('i');
+        ic.setAttribute('data-lucide', item.icon);
+        ic.setAttribute('aria-hidden', 'true');
+        btn.appendChild(ic);
+      } else if (item.text) {
+        btn.textContent = item.text;
+      }
+      if (typeof item.onClick === 'function') {
+        btn.addEventListener('click', (e) => item.onClick(e, btn));
+      }
+      return btn;
+    };
+
+    if (items.length === 1) {
+      const btn = buildBtn(items[0], false);
+      container.appendChild(btn);
+      mounted.push(btn);
+    } else {
+      const group = document.createElement('div');
+      group.className = `stand-fab-group is-pill stand-fab-group--${corner}`;
+      group.setAttribute('role', 'group');
+      for (const item of items) {
+        group.appendChild(buildBtn(item, true));
+      }
+      container.appendChild(group);
+      mounted.push(group);
+    }
+  }
+  if (typeof lucide !== 'undefined') createIconsIn(container);
+  return {
+    groups: mounted,
+    destroy() {
+      for (const el of mounted) el.remove();
+    },
+  };
+}

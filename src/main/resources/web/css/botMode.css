@@ -764,6 +764,14 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
   width: min(560px, 92vw);
 }
 
+body.mobile-layer .bot-subpage-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
 .bot-profile-modal-title {
   margin: 0 0 12px;
   font-size: var(--ds-fs-title-lg, 17px);

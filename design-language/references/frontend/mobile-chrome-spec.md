@@ -188,6 +188,8 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 43 | 浏览器接管与围观 (`takeover`/`spectate`) | 边界登记（底部工具条归 dock-float） | `js/takeoverModal.js` / `js/viewers/browserTakeover.js` | 底部工具条不动；若独立弹窗打开则走 `mobileSheetBack` 共享返回钮 |
 | 44 | 顶部通知胶囊 (`notification-banner`) | 通知胶囊族 | `js/notificationBanner.js` | `#top-overlays > #notification-banner .notif-item` 对齐胶囊圆角 `--ds-radius-pill` 与 `.nf-glass` |
 | 45 | 登录提示 (`login-modal`) | 已退役（直跳官网） | `js/activityBar.js` | 手机端无弹窗 DOM（登记留档） |
+| 46 | Bot 资料次级页 (`bot-profile`) | `panelHeader` + `mountCornerFabs` 共享族 | `js/botMode.js` | 手机端去遮罩弹窗改为全屏次级页（`.mobile-subpage`）：左 `.mobile-back-btn.g2-fab` + 居中 `.mobile-panel-capsule.nf-glass` + 右上 `mountCornerFabs` 自动合并双钮胶囊（项目与模型 / 保存），通顶滚动无截断 |
+| 47 | Bot 编辑/新建次级页 (`bot-form`) | `panelHeader` + `mountCornerFabs` 共享族 | `js/botMode.js` | 手机端去遮罩弹窗改为全屏次级页（`.mobile-subpage`）：左 `.mobile-back-btn.g2-fab` + 居中 `.mobile-panel-capsule.nf-glass` + 右上 `mountCornerFabs` 单圆钮保存，通顶滚动无截断 |
 
 ### 3.3 顶部统一机检
 
@@ -197,3 +199,21 @@ node scripts/check-mobile-top-chrome.mjs --json       # 机器读
 node scripts/check-mobile-top-chrome.mjs --root=<dir> # 跑在指定检出上
 node tests/mobile-top-chrome.spec.mjs                 # 三档视口 × 深浅色运行时几何闸
 ```
+
+---
+
+## 4. 手机端统一次级面板、通顶无截断与四角悬浮控件规范（mobile subpage & corner FABs）
+
+> 作者裁定（2026-12-07）：
+> 1. 「去掉这样的弹窗界面，而是直接进入次级页面，左上角返回按钮」；
+> 2. 「所有的功能按钮都以悬浮在四角的按钮实现，多个按钮自动合并为 bot 右上角那种联合的形式」；
+> 3. 「以收藏面板示例，顶部就不能截断，内容要可以从下面透过，然后那个用于切换的按钮可以做成胶囊放在顶部胶囊下方，同时也是可透过的毛玻璃，然后这要落成规则规范、自动化检查」。
+
+### 4.1 四项铁律（S-1 .. S-4）
+
+| 号 | 要求 | 机械口径（静态闸 + 运行时几何闸） |
+|---|---|---|
+| S-1 全屏次级页推进 | 手机端资料卡、编辑/新建页、工作台详情页均以全屏次级页（`.mobile-subpage`）推入展示，禁止白底遮罩弹窗（`.bot-modal-backdrop`） | `body.mobile-layer` 下 Bot 资料/编辑/新建走 `.mobile-subpage`；桌面端保持原弹窗零改动 |
+| S-2 通顶无截断 | 滚动容器必须通顶铺满（`top: 0; height: 100%; overflow-y: auto`），禁止在其上方放置实底横条或 `overflow: hidden` 裁剪容器；仅通过滚动容器内部 `padding-top`（`--mchrome-clear` 或 `--mchrome-clear-seg`）为悬浮控件留出首屏净空 | 收藏页 `.cfp-page-body`、自动任务 `.v2-auto-shell.is-mobile`、记忆页 `#memory-modal` 等不得用流内实底横条或 `overflow-y: hidden` 截断滚动区；向上滚动时内容必须从悬浮控件下方穿过 |
+| S-3 四角悬浮控件与多钮自动合胶囊 | 页面功能按钮统一通过 `mountCornerFabs` 挂载到四角（`--fab-corner-top/right/bottom/left`，手机 48px `--band-d`，20px 图标 `--band-icon`）：同角 1 枚 = `.g2-fab` 圆钮；同角 2–3 枚 = 自动合并为 `.stand-fab-group.is-pill` 清透毛玻璃联合胶囊（与 `.bot-topbar-pill.bot-mobile-topbar-pill` 同源） | 材质单源 `css/glass.css`（`var(--fab-glass-bg)` + `var(--nf-glass-input-filter)` + `var(--fab-glass-border)` + `var(--btn-shadow)`），胶囊最多 3 枚按钮 |
+| S-4 二级分段切换悬浮毛玻璃胶囊 | 次级页内的二级分段切换（收藏 `.cfp-tabs`、自动任务 `.v2-seg-bar`、记忆 `.memory-tabs` 等）统一为居中悬浮的圆角清透毛玻璃胶囊（`.mobile-subpage-seg` / `.nf-glass`），置于顶部标题胶囊正下方，外围完全透明不占流 | `position: absolute` 居中悬浮于标题胶囊下方，圆角 `--ds-radius-pill`，材质走 `glass.css` 单源，滚动内容从其下方穿过透出 |
