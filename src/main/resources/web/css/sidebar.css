@@ -1649,7 +1649,9 @@
   border-radius: var(--ds-radius-chip); background: rgba(0,0,0,0.03); }
 .agent-mgr-avatar {
   width: 32px; height: 32px;
-  border-radius: var(--ds-radius-input);
+  border-radius: 50%;
+  overflow: hidden;
+  aspect-ratio: 1 / 1;
   background: rgba(91,127,191,0.10);
   color: rgb(91,127,191);
   font: 600 var(--ds-fs-subtitle) -apple-system, sans-serif;
@@ -1723,7 +1725,9 @@
 }
 .agent-detail-avatar {
   width: 48px; height: 48px;
-  border-radius: var(--ds-radius-xl);
+  border-radius: 50%;
+  overflow: hidden;
+  aspect-ratio: 1 / 1;
   background: rgba(91,127,191,0.10);
   color: rgb(91,127,191);
   font: 600 var(--ds-fs-display) -apple-system, sans-serif;

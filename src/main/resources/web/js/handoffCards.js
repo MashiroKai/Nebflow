@@ -12,8 +12,13 @@ function renderLeafBotAvatar(bot, size = 36) {
     img.alt = bot.name || 'Bot';
     img.width = size;
     img.height = size;
+    img.style.width = `${size}px`;
+    img.style.height = `${size}px`;
     img.style.borderRadius = '50%';
     img.style.objectFit = 'cover';
+    img.style.aspectRatio = '1 / 1';
+    img.style.display = 'block';
+    img.style.flexShrink = '0';
     return img;
   }
   const color = bot?.avatar?.color || '#6366f1';
@@ -22,14 +27,14 @@ function renderLeafBotAvatar(bot, size = 36) {
     : ['0111110', '1000001', '1010101', '1000001', '1011101', '1000001', '0111110'];
   const svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg');
-  svg.setAttribute('viewBox', '0 0 9 9');
+  svg.setAttribute('viewBox', '0 0 11 11');
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
   svg.setAttribute('class', 'bot-avatar-svg');
-  const bg = document.createElementNS(svgNS, 'rect');
-  bg.setAttribute('width', '9');
-  bg.setAttribute('height', '9');
-  bg.setAttribute('rx', '2');
+  const bg = document.createElementNS(svgNS, 'circle');
+  bg.setAttribute('cx', '5.5');
+  bg.setAttribute('cy', '5.5');
+  bg.setAttribute('r', '5.5');
   bg.setAttribute('fill', color);
   bg.setAttribute('fill-opacity', '0.16');
   svg.appendChild(bg);
@@ -38,10 +43,11 @@ function renderLeafBotAvatar(bot, size = 36) {
     for (let x = 0; x < 7; x++) {
       if (row[x] === '1') {
         const px = document.createElementNS(svgNS, 'rect');
-        px.setAttribute('x', String(x + 1));
-        px.setAttribute('y', String(y + 1));
+        px.setAttribute('x', String(x + 2));
+        px.setAttribute('y', String(y + 2));
         px.setAttribute('width', '1');
         px.setAttribute('height', '1');
+        px.setAttribute('rx', '0.18');
         px.setAttribute('fill', color);
         svg.appendChild(px);
       }

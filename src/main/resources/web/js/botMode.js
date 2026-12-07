@@ -69,16 +69,16 @@ export function renderBotAvatarSvg(avatar, size = 36) {
   const pattern = normalizePattern(avatar && avatar.pattern);
   const svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg');
-  svg.setAttribute('viewBox', '0 0 9 9');
+  svg.setAttribute('viewBox', '0 0 11 11');
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
   svg.setAttribute('aria-hidden', 'true');
   svg.classList.add('bot-avatar-svg');
 
-  const bg = document.createElementNS(svgNS, 'rect');
-  bg.setAttribute('width', '9');
-  bg.setAttribute('height', '9');
-  bg.setAttribute('rx', '2');
+  const bg = document.createElementNS(svgNS, 'circle');
+  bg.setAttribute('cx', '5.5');
+  bg.setAttribute('cy', '5.5');
+  bg.setAttribute('r', '5.5');
   bg.setAttribute('fill', color);
   bg.setAttribute('fill-opacity', '0.16');
   svg.appendChild(bg);
@@ -88,8 +88,8 @@ export function renderBotAvatarSvg(avatar, size = 36) {
     for (let c = 0; c < 7; c++) {
       if (row[c] === '1') {
         const px = document.createElementNS(svgNS, 'rect');
-        px.setAttribute('x', String(c + 1));
-        px.setAttribute('y', String(r + 1));
+        px.setAttribute('x', String(c + 2));
+        px.setAttribute('y', String(r + 2));
         px.setAttribute('width', '1');
         px.setAttribute('height', '1');
         px.setAttribute('rx', '0.18');
@@ -114,6 +114,9 @@ export function renderBotAvatarNode(botOrAvatar, size = 36) {
     img.style.height = `${size}px`;
     img.style.borderRadius = '50%';
     img.style.objectFit = 'cover';
+    img.style.aspectRatio = '1 / 1';
+    img.style.display = 'block';
+    img.style.flexShrink = '0';
     img.draggable = false;
     return img;
   }
@@ -340,7 +343,15 @@ function openBotFormModal(opts = {}) {
   const pixelGridEl = document.createElement('div');
   pixelGridEl.className = 'bot-pixel-grid';
 
+  const avatarPreviewEl = document.createElement('div');
+  avatarPreviewEl.className = 'bot-avatar-preview';
+  avatarPreviewEl.setAttribute('aria-hidden', 'true');
+
   const cellButtons = [];
+  function currentGridPattern() {
+    return grid.map((row) => row.map((on) => (on ? '1' : '0')).join(''));
+  }
+
   function paintGrid() {
     for (let r = 0; r < 7; r++) {
       for (let c = 0; c < 7; c++) {
@@ -349,6 +360,10 @@ function openBotFormModal(opts = {}) {
         btn.setAttribute('aria-pressed', grid[r][c] ? 'true' : 'false');
       }
     }
+    const previewBot = (isEdit && bot && typeof bot.avatarUrl === 'string' && bot.avatarUrl.trim())
+      ? { name: bot.name || 'Bot', avatarUrl: bot.avatarUrl, avatar: { color, pattern: currentGridPattern() } }
+      : { color, pattern: currentGridPattern() };
+    avatarPreviewEl.replaceChildren(renderBotAvatarNode(previewBot, 48));
   }
 
   for (let r = 0; r < 7; r++) {
@@ -396,7 +411,7 @@ function openBotFormModal(opts = {}) {
   });
 
   controls.append(colorRow, presetBtn);
-  editor.append(pixelGridEl, controls);
+  editor.append(avatarPreviewEl, pixelGridEl, controls);
   avatarField.append(avatarLabel, editor);
   modal.appendChild(avatarField);
   paintGrid();

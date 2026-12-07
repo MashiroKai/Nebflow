@@ -126,11 +126,26 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   border-color: var(--ds-border);
 }
 
+.bot-avatar-svg,
+.bot-avatar-img {
+  border-radius: 50%;
+  overflow: hidden;
+  aspect-ratio: 1 / 1;
+  display: block;
+  flex-shrink: 0;
+}
+
+.bot-avatar-img {
+  object-fit: cover;
+}
+
 .bot-avatar-wrap {
   flex-shrink: 0;
   width: 36px;
   height: 36px;
-  border-radius: var(--ds-radius-button);
+  border-radius: 50%;
+  overflow: hidden;
+  aspect-ratio: 1 / 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -244,6 +259,20 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   display: flex;
   align-items: center;
   gap: 14px;
+}
+
+.bot-avatar-preview {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  overflow: hidden;
+  aspect-ratio: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid var(--ds-border);
+  background: color-mix(in srgb, var(--ds-accent) 10%, transparent);
 }
 
 .bot-pixel-grid {
@@ -394,6 +423,8 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   padding: 0;
   cursor: pointer;
   border-radius: 50%;
+  overflow: hidden;
+  aspect-ratio: 1 / 1;
 }
 
 .bot-header-avatar[hidden] {
@@ -405,9 +436,10 @@ body.mobile-layer .mh-idhead .bot-header-avatar {
   margin-bottom: 6px;
 }
 
-body.mobile-layer .mh-idhead .bot-header-avatar svg {
-  width: 48px;
-  height: 48px;
+body.mobile-layer .mh-idhead .bot-header-avatar svg,
+body.mobile-layer .mh-idhead .bot-header-avatar img {
+  width: 48px !important;
+  height: 48px !important;
 }
 
 /* Mobile top-left back button in chat view */
@@ -733,10 +765,18 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg {
   background: none;
   cursor: pointer;
   overflow: hidden;
+  aspect-ratio: 1 / 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.bot-profile-avatar-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .bot-profile-avatar-actions {
@@ -889,6 +929,8 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg {
   width: 14px;
   height: 14px;
   border-radius: 50%;
+  overflow: hidden;
+  aspect-ratio: 1 / 1;
   object-fit: cover;
   flex-shrink: 0;
 }
@@ -1224,6 +1266,7 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg {
   color: var(--color-primary);
   padding: 0;
   overflow: hidden;
+  aspect-ratio: 1 / 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
