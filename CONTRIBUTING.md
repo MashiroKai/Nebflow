@@ -292,6 +292,8 @@ Operation summary (author, 2026-11-19) — after the integration line is approve
 2. Run the full release gate set **on `main`** — the blocking static profile plus the pre-release full E2E gate.
 3. Only when everything is green, **push (fast-forward)** to the derived release line (`release/beta`; `release/stable` the same way) to trigger its release legs.
 
+Beta `VERSION` numbering (`YYYY.MM.DD-beta.N`, e.g. `2026.12.07-beta.1`): the trailing `N` is used **only to distinguish multiple beta releases on the same calendar day** (`.1 → .2 → .3`); **across calendar days it resets to `.1`** (e.g. `2026.12.06-beta.6` is followed the next day by `2026.12.07-beta.1`, never `.7`).
+
 Release lines are downstream only: never merge or write them back to `main`. `release/stable` is cut from the same promoted `main` and released the same way once the beta is verified. Ordinary fixes start from and return to the integration line before promotion; approved release hotfixes follow the `main` procedure above.
 
 ### Local guard
