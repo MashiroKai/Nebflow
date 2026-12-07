@@ -233,15 +233,28 @@ async function assertNoOverflow(page, label) {
     const sec = document.getElementById('web-search-section');
     const addBtn = document.getElementById('btn-add-web-search-provider');
     const content = document.getElementById('settings-content');
+    const statusRow = document.getElementById('web-search-status-badge')?.closest('.set-row');
+    const cards = Array.from(document.querySelectorAll('#web-search-provider-list .cfg-card'));
     const vw = window.innerWidth;
     const sr = sec.getBoundingClientRect();
     const ab = addBtn.getBoundingClientRect();
+    const statusBottom = statusRow ? statusRow.getBoundingClientRect().bottom : sr.top;
+    const cardMargins = cards.map((c, idx) => {
+      const cr = c.getBoundingClientRect();
+      return {
+        leftGap: cr.left - sr.left,
+        rightGap: sr.right - cr.right,
+        bottomGap: sr.bottom - cr.bottom,
+        topGapFromStatus: idx === 0 ? cr.top - statusBottom : null,
+      };
+    });
     return {
       vw,
       contentOverflow: content ? content.scrollWidth - content.clientWidth : 0,
       secLeft: sr.left,
       secRight: sr.right,
-      addBox: { w: ab.width, h: ab.height, right: ab.right },
+      addBox: { w: ab.width, h: ab.height, leftGap: ab.left - sr.left, rightGap: sr.right - ab.right, bottomGap: sr.bottom - ab.bottom, right: ab.right },
+      cardMargins,
     };
   });
   expect(metrics.contentOverflow, `${label} horizontal overflow`).toBeLessThanOrEqual(2);
@@ -249,6 +262,17 @@ async function assertNoOverflow(page, label) {
   expect(metrics.secRight, `${label} right edge`).toBeLessThanOrEqual(metrics.vw + 1);
   expect(metrics.addBox.w, `${label} add btn width`).toBeGreaterThan(40);
   expect(metrics.addBox.right, `${label} add btn right edge`).toBeLessThanOrEqual(metrics.vw + 1);
+  expect(metrics.addBox.leftGap, `${label} add btn left margin`).toBeGreaterThanOrEqual(12);
+  expect(metrics.addBox.rightGap, `${label} add btn right margin`).toBeGreaterThanOrEqual(12);
+  expect(metrics.addBox.bottomGap, `${label} add btn bottom margin`).toBeGreaterThanOrEqual(8);
+  for (const [i, cm] of metrics.cardMargins.entries()) {
+    expect(cm.leftGap, `${label} card[${i}] left margin`).toBeGreaterThanOrEqual(12);
+    expect(cm.rightGap, `${label} card[${i}] right margin`).toBeGreaterThanOrEqual(12);
+    expect(cm.bottomGap, `${label} card[${i}] bottom margin`).toBeGreaterThanOrEqual(12);
+    if (cm.topGapFromStatus !== null) {
+      expect(cm.topGapFromStatus, `${label} card[0] top gap`).toBeGreaterThanOrEqual(6);
+    }
+  }
 }
 
 test('WebSearch settings: Desktop 1440x900 light & dark — empty baseUrl default, modal test, custom relay & fallback', async ({ page }) => {
