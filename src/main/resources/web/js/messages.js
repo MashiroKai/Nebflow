@@ -427,6 +427,10 @@ const AGENT_BADGE_TEXT_KEY = 'messages.agentBadge';
  *  处置 = **拆键**：群面走新键；`systemNowFriends` 的**键值与消费点对好友面
  *  **逐字不变**（🔴 禁只改共用键的值 —— 那会反噬好友场景）。
  *  有 `lastMessage.body` 时三面**同走正文**（不改：正文是服务端载荷，不是语境文案）。 */
+function normalizePreviewText(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim();
+}
+
 function summaryOf(conv) {
   const m = conv.lastMessage;
   if (!m || !m.body) {
@@ -437,7 +441,7 @@ function summaryOf(conv) {
   // 引用信封（正文首行）不进会话列表摘要 —— 列表预览只显示**回复正文**
   // （无信封 ⇒ 逐字现状）。解析走唯一解析点 `parseQuoteBody`。
   const q = parseQuoteBody(m.body);
-  return (isAgentSent(m) ? `[${t(AGENT_BADGE_TEXT_KEY)}] ` : '') + (q ? q.reply : m.body);
+  return (isAgentSent(m) ? `[${t(AGENT_BADGE_TEXT_KEY)}] ` : '') + normalizePreviewText(q ? q.reply : m.body);
 }
 
 /** 群面空会话摘要（`summaryOf` 的群分支；2026-09-16 拆键产物；本批接 `latestEvent`）。
@@ -773,7 +777,7 @@ function botSessionRow(s) {
   const ts = s.lastMessageAt || s.updatedAt || s.createdAt;
   if (ts) top.appendChild(el('span', 'fm-conv-time bot-conv-time', fmtTime(ts)));
   main.appendChild(top);
-  main.appendChild(el('div', 'bot-conv-sub', s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话')));
+  main.appendChild(el('div', 'bot-conv-sub', normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'))));
 
   const open = () => openSessionInMainWindow(s);
   row.addEventListener('click', open);

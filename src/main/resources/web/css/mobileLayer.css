@@ -5827,6 +5827,7 @@ body.mobile-layer :is(.duration-badge .msg-copy, .duration-badge-time)::after {
    加倍体裁（H4 那条 :is() 若被复活则与本条同特异度，靠源码顺序决胜负太脆）。 */
 body.mobile-layer.mobile-layer :is(
   .fm-conv-summary, .todo-entry-summary, .entry-name,
+  .bot-conv-sub, .bot-conv-name,
   .dock-key .dock-label, .mf-me-name, .mf-me-sub, .mf-me-field-value, .mf-hub-row-val,
   .tfl-row-badge, .tfl-row-notes, .ud-card-label, .ud-card-value, .fm-row-name,
   .settings-identity-username, .tp-stats
