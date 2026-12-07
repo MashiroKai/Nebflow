@@ -451,7 +451,7 @@ object ChainWriteTool extends Tool:
                     // ── 双模式批：逐 node 插件分配（分配上移 · §5.3）─────────────
                     // 落库前、0 spawn 阶段；失败语义分层：分配失败 = fail-open 空集照走
                     // （台账留痕）；解析/注入失败 = Left 整链显式拒（0 spawn 原则不破）。
-                    allocateForChain(nodes, dispatcherChain, scopeKey).flatMap {
+                    allocateForChain(nodes, dispatcherChain, scopeKey, project = rt.engine.effectiveProjectScope).flatMap {
                       case Left(err) => IO.pure(Left(err))
                       case Right(allocationMap) =>
                         // ── 落库（单事务原子写＝「链齐」物证）＋ 放行 ────────────────
@@ -628,7 +628,8 @@ object ChainWriteTool extends Tool:
   private[tools] def allocateForChain(
     nodes: List[ChainNode],
     dispatcherChain: Boolean,
-    scopeKey: Option[String]
+    scopeKey: Option[String],
+    project: Option[String] = None
   ): IO[Either[ToolError, Map[String, List[String]]]] =
     if !dispatcherChain then IO.pure(Right(Map.empty))
     else
@@ -637,7 +638,7 @@ object ChainWriteTool extends Tool:
           acc.flatMap {
             case Left(err) => IO.pure(Left(err))
             case Right(m) =>
-              PluginInjection.allocatePreparation(subject = s"node:${n.id}", taskText = n.task).flatMap {
+              PluginInjection.allocatePreparation(subject = s"node:${n.id}", taskText = n.task, project = project).flatMap {
                 case Left(err) =>
                   IO.pure(
                     Left(

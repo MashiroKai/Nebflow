@@ -175,6 +175,7 @@ object PluginRegistry:
     "version",
     "description",
     "type",
+    "projects",
     "capability",
     "author",
     "homepage",
@@ -341,8 +342,23 @@ object PluginRegistry:
     /**
      * Bot 型插件专用能力声明列表（`extensions["org.nebflow/bot"].capabilities`）。
      */
-    botCapabilities: List[String] = Nil
+    botCapabilities: List[String] = Nil,
+    /**
+     * manifest `plugin.json` 中声明的默认归属项目列表（缺省 Nil = 通用插件）。
+     */
+    manifestProjects: List[String] = Nil,
+    /**
+     * 有效归属项目列表（持久化 `plugins.projects.<name>` 优先，否则回落 `manifestProjects`；
+     * 非 Bot 插件空列表 = 通用插件，非空 = 项目型插件）。
+     */
+    projects: List[String] = Nil
   )
+
+  /** 插件作用域标识：`bot` | `project` | `general`。 */
+  def scopeOf(p: PluginDef): String =
+    if p.pluginType == PluginType.Bot then "bot"
+    else if p.projects.nonEmpty then "project"
+    else "general"
 
   /**
    * 审批清单条目（§B.3 面板渲染数据源）：元信息 + §5.4 元数据 + skills 摘要 +
@@ -355,6 +371,8 @@ object PluginRegistry:
       "version" -> p.version.asJson,
       "description" -> p.description.asJson,
       "type" -> p.pluginType.wireName.asJson,
+      "projects" -> p.projects.asJson,
+      "scope" -> scopeOf(p).asJson,
       "author" -> p.author.asJson,
       "homepage" -> p.homepage.asJson,
       "repository" -> p.repository.asJson,
@@ -987,6 +1005,16 @@ object PluginRegistry:
           case Left(_) =>
             warnings += "manifest field 'type' must be a string ('project' or 'bot') — defaulting to 'project'"
             PluginType.Project
+      manifestProjects =
+        c.downField("projects").as[Option[List[String]]] match
+          case Right(Some(ps)) => PluginProjectScopePolicy.normalize(ps)
+          case Right(None) => Nil
+          case Left(_) =>
+            warnings += "manifest field 'projects' must be an array of strings — defaulting to general"
+            Nil
+      effectiveProjects =
+        if pluginType == PluginType.Bot then Nil
+        else PluginProjectScopePolicy.effectiveProjects(name0, manifestProjects)
       botExt = c.downField("extensions").downField("org.nebflow/bot")
       botPrompt =
         if botExt.succeeded then botExt.downField("prompt").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
@@ -1220,7 +1248,9 @@ object PluginRegistry:
       engineTools = engineTools,
       pluginType = pluginType,
       botPrompt = botPrompt,
-      botCapabilities = botCapabilities
+      botCapabilities = botCapabilities,
+      manifestProjects = manifestProjects,
+      projects = effectiveProjects
     )
     end for
   end loadPlugin
@@ -1992,7 +2022,9 @@ object PluginRegistry:
    * 2026-09-14 面板收敛批（作者三裁之批一）：原第三类「已关闭·禁派发」点名注记**删除**
    * ——关闭的包在目录里**完全不可见**（能力行与点名行皆无）；S5 过滤效果不变。
    */
-  def renderCatalog(): IO[String] =
+  def renderCatalog(): IO[String] = renderCatalogFor(None)
+
+  def renderCatalogFor(project: Option[String]): IO[String] =
     PluginsConfig.enabled.flatMap {
       case false => IO.pure("")
       case true =>
@@ -2006,8 +2038,15 @@ object PluginRegistry:
             // 2026-09-14 面板收敛批（作者三裁之批一）：**段尾「已关闭·禁派发」点名注记
             // 删除**——被关插件在本目录里**完全不可见**（既无能力行、也无点名行）。
             // 行过滤逻辑本身不变（关闭仍使该包的能力行消失 = S5 既有效果）。
+            // Bot 型插件保持专属隔离，不混入项目/通用分发目录；项目型插件按目标项目过滤。
             val dispatchable =
-              trusted.filter(p => PluginDispatchPolicy.effective(p.name, trusted = true))
+              trusted.filter(p =>
+                p.pluginType != PluginType.Bot &&
+                  PluginDispatchPolicy.effective(p.name, trusted = true) &&
+                  (project match
+                    case Some(proj) => PluginProjectScopePolicy.matchesProject(p.projects, Some(proj))
+                    case None => true)
+              )
             val note = absenceNote(absencesOf(snap))
             // 内容已变更（非拦截可见性）：行**不消失**，只在段尾点名提示。
             val changedNote = contentChangedNote(trusted.filter(_.contentChanged).map(_.name).sorted)

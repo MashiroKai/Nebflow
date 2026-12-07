@@ -1332,7 +1332,7 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
         modeAudit.as(
           Right(NodeEngine.PluginPreparation.empty -> PluginInjection.AllocatedSet(Nil, "dispatcher-off"))
         )
-      else modeAudit *> PluginInjection.allocatePreparation(subject = subagentId, taskText = task)
+      else modeAudit *> PluginInjection.allocatePreparation(subject = subagentId, taskText = task, project = project)
 
     pluginLeg.flatMap {
       case Left(err) =>

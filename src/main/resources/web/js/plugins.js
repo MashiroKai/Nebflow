@@ -221,6 +221,38 @@ async function fetchPluginUpdates() {
   }
 }
 
+let mountedProjectsCache = [];
+
+/** GET /api/projects — 已挂载项目列表（用于非 Bot 插件的归属项目多选配置）。 */
+async function fetchMountedProjects() {
+  try {
+    const resp = await api('/api/projects');
+    if (!resp.ok) return mountedProjectsCache;
+    const data = await resp.json();
+    const list = Array.isArray(data?.projects) ? data.projects : [];
+    const names = list.map(p => String(p?.name || '').trim()).filter(Boolean);
+    mountedProjectsCache = names;
+    return names;
+  } catch {
+    return mountedProjectsCache;
+  }
+}
+
+/** PUT /api/plugins/:name/projects — 保存非 Bot 插件的归属项目列表（空数组 = 恢复通用）。 */
+async function savePluginProjects(name, projects) {
+  const resp = await api(`/api/plugins/${encodeURIComponent(name)}/projects`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ projects }),
+  });
+  let body = null;
+  try { body = await resp.json(); } catch { /* ignore */ }
+  if (!resp.ok) {
+    throw new Error(body?.error || `HTTP ${resp.status}`);
+  }
+  return body;
+}
+
 /** Index the update payload by package name (cards look themselves up). */
 function updatesByName(payload) {
   const map = new Map();
@@ -307,14 +339,15 @@ function dispatchState(manifest, blocked) {
  *  插件注册表一个端点。）
  * （2026-11-01 源化批：+ 更新面 `/api/plugins/updates`——**用户驱动的单次拉取**，
  *  与注册表并行发起；更新面失败只降级「来源行不显示」，注册表主体照常渲染。）
- * @returns {Promise<{registry: object, updates: object}>}
+ * @returns {Promise<{registry: object, updates: object, mountedProjects: string[]}>}
  */
 async function loadPluginsData() {
-  const [registry, updates] = await Promise.all([
+  const [registry, updates, mountedProjects] = await Promise.all([
     fetchPluginRegistry(),
     fetchPluginUpdates(),
+    fetchMountedProjects(),
   ]);
-  return { registry, updates };
+  return { registry, updates, mountedProjects };
 }
 
 // ── Rendering ──────────────────────────────────────────────
@@ -521,7 +554,75 @@ function sourceRowHtml(name, updates) {
   </div>`;
 }
 
-function renderPluginCard(manifest, updates) {
+function pluginScope(manifest) {
+  const isBot = String(manifest.type || '').trim().toLowerCase() === 'bot';
+  if (isBot) return { scope: 'bot', projects: [] };
+  const projects = Array.isArray(manifest.projects)
+    ? manifest.projects.map(p => String(p || '').trim()).filter(Boolean)
+    : [];
+  return { scope: projects.length ? 'project' : 'general', projects };
+}
+
+function scopePillHtml(manifest) {
+  const { scope, projects } = pluginScope(manifest);
+  if (scope === 'bot') {
+    return `<span class="plugins-type-pill bot" data-plugin-scope-pill="bot">${statusIcon('bot', 10, 'st-ic')}${esc(t('plugins.typeBot'))}</span>`;
+  }
+  if (scope === 'project') {
+    const label = t('plugins.typeProjectTagged', { projects: projects.join(', ') });
+    return `<span class="plugins-type-pill project" data-plugin-scope-pill="project" data-scope-projects="${esc(projects.join(','))}" title="${esc(projects.join(', '))}">${statusIcon('folder', 10, 'st-ic')}${esc(label)}</span>`;
+  }
+  return `<span class="plugins-type-pill general" data-plugin-scope-pill="general">${esc(t('plugins.typeGeneral'))}</span>`;
+}
+
+function projectScopeChoices(assignedProjects, mountedProjects) {
+  const seen = new Set();
+  const choices = [];
+  for (const raw of [...(mountedProjects || []), ...(assignedProjects || [])]) {
+    const val = String(raw || '').trim();
+    if (!val) continue;
+    const key = val.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      choices.push(val);
+    }
+  }
+  return choices;
+}
+
+function projectScopeHtml(manifest, mountedProjects) {
+  const { scope, projects } = pluginScope(manifest);
+  if (scope === 'bot') return '';
+  const name = manifest.name;
+  const assignedSet = new Set(projects.map(p => p.toLowerCase()));
+  const choices = projectScopeChoices(projects, mountedProjects);
+  const hintText = projects.length
+    ? t('plugins.projectScopeHintScoped', { projects: projects.join(', ') })
+    : t('plugins.projectScopeHintGeneral');
+  const chipsHtml = choices.length
+    ? choices.map(proj => {
+      const checked = assignedSet.has(proj.toLowerCase());
+      return `<label class="plugins-project-chip${checked ? ' checked' : ''}">
+        <input type="checkbox" data-project-checkbox value="${esc(proj)}"${checked ? ' checked' : ''}>
+        <span>${esc(proj)}</span>
+      </label>`;
+    }).join('')
+    : `<span class="plugins-project-empty">${esc(t('plugins.projectScopeEmpty'))}</span>`;
+
+  return `<div class="plugins-project-scope" data-plugin-projects="${esc(name)}" data-saved-projects="${esc(JSON.stringify(projects))}">
+    <div class="plugins-project-scope-head">
+      <span class="plugins-project-scope-label">${esc(t('plugins.projectScopeLabel'))}</span>
+      <span class="plugins-project-scope-hint" data-project-scope-hint>${esc(hintText)}</span>
+    </div>
+    <div class="plugins-project-chips">${chipsHtml}</div>
+    <div class="plugins-project-actions">
+      <button type="button" class="cfg-btn plugins-project-clear" data-plugin-projects-clear="${esc(name)}"${projects.length ? '' : ' hidden'}>${esc(t('plugins.projectScopeClear'))}</button>
+      <button type="button" class="cfg-btn cfg-btn-primary plugins-project-save" data-plugin-projects-save="${esc(name)}" disabled>${esc(t('plugins.projectScopeSave'))}</button>
+    </div>
+  </div>`;
+}
+
+function renderPluginCard(manifest, updates, mountedProjects = mountedProjectsCache) {
   const status = pluginStatus(manifest);
   const disp = dispatchState(manifest, status.blocked);
   const pill = pillOf(status);
@@ -559,7 +660,7 @@ function renderPluginCard(manifest, updates) {
       <div class="plugins-item-id">
         ${statusIcon('puzzle', 14, 'plugins-item-icon')}
         <span class="plugins-card-name">${esc(contentText('plugin', name, 'name', name))}</span>
-        ${isBotPlugin ? `<span class="plugins-state-pill bot">${statusIcon('bot', 10, 'st-ic')}${esc(t('plugins.typeBot'))}</span>` : ''}
+        ${scopePillHtml(manifest)}
         ${metaBits.length ? `<span class="plugins-card-meta">${esc(metaBits.join(' · '))}</span>` : ''}
       </div>
       <div class="plugins-card-state">
@@ -575,6 +676,7 @@ function renderPluginCard(manifest, updates) {
       ${status.blocked ? `<div class="plugins-card-hint blocked">${esc(t('plugins.blockedHint'))}</div>` : ''}
       ${composition ? `<div class="plugins-card-composition">${composition}</div>` : ''}
       ${capabilities}
+      ${projectScopeHtml(manifest, mountedProjects)}
       ${sourceRowHtml(name, updates)}
       <div data-review-timeline hidden></div>
       <div class="plugins-item-actions">
@@ -649,7 +751,7 @@ export function renderPlugins() {
   if (!content) return;
   content.innerHTML = `<div class="plugins-loading" data-cv-hint="loading">${esc(t('plugins.loading'))}</div>`;
 
-  loadPluginsData().then(async ({ registry, updates }) => {
+  loadPluginsData().then(async ({ registry, updates, mountedProjects }) => {
     if (!content.isConnected) return; // tab closed while fetching
 
     const plugins = (registry.plugins || []).slice().sort((a, b) => a.name.localeCompare(b.name));
@@ -662,7 +764,7 @@ export function renderPlugins() {
         <div class="plugins-section-title" data-cv-hint="divider">${esc(t('plugins.list'))}</div>
         <div class="plugins-section-hint" data-cv-hint="page">${esc(t('plugins.listHint'))}</div>
         <div class="plugins-card-list">${(plugins.length || rejected.length)
-          ? plugins.map(p => renderPluginCard(p, updateMap)).join('') + rejected.map(renderRejectedCard).join('')
+          ? plugins.map(p => renderPluginCard(p, updateMap, mountedProjects)).join('') + rejected.map(renderRejectedCard).join('')
           : `<span class="plugins-none" data-cv-hint="empty">${esc(t('plugins.empty'))}</span>`}</div>
       </div>`;
 
@@ -873,7 +975,7 @@ function applyPluginCardState(card, manifest) {
   // 状态药丸：绑 blocked（2026-10-21 作者令④：change 档退役）。🔴 空文案态 ⇒ **零元素**
   // （作者 2026-09-15 令「删掉空框」）：在位的移除、缺位的**不创建**；有文字态
   // （blocked）照常新建 / 更新 —— 收敛路径与整页重渲共用 `pillOf()` 单一判据。
-  let pillEl = card.querySelector('.plugins-state-pill');
+  let pillEl = card.querySelector('.plugins-card-state .plugins-state-pill');
   if (!pill.text) {
     pillEl?.remove();
   } else if (pillEl) {
@@ -887,6 +989,37 @@ function applyPluginCardState(card, manifest) {
       pillEl.className = `plugins-state-pill ${pill.key}`;
       pillEl.innerHTML = pillInnerHtml(pill);
       stateBox.insertBefore(pillEl, stateBox.firstChild);
+    }
+  }
+  // 作用域标签（通用 / 项目型 / Bot 型）原地收敛
+  const scopePillEl = card.querySelector('[data-plugin-scope-pill]');
+  if (scopePillEl) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = scopePillHtml(manifest);
+    if (tmp.firstElementChild) scopePillEl.replaceWith(tmp.firstElementChild);
+  }
+  const scopeBox = card.querySelector('[data-plugin-projects]');
+  if (scopeBox) {
+    const { projects } = pluginScope(manifest);
+    const savedJson = JSON.stringify(projects);
+    if (scopeBox.getAttribute('data-saved-projects') !== savedJson) {
+      scopeBox.setAttribute('data-saved-projects', savedJson);
+      const assignedSet = new Set(projects.map(p => p.toLowerCase()));
+      scopeBox.querySelectorAll('[data-project-checkbox]').forEach(cb => {
+        const checked = assignedSet.has(cb.value.toLowerCase());
+        cb.checked = checked;
+        cb.closest('.plugins-project-chip')?.classList.toggle('checked', checked);
+      });
+      const hintEl = scopeBox.querySelector('[data-project-scope-hint]');
+      if (hintEl) {
+        hintEl.textContent = projects.length
+          ? t('plugins.projectScopeHintScoped', { projects: projects.join(', ') })
+          : t('plugins.projectScopeHintGeneral');
+      }
+      const clearBtn = scopeBox.querySelector('[data-plugin-projects-clear]');
+      if (clearBtn) clearBtn.hidden = projects.length === 0;
+      const saveBtn = scopeBox.querySelector('[data-plugin-projects-save]');
+      if (saveBtn) saveBtn.disabled = true;
     }
   }
   // 派发面（令 1）：开关态 = 作者意图层；blocked 时 disabled + 注明原因。
@@ -932,18 +1065,24 @@ function setCardHint(card, kind, show, text) {
 function cardSignature(manifest) {
   const status = pluginStatus(manifest);
   const disp = dispatchState(manifest, status.blocked);
-  return `${status.blocked ? 1 : 0}|${disp.on ? 1 : 0}|${disp.blocked}|${disp.note}`;
+  const { scope, projects } = pluginScope(manifest);
+  return `${status.blocked ? 1 : 0}|${disp.on ? 1 : 0}|${disp.blocked}|${disp.note}|${scope}|${projects.join(',')}`;
 }
 
 /** The same signature read back off the DOM (used to detect drift). */
 function domCardSignature(card) {
   const dsw = card.querySelector('[data-plugin-dispatch]');
   const note = card.querySelector('.plugins-dispatch-note');
+  const scopePill = card.querySelector('[data-plugin-scope-pill]');
+  const scope = scopePill?.getAttribute('data-plugin-scope-pill') || '';
+  const projects = scopePill?.getAttribute('data-scope-projects') || '';
   return [
     card.classList.contains('blocked') ? 1 : 0,
     dsw?.classList.contains('on') ? 1 : 0,
     dsw?.getAttribute('data-dispatch-blocked') || '',
     note && !note.hidden ? note.textContent : '',
+    scope,
+    projects,
   ].join('|');
 }
 
@@ -1332,6 +1471,67 @@ function bindCardEvents(card) {
       if (plugin) confirmUninstall(plugin);
     });
   });
+  const scopeBox = card.querySelector('[data-plugin-projects]');
+  if (scopeBox) {
+    const pluginName = scopeBox.getAttribute('data-plugin-projects') || '';
+    const saveBtn = scopeBox.querySelector('[data-plugin-projects-save]');
+    const clearBtn = scopeBox.querySelector('[data-plugin-projects-clear]');
+    const selectedProjects = () => [...scopeBox.querySelectorAll('[data-project-checkbox]:checked')]
+      .map(cb => cb.value.trim())
+      .filter(Boolean);
+    const savedProjects = () => {
+      try { return JSON.parse(scopeBox.getAttribute('data-saved-projects') || '[]'); }
+      catch { return []; }
+    };
+    const isDirty = () => {
+      const a = selectedProjects().map(s => s.toLowerCase()).sort().join('\0');
+      const b = savedProjects().map(s => String(s).toLowerCase()).sort().join('\0');
+      return a !== b;
+    };
+    const syncButtons = () => {
+      if (saveBtn) saveBtn.disabled = !isDirty();
+    };
+    scopeBox.querySelectorAll('[data-project-checkbox]').forEach(cb => {
+      cb.addEventListener('change', (e) => {
+        e.stopPropagation();
+        cb.closest('.plugins-project-chip')?.classList.toggle('checked', cb.checked);
+        syncButtons();
+      });
+    });
+    const commitProjects = async (nextProjects) => {
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = t('plugins.projectScopeSaving');
+      }
+      if (clearBtn) clearBtn.disabled = true;
+      try {
+        const res = await savePluginProjects(pluginName, nextProjects);
+        const updatedManifest = res?.plugin || {
+          name: pluginName,
+          type: 'project',
+          projects: res?.projects || nextProjects,
+          blocked: card.classList.contains('blocked'),
+          dispatch: { enabled: card.querySelector('[data-plugin-dispatch]')?.classList.contains('on') !== false },
+        };
+        applyPluginCardState(card, updatedManifest);
+        window.__showToast?.(t('plugins.projectScopeSaved', { name: pluginName }), 'success');
+      } catch (err) {
+        window.__showToast?.(`${t('plugins.projectScopeFailed')}: ${err?.message || err}`, 'error');
+        syncButtons();
+      } finally {
+        if (saveBtn) saveBtn.textContent = t('plugins.projectScopeSave');
+        if (clearBtn) clearBtn.disabled = false;
+      }
+    };
+    saveBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      commitProjects(selectedProjects());
+    });
+    clearBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      commitProjects([]);
+    });
+  }
   mountPluginMdEntry(card);
 }
 

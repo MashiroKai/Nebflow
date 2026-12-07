@@ -1,7 +1,7 @@
 package nebflow.core.jev
 
 import cats.effect.IO
-import nebflow.core.plugin.{PluginDispatchPolicy, PluginRegistry}
+import nebflow.core.plugin.{PluginDispatchPolicy, PluginProjectScopePolicy, PluginRegistry}
 
 /**
  * PluginCatalog —— 分配面的 **CatalogEntry 目录构建单点**（jev-plugins 批 #1226）.
@@ -43,11 +43,23 @@ final case class CatalogEntry(
 
 object PluginCatalog:
 
-  /** 当前可分配目录（catalog 序 = 注册表扫描序，稳定可复现）。 */
-  def entries: IO[List[CatalogEntry]] =
+  /** 当前可分配目录（无项目上下文：只含通用插件，不含 Bot 型与项目限定插件）。 */
+  def entries: IO[List[CatalogEntry]] = entriesFor(None)
+
+  /**
+   * 按目标项目过滤的可分配目录（catalog 序 = 注册表扫描序，稳定可复现）：
+   * - Bot 型插件（`type == "bot"`）不进项目 Delegate 目录（保持 Bot 专属隔离）；
+   * - 通用插件（`projects` 为空）对所有项目（及无项目 Delegate）均可见；
+   * - 项目型插件（`projects` 非空）仅当 `project` 命中其归属项目集合时可见。
+   */
+  def entriesFor(project: Option[String]): IO[List[CatalogEntry]] =
     PluginRegistry.scan().map { all =>
       all.collect {
-        case p if p.trust.trusted && PluginDispatchPolicy.effective(p.name, p.trust.trusted) =>
+        case p
+            if p.trust.trusted &&
+              PluginDispatchPolicy.effective(p.name, p.trust.trusted) &&
+              p.pluginType != PluginRegistry.PluginType.Bot &&
+              PluginProjectScopePolicy.matchesProject(p.projects, project) =>
           // 双模式批（2026-10-28 · 设计 §7）：description 增量键随行（keywords/useWhen
           // 容忍缺席——旧行为逐字节）。
           CatalogEntry(p.name, p.description, p.keywords, p.useWhen)

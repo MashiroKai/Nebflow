@@ -82,7 +82,8 @@ object PluginInjection:
    */
   def allocatePreparation(
     subject: String,
-    taskText: String
+    taskText: String,
+    project: Option[String] = None
   ): IO[Either[String, (NodeEngine.PluginPreparation, AllocatedSet)]] =
     PluginsConfig.enabled.flatMap {
       case false => IO.pure(Right(NodeEngine.PluginPreparation.empty -> AllocatedSet(Nil, "disabled")))
@@ -93,7 +94,7 @@ object PluginInjection:
               .info(s"plugin allocation '$subject': skipped (plugins.autoAllocate=false)")
               .as(Right(NodeEngine.PluginPreparation.empty -> AllocatedSet(Nil, "auto-off")))
           case true =>
-            PluginCatalog.entries.flatMap { catalog =>
+            PluginCatalog.entriesFor(project).flatMap { catalog =>
               if catalog.isEmpty then
                 // 空目录 = 合法「无能力面安装」态（JevAllocator 同款短路口）：零模型调用，
                 // 空集分配成功（duty = Allocated(empty)）。recordSuccess 落一条 allocated 行。
@@ -196,7 +197,8 @@ object PluginInjection:
   def forNode(
     node: NodeDef,
     delegateScope: Boolean,
-    scopeKey: String
+    scopeKey: String,
+    project: Option[String] = None
   ): IO[Either[String, NodeEngine.PluginPreparation]] =
     if node.plugins.nonEmpty then resolvePreparation(node.plugins)
     else if !delegateScope then IO.pure(Right(NodeEngine.PluginPreparation.empty))
@@ -204,7 +206,7 @@ object PluginInjection:
       // 步级分配输入 = 节点任务文（NodeDef.task 可缺省——缺省回落节点名，分配面
       // 输入永不为空串；12k 封顶在分配器内单点）。
       val stepTask = node.task.map(_.trim).filter(_.nonEmpty).getOrElse(node.name)
-      allocatePreparation(subject = s"node:${node.id}", taskText = stepTask).flatMap {
+      allocatePreparation(subject = s"node:${node.id}", taskText = stepTask, project = project).flatMap {
         case Left(err) => IO.pure(Left(err))
         case Right((prep, set)) =>
           // 结构帧行（plugins 摘要可查——沿既有 ChainStore 行形态，零新建存储⑤A）：
