@@ -429,8 +429,26 @@ const AGENT_BADGE_TEXT_KEY = 'messages.agentBadge';
  *  处置 = **拆键**：群面走新键；`systemNowFriends` 的**键值与消费点对好友面
  *  **逐字不变**（🔴 禁只改共用键的值 —— 那会反噬好友场景）。
  *  有 `lastMessage.body` 时三面**同走正文**（不改：正文是服务端载荷，不是语境文案）。 */
+function stripMarkdownForPreview(text) {
+  return String(text || '')
+    .replace(/```[\s\S]*?```/g, (m) => m.replace(/```[^\n]*\n?|```/g, ' '))
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/__([^_\n]+)__/g, '$1')
+    .replace(/~~([^~\n]+)~~/g, '$1')
+    .replace(/(^|[\s(（【「])\*([^*\n]+)\*(?=$|[\s.,!?;:，。！？；：)）】」])/g, '$1$2')
+    .replace(/(^|[\s(（【「])_([^_\n]+)_(?=$|[\s.,!?;:，。！？；：)）】」])/g, '$1$2')
+    .replace(/^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*$/gm, ' ')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s{0,3}>\s?/gm, '')
+    .replace(/^\s{0,3}[-*+]\s+/gm, '')
+    .replace(/\|/g, ' ');
+}
+
 function normalizePreviewText(text) {
-  return String(text || '').replace(/\s+/g, ' ').trim();
+  return stripMarkdownForPreview(text).replace(/\s+/g, ' ').trim();
 }
 
 function summaryOf(conv) {
@@ -938,9 +956,9 @@ function botSessionRow(s) {
   const isWorking = Boolean(state.busySessionIds && state.busySessionIds.has(s.id));
   const bgRunning = (s.sessionKind === 'bot' || botMatch) ? countRunningBgAgentsForSession(s.id) : 0;
 
-  const main = el('div', 'bot-conv-main');
-  const top = el('div', 'bot-conv-top');
-  top.appendChild(el('span', 'bot-conv-name', (botMatch && botMatch.name) || s.name || '新对话'));
+  const main = el('div', 'fm-row-meta bot-conv-main');
+  const top = el('div', 'fm-conv-top bot-conv-top');
+  top.appendChild(el('span', 'fm-row-name bot-conv-name', (botMatch && botMatch.name) || s.name || '新对话'));
   top.appendChild(el('span', 'fm-group-tag bot-conv-badge', s.sessionKind === 'bot' ? 'Bot' : '临时会话'));
   if (isWorking || bgRunning > 0) {
     const statusChip = el('span', `bot-conv-status${isWorking ? ' is-working' : ''}`);
@@ -955,7 +973,9 @@ function botSessionRow(s) {
   if (ts) top.appendChild(el('span', 'fm-conv-time bot-conv-time', fmtTime(ts)));
   main.appendChild(top);
   const bottom = el('div', 'fm-conv-bottom bot-conv-bottom');
-  bottom.appendChild(el('div', 'bot-conv-sub', normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'))));
+  const subRow = el('div', 'bot-conv-sub-row');
+  subRow.appendChild(el('div', 'fm-conv-summary bot-conv-sub', normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'))));
+  bottom.appendChild(subRow);
   const unread = getBotSessionUnreadCount(s.id);
   if (unread > 0) {
     const b = el('span', 'fm-row-badge', unread > 99 ? '99+' : String(unread));
