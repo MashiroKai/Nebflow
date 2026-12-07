@@ -325,6 +325,21 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   transform: scale(1.1);
 }
 
+/* 画笔行的橡皮（2026-12-07 多色预设批）：白底红斜杠，占位与色板一致 */
+.bot-eraser-swatch {
+  position: relative;
+  background: var(--color-surface);
+  border: 2px solid var(--ds-border);
+  overflow: hidden;
+}
+
+.bot-eraser-swatch::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top right, transparent 45%, var(--color-danger) 45%, var(--color-danger) 55%, transparent 55%);
+}
+
 .bot-preset-btn {
   padding: 4px 8px;
   border-radius: var(--ds-radius-chip);

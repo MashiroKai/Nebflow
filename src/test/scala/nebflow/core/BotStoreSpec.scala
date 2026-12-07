@@ -7,6 +7,36 @@ import nebflow.shared.SessionMeta
 
 class BotStoreSpec extends FunSuite:
 
+  test("BotAvatar codec roundtrips palette digits and keeps legacy single-color decode") {
+    import io.circe.parser.*
+
+    // 新格式：数字索引 + palette 往返
+    val multi = BotAvatar(
+      color = "#6366f1",
+      pattern = List("0001000", "2212122"),
+      palette = List("#111827", "#FACC15")
+    )
+    val json = multi.asJson.noSpaces
+    assertEquals(
+      decode[BotAvatar](json).toOption.get,
+      multi
+    )
+
+    // 旧格式：无 palette 字段 → palette = Nil，color 原样保留（渲染器回退单色）
+    val legacyJson = """{"color":"#10b981","pattern":["0111110","1000001"]}"""
+    val legacy = decode[BotAvatar](legacyJson).toOption.get
+    assertEquals(legacy.color, "#10b981")
+    assertEquals(legacy.palette, Nil)
+    assertEquals(legacy.pattern, List("0111110", "1000001"))
+
+    // palette 白名单清洗：空串剔除、截断到 9 色
+    val dirty = decode[BotAvatar](
+      """{"color":"#6366f1","pattern":[],"palette":[" #111827 ","","","#FACC15","#EC4899","#06b6d4","#8b5cf6","#f59e0b","#10b981","#6366f1","#ec4899"]}"""
+    ).toOption.get
+    assertEquals(dirty.palette.take(2), List("#111827", "#FACC15"))
+    assertEquals(dirty.palette.length, 9)
+  }
+
   test("BotStore create/list/get/update/delete roundtrip preserves plugins slot") {
     val dir = os.temp.dir()
     try

@@ -10,11 +10,14 @@ import java.util.concurrent.locks.ReentrantLock
 
 /**
  * Bot v2 P0: 7×7 pixel avatar representation for a resident Bot.
- * `pattern` holds 7 strings of 7 `'0'`/`'1'` characters (or empty for default).
+ * `pattern` holds 7 strings of 7 characters: legacy `'0'`/`'1'` (single `color`),
+ * or digit-indexed `'1'`..`'9'` where digit N picks `palette(N-1)`; `'0'` = transparent.
+ * `palette` is empty for legacy single-color avatars (renderers fall back to `color`).
  */
 case class BotAvatar(
   color: String = "#6366f1",
-  pattern: List[String] = Nil
+  pattern: List[String] = Nil,
+  palette: List[String] = Nil
 )
 
 object BotAvatar:
@@ -22,7 +25,8 @@ object BotAvatar:
   given Encoder[BotAvatar] = Encoder.instance { a =>
     Json.obj(
       "color" -> a.color.asJson,
-      "pattern" -> a.pattern.asJson
+      "pattern" -> a.pattern.asJson,
+      "palette" -> a.palette.asJson
     )
   }
 
@@ -30,7 +34,10 @@ object BotAvatar:
     for
       color <- c.downField("color").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty).getOrElse("#6366f1"))
       pattern <- c.downField("pattern").as[Option[List[String]]].map(_.getOrElse(Nil))
-    yield BotAvatar(color, pattern)
+      palette <- c.downField("palette").as[Option[List[String]]].map(
+        _.getOrElse(Nil).map(_.trim).filter(_.nonEmpty).take(9)
+      )
+    yield BotAvatar(color, pattern, palette)
   }
 
 /**

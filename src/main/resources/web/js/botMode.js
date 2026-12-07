@@ -25,53 +25,187 @@ export const BOT_AVATAR_COLORS = [
   'var(--bot-palette-5)',
 ];
 
+// 2026-12-07 设计批 v2：预设 4 案（单色描边）→ 12 案（多色像素生灵，对齐用户预设画风）。
+// 数据：pattern 每字符为调色板索引（'0'=透明，'1'=墨色五官，'2'+=体色/点缀），
+// palette[0] 恒为墨色；旧单色 Bot（'0'/'1' + color、无 palette）由渲染器回退兼容。
+// 设计说明与预览：vault docs/20261207_bot-avatar-set/（分支 design/bot-avatar-set-20261207）。
 export const BOT_AVATAR_PRESETS = [
-  [
-    '0111110',
-    '1000001',
-    '1010101',
-    '1000001',
-    '1011101',
-    '1000001',
-    '0111110',
-  ],
-  [
-    '0011100',
-    '0111110',
-    '1101011',
-    '1111111',
-    '1101011',
-    '0100010',
-    '0011100',
-  ],
-  [
-    '1000001',
-    '0111110',
-    '1101011',
-    '1111111',
-    '1110111',
-    '0111110',
-    '0100010',
-  ],
-  [
-    '0110110',
-    '1111111',
-    '1101011',
-    '1111111',
-    '0111110',
-    '0011100',
-    '0001000',
-  ],
+  // B01 小鸡（新建 Bot 默认案）
+  {
+    palette: ['#111827', '#FACC15', '#F97316'],
+    pattern: [
+      '0002000',
+      '0022200',
+      '0222220',
+      '2212122',
+      '2223222',
+      '0222220',
+      '0300030',
+    ],
+  },
+  // B02 小猪
+  {
+    palette: ['#111827', '#F9A8D4', '#EC4899'],
+    pattern: [
+      '2000002',
+      '2222222',
+      '2212122',
+      '2222222',
+      '2233322',
+      '0222220',
+      '0022200',
+    ],
+  },
+  // B03 小熊
+  {
+    palette: ['#111827', '#92603A', '#E8C9A0'],
+    pattern: [
+      '2000002',
+      '2222222',
+      '2212122',
+      '2233322',
+      '2231322',
+      '0222220',
+      '0022200',
+    ],
+  },
+  // B04 猫头鹰
+  {
+    palette: ['#111827', '#8B5E3C', '#FCEBCF', '#F97316'],
+    pattern: [
+      '2000002',
+      '2222222',
+      '2333332',
+      '2313132',
+      '2333332',
+      '2224222',
+      '0222220',
+    ],
+  },
+  // B05 绵羊
+  {
+    palette: ['#111827', '#E5E7EB', '#D9B382'],
+    pattern: [
+      '0222220',
+      '2222222',
+      '2333332',
+      '2313132',
+      '2333332',
+      '0222220',
+      '0100010',
+    ],
+  },
+  // B06 蝴蝶
+  {
+    palette: ['#111827', '#EC4899', '#F9A8D4'],
+    pattern: [
+      '0100010',
+      '0011100',
+      '3334333',
+      '3334333',
+      '0331330',
+      '0031300',
+      '0000000',
+    ],
+  },
+  // B07 小鼠
+  {
+    palette: ['#111827', '#9CA3AF', '#F9A8D4'],
+    pattern: [
+      '0300030',
+      '0222220',
+      '2212122',
+      '2222222',
+      '0223220',
+      '0022203',
+      '0000000',
+    ],
+  },
+  // B08 外星人
+  {
+    palette: ['#111827', '#4ADE80'],
+    pattern: [
+      '0200020',
+      '0022200',
+      '0222220',
+      '2112112',
+      '2222222',
+      '0222220',
+      '0022200',
+    ],
+  },
+  // B09 宇航员
+  {
+    palette: ['#111827', '#E5E7EB', '#38BDF8'],
+    pattern: [
+      '0222220',
+      '2222222',
+      '2233322',
+      '2233322',
+      '2222222',
+      '0222220',
+      '0022200',
+    ],
+  },
+  // B10 史莱姆
+  {
+    palette: ['#111827', '#60A5FA', '#93C5FD'],
+    pattern: [
+      '0022200',
+      '0232220',
+      '2222222',
+      '2112122',
+      '2211122',
+      '2222222',
+      '2222222',
+    ],
+  },
+  // B11 云朵
+  {
+    palette: ['#111827', '#BFDBFE'],
+    pattern: [
+      '0220220',
+      '2222222',
+      '2222222',
+      '2212122',
+      '2221222',
+      '0222220',
+      '0000000',
+    ],
+  },
+  // B12 南瓜
+  {
+    palette: ['#111827', '#F97316', '#16A34A'],
+    pattern: [
+      '0003000',
+      '0222220',
+      '2222222',
+      '2212122',
+      '2222222',
+      '2211122',
+      '0222220',
+    ],
+  },
 ];
 
 function normalizePattern(pattern) {
   if (Array.isArray(pattern) && pattern.length === 7) return pattern;
-  return BOT_AVATAR_PRESETS[0];
+  return BOT_AVATAR_PRESETS[0].pattern;
+}
+
+/** palette 白名单清洗：非空字符串、截断 9 色（与后端 Decoder 同规）。 */
+function normalizePalette(palette) {
+  return Array.isArray(palette)
+    ? palette.filter((c) => typeof c === 'string' && c.trim()).slice(0, 9)
+    : [];
 }
 
 export function renderBotAvatarSvg(avatar, size = 36) {
   const color = (avatar && avatar.color) || BOT_AVATAR_COLORS[0];
   const pattern = normalizePattern(avatar && avatar.pattern);
+  // 多色：digit '1'..'9' → palette[N-1]；旧单色（无 palette）→ color（'1'）。
+  const pal = normalizePalette(avatar && avatar.palette);
+  const fillOf = (ch) => (pal.length ? pal[Number(ch) - 1] || color : color);
   const svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg');
   svg.setAttribute('viewBox', '0 0 11 11');
@@ -83,14 +217,15 @@ export function renderBotAvatarSvg(avatar, size = 36) {
   for (let r = 0; r < 7; r++) {
     const row = String(pattern[r] || '');
     for (let c = 0; c < 7; c++) {
-      if (row[c] === '1') {
+      const ch = row[c];
+      if (ch >= '1' && ch <= '9') {
         const px = document.createElementNS(svgNS, 'rect');
         px.setAttribute('x', String(c + 2));
         px.setAttribute('y', String(r + 2));
         px.setAttribute('width', '1');
         px.setAttribute('height', '1');
         px.setAttribute('rx', '0.18');
-        px.setAttribute('fill', color);
+        px.setAttribute('fill', fillOf(ch));
         svg.appendChild(px);
       }
     }
@@ -340,8 +475,12 @@ function openBotFormModal(opts = {}) {
 
   let color = (isEdit && bot.avatar && bot.avatar.color) || BOT_AVATAR_COLORS[0];
   let presetIdx = 0;
-  const initPattern = isEdit && bot.avatar ? normalizePattern(bot.avatar.pattern) : BOT_AVATAR_PRESETS[0];
-  let grid = initPattern.map((r) => String(r).split('').map((ch) => ch === '1'));
+  const initPattern = isEdit && bot.avatar ? normalizePattern(bot.avatar.pattern) : BOT_AVATAR_PRESETS[0].pattern;
+  // palette：[0] 恒为墨色；编辑旧单色 Bot（无 palette）时回退 [color]，渲染等价。
+  let palette = isEdit && bot.avatar ? normalizePalette(bot.avatar.palette) : BOT_AVATAR_PRESETS[0].palette.slice();
+  if (isEdit && bot.avatar && !palette.length) palette = [color];
+  let brush = '1'; // 画笔：'0'=橡皮，'1'..'9'=palette 索引
+  let grid = initPattern.map((r) => String(r).split('').map((ch) => (ch >= '1' && ch <= '9') ? Number(ch) : 0));
 
   const modalTitleText = isEdit ? `编辑 Bot · ${bot.name || ''}` : '新建常驻 Bot';
   const backdrop = document.createElement('div');
@@ -391,20 +530,20 @@ function openBotFormModal(opts = {}) {
 
   const cellButtons = [];
   function currentGridPattern() {
-    return grid.map((row) => row.map((on) => (on ? '1' : '0')).join(''));
+    return grid.map((row) => row.map((v) => (v ? String(v) : '0')).join(''));
   }
 
   function paintGrid() {
     for (let r = 0; r < 7; r++) {
       for (let c = 0; c < 7; c++) {
         const btn = cellButtons[r * 7 + c];
-        btn.style.background = grid[r][c] ? color : '';
+        btn.style.background = grid[r][c] ? (palette[grid[r][c] - 1] || color) : '';
         btn.setAttribute('aria-pressed', grid[r][c] ? 'true' : 'false');
       }
     }
     const previewBot = (isEdit && bot && typeof bot.avatarUrl === 'string' && bot.avatarUrl.trim())
-      ? { name: bot.name || 'Bot', avatarUrl: bot.avatarUrl, avatar: { color, pattern: currentGridPattern() } }
-      : { color, pattern: currentGridPattern() };
+      ? { name: bot.name || 'Bot', avatarUrl: bot.avatarUrl, avatar: { color, pattern: currentGridPattern(), palette } }
+      : { color, pattern: currentGridPattern(), palette };
     avatarPreviewEl.replaceChildren(renderBotAvatarNode(previewBot, 48));
   }
 
@@ -415,7 +554,7 @@ function openBotFormModal(opts = {}) {
       cell.className = 'bot-pixel-cell';
       cell.setAttribute('aria-label', `像素 ${r + 1},${c + 1}`);
       cell.addEventListener('click', () => {
-        grid[r][c] = !grid[r][c];
+        grid[r][c] = brush === '0' ? 0 : Number(brush);
         paintGrid();
       });
       cellButtons.push(cell);
@@ -425,22 +564,28 @@ function openBotFormModal(opts = {}) {
 
   const controls = document.createElement('div');
   controls.className = 'bot-avatar-controls';
+  // 画笔行：橡皮 + 当前调色板（[0]=墨色）。选预设后随 preset.palette 刷新。
   const colorRow = document.createElement('div');
   colorRow.className = 'bot-color-row';
-  const swatches = BOT_AVATAR_COLORS.map((hex) => {
-    const sw = document.createElement('button');
-    sw.type = 'button';
-    sw.className = 'bot-color-swatch' + (hex === color ? ' active' : '');
-    sw.style.background = hex;
-    sw.setAttribute('aria-label', `颜色 ${hex}`);
-    sw.addEventListener('click', () => {
-      color = hex;
-      swatches.forEach((s) => s.classList.toggle('active', s === sw));
-      paintGrid();
-    });
-    colorRow.appendChild(sw);
-    return sw;
-  });
+  const renderBrushes = () => {
+    colorRow.replaceChildren();
+    const mk = (value, cls, label, bg) => {
+      const sw = document.createElement('button');
+      sw.type = 'button';
+      sw.className = 'bot-color-swatch' + (cls ? ` ${cls}` : '') + (brush === value ? ' active' : '');
+      if (bg) sw.style.background = bg;
+      sw.setAttribute('aria-label', label);
+      sw.title = label;
+      sw.addEventListener('click', () => {
+        brush = value;
+        renderBrushes();
+      });
+      colorRow.appendChild(sw);
+    };
+    mk('0', 'bot-eraser-swatch', '橡皮（擦除像素）', '');
+    palette.forEach((c, i) => mk(String(i + 1), '', `颜色 ${c}`, c));
+  };
+  renderBrushes();
 
   const presetBtn = document.createElement('button');
   presetBtn.type = 'button';
@@ -448,7 +593,11 @@ function openBotFormModal(opts = {}) {
   presetBtn.textContent = '换一个图案';
   presetBtn.addEventListener('click', () => {
     presetIdx = (presetIdx + 1) % BOT_AVATAR_PRESETS.length;
-    grid = BOT_AVATAR_PRESETS[presetIdx].map((row) => row.split('').map((ch) => ch === '1'));
+    const preset = BOT_AVATAR_PRESETS[presetIdx];
+    grid = preset.pattern.map((row) => String(row).split('').map((ch) => (ch >= '1' && ch <= '9') ? Number(ch) : 0));
+    palette = preset.palette.slice();
+    brush = '1';
+    renderBrushes();
     paintGrid();
   });
 
@@ -685,11 +834,11 @@ function openBotFormModal(opts = {}) {
     errEl.textContent = '';
     submitBtn.disabled = true;
     try {
-      const pattern = grid.map((row) => row.map((v) => (v ? '1' : '0')).join(''));
+      const pattern = currentGridPattern();
       const saved = isEdit
         ? await updateBot(bot.id, {
             name,
-            avatar: { color, pattern },
+            avatar: { color, pattern, palette: palette.slice() },
             intro: introInput.value.trim(),
             projectIds: Array.from(selectedProjects),
             plugins: Array.from(selectedPlugins),
@@ -697,7 +846,7 @@ function openBotFormModal(opts = {}) {
           })
         : await createBot({
             name,
-            avatar: { color, pattern },
+            avatar: { color, pattern, palette: palette.slice() },
             intro: introInput.value.trim(),
             projectIds: Array.from(selectedProjects),
             plugins: Array.from(selectedPlugins),

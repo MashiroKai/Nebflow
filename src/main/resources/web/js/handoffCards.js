@@ -24,7 +24,12 @@ function renderLeafBotAvatar(bot, size = 36) {
   const color = bot?.avatar?.color || '#6366f1';
   const pattern = Array.isArray(bot?.avatar?.pattern) && bot.avatar.pattern.length === 7
     ? bot.avatar.pattern
-    : ['0111110', '1000001', '1010101', '1000001', '1011101', '1000001', '0111110'];
+    : ['0002000', '0022200', '0222220', '2212122', '2223222', '0222220', '0300030'];
+  // 多色：digit '1'..'9' → palette[N-1]（[0]=墨色）；旧单色（无 palette）→ color。
+  const pal = Array.isArray(bot?.avatar?.palette)
+    ? bot.avatar.palette.filter((c) => typeof c === 'string' && c.trim()).slice(0, 9)
+    : [];
+  const fillOf = (ch) => (pal.length ? pal[Number(ch) - 1] || color : color);
   const svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg');
   svg.setAttribute('viewBox', '0 0 11 11');
@@ -41,14 +46,15 @@ function renderLeafBotAvatar(bot, size = 36) {
   for (let y = 0; y < 7; y++) {
     const row = pattern[y] || '';
     for (let x = 0; x < 7; x++) {
-      if (row[x] === '1') {
+      const ch = row[x];
+      if (ch >= '1' && ch <= '9') {
         const px = document.createElementNS(svgNS, 'rect');
         px.setAttribute('x', String(x + 2));
         px.setAttribute('y', String(y + 2));
         px.setAttribute('width', '1');
         px.setAttribute('height', '1');
         px.setAttribute('rx', '0.18');
-        px.setAttribute('fill', color);
+        px.setAttribute('fill', fillOf(ch));
         svg.appendChild(px);
       }
     }
