@@ -20,7 +20,7 @@
 //   errorEscalated{ sessionId, agentId?, reason, retryCount, level, escalateAt }
 //   resumed       { sessionId }  (shared with schedule — main.js owns it)
 
-import state, { LS_SESSIONS_KEY } from './state.js';
+import state, { getLsSessionsKey } from './state.js';
 import { t } from './i18n.js';
 import { sendWs } from './ws.js';
 import { escapeHtml } from './utils.js';
@@ -165,7 +165,7 @@ function lastUserMessageText(sid) {
     }
   }
   try {
-    const all = JSON.parse(localStorage.getItem(LS_SESSIONS_KEY) || '{}');
+    const all = JSON.parse(localStorage.getItem(getLsSessionsKey()) || '{}');
     const arr = all[sid] || [];
     for (let i = arr.length - 1; i >= 0; i--) {
       const m = arr[i];

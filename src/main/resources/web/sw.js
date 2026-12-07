@@ -415,7 +415,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(resolveStaticManifest(event));
     return;
   }
-  if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return;
+  if (url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/agents/')) return;
   if (req.mode === 'navigate') {
     if (url.searchParams.has('nfsw')) return;
     event.respondWith(navigateResponse(event));
@@ -424,4 +424,10 @@ self.addEventListener('fetch', (event) => {
   if (!isAllowlisted(url)) return;
   if (req.headers.has('range')) return;
   event.respondWith(resolveFromFourTiers(event, url));
+});
+
+self.addEventListener('message', (event) => {
+  if (event && event.data && event.data.type === 'CLEAR_DEVICE_CACHES') {
+    event.waitUntil(caches.delete(INDEX_CACHE).catch(() => {}));
+  }
 });

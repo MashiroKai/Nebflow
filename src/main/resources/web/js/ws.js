@@ -9,6 +9,7 @@ import { armSessionKeepalive, takeReseatSlot } from './sessionGate.js';
 // renderGate 是零依赖叶子模块 —— 静态环零增量（check-circular）。
 import { renderGateBegin, renderGateEnd, renderGateBusy } from './chat/renderGate.js';
 import { key, setDeviceScopeId } from './branding.js';
+import { setActiveDeviceId } from './deviceScope.js';
 import { t } from './i18n.js';
 // 设备识别快速通道（console-fastpath 批 2026-10-23·作者令腿①）：nearpath.js
 // 只依赖 deviceIdentity/branding（无 ws.js 回边——零环）；ws.js 负责「何时
@@ -811,6 +812,7 @@ async function remintHostSessionOutcome() {
     const deviceId = (await status.json())?.boundHost?.deviceId;
     if (typeof deviceId !== 'string' || deviceId === '') return 'auth_failed';
     setDeviceScopeId(deviceId);
+    setActiveDeviceId(deviceId);
     const mint = await fetch('/api/portal/console-ticket', {
       method: 'POST',
       credentials: 'same-origin',

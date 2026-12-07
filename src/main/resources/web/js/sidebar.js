@@ -1,8 +1,9 @@
 // sidebar.js — Left panel management: nav tabs, agent list, settings, session sidebar
 
-import state, { LS_SESSIONS_KEY, LS_DRAFTS_KEY } from './state.js';
+import state, { getLsSessionsKey, getLsDraftsKey } from './state.js';
 import { brand } from './brand.js';
 import { key } from './branding.js';
+import { deviceScopedKey } from './deviceScope.js';
 
 /** 消息展示两开关的**缺省 = 关**读取口（作者令 2026-11-26 18:40 网页控制台，逐字：
  *  「消息展示的事件注入消息和过程性文本要默认关闭」）。
@@ -1803,12 +1804,12 @@ function renderSessionSidebarInner(sessionData, activeId) {
   // Clean up localStorage for deleted sessions
   const currentIds = new Set((sessionData || []).map(s => s.id));
   try {
-    const all = (() => { try { return JSON.parse(localStorage.getItem(LS_SESSIONS_KEY) || '{}'); } catch(e) { return {}; } })();
+    const all = (() => { try { return JSON.parse(localStorage.getItem(getLsSessionsKey()) || '{}'); } catch(e) { return {}; } })();
     let changed = false;
     for (const key of Object.keys(all)) {
       if (!currentIds.has(key)) { delete all[key]; changed = true; }
     }
-    if (changed) { try { localStorage.setItem(LS_SESSIONS_KEY, JSON.stringify(all)); } catch(e) {} }
+    if (changed) { try { localStorage.setItem(getLsSessionsKey(), JSON.stringify(all)); } catch(e) {} }
   } catch(e) {}
   // Session list DOM removed in single-session architecture — sidebar shows only scheduled tasks.
   // Sub-agent sessions are accessed via the flow canvas node popup.
@@ -1963,7 +1964,7 @@ function persistDrafts() {
   for (const [sid, draft] of Object.entries(state.sessionInputDrafts)) {
     stripped[sid] = { text: draft.text, attachments: draft.attachments };
   }
-  try { localStorage.setItem(LS_DRAFTS_KEY, JSON.stringify(stripped)); } catch(e) {}
+  try { localStorage.setItem(getLsDraftsKey(), JSON.stringify(stripped)); } catch(e) {}
 }
 
 // Save current input box content as draft for the given session
@@ -2291,13 +2292,13 @@ function getSessionStatusClass(sessionId) {
 
 function persistMarkedUnread() {
   try {
-    localStorage.setItem(key('marked_unread'), JSON.stringify([...state.markedUnreadSessions]));
+    localStorage.setItem(deviceScopedKey('marked_unread'), JSON.stringify([...state.markedUnreadSessions]));
   } catch(e) {}
 }
 
 function persistUnread() {
   try {
-    localStorage.setItem(key('unread'), JSON.stringify([...state.unreadSessions]));
+    localStorage.setItem(deviceScopedKey('unread'), JSON.stringify([...state.unreadSessions]));
   } catch(e) {}
 }
 
@@ -2305,7 +2306,7 @@ export { persistUnread };
 
 function persistPinned() {
   try {
-    localStorage.setItem(key('pinned'), JSON.stringify([...state.pinnedSessions]));
+    localStorage.setItem(deviceScopedKey('pinned'), JSON.stringify([...state.pinnedSessions]));
   } catch(e) {}
 }
 
@@ -2838,13 +2839,13 @@ export function createNewFolder(parentFolderId) {
 
 function persistExpandedFolders() {
   try {
-    localStorage.setItem(key('expanded_folders'), JSON.stringify([...state.expandedFolders]));
+    localStorage.setItem(deviceScopedKey('expanded_folders'), JSON.stringify([...state.expandedFolders]));
   } catch(e) {}
 }
 
 function persistPinnedFolders() {
   try {
-    localStorage.setItem(key('pinned_folders'), JSON.stringify([...state.pinnedFolders]));
+    localStorage.setItem(deviceScopedKey('pinned_folders'), JSON.stringify([...state.pinnedFolders]));
   } catch(e) {}
 }
 

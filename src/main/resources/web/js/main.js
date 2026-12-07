@@ -48,7 +48,7 @@ if (document.documentElement.dataset.nfEmbedded === '1') {
 // 为什么在产品侧：打包后 `/js/xxx.js` 路由不存在、导出名被压成单字母别名，
 // 验证脚本只能从产品自己的模块图取到**同一实例**，否则键盘闸永远只能验源树。
 installProbeSurface();
-import { LS_SESSIONS_KEY, LS_MODEL_INFO_KEY } from './state.js';
+import { getLsSessionsKey, getLsModelInfoKey } from './state.js';
 import { createIconsIn, initSpinner, initMarkdown, smartScroll, renderMarkdownWithMath, isNearBottom, shouldFollowBottom, initScrollFollow, refreshScrollPill, countsAsRealMessage, setMentionListProvider, setTodoListProvider, enhanceMentionSpansInDom, bgHealthNorm } from './utils.js';
 // mermaid-md batch (2026-10-23): ONE global hydration point — every markdown
 // face that shares renderMarkdownWithMath gets its ```mermaid placeholders
@@ -1476,7 +1476,7 @@ onMessage('usageUpdate', (msg, view) => {
       outputTokens: msg.outputTokens ?? state.sessionModelInfo[sid]?.outputTokens,
       compactThreshold: msg.compactThreshold
     };
-    try { localStorage.setItem(LS_MODEL_INFO_KEY, JSON.stringify(state.sessionModelInfo)); } catch(e) {}
+    try { localStorage.setItem(getLsModelInfoKey(), JSON.stringify(state.sessionModelInfo)); } catch(e) {}
   }
 });
 
@@ -1561,7 +1561,7 @@ onMessage('done', (msg, view) => {
       outputTokens: msg.outputTokens ?? state.sessionModelInfo[sid]?.outputTokens,
       compactThreshold: msg.compactThreshold != null ? msg.compactThreshold : state.sessionModelInfo[sid]?.compactThreshold
     };
-    try { localStorage.setItem(LS_MODEL_INFO_KEY, JSON.stringify(state.sessionModelInfo)); } catch(e) {}
+    try { localStorage.setItem(getLsModelInfoKey(), JSON.stringify(state.sessionModelInfo)); } catch(e) {}
   }
   // 2026-09-16 msunread: 未读判据必须在下面 flush 删掉会话级缓冲**之前**取 ——
   // 非激活会话没有 DOM，本 turn 的行只活在缓冲里（见 turnProducedRealMessage）；
@@ -3088,7 +3088,7 @@ onMessage('compactComplete', (msg, view) => {
   if (msg.after != null) {
     const prev = state.sessionModelInfo[sid] || {};
     state.sessionModelInfo[sid] = { ...prev, inputTokens: msg.after, outputTokens: undefined };
-    try { localStorage.setItem(LS_MODEL_INFO_KEY, JSON.stringify(state.sessionModelInfo)); } catch(e) {}
+    try { localStorage.setItem(getLsModelInfoKey(), JSON.stringify(state.sessionModelInfo)); } catch(e) {}
   }
   // Compaction completes outside the normal done chain — finish any
   // streaming agent bubbles so their cursors don't linger.
@@ -3389,7 +3389,7 @@ onMessage('modelChanged', (msg, view) => {
     if (sid) {
       const prev = state.sessionModelInfo[sid] || {};
       state.sessionModelInfo[sid] = { ...prev, model: msg.newModel };
-      try { localStorage.setItem(LS_MODEL_INFO_KEY, JSON.stringify(state.sessionModelInfo)); } catch(e) {}
+      try { localStorage.setItem(getLsModelInfoKey(), JSON.stringify(state.sessionModelInfo)); } catch(e) {}
     }
   }
 });

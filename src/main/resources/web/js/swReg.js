@@ -18,6 +18,15 @@ import { hasActiveUploads } from './attachUpload.js';
 import { showToast } from './modal.js';
 import { t } from './i18n.js';
 import { hasUnsavedEdits } from './canvas.js';
+import { onDeviceSwitch } from './deviceScope.js';
+
+onDeviceSwitch(() => {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_DEVICE_CACHES' });
+    }
+  } catch { /* ignore */ }
+});
 
 let messageListenerBound = false;
 let lastHandledIndexHash = '';

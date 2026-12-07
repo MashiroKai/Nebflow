@@ -23,12 +23,20 @@
 
 import { key } from './branding.js';
 
+import { deviceScopedKey, onDeviceSwitch } from './deviceScope.js';
+
 /** @type {Promise<IDBDatabase|null>|null} 惰性单连接（失败/被 blocking ⇒ null）。 */
 let dbPromise = null;
 
-/** DB 名（brand 命名空间，与 localStorage 的 message_queue 键同律）。 */
+onDeviceSwitch(() => {
+  const prev = dbPromise;
+  dbPromise = null;
+  if (prev) prev.then((db) => { try { if (db) db.close(); } catch { /* ignore */ } });
+});
+
+/** DB 名（按 deviceId 命名空间隔离，与 localStorage 的 message_queue 键同律）。 */
 function dbName() {
-  return key('queue_vault');
+  return deviceScopedKey('queue_vault');
 }
 
 function openDb() {

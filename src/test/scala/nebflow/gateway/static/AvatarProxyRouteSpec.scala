@@ -156,13 +156,16 @@ class AvatarProxyRouteSpec extends CatsEffectSuite:
           resp.headers.get[`Content-Type`].map(ct => s"${ct.mediaType.mainType}/${ct.mediaType.subType}"),
           Some("image/jpeg")
         )
-        // 二次加载清剿批（2026-10-24）：同族对端路由（/api/neblink/avatars/:userId）
-        // 带 private,max-age=3600 + ETag/304；本路由（自己的头像）必须至少带同族的
-        // private 缓存策略 —— 设置页/列表重复开零字节往返（#538 家族语义）。
+        // 跨设备切换隔离：同源切换设备绝不复用强缓存旧图，改为 no-cache, private + ETag + Vary。
         assertEquals(
           resp.headers.get[org.http4s.headers.`Cache-Control`].map(_.values.toList.mkString(", ")),
-          Some("private, max-age=300")
+          Some("private, no-cache")
         )
+        assertEquals(
+          resp.headers.get(org.typelevel.ci.CIString("Vary")).map(_.head.value),
+          Some("Authorization, Cookie")
+        )
+        assert(resp.headers.get(org.typelevel.ci.CIString("ETag")).isDefined, "ETag should be set")
         resp.body.compile.to(Array).map(bytes => assertEquals(bytes.toSeq, AvatarBytes.toSeq))
       }
     }.guarantee(IO.blocking(origin.stop(0)))

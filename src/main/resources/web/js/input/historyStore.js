@@ -8,8 +8,8 @@
 // historyLedger.js. Nothing here claims more than that: an entry whose payload is gone is reported
 // to the caller and is never restored hollow.
 
-import state, { LS_HISTORY_KEY } from '../state.js';
-import { key } from '../branding.js';
+import state, { getLsHistoryKey } from '../state.js';
+import { deviceScopedKey, onDeviceSwitch } from '../deviceScope.js';
 import {
   put as vaultPut, get as vaultGet, del as vaultDel, keys as vaultKeys,
   historyVaultKey, HISTORY_VAULT_PREFIX,
@@ -18,7 +18,7 @@ import {
   alignLedger, attachmentFromMeta, attachmentMeta, entriesOverCap, payloadOf, signatureOf, unreferencedKeys,
 } from './historyLedger.js';
 
-const LS_LEDGER_KEY = key('input_history_atts');
+function lsLedgerKey() { return deviceScopedKey('input_history_atts'); }
 /** Same bound the text history always had. */
 const HISTORY_CAP = 200;
 /** Page-lifetime payload copies, base64 characters. */
@@ -32,9 +32,15 @@ let ledger = alignLedger(Array.isArray(state.inputHistory) ? state.inputHistory 
 const memory = new Map();
 let swept = false;
 
+onDeviceSwitch(() => {
+  memory.clear();
+  swept = false;
+  ledger = alignLedger(Array.isArray(state.inputHistory) ? state.inputHistory : [], readStoredLedger());
+});
+
 function readStoredLedger() {
   try {
-    const parsed = JSON.parse(localStorage.getItem(LS_LEDGER_KEY) || 'null');
+    const parsed = JSON.parse(localStorage.getItem(lsLedgerKey()) || 'null');
     return Array.isArray(parsed) ? parsed : [];
   } catch { return []; }
 }
@@ -83,8 +89,8 @@ function trimMemory() {
 
 function persist() {
   const write = () => {
-    localStorage.setItem(LS_HISTORY_KEY, JSON.stringify(state.inputHistory));
-    localStorage.setItem(LS_LEDGER_KEY, JSON.stringify(ledger));
+    localStorage.setItem(getLsHistoryKey(), JSON.stringify(state.inputHistory));
+    localStorage.setItem(lsLedgerKey(), JSON.stringify(ledger));
   };
   try { write(); return; } catch (error) {
     // Quota exceeded: halve the history and try once more, as the text history always did.

@@ -52,6 +52,7 @@
 // 键位与读写接口，不实现发送态）。
 
 import { key } from './branding.js';
+import { appendDeviceQuery } from './deviceScope.js';
 // 设备分级数据面能力位（应用级前端缓存与设备分级实施批 2026-12-05）：头像字节的
 // 后台预热腿在轻档跳过，见 buildAvatarLater 的门。
 import { canPrefetchHeavyData } from './deviceTier.js';
@@ -1326,7 +1327,7 @@ function authHeaders() {
 
 /** 单个人头像的同源取字节路由（卡 §3 前置项；本批新增，出生即包鉴权闸）。 */
 function peerAvatarUrl(userId) {
-  return `/api/avatars/${encodeURIComponent(String(userId))}`;
+  return appendDeviceQuery(`/api/avatars/${encodeURIComponent(String(userId))}`);
 }
 
 /**

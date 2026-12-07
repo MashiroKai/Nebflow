@@ -2,7 +2,7 @@
 // Backend is the source of truth. localStorage is a best-effort write-behind cache
 // for optimistic display during streaming, and a fallback when backend is unreachable.
 
-import state, { LS_KEY, LS_SESSIONS_KEY, LS_HISTORY_KEY } from './state.js';
+import state, { getLsKey, getLsSessionsKey } from './state.js';
 import { renderTakeoverCards } from './viewers/browserTakeover.js';
 // ⑨ 淘汰顺序挂靠点（作者 2026-09-12 口径）：好友消息缓存是纯缓存且已硬封顶
 // （512 KB / 30 会话，见 fmMessageCache.js）——配额压力下**先丢它**，
@@ -85,12 +85,12 @@ function pruneAndRetrySetSessions(all, keepSid) {
   // 本行保证的是「纯缓存先让路」这条**次序纪律**不散落成两处）。
   void evictLocalStore();
   const droppedAny = dropFriendMessageCache() || dropDeviceMessageCache();
-  if (droppedAny && safeSetItem(LS_SESSIONS_KEY, JSON.stringify(all))) return true;
+  if (droppedAny && safeSetItem(getLsSessionsKey(), JSON.stringify(all))) return true;
   const otherSids = Object.keys(all).filter(k => k !== keepSid);
   if (otherSids.length === 0) return false; // nothing to prune
   const removeCount = Math.ceil(otherSids.length / 2);
   for (let i = 0; i < removeCount; i++) delete all[otherSids[i]];
-  return safeSetItem(LS_SESSIONS_KEY, JSON.stringify(all));
+  return safeSetItem(getLsSessionsKey(), JSON.stringify(all));
 }
 
 // ---------- Emergency cleanup: purge bloated localStorage on startup ----------
@@ -99,7 +99,7 @@ function pruneAndRetrySetSessions(all, keepSid) {
 // and writes back a compact version. Called once on startup.
 export function emergencyCacheCleanup() {
   try {
-    const raw = localStorage.getItem(LS_SESSIONS_KEY);
+    const raw = localStorage.getItem(getLsSessionsKey());
     if (!raw) return;
     // If already under 2MB, no need to clean
     if (raw.length < 2_000_000) return;
@@ -128,15 +128,15 @@ export function emergencyCacheCleanup() {
     }
     if (compacted.length > 3_000_000) {
       // Still too large — drop everything
-      localStorage.removeItem(LS_SESSIONS_KEY);
+      localStorage.removeItem(getLsSessionsKey());
       console.debug('[persistence] cache dropped entirely after cleanup attempt');
     } else {
-      localStorage.setItem(LS_SESSIONS_KEY, compacted);
+      localStorage.setItem(getLsSessionsKey(), compacted);
       console.debug('[persistence] cache cleaned: ' + Math.round(compacted.length / 1024) + 'KB');
     }
   } catch (e) {
     // If anything goes wrong, drop the cache
-    try { localStorage.removeItem(LS_SESSIONS_KEY); } catch {}
+    try { localStorage.removeItem(getLsSessionsKey()); } catch {}
   }
 }
 
@@ -566,7 +566,7 @@ export function saveMsg(entry, sessionId) {
   const sid = sessionId || state.activeSessionId;
   if (!sid) return;
   try {
-    const all = safeGetJSON(LS_SESSIONS_KEY, {});
+    const all = safeGetJSON(getLsSessionsKey(), {});
     const arr = all[sid] || [];
     // P-1: a null sanitize result means the entry has a field that cannot be
     // capped without corrupting a table — skip the cache write entirely rather
@@ -577,7 +577,7 @@ export function saveMsg(entry, sessionId) {
     // Cap messages per session to prevent unbounded growth
     if (arr.length > MAX_MSGS_PER_SESSION) arr.splice(0, arr.length - MAX_MSGS_PER_SESSION);
     all[sid] = arr;
-    if (!safeSetItem(LS_SESSIONS_KEY, JSON.stringify(all))) {
+    if (!safeSetItem(getLsSessionsKey(), JSON.stringify(all))) {
       // Quota exceeded — prune old sessions and retry once
       pruneAndRetrySetSessions(all, sid);
     }
@@ -645,11 +645,11 @@ function isOutgoingInjection(m, sessionId) {
 // ---------- Load messages for the active session from localStorage ----------
 export function loadMsgs() {
   if (state.activeSessionId) {
-    const all = safeGetJSON(LS_SESSIONS_KEY, {});
+    const all = safeGetJSON(getLsSessionsKey(), {});
     return all[state.activeSessionId] || [];
   }
   // No session ID yet (first load before WebSocket) — read from legacy key
-  return safeGetJSON(LS_KEY, []);
+  return safeGetJSON(getLsKey(), []);
 }
 
 /** 刷新存活 (2026-09-03): saveMsg that never duplicates a pending askUser
@@ -661,7 +661,7 @@ export function loadMsgs() {
 export function saveAskMsgDedup(entry, sessionId, requestId) {
   if (!requestId) { saveMsg(entry, sessionId); return; }
   try {
-    const all = safeGetJSON(LS_SESSIONS_KEY, {});
+    const all = safeGetJSON(getLsSessionsKey(), {});
     const arr = all[sessionId] || [];
     if (arr.some(m => m && m.type === 'askUser' && m.requestId === requestId)) return;
   } catch (e) { /* cache unreadable — fall through to plain save */ }
@@ -2050,14 +2050,14 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
 export function migrateLegacyIfNeeded() {
   if (!state.activeSessionId || state.legacyMigrated) return;
   state.legacyMigrated = true;
-  const all = safeGetJSON(LS_SESSIONS_KEY, {});
+  const all = safeGetJSON(getLsSessionsKey(), {});
   if (all[state.activeSessionId]) return; // already migrated
   // Try to read from legacy key
   try {
-    const oldMsgs = safeGetJSON(LS_KEY, []);
+    const oldMsgs = safeGetJSON(getLsKey(), []);
     if (Array.isArray(oldMsgs) && oldMsgs.length > 0) {
       all[state.activeSessionId] = oldMsgs;
-      if (!safeSetItem(LS_SESSIONS_KEY, JSON.stringify(all))) {
+      if (!safeSetItem(getLsSessionsKey(), JSON.stringify(all))) {
         pruneAndRetrySetSessions(all, state.activeSessionId);
       }
       // Re-render chat with the migrated data

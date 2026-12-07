@@ -3,6 +3,7 @@
 
 import state, { uiBridge } from './state.js';
 import { key } from './branding.js';
+import { deviceScopedKey } from './deviceScope.js';
 import { activeView, setActiveView, chatViews, findViewBySessionId } from './chatView.js';
 import { sendWs, onReconnect, onMessage } from './ws.js';
 import { renderUserBubble, renderSystemBubble, setBusy, renderAttachmentPreview, renderAskBubble, renderSkillBubble, cancelToolStreamRAF, refreshSendButtonState, clearAttachmentStripAnimated } from './chat.js';
@@ -620,7 +621,7 @@ export function armBusyWatchdogFor(sid) {
 }
 
 let queueCounter = 0;
-const LS_QUEUE_KEY = key('message_queue');
+function lsQueueKey() { return deviceScopedKey('message_queue'); }
 // f1-send-queue：队列容量 100（与 ws.js PENDING_SEND_CAP 同律 = 「cap100 那套」）——
 // 有界防长时间离线/繁忙导致内存与 localStorage 无界增长；溢出丢最旧 + 可见告警。
 const QUEUE_CAP = 100;
@@ -685,14 +686,14 @@ export function persistQueue() {
               : { type: a.type, name: a.name, mimeType: a.mimeType, hash: a.hash || '', size: a.size || 0, ...(a.data || a.preview ? { stripped: true } : {}) })
       }));
     }
-    localStorage.setItem(LS_QUEUE_KEY, JSON.stringify(serializable));
+    localStorage.setItem(lsQueueKey(), JSON.stringify(serializable));
   } catch (e) { /* storage full or unavailable — non-critical */ }
 }
 
 /** Restore message queue from localStorage on page load. */
 export function restoreQueue() {
   try {
-    const raw = localStorage.getItem(LS_QUEUE_KEY);
+    const raw = localStorage.getItem(lsQueueKey());
     if (!raw) return;
     const data = JSON.parse(raw);
     for (const [sid, items] of Object.entries(data)) {

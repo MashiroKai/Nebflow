@@ -40,7 +40,7 @@
 // `nfViewerSource` 同理——URL 仍由 nfTicket 票据链铸造，账本只做「查→取→入账」。
 
 import state from './state.js';
-import { key } from './branding.js';
+import { deviceScopedKey, onDeviceSwitch } from './deviceScope.js';
 
 const CACHE_NAME = 'nf-file-cache-v1';
 /** 全局硬顶缺省 256 MiB（v1 §2.2 既有值；nebflow.json `nfFileCache.maxBytes` 可改）。 */
@@ -89,6 +89,18 @@ const memoryBlobs = new Map();
 let indexLoaded = false;
 /** @type {Promise<Cache>|null} caches.open 的单飞（不可用 ⇒ 恒 null）。 */
 let cacheStorePromise = null;
+
+onDeviceSwitch(() => {
+  index.order = [];
+  index.meta = {};
+  index.contents = {};
+  index.bytes = 0;
+  bucketBytesMap.local = 0;
+  bucketBytesMap.device = 0;
+  bucketBytesMap.server = 0;
+  memoryBlobs.clear();
+  indexLoaded = false;
+});
 
 function configNow() {
   const c = /** @type {any} */ (state.parsedConfig)?.nfFileCache;
@@ -149,7 +161,7 @@ function loadIndex() {
   if (indexLoaded) return;
   indexLoaded = true;
   try {
-    const raw = localStorage.getItem(key(INDEX_STORAGE_KEY));
+    const raw = localStorage.getItem(deviceScopedKey(INDEX_STORAGE_KEY));
     if (!raw) return;
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.order) || !parsed.meta) return;
@@ -193,7 +205,7 @@ function recomputeBucketBytes() {
 }
 
 function saveIndex() {
-  try { localStorage.setItem(key(INDEX_STORAGE_KEY), JSON.stringify(index)); }
+  try { localStorage.setItem(deviceScopedKey(INDEX_STORAGE_KEY), JSON.stringify(index)); }
   catch { /* 配额/隐私模式：索引不落盘 ⇒ 本会话内存序仍有效 */ }
 }
 
@@ -726,7 +738,7 @@ const HIST_FP_CAP = 40;
 /** @returns {{ fps: Record<string, any>, order: string[] }} */
 function loadHistFps() {
   try {
-    const raw = localStorage.getItem(key(HIST_FP_KEY));
+    const raw = localStorage.getItem(deviceScopedKey(HIST_FP_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && parsed.fps && Array.isArray(parsed.order)) return parsed;
@@ -750,7 +762,7 @@ export function noteHistoryFingerprint(sessionId, fp) {
     if (evict) delete fps[evict];
   }
   fps[sessionId] = { total: fp.total || 0, offset: fp.offset || 0, pageLen: fp.pageLen || 0, last: fp.last ?? -1, lastAt: fp.lastAt || 0, at: Date.now() };
-  try { localStorage.setItem(key(HIST_FP_KEY), JSON.stringify({ fps, order })); } catch { /* 配额：账不落盘，会话内仍有效 */ }
+  try { localStorage.setItem(deviceScopedKey(HIST_FP_KEY), JSON.stringify({ fps, order })); } catch { /* 配额：账不落盘，会话内仍有效 */ }
 }
 
 /**
