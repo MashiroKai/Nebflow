@@ -2490,7 +2490,11 @@ object GatewayMain extends IOApp:
                                                           case None => IO.unit,
                                                       wsHub.broadcast,
                                                       sessionStore,
-                                                      weeklyReport = Some(weeklyReport)
+                                                      weeklyReport = Some(weeklyReport),
+                                                      taskLedgerDueReminder = Some(
+                                                        nebflow.core.scheduler.TaskLedgerDueReminder
+                                                          .default(nebflow.shared.PathUtil.dataRoot)
+                                                      )
                                                     )
                                                     dispatcher.unsafeRunAndForget(scheduledTaskService.start())
                                                     val eventTaskService = new nebflow.core.eventtask.EventTaskService(
