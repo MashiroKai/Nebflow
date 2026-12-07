@@ -604,6 +604,7 @@ export default {
   // attach-split 批（2026-10-24 现场事故修复）：服务端超限帧有声拒绝（messageTooLarge
   // 回执）的用户可见文案 —— {size}/{limit} = 实测帧 MB / 服务端上限 MB。
   'send.messageTooLarge': '这条消息（约 {size} MB）超过投递上限 {limit} MB，未被发送——请减少附件数量后重发',
+  'send.uploadFailedRetry': '部分文件上传失败，请重试或移除失败文件后再发送',
   'messages.trusted': '已信任',
   'messages.trustedHint': '已开启信任：新消息将自动转发给 agent',
   'messages.loadingOlder': '加载更早消息',

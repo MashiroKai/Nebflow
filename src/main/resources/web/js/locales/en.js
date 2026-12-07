@@ -601,6 +601,7 @@ export default {
   // attach-split batch (2026-10-24 incident fix): user-visible copy for the server's
   // loud rejection receipt (messageTooLarge) — {size}/{limit} = measured frame MB / server cap MB.
   'send.messageTooLarge': 'This message (~{size} MB) exceeds the {limit} MB delivery limit and was NOT sent — remove some attachments and retry',
+  'send.uploadFailedRetry': 'Some files failed to upload — retry or remove failed files before sending',
   'messages.trusted': 'Trusted',
   'messages.trustedHint': 'Trust is on: new messages are auto-forwarded to your agent',
   'messages.loadingOlder': 'Load earlier messages',

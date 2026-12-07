@@ -4432,38 +4432,125 @@ function renderAttachmentPreviewInner(target) {
           : { mode: 'input' },
         remove);
       attPreview.appendChild(card);
-    } else if (att.type === 'image' && att.preview && typeof att.preview === 'string' && att.preview.startsWith('data:')) {
+    } else if (att.type === 'image' && att.preview && typeof att.preview === 'string' && (att.preview.startsWith('data:') || att.preview.startsWith('blob:'))) {
       // ✕ 圆盘 = attachmentFace 单源（几何对称 SVG ✕；修正②语义同前）。
       const rm = attachmentRemoveButton(() => {
+        if (typeof att.abortUpload === 'function') att.abortUpload();
         attachments.splice(idx, 1);
         renderAttachmentPreview(target);
       });
       // 面本体 = 单源组件（图片档 ⇒ .att-thumb 真缩略帧 + ✕；卡区同函数同面）。
-      attPreview.appendChild(renderAttachmentFace(
+      const wrap = renderAttachmentFace(
         { name: String(att.name || ''), src: att.preview, mime: att.mimeType || 'image/jpeg' },
         { rm },
-      ));
+      );
+      decorateUploadState(wrap, att, idx);
+      attPreview.appendChild(wrap);
     } else {
-      // 输入框附件图标化批（作者令 2026-11-02「输入框里的附件条不显示文件名，
-      // 用与图片附件缩略图一样大小的图标代替」）：
-      //  · chip 本体 = `renderAttachmentFace`（本批同源化：AskUser 卡附件区
-      //    消费同一函数——机械断言 a) 单点；下方注释逐字保留原实现说明）。
-      //  · `.att-file-icon` = 扩展名族色块（fileIconStyle/`.fc-icon` 既有色档单源：
-      //    文档蓝/表格绿/演示橙/PDF 红/压缩紫/代码灰），**手机层**由
-      //    css/mobileLayer.css 作用域规则接管为 28×28 图标盒（与 .att-thumb 逐值
-      //    同盒），文件名 span 在同层隐藏 —— 桌面层两件均不高亮（icon display:none
-      //    ⇒ 桌面 chip 逐像素原样，按令「桌面共组件先不动」）。
-      //  · 文件名信息不丢：名字进 chip 的 title（指针悬停）与 aria-label（读屏），
-      //    只褪出条面；✕ 删除角标与图片附件逐字同族。
       const nameText = String(att.name || '');
       const rm = attachmentRemoveButton(() => {
+        if (typeof att.abortUpload === 'function') att.abortUpload();
         attachments.splice(idx, 1);
         renderAttachmentPreview(target);
       });
       const wrap = renderAttachmentFace({ name: nameText }, { rm });
+      decorateUploadState(wrap, att, idx);
       attPreview.appendChild(wrap);
     }
   });
+  renderUploadSummaryEl(attPreview, attachments);
+}
+
+function decorateUploadState(wrap, att, idx) {
+  if (!wrap || !att) return;
+  wrap.dataset.attIdx = String(idx);
+  if (att.uploadState === 'uploading') {
+    wrap.classList.add('att-uploading');
+    const pct = Math.min(99, Math.max(0, Math.round((att.uploadProgress || 0) * 100)));
+    const bar = document.createElement('span');
+    bar.className = 'att-progress-bar';
+    bar.style.width = `${pct}%`;
+    wrap.appendChild(bar);
+    const pctEl = document.createElement('span');
+    pctEl.className = 'att-progress-pct';
+    pctEl.textContent = `${pct}%`;
+    wrap.appendChild(pctEl);
+  } else if (att.uploadState === 'error') {
+    wrap.classList.add('att-upload-error');
+    if (att.uploadError) wrap.title = `${att.name || ''}: ${att.uploadError}`;
+    if (typeof att.retryUpload === 'function') {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'att-retry-btn';
+      retry.title = t('messages.retry') || '重试';
+      retry.setAttribute('aria-label', `${t('messages.retry') || '重试'} ${att.name || ''}`);
+      retry.textContent = '↻';
+      retry.addEventListener('click', (e) => {
+        e.stopPropagation();
+        att.retryUpload();
+      });
+      wrap.appendChild(retry);
+    }
+  }
+}
+
+function renderUploadSummaryEl(attPreview, attachments) {
+  const existing = attPreview.querySelector('.att-upload-summary');
+  if (existing) existing.remove();
+  const files = (attachments || []).filter(a => a && a.type !== 'ref' && a.type !== 'taskRef' && a.uploadState);
+  if (files.length === 0) return;
+  const uploading = files.filter(a => a.uploadState === 'uploading');
+  const failed = files.filter(a => a.uploadState === 'error');
+  if (uploading.length === 0 && failed.length === 0) return;
+
+  const summary = document.createElement('div');
+  summary.className = 'att-upload-summary';
+  if (failed.length > 0) summary.classList.add('is-error');
+  const totalBytes = files.reduce((s, a) => s + (a.size || 0), 0);
+  const loadedBytes = files.reduce((s, a) => s + (a.uploadState === 'ready' ? (a.size || 0) : (a.uploadedBytes || 0)), 0);
+  const totalPct = totalBytes > 0 ? Math.min(99, Math.round((loadedBytes / totalBytes) * 100)) : 0;
+
+  const label = document.createElement('span');
+  label.className = 'att-upload-summary-text';
+  if (failed.length > 0 && uploading.length === 0) {
+    label.textContent = `${failed.length} 个文件上传失败`;
+  } else if (failed.length > 0) {
+    label.textContent = `上传中 (${files.length - uploading.length - failed.length}/${files.length} · ${totalPct}% · ${failed.length} 失败)`;
+  } else {
+    label.textContent = `正在上传 ${files.length} 个文件 (${totalPct}%)`;
+  }
+  summary.appendChild(label);
+
+  if (failed.length > 0) {
+    const retryAll = document.createElement('button');
+    retryAll.type = 'button';
+    retryAll.className = 'att-retry-all-btn';
+    retryAll.textContent = t('messages.retry') || '全部重试';
+    retryAll.addEventListener('click', (e) => {
+      e.stopPropagation();
+      failed.forEach(a => { if (typeof a.retryUpload === 'function') a.retryUpload(); });
+    });
+    summary.appendChild(retryAll);
+  }
+  attPreview.prepend(summary);
+}
+
+/** Update upload progress bars & summary in-place without rebuilding DOM (preserves focus). */
+export function updateAttachmentProgressUI(target) {
+  const attPreview = (target && target.attPreviewEl) || activeView.dom.attPreview;
+  const attachments = (target && target.attachments) || activeView.pendingAttachments;
+  if (!attPreview || !attachments) return;
+  attachments.forEach((att, idx) => {
+    if (!att || att.uploadState !== 'uploading') return;
+    const chip = attPreview.querySelector(`[data-att-idx="${idx}"]`);
+    if (!chip) return;
+    const pct = Math.min(99, Math.max(0, Math.round((att.uploadProgress || 0) * 100)));
+    const bar = chip.querySelector('.att-progress-bar');
+    if (bar) bar.style.width = `${pct}%`;
+    const pctEl = chip.querySelector('.att-progress-pct');
+    if (pctEl) pctEl.textContent = `${pct}%`;
+  });
+  renderUploadSummaryEl(attPreview, attachments);
 }
 
 // ---------- /ask bubble rendering ----------

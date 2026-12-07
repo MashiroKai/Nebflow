@@ -783,6 +783,57 @@
   transition: opacity 0.3s ease;
 }
 .att-error-fade { opacity: 0; }
+.att-uploading { position: relative; overflow: hidden; }
+.att-progress-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--color-accent, #3b82f6);
+  transition: width 120ms linear;
+  pointer-events: none;
+}
+.att-progress-pct {
+  font-size: 10px;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  margin-left: 2px;
+}
+.att-upload-error {
+  border-color: var(--status-error-icon, var(--color-error));
+}
+.att-retry-btn {
+  border: 0;
+  background: transparent;
+  color: var(--status-error-icon, var(--color-error));
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 12px;
+  line-height: 1;
+}
+.att-upload-summary {
+  flex-basis: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-muted);
+}
+.att-upload-summary.is-error {
+  color: var(--status-error-icon, var(--color-error));
+}
+.att-retry-all-btn {
+  border: 1px solid var(--glass-etched-border);
+  background: var(--glass-etched-bg);
+  color: inherit;
+  border-radius: var(--ds-radius-chip);
+  padding: 1px 6px;
+  font-size: var(--ds-fs-hint);
+  cursor: pointer;
+}
+#send-btn.is-uploading-wait {
+  opacity: 0.65;
+}
 /* fwdguard-impl (2026-09-17) 的 .ref-gate-hint 提示行已随 #531（2026-10-18 作者令：
    「不应该换行，而是在原有输入框提示文字的位置进行修改」）移除 —— 闸文案改走输入框
    自身 placeholder（js/input.js），发送键禁用态仍由既有 `#send-btn:disabled` 档

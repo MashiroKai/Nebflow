@@ -122,7 +122,19 @@ function showAttachmentBanner(message) {
 // 上限 ⇒ 整帧（含文字）被静默丢弃，前端已渲乐观气泡 = 假成功）：附件与文字投递解耦。
 // 单帧估算超阈 ⇒ 拆「文字必达首帧 + 附件分批帧」。阈值 8MB 刻意低于服务端**旧** 10MB
 // 上限 ⇒ 拆分后的每一帧对未升级服务端同样安全；服务端新上限已提 64MB（双保险）。
-const WS_SPLIT_MAX_BYTES = 8 * 1024 * 1024;
+const WS_SPLIT_MAX_BYTES = 3 * 1024 * 1024;
+
+function toWireAtt(a) {
+  return {
+    mimeType: a.mimeType,
+    data: a.data || '',
+    name: a.name,
+    hash: a.hash || '',
+    size: a.size || 0,
+    ...(a.path ? { path: a.path } : {}),
+    ...(a.uploadId ? { uploadId: a.uploadId } : {}),
+  };
+}
 
 /** 单条线上附件的帧字节估算（base64 data 占绝对大头，+256 记 JSON 包装开销）。 */
 function wireAttBytes(a) {
@@ -349,6 +361,8 @@ export function send(resendId) {
   // 禁静默：剔除可见。判据与 lostPayloadAttsOf 同律（image 结构兜底同款）。
   {
     const hollow = (v.pendingAttachments || []).filter(a => a && a.type !== 'taskRef' && a.type !== 'ref'
+      && !a.uploadState
+      && !(typeof a.path === 'string' && a.path.length > 0)
       && !(typeof a.data === 'string' && a.data.length > 0)
       && (a.stripped === true || (a.type === 'image' && !a.hash)));
     if (hollow.length > 0) {
@@ -366,8 +380,33 @@ export function send(resendId) {
   // to prevent race condition where image is lost because send() runs before
   // addFileAttachment finishes pushing to pendingAttachments.
   if (pendingAttCount.value > 0) {
-    setTimeout(() => send(), 200);
+    setTimeout(() => send(resendId), 200);
     return;
+  }
+  // Binary HTTP upload gate: never send partial/missing-source attachments!
+  {
+    const failedAtts = (v.pendingAttachments || []).filter(a => a && a.uploadState === 'error');
+    if (failedAtts.length > 0) {
+      showAttError(t('send.uploadFailedRetry') || '部分文件上传失败，请重试或移除失败文件后再发送', { attPreviewEl: v.dom.attPreview });
+      return;
+    }
+    const uploadingAtts = (v.pendingAttachments || []).filter(a => a && a.uploadState === 'uploading');
+    if (uploadingAtts.length > 0) {
+      if (v._awaitingUploadSend) return;
+      v._awaitingUploadSend = true;
+      v.dom.sendBtn?.classList.add('is-uploading-wait');
+      Promise.allSettled(uploadingAtts.map(a => a._uploadPromise).filter(Boolean)).then(() => {
+        v._awaitingUploadSend = false;
+        v.dom.sendBtn?.classList.remove('is-uploading-wait');
+        const stillFailed = (v.pendingAttachments || []).some(a => a && a.uploadState === 'error');
+        if (stillFailed) {
+          showAttError(t('send.uploadFailedRetry') || '部分文件上传失败，请重试或移除失败文件后再发送', { attPreviewEl: v.dom.attPreview });
+          return;
+        }
+        send(resendId);
+      });
+      return;
+    }
   }
   // LLM is busy — queue the message instead of blocking. Frozen sessions
   // EXEMPT: a frozen agent never runs a turn, so queueing would leave the
@@ -414,6 +453,8 @@ export function send(resendId) {
     // 附件派发闸先行：载荷丢失的空心帧禁出线（与直发腿 :298 同律，可见剔除）。
     {
       const hollow = v.pendingAttachments.filter(a => a && a.type !== 'taskRef' && a.type !== 'ref'
+        && !a.uploadState
+        && !(typeof a.path === 'string' && a.path.length > 0)
         && !(typeof a.data === 'string' && a.data.length > 0)
         && (a.stripped === true || (a.type === 'image' && !a.hash)));
       if (hollow.length > 0) {
@@ -512,7 +553,7 @@ export function send(resendId) {
       ? { type: a.type, name: a.subject, taskId: a.taskId, sessionId: a.sessionId, subject: a.subject }
       : a.type === 'ref'
         ? { type: 'ref', refType: a.refType, id: a.id, source: a.source, anchor: a.anchor, meta: a.meta, display: a.display, ...(a.content ? { content: a.content } : {}) }
-        : { type: a.type, name: a.name, preview: a.preview })});
+        : { type: a.type, name: a.name, preview: a.preview, ...(a.path ? { path: a.path } : {}) })});
   }
   // Save to input history, with the attachments of this message (a same-id resend was recorded by
   // its first attempt; recording it again would double the entry).
@@ -546,7 +587,7 @@ export function send(resendId) {
       refs,
       wireAtts: (v.pendingAttachments || [])
         .filter(a => a.type !== 'taskRef' && a.type !== 'ref')
-        .map(a => ({ mimeType: a.mimeType, data: a.data, name: a.name, hash: a.hash || '', size: a.size || 0 })),
+        .map(toWireAtt),
       chatWidth: v.dom.chat?.clientWidth || 0
     });
   } catch (e) {
@@ -664,7 +705,9 @@ export function persistQueue() {
           ? { type: 'taskRef', taskId: a.taskId, sessionId: a.sessionId, subject: a.subject, name: a.subject }
           : a.type === 'ref'
             ? { type: 'ref', refType: a.refType, id: a.id, source: a.source, anchor: a.anchor, meta: a.meta, display: a.display, ...(a.content ? { content: a.content } : {}) }
-            : a.type === 'text' && typeof a.data === 'string' && a.data.length > 0 && a.data.length <= 400000
+            : a.path
+              ? { type: a.type, name: a.name, mimeType: a.mimeType, hash: a.hash || '', size: a.size || 0, path: a.path, ...(a.uploadId ? { uploadId: a.uploadId } : {}) }
+              : a.type === 'text' && typeof a.data === 'string' && a.data.length > 0 && a.data.length <= 400000
               ? { type: a.type, mimeType: a.mimeType, data: a.data, name: a.name, hash: a.hash || '', size: a.size || 0 }
               // B+C 批 · 方案 B（不可恢复标记）：走到本支 = **载荷被剥离**。
               // 只在**确有载荷可丢**（`data` / `preview` 其一存在）时置 `stripped: true`
@@ -1042,9 +1085,7 @@ function dispatchOfflineItem(sid, item) {
     clientMessageId,
     taskRefs: taskRefs.length > 0 ? taskRefs.map(a => ({ taskId: a.taskId, sessionId: a.sessionId || sid })) : taskRefs,
     refs: refs.length > 0 ? refs.map(a => ({ refType: a.refType, id: a.id, source: a.source, anchor: a.anchor, meta: a.meta, display: a.display, ...(a.content ? { content: a.content } : {}) })) : refs,
-    wireAtts: (item.attachments || []).filter(a => a.type !== 'taskRef' && a.type !== 'ref').map(a => ({
-      mimeType: a.mimeType, data: a.data, name: a.name, hash: a.hash || '', size: a.size || 0
-    })),
+    wireAtts: (item.attachments || []).filter(a => a.type !== 'taskRef' && a.type !== 'ref').map(toWireAtt),
     chatWidth: view?.dom?.chat?.clientWidth || 0
   });
   if (!sent) return false; // 帧在 ws.js pendingSends 内存轨；项留队，下次 open 同 id 再补
