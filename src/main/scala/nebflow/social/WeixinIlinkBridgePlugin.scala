@@ -2356,17 +2356,33 @@ object WeixinIlinkBridgePlugin:
     manager: BridgeManager,
     root: os.Path,
     factory: os.Path => BridgePlugin = (r => new WeixinIlinkBridgePlugin(r)),
-    readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding
+    readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding,
+    sidecarSupervisor: WeixinSidecarSupervisor.Ops = WeixinSidecarSupervisor.ProductionOps,
+    gatewayPortOverride: Option[Int] = None
   ): IO[Unit] =
+    val roleAllowed = IO.blocking(InstanceRoleStore.allowsSocialChannels(root, readBinding))
     val want = IO.blocking(
       SocialChannels.isEffectivelyEnabled(root, Name, readBinding) && SocialChannels.verified(root, Name)
     )
-    want.flatMap {
-      case true =>
+    (roleAllowed, want).tupled.flatMap {
+      case (_, true) =>
         val plugin = factory(root)
         manager.unregister(Name) *> manager.register(plugin) *> manager.startOne(Name)
-      case false =>
-        manager.unregister(Name)
+      case (true, false) =>
+        manager.unregister(Name) *>
+          WeixinIngressToken
+            .ensure(root)
+            .handleErrorWith(e =>
+              logger.warn(
+                s"weixin-ilink bridge: ingress token ensure failed during default sidecar arm (${e.getClass.getSimpleName}) — contained"
+              )
+            ) *>
+          sidecarSupervisor
+            .arm(root, gatewayPortOverride)
+            .handleErrorWith(_ => IO.none)
+            .void
+      case (false, false) =>
+        manager.unregister(Name) *> sidecarSupervisor.disarmForRoot(root)
     }
 
 end WeixinIlinkBridgePlugin

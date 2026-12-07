@@ -102,20 +102,16 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     assertEquals(WeixinSidecarSupervisor.readPidRecord(c).map(_.pid), Some(4243L))
   }
 
-  test("SC-PID3 reused PID with a different command is never claimed or stopped") {
+  test("SC-PID3 reused PID with a different command is never claimed") {
     val c = cfg()
     val rec = WeixinSidecarSupervisor.PidRecord(4242L, 1234L, WeixinSidecarSupervisor.commandLineSummary(c))
     assert(!WeixinSidecarSupervisor.validateClaim(c, rec.copy(commandLine = "other.exe"), (_, _) => true))
     assertEquals(WeixinSidecarSupervisor.writePidRecord(c, rec), Right(()))
     val d = RecDeps(listening = false, healthy = false)
-    var stopCalled = false
-    val deps = d.deps.copy(
-      processMatches = (_, _) => false,
-      stopProcess = (_, _) =>
-        stopCalled = true; true
-    )
-    assert(WeixinSidecarSupervisor.stopOwned(c, deps).isLeft)
-    assert(!stopCalled, "a PID-reuse mismatch must not reach Stop-Process")
+    val deps = d.deps.copy(processMatches = (_, _) => false)
+    val (_, decision, _) = WeixinSidecarSupervisor.tick(c, fresh, 1000L, deps)
+    assertEquals(decision, WeixinSidecarSupervisor.Spawned(4243L): WeixinSidecarSupervisor.Decision)
+    assertEquals(WeixinSidecarSupervisor.readPidRecord(c).map(_.pid), Some(4243L))
   }
 
   // ───────────────── 判据三分支 (ruling ①) ─────────────────
@@ -515,6 +511,8 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
 
     val disarmed: scala.collection.mutable.ListBuffer[WeixinSidecarSupervisor.Guard] =
       scala.collection.mutable.ListBuffer.empty
+    val disarmedRoots: scala.collection.mutable.ListBuffer[os.Path] =
+      scala.collection.mutable.ListBuffer.empty
     var failArm: Boolean = false
     var guard: Option[WeixinSidecarSupervisor.Guard] = None
 
@@ -532,6 +530,9 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
         disarmed += g
         g.stop() // the contract: disarm releases monitoring + lock; the shim is untouched
       }
+
+    override def disarmForRoot(root: os.Path): IO[Unit] =
+      IO { disarmedRoots += root }
 
   test("SC-T1 supervisor arms AFTER the ingress token is minted, and stop disarms") {
     val root = tmpRoot()
@@ -585,6 +586,57 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
     ops.guard = None
     val _ = ops.arm(root, Some(16138)).unsafeRunSync()
     assertEquals(ops.armed.head._3, false)
+  }
+
+  test("SC-NODE-MISSING missing node runtime degrades cleanly without spawning") {
+    val root = tmpRoot()
+    val shimDir = root / "tools" / "weixin-sidecar"
+    os.makeDir.all(shimDir)
+    os.write.over(shimDir / "shim.mjs", "// stub\n")
+    val res = WeixinSidecarSupervisor.resolveConfig(
+      root,
+      gatewayPortOverride = Some(16138),
+      osName = "Windows 11",
+      scriptStarts = List(root),
+      nodeAvailable = _ => false
+    )
+    assert(res.isLeft, s"expected stand-down Left when node runtime is missing, got $res")
+    assert(res.left.exists(_.contains("node runtime")), s"unexpected reason: $res")
+  }
+
+  test("SC-DEFAULT-ON unconfigured root still ensures token and arms Weixin sidecar on boot sync") {
+    val root = tmpRoot()
+    val ops = new RecOps
+    val manager = nebflow.bridge.BridgeManager.create(new FakeCtx).unsafeRunSync()
+    WeixinIlinkBridgePlugin
+      .sync(manager, root, sidecarSupervisor = ops, gatewayPortOverride = Some(16138))
+      .unsafeRunSync()
+    assertEquals(ops.armed.size, 1)
+    assertEquals(ops.armed.head._1, root)
+    assertEquals(ops.armed.head._2, Some(16138))
+    assertEquals(ops.armed.head._3, true) // token-before-shim invariant holds on default-on boot
+    assertEquals(manager.plugin(WeixinIlinkBridgePlugin.Name).unsafeRunSync(), None)
+  }
+
+  test("SC-FOLLOWER-DISARM follower role never arms sidecar and disarms root") {
+    val root = tmpRoot()
+    val ops = new RecOps
+    val manager = nebflow.bridge.BridgeManager.create(new FakeCtx).unsafeRunSync()
+    val followerBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] =
+      _ => Right(InstanceRoleStore.DeviceBinding("dev-follower", Some("fp")))
+    InstanceRoleStore
+      .writeRole(root, InstanceRoleStore.Role.Follower, primaryDeviceId = Some("dev-primary"))
+    WeixinIlinkBridgePlugin
+      .sync(
+        manager,
+        root,
+        readBinding = followerBinding,
+        sidecarSupervisor = ops,
+        gatewayPortOverride = Some(16138)
+      )
+      .unsafeRunSync()
+    assertEquals(ops.armed.size, 0)
+    assertEquals(ops.disarmedRoots.toList, List(root))
   }
 
 end WeixinSidecarSupervisorSpec
