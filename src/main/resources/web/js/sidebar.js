@@ -30,6 +30,8 @@ function applyMainDisplayPreferences() {
 }
 applyMainDisplayPreferences();
 import { sendWs, onMessage } from './ws.js';
+import { mountSharedPersonalMemory } from './userMemoryEntry.js';
+let personalMemoryUnmount = null;
 // Lazy wrapper - P2-4 cycle cut (sidebar <-> modal): modal.js statically
 // imports sidebar.js, so this module must not statically import modal.js.
 function showBatchDeleteModalLazy() {
@@ -948,6 +950,9 @@ export function renderSettings() {
         })
       )}` })}
     </section>
+    <section class="sp-panel-group" data-panel-group="personal"><h2>个人资料与记忆</h2>
+    ${setCard({ id: 'settings-personal-memory-card', body: `<div id="settings-personal-memory-host"></div>` })}
+    </section>
     <section class="sp-panel-group" data-panel-group="models"><h2>${t('settings.modelsAndServices')}</h2>
     ${setCard({ title: t('wxsvc.section'), id: 'weixin-service-section', body: `<div id="weixin-service-settings">${weixinServiceSettingsHTML()}</div>` })}
     ${setCard({ title: t('settings.providers'), id: 'provider-section', body: `
@@ -1044,10 +1049,12 @@ export function renderSettings() {
       </div>
     ` })}</section>`;
 
-  for (const name of ['general', 'models', 'advanced', 'migration', 'about']) {
+  for (const name of ['general', 'personal', 'models', 'advanced', 'migration', 'about']) {
     const group = content.querySelector(`[data-panel-group="${name}"]`);
     if (group) content.appendChild(group);
   }
+  personalMemoryUnmount?.();
+  personalMemoryUnmount = mountSharedPersonalMemory(document.getElementById('settings-personal-memory-host'));
   bindSettingsDisclosure(content);
   initWeixinServiceSettings();
   bindSettingsEvents(content, cfg);

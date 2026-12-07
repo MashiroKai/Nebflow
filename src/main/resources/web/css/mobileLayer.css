@@ -572,7 +572,7 @@ body.mobile-layer .mh-chrome-btn {
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
   pointer-events: auto;
 }
-body.mobile-layer .mh-chrome-btn[data-chrome='tasks'] { left: var(--mchrome-top, 16px); }
+body.mobile-layer .mh-chrome-btn[data-chrome='tasks'] { left: calc(var(--mchrome-top, 16px) + 56px); }
 body.mobile-layer .mh-chrome-btn[data-chrome='search'] { right: var(--mchrome-top, 16px); }
 body.mobile-layer .mh-chrome-btn svg { width: var(--band-icon, 20px); height: var(--band-icon, 20px); }
 /* 按压弹簧随统一按钮玻璃批迁 glass.css 手机弹簧档（.g2-fab 基准类共档）。 */
@@ -664,7 +664,7 @@ body.mobile-layer #mobile-dock {
   z-index: 200;
   height: var(--dock-h);
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   align-items: stretch;
   border-radius: var(--ds-radius-pill);
   background: var(--glass-bg);

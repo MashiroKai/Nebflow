@@ -338,7 +338,6 @@ body.mobile-layer .mh-search-bar:not(.g2-fab) {
   #header #search-btn:hover,
   .icon-btn:hover,
   .activity-btn:hover,
-  #perception-btn:hover,
   .pp-icon-btn:hover,
   .fm-gs-open:hover,
   #reminder-btn:hover,
@@ -361,7 +360,6 @@ body.mobile-layer .mh-search-bar:not(.g2-fab) {
    几何/底色照旧胜出；这里只补它们被摘掉的毛玻璃配方。`#fleet-update-card`
    （fleetUpdate.js，选择器是 `#${CARD_ID}` 模板串，写不进 CSS 选择器）走的
    是 `.nf-glass` 类，故不在此列。 */
-#daemon-btn:hover,
 #daemon-config-overlay,
 #daemon-panel,
 .bgt-modal,

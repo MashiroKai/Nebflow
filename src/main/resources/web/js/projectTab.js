@@ -1124,6 +1124,12 @@ function projectCardHtml(p) {
           <button class="project-link-btn" data-open-agent="${esc(name)}">${esc(t('project.agentFileOpen'))}</button>
         </div>
         <div class="project-field">
+          <span class="project-field-label">归属 Bot</span>
+          <span class="project-field-value project-bot-badges">${Array.isArray(p.botNames) && p.botNames.length
+            ? p.botNames.map((bn) => `<span class="project-bot-badge">${esc(bn)}</span>`).join('')
+            : '<span class="is-empty">未分配 Bot</span>'}</span>
+        </div>
+        <div class="project-field">
           <span class="project-field-label">${esc(t('project.runningAgents'))}</span>
           <span class="project-field-value tabular" data-running-count="${esc(name)}">0</span>
         </div>

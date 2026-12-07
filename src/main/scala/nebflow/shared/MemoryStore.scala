@@ -37,6 +37,9 @@ object MemoryStore:
 
   def userMemoryPath: os.Path = PathUtil.dataRoot / "User.md"
 
+  /** `Memory.md` —— 全局共享索引地图（与 User.md 同级，所有 Bot 共享）。 */
+  def memoryIndexPath: os.Path = PathUtil.dataRoot / "Memory.md"
+
   /** `Soul.md` —— 新位（根层，与 User.md 同级）。personal-agent 批起的权威 agent 记忆面。 */
   def soulMemoryPath: os.Path = PathUtil.dataRoot / "Soul.md"
 
@@ -174,6 +177,13 @@ object MemoryStore:
   def saveUserMemory(content: String): IO[Unit] =
     IO.delay(rebindIfRootChanged()) *>
       saveFile(userMemoryPath, "user", content, () => userCache.invalidate)
+
+  def loadMemoryIndex: Option[String] =
+    if !os.exists(memoryIndexPath) then None
+    else parseMemory(os.read(memoryIndexPath))
+
+  def saveMemoryIndex(content: String): IO[Unit] =
+    IO.blocking(os.write.over(memoryIndexPath, content, createFolders = true))
 
   /**
    * 落盘 `~/.nebflow/Soul.md`（personal-agent 批起 agent 记忆的**新位**）。

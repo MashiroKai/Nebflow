@@ -24,7 +24,7 @@ import { showPopupMenu } from './contextMenu.js';
 // 谓词单开在 `descSearch.js`（零依赖叶子）—— 三个过滤面共用一份，禁各写一套 includes。
 import { openFriendProfile } from './profileFace.js';
 import { descMatches } from './descSearch.js';
-import { fetchBots, deleteBot, renderBotAvatarSvg, openBotSession, openBotProfileModal, openCreateBotModal, setCachedBots } from './botMode.js';
+import { fetchBots, deleteBot, renderBotAvatarNode, openBotSession, openBotProfileModal, openCreateBotModal, setCachedBots } from './botMode.js';
 
 // ⑥ 信任好友封存（作者裁定 2026-09-12）：静态常量，非配置读取、不过 latch。
 // bot 段发布隐藏（bot-release-hide 批，作者 2026-12-03 13:01）：配置通道开关，缺省封存。
@@ -377,7 +377,7 @@ function botContactRow(bot) {
   row.setAttribute('aria-selected', 'false');
 
   const avatarWrap = el('div', 'bot-avatar-wrap');
-  avatarWrap.appendChild(renderBotAvatarSvg(bot.avatar, 36));
+  avatarWrap.appendChild(renderBotAvatarNode(bot, 36));
   row.appendChild(avatarWrap);
 
   const meta = el('div', 'fm-row-meta');

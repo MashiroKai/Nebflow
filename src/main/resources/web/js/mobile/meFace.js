@@ -72,6 +72,7 @@ import { brand, getHomeUrl } from '../brand.js';
 import { createIconsIn } from '../utils.js';
 import { getIdentityReadout, ensureIdentityLive, bindingGapNote, googleBindingText } from '../settingsIdentity.js';
 import { buildDeviceList, paintDeviceList, ensureDeviceListLive, deviceIdKey } from '../profileDevices.js';
+import { mountSharedPersonalMemory } from '../userMemoryEntry.js';
 import { t } from '../i18n.js';
 
 /** 同步文案（建面时语言已定；单页四组标签共用）。 */
@@ -173,6 +174,10 @@ function buildMeHome(body) {
   devHost.replaceChildren(buildDeviceList());
   ensureDeviceListLive(devHost);
   paintDeviceList(devHost);
+
+  el(body, 'mf-hub-label mf-me-grouplabel').textContent = ttSync('个人资料与记忆', 'Profile & Memory');
+  const memHost = el(body, 'mf-hub-rows mf-me-fields');
+  mountSharedPersonalMemory(memHost);
 
   // ⑤ 底部「登录账号」账户卡**整件退役**（作者令 2026-11-18 16:45「底部的账户栏
   //    功能重复 信息重复 …不要有重复的功能和信息」）：它与上方「账号」读数组

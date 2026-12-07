@@ -45,14 +45,13 @@
 
 import { t } from '../i18n.js';
 import { createIconsIn } from '../utils.js';
-import { pushPage, touchLayer } from './navController.js';
+import { pushPage, popPage, touchLayer } from './navController.js';
 import { buildPanelBackButton } from './panelHeader.js';
 // 层事件流水（循环门禁修复批 2026-11-04）：事件走叶子 navEvents.js 单点。
 import { logEvent } from './navEvents.js';
 import { paintSlot } from '../agentProfile.js';
 import { brand } from '../brand.js';
 import { canUseChatSearch } from '../deviceTier.js';
-import { EVENTS, emit } from '../events.js';
 import { uiBridge } from '../state.js';
 
 /** @type {HTMLButtonElement|null} */
@@ -279,18 +278,16 @@ export function activateChatChrome() {
 
   const mobileReturnBtn = buildPanelBackButton({ extraClass: 'bot-mobile-return-btn' });
   mobileReturnBtn.id = 'bot-mobile-return-btn';
-  mobileReturnBtn.title = '返回';
-  mobileReturnBtn.setAttribute('aria-label', '返回');
+  mobileReturnBtn.title = t('common.back') || '返回';
+  mobileReturnBtn.setAttribute('aria-label', mobileReturnBtn.title);
   const k = main.dataset.sessionKind;
-  const isSpecial = k === 'bot' || k === 'temp';
-  taskBtn.hidden = isSpecial;
-  mobileReturnBtn.hidden = !isSpecial;
-  const returnLabel = document.createElement('span');
-  returnLabel.textContent = '返回';
-  mobileReturnBtn.appendChild(returnLabel);
+  taskBtn.hidden = k === 'temp';
+  mobileReturnBtn.hidden = false;
   mobileReturnBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    emit(window, EVENTS.BOT_RETURN_MAIN);
+    touchLayer();
+    logEvent('chrome-click', { face: 'back' });
+    popPage();
   });
 
   // 双键同层（恢复：作者令 2026-11-05 09:28 —— 左任务 / 右搜索）。

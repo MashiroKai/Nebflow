@@ -77,7 +77,7 @@ try {
       };
       // 右簇图标落位（社交态可见的链内件）
       const icons = {};
-      for (const [k, sel] of Object.entries({ search: '#search-btn', reminder: '#reminder-btn', daemon: '#daemon-btn', memory: '#memory-btn', toggle: '#sidebar-toggle', canvas: '#canvas-toggle-btn' })) {
+      for (const [k, sel] of Object.entries({ search: '#search-btn', reminder: '#reminder-btn', memory: '#memory-btn', toggle: '#sidebar-toggle', canvas: '#canvas-toggle-btn' })) {
         const el = document.querySelector(sel);
         if (el && getComputedStyle(el).display !== 'none') icons[k] = r(sel);
       }

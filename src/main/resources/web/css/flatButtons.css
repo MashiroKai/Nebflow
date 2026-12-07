@@ -113,7 +113,6 @@
    灌进上面的类清单（`:is(#a, .b)` 的整体特异性会被最高的 #a 拉到 ID 档，
    连带压住同类清单里各族自己的状态规则）。 */
 #search-btn:active,
-#perception-btn:active,
 #reminder-btn:active,
 #send-btn:active,
 #agent-avatar-btn:active {
@@ -144,7 +143,6 @@
 }
 
 /* ②c ID 承载族的焦点环（同 ②b 的拆分理由） */
-#perception-btn:focus-visible,
 #reminder-btn:focus-visible,
 #agent-avatar-btn:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
@@ -179,7 +177,6 @@
 
 /* ③b ID 承载族的禁用档 */
 #search-btn:disabled,
-#perception-btn:disabled,
 #reminder-btn:disabled,
 #agent-avatar-btn:disabled {
   opacity: var(--btn-disabled-opacity);

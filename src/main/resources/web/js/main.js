@@ -4619,8 +4619,7 @@ onMessage('forkComplete', (msg, view) => {
     'pending-asks-indicator',  // v2 tier 1 (same capsule family)
     'held-receipts-indicator', // v2 tier 1 (held-receipt 投递可靠性批 2026-10-21，同胶囊族)
     'memory-btn',              // v2 tier 2
-    'daemon-btn',              // v2 tier 3 — legacy P-order reversed: daemon
-    'reminder-btn',            //   survives longest …
+    'reminder-btn',            // v2 tier 3 — survives longest …
     'search-btn',
     'voice-toggle-btn',
     'bypass-dropdown',         //   … bypass hides first (spec §3.2 P1)

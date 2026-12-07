@@ -88,20 +88,14 @@ import { quoteEntryIconNode } from '../quoteLogo.js';
 import { uiBridge } from '../state.js';
 
 /**
- * 底 dock 五栏（作者 2026-10-29 令逐字顺序；顺序钉死 = spec 断言面）。
- * 中键改版批（同日 23:36）：第三栏 = 'chat' —— 对话键是 **chat home 键**
- * （点 = 回主对话输入框），不是页面路由：不在 PAGES、ensureContainer 不为
- * 它建 section。 */
-export const DOCK_ORDER = ['messages', 'contacts', 'chat', 'canvas', 'workbench'];
+ * 底 dock 四栏（Phase 2 微信式 4 入口：消息 / 联系人 / 看板 / 工作台）。
+ * 默认首页 = 'messages'；进入具体会话时以 'chat' 压栈覆盖，左上返回出栈回消息/联系人。
+ */
+export const DOCK_ORDER = ['messages', 'contacts', 'canvas', 'workbench'];
 
-/** chat home 键定义。收形批（作者令 10-31 22:50 ②③）：中键只留图案 —— 无
- *  agent 头像时回落 **stand logo**（不显示空白/默认人形，气泡字形随批退役）；
- *  有头像 = 圆头像图。zh/en 不再渲染为可见标签，只承接 aria-label。 */
-const DOCK_CHAT_DEF = { id: 'chat', icon: 'message-circle', zh: '对话', en: 'Chats' };
-
-/** dock 键定义解析：chat home 键走 CHAT_DEF，其余查 PAGES。 */
+/** dock 键定义解析：直查 PAGES。 */
 function dockDef(id) {
-  return id === 'chat' ? DOCK_CHAT_DEF : PAGE_BY_ID.get(id);
+  return PAGE_BY_ID.get(id);
 }
 
 /** 工作台分组行（工作台根页体；dock 放不下的功能面的统一入口）。
@@ -160,7 +154,6 @@ export const PAGES = [
   // 待办面唯一实现 = 顶带胶囊 + 展开面板（js/todoFace.js / todoStore 真源）。
   // 理由全文见 js/scheduled-task.js openTodoPage 的退役注记。
   // { id: 'todo',     tabId: null,       icon: 'list-checks',     zh: '待办事项', en: 'To-Dos' },
-  { id: 'daemon',   tabId: null,       icon: 'heart-pulse',     zh: '心跳',     en: 'Daemons' },
   { id: 'background', tabId: null,     icon: 'square-terminal', zh: '后台任务', en: 'Background' },
   { id: 'profile',  tabId: null,       icon: 'bot',             zh: '智能体资料', en: 'Agent Profile' },
   // 手机接入 social 详情页随联系人页顶入口行整链撤除（作者令 2026-10-31
@@ -227,8 +220,8 @@ export function touchLayer() {
 export function isLayerTouched() { return layerTouched; }
 
 // ── 模块状态 ─────────────────────────────────────────────────────────
-/** @type {string[]} 页面栈；stack[0] = home（'chat' 或 dock 根），其余 = 详情。 */
-let stack = ['chat'];
+/** @type {string[]} 页面栈；stack[0] = home（默认 'messages'），其余 = 详情或 'chat'。 */
+let stack = ['messages'];
 /** @type {HTMLElement|null} */
 let container = null;
 /** @type {Map<string, HTMLElement>} route id → section */
@@ -513,7 +506,6 @@ const overlayFaceByPage = {
   usage: '#usage-dashboard',
   search: '#search-modal',
   reminder: '#reminder-panel',
-  daemon: '#daemon-panel',
   background: '#bg-dropdown',
   profile: '#memory-modal',
   // 'tasks' is absent on purpose: its body is the Apple todo face, mounted
@@ -612,9 +604,6 @@ async function ensurePanelContent(pageId) {
     //     .then((m) => m.openTodoPage())
     //     .catch((e) => console.error('[mobile-layer] todo', e));
     //   break;
-    case 'daemon':
-      if (!document.querySelector('#daemon-panel.open')) clickDesktopBtn('daemon-btn');
-      break;
     case 'background':
       if (document.querySelector('#bg-dropdown.hidden')) clickDesktopBtn('bg-indicator');
       // dock 批：手机层 bgagent 键属退场桌面簇 —— 载体开时补跑子智能体列表
@@ -2537,12 +2526,12 @@ export function closeCard() {
   syncCanvasPage();
 }
 
-/** 主会话键：回聊天根（dock 根的「<」）；canvas 页离开 = 面归还、文档保留。 */
+/** 回默认首页（'messages'）；canvas 页离开 = 面归还、文档保留。 */
 export function goHome() {
   while (stack.length > 1) closePageFace(stack.pop());
-  if (stack[0] !== 'chat') {
+  if (stack[0] !== 'messages') {
     closePageFace(stack[0]);
-    stack[0] = 'chat';
+    stack[0] = 'messages';
   }
   renderPages();
   emitNav('home');
@@ -2581,10 +2570,10 @@ function renderPages() {
   if (top === 'canvas') syncCanvasPage();
 }
 
-/** dock 根页「<」/详情页「<」统一出栈腿：详情 pop 一层；根页回聊天。 */
+/** dock 根页「<」/详情页「<」统一出栈腿：详情 pop 一层；非首页回消息首页。 */
 function backOut() {
   if (stack.length > 1) popPage();
-  else if (stack[0] !== 'chat') goHome();
+  else if (stack[0] !== 'messages') goHome();
 }
 
 // 大标题内容宽重测监听（locale-changed/resize → measureTitleStill）随页名节点
@@ -2619,9 +2608,6 @@ function closePageFace(pageId) {
     // case 'todo':
     //   document.querySelector('#todo-page')?.classList.remove('open');
     //   break;
-    case 'daemon':
-      document.querySelector('#daemon-panel')?.classList.remove('open');
-      break;
     case 'background':
       document.querySelector('#bg-dropdown')?.classList.add('hidden');
       break;
@@ -2671,7 +2657,7 @@ function releaseAdoptedDoc() {
  * @param {string} pageId
  */
 export function pushPage(pageId) {
-  if (pageId === 'chat') return dockHome();
+  if (pageId === 'chat') return openMobileChat();
   if (!PAGE_BY_ID.has(pageId)) return;
   if (PAGE_BY_ID.get(pageId).dock) return dockTo(pageId);
   ensureContainer();
@@ -2695,7 +2681,7 @@ export function popPage() {
   emitNav('pop');
 }
 
-/** pop 到 home（聊天根或当前 dock 根；详情全清）。 */
+/** pop 到 home（当前 dock 根；详情全清）。 */
 export function popToRoot() {
   if (stack.length <= 1) return;
   while (stack.length > 1) closePageFace(stack.pop());
@@ -2713,23 +2699,26 @@ export function popToPage(pageId) {
 }
 
 /**
- * 中键 = 对话 home 键（作者令 2026-10-29 23:36「中间那个对话 就是进入我跟你的
- * 这个输入框」）：详情全清 + 回聊天根（输入框）；已在聊天根 = noop。
+ * 切入会话聊天视图（#main）：从消息列表/联系人点击会话或新建临时会话时压入 'chat'。
  */
-function dockHome() {
+function openMobileChat() {
   ensureContainer();
-  if (stack[0] === 'chat' && stack.length === 1) { emitNav('dock-noop'); return; }
-  logEvent('dock-switch', { page: 'chat' });
-  goHome();
+  if (stack[stack.length - 1] === 'chat') { emitNav('push-noop'); return; }
+  const displaced = [];
+  stack = stack.filter((p) => (p === 'chat' ? (displaced.push(p), false) : true));
+  for (const d of displaced) closePageFace(d);
+  stack.push('chat');
+  logEvent('nav-push', { page: 'chat', depth: stack.length });
+  renderPages();
+  emitNav('push');
 }
 
 /**
  * 底 dock 切换根页：详情全清 + 根替换（互斥）。同根再点 = 清详情回根。
- * chat home 键（中键）改走 dockHome。
  * @param {string} pageId dock 根 id
  */
 export function dockTo(pageId) {
-  if (pageId === 'chat') return dockHome();
+  if (pageId === 'chat') return openMobileChat();
   if (!PAGE_BY_ID.get(pageId)?.dock) return;
   ensureContainer();
   if (stack[0] === pageId && stack.length === 1) { emitNav('dock-noop'); return; }
@@ -2744,9 +2733,9 @@ export function dockTo(pageId) {
   emitNav('dock');
 }
 
-/** UI 内统一入口：dock 根走 dockTo，详情走 pushPage；'chat' = 中键 home。 */
+/** UI 内统一入口：dock 根走 dockTo，详情走 pushPage，'chat' 走 openMobileChat。 */
 export function navigateTo(pageId) {
-  if (pageId === 'chat') return dockHome();
+  if (pageId === 'chat') return openMobileChat();
   if (!PAGE_BY_ID.has(pageId)) return;
   if (PAGE_BY_ID.get(pageId).dock) return dockTo(pageId);
   if (stack[stack.length - 1] === pageId) { emitNav('push-noop'); return; }
@@ -2784,7 +2773,6 @@ const CLOSE_WATCH = [
   // ⛔ 【退役】todo-unify-entry-collapse 2026-11-04：'todo' 页整面退役 ⇒ 关闭对账
   // 无对象（#todo-page 不再有 .open 开合路径）；原文留档：
   // { page: 'todo', sel: '#todo-page', off: (el) => !el.classList.contains('open'), attr: ['class'] },
-  { page: 'daemon', sel: '#daemon-panel', off: (el) => !el.classList.contains('open'), attr: ['class'] },
   { page: 'background', sel: '#bg-dropdown', off: (el) => el.classList.contains('hidden'), attr: ['class'] },
   { page: 'profile', sel: '#memory-overlay', off: (el) => !el.classList.contains('on'), attr: ['class'] },
 ];
@@ -2906,32 +2894,19 @@ function buildDock() {
     const badge = document.createElement('span');
     badge.className = 'dock-badge';
     badge.hidden = true;
-    if (def.id === 'chat') {
-      // 中键（作者令 23:36；收形批② 10-31 22:50 修订）：中心键容器只留图案 ——
-      // 「对话」文字标签随批退役（可见标签 = 图标即语义），aria-label 承接
-      // 可及性；图标位由 paintDockCenterAvatar 按「agent 头像 / stand logo
-      // 回落」两态填装（形态见 mobileLayer.css 中键块）。
-      btn.classList.add('dock-key-center');
-      btn.setAttribute('aria-label', tt(def.zh, def.en));
-      const center = document.createElement('span');
-      center.className = 'dock-center';
-      btn.append(center, badge);
-    } else {
-      const label = document.createElement('span');
-      label.className = 'dock-label';
-      label.textContent = tt(def.zh, def.en);
-      const icon = document.createElement('span');
-      icon.className = 'dock-ic';
-      icon.innerHTML = `<i data-lucide="${def.icon}"></i>`;
-      btn.append(icon, label, badge);
-    }
+    const label = document.createElement('span');
+    label.className = 'dock-label';
+    label.textContent = tt(def.zh, def.en);
+    const icon = document.createElement('span');
+    icon.className = 'dock-ic';
+    icon.innerHTML = `<i data-lucide="${def.icon}"></i>`;
+    btn.append(icon, label, badge);
     btn.addEventListener('click', (e) => {
       // 同 hub 行：桌面面 outside-close 监听 document 冒泡，入口键停冒泡防误关。
       e.stopPropagation();
       touchLayer();
       logEvent('dock-click', { page: def.id });
-      if (def.id === 'chat') dockHome();
-      else dockTo(def.id);
+      dockTo(def.id);
     });
     dockEl.appendChild(btn);
     dockKeys.set(def.id, btn);
@@ -2943,18 +2918,13 @@ function buildDock() {
   const dockObserver = new ResizeObserver(measureDock);
   dockObserver.observe(dock);
   unsubs.push(() => { dockObserver.disconnect(); document.body.style.removeProperty('--mobile-dock-measured'); });
-  paintDockCenterAvatar(); // 先装字形/头像再统一 createIcons（<i data-lucide> 替换腿）
   if (typeof lucide !== 'undefined') createIconsIn(dockEl);
-  // 头像落点汇合订阅（本机上传/跨端收敛/会话切换都经 agentProfile.paintSlot）。
-  unsubs.push(onAgentAvatarChange(paintDockCenterAvatar));
   const onLocale = () => {
     for (const def of DEFS) {
       const k = dockKeys.get(def.id);
       if (!k) continue;
-      // 收形批②：中键无可见标签（aria-label 仍随 locale 更新）。
       const lbl = k.querySelector('.dock-label');
       if (lbl) lbl.textContent = tt(def.zh, def.en);
-      if (def.id === 'chat') k.setAttribute('aria-label', tt(def.zh, def.en));
     }
     if (dockEl) dockEl.setAttribute('aria-label', tt('主导航', 'Main navigation'));
   };
@@ -2962,38 +2932,6 @@ function buildDock() {
   unsubs.push(() => window.removeEventListener('locale-changed', onLocale));
   watchDockBadges();
   return dockEl;
-}
-
-/** 中键图标两态（作者令 23:36「图标应该用给agent设置的头像」；收形批③修订）：
- *  读链 = 会话头同一本地条目（agentProfile.agentAvatarDataUrl，跨端 sha 收敛同键），
- *  节点走 avatarRender 解码复用池；无头像回落 **stand logo**（brand.logoUrl/
- *  logoDarkUrl 双主题 picture，与「我」入口同货源 —— 作者令 10-31 22:50：
- *  不显示空白/默认人形；原 message-circle 气泡字形随批退役）。 */
-function paintDockCenterAvatar() {
-  const holder = dockKeys.get('chat')?.querySelector('.dock-center');
-  if (!holder) return;
-  const dataUrl = agentAvatarDataUrl();
-  const img = dataUrl ? avatarImgNode(dataUrl) : null;
-  if (img) {
-    img.className = 'dock-center-img';
-    img.draggable = false;
-    img.alt = '';
-    holder.replaceChildren(img);
-    holder.classList.add('has-avatar');
-    return;
-  }
-  holder.classList.remove('has-avatar');
-  if (holder.querySelector('.dock-center-logo')) return; // logo 已就位（幂等零重建）
-  const picture = document.createElement('picture');
-  const source = document.createElement('source');
-  source.media = '(prefers-color-scheme: dark)';
-  source.srcset = brand.logoDarkUrl;
-  const logo = document.createElement('img');
-  logo.className = 'dock-center-logo';
-  logo.src = brand.logoUrl;
-  logo.alt = '';
-  picture.append(source, logo);
-  holder.replaceChildren(picture);
 }
 
 /** 徽标镜像：桌面徽标读数（#messages-badge/#contacts-badge，手机层按钮不可见
@@ -3211,7 +3149,7 @@ export function activateNav() {
     document.body.classList.remove('mf-page-open');
     if (container) { container.remove(); container = null; }
     sections.clear();
-    stack = ['chat'];
+    stack = ['messages'];
     layerTouched = false;
     overlayReconcileBound.clear();
     delete (/** @type {any} */ (window)).__nfMobileNav;
@@ -3220,12 +3158,11 @@ export function activateNav() {
 }
 
 /**
- * 触发移动端底栏中心对话键回到主对话视图。
+ * 切入移动端会话聊天视图（#main）。
  * @returns {void}
  */
 export function focusMobileChatDock() {
-  const chatBtn = dockKeys.get('chat');
-  if (chatBtn instanceof HTMLElement) chatBtn.click();
+  openMobileChat();
 }
 
 /**

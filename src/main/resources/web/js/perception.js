@@ -162,20 +162,9 @@ export function routePerceptionFrame(msg) {
 }
 
 function wirePanelButton() {
-  const make = () => {
-    const daemonBtn = document.getElementById('daemon-btn');
-    const btn = document.createElement('button');
-    btn.id = 'perception-btn';
-    btn.className = daemonBtn ? daemonBtn.className : '';
-    btn.title = t('perception.title');
-    btn.setAttribute('aria-label', t('perception.title'));
-    btn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 8l9 6 9-6"/></svg>';
-    btn.addEventListener('click', (e) => { e.stopPropagation(); togglePanel(); });
-    if (daemonBtn && daemonBtn.parentNode) daemonBtn.parentNode.insertBefore(btn, daemonBtn);
-    else document.body.appendChild(btn);
-  };
-  if (document.getElementById('daemon-btn') || document.readyState === 'complete') make();
-  else window.addEventListener('load', make, { once: true });
+  // Phase 2: 顶部邮件入口已移除，统一由 Bot 管理邮件（底层数据能力保留）。
+  const existing = document.getElementById('perception-btn');
+  if (existing) existing.remove();
 }
 
 // ═══════════════════ ① 感知面板 ═══════════════════
