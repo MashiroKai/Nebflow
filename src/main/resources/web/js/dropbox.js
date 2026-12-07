@@ -1113,6 +1113,13 @@ export function deviceMessagesOf(deviceId) {
   return dropboxMessages[deviceId] || [];
 }
 
+/** 清理某设备的本地消息工作集与缓存（不解绑设备）。 */
+export function clearDeviceLocalHistory(deviceId) {
+  if (!deviceId) return;
+  delete dropboxMessages[deviceId];
+  saveDeviceMessages(deviceId, []);
+}
+
 /** 「与它通信过」的**本地半程**判据（⑥，作者 2026-09-15：「要跟设备通信过再出现在
  *  消息面板里」）。
  *

@@ -54,15 +54,38 @@ export function getBotSessionUnreadCount(sid) {
   return Math.max(0, Math.floor(Number(raw) || 0));
 }
 
+export function isBotOrTempSessionId(sid) {
+  if (!sid || typeof sid !== 'string') return false;
+  if (sid.startsWith('bot-sess-')) return true;
+  if (Array.isArray(state.sessions)) {
+    const s = state.sessions.find((item) => item && item.id === sid);
+    if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp')) return true;
+  }
+  return false;
+}
+
 export function totalBotUnreadCount() {
   if (!botEnabled()) return 0;
   const counts = state.sessionUnreadCounts || {};
   let sum = 0;
   for (const [sid, raw] of Object.entries(counts)) {
-    if (!isBotSessionId(sid)) continue;
+    if (!isBotOrTempSessionId(sid)) continue;
     sum += Math.max(0, Math.floor(Number(raw) || 0));
   }
   return sum;
+}
+
+export function setBotSessionUnreadCount(sid, count) {
+  if (!sid) return false;
+  const next = Math.max(0, Math.floor(Number(count) || 0));
+  if (next === 0) return clearBotUnread(sid);
+  if (!state.sessionUnreadCounts || typeof state.sessionUnreadCounts !== 'object') {
+    state.sessionUnreadCounts = {};
+  }
+  state.sessionUnreadCounts[sid] = next;
+  persistBotUnreadCounts();
+  emitUnreadChanged(sid, next);
+  return true;
 }
 
 function persistBotUnreadCounts() {

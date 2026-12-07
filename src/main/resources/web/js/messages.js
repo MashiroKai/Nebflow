@@ -4,9 +4,14 @@
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
 import { nfIconEl } from './iconButtons.js';
-import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode } from './botMode.js';
+import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
 import { authHeaders } from './flowHelpers.js';
-import { getBotSessionUnreadCount, totalBotUnreadCount } from './botUnread.js';
+import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount } from './botUnread.js';
+import {
+  convItemKey, isManualUnread, setManualUnread, clearManualUnread,
+  isConvHidden, hideConv, unhideConv, setClearedBeforeTs, isClearedBefore,
+  swipeStateSignature, bindSwipeListContainer, enhanceConvRowSwipe,
+} from './components/convSwipeActions.js';
 import { fmBubbleRowClass } from './chatUi.js';
 import { bindComposerDrop } from './input/pasteDrop.js';
 // 消息条目统一批 2026-11-18：气泡节点 / 附件区 / footer 基座 / 叠卡 footer 分态
@@ -125,6 +130,7 @@ import {
   deviceHasLocalTraffic, // ⑥：通信证据（本地半程）判据单点
   saveDeviceDescription, // ⑤c：设备描述写路径单点（旧设备窗与本窗共用同一函数）
   outFileHandleOf, // selfattach 片 2（A 腿）：发送侧真句柄只读访问器（属主 = dropbox.js）
+  clearDeviceLocalHistory,
 } from './dropbox.js';
 // 附件预览（作者令 2026-09-15「点击附件要能直接在 canvas 里预览」；作者令 2026-09-17 12:31
 // 追加「设备面对齐好友/群」）：附件卡的**唯一**预览入口 = attachmentPreview.js（判据 +
@@ -547,12 +553,30 @@ function groupEventText(ev) {
  * 语义面不变：本函数只在**徽标读数**上用；未读清零仍由 `markConvRead` /
  * `markDeviceConvRead` / 帧处理里开会话的那三处负责（读后同拍 `updateBadge()`）。
  */
+function effectiveConvUnread(c) {
+  const serverN = Math.max(0, Math.floor(Number(c && c.unreadCount) || 0));
+  if (serverN > 0) return serverN;
+  if (c && c.conversationId && isManualUnread(convItemKey('conv', c.conversationId))) {
+    const lastTs = toEpochMs(c.lastMessage?.createdAt) || 0;
+    if (!isClearedBefore(convItemKey('conv', c.conversationId), lastTs)) return 1;
+  }
+  return 0;
+}
+
+function filterClearedMessages(conversationId, msgs) {
+  if (!conversationId || !Array.isArray(msgs)) return msgs || [];
+  const k = convItemKey('conv', conversationId);
+  return msgs.filter((m) => m && !isClearedBefore(k, toEpochMs(m.createdAt)));
+}
+
 function totalUnread() {
   // 三点入口批（2026-11-05）：消息免打扰的会话**不计入**未读读数（作者令的
   // 「消息免打扰」在本产品里唯一可观测语义 = 不打扰：列表行徽标与侧栏角标）。
   const convSum = conversations.reduce((s, c) => {
     if (convMuted(c)) return s;
-    return s + Math.max(0, Math.floor(Number(c && c.unreadCount) || 0));
+    const lastTs = toEpochMs(c && c.lastMessage?.createdAt) || 0;
+    if (c && c.conversationId && isClearedBefore(convItemKey('conv', c.conversationId), lastTs)) return s;
+    return s + effectiveConvUnread(c);
   }, 0);
   return convSum + totalBotUnreadCount();
 }
@@ -820,10 +844,11 @@ function rosterSignature(list) {
     parts.push(
       c.conversationId,
       (c.lastMessage && c.lastMessage.id) || '',
-      Number(c.unreadCount) || 0,
+      effectiveConvUnread(c),
       Number(c.memberCount) || 0
     );
   }
+  parts.push(`swipe:${swipeStateSignature()}`);
   parts.push(`open:${openConvId || ''}`);
   parts.push(`err:${convListError || ''}`);
   // unreadjump 批：列表顶部「N 条未读」入口的在场与否取决于**有没有会话窗**（单一
@@ -993,6 +1018,34 @@ function botSessionRow(s) {
     }
   });
   row.append(av, main);
+  const titleText = (botMatch && botMatch.name) || s.name || '新对话';
+  const sessKey = convItemKey('sess', s.id);
+  enhanceConvRowSwipe(row, {
+    unreadCount: unread,
+    deleteKind: (s.sessionKind === 'bot' || botMatch) ? 'bot' : 'temp',
+    title: titleText,
+    onToggleRead: () => {
+      setBotSessionUnreadCount(s.id, unread > 0 ? 0 : 1);
+      renderList();
+      updateBadge();
+    },
+    onHide: () => {
+      hideConv(sessKey);
+      renderList();
+    },
+    onDelete: async () => {
+      if (s.sessionKind === 'bot' || botMatch) {
+        await clearBotSessionHistory(s);
+      } else {
+        await deleteTempSession(s.id);
+      }
+      clearManualUnread(sessKey);
+      unhideConv(sessKey);
+      writeBotSessionsSnapshot(state.sessions);
+      renderList();
+      updateBadge();
+    },
+  });
   return row;
 }
 
@@ -1031,6 +1084,7 @@ function mountAuthNotice(box, kind, extraCls) {
 function renderListInner() {
   const box = document.getElementById('fm-conversations');
   if (!box) return;
+  bindSwipeListContainer(box);
   box.innerHTML = '';
   updateBadge();
   const sig = rosterSignature(conversations);
@@ -1066,14 +1120,27 @@ function renderListInner() {
     renderedListSig = sig;
     return;
   }
-  if (conversations.length === 0 && botTempSessions.length === 0) {
+  const visibleConvs = conversations.filter((c) => {
+    if (!c) return false;
+    const key = c.conversationId ? convItemKey('conv', c.conversationId) : '';
+    const lastTs = toEpochMs(c.lastMessage?.createdAt) || 0;
+    if (key && isClearedBefore(key, lastTs)) return false;
+    if (key && isConvHidden(key, lastTs)) return false;
+    return true;
+  });
+  const visibleBotTemp = botTempSessions.filter((s) => {
+    if (!s) return false;
+    const lastTs = s.lastMessageAt || s.updatedAt || s.createdAt || 0;
+    return !isConvHidden(convItemKey('sess', s.id), lastTs);
+  });
+  if (visibleConvs.length === 0 && visibleBotTemp.length === 0) {
     box.appendChild(el('div', 'fm-empty', t('messages.empty')));
     renderedListSig = sig;
     return;
   }
   const mixed = [
-    ...conversations.map((c) => ({ kind: 'conv', ts: c.lastMessageAt || c.updatedAt || 0, item: c })),
-    ...botTempSessions.map((s) => ({ kind: 'botTemp', ts: s.updatedAt || s.createdAt || 0, item: s })),
+    ...visibleConvs.map((c) => ({ kind: 'conv', ts: c.lastMessageAt || c.updatedAt || 0, item: c })),
+    ...visibleBotTemp.map((s) => ({ kind: 'botTemp', ts: s.updatedAt || s.createdAt || 0, item: s })),
   ].sort((a, b) => b.ts - a.ts);
   for (const entry of mixed) {
     box.appendChild(entry.kind === 'conv' ? convRow(entry.item) : botSessionRow(entry.item));
@@ -1142,9 +1209,10 @@ function convRow(conv) {
   bottom.appendChild(el('span', 'fm-conv-summary', summaryOf(conv)));
   // 消息免打扰的会话不弹数字徽标（与 `totalUnread` 同一判据：不打扰 = 不计数、
   // 不报数；未读量本身仍在 `unreadCount` 里，进会话照旧清零）。
-  if (conv.unreadCount > 0 && !convMuted(conv)) {
-    const b = el('span', 'fm-row-badge', conv.unreadCount > 99 ? '99+' : String(conv.unreadCount));
-    b.setAttribute('aria-label', t('messages.ariaUnread', { n: conv.unreadCount }));
+  const unread = effectiveConvUnread(conv);
+  if (unread > 0 && !convMuted(conv)) {
+    const b = el('span', 'fm-row-badge', unread > 99 ? '99+' : String(unread));
+    b.setAttribute('aria-label', t('messages.ariaUnread', { n: unread }));
     bottom.appendChild(b);
   }
   meta.appendChild(bottom);
@@ -1163,6 +1231,55 @@ function convRow(conv) {
       if (next) /** @type {HTMLElement} */ (next).focus();
     }
   });
+  if (conv.conversationId) {
+    const convKey = convItemKey('conv', conv.conversationId);
+    enhanceConvRowSwipe(row, {
+      unreadCount: unread,
+      deleteKind: conv.kind || 'direct',
+      title: rowName,
+      onToggleRead: () => {
+        if (unread > 0) {
+          clearManualUnread(convKey);
+          conv.unreadCount = 0;
+          if (conv.lastMessage && conv.lastMessage.id) {
+            api.markConversationRead(conv.conversationId, conv.lastMessage.id).catch(() => {});
+          }
+        } else {
+          setManualUnread(convKey, true);
+        }
+        renderList();
+        updateBadge();
+      },
+      onHide: () => {
+        hideConv(convKey);
+        renderList();
+      },
+      onDelete: () => {
+        const lastTs = toEpochMs(conv.lastMessage?.createdAt) || 0;
+        setClearedBeforeTs(convKey, Math.max(Date.now(), lastTs));
+        clearManualUnread(convKey);
+        unhideConv(convKey);
+        conv.unreadCount = 0;
+        if (conv.lastMessage && conv.lastMessage.id) {
+          api.markConversationRead(conv.conversationId, conv.lastMessage.id).catch(() => {});
+        }
+        if (isDevice) {
+          const did = (conv.device && conv.device.deviceId) || String(conv.conversationId).replace(/^dev:/, '');
+          clearDeviceLocalHistory(did);
+        } else {
+          saveConversation(conv.conversationId, [], { watermark: 0, lastMessageAt: 0 });
+          if (isLocalStoreEnabled()) {
+            void writeMessages(conv.conversationId, [], { watermark: 0, lastMessageAt: 0 });
+          }
+        }
+        if (openConvId === conv.conversationId) {
+          closeChat({ focusRow: false });
+        }
+        renderList();
+        updateBadge();
+      },
+    });
+  }
   return row;
 }
 
@@ -1456,10 +1573,11 @@ function isStillFriend(conv) {
 
 /** 已读上报 + 角标/列表同步（开窗路径与增量补齐路径共用，零第二实现）。 */
 function markConvRead(conv) {
+  if (!conv) return;
+  if (conv.conversationId) clearManualUnread(convItemKey('conv', conv.conversationId));
   const last = chatMsgs[chatMsgs.length - 1];
-  if (!conv || !last) return;
   conv.unreadCount = 0;
-  api.markConversationRead(conv.conversationId, last.id).catch(() => {});
+  if (last) api.markConversationRead(conv.conversationId, last.id).catch(() => {});
   updateBadge();
   renderList();
 }
@@ -1576,6 +1694,8 @@ async function syncConversation(conversationId, { pages = 1, trigger = 'open' } 
 export async function openConversation(conversationId, rowEl) {
   const conv = conversations.find(c => c.conversationId === conversationId);
   if (!conv) return;
+  unhideConv(convItemKey('conv', conversationId));
+  clearManualUnread(convItemKey('conv', conversationId));
   // Already shown in the main area: nothing to rebuild, the live window keeps its draft and position.
   if (modalEls && modalEls.inMain && openConvId === conversationId) { modalEls.input.focus({ preventScroll: true }); return; }
   // 设备会话（MVP-1）：同窗骨架、另一条数据面（网关本机 dropbox 腿）⇒ 走设备分支。
@@ -1593,7 +1713,7 @@ export async function openConversation(conversationId, rowEl) {
   // 键 = convId）；本地层不可用时回落 legacy L2（L1，行为与改前逐字相同）。
   const cached = cachedConversation(conversationId);
   if (cached) {
-    chatMsgs = cached.msgs.slice();
+    chatMsgs = filterClearedMessages(conversationId, cached.msgs);
     oldestLoadedId = chatMsgs.length ? (Number(chatMsgs[0].id) || 0) : 0;
     hasMoreHistory = false;
     renderMessages(chatMsgs);
@@ -1626,7 +1746,7 @@ export async function openConversation(conversationId, rowEl) {
   let msgs = [];
   try { msgs = await api.getMessages(conversationId, { after, limit: HISTORY_WINDOW }); } catch { /* empty */ }
   if (openConvId !== conversationId) return; // replaced meanwhile
-  chatMsgs = msgs.slice();
+  chatMsgs = filterClearedMessages(conversationId, msgs);
   oldestLoadedId = chatMsgs.length ? (Number(chatMsgs[0].id) || 0) : 0;
   // ②-7 方案 A「不自证不显示」：`oldestLoadedId > 1` 只是「表级自增号不等于 1」，
   // **不构成**「本会话还有更早」的证明（他人会话占号 ⇒ 判据恒真 = 按钮常亮的
@@ -6836,6 +6956,10 @@ export async function openChatWithFriend(friend) {
     conv = { conversationId: null, friend, lastMessage: null, unreadCount: 0 };
     conversations.unshift(conv);
     renderList();
+  } else if (conv.conversationId) {
+    unhideConv(convItemKey('conv', conv.conversationId));
+    clearManualUnread(convItemKey('conv', conv.conversationId));
+    renderList();
   }
   if (!conv.conversationId) {
     // No conversation yet (never messaged): open an empty modal; the first
@@ -8003,6 +8127,8 @@ function onDeviceMessageChanged(deviceId) {
  *    `~/.nebflow/dropbox/messages.json` 的全量帧（判红④的降级展示面）。 */
 async function openDeviceConversation(conv, rowEl) {
   if (modalEls && modalEls.inMain && openConvId === conv.conversationId) { modalEls.input.focus({ preventScroll: true }); return; }
+  unhideConv(convItemKey('conv', conv.conversationId));
+  clearManualUnread(convItemKey('conv', conv.conversationId));
   triggeringRow = rowEl || null;
   triggeringConvId = conv.conversationId;
   openConvId = conv.conversationId;
@@ -8011,11 +8137,12 @@ async function openDeviceConversation(conv, rowEl) {
     // sessperf Phase B（卡 §5.3「服务端腿删 `deviceMsgs = []`，改 store 首帧 → 增量」）：
     // 首帧来源 = 本地层（**同步、零 await、零网络**）；加载态只服务「本地层无条目」
     // 这一档（与好友/群面同一条纪律：禁先清空再等网络）。
-    deviceMsgs = cachedDeviceServerMsgs(conv);
+    deviceMsgs = filterClearedMessages(conv.conversationId, cachedDeviceServerMsgs(conv));
     if (deviceMsgs.length) renderMessages(deviceMsgs);
     else showFlowLoading();
     await fetchDeviceMsgsServer(conv);
     if (openConvId !== conv.conversationId) return;
+    deviceMsgs = filterClearedMessages(conv.conversationId, deviceMsgs);
     renderMessages(deviceMsgs);
     markDeviceConvRead(conv); // 窗开着 ⇒ 已读（同时触发回执读面刷新）
     if (modalEls) modalEls.input.focus({ preventScroll: true });
@@ -8031,6 +8158,7 @@ async function openDeviceConversation(conv, rowEl) {
   // `openConvId` 置位**之后**（本函数首行已置）—— 随后到达的 `dropbox-history` 回包
   // 按「窗开着」入账不涨。
   clearLegacyUnread(conv);
+  deviceMsgs = filterClearedMessages(conv.conversationId, deviceMsgs);
   renderMessages(deviceMsgs);
   if (!hydrated && deviceHistoryPending(deviceId)) showFlowLoading(); // 无缓存 ⇒ 可见加载态
   requestDeviceHistory(deviceId);

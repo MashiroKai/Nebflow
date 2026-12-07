@@ -234,6 +234,23 @@ private[gateway] object BotRoutes:
           }
         }
 
+      case req @ POST -> Root / "bots" / botId / "clear-history" =>
+        withAuth(req) {
+          store.get(botId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+            case Some(bot) =>
+              sessionStore.clearSessionHistory(bot.sessionId) *>
+                wsHub.broadcast(
+                  Json.obj(
+                    "type" -> "sessionHistoryCleared".asJson,
+                    "sessionId" -> bot.sessionId.asJson,
+                    "botId" -> bot.id.asJson
+                  )
+                ) *>
+                Ok(Json.obj("ok" -> true.asJson, "botId" -> bot.id.asJson, "sessionId" -> bot.sessionId.asJson))
+          }
+        }
+
       case req @ GET -> Root / "bots" / botId / "profile" =>
         withAuth(req) {
           store.get(botId).flatMap {
