@@ -27,9 +27,8 @@
 //     ~65-75px，utils.js `NEAR_BOTTOM_PX` 注），40px ⇒ 「还没真正离开最后一条」；
 //   · 单源纪律：跟随钉底（appendMessage）、锚点补偿（preserveScrollAnchor）与
 //     「↓ N 条新消息」胶囊的显隐判定**共用同一份**——本面内不出现第二个数。
-// 主窗 agent 面的 44px（`utils.js NEAR_BOTTOM_PX`）是另一面的既定实测值，不动；
-// 两面各自单源，互不越界。
-export const AT_BOTTOM_PX = 40;
+// 与主窗 `utils.js NEAR_BOTTOM_PX` (200) 统一为同一近底阈值。
+export const AT_BOTTOM_PX = 200;
 
 /** 与 `preserveScrollAnchor` 同一份贴底判定（≤ AT_BOTTOM_PX 视为仍在底部）。
  *  跟随/胶囊决策点用这一个函数，禁再写第二份距离算式。 */

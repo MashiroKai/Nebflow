@@ -28,7 +28,7 @@
 
 import { t } from './i18n.js';
 import { EVENTS } from './events.js';
-import { isNearBottom } from './utils.js';
+import { pinChatToBottom } from './utils.js';
 
 /** Out-phase duration before the leaving item is dropped from the DOM —
  *  slightly longer than the CSS fade-out (0.3s) so the animation completes. */
@@ -270,7 +270,7 @@ function ensureRow(view) {
   chat.dispatchEvent(new CustomEvent(EVENTS.NF_WORKLINE_CREATED, { bubbles: true, detail: { row } }));
   // The line is one row tall; keep the viewport pinned when it was pinned (the
   // insertion above would otherwise push the pinned content out of view).
-  if (isNearBottom(chat)) chat.scrollTop = chat.scrollHeight;
+  pinChatToBottom(view, chat);
   wl.row = row;
   wl.slot = slot;
   wl.item = null;

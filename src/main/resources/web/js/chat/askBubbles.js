@@ -1,7 +1,7 @@
 // chat.js 拆分(FE组件化批次三 2026-09-27):ask/skill 气泡显示(纯渲染部分;appendAskAnswer/finishAskAnswer/renderAskError 因闭包捕获主体 rAF 调度器与 renderError 留守 chat.js) 可复用模块(行为保持)。
 import { activeView } from '../chatView.js';
 import { t } from '../i18n.js';
-import { smartScroll } from '../utils.js';
+import { pinChatToBottom } from '../utils.js';
 import { createMsgFooterBadge } from './durationBadges.js';
 
 export function renderAskBubble(question) {
@@ -22,7 +22,7 @@ export function renderAskBubble(question) {
   row.appendChild(createMsgFooterBadge(Date.now(), question));
   // A 侧 #491 单点落序（chat.js appendChatRow = `chat.append(row)`）随簇同位落此。
   chat.append(row);
-  smartScroll();
+  pinChatToBottom(activeView, chat, { force: true });
 }
 
 export function renderSkillBubble(skillName, text) {
@@ -43,5 +43,5 @@ export function renderSkillBubble(skillName, text) {
   row.appendChild(createMsgFooterBadge(Date.now(), text));
   // A 侧 #491 单点落序（chat.js appendChatRow = `chat.append(row)`）随簇同位落此。
   chat.append(row);
-  smartScroll();
+  pinChatToBottom(activeView, chat, { force: true });
 }
