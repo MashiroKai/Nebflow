@@ -690,12 +690,14 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
     if (!(btn instanceof HTMLButtonElement)) return;
     btn.addEventListener('click', async () => {
       const input = btn.parentElement.querySelector('input');
-      if (input.type === 'password' && !input.value && (input.dataset.revealSecretRef || input.dataset.revealProviderId)) {
+      if (input.type === 'password' && !input.value && (input.dataset.revealEndpoint || input.dataset.revealSecretRef || input.dataset.revealProviderId)) {
         btn.disabled = true;
         try {
-          const path = input.dataset.revealSecretRef
-            ? `/api/secrets/${encodeURIComponent(input.dataset.revealSecretRef)}/value`
-            : `/api/config/provider-keys/${encodeURIComponent(input.dataset.revealProviderId)}`;
+          const path = input.dataset.revealEndpoint
+            ? input.dataset.revealEndpoint
+            : input.dataset.revealSecretRef
+              ? `/api/secrets/${encodeURIComponent(input.dataset.revealSecretRef)}/value`
+              : `/api/config/provider-keys/${encodeURIComponent(input.dataset.revealProviderId)}`;
           const resp = await fetch(path, {
             headers: authHeaders(), cache: 'no-store',
           });

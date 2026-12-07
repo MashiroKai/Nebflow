@@ -235,6 +235,9 @@ trait ProviderHealthPort:
 
   /** 搜索 API 调用失败记帐(Tier 2a P2-6,搜索健康通道)。 */
   def recordSearchFailure(reason: String): IO[Unit]
+
+  /** Sync Tier 2a search health when search config changes or is queried. */
+  def syncSearchConfig(configured: Boolean, resetDown: Boolean = false): IO[Unit] = IO.unit
 end ProviderHealthPort
 
 /**

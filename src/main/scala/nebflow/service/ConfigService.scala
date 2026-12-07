@@ -7,7 +7,7 @@ import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.AtomicJson
 import nebflow.neblink.core.*
-import nebflow.shared.{Config, ImageGenConfig, PathUtil}
+import nebflow.shared.{Config, ImageGenConfig, PathUtil, SearchApiHealth, SearchConfig}
 
 object ConfigService:
 
@@ -187,15 +187,23 @@ object ConfigService:
       Json.fromJsonObject(root.add("llm", Json.fromJsonObject(llm.add("providers", Json.fromJsonObject(masked)))))
     ).getOrElse(json)
 
-  /** `search.apiKey` → `"***"` (absent key ⇒ untouched). */
+  /** `search.apiKey` / `search.fetchApiKey` / `search.providers.<id>.apiKey` → `"***"`. */
   private def maskSearchApiKey(json: Json): Json =
     (for
       root <- json.asObject
       search <- root("search").flatMap(_.asObject)
-      if search.contains("apiKey")
-    yield Json.fromJsonObject(
-      root.add("search", Json.fromJsonObject(search.add("apiKey", Json.fromString(SecretMask))))
-    )).getOrElse(json)
+    yield
+      val m1 = if search.contains("apiKey") then search.add("apiKey", Json.fromString(SecretMask)) else search
+      val m2 = if m1.contains("fetchApiKey") then m1.add("fetchApiKey", Json.fromString(SecretMask)) else m1
+      val m3 = m2("providers").flatMap(_.asObject) match
+        case None => m2
+        case Some(provs) =>
+          val maskedProvs = JsonObject.fromIterable(provs.toMap.map { case (id, p) =>
+            id -> p.mapObject(o => if o.contains("apiKey") then o.add("apiKey", Json.fromString(SecretMask)) else o)
+          })
+          m2.add("providers", Json.fromJsonObject(maskedProvs))
+      Json.fromJsonObject(root.add("search", Json.fromJsonObject(m3)))
+    ).getOrElse(json)
 
   /**
    * 设置页 apikey 明文回读投影（作者令 2026-10-27 10:33「设置里配置的 apikey，
@@ -280,14 +288,33 @@ object ConfigService:
       root("search").flatMap(_.asObject) match
         case None => root
         case Some(search) =>
-          val secured = search("apiKey").flatMap(_.asString) match
-            case Some(value) =>
+          val s1 = search("apiKey").flatMap(_.asString) match
+            case Some(value) if value.nonEmpty =>
               search.add(
                 "apiKey",
                 Json.fromString(nebflow.core.secrets.ConfigCredentialStore.persist(PathUtil.dataRoot, value))
               )
-            case None => search
-          root.add("search", Json.fromJsonObject(secured))
+            case _ => search
+          val s2 = s1("fetchApiKey").flatMap(_.asString) match
+            case Some(value) if value.nonEmpty =>
+              s1.add(
+                "fetchApiKey",
+                Json.fromString(nebflow.core.secrets.ConfigCredentialStore.persist(PathUtil.dataRoot, value))
+              )
+            case _ => s1
+          val s3 = s2("providers").flatMap(_.asObject) match
+            case None => s2
+            case Some(provs) =>
+              val updated = JsonObject.fromIterable(provs.toMap.map { case (id, p) =>
+                id -> p.mapObject { o =>
+                  o("apiKey").flatMap(_.asString) match
+                    case Some(v) if v.nonEmpty && v != SecretMask =>
+                      o.add("apiKey", Json.fromString(nebflow.core.secrets.ConfigCredentialStore.persist(PathUtil.dataRoot, v)))
+                    case _ => o
+                }
+              })
+              s2.add("providers", Json.fromJsonObject(updated))
+          root.add("search", Json.fromJsonObject(s3))
     }
 
   /** Validate config JSON — returns list of errors. Empty list means valid. */
@@ -984,6 +1011,204 @@ object ConfigService:
         os.exists(p) && os.read(p).trim.nonEmpty
       catch case _: Exception => false
     }
+
+  // ── 联网工具（search）设置面 ──────────────────────────────────────────────────
+
+  private val SEARCH_WRITABLE_KEYS = List(
+    "enabled",
+    "provider",
+    "engine",
+    "model",
+    "baseUrl",
+    "keyRef",
+    "apiKey",
+    "fetchProvider",
+    "fetchBaseUrl",
+    "fetchKeyRef",
+    "fetchApiKey",
+    "activeProvider",
+    "providers"
+  )
+
+  def searchWritableKeys: List[String] = SEARCH_WRITABLE_KEYS
+
+  private val VALID_SEARCH_TYPES = Set("zhipu", "deepseek", "kimi", "moonshot", "openai", "anthropic", "claude", "minimax")
+  private val VALID_SEARCH_PROVIDERS = Set("", "builtin") ++ VALID_SEARCH_TYPES
+  private val VALID_FETCH_PROVIDERS = Set("", "builtin", "zhipu", "deepseek", "kimi", "moonshot", "anthropic", "claude")
+
+  def validateSearchSection(json: Json): Either[String, Unit] =
+    json.asObject match
+      case None => Left("search section must be a JSON object")
+      case Some(obj) =>
+        val allowed = SEARCH_WRITABLE_KEYS.toSet
+        val unknown = obj.keys.toSet.diff(allowed)
+        if unknown.nonEmpty then Left(s"unknown search key(s): ${unknown.toList.sorted.mkString(", ")}")
+        else
+          val providersInvalid = obj("providers").flatMap(_.asObject).toList.flatMap(_.toMap.toList).collectFirst {
+            case (name, pJson) if !pJson.isNull =>
+              val tpe = pJson.hcursor.downField("type").as[String].toOption.map(_.trim.toLowerCase).getOrElse("")
+              if !VALID_SEARCH_TYPES.contains(tpe) then
+                s"unsupported search provider type '$tpe' for '$name' (allowed: zhipu, deepseek, kimi, openai, anthropic, minimax)"
+              else ""
+          }.filter(_.nonEmpty)
+          providersInvalid match
+            case Some(err) => Left(err)
+            case None =>
+              val sp = obj("provider").flatMap(_.asString).map(_.trim.toLowerCase).getOrElse("")
+              val fp = obj("fetchProvider").flatMap(_.asString).map(_.trim.toLowerCase).getOrElse("")
+              if !VALID_SEARCH_PROVIDERS.contains(sp) then
+                Left(s"unsupported search provider '$sp' (allowed: builtin, zhipu, deepseek, kimi, openai, anthropic, minimax)")
+              else if !VALID_FETCH_PROVIDERS.contains(fp) then
+                Left(s"unsupported fetch provider '$fp' (allowed: builtin, zhipu, deepseek, kimi, anthropic)")
+              else Right(())
+
+  def setSearchSection(section: Json): IO[Either[String, Unit]] =
+    validateSearchSection(section) match
+      case Left(err) => IO.pure(Left(err))
+      case Right(_) =>
+        writeLocked {
+          IO.blocking {
+            val raw = if os.exists(configPath) then os.read(configPath) else "{}"
+            val root = parse(raw).toOption.flatMap(_.asObject).getOrElse(JsonObject.empty)
+            val prevSearch = root("search").flatMap(_.asObject).getOrElse(JsonObject.empty)
+            val prevProviders = prevSearch("providers").flatMap(_.asObject).getOrElse(JsonObject.empty)
+            val incomingObj = section.asObject.getOrElse(JsonObject.empty)
+
+            // Merge providers map if supplied: null removes entry; empty/"***" apiKey preserves stored key.
+            val nextProvidersObj: Option[JsonObject] = incomingObj("providers").flatMap(_.asObject).map { incProvs =>
+              val base = prevProviders.toMap
+              val updated = incProvs.toMap.foldLeft(base) { case (acc, (name, pJson)) =>
+                if pJson.isNull then acc - name
+                else
+                  val pObj = pJson.asObject.getOrElse(JsonObject.empty)
+                  val existingKey = acc.get(name).flatMap(_.hcursor.downField("apiKey").as[String].toOption).getOrElse("")
+                  val incomingKey = pObj("apiKey").flatMap(_.asString).map(_.trim).getOrElse("")
+                  val finalKey =
+                    if incomingKey.isEmpty || incomingKey == SecretMask then existingKey
+                    else nebflow.core.secrets.ConfigCredentialStore.persist(PathUtil.dataRoot, incomingKey)
+                  val cleanedEntry = pObj
+                    .add("apiKey", Json.fromString(finalKey))
+                    .filter { case (k, v) => k != "baseUrl" || v.asString.exists(_.trim.nonEmpty) }
+                  acc.updated(name, Json.fromJsonObject(cleanedEntry))
+              }
+              JsonObject.fromMap(updated)
+            }
+
+            // Merge top-level search keys; preserve existing providers when only activeProvider is updated.
+            val merged = incomingObj.toMap.foldLeft(prevSearch) { case (acc, (k, v)) =>
+              if k == "providers" then acc
+              else if v.isNull then acc.remove(k)
+              else if (k == "apiKey" || k == "fetchApiKey") && v.asString.exists(s => s.nonEmpty && s != SecretMask) then
+                acc.add(k, Json.fromString(nebflow.core.secrets.ConfigCredentialStore.persist(PathUtil.dataRoot, v.asString.get)))
+              else acc.add(k, v)
+            }
+            val withProvs = nextProvidersObj match
+              case Some(po) => if po.isEmpty then merged.remove("providers") else merged.add("providers", Json.fromJsonObject(po))
+              case None => merged
+
+            val active = withProvs("activeProvider").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+            val finalSearch = active match
+              case Some("builtin") => withProvs.add("enabled", Json.fromBoolean(false))
+              case Some(_) => withProvs.add("enabled", Json.fromBoolean(true))
+              case None => withProvs
+
+            val nextRoot =
+              if finalSearch.isEmpty then root.remove("search")
+              else root.add("search", Json.fromJsonObject(finalSearch))
+            AtomicJson.writeSyncRestricted(PathUtil.configJsonWritePath(PathUtil.dataRoot), Json.fromJsonObject(nextRoot).spaces2)
+          }.attempt
+            .map {
+              case Left(e) => Left(describeWriteFailure(e))
+              case Right(_) => Right(())
+            }
+        }
+
+  def revealSearchApiKey(name: String): IO[Option[String]] = IO.blocking {
+    val raw = if os.exists(configPath) then os.read(configPath) else "{}"
+    parse(raw).toOption
+      .flatMap(_.hcursor.downField("search").downField("providers").downField(name).downField("apiKey").as[String].toOption)
+      .filter(_.trim.nonEmpty)
+      .map(k => nebflow.core.secrets.ConfigCredentialStore.resolveManaged(PathUtil.dataRoot, k, "search-settings"))
+  }
+
+  private def searchSecretConfigured(keyRef: Option[String], legacyApiKey: String): Boolean =
+    val refOk = keyRef.filter(_.trim.nonEmpty).exists { name =>
+      val n = name.trim
+      if n.startsWith("secret:") then
+        try nebflow.core.secrets.ConfigCredentialStore.resolveManaged(PathUtil.dataRoot, n, "search-status").trim.nonEmpty
+        catch case _: Exception => false
+      else imagegenKeyConfigured(Some(n))
+    }
+    if refOk then true
+    else
+      val leg = legacyApiKey.trim
+      if leg.isEmpty then false
+      else if leg.startsWith("secret:") then
+        try nebflow.core.secrets.ConfigCredentialStore.resolveManaged(PathUtil.dataRoot, leg, "search-status").trim.nonEmpty
+        catch case _: Exception => false
+      else true
+
+  def isSearchConfiguredFromFile: Boolean =
+    val cfgOpt = try Config.loadServiceConfig().search catch case _: Exception => None
+    cfgOpt.exists { c =>
+      if !c.enabled.getOrElse(true) then false
+      else
+        val active = c.activeProvider.map(_.trim).filter(_.nonEmpty).getOrElse(c.provider.trim)
+        if active.isEmpty || active.equalsIgnoreCase("builtin") then false
+        else
+          c.providers.flatMap(_.get(active)) match
+            case Some(entry) =>
+              VALID_SEARCH_TYPES.contains(entry.`type`.trim.toLowerCase) && searchSecretConfigured(None, entry.apiKey)
+            case None =>
+              (VALID_SEARCH_TYPES.contains(c.provider.trim.toLowerCase) && searchSecretConfigured(c.keyRef, c.apiKey)) ||
+                (c.fetchProvider.exists(fp => VALID_SEARCH_TYPES.contains(fp.trim.toLowerCase)) &&
+                  (searchSecretConfigured(c.fetchKeyRef, c.fetchApiKey.getOrElse("")) ||
+                    (VALID_SEARCH_TYPES.contains(c.provider.trim.toLowerCase) && searchSecretConfigured(c.keyRef, c.apiKey))))
+    }
+
+  def searchStatus(health: IO[SearchApiHealth]): IO[Json] =
+    for
+      h <- health
+      cfgOpt <- IO.blocking {
+        try Config.loadServiceConfig().search
+        catch case _: Exception => None
+      }
+    yield
+      val healthJson = h match
+        case SearchApiHealth.Unconfigured => Json.obj("status" -> "unconfigured".asJson)
+        case SearchApiHealth.Up => Json.obj("status" -> "up".asJson)
+        case SearchApiHealth.Down(reason, since) =>
+          Json.obj("status" -> "down".asJson, "reason" -> reason.asJson, "since" -> since.asJson)
+      val cfg = cfgOpt.getOrElse(SearchConfig())
+      val activeRaw = cfg.activeProvider.map(_.trim).filter(_.nonEmpty)
+        .orElse(Option(cfg.provider.trim).filter(p => p.nonEmpty && p != "builtin"))
+        .getOrElse("builtin")
+      val active = if !cfgOpt.exists(_.enabled.getOrElse(true)) then "builtin" else activeRaw
+      val provsJson = Json.fromFields(cfg.providers.getOrElse(Map.empty).map { case (name, entry) =>
+        name -> Json.obj(
+          "type" -> entry.`type`.trim.toLowerCase.asJson,
+          "baseUrl" -> entry.baseUrl.filter(_.trim.nonEmpty).asJson,
+          "keyConfigured" -> searchSecretConfigured(None, entry.apiKey).asJson
+        )
+      })
+      val sp = cfg.provider.trim.toLowerCase
+      val fp = cfg.fetchProvider.map(_.trim.toLowerCase).getOrElse("")
+      Json.obj(
+        "configured" -> cfgOpt.isDefined.asJson,
+        "enabled" -> cfgOpt.exists(_.enabled.getOrElse(true)).asJson,
+        "activeProvider" -> active.asJson,
+        "providers" -> provsJson,
+        "provider" -> (if sp.isEmpty then "builtin" else sp).asJson,
+        "engine" -> cfg.engine.filter(_.trim.nonEmpty).asJson,
+        "baseUrl" -> cfg.baseUrl.filter(_.trim.nonEmpty).asJson,
+        "keyRef" -> cfg.keyRef.filter(_.trim.nonEmpty).asJson,
+        "keyConfigured" -> searchSecretConfigured(cfg.keyRef, cfg.apiKey).asJson,
+        "fetchProvider" -> (if fp.isEmpty then "builtin" else fp).asJson,
+        "fetchBaseUrl" -> cfg.fetchBaseUrl.filter(_.trim.nonEmpty).asJson,
+        "fetchKeyRef" -> cfg.fetchKeyRef.filter(_.trim.nonEmpty).asJson,
+        "fetchKeyConfigured" -> searchSecretConfigured(cfg.fetchKeyRef, cfg.fetchApiKey.getOrElse("")).asJson,
+        "health" -> healthJson
+      )
 
   /**
    * 服务商面板的**类型域 + 协议适配器**枚举投影（`GET /api/config/provider-types`

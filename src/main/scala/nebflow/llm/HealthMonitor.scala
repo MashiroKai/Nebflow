@@ -297,7 +297,25 @@ final class ProviderHealthMonitor(registry: ProviderRegistry, db: Option[DbHandl
 
   /** Current Tier 2a search API health (P2-6 layered /api/health). */
   def getSearchHealth: IO[SearchApiHealth] =
-    searchHealthRef.get
+    searchHealthRef.get.flatMap {
+      case SearchApiHealth.Unconfigured =>
+        IO.blocking {
+          val configured =
+            SearchProviderResolver.loadStandaloneSearchConfig().isDefined ||
+              SearchProviderResolver.loadStandaloneFetchConfig().isDefined
+          if configured then SearchApiHealth.Up else SearchApiHealth.Unconfigured
+        }
+      case other => IO.pure(other)
+    }
+
+  override def syncSearchConfig(configured: Boolean, resetDown: Boolean = false): IO[Unit] =
+    if !configured then searchHealthRef.set(SearchApiHealth.Unconfigured)
+    else
+      searchHealthRef.update {
+        case SearchApiHealth.Unconfigured => SearchApiHealth.Up
+        case SearchApiHealth.Down(_, _) if resetDown => SearchApiHealth.Up
+        case other => other
+      }
 
   private def key(providerId: String, model: String): String =
     s"$providerId/$model"

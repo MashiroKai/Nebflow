@@ -83,6 +83,7 @@ import { rootDisplayName, isRootNamed, agentDisplayName, ROOT_AGENT_KEY } from '
 // 依赖纪律安全：nfFileCache 只 import state.js/branding.js（后者为叶子），本边不成环。
 import { nfCacheStats, nfCacheReset } from './nfFileCache.js';
 import { weixinServiceSettingsHTML, initWeixinServiceSettings } from './weixinServiceSettings.js';
+import { webSearchSettingsHTML, initWebSearchSettings } from './sidebar/webSearchSettings.js';
 // uifix3 ② (2026-10-06 21:36 author order): the provider model-list probe is
 // SHARED with the onboarding model question — implementation lives in
 // providerModels.js (moved verbatim from here), one probe, no second copy.
@@ -942,6 +943,7 @@ export function renderSettings() {
       )}` })}
     </section>
     <section class="sp-panel-group" data-panel-group="models"><h2>${t('settings.modelsAndServices')}</h2>
+    ${setCard({ title: t('settings.webSearch'), id: 'web-search-section', body: webSearchSettingsHTML() })}
     ${setCard({ title: t('wxsvc.section'), id: 'weixin-service-section', body: `<div id="weixin-service-settings">${weixinServiceSettingsHTML()}</div>` })}
     ${setCard({ title: t('settings.providers'), id: 'provider-section', body: `
       <button type="button" class="set-disclosure" data-settings-disclosure="providers"
@@ -1042,6 +1044,7 @@ export function renderSettings() {
   }
   bindSettingsDisclosure(content);
   initWeixinServiceSettings();
+  initWebSearchSettings();
   bindSettingsEvents(content, cfg);
   bindMigrationEvents(() => renderSettings());
   // Secrets entry count pill (secrets-ui-redesign, 2026-10-08): read/cached

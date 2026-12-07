@@ -47,19 +47,49 @@ enum StandaloneSearchKind:
    * (zhipu 1310 / qwen insufficient_quota) no longer takes search down.
    */
   case ZhipuWebSearch
+  case DeepSeekWebSearch
+  case KimiWebSearch
+  case OpenAiResponsesWebSearch
+  case AnthropicWebSearch
+  case MiniMaxWebSearch
+
+/** Which standalone fetch API adapter to use. */
+enum StandaloneFetchKind:
+  case ZhipuReader
+  case DeepSeekFetch
+  case KimiFetch
+  case AnthropicWebFetch
 
 /** Resolved, ready-to-call standalone search configuration (Tier 2a). */
 case class StandaloneSearchConfig(
   provider: String,
   apiKey: String,
   baseUrl: String,
-  engine: String
+  engine: String,
+  kind: StandaloneSearchKind = StandaloneSearchKind.ZhipuWebSearch
+)
+
+/** Resolved, ready-to-call standalone fetch configuration. */
+case class StandaloneFetchConfig(
+  provider: String,
+  apiKey: String,
+  baseUrl: String,
+  kind: StandaloneFetchKind = StandaloneFetchKind.DeepSeekFetch
 )
 
 object StandaloneSearchConfig:
   val DefaultZhipuBaseUrl = "https://open.bigmodel.cn/api/paas/v4/web_search"
+  val DefaultZhipuReaderBaseUrl = "https://open.bigmodel.cn/api/paas/v4/reader"
+  val DefaultDeepSeekBaseUrl = "https://api.deepseek.com/v1/tools/search"
+  val DefaultDeepSeekFetchBaseUrl = "https://api.deepseek.com/v1/tools/fetch"
+  val DefaultKimiSearchBaseUrl = "https://api.moonshot.cn/v1/tools/search"
+  val DefaultKimiFetchBaseUrl = "https://api.moonshot.cn/v1/tools/fetch"
+  val DefaultOpenAiResponsesBaseUrl = "https://api.openai.com/v1/responses"
+  val DefaultAnthropicMessagesBaseUrl = "https://api.anthropic.com/v1/messages"
+  val DefaultMiniMaxSearchBaseUrl = "https://api.minimaxi.com/v1/coding_plan/search"
   val DefaultEngine = "search_std"
   val TimeoutMs = 15_000
+  val FetchTimeoutMs = 30_000
   val Count = 8
 
 sealed trait SearchRoute extends Product with Serializable
@@ -162,36 +192,250 @@ object SearchProviderResolver:
    * (unknown providers are ignored, not fatal).
    */
   def resolveStandalone(provider: String): Option[SearchRoute] =
-    provider.trim.toLowerCase match
+    normalizeStandaloneVendor(provider) match
       case "zhipu" => Some(SearchRoute.StandaloneApi("zhipu", StandaloneSearchKind.ZhipuWebSearch))
+      case "deepseek" => Some(SearchRoute.StandaloneApi("deepseek", StandaloneSearchKind.DeepSeekWebSearch))
+      case "kimi" => Some(SearchRoute.StandaloneApi("kimi", StandaloneSearchKind.KimiWebSearch))
+      case "openai" => Some(SearchRoute.StandaloneApi("openai", StandaloneSearchKind.OpenAiResponsesWebSearch))
+      case "anthropic" => Some(SearchRoute.StandaloneApi("anthropic", StandaloneSearchKind.AnthropicWebSearch))
+      case "minimax" => Some(SearchRoute.StandaloneApi("minimax", StandaloneSearchKind.MiniMaxWebSearch))
       case _ => None
 
+  private[llm] def normalizeStandaloneVendor(raw: String): String =
+    raw.trim.toLowerCase match
+      case "claude" => "anthropic"
+      case "moonshot" => "kimi"
+      case other => other
+
   /**
-   * Pure mapping from the configured `search` block to a ready-to-call
-   * standalone config (P2-4). None when disabled / empty key / unknown
-   * provider — the caller then gracefully skips Tier 2a (existing users with
-   * no `search` block are zero-migration: loadStandaloneSearchConfig returns
-   * None and the old Tier 2b/3 chain runs unchanged).
+   * Resolve a secret key from either `keyRef` (named secret in `<dataRoot>/secrets/<name>`
+   * or `secret:...` pointer) or legacy `apiKey` (`secret:config-...` or raw string).
    */
-  private[llm] def standaloneConfigFrom(c: SearchConfig): Option[StandaloneSearchConfig] =
-    if !c.enabled.getOrElse(true) || c.apiKey.trim.isEmpty then None
+  private[llm] def resolveSecretKey(keyRef: Option[String], apiKey: String): String =
+    val ref = keyRef.map(_.trim).filter(_.nonEmpty)
+    ref match
+      case Some(name) if name.startsWith("secret:") =>
+        nebflow.core.secrets.ConfigCredentialStore
+          .resolveManaged(nebflow.shared.PathUtil.dataRoot, name, "search-runtime")
+      case Some(name) =>
+        try
+          val p = nebflow.shared.PathUtil.dataRoot / "secrets" / name
+          if os.exists(p) then os.read(p).trim else ""
+        catch case _: Exception => ""
+      case None =>
+        val raw = apiKey.trim
+        if raw.isEmpty then ""
+        else
+          nebflow.core.secrets.ConfigCredentialStore
+            .resolveManaged(nebflow.shared.PathUtil.dataRoot, raw, "search-runtime")
+
+  private[llm] def resolveDeepSeekEndpoint(
+    rawBase: Option[String],
+    toolSuffix: String,
+    defaultUrl: String
+  ): String =
+    rawBase.map(_.trim.replaceAll("/+$", "")).filter(_.nonEmpty) match
+      case None => defaultUrl
+      case Some(base) =>
+        val normalized =
+          if base.endsWith("/v1/tools/search") then base.stripSuffix("/v1/tools/search")
+          else if base.endsWith("/v1/tools/fetch") then base.stripSuffix("/v1/tools/fetch")
+          else base
+        if normalized.endsWith("/v1") then s"$normalized/tools/${toolSuffix.stripPrefix("/v1/tools/")}"
+        else s"$normalized$toolSuffix"
+
+  private[llm] def resolveZhipuReaderEndpoint(rawBase: Option[String]): String =
+    rawBase.map(_.trim.replaceAll("/+$", "")).filter(_.nonEmpty) match
+      case None => StandaloneSearchConfig.DefaultZhipuReaderBaseUrl
+      case Some(base) =>
+        if base.endsWith("/reader") then base
+        else if base.endsWith("/web_search") then base.stripSuffix("/web_search") + "/reader"
+        else if base.endsWith("/api/paas/v4") then s"$base/reader"
+        else s"$base/api/paas/v4/reader"
+
+  private def resolveActiveEntry(c: SearchConfig): Option[(String, SearchProviderEntry)] =
+    val active = c.activeProvider.map(_.trim).filter(_.nonEmpty).getOrElse(c.provider.trim)
+    if active.isEmpty || active.equalsIgnoreCase("builtin") then None
+    else c.providers.flatMap(_.get(active)).map(e => (active, e))
+
+  def standaloneConfigForEntry(
+      providerType: String,
+      apiKey: String,
+      baseUrl: Option[String],
+      engine: Option[String] = None
+  ): Option[StandaloneSearchConfig] =
+    val resolvedKey = resolveSecretKey(None, apiKey)
+    if resolvedKey.trim.isEmpty then None
     else
-      c.provider.trim.toLowerCase match
+      val cleanBase = baseUrl.map(_.trim.replaceAll("/+$", "")).filter(_.nonEmpty)
+      normalizeStandaloneVendor(providerType) match
         case "zhipu" =>
           Some(
             StandaloneSearchConfig(
               provider = "zhipu",
-              apiKey = nebflow.core.secrets.ConfigCredentialStore
-                .resolveManaged(nebflow.shared.PathUtil.dataRoot, c.apiKey.trim, "search-runtime"),
-              baseUrl = c.baseUrl.getOrElse(StandaloneSearchConfig.DefaultZhipuBaseUrl).replaceAll("/+$", ""),
-              engine = c.engine.getOrElse(StandaloneSearchConfig.DefaultEngine)
+              apiKey = resolvedKey,
+              baseUrl = cleanBase.getOrElse(StandaloneSearchConfig.DefaultZhipuBaseUrl),
+              engine = engine.map(_.trim).filter(_.nonEmpty).getOrElse(StandaloneSearchConfig.DefaultEngine),
+              kind = StandaloneSearchKind.ZhipuWebSearch
             )
           )
-        case other =>
-          logger.warnSync(
-            s"search config references unsupported standalone provider '$other' — Tier 2a skipped"
+        case "deepseek" =>
+          Some(
+            StandaloneSearchConfig(
+              provider = "deepseek",
+              apiKey = resolvedKey,
+              baseUrl = resolveDeepSeekEndpoint(baseUrl, "/v1/tools/search", StandaloneSearchConfig.DefaultDeepSeekBaseUrl),
+              engine = engine.map(_.trim).filter(_.nonEmpty).getOrElse("deepseek_search"),
+              kind = StandaloneSearchKind.DeepSeekWebSearch
+            )
           )
-          None
+        case "kimi" =>
+          Some(
+            StandaloneSearchConfig(
+              provider = "kimi",
+              apiKey = resolvedKey,
+              baseUrl = resolveDeepSeekEndpoint(baseUrl, "/v1/tools/search", StandaloneSearchConfig.DefaultKimiSearchBaseUrl),
+              engine = engine.map(_.trim).filter(_.nonEmpty).getOrElse("kimi_search"),
+              kind = StandaloneSearchKind.KimiWebSearch
+            )
+          )
+        case "openai" =>
+          Some(
+            StandaloneSearchConfig(
+              provider = "openai",
+              apiKey = resolvedKey,
+              baseUrl = cleanBase.getOrElse(StandaloneSearchConfig.DefaultOpenAiResponsesBaseUrl),
+              engine = engine.map(_.trim).filter(_.nonEmpty).getOrElse("gpt-4o-mini"),
+              kind = StandaloneSearchKind.OpenAiResponsesWebSearch
+            )
+          )
+        case "anthropic" =>
+          Some(
+            StandaloneSearchConfig(
+              provider = "anthropic",
+              apiKey = resolvedKey,
+              baseUrl = cleanBase.getOrElse(StandaloneSearchConfig.DefaultAnthropicMessagesBaseUrl),
+              engine = engine.map(_.trim).filter(_.nonEmpty).getOrElse("claude-sonnet-4-20250514"),
+              kind = StandaloneSearchKind.AnthropicWebSearch
+            )
+          )
+        case "minimax" =>
+          Some(
+            StandaloneSearchConfig(
+              provider = "minimax",
+              apiKey = resolvedKey,
+              baseUrl = cleanBase.getOrElse(StandaloneSearchConfig.DefaultMiniMaxSearchBaseUrl),
+              engine = engine.map(_.trim).filter(_.nonEmpty).getOrElse("minimax_search"),
+              kind = StandaloneSearchKind.MiniMaxWebSearch
+            )
+          )
+        case _ => None
+
+  def standaloneFetchConfigForEntry(
+      providerType: String,
+      apiKey: String,
+      baseUrl: Option[String]
+  ): Option[StandaloneFetchConfig] =
+    val resolvedKey = resolveSecretKey(None, apiKey)
+    if resolvedKey.trim.isEmpty then None
+    else
+      val cleanBase = baseUrl.map(_.trim.replaceAll("/+$", "")).filter(_.nonEmpty)
+      normalizeStandaloneVendor(providerType) match
+        case "zhipu" =>
+          Some(
+            StandaloneFetchConfig(
+              provider = "zhipu",
+              apiKey = resolvedKey,
+              baseUrl = resolveZhipuReaderEndpoint(baseUrl),
+              kind = StandaloneFetchKind.ZhipuReader
+            )
+          )
+        case "deepseek" =>
+          Some(
+            StandaloneFetchConfig(
+              provider = "deepseek",
+              apiKey = resolvedKey,
+              baseUrl = resolveDeepSeekEndpoint(baseUrl, "/v1/tools/fetch", StandaloneSearchConfig.DefaultDeepSeekFetchBaseUrl),
+              kind = StandaloneFetchKind.DeepSeekFetch
+            )
+          )
+        case "kimi" =>
+          Some(
+            StandaloneFetchConfig(
+              provider = "kimi",
+              apiKey = resolvedKey,
+              baseUrl = resolveDeepSeekEndpoint(baseUrl, "/v1/tools/fetch", StandaloneSearchConfig.DefaultKimiFetchBaseUrl),
+              kind = StandaloneFetchKind.KimiFetch
+            )
+          )
+        case "anthropic" =>
+          Some(
+            StandaloneFetchConfig(
+              provider = "anthropic",
+              apiKey = resolvedKey,
+              baseUrl = cleanBase.getOrElse(StandaloneSearchConfig.DefaultAnthropicMessagesBaseUrl),
+              kind = StandaloneFetchKind.AnthropicWebFetch
+            )
+          )
+        case _ => None
+
+  /**
+   * Pure mapping from the configured `search` block to a ready-to-call
+   * standalone config (P2-4). None when disabled / empty key / unknown
+   * provider / builtin — the caller then gracefully skips Tier 2a (existing users
+   * with no `search` block are zero-migration: loadStandaloneSearchConfig returns
+   * None and the old Tier 2b/3 chain runs unchanged).
+   */
+  private[llm] def standaloneConfigFrom(c: SearchConfig): Option[StandaloneSearchConfig] =
+    if !c.enabled.getOrElse(true) then None
+    else
+      resolveActiveEntry(c) match
+        case Some((_, entry)) =>
+          standaloneConfigForEntry(entry.`type`, entry.apiKey, entry.baseUrl, c.engine)
+        case None =>
+          val active = c.activeProvider.map(_.trim).filter(_.nonEmpty)
+          if active.exists(_.equalsIgnoreCase("builtin")) then None
+          else
+            val resolvedKey = resolveSecretKey(c.keyRef, c.apiKey)
+            if resolvedKey.trim.isEmpty then None
+            else
+              c.provider.trim.toLowerCase match
+                case "" | "builtin" => None
+                case other =>
+                  val res = standaloneConfigForEntry(other, resolvedKey, c.baseUrl, c.engine)
+                  if res.isEmpty then
+                    logger.warnSync(
+                      s"search config references unsupported standalone provider '$other' — Tier 2a skipped"
+                    )
+                  res
+
+  /**
+   * Pure mapping from the configured `search` block to a ready-to-call
+   * standalone fetch config. Automatically enabled when active provider
+   * supports official Fetch (zhipu / deepseek / kimi / anthropic);
+   * None when builtin / openai / minimax / disabled / missing key (falls back to builtin WebFetch).
+   */
+  private[llm] def standaloneFetchConfigFrom(c: SearchConfig): Option[StandaloneFetchConfig] =
+    if !c.enabled.getOrElse(true) then None
+    else
+      resolveActiveEntry(c) match
+        case Some((_, entry)) =>
+          standaloneFetchConfigForEntry(entry.`type`, entry.apiKey, entry.baseUrl)
+        case None =>
+          val active = c.activeProvider.map(_.trim).filter(_.nonEmpty)
+          if active.exists(_.equalsIgnoreCase("builtin")) then None
+          else
+            c.fetchProvider.map(_.trim.toLowerCase).filter(_.nonEmpty) match
+              case Some(fp) if fp != "builtin" =>
+                val ownKey = resolveSecretKey(c.fetchKeyRef, c.fetchApiKey.getOrElse(""))
+                val fallbackKey =
+                  if ownKey.nonEmpty then ownKey
+                  else if normalizeStandaloneVendor(c.provider) == normalizeStandaloneVendor(fp) then
+                    resolveSecretKey(c.keyRef, c.apiKey)
+                  else ""
+                if fallbackKey.trim.isEmpty then None
+                else standaloneFetchConfigForEntry(fp, fallbackKey, c.fetchBaseUrl)
+              case _ => None
 
   /**
    * Read the standalone search config from nebflow.json on every call (the
@@ -204,6 +448,13 @@ object SearchProviderResolver:
     catch
       case e: Exception =>
         logger.warnSync(s"search config load failed (${e.getMessage.take(120)}) — Tier 2a skipped")
+        None
+
+  def loadStandaloneFetchConfig(): Option[StandaloneFetchConfig] =
+    try Config.loadServiceConfig().search.flatMap(standaloneFetchConfigFrom)
+    catch
+      case e: Exception =>
+        logger.warnSync(s"fetch config load failed (${e.getMessage.take(120)}) — external fetch skipped")
         None
 
   /**
@@ -325,12 +576,56 @@ object SearchProviderResolver:
    * is pinned by a unit test.
    */
   private[llm] def standaloneRequestBody(query: String, engine: String): Json =
-    Json.obj(
-      "search_query" -> query.asJson,
-      "search_engine" -> engine.asJson,
-      "search_intent" -> true.asJson,
-      "count" -> StandaloneSearchConfig.Count.asJson
-    )
+    standaloneRequestBody(query, engine, StandaloneSearchKind.ZhipuWebSearch)
+
+  private[llm] def standaloneRequestBody(query: String, engine: String, kind: StandaloneSearchKind): Json =
+    kind match
+      case StandaloneSearchKind.ZhipuWebSearch =>
+        Json.obj(
+          "search_query" -> query.asJson,
+          "search_engine" -> engine.asJson,
+          "search_intent" -> true.asJson,
+          "count" -> StandaloneSearchConfig.Count.asJson
+        )
+      case StandaloneSearchKind.DeepSeekWebSearch =>
+        Json.obj(
+          "query" -> query.asJson,
+          "count" -> StandaloneSearchConfig.Count.asJson
+        )
+      case StandaloneSearchKind.KimiWebSearch =>
+        Json.obj(
+          "text_query" -> query.asJson,
+          "limit" -> StandaloneSearchConfig.Count.asJson,
+          "timeout_seconds" -> 15.asJson
+        )
+      case StandaloneSearchKind.MiniMaxWebSearch =>
+        Json.obj(
+          "query" -> query.asJson,
+          "count" -> StandaloneSearchConfig.Count.asJson
+        )
+      case StandaloneSearchKind.OpenAiResponsesWebSearch =>
+        val model = if engine.trim.nonEmpty && engine != "search_std" then engine.trim else "gpt-4o-mini"
+        Json.obj(
+          "model" -> model.asJson,
+          "tools" -> Json.arr(Json.obj("type" -> "web_search".asJson)),
+          "input" -> query.asJson
+        )
+      case StandaloneSearchKind.AnthropicWebSearch =>
+        val model = if engine.trim.nonEmpty && engine != "search_std" then engine.trim else "claude-sonnet-4-20250514"
+        Json.obj(
+          "model" -> model.asJson,
+          "max_tokens" -> 1024.asJson,
+          "tools" -> Json.arr(
+            Json.obj(
+              "type" -> "web_search_20250305".asJson,
+              "name" -> "web_search".asJson,
+              "max_uses" -> 3.asJson
+            )
+          ),
+          "messages" -> Json.arr(
+            Json.obj("role" -> "user".asJson, "content" -> query.asJson)
+          )
+        )
 
   /**
    * HTTP-status error classification for the standalone API (P2-5):
@@ -346,26 +641,104 @@ object SearchProviderResolver:
     else s"standalone search API error (HTTP $code): ${body.take(200)}"
 
   /**
-   * Parse the standalone API's structured `search_result[]` envelope (zhipu
-   * web_search: title/content/link/media/icon/refer/publish_date). URL-less
-   * entries are dropped — a source-less entry cannot be cited.
+   * Parse the standalone API's structured result envelope:
+   * - zhipu `search_result[]`: title/content/link
+   * - deepseek `results[]` / `data[]` / `search_results[]`: title/snippet|content|summary/url|link
+   * URL-less entries are dropped — a source-less entry cannot be cited.
    */
   private[llm] def parseStandaloneResults(body: String): Option[List[(String, String, String)]] =
     io.circe.parser
       .parse(body)
       .toOption
-      .flatMap(_.hcursor.downField("search_result").as[List[Json]].toOption)
-      .map(
-        _.flatMap { entry =>
-          val h = entry.hcursor
-          val url = h.downField("link").as[String].toOption.orElse(h.downField("url").as[String].toOption)
-          url.filter(_.startsWith("http")).map { u =>
-            val title = h.downField("title").as[String].toOption.getOrElse("")
-            val snippet = h.downField("content").as[String].toOption.getOrElse("")
-            (title, u, snippet)
+      .flatMap { json =>
+        val h = json.hcursor
+        val standardArr = h
+          .downField("search_result")
+          .as[List[Json]]
+          .toOption
+          .orElse(h.downField("results").as[List[Json]].toOption)
+          .orElse(h.downField("search_results").as[List[Json]].toOption)
+          .orElse(h.downField("organic").as[List[Json]].toOption)
+          .orElse(h.downField("data").as[List[Json]].toOption)
+          .map(_.flatMap { entry =>
+            val eh = entry.hcursor
+            val url = eh.downField("link").as[String].toOption.orElse(eh.downField("url").as[String].toOption)
+            url.filter(_.startsWith("http")).map { u =>
+              val title = eh.downField("title").as[String].toOption.getOrElse("")
+              val snippet = eh
+                .downField("content")
+                .as[String]
+                .toOption
+                .orElse(eh.downField("snippet").as[String].toOption)
+                .orElse(eh.downField("summary").as[String].toOption)
+                .orElse(eh.downField("description").as[String].toOption)
+                .getOrElse("")
+              (title, u, snippet)
+            }
+          })
+
+        standardArr.orElse(parseOpenAiResponsesResults(json)).orElse(parseAnthropicSearchResults(json))
+      }
+
+  private def parseOpenAiResponsesResults(json: Json): Option[List[(String, String, String)]] =
+    json.hcursor.downField("output").as[List[Json]].toOption.map { outputs =>
+      val citations = outputs.flatMap { item =>
+        val ih = item.hcursor
+        val contentArr = ih.downField("content").as[List[Json]].toOption.getOrElse(Nil)
+        contentArr.flatMap { c =>
+          val ch = c.hcursor
+          val textFallback = ch.downField("text").as[String].toOption.getOrElse("").take(300)
+          val anns = ch.downField("annotations").as[List[Json]].toOption.getOrElse(Nil)
+          anns.flatMap { ann =>
+            val ah = ann.hcursor
+            val urlOpt = ah.downField("url").as[String].toOption.filter(_.startsWith("http"))
+            urlOpt.map { u =>
+              val title = ah.downField("title").as[String].toOption.getOrElse("")
+              val start = ah.downField("start_index").as[Int].toOption
+              val end = ah.downField("end_index").as[Int].toOption
+              val snippet = (start, end) match
+                case (Some(s), Some(e)) if s >= 0 && e > s && textFallback.length >= e =>
+                  textFallback.substring(s, e)
+                case _ => textFallback
+              (title, u, snippet)
+            }
           }
         }
-      )
+      }
+      val distinct = citations.foldLeft(List.empty[(String, String, String)]) { case (acc, item) =>
+        if acc.exists(_._2 == item._2) then acc else acc :+ item
+      }
+      distinct
+    }.filter(_.nonEmpty)
+
+  private def parseAnthropicSearchResults(json: Json): Option[List[(String, String, String)]] =
+    json.hcursor.downField("content").as[List[Json]].toOption.map { blocks =>
+      val fromToolResults = blocks.flatMap { blk =>
+        val bh = blk.hcursor
+        if bh.downField("type").as[String].toOption.contains("web_search_tool_result") then
+          bh.downField("content").as[List[Json]].toOption.getOrElse(Nil).flatMap { entry =>
+            val eh = entry.hcursor
+            eh.downField("url").as[String].toOption.filter(_.startsWith("http")).map { u =>
+              val title = eh.downField("title").as[String].toOption.getOrElse("")
+              val age = eh.downField("page_age").as[String].toOption.map(a => s"Updated: $a").getOrElse("")
+              (title, u, age)
+            }
+          }
+        else if bh.downField("type").as[String].toOption.contains("text") then
+          bh.downField("citations").as[List[Json]].toOption.getOrElse(Nil).flatMap { cit =>
+            val ch = cit.hcursor
+            ch.downField("url").as[String].toOption.filter(_.startsWith("http")).map { u =>
+              val title = ch.downField("title").as[String].toOption.getOrElse("")
+              val cited = ch.downField("cited_text").as[String].toOption.getOrElse("")
+              (title, u, cited)
+            }
+          }
+        else Nil
+      }
+      fromToolResults.foldLeft(List.empty[(String, String, String)]) { case (acc, item) =>
+        if acc.exists(_._2 == item._2) then acc else acc :+ item
+      }
+    }.filter(_.nonEmpty)
 
   /**
    * Synchronous standalone search call (sttp over the layer sharedToolsSync
@@ -377,11 +750,18 @@ object SearchProviderResolver:
   def executeStandaloneSearch(query: String, cfg: StandaloneSearchConfig): Either[String, String] =
     try
       val backend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
-      val request = basicRequest
+      val baseReq = basicRequest
         .post(uri"${cfg.baseUrl}")
-        .header("Authorization", s"Bearer ${cfg.apiKey}")
         .header("Content-Type", "application/json")
-        .body(standaloneRequestBody(query, cfg.engine).noSpaces)
+      val authedReq = cfg.kind match
+        case StandaloneSearchKind.AnthropicWebSearch =>
+          baseReq
+            .header("x-api-key", cfg.apiKey)
+            .header("anthropic-version", "2023-06-01")
+        case _ =>
+          baseReq.header("Authorization", s"Bearer ${cfg.apiKey}")
+      val request = authedReq
+        .body(standaloneRequestBody(query, cfg.engine, cfg.kind).noSpaces)
         .readTimeout(StandaloneSearchConfig.TimeoutMs.millis)
         .response(asStringAlways)
       val resp = request.send(backend)
@@ -396,6 +776,136 @@ object SearchProviderResolver:
         val raw = Option(e.getMessage).getOrElse(e.getClass.getSimpleName)
         val isTimeout = raw.toLowerCase.contains("timed out") || raw.toLowerCase.contains("timeout")
         Left(classifyStandaloneError(0, raw.take(120), timeout = isTimeout))
+
+  private[llm] def standaloneFetchRequestBody(url: String): Json =
+    standaloneFetchRequestBody(url, StandaloneFetchKind.DeepSeekFetch)
+
+  private[llm] def standaloneFetchRequestBody(url: String, kind: StandaloneFetchKind): Json =
+    kind match
+      case StandaloneFetchKind.ZhipuReader =>
+        Json.obj(
+          "url" -> url.asJson,
+          "return_format" -> "markdown".asJson,
+          "retain_images" -> false.asJson,
+          "timeout" -> 20.asJson
+        )
+      case StandaloneFetchKind.DeepSeekFetch | StandaloneFetchKind.KimiFetch =>
+        Json.obj("url" -> url.asJson)
+      case StandaloneFetchKind.AnthropicWebFetch =>
+        Json.obj(
+          "model" -> "claude-sonnet-4-20250514".asJson,
+          "max_tokens" -> 4096.asJson,
+          "tools" -> Json.arr(
+            Json.obj(
+              "type" -> "web_fetch_20250910".asJson,
+              "name" -> "web_fetch".asJson,
+              "max_uses" -> 1.asJson
+            )
+          ),
+          "messages" -> Json.arr(
+            Json.obj("role" -> "user".asJson, "content" -> s"Fetch and return the main content of $url".asJson)
+          )
+        )
+
+  private[llm] def parseStandaloneFetchContent(body: String): Option[String] =
+    val trimmed = body.trim
+    if trimmed.isEmpty then None
+    else
+      io.circe.parser.parse(trimmed).toOption match
+        case Some(json) =>
+          val h = json.hcursor
+          val zhipuReader = h.downField("reader_result").downField("content").as[String].toOption
+            .map(_.trim)
+            .filter(_.nonEmpty)
+            .map { content =>
+              val title = h.downField("reader_result").downField("title").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+              title match
+                case Some(t) if !content.startsWith(s"# $t") => s"# $t\n\n$content"
+                case _ => content
+            }
+          val anthropicFetch = h.downField("content").as[List[Json]].toOption.flatMap { blocks =>
+            val toolData = blocks.collectFirst {
+              case blk if blk.hcursor.downField("type").as[String].toOption.contains("web_fetch_tool_result") =>
+                val inner = blk.hcursor.downField("content")
+                inner.downField("content").downField("source").downField("data").as[String].toOption
+                  .orElse(inner.downField("content").downField("text").as[String].toOption)
+                  .orElse(inner.downField("text").as[String].toOption)
+            }.flatten.map(_.trim).filter(_.nonEmpty)
+            toolData.orElse {
+              val texts = blocks.flatMap { blk =>
+                if blk.hcursor.downField("type").as[String].toOption.contains("text") then
+                  blk.hcursor.downField("text").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+                else None
+              }
+              if texts.nonEmpty then Some(texts.mkString("\n\n")) else None
+            }
+          }
+          zhipuReader
+            .orElse(h.downField("markdown").as[String].toOption.map(_.trim).filter(_.nonEmpty))
+            .orElse(h.downField("content").as[String].toOption.map(_.trim).filter(_.nonEmpty))
+            .orElse(h.downField("text").as[String].toOption.map(_.trim).filter(_.nonEmpty))
+            .orElse(h.downField("result").as[String].toOption.map(_.trim).filter(_.nonEmpty))
+            .orElse(h.downField("data").downField("content").as[String].toOption.map(_.trim).filter(_.nonEmpty))
+            .orElse(h.downField("data").downField("markdown").as[String].toOption.map(_.trim).filter(_.nonEmpty))
+            .orElse(anthropicFetch)
+        case None => Some(trimmed)
+
+  /**
+   * Synchronous standalone fetch call (Zhipu Reader / DeepSeek Fetch / Kimi Fetch / Anthropic WebFetch).
+   * Returns Right(formatted content with provenance) or Left(diagnostic).
+   */
+  def executeStandaloneFetch(
+    url: String,
+    cfg: StandaloneFetchConfig,
+    maxChars: Int = 20_000
+  ): Either[String, String] =
+    try
+      val backend = HttpFaces.sttpSync(HttpFaces.sharedToolsSync)
+      val baseReq = basicRequest
+        .post(uri"${cfg.baseUrl}")
+        .header("Content-Type", "application/json")
+      val authedReq = cfg.kind match
+        case StandaloneFetchKind.AnthropicWebFetch =>
+          baseReq
+            .header("x-api-key", cfg.apiKey)
+            .header("anthropic-version", "2023-06-01")
+            .header("anthropic-beta", "web-fetch-2025-09-10")
+        case _ =>
+          baseReq.header("Authorization", s"Bearer ${cfg.apiKey}")
+      val request = authedReq
+        .body(standaloneFetchRequestBody(url, cfg.kind).noSpaces)
+        .readTimeout(StandaloneSearchConfig.FetchTimeoutMs.millis)
+        .response(asStringAlways)
+      val resp = request.send(backend)
+      if !resp.code.isSuccess then Left(classifyStandaloneError(resp.code.code, resp.body, timeout = false))
+      else
+        parseStandaloneFetchContent(resp.body) match
+          case Some(content) =>
+            val capped = if maxChars > 0 && content.length > maxChars then content.take(maxChars) else content
+            Right(s"Fetch source: fetch-api:${cfg.provider} (standalone fetch API)\n\n$capped")
+          case None => Left(s"standalone fetch API returned empty content (${cfg.provider})")
+    catch
+      case e: Exception =>
+        val raw = Option(e.getMessage).getOrElse(e.getClass.getSimpleName)
+        val isTimeout = raw.toLowerCase.contains("timed out") || raw.toLowerCase.contains("timeout")
+        Left(classifyStandaloneError(0, raw.take(120), timeout = isTimeout))
+
+  def executeProviderFetchFor(
+    url: String,
+    maxChars: Int = 20_000,
+    standalone: Option[StandaloneFetchConfig] = None,
+    health: Option[ProviderHealthPort] = None
+  ): IO[Option[String]] =
+    standalone.orElse(loadStandaloneFetchConfig()) match
+      case None => IO.pure(None)
+      case Some(cfg) =>
+        IO.blocking(executeStandaloneFetch(url, cfg, maxChars)).flatMap {
+          case Right(content) =>
+            health.traverse_(_.recordSearchSuccess()).as(Some(content))
+          case Left(err) =>
+            health.traverse_(_.recordSearchFailure(err)) *>
+              logger.warn(s"Standalone fetch failed (${cfg.provider}): $err — degrading to builtin WebFetch").as(None)
+        }
 
   private def formatStandaloneResult(providerId: String, content: String): String =
     s"Search source: search-api:$providerId (standalone search API, per-call SLA)\n\n$content"

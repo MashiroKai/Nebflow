@@ -453,6 +453,13 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
 .set-collapse-body[hidden] { display: none; }
 .set-sub { padding: 0 var(--set-row-pad-x) var(--ds-space-2); }
 
+/* 联网工具（WebSearch）：卡列表与模型服务商（.set-disclosure-body）同源取 --set-row-pad-x 边距。 */
+.ws-settings { padding-bottom: var(--ds-space-2); }
+.ws-settings .cfg-provider-list { padding: var(--ds-space-2) var(--set-row-pad-x) 0; }
+.ws-settings .cfg-provider-list .cfg-card:last-child { margin-bottom: 0; }
+.ws-settings .cfg-provider-list > .set-row-hint { padding-inline: 0; }
+.ws-settings #web-search-action-status:empty { display: none; }
+
 /* ── 模型设置节（模型设置页 switch 批 2026-11-21 作者令）────────────────────
    修前 = 两段式按钮（.mp-modes / .mp-mode-btn：「全部跟随主会话 / 分开配置」，
    形态借用 /model 面板头的那一对）。修后 = 顶部**一个开关** + 一行当前态文字：

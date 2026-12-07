@@ -305,17 +305,71 @@ object McpServerConfig:
  * `enabled=false` or a missing/empty apiKey skips Tier 2a entirely (graceful
  * degrade, existing users need zero migration).
  */
+case class SearchProviderEntry(
+  `type`: String = "",
+  apiKey: String = "",
+  baseUrl: Option[String] = None
+)
+
+object SearchProviderEntry:
+  given Decoder[SearchProviderEntry] = Decoder.instance { c =>
+    for
+      tpe <- c.getOrElse[String]("type")("")
+      apiKey <- c.getOrElse[String]("apiKey")("")
+      baseUrl <- c.get[Option[String]]("baseUrl")
+    yield SearchProviderEntry(`type` = tpe, apiKey = apiKey, baseUrl = baseUrl)
+  }
+  given io.circe.Encoder[SearchProviderEntry] = deriveEncoder[SearchProviderEntry]
+
 case class SearchConfig(
-  provider: String,
-  apiKey: String,
+  provider: String = "",
+  apiKey: String = "",
   engine: Option[String] = None,
   model: Option[String] = None,
   baseUrl: Option[String] = None,
-  enabled: Option[Boolean] = None
+  enabled: Option[Boolean] = None,
+  keyRef: Option[String] = None,
+  fetchProvider: Option[String] = None,
+  fetchBaseUrl: Option[String] = None,
+  fetchKeyRef: Option[String] = None,
+  fetchApiKey: Option[String] = None,
+  activeProvider: Option[String] = None,
+  providers: Option[Map[String, SearchProviderEntry]] = None
 )
 
 object SearchConfig:
-  given Decoder[SearchConfig] = deriveDecoder[SearchConfig]
+  given Decoder[SearchConfig] = Decoder.instance { c =>
+    for
+      provider <- c.getOrElse[String]("provider")("")
+      apiKey <- c.getOrElse[String]("apiKey")("")
+      engine <- c.get[Option[String]]("engine")
+      model <- c.get[Option[String]]("model")
+      baseUrl <- c.get[Option[String]]("baseUrl")
+      enabled <- c.get[Option[Boolean]]("enabled")
+      keyRef <- c.get[Option[String]]("keyRef")
+      fetchProvider <- c.get[Option[String]]("fetchProvider")
+      fetchBaseUrl <- c.get[Option[String]]("fetchBaseUrl")
+      fetchKeyRef <- c.get[Option[String]]("fetchKeyRef")
+      fetchApiKey <- c.get[Option[String]]("fetchApiKey")
+      activeProvider <- c.get[Option[String]]("activeProvider")
+      providers <- c.get[Option[Map[String, SearchProviderEntry]]]("providers")
+    yield SearchConfig(
+      provider = provider,
+      apiKey = apiKey,
+      engine = engine,
+      model = model,
+      baseUrl = baseUrl,
+      enabled = enabled,
+      keyRef = keyRef,
+      fetchProvider = fetchProvider,
+      fetchBaseUrl = fetchBaseUrl,
+      fetchKeyRef = fetchKeyRef,
+      fetchApiKey = fetchApiKey,
+      activeProvider = activeProvider,
+      providers = providers
+    )
+  }
+  given io.circe.Encoder[SearchConfig] = deriveEncoder[SearchConfig]
 
 /**
  * Embedding 检索面配置节（task-rag 批 #1227 / §Batch 7）：顶层 `embedding` 块，

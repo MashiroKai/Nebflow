@@ -315,4 +315,326 @@ class StandaloneSearchSpec extends CatsEffectSuite:
       case other => fail(s"expected Down, got: $other")
   }
 
+  // ── 2026-12-07: DeepSeek Search / Fetch, dual-leg & fallback ────────
+
+  private val mockDeepSeekResult =
+    """{"results":[{"title":"DeepSeek API Docs","url":"https://api-docs.deepseek.com","snippet":"Official API reference"}]}"""
+
+  private val mockDeepSeekFetchResult =
+    """{"markdown":"# Example Page\n\nFetched cleanly via DeepSeek Fetch."}"""
+
+  test("DeepSeek Search: standaloneConfigFrom & resolveDeepSeekEndpoint normalize base URL") {
+    val cfg = SearchProviderResolver.standaloneConfigFrom(
+      SearchConfig(
+        provider = "deepseek",
+        apiKey = "ds-test",
+        baseUrl = Some("https://api.deepseek.com"),
+        enabled = Some(true)
+      )
+    )
+    assertEquals(
+      cfg,
+      Some(
+        StandaloneSearchConfig(
+          "deepseek",
+          "ds-test",
+          "https://api.deepseek.com/v1/tools/search",
+          "deepseek_search",
+          StandaloneSearchKind.DeepSeekWebSearch
+        )
+      )
+    )
+  }
+
+  test("DeepSeek Search: executeProviderSearchFor sends POST /v1/tools/search and formats provenance") {
+    val reqBodies = new java.util.concurrent.CopyOnWriteArrayList[String]()
+    mockServer(200, mockDeepSeekResult, reqBodies).bracket { case (port, _) =>
+      val cfg = StandaloneSearchConfig(
+        "deepseek",
+        "ds-test",
+        s"http://127.0.0.1:$port/v1/tools/search",
+        "deepseek_search",
+        StandaloneSearchKind.DeepSeekWebSearch
+      )
+      SearchProviderResolver
+        .executeProviderSearchFor("deepseek api", None, "s", "a", deepseekModel, standalone = Some(cfg))
+        .map { res =>
+          assert(res.isDefined, "DeepSeek Search must return formatted results")
+          assert(res.get.contains("Search source: search-api:deepseek"), res.get)
+          assert(res.get.contains("https://api-docs.deepseek.com"), res.get)
+          assertEquals(reqBodies.size(), 1)
+          assert(reqBodies.get(0).contains("\"query\":\"deepseek api\""), reqBodies.get(0))
+        }
+    } { case (_, server) => IO.blocking(server.stop(0)) }
+  }
+
+  test("DeepSeek Fetch: standaloneFetchConfigFrom & executeProviderFetchFor work and degrade on failure") {
+    val fetchCfg = SearchProviderResolver.standaloneFetchConfigFrom(
+      SearchConfig(
+        provider = "deepseek",
+        apiKey = "ds-key",
+        fetchProvider = Some("deepseek"),
+        fetchBaseUrl = Some("http://127.0.0.1:9000"),
+        enabled = Some(true)
+      )
+    )
+    assertEquals(
+      fetchCfg,
+      Some(StandaloneFetchConfig("deepseek", "ds-key", "http://127.0.0.1:9000/v1/tools/fetch"))
+    )
+
+    val disabledFetch = SearchProviderResolver.standaloneFetchConfigFrom(
+      SearchConfig(
+        provider = "deepseek",
+        apiKey = "ds-key",
+        fetchProvider = Some("deepseek"),
+        enabled = Some(false)
+      )
+    )
+    assertEquals(disabledFetch, None)
+
+    val reqBodies = new java.util.concurrent.CopyOnWriteArrayList[String]()
+    mockServer(200, mockDeepSeekFetchResult, reqBodies).bracket { case (port, _) =>
+      val cfg = StandaloneFetchConfig("deepseek", "ds-key", s"http://127.0.0.1:$port/v1/tools/fetch")
+      SearchProviderResolver.executeProviderFetchFor("https://example.com", standalone = Some(cfg)).map { res =>
+        assert(res.isDefined)
+        assert(res.get.contains("Fetch source: fetch-api:deepseek"), res.get)
+        assert(res.get.contains("Fetched cleanly via DeepSeek Fetch."), res.get)
+      }
+    } { case (_, server) => IO.blocking(server.stop(0)) }
+
+    mockServer(500, "fetch error", reqBodies).bracket { case (port, _) =>
+      val cfg = StandaloneFetchConfig("deepseek", "ds-key", s"http://127.0.0.1:$port/v1/tools/fetch")
+      val monitor = ProviderHealthMonitor(null)
+      SearchProviderResolver
+        .executeProviderFetchFor("https://example.com", standalone = Some(cfg), health = Some(monitor))
+        .flatMap { res =>
+          monitor.getSearchHealth.map { h =>
+            assertEquals(res, None, "failed external fetch must return None to fall back to builtin WebFetch")
+            assert(h.isInstanceOf[SearchApiHealth.Down], s"expected Down, got $h")
+          }
+        }
+    } { case (_, server) => IO.blocking(server.stop(0)) }
+  }
+
+  test("HealthMonitor.syncSearchConfig reflects configured vs unconfigured state") {
+    val monitor = ProviderHealthMonitor(null)
+    for
+      _ <- monitor.syncSearchConfig(configured = true)
+      up <- monitor.getSearchHealth
+      _ <- monitor.syncSearchConfig(configured = false)
+      unconf <- monitor.getSearchHealth
+    yield
+      assertEquals(up, SearchApiHealth.Up)
+      assertEquals(unconf, SearchApiHealth.Unconfigured)
+  }
+
+  test("ConfigService.validateSearchSection accepts plain apiKey and providers map") {
+    val plainOk = nebflow.service.ConfigService.validateSearchSection(
+      Json.obj(
+        "activeProvider" -> "zhipu".asJson,
+        "providers" -> Json.obj(
+          "zhipu" -> Json.obj("type" -> "zhipu".asJson, "apiKey" -> "sk-plain-zhipu".asJson),
+          "deepseek" -> Json.obj("type" -> "deepseek".asJson, "apiKey" -> "sk-plain-ds".asJson, "baseUrl" -> "https://api.deepseek.com".asJson)
+        )
+      )
+    )
+    assertEquals(plainOk, Right(()))
+
+    val badType = nebflow.service.ConfigService.validateSearchSection(
+      Json.obj(
+        "activeProvider" -> "unknown".asJson,
+        "providers" -> Json.obj(
+          "unknown" -> Json.obj("type" -> "bing".asJson, "apiKey" -> "sk".asJson)
+        )
+      )
+    )
+    assert(badType.isLeft, s"expected unsupported type error, got $badType")
+  }
+
+  test("providers map: selecting deepseek auto-enables Search + Fetch; builtin falls back to None") {
+    val dsCfg = SearchConfig(
+      activeProvider = Some("my-ds"),
+      providers = Some(Map(
+        "my-ds" -> SearchProviderEntry(`type` = "deepseek", apiKey = "ds-k", baseUrl = Some("https://api.deepseek.com")),
+        "my-zp" -> SearchProviderEntry(`type` = "zhipu", apiKey = "zp-k")
+      ))
+    )
+    val s1 = SearchProviderResolver.standaloneConfigFrom(dsCfg)
+    val f1 = SearchProviderResolver.standaloneFetchConfigFrom(dsCfg)
+    assertEquals(s1.map(_.baseUrl), Some("https://api.deepseek.com/v1/tools/search"))
+    assertEquals(f1.map(_.baseUrl), Some("https://api.deepseek.com/v1/tools/fetch"))
+
+    val zpCfg = dsCfg.copy(activeProvider = Some("my-zp"))
+    val s2 = SearchProviderResolver.standaloneConfigFrom(zpCfg)
+    val f2 = SearchProviderResolver.standaloneFetchConfigFrom(zpCfg)
+    assertEquals(s2.map(_.provider), Some("zhipu"))
+    assertEquals(f2.map(_.baseUrl), Some(StandaloneSearchConfig.DefaultZhipuReaderBaseUrl))
+    assertEquals(f2.map(_.kind), Some(StandaloneFetchKind.ZhipuReader))
+
+    val builtinCfg = dsCfg.copy(activeProvider = Some("builtin"))
+    assertEquals(SearchProviderResolver.standaloneConfigFrom(builtinCfg), None)
+    assertEquals(SearchProviderResolver.standaloneFetchConfigFrom(builtinCfg), None)
+  }
+
+  test("Zhipu Reader Fetch: request body, reader_result parsing, execution & failure fallback") {
+    val reqBody = SearchProviderResolver.standaloneFetchRequestBody("https://example.com", StandaloneFetchKind.ZhipuReader).noSpaces
+    assert(reqBody.contains("\"url\":\"https://example.com\""), reqBody)
+    assert(reqBody.contains("\"return_format\":\"markdown\""), reqBody)
+    assert(reqBody.contains("\"retain_images\":false"), reqBody)
+
+    val readerJson = """{"id":"r1","reader_result":{"title":"Example Title","content":"Hello Zhipu Reader","url":"https://example.com"}}"""
+    val parsed = SearchProviderResolver.parseStandaloneFetchContent(readerJson)
+    assertEquals(parsed, Some("# Example Title\n\nHello Zhipu Reader"))
+
+    val reqBodies = new java.util.concurrent.CopyOnWriteArrayList[String]()
+    mockServer(200, readerJson, reqBodies).bracket { case (port, _) =>
+      val cfg = StandaloneFetchConfig("zhipu", "zp-key", s"http://127.0.0.1:$port/api/paas/v4/reader", StandaloneFetchKind.ZhipuReader)
+      SearchProviderResolver.executeProviderFetchFor("https://example.com", standalone = Some(cfg)).map { res =>
+        assert(res.isDefined)
+        assert(res.get.contains("Fetch source: fetch-api:zhipu"), res.get)
+        assert(res.get.contains("Hello Zhipu Reader"), res.get)
+        assert(reqBodies.get(0).contains("return_format"), reqBodies.get(0))
+      }
+    } { case (_, server) => IO.blocking(server.stop(0)) }
+  }
+
+  test("Kimi Search & Fetch: routing, request body, response parsing & execution") {
+    val cfg = SearchConfig(
+      activeProvider = Some("my-kimi"),
+      providers = Some(Map("my-kimi" -> SearchProviderEntry(`type` = "kimi", apiKey = "kimi-k")))
+    )
+    val s = SearchProviderResolver.standaloneConfigFrom(cfg)
+    val f = SearchProviderResolver.standaloneFetchConfigFrom(cfg)
+    assertEquals(s.map(_.baseUrl), Some(StandaloneSearchConfig.DefaultKimiSearchBaseUrl))
+    assertEquals(s.map(_.kind), Some(StandaloneSearchKind.KimiWebSearch))
+    assertEquals(f.map(_.baseUrl), Some(StandaloneSearchConfig.DefaultKimiFetchBaseUrl))
+    assertEquals(f.map(_.kind), Some(StandaloneFetchKind.KimiFetch))
+
+    val body = SearchProviderResolver.standaloneRequestBody("moonshot", "kimi_search", StandaloneSearchKind.KimiWebSearch).noSpaces
+    assert(body.contains("\"text_query\":\"moonshot\""), body)
+    assert(body.contains("\"limit\":8"), body)
+
+    val kimiSearchResp = """{"search_results":[{"title":"Kimi Docs","url":"https://platform.moonshot.cn","snippet":"Official docs"}]}"""
+    val reqBodies = new java.util.concurrent.CopyOnWriteArrayList[String]()
+    mockServer(200, kimiSearchResp, reqBodies).bracket { case (port, _) =>
+      val sc = StandaloneSearchConfig("kimi", "kimi-k", s"http://127.0.0.1:$port/v1/tools/search", "kimi_search", StandaloneSearchKind.KimiWebSearch)
+      SearchProviderResolver.executeProviderSearchFor("moonshot", None, "s", "a", None, standalone = Some(sc)).map { res =>
+        assert(res.isDefined)
+        assert(res.get.contains("Search source: search-api:kimi"), res.get)
+        assert(res.get.contains("https://platform.moonshot.cn"), res.get)
+      }
+    } { case (_, server) => IO.blocking(server.stop(0)) }
+  }
+
+  test("OpenAI Responses Search: routing, request body, url_citation parsing & fetch fallback to None") {
+    val cfg = SearchConfig(
+      activeProvider = Some("my-oai"),
+      providers = Some(Map("my-oai" -> SearchProviderEntry(`type` = "openai", apiKey = "sk-oai")))
+    )
+    val s = SearchProviderResolver.standaloneConfigFrom(cfg)
+    val f = SearchProviderResolver.standaloneFetchConfigFrom(cfg)
+    assertEquals(s.map(_.baseUrl), Some(StandaloneSearchConfig.DefaultOpenAiResponsesBaseUrl))
+    assertEquals(s.map(_.kind), Some(StandaloneSearchKind.OpenAiResponsesWebSearch))
+    assertEquals(f, None) // OpenAI has no standalone fetch API -> builtin WebFetch fallback
+
+    val reqBody = SearchProviderResolver.standaloneRequestBody("openai news", "search_std", StandaloneSearchKind.OpenAiResponsesWebSearch).noSpaces
+    assert(reqBody.contains("\"type\":\"web_search\""), reqBody)
+    assert(reqBody.contains("\"input\":\"openai news\""), reqBody)
+
+    val oaiResp =
+      """{"output":[{"type":"message","content":[{"type":"output_text","text":"OpenAI released updates.","annotations":[{"type":"url_citation","url":"https://openai.com/news","title":"OpenAI News"}]}]}]}"""
+    val reqBodies = new java.util.concurrent.CopyOnWriteArrayList[String]()
+    mockServer(200, oaiResp, reqBodies).bracket { case (port, _) =>
+      val sc = StandaloneSearchConfig("openai", "sk-oai", s"http://127.0.0.1:$port/v1/responses", "gpt-4o-mini", StandaloneSearchKind.OpenAiResponsesWebSearch)
+      SearchProviderResolver.executeProviderSearchFor("openai news", None, "s", "a", None, standalone = Some(sc)).map { res =>
+        assert(res.isDefined)
+        assert(res.get.contains("Search source: search-api:openai"), res.get)
+        assert(res.get.contains("https://openai.com/news"), res.get)
+      }
+    } { case (_, server) => IO.blocking(server.stop(0)) }
+  }
+
+  test("Claude (Anthropic) Search & Fetch: routing, request bodies, parsing & execution") {
+    val cfg = SearchConfig(
+      activeProvider = Some("claude"),
+      providers = Some(Map("claude" -> SearchProviderEntry(`type` = "anthropic", apiKey = "sk-ant")))
+    )
+    val s = SearchProviderResolver.standaloneConfigFrom(cfg)
+    val f = SearchProviderResolver.standaloneFetchConfigFrom(cfg)
+    assertEquals(s.map(_.baseUrl), Some(StandaloneSearchConfig.DefaultAnthropicMessagesBaseUrl))
+    assertEquals(s.map(_.kind), Some(StandaloneSearchKind.AnthropicWebSearch))
+    assertEquals(f.map(_.baseUrl), Some(StandaloneSearchConfig.DefaultAnthropicMessagesBaseUrl))
+    assertEquals(f.map(_.kind), Some(StandaloneFetchKind.AnthropicWebFetch))
+
+    val sReq = SearchProviderResolver.standaloneRequestBody("claude api", "search_std", StandaloneSearchKind.AnthropicWebSearch).noSpaces
+    assert(sReq.contains("web_search_20250305"), sReq)
+    val fReq = SearchProviderResolver.standaloneFetchRequestBody("https://anthropic.com", StandaloneFetchKind.AnthropicWebFetch).noSpaces
+    assert(fReq.contains("web_fetch_20250910"), fReq)
+
+    val antSearchResp =
+      """{"content":[{"type":"web_search_tool_result","content":[{"type":"web_search_result","url":"https://docs.anthropic.com","title":"Anthropic Docs","page_age":"2026-12-01"}]}]}"""
+    val antFetchResp =
+      """{"content":[{"type":"web_fetch_tool_result","content":{"type":"web_fetch_result","url":"https://anthropic.com","content":{"type":"document","source":{"type":"text","media_type":"text/plain","data":"Fetched via Anthropic"}}}}]}"""
+
+    val reqBodies = new java.util.concurrent.CopyOnWriteArrayList[String]()
+    mockServer(200, antSearchResp, reqBodies).bracket { case (port, _) =>
+      val sc = StandaloneSearchConfig("anthropic", "sk-ant", s"http://127.0.0.1:$port/v1/messages", "claude-sonnet-4-20250514", StandaloneSearchKind.AnthropicWebSearch)
+      SearchProviderResolver.executeProviderSearchFor("claude api", None, "s", "a", None, standalone = Some(sc)).map { res =>
+        assert(res.isDefined)
+        assert(res.get.contains("Search source: search-api:anthropic"), res.get)
+        assert(res.get.contains("https://docs.anthropic.com"), res.get)
+      }
+    } { case (_, server) => IO.blocking(server.stop(0)) }
+
+    mockServer(200, antFetchResp, reqBodies).bracket { case (port, _) =>
+      val fc = StandaloneFetchConfig("anthropic", "sk-ant", s"http://127.0.0.1:$port/v1/messages", StandaloneFetchKind.AnthropicWebFetch)
+      SearchProviderResolver.executeProviderFetchFor("https://anthropic.com", standalone = Some(fc)).map { res =>
+        assert(res.isDefined)
+        assert(res.get.contains("Fetch source: fetch-api:anthropic"), res.get)
+        assert(res.get.contains("Fetched via Anthropic"), res.get)
+      }
+    } { case (_, server) => IO.blocking(server.stop(0)) }
+  }
+
+  test("MiniMax Search: routing, organic parsing & fetch fallback to None") {
+    val cfg = SearchConfig(
+      activeProvider = Some("minimax"),
+      providers = Some(Map("minimax" -> SearchProviderEntry(`type` = "minimax", apiKey = "sk-cp-mm")))
+    )
+    val s = SearchProviderResolver.standaloneConfigFrom(cfg)
+    val f = SearchProviderResolver.standaloneFetchConfigFrom(cfg)
+    assertEquals(s.map(_.baseUrl), Some(StandaloneSearchConfig.DefaultMiniMaxSearchBaseUrl))
+    assertEquals(s.map(_.kind), Some(StandaloneSearchKind.MiniMaxWebSearch))
+    assertEquals(f, None) // MiniMax has no standalone fetch API -> builtin WebFetch fallback
+
+    val mmResp = """{"organic":[{"title":"MiniMax Docs","link":"https://platform.minimaxi.com","snippet":"MiniMax API"}]}"""
+    val reqBodies = new java.util.concurrent.CopyOnWriteArrayList[String]()
+    mockServer(200, mmResp, reqBodies).bracket { case (port, _) =>
+      val sc = StandaloneSearchConfig("minimax", "sk-cp-mm", s"http://127.0.0.1:$port/v1/coding_plan/search", "minimax_search", StandaloneSearchKind.MiniMaxWebSearch)
+      SearchProviderResolver.executeProviderSearchFor("minimax", None, "s", "a", None, standalone = Some(sc)).map { res =>
+        assert(res.isDefined)
+        assert(res.get.contains("Search source: search-api:minimax"), res.get)
+        assert(res.get.contains("https://platform.minimaxi.com"), res.get)
+      }
+    } { case (_, server) => IO.blocking(server.stop(0)) }
+  }
+
+  test("ConfigService.validateSearchSection accepts all 6 vendors without baseUrl") {
+    val ok = nebflow.service.ConfigService.validateSearchSection(
+      Json.obj(
+        "activeProvider" -> "kimi".asJson,
+        "providers" -> Json.obj(
+          "zhipu" -> Json.obj("type" -> "zhipu".asJson, "apiKey" -> "k1".asJson),
+          "deepseek" -> Json.obj("type" -> "deepseek".asJson, "apiKey" -> "k2".asJson),
+          "kimi" -> Json.obj("type" -> "kimi".asJson, "apiKey" -> "k3".asJson),
+          "openai" -> Json.obj("type" -> "openai".asJson, "apiKey" -> "k4".asJson),
+          "anthropic" -> Json.obj("type" -> "anthropic".asJson, "apiKey" -> "k5".asJson),
+          "minimax" -> Json.obj("type" -> "minimax".asJson, "apiKey" -> "k6".asJson)
+        )
+      )
+    )
+    assertEquals(ok, Right(()))
+  }
+
 end StandaloneSearchSpec
