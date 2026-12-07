@@ -67,7 +67,6 @@ private[gateway] object WsSessionChatHandlers:
   private[gateway] val MaxHistorySingleMessageBytes: Int = 1024 * 1024
   private[gateway] val MaxHistoryPageFrameBytes: Int = 3 * 1024 * 1024
 
-  private val HeavyDiffFields = Set("diff", "patch", "content", "before", "after", "hunks")
   private val TruncatableTextFields = List("output", "text", "thinking", "content", "result", "error")
   private val WsTruncateSuffix = "\n… [truncated for WebSocket frame size]"
 
@@ -75,27 +74,16 @@ private[gateway] object WsSessionChatHandlers:
     j.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
 
   private def compactFileChangesJson(fc: Json, maxBytes: Int): Json =
-    fc.asObject match
-      case None => fc
-      case Some(obj) =>
-        val strippedFiles = obj("files").flatMap(_.asArray).map { arr =>
-          Json.fromValues(arr.map { item =>
-            item.asObject match
-              case Some(fObj) =>
-                val cleaned = HeavyDiffFields.foldLeft(fObj)(_ remove _)
-                Json.fromJsonObject(cleaned.add("diffTruncated", Json.True))
-              case None => item
-          })
-        }
-        val compactedObj = strippedFiles
-          .map(fs => obj.add("files", fs).add("truncated", Json.True))
-          .getOrElse(obj.add("truncated", Json.True))
-        val candidate = Json.fromJsonObject(compactedObj)
-        if jsonUtf8Bytes(candidate) <= maxBytes then candidate
-        else
+    val lightweight = FileChangesProjection.toLightweightSummary(fc)
+    if jsonUtf8Bytes(lightweight) <= maxBytes then lightweight
+    else
+      lightweight.asObject match
+        case None => lightweight
+        case Some(obj) =>
           val fileCount = obj("files").flatMap(_.asArray).map(_.size).getOrElse(0)
           Json.obj(
             "truncated" -> Json.True,
+            "diffOmitted" -> Json.True,
             "fileCount" -> fileCount.asJson
           )
 
@@ -114,14 +102,20 @@ private[gateway] object WsSessionChatHandlers:
     j: Json,
     maxBytes: Int = MaxHistorySingleMessageBytes
   ): Json =
-    if jsonUtf8Bytes(j) <= maxBytes then j
+    // Always strip heavy diff payloads from fileChanges on WS frames (loaded on demand via HTTP GET).
+    val projected = j.asObject match
+      case Some(obj) if obj.contains("fileChanges") =>
+        val fc = obj("fileChanges").getOrElse(Json.Null)
+        Json.fromJsonObject(obj.add("fileChanges", FileChangesProjection.toLightweightSummary(fc)))
+      case _ => j
+    if jsonUtf8Bytes(projected) <= maxBytes then projected
     else
-      val afterFc = j.asObject match
+      val afterFc = projected.asObject match
         case Some(obj) if obj.contains("fileChanges") =>
           val fc = obj("fileChanges").getOrElse(Json.Null)
           val compactedFc = compactFileChangesJson(fc, math.max(1024, maxBytes / 4))
           Json.fromJsonObject(obj.add("fileChanges", compactedFc))
-        case _ => j
+        case _ => projected
       if jsonUtf8Bytes(afterFc) <= maxBytes then afterFc
       else
         afterFc.asObject match

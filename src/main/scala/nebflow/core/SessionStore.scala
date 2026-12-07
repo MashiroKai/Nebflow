@@ -2426,7 +2426,11 @@ class SessionStore(
           var i = rawSlice.size - 1
           var stop = false
           while i >= 0 && !stop do
-            val sz = rawSlice(i).asJson.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+            val projected = rawSlice(i) match
+              case u: UiMessage.User if u.fileChanges.isDefined =>
+                u.copy(fileChanges = u.fileChanges.map(nebflow.shared.FileChangesProjection.toLightweightSummary))
+              case other => other
+            val sz = projected.asJson.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
             if i == rawSlice.size - 1 || bytes + sz <= cap then
               bytes += sz
               keepFrom = i
@@ -2436,6 +2440,30 @@ class SessionStore(
           (rawSlice.drop(keepFrom), total, finalOffset, finalOffset > 0)
         case _ =>
           (rawSlice, total, rawOffset, rawHasMore)
+    }
+
+  /**
+   * Look up a full `fileChanges` payload from disk/cache `.ui.json` for on-demand
+   * diff loading (WS frames strip `diffText` by default).
+   */
+  def findFileChanges(
+    sessionId: String,
+    nodeId: Option[String] = None,
+    generatedAt: Option[Long] = None,
+    timestamp: Option[Long] = None
+  ): IO[Option[io.circe.Json]] =
+    loadHistoryMessages(sessionId).map { all =>
+      val candidates = all.reverseIterator.collect {
+        case u: UiMessage.User if u.fileChanges.isDefined => (u.timestamp, u.fileChanges.get)
+      }.toList
+      candidates
+        .find { case (ts, fc) =>
+          val tsOk = timestamp.forall(_ == ts)
+          val nodeOk = nodeId.forall(nid => fc.hcursor.get[String]("nodeId").toOption.contains(nid))
+          val genOk = generatedAt.forall(ga => fc.hcursor.get[Long]("generatedAt").toOption.contains(ga))
+          tsOk && nodeOk && genOk
+        }
+        .map(_._2)
     }
 
   /** Delete UI messages file when session is deleted. Already called from deleteSession. */

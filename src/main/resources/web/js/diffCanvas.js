@@ -23,6 +23,59 @@ import { mountDiff } from './diffView/index.js';
 /** pane → render generation; a newer selection invalidates in-flight mounts. */
 const renderGen = new WeakMap();
 
+/** On-demand fetched file diff cache (key -> file object / diffText). */
+const fetchedDiffCache = new Map();
+const MAX_DIFF_CACHE = 64;
+
+function diffCacheKey(sid, payload, file) {
+  return `${sid}|${payload?.nodeId || ''}|${payload?.generatedAt || ''}|${file?.path || ''}`;
+}
+
+async function fetchFileDiffOnDemand(payload, file, opts = {}) {
+  let sid = opts?.sessionId || payload?._sessionId || '';
+  if (!sid) {
+    try {
+      const { state } = await import('./state.js');
+      sid = state?.activeSessionId || '';
+    } catch { /* state unavailable in standalone test harness */ }
+  }
+  if (!sid || !file?.path) {
+    throw new Error('Missing sessionId or file path for on-demand diff fetch');
+  }
+  const key = diffCacheKey(sid, payload, file);
+  if (fetchedDiffCache.has(key)) {
+    return fetchedDiffCache.get(key);
+  }
+  let headers = {};
+  try {
+    const { apiHeaders } = await import('./auth.js');
+    headers = apiHeaders();
+  } catch { /* auth unavailable in standalone test harness */ }
+  const params = new URLSearchParams();
+  params.set('path', String(file.path));
+  if (payload?.nodeId) params.set('nodeId', String(payload.nodeId));
+  if (payload?.generatedAt != null) params.set('generatedAt', String(payload.generatedAt));
+  if (opts?.messageTimestamp != null) params.set('timestamp', String(opts.messageTimestamp));
+  const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}/file-changes?${params.toString()}`, {
+    credentials: 'same-origin',
+    headers,
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const data = await res.json();
+  const fullFile = data?.file || null;
+  if (!fullFile) {
+    throw new Error('File diff not found');
+  }
+  if (fetchedDiffCache.size >= MAX_DIFF_CACHE) {
+    const oldest = fetchedDiffCache.keys().next().value;
+    if (oldest !== undefined) fetchedDiffCache.delete(oldest);
+  }
+  fetchedDiffCache.set(key, fullFile);
+  return fullFile;
+}
+
 /** Basename for the canvas card title (path's last segment; '' for empty). */
 function baseName(path) {
   const p = String(path || '');
@@ -74,7 +127,7 @@ function ensureReaderShell(pane) {
  *  strip so switching stays reachable. Re-renders IN PLACE — the .fcv-view
  *  shell persists so the render-generation guard keeps canceling superseded
  *  chunked renders. */
-function renderReader(pane, payload, focus) {
+function renderReader(pane, payload, focus, opts = {}) {
   const files = Array.isArray(payload?.files) ? payload.files : [];
   const view = ensureReaderShell(pane);
   const gen = (renderGen.get(view) || 0) + 1;
@@ -112,7 +165,7 @@ function renderReader(pane, payload, focus) {
         (file?.changeType ? `<span class="nf-fc-badge nf-fc-badge-${esc(String(file.changeType))}">${esc(String(file.changeType))}</span>` : '') +
         `<span class="nf-fc-path" title="${esc(String(file?.path || ''))}">${esc(String(file?.path || '(unknown)'))}</span>` +
         `<span class="nf-fc-counts"><span class="nf-fc-added">+${Number(file?.added) || 0}</span> <span class="nf-fc-removed">−${Number(file?.removed) || 0}</span></span>`;
-      const open = () => { openFileChangesCanvas(payload, { focusIndex: i }); };
+      const open = () => { openFileChangesCanvas(payload, { ...opts, focusIndex: i }); };
       row.addEventListener('click', open);
       row.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
@@ -135,6 +188,56 @@ function renderReader(pane, payload, focus) {
     empty.setAttribute('data-cv-hint', 'empty');
     empty.textContent = 'Empty file — no content lines.';
     view.appendChild(empty);
+  } else if ((f?.diffOmitted || payload?.diffOmitted) && !f?.degradedReason) {
+    const loading = document.createElement('div');
+    loading.className = 'nf-diff-loading';
+    loading.textContent = t('panel.diffRendering');
+    view.appendChild(loading);
+    fetchFileDiffOnDemand(payload, f, opts)
+      .then((fullFile) => {
+        if (renderGen.get(view) !== gen) return;
+        loading.remove();
+        const loadedText = typeof fullFile.diffText === 'string'
+          ? fullFile.diffText
+          : (typeof fullFile.diff === 'string' ? fullFile.diff : undefined);
+        if (typeof loadedText === 'string') {
+          f.diffText = loadedText;
+          delete f.diffOmitted;
+        }
+        if (fullFile.degradedReason && !f.degradedReason) {
+          f.degradedReason = fullFile.degradedReason;
+        }
+        if (typeof f.diffText === 'string' && f.diffText.length > 0) {
+          const host = document.createElement('div');
+          host.className = 'fcv-dvhost';
+          view.appendChild(host);
+          renderDiffShared(host, f.diffText);
+        } else if (f.diffText === '') {
+          const empty = document.createElement('div');
+          empty.className = 'nf-fc-empty';
+          empty.setAttribute('data-cv-hint', 'empty');
+          empty.textContent = 'Empty file — no content lines.';
+          view.appendChild(empty);
+        } else {
+          const note = document.createElement('div');
+          note.className = 'nf-fc-empty';
+          note.setAttribute('data-cv-hint', 'empty');
+          note.textContent = f.degradedReason
+            ? `Diff not shown (${String(f.degradedReason)}).`
+            : 'Diff not available.';
+          view.appendChild(note);
+        }
+      })
+      .catch((err) => {
+        if (renderGen.get(view) !== gen) return;
+        loading.remove();
+        const fail = document.createElement('div');
+        fail.className = 'nf-fc-empty';
+        fail.setAttribute('data-cv-hint', 'empty');
+        fail.setAttribute('data-diff-mount-fail', '1');
+        fail.textContent = `Diff not available (${String((err && err.message) || err)}).`;
+        view.appendChild(fail);
+      });
   } else {
     const note = document.createElement('div');
     note.className = 'nf-fc-empty';
@@ -175,6 +278,6 @@ export function openFileChangesCanvas(payload, opts = {}) {
     if (label) label.textContent = title;
     setActiveTab(id);
   }
-  renderReader(entry.paneEl, payload, focus);
+  renderReader(entry.paneEl, payload, focus, opts);
   return entry;
 }

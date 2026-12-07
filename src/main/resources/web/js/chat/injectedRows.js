@@ -695,7 +695,13 @@ export function buildInjectedRow(text, source, timestamp, eventType, sender, sou
         if (note instanceof HTMLButtonElement) note.type = 'button';
         note.setAttribute('aria-pressed', 'false');
         note.dataset.fcBatch = String(fileChanges.nodeId || fileChanges.generatedAt || 'adhoc');
-        note.addEventListener('click', (e) => { e.stopPropagation(); toggleDiffBatch(fileChanges); });
+        note.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleDiffBatch(fileChanges, {
+            sessionId: receiverSid || activeView?.sessionId || '',
+            messageTimestamp: timestamp,
+          });
+        });
         note.addEventListener('keydown', (e) => e.stopPropagation());
       }
       const add = document.createElement('span');
