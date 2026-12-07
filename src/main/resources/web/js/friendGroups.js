@@ -35,7 +35,7 @@ import { errKind } from './friendsApi.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
 // 头像已解码节点复用池（uifix 批 2026-09-17，「群头像没有被缓存」修复）：
 // 唯一入口 = avatarRender.js（本模块只消费，不复制池/判定）。
-import { avatarImgNode, avatarNodeFor } from './avatarRender.js';
+import { avatarNodeFor, attachAvatarFallback } from './avatarRender.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 
 // ── 九项裁定常量（唯一落点）────────────────────────────────
@@ -173,12 +173,14 @@ function avatarEl(person, size) {
   // sessperf Phase B（2026-09-20）：与 `messages.js` / `contacts.js` 的第三份同族
   // 实现一并收敛到 `avatarRender.avatarNodeFor`（本地层 objectURL 优先 → 未命中
   // 回落既有解码池 + 远端 URL）。非头像兜底（首字母）判据与改前逐字相同。
+  const fallback = ((person && (person.name || person.neblinkId)) || '?').trim().charAt(0).toUpperCase();
   const node = person ? avatarNodeFor(person) : null;
   if (node) {
+    attachAvatarFallback(node, a, fallback);
     a.appendChild(node);
   } else {
     // O④：群头像 = 标题首字母占位（无自定义群头像）；成员头像同既有首字母兜底。
-    a.textContent = ((person && (person.name || person.neblinkId)) || '?').trim().charAt(0).toUpperCase();
+    a.textContent = fallback;
   }
   a.setAttribute('aria-hidden', 'true');
   return a;
@@ -207,7 +209,7 @@ const AVATAR_ROW_PATTERNS = [
 /** 格内首字母兜底（**逐格**，复用既有口径：无 avatarUrl 就取名字首字符大写）。
  *  显示名优先、其次 `userId`（会话列表行只有 userId ⇒ 退化为 userId 首字符）。 */
 function gridCellInitial(cell) {
-  const src = (cell && (cell.name || cell.userId)) || '?';
+  const src = (cell && (cell.name || cell.displayName || cell.userId)) || '?';
   return String(src).trim().charAt(0).toUpperCase() || '?';
 }
 
@@ -258,13 +260,17 @@ export function groupAvatarGrid(cells, size, total) {
       const c = el('span', isMore ? 'fm-avgrid-cell fm-avgrid-more' : 'fm-avgrid-cell');
       if (isMore) {
         c.textContent = `+${more}`;
-      } else if (cell.avatarUrl) {
-        // 🔴 uifix 批（2026-09-17）：走已解码节点复用池（`avatarRender.js`）——
-        // 九宫格每次重绘都有 6 枚 `<img>`，改前每枚都是新建未解码节点（作者令
-        // 「群头像没有被缓存」「禁每次重拉重绘」）。同 URL 的游离节点直接复用。
-        c.appendChild(avatarImgNode(cell.avatarUrl));
       } else {
-        c.textContent = gridCellInitial(cell);
+        const fallback = gridCellInitial(cell);
+        const node = cell.avatarUrl
+          ? avatarNodeFor({ userId: cell.userId, avatarUrl: cell.avatarUrl, displayName: cell.displayName || cell.name })
+          : null;
+        if (node) {
+          attachAvatarFallback(node, c, fallback);
+          c.appendChild(node);
+        } else {
+          c.textContent = fallback;
+        }
       }
       row.appendChild(c);
     }

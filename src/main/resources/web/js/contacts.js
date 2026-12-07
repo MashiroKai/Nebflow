@@ -46,7 +46,7 @@ import { bindImeGuard, isImeComposing, commitEnter } from './imeGuard.js';
 import { buildFieldShell } from './socialSearchCore.js';
 // 头像渲染单点（sessperf Phase B · 2026-09-20）：本文件此前的第二份 `avatarEl`
 // 已收敛到 `avatarRender.avatarNodeFor`（判据：两份实现必然漂移）。
-import { avatarNodeFor } from './avatarRender.js';
+import { avatarNodeFor, attachAvatarFallback } from './avatarRender.js';
 // 本地优先名册层（sessperf Phase B · 2026-09-20）：好友列表首帧来源 = 本地层
 // 快照（同步、零网络），网络腿降为增量核对 —— 唯一属主 `localStore.js`。
 import { readRoster, writeRoster, isLocalStoreEnabled } from './localStore.js';
@@ -301,11 +301,13 @@ function avatarEl(person, size) {
   // （`createElement('img') + img.src`，连会话内解码池都不走）⇒ 收敛到
   // `avatarRender.avatarNodeFor`（唯一实现：本地层 objectURL 优先 → 未命中回落
   // 远端 URL + 解码复用池）。判据面（有无头像）与改前逐字相同。
+  const fallback = ((person && (person.name || person.neblinkId)) || '?').trim().charAt(0).toUpperCase();
   const node = person ? avatarNodeFor(person) : null;
   if (node) {
+    attachAvatarFallback(node, a, fallback);
     a.appendChild(node);
   } else {
-    a.textContent = ((person && (person.name || person.neblinkId)) || '?').trim().charAt(0).toUpperCase();
+    a.textContent = fallback;
   }
   a.setAttribute('aria-hidden', 'true');
   return a;

@@ -254,8 +254,13 @@ private[gateway] object NeblinkRoutes:
             // token never leaves the store. The web client's account memory
             // persists ONLY these two display strings — never any credential.
             acctClaims = cred.flatMap(_.logto.flatMap(_.idToken)) match
-              case Some(tok) => LogtoAuthCode.decodeIdTokenClaims(tok, Seq("email", "name", "sub"))
+              case Some(tok) => LogtoAuthCode.decodeIdTokenClaims(tok, Seq("email", "name", "sub", "picture"))
               case None => Map.empty[String, String]
+            resolvedAvatarUrl = id.avatarUrl.filter(_.nonEmpty).orElse(acctClaims.get("picture").filter(_.nonEmpty))
+            _ <-
+              if loggedIn && id.avatarUrl.forall(_.isEmpty) then
+                resolvedAvatarUrl.fold(IO.unit)(pic => ms.updateDeviceInfo(avatarUrl = Some(pic)).handleError(_ => ()))
+              else IO.unit
             // Google 绑定真值（2026-11-21 作者令「要显示谷歌真值」）：服务端持 M2M 凭据
             // 读 Logto identities（见 LogtoIdentityReader）。`sub` 只在进程内用，不外露；
             // 任何失败 ⇒ None ⇒ 线上 null ⇒ 前端回退「未知」。
@@ -320,7 +325,7 @@ private[gateway] object NeblinkRoutes:
                   "platform" -> id.platform.asJson,
                   "capabilities" -> id.capabilities.asJson,
                   "userDescription" -> id.userDescription.asJson,
-                  "avatarUrl" -> id.avatarUrl.asJson,
+                  "avatarUrl" -> resolvedAvatarUrl.asJson,
                   "githubLogin" -> id.githubLogin.asJson,
                   "email" -> acctClaims.getOrElse("email", "").asJson,
                   "displayName" -> acctClaims.getOrElse("name", "").asJson,
@@ -375,8 +380,19 @@ private[gateway] object NeblinkRoutes:
       // 零往返，叠上网关 10 分钟缓存 ⇒ 真正回源最多每 10 分钟一次）。
       case req @ GET -> Root / "neblink" / "avatar" =>
         withNeblink(req) { ms =>
-          ms.identity.flatMap { id =>
-            id.avatarUrl.filter(_.nonEmpty) match
+          for
+            id <- ms.identity
+            resolvedAvatarUrl <- id.avatarUrl.filter(_.nonEmpty) match
+              case some @ Some(_) => IO.pure(some)
+              case None =>
+                DeviceCredential.loadDiagnosed.map { res =>
+                  res.getOrElse(None)
+                    .flatMap(_.logto)
+                    .flatMap(_.idToken)
+                    .flatMap(LogtoAuthCode.decodeIdTokenPicture)
+                    .filter(_.nonEmpty)
+                }
+            resp <- resolvedAvatarUrl match
               case None => NotFound(Json.obj("error" -> "no avatar".asJson))
               case Some(url) =>
                 val avatarCache = AvatarByteCache.shared
@@ -416,7 +432,7 @@ private[gateway] object NeblinkRoutes:
                         case Left(err) => BadGateway(Json.obj("error" -> err.asJson))
                       }
                 }
-          }
+          yield resp
         }
 
       // 对端头像同源只读路由（sessperf Phase B 前置项 · 作者 2026-09-20 18:55 令 B）。

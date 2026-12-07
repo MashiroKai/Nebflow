@@ -12,6 +12,7 @@ import nebflow.core.tools.FileLockManager
 import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
 import nebflow.neblink.core.{NeblinkService, *}
+import nebflow.neblink.identity.*
 import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig, ThinkingConfig}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -91,7 +92,7 @@ class AvatarProxyRouteSpec extends CatsEffectSuite:
       healthMonitor = null,
       actorSystem = null,
       voiceMutedRef = cats.effect.Ref.unsafe[IO, Boolean](false),
-      friendService = null
+      friendService = None
     )
 
   private def mkRoutes(ms: Option[NeblinkService]): RestApiRoutes =
@@ -179,6 +180,72 @@ class AvatarProxyRouteSpec extends CatsEffectSuite:
           .map(body => assert(body.hcursor.downField("error").as[String].exists(_.contains("upstream HTTP 500"))))
       }
     }.guarantee(IO.blocking(origin.stop(0)))
+  }
+
+  private def jwtWithPicture(pictureUrl: String): String =
+    val header = java.util.Base64.getUrlEncoder.withoutPadding.encodeToString("""{"alg":"none"}""".getBytes("UTF-8"))
+    val payload = java.util.Base64.getUrlEncoder.withoutPadding.encodeToString(
+      s"""{"sub":"u-1","name":"Kai","picture":"$pictureUrl"}""".getBytes("UTF-8")
+    )
+    s"$header.$payload.sig"
+
+  test("idToken picture claim backfills /neblink/avatar when identity.avatarUrl is empty") {
+    val (origin, base) = startMockOrigin
+    val picUrl = s"$base/a.jpg"
+    Dispatcher
+      .parallel[IO]
+      .use { dispatcher =>
+        NeblinkService.create(8099, dispatcher).flatMap { ms =>
+          for
+            _ <- DeviceCredential.save(
+              DeviceCredential(
+                "https://neblink.example",
+                "n1",
+                "d1",
+                "dev-tok",
+                logto = Some(LogtoRefresh("rt-1", 1L, Some(jwtWithPicture(picUrl))))
+              )
+            )
+            routes = mkRoutes(Some(ms))
+            opt <- routes.routes(avatarReq).value
+            resp = opt.getOrElse(fail("route fell through"))
+            _ = assertEquals(resp.status, Status.Ok)
+            bytes <- resp.body.compile.to(Array)
+            _ = assertEquals(bytes.toSeq, AvatarBytes.toSeq)
+          yield ()
+        }
+      }
+      .guarantee(IO.blocking(origin.stop(0)))
+  }
+
+  test("idToken picture claim backfills /neblink/status device.avatarUrl and heals identity") {
+    val picUrl = "https://link.mystand.space/avatars/u-1.png"
+    Dispatcher.parallel[IO].use { dispatcher =>
+      NeblinkService.create(8099, dispatcher).flatMap { ms =>
+        for
+          _ <- ms.updateConfig(_.copy(enabled = true))
+          _ <- DeviceCredential.save(
+            DeviceCredential(
+              "https://neblink.example",
+              "n1",
+              "d1",
+              "dev-tok",
+              logto = Some(LogtoRefresh("rt-1", 1L, Some(jwtWithPicture(picUrl))))
+            )
+          )
+          routes = mkRoutes(Some(ms))
+          statusReq = Request[IO](Method.GET, Uri.unsafeFromString("/neblink/status"))
+            .withHeaders(Headers("Authorization" -> s"Bearer $TestToken"))
+          opt <- routes.routes(statusReq).value
+          resp = opt.getOrElse(fail("route fell through"))
+          _ = assertEquals(resp.status, Status.Ok)
+          body <- resp.as[Json]
+          _ = assertEquals(body.hcursor.downField("device").downField("avatarUrl").as[Option[String]], Right(Some(picUrl)))
+          healed <- ms.identity
+          _ = assertEquals(healed.avatarUrl, Some(picUrl))
+        yield ()
+      }
+    }
   }
 
   override def munitIOTimeout: scala.concurrent.duration.FiniteDuration =

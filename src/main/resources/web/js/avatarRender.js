@@ -57,6 +57,7 @@ export function avatarImgNode(url) {
     const i = list.findIndex((n) => !n.isConnected);
     if (i >= 0) {
       const n = list.splice(i, 1)[0];
+      n.hidden = false;
       list.push(n); // LRU touch
       return n;
     }
@@ -71,6 +72,10 @@ export function avatarImgNode(url) {
   const img = document.createElement('img');
   img.src = url;
   img.alt = '';
+  img.onerror = () => {
+    dropUrl(url);
+    img.hidden = true;
+  };
   list.push(img);
   // 组内只留游离节点（在文档里的是活的，不能丢）。
   while (list.length > MAX_PER_URL) {
@@ -114,13 +119,38 @@ export function avatarCellsSignature(list, total, label) {
 export function avatarSrc(person) {
   const url = (person && person.avatarUrl) ? String(person.avatarUrl) : '';
   if (!url) return '';
+  const isLocalSrc = url.startsWith('/') || url.startsWith('data:') || url.startsWith('blob:');
   const userId = (person && person.userId) ? String(person.userId) : '';
-  if (!userId) return url; // 无稳定身份键 ⇒ 不猜本地层键，走现状
+  if (!userId) return isLocalSrc ? url : ''; // 无稳定身份键且为外部 URL ⇒ 禁直连撞 CSP
   const key = avatarKey(userId);
   const cached = readAvatar(key);
   if (cached) return cached;
   buildAvatarLater(key, { userId, url });
-  return url;
+  return isLocalSrc ? url : `/api/avatars/${encodeURIComponent(userId)}`;
+}
+
+/**
+ * 为头像 <img> 绑定加载失败兜底：隐藏/移除裂图节点，在容器内回落首字母/默认占位，
+ * 绝不展示浏览器 broken-image 图标。
+ * @param {HTMLImageElement} img
+ * @param {HTMLElement} host
+ * @param {string} [fallbackText]
+ * @returns {HTMLImageElement}
+ */
+export function attachAvatarFallback(img, host, fallbackText) {
+  if (!img || !host) return img;
+  const applyFallback = () => {
+    const src = img.getAttribute('src') || img.src || '';
+    if (src) dropUrl(src);
+    img.hidden = true;
+    if (img.parentNode === host) host.removeChild(img);
+    host.textContent = fallbackText || '?';
+  };
+  img.onerror = applyFallback;
+  if (img.complete && img.naturalWidth === 0) {
+    applyFallback();
+  }
+  return img;
 }
 
 /**
