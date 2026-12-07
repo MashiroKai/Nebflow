@@ -880,7 +880,11 @@ export function restoreFromStorage(opts = {}) {
             chat.appendChild(artifactRow);
           }
         }
-      } else if (m.content && typeof m.content === 'string' && /^___\w+_HTML___/.test(m.content)) {
+      } else if (m.content && typeof m.content === 'string' && (
+        /^___\w+_HTML___/.test(m.content) ||
+        m.content.startsWith('___HANDOFF_RECEIPT_JSON___') ||
+        (m.label && m.label.split('(')[0].trim() === 'HandoffToBot' && m.content.includes('"selection_required"'))
+      )) {
         const isError = m.isError;
         const icon = isError ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg>'
                              : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>';
@@ -898,7 +902,7 @@ export function restoreFromStorage(opts = {}) {
         const cardContainer = document.createElement('div');
         cardRow.appendChild(cardContainer);
         chat.appendChild(cardRow);
-        renderWithRegistry(cardContainer, m.content);
+        renderWithRegistry(cardContainer, m.content, m.label);
       } else if (m.content && typeof m.content === 'string' && /___\w+_HTML___/.test(m.content)) {
         // ── cardguard negative filter (author ruling 2026-09-17 · #687① / #695-A) ──
         // The gate above is START-anchored (`/^___\w+_HTML___/`) ⇒ it only catches the
@@ -1419,7 +1423,11 @@ function buildHistoryRow(m, i, ctx) {
             fragment.appendChild(artifactRow);
           }
         }
-      } else if (m.content && typeof m.content === 'string' && /^___\w+_HTML___/.test(m.content)) {
+      } else if (m.content && typeof m.content === 'string' && (
+        /^___\w+_HTML___/.test(m.content) ||
+        m.content.startsWith('___HANDOFF_RECEIPT_JSON___') ||
+        (m.label && m.label.split('(')[0].trim() === 'HandoffToBot' && m.content.includes('"selection_required"'))
+      )) {
         const isError = m.isError;
         const icon = isError ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg>'
                              : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>';
@@ -1437,7 +1445,7 @@ function buildHistoryRow(m, i, ctx) {
         const cardContainer = document.createElement('div');
         cardRow.appendChild(cardContainer);
         fragment.appendChild(cardRow);
-        renderWithRegistry(cardContainer, m.content);
+        renderWithRegistry(cardContainer, m.content, m.label);
       } else {
         const isError = m.isError;
         // Legacy Pop rows (pre-batch histories): rainbow filename + clickable card

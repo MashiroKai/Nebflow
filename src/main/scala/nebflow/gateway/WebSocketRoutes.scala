@@ -148,6 +148,19 @@ class WebSocketRoutes(
         case Some(svc) => svc.agentDefFor(sessionId)
         case None =>
           IO.raiseError(new RuntimeException(s"ask session $sessionId: ask services unavailable"))
+    else if nebflow.agent.BotIdentityResolver.isTempSessionMeta(metaOpt) then
+      sharedResources.agentLibrary.get(RootAgentIdentity.Name).flatMap {
+        case Some(d) =>
+          IO.pure(
+            d.copy(
+              name = nebflow.agent.BotIdentityResolver.TempSessionAgentName,
+              displayName = None,
+              skills = Nil,
+              systemPrompt = nebflow.agent.BotIdentityResolver.buildTempSessionSystemPrompt
+            )
+          )
+        case None => IO.raiseError(new RuntimeException("No default agent available"))
+      }
     else
       metaOpt.flatMap(_.agentName) match
         case Some(agentName) =>

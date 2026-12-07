@@ -93,6 +93,12 @@ class AllowedToolSetSpec extends FunSuite:
     def allowedWithDelegateSession(defn: AgentDef, delegateSession: Boolean): Set[String] =
       buildAllowedToolSet(defn, 0, delegateSession = delegateSession)
 
+    def wirePlanForTempSession(defn: AgentDef, tempSession: Boolean): List[String] =
+      buildToolPlan(defn, 0, tempSession = tempSession).wireTools.map(_.name)
+
+    def wireListForTempSession(defn: AgentDef, tempSession: Boolean): List[String] =
+      buildToolList(defn, 0, tempSession = tempSession).getOrElse(Nil).map(_.name)
+
   end CoreProbe
 
   private def mkDef(name: String, tools: List[String], mcpServers: List[String] = Nil): AgentDef =
@@ -877,4 +883,34 @@ class AllowedToolSetSpec extends FunSuite:
       !ToolRegistry.TOOL_MAP.contains("report_blocked"),
       "v1 report_blocked must stay unregistered (no dual registration)"
     )
+
+  test("tempSession = true produces exact TempSessionAllowedTools wire schemas with zero orchestration leaks"):
+    val nebula = mkDef("Nebula", Nil)
+    val tempDef = mkDef(BotIdentityResolver.TempSessionAgentName, Nil)
+    List(nebula, tempDef).foreach { defn =>
+      val planNames = CoreProbe.wirePlanForTempSession(defn, tempSession = true).toSet
+      val listNames = CoreProbe.wireListForTempSession(defn, tempSession = true).toSet
+      assertEquals(planNames, nebflow.core.ask.AskSessions.TempSessionAllowedTools)
+      assertEquals(listNames, nebflow.core.ask.AskSessions.TempSessionAllowedTools)
+      Set("Delegate", "Mail", "Project", "AgentControl", "Task", "Pop", "Schedule", "TaskList").foreach { forbidden =>
+        assert(!planNames.contains(forbidden), s"tempSession must not expose orchestration tool $forbidden")
+      }
+    }
+
+  test("tempSession prompt isolation: injects handoff guidance, excludes Mounted Projects & memory"):
+    val ctx = PromptSections.PromptContext(
+      availableTools = nebflow.core.ask.AskSessions.TempSessionAllowedTools,
+      agentName = BotIdentityResolver.TempSessionAgentName,
+      isRootAgent = false,
+      isTempSession = true,
+      mountedProjectsText = "- proj-a",
+      executorsText = "codex"
+    )
+    val rendered = PromptSections.buildConditionalBlocks(ctx)
+    assert(rendered.contains("需要我帮你转发给哪个 Bot 吗？"), "temp session prompt must include handoff inquiry guidance")
+    assert(rendered.contains("HandoffToBot"), "temp session prompt must mention HandoffToBot")
+    assert(!rendered.contains("# Mounted Projects"), "temp session prompt must not include Mounted Projects")
+    assert(!rendered.contains("Routing discipline (root agent)"), "temp session prompt must not include root routing discipline")
+    assert(!ContextRefresher.shouldInjectMemory("Nebula", headless = false, isBot = false, isTempSession = true))
+    assert(!ContextRefresher.shouldInjectMemory("temp", headless = false, isBot = false, isTempSession = true))
 end AllowedToolSetSpec

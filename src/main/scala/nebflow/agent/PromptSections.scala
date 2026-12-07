@@ -109,6 +109,8 @@ object PromptSections:
      * see it, they already carry AGENTS.md / project memory).
      */
     isRootAgent: Boolean = false,
+    /** Whether this session is a lightweight temporary session (`sessionKind = "temp"`). */
+    isTempSession: Boolean = false,
     /**
      * Pre-rendered mounted-project list body (sorted bullet lines, or the
      * "当前无挂载项目" placeholder). From AgentCore via ProjectRuntimeRegistry.
@@ -336,6 +338,15 @@ object PromptSections:
       |5. **Workspace paths are never guessed.** If a path is genuinely required, omit `workspace` and let auto-creation or the user's picker resolve it — never invent one.
       |6. **Missing information goes to the project, not to your own shell.** Put it in the dispatch text as an open item for the project to perceive (the project can see its own filesystem), or ask the user through `AskUserQuestion`.""".stripMargin
 
+  val tempSessionSection: String =
+    """## Temporary Session Scope & Bot Handoff
+      |
+      |This is a lightweight temporary session (`sessionKind = "temp"`). It has no long-term project orchestration, task-board, or cross-session memory capabilities.
+      |
+      |- Handle direct questions, quick lookups, local file reads/edits, and standalone tasks directly using the tools available in this session.
+      |- When you recognize a task that requires ongoing follow-up, multi-step project execution, or belongs to a specific project/domain, **proactively ask the user first**: 「需要我帮你转发给哪个 Bot 吗？」 (or offer to hand it off to an appropriate Bot).
+      |- Only call `HandoffToBot` after the user confirms the handoff.""".stripMargin
+
   // ============================================================
   // Dynamic section registry
   // ============================================================
@@ -363,6 +374,12 @@ object PromptSections:
       370,
       condition = ctx => ctx.isRootAgent,
       body = rootRoutingDisciplineSection
+    ),
+
+    PromptSection(
+      371,
+      condition = ctx => ctx.isTempSession && !ctx.isRootAgent,
+      body = tempSessionSection
     ),
 
     // --- report 块纪律（output 块注入链核验批 2026-10-31，作者 21:44「怎么没看到

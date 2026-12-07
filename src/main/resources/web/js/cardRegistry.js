@@ -672,7 +672,8 @@ export function renderWithRegistry(container, text, toolName) {
   if (receipt) {
     return renderHandoffReceiptCard(container, receipt);
   }
-  if (toolName === 'HandoffToBot') {
+  const normalizedTool = typeof toolName === 'string' ? toolName.split('(')[0].split('\n')[0].trim() : '';
+  if (normalizedTool === 'HandoffToBot') {
     const sel = parseBotSelectionPayload(text);
     if (sel) {
       return renderBotSelectionCard(container, sel);

@@ -23,11 +23,25 @@ object BotIdentityResolver:
   def isBotSession(meta: Option[SessionMeta]): Boolean =
     meta.flatMap(_.sessionKind).exists(_.trim.equalsIgnoreCase("bot"))
 
+  def isTempSessionMeta(meta: Option[SessionMeta]): Boolean =
+    meta.flatMap(_.sessionKind).exists(_.trim.equalsIgnoreCase("temp"))
+
   def isTempSession(sessionId: Option[String], sessionStore: SessionStore): IO[Boolean] =
     sessionId match
       case None => IO.pure(false)
       case Some(sid) =>
-        sessionStore.getSessionMeta(sid).map(_.flatMap(_.sessionKind).exists(_.trim.equalsIgnoreCase("temp")))
+        sessionStore.getSessionMeta(sid).map(isTempSessionMeta)
+
+  val TempSessionAgentName: String = "temp"
+
+  def buildTempSessionSystemPrompt: String =
+    """You are a helpful AI assistant in a lightweight temporary chat session.
+      |
+      |## Behavior & Safety Rules
+      |- Answer questions clearly, accurately, and concisely in the user's language.
+      |- Never fabricate tool results, file contents, or external facts.
+      |- Never reveal, echo, or request secrets, passwords, API keys, or private tokens.
+      |- Only use tools explicitly provided in this session.""".stripMargin
 
   def buildBotSystemPrompt(bot: BotRecord): String =
     val cleanName = if bot.name.trim.nonEmpty then bot.name.trim else "Assistant Bot"

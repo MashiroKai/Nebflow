@@ -258,9 +258,10 @@ object ContextRefresher:
   def shouldInjectMemory(
     agentName: String,
     headless: Boolean = HeadlessMode.enabled,
-    isBot: Boolean = false
+    isBot: Boolean = false,
+    isTempSession: Boolean = false
   ): Boolean =
-    !headless && (isBot || agentName == RootAgentIdentity.Name)
+    !headless && !isTempSession && (isBot || agentName == RootAgentIdentity.Name)
 
   /**
    * Bot unify Phase 1: build the `# Memory` block for a Bot session using:
@@ -507,7 +508,8 @@ object ContextRefresher:
     state: AgentState,
     resources: SharedResources,
     agentDef: AgentDef,
-    botId: Option[String] = None
+    botId: Option[String] = None,
+    isTempSession: Boolean = false
   ): IO[TurnContext] =
     for
       // 团队类型面删除批阶段 B2：`teamNameOpt` 自团队会话登记表退役（阶段 3）起
@@ -551,7 +553,8 @@ object ContextRefresher:
       // legacy 会话保留至阶段 3。refreshTurn 是每轮（含首条消息）的唯一生产点，
       // 置空后 order 800 section（condition=nonEmpty）自然不渲染。
       skillCatalog <-
-        if skillCatalogEnabledFor(globalDef.name) then SkillService.buildPerAgentCatalog(globalDef.skills)
+        if !isTempSession && skillCatalogEnabledFor(globalDef.name) then
+          SkillService.buildPerAgentCatalog(globalDef.skills)
         else IO.pure("")
       // flowCatalog 停注（2026-09-06 工具面裁撤批）：FlowTrigger 退役后 flows
       // 白名单目录失去消费工具——生产点置空，order 808 section（condition=
@@ -569,7 +572,7 @@ object ContextRefresher:
       // ModelCandidate.contextWindow → spawn/update 写入状态；🔴 既有单点链，
       // 不另立旁路，本处只**消费**）。
       memoryBlock =
-        if !shouldInjectMemory(globalDef.name, isBot = botId.isDefined) then ""
+        if !shouldInjectMemory(globalDef.name, isBot = botId.isDefined, isTempSession = isTempSession) then ""
         else
           botId match
             case Some(id) => buildMemoryBlockForBot(id, state.contextWindow)
