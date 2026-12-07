@@ -736,7 +736,7 @@ private[agent] object AgentFinishTurn:
             case _ => newMessages
           ) ++ bgAccounting.toList
           val swapBase2 = swapBase
-            .copy(execution =
+            .copy(slotModelPin = None, slotModelRunActive = false, execution =
               ExecutionContext
                 .idle(baseMessages, swapBase.execution.turnIdx)
                 .copy(
@@ -788,7 +788,9 @@ private[agent] object AgentFinishTurn:
                           )
                           .runEnd("completed", updatedState.pilogicLedger)
                       else updatedState.pilogicLedger
-                    idle(agentDef, resources, depth, parentRef, updatedState.copy(pilogicLedger = piLedgerDone))
+                    val ended = updatedState.copy(pilogicLedger = piLedgerDone, slotModelPin = None, slotModelRunActive = false)
+                    ended.sessionId.traverse_(sid => updatedState.slotModelPin.traverse_(pin => resources.sessionStore.endSlotModelRun(sid, pin.runId))) *>
+                      IO.pure(idle(agentDef, resources, depth, parentRef, ended))
                 }
             )
       yield result

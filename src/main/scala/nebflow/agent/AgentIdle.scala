@@ -174,15 +174,18 @@ private[agent] object AgentIdle:
   )(using ctx: ActorContext[AgentCommand]): Behavior[AgentCommand] =
     Behaviors.receiveMessage:
 
+      case AgentCommand.UpdateRunSlotModel(_) =>
+        IO.pure(idle(agentDef, resources, depth, parentRef, state))
+
       case AgentCommand.ContinueProtectedRun if state.sessionId.exists(resources.protectedExecutions.contains) =>
-        pipeLlmCall(agentDef, resources, depth, parentRef, state, None, DispatchCause.UserWake)
+        pipeLlmCall(agentDef, resources, depth, parentRef, state.copy(slotModelPin = None, slotModelRunActive = false), None, DispatchCause.UserWake)
 
       case AgentCommand.ContinueProtectedRun =>
         IO.pure(idle(agentDef, resources, depth, parentRef, state))
 
       case AgentCommand.ResumeFromBoundary(replyTo) =>
         if state.messages.nonEmpty then
-          pipeLlmCall(agentDef, resources, depth, parentRef, state, replyTo, DispatchCause.UserWake)
+          pipeLlmCall(agentDef, resources, depth, parentRef, state.copy(slotModelPin = None, slotModelRunActive = false), replyTo, DispatchCause.UserWake)
         else IO.pure(idle(agentDef, resources, depth, parentRef, state))
 
       case msg: AgentCommand.UserInput if state.sessionId.exists(resources.protectedExecutions.contains) =>
@@ -197,7 +200,7 @@ private[agent] object AgentIdle:
               resources,
               depth,
               parentRef,
-              state.withMessages(state.messages :+ message),
+              state.copy(slotModelPin = None, slotModelRunActive = false).withMessages(state.messages :+ message),
               msg.replyTo
             )
           case Right(_) =>
@@ -215,7 +218,7 @@ private[agent] object AgentIdle:
             val content =
               msg.blocks.filter(_.nonEmpty).fold[Either[String, List[ContentBlock]]](Left(msg.text))(Right(_))
             val message = Message(MessageRole.User, content, source = msg.source, messageId = Some(receipt.identity))
-            pipeLlmCall(agentDef, resources, depth, parentRef, state.withMessages(state.messages :+ message), None)
+            pipeLlmCall(agentDef, resources, depth, parentRef, state.copy(slotModelPin = None, slotModelRunActive = false).withMessages(state.messages :+ message), None)
           case Right(_) => IO.pure(idle(agentDef, resources, depth, parentRef, state))
           case Left(reason) =>
             logger.warn(s"Protected immediate input admission failed: $reason") *>
@@ -419,6 +422,7 @@ private[agent] object AgentIdle:
                   depth,
                   parentRef,
                   flushBase
+                    .copy(slotModelPin = None, slotModelRunActive = false)
                     .withMessages(newMessages)
                     .withEmptyResponseRetries(0)
                     .withMailUsedThisTurn(false)
@@ -443,7 +447,7 @@ private[agent] object AgentIdle:
           .withAskMode(Some(question))
           .withStatus(AgentStatus.Processing)
           .withNextLoopTurn
-        pipeLlmCall(agentDef, resources, depth, parentRef, askState, None, DispatchCause.UserWake)
+        pipeLlmCall(agentDef, resources, depth, parentRef, askState.copy(slotModelPin = None, slotModelRunActive = false), None, DispatchCause.UserWake)
 
       case AgentCommand.SkillActivate(skillName, input, skillSessionId, skillContent, skillBaseDir) =>
         logAgentEvent(
@@ -456,6 +460,7 @@ private[agent] object AgentIdle:
         )
         val combinedText = s"<skill name=\"$skillName\">\n$skillContent\n</skill>\n\n$input"
         val processingState = state
+          .copy(slotModelPin = None, slotModelRunActive = false)
           .withMessages(
             state.messages :+ Message(MessageRole.User, Left(combinedText), source = Some("skill"))
           )
@@ -475,7 +480,7 @@ private[agent] object AgentIdle:
             None,
             sessionProject = state.projectName
           )
-          result <- pipeLlmCall(agentDef, resources, depth, parentRef, processingState, None, DispatchCause.UserWake)
+          result <- pipeLlmCall(agentDef, resources, depth, parentRef, processingState.copy(slotModelPin = None, slotModelRunActive = false), None, DispatchCause.UserWake)
         yield result
 
       case AgentCommand.Interrupt() =>

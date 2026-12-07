@@ -59,12 +59,15 @@ export function hideModals() {
   // （取消智能体的错杀族：确认钮杀的是别的目标或已关闭的那次请求）。
   pendingConfirmCallback = null;
   pendingAltCallback = null;
+  const onDismiss = pendingConfirmDismiss;
+  pendingConfirmDismiss = null;
   state.dom.modalOverlay.classList.remove('on');
   // keyboard-first 一期：出栈即回焦（触发元素还在文档里就原样还给它；
   // 已被重渲摘掉则按 id 在新树里找，见 focusTrap.popLayer）。
   const l = modalLayer;
   modalLayer = null;
   if (l) l.release();
+  onDismiss?.();
 }
 
 /**
@@ -192,6 +195,7 @@ export function showDeleteFolderModal(folderId, folderName) {
 // --- Generic confirm dialog ---
 // Reuses #delete-box for any yes/no confirmation.
 let pendingConfirmCallback = null;
+let pendingConfirmDismiss = null;
 
 /** Optional third-action callback for #delete-alt — reset on every open
  *  (same no-residue discipline as pendingConfirmCallback). */
@@ -269,6 +273,7 @@ export function showConfirm(title, message, onConfirm, opts = {}) {
   if (deleteTitle) deleteTitle.textContent = title;
   if (deleteMsg) deleteMsg.textContent = message;
   pendingConfirmCallback = onConfirm;
+  pendingConfirmDismiss = opts.onDismiss || null;
   pendingBatchDelete = false;
   pendingFolderDelete = false;
   state.pendingDeleteId = null;
@@ -285,6 +290,7 @@ export function showConfirm(title, message, onConfirm, opts = {}) {
     altBtn.onclick = () => {
       const cb = pendingAltCallback;
       pendingAltCallback = null;
+      pendingConfirmDismiss = null;
       hideModals();
       cb?.();
     };
@@ -477,6 +483,7 @@ export function confirmDeleteSession() {
   if (pendingConfirmCallback) {
     const cb = pendingConfirmCallback;
     pendingConfirmCallback = null;
+    pendingConfirmDismiss = null;
     hideModals();
     cb();
     return;

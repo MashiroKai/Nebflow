@@ -1929,6 +1929,7 @@ private[gateway] object PresenceRoutes:
                     scheduleRestricted <- sharedResources.providerRegistry.scheduleWindowsByRef(
                       effective.preferred.toList
                     )
+                    runningCount <- sharedResources.runningSlotCount(slotName)
                     body <- Ok(
                       Json.obj(
                         "name" -> agentName.asJson,
@@ -1938,6 +1939,7 @@ private[gateway] object PresenceRoutes:
                         "resolvedFrom" -> resolvedFrom.asJson,
                         "current" -> current.asJson,
                         "settable" -> policy.isSettable(agentName).asJson,
+                        "runningCount" -> runningCount.asJson,
                         "scheduleRestricted" -> scheduleRestricted.collect {
                           case (ref, windows, active) if windows.nonEmpty =>
                             Json.obj(
@@ -1977,6 +1979,8 @@ private[gateway] object PresenceRoutes:
             )
           else
             req.as[Json].flatMap { body =>
+              val applyToRunning =
+                body.asObject.flatMap(_.apply("applyToRunning")).flatMap(_.asBoolean).getOrElse(false)
               // Accept {"model": {...}|null}; a bare {preferred, fallbacks}
               // body (no "model" key) is decoded as the chain itself.
               val parsed: Either[String, Option[nebflow.shared.AgentModelConfig]] =
@@ -2071,15 +2075,25 @@ private[gateway] object PresenceRoutes:
                                             )
                                         )
                                     }
-                              configLeg *> persistedLeg *> Ok(
-                                Json.obj(
-                                  "updated" -> true.asJson,
-                                  "mode" -> mode.asJson,
-                                  "chain" -> own.asJson,
-                                  "effectiveChain" -> effective.asJson,
-                                  "resolvedFrom" -> resolvedFrom.asJson
+                              val runPinUpdate =
+                                if applyToRunning && slotName == nebflow.core.ModelRoles.canonicalSlotName(agentName) then
+                                  sharedResources.repinRunningSlot(slotName, own)
+                                else IO.pure(0)
+                              for
+                                _ <- configLeg
+                                _ <- persistedLeg
+                                repinnedRunning <- runPinUpdate
+                                res <- Ok(
+                                  Json.obj(
+                                    "updated" -> true.asJson,
+                                    "mode" -> mode.asJson,
+                                    "chain" -> own.asJson,
+                                    "effectiveChain" -> effective.asJson,
+                                    "resolvedFrom" -> resolvedFrom.asJson,
+                                    "repinnedRunning" -> repinnedRunning.asJson
+                                  )
                                 )
-                              )
+                              yield res
                             }
                           case false =>
                             InternalServerError(Json.obj("error" -> "Failed to write agent.json".asJson))

@@ -162,6 +162,21 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
       assertEquals(d.pin, Some(pinned))
   }
 
+  test("运行 pin 保持仅新派发语义：已开始运行的会话继续使用冻结模型") {
+    val runPin = nebflow.core.SlotModelPin("Nebula", Some(AgentModelConfig(Some("b/m1"), Nil)), "run-1", 123L)
+    val (composed, hits) = ModelDecision.composeAgentModel(None, None, Some(AgentModelConfig(Some("a/m1"), Nil)), None, Some(runPin))
+    assertEquals(composed, runPin.model)
+    assert(hits.exists(_.detail.contains("slot run pin")))
+  }
+
+  test("无 pin 补录前的兼容路径仍按当前槽配置解析") {
+    val legacyPin = nebflow.core.SlotModelPin("Nebula", Some(AgentModelConfig(Some("a/m1"), Nil)), "legacy-run", 123L)
+    val ended = legacyPin.copy(running = false)
+    val (composed, hits) = ModelDecision.composeAgentModel(None, None, base, None, Some(ended))
+    assertEquals(composed, base)
+    assert(hits.exists(_.detail.contains("new run")))
+  }
+
   test("G3 钉链失效判据：组合仍按钉链物化，失效回落由上游 pinVerdict 决定（不变）") {
     val stale = ProviderConcurrency.pinAt(List("gone" -> "x"), 0)
     val (composed, _) = ModelDecision.composeAgentModel(None, None, base, Some(stale))

@@ -38,6 +38,7 @@ import { rootNameParams } from './rootName.js';
 import { mountModelRulesSection } from './sidebar/modelRulesPanel.js';
 import { createToggle } from './toggle.js';
 import { createSegmentedRow, createSegmentedButton } from './sidebar/providerPanel.js';
+import { showConfirm, canShowConfirm, disarmConfirm } from './modal.js';
 
 // ── Shared helpers (model refs + chain display) ────────────
 
@@ -306,7 +307,7 @@ async function putChain(role, chain, opts = {}) {
     const resp = await fetch(`/api/agents/${encodeURIComponent(role)}/model`, {
       method: 'PUT',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, applyToRunning: opts.repinRunning === true }),
     });
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
@@ -730,8 +731,63 @@ function renderSettingsRoleSelector(container, refreshTarget = container, roles 
           placeholder.selected = true;
           select.insertBefore(placeholder, select.firstChild);
         }
-        select.addEventListener('change', () => {
-          void putChain(role, select.value ? [select.value] : null);
+        select.addEventListener('change', async () => {
+          const selectedValue = select.value;
+          const selectedChain = selectedValue ? [selectedValue] : null;
+          const previousValue = (role === 'Nebula' || st.data.mode === 'explicit') ? effective : '';
+          select.disabled = true;
+          let submitted = false;
+          const dismiss = () => {
+            select.value = previousValue;
+            select.disabled = false;
+            select.focus({ preventScroll: true });
+          };
+          const onConfirm = (repinRunning) => {
+            if (submitted) return;
+            submitted = true;
+            void (async () => {
+              try { await putChain(role, selectedChain, { rethrow: true, repinRunning }); }
+              catch { /* putChain refreshes authoritative value and reports the failure */ }
+              finally { select.disabled = false; }
+            })();
+          };
+          let runningCount = typeof st.data?.runningCount === 'number' ? st.data.runningCount : null;
+          try {
+            const resp = await fetch(`/api/agents/${encodeURIComponent(role)}/model`, { headers: authHeaders() });
+            if (resp.ok) {
+              const fresh = await resp.json();
+              if (typeof fresh?.runningCount === 'number') runningCount = fresh.runningCount;
+            }
+          } catch { /* fallback to cached runningCount */ }
+          if (!select.isConnected) return;
+          if (!canShowConfirm()) { dismiss(); return; }
+          const modelLabel = selectedValue || t('model.followsNebula', rootNameParams());
+          const roleLabelText = roleLabel(role);
+          const message = runningCount === null
+            ? t('model.switchConfirmMessage', { role: roleLabelText, model: modelLabel })
+            : runningCount > 0
+              ? t('model.switchConfirmMessageWithCount', { role: roleLabelText, model: modelLabel, count: runningCount })
+              : t('model.switchConfirmMessageNoRunning', { role: roleLabelText, model: modelLabel });
+          try {
+            const opened = showConfirm(
+              t('model.switchConfirmTitle'),
+              message,
+              () => onConfirm(false),
+              {
+                tone: 'neutral',
+                confirmLabel: t('model.switchNewOnly'),
+                keepLabel: t('model.switchCancel'),
+                alt: { label: t('model.switchAlsoRunning'), onAlt: () => onConfirm(true) },
+                focus: 'keep',
+                failClosed: true,
+                onDismiss: dismiss,
+              }
+            );
+            if (!opened) dismiss();
+          } catch {
+            disarmConfirm(() => {});
+            dismiss();
+          }
         });
         row.appendChild(select);
       }

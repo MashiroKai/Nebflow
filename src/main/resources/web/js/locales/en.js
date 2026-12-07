@@ -1478,6 +1478,13 @@ export default {
   'model.smallLlmFallback': 'Not configured (falls back to main model)',
   'model.viaSlash': 'Edit with the /model command',
   'model.currentRun': 'Running',
+  'model.switchConfirmTitle': 'Confirm model switch',
+  'model.switchConfirmMessage': 'Switch "{role}" to "{model}". Choose whether to apply only to new dispatches or also switch currently running tasks.',
+  'model.switchConfirmMessageWithCount': 'Switch "{role}" to "{model}". {count} running task(s) are currently active — choose how to apply:',
+  'model.switchConfirmMessageNoRunning': 'Switch "{role}" to "{model}". No tasks are currently running; the new model will apply to future dispatches.',
+  'model.switchNewOnly': 'New dispatches only',
+  'model.switchAlsoRunning': 'Also switch running',
+  'model.switchCancel': 'Cancel',
   // jev-imagegen-align-llm batch (2026-11-02, contract §D.4): /model groups =
   // pointer switchers ("which provider this config section uses"), NOT agent
   // model chains. (The JeV group left with the JeV retirement, 2026-11-16.)

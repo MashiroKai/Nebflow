@@ -524,6 +524,23 @@ case class SharedResources(
   // 方法体 = core(hotrestart/HotRestart.quiesceReport)原内联逻辑逐字迁移,零行为差;
   // 签名零 agent 符号(AgentRecord/AgentStatus/SubAgentTask 不外泄)。
 
+  private def writePinAndSend(rec: AgentRecord, pin: nebflow.core.SlotModelPin): IO[Unit] =
+    rec.ref ! AgentCommand.UpdateRunSlotModel(pin)
+
+  /** 查询当前正在运行且属于目标模型槽的会话数。 */
+  def runningSlotCount(slot: String): IO[Int] =
+    agentRegistry.get.map(_.values.count(r => r.status == AgentStatus.Processing && r.modelSlot.contains(slot)))
+
+  /** 更新正在运行且属于目标模型槽的 actor pin；在 actor mailbox 边界生效。 */
+  def repinRunningSlot(slot: String, model: Option[nebflow.shared.AgentModelConfig]): IO[Int] =
+    agentRegistry.get.flatMap { registry =>
+      val targets = registry.values.filter(r => r.status == AgentStatus.Processing && r.modelSlot.contains(slot)).toList
+      targets.traverse_ { rec =>
+        val pin = nebflow.core.SlotModelPin(slot, model, rec.sessionId, System.currentTimeMillis())
+        writePinAndSend(rec, pin)
+      }.as(targets.size)
+    }
+
   /** hot-restart 五域判定 F3 的读数(原 HotRestart 内联过滤)。 */
   def processingSessionIds: IO[List[String]] =
     agentRegistry.get.map(_.values.filter(_.status == AgentStatus.Processing).map(r => r.sessionId).toList)

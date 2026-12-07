@@ -563,6 +563,25 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 刀一④：maybeAutoCompact 现为 IO[Option[IO]]（门状态热读上提）——None 仍
     // 逐字落回本派发体（FastMicroCompact/ContextRefresher 等零漂移）。
     val protectedHandle = state.sessionId.flatMap(resources.protectedExecutions.get)
+    val slotPinIO: IO[Option[nebflow.core.SlotModelPin]] =
+      val mode = state.sessionId.flatMap(nebflow.core.delegate.DelegateRegistry.rawModeOf)
+      val slot = nebflow.core.ModelRoles.slotOfSessionId(state.sessionId, mode)
+      val currentRunId = state.slotModelPin.filter(_ => state.slotModelRunActive).map(_.runId)
+      def resolve(slotName: String): IO[Option[nebflow.core.SlotModelPin]] =
+        resources.providerRegistry.resolveDisplayedModel(slotName, nebflow.core.ModelRoles.ownChainOfSlot(slotName)).map { case (model, _) =>
+          Some(nebflow.core.SlotModelPin(slotName, Some(model), state.sessionId.getOrElse(""), System.currentTimeMillis()))
+        }
+      state.slotModelPin.filter(p => state.slotModelRunActive && state.sessionId.contains(p.runId)) match
+        case Some(pin) => IO.pure(Some(pin))
+        case None if state.slotModelRunActive => IO.pure(None)
+        case None =>
+          slot.fold(IO.pure(Option.empty[nebflow.core.SlotModelPin])) { slotName =>
+            state.sessionId.flatMap(id => resources.sessionStore.readSlotModelPin(id)).flatMap {
+              case Some(pin) if pin.slot == slotName && pin.running && currentRunId.contains(pin.runId) => IO.pure(Some(pin))
+              case Some(pin) if pin.slot == slotName && pin.running && currentRunId.isEmpty => IO.pure(Some(pin))
+              case _ => resolve(slotName)
+            }
+          }
     val admission = protectedHandle.traverse_ { handle =>
       ProtectedAgentExecution.validate(handle) *>
         IO.raiseWhen(!state.sessionId.exists(resources.protectedRunners.contains))(
@@ -574,12 +593,16 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           new IllegalStateException("unsupported-execution-boundary")
         )
     }
-    val compact = maybeAutoCompact(agentDef, resources, depth, parentRef, state, replyTo, processing).flatMap {
-      case Some(_) if protectedHandle.nonEmpty =>
-        IO.raiseError(new IllegalStateException("unsupported-compaction-boundary"))
-      case result => IO.pure(result)
-    }
-    (admission *> compact).flatMap {
+    (admission *> slotPinIO.flatMap { pin =>
+      val runState = state.copy(slotModelPin = pin, slotModelRunActive = true)
+      pin.traverse_(p => resources.sessionStore.writeSlotModelPin(p.runId, Some(p))).as(runState)
+    }).flatMap { runState =>
+      val compact = maybeAutoCompact(agentDef, resources, depth, parentRef, runState, replyTo, processing).flatMap {
+        case Some(_) if protectedHandle.nonEmpty =>
+          IO.raiseError(new IllegalStateException("unsupported-compaction-boundary"))
+        case result => IO.pure(result)
+      }
+      compact.flatMap {
       case Some(ioBehavior) => ioBehavior
       case None =>
         // 动态工具装载开关快照（browser-tools-wire-grant 批 2026-12-02）：本请求
@@ -587,28 +610,28 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // 静态授予上 wire + 通告护栏 + 腿能力闸；全 false = 旧 ExecutionGate 行为）。
         val dynCfg = nebflow.core.DynamicToolLoadConfig.snapshot()
         // Phase-aware compaction: Compact turn disables tools (existing behavior).
-        val isCompactTurn = state.pendingCompaction.exists(_.phase == CompactionPhase.Compact)
-        val isAskTurn = state.askMode.isDefined
+        val isCompactTurn = runState.pendingCompaction.exists(_.phase == CompactionPhase.Compact)
+        val isAskTurn = runState.askMode.isDefined
         val tools =
           if isCompactTurn then Some(Nil)
           else
             buildToolList(
               agentDef,
               depth,
-              state.isFlowNode,
-              projectBoardSession = state.isDispatcher || state.flowNodeId.isDefined,
-              flowNodeSession = state.flowNodeId.isDefined,
-              flowNodeRole = state.session.flowNodeRole,
-              isDispatcher = state.isDispatcher,
-              delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(state.sessionId),
-              askSession = nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
-              askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(state.sessionId),
-              delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId),
+              runState.isFlowNode,
+              projectBoardSession = runState.isDispatcher || runState.flowNodeId.isDefined,
+              flowNodeSession = runState.flowNodeId.isDefined,
+              flowNodeRole = runState.session.flowNodeRole,
+              isDispatcher = runState.isDispatcher,
+              delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(runState.sessionId),
+              askSession = nebflow.core.ask.AskSessions.isAskSession(runState.sessionId),
+              askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(runState.sessionId),
+              delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(runState.sessionId),
               dynCfg = dynCfg,
-              sessionId = state.sessionId
+              sessionId = runState.sessionId
             )
         val isSubagent = depth > 0
-        val sessionIdOpt = state.sessionId
+        val sessionIdOpt = runState.sessionId
         // Track the first model that failed (for modelChanged notification)
         val firstFailedModel: cats.effect.Ref[IO, Option[String]] = cats.effect.Ref.unsafe(None)
         val onAttemptCb: FallbackAttempt => IO[Unit] = attempt =>
@@ -644,20 +667,20 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // persisted-path references, not the giant bodies, so this skip no
         // longer risks a provider rejection on multi-MB histories.
         val microResult =
-          if isCompactTurn || isAskTurn || protectedHandle.nonEmpty then None else FastMicroCompact(state.messages)
+          if isCompactTurn || isAskTurn || protectedHandle.nonEmpty then None else FastMicroCompact(runState.messages)
         val stateForLlm = microResult match
           case Some(compacted) =>
             logAgentEvent(
               agentDef,
               depth,
-              state.sessionId,
-              state.sessionName,
+              runState.sessionId,
+              runState.sessionName,
               "fast-micro-compact",
-              s"before=${state.messages.size} after=${compacted.size}"
+              s"before=${runState.messages.size} after=${compacted.size}"
             )
-            state.copy(execution = state.execution.copy(messages = compacted)).withCurrentTurnId(turnId)
-          case None => state.withCurrentTurnId(turnId)
-
+            runState.copy(execution = runState.execution.copy(messages = compacted)).withCurrentTurnId(turnId)
+          case None => runState.withCurrentTurnId(turnId)
+        val runStateForRequest = stateForLlm.copy(slotModelPin = runState.slotModelPin)
         // Synchronous context preparation (fast: file reads with mtime cache)
         val contextIo = for
           botRecordOpt <- BotIdentityResolver.resolveForSession(stateForLlm.sessionId, resources.sessionStore)
@@ -1272,7 +1295,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // 让它们全部吃 subagent 槽链（「配置 cmdcode 实际跑 terra」的成因）。
             // 未归槽（mode 缺席/不识别）⇒ slotChainOf 返回 None ⇒ 原样走钉链/base；
             // 可读原因由 ModelRoles 单点记 WARN（兜底不许吞真信息）。组合序未动。
-            // 统一模型层（P1）：组合序只在 ModelDecision.composeAgentModel 出现一次。
+            // 统一模型层：组合优先使用本次运行 slot pin；None 表示升级前运行，首次请求按当时配置补录。
+            // 组合序只在 ModelDecision.composeAgentModel 出现一次。
             agentModel = botRecordOpt match
               case Some(bot) if bot.modelRef.exists(_.trim.nonEmpty) =>
                 BotIdentityResolver.resolveBotModel(bot, freshDef.model)
@@ -1282,7 +1306,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                     stateForLlm.sessionId,
                     nebflow.core.delegate.DelegateRegistry.rawModeOf(stateForLlm.sessionId),
                     freshDef.model,
-                    effectivePin
+                    effectivePin,
+                    runStateForRequest.slotModelPin
                   )
                   ._1,
             // 派发钉链剔除账本（缺陷批 2026-11-06）：spawn 时因满载被链首扫描剔出的
@@ -1327,7 +1352,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // 活动戳（流 chunk 期间由 evalTap 持续刷新，见下方 sendStream 管道）。
           // 2026-09-10 换轴：turnStart=true → status 真由非 Processing 转入时
           // 置 turnStartedAt（同 turn 后续轮次不重置）。
-          _ <- touchRegistryActivity(resources, sessionIdOpt, AgentStatus.Processing, turnStart = true)
+          _ <- touchRegistryActivity(resources, sessionIdOpt, AgentStatus.Processing, turnStart = true, modelSlot = runState.slotModelPin.map(_.slot))
           ctxTriple <- contextIo.timeout(ContextBuildTimeout).attempt
           result <- ctxTriple match
             case Right((turnCtx, request, stateWithReminder)) =>
@@ -1405,7 +1430,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                             .evalTap(chunk => LlmLogWriter.logStreamEvent(sseEncoder, chunk))
                             // P0 阶段 3：每个流 chunk touch 活动戳——流活着 = turn 有活动 =
                             // 不判卡死。Ref.modify 是原子的，按流序逐 chunk 更新，开销可忽略。
-                            .evalTap(_ => touchRegistryActivity(resources, sessionIdOpt, AgentStatus.Processing))
+                            .evalTap(_ => touchRegistryActivity(resources, sessionIdOpt, AgentStatus.Processing, modelSlot = runState.slotModelPin.map(_.slot)))
                             .compile
                             .toList
                             .flatMap { chunks =>
@@ -2262,7 +2287,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // [[AgentCore.projectLoopCounters]]，不在此二次派生。**只读不回流判据**：
       // 两个新字段都不进任何判死不等式，只供 watcher 识别「恢复 → 立刻又被
       // LoopGuard 冻结」的自激循环（停恢复链的互斥信号）。
-      _ <- touchRegistryActivity(resources, sessionIdOpt, AgentStatus.Processing, clearToolPhase = true) *>
+      _ <- touchRegistryActivity(resources, sessionIdOpt, AgentStatus.Processing, clearToolPhase = true, modelSlot = runState.slotModelPin.map(_.slot)) *>
         sessionIdOpt.fold(IO.unit) { sid =>
           resources.agentRegistry.update { m =>
             m.get(sid) match
