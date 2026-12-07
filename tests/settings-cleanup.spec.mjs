@@ -180,8 +180,8 @@ for (const [locale, mcpTitle] of [['zh-CN', 'MCP 服务器'], ['en', 'MCP Server
   });
 }
 
-// ══ T2 · ② 新手指导入口（2026-10-30 跳过批翻回可见）══════════
-test('T2 rerun-onboarding entry rendered (unsealed by 2026-10-30 skip batch), code + i18n key retained', async ({ page }) => {
+// ══ T2 · ② 新手指导入口已随 onboarding 流程整件移除（2026-12-07 作者令）══════════
+test('T2 rerun-onboarding entry removed, sibling advanced actions retained', async ({ page }) => {
   await bootPage(page, { locale: 'zh-CN' });
   await openSettings(page);
   const dump = await page.evaluate(() => {
@@ -192,16 +192,9 @@ test('T2 rerun-onboarding entry rendered (unsealed by 2026-10-30 skip batch), co
       jsonBtn: !!content.querySelector('#btn-toggle-json'),
     };
   });
-  expect(dump.btn, '#btn-rerun-onboarding must render while unsealed (2026-10-30 跳过批作者令)').toBe(true);
+  expect(dump.btn, '#btn-rerun-onboarding must be removed').toBe(false);
   expect(dump.advancedTitle, 'advanced section must remain').toContain('高级');
   expect(dump.jsonBtn, 'sibling raw-JSON button must remain').toBe(true);
-
-  // 封存期「隐藏 ≠ 删除」的保留断言沿用：flag + binding + i18n key 都在源码里。
-  const src = await page.evaluate(async () => (await (await fetch('/js/sidebar.js')).text()));
-  expect(src, 'SHOW_RERUN_ONBOARDING flag must exist in source').toContain('SHOW_RERUN_ONBOARDING');
-  expect(src, 'button template + binding must exist behind the flag').toContain('btn-rerun-onboarding');
-  const zh = await page.evaluate(async () => (await import('/js/locales/zh-CN.js')).default);
-  expect(zh['settings.rerunOnboarding'], 'i18n key settings.rerunOnboarding must be retained').toBeTruthy();
 });
 
 // ══ T3 · ③ NL 号入口移除 + auth-trim：两键退役、只读身份行 ════════════════

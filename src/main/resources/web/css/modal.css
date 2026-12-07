@@ -38,7 +38,6 @@
 #rules-modal,
 #settings-modal,
 #search-modal,
-#onboarding-panel,
 .model-panel,
 .wsp-panel {
   padding: var(--ds-space-5);
@@ -53,7 +52,6 @@
 #rules-modal::before,
 #settings-modal::before,
 #search-modal::before,
-#onboarding-panel::before,
 .model-panel::before,
 .wsp-panel::before {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
@@ -1194,64 +1192,6 @@ body.canvas-open .nebflow-toast {
   margin: -4px -6px -4px 0;
 }
 
-
-/* ── Onboarding wizard (first-run) ─────────────────────────────────────── */
-/* Overlay stays transparent (no dimming per design ruling) — it only blocks
-   clicks; the panel itself joins the shared glass-card group above. */
-.onboarding-overlay {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
-  position: fixed;
-  top: 0; left: 0; right: 0; bottom: 0;
-  background: var(--overlay-bg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 320;
-}
-#onboarding-panel {
-  width: 480px;
-  max-width: calc(100vw - 48px);
-  padding: var(--ds-space-8) 28px var(--ds-space-6);
-  text-align: center;
-  overflow: visible;
-}
-.onboarding-title {
-  font-size: var(--ds-fs-display);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--color-text);
-}
-.onboarding-sub {
-  font-size: var(--ds-fs-subtitle);
-  color: var(--color-text-muted);
-  margin-top: var(--ds-space-stack-gap);
-  line-height: 1.6;
-}
-/* ui-status-redesign（盘点 #37，S9 同族·CSS-only 限界）：13px 红字 → 中性正文，
-   红由左侧 2px 描边＋淡红底（图案载体）承载。词前图标需动 onboarding.js（该文件
-   现带他人既有暂存改动，本批禁触）——留待与 onboarding-ux 批合流时补图标。 */
-.onboarding-error {
-  font-size: var(--ds-fs-body);
-  color: var(--status-word);
-  margin-top: var(--ds-space-3);
-  word-break: break-word;
-  padding: var(--ds-space-1h) var(--ds-space-inline-x);
-  border-radius: var(--ds-radius-input);
-  background: color-mix(in srgb, var(--status-error-icon) 8%, transparent);
-  border-left: 2px solid var(--status-error-icon);
-}
-.onboarding-status {
-  font-size: var(--ds-fs-body);
-  color: var(--color-text-muted);
-  margin-top: var(--ds-space-3);
-}
-.onboarding-actions {
-  display: flex;
-  gap: var(--ds-space-inline-gap);
-  justify-content: center;
-  margin-top: var(--ds-space-6);
-}
 
 /* ── /model panel (modelPanel.js — modelcfg Phase 1) ──────────────────────
    Dual-mode chain configuration. Mounted on .cfg-modal-overlay (transparent

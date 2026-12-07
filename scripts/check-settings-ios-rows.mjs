@@ -144,15 +144,12 @@ for (const [re, what] of [
 
 // ── R4 动作钮走令牌 ────────────────────────────────────────────────────
 // ④a 行为按钮与行内动作钮必须带 .set-btn。
-for (const id of ['btn-toggle-json', 'btn-rerun-onboarding', 'btn-clear-nf-cache']) {
+for (const id of ['btn-toggle-json', 'btn-clear-nf-cache']) {
   if (!new RegExp(`id="${id}"`).test(sidebar)) continue; // 可选件（新手引导可编配）
   const m = sidebar.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`));
   if (!m || !/class="[^"]*\bset-btn\b/.test(m[0])) add('R4', SIDEBAR, `#${id} 未走 .set-btn 尺寸令牌`);
 }
 // ④b 设置页面零手排偏移（作者点名的「布局不规整」根因之一）。
-if (/id="btn-rerun-onboarding"[^>]*style="[^"]*margin-left/.test(sidebar)) {
-  add('R4', SIDEBAR, '#btn-rerun-onboarding 仍用手写 margin-left 排位');
-}
 // ④c 令牌出生地：--set-* 只许在 stand-tokens.css 定义。
 for (const v of ['--set-row-h', '--set-icon-box', '--set-chevron-box', '--set-btn-h', '--set-chevron-align-gap', '--set-group-gap']) {
   if (!new RegExp(`${v}\\s*:`).test(tokens)) add('R4', TOKENS, `令牌 ${v} 未在 stand-tokens.css 定义`);

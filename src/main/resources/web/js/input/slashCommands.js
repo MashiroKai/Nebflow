@@ -39,13 +39,6 @@ const slashCommands = {
       enterAskMode();
     }
   },
-  '/onboarding': {
-    desc: () => t('slash.onboarding'),
-    run: () => {
-      // Replay the fixed chat-native onboarding greeting (same as first run).
-      import('../onboarding.js').then(m => m.replayOnboarding()).catch(() => {});
-    }
-  },
   // 回挂面已摘除（用户指令 2026-10-09 23:12）：/clear 与 /compact 的内置表条目
   // （含下拉补全项与 desc 帮助文案）整体退役 —— 前身逐字形态见 git 历史
   // `71afa4a9b^:src/main/resources/web/js/input.js:33-50`；引擎侧

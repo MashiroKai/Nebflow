@@ -3280,233 +3280,6 @@ body:not(.mobile-layer) .option-preview-media {
 }
 .att-file .ask-att-retry:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
-/* ---------- Chat-native onboarding (onboarding-redesign-spec §8.4) ---------- */
-/* Typewriter simulation: paragraph stack + blinking cursor + skip button.
-   Zero new colors — cursor uses var(--color-text), skip inherits .glass-control. */
-.ob-sim-bubble {
-  position: relative; /* anchor for the absolute skip button */
-}
-.ob-body {
-  margin-top: var(--ds-space-1);
-}
-.ob-para {
-  margin: 0;
-}
-.ob-para + .ob-para {
-  margin-top: var(--ds-space-1);
-}
-.ob-cursor {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-thin);
-  display: inline-block;
-  width: 1px;
-  height: 1em;
-  margin-left: var(--ds-space-half);
-  vertical-align: text-bottom;
-  background: var(--color-text);
-  animation: ob-blink 1s steps(2) infinite;
-}
-@keyframes ob-blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
-}
-/* Whole-flow skip (Onboarding 跳过批 2026-10-30): ONE plainly-visible escape
-   hatch pinned to the top of the chat viewport for the WHOLE run — unlike the
-   per-question [data-skip] (hover-revealed, card-scoped) this one carries the
-   「随时跳过进入主界面」 promise, so discoverability wins over 克制: no
-   hover-reveal, always opaque, touch surfaces included. The wrap is a
-   zero-height sticky sentinel inside #chat (the scroll container): it takes
-   no layout space, rides the scroll, and keeps the button parked at the
-   viewport top. pointer-events: none on the sentinel, auto back on the
-   button, so it never eats clicks over the message paper. */
-.ob-flow-skip-wrap {
-  position: sticky;
-  top: 8px;
-  z-index: 5;
-  display: flex;
-  justify-content: flex-end;
-  height: 0;
-  pointer-events: none;
-}
-.ob-flow-skip-wrap .ob-flow-skip {
-  pointer-events: auto;
-  margin: 0 var(--ds-space-3);
-  font-size: var(--ds-fs-hint);
-  padding: var(--ds-space-1) var(--ds-space-3);
-  border-radius: var(--ds-radius-pill);
-}
-.ob-skip {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  font-size: var(--ds-fs-hint);
-  padding: var(--ds-space-half) var(--ds-space-2);
-  border-radius: var(--ds-radius-chip);
-  transition: background 0.15s, color 0.15s, border-color 0.15s,
-              box-shadow 0.15s, opacity 0.15s;
-}
-
-/* uifix-skiptyping 批 (2026-10-07 10:52 作者复查令「伪流式气泡的『跳过打字』
-   没落实 hover 显示」): the pseudo-streaming bubble's 「跳过打字」 control gets
-   the uifix3 ③ treatment (282c07d8d, the four states, isomorphic):
-   hidden at rest; revealed while the pointer is over the typing BUBBLE
-   (与气泡体 hover 联动 — the sim bubble is this control's ask-card); revealed
-   for keyboard users via :focus-visible; kept plainly visible on touch
-   surfaces under (hover: none) (the .pop-media-canvas precedent — no hover
-   on touch, one-tap access stays). Opacity only: the button stays clickable
-   for keyboard/AT users while visually hidden, and it exists only DURING the
-   typing window anyway (simBubble removes it on done — so ③'s answered-card
-   disabled-foot boundary has no counterpart here). The 0.15s opacity leg of
-   the base rule's transition above is what animates the reveal. Zero new
-   copy: the label is the existing ob2.typing.skip key. */
-.ob-skip[data-skip-typing] { opacity: 0; }
-.ob-sim-bubble:hover .ob-skip[data-skip-typing],
-.ob-skip[data-skip-typing]:focus-visible { opacity: 1; }
-@media (hover: none) {
-  .ob-skip[data-skip-typing] { opacity: 1; }
-}
-/* Summary / error action rows (glass controls, §8.2 — save button keeps the
-   translucent-green send-button accent). */
-.ob-actions {
-  display: flex;
-  gap: var(--ds-space-2);
-  margin-top: var(--ds-space-stack-gap);
-}
-.ob-actions button {
-  transition: background 0.15s, color 0.15s, border-color 0.15s, opacity 0.15s;
-}
-/* 三修批 uifix3 ③ (2026-10-06 21:36 作者令): the question card's 「跳过这一题」
-   control hides until the CARD is hovered (与卡体 hover 联动) — at rest the foot
-   shows only the primary action; a pointer over the ask-card reveals the skip
-   (opacity only: the button stays clickable for keyboard/AT users, and
-   :focus-visible reveals it for keyboard navigation). Touch surfaces have no
-   hover — same answer the .pop-media-canvas chip gives: keep the control
-   plainly visible under (hover: none). A long-press fallback was rejected:
-   it would need new gesture JS on a transient button and hides the feature
-   behind an undiscoverable gesture, while (hover: none) costs nothing and
-   keeps one-tap access.
-   Scope = the LIVE question window. On an ANSWERED card the button is
-   disabled, and sapphire's app-wide disabled blanket
-   (sapphire.css :is(…, button.glass-control, …):disabled — ID-carried :is())
-   deliberately holds disabled buttons at opacity 1 (禁用档用色表达), so the
-   answered card's foot stays legible as part of the answer record. Beating it
-   would need !important against an ID-specificity blanket — not worth the
-   trap; the skip decision only exists while the question is live. */
-.ob-actions .ob-ghost[data-skip] { opacity: 0; }
-.ask-card:hover .ob-actions .ob-ghost[data-skip],
-.ob-actions .ob-ghost[data-skip]:focus-visible { opacity: 1; }
-@media (hover: none) {
-  .ob-actions .ob-ghost[data-skip] { opacity: 1; }
-}
-/* The field face's probe row (uifix3 ②): settings-dialog layout — fetch button
-   + live status line above the model entry. Reuses the card's glass material;
-   the strings come from the settings provider modal's own locale keys. */
-.ob-fetch-row { display: flex; align-items: center; gap: var(--ds-space-2); margin: var(--ds-space-1h) 0; }
-.ob-fetch-row .ob-fetch-btn { flex-shrink: 0; }
-.ob-fetch-row .ob-fetch-status { font-size: var(--ds-fs-hint); color: var(--color-text-muted); min-width: 0; }
-/* L3 主行动（askuser-hybrid）：品牌绿实底渐变 + 绿影；墨色/半透明绿底退场。
-   hover/active 守卫压过 sapphire 的 button.glass-control:hover 换肤（(0,3,0)
-   > 其 (0,2,1)），绿实底在两档任何挂法下不掉玻璃。 */
-.glass-control.ob-primary {
-  background: linear-gradient(180deg, var(--ask-green), var(--ask-green-deep));
-  color: #fff;
-  border: none;
-  border-radius: var(--ds-radius-xl);
-  font-size: var(--ds-fs-row);
-  font-weight: 600;
-  letter-spacing: 0.3px;
-  padding: var(--ds-space-2) var(--ds-space-4);
-  box-shadow: var(--ask-btn-shadow);
-}
-.glass-control.ob-primary:hover,
-.glass-control.ob-primary:active {
-  background: linear-gradient(180deg, var(--ask-green), var(--ask-green-deep));
-  border-color: transparent;
-  color: #fff;
-  box-shadow: var(--ask-btn-shadow);
-  filter: brightness(1.06);
-}
-/* 禁用档（空输入闸等）：半透绿 = .option-confirm:disabled 同语言（旧 dark 块
-   rgba(7,193,96,.25) 的既有先例）。🔴 不对齐则落到 sapphire 全局
-   button.glass-control:disabled 白玻璃 ((0,2,1) > (0,2,0))，主行动在纸面上
-   读成普通灰 chip——与「主按钮一眼可辨」红线冲突。 */
-.glass-control.ob-primary:disabled {
-  background: rgba(10, 192, 101, 0.30);
-  border-color: transparent;
-  color: #fff;
-  box-shadow: none;
-  filter: none;
-}
-.ob-probing {
-  margin-top: var(--ds-space-2);
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text-muted);
-}
-.ob-probing.ok {
-  color: var(--color-success);
-}
-/* 跳过 = 纯文字次级（askuser-hybrid：去边框去底，可点且每题必有） */
-.glass-control.ob-ghost {
-  background: none;
-  border: none;
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  border-radius: var(--ds-radius-input);
-  padding: var(--ds-space-half) var(--ds-space-1);
-  color: var(--color-text-dim);
-  font-size: var(--ds-fs-body);
-}
-.glass-control.ob-ghost:hover,
-.glass-control.ob-ghost:active {
-  background: none;
-  border-color: transparent;
-  box-shadow: none;
-  color: var(--color-text);
-}
-.ob-spacer {
-  flex: 1;
-}
-
-/* v2 conversational onboarding (personal-agent batch 2026-10-04) — one card per
-   question appended INSIDE the streamed agent bubble. Zero new colors: every
-   class below is composed from design tokens already in base.css. */
-.ob-body .ob-para {
-  min-height: 1.62em;
-}
-.ob-body .ob-para.ob-question {
-  font-weight: 500;
-  color: var(--color-text);
-}
-.ask-card {
-  margin-top: var(--ds-space-3);
-  padding: var(--ds-space-3) 14px;
-  background: linear-gradient(180deg, var(--ask-card-top), var(--ask-card-bot));
-  border: 1px solid var(--ask-card-bd);
-  border-radius: var(--ds-radius-card-lg);
-  box-shadow: var(--ask-card-shadow), var(--ask-card-highlight);
-  animation: ob-card-in 200ms ease-out;
-}
-/* 题头（hybrid §5 梯队：meta 11px/字距 1.2；下距交给后续件的 margin-top 凑 10px 节奏） */
-.ask-meta {
-  font-size: var(--ds-fs-meta);
-  letter-spacing: 1.2px;
-  color: var(--color-text-dim);
-  margin-bottom: var(--ds-space-half);
-}
-.opt-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ds-space-1h);
-}
-.opt-row.wide {
-  flex-direction: column;
-  align-items: stretch;
-}
-.opt-row.wide .option-btn {
-  text-align: left;
-  border-radius: var(--ds-radius-button);
-}
 .option-text {
   flex: 1;
   min-width: 0;
@@ -3537,86 +3310,6 @@ body:not(.mobile-layer) .option-preview-media {
   }
 }
 
-.free-row {
-  display: flex;
-  gap: var(--ds-space-2);
-  margin-top: var(--ds-space-2);
-  align-items: center;
-}
-.option-input {
-  flex: 1;
-  padding: var(--ds-space-2) var(--ds-space-3);
-  font-size: var(--ds-fs-row);
-  box-sizing: border-box;
-  color: var(--color-text);
-}
-/* F 批 2026-11-17（下拉统一）：onboarding 模型下拉（option-input 族）被
-   .nf-select 包裹后，flex:1 伸缩职责上移到包裹层。 */
-.nf-select:has(> .option-input) { flex: 1; min-width: 0; }
-/* 造型 + 焦点态：归 css/inputSurface.css（输入面唯一标准批 2026-11-06）。 */
-.option-input.mono {
-  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-  font-size: var(--ds-fs-hint);
-}
-.option-input::placeholder {
-  color: var(--color-text-dim);
-}
-.chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ds-space-2);
-  margin-top: var(--ds-space-stack-gap);
-}
-/* Context-window row (personal-agent batch 2026-10-04, author item ②): the
-   model question's "set the context size" control. Revealed when a configured
-   candidate is picked; reuses .option-input / .glass-control, zero new colors. */
-.ctx-row {
-  display: flex;
-  gap: var(--ds-space-2);
-  align-items: center;
-  margin-top: var(--ds-space-2);
-  flex-wrap: wrap;
-}
-.ctx-row .ctx-label {
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-.ctx-row .option-input {
-  flex: 0 1 130px;
-}
-.option-hint {
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text-dim);
-}
-.write-lines {
-  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-  font-size: var(--ds-fs-hint);
-  line-height: 2;
-  margin-top: var(--ds-space-half);
-}
-.write-lines .wl {
-  color: var(--color-text-muted);
-  animation: ob-card-in 300ms ease-out;
-}
-.write-lines .wl.ok {
-  color: var(--color-text);
-}
-/* A terminal step that was refused/failed says so in place (the probe line is
- * the one that can flip: it is appended pending, then resolved). */
-.write-lines .wl.bad {
-  color: var(--color-danger, #d9534f);
-}
-@media (prefers-reduced-motion: reduce) {
-  .ob-cursor {
-    display: none;
-  }
-  .ask-card,
-  .write-lines .wl {
-    animation: none;
-  }
-}
-
 /* ═══ askuser-hybrid 重皮 · 承卡泡幽灵座 + 内里线稿控件（2026-10-06）═══
    分层合同（HYBRID.md §2）：浮层只做容器处理——卡（.ask-card / .option-box）是
    唯一脱底上浮的层；内里控件全部回到纸上表格的纪律（透明底 + 1px 细线，零投影
@@ -3641,36 +3334,10 @@ body:not(.mobile-layer) .option-preview-media {
      `.option-scroll` 的 overflow-x:hidden 裁掉右缘（375×812 实测裁 28.9px）。 */
   max-width: var(--ds-ask-card-max-w);
 }
-/* B-3 题卡文字气泡化（askuser-bubblename 批 2026-10-06，作者 19:43 令）：
-   onboarding 题泡的题文（lead + 问句，.ob-body 段落）不再裸坐纸面——它自身
-   取得与对话流完全同材质的 AI 泡面，逐 token 取自 .bubble.ai 原值
-   （--color-bubble-ai 底 + 1px whisper 边 + 16px 圆角/左下 4px 尾 + 1px 柔影
-   + 10px/14px 内距）。选项/按钮区维持 56a44587e 浮层卡裁定不回退：外泡
-   （ghost 座）依旧零面，.ask-card 照旧直接浮在纸上——文字入泡、卡不上泡。
-   旧「15px 内容轴」对齐（HYBRID §4.2）随题文入泡让位（作者令优先）。 */
-.bubble.ai.ob-ghost-seat .ob-body {
-  padding: var(--ds-space-block-y) 14px;
-  /* bubble-final 批（2026-11-07）：助手气泡 = 白档（--nf-bub-theirs-bg），
-     onboarding 题文由助手出题 ⇒ 同档，不再是我方绿。 */
-  background: var(--nf-bub-theirs-bg);
-  border: 1px solid var(--glass-bub-ai-border);
-  border-radius: var(--ds-radius-card-lg);
-  border-bottom-left-radius: var(--ds-radius-badge);
-  box-shadow: var(--glass-bub-ai-shadow);
-}
-/* 题干（卡引言）在浮层语言里抬一档：15px/600（BRIEF §4.4 下限之上） */
-.bubble.ai.ob-ghost-seat .ob-para.ob-question {
-  font-size: var(--ds-fs-title);
-  font-weight: 600;
-  letter-spacing: 0.2px;
-  margin-top: var(--ds-space-1);
-}
-
 /* ── 表格行控件（style-1 纪律）：选项 = 分隔线行 + 1.5px radio 线稿圈；
    覆盖 sapphire 后加载的 glass 组规则（Pattern B (0,1,0) 与 hover (0,3,0)，
    本段上下文选择器 ≥(0,2,0)、hover (0,4,0) 全数压过）。 */
-.option-opts .option-btn,
-.ask-card .opt-row .option-btn {
+.option-opts .option-btn {
   display: flex;
   align-items: flex-start;
   gap: var(--ds-space-inline-gap);
@@ -3689,18 +3356,15 @@ body:not(.mobile-layer) .option-preview-media {
   transition: color 0.15s ease, background 0.15s ease;
   -webkit-tap-highlight-color: transparent;
 }
-.option-opts .option-btn:focus-visible,
-.ask-card .opt-row .option-btn:focus-visible {
+.option-opts .option-btn:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
-.option-opts .option-btn:first-child,
-.ask-card .opt-row .option-btn:first-child {
+.option-opts .option-btn:first-child {
   border-top: none;
 }
 @media (hover: hover) {
-  .option-opts .option-btn:not(.picked):hover,
-  .ask-card .opt-row .option-btn:not(.picked):hover {
+  .option-opts .option-btn:not(.picked):hover {
     background: transparent;
     border-color: var(--ask-line);
     color: var(--color-text);
@@ -3708,8 +3372,7 @@ body:not(.mobile-layer) .option-preview-media {
 }
 
 /* 单选行首 radio 线稿圈（multi 行自带 .option-check 方框，radio 让位） */
-.option-opts .option-btn::before,
-.ask-card .opt-row .option-btn::before {
+.option-opts .option-btn::before {
   content: '';
   flex: 0 0 auto;
   width: 14px;
@@ -3718,18 +3381,15 @@ body:not(.mobile-layer) .option-preview-media {
   border: 1.5px solid var(--color-text-dim);
   border-radius: 50%;
 }
-.option-opts.multi .option-btn::before,
-.ask-card .opt-row .option-btn:has(.option-check)::before {
+.option-opts.multi .option-btn::before {
   display: none;
 }
 /* picked = 线稿圈染绿点（行面保持零填充——绿只在主行动与选中指示上） */
-.option-opts .option-btn.picked,
-.ask-card .opt-row .option-btn.picked {
+.option-opts .option-btn.picked {
   background: transparent;
   color: var(--color-text);
 }
-.option-opts .option-btn.picked::before,
-.ask-card .opt-row .option-btn.picked::before {
+.option-opts .option-btn.picked::before {
   border-color: var(--ask-green);
   /* 扁平化批 2026-11-05：原 `radial-gradient(circle closest-side, green 82%, transparent 86%)`
      是「圆形填充 + 一圈羽化边」，羽化边属于渐变造形（F3）⇒ 退役。
@@ -3743,14 +3403,6 @@ body:not(.mobile-layer) .option-preview-media {
 /* 权限升档行保留 sapphire 一档可辨（行面纪律内的文字/圈着色） */
 .option-opts .option-btn.perm-upgrade-option { color: rgb(var(--sapphire) / 0.95); }
 .option-opts .option-btn.perm-upgrade-option::before { border-color: rgb(var(--sapphire) / 0.8); }
-
-/* onboarding 选择/多选题行（.ask-card .opt-row）纵排归一 + 节奏 */
-.ask-card .opt-row {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
-  margin-top: var(--ds-space-2);
-}
 
 /* 「其他…」（单选腿）= 1px 虚线自由输入入口（hybrid .opt-other 形态）；
    multi 腿的「其他…」带勾选框、保持表格行语义。 */
@@ -3766,48 +3418,6 @@ body:not(.mobile-layer) .option-preview-media {
   border-style: solid;
   border-color: var(--ask-green);
 }
-
-/* onboarding 候选 chips = 1px 细线胶囊（透明底，radius 999） */
-.chip-row .option-btn {
-  display: inline-flex;
-  align-items: center;
-  width: auto;
-  padding: var(--ds-space-1h) 14px;
-  border: 1px solid var(--ask-line-strong);
-  border-radius: var(--ds-radius-pill);
-  background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  color: var(--color-frame-text);
-  font-size: var(--ds-fs-body);
-}
-.chip-row .option-btn::before { content: none; }
-@media (hover: hover) {
-  .chip-row .option-btn:not(.picked):hover {
-    border-color: var(--ask-line-strong);
-    background: transparent;
-    color: var(--color-text);
-  }
-}
-
-
-/* 「都不是，我自己说」= 虚线自由入口（同 .opt-other 语言） */
-.ask-card .opt-row .option-btn.opt-ghost {
-  border: 1px dashed var(--ask-line-strong);
-  border-radius: var(--ds-radius-input);
-  margin-top: 0;
-  padding: var(--ds-space-2) var(--ds-space-3);
-  color: var(--color-frame-text);
-}
-.ask-card .opt-row .option-btn.opt-ghost::before { display: none; }
-@media (hover: hover) {
-  .ask-card .opt-row .option-btn.opt-ghost:not(.picked):hover {
-    border-color: var(--ask-line-strong);
-    background: transparent;
-    color: var(--color-text);
-  }
-}
-
 
 /* ===== Top Overlays (task list + notifications) ===== */
 /* uifix-taskbar-flow (2026-10-09): absolute(top:68px) → NORMAL FLOW.

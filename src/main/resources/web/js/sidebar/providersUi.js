@@ -347,20 +347,6 @@ export function saveNewProvider(name, data) {
   flushConfigToServer();
 }
 
-/**
- * Onboarding wizard entry: run the same add-provider modal outside the
- * settings panel. onSaved fires after the config has been flushed.
- */
-export function openProviderWizard(onSaved) {
-  showProviderModal(null, null, async (name, data) => {
-    const ok = await saveProviderWithAck(name, data, '');
-    // cfgwrite ③：失败 toast 单点在 saveProviderWithAck（超时/拒绝分轨），
-    // 这里不再叠一枚无因的「保存失败」。
-    if (ok && typeof onSaved === 'function') onSaved(name);
-    return ok;
-  });
-}
-
 function showProviderModal(existingName, existingData, onSave) {
   const isEdit = !!existingName;
   const p = existingData || {baseUrl: '', apiKey: '', protocol: 'anthropic', models: []};
