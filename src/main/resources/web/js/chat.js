@@ -19,7 +19,7 @@ import { voiceEnabled } from './featureFlags.js';
 // 今天仍为纯时钟（formatHm），更早按本地日历日加日期层（昨天/星期X/M月D日/跨年）。
 import { formatHm, formatFooterTime, toggleTimeFormat, bindTimeToggle } from './timeFormat.js';
 import { activeView, setActiveView, findViewBySessionId, chatViews } from './chatView.js';
-import { renderMarkdownWithMath, extractOutputInner, escapeHtml, appendTextWithMentions, appendUserTextWithFences, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, extractOutputInner, escapeHtml, appendTextWithMentions, appendUserTextWithFences, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
 import { renderWithRegistry } from './cardRegistry.js';
 // schedule-created-card 批（2026-11-05）：Schedule 工具创建/编辑成功后落卡片行。
 // 单一调用点 = 本文件 renderTool + persistence.js 两条历史重放腿（同一个 builder）。
@@ -650,9 +650,10 @@ export function renderUserBubble(text, attachments, timestamp, opts) {
   // 统一重判 data-quote-jump；未命中 ⇒ 降级注记，无死指针）。
   syncQuoteJumpStates(chat);
   // UNCONDITIONAL by author ruling (2026-09-11 A-branch): the user's own
-  // message always brings the viewport back to the bottom — the near-bottom
-  // judgement must NOT gate this site. Do not "converge" it.
-  chat.scrollTop = chat.scrollHeight;
+  // message always brings the viewport back to the bottom — and latches
+  // scrollSnapped + next-frame re-pin so the footer stays revealed after
+  // composer height reset and async row layout.
+  pinChatToBottom(activeView, chat, { force: true });
   return { type: 'user', text, timestamp: ts, attachments: (attachments || []).map(a => ({ type: a.type, name: a.name, preview: a.preview })) };
 }
 
@@ -1024,9 +1025,7 @@ export function finishAi(durationMs, model) {
     // （utils.js shouldFollowBottom = 跟随意图 latch ∥ 几何贴底）：用户已上翻
     // 读历史 ⇒ 不打扰（↓ N 胶囊语义不变）。同步写、不排 rAF —— 与 UI-G 弹窗
     // 静态面纪律一致（弹窗本无 rAF 调度）。
-    if (shouldFollowBottom(activeView, activeView.dom.chat)) {
-      activeView.dom.chat.scrollTop = activeView.dom.chat.scrollHeight;
-    }
+  pinChatToBottom(activeView, activeView.dom.chat);
     const result = { type: 'ai', text: activeView.stream.aiText, durationMs, model, timestamp: ts };
     activeView.stream.currentAiBubble = null;
     activeView.stream.aiText = '';

@@ -4796,9 +4796,14 @@ function fmResolvePendingJump(conv) {
  *  `smooth:false` —— 这是**程序化跟随**不是用户点击，不该有缓动。 */
 function fmFollowBottom() {
   if (!modalEls) return;
+  const flow = modalEls.flow;
   fmUnread.clear();
-  if (fmPill) { fmPill.scrollToBottom({ smooth: false }); return; }
-  modalEls.flow.scrollTop = modalEls.flow.scrollHeight;
+  if (fmPill) fmPill.scrollToBottom({ smooth: false });
+  else flow.scrollTop = flow.scrollHeight;
+  requestAnimationFrame(() => {
+    if (!modalEls || modalEls.flow !== flow) return;
+    if (isAtBottom(flow)) flow.scrollTop = flow.scrollHeight;
+  });
 }
 
 /**

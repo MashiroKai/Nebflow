@@ -37,13 +37,13 @@ import { t } from './i18n.js';
  * **行距 75.47px**）。320 ≈ 4.2 行 ⇒「往上翻了四行以上」才给拐点键：
  *   · 低于 2 行（≤160）⇒ 手指一扫就弹，等于常驻，违背「不许常驻」；
  *   · 高于一屏（812/900）⇒ 用户已经彻底丢了上下文，键出现得太晚；
- *   · 320 也大于 AT_BOTTOM_PX（44）一个量级 ⇒ 与「仍在贴底」判定零重叠。
+ *   · 320 也大于 AT_BOTTOM_PX（200）⇒ 与「仍在贴底」判定零重叠。
  */
 export const SHOW_AFTER_PX = 320;
 
-/** 「仍算贴底」的容差（px）—— 与 utils.js NEAR_BOTTOM_PX 同档；本组件自持一份
+/** 「仍算贴底」的容差（px）—— 与 utils.js NEAR_BOTTOM_PX (200) 同档；本组件自持一份
  *  只作 sync 的缺省判定（调用方可显式传 atBottom 复用调用方的单次探测）。 */
-export const AT_BOTTOM_PX = 44;
+export const AT_BOTTOM_PX = 200;
 
 /** 同宿主两枚胶囊（↓N 与搜索回跳同时在场）的堆叠净距（px）。 */
 export const STACK_STEP = 40;

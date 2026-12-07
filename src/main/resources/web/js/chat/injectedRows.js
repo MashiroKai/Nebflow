@@ -2,7 +2,7 @@
 import { activeView } from '../chatView.js';
 import { EVENTS } from '../events.js';
 import { t } from '../i18n.js';
-import { createIconsIn, renderMarkdownWithMath, shouldFollowBottom } from '../utils.js';
+import { createIconsIn, renderMarkdownWithMath, pinChatToBottom } from '../utils.js';
 import { parseTaskReturnText, buildTaskRefLine } from '../reference.js';
 // Root agent DISPLAY name（单读点 rootName.js；A 侧 deviceMail 标签批本簇改动随簇迁入）。
 // Nebula 退役批（作者令 2026-11-01）追加：ROOT_AGENT_KEY 用于把「机制名段」在显示层
@@ -885,7 +885,7 @@ export function renderInjectedBubble(text, source, timestamp, eventType, sender,
   // 纯 doc-order 追加，等价语义、同为唯一追加语义（禁反向 import chat.js 成环）。
   chat.append(row);
   chat.dispatchEvent(new CustomEvent(EVENTS.NF_INJECTION_APPENDED, { bubbles: true, detail: { row } }));
-  if (shouldFollowBottom(activeView, chat)) chat.scrollTop = chat.scrollHeight;
+  pinChatToBottom(activeView, chat);
 }
 
 // ── BU 查看器二期 F4（2026-12-02 · 设计稿 §2.3）：Pop 文件卡统一样式 ──────────

@@ -77,7 +77,7 @@
 import { t } from './i18n.js';
 import { EVENTS } from './events.js';
 import { chevronSvg } from './chat.js';
-import { isNearBottom } from './utils.js';
+import { pinChatToBottom } from './utils.js';
 // stream-ux redesign (2026-10-03 author demo): the running turn's line and the
 // terminal badge are THE SAME node. At the terminal this module settles the
 // live work-line into the `.turn-header` in place (settleWorklineAsHeader —
@@ -583,10 +583,8 @@ export function collapseTurn(view, meta = {}) {
     tuckRows(tuckable); // instant strip; pre-tucked rows are already hidden
     syncInjectionStack(header);
     // keep the viewport pinned to the bottom when it was pinned (spec §4.2)
-    // A-branch: shared NEAR_BOTTOM_PX unit (was a local 80).
-    if (isNearBottom(chat)) {
-      chat.scrollTop = chat.scrollHeight;
-    }
+    // A-branch: shared NEAR_BOTTOM_PX + scrollSnapped via pinChatToBottom.
+    pinChatToBottom(view, chat);
   } else {
     // E5: nothing to summarize — the line (if any) must not outlive the turn.
     removeWorkline(view);

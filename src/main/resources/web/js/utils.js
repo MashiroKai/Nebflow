@@ -2159,26 +2159,16 @@ export function attachToolClick(card, bareProcess = false, bgFoldProcess = false
 // reading. The whole family now reads NEAR_BOTTOM_PX / isNearBottom().
 
 /**
- * NEAR_BOTTOM_PX — one rendered single-line message bubble, MEASURED on a
- * real isolated instance (1440x900, deviceScaleFactor 2, real seeded
- * history), not guessed:
+ * NEAR_BOTTOM_PX — unified near-bottom follow threshold (200px, ~3 single-line
+ * message rows, well below scrollPill's SHOW_AFTER_PX = 320).
  *
- *   single-line ai bubble height   44.47px  (n=16; min = p25 = median = p75 = max = 44.47)
- *   single-line row height         65.47px  (bubble + footer/copy badge)
- *   row-to-row pitch               75.47px  (median over 49 consecutive rows)
- *
- * The unit is the author's "一行气泡高度" (the bubble itself, not the row
- * box), floored to the integer 44.
- *
- * Readings: the fpo batch row-px-baseline.json (baseline
- * resources) and the fpo batch fixed-results.json
- * (`m1_measure`) — the fixed arm re-measures the same values.
- *
- * Semantics: distance-to-bottom below this = "still at the bottom" → the
- * stream keeps following and no pill is shown. Above it the user is reading
- * history: nothing scrolls under them and the "↓ N" pill appears instead.
+ * Semantics: distance-to-bottom below this = "near the bottom" → new messages,
+ * streaming deltas, turn collapse, and composer height changes keep the viewport
+ * pinned so the newest message footer stays completely visible above the bottom
+ * floating chrome. Above this threshold the user is reading earlier history:
+ * nothing scrolls under them unless they explicitly send a new message.
  */
-export const NEAR_BOTTOM_PX = 44;
+export const NEAR_BOTTOM_PX = 200;
 
 /** Distance (px) between the viewport bottom and the content bottom. */
 export function scrollBottomDistance(el) {
@@ -2186,7 +2176,7 @@ export function scrollBottomDistance(el) {
   return el.scrollHeight - el.scrollTop - el.clientHeight;
 }
 
-/** The single near-bottom judgement (within one message line of the bottom). */
+/** The single near-bottom judgement (within NEAR_BOTTOM_PX of the bottom). */
 export function isNearBottom(el) {
   return scrollBottomDistance(el) < NEAR_BOTTOM_PX;
 }
@@ -2225,6 +2215,35 @@ export function updateScrollSnapped(view, el) {
 export function shouldFollowBottom(view, el) {
   if (!view || !view.stream || !el) return false;
   return view.stream.scrollSnapped === true || isNearBottom(el);
+}
+
+/**
+ * Pin `chat` to the bottom when `force` is true (user-initiated send) or
+ * `shouldFollowBottom(view, chat)` holds, and re-pin on the next animation
+ * frame so async layout shifts (footer badge mount, composer height reset,
+ * padding-bottom reserve update) never leave the newest footer clipped.
+ */
+export function pinChatToBottom(view, chat, { force = false } = {}) {
+  if (!chat) return;
+  const follow = force || shouldFollowBottom(view, chat);
+  if (!follow) {
+    if (view) syncScrollPill(view);
+    return;
+  }
+  if (force && view && view.stream) {
+    view.stream.scrollSnapped = true;
+  }
+  chat.scrollTop = chat.scrollHeight;
+  if (view && typeof view.motionEnabled === 'function' && !view.motionEnabled()) {
+    syncScrollPill(view);
+    return;
+  }
+  requestAnimationFrame(() => {
+    if ((force && (!view || !view.stream)) || shouldFollowBottom(view, chat)) {
+      chat.scrollTop = chat.scrollHeight;
+    }
+    if (view) syncScrollPill(view);
+  });
 }
 
 export function smartScroll() {

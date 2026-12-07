@@ -4908,7 +4908,9 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
     // 不出「用户原本在底」——实测增长把 tail 从 0 变成 178px，写前的 isNearBottom 会
     // 答 false，末条就停在被遮状态。这种调用方自带长高前的跟随意图（`opts.follow`，
     // 由应用唯一跟随判定 shouldFollowBottom 给出），缺省两条腿仍读几何。
-    const nearBottom = opts && typeof opts.follow === 'boolean' ? opts.follow : isNearBottom(chat);
+    const nearBottom = opts && typeof opts.follow === 'boolean'
+      ? opts.follow
+      : shouldFollowBottom(chatViews.primary, chat);
     // +2px: minimal breathing room so the last message sits flush above the
     // chrome without touching the glass edge.
     chat.style.setProperty('padding-bottom', `${inputHeight + 2}px`, 'important');
