@@ -4,7 +4,7 @@
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
 import { nfIconEl } from './iconButtons.js';
-import { getCachedBots, openSessionInMainWindow, renderBotAvatarNode } from './botMode.js';
+import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, renderBotAvatarNode } from './botMode.js';
 import { fmBubbleRowClass } from './chatUi.js';
 import { bindComposerDrop } from './input/pasteDrop.js';
 // 消息条目统一批 2026-11-18：气泡节点 / 附件区 / footer 基座 / 叠卡 footer 分态
@@ -560,6 +560,92 @@ function updateBadge() {
 }
 
 // ── Conversation list (§3.2) ─────────────────────────────
+const LS_BOT_SESSIONS_KEY = key('bot_sessions_cache');
+const BOT_SYNC_TIMEOUT_MS = 1500;
+let initialListSyncPending = false;
+/** @type {Promise<void>|null} */
+let previewSyncInFlight = null;
+
+function compactBotSession(s) {
+  return {
+    id: s.id,
+    name: s.name || '新对话',
+    sessionKind: s.sessionKind,
+    lastMessageAt: s.lastMessageAt || 0,
+    lastPreview: s.lastPreview || '',
+    updatedAt: s.updatedAt || 0,
+    createdAt: s.createdAt || 0,
+  };
+}
+
+function writeBotSessionsSnapshot(sessions) {
+  if (!botEnabled()) return;
+  const acct = getCacheAccount();
+  const compact = (Array.isArray(sessions) ? sessions : [])
+    .filter((s) => s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && (s.lastMessageAt || s.lastPreview))
+    .map(compactBotSession);
+  if (isLocalStoreEnabled()) {
+    writeRoster('botSessions', compact);
+  }
+  try {
+    localStorage.setItem(LS_BOT_SESSIONS_KEY, JSON.stringify({ acct, sessions: compact }));
+  } catch { /* private mode / quota */ }
+}
+
+function readBotSessionsSnapshot() {
+  if (!botEnabled()) return [];
+  const acct = getCacheAccount();
+  if (isLocalStoreEnabled()) {
+    const cached = readRoster('botSessions');
+    if (cached && Array.isArray(cached.payload)) return cached.payload;
+  }
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_BOT_SESSIONS_KEY) || 'null');
+    if (raw && raw.acct === acct && Array.isArray(raw.sessions)) return raw.sessions;
+  } catch { /* non-critical */ }
+  return [];
+}
+
+function seedBotSessionsFromStore() {
+  if (!botEnabled()) return false;
+  if (getBotAndTempSessions().length > 0) return false;
+  const snap = readBotSessionsSnapshot();
+  if (!snap.length) return false;
+  const existing = Array.isArray(state.sessions) ? state.sessions : [];
+  const seen = new Set(existing.map((s) => s && s.id).filter(Boolean));
+  const merged = existing.slice();
+  let added = false;
+  for (const s of snap) {
+    if (s && s.id && !seen.has(s.id)) {
+      seen.add(s.id);
+      merged.push(s);
+      added = true;
+    }
+  }
+  if (added) state.sessions = merged;
+  return added;
+}
+
+async function refreshSessionPreviews() {
+  if (previewSyncInFlight) return previewSyncInFlight;
+  previewSyncInFlight = (async () => {
+    try {
+      const resp = await fetch('/api/sessions');
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (Array.isArray(data.sessions)) {
+        state.sessions = data.sessions;
+        writeBotSessionsSnapshot(data.sessions);
+        if (!initialListSyncPending) renderListIfChanged();
+      }
+    } catch (_) {
+    } finally {
+      previewSyncInFlight = null;
+    }
+  })();
+  return previewSyncInFlight;
+}
+
 /** 会话列表刷新。
  *  `friends` 语义（⑨ M1②「再次开面板 = 1」）：
  *   · `'reuse'`（默认，面板重复切换）——好友列表命中 L1 且未过 TTL ⇒ 只取会话
@@ -573,6 +659,8 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
   // await、零网络**）；下面的网络腿降为**增量核对**（卡 §4②「签名相同 ⇒ 零网络、
   // 零 DOM 操作」的落点见函数尾）。本地层不可用 / 无快照 ⇒ 与改前逐字同行为。
   seedConversationsFromStore();
+  const isColdStart = conversations.length === 0 && getBotAndTempSessions().length === 0;
+  if (isColdStart) initialListSyncPending = true;
   const wantFriends = friends === 'force'
     || friendsCache.length === 0
     || (Date.now() - friendsFetchedAt) > CACHE_TTL_MS;
@@ -583,6 +671,15 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
     // `Promise.all` ⇒ 任一项 reject 就让会话列表整批丢弃，且外层 `catch` 静默 ⇒
     // 列表落到 `conversations = []`，渲染成「暂无会话」。现在会话列表的失败只落
     // `convListError`（→ 错误态），**不**牵连同拍的好友/群腿，也**不**清空既有行。
+    const botSyncPromise = botEnabled()
+      ? Promise.race([
+          Promise.allSettled([
+            refreshSessionPreviews(),
+            ensureBotsLoaded({ emitUpdate: true }),
+          ]),
+          new Promise((resolve) => setTimeout(resolve, BOT_SYNC_TIMEOUT_MS)),
+        ])
+      : Promise.resolve();
     const [convRes, fr, grp] = await Promise.all([
       api.getConversations().then(
         rows => ({ rows, err: null }),
@@ -596,6 +693,7 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
       // 群取数独立兜底（禁拖垮单聊刷新）：失败/不可用按 refreshGroups 三态
       // 语义落（null = keep-last-known；404 = 空集 + fail-closed 翻面）。
       refreshGroups(),
+      botSyncPromise,
     ]);
     // 失败态与成功态**互斥落位**：成功一次即清零（错误态不得粘滞到下次成功）。
     convListError = convRes.err ? api.errKind(convRes.err) : null;
@@ -643,7 +741,9 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
       if (fr) writeRoster('friends', friendsCache);
       if (grp && Array.isArray(grp.groups)) writeRoster('groups', grp.groups);
     }
-  } catch { /* keep last known（末级兜底；会话列表腿的失败已在上面的 convListError 落位） */ }
+  } catch { /* keep last known（末级兜底；会话列表腿的失败已在上面的 convListError 落位） */ } finally {
+    initialListSyncPending = false;
+  }
   // 签名相同 ⇒ **零 DOM 操作**（卡 §4②）：内容没变时不做 innerHTML 全量重建
   // （重建会把每行头像 `<img>` 全部销毁重造，正是「每次进面板都闪一下」的机制）。
   renderListIfChanged();
@@ -706,6 +806,22 @@ function rosterSignature(list) {
   // 出现「窗关了但入口没回来」（签名闸跳过重建）。开/关窗本身各自会直接调
   // `renderList()`，本行只让签名闸与那条腿口径一致。
   parts.push(`win:${modalEls ? 1 : 0}`);
+  if (botEnabled()) {
+    for (const s of getBotAndTempSessions()) {
+      parts.push(
+        `botSess:${s.id}`,
+        s.name || '',
+        s.sessionKind || '',
+        s.lastMessageAt || 0,
+        s.lastPreview || '',
+        s.updatedAt || 0
+      );
+    }
+    for (const b of getCachedBots()) {
+      if (!b) continue;
+      parts.push(`bot:${b.id}`, b.name || '', b.avatarUrl || '', b.intro || '');
+    }
+  }
   return signatureOf(parts);
 }
 
@@ -715,15 +831,23 @@ function renderListIfChanged() {
   renderList();
 }
 
-/** 首帧：本地层名册快照 → 会话列表（同步、零 await、零网络）。
+/** 首帧：本地层名册快照 → 会话列表 + Bot 元信息/会话（同步、零 await、零网络）。
  *  本地层不可用 / 无快照 / 已有内存行 ⇒ 无操作（回落既有网络腿，零回归）。 */
 function seedConversationsFromStore() {
-  if (!isLocalStoreEnabled() || conversations.length) return false;
-  const cached = readRoster('conversations');
-  const rows = cached && Array.isArray(cached.payload) ? cached.payload : null;
-  if (!rows || !rows.length) return false;
-  conversations = rows.slice();
-  learnSelfFromGroupRows(conversations); // 加性 viewer 字段腿：缓存快照同样可学
+  let seeded = false;
+  if (isLocalStoreEnabled() && !conversations.length) {
+    const cached = readRoster('conversations');
+    const rows = cached && Array.isArray(cached.payload) ? cached.payload : null;
+    if (rows && rows.length) {
+      conversations = rows.slice();
+      learnSelfFromGroupRows(conversations); // 加性 viewer 字段腿：缓存快照同样可学
+      seeded = true;
+    }
+  }
+  const bots = seedBotsFromCache();
+  if (bots.length > 0) seeded = true;
+  if (seedBotSessionsFromStore()) seeded = true;
+  if (!seeded) return false;
   renderListIfChanged();
   updateBadge();
   return true;
@@ -6479,26 +6603,10 @@ export function initMessages() {
   if (initialized) return;
   initialized = true;
 
-  let previewSyncInFlight = false;
-  const refreshSessionPreviews = async () => {
-    if (previewSyncInFlight) return;
-    previewSyncInFlight = true;
-    try {
-      const resp = await fetch('/api/sessions');
-      if (!resp.ok) return;
-      const data = await resp.json();
-      if (Array.isArray(data.sessions)) {
-        state.sessions = data.sessions;
-        renderList();
-      }
-    } catch (_) {
-    } finally {
-      previewSyncInFlight = false;
-    }
-  };
   onMessage('friend_event', onFriendEvent);
   onMessage('sessionList', () => {
-    renderList();
+    writeBotSessionsSnapshot(state.sessions);
+    if (!initialListSyncPending) renderListIfChanged();
     const needsPreview = Array.isArray(state.sessions) &&
       state.sessions.some((s) => s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && !s.lastPreview);
     if (needsPreview) void refreshSessionPreviews();
@@ -6506,8 +6614,7 @@ export function initMessages() {
   onMessage('sessionRenamed', () => renderList());
   onMessage('done', () => { void refreshSessionPreviews(); });
   onMessage('agentDone', () => { void refreshSessionPreviews(); });
-  void refreshSessionPreviews();
-  window.addEventListener('bot-cache-updated', () => renderList());
+  window.addEventListener('bot-cache-updated', () => { if (!initialListSyncPending) renderListIfChanged(); });
   window.addEventListener('bot-temp-session-created', () => renderList());
   window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => renderList());
   window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => renderList());
@@ -6615,8 +6722,10 @@ export function initMessages() {
   // friend-face wiring (initMessages' polling/handlers stay sealed out).
   ensureDeviceChatWiring();
 
+  seedConversationsFromStore();
   renderList();
   if (loggedIn()) refreshConversations();
+  else void refreshSessionPreviews();
 }
 
 /** 联系人面板好友行入口 (§2.3 ②): open (or create) the chat with a friend. */

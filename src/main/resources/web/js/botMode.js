@@ -4,6 +4,9 @@ import { sendWs, onMessage } from './ws.js';
 import { resetChatForActiveSession } from './sidebar.js';
 import { flipAvatarToAgent, restoreAvatarAccountFace } from './activityBar.js';
 import { EVENTS, emit } from './events.js';
+import { key } from './branding.js';
+import { getCacheAccount } from './fmMessageCache.js';
+import { readRoster, writeRoster, isLocalStoreEnabled } from './localStore.js';
 // 发布隐藏开关（bot-release-hide 批）：封存判据唯一真源，本文件只读不另立（见
 // featureFlags.js:botEnabled）。封存时 **入口不挂**、渲染腿整支不动（零删除）。
 import { botEnabled } from './featureFlags.js';
@@ -284,6 +287,7 @@ export function syncUpdatedBotCache(updated) {
   } else {
     cachedBots = [...cachedBots, updated];
   }
+  writeBotSnapshot(cachedBots);
   emit(window, EVENTS.BOT_LIST_CHANGED, { bot: updated });
   syncMainSessionChrome();
 }
@@ -933,12 +937,102 @@ export function openBotProfileModal(bot) {
   document.body.appendChild(backdrop);
 }
 
+const LS_BOT_LIST_KEY = key('bot_list_cache');
+const BOT_CACHE_TTL_MS = 60 * 1000;
+
 let cachedBots = [];
+let botsFetchedAt = 0;
+let botsCacheAcct = '';
+/** @type {Promise<any[]>|null} */
+let botsFetchInFlight = null;
 let savedMainSessionId = null;
 
-export function setCachedBots(bots) {
+function compactBotMeta(b) {
+  return {
+    id: b.id,
+    name: b.name || '',
+    sessionId: b.sessionId || `bot-sess-${b.id}`,
+    avatar: b.avatar || null,
+    avatarUrl: b.avatarUrl || '',
+    intro: b.intro || '',
+    isDefault: Boolean(b.isDefault),
+    sortOrder: Number.isFinite(b.sortOrder) ? b.sortOrder : 0,
+    createdAt: b.createdAt || 0,
+    updatedAt: b.updatedAt || 0,
+  };
+}
+
+function writeBotSnapshot(bots) {
+  if (!botEnabled()) return;
+  const acct = getCacheAccount();
+  const compact = (Array.isArray(bots) ? bots : []).filter((b) => b && b.id).map(compactBotMeta);
+  if (isLocalStoreEnabled()) {
+    writeRoster('bots', compact);
+  }
+  try {
+    localStorage.setItem(LS_BOT_LIST_KEY, JSON.stringify({ acct, bots: compact }));
+  } catch { /* private mode / quota */ }
+}
+
+function readBotSnapshot() {
+  if (!botEnabled()) return [];
+  const acct = getCacheAccount();
+  if (isLocalStoreEnabled()) {
+    const cached = readRoster('bots');
+    if (cached && Array.isArray(cached.payload)) return cached.payload;
+  }
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_BOT_LIST_KEY) || 'null');
+    if (raw && raw.acct === acct && Array.isArray(raw.bots)) return raw.bots;
+  } catch { /* non-critical */ }
+  return [];
+}
+
+export function seedBotsFromCache() {
+  if (!botEnabled()) return [];
+  const acct = getCacheAccount();
+  if (botsCacheAcct && botsCacheAcct !== acct) {
+    cachedBots = [];
+    botsFetchedAt = 0;
+  }
+  botsCacheAcct = acct;
+  if (cachedBots.length > 0) return cachedBots;
+  const snap = readBotSnapshot();
+  if (snap.length > 0) {
+    cachedBots = snap;
+    syncMainSessionChrome();
+  }
+  return cachedBots;
+}
+
+export function setCachedBots(bots, { persist = true } = {}) {
+  botsCacheAcct = getCacheAccount();
   cachedBots = Array.isArray(bots) ? bots : [];
+  if (persist && botEnabled()) {
+    writeBotSnapshot(cachedBots);
+  }
   syncMainSessionChrome();
+}
+
+export async function ensureBotsLoaded({ force = false, emitUpdate = true } = {}) {
+  if (!botEnabled()) return [];
+  seedBotsFromCache();
+  if (!force && botsFetchedAt > 0 && (Date.now() - botsFetchedAt) < BOT_CACHE_TTL_MS) {
+    return cachedBots;
+  }
+  if (botsFetchInFlight) return botsFetchInFlight;
+  botsFetchInFlight = (async () => {
+    try {
+      const list = await fetchBots();
+      botsFetchedAt = Date.now();
+      setCachedBots(list);
+      if (emitUpdate) emit(window, EVENTS.BOT_CACHE_UPDATED);
+      return cachedBots;
+    } finally {
+      botsFetchInFlight = null;
+    }
+  })();
+  return botsFetchInFlight;
 }
 
 export function getCachedBots() {
