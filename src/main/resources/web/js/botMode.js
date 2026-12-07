@@ -75,14 +75,6 @@ export function renderBotAvatarSvg(avatar, size = 36) {
   svg.setAttribute('aria-hidden', 'true');
   svg.classList.add('bot-avatar-svg');
 
-  const bg = document.createElementNS(svgNS, 'circle');
-  bg.setAttribute('cx', '5.5');
-  bg.setAttribute('cy', '5.5');
-  bg.setAttribute('r', '5.5');
-  bg.setAttribute('fill', color);
-  bg.setAttribute('fill-opacity', '0.16');
-  svg.appendChild(bg);
-
   for (let r = 0; r < 7; r++) {
     const row = String(pattern[r] || '');
     for (let c = 0; c < 7; c++) {
@@ -102,11 +94,17 @@ export function renderBotAvatarSvg(avatar, size = 36) {
 }
 
 export function renderBotAvatarNode(botOrAvatar, size = 36) {
-  const avatarUrl = botOrAvatar && typeof botOrAvatar.avatarUrl === 'string' ? botOrAvatar.avatarUrl.trim() : '';
-  if (avatarUrl) {
+  const rawUrl = botOrAvatar && typeof botOrAvatar.avatarUrl === 'string' ? botOrAvatar.avatarUrl.trim() : '';
+  const avatarObj = botOrAvatar && botOrAvatar.avatar ? botOrAvatar.avatar : botOrAvatar;
+  if (rawUrl) {
+    const ver = botOrAvatar && botOrAvatar.updatedAt ? String(botOrAvatar.updatedAt) : '';
+    let src = rawUrl;
+    if (ver && src.startsWith('/api/bots/') && !src.includes('v=')) {
+      src += (src.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(ver);
+    }
     const img = document.createElement('img');
     img.className = 'bot-avatar-img';
-    img.src = avatarUrl;
+    img.src = src;
     img.alt = (botOrAvatar && botOrAvatar.name) ? String(botOrAvatar.name) : 'Bot';
     img.width = size;
     img.height = size;
@@ -118,9 +116,12 @@ export function renderBotAvatarNode(botOrAvatar, size = 36) {
     img.style.display = 'block';
     img.style.flexShrink = '0';
     img.draggable = false;
+    img.addEventListener('error', () => {
+      const fallback = renderBotAvatarSvg(avatarObj, size);
+      img.replaceWith(fallback);
+    }, { once: true });
     return img;
   }
-  const avatarObj = botOrAvatar && botOrAvatar.avatar ? botOrAvatar.avatar : botOrAvatar;
   return renderBotAvatarSvg(avatarObj, size);
 }
 
@@ -747,18 +748,23 @@ export function openBotProfileModal(bot) {
   backdrop.setAttribute('aria-label', `${currentBot.name || 'Bot'} 资料`);
 
   const modal = document.createElement('div');
-  modal.className = 'bot-modal bot-profile-modal';
+  modal.className = 'bot-modal bot-profile-modal bot-profile-ap-shell';
 
-  const header = document.createElement('div');
-  header.className = 'bot-profile-header';
+  const modalTitle = document.createElement('h3');
+  modalTitle.className = 'bot-profile-modal-title';
+  modalTitle.textContent = currentBot.name || 'Bot';
+  modal.appendChild(modalTitle);
+
+  const pane = document.createElement('section');
+  pane.className = 'ap-pane bot-profile-ap-pane';
 
   const avatarBtn = document.createElement('button');
   avatarBtn.type = 'button';
-  avatarBtn.className = 'bot-profile-avatar-btn';
+  avatarBtn.className = 'ap-avatar-box bot-profile-avatar-box';
   avatarBtn.title = '点击更换头像';
   avatarBtn.setAttribute('aria-label', '点击更换头像');
   const renderAvatar = () => {
-    avatarBtn.replaceChildren(renderBotAvatarNode(currentBot, 56));
+    avatarBtn.replaceChildren(renderBotAvatarNode(currentBot, 72));
   };
   renderAvatar();
 
@@ -768,15 +774,25 @@ export function openBotProfileModal(bot) {
   fileInput.hidden = true;
   avatarBtn.addEventListener('click', () => fileInput.click());
 
-  const titleWrap = document.createElement('div');
-  titleWrap.className = 'bot-profile-title-wrap';
+  const nameRow = document.createElement('div');
+  nameRow.className = 'ap-namerow';
+  const nameLabel = document.createElement('span');
+  nameLabel.className = 'ap-name-label';
+  nameLabel.textContent = '名称';
   const nameInput = document.createElement('input');
   nameInput.type = 'text';
-  nameInput.className = 'bot-input bot-profile-name-input';
+  nameInput.className = 'ap-name-input bot-profile-name-input';
   nameInput.value = currentBot.name || '';
   nameInput.placeholder = 'Bot 名称';
   nameInput.setAttribute('aria-label', 'Bot 名称');
-  const addrEl = document.createElement('div');
+  nameInput.addEventListener('input', () => {
+    modalTitle.textContent = nameInput.value.trim() || 'Bot';
+  });
+  nameRow.append(nameLabel, nameInput);
+
+  const metaRow = document.createElement('div');
+  metaRow.className = 'bot-profile-meta-row';
+  const addrEl = document.createElement('span');
   addrEl.className = 'bot-profile-addr';
   addrEl.textContent = `bot:${currentBot.id}${currentBot.isDefault ? ' · 默认' : ''}`;
   const avatarActions = document.createElement('div');
@@ -792,9 +808,10 @@ export function openBotProfileModal(bot) {
   resetAvatarBtn.textContent = '恢复默认';
   resetAvatarBtn.hidden = !currentBot.avatarUrl;
   avatarActions.append(uploadHint, resetAvatarBtn);
-  titleWrap.append(nameInput, addrEl, avatarActions);
-  header.append(avatarBtn, fileInput, titleWrap);
-  modal.appendChild(header);
+  metaRow.append(addrEl, avatarActions);
+
+  pane.append(avatarBtn, fileInput, nameRow, metaRow);
+  modal.appendChild(pane);
 
   const soulSec = document.createElement('div');
   soulSec.className = 'bot-profile-section';
@@ -806,7 +823,7 @@ export function openBotProfileModal(bot) {
   soulHead.appendChild(soulLbl);
   const soulInput = document.createElement('textarea');
   soulInput.className = 'bot-input bot-textarea bot-profile-soul-input';
-  soulInput.rows = 8;
+  soulInput.rows = 10;
   soulInput.placeholder = '加载中…';
   soulInput.disabled = true;
   soulSec.append(soulHead, soulInput);
@@ -935,20 +952,50 @@ export function openBotProfileModal(bot) {
 
 let cachedBots = [];
 let savedMainSessionId = null;
+let botsLoadPromise = null;
+let botsLoadedOnce = false;
 
 export function setCachedBots(bots) {
   cachedBots = Array.isArray(bots) ? bots : [];
+  botsLoadedOnce = true;
   syncMainSessionChrome();
+  emit(window, EVENTS.BOT_CACHE_UPDATED);
 }
 
 export function getCachedBots() {
   return cachedBots;
 }
 
-export function getBotBySessionId(sessionId) {
-  if (!sessionId) return null;
-  return cachedBots.find((b) => (b.sessionId || `bot-sess-${b.id}`) === sessionId) || null;
+export function ensureBotsLoaded() {
+  if (!botEnabled()) return Promise.resolve([]);
+  if (botsLoadedOnce || cachedBots.length > 0) return Promise.resolve(cachedBots);
+  if (botsLoadPromise) return botsLoadPromise;
+  botsLoadPromise = fetchBots()
+    .then((bots) => {
+      setCachedBots(bots);
+      return cachedBots;
+    })
+    .catch(() => cachedBots)
+    .finally(() => {
+      botsLoadPromise = null;
+    });
+  return botsLoadPromise;
 }
+
+export function getBotBySessionId(sessionId, botId = null) {
+  if (!sessionId && !botId) return null;
+  return (
+    cachedBots.find(
+      (b) => (botId && b.id === botId) || (sessionId && (b.sessionId || `bot-sess-${b.id}`) === sessionId)
+    ) || null
+  );
+}
+
+uiBridge.getBotDisplayNameForSession = (s) => {
+  if (!s) return '';
+  const match = getBotBySessionId(s.id, s.botId);
+  return (match && match.name) || s.name || '新对话';
+};
 
 function isMainSession(s) {
   return s && s.sessionKind !== 'bot' && s.sessionKind !== 'temp';
@@ -986,10 +1033,13 @@ let lastSyncedSessionId = null;
 export function syncMainSessionChrome() {
   const mainEl = document.getElementById('main');
   if (!mainEl) return;
+  if (botEnabled() && !botsLoadedOnce && cachedBots.length === 0) {
+    void ensureBotsLoaded();
+  }
   const active = Array.isArray(state.sessions)
     ? state.sessions.find((s) => s.id === state.activeSessionId)
     : null;
-  const botMatch = getBotBySessionId(state.activeSessionId);
+  const botMatch = getBotBySessionId(state.activeSessionId, active?.botId);
   const kind = active?.sessionKind || (botMatch ? 'bot' : '');
   // 缺席配置不显示 bot/temp 特殊会话壳；会话数据与侧栏条目仍留存。
   const isSpecial = botEnabled() && (kind === 'bot' || kind === 'temp');
@@ -1065,8 +1115,6 @@ export function openSessionInMainWindow(sessionMeta) {
   if (document.body.classList.contains('mobile-layer')) {
     uiBridge.focusMobileChatDock?.();
   }
-  const input = document.getElementById('input');
-  if (input && typeof input.focus === 'function') input.focus();
 }
 
 export function openBotSession(bot) {
@@ -1077,6 +1125,7 @@ export function openBotSession(bot) {
   const sid = bot.sessionId || `bot-sess-${bot.id}`;
   openSessionInMainWindow({
     id: sid,
+    botId: bot.id,
     name: bot.name || 'Bot',
     sessionKind: 'bot',
     createdAt: bot.createdAt || Date.now(),

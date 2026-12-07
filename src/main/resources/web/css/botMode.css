@@ -141,15 +141,18 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
 
 .bot-avatar-wrap {
   flex-shrink: 0;
-  width: 36px;
-  height: 36px;
   border-radius: 50%;
   overflow: hidden;
   aspect-ratio: 1 / 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: color-mix(in srgb, var(--ds-accent) 12%, transparent);
+  background: var(--glass-etched-bg);
+  border: 1px solid var(--glass-etched-border);
+}
+
+.bot-avatar-clickable {
+  cursor: pointer;
 }
 
 .bot-row-info {
@@ -755,7 +758,48 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
   background: var(--glass-control-bg-hover, var(--color-surface));
 }
 
-/* Phase 2: Bot profile sheet avatar & Soul.md editor */
+/* Phase 2: Bot profile sheet avatar & Soul.md editor (replicates .ap-pane + #memory-modal) */
+.bot-profile-ap-shell {
+  width: min(560px, 92vw);
+}
+
+.bot-profile-modal-title {
+  margin: 0 0 12px;
+  font-size: var(--ds-fs-title-lg, 17px);
+  font-weight: 600;
+  color: var(--color-text);
+  text-align: center;
+}
+
+.bot-profile-ap-pane {
+  margin-bottom: 14px;
+}
+
+.bot-profile-avatar-box {
+  margin: 0 auto;
+}
+
+.bot-profile-avatar-box img,
+.bot-profile-avatar-box svg {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  border: 1px solid var(--glass-control-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-control-highlight),
+    0 2px 8px var(--glass-control-shadow);
+}
+
+.bot-profile-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .bot-profile-avatar-btn {
   width: 56px;
   height: 56px;

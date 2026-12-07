@@ -4,7 +4,7 @@
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
 import { nfIconEl } from './iconButtons.js';
-import { getCachedBots, openSessionInMainWindow, renderBotAvatarNode } from './botMode.js';
+import { getCachedBots, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode } from './botMode.js';
 import { fmBubbleRowClass } from './chatUi.js';
 import { bindComposerDrop } from './input/pasteDrop.js';
 // 消息条目统一批 2026-11-18：气泡节点 / 附件区 / footer 基座 / 叠卡 footer 分态
@@ -736,11 +736,20 @@ function renderList() {
   return withFocusKey(document.getElementById('fm-conversations'), renderListInner);
 }
 
+let botCacheListenerBound = false;
+
 function getBotAndTempSessions() {
   // 封存（bot-release-hide 批）：bot/临时会话行整段不入列表 —— 列表里既无行可点，
   // 「忙碌空态」判据（conversations.length + 本返回值）也随之不被 bot 行占位。
   // 会话数据本身（state.sessions / 后端 sessionKind）一字不动，开关打开即原样回来。
   if (!botEnabled()) return [];
+  if (!botCacheListenerBound) {
+    botCacheListenerBound = true;
+    window.addEventListener(EVENTS.BOT_CACHE_UPDATED, () => {
+      if (typeof renderList === 'function') renderList();
+    });
+  }
+  if (getCachedBots().length === 0) void ensureBotsLoaded();
   const map = new Map();
   if (Array.isArray(state.sessions)) {
     for (const s of state.sessions) {
@@ -761,18 +770,26 @@ function botSessionRow(s) {
   row.dataset.sessionKind = s.sessionKind || 'temp';
 
   const bots = getCachedBots();
-  const botMatch = bots.find((b) => (b.sessionId || `bot-sess-${b.id}`) === s.id);
+  const botMatch = bots.find((b) => (s.botId && b.id === s.botId) || (b.sessionId || `bot-sess-${b.id}`) === s.id);
 
-  const av = el('div', 'bot-avatar-wrap');
+  const av = el('div', 'fm-avatar fm-avatar-40 bot-avatar-wrap');
   if (s.sessionKind === 'bot' || botMatch) {
-    av.appendChild(renderBotAvatarNode(botMatch, 36));
+    av.appendChild(renderBotAvatarNode(botMatch, 40));
+    if (botMatch) {
+      av.classList.add('bot-avatar-clickable');
+      av.title = '查看 / 编辑 Bot 资料与 Soul';
+      av.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openBotProfileModal(botMatch);
+      });
+    }
   } else {
     av.innerHTML = '<i data-lucide="message-square"></i>';
   }
 
   const main = el('div', 'bot-conv-main');
   const top = el('div', 'bot-conv-top');
-  top.appendChild(el('span', 'bot-conv-name', s.name || '新对话'));
+  top.appendChild(el('span', 'bot-conv-name', (botMatch && botMatch.name) || s.name || '新对话'));
   top.appendChild(el('span', 'bot-conv-badge', s.sessionKind === 'bot' ? 'Bot' : '临时会话'));
   const ts = s.lastMessageAt || s.updatedAt || s.createdAt;
   if (ts) top.appendChild(el('span', 'fm-conv-time bot-conv-time', fmtTime(ts)));

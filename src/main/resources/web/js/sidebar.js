@@ -1,6 +1,6 @@
 // sidebar.js — Left panel management: nav tabs, agent list, settings, session sidebar
 
-import state, { getLsSessionsKey, getLsDraftsKey } from './state.js';
+import state, { getLsSessionsKey, getLsDraftsKey, uiBridge } from './state.js';
 import { brand } from './brand.js';
 import { key } from './branding.js';
 import { deviceScopedKey } from './deviceScope.js';
@@ -1751,11 +1751,13 @@ function updateHeaderSessionName() {
       // EMPTY string — the mechanism name is a key, not a display fallback, and
       // the empty <span> keeps the header's center-slot layout intact (no jump).
       // Named root → display name as before; non-root agents keep their own name.
-      const label = (active.sessionKind === 'bot' || active.sessionKind === 'temp')
-        ? (active.name || '新对话')
-        : agentName === ROOT_AGENT_KEY
-          ? (isRootNamed() ? rootDisplayName() : '')
-          : agentDisplayName(agentName);
+      const label = active.sessionKind === 'bot'
+        ? (uiBridge.getBotDisplayNameForSession?.(active) || active.name || '新对话')
+        : active.sessionKind === 'temp'
+          ? (active.name || '新对话')
+          : agentName === ROOT_AGENT_KEY
+            ? (isRootNamed() ? rootDisplayName() : '')
+            : agentDisplayName(agentName);
       sessionNameEl.textContent = label;
       sessionNameEl.style.display = '';
     }
@@ -2210,7 +2212,9 @@ export function resetChatForActiveSession() {
 
   stopSpinner();
 
-  if (!isBusy) pv.dom.input.focus();
+  const activeMeta = Array.isArray(state.sessions) ? state.sessions.find((s) => s.id === sid) : null;
+  const skipAutoFocus = activeMeta?.sessionKind === 'bot' || document.body.classList.contains('mobile-layer');
+  if (!isBusy && !skipAutoFocus) pv.dom.input.focus();
 
   // 任务面换血（ReminderIsland 复刻批 2026-11-02）：本槽位渲染 = 待办列表
   //（renderTodoTaskList；旧 delegate 链块渲染 taskList.renderTaskList 代码零删除、

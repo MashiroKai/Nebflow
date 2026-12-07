@@ -123,7 +123,7 @@ private[gateway] object BotRoutes:
                   .flatMap {
                     case Right(bot) =>
                       (sessionStore.getOrCreateSession(bot.sessionId, bot.name, sessionKind = Some("bot")) *>
-                        sessionStore.promoteToBotSession(bot.sessionId, bot.id)).attempt *>
+                        sessionStore.promoteToBotSession(bot.sessionId, bot.id, Some(bot.name))).attempt *>
                         Ok(Json.obj("bot" -> bot.asJson))
                     case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                   }
@@ -168,7 +168,9 @@ private[gateway] object BotRoutes:
                     projectIds = projectIds
                   )
                   .flatMap {
-                    case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
+                    case Right(bot) =>
+                      sessionStore.promoteToBotSession(bot.sessionId, bot.id, Some(bot.name)).attempt *>
+                        Ok(Json.obj("bot" -> bot.asJson))
                     case Left(err) => NotFound(Json.obj("error" -> err.asJson))
                   }
             }
@@ -220,9 +222,10 @@ private[gateway] object BotRoutes:
                     updateIo.flatMap {
                       case Left(err) => NotFound(Json.obj("error" -> err.asJson))
                       case Right(updatedBot) =>
-                        IO.blocking(MemoryStore.loadBotSoulMemory(botId).getOrElse("")).flatMap { soul =>
-                          Ok(Json.obj("bot" -> updatedBot.asJson, "soul" -> soul.asJson))
-                        }
+                        sessionStore.promoteToBotSession(updatedBot.sessionId, updatedBot.id, Some(updatedBot.name)).attempt *>
+                          IO.blocking(MemoryStore.loadBotSoulMemory(botId).getOrElse("")).flatMap { soul =>
+                            Ok(Json.obj("bot" -> updatedBot.asJson, "soul" -> soul.asJson))
+                          }
                     }
                 }
               }
@@ -257,19 +260,25 @@ private[gateway] object BotRoutes:
           }
         }
 
-      case req @ GET -> Root / "bots" / botId / "avatar" =>
-        withAuth(req) {
-          store.readBotAvatar(botId).flatMap {
-            case None => NotFound(Json.obj("error" -> s"Avatar not found for bot: $botId".asJson))
-            case Some(bytes) =>
-              val mediaType =
-                if bytes.length >= 4 && bytes(0) == 0x89.toByte && bytes(1) == 0x50.toByte then MediaType.image.png
-                else MediaType.image.jpeg
-              Ok(bytes).map(
-                _.withContentType(`Content-Type`(mediaType))
-                  .putHeaders(Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "private, max-age=300"))
-              )
-          }
+      case GET -> Root / "bots" / botId / "avatar" =>
+        store.readBotAvatar(botId).flatMap {
+          case None => NotFound(Json.obj("error" -> s"Avatar not found for bot: $botId".asJson))
+          case Some(bytes) =>
+            val isPng = bytes.length >= 4 && bytes(0) == 0x89.toByte && bytes(1) == 0x50.toByte &&
+              bytes(2) == 0x4e.toByte && bytes(3) == 0x47.toByte
+            val isWebp = bytes.length >= 12 &&
+              bytes(0) == 'R'.toByte && bytes(1) == 'I'.toByte && bytes(2) == 'F'.toByte && bytes(3) == 'F'.toByte &&
+              bytes(8) == 'W'.toByte && bytes(9) == 'E'.toByte && bytes(10) == 'B'.toByte && bytes(11) == 'P'.toByte
+            val mediaType =
+              if isPng then MediaType.image.png
+              else if isWebp then MediaType.image.webp
+              else MediaType.image.jpeg
+            IO.pure(
+              Response[IO](Status.Ok)
+                .withEntity(fs2.Stream.emits(bytes).covary[IO])
+                .withContentType(`Content-Type`(mediaType))
+                .putHeaders(Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "private, max-age=300"))
+            )
         }
 
       case req @ PUT -> Root / "bots" / botId / "avatar" =>
@@ -347,6 +356,7 @@ private[gateway] object BotRoutes:
                     case None => IO.unit
                   for
                     _ <- saveUserIo
+                    _ <- sessionStore.promoteToBotSession(savedBot.sessionId, savedBot.id, Some(savedBot.name)).attempt
                     st <- BotOnboardingService.markProfileSaved(PathUtil.dataRoot)
                     finalUser <- IO.delay(MemoryStore.loadUserMemory.map(BotOnboardingService.extractUserNameFromMarkdown).getOrElse(userName.getOrElse("")))
                     r <- Ok(
