@@ -46,7 +46,10 @@ case class BotRecord(
   modelRef: Option[String] = None,
   sessionId: String = "",
   createdAt: Long,
-  updatedAt: Long
+  updatedAt: Long,
+  isDefault: Boolean = false,
+  avatarUrl: Option[String] = None,
+  projectIds: List[String] = Nil
 )
 
 object BotRecord:
@@ -61,7 +64,10 @@ object BotRecord:
       "modelRef" -> b.modelRef.asJson,
       "sessionId" -> b.sessionId.asJson,
       "createdAt" -> b.createdAt.asJson,
-      "updatedAt" -> b.updatedAt.asJson
+      "updatedAt" -> b.updatedAt.asJson,
+      "isDefault" -> b.isDefault.asJson,
+      "avatarUrl" -> b.avatarUrl.asJson,
+      "projectIds" -> b.projectIds.asJson
     )
   }
 
@@ -79,11 +85,35 @@ object BotRecord:
         .map(_.map(_.trim).filter(_.nonEmpty).getOrElse(s"bot-sess-$id"))
       createdAt <- c.downField("createdAt").as[Option[Long]].map(_.getOrElse(0L))
       updatedAt <- c.downField("updatedAt").as[Option[Long]].map(_.getOrElse(createdAt))
-    yield BotRecord(id, name, avatar, intro, plugins, modelRef, sessionId, createdAt, updatedAt)
+      isDefault <- c.downField("isDefault").as[Option[Boolean]].map(_.getOrElse(false))
+      avatarUrl <- c.downField("avatarUrl").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty))
+      projectIdsRaw <- c.downField("projectIds").as[Option[List[String]]]
+      projectsAlias <- c.downField("projects").as[Option[List[String]]]
+      projectIds = projectIdsRaw.orElse(projectsAlias).getOrElse(Nil).map(_.trim).filter(_.nonEmpty).distinct
+    yield BotRecord(
+      id,
+      name,
+      avatar,
+      intro,
+      plugins,
+      modelRef,
+      sessionId,
+      createdAt,
+      updatedAt,
+      isDefault,
+      avatarUrl,
+      projectIds
+    )
   }
 
 final class BotStore(storeFile: => os.Path):
   private val ioLock = new ReentrantLock()
+
+  def botDir(botId: String): os.Path = (storeFile / os.up) / botId
+
+  def botSoulPath(botId: String): os.Path = botDir(botId) / "Soul.md"
+
+  def botAvatarFile(botId: String): os.Path = botDir(botId) / "avatar"
 
   private def readAllSync(): List[BotRecord] =
     ioLock.lock()
@@ -114,10 +144,18 @@ final class BotStore(storeFile: => os.Path):
   def get(id: String): IO[Option[BotRecord]] =
     list.map(_.find(_.id == id))
 
+  def defaultBot: IO[Option[BotRecord]] =
+    list.map(_.find(_.isDefault))
+
   def findBySessionId(sessionId: String): IO[Option[BotRecord]] =
     val clean = sessionId.trim
     if clean.isEmpty then IO.pure(None)
     else list.map(_.find(_.sessionId == clean))
+
+  def botsForProject(projectName: String): IO[List[BotRecord]] =
+    val clean = projectName.trim
+    if clean.isEmpty then IO.pure(Nil)
+    else list.map(_.filter(_.projectIds.contains(clean)))
 
   def create(
     name: String,
@@ -125,7 +163,10 @@ final class BotStore(storeFile: => os.Path):
     intro: String = "",
     plugins: List[String] = Nil,
     modelRef: Option[String] = None,
-    sessionId: Option[String] = None
+    sessionId: Option[String] = None,
+    isDefault: Boolean = false,
+    avatarUrl: Option[String] = None,
+    projectIds: List[String] = Nil
   ): IO[Either[String, BotRecord]] =
     val cleanName = name.trim
     if cleanName.isEmpty then IO.pure(Left("Bot name must not be empty"))
@@ -138,6 +179,8 @@ final class BotStore(storeFile: => os.Path):
           val resolvedSessionId = sessionId.map(_.trim).filter(_.nonEmpty).getOrElse(s"bot-sess-$id")
           val cleanPlugins = plugins.map(_.trim).filter(_.nonEmpty).distinct
           val cleanModelRef = modelRef.map(_.trim).filter(_.nonEmpty)
+          val cleanAvatarUrl = avatarUrl.map(_.trim).filter(_.nonEmpty)
+          val cleanProjectIds = projectIds.map(_.trim).filter(_.nonEmpty).distinct
           val record = BotRecord(
             id = id,
             name = cleanName,
@@ -147,7 +190,10 @@ final class BotStore(storeFile: => os.Path):
             modelRef = cleanModelRef,
             sessionId = resolvedSessionId,
             createdAt = now,
-            updatedAt = now
+            updatedAt = now,
+            isDefault = isDefault,
+            avatarUrl = cleanAvatarUrl,
+            projectIds = cleanProjectIds
           )
           val existing = readAllSync()
           writeAllSync(record :: existing)
@@ -155,13 +201,33 @@ final class BotStore(storeFile: => os.Path):
         finally ioLock.unlock()
       }
 
+  def upsertDefaultBot(record: BotRecord): IO[BotRecord] =
+    IO.blocking {
+      ioLock.lock()
+      try
+        val existing = readAllSync()
+        existing.find(_.isDefault) match
+          case Some(cur) => cur
+          case None =>
+            val clean = record.copy(
+              isDefault = true,
+              projectIds = record.projectIds.map(_.trim).filter(_.nonEmpty).distinct
+            )
+            val withoutSameId = existing.filterNot(_.id == clean.id)
+            writeAllSync(clean :: withoutSameId)
+            clean
+      finally ioLock.unlock()
+    }
+
   def update(
     id: String,
     name: Option[String] = None,
     avatar: Option[BotAvatar] = None,
     intro: Option[String] = None,
     plugins: Option[List[String]] = None,
-    modelRef: Option[Option[String]] = None
+    modelRef: Option[Option[String]] = None,
+    avatarUrl: Option[Option[String]] = None,
+    projectIds: Option[List[String]] = None
   ): IO[Either[String, BotRecord]] =
     IO.blocking {
       ioLock.lock()
@@ -175,18 +241,41 @@ final class BotStore(storeFile: => os.Path):
             val nextIntro = intro.map(_.trim).getOrElse(cur.intro)
             val nextPlugins = plugins.map(_.map(_.trim).filter(_.nonEmpty).distinct).getOrElse(cur.plugins)
             val nextModelRef = modelRef.map(_.map(_.trim).filter(_.nonEmpty)).getOrElse(cur.modelRef)
+            val nextAvatarUrl = avatarUrl.map(_.map(_.trim).filter(_.nonEmpty)).getOrElse(cur.avatarUrl)
+            val nextProjectIds = projectIds.map(_.map(_.trim).filter(_.nonEmpty).distinct).getOrElse(cur.projectIds)
             val updated = cur.copy(
               name = nextName,
               avatar = nextAvatar,
               intro = nextIntro,
               plugins = nextPlugins,
               modelRef = nextModelRef,
+              avatarUrl = nextAvatarUrl,
+              projectIds = nextProjectIds,
               updatedAt = System.currentTimeMillis()
             )
             writeAllSync(existing.map(b => if b.id == id then updated else b))
             Right(updated)
       finally ioLock.unlock()
     }
+
+  def readBotAvatar(botId: String): IO[Option[Array[Byte]]] =
+    IO.blocking {
+      val f = botAvatarFile(botId)
+      if os.isFile(f) then Some(os.read.bytes(f)) else None
+    }
+
+  def writeBotAvatar(botId: String, bytes: Array[Byte]): IO[Either[String, BotRecord]] =
+    IO.blocking {
+      val f = botAvatarFile(botId)
+      os.makeDir.all(f / os.up)
+      os.write.over(f, bytes, createFolders = true)
+    } *> update(botId, avatarUrl = Some(Some(s"/api/bots/$botId/avatar")))
+
+  def clearBotAvatar(botId: String): IO[Either[String, BotRecord]] =
+    IO.blocking {
+      val f = botAvatarFile(botId)
+      if os.exists(f) then os.remove(f)
+    } *> update(botId, avatarUrl = Some(None))
 
   def delete(id: String): IO[Boolean] =
     IO.blocking {

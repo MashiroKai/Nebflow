@@ -761,6 +761,14 @@ object GatewayMain extends IOApp:
                         sessionStore.ensureActiveAgentSession(RootAgentIdentity.Name)
                       }
                       .flatMap { bootRoot =>
+                        ProjectStore.list().attempt.flatMap { mountedRes =>
+                          val mountedNames = mountedRes.toOption.getOrElse(Nil).map(_.name)
+                          nebflow.core.BotMainUnifyMigration.runAtBoot(
+                            sessionStore,
+                            mountedNames,
+                            preferredSessionId = Some(bootRoot.id)
+                          )
+                        } *>
                         // Clear per-session model overrides on restart so all sessions
                         // follow the global fallback order from config.
                         sessionStore.clearAllSessionModels() *> McpManager.create.flatMap { mcpManager =>

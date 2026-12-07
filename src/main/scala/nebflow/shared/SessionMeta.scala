@@ -73,7 +73,9 @@ case class SessionMeta(
    * 视为常驻（永不进入 7 天清理集且 `stand pack` 必带）；`None` / `Some(false)`
    * 时按常规前缀与索引判据处理。置末保持位置构造兼容。
    */
-  pinned: Option[Boolean] = None
+  pinned: Option[Boolean] = None,
+  /** Bot unify Phase 1: optional Bot ID for `"bot"` sessions (fast O(1) resolution). */
+  botId: Option[String] = None
 )
 
 object SessionMeta:
@@ -181,7 +183,9 @@ object SessionMeta:
       m.sessionKind.fold(withTaskTitle)(k => withTaskTitle.deepMerge(Json.obj("sessionKind" -> k.asJson)))
     val withPinned =
       m.pinned.fold(withSessionKind)(p => withSessionKind.deepMerge(Json.obj("pinned" -> p.asJson)))
-    if m.bridges.nonEmpty then withPinned.deepMerge(Json.obj("bridges" -> m.bridges.asJson)) else withPinned
+    val withBotId =
+      m.botId.fold(withPinned)(b => withPinned.deepMerge(Json.obj("botId" -> b.asJson)))
+    if m.bridges.nonEmpty then withBotId.deepMerge(Json.obj("bridges" -> m.bridges.asJson)) else withBotId
   }
 
   given Decoder[SessionMeta] = Decoder.instance { c =>
@@ -216,6 +220,7 @@ object SessionMeta:
       taskTitle <- c.downField("taskTitle").as[Option[String]]
       sessionKind <- c.downField("sessionKind").as[Option[String]]
       pinned <- c.downField("pinned").as[Option[Boolean]]
+      botId <- c.downField("botId").as[Option[String]]
     yield
       val mode = safetyMode.getOrElse(if legacyBypass.getOrElse(false) then "auto-all" else "confirm-edits")
       SessionMeta(
@@ -235,7 +240,8 @@ object SessionMeta:
         taskId,
         taskTitle,
         sessionKind,
-        pinned
+        pinned,
+        botId
       )
   }
 

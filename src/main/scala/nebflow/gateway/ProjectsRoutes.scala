@@ -148,8 +148,18 @@ private[gateway] object ProjectsRoutes:
 
       case req @ GET -> Root / "projects" =>
         withAuth(req) {
-          (ProjectStore.list(), ProjectStore.listAll())
-            .mapN { (projects, all) =>
+          (ProjectStore.list(), ProjectStore.listAll(), nebflow.core.BotStore.default.list)
+            .mapN { (projects, all, bots) =>
+              def botFields(projectName: String): List[(String, Json)] =
+                val matching = bots.filter(_.projectIds.contains(projectName))
+                List(
+                  "botIds" -> matching.map(_.id).asJson,
+                  "botNames" -> matching.map(_.name).asJson,
+                  "bots" -> matching
+                    .map(b => Json.obj("id" -> b.id.asJson, "name" -> b.name.asJson, "isDefault" -> b.isDefault.asJson))
+                    .asJson
+                )
+
               // unmount-console 面板批 2026-11-02：additive `unmounted` 数组——卸载态
               // 项目的可见去处（「已卸载」分组数据源；行形与 mounted 行同构 +
               // unmountedAt）。老前端忽略未知键零破坏；已归档项目仍不出列（归档保持
@@ -157,8 +167,8 @@ private[gateway] object ProjectsRoutes:
               val unmountedRows = all
                 .filter(pd => pd.unmounted.contains(true) && !pd.archived.contains(true))
                 .sortBy(pd => -(pd.unmountedAt.getOrElse(0L)))
-                .map(pd =>
-                  Json.obj(
+                .map { pd =>
+                  val base = List(
                     "name" -> pd.name.asJson,
                     "workspace" -> pd.workspace.asJson,
                     "agentFile" -> pd.agentFile.asJson,
@@ -171,11 +181,12 @@ private[gateway] object ProjectsRoutes:
                     "local" -> ProjectStore.isLocalDevice(pd).asJson,
                     "unmountedAt" -> pd.unmountedAt.getOrElse(0L).asJson
                   )
-                )
+                  Json.fromFields(base ++ botFields(pd.name))
+                }
               Json.obj(
                 "projects" -> projects
-                  .map(p =>
-                    Json.obj(
+                  .map { p =>
+                    val base = List(
                       "name" -> p.name.asJson,
                       "workspace" -> p.workspace.asJson,
                       "agentFile" -> p.agentFile.asJson,
@@ -200,7 +211,8 @@ private[gateway] object ProjectsRoutes:
                       // 字面看不出本机/对端）。老前端忽略未知键零破坏。
                       "local" -> ProjectStore.isLocalDevice(p).asJson
                     )
-                  )
+                    Json.fromFields(base ++ botFields(p.name))
+                  }
                   .asJson,
                 "unmounted" -> unmountedRows.asJson
               )

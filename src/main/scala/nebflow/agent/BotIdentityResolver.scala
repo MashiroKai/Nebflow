@@ -102,6 +102,20 @@ object BotIdentityResolver:
         }
       }
 
+  def filterProjectsForBot[T](items: List[T], bot: BotRecord)(nameOf: T => String): List[T] =
+    val bound = bot.projectIds.map(_.trim).filter(_.nonEmpty).toSet
+    if bound.isEmpty then Nil
+    else items.filter(item => bound.contains(nameOf(item).trim))
+
+  def buildBotIdentitySection(bot: BotRecord): String =
+    val cleanName = if bot.name.trim.nonEmpty then bot.name.trim else "Stand"
+    val cleanIntro = bot.intro.trim
+    val avatarLine = bot.avatarUrl.map(_.trim).filter(_.nonEmpty).map(u => s"\n- Avatar: $u").getOrElse("")
+    val introLine = if cleanIntro.nonEmpty then s"\n- Persona & Scope: $cleanIntro" else ""
+    s"""## Self
+       |- Bot ID: ${bot.id}
+       |- Display name: $cleanName$avatarLine$introLine""".stripMargin
+
   def resolveForSession(
     sessionId: Option[String],
     sessionStore: SessionStore,
@@ -113,11 +127,20 @@ object BotIdentityResolver:
         sessionStore.getSessionMeta(sid).flatMap { metaOpt =>
           if !isBotSession(metaOpt) then IO.pure(None)
           else
-            botStore.findBySessionId(sid).flatMap {
+            val byBotId = metaOpt.flatMap(_.botId).map(_.trim).filter(_.nonEmpty) match
+              case Some(bid) => botStore.get(bid)
+              case None => IO.pure(None)
+            byBotId.flatMap {
               case some @ Some(_) => IO.pure(some)
               case None =>
-                logger
-                  .warn(s"BotRecord not found for bot sessionId=$sid; falling back to default agent prompt/model/tools")
-                  .as(None)
+                botStore.findBySessionId(sid).flatMap {
+                  case some @ Some(_) => IO.pure(some)
+                  case None =>
+                    logger
+                      .warn(
+                        s"BotRecord not found for bot sessionId=$sid; falling back to default agent prompt/model/tools"
+                      )
+                      .as(None)
+                }
             }
         }
