@@ -108,10 +108,6 @@ const HUB_ROWS = [
   { page: 'projects',   icon: 'folder-kanban',   zh: '项目',      en: 'Projects' },
   { page: 'plugins',    icon: 'puzzle',          zh: '插件',      en: 'Plugins' },
   { page: 'usage',      icon: 'bar-chart-3',     zh: 'token 用量', en: 'Usage' },
-  { page: 'reminder',   icon: 'alarm-clock',     zh: '自动任务',  en: 'Auto Tasks' },
-  // 常驻进程已并入「自动任务」面板，工作台「心跳」入口退场（#daemon-panel 暂留一个版本作回退）
-  // { page: 'daemon',     icon: 'heart-pulse',     zh: '心跳',      en: 'Daemons' },
-  { page: 'background', icon: 'square-terminal', zh: '后台任务',  en: 'Background' },
   { page: 'settings',   icon: 'settings',        zh: '设置',      en: 'Settings' },
 ];
 
@@ -223,6 +219,8 @@ export function isLayerTouched() { return layerTouched; }
 // ── 模块状态 ─────────────────────────────────────────────────────────
 /** @type {string[]} 页面栈；stack[0] = home（默认 'messages'），其余 = 详情或 'chat'。 */
 let stack = ['messages'];
+/** @type {'chat'|'conversation'|null} messages Tab 切走时保留的会话页（切回时直恢复）。 */
+let messagesSavedSession = null;
 /** @type {HTMLElement|null} */
 let container = null;
 /** @type {Map<string, HTMLElement>} route id → section */
@@ -287,7 +285,7 @@ function buildSection(def) {
     // 详情页 = 仅返回键悬浮带。悬浮钮统一批（作者令 10-31 16:03）的几何
     // 口径（48px g2-fab 基准、左 16 / top 16+safe）由 mobileLayer.css 既有块
     // 承担，本壳只经工厂保证 DOM 结构同源。
-    const workbenchDetails = new Set([...HUB_ROWS.map((row) => row.page), 'me', 'search', 'profile', ...SETTINGS_SUB.map((item) => item.id)]);
+    const workbenchDetails = new Set([...HUB_ROWS.map((row) => row.page), 'reminder', 'background', 'me', 'search', 'profile', ...SETTINGS_SUB.map((item) => item.id)]);
     const head = buildPanelPageHeader({
       label: workbenchDetails.has(def.id) ? tt(def.zh, def.en) : '',
       onBack: () => backOut(),
@@ -2529,6 +2527,8 @@ export function closeCard() {
 
 /** 回默认首页（'messages'）；canvas 页离开 = 面归还、文档保留。 */
 export function goHome() {
+  if (messagesSavedSession === 'conversation') closePageFace('conversation');
+  messagesSavedSession = null;
   while (stack.length > 1) closePageFace(stack.pop());
   if (stack[0] !== 'messages') {
     closePageFace(stack[0]);
@@ -2699,11 +2699,23 @@ export function popToPage(pageId) {
   emitNav('pop');
 }
 
+function blurChatInputIfFocused() {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement)) return;
+  if (active.closest('#main, .mobile-page[data-page="conversation"]')) {
+    active.blur();
+  }
+}
+
 /**
  * 切入会话聊天视图（#main）：从消息列表/联系人点击会话或新建临时会话时压入 'chat'。
  */
 function openMobileChat() {
   ensureContainer();
+  if (messagesSavedSession) {
+    if (messagesSavedSession === 'conversation') closePageFace('conversation');
+    messagesSavedSession = null;
+  }
   if (state.activeSessionId) clearBotUnread(state.activeSessionId);
   if (stack[stack.length - 1] === 'chat') { emitNav('push-noop'); return; }
   const displaced = [];
@@ -2716,19 +2728,47 @@ function openMobileChat() {
 }
 
 /**
- * 底 dock 切换根页：详情全清 + 根替换（互斥）。同根再点 = 清详情回根。
+ * 底 dock 切换根页：切离「消息」Tab 时保活其当前会话（'chat' / 'conversation'），
+ * 切回「消息」时直恢复该会话；其余详情页出栈关闭。
  * @param {string} pageId dock 根 id
  */
 export function dockTo(pageId) {
   if (pageId === 'chat') return openMobileChat();
   if (!PAGE_BY_ID.get(pageId)?.dock) return;
   ensureContainer();
-  if (stack[0] === pageId && stack.length === 1) { emitNav('dock-noop'); return; }
-  while (stack.length > 1) closePageFace(stack.pop());
+  if (stack[0] === pageId) {
+    if (pageId === 'messages' && stack.length > 1 && (stack[1] === 'chat' || stack[1] === 'conversation')) {
+      if (stack.length === 2) { emitNav('dock-noop'); return; }
+      while (stack.length > 2) closePageFace(stack.pop());
+      renderPages();
+      emitNav('dock');
+      return;
+    }
+    if (stack.length === 1) { emitNav('dock-noop'); return; }
+  }
   if (stack[0] !== pageId) {
+    if (stack[0] === 'messages' && (stack[1] === 'chat' || stack[1] === 'conversation')) {
+      while (stack.length > 2) closePageFace(stack.pop());
+      messagesSavedSession = /** @type {'chat'|'conversation'} */ (stack.pop());
+      blurChatInputIfFocused();
+    } else {
+      while (stack.length > 1) closePageFace(stack.pop());
+    }
     if (stack[0] !== 'chat') closePageFace(stack[0]);
     stack[0] = pageId;
     logEvent('dock-switch', { page: pageId });
+    if (pageId === 'messages' && messagesSavedSession) {
+      const saved = messagesSavedSession;
+      messagesSavedSession = null;
+      if (saved === 'chat') {
+        stack.push('chat');
+        if (state.activeSessionId) clearBotUnread(state.activeSessionId);
+      } else if (saved === 'conversation' && chatAdopted?.modal?.isConnected) {
+        stack.push('conversation');
+      }
+    }
+  } else {
+    while (stack.length > 1) closePageFace(stack.pop());
   }
   void ensurePanelContent(pageId);
   renderPages();
@@ -2849,6 +2889,7 @@ function watchChatModal() {
       // 必须连同旧窗节点一起摘（节点已不在 DOM 时 remove() 为空操作）。
       chatAdopted?.modal?.remove();
       chatAdopted = null;
+      messagesSavedSession = null;
       const body = bodyOf('conversation');
       if (!body) return;
       logEvent('chat-adopt', {});
@@ -2859,6 +2900,7 @@ function watchChatModal() {
       // 桌面关窗：弃收编节点（其 overlay 已整体摘除）+ 弹页。
       chatAdopted.modal.remove();
       chatAdopted = null;
+      if (messagesSavedSession === 'conversation') messagesSavedSession = null;
       if (stack[stack.length - 1] === 'conversation') popPage();
     }
   });
@@ -3152,6 +3194,7 @@ export function activateNav() {
     if (container) { container.remove(); container = null; }
     sections.clear();
     stack = ['messages'];
+    messagesSavedSession = null;
     layerTouched = false;
     overlayReconcileBound.clear();
     delete (/** @type {any} */ (window)).__nfMobileNav;
