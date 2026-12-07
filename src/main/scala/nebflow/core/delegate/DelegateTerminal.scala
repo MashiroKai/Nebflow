@@ -251,7 +251,13 @@ object DelegateTerminal:
           case Left(e) => logger.warn(s"frozen clear failed for $delegateId: ${e.getMessage}")
           case Right(_) => IO.unit
         }
-    verdictLine *> ledgerNote *> hostUnmount *> pluginRelease *> standbyClear *> frozenClear *> graceRemoval
+    val autoDeliveryAccept: IO[Unit] =
+      if eventType == "completed" then
+        IO.blocking {
+          record.foreach(nebflow.core.project.DeliveryMergeCoordinator.tryAutoAcceptOnDelegateCompleted)
+        }.handleErrorWith(e => logger.warn(s"delegate auto delivery-accept failed for $delegateId: ${e.getMessage}"))
+      else IO.unit
+    verdictLine *> ledgerNote *> autoDeliveryAccept *> hostUnmount *> pluginRelease *> standbyClear *> frozenClear *> graceRemoval
   end onTerminalCleanup
 
 end DelegateTerminal

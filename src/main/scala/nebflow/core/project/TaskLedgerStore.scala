@@ -223,6 +223,45 @@ class TaskLedgerStore private ():
   private def appendHistory(ev: TaskLedgerEvent): String =
     history.appendSync(ev).map(r => s" NOTE: history append failed ($r)").getOrElse("")
 
+  /** Persist a delivery acceptance receipt in the unified task history under the task lock. */
+  def recordDeliveryAcceptedSync(
+    taskId: String,
+    worktreeId: String,
+    project: String,
+    sourceSha: String,
+    sourceBranch: String,
+    integrationLine: String,
+    acceptedBy: String,
+    policyVersion: Int,
+    gateTier: String,
+    gateResult: String,
+    targetBaseSha: String,
+    mergeSha: Option[String],
+    status: String,
+    conflictFiles: List[String] = Nil
+  ): Either[ToolError, String] = fileLock.synchronized {
+    val now = nowStr
+    val events = history.readFor(taskId, Int.MaxValue, _ => true).events
+    val already = events.find(e => e.kind == TaskLedgerHistory.Kinds.DeliveryAccepted && e.worktreeId.contains(worktreeId) && e.sourceSha.contains(sourceSha))
+    already match
+      case Some(_) => Right(s"[OK] delivery-accepted already recorded for task #$taskId/worktree $worktreeId/source ${sourceSha.take(12)}.")
+      case None =>
+        val event = TaskLedgerEvent(
+          at = now,
+          kind = TaskLedgerHistory.Kinds.DeliveryAccepted,
+          id = Some(taskId),
+          actor = TaskLedgerHistory.Actors.System,
+          detail = Some(s"status=$status; sourceBranch=$sourceBranch; integrationLine=$integrationLine; gateTier=$gateTier; gateResult=$gateResult; targetBaseSha=$targetBaseSha"),
+          worktreeId = Some(worktreeId), project = Some(project), sourceSha = Some(sourceSha),
+          sourceBranch = Some(sourceBranch), integrationLine = Some(integrationLine), acceptedBy = Some(acceptedBy),
+          policyVersion = Some(policyVersion), gateTier = Some(gateTier), gateResult = Some(gateResult),
+          targetBaseSha = Some(targetBaseSha), mergeSha = mergeSha, conflictFiles = conflictFiles
+        )
+        history.appendSync(event) match
+          case None => Right(s"[OK] delivery-accepted recorded for task #$taskId/worktree $worktreeId.")
+          case Some(reason) => Left(ToolError(s"Task: delivery-accepted ledger append failed: $reason (${Codes.Storage})"))
+  }
+
   private def histNoteFor(id: String): String =
     s" History: ${history.file} (see it with action=show id=$id)."
 
@@ -1156,6 +1195,7 @@ object TaskLedgerStore:
     val Forbidden = "TASK_FORBIDDEN"
     val NotFound = "TASK_NOT_FOUND"
     val History = "TASK_HISTORY"
+    val Storage = "TASK_STORAGE"
     val NoAttachment = "TASKINFO_NO_ATTACHMENT"
 
   /** Terminal-entry retention (cleaned up lazily on `create`). */

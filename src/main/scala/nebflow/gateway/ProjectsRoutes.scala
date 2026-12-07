@@ -1,11 +1,11 @@
 /* 从 RestApiRoutes 迁出(行为保持重构,2026-09-24)。 */
 package nebflow.gateway
 
-import cats.effect.IO
+import cats.effect.{Deferred, IO}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.actor.RootAgentIdentity
+import nebflow.actor.*
 import nebflow.core.*
 import nebflow.core.project.*
 import nebflow.core.tools.NodeTools
@@ -330,6 +330,213 @@ private[gateway] object ProjectsRoutes:
                   "total" -> f.total.asJson
                 )
               )
+          }
+        }
+
+      case req @ POST -> Root / "projects" / name / "branch-merges" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            val taskId = body.hcursor.get[String]("taskId").getOrElse("").trim
+            val worktreeId = body.hcursor.get[String]("worktreeId").getOrElse("").trim
+            val confirmed = body.hcursor.get[Boolean]("confirmed").getOrElse(false)
+            val requestApproval = body.hcursor.get[Boolean]("requestApproval").getOrElse(false)
+            val isMobile = body.hcursor.get[String]("clientType").toOption.exists(_.equalsIgnoreCase("mobile"))
+            val requestedSession = body.hcursor.get[String]("sessionId").toOption.map(_.trim).filter(_.nonEmpty)
+            if taskId.isEmpty || worktreeId.isEmpty then
+              BadRequest(Json.obj("error" -> "taskId and worktreeId are required".asJson))
+            else
+              ProjectStore.load(name).flatMap {
+                case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+                case Some(project) if !ProjectStore.isLocalDevice(project) =>
+                  Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+                case Some(project) =>
+                  IO.blocking {
+                    val ws = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+                    val regPath = ws.resolve(s".stand/registry/$worktreeId.json")
+                    if !java.nio.file.Files.isRegularFile(regPath) then Left("registered worktree not found")
+                    else
+                      val reg = io.circe.parser.parse(java.nio.file.Files.readString(regPath)).toOption.flatMap(_.asObject)
+                      val task = reg.flatMap(_("task_id")).flatMap(_.asString)
+                      if !task.contains(taskId) then Left("task/worktree registration mismatch")
+                      else
+                        val branch = reg.flatMap(_("branch")).flatMap(_.asString).getOrElse("")
+                        val baseFallback = reg.flatMap(_("base_ref")).flatMap(_.asString)
+                        DeliveryMergeCoordinator.resolvePolicy(ws, baseFallback).flatMap { policy =>
+                          val source = new ProcessBuilder("git", "-C", ws.toString, "rev-parse", s"refs/heads/$branch^{commit}")
+                            .redirectErrorStream(true)
+                            .start()
+                          val sha = new String(source.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim
+                          if source.waitFor() != 0 || sha.isEmpty then Left("source branch unavailable")
+                          else Right((ws, branch, sha, policy))
+                        }
+                  }.flatMap {
+                    case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
+                    case Right((ws, branch, sha, policy)) =>
+                      val target = policy.integrationLine
+                      val isProtected = DeliveryMergeCoordinator.matchesProtected(target, policy.protectedTargets)
+                      if isProtected || isMobile || requestApproval then
+                        val hubIO = Option(ctx.sharedResources)
+                          .flatMap(r => Option(r.interactionHubRef))
+                          .map(_.get)
+                          .getOrElse(IO.pure(None))
+                        hubIO.flatMap {
+                          case None =>
+                            Conflict(
+                              Json.obj(
+                                "status" -> "approval_required".asJson,
+                                "target" -> target.asJson,
+                                "detail" -> s"author confirmation card requested for $branch -> $target (interaction hub offline)".asJson
+                              )
+                            )
+                          case Some(hub) =>
+                            for
+                              deferred <- Deferred[IO, Boolean]
+                              rid = s"branch-merge-${java.util.UUID.randomUUID().toString.take(12)}"
+                              rootId <- requestedSession match
+                                case Some(sid) => IO.pure(sid)
+                                case None =>
+                                  Option(ctx.sharedResources.agentRegistry)
+                                    .map(_.get.map(_.values.find(_.role == "root").map(_.sessionId).getOrElse("main")))
+                                    .getOrElse(IO.pure("main"))
+                              cardPayload = Json.obj(
+                                "type" -> "permission".asJson,
+                                "tool" -> "branch_merge".asJson,
+                                "summary" -> s"作者确认合入分支 $branch → $target（任务 #$taskId / 工作树 $worktreeId）".asJson,
+                                "branch" -> branch.asJson,
+                                "target" -> target.asJson,
+                                "taskId" -> taskId.asJson,
+                                "worktreeId" -> worktreeId.asJson,
+                                "protected" -> isProtected.asJson
+                              )
+                              _ <- IO(
+                                hub ! InteractionHubCommand.Request(
+                                  InteractionRequest(
+                                    requestId = rid,
+                                    kind = InteractionKind.Permission,
+                                    payload = cardPayload,
+                                    reply = InteractionReply.PermissionReply(deferred),
+                                    rootSessionId = rootId,
+                                    sourceAgent = "project-merge",
+                                    sourceSession = s"project:$name"
+                                  )
+                                )
+                              )
+                              _ <- deferred.get.flatMap { approved =>
+                                if approved then
+                                  IO.blocking {
+                                    val ev = DeliveryMergeCoordinator.DeliveryAccepted(
+                                      taskId, worktreeId, name, sha, branch, target, "author", policy.version
+                                    )
+                                    DeliveryMergeCoordinator.accept(ws, ev)
+                                  }.void
+                                else IO.unit
+                              }.start
+                              resp <- Accepted(
+                                Json.obj(
+                                  "status" -> "approval_requested".asJson,
+                                  "requestId" -> rid.asJson,
+                                  "target" -> target.asJson
+                                )
+                              )
+                            yield resp
+                        }
+                      else if !confirmed then
+                        BadRequest(Json.obj("error" -> "confirmation required before executing merge".asJson))
+                      else
+                        IO.blocking {
+                          val ev = DeliveryMergeCoordinator.DeliveryAccepted(
+                            taskId, worktreeId, name, sha, branch, target, "author", policy.version
+                          )
+                          DeliveryMergeCoordinator.accept(ws, ev)
+                        }.flatMap { result =>
+                          Ok(
+                            Json.obj(
+                              "status" -> result.status.asJson,
+                              "mergeSha" -> result.mergeSha.asJson,
+                              "detail" -> result.detail.asJson,
+                              "conflictFiles" -> result.conflictFiles.asJson,
+                              "testNames" -> result.testNames.asJson
+                            )
+                          )
+                        }
+                  }
+              }
+          }
+        }
+
+      case req @ GET -> Root / "projects" / name / "branch-merges" =>
+        withAuth(req) {
+          ProjectStore.load(name).flatMap {
+            case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+            case Some(project) if !ProjectStore.isLocalDevice(project) =>
+              Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+            case Some(project) =>
+              IO.blocking {
+                val root = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+                val registryDir = root.resolve(".stand/registry")
+                val eventsFile = registryDir.resolve("delivery-events.jsonl")
+                val historyByWt: Map[String, List[Json]] =
+                  if java.nio.file.Files.isRegularFile(eventsFile) then
+                    java.nio.file.Files
+                      .readAllLines(eventsFile, java.nio.charset.StandardCharsets.UTF_8)
+                      .toArray
+                      .toList
+                      .flatMap(raw => io.circe.parser.parse(raw.toString).toOption)
+                      .groupBy(_.hcursor.get[String]("worktreeId").getOrElse(""))
+                      .view
+                      .mapValues(_.takeRight(5).reverse)
+                      .toMap
+                  else Map.empty
+                val rows =
+                  if java.nio.file.Files.isDirectory(registryDir) then
+                    val stream = java.nio.file.Files.list(registryDir)
+                    try
+                      stream.toArray
+                        .map(_.asInstanceOf[java.nio.file.Path])
+                        .filter(_.toString.endsWith(".json"))
+                        .toList
+                        .flatMap { path =>
+                          io.circe.parser.parse(java.nio.file.Files.readString(path)).toOption.flatMap(_.asObject).map { obj =>
+                            val branch = obj("branch").flatMap(_.asString).getOrElse("")
+                            val state = obj("state").flatMap(_.asString).getOrElse("active")
+                            val worktreeId = obj("wt").flatMap(_.asString).getOrElse(path.getFileName.toString.stripSuffix(".json"))
+                            val policy = DeliveryMergeCoordinator.resolvePolicy(root, obj("base_ref").flatMap(_.asString))
+                            val integration = policy.map(_.integrationLine).getOrElse(obj("base_ref").flatMap(_.asString).getOrElse("main"))
+                            val isProtected = policy.exists(p => DeliveryMergeCoordinator.matchesProtected(integration, p.protectedTargets))
+                            def gitCount(args: List[String]): Option[Int] =
+                              val proc = new ProcessBuilder(("git" :: "-C" :: root.toString :: args)*).redirectErrorStream(true).start()
+                              val out = new String(proc.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim
+                              if proc.waitFor() == 0 then out.toIntOption else None
+                            val ahead =
+                              if branch.nonEmpty then gitCount(List("rev-list", "--count", s"$integration..$branch")).getOrElse(0)
+                              else 0
+                            val behind =
+                              if branch.nonEmpty then gitCount(List("rev-list", "--count", s"$branch..$integration")).getOrElse(0)
+                              else 0
+                            val canMerge =
+                              Set("active", "ready_to_merge", "awaiting_acceptance", "branch_only", "needs_approval").contains(state) &&
+                              branch.nonEmpty && ahead > 0
+                            Json.obj(
+                              "worktreeId" -> worktreeId.asJson,
+                              "taskId" -> obj("task_id").getOrElse(Json.Null),
+                              "branch" -> branch.asJson,
+                              "status" -> state.asJson,
+                              "integrationLine" -> integration.asJson,
+                              "ahead" -> ahead.asJson,
+                              "behind" -> behind.asJson,
+                              "mergeSha" -> obj("merge_commit").getOrElse(Json.Null),
+                              "reason" -> obj("merge_error").getOrElse(Json.Null),
+                              "conflictFiles" -> obj("conflict_files").getOrElse(Json.arr()),
+                              "protected" -> Json.fromBoolean(isProtected),
+                              "canMerge" -> Json.fromBoolean(canMerge),
+                              "history" -> Json.fromValues(historyByWt.getOrElse(worktreeId, Nil))
+                            )
+                          }
+                        }
+                    finally stream.close()
+                  else Nil
+                Json.obj("branches" -> Json.fromValues(rows))
+              }.flatMap(Ok(_))
           }
         }
 

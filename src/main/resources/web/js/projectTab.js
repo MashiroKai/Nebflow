@@ -1,4 +1,5 @@
 import { mountProjectWorkspaces } from './projectWorkspaces.js';
+import { mountBranchMerge } from './branchMerge.js';
 import { panelWorkspaceSectionsHidden, gitvizSealed } from './featureFlags.js';
 import { openDropdownMenu } from './dropdownMenu.js';
 import { mobileSheetBack } from './mobile/popSheet.js';
@@ -1318,6 +1319,7 @@ function bindProjectCard(card) {
   // 区块整块不挂载 ⇒ UI 零入口。条件渲染开关见 featureFlags.js
   // PANEL_HIDE_WORKSPACE_SECTIONS（改 false 即回，组件与端点一行未删）。
   if (!panelWorkspaceSectionsHidden()) mountProjectWorkspaces(card, card.dataset.project);
+  mountBranchMerge(card, card.dataset.project);
   card.querySelector('[data-open-agent]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     openAgentFile(e.currentTarget?.getAttribute('data-open-agent') || '');
@@ -1529,6 +1531,7 @@ export function rerenderProjectsTab() {
         .catch(() => {});
       return;
     }
+    if (pane.dataset.projectsView === 'list') document.querySelectorAll('.project-branch-merge').forEach((section) => section.querySelectorAll('.project-branch-merge-list').forEach((list) => { if (list.childElementCount) list.dispatchEvent(new Event('branch-merge-refresh')); }));
     // git-viz 就地视图（gitviz-mvp 批）：按 pane 记忆的项目名重渲三区，不闪回列表。
     if (pane.dataset.projectsView === 'git-viz') {
       import('./gitVizView.js')
