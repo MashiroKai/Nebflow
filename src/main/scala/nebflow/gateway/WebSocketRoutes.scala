@@ -371,17 +371,28 @@ class WebSocketRoutes(
         }
         .void *>
         rootAgents.update(_ + (sessionId -> ref)) *>
-        sharedResources.agentRegistry.update(
-          _ + (
-            sessionId -> AgentRecord(
-              sessionId = sessionId,
-              ref = ref,
-              kind = AgentKind.Root,
-              rootSessionId = sessionId,
-              parentRef = None
-            )
+        nebflow.agent.BotIdentityResolver
+          .resolveBotIdForHierarchy(
+            sessionId = sessionId,
+            parentSessionId = "",
+            rootSessionId = sessionId,
+            registry = Map.empty,
+            sessionStore = sessionStore
           )
-        ) *>
+          .flatMap { rootOwnerBotId =>
+            sharedResources.agentRegistry.update(
+              _ + (
+                sessionId -> AgentRecord(
+                  sessionId = sessionId,
+                  ref = ref,
+                  kind = AgentKind.Root,
+                  rootSessionId = sessionId,
+                  parentRef = None,
+                  ownerBotId = rootOwnerBotId
+                )
+              )
+            )
+          } *>
         // P2: register this root session as the InteractionHub render
         // target (cards/questions appear in the Nebula window).
         //
@@ -4762,7 +4773,9 @@ object WebSocketRoutes:
     // BU 按需围观入口批 · 支1（2026-12-02）：快照行 `browserWatch` 三态块——调用方
     // （handleGetActiveAgents）逐行预算后传入（挂载记录 + 归属登记 ∩ 在线 + 接管租约）。
     // 缺省 [[BrowserWatchRow.None]] = 未投影（旧调用方逐字节兼容，前端不渲染钮）。
-    browserWatch: BrowserWatchRow = BrowserWatchRow.None
+    browserWatch: BrowserWatchRow = BrowserWatchRow.None,
+    ownerBotId: Option[String] = None,
+    ownerBotName: Option[String] = None
   ): Json =
     // 冻结态诚实呈现批（2026-11-05）：快照行的**呈现分类**随快照出帧——与线包
     // （AgentStreamEvent.Frozen）/ 工具面（AgentControl status）同判定单点
@@ -4942,7 +4955,10 @@ object WebSocketRoutes:
         )
       }.asJson,
       // BU 按需围观入口批 · 支1：围观钮三态块随行出帧（引擎单点投影，前端零推导）。
-      "browserWatch" -> browserWatch.json
+      "browserWatch" -> browserWatch.json,
+      // 归属 Bot 标识与名称：沿父链追溯至根归属 Bot，空串 = 未归属（前端不得盲目回退 Spider）。
+      "ownerBotId" -> ownerBotId.orElse(rec.ownerBotId).getOrElse("").asJson,
+      "ownerBotName" -> ownerBotName.getOrElse("").asJson
     )
   end activeAgentEntryJson
 

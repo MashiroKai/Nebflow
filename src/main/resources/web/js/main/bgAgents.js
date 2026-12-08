@@ -2161,6 +2161,70 @@ function bgOrphanRowHtml(row, bucketSid) {
  *
  *  版式与可复制性分家：视觉上 ellipsis 截断（行宽有限），**复制目标恒为全文**
  *  （data-bg-copy 承载完整地址，点击写剪贴板）——截断只是排版，不是数据。 */
+function findBgAgentEntryBySessionId(sessionId) {
+  const clean = String(sessionId || '').replace(/^team-/, '').trim();
+  if (!clean) return null;
+  for (const agents of Object.values(state.sessionBgAgents || {})) {
+    if (!agents || typeof agents !== 'object') continue;
+    for (const [k, entry] of Object.entries(agents)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const esid = String(entry.sessionId || k || '').replace(/^team-/, '').trim();
+      if (esid === clean) return entry;
+    }
+  }
+  return null;
+}
+
+function resolveBotBySessionOrMeta(sessionId) {
+  const clean = String(sessionId || '').replace(/^team-/, '').trim();
+  if (!clean) return null;
+  const direct = getBotBySessionId(clean);
+  if (direct) return direct;
+  const sess = Array.isArray(state.sessions)
+    ? state.sessions.find((s) => s && String(s.id || '').replace(/^team-/, '').trim() === clean)
+    : null;
+  if (sess && sess.botId) return getBotBySessionId(null, sess.botId);
+  return null;
+}
+
+function resolveBgOwnerBot(info, sid, opts = {}) {
+  const botsList = getCachedBots();
+  const explicitBotId = String((info && info.ownerBotId) || '').trim();
+  if (explicitBotId) {
+    return getBotBySessionId(null, explicitBotId)
+      || { id: explicitBotId, name: String((info && info.ownerBotName) || explicitBotId) };
+  }
+  if (opts && opts.parentBot) return opts.parentBot;
+
+  const parentSid = String((info && info.parentSessionId) || '').replace(/^team-/, '').trim();
+  const rootSid = String((info && info.rootSessionId) || '').replace(/^team-/, '').trim();
+  const visited = new Set();
+  if (sid) visited.add(String(sid).replace(/^team-/, '').trim());
+  let cur = parentSid;
+  for (let i = 0; i < 32 && cur; i++) {
+    if (visited.has(cur)) break;
+    visited.add(cur);
+    const byCur = resolveBotBySessionOrMeta(cur);
+    if (byCur) return byCur;
+    const ancestor = findBgAgentEntryBySessionId(cur);
+    if (!ancestor) break;
+    const ancBotId = String(ancestor.ownerBotId || '').trim();
+    if (ancBotId) {
+      return getBotBySessionId(null, ancBotId)
+        || { id: ancBotId, name: String(ancestor.ownerBotName || ancBotId) };
+    }
+    cur = String(ancestor.parentSessionId || '').replace(/^team-/, '').trim();
+  }
+
+  return resolveBotBySessionOrMeta(opts && opts.bucketSid)
+    || resolveBotBySessionOrMeta(rootSid)
+    || resolveBotBySessionOrMeta(opts && opts.absentParent && opts.absentParent.parentSid)
+    || resolveBotBySessionOrMeta(sid)
+    || botsList.find((b) => b && b.isDefault)
+    || botsList[0]
+    || null;
+}
+
 function bgAddrPart(info) {
   const addr = String((info && info.mailAddress) || '').trim();
   if (!addr) return '';
@@ -2731,15 +2795,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
     watch: (info && info.browserWatch) || null,
     agentName: (info && info.name) || '',
   });
-  const parentSid = String((info && info.parentSessionId) || '').replace(/^team-/, '').trim();
-  const botsList = getCachedBots();
-  const ownerBot = getBotBySessionId(parentSid)
-    || getBotBySessionId(opts.bucketSid)
-    || getBotBySessionId(opts.absentParent && opts.absentParent.parentSid)
-    || getBotBySessionId(sid)
-    || botsList.find((b) => b && b.isDefault)
-    || botsList[0]
-    || null;
+  const ownerBot = resolveBgOwnerBot(info, sid, opts);
   const botOwnerPart = ownerBot
     ? (() => {
       const bName = escapeHtml(String(ownerBot.name || 'Bot'));
@@ -3703,12 +3759,13 @@ export function renderBgAgentDropdown() {
     // 深度/子树/折叠三锚（成员行与顶层行共用同一入参形；标签页与层级无关）。
     // 层级连接符批（2026-11-07）：导轨字符串同点产出（背景：作者令「缩进不明显，要有
     // 转折号」）——树形/深度一处算（bgTreeRailHtml 读同一份 tree），渲染面只消费。
-    const rowOpts = { depth, childCount, collapsed, railHtml: bgTreeRailHtml(row, tree) };
+    const rowOpts = { depth, childCount, collapsed, railHtml: bgTreeRailHtml(row, tree), bucketSid: sid };
     if (row.level === 'head') {
       const g = row.group;
       const continued = !!(g.chainLive && (bgRowState(g.info) === 'done' || bgRowState(g.info) === 'error'));
       htmlParts.push(bgTaskRowHtml(g.id, g.info, {
         headLevel: true,
+        bucketSid: sid,
         depth,
         // 来源对象（注册行镜像 = DelegateRegistry.Record 的 provider 镜像）：身份词
         // （kernel/dispatcher 逐字）读其 mode，agentflow 徽标读其 mode + orchestrationMode
@@ -3732,11 +3789,14 @@ export function renderBgAgentDropdown() {
       // 术语分层批（2026-11-05）：成员行的归属锚 = **所属整体行（组头）的定位键**
       // （bgRowLocatorKey 同一条缝——判等与渲染共用一个键，不留第二套口径）。
       const agentflowKey = bgRowLocatorKey({ id: row.group && row.group.id, info: row.group && row.group.info });
-      if (c.type === 'live') htmlParts.push(bgTaskRowHtml(c.id, c.info, { childLevel: true, agentflowKey, ...rowOpts }));
+      const parentBot = row.group && row.group.info
+        ? resolveBgOwnerBot(row.group.info, String((row.group.info && row.group.info.sessionId) || row.group.id || '').replace(/^team-/, ''), { bucketSid: sid })
+        : null;
+      if (c.type === 'live') htmlParts.push(bgTaskRowHtml(c.id, c.info, { childLevel: true, agentflowKey, parentBot, ...rowOpts }));
       else if (c.type === 'store') htmlParts.push(bgStoreChildHtml(c.child, agentflowKey, rowOpts));
       else if (c.type === 'chain') {
         chainBySid.set(c.sid, c.info);
-        htmlParts.push(bgTaskRowHtml(c.id, c.info, { childLevel: true, agentflowKey, ...rowOpts }));
+        htmlParts.push(bgTaskRowHtml(c.id, c.info, { childLevel: true, agentflowKey, parentBot, ...rowOpts }));
       }
       else htmlParts.push(bgFlowChildHtml(c.node, row.group && row.group.key, agentflowKey, rowOpts));
       continue;

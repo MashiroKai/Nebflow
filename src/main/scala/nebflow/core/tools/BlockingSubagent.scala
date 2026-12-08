@@ -181,6 +181,14 @@ object BlockingSubagent:
           rootSessionId = rootOf(ctx)
         )
         ref <- NodeRunner.spawnAgentActor(system, params)
+        regNow <- resources.agentRegistry.get
+        ownerBotIdOpt <- BotIdentityResolver.resolveBotIdForHierarchy(
+          sessionId = childId,
+          parentSessionId = parentSid.getOrElse(""),
+          rootSessionId = rootOf(ctx),
+          registry = regNow,
+          sessionStore = resources.sessionStore
+        )
         _ <- NodeRunner.registerAgent(
           resources,
           id = childId,
@@ -190,7 +198,8 @@ object BlockingSubagent:
           parentRef = ctx.agentActorRef,
           startedAt = System.currentTimeMillis(),
           lastActivityMs = System.currentTimeMillis(),
-          parentSessionId = parentSid.getOrElse("")
+          parentSessionId = parentSid.getOrElse(""),
+          ownerBotId = ownerBotIdOpt
         )
         _ <- resources.subAgentTaskStore
           .recordTask(

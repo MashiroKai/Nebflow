@@ -302,10 +302,15 @@ object NodeRunner:
     startedAt: Long = 0L,
     lastActivityMs: Long = 0L,
     supervisorRef: Option[ActorRef[AgentEvent]] = None,
-    parentSessionId: String = ""
+    parentSessionId: String = "",
+    ownerBotId: Option[String] = None
   ): IO[Unit] =
-    resources.agentRegistry.update(
-      _ + (
+    resources.agentRegistry.update { reg =>
+      val inheritedBotId = ownerBotId
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .orElse(AgentRecord.resolveBotIdFromRegistry(id, parentSessionId, rootSessionId, reg))
+      reg + (
         id -> AgentRecord(
           sessionId = id,
           ref = ref,
@@ -315,10 +320,11 @@ object NodeRunner:
           startedAt = startedAt,
           lastActivityMs = lastActivityMs,
           supervisorRef = supervisorRef,
-          parentSessionId = parentSessionId
+          parentSessionId = parentSessionId,
+          ownerBotId = inheritedBotId
         )
       )
-    )
+    }
 
   /**
    * 共享 BackoffSupervisor adapter spawn(delegate/subtask 共用)。

@@ -2150,8 +2150,9 @@ object ProjectActor:
           // startedAt/lastActivityMs 驱动 list 的 up/idle 列与卡死判定
           // （lastActivityMs=now 从出生即可见——修复「turn 在首次 LLM touch 前
           // 挂死则 watcher 永远看不见」的盲区）；supervisorRef 是 cancel 直达通道。
-          _ <- cfg.resources.agentRegistry.update(
-            _ + (
+          _ <- cfg.resources.agentRegistry.update { reg =>
+            val inheritedBotId = AgentRecord.resolveBotIdFromRegistry(sessionId, rootSessionId, rootSessionId, reg)
+            reg + (
               sessionId -> AgentRecord(
                 sessionId,
                 ref,
@@ -2172,10 +2173,11 @@ object ProjectActor:
                 // slot's task id; after a refresh the activeAgents snapshot
                 // renders the task badge from it (same face as project).
                 taskId = taskId,
-                displayName = Some(s"dispatcher/${project.name}")
+                displayName = Some(s"dispatcher/${project.name}"),
+                ownerBotId = inheritedBotId
               )
             )
-          )
+          }
           // mailmodel batch (2026-09-25) registration (the ordering iron law unchanged):
           // claim the slot BEFORE sending the first prompt - the claim completes inside
           // this actor's handler IO, so any same-numbered TriggerDispatcher /

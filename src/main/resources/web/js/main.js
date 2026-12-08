@@ -2940,6 +2940,8 @@ onMessage('agentStart', (msg, view) => {
     // name/address 批（2026-11-05）：续传地址（live 帧 routeWsSend 注入；快照面
     // activeAgentEntryJson 同键）——跨 turn 保留同款合并语义。
     mailAddress: msg.mailAddress || (prev && prev.mailAddress) || '',
+    ownerBotId: msg.ownerBotId || (prev && prev.ownerBotId) || '',
+    ownerBotName: msg.ownerBotName || (prev && prev.ownerBotName) || '',
     kind: (prev && prev.kind) || bgAgentKindFromSession(msg.nodeSessionId || ''),
     // Project attribution badge: live frames carry it only on agentStart
     // (routeSubagentWsSend injects it for node-*/dispatcher-* sessions);
@@ -6016,6 +6018,8 @@ onMessage('activeAgents', (msg) => {
       twin._missSince = null;
       // 冻结面同样以快照权威块定序（实时行更丰富，但「已不是冻结态」是硬事实）。
       mergeFreeze(twin, a.freeze || null);
+      if (a.ownerBotId) twin.ownerBotId = a.ownerBotId;
+      if (a.ownerBotName) twin.ownerBotName = a.ownerBotName;
       seen.add(sid + '\u0000' + twinKey);
       activeRootSessions.add(sid);
       continue;
@@ -6043,6 +6047,8 @@ onMessage('activeAgents', (msg) => {
       // 单点推导）——面板行地址 chip 的唯一数据源；旧后端无字段 ⇒ 回落本地值
       // （同 delegateName 合并类，不降级已渲染行）。空 = 本 kind 无 Mail 面 ⇒ 零 chip。
       mailAddress: a.mailAddress || (prev && prev.mailAddress) || '',
+      ownerBotId: a.ownerBotId || (prev && prev.ownerBotId) || '',
+      ownerBotName: a.ownerBotName || (prev && prev.ownerBotName) || '',
       // Project attribution (2026-09-06): activeAgents restore entries carry
       // project for node-*/dispatcher-* rows (AgentRecord.project →
       // activeAgentEntryJson); empty string → no badge.
