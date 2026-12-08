@@ -30,6 +30,12 @@ const PROJECTS = [
   { name: 'studio-lab', workspace: 'D:\\studio-lab', createdAt: 100 },
 ];
 
+const BOTS = [
+  { id: 'bot-stand', name: 'stand', intro: 'Stand Bot', avatar: { color: '#10b981', pattern: [] }, updatedAt: 300 },
+  { id: 'bot-alpha', name: 'alpha', intro: 'Alpha Bot', avatar: { color: '#6366f1', pattern: [] }, updatedAt: 200 },
+  { id: 'bot-studio', name: 'studio-lab', intro: 'Studio Bot', avatar: { color: '#f59e0b', pattern: [] }, updatedAt: 100 },
+];
+
 let failures = 0;
 function ok(name, cond, extra = '') {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? '  — ' + extra : ''}`);
@@ -58,6 +64,9 @@ try {
     const url = new URL(route.request().url());
     let p = decodeURIComponent(url.pathname);
     if (p === '/') p = '/index.html';
+    if (p === '/api/bots') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ bots: BOTS }) });
+    }
     if (p === '/api/projects') {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ projects: PROJECTS }) });
     }
@@ -204,7 +213,7 @@ try {
     };
   });
   ok('Leg C: commit non-matching Chinese "@斯坦" shows honest empty state (no stale candidates)',
-    legC.beforeNames.includes('stand') && legC.ddOn && legC.afterItems === 0 && legC.emptyText === '无匹配项目',
+    legC.beforeNames.includes('stand') && legC.ddOn && legC.afterItems === 0 && legC.emptyText === '无匹配 Bot',
     JSON.stringify(legC));
 
   ok('Zero page errors', pageErrors.length === 0, JSON.stringify(pageErrors));

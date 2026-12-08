@@ -919,6 +919,8 @@ export default {
   // the popup's no-match state and its ARIA label only.
   'mention.title': 'Projects',
   'mention.noMatch': 'No matching projects',
+  'botComplete.title': 'Bots',
+  'botComplete.noMatch': 'No matching bots',
   // `#` todo-reference completion (todo name+detail batch, 2026-11-05).
   'todoComplete.title': 'Todos',
   'todoComplete.noMatch': 'No matching todos',

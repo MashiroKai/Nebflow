@@ -29,7 +29,9 @@ import { pinyinScore, hasHan } from './pinyin.js';
  * 一个补全候选（provider 归一后的行形状；字段按 provider 自取）。
  * @typedef {object} CompleteItem
  * @property {string} name       候选名（= 插入文本的正文）
- * @property {string} [subtitle] 行内次级说明（项目 = 工作区路径；待办 = detail 摘要）
+ * @property {string} [subtitle] 行内次级说明（项目 = 工作区路径·设备；Bot = 简介）
+ * @property {string[]} [badges] 行内徽标列表（如项目负责 Bot）
+ * @property {() => HTMLElement} [renderAvatar] 行内头像渲染器（Bot 补全用）
  * @property {string} [detail]   排序用的详情文本（待办 = detail）
  * @property {number} [createdAt] 同级排序用（最近创建优先）
  * @property {number} [activeAt]  同级排序用（最近活跃优先，缺省退回 createdAt）
@@ -255,10 +257,31 @@ function buildItem(item, index) {
   el.id = 'mention-opt-' + index;
   el.setAttribute('role', 'option');
   el.setAttribute('aria-selected', 'false');
+  if (typeof item.renderAvatar === 'function') {
+    const av = document.createElement('span');
+    av.className = 'mention-avatar';
+    try {
+      const node = item.renderAvatar();
+      if (node) av.appendChild(node);
+    } catch (_) { /* avatar render failure never blocks item */ }
+    el.appendChild(av);
+  }
   const name = document.createElement('span');
   name.className = 'mention-name';
   name.textContent = item.name;
   el.appendChild(name);
+  if (Array.isArray(item.badges) && item.badges.length > 0) {
+    const badgesEl = document.createElement('span');
+    badgesEl.className = 'mention-badges';
+    for (const b of item.badges) {
+      if (!b) continue;
+      const badge = document.createElement('span');
+      badge.className = 'mention-badge';
+      badge.textContent = String(b);
+      badgesEl.appendChild(badge);
+    }
+    if (badgesEl.childElementCount > 0) el.appendChild(badgesEl);
+  }
   if (typeof item.subtitle === 'string' && item.subtitle) {
     const sub = document.createElement('span');
     sub.className = 'mention-path';

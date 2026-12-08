@@ -49,7 +49,7 @@ if (document.documentElement.dataset.nfEmbedded === '1') {
 // 验证脚本只能从产品自己的模块图取到**同一实例**，否则键盘闸永远只能验源树。
 installProbeSurface();
 import { getLsSessionsKey, getLsModelInfoKey } from './state.js';
-import { createIconsIn, initSpinner, initMarkdown, smartScroll, renderMarkdownWithMath, isNearBottom, shouldFollowBottom, initScrollFollow, refreshScrollPill, countsAsRealMessage, setMentionListProvider, setTodoListProvider, enhanceMentionSpansInDom, bgHealthNorm } from './utils.js';
+import { createIconsIn, initSpinner, initMarkdown, smartScroll, renderMarkdownWithMath, isNearBottom, shouldFollowBottom, initScrollFollow, refreshScrollPill, countsAsRealMessage, setMentionListProvider, setBotMentionListProvider, setTodoListProvider, enhanceMentionSpansInDom, bgHealthNorm } from './utils.js';
 // mermaid-md batch (2026-10-23): ONE global hydration point — every markdown
 // face that shares renderMarkdownWithMath gets its ```mermaid placeholders
 // hydrated by this observer (chat bubbles, flow/report cards, popups). The
@@ -71,6 +71,7 @@ import { installTicketSelfHeal } from './nfTicketSelfHeal.js';
 installTicketSelfHeal();
 import { registerActionableProvider, notifyActionableChanged } from './actionable.js';
 import { getProjectsSnapshot, getProjectsListGen, preheatProjects, onProjectsArrival } from './mentionComplete.js';
+import { getBotsSnapshot, getBotsListGen, preheatBots, onBotsArrival } from './botComplete.js';
 // 待办引用面（待办结构化批 2026-11-05）：`#` 待办引用补全 provider + 渲染侧待办
 // 清单 provider。两个模块都在这里 import 一次，引擎与渲染从此各有一份真源。
 import './todoComplete.js';
@@ -457,6 +458,10 @@ installLinkLayer(); // Link Layer v0.1: document-level internal-chip & cite dele
 setMentionListProvider(() => ({ projects: getProjectsSnapshot(), gen: getProjectsListGen() }));
 preheatProjects();
 onProjectsArrival(() => { enhanceMentionSpansInDom(); });
+
+setBotMentionListProvider(() => ({ bots: getBotsSnapshot(), gen: getBotsListGen() }));
+preheatBots();
+onBotsArrival(() => { enhanceMentionSpansInDom(); });
 
 // `#` 待办引用（待办结构化批 2026-11-05）：同一个渲染管线读待办清单，代次由
 // todoStore 的每次变更自增（LRU 键含代次 ⇒ 待办改名/完成/新建后不会命中旧 HTML）。

@@ -56,7 +56,9 @@ import { deviceStamp } from './deviceIdentity.js';
 // tokenComplete.js 一套弹层/分词/键盘/插入；两个 provider 分别在
 // mentionComplete.js（import 链经 main.js）与 todoComplete.js 注册。
 import { bindTokenComplete, handleTokenKeydown, closeTokenDropdown } from './tokenComplete.js';
+import './botComplete.js';
 import './todoComplete.js';
+import { syncComposerBotChips, findBotMentionEndingAt } from './composerBotChips.js';
 
 // input.js 拆分（FE组件化批次四 2026-09-27）：slash 命令族/输入模式族/附件与引用帧族 → js/input/ 可复用模块（行为保持）。
 // 主体消费面 import + 原导出面转发（23 个 export 仍全部可从 input.js 取得，批次一~三同款纪律）。
@@ -642,6 +644,7 @@ export function send(resendId, targetView) {
   }
   input.value = '';
   input.style.height = 'auto';
+  syncComposerBotChips(input);
   v.pendingAttachments = [];
   // uifix 批 2026-10-22：发送消费 = 渐隐退场动画（同排队腿；renderQuoteStrip 的
   // 空数据重渲染在 renderAttachmentPreview 内命中「动画在播」闸不打断）。
@@ -1022,6 +1025,7 @@ function enqueueOfflineMessage(v, text) {
   const input = v.dom.input;
   input.value = '';
   input.style.height = 'auto';
+  syncComposerBotChips(input);
   v.pendingAttachments = [];
   // uifix 批 2026-10-22：离线入队消费 = 渐隐退场动画（同发送腿）。
   clearAttachmentStripAnimated({ attPreviewEl: v.dom.attPreview });
@@ -1951,6 +1955,22 @@ export function initInput(view) {
     // @-mention popup navigation (ArrowUp/Down, Tab/Enter pick, Esc close).
     // Consumes keys only while the popup is open.
     if (handleTokenKeydown(e, view)) return true;
+    // Atomic Backspace deletion of a @bot mention block (outside IME composition).
+    if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      const start = input.selectionStart;
+      const end = input.selectionEnd;
+      if (typeof start === 'number' && start === end) {
+        const hit = findBotMentionEndingAt(input.value, start);
+        if (hit) {
+          e.preventDefault();
+          input.value = input.value.slice(0, hit.start) + input.value.slice(hit.end);
+          try { input.setSelectionRange(hit.start, hit.start); } catch (_) { /* ignore */ }
+          growComposerInput(input);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        }
+      }
+    }
     // Escape cancels ask/skill/compact mode
     if (e.key === 'Escape') {
       if (view.stream.askMode) {
@@ -2404,8 +2424,13 @@ export function initInput(view) {
     });
   }
 
-  // Slash dropdown input listener
-  input.addEventListener('input', () => { setActiveView(view); updateSlashDropdown(); });
+  // Slash dropdown input listener + @bot inline chip sync
+  input.addEventListener('input', () => { setActiveView(view); updateSlashDropdown(); syncComposerBotChips(input); });
+  if (!input.__botChipsCacheBound) {
+    input.__botChipsCacheBound = true;
+    window.addEventListener(EVENTS.BOT_CACHE_UPDATED, () => { syncComposerBotChips(input); });
+  }
+  syncComposerBotChips(input);
 
   // @-mention autocomplete (mention-routing batch): input + blur listeners,
   // token parsing and popup rendering live in mentionComplete.js. Key

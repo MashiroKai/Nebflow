@@ -91,6 +91,7 @@ const MAIN_COMPOSER_SHELL = `
         <div id="ask-indicator"><span id="ask-indicator-label">ASK</span><span id="ask-indicator-cancel">&times;</span></div>
         <div id="skill-indicator"><span id="skill-indicator-label">SKILL</span><span id="skill-indicator-cancel">&times;</span></div>
         <div id="compact-indicator"><span id="compact-indicator-label">COMPACT</span><span id="compact-indicator-cancel">&times;</span></div>
+        <div id="composer-bot-chips" class="composer-bot-chips"></div>
         <textarea id="input" rows="1" placeholder="Type a message..." autocomplete="off"></textarea>
       </div>
       <button class="skip-freeze-btn" id="skip-freeze-btn" type="button"><i data-lucide="skip-forward"></i><span id="skip-freeze-label">跳过本次</span></button>
