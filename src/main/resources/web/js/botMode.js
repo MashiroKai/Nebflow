@@ -16,6 +16,7 @@ import { botEnabled } from './featureFlags.js';
 import { createPlusIcon } from './components/createFab.js';
 import { createMdDocToggle } from './components/mdDocToggle.js';
 import { setHtmlTree } from './dom.js';
+import { createIconsIn } from './utils.js';
 import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
 import { createStandSelect } from './components/standSelect.js';
 import { syncSelectFace } from './dropdown.js';
@@ -1076,18 +1077,26 @@ export function openBotProfileModal(bot) {
   const addrEl = document.createElement('span');
   addrEl.className = 'bot-profile-addr';
   addrEl.textContent = `bot:${currentBot.id}${currentBot.isDefault ? ' · 默认' : ''}`;
-  const avatarActions = document.createElement('div');
-  avatarActions.className = 'bot-profile-avatar-actions';
-  const resetAvatarBtn = document.createElement('button');
-  resetAvatarBtn.type = 'button';
-  resetAvatarBtn.className = 'bot-profile-inline-btn';
-  resetAvatarBtn.textContent = '恢复默认';
-  resetAvatarBtn.hidden = !currentBot.avatarUrl;
-  avatarActions.append(resetAvatarBtn);
-  metaRow.append(addrEl, avatarActions);
+  metaRow.append(addrEl);
 
   pane.append(avatarBtn, fileInput, nameRow, metaRow);
   modal.appendChild(pane);
+
+  /** @type {HTMLButtonElement|null} */
+  let sourceFabBtn = null;
+  const syncSourceFab = (nextMode) => {
+    if (!sourceFabBtn) return;
+    const isSource = nextMode === 'source';
+    const label = isSource ? '切换为渲染预览' : '切换为源码编辑';
+    sourceFabBtn.title = label;
+    sourceFabBtn.setAttribute('aria-label', label);
+    sourceFabBtn.setAttribute('aria-pressed', isSource ? 'true' : 'false');
+    const ic = document.createElement('i');
+    ic.setAttribute('data-lucide', isSource ? 'eye' : 'code');
+    ic.setAttribute('aria-hidden', 'true');
+    sourceFabBtn.replaceChildren(ic);
+    if (typeof lucide !== 'undefined') createIconsIn(sourceFabBtn);
+  };
 
   const soulSec = document.createElement('div');
   soulSec.className = 'bot-profile-section';
@@ -1100,11 +1109,14 @@ export function openBotProfileModal(bot) {
   const soulDoc = createMdDocToggle({
     value: '',
     placeholder: '加载中…',
-    emptyText: '暂无 Soul.md 内容，点击右上角「源码」即可编写',
+    emptyText: '暂无 Soul.md 内容，点击左下角「源码」即可编写',
     disabled: true,
     rows: 10,
+    hideToolbar: true,
+    unclipped: true,
     textareaClass: 'bot-input bot-textarea bot-profile-soul-input',
     ariaLabel: 'Soul.md（该 Bot 独立人格设定）',
+    onModeChange: syncSourceFab,
   });
   soulSec.append(soulHead, soulDoc.root);
   modal.appendChild(soulSec);
@@ -1129,23 +1141,8 @@ export function openBotProfileModal(bot) {
         syncUpdatedBotCache(currentBot);
       }
       renderAvatar();
-      resetAvatarBtn.hidden = !currentBot.avatarUrl;
     } catch (e) {
       errEl.textContent = e?.message || '头像上传失败';
-    }
-  });
-
-  resetAvatarBtn.addEventListener('click', async () => {
-    errEl.textContent = '';
-    try {
-      const res = await deleteBotAvatar(currentBot.id);
-      if (res && res.bot) currentBot = res.bot;
-      else currentBot = { ...currentBot, avatarUrl: null };
-      syncUpdatedBotCache(currentBot);
-      renderAvatar();
-      resetAvatarBtn.hidden = true;
-    } catch (e) {
-      errEl.textContent = e?.message || '恢复默认头像失败';
     }
   });
 
@@ -1155,7 +1152,6 @@ export function openBotProfileModal(bot) {
         currentBot = data.bot;
         nameInput.value = currentBot.name || '';
         renderAvatar();
-        resetAvatarBtn.hidden = !currentBot.avatarUrl;
       }
       soulDoc.setValue(typeof data?.soul === 'string' ? data.soul : '', {
         placeholder: '描述该 Bot 的身份、语气与行为边界（仅属于该 Bot）',
@@ -1172,7 +1168,11 @@ export function openBotProfileModal(bot) {
 
   let hostEl = backdrop;
   let mobileSaveBtn = null;
+  /** @type {{ destroy: () => void } | null} */
+  let cornerFabs = null;
   const close = () => {
+    cornerFabs?.destroy();
+    cornerFabs = null;
     hostEl.remove();
     document.removeEventListener('keydown', onKey);
   };
@@ -1228,6 +1228,18 @@ export function openBotProfileModal(bot) {
     }
   };
 
+  const sourceFabItem = {
+    id: 'bot-profile-source-fab',
+    icon: 'code',
+    label: '切换为源码编辑',
+    title: '切换为源码编辑',
+    className: 'bot-profile-source-fab',
+    pressed: false,
+    onClick: () => {
+      soulDoc.setMode(soulDoc.getMode() === 'preview' ? 'source' : 'preview');
+    },
+  };
+
   if (isMobile) {
     const subpage = document.createElement('section');
     subpage.className = 'mobile-subpage bot-mobile-subpage';
@@ -1239,7 +1251,7 @@ export function openBotProfileModal(bot) {
     const header = buildPanelPageHeader({ label: currentBot.name || 'Bot', onBack: close });
     capsuleEl = header.querySelector('.mobile-panel-capsule');
     subpage.append(header, modal);
-    mountCornerFabs(subpage, {
+    cornerFabs = mountCornerFabs(subpage, {
       tr: [
         {
           id: 'bot-profile-projects-fab',
@@ -1254,8 +1266,10 @@ export function openBotProfileModal(bot) {
           onClick: handleSave,
         },
       ],
+      bl: [sourceFabItem],
     });
     mobileSaveBtn = subpage.querySelector('#bot-profile-save-fab');
+    sourceFabBtn = subpage.querySelector('#bot-profile-source-fab');
     document.body.appendChild(subpage);
   } else {
     closeBtn.addEventListener('click', close);
@@ -1266,7 +1280,14 @@ export function openBotProfileModal(bot) {
     saveBtn.addEventListener('click', handleSave);
     actions.append(closeBtn, editProjectsBtn, saveBtn);
     modal.appendChild(actions);
-    backdrop.appendChild(modal);
+    const modalFrame = document.createElement('div');
+    modalFrame.className = 'bot-profile-modal-frame';
+    modalFrame.appendChild(modal);
+    cornerFabs = mountCornerFabs(modalFrame, {
+      bl: [sourceFabItem],
+    });
+    sourceFabBtn = modalFrame.querySelector('#bot-profile-source-fab');
+    backdrop.appendChild(modalFrame);
     document.body.appendChild(backdrop);
   }
 }
@@ -1518,16 +1539,22 @@ export function syncMainSessionChrome() {
       avatarEl.appendChild(renderBotAvatarNode(botMatch, 40));
       avatarEl.hidden = false;
       avatarEl.title = 'Bot 资料与 Soul';
+      avatarEl.style.cursor = 'pointer';
+      avatarEl.removeAttribute('aria-disabled');
       avatarEl.onclick = () => { if (botMatch) openBotProfileModal(botMatch); };
       if (agentAvatarBtn) agentAvatarBtn.style.display = 'none';
     } else if (isSpecial && kind === 'temp') {
       avatarEl.appendChild(renderTempSessionIcon(20));
       avatarEl.hidden = false;
       avatarEl.title = '临时会话（不保留长期编排上下文）';
+      avatarEl.style.cursor = 'default';
+      avatarEl.setAttribute('aria-disabled', 'true');
       avatarEl.onclick = null;
       if (agentAvatarBtn) agentAvatarBtn.style.display = 'none';
     } else {
       avatarEl.hidden = true;
+      avatarEl.style.cursor = '';
+      avatarEl.removeAttribute('aria-disabled');
       avatarEl.onclick = null;
       if (agentAvatarBtn) agentAvatarBtn.style.display = '';
     }

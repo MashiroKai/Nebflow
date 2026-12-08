@@ -73,6 +73,7 @@ import { createIconsIn } from '../utils.js';
 import { getIdentityReadout, ensureIdentityLive, bindingGapNote, googleBindingText } from '../settingsIdentity.js';
 import { buildDeviceList, paintDeviceList, ensureDeviceListLive, deviceIdKey } from '../profileDevices.js';
 import { mountSharedPersonalMemory } from '../userMemoryEntry.js';
+import { mountCornerFabs } from './panelHeader.js';
 import { t } from '../i18n.js';
 
 /** 同步文案（建面时语言已定；单页四组标签共用）。 */
@@ -131,7 +132,7 @@ function paintAvatarFrame(frame) {
 }
 
 /** 资料卡 + 只读身份 + 官网指引 + 设备清单（单页全部内容；底部账号卡已随 #4 退役）。 */
-function buildMeHome(body) {
+function buildMeHome(body, teardowns = []) {
   const id = getIdentityReadout();
   // ① 资料卡：**只有头像**（未登录态给登录键，与顶栏批登录面同源）。
   //    大头像 = 官网出口（profile-complete 批，作者令「再次点击头像跳转官网」）：
@@ -177,7 +178,72 @@ function buildMeHome(body) {
 
   el(body, 'mf-hub-label mf-me-grouplabel').textContent = ttSync('个人资料与记忆', 'Profile & Memory');
   const memHost = el(body, 'mf-hub-rows mf-me-fields');
-  mountSharedPersonalMemory(memHost);
+  /** @type {{ getMode: () => 'preview'|'source', setMode: (m: 'preview'|'source') => void, toggleMode: () => void, save: () => void } | null} */
+  let memApi = null;
+  /** @type {HTMLButtonElement | null} */
+  let sourceFabBtn = null;
+  /** @type {HTMLButtonElement | null} */
+  let saveFabBtn = null;
+
+  const syncSourceFab = (nextMode) => {
+    if (!sourceFabBtn) return;
+    const isSource = nextMode === 'source';
+    const label = isSource ? '切换为渲染预览' : '切换为源码编辑';
+    sourceFabBtn.title = label;
+    sourceFabBtn.setAttribute('aria-label', label);
+    sourceFabBtn.setAttribute('aria-pressed', isSource ? 'true' : 'false');
+    const ic = document.createElement('i');
+    ic.setAttribute('data-lucide', isSource ? 'eye' : 'code');
+    ic.setAttribute('aria-hidden', 'true');
+    sourceFabBtn.replaceChildren(ic);
+    if (typeof lucide !== 'undefined') createIconsIn(sourceFabBtn);
+  };
+
+  const unmountMem = mountSharedPersonalMemory(memHost, {
+    unclipped: true,
+    hideToolbar: true,
+    hideInlineSave: true,
+    onModeChange: syncSourceFab,
+    onSaveStateChange: (saving) => {
+      if (saveFabBtn) saveFabBtn.disabled = saving;
+    },
+    onReady: (api) => { memApi = api; },
+  });
+
+  const pageSection = body.closest('.mobile-page') || body.parentElement;
+  let cornerFabs = null;
+  if (pageSection instanceof HTMLElement) {
+    cornerFabs = mountCornerFabs(pageSection, {
+      bl: [
+        {
+          id: 'me-memory-source-fab',
+          icon: 'code',
+          label: '切换为源码编辑',
+          title: '切换为源码编辑',
+          className: 'me-memory-source-fab',
+          pressed: false,
+          onClick: () => memApi?.toggleMode(),
+        },
+      ],
+      br: [
+        {
+          id: 'me-memory-save-fab',
+          icon: 'check',
+          label: '保存个人资料与记忆',
+          title: '保存',
+          className: 'me-memory-save-fab',
+          onClick: () => memApi?.save(),
+        },
+      ],
+    });
+    sourceFabBtn = pageSection.querySelector('#me-memory-source-fab');
+    saveFabBtn = pageSection.querySelector('#me-memory-save-fab');
+  }
+  teardowns.push(() => {
+    cornerFabs?.destroy();
+    cornerFabs = null;
+    unmountMem();
+  });
 
   // ⑤ 底部「登录账号」账户卡**整件退役**（作者令 2026-11-18 16:45「底部的账户栏
   //    功能重复 信息重复 …不要有重复的功能和信息」）：它与上方「账号」读数组
@@ -228,7 +294,9 @@ export function buildMeFace(pageId, body, nav) {
   const build = BUILDERS[pageId];
   if (!build) return () => {};
   const existingCbs = new Set(paintCbs);
-  build(body);
+  /** @type {Array<() => void>} */
+  const teardowns = [];
+  build(body, teardowns);
   void nav;
   const ownCbs = [...paintCbs].filter(cb => !existingCbs.has(cb));
   for (const cb of ownCbs) cb();
@@ -239,6 +307,7 @@ export function buildMeFace(pageId, body, nav) {
     unsubscribeStatus = onNeblinkStatus(() => { for (const cb of [...paintCbs]) { try { cb(); } catch { /* One face must not block the others. */ } } });
   }
   return () => {
+    for (const fn of teardowns) { try { fn(); } catch { /* ignore */ } }
     for (const cb of ownCbs) paintCbs.delete(cb);
     if (!paintCbs.size) { unsubscribeStatus?.(); unsubscribeStatus = null; }
   };

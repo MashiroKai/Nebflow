@@ -124,3 +124,34 @@
   outline: none;
   box-shadow: none !important;
 }
+
+/* Unclipped frameless mode (Bot profile Soul.md): natural full-height flow */
+.md-doc-box.md-doc-box--unclipped {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.md-doc-box.md-doc-box--unclipped:focus-within {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.md-doc-box--unclipped .md-doc-preview-wrap {
+  max-height: none;
+  min-height: 0;
+  overflow: visible;
+}
+
+.md-doc-box--unclipped .canvas-md-viewer.md-doc-viewer {
+  padding: 4px 0;
+}
+
+.md-doc-box--unclipped .md-doc-textarea {
+  min-height: 180px;
+  max-height: none;
+  overflow-y: hidden;
+  resize: none;
+  padding: 8px 0 !important;
+}

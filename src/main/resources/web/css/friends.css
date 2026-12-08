@@ -845,6 +845,8 @@ button.fm-req-decline:focus-visible {
    设备行那一枚）。头像本体 = `.fm-avgrid`（唯一实现 groupAvatarGrid）／`.fm-avgrid`
    或标题首字母那一枚／`.fm-avatar-device svg`。类名与几何均既有 ⇒ 零新规则。 */
 .fm-modal-avatar { flex-shrink: 0; display: inline-flex; align-items: center; }
+.fm-modal-avatar--clickable { cursor: pointer; border-radius: 50%; }
+.fm-modal-avatar--clickable:focus-visible { outline: var(--nf-focus-ring-w, 2px) solid var(--nf-focus-ring, var(--color-primary)); outline-offset: 2px; }
 
 .fm-modal-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--ds-space-2); }
 
