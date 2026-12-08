@@ -19,7 +19,8 @@ import { fetchProviderModels } from '../providerModels.js';
 // = ./modelTestButton.js。
 import { modelTestButtonHTML, testResultsBlockHTML, bindModelTestButtons } from './modelTestButton.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层 provider 编辑窗铺满屏 + 左上返回（= 取消腿，桌面零变化）。
-import { mobileSheetBack } from '../mobile/popSheet.js';
+import { mobileSheetBack, isMobileLayer } from '../mobile/popSheet.js';
+import { mountCornerFabs } from '../mobile/panelHeader.js';
 // 时间滚轮选择器（time-wheel-picker 实施批 2026-11-03，作者令 22:16/22:20）：
 // provider 级与 per-model 级 unavailableWindows 的编辑面都收编为「段列表 + 原子段字段」，
 // 交互单源 = ../timeWheel.js（禁第二份实现）。
@@ -776,6 +777,27 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
   document.getElementById('cfg-modal-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
   const saveButton = /** @type {HTMLButtonElement} */ (document.getElementById('cfg-modal-save'));
+  if (isMobileLayer()) {
+    const extraBtn = overlay.querySelector('.cfg-modal-actions > button:not(#cfg-modal-cancel):not(#cfg-modal-save)');
+    /** @type {Parameters<typeof mountCornerFabs>[1]} */
+    const corners = {
+      tr: [{
+        id: 'cfg-mobile-save-fab',
+        icon: 'check',
+        label: t('settings.save'),
+        onClick: () => saveButton.click(),
+      }],
+    };
+    if (extraBtn instanceof HTMLElement) {
+      corners.br = [{
+        id: 'cfg-mobile-extra-fab',
+        icon: 'activity',
+        label: extraBtn.textContent?.trim() || 'Test',
+        onClick: () => extraBtn.click(),
+      }];
+    }
+    mountCornerFabs(overlay, corners);
+  }
   saveButton.addEventListener('click', async () => {
     if (saveButton.disabled) return;
     const values = {};

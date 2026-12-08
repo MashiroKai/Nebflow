@@ -80,7 +80,7 @@ import { buildSettingsSubFace, syncSettingsSubFaces, initSettingsSub, SETTINGS_S
 // 手机面板顶栏单源批（2026-11-30 作者反馈 IMG_2117）：详情页顶栏 DOM 构造单源
 // = panelHeader.js 工厂（收藏页 overlay 同源消费；本模块不再内联建顶栏，
 // check-panel-header-single-source 闸钉死「构造只许在工厂」）。
-import { buildPanelPageHeader, buildPanelBackButton, buildPanelTitleCapsule } from './panelHeader.js';
+import { buildPanelPageHeader, buildPanelBackButton, buildPanelTitleCapsule, mountCornerFabs } from './panelHeader.js';
 import { showLoginModal } from '../activityBar.js';
 import { avatarViewState, noteAvatarFailure, paintAvatarSlot, getNeblinkState, onNeblinkStatus, fetchNeblinkStatus } from '../neblink.js';
 import { brand } from '../brand.js';
@@ -2401,6 +2401,77 @@ function emitNav(action) {
   document.dispatchEvent(new CustomEvent('nf:mobile-nav', { detail: { ...navState(), action } }));
 }
 
+/** @type {Map<string, { groups: HTMLElement[], destroy: () => void }>} */
+const cornerFabMounts = new Map();
+
+function clearAllCornerFabs() {
+  for (const mount of cornerFabMounts.values()) mount.destroy();
+  cornerFabMounts.clear();
+}
+
+function cornerFabsForPage(pageId) {
+  switch (pageId) {
+    case 'usage':
+      return {
+        tr: [{
+          id: 'mobile-usage-refresh-fab',
+          icon: 'refresh-cw',
+          label: tt('刷新用量', 'Refresh usage'),
+          onClick: () => { modUsage().then((m) => m.refreshUsageDashboard?.()).catch(() => {}); },
+        }],
+      };
+    case 'projects':
+      return {
+        tr: [{
+          id: 'mobile-projects-refresh-fab',
+          icon: 'refresh-cw',
+          label: tt('刷新项目', 'Refresh projects'),
+          onClick: () => { modProjects().then((m) => m.rerenderProjectsTab?.()).catch(() => {}); },
+        }],
+      };
+    case 'plugins':
+      return {
+        tr: [{
+          id: 'mobile-plugins-refresh-fab',
+          icon: 'refresh-cw',
+          label: tt('刷新插件', 'Refresh plugins'),
+          onClick: () => { modPlugins().then((m) => m.renderPlugins?.()).catch(() => {}); },
+        }],
+      };
+    case 'background':
+      return {
+        tr: [{
+          id: 'mobile-bg-refresh-fab',
+          icon: 'refresh-cw',
+          label: tt('刷新后台任务', 'Refresh background tasks'),
+          onClick: () => {
+            import('../main/bgAgents.js').then((m) => {
+              m.fetchActiveAgentsOnOpen?.();
+              m.renderBgAgentDropdown?.();
+            }).catch(() => {});
+          },
+        }],
+      };
+    default:
+      return null;
+  }
+}
+
+function syncPanelCornerFabs(top) {
+  for (const [id, mount] of cornerFabMounts) {
+    if (id !== top) {
+      mount.destroy();
+      cornerFabMounts.delete(id);
+    }
+  }
+  if (cornerFabMounts.has(top)) return;
+  const corners = cornerFabsForPage(top);
+  const section = sections.get(top);
+  if (corners && section) {
+    cornerFabMounts.set(top, mountCornerFabs(section, corners));
+  }
+}
+
 function renderPages() {
   const top = stack[stack.length - 1];
   for (const [id, section] of sections) {
@@ -2416,6 +2487,7 @@ function renderPages() {
   syncOverlayFaces();
   syncSettingsSubFaces(stack);
   syncSocialFaces((id) => stack.includes(id));
+  syncPanelCornerFabs(top);
   if (top === 'canvas') syncCanvasPage();
 }
 
@@ -3041,6 +3113,7 @@ export function activateNav() {
     deckDragDy = 0;
     hubBodies.clear();
     for (const b of injectedBacks.splice(0)) b.remove();
+    clearAllCornerFabs();
     document.body.classList.remove('mf-page-open');
     if (container) { container.remove(); container = null; }
     sections.clear();

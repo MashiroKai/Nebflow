@@ -120,7 +120,8 @@ import { getAuthToken } from './neblink.js';
 // （其依赖 state/ws/i18n/providerModels 均不回指本面板；main.js 顶层装配）。
 import { eyeSvg, eyeOffSvg } from './sidebar/providersUi.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层 secrets 面板铺满屏 + 左上返回（桌面零变化）。
-import { mobileSheetBack } from './mobile/popSheet.js';
+import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
+import { mountCornerFabs } from './mobile/panelHeader.js';
 import { createTagInput, getTagInput } from './components/tagInput.js';
 
 // ── State ────────────────────────────────────────────────────────────────
@@ -1124,6 +1125,8 @@ function fitToParent() {
 /** Resize listener while the dialog is open (removed on close). */
 function onWindowResizeFit() { fitToParent(); }
 
+let secretsCornerFabs = null;
+
 export function openSecretsPanel() {
   const ov = overlay();
   if (!ov) return;
@@ -1136,6 +1139,27 @@ export function openSecretsPanel() {
   applyStaticText();
   const titleText = document.getElementById('secrets-modal-title')?.textContent?.trim() || '';
   mobileSheetBack(ov, closeSecretsPanel, { title: titleText });
+  secretsCornerFabs?.destroy();
+  secretsCornerFabs = isMobileLayer()
+    ? mountCornerFabs(ov, {
+        tr: [{
+          id: 'mobile-secrets-refresh-fab',
+          icon: 'refresh-cw',
+          label: t('secrets.refresh') || '刷新',
+          onClick: () => loadAll(),
+        }],
+        br: [{
+          id: 'mobile-secrets-add-fab',
+          icon: 'plus',
+          label: t('secrets.add') || '新建密钥',
+          onClick: () => {
+            const trigger = addRowEl()?.querySelector('[data-add]');
+            if (trigger instanceof HTMLElement) trigger.click();
+            addRowEl()?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          },
+        }],
+      })
+    : null;
   fitToParent();
   window.addEventListener('resize', onWindowResizeFit);
   const first = modal()?.querySelector('button, input, select');
@@ -1146,6 +1170,8 @@ export function openSecretsPanel() {
 export function closeSecretsPanel() {
   const ov = overlay();
   if (!ov) return;
+  secretsCornerFabs?.destroy();
+  secretsCornerFabs = null;
   // Everything transient burns here: displayed plaintext (the baselines are
   // deleted entry-by-entry as details close, but a hard clear cannot hurt —
   // no value ever outlives the panel), the draft and the expansion state
