@@ -417,6 +417,9 @@ export default {
   'profile.friendTitle': 'Friend info',
   'profile.groupTitle': 'Group profile',
   'profile.close': 'Close',
+  'profile.deleteBot': 'Delete Bot',
+  'profile.deleteFriend': 'Delete Friend',
+  'profile.leaveGroup': 'Leave Group',
   'profile.save': 'Save',
   'profile.saved': 'Saved',
   // Three-dot entry batch (2026-11-05): the three new rows.
@@ -3447,6 +3450,9 @@ export default {
   'contacts.botSearchEmpty': 'No matching Bots',
   'contacts.botProfileCard': 'Profile',
   'contacts.botRemove': 'Remove',
+  'contacts.botDeleteSwipe': 'Delete',
+  'contacts.botDeleteTitle': 'Delete Bot',
+  'contacts.botDeleteConfirm': 'Delete bot "{name}"? This cannot be undone.',
   'contacts.botRowSub': 'Bot · {n} plugins',
   'contacts.botRowSubOne': 'Bot · {n} plugin',
 

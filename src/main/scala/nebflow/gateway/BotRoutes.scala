@@ -228,9 +228,22 @@ private[gateway] object BotRoutes:
 
       case req @ DELETE -> Root / "bots" / botId =>
         withAuth(req) {
-          store.delete(botId).flatMap {
-            case true => Ok(Json.obj("ok" -> true.asJson, "id" -> botId.asJson))
-            case false => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+          store.deleteChecked(botId).flatMap {
+            case Right(bot) =>
+              (sessionStore.deleteSession(bot.sessionId) *>
+                sharedResources.sessionModelOverrides.update(_ - bot.sessionId) *>
+                wsHub.broadcast(
+                  Json.obj(
+                    "type" -> "botDeleted".asJson,
+                    "id" -> bot.id.asJson,
+                    "sessionId" -> bot.sessionId.asJson
+                  )
+                )).attempt.void *>
+                Ok(Json.obj("ok" -> true.asJson, "id" -> botId.asJson))
+            case Left("default_protected") =>
+              Forbidden(Json.obj("error" -> "Cannot delete default bot".asJson))
+            case Left(_) =>
+              NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
           }
         }
 

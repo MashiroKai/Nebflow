@@ -259,13 +259,18 @@ export function showDeleteConfirmModal(deleteKind, title, onConfirm) {
 
 export function enhanceConvRowSwipe(row, opts) {
   const {
+    mode = 'conversation',
     unreadCount = 0,
     deleteKind = 'direct',
+    deleteLabel = '删除',
     title = '',
+    confirmViaModal = mode === 'contact',
+    bindContextMenu = mode !== 'contact',
     onToggleRead,
     onHide,
     onDelete,
   } = opts || {};
+  const isContact = mode === 'contact';
 
   ensureDocDismissBound();
 
@@ -297,7 +302,7 @@ export function enhanceConvRowSwipe(row, opts) {
   delBtn.type = 'button';
   delBtn.className = 'conv-swipe-btn conv-swipe-btn-delete';
   delBtn.dataset.swipeAction = 'delete';
-  delBtn.textContent = '删除';
+  delBtn.textContent = deleteLabel;
 
   const cancelDelBtn = document.createElement('button');
   cancelDelBtn.type = 'button';
@@ -313,7 +318,11 @@ export function enhanceConvRowSwipe(row, opts) {
   confirmDelBtn.textContent = deleteKind === 'bot' ? '确认清空' : '确认删除';
   confirmDelBtn.hidden = true;
 
-  actions.append(readBtn, hideBtn, delBtn, cancelDelBtn, confirmDelBtn);
+  if (isContact) {
+    actions.append(delBtn);
+  } else {
+    actions.append(readBtn, hideBtn, delBtn, cancelDelBtn, confirmDelBtn);
+  }
   row.append(content, actions);
 
   let currentOffset = 0;
@@ -375,6 +384,11 @@ export function enhanceConvRowSwipe(row, opts) {
 
   delBtn.addEventListener('click', (e) => {
     e.stopPropagation();
+    if (confirmViaModal) {
+      closeSwipe(true);
+      onDelete?.();
+      return;
+    }
     setConfirmMode(true);
     const w = measureActionsWidth();
     applyOffset(-w, true);
@@ -399,13 +413,13 @@ export function enhanceConvRowSwipe(row, opts) {
 
   // Clicking row content while open closes swipe instead of opening conversation
   row.addEventListener('click', (e) => {
+    const target = e.target;
+    if (target instanceof Node && actions.contains(target)) return;
     if (Date.now() < suppressClickUntil) {
       e.preventDefault();
       e.stopPropagation();
       return;
     }
-    const target = e.target;
-    if (target instanceof Node && actions.contains(target)) return;
     if (row.classList.contains('is-open')) {
       e.preventDefault();
       e.stopPropagation();
@@ -423,6 +437,7 @@ export function enhanceConvRowSwipe(row, opts) {
 
   row.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (typeof e.clientX === 'number' && e.clientX <= 24) return;
     const target = e.target;
     if (target instanceof Node && actions.contains(target)) return;
     pointerId = e.pointerId;
@@ -495,27 +510,29 @@ export function enhanceConvRowSwipe(row, opts) {
   row.addEventListener('pointerup', finishPointer);
   row.addEventListener('pointercancel', finishPointer);
 
-  // Desktop right-click context menu
-  row.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    closeActiveSwipe();
-    showPopupMenu(e.clientX, e.clientY, [
-      {
-        label: unreadCount > 0 ? '标为已读' : '标为未读',
-        onClick: () => onToggleRead?.(),
-      },
-      {
-        label: '不显示',
-        onClick: () => onHide?.(),
-      },
-      {
-        label: '删除',
-        danger: true,
-        onClick: () => showDeleteConfirmModal(deleteKind, title, onDelete),
-      },
-    ]);
-  });
+  if (bindContextMenu) {
+    // Desktop right-click context menu
+    row.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeActiveSwipe();
+      showPopupMenu(e.clientX, e.clientY, [
+        {
+          label: unreadCount > 0 ? '标为已读' : '标为未读',
+          onClick: () => onToggleRead?.(),
+        },
+        {
+          label: '不显示',
+          onClick: () => onHide?.(),
+        },
+        {
+          label: '删除',
+          danger: true,
+          onClick: () => showDeleteConfirmModal(deleteKind, title, onDelete),
+        },
+      ]);
+    });
+  }
 
   return row;
 }

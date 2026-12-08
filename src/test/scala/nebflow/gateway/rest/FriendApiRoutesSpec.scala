@@ -1089,4 +1089,16 @@ class FriendApiRoutesSpec extends CatsEffectSuite:
     }
   }
 
+  test("DELETE /friends/:id forwards delete to upstream and returns 200") {
+    withMockServer { (_, client, fs) =>
+      client.login("d1", "dev", "macos", Nil) *>
+        runWith(Some(fs))(authed(Request[IO](Method.DELETE, Uri.unsafeFromString("/friends/u1")))).flatMap { resp =>
+          assertEquals(resp.status, Status.Ok)
+          resp.as[Json].map { body =>
+            assertEquals(body.hcursor.downField("ok").as[Boolean], Right(true))
+          }
+        }
+    }
+  }
+
 end FriendApiRoutesSpec

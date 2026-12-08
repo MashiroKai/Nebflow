@@ -390,6 +390,9 @@ export default {
   'profile.friendTitle': '好友信息',
   'profile.groupTitle': '群资料',
   'profile.close': '关闭',
+  'profile.deleteBot': '删除 Bot',
+  'profile.deleteFriend': '删除好友',
+  'profile.leaveGroup': '退出群聊',
   'profile.save': '保存',
   'profile.saved': '已保存',
   // 三点入口批（2026-11-05，作者令「里面……还要有搜索聊天记录……然后就是消息
@@ -3362,6 +3365,9 @@ export default {
   'contacts.botSearchEmpty': '未找到匹配的 Bot',
   'contacts.botProfileCard': '资料卡',
   'contacts.botRemove': '移除',
+  'contacts.botDeleteSwipe': '删除',
+  'contacts.botDeleteTitle': '删除 Bot',
+  'contacts.botDeleteConfirm': '确定删除 Bot「{name}」？删除后将无法恢复。',
   'contacts.botRowSub': 'Bot · {n} 个插件',
   'contacts.botRowSubOne': 'Bot · {n} 个插件',
 

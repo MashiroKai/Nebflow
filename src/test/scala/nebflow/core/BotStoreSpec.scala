@@ -139,3 +139,25 @@ class BotStoreSpec extends FunSuite:
       assertEquals(decoded.map(_.sessionId), Right("bot-sess-bot-legacy"))
     finally os.remove.all(dir)
   }
+
+  test("BotStore deleteChecked protects default bot and cleans up botDir") {
+    val dir = os.temp.dir()
+    try
+      val store = new BotStore(dir / "bots" / "bots.json")
+      val defaultBot = store.create(name = "Spider", isDefault = true).unsafeRunSync().toOption.get
+      val customBot = store.create(name = "Helper").unsafeRunSync().toOption.get
+      store.writeBotAvatar(customBot.id, Array[Byte](1, 2, 3)).unsafeRunSync()
+      assert(os.exists(store.botDir(customBot.id)))
+
+      assertEquals(store.deleteChecked(defaultBot.id).unsafeRunSync(), Left("default_protected"))
+      assertEquals(store.delete(defaultBot.id).unsafeRunSync(), false)
+      assertEquals(store.get(defaultBot.id).unsafeRunSync().map(_.id), Some(defaultBot.id))
+
+      assertEquals(store.deleteChecked("missing-id").unsafeRunSync(), Left("not_found"))
+
+      val deleted = store.deleteChecked(customBot.id).unsafeRunSync()
+      assertEquals(deleted.map(_.id), Right(customBot.id))
+      assert(!os.exists(store.botDir(customBot.id)))
+      assertEquals(store.get(customBot.id).unsafeRunSync(), None)
+    finally os.remove.all(dir)
+  }
