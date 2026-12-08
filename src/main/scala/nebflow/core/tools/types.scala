@@ -18,9 +18,10 @@ object ToolExecutionIdentity:
   private[nebflow] def issue(agentName: String, role: String): ToolExecutionIdentity =
     val validRoot = agentName == RootAgentIdentity.Name && role == "root"
     val validTemp = agentName == "temp" && role == "temp"
+    val validBot = role == "bot" && agentName.trim.nonEmpty
     require(
-      validRoot || validTemp,
-      "only the Nebula root or temp session may receive a trusted execution identity"
+      validRoot || validTemp || validBot,
+      "only the Nebula root, bot, or temp session may receive a trusted execution identity"
     )
     new ToolExecutionIdentity(agentName, role, seal)
   private[tools] def isAuthentic(identity: ToolExecutionIdentity): Boolean = identity.seal eq seal
@@ -235,6 +236,11 @@ case class ToolContext(
       executionIdentity.exists(i => i.agentName == "temp" && i.role == "temp") &&
       depth == 0 &&
       agentDef.exists(_.name == "temp")
+
+  def isTrustedBotExecution: Boolean =
+    hasTrustedExecutionIdentity &&
+      executionIdentity.exists(_.role == "bot") &&
+      depth == 0
 
   /**
    * 「Nebula 本体根会话」身份判据的**运行期求值面**——**纯委托**给单点 [[nebflow.agent.AgentCore.isRootAgent]]

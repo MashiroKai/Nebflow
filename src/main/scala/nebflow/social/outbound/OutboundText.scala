@@ -90,7 +90,7 @@ object OutboundText:
    *   4. image syntax is unwrapped to its alt text when it survived step 0.
    */
   def toPlain(md: String): String =
-    val withLinks = unwrapLinks(stripTemplateTokens(md))
+    val withLinks = unwrapLinks(stripTemplateTokens(nebflow.shared.UiCardFallback.downgrade(md)))
     val lines = withLinks.split("\n", -1).toList
     // Fenced blocks are handled LINE-WISE, before any inline reshaping: a fence
     // line is dropped, and the code between fences is passed through untouched

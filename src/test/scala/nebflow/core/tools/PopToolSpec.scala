@@ -537,6 +537,22 @@ class PopToolSpec extends FunSuite:
       case Left(err) => fail(s"Nebula root session must be admitted: ${err.message}")
     assertEquals(buf.size, 0, "the admitted file face sends no WS message")
 
+  test("identity gate: temp session (depth 0) and trusted bot session (depth 0) are admitted"):
+    val dir = tempDir("gate-temp-bot")
+    val htmlFile = dir / "widget.html"
+    os.write.over(htmlFile, "<div>ok</div>")
+    val buf = scala.collection.mutable.ListBuffer.empty[Json]
+    val tempCtx = ctxWith(buf, Some(defNamed("temp")), 0)
+    PopTool.call(JsonObject("filePath" -> htmlFile.toString.asJson), tempCtx).unsafeRunSync() match
+      case Right(raw) => assert(raw.startsWith(PopTool.Sentinel), raw.take(60))
+      case Left(err) => fail(s"temp session must be admitted: ${err.message}")
+    val botCtx = ctxWith(buf, Some(defNamed("custom-bot")), 0).copy(
+      executionIdentity = Some(ToolExecutionIdentity.issue("custom-bot", "bot"))
+    )
+    PopTool.call(JsonObject("filePath" -> htmlFile.toString.asJson), botCtx).unsafeRunSync() match
+      case Right(raw) => assert(raw.startsWith(PopTool.Sentinel), raw.take(60))
+      case Left(err) => fail(s"bot session must be admitted: ${err.message}")
+
   test("identity gate: non-Nebula agent identities are denied (general / project-dispatcher / dream)"):
     assertDenied("general", Some(defNamed("general")), 0)
     assertDenied("project-dispatcher", Some(defNamed("project-dispatcher")), 0)

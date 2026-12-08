@@ -21,14 +21,18 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       assert(ToolRegistry.TOOL_MAP.contains(name), s"tool '$name' must be registered")
     }
 
-  test("Temp and Canvas Ask allowlists carry kernel base + Card + ChatHistorySearch + HandoffToBot and strip orchestration tools"):
+  test(
+    "Temp and Canvas Ask allowlists carry kernel base + ChatHistorySearch + HandoffToBot with Pop on Temp and Card on Ask"
+  ):
     val expectedBase = Set("Read", "Glob", "Grep", "Write", "Edit", "Bash")
-    val expectedShared = expectedBase ++ Set("Card", "WebSearch", "WebFetch", "ChatHistorySearch", "HandoffToBot")
-    assertEquals(AskSessions.TempSessionAllowedTools, expectedShared + "AskUserQuestion")
-    assert(expectedShared.subsetOf(AskSessions.AllowedTools))
+    val expectedShared = expectedBase ++ Set("WebSearch", "WebFetch", "ChatHistorySearch", "HandoffToBot")
+    assertEquals(AskSessions.TempSessionAllowedTools, expectedShared ++ Set("AskUserQuestion", "Pop"))
+    assert(!AskSessions.TempSessionAllowedTools.contains("Card"), "Card must not be in TempSessionAllowedTools")
+    assert((expectedShared + "Card").subsetOf(AskSessions.AllowedTools))
     assert(!AskSessions.AllowedTools.contains("AskUserQuestion"))
+    assert(!AskSessions.AllowedTools.contains("Pop"), "Pop must not be in AskSessions.AllowedTools")
 
-    val forbiddenOrchestration = Set("Delegate", "Mail", "Task", "Project", "Pop", "AgentControl")
+    val forbiddenOrchestration = Set("Delegate", "Mail", "Task", "Project", "AgentControl")
     forbiddenOrchestration.foreach { name =>
       assert(!AskSessions.TempSessionAllowedTools.contains(name), s"$name must not be in TempSessionAllowedTools")
       assert(!AskSessions.AllowedTools.contains(name), s"$name must not be in AskSessions.AllowedTools")
@@ -45,7 +49,11 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
   test("ChatHistorySearchTool searches friend and group scopes via FriendServicePort"):
     val fakeFriendService = new FriendServicePort:
       override def searchUser(q: String): IO[Either[String, Json]] = IO.pure(Right(Json.Null))
-      override def sendAsAgent(friendUserId: String, body: String, attachments: List[os.Path]): IO[Either[String, String]] =
+      override def sendAsAgent(
+        friendUserId: String,
+        body: String,
+        attachments: List[os.Path]
+      ): IO[Either[String, String]] =
         IO.pure(Right("ok"))
       override def refreshFriends(): IO[FriendListResponse] = IO.pure(FriendListResponse(Nil, Nil, Nil))
       override def listGroups: IO[Either[String, List[GroupSummary]]] = IO.pure(Right(Nil))

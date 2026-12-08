@@ -36,7 +36,14 @@ export function formatSize(bytes) {
 
 // ── HTML viewer utilities (shared with cardRegistry pattern) ──────────
 
-/** Collect all --color-* CSS custom properties from the parent document's :root.
+const CATALOG_THEME_VARS = new Set([
+  '--s1', '--s2', '--s3', '--s4',
+  '--radius-outer', '--radius-inner',
+  '--surface', '--box', '--line',
+  '--text', '--text-sub', '--accent', '--accent-soft',
+]);
+
+/** Collect all --color-* and Catalog v0 CSS custom properties from the parent document's :root.
  *  Injected into the iframe so dark mode works without media queries. */
 export function buildThemeVarsCSS() {
   const root = getComputedStyle(document.documentElement);
@@ -47,7 +54,7 @@ export function buildThemeVarsCSS() {
         const styleRule = /** @type {CSSStyleRule} */ (rule);
         if (styleRule.selectorText === ':root') {
           for (const prop of styleRule.style) {
-            if (prop.startsWith('--color-') || prop.startsWith('--glass') || prop.startsWith('--sapphire')) {
+            if (prop.startsWith('--color-') || prop.startsWith('--glass') || prop.startsWith('--sapphire') || CATALOG_THEME_VARS.has(prop)) {
               const val = root.getPropertyValue(prop).trim();
               if (val) pairs.push(`${prop}:${val}`);
             }
