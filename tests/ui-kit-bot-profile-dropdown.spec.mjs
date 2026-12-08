@@ -209,6 +209,24 @@ async function verifyDropdownLifecycle(page, scrollSelector, shotScrolledPath) {
   assert.equal(await menu.count(), 0, 'pressing Escape must close dropdown');
 }
 
+async function verifyIconOnlyPillGroup(page, groupSelector) {
+  const btns = await page.locator(`${groupSelector} button`).evaluateAll((els) =>
+    els.map((el) => ({
+      text: el.innerText.trim(),
+      hasSvg: el.querySelectorAll('svg').length > 0,
+      ariaLabel: el.getAttribute('aria-label') || '',
+      title: el.getAttribute('title') || '',
+    })),
+  );
+  assert(btns.length >= 2, `expected >= 2 buttons in ${groupSelector}, got ${btns.length}`);
+  for (const b of btns) {
+    assert.equal(b.text, '', `floating pill button must be icon-only (no text), got "${b.text}"`);
+    assert(b.hasSvg, `floating pill button in ${groupSelector} must contain <svg>`);
+    assert(b.ariaLabel.length > 0, `floating pill button in ${groupSelector} must have aria-label`);
+    assert(b.title.length > 0, `floating pill button in ${groupSelector} must have title`);
+  }
+}
+
 async function run() {
   const { server, wss, url } = await startServer();
   const browser = await chromium.launch({ headless: true });
@@ -219,6 +237,7 @@ async function run() {
       const { context, page } = await openContext(browser, url, { theme: 'light', mobile: false });
       const pillGroup = page.locator('.bot-profile-fab-bar .ui-pill-group');
       assert(await pillGroup.isVisible(), 'desktop light: .ui-pill-group must be visible');
+      await verifyIconOnlyPillGroup(page, '.bot-profile-fab-bar .ui-pill-group');
       const saveBtn = page.locator('.bot-profile-save-btn');
       const saveStyle = await saveBtn.evaluate((el) => {
         const st = getComputedStyle(el);
@@ -236,12 +255,26 @@ async function run() {
         '.bot-profile-modal',
         path.join(EVIDENCE_DIR, '02-desktop-light-dropdown-scrolled.png'),
       );
+
+      // Verify bottom clearance when scrolled to bottom (删除 Bot must not be occluded by fab bar)
+      await page.evaluate(() => {
+        const modal = document.querySelector('.bot-profile-modal');
+        if (modal) modal.scrollTop = modal.scrollHeight;
+      });
+      const delBox = await page.locator('.bot-profile-delete-btn').boundingBox();
+      const fabBox = await page.locator('.bot-profile-fab-bar').boundingBox();
+      assert(delBox && fabBox, 'deleteBtn and fabBar boundingBox must exist');
+      assert(
+        delBox.y + delBox.height <= fabBox.y + 1,
+        `deleteBtn occluded by fabBar at bottom scroll: delBottom=${delBox.y + delBox.height}, fabTop=${fabBox.y}`,
+      );
       await context.close();
     }
 
     // ── Desktop Dark ──
     {
       const { context, page } = await openContext(browser, url, { theme: 'dark', mobile: false });
+      await verifyIconOnlyPillGroup(page, '.bot-profile-fab-bar .ui-pill-group');
       const saveStyle = await page.locator('.bot-profile-save-btn').evaluate((el) => {
         const st = getComputedStyle(el);
         return { bg: st.backgroundColor, color: st.color };
@@ -263,6 +296,7 @@ async function run() {
       const { context, page } = await openContext(browser, url, { theme: 'dark', mobile: true });
       const pillGroup = page.locator('.stand-fab-group.is-pill.stand-fab-group--tr');
       assert(await pillGroup.isVisible(), 'mobile: .stand-fab-group.is-pill must be visible');
+      await verifyIconOnlyPillGroup(page, '.stand-fab-group.is-pill.stand-fab-group--tr');
       const saveFab = page.locator('#bot-profile-save-fab');
       const saveStyle = await saveFab.evaluate((el) => {
         const st = getComputedStyle(el);

@@ -1388,19 +1388,28 @@ export function openBotProfileModal(bot) {
   };
 
   const closeBtn = createUiButton({
+    icon: 'x',
     label: '关闭',
+    title: '关闭',
     variant: 'pill',
+    iconOnly: true,
     className: 'bot-profile-close-btn',
     onClick: close,
   });
   const editProjectsBtn = createUiButton({
+    icon: 'sliders-horizontal',
     label: '项目与模型',
+    title: '项目与模型',
     variant: 'pill',
+    iconOnly: true,
     className: 'bot-profile-projects-btn',
   });
   const saveBtn = createUiButton({
+    icon: 'check',
     label: '保存',
+    title: '保存',
     variant: 'primary',
+    iconOnly: true,
     className: 'bot-profile-save-btn',
   });
 

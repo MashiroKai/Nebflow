@@ -79,7 +79,7 @@ body.mobile-layer .ui-panel-fab-bar {
   bottom: calc(20px + env(safe-area-inset-bottom, 0px));
 }
 
-/* ── 2. 连续悬浮按钮统一毛玻璃长胶囊容器（Pill Group） ── */
+/* ── 2. 连续悬浮按钮统一毛玻璃长胶囊容器（Pill Group，强制纯图标） ── */
 .ui-pill-group {
   display: inline-flex;
   align-items: center;
@@ -96,37 +96,43 @@ body.mobile-layer .ui-pill-group {
   gap: 4px;
 }
 
-.ui-pill-btn {
+.ui-pill-btn,
+.ui-pill-group > .ui-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 100%;
+  width: 32px;
+  height: 32px;
   min-width: 32px;
-  padding: 0 12px;
+  min-height: 32px;
+  padding: 0;
   border: 0;
   border-radius: var(--ds-radius-pill, 999px);
   background: transparent;
   color: var(--color-text);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1;
   cursor: pointer;
-  white-space: nowrap;
   box-shadow: none;
   transition: background var(--btn-dur-state, 0.14s) ease,
               color var(--btn-dur-state, 0.14s) ease,
+              filter var(--btn-dur-state, 0.14s) ease,
               transform var(--btn-dur-state, 0.14s) ease,
               opacity var(--btn-dur-state, 0.14s) ease;
 }
 
-.ui-pill-btn.is-icon-only {
-  width: 32px;
-  padding: 0;
+body.mobile-layer .ui-pill-btn,
+body.mobile-layer .ui-pill-group > .ui-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
 }
 
-body.mobile-layer .ui-pill-btn.is-icon-only {
-  width: 36px;
+.ui-pill-btn > svg,
+.ui-pill-group > .ui-btn > svg,
+.ui-fab > svg {
+  width: var(--fab-icon-size, 18px);
+  height: var(--fab-icon-size, 18px);
+  flex-shrink: 0;
 }
 
 @media (hover: hover) {
@@ -167,6 +173,7 @@ body.mobile-layer .ui-btn {
 
 /* 主按钮（Primary）：纯扁平全圆角蓝宝石蓝 + 白字，亮/暗主题禁用白底黑字与绿色 */
 .ui-btn-primary,
+.ui-pill-group > .ui-btn-primary,
 .ui-pill-btn-primary,
 .stand-fab-pill-btn.ui-pill-btn-primary,
 .g2-fab.ui-fab-primary {
@@ -178,9 +185,19 @@ body.mobile-layer .ui-btn {
 
 .ui-pill-group > .ui-btn-primary,
 .ui-pill-group > .ui-pill-btn-primary {
-  height: 100%;
-  min-height: 0;
-  padding: 0 16px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+
+body.mobile-layer .ui-pill-group > .ui-btn-primary,
+body.mobile-layer .ui-pill-group > .ui-pill-btn-primary {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
 }
 
 @media (hover: hover) {

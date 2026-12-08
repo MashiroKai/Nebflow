@@ -1,6 +1,7 @@
 // uiKit.js — 桌面端与手机端统一面板 / 按钮 / 胶囊组 / 下拉选框组件库
 // 零重型框架依赖，供全站面板、弹窗、抽屉与手机端 Sheet 直接复用。
 import { createStandSelect, placeStandPopover, trackPopoverPosition } from './components/standSelect.js';
+import { createIconsIn } from './utils.js';
 
 export {
   createStandSelect as createUiSelect,
@@ -25,16 +26,21 @@ export {
  */
 export function createUiButton(opts = {}) {
   const variant = opts.variant || 'secondary';
+  const iconOnly = !!(opts.iconOnly || variant === 'pill' || variant === 'glass' || variant === 'icon');
+  if (iconOnly && !opts.icon) {
+    throw new Error(`[uiKit] Floating/pill/icon button (${variant}) must specify an icon (icon-only, no text)`);
+  }
+
   const btn = document.createElement('button');
   btn.type = 'button';
 
   const classes = [];
   if (variant === 'pill') {
-    classes.push('ui-pill-btn');
-    if (opts.icon && !opts.label) classes.push('is-icon-only');
+    classes.push('ui-pill-btn', 'is-icon-only');
   } else {
     classes.push('ui-btn', `ui-btn-${variant}`);
     if (variant === 'glass') classes.push('nf-glass');
+    if (iconOnly) classes.push('is-icon-only');
   }
   if (opts.className) classes.push(opts.className);
   btn.className = classes.join(' ');
@@ -45,25 +51,28 @@ export function createUiButton(opts = {}) {
     ic.setAttribute('aria-hidden', 'true');
     btn.appendChild(ic);
   }
-  if (opts.label) {
+  if (!iconOnly && opts.label) {
     const span = document.createElement('span');
     span.className = 'ui-btn-label';
     span.textContent = opts.label;
     btn.appendChild(span);
   }
+  const tip = opts.title || opts.ariaLabel || opts.label || '';
   if (opts.ariaLabel || opts.label) btn.setAttribute('aria-label', opts.ariaLabel || opts.label);
-  if (opts.title) btn.title = opts.title;
+  if (tip) btn.title = tip;
   if (opts.disabled) btn.disabled = true;
   if (typeof opts.pressed === 'boolean') btn.setAttribute('aria-pressed', opts.pressed ? 'true' : 'false');
   if (typeof opts.onClick === 'function') {
     btn.addEventListener('click', (e) => opts.onClick(e, btn));
   }
+  if (opts.icon) createIconsIn(btn);
   return btn;
 }
 
 /**
  * 构建统一毛玻璃长胶囊容器（Pill Group）：
- * 同一行 2 个及以上连续悬浮/顶栏图标或操作按钮必须包裹于此容器内，禁止拆成独立边框圆圈。
+ * 同一行 2 个及以上连续悬浮/顶栏图标按钮必须包裹于此容器内，强制纯图标（无可见文字），
+ * 子按钮不得各自渲染独立边框。
  * @param {Array<HTMLButtonElement | Parameters<typeof createUiButton>[0]>} items
  * @param {{ className?: string, ariaLabel?: string }} [opts]
  * @returns {HTMLDivElement}
@@ -77,18 +86,26 @@ export function createUiPillGroup(items = [], opts = {}) {
   for (const item of items) {
     if (!item) continue;
     if (item instanceof HTMLButtonElement) {
+      if (item.textContent && item.textContent.trim() !== '') {
+        throw new Error(`[uiKit] createUiPillGroup: floating pill buttons must be icon-only (found text "${item.textContent.trim()}")`);
+      }
       if (!item.classList.contains('ui-btn-primary') && !item.classList.contains('ui-pill-btn')) {
         item.classList.add('ui-pill-btn');
       }
+      item.classList.add('is-icon-only');
       group.appendChild(item);
     } else {
-      const nextOpts = { ...item };
+      if (!item.icon) {
+        throw new Error('[uiKit] createUiPillGroup: every floating pill button must provide an icon');
+      }
+      const nextOpts = { ...item, iconOnly: true };
       if (!nextOpts.variant || nextOpts.variant === 'secondary' || nextOpts.variant === 'glass') {
         nextOpts.variant = 'pill';
       }
       group.appendChild(createUiButton(nextOpts));
     }
   }
+  createIconsIn(group);
   return group;
 }
 

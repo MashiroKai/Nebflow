@@ -10,7 +10,8 @@
 2. **主按钮（Primary）**：一律使用 `createUiButton({ variant: 'primary' })` / `.ui-btn-primary` / `.ui-pill-btn-primary` / `.ui-fab-primary`：
    - 造型：纯扁平全圆角（`border-radius: var(--ds-radius-pill)`）+ 蓝宝石蓝底 `rgb(var(--sapphire))` + 纯白文字 `#fff`，`box-shadow: none`。
    - **严禁**：亮/暗主题下出现白底黑字主按钮（`--btn-ink-bg`）、绿色主按钮或私写渐变/投影主按钮。
-3. **悬浮按钮与连续按钮毛玻璃胶囊组（Pill Group）**：
+3. **悬浮按钮与连续按钮毛玻璃胶囊组（Pill Group · 强制纯图标）**：
+   - **纯图标硬性约束（2026-12-08 作者令）**：所有面板悬浮按钮与悬浮胶囊内按钮（`.ui-fab`、`.ui-panel-fab-bar`、`.ui-pill-group`、`.stand-fab-group.is-pill`，桌面端与手机端统一）**必须是纯图标（SVG icon + `title`/`aria-label` 悬停提示），严禁在悬浮按钮或胶囊内显示可见文字**。`createUiPillGroup` 与 `createUiButton({ variant: 'pill'|'glass'|'icon' })` 默认只渲染图标并在缺省 `icon` 时直接抛错阻断。
    - 单个悬浮按钮使用 `.ui-btn-glass` / `.g2-fab` / `.ui-fab`，材质单源在 `src/main/resources/web/css/glass.css`（`var(--nf-glass-input-bg)` + `var(--nf-glass-input-filter)` + `1px solid var(--glass-border)`），禁止在业务 CSS 私写 `backdrop-filter`。
    - **同一行 2 个及以上连续相邻的悬浮/顶栏图标或操作按钮，必须包裹在统一的毛玻璃长胶囊容器内**（`createUiPillGroup` / `.ui-pill-group.nf-glass` 或 `mountCornerFabs` 生成的 `.stand-fab-group.is-pill`），子按钮（`.ui-pill-btn` / `.stand-fab-pill-btn`）不得各自渲染独立圆形边框或分离胶囊。
 4. **下拉选框（Single/Multi-Select Popover）**：

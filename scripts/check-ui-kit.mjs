@@ -30,11 +30,17 @@ const uiKitJs = exists('src/main/resources/web/js/uiKit.js') ? read('src/main/re
 for (const fn of ['createUiPanel', 'createUiButton', 'createUiPillGroup', 'createUiSelect', 'trackUiPopover']) {
   assert(uiKitJs.includes(fn), `js/uiKit.js 缺少导出 ${fn}`);
 }
+assert(
+  uiKitJs.includes('must specify an icon') && uiKitJs.includes('must be icon-only'),
+  'js/uiKit.js 必须对悬浮按钮/胶囊组强制校验纯图标（无 icon 或含可见文字时抛错）',
+);
 
 const uiKitCss = exists('src/main/resources/web/css/ui-kit.css') ? read('src/main/resources/web/css/ui-kit.css') : '';
 assert(!/backdrop-filter\s*:/i.test(uiKitCss), 'css/ui-kit.css 禁止直写 backdrop-filter（材质必须单源在 css/glass.css）');
 assert(/\.ui-btn-primary[\s\S]*?rgb\(var\(--sapphire\)\)/.test(uiKitCss), 'css/ui-kit.css .ui-btn-primary 必须使用 rgb(var(--sapphire))');
 assert(!/--btn-ink-bg/.test(uiKitCss), 'css/ui-kit.css 禁止使用 --btn-ink-bg（白底黑字主按钮）');
+assert(/\.ui-pill-btn,[\s\S]*?padding:\s*0;/.test(uiKitCss), 'css/ui-kit.css .ui-pill-btn 必须为纯图标零水平内距 (padding: 0)');
+assert(/\.ui-pill-group\s*>\s*\.ui-btn-primary[\s\S]*?padding:\s*0;/.test(uiKitCss), 'css/ui-kit.css .ui-pill-group > .ui-btn-primary 必须为纯图标零水平内距 (padding: 0)');
 
 const glassCss = read('src/main/resources/web/css/glass.css');
 for (const cls of ['.ui-fab', '.ui-btn-glass', '.ui-pill-group', '.stand-fab-group.is-pill']) {
@@ -66,6 +72,10 @@ const profileSlice = profileStart >= 0 && profileEnd > profileStart ? botModeJs.
 
 assert(profileSlice.includes('createUiPillGroup('), 'botMode.js openBotProfileModal 桌面端必须使用 createUiPillGroup 包裹操作按钮');
 assert(profileSlice.includes('createUiButton('), 'botMode.js openBotProfileModal 必须使用 createUiButton');
+assert(
+  profileSlice.includes("icon: 'x'") && profileSlice.includes("icon: 'sliders-horizontal'") && profileSlice.includes("icon: 'check'"),
+  'botMode.js openBotProfileModal 桌面端悬浮胶囊必须全部使用纯图标（x / sliders-horizontal / check），禁止文字按钮',
+);
 assert(!profileSlice.includes('bot-btn-primary') && !profileSlice.includes('bot-btn-secondary'), 'botMode.js openBotProfileModal 不得再使用旧版 bot-btn-primary/secondary');
 assert(profileSlice.includes('modelPicker.destroy()') && profileSlice.includes('projectsPicker.destroy()') && profileSlice.includes('pluginsPicker.destroy()'), 'botMode.js openBotProfileModal close() 必须销毁所有 picker');
 assert(profileSlice.includes('ui-pill-btn-primary'), 'botMode.js openBotProfileModal 手机端保存按钮必须使用 ui-pill-btn-primary');
@@ -75,7 +85,7 @@ assert(/\.bot-btn-primary\s*\{[^}]*rgb\(var\(--sapphire\)\)/s.test(botModeCss), 
 
 // ── 4. 连续悬浮/顶栏图标按钮胶囊组审计 ──────────────────────────────────────
 // 4a. 胶囊组内部子按钮不得自带独立边框
-assert(/\.ui-pill-btn\s*\{[^}]*border:\s*0/s.test(uiKitCss), 'css/ui-kit.css .ui-pill-btn 必须设置 border: 0（禁止独立边框）');
+assert(/\.ui-pill-btn,\s*\.ui-pill-group > \.ui-btn\s*\{[^}]*border:\s*0/s.test(uiKitCss), 'css/ui-kit.css .ui-pill-btn 必须设置 border: 0（禁止独立边框）');
 assert(/\.stand-fab-pill-btn\s*\{[^}]*border:\s*0/s.test(glassCss), 'css/glass.css .stand-fab-pill-btn 必须设置 border: 0');
 
 // 4b. 扫描 mountCornerFabs 调用：2+ 按钮的角落自动合入 .stand-fab-group.is-pill；禁止手工拼装多颗 .g2-fab 相邻兄弟
