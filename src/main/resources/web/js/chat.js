@@ -4805,6 +4805,26 @@ function mathBalanced(s) {
   return true;
 }
 
+/** True when `s` has no unclosed `<report>` tag outside code blocks. */
+function reportBalanced(s) {
+  if (s.indexOf('<report>') === -1 && s.indexOf('</report>') === -1) return true;
+  const noCode = s.split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`+[^`\n]*?`+)/g)
+    .map((seg, i) => (i % 2 === 1 ? '' : seg)).join('');
+  let open = false;
+  const re = /<\/?report>/g;
+  let m;
+  while ((m = re.exec(noCode)) !== null) {
+    if (m[0] === '<report>') {
+      if (open) return false;
+      open = true;
+    } else {
+      if (!open) return false;
+      open = false;
+    }
+  }
+  return !open;
+}
+
 /**
  * Offset just past the LAST blank-line boundary in `text` that is provably safe
  * to split at, or -1 when none qualifies. Conservative by design: any ambiguity
@@ -4829,6 +4849,7 @@ function streamSplitPoint(text) {
       !RE_BLOCK_OPEN.test(after) &&
       !RE_BLOCK_OPEN.test(prev) &&
       mathBalanced(before) &&
+      reportBalanced(before) &&
       !hasOpenFence(before)
     ) {
       best = p;
