@@ -448,33 +448,15 @@ body:not(.mobile-layer) #reminder-panel .v2-auto-shell:not(:has(.v2-seg-wrap)) .
       玻璃观感脱节 —— 这就是作者说的「孤零零一颗大圆钮、不成族、配色跳脱」。
       本批把那颗实底墨色降回族内玻璃，并把唯一的强调档移到主操作角件上。 */
 
-/* ② 主操作档：本面唯一强调点（玻璃配方 + 强调叠色 + 强调描边 + 统一浮影令牌）。 */
+/* ② 右下角「+」新建按钮：对齐全站 .stand-fab.g2-fab 统一单色中性玻璃圆钮，
+   取消私有绿色底/绿边/绿字及独立投影，与全局面板 `+` 按钮视觉一致。 */
 #reminder-panel .auto-task-fab {
-  background: color-mix(in srgb, var(--ds-accent) 14%, var(--nf-glass-input-bg));
-  border-color: color-mix(in srgb, var(--ds-accent) 35%, transparent);
-  /* 圆钮档：50% 的令牌等价写法（圆角静态闸 G1 要求画框规则自身带圆角声明，
-     而 `.g2-fab` 的 50% 不是本选择器；本面主操作档取 pill 令牌）。 */
   border-radius: var(--ds-radius-pill);
-  color: var(--ds-accent-ink);
-  /* 主操作档 = 圆钮族里唯一带浮影的成员：与全站主操作钮（--btn-primary-*）同一枚
-     统一浮影令牌（button-style-unify U2 口径），族内其余成员仍零投影。 */
-  box-shadow: var(--btn-shadow);
+  box-shadow: none;
 }
-@media (hover: hover) {
-  #reminder-panel .auto-task-fab:hover {
-    background: color-mix(in srgb, var(--ds-accent) 22%, var(--nf-glass-input-bg));
-    border-radius: var(--ds-radius-pill);
-  }
-}
-/* 表单在场 ⇒ 主操作角件退场（js 里 `createCorner.hidden = !!autoForm` 本来就是这个
-   语义，但 .g2-fab 的 display:inline-flex 压过 UA 的 [hidden]{display:none}，那句
-   一直没生效：表单开着时角件仍挂在右下，面上同时出现两个强调点（角件 + 表单保存键）。
-   本批「强调只在一处」的判据 V2e 会把它判红，故把 hidden 的语义落实。 */
 #reminder-panel .auto-task-fab[hidden] {
   display: none;
 }
-/* 图标档与族内其余成员同一把尺（.todo-create-fab svg 的 22px 是待办面 FAB 的
-   私有档，进本面后回到圆钮族图标档 --band-icon / --cv-icon 18/20）。 */
 #reminder-panel .auto-task-fab svg {
   width: var(--band-icon, var(--cv-icon, 18px));
   height: var(--band-icon, var(--cv-icon, 18px));
@@ -816,37 +798,19 @@ body.mobile-layer .v2-scroll {
   padding: 2px 8px;
   border-radius: var(--ds-radius-pill);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--color-text) 7%, transparent);
+  color: var(--color-text-muted);
 }
 
 .v2-pill-forwarded,
-.v2-pill-sched {
-  border-radius: var(--ds-radius-pill);
-  background: color-mix(in srgb, var(--ds-accent) 13%, transparent);
-  color: var(--ds-accent);
-}
-
-.v2-pill-event {
-  border-radius: var(--ds-radius-pill);
-  background: color-mix(in srgb, var(--ds-warn-icon) 15%, transparent);
-  color: var(--ds-warn-ink);
-}
-
-.v2-pill-daemon-run {
-  border-radius: var(--ds-radius-pill);
-  background: color-mix(in srgb, var(--status-success-icon) 14%, transparent);
-  color: var(--status-success-icon);
-}
-
-.v2-pill-daemon-err {
-  border-radius: var(--ds-radius-pill);
-  background: color-mix(in srgb, var(--ds-danger-icon) 14%, transparent);
-  color: var(--ds-danger-icon);
-}
-
+.v2-pill-sched,
+.v2-pill-event,
+.v2-pill-daemon-run,
+.v2-pill-daemon-err,
 .v2-pill-paused {
   border-radius: var(--ds-radius-pill);
-  background: color-mix(in srgb, var(--color-text) 10%, transparent);
+  background: color-mix(in srgb, var(--color-text) 7%, transparent);
   color: var(--color-text-muted);
 }
 
@@ -879,6 +843,13 @@ body.mobile-layer .v2-scroll {
 .v2-seg-bar {
   max-width: 100%;
   overflow-x: auto;
+}
+
+#reminder-panel .v2-seg-bar .ds-btn-row__item.is-selected {
+  background: var(--ds-control-bg-hover);
+  color: var(--color-text);
+  font-weight: 600;
+  box-shadow: none;
 }
 
 .v2-sec-block + .v2-sec-block {
@@ -915,12 +886,19 @@ body.mobile-layer .v2-scroll {
 .v2-port-link {
   font-size: 11.5px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--ds-accent);
-  background: color-mix(in srgb, var(--ds-accent) 10%, transparent);
+  color: var(--color-text-muted);
+  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+  border: var(--ds-border-width) solid var(--ds-border);
   padding: 1px 7px;
   border-radius: var(--ds-radius-pill);
   text-decoration: none;
   white-space: nowrap;
+}
+@media (hover: hover) {
+  .v2-port-link:hover {
+    color: var(--color-text);
+    background: color-mix(in srgb, var(--color-text) 10%, transparent);
+  }
 }
 
 .v2-cmd-code {
@@ -1119,7 +1097,7 @@ body.mobile-layer .v2-top-create-btn::after {
 .v2-inline-form {
   border-radius: var(--ds-radius-2xl);
   background: var(--ds-surface);
-  border: var(--ds-border-width) solid var(--ds-accent);
+  border: var(--ds-border-width) solid var(--ds-border);
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -1180,9 +1158,9 @@ body.mobile-layer .v2-top-create-btn::after {
 
 .v2-chip.is-selected {
   border-radius: var(--ds-radius-pill);
-  background: color-mix(in srgb, var(--ds-accent) 14%, transparent);
-  border-color: var(--ds-accent);
-  color: var(--ds-accent);
+  background: color-mix(in srgb, var(--color-text) 12%, transparent);
+  border-color: color-mix(in srgb, var(--color-text) 26%, transparent);
+  color: var(--color-text);
   font-weight: 600;
 }
 

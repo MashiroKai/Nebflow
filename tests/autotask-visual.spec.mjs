@@ -401,9 +401,9 @@ async function runLeg(browser, spec, log) {
     check(`${tag} V1d 中性成员材质底唯一`, bgs.length === 1, `实测底色=${bgs.join(' / ') || '无'}（中性成员 ${neutralFam.length}）`);
     check(`${tag} V1e 中性成员描边档唯一`, bds.length === 1, `实测描边=${bds.join(' / ') || '无'}`);
     check(`${tag} V1f 材质(backdrop)唯一`, filters.length === 1, `实测 backdrop=${filters.join(' / ') || '无'}`);
-    check(`${tag} V1g 中性成员零投影（主操作档=统一浮影令牌）`,
-      neutralShadows.length === 1 && neutralShadows[0] === 'none' && mainShadows.length === 1 && mainShadows[0] === 'set',
-      `中性成员投影=${neutralShadows.join(' / ')} · 主操作档投影=${mainShadows.join(' / ')}（取值表：主操作档取 --btn-shadow，其余零投影）`);
+    check(`${tag} V1g 全族零投影（含右下新建按钮统一中性圆钮）`,
+      neutralShadows.length === 1 && neutralShadows[0] === 'none' && mainShadows.length === 1 && mainShadows[0] === 'none',
+      `中性成员投影=${neutralShadows.join(' / ')} · 新建角件投影=${mainShadows.join(' / ')}`);
     check(`${tag} V1h 图标档唯一`, iconSizes.length === 1, `实测图标=${iconSizes.join(' / ') || '无'}`);
     // 圆钮几何：半径必须 = 边长/2（圆钮档，不允许方角/异形混入族内）
     const notRound = fam.filter((f) => Math.abs(radPx(f) - f.rect.w / 2) > 0.6 || Math.abs(f.rect.w - f.rect.h) > 0.6);
@@ -415,20 +415,20 @@ async function runLeg(browser, spec, log) {
     check(`${tag} V1k 角件面内`, fam.filter((f) => f.pos === 'absolute').every((f) => f.inside),
       `absolute 成员 ${fam.filter((f) => f.pos === 'absolute').length} 个，全部面内=${fam.filter((f) => f.pos === 'absolute').every((f) => f.inside)}`);
 
-    // ── V2 强调唯一 ────────────────────────────────────────────────────────
+    // ── V2 朴素统一（全族单色中性玻璃圆钮，零私有强调色）───────────────────
     const neutral = data.tokens.glassBg;
     const nonNeutral = fam.filter((f) => f.bg !== neutral);
     check(`${tag} V2a 中性成员底色=玻璃单源`, bgs.length === 1 && bgs[0] === neutral,
       `中性成员底色集合=${bgs.join(' / ') || '无'}（玻璃单源=${neutral}）`);
-    check(`${tag} V2b 族内非中性底成员=1`, nonNeutral.length === 1,
+    check(`${tag} V2b 全族零非中性强调底`, nonNeutral.length === 0,
       `非中性底成员 ${nonNeutral.length} 个：${nonNeutral.slice(0, 3).map((f) => `${f.sel} bg=${f.bg}`).join(' · ') || '无'}`);
-    check(`${tag} V2c 强调点=主操作角件`, nonNeutral.length === 1 && mainFam.length === 1 && nonNeutral[0].sel === mainFam[0].sel,
-      nonNeutral.length === 1 ? `唯一强调成员=${nonNeutral[0].sel}` : '无强调点或强调点>1');
+    check(`${tag} V2c 新建角件底色=玻璃单源`, mainFam.length === 1 && mainFam[0].bg === neutral,
+      `新建角件底=${mainFam.length === 1 ? mainFam[0].bg : 'n/a'}（玻璃单源=${neutral}）`);
     check(`${tag} V2d 实底墨色可交互件=0`, data.inkHits === 0,
       `取 --btn-primary-bg(${data.tokens.inkBg}) 实底的可交互件 ${data.inkHits} 个${data.inkHits ? '：' + data.inkSel.join(' · ') : '（改前每条任务一颗「闪电」就是这一档）'}`);
     const accentMapped = mainFam.length === 1 ? mainFam[0].bgMap : null;
-    check(`${tag} V2e 强调底来自 token 派生`, !!accentMapped && !/^var\(--(btn-primary-bg|btn-ink-bg)\)$/.test(accentMapped || ''),
-      `主操作底=${mainFam.length === 1 ? mainFam[0].bg : 'n/a'} → 来源=${accentMapped || '未映射'}`);
+    check(`${tag} V2e 新建角件底来自 token`, !!accentMapped && !/^var\(--(btn-primary-bg|btn-ink-bg)\)$/.test(accentMapped || ''),
+      `新建角件底=${mainFam.length === 1 ? mainFam[0].bg : 'n/a'} → 来源=${accentMapped || '未映射'}`);
 
     // ── V3 配色映射（未映射数必须 0）───────────────────────────────────────
     const targets = [...fam, ...data.cards, ...data.shells, ...data.capsules];
