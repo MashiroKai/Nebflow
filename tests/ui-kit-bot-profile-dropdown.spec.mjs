@@ -227,6 +227,62 @@ async function verifyIconOnlyPillGroup(page, groupSelector) {
   }
 }
 
+async function verifyNoChevronMinimalistSelects(page, containerSelector) {
+  const selects = await page.locator(`${containerSelector} .stand-select-trigger`).evaluateAll((els) =>
+    els.map((el) => {
+      const st = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return {
+        text: el.innerText.trim(),
+        svgCount: el.querySelectorAll('svg').length,
+        borderRadius: parseFloat(st.borderRadius) || 0,
+        height: r.height,
+        width: r.width,
+        parentWidth: el.parentElement?.parentElement?.getBoundingClientRect().width || 0,
+      };
+    }),
+  );
+  assert(selects.length >= 3, `expected >= 3 .stand-select-trigger in ${containerSelector}, got ${selects.length}`);
+  for (const s of selects) {
+    assert.equal(s.svgCount, 0, `select trigger must NOT have chevron <svg>, got ${s.svgCount} (${s.text})`);
+    assert(!/[▾▼⌄∨]/.test(s.text), `select trigger must NOT contain arrow glyphs, got "${s.text}"`);
+    assert(s.borderRadius >= s.height / 2 - 1, `select trigger must be full-pill, got radius=${s.borderRadius}, h=${s.height}`);
+    if (s.parentWidth > 260) {
+      assert(s.width < s.parentWidth * 0.92, `select trigger should be compact pill, got width=${s.width} vs parentWidth=${s.parentWidth}`);
+    }
+  }
+}
+
+async function verifyCascadedModelSelect(page, shotPath) {
+  const trigger = page.locator('.bot-profile-model-picker .stand-select-trigger');
+  const menu = page.locator('.stand-select-menu');
+  await trigger.click();
+  await menu.waitFor({ state: 'visible', timeout: 5000 });
+
+  // Level 1: provider group items must exist
+  const groupItems = menu.locator('.stand-select-group-item');
+  const groupCount = await groupItems.count();
+  assert(groupCount >= 3, `expected >= 3 cascaded provider groups, got ${groupCount}`);
+  if (shotPath) await page.screenshot({ path: shotPath });
+
+  // Drill into 'openai'
+  await menu.locator('.stand-select-group-item[data-group="openai"]').click();
+  const backBtn = menu.locator('.stand-select-back');
+  await backBtn.waitFor({ state: 'visible', timeout: 3000 });
+  assert((await backBtn.innerText()).includes('openai'), 'back button must show active group openai');
+
+  // Back to Level 1
+  await backBtn.click();
+  assert.equal(await menu.locator('.stand-select-back').count(), 0, 'back button must disappear on Level 1');
+  assert((await menu.locator('.stand-select-group-item').count()) >= 3, 'Level 1 provider groups must restore');
+
+  // Drill into 'openai' and pick GPT-5.2
+  await menu.locator('.stand-select-group-item[data-group="openai"]').click();
+  await menu.locator('.stand-select-item[data-value="openai/gpt-5.2"]').click();
+  assert.equal(await menu.count(), 0, 'selecting cascaded leaf item must close menu');
+  assert((await trigger.innerText()).includes('GPT-5.2'), `trigger must show selected model GPT-5.2, got ${await trigger.innerText()}`);
+}
+
 async function run() {
   const { server, wss, url } = await startServer();
   const browser = await chromium.launch({ headless: true });
@@ -249,6 +305,7 @@ async function run() {
       const closeBtnBorder = await page.locator('.bot-profile-close-btn').evaluate((el) => getComputedStyle(el).borderTopWidth);
       assert.equal(closeBtnBorder, '0px', 'pill group child button must have 0px border');
 
+      await verifyNoChevronMinimalistSelects(page, '.bot-profile-modal');
       await page.screenshot({ path: path.join(EVIDENCE_DIR, '01-desktop-light-bot-profile.png') });
       await verifyDropdownLifecycle(
         page,
@@ -282,7 +339,12 @@ async function run() {
       assert.equal(saveStyle.color, 'rgb(255, 255, 255)', `desktop dark save text must be white, got ${saveStyle.color}`);
       assert.notEqual(saveStyle.bg, 'rgb(255, 255, 255)', 'desktop dark save bg must not be white');
 
+      await verifyNoChevronMinimalistSelects(page, '.bot-profile-modal');
       await page.screenshot({ path: path.join(EVIDENCE_DIR, '03-desktop-dark-bot-profile.png') });
+      await verifyCascadedModelSelect(
+        page,
+        path.join(EVIDENCE_DIR, '07-desktop-dark-cascaded-model-menu.png'),
+      );
       await verifyDropdownLifecycle(
         page,
         '.bot-profile-modal',
@@ -304,6 +366,7 @@ async function run() {
       });
       assert.equal(saveStyle.color, 'rgb(255, 255, 255)', `mobile save fab text must be white, got ${saveStyle.color}`);
 
+      await verifyNoChevronMinimalistSelects(page, '.bot-subpage-scroll');
       await page.screenshot({ path: path.join(EVIDENCE_DIR, '05-mobile-dark-bot-profile.png') });
       await verifyDropdownLifecycle(
         page,

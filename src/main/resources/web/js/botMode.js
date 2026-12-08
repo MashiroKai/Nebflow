@@ -1116,7 +1116,9 @@ export function openBotProfileModal(bot) {
     multiple: false,
     searchable: true,
     clearable: false,
-    fullWidth: true,
+    fullWidth: false,
+    cascaded: true,
+    prefix: '模型',
     className: 'bot-profile-model-picker',
     placeholder: '跟随全局默认',
     emptyText: '加载模型列表中…',
@@ -1124,7 +1126,7 @@ export function openBotProfileModal(bot) {
     ariaLabel: '模型（可选）',
     options: [
       { value: '', label: '跟随全局默认' },
-      ...(selectedModelRef ? [{ value: selectedModelRef, label: selectedModelRef }] : []),
+      ...(selectedModelRef ? [{ value: selectedModelRef, label: selectedModelRef, group: selectedModelRef.includes('/') ? selectedModelRef.split('/')[0] : '' }] : []),
     ],
     value: selectedModelRef,
     onChange: (val) => {
@@ -1143,7 +1145,8 @@ export function openBotProfileModal(bot) {
     multiple: true,
     searchable: true,
     clearable: true,
-    fullWidth: true,
+    fullWidth: false,
+    prefix: '项目',
     className: 'bot-profile-project-picker',
     placeholder: '选择归属项目…',
     emptyText: '加载项目列表中…',
@@ -1168,7 +1171,8 @@ export function openBotProfileModal(bot) {
     multiple: true,
     searchable: true,
     clearable: true,
-    fullWidth: true,
+    fullWidth: false,
+    prefix: '插件',
     className: 'bot-profile-plugin-picker',
     placeholder: '选择 Bot 型插件…',
     emptyText: '加载 Bot 型插件列表中…',
@@ -1196,15 +1200,19 @@ export function openBotProfileModal(bot) {
     for (const m of models) {
       if (!m || !m.ref || seen.has(m.ref)) continue;
       seen.add(m.ref);
+      const group = m.provider || (m.ref.includes('/') ? m.ref.split('/')[0] : '');
+      const shortName = m.ref.includes('/') ? m.ref.split('/').slice(1).join('/') : m.ref;
       opts.push({
         value: m.ref,
-        label: m.label ? `${m.label} (${m.ref})` : m.ref,
-        desc: m.description || '',
+        label: m.label || shortName,
+        desc: m.description || (m.label ? shortName : ''),
+        group,
       });
     }
     if (selectedModelRef && !seen.has(selectedModelRef)) {
       seen.add(selectedModelRef);
-      opts.push({ value: selectedModelRef, label: selectedModelRef });
+      const group = selectedModelRef.includes('/') ? selectedModelRef.split('/')[0] : '';
+      opts.push({ value: selectedModelRef, label: selectedModelRef, group });
     }
     modelPicker.setOptions(opts);
     modelPicker.setValue(selectedModelRef);

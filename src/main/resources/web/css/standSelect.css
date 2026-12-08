@@ -1,7 +1,7 @@
-/* standSelect.css — 全站唯一选择框设计样式（单源真源：主会话思考/模型胶囊 + 玻璃弹层）
+/* standSelect.css — 全站唯一选择框设计样式（无箭头极简胶囊 + 分级选择）
    ═══════════════════════════════════════════════════════════════════════════
    材质（玻璃底 / 描边 / 投影 / blur）单源在 css/glass.css（.stand-select-menu 与
-   .composer-model-menu 同块注册），本文件只承载触发胶囊与选项菜单的几何与交互态。 */
+   .composer-model-menu 同块注册），本文件只承载极简无箭头触发胶囊与分级选项菜单的几何与交互态。 */
 
 .stand-select-wrap {
   position: relative;
@@ -14,16 +14,16 @@
   width: 100%;
 }
 
-/* ── 触发胶囊（与主会话 .mchain-chip / .composer-model 同源）─────────────── */
+/* ── 极简无箭头触发胶囊（与主会话「思考 · 最高 / gemini-4-neon」同源）────── */
 .stand-select-trigger {
   position: relative;
   display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--ds-space-1);
+  justify-content: flex-start;
+  gap: 5px;
   min-height: 28px;
   max-width: 100%;
-  padding: 4px var(--ds-space-inline-x);
+  padding: 4px 12px;
   background: var(--ds-etched-bg);
   border: 1px solid var(--ds-etched-border);
   border-radius: var(--ds-radius-pill);
@@ -56,23 +56,21 @@
   color: var(--color-text-muted);
 }
 
-.stand-select-val {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
+.stand-select-prefix {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
   white-space: nowrap;
 }
 
-.stand-select-caret {
-  flex-shrink: 0;
-  width: 10px;
-  height: 10px;
-  color: var(--color-text-muted);
-  transition: transform 140ms ease, color 140ms ease;
+.stand-select-val {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.stand-select-trigger[aria-expanded="true"] .stand-select-caret {
-  transform: rotate(180deg);
-  color: var(--color-text);
+.stand-select-wrap.is-full .stand-select-val {
+  flex: 1 1 auto;
 }
 
 /* ── 弹出菜单（材质单源见 css/glass.css .stand-select-menu）───────────────── */
@@ -138,6 +136,22 @@
   font-size: var(--ds-fs-hint);
   color: var(--color-text-muted);
   pointer-events: none;
+}
+
+.stand-select-back {
+  color: var(--color-text-muted);
+  font-size: var(--ds-fs-hint);
+  border-bottom: 1px solid var(--ds-etched-border);
+  border-radius: var(--ds-radius-chip) var(--ds-radius-chip) 0 0;
+  margin-bottom: 2px;
+  justify-content: flex-start;
+}
+.stand-select-back:hover:not(:disabled) {
+  color: var(--color-text);
+}
+
+.stand-select-group-item .stand-select-item-mark {
+  font-size: var(--ds-fs-hint);
 }
 
 .stand-select-item {

@@ -14,8 +14,10 @@
    - **纯图标硬性约束（2026-12-08 作者令）**：所有面板悬浮按钮与悬浮胶囊内按钮（`.ui-fab`、`.ui-panel-fab-bar`、`.ui-pill-group`、`.stand-fab-group.is-pill`，桌面端与手机端统一）**必须是纯图标（SVG icon + `title`/`aria-label` 悬停提示），严禁在悬浮按钮或胶囊内显示可见文字**。`createUiPillGroup` 与 `createUiButton({ variant: 'pill'|'glass'|'icon' })` 默认只渲染图标并在缺省 `icon` 时直接抛错阻断。
    - 单个悬浮按钮使用 `.ui-btn-glass` / `.g2-fab` / `.ui-fab`，材质单源在 `src/main/resources/web/css/glass.css`（`var(--nf-glass-input-bg)` + `var(--nf-glass-input-filter)` + `1px solid var(--glass-border)`），禁止在业务 CSS 私写 `backdrop-filter`。
    - **同一行 2 个及以上连续相邻的悬浮/顶栏图标或操作按钮，必须包裹在统一的毛玻璃长胶囊容器内**（`createUiPillGroup` / `.ui-pill-group.nf-glass` 或 `mountCornerFabs` 生成的 `.stand-fab-group.is-pill`），子按钮（`.ui-pill-btn` / `.stand-fab-pill-btn`）不得各自渲染独立圆形边框或分离胶囊。
-4. **下拉选框（Single/Multi-Select Popover）**：
+4. **下拉选框（No-Chevron Minimalist Pill + Cascaded Selection）**：
    - 一律使用 `createUiSelect`（`createStandSelect`）或原生单选 `<select>`（由 `dropdown.js` 自动收编），禁止私写 `position: fixed` 自定义 dropdown 弹层。
+   - **严禁右侧下拉箭头（No Chevron）**：对齐主会话输入框 `思考 · 最高` / `gemini-4-neon` 胶囊设计，`.stand-select-trigger` 内**禁止渲染任何下拉箭头图标、SVG 或箭头字符**（禁止 `createStandCaret` / `.stand-select-caret` / `chevron-down` / `▾` / `▼`），以极简全圆角胶囊（`border-radius: var(--ds-radius-pill)`）+ 可选 `prefix · value` 语义呈现，避免传统表单长条 select 的沉重感。
+   - **原生支持分级选择（Cascaded Selection）**：含 `group` 分组的选项（如模型 `Provider → Model`）默认支持两级钻取（一级展示分组列表与已选计数，点击进入二级展示 `.stand-select-back` 返回行与该组选项，搜索时跨组平铺）。
    - 生命周期硬性要求：
      1. 任意祖先滚动容器 `scroll`（capture 阶段）或 `window.resize` / `ResizeObserver` 触发时，经 `trackPopoverPosition` + `requestAnimationFrame` 节流实时跟随触发器移动；触发器滚出滚动容器可视区或视口时自动收起。
      2. 点击弹层与触发器之外的任意位置、再次点击触发器、按 `Escape`、或所属面板关闭/卸载时，立即关闭并零残留。

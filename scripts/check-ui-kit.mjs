@@ -47,8 +47,9 @@ for (const cls of ['.ui-fab', '.ui-btn-glass', '.ui-pill-group', '.stand-fab-gro
   assert(glassCss.includes(cls), `css/glass.css 缺少毛玻璃登记 ${cls}`);
 }
 
-// ── 2. 下拉选框双 Bug 回归门禁（跟随滚动 + 可靠关闭） ─────────────────────────
+// ── 2. 下拉选框双 Bug 回归 + 无箭头极简胶囊 + 分级选择门禁 ──────────────────
 const standSelectJs = read('src/main/resources/web/js/components/standSelect.js');
+const standSelectCss = read('src/main/resources/web/css/standSelect.css');
 const dropdownJs = read('src/main/resources/web/js/dropdown.js');
 
 assert(standSelectJs.includes('export function trackPopoverPosition'), 'standSelect.js 缺少 trackPopoverPosition');
@@ -57,10 +58,14 @@ assert(standSelectJs.includes('requestAnimationFrame('), 'standSelect.js 必须�
 assert(standSelectJs.includes('ResizeObserver'), 'standSelect.js 必须使用 ResizeObserver 监听尺寸变化');
 assert(standSelectJs.includes('onEscape:'), 'standSelect.js pushLayer 必须传入 onEscape');
 assert(!standSelectJs.includes('suppressReopen'), 'standSelect.js 不得残留 suppressReopen 导致点击触发器无法关闭');
+assert(!/createStandCaret|stand-select-caret|chevron-down|▾|▼/.test(standSelectJs), 'standSelect.js 禁止使用下拉箭头/chevron');
+assert(standSelectJs.includes('stand-select-back') && standSelectJs.includes('stand-select-group-item'), 'standSelect.js 必须原生支持分级选择（stand-select-group-item / stand-select-back）');
+assert(!/\.stand-select-caret\b/.test(standSelectCss), 'css/standSelect.css 禁止声明 .stand-select-caret 箭头样式');
 
 assert(dropdownJs.includes('trackPopoverPosition'), 'dropdown.js 必须复用 trackPopoverPosition');
 assert(dropdownJs.includes('onEscape:'), 'dropdown.js pushLayer 必须传入 onEscape');
 assert(!dropdownJs.includes('suppressReopen'), 'dropdown.js 不得残留 suppressReopen 导致点击触发器无法关闭');
+assert(!/createStandCaret|stand-select-caret|chevron-down|▾|▼/.test(dropdownJs), 'dropdown.js 禁止在触发器中渲染下拉箭头/chevron');
 
 // ── 3. Bot 资料卡合规门禁 ────────────────────────────────────────────────────
 const botModeJs = read('src/main/resources/web/js/botMode.js');

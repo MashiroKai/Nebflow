@@ -30,7 +30,7 @@
 // syncSelectFace(select)（providersUi 填 context 即用）。
 
 import { pushLayer } from './focusTrap.js';
-import { createStandCaret, createStandMenuRow, placeStandPopover, trackPopoverPosition } from './components/standSelect.js';
+import { createStandMenuRow, placeStandPopover, trackPopoverPosition } from './components/standSelect.js';
 
 const WRAP_CLASS = 'nf-select';
 const TRIGGER_CLASS = 'nf-select-trigger';
@@ -247,7 +247,6 @@ function enhance(select) {
   const val = document.createElement('span');
   val.className = `${VAL_CLASS} stand-select-val`;
   trigger.appendChild(val);
-  trigger.appendChild(createStandCaret());
   trigger.addEventListener('click', (e) => {
     e.stopPropagation();
     if (select.disabled) return;

@@ -1,27 +1,5 @@
-// standSelect.js — 全站唯一选择框组件（以主会话「思考模式 / 选择模型」为唯一设计真源）
+// standSelect.js — 全站唯一选择框组件（无箭头极简胶囊 + 分级选择，以主会话「思考 / 模型」胶囊为唯一设计真源）
 import { pushLayer } from '../focusTrap.js';
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-/**
- * 构建轻盈下拉箭头 SVG（无 innerHTML，符合组件契约）。
- * @returns {SVGSVGElement}
- */
-export function createStandCaret() {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', 'stand-select-caret');
-  svg.setAttribute('viewBox', '0 0 10 10');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS(SVG_NS, 'path');
-  path.setAttribute('d', 'M2.25 3.75L5 6.5L7.75 3.75');
-  path.setAttribute('fill', 'none');
-  path.setAttribute('stroke', 'currentColor');
-  path.setAttribute('stroke-width', '1.35');
-  path.setAttribute('stroke-linecap', 'round');
-  path.setAttribute('stroke-linejoin', 'round');
-  svg.appendChild(path);
-  return svg;
-}
 
 /**
  * 自适应上下翻转 + 视口钳位定位（桌面与手机端共用，防裁切）。
@@ -246,6 +224,8 @@ export function createStandSelect(config = {}) {
   let options = Array.isArray(config.options) ? [...config.options] : [];
   let disabled = !!config.disabled;
   let searchQuery = '';
+  /** @type {string|null} */
+  let activeGroup = null;
 
   const selectedSet = new Set(
     multiple
@@ -265,10 +245,16 @@ export function createStandSelect(config = {}) {
   if (config.ariaLabel) trigger.setAttribute('aria-label', config.ariaLabel);
   trigger.disabled = disabled;
 
+  if (config.prefix) {
+    const prefixEl = document.createElement('span');
+    prefixEl.className = 'stand-select-prefix';
+    prefixEl.textContent = `${config.prefix} ·`;
+    trigger.appendChild(prefixEl);
+  }
+
   const valEl = document.createElement('span');
   valEl.className = 'stand-select-val';
   trigger.appendChild(valEl);
-  trigger.appendChild(createStandCaret());
   wrap.appendChild(trigger);
 
   /** @type {HTMLElement|null} */
@@ -313,14 +299,36 @@ export function createStandSelect(config = {}) {
     else config.onChange([...selectedSet][0] ?? '', chosen[0] ?? null);
   }
 
-  function renderList(listEl) {
+  function bindOptionClick(row, opt, val, listEl) {
+    row.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (opt.disabled) return;
+      if (multiple) {
+        if (selectedSet.has(val)) selectedSet.delete(val);
+        else selectedSet.add(val);
+        syncFace();
+        renderList(listEl);
+        emitChange();
+      } else {
+        selectedSet.clear();
+        selectedSet.add(val);
+        syncFace();
+        close();
+        emitChange();
+        trigger.focus();
+      }
+    });
+  }
+
+  function renderList(listEl, placeOpts) {
     listEl.textContent = '';
     const q = searchQuery.trim().toLowerCase();
     const filtered = q
       ? options.filter((o) =>
           String(o.label || '').toLowerCase().includes(q) ||
           String(o.value || '').toLowerCase().includes(q) ||
-          String(o.desc || '').toLowerCase().includes(q))
+          String(o.desc || '').toLowerCase().includes(q) ||
+          String(o.group || '').toLowerCase().includes(q))
       : options;
 
     if (!filtered.length) {
@@ -328,6 +336,84 @@ export function createStandSelect(config = {}) {
       empty.className = 'stand-select-empty';
       empty.textContent = config.emptyText || '无匹配项';
       listEl.appendChild(empty);
+      return;
+    }
+
+    const hasGroups = filtered.some((o) => !!o.group);
+    const useCascaded = config.cascaded !== false && hasGroups && !q;
+
+    if (useCascaded) {
+      if (activeGroup !== null) {
+        const groupOpts = filtered.filter((o) => (o.group || '') === activeGroup);
+        const backBtn = document.createElement('button');
+        backBtn.type = 'button';
+        backBtn.className = 'stand-select-item stand-select-back';
+        backBtn.textContent = `← ${activeGroup}`;
+        backBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          activeGroup = null;
+          renderList(listEl, placeOpts);
+          if (menuEl && placeOpts) placeStandPopover(menuEl, trigger, placeOpts);
+        });
+        listEl.appendChild(backBtn);
+
+        for (const opt of groupOpts) {
+          const val = String(opt.value);
+          const row = createStandMenuRow({
+            value: val,
+            label: opt.label,
+            desc: opt.desc,
+            mark: opt.mark,
+            selected: selectedSet.has(val),
+            disabled: !!opt.disabled,
+          });
+          bindOptionClick(row, opt, val, listEl);
+          listEl.appendChild(row);
+        }
+        return;
+      }
+
+      // Level 1: ungrouped top-level items + group entries
+      const seenGroups = new Map();
+      for (const opt of filtered) {
+        const g = opt.group || '';
+        if (!g) {
+          const val = String(opt.value);
+          const row = createStandMenuRow({
+            value: val,
+            label: opt.label,
+            desc: opt.desc,
+            mark: opt.mark,
+            selected: selectedSet.has(val),
+            disabled: !!opt.disabled,
+          });
+          bindOptionClick(row, opt, val, listEl);
+          listEl.appendChild(row);
+        } else {
+          if (!seenGroups.has(g)) seenGroups.set(g, []);
+          seenGroups.get(g).push(opt);
+        }
+      }
+      for (const [g, gOpts] of seenGroups) {
+        const selCount = gOpts.filter((o) => selectedSet.has(String(o.value))).length;
+        const row = createStandMenuRow({
+          value: `__group__:${g}`,
+          label: g,
+          mark: selCount > 0 ? `${selCount} · \u203A` : `${gOpts.length} · \u203A`,
+          selected: selCount > 0,
+          extraClass: 'stand-select-group-item',
+        });
+        row.dataset.group = g;
+        row.addEventListener('click', (e) => {
+          e.stopPropagation();
+          activeGroup = g;
+          renderList(listEl, placeOpts);
+          if (menuEl && placeOpts) placeStandPopover(menuEl, trigger, placeOpts);
+          const first = listEl.querySelector('.stand-select-item:not(.stand-select-back)');
+          if (first instanceof HTMLElement) first.focus();
+        });
+        listEl.appendChild(row);
+      }
       return;
     }
 
@@ -350,24 +436,7 @@ export function createStandSelect(config = {}) {
         selected: selectedSet.has(val),
         disabled: !!opt.disabled,
       });
-      row.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (opt.disabled) return;
-        if (multiple) {
-          if (selectedSet.has(val)) selectedSet.delete(val);
-          else selectedSet.add(val);
-          syncFace();
-          renderList(listEl);
-          emitChange();
-        } else {
-          selectedSet.clear();
-          selectedSet.add(val);
-          syncFace();
-          close();
-          emitChange();
-          trigger.focus();
-        }
-      });
+      bindOptionClick(row, opt, val, listEl);
       listEl.appendChild(row);
     }
   }
@@ -426,13 +495,19 @@ export function createStandSelect(config = {}) {
     if (disabled) return;
     close();
     searchQuery = '';
+    activeGroup = null;
     menuEl = document.createElement('div');
     menuEl.className = 'stand-select-menu';
     menuEl.setAttribute('role', 'listbox');
     if (multiple) menuEl.setAttribute('aria-multiselectable', 'true');
     if (config.ariaLabel) menuEl.setAttribute('aria-label', config.ariaLabel);
 
-    const placeOpts = { align: 'left', fitWidth: !!config.fullWidth, maxWidth: 360 };
+    const placeOpts = {
+      align: config.align || 'left',
+      fitWidth: !!config.fullWidth,
+      minWidth: config.minMenuWidth ?? 220,
+      maxWidth: config.maxMenuWidth ?? 360,
+    };
     const listEl = document.createElement('div');
     listEl.className = 'stand-select-list';
 
@@ -446,7 +521,7 @@ export function createStandSelect(config = {}) {
         input.placeholder = config.searchPlaceholder || '搜索…';
         input.addEventListener('input', () => {
           searchQuery = input.value;
-          renderList(listEl);
+          renderList(listEl, placeOpts);
           placeStandPopover(menuEl, trigger, placeOpts);
         });
         head.appendChild(input);
@@ -460,7 +535,7 @@ export function createStandSelect(config = {}) {
           e.stopPropagation();
           selectedSet.clear();
           syncFace();
-          renderList(listEl);
+          renderList(listEl, placeOpts);
           emitChange();
         });
         head.appendChild(clearBtn);
@@ -468,7 +543,7 @@ export function createStandSelect(config = {}) {
       menuEl.appendChild(head);
     }
 
-    renderList(listEl);
+    renderList(listEl, placeOpts);
     menuEl.appendChild(listEl);
     document.body.appendChild(menuEl);
     placeStandPopover(menuEl, trigger, placeOpts);
