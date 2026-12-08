@@ -543,6 +543,7 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
 .bot-conv-main {
   flex: 1;
   min-width: 0;
+  text-align: left;
 }
 
 .bot-conv-top {
@@ -555,6 +556,7 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
 .bot-conv-name {
   flex: 0 1 auto;
   min-width: 0;
+  text-align: left;
   font-size: var(--conv-row-title-fs);
   font-weight: var(--conv-row-title-fw);
   line-height: var(--conv-row-title-lh);
@@ -1813,7 +1815,7 @@ body:not(.mobile-layer) #header.bot-frameless-header .header-right {
   justify-content: center;
   gap: 3px;
   flex: 0 0 auto;
-  max-width: 56px;
+  max-width: 52px;
   padding: 1px var(--ds-space-1);
   border-radius: var(--ds-radius-pill);
   background: var(--bot-status-pill-bg);

@@ -685,7 +685,10 @@ button.fm-req-decline:focus-visible {
 }
 
 .fm-conv-avatar-col {
-  width: 48px;
+  width: 52px;
+  min-width: 52px;
+  max-width: 52px;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -701,6 +704,7 @@ button.fm-req-decline:focus-visible {
 
 .fm-conv-row .fm-row-name {
   min-width: 0;
+  text-align: left;
   font-size: var(--conv-row-title-fs);
   font-weight: var(--conv-row-title-fw);
   line-height: var(--conv-row-title-lh);
