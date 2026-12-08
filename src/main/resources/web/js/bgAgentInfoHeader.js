@@ -110,6 +110,12 @@ const CSS = `<style id="${CSS_ID}">
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* hidden 属性守卫（2026-12-08 作者报障「下拉的框只能点开不能关闭」）：本块给
+   .bgaih-body 声明了 author 级 display:flex，会压过 UA 样式表的
+   [hidden]{display:none}（作者 origin 恒胜 UA origin，与特异性无关）——收起态
+   body.hidden=true 实际不隐藏，信息体恒展开、再点只转箭头关不上。与
+   bgAgentPopup.js 摘要条 .bgagent-strip-sec[hidden] 同款坑同款修（修订批先例）。 */
+.bgaih-body[hidden] { display: none; }
 .bgaih-row {
   display: flex;
   align-items: baseline;
