@@ -595,7 +595,6 @@ body.mobile-layer .mobile-page[data-page="tasks"] .ta-quick-fab .dock-badge.is-c
   top: -4px;
   right: -4px;
   left: auto;
-  background: rgb(var(--accent-agent-light));
 }
 
 /* ═══ B · List detail page ══════════════════════════════════════════════ */

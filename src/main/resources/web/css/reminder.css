@@ -32,23 +32,12 @@
   opacity: 0.7;
 }
 
-/* ── Badge ────────────────────────────────────────────────────────────── */
+/* ── Badge（造型由 design-system.css .ds-count-badge 家族单源承载）──────────── */
 .reminder-badge {
   position: absolute;
   top: -2px;
   right: -3px;
-  min-width: 14px;
-  height: 14px;
-  background: var(--color-primary);
-  color: #fff;
-  font-size: var(--ds-fs-glyph);
-  font-weight: 500;
-  line-height: 14px;
-  text-align: center;
-  border-radius: var(--ds-radius-input);
-  padding: 0 var(--ds-space-1);
   pointer-events: none;
-  box-shadow: 0 1px 3px rgba(7, 193, 96, 0.25);
 }
 
 /* ── Panel Container (sapphire glass) ─────────────────────────────────── */

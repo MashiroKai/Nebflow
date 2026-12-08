@@ -945,6 +945,8 @@ function rosterSignature(list) {
   parts.push(`win:${modalEls ? 1 : 0}`);
   if (botEnabled()) {
     for (const s of getBotAndTempSessions()) {
+      const isWorking = Boolean(state.busySessionIds && state.busySessionIds.has(s.id));
+      const bgRunning = countRunningBgAgentsForSession(s.id);
       parts.push(
         `botSess:${s.id}`,
         s.name || '',
@@ -952,6 +954,9 @@ function rosterSignature(list) {
         s.lastMessageAt || 0,
         s.lastPreview || '',
         s.updatedAt || 0,
+        getBotSessionUnreadCount(s.id),
+        isWorking ? 1 : 0,
+        bgRunning,
         visibleDraftForKey(draftKeyForSession(s.id))
       );
     }
@@ -1078,9 +1083,10 @@ function botSessionRow(s) {
   const bots = getCachedBots();
   const botMatch = bots.find((b) => (s.botId && b.id === s.botId) || (b.sessionId || `bot-sess-${b.id}`) === s.id);
 
-  const av = el('div', 'fm-avatar fm-avatar-40 bot-avatar-wrap');
+  const avatarCol = el('div', 'fm-conv-avatar-col bot-conv-avatar-col');
+  const av = el('div', 'fm-avatar fm-avatar-32 bot-avatar-wrap');
   if (s.sessionKind === 'bot' || botMatch) {
-    av.appendChild(renderBotAvatarNode(botMatch, 40));
+    av.appendChild(renderBotAvatarNode(botMatch, 32));
     if (botMatch) {
       av.classList.add('bot-avatar-clickable');
       av.title = '查看 / 编辑 Bot 资料与 Soul';
@@ -1092,23 +1098,22 @@ function botSessionRow(s) {
   } else {
     av.innerHTML = '<i data-lucide="message-square"></i>';
   }
+  avatarCol.appendChild(av);
 
   const isWorking = Boolean(state.busySessionIds && state.busySessionIds.has(s.id));
-  const bgRunning = (s.sessionKind === 'bot' || botMatch) ? countRunningBgAgentsForSession(s.id) : 0;
+  const bgRunning = countRunningBgAgentsForSession(s.id);
+  const statusKind = isWorking ? 'is-working' : (bgRunning > 0 ? 'is-bg-running' : 'is-idle');
+  const statusLabel = isWorking ? '工作中' : (bgRunning > 0 ? '后台中' : '空闲');
+  const statusChip = el('span', `bot-conv-status ${statusKind}`);
+  statusChip.appendChild(el('span', 'bot-status-dot'));
+  statusChip.appendChild(el('span', 'bot-status-text', statusLabel));
+  if (isWorking && bgRunning > 0) statusChip.title = `工作中 · 后台 ${bgRunning} 个`;
+  else if (bgRunning > 0) statusChip.title = `后台 ${bgRunning} 个在跑`;
+  avatarCol.appendChild(statusChip);
 
   const main = el('div', 'fm-row-meta bot-conv-main');
   const top = el('div', 'fm-conv-top bot-conv-top');
   top.appendChild(el('span', 'fm-row-name bot-conv-name', (botMatch && botMatch.name) || s.name || '新对话'));
-  top.appendChild(el('span', 'fm-group-tag bot-conv-badge', s.sessionKind === 'bot' ? 'Bot' : '临时会话'));
-  if (isWorking || bgRunning > 0) {
-    const statusChip = el('span', `bot-conv-status${isWorking ? ' is-working' : ''}`);
-    if (isWorking) statusChip.appendChild(el('span', 'bot-status-dot'));
-    const label = isWorking && bgRunning > 0
-      ? `工作中 · 后台 ${bgRunning} 个`
-      : (isWorking ? '工作中' : `后台 ${bgRunning} 个在跑`);
-    statusChip.appendChild(el('span', 'bot-status-text', label));
-    top.appendChild(statusChip);
-  }
   const ts = s.lastMessageAt || s.updatedAt || s.createdAt;
   if (ts) top.appendChild(el('span', 'fm-conv-time bot-conv-time', fmtTime(ts)));
   main.appendChild(top);
@@ -1134,7 +1139,7 @@ function botSessionRow(s) {
       open();
     }
   });
-  row.append(av, main);
+  row.append(avatarCol, main);
   const titleText = (botMatch && botMatch.name) || s.name || '新对话';
   const sessKey = convItemKey('sess', s.id);
   enhanceConvRowSwipe(row, {
@@ -1297,16 +1302,18 @@ function convRow(conv) {
   // 平台图标（`deviceAvatarEl`，字形源 = `platformDisplay` 单点）——原形态是
   // `avatarEl` 的**首字母占位**（与好友/群同款），与联系人面板里那台设备的
   // 图标不一致（红读数见本批报告 §①）。单聊行照旧朋友档案。
+  const avatarCol = el('div', 'fm-conv-avatar-col');
   const avatarPerson = isGroup ? { name: groupTitleOf(conv) } : conv.friend;
   if (isDevice) {
-    row.appendChild(deviceAvatarEl(conv.device, 40));
+    avatarCol.appendChild(deviceAvatarEl(conv.device, 40));
   } else if (isGroup) {
     const roster = groupMemberAvatars.get(String(conv.conversationId));
-    row.appendChild(groupAvatarGrid((roster && roster.length) ? roster : conv.memberAvatars, 40, conv.memberCount)
+    avatarCol.appendChild(groupAvatarGrid((roster && roster.length) ? roster : conv.memberAvatars, 40, conv.memberCount)
       || avatarEl(avatarPerson, 40));
   } else {
-    row.appendChild(avatarEl(avatarPerson, 40));
+    avatarCol.appendChild(avatarEl(avatarPerson, 40));
   }
+  row.appendChild(avatarCol);
   const meta = el('div', 'fm-row-meta');
   const top = el('div', 'fm-conv-top');
   const rowName = isDevice ? deviceLabel(conv.device) : (isGroup ? groupTitleOf(conv) : personLabel(conv.friend));
@@ -1319,7 +1326,6 @@ function convRow(conv) {
     if (rowDesc) rowNameEl.title = rowDesc;
   }
   top.appendChild(rowNameEl);
-  if (isGroup) top.appendChild(el('span', 'fm-group-tag', t('messages.groupTag')));
   if (isDevice) top.appendChild(el('span', 'fm-group-tag fm-device-tag', t('messages.deviceTag')));
   top.appendChild(el('span', 'fm-conv-time', fmtTime(conv.lastMessage?.createdAt)));
   meta.appendChild(top);
