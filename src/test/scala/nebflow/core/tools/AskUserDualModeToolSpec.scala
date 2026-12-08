@@ -513,4 +513,32 @@ class AskUserDualModeToolSpec extends FunSuite:
     assertEquals(sink.toList, Nil, "被拒的调用仍派发了 AskUser（部分放行）")
   }
 
+  test("temp session with minted temp executionIdentity dispatches AskUser non-blockingly") {
+    val tempDef = AgentDef(name = "temp", description = "", tools = Nil)
+    val sink = scala.collection.mutable.ListBuffer.empty[AgentCommand]
+    val tempCtx = ToolContext(
+      projectRoot = "",
+      sessionId = Some("temp-sess-1"),
+      rootSessionId = Some("temp-sess-1"),
+      agentDef = Some(tempDef),
+      depth = 0,
+      agentActorRef = Some(recordingRef(sink)),
+      executionIdentity = Some(ToolExecutionIdentity.issue("temp", "temp"))
+    )
+    AskUserQuestionTool.call(twoQuestions, tempCtx).unsafeRunSync() match
+      case Right(ack) =>
+        assert(ack.contains("1 question(s)"), ack)
+        assert(ack.contains("non-blocking"), ack)
+      case Left(err) => fail(s"temp session AskUserQuestion failed: ${err.message}")
+    assertEquals(sink.size, 1)
+    assert(sink.head.isInstanceOf[AgentCommand.AskUser])
+
+    val unsealedSink = scala.collection.mutable.ListBuffer.empty[AgentCommand]
+    val unsealedRes = AskUserQuestionTool
+      .call(twoQuestions, tempCtx.copy(executionIdentity = None, agentActorRef = Some(recordingRef(unsealedSink))))
+      .unsafeRunSync()
+    assert(unsealedRes.isLeft)
+    assertEquals(unsealedSink.toList, Nil)
+  }
+
 end AskUserDualModeToolSpec

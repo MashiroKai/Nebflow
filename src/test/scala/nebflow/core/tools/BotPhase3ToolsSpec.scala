@@ -24,8 +24,9 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
   test("Temp and Canvas Ask allowlists carry kernel base + Card + ChatHistorySearch + HandoffToBot and strip orchestration tools"):
     val expectedBase = Set("Read", "Glob", "Grep", "Write", "Edit", "Bash")
     val expectedShared = expectedBase ++ Set("Card", "WebSearch", "WebFetch", "ChatHistorySearch", "HandoffToBot")
-    assertEquals(AskSessions.TempSessionAllowedTools, expectedShared)
+    assertEquals(AskSessions.TempSessionAllowedTools, expectedShared + "AskUserQuestion")
     assert(expectedShared.subsetOf(AskSessions.AllowedTools))
+    assert(!AskSessions.AllowedTools.contains("AskUserQuestion"))
 
     val forbiddenOrchestration = Set("Delegate", "Mail", "Task", "Project", "Pop", "AgentControl")
     forbiddenOrchestration.foreach { name =>

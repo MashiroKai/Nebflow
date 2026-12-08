@@ -35,4 +35,28 @@ class ToolExecutionIdentitySpec extends munit.FunSuite:
     intercept[IllegalArgumentException](ToolExecutionIdentity.issue("Nebula", "agent"))
     intercept[IllegalArgumentException](ToolExecutionIdentity.issue("worker", "root"))
   }
+
+  test("temp session identity allows AskUserQuestion at depth 0 while staying isolated from root-only tools") {
+    val base = ToolContext(projectRoot = "/tmp")
+    val tempDef = nebflow.actor.AgentDef(name = "temp", description = "", tools = Nil)
+    val temp = base.copy(
+      executionIdentity = Some(ToolExecutionIdentity.issue("temp", "temp")),
+      agentDef = Some(tempDef)
+    )
+
+    assert(temp.hasTrustedExecutionIdentity)
+    assert(temp.isTrustedTempExecution)
+    assert(!temp.isTrustedRootExecution)
+    assert(!temp.copy(depth = 1).isTrustedTempExecution)
+    assert(AskUserQuestionTool.allowsTempSessionIdentity)
+    assert(AskUserQuestionTool.trustedIdentityError(temp).isEmpty)
+    assert(AskUserQuestionTool.trustedIdentityError(temp.copy(depth = 1)).nonEmpty)
+    ToolRegistry.TOOL_MAP.values
+      .filter(t => t.requiresTrustedExecutionIdentity && t != AskUserQuestionTool)
+      .foreach { tool =>
+        assert(!tool.allowsTempSessionIdentity, s"${tool.name} must not allow temp session identity")
+      }
+    intercept[IllegalArgumentException](ToolExecutionIdentity.issue("temp", "root"))
+    intercept[IllegalArgumentException](ToolExecutionIdentity.issue("Nebula", "temp"))
+  }
 end ToolExecutionIdentitySpec
