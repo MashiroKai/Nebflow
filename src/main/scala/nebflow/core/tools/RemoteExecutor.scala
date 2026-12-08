@@ -2245,6 +2245,62 @@ class RemoteExecutor(
    * 面板原样降级展示；Right = 尾窗文本（对端 Bash 回执原文，含 formatResult 的
    * `(cwd: …)` 头——展示面如实呈现）。
    */
+  private val unsupportedStreamPeers = new java.util.concurrent.ConcurrentHashMap[String, Long]()
+
+  private def peerConnectionKey(peer: PeerInfo): String =
+    s"${peer.deviceId}:${peer.address}"
+
+  def readBgLogChunk(
+    deviceName: String,
+    remotePath: String,
+    clientGen: Option[String],
+    clientOffset: Long,
+    maxBytes: Long
+  ): IO[Either[String, Either[String, RemoteBgOutputLog.StreamChunk]]] =
+    if !nebflow.shared.SubscriptionReadFlags.remoteLogStreamEnabled then
+      readBgLogTail(deviceName, remotePath).map(_.map(Left(_)))
+    else
+      resolvePeerByName(deviceName).flatMap {
+        case None => IO.pure(Left(s"device '$deviceName' not reachable (offline or unknown)"))
+        case Some(peer) =>
+          val connKey = peerConnectionKey(peer)
+          if unsupportedStreamPeers.containsKey(connKey) then
+            readBgLogTail(deviceName, remotePath).map(_.map(Left(_)))
+          else
+            val cmd = RemoteBgOutputLog.streamCommand(remotePath, clientGen, clientOffset, maxBytes)
+            val params = JsonObject(
+              "command" -> cmd.asJson,
+              "description" -> "bg-log-stream".asJson,
+              "timeout" -> RemoteBgOutputLog.TailRemoteTimeoutMs.asJson
+            )
+            executeViaBestPath(
+              peer,
+              "Bash",
+              params,
+              RemoteBgOutputLog.TailRemoteTimeoutMs.millis + 5.seconds,
+              "",
+              kind = "bglog"
+            ).flatMap {
+              case Right(out) =>
+                RemoteBgOutputLog.parseStreamOutput(out) match
+                  case Some(chunk) => IO.pure(Right(Right(chunk)))
+                  case None =>
+                    unsupportedStreamPeers.put(connKey, System.currentTimeMillis())
+                    readBgLogTail(deviceName, remotePath).map(_.map(Left(_)))
+              case Left(err) =>
+                val msg = err.message
+                val lower = msg.toLowerCase
+                val isTimeout = lower.contains("timeout") || lower.contains("timed out")
+                val isUnsupported = !isTimeout && (lower.contains("unsupported") || lower.contains("command not found") || lower.contains("syntax error"))
+                if isUnsupported then
+                  unsupportedStreamPeers.put(connKey, System.currentTimeMillis())
+                  readBgLogTail(deviceName, remotePath).map(_.map(Left(_)))
+                else
+                  // Timeout or transient failure: do NOT double-pull in the same poll cycle.
+                  IO.pure(Left(msg.take(200)))
+            }
+      }
+
   def readBgLogTail(deviceName: String, remotePath: String): IO[Either[String, String]] =
     resolvePeerByName(deviceName).flatMap {
       case None => IO.pure(Left(s"device '$deviceName' not reachable (offline or unknown)"))

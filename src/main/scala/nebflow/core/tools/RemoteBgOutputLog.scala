@@ -158,6 +158,96 @@ private[nebflow] object RemoteBgOutputLog:
     val q = path.replace("'", "'\\''")
     s"tail -c $maxBytes -- '$q'"
 
+  final case class StreamChunk(
+    kind: String, // "append" | "unchanged" | "reset" | "missing"
+    generation: String,
+    from: Long,
+    next: Long,
+    fileSize: Long,
+    truncated: Boolean,
+    more: Boolean,
+    data: String
+  )
+
+  private val StreamMarker = "__STAND_LOG_V1__"
+
+  def streamCommand(path: String, clientGen: Option[String], clientOffset: Long, maxBytes: Long): String =
+    val qPath = path.replace("'", "'\\''")
+    val qGen = clientGen.getOrElse("").replace("'", "'\\''")
+    val safeOff = math.max(0L, clientOffset)
+    val safeMax = math.max(1L, math.min(maxBytes, TailMaxBytes))
+    s"""LC_ALL=C; p='$qPath'; cgen='$qGen'; coff=$safeOff; maxb=$safeMax; if [ ! -f "$$p" ]; then printf '%s missing\\n' '$StreamMarker'; else gen=$$(stat -c '%d:%i' -- "$$p" 2>/dev/null || stat -f '%d:%i' -- "$$p" 2>/dev/null || echo '0:0'); size=$$(wc -c < "$$p" | tr -d '[:space:]'); [ -z "$$size" ] && size=0; if [ -n "$$cgen" ] && { [ "$$gen" != "$$cgen" ] || [ "$$size" -lt "$$coff" ]; }; then start=0; trunc=0; [ "$$size" -gt "$$maxb" ] && { start=$$((size - maxb)); trunc=1; }; printf '%s reset %s %s %s %s %s 0\\n' '$StreamMarker' "$$gen" "$$start" "$$size" "$$size" "$$trunc"; tail -c "$$maxb" -- "$$p" | base64 | tr -d '\\r\\n'; printf '\\n'; elif [ -z "$$cgen" ] && [ "$$size" -gt "$$maxb" ] && [ "$$coff" -eq 0 ]; then start=$$((size - maxb)); printf '%s reset %s %s %s %s 1 0\\n' '$StreamMarker' "$$gen" "$$start" "$$size" "$$size"; tail -c "$$maxb" -- "$$p" | base64 | tr -d '\\r\\n'; printf '\\n'; elif [ "$$size" -eq "$$coff" ]; then printf '%s unchanged %s %s %s %s 0 0\\n' '$StreamMarker' "$$gen" "$$coff" "$$coff" "$$size"; else avail=$$((size - coff)); take=$$avail; [ "$$avail" -gt "$$maxb" ] && take="$$maxb"; next=$$((coff + take)); more=0; [ "$$next" -lt "$$size" ] && more=1; printf '%s append %s %s %s %s 0 %s\\n' '$StreamMarker' "$$gen" "$$coff" "$$next" "$$size" "$$more"; tail -c "+$$((coff + 1))" -- "$$p" | head -c "$$take" | base64 | tr -d '\\r\\n'; printf '\\n'; fi; fi"""
+
+  /** Returns the length of the longest prefix of `bytes` that ends on a complete UTF-8 codepoint. */
+  def utf8ValidPrefixLength(bytes: Array[Byte]): Int =
+    val n = bytes.length
+    if n == 0 then 0
+    else
+      var i = n - 1
+      val minIdx = math.max(0, n - 4)
+      var result = n
+      var done = false
+      while i >= minIdx && !done do
+        val b = bytes(i) & 0xff
+        if (b & 0x80) == 0 then
+          // ASCII byte at i: everything up to i is complete; any bytes after i (cannot happen if we stop) are checked.
+          done = true
+        else if (b & 0xc0) == 0xc0 then
+          val expected =
+            if (b & 0xe0) == 0xc0 then 2
+            else if (b & 0xf0) == 0xe0 then 3
+            else if (b & 0xf8) == 0xf0 then 4
+            else 1
+          val actual = n - i
+          if actual < expected then result = i
+          done = true
+        i -= 1
+      if !done && (bytes(minIdx) & 0xc0) == 0x80 then
+        // 4 continuation bytes with no leading byte in window -> trim them
+        result = minIdx
+      result
+
+  /** Trims leading UTF-8 continuation bytes (when `trimStart` is true) and trailing incomplete UTF-8 bytes. */
+  def utf8ValidWindow(bytes: Array[Byte], trimStart: Boolean): (Int, Int) =
+    var start = 0
+    if trimStart then
+      while start < bytes.length && start < 3 && (bytes(start) & 0xc0) == 0x80 do
+        start += 1
+    val sub = if start == 0 then bytes else java.util.Arrays.copyOfRange(bytes, start, bytes.length)
+    val validLen = utf8ValidPrefixLength(sub)
+    (start, validLen)
+
+  def parseStreamOutput(rawOutput: String): Option[StreamChunk] =
+    val lines = rawOutput.linesIterator.map(_.trim).filter(_.nonEmpty).dropWhile(!_.startsWith(StreamMarker)).toList
+    lines.headOption.flatMap { header =>
+      if !header.startsWith(StreamMarker) then None
+      else
+        val parts = header.split("\\s+")
+        if parts.length >= 2 && parts(1) == "missing" then
+          Some(StreamChunk("missing", "", 0L, 0L, 0L, truncated = false, more = false, ""))
+        else if parts.length >= 8 then
+          val kind = parts(1)
+          val gen = parts(2)
+          val from = parts(3).toLongOption.getOrElse(0L)
+          val rawNext = parts(4).toLongOption.getOrElse(from)
+          val size = parts(5).toLongOption.getOrElse(rawNext)
+          val truncated = parts(6) == "1"
+          val b64 = if parts.length > 8 then parts(8) else lines.drop(1).headOption.getOrElse("")
+          if kind == "unchanged" then
+            Some(StreamChunk("unchanged", gen, from, from, size, truncated = false, more = false, ""))
+          else if b64.isEmpty then
+            Some(StreamChunk(kind, gen, from, from, size, truncated = truncated, more = false, ""))
+          else
+            val bytes = java.util.Base64.getDecoder.decode(b64)
+            val (leadSkip, validLen) = utf8ValidWindow(bytes, trimStart = (kind == "reset" && from > 0L))
+            val adjFrom = from + leadSkip.toLong
+            val adjNext = adjFrom + validLen.toLong
+            val text = new String(bytes, leadSkip, validLen, java.nio.charset.StandardCharsets.UTF_8)
+            val more = adjNext < size && kind == "append"
+            Some(StreamChunk(kind, gen, adjFrom, adjNext, size, truncated = truncated, more = more, data = text))
+        else None
+    }
+
   /**
    * 对端 Bash 回执里的非零 exit 标记（对端 formatResult 只在 exit≠0 时追加
    * `(exit N)` 行）。只认**末尾**出现的标记（`(?s).*\(exit N\)\s*\z`）——输出

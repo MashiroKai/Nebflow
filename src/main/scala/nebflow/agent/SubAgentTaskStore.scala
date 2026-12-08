@@ -56,6 +56,21 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
   // （RemoteAgentSessions），不经本 store ⇒ 本钩永不因远端帧而触发。
   @volatile private var writeHook: SubAgentTask => IO[Unit] = null
 
+  private val storeVersion = new java.util.concurrent.atomic.AtomicLong(1L)
+  @volatile private var cachedAllTasks: Option[(Long, List[SubAgentTask])] = None
+  private val diskScanCount = new java.util.concurrent.atomic.AtomicLong(0L)
+  private val diskBytesRead = new java.util.concurrent.atomic.AtomicLong(0L)
+
+  def currentVersion: Long = storeVersion.get()
+  def totalDiskScans: Long = diskScanCount.get()
+  def totalDiskBytesRead: Long = diskBytesRead.get()
+  def invalidateCache(): Unit =
+    lock.lock()
+    try
+      cachedAllTasks = None
+      storeVersion.incrementAndGet()
+    finally lock.unlock()
+
   /** 装配写后外推钩（boot 单点调用；重复装配 = 后者胜，先例 = setSendDataFn）。 */
   def setWriteHook(fn: SubAgentTask => IO[Unit]): Unit =
     writeHook = fn
@@ -108,6 +123,8 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
       try channel.force(true)
       finally channel.close()
       SubAgentTaskStore.moveAtomicWithRetry(temp, target.toNIO)
+      cachedAllTasks = None
+      storeVersion.incrementAndGet()
       // Directory fsync is unavailable on some filesystems; atomic visibility still holds.
       try
         val directory = java.nio.channels.FileChannel.open(baseDir.toNIO, java.nio.file.StandardOpenOption.READ)
@@ -483,13 +500,31 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
    * 每 refresh 一次，量级 = 活跃父会话文件数）。fail-soft：坏文件跳过。
    */
   override def findAllTasks(): IO[List[SubAgentTask]] =
+    findAllTasksWithVersion().map(_._2)
+
+  def findAllTasksWithVersion(): IO[(Long, List[SubAgentTask])] =
     withLock {
-      if !os.exists(baseDir) then List.empty[SubAgentTask]
-      else
-        os.list(baseDir)
-          .filter(_.toString.endsWith(".json"))
-          .flatMap(f => decode[List[SubAgentTask]](os.read(f)).toOption.getOrElse(List.empty[SubAgentTask]))
-          .toList
+      val fastPath = nebflow.shared.SubscriptionReadFlags.snapshotFastPathEnabled
+      cachedAllTasks match
+        case Some(cached) if fastPath => cached
+        case _ =>
+          val ver = storeVersion.get()
+          val list =
+            if !os.exists(baseDir) then List.empty[SubAgentTask]
+            else
+              diskScanCount.incrementAndGet()
+              os.list(baseDir)
+                .filter(_.toString.endsWith(".json"))
+                .flatMap { f =>
+                  val raw = os.read.bytes(f)
+                  diskBytesRead.addAndGet(raw.length.toLong)
+                  decode[List[SubAgentTask]](new String(raw, java.nio.charset.StandardCharsets.UTF_8))
+                    .toOption
+                    .getOrElse(List.empty[SubAgentTask])
+                }
+                .toList
+          if fastPath then cachedAllTasks = Some((ver, list))
+          (ver, list)
     }
 
   def saveTasks(parentSessionId: String, tasks: List[SubAgentTask]): IO[Unit] =

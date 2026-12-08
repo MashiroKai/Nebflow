@@ -97,6 +97,7 @@ function harness(server) {
       chainFromStoreRecord: () => ({}),
     },
     './delegateApi.js': { DELEGATE_API: { children: (id) => `/api/delegates/${encodeURIComponent(id)}/children` } },
+    './subscriptionRead.js': { open: () => ({ generation: 1, scope: '', invalidate() {}, close() {}, isClosed: () => false }) },
   };
 
   const module = new vm.SourceTextModule(SOURCE, { context });

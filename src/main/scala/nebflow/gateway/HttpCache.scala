@@ -44,10 +44,28 @@ private[gateway] object HttpCache:
     val sha = MessageDigest.getInstance("SHA-256").digest(json.noSpaces.getBytes("UTF-8"))
     "\"" + sha.map(b => f"${b & 0xff}%02x").mkString.take(32) + "\""
 
+  /** 载荷内容寻址弱 ETag（`W/"..."`，允许 gzip 等编码切换后仍保留 304 复验）。 */
+  def ofWeakJson(json: Json): String =
+    "W/" + ofJson(json)
+
   /** 结构键 ETag（调用方给稳定读数串，如 `updatedAt:节点数`）。 */
   def ofSeed(seed: String): String =
     val sha = MessageDigest.getInstance("SHA-256").digest(seed.getBytes("UTF-8"))
     "\"" + sha.map(b => f"${b & 0xff}%02x").mkString.take(32) + "\""
+
+  /** 结构键弱 ETag（`W/"..."`）。 */
+  def ofWeakSeed(seed: String): String =
+    "W/" + ofSeed(seed)
+
+  private def stripWeak(tag: String): String =
+    if tag.startsWith("W/") then tag.drop(2) else tag
+
+  private[gateway] def etagMatches(clientTag: String, currentEtag: String): Boolean =
+    if clientTag == "*" then true
+    else if clientTag == currentEtag then true
+    else if clientTag.startsWith("W/") || currentEtag.startsWith("W/") then
+      stripWeak(clientTag) == stripWeak(currentEtag)
+    else false
 
   private val PrivateNoCache = "private, no-cache"
 
@@ -69,7 +87,7 @@ private[gateway] object HttpCache:
       .get(org.typelevel.ci.CIString("If-None-Match"))
       .map(nel => nel.head.value)
       .getOrElse("")
-    val notModified = inm.nonEmpty && inm.split(',').map(_.trim).exists(t => t == etag || t == "*")
+    val notModified = inm.nonEmpty && inm.split(',').map(_.trim).exists(t => etagMatches(t, etag))
     // 🔴 `putHeaders`（**合并**），不是 `withHeaders`（**整组替换**）。
     //
     // 手机面板卡顿修复批 2026-11-21（根因二a 的前置缺陷，本批实测挖出）：此前两条
