@@ -1862,7 +1862,7 @@ export default {
   'composer.status.offline': '离线',
   'composer.status.bgAgents': '后台{n}个',
   'composer.status.bgAgentsFull': '后台 {n} 个在跑',
-  'composer.modelChip.follow': '默认模型',
+  'composer.modelChip.noModel': '未配置模型',
   'composer.modelChip.title': '当前模型 — 点击切换',
   'composer.modelChip.back': '‹ 服务商',
   'composer.modelChip.markOff': '停用',

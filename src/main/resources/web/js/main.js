@@ -3440,6 +3440,9 @@ onMessage('configUpdated', (msg, view) => {
 onMessage('modelOptions', (msg, view) => {
   const models = msg.models || [];
   state.allModelRefs = models.map(m => m.ref).filter(Boolean);
+  if (typeof msg.defaultModel === 'string' || msg.defaultModel === null) {
+    state.defaultModelRef = msg.defaultModel || '';
+  }
   if (msg.sessionId) {
     state.sessionModelSelections ||= {};
     state.sessionModelSelections[msg.sessionId] = msg.current || '';

@@ -1918,7 +1918,7 @@ export default {
   'composer.status.offline': 'Offline',
   'composer.status.bgAgents': '{n} bg',
   'composer.status.bgAgentsFull': '{n} background agent(s) running',
-  'composer.modelChip.follow': 'Default model',
+  'composer.modelChip.noModel': 'No model',
   'composer.modelChip.title': 'Current model — click to switch',
   'composer.modelChip.back': '‹ Providers',
   'composer.modelChip.markOff': 'off',

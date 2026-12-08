@@ -96,6 +96,8 @@ const EFFORT_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, ma
 
 /** @type {ModelOption[]} */
 let catalog = [];
+/** @type {boolean} */
+let catalogReceived = false;
 /** @type {string} */
 let catalogSessionId = '';
 /** 菜单层级：'providers' 先选服务商，'models' 再选该服务商下的模型。 */
@@ -207,20 +209,61 @@ function bubbleStateClass(s) {
 
 
 // ── 模型读面 ────────────────────────────────────────────────────────────
+/** @returns {string} */
+function parsedConfigDefaultRef() {
+  const pref = state.parsedConfig && state.parsedConfig.llm && state.parsedConfig.llm.fallback
+    && state.parsedConfig.llm.fallback.preferred;
+  return typeof pref === 'string' ? pref.trim() : '';
+}
+
+/** @param {string} raw @returns {string} */
+function resolveRefInCatalog(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.includes('/')) return s;
+  const hit = catalog.find(m => m && m.ref && modelNameOf(m.ref) === s);
+  return hit ? hit.ref : '';
+}
+
+/** @returns {string} */
+function firstConfiguredModelRef() {
+  for (const opt of catalog) {
+    if (opt && opt.ref && !disabledMarker(opt)) return opt.ref;
+  }
+  const providers = (state.parsedConfig && state.parsedConfig.llm && state.parsedConfig.llm.providers) || {};
+  for (const [pid, p] of Object.entries(providers)) {
+    if (!p || p.disabled === true) continue;
+    const models = Array.isArray(p.models) ? p.models : [];
+    for (const m of models) {
+      const id = typeof m === 'string' ? m : (m && m.id);
+      if (id) return `${pid}/${id}`;
+    }
+  }
+  return '';
+}
+
 /**
  * 胶囊文案 = 引擎侧**实际生效**模型的**模型名**（无 provider 段）：
  *  - 会话级 override ⇒ 该 ref 的模型段；
- *  - 否则跟随配置：最近一轮真实使用的模型（usageUpdate 帧 model）模型段；
- *  - 无读数 ⇒ 「默认模型」兜底文案。
+ *  - 否则读默认路由（引擎 `modelOptions.defaultModel` / 配置 `llm.fallback.preferred`）；
+ *  - 其次读最近一轮真实使用的模型（usageUpdate 帧 model）或首个可用已配置模型；
+ *  - 仅当确认系统无任何已配置模型时 ⇒ 「未配置模型」空态提示。
  * @returns {{text: string, ref: string, source: string}}
  */
 export function modelSnapshot() {
   const sid = state.activeSessionId || '';
   const selected = (state.sessionModelSelections && sid && state.sessionModelSelections[sid]) || '';
   if (selected) return { text: modelNameOf(selected), ref: selected, source: 'session-override' };
+  const defaultRef = (state.defaultModelRef || '').trim() || parsedConfigDefaultRef();
+  if (defaultRef) return { text: modelNameOf(defaultRef), ref: defaultRef, source: 'default' };
   const used = (state.sessionModelInfo && sid && state.sessionModelInfo[sid] && state.sessionModelInfo[sid].model) || '';
-  if (used) return { text: modelNameOf(used), ref: String(used), source: 'follow-last-used' };
-  return { text: t('composer.modelChip.follow'), ref: '', source: 'follow' };
+  if (used) return { text: modelNameOf(used), ref: resolveRefInCatalog(used) || String(used), source: 'follow-last-used' };
+  const firstRef = firstConfiguredModelRef();
+  if (firstRef) return { text: modelNameOf(firstRef), ref: firstRef, source: 'catalog-first' };
+  if (catalogReceived || state.parsedConfig !== null) {
+    return { text: t('composer.modelChip.noModel'), ref: '', source: 'none' };
+  }
+  return { text: '...', ref: '', source: 'loading' };
 }
 
 /**
@@ -328,8 +371,8 @@ function menuRow(/** @type {{ref: string, text: string, sub?: string, mark?: str
 
 function renderMenu() {
   if (!modelMenuEl) return;
-  const sid = state.activeSessionId || '';
-  const current = (state.sessionModelSelections && sid && state.sessionModelSelections[sid]) || '';
+  const currentRef = modelSnapshot().ref || '';
+  const currentProvider = providerOf(currentRef);
   modelMenuEl.textContent = '';
   if (menuLevel === 'models') {
     const back = document.createElement('button');
@@ -345,31 +388,28 @@ function renderMenu() {
         text: modelNameOf(opt.ref),
         mark: disabledMarker(opt),
         sub: opt.description || '',
-        current: opt.ref === current,
+        current: opt.ref === currentRef,
       }));
     }
     return;
   }
-  // 一级：跟随配置（清会话 override）+ 服务商列表（provider 只在这里出现）
-  const follow = document.createElement('button');
-  follow.type = 'button';
-  follow.className = 'composer-model-item';
-  follow.dataset.ref = '';
-  follow.dataset.action = 'follow';
-  follow.setAttribute('role', 'option');
-  if (!current) follow.setAttribute('aria-selected', 'true');
-  const followName = document.createElement('span');
-  followName.className = 'composer-model-item-name';
-  followName.textContent = t('composer.modelChip.follow');
-  follow.appendChild(followName);
-  modelMenuEl.appendChild(follow);
+  // 一级：服务商列表（provider 只在这里出现）；当前生效模型所属服务商高亮选中
   const seen = new Set();
   for (const opt of catalog) {
     if (!opt || !opt.ref) continue;
     const pid = providerOf(opt.ref);
     if (!pid || seen.has(pid)) continue;
     seen.add(pid);
-    modelMenuEl.appendChild(menuRow({ ref: pid, text: pid, current: false, sub: '' }));
+    modelMenuEl.appendChild(menuRow({ ref: pid, text: pid, current: pid === currentProvider, sub: '' }));
+  }
+  if (!seen.size) {
+    const empty = document.createElement('button');
+    empty.type = 'button';
+    empty.className = 'composer-model-item restricted';
+    empty.disabled = true;
+    empty.setAttribute('aria-disabled', 'true');
+    empty.textContent = t('composer.modelChip.noModel');
+    modelMenuEl.appendChild(empty);
   }
 }
 
@@ -532,7 +572,7 @@ function buildChips(bar) {
   modelChipEl.setAttribute('aria-haspopup', 'listbox');
   modelChipEl.setAttribute('aria-expanded', 'false');
   modelChipEl.setAttribute('aria-controls', MODEL_MENU_ID);
-  modelChipEl.textContent = t('composer.modelChip.follow');
+  modelChipEl.textContent = modelSnapshot().text;
 
   chipsEl.appendChild(statusChipEl);
   chipsEl.appendChild(thinkChipEl);
@@ -584,7 +624,6 @@ function buildChips(bar) {
       return;
     }
     if (row.disabled) return;
-    if (row.dataset.action === 'follow') { chooseModel(''); return; }
     const ref = row.dataset.ref || '';
     if (menuLevel === 'providers') {
       menuProvider = ref;
@@ -620,6 +659,7 @@ function refreshAll() {
   if (sid !== catalogSessionId) {
     catalogSessionId = sid;
     catalog = [];
+    catalogReceived = false;
     if (sid) sendWs({ type: 'getModelOptions', sessionId: sid });
     renderMenu();
   }
@@ -640,6 +680,7 @@ export function initComposerCapsules() {
 
   onMessage('modelOptions', msg => {
     if (!msg || msg.sessionId !== (state.activeSessionId || '')) return;
+    catalogReceived = true;
     catalog = Array.isArray(msg.models) ? msg.models.filter(m => m && m.ref) : [];
     renderModel();
     if (modelMenuEl && !modelMenuEl.hidden) {
@@ -647,7 +688,7 @@ export function initComposerCapsules() {
       placeMenu();
     }
   });
-  for (const type of ['sessionModelSet', 'modelChanged', 'usageUpdate', 'done',
+  for (const type of ['configData', 'sessionList', 'sessionModelSet', 'modelChanged', 'usageUpdate', 'done',
     'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'askUser', 'serverConfig',
     'agentStart', 'agentDone']) {
     // 微任务延后到同一 WS 帧的 main.js 状态写入之后再读镜像，避免注册顺序导致的 1s 轮询延迟。
