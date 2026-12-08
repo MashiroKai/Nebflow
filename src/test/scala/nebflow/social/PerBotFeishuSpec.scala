@@ -1,7 +1,8 @@
 package nebflow.social
 
-import cats.effect.IO
+import cats.effect.{Deferred, IO}
 import cats.effect.unsafe.implicits.global
+import com.lark.oapi.scene.registration.{QRCodeInfo, RegisterAppResult, UserInfo}
 import io.circe.Json
 import io.circe.syntax.*
 import munit.FunSuite
@@ -218,5 +219,103 @@ class PerBotFeishuSpec extends FunSuite:
 
       assertEquals(sentA.toList, List("oc_chat_a" -> "hello from A"))
       assertEquals(sentB.toList, List("oc_chat_b" -> "hello from B"))
+    }
+  }
+
+  private def waitForScan(sb: FeishuScanBind, scanId: String)(pred: Json => Boolean): IO[Json] =
+    (IO.sleep(scala.concurrent.duration.DurationInt(30).millis) *> sb.status(scanId).map(_.getOrElse(Json.obj())))
+      .iterateUntil(pred)
+      .timeout(scala.concurrent.duration.DurationInt(10).seconds)
+
+  test("per-bot FeishuScanBind isolates QR scan-bind persistence per botId without cross-talk") {
+    withTempRoot { root =>
+      val botA = mkBot("bot-qr-a", "QrBotA", "bot-sess-qr-a")
+      val botB = mkBot("bot-qr-b", "QrBotB", "bot-sess-qr-b")
+      val bots = List(botA, botB)
+
+      val gateA = Deferred.unsafe[IO, Unit]
+      val gateB = Deferred.unsafe[IO, Unit]
+      val activatedBots = ArrayBuffer.empty[String]
+
+      val sbA = new FeishuScanBind(
+        root = root,
+        registerFn = opts => {
+          Option(opts.getOnQRCode).foreach(_.accept(new QRCodeInfo("https://accounts.feishu.cn/qr?user_code=AAAA-1111", 600)))
+          gateA.get.unsafeRunSync()
+          new RegisterAppResult("cli_qraaaaaaaaaaaaaaaa", "sec_qr_a", new UserInfo("ou_a", "feishu"))
+        },
+        activate = IO(activatedBots += botA.id),
+        persistFn = Some(body => IO.blocking(SocialChannels.saveForBot(root, botA.id, botA.isDefault, body, bots).map(_ => ())))
+      )
+      val sbB = new FeishuScanBind(
+        root = root,
+        registerFn = opts => {
+          Option(opts.getOnQRCode).foreach(_.accept(new QRCodeInfo("https://accounts.feishu.cn/qr?user_code=BBBB-2222", 600)))
+          gateB.get.unsafeRunSync()
+          new RegisterAppResult("cli_qrbbbbbbbbbbbbbbbb", "sec_qr_b", new UserInfo("ou_b", "feishu"))
+        },
+        activate = IO(activatedBots += botB.id),
+        persistFn = Some(body => IO.blocking(SocialChannels.saveForBot(root, botB.id, botB.isDefault, body, bots).map(_ => ())))
+      )
+
+      val program = for
+        beginA <- sbA.begin()
+        beginB <- sbB.begin()
+        scanA = beginA.hcursor.downField("scanId").as[String].getOrElse("")
+        scanB = beginB.hcursor.downField("scanId").as[String].getOrElse("")
+        qrA <- waitForScan(sbA, scanA)(_.hcursor.downField("state").as[String].toOption.contains("qr_ready"))
+        qrB <- waitForScan(sbB, scanB)(_.hcursor.downField("state").as[String].toOption.contains("qr_ready"))
+        _ = assertEquals(qrA.hcursor.downField("userCode").as[String].toOption, Some("AAAA-1111"))
+        _ = assertEquals(qrB.hcursor.downField("userCode").as[String].toOption, Some("BBBB-2222"))
+        _ <- gateA.complete(())
+        doneA <- waitForScan(sbA, scanA)(_.hcursor.downField("state").as[String].toOption.contains("done"))
+        _ = assertEquals(doneA.hcursor.downField("appId").as[String].toOption, Some("cli_qraaaaaaaaaaaaaaaa"))
+        // botB is still in qr_ready while botA is done
+        stillB <- sbB.status(scanB).map(_.getOrElse(Json.obj()))
+        _ = assertEquals(stillB.hcursor.downField("state").as[String].toOption, Some("qr_ready"))
+        _ <- gateB.complete(())
+        doneB <- waitForScan(sbB, scanB)(_.hcursor.downField("state").as[String].toOption.contains("done"))
+        _ = assertEquals(doneB.hcursor.downField("appId").as[String].toOption, Some("cli_qrbbbbbbbbbbbbbbbb"))
+      yield ()
+
+      program.unsafeRunSync()
+
+      assertEquals(activatedBots.toList, List(botA.id, botB.id))
+      assertEquals(FeishuCredentials.resolveForBot(root, botA.id, botA.isDefault).map(_.appId), Right("cli_qraaaaaaaaaaaaaaaa"))
+      assertEquals(FeishuCredentials.resolveForBot(root, botB.id, botB.isDefault).map(_.appId), Right("cli_qrbbbbbbbbbbbbbbbb"))
+    }
+  }
+
+  test("per-bot FeishuScanBind rejects duplicate appId across bots via AppIdConflict") {
+    withTempRoot { root =>
+      val botA = mkBot("bot-qr-1", "BotOne", "bot-sess-1")
+      val botB = mkBot("bot-qr-2", "BotTwo", "bot-sess-2")
+      val bots = List(botA, botB)
+
+      val sbA = new FeishuScanBind(
+        root = root,
+        registerFn = _ => new RegisterAppResult("cli_dupqr12345678901", "sec_1", new UserInfo("ou_1", "feishu")),
+        activate = IO.unit,
+        persistFn = Some(body => IO.blocking(SocialChannels.saveForBot(root, botA.id, botA.isDefault, body, bots).map(_ => ())))
+      )
+      val sbB = new FeishuScanBind(
+        root = root,
+        registerFn = _ => new RegisterAppResult("cli_dupqr12345678901", "sec_2", new UserInfo("ou_2", "feishu")),
+        activate = IO.unit,
+        persistFn = Some(body => IO.blocking(SocialChannels.saveForBot(root, botB.id, botB.isDefault, body, bots).map(_ => ())))
+      )
+
+      val program = for
+        bA <- sbA.begin()
+        sA = bA.hcursor.downField("scanId").as[String].getOrElse("")
+        doneA <- waitForScan(sbA, sA)(_.hcursor.downField("state").as[String].toOption.contains("done"))
+        _ = assertEquals(doneA.hcursor.downField("appId").as[String].toOption, Some("cli_dupqr12345678901"))
+        bB <- sbB.begin()
+        sB = bB.hcursor.downField("scanId").as[String].getOrElse("")
+        failB <- waitForScan(sbB, sB)(_.hcursor.downField("state").as[String].toOption.contains("failed"))
+        _ = assert(failB.hcursor.downField("error").as[String].getOrElse("").contains("already bound to BotOne"))
+      yield ()
+
+      program.unsafeRunSync()
     }
   }

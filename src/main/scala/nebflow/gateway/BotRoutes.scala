@@ -181,8 +181,37 @@ private[gateway] object BotRoutes:
       }
     }
 
-  def routes(ctx: RestApiCtx, store: BotStore = BotStore.default): HttpRoutes[IO] =
+  def routes(
+    ctx: RestApiCtx,
+    store: BotStore = BotStore.default,
+    feishuRegisterFn: nebflow.social.FeishuScanBind.RegisterFn = nebflow.social.FeishuScanBind.sdkRegister
+  ): HttpRoutes[IO] =
     import ctx.*
+    val botFeishuScanBinds = new java.util.concurrent.ConcurrentHashMap[String, nebflow.social.FeishuScanBind]()
+    def scanBindForBot(botId: String): nebflow.social.FeishuScanBind =
+      botFeishuScanBinds.computeIfAbsent(
+        botId,
+        _ =>
+          new nebflow.social.FeishuScanBind(
+            root = PathUtil.dataRoot,
+            registerFn = feishuRegisterFn,
+            activate = store.get(botId).flatMap {
+              case Some(freshBot) =>
+                sharedResources.bridgeManager.traverse_(m =>
+                  nebflow.social.FeishuBridgePlugin.syncBot(m, PathUtil.dataRoot, freshBot)
+                )
+              case None => IO.unit
+            },
+            persistFn = Some { saveBody =>
+              store.list.flatMap { bots =>
+                val isDef = bots.find(_.id == botId).exists(_.isDefault)
+                IO.blocking(
+                  nebflow.social.SocialChannels.saveForBot(PathUtil.dataRoot, botId, isDef, saveBody, bots).map(_ => ())
+                )
+              }
+            }
+          )
+      )
     HttpRoutes.of[IO] {
       case req @ GET -> Root / "bots" =>
         withAuth(req) {
@@ -252,9 +281,10 @@ private[gateway] object BotRoutes:
         withAuth(req) {
           store.deleteChecked(botId).flatMap {
             case Right(bot) =>
-              (sharedResources.bridgeManager.traverse_(m =>
-                nebflow.social.FeishuBridgePlugin.unregisterBot(m, bot.id)
-              ) *>
+              (Option(botFeishuScanBinds.remove(bot.id)).traverse_(_.cancelActive()) *>
+                sharedResources.bridgeManager.traverse_(m =>
+                  nebflow.social.FeishuBridgePlugin.unregisterBot(m, bot.id)
+                ) *>
                 IO.blocking(nebflow.social.SocialChannels.deleteBotChannels(PathUtil.dataRoot, bot.id)) *>
                 sessionStore.deleteSession(bot.sessionId) *>
                 sharedResources.sessionModelOverrides.update(_ - bot.sessionId) *>
@@ -535,24 +565,49 @@ private[gateway] object BotRoutes:
           }
         }
 
+      case req @ POST -> Root / "bots" / botId / "feishu" / "scan-bind" / "begin" =>
+        withAuth(req) {
+          store.get(botId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+            case Some(bot) =>
+              scanBindForBot(bot.id).begin().flatMap(Ok(_))
+          }
+        }
+
+      case req @ GET -> Root / "bots" / botId / "feishu" / "scan-bind" / "status" =>
+        withAuth(req) {
+          store.get(botId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+            case Some(bot) =>
+              val scanId = req.params.getOrElse("scanId", "").trim
+              if scanId.isEmpty then BadRequest(Json.obj("error" -> "scanId is required".asJson))
+              else
+                scanBindForBot(bot.id).status(scanId).flatMap {
+                  case Some(j) => Ok(j)
+                  case None => NotFound(Json.obj("error" -> s"Unknown scanId: $scanId".asJson))
+                }
+          }
+        }
+
       case req @ DELETE -> Root / "bots" / botId / "feishu" =>
         withAuth(req) {
           store.get(botId).flatMap {
             case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
             case Some(bot) =>
-              IO.blocking(nebflow.social.SocialChannels.unbindForBot(PathUtil.dataRoot, bot.id)).flatMap {
-                case Left(err) =>
-                  InternalServerError(Json.obj("error" -> err.toString.asJson))
-                case Right(()) =>
-                  val clearLegacy =
-                    if bot.isDefault then
-                      sharedResources.bridgeManager.traverse_(_.unregister(nebflow.social.FeishuBridgePlugin.Name))
-                    else IO.unit
-                  clearLegacy *>
-                    sharedResources.bridgeManager
-                      .traverse_(m => nebflow.social.FeishuBridgePlugin.unregisterBot(m, bot.id)) *>
-                    Ok(Json.obj("ok" -> true.asJson, "botId" -> bot.id.asJson))
-              }
+              Option(botFeishuScanBinds.remove(bot.id)).traverse_(_.cancelActive()) *>
+                IO.blocking(nebflow.social.SocialChannels.unbindForBot(PathUtil.dataRoot, bot.id)).flatMap {
+                  case Left(err) =>
+                    InternalServerError(Json.obj("error" -> err.toString.asJson))
+                  case Right(()) =>
+                    val clearLegacy =
+                      if bot.isDefault then
+                        sharedResources.bridgeManager.traverse_(_.unregister(nebflow.social.FeishuBridgePlugin.Name))
+                      else IO.unit
+                    clearLegacy *>
+                      sharedResources.bridgeManager
+                        .traverse_(m => nebflow.social.FeishuBridgePlugin.unregisterBot(m, bot.id)) *>
+                      Ok(Json.obj("ok" -> true.asJson, "botId" -> bot.id.asJson))
+                }
           }
         }
 
