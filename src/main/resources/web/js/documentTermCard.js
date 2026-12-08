@@ -33,7 +33,7 @@ document.addEventListener('canvas-tab-switched', () => closeCard(false));
 /** Preview an identified document; openDocument preserves its existing navigation. */
 export function closeDocumentTermCard() { closeCard(false); }
 
-export async function showDocumentTermCard(trigger, { path = '', title = '', remote = false, openDocument = null, term = null, onClose = null }) {
+export async function showDocumentTermCard(trigger, { path = '', title = '', remote = false, openDocument = null, term = null, project = null, onClose = null }) {
   closeCard(false);
   const card = document.createElement('section');
   card.className = 'document-term-card';
@@ -54,7 +54,20 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
   summary.textContent = '此文档暂无提要';
   metadata.textContent = '状态：—　更新：—';
   pathEl.textContent = path;
-  card.append(heading, summary, metadata, pathEl, button);
+  if (project) {
+    const header = document.createElement('div');
+    header.className = 'document-term-header';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'document-term-close';
+    closeBtn.setAttribute('aria-label', '关闭');
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', () => closeCard(true));
+    header.append(heading, closeBtn);
+    card.append(header, summary, metadata, pathEl, button);
+  } else {
+    card.append(heading, summary, metadata, pathEl, button);
+  }
   document.body.append(card);
   active = { card, trigger, onClose };
   const current = ++generation;
@@ -63,7 +76,7 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
   const y = rect.bottom + 8 + card.offsetHeight <= window.innerHeight ? rect.bottom + 8 : Math.max(8, rect.top - card.offsetHeight - 8);
   card.style.left = `${x}px`; card.style.top = `${y}px`;
   let resolvedPath = '';
-  button.addEventListener('click', () => { if (!term) { closeCard(false); openDocument(resolvedPath); } });
+  button.addEventListener('click', () => { if (!term && !project) { closeCard(false); openDocument(resolvedPath); } });
   // Place the button immediately after the trigger in keyboard order without
   // relying on body insertion order.
   card.addEventListener('keydown', e => { if (e.key === 'Tab' && e.shiftKey && document.activeElement === card.querySelector('button:not([hidden])')) { e.preventDefault(); trigger.focus(); } });
@@ -100,6 +113,44 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
     };
     update(term);
     return { update };
+  }
+  if (project) {
+    card.setAttribute('aria-label', '项目简介');
+    const name = typeof project.name === 'string' && project.name.trim() ? project.name.trim() : (title || '项目');
+    const desc = typeof project.description === 'string' ? project.description.trim() : '';
+    const workspace = typeof project.workspace === 'string' ? project.workspace.trim() : '';
+    const device = typeof project.device === 'string' && project.device.trim()
+      ? project.device.trim()
+      : (project.local ? '本机' : '—');
+    const botNames = Array.isArray(project.botNames)
+      ? project.botNames.map((n) => String(n || '').trim()).filter(Boolean)
+      : [];
+    const statusText = project.unmountedAt ? '已卸载' : '已挂载';
+
+    heading.textContent = name;
+    if (desc) {
+      summary.textContent = desc;
+      summary.classList.remove('document-term-empty');
+    } else {
+      summary.textContent = '暂无项目描述';
+      summary.classList.add('document-term-empty');
+    }
+    const metaBits = [`设备：${device}`, `状态：${statusText}`];
+    if (botNames.length > 0) {
+      metaBits.push(`归属 Bot：${botNames.join('、')}`);
+    }
+    metadata.textContent = metaBits.join('　');
+    if (workspace) {
+      pathEl.textContent = workspace;
+      pathEl.hidden = false;
+    } else {
+      pathEl.hidden = true;
+    }
+    button.hidden = true;
+    const r = trigger.getBoundingClientRect();
+    card.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - card.offsetWidth - 8))}px`;
+    card.style.top = `${r.bottom + 8 + card.offsetHeight <= window.innerHeight ? r.bottom + 8 : Math.max(8, r.top - card.offsetHeight - 8)}px`;
+    return;
   }
   if (remote) { summary.textContent = '远端文档提要不可用'; return; }
   if (!path) return;

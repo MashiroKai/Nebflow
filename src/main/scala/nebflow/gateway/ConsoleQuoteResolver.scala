@@ -4,6 +4,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import nebflow.core.msgtokens.MsgTokenRegistry
+import nebflow.core.project.ProjectDef
 import nebflow.core.scheduler.ScheduledTaskStore
 import nebflow.shared.NebflowLogger
 
@@ -98,4 +99,45 @@ object ConsoleQuoteResolver:
       }
     end if
   end structured
+  private def isAsciiAlphaNum(c: Char): Boolean =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+
+  /**
+   * Expand `@<project>` mentions into `@<project> (<workspace>)` for temporary sessions
+   * so the direct LLM receives the real absolute workspace path while the stored UI bubble
+   * keeps `@<project>` intact for term-popover inspection.
+   */
+  def expandTempProjectMentions(text: String, projects: List[ProjectDef]): String =
+    val candidates = projects
+      .filter(p => p.name.trim.nonEmpty && p.workspace.trim.nonEmpty)
+      .sortBy(p => -p.name.length)
+    if text.isEmpty || candidates.isEmpty then text
+    else
+      val sb = new StringBuilder(text.length + 64)
+      var i = 0
+      val len = text.length
+      while i < len do
+        val ch = text.charAt(i)
+        if ch == '@' && (i == 0 || !isAsciiAlphaNum(text.charAt(i - 1))) then
+          candidates.find { p =>
+            val n = p.name
+            val end = i + 1 + n.length
+            end <= len &&
+            text.regionMatches(true, i + 1, n, 0, n.length) &&
+            (end == len || Character.isWhitespace(text.charAt(end)))
+          } match
+            case Some(p) =>
+              val matched = text.substring(i + 1, i + 1 + p.name.length)
+              sb.append('@').append(matched).append(" (").append(p.workspace.trim).append(')')
+              i += 1 + p.name.length
+            case None =>
+              sb.append(ch)
+              i += 1
+        else
+          sb.append(ch)
+          i += 1
+      sb.toString
+    end if
+  end expandTempProjectMentions
+
 end ConsoleQuoteResolver

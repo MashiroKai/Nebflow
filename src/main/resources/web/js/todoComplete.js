@@ -32,6 +32,7 @@ import { todoStore } from './todoStore.js';
 import { registerProvider, rankCandidates, insertIntoComposer } from './tokenComplete.js';
 import state from './state.js';
 import { chatViews } from './chatView.js';
+import { hashTopicSealed } from './featureFlags.js';
 
 /**
  * `#<待办名>·<id>` —— 引用形态的**唯一**构造函数。
@@ -81,6 +82,7 @@ export function todoRefIdentity(todoId) {
  * @returns {boolean} 是否插入成功
  */
 export function insertTodoReference(identity) {
+  if (hashTopicSealed()) return false;
   const text = todoRefText(identity && identity.name, identity && identity.id);
   if (!text) return false;
   const input = activeComposerInput();
@@ -144,20 +146,22 @@ function loadTodos() {
     }));
 }
 
-registerProvider({
-  id: 'todo',
-  trigger: '#',
-  titleKey: 'todoComplete.title',
-  emptyKey: 'todoComplete.noMatch',
-  codeGate: true,
-  blockDigitStart: true,
-  blockHexColor: true,
-  load: () => Promise.resolve(loadTodos()),
-  rank: (items, query) => rankCandidates(items, query),
-  // 全名逐字插入（`#` 由引擎前的 insertText 提供，尾随空格由引擎补）；
-  // 形态 = todoRefText 单点（与消息流卡片的点击腿同一条构造函数）。
-  insertText: (item) => todoRefText(item.name, item.ref && item.ref.id),
-});
+if (!hashTopicSealed()) {
+  registerProvider({
+    id: 'todo',
+    trigger: '#',
+    titleKey: 'todoComplete.title',
+    emptyKey: 'todoComplete.noMatch',
+    codeGate: true,
+    blockDigitStart: true,
+    blockHexColor: true,
+    load: () => Promise.resolve(loadTodos()),
+    rank: (items, query) => rankCandidates(items, query),
+    // 全名逐字插入（`#` 由引擎前的 insertText 提供，尾随空格由引擎补）；
+    // 形态 = todoRefText 单点（与消息流卡片的点击腿同一条构造函数）。
+    insertText: (item) => todoRefText(item.name, item.ref && item.ref.id),
+  });
+}
 
 // ── 点击→待办面板 委托 ───────────────────────────────────────────────────
 // 与 mentionComplete 的点击委托同款：一个 document 级监听覆盖所有渲染出来的
@@ -167,6 +171,7 @@ registerProvider({
 // detail 可读可改）；行不在 DOM 里 ⇒ 把 detail（缺则名字）作为提示条展示 ——
 // 只呈现事实，不做"请去某某面板"的路径指引（自解释铁律 8）。
 document.addEventListener('click', (e) => {
+  if (hashTopicSealed()) return;
   const target = e.target;
   if (!(target instanceof Element)) return;
   const tag = target.closest('.todo-tag');

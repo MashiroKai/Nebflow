@@ -1684,6 +1684,22 @@ uiBridge.getBotDisplayNameForSession = (s) => {
   return (match && match.name) || s.name || '新对话';
 };
 
+uiBridge.getActiveSessionBotScope = () => {
+  const active = Array.isArray(state.sessions)
+    ? state.sessions.find((s) => s.id === state.activeSessionId)
+    : null;
+  const botMatch = getBotBySessionId(state.activeSessionId, active?.botId);
+  const kind = active?.sessionKind || (botMatch ? 'bot' : '');
+  if (kind !== 'bot') {
+    return { isResidentBot: false, botId: null, projectIds: null };
+  }
+  return {
+    isResidentBot: true,
+    botId: botMatch?.id || active?.botId || state.activeBotId || null,
+    projectIds: botMatch && Array.isArray(botMatch.projectIds) ? botMatch.projectIds : null,
+  };
+};
+
 function isMainSession(s) {
   return s && s.sessionKind !== 'bot' && s.sessionKind !== 'temp';
 }

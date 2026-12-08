@@ -253,7 +253,7 @@ import { initSocialPanel } from './socialPanel.js';
 // from the settings page entry row (#btn-open-secrets). Document-level wiring,
 // so it survives the settings re-renders that rebuild that button.
 import { initSecretsPanel } from './secretsPanel.js';
-import { friendsEnabled, voiceEnabled, voiceOrbEnabled } from './featureFlags.js';
+import { friendsEnabled, voiceEnabled, voiceOrbEnabled, hashTopicSealed } from './featureFlags.js';
 // voiceseal 批（批 #508）：全双工语音 + 同源语音气泡 封存面的 DOM 挡板
 // （hidden 挡面，零删除；flag = features.voice，默认封存）。
 import { applyVoiceSeal } from './voiceSeal.js';
@@ -431,14 +431,16 @@ onProjectsArrival(() => { enhanceMentionSpansInDom(); });
 // 首次到达时同样跑一次 DOM 补齐，让清单未到时已画成纯文本的气泡长出 chip。
 let todoRefGen = 0;
 let todoArrivalEnhanced = false;
-setTodoListProvider(() => ({ todos: todoStore.openItems(), gen: todoRefGen }));
-todoStore.subscribe(() => {
-  todoRefGen++;
-  if (!todoArrivalEnhanced && todoStore.openItems().length > 0) {
-    todoArrivalEnhanced = true;
-    enhanceMentionSpansInDom();
-  }
-});
+if (!hashTopicSealed()) {
+  setTodoListProvider(() => ({ todos: todoStore.openItems(), gen: todoRefGen }));
+  todoStore.subscribe(() => {
+    todoRefGen++;
+    if (!todoArrivalEnhanced && todoStore.openItems().length > 0) {
+      todoArrivalEnhanced = true;
+      enhanceMentionSpansInDom();
+    }
+  });
+}
 
 // ---------- 3. Register WS message handlers ----------
 

@@ -4124,13 +4124,50 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
    （js/documentTermCard.js 落位算法）⇒ 本族两面里**只有**词条弹层可以
    display:none（它的显示由模块显式置 block），文件卡不许隐藏，否则量到 0 尺寸、
    永远往下开。故共享块不写 display，各面自己留显示态。 */
-.document-term-card > strong {
+.document-term-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+}
+.document-term-card > strong,
+.document-term-header > strong {
   display: block;
   font-size: var(--cv-hint-fs-h);
   font-weight: var(--cv-hint-fw-strong);
   line-height: var(--cv-hint-lh-h);
   color: var(--cv-hint-color-strong);
   word-break: break-word;
+}
+.document-term-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-button);
+  background: transparent;
+  color: var(--cv-hint-color-dim);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .document-term-close:hover {
+    color: var(--cv-hint-color-strong);
+    background: var(--glass-control-bg);
+  }
+}
+.document-term-close:active { transform: scale(var(--btn-press-scale)); }
+.document-term-close:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .document-term-close:active { transform: none; opacity: var(--btn-press-fade); }
 }
 .document-term-summary {
   margin-top: var(--ds-space-1);
