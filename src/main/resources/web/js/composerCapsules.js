@@ -27,7 +27,7 @@
 import state from './state.js';
 import { t } from './i18n.js';
 import { onMessage, sendWs } from './ws.js';
-import { pendingAskCountForSession } from './askPending.js';
+import { pendingConfirmCountForSession } from './askPending.js';
 import { bgAgentRunningCount } from './micOrb.js';
 import { placeStandPopover } from './components/standSelect.js';
 
@@ -39,15 +39,15 @@ export const MODEL_MENU_ID = 'composer-model-menu';
 export const THINK_CHIP_ID = 'composer-think-chip';
 export const THINK_MENU_ID = 'composer-think-menu';
 
-/** 状态词（展示面）——映射表见 statusSnapshot。 */
-const STATUS_IDLE = 'idle';
-const STATUS_WORKING = 'working';
-const STATUS_WAITING = 'waiting';
-const STATUS_FROZEN_ERROR = 'frozen-error';
-const STATUS_FROZEN = 'frozen';
-const STATUS_COMPACTING = 'compacting';
-const STATUS_OFFLINE = 'offline';
-const STATUS_BGAGENTS = 'bgagents';
+/** 状态词（展示面）——映射表见 sessionStatusSnapshot / statusSnapshot。 */
+export const STATUS_IDLE = 'idle';
+export const STATUS_WORKING = 'working';
+export const STATUS_WAITING = 'waiting';
+export const STATUS_FROZEN_ERROR = 'frozen-error';
+export const STATUS_FROZEN = 'frozen';
+export const STATUS_COMPACTING = 'compacting';
+export const STATUS_OFFLINE = 'offline';
+export const STATUS_BGAGENTS = 'bgagents';
 
 /**
  * 状态 → 语音气泡（#mic-orb-wrap）状态类：**状态的色值只从这里来**。
@@ -176,20 +176,32 @@ function labelFor(ref) {
  * 无任何活动 ⇔ 'idle'（绝不因为「刚跑过」就留在工作中）。
  * @returns {{state: string, source: string, count: number}}
  */
-export function statusSnapshot() {
-  const sid = state.activeSessionId || '';
+/**
+ * 任意会话的真实运行状态快照（单源：输入条状态胶囊与消息列表共用）：
+ *   离线 > 等待确认（AskUser / 权限审批） > 错误 > 冻结中 > 整理中 > 工作中 > 后台在跑 > 空闲。
+ * @param {string} sid
+ * @param {{ activeBarEl?: HTMLElement|null }} [opts]
+ * @returns {{state: string, source: string, count: number}}
+ */
+export function sessionStatusSnapshot(sid, opts = {}) {
   if (!state.connected) return { state: STATUS_OFFLINE, source: 'state.connected=false', count: 0 };
-  if (sid && pendingAskCountForSession(sid) > 0) return { state: STATUS_WAITING, source: 'askPending:count>0', count: 0 };
+  if (sid && pendingConfirmCountForSession(sid) > 0) return { state: STATUS_WAITING, source: 'askPending:count>0', count: 0 };
   if (sid && state.errorRecovery && state.errorRecovery[sid]) return { state: STATUS_FROZEN_ERROR, source: 'state.errorRecovery', count: 0 };
-  const bar = sid ? document.getElementById('input-bar') : null;
+  const bar = opts.activeBarEl || null;
   if (sid && ((state.frozenSessions && state.frozenSessions.has(sid)) || (bar && bar.classList.contains('frozen') && !bar.classList.contains('frozen-error')))) {
     return { state: STATUS_FROZEN, source: 'state.frozenSessions', count: 0 };
   }
-  if (sid && state.compactingSessionIds.has(sid)) return { state: STATUS_COMPACTING, source: 'state.compactingSessionIds', count: 0 };
-  if (sid && state.busySessionIds.has(sid)) return { state: STATUS_WORKING, source: 'state.busySessionIds', count: 0 };
+  if (sid && state.compactingSessionIds && state.compactingSessionIds.has(sid)) return { state: STATUS_COMPACTING, source: 'state.compactingSessionIds', count: 0 };
+  if (sid && state.busySessionIds && state.busySessionIds.has(sid)) return { state: STATUS_WORKING, source: 'state.busySessionIds', count: 0 };
   const bg = sid ? bgAgentRunningCount(sid) : 0;
   if (bg > 0) return { state: STATUS_BGAGENTS, source: 'sessionBgAgents:processing', count: bg };
   return { state: STATUS_IDLE, source: 'none', count: 0 };
+}
+
+export function statusSnapshot() {
+  const sid = state.activeSessionId || '';
+  const bar = sid ? document.getElementById('input-bar') : null;
+  return sessionStatusSnapshot(sid, { activeBarEl: bar });
 }
 
 /**
@@ -199,7 +211,7 @@ export function statusSnapshot() {
  * @param {number} [count] 后台在跑条数
  * @returns {string}
  */
-function statusWord(s, count) {
+export function statusWord(s, count) {
   if (s === STATUS_OFFLINE) return t('composer.status.offline');
   if (s === STATUS_WAITING) return t('composer.status.waiting');
   if (s === STATUS_FROZEN_ERROR) return t('composer.status.error');
@@ -214,7 +226,7 @@ function statusWord(s, count) {
  * 状态色标用哪一个气泡状态类（BUBBLE_STATE_CLASS 的单点读口；未知态 ⇒ 空闲档）。
  * @param {string} s @returns {string}
  */
-function bubbleStateClass(s) {
+export function bubbleStateClass(s) {
   return BUBBLE_STATE_CLASS[s] || BUBBLE_STATE_CLASS[STATUS_IDLE];
 }
 
@@ -705,9 +717,10 @@ export function initComposerCapsules() {
     }
   });
   for (const type of ['configData', 'sessionList', 'sessionModelSet', 'sessionThinkingSet', 'modelChanged', 'usageUpdate', 'done',
-    'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'askUser', 'serverConfig',
+    'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'compactComplete', 'compactFailed',
+    'askUser', 'askUserClosed', 'askUserAnsweredRemote', 'pendingAsksSnapshot', 'askPermission', 'serverConfig',
     'frozen', 'resumed', 'error', 'errorEscalated',
-    'agentStart', 'agentDone']) {
+    'agentStart', 'agentDone', 'activeAgents']) {
     // 微任务延后到同一 WS 帧的 main.js 状态写入之后再读镜像，避免注册顺序导致的 1s 轮询延迟。
     onMessage(type, () => queueMicrotask(() => refreshAll()));
   }
@@ -715,6 +728,8 @@ export function initComposerCapsules() {
   window.addEventListener('nf:session-switched', () => refreshAll());
   window.addEventListener('nebflow-session-change', () => refreshAll());
   window.addEventListener('bot-list-changed', () => refreshAll());
+  window.addEventListener('nf:pending-asks-changed', () => renderStatus());
+  window.addEventListener('nf:session-runtime-updated', () => renderStatus());
 
   // 对账节拍（只读：同值不写 DOM）。状态/待答镜像/会话切换由多处状态变更驱动，
   // 引擎帧分散在 main.js 各处理器里 —— 这里只把镜像读出来，不另存第二份状态。

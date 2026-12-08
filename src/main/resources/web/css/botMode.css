@@ -1993,7 +1993,7 @@ body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #he
   justify-content: center;
   gap: 3px;
   flex: 0 0 auto;
-  max-width: 52px;
+  max-width: 60px;
   padding: 1px var(--ds-space-1);
   border-radius: var(--ds-radius-pill);
   background: var(--bot-status-pill-bg);
@@ -2007,25 +2007,35 @@ body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #he
   text-overflow: ellipsis;
 }
 
-.bot-conv-status.is-idle {
+.bot-conv-status.is-idle,
+.bot-conv-status.is-offline {
   color: var(--st-text-muted);
+}
+
+.bot-conv-status.is-waiting {
+  background: color-mix(in srgb, var(--orb-dot, var(--st-primary)) 14%, var(--bot-status-pill-bg));
+  border-color: color-mix(in srgb, var(--orb-dot, var(--st-primary)) 42%, transparent);
+  color: var(--st-text);
+  font-weight: 600;
+}
+
+.bot-conv-status.is-error {
+  background: color-mix(in srgb, var(--orb-dot, var(--status-error-icon)) 12%, var(--bot-status-pill-bg));
+  border-color: color-mix(in srgb, var(--orb-dot, var(--status-error-icon)) 38%, transparent);
 }
 
 .bot-status-dot {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--bot-status-dot-idle);
+  background: var(--orb-dot, var(--bot-status-dot-idle));
   flex-shrink: 0;
 }
 
-.bot-conv-status.is-working .bot-status-dot {
-  background: var(--bot-status-dot-working);
-  animation: botStatusPulse 1.6s ease-in-out infinite;
-}
-
-.bot-conv-status.is-bg-running .bot-status-dot {
-  background: var(--bot-status-dot-bg);
+.bot-conv-status.is-working .bot-status-dot,
+.bot-conv-status.is-bg-running .bot-status-dot,
+.bot-conv-status.is-compacting .bot-status-dot,
+.bot-conv-status.is-waiting .bot-status-dot {
   animation: botStatusPulse 1.6s ease-in-out infinite;
 }
 
@@ -2038,6 +2048,15 @@ body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #he
 @keyframes botStatusPulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.42; transform: scale(0.82); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bot-conv-status.is-working .bot-status-dot,
+  .bot-conv-status.is-bg-running .bot-status-dot,
+  .bot-conv-status.is-compacting .bot-status-dot,
+  .bot-conv-status.is-waiting .bot-status-dot {
+    animation: none;
+  }
 }
 
 /* ── Per-Bot Feishu Binding (Desktop-only, QR-driven minimal design) ─────── */

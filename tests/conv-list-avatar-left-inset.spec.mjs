@@ -187,8 +187,8 @@ async function measureAndAssert(page, label) {
     `maxDiff=${avMaxDiff} centers=${JSON.stringify(avCenters)}`);
 
   const chipRows = data.rows.filter((r) => r.chipCenterX !== null);
-  ok(`${label}: all 3 status labels rendered (工作中/后台中/空闲)`,
-    ['工作中', '后台中', '空闲'].every((lbl) => chipRows.some((r) => r.chipText === lbl)),
+  ok(`${label}: all 3 status labels rendered (工作中/后台1个/空闲)`,
+    ['工作中', '后台1个', '空闲'].every((lbl) => chipRows.some((r) => r.chipText === lbl)),
     `labels=${chipRows.map((r) => r.chipText).join(',')}`);
 
   for (const r of chipRows) {

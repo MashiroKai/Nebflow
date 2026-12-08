@@ -976,6 +976,24 @@ onMessage('sessionBusyStates', (msg) => {
   for (const [sid, busy] of Object.entries(states)) {
     applyAuthoritativeSessionBusy(sid, busy === true);
   }
+  if (msg.frozen && typeof msg.frozen === 'object') {
+    for (const [sid, isFrozen] of Object.entries(msg.frozen)) {
+      if (isFrozen === true) state.frozenSessions.add(sid);
+      else state.frozenSessions.delete(sid);
+    }
+    applyLocalFreeze();
+  }
+  if (msg.errors && typeof msg.errors === 'object') {
+    state.errorRecovery ||= {};
+    for (const [sid, isErr] of Object.entries(msg.errors)) {
+      if (isErr === true) {
+        if (!state.errorRecovery[sid]) state.errorRecovery[sid] = { sessionId: sid };
+      } else if (state.errorRecovery[sid]) {
+        delete state.errorRecovery[sid];
+      }
+    }
+  }
+  window.dispatchEvent(new CustomEvent('nf:session-runtime-updated'));
 });
 
 // Helper: clear busy for a specific session, then drain any queued messages.
@@ -2462,6 +2480,18 @@ onMessage('sessionList', (msg, view) => {
   // established, applyLocalFreeze no-oped on it. Now that the active session is
   // set, re-evaluate so a freeze window active at boot still disables the input.
   applyLocalFreeze();
+  // Cold-start / reconnect sync for non-active bot & temp sessions so message list
+  // reflects live busy/frozen/error status immediately without opening each session.
+  const listBusyIds = [...new Set([
+    activeId,
+    ...state.busySessionIds,
+    ...allSessions
+      .filter(s => s && (s.sessionKind === 'bot' || s.sessionKind === 'temp' || String(s.id || '').startsWith('bot-sess-')))
+      .map(s => s.id),
+  ].filter(Boolean))];
+  if (listBusyIds.length && state.connected) {
+    sendWs({ type: 'getSessionBusy', sessionIds: listBusyIds });
+  }
 });
 
 function fetchPrimaryHistory(view, sid, opts = {}) {
@@ -6220,8 +6250,9 @@ onMessage('activeAgents', (msg) => {
   // forever — the agent panel shows "running" even though the agent finished.
   // The active primary session is exempt (its busy state is managed by the
   // streaming pipeline: setBusy on textDelta, clearBusy on done/error).
+  const rootSessionIds = new Set((state.sessions || []).map(s => s && s.id).filter(Boolean));
   for (const sid of [...state.busySessionIds]) {
-    if (sid !== state.activeSessionId && !activeRootSessions.has(sid)) {
+    if (sid !== state.activeSessionId && !rootSessionIds.has(sid) && !activeRootSessions.has(sid)) {
       clearBusy(sid);
       // queue-idle-flush：对账器清的也是**真实** busy→idle 迁移（后端快照证实该
       // 会话无活跃 agent）⇒ 与终态帧族同律触发队列 drain；会话若确在跑 turn，
