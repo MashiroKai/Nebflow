@@ -149,8 +149,10 @@ private[project] trait NodeLoopRunner:
       // 无在册分发器兜底 rootSessionId（depth 1 降级，回执声明项）。worker/verify
       // 共用本码点（spawnLoopSession 唯一注册处），零签名零调用点改动。
       dispatcherSid <- dispatcherSlot.get
-      _ <- resources.agentRegistry.update(
-        _ + (sessionId -> AgentRecord(
+      _ <- resources.agentRegistry.update { reg =>
+        val parentSid = dispatcherSid.getOrElse(rootSessionId)
+        val inheritedBotId = AgentRecord.resolveBotIdFromRegistry(sessionId, parentSid, rootSessionId, reg)
+        reg + (sessionId -> AgentRecord(
           sessionId,
           ref,
           AgentKind.Flow,
@@ -158,14 +160,15 @@ private[project] trait NodeLoopRunner:
           // 属主边（面板代际层级批 2026-11-06）：parent = 在册分发器，兜底 =
           // 挂载 root（与 NodeStarter.startNode 同口径——单一真相 =
           // AgentRecord.parentSessionId 注册写入）。
-          parentSessionId = dispatcherSid.getOrElse(rootSessionId),
+          parentSessionId = parentSid,
           startedAt = System.currentTimeMillis(),
           lastActivityMs = System.currentTimeMillis(),
           supervisorRef = Some(bridgeRef),
           project = Some(projectName), // 恢复路径项目徽标（与节点/分发器同标准）
-          displayName = Some(sessionName)
+          displayName = Some(sessionName),
+          ownerBotId = inheritedBotId
         ))
-      )
+      }
     yield LoopSession(sessionId, ref, bridgeRef, round)
 
   /**

@@ -1715,6 +1715,14 @@ You will be notified when it completes via a system message. Do NOT duplicate th
               "-"
             )}${if allocated.names.nonEmpty then s", plugins=${allocated.names.mkString(",")}" else ""})"
         )
+        regNow <- resources.agentRegistry.get
+        ownerBotIdOpt <- BotIdentityResolver.resolveBotIdForHierarchy(
+          sessionId = subagentId,
+          parentSessionId = parentSessionId.getOrElse(""),
+          rootSessionId = resolvedRoot,
+          registry = regNow,
+          sessionStore = resources.sessionStore
+        )
         _ <- NodeRunner.registerAgent(
           resources,
           id = subagentId,
@@ -1725,7 +1733,8 @@ You will be notified when it completes via a system message. Do NOT duplicate th
           startedAt = System.currentTimeMillis(),
           lastActivityMs = System.currentTimeMillis(),
           supervisorRef = Some(adapterRef),
-          parentSessionId = parentSessionId.getOrElse("")
+          parentSessionId = parentSessionId.getOrElse(""),
+          ownerBotId = ownerBotIdOpt
         )
         _ <- IO
           .blocking {

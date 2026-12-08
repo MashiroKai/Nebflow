@@ -258,8 +258,80 @@ case class AgentRecord(
    * 同数取字典序最小 —— 确定性投影，与 [[loopStrikeCount]] 同点写入）。
    * 空串 = 无跨轮命中记录。**只读不回流判据**（同 [[loopStrikeCount]]）。
    */
-  lastLoopFp: String = ""
+  lastLoopFp: String = "",
+  /**
+   * 归属 Bot ID（如 `bot-default` / `bot-xxxxxxxx`）：创建子代理/Delegate/Flow 节点时
+   * 显式继承自父级或根会话，避免子级误回退为默认主控 Bot（Spider）。
+   */
+  ownerBotId: Option[String] = None
 )
+
+object AgentRecord:
+  private def cleanSid(sid: String): String =
+    sid.trim.stripPrefix("team-")
+
+  /**
+   * 沿 `parentSessionId` 父链向上追溯 `AgentRecord.ownerBotId`（带环保护），
+   * 最后兜底检查 `rootSessionId` 在注册表中的记录。
+   */
+  def resolveBotIdFromRegistry(
+    sessionId: String,
+    parentSessionId: String,
+    rootSessionId: String,
+    registry: Map[String, AgentRecord]
+  ): Option[String] =
+    @annotation.tailrec
+    def walk(cur: String, visited: Set[String]): Option[String] =
+      val clean = cleanSid(cur)
+      if clean.isEmpty || visited.contains(clean) then None
+      else
+        registry.get(clean) match
+          case Some(rec) =>
+            rec.ownerBotId.map(_.trim).filter(_.nonEmpty) match
+              case some @ Some(_) => some
+              case None => walk(rec.parentSessionId, visited + clean)
+          case None => None
+
+    val selfClean = cleanSid(sessionId)
+    registry
+      .get(selfClean)
+      .flatMap(_.ownerBotId.map(_.trim).filter(_.nonEmpty))
+      .orElse(walk(parentSessionId, if selfClean.nonEmpty then Set(selfClean) else Set.empty))
+      .orElse {
+        val rootClean = cleanSid(rootSessionId)
+        if rootClean.nonEmpty && rootClean != selfClean then walk(rootClean, Set(selfClean))
+        else None
+      }
+
+  /**
+   * 收集当前节点沿 `parentSessionId` 到 `rootSessionId` 的有序祖先链（带环保护、去重）。
+   */
+  def collectAncestorSessionIds(
+    sessionId: String,
+    parentSessionId: String,
+    rootSessionId: String,
+    registry: Map[String, AgentRecord]
+  ): List[String] =
+    @annotation.tailrec
+    def walk(cur: String, visited: Set[String], acc: List[String]): (List[String], Set[String]) =
+      val clean = cleanSid(cur)
+      if clean.isEmpty || visited.contains(clean) then (acc, visited)
+      else
+        val nextVisited = visited + clean
+        val nextAcc = clean :: acc
+        registry.get(clean) match
+          case Some(rec) => walk(rec.parentSessionId, nextVisited, nextAcc)
+          case None => (nextAcc, nextVisited)
+
+    val selfClean = cleanSid(sessionId)
+    val (initAcc, initVisited) =
+      if selfClean.nonEmpty then (List(selfClean), Set(selfClean)) else (Nil, Set.empty[String])
+    val (withParents, visitedAfterParents) = walk(parentSessionId, initVisited, initAcc)
+    val rootClean = cleanSid(rootSessionId)
+    val finalReversed =
+      if rootClean.nonEmpty && !visitedAfterParents.contains(rootClean) then rootClean :: withParents
+      else withParents
+    finalReversed.reverse
 
 enum AgentStatus:
   case Idle

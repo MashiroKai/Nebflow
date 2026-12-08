@@ -1157,8 +1157,10 @@ private[project] trait NodeStarter:
       // + TTL + 停 agent + running 清理）= NodeCancel 同语义，不会像 raw Stop
       // 那样把 engine fiber 永远挂在 resultDeferred 上。
       // startedAt/lastActivityMs=now：list 的 up/idle 列 + watcher 从出生可见。
-      _ <- resources.agentRegistry.update(
-        _ + (
+      _ <- resources.agentRegistry.update { reg =>
+        val parentSid = dispatcherSid.getOrElse(rootSessionId)
+        val inheritedBotId = AgentRecord.resolveBotIdFromRegistry(sessionId, parentSid, rootSessionId, reg)
+        reg + (
           sessionId -> AgentRecord(
             sessionId,
             ref,
@@ -1167,16 +1169,17 @@ private[project] trait NodeStarter:
             // 属主边（面板代际层级批 2026-11-06）：node 行 parent = 在册分发器，
             // 兜底 = 挂载 root（见上方 dispatcherSid 读点注释——单一真相 =
             // AgentRecord.parentSessionId，前端禁从 sessionRef/flow map 二推）。
-            parentSessionId = dispatcherSid.getOrElse(rootSessionId),
+            parentSessionId = parentSid,
             startedAt = System.currentTimeMillis(),
             lastActivityMs = System.currentTimeMillis(),
             supervisorRef = Some(bridgeRef),
             // 恢复路径项目徽标（activeAgents 快照 → activeAgentEntryJson）。
             project = Some(projectName),
-            displayName = Some(nodeName)
+            displayName = Some(nodeName),
+            ownerBotId = inheritedBotId
           )
         )
-      )
+      }
       _ <- (ref ! AgentCommand.UserInput(
         text = deliveredInput,
         replyTo = Some(bridgeRef),

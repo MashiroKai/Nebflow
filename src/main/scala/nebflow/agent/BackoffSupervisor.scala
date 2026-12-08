@@ -1872,13 +1872,16 @@ object BackoffSupervisor:
                 newChild <- childSpawnFn(ctx.system, handoff.transcript)
                 _ <- ctx.watch(newChild)
                 _ <- resources.agentRegistry.update { registry =>
+                  val inheritedBotId =
+                    AgentRecord.resolveBotIdFromRegistry(subagentId, parentSessionId, parentSessionId, registry)
                   val fallback = AgentRecord(
                     sessionId = subagentId,
                     ref = newChild,
                     kind = AgentKind.Delegate,
                     rootSessionId = parentSessionId,
                     supervisorRef = Some(ctx.self),
-                    parentSessionId = parentSessionId
+                    parentSessionId = parentSessionId,
+                    ownerBotId = inheritedBotId
                   )
                   val refreshed = oldRecord
                     .getOrElse(fallback)

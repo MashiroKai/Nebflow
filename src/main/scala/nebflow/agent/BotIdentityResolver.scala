@@ -218,3 +218,60 @@ object BotIdentityResolver:
                 }
             }
         }
+
+  def resolveBotIdFromRegistry(
+    sessionId: String,
+    parentSessionId: String,
+    rootSessionId: String,
+    registry: Map[String, nebflow.actor.AgentRecord]
+  ): Option[String] =
+    nebflow.actor.AgentRecord.resolveBotIdFromRegistry(sessionId, parentSessionId, rootSessionId, registry)
+
+  def collectAncestorSessionIds(
+    sessionId: String,
+    parentSessionId: String,
+    rootSessionId: String,
+    registry: Map[String, nebflow.actor.AgentRecord]
+  ): List[String] =
+    nebflow.actor.AgentRecord.collectAncestorSessionIds(sessionId, parentSessionId, rootSessionId, registry)
+
+  /**
+   * 解析智能体归属 Bot ID：先查注册表祖先链的 `ownerBotId`，
+   * 未命中时沿祖先链依次查 `SessionStore.getSessionMeta(sid).botId` 与 `BotStore.findBySessionId(sid)`。
+   * 绝不盲目回退为默认主控 Bot（Spider）。
+   */
+  def resolveBotIdForHierarchy(
+    sessionId: String,
+    parentSessionId: String,
+    rootSessionId: String,
+    registry: Map[String, nebflow.actor.AgentRecord],
+    sessionStore: SessionStore,
+    botStore: BotStore = BotStore.default,
+    preloadedBots: Option[List[BotRecord]] = None
+  ): IO[Option[String]] =
+    resolveBotIdFromRegistry(sessionId, parentSessionId, rootSessionId, registry) match
+      case some @ Some(_) => IO.pure(some)
+      case None =>
+        val candidates = collectAncestorSessionIds(sessionId, parentSessionId, rootSessionId, registry)
+        if candidates.isEmpty then IO.pure(None)
+        else
+          val botsIO = preloadedBots match
+            case Some(b) => IO.pure(b)
+            case None => botStore.list.handleErrorWith(_ => IO.pure(Nil))
+          botsIO.flatMap { bots =>
+            def checkCandidate(remaining: List[String]): IO[Option[String]] =
+              remaining match
+                case Nil => IO.pure(None)
+                case sid :: tail =>
+                  sessionStore
+                    .getSessionMeta(sid)
+                    .handleErrorWith(_ => IO.pure(None))
+                    .flatMap { metaOpt =>
+                      val fromMeta = metaOpt.flatMap(_.botId).map(_.trim).filter(_.nonEmpty)
+                      val resolved = fromMeta.orElse(bots.find(_.sessionId == sid).map(_.id))
+                      resolved match
+                        case some @ Some(_) => IO.pure(some)
+                        case None => checkCandidate(tail)
+                    }
+            checkCandidate(candidates)
+          }
