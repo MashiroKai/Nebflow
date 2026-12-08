@@ -288,7 +288,25 @@ object ChangeQueueModels:
     sourceSha: String,
     allowedActions: List[String],
     retryable: Boolean,
-    enqueued: Boolean
+    enqueued: Boolean,
+    worktreeId: String = "",
+    taskId: String = "",
+    specId: String = "",
+    title: String = "",
+    baseSha: Option[String] = None,
+    candidateSha: Option[String] = None,
+    newFailures: List[String] = Nil,
+    existingFailures: List[String] = Nil,
+    conflictFiles: List[String] = Nil,
+    roundNumber: Option[Long] = None,
+    policyVersion: Option[Int] = None,
+    gateMode: Option[String] = None,
+    receiptId: Option[String] = None,
+    auditId: String = "",
+    constraints: List[ConstraintAssertion] = Nil,
+    worktreePath: Option[String] = None,
+    cleanupStatus: Option[String] = None,
+    disabledActions: Map[String, String] = Map.empty
   )
 
   object ChangeStatusResponse:

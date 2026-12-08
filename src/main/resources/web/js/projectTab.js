@@ -1343,6 +1343,22 @@ function bindProjectCard(card) {
   // PANEL_HIDE_WORKSPACE_SECTIONS（改 false 即回，组件与端点一行未删）。
   if (!panelWorkspaceSectionsHidden()) mountProjectWorkspaces(card, card.dataset.project);
   mountBranchMerge(card, card.dataset.project);
+  import('./changeQueuePanel.js')
+    .then(({ mountChangeQueueSummary, openChangeQueuePanel }) => {
+      const name = card.dataset.project || '';
+      const pane = /** @type {HTMLElement | null} */ (card.closest('.canvas-tab-pane'));
+      if (!name || !pane) return;
+      mountChangeQueueSummary(card, name, (cqOpts) => {
+        openChangeQueuePanel(pane, name, {
+          ...cqOpts,
+          onBack: () => {
+            pane.dataset.projectsView = 'list';
+            renderProjectsInto(ensureScroll(pane));
+          },
+        });
+      });
+    })
+    .catch(() => {});
   card.querySelector('[data-open-agent]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     openAgentFile(e.currentTarget?.getAttribute('data-open-agent') || '');
