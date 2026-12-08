@@ -1232,27 +1232,24 @@ class WebSocketRoutes(
                   id => IO(nebflow.core.browser.BrowserSessions.takeoverRegistry.finish(id)).void,
                   id => AskHostLedger.recordTakeoverStreamFailure(id),
                   (id, session) =>
-                    if id.startsWith("user-") then
-                      IO(nebflow.core.browser.BrowserSessions.takeoverRegistry.finish(id)).void
-                    else
-                      // BU P2 支3（2026-12-02）：认领后的迟答一律走 outbox 排空单点——认领行
-                      // 内嵌 decision 载荷（认领＝入箱原子写），排空三判在 drain（已投递幂等
-                      // 结箱/未投递投递成功才结箱/Left 留箱由启动扫重投）。直接调
-                      // deliverLateReply 的旧路废弃（认领后投递前崩溃丢通知＋与 root 常规
-                      // 迟答并发双投两处声明局限由 outbox 化闭环）。
-                      AskHostLedger
-                        .finishTakeover(id, session, nebflow.core.browser.BrowserSessions.takeoverRegistry)
-                        .flatMap { result =>
-                          if result == AskHostLedger.TakeoverFinish.LateClaimed then
-                            AskHostReplyTool
-                              .drainOutboxedTakeoverReply(
-                                sharedResources,
-                                ToolContext(projectRoot = os.pwd.toString, sharedResources = Some(sharedResources)),
-                                id
-                              )
-                              .void
-                          else IO.unit
-                        },
+                    // BU P2 支3（2026-12-02）：认领后的迟答一律走 outbox 排空单点——认领行
+                    // 内嵌 decision 载荷（认领＝入箱原子写），排空三判在 drain（已投递幂等
+                    // 结箱/未投递投递成功才结箱/Left 留箱由启动扫重投）。直接调
+                    // deliverLateReply 的旧路废弃（认领后投递前崩溃丢通知＋与 root 常规
+                    // 迟答并发双投两处声明局限由 outbox 化闭环）。
+                    AskHostLedger
+                      .finishTakeover(id, session, nebflow.core.browser.BrowserSessions.takeoverRegistry)
+                      .flatMap { result =>
+                        if result == AskHostLedger.TakeoverFinish.LateClaimed then
+                          AskHostReplyTool
+                            .drainOutboxedTakeoverReply(
+                              sharedResources,
+                              ToolContext(projectRoot = os.pwd.toString, sharedResources = Some(sharedResources)),
+                              id
+                            )
+                            .void
+                        else IO.unit
+                      },
                   send,
                   5.seconds,
                   (msg, error) => logger.warn(s"$msg: ${error.getMessage}")
@@ -1273,25 +1270,18 @@ class WebSocketRoutes(
                                   case None => send(Json.obj("type" -> "status".asJson, "error" -> "接管票无效或已过期".asJson))
                                   case Some(b) =>
                                     val admitAndTimedOutIO: IO[Either[String, Boolean]] =
-                                      if b.userInitiated then
-                                        IO.blocking(
-                                          nebflow.core.browser.BrowserSessions.takeoverRegistry
-                                            .begin(b.session, b.agent, b.request)
-                                            .map(_ => false)
-                                        )
-                                      else
-                                        AskHostLedger.requestState(b.request).flatMap {
-                                          case None => IO.pure(Left("请求不存在"))
-                                          case Some(snapshot) =>
-                                            AskHostLedger
-                                              .admitTakeoverCurrent(
-                                                b.request,
-                                                snapshot.pending.rootSession,
-                                                b.session,
-                                                nebflow.core.browser.BrowserSessions.takeoverRegistry
-                                              )
-                                              .map(_.map(_ => snapshot.terminal.isDefined))
-                                        }
+                                      AskHostLedger.requestState(b.request).flatMap {
+                                        case None => IO.pure(Left("请求不存在"))
+                                        case Some(snapshot) =>
+                                          AskHostLedger
+                                            .admitTakeoverCurrent(
+                                              b.request,
+                                              snapshot.pending.rootSession,
+                                              b.session,
+                                              nebflow.core.browser.BrowserSessions.takeoverRegistry
+                                            )
+                                            .map(_.map(_ => snapshot.terminal.isDefined))
+                                      }
                                     admitAndTimedOutIO.flatMap {
                                       case Left(error) =>
                                         send(Json.obj("type" -> "status".asJson, "error" -> error.asJson))
@@ -2040,7 +2030,7 @@ class WebSocketRoutes(
                                                 redactedUrl = Some(nebflow.core.browser.BrowserPolicy.redactUrl(t.url)),
                                                 pendingAskHostId = pending,
                                                 canObserve = true,
-                                                canTakeover = true
+                                                canTakeover = pending.isDefined
                                               )
                                             }
                                           }
@@ -2063,108 +2053,6 @@ class WebSocketRoutes(
                                         )
                                       }.flatMap(perConnJsonSend)
                                   }
-                                else if parsedJson(text).hcursor
-                                    .get[String]("type")
-                                    .toOption
-                                    .contains("requestLiveTakeover")
-                                then
-                                  val origin =
-                                    req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
-                                  val host = req.headers.headers
-                                    .find(_.name.toString.equalsIgnoreCase("Host"))
-                                    .map(_.value)
-                                    .getOrElse("")
-                                  val reqCursor = parsedJson(text).hcursor
-                                  val kind = reqCursor.get[String]("kind").toOption.getOrElse("bu")
-                                  val agentSessionId = reqCursor.get[String]("agentSessionId").toOption.getOrElse("")
-                                  val reqSession =
-                                    reqCursor.get[String]("session").toOption.map(_.trim).filter(_.nonEmpty)
-                                  val reqTabId =
-                                    reqCursor.get[String]("tabId").toOption.map(_.trim).filter(_.nonEmpty)
-                                  if kind != "bu" then
-                                    perConnJsonSend(
-                                      Json.obj(
-                                        "type" -> "browserTakeoverTicketResult".asJson,
-                                        "agentSessionId" -> agentSessionId.asJson,
-                                        "error" -> "当前目标不支持实时接管".asJson
-                                      )
-                                    )
-                                  else
-                                    OwnerIdentity.localAnchor.flatMap { anchor =>
-                                      val ownerOk = BrowserTakeoverAuth
-                                        .allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
-                                      val originOk =
-                                        BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
-                                      val sessionsOwned =
-                                        if ownerOk && originOk then
-                                          try nebflow.core.browser.BrowserSessions.watchableSessionsOf(agentSessionId)
-                                          catch case _: Exception => Nil
-                                        else Nil
-                                      val targetSessionOpt = reqSession match
-                                        case Some(rs) => sessionsOwned.find(_ == rs)
-                                        case None => sessionsOwned.headOption
-                                      targetSessionOpt match
-                                        case None =>
-                                          perConnJsonSend(
-                                            Json.obj(
-                                              "type" -> "browserTakeoverTicketResult".asJson,
-                                              "agentSessionId" -> agentSessionId.asJson,
-                                              "error" -> "接管请求未授权或目标不存在".asJson
-                                            )
-                                          )
-                                        case Some(targetSession) =>
-                                          val existingAskHost =
-                                            nebflow.core.tools.AskHostLedger.pendingTakeoverId(targetSession, reqTabId)
-                                          existingAskHost match
-                                            case Some(existingReqId) =>
-                                              val ticket = browserTakeoverTickets.issue(
-                                                existingReqId,
-                                                agentSessionId,
-                                                targetSession,
-                                                reqTabId,
-                                                userInitiated = false
-                                              )
-                                              perConnJsonSend(
-                                                Json.obj(
-                                                  "type" -> "browserTakeoverTicketResult".asJson,
-                                                  "correlationId" -> existingReqId.asJson,
-                                                  "ticket" -> ticket.asJson,
-                                                  "session" -> targetSession.asJson,
-                                                  "tabId" -> reqTabId.asJson,
-                                                  "agentSessionId" -> agentSessionId.asJson,
-                                                  "boundExistingAskHost" -> true.asJson
-                                                )
-                                              )
-                                            case None =>
-                                              if nebflow.core.browser.BrowserSessions.takeoverRegistry.isTakingOver(targetSession) then
-                                                perConnJsonSend(
-                                                  Json.obj(
-                                                    "type" -> "browserTakeoverTicketResult".asJson,
-                                                    "agentSessionId" -> agentSessionId.asJson,
-                                                    "error" -> "目标已有其他人工控制租约".asJson
-                                                  )
-                                                )
-                                              else
-                                                val userReqId = s"user-${java.util.UUID.randomUUID()}"
-                                                val ticket = browserTakeoverTickets.issue(
-                                                  userReqId,
-                                                  agentSessionId,
-                                                  targetSession,
-                                                  reqTabId,
-                                                  userInitiated = true
-                                                )
-                                                perConnJsonSend(
-                                                  Json.obj(
-                                                    "type" -> "browserTakeoverTicketResult".asJson,
-                                                    "correlationId" -> userReqId.asJson,
-                                                    "ticket" -> ticket.asJson,
-                                                    "session" -> targetSession.asJson,
-                                                    "tabId" -> reqTabId.asJson,
-                                                    "agentSessionId" -> agentSessionId.asJson,
-                                                    "userInitiated" -> true.asJson
-                                                  )
-                                                )
-                                    }
                                 else handleMessage(text, perConnJsonSend, watchSession, sessionIdentity, Some(cred))
                               handled.handleErrorWith { e =>
                                 logger.error(s"WebSocket message handler error: ${e.getMessage}", e)

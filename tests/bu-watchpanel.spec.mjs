@@ -157,13 +157,13 @@ test('P3 (A3) 点钮索票 → 建签激活；再点幂等聚焦（签数不变�
   const tickets = mainFrames.filter((m) => m.type === 'browserWatchTicket');
   expect(tickets.length).toBeGreaterThanOrEqual(1);
   expect(tickets.at(-1).agentSessionId).toBe(AGENT_LIVE);
-  // 建签：canvas 出 browser-watch 签 + 围观 viewer 面。
-  await expect(page.locator('.canvas-tab', { hasText: '浏览器围观 · BU-agent' })).toHaveCount(1);
+  // 建签：canvas 出 browser-watch 签 + 只读观察 viewer 面。
+  await expect(page.locator('.canvas-tab', { hasText: '只读观察 · BU-agent' })).toHaveCount(1);
   await expect(page.locator('.takeover-viewer')).toHaveCount(1);
   // 再点（幂等聚焦）：签数不变。
   await page.locator(`[data-bg-watch="${AGENT_LIVE}"]`).click();
   await page.waitForTimeout(300);
-  await expect(page.locator('.canvas-tab', { hasText: '浏览器围观 · BU-agent' })).toHaveCount(1);
+  await expect(page.locator('.canvas-tab', { hasText: '只读观察 · BU-agent' })).toHaveCount(1);
 });
 
 test('P4 (A8) takingOver：状态点 + 逐字 tooltip', async ({ page }) => {
@@ -175,7 +175,7 @@ test('P4 (A8) takingOver：状态点 + 逐字 tooltip', async ({ page }) => {
   await expect(taking).toBeEnabled();
   await expect(taking.locator('.bg-watch-dot')).toHaveCount(1);
   expect(await taking.getAttribute('title')).toBe(await i18nValue(page, 'subagents.watchTipTakingOver'));
-  expect(await i18nValue(page, 'subagents.watchTipTakingOver')).toBe('接管中——围观画面照常可开');
+  expect(await i18nValue(page, 'subagents.watchTipTakingOver')).toBe('接管中——只读观察照常可开');
 });
 
 test('P5 (A9) 接管开始翻转：非激活围观签落 .nf-unread，激活签不旁落', async ({ page }) => {

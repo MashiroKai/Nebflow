@@ -115,7 +115,7 @@ final class LiveSessionRegistry(
       slot.redactedUrl = redactedUrl
       slot.pendingAskHostId = pendingAskHostId
       slot.canObserve = canObserve
-      slot.canTakeover = canTakeover
+      slot.canTakeover = canTakeover && pendingAskHostId.isDefined
       slot.unsupportedReason = unsupportedReason
       TargetIdentity(owner, taskSessionId, kind, deviceId, targetKey, slot.generation)
     }
@@ -250,7 +250,7 @@ final class LiveSessionRegistry(
       }
     }
 
-  /** Request takeover (AskHost or UserInitiated). Deduplicates against existing AskHost request (R4/R5). */
+  /** Request takeover (AskHost-only). Rejects unrequested or mismatched takeover attempts (R4/R5). */
   def requestTakeover(
     owner: String,
     kind: LiveKind,
@@ -272,6 +272,8 @@ final class LiveSessionRegistry(
             Left(TakeoverRejectReason.Unauthorized)
           else if slot.generation != generation then
             Left(TakeoverRejectReason.GenerationMismatch)
+          else if origin != TakeoverOrigin.AskHost || !slot.pendingAskHostId.contains(requestId) then
+            Left(TakeoverRejectReason.Unauthorized)
           else if !slot.canTakeover then
             Left(TakeoverRejectReason.Unsupported)
           else if slot.connection == ConnectionState.Disconnected then
@@ -279,11 +281,9 @@ final class LiveSessionRegistry(
           else if slot.inFlightWrites > 0 then
             Left(TakeoverRejectReason.InFlightAgentWrite)
           else
-            val (effectiveOrigin, effectiveReqId, boundExisting) =
-              if origin == TakeoverOrigin.UserInitiated && slot.pendingAskHostId.nonEmpty then
-                (TakeoverOrigin.AskHost, slot.pendingAskHostId.get, true)
-              else
-                (origin, requestId, false)
+            val effectiveOrigin = TakeoverOrigin.AskHost
+            val effectiveReqId = requestId
+            val boundExisting = true
 
             slot.activeLease match
               case Some(existing) if existing.requestId == effectiveReqId && slot.controller == ControllerState.Human =>

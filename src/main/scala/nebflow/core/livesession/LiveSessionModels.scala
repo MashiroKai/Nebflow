@@ -21,7 +21,6 @@ enum ConnectionState(val wire: String):
 
 enum TakeoverOrigin(val wire: String):
   case AskHost extends TakeoverOrigin("ask_host")
-  case UserInitiated extends TakeoverOrigin("user_initiated")
 
 final case class TargetIdentity(
   owner: String,

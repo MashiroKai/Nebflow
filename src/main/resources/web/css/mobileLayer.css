@@ -5591,44 +5591,19 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-zoom-bar 
   display: none;
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-find-toggle,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-zoom,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-select,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-pan,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-keyboard,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-finish {
-  /* 底锚 = dock 之上的那把尺（--mf-row-bottom，几何单源见 .mf-canvas-page 块）：
-     写死 --ds-space-4（16）的旧档落在**视口底**、被 dock 胶囊整片盖住 ⇒ 不可见不可点
-     （作者报障 2026-11-18）。 */
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-find-toggle {
+  /* 底锚 = dock 之上的那把尺（--mf-row-bottom，几何单源见 .mf-canvas-page 块） */
   bottom: var(--mf-row-bottom);
   width: var(--mtap-lg);
   height: var(--mtap-lg);
 }
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-zoom {
-  left: var(--ds-space-4);
-}
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .canvas-ref-select.takeover-select {
-  left: calc(var(--ds-space-4) + var(--mtap-lg) + var(--ds-space-2));
-}
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-watch-bridge {
-  left: auto;
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .live-viewer-pills {
+  bottom: var(--mf-row-bottom);
   right: var(--ds-space-4);
-}
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-pan {
   left: auto;
-  right: calc(var(--ds-space-4) + 2 * (var(--mtap-lg) + var(--ds-space-2)));
-}
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-keyboard {
-  left: auto;
-  right: calc(var(--ds-space-4) + var(--mtap-lg) + var(--ds-space-2));
-}
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-finish {
-  left: auto;
-  right: var(--ds-space-4);
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-text-input:not([hidden]) {
-  bottom: calc(var(--mf-row-bottom) + var(--mtap-lg) + var(--ds-space-2));
+  bottom: calc(var(--mf-row-bottom) + var(--fab-size, 40px) + var(--ds-space-2));
 }
 body.mobile-layer:has(.mf-cv-host > .canvas-tab-pane[data-type="browser-takeover"].active) .mf-dots {
   left: calc(var(--ds-space-4) + 2 * var(--mtap-lg) + 2 * var(--ds-space-2));

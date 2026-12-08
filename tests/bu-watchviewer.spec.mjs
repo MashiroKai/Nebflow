@@ -21,9 +21,11 @@
 // Run: npx playwright test tests/bu-watchviewer.spec.mjs --workers=1
 
 import { test, expect } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdirSync } from 'node:fs';
 import { join, dirname, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const EVIDENCE_DIR = 'D:/stand/stand/.stand/tmp/canvas-cu-bu-live-session-20261208/evidence';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'main', 'resources', 'web');
 const MIME = {
@@ -38,15 +40,20 @@ const TICKET = 'wtk-e2e-1';
 
 let mainFrames = [];
 let watchFrames = [];
+let takeoverFrames = [];
+let takeoverSockets = [];
 
-async function bootApp(page) {
+async function bootApp(page, { theme = 'dark' } = {}) {
   mainFrames = [];
   watchFrames = [];
-  await page.addInitScript(() => {
+  takeoverFrames = [];
+  takeoverSockets = [];
+  await page.addInitScript((t) => {
     localStorage.setItem('nebflow_token', 'e2e-token');
     localStorage.setItem('nebflow_locale', 'zh-CN');
     localStorage.setItem('stand_sw', '0');
-  });
+    localStorage.setItem('nebflow_theme', t);
+  }, theme);
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
     let p = decodeURIComponent(url.pathname);
@@ -79,7 +86,7 @@ async function bootApp(page) {
       else if (m.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
       else if (m.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: [], hasMore: false, offset: 0 }));
       else if (m.type === 'browserWatchTicket') ws.send(JSON.stringify({ type: 'browserWatchTicketResult', agentSessionId: m.agentSessionId, session: m.session || 'bs-1', tabId: m.tabId || 'tab-2', ticket: `wtk-switch-${m.tabId || 'tab-2'}` }));
-      else if (m.type === 'browserTakeoverTicket') ws.send(JSON.stringify({ type: 'browserTakeoverTicketResult', correlationId: m.correlationId, error: '测试环境不发票' }));
+      else if (m.type === 'browserTakeoverTicket') ws.send(JSON.stringify({ type: 'browserTakeoverTicketResult', correlationId: m.correlationId, ticket: `tk-reconnected-${m.correlationId}`, agentSessionId: AGENT_SID, agentName: 'BU-agent', session: 'bs-1', tabId: 'tab-1' }));
     });
   });
   // 只读围观面：精确锚定 browser-watch（无查询串），后注册覆盖主模式的通配。
@@ -89,7 +96,21 @@ async function bootApp(page) {
       watchFrames.push(m);
       if (m.type === 'start') {
         ws.send(JSON.stringify({ type: 'status', ready: true }));
-        ws.send(JSON.stringify({ type: 'frame', frame: { data: 'ZmFrZWpwZWc=', metadata: { deviceWidth: 390, deviceHeight: 844 } } }));
+        ws.send(JSON.stringify({ type: 'frame', frame: { data: '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', metadata: { deviceWidth: 390, deviceHeight: 844 } } }));
+      }
+    });
+  });
+  // 人工接管面：精确锚定 browser-takeover（无查询串）。
+  await page.routeWebSocket(/browser-takeover$/, (ws) => {
+    takeoverSockets.push(ws);
+    ws.onMessage((raw) => {
+      let m; try { m = JSON.parse(raw); } catch { return; }
+      takeoverFrames.push(m);
+      if (m.type === 'start') {
+        ws.send(JSON.stringify({ type: 'status', ready: true }));
+        ws.send(JSON.stringify({ type: 'frame', frame: { data: '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', metadata: { deviceWidth: 1280, deviceHeight: 800 } } }));
+      } else if (m.type === 'finish') {
+        ws.send(JSON.stringify({ type: 'finished' }));
       }
     });
   });
@@ -118,29 +139,27 @@ async function i18nValue(page, key) {
   return page.evaluate(async (k) => (await import('/js/i18n.js')).t(k), key);
 }
 
-test('W1 (A4 前端半) 围观签只读解剖：无围观中文字/共享缩放胶囊/安全区/输入族全缺席', async ({ page }) => {
+test('W1 (M1 只读观察态) 顶部横幅+右下仅缩放/适配胶囊；无接入桥、无主动接管钮、输入族全缺席', async ({ page }) => {
   await bootApp(page);
   await openWatchTab(page);
   await expect(pane(page)).toHaveCount(1);
-  // 常态零「围观中」文字与 .nf-watch-status；按需提示条隐藏；手写缩放双钮已退役，复用 .canvas-zoom-bar；安全区就位。
-  await expect(pane(page).locator('.nf-watch-status')).toHaveCount(0);
+  // 顶部只读观察横幅在场；按需提示条隐藏；安全区与画面台就位。
+  await expect(pane(page).locator('.live-banner-watch')).toBeVisible();
   await expect(pane(page).locator('.nf-watch-notice')).toBeHidden();
-  await expect(pane(page).locator('.takeover-zoom-in')).toHaveCount(0);
-  await expect(pane(page).locator('.takeover-zoom-out')).toHaveCount(0);
+  await expect(pane(page).locator('.live-viewer-pills')).toBeVisible();
   await expect(pane(page).locator('.takeover-zoom')).toHaveCount(1);
   await expect(pane(page).locator('.takeover-viewport.canvas-safe-top')).toHaveCount(1);
   await expect(pane(page).locator('img.takeover-image')).toHaveCount(1);
-  // 输入族不渲染（DOM 里无此通道——不是藏起来）：元素选择/键盘/文字输入/平移/
-  // 更多菜单/完成钮全部缺席。
+  // 输入族、主动申请接管、旧接入桥全部缺席（DOM 里无此通道）。
   await expect(pane(page).locator('.takeover-select')).toHaveCount(0);
   await expect(pane(page).locator('.takeover-keyboard')).toHaveCount(0);
+  await expect(pane(page).locator('.takeover-pan')).toHaveCount(0);
   await expect(pane(page).locator('textarea')).toHaveCount(0);
   await expect(pane(page).locator('.takeover-finish')).toHaveCount(0);
   await expect(pane(page).locator('.takeover-more')).toHaveCount(0);
   await expect(pane(page).locator('.takeover-menu')).toHaveCount(0);
   await expect(pane(page).locator('.takeover-elements')).toHaveCount(0);
-  // 桥（A5）默认缺席（无快照读数 = 不渲染）。
-  await expect(pane(page).locator('.nf-watch-bridge')).toBeHidden();
+  await expect(pane(page).locator('.nf-watch-bridge')).toHaveCount(0);
 });
 
 test('W2 帧腿：start{ticket} 上行 → ready + frame 下行 → 画面台吃帧', async ({ page }) => {
@@ -156,34 +175,46 @@ test('W2 帧腿：start{ticket} 上行 → ready + frame 下行 → 画面台吃
   expect(String(src || '')).toMatch(/^data:image\/jpeg;base64,/);
 });
 
-test('W3+W4 (A5) 桥两态（手形圆钮 + aria/title）与索票链一致', async ({ page }) => {
+test('W3+W4 (M1 接管态、断开最后一帧保护与交还闭环) 断开立即撤销输入/遮罩可见；交还控制权先撤输入再发 finish', async ({ page }) => {
   await bootApp(page);
-  await openWatchTab(page);
-  // 快照：该 agent 行带在途请求 ⇒ 桥可见，使用 .canvas-button 手形图标圆钮，无正文文字，aria-label/title = i18n「接入接管」。
-  await page.evaluate(async ({ sid, agent }) => {
-    const s = (await import('/js/state.js')).default;
-    s.ws.onmessage({ data: JSON.stringify({ type: 'activeAgents', agents: [{ sessionId: agent, agentId: agent, agentName: 'BU-agent', browserWatch: { available: true, session: true, takingOver: false, pendingRequest: 'req-777' } }] }) });
-  }, { sid: ROOT_SID, agent: AGENT_SID });
-  const bridge = pane(page).locator('.nf-watch-bridge');
-  await expect(bridge).toBeVisible();
-  await expect(bridge).toHaveClass(/canvas-button/);
-  const expectedLabel = await i18nValue(page, 'browserWatch.bridge');
-  expect(expectedLabel).toBe('接入接管');
-  expect(await bridge.getAttribute('aria-label')).toBe(expectedLabel);
-  expect(await bridge.getAttribute('title')).toBe(expectedLabel);
-  expect((await bridge.textContent() || '').trim()).toBe('');
-  // 点桥 ⇒ 既有索票链，关联号 = 快照行的 pendingRequest。
-  await bridge.click();
-  await page.waitForTimeout(200);
-  const tickets = mainFrames.filter((m) => m.type === 'browserTakeoverTicket');
-  expect(tickets.length).toBeGreaterThanOrEqual(1);
-  expect(tickets.at(-1).correlationId).toBe('req-777');
-  // 请求离场（快照无 pendingRequest）⇒ 桥重新缺席。
-  await page.evaluate(async ({ agent }) => {
-    const s = (await import('/js/state.js')).default;
-    s.ws.onmessage({ data: JSON.stringify({ type: 'activeAgents', agents: [{ sessionId: agent, agentId: agent, agentName: 'BU-agent', browserWatch: { available: true, session: true, takingOver: false, pendingRequest: null } }] }) });
-  }, { agent: AGENT_SID });
-  await expect(bridge).toBeHidden();
+  await page.evaluate(async () => {
+    const { openWorkspaceItem } = await import('/js/canvas.js');
+    await openWorkspaceItem({
+      id: 'browser-takeover:tk-m1-1',
+      itemType: 'browser-takeover',
+      ticket: 'tk-m1-1',
+      correlationId: 'corr-m1-1',
+      agentSessionId: 'buwv-agent-session',
+      agentName: 'BU-agent',
+      title: 'GitHub · github.com',
+    });
+  });
+  await expect(pane(page).locator('.live-banner-human')).toBeVisible();
+  const finishBtn = pane(page).locator('.takeover-finish');
+  await expect(finishBtn).toBeVisible();
+  await expect(finishBtn).toHaveText('交还控制权');
+  await expect(pane(page).locator('.live-disconnect-overlay')).toBeHidden();
+
+  // 模拟接管通道断开：顶部切为断开态、显示最后一帧恢复遮罩（重连 / 显式交还），输入立即撤销。
+  expect(takeoverSockets.length).toBeGreaterThanOrEqual(1);
+  await takeoverSockets[0].close();
+  await expect(pane(page).locator('.live-banner-disconnected')).toBeVisible();
+  await expect(pane(page).locator('.live-disconnect-overlay')).toBeVisible();
+  await expect(pane(page).locator('.live-reconnect-btn')).toBeVisible();
+  await expect(pane(page).locator('.live-explicit-handback-btn')).toBeVisible();
+  // 断开态下点选按钮被撤销，不会向已断通道发 elements。
+  const beforeCount = takeoverFrames.length;
+  await pane(page).locator('.takeover-select').click({ force: true });
+  expect(takeoverFrames.length).toBe(beforeCount);
+
+  // 重开接管连接并点「交还控制权」：先撤销人工输入，再发送 finish 通知后台恢复。
+  await pane(page).locator('.live-reconnect-btn').click();
+  const activePane = page.locator('.canvas-tab-pane.active.takeover-viewer');
+  await expect(activePane.locator('.live-banner-human')).toBeVisible();
+  await expect(activePane.locator('.live-disconnect-overlay')).toBeHidden();
+  await activePane.locator('.takeover-finish').click();
+  await page.waitForTimeout(150);
+  expect(takeoverFrames.some((m) => m.type === 'finish')).toBe(true);
 });
 
 test('W5+W6 (F1) 每窗口独立画布页：独立流、头部脱敏标题+状态、关闭窗口原地提示不自动跳页（含负控）', async ({ page }) => {
@@ -243,20 +274,20 @@ test('W5+W6 (F1) 每窗口独立画布页：独立流、头部脱敏标题+状�
   expect(watchFrames.some((m) => m.type === 'start' && m.ticket === 'wtk-e2e-1')).toBe(true);
   expect(watchFrames.some((m) => m.type === 'start' && m.ticket === 'wtk-switch-tab-2')).toBe(true);
 
-  // 当前页（tab-1）：标题脱敏、头部显示「接管中」、无接入桥（pendingRequest=null）
+  // 当前页（tab-1）：标题脱敏、头部显示「接管中」、无旧接入桥（M1 已移除）
   await expect(page.locator('#canvas-title-name')).toHaveText('GitHub · github.com');
   expect(await page.locator('#canvas-title-name').textContent()).not.toContain('token=');
   await expect(page.locator('#canvas-bu-status')).toHaveText('接管中');
   const pane1 = page.locator(`.canvas-tab-pane[data-tab-id="browser-watch:${AGENT_SID}:bs-1:tab-1"]`);
   const pane2 = page.locator(`.canvas-tab-pane[data-tab-id="browser-watch:${AGENT_SID}:bs-1:tab-2"]`);
-  await expect(pane1.locator('.nf-watch-bridge')).toBeHidden();
+  await expect(pane1.locator('.nf-watch-bridge')).toHaveCount(0);
 
-  // 切到 tab-2：标题脱敏、头部显示「待接管」、接入接管桥可见
+  // 切到 tab-2：标题脱敏、头部显示「待接管」、依然无旧接入桥
   await page.evaluate(async (id) => {
     const { setActiveTab } = await import('/js/canvas.js');
     setActiveTab(id);
   }, `browser-watch:${AGENT_SID}:bs-1:tab-2`);
-  await expect(pane2.locator('.nf-watch-bridge')).toBeVisible();
+  await expect(pane2.locator('.nf-watch-bridge')).toHaveCount(0);
   await expect(page.locator('#canvas-title-name')).toHaveText('Docs · docs.example.com');
   expect(await page.locator('#canvas-title-name').textContent()).not.toContain('auth=');
   await expect(page.locator('#canvas-bu-status')).toHaveText('待接管');
@@ -293,3 +324,88 @@ test('W5+W6 (F1) 每窗口独立画布页：独立流、头部脱敏标题+状�
   await expect(page.locator('#canvas-tab-bar .canvas-tab[data-tab-id^="browser-watch:"]')).toHaveCount(1);
   await expect(pane1).toHaveClass(/active/);
 });
+
+for (const cfg of [
+  { tag: 'desktop-dark', width: 1440, height: 900, theme: 'dark' },
+  { tag: 'desktop-light', width: 1440, height: 900, theme: 'light' },
+  { tag: 'mobile-dark', width: 390, height: 844, theme: 'dark' },
+  { tag: 'mobile-light', width: 390, height: 844, theme: 'light' },
+]) {
+  test(`M1 双端×亮暗实拍与零溢出 [${cfg.tag}]`, async ({ page }) => {
+    mkdirSync(EVIDENCE_DIR, { recursive: true });
+    await page.setViewportSize({ width: cfg.width, height: cfg.height });
+    await bootApp(page, { theme: cfg.theme });
+    await page.evaluate((t) => {
+      document.documentElement.dataset.theme = t;
+    }, cfg.theme);
+
+    // 1. 后台智能体面板：「已发 AskHost」+「观察」按钮
+    await page.evaluate(async ({ rootSid, agentSid }) => {
+      const s = (await import('/js/state.js')).default;
+      s.ws.onmessage({
+        data: JSON.stringify({
+          type: 'activeAgents',
+          agents: [{
+            sessionId: agentSid,
+            agentId: agentSid,
+            rootSessionId: rootSid,
+            agentName: 'BU-agent',
+            kind: 'Delegate',
+            status: 'Processing',
+            active: true,
+            browserWatch: { available: true, session: true, takingOver: false, pendingRequest: 'req-m1' },
+          }],
+        }),
+      });
+    }, { rootSid: ROOT_SID, agentSid: AGENT_SID });
+    if (cfg.width <= 768) {
+      await page.evaluate(() => document.getElementById('bgagent-indicator')?.click());
+    } else {
+      await page.waitForSelector('#bgagent-indicator:not(.hidden)', { timeout: 8000 });
+      await page.click('#bgagent-indicator');
+    }
+    await page.waitForSelector('#bg-dropdown:not(.hidden)', { timeout: 8000 });
+    await expect(page.locator('.bg-askhost-chip')).toBeVisible();
+    await expect(page.locator('.bg-watch-btn')).toBeVisible();
+    await page.waitForTimeout(150);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: `${EVIDENCE_DIR}/m1-${cfg.tag}-bgpanel.png` });
+    if (cfg.width <= 768) {
+      await page.evaluate(() => document.getElementById('bg-dropdown')?.classList.add('hidden'));
+    }
+
+    // 2. 只读观察态
+    await openWatchTab(page);
+    await expect(pane(page).locator('.live-banner-watch')).toBeVisible();
+    await expect(pane(page).locator('.live-viewer-pills')).toBeVisible();
+    await page.waitForTimeout(150);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: `${EVIDENCE_DIR}/m1-${cfg.tag}-watch.png` });
+
+    // 3. 人工接管态
+    await page.evaluate(async () => {
+      const { openWorkspaceItem } = await import('/js/canvas.js');
+      await openWorkspaceItem({
+        id: 'browser-takeover:tk-m1-visual',
+        itemType: 'browser-takeover',
+        ticket: 'tk-m1-visual',
+        correlationId: 'corr-m1-visual',
+        agentSessionId: 'buwv-agent-session',
+        agentName: 'BU-agent',
+        title: 'GitHub · github.com',
+      });
+    });
+    await expect(pane(page).locator('.live-banner-human')).toBeVisible();
+    await expect(pane(page).locator('.takeover-finish')).toBeVisible();
+    await page.waitForTimeout(150);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: `${EVIDENCE_DIR}/m1-${cfg.tag}-takeover.png` });
+
+    // 4. 断开/最后一帧保护态
+    await takeoverSockets.at(-1).close();
+    await expect(pane(page).locator('.live-disconnect-overlay')).toBeVisible();
+    await page.waitForTimeout(150);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: `${EVIDENCE_DIR}/m1-${cfg.tag}-disconnect.png` });
+  });
+}

@@ -920,7 +920,7 @@ function buildTakeoverPopCard(initialParams) {
   const dedupKey = takeoverDedupKey(params.agentSessionId, params.session, params.tabId);
   const openBtn = document.createElement('button');
   openBtn.type = 'button';
-  openBtn.className = 'takeover-open-btn';
+  openBtn.className = 'ui-btn ui-btn-primary takeover-open-btn';
   openBtn.textContent = t('takeover.openBtn');
 
   const open = () => {

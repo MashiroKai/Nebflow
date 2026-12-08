@@ -31,8 +31,8 @@ final class LiveSessionRegistrySpec extends FunSuite:
         "local",
         "b1:tab-1",
         id.generation,
-        TakeoverOrigin.UserInitiated,
-        "user-1"
+        TakeoverOrigin.AskHost,
+        "ask-1"
       ),
       Left(TakeoverRejectReason.Unauthorized)
     )
@@ -40,9 +40,9 @@ final class LiveSessionRegistrySpec extends FunSuite:
 
   test("R2 & R7: generation bump on close/re-register prevents stale target follow") {
     val reg = new LiveSessionRegistry()
-    val gen1 = reg.registerTarget("owner-a", "sess-1", LiveKind.Cu, "local", "hwnd:1001", None, "Window A")
+    val gen1 = reg.registerTarget("owner-a", "sess-1", LiveKind.Cu, "local", "hwnd:1001", None, "Window A", pendingAskHostId = Some("ask-2"))
     reg.invalidateTarget(LiveKind.Cu, "sess-1", "local", "hwnd:1001")
-    val gen2 = reg.registerTarget("owner-a", "sess-1", LiveKind.Cu, "local", "hwnd:1001", None, "Window A (reused)")
+    val gen2 = reg.registerTarget("owner-a", "sess-1", LiveKind.Cu, "local", "hwnd:1001", None, "Window A (reused)", pendingAskHostId = Some("ask-2"))
 
     assert(gen2.generation > gen1.generation)
     assertEquals(
@@ -57,8 +57,8 @@ final class LiveSessionRegistrySpec extends FunSuite:
         "local",
         "hwnd:1001",
         gen1.generation,
-        TakeoverOrigin.UserInitiated,
-        "user-2"
+        TakeoverOrigin.AskHost,
+        "ask-2"
       ),
       Left(TakeoverRejectReason.GenerationMismatch)
     )
@@ -78,28 +78,26 @@ final class LiveSessionRegistrySpec extends FunSuite:
     )
   }
 
-  test("R4: user-initiated takeover works without AskHost and deduplicates when AskHost is pending") {
+  test("R4: takeover requires active AskHost request; unrequested or mismatched takeover is rejected") {
     val reg = new LiveSessionRegistry()
     val id1 = reg.registerTarget("owner-a", "sess-1", LiveKind.Bu, "local", "b1:tab-1", None, "Page A")
-    val grant1 = reg.requestTakeover(
-      "owner-a",
-      LiveKind.Bu,
-      "sess-1",
-      "local",
-      "b1:tab-1",
-      id1.generation,
-      TakeoverOrigin.UserInitiated,
-      "user-req-1"
-    )
-    assert(grant1.isRight)
-    assertEquals(grant1.toOption.get.origin, TakeoverOrigin.UserInitiated)
-    assertEquals(grant1.toOption.get.boundExistingAskHost, false)
+    // Without pendingAskHostId, takeover is rejected as Unauthorized and canTakeover is false
+    assertEquals(reg.listForOwner("owner-a").head.canTakeover, false)
     assertEquals(
-      reg.handback("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", grant1.toOption.get.leaseId, true, true),
-      Right(HandbackOutcome.Resumed(TakeoverOrigin.UserInitiated, "user-req-1"))
+      reg.requestTakeover(
+        "owner-a",
+        LiveKind.Bu,
+        "sess-1",
+        "local",
+        "b1:tab-1",
+        id1.generation,
+        TakeoverOrigin.AskHost,
+        "unrequested-1"
+      ),
+      Left(TakeoverRejectReason.Unauthorized)
     )
 
-    // With pending AskHost request on the same target, UserInitiated binds to existing AskHost ID
+    // With pending AskHost request on the same target, matching AskHost ID succeeds
     val id2 = reg.registerTarget(
       "owner-a",
       "sess-1",
@@ -110,6 +108,22 @@ final class LiveSessionRegistrySpec extends FunSuite:
       "Page A",
       pendingAskHostId = Some("ask-99")
     )
+    assertEquals(reg.listForOwner("owner-a").head.canTakeover, true)
+    // Mismatched AskHost ID is rejected
+    assertEquals(
+      reg.requestTakeover(
+        "owner-a",
+        LiveKind.Bu,
+        "sess-1",
+        "local",
+        "b1:tab-1",
+        id2.generation,
+        TakeoverOrigin.AskHost,
+        "ask-other"
+      ),
+      Left(TakeoverRejectReason.Unauthorized)
+    )
+
     val grant2 = reg.requestTakeover(
       "owner-a",
       LiveKind.Bu,
@@ -117,22 +131,26 @@ final class LiveSessionRegistrySpec extends FunSuite:
       "local",
       "b1:tab-1",
       id2.generation,
-      TakeoverOrigin.UserInitiated,
-      "user-req-2"
+      TakeoverOrigin.AskHost,
+      "ask-99"
     )
     assert(grant2.isRight)
     assertEquals(grant2.toOption.get.origin, TakeoverOrigin.AskHost)
     assertEquals(grant2.toOption.get.requestId, "ask-99")
     assertEquals(grant2.toOption.get.boundExistingAskHost, true)
+    assertEquals(
+      reg.handback("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", grant2.toOption.get.leaseId, true, true),
+      Right(HandbackOutcome.Resumed(TakeoverOrigin.AskHost, "ask-99"))
+    )
   }
 
   test("R5 & A4: in-flight agent write blocks takeover; active lease blocks agent write and dual-client race") {
     val reg = new LiveSessionRegistry()
-    val id = reg.registerTarget("owner-a", "sess-1", LiveKind.Bu, "local", "b1:tab-1", None, "Page A")
+    val id = reg.registerTarget("owner-a", "sess-1", LiveKind.Bu, "local", "b1:tab-1", None, "Page A", pendingAskHostId = Some("ask-5"))
 
     assert(reg.enterAgentWrite(LiveKind.Bu, "sess-1", "local", "b1:tab-1").isRight)
     assertEquals(
-      reg.requestTakeover("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", id.generation, TakeoverOrigin.UserInitiated, "u1"),
+      reg.requestTakeover("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", id.generation, TakeoverOrigin.AskHost, "ask-5"),
       Left(TakeoverRejectReason.InFlightAgentWrite)
     )
     reg.exitAgentWrite(LiveKind.Bu, "sess-1", "local", "b1:tab-1")
@@ -144,13 +162,13 @@ final class LiveSessionRegistrySpec extends FunSuite:
       "local",
       "b1:tab-1",
       id.generation,
-      TakeoverOrigin.UserInitiated,
-      "u1"
+      TakeoverOrigin.AskHost,
+      "ask-5"
     ).toOption.get
 
     assert(reg.enterAgentWrite(LiveKind.Bu, "sess-1", "local", "b1:tab-1").isLeft)
     assertEquals(
-      reg.requestTakeover("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", id.generation, TakeoverOrigin.UserInitiated, "u2"),
+      reg.requestTakeover("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", id.generation, TakeoverOrigin.AskHost, "ask-5"),
       Left(TakeoverRejectReason.TargetBusy)
     )
     assert(reg.authorizeInput("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", id.generation, grant.leaseId).isRight)
@@ -158,8 +176,8 @@ final class LiveSessionRegistrySpec extends FunSuite:
 
   test("R6: handback is idempotent, closes finished tasks without reviving, and pauses unrecoverable targets") {
     val reg = new LiveSessionRegistry()
-    val id = reg.registerTarget("owner-a", "sess-1", LiveKind.Bu, "local", "b1:tab-1", None, "Page A")
-    val g1 = reg.requestTakeover("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", id.generation, TakeoverOrigin.UserInitiated, "u1").toOption.get
+    val id = reg.registerTarget("owner-a", "sess-1", LiveKind.Bu, "local", "b1:tab-1", None, "Page A", pendingAskHostId = Some("ask-6"))
+    val g1 = reg.requestTakeover("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", id.generation, TakeoverOrigin.AskHost, "ask-6").toOption.get
 
     // Unrecoverable target keeps Paused
     assert(
@@ -171,7 +189,7 @@ final class LiveSessionRegistrySpec extends FunSuite:
     // Finished task closes scene without reviving
     assertEquals(
       reg.handback("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", g1.leaseId, targetRecoverable = true, taskAlive = false),
-      Right(HandbackOutcome.ClosedFinishedTask(TakeoverOrigin.UserInitiated, "u1"))
+      Right(HandbackOutcome.ClosedFinishedTask(TakeoverOrigin.AskHost, "ask-6"))
     )
     // Idempotent repeat
     assertEquals(
@@ -182,11 +200,11 @@ final class LiveSessionRegistrySpec extends FunSuite:
 
   test("R7 & R8: disconnect revokes input and pauses; reconnect restores; revokeAllTakeovers clears kind") {
     val reg = new LiveSessionRegistry()
-    val bu = reg.registerTarget("owner-a", "sess-1", LiveKind.Bu, "local", "b1:tab-1", None, "Page A")
-    val cu = reg.registerTarget("owner-a", "sess-1", LiveKind.Cu, "local", "hwnd:2", None, "Win B")
+    val bu = reg.registerTarget("owner-a", "sess-1", LiveKind.Bu, "local", "b1:tab-1", None, "Page A", pendingAskHostId = Some("ask-bu"))
+    val cu = reg.registerTarget("owner-a", "sess-1", LiveKind.Cu, "local", "hwnd:2", None, "Win B", pendingAskHostId = Some("ask-cu"))
 
-    val gBu = reg.requestTakeover("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", bu.generation, TakeoverOrigin.UserInitiated, "u-bu").toOption.get
-    val gCu = reg.requestTakeover("owner-a", LiveKind.Cu, "sess-1", "local", "hwnd:2", cu.generation, TakeoverOrigin.UserInitiated, "u-cu").toOption.get
+    val gBu = reg.requestTakeover("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", bu.generation, TakeoverOrigin.AskHost, "ask-bu").toOption.get
+    val gCu = reg.requestTakeover("owner-a", LiveKind.Cu, "sess-1", "local", "hwnd:2", cu.generation, TakeoverOrigin.AskHost, "ask-cu").toOption.get
 
     reg.onDisconnect(LiveKind.Bu, "sess-1", "local", "b1:tab-1", lastFrameAvailable = true)
     assertEquals(

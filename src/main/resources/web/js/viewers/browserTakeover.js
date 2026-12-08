@@ -15,7 +15,7 @@ import { bindImeGuard, isImeComposing } from '../imeGuard.js';
 import { createIconsIn } from '../utils.js';
 import { buildFileCard } from '../popArtifacts.js';
 import { t } from '../i18n.js';
-import { addElementRefToggle, viewerControlIcon } from './shared.js';
+import { viewerControlIcon } from './shared.js';
 import { enableViewerZoom } from './zoom.js';
 import { setHtmlTree } from '../dom.js';
 
@@ -239,10 +239,11 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   const watch = mode === 'watch';
   let currentSession = String(session || '').trim();
   let currentTabId = String(tabId || '').trim();
+  let inputRevoked = watch;
   pane.classList.add('takeover-viewer');
-  // 异常/终态轻量提示条（正常围观态零文字不显示，仅在异常/超时/断连时弹出）。
+  // 异常/终态轻量提示条（正常态零遮挡，仅在异常/超时时弹出）。
   const notice = document.createElement('div');
-  notice.className = 'notice-card notice-info';
+  notice.className = 'notice-card notice-info nf-watch-notice';
   notice.setAttribute('role', 'status');
   notice.hidden = true;
   const setNotice = text => {
@@ -267,11 +268,85 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     if (tid) import('../canvas.js').then(({ closeTab }) => closeTab(tid));
   };
   closedOverlay.append(closedText, closedBtn);
-  const image = document.createElement('img');
+
+  // 顶部状态横幅（严格对齐视觉预览：只读观察态 / 人工接管态 / 断开最后一帧态）。
+  const banner = document.createElement('div');
+  banner.className = `live-banner-strip ${watch ? 'live-banner-watch' : 'live-banner-human'}`;
+  const bannerLeft = document.createElement('div');
+  bannerLeft.className = 'live-banner-left';
+  const bannerDot = document.createElement('span');
+  bannerDot.className = `live-banner-dot ${watch ? 'dot-live' : 'dot-human'}`;
+  const bannerText = document.createElement('span');
+  bannerText.textContent = t(watch ? 'browserWatch.bannerReadonly' : 'takeover.bannerHuman');
+  bannerLeft.append(bannerDot, bannerText);
+  const bannerRight = document.createElement('div');
+  bannerRight.className = 'live-banner-right';
+  const bannerMeta = document.createElement('span');
+  bannerMeta.className = 'live-banner-meta';
+
   const finish = document.createElement('button');
-  setHtmlTree(finish, viewerControlIcon('check'));
-  finish.setAttribute('aria-label', '完成');
-  finish.title = '完成';
+  finish.type = 'button';
+  finish.className = 'ui-btn ui-btn-primary takeover-finish';
+  finish.textContent = t('takeover.handbackBtn');
+
+  if (watch) {
+    bannerMeta.textContent = t('browserWatch.bannerLiveTag');
+    bannerRight.append(bannerMeta);
+  } else {
+    bannerRight.append(finish);
+  }
+  banner.append(bannerLeft, bannerRight);
+
+  // 断开 / 最后一帧恢复遮罩（R3/R7：仅接管态断开时出现，防止双写）。
+  const disconnectOverlay = document.createElement('div');
+  disconnectOverlay.className = 'live-disconnect-overlay';
+  disconnectOverlay.setAttribute('role', 'alertdialog');
+  disconnectOverlay.hidden = true;
+  const disconnectTitle = document.createElement('div');
+  disconnectTitle.className = 'live-disconnect-title';
+  disconnectTitle.textContent = t('takeover.disconnectTitle');
+  const disconnectDesc = document.createElement('div');
+  disconnectDesc.className = 'live-disconnect-desc';
+  disconnectDesc.textContent = t('takeover.disconnectDesc');
+  const disconnectActions = document.createElement('div');
+  disconnectActions.className = 'live-disconnect-actions';
+  const reconnectBtn = document.createElement('button');
+  reconnectBtn.type = 'button';
+  reconnectBtn.className = 'ui-btn ui-btn-primary live-reconnect-btn';
+  reconnectBtn.textContent = t('takeover.reconnectBtn');
+  const explicitHandbackBtn = document.createElement('button');
+  explicitHandbackBtn.type = 'button';
+  explicitHandbackBtn.className = 'ui-btn ui-btn-secondary live-explicit-handback-btn';
+  explicitHandbackBtn.textContent = t('takeover.explicitHandbackBtn');
+  disconnectActions.append(reconnectBtn, explicitHandbackBtn);
+  disconnectOverlay.append(disconnectTitle, disconnectDesc, disconnectActions);
+
+  const setDisconnectedBanner = (disconnected) => {
+    if (disconnected) {
+      banner.className = 'live-banner-strip live-banner-disconnected';
+      bannerDot.className = 'live-banner-dot dot-off';
+      bannerText.textContent = t(watch ? 'browserWatch.bannerDisconnected' : 'takeover.bannerDisconnected');
+      if (watch) {
+        bannerMeta.textContent = t('browserWatch.statusWatching');
+      } else {
+        bannerRight.replaceChildren(bannerMeta);
+        bannerMeta.textContent = t('takeover.bannerPausedTag');
+        disconnectOverlay.hidden = false;
+      }
+    } else {
+      banner.className = `live-banner-strip ${watch ? 'live-banner-watch' : 'live-banner-human'}`;
+      bannerDot.className = `live-banner-dot ${watch ? 'dot-live' : 'dot-human'}`;
+      bannerText.textContent = t(watch ? 'browserWatch.bannerReadonly' : 'takeover.bannerHuman');
+      if (watch) {
+        bannerMeta.textContent = t('browserWatch.bannerLiveTag');
+      } else {
+        bannerRight.replaceChildren(finish);
+        disconnectOverlay.hidden = true;
+      }
+    }
+  };
+
+  const image = document.createElement('img');
   image.tabIndex = 0;
   image.className = 'takeover-image';
   const viewportBox = document.createElement('div');
@@ -279,7 +354,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   viewportBox.className = 'takeover-viewport canvas-safe-top';
   const stage = document.createElement('div');
   stage.className = 'takeover-stage';
-  // 元素选择叠层 = 接管态专属输入通道件——围观态不创建（A4：DOM 里无此通道）。
+  // 元素选择叠层 = 接管态专属输入通道件——围观态不创建（DOM 里无此通道）。
   let overlay = null;
   if (!watch) {
     overlay = document.createElement('div');
@@ -288,42 +363,40 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   } else {
     stage.append(image);
   }
-  viewportBox.append(stage);
-  // 围观态：「接入接管」桥（A5）——默认缺席，快照行 pendingRequest 在场才渲染。
-  // 统一使用 .canvas-button 手形图标圆钮，紧接右下动作位。
-  const bridge = document.createElement('button');
-  bridge.type = 'button';
-  bridge.className = 'canvas-button nf-watch-bridge';
-  setHtmlTree(bridge, viewerControlIcon('hand'));
-  bridge.setAttribute('aria-label', t('browserWatch.bridge'));
-  bridge.title = t('browserWatch.bridge');
-  bridge.hidden = true;
-  let bridgeCorrelationId = '';
-  bridge.onclick = () => {
-    if (bridgeCorrelationId) requestBrowserTakeover(bridgeCorrelationId, { agentSessionId, agentName, session: currentSession, tabId: currentTabId });
-  };
+  viewportBox.append(banner, stage);
+
   let selecting = false;
   let select = null;
   let keyboard = null;
   let pan = null;
   let textInput = null;
   if (!watch) {
-    select = addElementRefToggle(pane, { onToggle: active => {
-      selecting = active;
-      select.setAttribute('aria-label', t(active ? 'ref.exitSelect' : 'ref.selectElement'));
-      overlay.replaceChildren();
-      if (active) send({ type: 'elements' });
-    } });
-    select.classList.add('takeover-select');
+    select = document.createElement('button');
+    select.type = 'button';
+    select.className = 'ui-pill-btn takeover-select';
+    setHtmlTree(select, '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l7 17 2.5-6.5L19 11z"/></svg>');
     select.setAttribute('aria-label', t('ref.selectElement'));
+    select.title = t('ref.selectElement');
+    select.setAttribute('aria-pressed', 'false');
+    select.onclick = () => {
+      if (inputRevoked) return;
+      selecting = !selecting;
+      select.setAttribute('aria-pressed', String(selecting));
+      select.classList.toggle('is-active', selecting);
+      select.setAttribute('aria-label', t(selecting ? 'ref.exitSelect' : 'ref.selectElement'));
+      overlay.replaceChildren();
+      if (selecting) send({ type: 'elements' });
+    };
     keyboard = document.createElement('button');
-    keyboard.className = 'canvas-button takeover-keyboard';
+    keyboard.type = 'button';
+    keyboard.className = 'ui-pill-btn takeover-keyboard';
     setHtmlTree(keyboard, viewerControlIcon('keyboard'));
     keyboard.setAttribute('aria-label', t('takeover.keyboard'));
     keyboard.title = t('takeover.keyboard');
     keyboard.setAttribute('aria-pressed', 'false');
     pan = document.createElement('button');
-    pan.className = 'canvas-button takeover-pan';
+    pan.type = 'button';
+    pan.className = 'ui-pill-btn takeover-pan';
     setHtmlTree(pan, viewerControlIcon('pan'));
     pan.setAttribute('aria-label', t('takeover.pan'));
     pan.title = t('takeover.pan');
@@ -338,22 +411,36 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   if (pan) pan.onclick = () => {
     panning = !panning;
     pan.setAttribute('aria-pressed', String(panning));
-    pan.classList.toggle('active', panning);
+    pan.classList.toggle('is-active', panning);
   };
-  for (const button of [select, keyboard, pan, finish].filter(Boolean)) button.type = 'button';
-  finish.className = 'canvas-button takeover-finish';
+
+  // 右下角统一纯图标毛玻璃胶囊组（ui-kit-spec.md §1.3 + 视觉预览）：
+  // 观察态仅保留视图缩放/适配控制；接管态保留点选/键盘/平移/适配控制。
+  const pillGroup = document.createElement('div');
+  pillGroup.className = 'ui-pill-group nf-glass live-viewer-pills';
+  pillGroup.setAttribute('role', 'group');
+  pillGroup.setAttribute('aria-label', watch ? t('browserWatch.statusWatching') : t('takeover.keyboard'));
+
   const zoomBtn = document.createElement('button');
   zoomBtn.type = 'button';
-  zoomBtn.className = 'canvas-button takeover-zoom';
+  zoomBtn.className = 'ui-pill-btn takeover-zoom';
   setHtmlTree(zoomBtn, viewerControlIcon('maximize'));
   zoomBtn.title = t('canvas.zoomFit');
   zoomBtn.setAttribute('aria-label', t('canvas.zoomFit'));
-  if (!watch) {
-    pane.replaceChildren(viewportBox, notice, closedOverlay, textInput, zoomBtn, select, pan, keyboard, finish);
-    select.style.display = '';
+
+  let zoomInBtn = null;
+  if (watch) {
+    zoomInBtn = document.createElement('button');
+    zoomInBtn.type = 'button';
+    zoomInBtn.className = 'ui-pill-btn takeover-zoom-in';
+    setHtmlTree(zoomInBtn, viewerControlIcon('plus'));
+    zoomInBtn.title = t('browserWatch.zoomIn');
+    zoomInBtn.setAttribute('aria-label', t('browserWatch.zoomIn'));
+    pillGroup.append(zoomInBtn, zoomBtn);
+    pane.replaceChildren(viewportBox, notice, closedOverlay, pillGroup);
   } else {
-    // 围观态面：每窗口独立画布页 + 画面台 + 按需异常提示 + 关闭态 + 缩放圆钮 + 接入接管手形圆钮。输入族不挂载。
-    pane.replaceChildren(viewportBox, notice, closedOverlay, zoomBtn, bridge);
+    pillGroup.append(select, keyboard, pan, zoomBtn);
+    pane.replaceChildren(viewportBox, notice, disconnectOverlay, closedOverlay, textInput, pillGroup);
   }
   createIconsIn(pane);
   let zoom = 1;
@@ -364,8 +451,14 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     image.style.height = 'auto';
     stage.style.width = zoom === 1 ? '' : `${zoom * 100}%`;
     stage.style.maxWidth = zoom === 1 ? '' : 'none';
-    if (selecting && !watch) send({ type: 'elements' });
+    if (selecting && !watch && !inputRevoked) send({ type: 'elements' });
   };
+  if (zoomInBtn) {
+    zoomInBtn.onclick = () => {
+      zoom = Math.min(3, +(zoom + 0.5).toFixed(2));
+      updateZoom();
+    };
+  }
   zoomBtn.onclick = () => { zoom = 1; updateZoom(); };
   const sharedZoom = enableViewerZoom(pane, {
     min: 1, max: 3,
@@ -376,11 +469,12 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     controls: 'none',
   });
   if (!watch) keyboard.onclick = () => {
+    if (inputRevoked) return;
     textInput.hidden = !textInput.hidden;
     const open = !textInput.hidden;
     const label = t(open ? 'takeover.hideKeyboard' : 'takeover.keyboard');
     keyboard.setAttribute('aria-pressed', String(open));
-    keyboard.classList.toggle('active', open);
+    keyboard.classList.toggle('is-active', open);
     keyboard.setAttribute('aria-label', label);
     keyboard.title = label;
     if (textInput.hidden) textInput.blur(); else textInput.focus();
@@ -438,25 +532,56 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
         if (watch) {
           engineError = !!msg.error;
           setNotice(msg.error || '');
+          if (msg.error) setDisconnectedBanner(true);
         } else {
-          setNotice(msg.error || (msg.timedOut ? '该请求已超时，agent 已恢复运行' : ''));
+          if (msg.error) {
+            inputRevoked = true;
+            setDisconnectedBanner(true);
+          }
+          setNotice(msg.error || (msg.timedOut ? t('takeover.timedOut') : ''));
         }
       }
-      if (msg.type === 'finish' && !watch) window.dispatchEvent(new CustomEvent(EVENTS.BROWSER_TAKEOVER_FINISHED, { detail: { correlationId } }));
+      if (msg.type === 'finish' && !watch) {
+        inputRevoked = true;
+        window.dispatchEvent(new CustomEvent(EVENTS.BROWSER_TAKEOVER_FINISHED, { detail: { correlationId } }));
+      }
     };
     ws.onclose = ev => {
       if (ws !== socket || closed || ev.code === 1000) return;
       restartGap = true;
-      setNotice(watch ? t('browserWatch.statusRestartGap') : '画面断开：引擎重启，接管连接与归属已失效——请回面板重新发起接管');
-      if (watch) bridge.hidden = true;
+      inputRevoked = true;
+      if (textInput) { textInput.hidden = true; textInput.blur(); }
+      if (overlay) overlay.replaceChildren();
+      setDisconnectedBanner(true);
+      setNotice(watch ? t('browserWatch.statusRestartGap') : '');
     };
     ws.onerror = () => {
       if (ws !== socket) return;
-      setNotice(watch ? t('browserWatch.streamError') : '画面流启动失败；可在运行 stand 的机器前操作真实浏览器窗口');
+      inputRevoked = true;
+      setDisconnectedBanner(true);
+      setNotice(watch ? t('browserWatch.streamError') : '');
     };
   };
   connectStream(ticket);
   ticket = null;
+
+  if (!watch) {
+    reconnectBtn.onclick = () => {
+      if (correlationId) {
+        requestBrowserTakeover(correlationId, { agentSessionId, agentName, session: currentSession, tabId: currentTabId });
+      }
+    };
+    explicitHandbackBtn.onclick = () => {
+      inputRevoked = true;
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        send({ type: 'finish' });
+      } else {
+        window.dispatchEvent(new CustomEvent(EVENTS.BROWSER_TAKEOVER_FINISHED, { detail: { correlationId } }));
+        const tid = pane.dataset.tabId;
+        if (tid) import('../canvas.js').then(({ closeTab }) => closeTab(tid));
+      }
+    };
+  }
 
   let unsubAgents = null;
   if (agentSessionId) {
@@ -479,11 +604,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
           }
         }).catch(() => {});
       }
-      if (watch) {
-        bridgeCorrelationId = isWinClosed ? '' : String((win ? win.pendingRequest : (!currentTabId && block ? block.pendingRequest : '')) || '');
-        bridge.hidden = !bridgeCorrelationId;
-        if (!engineError) setNotice('');
-      }
+      if (watch && !engineError) setNotice('');
     };
     unsubAgents = onMessage('activeAgents', msg => {
       const hit = (msg.agents || []).find(a => a.sessionId === agentSessionId);
@@ -498,7 +619,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   }
 
   // 围观态零输入通道（A4 前端半）：pointer/wheel/key/IME 转发整族不挂载——不是
-  // 藏起来，是页面上根本没有这些监听（元素选择/键盘/平移/完成钮同理不渲染）。
+  // 藏起来，是页面上根本没有这些监听（元素选择/键盘/平移/交还钮同理不渲染）。
   if (watch) {
     return () => {
       if (!closed) {
@@ -517,14 +638,16 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     const height = viewport?.deviceHeight || image.naturalHeight;
     return { x: Math.max(0, (event.clientX - r.left) * width / r.width), y: Math.max(0, (event.clientY - r.top) * height / r.height) };
   };
-  const input = event => send({ type: 'input', event });
+  const input = event => { if (!inputRevoked) send({ type: 'input', event }); };
   let touch = null;
   image.onpointerdown = event => {
+    if (inputRevoked) return;
     image.focus(); image.setPointerCapture(event.pointerId);
     if (event.pointerType === 'touch') touch = { x: event.clientX, y: event.clientY, moved: false };
     else input({ type: 'mousePressed', ...coords(event), button: 'left', clickCount: 1 });
   };
   image.onpointermove = event => {
+    if (inputRevoked) return;
     if (touch && event.pointerType === 'touch') {
       const dx = touch.x - event.clientX, dy = touch.y - event.clientY;
       if (Math.abs(dx) + Math.abs(dy) > 1) {
@@ -536,6 +659,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     } else input({ type: 'mouseMoved', ...coords(event), button: event.buttons ? 'left' : 'none' });
   };
   image.onpointerup = event => {
+    if (inputRevoked) return;
     if (touch && event.pointerType === 'touch') {
       if (!touch.moved) { input({ type: 'mousePressed', ...coords(event), button: 'left', clickCount: 1 }); input({ type: 'mouseReleased', ...coords(event), button: 'left', clickCount: 1 }); }
       touch = null;
@@ -543,25 +667,35 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   };
   bindImeGuard(textInput);
   textInput.addEventListener('input', event => {
+    if (inputRevoked) return;
     if (isImeComposing(event, textInput) && /** @type {InputEvent} */ (event).inputType !== 'insertFromComposition') return;
     if (textInput.value) input({ type: 'insertText', text: textInput.value });
     textInput.value = '';
   });
   textInput.addEventListener('keydown', event => {
-    if (isImeComposing(event, textInput)) return;
+    if (inputRevoked || isImeComposing(event, textInput)) return;
     if (['Enter', 'Backspace', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault();
       input({ type: 'keyDown', key: event.key, code: event.code });
     }
   });
   textInput.addEventListener('keyup', event => {
+    if (inputRevoked) return;
     if (['Enter', 'Backspace', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key))
       input({ type: 'keyUp', key: event.key, code: event.code });
   });
-  image.onwheel = event => { event.preventDefault(); input({ type: 'mouseWheel', ...coords(event), deltaX: event.deltaX, deltaY: event.deltaY }); };
-  image.onkeydown = event => { event.preventDefault(); if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) input({ type: 'insertText', text: event.key }); else input({ type: 'keyDown', key: event.key, code: event.code }); };
-  image.onkeyup = event => { if (event.key.length !== 1) input({ type: 'keyUp', key: event.key, code: event.code }); };
-  finish.onclick = () => send({ type: 'finish' });
+  image.onwheel = event => { if (inputRevoked) return; event.preventDefault(); input({ type: 'mouseWheel', ...coords(event), deltaX: event.deltaX, deltaY: event.deltaY }); };
+  image.onkeydown = event => { if (inputRevoked) return; event.preventDefault(); if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) input({ type: 'insertText', text: event.key }); else input({ type: 'keyDown', key: event.key, code: event.code }); };
+  image.onkeyup = event => { if (inputRevoked) return; if (event.key.length !== 1) input({ type: 'keyUp', key: event.key, code: event.code }); };
+  finish.onclick = () => {
+    // 先撤销人工输入，再经 AskHost 回执恢复后台智能体（R6）。
+    inputRevoked = true;
+    selecting = false;
+    if (textInput) { textInput.hidden = true; textInput.blur(); }
+    if (overlay) overlay.replaceChildren();
+    finish.disabled = true;
+    send({ type: 'finish' });
+  };
   return () => {
     if (!closed) {
       closed = true;

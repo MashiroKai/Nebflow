@@ -18,7 +18,7 @@ for (const [file, patterns] of Object.entries({
   'js/askDock.js': ['ask-fab', 'ask-fab note-fab'],
   'js/canvas.js': ['deck-fab g2-fab', 'g2-fab canvas-button', 'canvas-pop-btn', 'canvas-refback-btn', 'deck-card-pop', 'canvas-merge-btn'],
   'js/mobile/navController.js': ['mf-cv-close g2-fab', 'mf-cv-stack g2-fab', 'mf-cv-star canvas-button'],
-  'js/viewers/browserTakeover.js': ['takeover-zoom', 'nf-watch-bridge', 'takeover-pan', 'takeover-keyboard', 'takeover-finish'],
+  // js/viewers/browserTakeover.js migrated to .ui-pill-group.nf-glass + .ui-pill-btn + .ui-btn-primary (M1).
 })) {
   const src = read(file);
   for (const name of patterns) {
@@ -235,21 +235,21 @@ try {
       if (!pane) return [`${vpName} watch: missing pane`];
       const pr = pane.getBoundingClientRect();
       const midX = pr.left + pr.width / 2;
+      if (pane.querySelector('.nf-watch-bridge')) errs.push(`${vpName} watch: .nf-watch-bridge must be absent in M1 read-only mode`);
+      const pills = pane.querySelector('.live-viewer-pills');
+      const zoomIn = pane.querySelector('.takeover-zoom-in');
       const zoom = pane.querySelector('.takeover-zoom');
-      const bridge = pane.querySelector('.nf-watch-bridge');
+      if (!vis(pills)) errs.push(`${vpName} watch: .live-viewer-pills not visible`);
+      if (!vis(zoomIn)) errs.push(`${vpName} watch: .takeover-zoom-in not visible`);
       if (!vis(zoom)) errs.push(`${vpName} watch: .takeover-zoom not visible`);
-      if (!vis(bridge)) errs.push(`${vpName} watch: .nf-watch-bridge not visible`);
-      if (vis(zoom) && vis(bridge)) {
-        const zr = zoom.getBoundingClientRect();
-        const br = bridge.getBoundingClientRect();
-        if (zr.right > midX + 1) errs.push(`${vpName} watch: .takeover-zoom crossed midX (${Math.round(zr.right)} > ${Math.round(midX)})`);
-        if (br.left < midX - 1) errs.push(`${vpName} watch: .nf-watch-bridge crossed midX (${Math.round(br.left)} < ${Math.round(midX)})`);
-        if (zr.right >= br.left) errs.push(`${vpName} watch: left/right overlap`);
+      if (vis(pills)) {
+        const gr = pills.getBoundingClientRect();
+        if (gr.left < midX - 1) errs.push(`${vpName} watch: .live-viewer-pills crossed midX (${Math.round(gr.left)} < ${Math.round(midX)})`);
         if (isMobile) {
           const dock = document.querySelector('#mobile-dock');
           const dr = dock ? dock.getBoundingClientRect() : null;
-          if (dr && dr.height > 0 && (zr.bottom > dr.top + 1 || br.bottom > dr.top + 1)) {
-            errs.push(`${vpName} watch: buttons overlap #mobile-dock`);
+          if (dr && dr.height > 0 && gr.bottom > dr.top + 1) {
+            errs.push(`${vpName} watch: .live-viewer-pills overlaps #mobile-dock`);
           }
         }
       }
@@ -271,63 +271,34 @@ try {
     if (splitNegative) {
       await vpPage.evaluate(() => {
         const pane = document.querySelector('.canvas-tab-pane[data-type="browser-takeover"]');
-        const pan = pane?.querySelector('.takeover-pan');
-        const finish = pane?.querySelector('.takeover-finish');
-        if (pan) { pan.style.setProperty('left', '120px', 'important'); pan.style.setProperty('right', 'auto', 'important'); }
-        if (finish) { finish.style.setProperty('left', '172px', 'important'); finish.style.setProperty('right', 'auto', 'important'); }
+        const pills = pane?.querySelector('.live-viewer-pills');
+        if (pills) { pills.style.setProperty('left', '16px', 'important'); pills.style.setProperty('right', 'auto', 'important'); }
       });
     }
 
     const splitIssues = await vpPage.evaluate(({ vpName, isMobile }) => {
       const errs = [];
       const vis = e => { if (!e) return false; const s = getComputedStyle(e); return e.getClientRects().length > 0 && s.display !== 'none' && s.visibility === 'visible' && Number(s.opacity) > 0; };
-      const checkSplit = (paneSel, leftSels, rightSels, label) => {
-        const pane = document.querySelector(paneSel);
-        if (!pane) { errs.push(`${vpName} ${label}: missing pane ${paneSel}`); return; }
-        const pr = pane.getBoundingClientRect();
-        const midX = pr.left + pr.width / 2;
-        const leftRects = [];
-        const rightRects = [];
-        for (const s of leftSels) {
-          const el = pane.querySelector(s);
-          if (!vis(el)) { errs.push(`${vpName} ${label}: ${s} not visible`); continue; }
-          const r = el.getBoundingClientRect();
-          leftRects.push({ s, r });
-          if (r.right > midX + 1) errs.push(`${vpName} ${label}: left tool ${s} crossed midX (${Math.round(r.right)} > ${Math.round(midX)})`);
+      const pane = document.querySelector('.canvas-tab-pane[data-type="browser-takeover"]');
+      if (!pane) { errs.push(`${vpName} takeover: missing pane`); return errs; }
+      const pr = pane.getBoundingClientRect();
+      const midX = pr.left + pr.width / 2;
+      const finish = pane.querySelector('.live-banner-human .takeover-finish');
+      if (!vis(finish)) errs.push(`${vpName} takeover: .live-banner-human .takeover-finish not visible`);
+      const pills = pane.querySelector('.live-viewer-pills');
+      if (!vis(pills)) { errs.push(`${vpName} takeover: .live-viewer-pills not visible`); return errs; }
+      const gr = pills.getBoundingClientRect();
+      if (gr.left < midX - 1) errs.push(`${vpName} takeover: .live-viewer-pills crossed midX (${Math.round(gr.left)} < ${Math.round(midX)})`);
+      for (const s of ['.takeover-select', '.takeover-keyboard', '.takeover-pan', '.takeover-zoom']) {
+        if (!vis(pills.querySelector(s))) errs.push(`${vpName} takeover: ${s} not visible inside .live-viewer-pills`);
+      }
+      if (isMobile) {
+        const dock = document.querySelector('#mobile-dock');
+        const dr = dock ? dock.getBoundingClientRect() : null;
+        if (dr && dr.height > 0 && gr.bottom > dr.top + 1) {
+          errs.push(`${vpName} takeover: .live-viewer-pills overlaps #mobile-dock (${Math.round(gr.bottom)} > ${Math.round(dr.top)})`);
         }
-        for (const s of rightSels) {
-          const el = pane.querySelector(s);
-          if (!vis(el)) { errs.push(`${vpName} ${label}: ${s} not visible`); continue; }
-          const r = el.getBoundingClientRect();
-          rightRects.push({ s, r });
-          if (r.left < midX - 1) errs.push(`${vpName} ${label}: right action ${s} crossed midX (${Math.round(r.left)} < ${Math.round(midX)})`);
-        }
-        if (leftRects.length >= 2 && leftRects[0].r.right > leftRects[1].r.left + 1) {
-          errs.push(`${vpName} ${label}: left tools overlap (${leftRects[0].s} right=${Math.round(leftRects[0].r.right)} > ${leftRects[1].s} left=${Math.round(leftRects[1].r.left)})`);
-        }
-        for (let i = 0; i + 1 < rightRects.length; i++) {
-          if (rightRects[i].r.right > rightRects[i + 1].r.left + 1) {
-            errs.push(`${vpName} ${label}: right actions overlap (${rightRects[i].s} right=${Math.round(rightRects[i].r.right)} > ${rightRects[i + 1].s} left=${Math.round(rightRects[i + 1].r.left)})`);
-          }
-        }
-        if (leftRects.length && rightRects.length) {
-          const maxLeftRight = Math.max(...leftRects.map(x => x.r.right));
-          const minRightLeft = Math.min(...rightRects.map(x => x.r.left));
-          if (maxLeftRight >= minRightLeft) errs.push(`${vpName} ${label}: left/right groups overlap (${Math.round(maxLeftRight)} >= ${Math.round(minRightLeft)})`);
-        }
-        if (isMobile) {
-          const dock = document.querySelector('#mobile-dock');
-          const dr = dock ? dock.getBoundingClientRect() : null;
-          if (dr && dr.height > 0) {
-            for (const x of [...leftRects, ...rightRects]) {
-              if (x.r.bottom > dr.top + 1) errs.push(`${vpName} ${label}: ${x.s} overlaps #mobile-dock (${Math.round(x.r.bottom)} > ${Math.round(dr.top)})`);
-            }
-          }
-        }
-      };
-
-      // 接管态：左下工具组 [.takeover-zoom, .takeover-select]，右下动作组 [.takeover-pan, .takeover-keyboard, .takeover-finish]
-      checkSplit('.canvas-tab-pane[data-type="browser-takeover"]', ['.takeover-zoom', '.takeover-select'], ['.takeover-pan', '.takeover-keyboard', '.takeover-finish'], 'takeover');
+      }
       return errs;
     }, { vpName: vp.name, isMobile: vp.hasTouch });
 

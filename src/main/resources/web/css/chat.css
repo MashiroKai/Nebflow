@@ -1742,28 +1742,34 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   display: none;
 }
 
-/* BU 按需围观入口批 · 支3（2026-12-02 · 设计稿 §三）：围观签面。
-   布局（statusRow/bridge 的定位槽）归 split.css 的 .takeover-viewer 族——此处
-   只管面材：状态行 = 事实行字面；桥 = 「接入接管」文字钮（sapphire tint，
-   既有点刻度 + 发丝边，不设新色值）。 */
-.nf-watch-status {
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text);
+/* M1 后台智能体面板「观察」入口与 AskHost 对话接管卡按钮 */
+.bg-watch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
-.nf-watch-bridge {
-  cursor: pointer;
-  border: var(--ds-border-width) solid rgb(var(--sapphire) / 0.4);
-  border-radius: var(--ds-radius-chip);
-  background: rgb(var(--sapphire) / 0.12);
-  color: rgb(var(--sapphire) / 0.95);
-  padding: var(--ds-space-1) var(--ds-space-1h);
-  font-size: var(--ds-fs-hint);
+.bg-askhost-chip {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(217, 119, 6, 0.15);
+  color: #d97706;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
-@media (hover: hover) {
-  .nf-watch-bridge:hover { background: rgb(var(--sapphire) / 0.2); }
+.file-card.takeover-card .takeover-open-btn {
+  padding: 5px 12px;
+  font-size: 12px;
+  line-height: 1.35;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
-.nf-watch-bridge:active { opacity: 0.7; }
-.nf-watch-bridge[hidden] { display: none; }
 
 /* Mail delivery mode badge (ask/queue/immediate) in the injected bubble
  * source label. ask = emphasis (sender is synchronously waiting), queue =

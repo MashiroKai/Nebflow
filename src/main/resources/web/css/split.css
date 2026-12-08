@@ -1,41 +1,69 @@
-/* Browser takeover: shared Canvas surface and compact mobile toolbar. */
+/* Browser takeover & live observe: shared Canvas surface and M1 dual-entry toolbar. */
 .takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; position:relative; }
 .takeover-title { margin:0; padding:var(--ds-space-3); color:var(--color-frame-text, var(--color-text)); background:var(--color-bg); border-radius:var(--ds-radius-chip); position:relative; z-index:2; }
-/* Takeover/watch bottom toolbar split: tools on bottom-left, actions on bottom-right. */
-.takeover-viewer > .takeover-zoom,
-.takeover-viewer > .nf-watch-bridge,
-.takeover-viewer > .takeover-pan,
-.takeover-viewer > .takeover-keyboard,
-.takeover-viewer > .takeover-finish {
-  position: absolute;
-  bottom: 16px;
-  width: var(--cv-size-circle-lg);
-  height: var(--cv-size-circle-lg);
-  border-radius: 50%;
+.live-banner-strip {
+  padding: 8px 12px;
+  font-size: 12px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  z-index: 10;
-  color: var(--color-text);
-  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-radius: var(--ds-radius-input) var(--ds-radius-input) 0 0;
+  margin-bottom: var(--ds-space-2);
 }
-.takeover-viewer > .takeover-zoom { left: var(--ds-space-4); }
-.takeover-viewer > .takeover-select { left: calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); }
-.takeover-viewer > .nf-watch-bridge {
-  left: auto;
+.live-banner-left { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; min-width: 0; }
+.live-banner-right { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.live-banner-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+.live-banner-dot.dot-live { background: var(--brand-green, #07c160); }
+.live-banner-dot.dot-human { background: rgb(var(--sapphire)); }
+.live-banner-dot.dot-off { background: var(--ds-danger-icon, #dc2626); }
+.live-banner-watch {
+  background: var(--color-surface);
+  color: var(--color-text-dim);
+  border: 1px solid var(--color-border);
+}
+.live-banner-human {
+  background: rgb(var(--sapphire) / 0.14);
+  color: rgb(var(--sapphire));
+  border: 1px solid rgb(var(--sapphire) / 0.25);
+}
+.live-banner-disconnected {
+  background: rgba(220, 38, 38, 0.12);
+  color: var(--ds-danger-icon, #dc2626);
+  border: 1px solid rgba(220, 38, 38, 0.25);
+}
+.live-banner-meta { font-size: 11px; opacity: 0.88; white-space: nowrap; }
+.live-banner-strip .takeover-finish { padding: 4px 12px; font-size: 12px; flex-shrink: 0; }
+.takeover-viewer > .live-viewer-pills {
+  position: absolute;
   right: var(--ds-space-4);
+  bottom: var(--ds-space-4);
+  z-index: 25;
 }
-.takeover-viewer > .nf-watch-bridge[hidden] { display: none; }
-.takeover-viewer > .takeover-pan { left: auto; right: calc(var(--ds-space-4) + 2 * var(--cv-row-pitch-lg)); }
-.takeover-viewer > .takeover-keyboard { left: auto; right: calc(var(--ds-space-4) + var(--cv-row-pitch-lg)); }
-.takeover-viewer > .takeover-finish { left: auto; right: var(--ds-space-4); }
+.live-disconnect-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: var(--cv-safe-top, 56px) var(--ds-space-4, 16px) var(--ds-space-4, 16px);
+  background: color-mix(in srgb, var(--color-bg) 82%, transparent);
+  text-align: center;
+}
+.live-disconnect-overlay[hidden] { display: none; }
+.live-disconnect-title { font-size: 14px; font-weight: 600; color: var(--color-text); }
+.live-disconnect-desc { font-size: 12px; color: var(--color-text-dim); max-width: 300px; line-height: 1.5; }
+.live-disconnect-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
 .takeover-viewer > .takeover-text-input:not([hidden]) {
   position: absolute;
   left: var(--ds-space-4);
   right: var(--ds-space-4);
-  bottom: calc(var(--ds-space-4) + var(--cv-size-circle-lg) + var(--ds-space-2));
-  z-index: 11;
+  bottom: calc(var(--ds-space-4) + var(--fab-size, 40px) + var(--ds-space-2));
+  z-index: 26;
   min-height: 44px;
   max-height: 96px;
   overflow-y: auto;

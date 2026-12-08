@@ -2199,18 +2199,22 @@ function bgRowActionsHtml({ rowKey, state, restorable = false, watch = null, age
   const delLabel = running ? t('subagents.rowStopDelete') : t('subagents.rowDelete');
   const delTip = running ? t('subagents.rowStopDeleteTip') : t('subagents.rowDeleteTip');
   const stopAttr = running ? ' data-bg-row-stop="1"' : '';
-  // 围观钮（2026-12-06）：只有该会话正在使用 BU（available && session 为真，即存在
-  // 活跃浏览器会话）时才显示；不活跃或未挂载时隐藏（零钮，不做灰态占位）。
+  // 观察按钮（M1 双入口口径）：只有该会话正在使用实时现场（available && session 为真）时才显示「观察」按钮；
+  // 含在途 AskHost 请求时附带「已发 AskHost」状态标记；不活跃或未挂载时隐藏。
   const watchVisible = !!(watch && watch.available && watch.session);
   const watchTipKey = watchVisible
     ? (watch.takingOver ? 'subagents.watchTipTakingOver' : 'subagents.watchTip')
     : '';
+  const askHostBadge = (watchVisible && watch.pendingRequest)
+    ? '<span class="bg-askhost-chip">' + escapeHtml(t('subagents.askHostSent')) + '</span>'
+    : '';
   const watchBtn = watchVisible
-    ? '<button type="button" class="nf-ic-btn bg-row-btn nf-ic-key" data-nf-ic="watch"'
+    ? askHostBadge
+      + '<button type="button" class="ui-btn ui-btn-secondary bg-watch-btn"'
       + ' data-bg-watch="' + escapeHtml(rowKeyStr) + '" data-bg-watch-agent="' + escapeHtml(String(agentName || '')) + '"'
       + ' aria-label="' + escapeHtml(t(watchTipKey)) + '" title="' + escapeHtml(t(watchTipKey)) + '">'
-      + nfIconHtml('watch')
       + (watch.takingOver ? '<span class="bg-watch-dot" aria-hidden="true"></span>' : '')
+      + '<span>' + escapeHtml(t('subagents.watchAction')) + '</span>'
       + '</button>'
     : '';
   const restoreBtn = restorable
