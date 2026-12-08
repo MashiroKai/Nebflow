@@ -94,7 +94,17 @@ class PromptFaceSplitSpec extends FunSuite:
       assert(text.contains("each acceptance criterion"))
       assert(text.contains("authorized"))
     assert(delegatePrompt.contains("Never invent results or bypass safety gates"))
-    assert(brief.contains("Do not merge, push, publish, tag or delete branches/worktrees on your own initiative"))
+    assert(
+      brief.contains(
+        "Once your branch passes full green verification, merge it promptly into the local baseline branch"
+      )
+    )
+    assert(
+      brief.contains(
+        "Do not push, publish, tag, promote to `main`/release lines, or restart production services without explicit author approval"
+      )
+    )
+    assert(!brief.contains("Do not merge, push, publish, tag or delete branches/worktrees on your own initiative"))
 
   test("delegate 面系统提示词 = 终态语义在位（回合结束 = 完成事件；无申报工具；blocked 类别退役）"):
     val text = delegatePrompt
@@ -108,7 +118,9 @@ class PromptFaceSplitSpec extends FunSuite:
       text.contains("If the task could not be completed, state the blocker plainly in the same text."),
       "「报不了 = 阻塞写进终稿正文」的语义在位"
     )
-    assert(text.contains("Integration discipline (hard)"), "永不自并纪律在位")
+    assert(text.contains("Integration discipline (hard)"), "集成纪律在位")
+    assert(text.contains("merge it promptly into the local baseline branch"), "全绿默认合入本地基线纪律在位")
+    assert(!text.contains("never merge on your own initiative"), "已移除「永不自并」旧限")
     assert(text.contains("Your roles: executor, dispatcher, manager"), "三角色段在位（delegate 语义）")
 
   test("delegate 面系统提示词模型可见面零节点申报纪律（零出现，防回流）"):
@@ -164,8 +176,16 @@ class PromptFaceSplitSpec extends FunSuite:
     assert(line.contains("say the blocker plainly in the same final text"), "blocked 折终稿语义在位（无独立 blocked 通道）")
     assert(!line.contains("node_report"), "brief 语义行零 node_report（delegate brief 面同判据）")
     assert(
-      line.contains("Do not merge, push, publish, tag or delete branches/worktrees on your own initiative"),
-      "永不自并纪律在位"
+      line.contains(
+        "Once your branch passes full green verification, merge it promptly into the local baseline branch"
+      ),
+      "全绿默认合入本地基线纪律在位"
+    )
+    assert(
+      line.contains(
+        "Do not push, publish, tag, promote to `main`/release lines, or restart production services without explicit author approval"
+      ),
+      "push/publish/tag/main/生产重启仍需作者显式批准"
     )
 
   // prompt-panel 面板批（2026-10-09）：面板展示面的双面投影钉——面板列表/详情
