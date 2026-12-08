@@ -598,6 +598,7 @@ object WeixinBindAutoWire:
   private def renderFailure(err: SocialChannels.Failure): String = err match
     case SocialChannels.Failure.InvalidField(f, r) => s"invalid field $f: $r"
     case SocialChannels.Failure.SecretMode(f, r) => s"could not store $f: $r"
+    case SocialChannels.Failure.AppIdConflict(appId, _, botName) => s"appId $appId already bound to $botName"
     case SocialChannels.Failure.Io(r) => s"storage error: $r"
     case SocialChannels.Failure.UnknownChannel(id) => s"unknown channel $id"
 

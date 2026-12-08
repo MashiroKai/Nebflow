@@ -3871,6 +3871,15 @@ private[gateway] object PresenceRoutes:
         BadRequest(Json.obj("error" -> "invalid_field".asJson, "field" -> field.asJson, "reason" -> reason.asJson))
       case Failure.SecretMode(field, reason) =>
         Forbidden(Json.obj("error" -> "secret_mode".asJson, "field" -> field.asJson, "reason" -> reason.asJson))
+      case Failure.AppIdConflict(appId, conflictBotId, conflictBotName) =>
+        Conflict(
+          Json.obj(
+            "error" -> "feishu_app_id_conflict".asJson,
+            "appId" -> appId.asJson,
+            "conflictBotId" -> conflictBotId.asJson,
+            "conflictBotName" -> conflictBotName.asJson
+          )
+        )
       case Failure.Io(reason) =>
         InternalServerError(Json.obj("error" -> "io".asJson, "reason" -> reason.asJson))
 

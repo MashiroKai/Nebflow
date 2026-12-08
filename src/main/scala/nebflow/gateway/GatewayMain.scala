@@ -3220,7 +3220,7 @@ object GatewayMain extends IOApp:
                                                                   // start is idempotent at plugin level, so the startAll
                                                                   // pass below is a no-op for it. Otherwise this is an
                                                                   // unregister no-op and boot behaves exactly as before.
-                                                                  _ <- nebflow.social.FeishuBridgePlugin.sync(
+                                                                  _ <- nebflow.social.FeishuBridgePlugin.syncAll(
                                                                     bridgeManager,
                                                                     PathUtil.dataRoot
                                                                   )

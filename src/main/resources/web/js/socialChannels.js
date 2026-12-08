@@ -184,7 +184,7 @@ export const SOCIAL_CHANNELS = [
     //   `allowed_ilink_user_ids` is the fail-closed admission SLOT (same shape
     //   as the feishu card's `allowed_open_ids`): empty = the allowlist is not
     //   enforced; filled = senders outside the list are dropped by the bridge.
-    hidden: false,
+    hidden: true,
     id: 'weixin-ilink',
     icon: 'message-circle',
     nameKey: 'social.weixinIlink.name',
@@ -230,6 +230,7 @@ export const SOCIAL_CHANNELS = [
     //   card: enabled=false IS the archive (credentials kept), so the face
     //   discriminator is simply the enabled flag and no disabled face exists.
     //   Channels without `scanBind` keep the plain card + switch shape.
+    hidden: true,
     id: 'feishu',
     icon: 'send',
     nameKey: 'social.feishu.name',

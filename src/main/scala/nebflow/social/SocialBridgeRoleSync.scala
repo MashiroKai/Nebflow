@@ -34,36 +34,31 @@ object SocialBridgeRoleSync:
   ): IO[Outcome] =
     IO.blocking(InstanceRoleStore.resolve(root, readBinding)).flatMap { resolution =>
       if resolution.socialChannelsAllowed then
-        (
-          IO.blocking(writeDrainState(root, settled = true)).attempt *> // promotion clears any pending-unsettled marker
-            FeishuBridgePlugin.sync(manager, root, feishuFactory, readBinding) *>
-            WeixinIlinkBridgePlugin.sync(manager, root, weixinFactory, readBinding)
-        ).as(Outcome(drainsSettled = true))
+        val store = nebflow.core.BotStore(root / "bots" / "bots.json")
+        store.list.flatMap { bots =>
+          val syncFeishu =
+            if bots.nonEmpty then FeishuBridgePlugin.syncAll(manager, root, store, readBinding)
+            else FeishuBridgePlugin.sync(manager, root, feishuFactory, readBinding)
+          (
+            IO.blocking(writeDrainState(root, settled = true)).attempt *> // promotion clears any pending-unsettled marker
+              syncFeishu *>
+              WeixinIlinkBridgePlugin.sync(manager, root, weixinFactory, readBinding)
+          ).as(Outcome(drainsSettled = true))
+        }
       else
-        // (demotion-boundary batch) Capture the registered instances BEFORE
-        // unregister — the drain postcondition is read off the very objects
-        // whose stop just ran (unregister removes them from the map, and its
-        // error containment must stay untouched).
-        //
-        // (repeat-demotion fix, #3420 coexist verdict) A REPEATED demote call
-        // finds NO registered instances — but that absence is ambiguous: clean
-        // state, or a PREVIOUS demotion whose drain never settled. Answering
-        // `forall` over an empty set vacuously claims settled=true and masks
-        // the still-in-flight residual leg (empirically proven by
-        // RepeatDemotionVacuousSuccessSpec). The outcome of the LAST demote
-        // arm that actually observed instances is persisted in a sidecar
-        // (`instance-drain-state`) and CARRIED by instance-less repeat calls,
-        // so no false success is possible; promotion (primary arm) clears it.
+        import cats.syntax.all.*
         for
-          feishuInst <- manager.plugin(FeishuBridgePlugin.Name)
-          weixinInst <- manager.plugin(WeixinIlinkBridgePlugin.Name)
+          regNames <- manager.registeredNames
+          targetNames = regNames.toList.filter(n =>
+            n == FeishuBridgePlugin.Name || n.startsWith(s"${FeishuBridgePlugin.Name}:") || n == WeixinIlinkBridgePlugin.Name
+          )
+          insts <- targetNames.traverse(manager.plugin).map(_.flatten)
           _ <- logger.info(
             s"instance-role: social bridges closed (${resolution.statusWire}: ${resolution.reasonOpt.getOrElse("blocked")})"
           )
-          _ <- manager.unregister(FeishuBridgePlugin.Name)
-          _ <- manager.unregister(WeixinIlinkBridgePlugin.Name)
-          hadInstances = feishuInst.isDefined || weixinInst.isDefined
-          drainedNow = feishuInst.forall(_.drainSettled) && weixinInst.forall(_.drainSettled)
+          _ <- targetNames.traverse_(manager.unregister)
+          hadInstances = insts.nonEmpty
+          drainedNow = insts.forall(_.drainSettled)
           _ <- IO.whenA(hadInstances)(IO.blocking(writeDrainState(root, settled = drainedNow)).attempt.void)
           carried <- IO.blocking(readDrainState(root))
         yield Outcome(
