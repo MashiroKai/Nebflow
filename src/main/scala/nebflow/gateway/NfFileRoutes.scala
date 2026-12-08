@@ -6,12 +6,49 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.gateway.NfFilePolicy.*
+import nebflow.neblink.core.DeviceIdentity
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
 import org.http4s.headers.`Content-Type`
 
+import java.util.concurrent.atomic.AtomicLong
+
 object NfFileRoutes:
+
+  // ── 权威端出站正文计数（P1/P2 验收用：区分正文出站字节与元数据/核权请求）────────
+  private val cTicketRequests = new AtomicLong(0)
+  private val cDescribeRequests = new AtomicLong(0)
+  private val cFileBodyRequests = new AtomicLong(0)
+  private val cFileBodyBytes = new AtomicLong(0)
+  private val cObjBodyRequests = new AtomicLong(0)
+  private val cObjBodyBytes = new AtomicLong(0)
+
+  final case class OutboundMetrics(
+    ticketRequests: Long,
+    describeRequests: Long,
+    fileBodyRequests: Long,
+    fileBodyBytes: Long,
+    objBodyRequests: Long,
+    objBodyBytes: Long
+  )
+
+  def outboundMetricsSnapshot: OutboundMetrics = OutboundMetrics(
+    ticketRequests = cTicketRequests.get(),
+    describeRequests = cDescribeRequests.get(),
+    fileBodyRequests = cFileBodyRequests.get(),
+    fileBodyBytes = cFileBodyBytes.get(),
+    objBodyRequests = cObjBodyRequests.get(),
+    objBodyBytes = cObjBodyBytes.get()
+  )
+
+  def resetOutboundMetrics(): Unit =
+    cTicketRequests.set(0)
+    cDescribeRequests.set(0)
+    cFileBodyRequests.set(0)
+    cFileBodyBytes.set(0)
+    cObjBodyRequests.set(0)
+    cObjBodyBytes.set(0)
 
   /**
    * 判据拒的日志可见性（Pop 图片 403 批 2026-10-24）：修前 `/api/nf-file` 的
@@ -284,6 +321,8 @@ object NfFileRoutes:
                               case Right((size, mtimeMs)) =>
                                 requestedRange(req).flatMap(parseByteRange(_, size)) match
                                   case Some((start, end)) =>
+                                    cFileBodyRequests.incrementAndGet()
+                                    cFileBodyBytes.addAndGet((end - start + 1L).max(0L))
                                     val base = serveRange(fsReal, size, mtimeMs, start, end)
                                     IO.pure(contentTypeFor(fsReal).fold(base)(base.putHeaders(_)))
                                   case None =>
@@ -305,6 +344,10 @@ object NfFileRoutes:
                             StaticFile
                               .fromPath(fsReal, Some(req))
                               .map { r =>
+                                if r.status == Status.Ok then
+                                  val sz = scala.util.Try(java.nio.file.Files.size(real)).getOrElse(0L)
+                                  cFileBodyRequests.incrementAndGet()
+                                  cFileBodyBytes.addAndGet(sz)
                                 // Cache-Control only on the cacheable positives (200 body /
                                 // 304 revalidation, which must restate the policy); the 404
                                 // leg stays untouched (minimal-diff: pre-#538 shape).
@@ -491,6 +534,8 @@ object NfFileRoutes:
           val size =
             try os.size(file)
             catch case _: Throwable => 0L
+          cObjBodyRequests.incrementAndGet()
+          cObjBodyBytes.addAndGet(size)
           IO.pure(
             Some(
               Response[IO](Status.Ok)
@@ -506,6 +551,8 @@ object NfFileRoutes:
           NfThumb.render(java.nio.file.Paths.get(entry.realPath), w).flatMap {
             case None => IO.pure(None)
             case Some((bytes, ext)) =>
+              cObjBodyRequests.incrementAndGet()
+              cObjBodyBytes.addAndGet(bytes.length.toLong)
               IO.blocking(NfThumb.store(cacheDir, tc, bytes, ext))
                 .as(
                   Some(
@@ -537,9 +584,15 @@ object NfFileRoutes:
     val real = fs2.io.file.Path(entry.realPath)
     if notModified then IO.pure(Response[IO](Status.NotModified).putHeaders(validators*))
     else
+      cObjBodyRequests.incrementAndGet()
+      cObjBodyBytes.addAndGet(entry.size)
+      val shaHeader: List[Header.ToRaw] =
+        if entry.fullSha256.nonEmpty then
+          List(Header.Raw(org.typelevel.ci.CIString("X-Nf-Content-Sha256"), entry.fullSha256))
+        else Nil
       IO.pure(
         Response[IO](Status.Ok)
-          .putHeaders(validators*)
+          .putHeaders((validators ++ shaHeader)*)
           .putHeaders(Header.Raw(org.typelevel.ci.CIString("Content-Length"), entry.size.toString))
           .withBodyStream(fs2.io.file.Files[IO].readAll(real, 64 * 1024, fs2.io.file.Flags.Read))
       ).map { base =>
@@ -598,7 +651,12 @@ object NfFileRoutes:
       tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))
     authorized.flatMap {
       case None => IO.pure(authDenied)
-      case Some(_) =>
+      case Some(cred) =>
+        cTicketRequests.incrementAndGet()
+        val accountSub = cred match
+          case Credential.ViaSession(rec) => rec.accountSub
+          case _ => "local-owner"
+        val authorityId = DeviceIdentity.readDeviceIdOnly.getOrElse("local-authority")
         req.as[Json].attempt.flatMap {
           case Left(e) =>
             BadRequest(s"malformed ticket request body: ${e.getMessage}")
@@ -632,7 +690,9 @@ object NfFileRoutes:
                       }.attempt
                         .map(_.toOption.getOrElse((0L, 0L)))
                         .flatMap { case (size, mtime) =>
-                          objects.register(real.toString, size, mtime).flatMap { cidOpt =>
+                          objects.registerWithHash(real.toString, size, mtime).flatMap { pairOpt =>
+                            val cidOpt = pairOpt.map(_._1)
+                            val sha256Opt = pairOpt.map(_._2)
                             store.issue(sessionId, real.toString).map { issued =>
                               Right(
                                 p,
@@ -641,7 +701,11 @@ object NfFileRoutes:
                                   "exp" -> issued.expiresAt.asJson,
                                   "uses" -> issued.remaining.asJson,
                                   "size" -> size.asJson,
-                                  "cid" -> cidOpt.asJson
+                                  "cid" -> cidOpt.asJson,
+                                  "sha256" -> sha256Opt.asJson,
+                                  "authorityId" -> authorityId.asJson,
+                                  "accountSub" -> accountSub.asJson,
+                                  "resourceId" -> real.toString.asJson
                                 )
                               )
                             }
@@ -761,5 +825,155 @@ object NfFileRoutes:
         )
     }
   end nfReachRoutes
+
+  /**
+   * A 端批量资源描述与核权/强版本端点（P1 跨设备持久缓存）：
+   *   `POST /api/nf-cache/describe`
+   * 入参：`{ "items": [{ "path": "...", "width": 480? }] }`
+   * 出参：`{ "authorityId": "...", "accountSub": "...", "items": [{ path, allowed, resourceId, representation, sha256, size, mtimeMs, cid, reason? }] }`
+   * 仅作核权与强版本元数据返回，绝不回传正文。
+   */
+  def nfCacheDescribeRoutes(
+    tokenRef: cats.effect.Ref[IO, String],
+    policy: NfPathPolicy = NfPathPolicy.memoized(),
+    sessions: GatewaySessionStore,
+    home: java.nio.file.Path = NfFilePolicy.processHome,
+    objects: NfObjStore = NfObjStore.memoized,
+    thumbCacheDir: os.Path = NfThumb.defaultCacheDir
+  ): HttpRoutes[IO] = HttpRoutes.of[IO] { case req @ POST -> Root / "api" / "nf-cache" / "describe" =>
+    tokenRef.get
+      .flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))
+      .flatMap {
+        case None => IO.pure(authDenied)
+        case Some(cred) =>
+          cDescribeRequests.incrementAndGet()
+          val accountSub = cred match
+            case Credential.ViaSession(rec) => rec.accountSub
+            case _ => "local-owner"
+          val authorityId = DeviceIdentity.readDeviceIdOnly.getOrElse("local-authority")
+          req.as[Json].attempt.flatMap {
+            case Left(e) => BadRequest(s"malformed describe body: ${e.getMessage}")
+            case Right(body) =>
+              val rawItems = body.hcursor.downField("items").as[List[Json]].getOrElse(Nil)
+              rawItems
+                .traverse { item =>
+                  val path = item.hcursor.downField("path").as[String].getOrElse("")
+                  val widthOpt = item.hcursor.downField("width").as[Int].toOption.filter(w => w >= 1 && w <= NfThumb.MaxWidth)
+                  if path.isEmpty then
+                    IO.pure(Json.obj("path" -> path.asJson, "allowed" -> false.asJson, "reason" -> "empty-path".asJson))
+                  else
+                    nfFileVerdictTolerant(path, policy, home).flatMap {
+                      case denied: NfVerdict.Denied =>
+                        IO.pure(
+                          Json.obj("path" -> path.asJson, "allowed" -> false.asJson, "reason" -> denied.reason.asJson)
+                        )
+                      case NfVerdict.Allowed(real, _) =>
+                        IO.blocking {
+                          (java.nio.file.Files.size(real), java.nio.file.Files.getLastModifiedTime(real).toMillis)
+                        }.attempt
+                          .map(_.toOption.getOrElse((0L, 0L)))
+                          .flatMap { case (fullSize, mtime) =>
+                            objects.registerWithHash(real.toString, fullSize, mtime, forceRehash = true).flatMap {
+                              case None =>
+                                IO.pure(
+                                  Json.obj(
+                                    "path" -> path.asJson,
+                                    "allowed" -> true.asJson,
+                                    "authorityId" -> authorityId.asJson,
+                                    "accountSub" -> accountSub.asJson,
+                                    "resourceId" -> real.toString.asJson,
+                                    "representation" -> "full".asJson,
+                                    "sha256" -> Json.Null,
+                                    "size" -> fullSize.asJson,
+                                    "mtimeMs" -> mtime.asJson,
+                                    "cid" -> Json.Null
+                                  )
+                                )
+                              case Some((cid, fullSha)) =>
+                                widthOpt match
+                                  case None =>
+                                    IO.pure(
+                                      Json.obj(
+                                        "path" -> path.asJson,
+                                        "allowed" -> true.asJson,
+                                        "authorityId" -> authorityId.asJson,
+                                        "accountSub" -> accountSub.asJson,
+                                        "resourceId" -> real.toString.asJson,
+                                        "representation" -> "full".asJson,
+                                        "sha256" -> fullSha.asJson,
+                                        "size" -> fullSize.asJson,
+                                        "mtimeMs" -> mtime.asJson,
+                                        "cid" -> cid.asJson
+                                      )
+                                    )
+                                  case Some(w) =>
+                                    val tc = NfThumb.thumbCid(cid, w)
+                                    val thumbMetaIO: IO[(String, String, Long)] = NfThumb.cached(thumbCacheDir, tc) match
+                                      case Some((file, _)) =>
+                                        IO.blocking {
+                                          val sha = NfObjStore.hashFile(file.toNIO)
+                                          val sz = os.size(file)
+                                          (s"thumb:w=$w", sha, sz)
+                                        }
+                                      case None =>
+                                        NfThumb.render(real, w).flatMap {
+                                          case Some((bytes, ext)) =>
+                                            IO.blocking {
+                                              NfThumb.store(thumbCacheDir, tc, bytes, ext)
+                                              val md = java.security.MessageDigest.getInstance("SHA-256")
+                                              val sha = md.digest(bytes).map(b => "%02x".format(b & 0xff)).mkString
+                                              (s"thumb:w=$w", sha, bytes.length.toLong)
+                                            }
+                                          case None =>
+                                            IO.pure(("full", fullSha, fullSize))
+                                        }
+                                    thumbMetaIO.map { case (rep, sha, sz) =>
+                                      Json.obj(
+                                        "path" -> path.asJson,
+                                        "allowed" -> true.asJson,
+                                        "authorityId" -> authorityId.asJson,
+                                        "accountSub" -> accountSub.asJson,
+                                        "resourceId" -> real.toString.asJson,
+                                        "representation" -> rep.asJson,
+                                        "sha256" -> sha.asJson,
+                                        "size" -> sz.asJson,
+                                        "mtimeMs" -> mtime.asJson,
+                                        "cid" -> cid.asJson
+                                      )
+                                    }
+                            }
+                          }
+                    }
+                }
+                .flatMap { described =>
+                  Ok(
+                    Json.obj(
+                      "authorityId" -> authorityId.asJson,
+                      "accountSub" -> accountSub.asJson,
+                      "items" -> described.asJson
+                    )
+                  )
+                }
+          }
+      }
+  }
+
+  /** A 端出站正文与元数据计数读数（仅环回可读，脱敏无路径/凭据）。 */
+  def nfCacheMetricsRoutes: HttpRoutes[IO] = HttpRoutes.of[IO] { case req @ GET -> Root / "api" / "nf-cache" / "metrics" =>
+    if !LoopbackLeg.isLoopback(req) then IO.pure(Response[IO](Status.Forbidden))
+    else
+      val m = outboundMetricsSnapshot
+      Ok(
+        Json.obj(
+          "ticketRequests" -> m.ticketRequests.asJson,
+          "describeRequests" -> m.describeRequests.asJson,
+          "fileBodyRequests" -> m.fileBodyRequests.asJson,
+          "fileBodyBytes" -> m.fileBodyBytes.asJson,
+          "objBodyRequests" -> m.objBodyRequests.asJson,
+          "objBodyBytes" -> m.objBodyBytes.asJson,
+          "totalBodyBytes" -> (m.fileBodyBytes + m.objBodyBytes).asJson
+        )
+      )
+  }
 
 end NfFileRoutes

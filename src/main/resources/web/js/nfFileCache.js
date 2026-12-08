@@ -533,6 +533,12 @@ export async function nfCacheReset() {
   bucketBytesMap.local = 0; bucketBytesMap.device = 0; bucketBytesMap.server = 0;
   memoryBlobs.clear();
   saveIndex();
+  if (typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.privateFileCacheEnabled) {
+    try {
+      const lpc = await import('./localPrivateCache.js');
+      await lpc.purgeActiveLocalCache();
+    } catch { /* B 引擎未就绪时仍完成浏览器侧清空 */ }
+  }
 }
 
 // ── canvas viewer 接账本（M2 · 设计 v1 §7 M1-2 本批落地）────────────────────
@@ -628,6 +634,10 @@ export function nfViewerSourceSync(p) {
   const { absPath, objectUrl, pane, width, expectedCid } = p || {};
   if (objectUrl) return { url: objectUrl, cached: false };
   if (!absPath || !configNow().enabled) return null;
+  // 跨设备私有持久缓存开启时，禁止绕过 A 端核权直接同步回放旧字节（防撤权/删除闪旧件）
+  if (typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.privateFileCacheEnabled) {
+    return null;
+  }
   const wNum = Number(width);
   const previewW = Number.isFinite(wNum) && wNum > 0 ? Math.round(wNum) : 0;
   const cacheKey = 'nf:' + absPath + (previewW ? '@w' + previewW : '');
@@ -665,6 +675,74 @@ export async function nfViewerSource(p) {
   const wNum = Number(width);
   const previewW = Number.isFinite(wNum) && wNum > 0 ? Math.round(wNum) : 0;
   const cacheKey = 'nf:' + absPath + (previewW ? '@w' + previewW : '');
+
+  // ── P1 跨设备设备级持久缓存分支（开关开启时启用；关闭时零改动走原路径）────────
+  if (typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.privateFileCacheEnabled) {
+    const lpc = await import('./localPrivateCache.js');
+    const descRes = await lpc.describeAuthorityObjects([
+      previewW ? { path: absPath, width: previewW } : { path: absPath },
+    ]);
+    if (!descRes.ok) {
+      await dropEntry(cacheKey);
+      const err = /** @type {Error & {status?: number}} */ (new Error('HTTP ' + (descRes.status || 503)));
+      err.status = descRes.status || 503;
+      throw err;
+    }
+    const item = descRes.items && descRes.items[0];
+    if (!item || !item.allowed) {
+      await dropEntry(cacheKey);
+      const err = /** @type {Error & {status?: number, nfReason?: string}} */ (
+        new Error('HTTP 403 (' + ((item && item.reason) || 'denied') + ')')
+      );
+      err.status = 403;
+      err.nfReason = (item && item.reason) || 'denied';
+      throw err;
+    }
+    // 已核权且版本已知：先查浏览器缓存（仅当 contentCid 与 sha256 均匹配当前权威版本才算命中）
+    if (item.cid) {
+      const browserHit = await nfCachedBlob(cacheKey, item.cid);
+      if (browserHit) {
+        const typed = ensureBlobType(browserHit, absPath);
+        const url = trackViewerUrl(pane || document.body, URL.createObjectURL(typed));
+        return { url, cached: true };
+      }
+    }
+    // 浏览器未命中（如清除了站点数据）→ 跨标签合并锁内优先读 B 引擎持久盘，未命中再向 A 取并写入 B
+    if (item.sha256) {
+      const lockKey = `${item.authorityId}:${item.accountSub}:${item.resourceId}:${item.representation}:${item.sha256}`;
+      const result = await lpc.withCrossTabObjectLock(lockKey, async () => {
+        const bHit = await lpc.readObjectFromLocalEngine(item);
+        if (bHit && bHit.blob) {
+          void nfCachePut(cacheKey, bHit.blob, `${item.size}:${item.mtimeMs || 0}`, {
+            hash: item.sha256.slice(0, 16),
+            contentCid: item.cid || '',
+            srcPath: absPath,
+          });
+          return { blob: bHit.blob, cached: true };
+        }
+        const nfTicket = await import('./nfTicket.js');
+        const ticketedUrl = await nfTicket.contentAddressedUrl(
+          absPath,
+          previewW || undefined,
+          { freshMeta: true }
+        );
+        const fetchUrl = (previewW ? null : await nfTicket.largeFileDirectUrl(absPath)) || ticketedUrl;
+        const fetched = await fetchBlobWithProgress(fetchUrl, onProgress || null, { revalidate: true });
+        await lpc.writeObjectToLocalEngine(item, fetched.blob);
+        void nfCachePut(cacheKey, fetched.blob, fetched.version, {
+          hash: item.sha256.slice(0, 16),
+          contentCid: item.cid || nfTicket.cidOf(absPath) || '',
+          srcPath: absPath,
+        });
+        return { blob: fetched.blob, cached: false };
+      });
+      const typed = ensureBlobType(result.blob, absPath);
+      const url = trackViewerUrl(pane || document.body, URL.createObjectURL(typed));
+      return { url, cached: result.cached };
+    }
+    // 超大件（sha256 为空）诚实降级走原票据/Range 路径
+  }
+
   const nfTicket = await import('./nfTicket.js');
   let currentCid = nfTicket.cidOf(absPath);
   const fastHit = await nfCachedBlob(cacheKey, currentCid);
