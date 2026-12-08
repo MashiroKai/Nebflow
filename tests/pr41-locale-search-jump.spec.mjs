@@ -67,6 +67,10 @@ async function newPage(locale) {
   await page.addInitScript((loc) => {
     localStorage.setItem('nebflow_token', 'smoke-token');
     localStorage.setItem('nebflow_locale', loc);
+    // 2026-11-26 起 mainNonReport 缺省关闭（nf-hide-main-non-report 会隐藏 .row.tool）；
+    // S1 前提需显式开启主会话非报告行以验证 #41 tool-card 本地化标签。
+    localStorage.setItem('nebflow_mainNonReport', '1');
+    localStorage.setItem('stand_mainNonReport', '1');
   }, locale);
 
   await page.route('**/*', (route) => {
@@ -108,8 +112,8 @@ async function newPage(locale) {
     const s = (await import('/js/state.js')).default;
     return s.activeSessionId === sid && s.ws && s.ws.readyState === 1;
   }, SID, { timeout: 15000 });
-  // Chat DOM must carry the tool cards (browse/浮窗定位仍消费 tool 行)。
-  await page.waitForSelector('.row.tool .tool-card', { timeout: 10000 });
+  // Chat DOM must carry the tool cards (browse/浮窗定位仍消费 tool 行；主会话过程行默认 nf-tucked，断言附着在 DOM 即可)。
+  await page.waitForSelector('.row.tool .tool-card', { state: 'attached', timeout: 10000 });
   await page.waitForTimeout(300);
   return { page, context, pageErrors };
 }

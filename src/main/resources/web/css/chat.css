@@ -1695,6 +1695,15 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 #chat .nf-main-filtered { display: none; }
 .nf-hide-main-non-report #chat .nf-main-filtered { display: block; }
 .nf-hide-main-non-report #chat .nf-main-original { display: none; }
+/* 搜索跳转临时揭示（2026-12-08）：nf-hide-main-non-report 开启时，仅对命中行做临时揭示，
+   不影响其他非报告行与全局开关。 */
+.nf-hide-main-non-report #chat .row.nf-search-reveal,
+.nf-hide-main-non-report #chat .row.nf-search-reveal.nf-main-no-report,
+.nf-hide-main-non-report #chat .row.nf-search-reveal:has(> .bubble[data-nf-zero-output]),
+.nf-hide-main-non-report #chat .row.ai.thinking-row.nf-search-reveal,
+.nf-hide-main-non-report #chat .row.tool.nf-search-reveal { display: flex; }
+.nf-hide-main-non-report #chat .row.nf-search-reveal .nf-main-filtered { display: none; }
+.nf-hide-main-non-report #chat .row.nf-search-reveal .nf-main-original { display: block; }
 
 .bubble.injected {
   color: var(--color-text);

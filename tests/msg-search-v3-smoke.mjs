@@ -158,7 +158,12 @@ const dateEnabled = await tabs.nth(4).getAttribute('aria-disabled');
 check('§3 date tab still enabled after leaving media', dateEnabled !== 'true', String(dateEnabled));
 
 // Exercise the actual filtering chain with two distinguishable sessions.
+// 桌面端自 f2670006e 起默认 scope === 'all'，先切到 'current' 再切回 'all' 才能触发真实切换与重查。
+await page.locator('#search-scope').click();
+await page.locator('.project-open-menu [role="menuitemradio"]').nth(0).click();
+await page.waitForTimeout(400);
 extraSession = true;
+await page.evaluate((sid) => window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: sid } })), SID);
 await page.locator('#search-scope').click();
 await page.locator('.project-open-menu [role="menuitemradio"]').nth(1).click();
 await page.waitForFunction(() => document.querySelector('#search-results')?.textContent.includes('unique other agent marker'), null, { timeout: 5000 });
@@ -168,6 +173,7 @@ await page.locator('.project-open-menu [role="menuitemradio"]').filter({ hasText
 await page.waitForFunction(() => document.querySelector('#search-agent')?.value === 'OtherAgent' && document.querySelector('#search-results')?.textContent.includes('unique other agent marker') && !document.querySelector('#search-results')?.textContent.includes('today plain message'), null, { timeout: 5000 });
 check('agent selection filters results', true);
 additionalSession = true;
+await page.evaluate((sid) => window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: sid } })), SID);
 const refresh = page.waitForResponse(response => response.url().includes('/api/sessions?') && response.request().method() === 'GET', { timeout: 5000 });
 await page.locator('#search-keyword').fill('unique');
 await refresh;

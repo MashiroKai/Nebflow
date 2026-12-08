@@ -3509,8 +3509,33 @@ export function revealSessionMessage({ sessionId, text = '', ts = 0 }) {
   );
 }
 
-/** @param {HTMLElement} el */
-function flashRow(el) {
+/**
+ * @param {HTMLElement} el
+ * @param {string} [matchedSnippet]
+ */
+function flashRow(el, matchedSnippet = '') {
+  const chat = chatViews.primary?.dom?.chat;
+  const row = /** @type {HTMLElement} */ (el.closest('.row') || el);
+  if (chat) {
+    chat.querySelectorAll('.row.nf-search-reveal').forEach((r) => {
+      if (r !== row) r.classList.remove('nf-search-reveal');
+    });
+  }
+  if (document.documentElement.classList.contains('nf-hide-main-non-report')) {
+    const rowHidden = getComputedStyle(row).display === 'none';
+    const filteredEl = row.querySelector('.nf-main-filtered');
+    const originalEl = row.querySelector('.nf-main-original');
+    const hitInOriginalOnly = !!(
+      matchedSnippet &&
+      filteredEl &&
+      originalEl &&
+      !stripForMatch(filteredEl.textContent).includes(matchedSnippet) &&
+      stripForMatch(originalEl.textContent).includes(matchedSnippet)
+    );
+    if (rowHidden || hitInOriginalOnly) {
+      row.classList.add('nf-search-reveal');
+    }
+  }
   expandGroupContaining(el); // #346 E10: reveal collapsed turn before scrolling
   // 就近滚容器（overflow-y auto/scroll 的最近祖先）内平滑居中——禁
   // scrollIntoView（泄漏进 overflow:hidden 祖先，msgQuote.js 同纪律）。
@@ -3566,7 +3591,7 @@ function scrollToMessage(res, st) {
   for (const snippet of snippets) {
     const rows = chat.querySelectorAll('.row, .tool-card');
     for (const el of rows) {
-      if (stripForMatch(el.textContent).includes(snippet)) { st.done = true; flashRow(el); return; }
+      if (stripForMatch(el.textContent).includes(snippet)) { st.done = true; flashRow(/** @type {HTMLElement} */ (el), snippet); return; }
     }
   }
   // 2. Exact-timestamp fallback — covers image-only / very short messages
