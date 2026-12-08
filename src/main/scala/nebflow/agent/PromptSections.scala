@@ -519,6 +519,15 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
       condition = _ => true,
       body = uiCardSelectionSection
     ),
+    // --- 全用户对话型 Bot 共享硬约束（AskUserQuestion 强制规范）：
+    // 待拍板必走 AskUserQuestion，严禁纯文本软问句收尾；单源 Defaults.AskUserHardRule。
+    // 仅注入拥有 AskUserQuestion 的用户对话型会话（root / temp / bot / standalone / dispatcher）；
+    // 后台纯执行 worker（nebflow / subagent / subagent-worker）与 Canvas Ask 不注入。
+    PromptSection(
+      383,
+      condition = ctx => ctx.availableTools.contains("AskUserQuestion") || ctx.isRootAgent || ctx.isTempSession,
+      body = nebflow.shared.Defaults.AskUserHardRule
+    ),
 
     // --- 轨道二 #5 identity clauses (before tool guides — who reads your
     // output comes first). Only when dedicatedAgents guardrails are enabled:

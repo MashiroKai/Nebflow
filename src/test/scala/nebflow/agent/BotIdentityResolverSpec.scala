@@ -84,3 +84,15 @@ class BotIdentityResolverSpec extends FunSuite:
       assertEquals(orphan, None)
     finally os.remove.all(dir)
   }
+
+  test("buildBotAllowedToolSet always includes AskUserQuestion even with empty plugins or no sessionId") {
+    assert(BotIdentityResolver.buildBotAllowedToolSet(None, Set.empty).contains("AskUserQuestion"))
+    assert(BotIdentityResolver.buildBotAllowedToolSet(Some("bot-sess-empty"), Set.empty).contains("AskUserQuestion"))
+    assert(
+      BotIdentityResolver.buildBotAllowedToolSet(Some("bot-sess-unmounted"), Set("nonexistent-plugin")).contains(
+        "AskUserQuestion"
+      )
+    )
+    assert(BotIdentityResolver.buildBotSystemPrompt(sampleBot).contains("AskUserQuestion"))
+    assert(BotIdentityResolver.buildTempSessionSystemPrompt.contains("AskUserQuestion"))
+  }

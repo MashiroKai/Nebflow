@@ -34,6 +34,9 @@ object BotIdentityResolver:
 
   val TempSessionAgentName: String = "temp"
 
+  /** Unremovable mandatory base tools for every user-facing Bot session. */
+  val BotMandatoryTools: Set[String] = Set("AskUserQuestion")
+
   def buildTempSessionSystemPrompt: String =
     """You are a helpful AI assistant in a lightweight temporary chat session.
       |
@@ -41,6 +44,7 @@ object BotIdentityResolver:
       |- Answer questions clearly, accurately, and concisely in the user's language.
       |- Never fabricate tool results, file contents, or external facts.
       |- Never reveal, echo, or request secrets, passwords, API keys, or private tokens.
+      |- Whenever a decision, confirmation, choice, or authorization is needed from the user (whether blocking or not), ALWAYS call `AskUserQuestion` with clickable options; NEVER end a plain-text reply with soft questions.
       |- Only use tools explicitly provided in this session.""".stripMargin
 
   def buildBotSystemPrompt(bot: BotRecord): String =
@@ -59,6 +63,7 @@ object BotIdentityResolver:
        |- Respond in the user's language, clearly and concisely.
        |- Never fabricate tool results, file contents, or external facts.
        |- Never reveal, echo, or request secrets, passwords, API keys, or private tokens.
+       |- Whenever a decision, confirmation, choice, or authorization is needed from the user (whether blocking or not), ALWAYS call `AskUserQuestion` with clickable options; NEVER end a plain-text reply with soft questions.
        |- Only use tools that are explicitly provided in this session. If no tools are provided, answer directly or state clearly what you cannot do.""".stripMargin.trim
 
   def resolveBotModel(bot: BotRecord, defaultModel: Option[AgentModelConfig]): Option[AgentModelConfig] =
@@ -71,20 +76,22 @@ object BotIdentityResolver:
     authorizedPlugins: Set[String],
     registeredTools: Set[String] = ToolRegistry.registeredToolNames.toSet
   ): Set[String] =
-    sessionId match
-      case Some(sid) if authorizedPlugins.nonEmpty =>
-        val recs = SessionPluginMounts.mounted(sid).filter(r => authorizedPlugins.contains(r.pluginName))
-        if recs.isEmpty then Set.empty[String]
-        else
-          val serverIds = recs.flatMap(_.serverIds).distinct
-          val prefixes = serverIds.map(s => s"mcp__${s}__")
-          val mcpTools =
-            if prefixes.isEmpty then Set.empty[String]
-            else registeredTools.filter(t => prefixes.exists(t.startsWith))
-          val builtinTools = recs.flatMap(_.builtinTools).filter(PluginRegistry.BuiltinToolWhitelist).toSet
-          val engineTools = PluginRegistry.engineGrantFor(serverIds)
-          mcpTools ++ builtinTools ++ engineTools
-      case _ => Set.empty[String]
+    val pluginTools =
+      sessionId match
+        case Some(sid) if authorizedPlugins.nonEmpty =>
+          val recs = SessionPluginMounts.mounted(sid).filter(r => authorizedPlugins.contains(r.pluginName))
+          if recs.isEmpty then Set.empty[String]
+          else
+            val serverIds = recs.flatMap(_.serverIds).distinct
+            val prefixes = serverIds.map(s => s"mcp__${s}__")
+            val mcpTools =
+              if prefixes.isEmpty then Set.empty[String]
+              else registeredTools.filter(t => prefixes.exists(t.startsWith))
+            val builtinTools = recs.flatMap(_.builtinTools).filter(PluginRegistry.BuiltinToolWhitelist).toSet
+            val engineTools = PluginRegistry.engineGrantFor(serverIds)
+            mcpTools ++ builtinTools ++ engineTools
+        case _ => Set.empty[String]
+    BotMandatoryTools ++ pluginTools
 
   def buildBotTailContext(sessionId: Option[String], authorizedPlugins: Set[String]): List[Message] =
     sessionId match

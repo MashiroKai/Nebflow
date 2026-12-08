@@ -295,6 +295,9 @@ trait Tool:
 
   /** Whether this trusted-identity tool is also permitted in lightweight temp sessions (`sessionKind = "temp"`). */
   def allowsTempSessionIdentity: Boolean = false
+
+  /** Whether this trusted-identity tool is also permitted in user-facing bot sessions (`role = "bot"`). */
+  def allowsBotSessionIdentity: Boolean = false
   def summarize(input: JsonObject): String
   def summarizeResult(input: JsonObject, result: String): String
   def maxResultSizeChars: Int = Defaults.DefaultMaxResultSizeChars

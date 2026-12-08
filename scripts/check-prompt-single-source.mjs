@@ -115,6 +115,13 @@ const RULES = [
     allowOther: [],
     why: 'node 与 delegate 两面共享的马斯克五步法执行面纪律单源，禁止在其他文件复制。',
   },
+  {
+    id: 'S7 全用户对话型 Bot AskUserQuestion 硬约束',
+    literal: '── Decision & confirmation discipline (AskUserQuestion) ──',
+    expectIn: { [CATALOG]: 1 },
+    allowOther: [],
+    why: '全用户对话型 Bot 共享的 AskUserQuestion 硬约束单源，禁止在其他文件复制。',
+  },
 
   // ── 压缩提示（PromptCatalog.Compact）──
   {

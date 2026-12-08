@@ -59,4 +59,27 @@ class ToolExecutionIdentitySpec extends munit.FunSuite:
     intercept[IllegalArgumentException](ToolExecutionIdentity.issue("temp", "root"))
     intercept[IllegalArgumentException](ToolExecutionIdentity.issue("Nebula", "temp"))
   }
+
+  test("bot session identity allows AskUserQuestion at depth 0 while staying isolated from other privileged tools") {
+    val base = ToolContext(projectRoot = "/tmp")
+    val botDef = nebflow.actor.AgentDef(name = "custom-bot", description = "", tools = List("Read"))
+    val bot = base.copy(
+      executionIdentity = Some(ToolExecutionIdentity.issue("custom-bot", "bot")),
+      agentDef = Some(botDef)
+    )
+
+    assert(bot.hasTrustedExecutionIdentity)
+    assert(bot.isTrustedBotExecution)
+    assert(!bot.isTrustedRootExecution)
+    assert(!bot.isTrustedTempExecution)
+    assert(!bot.copy(depth = 1).isTrustedBotExecution)
+    assert(AskUserQuestionTool.allowsBotSessionIdentity)
+    assert(AskUserQuestionTool.trustedIdentityError(bot).isEmpty)
+    assert(AskUserQuestionTool.trustedIdentityError(bot.copy(depth = 1)).nonEmpty)
+    ToolRegistry.TOOL_MAP.values
+      .filter(t => t.requiresTrustedExecutionIdentity && t != AskUserQuestionTool)
+      .foreach { tool =>
+        assert(!tool.allowsBotSessionIdentity, s"${tool.name} must not allow bot session identity")
+      }
+  }
 end ToolExecutionIdentitySpec

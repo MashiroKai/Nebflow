@@ -780,7 +780,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             )
             allowedTools = botRecordOpt match
               case Some(bot) =>
-                baseAllowedTools + "Pop" ++ (
+                baseAllowedTools + "Pop" ++ BotIdentityResolver.BotMandatoryTools ++ (
                   if bot.plugins.nonEmpty then
                     BotIdentityResolver.buildBotAllowedToolSet(stateForLlm.sessionId, bot.plugins.toSet)
                   else Set.empty
@@ -1672,7 +1672,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           )
           botRecordOpt match
             case Some(bot) =>
-              baseAllowedTools + "Pop" ++ (
+              baseAllowedTools + "Pop" ++ BotIdentityResolver.BotMandatoryTools ++ (
                 if bot.plugins.nonEmpty then
                   BotIdentityResolver.buildBotAllowedToolSet(state.sessionId, bot.plugins.toSet)
                 else Set.empty
@@ -1945,8 +1945,15 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             Some(nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, "root"))
           else if depth == 0 && effectiveDef.name == BotIdentityResolver.TempSessionAgentName then
             Some(nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, "temp"))
-          else if depth == 0 && botRecordOpt.isDefined then
-            Some(nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, "bot"))
+          else if depth == 0 && (botRecordOpt.isDefined || state.isDispatcher || isUserFacingStandaloneBot(
+              effectiveDef,
+              depth,
+              state.isFlowNode,
+              nebflow.core.delegate.DelegateSessions.isDelegateSession(state.sessionId),
+              nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
+              nebflow.core.ask.AskSessions.isGitVizSession(state.sessionId)
+            ))
+          then Some(nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, "bot"))
           else None,
         sandbox = sandboxPolicy,
         parentAllowedTools = Some(allowedTools)
@@ -3393,7 +3400,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     ToolRegistry.TOOL_MAP.get(call.name) match
       case Some(tool)
           if tool.requiresTrustedExecutionIdentity &&
-            !(ctx.isTrustedRootExecution || (tool.allowsTempSessionIdentity && ctx.isTrustedTempExecution)) =>
+            !(ctx.isTrustedRootExecution ||
+              (tool.allowsTempSessionIdentity && ctx.isTrustedTempExecution) ||
+              (tool.allowsBotSessionIdentity && ctx.isTrustedBotExecution)) =>
         IO.pure(
           ToolExecResult(
             s"Tool ${tool.name} requires a trusted execution identity; access denied.",
@@ -4099,10 +4108,31 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       else if askSession then nebflow.core.ask.AskSessions.AllowedTools
       else if tempSession then nebflow.core.ask.AskSessions.TempSessionAllowedTools
       else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName then ordinary
+      else if isUserFacingStandaloneBot(agentDef, depth, isFlowNode, delegateSession, askSession, askGitViz) then
+        ordinary + "request_plugin_mount" + nebflow.core.tools.AskUserQuestionTool.Name
       else ordinary + "request_plugin_mount"
     agentDef.parentAllowedTools.fold(baseResult)(baseResult.intersect)
 
   end buildAllowedToolSet
+
+  private[agent] def isUserFacingStandaloneBot(
+    agentDef: AgentDef,
+    depth: Int,
+    isFlowNode: Boolean,
+    delegateSession: Boolean,
+    askSession: Boolean,
+    askGitViz: Boolean
+  ): Boolean =
+    depth == 0 &&
+      !isFlowNode &&
+      !delegateSession &&
+      !askSession &&
+      !askGitViz &&
+      agentDef.category != "flow" &&
+      agentDef.category != "team" &&
+      agentDef.name != nebflow.core.entity.BuiltinAgents.ExecutorName &&
+      agentDef.name != nebflow.core.entity.BuiltinAgents.SubagentName &&
+      agentDef.name != nebflow.core.entity.BuiltinAgents.SubagentWorkerName
   // scalafix:on DisableSyntax
 
   protected def buildToolList(

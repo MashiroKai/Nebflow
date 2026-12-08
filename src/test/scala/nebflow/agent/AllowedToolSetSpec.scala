@@ -920,4 +920,24 @@ class AllowedToolSetSpec extends FunSuite:
     )
     assert(!ContextRefresher.shouldInjectMemory("Nebula", headless = false, isBot = false, isTempSession = true))
     assert(!ContextRefresher.shouldInjectMemory("temp", headless = false, isBot = false, isTempSession = true))
+
+  test(
+    "all user-facing bots always receive AskUserQuestion regardless of minimal tool whitelist, while background workers stay isolated"
+  ):
+    val minimalCustomBot = mkDef("custom-bot", List("Read"))
+    val emptyCustomBot = mkDef("empty-bot", Nil)
+    assert(CoreProbe.allowed(minimalCustomBot).contains("AskUserQuestion"))
+    assert(CoreProbe.allowed(emptyCustomBot).contains("AskUserQuestion"))
+    assert(CoreProbe.allowed(mkDef("Nebula", Nil)).contains("AskUserQuestion"))
+    assert(CoreProbe.allowed(mkDef("project-dispatcher", Nil)).contains("AskUserQuestion"))
+
+    // Background workers, subagents, flow nodes, delegates, and Canvas Ask must NOT gain AskUserQuestion
+    assert(!CoreProbe.allowed(mkDef("nebflow", Nil), isFlowNode = true).contains("AskUserQuestion"))
+    assert(!CoreProbe.allowedWithDelegateSession(mkDef("nebflow", Nil), delegateSession = true).contains("AskUserQuestion"))
+    assert(!CoreProbe.allowed(mkDef("subagent", Nil)).contains("AskUserQuestion"))
+    assert(!CoreProbe.allowed(mkDef("subagent-worker", Nil)).contains("AskUserQuestion"))
+    assert(!CoreProbe.allowed(minimalCustomBot, depth = 1).contains("AskUserQuestion"))
+    assert(!CoreProbe.allowed(minimalCustomBot, isFlowNode = true).contains("AskUserQuestion"))
+    assert(!CoreProbe.allowed(minimalCustomBot.copy(category = "flow")).contains("AskUserQuestion"))
+    assert(!CoreProbe.allowed(minimalCustomBot.copy(category = "team")).contains("AskUserQuestion"))
 end AllowedToolSetSpec

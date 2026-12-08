@@ -989,4 +989,21 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(turn1.contains("# Environment"), turn1)
     }
 
+  test("AskUserHardRule (order 383) is injected for all user-facing bot sessions and excluded for background workers"):
+    withIsolatedDataRoot {
+      val rootBlocks = buildConditionalBlocks(PromptContext(isRootAgent = true))
+      val botBlocks = buildConditionalBlocks(PromptContext(availableTools = Set("AskUserQuestion", "Pop")))
+      val tempBlocks = buildConditionalBlocks(PromptContext(isTempSession = true))
+      val standaloneBlocks = buildConditionalBlocks(PromptContext(availableTools = Set("Read", "AskUserQuestion")))
+      val workerBlocks = buildConditionalBlocks(PromptContext(availableTools = Set("Read", "Bash", "AskHost")))
+      val subagentBlocks = buildConditionalBlocks(PromptContext(availableTools = Set("Read", "Glob", "Bash")))
+
+      assert(rootBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
+      assert(botBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
+      assert(tempBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
+      assert(standaloneBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
+      assert(!workerBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
+      assert(!subagentBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
+    }
+
 end PromptSectionsSpec

@@ -541,4 +541,29 @@ class AskUserDualModeToolSpec extends FunSuite:
     assertEquals(unsealedSink.toList, Nil)
   }
 
+  test("custom bot session with minted bot executionIdentity dispatches AskUser and routes reply back") {
+    val botDef = AgentDef(name = "custom-bot", description = "", tools = List("Read"))
+    val sink = scala.collection.mutable.ListBuffer.empty[AgentCommand]
+    val botCtx = ToolContext(
+      projectRoot = "",
+      sessionId = Some("bot-sess-1"),
+      rootSessionId = Some("bot-sess-1"),
+      agentDef = Some(botDef),
+      depth = 0,
+      agentActorRef = Some(recordingRef(sink)),
+      executionIdentity = Some(ToolExecutionIdentity.issue("custom-bot", "bot"))
+    )
+    AskUserQuestionTool.call(twoQuestions, botCtx).unsafeRunSync() match
+      case Right(ack) =>
+        assert(ack.contains("1 question(s)"), ack)
+        assert(ack.contains("non-blocking"), ack)
+      case Left(err) => fail(s"bot session AskUserQuestion failed: ${err.message}")
+    assertEquals(sink.size, 1)
+    val emitted = sink.head.asInstanceOf[AgentCommand.AskUser]
+    assert(emitted.replyTo.isDefined, "bot AskUser must carry replyTo bridge")
+    emitted.replyTo.get.!(List("A")).unsafeRunSync()
+    val delivered = sink.lastOption.collect { case m: AgentCommand.ImmediateInput => m }
+    assert(delivered.exists(m => m.text == "A" && m.fromUser), s"expected reply routed back to bot, got: $sink")
+  }
+
 end AskUserDualModeToolSpec

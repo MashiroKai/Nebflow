@@ -24,6 +24,7 @@ object AskUserQuestionTool extends Tool:
   val name = Name
   override val requiresTrustedExecutionIdentity: Boolean = true
   override val allowsTempSessionIdentity: Boolean = true
+  override val allowsBotSessionIdentity: Boolean = true
 
   /**
    * 附件引用（顶层可选参数 `attachments`）的**单件大小上限**——仅作人的可点击入口，
@@ -69,8 +70,8 @@ object AskUserQuestionTool extends Tool:
     """Ask the user one or more structured questions with clickable options (or open-ended free-text when options are omitted). Never ask clarifying questions in plain text.
 
 When to use:
-- You are genuinely blocked (the next step is impossible without an answer, or multiple valid approaches materially change what you do next).
-- Do NOT ask if you can reasonably decide yourself; reserve Schedule todos (`kind="todo"`) for non-blocking decisions/approvals the user can handle later.
+- Whenever a matter requires the user's decision, confirmation, choice, or authorization (whether it blocks the current turn or not) — ALWAYS call `AskUserQuestion` so the user can click an option, and NEVER end a plain-text reply with soft questions ("是否需要…", "你决定", "需要的话随时说", etc.).
+- Do NOT ask if you can reasonably decide yourself on trivial details; reserve Schedule todos (`kind="todo"`) for future plans or design recommendations rather than pending decisions the user should rule on now.
 - Project node asks are attributed with "project · node" and logged for dispatcher audit.
 
 Guidelines:
@@ -489,8 +490,10 @@ Behavior:
   val TrustedIdentityRequiredCode = "ASKUSER_ROOT_ONLY"
 
   def trustedIdentityError(ctx: ToolContext): Option[ToolError] =
-    Option.when(!(ctx.isTrustedRootExecution || ctx.isTrustedTempExecution))(
-      ToolError(s"AskUserQuestion is restricted to the Nebula root or temp session ($TrustedIdentityRequiredCode).")
+    Option.when(!(ctx.isTrustedRootExecution || ctx.isTrustedTempExecution || ctx.isTrustedBotExecution))(
+      ToolError(
+        s"AskUserQuestion is restricted to user-facing bot, Nebula root, or temp sessions ($TrustedIdentityRequiredCode)."
+      )
     )
 
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =

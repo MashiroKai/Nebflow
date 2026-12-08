@@ -232,6 +232,12 @@ object Defaults:
   val TimeDisciplineRule: String = PromptCatalog.Shared.TimeDisciplineRule
 
   /**
+   * 全用户对话型 Bot 共享硬约束（单源 = `PromptCatalog.Shared.AskUserHardRule`）。
+   * 待拍板必走 `AskUserQuestion`，严禁纯文本问句收尾。
+   */
+  val AskUserHardRule: String = PromptCatalog.Shared.AskUserHardRule
+
+  /**
    * 动态插件加载用法节（dynload-layer2 批，作者令三连：02:02→02:22「两层」→
    * 08:12「使用cli来查询和加载…在system prefix里教如何使用」→ 08:27「动态加载的
    * 单位是插件」）。段体 = 本常量——**所有会话同一份、逐字节稳定**（改令硬约束：
