@@ -1072,14 +1072,7 @@ export function openBotProfileModal(bot) {
   });
   nameRow.append(nameLabel, nameInput);
 
-  const metaRow = document.createElement('div');
-  metaRow.className = 'bot-profile-meta-row';
-  const addrEl = document.createElement('span');
-  addrEl.className = 'bot-profile-addr';
-  addrEl.textContent = `bot:${currentBot.id}${currentBot.isDefault ? ' · 默认' : ''}`;
-  metaRow.append(addrEl);
-
-  pane.append(avatarBtn, fileInput, nameRow, metaRow);
+  pane.append(avatarBtn, fileInput, nameRow);
   modal.appendChild(pane);
 
   /** @type {HTMLButtonElement|null} */

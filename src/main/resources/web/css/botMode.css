@@ -818,10 +818,6 @@ body.mobile-layer .bot-mobile-subpage[data-subpage="bot-profile"] .bot-subpage-s
   z-index: 20;
 }
 
-.bot-profile-source-fab[aria-pressed="true"] {
-  color: var(--color-primary);
-}
-
 body.mobile-layer .bot-subpage-scroll {
   display: flex;
   flex-direction: column;
@@ -1050,10 +1046,6 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
 .me-memory-source-fab,
 .me-memory-save-fab {
   z-index: 20;
-}
-
-.me-memory-source-fab[aria-pressed="true"] {
-  color: var(--color-primary);
 }
 
 /* Phase 2: Project panel assigned Bot badges */

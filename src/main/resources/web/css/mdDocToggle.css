@@ -102,7 +102,7 @@
   flex-direction: column;
 }
 
-.md-doc-box .md-doc-textarea {
+.md-doc-box:not(.md-doc-box--unclipped) .md-doc-textarea {
   width: 100% !important;
   margin: 0 !important;
   min-height: 180px;
@@ -120,7 +120,7 @@
   box-sizing: border-box;
 }
 
-.md-doc-box .md-doc-textarea:focus {
+.md-doc-box:not(.md-doc-box--unclipped) .md-doc-textarea:focus {
   outline: none;
   box-shadow: none !important;
 }
@@ -149,9 +149,16 @@
 }
 
 .md-doc-box--unclipped .md-doc-textarea {
+  width: 100%;
+  margin: 0;
   min-height: 180px;
   max-height: none;
   overflow-y: hidden;
   resize: none;
-  padding: 8px 0 !important;
+  padding: 12px 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--ds-fs-hint, 13px);
+  line-height: 1.55;
+  color: var(--color-text);
+  box-sizing: border-box;
 }

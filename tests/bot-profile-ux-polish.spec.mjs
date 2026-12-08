@@ -144,9 +144,12 @@ async function verifyBotProfileCommon(page, scopeSelector, containerSelector, la
   const scope = page.locator(scopeSelector);
   await scope.waitFor({ state: 'visible', timeout: 8000 });
 
-  // 1. No 「恢复默认」 button
+  // 1. No 「恢复默认」 button & no redundant bot:<id> addr line
   const resetCount = await scope.locator('button', { hasText: '恢复默认' }).count();
   ok(`${labelPrefix} 无「恢复默认」按钮`, resetCount === 0, `count=${resetCount}`);
+  const addrCount = await scope.locator('.bot-profile-addr').count();
+  const hasBotIdText = await scope.evaluate((el) => (el.textContent || '').includes('bot:bot-default'));
+  ok(`${labelPrefix} 无冗余 bot:<id> 技术文字`, addrCount === 0 && !hasBotIdText, `addrCount=${addrCount}`);
 
   // 2. No legacy top toolbar 「Markdown 预览 / <> 源码」
   const toolbarCount = await scope.locator('.md-doc-toolbar').count();
@@ -253,6 +256,13 @@ try {
       animations: 'disabled',
     });
 
+    const fabPreviewColor = await s.page.evaluate(() => {
+      const fab = document.querySelector('#bot-profile-source-fab');
+      if (!fab) return null;
+      const cs = getComputedStyle(fab);
+      return { color: cs.color, bg: cs.backgroundColor, border: cs.borderColor };
+    });
+
     // Toggle to source mode via bottom-left FAB
     await s.page.click('#bot-profile-source-fab');
     await settle(s.page, 250);
@@ -261,20 +271,37 @@ try {
       const box = sub?.querySelector('.md-doc-box');
       const ta = sub?.querySelector('.md-doc-textarea');
       const fab = document.querySelector('#bot-profile-source-fab');
+      const taCs = ta ? getComputedStyle(ta) : null;
+      const fabCs = fab ? getComputedStyle(fab) : null;
       return {
         mode: box?.getAttribute('data-md-mode'),
         taVisible: Boolean(ta && ta.offsetParent !== null),
         taScrollH: ta ? ta.scrollHeight : 0,
         taClientH: ta ? ta.clientHeight : 0,
+        taBorderW: taCs ? taCs.borderTopWidth : '',
+        taBorderStyle: taCs ? taCs.borderTopStyle : '',
+        taRadius: taCs ? parseFloat(taCs.borderRadius) : 0,
+        taBg: taCs ? taCs.backgroundColor : '',
         pressed: fab?.getAttribute('aria-pressed'),
+        fabColor: fabCs ? fabCs.color : '',
+        fabBg: fabCs ? fabCs.backgroundColor : '',
+        fabBorder: fabCs ? fabCs.borderColor : '',
       };
     });
     ok(
-      'M2 点击左下角悬浮按钮切到源码态且 textarea 自适应撑开',
+      'M2 点击左下角悬浮按钮切到源码态、textarea 自适应撑开且带清晰输入框边框，按钮保持中性玻璃态不变绿',
       sourceState.mode === 'source'
         && sourceState.taVisible
         && sourceState.taScrollH <= sourceState.taClientH + 2
-        && sourceState.pressed === 'true',
+        && sourceState.taBorderW !== '0px'
+        && sourceState.taBorderStyle === 'solid'
+        && sourceState.taRadius >= 8
+        && sourceState.taBg !== 'rgba(0, 0, 0, 0)'
+        && sourceState.pressed === 'true'
+        && Boolean(fabPreviewColor)
+        && sourceState.fabColor === fabPreviewColor.color
+        && sourceState.fabBg === fabPreviewColor.bg
+        && sourceState.fabBorder === fabPreviewColor.border,
       JSON.stringify(sourceState)
     );
 
@@ -349,10 +376,41 @@ try {
     });
 
     // Toggle source mode via #me-memory-source-fab then back
+    const meFabPreview = await s.page.evaluate(() => {
+      const fab = document.querySelector('#me-memory-source-fab');
+      if (!fab) return null;
+      const cs = getComputedStyle(fab);
+      return { color: cs.color, bg: cs.backgroundColor, border: cs.borderColor };
+    });
     await s.page.click('#me-memory-source-fab');
     await settle(s.page, 200);
-    const meModeSrc = await s.page.locator('.mobile-page[data-page="me"] .md-doc-box').getAttribute('data-md-mode');
-    ok('M4c 个人主页左下角悬浮按钮可切到源码编辑态', meModeSrc === 'source', `mode=${meModeSrc}`);
+    const meSrcState = await s.page.evaluate(() => {
+      const pageEl = document.querySelector('.mobile-page[data-page="me"]');
+      const box = pageEl?.querySelector('.md-doc-box');
+      const ta = pageEl?.querySelector('.md-doc-textarea');
+      const fab = pageEl?.querySelector('#me-memory-source-fab');
+      const taCs = ta ? getComputedStyle(ta) : null;
+      const fabCs = fab ? getComputedStyle(fab) : null;
+      return {
+        mode: box?.getAttribute('data-md-mode'),
+        taBorderW: taCs ? taCs.borderTopWidth : '',
+        taRadius: taCs ? parseFloat(taCs.borderRadius) : 0,
+        fabColor: fabCs ? fabCs.color : '',
+        fabBg: fabCs ? fabCs.backgroundColor : '',
+        fabBorder: fabCs ? fabCs.borderColor : '',
+      };
+    });
+    ok(
+      'M4c 个人主页左下角悬浮按钮可切到源码编辑态、带输入框边框且按钮保持中性玻璃态',
+      meSrcState.mode === 'source'
+        && meSrcState.taBorderW !== '0px'
+        && meSrcState.taRadius >= 8
+        && Boolean(meFabPreview)
+        && meSrcState.fabColor === meFabPreview.color
+        && meSrcState.fabBg === meFabPreview.bg
+        && meSrcState.fabBorder === meFabPreview.border,
+      JSON.stringify(meSrcState)
+    );
     await s.page.click('#me-memory-source-fab');
     await settle(s.page, 200);
 
