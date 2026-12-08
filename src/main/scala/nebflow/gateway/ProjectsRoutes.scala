@@ -542,6 +542,129 @@ private[gateway] object ProjectsRoutes:
           }
         }
 
+      case req @ POST -> Root / "projects" / name / "changes" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            val taskId = body.hcursor.get[String]("taskId").getOrElse("").trim
+            val worktreeId = body.hcursor.get[String]("worktreeId").getOrElse("").trim
+            val targetRef = body.hcursor.get[String]("targetRef").getOrElse("feat/base").trim
+            val sourceBranch = body.hcursor.get[String]("sourceBranch").getOrElse("").trim
+            val sourceSha = body.hcursor.get[String]("sourceSha").getOrElse("").trim
+            val specId = body.hcursor.get[String]("specId").getOrElse("GIT-HANDOFF-01").trim
+            val idempotencyKey = body.hcursor.get[String]("idempotencyKey").getOrElse(s"$taskId:$worktreeId:$sourceSha").trim
+            val originDevice = body.hcursor.get[String]("originDevice").getOrElse("local").trim
+            if taskId.isEmpty || worktreeId.isEmpty || sourceBranch.isEmpty || sourceSha.isEmpty then
+              BadRequest(Json.obj("error" -> "taskId, worktreeId, sourceBranch, and sourceSha are required".asJson))
+            else
+              ProjectStore.load(name).flatMap {
+                case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+                case Some(project) if !ProjectStore.isLocalDevice(project) =>
+                  Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+                case Some(project) =>
+                  IO.blocking {
+                    val ws = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+                    val input = ChangeAcceptanceEngine.SubmitInput(
+                      repoId = name,
+                      project = name,
+                      taskId = taskId,
+                      worktreeId = worktreeId,
+                      originDevice = originDevice,
+                      workspaceId = ws.toString,
+                      targetRef = targetRef,
+                      sourceBranch = sourceBranch,
+                      sourceSha = sourceSha,
+                      specId = specId,
+                      constraints = List(ChangeQueueModels.ConstraintAssertion(specId, s"$specId-default", s"spec:$specId")),
+                      idempotencyKey = idempotencyKey
+                    )
+                    ChangeAcceptanceEngine.submitChange(ws, input)
+                  }.flatMap {
+                    case Left(err) => Conflict(Json.obj("error" -> err.asJson))
+                    case Right(ack) =>
+                      Accepted(
+                        Json.obj(
+                          "protocolVersion" -> 1.asJson,
+                          "changeId" -> ack.change.changeId.asJson,
+                          "revision" -> ack.change.currentRevision.asJson,
+                          "status" -> ack.change.status.value.asJson,
+                          "reasonCode" -> ack.change.reasonCode.asJson,
+                          "idempotentReplay" -> ack.idempotentReplay.asJson,
+                          "enqueued" -> ack.enqueued.asJson
+                        )
+                      )
+                  }
+              }
+          }
+        }
+
+      case req @ GET -> Root / "projects" / name / "changes" =>
+        withAuth(req) {
+          ProjectStore.load(name).flatMap {
+            case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+            case Some(project) if !ProjectStore.isLocalDevice(project) =>
+              Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+            case Some(project) =>
+              IO.blocking {
+                val ws = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+                val targetFilter = req.params.get("target").map(ChangeAcceptanceEngine.normalizeFullRef)
+                val store = new ChangeQueueStore(ws)
+                val items = store
+                  .listChanges()
+                  .filter(c => targetFilter.forall(_ == c.targetRef))
+                  .flatMap(c => ChangeAcceptanceEngine.statusOf(ws, c.changeId))
+                Json.obj("protocolVersion" -> 1.asJson, "changes" -> items.asJson)
+              }.flatMap(Ok(_))
+          }
+        }
+
+      case req @ GET -> Root / "projects" / name / "changes" / changeId =>
+        withAuth(req) {
+          ProjectStore.load(name).flatMap {
+            case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+            case Some(project) if !ProjectStore.isLocalDevice(project) =>
+              Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+            case Some(project) =>
+              IO.blocking {
+                val ws = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+                ChangeAcceptanceEngine.statusOf(ws, changeId)
+              }.flatMap {
+                case None => NotFound(Json.obj("error" -> s"Change $changeId not found".asJson))
+                case Some(resp) => Ok(resp.asJson)
+              }
+          }
+        }
+
+      case req @ POST -> Root / "projects" / name / "changes" / changeId / "cancel" =>
+        withAuth(req) {
+          ProjectStore.load(name).flatMap {
+            case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+            case Some(project) if !ProjectStore.isLocalDevice(project) =>
+              Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+            case Some(project) =>
+              IO.blocking {
+                val ws = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+                ChangeAcceptanceEngine.cancelChange(ws, changeId)
+              }.flatMap {
+                case Left(err) => Conflict(Json.obj("error" -> err.asJson))
+                case Right(ch) => Ok(Json.obj("changeId" -> ch.changeId.asJson, "status" -> ch.status.value.asJson, "reasonCode" -> ch.reasonCode.asJson))
+              }
+          }
+        }
+
+      case req @ GET -> Root / "projects" / name / "cleanup-plan" =>
+        withAuth(req) {
+          ProjectStore.load(name).flatMap {
+            case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+            case Some(project) if !ProjectStore.isLocalDevice(project) =>
+              Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+            case Some(project) =>
+              IO.blocking {
+                val ws = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+                ChangeAcceptanceEngine.planCleanup(ws, name)
+              }.flatMap(plan => Ok(plan.asJson))
+          }
+        }
+
       // ── Git 可视化只读数据面（gitviz-mvp 批 2026-11-19 · 设计稿 §七 P0 ①）──
       // GET /projects/<name>/git-graph?limit&lanes&heatDays
       //   → 200 {state:'ok'|'not-a-repo', root, head, lanes, refs[], commits[], edges[],

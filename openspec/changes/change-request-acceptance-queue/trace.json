@@ -1,0 +1,99 @@
+{
+  "change": "change-request-acceptance-queue",
+  "scenarios": [
+    {
+      "id": "GIT-HANDOFF-01",
+      "requirement": "Panel and handoff requests enqueue without mutating refs",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala",
+        "src/main/scala/nebflow/gateway/ProjectsRoutes.scala"
+      ],
+      "tests": [
+        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+      ]
+    },
+    {
+      "id": "SI-02-SI-03-IDEMPOTENCY",
+      "requirement": "TaskBinding reuse and idempotent ChangeRevision submission",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeQueueModels.scala",
+        "src/main/scala/nebflow/core/project/ChangeQueueStore.scala",
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
+      ],
+      "tests": [
+        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+      ]
+    },
+    {
+      "id": "F09-CHECKED-OUT-TARGET",
+      "requirement": "Primary checkout holding feat/base blocks live landing without touching WIP",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
+      ],
+      "tests": [
+        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+      ]
+    },
+    {
+      "id": "F04-TARGET-DRIFT",
+      "requirement": "Target drift or post-approval revision invalidates candidate M and approval",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
+      ],
+      "tests": [
+        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+      ]
+    },
+    {
+      "id": "F02-F03-STALE-ROUND",
+      "requirement": "Expired round lease and superseded revision ignore late worker results",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
+      ],
+      "tests": [
+        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+      ]
+    },
+    {
+      "id": "F07-CRASH-RECOVERY",
+      "requirement": "Durable LandIntent reconciles before/after update-ref crash at-most-once",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeQueueStore.scala",
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
+      ],
+      "tests": [
+        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+      ]
+    },
+    {
+      "id": "F06-SPEC-WEAKENING",
+      "requirement": "Spec weakening guard blocks removed/skipped assertions and missing provenance",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
+      ],
+      "tests": [
+        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+      ]
+    },
+    {
+      "id": "F10-RECLAIM-ORTHOGONAL",
+      "requirement": "Orthogonal CleanupJob retries idempotently and rejects reused worktree paths",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
+      ],
+      "tests": [
+        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+      ]
+    },
+    {
+      "id": "F11-CACHE-ISOLATION",
+      "requirement": "Per-worktree cache isolation prevents cross-worktree corruption",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
+      ],
+      "tests": [
+        "nebflow.core.project.ChangeAcceptanceEngineSpec"
+      ]
+    }
+  ]
+}
