@@ -1073,6 +1073,7 @@ onMessage('frozen', (msg) => {
         setFrozenBarState(v, true);
         // Clear any stale error-family state (reason may change across events —
         // UI-1 mutex must hold in both directions).
+        delete state.errorRecovery[sid];
         v.dom.inputBar.classList.remove('frozen-error');
         delete v.dom.inputBar.dataset.errorFrozen;
         const host = v.dom.inputBar.querySelector('#input-wrap');
@@ -3177,14 +3178,53 @@ onMessage('agentDone', (msg, view) => {
   if (view) view.stream.activeAgentId = null;
 });
 
+function syncFrozenBarForSession(sessionId) {
+  const pv = chatViews.primary;
+  const bar = pv && pv.dom && pv.dom.inputBar;
+  if (!pv || !bar) return;
+  const sid = sessionId || state.activeSessionId || '';
+  bar.classList.remove('frozen', 'frozen-error');
+  delete bar.dataset.frozen;
+  delete bar.dataset.errorFrozen;
+  const host = bar.querySelector('#input-wrap') || bar;
+  const strip = host.querySelector('.error-recovery-strip');
+  if (strip) strip.remove();
+  setFrozenBarState(pv, false);
+
+  const errInfo = sid && state.errorRecovery ? state.errorRecovery[sid] : null;
+  if (errInfo) {
+    applyErrorFrozen(pv, { sessionId: sid, ...errInfo });
+    setFrozenBarState(pv, false);
+    return;
+  }
+  if (sid && state.frozenSessions.has(sid)) {
+    bar.classList.add('frozen');
+    bar.dataset.frozen = 'true';
+    setFrozenBarState(pv, true);
+    if (pv.dom.input) {
+      pv.dom.input.placeholder = t('chat.frozenPlaceholderNoTime');
+    }
+    return;
+  }
+  if (pv.dom.input) {
+    pv.dom.input.placeholder = '';
+    import('./input.js').then(({ applyInputModes }) => {
+      if ((state.activeSessionId || '') === sid && !bar.classList.contains('frozen') && !bar.classList.contains('frozen-error')) {
+        applyInputModes();
+      }
+    });
+  }
+  applyLocalFreeze();
+}
+
 // --- Session switch → explorer / task list refresh ---
 window.addEventListener('nebflow-session-change', (e) => {
   const { sessionId } = /** @type {CustomEvent<{sessionId: string}>} */ (e).detail;
   refreshExplorer(sessionId);
   refreshScheduledTasks(sessionId);
   if (sessionId) sendWs({ type: 'getTaskList', sessionId });
-  // ⑩ the frozen input-bar visual follows the newly activated session.
-  applyLocalFreeze();
+  // ⑩ the frozen / error-frozen input-bar visual strictly follows the active sessionId.
+  syncFrozenBarForSession(sessionId);
 });
 
 // --- Compaction events (per-session) ---

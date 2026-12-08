@@ -43,6 +43,8 @@ export const THINK_MENU_ID = 'composer-think-menu';
 const STATUS_IDLE = 'idle';
 const STATUS_WORKING = 'working';
 const STATUS_WAITING = 'waiting';
+const STATUS_FROZEN_ERROR = 'frozen-error';
+const STATUS_FROZEN = 'frozen';
 const STATUS_COMPACTING = 'compacting';
 const STATUS_OFFLINE = 'offline';
 const STATUS_BGAGENTS = 'bgagents';
@@ -68,6 +70,8 @@ const STATUS_BGAGENTS = 'bgagents';
 const BUBBLE_STATE_CLASS = {
   [STATUS_OFFLINE]: 's-offline',
   [STATUS_WAITING]: 's-frozen',
+  [STATUS_FROZEN_ERROR]: 's-frozenerr',
+  [STATUS_FROZEN]: 's-frozen',
   [STATUS_COMPACTING]: 's-processing',
   [STATUS_WORKING]: 's-nebula',
   [STATUS_BGAGENTS]: 's-bg',
@@ -176,6 +180,8 @@ export function statusSnapshot() {
   const sid = state.activeSessionId || '';
   if (!state.connected) return { state: STATUS_OFFLINE, source: 'state.connected=false', count: 0 };
   if (sid && pendingAskCountForSession(sid) > 0) return { state: STATUS_WAITING, source: 'askPending:count>0', count: 0 };
+  if (sid && state.errorRecovery && state.errorRecovery[sid]) return { state: STATUS_FROZEN_ERROR, source: 'state.errorRecovery', count: 0 };
+  if (sid && state.frozenSessions && state.frozenSessions.has(sid)) return { state: STATUS_FROZEN, source: 'state.frozenSessions', count: 0 };
   if (sid && state.compactingSessionIds.has(sid)) return { state: STATUS_COMPACTING, source: 'state.compactingSessionIds', count: 0 };
   if (sid && state.busySessionIds.has(sid)) return { state: STATUS_WORKING, source: 'state.busySessionIds', count: 0 };
   const bg = sid ? bgAgentRunningCount(sid) : 0;
@@ -193,6 +199,8 @@ export function statusSnapshot() {
 function statusWord(s, count) {
   if (s === STATUS_OFFLINE) return t('composer.status.offline');
   if (s === STATUS_WAITING) return t('composer.status.waiting');
+  if (s === STATUS_FROZEN_ERROR) return t('chat.micOrb.frozenError');
+  if (s === STATUS_FROZEN) return t('chat.micOrb.frozen');
   if (s === STATUS_COMPACTING) return t('composer.status.compacting');
   if (s === STATUS_WORKING) return t('composer.status.working');
   if (s === STATUS_BGAGENTS) return t('composer.status.bgAgents', { n: count || 0 });
@@ -695,6 +703,7 @@ export function initComposerCapsules() {
   });
   for (const type of ['configData', 'sessionList', 'sessionModelSet', 'sessionThinkingSet', 'modelChanged', 'usageUpdate', 'done',
     'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'askUser', 'serverConfig',
+    'frozen', 'resumed', 'error', 'errorEscalated',
     'agentStart', 'agentDone']) {
     // 微任务延后到同一 WS 帧的 main.js 状态写入之后再读镜像，避免注册顺序导致的 1s 轮询延迟。
     onMessage(type, () => queueMicrotask(() => refreshAll()));
