@@ -20,6 +20,7 @@ import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
 import { createStandSelect } from './components/standSelect.js';
 import { syncSelectFace } from './dropdown.js';
 import { convItemKey, unhideConv } from './components/convSwipeActions.js';
+import { registerOverlayBack } from './gesture/backSwipe.js';
 
 let botReturnBound = false;
 let botFabConfigBound = false;
@@ -847,7 +848,9 @@ function openBotFormModal(opts = {}) {
 
   let hostEl = backdrop;
   let mobileSaveBtn = null;
+  let backHandle = null;
   const close = () => {
+    backHandle?.release?.();
     hostEl.remove();
     document.removeEventListener('keydown', onKey);
   };
@@ -943,6 +946,7 @@ function openBotFormModal(opts = {}) {
     backdrop.appendChild(modal);
     document.body.appendChild(backdrop);
   }
+  backHandle = registerOverlayBack('bot-form', close, hostEl);
   if (focusSection === 'projects') {
     projectsField.scrollIntoView({ block: 'center' });
   } else {
@@ -1172,7 +1176,9 @@ export function openBotProfileModal(bot) {
 
   let hostEl = backdrop;
   let mobileSaveBtn = null;
+  let backHandle = null;
   const close = () => {
+    backHandle?.release?.();
     hostEl.remove();
     document.removeEventListener('keydown', onKey);
   };
@@ -1269,6 +1275,7 @@ export function openBotProfileModal(bot) {
     backdrop.appendChild(modal);
     document.body.appendChild(backdrop);
   }
+  backHandle = registerOverlayBack('bot-profile', close, hostEl);
 }
 
 const LS_BOT_LIST_KEY = key('bot_list_cache');
