@@ -23,6 +23,7 @@ object AskUserQuestionTool extends Tool:
 
   val name = Name
   override val requiresTrustedExecutionIdentity: Boolean = true
+  override val allowsTempSessionIdentity: Boolean = true
 
   /**
    * 附件引用（顶层可选参数 `attachments`）的**单件大小上限**——仅作人的可点击入口，
@@ -488,8 +489,8 @@ Behavior:
   val TrustedIdentityRequiredCode = "ASKUSER_ROOT_ONLY"
 
   def trustedIdentityError(ctx: ToolContext): Option[ToolError] =
-    Option.when(!ctx.isTrustedRootExecution)(
-      ToolError(s"AskUserQuestion is restricted to the Nebula root session ($TrustedIdentityRequiredCode).")
+    Option.when(!(ctx.isTrustedRootExecution || ctx.isTrustedTempExecution))(
+      ToolError(s"AskUserQuestion is restricted to the Nebula root or temp session ($TrustedIdentityRequiredCode).")
     )
 
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =

@@ -892,12 +892,13 @@ class AllowedToolSetSpec extends FunSuite:
       val listNames = CoreProbe.wireListForTempSession(defn, tempSession = true).toSet
       assertEquals(planNames, nebflow.core.ask.AskSessions.TempSessionAllowedTools)
       assertEquals(listNames, nebflow.core.ask.AskSessions.TempSessionAllowedTools)
+      assert(planNames.contains("AskUserQuestion"), "tempSession must expose AskUserQuestion")
       Set("Delegate", "Mail", "Project", "AgentControl", "Task", "Pop", "Schedule", "TaskList").foreach { forbidden =>
         assert(!planNames.contains(forbidden), s"tempSession must not expose orchestration tool $forbidden")
       }
     }
 
-  test("tempSession prompt isolation: injects handoff guidance, excludes Mounted Projects & memory"):
+  test("tempSession prompt isolation: injects handoff & AskUserQuestion guidance, excludes Mounted Projects & memory"):
     val ctx = PromptSections.PromptContext(
       availableTools = nebflow.core.ask.AskSessions.TempSessionAllowedTools,
       agentName = BotIdentityResolver.TempSessionAgentName,
@@ -907,6 +908,7 @@ class AllowedToolSetSpec extends FunSuite:
       executorsText = "codex"
     )
     val rendered = PromptSections.buildConditionalBlocks(ctx)
+    assert(rendered.contains("AskUserQuestion"), "temp session prompt must mention AskUserQuestion")
     assert(rendered.contains("需要我帮你转发给哪个 Bot 吗？"), "temp session prompt must include handoff inquiry guidance")
     assert(rendered.contains("HandoffToBot"), "temp session prompt must mention HandoffToBot")
     assert(!rendered.contains("# Mounted Projects"), "temp session prompt must not include Mounted Projects")

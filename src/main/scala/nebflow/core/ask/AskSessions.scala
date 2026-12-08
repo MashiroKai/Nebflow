@@ -60,13 +60,13 @@ object AskSessions:
   val UserFacingOnlyTools: Set[String] =
     Set("Card", "ChatHistorySearch", "HandoffToBot")
 
-  /** Temp session toolset: Kernel base tools + Card + WebSearch/WebFetch + ChatHistorySearch + HandoffToBot. */
+  /** Temp session toolset: Kernel base tools + AskUserQuestion + Card + WebSearch/WebFetch + ChatHistorySearch + HandoffToBot. */
   val TempSessionAllowedTools: Set[String] =
-    KernelBaseTools ++ Set("WebSearch", "WebFetch") ++ UserFacingOnlyTools
+    KernelBaseTools ++ Set("WebSearch", "WebFetch", "AskUserQuestion") ++ UserFacingOnlyTools
 
   /** Canvas Ask toolset: Ask exclusives + Kernel base tools + Card + WebSearch/WebFetch + ChatHistorySearch + HandoffToBot. */
   val AllowedTools: Set[String] =
-    AskExclusiveTools ++ TempSessionAllowedTools
+    AskExclusiveTools ++ (TempSessionAllowedTools - "AskUserQuestion")
 
   /** GitViz Ask extends the closed Canvas Ask face only with its two scoped handoff tools. */
   val GitVizAllowedTools: Set[String] = AllowedTools ++ Set("gitviz_graph", "gitviz_handoff")

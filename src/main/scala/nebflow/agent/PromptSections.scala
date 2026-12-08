@@ -344,6 +344,7 @@ object PromptSections:
       |This is a lightweight temporary session (`sessionKind = "temp"`). It has no long-term project orchestration, task-board, or cross-session memory capabilities.
       |
       |- Handle direct questions, quick lookups, local file reads/edits, and standalone tasks directly using the tools available in this session.
+      |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.
       |- When you recognize a task that requires ongoing follow-up, multi-step project execution, or belongs to a specific project/domain, **proactively ask the user first**: 「需要我帮你转发给哪个 Bot 吗？」 (or offer to hand it off to an appropriate Bot).
       |- Only call `HandoffToBot` after the user confirms the handoff.""".stripMargin
 

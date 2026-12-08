@@ -1907,9 +1907,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           val sessions = resources.sessionStore.executionAuthorityRoot
           List(sessions, sessions.getParent.resolve("subagent-tasks"))
         else Nil,
-        executionIdentity = Option.when(depth == 0 && effectiveDef.name == nebflow.actor.RootAgentIdentity.Name)(
-          nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, "root")
-        ),
+        executionIdentity =
+          if depth == 0 && effectiveDef.name == nebflow.actor.RootAgentIdentity.Name then
+            Some(nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, "root"))
+          else if depth == 0 && effectiveDef.name == BotIdentityResolver.TempSessionAgentName then
+            Some(nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, "temp"))
+          else None,
         sandbox = sandboxPolicy,
         parentAllowedTools = Some(allowedTools)
       )
@@ -3347,10 +3350,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
 
   private def executeToolInner(call: ToolCall, ctx: ToolContext): IO[ToolExecResult] =
     ToolRegistry.TOOL_MAP.get(call.name) match
-      case Some(tool) if tool.requiresTrustedExecutionIdentity && !ctx.isTrustedRootExecution =>
+      case Some(tool)
+          if tool.requiresTrustedExecutionIdentity &&
+            !(ctx.isTrustedRootExecution || (tool.allowsTempSessionIdentity && ctx.isTrustedTempExecution)) =>
         IO.pure(
           ToolExecResult(
-            s"Tool ${tool.name} requires a trusted Nebula root execution identity; access denied.",
+            s"Tool ${tool.name} requires a trusted execution identity; access denied.",
             isError = true
           )
         )

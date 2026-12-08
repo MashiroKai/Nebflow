@@ -16,9 +16,11 @@ object ToolExecutionIdentity:
   private val seal = new Object
 
   private[nebflow] def issue(agentName: String, role: String): ToolExecutionIdentity =
+    val validRoot = agentName == RootAgentIdentity.Name && role == "root"
+    val validTemp = agentName == "temp" && role == "temp"
     require(
-      agentName == RootAgentIdentity.Name && role == "root",
-      "only the Nebula root may receive a root execution identity"
+      validRoot || validTemp,
+      "only the Nebula root or temp session may receive a trusted execution identity"
     )
     new ToolExecutionIdentity(agentName, role, seal)
   private[tools] def isAuthentic(identity: ToolExecutionIdentity): Boolean = identity.seal eq seal
@@ -228,6 +230,12 @@ case class ToolContext(
       depth == 0 &&
       agentDef.exists(_.name == RootAgentIdentity.Name)
 
+  def isTrustedTempExecution: Boolean =
+    hasTrustedExecutionIdentity &&
+      executionIdentity.exists(i => i.agentName == "temp" && i.role == "temp") &&
+      depth == 0 &&
+      agentDef.exists(_.name == "temp")
+
   /**
    * 「Nebula 本体根会话」身份判据的**运行期求值面**——**纯委托**给单点 [[nebflow.agent.AgentCore.isRootAgent]]
    * （同一份实现的第二个求值面；第一个 = 定义期挑 schema 变体）。**禁**在此
@@ -278,6 +286,9 @@ trait Tool:
 
   /** Opt-in gate for tools whose authority must come from an engine execution, never a request. */
   def requiresTrustedExecutionIdentity: Boolean = false
+
+  /** Whether this trusted-identity tool is also permitted in lightweight temp sessions (`sessionKind = "temp"`). */
+  def allowsTempSessionIdentity: Boolean = false
   def summarize(input: JsonObject): String
   def summarizeResult(input: JsonObject, result: String): String
   def maxResultSizeChars: Int = Defaults.DefaultMaxResultSizeChars
