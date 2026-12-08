@@ -828,7 +828,7 @@ case class NebflowServiceConfig(
   sync: Option[io.circe.Json] = None,
   /**
    * 跨设备控制台持久缓存配置节（[[CrossDeviceCacheConfig]]）：含 `privateFileCacheEnabled`、
-   * `messageCacheEnabled`、`diskBudgetBytes`、`maxEntryBytes`、`allowedOrigins`。缺省全关。
+   * `messageCacheEnabled`、`diskBudgetBytes`、`maxEntryBytes`、`allowedOrigins`。缺省全开。
    */
   crossDeviceCache: Option[io.circe.Json] = None
 )

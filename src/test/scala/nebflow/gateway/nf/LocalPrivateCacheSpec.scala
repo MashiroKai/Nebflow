@@ -291,4 +291,36 @@ class LocalPrivateCacheSpec extends FunSuite:
     finally os.remove.all(tmp)
   }
 
+  test("CrossDeviceCacheConfig: defaults both switches to true and degrades cleanly when explicitly disabled") {
+    val defaultCfg = CrossDeviceCacheConfig()
+    assertEquals(defaultCfg.privateFileCacheEnabled, true)
+    assertEquals(defaultCfg.messageCacheEnabled, true)
+
+    val loadedNone = CrossDeviceCacheConfig.load(None)
+    assertEquals(loadedNone.privateFileCacheEnabled, true)
+    assertEquals(loadedNone.messageCacheEnabled, true)
+
+    val loadedFalse = CrossDeviceCacheConfig.load(
+      Some(Json.obj("privateFileCacheEnabled" -> false.asJson, "messageCacheEnabled" -> false.asJson))
+    )
+    assertEquals(loadedFalse.privateFileCacheEnabled, false)
+    assertEquals(loadedFalse.messageCacheEnabled, false)
+
+    val tmp = os.temp.dir(prefix = "nf-cfg-gate-")
+    try
+      val routes = new LocalPrivateCacheRoutes(
+        store = new LocalPrivateCacheStore(rootDir = tmp / "obj"),
+        msgStore = new LocalMessageCacheStore(rootDir = tmp / "msg"),
+        gatewayPort = PortB,
+        configProvider = () => loadedFalse,
+        deviceIdProvider = () => Some("device-B-uuid")
+      ).routes.orNotFound
+
+      val grantResp = routes
+        .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "u1".asJson)))
+        .unsafeRunSync()
+      assertEquals(grantResp.status, Status.Forbidden)
+    finally os.remove.all(tmp)
+  }
+
 end LocalPrivateCacheSpec

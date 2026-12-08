@@ -8,16 +8,16 @@ import scala.util.Try
  * 跨设备控制台持久缓存配置（B 浏览器访问 A 控制台时由 B 引擎提供设备级持久缓存）。
  *
  * 开关分离（规格 §五）：
- *   - `privateFileCacheEnabled`：P1 私有文件（图片、PDF 等）设备级持久缓存开关（默认关，先在隔离环境启用）
- *   - `messageCacheEnabled`：P2 消息域（Bot 会话历史 / 好友 / Dropbox）设备级持久缓存开关（默认关）
+ *   - `privateFileCacheEnabled`：P1 私有文件（图片、PDF 等）设备级持久缓存开关（默认开）
+ *   - `messageCacheEnabled`：P2 消息域（Bot 会话历史 / 好友 / Dropbox）设备级持久缓存开关（默认开）
  *   - `diskBudgetBytes`：B 引擎跨设备持久缓存独立磁盘预算（默认 512 MiB，落盘于
  *     `<dataRoot>/cache/cross-device/v1/`，与 `FileOpenCache` 的 512 MiB 独立计算，两者总上限 = 1024 MiB）
  *   - `maxEntryBytes`：单对象最大入缓存尺寸（默认 64 MiB，超大件走 Range 透传）
  *   - `allowedOrigins`：额外允许的控制台 Origin 白名单（用于隔离测试；生产仍仅认官网/中继白名单）
  */
 final case class CrossDeviceCacheConfig(
-  privateFileCacheEnabled: Boolean = false,
-  messageCacheEnabled: Boolean = false,
+  privateFileCacheEnabled: Boolean = true,
+  messageCacheEnabled: Boolean = true,
   diskBudgetBytes: Long = CrossDeviceCacheConfig.DefaultDiskBudgetBytes,
   maxEntryBytes: Long = CrossDeviceCacheConfig.DefaultMaxEntryBytes,
   allowedOrigins: Set[String] = Set.empty
@@ -52,8 +52,8 @@ object CrossDeviceCacheConfig:
       .getOrElse(Set.empty)
 
     CrossDeviceCacheConfig(
-      privateFileCacheEnabled = propBool("privateFileCacheEnabled").orElse(cfgFilePrivate).getOrElse(false),
-      messageCacheEnabled = propBool("messageCacheEnabled").orElse(cfgFileMsg).getOrElse(false),
+      privateFileCacheEnabled = propBool("privateFileCacheEnabled").orElse(cfgFilePrivate).getOrElse(true),
+      messageCacheEnabled = propBool("messageCacheEnabled").orElse(cfgFileMsg).getOrElse(true),
       diskBudgetBytes = propLong("diskBudgetBytes").orElse(cfgBudget).getOrElse(DefaultDiskBudgetBytes),
       maxEntryBytes = propLong("maxEntryBytes").orElse(cfgMaxEntry).getOrElse(DefaultMaxEntryBytes),
       allowedOrigins = cfgOrigins ++ propOrigins
