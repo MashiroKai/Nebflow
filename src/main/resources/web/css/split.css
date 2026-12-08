@@ -2,6 +2,8 @@
 .takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; position:relative; }
 .takeover-title { margin:0; padding:var(--ds-space-3); color:var(--color-frame-text, var(--color-text)); background:var(--color-bg); border-radius:var(--ds-radius-chip); position:relative; z-index:2; }
 .live-banner-strip {
+  position: relative;
+  z-index: 25;
   padding: 8px 12px;
   font-size: 12px;
   display: flex;
@@ -29,11 +31,16 @@
   border: 1px solid rgb(var(--sapphire) / 0.25);
 }
 .live-banner-disconnected {
-  background: rgba(220, 38, 38, 0.12);
-  color: var(--ds-danger-icon, #dc2626);
-  border: 1px solid rgba(220, 38, 38, 0.25);
+  background: color-mix(in srgb, #dc2626 12%, var(--color-surface));
+  color: #b91c1c;
+  border: 1px solid color-mix(in srgb, #dc2626 32%, transparent);
 }
-.live-banner-meta { font-size: 11px; opacity: 0.88; white-space: nowrap; }
+[data-theme="dark"] .live-banner-disconnected {
+  background: rgba(220, 38, 38, 0.16);
+  color: #fca5a5;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+}
+.live-banner-meta { font-size: 11px; opacity: 1; white-space: nowrap; }
 .live-banner-strip .takeover-finish { padding: 4px 12px; font-size: 12px; flex-shrink: 0; }
 .takeover-viewer > .live-viewer-pills {
   position: absolute;
@@ -43,14 +50,17 @@
 }
 .live-disconnect-overlay {
   position: absolute;
-  inset: 0;
+  top: calc(var(--cv-safe-top, 56px) + 48px);
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 20;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: var(--cv-safe-top, 56px) var(--ds-space-4, 16px) var(--ds-space-4, 16px);
+  padding: var(--ds-space-4, 16px);
   background: color-mix(in srgb, var(--color-bg) 82%, transparent);
   text-align: center;
 }
@@ -81,6 +91,7 @@
   font-size: var(--ds-fs-meta, 11px);
   font-weight: 600;
   line-height: 1.4;
+  white-space: nowrap;
   flex-shrink: 0;
 }
 .bu-header-status[hidden] { display: none; }
@@ -1590,6 +1601,16 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
   white-space: normal; overflow: hidden; text-overflow: clip;
   overflow-wrap: anywhere; line-height: 1.25; max-width: 100%;
   padding-right: 0.5em; text-align: center;
+}
+.canvas-title:has(.bu-header-status:not([hidden])) .t-name,
+.canvas-tab[data-tab-id^="browser-"] .canvas-tab-title {
+  display: block;
+  -webkit-line-clamp: unset;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  padding-right: 0;
 }
 
 /* ── 胶囊环（2026-10-22 作者令追加：hover 态展开为圆环排布）──────────

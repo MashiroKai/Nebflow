@@ -359,7 +359,7 @@ for (const cfg of [
       });
     }, { rootSid: ROOT_SID, agentSid: AGENT_SID });
     if (cfg.width <= 768) {
-      await page.evaluate(() => document.getElementById('bgagent-indicator')?.click());
+      await page.evaluate(() => import('/js/mobile/navController.js').then((m) => m.pushPage('background')));
     } else {
       await page.waitForSelector('#bgagent-indicator:not(.hidden)', { timeout: 8000 });
       await page.click('#bgagent-indicator');
@@ -367,11 +367,11 @@ for (const cfg of [
     await page.waitForSelector('#bg-dropdown:not(.hidden)', { timeout: 8000 });
     await expect(page.locator('.bg-askhost-chip')).toBeVisible();
     await expect(page.locator('.bg-watch-btn')).toBeVisible();
-    await page.waitForTimeout(150);
+    await page.waitForTimeout(200);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: `${EVIDENCE_DIR}/m1-${cfg.tag}-bgpanel.png` });
     if (cfg.width <= 768) {
-      await page.evaluate(() => document.getElementById('bg-dropdown')?.classList.add('hidden'));
+      await page.evaluate(() => import('/js/mobile/navController.js').then((m) => m.popPage?.() || document.getElementById('bg-dropdown')?.classList.add('hidden')));
     }
 
     // 2. 只读观察态

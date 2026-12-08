@@ -2433,6 +2433,15 @@ body.mobile-layer .mf-strip-chip.on .mf-strip-label {
   flex: 1 1 auto;
   text-align: center;
 }
+body.mobile-layer .mf-strip-chip.on:has(.bu-header-status) .mf-strip-label {
+  display: block;
+  -webkit-line-clamp: unset;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  padding-right: 0;
+}
 /* 防复活钉（水平渐隐）：签视觉层 / 展开腿在旧档里各挂过方向 mask，本批一并归零。
    scripts/check-mobile-canvas-strip.mjs S2 同时会红 —— 想再加水平羽化，先改本块
    注释、再改规范，别在实现面偷偷加。 */
