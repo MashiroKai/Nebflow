@@ -4,6 +4,7 @@
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
 import { nfIconEl } from './iconButtons.js';
+import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
 import { authHeaders } from './flowHelpers.js';
 import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount } from './botUnread.js';
@@ -1086,12 +1087,37 @@ function renderList() {
 
 let botCacheListenerBound = false;
 let archiveViewOpen = false;
+let archiveHeaderEl = null;
+
+function getArchiveHeaderHost() {
+  const box = document.getElementById('fm-conversations');
+  const mobilePage = box?.closest('#mobile-pages .mobile-page[data-page="messages"]');
+  if (mobilePage) return mobilePage;
+  return document.getElementById('panel-messages');
+}
+
+function syncArchiveHeader() {
+  if (!archiveViewOpen) {
+    if (archiveHeaderEl) archiveHeaderEl.remove();
+    return;
+  }
+  const host = getArchiveHeaderHost();
+  if (!host) return;
+  if (!archiveHeaderEl) {
+    archiveHeaderEl = renderArchiveHeader();
+  }
+  if (archiveHeaderEl.parentElement !== host) {
+    host.prepend(archiveHeaderEl);
+  }
+  createIconsIn(archiveHeaderEl);
+}
 
 function syncArchiveViewHostClasses() {
   const panel = document.getElementById('panel-messages');
   if (panel) panel.classList.toggle('is-archive-view', archiveViewOpen);
   const mobilePage = document.querySelector('#mobile-pages .mobile-page[data-page="messages"]');
   if (mobilePage) mobilePage.classList.toggle('is-archive-view', archiveViewOpen);
+  syncArchiveHeader();
 }
 
 function setArchiveViewOpen(open) {
@@ -1334,18 +1360,17 @@ function mountAuthNotice(box, kind, extraCls) {
 }
 
 function renderArchiveHeader() {
-  const header = el('div', 'fm-archive-header');
-  const backBtn = el('button', 'fm-archive-back-btn g2-fab');
-  backBtn.type = 'button';
-  backBtn.setAttribute('aria-label', t('messages.back'));
-  backBtn.title = t('messages.back');
-  backBtn.innerHTML = '<i data-lucide="arrow-left"></i>';
-  backBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    setArchiveViewOpen(false);
+  const header = buildPanelPageHeader({
+    label: t('messages.archivedSessions'),
+    onBack: () => setArchiveViewOpen(false),
+    extraClass: 'fm-archive-header',
   });
-  const titleEl = el('span', 'fm-archive-title', t('messages.archivedSessions'));
-  header.append(backBtn, titleEl);
+  const backBtn = header.querySelector('.mobile-back-btn');
+  if (backBtn) {
+    backBtn.classList.add('fm-archive-back-btn');
+    backBtn.setAttribute('aria-label', t('messages.back'));
+    backBtn.title = t('messages.back');
+  }
   return header;
 }
 
@@ -1391,7 +1416,6 @@ function renderListInner() {
     return;
   }
   if (archiveViewOpen) {
-    box.appendChild(renderArchiveHeader());
     const archivedBotTemp = botTempSessions
       .filter((s) => s && isBotSessionArchived(s.id))
       .map((s) => ({ kind: 'botTemp', pinned: sessionPinned(s) ? 1 : 0, ts: s.updatedAt || s.createdAt || 0, item: s }))
