@@ -514,17 +514,27 @@ object PluginRegistry:
 
         end match
 
+  private val skillPreviewCache = new java.util.concurrent.ConcurrentHashMap[String, (Long, String)]()
+
   private def previewLines(path: String, n: Int = 20): String =
     try
-      val raw = os.read(os.Path(path))
-      val body =
-        if raw.trim.startsWith("---") then
-          raw.trim.indexOf("---", 3) match
-            case i if i > 0 => raw.trim.substring(i + 3).trim
-            case _ => raw
-        else raw
-      val lines = body.linesIterator.toList
-      if lines.size <= n then body else lines.take(n).mkString("\n") + "\n…"
+      val p = os.Path(path)
+      val mtime = os.mtime(p)
+      val key = s"$path:$n"
+      val cached = skillPreviewCache.get(key)
+      if cached != null && cached._1 == mtime then cached._2
+      else
+        val raw = os.read(p)
+        val body =
+          if raw.trim.startsWith("---") then
+            raw.trim.indexOf("---", 3) match
+              case i if i > 0 => raw.trim.substring(i + 3).trim
+              case _ => raw
+          else raw
+        val lines = body.linesIterator.toList
+        val res = if lines.size <= n then body else lines.take(n).mkString("\n") + "\n…"
+        skillPreviewCache.put(key, (mtime, res))
+        res
     catch case _: Exception => "(unreadable)"
 
   // ── digest（目录内容树，确定性）────────────────────────────
@@ -620,10 +630,50 @@ object PluginRegistry:
    */
   private final case class Snapshot(plugins: List[PluginDef], rejected: List[(String, String)])
 
+  private val TreeSigSkipDirs = Set(
+    "plugins-backups",
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "target",
+    ".stand"
+  )
+
   private def treeSig(dir: os.Path): List[(String, Long)] =
     try
-      val all = os.walk(dir).toList
-      (dir :: all).map(p => p.toString -> os.mtime(p)).sortBy(_._1)
+      val root = dir.toNIO
+      if !java.nio.file.Files.isDirectory(root) then Nil
+      else
+        val buf = List.newBuilder[(String, Long)]
+        java.nio.file.Files.walkFileTree(
+          root,
+          new java.nio.file.SimpleFileVisitor[java.nio.file.Path]:
+            override def preVisitDirectory(
+              d: java.nio.file.Path,
+              attrs: java.nio.file.attribute.BasicFileAttributes
+            ): java.nio.file.FileVisitResult =
+              val name = Option(d.getFileName).map(_.toString).getOrElse("")
+              if d != root && (TreeSigSkipDirs.contains(name) || name.startsWith(".")) then
+                java.nio.file.FileVisitResult.SKIP_SUBTREE
+              else
+                buf += ((d.toString, attrs.lastModifiedTime().toMillis))
+                java.nio.file.FileVisitResult.CONTINUE
+
+            override def visitFile(
+              file: java.nio.file.Path,
+              attrs: java.nio.file.attribute.BasicFileAttributes
+            ): java.nio.file.FileVisitResult =
+              buf += ((file.toString, attrs.lastModifiedTime().toMillis))
+              java.nio.file.FileVisitResult.CONTINUE
+
+            override def visitFileFailed(
+              file: java.nio.file.Path,
+              exc: java.io.IOException
+            ): java.nio.file.FileVisitResult = java.nio.file.FileVisitResult.CONTINUE
+        )
+        buf.result().sortBy(_._1)
     catch case _: Exception => Nil
 
   /**

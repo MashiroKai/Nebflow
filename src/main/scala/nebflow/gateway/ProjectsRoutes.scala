@@ -148,10 +148,14 @@ private[gateway] object ProjectsRoutes:
 
       case req @ GET -> Root / "projects" =>
         withAuth(req) {
-          (ProjectStore.list(), ProjectStore.listAll(), nebflow.core.BotStore.default.list)
-            .mapN { (projects, all, bots) =>
+          (ProjectStore.listAll(), nebflow.core.BotStore.default.list)
+            .parMapN { (all, bots) =>
+              val projects = all.filterNot(pd => pd.archived.contains(true) || pd.unmounted.contains(true))
+              val botsByProject = bots
+                .flatMap(b => b.projectIds.map(pid => pid -> b))
+                .groupMap(_._1)(_._2)
               def botFields(projectName: String): List[(String, Json)] =
-                val matching = bots.filter(_.projectIds.contains(projectName))
+                val matching = botsByProject.getOrElse(projectName, Nil)
                 List(
                   "botIds" -> matching.map(_.id).asJson,
                   "botNames" -> matching.map(_.name).asJson,
