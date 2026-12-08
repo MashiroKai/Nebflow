@@ -6231,17 +6231,31 @@ function initCapsuleRing() {
  *  返回值随之升为 `Promise<boolean>`（false = 没进框，且屏上已有提示）；两个调用点
  *  （手机看板页展开档引用钮 / 卡头长按）都不读返回值，行为不回退。
  *  @returns {Promise<boolean>} */
-export function quoteActiveCardRef() {
+export function getActiveCardRef() {
   const entry = activeTabId ? tabs.get(activeTabId) : null;
-  if (!entry) return Promise.resolve(false);
+  if (!entry) return null;
   const ref = refForTab(entry);
-  if (!ref) { window.__showToast?.(t('canvas.noRef'), 'info'); return Promise.resolve(false); }
+  if (!ref) { window.__showToast?.(t('canvas.noRef'), 'info'); return null; }
+  return ref;
+}
+
+export function quoteRefToActiveView(ref, options) {
+  if (!ref) return Promise.resolve(false);
+  const focus = options?.focus !== undefined
+    ? options.focus
+    : !document.body.classList.contains('mobile-layer');
   return import('./input.js').then(({ appendRefToActiveView }) => {
-    const ok = appendRefToActiveView(ref);
+    const ok = appendRefToActiveView(ref, { focus });
     // 无可用 composer（对话输入框未在场）：明确提示，绝不静默什么都不做。
     if (!ok) window.__showToast?.(t('canvas.refNoComposer'), 'info');
     return ok;
   });
+}
+
+export function quoteActiveCardRef(options) {
+  const ref = getActiveCardRef();
+  if (!ref) return Promise.resolve(false);
+  return quoteRefToActiveView(ref, options);
 }
 
 /** Initialize canvas event listeners. Call on DOM ready. */

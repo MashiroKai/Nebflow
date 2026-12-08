@@ -46,7 +46,8 @@
 // API / 桌面已渲染节点收编；桌面侧零改动。
 
 import {
-  getTabPane, setActiveTab, closeTab, deckFaceOf, quoteActiveCardRef,
+  getTabPane, setActiveTab, closeTab, deckFaceOf,
+  quoteActiveCardRef, getActiveCardRef, quoteRefToActiveView,
   // 堆叠视角真快照（作者令 2026-11-02 21:47 §三「让堆叠视觉能看到卡片内容」）：
   // 源解析/克隆腿**单源复用**桌面 canvas.js 的同一内核（不另造第二套截图方案），
   // 手机层只负责缓存与挂载。
@@ -227,6 +228,29 @@ export function isLayerTouched() { return layerTouched; }
 let stack = ['messages'];
 /** @type {'chat'|'conversation'|null} messages Tab 切走时保留的会话页（切回时直恢复）。 */
 let messagesSavedSession = null;
+/** @type {Object[]} 从消息列表（未在对话窗）点 Canvas 引用时暂存的引用队列；进入任意会话后立即消费清空。 */
+const pendingCanvasQuotes = [];
+
+function stagePendingCanvasQuote(ref) {
+  if (!ref) return;
+  const key = ref.source?.path || ref.id || '';
+  const idx = key
+    ? pendingCanvasQuotes.findIndex((r) => (r.source?.path || r.id || '') === key)
+    : -1;
+  if (idx >= 0) {
+    pendingCanvasQuotes.splice(idx, 1, ref);
+  } else {
+    pendingCanvasQuotes.push(ref);
+  }
+}
+
+function consumePendingCanvasQuotes() {
+  if (!pendingCanvasQuotes.length) return;
+  const staged = pendingCanvasQuotes.splice(0);
+  for (const ref of staged) {
+    void quoteRefToActiveView(ref, { focus: false });
+  }
+}
 /** @type {HTMLElement|null} */
 let container = null;
 /** @type {Map<string, HTMLElement>} route id → section */
@@ -1227,13 +1251,31 @@ function syncCanvasPage() {
       const quoteIcon = quoteEntryIconNode();
       if (quoteIcon) quote.replaceChildren(quoteIcon);
       /** 引用动作（唯一引用通路）。setActiveTab 先行 = 引用对象是**刚点的那一签**的
-       *  身份（不是「碰巧的活动签」）；goHome() 把会话页（composer）带到前台，落框
-       *  聚焦由通路自己完成（appendRefToActiveView → view.dom.input.focus）。
-       *  送不进去时 canvas.js 出口在屏上给明确提示（既有 toast 单源，绝不静默）。 */
+       *  身份（不是「碰巧的活动签」）。
+       *  场景 A（来自对话窗口）：回到该对话窗口（保留栈中 'chat' 或恢复 messagesSavedSession），
+       *  直接引用进输入框，禁止自动 focus() 弹软键盘。
+       *  场景 B（来自消息列表/非对话窗口）：回到消息列表，暂存引用并轻提示，待用户点进
+       *  任意会话后自动填入并立即消费清空，同样禁止自动 focus()。 */
       const doQuote = () => {
         setActiveTab(d.id);
+        const fromChat = stack.includes('chat') || messagesSavedSession === 'chat';
+        if (fromChat) {
+          pendingCanvasQuotes.length = 0;
+          if (stack.includes('chat')) {
+            popToPage('chat');
+          } else {
+            dockTo('messages');
+          }
+          blurChatInputIfFocused();
+          void quoteActiveCardRef({ focus: false });
+          return;
+        }
+        const ref = getActiveCardRef();
+        if (!ref) return;
+        stagePendingCanvasQuote(ref);
         goHome();
-        quoteActiveCardRef();
+        blurChatInputIfFocused();
+        window.__showToast?.(tt('已暂存引用，请选择会话', 'Quote staged, select a conversation'), 'info');
       };
       quote.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -2689,13 +2731,22 @@ function openMobileChat() {
     messagesSavedSession = null;
   }
   if (state.activeSessionId) clearBotUnread(state.activeSessionId);
-  if (stack[stack.length - 1] === 'chat') { emitNav('push-noop'); return; }
+  if (stack[stack.length - 1] === 'chat') {
+    if (pendingCanvasQuotes.length) {
+      consumePendingCanvasQuotes();
+      blurChatInputIfFocused();
+    }
+    emitNav('push-noop');
+    return;
+  }
   const displaced = [];
   stack = stack.filter((p) => (p === 'chat' ? (displaced.push(p), false) : true));
   for (const d of displaced) closePageFace(d);
   stack.push('chat');
   logEvent('nav-push', { page: 'chat', depth: stack.length });
   renderPages();
+  consumePendingCanvasQuotes();
+  blurChatInputIfFocused();
   emitNav('push');
 }
 
@@ -3171,6 +3222,7 @@ export function activateNav() {
     sections.clear();
     stack = ['messages'];
     messagesSavedSession = null;
+    pendingCanvasQuotes.length = 0;
     layerTouched = false;
     overlayReconcileBound.clear();
     delete (/** @type {any} */ (window)).__nfMobileNav;

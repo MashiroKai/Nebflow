@@ -288,6 +288,8 @@ const TOAST_PROBE = `(() => {
 
 async function mobileLeg(tag, selftest) {
   const { ctx, page, sent } = await boot({ width: 375, height: 812, mobile: true });
+  await page.evaluate(async () => { const m = await import('/js/mobile/navController.js'); m.navigateTo('chat'); });
+  await sleep(300);
   for (const d of [DOCS[0], DOCS[1]]) await openDoc(page, d, true);
   await openDoc(page, DOCS[2], false);
   await page.locator('#mobile-dock .dock-key[data-dock="canvas"]').click({ timeout: 8000 }).catch(() => {});
@@ -397,6 +399,8 @@ await mobileLeg(SELFTEST ? 'selftest-m375' : 'm375', SELFTEST);
 // ── R7 无 composer 不静默（独立一档视口，避免污染 R4/R5 的读数）────────────
 {
   const { ctx, page } = await boot({ width: 375, height: 812, mobile: true });
+  await page.evaluate(async () => { const m = await import('/js/mobile/navController.js'); m.navigateTo('chat'); });
+  await sleep(300);
   for (const d of [DOCS[0], DOCS[1]]) await openDoc(page, d, true);
   await page.locator('#mobile-dock .dock-key[data-dock="canvas"]').click({ timeout: 8000 }).catch(() => {});
   await sleep(900);
