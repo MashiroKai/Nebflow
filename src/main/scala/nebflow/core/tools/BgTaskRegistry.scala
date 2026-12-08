@@ -783,7 +783,11 @@ object BgTaskRegistry:
             // 非法行值经派生天然容错（escalatedAtMs<=0 且 suspicionLevel<=0
             // ⇒ healthy）；行字段默认值全零 ⇒ 旧行恒 healthy（纯增量零变化）。
             "health" -> BgHealth.of(t).asJson,
-            "lastActivityMs" -> t.lastActivityMs.asJson
+            "lastActivityMs" -> t.lastActivityMs.asJson,
+            // 弹窗「会话在做什么」条按 task.sessionId === nodeSessionId 过滤；
+            // 桶键是 rootSessionId，快照行缺 sessionId 会导致页面刷新后弹窗
+            // 过滤全落空（显示「本会话无后台任务」）。
+            "sessionId" -> t.sessionId.asJson
           )
         }.toList
       }
