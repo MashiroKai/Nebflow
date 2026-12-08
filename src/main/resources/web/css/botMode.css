@@ -1313,6 +1313,40 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   background: rgb(var(--sapphire) / 0.88);
 }
 
+.nf-bot-select-card.is-submitting .nf-bs-item {
+  cursor: wait;
+  pointer-events: none;
+  opacity: 0.65;
+}
+
+.nf-bot-select-card.is-submitting .nf-bs-item.is-submitting {
+  opacity: 1;
+  border-color: rgb(var(--sapphire) / 0.65);
+  background: rgb(var(--sapphire) / 0.08);
+}
+
+.nf-bot-select-card.is-consumed .nf-bs-item {
+  cursor: default;
+  pointer-events: none;
+  opacity: 0.52;
+}
+
+.nf-bot-select-card.is-consumed .nf-bs-item.selected {
+  opacity: 1;
+  border-color: rgb(var(--sapphire) / 0.65);
+  background: rgb(var(--sapphire) / 0.10);
+}
+
+.nf-bot-select-card.is-consumed .nf-bs-item.selected .nf-bs-go {
+  background: rgb(var(--sapphire) / 0.16);
+  color: rgb(var(--sapphire));
+}
+
+.nf-bot-select-card.is-consumed .nf-bs-item.is-disabled .nf-bs-go {
+  background: var(--color-surface-3, rgba(128, 128, 128, 0.18));
+  color: var(--color-text-muted);
+}
+
 /* Phase 3: Canvas Ask Bot target bar */
 .ask-bot-target-bar {
   display: flex;

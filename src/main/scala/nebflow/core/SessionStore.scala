@@ -2215,6 +2215,31 @@ class SessionStore(
       }
       .flatTap(changed => if changed then flushPendingUiWrites else IO.unit)
 
+  override def updateToolUiMessage(
+    sessionId: String,
+    matcher: UiMessage.Tool => Boolean,
+    updater: UiMessage.Tool => UiMessage.Tool
+  ): IO[Boolean] =
+    getAppendSemaphore(sessionId)
+      .flatMap { sem =>
+        sem.permit.use { _ =>
+          loadUiMessages(sessionId).flatMap { existing =>
+            val idx = existing.lastIndexWhere {
+              case t: UiMessage.Tool => matcher(t)
+              case _ => false
+            }
+            if idx < 0 then IO.pure(false)
+            else
+              existing(idx) match
+                case toolMsg: UiMessage.Tool =>
+                  val updated = existing.updated(idx, updater(toolMsg))
+                  updateUiCache(sessionId, updated, dirty = true).as(true)
+                case _ => IO.pure(false)
+          }
+        }
+      }
+      .flatTap(changed => if changed then flushPendingUiWrites else IO.unit)
+
   /**
    * Backfill `durationMs`, `model`, and `timestamp` onto the last saved Ai message.
    *

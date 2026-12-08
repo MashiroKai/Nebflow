@@ -394,4 +394,13 @@ export function installMsgTokenChip() {
     e.stopPropagation();
     openMsgTokenPopover(chip, chip.dataset.msgToken || '');
   });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    if (!(e.target instanceof Element)) return;
+    const chip = /** @type {HTMLElement|null} */ (e.target.closest('.msg-token-chip'));
+    if (!chip) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openMsgTokenPopover(chip, chip.dataset.msgToken || '');
+  });
 }

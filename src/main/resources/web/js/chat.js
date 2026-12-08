@@ -19,7 +19,7 @@ import { voiceEnabled } from './featureFlags.js';
 // 今天仍为纯时钟（formatHm），更早按本地日历日加日期层（昨天/星期X/M月D日/跨年）。
 import { formatHm, formatFooterTime, toggleTimeFormat, bindTimeToggle } from './timeFormat.js';
 import { activeView, setActiveView, findViewBySessionId, chatViews } from './chatView.js';
-import { renderMarkdownWithMath, extractOutputInner, escapeHtml, appendTextWithMentions, appendUserTextWithFences, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, extractOutputInner, escapeHtml, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, appendUserTextWithFences, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
 import { renderWithRegistry } from './cardRegistry.js';
 // schedule-created-card 批（2026-11-05）：Schedule 工具创建/编辑成功后落卡片行。
 // 单一调用点 = 本文件 renderTool + persistence.js 两条历史重放腿（同一个 builder）。
@@ -2391,11 +2391,11 @@ function buildOptionPreviewEl(pv) {
 function fillOptionText(host, label, desc, wrapInSpan) {
   const target = wrapInSpan ? document.createElement('span') : host;
   if (wrapInSpan) target.className = 'option-text';
-  target.appendChild(document.createTextNode(label));
+  appendTextWithRefs(target, label);
   if (desc) {
     const d = document.createElement('div');
     d.className = 'option-desc';
-    d.textContent = desc;
+    appendTextWithRefs(d, desc);
     target.appendChild(d);
   }
   if (wrapInSpan) host.appendChild(target);
@@ -2648,6 +2648,7 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
     const q = document.createElement('div');
     q.className = 'option-q';
     q.innerHTML = item.question;
+    hydrateRefsInElement(q);
     wrapper.appendChild(q);
 
     // askuser-secret 批（规格 §1/§3）：secret 题 = 密码框（遮蔽 + 「显示」眼睛
@@ -2954,7 +2955,8 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
             if (pvNode) btn.appendChild(pvNode);
             fillOptionText(btn, label, desc, true);
           }
-          btn.onclick = () => {
+          btn.onclick = (e) => {
+            if (e && e.target instanceof Element && e.target.closest('.msg-token-chip, .delegate-ref-chip')) return;
             btn.classList.toggle('picked');
             syncOptionAriaChecked(optsDiv);
             syncMulti(qi);
@@ -2973,7 +2975,8 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
               fillOptionText(btn, label, desc, false);
             }
           }
-          btn.onclick = () => {
+          btn.onclick = (e) => {
+            if (e && e.target instanceof Element && e.target.closest('.msg-token-chip, .delegate-ref-chip')) return;
             answers[qi] = label;
             optsDiv.querySelectorAll('.option-btn').forEach((el, i) => {
               el.classList.toggle('picked', i === oi);

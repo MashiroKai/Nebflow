@@ -20,7 +20,7 @@ import { messageFooter, messageBubbleNode, attachmentArea, stackGroupFooter, sta
 // bubble-side-color 批（2026-11-06）：气泡归属方判定/类名工厂单点（收编前本处
 // 直接拼 `bubble ${out ? 'user' : 'peer'}`，归属方语义散在模板串里）。
 import { bubbleClass, bubbleSideOfOutgoing } from './bubbleSide.js';
-import { createIconsIn, markCopyFailed, escapeHtml, looksLikeMarkdown } from './utils.js';
+import { createIconsIn, markCopyFailed, escapeHtml, looksLikeMarkdown, appendTextWithRefs } from './utils.js';
 import './mdRender.js';
 import { bindMdExtGate } from './mdLinkGate.js';
 import state from './state.js';
@@ -4150,7 +4150,11 @@ function fillBubble(bubble, m, conv) {
  *  **禁第二套渲染形态**——md 腿只调 `renderMarkdownWithMath`，本函数不做任何
  *  markdown 解析、不拼 HTML 标签、不碰内联样式（安全策略全在渲染器单点）。 */
 function bodyEl(body) {
-  if (!looksLikeMarkdown(body)) return el('div', 'fm-msg-text', body);
+  if (!looksLikeMarkdown(body)) {
+    const node = el('div', 'fm-msg-text');
+    appendTextWithRefs(node, body);
+    return node;
+  }
   const wrap = el('div', 'fm-msg-text fm-msg-md');
   // cache:true（稳定文本：历史/增量/首帧一次渲染一次缓存；本面无流式腿）。
   wrap.innerHTML = window.renderMarkdown(body, { parseVoice: false, security: 'external' });
@@ -5484,11 +5488,16 @@ function quoteBlockEl(q, coord) {
   if (c.conversationId) box.dataset.refConversationId = c.conversationId;
   box.dataset.quoteJump = quoteJumpState(c);
   box.dataset.quoteJumpSource = c.source || '';
-  box.appendChild(el('div', 'fm-quote-text msg-quote-text', q.context || t('messages.quotePlaceholder')));
+  const qt = el('div', 'fm-quote-text msg-quote-text');
+  appendTextWithRefs(qt, q.context || t('messages.quotePlaceholder'));
+  box.appendChild(qt);
   box.appendChild(el('div', 'fm-quote-note msg-quote-note', ''));
   paintJumpAffordance(box);
   // 一次性挂载（节点复用安全）：处理函数按当前 dataset 判活。
-  box.addEventListener('click', () => { void jumpToQuote(box); });
+  box.addEventListener('click', (e) => {
+    if (e.target instanceof Element && e.target.closest('.msg-token-chip, .delegate-ref-chip')) return;
+    void jumpToQuote(box);
+  });
   box.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
     e.preventDefault();

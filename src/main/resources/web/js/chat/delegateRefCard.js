@@ -573,4 +573,13 @@ export function installDelegateRefCard() {
     e.stopPropagation();
     openDelegateRefCard(chip, chip.dataset.delegateRef || '');
   });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    if (!(e.target instanceof Element)) return;
+    const chip = /** @type {HTMLElement|null} */ (e.target.closest('.delegate-ref-chip'));
+    if (!chip) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openDelegateRefCard(chip, chip.dataset.delegateRef || '');
+  });
 }

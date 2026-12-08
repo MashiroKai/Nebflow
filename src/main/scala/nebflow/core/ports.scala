@@ -47,6 +47,12 @@ trait SessionStorePort:
     requestId: String,
     updater: UiMessage.McpCard => UiMessage.McpCard
   ): IO[Boolean] = IO.pure(false)
+
+  def updateToolUiMessage(
+    sessionId: String,
+    matcher: UiMessage.Tool => Boolean,
+    updater: UiMessage.Tool => UiMessage.Tool
+  ): IO[Boolean] = IO.pure(false)
 end SessionStorePort
 
 /**
