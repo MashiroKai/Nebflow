@@ -607,9 +607,6 @@ html[data-theme="dark"] {
     --ds-tab-active-hover-hi: rgb(255 255 255 / 0.28);
     --ds-tab-active-hover-hi-soft: rgb(255 255 255 / 0.1);
     --ds-tab-active-hover-wash: rgb(255 255 255 / 0.04);
-    /* ⑯ 手机层暗档：dock 数字角标的托出描边（= 胶囊毛玻璃下承底带色；
-       mobileLayer.css 原字面 #16181d，取值随本槽） */
-    --ds-badge-ring-dark: #16181d;
   }
 }
 
@@ -1857,7 +1854,7 @@ body.mobile-layer .ds-btn-row__item--icon svg {
   .ds-layer { animation-duration: 0.01ms; }
 }
 
-/* ── 统一计数角标（极简 · 绿色 · 清新；令牌单源 stand-tokens.css --badge-count-*）── */
+/* ── 统一计数角标（极简 · 绿色 · 无边框无描边；令牌单源 stand-tokens.css --badge-count-*）── */
 .ds-count-badge,
 .nf-count-badge,
 .fm-row-badge,
@@ -1874,6 +1871,8 @@ body.mobile-layer .mh-chrome-badge {
   min-width: 18px;
   height: 18px;
   padding: 0 var(--ds-space-1);
+  border: 0;
+  outline: none;
   border-radius: var(--ds-radius-pill);
   background: var(--badge-count-bg);
   color: var(--badge-count-fg);
@@ -1883,16 +1882,7 @@ body.mobile-layer .mh-chrome-badge {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   text-align: center;
-  box-shadow: var(--badge-count-shadow);
-}
-
-.activity-badge,
-.bot-pill-badge,
-.reminder-badge,
-.fm-archive-badge,
-body.mobile-layer .dock-badge.is-count,
-body.mobile-layer .mh-chrome-badge {
-  border: 1.5px solid var(--badge-count-ring);
+  box-shadow: none;
 }
 
 .ds-count-badge[hidden],

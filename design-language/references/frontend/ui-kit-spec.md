@@ -21,6 +21,9 @@
    - 生命周期硬性要求：
      1. 任意祖先滚动容器 `scroll`（capture 阶段）或 `window.resize` / `ResizeObserver` 触发时，经 `trackPopoverPosition` + `requestAnimationFrame` 节流实时跟随触发器移动；触发器滚出滚动容器可视区或视口时自动收起。
      2. 点击弹层与触发器之外的任意位置、再次点击触发器、按 `Escape`、或所属面板关闭/卸载时，立即关闭并零残留。
+5. **数字角标（极简纯绿无边框圆丸 · Unified Count Badge）**：
+   - 全站所有数字计数角标（`.ds-count-badge`、`.nf-count-badge`、`.fm-row-badge`、`.activity-badge`、`.bot-pill-badge`、`.reminder-badge`、`.fm-archive-badge`、`body.mobile-layer .dock-badge.is-count`、`body.mobile-layer .mh-chrome-badge`）由 `css/design-system.css` + `css/stand-tokens.css`（`--badge-count-bg` / `--badge-count-fg`）单源承载，亮/暗双色一致。
+   - **严禁边框与描边**：必须保持干净纯绿实心圆丸 + 白色加粗数字，**禁止任何 `border`（必须 `border: 0`）、`outline`（必须 `outline: none`）及模拟描边的 `box-shadow`（必须 `box-shadow: none`）**，不得以任何环形描边或阴影破坏纯色圆丸边缘。
 
 ## 2. 组件库 API / Class 速查
 
@@ -31,6 +34,7 @@
 | 次级/危险/图标钮 | `createUiButton({ variant: 'secondary' \| 'danger' \| 'icon' \| 'glass' })` | `.ui-btn-secondary`, `.ui-btn-danger`, `.ui-btn-icon`, `.ui-btn-glass` |
 | 连续悬浮胶囊组 | `createUiPillGroup(items, { ariaLabel })` | `.ui-pill-group.nf-glass` + `.ui-pill-btn`（或 `.stand-fab-group.is-pill` + `.stand-fab-pill-btn`） |
 | 统一单/多选下拉 | `createUiSelect(config)` / `trackUiPopover(...)` | `.stand-select-wrap`, `.stand-select-trigger`, `.stand-select-menu` |
+| 统一数字角标 | — | `.ds-count-badge`, `.nf-count-badge`, `.fm-row-badge`, `.activity-badge`, `.bot-pill-badge`, `.reminder-badge`, `.fm-archive-badge`, `.dock-badge.is-count`, `.mh-chrome-badge`（`css/design-system.css`，无边框无描边） |
 
 ## 3. 全站面板与连续按钮合规盘点（由 `check-ui-kit.mjs` 持续审计）
 
