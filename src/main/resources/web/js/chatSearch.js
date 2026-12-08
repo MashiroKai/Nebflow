@@ -3446,11 +3446,18 @@ function jumpToResult(res) {
   // （跨会话跳转在模块内主动清锚 = 不设胶囊，锚住在另一条会话流里无法保真）。
   captureReturnAnchor(res);
   closeSearchModal();
-  // 手机层：检索面收编在「搜索」页里——关闭后面回聊天根再定位（搜索页 CLOSE_WATCH
-  // 对账弹栈在观察器微任务里跑；goHome 幂等先行清栈，观察器到来时 top 已非
-  // search ⇒ 不会双弹）。
+  // 手机层：检索面收编在「搜索」页里——关闭后回**聊天根**再定位。首版走 goHome，
+  // 当时 home='chat'，语义等价；12-08 d3b4044f7（点消息 Tab 回消息列表批）把
+  // 默认首页改为 'messages' 后，goHome 会把聊天页一并弹出 ⇒ 定位发生在被消息
+  // 列表盖住的 #main 里，作者看到的就是「点结果没跳转、直接退出了」（2026-12-08
+  // 报障；tmp/mobile-jump-repro 取证：栈 ['messages','chat','search'] →
+  // ['messages']，mf-page-open=true）。改 popToPage('chat')：只弹搜索页及其上
+  // 的层，聊天页保留原地；聊天页不在栈（理论边缘）再 navigateTo('chat') 兜底。
   if (document.body.classList.contains('mobile-layer')) {
-    import('./mobile/navController.js').then((m) => m.goHome()).catch(() => { /* 导航缺席：聊天根本就在场 */ });
+    import('./mobile/navController.js').then((m) => {
+      m.popToPage('chat');
+      if (!m.navState().stack.includes('chat')) m.navigateTo('chat');
+    }).catch(() => { /* 导航缺席：聊天根本就在场 */ });
   }
   // 跨会话：切会话是异步腿（history 重放落后一拍），scrollToMessage 的
   // pendingInitialLoad 闸保证初载完成前不发分页请求。

@@ -148,6 +148,9 @@ export function takeReseatSlot() {
 export function noteAuthRejected(source) {
   if (fired) return reseatVerdict || Promise.resolve(false);
   fired = true;
+  if (typeof window !== 'undefined' && (/** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.privateFileCacheEnabled || /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled)) {
+    void import('./localPrivateCache.js').then((m) => m.notifyAllLocalCacheLogout()).catch(() => {});
+  }
   // 冷却中：不横幅不 reload 不重座（防环）。窗口与 ws.js 的 WS 腿共用一闸。
   if (!takeReseatSlot()) return Promise.resolve(false);
   // 静默重座优先（稳定性批 2026-10-26）：true = 正在导航（自愈链接管）；否则

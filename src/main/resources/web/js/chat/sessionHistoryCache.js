@@ -273,6 +273,101 @@ export function setCachedSessionHistory(sessionId, page) {
   touchLru(sessionId, entry);
   persistCompactSnapshot(sessionId, entry);
   persistIdbSnapshot(sessionId, entry);
+  if (typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled) {
+    void import('../localPrivateCache.js').then((lpc) => lpc.writeMessagePageToLocal('bot', sessionId, 'tail', {
+      versionTag: entry.pageFingerprint ? JSON.stringify(entry.pageFingerprint) : '',
+      watermark: entry.total || 0,
+      payload: {
+        sessionId,
+        messages: entry.messages,
+        total: entry.total,
+        offset: entry.offset,
+        hasMore: entry.hasMore,
+        pageFingerprint: entry.pageFingerprint,
+      },
+    })).catch(() => {});
+  }
+}
+
+export function appendCachedSessionHistory(sessionId, newMessages, newTotal, newFingerprint) {
+  if (!sessionId || !Array.isArray(newMessages) || !newMessages.length) return null;
+  const entry = memoryCache.get(sessionId);
+  if (!entry) return null;
+  const combined = [...entry.messages, ...newMessages];
+  if (combined.length > MAX_CACHED_MESSAGES) {
+    const trimmedHead = combined.length - MAX_CACHED_MESSAGES;
+    entry.messages = combined.slice(-MAX_CACHED_MESSAGES);
+    entry.offset = (entry.offset || 0) + trimmedHead;
+  } else {
+    entry.messages = combined;
+  }
+  entry.total = typeof newTotal === 'number' ? newTotal : entry.total + newMessages.length;
+  entry.hasMore = entry.offset > 0;
+  if (newFingerprint) entry.pageFingerprint = newFingerprint;
+  entry.updatedAt = Date.now();
+  touchLru(sessionId, entry);
+  persistCompactSnapshot(sessionId, entry);
+  persistIdbSnapshot(sessionId, entry);
+  if (typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled) {
+    void import('../localPrivateCache.js').then((lpc) => lpc.writeMessagePageToLocal('bot', sessionId, 'tail', {
+      versionTag: entry.pageFingerprint ? JSON.stringify(entry.pageFingerprint) : '',
+      watermark: entry.total || 0,
+      payload: {
+        sessionId,
+        messages: entry.messages,
+        total: entry.total,
+        offset: entry.offset,
+        hasMore: entry.hasMore,
+        pageFingerprint: entry.pageFingerprint,
+      },
+    })).catch(() => {});
+  }
+  return entry;
+}
+
+export async function getLocalBotHistoryPage(sessionId, pageKey = 'tail') {
+  if (!sessionId || typeof window === 'undefined' || !(/** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled)) {
+    return null;
+  }
+  try {
+    const lpc = await import('../localPrivateCache.js');
+    const rec = await lpc.readMessagePageFromLocal('bot', sessionId, pageKey);
+    const p = rec && rec.payload;
+    if (p && Array.isArray(p.messages)) {
+      if (pageKey === 'tail') {
+        const hydrated = hydrateEntryFromSnap(sessionId, p);
+        touchLru(sessionId, hydrated);
+        persistCompactSnapshot(sessionId, hydrated);
+        return hydrated;
+      }
+      return p;
+    }
+  } catch { /* fallback to authority */ }
+  return null;
+}
+
+export async function putLocalBotHistoryPage(sessionId, pageKey, page) {
+  if (!sessionId || !pageKey || !page || !Array.isArray(page.messages)) return false;
+  if (typeof window === 'undefined' || !(/** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled)) {
+    return false;
+  }
+  try {
+    const lpc = await import('../localPrivateCache.js');
+    return await lpc.writeMessagePageToLocal('bot', sessionId, pageKey, {
+      versionTag: page.pageFingerprint ? JSON.stringify(page.pageFingerprint) : '',
+      watermark: page.total || 0,
+      payload: {
+        sessionId,
+        messages: page.messages,
+        total: page.total,
+        offset: page.offset,
+        hasMore: !!page.hasMore,
+        pageFingerprint: page.pageFingerprint || null,
+      },
+    });
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -378,6 +473,9 @@ export function evictSessionHistoryCache(sessionId) {
       db.transaction(IDB_STORE, 'readwrite').objectStore(IDB_STORE).delete(deviceScopedKey(sessionId));
     } catch { /* ignore */ }
   });
+  if (typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled) {
+    void import('../localPrivateCache.js').then((lpc) => lpc.purgeMessageScopeInLocal('bot', sessionId)).catch(() => {});
+  }
 }
 
 export function clearSessionHistoryCache() {

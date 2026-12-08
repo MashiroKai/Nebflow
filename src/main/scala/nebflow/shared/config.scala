@@ -825,7 +825,12 @@ case class NebflowServiceConfig(
    * 解析：键 `pollSec` = 轮询周期秒数，缺省 60、**钳位下限 30**（配小于 30 一律按 30
    * 生效，防止退化成秒级轮询把中心打爆）。缺失 / 非法 ⇒ 全部取缺省（零迁移）。
    */
-  sync: Option[io.circe.Json] = None
+  sync: Option[io.circe.Json] = None,
+  /**
+   * 跨设备控制台持久缓存配置节（[[CrossDeviceCacheConfig]]）：含 `privateFileCacheEnabled`、
+   * `messageCacheEnabled`、`diskBudgetBytes`、`maxEntryBytes`、`allowedOrigins`。缺省全开。
+   */
+  crossDeviceCache: Option[io.circe.Json] = None
 )
 
 /**

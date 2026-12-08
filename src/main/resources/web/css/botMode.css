@@ -1023,6 +1023,45 @@ body.mobile-layer .bot-subpage-scroll {
   padding: 6px 10px;
 }
 
+.bot-profile-pixel-toggle {
+  align-self: center;
+  padding: 4px 12px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.bot-profile-pixel-toggle:hover {
+  border-color: var(--color-primary);
+  color: var(--color-text);
+}
+
+.bot-profile-pixel-panel {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: var(--ds-radius-card);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bot-profile-pixel-panel[hidden] {
+  display: none;
+}
+
+.bot-profile-pixel-panel .bot-avatar-editor {
+  flex-wrap: wrap;
+}
+
 .bot-profile-soul-input {
   width: 100%;
   min-height: 160px;

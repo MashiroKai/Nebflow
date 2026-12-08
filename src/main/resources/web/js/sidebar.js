@@ -55,7 +55,7 @@ import { chatViews, setActiveView, activeView } from './chatView.js';
 import { emit } from './events.js';
 import { cleanupCardIframes, resetCardAccumulator } from './cardRegistry.js';
 import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
-import { getCachedSessionHistory, getCachedSessionHistoryAsync, saveSessionScrollState, evictSessionHistoryCache } from './chat/sessionHistoryCache.js';
+import { getCachedSessionHistory, getCachedSessionHistoryAsync, saveSessionScrollState, evictSessionHistoryCache, getLocalBotHistoryPage } from './chat/sessionHistoryCache.js';
 import { pauseSessionPrefetch } from './chat/sessionPrefetch.js';
 import { t, getLocale, setLocale, getAvailableLocales } from './i18n.js';
 // neblink 设置页取数/绑定面（`fetchNeblinkStatus` / `neblinkSettingsHTML` /
@@ -2166,29 +2166,65 @@ export function resetChatForActiveSession() {
     syncScrollPill(pv, true);
 
     if (sid) {
-      sendTrackedGetHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 }, {
-        onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} },
-      });
-      const paginationAtStart = pv.pagination;
-      getCachedSessionHistoryAsync(sid).then((idbHit) => {
-        if (!idbHit || !Array.isArray(idbHit.messages)) return;
-        if (pv.sessionId !== sid || pv.pagination !== paginationAtStart || !pv.pagination.pendingInitialLoad) return;
-        hideHistoryLoader();
-        pv.pagination.pendingInitialLoad = false;
-        pv.pagination.pendingReconcile = true;
-        replayHistoryPageInitialLoad({
-          type: 'historyPage',
-          sessionId: sid,
-          messages: idbHit.messages,
-          total: idbHit.total,
-          offset: idbHit.offset,
-          hasMore: idbHit.hasMore,
-          pageFingerprint: idbHit.pageFingerprint,
-          _fromCache: true,
-          _scrollTop: idbHit.scrollTop,
-          _atBottom: idbHit.atBottom,
-        }, pv);
-      });
+      if (typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled) {
+        const paginationAtStart = pv.pagination;
+        void getLocalBotHistoryPage(sid, 'tail').then((bHit) => {
+          if (bHit && Array.isArray(bHit.messages) && pv.sessionId === sid && pv.pagination === paginationAtStart && pv.pagination.pendingInitialLoad) {
+            hideHistoryLoader();
+            pv.pagination.pendingInitialLoad = false;
+            pv.pagination.pendingReconcile = true;
+            replayHistoryPageInitialLoad({
+              type: 'historyPage',
+              sessionId: sid,
+              messages: bHit.messages,
+              total: bHit.total,
+              offset: bHit.offset,
+              hasMore: bHit.hasMore,
+              pageFingerprint: bHit.pageFingerprint,
+              _fromCache: true,
+              _scrollTop: bHit.scrollTop,
+              _atBottom: bHit.atBottom,
+            }, pv);
+            sendTrackedGetHistory(pv, sid, {
+              limit: 20,
+              maxBytes: 512 * 1024,
+              ...(bHit.pageFingerprint ? { knownFingerprint: bHit.pageFingerprint } : {}),
+            }, { onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} } });
+          } else {
+            sendTrackedGetHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 }, {
+              onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} },
+            });
+          }
+        }).catch(() => {
+          sendTrackedGetHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 }, {
+            onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} },
+          });
+        });
+      } else {
+        sendTrackedGetHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 }, {
+          onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} },
+        });
+        const paginationAtStart = pv.pagination;
+        getCachedSessionHistoryAsync(sid).then((idbHit) => {
+          if (!idbHit || !Array.isArray(idbHit.messages)) return;
+          if (pv.sessionId !== sid || pv.pagination !== paginationAtStart || !pv.pagination.pendingInitialLoad) return;
+          hideHistoryLoader();
+          pv.pagination.pendingInitialLoad = false;
+          pv.pagination.pendingReconcile = true;
+          replayHistoryPageInitialLoad({
+            type: 'historyPage',
+            sessionId: sid,
+            messages: idbHit.messages,
+            total: idbHit.total,
+            offset: idbHit.offset,
+            hasMore: idbHit.hasMore,
+            pageFingerprint: idbHit.pageFingerprint,
+            _fromCache: true,
+            _scrollTop: idbHit.scrollTop,
+            _atBottom: idbHit.atBottom,
+          }, pv);
+        });
+      }
     }
 
     // Restore buffered thinking + text
