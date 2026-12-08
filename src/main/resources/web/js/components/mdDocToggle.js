@@ -20,7 +20,10 @@ const EYE_ICON_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none
  * @param {number} [opts.rows=8]
  * @param {string} [opts.textareaClass='']
  * @param {string} [opts.ariaLabel='Markdown 文档']
+ * @param {boolean} [opts.hideToolbar=false]
+ * @param {boolean} [opts.unclipped=false]
  * @param {(val: string) => void} [opts.onInput]
+ * @param {(mode: 'preview' | 'source') => void} [opts.onModeChange]
  * @returns {{
  *   root: HTMLElement,
  *   textarea: HTMLTextAreaElement,
@@ -39,8 +42,11 @@ export function createMdDocToggle(opts = {}) {
   let placeholder = opts.placeholder || '';
   let disabled = opts.disabled === true;
 
+  const hideToolbar = opts.hideToolbar === true;
+  const unclipped = opts.unclipped === true;
+
   const root = document.createElement('div');
-  root.className = 'md-doc-box';
+  root.className = unclipped ? 'md-doc-box md-doc-box--unclipped' : 'md-doc-box';
   root.dataset.mdMode = 'preview';
 
   const toolbar = document.createElement('div');
@@ -90,7 +96,18 @@ export function createMdDocToggle(opts = {}) {
   if (opts.ariaLabel) textarea.setAttribute('aria-label', opts.ariaLabel);
   sourceWrap.appendChild(textarea);
 
-  root.append(toolbar, previewWrap, sourceWrap);
+  if (hideToolbar) {
+    root.append(previewWrap, sourceWrap);
+  } else {
+    root.append(toolbar, previewWrap, sourceWrap);
+  }
+
+  const syncTextareaHeight = () => {
+    if (!unclipped) return;
+    textarea.style.height = 'auto';
+    const next = Math.max(180, textarea.scrollHeight || 0);
+    textarea.style.height = `${next}px`;
+  };
 
   const renderPreview = () => {
     const trimmed = value.trim();
@@ -125,6 +142,8 @@ export function createMdDocToggle(opts = {}) {
       textarea.value = value;
       mode = 'source';
       syncToggleUi();
+      syncTextareaHeight();
+      requestAnimationFrame(syncTextareaHeight);
       textarea.focus();
     } else {
       value = textarea.value;
@@ -132,6 +151,7 @@ export function createMdDocToggle(opts = {}) {
       renderPreview();
       syncToggleUi();
     }
+    if (typeof opts.onModeChange === 'function') opts.onModeChange(mode);
   };
 
   toggleBtn.addEventListener('click', () => {
@@ -140,6 +160,7 @@ export function createMdDocToggle(opts = {}) {
 
   textarea.addEventListener('input', () => {
     value = textarea.value;
+    syncTextareaHeight();
     if (typeof opts.onInput === 'function') opts.onInput(value);
   });
 
@@ -157,6 +178,7 @@ export function createMdDocToggle(opts = {}) {
       textarea.disabled = disabled;
     }
     textarea.value = value;
+    syncTextareaHeight();
     if (mode === 'preview') {
       renderPreview();
     }

@@ -452,6 +452,12 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
 body.mobile-layer .mh-idhead .bot-header-avatar {
   margin-right: 0;
   margin-bottom: 6px;
+  pointer-events: auto;
+}
+
+body.mobile-layer #main[data-session-kind="bot"] .mh-idhead > #session-name {
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 body.mobile-layer .mh-idhead .bot-header-avatar svg,
@@ -720,22 +726,6 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
   margin-bottom: 4px;
 }
 
-.bot-profile-inline-btn {
-  padding: 2px 9px;
-  border-radius: var(--ds-radius-pill);
-  border: 1px solid var(--ds-border);
-  background: transparent;
-  color: var(--ds-accent);
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.bot-profile-inline-btn:hover {
-  border-radius: var(--ds-radius-pill);
-  background: color-mix(in srgb, var(--ds-accent) 10%, transparent);
-}
-
 .bot-profile-value {
   font-size: 13px;
   color: var(--color-text);
@@ -798,6 +788,34 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
 /* Phase 2: Bot profile sheet avatar & Soul.md editor (replicates .ap-pane + #memory-modal) */
 .bot-profile-ap-shell {
   width: min(560px, 92vw);
+}
+
+.bot-profile-modal-frame {
+  position: relative;
+  width: min(560px, 92vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  --fab-corner-bottom: 16px;
+  --fab-corner-left: 16px;
+}
+
+.bot-profile-modal-frame > .bot-profile-modal {
+  width: 100%;
+  max-height: 88vh;
+  padding-bottom: 84px;
+}
+
+body.mobile-layer .bot-mobile-subpage[data-subpage="bot-profile"] {
+  --fab-corner-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+}
+
+body.mobile-layer .bot-mobile-subpage[data-subpage="bot-profile"] .bot-subpage-scroll {
+  padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+}
+
+.bot-profile-source-fab {
+  z-index: 20;
 }
 
 body.mobile-layer .bot-subpage-scroll {
@@ -904,13 +922,6 @@ body.mobile-layer .bot-subpage-scroll {
   height: 100%;
   object-fit: cover;
   display: block;
-}
-
-.bot-profile-avatar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 6px;
 }
 
 .bot-profile-name-input {
@@ -1037,6 +1048,29 @@ body.mobile-layer .bot-subpage-scroll {
 .spm-status {
   font-size: var(--ds-fs-hint);
   color: var(--color-text-muted);
+}
+
+.spm-footer--compact {
+  min-height: 0;
+}
+
+.spm-footer--compact:has(.spm-status:empty) {
+  display: none;
+}
+
+.shared-personal-memory--unclipped .md-doc-textarea {
+  max-height: none;
+  overflow-y: hidden;
+  resize: none;
+}
+
+body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
+  padding-bottom: calc(var(--fab-corner-bottom, 90px) + 72px);
+}
+
+.me-memory-source-fab,
+.me-memory-save-fab {
+  z-index: 20;
 }
 
 /* Phase 2: Project panel assigned Bot badges */

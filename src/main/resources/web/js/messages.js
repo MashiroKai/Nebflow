@@ -1944,6 +1944,33 @@ function renderChatModal(conv) {
     if (isGroupHead) paintGroupAvatarInto(headAvatarSlot, conv, groupMemberAvatars.get(String(conv.conversationId)));
     else if (isDeviceHead) headAvatarSlot.appendChild(deviceAvatarEl(conv.device, 40));
     else headAvatarSlot.appendChild(avatarEl(conv.friend, 40));
+    if (conv.friend && !isGroupHead) {
+      const openProfile = () => {
+        void import('./profileFace.js').then((m) => m.openFriendProfile(conv.friend)).catch(() => {});
+      };
+      headAvatarSlot.classList.add('fm-modal-avatar--clickable');
+      headAvatarSlot.setAttribute('role', 'button');
+      headAvatarSlot.setAttribute('tabindex', '0');
+      headAvatarSlot.setAttribute('aria-label', t('profile.open'));
+      headAvatarSlot.title = t('profile.open');
+      headAvatarSlot.addEventListener('click', openProfile);
+      headAvatarSlot.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProfile(); }
+      });
+    } else if (isGroupHead) {
+      const openGroup = () => {
+        void import('./profileFace.js').then((m) => m.openGroupProfile(conv)).catch(() => {});
+      };
+      headAvatarSlot.classList.add('fm-modal-avatar--clickable');
+      headAvatarSlot.setAttribute('role', 'button');
+      headAvatarSlot.setAttribute('tabindex', '0');
+      headAvatarSlot.setAttribute('aria-label', t('profile.open'));
+      headAvatarSlot.title = t('profile.open');
+      headAvatarSlot.addEventListener('click', openGroup);
+      headAvatarSlot.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openGroup(); }
+      });
+    }
     header.appendChild(headAvatarSlot);
   }
   const title = el('div', 'fm-modal-title');

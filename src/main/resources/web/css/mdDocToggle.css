@@ -102,7 +102,7 @@
   flex-direction: column;
 }
 
-.md-doc-box .md-doc-textarea {
+.md-doc-box:not(.md-doc-box--unclipped) .md-doc-textarea {
   width: 100% !important;
   margin: 0 !important;
   min-height: 180px;
@@ -120,7 +120,45 @@
   box-sizing: border-box;
 }
 
-.md-doc-box .md-doc-textarea:focus {
+.md-doc-box:not(.md-doc-box--unclipped) .md-doc-textarea:focus {
   outline: none;
   box-shadow: none !important;
+}
+
+/* Unclipped frameless mode (Bot profile Soul.md): natural full-height flow */
+.md-doc-box.md-doc-box--unclipped {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.md-doc-box.md-doc-box--unclipped:focus-within {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.md-doc-box--unclipped .md-doc-preview-wrap {
+  max-height: none;
+  min-height: 0;
+  overflow: visible;
+}
+
+.md-doc-box--unclipped .canvas-md-viewer.md-doc-viewer {
+  padding: 4px 0;
+}
+
+.md-doc-box--unclipped .md-doc-textarea {
+  width: 100%;
+  margin: 0;
+  min-height: 180px;
+  max-height: none;
+  overflow-y: hidden;
+  resize: none;
+  padding: 12px 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--ds-fs-hint, 13px);
+  line-height: 1.55;
+  color: var(--color-text);
+  box-sizing: border-box;
 }
