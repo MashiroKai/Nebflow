@@ -196,8 +196,9 @@
   --conv-row-avatar-size: 40px;
   --conv-row-pad-y: var(--ds-space-2);
   --conv-row-pad-x: var(--ds-space-inline-x);
+  --conv-row-pad-left: var(--ds-space-half);
   --conv-row-min-h: 0px;
-  --conv-row-gap: var(--ds-space-inline-gap);
+  --conv-row-gap: var(--ds-space-2);
   --conv-row-top-gap: var(--ds-space-2);
   --conv-row-bottom-gap: var(--ds-space-2);
   --conv-row-radius: var(--ds-radius-button);
