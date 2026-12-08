@@ -469,12 +469,25 @@ function siblingMediaAttsOf(rowEl) {
  *  sessionId 单点注入口径不变，附件 = 描述符自带 ⇢ 兄弟媒体行合入。 */
 function resolveQuoteDesc(rowEl, d) {
   const view = state.getActiveView && state.getActiveView();
+  const isTextRow = !d.kind || d.kind === 'text';
   return {
     ...d,
-    text: rowEl?.matches('#chat > .row.ai') && document.documentElement.classList.contains('nf-hide-main-non-report') ? (hasOutputBlock(d.text || '') ? displayOutputText(d.text || '') : '') : d.text,
+    text: isTextRow && rowEl?.matches('#chat > .row.ai') && document.documentElement.classList.contains('nf-hide-main-non-report') ? (hasOutputBlock(d.text || '') ? displayOutputText(d.text || '') : '') : d.text,
     messageId: d.messageId || (rowEl && rowEl.dataset.msgId) || '',
     sessionId: d.sessionId || (view && view.sessionId) || '',
     attachments: (d && Array.isArray(d.attachments) && d.attachments.length) ? d.attachments : siblingMediaAttsOf(rowEl),
+  };
+}
+
+/** 构造行（或行内展开单件）的「引用 / 取消引用」菜单项；无描述符 ⇒ null。 */
+export function quoteMenuItemForRow(rowEl, itemDesc = null) {
+  const d = (rowEl && rowEl.__nfQuoteDesc) || null;
+  if (!rowEl || !d) return null;
+  const desc = itemDesc ? resolveQuoteDesc(rowEl, { ...d, ...itemDesc }) : resolveQuoteDesc(rowEl, d);
+  const quoted = isQuotedTarget(desc);
+  return {
+    label: quoted ? t('messages.unquote') : t('messages.quote'),
+    onClick: () => startQuote(desc),
   };
 }
 
@@ -544,7 +557,7 @@ export function isPointInMessageContent(rowEl, x, y) {
   return isPointInContentRects(x, y, getMessageContentRects(rowEl));
 }
 
-export function openQuoteMenuForRow(rowEl, x, y) {
+export function openQuoteMenuForRow(rowEl, x, y, targetEl = null) {
   const d = (rowEl && rowEl.__nfQuoteDesc) || null;
   if (!rowEl || !d) return false;
   const selection = window.getSelection();
@@ -565,7 +578,7 @@ export function openQuoteMenuForRow(rowEl, x, y) {
   if (!inContent) return false;
   const items = [];
   const body = String(resolveQuoteDesc(rowEl, d).text || '');
-  if (rowEl.matches('#chat > .row.ai') && document.documentElement.classList.contains('nf-hide-main-non-report') && !body.trim()) return false;
+  if ((!d.kind || d.kind === 'text') && rowEl.matches('#chat > .row.ai') && document.documentElement.classList.contains('nf-hide-main-non-report') && !body.trim()) return false;
   if (body.trim()) {
     items.push({ label: t('messages.copy'), onClick: () => { navigator.clipboard?.writeText(body).catch(() => {}); } });
   }
@@ -574,11 +587,10 @@ export function openQuoteMenuForRow(rowEl, x, y) {
   // 多选的「连续点多条」由此可发现（同一条的退出也有明确出口，零隐藏手势）。
   // 引用chip居中r2批：作用范围判断已上收为全菜单门控（选区判断后的 inContent），
   // 此处不再局部判断。
-  const quoted = isQuotedTarget(resolveQuoteDesc(rowEl, d));
-  items.push({
-    label: quoted ? t('messages.unquote') : t('messages.quote'),
-    onClick: () => startQuote(resolveQuoteDesc(rowEl, d)),
-  });
+  const expandedCard = targetEl instanceof Element ? targetEl.closest('.pop-expanded-card') : null;
+  const itemDesc = expandedCard && /** @type {any} */ (expandedCard).__nfItemQuoteDesc ? /** @type {any} */ (expandedCard).__nfItemQuoteDesc : null;
+  const quoteItem = quoteMenuItemForRow(rowEl, itemDesc);
+  if (quoteItem) items.push(quoteItem);
   if (items.length === 0) return false;
   showPopupMenu(x, y, items);
   return true;
@@ -631,7 +643,7 @@ export function attachQuoteMenu(rowEl, d) {
     // Android/iOS 长按会原生补发 contextmenu，这里按**事件时**判手机层直接放行
     // （视口跨档重排也零误伤）；桌面视口逐字不动（含 preventDefault 抑制原生菜单）。
     if (document.body.classList.contains('mobile-layer')) return;
-    openQuoteMenuForRow(rowEl, e.clientX, e.clientY);
+    openQuoteMenuForRow(rowEl, e.clientX, e.clientY, e.target);
   });
 }
 

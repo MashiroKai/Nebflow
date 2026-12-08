@@ -79,7 +79,7 @@ import { saveFileBlob, notifyLanding } from './downloadSave.js';
 // 摘要 = [图片]/[文件] 文件名（spec §2.5 表）。挂点在本 builder ⇒ live 发送、
 // 历史恢复（persistence.buildUserAttachmentRows）、attachmentsSaved 原位重渲
 // （patchUserMediaRow 走 replaceWith ⇒ 重建后仍带 id/菜单）三路同构。
-import { attachQuoteMenu, nextChatMsgId, createMsgQuoteButton } from './msgQuote.js';
+import { attachQuoteMenu, nextChatMsgId, createMsgQuoteButton, quoteMenuItemForRow } from './msgQuote.js';
 // Pop 文件卡右键菜单（pop-file-card-ctx 批 2026-12-01 作者令「支持右键复制路径…
 // 支持在所在设备的文件浏览器打开」）：菜单壳 = 全站通用 showPopupMenu（手机层
 // 自动变全屏动作表）；「在文件管理器打开」的 REST 单点 = revealPath.js（canvas
@@ -904,6 +904,7 @@ function buildMediaStack(items, opts) {
     const itemQuote = quoteDescFor ? quoteDescFor(item, i) : null;
     const card = document.createElement('div');
     card.className = 'pop-expanded-card';
+    if (itemQuote) /** @type {any} */ (card).__nfItemQuoteDesc = itemQuote;
     card.appendChild(layer);
     // 展开态每卡独立 footer（消息条目统一批 2026-11-18）：基座 = chatItem
     // .stackCardFooter；下载键优先取调用方的 cardFooterFor（fm 面 = 鉴权下载键），
@@ -1278,6 +1279,9 @@ function attachFileCardContextMenu(card, item) {
           },
         });
       }
+      const rowEl = card.closest('.row');
+      const quoteItem = rowEl ? quoteMenuItemForRow(rowEl) : null;
+      if (quoteItem) items.push(quoteItem);
       if (items.length) showPopupMenu(x, y, items);
     });
   };
@@ -1490,14 +1494,16 @@ export function popItemFromAttachment(att, resolver) {
  *  描述符统一解析（挂点零身份算术）。 */
 function stackItemQuoteDesc(item, index, total) {
   const isMedia = item.kind === 'image' || item.kind === 'video';
+  const itemPath = item.path || item.remotePath || '';
+  const itemName = item.name || itemPath.split(/[\\/]/).pop() || '';
   return {
     kind: isMedia ? 'image' : 'file',
-    fileName: item.name || (item.path || '').split('/').pop() || '',
-    path: item.path || '',
+    fileName: itemName,
+    path: itemPath,
     attachments: [{
       type: isMedia ? item.kind : 'file',
-      name: item.name || (item.path || '').split('/').pop() || '',
-      path: item.path || '',
+      name: itemName,
+      path: itemPath,
       preview: (typeof item.src === 'string' && item.src.startsWith('data:')) ? item.src : undefined,
     }],
     itemIndex: index,
@@ -1860,7 +1866,7 @@ const MEDIA_KINDS = new Set(['image', 'video', 'audio']);
 
 export function buildPopArtifactRow(payload, opts) {
   const ts = opts && Number(opts.ts) > 0 ? Number(opts.ts) : 0;
-  const items = (payload.items || []).filter(it => it && typeof it.path === 'string');
+  const items = (payload.items || []).filter(it => it && (typeof it.path === 'string' || typeof it.remotePath === 'string' || typeof it.src === 'string'));
   if (!items.length) return null;
   const media = items.filter(it => MEDIA_KINDS.has(it.kind));
   const files = items.filter(it => !MEDIA_KINDS.has(it.kind));
@@ -1873,17 +1879,22 @@ export function buildPopArtifactRow(payload, opts) {
   row.dataset.msgId = nextChatMsgId();
   {
     const first = items[0] || {};
+    const firstPath = first.path || first.remotePath || '';
+    const firstName = first.name || firstPath.split(/[\\/]/).pop() || '';
     const d = MEDIA_KINDS.has(first.kind)
-      ? { kind: 'image', fileName: first.name, path: first.path }
-      : { kind: 'file', fileName: first.name || (first.path || '').split('/').pop(), path: first.path };
+      ? { kind: 'image', fileName: firstName, path: firstPath }
+      : { kind: 'file', fileName: firstName, path: firstPath };
     attachQuoteMenu(row, {
       ...d,
-      attachments: items.map(it => ({
-        type: MEDIA_KINDS.has(it.kind) && it.kind !== 'audio' ? it.kind : 'file',
-        name: it.name || (it.path || '').split('/').pop() || '',
-        path: it.path || '',
-        preview: (typeof it.src === 'string' && it.src.startsWith('data:')) ? it.src : undefined,
-      })),
+      attachments: items.map(it => {
+        const itPath = it.path || it.remotePath || '';
+        return {
+          type: MEDIA_KINDS.has(it.kind) && it.kind !== 'audio' ? it.kind : 'file',
+          name: it.name || itPath.split(/[\\/]/).pop() || '',
+          path: itPath,
+          preview: (typeof it.src === 'string' && it.src.startsWith('data:')) ? it.src : undefined,
+        };
+      }),
       senderRole: 'ai', senderName: rootDisplayName(), ts: ts || Date.now(),
     });
   }
