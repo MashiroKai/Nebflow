@@ -124,3 +124,32 @@ final class UiCardFallbackSpec extends munit.FunSuite:
     assert(plain.contains("引牌生命周期"))
     assert(plain.contains("生成"))
     assert(plain.contains("归档"))
+
+  test("link layer downgrade: inline bare URL -> [title](url), standalone URL -> title + link line, Sources -> markdown list"):
+    val md =
+      """刚看了 https://xiaohu.ai/article/chatgpt-intelligent-ui 这篇文章。
+        |
+        |https://help.openai.com/en/articles/20001598-intelligent-ui-in-chatgpt
+        |
+        |Sources:
+        |https://xiaohu.ai/article/chatgpt-intelligent-ui
+        |https://www.openui.com/blog/how-chatgpt-intelligent-ui-works""".stripMargin
+    val out = UiCardFallback.downgrade(md)
+    assert(out.contains("[xiaohu.ai](https://xiaohu.ai/article/chatgpt-intelligent-ui)"))
+    assert(out.contains("**help.openai.com**\nhttps://help.openai.com/en/articles/20001598-intelligent-ui-in-chatgpt"))
+    assert(out.contains("- [xiaohu.ai](https://xiaohu.ai/article/chatgpt-intelligent-ui)"))
+    assert(out.contains("- [openui.com](https://www.openui.com/blog/how-chatgpt-intelligent-ui-works)"))
+
+  test("link layer downgrade with known titles preserves code blocks and existing markdown links"):
+    val md =
+      """参见 [官方FAQ](https://help.openai.com/en/articles/20001598-intelligent-ui-in-chatgpt) 与 https://xiaohu.ai/article/chatgpt-intelligent-ui
+        |```
+        |https://raw-in-code.example.com/keep-literal
+        |```""".stripMargin
+    val out = UiCardFallback.downgradeLinks(
+      md,
+      Map("https://xiaohu.ai/article/chatgpt-intelligent-ui" -> "ChatGPT Intelligent UI 技术拆解")
+    )
+    assert(out.contains("[官方FAQ](https://help.openai.com/en/articles/20001598-intelligent-ui-in-chatgpt)"))
+    assert(out.contains("[ChatGPT Intelligent UI 技术拆解](https://xiaohu.ai/article/chatgpt-intelligent-ui)"))
+    assert(out.contains("https://raw-in-code.example.com/keep-literal"))

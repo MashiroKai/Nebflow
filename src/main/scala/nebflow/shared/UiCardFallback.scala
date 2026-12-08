@@ -19,9 +19,15 @@ object UiCardFallback:
   private val MaxComparePoints = 4
 
   def downgrade(text: String): String =
-    if text == null || !text.contains("```") then text
+    if text == null then text
     else
-      val lines = text.split("\n", -1)
+      val afterUiCard =
+        if !text.contains("```") then text
+        else downgradeUiCards(text)
+      downgradeLinks(afterUiCard)
+
+  private def downgradeUiCards(text: String): String =
+    val lines = text.split("\n", -1)
       val out = new StringBuilder(text.length)
       var i = 0
       while i < lines.length do
@@ -201,3 +207,123 @@ object UiCardFallback:
         case Some(b) => buf += b
         case None    => ok = false
     if ok then Some(buf.toList) else None
+
+  // ── Link Layer v0.1 text-channel downgrade ─────────────────────────────
+  //   - chip (inline bare URL)       -> [title](url)
+  //   - LinkCard (standalone URL)    -> **title**\nurl
+  //   - source cluster (Sources:...) -> markdown list (- [title](url))
+
+  private val ReBareUrl = """https?://[^\s<>()\[\]"']+""".r
+  private val ReStandaloneUrlLine = """^[ \t]*(https?://[^\s<>()\[\]"']+)[ \t]*$""".r
+  private val ReSourcesHeader = """^[ \t]*(?:\*\*|#{1,3}[ \t]+)?(?:Sources|参考来源|来源)[ \t]*[:：]?(?:\*\*)?[ \t]*$""".r
+  private val ReSourcesListLine = """^[ \t]*(?:(\d+)\.|[-*])[ \t]+(https?://[^\s<>()\[\]"']+)[ \t]*$""".r
+
+  def downgradeLinks(text: String, titlesByUrl: Map[String, String] = Map.empty): String =
+    if text == null || !text.contains("http") then text
+    else
+      val lines = text.split("\n", -1)
+      val out = new StringBuilder(text.length)
+      var inFence = false
+      var fenceTicks = 0
+      var inSources = false
+      var i = 0
+      while i < lines.length do
+        val line = lines(i)
+        val trimmed = line.trim
+        val ticks = leadingBackticks(trimmed)
+        if !inFence && ticks >= 3 then
+          inFence = true
+          fenceTicks = ticks
+          inSources = false
+          appendLine(out, line)
+        else if inFence then
+          if ticks >= fenceTicks && trimmed.substring(ticks).trim.isEmpty then
+            inFence = false
+            fenceTicks = 0
+          appendLine(out, line)
+        else if ReSourcesHeader.pattern.matcher(line).matches() then
+          inSources = true
+          appendLine(out, line)
+        else if inSources then
+          line match
+            case ReSourcesListLine(num, url) =>
+              val label = linkLabel(url, titlesByUrl)
+              val prefix = if num != null && num.nonEmpty then s"$num." else "-"
+              appendLine(out, s"$prefix [$label]($url)")
+            case ReStandaloneUrlLine(url) =>
+              val label = linkLabel(url, titlesByUrl)
+              appendLine(out, s"- [$label]($url)")
+            case _ if trimmed.isEmpty =>
+              inSources = false
+              appendLine(out, line)
+            case _ =>
+              inSources = false
+              appendLine(out, downgradeInlineBareUrls(line, titlesByUrl))
+        else
+          line match
+            case ReStandaloneUrlLine(url) =>
+              val label = linkLabel(url, titlesByUrl)
+              appendLine(out, s"**$label**\n$url")
+            case _ =>
+              appendLine(out, downgradeInlineBareUrls(line, titlesByUrl))
+        i += 1
+      end while
+      out.toString
+
+  private def appendLine(sb: StringBuilder, line: String): Unit =
+    if sb.nonEmpty then sb.append('\n')
+    sb.append(line)
+
+  private def linkLabel(rawUrl: String, titlesByUrl: Map[String, String]): String =
+    val clean = trimTrailingPunct(rawUrl)
+    titlesByUrl.get(clean).orElse(titlesByUrl.get(rawUrl)).filter(_.nonEmpty).getOrElse(extractDomain(clean))
+
+  private def extractDomain(rawUrl: String): String =
+    try
+      val u = new java.net.URI(rawUrl.trim)
+      val host = Option(u.getHost).getOrElse("").toLowerCase(java.util.Locale.ROOT)
+      if host.startsWith("www.") && host.length > 4 then host.substring(4) else if host.nonEmpty then host else rawUrl
+    catch case _: Throwable => rawUrl
+
+  private def trimTrailingPunct(url: String): String =
+    var end = url.length
+    while end > 0 && ".,;:!?)」。，；：！？".indexOf(url.charAt(end - 1)) >= 0 do end -= 1
+    url.substring(0, end)
+
+  private def downgradeInlineBareUrls(line: String, titlesByUrl: Map[String, String]): String =
+    if !line.contains("http") then line
+    else
+      // Split by inline code spans so code content stays literal
+      val parts = line.split("(`[^`]*`)", -1)
+      val sb = new StringBuilder(line.length)
+      var idx = 0
+      var pos = 0
+      val codePat = "`[^`]*`".r
+      val matches = codePat.findAllMatchIn(line).toList
+      for m <- matches do
+        sb.append(replaceBareUrlsOutsideMarkdownLinks(line.substring(pos, m.start), titlesByUrl))
+        sb.append(m.matched)
+        pos = m.end
+      sb.append(replaceBareUrlsOutsideMarkdownLinks(line.substring(pos), titlesByUrl))
+      sb.toString
+
+  private def replaceBareUrlsOutsideMarkdownLinks(seg: String, titlesByUrl: Map[String, String]): String =
+    if !seg.contains("http") then seg
+    else
+      val sb = new StringBuilder(seg.length)
+      var last = 0
+      for m <- ReBareUrl.findAllMatchIn(seg) do
+        val start = m.start
+        val before = seg.substring(0, start)
+        val insideMdLink = before.endsWith("](") || before.endsWith("<")
+        sb.append(seg.substring(last, start))
+        if insideMdLink then
+          sb.append(m.matched)
+        else
+          val clean = trimTrailingPunct(m.matched)
+          val trail = m.matched.substring(clean.length)
+          val label = linkLabel(clean, titlesByUrl)
+          sb.append(s"[$label]($clean)").append(trail)
+        last = m.end
+      sb.append(seg.substring(last))
+      sb.toString
