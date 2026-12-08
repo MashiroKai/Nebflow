@@ -21,12 +21,14 @@ class SessionAutoTitleSpec extends FunSuite:
     finally
       os.remove.all(dir)
 
-  test("fallbackTitle truncates long message to 16 chars with ellipsis") {
+  test("fallbackTitle truncates long message by display width (<= 14) with ellipsis") {
     assertEquals(SessionAutoTitleLeg.fallbackTitle("   "), "新对话")
-    assertEquals(SessionAutoTitleLeg.fallbackTitle("帮我查一下明天的天气"), "帮我查一下明天的天气")
+    assertEquals(SessionAutoTitleLeg.fallbackTitle("明天的天气"), "明天的天气")
+    assertEquals(SessionAutoTitleLeg.fallbackTitle("Fix login bug"), "Fix login bug")
     val longMsg = "这是一条非常长的用户第一条消息用来测试截断兜底逻辑是否正常工作"
     val out = SessionAutoTitleLeg.fallbackTitle(longMsg)
-    assertEquals(out, longMsg.take(16) + "…")
+    assertEquals(out, "这是一条非常…")
+    assert(SessionAutoTitleLeg.displayWidth(out) <= SessionAutoTitleLeg.MaxFallbackDisplayWidth)
   }
 
   test("stripSystemReminders removes injected reminder tags before fallback or title gen") {
@@ -40,13 +42,55 @@ class SessionAutoTitleSpec extends FunSuite:
     )
     assertEquals(
       SessionAutoTitleLeg.fallbackTitle(raw),
-      "帮我设计一组7*7像素的bot头…"
+      "帮我设计一组…"
     )
   }
 
-  test("sanitizeTitle strips quotes and falls back on blank") {
-    assertEquals(SessionAutoTitleLeg.sanitizeTitle("  「天气查询」  \n忽略第二行", "兜底"), "天气查询")
+  test("sanitizeTitle strips quotes, punctuation, newlines and falls back on blank") {
+    assertEquals(SessionAutoTitleLeg.sanitizeTitle("  「天气查询。」  \n忽略第二行", "兜底"), "天气查询")
+    assertEquals(SessionAutoTitleLeg.sanitizeTitle("“登录超时！”", "兜底"), "登录超时")
     assertEquals(SessionAutoTitleLeg.sanitizeTitle("   \n  ", "兜底"), "兜底")
+  }
+
+  test("sanitizeTitle enforces display-width hard limit across Chinese, English, mixed and emoji") {
+    // Chinese: <= 7 chars kept, > 7 chars hard-truncated to <= 14 display width
+    assertEquals(SessionAutoTitleLeg.sanitizeTitle("登录接口超时了", "兜底"), "登录接口超时了")
+    val longCn = SessionAutoTitleLeg.sanitizeTitle("排查登录接口超时问题与重试机制", "兜底")
+    assertEquals(longCn, "排查登录接口…")
+    assert(SessionAutoTitleLeg.displayWidth(longCn) <= SessionAutoTitleLeg.MaxTitleDisplayWidth)
+
+    // English: <= 14 chars kept, > 14 chars hard-truncated to <= 14 display width
+    assertEquals(SessionAutoTitleLeg.sanitizeTitle("Fix login bug!", "兜底"), "Fix login bug")
+    val longEn = SessionAutoTitleLeg.sanitizeTitle("Debug authentication timeout issue", "兜底")
+    assertEquals(longEn, "Debug authen…")
+    assert(SessionAutoTitleLeg.displayWidth(longEn) <= SessionAutoTitleLeg.MaxTitleDisplayWidth)
+
+    // Mixed CJK + ASCII
+    assertEquals(SessionAutoTitleLeg.sanitizeTitle("7x7Bot头像", "兜底"), "7x7Bot头像")
+    val longMixed = SessionAutoTitleLeg.sanitizeTitle("7x7像素Bot头像设计方案", "兜底")
+    assertEquals(longMixed, "7x7像素Bot头…")
+    assert(SessionAutoTitleLeg.displayWidth(longMixed) <= SessionAutoTitleLeg.MaxTitleDisplayWidth)
+
+    // Emoji / surrogate pairs: never split a surrogate pair
+    val emojiTitle = SessionAutoTitleLeg.sanitizeTitle("🚀快速部署上线指南文档", "兜底")
+    assert(SessionAutoTitleLeg.displayWidth(emojiTitle) <= SessionAutoTitleLeg.MaxTitleDisplayWidth)
+    assert(!emojiTitle.exists(Character.isHighSurrogate) || emojiTitle.codePoints().count() > 0)
+    // Verify valid UTF-16 (no unpaired surrogates)
+    var idx = 0
+    while idx < emojiTitle.length do
+      val c = emojiTitle.charAt(idx)
+      if Character.isHighSurrogate(c) then
+        assert(idx + 1 < emojiTitle.length && Character.isLowSurrogate(emojiTitle.charAt(idx + 1)))
+        idx += 2
+      else
+        assert(!Character.isLowSurrogate(c))
+        idx += 1
+  }
+
+  test("Instruction specifies single-line Chinese/English length limits and no quotes/prefixes") {
+    assert(SessionAutoTitleLeg.Instruction.contains("7个汉字"))
+    assert(SessionAutoTitleLeg.Instruction.contains("14个字符"))
+    assert(SessionAutoTitleLeg.Instruction.contains("禁止加引号"))
   }
 
   test("firstUserMessageText ignores non-user, injected, and reminder-only messages") {
@@ -68,7 +112,7 @@ class SessionAutoTitleSpec extends FunSuite:
 
   test("generateTitle silently falls back when registry is unconfigured/null") {
     val title = SessionAutoTitleLeg.generateTitle(null, "帮我写一封请假邮件给王经理并抄送人事部门").unsafeRunSync()
-    assertEquals(title, "帮我写一封请假邮件给王经理并抄送…")
+    assertEquals(title, "帮我写一封请…")
   }
 
   test("autoTitleFromUserText renames temp session immediately and emits sessionRenamed") {
@@ -86,12 +130,12 @@ class SessionAutoTitleSpec extends FunSuite:
         updated <- store.getSessionMeta(meta.id)
         frames <- sentRef.get
       yield
-        assertEquals(res, Some("帮我设计一组7*7像素的bot头…"))
-        assertEquals(updated.map(_.name), Some("帮我设计一组7*7像素的bot头…"))
+        assertEquals(res, Some("帮我设计一组…"))
+        assertEquals(updated.map(_.name), Some("帮我设计一组…"))
         assertEquals(frames.size, 1)
         assertEquals(frames.head.hcursor.downField("type").as[String].toOption, Some("sessionRenamed"))
         assertEquals(frames.head.hcursor.downField("sessionId").as[String].toOption, Some(meta.id))
-        assertEquals(frames.head.hcursor.downField("name").as[String].toOption, Some("帮我设计一组7*7像素的bot头…"))
+        assertEquals(frames.head.hcursor.downField("name").as[String].toOption, Some("帮我设计一组…"))
     }
   }
 
@@ -155,11 +199,11 @@ class SessionAutoTitleSpec extends FunSuite:
         finalMeta <- store.getSessionMeta(meta.id)
         finalFrames <- sentRef.get
       yield
-        assertEquals(midMeta.map(_.name), Some("帮我设计一组7*7像素的bot头…"))
+        assertEquals(midMeta.map(_.name), Some("帮我设计一组…"))
         assertEquals(midFrames.size, 1)
         assertEquals(
           midFrames.head.hcursor.downField("name").as[String].toOption,
-          Some("帮我设计一组7*7像素的bot头…")
+          Some("帮我设计一组…")
         )
         assertEquals(outcome, Some("7x7像素Bot头像设计"))
         assertEquals(finalMeta.map(_.name), Some("7x7像素Bot头像设计"))

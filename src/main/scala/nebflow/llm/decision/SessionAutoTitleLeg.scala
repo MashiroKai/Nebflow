@@ -16,13 +16,18 @@ import scala.concurrent.duration.*
  *
  * Uses `CandidateSource.SmallLlmModel` (`small-llm` virtual slot) with a strict 4-second timeout.
  * If `small-llm` is unconfigured, times out, or fails, silently falls back to truncating the
- * first user message (<= 16 chars + `…`) without raising errors or blocking the UI.
+ * first user message within `MaxFallbackDisplayWidth` without raising errors or blocking the UI.
  */
 object SessionAutoTitleLeg:
 
   val DefaultTimeout: FiniteDuration = 4.seconds
-  val MaxFallbackChars: Int = 16
-  val MaxTitleChars: Int = 24
+  /**
+   * Max single-line display width in `.bot-conv-name` (full-width/CJK = 2, half-width/ASCII = 1).
+   * Measured from desktop default sidebar (`236px` outer -> `136px` `.bot-conv-main` -> `81-100px`
+   * after timestamp + gap at `13px` `--ds-fs-body`): 14 units = 7 CJK chars or 14 ASCII chars (~91px).
+   */
+  val MaxTitleDisplayWidth: Int = 14
+  val MaxFallbackDisplayWidth: Int = 14
 
   val DefaultTempNames: Set[String] = Set("新对话", "New Session", "New Chat", "新临时会话", "临时会话", "")
 
@@ -30,27 +35,96 @@ object SessionAutoTitleLeg:
   private val inFlightSessions = ConcurrentHashMap.newKeySet[String]()
 
   val Instruction: String =
-    "你是对话标题生成助手。根据用户的第一条消息，生成一个简短的对话标题（不超过12个汉字或6个英文单词）。" +
-      "只输出标题文本本身，不要加引号、句号或任何解释。"
+    "你是对话标题生成助手。根据用户的第一条消息，提炼一个极简标题，确保在侧栏单行完整显示不截断：" +
+      "中文不超过7个汉字，英文不超过14个字符（中英混排按中文2、英文1合计不超过14）。" +
+      "只输出标题本身，禁止加引号、句末标点，禁止使用「关于」「排查」「讨论」「请问」等冗余前缀或任何解释。"
 
   def stripSystemReminders(raw: String): String =
     SystemReminderRegex.replaceAllIn(raw, " ").trim.replaceAll("\\s+", " ")
 
+  def codePointDisplayWidth(cp: Int): Int =
+    val charType = Character.getType(cp)
+    if cp == 0x200d || cp == 0x200b || cp == 0x200c || cp == 0xfeff ||
+      (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef) ||
+      charType == Character.NON_SPACING_MARK.toInt ||
+      charType == Character.ENCLOSING_MARK.toInt ||
+      charType == Character.COMBINING_SPACING_MARK.toInt
+    then 0
+    else if (cp >= 0x1100 && cp <= 0x11ff) ||
+      (cp >= 0x2600 && cp <= 0x27bf) ||
+      (cp >= 0x2e80 && cp <= 0x303f) ||
+      (cp >= 0x3040 && cp <= 0x33ff) ||
+      (cp >= 0x3400 && cp <= 0x4dbf) ||
+      (cp >= 0x4e00 && cp <= 0x9fff) ||
+      (cp >= 0xac00 && cp <= 0xd7af) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xff01 && cp <= 0xff60) ||
+      (cp >= 0xffe0 && cp <= 0xffe6) ||
+      (cp >= 0x1f300 && cp <= 0x1faff) ||
+      (cp >= 0x20000 && cp <= 0x2fa1f) ||
+      cp == 0x2026 // '…' renders at full-width in CJK UI fonts
+    then 2
+    else 1
+
+  def displayWidth(s: String): Int =
+    var i = 0
+    var w = 0
+    val len = s.length
+    while i < len do
+      val cp = s.codePointAt(i)
+      w += codePointDisplayWidth(cp)
+      i += Character.charCount(cp)
+    w
+
+  def truncateByDisplayWidth(s: String, maxWidth: Int): String =
+    if maxWidth <= 0 || s.isEmpty then ""
+    else
+      val sb = new java.lang.StringBuilder()
+      var i = 0
+      var w = 0
+      val len = s.length
+      var stop = false
+      while i < len && !stop do
+        val cp = s.codePointAt(i)
+        val cw = codePointDisplayWidth(cp)
+        if cw == 0 then
+          if sb.length() > 0 then sb.appendCodePoint(cp)
+          i += Character.charCount(cp)
+        else if w + cw <= maxWidth then
+          sb.appendCodePoint(cp)
+          w += cw
+          i += Character.charCount(cp)
+        else
+          stop = true
+      // Never leave a dangling ZWJ at the end
+      while sb.length() > 0 && sb.charAt(sb.length() - 1) == '\u200d' do
+        sb.deleteCharAt(sb.length() - 1)
+      sb.toString
+
+  private def truncateWithEllipsis(s: String, maxWidth: Int): String =
+    if displayWidth(s) <= maxWidth then s
+    else
+      val ellipsisWidth = 2 // '…'
+      val budget = math.max(1, maxWidth - ellipsisWidth)
+      val prefix = truncateByDisplayWidth(s, budget).replaceAll("""[\s.,!?;:，。！？；：、]+$""", "")
+      if prefix.isEmpty then truncateByDisplayWidth(s, maxWidth)
+      else prefix + "…"
+
   def fallbackTitle(firstUserText: String): String =
     val clean = stripSystemReminders(firstUserText)
     if clean.isEmpty then "新对话"
-    else if clean.length <= MaxFallbackChars then clean
-    else clean.take(MaxFallbackChars) + "…"
+    else truncateWithEllipsis(clean, MaxFallbackDisplayWidth)
 
   def sanitizeTitle(raw: String, fallback: String): String =
     val firstLine = raw.linesIterator.map(_.trim).find(_.nonEmpty).getOrElse("")
     val stripped = firstLine
-      .replaceAll("""^["'「《【]+|["'」》】]+$""", "")
+      .replaceAll("""^["'“”‘’「」『』《》【】〈〉`]+|["'“”‘’「」『』《》【】〈〉`]+$""", "")
+      .replaceAll("""[。．.!！?？,，;；:：、]+$""", "")
+      .replaceAll("""^["'“”‘’「」『』《》【】〈〉`]+|["'“”‘’「」『』《》【】〈〉`]+$""", "")
       .replaceAll("\\s+", " ")
       .trim
     if stripped.isEmpty then fallback
-    else if stripped.length <= MaxTitleChars then stripped
-    else stripped.take(MaxTitleChars) + "…"
+    else truncateWithEllipsis(stripped, MaxTitleDisplayWidth)
 
   def generateTitle(
     registry: ProviderRegistry,
