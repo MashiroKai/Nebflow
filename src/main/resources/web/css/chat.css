@@ -2061,6 +2061,10 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   border-bottom-left-radius: var(--ds-radius-badge);
   box-shadow: var(--glass-bub-ai-shadow);
 }
+/* Bot（assistant）回复解除 80% 宽度上限，铺满对话框可用宽度（.bubble.user 与 .bubble.peer 保持不变）。 */
+.bubble.ai {
+  max-width: 100%;
+}
 .bubble.ai img, .bubble.peer img, .bubble.injected img, .ask-bub.ai img { max-width: min(220px, 100%); max-height: 220px; height: auto; border-radius: var(--ds-radius-input); display: block; margin-top: var(--ds-space-1); }
 
 /* 末条气泡圆角化批 2026-11-04（UI 批次审计 D 档 R71 收口批；台账 #1475⑥，作者
