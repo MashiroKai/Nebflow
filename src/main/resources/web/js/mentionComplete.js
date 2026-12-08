@@ -25,6 +25,7 @@ import { fetchProjects } from './nodeData.js';
 import { registerProvider, rankCandidates } from './tokenComplete.js';
 import state, { uiBridge } from './state.js';
 import { showDocumentTermCard, closeDocumentTermCard } from './documentTermCard.js';
+import { getCachedBots } from './botMode.js';
 
 // ── 项目清单缓存（惰性，≤60s TTL，单飞请求）──────────────────────────────
 const MENTION_CACHE_TTL_MS = 60_000;
@@ -153,29 +154,49 @@ function scopeProjectsForActiveSession(projects) {
   return [];
 }
 
-// ── provider 注册（`@` 项目）────────────────────────────────────────────
+function resolveProjectBotNames(project) {
+  if (Array.isArray(project?.botNames) && project.botNames.length > 0) {
+    return project.botNames.filter((n) => typeof n === 'string' && n.trim());
+  }
+  const botIds = Array.isArray(project?.botIds) ? project.botIds.filter(Boolean) : [];
+  if (botIds.length === 0) return [];
+  const bots = getCachedBots();
+  if (!Array.isArray(bots) || bots.length === 0) return botIds;
+  const byId = new Map(bots.map((b) => [b.id, b.name]));
+  return botIds.map((id) => byId.get(id) || id).filter(Boolean);
+}
+
+// ── provider 注册（`#` 项目）────────────────────────────────────────────
 registerProvider({
   id: 'project',
-  trigger: '@',
+  trigger: '#',
   titleKey: 'mention.title',
   emptyKey: 'mention.noMatch',
+  codeGate: true,
+  blockDigitStart: true,
+  blockHexColor: true,
   /**
    * 候选源：共享清单 → 按会话身份分流（常驻 Bot 只见已分配项目；临时会话/主会话见全部已挂载项目）。
-   * @returns {Promise<Array<{name: string, subtitle: string, detail: string, createdAt: number}>>}
+   * 展示项目名、工作区路径、设备与负责 Bot（与临时会话 Bot 上下文对齐）。
+   * @returns {Promise<Array<{name: string, subtitle: string, badges: string[], detail: string, createdAt: number}>>}
    */
   load: () => getProjectsCached().then((projects) => scopeProjectsForActiveSession(projects)
     .map((p) => {
       const workspace = typeof p.workspace === 'string' ? p.workspace : '';
+      const device = typeof p.device === 'string' ? p.device : '';
+      const botNames = resolveProjectBotNames(p);
+      const subtitle = [workspace, device].filter(Boolean).join(' · ');
       return {
         name: p.name,
-        subtitle: workspace,
-        detail: workspace,
+        subtitle,
+        badges: botNames,
+        detail: [workspace, device, ...botNames].filter(Boolean).join(' '),
         createdAt: Number.isFinite(p.createdAt) ? Number(p.createdAt) : 0,
       };
     })),
   rank: (items, query) => rankCandidates(items, query),
   // 全名逐字插入（含空格 / 中文名），零引号零转义 —— 提示词层按全名匹配。
-  insertText: (item) => '@' + item.name,
+  insertText: (item) => '#' + item.name,
 });
 
 // ── 点击→词条式项目简介小窗 委托 ──────────────────────────────────────────

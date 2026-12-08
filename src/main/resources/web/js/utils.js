@@ -283,8 +283,16 @@ export function looksLikeMarkdown(text) {
  * @typedef {{name: string, workspace?: string}} MentionProject
  */
 
+/**
+ * A configured bot as exposed by the shared bot-mention list.
+ * @typedef {{id?: string, name: string, intro?: string, avatarUrl?: string, avatar?: {color?: string, palette?: string[], pattern?: string[]}, updatedAt?: number}} MentionBot
+ */
+
 /** @type {null | (() => {projects: MentionProject[], gen: number})} */
 let _mentionProvider = null;
+
+/** @type {null | (() => {bots: MentionBot[], gen: number})} */
+let _botMentionProvider = null;
 
 /**
  * Wire the shared project-list readout (main.js, once at boot). The provider
@@ -293,6 +301,14 @@ let _mentionProvider = null;
  */
 export function setMentionListProvider(fn) {
   _mentionProvider = fn;
+}
+
+/**
+ * Wire the shared bot-list readout (main.js, once at boot).
+ * @param {() => {bots: MentionBot[], gen: number}} fn
+ */
+export function setBotMentionListProvider(fn) {
+  _botMentionProvider = fn;
 }
 
 /**
@@ -309,23 +325,132 @@ function mentionListState() {
   return { projects: [], gen: 0 };
 }
 
-const MENTION_WHITESPACE_RE = /\s/;
+/**
+ * Current bot provider state.
+ * @returns {{bots: MentionBot[], gen: number}}
+ */
+function botMentionListState() {
+  if (!_botMentionProvider) return { bots: [], gen: 0 };
+  try {
+    const s = _botMentionProvider();
+    if (s && Array.isArray(s.bots)) return { bots: /** @type {MentionBot[]} */ (s.bots), gen: s.gen };
+  } catch (_) { /* a provider hiccup must never break rendering */ }
+  return { bots: [], gen: 0 };
+}
+
+const MENTION_BOUNDARY_RE = /[\s,，。；;：:！!？?、)）\]】}'"]/;
+const MENTION_ASCII_ALNUM_RE = /[a-zA-Z0-9]/;
+const MENTION_HEX_RE = /^(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+function isMentionWordStart(text, at) {
+  return at === 0 || !MENTION_ASCII_ALNUM_RE.test(text[at - 1]);
+}
+
+function resolveBotAvatarSrc(bot) {
+  const raw = bot && typeof bot.avatarUrl === 'string' ? bot.avatarUrl.trim() : '';
+  if (!raw) return '';
+  const ver = bot && bot.updatedAt ? String(bot.updatedAt) : '';
+  if (ver && raw.startsWith('/api/bots/') && !raw.includes('v=')) {
+    return raw + (raw.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(ver);
+  }
+  return raw;
+}
+
+function buildBotAvatarHtml(bot) {
+  const name = bot && typeof bot.name === 'string' ? bot.name : 'B';
+  const initial = escapeHtml(name.trim().charAt(0).toUpperCase() || 'B');
+  const src = resolveBotAvatarSrc(bot);
+  if (src) {
+    const srcAttr = escapeHtml(src).replace(/"/g, '&quot;');
+    const nameAttr = escapeHtml(name).replace(/"/g, '&quot;');
+    return '<img class="bot-mention-avatar-img" src="' + srcAttr + '" alt="" width="16" height="16" data-bot-name="' + nameAttr + '">';
+  }
+  const av = bot && bot.avatar;
+  if (av && Array.isArray(av.pattern) && av.pattern.length > 0) {
+    const color = typeof av.color === 'string' && av.color ? av.color : '#6366f1';
+    const pal = Array.isArray(av.palette) ? av.palette : [];
+    let rects = '';
+    for (let r = 0; r < Math.min(7, av.pattern.length); r++) {
+      const row = String(av.pattern[r] || '');
+      for (let c = 0; c < Math.min(7, row.length); c++) {
+        const ch = row[c];
+        if (ch >= '1' && ch <= '9') {
+          const fill = (pal.length ? pal[Number(ch) - 1] : '') || color;
+          rects += '<rect x="' + (c + 2) + '" y="' + (r + 2) + '" width="1" height="1" rx="0.18" fill="' + escapeHtml(fill).replace(/"/g, '&quot;') + '"/>';
+        }
+      }
+    }
+    if (rects) {
+      return '<svg class="bot-mention-avatar-svg" viewBox="0 0 11 11" width="16" height="16" aria-hidden="true">' + rects + '</svg>';
+    }
+  }
+  return '<span class="bot-mention-avatar-fallback" aria-hidden="true">' + initial + '</span>';
+}
+
+function buildBotAvatarDom(bot) {
+  const name = bot && typeof bot.name === 'string' ? bot.name : 'B';
+  const initial = name.trim().charAt(0).toUpperCase() || 'B';
+  const src = resolveBotAvatarSrc(bot);
+  if (src) {
+    const img = document.createElement('img');
+    img.className = 'bot-mention-avatar-img';
+    img.src = src;
+    img.alt = '';
+    img.width = 16;
+    img.height = 16;
+    img.dataset.botName = name;
+    return img;
+  }
+  const av = bot && bot.avatar;
+  if (av && Array.isArray(av.pattern) && av.pattern.length > 0) {
+    const color = typeof av.color === 'string' && av.color ? av.color : '#6366f1';
+    const pal = Array.isArray(av.palette) ? av.palette : [];
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 11 11');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.classList.add('bot-mention-avatar-svg');
+    let count = 0;
+    for (let r = 0; r < Math.min(7, av.pattern.length); r++) {
+      const row = String(av.pattern[r] || '');
+      for (let c = 0; c < Math.min(7, row.length); c++) {
+        const ch = row[c];
+        if (ch >= '1' && ch <= '9') {
+          const px = document.createElementNS(svgNS, 'rect');
+          px.setAttribute('x', String(c + 2));
+          px.setAttribute('y', String(r + 2));
+          px.setAttribute('width', '1');
+          px.setAttribute('height', '1');
+          px.setAttribute('rx', '0.18');
+          px.setAttribute('fill', (pal.length ? pal[Number(ch) - 1] : '') || color);
+          svg.appendChild(px);
+          count++;
+        }
+      }
+    }
+    if (count > 0) return /** @type {any} */ (svg);
+  }
+  const fallback = document.createElement('span');
+  fallback.className = 'bot-mention-avatar-fallback';
+  fallback.setAttribute('aria-hidden', 'true');
+  fallback.textContent = initial;
+  return fallback;
+}
 
 /**
- * Longest mounted-name match at a word-start '@'. Case-insensitive against
- * the list; `canonical` always carries the list's verbatim name (the span's
- * visible text stays the slice as typed). The match must END at a whitespace
- * boundary (or end of segment), so a longer token like `@Name-x` never
- * matches the name `Name`, and names containing spaces extend across them
- * (full-name longest match, same semantics as the composer's insert).
- *
+ * Longest mounted-name match at a word-start '#'.
  * @param {string} text segment being scanned
- * @param {number} at index of the '@'
+ * @param {number} at index of the '#'
  * @param {MentionProject[]} projects read-only shared snapshot
  * @returns {{canonical: string, len: number} | null}
  */
 function matchMentionAt(text, at, projects) {
   const after = text.slice(at + 1);
+  if (/^\d+(?:$|[\s,，。；;：:！!？?、)）\]】}'"])/.test(after)) return null;
+  const firstWord = after.split(MENTION_BOUNDARY_RE, 1)[0];
+  if (MENTION_HEX_RE.test(firstWord)) return null;
   let bestCanonical = '';
   let bestLen = 0;
   for (const p of projects) {
@@ -333,7 +458,7 @@ function matchMentionAt(text, at, projects) {
     if (!name || after.length < name.length) continue;
     if (after.slice(0, name.length).toLowerCase() !== name.toLowerCase()) continue;
     const tail = after.slice(name.length);
-    if (tail && !MENTION_WHITESPACE_RE.test(tail[0])) continue;
+    if (tail && !MENTION_BOUNDARY_RE.test(tail[0])) continue;
     if (name.length > bestLen) {
       bestLen = name.length;
       bestCanonical = name;
@@ -343,57 +468,107 @@ function matchMentionAt(text, at, projects) {
 }
 
 /**
- * Replace word-start `@<mounted-name>` occurrences in a prose segment with
+ * Longest bot-name match at a word-start '@'.
+ * @param {string} text
+ * @param {number} at
+ * @param {MentionBot[]} bots
+ * @returns {{bot: MentionBot, len: number} | null}
+ */
+function matchBotMentionAt(text, at, bots) {
+  const after = text.slice(at + 1);
+  let bestBot = null;
+  let bestLen = 0;
+  for (const b of bots) {
+    const name = b && typeof b.name === 'string' ? b.name : '';
+    if (!name || after.length < name.length) continue;
+    if (after.slice(0, name.length).toLowerCase() !== name.toLowerCase()) continue;
+    const tail = after.slice(name.length);
+    if (tail && !MENTION_BOUNDARY_RE.test(tail[0])) continue;
+    if (name.length > bestLen) {
+      bestLen = name.length;
+      bestBot = b;
+    }
+  }
+  return bestBot ? { bot: bestBot, len: bestLen } : null;
+}
+
+/**
+ * Replace word-start `@<bot-name>` and `#<mounted-project>` occurrences in a prose segment with
  * MENTIONBLOCK placeholders (collected into `out`), restored as spans after
  * marked.parse. Pure function: no match ⇒ byte-identical string out.
  *
  * @param {string} seg prose segment (code already split out)
- * @param {Array<{canonical: string, slice: string}>} out collection sink
+ * @param {Array<{canonical?: string, bot?: MentionBot, slice: string}>} out collection sink
  * @returns {string}
  */
 function protectMentions(seg, out) {
   const { projects } = mentionListState();
-  if (projects.length === 0) return seg;
+  const { bots } = botMentionListState();
+  if (projects.length === 0 && bots.length === 0) return seg;
   let result = '';
   let i = 0;
   while (i < seg.length) {
-    const at = seg.indexOf('@', i);
-    if (at < 0) {
+    const atBot = bots.length ? seg.indexOf('@', i) : -1;
+    const atProj = projects.length ? seg.indexOf('#', i) : -1;
+    let idx = atBot;
+    let ch = '@';
+    if (atProj >= 0 && (atBot < 0 || atProj < atBot)) {
+      idx = atProj;
+      ch = '#';
+    }
+    if (idx < 0) {
       result += seg.slice(i);
       break;
     }
-    // Word-start gate: '@' must stand at segment start or after whitespace
-    // (parseMentionToken precedent in mentionComplete.js) — 'foo@' never hits.
-    const wordStart = at === 0 || MENTION_WHITESPACE_RE.test(seg[at - 1]);
-    const hit = wordStart ? matchMentionAt(seg, at, projects) : null;
-    if (hit) {
-      out.push({ canonical: hit.canonical, slice: seg.slice(at + 1, at + 1 + hit.len) });
-      result += seg.slice(i, at) + 'MENTIONBLOCK' + (out.length - 1) + 'END';
-      i = at + 1 + hit.len;
-    } else {
-      result += seg.slice(i, at + 1);
-      i = at + 1;
+    const wordStart = isMentionWordStart(seg, idx);
+    if (!wordStart) {
+      result += seg.slice(i, idx + 1);
+      i = idx + 1;
+      continue;
     }
+    if (ch === '@') {
+      const hit = matchBotMentionAt(seg, idx, bots);
+      if (hit) {
+        out.push({ bot: hit.bot, slice: seg.slice(idx + 1, idx + 1 + hit.len) });
+        result += seg.slice(i, idx) + 'MENTIONBLOCK' + (out.length - 1) + 'END';
+        i = idx + 1 + hit.len;
+        continue;
+      }
+    } else {
+      const hit = matchMentionAt(seg, idx, projects);
+      if (hit) {
+        out.push({ canonical: hit.canonical, slice: seg.slice(idx + 1, idx + 1 + hit.len) });
+        result += seg.slice(i, idx) + 'MENTIONBLOCK' + (out.length - 1) + 'END';
+        i = idx + 1 + hit.len;
+        continue;
+      }
+    }
+    result += seg.slice(i, idx + 1);
+    i = idx + 1;
   }
   return result;
 }
 
 /**
- * Restore MENTIONBLOCK placeholders as clickable mention spans. Every
- * dynamic value goes through escapeHtml; the attribute value additionally
- * quote-escapes because escapeHtml (a text-node serializer) does not escape
- * `"` and this value lands inside a double-quoted attribute.
+ * Restore MENTIONBLOCK placeholders as clickable bot/project mention spans.
  *
  * @param {string} html
- * @param {Array<{canonical: string, slice: string}>} blocks
+ * @param {Array<{canonical?: string, bot?: MentionBot, slice: string}>} blocks
  * @returns {string}
  */
 function restoreMentions(html, blocks) {
   return html.replace(RE_MENTION_RESTORE, (m, idx) => {
     const rec = blocks[parseInt(idx, 10)];
     if (!rec) return m;
-    const attr = escapeHtml(rec.canonical).replace(/"/g, '&quot;');
-    return '<span class="mention-tag" data-project="' + attr + '">@' + escapeHtml(rec.slice) + '</span>';
+    if (rec.bot) {
+      const idAttr = escapeHtml(rec.bot.id || '').replace(/"/g, '&quot;');
+      const nameAttr = escapeHtml(rec.bot.name || rec.slice).replace(/"/g, '&quot;');
+      return '<span class="bot-mention-tag" data-bot-id="' + idAttr + '" data-bot-name="' + nameAttr + '" role="button" tabindex="0">'
+        + buildBotAvatarHtml(rec.bot)
+        + '<span class="bot-mention-name">@' + escapeHtml(rec.slice) + '</span></span>';
+    }
+    const attr = escapeHtml(rec.canonical || '').replace(/"/g, '&quot;');
+    return '<span class="mention-tag" data-project="' + attr + '">#' + escapeHtml(rec.slice) + '</span>';
   });
 }
 
@@ -726,7 +901,7 @@ export function renderMarkdownWithMath(text, parseVoice = true, opts) {
   // 图片在流式中途借缓存漏出。
   // `#` 待办引用代次（待办结构化批 2026-11-05）同理：待办清单变了，已缓存 HTML
   // 里的 chip 就可能指向改名/删除前的旧名 ⇒ 代次进键。
-  const key = `${parseVoice ? 1 : 0}${typeof marked !== 'undefined' ? 1 : 0}${typeof katex !== 'undefined' ? 1 : 0}${getLocale()}|${mentionListState().gen}.${todoListState().gen}|${safe ? 'S' : 'T'}|${stream ? 'S' : 'F'}|${reportFace ? 'R' : 'r'}|${text}`;
+  const key = `${parseVoice ? 1 : 0}${typeof marked !== 'undefined' ? 1 : 0}${typeof katex !== 'undefined' ? 1 : 0}${getLocale()}|${mentionListState().gen}.${botMentionListState().gen}.${todoListState().gen}|${safe ? 'S' : 'T'}|${stream ? 'S' : 'F'}|${reportFace ? 'R' : 'r'}|${text}`;
   const hit = _mdCache.get(key);
   if (hit !== undefined) {
     _mdCache.delete(key);
@@ -1347,17 +1522,10 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
 
 // === Plain-text face with mention spans (user messages) ===
 /**
- * Append PLAIN text into `parent`, wrapping word-start `@<mounted-name>`
- * occurrences in .mention-tag spans. Used by the plain-text user-message
- * faces (live send: chat.js renderUserBubble; history restore: persistence.js)
- * which deliberately bypass markdown — user text must never gain markdown
- * interpretation, so this helper only splits text and adds spans. Everything
- * is built via createTextNode/setAttribute/textContent: no HTML string, no
- * injection surface. No match ⇒ a single text node, byte-identical output to
- * a plain textContent assignment.
+ * Build an inline ref chip element for a tokenized message/delegate reference.
  *
- * @param {HTMLElement} parent
- * @param {string} text
+ * @param {{ kind?: string, id?: string, name: string, token: string, invalid?: boolean }} tok
+ * @returns {HTMLSpanElement}
  */
 function buildRefChipElement(tok) {
   const chip = document.createElement('span');
@@ -1468,41 +1636,66 @@ export function hydrateRefsInElement(root) {
 
 export function appendTextWithMentions(parent, text) {
   const { projects } = mentionListState();
+  const { bots } = botMentionListState();
   const { todos } = todoListState();
-  if (!projects.length && !todos.length) {
+  if (!projects.length && !bots.length && !todos.length) {
     appendTextWithRefs(parent, text);
     return;
   }
   let rest = text;
   for (;;) {
-    // 两个触发符里取更靠前的那个（同一次扫描处理 @ 与 #，顺序 = 文本顺序）。
-    const atMention = projects.length ? rest.indexOf('@') : -1;
-    const atTodo = todos.length ? rest.indexOf('#') : -1;
+    // 两个触发符里取更靠前的那个（同一次扫描处理 @ Bot 与 # 项目/待办，顺序 = 文本顺序）。
+    const atBot = bots.length ? rest.indexOf('@') : -1;
+    const atHash = (projects.length || todos.length) ? rest.indexOf('#') : -1;
     /** @type {{ch: string, at: number}} */
-    let pick = { ch: '@', at: atMention };
-    if (atTodo >= 0 && (atMention < 0 || atTodo < atMention)) pick = { ch: '#', at: atTodo };
+    let pick = { ch: '@', at: atBot };
+    if (atHash >= 0 && (atBot < 0 || atHash < atBot)) pick = { ch: '#', at: atHash };
     if (pick.at < 0) break;
     const { ch, at } = pick;
-    const wordStart = at === 0 || MENTION_WHITESPACE_RE.test(rest[at - 1]);
-    const hit = !wordStart
-      ? null
-      : (ch === '@' ? matchMentionAt(rest, at, projects) : matchTodoAt(rest, at, todos));
-    if (!hit) {
-      // Keep scanning after this non-matching trigger char.
+    const wordStart = isMentionWordStart(rest, at);
+    if (!wordStart) {
       appendTextWithRefs(parent, rest.slice(0, at + 1));
       rest = rest.slice(at + 1);
       continue;
     }
-    if (at > 0) appendTextWithRefs(parent, rest.slice(0, at));
-    const span = document.createElement('span');
     if (ch === '@') {
-      const mhit = /** @type {{canonical: string, len: number}} */ (hit);
+      const bhit = matchBotMentionAt(rest, at, bots);
+      if (!bhit) {
+        appendTextWithRefs(parent, rest.slice(0, at + 1));
+        rest = rest.slice(at + 1);
+        continue;
+      }
+      if (at > 0) appendTextWithRefs(parent, rest.slice(0, at));
+      const span = document.createElement('span');
+      span.className = 'bot-mention-tag';
+      span.setAttribute('data-bot-id', bhit.bot.id || '');
+      span.setAttribute('data-bot-name', bhit.bot.name);
+      span.setAttribute('role', 'button');
+      span.setAttribute('tabindex', '0');
+      span.appendChild(buildBotAvatarDom(bhit.bot));
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'bot-mention-name';
+      nameSpan.textContent = '@' + rest.slice(at + 1, at + 1 + bhit.len);
+      span.appendChild(nameSpan);
+      parent.appendChild(span);
+      rest = rest.slice(at + 1 + bhit.len);
+      continue;
+    }
+    const phit = projects.length ? matchMentionAt(rest, at, projects) : null;
+    if (phit) {
+      if (at > 0) appendTextWithRefs(parent, rest.slice(0, at));
+      const span = document.createElement('span');
       span.className = 'mention-tag';
-      span.setAttribute('data-project', mhit.canonical);
-      span.textContent = '@' + rest.slice(at + 1, at + 1 + mhit.len);
-      rest = rest.slice(at + 1 + mhit.len);
-    } else {
-      const thit = /** @type {{todo: MentionTodo, len: number}} */ (hit);
+      span.setAttribute('data-project', phit.canonical);
+      span.textContent = '#' + rest.slice(at + 1, at + 1 + phit.len);
+      parent.appendChild(span);
+      rest = rest.slice(at + 1 + phit.len);
+      continue;
+    }
+    const thit = todos.length ? matchTodoAt(rest, at, todos) : null;
+    if (thit) {
+      if (at > 0) appendTextWithRefs(parent, rest.slice(0, at));
+      const span = document.createElement('span');
       span.className = 'todo-tag';
       span.setAttribute('data-todo', thit.todo.name);
       span.setAttribute('data-todo-id', thit.todo.id || '');
@@ -1510,9 +1703,12 @@ export function appendTextWithMentions(parent, text) {
       span.setAttribute('role', 'button');
       span.setAttribute('tabindex', '0');
       span.textContent = '#' + rest.slice(at + 1, at + 1 + thit.len);
+      parent.appendChild(span);
       rest = rest.slice(at + 1 + thit.len);
+      continue;
     }
-    parent.appendChild(span);
+    appendTextWithRefs(parent, rest.slice(0, at + 1));
+    rest = rest.slice(at + 1);
   }
   if (rest) appendTextWithRefs(parent, rest);
 }
@@ -1593,8 +1789,9 @@ export function appendUserTextWithFences(parent, text) {
  */
 export function enhanceMentionSpansInDom() {
   const { projects } = mentionListState();
+  const { bots } = botMentionListState();
   const { todos } = todoListState();
-  if (!projects.length && !todos.length) return;
+  if (!projects.length && !bots.length && !todos.length) return;
   const bubbles = document.querySelectorAll('#chat .bubble, .flow-agent-modal .bubble');
   bubbles.forEach((bubble) => {
     const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT, {
@@ -1605,7 +1802,7 @@ export function enhanceMentionSpansInDom() {
       acceptNode(node) {
         const parent = node.parentElement;
         if (!parent) return NodeFilter.FILTER_REJECT;
-        if (parent.closest('pre, code, .voice-block, .mention-tag, .todo-tag, .katex, button, svg, script, style')) {
+        if (parent.closest('pre, code, .voice-block, .mention-tag, .bot-mention-tag, .todo-tag, .katex, button, svg, script, style')) {
           return NodeFilter.FILTER_REJECT;
         }
         return NodeFilter.FILTER_ACCEPT;
@@ -1618,7 +1815,7 @@ export function enhanceMentionSpansInDom() {
     while (node) {
       const textNode = /** @type {Text} */ (node);
       node = walker.nextNode();
-      wrapMentionsInTextNode(textNode, projects, todos);
+      wrapMentionsInTextNode(textNode, projects, todos, bots);
     }
   });
 }
@@ -1630,52 +1827,77 @@ export function enhanceMentionSpansInDom() {
  * @param {Text} textNode
  * @param {MentionProject[]} projects read-only shared snapshot
  * @param {MentionTodo[]} [todos] read-only shared snapshot（`#` 引用；缺省 = 不处理）
+ * @param {MentionBot[]} [bots] read-only shared snapshot（`@` Bot 引用；缺省 = 不处理）
  */
-function wrapMentionsInTextNode(textNode, projects, todos = []) {
+function wrapMentionsInTextNode(textNode, projects, todos = [], bots = []) {
   const data = textNode.data;
-  /** @type {Array<{start: number, len: number, canonical?: string, todo?: MentionTodo}>} */
+  /** @type {Array<{start: number, len: number, canonical?: string, todo?: MentionTodo, bot?: MentionBot}>} */
   const hits = [];
   let scan = 0;
   while (scan < data.length) {
-    const atMention = projects.length ? data.indexOf('@', scan) : -1;
-    const atTodo = todos.length ? data.indexOf('#', scan) : -1;
-    let idx = atMention;
+    const atBot = bots.length ? data.indexOf('@', scan) : -1;
+    const atHash = (projects.length || todos.length) ? data.indexOf('#', scan) : -1;
+    let idx = atBot;
     let ch = '@';
-    if (atTodo >= 0 && (atMention < 0 || atTodo < atMention)) { idx = atTodo; ch = '#'; }
+    if (atHash >= 0 && (atBot < 0 || atHash < atBot)) { idx = atHash; ch = '#'; }
     if (idx < 0) break;
-    const wordStart = idx === 0 || MENTION_WHITESPACE_RE.test(data[idx - 1]);
-    const hit = !wordStart
-      ? null
-      : (ch === '@' ? matchMentionAt(data, idx, projects) : matchTodoAt(data, idx, todos));
-    if (hit && ch === '#') {
-      const thit = /** @type {{todo: MentionTodo, len: number}} */ (hit);
-      hits.push({ start: idx, len: thit.len, todo: thit.todo });
-      scan = idx + 1 + thit.len;
-    } else if (hit) {
-      const mhit = /** @type {{canonical: string, len: number}} */ (hit);
-      hits.push({ start: idx, len: mhit.len, canonical: mhit.canonical });
-      scan = idx + 1 + mhit.len;
-    } else {
+    const wordStart = isMentionWordStart(data, idx);
+    if (!wordStart) {
       scan = idx + 1;
+      continue;
     }
+    if (ch === '@') {
+      const bhit = matchBotMentionAt(data, idx, bots);
+      if (bhit) {
+        hits.push({ start: idx, len: bhit.len, bot: bhit.bot });
+        scan = idx + 1 + bhit.len;
+        continue;
+      }
+    } else {
+      const phit = projects.length ? matchMentionAt(data, idx, projects) : null;
+      if (phit) {
+        hits.push({ start: idx, len: phit.len, canonical: phit.canonical });
+        scan = idx + 1 + phit.len;
+        continue;
+      }
+      const thit = todos.length ? matchTodoAt(data, idx, todos) : null;
+      if (thit) {
+        hits.push({ start: idx, len: thit.len, todo: thit.todo });
+        scan = idx + 1 + thit.len;
+        continue;
+      }
+    }
+    scan = idx + 1;
   }
   for (let h = hits.length - 1; h >= 0; h--) {
-    const { start, len, canonical, todo } = hits[h];
+    const { start, len, canonical, todo, bot } = hits[h];
     textNode.splitText(start + 1 + len); // tail (rest of the node) becomes a sibling
     const mid = textNode.splitText(start); // mid = the '@<slice>' / '#<slice>' text node
     const span = document.createElement('span');
-    if (todo) {
+    if (bot) {
+      span.className = 'bot-mention-tag';
+      span.setAttribute('data-bot-id', bot.id || '');
+      span.setAttribute('data-bot-name', bot.name);
+      span.setAttribute('role', 'button');
+      span.setAttribute('tabindex', '0');
+      span.appendChild(buildBotAvatarDom(bot));
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'bot-mention-name';
+      nameSpan.textContent = mid.data;
+      span.appendChild(nameSpan);
+    } else if (todo) {
       span.className = 'todo-tag';
       span.setAttribute('data-todo', todo.name);
       span.setAttribute('data-todo-id', todo.id || '');
       span.setAttribute('data-todo-detail', todo.detail || '');
       span.setAttribute('role', 'button');
       span.setAttribute('tabindex', '0');
+      span.textContent = mid.data;
     } else {
       span.className = 'mention-tag';
       span.setAttribute('data-project', canonical || '');
+      span.textContent = mid.data;
     }
-    span.textContent = mid.data;
     mid.replaceWith(span);
   }
 }

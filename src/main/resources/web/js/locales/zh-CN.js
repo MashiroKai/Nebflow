@@ -877,6 +877,8 @@ export default {
   // GET /api/projects（与项目面板同源），文案仅浮层无匹配态与 ARIA 标签。
   'mention.title': '项目',
   'mention.noMatch': '无匹配项目',
+  'botComplete.title': 'Bot',
+  'botComplete.noMatch': '无匹配 Bot',
   // `#` 待办引用补全（待办结构化批 2026-11-05）：文案只写状态事实，不写操作教学。
   'todoComplete.title': '待办',
   'todoComplete.noMatch': '无匹配待办',
