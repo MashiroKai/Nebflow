@@ -1845,7 +1845,7 @@ body.mobile-layer #input-bar.composer-has-chips {
      使模型胶囊右内距 7px、状态胶囊左内距 5px，两角不对称 ⇒ 同心半径无法同时
      成立；本批统一为同一贴边距（模型胶囊右缘因此内移 2px，仍在既有判据 P1 的
      ≤6px 容差内，见 tests/composer-model-status-chips.spec.mjs）。 */
-  left: calc(var(--nf-conc-inset) - var(--ds-space-hair)); /* 状态胶囊居中于语音气泡（气泡左内距 6px + 半宽 32px） */
+  left: calc(var(--nf-conc-inset) - var(--ds-space-hair));
   right: calc(var(--nf-conc-inset) - var(--ds-space-hair));
   /* 纵向：带底距 = 贴边距 − 描边 − 带内居中偏移 ⇒ 胶囊实际贴边距恒 = --nf-conc-inset。 */
   bottom: calc(var(--nf-conc-inset) - var(--ds-space-hair) - (var(--nf-conc-band-h) - var(--nf-conc-h)) / 2);
@@ -1863,10 +1863,14 @@ body.mobile-layer #input-bar.composer-has-chips {
   pointer-events: auto;
 }
 
-/* 状态胶囊：固定盒（宽高不随状态词变化 ⇒ 切换零位移）。 */
+/* 状态胶囊：固定盒（宽高不随状态词变化 ⇒ 切换零位移），水平中轴严格对齐上方语音气泡。 */
 .composer-status {
   width: 72px;
   height: var(--nf-conc-h);
+  /* 居中于上方语音气泡（#input-bar 左内距 --ds-space-1h + 气泡半宽 32px = 38px；
+     .composer-chips 左偏 --nf-conc-inset − --ds-space-hair = 8px，胶囊半宽 36px）：
+     margin-left = (6 + 32) - (8 + 36) = -6px，使两件垂直中轴线严格重合。 */
+  margin-left: calc(var(--ds-space-1h) + 32px - 36px - (var(--nf-conc-inset) - var(--ds-space-hair)));
   padding: 0 var(--ds-space-1h);
   justify-content: center;
   gap: 4px;
