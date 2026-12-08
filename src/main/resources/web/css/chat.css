@@ -4107,10 +4107,11 @@ body.mobile-layer #notification-banner .notif-item {
   width: 100%;
 }
 .html-card-wrap {
-  border-radius: var(--ds-radius-card-sm);
+  border-radius: var(--ds-radius-card-lg);
   overflow: hidden;
-  border: 1px solid var(--color-border);
-  background: var(--color-bg);
+  border: 1px solid var(--ask-card-bd);
+  background: linear-gradient(180deg, var(--ask-card-top), var(--ask-card-bot));
+  box-shadow: var(--ask-card-shadow), var(--ask-card-highlight);
   width: 100%;
 }
 .html-card-iframe {

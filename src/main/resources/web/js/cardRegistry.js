@@ -25,11 +25,11 @@ import { localLinkNavScript, bindLocalLinkBridge, imgClickScript } from './viewe
 let _iframeId = 0;
 
 /** Inject theme CSS variables from the parent document into the iframe via srcdoc.
- *  Automatically collects all --color-* custom properties so new variables
- *  added to base.css are always available inside card iframes. */
+ *  Automatically collects --color-*, --ask-*, --ds-*, --st-*, and --sapphire custom properties
+ *  so new variables and AskUser card tokens are always available inside card iframes. */
 function buildThemeVarsCSS() {
   const root = getComputedStyle(document.documentElement);
-  // Collect all --color-* custom properties from :root
+  const seen = new Set();
   const pairs = [];
   for (const sheet of document.styleSheets) {
     try {
@@ -37,7 +37,15 @@ function buildThemeVarsCSS() {
         const styleRule = /** @type {CSSStyleRule} */ (rule);
         if (styleRule.selectorText === ':root') {
           for (const prop of styleRule.style) {
-            if (prop.startsWith('--color-')) {
+            if (
+              !seen.has(prop) &&
+              (prop.startsWith('--color-') ||
+                prop.startsWith('--ask-') ||
+                prop.startsWith('--ds-') ||
+                prop.startsWith('--st-') ||
+                prop === '--sapphire')
+            ) {
+              seen.add(prop);
               const val = root.getPropertyValue(prop).trim();
               if (val) pairs.push(`${prop}:${val}`);
             }
