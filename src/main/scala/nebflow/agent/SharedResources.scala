@@ -60,6 +60,7 @@ case class SharedResources(
   historyArchiver: HistoryArchiver,
   fileLockManager: FileLockManager,
   sessionModelOverrides: cats.effect.Ref[IO, Map[String, ModelCandidate]],
+  sessionThinkingOverrides: cats.effect.Ref[IO, Map[String, ThinkingConfig]] = Ref.unsafe[IO, Map[String, ThinkingConfig]](Map.empty),
   providerRegistry: ProviderRegistry,
   healthMonitor: ProviderHealthMonitor,
   actorSystem: ActorSystem,

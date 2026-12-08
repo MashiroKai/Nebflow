@@ -75,7 +75,9 @@ case class SessionMeta(
    */
   pinned: Option[Boolean] = None,
   /** Bot unify Phase 1: optional Bot ID for `"bot"` sessions (fast O(1) resolution). */
-  botId: Option[String] = None
+  botId: Option[String] = None,
+  /** Per-session thinking override (`None` = inherit global default). */
+  thinking: Option[ThinkingConfig] = None
 )
 
 object SessionMeta:
@@ -185,7 +187,9 @@ object SessionMeta:
       m.pinned.fold(withSessionKind)(p => withSessionKind.deepMerge(Json.obj("pinned" -> p.asJson)))
     val withBotId =
       m.botId.fold(withPinned)(b => withPinned.deepMerge(Json.obj("botId" -> b.asJson)))
-    if m.bridges.nonEmpty then withBotId.deepMerge(Json.obj("bridges" -> m.bridges.asJson)) else withBotId
+    val withThinking =
+      m.thinking.fold(withBotId)(tc => withBotId.deepMerge(Json.obj("thinking" -> tc.asJson)))
+    if m.bridges.nonEmpty then withThinking.deepMerge(Json.obj("bridges" -> m.bridges.asJson)) else withThinking
   }
 
   given Decoder[SessionMeta] = Decoder.instance { c =>
@@ -221,6 +225,7 @@ object SessionMeta:
       sessionKind <- c.downField("sessionKind").as[Option[String]]
       pinned <- c.downField("pinned").as[Option[Boolean]]
       botId <- c.downField("botId").as[Option[String]]
+      thinking <- c.downField("thinking").as[Option[ThinkingConfig]]
     yield
       val mode = safetyMode.getOrElse(if legacyBypass.getOrElse(false) then "auto-all" else "confirm-edits")
       SessionMeta(
@@ -241,7 +246,8 @@ object SessionMeta:
         taskTitle,
         sessionKind,
         pinned,
-        botId
+        botId,
+        thinking
       )
   }
 

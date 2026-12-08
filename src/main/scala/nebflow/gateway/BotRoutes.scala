@@ -254,6 +254,7 @@ private[gateway] object BotRoutes:
             case Right(bot) =>
               (sessionStore.deleteSession(bot.sessionId) *>
                 sharedResources.sessionModelOverrides.update(_ - bot.sessionId) *>
+                sharedResources.sessionThinkingOverrides.update(_ - bot.sessionId) *>
                 wsHub.broadcast(
                   Json.obj(
                     "type" -> "botDeleted".asJson,

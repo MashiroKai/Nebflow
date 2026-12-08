@@ -547,7 +547,8 @@ object LlmInterface extends LlmRuntime:
   def createLlm(
     sessionOverrides: Ref[IO, Map[String, ModelCandidate]],
     options: Option[LlmOptions] = None,
-    configRef: Option[Ref[IO, NebflowServiceConfig]] = None
+    configRef: Option[Ref[IO, NebflowServiceConfig]] = None,
+    sessionThinkingOverrides: Ref[IO, Map[String, nebflow.shared.ThinkingConfig]] = Ref.unsafe(Map.empty)
   ): IO[(LlmHandle[IO], ProviderRegistry, ProviderHealthMonitor, IO[Unit])] =
     // HTTP/1.1 pin (D1) — evidence, then judge-red:
     //   · Evidence: the 2026-08-11 upstream gateway incident (commit 3773699b —
@@ -683,7 +684,8 @@ object LlmInterface extends LlmRuntime:
            */
           def prepareThinkingFor(
             req: LlmRequest,
-            candidate: ModelCandidate
+            candidate: ModelCandidate,
+            sessionThinkingOverride: Option[nebflow.shared.ThinkingConfig] = None
           ): (Option[io.circe.Json], Option[ResolvedThinking]) =
             val prepared = req.thinking.map { t =>
               val global = nebflow.shared.ThinkingConfig(
@@ -698,11 +700,18 @@ object LlmInterface extends LlmRuntime:
                 effort = t.hcursor.get[nebflow.shared.ThinkingEffort]("effort").toOption,
                 clearThinking = t.hcursor.get[Boolean]("clearThinking").toOption
               )
-              val resolved = nebflow.shared.ThinkingMode.resolveEffective(
-                candidate.thinking,
-                candidate.provider.thinking,
-                global
-              )
+              val resolved = sessionThinkingOverride match
+                case Some(sessionTc) =>
+                  val effectiveEffort =
+                    if !sessionTc.enabled then None
+                    else t.hcursor.get[nebflow.shared.ThinkingEffort]("effort").toOption.orElse(sessionTc.effort)
+                  nebflow.shared.ThinkingMode.resolveEffective(None, None, sessionTc.copy(effort = effectiveEffort))
+                case None =>
+                  nebflow.shared.ThinkingMode.resolveEffective(
+                    candidate.thinking,
+                    candidate.provider.thinking,
+                    global
+                  )
               val kind = candidate.thinkingKind
                 .orElse(candidate.provider.thinkingKind)
                 .getOrElse(nebflow.shared.ThinkingFamily.forModel(candidate.model))
@@ -811,6 +820,7 @@ object LlmInterface extends LlmRuntime:
               nebflow.core.ExecutorRoleGate.check(s"llm.runtime.send:${req.sessionId}").flatMap { _ =>
                 (for
                   overrides <- sessionOverrides.get
+                  sessionThinkingOverride <- sessionThinkingOverrides.get.map(_.get(req.sessionId))
                   // 🔴 请求路径取**未滤**链（model-schedule-unavailable 批）：全受限
                   // 终局判定需要完整受限清单——链出口先滤会把受限信息丢成「空链」，
                   // 流面就会落进 120s 全灭闸等待而非带原因快失败。
@@ -865,7 +875,7 @@ object LlmInterface extends LlmRuntime:
                     .tryProviderWithFallback[AdapterResponse](
                       up,
                       candidate =>
-                        val (cappedThinking, resolvedThinking) = prepareThinkingFor(req, candidate)
+                        val (cappedThinking, resolvedThinking) = prepareThinkingFor(req, candidate, sessionThinkingOverride)
                         // visionfix (甲): no pre-send rewriting. Images are sent
                         // verbatim on every candidate — whether the endpoint accepts
                         // them is decided by the provider, not by a local heuristic.
@@ -1031,6 +1041,7 @@ object LlmInterface extends LlmRuntime:
                         .eval(
                           for
                             overrides <- sessionOverrides.get
+                            sessionThinkingOverride <- sessionThinkingOverrides.get.map(_.get(req.sessionId))
                             // 🔴 请求路径取**未滤**链（model-schedule-unavailable 批）：
                             // 全受限终局判定需要完整受限清单——链出口先滤会把受限信息
                             // 丢成「空链」，流面就会落进 120s 全灭闸等待而非带原因快失败。
@@ -1073,9 +1084,9 @@ object LlmInterface extends LlmRuntime:
                                     "dispatch rejected; configure a model explicitly"
                                 )
                               else IO.unit
-                          yield (schedAvailable, seededSkips, expected)
+                          yield (schedAvailable, seededSkips, expected, sessionThinkingOverride)
                         )
-                        .flatMap { case (candidates, seededSkips, expectedRefs) =>
+                        .flatMap { case (candidates, seededSkips, expectedRefs, sessionThinkingOverride) =>
 
                           // irical-stability 批（2026-12-01）：流面单候选瞬时重试预算从
                           // Fallback.MaxRetries(1) 提到可配默认 4（`Defaults.LlmTransientMaxRetries`，
@@ -1323,7 +1334,7 @@ object LlmInterface extends LlmRuntime:
                                         // still bounds legacy / hand-edited values (its original
                                         // purpose: providers such as zhipu/glm crash when budget_tokens
                                         // exceeds their limit).
-                                        val (cappedThinking, resolvedThinking) = prepareThinkingFor(req, candidate)
+                                        val (cappedThinking, resolvedThinking) = prepareThinkingFor(req, candidate, sessionThinkingOverride)
                                         // irical-stability 批（2026-12-01）：本 attempt 的计时锚 +
                                         // 请求体近似字节数——失败日志三面（sessionId/attemptMs/reqBytes）
                                         // 的事实源。锚在流被 pull 时写入（force 内首个 IO 步）；
