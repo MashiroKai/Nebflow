@@ -396,6 +396,7 @@ const state = {
   // (pipeline kept after the 2026-10-23 usage-ring display removal — popup
   // model badges still consume `.model`.)
   sessionModelInfo: safeParse(localStorage.getItem(getLsModelInfoKey()), {}),
+  defaultModelRef: '',
   updateBypassToggle: null,
   updateSafetyToggle: null,
 

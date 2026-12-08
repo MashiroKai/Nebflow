@@ -440,6 +440,7 @@ private[gateway] object WsConfigHandlers:
       models <- sharedResources.providerRegistry.getAllModelsDetailed()
       overrides <- sharedResources.sessionModelOverrides.get
       botOpt <- nebflow.agent.BotIdentityResolver.resolveForSession(Some(sessionId), sessionStore)
+      defaultOpt <- sharedResources.providerRegistry.getCandidates().map(_.headOption.map(c => s"${c.providerId}/${c.model}"))
       currentOpt = botOpt match
         case Some(bot) => bot.modelRef.map(_.trim).filter(_.nonEmpty)
         case None => overrides.get(sessionId).map(c => s"${c.providerId}/${c.model}")
@@ -455,6 +456,7 @@ private[gateway] object WsConfigHandlers:
             )
           }.asJson,
           "current" -> currentOpt.asJson,
+          "defaultModel" -> defaultOpt.asJson,
           "source" -> (if currentOpt.isDefined then "override" else "follow").asJson
         )
       )

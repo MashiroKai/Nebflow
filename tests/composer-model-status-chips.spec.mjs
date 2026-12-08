@@ -363,8 +363,10 @@ async function runViewport(browser, { name, width, height, scheme }) {
   await page.waitForTimeout(1200);
 
   const boot = await page.evaluate(READ);
-  rec(`[${tag}] A1 首屏模型胶囊=跟随配置（只模型名/无 provider）`,
-    !!boot.chip && boot.chip.source === 'follow' && !/\//.test(boot.chip.text) && !/irical|retired-lab/.test(boot.chip.text),
+  rec(`[${tag}] A1 首屏模型胶囊=具体模型名（只模型名/无 provider/非默认模型文案）`,
+    !!boot.chip && boot.chip.text !== '默认模型' && boot.chip.text !== 'Default model'
+      && boot.chip.text === 'deepseek-flash'
+      && !/\//.test(boot.chip.text) && !/irical|retired-lab/.test(boot.chip.text),
     { chip: boot.chip });
   rec(`[${tag}] T1 思考强度选择框=引擎侧回执值且与模型胶囊同款样式（low）`,
     !!boot.think && boot.think.level === 'low' && boot.think.text === '思考 · 低'
@@ -408,8 +410,8 @@ async function runViewport(browser, { name, width, height, scheme }) {
   await page.waitForTimeout(300);
   const lvl1 = await page.evaluate(READ);
   const providers = [...new Set((engine.lastOptions?.models || []).map(m => String(m.ref).split('/')[0]))];
-  rec(`[${tag}] A2 一级=服务商列表（跟随配置 + ${providers.length} 家）`,
-    lvl1.menu?.level === 'providers' && (lvl1.menu?.rows?.length || 0) === providers.length + 1
+  rec(`[${tag}] A2 一级=服务商列表（${providers.length} 家，无「默认模型」项）`,
+    lvl1.menu?.level === 'providers' && (lvl1.menu?.rows?.length || 0) === providers.length
       && providers.every(p => (lvl1.menu?.rows || []).some(r => r.ref === p)),
     { menu: lvl1.menu, providers });
   await page.screenshot({ path: join(SHOTS, `${tag}-menu-l1.png`), animations: 'disabled' });
