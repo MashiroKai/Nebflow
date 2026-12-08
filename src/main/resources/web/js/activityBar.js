@@ -28,9 +28,6 @@ import { fetchNeblinkStatus, getNeblinkState, avatarViewState, noteAvatarFailure
 // setUpdateDot（settings-btn 更新绿点，updateCheck.js）已随 auth-trim 批删除 ——
 // 绿点与静默自动检查整链退役（2026-10-20 作者令，未来由官网统一检测更新取代）。
 import { createIconsIn } from './utils.js';
-import { brand } from './brand.js';
-// Agent face of the avatar (a conversation is shown in the main area): the Agent's own avatar.
-import { agentAvatarDataUrl, onAgentAvatarChange } from './agentProfile.js';
 // 件四（作者令 2026-11-02）：设置页身份卡的头像引擎（换头像流程触发）+ App 内个人资料面。
 // 无环：该模块是叶子（只依 neblink/friendsApi/utils/i18n/brand/mobile-popSheet）。
 import { openProfileFace, closeProfileFace } from './settingsIdentity.js';
@@ -612,97 +609,9 @@ export function openOfficialProfile() {
 function bindAvatar() {
   const avatar = document.getElementById('activity-avatar');
   if (!avatar) return;
-  // While the avatar shows the Agent face a click returns to the Agent instead of opening the account entry.
   avatar.addEventListener('click', () => {
-    if (agentFaceReturn) agentFaceReturn();
-    else activateAccountEntry(avatar);
+    activateAccountEntry(avatar);
   });
-}
-
-// ── Agent face ─────────────────────────────────────────────────────────────
-// While a friend, group or device conversation is shown in the main chat area (messages/mainHost.js), the avatar flips
-// from the account face to the Agent face; clicking it returns to the Agent. The face is a data attribute on the same
-// button, so the account renderer above keeps working untouched.
-
-/** @type {(() => void)|null} */
-let agentFaceReturn = null;
-/** @type {(() => void)|null} */
-let unsubscribeAgentAvatar = null;
-/** Title and label of the account face, put back when returning from a conversation. While the Agent face is shown the status
- *  refresh keeps `title` current here instead of writing the button. */
-let accountFace = { title: '', label: /** @type {string|null} */ (null) };
-
-/** Paint the Agent face: the Agent's own avatar, or the brand mark when it has none. */
-function paintAgentFace(button) {
-  let face = button.querySelector('.activity-avatar-agent');
-  if (!face) {
-    face = document.createElement('span');
-    face.className = 'activity-avatar-agent';
-    face.setAttribute('aria-hidden', 'true');
-    button.appendChild(face);
-  }
-  const dataUrl = agentAvatarDataUrl();
-  if (dataUrl) {
-    const image = document.createElement('img');
-    image.className = 'activity-avatar-agent-photo';
-    image.alt = '';
-    image.draggable = false;
-    image.src = dataUrl;
-    face.replaceChildren(image);
-    return;
-  }
-  const picture = document.createElement('picture');
-  const dark = document.createElement('source');
-  dark.media = '(prefers-color-scheme: dark)';
-  dark.srcset = brand.logoDarkUrl;
-  const logo = document.createElement('img');
-  logo.className = 'activity-avatar-agent-logo';
-  logo.alt = '';
-  logo.src = brand.logoUrl;
-  picture.append(dark, logo);
-  face.replaceChildren(picture);
-}
-
-/** @param {'account'|'agent'} face */
-function setAvatarFace(face) {
-  const button = document.getElementById('activity-avatar');
-  if (!button) return;
-  const showing = button.dataset.face === 'agent' ? 'agent' : 'account';
-  if (face === 'agent' && showing === 'account') accountFace = { title: button.title, label: button.getAttribute('aria-label') };
-  if (showing === face) return;
-  if (face === 'agent') {
-    paintAgentFace(button);
-    button.dataset.face = 'agent';
-    button.setAttribute('aria-label', t('messages.backToAgent'));
-    button.title = t('messages.backToAgent');
-  } else {
-    delete button.dataset.face;
-    if (accountFace.label === null) button.removeAttribute('aria-label');
-    else button.setAttribute('aria-label', accountFace.label);
-    button.title = accountFace.title;
-  }
-}
-
-/**
- * Flip the avatar to the Agent face; a click runs `onReturn` instead of the account entry.
- * @param {() => void} onReturn
- */
-export function flipAvatarToAgent(onReturn) {
-  agentFaceReturn = onReturn;
-  if (unsubscribeAgentAvatar) unsubscribeAgentAvatar();
-  unsubscribeAgentAvatar = onAgentAvatarChange(() => {
-    const button = document.getElementById('activity-avatar');
-    if (button && button.dataset.face === 'agent') paintAgentFace(button);
-  });
-  setAvatarFace('agent');
-}
-
-/** Put the account face (and its click) back. */
-export function restoreAvatarAccountFace() {
-  agentFaceReturn = null;
-  if (unsubscribeAgentAvatar) unsubscribeAgentAvatar();
-  unsubscribeAgentAvatar = null;
-  setAvatarFace('account');
 }
 
 /**
@@ -825,7 +734,5 @@ function renderAvatar() {
   const accountTitle = st.pairing
     ? t('activity.pairing')
     : (st.loggedIn ? t('activity.profile') : t('activity.login'));
-  // While the Agent face is shown the tooltip says where a click goes; the account's own waits for the way back.
-  if (avatar.dataset.face === 'agent') accountFace.title = accountTitle;
-  else avatar.title = accountTitle;
+  avatar.title = accountTitle;
 }

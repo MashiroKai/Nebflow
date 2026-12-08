@@ -57,10 +57,13 @@
 .ud-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 12px;
   flex-shrink: 0;
 }
 #usage-title {
+  flex: 1;
+  min-width: 0;
   font-size: var(--ds-fs-title);
   font-weight: 600;
   letter-spacing: -0.01em;

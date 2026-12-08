@@ -462,6 +462,13 @@ export default {
   'messages.listLoadFailed': '会话列表加载失败',
   'messages.retry': '重试',
   'messages.backToAgent': '返回智能体对话',
+  'messages.archive': '归档',
+  'messages.archivedSessions': '已归档会话',
+  'messages.archivedEmpty': '暂无已归档会话',
+  'messages.restore': '恢复',
+  'messages.delete': '删除',
+  'messages.back': '返回',
+  'messages.openArchive': '已归档会话',
   // 🔴 `systemNowFriends` = **好友接受流程**的语境（唯一合法消费点 =
   // messages.js `onFriendEvent` 的 `friend_accepted` 分支）⇒ 下条群语境键是
   // **拆键**产物（2026-09-16 作者令「入群提示还是：你们已成为好友，这不对」：
@@ -1883,6 +1890,8 @@ export default {
   'composer.status.waiting': '等待确认',
   'composer.status.compacting': '整理中',
   'composer.status.offline': '离线',
+  'composer.status.error': '错误',
+  'composer.status.frozen': '冻结中',
   'composer.status.bgAgents': '后台{n}个',
   'composer.status.bgAgentsFull': '后台 {n} 个在跑',
   'composer.modelChip.noModel': '未配置模型',
@@ -1914,6 +1923,10 @@ export default {
   'chat.errorRecoveringHint': '错误恢复中 · 输入消息可立即重试',
   'chat.errorRecoveringRetryCount': '第 {n} 次重试',
   'chat.errorRetry': '立即重试',
+  'chat.recovery.retry': '重试',
+  'chat.recovery.release': '解除',
+  'chat.recovery.releaseFreezeTitle': '解除冻结（跳过本次冻结窗口）',
+  'chat.recovery.releaseErrorTitle': '解除恢复（取消当前任务）',
   'chat.errorRetryNoText': '无可重发',
   'chat.errorRetryNoTextTitle': '本会话中没有你发送过的文本消息，无法自动重发；直接在输入框输入内容发送即可唤醒。',
   'chat.errorAbandon': '取消任务',
@@ -3378,6 +3391,7 @@ export default {
   // 键族归属：`panel.contacts` = 面板标题（值改「联系人和设备」，卡 §6.1）；
   // `contacts.*` = 设备段文案；`messages.*` = 会话列表设备行 chip。
   'contacts.sectionDevices': '设备',
+  'contacts.sectionFriends': '好友',
   'contacts.devicesEmpty': '暂无其他设备',
   'messages.deviceTag': '设备',
   'contacts.botNew': '+ 新建',

@@ -4,12 +4,14 @@
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
 import { nfIconEl } from './iconButtons.js';
+import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
 import { authHeaders } from './flowHelpers.js';
 import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount } from './botUnread.js';
 import {
   convItemKey, isManualUnread, setManualUnread, clearManualUnread,
   isConvHidden, hideConv, unhideConv, setClearedBeforeTs, isClearedBefore,
+  isBotSessionArchived, archiveBotSession, unarchiveBotSession,
   isConvPinnedLocal, setConvPinnedLocal, replaceConvPinnedLocal,
   swipeStateSignature, bindSwipeListContainer, enhanceConvRowSwipe,
 } from './components/convSwipeActions.js';
@@ -43,6 +45,10 @@ import {
   TTL_MS as CACHE_TTL_MS, SYNC_PAGE, MAX_SYNC_PAGES,
   loadConversation, saveConversation, getCacheAccount,
 } from './fmMessageCache.js';
+import {
+  getCrossDeviceCacheFlags, readMessagePageFromLocal,
+  writeMessagePageToLocal, purgeMessageScopeInLocal,
+} from './localPrivateCache.js';
 import * as api from './friendsApi.js';
 // 群组一期（friendgroups 客户端腿）：群域唯一属主 = friendGroups.js（可用性/
 // 取数归一/建群/群设置）。本模块只做会话列表合并 + 聊天窗渲染面的群分支。
@@ -64,6 +70,7 @@ import { showPopupMenu, isPopupMenuOpen } from './contextMenu.js';
 import { createSessionIdentityHead } from './mobile/sessionHead.js';
 // 媒体点击统一批 P16（2026-11-11）：三窗媒体附件卡手机层 = 系统直开——层判定单点。
 import { isMobileLayer } from './mobile/popSheet.js';
+import { createUiCloseButton } from './uiKit.js';
 // mobile-download 批（2026-11-18 作者令「手机端的下载我不知道存哪去了」）：下载落点
 // 单点——手机层图片/视频走系统分享（可入相册）/ 其它文件分享到「存储到文件」（可指定
 // 位置）；能力不支持 ⇒ 保留原 `<a download>` 行为 + 落点提示。本文件原 `saveBlob`
@@ -1083,6 +1090,50 @@ function renderList() {
 }
 
 let botCacheListenerBound = false;
+let archiveViewOpen = false;
+let archiveHeaderEl = null;
+
+function getArchiveHeaderHost() {
+  const box = document.getElementById('fm-conversations');
+  const mobilePage = box?.closest('#mobile-pages .mobile-page[data-page="messages"]');
+  if (mobilePage) return mobilePage;
+  return document.getElementById('panel-messages');
+}
+
+function syncArchiveHeader() {
+  if (!archiveViewOpen) {
+    if (archiveHeaderEl) archiveHeaderEl.remove();
+    return;
+  }
+  const host = getArchiveHeaderHost();
+  if (!host) return;
+  if (!archiveHeaderEl) {
+    archiveHeaderEl = renderArchiveHeader();
+  }
+  if (archiveHeaderEl.parentElement !== host) {
+    host.prepend(archiveHeaderEl);
+  }
+  createIconsIn(archiveHeaderEl);
+}
+
+function syncArchiveViewHostClasses() {
+  const panel = document.getElementById('panel-messages');
+  if (panel) panel.classList.toggle('is-archive-view', archiveViewOpen);
+  const mobilePage = document.querySelector('#mobile-pages .mobile-page[data-page="messages"]');
+  if (mobilePage) mobilePage.classList.toggle('is-archive-view', archiveViewOpen);
+  syncArchiveHeader();
+}
+
+function setArchiveViewOpen(open) {
+  const next = Boolean(open);
+  if (archiveViewOpen === next) {
+    syncArchiveViewHostClasses();
+    return;
+  }
+  archiveViewOpen = next;
+  syncArchiveViewHostClasses();
+  if (typeof renderList === 'function') renderList();
+}
 
 function getBotAndTempSessions() {
   // 封存（bot-release-hide 批）：bot/临时会话行整段不入列表 —— 列表里既无行可点，
@@ -1091,6 +1142,15 @@ function getBotAndTempSessions() {
   if (!botEnabled()) return [];
   if (!botCacheListenerBound) {
     botCacheListenerBound = true;
+    window.addEventListener(EVENTS.BOT_ARCHIVE_VIEW_OPEN, (e) => {
+      setArchiveViewOpen(e?.detail?.open !== false);
+    });
+    window.addEventListener(EVENTS.BOT_SESSION_ARCHIVE_CHANGED, () => {
+      if (typeof renderList === 'function') renderList();
+    });
+    window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => {
+      if (archiveViewOpen) setArchiveViewOpen(false);
+    });
     window.addEventListener(EVENTS.BOT_CACHE_UPDATED, () => {
       if (typeof renderList === 'function') renderList();
     });
@@ -1148,7 +1208,8 @@ function countRunningBgAgentsForSession(sid) {
   return n;
 }
 
-function botSessionRow(s) {
+function botSessionRow(s, opts = {}) {
+  const archived = Boolean(opts && opts.archived);
   const isPinned = sessionPinned(s);
   const row = el('div', `fm-row fm-conv-row bot-conv-row${isPinned ? ' is-pinned' : ''}`);
   row.setAttribute('role', 'option');
@@ -1228,22 +1289,30 @@ function botSessionRow(s) {
   const titleText = (botMatch && botMatch.name) || s.name || '新对话';
   const sessKey = convItemKey('sess', s.id);
   enhanceConvRowSwipe(row, {
+    mode: archived ? 'archive' : 'conversation',
     unreadCount: unread,
     pinned: isPinned,
     deleteKind: (s.sessionKind === 'bot' || botMatch) ? 'bot' : 'temp',
+    deleteLabel: t('messages.delete'),
+    hideLabel: t('messages.archive'),
+    restoreLabel: t('messages.restore'),
     title: titleText,
-    onTogglePin: () => toggleSessionPin(s),
-    onPopout: () => openPopoutWindow({
+    onTogglePin: archived ? null : () => toggleSessionPin(s),
+    onPopout: archived ? null : () => openPopoutWindow({
       sessId: s.id,
       botId: botMatch ? botMatch.id : (s.botId || ''),
     }),
-    onToggleRead: () => {
+    onToggleRead: archived ? null : () => {
       setBotSessionUnreadCount(s.id, unread > 0 ? 0 : 1);
       renderList();
       updateBadge();
     },
     onHide: () => {
-      hideConv(sessKey);
+      archiveBotSession(s.id);
+      renderList();
+    },
+    onRestore: () => {
+      unarchiveBotSession(s.id);
       renderList();
     },
     onDelete: async () => {
@@ -1253,7 +1322,7 @@ function botSessionRow(s) {
         await deleteTempSession(s.id);
       }
       clearManualUnread(sessKey);
-      unhideConv(sessKey);
+      unarchiveBotSession(s.id);
       clearDraft(draftKeyForSession(s.id));
       writeBotSessionsSnapshot(state.sessions);
       renderList();
@@ -1294,11 +1363,27 @@ function mountAuthNotice(box, kind, extraCls) {
   box.appendChild(wrap);
 }
 
+function renderArchiveHeader() {
+  const header = buildPanelPageHeader({
+    label: t('messages.archivedSessions'),
+    onBack: () => setArchiveViewOpen(false),
+    extraClass: 'fm-archive-header',
+  });
+  const backBtn = header.querySelector('.mobile-back-btn');
+  if (backBtn) {
+    backBtn.classList.add('fm-archive-back-btn');
+    backBtn.setAttribute('aria-label', t('messages.back'));
+    backBtn.title = t('messages.back');
+  }
+  return header;
+}
+
 /** 列表重建本体（重渲保焦包装见 renderList）。 */
 function renderListInner() {
   const box = document.getElementById('fm-conversations');
   if (!box) return;
   bindSwipeListContainer(box);
+  syncArchiveViewHostClasses();
   box.innerHTML = '';
   updateBadge();
   const sig = rosterSignature(conversations);
@@ -1334,6 +1419,22 @@ function renderListInner() {
     renderedListSig = sig;
     return;
   }
+  if (archiveViewOpen) {
+    const archivedBotTemp = botTempSessions
+      .filter((s) => s && isBotSessionArchived(s.id))
+      .map((s) => ({ kind: 'botTemp', pinned: sessionPinned(s) ? 1 : 0, ts: s.updatedAt || s.createdAt || 0, item: s }))
+      .sort((a, b) => (b.pinned - a.pinned) || (b.ts - a.ts));
+    if (archivedBotTemp.length === 0) {
+      box.appendChild(el('div', 'fm-empty fm-archive-empty', t('messages.archivedEmpty')));
+    } else {
+      for (const entry of archivedBotTemp) {
+        box.appendChild(botSessionRow(entry.item, { archived: true }));
+      }
+    }
+    createIconsIn(box);
+    renderedListSig = sig;
+    return;
+  }
   const visibleConvs = conversations.filter((c) => {
     if (!c) return false;
     const key = c.conversationId ? convItemKey('conv', c.conversationId) : '';
@@ -1344,8 +1445,7 @@ function renderListInner() {
   });
   const visibleBotTemp = botTempSessions.filter((s) => {
     if (!s) return false;
-    const lastTs = s.lastMessageAt || s.updatedAt || s.createdAt || 0;
-    return !isConvHidden(convItemKey('sess', s.id), lastTs);
+    return !isBotSessionArchived(s.id);
   });
   if (visibleConvs.length === 0 && visibleBotTemp.length === 0) {
     box.appendChild(el('div', 'fm-empty', t('messages.empty')));
@@ -1501,6 +1601,9 @@ function convRow(conv) {
           saveConversation(conv.conversationId, [], { watermark: 0, lastMessageAt: 0 });
           if (isLocalStoreEnabled()) {
             void writeMessages(conv.conversationId, [], { watermark: 0, lastMessageAt: 0 });
+          }
+          if (getCrossDeviceCacheFlags().messageCacheEnabled) {
+            void purgeMessageScopeInLocal('friend', conv.conversationId);
           }
         }
         if (openConvId === conv.conversationId) {
@@ -1828,6 +1931,13 @@ function persistConversation(conv) {
   let watermark = 0;
   for (const m of chatMsgs) { const n = Number(m.id); if (Number.isFinite(n) && n > watermark) watermark = n; }
   const lastMessageAt = toEpochMs(conv.lastMessage?.createdAt);
+  if (getCrossDeviceCacheFlags().messageCacheEnabled && watermark > 0) {
+    void writeMessagePageToLocal('friend', conv.conversationId, 'tail', {
+      versionTag: String(watermark),
+      watermark,
+      payload: { messages: chatMsgs.slice(-HISTORY_WINDOW) },
+    });
+  }
   if (isLocalStoreEnabled()) {
     void writeMessages(conv.conversationId, chatMsgs, { watermark, lastMessageAt });
     return;
@@ -1961,6 +2071,26 @@ export async function openConversation(conversationId, rowEl) {
     fmResolvePendingJump(conv);
     persistConversation(conv);
     return;
+  }
+
+  if (getCrossDeviceCacheFlags().messageCacheEnabled) {
+    const bLocal = await readMessagePageFromLocal('friend', conversationId, 'tail');
+    if (openConvId !== conversationId) return;
+    if (bLocal && bLocal.payload && Array.isArray(bLocal.payload.messages) && bLocal.payload.messages.length > 0 && (Number(bLocal.watermark) || 0) > 0) {
+      chatMsgs = filterClearedMessages(conversationId, bLocal.payload.messages);
+      oldestLoadedId = chatMsgs.length ? (Number(chatMsgs[0].id) || 0) : 0;
+      hasMoreHistory = false;
+      renderMessages(chatMsgs);
+      seedUnreadOnOpen(conv);
+      void refreshConvReceipts(conv);
+      markConvRead(conv);
+      if (modalEls) modalEls.input.focus({ preventScroll: true });
+      if (chatMsgs.length && oldestLoadedId > 1) probeOlderHistory(conversationId, oldestLoadedId);
+      await syncConversation(conversationId, { pages: MAX_SYNC_PAGES, trigger: 'open_b_engine' });
+      fmResolvePendingJump(conv);
+      persistConversation(conv);
+      return;
+    }
   }
 
   // ⑩ 冷路径（无本地缓存）：**消息区不得空白**（作者 2026-09-14 17:21 令）。
@@ -2296,14 +2426,16 @@ function renderChatModal(conv) {
   const selectCount = el('span', 'fm-modal-select-count', '');
   selectCount.hidden = true;
   header.appendChild(selectCount);
-  const closeBtn = el('span', 'fm-modal-close ds-close-btn');
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'fm-modal-close ui-close-btn nf-glass';
   const closeIc = nfIconEl('delete', 12);
   if (closeIc) closeBtn.replaceChildren(closeIc);
-  closeBtn.setAttribute('role', 'button');
-  closeBtn.setAttribute('tabindex', '0');
+  closeBtn.title = t('modal.close') || 'Close';
+  closeBtn.setAttribute('aria-label', t('modal.close') || 'Close');
   closeBtn.addEventListener('click', closeChat);
-  closeBtn.addEventListener('keydown', (e) => { if (e.key === 'Enter') closeChat(); });
-  header.appendChild(closeBtn);
+  if (!inMain) header.prepend(closeBtn);
+  else header.appendChild(closeBtn);
   // In the main area the header goes into #header (mountInMain below), not into the window.
   if (!inMain) modal.appendChild(header);
 
@@ -4427,39 +4559,28 @@ function bindClickableAvatar(target, label, onOpen) {
 }
 
 function buildInboundMessageAvatar(m, conv) {
-  if (!conv || conv.kind === 'device') return null;
-  if (conv.kind === 'group') {
-    const sid = m && m.senderId ? String(m.senderId) : '';
-    if (!sid) return null;
-    const avWrap = el('span', 'fm-msg-avatar');
-    const bots = getCachedBots();
-    const bot = bots.find((b) => b && (String(b.id) === sid || `bot:${b.id}` === sid));
-    if (bot) {
-      avWrap.appendChild(renderBotAvatarNode(bot, 28));
-      bindClickableAvatar(avWrap, `${bot.name || 'Bot'} ${t('contacts.botProfileCard')}`, () => openBotProfileModal(bot));
-      return avWrap;
-    }
-    const friend = friendsCache.find((f) => f && String(f.userId) === sid);
-    const members = groupMemberAvatars.get(String(conv.conversationId)) || [];
-    const member = members.find((u) => u && String(u.userId) === sid);
-    const target = friend || member || { userId: sid, name: groupSenderNameOf(conv, sid) };
-    avWrap.appendChild(avatarEl(target, 28));
-    if (friend) {
-      bindClickableAvatar(avWrap, `${personLabel(friend)} ${t('profile.open')}`, () => {
-        void import('./profileFace.js').then((pm) => pm.openFriendProfile(friend)).catch(() => {});
-      });
-    }
+  if (!conv || conv.kind !== 'group') return null;
+  const sid = m && m.senderId ? String(m.senderId) : '';
+  if (!sid) return null;
+  const avWrap = el('span', 'fm-msg-avatar');
+  const bots = getCachedBots();
+  const bot = bots.find((b) => b && (String(b.id) === sid || `bot:${b.id}` === sid));
+  if (bot) {
+    avWrap.appendChild(renderBotAvatarNode(bot, 28));
+    bindClickableAvatar(avWrap, `${bot.name || 'Bot'} ${t('contacts.botProfileCard')}`, () => openBotProfileModal(bot));
     return avWrap;
   }
-  if (conv.friend) {
-    const avWrap = el('span', 'fm-msg-avatar');
-    avWrap.appendChild(avatarEl(conv.friend, 28));
-    bindClickableAvatar(avWrap, `${personLabel(conv.friend)} ${t('profile.open')}`, () => {
-      void import('./profileFace.js').then((pm) => pm.openFriendProfile(conv.friend)).catch(() => {});
+  const friend = friendsCache.find((f) => f && String(f.userId) === sid);
+  const members = groupMemberAvatars.get(String(conv.conversationId)) || [];
+  const member = members.find((u) => u && String(u.userId) === sid);
+  const target = friend || member || { userId: sid, name: groupSenderNameOf(conv, sid) };
+  avWrap.appendChild(avatarEl(target, 28));
+  if (friend) {
+    bindClickableAvatar(avWrap, `${personLabel(friend)} ${t('profile.open')}`, () => {
+      void import('./profileFace.js').then((pm) => pm.openFriendProfile(friend)).catch(() => {});
     });
-    return avWrap;
   }
-  return null;
+  return avWrap;
 }
 
 /** 会话窗气泡行构造器。`export` 面 = 真渲染验收锚点
@@ -4996,12 +5117,17 @@ async function loadOlderMessages() {
     let after = Math.max(0, oldestLoadedId - 1 - HISTORY_WINDOW);
     let steps = 0;
     const existing = new Set(chatMsgs.map(x => String(x.id)));
-    // Ids are table-wide AUTOINCREMENT — a window may contain zero messages of
-    // THIS conversation (ids owned by others). Auto-step further back, bounded.
-    // 共同口径修正（② 方案 §3.3）：空窗判据从 `fetched.length` 改为 **fresh.length**
-    // ——窗口里全是已加载消息时 fetched 非空但 fresh 为空，旧的判据会提前 break
-    // 并把 hasMoreHistory 置回 `after > 0`（= true）⇒ 按钮留着重点的死路。
-    while (steps < 20) {
+    const pageKey = `before:${oldestLoadedId}`;
+    let hitBEngine = false;
+    if (getCrossDeviceCacheFlags().messageCacheEnabled) {
+      const bPage = await readMessagePageFromLocal('friend', convId, pageKey);
+      if (openConvId !== convId) return;
+      if (bPage && bPage.payload && Array.isArray(bPage.payload.messages) && bPage.payload.messages.length > 0) {
+        fresh = bPage.payload.messages.filter(m => !existing.has(String(m.id)));
+        hitBEngine = fresh.length > 0;
+      }
+    }
+    while (!hitBEngine && steps < 20) {
       fetched = await api.getMessages(convId, { after, limit: HISTORY_WINDOW });
       if (openConvId !== convId) return; // modal replaced mid-flight
       fresh = (fetched || []).filter(m => !existing.has(String(m.id)));
@@ -5011,6 +5137,14 @@ async function loadOlderMessages() {
     }
     if (openConvId !== convId || !modalEls) return;
     if (fresh.length) {
+      if (!hitBEngine && getCrossDeviceCacheFlags().messageCacheEnabled) {
+        const lastId = Number(fresh[fresh.length - 1].id) || 0;
+        void writeMessagePageToLocal('friend', convId, pageKey, {
+          versionTag: String(lastId),
+          watermark: lastId,
+          payload: { messages: fresh },
+        });
+      }
       chatMsgs = fresh.concat(chatMsgs);
       oldestLoadedId = Number(chatMsgs[0].id) || oldestLoadedId;
       prependMessages(fresh);

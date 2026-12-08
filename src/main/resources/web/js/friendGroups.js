@@ -37,7 +37,7 @@ import { bindImeGuard, isImeComposing } from './imeGuard.js';
 // 唯一入口 = avatarRender.js（本模块只消费，不复制池/判定）。
 import { avatarNodeFor, attachAvatarFallback } from './avatarRender.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
-import { createPlusIcon } from './components/createFab.js';
+import { createUiButton, createUiCloseButton, createUiPanel } from './uiKit.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 
 // ── 九项裁定常量（唯一落点）────────────────────────────────
@@ -400,12 +400,10 @@ function lucideStub(name) {
  */
 export function openCreateGroupDialog() {
   if (!getNeblinkState().loggedIn) return;
+  const isMobile = document.body.classList.contains('mobile-layer');
   const selected = new Set();
   const overlay = el('div', 'cfg-modal-overlay');
   overlay.id = 'fm-group-create-overlay';
-  const modal = el('div', 'cfg-modal fm-modal fm-pick-modal');
-  modal.setAttribute('role', 'dialog');
-  modal.setAttribute('aria-label', t('contacts.createGroupTitle'));
 
   let backHandle = null;
   const close = () => {
@@ -414,35 +412,12 @@ export function openCreateGroupDialog() {
   };
   backHandle = registerOverlayBack('create-group', close, overlay);
 
-  // ── ① 顶栏（手机层走共享工厂 buildPanelPageHeader：零高悬浮带 + 48 圆钮 + 居中胶囊；
-  // 桌面保留原 .fm-pick-header 模态顶栏，零改动）
-  if (document.body.classList.contains('mobile-layer')) {
-    modal.appendChild(buildPanelPageHeader({ label: t('contacts.createGroupTitle'), onBack: close }));
-  } else {
-    const header = el('div', 'fm-modal-header fm-pick-header');
-    const backBtn = el('button', 'g2-fab nf-glass fm-pick-back');
-    backBtn.type = 'button';
-    backBtn.appendChild(lucideStub('chevron-left'));
-    backBtn.title = t('contacts.back');
-    backBtn.setAttribute('aria-label', t('contacts.back'));
-    backBtn.addEventListener('click', close);
-    header.appendChild(backBtn);
-    const title = el('div', 'fm-modal-title');
-    title.appendChild(el('span', 'fm-modal-name', t('contacts.createGroupTitle')));
-    header.appendChild(title);
-    header.appendChild(el('div', 'fm-pick-actions'));
-    modal.appendChild(header);
-  }
-
-  // 主体（② 输入区 + ③ 列表区同处一个滚动容器 —— 单一滚动条；主操作改为卡片右下悬浮加号）
-  const bodyBox = el('div', 'fm-pick-body');
-
-  // ── ② 输入区（群名**必填** —— 契约 GroupCreateBody.title 无缺省；O④ 同族最小面；
-  // imeGuard 接入 = 新增输入面纪律）
+  // ── ② 输入区（群名必填 · imeGuard 接入）
   const nameSec = el('div', 'fm-gs-section');
-  nameSec.appendChild(el('div', 'fm-gs-title', t('contacts.createGroupName')));
-  const nameRow = el('div', 'fm-gs-rename');
+  const nameLabel = el('label', 'fm-gs-title', t('contacts.createGroupName'));
   const nameInput = document.createElement('input');
+  nameInput.id = 'fm-group-create-name';
+  nameLabel.htmlFor = nameInput.id;
   nameInput.className = 'cfg-input fm-gs-rename-input';
   nameInput.type = 'text';
   nameInput.maxLength = GROUP_TITLE_MAX;
@@ -450,9 +425,9 @@ export function openCreateGroupDialog() {
   nameInput.autocomplete = 'off';
   bindImeGuard(nameInput);
   nameInput.addEventListener('keydown', (e) => { if (isImeComposing(e, nameInput)) e.stopPropagation(); });
+  const nameRow = el('div', 'fm-gs-rename');
   nameRow.appendChild(nameInput);
-  nameSec.appendChild(nameRow);
-  bodyBox.appendChild(nameSec);
+  nameSec.append(nameLabel, nameRow);
 
   // ── ③ 列表区（章节标签 + 已选人数徽标 + 好友多选名册；空态给可操作引导）
   const pickSec = el('div', 'fm-gs-section');
@@ -463,29 +438,43 @@ export function openCreateGroupDialog() {
   pickSec.appendChild(pickHead);
   const picker = buildFriendPicker({ selected, emptyKey: 'contacts.createGroupEmpty' });
   pickSec.appendChild(picker);
-  bodyBox.appendChild(pickSec);
-  modal.appendChild(bodyBox);
 
-  // ── ④ 主操作 = 右下悬浮圆形加号（原底部「创建」文本键整件退役）
-  // 作者令 2026-11-06 08:48：「创建按钮变成右下角的悬浮加号……这个按钮的样式也是
-  // 用我们统一的悬浮按钮样式，就是毛玻璃效果的圆形按钮」。
-  // 类面与返回钮同一族：`.g2-fab`（悬浮圆钮基准 + 四态 + 焦点环单源）+ `.nf-glass`
-  // （毛玻璃唯一工具类）+ `.fm-pick-fab`（本面落位：与 Canvas 右下悬浮圆钮同档的
-  // 尺寸/离边距/命中盒，见 friends.css 同名块）。**不许自造第二种圆钮**。
-  const fab = el('button', 'stand-fab g2-fab nf-glass fm-pick-fab');
-  fab.type = 'button';
-  fab.appendChild(createPlusIcon());
-  fab.title = t('contacts.createGroupSubmit');
-  fab.setAttribute('aria-label', t('contacts.createGroupSubmit'));
+  // ── ④ 主操作 = 统一面板右下蓝宝石蓝圆角确认按钮（纯图标 · createUiButton primary）
+  const fab = createUiButton({
+    variant: 'primary',
+    icon: 'check',
+    iconOnly: true,
+    ariaLabel: t('contacts.createGroupSubmit'),
+    title: t('contacts.createGroupSubmit'),
+    className: 'ui-fab-primary fm-pick-fab',
+    disabled: true,
+  });
 
-  /** 使能闸 + 已选徽标的**单点刷新**：任何影响闸态的输入（名册点选）都只经本函数
-   *  ⇒ 禁用语义只有一处判定。
-   *  使能判据（作者令 2026-11-06 08:48 逐字）：「一开始没有勾选其他联系人时，应该
-   *  处于不可点击状态」⇒ **未选人 = disabled**，勾选 ≥1 即恢复可点。
-   *  群名的必填闸仍归服务端契约（GroupCreateBody.title 无缺省），客户端不再用它
-   *  把加号压灰（否则「勾了人却点不动」）；未填名时点击 → 就地提示 + 聚焦输入框，
-   *  见下方 click handler 第一段。禁用视觉 = `.g2-fab:disabled`（glass.css 圆钮档
-   *  opacity .35 + not-allowed），仍是同一份毛玻璃材质，不另造禁用色。 */
+  const { panel: modal, header, titleEl, body: bodyBox } = createUiPanel({
+    title: t('contacts.createGroupTitle'),
+    ariaLabel: t('contacts.createGroupTitle'),
+    isMobile,
+    className: 'fm-pick-modal',
+    bodyNodes: [nameSec, pickSec],
+    actions: [fab],
+  });
+  bodyBox.classList.add('fm-pick-body');
+
+  // ── ① 顶栏（手机层走共享 buildPanelPageHeader；桌面端同步顶部胶囊设计：左上圆形毛玻璃 × + 居中玻璃胶囊标题）
+  if (isMobile) {
+    header.replaceWith(buildPanelPageHeader({ label: t('contacts.createGroupTitle'), onBack: close }));
+  } else {
+    header.classList.add('fm-pick-header');
+    titleEl.classList.add('nf-glass');
+    const closeBtn = createUiCloseButton({
+      ariaLabel: t('contacts.close') || '关闭',
+      title: t('contacts.close') || '关闭',
+      className: 'fm-pick-close',
+      onClick: close,
+    });
+    header.prepend(closeBtn);
+  }
+
   function refreshSubmit() {
     const n = selected.size;
     fab.disabled = n === 0;
@@ -494,52 +483,42 @@ export function openCreateGroupDialog() {
   }
 
   fab.addEventListener('click', async () => {
-    if (fab.disabled) return;   // 禁用态双保险（原生 disabled 已不派发 click）
-    // 群名必填（契约 GroupCreateBody.title 无缺省；空串 ⇒ 422 invalid_title）。
-    // 使能闸不再包含它 ⇒ 本分支**可达**：就地提示 + 焦点落到输入框（不是静默）。
+    if (fab.disabled) return;
     const groupName = nameInput.value.trim();
     if (!groupName) {
       toastGlobal(t('contacts.createGroupNameRequired'), 'error');
       nameInput.focus();
       return;
     }
-    // 成员上限 50（含本机）UX 预检；权威闸在服务端。
     if (selected.size + 1 > GROUP_MEMBER_CAP) {
       toastGlobal(t('contacts.createGroupCap'), 'error');
       return;
     }
     fab.disabled = true;
     try {
-      // ① 建群（契约：`{title}` 单字段 —— 不带 memberIds）
       const conv = await api.createGroup(groupName);
-      // ② 选中成员逐个发邀请（契约的成员入口只有 invite+accept）
       let failed = 0;
       for (const uid of [...selected]) {
         try { await api.inviteToGroup(conv && conv.conversationId, uid); } catch { failed++; }
       }
-      overlay.remove();
+      close();
       window.dispatchEvent(new CustomEvent('fm-groups-changed', {
         detail: { openConversationId: conv && conv.conversationId },
       }));
       if (failed > 0) toastGlobal(t('messages.groupInviteFailed', { n: failed }), 'error');
       else toastGlobal(t('messages.groupCreated'));
     } catch (err) {
-      // 失败 ⇒ 回闸态（按当前选择集重新判定，禁写死 `false`：写死会让「未选人」
-      // 这一态重新变绿，正是本批要消灭的禁用语义漂移）。
       refreshSubmit();
       groupErrToast(err);
     }
   });
-  modal.appendChild(fab);   // 绝对定位在卡片右下（friends.css `.fm-pick-fab`）
 
-  // 闸态刷新接入点：名册点选（选择集由本闭包持有；行点击先于容器冒泡到达 ⇒ 读到的是
-  // 翻转后的 size）。群名输入不再是闸态输入（见 refreshSubmit 注释），故不再挂它。
   picker.addEventListener('click', refreshSubmit);
 
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
-  refreshSubmit(); // 初值：未选人 ⇒ 加号灰（面板打开即正确态，禁「先绿后灰」）
+  refreshSubmit();
   createIconsIn(modal);
 }
 

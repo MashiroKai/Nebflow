@@ -542,18 +542,18 @@ const LAYER_HTML = `
     </button>
     <div class="fm-archive-panel" role="region" aria-label="${esc(t('flowmap.archive.title'))}" data-testid="archive-panel" hidden>
       <div class="fm-panel-head">
+        <button class="fm-panel-close ui-close-btn nf-glass" type="button" title="${esc(t('flowmap.archive.close'))}" aria-label="${esc(t('flowmap.archive.close'))}">${CLOSE_SVG}</button>
         <span class="fm-panel-title" title="${esc(t('flowmap.archive.ttlTitle'))}">${esc(t('flowmap.archive.title'))}</span>
         <span class="fm-panel-count" data-cv-hint="foot"></span>
-        <button class="fm-panel-close ds-close-btn" type="button" aria-label="${esc(t('flowmap.archive.close'))}">${CLOSE_SVG}</button>
       </div>
       <div class="fm-panel-body"></div>
       <div class="fm-panel-guide" data-cv-hint="foot">${esc(t('flowmap.archive.readGuide'))}</div>
     </div>
     <div class="fm-detail" role="region" aria-label="${esc(t('flowmap.archive.detailLabel'))}" data-testid="detail-panel" hidden>
       <div class="fm-detail-head">
+        <button class="fm-detail-close ui-close-btn nf-glass" type="button" title="${esc(t('flowmap.archive.detailClose'))}" aria-label="${esc(t('flowmap.archive.detailClose'))}">${CLOSE_SVG}</button>
         <span class="fm-detail-st"></span>
         <span class="fm-detail-title"></span>
-        <button class="fm-detail-close ds-close-btn" type="button" aria-label="${esc(t('flowmap.archive.detailClose'))}">${CLOSE_SVG}</button>
       </div>
       <div class="fm-detail-body"></div>
     </div>

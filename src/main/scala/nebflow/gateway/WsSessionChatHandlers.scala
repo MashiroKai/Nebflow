@@ -1966,6 +1966,44 @@ private[gateway] object WsSessionChatHandlers:
       "pageFingerprint" -> fingerprint
     )
 
+  /** P2 增量/未变帧协商：指纹全等返回 unchanged；若仅尾端追加 delta 条且前缀末条时间戳一致，仅返回新增 delta 条。 */
+  private def negotiateHistoryFrame(
+    sessionId: String,
+    total: Int,
+    offset: Int,
+    hasMore: Boolean,
+    fingerprint: Json,
+    fullFrame: Json,
+    limit: Int,
+    knownFingerprint: Option[Json]
+  ): Json =
+    knownFingerprint match
+      case None => fullFrame
+      case Some(kfp) if kfp == fingerprint =>
+        unchangedHistoryFrame(sessionId, total, offset, hasMore, fingerprint)
+      case Some(kfp) =>
+        val kc = kfp.hcursor
+        val knownTotal = kc.downField("total").as[Int].getOrElse(-1)
+        val knownLastAt = kc.downField("lastAt").as[Long].getOrElse(-1L)
+        val delta = total - knownTotal
+        val msgsOpt = fullFrame.hcursor.downField("messages").as[List[Json]].toOption
+        msgsOpt match
+          case Some(msgs) if knownTotal > 0 && delta > 0 && delta < limit && msgs.size > delta && (offset + msgs.size == total) =>
+            val prevTailTs = msgs.dropRight(delta).lastOption.flatMap(_.hcursor.downField("timestamp").as[Long].toOption).getOrElse(0L)
+            if prevTailTs == knownLastAt then
+              Json.obj(
+                "type" -> "historyPage".asJson,
+                "sessionId" -> sessionId.asJson,
+                "appendDelta" -> true.asJson,
+                "messages" -> msgs.takeRight(delta).asJson,
+                "total" -> total.asJson,
+                "offset" -> (total - delta).asJson,
+                "hasMore" -> hasMore.asJson,
+                "pageFingerprint" -> fingerprint
+              )
+            else fullFrame
+          case _ => fullFrame
+
   private[gateway] def fetchHistoryPageFrame(
     store: SessionStore,
     sessionId: String,
@@ -1985,10 +2023,16 @@ private[gateway] object WsSessionChatHandlers:
           else None
         cachedOpt match
           case Some(cached) =>
-            val outFrame =
-              if knownFingerprint.contains(cached.fingerprint) then
-                unchangedHistoryFrame(sessionId, cached.total, cached.offset, cached.hasMore, cached.fingerprint)
-              else cached.frameJson
+            val outFrame = negotiateHistoryFrame(
+              sessionId,
+              cached.total,
+              cached.offset,
+              cached.hasMore,
+              cached.fingerprint,
+              cached.frameJson,
+              limit,
+              knownFingerprint
+            )
             IO.pure(outFrame)
           case None =>
             store
@@ -2024,9 +2068,16 @@ private[gateway] object WsSessionChatHandlers:
                           frameJson
                         )
                       )
-                    if knownFingerprint.contains(fp) then
-                      unchangedHistoryFrame(sessionId, total, finalOffset, finalHasMore, fp)
-                    else frameJson
+                    negotiateHistoryFrame(
+                      sessionId,
+                      total,
+                      finalOffset,
+                      finalHasMore,
+                      fp,
+                      frameJson,
+                      limit,
+                      knownFingerprint
+                    )
                   }
                 case Left(_) =>
                   // Send empty historyPage so the frontend doesn't get stuck
@@ -2051,15 +2102,19 @@ private[gateway] object WsSessionChatHandlers:
           case Right((msgs, total, offset, _)) =>
             val (msgsJson, keptMsgs, finalOffset) = compactHistoryMessagesForWs(msgs, offset)
             val finalHasMore = finalOffset > 0
-            io.circe.Json.obj(
-              "type" -> "historyPage".asJson,
-              "sessionId" -> sessionId.asJson,
-              "messages" -> msgsJson.asJson,
-              "total" -> total.asJson,
-              "offset" -> finalOffset.asJson,
-              "hasMore" -> finalHasMore.asJson,
-              "pageFingerprint" -> HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
-            )
+            val fp = HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
+            if knownFingerprint.contains(fp) then
+              unchangedHistoryFrame(sessionId, total, finalOffset, finalHasMore, fp)
+            else
+              io.circe.Json.obj(
+                "type" -> "historyPage".asJson,
+                "sessionId" -> sessionId.asJson,
+                "messages" -> msgsJson.asJson,
+                "total" -> total.asJson,
+                "offset" -> finalOffset.asJson,
+                "hasMore" -> finalHasMore.asJson,
+                "pageFingerprint" -> fp
+              )
           case Left(_) =>
             io.circe.Json.obj(
               "type" -> "historyPage".asJson,
@@ -2096,7 +2151,10 @@ private[gateway] object WsSessionChatHandlers:
         beforeIndex,
         effectiveMaxBytes,
         knownFingerprint
-      ).flatMap(wsSend)
+      ).flatMap { frame =>
+        NfFileRoutes.recordWsHistoryBytes(frame.noSpaces.getBytes("UTF-8").length.toLong)
+        wsSend(frame)
+      }
         // 刷新存活 (2026-09-03): after the initial history page of a
         // session (re)subscribe — browser refresh, WS reconnect
         // (frontend onReconnect re-fetches history) or session switch —

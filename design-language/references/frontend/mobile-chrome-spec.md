@@ -153,6 +153,7 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 8 | 设置首页 (`settings`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`settings`) | 去除实底条覆写，统一为零高悬浮带 + 正文 `padding-top` 让位 |
 | 9 | 设置·STT 高级 (`settings-stt`) | `panelHeader` 共享族 | `js/mobile/navController.js` / `settingsSub.js` (`settings-stt`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
 | 10 | 设置·旧工具结果清理 (`settings-ttl`) | `panelHeader` 共享族 | `js/mobile/navController.js` / `settingsSub.js` (`settings-ttl`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
+| 10a | 设置·消息展示 (`settings-message-display`) | `panelHeader` 共享族 | `js/mobile/navController.js` / `settingsSub.js` (`settings-message-display`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
 | 11 | 收藏页 (`favorites`) | `panelHeader` 共享族 | `js/canvasFavoritesPage.js` | 走 `buildPanelPageHeader` 共享工厂（右动作槽挂 `.cfp-search-btn.g2-fab` 搜索钮），焦点环仅 `:focus-visible` 触发；搜索展开体 = **页体第二行**悬浮胶囊（`.cfp-search-row` / `.nf-glass` pill，不压顶栏，生长锚点 = 右上搜索钮），见 `css/canvasFavorites.css` 顶部块 |
 | 12 | 搜索页 (`search`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`search`) | 补齐居中标题胶囊「搜索」，删正文重复大字标题（若有） |
 | 13 | 智能体资料页 (`profile`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`profile`) | 补齐居中标题胶囊「智能体资料」 |
@@ -188,8 +189,8 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 43 | 浏览器接管与围观 (`takeover`/`spectate`) | 边界登记（底部工具条归 dock-float） | `js/takeoverModal.js` / `js/viewers/browserTakeover.js` | 底部工具条不动；若独立弹窗打开则走 `mobileSheetBack` 共享返回钮 |
 | 44 | 顶部通知胶囊 (`notification-banner`) | 通知胶囊族 | `js/notificationBanner.js` | `#top-overlays > #notification-banner .notif-item` 对齐胶囊圆角 `--ds-radius-pill` 与 `.nf-glass` |
 | 45 | 登录提示 (`login-modal`) | 已退役（直跳官网） | `js/activityBar.js` | 手机端无弹窗 DOM（登记留档） |
-| 46 | Bot 资料次级页 (`bot-profile`) | `panelHeader` + `mountCornerFabs` 共享族 | `js/botMode.js` | 手机端去遮罩弹窗改为全屏次级页（`.mobile-subpage`）：左 `.mobile-back-btn.g2-fab` + 居中 `.mobile-panel-capsule.nf-glass` + 右上 `mountCornerFabs` 自动合并双钮胶囊（项目与模型 / 保存），通顶滚动无截断 |
-| 47 | Bot 编辑/新建次级页 (`bot-form`) | `panelHeader` + `mountCornerFabs` 共享族 | `js/botMode.js` | 手机端去遮罩弹窗改为全屏次级页（`.mobile-subpage`）：左 `.mobile-back-btn.g2-fab` + 居中 `.mobile-panel-capsule.nf-glass` + 右上 `mountCornerFabs` 单圆钮保存，通顶滚动无截断 |
+| 46 | Bot 资料次级页 (`bot-profile`) | `panelHeader` + `mountCornerFabs` 共享族 | `js/botMode.js` | 手机端去遮罩弹窗改为全屏次级页（`.mobile-subpage`）：左 `.mobile-back-btn.g2-fab` + 居中 `.mobile-panel-capsule.nf-glass` + 右上 `mountCornerFabs` 单圆钮保存（名称/像素与图片头像/人设/模型/项目/插件/Soul 已收拢至资料页内），通顶滚动无截断 |
+| 47 | 新建 Bot 次级页 (`bot-form`) | `panelHeader` + `mountCornerFabs` 共享族 | `js/botMode.js` | 手机端去遮罩弹窗改为全屏次级页（`.mobile-subpage`）：左 `.mobile-back-btn.g2-fab` + 居中 `.mobile-panel-capsule.nf-glass` + 右上 `mountCornerFabs` 单圆钮创建，通顶滚动无截断 |
 
 ### 3.3 顶部统一机检
 

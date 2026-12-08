@@ -158,7 +158,9 @@ html[data-theme="dark"] #perception-panel {
   content: ''; position: absolute; top: 0; left: 10%; right: 10%; height: 1px;
   background: linear-gradient(90deg, transparent 10%, var(--st-refraction) 50%, transparent 90%);
 }
+.pp-cfg-head { display: flex; align-items: center; gap: 12px; padding: 14px var(--ds-space-4) var(--ds-space-1); }
 .pp-cfg-h { display: flex; align-items: center; padding: 14px var(--ds-space-4) var(--ds-space-1); font-size: var(--st-fs-header); font-weight: 600; }
+.pp-cfg-head .pp-cfg-h { padding: 0; flex: 1; min-width: 0; }
 .pp-cfg-sub { padding: 0 var(--ds-space-4); font-size: var(--st-fs-label); color: var(--st-text-muted); }
 .pp-cfg-b { padding: var(--ds-space-block-y) var(--ds-space-4) var(--ds-space-1); }
 .pp-field { margin-bottom: var(--ds-space-stack-gap); }

@@ -803,15 +803,16 @@ function buildAskDock(gvState, root) {
   dock.setAttribute('aria-label', '分支管理问答（只问答）');
 
   const head = el('div', 'gitviz-ask-head');
+  const closeBtn = el('button', 'gitviz-corner gitviz-corner--inline ui-close-btn nf-glass');
+  closeBtn.type = 'button';
+  closeBtn.title = '关闭问答';
+  closeBtn.setAttribute('aria-label', '关闭问答');
+  closeBtn.appendChild(ICONS.close());
+  head.appendChild(closeBtn);
   head.append(el('b', null, '分支管理问答'));
   const ro = el('span', 'gitviz-ask-ro', '只问答');
   ro.title = '本 agent 没有任何 git 写能力：数据面只有只读子命令，合并/建支/push 一律交办主会话';
   head.appendChild(ro);
-  const closeBtn = el('button', 'gitviz-corner gitviz-corner--inline');
-  closeBtn.type = 'button';
-  closeBtn.setAttribute('aria-label', '关闭问答');
-  closeBtn.appendChild(ICONS.close());
-  head.appendChild(closeBtn);
 
   const col = el('div', 'gitviz-ask-col');
   col.setAttribute('aria-live', 'polite');

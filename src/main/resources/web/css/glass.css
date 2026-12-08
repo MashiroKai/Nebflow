@@ -557,7 +557,7 @@ html[data-theme="light"] {
   z-index: 1;
 }
 
-/* 对话框共享玻璃卡（modal.css 整块迁入）。 */
+/* 对话框共享实底卡（modal.css 整块迁入；desktop-solid-panels-20261208 去毛玻璃透底）。 */
 #modal-box,
 #delete-box,
 #conflict-box,
@@ -570,9 +570,9 @@ html[data-theme="light"] {
   /* 全面圆角批 2026-11-22（§2.6）：弹窗外壳档（20px，`--ds-radius-shell`）——
      这一组是外壳本体，几何归它自己，不是成员给。 */
   border-radius: var(--ds-radius-shell);
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: var(--nf-glass-input-filter);
-  backdrop-filter: var(--nf-glass-input-filter);
+  background: var(--ds-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   border: 1px solid var(--glass-border);
   box-shadow: var(--cv-shadow);
 }
@@ -707,6 +707,7 @@ html[data-theme="light"] {
 .tfl-fab-add,
 .stand-fab,
 .g2-fab,
+.ui-close-btn,
 .ui-fab,
 .ui-btn-glass,
 .ui-pill-group,
@@ -780,6 +781,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   .tfl-fab-add:hover,
   .stand-fab:hover,
   .g2-fab:hover,
+  .ui-close-btn:hover,
   body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open:hover {
     background: var(--fab-glass-bg-hover, var(--cv-hover-bg, var(--glass-control-bg-hover)));
     transform: scale(var(--cv-hover-scale, 1.05));
@@ -806,6 +808,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .tfl-fab-add:active,
 .stand-fab:active,
 .g2-fab:active,
+.ui-close-btn:active,
 body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open:active {
   transform: scale(var(--cv-active-scale, 0.96));
 }
@@ -838,7 +841,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .fm-fab:disabled,
 .tfl-fab-add:disabled,
 .stand-fab:disabled,
-.g2-fab:disabled {
+.g2-fab:disabled,
+.ui-close-btn:disabled {
   cursor: not-allowed;
   opacity: 0.35;
 }
@@ -859,7 +863,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   .fm-fab:disabled:hover,
   .tfl-fab-add:disabled:hover,
   .stand-fab:disabled:hover,
-  .g2-fab:disabled:hover {
+  .g2-fab:disabled:hover,
+  .ui-close-btn:disabled:hover {
     transform: none;
     background: var(--fab-glass-bg, var(--cv-bg, var(--glass-bg)));
   }
@@ -883,16 +888,20 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .fm-fab:focus-visible,
 .tfl-fab-add:focus-visible,
 .stand-fab:focus-visible,
-.g2-fab:focus-visible {
+.g2-fab:focus-visible,
+.ui-close-btn:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
-/* .stand-fab / .g2-fab 基准几何（唯一真源 --fab-size / --fab-icon-size） */
+/* .stand-fab / .g2-fab / .ui-close-btn 基准几何（唯一真源 --fab-size / --fab-icon-size） */
 .stand-fab,
-.g2-fab {
+.g2-fab,
+.ui-close-btn {
   width: var(--fab-size, var(--cv-size-circle, 40px));
   height: var(--fab-size, var(--cv-size-circle, 40px));
+  min-width: var(--fab-size, var(--cv-size-circle, 40px));
+  min-height: var(--fab-size, var(--cv-size-circle, 40px));
   padding: 0;
   border-radius: var(--fab-glass-radius, var(--ds-radius-pill));
   /* 悬浮圆钮统一标准（2026-12-07 作者令：以 Canvas 底部悬浮按钮为唯一标准） */
@@ -909,9 +918,13 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
     background-color 0.18s ease;
 }
 .stand-fab svg,
-.g2-fab svg {
+.g2-fab svg,
+.ui-close-btn svg {
   width: var(--fab-icon-size, var(--cv-icon, 18px));
   height: var(--fab-icon-size, var(--cv-icon, 18px));
+  stroke-width: 2;
+  display: block;
+  pointer-events: none;
 }
 .stand-fab--br { position: absolute; right: var(--fab-corner-right, 14px); bottom: var(--fab-corner-bottom, 24px); left: auto; top: auto; }
 .stand-fab--bl { position: absolute; left: var(--fab-corner-left, 16px); bottom: var(--fab-corner-bottom, 24px); right: auto; top: auto; }
@@ -1271,6 +1284,7 @@ body.mobile-layer .g2-fab:active {
   }
   .stand-fab,
   .g2-fab,
+  .ui-close-btn,
   .g2-pill {
     transition-duration: 0.01s;
   }
@@ -1348,6 +1362,7 @@ body.mobile-layer #g2-edge-fade {
   .scroll-new-pill,
   .stand-fab,
   .g2-fab,
+  .ui-close-btn,
   .cfp-search-bar.g2-fab,
   .g2-pill:not(.g2-pill-primary),
   /* 会话页头同构批（件二+件三，2026-11-02）：身份头本体已是零背景零描边
@@ -1510,3 +1525,56 @@ html.no-backdrop #sidebar::before {
   backdrop-filter: var(--nf-glass-input-filter);
 }
 /* 渐隐带降级档：见上一条 @supports 块同注（收编到 .ds-edge-fade 单源）。 */
+
+/* ── 桌面端面板主体实底不透明（desktop-solid-panels-20261208）───────────────
+   电脑端（body:not(.mobile-layer)）所有弹窗、浮层、抽屉、覆盖内容面板主体容器
+   禁用半透明毛玻璃透底，统一使用不透明实底色 var(--ds-surface)（亮 #ffffff /
+   暗 #1c1f27），确保底层图文零透出、阅读绝对清晰。
+   顶部悬浮圆钮（40×40 .ui-close-btn / .g2-fab）、居中标题胶囊、工具胶囊等
+   小悬浮控件仍保持既有毛玻璃规范。 */
+body:not(.mobile-layer) :is(
+  .ui-panel,
+  #modal-box,
+  #delete-box,
+  #conflict-box,
+  #memory-modal,
+  #rules-modal,
+  #settings-modal,
+  #search-modal,
+  .model-panel,
+  .wsp-panel,
+  .cfg-modal,
+  #secrets-modal,
+  #social-modal,
+  .mig-modal,
+  #fleet-update-card,
+  .flow-agent-modal,
+  .bgt-modal,
+  .flow-viewer,
+  #perception-panel,
+  .pp-cfg,
+  #reminder-panel,
+  #todo-page,
+  .tfl-card[data-state="open"],
+  .task-card,
+  .tw-panel,
+  #usage-dashboard,
+  #daemon-panel,
+  #daemon-config-overlay,
+  .delegate-archive-drawer,
+  .fm-archive-panel,
+  .fm-detail,
+  .ask-dock,
+  .note-body,
+  .gitviz-ask-dock,
+  .gitviz-sheet,
+  .document-term-card,
+  .deck-card,
+  .plugins-card,
+  .mobile-card-pop,
+  #voice-mode-overlay
+) {
+  background: var(--ds-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}

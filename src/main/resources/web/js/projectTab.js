@@ -2,7 +2,8 @@ import { mountProjectWorkspaces } from './projectWorkspaces.js';
 import { mountBranchMerge } from './branchMerge.js';
 import { panelWorkspaceSectionsHidden, gitvizSealed } from './featureFlags.js';
 import { openDropdownMenu } from './dropdownMenu.js';
-import { mobileSheetBack } from './mobile/popSheet.js';
+import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
+import { nfIconHtml } from './iconButtons.js';
 import { createPlusIcon } from './components/createFab.js';
 // projectTab.js — Project 标签页（#27 方向调整：项目入口以标签页呈现，参考 team 面板设计）。
 // 点击侧边栏 Project 按钮 → 打开 `projects` Canvas 标签页；一行/卡片一个 project，
@@ -209,7 +210,10 @@ function openProjectsCreateDialog(trigger) {
   overlay.innerHTML =
     '<div class="wsp-panel proj-create-panel ds-layer" role="dialog" aria-modal="true"' +
       ` aria-label="${esc(t('project.createTitle'))}">` +
-      `<div class="wsp-title">${esc(t('project.createTitle'))}</div>` +
+      '<div class="wsp-header">' +
+        (isMobileLayer() ? '' : `<button type="button" class="ui-close-btn nf-glass wsp-close" data-proj-create-close aria-label="${esc(t('modal.cancel'))}" title="${esc(t('modal.cancel'))}">${nfIconHtml('delete', 12)}</button>`) +
+        `<div class="wsp-title">${esc(t('project.createTitle'))}</div>` +
+      '</div>' +
       `<label class="proj-create-label" for="${PROJECT_CREATE_DESC_ID}">${esc(t('project.createDescLabel'))}</label>` +
       // 🔴 placeholder = C1 逐字（含作者 2026-09-20 08:04 令原句）
       `<textarea id="${PROJECT_CREATE_DESC_ID}" class="modal-input proj-create-desc" rows="5"` +
@@ -637,6 +641,7 @@ function openProjectsCreateDialog(trigger) {
   // ⑤ 中文输入收归（作者裁定 2026-09-12）：描述框是多行文本 ⇒ 必须绑组字登记。
   bindImeGuard(descEl);
   cancelEl.addEventListener('click', () => closeProjectsCreateDialog(true));
+  overlay.querySelector('[data-proj-create-close]')?.addEventListener('click', () => closeProjectsCreateDialog(true));
   submitEl.addEventListener('click', submit);
   pickEl.addEventListener('click', openPathPicker);
   // 点遮罩空白 = 取消（沿 `workspacePicker.js:119` 既有范式）。

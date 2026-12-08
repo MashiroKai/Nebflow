@@ -237,8 +237,8 @@ function lucideIcon(name) {
 const SEARCH_SHELL = `
     <div id="search-modal" class="ds-layer">
       <div class="search-modal-header">
+        <button id="search-modal-close" class="ui-close-btn nf-glass" type="button" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
         <span id="search-modal-title">Search</span>
-        <button id="search-modal-close" class="panel-btn" title="Close"><i data-lucide="x"></i></button>
       </div>
       <div class="search-controls">
         <input id="search-keyword" type="text" placeholder="Keyword…" autocomplete="off"

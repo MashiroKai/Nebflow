@@ -53,8 +53,8 @@ const POPUP_CSS = `<style id="flow-agent-popup-css">
   height: calc(100% - 48px);
   max-width: 100%; max-height: 100%;
   display: flex; flex-direction: column;
-  background: var(--glass-bg);
-  /* Panel keeps its own glass blur; only the overlay is forbidden from dimming. */
+  background: var(--ds-surface);
+  /* 电脑端实底不透明（desktop-solid-panels-20261208）：零透底，保证正文绝对清晰。 */
   border: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-shell);
   overflow: hidden;
@@ -524,10 +524,10 @@ export function openStepPopup(stepId, nodeLabel, agentName, flowName, nodeSessio
   popupOverlay.innerHTML = `
     <div class="flow-agent-modal">
       <div class="flow-agent-header">
+        ${isMobileLayer() ? '' : `<button type="button" class="flow-agent-close ui-close-btn nf-glass" id="flow-agent-close" aria-label="${esc(t('modal.close'))}" title="${esc(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
         <span class="flow-agent-name">${esc(agentDisplayName(agentName || entry.meta.agentName || ''))}</span>
         <span class="flow-agent-subtitle">${esc(flowName || '')}</span>
         <span class="flow-agent-model" id="flow-agent-model"></span>
-        ${isMobileLayer() ? '' : `<div class="flow-agent-close ds-close-btn" id="flow-agent-close">${nfIconHtml('delete', 12)}</div>`}
       </div>
       <div class="flow-agent-footer" id="flow-agent-footer">
         <span class="fa-status-dot"></span>

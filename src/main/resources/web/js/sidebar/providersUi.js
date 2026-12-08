@@ -632,7 +632,7 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
   overlay.className = 'cfg-modal-overlay';
   overlay.innerHTML = `
     <div class="cfg-modal">
-      <div class="cfg-modal-title">${escapeHtml(title)}</div>
+      <div class="cfg-modal-title">${isMobileLayer() ? '' : `<button type="button" class="ui-close-btn nf-glass cfg-modal-close" id="cfg-modal-close" aria-label="${t('modal.cancel')}" title="${t('modal.cancel')}">${nfIconHtml('delete', 12)}</button>`}<span>${escapeHtml(title)}</span></div>
       <div class="cfg-modal-body">
         ${fields.map(renderField).join('')}
       </div>
@@ -775,6 +775,7 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
     if (typeof onCancel === 'function') onCancel();
   };
   document.getElementById('cfg-modal-cancel').addEventListener('click', close);
+  document.getElementById('cfg-modal-close')?.addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
   const saveButton = /** @type {HTMLButtonElement} */ (document.getElementById('cfg-modal-save'));
   if (isMobileLayer()) {

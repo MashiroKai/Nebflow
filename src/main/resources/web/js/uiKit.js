@@ -15,6 +15,7 @@ export {
  *   label?: string,
  *   variant?: 'primary'|'secondary'|'glass'|'danger'|'icon'|'pill',
  *   icon?: string,
+ *   iconOnly?: boolean,
  *   ariaLabel?: string,
  *   title?: string,
  *   className?: string,
@@ -110,6 +111,40 @@ export function createUiPillGroup(items = [], opts = {}) {
 }
 
 /**
+ * 构建桌面端窗口左上角统一关闭按钮（1:1 对齐 Canvas #canvas-head-close 圆形毛玻璃 ×）。
+ * @param {{
+ *   id?: string,
+ *   ariaLabel?: string,
+ *   title?: string,
+ *   className?: string,
+ *   disabled?: boolean,
+ *   onClick?: (e: MouseEvent, btn: HTMLButtonElement) => void,
+ * }} [opts]
+ * @returns {HTMLButtonElement}
+ */
+export function createUiCloseButton(opts = {}) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = ['ui-close-btn', 'nf-glass', opts.className || ''].filter(Boolean).join(' ');
+  if (opts.id) btn.id = opts.id;
+
+  const ic = document.createElement('i');
+  ic.setAttribute('data-lucide', 'x');
+  ic.setAttribute('aria-hidden', 'true');
+  btn.appendChild(ic);
+
+  const label = opts.ariaLabel || opts.title || '关闭';
+  btn.setAttribute('aria-label', label);
+  btn.title = opts.title || label;
+  if (opts.disabled) btn.disabled = true;
+  if (typeof opts.onClick === 'function') {
+    btn.addEventListener('click', (e) => opts.onClick(e, btn));
+  }
+  createIconsIn(btn);
+  return btn;
+}
+
+/**
  * 构建桌面端与手机端统一结构面板（顶栏 + 可滚正文区 + 悬浮操作底栏）。
  * @param {{
  *   title?: string,
@@ -140,21 +175,17 @@ export function createUiPanel(opts = {}) {
 
   const header = document.createElement('div');
   header.className = 'ui-panel-header';
+  if (typeof opts.onClose === 'function' && !isMobile) {
+    header.appendChild(createUiCloseButton({
+      ariaLabel: '关闭',
+      title: '关闭',
+      onClick: opts.onClose,
+    }));
+  }
   const titleEl = document.createElement('h3');
   titleEl.className = 'ui-panel-title';
   titleEl.textContent = opts.title || '';
   header.appendChild(titleEl);
-
-  if (typeof opts.onClose === 'function' && !isMobile) {
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'ds-close-btn';
-    closeBtn.setAttribute('aria-label', '关闭');
-    closeBtn.title = '关闭';
-    closeBtn.textContent = '×';
-    closeBtn.addEventListener('click', opts.onClose);
-    header.appendChild(closeBtn);
-  }
 
   const body = document.createElement('div');
   body.className = 'ui-panel-body';

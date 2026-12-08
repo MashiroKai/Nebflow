@@ -274,9 +274,9 @@ function ensureProfileFace() {
     <div class="cfg-modal settings-profile-modal" role="dialog" aria-modal="true"
       aria-label="${escapeHtml(t('settings.profileSelf'))}">
       <div class="cfg-modal-title">
+        ${isMobileLayer() ? '' : `<button class="settings-profile-close ui-close-btn nf-glass" id="settings-profile-close" type="button"
+          title="${escapeHtml(t('settings.profileClose'))}" aria-label="${escapeHtml(t('settings.profileClose'))}">${nfIconHtml('delete', 12)}</button>`}
         <span>${escapeHtml(t('settings.profileSelf'))}</span>
-        ${isMobileLayer() ? '' : `<button class="settings-profile-close ds-close-btn" id="settings-profile-close" type="button"
-          aria-label="${escapeHtml(t('settings.profileClose'))}">${nfIconHtml('delete', 12)}</button>`}
       </div>
       <div class="sp-hero">
         <span class="sp-avatar-frame">

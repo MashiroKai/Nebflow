@@ -109,6 +109,11 @@ body.mobile-layer .fm-conv-row.conv-swipe-item > .conv-swipe-content {
   min-width: 72px;
 }
 
+.conv-swipe-btn-restore {
+  background: rgb(var(--accent-agent-light));
+  min-width: 72px;
+}
+
 .conv-swipe-btn-delete {
   background: var(--color-danger);
   min-width: 68px;
@@ -133,6 +138,10 @@ html[data-theme="dark"] .conv-swipe-btn-hide {
   background: color-mix(in srgb, var(--color-text-muted) 42%, var(--color-surface));
 }
 
+html[data-theme="dark"] .conv-swipe-btn-restore {
+  background: rgb(var(--sapphire) / 0.85);
+}
+
 html[data-theme="dark"] .conv-swipe-btn-delete {
   background: color-mix(in srgb, var(--color-danger) 72%, var(--color-bg));
 }
@@ -152,6 +161,10 @@ html[data-theme="dark"] .conv-swipe-btn-confirm-del {
 
   html:not([data-theme="light"]):not([data-theme="dark"]) .conv-swipe-btn-hide {
     background: color-mix(in srgb, var(--color-text-muted) 42%, var(--color-surface));
+  }
+
+  html:not([data-theme="light"]):not([data-theme="dark"]) .conv-swipe-btn-restore {
+    background: rgb(var(--sapphire) / 0.85);
   }
 
   html:not([data-theme="light"]):not([data-theme="dark"]) .conv-swipe-btn-delete {

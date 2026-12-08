@@ -1662,12 +1662,12 @@ function buildPanel() {
   overlay.innerHTML = `
     <div class="model-panel ds-layer" tabindex="-1" role="dialog" aria-label="${esc(t('model.title'))}">
       <div class="mp-header">
+        <button type="button" class="mp-close ui-close-btn nf-glass" title="${esc(t('modal.close'))}" aria-label="${esc(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>
         <span class="mp-title">${esc(t('model.title'))}</span>
         <div class="mp-modes" role="group" aria-label="${esc(t('model.title'))}">
           <button type="button" class="mp-mode-btn${panelMode === 'unified' ? ' on' : ''}" data-mode="unified" aria-pressed="${panelMode === 'unified' ? 'true' : 'false'}">${esc(t('model.modeUnified'))}</button>
           <button type="button" class="mp-mode-btn${panelMode === 'separate' ? ' on' : ''}" data-mode="separate" aria-pressed="${panelMode === 'separate' ? 'true' : 'false'}">${esc(t('model.modeSeparate'))}</button>
         </div>
-        <button type="button" class="mp-close panel-btn" title="×">${nfIconHtml('delete', 12)}</button>
       </div>
       <div class="mp-banner" style="display:none"></div>
       <div class="mp-body">

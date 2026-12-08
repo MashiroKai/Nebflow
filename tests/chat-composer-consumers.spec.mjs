@@ -774,7 +774,7 @@ const mainAreaState = (page) => page.evaluate(() => {
     searchDisplay: getComputedStyle(document.getElementById('search-btn')).display,
     face: avatar.dataset.face || 'user',
     avatarTitle: avatar.title,
-    agentFaceDisplay: getComputedStyle(avatar.querySelector('.activity-avatar-agent') || avatar).display,
+    hasAgentFace: !!avatar.querySelector('.activity-avatar-agent'),
     chatVisibility: getComputedStyle(document.getElementById('chat')).visibility,
     chatInert: document.getElementById('chat').inert,
     inputAreaInert: document.getElementById('input-area').inert,
@@ -805,10 +805,9 @@ async function conversationInMainArea(browser, kind) {
       expect(open.sessionNameDisplay).toBe('none');
       expect(open.bypassDisplay).toBe('none');
       expect(open.searchDisplay).not.toBe('none');
-      // The activity-bar avatar flipped to the Agent face; the Agent view is hidden and inert, not destroyed.
-      expect(open.face).toBe('agent');
-      expect(open.avatarTitle).toBe('返回智能体对话');
-      expect(open.agentFaceDisplay).not.toBe('none');
+      // The activity-bar avatar stays static (no flip to Agent face); the Agent view is hidden and inert, not destroyed.
+      expect(open.face).toBe('user');
+      expect(open.hasAgentFace).toBe(false);
       expect(open.chatVisibility).toBe('hidden');
       expect(open.chatInert).toBe(true);
       expect(open.inputAreaInert).toBe(true);
@@ -819,26 +818,14 @@ async function conversationInMainArea(browser, kind) {
       await page.keyboard.press('Escape');
       await expect(page.locator('#search-overlay.on')).toHaveCount(0);
 
-      // Clicking the flipped avatar returns to the Agent and puts everything back.
-      await page.locator('#activity-avatar').click();
+      // Escape from the composer returns to the Agent and puts everything back.
+      await page.locator('#fm-chat-overlay .fm-input').focus();
+      await page.keyboard.press('Escape');
       await expect(page.locator('#fm-chat-overlay')).toHaveCount(0);
       const back = await mainAreaState(page);
       expect(back).toMatchObject({ overlayParent: null, face: 'user', chatVisibility: 'visible', chatInert: false, inputAreaInert: false, headParts: 0 });
       expect(back.sessionNameDisplay).not.toBe('none');
       expect(back.bypassDisplay).not.toBe('none');
-
-      // The keyboard works the same way: Enter on the focused avatar.
-      await target.open(page);
-      await expect(page.locator('#fm-chat-overlay .fm-input')).toBeVisible();
-      await page.locator('#activity-avatar').focus();
-      await page.keyboard.press('Enter');
-      await expect(page.locator('#fm-chat-overlay')).toHaveCount(0);
-      expect((await mainAreaState(page)).face).toBe('user');
-      // And so does Escape from the composer.
-      await target.open(page);
-      await page.locator('#fm-chat-overlay .fm-input').focus();
-      await page.keyboard.press('Escape');
-      await expect(page.locator('#fm-chat-overlay')).toHaveCount(0);
 
       if (kind === 'group') {
         // The group's settings open from the name in the header, inside the window, below the header.
@@ -990,7 +977,8 @@ test('FCC-SCN-008 conversation: the conversation and the Agent never show a retu
     await expect.poll(() => page.evaluate(() => { const f = document.querySelector('#fm-chat-overlay .fm-flow'); return f.scrollHeight - f.scrollTop - f.clientHeight; })).toBeLessThan(60);
 
     // Back on the Agent: its own entry again, and nothing from the conversation.
-    await page.locator('#activity-avatar').click();
+    await page.locator('#fm-chat-overlay .fm-input').focus();
+    await page.keyboard.press('Escape');
     await expect.poll(() => visibleReturnEntries(page)).toEqual([{ text: '回到底部', inConversation: false }]);
   } finally {
     await s.close();
@@ -1009,7 +997,8 @@ test('FCC-SCN-007 friend, group and device composers: the Enter that confirms an
       await expect(field).toBeVisible();
       const sent = () => page.locator('#fm-chat-overlay .fm-msg.out', { hasText: '你好' }).count();
       await confirmCandidateThenSend(page, cdp, field, sent, 0);
-      await page.locator('#activity-avatar').click();
+      await page.locator('#fm-chat-overlay .fm-input').focus();
+      await page.keyboard.press('Escape');
       await expect(page.locator('#fm-chat-overlay')).toHaveCount(0);
     }
   } finally {
@@ -1247,7 +1236,8 @@ test('FCC-SCN-015 an image pasted into a conversation input never lands in the h
     // Aimed at the conversation: the Agent's draft area gets nothing it cannot show.
     expect(await pasteImageInto(page, '#fm-chat-overlay .fm-input')).toEqual({ agentPending: [], strip: 0 });
     // Back on the Agent, a paste is still the Agent's.
-    await page.locator('#activity-avatar').click();
+    await page.locator('#fm-chat-overlay .fm-input').focus();
+    await page.keyboard.press('Escape');
     await expect(page.locator('#fm-chat-overlay')).toHaveCount(0);
     expect((await pasteImageInto(page, '#input')).agentPending).toEqual(['pasted.png']);
   } finally {
@@ -1332,7 +1322,7 @@ const avatarFlipEvents = (page) => page.evaluate(() => {
   for (const type of ['animationstart', 'animationend', 'animationcancel']) avatar.addEventListener(type, () => window.__flipEvents.push(type));
 });
 
-test('FCC-SCN-013 the avatar flip runs to its end and the Agent tooltip survives the periodic status refresh', async ({ browser }) => {
+test('FCC-SCN-013 entering a friend conversation never flips the activity-bar avatar and preserves its account tooltip', async ({ browser }) => {
   // The status refresh runs every 30 s; the page clock is faked so the test can jump over that wait.
   const s = await socialSession(browser, { beforeBoot: (page) => page.clock.install() });
   const { page } = s;
@@ -1342,45 +1332,21 @@ test('FCC-SCN-013 the avatar flip runs to its end and the Agent tooltip survives
     const avatar = page.locator('#activity-avatar');
     const accountTitle = await avatar.getAttribute('title');
     await CONVERSATIONS.friend.open(page);
-    await expect(avatar).toHaveAttribute('data-face', 'agent');
-    // The flip is not cut off half way: it starts, ends and is never cancelled.
-    await expect.poll(() => page.evaluate(() => window.__flipEvents.slice())).toEqual(['animationstart', 'animationend']);
-    const agentTitle = await avatar.getAttribute('title');
-    expect(agentTitle).not.toBe(accountTitle);
-    // One status refresh later the tooltip still says where a click goes.
+    await expect(avatar).not.toHaveAttribute('data-face', /.+/);
+    await expect(page.locator('#activity-avatar .activity-avatar-agent')).toHaveCount(0);
+    expect(await page.evaluate(() => window.__flipEvents.slice())).toEqual([]);
+    await expect(avatar).toHaveAttribute('title', accountTitle);
+    // One status refresh later the account tooltip is still intact.
     await page.clock.runFor(31000);
     await page.waitForTimeout(500);
-    await expect(avatar).toHaveAttribute('data-face', 'agent');
-    await expect(avatar).toHaveAttribute('title', agentTitle);
-    await expect(avatar).toHaveAttribute('aria-label', agentTitle);
-    // Back on the account face its tooltip is the account's again.
-    await avatar.click();
+    await expect(avatar).not.toHaveAttribute('data-face', /.+/);
+    await expect(avatar).toHaveAttribute('title', accountTitle);
+    // Returning to the Agent via Escape keeps the avatar untouched.
+    await page.locator('#fm-chat-overlay .fm-input').focus();
+    await page.keyboard.press('Escape');
     await expect(page.locator('#fm-chat-overlay')).toHaveCount(0);
     await expect(avatar).not.toHaveAttribute('data-face', /.+/);
     await expect(avatar).toHaveAttribute('title', accountTitle);
-  } finally {
-    await s.close();
-  }
-});
-
-test('FCC-SCN-013 returning to the Agent inside the flip puts the account tooltip back', async ({ browser }) => {
-  const s = await socialSession(browser);
-  const { page } = s;
-  try {
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    const before = await page.locator('#activity-avatar').getAttribute('title');
-    expect(before).toBeTruthy();
-    await showPanel(page, '#messages-btn', rowOf(page, 'c-lin'));
-    const out = await page.evaluate(async () => {
-      const avatar = document.getElementById('activity-avatar');
-      document.querySelector('#fm-conversations .fm-conv-row[data-conversation-id="c-lin"]').click();
-      for (let i = 0; i < 200 && !document.getElementById('fm-chat-overlay'); i += 1) await new Promise((resolve) => setTimeout(resolve, 2));
-      avatar.click(); // well inside the first half of the flip
-      await new Promise((resolve) => setTimeout(resolve, 450));
-      return { title: avatar.title, label: avatar.getAttribute('aria-label'), face: avatar.dataset.face || 'user', overlay: !!document.getElementById('fm-chat-overlay') };
-    });
-    expect(out).toMatchObject({ title: before, face: 'user', overlay: false });
-    expect(out.label).not.toBe('返回智能体对话');
   } finally {
     await s.close();
   }

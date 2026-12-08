@@ -37,7 +37,7 @@ body.mobile-layer .ui-panel {
 .ui-panel-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 12px;
   padding: 14px var(--ds-panel-pad-x, 16px) 10px;
   flex-shrink: 0;
@@ -45,10 +45,19 @@ body.mobile-layer .ui-panel {
 
 .ui-panel-title {
   margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: var(--ds-panel-title-fs, var(--ds-fs-title-lg, 17px));
   font-weight: var(--ds-fw-semibold, 600);
   color: var(--color-text);
   line-height: 1.3;
+}
+
+/* 桌面端窗口左上角统一关闭按钮（几何与毛玻璃材质单源在 css/glass.css，对齐 Canvas #canvas-head-close） */
+.ui-close-btn {
+  order: -1;
+  flex: 0 0 auto;
+  box-sizing: border-box;
 }
 
 .ui-panel-body {

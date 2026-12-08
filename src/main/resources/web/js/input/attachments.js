@@ -297,6 +297,14 @@ export async function addFileAttachment(file, callback, target) {
         },
       }).then(
         (res) => {
+          if (!res || typeof res.path !== 'string' || !res.path.trim()) {
+            const err = new Error('Upload response missing file path');
+            att.uploadState = 'error';
+            att.uploadError = err.message;
+            renderAttachmentPreview(target);
+            showAttError(`${file.name}: ${att.uploadError}`, target);
+            return null;
+          }
           att.uploadState = 'ready';
           att.uploadProgress = 1;
           att.uploadedBytes = res.size || uploadBlob.size;
@@ -474,7 +482,8 @@ export function initGlobalFileDrop() {
     if (!view || view.dom.input?.readOnly) return; // disabled popup guard
     setActiveView(view);
     const target = { attPreviewEl: view.dom.attPreview,
-                     attachments: view.pendingAttachments };
+                     attachments: view.pendingAttachments,
+                     sessionId: view.sessionId };
     // #303 global-reference drag routing (v1.1):
     //   internal explorer file row (application/x-nebflow-file with path+rootPath)
     //     → Reference @path (not an attachment upload)

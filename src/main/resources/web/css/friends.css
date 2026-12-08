@@ -862,13 +862,12 @@ button.fm-req-decline:focus-visible {
     overflow: visible;
     white-space: nowrap;
   }
-  body:not(.mobile-layer) .fm-modal-header > .fm-gs-open {
+  body:not(.mobile-layer) .fm-modal-header > .fm-modal-close {
     position: absolute;
     left: var(--nf-head-pad-x);
-    top: 50%;
-    transform: translateY(-50%);
+    top: var(--nf-head-pad-y);
   }
-  body:not(.mobile-layer) .fm-modal-header > .fm-modal-close {
+  body:not(.mobile-layer) .fm-modal-header > .fm-gs-open {
     position: absolute;
     right: var(--nf-head-pad-x);
     top: 50%;
@@ -876,7 +875,7 @@ button.fm-req-decline:focus-visible {
   }
   body:not(.mobile-layer) .fm-modal-header > .fm-modal-select-count {
     position: absolute;
-    right: calc(var(--nf-head-pad-x) + 32px);
+    right: calc(var(--nf-head-pad-x) + 40px);
     top: 50%;
     transform: translateY(-50%);
   }
@@ -2719,58 +2718,84 @@ body:not(.mobile-layer) #profile-face-overlay {
 .fm-pick-modal .fm-pick-row.on .fm-pick-tick svg { opacity: 1; }
 /* 空态引导（0 人可邀）：可读引导文案（i18n `contacts.createGroupEmpty`） */
 .fm-pick-modal .fm-pick-list .fm-empty { padding: 26px var(--ds-space-4); }
-/* ══ 统一面板批（2026-11-06 作者令 08:48）════════════════════════════════════
-   形态三条 → 本块三条（只承载**落位与尺寸档**）：
-     · 顶栏 = 左上返回圆钮 + 标题（标题全局面只此一处，字阶取项目面板同一套）
-     · 关闭件 = 右上 X 退役（原 `.fm-modal-close` 不再发射）
-     · 主操作 = 右下悬浮圆形加号（原 `.fm-pick-foot` 底部文本键「创建」整件退役）
-   两条圆钮**零自有材质**：底色/模糊/描边/hover/active/disabled/focus-visible 全部
-   归 css/glass.css「圆钮级浮件档」的 `.g2-fab` 成员（与 #deck-fab / .ask-fab /
-   页面壳返回钮同一条规则），毛玻璃底归 `.nf-glass` 单源 —— 本文件不复制一份。 */
-.fm-pick-header {
-  gap: var(--ds-space-2);
-  /* 20 → 12：圆钮左缘与 canvas 浮钮同缘（--cv-head-inset-x 12），钮外不再多一档 8px 空垫 */
-  padding-left: var(--ds-space-3);
+/* ══ 统一面板批（ui-kit 重构 · 顶部胶囊设计逻辑）═══════════════════════════════ */
+.ui-panel.fm-pick-modal {
+  width: 440px;
+  max-width: 92vw;
+  max-height: 82vh;
 }
-/* 左上返回圆钮：几何 = `.g2-fab` 基准（40px 圆 / 图标 --cv-icon 18px），本类只做
-   flex 收口。手机 48 档（= 页面壳 `.mobile-back-btn` 同档）在 mobileLayer.css 统一块。 */
-.fm-pick-back {
+body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  height: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
+  padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
+  border-bottom: none;
+  background: transparent;
+  pointer-events: none;
+}
+body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header > * {
+  pointer-events: auto;
+}
+body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header .ui-panel-title {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--fab-size, 40px);
+  max-width: calc(100% - 140px);
+  padding: 0 var(--ds-space-5, 20px);
+  border-radius: var(--ds-radius-pill);
+  font-size: var(--ds-panel-title-fs, var(--ds-fs-title));
+  font-weight: var(--ds-panel-title-fw, 600);
+  line-height: 1;
+  color: var(--color-frame-text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.fm-pick-back,
+.fm-pick-close {
   flex-shrink: 0;
   align-self: center;
 }
-/* 右下悬浮加号：尺寸/圆角/图标 = `.g2-fab`（--cv-size-circle 40 / --cv-icon 18）；
-   离边距 = **消费**既有 Canvas 右下悬浮圆钮的两条落位令牌（.ask-fab 的
-   --ask-fab-gap 14 / --ask-fab-bottom 24，那边改这边跟手，禁写第二份字面量）；
-   层级 = 本卡片内最高一层（包含块 = `.cfg-modal` 的 relative，正文与滚动容器均在
-   其下；与 body 级 250 不同层带，故取本层 2 —— 同一语义「压在内容之上」）。
-   🔴 圆钮族零投影（flat-button 批 2026-11-05）：`.nf-glass` 自带的 --nf-glass-shadow
-   在本枚圆钮上显式退役，否则同一族里会长出「有影的第二种圆钮」。 */
-.fm-pick-fab {
-  position: absolute;
-  right: var(--fab-corner-right, 14px);
-  bottom: calc(var(--fab-corner-bottom, 24px) + env(safe-area-inset-bottom, 0px));
+body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
+  padding: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2) var(--ds-space-4) var(--cc-bottom-clearance, 84px);
+  scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
+}
+.ui-panel.fm-pick-modal .fm-gs-rename-input {
+  background: var(--ds-control-bg, rgba(128, 128, 128, 0.08));
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-input);
+  color: var(--color-text);
+  padding: var(--ds-space-2) var(--ds-space-3);
+}
+.ui-panel.fm-pick-modal .fm-gs-rename-input:focus {
+  border-color: rgb(var(--sapphire));
+  outline: none;
+}
+.ui-panel.fm-pick-modal .fm-pick-list {
+  border-color: var(--ds-border);
+  background: var(--ds-control-bg, rgba(128, 128, 128, 0.04));
+}
+.ui-panel-fab-bar .fm-pick-fab {
   width: var(--fab-size, 40px);
   height: var(--fab-size, 40px);
-  z-index: 2;
-}
-/* 悬浮圆钮统一标准（2026-12-07 作者令）：覆盖 `.nf-glass` 自带的 `--nf-glass-shadow`
-   面级浮影，对齐 Canvas 底部悬浮按钮单源 `--btn-shadow`。 */
-.fm-pick-modal .fm-pick-back,
-.fm-pick-modal .fm-pick-fab {
+  min-width: var(--fab-size, 40px);
+  min-height: var(--fab-size, 40px);
+  padding: 0;
   border-radius: var(--ds-radius-pill);
-  box-shadow: var(--btn-shadow);
 }
-/* 主体底部让位：加号压在列表右下角之上 ⇒ 末行不得落进它的命中盒
-   （让位 = 钮下离距 + 钮径 + 一档缝）。 */
-.fm-pick-modal .fm-pick-body {
-  padding-bottom: calc(var(--ask-fab-bottom, 24px) + var(--cv-size-circle, 40px) + var(--ds-space-3));
-}
-/* 顶部让位（截断巡检批 2026-11-24，作者截图「首行顶到标题栏下、首行被裁一半」）：
-   窗头 `.fm-modal-header` 是 position:absolute 悬浮条（同会话窗的悬浮头约定），
-   滚动主体必须让出窗头足迹，否则首行落在窗头之下。与会话窗 `.fm-flow` 同源：
-   取窗头派生量 `--fm-head-clear`（= 窗头高 + 净空），禁写第二份字面量。 */
-.fm-pick-modal .fm-pick-body {
-  padding-top: var(--fm-head-clear);
+.ui-panel-fab-bar .fm-pick-fab:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
 }
 
 /* 群邀请区（联系人面板；行结构复用 fm-req-row，标题复用 fm-req-group） */
@@ -2998,6 +3023,11 @@ body:not(.mobile-layer) #profile-face-overlay {
   border-radius: 0;
 }
 /* The window's input bar follows the Agent input bar: same edge slot, bottom flush with the main column. */
+.fm-modal-main > .fm-flow {
+  padding-left: var(--ds-main-col-edge-x);
+  padding-right: var(--ds-main-col-edge-x);
+  gap: calc(var(--ds-space-1h) * 2);
+}
 .fm-modal-main > .fm-input-bar { margin: 0 var(--ds-main-col-edge-x) 0; }
 .fm-modal-main > .fm-modal-toast { top: calc(var(--fm-head-h) + var(--ds-space-2)); }
 /* The group drawer opens at the top of the window, below the header. */
@@ -3016,7 +3046,6 @@ body:not(.mobile-layer) #profile-face-overlay {
 #header .fm-main-head > .fm-modal-avatar { zoom: 0.7; }   /* the 40px identity avatar becomes the header's 28px icon */
 #header .fm-main-head > .fm-modal-title { flex: 0 1 auto; align-items: center; min-width: 0; }
 #header .fm-main-head .fm-modal-id { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Going back to the Agent is the flipped avatar in the activity bar; one way back, not two. */
 #header .fm-main-head > .fm-modal-close { display: none; }
 
 /* Desktop friend/group/device conversation header: aligned with Bot/Temp frameless floating glass */
@@ -3056,6 +3085,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-a
   zoom: 1;
   width: var(--cv-size-circle, 40px);
   height: var(--cv-size-circle, 40px);
+  border-radius: 50%;
   box-shadow: var(--btn-shadow);
   pointer-events: auto;
 }
@@ -3067,6 +3097,10 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-t
   gap: 6px;
   max-width: 280px;
   pointer-events: auto;
+}
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-title .fm-modal-name {
+  font-size: var(--ds-fs-hint, 12px);
+  line-height: 1.2;
 }
 body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open {
   width: var(--cv-size-circle, 40px);
@@ -3093,10 +3127,10 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-right {
 }
 body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill {
   height: var(--cv-size-circle, 40px);
-  padding: 0 5px;
+  padding: 0 4px;
   gap: 2px;
 }
-body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill :is(#search-btn, #reminder-btn) {
+body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill #search-btn {
   width: 32px;
   height: 32px;
   color: var(--color-text);
@@ -3104,18 +3138,19 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill :is(#s
   align-items: center;
   justify-content: center;
 }
-body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill :is(#search-btn, #reminder-btn) svg {
+body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill #search-btn svg {
   width: var(--cv-icon, 18px);
   height: var(--cv-icon, 18px);
 }
 
-/* The Agent-only header controls rest while a conversation is shown. They are addressed through .header-right (a
+/* The Agent/Bot-only header controls rest while a social conversation is shown. They are addressed through .header-right (a
    class that exists only in #header), not through #header itself: the glass gate reads a #header ancestor as "this
    surface sits in the top band" and would then judge those controls' own translucent fills. */
 #main.fm-social-main .header-center > :not(.fm-main-head) { display: none; }
 #main.fm-social-main .header-right #bot-topbar-pill,
 #main.fm-social-main .header-right #bypass-dropdown,
 #main.fm-social-main .header-right #voice-toggle-btn,
+#main.fm-social-main .header-right #reminder-btn,
 #main.fm-social-main .header-right #bg-indicator,
 #main.fm-social-main .header-right #pending-asks-indicator,
 #main.fm-social-main .header-right #held-receipts-indicator,
@@ -3126,24 +3161,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill :is(#s
 #main.fm-social-main > #top-overlays,
 #main.fm-social-main > #g2-edge-fade,
 #main.fm-social-main > .scroll-new-pill { visibility: hidden; }
-
-/* Activity-bar avatar: keep static without 3D flip animation when entering a conversation. */
-#activity-avatar .activity-avatar-agent {
-  display: none;
-  width: 100%;
-  height: 100%;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  overflow: hidden;
-  pointer-events: none;
-}
-#activity-avatar[data-face='agent'] .activity-avatar-agent { display: flex; }
-#activity-avatar[data-face='agent'] > picture,
-#activity-avatar[data-face='agent'] > .activity-avatar-photo,
-#activity-avatar[data-face='agent'] > .activity-avatar-letter { display: none; }
-.activity-avatar-agent-photo { width: 100%; height: 100%; object-fit: cover; }
-.activity-avatar-agent-logo { width: 24px; height: 24px; object-fit: contain; }
 
 /* ── 消息列表「N 条未读 · 一键跳到最早未读」（unreadjump 批 2026-12-05）─────────
    形态理由（见 js/messages.js renderUnreadJumpEntry 注）：

@@ -578,7 +578,6 @@ const STRUCT_ARCHIVE_CSS = `
   font: 600 var(--ds-fs-hint)/1.6 -apple-system, BlinkMacSystemFont, sans-serif; letter-spacing: 0.02em;
   color: var(--color-text); padding: 0 var(--ds-space-1) var(--ds-space-2);
 }
-.delegate-archive-drawer-close { margin-left: auto; }
 /* hidden 属性守卫：author display:flex 会压过 UA 的 [hidden]{display:none}。 */
 .delegate-archive-drawer[hidden] { display: none; }
 .delegate-archive-row {
@@ -686,12 +685,10 @@ export function attachStructureArchive(body) {
     drawer.innerHTML = '';
     const head = document.createElement('div');
     head.className = 'delegate-archive-drawer-head';
-    const headText = document.createElement('span');
-    headText.textContent = t('delegate.archive.drawerTitle');
-    head.appendChild(headText);
     const close = document.createElement('button');
     close.type = 'button';
-    close.className = 'delegate-archive-drawer-close ds-close-btn';
+    close.className = 'delegate-archive-drawer-close ui-close-btn nf-glass';
+    close.title = t('delegate.archive.drawerTitle');
     close.setAttribute('aria-label', t('delegate.archive.drawerTitle'));
     close.innerHTML = nfIconHtml('delete', 12);
     close.addEventListener('click', () => {
@@ -700,6 +697,9 @@ export function attachStructureArchive(body) {
       fab.setAttribute('aria-expanded', 'false');
     });
     head.appendChild(close);
+    const headText = document.createElement('span');
+    headText.textContent = t('delegate.archive.drawerTitle');
+    head.appendChild(headText);
     drawer.appendChild(head);
     // 空态行（含 fail-soft 行）走 appendChild——🔴 禁 innerHTML +=：重解析会替换
     // 既有子节点（head/close 连同监听器一并剥除——关闭钮失灵实测根因）。

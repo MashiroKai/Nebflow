@@ -458,6 +458,13 @@ export default {
   'messages.listLoadFailed': "Couldn't load conversations",
   'messages.retry': 'Retry',
   'messages.backToAgent': 'Back to the agent conversation',
+  'messages.archive': 'Archive',
+  'messages.archivedSessions': 'Archived Sessions',
+  'messages.archivedEmpty': 'No archived sessions',
+  'messages.restore': 'Restore',
+  'messages.delete': 'Delete',
+  'messages.back': 'Back',
+  'messages.openArchive': 'Archived Sessions',
   // 🔴 `systemNowFriends` belongs to the **friend-acceptance** context (its only
   // legal consumer = the `friend_accepted` branch of `onFriendEvent` in
   // messages.js) ⇒ the two group keys below are the **key split** product
@@ -1939,6 +1946,8 @@ export default {
   'composer.status.waiting': 'Awaiting',
   'composer.status.compacting': 'Compacting',
   'composer.status.offline': 'Offline',
+  'composer.status.error': 'Error',
+  'composer.status.frozen': 'Frozen',
   'composer.status.bgAgents': '{n} bg',
   'composer.status.bgAgentsFull': '{n} background agent(s) running',
   'composer.modelChip.noModel': 'No model',
@@ -1970,6 +1979,10 @@ export default {
   'chat.errorRecoveringHint': 'Recovering · send a message to retry now',
   'chat.errorRecoveringRetryCount': 'retry {n}',
   'chat.errorRetry': 'Retry now',
+  'chat.recovery.retry': 'Retry',
+  'chat.recovery.release': 'Dismiss',
+  'chat.recovery.releaseFreezeTitle': 'Unfreeze (skip this freeze window)',
+  'chat.recovery.releaseErrorTitle': 'Dismiss recovery (cancel task)',
   'chat.errorRetryNoText': 'Nothing to resend',
   'chat.errorRetryNoTextTitle': 'This session has no text message you sent, so there is nothing to resend. Type in the input box and send to wake it.',
   'chat.errorAbandon': 'Cancel task',
@@ -3463,6 +3476,7 @@ export default {
 
   // === Device-conversation unification, MVP-1 (2026-09-15): panel title / device section / device rows ===
   'contacts.sectionDevices': 'Devices',
+  'contacts.sectionFriends': 'Friends',
   'contacts.devicesEmpty': 'No other devices',
   'messages.deviceTag': 'Device',
   'contacts.botNew': '+ New',

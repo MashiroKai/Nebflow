@@ -151,6 +151,8 @@ import { key } from './branding.js';
 // 面板不再各自为政、不各自拉登录弹窗。
 import { notifyAuthRequired } from './friendsApi.js';
 import { createPlusIcon } from './components/createFab.js';
+import { nfIconHtml } from './iconButtons.js';
+import { isMobileLayer } from './mobile/popSheet.js';
 
 // ── Helpers ────────────────────────────────────────────────
 function esc(s) { return escapeHtml(s); }
@@ -851,7 +853,7 @@ function renderPluginsFromData(content, registry, updates, mountedProjects) {
     <button type="button" class="stand-fab g2-fab plugins-add-fab" data-plugins-add aria-label="${esc(t('plugins.addTitle'))}" title="${esc(t('plugins.addTitle'))}">${createPlusIcon().outerHTML}</button>
     <div class="cfg-modal-overlay plugins-add-overlay" data-plugins-add-dialog hidden role="dialog" aria-modal="true" aria-label="${esc(t('plugins.addTitle'))}">
       <div class="cfg-modal plugins-add-modal">
-        <div class="cfg-modal-title">${esc(t('plugins.addTitle'))}</div>
+        <div class="cfg-modal-title">${isMobileLayer() ? '' : `<button type="button" class="ui-close-btn nf-glass plugins-add-close" data-plugins-add-x aria-label="${esc(t('plugins.addCancel'))}" title="${esc(t('plugins.addCancel'))}">${nfIconHtml('delete', 12)}</button>`}<span>${esc(t('plugins.addTitle'))}</span></div>
         <div class="cfg-modal-body plugins-add-body">
           <p class="plugins-add-hint">${esc(t('plugins.addHint'))}</p>
           <label class="cfg-label" for="plugins-add-input">${esc(t('plugins.addLink'))}</label>
@@ -1302,17 +1304,20 @@ function bindInstallLinks(content) {
   let approvedLink = null;
   const trigger = content.querySelector('[data-plugins-add]');
   const close = dialog.querySelector('[data-plugins-add-close]');
+  const closeX = dialog.querySelector('[data-plugins-add-x]');
   const resolve = dialog.querySelector('[data-plugins-add-resolve]');
   const status = dialog.querySelector('[data-plugins-add-status]');
   let busy = false;
   const setBusy = (value, message = '') => {
     busy = value; input.disabled = value; resolve.disabled = value; close.disabled = value;
+    if (closeX) closeX.disabled = value;
     status.textContent = message; status.hidden = !message;
     dialog.setAttribute('aria-busy', String(value));
   };
   const dismiss = () => { if (!busy) { dialog.hidden = true; content.appendChild(dialog); trigger.focus(); } };
   trigger.onclick = () => { document.body.appendChild(dialog); dialog.hidden = false; input.focus(); };
   close.onclick = dismiss;
+  if (closeX) closeX.onclick = dismiss;
   dialog.onkeydown = event => {
     if (event.key === 'Escape') { event.preventDefault(); dismiss(); }
     if (event.key === 'Tab') {

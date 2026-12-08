@@ -43,6 +43,8 @@ export const THINK_MENU_ID = 'composer-think-menu';
 const STATUS_IDLE = 'idle';
 const STATUS_WORKING = 'working';
 const STATUS_WAITING = 'waiting';
+const STATUS_FROZEN_ERROR = 'frozen-error';
+const STATUS_FROZEN = 'frozen';
 const STATUS_COMPACTING = 'compacting';
 const STATUS_OFFLINE = 'offline';
 const STATUS_BGAGENTS = 'bgagents';
@@ -68,6 +70,8 @@ const STATUS_BGAGENTS = 'bgagents';
 const BUBBLE_STATE_CLASS = {
   [STATUS_OFFLINE]: 's-offline',
   [STATUS_WAITING]: 's-frozen',
+  [STATUS_FROZEN_ERROR]: 's-frozenerr',
+  [STATUS_FROZEN]: 's-frozen',
   [STATUS_COMPACTING]: 's-processing',
   [STATUS_WORKING]: 's-nebula',
   [STATUS_BGAGENTS]: 's-bg',
@@ -80,11 +84,11 @@ const BUBBLE_STATE_CLASS = {
  * （shared/ThinkingMode.scala:36-47）与设置页下拉的档位集合同构（js/sidebar.js:1269）。
  * 只做「滑块位置 → wire 名」的映射，不引入本地语义。
  */
-const EFFORT_LADDER = ['minimal', 'low', 'medium', 'high', 'max'];
-const EFFORT_OPTIONS = ['off', ...EFFORT_LADDER];
+export const EFFORT_LADDER = ['minimal', 'low', 'medium', 'high', 'max'];
+export const EFFORT_OPTIONS = ['off', ...EFFORT_LADDER];
 
 /** 档位 → 预算（token）：与设置页 js/sidebar.js:1268 同表，随 effort 一起写引擎。 */
-const EFFORT_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, max: 65536 };
+export const EFFORT_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, max: 65536 };
 
 /**
  * modelOptions 帧的选项行（引擎 getAllModelsDetailed + label）。
@@ -132,7 +136,7 @@ let pollTimer = null;
  * @param {string} ref
  * @returns {string}
  */
-function modelNameOf(ref) {
+export function modelNameOf(ref) {
   const raw = String(ref || '');
   return raw.includes('/') ? raw.slice(raw.indexOf('/') + 1) : raw;
 }
@@ -142,7 +146,7 @@ function modelNameOf(ref) {
  * @param {string} ref
  * @returns {string}
  */
-function providerOf(ref) {
+export function providerOf(ref) {
   const raw = String(ref || '');
   return raw.includes('/') ? raw.slice(0, raw.indexOf('/')) : '';
 }
@@ -176,6 +180,11 @@ export function statusSnapshot() {
   const sid = state.activeSessionId || '';
   if (!state.connected) return { state: STATUS_OFFLINE, source: 'state.connected=false', count: 0 };
   if (sid && pendingAskCountForSession(sid) > 0) return { state: STATUS_WAITING, source: 'askPending:count>0', count: 0 };
+  if (sid && state.errorRecovery && state.errorRecovery[sid]) return { state: STATUS_FROZEN_ERROR, source: 'state.errorRecovery', count: 0 };
+  const bar = sid ? document.getElementById('input-bar') : null;
+  if (sid && ((state.frozenSessions && state.frozenSessions.has(sid)) || (bar && bar.classList.contains('frozen') && !bar.classList.contains('frozen-error')))) {
+    return { state: STATUS_FROZEN, source: 'state.frozenSessions', count: 0 };
+  }
   if (sid && state.compactingSessionIds.has(sid)) return { state: STATUS_COMPACTING, source: 'state.compactingSessionIds', count: 0 };
   if (sid && state.busySessionIds.has(sid)) return { state: STATUS_WORKING, source: 'state.busySessionIds', count: 0 };
   const bg = sid ? bgAgentRunningCount(sid) : 0;
@@ -193,6 +202,8 @@ export function statusSnapshot() {
 function statusWord(s, count) {
   if (s === STATUS_OFFLINE) return t('composer.status.offline');
   if (s === STATUS_WAITING) return t('composer.status.waiting');
+  if (s === STATUS_FROZEN_ERROR) return t('composer.status.error');
+  if (s === STATUS_FROZEN) return t('composer.status.frozen');
   if (s === STATUS_COMPACTING) return t('composer.status.compacting');
   if (s === STATUS_WORKING) return t('composer.status.working');
   if (s === STATUS_BGAGENTS) return t('composer.status.bgAgents', { n: count || 0 });
@@ -695,6 +706,7 @@ export function initComposerCapsules() {
   });
   for (const type of ['configData', 'sessionList', 'sessionModelSet', 'sessionThinkingSet', 'modelChanged', 'usageUpdate', 'done',
     'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'askUser', 'serverConfig',
+    'frozen', 'resumed', 'error', 'errorEscalated',
     'agentStart', 'agentDone']) {
     // 微任务延后到同一 WS 帧的 main.js 状态写入之后再读镜像，避免注册顺序导致的 1s 轮询延迟。
     onMessage(type, () => queueMicrotask(() => refreshAll()));

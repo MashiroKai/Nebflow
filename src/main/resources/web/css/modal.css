@@ -238,6 +238,18 @@
   color: var(--btn-ghost-ink-hover);
 }
 
+.ds-modal-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: var(--ds-space-3);
+}
+.ds-modal-header > :not(.ui-close-btn) {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0 !important;
+}
+
 /* ---------- Main Modal ---------- */
 #modal-box {
   padding: var(--ds-space-6);
@@ -515,6 +527,7 @@
    全站一档），标题 15px/600 = 面板标题档。 */
 #settings-modal {
   display: none;
+  position: relative;
   width: 560px;
   max-width: calc(100vw - 48px);
   max-height: 85vh;
@@ -528,15 +541,59 @@
 .settings-modal-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 12px;
   padding: var(--ds-modal-head-pad);
   border-bottom: 1px solid var(--glass-border);
   flex-shrink: 0;
 }
 #settings-modal-title {
+  flex: 1;
+  min-width: 0;
   font-size: var(--ds-fs-title);
   font-weight: 600;
   color: var(--color-frame-text-bright);
+}
+body:not(.mobile-layer) #settings-modal .settings-modal-header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  height: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
+  padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
+  border-bottom: none;
+  background: transparent;
+  pointer-events: none;
+}
+body:not(.mobile-layer) #settings-modal .settings-modal-header > * {
+  pointer-events: auto;
+}
+body:not(.mobile-layer) #settings-modal #settings-modal-title {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--fab-size, 40px);
+  max-width: calc(100% - 140px);
+  padding: 0 var(--ds-space-5, 20px);
+  border-radius: var(--ds-radius-pill);
+  font-size: var(--ds-panel-title-fs, var(--ds-fs-title));
+  font-weight: var(--ds-panel-title-fw, 600);
+  line-height: 1;
+  color: var(--color-frame-text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+body:not(.mobile-layer) #settings-modal #settings-content {
+  padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
+  scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
 }
 
 /* ---------- Chat History Search Modal ---------------------------------- */
@@ -559,12 +616,15 @@
 .search-modal-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: var(--ds-space-3) var(--ds-space-4) var(--ds-space-3) var(--ds-space-5);
+  justify-content: flex-start;
+  gap: 12px;
+  padding: var(--ds-space-3) var(--ds-space-4);
   border-bottom: 1px solid var(--glass-border);
   flex-shrink: 0;
 }
 #search-modal-title {
+  flex: 1;
+  min-width: 0;
   font-size: var(--ds-fs-title);
   font-weight: 600;
   color: var(--color-frame-text-bright);

@@ -171,7 +171,9 @@ function ensureMergedChrome() {
     b.addEventListener('click', () => switchPane(pane));
     tabsRow.appendChild(b);
   }
-  if (title) modal.insertBefore(tabsRow, title);
+  const header = title?.closest('.ds-modal-header');
+  if (header && header.parentElement === modal) header.after(tabsRow);
+  else if (title && title.parentElement === modal) modal.insertBefore(tabsRow, title);
   else modal.insertBefore(tabsRow, modal.firstChild);
 
   // 智能体分区（agentProfile.js 的一件式 .ap-pane）：插在记忆 scope tabs 之前。
@@ -197,6 +199,7 @@ export function initMemory() {
     tab.addEventListener('click', () => switchTab((/** @type {HTMLElement} */ (tab)).dataset.scope));
   });
   document.getElementById('memory-modal-cancel')?.addEventListener('click', closeMemoryModal);
+  document.getElementById('memory-modal-close')?.addEventListener('click', closeMemoryModal);
   document.getElementById('memory-modal-save')?.addEventListener('click', saveMemory);
   document.getElementById('memory-overlay')?.addEventListener('click', e => {
     if ((/** @type {Element} */ (e.target)).id === 'memory-overlay') closeMemoryModal();

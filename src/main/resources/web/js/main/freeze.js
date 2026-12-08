@@ -85,13 +85,13 @@ export function applyLocalFreeze() {
       bar.classList.add('frozen');
       bar.dataset.frozen = 'true';
       setFrozenBarState(v, true);
-      if (v.dom.input) v.dom.input.placeholder = t('chat.frozenPlaceholder', { time: formatResumeClock(win.resumeAt) });
+      window.dispatchEvent(new CustomEvent('nf:freeze-changed'));
     }
   } else if ((!win || busy || skipped) && !parked && bar.classList.contains('frozen')) {
     bar.classList.remove('frozen');
     delete bar.dataset.frozen;
     setFrozenBarState(v, false);
-    import('../input.js').then(({ applyInputModes }) => applyInputModes());
+    window.dispatchEvent(new CustomEvent('nf:freeze-changed'));
   }
 }
 
@@ -139,9 +139,13 @@ export function skipCurrentFreeze() {
       bar.classList.remove('frozen');
       delete bar.dataset.frozen;
       setFrozenBarState(v, false);
+      if (v.sessionId && state.frozenSessions && !(state.errorRecovery && state.errorRecovery[v.sessionId])) {
+        state.frozenSessions.delete(v.sessionId);
+      }
     }
   }
   if (v && v.dom && v.dom.input) {
     import('../input.js').then(({ applyInputModes }) => applyInputModes());
   }
+  window.dispatchEvent(new CustomEvent('nf:freeze-changed'));
 }

@@ -6,12 +6,9 @@
 //   - the Agent view (#chat, #input-area, #top-overlays) stays in the DOM, hidden and inert, so its draft, attachments
 //     and scroll position are exactly as they were when the conversation is closed;
 //   - the identity of the conversation (avatar, name, sub line, group settings) is moved into #header, which keeps its
-//     own left and right controls;
-//   - the account avatar in the activity bar flips to the Agent face and returns to the Agent when it is clicked.
+//     own left and right controls.
 // Nothing here knows about messages, drafts or the network: messages.js owns the conversation state and passes the
 // pieces in. The module is a leaf below messages.js (no import of messages.js or chatSearch.js).
-
-import { flipAvatarToAgent, restoreAvatarAccountFace } from '../activityBar.js';
 
 const ACTIVE_CLASS = 'fm-social-main';
 const HOST_CLASS = 'fm-chat-host';
@@ -96,7 +93,6 @@ export function mountInMain(parts) {
     host.observer.observe(main);
   }
 
-  flipAvatarToAgent(parts.onReturn);
   relayoutHeader();
 }
 
@@ -104,7 +100,6 @@ export function mountInMain(parts) {
 export function unmountFromMain() {
   if (!active) return;
   releaseHost();
-  restoreAvatarAccountFace();
 }
 
 /** Detach the active host nodes/observer without restoring Agent chrome (used when replacing in-place). */

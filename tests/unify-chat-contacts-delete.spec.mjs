@@ -325,14 +325,13 @@ test.describe('Unify chat avatar interaction, contacts swipe delete, and profile
     await expect(page.locator('[data-bot-profile-action="delete"]')).toHaveCount(0);
     await page.locator('.mobile-subpage[data-subpage="bot-profile"] .mobile-back-btn').click();
 
-    // 5. Switch to Messages tab -> open Friend DM -> click header avatar & inbound bubble avatar
+    // 5. Switch to Messages tab -> open Friend DM -> verify no inbound bubble avatar, click header avatar
     await page.locator('[data-dock="messages"]').first().click();
     await page.locator('.fm-conv-row[data-conversation-id="conv-alice"]').click();
+    await expect(page.locator('.fm-msg.in .fm-msg-avatar')).toHaveCount(0);
     const headAv = page.locator('.fm-modal-avatar').first();
     await expect(headAv).toHaveAttribute('role', 'button');
-    const inBubbleAv = page.locator('.fm-msg.in .fm-msg-avatar').first();
-    await expect(inBubbleAv).toHaveAttribute('role', 'button');
-    await inBubbleAv.click();
+    await headAv.click();
     const pfDelFriend = page.locator('[data-pf-action="delete-friend"]');
     await expect(pfDelFriend).toBeVisible();
     await expect(pfDelFriend).toHaveText('删除好友');

@@ -17,6 +17,10 @@ import { formatHm, bindTimeToggle } from './timeFormat.js';
 // ⇒ 首帧恒等挂在 `dropbox-history` 回包上（考古位实测 Δ=0.0–0.1 ms，13/13 全等；
 // 回包静默 ⇒ 永不显示）。本模块补的正是这一层。
 import { loadDeviceMessages, saveDeviceMessages } from './fmDropboxCache.js';
+import {
+  getCrossDeviceCacheFlags, readMessagePageFromLocal,
+  writeMessagePageToLocal, purgeMessageScopeInLocal,
+} from './localPrivateCache.js';
 // ⑩ 合并期滚动位保持（与好友消息面**共用一份实现**，无第二个公式）。
 import { preserveScrollAnchor } from './msgScrollAnchor.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层 dropbox 窗铺满屏 + 左上返回（桌面零变化）。
@@ -26,6 +30,8 @@ import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 // ⑩ 语义变更：本对象从「服务端回包的镜像」升级为「**先缓存、后增量合并**的工作集」
 // —— 开窗时先由 `hydrateFromCache` 从 L2 灌入，回包再就地收敛（见 `mergeDeviceMessages`）。
 let dropboxMessages = {};
+/** @type {Record<string, string>} */
+const dropboxVersionTags = {};
 
 // Currently open modal device
 let openDeviceId = null;
@@ -234,6 +240,27 @@ function hydrateFromCache(deviceId) {
   return true;
 }
 
+async function sendDropboxHistoryRequest(deviceId) {
+  let knownVersionTag = dropboxVersionTags[deviceId] || '';
+  if (getCrossDeviceCacheFlags().messageCacheEnabled) {
+    const local = await readMessagePageFromLocal('dropbox', deviceId, 'tail');
+    if (local && local.payload && Array.isArray(local.payload.messages)) {
+      if ((dropboxMessages[deviceId] || []).length === 0 && local.payload.messages.length > 0) {
+        dropboxMessages[deviceId] = local.payload.messages;
+        afterDeviceMessageChange(deviceId);
+      }
+      if (local.versionTag) {
+        knownVersionTag = local.versionTag;
+        dropboxVersionTags[deviceId] = knownVersionTag;
+      }
+    }
+  }
+  const payload = knownVersionTag
+    ? { type: 'dropbox-get-history', deviceId, knownVersionTag }
+    : { type: 'dropbox-get-history', deviceId };
+  sendWs(payload);
+}
+
 export function openDropbox(device) {
   openDeviceId = device.deviceId;
   // ⑩ stale-while-revalidate 的**顺序即契约**：本地缓存渲染必须发生在
@@ -245,7 +272,7 @@ export function openDropbox(device) {
   renderModal(device);
   // Request message history (only for remote devices)
   if (!device.isLocal) {
-    sendWs({ type: 'dropbox-get-history', deviceId: device.deviceId });
+    void sendDropboxHistoryRequest(device.deviceId);
   }
 }
 
@@ -306,8 +333,8 @@ function renderModal(device) {
   overlay.innerHTML = `
     <div class="cfg-modal dropbox-modal">
       <div class="cfg-modal-title">
+        ${isMobileLayer() ? '' : `<button type="button" class="dropbox-close ui-close-btn nf-glass" id="dropbox-close-btn" title="${escapeHtml(t('modal.close'))}" aria-label="${escapeHtml(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
         <span>${deviceName}</span>
-        ${isMobileLayer() ? '' : `<button type="button" class="dropbox-close ds-close-btn" id="dropbox-close-btn" aria-label="${escapeHtml(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
       </div>
       <div class="dropbox-device-info">
         <span class="dropbox-info-badge">${platform}</span>
@@ -1026,12 +1053,33 @@ export function initDropbox() {
 
   // Message history response —— ⑩ **增量合并**，不再整体替换（整体替换 ⇒ 全量重绘）。
   // 已渲染的节点身份、滚动位、复制/时间热区全部保持；回包只把差集补进当前视图。
-  onMessage('dropbox-history', (msg) => {
+  onMessage('dropbox-history', async (msg) => {
     const deviceId = msg.deviceId;
     historyPending.delete(deviceId);
+    if (msg.unchanged) {
+      if (msg.versionTag) dropboxVersionTags[deviceId] = msg.versionTag;
+      if ((dropboxMessages[deviceId] || []).length === 0 && getCrossDeviceCacheFlags().messageCacheEnabled) {
+        const local = await readMessagePageFromLocal('dropbox', deviceId, 'tail');
+        if (local && local.payload && Array.isArray(local.payload.messages) && local.payload.messages.length > 0) {
+          dropboxMessages[deviceId] = local.payload.messages;
+        }
+      }
+      afterDeviceMessageChange(deviceId);
+      return;
+    }
     mergeDeviceMessages(deviceId, msg.messages || []);
     afterDeviceMessageChange(deviceId);
     saveDeviceMessages(deviceId, dropboxMessages[deviceId] || []);
+    if (msg.versionTag) {
+      dropboxVersionTags[deviceId] = msg.versionTag;
+      if (getCrossDeviceCacheFlags().messageCacheEnabled) {
+        void writeMessagePageToLocal('dropbox', deviceId, 'tail', {
+          versionTag: msg.versionTag,
+          watermark: 0,
+          payload: { messages: dropboxMessages[deviceId] || [] },
+        });
+      }
+    }
   });
 }
 
@@ -1117,7 +1165,11 @@ export function deviceMessagesOf(deviceId) {
 export function clearDeviceLocalHistory(deviceId) {
   if (!deviceId) return;
   delete dropboxMessages[deviceId];
+  delete dropboxVersionTags[deviceId];
   saveDeviceMessages(deviceId, []);
+  if (getCrossDeviceCacheFlags().messageCacheEnabled) {
+    void purgeMessageScopeInLocal('dropbox', deviceId);
+  }
 }
 
 /** 「与它通信过」的**本地半程**判据（⑥，作者 2026-09-15：「要跟设备通信过再出现在
@@ -1145,7 +1197,7 @@ export function hydrateDeviceCache(deviceId) {
 export function requestDeviceHistory(deviceId) {
   if (!deviceId) return;
   historyPending.add(deviceId);
-  sendWs({ type: 'dropbox-get-history', deviceId });
+  void sendDropboxHistoryRequest(deviceId);
 }
 
 /** 无缓存且请求在飞 ⇒ 新窗显示加载态（判据与旧窗同源 = `historyPending`）。 */

@@ -184,7 +184,34 @@ import { applyLocaleToHtml } from './i18n.js';
 // M2 本地加速批：引擎侧文件失效广播 → 账本精确淘汰（v1 §6.1 事件失效腿）；
 // 历史页指纹账（v2 §3.1 ① 历史页行——对账基础，渲染语义候 Q18 裁）。
 import { nfCacheInvalidatePath, noteHistoryFingerprint } from './nfFileCache.js';
-import { getCachedSessionHistory, setCachedSessionHistory, prependCachedSessionHistory } from './chat/sessionHistoryCache.js';
+import {
+  getCachedSessionHistory,
+  setCachedSessionHistory,
+  prependCachedSessionHistory,
+  appendCachedSessionHistory,
+  getLocalBotHistoryPage,
+  putLocalBotHistoryPage,
+} from './chat/sessionHistoryCache.js';
+
+/** P2: pending B-engine older history pages awaiting A's unchanged/reconcile verdict. */
+const pendingLocalOlderPages = new Map();
+
+function sendOlderHistoryRequest(sid, beforeOffset) {
+  if (typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled && beforeOffset > 0) {
+    void getLocalBotHistoryPage(sid, 'before:' + beforeOffset).then((bHit) => {
+      if (bHit && bHit.pageFingerprint && Array.isArray(bHit.messages)) {
+        pendingLocalOlderPages.set(sid + ':' + beforeOffset, bHit);
+        sendWs({ type: 'getHistory', sessionId: sid, limit: 50, beforeIndex: beforeOffset, knownFingerprint: bHit.pageFingerprint });
+      } else {
+        sendWs({ type: 'getHistory', sessionId: sid, limit: 50, beforeIndex: beforeOffset });
+      }
+    }).catch(() => {
+      sendWs({ type: 'getHistory', sessionId: sid, limit: 50, beforeIndex: beforeOffset });
+    });
+    return;
+  }
+  sendWs({ type: 'getHistory', sessionId: sid, limit: 50, beforeIndex: beforeOffset });
+}
 import { notifyPrefetchResponse } from './chat/sessionPrefetch.js';
 // #27 Project 标签页 + Flow Map 标签页（方向调整：均为 Canvas 标签页形态）
 import { registerCanvasPanelButton } from './canvas.js';
@@ -203,7 +230,7 @@ import { initChatView, chatViews, findViewBySessionId, activeView, setActiveView
 // 回合活动流条（turnActivity.js，对话层活性批 2026-10-22）已整链退役 ——
 // 2026-10-23 作者令逐字「这个活动面板我不是让删掉吗，就是对话框上面这个」。
 // 防复活钉：tests/turn-activity-stream.spec.mjs。
-import { isErrorReason, normalizeReason, applyErrorFrozen, clearErrorFrozen, renderEscalationCard } from './errorRecovery.js';
+import { isErrorReason, normalizeReason, applyErrorFrozen, clearErrorFrozen, renderEscalationCard, syncCenterRecoveryOverlay } from './errorRecovery.js';
 import { handleFlowAgentHistory, openStepPopup as openFlowStepPopup } from './flowAgentPopup.js';
 import { handleBgAgentHistory, openStepPopup as openBgAgentPopup, cleanupBgAgentView } from './bgAgentPopup.js';
 import { openBgTaskOutput } from './bgTaskOutputPopup.js';
@@ -1073,18 +1100,14 @@ onMessage('frozen', (msg) => {
         setFrozenBarState(v, true);
         // Clear any stale error-family state (reason may change across events —
         // UI-1 mutex must hold in both directions).
+        delete state.errorRecovery[sid];
         v.dom.inputBar.classList.remove('frozen-error');
         delete v.dom.inputBar.dataset.errorFrozen;
         const host = v.dom.inputBar.querySelector('#input-wrap');
         const strip = host && host.querySelector('.error-recovery-strip');
         if (strip) strip.remove();
+        syncCenterRecoveryOverlay();
       }
-    }
-    if (v.dom && v.dom.input && !isError) {
-      const clock = formatResumeClock(msg.resumeAt || null);
-      v.dom.input.placeholder = clock
-        ? t('chat.frozenPlaceholder', { time: clock })
-        : t('chat.frozenPlaceholderNoTime');
     }
   }
 });
@@ -1108,6 +1131,7 @@ onMessage('resumed', (msg) => {
     // Restore the mode-appropriate placeholder (default / skill / ask / plan)
     import('./input.js').then(({ applyInputModes }) => applyInputModes());
   }
+  syncCenterRecoveryOverlay();
 });
 
 // Window boundary crossings (window start/end) without any event: tick.
@@ -2469,13 +2493,47 @@ onMessage('historyPage', (msg, view) => {
   hideHistoryLoader();
 
   if (msg.unchanged === true) {
+    const olderKey = sid + ':' + ((msg.pageFingerprint && typeof msg.pageFingerprint.last === 'number') ? (msg.pageFingerprint.last + 1) : -1);
+    const localOlder = pendingLocalOlderPages.get(olderKey);
+    if (localOlder && Array.isArray(localOlder.messages)) {
+      pendingLocalOlderPages.delete(olderKey);
+      msg = { ...msg, messages: localOlder.messages, _fromLocalEngine: true };
+    } else {
+      view.pagination.pendingInitialLoad = false;
+      view.pagination.pendingReconcile = false;
+      view.pagination.loading = false;
+      if (view.pagination.total === 0 && typeof msg.total === 'number' && msg.total > 0) {
+        view.pagination.total = msg.total;
+        view.pagination.offset = typeof msg.offset === 'number' ? msg.offset : view.pagination.offset;
+        view.pagination.hasMore = !!msg.hasMore;
+      }
+      return;
+    }
+  }
+
+  if (msg.appendDelta === true && Array.isArray(msg.messages)) {
     view.pagination.pendingInitialLoad = false;
     view.pagination.pendingReconcile = false;
     view.pagination.loading = false;
-    if (view.pagination.total === 0 && typeof msg.total === 'number' && msg.total > 0) {
-      view.pagination.total = msg.total;
-      view.pagination.offset = typeof msg.offset === 'number' ? msg.offset : view.pagination.offset;
-      view.pagination.hasMore = !!msg.hasMore;
+    view.pagination.total = typeof msg.total === 'number' ? msg.total : view.pagination.total;
+    view.pagination.hasMore = typeof msg.hasMore === 'boolean' ? msg.hasMore : view.pagination.hasMore;
+    appendCachedSessionHistory(sid, msg.messages, msg.total, msg.pageFingerprint);
+    const ledger = view.pagination.mountedKeys || (view.pagination.mountedKeys = new Set());
+    const deltaMsgs = [];
+    for (const m of msg.messages) {
+      const k = historyRowKey(m);
+      if (!ledger.has(k)) {
+        ledger.add(k);
+        deltaMsgs.push(m);
+      }
+    }
+    if (deltaMsgs.length && view.dom?.chat) {
+      mountHistoryPageChunked(deltaMsgs, { scrollAnchor: view.dom.chat }, {
+        onBuilt: (container) => {
+          view.dom.chat.append(container);
+          return true;
+        },
+      }).catch(() => {});
     }
     return;
   }
@@ -2505,7 +2563,7 @@ onMessage('historyPage', (msg, view) => {
           chat.scrollHeight <= chat.clientHeight + 4) {
         view.pagination.loading = true;
         showHistoryLoader();
-        sendWs({ type: 'getHistory', sessionId: state.activeSessionId, limit: 50, beforeIndex: view.pagination.offset });
+        sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
       }
     });
   } else if (msg.offset >= view.pagination.offset) {
@@ -2567,7 +2625,7 @@ onMessage('historyPage', (msg, view) => {
           state.activeSessionId === msg.sessionId && view.pagination.offset > 0) {
         view.pagination.loading = true;
         showHistoryLoader();
-        sendWs({ type: 'getHistory', sessionId: state.activeSessionId, limit: 50, beforeIndex: view.pagination.offset });
+        sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
       }
       return;
     }
@@ -2592,6 +2650,16 @@ onMessage('historyPage', (msg, view) => {
         view.pagination.offset = msg.offset;
         view.pagination.hasMore = msg.hasMore;
         prependCachedSessionHistory(sid, fresh, msg.offset, msg.hasMore);
+        if (!msg._fromLocalEngine && typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled && Array.isArray(msg.messages)) {
+          const bKey = 'before:' + (msg.offset + msg.messages.length);
+          void putLocalBotHistoryPage(sid, bKey, {
+            messages: msg.messages,
+            total: msg.total,
+            offset: msg.offset,
+            hasMore: msg.hasMore,
+            pageFingerprint: msg.pageFingerprint,
+          });
+        }
         if (!view.pagination.hasMore) showHistoryEnd();
         return true;
       },
@@ -2605,7 +2673,7 @@ onMessage('historyPage', (msg, view) => {
             state.activeSessionId === msg.sessionId && view.pagination.offset > 0) {
           view.pagination.loading = true;
           showHistoryLoader();
-          sendWs({ type: 'getHistory', sessionId: state.activeSessionId, limit: 50, beforeIndex: view.pagination.offset });
+          sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
         }
       },
     }).catch(() => {
@@ -3177,14 +3245,52 @@ onMessage('agentDone', (msg, view) => {
   if (view) view.stream.activeAgentId = null;
 });
 
+function syncFrozenBarForSession(sessionId) {
+  const pv = chatViews.primary;
+  const bar = pv && pv.dom && pv.dom.inputBar;
+  if (!pv || !bar) return;
+  const sid = sessionId || state.activeSessionId || '';
+  bar.classList.remove('frozen', 'frozen-error');
+  delete bar.dataset.frozen;
+  delete bar.dataset.errorFrozen;
+  const host = bar.querySelector('#input-wrap') || bar;
+  const strip = host.querySelector('.error-recovery-strip');
+  if (strip) strip.remove();
+  setFrozenBarState(pv, false);
+
+  const errInfo = sid && state.errorRecovery ? state.errorRecovery[sid] : null;
+  if (errInfo) {
+    applyErrorFrozen(pv, { sessionId: sid, ...errInfo });
+    setFrozenBarState(pv, false);
+    return;
+  }
+  if (sid && state.frozenSessions.has(sid)) {
+    bar.classList.add('frozen');
+    bar.dataset.frozen = 'true';
+    setFrozenBarState(pv, true);
+    syncCenterRecoveryOverlay();
+    return;
+  }
+  syncCenterRecoveryOverlay();
+  if (pv.dom.input) {
+    pv.dom.input.placeholder = '';
+    import('./input.js').then(({ applyInputModes }) => {
+      if ((state.activeSessionId || '') === sid && !bar.classList.contains('frozen') && !bar.classList.contains('frozen-error')) {
+        applyInputModes();
+      }
+    });
+  }
+  applyLocalFreeze();
+}
+
 // --- Session switch → explorer / task list refresh ---
 window.addEventListener('nebflow-session-change', (e) => {
   const { sessionId } = /** @type {CustomEvent<{sessionId: string}>} */ (e).detail;
   refreshExplorer(sessionId);
   refreshScheduledTasks(sessionId);
   if (sessionId) sendWs({ type: 'getTaskList', sessionId });
-  // ⑩ the frozen input-bar visual follows the newly activated session.
-  applyLocalFreeze();
+  // ⑩ the frozen / error-frozen input-bar visual strictly follows the active sessionId.
+  syncFrozenBarForSession(sessionId);
 });
 
 // --- Compaction events (per-session) ---
@@ -5583,15 +5689,46 @@ onReconnect((isReconnect) => {
     const view = findViewBySessionId(sid);
     if (view) {
       const cached = getCachedSessionHistory(sid);
-      view.pagination.pendingInitialLoad = !cached;
-      view.pagination.pendingReconcile = !!cached;
-      sendWs({
-        type: 'getHistory',
-        sessionId: sid,
-        limit: 50,
-        maxBytes: 2 * 1024 * 1024,
-        ...(cached?.pageFingerprint ? { knownFingerprint: cached.pageFingerprint } : {}),
-      });
+      if (!cached && typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled) {
+        view.pagination.pendingInitialLoad = true;
+        void getLocalBotHistoryPage(sid, 'tail').then((bHit) => {
+          if (bHit && Array.isArray(bHit.messages) && view.sessionId === sid && view.pagination.pendingInitialLoad) {
+            view.pagination.pendingInitialLoad = false;
+            view.pagination.pendingReconcile = true;
+            replayHistoryPageInitialLoad({
+              type: 'historyPage',
+              sessionId: sid,
+              messages: bHit.messages,
+              total: bHit.total,
+              offset: bHit.offset,
+              hasMore: bHit.hasMore,
+              pageFingerprint: bHit.pageFingerprint,
+              _fromCache: true,
+            }, view);
+            sendWs({
+              type: 'getHistory',
+              sessionId: sid,
+              limit: 50,
+              maxBytes: 2 * 1024 * 1024,
+              ...(bHit.pageFingerprint ? { knownFingerprint: bHit.pageFingerprint } : {}),
+            });
+          } else {
+            sendWs({ type: 'getHistory', sessionId: sid, limit: 50, maxBytes: 2 * 1024 * 1024 });
+          }
+        }).catch(() => {
+          sendWs({ type: 'getHistory', sessionId: sid, limit: 50, maxBytes: 2 * 1024 * 1024 });
+        });
+      } else {
+        view.pagination.pendingInitialLoad = !cached;
+        view.pagination.pendingReconcile = !!cached;
+        sendWs({
+          type: 'getHistory',
+          sessionId: sid,
+          limit: 50,
+          maxBytes: 2 * 1024 * 1024,
+          ...(cached?.pageFingerprint ? { knownFingerprint: cached.pageFingerprint } : {}),
+        });
+      }
     }
     // Re-fetch explorer tree — the initial load may have been dropped
     // if WS wasn't open when nebflow-session-change fired.
@@ -6063,7 +6200,7 @@ const _primScrollGate = () => {
     pv.pagination.loading = true;
     setActiveView(pv);
     showHistoryLoader();
-    sendWs({ type: 'getHistory', sessionId: state.activeSessionId, limit: 50, beforeIndex: pv.pagination.offset });
+    sendOlderHistoryRequest(state.activeSessionId, pv.pagination.offset);
   }
 };
 

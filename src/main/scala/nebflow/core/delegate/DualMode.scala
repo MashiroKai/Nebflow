@@ -76,9 +76,9 @@ object ModeParam:
 
   /** Legacy merger mode 的显式拒绝文案（merger 角色已退场，不静默映射）。 */
   val MergerRemoved: String =
-    "Delegate: mode=\"merger\" is no longer accepted — the merger role has been retired and integration is the " +
-      "author's explicit decision; there is no recorded integration authority to spawn. Dispatch integration work " +
-      "as a normal kernel or dispatcher delegate, or let the author drive the merge. (DELEGATE_MODE_MERGER_RETIRED)"
+    "Delegate: mode=\"merger\" is no longer accepted — the merger role has been retired; full-green branches " +
+      "merge into the local baseline by default (while push/publish/tag still require explicit author approval). " +
+      "Dispatch integration work as a normal kernel or dispatcher delegate. (DELEGATE_MODE_MERGER_RETIRED)"
 
   /** 确定性缺省（不填 `mode` 时的生效值；spawn 腿的缺省参数 = 本值）。 */
   def default: ModeDecision =
