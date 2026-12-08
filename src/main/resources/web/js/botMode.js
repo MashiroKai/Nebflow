@@ -2546,22 +2546,157 @@ export function openBotSession(bot) {
   });
 }
 
-export async function createTempSession() {
-  rememberMainSessionIfApplicable();
-  const res = await fetch('/api/sessions', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: apiHeaders(true),
-    body: JSON.stringify({ name: '新对话', sessionKind: 'temp' }),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const meta = await res.json();
-  if (meta && meta.id) {
-    openSessionInMainWindow({ ...meta, sessionKind: meta.sessionKind || 'temp' });
-    sendWs({ type: 'getSessions' });
-    emit(window, EVENTS.BOT_TEMP_SESSION_CREATED, { session: meta });
+/** @type {Promise<any> | null} */
+let createTempInFlight = null;
+/** @type {Map<string, Promise<string | null>>} */
+const pendingTempWaiters = new Map();
+
+export function isPendingTempSessionId(sid) {
+  return typeof sid === 'string' && sid.startsWith('pending-temp-');
+}
+
+/** @param {string} sid @returns {Promise<string | null>} */
+export function awaitPendingTempSession(sid) {
+  if (!isPendingTempSessionId(sid)) return Promise.resolve(sid || null);
+  return pendingTempWaiters.get(sid) || Promise.resolve(null);
+}
+
+function setTempCreateFabBusy(busy) {
+  const btns = document.querySelectorAll('.bot-fab-wrap[data-bot-fab="messages"] .bot-fab-btn--bubble');
+  for (const btn of btns) {
+    if (btn instanceof HTMLButtonElement) {
+      btn.disabled = busy;
+      btn.classList.toggle('is-creating', busy);
+      if (busy) btn.setAttribute('aria-busy', 'true');
+      else btn.removeAttribute('aria-busy');
+    }
   }
-  return meta;
+}
+
+/** @param {{ initialDraft?: string }} [opts] */
+export function createTempSession(opts = {}) {
+  if (createTempInFlight) return createTempInFlight;
+
+  const prevId = state.activeSessionId;
+  const pendingId = `pending-temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const now = Date.now();
+  const pendingMeta = {
+    id: pendingId,
+    name: '新对话',
+    sessionKind: 'temp',
+    createdAt: now,
+    updatedAt: now,
+    hasUnread: false,
+    _pending: true,
+    _justCreated: true,
+  };
+
+  setTempCreateFabBusy(true);
+  rememberMainSessionIfApplicable();
+  openSessionInMainWindow(pendingMeta);
+
+  const initialDraft = typeof opts?.initialDraft === 'string' ? opts.initialDraft : '';
+  if (initialDraft && chatViews.primary?.dom?.input) {
+    chatViews.primary.dom.input.value = initialDraft;
+    chatViews.primary.dom.input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  /** @type {(id: string | null) => void} */
+  let resolveWaiter = () => {};
+  const waiter = new Promise((resolve) => {
+    resolveWaiter = resolve;
+  });
+  pendingTempWaiters.set(pendingId, waiter);
+
+  const run = (async () => {
+    try {
+      const res = await fetch('/api/sessions', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: apiHeaders(true),
+        body: JSON.stringify({ name: '新对话', sessionKind: 'temp' }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const meta = await res.json();
+      if (!meta || !meta.id) throw new Error('Invalid session response');
+
+      const realMeta = { ...meta, sessionKind: meta.sessionKind || 'temp', _justCreated: true };
+      if (Array.isArray(state.sessions)) {
+        const idx = state.sessions.findIndex((s) => s && s.id === pendingId);
+        if (idx >= 0) {
+          state.sessions = [
+            ...state.sessions.slice(0, idx),
+            realMeta,
+            ...state.sessions.slice(idx + 1).filter((s) => s && s.id !== realMeta.id),
+          ];
+        } else if (!state.sessions.some((s) => s && s.id === realMeta.id)) {
+          state.sessions = [realMeta, ...state.sessions];
+        }
+      } else {
+        state.sessions = [realMeta];
+      }
+
+      if (state.activeSessionId === pendingId) {
+        state.activeSessionId = realMeta.id;
+        if (chatViews.primary) {
+          chatViews.primary.sessionId = realMeta.id;
+        }
+        syncMainSessionChrome();
+        queueMicrotask(() => syncMainSessionChrome());
+        window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: realMeta.id } }));
+      }
+
+      resolveWaiter(realMeta.id);
+      emit(window, EVENTS.BOT_TEMP_SESSION_CREATED, { session: realMeta });
+      return meta;
+    } catch (err) {
+      const liveDraft = (state.activeSessionId === pendingId && chatViews.primary?.dom?.input)
+        ? chatViews.primary.dom.input.value
+        : initialDraft;
+
+      if (Array.isArray(state.sessions)) {
+        state.sessions = state.sessions.filter((s) => s && s.id !== pendingId);
+      }
+
+      resolveWaiter(null);
+
+      if (state.activeSessionId === pendingId) {
+        const prevMeta = prevId && Array.isArray(state.sessions)
+          ? state.sessions.find((s) => s && s.id === prevId)
+          : null;
+        if (prevMeta) {
+          state.activeSessionId = prevMeta.id;
+          resetChatForActiveSession();
+          restoreInputDraft(prevMeta.id);
+          syncMainSessionChrome();
+          queueMicrotask(() => syncMainSessionChrome());
+          window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: prevMeta.id } }));
+        } else {
+          returnToMainSession();
+        }
+      }
+
+      if (typeof window !== 'undefined' && typeof window.__showToast === 'function') {
+        window.__showToast('创建临时会话失败，请重试', 'error', {
+          closable: true,
+          action: {
+            label: '重试',
+            onClick: () => {
+              void createTempSession({ initialDraft: liveDraft }).catch(() => {});
+            },
+          },
+        });
+      }
+      throw err;
+    } finally {
+      pendingTempWaiters.delete(pendingId);
+      createTempInFlight = null;
+      setTempCreateFabBusy(false);
+    }
+  })();
+
+  createTempInFlight = run;
+  return run;
 }
 
 function createDashedBubbleSvg() {

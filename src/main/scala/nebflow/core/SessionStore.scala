@@ -1401,11 +1401,19 @@ class SessionStore(
       flowName = flowName,
       sessionKind = sessionKind
     )
-    indexRef.get.flatMap { case (activeId, sessions, folders) =>
-      saveSessionMessages(id, initialMsgs) *>
-        writeMetaSidecar(id, folderId) *>
-        indexRef.set((activeId, meta :: sessions, folders)) *> saveIndex *> meta.pure[IO]
-    }
+    val writeInitialMsgs =
+      if initialMsgs.isEmpty then IO.unit
+      else saveSessionMessages(id, initialMsgs)
+    val writeSidecar =
+      if folderId.isEmpty then IO.unit
+      else writeMetaSidecar(id, folderId)
+    writeInitialMsgs *>
+      writeSidecar *>
+      indexRef.update { case (activeId, sessions, folders) =>
+        (activeId, meta :: sessions, folders)
+      } *>
+      saveIndex *>
+      meta.pure[IO]
 
   end createSession
 
