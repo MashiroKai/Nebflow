@@ -203,22 +203,52 @@ try {
 
   // 4. 打开项目面板 → 进入交付队列双面板
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.waitForSelector('#projects-btn', { state: 'attached', timeout: 15000 });
-  await page.evaluate(async () => {
-    const { closeTab, getOpenTabs } = await import('/js/canvas.js').catch(() => ({}));
-    if (typeof getOpenTabs === 'function' && typeof closeTab === 'function') {
-      for (const t of getOpenTabs()) {
-        if (t?.id && t.type !== 'projects') closeTab(t.id);
-      }
-    }
-    const m = await import('/js/projectTab.js');
-    m.openProjectsTab();
-  });
+  await page.waitForSelector('#projects-btn', { state: 'visible', timeout: 15000 });
+  await page.waitForTimeout(300);
+  await page.click('#projects-btn');
 
   await page.waitForSelector('[data-cq-open="cq-demo"]', { timeout: 15000 });
   await page.click('[data-cq-open="cq-demo"]');
   await page.waitForSelector('[data-cq-panel="cq-demo"]', { timeout: 10000 });
   await page.waitForSelector('[data-cq-cleanup-plan="1"]', { timeout: 10000 });
+
+  // 断言桌面端 projects 面板独占右栏（无 plugins 等其他 tab-pane 同屏），且顶栏胶囊与内容零重叠
+  const desktopLayout = await page.evaluate(() => {
+    const panes = [...document.querySelectorAll('#canvas-content .canvas-tab-pane')];
+    const visibleOtherPanes = panes
+      .filter((p) => p.dataset.type !== 'projects')
+      .filter((p) => {
+        const r = p.getBoundingClientRect();
+        return getComputedStyle(p).display !== 'none' && r.height > 0;
+      }).length;
+    const projPane = document.querySelector('#canvas-content .canvas-tab-pane[data-type="projects"]');
+    const content = document.getElementById('canvas-content');
+    const canvasTitle = document.querySelector('#canvas-panel .canvas-title');
+    const navBar = projPane?.querySelector('.flowmap-nav-bar');
+    const topbar = projPane?.querySelector('.cq-topbar');
+    const rect = (el) => (el ? el.getBoundingClientRect().toJSON() : null);
+    return {
+      visibleOtherPanes,
+      projRect: rect(projPane),
+      contentRect: rect(content),
+      canvasTitleRect: rect(canvasTitle),
+      navBarRect: rect(navBar),
+      topbarRect: rect(topbar),
+    };
+  });
+  assert('桌面端进入项目交付后右栏仅 projects 面板可见（无插件面板同屏拼装）', desktopLayout.visibleOtherPanes === 0, `visibleOther=${desktopLayout.visibleOtherPanes}`);
+  assert(
+    '桌面端悬浮胶囊与导航条、正文顶栏三层零重叠',
+    Boolean(desktopLayout.navBarRect && desktopLayout.topbarRect)
+      && desktopLayout.navBarRect.top >= (desktopLayout.canvasTitleRect?.bottom ?? 0) - 1
+      && desktopLayout.topbarRect.top >= desktopLayout.navBarRect.bottom - 1,
+    JSON.stringify({
+      titleBottom: desktopLayout.canvasTitleRect?.bottom,
+      navTop: desktopLayout.navBarRect?.top,
+      navBottom: desktopLayout.navBarRect?.bottom,
+      topbarTop: desktopLayout.topbarRect?.top,
+    })
+  );
 
   // 验证项目面板 KPI、四步预演、筛选与 /cleanup-plan
   const kpiText = await page.locator('.cq-kpi-grid').innerText();
@@ -285,6 +315,32 @@ try {
   await page.waitForSelector('.mobile-page[data-page="projects"] [data-cq-panel="cq-demo"]', { timeout: 10000 });
   await page.locator('.mobile-page[data-page="projects"] #cq-tab-git').click();
   await page.waitForSelector('.mobile-page[data-page="projects"] #cq-panel-git', { timeout: 5000 });
+
+  // 校验手机端悬浮顶栏按钮/胶囊与面板内容 boundingBox 零重叠
+  const mobileChromeBoxes = [];
+  const chromeLocators = page.locator('.mobile-page[data-page="projects"].live .mobile-page-header button, .mobile-page[data-page="projects"].live .mobile-page-header .mobile-panel-capsule, .mobile-page[data-page="projects"].live .mobile-page-header .g2-fab');
+  const chromeCount = await chromeLocators.count();
+  for (let i = 0; i < chromeCount; i += 1) {
+    const el = chromeLocators.nth(i);
+    if (await el.isVisible()) {
+      const box = await el.boundingBox();
+      if (box && box.width > 0 && box.height > 0) mobileChromeBoxes.push(box);
+    }
+  }
+  const mobileTopbarBox = await page.locator('.mobile-page[data-page="projects"].live .cq-topbar').boundingBox();
+  const mobileTitleBox = await page.locator('.mobile-page[data-page="projects"].live .cq-title').boundingBox();
+  const overlaps = (a, b) => Boolean(a && b)
+    && a.x < b.x + b.width
+    && a.x + a.width > b.x
+    && a.y < b.y + b.height
+    && a.y + a.height > b.y;
+  const chromeOverlapsContent = mobileChromeBoxes.some((cb) => overlaps(cb, mobileTopbarBox) || overlaps(cb, mobileTitleBox));
+  assert(
+    '手机端悬浮顶栏按钮/胶囊与面板内容 boundingBox 零重叠',
+    mobileChromeBoxes.length > 0 && Boolean(mobileTopbarBox) && !chromeOverlapsContent,
+    JSON.stringify({ chrome: mobileChromeBoxes, topbar: mobileTopbarBox, title: mobileTitleBox })
+  );
+
   const mobileLightOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   assert('移动端亮色窄窗 (390px) 零横向溢出', !mobileLightOverflow);
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'mobile-git-light.png'), fullPage: false });

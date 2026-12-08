@@ -1,45 +1,57 @@
 /* changeQueuePanel.css — Stand 变更申请/验收队列双面板（P4 权威原型对齐，桌面实底不透明） */
 
-.canvas-tab-pane[data-projects-view="change-queue"],
-.mobile-page[data-projects-view="change-queue"] {
+.canvas-tab-pane[data-projects-view="change-queue"].active {
   display: flex;
   flex-direction: column;
-  height: 100%;
   overflow: hidden;
   background: var(--st-bg, #f5f6f8);
-}
-
-body:not(.mobile-layer) .canvas-tab-pane[data-projects-view="change-queue"] .flowmap-nav-bar {
-  position: relative;
-  top: 0;
-  left: 0;
-  right: 0;
-  flex: 0 0 auto;
-  border-radius: 0;
-  border-left: 0;
-  border-right: 0;
-  border-top: 0;
-  border-bottom: 1px solid var(--color-border, var(--st-border));
-  background: var(--st-surface, #ffffff);
-  backdrop-filter: none;
 }
 
 .cq-view-body {
   flex: 1 1 auto;
   min-height: 0;
-  padding-top: 0 !important;
   overflow-y: auto;
   overflow-x: hidden;
   box-sizing: border-box;
 }
 
-body.mobile-layer .mobile-page[data-projects-view="change-queue"] .flowmap-nav-bar {
+body:not(.mobile-layer) .canvas-tab-pane[data-projects-view="change-queue"] .cq-view-body {
+  padding-top: var(--panel-head-2row, 102px);
+  scroll-padding-top: var(--panel-head-2row, 102px);
+}
+
+body.mobile-layer #mobile-pages .mobile-page-body > .canvas-tab-pane[data-projects-view="change-queue"] .flowmap-nav-bar {
   display: none;
 }
 
-body.mobile-layer .cq-view-body {
-  padding-top: 64px !important;
-  padding-bottom: 88px;
+body.mobile-layer #mobile-pages .mobile-page-body > .canvas-tab-pane[data-projects-view="change-queue"] .cq-view-body {
+  padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  padding-bottom: var(--mobile-scroll-end, 88px);
+  scroll-padding-bottom: var(--mobile-scroll-end, 88px);
+}
+
+body.mobile-layer #mobile-pages .mobile-page-body > .canvas-tab-pane[data-projects-view="change-queue"] .cq-view {
+  padding-top: 8px;
+}
+
+.flowmap-nav-bar .cq-nav-btn {
+  min-height: 26px;
+  height: 26px;
+  padding: 0 var(--ds-space-3, 12px);
+  border-radius: var(--ds-radius-pill, 999px);
+  border: 1px solid var(--ds-control-border, rgba(127, 138, 154, 0.28));
+  background: var(--ds-control-bg, transparent);
+  color: var(--ds-text, inherit);
+  font-family: var(--ds-font-ui, inherit);
+  font-size: var(--ds-fs-btn, 12px);
+  font-weight: var(--ds-fw-btn, 500);
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .cq-summary-bar {
@@ -407,12 +419,19 @@ html[data-theme="dark"] .cq-view {
 
 .cq-btn {
   appearance: none;
-  border: 1px solid var(--cq-border);
-  background: var(--cq-card);
-  color: var(--cq-fg);
-  font: 500 12.5px/1.4 inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-1h, 6px);
+  border: 1px solid var(--ds-control-border, var(--cq-border));
+  background: var(--ds-control-bg, var(--cq-card));
+  color: var(--ds-text, var(--cq-fg));
+  font-family: var(--ds-font-ui, inherit);
+  font-size: var(--ds-fs-btn, 12.5px);
+  font-weight: var(--ds-fw-btn, 500);
+  line-height: 1.4;
   padding: 6px 12px;
-  border-radius: var(--ds-radius-sm, 7px);
+  border-radius: var(--ds-radius-input, 7px);
   cursor: pointer;
   box-shadow: var(--btn-shadow, none);
 }
