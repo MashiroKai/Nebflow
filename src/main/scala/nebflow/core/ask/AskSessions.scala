@@ -49,7 +49,8 @@ object AskSessions:
       "ask_write",
       "PdfPage",
       "gitviz_graph",
-      "gitviz_handoff"
+      "gitviz_handoff",
+      "Card"
     )
 
   /** Kernel base tools shared across Temp and Canvas Ask sessions (no orchestration tools). */
@@ -58,15 +59,15 @@ object AskSessions:
 
   /** Tools exposed only to user-facing sessions (Bot/Temp/Ask), stripped from background/node/general roles. */
   val UserFacingOnlyTools: Set[String] =
-    Set("Card", "ChatHistorySearch", "HandoffToBot")
+    Set("ChatHistorySearch", "HandoffToBot")
 
-  /** Temp session toolset: Kernel base tools + AskUserQuestion + Card + WebSearch/WebFetch + ChatHistorySearch + HandoffToBot. */
+  /** Temp session toolset: Kernel base tools + AskUserQuestion + Pop + WebSearch/WebFetch + ChatHistorySearch + HandoffToBot. */
   val TempSessionAllowedTools: Set[String] =
-    KernelBaseTools ++ Set("WebSearch", "WebFetch", "AskUserQuestion") ++ UserFacingOnlyTools
+    KernelBaseTools ++ Set("WebSearch", "WebFetch", "AskUserQuestion", "Pop") ++ UserFacingOnlyTools
 
-  /** Canvas Ask toolset: Ask exclusives + Kernel base tools + Card + WebSearch/WebFetch + ChatHistorySearch + HandoffToBot. */
+  /** Canvas Ask toolset: Ask exclusives (incl. Card) + Kernel base tools + WebSearch/WebFetch + ChatHistorySearch + HandoffToBot (no Pop). */
   val AllowedTools: Set[String] =
-    AskExclusiveTools ++ (TempSessionAllowedTools - "AskUserQuestion")
+    AskExclusiveTools ++ (TempSessionAllowedTools - "AskUserQuestion" - "Pop")
 
   /** GitViz Ask extends the closed Canvas Ask face only with its two scoped handoff tools. */
   val GitVizAllowedTools: Set[String] = AllowedTools ++ Set("gitviz_graph", "gitviz_handoff")
@@ -284,6 +285,7 @@ enum AskTerminalStatus(val wire: String):
 end AskTerminalStatus
 
 object AskTerminalStatus:
+
   def fromWire(s: String): Option[AskTerminalStatus] = s match
     case "completed" => Some(Completed)
     case "failed" => Some(Failed)

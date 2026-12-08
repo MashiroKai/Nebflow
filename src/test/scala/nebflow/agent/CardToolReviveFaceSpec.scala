@@ -53,9 +53,9 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
       AskSessions.AllowedTools,
       "the ask face must be exactly AskSessions.AllowedTools (closed set)"
     )
-    // Phase 3: Card decoupled from AskExclusiveTools, shared across Bot, Temp, and Canvas Ask.
-    assert(!AskSessions.AskExclusiveTools.contains("Card"), "Card must no longer be Ask-exclusive")
-    assert(AskSessions.TempSessionAllowedTools.contains("Card"), "Card must be in TempSessionAllowedTools")
+    // uicard rollout (2026-12-08): Ask = uicard + Card; Bot/Temp = uicard + Pop.
+    assert(AskSessions.AskExclusiveTools.contains("Card"), "Card must be Ask-exclusive")
+    assert(!AskSessions.TempSessionAllowedTools.contains("Card"), "Card must not be in TempSessionAllowedTools")
     // LLM 实际面：注册表里能取到 Card 的 schema（否则名字进集也发不出去）。
     assert(
       ask.llmFaceHas("Card"),
@@ -144,7 +144,7 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
     // Pop 仍只挂在 Nebula 的编排面上；Phase 3: Card 开放给 Bot/Root 面。
     val nb = ToolFaceReadings.row("Nebula root (converged, decl=[])")
     assert(nb.allowedHas("Pop"), "Pop stays on the Nebula root face")
-    assert(nb.allowedHas("Card"), "Phase 3: Nebula root/Bot face carries Card")
+    assert(!nb.allowedHas("Card"), "uicard rollout: Nebula root/Bot face uses Pop, not Card")
     val general = ToolFaceReadings.row("general (tools=[*])")
     assert(!general.allowedHas("Pop"), "Pop stays off the general face")
 

@@ -721,7 +721,8 @@ Delivery follows recipient state (there is no delivery parameter to set):
                       // queue 全腿（各腿都吃 effectiveMessage）；blocks 由消解后文本
                       // 构造 ⇒ 图像腿内嵌文本同解。接收方零工具调用。
                       msgTokensResolve(ctx, message).flatMap { resolvedMessage =>
-                        val effectiveMessage = withAttachmentsNote(resolvedMessage, attachmentPaths)
+                        val downgradedMessage = nebflow.shared.UiCardFallback.downgrade(resolvedMessage)
+                        val effectiveMessage = withAttachmentsNote(downgradedMessage, attachmentPaths)
                         val blocks = ImageInject.messageBlocks(effectiveMessage, attachments)
                         ctx.actorSystem match
                           case None =>

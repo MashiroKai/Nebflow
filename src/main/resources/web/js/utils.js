@@ -1,4 +1,5 @@
 import { sanitizeMarkdownHtml, markTrustedMath } from './mdSanitize.js';
+import { renderUiCard } from './uicard.js';
 import state from './state.js';
 
 // ask-code-copy 修（2026-12-01）：代码块复制改走剪贴板单源（安全上下文
@@ -668,6 +669,32 @@ function _swapFenceBlocks(html, re, lang, openFence, srcAttr, cls) {
     return `<div class="${cls}" ${srcAttr}="${code}"><div class="${cls}-body"><div class="${cls}-ph"></div></div></div>`;
   });
 }
+const RE_UICARD_BLOCK = /<pre><code class="language-uicard"[^>]*>([\s\S]*?)<\/code><\/pre>/g;
+
+function _decodeFenceEntities(s) {
+  return s
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function _swapUiCardBlocks(html, openFence) {
+  RE_UICARD_BLOCK.lastIndex = 0;
+  let total = 0;
+  while (RE_UICARD_BLOCK.exec(html) !== null) total++;
+  if (total === 0) return html;
+  let seen = 0;
+  RE_UICARD_BLOCK.lastIndex = 0;
+  return html.replace(RE_UICARD_BLOCK, (full, code) => {
+    seen++;
+    if (seen === total && openFence === 'uicard') return full;
+    const res = renderUiCard(_decodeFenceEntities(code));
+    return res ? res.html : full;
+  });
+}
+
 // human-face batch (2026-10-30, 设计稿 docs/design/20261030_human-readable-
 // presentation.zh-CN.md 二期): marked v12 emits a fenced ```human block in the
 // same shape as mermaid (plain <pre>, single language class, escaped body).
@@ -1184,6 +1211,7 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   //         块，围栏一闭合就整块出现一次。
   //   理由：逐 token 重渲 = 每帧一次 mermaid.render + 布局抖动，且半截语法必然
   //   报错；两条判据把「产图」钉在「这一版文本已经定稿」上。
+  html = _swapUiCardBlocks(html, _trailingOpenFence(protected_));
   if (allowDiagram) {
     const openFence = _trailingOpenFence(protected_);
     html = _swapFenceBlocks(html, RE_MERMAID_BLOCK, 'mermaid', openFence, 'data-mermaid-src', 'nf-mermaid');

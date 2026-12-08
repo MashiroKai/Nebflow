@@ -542,7 +542,6 @@ object AgentCore:
     // 用户面（Pop = Nebula 专属可视化出口，2026-09-10 作者裁定——Nebula 本体
     // 专属保留；非 Nebula 身份由 NebulaExclusiveTools 剥 + PopTool 身份闸兜底）
     "AskUserQuestion",
-    "Card",
     "Pop",
     // 平台
     "Schedule",

@@ -241,6 +241,14 @@ Example (URL): {"filePath": "https://example.com"}"""
   private def isRootAgentSession(ctx: ToolContext): Boolean =
     RootAgentIdentity.isRootAgent(ctx.agentDef, ctx.depth)
 
+  private def isAuthorizedPopSession(ctx: ToolContext): Boolean =
+    isRootAgentSession(ctx) ||
+      ctx.isTrustedTempExecution ||
+      ctx.isTrustedBotExecution ||
+      (ctx.agentDef.exists(_.name == "temp") && ctx.depth == 0)
+
+  override def allowsTempSessionIdentity: Boolean = true
+
   // ── input shape ───────────────────────────────────────────────────────────
 
   /**
@@ -986,7 +994,7 @@ Example (URL): {"filePath": "https://example.com"}"""
 
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     // 身份闸最前——先于任何副作用（filePath 解析 / 文件读 / 内联 / WS 发送）。
-    if !isRootAgentSession(ctx) then IO.pure(Left(RootOnlyError))
+    if !isAuthorizedPopSession(ctx) then IO.pure(Left(RootOnlyError))
     else doCall(input, ctx)
 
   /** Nebula 本体根会话的 Pop 实现（身份已过闸）。 */

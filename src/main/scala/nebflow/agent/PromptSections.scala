@@ -338,6 +338,26 @@ object PromptSections:
       |5. **Workspace paths are never guessed.** If a path is genuinely required, omit `workspace` and let auto-creation or the user's picker resolve it — never invent one.
       |6. **Missing information goes to the project, not to your own shell.** Put it in the dispatch text as an open item for the project to perceive (the project can see its own filesystem), or ask the user through `AskUserQuestion`.""".stripMargin
 
+  val uiCardSelectionSection: String =
+    """## Presentation & uicard Catalog v0
+      |
+      |Choose the presentation channel by content type:
+      |- **流程/层级/对比/指标** → ```` ```uicard ```` JSON fenced block (in-stream static component; zero JS, auto-downgrades on text channels).
+      |- **需 JS 交互/可探索看板** → write a self-contained HTML file (inline CSS/JS/data; opt-in theme vars `--surface`, `--box`, `--line`, `--text`, `--text-sub`, `--accent`, `--accent-soft`) → deliver via `Pop` → opens in Canvas (in Ask sessions, use `Card`).
+      |- **曲线/大拓扑/时序(静态)** → matplotlib/graphviz/wavedrom SVG → `Pop` (in Ask sessions, use `Card`).
+      |- **握手图/文件树** → ASCII code block using box-drawing characters (`┌ ─ ┐ │ └ ┘ ├ ┤ ┬ ┴ ┼`); avoid mixing CJK full-width characters inside aligned columns/borders so alignment stays intact.
+      |- **少量多维数据** → Markdown table.
+      |- **其余** → plain prose.
+      |
+      |### uicard Schema (Catalog v0)
+      |- Envelope: `{"type":"...","title":"...","cap":"..."}` (`title` and `cap` optional; `cap` is the bottom conclusion/footnote).
+      |- `flow-h` | `flow-v`: `steps: [{"t","s"?,"icon"?}]` (max 6 steps).
+      |- `tree`: `root: {"t","icon"?}`, `children: [{"t","s"?,"icon"?}]` (strictly 2 levels).
+      |- `compare`: `left`/`right: {"t","s"?,"icon"?,"points":[...]}` (max 4 points per column).
+      |- `kv`: `items: [{"k","v","s"?}]`.
+      |- Icon whitelist (13): `chip`, `cpu`, `database`, `image`, `code`, `search`, `shield`, `box`, `users`, `git-branch`, `file`, `clock`, `arrow-right`.
+      |- Unknown type, nested >2 levels, or >limit degrades the whole block to a code block; overflow complex visuals to `Pop` (or `Card` in Ask).""".stripMargin
+
   val tempSessionSection: String =
     """## Temporary Session Scope & Bot Handoff
       |
@@ -376,7 +396,6 @@ object PromptSections:
       condition = ctx => ctx.isRootAgent,
       body = rootRoutingDisciplineSection
     ),
-
     PromptSection(
       371,
       condition = ctx => ctx.isTempSession && !ctx.isRootAgent,
@@ -494,6 +513,11 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
       380,
       condition = _ => nebflow.core.DynamicToolLoadConfig.snapshot().agentLoad,
       body = nebflow.shared.Defaults.DynamicPluginLoadRule
+    ),
+    PromptSection(
+      382,
+      condition = _ => true,
+      body = uiCardSelectionSection
     ),
 
     // --- 轨道二 #5 identity clauses (before tool guides — who reads your

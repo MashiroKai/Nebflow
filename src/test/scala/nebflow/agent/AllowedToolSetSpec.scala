@@ -893,7 +893,9 @@ class AllowedToolSetSpec extends FunSuite:
       assertEquals(planNames, nebflow.core.ask.AskSessions.TempSessionAllowedTools)
       assertEquals(listNames, nebflow.core.ask.AskSessions.TempSessionAllowedTools)
       assert(planNames.contains("AskUserQuestion"), "tempSession must expose AskUserQuestion")
-      Set("Delegate", "Mail", "Project", "AgentControl", "Task", "Pop", "Schedule", "TaskList").foreach { forbidden =>
+      assert(planNames.contains("Pop"), "tempSession must expose Pop")
+      assert(!planNames.contains("Card"), "tempSession must not expose Card")
+      Set("Delegate", "Mail", "Project", "AgentControl", "Task", "Schedule", "TaskList").foreach { forbidden =>
         assert(!planNames.contains(forbidden), s"tempSession must not expose orchestration tool $forbidden")
       }
     }
@@ -912,7 +914,10 @@ class AllowedToolSetSpec extends FunSuite:
     assert(rendered.contains("需要我帮你转发给哪个 Bot 吗？"), "temp session prompt must include handoff inquiry guidance")
     assert(rendered.contains("HandoffToBot"), "temp session prompt must mention HandoffToBot")
     assert(!rendered.contains("# Mounted Projects"), "temp session prompt must not include Mounted Projects")
-    assert(!rendered.contains("Routing discipline (root agent)"), "temp session prompt must not include root routing discipline")
+    assert(
+      !rendered.contains("Routing discipline (root agent)"),
+      "temp session prompt must not include root routing discipline"
+    )
     assert(!ContextRefresher.shouldInjectMemory("Nebula", headless = false, isBot = false, isTempSession = true))
     assert(!ContextRefresher.shouldInjectMemory("temp", headless = false, isBot = false, isTempSession = true))
 end AllowedToolSetSpec
