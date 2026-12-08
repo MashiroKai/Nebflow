@@ -2079,7 +2079,7 @@ export function restoreInputDraft(sessionId, view) {
   const textToRestore = storeText || (draft && typeof draft.text === 'string' && draft.text.trim() ? draft.text : '');
   if (textToRestore || draft) {
     setComposerText(input, textToRestore);
-    view.pendingAttachments = draft?.attachments || [];
+    view.pendingAttachments = Array.isArray(draft?.attachments) ? JSON.parse(JSON.stringify(draft.attachments)) : [];
     import('./chat.js').then(({ renderAttachmentPreview }) => {
       setActiveView(view);
       renderAttachmentPreview();
