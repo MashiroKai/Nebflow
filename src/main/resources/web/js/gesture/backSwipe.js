@@ -159,6 +159,7 @@ function cleanupGesture() {
 }
 
 function onDown(e) {
+  if (document.body.classList.contains('mobile-layer')) return;
   if (g) return;
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   const top = topBackHandler();

@@ -36,6 +36,7 @@ import {
 import { favKind, presentTabs, filterFavorites, extOf, displayPath } from './canvasFavoritesCore.js';
 import { buildFieldShell } from './socialSearchCore.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
+import { registerOverlayBack } from './gesture/backSwipe.js';
 
 const PAGE_ID = 'canvas-fav-page';
 /** 无限滚动：每批渲染条数。 */
@@ -414,7 +415,8 @@ export function openFavoritesPage(opts = {}) {
   built.el.tabIndex = -1;
   built.el.style.outline = 'none';
   document.body.appendChild(built.el);
-  current = { ...built, previousFocus };
+  const releaseBack = registerOverlayBack('canvas-favorites', () => closeFavoritesPage(), built.el);
+  current = { ...built, previousFocus, releaseBack };
   requestAnimationFrame(() => {
     built.el.classList.add('is-open');
     built.el.focus({ preventScroll: true });
@@ -426,6 +428,7 @@ export function openFavoritesPage(opts = {}) {
 /** 关闭收藏页。 */
 export function closeFavoritesPage() {
   if (!current) return;
+  current.releaseBack?.release?.();
   current.dispose();
   current.el.remove();
   const previousFocus = current.previousFocus;

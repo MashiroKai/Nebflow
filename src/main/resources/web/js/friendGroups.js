@@ -38,6 +38,7 @@ import { bindImeGuard, isImeComposing } from './imeGuard.js';
 import { avatarNodeFor, attachAvatarFallback } from './avatarRender.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { createPlusIcon } from './components/createFab.js';
+import { registerOverlayBack } from './gesture/backSwipe.js';
 
 // ── 九项裁定常量（唯一落点）────────────────────────────────
 // 成员上限 50（O①，root 裁定 ④「成员上限 50」）：权威闸在服务端；客户端只在
@@ -406,7 +407,12 @@ export function openCreateGroupDialog() {
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-label', t('contacts.createGroupTitle'));
 
-  const close = () => overlay.remove();
+  let backHandle = null;
+  const close = () => {
+    backHandle?.release?.();
+    overlay.remove();
+  };
+  backHandle = registerOverlayBack('create-group', close, overlay);
 
   // ── ① 顶栏（手机层走共享工厂 buildPanelPageHeader：零高悬浮带 + 48 圆钮 + 居中胶囊；
   // 桌面保留原 .fm-pick-header 模态顶栏，零改动）
