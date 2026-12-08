@@ -5655,8 +5655,8 @@ body.nf-stack-dragging {
    semantics — the media's own ratio no longer drives the box). Scoped to
    .pop-stack-view ONLY: the expanded rows and the flat single keep `contain`
    and their own ratios (zcode-484 D1/D3 stand there — 展开态不受扇形影响). */
-.pop-stack-view .pop-img,
-.pop-stack-view .pop-video { object-fit: cover; }
+.pop-stack-view img.pop-img,
+.pop-stack-view .pop-video { width: 100%; height: 100%; object-fit: cover; }
 
 /* zcode-484 D1/D3: outside the collapsed stack (flat single, expanded rows)
    the media fills its box WITHOUT being cropped. `cover`

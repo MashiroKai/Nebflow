@@ -105,11 +105,14 @@ function computeCrop(img, boxAspect) {
   let winW, winH, panX, panY; // panX/panY = 该维是否可平移
   if (aspect > boxAspect) { winH = h; winW = Math.max(1, Math.round(h * boxAspect)); panX = true; panY = false; }
   else { winW = w; winH = Math.max(1, Math.round(w / boxAspect)); panX = false; panY = true; }
+  const panSpan = panX ? w - winW : h - winH;
+  if (panSpan <= 0) return '50.0% 50.0%';
 
   // 截图类判定（下半近均匀行占比 / 超纵且内容压顶）。
   const bottomFlat = flatRowFraction(lum, w, h, Math.floor(h / 2), h);
-  const topEdge = regionEdgeMean(intE, w, 0, Math.floor(h / 3), w, Math.floor(h / 3));
-  const bottomEdge = regionEdgeMean(intE, w, h - Math.floor(h / 3), h - Math.floor(h / 3), w, Math.floor(h / 3));
+  const thirdH = Math.max(1, Math.floor(h / 3));
+  const topEdge = regionEdgeMean(intE, w, 0, 0, w, thirdH);
+  const bottomEdge = regionEdgeMean(intE, w, 0, h - thirdH, w, thirdH);
   const screenshotLike = bottomFlat >= FLAT_FRACTION ||
     (aspect <= 1 / TALL_ASPECT && topEdge >= bottomEdge * EDGE_RATIO);
 
@@ -118,7 +121,7 @@ function computeCrop(img, boxAspect) {
   const steps = STEPS;
   for (let s = 0; s <= steps; s++) {
     const t = s / steps; // 0=起（顶/左）1=终（底/右）
-    const off = Math.round((panX ? w - winW : h - winH) * t);
+    const off = Math.round(panSpan * t);
     const wx = panX ? off : 0, wy = panY ? off : 0;
     const a = winW * winH;
     const sL = rectSum(intL, w, wx, wy, winW, winH);
@@ -129,7 +132,7 @@ function computeCrop(img, boxAspect) {
     const edgeDensity = Math.min(1, (sE / a) / 96); // |∇| 和 ≈0–192 归一
     const entropy = windowEntropy(lum, w, wx, wy, winW, winH);
     let score = 0.45 * edgeDensity + 0.35 * variance + 0.20 * entropy;
-    if (screenshotLike) score *= 1 + TOP_BIAS * (1 - t); // 顶部偏置：越顶分越高
+    if (panY && screenshotLike) score *= 1 + TOP_BIAS * (1 - t); // 顶部偏置仅作用于纵向滑窗
     if (!best || score > best.score) best = { score, x: panX ? t * 100 : 50, y: panY ? t * 100 : 50 };
   }
   if (!best) return null;
