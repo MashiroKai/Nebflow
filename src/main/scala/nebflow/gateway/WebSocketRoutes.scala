@@ -3083,8 +3083,7 @@ class WebSocketRoutes(
                               // (file/document/html-element) into [引用: …]
                               // injection blocks; refType=task fail-open 跳过。
                               processRefs(json, blocks, msgSessionId).flatMap { _ =>
-                                ConsoleQuoteResolver
-                                  .resolve(content, sharedResources.scheduledTaskStore, sharedResources.msgTokens)
+                                resolveConsoleUserInput(msgSessionId, content)
                                   .flatMap { resolvedContent =>
                                     if content.nonEmpty then blocks.update(0, ContentBlock.Text(resolvedContent))
                                     // device-provenance 批：标记块前插为首块（正文块逐字不动；
@@ -3424,7 +3423,7 @@ class WebSocketRoutes(
       // device-provenance 批：标记只进模型面（text 前缀，BridgeOrigin.compose 同序
       // ——标记块、空行、正文）；上方 UiMessage 行保持裸正文（两 face 分离原律）。
       (if fromUser then
-         ConsoleQuoteResolver.resolve(content, sharedResources.scheduledTaskStore, sharedResources.msgTokens)
+         resolveConsoleUserInput(sessionId, content)
        else IO.pure(content)).flatMap { resolvedContent =>
         // 附图批：带媒体块时块即整条模型输入（AgentIdle 以 blocks 为准、text 只作
         // 无块回退），故正文块前置于附加块；无媒体 ⇒ blocks=None 逐字现状。
@@ -3551,6 +3550,19 @@ class WebSocketRoutes(
     "bower_components",
     "Movies"
   )
+
+  private def resolveConsoleUserInput(sessionId: String, content: String): IO[String] =
+    for
+      resolved <- ConsoleQuoteResolver.resolve(content, sharedResources.scheduledTaskStore, sharedResources.msgTokens)
+      isTemp <-
+        if sessionId.nonEmpty && resolved.contains("@") then
+          nebflow.agent.BotIdentityResolver.isTempSession(Some(sessionId), sharedResources.sessionStore)
+        else IO.pure(false)
+      out <-
+        if isTemp then
+          nebflow.core.project.ProjectStore.list().map(ConsoleQuoteResolver.expandTempProjectMentions(resolved, _))
+        else IO.pure(resolved)
+    yield out
 
   /**
    * #303 D1/D5: resolve unified refs (refType ≠ task) into [引用: …]

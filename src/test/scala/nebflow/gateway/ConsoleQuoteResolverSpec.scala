@@ -5,6 +5,7 @@ import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.msgtokens.MsgTokenRegistry
+import nebflow.core.project.ProjectDef
 import nebflow.core.scheduler.{ScheduledTask, ScheduledTaskStore}
 
 class ConsoleQuoteResolverSpec extends CatsEffectSuite:
@@ -124,5 +125,24 @@ class ConsoleQuoteResolverSpec extends CatsEffectSuite:
         assert(out.contains(image.toNIO.toRealPath().toString), out)
       }
       .guarantee(IO.blocking(os.remove.all(root)))
+  }
+  test("temp-session @project expansion resolves longest project name to workspace path without breaking emails") {
+    val projects = List(
+      ProjectDef(name = "stand", workspace = """D:\stand\stand""", agentFile = "AGENTS.md", createdAt = 1L),
+      ProjectDef(name = "stand dev", workspace = """D:\stand\stand-dev""", agentFile = "AGENTS.md", createdAt = 2L),
+      ProjectDef(name = "empty-ws", workspace = "", agentFile = "AGENTS.md", createdAt = 3L)
+    )
+    assertEquals(
+      ConsoleQuoteResolver.expandTempProjectMentions("请看@stand 的代码", projects),
+      """请看@stand (D:\stand\stand) 的代码"""
+    )
+    assertEquals(
+      ConsoleQuoteResolver.expandTempProjectMentions("check @stand dev and @STAND", projects),
+      """check @stand dev (D:\stand\stand-dev) and @STAND (D:\stand\stand)"""
+    )
+    assertEquals(
+      ConsoleQuoteResolver.expandTempProjectMentions("email user@stand and @unknown and @empty-ws", projects),
+      "email user@stand and @unknown and @empty-ws"
+    )
   }
 end ConsoleQuoteResolverSpec

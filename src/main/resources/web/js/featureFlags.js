@@ -300,6 +300,17 @@ export function gitvizSealed() {
   return GITVIZ_SEALED === true;
 }
 
+/**
+ * `#话题`（`#` 待办/话题补全与气泡交互）随待办封存一起封存：输入框 `#` 不弹补全，
+ * 会话内不激活 `#` 引用交互，底层模块与后端解析保留。
+ * @type {boolean}
+ */
+export const HASH_TOPIC_SEALED = true;
+
+export function hashTopicSealed() {
+  return HASH_TOPIC_SEALED === true;
+}
+
 // `outputBlockEnabled()`（output-block-gate 批 2026-11-01 的 `<output>` 用户可见块
 // 特性总闸）已在 report 块可见性批（作者令 2026-11-20）**整件退役**：可见性改由
 // 逐条消息的**发射会话身份**决定（帧上的 `isRoot` 正面打标），不再有「关 = 全文

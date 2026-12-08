@@ -21,9 +21,10 @@
 //   · 渲染只走 textContent（项目名/路径是数据不是标记）。
 //   · 样式沿用 `.mention-dropdown` 玻璃配方，不新增设计令牌。
 
-import { t } from './i18n.js';
 import { fetchProjects } from './nodeData.js';
 import { registerProvider, rankCandidates } from './tokenComplete.js';
+import state, { uiBridge } from './state.js';
+import { showDocumentTermCard, closeDocumentTermCard } from './documentTermCard.js';
 
 // ── 项目清单缓存（惰性，≤60s TTL，单飞请求）──────────────────────────────
 const MENTION_CACHE_TTL_MS = 60_000;
@@ -121,6 +122,37 @@ function notifyProjectsArrival() {
   }
 }
 
+function resolveActiveBotScope() {
+  if (typeof uiBridge.getActiveSessionBotScope === 'function') {
+    return uiBridge.getActiveSessionBotScope();
+  }
+  const active = Array.isArray(state.sessions)
+    ? state.sessions.find((s) => s.id === state.activeSessionId)
+    : null;
+  if (active?.sessionKind === 'bot' || state.activeBotId) {
+    return {
+      isResidentBot: true,
+      botId: active?.botId || state.activeBotId || null,
+      projectIds: null,
+    };
+  }
+  return { isResidentBot: false, botId: null, projectIds: null };
+}
+
+function scopeProjectsForActiveSession(projects) {
+  const valid = projects.filter((p) => p && typeof p.name === 'string' && p.name);
+  const scope = resolveActiveBotScope();
+  if (!scope || !scope.isResidentBot) return valid;
+  if (Array.isArray(scope.projectIds)) {
+    const allowed = new Set(scope.projectIds);
+    return valid.filter((p) => allowed.has(p.name));
+  }
+  if (scope.botId) {
+    return valid.filter((p) => Array.isArray(p.botIds) && p.botIds.includes(scope.botId));
+  }
+  return [];
+}
+
 // ── provider 注册（`@` 项目）────────────────────────────────────────────
 registerProvider({
   id: 'project',
@@ -128,13 +160,10 @@ registerProvider({
   titleKey: 'mention.title',
   emptyKey: 'mention.noMatch',
   /**
-   * 候选源：共享清单 → 补全行形状。项目名是 `@` 引用的解析键（逐字，含空格与
-   * 中文）；工作区路径既作副标题也作 detail 档（路径命中排在名称档之后，与旧版
-   * 「名称子串过滤」行为兼容且更宽一档）。
+   * 候选源：共享清单 → 按会话身份分流（常驻 Bot 只见已分配项目；临时会话/主会话见全部已挂载项目）。
    * @returns {Promise<Array<{name: string, subtitle: string, detail: string, createdAt: number}>>}
    */
-  load: () => getProjectsCached().then((projects) => projects
-    .filter((p) => p && typeof p.name === 'string' && p.name)
+  load: () => getProjectsCached().then((projects) => scopeProjectsForActiveSession(projects)
     .map((p) => {
       const workspace = typeof p.workspace === 'string' ? p.workspace : '';
       return {
@@ -149,10 +178,12 @@ registerProvider({
   insertText: (item) => '@' + item.name,
 });
 
-// ── 点击→文件浏览器 委托 ─────────────────────────────────────────────────
-// 一个 document 级委托监听覆盖所有渲染出来的 .mention-tag —— 后加的气泡、
-// 主窗口与 agent 弹窗一视同仁。规范名对着**同一份**共享快照解析：已卸载（或
-// 无工作区）的名字是静默 no-op，绝不报错。
+// ── 点击→词条式项目简介小窗 委托 ──────────────────────────────────────────
+// 点击会话里的 `@项目` 弹出词条式说明与介绍小窗（名称/描述/工作区/设备/归属 Bot/状态），
+// 不再跳转到文件浏览器；再次点击同一 chip、点关闭按钮、点击外部空白或按 Esc 收起。
+/** @type {Element | null} */
+let activeProjectTrigger = null;
+
 document.addEventListener('click', (e) => {
   const target = e.target;
   if (!(target instanceof Element)) return;
@@ -160,13 +191,18 @@ document.addEventListener('click', (e) => {
   if (!tag) return;
   const name = tag.getAttribute('data-project') || '';
   if (!name) return;
-  const project = getProjectsSnapshot().find((p) => p && p.name === name);
-  const workspace = project && typeof project.workspace === 'string' ? project.workspace : '';
-  if (!workspace) return;
-  // 与 projectTab 的「打开工作区」同一条懒加载 + toast 先例：静态 import 会把
-  // 文件树拖进每次页面加载。
-  import('./explorer.js').then(({ openExplorerAt }) => {
-    openExplorerAt(workspace);
-    window.__showToast?.(t('project.workspaceOpened', { path: workspace }), 'info');
-  }).catch(() => window.__showToast?.(t('project.openWorkspaceFail'), 'error'));
+  if (activeProjectTrigger === tag) {
+    activeProjectTrigger = null;
+    closeDocumentTermCard();
+    return;
+  }
+  const project = getProjectsSnapshot().find((p) => p && p.name === name) || { name };
+  activeProjectTrigger = tag;
+  void showDocumentTermCard(tag, {
+    title: name,
+    project,
+    onClose: () => {
+      if (activeProjectTrigger === tag) activeProjectTrigger = null;
+    },
+  });
 });
