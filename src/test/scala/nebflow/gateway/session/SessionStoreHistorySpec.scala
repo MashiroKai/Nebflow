@@ -402,4 +402,62 @@ class SessionStoreHistorySpec extends CatsEffectSuite:
       yield assertEquals(total, 100, "Sessions under the cap keep all messages")
     }
   }
+
+  test("continuous backward pagination with mixed tool/large messages reaches index 0 without false end") {
+    withStore { store =>
+      val sid = "continuous-backward-paging"
+      val bigPayload = "X" * 8000
+      val msgs: List[UiMessage] = (0 until 135).toList.map { i =>
+        if i % 3 == 1 then UiMessage.Tool("Bash", s"tool-$i", s"out-$i-$bigPayload", isError = false)
+        else if i % 3 == 2 then UiMessage.Ai(s"ai-$i")
+        else UiMessage.User(s"user-$i")
+      }
+      for
+        _ <- store.createSession("Continuous Paging")
+        _ <- store.appendUiMessages(sid, msgs)
+        collected <- {
+          def loop(before: Option[Int], acc: List[UiMessage], steps: Int): IO[(List[UiMessage], Int)] =
+            assert(steps < 50, "Pagination loop exceeded safety bound")
+            store.getHistoryPage(sid, limit = 25, beforeIndex = before, maxBytes = Some(30 * 1024)).flatMap {
+              case (page, total, offset, hasMore) =>
+                assertEquals(total, 135)
+                assertEquals(hasMore, offset > 0, s"hasMore must equal offset > 0 (offset=$offset)")
+                val nextAcc = page ++ acc
+                if hasMore then loop(Some(offset), nextAcc, steps + 1)
+                else IO.pure((nextAcc, offset))
+            }
+          loop(None, Nil, 0)
+        }
+      yield
+        val (allCollected, finalOffset) = collected
+        assertEquals(finalOffset, 0)
+        assertEquals(allCollected.size, 135, "All 135 messages must be collected without gaps or duplicates")
+        assertEquals(allCollected.head, msgs.head)
+        assertEquals(allCollected.last, msgs.last)
+    }
+  }
+
+  test("beforeIndex > total clamps cleanly without falsely reporting hasMore=true on empty slice") {
+    withStore { store =>
+      val sid = "clamp-before-total"
+      val msgs = (1 to 12).map(i => userMsg(i)).toList
+      for
+        _ <- store.createSession("Clamp Before")
+        _ <- store.appendUiMessages(sid, msgs)
+        (page, total, offset, hasMore) <- store.getHistoryPage(sid, limit = 50, beforeIndex = Some(100))
+        (page1, _, offset1, hasMore1) <- store.getHistoryPage(sid, limit = 50, beforeIndex = Some(1))
+        (page0, _, offset0, hasMore0) <- store.getHistoryPage(sid, limit = 50, beforeIndex = Some(0))
+      yield
+        assertEquals(total, 12)
+        assertEquals(page.size, 12)
+        assertEquals(offset, 0)
+        assertEquals(hasMore, false)
+        assertEquals(page1.size, 1)
+        assertEquals(offset1, 0)
+        assertEquals(hasMore1, false)
+        assertEquals(page0.size, 0)
+        assertEquals(offset0, 0)
+        assertEquals(hasMore0, false)
+    }
+  }
 end SessionStoreHistorySpec

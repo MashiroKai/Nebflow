@@ -1912,7 +1912,9 @@ export function historyRowKey(m) {
   if (!m || typeof m !== 'object') return String(m);
   return [
     m.type || '',
+    m.label || '',
     typeof m.text === 'string' ? m.text : (m.summary || m.question || m.content || ''),
+    typeof m.input === 'string' ? m.input.slice(0, 128) : '',
     m.timestamp || 0,
     m.requestId || '',
     m.answerOf || '',

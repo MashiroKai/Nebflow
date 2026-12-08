@@ -2446,6 +2446,11 @@ onMessage('historyPage', (msg, view) => {
     view.pagination.pendingInitialLoad = false;
     view.pagination.pendingReconcile = false;
     view.pagination.loading = false;
+    if (view.pagination.total === 0 && typeof msg.total === 'number' && msg.total > 0) {
+      view.pagination.total = msg.total;
+      view.pagination.offset = typeof msg.offset === 'number' ? msg.offset : view.pagination.offset;
+      view.pagination.hasMore = !!msg.hasMore;
+    }
     return;
   }
 
@@ -2464,6 +2469,19 @@ onMessage('historyPage', (msg, view) => {
     // 真实代码；幂等重放（#570 家族封口 + 整块重挂载抽动收敛）与折叠态跨重放
     // 持久两枚修复随腿内嵌。分页字段更新在腿内无条件完成。
     replayHistoryPageInitialLoad(msg, view);
+    // If initial page has older history but doesn't overflow the viewport (e.g.
+    // collapsed tool cards, byte-budget cap, or small page limit), there is no
+    // scrollbar to trigger _primScrollGate; auto-fetch the next page after layout.
+    requestAnimationFrame(() => {
+      const chat = view.dom?.chat;
+      if (chat && view.pagination.hasMore && !view.pagination.loading &&
+          view.pagination.offset > 0 && state.activeSessionId === sid &&
+          chat.scrollHeight <= chat.clientHeight + 4) {
+        view.pagination.loading = true;
+        showHistoryLoader();
+        sendWs({ type: 'getHistory', sessionId: state.activeSessionId, limit: 50, beforeIndex: view.pagination.offset });
+      }
+    });
   } else if (msg.offset >= view.pagination.offset) {
     // Skipping duplicate response（迟到/重复帧：闸放行）
     view.pagination.loading = false;
@@ -2518,6 +2536,13 @@ onMessage('historyPage', (msg, view) => {
       if (!view.pagination.hasMore) showHistoryEnd();
       view.pagination.loading = false;
       hideHistoryLoader();
+      if ((chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
+          view.pagination.hasMore && !view.pagination.loading &&
+          state.activeSessionId === msg.sessionId && view.pagination.offset > 0) {
+        view.pagination.loading = true;
+        showHistoryLoader();
+        sendWs({ type: 'getHistory', sessionId: state.activeSessionId, limit: 50, beforeIndex: view.pagination.offset });
+      }
       return;
     }
     mountHistoryPageChunked(fresh, { scrollAnchor: chat }, {
@@ -2547,11 +2572,13 @@ onMessage('historyPage', (msg, view) => {
       onDone: () => {
         view.pagination.loading = false;
         hideHistoryLoader();
-        // 停在顶部续拉：用户已滚到顶且还有更旧页 ⇒ 不等下一次滚动手势，直接
-        // 预取下一页（单飞闸在握；hasMore 收口 / 非本会话时不续）。
-        if (chat.scrollTop < 100 && view.pagination.hasMore && !view.pagination.loading &&
+        // 停在顶部续拉：用户已滚到顶（或页面仍未撑满视口）且还有更旧页 ⇒
+        // 不等下一次滚动手势，直接预取下一页（单飞闸在握；hasMore 收口 / 非本会话时不续）。
+        if ((chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
+            view.pagination.hasMore && !view.pagination.loading &&
             state.activeSessionId === msg.sessionId && view.pagination.offset > 0) {
           view.pagination.loading = true;
+          showHistoryLoader();
           sendWs({ type: 'getHistory', sessionId: state.activeSessionId, limit: 50, beforeIndex: view.pagination.offset });
         }
       },

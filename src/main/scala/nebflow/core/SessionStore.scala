@@ -2493,12 +2493,15 @@ class SessionStore(
       val total = all.size
       val (rawOffset, rawSlice, rawHasMore) = beforeIndex match
         case None =>
-          val offset = Math.max(0, total - limit)
-          (offset, all.slice(offset, total), total > limit)
+          val safeLimit = Math.max(0, limit)
+          val offset = Math.max(0, total - safeLimit)
+          (offset, all.slice(offset, total), offset > 0)
         case Some(before) =>
-          val offset = Math.max(0, before - limit)
-          val actualLimit = Math.min(limit, before)
-          (offset, all.slice(offset, offset + actualLimit), before > limit)
+          val clampedBefore = Math.max(0, Math.min(before, total))
+          val safeLimit = Math.max(0, limit)
+          val offset = Math.max(0, clampedBefore - safeLimit)
+          val actualLimit = Math.min(safeLimit, clampedBefore)
+          (offset, all.slice(offset, offset + actualLimit), offset > 0)
       maxBytes match
         case Some(cap) if cap > 0 && rawSlice.size > 1 =>
           import io.circe.syntax.*
