@@ -6,7 +6,7 @@
   "protectedTargets": ["main", "release*"],
   "protectedPush": ["*"],
   "gateTier": "two-tier-format-affected-tests",
-  "acceptCheck": "python scripts/check-delivery.py --manifest-only",
+  "acceptCheck": "python scripts/run-accept-gate.py",
   "defaults": {
     "mergeOnComplete": true,
     "integrationLine": "creation-base",

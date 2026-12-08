@@ -124,6 +124,15 @@ object DeliveryMergeCoordinator:
     val output = new String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8).trim
     (process.waitFor(), output)
 
+  private def isManifestOnlyCheck(cmd: String): Boolean =
+    val lower = cmd.toLowerCase
+    lower.contains("--manifest-only") &&
+      !lower.contains("&&") &&
+      !lower.contains(";") &&
+      !lower.contains("sbt") &&
+      !lower.contains("testonly") &&
+      !lower.contains("run-accept-gate")
+
   private def updateRegistryState(
     registryFile: Path,
     registry: io.circe.JsonObject,
@@ -132,7 +141,8 @@ object DeliveryMergeCoordinator:
     target: Option[String] = None,
     sourceSha: Option[String] = None,
     error: Option[String] = None,
-    conflictFiles: List[String] = Nil
+    conflictFiles: List[String] = Nil,
+    conflictResolution: Option[Json] = None
   ): Unit =
     var obj = registry.add("state", state.asJson)
     mergeSha.foreach(sha => obj = obj.add("merge_commit", sha.asJson).add("merge_completed_at", Instant.now().toString.asJson))
@@ -144,6 +154,9 @@ object DeliveryMergeCoordinator:
     obj =
       if conflictFiles.nonEmpty then obj.add("conflict_files", conflictFiles.asJson)
       else obj.remove("conflict_files")
+    obj = conflictResolution match
+      case Some(cr) => obj.add("conflict_resolution", cr)
+      case None => obj.remove("conflict_resolution")
     Try(Files.writeString(registryFile, Json.fromJsonObject(obj).noSpaces, StandardCharsets.UTF_8))
     ()
 
@@ -188,6 +201,12 @@ object DeliveryMergeCoordinator:
       case Left(reason) => return Result("target_missing", None, reason)
       case Right(sha) => sha
 
+    val effectiveGateCmd = gateCommand.orElse(policy.acceptCheck).map(_.trim).filter(_.nonEmpty)
+    if effectiveGateCmd.isEmpty || effectiveGateCmd.exists(isManifestOnlyCheck) then
+      val msg = "acceptCheck / gateCommand with behavior tests is required; manifest-only or missing gate cannot merge"
+      updateRegistryState(registryFile, registry, "gate_not_configured", target = Some(target), error = Some(msg))
+      return Result("gate_not_configured", None, msg)
+
     val temp = Files.createTempDirectory("stand-delivery-merge-")
     val mergeRoot = temp.resolve("tree")
     git(root, List("worktree", "add", "--detach", mergeRoot.toString, baseSha)) match
@@ -203,48 +222,72 @@ object DeliveryMergeCoordinator:
         val files = git(mergeRoot, List("diff", "--name-only", "--diff-filter=U")).toOption.getOrElse("").linesIterator.filter(_.nonEmpty).toList
         git(mergeRoot, List("merge", "--abort"))
         cleanup(mergeRoot)
-        updateRegistryState(registryFile, registry, "conflict_pending", target = Some(target), error = Some(reason), conflictFiles = files)
+        val conflictPkg = SpecConflictMapper.mapConflicts(root, files, target, baseSha, branch)
+        val detailWithSpec = s"$reason\nconflictResolution=${conflictPkg.toJson.noSpaces}"
+        updateRegistryState(
+          registryFile,
+          registry,
+          "conflict_pending",
+          target = Some(target),
+          error = Some(reason),
+          conflictFiles = files,
+          conflictResolution = Some(conflictPkg.toJson)
+        )
         TaskLedgerStore.open().recordDeliveryAcceptedSync(
           event.taskId, event.worktreeId, event.project, sourceSha, branch, target, event.acceptedBy, policy.version,
           policy.gateTier, "conflict", baseSha, None, "conflict_pending", files
         )
-        return Result("conflict_pending", None, reason, conflictFiles = files)
+        return Result("conflict_pending", None, detailWithSpec, conflictFiles = files)
       case Right(_) => ()
 
-    val command = gateCommand.orElse(policy.acceptCheck)
-    val gateResult = command match
-      case None => "not-configured"
-      case Some(cmd) =>
-        val (exit, output) = runShell(mergeRoot, cmd)
-        if exit == 0 then "passed"
-        else
-          val mergeFailures = extractFailedCases(output)
-          val baselineDir = temp.resolve("baseline")
-          git(root, List("worktree", "add", "--detach", baselineDir.toString, baseSha)) match
-            case Left(_) =>
+    SpecRegressionGate.detectGitSpecWeakening(mergeRoot, baseSha) match
+      case Some(weak) =>
+        cleanup(mergeRoot)
+        updateRegistryState(registryFile, registry, "spec_weakened", target = Some(target), error = Some(weak.detail))
+        TaskLedgerStore.open().recordDeliveryAcceptedSync(
+          event.taskId, event.worktreeId, event.project, sourceSha, branch, target, event.acceptedBy, policy.version,
+          policy.gateTier, s"spec-weakened:${weak.reasonCode}", baseSha, None, "spec_weakened", Nil
+        )
+        return Result("spec_weakened", None, weak.detail, testNames = weak.weakenedAssertions ++ weak.unexecutedConstraints)
+      case None => ()
+
+    val cmd = effectiveGateCmd.get
+    val (exit, output) = runShell(mergeRoot, cmd)
+    val gateResult =
+      if exit == 0 then "strict-passed"
+      else
+        val mergeFailures = extractFailedCases(output)
+        val baselineDir = temp.resolve("baseline")
+        git(root, List("worktree", "add", "--detach", baselineDir.toString, baseSha)) match
+          case Left(_) =>
+            cleanup(mergeRoot)
+            updateRegistryState(registryFile, registry, "new_red_blocked", target = Some(target), error = Some(output))
+            TaskLedgerStore.open().recordDeliveryAcceptedSync(
+              event.taskId, event.worktreeId, event.project, sourceSha, branch, target, event.acceptedBy, policy.version,
+              policy.gateTier, "new-red", baseSha, None, "new_red_blocked", Nil
+            )
+            return Result("new_red_blocked", None, output, testNames = mergeFailures)
+          case Right(_) =>
+            val (baseExit, baseOut) = runShell(baselineDir, cmd)
+            cleanup(baselineDir)
+            if baseExit != 0 then
+              val baselineFailures = extractFailedCases(baseOut)
+              cleanup(mergeRoot)
+              val incidentMsg = s"INCIDENT: baseline ${baseSha.take(12)} is red; strict gate halts without silent exemption: $baseOut"
+              updateRegistryState(registryFile, registry, "baseline_red_incident", target = Some(target), error = Some(incidentMsg))
+              TaskLedgerStore.open().recordDeliveryAcceptedSync(
+                event.taskId, event.worktreeId, event.project, sourceSha, branch, target, event.acceptedBy, policy.version,
+                policy.gateTier, s"baseline-red-incident:${baselineFailures.mkString(";")}", baseSha, None, "baseline_red_incident", Nil
+              )
+              return Result("baseline_red_incident", None, incidentMsg, testNames = baselineFailures)
+            else
               cleanup(mergeRoot)
               updateRegistryState(registryFile, registry, "new_red_blocked", target = Some(target), error = Some(output))
               TaskLedgerStore.open().recordDeliveryAcceptedSync(
                 event.taskId, event.worktreeId, event.project, sourceSha, branch, target, event.acceptedBy, policy.version,
-                policy.gateTier, "new-red", baseSha, None, "new_red_blocked", Nil
+                policy.gateTier, s"new-red:${mergeFailures.mkString(";")}", baseSha, None, "new_red_blocked", Nil
               )
               return Result("new_red_blocked", None, output, testNames = mergeFailures)
-            case Right(_) =>
-              val (baseExit, baseOut) = runShell(baselineDir, cmd)
-              cleanup(baselineDir)
-              val baselineFailures = if baseExit == 0 then Nil else extractFailedCases(baseOut)
-              val newFailures = mergeFailures.filterNot(baselineFailures.contains)
-              if baseExit != 0 && mergeFailures.nonEmpty && newFailures.isEmpty then
-                s"baseline-red(${baseSha.take(12)}): ${baselineFailures.mkString("; ")}"
-              else
-                cleanup(mergeRoot)
-                val blocking = if newFailures.nonEmpty then newFailures else mergeFailures
-                updateRegistryState(registryFile, registry, "new_red_blocked", target = Some(target), error = Some(output))
-                TaskLedgerStore.open().recordDeliveryAcceptedSync(
-                  event.taskId, event.worktreeId, event.project, sourceSha, branch, target, event.acceptedBy, policy.version,
-                  policy.gateTier, s"new-red:${blocking.mkString(";")}", baseSha, None, "new_red_blocked", Nil
-                )
-                return Result("new_red_blocked", None, output, testNames = blocking)
 
     val mergeSha = git(mergeRoot, List("rev-parse", "HEAD")) match
       case Left(reason) => cleanup(mergeRoot); return Result("rejected", None, reason)
@@ -373,26 +416,10 @@ object DeliveryMergeCoordinator:
                   updateRegistryState(regPath, regObj, "awaiting_acceptance", target = Some(target))
                   Result("merge_disabled", None, "mergeOnComplete=false")
                 else
-                  val wtDir = rec.worktree.map(Paths.get(_)).filter(Files.isDirectory(_)).getOrElse(root)
-                  val checkCmd = policy.acceptCheck.orElse {
-                    if Files.isRegularFile(root.resolve("scripts/check-delivery.py")) then
-                      Some("python scripts/check-delivery.py --manifest-only")
-                    else None
-                  }
-                  val checkPassed = checkCmd match
-                    case None => Right(())
-                    case Some(cmd) =>
-                      val (code, out) = runShell(wtDir, cmd)
-                      if code == 0 then Right(()) else Left(out)
-                  checkPassed match
-                    case Left(err) =>
-                      updateRegistryState(regPath, regObj, "awaiting_acceptance", target = Some(target), error = Some(s"delivery check failed: $err"))
-                      Result("awaiting_acceptance", None, err)
-                    case Right(()) =>
-                      git(root, List("rev-parse", s"refs/heads/$branch^{commit}")) match
-                        case Left(err) => Result("rejected", None, err)
-                        case Right(sourceSha) =>
-                          val ev = DeliveryAccepted(taskId, wtId, project, sourceSha, branch, target, "engine-auto", policy.version)
-                          val res = accept(root, ev)
-                          logger.info(s"auto-accept for delegate=${rec.id} task=$taskId wt=$wtId status=${res.status}")
-                          res
+                  git(root, List("rev-parse", s"refs/heads/$branch^{commit}")) match
+                    case Left(err) => Result("rejected", None, err)
+                    case Right(sourceSha) =>
+                      val ev = DeliveryAccepted(taskId, wtId, project, sourceSha, branch, target, "engine-auto", policy.version)
+                      val res = accept(root, ev)
+                      logger.info(s"auto-accept for delegate=${rec.id} task=$taskId wt=$wtId status=${res.status}")
+                      res

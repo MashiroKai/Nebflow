@@ -68,7 +68,7 @@ class DeliveryMergeCoordinatorSpec extends FunSuite:
 
   test("isolated no-ff merge updates target without touching primary checkout, keeps branch, and is idempotent") {
     val policy =
-      """{"version":1,"integrationLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"],"protectedPush":["*"]}"""
+      """{"version":1,"integrationLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"],"protectedPush":["*"],"acceptCheck":"echo gate-ok"}"""
     val (repo, wtDir, sourceSha) = initRepoWithWorktree("repo-ok", policyJson = Some(policy))
     val ev = DeliveryMergeCoordinator.DeliveryAccepted(
       taskId = "3975",
@@ -92,7 +92,7 @@ class DeliveryMergeCoordinatorSpec extends FunSuite:
 
   test("DOSTEL policy integrating to main merges automatically when main is not protected") {
     val policy =
-      """{"version":1,"integrationLine":"main","mergeOnComplete":true,"protectedTargets":["release*"],"protectedPush":["*"]}"""
+      """{"version":1,"integrationLine":"main","mergeOnComplete":true,"protectedTargets":["release*"],"protectedPush":["*"],"acceptCheck":"echo gate-ok"}"""
     val (repo, _, sourceSha) = initRepoWithWorktree("repo-dostel", baseBranch = "main", policyJson = Some(policy))
     val ev = DeliveryMergeCoordinator.DeliveryAccepted(
       "3975", "demo-wt", "DOSTEL", sourceSha, "feat/demo", "main", "engine-auto", 1
@@ -113,7 +113,7 @@ class DeliveryMergeCoordinatorSpec extends FunSuite:
   }
 
   test("conflict returns conflict_pending with structured file list and leaves integration ref untouched") {
-    val policy = """{"version":1,"integrationLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"]}"""
+    val policy = """{"version":1,"integrationLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"],"acceptCheck":"echo gate-ok"}"""
     val (repo, wtDir, _) = initRepoWithWorktree("repo-conflict", policyJson = Some(policy))
     Files.writeString(wtDir.resolve("README.md"), "branch side\n", StandardCharsets.UTF_8)
     git(wtDir, "add", "README.md")
@@ -137,8 +137,8 @@ class DeliveryMergeCoordinatorSpec extends FunSuite:
     assertEquals(git(repo, "rev-parse", "refs/heads/feat/base"), baseBefore)
   }
 
-  test("new gate failure blocks merge while pre-existing baseline failure passes with note") {
-    val policy = """{"version":1,"integrationLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"]}"""
+  test("strict gate blocks candidate failure and halts on baseline red incident without silent exemption") {
+    val policy = """{"version":1,"integrationLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"],"acceptCheck":"echo gate-ok"}"""
     val (repo, _, sourceSha) = initRepoWithWorktree("repo-gate", policyJson = Some(policy))
     val ev = DeliveryMergeCoordinator.DeliveryAccepted(
       "3975", "demo-wt", "stand", sourceSha, "feat/demo", "feat/base", "engine-auto", 1
@@ -148,7 +148,8 @@ class DeliveryMergeCoordinatorSpec extends FunSuite:
     assert(blocked.testNames.exists(_.contains("suite_new")))
 
     val baselineRed = DeliveryMergeCoordinator.accept(repo, ev, gateCommand = Some("echo 'FAIL baseline_known' && exit 1"))
-    assertEquals(baselineRed.status, "merged")
+    assertEquals(baselineRed.status, "baseline_red_incident", s"detail=${baselineRed.detail}")
+    assert(baselineRed.detail.contains("INCIDENT"))
   }
 
   test("missing integration target returns target_missing") {
@@ -162,7 +163,7 @@ class DeliveryMergeCoordinatorSpec extends FunSuite:
   }
 
   test("delegate completion auto-emits delivery-accepted only when registered worktree and checks pass") {
-    val policy = """{"version":1,"integrationLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"]}"""
+    val policy = """{"version":1,"integrationLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"],"acceptCheck":"echo gate-ok"}"""
     val (repo, wtDir, _) = initRepoWithWorktree("repo-delegate", policyJson = Some(policy))
     val rec = DelegateRegistry.Record(
       id = "delegate-test-1",

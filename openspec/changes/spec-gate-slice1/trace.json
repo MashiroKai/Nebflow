@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "change": "spec-gate-slice1",
+  "mappings": [
+    {
+      "requirement": "GIT-HANDOFF-01",
+      "scenario": "GIT-HANDOFF-01-SCN",
+      "implementation": [
+        "src/main/scala/nebflow/core/tools/GitVizHandoffTool.scala",
+        "openspec/constraint-registry.json"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/project/SpecRegressionGateSpec.scala",
+          "name": "GIT-HANDOFF-01: GitVizHandoffTool routes panel request through AskHandoffPort without advancing refs"
+        }
+      ]
+    },
+    {
+      "requirement": "SPEC-GATE-01",
+      "scenario": "SPEC-GATE-01-SCN",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/SpecRegressionGate.scala",
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/project/SpecRegressionGateSpec.scala",
+          "name": "SPEC-GATE-01: strict evaluator halts on baseline red incident without silent exemption and passes only when all-green"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/project/DeliveryMergeCoordinatorSpec.scala",
+          "name": "strict gate blocks candidate failure and halts on baseline red incident without silent exemption"
+        }
+      ]
+    },
+    {
+      "requirement": "SPEC-GATE-02",
+      "scenario": "SPEC-GATE-02-SCN",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/SpecRegressionGate.scala",
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/project/SpecRegressionGateSpec.scala",
+          "name": "SPEC-GATE-02: spec weakening guard blocks deleted, skipped, or weakened-assertion tests"
+        }
+      ]
+    },
+    {
+      "requirement": "SPEC-GATE-03",
+      "scenario": "SPEC-GATE-03-SCN",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/SpecConflictMapper.scala",
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/project/SpecRegressionGateSpec.scala",
+          "name": "SPEC-GATE-03: conflict mapper attaches OpenSpec excerpts and target SHA, and escalates two-way spec edits"
+        }
+      ]
+    },
+    {
+      "requirement": "SPEC-GATE-04",
+      "scenario": "SPEC-GATE-04-SCN",
+      "implementation": [
+        ".nebflow/branch-policy.json",
+        "scripts/run-accept-gate.py",
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/project/SpecRegressionGateSpec.scala",
+          "name": "SPEC-GATE-04: DeliveryMergeCoordinator rejects missing or manifest-only acceptCheck and routes both entrypoints through unified gate"
+        }
+      ]
+    }
+  ]
+}
