@@ -2385,11 +2385,26 @@ onMessage('sessionList', (msg, view) => {
     }
     return s;
   });
+  const popoutParams = new URLSearchParams(window.location.search);
+  const isPopoutWin = popoutParams.get('popout') === '1';
+  if (isPopoutWin) document.body.classList.add('conv-popout');
+  const popoutSessId = isPopoutWin ? (popoutParams.get('sess') || '') : '';
+  const popoutBotId = isPopoutWin ? (popoutParams.get('botId') || '') : '';
+  const forcePopoutSess = Boolean(popoutSessId && !restoredSessionId);
   const keepCur = Boolean(curId && (curIsSpecial || mergedSessions.some(s => s.id === curId)));
-  const activeId = keepCur ? curId : msg.activeId;
-  const sessionsForSidebar = (curIsSpecial && curMeta && !mergedSessions.some(s => s.id === curId))
+  const activeId = forcePopoutSess ? popoutSessId : (keepCur ? curId : msg.activeId);
+  let sessionsForSidebar = (curIsSpecial && curMeta && !mergedSessions.some(s => s.id === curId))
     ? [curMeta, ...mergedSessions]
     : mergedSessions;
+  if (forcePopoutSess && !sessionsForSidebar.some(s => s && s.id === popoutSessId)) {
+    sessionsForSidebar = [{
+      id: popoutSessId,
+      ...(popoutBotId ? { botId: popoutBotId, sessionKind: 'bot' } : { sessionKind: 'temp' }),
+      name: popoutBotId ? 'Bot' : '新对话',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }, ...sessionsForSidebar];
+  }
 
   renderSessionSidebar(sessionsForSidebar, activeId);
   syncMainSessionChrome();

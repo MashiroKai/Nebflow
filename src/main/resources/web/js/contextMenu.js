@@ -46,7 +46,7 @@ export function isPopupMenuOpen() { return !!menuEl; }
  * Show a popup menu at (x, y).
  * @param {number} x clientX
  * @param {number} y clientY
- * @param {Array<{label: string, danger?: boolean, checked?: boolean, onClick?: () => void}>} items
+ * @param {Array<{label?: string, divider?: boolean, danger?: boolean, checked?: boolean, onClick?: () => void}>} items
  */
 export function showPopupMenu(x, y, items) {
   hidePopupMenu();
@@ -57,6 +57,14 @@ export function showPopupMenu(x, y, items) {
   menuEl.style.left = x + 'px';
   menuEl.style.top = y + 'px';
   for (const item of items) {
+    if (!item) continue;
+    if (item.divider) {
+      const sep = document.createElement('div');
+      sep.className = 'fm-context-menu-sep';
+      sep.setAttribute('role', 'separator');
+      menuEl.appendChild(sep);
+      continue;
+    }
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.setAttribute('role', 'menuitem');
@@ -68,9 +76,9 @@ export function showPopupMenu(x, y, items) {
     if (item.checked) {
       btn.setAttribute('role', 'menuitemradio');
       btn.setAttribute('aria-checked', 'true');
-      btn.textContent = `✓ ${item.label}`;
+      btn.textContent = `✓ ${item.label || ''}`;
     } else {
-      btn.textContent = item.label;
+      btn.textContent = item.label || '';
     }
     btn.addEventListener('click', (e) => {
       e.stopPropagation();

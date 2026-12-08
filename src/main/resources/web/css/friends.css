@@ -681,6 +681,27 @@ button.fm-req-decline:focus-visible {
   border-radius: var(--conv-row-radius);
 }
 
+.fm-conv-row.is-pinned {
+  background: color-mix(in srgb, var(--color-hover, rgba(128, 128, 128, 0.08)) 65%, transparent);
+}
+
+.fm-pin-indicator {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+  opacity: 0.72;
+}
+
+.fm-pin-indicator.is-push {
+  margin-left: auto;
+}
+
+.fm-pin-indicator svg {
+  width: 11px;
+  height: 11px;
+}
+
 .fm-conv-row .fm-avatar-40 {
   width: var(--conv-row-avatar-size);
   height: var(--conv-row-avatar-size);

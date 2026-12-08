@@ -425,7 +425,7 @@ export default {
   // Three-dot entry batch (2026-11-05): the three new rows.
   'profile.searchMessages': 'Search messages',
   'profile.muteLabel': 'Mute notifications',
-  'profile.pinLabel': 'Pin to top',
+  'profile.pinLabel': 'Pin chat',
   'profile.friendRemarkLabel': 'My remark',
   'profile.friendRemarkPlaceholder': 'Remark you gave this friend (empty clears)',
   'profile.friendBioLabel': 'Self-introduction',

@@ -21,7 +21,9 @@ import { createIconsIn } from './utils.js';
 import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
 import { createStandSelect } from './components/standSelect.js';
 import { syncSelectFace } from './dropdown.js';
-import { convItemKey, unhideConv } from './components/convSwipeActions.js';
+import { convItemKey, unhideConv, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
+import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
+import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
 
@@ -1182,7 +1184,54 @@ export function openBotProfileModal(bot) {
   });
   pluginsField.append(pluginsLabel, pluginsPicker.el);
 
-  configSec.append(introField, modelField, projectsField, pluginsField);
+  const botSessKey = convItemKey('sess', currentBot.sessionId || `bot-sess-${currentBot.id}`);
+  const pinRow = document.createElement('div');
+  pinRow.className = 'pf-switch bot-profile-pin-row';
+  pinRow.dataset.pfSwitch = 'pinned';
+  const pinLabel = document.createElement('span');
+  pinLabel.className = 'pf-switch-label';
+  pinLabel.id = 'bot-profile-pin-label';
+  pinLabel.textContent = t('profile.pinLabel') || '置顶聊天';
+  const pinHolder = document.createElement('span');
+  pinHolder.className = 'pf-switch-ctl';
+  const pinBtn = createToggle({
+    on: isConvPinnedLocal(botSessKey),
+    label: pinLabel.textContent,
+  });
+  pinBtn.dataset.pfToggle = 'pinned';
+  pinBtn.dataset.botToggle = 'pinned';
+  pinBtn.setAttribute('aria-labelledby', pinLabel.id);
+  pinBtn.addEventListener('click', async () => {
+    const next = !pinBtn.classList.contains('on');
+    setToggleState(pinBtn, next);
+    setToggleBusy(pinBtn, true);
+    try {
+      setConvPinnedLocal(botSessKey, next);
+      window.dispatchEvent(new CustomEvent('fm-conv-pinned-changed', {
+        detail: { key: botSessKey, sessionId: currentBot.sessionId || `bot-sess-${currentBot.id}`, pinned: next },
+      }));
+      await setConversationPinned(botSessKey, next);
+    } catch {
+      // Keep local pin state if offline; backend sync best-effort
+    } finally {
+      setToggleBusy(pinBtn, false);
+    }
+  });
+  const onBotPinSync = (ev) => {
+    if (!pinBtn.isConnected) {
+      window.removeEventListener('fm-conv-pinned-changed', onBotPinSync);
+      return;
+    }
+    const d = ev && ev.detail;
+    if (d && d.key === botSessKey) {
+      setToggleState(pinBtn, !!d.pinned);
+    }
+  };
+  window.addEventListener('fm-conv-pinned-changed', onBotPinSync);
+  pinHolder.appendChild(pinBtn);
+  pinRow.append(pinLabel, pinHolder);
+
+  configSec.append(introField, modelField, projectsField, pluginsField, pinRow);
   modal.appendChild(configSec);
 
   let loadedModels = [];

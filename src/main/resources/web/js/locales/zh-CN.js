@@ -401,7 +401,7 @@ export default {
   //  · muteLabel / pinLabel = 两个共享开关（nb-toggle）的行标签。
   'profile.searchMessages': '搜索聊天记录',
   'profile.muteLabel': '消息免打扰',
-  'profile.pinLabel': '顶置',
+  'profile.pinLabel': '置顶聊天',
   'profile.friendRemarkLabel': '我的备注',
   'profile.friendRemarkPlaceholder': '我给对方起的备注（留空清除）',
   'profile.friendBioLabel': '自我介绍',
