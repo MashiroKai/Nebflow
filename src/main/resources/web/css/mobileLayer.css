@@ -647,7 +647,7 @@ body.mobile-layer .mobile-page {
 }
 /* ① 底右悬浮钮页：浮钮出现即自动加一层钮带（项名 = 页内真实的浮钮类，
    不枚举页 id —— 新页接同族钮类即自动纳入）。 */
-body.mobile-layer .mobile-page:has(:is(.ta-fab, .ta-quick-fab, .tfl-fab-add, .reminder-fab-add, .proj-create-fab, [data-plugins-add])) {
+body.mobile-layer .mobile-page:has(:is(.ta-fab, .ta-quick-fab, .tfl-fab-add, .reminder-fab-add, .proj-create-fab, [data-plugins-add], .stand-fab--bl, .stand-fab--br, .stand-fab-group--bl, .stand-fab-group--br)) {
   --mobile-fab-layer: var(--mpage-fab-clearance);
 }
 /* ② 会话页：输入条浮在 dock 之上（另一件浮件，另占一条带）⇒ 末端净空再叠
@@ -902,21 +902,17 @@ body.mobile-layer .mobile-panel-capsule {
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
-  /* 无截断（mobile-no-truncate 批 2026-11-30，标准参照 = 个人主页）：固定高
-     会把长页名竖向裁掉 —— 下限 48 档 + 两行上限配可滚轴（铁律 9 合法档：
-     高度上限必配滚动，禁静默裁切）；短名（个人主页/项目/收藏…）几何零变化。 */
-  min-height: var(--band-d, 48px);
-  max-height: calc(var(--band-d, 48px) * 2);
-  overflow-y: auto;
-  scrollbar-width: none;
+  /* 居中标题胶囊严格单行省略（2026-12-08 作者实拍 IMG_2351）：绝不折行。 */
+  height: var(--band-d, 48px);
+  line-height: calc(var(--band-d, 48px) - 2px);
   max-width: calc(100% - 160px);
-  padding: var(--ds-space-1) var(--ds-space-4);
+  padding: 0 var(--ds-space-4);
   border-radius: var(--ds-radius-pill);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: center;
-  overflow-wrap: anywhere;
   pointer-events: none;
 }
 body.mobile-layer .mobile-panel-capsule::-webkit-scrollbar { display: none; }
@@ -7021,4 +7017,120 @@ body.mobile-layer #mh-memory-cards {
    （上一条规则）。 */
 body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal {
   padding-bottom: 0;
+}
+
+/* ═══ 全面收编 · 手机端次级面板顶部无截断通顶通底滚动（2026-12-08）═══════════
+   页体外壳只作容器（padding-top/bottom 归零），将 --mchrome-clear + safe-area
+   内收进真正滚动的容器自身，确保向上滚动时内容自然滑过顶部悬浮胶囊下方。 */
+body.mobile-layer .mobile-page:is([data-page="usage"], [data-page="projects"], [data-page="plugins"], [data-page="background"], [data-page="search"]) .mobile-page-body {
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard {
+  padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  padding-bottom: var(--mobile-scroll-end);
+  scroll-padding-bottom: var(--mobile-scroll-end);
+}
+body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard .ud-header {
+  display: none;
+}
+body.mobile-layer #mobile-pages .mobile-page-body > .canvas-tab-pane[data-type='projects'] .team-scroll {
+  padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+}
+body.mobile-layer #mobile-pages #plugins-content {
+  padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+}
+body.mobile-layer #mobile-pages #plugins-content .plugins-title {
+  display: none;
+}
+body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown {
+  z-index: auto;
+  padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+}
+body.mobile-layer #mobile-pages .mobile-page-body > #search-modal {
+  padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+}
+
+/* ═══ 全站带返回按钮的弹窗次级页（密钥 / 添加编辑服务商 / 联网服务商等）═══════════
+   移除外框顶垫截断，交由各自内部滚动体通顶通底滚动；去冗余底部大横条，改为四角悬浮按钮。 */
+body.mobile-layer #secrets-overlay,
+body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay) {
+  --fab-corner-bottom: calc(var(--ds-space-4, 16px) + env(safe-area-inset-bottom, 0px));
+}
+body.mobile-layer #secrets-modal {
+  padding-top: 0;
+  padding-bottom: 0;
+  border: none;
+}
+body.mobile-layer #secrets-modal .secrets-modal-header {
+  display: none;
+}
+body.mobile-layer #secrets-modal .secrets-modal-body {
+  padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(var(--fab-size, 48px) + var(--ds-space-8, 32px) + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(var(--fab-size, 48px) + var(--ds-space-8, 32px) + env(safe-area-inset-bottom, 0px));
+}
+body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay) .cfg-modal {
+  padding-top: 0;
+  border: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay) .cfg-modal-title {
+  display: none;
+}
+body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay) .cfg-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(var(--fab-size, 48px) + var(--ds-space-8, 32px) + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(var(--fab-size, 48px) + var(--ds-space-8, 32px) + env(safe-area-inset-bottom, 0px));
+}
+body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay) .cfg-modal-actions {
+  display: none !important;
+}
+body.mobile-layer .bgt-overlay .bgt-modal,
+body.mobile-layer .wsp-panel,
+body.mobile-layer #rules-modal,
+body.mobile-layer #model-panel-overlay .model-panel,
+body.mobile-layer #dropbox-overlay .dropbox-modal,
+body.mobile-layer .flow-agent-overlay.fullscreen .flow-agent-modal {
+  border: none;
+}
+body.mobile-layer #model-panel-overlay .model-panel {
+  padding-top: 0;
+  overflow-y: auto;
+}
+body.mobile-layer #model-panel-overlay .mp-header {
+  padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  border-bottom: none;
+  justify-content: center;
+}
+body.mobile-layer #model-panel-overlay .mp-body {
+  overflow-y: visible;
+  padding-bottom: calc(var(--ds-space-8, 32px) + env(safe-area-inset-bottom, 0px));
+}
+body.mobile-layer .wsp-overlay .wsp-panel {
+  padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  overflow-y: auto;
+}
+body.mobile-layer .wsp-overlay .wsp-list {
+  max-height: none;
+  overflow-y: visible;
+}
+body.mobile-layer .wsp-overlay .wsp-actions {
+  padding-bottom: calc(var(--ds-space-4, 16px) + env(safe-area-inset-bottom, 0px));
+}
+body.mobile-layer #rules-overlay #rules-modal {
+  padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(var(--ds-space-8, 32px) + env(safe-area-inset-bottom, 0px));
 }

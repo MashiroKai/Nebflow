@@ -369,6 +369,11 @@ export function closeUsageDashboard() {
   else document.getElementById('usage-btn')?.focus();
 }
 
+export function refreshUsageDashboard() {
+  if (!overlay) buildShell();
+  return reloadAll();
+}
+
 function onDocKeydown(e) {
   if (!isOpen) return;
   if (e.key === 'Escape') {
