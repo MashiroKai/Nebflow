@@ -1065,7 +1065,7 @@ function botSessionRow(s) {
   const bots = getCachedBots();
   const botMatch = bots.find((b) => (s.botId && b.id === s.botId) || (b.sessionId || `bot-sess-${b.id}`) === s.id);
 
-  const avatarCol = el('div', 'bot-conv-avatar-col');
+  const avatarCol = el('div', 'fm-conv-avatar-col bot-conv-avatar-col');
   const av = el('div', 'fm-avatar fm-avatar-32 bot-avatar-wrap');
   if (s.sessionKind === 'bot' || botMatch) {
     av.appendChild(renderBotAvatarNode(botMatch, 32));
@@ -1284,16 +1284,18 @@ function convRow(conv) {
   // 平台图标（`deviceAvatarEl`，字形源 = `platformDisplay` 单点）——原形态是
   // `avatarEl` 的**首字母占位**（与好友/群同款），与联系人面板里那台设备的
   // 图标不一致（红读数见本批报告 §①）。单聊行照旧朋友档案。
+  const avatarCol = el('div', 'fm-conv-avatar-col');
   const avatarPerson = isGroup ? { name: groupTitleOf(conv) } : conv.friend;
   if (isDevice) {
-    row.appendChild(deviceAvatarEl(conv.device, 40));
+    avatarCol.appendChild(deviceAvatarEl(conv.device, 40));
   } else if (isGroup) {
     const roster = groupMemberAvatars.get(String(conv.conversationId));
-    row.appendChild(groupAvatarGrid((roster && roster.length) ? roster : conv.memberAvatars, 40, conv.memberCount)
+    avatarCol.appendChild(groupAvatarGrid((roster && roster.length) ? roster : conv.memberAvatars, 40, conv.memberCount)
       || avatarEl(avatarPerson, 40));
   } else {
-    row.appendChild(avatarEl(avatarPerson, 40));
+    avatarCol.appendChild(avatarEl(avatarPerson, 40));
   }
+  row.appendChild(avatarCol);
   const meta = el('div', 'fm-row-meta');
   const top = el('div', 'fm-conv-top');
   const rowName = isDevice ? deviceLabel(conv.device) : (isGroup ? groupTitleOf(conv) : personLabel(conv.friend));

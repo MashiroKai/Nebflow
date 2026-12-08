@@ -676,10 +676,22 @@ button.fm-req-decline:focus-visible {
 }
 
 .fm-conv-row {
+  display: flex;
+  align-items: center;
   gap: var(--conv-row-gap);
   padding: var(--conv-row-pad-y) var(--conv-row-pad-x);
   min-height: var(--conv-row-min-h);
   border-radius: var(--conv-row-radius);
+}
+
+.fm-conv-avatar-col {
+  width: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex-shrink: 0;
 }
 
 .fm-conv-row .fm-avatar-40 {
