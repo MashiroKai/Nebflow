@@ -2889,7 +2889,14 @@ class WebSocketRoutes(
                                 else
                                   blocks += ContentBlock.Text(s"[用户附加文件: $preUploaded]")
                               } *> logger.info(s"Resolved pre-uploaded attachment '$name' at $preUploaded")
-                            case None => {
+                            case None =>
+                              val warnPreUploadMissing: IO[Unit] =
+                                if uploadPath.nonEmpty && data.isEmpty then
+                                  logger.warn(
+                                    s"Pre-uploaded attachment '$name' could not be resolved (uploadPath='$uploadPath', sid='$msgSessionId')"
+                                  )
+                                else IO.unit
+                              warnPreUploadMissing *> {
                           if mimeType.startsWith("image/") && data.nonEmpty then
                             val ext =
                               if mimeType.contains("png") then "png"

@@ -142,9 +142,13 @@ export function attachmentMeta(att) {
     };
   }
   const hasBytes = typeof att.data === 'string' && att.data.length > 0;
+  const path = typeof att.path === 'string' && att.path.length > 0 ? att.path : '';
+  const uploadId = typeof att.uploadId === 'string' && att.uploadId.length > 0 ? att.uploadId : '';
   return {
     type: att.type, name: att.name, mimeType: att.mimeType,
     hash: att.hash || '', size: att.size || 0, bytes: hasBytes,
+    ...(path ? { path } : {}),
+    ...(uploadId ? { uploadId } : {}),
   };
 }
 
@@ -175,12 +179,16 @@ export function attachmentFromMeta(meta, data) {
     const { bytes, ...ref } = meta;
     return bytes ? { ...ref, content: data } : ref;
   }
+  const path = typeof meta.path === 'string' && meta.path.length > 0 ? meta.path : '';
+  const uploadId = typeof meta.uploadId === 'string' && meta.uploadId.length > 0 ? meta.uploadId : '';
   const restored = {
     type: meta.type, mimeType: meta.mimeType, data, name: meta.name,
-    ...(meta.type === 'image' ? {} : { hash: meta.hash || '', size: meta.size || 0 }),
+    ...(path ? { path } : {}),
+    ...(uploadId ? { uploadId } : {}),
+    ...(meta.type === 'image' && !path ? {} : { hash: meta.hash || '', size: meta.size || 0 }),
   };
   if (meta.type === 'image') {
-    return { ...restored, preview: 'data:' + (meta.mimeType || 'image/jpeg') + ';base64,' + data };
+    return data ? { ...restored, preview: 'data:' + (meta.mimeType || 'image/jpeg') + ';base64,' + data } : restored;
   }
   return restored;
 }
