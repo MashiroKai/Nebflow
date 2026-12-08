@@ -935,7 +935,7 @@ body.mobile-layer .bot-subpage-scroll {
   padding: 12px 14px;
   background: var(--color-surface);
   border: 1px solid var(--color-border-subtle);
-  border-radius: var(--ds-radius-card);
+  border-radius: var(--ds-radius-card-lg);
 }
 
 .spm-tabs {
@@ -1069,17 +1069,17 @@ body.mobile-layer .bot-subpage-scroll {
   flex-shrink: 0;
 }
 
-/* Phase 3: HandoffToBot receipt card & Bot selection card */
+/* Phase 3: HandoffToBot receipt card & Bot selection card (unified with AskUser card style) */
 .nf-handoff-receipt-card,
 .nf-bot-select-card {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px 14px;
-  border-radius: var(--ds-radius-card);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border-subtle);
-  box-shadow: var(--ds-shadow-card);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border-radius: var(--ds-radius-card-lg);
+  background: linear-gradient(180deg, var(--ask-card-top), var(--ask-card-bot));
+  border: 1px solid var(--ask-card-bd);
+  box-shadow: var(--ask-card-shadow), var(--ask-card-highlight);
   max-width: 100%;
   box-sizing: border-box;
 }
@@ -1098,8 +1098,8 @@ body.mobile-layer .bot-subpage-scroll {
   border-radius: var(--ds-radius-pill);
   font-size: 11px;
   font-weight: 600;
-  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
-  color: var(--color-primary);
+  background: rgb(var(--sapphire) / 0.12);
+  color: rgb(var(--sapphire));
 }
 
 .nf-hr-time {
@@ -1134,28 +1134,29 @@ body.mobile-layer .bot-subpage-scroll {
 
 .nf-hr-jump-btn {
   flex-shrink: 0;
-  padding: 6px 12px;
+  padding: 5px 12px;
   border-radius: var(--ds-radius-pill);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 35%, transparent);
-  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-  color: var(--color-primary);
+  border: none;
+  background: rgb(var(--sapphire));
+  color: #fff;
   font-size: 12px;
   font-weight: 600;
+  line-height: 1.2;
   cursor: pointer;
+  transition: background-color 0.15s ease;
 }
 
 .nf-hr-jump-btn:hover {
-  background: var(--color-primary);
-  color: #fff;
+  background: rgb(var(--sapphire) / 0.88);
 }
 
 .nf-hr-body {
   padding-top: 8px;
-  border-top: 1px solid var(--color-border-subtle);
+  border-top: 1px solid var(--ask-line);
 }
 
 .nf-hr-title {
-  font-size: var(--ds-fs-body);
+  font-size: var(--ds-fs-title);
   font-weight: 600;
   color: var(--color-text);
   margin-bottom: 4px;
@@ -1176,41 +1177,45 @@ body.mobile-layer .bot-subpage-scroll {
 }
 
 .nf-bs-title {
-  font-size: var(--ds-fs-body);
+  font-size: var(--ds-fs-title);
   font-weight: 600;
+  letter-spacing: 0.2px;
+  line-height: 1.55;
   color: var(--color-text);
 }
 
 .nf-bs-task {
-  font-size: var(--ds-fs-hint);
+  font-size: var(--ds-fs-meta);
   color: var(--color-text-muted);
 }
 
 .nf-bs-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .nf-bs-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: var(--ds-radius-input);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg);
+  padding: 10px 12px;
+  border-radius: var(--ds-radius-xl);
+  border: 1px solid var(--ask-card-bd);
+  background: color-mix(in srgb, var(--ask-card-top) 70%, transparent);
   cursor: pointer;
   text-align: left;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .nf-bs-item:hover {
-  border-color: var(--color-primary);
+  border-color: rgb(var(--sapphire) / 0.45);
+  background: rgb(var(--sapphire) / 0.06);
 }
 
 .nf-bs-item.selected {
-  border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+  border-color: rgb(var(--sapphire) / 0.65);
+  background: rgb(var(--sapphire) / 0.10);
 }
 
 .nf-bs-info {
@@ -1233,9 +1238,22 @@ body.mobile-layer .bot-subpage-scroll {
 }
 
 .nf-bs-go {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 12px;
+  border-radius: var(--ds-radius-pill);
+  background: rgb(var(--sapphire));
+  color: #fff;
   font-size: 12px;
   font-weight: 600;
-  color: var(--color-primary);
+  line-height: 1.2;
+  transition: background-color 0.15s ease;
+}
+
+.nf-bs-item:hover .nf-bs-go {
+  background: rgb(var(--sapphire) / 0.88);
 }
 
 /* Phase 3: Canvas Ask Bot target bar */
@@ -1336,11 +1354,11 @@ body.mobile-layer .bot-subpage-scroll {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px 16px;
-  border-radius: var(--ds-radius-card);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border-subtle);
-  box-shadow: var(--ds-shadow-card);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border-radius: var(--ds-radius-card-lg);
+  background: linear-gradient(180deg, var(--ask-card-top), var(--ask-card-bot));
+  border: 1px solid var(--ask-card-bd);
+  box-shadow: var(--ask-card-shadow), var(--ask-card-highlight);
   width: min(360px, 100%);
   max-width: 100%;
   box-sizing: border-box;

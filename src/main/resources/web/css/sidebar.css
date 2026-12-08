@@ -804,7 +804,7 @@
   margin: 0;
   background: var(--color-surface);
   border: 1px solid var(--color-border-subtle);
-  border-radius: var(--ds-radius-card);
+  border-radius: var(--ds-radius-card-lg);
   box-shadow: var(--ds-shadow-card);
 }
 /* 胶囊：一行文字 + 右侧 chevron；宽度随内容（不铺满，作者「胶囊」语义）。 */
