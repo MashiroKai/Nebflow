@@ -34,10 +34,10 @@
 // 自己的关闭钮说了算（滑返只是把那颗钮按剧本点一次）。
 
 import { isLiveMobilePage } from '../mobile/pageState.js';
+import { HORIZONTAL_PRIORITY_RATIO, VERTICAL_LOCK_PX } from './axisLock.js';
 
 const EDGE_BAND_TOUCH = 20;   // 触屏左缘带宽（iOS 同档；navController 同值）
 const EDGE_BAND_POINTER = 64; // 指针设备（鼠标/触控笔）起手带宽 —— 鼠标 20px 太难命中
-const AXIS_LOCK = 8;          // 轴锁阈值（与 navController 同参）
 const FLICK_MS = 200;         // 快弹窗
 const SPRING_MS = 220;        // 回位时长
 const SPRING_EASE = 'cubic-bezier(0.16, 1, 0.3, 1)';
@@ -174,16 +174,30 @@ function onDown(e) {
   g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: Date.now(), direction, claimed: false, entry: top, root: top.root || null };
 }
 
+function evaluateBackClaim(dx, dy) {
+  if (dx < -8) return 'y';
+  const ay = Math.abs(dy);
+  if (dx >= 6 && dx >= ay * HORIZONTAL_PRIORITY_RATIO) return 'x';
+  if (ay >= VERTICAL_LOCK_PX && Math.max(0, dx) < ay * HORIZONTAL_PRIORITY_RATIO) return 'y';
+  return null;
+}
+
+function claimBackSwipe() {
+  if (!g || g.claimed) return;
+  g.claimed = true;
+  document.documentElement.dataset.backSwipe = g.entry.id;
+  document.body.classList.add('back-sweeping');
+}
+
 function onMove(e) {
   if (!g || e.pointerId !== g.id) return;
   const dx = (e.clientX - g.x0) * g.direction;
   const dy = e.clientY - g.y0;
   if (!g.claimed) {
-    if (Math.abs(dx) <= AXIS_LOCK && Math.abs(dy) <= AXIS_LOCK) return;
-    if (Math.abs(dy) >= Math.abs(dx) || dx <= 0) { g = null; return; }   // 纵向/左滑：让位
-    g.claimed = true;
-    document.documentElement.dataset.backSwipe = g.entry.id;
-    document.body.classList.add('back-sweeping');
+    const decision = evaluateBackClaim(dx, dy);
+    if (decision === 'y') { g = null; return; }
+    if (decision !== 'x') return;
+    claimBackSwipe();
     if (reduceMotion()) return;
   }
   if (!g.root || !g.root.isConnected) return;
@@ -207,7 +221,7 @@ function onUp(e) {
   /* 提交判据 = navController 同式（位移阈 max(80, 22%宽) 或 短距快弹），但**位移阈
      上限 240px**：浮层跟手对象是整层（视口宽），照抄 22%×1440 = 317px 会让桌面上
      得滑出小半个屏幕才算数 —— 手感阈按「面板尺度」封顶，不是把 22% 改成常量。 */
-  const commit = Math.abs(dy) < Math.abs(dx)
+  const commit = dx >= Math.abs(dy) * HORIZONTAL_PRIORITY_RATIO
     && (dx > Math.max(80, Math.min(240, w * 0.22)) || (dx > 28 && dt < FLICK_MS));
   document.documentElement.dataset.backSwipeLast = JSON.stringify({ dx: Math.round(dx), dy: Math.round(dy), dt, w: Math.round(w), commit });
   if (commit) {
@@ -247,10 +261,17 @@ export function installBackSwipe() {
   // 横向意图的 touchmove 截流（与 navController 同一条理由：浏览器滚动会把
   // pointer 流掐断；只在认领后、只在横向时 preventDefault）。
   document.addEventListener('touchmove', (e) => {
-    if (!g || !g.claimed) return;
+    if (!g) return;
+    if (e.touches && e.touches.length > 1) { cleanupGesture(); return; }
     const t = e.changedTouches && e.changedTouches[0];
     if (!t) return;
-    if (Math.abs(t.clientX - g.x0) > Math.abs(t.clientY - g.y0)) e.preventDefault();
+    if (!g.claimed) {
+      const decision = evaluateBackClaim((t.clientX - g.x0) * g.direction, t.clientY - g.y0);
+      if (decision === 'y') { g = null; return; }
+      if (decision !== 'x') return;
+      claimBackSwipe();
+    }
+    if (g.claimed && e.cancelable) e.preventDefault();
   }, { passive: false, capture: true });
 }
 

@@ -33,6 +33,7 @@ import { escapeHtml } from './shared.js';
 import { mountAnnotationFace } from './annotations.js';
 import { t } from '../i18n.js';
 import { nfIconHtml } from '../iconButtons.js';
+import { resolveHorizontalPriorityAxis } from '../gesture/axisLock.js';
 
 /** 阅读器偏好持久化键（P0 既定：跨书跨会话生效；P1 增补 mode 档）。 */
 export const READER_PREFS_KEY = 'nf.reader.prefs';
@@ -850,32 +851,36 @@ export function mountReader(pane, adapter) {
   }
 
   // ── touch 横滑跟手（设计稿 §4.1：跟手 + 速率判定 + 回弹） ────────────────
-  let touchGesture = null; // { startX, startY, lastX, lastT, samples:[{x,t}], decided }
+  let touchGesture = null; // { startX, startY, lastX, lastT, samples:[{x,t}], decided, axis }
   scroller.addEventListener('touchstart', (e) => {
     if (prefs.mode !== 'flip') return;
     if (e.touches.length !== 1) return;
     const tc = e.touches[0];
-    touchGesture = { startX: tc.clientX, startY: tc.clientY, lastX: tc.clientX, lastT: Date.now(), samples: [{ x: tc.clientX, t: Date.now() }], decided: false };
+    touchGesture = { startX: tc.clientX, startY: tc.clientY, lastX: tc.clientX, lastT: Date.now(), samples: [{ x: tc.clientX, t: Date.now() }], decided: false, axis: null };
   }, { passive: true });
 
   scroller.addEventListener('touchmove', (e) => {
     if (!touchGesture) return;
+    if (touchGesture.axis === 'y') return;
     const tc = e.touches[0];
     const dx = tc.clientX - touchGesture.startX;
     const dy = tc.clientY - touchGesture.startY;
     if (!touchGesture.decided) {
-      if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.2) {
-        // 非横滑意图：垂直滚动照旧（touchGesture 留给 touchend 清零）。
+      const axis = resolveHorizontalPriorityAxis(dx, dy);
+      if (axis === 'y') {
+        touchGesture.axis = 'y';
         return;
       }
+      if (axis !== 'x') return;
       // 横滑意图成立：判定可翻页侧，建舞台跟手；垂直滚动就此让位。
       const dir = dx < 0 ? 1 : -1;
       if (!startFlip(dir, dx)) { touchGesture = null; return; }
+      touchGesture.axis = 'x';
       touchGesture.decided = true;
       // 判定这步本身计入速率窗口：真实手势里前 10px 与起手同窗，漏记会让
       // 起手样本过期稀释尾窗速率（慢起手快甩尾被误判回弹）。
       touchGesture.samples.push({ x: tc.clientX, t: Date.now() });
-      e.preventDefault();
+      if (e.cancelable) e.preventDefault();
       return;
     }
     // 跟手：近 100ms 速率采样 + 舞台位移。
