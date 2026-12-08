@@ -66,12 +66,12 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
 .fm-avatar {
   flex-shrink: 0;
   border-radius: 50%;
-  background: var(--glass-etched-bg);
-  border: 1px solid var(--glass-etched-border);
+  background: var(--avatar-bg);
+  border: 1px solid var(--avatar-border);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--color-text-muted, #888);
+  color: var(--avatar-fg);
   font-weight: 500;
   overflow: hidden;
 }
@@ -2101,6 +2101,7 @@ body:not(.mobile-layer) #profile-face-overlay {
   height: 28px;
   border-radius: 50%;
   overflow: hidden;
+  background: var(--avatar-bg);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2412,10 +2413,8 @@ body:not(.mobile-layer) #profile-face-overlay {
   width: var(--fm-avgrid-ball);
   height: var(--fm-avgrid-ball);
   border-radius: 50%;
-  background: var(--glass-etched-bg);
-  /* token 必在（sapphire.css 亮/暗双档定义）⇒ 本批新增行**不带 fallback 字面量**
-     （任务书：新增行零色值字面量）。 */
-  color: var(--color-text-muted);
+  background: var(--avatar-bg);
+  color: var(--avatar-fg);
   font-weight: 500;
   font-size: calc(var(--fm-avgrid-ball) * 0.42);
   line-height: 1;

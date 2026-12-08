@@ -3166,8 +3166,8 @@ body.mobile-layer .mf-me-avatar-frame {
   border-radius: 50%;
   overflow: hidden;
   flex: none;
-  background: transparent;
-  border: 1px solid var(--color-frame-input-border);
+  background: var(--avatar-bg);
+  border: 1px solid var(--avatar-border);
   display: flex;
   align-items: center;
   justify-content: center;

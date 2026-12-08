@@ -41,13 +41,6 @@ function renderLeafBotAvatar(bot, size = 36) {
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
   svg.setAttribute('class', 'bot-avatar-svg');
-  const bg = document.createElementNS(svgNS, 'circle');
-  bg.setAttribute('cx', '5.5');
-  bg.setAttribute('cy', '5.5');
-  bg.setAttribute('r', '5.5');
-  bg.setAttribute('fill', color);
-  bg.setAttribute('fill-opacity', '0.16');
-  svg.appendChild(bg);
   for (let y = 0; y < 7; y++) {
     const row = pattern[y] || '';
     for (let x = 0; x < 7; x++) {

@@ -129,6 +129,11 @@
   --text-sub: #77777c;
   --accent: #2563eb;
   --accent-soft: #e9f0fb;
+
+  /* System avatar solid surface tokens (light) */
+  --avatar-bg: #eaecf0;
+  --avatar-border: #dcdfe6;
+  --avatar-fg: #4b505c;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -206,6 +211,11 @@ html[data-theme="dark"] {
   --text-sub: #98989d;
   --accent: #3b82f6;
   --accent-soft: rgba(59, 130, 246, 0.16);
+
+  /* System avatar solid surface tokens (dark) */
+  --avatar-bg: #2c313d;
+  --avatar-border: #3a404f;
+  --avatar-fg: #c8cad0;
 }
 html[data-theme="light"] {
   --color-bg: #f5f6f8;
@@ -250,6 +260,11 @@ html[data-theme="light"] {
   --text-sub: #77777c;
   --accent: #2563eb;
   --accent-soft: #e9f0fb;
+
+  /* System avatar solid surface tokens (light) */
+  --avatar-bg: #eaecf0;
+  --avatar-border: #dcdfe6;
+  --avatar-fg: #4b505c;
 }
 
 /* ── Dark Theme (auto, follows system) ─────────────────────────────────── */
@@ -315,6 +330,11 @@ html[data-theme="light"] {
     --text-sub: #98989d;
     --accent: #3b82f6;
     --accent-soft: rgba(59, 130, 246, 0.16);
+
+    /* System avatar solid surface tokens (dark) */
+    --avatar-bg: #2c313d;
+    --avatar-border: #3a404f;
+    --avatar-fg: #c8cad0;
   }
 
   /* Dark mode scrollbar */
