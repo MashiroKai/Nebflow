@@ -23,6 +23,14 @@ object NfFileRoutes:
   private val cFileBodyBytes = new AtomicLong(0)
   private val cObjBodyRequests = new AtomicLong(0)
   private val cObjBodyBytes = new AtomicLong(0)
+  private val cWsHistoryBytes = new AtomicLong(0)
+  private val cWsDropboxBytes = new AtomicLong(0)
+
+  private[gateway] def recordWsHistoryBytes(bytes: Long): Unit =
+    if bytes > 0L then cWsHistoryBytes.addAndGet(bytes)
+
+  private[gateway] def recordWsDropboxBytes(bytes: Long): Unit =
+    if bytes > 0L then cWsDropboxBytes.addAndGet(bytes)
 
   final case class OutboundMetrics(
     ticketRequests: Long,
@@ -30,7 +38,9 @@ object NfFileRoutes:
     fileBodyRequests: Long,
     fileBodyBytes: Long,
     objBodyRequests: Long,
-    objBodyBytes: Long
+    objBodyBytes: Long,
+    wsHistoryBytes: Long = 0L,
+    wsDropboxBytes: Long = 0L
   )
 
   def outboundMetricsSnapshot: OutboundMetrics = OutboundMetrics(
@@ -39,7 +49,9 @@ object NfFileRoutes:
     fileBodyRequests = cFileBodyRequests.get(),
     fileBodyBytes = cFileBodyBytes.get(),
     objBodyRequests = cObjBodyRequests.get(),
-    objBodyBytes = cObjBodyBytes.get()
+    objBodyBytes = cObjBodyBytes.get(),
+    wsHistoryBytes = cWsHistoryBytes.get(),
+    wsDropboxBytes = cWsDropboxBytes.get()
   )
 
   def resetOutboundMetrics(): Unit =
@@ -49,6 +61,8 @@ object NfFileRoutes:
     cFileBodyBytes.set(0)
     cObjBodyRequests.set(0)
     cObjBodyBytes.set(0)
+    cWsHistoryBytes.set(0)
+    cWsDropboxBytes.set(0)
 
   /**
    * 判据拒的日志可见性（Pop 图片 403 批 2026-10-24）：修前 `/api/nf-file` 的
@@ -971,6 +985,8 @@ object NfFileRoutes:
           "fileBodyBytes" -> m.fileBodyBytes.asJson,
           "objBodyRequests" -> m.objBodyRequests.asJson,
           "objBodyBytes" -> m.objBodyBytes.asJson,
+          "wsHistoryBytes" -> m.wsHistoryBytes.asJson,
+          "wsDropboxBytes" -> m.wsDropboxBytes.asJson,
           "totalBodyBytes" -> (m.fileBodyBytes + m.objBodyBytes).asJson
         )
       )

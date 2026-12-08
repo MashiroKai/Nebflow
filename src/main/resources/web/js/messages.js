@@ -44,6 +44,10 @@ import {
   TTL_MS as CACHE_TTL_MS, SYNC_PAGE, MAX_SYNC_PAGES,
   loadConversation, saveConversation, getCacheAccount,
 } from './fmMessageCache.js';
+import {
+  getCrossDeviceCacheFlags, readMessagePageFromLocal,
+  writeMessagePageToLocal, purgeMessageScopeInLocal,
+} from './localPrivateCache.js';
 import * as api from './friendsApi.js';
 // 群组一期（friendgroups 客户端腿）：群域唯一属主 = friendGroups.js（可用性/
 // 取数归一/建群/群设置）。本模块只做会话列表合并 + 聊天窗渲染面的群分支。
@@ -1574,6 +1578,9 @@ function convRow(conv) {
           if (isLocalStoreEnabled()) {
             void writeMessages(conv.conversationId, [], { watermark: 0, lastMessageAt: 0 });
           }
+          if (getCrossDeviceCacheFlags().messageCacheEnabled) {
+            void purgeMessageScopeInLocal('friend', conv.conversationId);
+          }
         }
         if (openConvId === conv.conversationId) {
           closeChat({ focusRow: false });
@@ -1900,6 +1907,13 @@ function persistConversation(conv) {
   let watermark = 0;
   for (const m of chatMsgs) { const n = Number(m.id); if (Number.isFinite(n) && n > watermark) watermark = n; }
   const lastMessageAt = toEpochMs(conv.lastMessage?.createdAt);
+  if (getCrossDeviceCacheFlags().messageCacheEnabled && watermark > 0) {
+    void writeMessagePageToLocal('friend', conv.conversationId, 'tail', {
+      versionTag: String(watermark),
+      watermark,
+      payload: { messages: chatMsgs.slice(-HISTORY_WINDOW) },
+    });
+  }
   if (isLocalStoreEnabled()) {
     void writeMessages(conv.conversationId, chatMsgs, { watermark, lastMessageAt });
     return;
@@ -2033,6 +2047,26 @@ export async function openConversation(conversationId, rowEl) {
     fmResolvePendingJump(conv);
     persistConversation(conv);
     return;
+  }
+
+  if (getCrossDeviceCacheFlags().messageCacheEnabled) {
+    const bLocal = await readMessagePageFromLocal('friend', conversationId, 'tail');
+    if (openConvId !== conversationId) return;
+    if (bLocal && bLocal.payload && Array.isArray(bLocal.payload.messages) && bLocal.payload.messages.length > 0 && (Number(bLocal.watermark) || 0) > 0) {
+      chatMsgs = filterClearedMessages(conversationId, bLocal.payload.messages);
+      oldestLoadedId = chatMsgs.length ? (Number(chatMsgs[0].id) || 0) : 0;
+      hasMoreHistory = false;
+      renderMessages(chatMsgs);
+      seedUnreadOnOpen(conv);
+      void refreshConvReceipts(conv);
+      markConvRead(conv);
+      if (modalEls) modalEls.input.focus({ preventScroll: true });
+      if (chatMsgs.length && oldestLoadedId > 1) probeOlderHistory(conversationId, oldestLoadedId);
+      await syncConversation(conversationId, { pages: MAX_SYNC_PAGES, trigger: 'open_b_engine' });
+      fmResolvePendingJump(conv);
+      persistConversation(conv);
+      return;
+    }
   }
 
   // ⑩ 冷路径（无本地缓存）：**消息区不得空白**（作者 2026-09-14 17:21 令）。
@@ -5059,12 +5093,17 @@ async function loadOlderMessages() {
     let after = Math.max(0, oldestLoadedId - 1 - HISTORY_WINDOW);
     let steps = 0;
     const existing = new Set(chatMsgs.map(x => String(x.id)));
-    // Ids are table-wide AUTOINCREMENT — a window may contain zero messages of
-    // THIS conversation (ids owned by others). Auto-step further back, bounded.
-    // 共同口径修正（② 方案 §3.3）：空窗判据从 `fetched.length` 改为 **fresh.length**
-    // ——窗口里全是已加载消息时 fetched 非空但 fresh 为空，旧的判据会提前 break
-    // 并把 hasMoreHistory 置回 `after > 0`（= true）⇒ 按钮留着重点的死路。
-    while (steps < 20) {
+    const pageKey = `before:${oldestLoadedId}`;
+    let hitBEngine = false;
+    if (getCrossDeviceCacheFlags().messageCacheEnabled) {
+      const bPage = await readMessagePageFromLocal('friend', convId, pageKey);
+      if (openConvId !== convId) return;
+      if (bPage && bPage.payload && Array.isArray(bPage.payload.messages) && bPage.payload.messages.length > 0) {
+        fresh = bPage.payload.messages.filter(m => !existing.has(String(m.id)));
+        hitBEngine = fresh.length > 0;
+      }
+    }
+    while (!hitBEngine && steps < 20) {
       fetched = await api.getMessages(convId, { after, limit: HISTORY_WINDOW });
       if (openConvId !== convId) return; // modal replaced mid-flight
       fresh = (fetched || []).filter(m => !existing.has(String(m.id)));
@@ -5074,6 +5113,14 @@ async function loadOlderMessages() {
     }
     if (openConvId !== convId || !modalEls) return;
     if (fresh.length) {
+      if (!hitBEngine && getCrossDeviceCacheFlags().messageCacheEnabled) {
+        const lastId = Number(fresh[fresh.length - 1].id) || 0;
+        void writeMessagePageToLocal('friend', convId, pageKey, {
+          versionTag: String(lastId),
+          watermark: lastId,
+          payload: { messages: fresh },
+        });
+      }
       chatMsgs = fresh.concat(chatMsgs);
       oldestLoadedId = Number(chatMsgs[0].id) || oldestLoadedId;
       prependMessages(fresh);

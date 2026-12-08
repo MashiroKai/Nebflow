@@ -198,19 +198,32 @@ private[gateway] object WsDropboxHandlers:
     // 未走信封助手:此处产出 HCursor(失败回退 Json.Null.hcursor),非 Json 回退同形,保持原样(2026-09-24)
     val hc = parse(text).toOption.map(_.hcursor).getOrElse(io.circe.Json.Null.hcursor)
     val deviceId = hc.downField("deviceId").as[String].getOrElse("")
+    val knownVersionTag = hc.downField("knownVersionTag").as[String].toOption.filter(_.nonEmpty)
     if deviceId.nonEmpty then
       sharedResources.dropboxService match
         case None => IO.unit
         case Some(svc) =>
           svc.getHistory(deviceId).flatMap { msgs =>
-            wsSend(
-              io.circe.Json
-                .obj(
+            val msgsJson = msgs.asJson
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            val versionTag = md.digest(msgsJson.noSpaces.getBytes("UTF-8")).map(b => "%02x".format(b & 0xff)).mkString
+            val frame =
+              if knownVersionTag.contains(versionTag) then
+                io.circe.Json.obj(
                   "type" -> "dropbox-history".asJson,
                   "deviceId" -> deviceId.asJson,
-                  "messages" -> msgs.asJson
+                  "unchanged" -> true.asJson,
+                  "versionTag" -> versionTag.asJson
                 )
-            )
+              else
+                io.circe.Json.obj(
+                  "type" -> "dropbox-history".asJson,
+                  "deviceId" -> deviceId.asJson,
+                  "versionTag" -> versionTag.asJson,
+                  "messages" -> msgsJson
+                )
+            NfFileRoutes.recordWsDropboxBytes(frame.noSpaces.getBytes("UTF-8").length.toLong)
+            wsSend(frame)
           }
     else IO.unit
     end if

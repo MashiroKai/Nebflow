@@ -20,9 +20,30 @@ const grantCache = new Map();
 const inTabLocks = new Map();
 
 let lastActiveAccountSub = '';
+/** @type {{ authorityId: string, accountSub: string } | null} */
+let cachedIdentity = null;
+/** @type {Promise<{ authorityId: string, accountSub: string } | null> | null} */
+let identityPromise = null;
 
 export function getLastActiveAccountSub() {
   return lastActiveAccountSub;
+}
+
+export async function ensureAuthorityIdentity() {
+  if (cachedIdentity) return cachedIdentity;
+  if (identityPromise) return identityPromise;
+  identityPromise = describeAuthorityObjects([])
+    .then((res) => {
+      if (res && res.ok && res.authorityId && res.accountSub) {
+        cachedIdentity = { authorityId: res.authorityId, accountSub: res.accountSub };
+        lastActiveAccountSub = res.accountSub;
+        return cachedIdentity;
+      }
+      return null;
+    })
+    .catch(() => null)
+    .finally(() => { identityPromise = null; });
+  return identityPromise;
 }
 
 export function getCrossDeviceCacheFlags() {
@@ -137,6 +158,7 @@ export async function ensureLocalCacheGrant(accountSub) {
 
 export async function notifyLocalCacheLogout(accountSub) {
   grantCache.delete(accountSub);
+  if (cachedIdentity && cachedIdentity.accountSub === accountSub) cachedIdentity = null;
   const port = getTargetLoopbackPort();
   if (!port || !accountSub) return;
   try {
@@ -350,4 +372,40 @@ export async function purgeLocalMessageScope({ authorityId, accountSub, domain, 
   } catch {
     return false;
   }
+}
+
+export async function readMessagePageFromLocal(domain, scopeId, pageKey) {
+  if (!domain || !scopeId || !pageKey) return null;
+  const flags = getCrossDeviceCacheFlags();
+  if (!flags.messageCacheEnabled) return null;
+  const id = await ensureAuthorityIdentity();
+  if (!id) return null;
+  return getLocalMessagePage({ authorityId: id.authorityId, accountSub: id.accountSub, domain, scopeId: String(scopeId), pageKey: String(pageKey) });
+}
+
+export async function writeMessagePageToLocal(domain, scopeId, pageKey, { versionTag = '', watermark = 0, payload }) {
+  if (!domain || !scopeId || !pageKey || payload === undefined) return false;
+  const flags = getCrossDeviceCacheFlags();
+  if (!flags.messageCacheEnabled) return false;
+  const id = await ensureAuthorityIdentity();
+  if (!id) return false;
+  return putLocalMessagePage({
+    authorityId: id.authorityId,
+    accountSub: id.accountSub,
+    domain,
+    scopeId: String(scopeId),
+    pageKey: String(pageKey),
+    versionTag: String(versionTag || ''),
+    watermark: Number(watermark) || 0,
+    payload,
+  });
+}
+
+export async function purgeMessageScopeInLocal(domain, scopeId) {
+  if (!domain || !scopeId) return false;
+  const flags = getCrossDeviceCacheFlags();
+  if (!flags.messageCacheEnabled) return false;
+  const id = await ensureAuthorityIdentity();
+  if (!id) return false;
+  return purgeLocalMessageScope({ authorityId: id.authorityId, accountSub: id.accountSub, domain, scopeId: String(scopeId) });
 }

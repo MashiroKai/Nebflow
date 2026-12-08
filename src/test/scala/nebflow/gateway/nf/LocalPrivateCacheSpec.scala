@@ -230,4 +230,65 @@ class LocalPrivateCacheSpec extends FunSuite:
     finally os.remove.all(tmp)
   }
 
+  test("LocalMessageCacheStore: multi-domain put/get, reload persistence, scope purge, account purge, and messageCacheEnabled gate") {
+    val tmp = os.temp.dir(prefix = "nf-msg-store-")
+    try
+      val msgStore1 = new LocalMessageCacheStore(rootDir = tmp / "msg")
+      val kBot = LocalMessageCacheStore.MsgKey("auth-A", "u1", "bot", "sess-1", "tail")
+      val kFriend = LocalMessageCacheStore.MsgKey("auth-A", "u1", "friend", "conv-9", "before:50")
+      val kDropbox = LocalMessageCacheStore.MsgKey("auth-A", "u1", "dropbox", "dev-2", "tail")
+      val kOtherAcct = LocalMessageCacheStore.MsgKey("auth-A", "u2", "bot", "sess-1", "tail")
+
+      msgStore1.putPage(kBot, "fp-1", 10L, Json.obj("messages" -> Json.arr("m1".asJson))).unsafeRunSync()
+      msgStore1.putPage(kFriend, "50", 50L, Json.obj("messages" -> Json.arr("f1".asJson))).unsafeRunSync()
+      msgStore1.putPage(kDropbox, "sha-dbx", 0L, Json.obj("messages" -> Json.arr("d1".asJson))).unsafeRunSync()
+      msgStore1.putPage(kOtherAcct, "fp-2", 20L, Json.obj("messages" -> Json.arr("m2".asJson))).unsafeRunSync()
+
+      // Reload from disk (B engine restart)
+      val msgStore2 = new LocalMessageCacheStore(rootDir = tmp / "msg")
+      assertEquals(msgStore2.getPage(kBot).unsafeRunSync().flatMap(_.hcursor.downField("versionTag").as[String].toOption), Some("fp-1"))
+      assertEquals(msgStore2.getPage(kFriend).unsafeRunSync().flatMap(_.hcursor.downField("watermark").as[Long].toOption), Some(50L))
+      assertEquals(msgStore2.getPage(kDropbox).unsafeRunSync().flatMap(_.hcursor.downField("versionTag").as[String].toOption), Some("sha-dbx"))
+      assertEquals(msgStore2.statsSnapshot.hits, 3L)
+
+      // Scope purge removes only target scope
+      val purgedScope = msgStore2.purgeScope("auth-A", "u1", "friend", "conv-9").unsafeRunSync()
+      assertEquals(purgedScope, 1)
+      assert(msgStore2.getPage(kFriend).unsafeRunSync().isEmpty)
+      assert(msgStore2.getPage(kBot).unsafeRunSync().isDefined)
+
+      // Account purge removes only target account
+      val purgedAcct = msgStore2.purgeAccount("u1").unsafeRunSync()
+      assertEquals(purgedAcct, 2)
+      assert(msgStore2.getPage(kBot).unsafeRunSync().isEmpty)
+      assert(msgStore2.getPage(kDropbox).unsafeRunSync().isEmpty)
+      assert(msgStore2.getPage(kOtherAcct).unsafeRunSync().isDefined)
+
+      // Gate: messageCacheEnabled = false rejects /api/local-cache/messages/*
+      val objStore = new LocalPrivateCacheStore(rootDir = tmp / "obj")
+      val disabledRoutes = new LocalPrivateCacheRoutes(
+        store = objStore,
+        msgStore = msgStore2,
+        gatewayPort = PortB,
+        configProvider = () => CrossDeviceCacheConfig(privateFileCacheEnabled = true, messageCacheEnabled = false),
+        deviceIdProvider = () => Some("device-B-uuid")
+      ).routes.orNotFound
+
+      val grantResp = disabledRoutes
+        .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "u2".asJson)))
+        .unsafeRunSync()
+      assertEquals(grantResp.status, Status.Ok)
+      val grantToken = grantResp.as[Json].unsafeRunSync().hcursor.downField("grant").as[String].toOption.get
+
+      val disabledGet = disabledRoutes
+        .run(
+          loopbackReq(Method.POST, "/api/local-cache/messages/get")
+            .putHeaders(Header.Raw(CIString("X-Stand-Cache-Grant"), grantToken))
+            .withEntity(Json.obj("authorityId" -> "auth-A".asJson, "accountSub" -> "u2".asJson, "domain" -> "bot".asJson, "scopeId" -> "sess-1".asJson, "pageKey" -> "tail".asJson))
+        )
+        .unsafeRunSync()
+      assertEquals(disabledGet.status, Status.Forbidden)
+    finally os.remove.all(tmp)
+  }
+
 end LocalPrivateCacheSpec

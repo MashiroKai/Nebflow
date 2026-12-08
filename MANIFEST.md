@@ -3,7 +3,7 @@
 - Branch: `feat/cross-device-console-cache-20261208`
 - Base: `409bb1dfb` (`feat/base`)
 - Spec: `D:\stand\stand\Stand跨设备控制台缓存实施规格__20261208_154645.md`
-- Stage: P0 (Entry Matrix & Baseline) + P1 (Private File Cross-Device Persistent Cache: Image & PDF)
+- Stage: P0 (Entry Matrix & Baseline) + P1 (Private File Cross-Device Persistent Cache: Image & PDF) + P2 (Per-Domain Message Persistent Cache: Bot / Friend / Dropbox)
 
 ## Modified / Added Files
 
