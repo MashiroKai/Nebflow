@@ -2221,6 +2221,7 @@ export default {
   'bgagent.detail.worktree': '工作树',
   'bgagent.detail.plugins': '插件',
   'bgagent.detail.noWorktree': '就地（未分配工作树）',
+  'bgagent.historyLoadFailed': '加载失败 · 点击重试',
   // 后台智能体对话窗口「信息头」批（2026-12-05 作者令「智能体对话窗口，也缺少了比如
   // 说插件，任务，等细节」）。词面纪律：缺字段一律「未提供」——不猜、不留空。
   'aih.aria': '会话信息头',

@@ -183,6 +183,31 @@ function section(titleKey) {
   return { sec, body };
 }
 
+/**
+ * 标题清洗兜底（弹窗五项问题批 ⑤）：剥离行首 markdown 结构符号与加粗/斜体星号，
+ * 供信息头标题/brief 首行与摘要条收起行复用（既有存量记录也干净）。
+ * @param {string} raw
+ * @returns {string}
+ */
+export function cleanHeading(raw) {
+  if (raw == null) return '';
+  let s = String(raw).trim();
+  let prev = '';
+  while (s !== prev) {
+    prev = s;
+    s = s
+      .replace(/^(?:>\s*|#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)/, '')
+      .replace(/^["'「《【]+/, '')
+      .replace(/["'」》】]+$/, '')
+      .trim();
+  }
+  return s
+    .replace(/\*+/g, '')
+    .replace(/(^|[^\w])_+|_+([^\w]|$)/g, '$1$2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** 卡片读数 → 收起态摘要（只拼**已有**的字段；一个都没有 ⇒ 显式「未提供」）。 */
 function summaryOf(card) {
   const parts = [];
@@ -196,11 +221,13 @@ function summaryOf(card) {
  * 挂载信息头。
  * @param {string} nodeSessionId 弹窗会话 id
  * @param {HTMLElement} host 挂载父元素（桌面 = 弹窗 modal；手机 = ⋯ 详情面板体）
- * @param {HTMLElement} anchor 插入锚点（信息头插到它之前）
+ * @param {HTMLElement | null} anchor 插入锚点（信息头插到它之前）
+ * @param {{ compact?: boolean }} [opts] compact=true 用于手机 ⋯ 详情层（隐藏空插件段/判定来源行，产物合并单行，任务单行）
  */
-export function mountAgentInfoHeader(nodeSessionId, host, anchor) {
+export function mountAgentInfoHeader(nodeSessionId, host, anchor, opts = {}) {
   unmountAgentInfoHeader();
   if (!nodeSessionId || !host) return;
+  const compact = !!(opts && opts.compact);
   ensureCss();
   const root = document.createElement('div');
   root.className = 'bgaih';
@@ -252,62 +279,86 @@ export function mountAgentInfoHeader(nodeSessionId, host, anchor) {
     p.body.appendChild(row(t('aih.name'), card && card.project));
     p.body.appendChild(row(t('aih.executor'), card && card.executor));
     body.appendChild(p.sec);
-    // ② 任务（号 / 标题 / brief 可达性）
+    // ② 任务（号 / 标题 / brief 可达性；compact 态只留单行标题）
     const k = section('aih.task');
-    k.body.appendChild(row(t('aih.taskNo'), card && card.taskNo));
-    k.body.appendChild(row(t('aih.taskTitle'), card && card.title, { plain: true }));
-    if (card) {
-      if (card.briefPresent && card.brief) {
-        const firstLine = String(card.brief).split('\n').map((s) => s.trim()).find(Boolean) || '';
-        k.body.appendChild(row(t('aih.briefShort'), firstLine, { plain: true }));
-      } else {
-        k.body.appendChild(row(t('aih.briefShort'), '', { plain: true, missing: t('aih.briefGone'), warn: true }));
+    const cleanTitle = card && card.title ? cleanHeading(card.title) : '';
+    const firstLine = (card && card.briefPresent && card.brief)
+      ? (String(card.brief).split('\n').map((s) => cleanHeading(s)).find(Boolean) || '')
+      : '';
+    if (compact) {
+      if (card && card.taskNo) k.body.appendChild(row(t('aih.taskNo'), card.taskNo));
+      k.body.appendChild(row(t('aih.taskTitle'), cleanTitle || firstLine, { plain: true }));
+    } else {
+      k.body.appendChild(row(t('aih.taskNo'), card && card.taskNo));
+      k.body.appendChild(row(t('aih.taskTitle'), cleanTitle, { plain: true }));
+      if (card) {
+        if (card.briefPresent && card.brief) {
+          k.body.appendChild(row(t('aih.briefShort'), firstLine, { plain: true }));
+        } else {
+          k.body.appendChild(row(t('aih.briefShort'), '', { plain: true, missing: t('aih.briefGone'), warn: true }));
+        }
       }
     }
     body.appendChild(k.sec);
-    // ③ 插件（挂载 = 引擎 available 面的 mounted 位；总闸关/失败如实区分）
+    // ③ 插件（挂载 = 引擎 available 面的 mounted 位；总闸关/失败如实区分；compact 态有挂载才显）
     // 词键复用手机 ⋯ 详情的既有「插件」标签（bgagent.detail.plugins——同一语义，零新词）。
-    const g = section('bgagent.detail.plugins');
-    if (pluginsState === 'ok') {
-      const names = (info && Array.isArray(info.mounted)) ? info.mounted : [];
-      if (names.length) {
-        const val = document.createElement('div');
-        val.className = 'bgaih-value';
-        val.textContent = names.join('、');
-        val.title = names.join('、');
-        g.body.appendChild(val);
+    const names = (pluginsState === 'ok' && info && Array.isArray(info.mounted)) ? info.mounted : [];
+    if (!compact || names.length > 0) {
+      const g = section('bgagent.detail.plugins');
+      if (pluginsState === 'ok') {
+        if (names.length) {
+          const val = document.createElement('div');
+          val.className = 'bgaih-value';
+          val.textContent = names.join('、');
+          val.title = names.join('、');
+          g.body.appendChild(val);
+        } else {
+          g.body.appendChild(row(t('aih.mounted'), '', { plain: true, missing: t('aih.noPlugins') }));
+        }
+      } else if (pluginsState === 'off') {
+        g.body.appendChild(row(t('aih.mounted'), '', { plain: true, missing: t('aih.pluginsOff') }));
+      } else if (pluginsState === 'error') {
+        g.body.appendChild(row(t('aih.mounted'), '', { plain: true, missing: t('aih.pluginsFail'), warn: true }));
       } else {
-        g.body.appendChild(row(t('aih.mounted'), '', { plain: true, missing: t('aih.noPlugins') }));
+        g.body.appendChild(row(t('aih.mounted'), '', { plain: true, missing: t('aih.loading') }));
       }
-    } else if (pluginsState === 'off') {
-      g.body.appendChild(row(t('aih.mounted'), '', { plain: true, missing: t('aih.pluginsOff') }));
-    } else if (pluginsState === 'error') {
-      g.body.appendChild(row(t('aih.mounted'), '', { plain: true, missing: t('aih.pluginsFail'), warn: true }));
+      body.appendChild(g.sec);
+    }
+    // ④ 产物（桌面：工作树 / 分支 / 目录 / 完成时刻；compact：工作树 · 分支 单行，缺省零渲染）
+    if (compact) {
+      const wt = card && card.worktree ? String(card.worktree) : '';
+      const br = card && card.branch ? String(card.branch) : '';
+      const merged = [wt, br].filter(Boolean).join(' · ');
+      if (merged || (card && card.completedAt)) {
+        const a = section('aih.artifacts');
+        if (merged) a.body.appendChild(row(t('bgagent.detail.worktree'), merged));
+        if (card && card.completedAt) {
+          a.body.appendChild(row(t('aih.completedAt'), formatFooterTime(Number(card.completedAt)), { plain: true }));
+        }
+        body.appendChild(a.sec);
+      }
     } else {
-      g.body.appendChild(row(t('aih.mounted'), '', { plain: true, missing: t('aih.loading') }));
+      const a = section('aih.artifacts');
+      // 工作树缺席的既有诚实词 = bgagent.detail.noWorktree（手机 ⋯ 详情同键，不另造）。
+      a.body.appendChild(card && card.worktree
+        ? row(t('bgagent.detail.worktree'), card.worktree)
+        : row(t('bgagent.detail.worktree'), '', { plain: true, missing: t('bgagent.detail.noWorktree') }));
+      a.body.appendChild(row(t('aih.branch'), card && card.branch));
+      a.body.appendChild(row(t('aih.cwd'), card && card.cwd));
+      if (card && card.completedAt) {
+        a.body.appendChild(row(t('aih.completedAt'), formatFooterTime(Number(card.completedAt)), { plain: true }));
+      } else if (card && card.createdAt) {
+        a.body.appendChild(row(t('bgagent.detail.created'), formatFooterTime(Number(card.createdAt)), { plain: true }));
+      }
+      body.appendChild(a.sec);
     }
-    body.appendChild(g.sec);
-    // ④ 产物（工作树 / 分支 / 目录 / 完成时刻）
-    const a = section('aih.artifacts');
-    // 工作树缺席的既有诚实词 = bgagent.detail.noWorktree（手机 ⋯ 详情同键，不另造）。
-    a.body.appendChild(card && card.worktree
-      ? row(t('bgagent.detail.worktree'), card.worktree)
-      : row(t('bgagent.detail.worktree'), '', { plain: true, missing: t('bgagent.detail.noWorktree') }));
-    a.body.appendChild(row(t('aih.branch'), card && card.branch));
-    a.body.appendChild(row(t('aih.cwd'), card && card.cwd));
-    if (card && card.completedAt) {
-      a.body.appendChild(row(t('aih.completedAt'), formatFooterTime(Number(card.completedAt)), { plain: true }));
-    } else if (card && card.createdAt) {
-      a.body.appendChild(row(t('bgagent.detail.created'), formatFooterTime(Number(card.createdAt)), { plain: true }));
-    }
-    body.appendChild(a.sec);
-    // ⑤ 状态（引擎单点读数：词 + 来源 + 时刻；archived / 失败首行如实附上）
+    // ⑤ 状态（引擎单点读数：词 + 来源 + 时刻；compact 隐藏判定来源行）
     const s = section('aih.status');
     s.body.appendChild(row(t('aih.current'), card && card.status ? statusLabel(card.status) : '', {
       plain: true, missing: card ? '' : (cardState === 'miss' ? t('aih.noRecord') : t('aih.unavailable')),
     }));
     if (card) {
-      s.body.appendChild(row(t('aih.source'), String(card.statusSource || '')));
+      if (!compact) s.body.appendChild(row(t('aih.source'), String(card.statusSource || '')));
       if (card.statusAt) s.body.appendChild(row(t('aih.statusAt'), formatFooterTime(Number(card.statusAt)), { plain: true }));
       if (card.archived) s.body.appendChild(row(t('aih.archived'), t('aih.yes'), { plain: true }));
       if (card.errorFirstLine) {

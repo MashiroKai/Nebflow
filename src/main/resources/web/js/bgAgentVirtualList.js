@@ -9,6 +9,7 @@
 
 import { renderMarkdownWithMath } from './utils.js';
 import { setHtmlTree } from './dom.js';
+import { t } from './i18n.js';
 
 export const DEFAULT_ROW_HEIGHT = 72;
 export const WINDOW_OVERSCAN_PX = 420;
@@ -342,7 +343,7 @@ export function createVirtualList(container) {
   return {
     historyBar,
     get items() { return items; },
-    setHistoryBarState({ loading, hasMore, hasItems, onLoadMore }) {
+    setHistoryBarState({ loading, hasMore, hasItems, failed, onLoadMore, onRetry }) {
       ensureScaffold();
       historyBar.textContent = '';
       if (loading) {
@@ -352,6 +353,16 @@ export function createVirtualList(container) {
         btn.disabled = true;
         btn.setAttribute('aria-busy', 'true');
         btn.textContent = '正在加载更早的消息…';
+        historyBar.appendChild(btn);
+        historyBar.hidden = false;
+      } else if (failed && !hasItems) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'bgagent-load-more-btn';
+        btn.textContent = t('bgagent.historyLoadFailed');
+        btn.addEventListener('click', () => {
+          if (typeof onRetry === 'function') onRetry();
+        });
         historyBar.appendChild(btn);
         historyBar.hidden = false;
       } else if (hasMore) {

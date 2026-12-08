@@ -920,6 +920,29 @@ object DelegateRegistry:
     find(id).map(SessionResumption.displayTitle(_)).getOrElse(id)
 
   /**
+   * 标题清洗单源（弹窗五项问题批 ⑤）：剥离行首 markdown 结构符号（标题 `#`、
+   * 引用 `>`、无序/有序列表符）、包裹引号与加粗/斜体星号，折叠空白。
+   * 台账 title 派生（[[nebflow.core.tools.DelegateTool.labelOf]]）与小模型
+   * 卡片摘要（[[nebflow.llm.decision.DelegateCardDigest]]）共用。
+   */
+  def cleanHeading(raw: String): String =
+    if raw == null then ""
+    else
+      var s = raw.trim
+      var prev = ""
+      while s != prev do
+        prev = s
+        s = s
+          .replaceFirst("""^(?:>\s*|#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)""", "")
+          .replaceFirst("""^["'「《【]+""", "")
+          .replaceFirst("""["'」》】]+$""", "")
+          .trim
+      s.replaceAll("""\*+""", "")
+        .replaceAll("""(?<!\w)_+|_+(?!\w)""", "")
+        .replaceAll("""\s+""", " ")
+        .trim
+
+  /**
    * 当前轮指针单写（轮次模型）：`roundNo` / `roundId` 一并落盘。**阶段② 起不再摘归档旗**
    * ——身份回现役窗是**状态派生**的（新轮未结算 ⇒ [[DelegateVisibility]] 现读判非收口 ⇒
    * 行自动回活动窗），零旗写盘即可复现「开新轮即回现役」。幂等语义由调用方

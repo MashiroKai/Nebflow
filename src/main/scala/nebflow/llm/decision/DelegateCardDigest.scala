@@ -4,6 +4,7 @@ import cats.effect.IO
 import io.circe.Json
 import io.circe.parser.decode
 import io.circe.syntax.*
+import nebflow.core.delegate.DelegateRegistry
 import nebflow.llm.ProviderRegistry
 import nebflow.llm.kernel.{KernelCallSites, LlmKernel}
 import nebflow.shared.{Message, MessageRole, PathUtil}
@@ -64,9 +65,9 @@ object DelegateCardDigest:
       .mkString
       .take(32)
 
-  /** 降级说明：brief 首行（截断）+ 执行器名——**永不为空**（作者裁定③）。 */
+  /** 降级说明：brief 首行（清洗 + 截断）+ 执行器名——**永不为空**（作者裁定③）。 */
   def degraded(brief: String, executor: String): (String, String) =
-    val firstLine = brief.linesIterator.map(_.trim).find(_.nonEmpty).getOrElse("")
+    val firstLine = brief.linesIterator.map(DelegateRegistry.cleanHeading).find(_.nonEmpty).getOrElse("")
     val title =
       if firstLine.isEmpty then s"delegate · ${if executor.isEmpty then "unknown" else executor}"
       else if firstLine.length <= MaxTitleChars then firstLine
@@ -83,7 +84,7 @@ object DelegateCardDigest:
     val rawTitle = lines.headOption.getOrElse("")
     val rawSummary = lines.drop(1).mkString(" ")
     def clean(s: String, max: Int): String =
-      val t = s.replaceAll("""^["'「《【]+|["'」》】]+$""", "").replaceAll("\\s+", " ").trim
+      val t = DelegateRegistry.cleanHeading(s)
       if t.isEmpty then "" else if t.length <= max then t else t.take(max) + "…"
     val title = clean(rawTitle, MaxTitleChars)
     val summary = clean(rawSummary, MaxSummaryChars)

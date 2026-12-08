@@ -145,11 +145,14 @@ object DelegateTool extends Tool:
     )
   )
 
-  /** UI 标签 = 任务首行截断（schema 已无 description 参数）。 */
+  /** UI 标签 = 任务首行清洗 markdown 符号后截断（schema 已无 description 参数）。 */
   private[tools] def labelOf(task: String): String =
-    task.linesIterator.nextOption().getOrElse("delegate").trim match
-      case "" => "delegate"
-      case s => if s.length > 60 then s.take(57) + "..." else s
+    task.linesIterator
+      .map(DelegateRegistry.cleanHeading)
+      .find(_.nonEmpty)
+      .getOrElse("delegate") match
+      case s if s.length > 60 => s.take(57) + "..."
+      case s => s
 
   /**
    * 批次短名解析（后台任务面板层级/命名/版式批 2026-10-31 · 作者令②）：Delegate
