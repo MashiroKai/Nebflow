@@ -275,6 +275,7 @@ export function enhanceConvRowSwipe(row, opts) {
   ensureDocDismissBound();
 
   row.classList.add('conv-swipe-item');
+  if (isContact) row.classList.add('conv-swipe-item--contact');
 
   const content = document.createElement('div');
   content.className = 'conv-swipe-content';
@@ -330,7 +331,8 @@ export function enhanceConvRowSwipe(row, opts) {
 
   function measureActionsWidth() {
     const w = actions.getBoundingClientRect().width;
-    return w > 0 ? w : 222;
+    if (w > 0) return Math.floor(w);
+    return isContact ? 68 : 222;
   }
 
   function setConfirmMode(on) {
