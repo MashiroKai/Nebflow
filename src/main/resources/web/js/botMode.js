@@ -1302,15 +1302,17 @@ export function openBotProfileModal(bot) {
     const feishuActions = document.createElement('div');
     feishuActions.className = 'social-card-actions bot-feishu-actions';
 
-    const feishuSaveBtn = document.createElement('button');
-    feishuSaveBtn.type = 'button';
-    feishuSaveBtn.className = 'bot-btn-primary bot-feishu-save-btn';
-    feishuSaveBtn.textContent = '保存绑定';
+    const feishuSaveBtn = createUiButton({
+      variant: 'primary',
+      label: '保存绑定',
+      className: 'bot-feishu-save-btn',
+    });
 
-    const feishuUnbindBtn = document.createElement('button');
-    feishuUnbindBtn.type = 'button';
-    feishuUnbindBtn.className = 'bot-btn-secondary social-btn-danger bot-feishu-unbind-btn';
-    feishuUnbindBtn.textContent = '解绑';
+    const feishuUnbindBtn = createUiButton({
+      variant: 'secondary',
+      label: '解绑',
+      className: 'social-btn-danger bot-feishu-unbind-btn',
+    });
     feishuUnbindBtn.hidden = true;
 
     const feishuSaveState = document.createElement('span');
