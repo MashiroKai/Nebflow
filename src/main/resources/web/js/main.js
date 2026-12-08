@@ -80,7 +80,7 @@ import { initClientVersionHandshake } from './clientHandshake.js'; // 客户端�
 // 冻结状态两套真相批（2026-11-05）：冻结面的合并/派生单点在 freezeState.js
 // （`mergeFreeze` 按后端权威块的 asOf 定序，允许「不再冻结」降级）。
 import { mergeFreeze } from './freezeState.js';
-import { connect, onMessage, sendWs, onReconnect } from './ws.js';
+import { connect, onMessage, sendWs, onReconnect, onDisconnect } from './ws.js';
 import { renderMcpCard, updateMcpCardInDom, showMcpCardActionError } from './mcpCard.js';
 import { syncFavoritesFromEngine, handleFavoritesChangedFrame } from './canvasFavorites.js';
 import {
@@ -197,20 +197,21 @@ import {
 const pendingLocalOlderPages = new Map();
 
 function sendOlderHistoryRequest(sid, beforeOffset) {
+  const pv = chatViews.primary;
   if (typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled && beforeOffset > 0) {
     void getLocalBotHistoryPage(sid, 'before:' + beforeOffset).then((bHit) => {
       if (bHit && bHit.pageFingerprint && Array.isArray(bHit.messages)) {
         pendingLocalOlderPages.set(sid + ':' + beforeOffset, bHit);
-        sendWs({ type: 'getHistory', sessionId: sid, limit: 50, beforeIndex: beforeOffset, knownFingerprint: bHit.pageFingerprint });
+        fetchPrimaryHistory(pv, sid, { limit: 50, beforeIndex: beforeOffset, knownFingerprint: bHit.pageFingerprint });
       } else {
-        sendWs({ type: 'getHistory', sessionId: sid, limit: 50, beforeIndex: beforeOffset });
+        fetchPrimaryHistory(pv, sid, { limit: 50, beforeIndex: beforeOffset });
       }
     }).catch(() => {
-      sendWs({ type: 'getHistory', sessionId: sid, limit: 50, beforeIndex: beforeOffset });
+      fetchPrimaryHistory(pv, sid, { limit: 50, beforeIndex: beforeOffset });
     });
     return;
   }
-  sendWs({ type: 'getHistory', sessionId: sid, limit: 50, beforeIndex: beforeOffset });
+  fetchPrimaryHistory(pv, sid, { limit: 50, beforeIndex: beforeOffset });
 }
 import { notifyPrefetchResponse } from './chat/sessionPrefetch.js';
 // #27 Project 标签页 + Flow Map 标签页（方向调整：均为 Canvas 标签页形态）
@@ -231,8 +232,9 @@ import { initChatView, chatViews, findViewBySessionId, activeView, setActiveView
 // 2026-10-23 作者令逐字「这个活动面板我不是让删掉吗，就是对话框上面这个」。
 // 防复活钉：tests/turn-activity-stream.spec.mjs。
 import { isErrorReason, normalizeReason, applyErrorFrozen, clearErrorFrozen, renderEscalationCard, syncCenterRecoveryOverlay } from './errorRecovery.js';
-import { handleFlowAgentHistory, openStepPopup as openFlowStepPopup } from './flowAgentPopup.js';
-import { handleBgAgentHistory, openStepPopup as openBgAgentPopup, cleanupBgAgentView } from './bgAgentPopup.js';
+import { handleFlowAgentHistory, handleFlowAgentHistoryError, openStepPopup as openFlowStepPopup } from './flowAgentPopup.js';
+import { handleBgAgentHistory, handleBgAgentHistoryError, openStepPopup as openBgAgentPopup, cleanupBgAgentView } from './bgAgentPopup.js';
+import { sendTrackedGetHistory, matchHistoryResponse, scheduleHistoryRetry, releaseInFlightPagination } from './chat/historyPagination.js';
 import { openBgTaskOutput } from './bgTaskOutputPopup.js';
 import { fmtUptime, isFailedSnapshotStatus } from './managePanel.js';
 import { initNeblink } from './neblink.js';
@@ -2462,10 +2464,68 @@ onMessage('sessionList', (msg, view) => {
   applyLocalFreeze();
 });
 
+function fetchPrimaryHistory(view, sid, opts = {}) {
+  if (!view?.pagination || !sid) return null;
+  if (opts.beforeIndex != null) {
+    view.pagination.loading = true;
+    showHistoryLoader();
+  }
+  return sendTrackedGetHistory(view, sid, opts, {
+    onTimeout: () => {
+      hideHistoryLoader();
+    },
+    onRetry: (v, targetSid, retryOpts) => {
+      if (state.activeSessionId !== targetSid || v.sessionId !== targetSid) return;
+      if (retryOpts.beforeIndex != null && (!v.pagination.hasMore || v.pagination.offset <= 0)) return;
+      fetchPrimaryHistory(v, targetSid, retryOpts);
+    },
+  });
+}
+
+function handlePrimaryHistoryError(msg, view) {
+  if (handleBgAgentHistoryError(msg)) return;
+  if (handleFlowAgentHistoryError(msg)) return;
+  const sid = msg?.sessionId;
+  if (!view || !matchHistoryResponse(view, msg)) return;
+  const cursor = msg.requestedBeforeIndex ?? view.pagination.activeRequestCursor ?? null;
+  view.pagination.loading = false;
+  view.pagination.pendingInitialLoad = false;
+  view.pagination.pendingReconcile = false;
+  hideHistoryLoader();
+  // Never clear existing rows/cache, never advance cursor, never show history-end on error.
+  if (msg.errorCode === 'cursor_stale') {
+    view.pagination.pendingReconcile = true;
+    fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: 2 * 1024 * 1024 });
+    return;
+  }
+  if (cursor != null && view.pagination.hasMore && view.pagination.offset > 0 && state.activeSessionId === sid) {
+    scheduleHistoryRetry(view, sid, { limit: 50, beforeIndex: cursor }, {
+      onRetry: (v, targetSid, retryOpts) => {
+        if (state.activeSessionId !== targetSid || v.sessionId !== targetSid) return;
+        if (!v.pagination.hasMore || v.pagination.offset <= 0) return;
+        fetchPrimaryHistory(v, targetSid, retryOpts);
+      },
+    });
+  }
+}
+
+onDisconnect(() => {
+  releaseInFlightPagination(chatViews.primary, () => hideHistoryLoader());
+});
+
+onMessage('historyPageError', (msg, view) => {
+  handlePrimaryHistoryError(msg, view);
+});
+
 // --- Backend history page ---
 // For initial load: replaces chat content.
 // For scroll-up pagination: prepends older messages before existing content.
 onMessage('historyPage', (msg, view) => {
+  // Defensive guard: never treat an error-flagged frame as a valid empty/success page.
+  if (msg && (msg.status === 'error' || msg.ok === false)) {
+    handlePrimaryHistoryError(msg, view);
+    return;
+  }
   // M2 缓存语义小刀（v2 §3.1 ① · 历史页行）：页指纹入账（`hist:<sid>` localStorage，
   // LRU 上限 40 会话）。只存键不存渲染——「本地先行渲染」语义是设计件登记的开放
   // 问题 Q18（候作者裁）；本批只把对账基础（total/offset/last/lastAt）留在本地。
@@ -2482,12 +2542,16 @@ onMessage('historyPage', (msg, view) => {
   if (!view) {
     // User switched away while getHistory was in flight: cache tail page for sid
     // without touching the active session's DOM or hiding its loader.
-    if (sid && !msg.unchanged && Array.isArray(msg.messages)) {
+    if (sid && !msg.unchanged && Array.isArray(msg.messages) && msg.requestedBeforeIndex == null) {
       const isTailPage = (msg.offset || 0) + msg.messages.length >= (msg.total || 0);
       if (isTailPage || !getCachedSessionHistory(sid)) {
         setCachedSessionHistory(sid, msg);
       }
     }
+    return;
+  }
+  if (!matchHistoryResponse(view, msg)) {
+    // Stale / out-of-order frame (e.g. A -> B -> A): ignore without touching loading, cursor, or DOM.
     return;
   }
   hideHistoryLoader();
@@ -2561,13 +2625,11 @@ onMessage('historyPage', (msg, view) => {
       if (chat && view.pagination.hasMore && !view.pagination.loading &&
           view.pagination.offset > 0 && state.activeSessionId === sid &&
           chat.scrollHeight <= chat.clientHeight + 4) {
-        view.pagination.loading = true;
-        showHistoryLoader();
         sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
       }
     });
   } else if (msg.offset >= view.pagination.offset) {
-    // Skipping duplicate response（迟到/重复帧：闸放行）
+    // Skipping duplicate / no-progress response（迟到/重复帧：闸放行，不推进游标、不写终态）
     view.pagination.loading = false;
     return;
   } else {
@@ -2617,14 +2679,12 @@ onMessage('historyPage', (msg, view) => {
       // 整页皆已挂载（裁移重叠）：窗口落账前进 + 放闸，无行可挂。
       view.pagination.offset = msg.offset;
       view.pagination.hasMore = msg.hasMore;
-      if (!view.pagination.hasMore) showHistoryEnd();
+      if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd();
       view.pagination.loading = false;
       hideHistoryLoader();
       if ((chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
           view.pagination.hasMore && !view.pagination.loading &&
           state.activeSessionId === msg.sessionId && view.pagination.offset > 0) {
-        view.pagination.loading = true;
-        showHistoryLoader();
         sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
       }
       return;
@@ -2660,7 +2720,7 @@ onMessage('historyPage', (msg, view) => {
             pageFingerprint: msg.pageFingerprint,
           });
         }
-        if (!view.pagination.hasMore) showHistoryEnd();
+        if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd();
         return true;
       },
       onDone: () => {
@@ -2671,8 +2731,6 @@ onMessage('historyPage', (msg, view) => {
         if ((chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
             view.pagination.hasMore && !view.pagination.loading &&
             state.activeSessionId === msg.sessionId && view.pagination.offset > 0) {
-          view.pagination.loading = true;
-          showHistoryLoader();
           sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
         }
       },
@@ -2682,6 +2740,94 @@ onMessage('historyPage', (msg, view) => {
       hideHistoryLoader();
     });
   }
+});
+
+onMessage('historyAnchorResult', (msg, view) => {
+  const dispatchAnchor = (applied) => {
+    window.dispatchEvent(new CustomEvent('nf-history-anchor-result', {
+      detail: { ...(msg || {}), applied }
+    }));
+  };
+  if (!msg || !msg.found || !msg.page || msg.page.type !== 'historyPage' || msg.page.status === 'error') {
+    dispatchAnchor(false);
+    return;
+  }
+  const sid = msg.sessionId;
+  if (!view || !sid || state.activeSessionId !== sid) {
+    dispatchAnchor(false);
+    return;
+  }
+  const page = msg.page;
+  if (typeof page.windowVersion === 'number') view.pagination.windowVersion = page.windowVersion;
+  if (typeof page.trimVersion === 'number') view.pagination.trimVersion = page.trimVersion;
+
+  if (msg.replace) {
+    view.pagination.pendingInitialLoad = false;
+    view.pagination.pendingReconcile = false;
+    view.pagination.loading = false;
+    hideHistoryLoader();
+    replayHistoryPageInitialLoad(page, view);
+    dispatchAnchor(true);
+    return;
+  }
+
+  // Non-replace: prepend older slice up to current offset
+  if (page.offset >= view.pagination.offset) {
+    view.pagination.loading = false;
+    dispatchAnchor(true);
+    return;
+  }
+  const chat = activeView.dom.chat;
+  cancelSettleBottom(chat);
+  const paginationAtStart = view.pagination;
+  const ledger = view.pagination.mountedKeys || (view.pagination.mountedKeys = new Set());
+  const fresh = [];
+  for (const m of (page.messages || [])) {
+    const k = historyRowKey(m);
+    if (ledger.has(k)) continue;
+    ledger.add(k);
+    fresh.push(m);
+  }
+  if (!fresh.length) {
+    view.pagination.offset = page.offset;
+    view.pagination.hasMore = page.hasMore;
+    view.pagination.loading = false;
+    hideHistoryLoader();
+    dispatchAnchor(true);
+    return;
+  }
+  mountHistoryPageChunked(fresh, { scrollAnchor: chat }, {
+    onBuilt: (container) => {
+      if (view.pagination !== paginationAtStart) return false;
+      container.classList.add('history-page');
+      container.style.display = 'flow-root';
+      for (const child of container.children) {
+        if (child.classList.contains('row')) child.classList.add('prepend-skip-anim');
+      }
+      const anchor = captureHistoryAnchor(chat);
+      const previousOverflowAnchor = chat.style.overflowAnchor;
+      chat.style.overflowAnchor = 'none';
+      const loader = chat.querySelector(':scope > .history-loader');
+      if (loader) loader.after(container);
+      else chat.prepend(container);
+      restoreHistoryAnchor(anchor);
+      chat.style.overflowAnchor = previousOverflowAnchor;
+      view.pagination.offset = page.offset;
+      view.pagination.hasMore = page.hasMore;
+      prependCachedSessionHistory(sid, fresh, page.offset, page.hasMore);
+      if (!view.pagination.hasMore && view.pagination.offset === 0 && page.total > 0) showHistoryEnd();
+      return true;
+    },
+    onDone: () => {
+      view.pagination.loading = false;
+      hideHistoryLoader();
+      dispatchAnchor(true);
+    },
+  }).catch(() => {
+    view.pagination.loading = false;
+    hideHistoryLoader();
+    dispatchAnchor(false);
+  });
 });
 
 state.updateBgAgentIndicator = updateBgAgentIndicator;
@@ -5705,25 +5851,21 @@ onReconnect((isReconnect) => {
               pageFingerprint: bHit.pageFingerprint,
               _fromCache: true,
             }, view);
-            sendWs({
-              type: 'getHistory',
-              sessionId: sid,
+            fetchPrimaryHistory(view, sid, {
               limit: 50,
               maxBytes: 2 * 1024 * 1024,
               ...(bHit.pageFingerprint ? { knownFingerprint: bHit.pageFingerprint } : {}),
             });
           } else {
-            sendWs({ type: 'getHistory', sessionId: sid, limit: 50, maxBytes: 2 * 1024 * 1024 });
+            fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: 2 * 1024 * 1024 });
           }
         }).catch(() => {
-          sendWs({ type: 'getHistory', sessionId: sid, limit: 50, maxBytes: 2 * 1024 * 1024 });
+          fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: 2 * 1024 * 1024 });
         });
       } else {
         view.pagination.pendingInitialLoad = !cached;
         view.pagination.pendingReconcile = !!cached;
-        sendWs({
-          type: 'getHistory',
-          sessionId: sid,
+        fetchPrimaryHistory(view, sid, {
           limit: 50,
           maxBytes: 2 * 1024 * 1024,
           ...(cached?.pageFingerprint ? { knownFingerprint: cached.pageFingerprint } : {}),
@@ -6197,9 +6339,7 @@ const _primScrollGate = () => {
   const pv = chatViews.primary;
   // Scroll-to-top: load older messages
   if (_primChat.scrollTop < HISTORY_PREFETCH_PX && pv?.pagination?.hasMore && !pv?.pagination?.loading && pv?.pagination?.offset > 0) {
-    pv.pagination.loading = true;
     setActiveView(pv);
-    showHistoryLoader();
     sendOlderHistoryRequest(state.activeSessionId, pv.pagination.offset);
   }
 };

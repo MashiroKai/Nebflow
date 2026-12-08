@@ -62,8 +62,9 @@ private[gateway] object ChatSearchRoutes:
                 ts <- c.get[Long]("ts").toOption
                 id <- c.get[String]("stableId").toOption
                 gen <- c.get[String]("indexGeneration").toOption
+                rowId = c.get[Option[Long]]("rowId").toOption.flatten
                 if id.matches("[0-9a-f]{64}") && gen.nonEmpty
-              yield SearchIndexService.Cursor(ts, id, gen)
+              yield SearchIndexService.Cursor(ts, id, gen, rowId)
             }
         }
         if params.get("offset").exists(v => v != "0") then
@@ -103,13 +104,13 @@ private[gateway] object ChatSearchRoutes:
                   "indexGeneration" -> result.indexGeneration.asJson,
                   "generationChanged" -> result.generationChanged.asJson,
                   "nextCursor" -> result.nextCursor.map { c =>
-                    val json = Json
-                      .obj(
-                        "ts" -> c.ts.asJson,
-                        "stableId" -> c.stableId.asJson,
-                        "indexGeneration" -> c.generation.asJson
-                      )
-                      .noSpaces
+                    val base = List(
+                      Some("ts" -> c.ts.asJson),
+                      Some("stableId" -> c.stableId.asJson),
+                      Some("indexGeneration" -> c.generation.asJson),
+                      c.rowId.map(rid => "rowId" -> rid.asJson)
+                    ).flatten
+                    val json = Json.obj(base*).noSpaces
                     java.util.Base64.getUrlEncoder.withoutPadding().encodeToString(json.getBytes("UTF-8"))
                   }.asJson
                 )

@@ -10,6 +10,7 @@ import { getDraft, setDraft, clearDraft, draftKeyForSession } from './input/draf
 import { setComposerText } from './input/autosize.js';
 import { unarchiveBotSession } from './components/convSwipeActions.js';
 import { EVENTS } from './events.js';
+import { sendTrackedGetHistory } from './chat/historyPagination.js';
 
 /** 消息展示两开关的**缺省 = 关**读取口（作者令 2026-11-26 18:40 网页控制台，逐字：
  *  「消息展示的事件注入消息和过程性文本要默认关闭」）。
@@ -2152,9 +2153,7 @@ export function resetChatForActiveSession() {
       _atBottom: cached.atBottom,
     }, pv);
     pv.pagination.pendingReconcile = true;
-    sendWs({
-      type: 'getHistory',
-      sessionId: sid,
+    sendTrackedGetHistory(pv, sid, {
       limit: 20,
       maxBytes: 512 * 1024,
       ...(cached.pageFingerprint ? { knownFingerprint: cached.pageFingerprint } : {}),
@@ -2186,21 +2185,25 @@ export function resetChatForActiveSession() {
               _scrollTop: bHit.scrollTop,
               _atBottom: bHit.atBottom,
             }, pv);
-            sendWs({
-              type: 'getHistory',
-              sessionId: sid,
+            sendTrackedGetHistory(pv, sid, {
               limit: 20,
               maxBytes: 512 * 1024,
               ...(bHit.pageFingerprint ? { knownFingerprint: bHit.pageFingerprint } : {}),
-            });
+            }, { onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} } });
           } else {
-            sendWs({ type: 'getHistory', sessionId: sid, limit: 20, maxBytes: 512 * 1024 });
+            sendTrackedGetHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 }, {
+              onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} },
+            });
           }
         }).catch(() => {
-          sendWs({ type: 'getHistory', sessionId: sid, limit: 20, maxBytes: 512 * 1024 });
+          sendTrackedGetHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 }, {
+            onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} },
+          });
         });
       } else {
-        sendWs({ type: 'getHistory', sessionId: sid, limit: 20, maxBytes: 512 * 1024 });
+        sendTrackedGetHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 }, {
+          onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} },
+        });
         const paginationAtStart = pv.pagination;
         getCachedSessionHistoryAsync(sid).then((idbHit) => {
           if (!idbHit || !Array.isArray(idbHit.messages)) return;

@@ -9,6 +9,7 @@ import { renderProviderFailureStatus, isSessionFrozenExpired } from './providerF
 // The user opens the popup by clicking the bg-agent dropdown entry.
 
 import { ChatView, setActiveView, activeView, chatViews } from './chatView.js';
+import { sendTrackedGetHistory, matchHistoryResponse } from './chat/historyPagination.js';
 import { sendWs, onMessage, onReconnect, setBgAgentStepInterceptor } from './ws.js';
 import { listScopedTasks, onDurableTasksChanged, refreshScopedTasks } from './delegateChainProvider.js';
 import { taskExecutionPresentation } from './subagentRevision.js';
@@ -794,7 +795,9 @@ function refreshDurablePopupHistory() {
   } else {
     entry.view.pagination.pendingInitialLoad = true;
   }
-  sendWs({ type: 'getHistory', sessionId: currentStepId, limit: BG_PAGE_LIMIT, maxBytes: BG_MAX_PAGE_BYTES });
+  sendTrackedGetHistory(entry.view, currentStepId, { limit: BG_PAGE_LIMIT, maxBytes: BG_MAX_PAGE_BYTES }, {
+    onTimeout: () => syncHistoryBar(entry),
+  });
 }
 
 function applyDurableTaskMeta(entry, row) {
@@ -1145,7 +1148,9 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
     setActiveView(entry.view);
     entry.view.pagination.pendingInitialLoad = true;
     entry.view.pagination.pendingRefresh = false;
-    sendWs({ type: 'getHistory', sessionId: nodeSessionId, limit: BG_PAGE_LIMIT, maxBytes: BG_MAX_PAGE_BYTES });
+    sendTrackedGetHistory(entry.view, nodeSessionId, { limit: BG_PAGE_LIMIT, maxBytes: BG_MAX_PAGE_BYTES }, {
+      onTimeout: () => syncHistoryBar(entry),
+    });
   }
 }
 
@@ -1342,7 +1347,13 @@ function requestOlderPage(entry) {
   pag.loading = true;
   syncHistoryBar(entry);
   setActiveView(entry.view);
-  sendWs({ type: 'getHistory', sessionId: entry.view.sessionId, limit: BG_PAGE_LIMIT, beforeIndex: pag.offset, maxBytes: BG_MAX_PAGE_BYTES });
+  sendTrackedGetHistory(entry.view, entry.view.sessionId, {
+    limit: BG_PAGE_LIMIT,
+    beforeIndex: pag.offset,
+    maxBytes: BG_MAX_PAGE_BYTES,
+  }, {
+    onTimeout: () => syncHistoryBar(entry),
+  });
   return true;
 }
 
@@ -1400,11 +1411,24 @@ function renderMessagesTracked(entry, view, msgsSlice, sliceOpts) {
   return { allEls, counts };
 }
 
+export function handleBgAgentHistoryError(msg) {
+  const entry = stepViews.get(msg?.sessionId);
+  if (!entry) return false;
+  const view = entry.view;
+  if (!matchHistoryResponse(view, msg)) return true;
+  view.pagination.loading = false;
+  view.pagination.pendingInitialLoad = false;
+  view.pagination.pendingRefresh = false;
+  syncHistoryBar(entry);
+  return true;
+}
+
 export function handleBgAgentHistory(msg) {
   const entry = stepViews.get(msg.sessionId);
   if (!entry) return false;
 
   const view = entry.view;
+  if (!matchHistoryResponse(view, msg)) return true;
   view.pagination.loading = false;
   entry.suppressScrollGateUntil = Date.now() + 800;
 
