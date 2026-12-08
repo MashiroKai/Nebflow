@@ -4,6 +4,7 @@ import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
+import nebflow.core.BotRecord
 import nebflow.core.msgtokens.MsgTokenRegistry
 import nebflow.core.project.ProjectDef
 import nebflow.core.scheduler.{ScheduledTask, ScheduledTaskStore}
@@ -145,4 +146,103 @@ class ConsoleQuoteResolverSpec extends CatsEffectSuite:
       "email user@stand and @unknown and @empty-ws"
     )
   }
+
+  test(
+    "temp-session #project (and @project compat) expansion includes workspace path, device/platform, and responsible Bot"
+  ):
+    val projects = List(
+      ProjectDef(
+        name = "PsCubeProj",
+        workspace = """D:\proj\pscube""",
+        agentFile = "AGENTS.md",
+        createdAt = 1L,
+        device = Some("dev-win")
+      ),
+      ProjectDef(
+        name = "SharedProj",
+        workspace = "/srv/shared",
+        agentFile = "AGENTS.md",
+        createdAt = 2L,
+        device = Some("dev-mac")
+      ),
+      ProjectDef(
+        name = "StandCore",
+        workspace = """D:\stand\stand""",
+        agentFile = "AGENTS.md",
+        createdAt = 3L,
+        device = Some("dev-win")
+      )
+    )
+    val bots = List(
+      BotRecord(
+        id = "bot-default",
+        name = "Stand",
+        sessionId = "bot-sess-default",
+        createdAt = 1L,
+        updatedAt = 1L,
+        isDefault = true
+      ),
+      BotRecord(
+        id = "bot-pscube",
+        name = "PsCube",
+        sessionId = "bot-sess-pscube",
+        createdAt = 2L,
+        updatedAt = 2L,
+        projectIds = List("PsCubeProj", "SharedProj")
+      ),
+      BotRecord(
+        id = "bot-ops",
+        name = "OpsBot",
+        sessionId = "bot-sess-ops",
+        createdAt = 3L,
+        updatedAt = 3L,
+        projectIds = List("SharedProj")
+      )
+    )
+    val devInfo = Map(
+      "dev-win" -> ("DESKTOP-SPE3UDA", "windows"),
+      "dev-mac" -> ("MacBook", "macos")
+    )
+    val expandedHash = ConsoleQuoteResolver.expandTempProjectMentions(
+      text = "请处理 #PsCubeProj 和 #SharedProj 以及 #StandCore",
+      projects = projects,
+      bots = bots,
+      deviceInfo = devInfo,
+      selfDeviceId = Some("dev-win"),
+      includeContextDetails = true
+    )
+    assert(
+      expandedHash.contains(
+        """#PsCubeProj (路径: D:\proj\pscube | 设备: DESKTOP-SPE3UDA · windows | 负责 Bot: PsCube (id: bot-pscube))"""
+      ),
+      expandedHash
+    )
+    assert(
+      expandedHash.contains(
+        "#SharedProj (路径: /srv/shared | 设备: MacBook · macos | 负责 Bot: PsCube (id: bot-pscube)、OpsBot (id: bot-ops))"
+      ),
+      expandedHash
+    )
+    assert(
+      expandedHash.contains(
+        """#StandCore (路径: D:\stand\stand | 设备: DESKTOP-SPE3UDA · windows | 负责 Bot: 无专属 Bot，默认主控 Stand (id: bot-default))"""
+      ),
+      expandedHash
+    )
+    val expandedAt = ConsoleQuoteResolver.expandTempProjectMentions(
+      text = "兼容旧符号 @PsCubeProj，忽略 #PsCubeProj·deadbeef 和 user@PsCubeProj",
+      projects = projects,
+      bots = bots,
+      deviceInfo = devInfo,
+      selfDeviceId = Some("dev-win"),
+      includeContextDetails = true
+    )
+    assert(
+      expandedAt.contains(
+        """@PsCubeProj (路径: D:\proj\pscube | 设备: DESKTOP-SPE3UDA · windows | 负责 Bot: PsCube (id: bot-pscube))"""
+      ),
+      expandedAt
+    )
+    assert(expandedAt.contains("#PsCubeProj·deadbeef"), expandedAt)
+    assert(expandedAt.contains("user@PsCubeProj"), expandedAt)
 end ConsoleQuoteResolverSpec
