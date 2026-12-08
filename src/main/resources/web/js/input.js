@@ -1996,20 +1996,43 @@ export function initInput(view) {
     return false;
   }
 
-  // Attach button — hidden file input trigger (supports multiple files)
+  // Attach button — persistent hidden file input mounted in stable DOM (supports multiple files).
+  // A persistent off-screen input (rather than ephemeral display:none body nodes) avoids iOS Safari /
+  // Android WebView dropping change events across backgrounding, and capturing `view` explicitly
+  // prevents WS/session re-renders from redirecting attachments to a different view.
+  const attachHost = view.dom.inputBar || document.body;
+  let attachFileInput = view.dom.attachInput;
+  if (!attachFileInput || !attachFileInput.isConnected) {
+    attachFileInput = document.createElement('input');
+    attachFileInput.type = 'file';
+    attachFileInput.multiple = true;
+    attachFileInput.setAttribute('aria-hidden', 'true');
+    attachFileInput.tabIndex = -1;
+    attachFileInput.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+    attachHost.appendChild(attachFileInput);
+    view.dom.attachInput = attachFileInput;
+  }
+  attachFileInput.onchange = () => {
+    const files = Array.from(attachFileInput.files || []);
+    try {
+      if (files.length === 0) return;
+      setActiveView(view);
+      const target = {
+        attPreviewEl: view.dom.attPreview,
+        attachments: view.pendingAttachments,
+        sessionId: view.sessionId,
+      };
+      files.forEach(file => addFileAttachment(file, null, target));
+    } finally {
+      attachFileInput.value = '';
+    }
+  };
   attachBtn.onclick = () => {
+    if (attachBtn.disabled || view.dom.input?.readOnly) return;
     setActiveView(view);
-    const f = document.createElement('input');
-    f.type = 'file';
-    f.multiple = true;
-    f.style.display = 'none';
-    document.body.appendChild(f);
-    f.onchange = (e) => {
-      const files = Array.from(/** @type {HTMLInputElement} */ (e.target).files);
-      files.forEach(file => addFileAttachment(file));
-      f.remove();
-    };
-    f.click();
+    if (!attachFileInput.isConnected) (view.dom.inputBar || document.body).appendChild(attachFileInput);
+    attachFileInput.value = '';
+    attachFileInput.click();
   };
 
   // Paste image support (Cmd/Ctrl+V) — primary only, unchanged.

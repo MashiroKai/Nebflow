@@ -51,8 +51,11 @@ export async function imageAttachmentPayload(file) {
 
 // ---------- File Attachment ----------
 
-/** Show an inline error in the attachment preview area (no alert popup). */
+/** Show an inline error in the attachment preview area + visible toast (never silent). */
 export function showAttError(msg, target) {
+  if (typeof window !== 'undefined' && typeof window.__showToast === 'function') {
+    window.__showToast(msg, 'error');
+  }
   const attPreview = (target && target.attPreviewEl) || (activeView && activeView.dom && activeView.dom.attPreview);
   if (!attPreview) { console.warn(msg); return; }
   const err = document.createElement('div');
@@ -105,6 +108,31 @@ export const pendingAttCount = { value: 0 };
 
 const MAX_UPLOAD_BYTES = 256 * 1024 * 1024;
 
+const EXT_IMAGE_MIME = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  svg: 'image/svg+xml',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  avif: 'image/avif',
+};
+
+export function inferAttachmentMime(file) {
+  const rawType = (file && typeof file.type === 'string' ? file.type.trim() : '');
+  if (rawType && rawType !== 'application/octet-stream') return rawType;
+  const name = (file && typeof file.name === 'string' ? file.name : '');
+  const dot = name.lastIndexOf('.');
+  if (dot >= 0 && dot < name.length - 1) {
+    const ext = name.slice(dot + 1).toLowerCase();
+    if (EXT_IMAGE_MIME[ext]) return EXT_IMAGE_MIME[ext];
+  }
+  return rawType || 'application/octet-stream';
+}
+
 export async function addFileAttachment(file, callback, target) {
   // Capture the view at entry — activeView is a live module binding that ws.js
   // changes on every incoming message.
@@ -117,136 +145,188 @@ export async function addFileAttachment(file, callback, target) {
   }
   const attachments = (target && target.attachments) || (activeView && activeView.pendingAttachments);
   const sessionId = (target && target.sessionId) || (activeView && activeView.sessionId) || state.currentSessionId || '';
-  if (!attachments) { console.error('[input] addFileAttachment: no attachments array'); return; }
+  if (!file) {
+    showAttError('No file selected', target);
+    return;
+  }
+  if (!attachments) {
+    console.error('[input] addFileAttachment: no attachments array');
+    showAttError(`Failed to attach ${file.name || 'file'}: no active chat view`, target);
+    return;
+  }
 
   if (file.size > MAX_UPLOAD_BYTES) {
     showAttError(`File too large (max ${MAX_UPLOAD_BYTES / (1024 * 1024)}MB): ${file.name}`, target);
     return;
   }
 
-  pendingAttCount.value++;
-  const isImage = !!(file.type && file.type.startsWith('image/'));
+  let mimeType = inferAttachmentMime(file);
+  const isImage = mimeType.startsWith('image/');
+  const canCompress = isImage && mimeType !== 'image/gif' && mimeType !== 'image/svg+xml';
   let uploadBlob = file;
-  let mimeType = file.type || 'application/octet-stream';
   let previewUrl = '';
-
-  if (isImage) {
-    try {
-      const { blob } = await compressImageToBlob(file);
-      uploadBlob = blob;
-      mimeType = 'image/jpeg';
-      previewUrl = URL.createObjectURL(blob);
-    } catch (e) {
-      console.warn('[input] image compression failed, using original blob:', e);
-      try { previewUrl = URL.createObjectURL(file); } catch { /* ignore */ }
-    }
+  if (isImage && mimeType !== 'image/heic' && mimeType !== 'image/heif') {
+    try { previewUrl = URL.createObjectURL(file); } catch { /* ignore */ }
   }
 
-  // Fallback for rare contexts with no sessionId (keep legacy small-file base64 path)
-  if (!sessionId) {
-    try {
-      const buffer = await uploadBlob.arrayBuffer();
-      const b64 = arrayBufferToBase64(buffer);
-      attachments.push({
-        type: isImage ? 'image' : 'text',
-        mimeType,
-        data: b64,
-        name: file.name,
-        size: uploadBlob.size,
-        ...(previewUrl ? { preview: previewUrl } : {}),
-      });
-      renderAttachmentPreview(target);
-      if (callback) callback();
-    } catch (e) {
-      showAttError('Failed to read file: ' + file.name, target);
-    }
-    pendingAttCount.value--;
-    return;
-  }
-
-  const att = {
-    type: isImage ? 'image' : 'text',
-    mimeType,
-    data: '',
-    name: file.name,
-    hash: '',
-    size: uploadBlob.size,
-    path: '',
-    uploadId: '',
-    uploadState: 'uploading',
-    uploadProgress: 0,
-    uploadedBytes: 0,
-    uploadError: null,
-    ...(previewUrl ? { preview: previewUrl } : {}),
-    _abortCtrl: null,
-    _uploadPromise: null,
-    retryUpload: null,
-    abortUpload: null,
-  };
-
-  let progressRaf = 0;
-  const scheduleProgressUI = () => {
-    if (progressRaf) return;
-    progressRaf = requestAnimationFrame(() => {
-      progressRaf = 0;
-      updateAttachmentProgressUI(target);
-    });
-  };
-
-  const startUpload = () => {
-    if (att._abortCtrl) {
-      try { att._abortCtrl.abort(); } catch { /* ignore */ }
-    }
-    const ctrl = new AbortController();
-    att._abortCtrl = ctrl;
-    att.abortUpload = () => ctrl.abort();
-    att.uploadState = 'uploading';
-    att.uploadProgress = 0;
-    att.uploadedBytes = 0;
-    att.uploadError = null;
-    renderAttachmentPreview(target);
-
-    const p = uploadAttachmentBinary({
-      sessionId,
-      blob: uploadBlob,
-      name: file.name,
-      mimeType,
-      signal: ctrl.signal,
-      onProgress: ({ loaded, fraction }) => {
-        att.uploadedBytes = loaded;
-        att.uploadProgress = fraction;
-        scheduleProgressUI();
-      },
-    }).then(
-      (res) => {
-        att.uploadState = 'ready';
-        att.uploadProgress = 1;
-        att.uploadedBytes = res.size || uploadBlob.size;
-        att.path = res.path;
-        att.hash = res.sha256 || '';
-        att.uploadId = res.uploadId || '';
-        att.size = res.size || uploadBlob.size;
-        att.uploadError = null;
+  pendingAttCount.value++;
+  try {
+    // Fallback for rare contexts with no sessionId (keep legacy small-file base64 path)
+    if (!sessionId) {
+      if (canCompress) {
+        try {
+          const { blob } = await compressImageToBlob(file);
+          uploadBlob = blob;
+          mimeType = 'image/jpeg';
+          if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch { /* ignore */ } }
+          previewUrl = URL.createObjectURL(blob);
+        } catch (e) {
+          console.warn('[input] image compression failed, using original blob:', e);
+        }
+      }
+      try {
+        const buffer = await uploadBlob.arrayBuffer();
+        const b64 = arrayBufferToBase64(buffer);
+        attachments.push({
+          type: isImage ? 'image' : 'text',
+          mimeType,
+          data: b64,
+          name: file.name,
+          size: uploadBlob.size,
+          ...(previewUrl ? { preview: previewUrl } : {}),
+        });
         renderAttachmentPreview(target);
         if (callback) callback();
-        return res;
-      },
-      (err) => {
-        if (err && err.name === 'AbortError') return null;
-        att.uploadState = 'error';
-        att.uploadError = (err && err.message) || 'Upload failed';
-        renderAttachmentPreview(target);
-        return null;
-      },
-    );
-    att._uploadPromise = p;
-    return p;
-  };
+      } catch (e) {
+        if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch { /* ignore */ } }
+        showAttError('Failed to read file: ' + file.name, target);
+      }
+      return;
+    }
 
-  att.retryUpload = () => startUpload();
-  attachments.push(att);
-  pendingAttCount.value--;
-  startUpload();
+    const att = {
+      type: isImage ? 'image' : 'text',
+      mimeType,
+      data: '',
+      name: file.name,
+      hash: '',
+      size: uploadBlob.size,
+      path: '',
+      uploadId: '',
+      uploadState: 'uploading',
+      uploadProgress: 0,
+      uploadedBytes: 0,
+      uploadError: null,
+      ...(previewUrl ? { preview: previewUrl } : {}),
+      _cancelled: false,
+      _abortCtrl: null,
+      _uploadPromise: null,
+      retryUpload: null,
+      abortUpload: () => {
+        att._cancelled = true;
+        if (att._abortCtrl) {
+          try { att._abortCtrl.abort(); } catch { /* ignore */ }
+        }
+      },
+    };
+
+    // Render placeholder chip IMMEDIATELY so mobile users get instant visual feedback
+    // even while large photos are being decoded/compressed or network is connecting.
+    attachments.push(att);
+    renderAttachmentPreview(target);
+
+    if (canCompress) {
+      try {
+        const { blob } = await compressImageToBlob(file);
+        if (!att._cancelled && attachments.includes(att)) {
+          uploadBlob = blob;
+          mimeType = 'image/jpeg';
+          att.mimeType = mimeType;
+          att.size = blob.size;
+          if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch { /* ignore */ } }
+          previewUrl = URL.createObjectURL(blob);
+          att.preview = previewUrl;
+          renderAttachmentPreview(target);
+        }
+      } catch (e) {
+        console.warn('[input] image compression failed, using original blob:', e);
+      }
+    }
+
+    if (att._cancelled || !attachments.includes(att)) {
+      if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch { /* ignore */ } }
+      return;
+    }
+
+    let progressRaf = 0;
+    const scheduleProgressUI = () => {
+      if (progressRaf) return;
+      progressRaf = requestAnimationFrame(() => {
+        progressRaf = 0;
+        updateAttachmentProgressUI(target);
+      });
+    };
+
+    const startUpload = () => {
+      if (att._abortCtrl) {
+        try { att._abortCtrl.abort(); } catch { /* ignore */ }
+      }
+      const ctrl = new AbortController();
+      att._abortCtrl = ctrl;
+      att._cancelled = false;
+      att.abortUpload = () => {
+        att._cancelled = true;
+        ctrl.abort();
+      };
+      att.uploadState = 'uploading';
+      att.uploadProgress = 0;
+      att.uploadedBytes = 0;
+      att.uploadError = null;
+      renderAttachmentPreview(target);
+
+      const p = uploadAttachmentBinary({
+        sessionId,
+        blob: uploadBlob,
+        name: file.name,
+        mimeType,
+        signal: ctrl.signal,
+        onProgress: ({ loaded, fraction }) => {
+          att.uploadedBytes = loaded;
+          att.uploadProgress = fraction;
+          scheduleProgressUI();
+        },
+      }).then(
+        (res) => {
+          att.uploadState = 'ready';
+          att.uploadProgress = 1;
+          att.uploadedBytes = res.size || uploadBlob.size;
+          att.path = res.path;
+          att.hash = res.sha256 || '';
+          att.uploadId = res.uploadId || '';
+          att.size = res.size || uploadBlob.size;
+          att.uploadError = null;
+          renderAttachmentPreview(target);
+          if (callback) callback();
+          return res;
+        },
+        (err) => {
+          if (err && err.name === 'AbortError') return null;
+          att.uploadState = 'error';
+          att.uploadError = (err && err.message) || 'Upload failed';
+          renderAttachmentPreview(target);
+          showAttError(`${file.name}: ${att.uploadError}`, target);
+          return null;
+        },
+      );
+      att._uploadPromise = p;
+      return p;
+    };
+
+    att.retryUpload = () => startUpload();
+    startUpload();
+  } finally {
+    pendingAttCount.value = Math.max(0, pendingAttCount.value - 1);
+  }
 }
 
 // ---------- Ref-only frame gate (fwdguard-impl, 2026-09-17) ----------

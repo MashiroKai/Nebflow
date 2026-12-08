@@ -207,7 +207,9 @@ function compactComposer(opts) {
     attachInput = document.createElement('input');
     attachInput.type = 'file';
     attachInput.multiple = true;
-    attachInput.style.display = 'none';
+    attachInput.setAttribute('aria-hidden', 'true');
+    attachInput.tabIndex = -1;
+    attachInput.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
   }
   const sendBtn = document.createElement('button');
   sendBtn.className = 'ds-turn-btn ds-turn-btn--send fm-send-btn';
