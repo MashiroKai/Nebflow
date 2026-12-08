@@ -2532,20 +2532,6 @@ function cornerFabsForPage(pageId) {
           onClick: () => { modPlugins().then((m) => m.renderPlugins?.()).catch(() => {}); },
         }],
       };
-    case 'background':
-      return {
-        tr: [{
-          id: 'mobile-bg-refresh-fab',
-          icon: 'refresh-cw',
-          label: tt('刷新后台任务', 'Refresh background tasks'),
-          onClick: () => {
-            import('../main/bgAgents.js').then((m) => {
-              m.fetchActiveAgentsOnOpen?.();
-              m.renderBgAgentDropdown?.();
-            }).catch(() => {});
-          },
-        }],
-      };
     default:
       return null;
   }

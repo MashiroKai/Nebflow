@@ -374,13 +374,16 @@ test('Light mode: usage, projects, plugins, background, reminder, search meet un
 
   // ── 4. Background / Reminder / Search audit verification ───────────
   for (const [pageId, scrollSel, fabId] of [
-    ['background', '#bg-dropdown', 'mobile-bg-refresh-fab'],
+    ['background', '#bg-dropdown', null],
     ['reminder', '#reminder-panel', null],
     ['search', '#search-modal', null],
   ]) {
     await page.evaluate((id) => import('/js/mobile/navController.js').then((m) => m.pushPage(id)), pageId);
     await page.waitForTimeout(150);
     await assertFloatingHeader(page, pageId);
+    if (pageId === 'background') {
+      await expect(page.locator('#mobile-bg-refresh-fab')).toHaveCount(0);
+    }
     const audit = await page.evaluate(({ id, sel, fid }) => {
       const body = document.querySelector(`.mobile-page[data-page="${id}"] .mobile-page-body`);
       const inner = document.querySelector(sel);
