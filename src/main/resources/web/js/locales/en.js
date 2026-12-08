@@ -3463,6 +3463,7 @@ export default {
 
   // === Device-conversation unification, MVP-1 (2026-09-15): panel title / device section / device rows ===
   'contacts.sectionDevices': 'Devices',
+  'contacts.sectionFriends': 'Friends',
   'contacts.devicesEmpty': 'No other devices',
   'messages.deviceTag': 'Device',
   'contacts.botNew': '+ New',

@@ -3833,16 +3833,19 @@ body.mobile-layer .nf-lightbox-opentab svg {
 }
 
 /* ── 建群面板（item 21：手机端改用共享 buildPanelPageHeader 零高悬浮带 + 居中胶囊）── */
-body.mobile-layer #fm-group-create-overlay .fm-pick-modal {
+body.mobile-layer #fm-group-create-overlay .ui-panel.fm-pick-modal {
   padding-top: 0;
+  width: 100%;
+  max-width: 100%;
+  max-height: 100%;
 }
-body.mobile-layer .fm-pick-fab {
-  width: var(--fab-size, 48px);
-  height: var(--fab-size, 48px);
-  right: var(--fab-corner-right, 16px);
-  bottom: var(--fab-corner-bottom, calc(var(--mobile-dock-top) + 16px));
+body.mobile-layer .ui-panel-fab-bar .fm-pick-fab {
+  width: var(--fab-size-mobile, 48px);
+  height: var(--fab-size-mobile, 48px);
+  min-width: var(--fab-size-mobile, 48px);
+  min-height: var(--fab-size-mobile, 48px);
 }
-body.mobile-layer .fm-pick-modal .fm-pick-body {
+body.mobile-layer .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
   padding-bottom: calc(var(--ask-fab-bottom, 24px) + var(--mtap-lg, 48px) + var(--ds-space-3));
 }
@@ -4673,6 +4676,23 @@ body.mobile-layer #attachment-preview .att-file > .att-file-icon {
 /* ④ 文件名文字褪出条面（信息不丢：chip title + 色块 aria-hidden 的面文本
    仍在 DOM，读屏走 chip 的 title；发送链零触碰 —— 名字不出 UI 面即本令）。 */
 body.mobile-layer #attachment-preview .att-file > .att-file-name { display: none; }
+body.mobile-layer #attachment-preview .att-file.att-uploading { padding-left: 0; }
+body.mobile-layer #attachment-preview .att-file.att-uploading > .att-file-icon { opacity: 0.45; }
+body.mobile-layer #attachment-preview .att-uploading .att-progress-ring {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--ds-radius-pill);
+  background: rgba(15, 23, 42, 0.62);
+}
+body.mobile-layer #attachment-preview .att-uploading .att-progress-track { stroke: rgba(255, 255, 255, 0.28); }
+body.mobile-layer #attachment-preview .att-uploading .att-progress-arc { stroke: #fff; }
+body.mobile-layer #attachment-preview .att-uploading .att-progress-pct {
+  font-size: 10px;
+  color: #fff;
+}
 /* ⑤ ✕ 删除角标：盒子从「胶囊」缩成 28px 方盒后沿用既有 -4px 悬出位
    （.att-remove 基座），但圆盘随盒缩一档（16 → 13px，与 composer 内
    chat-message 引用 chip 的 ✕ 同档），命中域外扩同步收一档。 */

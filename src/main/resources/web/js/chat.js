@@ -4476,20 +4476,58 @@ function renderAttachmentPreviewInner(target) {
   renderUploadSummaryEl(attPreview, attachments);
 }
 
+const ATT_RING_CIRCUMFERENCE = 2 * Math.PI * 13;
+
+function buildProgressRing(pct) {
+  const ring = document.createElement('span');
+  ring.className = 'att-progress-ring';
+  ring.setAttribute('role', 'progressbar');
+  ring.setAttribute('aria-valuemin', '0');
+  ring.setAttribute('aria-valuemax', '100');
+  ring.setAttribute('aria-valuenow', String(pct));
+
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNs, 'svg');
+  svg.setAttribute('class', 'att-progress-svg');
+  svg.setAttribute('viewBox', '0 0 32 32');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const track = document.createElementNS(svgNs, 'circle');
+  track.setAttribute('class', 'att-progress-track');
+  track.setAttribute('cx', '16');
+  track.setAttribute('cy', '16');
+  track.setAttribute('r', '13');
+
+  const arc = document.createElementNS(svgNs, 'circle');
+  arc.setAttribute('class', 'att-progress-arc');
+  arc.setAttribute('cx', '16');
+  arc.setAttribute('cy', '16');
+  arc.setAttribute('r', '13');
+  arc.style.strokeDasharray = `${ATT_RING_CIRCUMFERENCE.toFixed(2)}`;
+  arc.style.strokeDashoffset = `${(ATT_RING_CIRCUMFERENCE * (1 - pct / 100)).toFixed(2)}`;
+
+  svg.append(track, arc);
+
+  const pctEl = document.createElement('span');
+  pctEl.className = 'att-progress-pct';
+  pctEl.textContent = `${pct}%`;
+
+  ring.append(svg, pctEl);
+  return ring;
+}
+
 function decorateUploadState(wrap, att, idx) {
   if (!wrap || !att) return;
   wrap.dataset.attIdx = String(idx);
   if (att.uploadState === 'uploading') {
     wrap.classList.add('att-uploading');
     const pct = Math.min(99, Math.max(0, Math.round((att.uploadProgress || 0) * 100)));
-    const bar = document.createElement('span');
-    bar.className = 'att-progress-bar';
-    bar.style.width = `${pct}%`;
-    wrap.appendChild(bar);
-    const pctEl = document.createElement('span');
-    pctEl.className = 'att-progress-pct';
-    pctEl.textContent = `${pct}%`;
-    wrap.appendChild(pctEl);
+    const ring = buildProgressRing(pct);
+    if (wrap.classList.contains('att-file')) {
+      wrap.prepend(ring);
+    } else {
+      wrap.appendChild(ring);
+    }
   } else if (att.uploadState === 'error') {
     wrap.classList.add('att-upload-error');
     if (att.uploadError) wrap.title = `${att.name || ''}: ${att.uploadError}`;
@@ -4516,41 +4554,36 @@ function renderUploadSummaryEl(attPreview, attachments) {
   if (files.length === 0) return;
   const uploading = files.filter(a => a.uploadState === 'uploading');
   const failed = files.filter(a => a.uploadState === 'error');
-  if (uploading.length === 0 && failed.length === 0) return;
+  if (failed.length === 0) return;
 
   const summary = document.createElement('div');
-  summary.className = 'att-upload-summary';
-  if (failed.length > 0) summary.classList.add('is-error');
+  summary.className = 'att-upload-summary is-error';
   const totalBytes = files.reduce((s, a) => s + (a.size || 0), 0);
   const loadedBytes = files.reduce((s, a) => s + (a.uploadState === 'ready' ? (a.size || 0) : (a.uploadedBytes || 0)), 0);
   const totalPct = totalBytes > 0 ? Math.min(99, Math.round((loadedBytes / totalBytes) * 100)) : 0;
 
   const label = document.createElement('span');
   label.className = 'att-upload-summary-text';
-  if (failed.length > 0 && uploading.length === 0) {
+  if (uploading.length === 0) {
     label.textContent = `${failed.length} 个文件上传失败`;
-  } else if (failed.length > 0) {
-    label.textContent = `上传中 (${files.length - uploading.length - failed.length}/${files.length} · ${totalPct}% · ${failed.length} 失败)`;
   } else {
-    label.textContent = `正在上传 ${files.length} 个文件 (${totalPct}%)`;
+    label.textContent = `上传中 (${files.length - uploading.length - failed.length}/${files.length} · ${totalPct}% · ${failed.length} 失败)`;
   }
   summary.appendChild(label);
 
-  if (failed.length > 0) {
-    const retryAll = document.createElement('button');
-    retryAll.type = 'button';
-    retryAll.className = 'att-retry-all-btn';
-    retryAll.textContent = t('messages.retry') || '全部重试';
-    retryAll.addEventListener('click', (e) => {
-      e.stopPropagation();
-      failed.forEach(a => { if (typeof a.retryUpload === 'function') a.retryUpload(); });
-    });
-    summary.appendChild(retryAll);
-  }
+  const retryAll = document.createElement('button');
+  retryAll.type = 'button';
+  retryAll.className = 'att-retry-all-btn';
+  retryAll.textContent = t('messages.retry') || '全部重试';
+  retryAll.addEventListener('click', (e) => {
+    e.stopPropagation();
+    failed.forEach(a => { if (typeof a.retryUpload === 'function') a.retryUpload(); });
+  });
+  summary.appendChild(retryAll);
   attPreview.prepend(summary);
 }
 
-/** Update upload progress bars & summary in-place without rebuilding DOM (preserves focus). */
+/** Update upload progress rings & error summary in-place without rebuilding DOM (preserves focus). */
 export function updateAttachmentProgressUI(target) {
   const attPreview = (target && target.attPreviewEl) || activeView.dom.attPreview;
   const attachments = (target && target.attachments) || activeView.pendingAttachments;
@@ -4560,8 +4593,10 @@ export function updateAttachmentProgressUI(target) {
     const chip = attPreview.querySelector(`[data-att-idx="${idx}"]`);
     if (!chip) return;
     const pct = Math.min(99, Math.max(0, Math.round((att.uploadProgress || 0) * 100)));
-    const bar = chip.querySelector('.att-progress-bar');
-    if (bar) bar.style.width = `${pct}%`;
+    const ring = chip.querySelector('.att-progress-ring');
+    if (ring) ring.setAttribute('aria-valuenow', String(pct));
+    const arc = chip.querySelector('.att-progress-arc');
+    if (arc) arc.style.strokeDashoffset = `${(ATT_RING_CIRCUMFERENCE * (1 - pct / 100)).toFixed(2)}`;
     const pctEl = chip.querySelector('.att-progress-pct');
     if (pctEl) pctEl.textContent = `${pct}%`;
   });

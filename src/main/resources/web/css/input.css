@@ -783,21 +783,68 @@
   transition: opacity 0.3s ease;
 }
 .att-error-fade { opacity: 0; }
-.att-uploading { position: relative; overflow: hidden; }
-.att-progress-bar {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  height: 2px;
-  background: var(--color-accent, #3b82f6);
-  transition: width 120ms linear;
+.att-uploading { position: relative; }
+.att-file.att-uploading { padding-left: 2px; }
+.att-file.att-uploading > .att-file-glyph { display: none; }
+.att-progress-ring {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
   pointer-events: none;
 }
+.att-thumb-wrap.att-uploading .att-progress-ring {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--ds-radius-pill);
+  background: rgba(15, 23, 42, 0.62);
+}
+.att-progress-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  transform: rotate(-90deg);
+}
+.att-progress-track {
+  fill: none;
+  stroke: rgb(var(--sapphire) / 0.22);
+  stroke-width: 2.6;
+}
+.att-progress-arc {
+  fill: none;
+  stroke: rgb(var(--sapphire));
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 120ms linear;
+}
+.att-thumb-wrap.att-uploading .att-progress-track {
+  stroke: rgba(255, 255, 255, 0.28);
+}
+.att-thumb-wrap.att-uploading .att-progress-arc {
+  stroke: #fff;
+}
 .att-progress-pct {
-  font-size: 10px;
-  color: var(--color-text-muted);
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--color-text);
   font-variant-numeric: tabular-nums;
-  margin-left: 2px;
+  margin: 0;
+}
+.att-thumb-wrap.att-uploading .att-progress-pct {
+  color: #fff;
 }
 .att-upload-error {
   border-color: var(--status-error-icon, var(--color-error));

@@ -3378,6 +3378,7 @@ export default {
   // 键族归属：`panel.contacts` = 面板标题（值改「联系人和设备」，卡 §6.1）；
   // `contacts.*` = 设备段文案；`messages.*` = 会话列表设备行 chip。
   'contacts.sectionDevices': '设备',
+  'contacts.sectionFriends': '好友',
   'contacts.devicesEmpty': '暂无其他设备',
   'messages.deviceTag': '设备',
   'contacts.botNew': '+ 新建',
