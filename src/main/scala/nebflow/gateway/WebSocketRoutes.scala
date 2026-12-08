@@ -914,6 +914,51 @@ class WebSocketRoutes(
     else logger.warn("Dropping message: no sessionId provided") *> IO.unit
 
   /**
+   * 跨重启 AskUser 迟到答复投递用：只对既有的持久化会话（Nebula root / 自定义 Bot /
+   * temp / ask 会话）返回或唤醒其 AgentActor；未知会话返回 None，绝不创建幽灵会话。
+   */
+  def ensureSessionActor(sessionId: String): IO[Option[nebflow.actor.ActorRef[AgentCommand]]] =
+    def spawnOpt: IO[Option[nebflow.actor.ActorRef[AgentCommand]]] =
+      if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+        nebflow.core.ask.AskGatewayServices.instance match
+          case Some(svc) =>
+            svc.registry.byId(sessionId).flatMap {
+              case Some(_) =>
+                ensureRootAgent(sessionId)
+                  .map(Some(_))
+                  .handleErrorWith(e =>
+                    logger.warn(s"ensureSessionActor failed for ask session $sessionId: ${e.getMessage}").as(None)
+                  )
+              case None => IO.pure(None)
+            }
+          case None => IO.pure(None)
+      else
+        sessionStore.getSessionMeta(sessionId).flatMap {
+          case Some(_) =>
+            ensureRootAgent(sessionId)
+              .map(Some(_))
+              .handleErrorWith(e =>
+                logger.warn(s"ensureSessionActor failed for session $sessionId: ${e.getMessage}").as(None)
+              )
+          case None => IO.pure(None)
+        }
+    if sessionId.isEmpty then IO.pure(None)
+    else
+      sharedResources.agentRegistry.get.flatMap { registry =>
+        registry.get(sessionId) match
+          case Some(record) =>
+            nebflow.core.delegate.DelegateLiveness.isRefLive(rootSystem, record.ref).flatMap {
+              case true => IO.pure(Some(record.ref))
+              case false =>
+                sharedResources.agentRegistry.update(_ - sessionId) *>
+                  (if record.kind == AgentKind.Root || nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+                     spawnOpt
+                   else IO.pure(None))
+            }
+          case None => spawnOpt
+      }
+
+  /**
    * Hard-recovery P4 SessionKick (设计 §2.5, 2026-09-07): a user message or
    * interrupt arriving for a session whose turn is WEDGED must be able to
    * break in. Queueing alone never helps — the turn never ends, so queued

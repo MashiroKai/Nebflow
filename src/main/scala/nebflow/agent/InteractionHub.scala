@@ -88,7 +88,8 @@ object InteractionHub:
     liveness: Option[String => IO[Boolean]] = None,
     ledger: Option[PendingAskLedger] = None,
     todoBridge: Option[nebflow.core.scheduler.AskTodoBridge] = None,
-    latePermissionDeliverer: Option[(PendingRequest, InteractionAnswered) => IO[Unit]] = None
+    latePermissionDeliverer: Option[(PendingRequest, InteractionAnswered) => IO[Unit]] = None,
+    lateAskDeliverer: Option[(PendingRequest, InteractionAnswered, List[String], List[Json]) => IO[Unit]] = None
   ): Behavior[InteractionHubCommand] =
     Behaviors.setup { ctx =>
       val pending: Ref[IO, Map[String, PendingRequest]] = Ref.unsafe(Map.empty)
@@ -183,7 +184,7 @@ object InteractionHub:
               end for
             case InteractionHubCommand.Answered(ans) =>
               ctx.forkTurn(
-                handleAnswered(pending, rootWsSend, ans, ledger, todoBridge, latePermissionDeliverer)
+                handleAnswered(pending, rootWsSend, ans, ledger, todoBridge, latePermissionDeliverer, lateAskDeliverer)
               ) *> IO.pure(behavior)
             case InteractionHubCommand.DecideBridgePermission(rid, root, kind, approved, reply) =>
               ctx.forkTurn(
@@ -801,7 +802,8 @@ object InteractionHub:
     ans: InteractionAnswered,
     ledger: Option[PendingAskLedger] = None,
     todoBridge: Option[nebflow.core.scheduler.AskTodoBridge] = None,
-    latePermissionDeliverer: Option[(PendingRequest, InteractionAnswered) => IO[Unit]] = None
+    latePermissionDeliverer: Option[(PendingRequest, InteractionAnswered) => IO[Unit]] = None,
+    lateAskDeliverer: Option[(PendingRequest, InteractionAnswered, List[String], List[Json]) => IO[Unit]] = None
   ): IO[Unit] =
     // 重启孤儿对账批：消费槽位随行销账（两条消费路同源——requestId 精确路 + 旧前端
     // FIFO 兜底路）。best-effort，绝不影响答复链。
@@ -824,7 +826,7 @@ object InteractionHub:
             if answerCompletes(p, ans) then
               (
                 m - ans.requestId,
-                complete(p, ans, rootWsSend) *>
+                complete(p, ans, rootWsSend, lateAskDeliverer = lateAskDeliverer) *>
                   deliverLateIfTimedOut(p, ans) *>
                   ledgerRemove(ans.requestId) *>
                   todoRetire(ans.requestId, p)
@@ -884,7 +886,7 @@ object InteractionHub:
             (
               m - rid,
               multiWarn *>
-                complete(p, ans, rootWsSend) *>
+                complete(p, ans, rootWsSend, lateAskDeliverer = lateAskDeliverer) *>
                 deliverLateIfTimedOut(p, ansWithRid) *>
                 ledgerRemove(rid) *>
                 todoRetire(rid, p)
@@ -1303,7 +1305,8 @@ object InteractionHub:
     p: PendingRequest,
     ans: InteractionAnswered,
     rootWsSend: Ref[IO, Map[String, Json => IO[Unit]]],
-    via: String = "card"
+    via: String = "card",
+    lateAskDeliverer: Option[(PendingRequest, InteractionAnswered, List[String], List[Json]) => IO[Unit]] = None
   ): IO[Unit] =
     val approved = ans.payload.hcursor.downField("approved").as[Boolean].toOption
     val answers = ans.payload.hcursor.downField("answers").as[List[String]].toOption
@@ -1426,10 +1429,16 @@ object InteractionHub:
         case InteractionReply.McpPermissionReply(deferred) =>
           mcpAnswer.fold(IO.unit)(a => deferred.complete(a).void.handleErrorWith(_ => IO.unit))
         case InteractionReply.AskUserReply(replyTo) =>
-          replyTo.fold(IO.unit)(r =>
-            (r ! (answersForDelivery ++
-              nebflow.shared.AskUserAnswerAttachments.manifestSlot(answerAttachments)))
-          )
+          replyTo match
+            case Some(r) =>
+              r ! (answersForDelivery ++
+                nebflow.shared.AskUserAnswerAttachments.manifestSlot(answerAttachments))
+            case None =>
+              lateAskDeliverer.traverse_(deliver =>
+                deliver(p, ans, answersForDelivery, answerAttachments).handleErrorWith(e =>
+                  logger.warn(s"lateAskDeliverer failed for requestId=${ans.requestId}: ${e.getMessage}")
+                )
+              )
         // model-fallback-card 批（2026-11-18）：统一模型不可用卡的答复完成——
         // 解码 test/switch/dismiss 后完成等待方的 deferred（问答等待方是
         // `ModelUnavailableCard.raiseAndAwait`，超时/切换/重试全在那一侧单点）。

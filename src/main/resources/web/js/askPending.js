@@ -86,6 +86,7 @@ const pending = new Map();
 //     权威还没见过它——与镜像同步的 race 闸同口径）；
 //   · 其余 ⇒ true（权威说它没了 ⇒ 已关闭：超时撤回 / 来源死亡 / 已答）。
 const authorityRids = new Set();
+const authorityFrames = new Map();
 let authoritySynced = false;
 let lastSnapshotAppliedAt = 0;
 const liveAfterSnapshot = new Map();
@@ -152,6 +153,43 @@ export function closeStaleAskCards() {
     closed += 1;
   });
   return closed;
+}
+
+/** 激活历史死卡：若 DOM 中仍有带 .option-answer-pending 的锁死历史卡，但权威快照
+ *  证明该 requestId 仍在挂起中，则用权威帧重渲染为可交互卡片（桌面端与手机端共用）。 */
+export function activatePendingHistoryCards() {
+  const d = doc();
+  if (!d || !authoritySynced || authorityFrames.size === 0) return 0;
+  const toActivate = [];
+  d.querySelectorAll('.option-box[data-request-id]').forEach(box => {
+    if (box.querySelector('.option-answer')) return;
+    if (!box.querySelector('.option-answer-pending')) return;
+    const rid = box.dataset.requestId;
+    if (!rid) return;
+    const frame = authorityFrames.get(rid);
+    if (!frame || frame.type === 'askPermission' || !Array.isArray(frame.items) || frame.items.length === 0) return;
+    const sid = sessionIdOfCard(box);
+    if (frame.sessionId && sid && frame.sessionId !== sid) return;
+    toActivate.push({ sid: frame.sessionId || sid, rid, frame });
+  });
+  if (toActivate.length === 0) return 0;
+  import('./chat.js').then(m => {
+    for (const { sid, rid, frame } of toActivate) {
+      const view = findViewBySessionId(sid) || activeView;
+      if (view && view.dom && view.dom.chat && typeof m.reclaimAskUserCards === 'function' && typeof m.renderAskUser === 'function') {
+        m.reclaimAskUserCards(view.dom.chat, rid, { legacyTwin: true });
+        m.renderAskUser(
+          frame.items,
+          frame.sessionId || sid,
+          frame.agentName,
+          rid,
+          { project: frame.project, nodeName: frame.nodeName, ownerName: frame.ownerName },
+          frame.attachments
+        );
+      }
+    }
+  }).catch(() => { /* 无卡宿主（夹具）⇒ 无可激活之卡 */ });
+  return toActivate.length;
 }
 
 /** 卡所属视图的 sessionId（chatViews 注册表反查；兜底活动视图）。 */
@@ -347,7 +385,11 @@ export function applyPendingAskSnapshot(asks, since, covers) {
     incoming.set(msg.requestId, msg);
   }
   authorityRids.clear();
-  for (const [rid] of incoming) authorityRids.add(rid);
+  authorityFrames.clear();
+  for (const [rid, msg] of incoming) {
+    authorityRids.add(rid);
+    authorityFrames.set(rid, msg);
+  }
   authoritySynced = true;
   lastSnapshotAppliedAt = Date.now();
   const raced = typeof since === 'number' ? since : lastSnapshotSince;
