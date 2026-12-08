@@ -1192,7 +1192,10 @@ button.fm-req-decline:focus-visible {
    本文件只留好友面专有声明：消息流布局、pre-wrap 正文、chip、操作组。 */
 .fm-flow {
   flex: 1;
+  min-width: 0;
+  max-width: 100%;
   overflow-y: auto;
+  overflow-x: clip;
   /* Scrollbar hidden — the same standard as the main chat scrollport
      (css/base.css `#chat { scrollbar-width: none }`). A classic scrollbar here
      consumed ~15px of layout width the moment messages finished loading, so
@@ -1249,6 +1252,7 @@ button.fm-req-decline:focus-visible {
 .fm-msg {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   max-width: var(--ds-bubble-max-w);
 }
 .fm-msg.out { align-self: flex-end; align-items: flex-end; }
@@ -1463,7 +1467,7 @@ button.fm-req-decline:focus-visible {
 
 /* 正文容器：markdown 腿关掉 pre-wrap（块级元素已由 marked 结构化，pre-wrap 会把
    源码里的换行叠成双倍行距；`breaks:true` 已把单个换行转成 <br>）。 */
-.fm-msg-text.fm-msg-md { white-space: normal; min-width: 0; max-width: 100%; }
+.fm-msg-text.fm-msg-md { white-space: normal; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 
 /* 🔴 宽度约束（本批实测发现的产品缺陷，非夹具问题）：`.fm-msg` 是 flex column +
    `align-items: flex-start` ⇒ `.fm-msg-bubble` 的 cross-size = fit-content，而
@@ -1572,6 +1576,7 @@ button.fm-req-decline:focus-visible {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   /* 可读辅助字下限 13px（Apple footnote 档）：气泡正文 13px ⇒ 代码不得更小。 */
   font-size: var(--ds-fs-body);
+  overflow-wrap: anywhere;
   word-break: break-all;
 }
 
@@ -1582,7 +1587,10 @@ button.fm-req-decline:focus-visible {
   padding: var(--ds-space-2) var(--ds-space-3) var(--ds-space-block-y);
   border-radius: var(--ds-radius-input);
   margin: var(--ds-space-1h) 0;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   line-height: 1.45;
   scrollbar-color: var(--color-border) transparent;
   -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
@@ -1592,13 +1600,15 @@ button.fm-req-decline:focus-visible {
   background: none;
   padding: 0;
   font-size: var(--ds-fs-body);
+  overflow-x: visible;
+  overflow-wrap: normal;
   word-break: normal;
   white-space: pre;
 }
 /* 复制按钮的定位上下文（渲染管线注入 `.code-block-wrap` + `.code-copy-btn`，
    按钮是 absolute；缺这条会落到最近定位祖先 = 气泡右上角压住内容 ——
    flowMap.css `.fm-md` 段同款注释、同一处修补）。 */
-.fm-msg-md .code-block-wrap { position: relative; margin: var(--ds-space-1h) 0; }
+.fm-msg-md .code-block-wrap { position: relative; max-width: 100%; min-width: 0; margin: var(--ds-space-1h) 0; }
 .fm-msg-md .code-block-wrap pre { margin: 0; padding-top: var(--ds-space-3); }
 /* 复制钮热区 ≥44×44（Apple HIG）：本体保持既有小钮视觉，::before 外扩命中盒。
    触摸端（hover:none）常显（无 hover 可依赖）。 */
@@ -1613,17 +1623,18 @@ button.fm-req-decline:focus-visible {
 }
 
 /* 表格：小屏横向滚动（作者令「不许挤成一团」）+ 右缘模糊淡出；单元格换行关闭
-   ⇒ 列不被压成竖排字。 */
+   ⇒ 列不被压成竖排字。外层 .md-table-wrap 承接横向滚动。 */
+.fm-msg-md .md-table-wrap {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
+}
 .fm-msg-md table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
   border-collapse: collapse;
   margin: var(--ds-space-1h) 0;
   font-size: var(--ds-fs-body);
-  scrollbar-color: var(--color-border) transparent;
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
+}
+.fm-msg-md .md-table-wrap > table {
+  margin: 0;
 }
 .fm-msg-md th, .fm-msg-md td {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */

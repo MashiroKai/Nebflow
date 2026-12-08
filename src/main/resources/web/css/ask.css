@@ -1007,7 +1007,6 @@ body.mobile-layer .ask-bub { font-size: var(--ds-fs-body); padding: var(--ds-spa
  * 4em 最小宽（短标签列不再塌成 1 字/行）；③ 首列（行首标签列）不折行。
  * 字号 12 → 13px：iOS HIG 可读字档（chat.css 桌面档 12 保留，手机层单列本档）。 */
 body.mobile-layer .ask-bub.ai table {
-  display: block; max-width: 100%; overflow-x: auto;
   font-size: var(--ds-fs-body);
 }
 body.mobile-layer .ask-bub.ai th,

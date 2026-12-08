@@ -30,7 +30,8 @@
 @media (max-width: 768px) {
   html,
   body {
-    overflow-x: hidden;
+    overflow-x: clip;
+    max-width: 100%;
   }
 
   /* Open Side Bar = overlay drawer pinned beside the Activity Bar. Fixed
@@ -60,6 +61,7 @@
   /* Chat column must be allowed to shrink inside the flex row. */
   #main {
     min-width: 0;
+    max-width: 100%;
     flex: 1 1 auto;
   }
 
@@ -73,12 +75,13 @@
 
   /* Rich message content must scroll inside its box, never widen the page. */
   #main pre,
-  #main table {
+  #main .md-table-wrap {
     max-width: 100%;
     overflow-x: auto;
   }
   #main img {
     max-width: 100%;
+    height: auto;
   }
 
   /* iOS auto-zooms a focused input whose font-size is under 16px.

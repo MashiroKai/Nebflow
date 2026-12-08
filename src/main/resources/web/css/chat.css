@@ -46,6 +46,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  max-width: 100%;
   position: relative;
 }
 /* Top fade + bottom fade removed. uifix-taskbar-flow (2026-10-09): #chat box
@@ -57,9 +58,11 @@
    "39 任务 collapsed bar covering the first bubble line" author report). */
 #chat {
   flex: 1;
+  min-width: 0;
+  max-width: 100%;
   overflow-y: auto;
   /* Contain accidental outer overflow; wide code and tables retain their own scrollports. */
-  overflow-x: hidden;
+  overflow-x: clip;
   /* margin-top = 2px breathing below the in-flow #top-overlays band (band
      bottom + 2 = chat top). margin-bottom is 0 — chat fills to #main bottom;
      spacing below the last message is controlled by JS (padding-bottom =
@@ -1503,6 +1506,8 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
    含 reduced-motion 降级档里那条占位泡动画关闭规则，一并删除。 */
 .row {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
   margin: var(--ds-space-1h) 0;
   animation: fadeIn 0.2s ease;
 }
@@ -1646,11 +1651,13 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
      （值的家迁 design-system.css，计算值零漂移；好友/设备面 78% 另属
      sapphire.css --msg-bubble-max-w，msgstyle 门禁钉死，两档两制）。 */
   max-width: var(--ds-bubble-max-w);
+  min-width: 0;
   padding: var(--ds-bubble-pad);
   border-radius: var(--ds-radius-card-lg);
   font-size: var(--ds-fs-bubble);
   line-height: 1.55;
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 .bubble.user {
   /* 底色不在本文件：bubble-side-color 批（2026-11-06）把「归属方 → 底色」全站
@@ -2054,7 +2061,7 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   border-bottom-left-radius: var(--ds-radius-badge);
   box-shadow: var(--glass-bub-ai-shadow);
 }
-.bubble.ai img, .bubble.peer img, .bubble.injected img, .ask-bub.ai img { max-width: 220px; max-height: 220px; border-radius: var(--ds-radius-input); display: block; margin-top: var(--ds-space-1); }
+.bubble.ai img, .bubble.peer img, .bubble.injected img, .ask-bub.ai img { max-width: min(220px, 100%); max-height: 220px; height: auto; border-radius: var(--ds-radius-input); display: block; margin-top: var(--ds-space-1); }
 
 /* 末条气泡圆角化批 2026-11-04（UI 批次审计 D 档 R71 收口批；台账 #1475⑥，作者
    recall 2026-11-03 18:30 + 2026-11-04 11:09）：会话**末条**消息的说话人尾角
@@ -2121,7 +2128,10 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   background: var(--color-code-block-bg);
   padding: var(--ds-space-2) var(--ds-space-3) var(--ds-space-block-y);
   border-radius: var(--ds-radius-input);
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   font-size: var(--ds-fs-hint);
   margin: var(--ds-space-1h) 0;
   line-height: 1.4;
@@ -2137,11 +2147,13 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 .bubble.ai pre::-webkit-scrollbar-thumb:hover, .bubble.injected pre::-webkit-scrollbar-thumb:hover, .ask-bub.ai pre::-webkit-scrollbar-thumb:hover {
   background: rgba(0,0,0,0.25);
 }
-.bubble.ai pre code, .bubble.injected pre code, .ask-bub.ai pre code { background: none; padding: 0; font-size: var(--ds-fs-hint); }
+.bubble.ai pre code, .bubble.injected pre code, .ask-bub.ai pre code { background: none; padding: 0; font-size: var(--ds-fs-hint); white-space: pre; overflow-x: visible; overflow-wrap: normal; word-break: normal; }
 
 /* Code block wrapper & copy button */
 .bubble.ai .code-block-wrap, .bubble.injected .code-block-wrap, .ask-bub.ai .code-block-wrap {
   position: relative;
+  max-width: 100%;
+  min-width: 0;
   margin: var(--ds-space-1h) 0;
 }
 .bubble.ai .code-block-wrap pre, .bubble.injected .code-block-wrap pre, .ask-bub.ai .code-block-wrap pre {
@@ -2203,6 +2215,7 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   border-radius: var(--ds-radius-badge);
   font-size: var(--ds-fs-hint);
   font-family: ui-monospace, SFMono-Regular, monospace;
+  overflow-wrap: anywhere;
 }
 .bubble.ai blockquote, .bubble.injected blockquote, .ask-bub.ai blockquote {
   border-left: 3px solid var(--color-border);
@@ -2224,29 +2237,25 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   margin: var(--ds-space-1h) 0;
   font-size: var(--ds-fs-hint);
 }
+.bubble.ai .md-table-wrap > table, .bubble.injected .md-table-wrap > table, .ask-bub.ai .md-table-wrap > table {
+  margin: 0;
+}
 .bubble.ai th, .bubble.ai td, .bubble.injected th, .bubble.injected td, .ask-bub.ai th, .ask-bub.ai td {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
   border: 1px solid var(--color-border);
   padding: var(--ds-space-1) var(--ds-space-2);
+  white-space: nowrap;
 }
 .bubble.ai th, .bubble.injected th, .ask-bub.ai th {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip); background: #f5f5f5; }
-/* 2026-10-30 按钮量产批登记收敛项：chat 链接全面蓝化 —— 设计系统蓝
-   rgb(var(--sapphire))（#5b7fbf 单源 triplet，亮暗同值可读），原
-   var(--color-primary) 品牌绿退役为链接色（绿保留给主操作/通知点族）。
-   🔴 bubble-side-color 批（2026-11-06）改判：`.ai` / `.injected` / `.user`
-   曾为我方绿底，蓝 #5b7fbf 在 #95ec69 上只有 2.76:1（远低于 AA）⇒ 我方
-   气泡内链接改走墨色正文 + 下划线（零新色值）；bubble-lightblue 批
-   （2026-11-07）底色回浅蓝档后本条**继续保留**（蓝 #5b7fbf 落在浅蓝档上
-   实测 2.8:1 亮 / 3.0:1 暗，仍不达 AA，判定未翻转，不改回蓝链）；蓝链只留在
-   **对方白底**气泡（`.peer` / `.theirs`）上。 */
-.bubble.theirs a, .bubble.peer a, .ask-bub.theirs a { color: rgb(var(--sapphire)); }
+.bubble.theirs a, .bubble.peer a, .ask-bub.theirs a { color: rgb(var(--sapphire)); overflow-wrap: anywhere; }
 .bubble.ours a, .bubble.user a, .bubble.ai a, .bubble.injected a {
   color: var(--color-text);
   text-decoration: underline;
   text-underline-offset: 2px;
+  overflow-wrap: anywhere;
 }
 /* dark-border-weight 批 2026-11-18：本条 hr 曾有**两个字面量、两套开关域** ——
    基规则写死 `#eee`，@media (prefers-color-scheme: dark) 里再写死 `#2a2d35`

@@ -569,6 +569,7 @@ const RE_MATH_INLINE_PAREN = /(^|[^\\])\\\(\s*(\S(?:[^\n]*?\S)?)\s*\\\)/g;
 // They are disjoint (an opening tag can never be a `</pre>`), so ONE alternation
 // pass emits byte-identical output while scanning the HTML only once.
 const RE_PRE_TAG = /<pre[^>]*>|<\/pre>/g;
+const RE_TABLE_TAG = /<table(?:\s[^>]*)?>|<\/table>/gi;
 const RE_VOICE_RESTORE = /VOICEBLOCK(\d+)END/g;
 const RE_OUTPUT_RESTORE = /<p>OUTPUTBLOCK(\d+)END<\/p>|OUTPUTBLOCK(\d+)END/g;
 const RE_OUTPUT_PAIR = /<report>([\s\S]*?)<\/report>/g;
@@ -1236,6 +1237,19 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   html = html.replace(RE_PRE_TAG, (tag) => {
     if (tag === '</pre>') return '</pre></div>';
     return '<div class="code-block-wrap"><button class="code-copy-btn" title="' + t('chat.copy') + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>' + t('chat.copy') + '</span></button>' + tag;
+  });
+  // Wrap every rendered <table> in .md-table-wrap so wide tables scroll
+  // horizontally inside their own box without squeezing columns or breaking
+  // outer Flex/Grid container widths.
+  let tableDepth = 0;
+  html = html.replace(RE_TABLE_TAG, (tag) => {
+    if (tag[1] === '/') {
+      if (tableDepth > 0) tableDepth -= 1;
+      return tableDepth === 0 ? tag + '</div>' : tag;
+    }
+    const open = tableDepth === 0 ? '<div class="md-table-wrap">' + tag : tag;
+    tableDepth += 1;
+    return open;
   });
   // Restore output blocks (output 块语法批 2026-10-31): each pair's body is
   // rendered by a NESTED internal pass (own math/mermaid/<pre>-wrap handling),
