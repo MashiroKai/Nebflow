@@ -1728,26 +1728,12 @@ body:not(.mobile-layer) #header.bot-frameless-header {
   pointer-events: none;
 }
 
-body:not(.mobile-layer) #header.bot-frameless-header .header-left {
+body:not(.mobile-layer) #main:not(.fm-social-main) #header.bot-frameless-header .header-left {
   justify-self: start;
   pointer-events: auto;
 }
 
-body:not(.mobile-layer) #main:is([data-session-kind="bot"], [data-session-kind="temp"]) #sidebar-toggle {
-  width: var(--cv-size-circle, 40px);
-  height: var(--cv-size-circle, 40px);
-  padding: 0;
-  margin-right: 0;
-  border-radius: var(--ds-radius-pill);
-  color: var(--color-text);
-}
-
-body:not(.mobile-layer) #main:is([data-session-kind="bot"], [data-session-kind="temp"]) #sidebar-toggle svg {
-  width: var(--cv-icon, 18px);
-  height: var(--cv-icon, 18px);
-}
-
-body:not(.mobile-layer) #header.bot-frameless-header .header-center {
+body:not(.mobile-layer) #main:not(.fm-social-main) #header.bot-frameless-header .header-center {
   position: static;
   left: auto;
   transform: none;
@@ -1797,34 +1783,32 @@ body:not(.mobile-layer) #header.bot-frameless-header .header-right {
   gap: 8px;
 }
 
-body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header .header-right > :is(#search-btn, #voice-toggle-btn, #canvas-toggle-btn) {
-  width: var(--cv-size-circle, 40px);
+body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #header.bot-frameless-header .header-actions-pill {
   height: var(--cv-size-circle, 40px);
-  padding: 0;
-  border-radius: var(--ds-radius-pill);
-  color: var(--color-text);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  padding: 0 3px;
 }
 
-body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header .header-right > :is(#search-btn, #voice-toggle-btn, #canvas-toggle-btn) svg {
+body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #header.bot-frameless-header .header-actions-pill :is(#search-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn) {
+  width: 32px;
+  height: 32px;
+  color: var(--color-text);
+}
+
+body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #header.bot-frameless-header .header-actions-pill :is(#search-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn) svg {
   width: var(--cv-icon, 18px);
   height: var(--cv-icon, 18px);
 }
 
-body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header #bypass-toggle {
-  height: var(--cv-size-circle, 40px);
-  border-radius: var(--ds-radius-pill);
+body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #header.bot-frameless-header :is(#bypass-dropdown, #voice-toggle-btn, #reminder-btn, #bg-indicator, #pending-asks-indicator, #held-receipts-indicator, #bgagent-indicator, #canvas-toggle-btn) {
+  display: none !important;
 }
 
-#main[data-session-kind="bot"] #header .header-right > #search-btn,
-#main[data-session-kind="bot"] #header .header-right > #bypass-dropdown,
-#main[data-session-kind="bot"] #header .header-right > #voice-toggle-btn,
-#main[data-session-kind="bot"] #header .header-right > #reminder-btn,
-#main[data-session-kind="bot"] #header .header-right > #bg-indicator,
-#main[data-session-kind="bot"] #header .header-right > #bgagent-indicator,
-#main[data-session-kind="bot"] #header .header-right > #canvas-toggle-btn {
+#main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #header-actions-pill,
+#main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #bg-indicator,
+#main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #pending-asks-indicator,
+#main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #held-receipts-indicator,
+#main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #bgagent-indicator,
+#main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #canvas-toggle-btn {
   display: none !important;
 }
 

@@ -3838,6 +3838,12 @@ html.ui-init #canvas-panel {
   pointer-events: none;
   z-index: 2;
 }
+.col-resizer.is-collapsed {
+  cursor: pointer;
+}
+.col-resizer.is-collapsed::before {
+  opacity: 0.35;
+}
 .col-resizer:hover::before,
 .col-resizer.dragging::before {
   /* Keep the grip's pill shape when its dimensions grow on hover/drag. */

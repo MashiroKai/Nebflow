@@ -316,4 +316,12 @@ test('deviceTier: hidden heavy features have 0 visible buttons/entries on remote
   assert.ok(splitCssSrc.includes('html.nf-tier-remote-lite #files-btn'), 'split.css must hide #files-btn in remote-lite');
   assert.ok(!splitCssSrc.includes('html.nf-tier-local #sidebar'), 'negative control: must not hide #sidebar in local tier');
   assert.ok(!splitCssSrc.includes('html.nf-tier-remote-stand #sidebar'), 'negative control: must not hide #sidebar in remote-with-stand tier');
+
+  // 6. Desktop panel toggle buttons hidden via CSS, col-resizer dblclick toggle, and no avatar flip
+  const baseCssSrc = readFileSync(join(ROOT, 'src/main/resources/web/css/base.css'), 'utf8');
+  const friendsCssSrc = readFileSync(join(ROOT, 'src/main/resources/web/css/friends.css'), 'utf8');
+  assert.ok(baseCssSrc.includes('body:not(.mobile-layer) #sidebar-toggle'), 'base.css must hide #sidebar-toggle on desktop');
+  assert.ok(baseCssSrc.includes('body:not(.mobile-layer) #canvas-toggle-btn'), 'base.css must hide #canvas-toggle-btn on desktop');
+  assert.ok(friendsCssSrc.includes('#main.fm-social-main .header-right #bot-topbar-pill'), 'friends.css must isolate #bot-topbar-pill');
+  assert.ok(!friendsCssSrc.includes('nf-avatar-flip'), 'friends.css must not contain nf-avatar-flip animation');
 });

@@ -708,37 +708,42 @@ html[data-theme="light"] {
 .stand-fab,
 .g2-fab,
 .bot-topbar-pill,
+.header-actions-pill,
 .stand-fab-group.is-pill,
 .mobile-subpage-seg,
 body.mobile-layer #canvas-fav-page .cfp-tabs,
 body.mobile-layer .v2-auto-shell.is-mobile .v2-seg-bar,
 body.mobile-layer #memory-modal .memory-tabs,
-body:not(.mobile-layer) #main:is([data-session-kind="bot"], [data-session-kind="temp"]) #sidebar-toggle,
-body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header .header-right > :is(#search-btn, #voice-toggle-btn, #canvas-toggle-btn),
-body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header #bypass-toggle,
-body:not(.mobile-layer) #main.fm-social-main #sidebar-toggle,
 body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-title,
-body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open,
-body:not(.mobile-layer) #main.fm-social-main #header .header-right > :is(#search-btn, #reminder-btn, #canvas-toggle-btn) {
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open {
   background: var(--fab-glass-bg, var(--nf-glass-input-bg));
   -webkit-backdrop-filter: var(--nf-glass-input-filter);
   backdrop-filter: var(--nf-glass-input-filter);
   border: 1px solid var(--fab-glass-border, var(--glass-border));
 }
 .bot-topbar-pill,
+.header-actions-pill,
 .stand-fab-group.is-pill,
 .mobile-subpage-seg,
 body.mobile-layer #canvas-fav-page .cfp-tabs,
 body.mobile-layer .v2-auto-shell.is-mobile .v2-seg-bar,
 body.mobile-layer #memory-modal .memory-tabs,
-body:not(.mobile-layer) #main:is([data-session-kind="bot"], [data-session-kind="temp"]) #sidebar-toggle,
-body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header .header-right > :is(#search-btn, #voice-toggle-btn, #canvas-toggle-btn),
-body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header #bypass-toggle,
-body:not(.mobile-layer) #main.fm-social-main #sidebar-toggle,
 body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-title,
-body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open,
-body:not(.mobile-layer) #main.fm-social-main #header .header-right > :is(#search-btn, #reminder-btn, #canvas-toggle-btn) {
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open {
   box-shadow: var(--btn-shadow);
+}
+#header .header-actions-pill :is(#search-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn) {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  border-radius: var(--ds-radius-pill);
+}
+@media (hover: hover) {
+  #header .header-actions-pill :is(#search-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn):hover {
+    background: var(--ds-control-bg-hover, color-mix(in srgb, var(--color-text) 8%, transparent));
+    border-color: transparent;
+    transform: none;
+  }
 }
 /* 聊天区「新消息 / 滚到底部」胶囊：仅取 Canvas 毛玻璃材质（居中位移 translateX(-50%) 留在 chat.css） */
 .scroll-new-pill {
@@ -770,12 +775,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-right > :is(#search
   .tfl-fab-add:hover,
   .stand-fab:hover,
   .g2-fab:hover,
-  body:not(.mobile-layer) #main:is([data-session-kind="bot"], [data-session-kind="temp"]) #sidebar-toggle:hover,
-  body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header .header-right > :is(#search-btn, #voice-toggle-btn, #canvas-toggle-btn):hover,
-  body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header #bypass-toggle:hover,
-  body:not(.mobile-layer) #main.fm-social-main #sidebar-toggle:hover,
-  body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open:hover,
-  body:not(.mobile-layer) #main.fm-social-main #header .header-right > :is(#search-btn, #reminder-btn, #canvas-toggle-btn):hover {
+  body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open:hover {
     background: var(--fab-glass-bg-hover, var(--cv-hover-bg, var(--glass-control-bg-hover)));
     transform: scale(var(--cv-hover-scale, 1.05));
   }
@@ -801,12 +801,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-right > :is(#search
 .tfl-fab-add:active,
 .stand-fab:active,
 .g2-fab:active,
-body:not(.mobile-layer) #main:is([data-session-kind="bot"], [data-session-kind="temp"]) #sidebar-toggle:active,
-body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header .header-right > :is(#search-btn, #voice-toggle-btn, #canvas-toggle-btn):active,
-body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header #bypass-toggle:active,
-body:not(.mobile-layer) #main.fm-social-main #sidebar-toggle:active,
-body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open:active,
-body:not(.mobile-layer) #main.fm-social-main #header .header-right > :is(#search-btn, #reminder-btn, #canvas-toggle-btn):active {
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open:active {
   transform: scale(var(--cv-active-scale, 0.96));
 }
 

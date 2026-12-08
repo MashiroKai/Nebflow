@@ -5200,7 +5200,16 @@ import('./nfTicket.js').then((m) => m.armTicketedAssetRemint()).catch(() => {});
 import('./nfTicket.js').then((m) => m.armTicketRenewal()).catch(() => {});
 initSelectionAsk(); // 选区 Ask 批（2026-11-18）：气泡同侧选区按钮 + 共用件 Ask 对话框
 initAskEditReview(); // canvas-inline-diff-review（2026-11-16）：审阅页签动作/快捷键接线
-initColResizers();
+initColResizers({
+  onToggleSidebar: toggleSideBar,
+  onToggleCanvas: () => {
+    if (document.body.classList.contains('canvas-open')) {
+      closeCanvas();
+    } else {
+      openCanvas();
+    }
+  },
+});
 // #27: Project 标签页按钮（取代 Team/Flow 主导位置）——打开发布 projects 标签页
 registerCanvasPanelButton('projects', 'projects-btn', () => openProjectsTab());
 // In-file Ctrl/Cmd+F routing (file content first, chat search as fallback —

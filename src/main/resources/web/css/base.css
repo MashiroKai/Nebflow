@@ -334,6 +334,51 @@ body.sidebar-collapsed #sidebar {
   border-width: 0;
 }
 
+body:not(.mobile-layer) #sidebar-toggle,
+body:not(.mobile-layer) #canvas-toggle-btn {
+  display: none !important;
+}
+
+/* Unified frosted-glass capsule for consecutive header-right action buttons */
+.header-actions-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 32px;
+  padding: 0 3px;
+  border-radius: var(--ds-radius-pill);
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+.header-actions-pill > #bypass-dropdown {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.header-actions-pill :is(#search-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn) {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-frame-text-muted);
+}
+@media (hover: hover) {
+  .header-actions-pill :is(#search-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn):hover {
+    background: var(--ds-control-bg-hover, color-mix(in srgb, var(--color-text) 8%, transparent));
+    border-color: transparent;
+    color: var(--color-frame-text-bright);
+    transform: none;
+  }
+}
+.header-actions-pill :is(#search-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn):active {
+  transform: scale(0.94);
+}
+
 /* Panel toggle buttons — shared style for #sidebar-toggle (file explorer,
    left) and #canvas-toggle-btn (Canvas, right). Identical look; only the SVG
    icon direction differs (panel opens to the left vs. to the right). */
