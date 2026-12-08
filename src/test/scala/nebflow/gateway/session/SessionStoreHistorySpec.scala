@@ -402,4 +402,69 @@ class SessionStoreHistorySpec extends CatsEffectSuite:
       yield assertEquals(total, 100, "Sessions under the cap keep all messages")
     }
   }
+
+  test("scanJsonArrayTailRanges handles empty, nested strings/brackets, and malformed JSON") {
+    withStore { store =>
+      IO {
+        val utf8 = java.nio.charset.StandardCharsets.UTF_8
+        assertEquals(store.scanJsonArrayTailRanges("[]".getBytes(utf8), 10).map(_._2), Some(0))
+        assertEquals(store.scanJsonArrayTailRanges("  [ ] ".getBytes(utf8), 10).map(_._2), Some(0))
+        val nested = """[{"t":"a,b}][\"c"},{"t":"x}"},{"t":"y"}]""".getBytes(utf8)
+        val scanned = store.scanJsonArrayTailRanges(nested, 2)
+        assert(scanned.isDefined)
+        val (ranges, total) = scanned.get
+        assertEquals(total, 3)
+        assertEquals(ranges.length, 2)
+        assertEquals(new String(nested, ranges(0)._1, ranges(0)._2 - ranges(0)._1, utf8), """{"t":"x}"}""")
+        assertEquals(new String(nested, ranges(1)._1, ranges(1)._2 - ranges(1)._1, utf8), """{"t":"y"}""")
+        assertEquals(store.scanJsonArrayTailRanges("""{"not":"array"}""".getBytes(utf8), 5), None)
+        assertEquals(store.scanJsonArrayTailRanges("""[{"a":1},""".getBytes(utf8), 5), None)
+      }
+    }
+  }
+
+  test("cold tail-read getHistoryPage matches full load and bumps uiCacheRevision") {
+    val tmp = Files.createTempDirectory("nebflow-tail-parity")
+    val sessionsDir = os.Path(tmp.resolve("sessions"))
+    val tasksDir = os.Path(tmp.resolve("tasks"))
+    try
+      val sid = "cold-tail-parity"
+      val store1 = SessionStore(sessionsDir, tasksDir)
+      store1.load.unsafeRunSync()
+      store1.createSession("Tail Parity").unsafeRunSync()
+      val msgs = (1 to 120).map { i =>
+        UiMessage.User(s"""msg #$i with "quotes" and [brackets] {braces} \\ slash""")
+      }.toList
+      store1.appendUiMessages(sid, msgs).unsafeRunSync()
+      store1.flushPendingUiWrites.unsafeRunSync()
+
+      // Fresh store with empty in-memory cache
+      val store2 = SessionStore(sessionsDir, tasksDir)
+      store2.load.unsafeRunSync()
+      val revBefore = store2.uiCacheRevision(sid).unsafeRunSync()
+      assertEquals(revBefore, 0L)
+
+      val (tailPage, tailTotal, tailOffset, tailHasMore) =
+        store2.getHistoryPage(sid, limit = 20, beforeIndex = None).unsafeRunSync()
+      val revAfter = store2.uiCacheRevision(sid).unsafeRunSync()
+      assert(revAfter > 0L, "tail-read must establish a non-zero uiCacheRevision for WS frame caching")
+      assertEquals(tailTotal, 120)
+      assertEquals(tailOffset, 100)
+      assertEquals(tailHasMore, true)
+      assertEquals(tailPage.length, 20)
+      assertEquals(userText(tailPage.head), userText(msgs(100)))
+      assertEquals(userText(tailPage.last), userText(msgs(119)))
+
+      // Scroll-up pagination after tail-read still returns exact older messages
+      val (olderPage, olderTotal, olderOffset, olderHasMore) =
+        store2.getHistoryPage(sid, limit = 20, beforeIndex = Some(tailOffset)).unsafeRunSync()
+      assertEquals(olderTotal, 120)
+      assertEquals(olderOffset, 80)
+      assertEquals(olderHasMore, true)
+      assertEquals(userText(olderPage.head), userText(msgs(80)))
+      assertEquals(userText(olderPage.last), userText(msgs(99)))
+    finally
+      if Files.exists(tmp) then
+        Files.walk(tmp).sorted(java.util.Comparator.reverseOrder()).iterator().asScala.foreach(Files.deleteIfExists)
+  }
 end SessionStoreHistorySpec

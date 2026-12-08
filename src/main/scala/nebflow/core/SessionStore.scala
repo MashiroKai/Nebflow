@@ -391,6 +391,9 @@ class SessionStore(
 
     def markDirty(id: String): UiCacheState = copy(dirty = dirty + id)
     def clearDirty(id: String): UiCacheState = copy(dirty = dirty - id)
+    def ensureRevision(id: String): UiCacheState =
+      if revisions.getOrElse(id, 0L) > 0L then this
+      else copy(revisions = revisions.updated(id, 1L))
 
     /**
      * Remove the entry only. Boot-migration parity: the dirty flag survives,
@@ -2478,7 +2481,161 @@ class SessionStore(
     }
 
   /**
+   * Fast byte-level JSON array scanner: counts total top-level elements and
+   * extracts the byte ranges of the last `limit` elements without building a
+   * full Circe AST or decoding older messages. Returns `None` on malformed JSON
+   * so callers fall back to full `loadUiMessages` (with quarantine + shadow).
+   */
+  private[nebflow] def scanJsonArrayTailRanges(bytes: Array[Byte], limit: Int): Option[(Array[(Int, Int)], Int)] =
+    val len = bytes.length
+    var i = 0
+    inline def isWs(b: Byte): Boolean = b == ' ' || b == '\n' || b == '\r' || b == '\t'
+    while i < len && isWs(bytes(i)) do i += 1
+    if i >= len || bytes(i) != '[' then None
+    else
+      i += 1
+      while i < len && isWs(bytes(i)) do i += 1
+      if i >= len then None
+      else if bytes(i) == ']' then
+        i += 1
+        while i < len && isWs(bytes(i)) do i += 1
+        if i == len then Some((Array.empty[(Int, Int)], 0)) else None
+      else
+        val cap = math.max(0, limit)
+        val ringStart = if cap > 0 then new Array[Int](cap) else Array.emptyIntArray
+        val ringEnd = if cap > 0 then new Array[Int](cap) else Array.emptyIntArray
+        var total = 0
+        var invalid = false
+        var done = false
+        while !done && !invalid do
+          while i < len && isWs(bytes(i)) do i += 1
+          if i >= len then invalid = true
+          else
+            val elemStart = i
+            var depth = 0
+            var inString = false
+            var escaped = false
+            var elemDone = false
+            while i < len && !elemDone && !invalid do
+              val b = bytes(i)
+              if inString then
+                if escaped then escaped = false
+                else if b == '\\' then escaped = true
+                else if b == '"' then inString = false
+                i += 1
+              else if b == '"' then
+                inString = true
+                i += 1
+              else if b == '{' || b == '[' then
+                depth += 1
+                i += 1
+              else if b == '}' || b == ']' then
+                if depth == 0 then
+                  if b == ']' then elemDone = true
+                  else invalid = true
+                else
+                  depth -= 1
+                  i += 1
+              else if b == ',' && depth == 0 then
+                elemDone = true
+              else
+                i += 1
+            if !elemDone then invalid = true
+            else
+              var elemEnd = i
+              while elemEnd > elemStart && isWs(bytes(elemEnd - 1)) do elemEnd -= 1
+              if elemEnd <= elemStart then invalid = true
+              else
+                if cap > 0 then
+                  val slot = total % cap
+                  ringStart(slot) = elemStart
+                  ringEnd(slot) = elemEnd
+                total += 1
+                if i >= len then invalid = true
+                else if bytes(i) == ',' then i += 1
+                else if bytes(i) == ']' then
+                  i += 1
+                  while i < len && isWs(bytes(i)) do i += 1
+                  if i == len then done = true
+                  else invalid = true
+                else invalid = true
+        if invalid then None
+        else if cap == 0 then Some((Array.empty[(Int, Int)], total))
+        else
+          val count = math.min(total, cap)
+          val out = new Array[(Int, Int)](count)
+          val startSlot = if total > cap then total % cap else 0
+          var k = 0
+          while k < count do
+            val idx = (startSlot + k) % cap
+            out(k) = (ringStart(idx), ringEnd(idx))
+            k += 1
+          Some((out, total))
+
+  private def loadUiTailFromDisk(id: String, limit: Int): IO[(List[UiMessage], Int)] =
+    IO.blocking {
+      val f = uiFile(id)
+      if !os.exists(f) then Some((Nil, 0))
+      else
+        val bytes = java.nio.file.Files.readAllBytes(f.toNIO)
+        scanJsonArrayTailRanges(bytes, limit).flatMap { case (ranges, total) =>
+          val buf = List.newBuilder[UiMessage]
+          var ok = true
+          var k = 0
+          while k < ranges.length && ok do
+            val (s, e) = ranges(k)
+            val sliceStr = new String(bytes, s, e - s, java.nio.charset.StandardCharsets.UTF_8)
+            decode[UiMessage](sliceStr) match
+              case Right(msg) => buf += msg
+              case Left(_) => ok = false
+            k += 1
+          if ok then Some((buf.result(), total)) else None
+        }
+    }.flatMap {
+      case Some((tail, total)) =>
+        uiCacheState.update(_.ensureRevision(id)).as((tail, total))
+      case None =>
+        loadUiMessages(id).map { all =>
+          val total = all.size
+          val offset = Math.max(0, total - Math.max(0, limit))
+          (all.slice(offset, total), total)
+        }
+    }
+
+  private def trimHistoryPageByBytes(
+    rawSlice: List[UiMessage],
+    rawOffset: Int,
+    total: Int,
+    rawHasMore: Boolean,
+    maxBytes: Option[Int]
+  ): (List[UiMessage], Int, Int, Boolean) =
+    maxBytes match
+      case Some(cap) if cap > 0 && rawSlice.size > 1 =>
+        import io.circe.syntax.*
+        var bytes = 0
+        var keepFrom = rawSlice.size - 1
+        var i = rawSlice.size - 1
+        var stop = false
+        while i >= 0 && !stop do
+          val projected = rawSlice(i) match
+            case u: UiMessage.User if u.fileChanges.isDefined =>
+              u.copy(fileChanges = u.fileChanges.map(nebflow.shared.FileChangesProjection.toLightweightSummary))
+            case other => other
+          val sz = projected.asJson.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+          if i == rawSlice.size - 1 || bytes + sz <= cap then
+            bytes += sz
+            keepFrom = i
+            i -= 1
+          else stop = true
+        val finalOffset = rawOffset + keepFrom
+        (rawSlice.drop(keepFrom), total, finalOffset, finalOffset > 0)
+      case _ =>
+        (rawSlice, total, rawOffset, rawHasMore)
+
+  /**
    * Single-read history page: loads UI messages once and computes slice in memory.
+   * For uncached initial loads (`beforeIndex = None`), uses fast byte-level tail
+   * scanning so large `.ui.json` files do not decode older messages.
    * Returns (messages, total, offset, hasMore).
    * - beforeIndex = None: return the latest `limit` messages (for initial load / session switch).
    * - beforeIndex = Some(n): return up to `limit` messages before index n (for scroll-up pagination).
@@ -2489,39 +2646,37 @@ class SessionStore(
     beforeIndex: Option[Int],
     maxBytes: Option[Int] = None
   ): IO[(List[UiMessage], Int, Int, Boolean)] =
-    loadHistoryMessages(sessionId).map { all =>
-      val total = all.size
-      val (rawOffset, rawSlice, rawHasMore) = beforeIndex match
-        case None =>
-          val offset = Math.max(0, total - limit)
-          (offset, all.slice(offset, total), total > limit)
-        case Some(before) =>
-          val offset = Math.max(0, before - limit)
-          val actualLimit = Math.min(limit, before)
-          (offset, all.slice(offset, offset + actualLimit), before > limit)
-      maxBytes match
-        case Some(cap) if cap > 0 && rawSlice.size > 1 =>
-          import io.circe.syntax.*
-          var bytes = 0
-          var keepFrom = rawSlice.size - 1
-          var i = rawSlice.size - 1
-          var stop = false
-          while i >= 0 && !stop do
-            val projected = rawSlice(i) match
-              case u: UiMessage.User if u.fileChanges.isDefined =>
-                u.copy(fileChanges = u.fileChanges.map(nebflow.shared.FileChangesProjection.toLightweightSummary))
-              case other => other
-            val sz = projected.asJson.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
-            if i == rawSlice.size - 1 || bytes + sz <= cap then
-              bytes += sz
-              keepFrom = i
-              i -= 1
-            else stop = true
-          val finalOffset = rawOffset + keepFrom
-          (rawSlice.drop(keepFrom), total, finalOffset, finalOffset > 0)
-        case _ =>
-          (rawSlice, total, rawOffset, rawHasMore)
-    }
+    if beforeIndex.isEmpty && !sessionId.startsWith(nebflow.core.executor.ExternalSessionRunner.SessionPrefix) then
+      uiCacheState
+        .modify { st =>
+          val touched = st.touch(sessionId)
+          (touched, touched.get(sessionId))
+        }
+        .flatMap {
+          case Some(all) =>
+            val total = all.size
+            val offset = Math.max(0, total - Math.max(0, limit))
+            val rawSlice = all.slice(offset, total)
+            IO.pure(trimHistoryPageByBytes(rawSlice, offset, total, offset > 0, maxBytes))
+          case None =>
+            loadUiTailFromDisk(sessionId, limit).map { case (rawSlice, total) =>
+              val offset = Math.max(0, total - rawSlice.size)
+              trimHistoryPageByBytes(rawSlice, offset, total, offset > 0, maxBytes)
+            }
+        }
+    else
+      loadHistoryMessages(sessionId).map { all =>
+        val total = all.size
+        val (rawOffset, rawSlice, rawHasMore) = beforeIndex match
+          case None =>
+            val offset = Math.max(0, total - limit)
+            (offset, all.slice(offset, total), total > limit)
+          case Some(before) =>
+            val offset = Math.max(0, before - limit)
+            val actualLimit = Math.min(limit, before)
+            (offset, all.slice(offset, offset + actualLimit), before > limit)
+        trimHistoryPageByBytes(rawSlice, rawOffset, total, rawHasMore, maxBytes)
+      }
 
   /**
    * Look up a full `fileChanges` payload from disk/cache `.ui.json` for on-demand

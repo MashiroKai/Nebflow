@@ -185,6 +185,7 @@ import { applyLocaleToHtml } from './i18n.js';
 // 历史页指纹账（v2 §3.1 ① 历史页行——对账基础，渲染语义候 Q18 裁）。
 import { nfCacheInvalidatePath, noteHistoryFingerprint } from './nfFileCache.js';
 import { getCachedSessionHistory, setCachedSessionHistory, prependCachedSessionHistory } from './chat/sessionHistoryCache.js';
+import { notifyPrefetchResponse } from './chat/sessionPrefetch.js';
 // #27 Project 标签页 + Flow Map 标签页（方向调整：均为 Canvas 标签页形态）
 import { registerCanvasPanelButton } from './canvas.js';
 import { openProjectsTab } from './projectTab.js';
@@ -2429,6 +2430,7 @@ onMessage('historyPage', (msg, view) => {
   if (handleFlowAgentHistory(msg)) return;
 
   const sid = msg.sessionId;
+  if (sid) notifyPrefetchResponse(sid);
   if (!view) {
     // User switched away while getHistory was in flight: cache tail page for sid
     // without touching the active session's DOM or hiding its loader.

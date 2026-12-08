@@ -25,6 +25,7 @@ import './mdRender.js';
 import { bindMdExtGate } from './mdLinkGate.js';
 import state from './state.js';
 import { onMessage, onReconnect, onDisconnect } from './ws.js';
+import { scheduleSessionPrefetch } from './chat/sessionPrefetch.js';
 // P12 阶段 1 铺垫件（会话桥）：conv ↔ ChatView 注册（fm-<kind>-<id> 进
 // chatViews 注册表，bgAgentPopup 先例模式）。出口只有 refreshConversations 的
 // 两个对账点 —— fm 三窗渲染面（fmComposer/fillBubble/发送腿）零触碰。
@@ -980,7 +981,10 @@ function renderList() {
   // B3-2：会话列表 = `innerHTML` 全量重建（行节点整批换掉）。行自带
   // `data-focus-key="conv:<id>"`（本批补上的生产者），重渲前后按 key 回焦 ——
   // 键盘用户在名册刷新 / 收到消息时不再被踢回 body。
-  return withFocusKey(document.getElementById('fm-conversations'), renderListInner);
+  const res = withFocusKey(document.getElementById('fm-conversations'), renderListInner);
+  const topIds = getBotAndTempSessions().slice(0, 6).map((s) => s && s.id).filter(Boolean);
+  if (topIds.length) scheduleSessionPrefetch(topIds);
+  return res;
 }
 
 let botCacheListenerBound = false;

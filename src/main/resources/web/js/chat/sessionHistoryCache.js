@@ -10,6 +10,13 @@ const STORAGE_LRU_CAP = 10;
 const STORAGE_ENTRY_MAX_CHARS = 48 * 1024;
 const STORAGE_TAIL_MESSAGES = 50;
 
+const IDB_NAME = 'nfSessionHistIdbV1';
+const IDB_VERSION = 1;
+const IDB_STORE = 'sessions';
+const IDB_MAX_ENTRIES = 40;
+const IDB_TAIL_MESSAGES = 25;
+const IDB_ENTRY_MAX_BYTES = 512 * 1024;
+
 /** @type {Map<string, {
  *   sessionId: string,
  *   messages: any[],
@@ -25,6 +32,111 @@ const memoryCache = new Map();
 
 /** @type {Map<string, { scrollTop: number, atBottom: boolean }>} */
 const scrollMemory = new Map();
+
+let idbPromise = null;
+
+function openHistoryIdb() {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (idbPromise) return idbPromise;
+  idbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          const store = db.createObjectStore(IDB_STORE, { keyPath: 'key' });
+          store.createIndex('updatedAt', 'updatedAt', { unique: false });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return idbPromise;
+}
+
+function hydrateEntryFromSnap(sessionId, snap) {
+  const savedScroll = scrollMemory.get(sessionId);
+  return {
+    sessionId,
+    messages: snap.messages,
+    total: snap.total || snap.messages.length,
+    offset: snap.offset || 0,
+    hasMore: !!snap.hasMore,
+    pageFingerprint: snap.pageFingerprint || null,
+    scrollTop: savedScroll ? savedScroll.scrollTop : null,
+    atBottom: savedScroll ? savedScroll.atBottom : true,
+    updatedAt: snap.updatedAt || Date.now(),
+  };
+}
+
+async function persistIdbSnapshot(sessionId, entry) {
+  if (!sessionId || !entry || !Array.isArray(entry.messages)) return;
+  const db = await openHistoryIdb();
+  if (!db) return;
+  try {
+    const tail = entry.messages.length > IDB_TAIL_MESSAGES
+      ? entry.messages.slice(-IDB_TAIL_MESSAGES)
+      : entry.messages;
+    const tailOffset = entry.offset + (entry.messages.length - tail.length);
+    const compact = {
+      key: deviceScopedKey(sessionId),
+      sessionId,
+      messages: tail,
+      total: entry.total,
+      offset: tailOffset,
+      hasMore: tailOffset > 0 || entry.hasMore,
+      pageFingerprint: entry.pageFingerprint || null,
+      updatedAt: entry.updatedAt || Date.now(),
+    };
+    const approxBytes = JSON.stringify(compact).length;
+    if (approxBytes > IDB_ENTRY_MAX_BYTES) return;
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    const store = tx.objectStore(IDB_STORE);
+    store.put(compact);
+    const countReq = store.count();
+    countReq.onsuccess = () => {
+      const excess = (countReq.result || 0) - IDB_MAX_ENTRIES;
+      if (excess > 0) {
+        const idx = store.index('updatedAt');
+        let dropped = 0;
+        idx.openCursor().onsuccess = (ev) => {
+          const cursor = ev.target.result;
+          if (cursor && dropped < excess) {
+            cursor.delete();
+            dropped++;
+            cursor.continue();
+          }
+        };
+      }
+    };
+  } catch { /* ignore IDB write errors */ }
+}
+
+async function readIdbSnapshot(sessionId) {
+  if (!sessionId) return null;
+  const db = await openHistoryIdb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(deviceScopedKey(sessionId));
+      req.onsuccess = () => {
+        const snap = req.result;
+        if (snap && Array.isArray(snap.messages)) {
+          resolve(hydrateEntryFromSnap(sessionId, snap));
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
 
 function touchLru(sessionId, entry) {
   memoryCache.delete(sessionId);
@@ -160,6 +272,40 @@ export function setCachedSessionHistory(sessionId, page) {
   };
   touchLru(sessionId, entry);
   persistCompactSnapshot(sessionId, entry);
+  persistIdbSnapshot(sessionId, entry);
+}
+
+/**
+ * Async cache lookup (checks synchronous tiers first, then IndexedDB).
+ * Used to race IndexedDB against remote WS RTT on cold clicks.
+ * @param {string} sessionId
+ */
+export async function getCachedSessionHistoryAsync(sessionId) {
+  const syncHit = getCachedSessionHistory(sessionId);
+  if (syncHit) return syncHit;
+  const idbHit = await readIdbSnapshot(sessionId);
+  if (idbHit) {
+    touchLru(sessionId, idbHit);
+  }
+  return idbHit;
+}
+
+/**
+ * Warm memoryCache from IndexedDB for a list of recent sessionIds.
+ * Runs asynchronously during idle so subsequent clicks are 0ms sync hits.
+ * @param {string[]} sessionIds
+ */
+export async function hydrateSessionHistoryFromIdb(sessionIds) {
+  if (!Array.isArray(sessionIds) || !sessionIds.length) return;
+  const missing = sessionIds.filter((sid) => sid && !memoryCache.has(sid));
+  if (!missing.length) return;
+  for (const sid of missing) {
+    if (memoryCache.has(sid)) continue;
+    const hit = await readIdbSnapshot(sid);
+    if (hit && !memoryCache.has(sid)) {
+      touchLru(sid, hit);
+    }
+  }
 }
 
 /**
@@ -226,10 +372,22 @@ export function evictSessionHistoryCache(sessionId) {
     store.order = store.order.filter((id) => id !== sessionId);
     writeStorageStore(store);
   }
+  openHistoryIdb().then((db) => {
+    if (!db) return;
+    try {
+      db.transaction(IDB_STORE, 'readwrite').objectStore(IDB_STORE).delete(deviceScopedKey(sessionId));
+    } catch { /* ignore */ }
+  });
 }
 
 export function clearSessionHistoryCache() {
   memoryCache.clear();
   scrollMemory.clear();
   try { localStorage.removeItem(deviceScopedKey(STORAGE_KEY)); } catch { /* ignore */ }
+  openHistoryIdb().then((db) => {
+    if (!db) return;
+    try {
+      db.transaction(IDB_STORE, 'readwrite').objectStore(IDB_STORE).clear();
+    } catch { /* ignore */ }
+  });
 }

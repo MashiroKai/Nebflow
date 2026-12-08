@@ -1828,41 +1828,49 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
   // 冷启动批⑤：单元素 try/catch 护栏 —— 一枚病态输入不再炸断整条 rAF 链
   // （修前 upgradeBatch 中途抛错 ⇒ 后续消息永久滞留原始 markdown 文本态）。
   const isBgFold = chat && chat.dataset && chat.dataset.nfBgFoldProcess === '1';
-  const BATCH_SIZE = isBgFold ? 1 : 6;
+  const BATCH_SIZE = isBgFold ? 1 : 8;
   const scheduleUpgrade = isBgFold ? (fn) => setTimeout(fn, 16) : requestAnimationFrame;
+  // Prioritize visible bottom-most bubbles first when following bottom so the
+  // initial viewport has formatted markdown/KaTeX on frame 1 instead of waiting
+  // for off-screen older messages at the top of the page.
+  if (followBottom && pendingRenders.length > 1) {
+    pendingRenders.reverse();
+  }
   let ri = 0;
-  function upgradeBatch() {
-    const end = Math.min(ri + BATCH_SIZE, pendingRenders.length);
+  function upgradeSlice(count) {
+    const end = Math.min(ri + count, pendingRenders.length);
     for (; ri < end; ri++) {
       const { el, text, parseVoice, opts } = pendingRenders[ri];
       try {
-        // report 块可见性批：root 源行优先走摘除面（只显块内；角标展开在
-        // turnGroup），无平衡块则按 `opts.report` 过透明面（散标签字面化）。
-        // 摘除面拒收（无平衡块）⇒ 必须落到透明面：留成第一相纯文本 = 气泡永久
-        // 停在「裸标签 + 未渲染 markdown」态（report-filter-gap 批，作者 11-22 报障）。
-        // 短路由 && 承担：未标记行不调摘除面，标记行拒收时同一处赋值回落（不新增
-        // 第二处裸 innerHTML 赋值点——component-contract R5「只许减不许增」）。
         const faced = el.dataset && el.dataset.nfDeferOutput === '1' && applyOutputFace(el, text);
         if (!faced) el.innerHTML = renderMarkdownWithMath(text, parseVoice, opts);
         if (opts?.report) renderTakeoverCards(el);
         if (!isBgFold && el.closest('#chat')) el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
       } catch (e) {
-        el.textContent = text; // 回落纯文本（renderer 自身另有永不抛护栏，双保险）
+        el.textContent = text;
       }
     }
+  }
+  function upgradeBatch() {
+    upgradeSlice(BATCH_SIZE);
     if (ri < pendingRenders.length) {
       scheduleUpgrade(upgradeBatch);
     } else if (followBottom) {
       chat.scrollTop = chat.scrollHeight;
       if (activeView) activeView.stream.scrollSnapped = true;
     } else if (scrollToBottom) {
-      // 同上：md 升级批落定后把绝对锚位再落一次（deferMd 先 textContent 后
-      // md 的两相高度差在批间会漂，终相高度与改前同形 ⇒ prev 精确）。
       chat.scrollTop = prevScrollTop;
     }
   }
   if (pendingRenders.length > 0) {
-    scheduleUpgrade(upgradeBatch);
+    if (!isBgFold && followBottom) {
+      upgradeSlice(6);
+      chat.scrollTop = chat.scrollHeight;
+      if (activeView) activeView.stream.scrollSnapped = true;
+    }
+    if (ri < pendingRenders.length) {
+      scheduleUpgrade(upgradeBatch);
+    }
   }
 }
 
