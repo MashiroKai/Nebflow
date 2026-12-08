@@ -202,7 +202,141 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       assertEquals(jsonMulti.hcursor.downField("status").as[String].toOption, Some("selection_required"))
       val candidates = jsonMulti.hcursor.downField("availableBots").as[List[Json]].toOption.get
       assertEquals(candidates.size, 2)
+      val handoffId = jsonMulti.hcursor.downField("handoffId").as[String].toOption.getOrElse("")
+      assert(handoffId.nonEmpty, clue(jsonMulti))
     finally
       HandoffToBotPort.clear()
+      os.remove.all(tmpDir)
+
+  test("HandoffToBotTool.confirmSelection is one-shot idempotent and persists consumed state"):
+    val tmpDir = os.temp.dir(prefix = "handoff-oneshot-spec-")
+    val botStore = new BotStore(tmpDir / "bots.json")
+    val delivered = scala.collection.mutable.ListBuffer.empty[HandoffToBotPort.Request]
+    val uiMessagesRef = new java.util.concurrent.atomic.AtomicReference[List[nebflow.shared.UiMessage]](Nil)
+    val stubStore = new nebflow.core.SessionStorePort:
+      override def getSessionMeta(id: String): IO[Option[nebflow.shared.SessionMeta]] = IO.pure(None)
+      override def getActiveId: IO[String] = IO.pure("sess-main")
+      override def appendUiMessages(sessionId: String, msgs: List[nebflow.shared.UiMessage]): IO[Unit] =
+        IO(uiMessagesRef.updateAndGet(_ ++ msgs)).void
+      override def getFolderName(folderId: String): Option[String] = None
+      override def flushPendingUiWrites: IO[Unit] = IO.unit
+      override def flushPendingMessages: IO[Unit] = IO.unit
+      override def getUiMessages(sessionId: String, offset: Int, limit: Int): IO[(List[nebflow.shared.UiMessage], Int)] =
+        IO(uiMessagesRef.get()).map(l => (l, l.size))
+      override def updateToolUiMessage(
+        sessionId: String,
+        matcher: nebflow.shared.UiMessage.Tool => Boolean,
+        updater: nebflow.shared.UiMessage.Tool => nebflow.shared.UiMessage.Tool
+      ): IO[Boolean] =
+        IO {
+          var changed = false
+          uiMessagesRef.updateAndGet { list =>
+            val idx = list.lastIndexWhere {
+              case t: nebflow.shared.UiMessage.Tool => matcher(t)
+              case _ => false
+            }
+            if idx < 0 then list
+            else
+              list(idx) match
+                case t: nebflow.shared.UiMessage.Tool =>
+                  changed = true
+                  list.updated(idx, updater(t))
+                case _ => list
+          }
+          changed
+        }
+
+    try
+      val b1 = botStore.create(name = "AlphaBot", intro = "Alpha").unsafeRunSync().toOption.get
+      val b2 = botStore.create(name = "BetaBot", intro = "Beta").unsafeRunSync().toOption.get
+      val hid1 = "handoff-test-001"
+      val selPayload = Json.obj(
+        "status" -> "selection_required".asJson,
+        "handoffId" -> hid1.asJson,
+        "taskTitle" -> "Test task".asJson,
+        "taskDetail" -> "Detail with {{msg:3b24d4b8-000001|转发指令}}".asJson,
+        "contextRefs" -> Json.arr().asJson,
+        "availableBots" -> Json.arr().asJson
+      )
+      stubStore
+        .appendUiMessages(
+          "sess-1",
+          List(nebflow.shared.UiMessage.Tool("HandoffToBot", "select", selPayload.spaces2))
+        )
+        .unsafeRunSync()
+
+      val deliverFn: HandoffToBotPort.Request => IO[Either[ToolError, String]] =
+        req => IO { delivered += req; Right("ok") }
+
+      val first = HandoffToBotTool
+        .confirmSelection(
+          sessionId = "sess-1",
+          handoffId = hid1,
+          targetBotId = b1.id,
+          taskTitle = "Test task",
+          taskDetail = "Detail",
+          contextRefs = Nil,
+          sessionStore = stubStore,
+          botStore = botStore,
+          deliverOverride = Some(deliverFn)
+        )
+        .unsafeRunSync()
+      assert(first.isInstanceOf[HandoffToBotTool.SelectionOutcome.Delivered], clue(first))
+      assertEquals(delivered.size, 1)
+      assertEquals(delivered.head.targetBotId, b1.id)
+
+      // Persisted tool message is marked consumed with selectedBotId, plus receipt appended
+      val msgsAfter = uiMessagesRef.get()
+      assertEquals(msgsAfter.size, 2)
+      val updatedTool = msgsAfter.head.asInstanceOf[nebflow.shared.UiMessage.Tool]
+      val updatedJson = io.circe.parser.parse(updatedTool.content).toOption.get
+      assertEquals(updatedJson.hcursor.downField("consumed").as[Boolean].toOption, Some(true))
+      assertEquals(updatedJson.hcursor.downField("selectedBotId").as[String].toOption, Some(b1.id))
+      assert(msgsAfter(1).asInstanceOf[nebflow.shared.UiMessage.Tool].content.startsWith(HandoffToBotTool.ReceiptSentinel))
+
+      // Second call (duplicate click / replay) is rejected without calling deliver again
+      val second = HandoffToBotTool
+        .confirmSelection(
+          sessionId = "sess-1",
+          handoffId = hid1,
+          targetBotId = b2.id,
+          taskTitle = "Test task",
+          taskDetail = "Detail",
+          contextRefs = Nil,
+          sessionStore = stubStore,
+          botStore = botStore,
+          deliverOverride = Some(deliverFn)
+        )
+        .unsafeRunSync()
+      assert(second.isInstanceOf[HandoffToBotTool.SelectionOutcome.AlreadyConsumed], clue(second))
+      assertEquals(delivered.size, 1)
+
+      // Persisted consumed state (e.g. after server restart with fresh handoffId) also blocks replay
+      val hid2 = "handoff-persisted-002"
+      val preConsumed = selPayload.deepMerge(
+        Json.obj("handoffId" -> hid2.asJson, "consumed" -> true.asJson, "selectedBotId" -> b2.id.asJson)
+      )
+      stubStore
+        .appendUiMessages(
+          "sess-1",
+          List(nebflow.shared.UiMessage.Tool("HandoffToBot", "select", preConsumed.spaces2))
+        )
+        .unsafeRunSync()
+      val third = HandoffToBotTool
+        .confirmSelection(
+          sessionId = "sess-1",
+          handoffId = hid2,
+          targetBotId = b1.id,
+          taskTitle = "Test task",
+          taskDetail = "Detail",
+          contextRefs = Nil,
+          sessionStore = stubStore,
+          botStore = botStore,
+          deliverOverride = Some(deliverFn)
+        )
+        .unsafeRunSync()
+      assert(third.isInstanceOf[HandoffToBotTool.SelectionOutcome.AlreadyConsumed], clue(third))
+      assertEquals(delivered.size, 1)
+    finally
       os.remove.all(tmpDir)
 end BotPhase3ToolsSpec

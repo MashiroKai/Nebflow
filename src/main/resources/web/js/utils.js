@@ -1312,11 +1312,118 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
  * @param {HTMLElement} parent
  * @param {string} text
  */
+function buildRefChipElement(tok) {
+  const chip = document.createElement('span');
+  const inner = document.createElement('span');
+  inner.className = 'msg-token-chip-text';
+  inner.textContent = tok.name;
+  if (tok.kind === 'delegate') {
+    const hint = t('chat.delegateRefHint');
+    chip.className = 'delegate-ref-chip';
+    chip.dataset.delegateRef = tok.token;
+    chip.dataset.delegateId = tok.id;
+    chip.setAttribute('role', 'button');
+    chip.setAttribute('tabindex', '0');
+    chip.setAttribute('aria-label', `${tok.name} · ${hint}`);
+    chip.title = hint;
+    inner.className = 'delegate-ref-chip-text';
+  } else if (tok.invalid) {
+    chip.className = 'msg-token-fallback';
+    chip.title = tok.name;
+  } else {
+    const hint = t('chat.msgTokenChipHint');
+    chip.className = 'msg-token-chip';
+    chip.dataset.msgToken = tok.token;
+    chip.setAttribute('role', 'button');
+    chip.setAttribute('tabindex', '0');
+    chip.setAttribute('aria-label', `${tok.name} · ${hint}`);
+    chip.title = hint;
+  }
+  chip.appendChild(inner);
+  return chip;
+}
+
+export function appendTextWithRefs(parent, text) {
+  const s = String(text ?? '');
+  if (!s) return;
+  if (
+    s.indexOf('{{msg') === -1 &&
+    s.indexOf('{{delegate:') === -1 &&
+    s.indexOf('引用未能解析') === -1 &&
+    !/unresolved\s+quote/i.test(s)
+  ) {
+    parent.appendChild(document.createTextNode(s));
+    return;
+  }
+  const store = [];
+  let masked = protectMsgTokens(s, store);
+  masked = protectDelegateRefs(masked, store);
+  if (!store.length) {
+    parent.appendChild(document.createTextNode(s));
+    return;
+  }
+  let lastIdx = 0;
+  const re = new RegExp(RE_MSGTOKEN_RESTORE.source, 'g');
+  let match;
+  while ((match = re.exec(masked)) !== null) {
+    if (match.index > lastIdx) {
+      parent.appendChild(document.createTextNode(masked.slice(lastIdx, match.index)));
+    }
+    const tok = store[parseInt(match[1], 10)];
+    if (tok) {
+      parent.appendChild(buildRefChipElement(tok));
+    } else {
+      parent.appendChild(document.createTextNode(match[0]));
+    }
+    lastIdx = match.index + match[0].length;
+  }
+  if (lastIdx < masked.length) {
+    parent.appendChild(document.createTextNode(masked.slice(lastIdx)));
+  }
+}
+
+export function renderTextWithRefs(el, text) {
+  if (!el) return;
+  el.textContent = '';
+  appendTextWithRefs(el, text);
+}
+
+export function hydrateRefsInElement(root) {
+  if (!root || typeof document === 'undefined' || !document.createTreeWalker) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const p = node.parentElement;
+      if (!p) return NodeFilter.FILTER_REJECT;
+      if (p.closest('code, pre, script, style, .msg-token-chip, .delegate-ref-chip, .msg-token-fallback')) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      const v = node.nodeValue || '';
+      if (
+        v.indexOf('{{msg') === -1 &&
+        v.indexOf('{{delegate:') === -1 &&
+        v.indexOf('引用未能解析') === -1 &&
+        !/unresolved\s+quote/i.test(v)
+      ) {
+        return NodeFilter.FILTER_SKIP;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  const targets = [];
+  let n;
+  while ((n = walker.nextNode())) targets.push(n);
+  for (const node of targets) {
+    const frag = document.createDocumentFragment();
+    appendTextWithRefs(frag, node.nodeValue || '');
+    node.parentNode?.replaceChild(frag, node);
+  }
+}
+
 export function appendTextWithMentions(parent, text) {
   const { projects } = mentionListState();
   const { todos } = todoListState();
   if (!projects.length && !todos.length) {
-    parent.appendChild(document.createTextNode(text));
+    appendTextWithRefs(parent, text);
     return;
   }
   let rest = text;
@@ -1335,11 +1442,11 @@ export function appendTextWithMentions(parent, text) {
       : (ch === '@' ? matchMentionAt(rest, at, projects) : matchTodoAt(rest, at, todos));
     if (!hit) {
       // Keep scanning after this non-matching trigger char.
-      parent.appendChild(document.createTextNode(rest.slice(0, at + 1)));
+      appendTextWithRefs(parent, rest.slice(0, at + 1));
       rest = rest.slice(at + 1);
       continue;
     }
-    if (at > 0) parent.appendChild(document.createTextNode(rest.slice(0, at)));
+    if (at > 0) appendTextWithRefs(parent, rest.slice(0, at));
     const span = document.createElement('span');
     if (ch === '@') {
       const mhit = /** @type {{canonical: string, len: number}} */ (hit);
@@ -1360,7 +1467,7 @@ export function appendTextWithMentions(parent, text) {
     }
     parent.appendChild(span);
   }
-  if (rest) parent.appendChild(document.createTextNode(rest));
+  if (rest) appendTextWithRefs(parent, rest);
 }
 
 // === User-message face with diagram fences (rich-render 批, 2026-11-05) ===

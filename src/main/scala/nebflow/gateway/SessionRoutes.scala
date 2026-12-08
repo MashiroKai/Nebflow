@@ -172,6 +172,67 @@ private[gateway] object SessionRoutes:
           }
         }
 
+      case req @ POST -> Root / "sessions" / sessionId / "handoff" / "select" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            val cur = body.hcursor
+            val handoffId = cur.downField("handoffId").as[String].getOrElse("")
+            val targetBotId = cur.downField("targetBotId").as[String].getOrElse("")
+            val taskTitle = cur.downField("taskTitle").as[String].getOrElse("")
+            val taskDetail = cur.downField("taskDetail").as[String].getOrElse("")
+            val contextRefs = cur.downField("contextRefs").as[List[Json]].getOrElse(Nil)
+            nebflow.core.tools.HandoffToBotTool
+              .confirmSelection(
+                sessionId = sessionId,
+                handoffId = handoffId,
+                targetBotId = targetBotId,
+                taskTitle = taskTitle,
+                taskDetail = taskDetail,
+                contextRefs = contextRefs,
+                sessionStore = sessionStore
+              )
+              .flatMap {
+                case nebflow.core.tools.HandoffToBotTool.SelectionOutcome
+                      .Delivered(hid, botId, botName, deliveredAt, receipt) =>
+                  wsHub
+                    .broadcast(
+                      Json.obj(
+                        "type" -> "handoffReceipt".asJson,
+                        "sessionId" -> sessionId.asJson,
+                        "handoffId" -> hid.asJson,
+                        "receipt" -> receipt
+                      )
+                    )
+                    .handleError(_ => ()) *>
+                    Ok(
+                      Json.obj(
+                        "status" -> "delivered".asJson,
+                        "handoffId" -> hid.asJson,
+                        "selectedBotId" -> botId.asJson,
+                        "selectedBotName" -> botName.asJson,
+                        "deliveredAt" -> deliveredAt.asJson,
+                        "receipt" -> receipt
+                      )
+                    )
+                case nebflow.core.tools.HandoffToBotTool.SelectionOutcome
+                      .AlreadyConsumed(hid, botIdOpt, botNameOpt, atOpt) =>
+                  Conflict(
+                    Json.obj(
+                      "error" -> "already_consumed".asJson,
+                      "handoffId" -> hid.asJson,
+                      "selectedBotId" -> botIdOpt.asJson,
+                      "selectedBotName" -> botNameOpt.asJson,
+                      "deliveredAt" -> atOpt.asJson
+                    )
+                  )
+                case nebflow.core.tools.HandoffToBotTool.SelectionOutcome.NotFound(msg) =>
+                  NotFound(Json.obj("error" -> msg.asJson))
+                case nebflow.core.tools.HandoffToBotTool.SelectionOutcome.Failed(msg) =>
+                  BadRequest(Json.obj("error" -> msg.asJson))
+              }
+          }
+        }
+
       // Create session
       case req @ POST -> Root / "sessions" =>
         withAuth(req) {

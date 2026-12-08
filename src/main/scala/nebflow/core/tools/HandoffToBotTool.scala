@@ -1,11 +1,15 @@
 package nebflow.core.tools
 
 import cats.effect.IO
+import io.circe.parser.parse
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.ask.{AskGatewayServices, AskSessions}
-import nebflow.core.{BotRecord, BotStore, HandoffToBotPort}
-import nebflow.shared.SessionScope
+import nebflow.core.{BotRecord, BotStore, HandoffToBotPort, SessionStorePort}
+import nebflow.shared.{SessionScope, UiMessage}
+
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Phase 3: Unified Bot handoff tool for Temp, Canvas Ask, and Bot sessions.
@@ -130,8 +134,10 @@ object HandoffToBotTool extends Tool:
         res <- resolution match
           case Left(err) => IO.pure(Left(err))
           case Right(Left(candidates)) =>
+            val handoffId = s"handoff-${UUID.randomUUID().toString.replace("-", "").take(12)}"
             val payload = Json.obj(
               "status" -> "selection_required".asJson,
+              "handoffId" -> handoffId.asJson,
               "message" -> "Multiple or zero Bots matched; please ask the user to select a target Bot.".asJson,
               "taskTitle" -> taskTitle.asJson,
               "taskDetail" -> taskDetail.asJson,
@@ -229,4 +235,194 @@ object HandoffToBotTool extends Tool:
             val candidates = if bound.nonEmpty then bound else bots
             Right(Left(candidates))
         }
+
+  enum SelectionOutcome:
+    case Delivered(
+      handoffId: String,
+      selectedBotId: String,
+      selectedBotName: String,
+      deliveredAt: Long,
+      receipt: Json
+    )
+    case AlreadyConsumed(
+      handoffId: String,
+      selectedBotId: Option[String],
+      selectedBotName: Option[String],
+      deliveredAt: Option[Long]
+    )
+    case NotFound(message: String)
+    case Failed(message: String)
+
+  private enum SelectionState:
+    case InFlight
+    case Consumed(botId: String, botName: String, deliveredAt: Long)
+
+  private val selectionStates = new ConcurrentHashMap[String, SelectionState]()
+
+  private def selectionKey(sessionId: String, handoffId: String): String =
+    s"$sessionId:${handoffId.trim}"
+
+  private def isMatchingSelectionTool(t: UiMessage.Tool, handoffId: String): Boolean =
+    if !t.content.contains("\"selection_required\"") then false
+    else
+      parse(t.content).toOption.exists { json =>
+        val cur = json.hcursor
+        val statusOk = cur.downField("status").as[String].toOption.contains("selection_required")
+        if !statusOk then false
+        else if handoffId.trim.nonEmpty then
+          cur.downField("handoffId").as[String].toOption.contains(handoffId.trim)
+        else !cur.downField("consumed").as[Boolean].getOrElse(false)
+      }
+
+  def confirmSelection(
+    sessionId: String,
+    handoffId: String,
+    targetBotId: String,
+    taskTitle: String,
+    taskDetail: String,
+    contextRefs: List[Json],
+    sessionStore: SessionStorePort,
+    botStore: BotStore = BotStore.default,
+    deliverOverride: Option[HandoffToBotPort.Request => IO[Either[ToolError, String]]] = None
+  ): IO[SelectionOutcome] =
+    val cleanHandoffId = handoffId.trim
+    val cleanSessionId = sessionId.trim
+    val cleanBotId = targetBotId.trim
+    if cleanSessionId.isEmpty || cleanBotId.isEmpty then
+      IO.pure(SelectionOutcome.Failed("sessionId and targetBotId are required."))
+    else
+      val keyOpt = if cleanHandoffId.nonEmpty then Some(selectionKey(cleanSessionId, cleanHandoffId)) else None
+      val lockConflict: Option[SelectionOutcome.AlreadyConsumed] = keyOpt.flatMap { k =>
+        Option(selectionStates.putIfAbsent(k, SelectionState.InFlight)).map {
+          case SelectionState.Consumed(bId, bName, at) =>
+            SelectionOutcome.AlreadyConsumed(cleanHandoffId, Some(bId), Some(bName), Some(at))
+          case SelectionState.InFlight =>
+            SelectionOutcome.AlreadyConsumed(cleanHandoffId, None, None, None)
+        }
+      }
+      lockConflict match
+        case Some(already) => IO.pure(already)
+        case None =>
+          def releaseInFlight(): Unit =
+            keyOpt.foreach(k => selectionStates.remove(k, SelectionState.InFlight))
+
+          val run: IO[SelectionOutcome] =
+            for
+              msgs <- sessionStore.getUiMessages(cleanSessionId, 0, 0).map(_._1).handleError(_ => Nil)
+              matchedJson = msgs.reverseIterator.collectFirst {
+                case t: UiMessage.Tool if isMatchingSelectionTool(t, cleanHandoffId) =>
+                  parse(t.content).toOption
+              }.flatten
+              alreadyPersisted = matchedJson.flatMap { json =>
+                val cur = json.hcursor
+                if cur.downField("consumed").as[Boolean].getOrElse(false) then
+                  val bId = cur.downField("selectedBotId").as[String].toOption
+                  val bName = cur.downField("selectedBotName").as[String].toOption
+                  val at = cur.downField("deliveredAt").as[Long].toOption
+                  keyOpt.foreach { k =>
+                    selectionStates.put(
+                      k,
+                      SelectionState.Consumed(bId.getOrElse(""), bName.getOrElse(""), at.getOrElse(0L))
+                    )
+                  }
+                  Some(SelectionOutcome.AlreadyConsumed(cleanHandoffId, bId, bName, at))
+                else None
+              }
+              outcome <- alreadyPersisted match
+                case Some(already) => IO.pure(already)
+                case None =>
+                  botStore.list.handleError(_ => Nil).flatMap { bots =>
+                    bots.find(b => b.id == cleanBotId || b.sessionId == cleanBotId) match
+                      case None =>
+                        releaseInFlight()
+                        IO.pure(SelectionOutcome.NotFound(s"Target Bot '$cleanBotId' not found."))
+                      case Some(bot) =>
+                        val storedTitle =
+                          matchedJson.flatMap(_.hcursor.downField("taskTitle").as[String].toOption).filter(_.nonEmpty)
+                        val storedDetail =
+                          matchedJson.flatMap(_.hcursor.downField("taskDetail").as[String].toOption).filter(_.nonEmpty)
+                        val storedRefs =
+                          matchedJson.flatMap(_.hcursor.downField("contextRefs").as[List[Json]].toOption)
+                        val rawTitle = storedTitle.getOrElse(taskTitle.trim)
+                        val effTitle = if rawTitle.nonEmpty then rawTitle else "转交任务"
+                        val effDetail = storedDetail.getOrElse(if taskDetail.trim.nonEmpty then taskDetail.trim else effTitle)
+                        val effRefs = storedRefs.getOrElse(contextRefs)
+                        val req = HandoffToBotPort.Request(
+                          sourceSessionId = cleanSessionId,
+                          targetBotId = bot.id,
+                          targetBotName = bot.name,
+                          targetSessionId = bot.sessionId,
+                          taskTitle = effTitle,
+                          taskDetail = effDetail,
+                          contextRefs = effRefs
+                        )
+                        val deliverFn = deliverOverride.getOrElse(HandoffToBotPort.deliver)
+                        deliverFn(req).flatMap {
+                          case Left(err) =>
+                            releaseInFlight()
+                            IO.pure(SelectionOutcome.Failed(err.message))
+                          case Right(_) =>
+                            val now = System.currentTimeMillis()
+                            val receiptObj = Json.obj(
+                              "botId" -> bot.id.asJson,
+                              "botName" -> bot.name.asJson,
+                              "botSessionId" -> bot.sessionId.asJson,
+                              "avatar" -> bot.avatar.asJson,
+                              "avatarUrl" -> bot.avatarUrl.asJson,
+                              "taskTitle" -> effTitle.asJson,
+                              "taskDetail" -> effDetail.asJson,
+                              "contextRefs" -> effRefs.asJson,
+                              "deliveredAt" -> now.asJson
+                            )
+                            keyOpt.foreach { k =>
+                              selectionStates.put(k, SelectionState.Consumed(bot.id, bot.name, now))
+                            }
+                            val markConsumed = sessionStore
+                              .updateToolUiMessage(
+                                cleanSessionId,
+                                t => isMatchingSelectionTool(t, cleanHandoffId),
+                                t =>
+                                  val updatedContent = parse(t.content).toOption
+                                    .map { json =>
+                                      json
+                                        .deepMerge(
+                                          Json.obj(
+                                            "consumed" -> true.asJson,
+                                            "selectedBotId" -> bot.id.asJson,
+                                            "selectedBotName" -> bot.name.asJson,
+                                            "deliveredAt" -> now.asJson
+                                          )
+                                        )
+                                        .spaces2
+                                    }
+                                    .getOrElse(t.content)
+                                  t.copy(content = updatedContent)
+                              )
+                              .handleError(_ => false)
+                            val receiptPayload = Json.obj(
+                              "status" -> "delivered".asJson,
+                              "handoffReceipt" -> receiptObj
+                            )
+                            val appendReceipt = sessionStore
+                              .appendUiMessages(
+                                cleanSessionId,
+                                List(
+                                  UiMessage.Tool(
+                                    label = s"HandoffToBot(${bot.name})",
+                                    summary = s"已转交 ${bot.name}",
+                                    content = ReceiptSentinel + receiptPayload.noSpaces
+                                  )
+                                )
+                              )
+                              .handleError(_ => ())
+                            (markConsumed *> appendReceipt).as(
+                              SelectionOutcome.Delivered(cleanHandoffId, bot.id, bot.name, now, receiptObj)
+                            )
+                        }
+                  }
+            yield outcome
+          run.handleErrorWith { err =>
+            releaseInFlight()
+            IO.pure(SelectionOutcome.Failed(Option(err.getMessage).getOrElse("Handoff selection failed")))
+          }
 end HandoffToBotTool
