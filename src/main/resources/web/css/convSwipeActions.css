@@ -1,7 +1,7 @@
 /* convSwipeActions.css — WeChat-style horizontal swipe actions on #fm-conversations rows
    + desktop delete confirmation glass dialog. */
 
-.fm-conv-row.conv-swipe-item {
+:is(.fm-conv-row, .fm-row).conv-swipe-item {
   position: relative;
   display: block;
   padding: 0;
@@ -11,7 +11,7 @@
   -webkit-user-select: none;
 }
 
-body.mobile-layer .fm-conv-row.conv-swipe-item {
+body.mobile-layer :is(.fm-conv-row, .fm-row).conv-swipe-item {
   padding: 0;
 }
 
@@ -35,12 +35,12 @@ body.mobile-layer .conv-swipe-content {
   padding: var(--ds-space-2) var(--ds-space-inline-x);
 }
 
-.fm-conv-row.conv-swipe-item.is-swiping .conv-swipe-content,
-.fm-conv-row.conv-swipe-item.is-open .conv-swipe-content {
+:is(.fm-conv-row, .fm-row).conv-swipe-item.is-swiping .conv-swipe-content,
+:is(.fm-conv-row, .fm-row).conv-swipe-item.is-open .conv-swipe-content {
   background: var(--color-bg);
 }
 
-.fm-conv-row.conv-swipe-item.is-animating .conv-swipe-content {
+:is(.fm-conv-row, .fm-row).conv-swipe-item.is-animating .conv-swipe-content {
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -58,8 +58,8 @@ body.mobile-layer .conv-swipe-content {
   overflow: hidden;
 }
 
-.fm-conv-row.conv-swipe-item.is-swiping .conv-swipe-actions,
-.fm-conv-row.conv-swipe-item.is-open .conv-swipe-actions {
+:is(.fm-conv-row, .fm-row).conv-swipe-item.is-swiping .conv-swipe-actions,
+:is(.fm-conv-row, .fm-row).conv-swipe-item.is-open .conv-swipe-actions {
   visibility: visible;
   pointer-events: auto;
 }

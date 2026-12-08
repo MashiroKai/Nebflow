@@ -995,6 +995,30 @@ function getBotAndTempSessions() {
     window.addEventListener(EVENTS.BOT_CACHE_UPDATED, () => {
       if (typeof renderList === 'function') renderList();
     });
+    window.addEventListener(EVENTS.BOT_DELETED, () => {
+      if (typeof renderList === 'function') renderList();
+    });
+    window.addEventListener(EVENTS.FM_FRIEND_REMOVED, (e) => {
+      const uid = e?.detail?.userId;
+      if (!uid) return;
+      friendsCache = friendsCache.filter((f) => String(f.userId) !== String(uid));
+      conversations = conversations.filter((c) => !(c && c.friend && String(c.friend.userId) === String(uid)));
+      syncFmViews(conversations);
+      if (typeof renderList === 'function') renderList();
+      if (modalEls && modalEls.conv && modalEls.conv.friend && String(modalEls.conv.friend.userId) === String(uid)) {
+        closeChat({ focusRow: false });
+      }
+    });
+    window.addEventListener(EVENTS.FM_GROUP_LEFT, (e) => {
+      const gid = e?.detail?.groupId;
+      if (!gid) return;
+      conversations = conversations.filter((c) => !(c && c.kind === 'group' && String(c.conversationId) === String(gid)));
+      syncFmViews(conversations);
+      if (typeof renderList === 'function') renderList();
+      if (modalEls && modalEls.conv && modalEls.conv.kind === 'group' && String(modalEls.conv.conversationId) === String(gid)) {
+        closeChat({ focusRow: false });
+      }
+    });
   }
   if (getCachedBots().length === 0) {
     void ensureBotsLoaded().catch((err) => {
@@ -2022,35 +2046,20 @@ function renderChatModal(conv) {
     // 群名首字母，名册腿到达后再整体换成六宫格 ⇒ 每次进群一次「字母 → 头像」闪。
     // 带上缓存后，第二次及以后进同一群首帧即命中名册（与随后的名册腿签名相同 ⇒
     // `paintGroupAvatarInto` 的签名闸直接短路，全程零 DOM 操作）。
-    if (isGroupHead) paintGroupAvatarInto(headAvatarSlot, conv, groupMemberAvatars.get(String(conv.conversationId)));
-    else if (isDeviceHead) headAvatarSlot.appendChild(deviceAvatarEl(conv.device, 40));
-    else headAvatarSlot.appendChild(avatarEl(conv.friend, 40));
-    if (conv.friend && !isGroupHead) {
-      const openProfile = () => {
-        void import('./profileFace.js').then((m) => m.openFriendProfile(conv.friend)).catch(() => {});
-      };
-      headAvatarSlot.classList.add('fm-modal-avatar--clickable');
-      headAvatarSlot.setAttribute('role', 'button');
-      headAvatarSlot.setAttribute('tabindex', '0');
-      headAvatarSlot.setAttribute('aria-label', t('profile.open'));
-      headAvatarSlot.title = t('profile.open');
-      headAvatarSlot.addEventListener('click', openProfile);
-      headAvatarSlot.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProfile(); }
-      });
-    } else if (isGroupHead) {
-      const openGroup = () => {
+    if (isGroupHead) {
+      paintGroupAvatarInto(headAvatarSlot, conv, groupMemberAvatars.get(String(conv.conversationId)));
+      bindClickableAvatar(headAvatarSlot, `${convTitleLabel(conv)} ${t('profile.open')}`, () => {
         void import('./profileFace.js').then((m) => m.openGroupProfile(conv)).catch(() => {});
-      };
-      headAvatarSlot.classList.add('fm-modal-avatar--clickable');
-      headAvatarSlot.setAttribute('role', 'button');
-      headAvatarSlot.setAttribute('tabindex', '0');
-      headAvatarSlot.setAttribute('aria-label', t('profile.open'));
-      headAvatarSlot.title = t('profile.open');
-      headAvatarSlot.addEventListener('click', openGroup);
-      headAvatarSlot.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openGroup(); }
       });
+    } else if (isDeviceHead) {
+      headAvatarSlot.appendChild(deviceAvatarEl(conv.device, 40));
+    } else {
+      headAvatarSlot.appendChild(avatarEl(conv.friend, 40));
+      if (conv.friend) {
+        bindClickableAvatar(headAvatarSlot, `${convTitleLabel(conv)} ${t('profile.open')}`, () => {
+          void import('./profileFace.js').then((m) => m.openFriendProfile(conv.friend)).catch(() => {});
+        });
+      }
     }
     header.appendChild(headAvatarSlot);
   }
@@ -4262,6 +4271,64 @@ function resolveOut(m, conv) {
 }
 
 // ── Bubbles ──────────────────────────────────────────────
+function bindClickableAvatar(target, label, onOpen) {
+  if (!target || typeof onOpen !== 'function') return;
+  target.classList.add('chat-avatar-clickable');
+  target.setAttribute('role', 'button');
+  target.tabIndex = 0;
+  if (label) {
+    target.title = label;
+    target.setAttribute('aria-label', label);
+  }
+  const trigger = (e) => {
+    e.stopPropagation();
+    onOpen();
+  };
+  target.addEventListener('click', trigger);
+  target.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      trigger(e);
+    }
+  });
+}
+
+function buildInboundMessageAvatar(m, conv) {
+  if (!conv || conv.kind === 'device') return null;
+  if (conv.kind === 'group') {
+    const sid = m && m.senderId ? String(m.senderId) : '';
+    if (!sid) return null;
+    const avWrap = el('span', 'fm-msg-avatar');
+    const bots = getCachedBots();
+    const bot = bots.find((b) => b && (String(b.id) === sid || `bot:${b.id}` === sid));
+    if (bot) {
+      avWrap.appendChild(renderBotAvatarNode(bot, 28));
+      bindClickableAvatar(avWrap, `${bot.name || 'Bot'} ${t('contacts.botProfileCard')}`, () => openBotProfileModal(bot));
+      return avWrap;
+    }
+    const friend = friendsCache.find((f) => f && String(f.userId) === sid);
+    const members = groupMemberAvatars.get(String(conv.conversationId)) || [];
+    const member = members.find((u) => u && String(u.userId) === sid);
+    const target = friend || member || { userId: sid, name: groupSenderNameOf(conv, sid) };
+    avWrap.appendChild(avatarEl(target, 28));
+    if (friend) {
+      bindClickableAvatar(avWrap, `${personLabel(friend)} ${t('profile.open')}`, () => {
+        void import('./profileFace.js').then((pm) => pm.openFriendProfile(friend)).catch(() => {});
+      });
+    }
+    return avWrap;
+  }
+  if (conv.friend) {
+    const avWrap = el('span', 'fm-msg-avatar');
+    avWrap.appendChild(avatarEl(conv.friend, 28));
+    bindClickableAvatar(avWrap, `${personLabel(conv.friend)} ${t('profile.open')}`, () => {
+      void import('./profileFace.js').then((pm) => pm.openFriendProfile(conv.friend)).catch(() => {});
+    });
+    return avWrap;
+  }
+  return null;
+}
+
 /** 会话窗气泡行构造器。`export` 面 = 真渲染验收锚点
  *  （tests/bubble-side-color.spec.mjs 用它把夹具消息过一遍**真渲染器**再读
  *  computed backgroundColor —— 不手抄 DOM、不靠肉眼）。运行期唯一调用方是本模块
@@ -4295,6 +4362,13 @@ export function bubbleEl(m, conv) {
   // `fm-msg-bubble` 不再本文件直写）；内芯（角色/归属方类）仍由 bubbleClass() 单点。
   const bubble = messageBubbleNode(fmBubbleRowClass(bubbleClass(out ? 'user' : 'peer', side)));
   bubble.dataset.bubbleSide = side;
+  if (!out) {
+    const msgAv = buildInboundMessageAvatar(m, conv);
+    if (msgAv) {
+      wrap.classList.add('fm-msg-has-avatar');
+      wrap.appendChild(msgAv);
+    }
+  }
   // 群气泡发送者名：仅群窗、仅入站（他人）消息挂名（本机消息右侧不挂，微信式）。
   // 成员名册未到时留空槽（data-sender-id），hydrateGroupSenderNames 到达后回填。
   if (conv.kind === 'group' && !out && m.senderId) {

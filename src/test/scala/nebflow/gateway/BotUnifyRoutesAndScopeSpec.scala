@@ -323,3 +323,29 @@ class BotUnifyRoutesAndScopeSpec extends CatsEffectSuite:
     assert(tail.head.content.left.exists(!_.contains("plug-drop")))
     nebflow.core.plugin.SessionPluginMounts.closeSession(sid)
   }
+
+  test("DELETE /api/bots/:id deletes custom bot, cleans botDir, and rejects default bot with 403") {
+    val botStore = BotStore.default
+    val defaultBot = botStore.create(name = "Spider", isDefault = true).unsafeRunSync().toOption.get
+    val customBot = botStore.create(name = "TempHelper").unsafeRunSync().toOption.get
+    botStore.writeBotAvatar(customBot.id, Array[Byte](1, 2, 3)).unsafeRunSync()
+    assert(os.exists(botStore.botDir(customBot.id)))
+
+    val delDefault = routes
+      .run(authed(Request[IO](Method.DELETE, Uri.unsafeFromString(s"/api/bots/${defaultBot.id}"))))
+      .unsafeRunSync()
+    assertEquals(delDefault.status, Status.Forbidden)
+    assert(botStore.get(defaultBot.id).unsafeRunSync().isDefined)
+
+    val delMissing = routes
+      .run(authed(Request[IO](Method.DELETE, Uri.unsafeFromString("/api/bots/nonexistent-bot"))))
+      .unsafeRunSync()
+    assertEquals(delMissing.status, Status.NotFound)
+
+    val delCustom = routes
+      .run(authed(Request[IO](Method.DELETE, Uri.unsafeFromString(s"/api/bots/${customBot.id}"))))
+      .unsafeRunSync()
+    assertEquals(delCustom.status, Status.Ok)
+    assertEquals(botStore.get(customBot.id).unsafeRunSync(), None)
+    assert(!os.exists(botStore.botDir(customBot.id)))
+  }

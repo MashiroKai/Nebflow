@@ -25,6 +25,9 @@ export const EVENTS = Object.freeze({
   // flowMap 社交面：分组/好友缓存变更后重绘两条腿
   FM_GROUPS_CHANGED: 'fm-groups-changed',
   FM_FRIENDS_CHANGED: 'fm-friends-changed',
+  FM_FRIEND_REMOVED: 'fm-friend-removed',
+  FM_GROUP_LEFT: 'fm-group-left',
+  BOT_DELETED: 'bot-deleted',
   // 会话面：某会话需要/撤销「求关注」标记
   SESSION_ATTENTION: 'session-attention',
   SESSION_CHANGE: 'nebflow-session-change',

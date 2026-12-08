@@ -287,15 +287,22 @@ final class BotStore(storeFile: => os.Path):
     } *> update(botId, avatarUrl = Some(None))
 
   def delete(id: String): IO[Boolean] =
+    deleteChecked(id).map(_.isRight)
+
+  def deleteChecked(id: String): IO[Either[String, BotRecord]] =
     IO.blocking {
       ioLock.lock()
       try
         val existing = readAllSync()
-        val remaining = existing.filterNot(_.id == id)
-        if remaining.size == existing.size then false
-        else
-          writeAllSync(remaining)
-          true
+        existing.find(_.id == id) match
+          case None => Left("not_found")
+          case Some(bot) if bot.isDefault => Left("default_protected")
+          case Some(bot) =>
+            val remaining = existing.filterNot(_.id == id)
+            writeAllSync(remaining)
+            val dir = botDir(id)
+            if os.exists(dir) then os.remove.all(dir)
+            Right(bot)
       finally ioLock.unlock()
     }
 

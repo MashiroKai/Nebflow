@@ -20,6 +20,7 @@ import { openChatWithFriend, fmtTime, isFriendTrusted, setFriendTrusted, deviceP
 // 唯一属主；本面板只挂入口（fail-closed，主卡 G-2）与入站群邀请区。
 import { openCreateGroupDialog, refreshGroups, groupsAvailable, groupErrToast } from './friendGroups.js';
 import { showPopupMenu } from './contextMenu.js';
+import { enhanceConvRowSwipe } from './components/convSwipeActions.js';
 // 件一（2026-11-02）「好友/群 Profile 双描述」：Profile 面唯一属主 + 检索谓词叶子。
 // 谓词单开在 `descSearch.js`（零依赖叶子）—— 三个过滤面共用一份，禁各写一套 includes。
 import { openFriendProfile } from './profileFace.js';
@@ -384,19 +385,52 @@ function buildBotsEntry(count = botsCache.length, q = '') {
   return entry;
 }
 
+function confirmDeleteBot(bot) {
+  if (!bot || bot.isDefault) return;
+  const name = bot.name || 'Bot';
+  const run = async () => {
+    try {
+      await deleteBot(bot.id);
+      botsCache = botsCache.filter((b) => b.id !== bot.id);
+      setCachedBots(botsCache);
+      render();
+      emit(window, EVENTS.BOT_CACHE_UPDATED);
+      emit(window, EVENTS.BOT_DELETED, { botId: bot.id, sessionId: bot.sessionId || '' });
+    } catch (err) {
+      console.warn('[contacts] deleteBot failed:', err);
+    }
+  };
+  if (typeof window.__showConfirm === 'function') {
+    window.__showConfirm(t('contacts.botDeleteTitle'), t('contacts.botDeleteConfirm', { name }), run, { tone: 'danger' });
+  } else {
+    void run();
+  }
+}
+
 function botContactRow(bot) {
   const row = el('div', 'fm-row fm-friend-row fm-bot-row');
   row.dataset.botId = bot.id;
+  if (bot.isDefault) row.dataset.defaultBot = '1';
   row.setAttribute('role', 'option');
   row.setAttribute('tabindex', '0');
   row.setAttribute('aria-selected', 'false');
 
   const avatarWrap = el('div', 'fm-avatar fm-avatar-36 bot-avatar-wrap bot-avatar-clickable');
   avatarWrap.title = t('contacts.botProfileCard');
+  avatarWrap.setAttribute('role', 'button');
+  avatarWrap.setAttribute('tabindex', '0');
+  avatarWrap.setAttribute('aria-label', `${bot.name || 'Bot'} ${t('contacts.botProfileCard')}`);
   avatarWrap.appendChild(renderBotAvatarNode(bot, 36));
-  avatarWrap.addEventListener('click', (e) => {
+  const openProfile = (e) => {
     e.stopPropagation();
     openBotProfileModal(bot);
+  };
+  avatarWrap.addEventListener('click', openProfile);
+  avatarWrap.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openProfile(e);
+    }
   });
   row.appendChild(avatarWrap);
 
@@ -434,25 +468,27 @@ function botContactRow(bot) {
   });
   row.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    showPopupMenu(e.clientX, e.clientY, [
-      { label: profileLabel, onClick: () => openBotProfileModal(bot) },
-      {
+    const items = [{ label: profileLabel, onClick: () => openBotProfileModal(bot) }];
+    if (!bot.isDefault) {
+      items.push({
         label: t('contacts.botRemove'),
         danger: true,
-        onClick: async () => {
-          try {
-            await deleteBot(bot.id);
-            botsCache = botsCache.filter((b) => b.id !== bot.id);
-            setCachedBots(botsCache);
-            render();
-            emit(window, EVENTS.BOT_CACHE_UPDATED);
-          } catch (err) {
-            console.warn('[contacts] deleteBot failed:', err);
-          }
-        },
-      },
-    ]);
+        onClick: () => confirmDeleteBot(bot),
+      });
+    }
+    showPopupMenu(e.clientX, e.clientY, items);
   });
+  if (!bot.isDefault) {
+    enhanceConvRowSwipe(row, {
+      mode: 'contact',
+      deleteKind: 'bot',
+      deleteLabel: t('contacts.botDeleteSwipe'),
+      title: bot.name || 'Bot',
+      confirmViaModal: true,
+      bindContextMenu: false,
+      onDelete: () => confirmDeleteBot(bot),
+    });
+  }
   return row;
 }
 
@@ -749,9 +785,19 @@ function friendRow(f) {
   const friendAv = avatarEl(f, 36);
   friendAv.title = t('profile.open');
   friendAv.style.cursor = 'pointer';
-  friendAv.addEventListener('click', (e) => {
+  friendAv.setAttribute('role', 'button');
+  friendAv.setAttribute('tabindex', '0');
+  friendAv.setAttribute('aria-label', `${f.remark || f.name || f.neblinkId || ''} ${t('profile.open')}`);
+  const openFProfile = (e) => {
     e.stopPropagation();
     void openFriendProfile(f);
+  };
+  friendAv.addEventListener('click', openFProfile);
+  friendAv.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openFProfile(e);
+    }
   });
   row.appendChild(friendAv);
   const meta = el('div', 'fm-row-meta');
@@ -800,6 +846,15 @@ function friendRow(f) {
         : { label: t('contacts.menuBlock'), danger: true, onClick: () => confirmBlockFriend(f) },
     );
     showPopupMenu(e.clientX, e.clientY, items);
+  });
+  enhanceConvRowSwipe(row, {
+    mode: 'contact',
+    deleteKind: 'friend',
+    deleteLabel: t('contacts.menuDelete'),
+    title: f.remark || f.name || f.neblinkId || '',
+    confirmViaModal: true,
+    bindContextMenu: false,
+    onDelete: () => confirmDeleteFriend(f),
   });
   return row;
 }
@@ -883,6 +938,7 @@ function confirmDeleteFriend(f) {
       setFriendTrusted(f.userId, false); // 删除好友连同本地信任标记一起清
       render();
       emit(window, EVENTS.FM_FRIENDS_CHANGED);
+      emit(window, EVENTS.FM_FRIEND_REMOVED, { userId: f.userId });
     } catch (err) { friendErrToast(err); }
   };
   if (typeof window.__showConfirm === 'function') {
@@ -1530,6 +1586,21 @@ export function initContacts() {
   });
   window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => { void refreshBots({ force: true }); render(); });
   window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => { botsCache = []; setCachedBots([]); render(); });
+  window.addEventListener(EVENTS.BOT_DELETED, (e) => {
+    const botId = e?.detail?.botId;
+    if (!botId) return;
+    botsCache = botsCache.filter((b) => b.id !== botId);
+    setCachedBots(botsCache);
+    render();
+  });
+  window.addEventListener(EVENTS.FM_FRIEND_REMOVED, (e) => {
+    const uid = e?.detail?.userId;
+    if (!uid) return;
+    friends = friends.filter((x) => String(x.userId) !== String(uid));
+    saveBlockedCache(loadBlockedCache().filter((b) => String(b.userId) !== String(uid)));
+    setFriendTrusted(uid, false);
+    render();
+  });
 
   botsCache = seedBotsFromCache();
   render();

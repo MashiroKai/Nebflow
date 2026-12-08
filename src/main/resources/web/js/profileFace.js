@@ -44,6 +44,7 @@ import { bindImeGuard, isImeComposing } from './imeGuard.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
 import { canUseChatSearch } from './deviceTier.js';
+import { EVENTS, emit } from './events.js';
 // 🔴 搜索面板（`js/chatSearch.js`）**不静态引**：它是全仓最重的一张面（chat / card
 // registry / 媒体索引…），且本仓静态环闸要求 Profile 面不得新增静态边 ⇒ 点击时
 // 动态 import（与 `mobile/navController.js` 开搜索页、`messages.js` 开本面同一条纪律）。
@@ -555,6 +556,35 @@ export async function openFriendProfile(friend) {
 
   body.appendChild(el('p', 'pf-note', t('profile.friendNote')));
 
+  const dangerSection = el('div', 'pf-danger-section');
+  const deleteFriendBtn = el('button', 'pf-danger-btn', t('profile.deleteFriend'));
+  deleteFriendBtn.type = 'button';
+  deleteFriendBtn.dataset.pfAction = 'delete-friend';
+  deleteFriendBtn.addEventListener('click', () => {
+    const uid = String(current?.id || fresh.userId || '');
+    if (!uid) return;
+    const name = fresh.name || fresh.neblinkId || '';
+    const run = async () => {
+      deleteFriendBtn.disabled = true;
+      try {
+        await api.removeFriend(uid);
+        closeProfile();
+        emit(window, EVENTS.FM_FRIENDS_CHANGED);
+        emit(window, EVENTS.FM_FRIEND_REMOVED, { userId: uid });
+      } catch (e) {
+        deleteFriendBtn.disabled = false;
+        console.warn('[profileFace] removeFriend failed:', e);
+      }
+    };
+    if (typeof window.__showConfirm === 'function') {
+      window.__showConfirm(t('contacts.deleteTitle'), t('contacts.deleteConfirm', { name }), run, { tone: 'danger' });
+    } else {
+      void run();
+    }
+  });
+  dangerSection.appendChild(deleteFriendBtn);
+  body.appendChild(dangerSection);
+
   return afterMount(ov);
 }
 
@@ -596,6 +626,32 @@ export async function openGroupProfile(conv) {
     onSave: (v) => api.setGroupDescription(groupId, v),
   }));
   body.appendChild(el('p', 'pf-note', t('profile.groupNote')));
+
+  const dangerSection = el('div', 'pf-danger-section');
+  const leaveGroupBtn = el('button', 'pf-danger-btn', t('profile.leaveGroup'));
+  leaveGroupBtn.type = 'button';
+  leaveGroupBtn.dataset.pfAction = 'leave-group';
+  leaveGroupBtn.addEventListener('click', () => {
+    const run = async () => {
+      leaveGroupBtn.disabled = true;
+      try {
+        await api.leaveGroup(groupId);
+        closeProfile();
+        emit(window, EVENTS.FM_GROUPS_CHANGED);
+        emit(window, EVENTS.FM_GROUP_LEFT, { groupId });
+      } catch (e) {
+        leaveGroupBtn.disabled = false;
+        console.warn('[profileFace] leaveGroup failed:', e);
+      }
+    };
+    if (typeof window.__showConfirm === 'function') {
+      window.__showConfirm(t('messages.groupLeave'), t('messages.confirmLeave'), run, { tone: 'danger' });
+    } else {
+      void run();
+    }
+  });
+  dangerSection.appendChild(leaveGroupBtn);
+  body.appendChild(dangerSection);
 
   return afterMount(ov);
 }

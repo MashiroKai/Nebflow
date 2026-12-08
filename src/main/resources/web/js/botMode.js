@@ -23,6 +23,7 @@ import { createStandSelect } from './components/standSelect.js';
 import { syncSelectFace } from './dropdown.js';
 import { convItemKey, unhideConv } from './components/convSwipeActions.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
+import { t } from './i18n.js';
 
 let botReturnBound = false;
 let botFabConfigBound = false;
@@ -1461,6 +1462,53 @@ export function openBotProfileModal(bot) {
     },
   };
 
+  if (!currentBot.isDefault) {
+    const dangerWrap = document.createElement('div');
+    dangerWrap.className = 'pf-danger-section bot-profile-danger-section';
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'pf-danger-btn bot-profile-delete-btn';
+    deleteBtn.dataset.botProfileAction = 'delete';
+    deleteBtn.textContent = t('profile.deleteBot');
+    deleteBtn.addEventListener('click', () => {
+      const targetBot = currentBot;
+      if (!targetBot || targetBot.isDefault) return;
+      const runDelete = async () => {
+        deleteBtn.disabled = true;
+        errEl.textContent = '';
+        try {
+          await deleteBot(targetBot.id);
+          setCachedBots(getCachedBots().filter((b) => b.id !== targetBot.id));
+          if (Array.isArray(state.sessions) && targetBot.sessionId) {
+            state.sessions = state.sessions.filter((s) => s.id !== targetBot.sessionId);
+          }
+          close();
+          emit(window, EVENTS.BOT_CACHE_UPDATED);
+          emit(window, EVENTS.BOT_DELETED, { botId: targetBot.id, sessionId: targetBot.sessionId || '' });
+          if (state.activeSessionId && state.activeSessionId === targetBot.sessionId) {
+            returnToMainSession();
+            uiBridge.popMobilePage?.();
+          }
+        } catch (e) {
+          deleteBtn.disabled = false;
+          errEl.textContent = e?.message || '删除失败，请重试';
+        }
+      };
+      if (typeof window.__showConfirm === 'function') {
+        window.__showConfirm(
+          t('contacts.botDeleteTitle'),
+          t('contacts.botDeleteConfirm', { name: targetBot.name || 'Bot' }),
+          runDelete,
+          { tone: 'danger' }
+        );
+      } else {
+        void runDelete();
+      }
+    });
+    dangerWrap.appendChild(deleteBtn);
+    modal.appendChild(dangerWrap);
+  }
+
   if (isMobile) {
     const subpage = document.createElement('section');
     subpage.className = 'mobile-subpage bot-mobile-subpage';
@@ -1760,27 +1808,48 @@ export function syncMainSessionChrome() {
   const agentAvatarBtn = document.getElementById('agent-avatar-btn');
   if (avatarEl) {
     avatarEl.replaceChildren();
-    if (isBotSession) {
+    if (isBotSession && botMatch) {
       avatarEl.appendChild(renderBotAvatarNode(botMatch, 40));
       avatarEl.hidden = false;
       avatarEl.title = 'Bot 资料与 Soul';
+      avatarEl.classList.add('bot-avatar-clickable', 'chat-avatar-clickable');
+      avatarEl.setAttribute('role', 'button');
+      avatarEl.tabIndex = 0;
+      avatarEl.setAttribute('aria-label', `${botMatch?.name || 'Bot'} 资料`);
       avatarEl.style.cursor = 'pointer';
       avatarEl.removeAttribute('aria-disabled');
-      avatarEl.onclick = () => { if (botMatch) openBotProfileModal(botMatch); };
+      const openProfile = () => { if (botMatch) openBotProfileModal(botMatch); };
+      avatarEl.onclick = openProfile;
+      avatarEl.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openProfile();
+        }
+      };
       if (agentAvatarBtn) agentAvatarBtn.style.display = 'none';
     } else if (isSpecial && kind === 'temp') {
       avatarEl.appendChild(renderTempSessionIcon(20));
       avatarEl.hidden = false;
       avatarEl.title = '临时会话（不保留长期编排上下文）';
+      avatarEl.classList.remove('bot-avatar-clickable', 'chat-avatar-clickable');
+      avatarEl.removeAttribute('role');
+      avatarEl.removeAttribute('tabindex');
+      avatarEl.removeAttribute('aria-label');
       avatarEl.style.cursor = 'default';
       avatarEl.setAttribute('aria-disabled', 'true');
       avatarEl.onclick = null;
+      avatarEl.onkeydown = null;
       if (agentAvatarBtn) agentAvatarBtn.style.display = 'none';
     } else {
       avatarEl.hidden = true;
+      avatarEl.classList.remove('bot-avatar-clickable', 'chat-avatar-clickable');
+      avatarEl.removeAttribute('role');
+      avatarEl.removeAttribute('tabindex');
+      avatarEl.removeAttribute('aria-label');
       avatarEl.style.cursor = '';
       avatarEl.removeAttribute('aria-disabled');
       avatarEl.onclick = null;
+      avatarEl.onkeydown = null;
       if (agentAvatarBtn) agentAvatarBtn.style.display = '';
     }
   }
@@ -1806,6 +1875,13 @@ export function syncMainSessionChrome() {
     window.dispatchEvent(new CustomEvent('nf:session-switched', { detail: { sessionId: nextSid } }));
   }
 }
+
+uiBridge.getBotForSession = (sid) => {
+  if (!sid) return null;
+  return getCachedBots().find((b) => b && b.sessionId === sid) || null;
+};
+uiBridge.renderBotAvatarNode = renderBotAvatarNode;
+uiBridge.openBotProfileModal = openBotProfileModal;
 
 export function returnToMainSession() {
   const sessions = Array.isArray(state.sessions) ? state.sessions : [];

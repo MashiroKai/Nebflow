@@ -828,7 +828,8 @@ class NeblinkClient(
     withSessionRaw("POST", s"/api/friends/requests/$requestId/decline", "")
 
   def removeFriend(friendUserId: String): IO[Either[String, String]] =
-    withSessionRaw("DELETE", s"/api/friends/$friendUserId", "")
+    val encoded = java.net.URLEncoder.encode(friendUserId, "UTF-8").replace("+", "%20")
+    withSessionRaw("DELETE", s"/api/friends/$encoded", "")
 
   /** 拉黑好友（#290 §1.2 WeChat 式黑名单；上游 upsert 到 blocked）。 */
   def blockFriend(friendUserId: String): IO[Either[String, String]] =

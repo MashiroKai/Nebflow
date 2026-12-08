@@ -2017,6 +2017,100 @@ body:not(.mobile-layer) #profile-face-overlay {
   color: var(--color-text-muted);
 }
 
+.pf-danger-section {
+  padding: 6px var(--ds-panel-pad-x) calc(14px + env(safe-area-inset-bottom, 0px));
+}
+
+.pf-danger-btn {
+  width: 100%;
+  min-height: 40px;
+  padding: 9px 16px;
+  border-radius: var(--ds-radius-pill, 999px);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 28%, transparent);
+  background: color-mix(in srgb, var(--color-danger) 10%, transparent);
+  color: var(--color-danger);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease, transform 0.1s ease, opacity 0.14s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pf-danger-btn:hover {
+  background: color-mix(in srgb, var(--color-danger) 16%, transparent);
+}
+
+.pf-danger-btn:active {
+  transform: scale(0.985);
+}
+
+.pf-danger-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.chat-avatar-clickable {
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chat-avatar-clickable:active {
+  transform: scale(0.94);
+  opacity: 0.85;
+}
+
+.chat-avatar-clickable:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.fm-msg.in.fm-msg-has-avatar {
+  position: relative;
+  padding-left: 36px;
+}
+
+.fm-msg-avatar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.row.ai.bot-msg-has-avatar {
+  position: relative;
+  padding-left: 36px;
+}
+
+.chat-msg-avatar {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 /* ── ① 引用块（气泡内，被引消息摘要 + 可辨识样式）──────────────────────────
    🔴 **D1（作者 2026-09-19 04:22 照案）= 下沉面**：材质由「浮起卡面（`--color-surface`
    + `--msg-meta-card-shadow`）」改为**比气泡底再退一档的填充 + 零阴影**（light
