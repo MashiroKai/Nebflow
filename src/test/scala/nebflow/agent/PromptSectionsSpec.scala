@@ -1006,4 +1006,62 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(!subagentBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
     }
 
+  test(
+    "temp session receives project-responsible Bot priority rule and # Mounted Projects with path, device, and responsible Bot"
+  ):
+    withIsolatedDataRoot {
+      val mounted = MountedProjectList.renderLinesWithLocation(
+        List(
+          MountedProjectList.MountedProjectEntry(
+            name = "PsCubeProj",
+            workspace = "D:\\proj\\pscube",
+            deviceDisplay = "DESKTOP-SPE3UDA",
+            platform = Some("windows"),
+            description = Some("立方体项目"),
+            responsibleBots = List(("bot-pscube", "PsCube"))
+          ),
+          MountedProjectList.MountedProjectEntry(
+            name = "SharedProj",
+            workspace = "/srv/shared",
+            deviceDisplay = "MacBook",
+            platform = Some("macos"),
+            description = None,
+            responsibleBots = List(("bot-a", "BotA"), ("bot-b", "BotB"))
+          ),
+          MountedProjectList.MountedProjectEntry(
+            name = "StandCore",
+            workspace = "D:\\stand\\stand",
+            deviceDisplay = "DESKTOP-SPE3UDA",
+            platform = Some("windows"),
+            description = None,
+            responsibleBots = Nil,
+            defaultBot = Some(("bot-default", "Stand"))
+          )
+        )
+      )
+      val blocks = buildConditionalBlocks(PromptContext(isTempSession = true, mountedProjectsText = mounted))
+      assert(blocks.contains("Project-Responsible Bot Priority"), blocks)
+      assert(blocks.contains("HandoffToBot"), blocks)
+      assert(blocks.contains("explicitly asks you to execute it directly in this session"), blocks)
+      assert(blocks.contains("# Mounted Projects"), blocks)
+      assert(
+        blocks.contains(
+          "- PsCubeProj (DESKTOP-SPE3UDA · windows): D:\\proj\\pscube — 立方体项目 [负责 Bot: PsCube (id: bot-pscube)]"
+        ),
+        blocks
+      )
+      assert(
+        blocks.contains(
+          "- SharedProj (MacBook · macos): /srv/shared [负责 Bot: BotA (id: bot-a)、BotB (id: bot-b)]"
+        ),
+        blocks
+      )
+      assert(
+        blocks.contains(
+          "- StandCore (DESKTOP-SPE3UDA · windows): D:\\stand\\stand [负责 Bot: 无专属 Bot，默认主控 Stand (id: bot-default)]"
+        ),
+        blocks
+      )
+    }
+
 end PromptSectionsSpec

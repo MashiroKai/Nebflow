@@ -363,10 +363,12 @@ object PromptSections:
       |
       |This is a lightweight temporary session (`sessionKind = "temp"`). It has no long-term project orchestration, task-board, or cross-session memory capabilities.
       |
-      |- Handle direct questions, quick lookups, local file reads/edits, and standalone tasks directly using the tools available in this session.
-      |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.
-      |- When you recognize a task that requires ongoing follow-up, multi-step project execution, or belongs to a specific project/domain, **proactively ask the user first**: 「需要我帮你转发给哪个 Bot 吗？」 (or offer to hand it off to an appropriate Bot).
-      |- Only call `HandoffToBot` after the user confirms the handoff.""".stripMargin
+      |- **Project-Responsible Bot Priority**: When you receive a task, first check whether the target project has a responsible Bot (check `# Mounted Projects` and any `#<project>` / `@<project>` context).
+      |  - If the target project has a responsible Bot, **prioritize forwarding the task to that responsible Bot** via `HandoffToBot` (supplying `targetBotId` / `targetBotName`, `taskTitle`, `taskDetail`, and `contextRefs` as needed) instead of executing it directly here.
+      |  - If multiple Bots are responsible for the project and the user did not specify which one, ask the user to choose via `AskUserQuestion` (or let `HandoffToBot` return candidate Bots) before handing off.
+      |  - **Exception (Direct Execution)**: Only execute the task directly in this temporary session when the **user explicitly asks you to execute it directly in this session**, or when the task is a general/standalone question not tied to a project with a responsible Bot.
+      |- Handle direct questions, quick lookups, and user-approved direct tasks using the tools available in this session.
+      |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin
 
   // ============================================================
   // Dynamic section registry
@@ -595,7 +597,7 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
     // SystemReminders.projectsReminder 增量通报（不改 systemStable 缓存）。
     PromptSection.dynamic(
       630,
-      condition = ctx => ctx.isRootAgent && ctx.mountedProjectsText.nonEmpty,
+      condition = ctx => (ctx.isRootAgent || ctx.isTempSession) && ctx.mountedProjectsText.nonEmpty,
       renderer = ctx => s"# Mounted Projects\n\n${ctx.mountedProjectsText}"
     ),
     // --- 可用执行器段 ────────────────────────────────────────────────────
@@ -1138,7 +1140,9 @@ object MountedProjectList:
     workspace: String,
     deviceDisplay: String,
     platform: Option[String],
-    description: Option[String]
+    description: Option[String],
+    responsibleBots: List[(String, String)] = Nil,
+    defaultBot: Option[(String, String)] = None
   )
 
   /**
@@ -1156,7 +1160,9 @@ object MountedProjectList:
     deviceNameOf: String => Option[String],
     deviceInfo: Map[String, (String, String)],
     selfDeviceId: Option[String],
-    description: Option[String]
+    description: Option[String],
+    responsibleBots: List[(String, String)] = Nil,
+    defaultBot: Option[(String, String)] = None
   ): MountedProjectEntry =
     def platformOf(dev: String): Option[String] =
       val byId = deviceInfo.get(dev).map(_._2)
@@ -1173,12 +1179,32 @@ object MountedProjectList:
           .flatMap(platformOf)
           .orElse(Option(PromptSections.hostPlatformName).filter(_.nonEmpty))
       else platformOf(rawDevice)
-    MountedProjectEntry(name, workspace, display, platform, description)
+    MountedProjectEntry(name, workspace, display, platform, description, responsibleBots, defaultBot)
+
+  def formatBotAttribution(
+    responsibleBots: List[(String, String)],
+    defaultBot: Option[(String, String)]
+  ): Option[String] =
+    val cleanResponsible = responsibleBots.collect {
+      case (id, name) if id.trim.nonEmpty || name.trim.nonEmpty =>
+        val bid = id.trim
+        val bname = if name.trim.nonEmpty then name.trim else bid
+        if bid.nonEmpty then s"$bname (id: $bid)" else bname
+    }
+    if cleanResponsible.nonEmpty then Some(s"负责 Bot: ${cleanResponsible.mkString("、")}")
+    else
+      defaultBot.collect {
+        case (id, name) if id.trim.nonEmpty || name.trim.nonEmpty =>
+          val bid = id.trim
+          val bname = if name.trim.nonEmpty then name.trim else bid
+          val defLabel = if bid.nonEmpty then s"$bname (id: $bid)" else bname
+          s"负责 Bot: 无专属 Bot，默认主控 $defLabel"
+      }
 
   /**
-   * 位置感知形态（#4017 4b）：每行携带设备名、平台与工作区绝对路径。
-   * 行形：`- <name> (<device> · <platform>): <workspace> — <description>`
-   * （缺平台或描述时对应片段省略；空列表返回 [[EmptyText]]）。
+   * 位置感知形态（#4017 4b）：每行携带设备名、平台、工作区绝对路径与负责 Bot。
+   * 行形：`- <name> (<device> · <platform>): <workspace> — <description> [负责 Bot: ...]`
+   * （缺平台、描述或负责 Bot 时对应片段省略；空列表返回 [[EmptyText]]）。
    */
   def renderLinesWithLocation(projects: List[MountedProjectEntry]): String =
     if projects.isEmpty then EmptyText
@@ -1199,7 +1225,8 @@ object MountedProjectList:
             case Some(d) =>
               if locPart.nonEmpty then s" — $d" else s": $d"
             case None => ""
-          s"- ${p.name}$devTag$locPart$descPart"
+          val botPart = formatBotAttribution(p.responsibleBots, p.defaultBot).map(b => s" [$b]").getOrElse("")
+          s"- ${p.name}$devTag$locPart$descPart$botPart"
         }
         .mkString("\n")
 
@@ -1240,5 +1267,16 @@ object MountedProjectList:
     val removed = oldE.filterNot(newE.contains)
     if added.isEmpty && removed.isEmpty then ""
     else (added.map("+ " + _) ++ removed.map("- " + _)).mkString("\n")
+
+  private[nebflow] def rosterDeviceInfo: cats.effect.IO[Map[String, (String, String)]] =
+    import cats.syntax.all.*
+    nebflow.core.tools.RemoteExecutor.current.flatMap(_.neblinkServiceOpt) match
+      case None => cats.effect.IO.pure(Map.empty[String, (String, String)])
+      case Some(ms) =>
+        (ms.identity.attempt, ms.peers.attempt).mapN { (self, peers) =>
+          val selfEntry = self.toOption.map(i => i.deviceId -> (i.deviceName, i.platform))
+          val peerEntries = peers.getOrElse(Nil).map(p => p.deviceId -> (p.deviceName, p.platform))
+          (selfEntry.toList ++ peerEntries).filter { case (_, (n, _)) => n.nonEmpty }.toMap
+        }
 
 end MountedProjectList

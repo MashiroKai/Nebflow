@@ -347,4 +347,80 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       assertEquals(delivered.size, 1)
     finally
       os.remove.all(tmpDir)
+
+  test("Temp session is authorized for HandoffToBotTool and delivers to custom Bot and default Bot"):
+    val tmpDir = os.Path(Files.createTempDirectory("temp-handoff-"))
+    try
+      val botStore = new BotStore(tmpDir / "bots.json")
+      val defaultBot = botStore
+        .create("Stand", intro = "Master", isDefault = true)
+        .unsafeRunSync()
+        .toOption
+        .get
+      val psCube = botStore
+        .create("PsCube", intro = "Cube specialist", projectIds = List("PsCubeProj"))
+        .unsafeRunSync()
+        .toOption
+        .get
+
+      val delivered = scala.collection.mutable.ListBuffer.empty[HandoffToBotPort.Request]
+      HandoffToBotPort.install { req =>
+        IO {
+          delivered += req
+          Right(s"delivered to ${req.targetSessionId}")
+        }
+      }
+
+      // Temp session: non-NebulaRoot, normal sessionId (not delegate-/node- background prefix)
+      val tempCtx = ToolContext(
+        projectRoot = "/tmp",
+        sessionId = Some("temp-sess-999"),
+        agentDef = None
+      )
+      assert(!tempCtx.isNebulaRoot, "temp session must not be treated as Nebula root")
+
+      val callCheck = HandoffToBotTool
+        .call(
+          JsonObject(
+            "targetBotId" -> "missing-bot".asJson,
+            "taskTitle" -> "Auth check".asJson,
+            "taskDetail" -> "Verify temp session passes isAuthorizedSession".asJson
+          ),
+          tempCtx
+        )
+        .unsafeRunSync()
+      assert(
+        callCheck.left.exists(_.message.contains("TARGET_BOT_NOT_FOUND")),
+        s"temp session must pass HANDOFF_TO_BOT_FORBIDDEN gate: $callCheck"
+      )
+
+      val resCustom = HandoffToBotTool
+        .executeHandoff(
+          targetBotId = Some(psCube.id),
+          targetBotName = None,
+          taskTitle = "Fix PsCubeProj build",
+          taskDetail = "Check build error in PsCubeProj",
+          contextRefs = Nil,
+          ctx = tempCtx,
+          botStoreOverride = Some(botStore)
+        )
+        .unsafeRunSync()
+      assert(resCustom.isRight, clue(resCustom))
+      assert(resCustom.toOption.get.startsWith(HandoffToBotTool.ReceiptSentinel))
+
+      val resDefault = HandoffToBotTool
+        .executeHandoff(
+          targetBotId = None,
+          targetBotName = Some("Stand"),
+          taskTitle = "General task",
+          taskDetail = "Handle in default Bot",
+          contextRefs = Nil,
+          ctx = tempCtx,
+          botStoreOverride = Some(botStore)
+        )
+        .unsafeRunSync()
+      assert(resDefault.isRight, clue(resDefault))
+      assertEquals(delivered.map(_.targetSessionId).toList, List(psCube.sessionId, defaultBot.sessionId))
+    finally
+      os.remove.all(tmpDir)
 end BotPhase3ToolsSpec

@@ -826,24 +826,39 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // injected into `# Mounted Projects`.
             devInfoMap <- rosterDeviceInfo
             mountedProjectsText <-
-              if isRootAgent then
-                ProjectRuntimeRegistry.all.map { rts =>
-                  val visibleRts = botRecordOpt match
-                    case Some(bot) => BotIdentityResolver.filterProjectsForBot(rts, bot)(_.project.name)
-                    case None => rts
-                  val nameOf: String => Option[String] = id => devInfoMap.get(id).map(_._1)
-                  MountedProjectList.renderLinesWithLocation(visibleRts.map { rt =>
-                    MountedProjectList.entryFor(
-                      name = rt.project.name,
-                      workspace = rt.project.workspace,
-                      rawDevice = ProjectStore.effectiveDevice(rt.project),
-                      isLocal = ProjectStore.isLocalDevice(rt.project),
-                      deviceNameOf = nameOf,
-                      deviceInfo = devInfoMap,
-                      selfDeviceId = ProjectStore.currentSelfDeviceId,
-                      description = rt.project.description
-                    )
-                  })
+              if isRootAgent || isTempSession then
+                (ProjectRuntimeRegistry.all, nebflow.core.BotStore.default.list.handleError(_ => Nil)).parMapN {
+                  (rts, bots) =>
+                    val visibleRts = botRecordOpt match
+                      case Some(bot) => BotIdentityResolver.filterProjectsForBot(rts, bot)(_.project.name)
+                      case None => rts
+                    val nameOf: String => Option[String] = id => devInfoMap.get(id).map(_._1)
+                    val defaultBotRef =
+                      if isTempSession then
+                        bots
+                          .find(_.isDefault)
+                          .map(b => (b.id, if b.name.trim.nonEmpty then b.name.trim else b.id))
+                      else None
+                    MountedProjectList.renderLinesWithLocation(visibleRts.map { rt =>
+                      val responsible =
+                        if isTempSession || botRecordOpt.isEmpty then
+                          bots
+                            .filter(b => b.projectIds.exists(_.trim == rt.project.name.trim))
+                            .map(b => (b.id, if b.name.trim.nonEmpty then b.name.trim else b.id))
+                        else Nil
+                      MountedProjectList.entryFor(
+                        name = rt.project.name,
+                        workspace = rt.project.workspace,
+                        rawDevice = ProjectStore.effectiveDevice(rt.project),
+                        isLocal = ProjectStore.isLocalDevice(rt.project),
+                        deviceNameOf = nameOf,
+                        deviceInfo = devInfoMap,
+                        selfDeviceId = ProjectStore.currentSelfDeviceId,
+                        description = rt.project.description,
+                        responsibleBots = responsible,
+                        defaultBot = defaultBotRef
+                      )
+                    })
                 }
               else IO.pure("")
             // 可用执行器段（external-executors 批 #1225，S14 运行时半）：根代理
@@ -4415,14 +4430,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   end fleetDeviceRefusalIO
 
   private def rosterDeviceInfo: IO[Map[String, (String, String)]] =
-    RemoteExecutor.current.flatMap(_.neblinkServiceOpt) match
-      case None => IO.pure(Map.empty[String, (String, String)])
-      case Some(ms) =>
-        (ms.identity.attempt, ms.peers.attempt).mapN { (self, peers) =>
-          val selfEntry = self.toOption.map(i => i.deviceId -> (i.deviceName, i.platform))
-          val peerEntries = peers.getOrElse(Nil).map(p => p.deviceId -> (p.deviceName, p.platform))
-          (selfEntry.toList ++ peerEntries).filter { case (_, (n, _)) => n.nonEmpty }.toMap
-        }
+    MountedProjectList.rosterDeviceInfo
 
   /**
    * 解析当前会话的目标执行环境（#4017 Slice 3 / 4a + 继承规则）：

@@ -3682,12 +3682,25 @@ class WebSocketRoutes(
     for
       resolved <- ConsoleQuoteResolver.resolve(content, sharedResources.scheduledTaskStore, sharedResources.msgTokens)
       isTemp <-
-        if sessionId.nonEmpty && resolved.contains("@") then
+        if sessionId.nonEmpty && (resolved.contains("#") || resolved.contains("@")) then
           nebflow.agent.BotIdentityResolver.isTempSession(Some(sessionId), sharedResources.sessionStore)
         else IO.pure(false)
       out <-
         if isTemp then
-          nebflow.core.project.ProjectStore.list().map(ConsoleQuoteResolver.expandTempProjectMentions(resolved, _))
+          (
+            nebflow.core.project.ProjectStore.list(),
+            nebflow.core.BotStore.default.list.handleError(_ => Nil),
+            nebflow.agent.MountedProjectList.rosterDeviceInfo.handleError(_ => Map.empty)
+          ).parMapN { (projects, bots, devInfoMap) =>
+            ConsoleQuoteResolver.expandTempProjectMentions(
+              text = resolved,
+              projects = projects,
+              bots = bots,
+              deviceInfo = devInfoMap,
+              selfDeviceId = nebflow.core.project.ProjectStore.currentSelfDeviceId,
+              includeContextDetails = true
+            )
+          }
         else IO.pure(resolved)
     yield out
 

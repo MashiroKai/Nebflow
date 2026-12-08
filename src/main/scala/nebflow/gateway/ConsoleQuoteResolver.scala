@@ -3,8 +3,10 @@ package nebflow.gateway
 import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
+import nebflow.agent.MountedProjectList
+import nebflow.core.BotRecord
 import nebflow.core.msgtokens.MsgTokenRegistry
-import nebflow.core.project.ProjectDef
+import nebflow.core.project.{ProjectDef, ProjectStore}
 import nebflow.core.scheduler.ScheduledTaskStore
 import nebflow.shared.NebflowLogger
 
@@ -102,33 +104,73 @@ object ConsoleQuoteResolver:
   private def isAsciiAlphaNum(c: Char): Boolean =
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 
+  private def isMentionBoundary(c: Char): Boolean =
+    Character.isWhitespace(c) || ",.;:!?)]，。、；：！？）】」".indexOf(c) >= 0
+
   /**
-   * Expand `@<project>` mentions into `@<project> (<workspace>)` for temporary sessions
-   * so the direct LLM receives the real absolute workspace path while the stored UI bubble
-   * keeps `@<project>` intact for term-popover inspection.
+   * Expand `#<project>` (and `@<project>` for transition compatibility) mentions for temporary
+   * sessions so the LLM receives workspace path, device/platform, and responsible Bot(s) while
+   * the stored UI bubble keeps the original mention token intact.
    */
-  def expandTempProjectMentions(text: String, projects: List[ProjectDef]): String =
+  def expandTempProjectMentions(
+    text: String,
+    projects: List[ProjectDef],
+    bots: List[BotRecord] = Nil,
+    deviceInfo: Map[String, (String, String)] = Map.empty,
+    selfDeviceId: Option[String] = None,
+    includeContextDetails: Boolean = false
+  ): String =
     val candidates = projects
       .filter(p => p.name.trim.nonEmpty && p.workspace.trim.nonEmpty)
       .sortBy(p => -p.name.length)
     if text.isEmpty || candidates.isEmpty then text
     else
+      val nameOf: String => Option[String] = id => deviceInfo.get(id).map(_._1)
+      val defaultBotRef =
+        bots.find(_.isDefault).map(b => (b.id, if b.name.trim.nonEmpty then b.name.trim else b.id))
       val sb = new StringBuilder(text.length + 64)
       var i = 0
       val len = text.length
       while i < len do
         val ch = text.charAt(i)
-        if ch == '@' && (i == 0 || !isAsciiAlphaNum(text.charAt(i - 1))) then
+        if (ch == '#' || ch == '@') && (i == 0 || !isAsciiAlphaNum(text.charAt(i - 1))) then
           candidates.find { p =>
             val n = p.name
             val end = i + 1 + n.length
             end <= len &&
             text.regionMatches(true, i + 1, n, 0, n.length) &&
-            (end == len || Character.isWhitespace(text.charAt(end)))
+            (end == len || isMentionBoundary(text.charAt(end)))
           } match
             case Some(p) =>
               val matched = text.substring(i + 1, i + 1 + p.name.length)
-              sb.append('@').append(matched).append(" (").append(p.workspace.trim).append(')')
+              val details =
+                if !includeContextDetails then p.workspace.trim
+                else
+                  val responsible = bots
+                    .filter(b => b.projectIds.exists(_.trim == p.name.trim))
+                    .map(b => (b.id, if b.name.trim.nonEmpty then b.name.trim else b.id))
+                  val entry = MountedProjectList.entryFor(
+                    name = p.name,
+                    workspace = p.workspace,
+                    rawDevice = ProjectStore.effectiveDevice(p),
+                    isLocal = ProjectStore.isLocalDevice(p),
+                    deviceNameOf = nameOf,
+                    deviceInfo = deviceInfo,
+                    selfDeviceId = selfDeviceId,
+                    description = p.description,
+                    responsibleBots = responsible,
+                    defaultBot = defaultBotRef
+                  )
+                  val devLabel = (entry.deviceDisplay.trim, entry.platform.map(_.trim).filter(_.nonEmpty)) match
+                    case (d, Some(pl)) if d.nonEmpty => s"$d · $pl"
+                    case (d, None) if d.nonEmpty => d
+                    case (_, Some(pl)) => pl
+                    case _ => "local"
+                  val botLabel = MountedProjectList
+                    .formatBotAttribution(entry.responsibleBots, entry.defaultBot)
+                    .getOrElse("负责 Bot: 无")
+                  s"路径: ${entry.workspace.trim} | 设备: $devLabel | $botLabel"
+              sb.append(ch).append(matched).append(" (").append(details).append(')')
               i += 1 + p.name.length
             case None =>
               sb.append(ch)
