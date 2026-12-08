@@ -249,9 +249,9 @@ export function sendParentRestart(sid) {
   sendWs({ type: 'parentRestart', sessionId: sid });
 }
 
-// ── Center-of-chat recovery pill (minimalist UI, 2026-12-08) ─────────────
+// ── In-input-bar single recovery / unfreeze button (2026-12-08) ─────────────
 const STRIP_CLASS = 'error-recovery-strip';
-const OVERLAY_ID = 'chat-recovery-overlay';
+const SLOT_ID = 'input-recovery-slot';
 
 const RETRY_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -268,53 +268,81 @@ function stripHost(view) {
   return bar.querySelector('#input-wrap') || bar;
 }
 
-/** Sync the minimalist centered recovery/unfreeze pill in the chat area for
- *  the currently active session. Strictly isolated per sessionId. */
+function syncRecoveryTypingState(wrap, slot) {
+  if (!wrap || !slot) return;
+  const input = wrap.querySelector('#input');
+  const visible = !slot.hidden;
+  const active = visible && !!input && !input.disabled && (input.value || '').length > 0;
+  slot.classList.toggle('is-typing', active);
+  wrap.classList.toggle('has-recovery-typing', active);
+  wrap.classList.toggle('has-recovery-centered', visible && !active);
+}
+
+function bindRecoveryTypingListeners(wrap, slot) {
+  const input = wrap && wrap.querySelector('#input');
+  if (!input || input.dataset.recoveryTypingBound === '1') return;
+  input.dataset.recoveryTypingBound = '1';
+  const update = () => syncRecoveryTypingState(wrap, document.getElementById(SLOT_ID));
+  input.addEventListener('focus', update);
+  input.addEventListener('blur', update);
+  input.addEventListener('input', update);
+}
+
+/** Sync the minimalist centered recovery/unfreeze button inside #input-bar for
+ *  the currently active session. Strictly isolated per sessionId.
+ *  - LLM error state: single "重试" button
+ *  - Frozen state: single "解除" button */
 export function syncCenterRecoveryOverlay() {
   const activeSid = state.activeSessionId || '';
-  const mainEl = document.getElementById('main');
-  if (!mainEl) return;
+  const bar = document.getElementById('input-bar');
+  if (!bar) return;
+  const wrap = bar.querySelector('#input-wrap') || bar;
+
+  const legacyOverlay = document.getElementById('chat-recovery-overlay');
+  if (legacyOverlay) legacyOverlay.remove();
 
   const errInfo = activeSid && state.errorRecovery ? state.errorRecovery[activeSid] : null;
-  const bar = document.getElementById('input-bar');
   const isFrozen = !errInfo && !!activeSid && (
     (state.frozenSessions && state.frozenSessions.has(activeSid)) ||
-    !!(bar && bar.classList.contains('frozen') && !bar.classList.contains('frozen-error'))
+    !!(bar.classList.contains('frozen') && !bar.classList.contains('frozen-error'))
   );
 
-  let overlay = document.getElementById(OVERLAY_ID);
+  let slot = document.getElementById(SLOT_ID);
   if (!errInfo && !isFrozen) {
-    if (overlay) {
-      overlay.hidden = true;
-      overlay.textContent = '';
-      delete overlay.dataset.sessionId;
-      delete overlay.dataset.mode;
+    if (slot) {
+      slot.hidden = true;
+      slot.textContent = '';
+      slot.classList.remove('is-typing');
+      delete slot.dataset.sessionId;
+      delete slot.dataset.mode;
     }
+    wrap.classList.remove('has-recovery-typing', 'has-recovery-centered');
     return;
   }
 
-  if (!overlay) {
-    overlay = document.createElement('div');
-    overlay.id = OVERLAY_ID;
-    overlay.className = 'chat-recovery-overlay';
-    mainEl.appendChild(overlay);
+  if (!slot) {
+    slot = document.createElement('div');
+    slot.id = SLOT_ID;
+    slot.className = 'input-recovery-slot';
+    slot.setAttribute('role', 'region');
+    wrap.appendChild(slot);
+  } else if (slot.parentElement !== wrap) {
+    wrap.appendChild(slot);
   }
-  overlay.hidden = false;
-  overlay.dataset.sessionId = activeSid;
-  overlay.textContent = '';
+  bindRecoveryTypingListeners(wrap, slot);
 
-  const pill = document.createElement('div');
-  pill.className = 'chat-recovery-pill nf-glass';
-  pill.setAttribute('role', 'region');
+  slot.hidden = false;
+  slot.dataset.sessionId = activeSid;
+  slot.textContent = '';
 
   if (errInfo) {
-    overlay.dataset.mode = 'error';
+    slot.dataset.mode = 'error';
     const reason = reasonText(errInfo.reason);
-    pill.setAttribute('aria-label', reason || t('composer.status.error'));
+    slot.setAttribute('aria-label', reason || t('composer.status.error'));
 
     const retryBtn = document.createElement('button');
     retryBtn.type = 'button';
-    retryBtn.className = 'ui-btn ui-btn-primary chat-recovery-btn chat-recovery-retry';
+    retryBtn.className = 'ui-btn ui-btn-primary input-recovery-btn input-recovery-retry';
     retryBtn.innerHTML = `${RETRY_ICON_SVG}<span>${escapeHtml(t('chat.recovery.retry'))}</span>`;
     if (!lastUserMessageText(activeSid)) {
       retryBtn.disabled = true;
@@ -325,31 +353,21 @@ export function syncCenterRecoveryOverlay() {
       retryBtn.title = reason ? `${t('chat.errorRetry')} · ${reason}` : t('chat.errorRetry');
     }
     retryBtn.addEventListener('click', () => sendRetry(activeSid));
-
-    const releaseBtn = document.createElement('button');
-    releaseBtn.type = 'button';
-    releaseBtn.className = 'ui-btn chat-recovery-btn chat-recovery-abandon';
-    releaseBtn.textContent = t('chat.recovery.release');
-    releaseBtn.title = t('chat.recovery.releaseErrorTitle');
-    releaseBtn.addEventListener('click', () => sendAbandon(activeSid));
-
-    pill.appendChild(retryBtn);
-    pill.appendChild(releaseBtn);
+    slot.appendChild(retryBtn);
   } else {
-    overlay.dataset.mode = 'frozen';
-    pill.setAttribute('aria-label', t('composer.status.frozen'));
+    slot.dataset.mode = 'frozen';
+    slot.setAttribute('aria-label', t('composer.status.frozen'));
 
     const unfreezeBtn = document.createElement('button');
     unfreezeBtn.type = 'button';
-    unfreezeBtn.className = 'ui-btn ui-btn-primary chat-recovery-btn chat-recovery-unfreeze';
+    unfreezeBtn.className = 'ui-btn ui-btn-primary input-recovery-btn input-recovery-unfreeze';
     unfreezeBtn.innerHTML = `${UNFREEZE_ICON_SVG}<span>${escapeHtml(t('chat.recovery.release'))}</span>`;
     unfreezeBtn.title = t('chat.recovery.releaseFreezeTitle');
     unfreezeBtn.addEventListener('click', () => skipCurrentFreeze());
-
-    pill.appendChild(unfreezeBtn);
+    slot.appendChild(unfreezeBtn);
   }
 
-  overlay.appendChild(pill);
+  syncRecoveryTypingState(wrap, slot);
 }
 
 if (typeof window !== 'undefined') {
