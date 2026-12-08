@@ -38,6 +38,7 @@ import { isMdHtmlFile } from '../mdHtmlGate.js';
 import { hydrateMermaidIn } from '../mermaidRenderer.js';
 import { hydrateMathIn } from '../mathRender.js';
 import { transform, serializeRuleGraph } from './ruleSource.js';
+import { resolveDeviceName, stripIsoNameSuffix } from '../deviceRoster.js';
 
 /** Scroll one heading to the TOP of the markdown content scroller — and of nothing
  *  else.
@@ -1580,16 +1581,50 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
   //（= 源码 16 + 48 + 8；缝 8px 不变，只放大不挤压）。
   addFindToggle(pane, 72);
   if (device && remotePath) {
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const shortDevice = (raw) => {
+      const s = stripIsoNameSuffix(String(raw || '').trim()) || String(raw || '').trim();
+      return UUID_RE.test(s) ? s.slice(0, 8) : s;
+    };
     const sourceBadge = document.createElement('div');
     sourceBadge.className = 'nf-remote-pointer-badge';
-    sourceBadge.textContent = `源文件 · ${device}:${remotePath}`;
-    pane.prepend(sourceBadge);
+    sourceBadge.title = `${device} · ${remotePath}`;
+    const labelEl = document.createElement('span');
+    labelEl.className = 'nf-remote-pointer-label';
+    labelEl.textContent = '源文件';
+    const sep1 = document.createElement('span');
+    sep1.className = 'nf-remote-pointer-sep';
+    sep1.textContent = '·';
+    const deviceEl = document.createElement('span');
+    deviceEl.className = 'nf-remote-pointer-device';
+    deviceEl.textContent = shortDevice(device);
+    const sep2 = document.createElement('span');
+    sep2.className = 'nf-remote-pointer-sep';
+    sep2.textContent = '·';
+    const pathEl = document.createElement('span');
+    pathEl.className = 'nf-remote-pointer-path';
+    pathEl.textContent = remotePath;
+    sourceBadge.append(labelEl, sep1, deviceEl, sep2, pathEl);
+    sourceBadge.addEventListener('click', () => {
+      sourceBadge.classList.toggle('is-expanded');
+    });
+    const scroller = pane.querySelector('.canvas-md-scroll');
+    const host = scroller || pane;
     if (remoteSaveDisabled) {
       const notice = document.createElement('div');
       notice.className = 'notice-card notice-info';
       notice.textContent = '暂不支持在控制台编辑远端文件，请让 agent 改';
-      pane.prepend(notice);
+      host.prepend(notice);
     }
+    host.prepend(sourceBadge);
+    resolveDeviceName(device).then((resolved) => {
+      if (!resolved || !deviceEl.isConnected) return;
+      const clean = stripIsoNameSuffix(resolved) || resolved;
+      if (clean && !UUID_RE.test(clean)) {
+        deviceEl.textContent = clean;
+        sourceBadge.title = `${clean} · ${remotePath}`;
+      }
+    }).catch(() => {});
   }
 }
 
