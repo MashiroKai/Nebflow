@@ -2367,6 +2367,54 @@ body.canvas-overlay #deck-layer { border-radius: var(--ds-radius-shell); }
   overscroll-behavior: contain;
 }
 
+.nf-remote-pointer-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px var(--ds-space-6) 0;
+  padding: 6px 10px;
+  border-radius: var(--ds-radius-md, 8px);
+  background: var(--color-surface-subtle, rgba(128, 128, 128, 0.08));
+  border: 1px solid var(--color-border-subtle, rgba(128, 128, 128, 0.14));
+  color: var(--color-text-muted, var(--ds-text-muted, #6b7280));
+  font-size: var(--ds-fs-caption, 12px);
+  line-height: 1.4;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  cursor: pointer;
+}
+.nf-remote-pointer-label,
+.nf-remote-pointer-sep,
+.nf-remote-pointer-device {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.nf-remote-pointer-device {
+  font-weight: 500;
+  color: var(--color-text, var(--ds-text));
+  opacity: 0.78;
+}
+.nf-remote-pointer-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+.nf-remote-pointer-badge.is-expanded {
+  flex-wrap: wrap;
+}
+.nf-remote-pointer-badge.is-expanded .nf-remote-pointer-path {
+  white-space: normal;
+  word-break: break-all;
+}
+.canvas-md-scroll > .notice-card {
+  margin: 8px var(--ds-space-6) 0;
+}
+
 .canvas-md-viewer {
   padding: var(--ds-space-5) var(--ds-space-6);
   font-size: var(--ds-fs-subtitle);
