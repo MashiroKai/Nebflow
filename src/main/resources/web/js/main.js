@@ -2364,11 +2364,30 @@ onMessage('sessionList', (msg, view) => {
       allSessions.some(s => s.id === curId && (s.sessionKind === 'bot' || s.sessionKind === 'temp'))
     )
   );
-  const keepCur = Boolean(curId && (curIsSpecial || allSessions.some(s => s.id === curId)));
+  const prevById = new Map(
+    (Array.isArray(state.sessions) ? state.sessions : [])
+      .filter(s => s && s.id)
+      .map(s => [s.id, s])
+  );
+  const mergedSessions = allSessions.map(s => {
+    if (!s || !s.id) return s;
+    const prev = prevById.get(s.id);
+    if (!prev) return s;
+    if (!(s.lastMessageAt || s.lastPreview) && (prev.lastMessageAt || prev.lastPreview)) {
+      return {
+        ...s,
+        lastMessageAt: prev.lastMessageAt || 0,
+        lastPreview: prev.lastPreview || '',
+        updatedAt: Math.max(s.updatedAt || 0, prev.updatedAt || 0),
+      };
+    }
+    return s;
+  });
+  const keepCur = Boolean(curId && (curIsSpecial || mergedSessions.some(s => s.id === curId)));
   const activeId = keepCur ? curId : msg.activeId;
-  const sessionsForSidebar = (curIsSpecial && curMeta && !allSessions.some(s => s.id === curId))
-    ? [curMeta, ...allSessions]
-    : allSessions;
+  const sessionsForSidebar = (curIsSpecial && curMeta && !mergedSessions.some(s => s.id === curId))
+    ? [curMeta, ...mergedSessions]
+    : mergedSessions;
 
   renderSessionSidebar(sessionsForSidebar, activeId);
   syncMainSessionChrome();

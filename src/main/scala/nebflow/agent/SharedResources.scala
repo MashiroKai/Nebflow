@@ -503,6 +503,8 @@ case class SharedResources(
                           (ai.text, if ai.timestamp > 0L then ai.timestamp else m.updatedAt)
                         case u: nebflow.shared.UiMessage.User if u.text.trim.nonEmpty =>
                           (u.text, if u.timestamp > 0L then u.timestamp else m.updatedAt)
+                        case u: nebflow.shared.UiMessage.User if u.attachments.nonEmpty =>
+                          ("[附件]", if u.timestamp > 0L then u.timestamp else m.updatedAt)
                       }
                       lastTextOpt.map { case (raw, ts) =>
                         val cleaned = raw

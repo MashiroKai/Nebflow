@@ -52,6 +52,7 @@ export const EVENTS = Object.freeze({
   BOT_FEATURE_DISABLED: 'bot-feature-disabled',
   BOT_RETURN_MAIN: 'bot-return-main',
   BOT_TEMP_SESSION_CREATED: 'bot-temp-session-created',
+  USER_MESSAGE_SENT: 'nf:user-message-sent',
   NEBFLOW_ROOT_NAME_CHANGE: 'nebflow-root-name-change',
   NF_DEVICE_TIER_CHANGED: 'nf:device-tier-changed',
   BOT_CACHE_UPDATED: 'bot-cache-updated',
