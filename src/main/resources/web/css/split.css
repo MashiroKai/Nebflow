@@ -4145,36 +4145,7 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
   color: var(--cv-hint-color-strong);
   word-break: break-word;
 }
-.document-term-close {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--ds-radius-button);
-  background: transparent;
-  color: var(--cv-hint-color-dim);
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
-}
-@media (hover: hover) {
-  .document-term-close:hover {
-    color: var(--cv-hint-color-strong);
-    background: var(--glass-control-bg);
-  }
-}
-.document-term-close:active { transform: scale(var(--btn-press-scale)); }
-.document-term-close:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
-}
-@media (prefers-reduced-motion: reduce) {
-  .document-term-close:active { transform: none; opacity: var(--btn-press-fade); }
-}
+/* .document-term-close geometry/material/states owned by .ui-close-btn in glass.css */
 .document-term-summary {
   margin-top: var(--ds-space-1);
   font-size: var(--cv-hint-fs-h);

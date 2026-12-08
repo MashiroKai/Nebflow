@@ -82,6 +82,7 @@ export function handleRulesDeleted(data) {
 // ----- Rules Modal wiring (called from modal.js initModals) -----
 export function initRulesModal() {
   document.getElementById('rules-modal-cancel').addEventListener('click', closeRulesEditor);
+  document.getElementById('rules-modal-close')?.addEventListener('click', closeRulesEditor);
   mobileSheetBack(document.getElementById('rules-overlay'), closeRulesEditor);
   document.getElementById('rules-overlay').addEventListener('click', (e) => {
     if ((/** @type {Element} */ (e.target)).id === 'rules-overlay') closeRulesEditor();

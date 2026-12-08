@@ -530,6 +530,7 @@ export function initModals() {
   const newSessionBtn = document.getElementById('new-session-btn');
   if (newSessionBtn) newSessionBtn.onclick = startInlineNewSession;
   modalCancel.onclick = hideModals;
+  document.getElementById('modal-close')?.addEventListener('click', () => modalCancel.click());
   modalConfirm.onclick = confirmNewSession;
   bindImeGuard(modalInput); // ⑤ 元素级组字登记（判定见下方 keydown）
   modalInput.onkeydown = (e) => {
@@ -542,6 +543,7 @@ export function initModals() {
 
   // Delete session
   deleteCancelBtn.onclick = hideModals;
+  document.getElementById('delete-close')?.addEventListener('click', () => deleteCancelBtn.click());
   deleteConfirmBtn.onclick = confirmDeleteSession;
 
   // Drop conflict dialog — a conflict box open is always dismissed as Cancel
@@ -553,6 +555,7 @@ export function initModals() {
       if (b) b.onclick = () => resolveConflict(action);
     };
     bindConflictBtn('#conflict-cancel', 'cancel');
+    document.getElementById('conflict-close')?.addEventListener('click', () => document.getElementById('conflict-cancel')?.click());
     bindConflictBtn('#conflict-keep-both', 'keepboth');
     bindConflictBtn('#conflict-replace', 'replace');
   }

@@ -104,10 +104,12 @@
 .mig-modal-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--ds-space-2);
+  justify-content: flex-start;
+  gap: 12px;
 }
 .mig-modal-title {
+  flex: 1;
+  min-width: 0;
   font-size: var(--ds-fs-title);
   font-weight: 600;
   color: var(--ds-text);

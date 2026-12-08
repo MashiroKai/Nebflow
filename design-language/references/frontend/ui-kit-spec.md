@@ -21,6 +21,13 @@
    - 生命周期硬性要求：
      1. 任意祖先滚动容器 `scroll`（capture 阶段）或 `window.resize` / `ResizeObserver` 触发时，经 `trackPopoverPosition` + `requestAnimationFrame` 节流实时跟随触发器移动；触发器滚出滚动容器可视区或视口时自动收起。
      2. 点击弹层与触发器之外的任意位置、再次点击触发器、按 `Escape`、或所属面板关闭/卸载时，立即关闭并零残留。
+5. **电脑端窗口关闭按钮（左上角 + Canvas 同款圆形毛玻璃 `×`）**：
+   - **位置硬约束**：电脑端所有独立窗口、模态弹窗、侧边抽屉与浮层面板的关闭按钮**必须位于窗口左上角**（`.ui-panel-header` 最左侧 `order: -1`，或面板头部容器首位），不得放在标题右侧或底部代替顶部关闭钮。
+   - **样式硬约束（1:1 对齐 Canvas `#canvas-head-close` / `.g2-fab`）**：统一使用 `createUiCloseButton(opts)` 或 `.ui-close-btn.nf-glass`：
+     - 尺寸与圆角：`40×40px`（`var(--fab-size)`）、全圆角（`border-radius: var(--ds-radius-pill)`）、居中 `18×18px` SVG `×` 图标（`stroke-width: 2`）；
+     - 材质与态：复用 `css/glass.css` `.stand-fab, .g2-fab, .ui-close-btn` 唯一真源（`var(--fab-glass-bg, var(--nf-glass-input-bg))`、`var(--fab-glass-filter, var(--nf-glass-input-filter))`、`1px solid var(--fab-glass-border, var(--glass-border))`、`var(--btn-shadow)` 及六态）。
+   - **手机端隔离**：`body.mobile-layer` 下保持既有顶部返回键规范（`.mfs-back` / 胶囊返回），`.ui-close-btn` 自动隐藏（`display: none`）且动态构造时以 `!isMobileLayer()` 守卫。
+   - **严禁**：电脑端窗口/弹层头部残留 `.ds-close-btn`（24×24 方形）或 `.panel-btn` 关闭钮。
 
 ## 2. 组件库 API / Class 速查
 

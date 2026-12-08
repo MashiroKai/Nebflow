@@ -16,12 +16,10 @@
 .dropbox-modal .cfg-modal-title {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 12px;
   cursor: default;
 }
-
-.dropbox-close { opacity: 0.7; }
-.dropbox-close:hover { opacity: 1; }
 
 /* Device info bar */
 .dropbox-device-info {

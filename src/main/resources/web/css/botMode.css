@@ -233,10 +233,18 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   font-family: inherit;
 }
 
+.bot-modal-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .bot-modal-title {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
+  flex: 1;
+  min-width: 0;
 }
 
 .bot-field {
@@ -828,8 +836,18 @@ body.mobile-layer .bot-subpage-scroll {
   box-sizing: border-box;
 }
 
+.bot-profile-modal-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
 .bot-profile-modal-title {
-  margin: 0 0 12px;
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  padding-right: var(--fab-size, 40px);
   font-size: var(--ds-fs-title-lg, 17px);
   font-weight: 600;
   color: var(--color-text);

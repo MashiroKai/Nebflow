@@ -63,16 +63,15 @@ const DAEMON_CSS = `
 
 /* ── Panel Header ── */
 .daemon-panel-header {
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; justify-content: flex-start; gap: 10px;
   padding: var(--ds-space-3) 14px var(--ds-space-1h); flex-shrink: 0;
 }
 .daemon-panel-title {
   font-size: var(--ds-fs-body); font-weight: 600; color: var(--color-text);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.02em; flex: 1; min-width: 0;
 }
-.daemon-panel-header-right { display: flex; align-items: center; gap: var(--ds-space-1); }
 
-/* ── Close Button (geometry/icon/states owned by .ds-close-btn) ── */
+/* ── Close Button (geometry/icon/states owned by .ui-close-btn in glass.css) ── */
 
 /* ── Panel Body ── */
 .daemon-panel-body {

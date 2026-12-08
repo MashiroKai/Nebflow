@@ -43,9 +43,12 @@ assert(/\.ui-pill-btn,[\s\S]*?padding:\s*0;/.test(uiKitCss), 'css/ui-kit.css .ui
 assert(/\.ui-pill-group\s*>\s*\.ui-btn-primary[\s\S]*?padding:\s*0;/.test(uiKitCss), 'css/ui-kit.css .ui-pill-group > .ui-btn-primary 必须为纯图标零水平内距 (padding: 0)');
 
 const glassCss = read('src/main/resources/web/css/glass.css');
-for (const cls of ['.ui-fab', '.ui-btn-glass', '.ui-pill-group', '.stand-fab-group.is-pill']) {
+for (const cls of ['.ui-fab', '.ui-btn-glass', '.ui-close-btn', '.ui-pill-group', '.stand-fab-group.is-pill']) {
   assert(glassCss.includes(cls), `css/glass.css 缺少毛玻璃登记 ${cls}`);
 }
+assert(/\.ui-close-btn\s*\{[^}]*order:\s*-1/s.test(uiKitCss), 'css/ui-kit.css .ui-close-btn 必须设置 order: -1 以固定在窗口左上角');
+const mobileLayerCss = read('src/main/resources/web/css/mobileLayer.css');
+assert(/body\.mobile-layer\s+\.ui-close-btn\s*\{\s*display:\s*none;\s*\}/.test(mobileLayerCss), 'css/mobileLayer.css 必须隐藏桌面端 .ui-close-btn（手机端保持既有返回键规范）');
 
 // ── 2. 下拉选框双 Bug 回归 + 无箭头极简胶囊 + 分级选择门禁 ──────────────────
 const standSelectJs = read('src/main/resources/web/js/components/standSelect.js');
@@ -131,6 +134,27 @@ if (headerRightMatch) {
   if (bareBtns >= 2) {
     warnings.push(`[LEGACY-PILL] src/main/resources/web/index.html (.header-right): 存在 ${bareBtns} 个独立 .icon-btn 顶栏按钮，待后续收拢进统一毛玻璃胶囊组`);
   }
+}
+
+// 4d. 电脑端窗口/弹窗关闭钮统一审计（禁止头部残留 .ds-close-btn / .panel-btn 关闭钮）
+const DESKTOP_WINDOW_CLOSE_TARGETS = [
+  ['src/main/resources/web/index.html', /<button[^>]*id="(settings-modal-close|social-modal-close|secrets-modal-close|daemon-close-btn|todo-close-btn|vmo-exit|modal-close|delete-close|conflict-close|memory-modal-close|rules-modal-close)"[^>]*>/g, 11],
+];
+for (const [rel, re, expected] of DESKTOP_WINDOW_CLOSE_TARGETS) {
+  const src = read(rel);
+  const hits = new Set([...src.matchAll(re)].filter((m) => /\bui-close-btn\b/.test(m[0])).map((m) => m[1]));
+  assert(hits.size === expected, `${rel} 存在未统一为 .ui-close-btn 的桌面端窗口关闭按钮（已合规 ${hits.size}/${expected}）`);
+}
+const FORBIDDEN_HEADER_CLOSE_RE = /class="[^"]*\b(settings-modal-close|social-modal-close|secrets-modal-close|search-modal-close|daemon-close-btn|todo-close-btn|usage-close|mp-close|fm-modal-close|bgt-close|fleet-close|flow-viewer-close|flow-agent-close|fm-panel-close|fm-detail-close|document-term-close|delegate-archive-drawer-close|settings-profile-close|daemon-config-close)\b[^"]*\b(ds-close-btn|panel-btn)\b/;
+for (const file of jsFiles) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/');
+  const src = fs.readFileSync(file, 'utf8');
+  if (FORBIDDEN_HEADER_CLOSE_RE.test(src)) {
+    errors.push(`[CLOSE-BTN] ${rel}: 检测到窗口/弹窗关闭按钮仍使用旧版 .ds-close-btn / .panel-btn，必须统一为 .ui-close-btn.nf-glass`);
+  }
+}
+if (FORBIDDEN_HEADER_CLOSE_RE.test(indexHtml)) {
+  errors.push('[CLOSE-BTN] src/main/resources/web/index.html: 检测到窗口/弹窗关闭按钮仍使用旧版 .ds-close-btn / .panel-btn');
 }
 
 // ── 5. 输出全站面板合规盘点表 ────────────────────────────────────────────────

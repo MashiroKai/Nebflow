@@ -5448,6 +5448,7 @@ body.mobile-layer #settings-profile-overlay .settings-profile-modal {
   padding-top: calc(64px + env(safe-area-inset-top, 0px));
 }
 /* 手机层：返回腿 = 注入的左上「<」(`mobileSheetBack`)，右上「×」重复 ⇒ 收掉。 */
+body.mobile-layer .ui-close-btn { display: none; }
 body.mobile-layer .settings-profile-close { display: none; }
 body.mobile-layer .sp-field {
   min-height: 44px;

@@ -277,8 +277,8 @@ export async function openExportModal() {
     const ov = ensureOverlay('migration-export-overlay', `
       <div class="mig-modal nf-glass ds-layer" role="dialog" aria-modal="true" aria-labelledby="mig-export-title">
         <div class="mig-modal-header">
+          <button type="button" class="ui-close-btn nf-glass" id="mig-export-close" title="${escHtml(t('migration.close'))}" aria-label="${escHtml(t('migration.close'))}">${nfIconHtml('delete', 12)}</button>
           <span class="mig-modal-title" id="mig-export-title">${escHtml(t('migration.exportBlockedTitle'))}</span>
-          <button type="button" class="panel-btn g2-fab" id="mig-export-close" aria-label="${escHtml(t('migration.close'))}">${nfIconHtml('delete', 12)}</button>
         </div>
         <div id="mig-export-body">
           ${renderActiveAgentsBlockedHtml(t('migration.exportBlockedTitle'), preflight.message || t('migration.exportBlockedMsg'), preflight.activeAgents)}
@@ -294,8 +294,8 @@ export async function openExportModal() {
   const ov = ensureOverlay('migration-export-overlay', `
     <div class="mig-modal nf-glass ds-layer" role="dialog" aria-modal="true" aria-labelledby="mig-export-title">
       <div class="mig-modal-header">
+        <button type="button" class="ui-close-btn nf-glass" id="mig-export-close" title="${escHtml(t('migration.close'))}" aria-label="${escHtml(t('migration.close'))}">${nfIconHtml('delete', 12)}</button>
         <span class="mig-modal-title" id="mig-export-title">${escHtml(t('migration.exportTitle'))}</span>
-        <button type="button" class="panel-btn g2-fab" id="mig-export-close" aria-label="${escHtml(t('migration.close'))}">${nfIconHtml('delete', 12)}</button>
       </div>
       <div id="mig-export-body">
         <div class="mig-field-group">
@@ -445,8 +445,8 @@ export function openImportModal() {
   const ov = ensureOverlay('migration-import-overlay', `
     <div class="mig-modal nf-glass ds-layer" role="dialog" aria-modal="true" aria-labelledby="mig-import-title">
       <div class="mig-modal-header">
+        <button type="button" class="ui-close-btn nf-glass" id="mig-import-close" title="${escHtml(t('migration.close'))}" aria-label="${escHtml(t('migration.close'))}">${nfIconHtml('delete', 12)}</button>
         <span class="mig-modal-title" id="mig-import-title">${escHtml(t('migration.importTitle'))}</span>
-        <button type="button" class="panel-btn g2-fab" id="mig-import-close" aria-label="${escHtml(t('migration.close'))}">${nfIconHtml('delete', 12)}</button>
       </div>
       <div id="mig-import-body">
         <div class="mig-field-group">
@@ -665,8 +665,8 @@ export async function openPreviewModal() {
   const ov = ensureOverlay('migration-preview-overlay', `
     <div class="mig-modal mig-modal--wide nf-glass ds-layer" role="dialog" aria-modal="true" aria-labelledby="mig-preview-title">
       <div class="mig-modal-header">
+        <button type="button" class="ui-close-btn nf-glass" id="mig-preview-close" title="${escHtml(t('migration.close'))}" aria-label="${escHtml(t('migration.close'))}">${nfIconHtml('delete', 12)}</button>
         <span class="mig-modal-title" id="mig-preview-title">${escHtml(t('migration.previewTitle'))}</span>
-        <button type="button" class="panel-btn g2-fab" id="mig-preview-close" aria-label="${escHtml(t('migration.close'))}">${nfIconHtml('delete', 12)}</button>
       </div>
       <div id="mig-preview-body" class="mig-hint">…</div>
       <div class="mig-modal-actions">
@@ -752,8 +752,8 @@ async function openReclaimPreviewModal(rerender) {
   const ov = ensureOverlay('migration-reclaim-preview-overlay', `
     <div class="mig-modal mig-modal--wide nf-glass ds-layer" role="dialog" aria-modal="true" aria-labelledby="mig-reclaim-title">
       <div class="mig-modal-header">
+        <button type="button" class="ui-close-btn nf-glass" id="mig-reclaim-close" title="${escHtml(t('migration.close'))}" aria-label="${escHtml(t('migration.close'))}">${nfIconHtml('delete', 12)}</button>
         <span class="mig-modal-title" id="mig-reclaim-title">${escHtml(t('migration.reclaimPreviewTitle'))}</span>
-        <button type="button" class="panel-btn g2-fab" id="mig-reclaim-close" aria-label="${escHtml(t('migration.close'))}">×</button>
       </div>
       <div id="mig-reclaim-body" class="mig-hint">${escHtml(t('migration.reclaimPreviewLoading'))}</div>
       <div class="mig-error" id="mig-reclaim-error" hidden></div>

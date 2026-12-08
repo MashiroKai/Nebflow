@@ -51,11 +51,13 @@
 .todo-page-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 12px;
   padding: 14px var(--ds-space-4) var(--ds-space-block-y);
   flex-shrink: 0;
 }
 .todo-page-title {
+  flex: 1;
+  min-width: 0;
   font-size: var(--ds-fs-title);
   font-weight: 600;
   letter-spacing: -0.01em;
