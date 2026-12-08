@@ -1,0 +1,44 @@
+# 桌面端 & 手机端统一 UI 组件库规范（UI Kit）
+
+> 生效批次：`ui-kit-constraints-and-dropdown-fix-20261208`（2026-12-08）
+> 资产真源：`src/main/resources/web/css/ui-kit.css` + `src/main/resources/web/js/uiKit.js` + `src/main/resources/web/js/components/standSelect.js`
+> 自动化门禁：`node scripts/check-ui-kit.mjs`（`npm run check:ui-kit`，已接入 `npm run check:static` 与 `npm run check:frontend`）
+
+## 1. 强制约束（Desktop 与 Mobile `body.mobile-layer` 同律）
+
+1. **面板结构**：所有新建或改造的面板、弹窗、抽屉、Sheet，统一使用 `createUiPanel` / `.ui-panel`（`.ui-panel--modal` / `.ui-panel--sheet`）+ `.ui-panel-header` + `.ui-panel-body` + `.ui-panel-fab-bar`，预留 `--cc-bottom-clearance` 与 `env(safe-area-inset-bottom)` 安全区。
+2. **主按钮（Primary）**：一律使用 `createUiButton({ variant: 'primary' })` / `.ui-btn-primary` / `.ui-pill-btn-primary` / `.ui-fab-primary`：
+   - 造型：纯扁平全圆角（`border-radius: var(--ds-radius-pill)`）+ 蓝宝石蓝底 `rgb(var(--sapphire))` + 纯白文字 `#fff`，`box-shadow: none`。
+   - **严禁**：亮/暗主题下出现白底黑字主按钮（`--btn-ink-bg`）、绿色主按钮或私写渐变/投影主按钮。
+3. **悬浮按钮与连续按钮毛玻璃胶囊组（Pill Group · 强制纯图标）**：
+   - **纯图标硬性约束（2026-12-08 作者令）**：所有面板悬浮按钮与悬浮胶囊内按钮（`.ui-fab`、`.ui-panel-fab-bar`、`.ui-pill-group`、`.stand-fab-group.is-pill`，桌面端与手机端统一）**必须是纯图标（SVG icon + `title`/`aria-label` 悬停提示），严禁在悬浮按钮或胶囊内显示可见文字**。`createUiPillGroup` 与 `createUiButton({ variant: 'pill'|'glass'|'icon' })` 默认只渲染图标并在缺省 `icon` 时直接抛错阻断。
+   - 单个悬浮按钮使用 `.ui-btn-glass` / `.g2-fab` / `.ui-fab`，材质单源在 `src/main/resources/web/css/glass.css`（`var(--nf-glass-input-bg)` + `var(--nf-glass-input-filter)` + `1px solid var(--glass-border)`），禁止在业务 CSS 私写 `backdrop-filter`。
+   - **同一行 2 个及以上连续相邻的悬浮/顶栏图标或操作按钮，必须包裹在统一的毛玻璃长胶囊容器内**（`createUiPillGroup` / `.ui-pill-group.nf-glass` 或 `mountCornerFabs` 生成的 `.stand-fab-group.is-pill`），子按钮（`.ui-pill-btn` / `.stand-fab-pill-btn`）不得各自渲染独立圆形边框或分离胶囊。
+4. **下拉选框（No-Chevron Minimalist Pill + Cascaded Selection）**：
+   - 一律使用 `createUiSelect`（`createStandSelect`）或原生单选 `<select>`（由 `dropdown.js` 自动收编），禁止私写 `position: fixed` 自定义 dropdown 弹层。
+   - **严禁右侧下拉箭头（No Chevron）**：对齐主会话输入框 `思考 · 最高` / `gemini-4-neon` 胶囊设计，`.stand-select-trigger` 内**禁止渲染任何下拉箭头图标、SVG 或箭头字符**（禁止 `createStandCaret` / `.stand-select-caret` / `chevron-down` / `▾` / `▼`），以极简全圆角胶囊（`border-radius: var(--ds-radius-pill)`）+ 可选 `prefix · value` 语义呈现，避免传统表单长条 select 的沉重感。
+   - **原生支持分级选择（Cascaded Selection）**：含 `group` 分组的选项（如模型 `Provider → Model`）默认支持两级钻取（一级展示分组列表与已选计数，点击进入二级展示 `.stand-select-back` 返回行与该组选项，搜索时跨组平铺）。
+   - 生命周期硬性要求：
+     1. 任意祖先滚动容器 `scroll`（capture 阶段）或 `window.resize` / `ResizeObserver` 触发时，经 `trackPopoverPosition` + `requestAnimationFrame` 节流实时跟随触发器移动；触发器滚出滚动容器可视区或视口时自动收起。
+     2. 点击弹层与触发器之外的任意位置、再次点击触发器、按 `Escape`、或所属面板关闭/卸载时，立即关闭并零残留。
+
+## 2. 组件库 API / Class 速查
+
+| 能力 | JS API（`js/uiKit.js`） | CSS Class（`css/ui-kit.css` + `css/glass.css`） |
+|---|---|---|
+| 统一面板 | `createUiPanel({ title, isMobile, onClose, actions, bodyNodes })` | `.ui-panel`, `.ui-panel--modal`, `.ui-panel--sheet`, `.ui-panel-header`, `.ui-panel-body`, `.ui-panel-fab-bar` |
+| 主按钮 | `createUiButton({ label, variant: 'primary', onClick })` | `.ui-btn.ui-btn-primary`, `.ui-pill-btn-primary`, `.ui-fab-primary` |
+| 次级/危险/图标钮 | `createUiButton({ variant: 'secondary' \| 'danger' \| 'icon' \| 'glass' })` | `.ui-btn-secondary`, `.ui-btn-danger`, `.ui-btn-icon`, `.ui-btn-glass` |
+| 连续悬浮胶囊组 | `createUiPillGroup(items, { ariaLabel })` | `.ui-pill-group.nf-glass` + `.ui-pill-btn`（或 `.stand-fab-group.is-pill` + `.stand-fab-pill-btn`） |
+| 统一单/多选下拉 | `createUiSelect(config)` / `trackUiPopover(...)` | `.stand-select-wrap`, `.stand-select-trigger`, `.stand-select-menu` |
+
+## 3. 全站面板与连续按钮合规盘点（由 `check-ui-kit.mjs` 持续审计）
+
+- **已合规（Enforced）**：
+  - Bot 资料卡（`js/botMode.js:openBotProfileModal`）：使用 `.ui-panel-fab-bar` + `createUiPillGroup`（`关闭`/`项目与模型` 毛玻璃胶囊 + `保存` 蓝宝石蓝主按钮）+ `createStandSelect`（跟随滚动与可靠关闭）。
+  - Bot 顶栏胶囊（`#bot-topbar-pill` / `#bot-mobile-topbar-pill`）：已使用 `.bot-topbar-pill` 统一毛玻璃长胶囊包裹 3 颗图标钮。
+  - 角落悬浮多钮（`mountCornerFabs` in `js/mobile/panelHeader.js`）：2–3 颗自动合入 `.stand-fab-group.is-pill`。
+- **待后续逐批迁移（Legacy Inventory，门禁台账追踪中）**：
+  - 画布左下角三颗独立圆钮（`.canvas-source-toggle` / `.canvas-ref-select` / `.canvas-find-toggle` in `js/viewers/shared.js` + `css/split.css`）：待合并为 `.ui-pill-group` / `.stand-fab-group.is-pill`。
+  - 桌面主顶栏右侧独立按钮群（`.header-right` in `index.html:829-878`）：待收拢为统一顶栏胶囊组。
+  - 传统模态底栏（`#modal-actions`, `#memory-modal-actions`, `#rules-modal-actions`, `.cfg-modal-actions`, `.mig-modal-actions`）：待逐批迁入 `createUiPanel` + `createUiPillGroup` + `.ui-btn-primary`。

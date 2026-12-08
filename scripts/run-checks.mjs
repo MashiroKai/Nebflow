@@ -448,6 +448,7 @@ export const CHECKS = [
   nodeCheck('round-corners', 'check-round-corners', ['static', 'frontend']),
   nodeCheck('dropdown-single-control', 'check-dropdown-single-control'),
   nodeCheck('select-unify', 'check-select-unify'),
+  nodeCheck('ui-kit', 'check-ui-kit', ['static', 'frontend']),
   nodeCheck('mobile-canvas-strip', 'check-mobile-canvas-strip'),
   // dock 悬浮批（作者裁定 2026-11-21 10:41「手机端 dock 在其他页面都是悬浮效果，但主会话
   // 却是截断的——落成标准和规范，进行自动化检查，都得是悬浮的」）：这是**第 9 道设计闸**

@@ -707,6 +707,9 @@ html[data-theme="light"] {
 .tfl-fab-add,
 .stand-fab,
 .g2-fab,
+.ui-fab,
+.ui-btn-glass,
+.ui-pill-group,
 .bot-topbar-pill,
 .header-actions-pill,
 .stand-fab-group.is-pill,
@@ -721,6 +724,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   backdrop-filter: var(--nf-glass-input-filter);
   border: 1px solid var(--fab-glass-border, var(--glass-border));
 }
+.ui-pill-group,
+.ui-btn-glass,
 .bot-topbar-pill,
 .header-actions-pill,
 .stand-fab-group.is-pill,

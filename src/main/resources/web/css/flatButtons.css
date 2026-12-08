@@ -104,7 +104,8 @@
      此前唯一态层 = 退役私有钩子的 hover（随钩子删除一并消失，实测三份共享态层
      零命中、族内零声明）。按扁平六态作者令（2026-11-05「落实到各处」）补全
      六态，登记台账 check-canvas-families.mjs 改判 shared-flat-buttons（实测命中）。 */
-  .lt-btn, .viewer-retry-btn
+  .lt-btn, .viewer-retry-btn,
+  .ui-btn, .ui-pill-btn
 ):active {
   transform: scale(var(--btn-press-scale));
 }
@@ -136,7 +137,8 @@
   /* canvas-video-player 批（2026-11-05）：画布视频控件族 */
   .canvas-video-btn,
   /* canvas-button-unify 收口（2026-11-18）：lt-btn / viewer-retry-btn 归位（同上） */
-  .lt-btn, .viewer-retry-btn
+  .lt-btn, .viewer-retry-btn,
+  .ui-btn, .ui-pill-btn
 ):focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
@@ -169,7 +171,8 @@
   /* canvas-video-player 批（2026-11-05）：画中画在不支持的浏览器上走原生 disabled */
   .canvas-video-btn,
   /* canvas-button-unify 收口（2026-11-18）：lt-btn / viewer-retry-btn 归位（同上） */
-  .lt-btn, .viewer-retry-btn
+  .lt-btn, .viewer-retry-btn,
+  .ui-btn, .ui-pill-btn
 ):is(:disabled, [aria-disabled="true"]) {
   opacity: var(--btn-disabled-opacity);
   cursor: not-allowed;

@@ -18,7 +18,7 @@ check(existsSync(resolve(ROOT, standSelectCssPath)), `S1 缺少统一选择框�
 
 if (existsSync(resolve(ROOT, standSelectJsPath))) {
   const js = read(standSelectJsPath);
-  for (const fn of ['createStandSelect', 'createStandCaret', 'createStandMenuRow', 'placeStandPopover']) {
+  for (const fn of ['createStandSelect', 'createStandMenuRow', 'placeStandPopover', 'trackPopoverPosition']) {
     check(js.includes(`export function ${fn}`), `S1 ${standSelectJsPath} 必须导出 ${fn}`);
   }
 }
@@ -106,9 +106,38 @@ for (const file of walkWeb(WEB)) {
   }
 }
 
+// 6. 无箭头极简胶囊 + 分级选择硬门禁（2026-12-08 作者令，对应 ui-kit-spec §1.4 & stand-dev 规范）
+const standSelectJsClean = stripComments(read(standSelectJsPath), false);
+const standSelectCssClean = stripComments(read(standSelectCssPath), false);
+check(
+  !/createStandCaret|stand-select-caret|chevron-down|▾|▼/.test(standSelectJsClean),
+  `S6 ${standSelectJsPath} 禁止在统一选择框触发器中使用下拉箭头（createStandCaret / stand-select-caret / chevron / ▾ / ▼）`,
+);
+check(
+  standSelectJsClean.includes('stand-select-back') && standSelectJsClean.includes('stand-select-group-item') && standSelectJsClean.includes('stand-select-prefix'),
+  `S6 ${standSelectJsPath} 必须原生支持分级选择（stand-select-group-item / stand-select-back）与极简前缀（stand-select-prefix）`,
+);
+check(
+  !/\.stand-select-caret\b/.test(standSelectCssClean) && /\.stand-select-trigger\s*\{[^}]*border-radius:\s*var\(--ds-radius-pill\)/s.test(standSelectCssClean),
+  `S6 ${standSelectCssPath} 禁止声明 .stand-select-caret，且 .stand-select-trigger 必须使用全圆角胶囊 var(--ds-radius-pill)`,
+);
+check(
+  !/createStandCaret|stand-select-caret|chevron-down|▾|▼/.test(dropdownJs),
+  'S6 js/dropdown.js 禁止在原生 select 触发器中渲染下拉箭头（createStandCaret / stand-select-caret / chevron / ▾ / ▼）',
+);
+
+for (const file of walkWeb(WEB)) {
+  if (!file.endsWith('.js')) continue;
+  const rel = relative(WEB, file).replace(/\\/g, '/');
+  const src = stripComments(readFileSync(file, 'utf8'), false);
+  if (/(?:stand-select-trigger|nf-select-trigger)/.test(src) && /(?:createStandCaret|stand-select-caret|chevron-down|▾|▼)/.test(src)) {
+    check(false, `S6 ${rel} 禁止在 select trigger 中渲染下拉箭头/chevron`);
+  }
+}
+
 if (errors.length) {
   for (const e of errors) console.error('FAIL select-unify:', e);
   process.exitCode = 1;
 } else {
-  console.log(`PASS select-unify: 唯一选择框组件(standSelect.js/css)单源、glass.css同源、dropdown.js统一(${FROZEN_NATIVE_SELECT_FILES.size}处自动收编)、botMode多选已统一、0新裸select`);
+  console.log(`PASS select-unify: 唯一选择框组件(standSelect.js/css)无箭头极简胶囊+分级选择、glass.css同源、dropdown.js统一(${FROZEN_NATIVE_SELECT_FILES.size}处自动收编)、botMode已统一、0新裸select`);
 }

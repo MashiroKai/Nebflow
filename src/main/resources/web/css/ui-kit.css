@@ -1,0 +1,273 @@
+/* ui-kit.css — 桌面端与手机端统一面板 / 悬浮按钮 / 胶囊组 / 主按钮规范样式库
+   约束说明：
+   - 毛玻璃材质（backdrop-filter / background / border）统一由 css/glass.css 供给（或叠加 .nf-glass），本文件不写 backdrop-filter（遵守 glass-spec.md G1）。
+   - 主按钮（.ui-btn-primary / .ui-pill-btn-primary / .ui-fab-primary）一律使用蓝宝石蓝 rgb(var(--sapphire)) + 纯白文字 #fff；亮/暗主题均禁止白底黑字或绿色主按钮。
+   - 同一行 2 个及以上连续悬浮/顶栏图标或操作按钮，必须包裹在 .ui-pill-group（或 .stand-fab-group.is-pill）内，子按钮不得各自渲染独立圆形边框。
+   - 扁平六态（无 text-shadow、无 gradient、无 drop-shadow、无 y 轴位移）遵守 flat-button-spec.md。 */
+
+/* ── 1. 统一面板结构（Desktop Modal/Drawer & Mobile Sheet/Full-page） ── */
+.ui-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 92vw);
+  max-height: 88vh;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-modal, 18px);
+  box-shadow: var(--cv-shadow);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.ui-panel--sheet,
+body.mobile-layer .ui-panel {
+  width: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.ui-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px var(--ds-panel-pad-x, 16px) 10px;
+  flex-shrink: 0;
+}
+
+.ui-panel-title {
+  margin: 0;
+  font-size: var(--ds-panel-title-fs, var(--ds-fs-title-lg, 17px));
+  font-weight: var(--ds-fw-semibold, 600);
+  color: var(--color-text);
+  line-height: 1.3;
+}
+
+.ui-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--ds-panel-pad-x, 16px) var(--cc-bottom-clearance, 84px);
+  scroll-padding-bottom: var(--cc-bottom-clearance, 84px);
+  box-sizing: border-box;
+}
+
+/* 悬浮底栏槽位（右下角或居中底部浮动，不挤压正文滚动） */
+.ui-panel-fab-bar {
+  position: absolute;
+  right: var(--fab-corner-right, 16px);
+  bottom: var(--fab-corner-bottom, 16px);
+  z-index: var(--z-overlay, 20);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  pointer-events: auto;
+}
+
+body.mobile-layer .ui-panel-fab-bar {
+  right: 16px;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+}
+
+/* ── 2. 连续悬浮按钮统一毛玻璃长胶囊容器（Pill Group，强制纯图标） ── */
+.ui-pill-group {
+  display: inline-flex;
+  align-items: center;
+  height: var(--fab-size, 40px);
+  padding: 4px;
+  gap: 4px;
+  border-radius: var(--ds-radius-pill, 999px);
+  box-sizing: border-box;
+}
+
+body.mobile-layer .ui-pill-group {
+  height: var(--fab-size-mobile, 48px);
+  padding: 5px;
+  gap: 4px;
+}
+
+.ui-pill-btn,
+.ui-pill-group > .ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-pill, 999px);
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+  box-shadow: none;
+  transition: background var(--btn-dur-state, 0.14s) ease,
+              color var(--btn-dur-state, 0.14s) ease,
+              filter var(--btn-dur-state, 0.14s) ease,
+              transform var(--btn-dur-state, 0.14s) ease,
+              opacity var(--btn-dur-state, 0.14s) ease;
+}
+
+body.mobile-layer .ui-pill-btn,
+body.mobile-layer .ui-pill-group > .ui-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+}
+
+.ui-pill-btn > svg,
+.ui-pill-group > .ui-btn > svg,
+.ui-fab > svg {
+  width: var(--fab-icon-size, 18px);
+  height: var(--fab-icon-size, 18px);
+  flex-shrink: 0;
+}
+
+@media (hover: hover) {
+  .ui-pill-btn:hover:not(:disabled) {
+    background: var(--ds-control-bg-hover, rgba(128, 128, 128, 0.14));
+  }
+}
+
+.ui-pill-btn[aria-pressed="true"] {
+  background: rgb(var(--sapphire) / 0.16);
+  color: rgb(var(--sapphire));
+}
+
+/* ── 3. 统一按钮体系（Primary / Secondary / Glass / Danger / Icon） ── */
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: var(--ds-radius-pill, 999px);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: none;
+  transition: background var(--btn-dur-state, 0.14s) ease,
+              filter var(--btn-dur-state, 0.14s) ease,
+              transform var(--btn-dur-state, 0.14s) ease,
+              opacity var(--btn-dur-state, 0.14s) ease;
+}
+
+body.mobile-layer .ui-btn {
+  min-height: var(--mtap, 40px);
+}
+
+/* 主按钮（Primary）：纯扁平全圆角蓝宝石蓝 + 白字，亮/暗主题禁用白底黑字与绿色 */
+.ui-btn-primary,
+.ui-pill-group > .ui-btn-primary,
+.ui-pill-btn-primary,
+.stand-fab-pill-btn.ui-pill-btn-primary,
+.g2-fab.ui-fab-primary {
+  background: rgb(var(--sapphire));
+  color: #fff;
+  border: none;
+  box-shadow: none;
+}
+
+.ui-pill-group > .ui-btn-primary,
+.ui-pill-group > .ui-pill-btn-primary {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+
+body.mobile-layer .ui-pill-group > .ui-btn-primary,
+body.mobile-layer .ui-pill-group > .ui-pill-btn-primary {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+}
+
+@media (hover: hover) {
+  .ui-btn-primary:hover:not(:disabled),
+  .ui-pill-btn-primary:hover:not(:disabled),
+  .stand-fab-pill-btn.ui-pill-btn-primary:hover:not(:disabled),
+  .g2-fab.ui-fab-primary:hover:not(:disabled) {
+    background: rgb(var(--sapphire));
+    filter: brightness(0.92);
+    color: #fff;
+  }
+}
+
+.ui-btn-primary:active:not(:disabled),
+.ui-pill-btn-primary:active:not(:disabled),
+.stand-fab-pill-btn.ui-pill-btn-primary:active:not(:disabled),
+.g2-fab.ui-fab-primary:active:not(:disabled) {
+  filter: brightness(0.86);
+}
+
+/* 次级按钮 */
+.ui-btn-secondary {
+  background: var(--ds-control-bg, rgba(128, 128, 128, 0.1));
+  color: var(--color-text);
+  border: 1px solid var(--ds-border);
+}
+
+@media (hover: hover) {
+  .ui-btn-secondary:hover:not(:disabled) {
+    background: var(--ds-control-bg-hover, rgba(128, 128, 128, 0.16));
+  }
+}
+
+/* 悬浮毛玻璃单钮（材质在 css/glass.css 登记） */
+.ui-btn-glass,
+.ui-fab {
+  color: var(--color-text);
+}
+
+@media (hover: hover) {
+  .ui-btn-glass:hover:not(:disabled),
+  .ui-fab:hover:not(:disabled) {
+    filter: brightness(1.03);
+  }
+}
+
+/* 危险按钮 */
+.ui-btn-danger {
+  background: rgb(220 38 38 / 0.12);
+  color: var(--color-danger, #ef4444);
+  border: 1px solid rgb(220 38 38 / 0.28);
+}
+
+@media (hover: hover) {
+  .ui-btn-danger:hover:not(:disabled) {
+    background: rgb(220 38 38 / 0.18);
+  }
+}
+
+/* 圆形图标按钮 */
+.ui-btn-icon {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+body.mobile-layer .ui-btn-icon {
+  width: var(--mtap, 40px);
+  height: var(--mtap, 40px);
+  min-height: var(--mtap, 40px);
+}

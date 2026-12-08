@@ -20,6 +20,7 @@ import { setHtmlTree } from './dom.js';
 import { createIconsIn } from './utils.js';
 import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
 import { createStandSelect } from './components/standSelect.js';
+import { createUiButton, createUiPillGroup } from './uiKit.js';
 import { syncSelectFace } from './dropdown.js';
 import { convItemKey, unhideConv } from './components/convSwipeActions.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
@@ -1149,7 +1150,9 @@ export function openBotProfileModal(bot) {
     multiple: false,
     searchable: true,
     clearable: false,
-    fullWidth: true,
+    fullWidth: false,
+    cascaded: true,
+    prefix: '模型',
     className: 'bot-profile-model-picker',
     placeholder: '跟随全局默认',
     emptyText: '加载模型列表中…',
@@ -1157,7 +1160,7 @@ export function openBotProfileModal(bot) {
     ariaLabel: '模型（可选）',
     options: [
       { value: '', label: '跟随全局默认' },
-      ...(selectedModelRef ? [{ value: selectedModelRef, label: selectedModelRef }] : []),
+      ...(selectedModelRef ? [{ value: selectedModelRef, label: selectedModelRef, group: selectedModelRef.includes('/') ? selectedModelRef.split('/')[0] : '' }] : []),
     ],
     value: selectedModelRef,
     onChange: (val) => {
@@ -1176,7 +1179,8 @@ export function openBotProfileModal(bot) {
     multiple: true,
     searchable: true,
     clearable: true,
-    fullWidth: true,
+    fullWidth: false,
+    prefix: '项目',
     className: 'bot-profile-project-picker',
     placeholder: '选择归属项目…',
     emptyText: '加载项目列表中…',
@@ -1201,7 +1205,8 @@ export function openBotProfileModal(bot) {
     multiple: true,
     searchable: true,
     clearable: true,
-    fullWidth: true,
+    fullWidth: false,
+    prefix: '插件',
     className: 'bot-profile-plugin-picker',
     placeholder: '选择 Bot 型插件…',
     emptyText: '加载 Bot 型插件列表中…',
@@ -1471,15 +1476,19 @@ export function openBotProfileModal(bot) {
     for (const m of models) {
       if (!m || !m.ref || seen.has(m.ref)) continue;
       seen.add(m.ref);
+      const group = m.provider || (m.ref.includes('/') ? m.ref.split('/')[0] : '');
+      const shortName = m.ref.includes('/') ? m.ref.split('/').slice(1).join('/') : m.ref;
       opts.push({
         value: m.ref,
-        label: m.label ? `${m.label} (${m.ref})` : m.ref,
-        desc: m.description || '',
+        label: m.label || shortName,
+        desc: m.description || (m.label ? shortName : ''),
+        group,
       });
     }
     if (selectedModelRef && !seen.has(selectedModelRef)) {
       seen.add(selectedModelRef);
-      opts.push({ value: selectedModelRef, label: selectedModelRef });
+      const group = selectedModelRef.includes('/') ? selectedModelRef.split('/')[0] : '';
+      opts.push({ value: selectedModelRef, label: selectedModelRef, group });
     }
     modelPicker.setOptions(opts);
     modelPicker.setValue(selectedModelRef);
@@ -1655,24 +1664,38 @@ export function openBotProfileModal(bot) {
     backHandle?.release?.();
     cornerFabs?.destroy();
     cornerFabs = null;
+    modelPicker.destroy();
+    projectsPicker.destroy();
+    pluginsPicker.destroy();
     hostEl.remove();
     document.removeEventListener('keydown', onKey);
   };
 
-  const actions = document.createElement('div');
-  actions.className = 'bot-modal-actions';
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'bot-btn-secondary';
-  closeBtn.textContent = '关闭';
-  const editProjectsBtn = document.createElement('button');
-  editProjectsBtn.type = 'button';
-  editProjectsBtn.className = 'bot-btn-secondary';
-  editProjectsBtn.textContent = '项目与模型';
-  const saveBtn = document.createElement('button');
-  saveBtn.type = 'button';
-  saveBtn.className = 'bot-btn-primary';
-  saveBtn.textContent = '保存';
+  const closeBtn = createUiButton({
+    icon: 'x',
+    label: '关闭',
+    title: '关闭',
+    variant: 'pill',
+    iconOnly: true,
+    className: 'bot-profile-close-btn',
+    onClick: close,
+  });
+  const editProjectsBtn = createUiButton({
+    icon: 'sliders-horizontal',
+    label: '项目与模型',
+    title: '项目与模型',
+    variant: 'pill',
+    iconOnly: true,
+    className: 'bot-profile-projects-btn',
+  });
+  const saveBtn = createUiButton({
+    icon: 'check',
+    label: '保存',
+    title: '保存',
+    variant: 'primary',
+    iconOnly: true,
+    className: 'bot-profile-save-btn',
+  });
 
   const onKey = (e) => {
     if (e.key === 'Escape') close();
@@ -1808,6 +1831,7 @@ export function openBotProfileModal(bot) {
           id: 'bot-profile-save-fab',
           icon: 'check',
           label: '保存',
+          className: 'ui-pill-btn-primary',
           onClick: handleSave,
         },
       ],
@@ -1817,17 +1841,17 @@ export function openBotProfileModal(bot) {
     sourceFabBtn = subpage.querySelector('#bot-profile-source-fab');
     document.body.appendChild(subpage);
   } else {
-    closeBtn.addEventListener('click', close);
     backdrop.addEventListener('click', (e) => {
       if (e.target === backdrop) close();
     });
     editProjectsBtn.addEventListener('click', openEditProjects);
     saveBtn.addEventListener('click', handleSave);
-    actions.append(closeBtn, editProjectsBtn, saveBtn);
-    modal.appendChild(actions);
+    const actionsBar = document.createElement('div');
+    actionsBar.className = 'ui-panel-fab-bar bot-profile-fab-bar';
+    actionsBar.appendChild(createUiPillGroup([closeBtn, editProjectsBtn, saveBtn], { ariaLabel: 'Bot 资料操作' }));
     const modalFrame = document.createElement('div');
     modalFrame.className = 'bot-profile-modal-frame';
-    modalFrame.appendChild(modal);
+    modalFrame.append(modal, actionsBar);
     cornerFabs = mountCornerFabs(modalFrame, {
       bl: [sourceFabItem],
     });

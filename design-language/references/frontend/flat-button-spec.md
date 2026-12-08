@@ -236,6 +236,8 @@ status: active
 | `.tfl-fab-add` | 禁 | — |
 | `.todo-create-btn` | 按焦禁 | 本批收尾补位 |
 | `.tw-btn` | 按焦禁 | 本批收尾补位 |
+| `.ui-btn` | 按焦禁 | UI Kit 统一按钮基类（2026-12-08） |
+| `.ui-pill-btn` | 按焦禁 | UI Kit 胶囊组子按钮（2026-12-08） |
 | `.viewer-retry-btn` | 按焦禁hover过 | canvas-button-unify 收口（2026-11-18） |
 
 > **撤登记（与「新增一行」对称，同样两处同步）**：`.neblink-switch-btn` 行已随设置页

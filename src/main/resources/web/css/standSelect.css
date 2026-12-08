@@ -1,7 +1,7 @@
-/* standSelect.css — 全站唯一选择框设计样式（单源真源：主会话思考/模型胶囊 + 玻璃弹层）
+/* standSelect.css — 全站唯一选择框设计样式（无箭头极简胶囊 + 分级选择）
    ═══════════════════════════════════════════════════════════════════════════
    材质（玻璃底 / 描边 / 投影 / blur）单源在 css/glass.css（.stand-select-menu 与
-   .composer-model-menu 同块注册），本文件只承载触发胶囊与选项菜单的几何与交互态。 */
+   .composer-model-menu 同块注册），本文件只承载极简无箭头触发胶囊与分级选项菜单的几何与交互态。 */
 
 .stand-select-wrap {
   position: relative;
@@ -14,22 +14,22 @@
   width: 100%;
 }
 
-/* ── 触发胶囊（与主会话 .mchain-chip / .composer-model 同源）─────────────── */
+/* ── 极简无箭头触发胶囊（1:1 对齐主会话 .composer-model / .composer-think）── */
 .stand-select-trigger {
   position: relative;
   display: inline-flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: var(--ds-space-1);
-  min-height: 28px;
+  height: 24px;
   max-width: 100%;
-  padding: 4px var(--ds-space-inline-x);
+  padding: 0 10px;
   background: var(--ds-etched-bg);
   border: 1px solid var(--ds-etched-border);
   border-radius: var(--ds-radius-pill);
   color: var(--color-text);
   font: 400 var(--ds-fs-meta) inherit;
-  line-height: 1.25;
+  line-height: 1.2;
   text-align: left;
   cursor: pointer;
   transition: border-color 140ms ease, background-color 140ms ease;
@@ -56,23 +56,21 @@
   color: var(--color-text-muted);
 }
 
-.stand-select-val {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
+.stand-select-prefix {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
   white-space: nowrap;
 }
 
-.stand-select-caret {
-  flex-shrink: 0;
-  width: 10px;
-  height: 10px;
-  color: var(--color-text-muted);
-  transition: transform 140ms ease, color 140ms ease;
+.stand-select-val {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.stand-select-trigger[aria-expanded="true"] .stand-select-caret {
-  transform: rotate(180deg);
-  color: var(--color-text);
+.stand-select-wrap.is-full .stand-select-val {
+  flex: 1 1 auto;
 }
 
 /* ── 弹出菜单（材质单源见 css/glass.css .stand-select-menu）───────────────── */
@@ -95,26 +93,27 @@
   display: flex;
   align-items: center;
   gap: var(--ds-space-1);
-  padding: 2px 2px 4px;
+  padding: 0 2px 4px;
+  border-bottom: 1px solid var(--ds-etched-border);
+  margin-bottom: 2px;
 }
 .stand-select-search {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 5px var(--ds-space-2);
-  border: 1px solid var(--ds-etched-border);
+  padding: 4px var(--ds-space-2);
+  border: 0;
   border-radius: var(--ds-radius-chip);
-  background: var(--ds-etched-bg);
+  background: transparent;
   color: var(--color-text);
   font: 400 var(--ds-fs-meta) inherit;
 }
 .stand-select-search:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+  outline: none;
 }
 .stand-select-clear {
   flex-shrink: 0;
-  padding: 4px var(--ds-space-2);
-  border: 1px solid transparent;
+  padding: 3px var(--ds-space-2);
+  border: 0;
   border-radius: var(--ds-radius-chip);
   background: transparent;
   color: var(--color-text-muted);
@@ -140,32 +139,54 @@
   pointer-events: none;
 }
 
+.stand-select-back {
+  align-self: flex-start;
+  width: auto;
+  padding: var(--ds-space-1) var(--ds-space-2) var(--ds-space-1h);
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: 400 var(--ds-fs-meta) inherit;
+  border-radius: var(--ds-radius-chip);
+  justify-content: flex-start;
+}
+.stand-select-back:hover:not(:disabled) {
+  color: var(--color-text);
+  background: transparent;
+}
+
+.stand-select-group-item .stand-select-item-mark {
+  font-size: var(--ds-fs-hint);
+  opacity: 0.6;
+}
+
 .stand-select-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-2);
   width: 100%;
-  padding: 6px var(--ds-space-2);
-  border: 1px solid transparent;
+  padding: 5px var(--ds-space-2);
+  border: 0;
   border-radius: var(--ds-radius-chip);
   background: transparent;
   color: var(--color-text);
   font: 400 var(--ds-fs-meta) inherit;
+  line-height: 1.35;
   text-align: left;
   cursor: pointer;
+  transition: background-color 120ms ease;
 }
 .stand-select-item:hover:not(:disabled),
 .stand-select-item:focus-visible {
   background: var(--ds-etched-bg);
-  border-color: var(--ds-etched-border);
 }
 .stand-select-item:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 .stand-select-item[aria-selected="true"] {
-  border-color: rgb(var(--sapphire) / 0.5);
+  background: rgb(var(--sapphire) / 0.12);
   font-weight: 500;
 }
 .stand-select-item:disabled {
