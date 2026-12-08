@@ -35,6 +35,12 @@ body.mobile-layer .conv-swipe-content {
   padding: var(--ds-space-2) var(--ds-space-inline-x);
 }
 
+.fm-conv-row.conv-swipe-item > .conv-swipe-content,
+body.mobile-layer .fm-conv-row.conv-swipe-item > .conv-swipe-content {
+  gap: var(--conv-row-gap);
+  padding: var(--conv-row-pad-y) var(--conv-row-pad-x) var(--conv-row-pad-y) var(--conv-row-pad-left);
+}
+
 :is(.fm-conv-row, .fm-row).conv-swipe-item.is-swiping .conv-swipe-content,
 :is(.fm-conv-row, .fm-row).conv-swipe-item.is-open .conv-swipe-content {
   background: var(--color-bg);

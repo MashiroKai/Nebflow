@@ -679,7 +679,7 @@ button.fm-req-decline:focus-visible {
   display: flex;
   align-items: center;
   gap: var(--conv-row-gap);
-  padding: var(--conv-row-pad-y) var(--conv-row-pad-x);
+  padding: var(--conv-row-pad-y) var(--conv-row-pad-x) var(--conv-row-pad-y) var(--conv-row-pad-left);
   min-height: var(--conv-row-min-h);
   border-radius: var(--conv-row-radius);
 }
