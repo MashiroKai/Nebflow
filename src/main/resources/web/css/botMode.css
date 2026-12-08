@@ -405,34 +405,7 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
   outline-offset: -2px;
 }
 
-/* Main chat header: Return to Main Session button + Bot avatar */
-.bot-return-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 11px;
-  border-radius: var(--ds-radius-pill);
-  border: 1px solid var(--ds-border);
-  background: var(--ds-control-bg);
-  color: var(--color-text);
-  font-size: 12.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  box-shadow: var(--btn-shadow);
-  transition: background var(--ds-dur-hover) ease, border-color var(--ds-dur-hover) ease;
-}
-
-.bot-return-btn:hover,
-.bot-return-btn:focus-visible {
-  background: var(--ds-control-bg-hover);
-  border-color: var(--ds-accent);
-}
-
-.bot-return-btn[hidden] {
-  display: none;
-}
-
+/* Main chat header: Bot avatar */
 .bot-header-avatar {
   display: inline-flex;
   align-items: center;

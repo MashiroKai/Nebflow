@@ -2998,6 +2998,11 @@ body:not(.mobile-layer) #profile-face-overlay {
   border-radius: 0;
 }
 /* The window's input bar follows the Agent input bar: same edge slot, bottom flush with the main column. */
+.fm-modal-main > .fm-flow {
+  padding-left: var(--ds-main-col-edge-x);
+  padding-right: var(--ds-main-col-edge-x);
+  gap: calc(var(--ds-space-1h) * 2);
+}
 .fm-modal-main > .fm-input-bar { margin: 0 var(--ds-main-col-edge-x) 0; }
 .fm-modal-main > .fm-modal-toast { top: calc(var(--fm-head-h) + var(--ds-space-2)); }
 /* The group drawer opens at the top of the window, below the header. */
@@ -3016,7 +3021,6 @@ body:not(.mobile-layer) #profile-face-overlay {
 #header .fm-main-head > .fm-modal-avatar { zoom: 0.7; }   /* the 40px identity avatar becomes the header's 28px icon */
 #header .fm-main-head > .fm-modal-title { flex: 0 1 auto; align-items: center; min-width: 0; }
 #header .fm-main-head .fm-modal-id { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Going back to the Agent is the flipped avatar in the activity bar; one way back, not two. */
 #header .fm-main-head > .fm-modal-close { display: none; }
 
 /* Desktop friend/group/device conversation header: aligned with Bot/Temp frameless floating glass */
@@ -3056,6 +3060,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-a
   zoom: 1;
   width: var(--cv-size-circle, 40px);
   height: var(--cv-size-circle, 40px);
+  border-radius: 50%;
   box-shadow: var(--btn-shadow);
   pointer-events: auto;
 }
@@ -3067,6 +3072,10 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-t
   gap: 6px;
   max-width: 280px;
   pointer-events: auto;
+}
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-title .fm-modal-name {
+  font-size: var(--ds-fs-hint, 12px);
+  line-height: 1.2;
 }
 body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open {
   width: var(--cv-size-circle, 40px);
@@ -3093,10 +3102,10 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-right {
 }
 body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill {
   height: var(--cv-size-circle, 40px);
-  padding: 0 5px;
+  padding: 0 4px;
   gap: 2px;
 }
-body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill :is(#search-btn, #reminder-btn) {
+body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill #search-btn {
   width: 32px;
   height: 32px;
   color: var(--color-text);
@@ -3104,18 +3113,19 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill :is(#s
   align-items: center;
   justify-content: center;
 }
-body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill :is(#search-btn, #reminder-btn) svg {
+body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill #search-btn svg {
   width: var(--cv-icon, 18px);
   height: var(--cv-icon, 18px);
 }
 
-/* The Agent-only header controls rest while a conversation is shown. They are addressed through .header-right (a
+/* The Agent/Bot-only header controls rest while a social conversation is shown. They are addressed through .header-right (a
    class that exists only in #header), not through #header itself: the glass gate reads a #header ancestor as "this
    surface sits in the top band" and would then judge those controls' own translucent fills. */
 #main.fm-social-main .header-center > :not(.fm-main-head) { display: none; }
 #main.fm-social-main .header-right #bot-topbar-pill,
 #main.fm-social-main .header-right #bypass-dropdown,
 #main.fm-social-main .header-right #voice-toggle-btn,
+#main.fm-social-main .header-right #reminder-btn,
 #main.fm-social-main .header-right #bg-indicator,
 #main.fm-social-main .header-right #pending-asks-indicator,
 #main.fm-social-main .header-right #held-receipts-indicator,
@@ -3126,24 +3136,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill :is(#s
 #main.fm-social-main > #top-overlays,
 #main.fm-social-main > #g2-edge-fade,
 #main.fm-social-main > .scroll-new-pill { visibility: hidden; }
-
-/* Activity-bar avatar: keep static without 3D flip animation when entering a conversation. */
-#activity-avatar .activity-avatar-agent {
-  display: none;
-  width: 100%;
-  height: 100%;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  overflow: hidden;
-  pointer-events: none;
-}
-#activity-avatar[data-face='agent'] .activity-avatar-agent { display: flex; }
-#activity-avatar[data-face='agent'] > picture,
-#activity-avatar[data-face='agent'] > .activity-avatar-photo,
-#activity-avatar[data-face='agent'] > .activity-avatar-letter { display: none; }
-.activity-avatar-agent-photo { width: 100%; height: 100%; object-fit: cover; }
-.activity-avatar-agent-logo { width: 24px; height: 24px; object-fit: contain; }
 
 /* ── 消息列表「N 条未读 · 一键跳到最早未读」（unreadjump 批 2026-12-05）─────────
    形态理由（见 js/messages.js renderUnreadJumpEntry 注）：

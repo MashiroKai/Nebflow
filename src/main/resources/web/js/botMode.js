@@ -4,7 +4,6 @@ import { sendWs, onMessage } from './ws.js';
 import { resetChatForActiveSession, saveInputDraft, restoreInputDraft } from './sidebar.js';
 import { chatViews } from './chatView.js';
 import { saveSessionScrollState } from './chat/sessionHistoryCache.js';
-import { flipAvatarToAgent, restoreAvatarAccountFace } from './activityBar.js';
 import { EVENTS, emit } from './events.js';
 import { clearBotUnread, getBotSessionUnreadCount } from './botUnread.js';
 import { captureMainUnreadOnOpen } from './utils.js';
