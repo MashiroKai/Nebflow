@@ -123,6 +123,9 @@ private[gateway] object PresenceRoutes:
   // remote-output 轮询的防叠加面：同 jobId 1.5s 内的重复拉取（多面板 / 双开卡）
   // 直接回放缓存读数——对端不被连续 tail 轰炸。失败读数同缓存（设备离线时
   // 前端 3s 轮询不至于每次都打满完整超时）。进程内存态（重启即空，无害）。
+  private val subagentSnapshotCache =
+    new java.util.concurrent.ConcurrentHashMap[String, (Long, Set[String], String, Json)]()
+
   private val remoteTailCache: Ref[IO, Map[String, (Long, Json)]] = Ref.unsafe(Map.empty)
   private val RemoteTailMinIntervalMs: Long = 1500L
 
@@ -991,6 +994,7 @@ private[gateway] object PresenceRoutes:
                   "exitCode" -> o.exitCode.asJson,
                   "errorHint" -> o.errorHint.asJson,
                   "kind" -> o.kind.asJson,
+                  "sourceKind" -> (if o.kind.contains("remote") then "remote-retained" else "local").asJson,
                   "deviceName" -> o.deviceName.asJson,
                   "outputPath" -> o.outputPath.asJson,
                   "startedAtMs" -> o.startedAtMs.asJson,
@@ -1036,9 +1040,55 @@ private[gateway] object PresenceRoutes:
               )
             case Some(t) =>
               val nowMs = System.currentTimeMillis()
-              cachedRemoteTail(jobId, nowMs).flatMap {
-                case Some(cached) => Ok(cached)
-                case None =>
+              val offsetOpt = req.uri.params.get("offset").flatMap(_.toLongOption)
+              val genOpt = req.uri.params.get("generation").filter(_.nonEmpty)
+              val maxBytes = req.uri.params
+                .get("maxBytes")
+                .flatMap(_.toIntOption)
+                .map(m => math.max(1, math.min(m, nebflow.core.tools.RemoteBgOutputLog.TailMaxBytes.toInt)).toLong)
+                .getOrElse(nebflow.core.tools.RemoteBgOutputLog.TailMaxBytes)
+
+              def legacyFallback(): IO[Response[IO]] =
+                cachedRemoteTail(jobId, nowMs).flatMap {
+                  case Some(cached) => Ok(cached)
+                  case None =>
+                    nebflow.core.tools.RemoteExecutor.current match
+                      case None =>
+                        Ok(
+                          unavailableRemoteTail(
+                            jobId,
+                            t.deviceName,
+                            t.outputPath,
+                            "remote executor not initialized (NebLink disabled?)",
+                            "noExecutor"
+                          )
+                        )
+                      case Some(re) =>
+                        re.readBgLogTail(t.deviceName, t.outputPath).flatMap {
+                          case Right(text) =>
+                            val body = Json.obj(
+                              "taskId" -> jobId.asJson,
+                              "protocol" -> "legacy-tail".asJson,
+                              "status" -> "running".asJson,
+                              "available" -> true.asJson,
+                              "output" -> text.asJson,
+                              "tailBytes" -> text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong.asJson,
+                              "truncated" -> (text
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                                .length
+                                .toLong >= nebflow.core.tools.RemoteBgOutputLog.TailMaxBytes).asJson,
+                              "deviceName" -> t.deviceName.asJson,
+                              "outputPath" -> t.outputPath.asJson
+                            )
+                            putRemoteTailCache(jobId, nowMs, body) *> Ok(body)
+                          case Left(reason) =>
+                            val body = unavailableRemoteTail(jobId, t.deviceName, t.outputPath, reason, "pullFailed")
+                            putRemoteTailCache(jobId, nowMs, body) *> Ok(body)
+                        }
+                }
+
+              offsetOpt match
+                case Some(clientOffset) if nebflow.shared.SubscriptionReadFlags.remoteLogStreamEnabled =>
                   nebflow.core.tools.RemoteExecutor.current match
                     case None =>
                       Ok(
@@ -1051,27 +1101,58 @@ private[gateway] object PresenceRoutes:
                         )
                       )
                     case Some(re) =>
-                      re.readBgLogTail(t.deviceName, t.outputPath).flatMap {
-                        case Right(text) =>
-                          val body = Json.obj(
-                            "taskId" -> jobId.asJson,
-                            "status" -> "running".asJson,
-                            "available" -> true.asJson,
-                            "output" -> text.asJson,
-                            "tailBytes" -> text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong.asJson,
-                            "truncated" -> (text
-                              .getBytes(java.nio.charset.StandardCharsets.UTF_8)
-                              .length
-                              .toLong >= nebflow.core.tools.RemoteBgOutputLog.TailMaxBytes).asJson,
-                            "deviceName" -> t.deviceName.asJson,
-                            "outputPath" -> t.outputPath.asJson
+                      re.readBgLogChunk(t.deviceName, t.outputPath, genOpt, math.max(0L, clientOffset), maxBytes).flatMap {
+                        case Right(Right(chunk)) if chunk.kind == "missing" =>
+                          Ok(
+                            unavailableRemoteTail(
+                              jobId,
+                              t.deviceName,
+                              t.outputPath,
+                              "remote log file not yet created",
+                              "pullFailed"
+                            )
                           )
-                          putRemoteTailCache(jobId, nowMs, body) *> Ok(body)
+                        case Right(Right(chunk)) =>
+                          Ok(
+                            Json.obj(
+                              "taskId" -> jobId.asJson,
+                              "protocol" -> "stream-v1".asJson,
+                              "kind" -> chunk.kind.asJson,
+                              "generation" -> chunk.generation.asJson,
+                              "from" -> chunk.from.asJson,
+                              "next" -> chunk.next.asJson,
+                              "data" -> chunk.data.asJson,
+                              "more" -> chunk.more.asJson,
+                              "truncated" -> chunk.truncated.asJson,
+                              "status" -> "running".asJson,
+                              "available" -> true.asJson,
+                              "deviceName" -> t.deviceName.asJson,
+                              "outputPath" -> t.outputPath.asJson
+                            )
+                          )
+                        case Right(Left(tailText)) =>
+                          Ok(
+                            Json.obj(
+                              "taskId" -> jobId.asJson,
+                              "protocol" -> "legacy-tail".asJson,
+                              "status" -> "running".asJson,
+                              "available" -> true.asJson,
+                              "output" -> tailText.asJson,
+                              "tailBytes" -> tailText.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong.asJson,
+                              "truncated" -> (tailText
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                                .length
+                                .toLong >= nebflow.core.tools.RemoteBgOutputLog.TailMaxBytes).asJson,
+                              "deviceName" -> t.deviceName.asJson,
+                              "outputPath" -> t.outputPath.asJson
+                            )
+                          )
                         case Left(reason) =>
-                          val body = unavailableRemoteTail(jobId, t.deviceName, t.outputPath, reason, "pullFailed")
-                          putRemoteTailCache(jobId, nowMs, body) *> Ok(body)
+                          Ok(unavailableRemoteTail(jobId, t.deviceName, t.outputPath, reason, "pullFailed"))
                       }
-              }
+                case _ =>
+                  legacyFallback()
+              end match
           }
         }
 
@@ -1713,30 +1794,40 @@ private[gateway] object PresenceRoutes:
           if !nebflow.core.delegate.DelegateRegistry.validId(rootSessionId) then
             BadRequest(Json.obj("error" -> "invalid session id".asJson))
           else
+            val useWeak = nebflow.shared.SubscriptionReadFlags.snapshotWeakEtagEnabled
+            val useFast = nebflow.shared.SubscriptionReadFlags.snapshotFastPathEnabled
             sharedResources.agentRegistry.get.flatMap { registry =>
-              sharedResources.subAgentTaskStore.findAllTasks().flatMap { tasks =>
-                val rows = ChainsReadFace.scopedTaskRows(rootSessionId, tasks, registry)
-                val body = Json.obj(
-                  "rootSessionId" -> rootSessionId.asJson,
-                  // 面板残行清理批（2026-12-05）：**已失效（重启前会话）**位——判据单点
-                  // [[nebflow.core.delegate.DelegateStaleness.ofStoreRow]]，活性输入 = 本实例
-                  // 在册快照（`registry` 键在场；与 /api/chains 的 live 读数同一事实面）。
-                  // 前端只读这位（零推导）：面板据此把「没有终态 + 会话已不在」的行显示成
-                  // 「已失效（重启前会话）」并允许清理，不再显示误导性的 frozen。
-                  "tasks" -> rows
-                    .map(t =>
-                      ChainsReadFace.taskVisibilityJson(
-                        t,
-                        stale = nebflow.core.delegate.DelegateStaleness.ofStoreRow(
-                          liveRunning = registry.contains(t.taskId),
-                          status = t.status,
-                          executionStatus = t.executionStatus
+              sharedResources.subAgentTaskStore.findAllTasksWithVersion().flatMap { case (storeVer, tasks) =>
+                val liveIds = registry.keySet
+                val cachedOpt =
+                  if useFast then Option(subagentSnapshotCache.get(rootSessionId))
+                  else None
+                cachedOpt match
+                  case Some((cVer, cLive, cEtag, cBody))
+                      if cVer == storeVer && cLive == liveIds && cEtag.startsWith("W/") == useWeak =>
+                    HttpCache.conditionalOk(req, cBody, cEtag)
+                  case _ =>
+                    val rows = ChainsReadFace.scopedTaskRows(rootSessionId, tasks, registry)
+                    val body = Json.obj(
+                      "rootSessionId" -> rootSessionId.asJson,
+                      "tasks" -> rows
+                        .map(t =>
+                          ChainsReadFace.taskVisibilityJson(
+                            t,
+                            stale = nebflow.core.delegate.DelegateStaleness.ofStoreRow(
+                              liveRunning = registry.contains(t.taskId),
+                              status = t.status,
+                              executionStatus = t.executionStatus
+                            )
+                          )
                         )
-                      )
+                        .asJson
                     )
-                    .asJson
-                )
-                HttpCache.conditionalOk(req, body, HttpCache.ofJson(body))
+                    val etag = if useWeak then HttpCache.ofWeakJson(body) else HttpCache.ofJson(body)
+                    if useFast then subagentSnapshotCache.put(rootSessionId, (storeVer, liveIds, etag, body))
+                    else subagentSnapshotCache.remove(rootSessionId)
+                    HttpCache.conditionalOk(req, body, etag)
+                end match
               }
             }
         }

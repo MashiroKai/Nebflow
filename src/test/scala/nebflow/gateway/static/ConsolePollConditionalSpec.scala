@@ -36,7 +36,7 @@ class ConsolePollConditionalSpec extends FunSuite:
     val routes = src("src/main/scala/nebflow/gateway/PresenceRoutes.scala")
     val idx = routes.indexOf("""Root / "subagent-tasks" / rootSessionId""")
     assert(idx >= 0, "the /subagent-tasks/:id read face must exist")
-    val block = routes.substring(idx, math.min(routes.length, idx + 1400))
+    val block = routes.substring(idx, math.min(routes.length, idx + 2400))
     assert(
       block.contains("HttpCache.conditionalOk"),
       "the console's highest-frequency read face must answer If-None-Match with 304 (zero body when unchanged)"
@@ -47,7 +47,7 @@ class ConsolePollConditionalSpec extends FunSuite:
     val js = src("src/main/resources/web/js/delegateChainProvider.js")
     val idx = js.indexOf("/api/subagent-tasks/")
     assert(idx >= 0, "the scoped-task fetch must exist")
-    val block = js.substring(idx, math.min(js.length, idx + 900))
+    val block = js.substring(idx, math.min(js.length, idx + 1500))
     assert(!block.contains("cache: 'no-store'"), "the 5s poll must not disable the HTTP cache")
     assert(block.contains("cache: 'no-cache'"), "the 5s poll must store + revalidate (If-None-Match)")
   }

@@ -28,6 +28,7 @@ import { chainForTask, chainLabel } from './bgSourceChain.js';
 import { key } from './branding.js';
 import { statusIcon, escapeHtml } from './utils.js';
 import { nfIconHtml } from './iconButtons.js';
+import { open as openSubscription } from './subscriptionRead.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层输出卡铺满屏 + 左上返回（桌面零变化）。
 import { mobileSheetBack } from './mobile/popSheet.js';
 
@@ -404,24 +405,12 @@ function appendOutput(text) {
   if (nearBottom) pre.scrollTop = pre.scrollHeight;
 }
 
-// ── 轮询（字节游标增量；2026-09-10 修复：预算+终局态）──────
-function stopPoll() {
-  if (cur && cur.pollTimer) { clearInterval(cur.pollTimer); cur.pollTimer = null; }
-}
-
-// 终局收口：停一切定时器与在途请求。所有终局路径（终态到达/404/失败预算/
-// 总预算）必须走这里——禁任何无限静默等待。
+// ── 轮询（统一订阅生命周期 subscriptionRead；本地与远端增量游标）──────
 function stopAll() {
   if (!cur) return;
-  stopPoll();
-  if (cur.totalTimer) { clearTimeout(cur.totalTimer); cur.totalTimer = null; }
-  if (cur.retryTimer) { clearTimeout(cur.retryTimer); cur.retryTimer = null; }
-  if (cur.abortCtl) { try { cur.abortCtl.abort(); } catch { /* */ } cur.abortCtl = null; }
+  if (cur.sub) { cur.sub.close(); cur.sub = null; }
 }
 
-// 读取失败终局（预算耗尽）：明确错误提示 + 停止一切等待，面板可关闭。
-// remote 模式专措（输出查看补全批）：设备通道拉不到 ≠ 本地网络故障——
-// 「设备可能离线」语义，不用本地措辞搪塞。
 function showReadFailure() {
   if (!cur || cur.closed) return;
   stopAll();
@@ -430,128 +419,99 @@ function showReadFailure() {
   showPlaceholder(t(cur.remoteMode ? 'bg.detail.remoteOffline' : 'bg.detail.readError'));
 }
 
-// 带 8s 挂死兜底的 fetch（AbortController；响应到达即拆定时器）。
-async function fetchWithTimeout(url, opts) {
+function showBudgetStopped() {
+  if (!cur || cur.closed) return;
+  stopAll();
+  const dotEl = overlayEl.querySelector('.bgt-dot');
+  if (dotEl) dotEl.className = 'bg-task-status bg-status-done bgt-dot';
+  showPlaceholder(t('bg.detail.stopped'));
+}
+
+async function fetchWithTimeout(url, opts, parentSignal) {
   const ctl = new AbortController();
-  cur.abortCtl = ctl;
+  const onParentAbort = () => ctl.abort();
+  if (parentSignal) {
+    if (parentSignal.aborted) ctl.abort();
+    else parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  }
   const timer = setTimeout(() => ctl.abort(), FETCH_TIMEOUT_MS);
   try {
     return await fetch(url, { ...opts, signal: ctl.signal });
   } finally {
     clearTimeout(timer);
-    if (cur && cur.abortCtl === ctl) cur.abortCtl = null;
+    if (parentSignal) parentSignal.removeEventListener('abort', onParentAbort);
   }
-}
-
-async function pollOnce() {
-  if (!cur || cur.closed) return;
-  let resp = null;
-  try {
-    resp = await fetchWithTimeout(
-      `/api/bg-tasks/${encodeURIComponent(cur.taskId)}/output?offset=${cur.offset}`,
-      { headers: authHeaders() }
-    );
-  } catch {
-    // 网络/超时失败：计入预算（旧版静默 return 无上限——卡死主根因之一）。
-    onReadFailure();
-    return;
-  }
-  if (!cur || cur.closed) return;
-  if (resp.status === 404) {
-    // 未知任务：remote 任务从未缓冲 / 留存区已淘汰。仅首拍降级提示，
-    // 已有数据时（极端：轮询中被淘汰）保留现有内容只停轮询。
-    // 状态 chip 不谎报（2026-09-10 修复：旧版写死 cancelled——已完成任务
-    // 被留存淘汰后显示「已取消」，与面板行「已完成」矛盾）。
-    if (!cur.gotData) showPlaceholder(t('bg.detail.notFound'));
-    const dotEl = overlayEl.querySelector('.bgt-dot');
-    if (dotEl) dotEl.className = 'bg-task-status bg-status-done bgt-dot';
-    stopAll();
-    return;
-  }
-  if (!resp.ok) { onReadFailure(); return; } // HTTP 错误——计入预算，不再静默
-  let data = null;
-  try {
-    data = await resp.json();
-  } catch {
-    onReadFailure(); // 响应体损坏同预算处理
-    return;
-  }
-  if (!cur || cur.closed) return;
-  cur.failCount = 0;
-  cur.gotData = true;
-  if (data.outputPath) cur.outputPath = data.outputPath;
-  hidePlaceholder();
-  if (data.output) appendOutput(data.output);
-  else if (!cur.text) {
-    // #753「点进去永远是空」语义面：运行中且暂无输出 ≠ 空数据——明示「还在跑、
-    // 没产出」（等待型/轮询任务整段无 stdout 是常态）。终态空输出仍走既有空词。
-    const runningEmpty = !data.status || data.status === 'running';
-    showPlaceholder(t(runningEmpty ? 'bg.detail.waitingLive' : 'bg.detail.empty'));
-  }
-  if (typeof data.nextOffset === 'number') cur.offset = data.nextOffset;
-  renderMeta(data);
-  renderStatus(data.status, data.exitCode);
-  renderTerminalState(data.status, data.exitCode);
-  if (data.truncated) showTruncatedNote();
-  if (data.errorHint) showErrorHint(data.errorHint);
-  if (data.status && data.status !== 'running') { stopAll(); return; }
-  // 单次读取模式（终态行）但 store 竟返回 running（行状态过时/竞态）→
-  // 就地转轮询模式直到终态（预算照常生效）。
-  if (cur.oneShot) {
-    cur.oneShot = false;
-    armTotalBudget();
-    cur.pollTimer = setInterval(pollOnce, 2000);
-  }
-}
-
-// 失败预算判定：超限 → 明确错误终局（禁无限静默等待）；未超限 → 安排下一拍
-// （oneShot 的「首拍+2 重试」由 retryTimer 驱动；轮询模式由 interval 驱动）。
-function onReadFailure() {
-  if (!cur || cur.closed) return;
-  cur.failCount = (cur.failCount || 0) + 1;
-  if (cur.oneShot) {
-    if (cur.failCount >= MAX_ONESHOT_ATTEMPTS) { showReadFailure(); return; }
-    if (!cur.retryTimer) cur.retryTimer = setTimeout(() => { if (cur && !cur.closed) { cur.retryTimer = null; pollOnce(); } }, 1200);
-    return;
-  }
-  if (cur.failCount >= MAX_POLL_FAILS) showReadFailure();
-}
-
-// 轮询模式总预算：10min 无终态 → 停轮询并明示（persistent/僵死任务防线）。
-function armTotalBudget() {
-  if (!cur || cur.totalTimer) return;
-  cur.totalTimer = setTimeout(() => {
-    if (!cur || cur.closed) return;
-    stopAll();
-    const dotEl = overlayEl.querySelector('.bgt-dot');
-    if (dotEl) dotEl.className = 'bg-task-status bg-status-done bgt-dot';
-    showPlaceholder(t('bg.detail.stopped'));
-  }, MAX_POLL_TOTAL_MS);
 }
 
 function startPoll() {
-  stopPoll();
-  // 完成态行走单次读取模式（2026-09-10 验收①：从持久层一次读取到位，不依赖
-  // 活流/活订阅）——首拍失败允许 2 次重试，仍失败即终局报错；绝无轮询死等。
-  // （oneShot 在 pollOnce 内发现 store 仍 running 时就地解除并转入轮询。）
-  cur.oneShot = isTerminalStatus(cur.initialStatus);
-  cur.failCount = 0;
-  pollOnce();
-  if (!cur.oneShot) {
-    cur.pollTimer = setInterval(pollOnce, 2000);
-    armTotalBudget();
-  }
+  stopAll();
+  const targetCur = cur;
+  const oneShotInitial = isTerminalStatus(targetCur.initialStatus);
+  targetCur.oneShot = oneShotInitial;
+
+  targetCur.sub = openSubscription(
+    { taskId: targetCur.taskId, mode: 'local' },
+    {
+      intervalMs: oneShotInitial ? 0 : 2000,
+      immediate: true,
+      visibility: 'pause-when-hidden',
+      backoff: {
+        baseMs: 1200,
+        maxMs: 8000,
+        factor: 1.5,
+        maxFailures: oneShotInitial ? MAX_ONESHOT_ATTEMPTS : MAX_POLL_FAILS,
+      },
+      maxTotalMs: oneShotInitial ? 0 : MAX_POLL_TOTAL_MS,
+      canRead: () => cur === targetCur && !targetCur.closed,
+      onFailureLimit: () => { if (cur === targetCur && !targetCur.closed) showReadFailure(); },
+      onBudgetExhausted: () => { if (cur === targetCur && !targetCur.closed) showBudgetStopped(); },
+    },
+    async ({ signal }) => {
+      const resp = await fetchWithTimeout(
+        `/api/bg-tasks/${encodeURIComponent(targetCur.taskId)}/output?offset=${targetCur.offset}`,
+        { headers: authHeaders() },
+        signal
+      );
+      if (resp.status === 404) return { kind: 'notFound' };
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      return { kind: 'ok', data };
+    },
+    (res, ctx) => {
+      if (cur !== targetCur || targetCur.closed) return { done: true };
+      if (!targetCur.sub || ctx.generation !== targetCur.sub.generation) return { done: true };
+      if (res.kind === 'notFound') {
+        if (!targetCur.gotData) showPlaceholder(t('bg.detail.notFound'));
+        const dotEl = overlayEl.querySelector('.bgt-dot');
+        if (dotEl) dotEl.className = 'bg-task-status bg-status-done bgt-dot';
+        return { done: true };
+      }
+      const data = res.data;
+      targetCur.gotData = true;
+      if (data.outputPath) targetCur.outputPath = data.outputPath;
+      hidePlaceholder();
+      if (data.output) appendOutput(data.output);
+      else if (!targetCur.text) {
+        const runningEmpty = !data.status || data.status === 'running';
+        showPlaceholder(t(runningEmpty ? 'bg.detail.waitingLive' : 'bg.detail.empty'));
+      }
+      if (typeof data.nextOffset === 'number') targetCur.offset = data.nextOffset;
+      renderMeta(data);
+      renderStatus(data.status, data.exitCode);
+      renderTerminalState(data.status, data.exitCode);
+      if (data.truncated) showTruncatedNote();
+      if (data.errorHint) showErrorHint(data.errorHint);
+      if (data.status && data.status !== 'running') return { done: true };
+      if (targetCur.oneShot) {
+        targetCur.oneShot = false;
+        return { intervalMs: 2000 };
+      }
+    }
+  );
 }
 
-// ── 远端模式（2026-10-25 输出查看补全批，作者令「远端任务看不到」）──
-// 运行中：轮询 /bg-tasks/:id/remote-output——引擎按 job 记录的 outputPath 经
-// 既有设备通道拉对端日志尾窗（~3s 节拍，整窗替换渲染，非增量游标）。404 =
-// 任务已终态（引擎完成即注销 + 灌账留存）→ 单拍 /output 收口。失败预算与本地
-// 同族（MAX_POLL_FAILS 连败终局 / 总预算），措辞分叉（remoteOffline）。
-// 「输出不可用」不再用「暂不支持」搪塞：无 outputPath / executor 缺席 = 永久
-// 态（停轮询明示原因）；设备拉取失败 = 暂态（占位原因 + 继续重试至预算）。
+// ── 远端模式（流式增量 generation + offset，兼容旧设备 tail 回退）──
 
-/** 整窗替换渲染（远端尾窗语义：每拍拿的是完整尾窗快照，不是增量块）。 */
 function setOutput(text) {
   if (!cur || cur.closed) return;
   const pre = overlayEl.querySelector('.bgt-output');
@@ -561,7 +521,6 @@ function setOutput(text) {
   if (nearBottom) pre.scrollTop = pre.scrollHeight;
 }
 
-/** 远端 meta：对端日志路径（title 全文）+ 运行时长——行数/字节对尾窗无意义。 */
 function renderRemoteMeta() {
   if (!cur || cur.closed) return;
   const metaTextEl = overlayEl.querySelector('.bgt-meta-text');
@@ -574,96 +533,144 @@ function renderRemoteMeta() {
   metaTextEl.title = cur.outputPath || '';
 }
 
-/** 终态收口：单拍 /output 取引擎灌账留存（fillRemote 先于 WS completed 帧 ⇒
- *  命中是常态）；仍 404 = 无留存（引擎重启后旧任务）→ 明示，不虚报状态。 */
-async function fetchRemoteFinal() {
+async function fetchRemoteFinal(targetCur, signal) {
   let resp = null;
   try {
     resp = await fetchWithTimeout(
-      `/api/bg-tasks/${encodeURIComponent(cur.taskId)}/output?offset=0`,
-      { headers: authHeaders() }
+      `/api/bg-tasks/${encodeURIComponent(targetCur.taskId)}/output?offset=0`,
+      { headers: authHeaders() },
+      signal
     );
   } catch {
-    showReadFailure();
+    if (cur === targetCur && !targetCur.closed) showReadFailure();
     return;
   }
-  if (!cur || cur.closed) return;
+  if (cur !== targetCur || targetCur.closed) return;
   if (!resp.ok) {
     const dotEl = overlayEl.querySelector('.bgt-dot');
     if (dotEl) dotEl.className = 'bg-task-status bg-status-done bgt-dot';
-    showPlaceholder(t('bg.detail.remoteLost'));
-    stopAll();
+    if (!targetCur.text) showPlaceholder(t('bg.detail.remoteLost'));
     return;
   }
   let data = null;
-  try { data = await resp.json(); } catch { showReadFailure(); return; }
-  if (!cur || cur.closed) return;
-  if (data.outputPath) cur.outputPath = data.outputPath;
-  if (data.output) setOutput(data.output);
-  else showPlaceholder(t('bg.detail.empty'));
+  try { data = await resp.json(); } catch { if (cur === targetCur && !targetCur.closed) showReadFailure(); return; }
+  if (cur !== targetCur || targetCur.closed) return;
+  if (data.outputPath) targetCur.outputPath = data.outputPath;
+  const sameSource = !targetCur.streamActive || (
+    data.sourceKind !== 'remote-retained' &&
+    (!targetCur.generation || !data.generation || data.generation === targetCur.generation)
+  );
+  if (data.output) {
+    // 非同来源留存绝不拼接到增量流文本；仅在未进入增量流或同源时覆盖/展示。
+    if (!targetCur.streamActive || !targetCur.text || sameSource) {
+      setOutput(data.output);
+    }
+  } else if (!targetCur.text) {
+    showPlaceholder(t('bg.detail.empty'));
+  }
   renderMeta(data);
-  renderStatus(data.status || cur.initialStatus, data.exitCode);
-  renderTerminalState(data.status || cur.initialStatus, data.exitCode);
+  renderStatus(data.status || targetCur.initialStatus, data.exitCode);
+  renderTerminalState(data.status || targetCur.initialStatus, data.exitCode);
   if (data.output && data.truncated) showTruncatedNote();
   if (data.errorHint) showErrorHint(data.errorHint);
-  stopAll();
-}
-
-async function pollRemoteOnce() {
-  if (!cur || cur.closed) return;
-  // 已收口（fetchRemoteFinal 渲染过终态）→ 不再打设备通道（interval 由 stopAll
-  // 清掉，本拍是竞态尾巴，静默返回即可）。
-  if (isTerminalStatus(cur.lastStatus || '')) return;
-  let resp = null;
-  try {
-    resp = await fetchWithTimeout(
-      `/api/bg-tasks/${encodeURIComponent(cur.taskId)}/remote-output`,
-      { headers: authHeaders() }
-    );
-  } catch {
-    onReadFailure();
-    return;
-  }
-  if (!cur || cur.closed) return;
-  if (resp.status === 404) { stopPoll(); await fetchRemoteFinal(); return; }
-  if (!resp.ok) { onReadFailure(); return; }
-  let data = null;
-  try { data = await resp.json(); } catch { onReadFailure(); return; }
-  if (!cur || cur.closed) return;
-  cur.failCount = 0;
-  if (data.outputPath) cur.outputPath = data.outputPath;
-  if (data.available === false) {
-    const kind = data.reasonKind || 'pullFailed';
-    if (kind === 'noOutputPath' || kind === 'noExecutor') {
-      // 永久态：轮询无意义 → 停，占位 = 真实内容 + 明确原因（不再「暂不支持」）。
-      stopAll();
-      showPlaceholder(t(kind === 'noOutputPath' ? 'bg.detail.remoteNoPath' : 'bg.detail.remoteNoExecutor'));
-    } else {
-      // 暂态（设备离线/拉取失败）：占位原因，继续重试至预算。
-      showPlaceholder(t('bg.detail.remoteUnavailable', { reason: data.reason || '' }));
-    }
-    return;
-  }
-  hidePlaceholder();
-  setOutput(data.output || '');
-  renderStatus('running');
-  renderTerminalState('running');
-  renderRemoteMeta();
-  if (data.truncated) showTruncatedNote();
 }
 
 function startRemotePoll() {
-  cur.remoteMode = true;
-  cur.failCount = 0;
-  renderStatus(cur.initialStatus);
-  renderTerminalState(cur.initialStatus);
+  stopAll();
+  const targetCur = cur;
+  targetCur.remoteMode = true;
+  renderStatus(targetCur.initialStatus);
+  renderTerminalState(targetCur.initialStatus);
   renderRemoteMeta();
-  // 终态行（completed 行回看）→ 不进轮询，直取灌账留存。
-  if (isTerminalStatus(cur.initialStatus)) { fetchRemoteFinal(); return; }
-  showPlaceholder(t('bg.detail.remotePulling', { device: cur.deviceName || '' }));
-  pollRemoteOnce();
-  cur.pollTimer = setInterval(pollRemoteOnce, REMOTE_POLL_MS);
-  armTotalBudget();
+  if (isTerminalStatus(targetCur.initialStatus)) {
+    fetchRemoteFinal(targetCur, null);
+    return;
+  }
+  showPlaceholder(t('bg.detail.remotePulling', { device: targetCur.deviceName || '' }));
+
+  targetCur.sub = openSubscription(
+    { taskId: targetCur.taskId, mode: 'remote' },
+    {
+      intervalMs: REMOTE_POLL_MS,
+      immediate: true,
+      visibility: 'pause-when-hidden',
+      backoff: { baseMs: 2000, maxMs: 12000, factor: 1.5, maxFailures: MAX_POLL_FAILS },
+      maxTotalMs: MAX_POLL_TOTAL_MS,
+      canRead: () => cur === targetCur && !targetCur.closed && !isTerminalStatus(targetCur.lastStatus || ''),
+      onFailureLimit: () => { if (cur === targetCur && !targetCur.closed) showReadFailure(); },
+      onBudgetExhausted: () => { if (cur === targetCur && !targetCur.closed) showBudgetStopped(); },
+    },
+    async ({ signal }) => {
+      const genParam = targetCur.generation ? `&generation=${encodeURIComponent(targetCur.generation)}` : '';
+      const resp = await fetchWithTimeout(
+        `/api/bg-tasks/${encodeURIComponent(targetCur.taskId)}/remote-output?offset=${targetCur.offset}${genParam}`,
+        { headers: authHeaders() },
+        signal
+      );
+      if (resp.status === 404) return { kind: 'final404' };
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      return { kind: 'ok', data };
+    },
+    async (res, ctx) => {
+      if (cur !== targetCur || targetCur.closed) return { done: true };
+      if (!targetCur.sub || ctx.generation !== targetCur.sub.generation) return { done: true };
+      if (res.kind === 'final404') {
+        await fetchRemoteFinal(targetCur, ctx.signal);
+        return { done: true };
+      }
+      const data = res.data;
+      if (data.outputPath) targetCur.outputPath = data.outputPath;
+      if (data.available === false) {
+        const kind = data.reasonKind || 'pullFailed';
+        if (kind === 'noOutputPath' || kind === 'noExecutor') {
+          showPlaceholder(t(kind === 'noOutputPath' ? 'bg.detail.remoteNoPath' : 'bg.detail.remoteNoExecutor'));
+          return { done: true };
+        }
+        showPlaceholder(t('bg.detail.remoteUnavailable', { reason: data.reason || '' }));
+        return;
+      }
+      hidePlaceholder();
+      if (data.protocol === 'stream-v1') {
+        const k = data.kind;
+        if (k === 'unchanged') {
+          if (data.generation && !targetCur.generation) targetCur.generation = data.generation;
+        } else if (k === 'reset') {
+          targetCur.streamActive = true;
+          targetCur.generation = data.generation || targetCur.generation;
+          targetCur.offset = typeof data.next === 'number' ? data.next : 0;
+          setOutput(data.data || '');
+          if (data.truncated) showTruncatedNote();
+        } else if (k === 'append' || k === 'terminal') {
+          const genMatch = !targetCur.generation || !data.generation || data.generation === targetCur.generation;
+          const offMatch = typeof data.from === 'number' && data.from === targetCur.offset;
+          if (genMatch && offMatch) {
+            targetCur.streamActive = true;
+            if (data.generation) targetCur.generation = data.generation;
+            if (data.data) appendOutput(data.data);
+            if (typeof data.next === 'number') targetCur.offset = data.next;
+          }
+          if (k === 'terminal') {
+            const st = data.status || 'completed';
+            renderStatus(st, data.exitCode);
+            renderTerminalState(st, data.exitCode);
+            renderRemoteMeta();
+            return { done: true };
+          }
+          if (data.more && targetCur.sub) {
+            targetCur.sub.invalidate({ reason: 'more' });
+          }
+        }
+      } else {
+        // Legacy tail fallback
+        setOutput(data.output || '');
+        if (data.truncated) showTruncatedNote();
+      }
+      renderStatus('running');
+      renderTerminalState('running');
+      renderRemoteMeta();
+    }
+  );
 }
 
 // ── 复制（hover 右上角浮现，2026-09-10 作者指令：与代码块同款）──
@@ -720,12 +727,10 @@ export function openBgTaskOutput(task, bucketSid) {
   cur = {
     taskId: task.taskId,
     offset: 0,
+    generation: '',
+    streamActive: false,
     text: '',
-    pollTimer: null,
-    totalTimer: null,
-    retryTimer: null,
-    abortCtl: null,
-    failCount: 0,
+    sub: null,
     oneShot: false,
     closed: false,
     gotData: false,

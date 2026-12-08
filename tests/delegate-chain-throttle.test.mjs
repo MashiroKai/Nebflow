@@ -28,6 +28,7 @@ const stubs = {
   './deviceTier.js': { canPrefetchHeavyData: () => true, whenHeavyDataAllowed: () => () => {} },
   './delegateChainStub.js': { setSource() {}, setChildrenSource() {}, rowFromRegistry: r => r, chainFromStoreRecord: () => ({}) },
   './delegateApi.js': { DELEGATE_API: { children: id => `/api/delegates/${id}/children` } },
+  './subscriptionRead.js': { open: () => ({ generation: 1, scope: '', invalidate() {}, close() {}, isClosed: () => false }) },
 };
 const module = new vm.SourceTextModule(source, { context });
 await module.link(specifier => new vm.SyntheticModule(Object.keys(stubs[specifier]), function () { for (const [key, value] of Object.entries(stubs[specifier])) this.setExport(key, value); }, { context }));

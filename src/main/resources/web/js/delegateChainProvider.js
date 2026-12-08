@@ -28,6 +28,7 @@ import { EVENTS } from './events.js';
 // 设备分级数据面能力位（应用级前端缓存与设备分级实施批 2026-12-05）：轻档不预拉
 // 重数据，见文件末尾 boot 首刷处的注释。
 import { canPrefetchHeavyData, whenHeavyDataAllowed } from './deviceTier.js';
+import { open as openSubscription } from './subscriptionRead.js';
 import { authHeaders } from './flowHelpers.js';
 import {
   setSource,
@@ -67,13 +68,13 @@ const mirror = { rows: [], chains: new Map(), seq: 0 };
 // These are projections and observed durable watermarks, not another task registry.
 const scopedTasks = new Map();
 const observedTasks = new Map();
-const taskRequests = new Map();
 const taskListeners = new Set();
 let taskAuthEpoch = 0;
+let scopedSub = null;
 /** 轻档下「用户已真打开后台任务面板」的解锁旗（设备分级数据面门，见
  *  refreshScopedTasks 注释）：置真后自动腿（boot/切换/可见性/重连）照常续跑。 */
 let scopedDemandAsked = false;
-/** 每根最近一次已落地快照的强 ETag（ETag-skip 判据；与 scopedTasks 同步清理）。 */
+/** 每根最近一次已落地快照的 ETag（ETag-skip 判据；与 scopedTasks 同步清理）。 */
 const scopedEtags = new Map();
 
 export function listScopedTasks(rootSessionId) {
@@ -92,40 +93,65 @@ function notifyTasks(rows) {
   }
 }
 
-/** A current authenticated request is the only authority for this root's rows. */
-/**
- * 子代理任务行（`/api/subagent-tasks/<root>`）读取腿。
- *
- * ── 设备分级数据面门（应用级前端缓存与设备分级实施批 2026-12-05）─────────────
- * 修前：boot / 会话切换 / 可见性恢复 / 重连四条自动腿无条件发；实测手机冷进
- * 同根 3 发共 324,447 B（单发 108,149 B），而手机档的后台任务面板默认不展开。
- * 修后：轻档只有**用户打开后台任务面板**（bgAgentPopup）才首发，之后
- * `scopedDemandAsked` 置真、自动腿照常续跑（数据已在手，续拉是维持新鲜的必需面）；
- * 档位升到放行（远程 LNA 授权）同样自动补一次。
- * @param {string} [rootSessionId]
- * @param {{ userInitiated?: boolean }} [opts] userInitiated = 用户真打开视图（放行并解锁后续自动腿）
- */
-export async function refreshScopedTasks(rootSessionId = state.activeSessionId, opts = {}) {
-  if (opts && opts.userInitiated) scopedDemandAsked = true;
-  else if (!scopedDemandAsked && !canPrefetchHeavyData()) return;
+function combineAbortSignal(signal, timeoutMs) {
+  const timeoutSig = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(timeoutMs) : null;
+  if (signal && timeoutSig && typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([signal, timeoutSig]);
+  }
+  return signal || timeoutSig || undefined;
+}
+
+function ensureScopedSubscription(rootSessionId) {
   const root = String(rootSessionId || '');
-  if (!root || state.consoleSuperseded) return;
-  if (taskRequests.has(root)) return taskRequests.get(root);
-  const epoch = taskAuthEpoch;
-  const request = (async () => {
-    try {
-      const response = await fetch(`/api/subagent-tasks/${encodeURIComponent(root)}`, {
-        // 滚动面重验证批（2026-11-18）：改前本腿显式关掉浏览器 HTTP 缓存 ⇒ 每
-        // 5s 一拍都全量收整个行集。服务端此腿已发内容 ETag + `private, no-cache`
-        // （PresenceRoutes `/subagent-tasks/:id` 走 HttpCache），前端只需允许缓存
-        // 参与：`'no-cache'` = **存、但每次先重验证**（有验证器就发 If-None-Match）
-        // ——未变 ⇒ 304 零体、`fetch` 自动复用已存体，JS 侧拿到的仍是同一份 JSON；
-        // 服务端缺席验证器（旧引擎）⇒ 照旧整取，**零陈旧风险**（绝不引入启发式
-        // 新鲜度）。
+  if (!root || state.consoleSuperseded) {
+    if (scopedSub) { scopedSub.close(); scopedSub = null; }
+    return null;
+  }
+  if (scopedSub && scopedSub.scope === root && !scopedSub.isClosed()) {
+    return scopedSub;
+  }
+  if (scopedSub) {
+    scopedSub.close();
+    scopedSub = null;
+  }
+  scopedSub = openSubscription(
+    root,
+    {
+      intervalMs: 5000,
+      immediate: false,
+      visibility: 'pause-when-hidden',
+      backoff: { baseMs: 2000, maxMs: 30000, factor: 2 },
+      canRead: () => !state.consoleSuperseded && (scopedDemandAsked || canPrefetchHeavyData()),
+    },
+    async ({ scope: targetRoot, signal }) => {
+      const epoch = taskAuthEpoch;
+      const response = await fetch(`/api/subagent-tasks/${encodeURIComponent(targetRoot)}`, {
         headers: authHeaders(), credentials: 'same-origin', cache: 'no-cache',
-        signal: AbortSignal.timeout(10000),
+        signal: combineAbortSignal(signal, 10000),
       });
       if (response.status === 401 || response.status === 403) {
+        return { kind: 'authError', epoch };
+      }
+      if (response.status === 304) {
+        if (!scopedTasks.has(targetRoot)) {
+          scopedEtags.delete(targetRoot);
+          throw new Error('304 without cached body');
+        }
+        return { kind: 'unchanged', epoch };
+      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (epoch !== taskAuthEpoch || state.consoleSuperseded) return { kind: 'stale', epoch };
+      const etag = (response.headers && typeof response.headers.get === 'function') ? response.headers.get('ETag') : null;
+      if (etag && scopedEtags.get(targetRoot) === etag && scopedTasks.has(targetRoot)) {
+        return { kind: 'unchanged', epoch };
+      }
+      const body = await response.json();
+      return { kind: 'snapshot', epoch, etag, body };
+    },
+    (res, { scope: targetRoot }) => {
+      if (!res || res.kind === 'stale' || res.kind === 'unchanged') return;
+      if (res.kind === 'authError') {
         taskAuthEpoch++;
         scopedTasks.clear();
         scopedEtags.clear();
@@ -133,15 +159,10 @@ export async function refreshScopedTasks(rootSessionId = state.activeSessionId, 
         notifyTasks([]);
         return;
       }
-      if (!response.ok || epoch !== taskAuthEpoch || state.consoleSuperseded) return;
-      // CPU 修复批（2026-11-21）：同一根的 ETag 与上一次已落地的一致 ⇒ 载荷内容相同
-      // （服务端 ETag = 投影内容的强哈希），零 json() 解析、零逐行 diff、零广播。
-      // 只在「已落地且缓存仍在」时跳过，避免清缓存后的空白面被误判为未变。
-      const etag = (response.headers && typeof response.headers.get === 'function') ? response.headers.get('ETag') : null;
-      if (etag && scopedEtags.get(root) === etag && scopedTasks.has(root)) return;
-      const body = await response.json();
-      if (epoch !== taskAuthEpoch || state.consoleSuperseded || body.rootSessionId !== root || !Array.isArray(body.tasks)) return;
-      const previous = scopedTasks.get(root) || new Map();
+      if (res.epoch !== taskAuthEpoch || state.consoleSuperseded) return;
+      const { body, etag } = res;
+      if (!body || body.rootSessionId !== targetRoot || !Array.isArray(body.tasks)) return;
+      const previous = scopedTasks.get(targetRoot) || new Map();
       const next = new Map();
       const changed = [];
       for (const raw of body.tasks) {
@@ -166,13 +187,26 @@ export async function refreshScopedTasks(rootSessionId = state.activeSessionId, 
       // Empty changes alone do not mean no change: an authoritative snapshot can
       // remove rows. Keep those invalidations while silencing unchanged polls.
       if (!changed.length && next.size === previous.size) return;
-      scopedTasks.set(root, next);
-      if (etag) scopedEtags.set(root, etag); else scopedEtags.delete(root);
+      scopedTasks.set(targetRoot, next);
+      if (etag) scopedEtags.set(targetRoot, etag); else scopedEtags.delete(targetRoot);
       notifyTasks(changed);
-    } catch (_) { /* Keep the last good projection on transient failure. */ }
-  })();
-  taskRequests.set(root, request);
-  try { await request; } finally { taskRequests.delete(root); }
+    }
+  );
+  return scopedSub;
+}
+
+/** A current authenticated request is the only authority for this root's rows. */
+/**
+ * 子代理任务行（`/api/subagent-tasks/<root>`）读取腿。
+ *
+ * @param {string} [rootSessionId]
+ * @param {{ userInitiated?: boolean }} [opts] userInitiated = 用户真打开视图（放行并解锁后续自动腿）
+ */
+export async function refreshScopedTasks(rootSessionId = state.activeSessionId, opts = {}) {
+  if (opts && opts.userInitiated) scopedDemandAsked = true;
+  else if (!scopedDemandAsked && !canPrefetchHeavyData()) return;
+  const sub = ensureScopedSubscription(rootSessionId);
+  if (sub) sub.invalidate({ reason: opts?.userInitiated ? 'user' : 'refresh' });
 }
 
 setDurableTaskFrameObserver((msg) => {
@@ -897,8 +931,8 @@ onReconnect(() => {
 if (typeof window !== 'undefined') {
   window.addEventListener(EVENTS.SESSION_CHANGE, () => refreshScopedTasks());
   // Bounded polling discovers accepted work even when no start event arrives.
-  const timer = setInterval(() => {
-    if (document.visibilityState !== 'hidden') refreshScopedTasks();
-  }, 5000);
-  window.addEventListener('pagehide', () => clearInterval(timer), { once: true });
+  ensureScopedSubscription(state.activeSessionId);
+  window.addEventListener('pagehide', () => {
+    if (scopedSub) { scopedSub.close(); scopedSub = null; }
+  }, { once: true });
 }
