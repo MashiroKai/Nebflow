@@ -18,7 +18,14 @@ import java.security.MessageDigest
  * @param mtimeMs    last-modified millis at registration
  * @param registeredAt epoch millis of registration (TTL anchor)
  */
-final case class NfObjEntry(cid: String, realPath: String, size: Long, mtimeMs: Long, registeredAt: Long)
+final case class NfObjEntry(
+  cid: String,
+  realPath: String,
+  size: Long,
+  mtimeMs: Long,
+  registeredAt: Long,
+  fullSha256: String = ""
+)
 
 /**
  * `GET /api/nf-obj/<cid>/<name>` 的 cid→object 索引（作者令 2026-11-18「按对象
@@ -64,16 +71,21 @@ final class NfObjStore private (
    * simply emits a ticket URL without a cid).
    */
   def register(realPath: String, size: Long, mtimeMs: Long): IO[Option[String]] =
+    registerWithHash(realPath, size, mtimeMs).map(_.map(_._1))
+
+  def registerWithHash(realPath: String, size: Long, mtimeMs: Long, forceRehash: Boolean = false): IO[Option[(String, String)]] =
     if size <= 0L || size > MaxCidBytes then IO.pure(None)
     else
       IO.realTime.map(_.toMillis).flatMap { now =>
         ref.get.flatMap { st =>
           st.byPath.get(realPath) match
-            case Some((cid, knownSize, knownMtime)) if knownSize == size && knownMtime == mtimeMs =>
+            case Some((cid, knownSize, knownMtime, fullHex)) if !forceRehash && knownSize == size && knownMtime == mtimeMs =>
               // Unchanged file: reuse the cid, refresh only the TTL anchor.
               ref
-                .update(s => s.copy(byCid = s.byCid.updated(cid, NfObjEntry(cid, realPath, size, mtimeMs, now))))
-                .as(Some(cid))
+                .update(s =>
+                  s.copy(byCid = s.byCid.updated(cid, NfObjEntry(cid, realPath, size, mtimeMs, now, fullHex)))
+                )
+                .as(Some((cid, fullHex)))
             case _ =>
               IO.blocking(hashFile(java.nio.file.Paths.get(realPath))).attempt.flatMap {
                 case Left(_) => IO.pure(None)
@@ -82,11 +94,11 @@ final class NfObjStore private (
                   ref
                     .update { s =>
                       s.copy(
-                        byCid = s.byCid.updated(cid, NfObjEntry(cid, realPath, size, mtimeMs, now)),
-                        byPath = s.byPath.updated(realPath, (cid, size, mtimeMs))
+                        byCid = s.byCid.updated(cid, NfObjEntry(cid, realPath, size, mtimeMs, now, hex)),
+                        byPath = s.byPath.updated(realPath, (cid, size, mtimeMs, hex))
                       )
                     }
-                    .as(Some(cid))
+                    .as(Some((cid, hex)))
               }
         }
       }
@@ -145,7 +157,7 @@ object NfObjStore:
 
   private[gateway] final case class State(
     byCid: Map[String, NfObjEntry] = Map.empty,
-    byPath: Map[String, (String, Long, Long)] = Map.empty
+    byPath: Map[String, (String, Long, Long, String)] = Map.empty
   )
 
   /** 流式 sha256（64 KiB 块；大件不整读入内存）。 */

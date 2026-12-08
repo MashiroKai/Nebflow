@@ -480,7 +480,8 @@ object StaticRoutes:
   private[gateway] def assetCdnScriptTag: String =
     val esc = cdnBase.replace("\\", "\\\\").replace("\"", "\\\"")
     val defaultPort = GatewayConfig.effectiveLocalPort
-    s"""<script>window.__ASSET_CDN__={"enabled":$cdnEnabled,"base":"$esc","localPort":$defaultPort};</script>"""
+    val cdc = nebflow.shared.CrossDeviceCacheConfig.current
+    s"""<script>window.__ASSET_CDN__={"enabled":$cdnEnabled,"base":"$esc","localPort":$defaultPort};window.__CROSS_DEVICE_CACHE__={"privateFileCacheEnabled":${cdc.privateFileCacheEnabled},"messageCacheEnabled":${cdc.messageCacheEnabled}};</script>"""
 
   private[gateway] def cspEnabled: Boolean =
     sys.props
