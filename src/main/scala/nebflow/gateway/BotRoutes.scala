@@ -4,7 +4,8 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.core.{BotAvatar, BotOnboardingService, BotStore}
+import nebflow.agent.BotIdentityResolver
+import nebflow.core.{BotAvatar, BotOnboardingService, BotRecord, BotStore}
 import nebflow.core.plugin.PluginRegistry
 import nebflow.shared.{PathUtil, MemoryStore, MemoryWriteGate}
 import org.http4s.*
@@ -80,6 +81,106 @@ private[gateway] object BotRoutes:
         }
       }.map(_.sequence)
 
+  private def syncBotRuntimeAfterUpdate(
+    ctx: RestApiCtx,
+    bot: BotRecord,
+    modelRefUpdated: Boolean,
+    pluginsUpdated: Boolean
+  ): IO[Unit] =
+    import ctx.*
+    val syncModel =
+      if !modelRefUpdated || sharedResources.providerRegistry == null then IO.unit
+      else
+        bot.modelRef.map(_.trim).filter(_.nonEmpty) match
+          case Some(ref) =>
+            sharedResources.providerRegistry.getCandidateForRef(ref).flatMap {
+              case Some(cand) =>
+                val canonical = s"${cand.providerId}/${cand.model}"
+                sessionStore.updateSessionModel(bot.sessionId, Some(canonical)) *>
+                  sharedResources.sessionModelOverrides.update(_ + (bot.sessionId -> cand)) *>
+                  wsHub.broadcast(
+                    Json.obj(
+                      "type" -> "sessionModelSet".asJson,
+                      "sessionId" -> bot.sessionId.asJson,
+                      "modelRef" -> canonical.asJson
+                    )
+                  )
+              case None =>
+                sessionStore.updateSessionModel(bot.sessionId, Some(ref)) *>
+                  sharedResources.sessionModelOverrides.update(_ - bot.sessionId) *>
+                  wsHub.broadcast(
+                    Json.obj(
+                      "type" -> "sessionModelSet".asJson,
+                      "sessionId" -> bot.sessionId.asJson,
+                      "modelRef" -> ref.asJson
+                    )
+                  )
+            }
+          case None =>
+            sessionStore.updateSessionModel(bot.sessionId, None) *>
+              sharedResources.sessionModelOverrides.update(_ - bot.sessionId) *>
+              wsHub.broadcast(
+                Json.obj(
+                  "type" -> "sessionModelSet".asJson,
+                  "sessionId" -> bot.sessionId.asJson,
+                  "modelRef" -> "default".asJson
+                )
+              )
+    val syncPlugins =
+      if !pluginsUpdated then IO.unit
+      else BotIdentityResolver.syncBotPluginsRuntime(bot.sessionId, bot.plugins, sharedResources.pluginMcp)
+    (sessionStore.promoteToBotSession(bot.sessionId, bot.id, Some(bot.name)) *>
+      syncModel *>
+      syncPlugins).attempt.void
+
+  private def handleUpdateBot(ctx: RestApiCtx, store: BotStore, botId: String, req: Request[IO]): IO[Response[IO]] =
+    req.as[Json].flatMap { body =>
+      val c = body.hcursor
+      val name = c.downField("name").as[Option[String]].toOption.flatten
+      val avatar = c.downField("avatar").as[Option[BotAvatar]].toOption.flatten
+      val intro = c.downField("intro").as[Option[String]].toOption.flatten
+      val pluginsOpt = parseBotPlugins(c)
+      val modelRefField = c.downField("modelRef")
+      val modelRef =
+        if modelRefField.succeeded then
+          Some(modelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
+        else None
+      val avatarUrlField = c.downField("avatarUrl")
+      val avatarUrl =
+        if avatarUrlField.succeeded then
+          Some(avatarUrlField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
+        else None
+      val projectIds = parseProjectIds(c)
+      val validatedPluginsIO: IO[Either[String, Option[List[String]]]] = pluginsOpt match
+        case Some(ps) => validateBotPlugins(ps).map(_.map(Some(_)))
+        case None => IO.pure(Right(None))
+      validatedPluginsIO.flatMap {
+        case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+        case Right(validPlugins) =>
+          store
+            .update(
+              botId,
+              name = name,
+              avatar = avatar,
+              intro = intro,
+              plugins = validPlugins,
+              modelRef = modelRef,
+              avatarUrl = avatarUrl,
+              projectIds = projectIds
+            )
+            .flatMap {
+              case Right(bot) =>
+                syncBotRuntimeAfterUpdate(
+                  ctx,
+                  bot,
+                  modelRefUpdated = modelRefField.succeeded,
+                  pluginsUpdated = pluginsOpt.isDefined
+                ) *> Ok(Json.obj("bot" -> bot.asJson))
+              case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+            }
+      }
+    }
+
   def routes(ctx: RestApiCtx, store: BotStore = BotStore.default): HttpRoutes[IO] =
     import ctx.*
     HttpRoutes.of[IO] {
@@ -142,88 +243,9 @@ private[gateway] object BotRoutes:
           }
         }
 
-      case req @ PUT -> Root / "bots" / botId =>
+      case req @ (PUT | PATCH) -> Root / "bots" / botId =>
         withAuth(req) {
-          req.as[Json].flatMap { body =>
-            val c = body.hcursor
-            val name = c.downField("name").as[Option[String]].toOption.flatten
-            val avatar = c.downField("avatar").as[Option[BotAvatar]].toOption.flatten
-            val intro = c.downField("intro").as[Option[String]].toOption.flatten
-            val pluginsOpt = parseBotPlugins(c)
-            val modelRefField = c.downField("modelRef")
-            val modelRef =
-              if modelRefField.succeeded then
-                Some(modelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
-              else None
-            val avatarUrlField = c.downField("avatarUrl")
-            val avatarUrl =
-              if avatarUrlField.succeeded then
-                Some(avatarUrlField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
-              else None
-            val projectIds = parseProjectIds(c)
-            val validatedPluginsIO: IO[Either[String, Option[List[String]]]] = pluginsOpt match
-              case Some(ps) => validateBotPlugins(ps).map(_.map(Some(_)))
-              case None => IO.pure(Right(None))
-            validatedPluginsIO.flatMap {
-              case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-              case Right(validPlugins) =>
-                store
-                  .update(
-                    botId,
-                    name = name,
-                    avatar = avatar,
-                    intro = intro,
-                    plugins = validPlugins,
-                    modelRef = modelRef,
-                    avatarUrl = avatarUrl,
-                    projectIds = projectIds
-                  )
-                  .flatMap {
-                    case Right(bot) =>
-                      val syncModel =
-                        if !modelRefField.succeeded then IO.unit
-                        else
-                          bot.modelRef.map(_.trim).filter(_.nonEmpty) match
-                            case Some(ref) =>
-                              sharedResources.providerRegistry.getCandidateForRef(ref).flatMap {
-                                case Some(cand) =>
-                                  val canonical = s"${cand.providerId}/${cand.model}"
-                                  sessionStore.updateSessionModel(bot.sessionId, Some(canonical)) *>
-                                    sharedResources.sessionModelOverrides.update(_ + (bot.sessionId -> cand)) *>
-                                    wsHub.broadcast(
-                                      Json.obj(
-                                        "type" -> "sessionModelSet".asJson,
-                                        "sessionId" -> bot.sessionId.asJson,
-                                        "modelRef" -> canonical.asJson
-                                      )
-                                    )
-                                case None =>
-                                  sessionStore.updateSessionModel(bot.sessionId, Some(ref)) *>
-                                    sharedResources.sessionModelOverrides.update(_ - bot.sessionId) *>
-                                    wsHub.broadcast(
-                                      Json.obj(
-                                        "type" -> "sessionModelSet".asJson,
-                                        "sessionId" -> bot.sessionId.asJson,
-                                        "modelRef" -> ref.asJson
-                                      )
-                                    )
-                              }
-                            case None =>
-                              sessionStore.updateSessionModel(bot.sessionId, None) *>
-                                sharedResources.sessionModelOverrides.update(_ - bot.sessionId) *>
-                                wsHub.broadcast(
-                                  Json.obj(
-                                    "type" -> "sessionModelSet".asJson,
-                                    "sessionId" -> bot.sessionId.asJson,
-                                    "modelRef" -> "default".asJson
-                                  )
-                                )
-                      (sessionStore.promoteToBotSession(bot.sessionId, bot.id, Some(bot.name)) *>
-                        syncModel).attempt *> Ok(Json.obj("bot" -> bot.asJson))
-                    case Left(err) => NotFound(Json.obj("error" -> err.asJson))
-                  }
-            }
-          }
+          handleUpdateBot(ctx, store, botId, req)
         }
 
       case req @ DELETE -> Root / "bots" / botId =>
@@ -270,28 +292,67 @@ private[gateway] object BotRoutes:
               req.as[Json].flatMap { body =>
                 val c = body.hcursor
                 val name = c.downField("name").as[Option[String]].toOption.flatten
+                val avatar = c.downField("avatar").as[Option[BotAvatar]].toOption.flatten
                 val intro = c.downField("intro").as[Option[String]].toOption.flatten
+                val pluginsOpt = parseBotPlugins(c)
+                val modelRefField = c.downField("modelRef")
+                val modelRef =
+                  if modelRefField.succeeded then
+                    Some(modelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
+                  else None
+                val avatarUrlField = c.downField("avatarUrl")
+                val avatarUrl =
+                  if avatarUrlField.succeeded then
+                    Some(avatarUrlField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
+                  else None
+                val projectIds = parseProjectIds(c)
                 val soulOpt = c.downField("soul").as[Option[String]].toOption.flatten
-                val saveSoulIo: IO[Either[String, Unit]] = soulOpt match
-                  case None => IO.pure(Right(()))
-                  case Some(content) =>
-                    MemoryStore
-                      .saveBotSoulMemory(botId, content)
-                      .as(Right(()))
-                      .recover { case rej: MemoryWriteGate.Rejected => Left(rej.detail) }
-                saveSoulIo.flatMap {
+                val validatedPluginsIO: IO[Either[String, Option[List[String]]]] = pluginsOpt match
+                  case Some(ps) => validateBotPlugins(ps).map(_.map(Some(_)))
+                  case None => IO.pure(Right(None))
+                validatedPluginsIO.flatMap {
                   case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-                  case Right(_) =>
-                    val updateIo =
-                      if name.isDefined || intro.isDefined then store.update(botId, name = name, intro = intro)
-                      else IO.pure(Right(existing))
-                    updateIo.flatMap {
-                      case Left(err) => NotFound(Json.obj("error" -> err.asJson))
-                      case Right(updatedBot) =>
-                        sessionStore.promoteToBotSession(updatedBot.sessionId, updatedBot.id, Some(updatedBot.name)).attempt *>
-                          IO.blocking(MemoryStore.loadBotSoulMemory(botId).getOrElse("")).flatMap { soul =>
-                            Ok(Json.obj("bot" -> updatedBot.asJson, "soul" -> soul.asJson))
-                          }
+                  case Right(validPlugins) =>
+                    val saveSoulIo: IO[Either[String, Unit]] = soulOpt match
+                      case None => IO.pure(Right(()))
+                      case Some(content) =>
+                        MemoryStore
+                          .saveBotSoulMemory(botId, content)
+                          .as(Right(()))
+                          .recover { case rej: MemoryWriteGate.Rejected => Left(rej.detail) }
+                    saveSoulIo.flatMap {
+                      case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                      case Right(_) =>
+                        val hasBotUpdate =
+                          name.isDefined || avatar.isDefined || intro.isDefined ||
+                            validPlugins.isDefined || modelRef.isDefined ||
+                            avatarUrl.isDefined || projectIds.isDefined
+                        val updateIo =
+                          if hasBotUpdate then
+                            store.update(
+                              botId,
+                              name = name,
+                              avatar = avatar,
+                              intro = intro,
+                              plugins = validPlugins,
+                              modelRef = modelRef,
+                              avatarUrl = avatarUrl,
+                              projectIds = projectIds
+                            )
+                          else IO.pure(Right(existing))
+                        updateIo.flatMap {
+                          case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+                          case Right(updatedBot) =>
+                            syncBotRuntimeAfterUpdate(
+                              ctx,
+                              updatedBot,
+                              modelRefUpdated = modelRefField.succeeded,
+                              pluginsUpdated = pluginsOpt.isDefined
+                            ) *>
+                              IO.blocking(MemoryStore.loadBotSoulMemory(botId).getOrElse("")).flatMap { soul =>
+                                Ok(Json.obj("bot" -> updatedBot.asJson, "soul" -> soul.asJson))
+                              }
+                        }
                     }
                 }
               }

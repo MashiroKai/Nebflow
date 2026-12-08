@@ -238,3 +238,88 @@ class BotUnifyRoutesAndScopeSpec extends CatsEffectSuite:
     assertEquals(botNamesOf("proj-two"), Set("PlannerBot", "CoderBot"))
     assertEquals(botNamesOf("proj-unbound"), Set.empty[String])
   }
+
+  test("PUT/PATCH /api/bots/:id and PUT /api/bots/:id/profile persist projectIds/intro/modelRef and sync runtime plugins") {
+    val botStore = BotStore.default
+    val bot = botStore.create(name = "ConfigBot", projectIds = List("proj-a")).unsafeRunSync().toOption.get
+
+    // 1. PUT /api/bots/:id/profile updates name, intro, projectIds, modelRef, soul
+    val putProfile = routes
+      .run(
+        authed(
+          Request[IO](Method.PUT, Uri.unsafeFromString(s"/api/bots/${bot.id}/profile"))
+            .withEntity(
+              Json.obj(
+                "name" -> "ConfigBotUpdated".asJson,
+                "intro" -> "Updated intro".asJson,
+                "projectIds" -> List("proj-a", "proj-b").asJson,
+                "modelRef" -> "mock/model-x".asJson,
+                "soul" -> "Updated soul content".asJson
+              )
+            )
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(putProfile.status, Status.Ok)
+    val profJson = putProfile.as[Json].unsafeRunSync()
+    val updated1 = profJson.hcursor.downField("bot").as[BotRecord].toOption.get
+    assertEquals(updated1.name, "ConfigBotUpdated")
+    assertEquals(updated1.intro, "Updated intro")
+    assertEquals(updated1.projectIds, List("proj-a", "proj-b"))
+    assertEquals(updated1.modelRef, Some("mock/model-x"))
+    assertEquals(profJson.hcursor.downField("soul").as[String], Right("Updated soul content"))
+
+    // 2. PATCH /api/bots/:id updates projectIds & clears modelRef
+    val patchBot = routes
+      .run(
+        authed(
+          Request[IO](Method.PATCH, Uri.unsafeFromString(s"/api/bots/${bot.id}"))
+            .withEntity(
+              Json.obj(
+                "projectIds" -> List("proj-c").asJson,
+                "modelRef" -> Json.Null
+              )
+            )
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(patchBot.status, Status.Ok)
+    val updated2 = patchBot.as[Json].unsafeRunSync().hcursor.downField("bot").as[BotRecord].toOption.get
+    assertEquals(updated2.projectIds, List("proj-c"))
+    assertEquals(updated2.modelRef, None)
+
+    // 3. Runtime plugin mount pruning when authorized plugins change
+    val sid = bot.sessionId
+    nebflow.core.plugin.SessionPluginMounts.closeSession(sid)
+    nebflow.core.plugin.SessionPluginMounts.record(
+      nebflow.core.plugin.SessionPluginMounts.MountRecord(
+        sessionId = sid,
+        pluginName = "plug-keep",
+        serverIds = List("plugin_plug-keep_engine"),
+        engineTools = List("KeepTool"),
+        builtinTools = Nil,
+        skills = List(nebflow.core.plugin.SessionPluginMounts.SkillEntry("sk1", "Keep", "desc", "/tmp/k/SKILL.md")),
+        mountedAt = 1L
+      )
+    )
+    nebflow.core.plugin.SessionPluginMounts.record(
+      nebflow.core.plugin.SessionPluginMounts.MountRecord(
+        sessionId = sid,
+        pluginName = "plug-drop",
+        serverIds = List("plugin_plug-drop_engine"),
+        engineTools = List("DropTool"),
+        builtinTools = Nil,
+        skills = List(nebflow.core.plugin.SessionPluginMounts.SkillEntry("sk2", "Drop", "desc", "/tmp/d/SKILL.md")),
+        mountedAt = 2L
+      )
+    )
+    BotIdentityResolver
+      .syncBotPluginsRuntime(sid, List("plug-keep"), currentResources.pluginMcp)
+      .unsafeRunSync()
+    assertEquals(nebflow.core.plugin.SessionPluginMounts.mountedPluginNames(sid), Set("plug-keep"))
+    val tail = BotIdentityResolver.buildBotTailContext(Some(sid), Set("plug-keep"))
+    assertEquals(tail.size, 1)
+    assert(tail.head.content.left.exists(_.contains("plug-keep")))
+    assert(tail.head.content.left.exists(!_.contains("plug-drop")))
+    nebflow.core.plugin.SessionPluginMounts.closeSession(sid)
+  }
