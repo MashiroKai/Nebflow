@@ -126,26 +126,46 @@ export const NODE_STATUS_CLS = {
  *  longer applies to any UI surface (keeping this function leaves taskList's
  *  fetch leg untouched).
  *  @returns {Promise<{projects: Array<any>, unmounted: Array<any>, raw: string}>} */
+let projectsCache = null;
+let inFlightProjectsFetch = null;
+
+/** 返回最近一次成功拉取的 /api/projects 快照（SWR 热开用）；无缓存或已失效返回 null。 */
+export function getCachedProjectsRaw() {
+  return projectsCache;
+}
+
+/** 写操作（创建/归档/卸载/重挂/改描述）后主动失效项目列表缓存。 */
+export function invalidateProjectsCache() {
+  projectsCache = null;
+}
+
 export async function fetchProjectsRaw() {
-  const r = await fetch(API.projects, { headers: authHeaders() });
-  if (!r.ok) {
-    // 403 族收口（scan-bind-403 批 2026-10-22）：作者实报「项目列表加载失败
-    // projects 403」。401/403 = 同源凭据被拒（引擎重启清零宿主会话 / relay 门
-    // 会话过期）⇒ 交 sessionGate 统一可见面 + 自愈 reload（与 nfTicket #520
-    // 同纪律）；错误消息照旧带状态码供面板错误态显示。5xx 保持静默降级。
-    if (r.status === 401 || r.status === 403) noteAuthRejected('projects');
-    throw new Error(`projects ${r.status}`);
+  if (inFlightProjectsFetch) return inFlightProjectsFetch;
+  inFlightProjectsFetch = (async () => {
+    const r = await fetch(API.projects, { headers: authHeaders() });
+    if (!r.ok) {
+      if (r.status === 401 || r.status === 403) {
+        invalidateProjectsCache();
+        noteAuthRejected('projects');
+      }
+      throw new Error(`projects ${r.status}`);
+    }
+    const raw = await r.text();
+    let data = null;
+    try { data = JSON.parse(raw); } catch (_) { data = null; }
+    const result = {
+      projects: Array.isArray(data?.projects) ? data.projects : [],
+      unmounted: Array.isArray(data?.unmounted) ? data.unmounted : [],
+      raw,
+    };
+    projectsCache = result;
+    return result;
+  })();
+  try {
+    return await inFlightProjectsFetch;
+  } finally {
+    inFlightProjectsFetch = null;
   }
-  const raw = await r.text();
-  let data = null;
-  try { data = JSON.parse(raw); } catch (_) { data = null; }
-  // unmount-console 面板批 2026-11-02：additive `unmounted` 数组（「已卸载」分组
-  // 数据源；旧后端无该键 ⇒ []，面板零分组——向后兼容零破坏）。
-  return {
-    projects: Array.isArray(data?.projects) ? data.projects : [],
-    unmounted: Array.isArray(data?.unmounted) ? data.unmounted : [],
-    raw,
-  };
 }
 
 /** 项目列表。GET /api/projects（需 auth）→ {projects:[...]} */
@@ -154,24 +174,12 @@ export async function fetchProjects() {
   return projects;
 }
 
-/** 某项目 Flow Map 快照。GET /api/projects/<name>/flow-map（需 auth）→ NodeList 载荷。
- *  未挂载（404）返回带 notMounted 标记的空 NodeList——调用方据此区分「项目没在跑」
- *  与「项目在跑但没有节点」（两者旧版都渲染成"暂无节点"，无法诊断）；
- *  其余错误上抛由调用方展示 loadFail。
- *
- *  有界等待（project-slow-folders 批 2026-10-28）：现场「DOSTEL 项目卡摘要
- *  加载中…久久不出」的中继链形态 = 流量拥塞下 fetch 既不成功也**不失败**（挂死
- *  到浏览器级超时，分钟级）——卡片摘要槽的骨架脉冲全程无终态。取值理由同
- *  NODE_RESULT_TIMEOUT_MS：网关本地内存读正常为毫秒级；12s 覆盖中继抖动。
- *  超时 abort 上抛 ⇒ loadCardSummary 既有 catch 落 `unknown` 态（idle 文案 +
- *  title 保持可点），不再永挂骨架。AbortError 与网络失败同归 catch，零新增
- *  状态面；timeoutMs 可被 window.__nfFlowMapTimeoutMs 覆盖（仅 e2e seam）。 */
 export const FLOW_MAP_TIMEOUT_MS = Number(globalThis.__nfFlowMapTimeoutMs) > 0
   ? Number(globalThis.__nfFlowMapTimeoutMs)
   : 12000;
 
 async function isRegisteredProject(projectName) {
-  const { projects, unmounted } = await fetchProjectsRaw();
+  const { projects, unmounted } = getCachedProjectsRaw() || await fetchProjectsRaw();
   return !unmounted.some(p => p.name === projectName) && projects.some(p => p.name === projectName && !p.unmounted && !p.archived && p.mounted !== false);
 }
 
@@ -298,6 +306,7 @@ export async function controlChain(projectName, chainId, action) {
     let data = null;
     try { data = await r.json(); } catch (_) { data = null; }
     if (!r.ok) return { state: 'http', status: r.status, data };
+    invalidateProjectsCache();
     return { state: 'ok', data };
   } catch (_) {
     return { state: 'network' };
@@ -323,6 +332,7 @@ export async function updateProjectDescription(projectName, description) {
     let data = null;
     try { data = await r.json(); } catch (_) { data = null; }
     if (!r.ok) return { state: 'http', status: r.status, data };
+    invalidateProjectsCache();
     return { state: 'ok', data };
   } catch (_) {
     return { state: 'network' };
@@ -349,6 +359,7 @@ export async function unmountProject(projectName) {
     let data = null;
     try { data = await r.json(); } catch (_) { data = null; }
     if (!r.ok) return { state: 'http', status: r.status, data };
+    invalidateProjectsCache();
     return { state: 'ok', data };
   } catch (_) {
     return { state: 'network' };
@@ -375,6 +386,7 @@ export async function remountProject(projectName) {
     let data = null;
     try { data = await r.json(); } catch (_) { data = null; }
     if (!r.ok) return { state: 'http', status: r.status, data };
+    invalidateProjectsCache();
     return { state: 'ok', data };
   } catch (_) {
     return { state: 'network' };
@@ -395,6 +407,7 @@ export async function fetchProjectInflight(projectName) {
     let data = null;
     try { data = await r.json(); } catch (_) { data = null; }
     if (!r.ok) return { state: 'http', status: r.status, data };
+    invalidateProjectsCache();
     return { state: 'ok', data };
   } catch (_) {
     return { state: 'network' };
@@ -480,6 +493,7 @@ export async function fetchGitGraphResult(projectName, opts) {
     let data = null;
     try { data = await r.json(); } catch (_) { data = null; }
     if (!r.ok) return { state: 'http', status: r.status, data };
+    invalidateProjectsCache();
     return { state: 'ok', data };
   } catch (_) {
     return { state: 'network' };

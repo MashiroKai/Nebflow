@@ -2,6 +2,7 @@ package nebflow.core.plugin
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
+import cats.syntax.parallel.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.plugin.PluginSourceLedger.{Kind, Pin, Via}
@@ -398,12 +399,27 @@ object PluginSourceSync:
         case Some(c) => c != probe.commit
         case None => probe.version.forall(_ != curVersion)
 
-  /** 全量状态（面板一次拿全）。只对**声明表**里的包探远端——seed 包零网络。 */
+  private val CheckAllTtlMs = 30_000L
+  private final case class CheckAllCache(root: String, expiresAt: Long, statuses: List[Status])
+  private val checkAllCache = new java.util.concurrent.atomic.AtomicReference[Option[CheckAllCache]](None)
+
+  def invalidateCheckCache(): Unit = checkAllCache.set(None)
+
+  /** 全量状态（面板一次拿全）。只对**声明表**里的包探远端——seed 包零网络。
+   *  并行探测所有源声明包（避免串行阻塞），并带短 TTL 缓存（写面更新时主动失效）。 */
   def checkAll(): IO[List[Status]] =
-    IO.blocking(PluginSourceCatalog.declarations().keys.toList.sorted).flatMap { names =>
-      names.foldLeft(IO.pure(List.empty[Status])) { (acc, n) =>
-        acc.flatMap(list => check(n).map(list :+ _))
-      }
+    IO.defer {
+      val rootKey = PathUtil.dataRoot.toString
+      val nowMs = System.currentTimeMillis()
+      checkAllCache.get match
+        case Some(c) if c.root == rootKey && nowMs < c.expiresAt => IO.pure(c.statuses)
+        case _ =>
+          IO.blocking(PluginSourceCatalog.declarations().keys.toList.sorted).flatMap { names =>
+            names.parTraverse(check).map { statuses =>
+              checkAllCache.set(Some(CheckAllCache(rootKey, System.currentTimeMillis() + CheckAllTtlMs, statuses)))
+              statuses
+            }
+          }
     }
 
   /** 声明表 × 状态的 JSON 投影（REST/CLI 共用冻结形状）。 */
@@ -449,12 +465,14 @@ object PluginSourceSync:
         case Some(decl) =>
           val fromVersion = installedVersion(name)
           val hadDir = os.isDir(pluginsDir / name)
-          withStaging(s"update-$name") { staged =>
+          val res = withStaging(s"update-$name") { staged =>
             runUpdate(decl, staged, name, fromVersion, hadDir, expectCommit, by)
           }.left.map { msg =>
             auditFailure(name, by, msg)
             msg
           }
+          if res.isRight then invalidateCheckCache()
+          res
     }
 
   private def runUpdate(

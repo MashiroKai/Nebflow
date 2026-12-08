@@ -236,6 +236,15 @@ project's OWN registration dir, not in this workspace:
    * 加载时手术式原位插/改键（读原始 Json → deepMerge device → AtomicJson 原子写）。
    * 幂等：磁盘已是具体 deviceId 时零写入。失败只 WARN，绝不阻断加载。
    */
+  private final case class ListCache(
+    dirPath: String,
+    sig: Vector[(String, Long, Long)],
+    projects: List[ProjectDef]
+  )
+  private val listCache = new java.util.concurrent.atomic.AtomicReference[Option[ListCache]](None)
+
+  def invalidateListCache(): Unit = listCache.set(None)
+
   private def backfillDevice(name: String, p: os.Path, json: io.circe.Json, eff: String): Unit =
     if ProjectOrigin.isSelfLiteral(eff) then ()
     else
@@ -246,6 +255,7 @@ project's OWN registration dir, not in this workspace:
         try
           val updated = json.deepMerge(io.circe.Json.obj("device" -> io.circe.Json.fromString(eff)))
           AtomicJson.writeSync(p, updated.noSpaces)
+          invalidateListCache()
           logger.infoSync(s"Project '$name': device annotation backfilled (device=$eff)")
         catch
           case e: Exception =>
@@ -365,17 +375,35 @@ project's OWN registration dir, not in this workspace:
    */
   def listAll(): IO[List[ProjectDef]] =
     IO.blocking {
-      if !os.exists(projectsDir) then Nil
+      val dir = projectsDir
+      if !os.isDir(dir) then Nil
       else
-        os.list(projectsDir)
-          .filter(os.isDir)
-          .map { dir =>
-            val p = dir / "project.json"
-            if os.exists(p) then jsonParse(os.read(p)).flatMap(_.as[ProjectDef]).toOption
-            else None
-          }
-          .flatten
-          .toList
+        val dirKey = dir.toString
+        val subDirs = os.list(dir).filter(os.isDir).sortBy(_.last)
+        val sigBuilder = Vector.newBuilder[(String, Long, Long)]
+        val candidates = List.newBuilder[(String, os.Path)]
+        subDirs.foreach { sub =>
+          val nio = (sub / "project.json").toNIO
+          try
+            val attrs = java.nio.file.Files.readAttributes(
+              nio,
+              classOf[java.nio.file.attribute.BasicFileAttributes]
+            )
+            if attrs.isRegularFile then
+              sigBuilder += ((sub.last, attrs.lastModifiedTime().toMillis, attrs.size()))
+              candidates += ((sub.last, os.Path(nio)))
+          catch case _: java.io.IOException => ()
+        }
+        val sig = sigBuilder.result()
+        listCache.get match
+          case Some(c) if c.dirPath == dirKey && c.sig == sig => c.projects
+          case _ =>
+            val loaded = candidates.result().flatMap { case (_, p) =>
+              try jsonParse(os.read(p)).flatMap(_.as[ProjectDef]).toOption
+              catch case _: Exception => None
+            }
+            listCache.set(Some(ListCache(dirKey, sig, loaded)))
+            loaded
     }
 
   /**
@@ -408,6 +436,7 @@ project's OWN registration dir, not in this workspace:
                   Json.obj("archived" -> Json.fromBoolean(true), "archivedAt" -> Json.fromLong(ts))
                 )
                 AtomicJson.writeSync(p, updated.noSpaces)
+                invalidateListCache()
                 logger.infoSync(s"Project '$name' archived (marker written to project.json; files untouched)")
                 Right(ts)
         end if
@@ -445,6 +474,7 @@ project's OWN registration dir, not in this workspace:
                   Json.obj("unmounted" -> Json.fromBoolean(true), "unmountedAt" -> Json.fromLong(ts))
                 )
                 AtomicJson.writeSync(p, updated.noSpaces)
+                invalidateListCache()
                 logger.infoSync(s"Project '$name' unmounted (marker written to project.json; files untouched)")
                 Right(ts)
         end if
@@ -480,6 +510,7 @@ project's OWN registration dir, not in this workspace:
                 val obj = json.asObject.getOrElse(io.circe.JsonObject.empty)
                 val updated = io.circe.Json.fromJsonObject(obj.remove("unmounted").remove("unmountedAt"))
                 AtomicJson.writeSync(p, updated.noSpaces)
+                invalidateListCache()
                 logger.infoSync(s"Project '$name' unmount marker cleared (remount face; files untouched)")
                 Right(Some(ts))
         end if
@@ -519,6 +550,7 @@ project's OWN registration dir, not in this workspace:
                       json.asObject.getOrElse(io.circe.JsonObject.empty).remove("description")
                     )
                 AtomicJson.writeSync(p, updated.noSpaces)
+                invalidateListCache()
                 logger.infoSync(s"Project '$name': description updated (${target.fold("<cleared>")(_.take(60))})")
                 Right("updated")
         end if
@@ -607,6 +639,7 @@ project's OWN registration dir, not in this workspace:
               )
           os.makeDir.all(projectDir(name))
           AtomicJson.writeSync(projectJsonPath(name), pd.asJson.noSpaces)
+          invalidateListCache()
           // remote-origin：本地零脚手架（空报告——脚手架已由远端腿完成并验收）。
           // 唯一例外 = 项目文档库（.stand/docs/）：它恒在**引擎侧注册目录**（大脑面，
           // 与 [[brainWorkspace]] 同侧，设备项目也不例外），故设备腿同样落。

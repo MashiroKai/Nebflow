@@ -38,7 +38,7 @@ import { onMinuteTick, statusIcon } from './utils.js';
 import { t } from './i18n.js';
 import { rootNameParams } from './rootName.js';
 import { contentText } from './contentI18n.js';
-import { fetchProjectsRaw, unmountProject, fetchProjectInflight } from './nodeData.js';
+import { fetchProjectsRaw, getCachedProjectsRaw, invalidateProjectsCache, unmountProject, fetchProjectInflight } from './nodeData.js';
 // 🔴 flowmaptab-retire（#1228 两裁② 停用清单面 1）：per-project Flow Map 就地视图停用，
 // 对 flowMapTab 渲染入口的静态 import 随之摘除——flowMapTab.js 自此脱离模块图
 // （build-web ORPHAN_EXEMPTIONS 在案），文件留盘候 #1229 per-project REST/WS 退役批
@@ -702,45 +702,19 @@ function scheduleProjectsRetry(scroll) {
   }, delay);
 }
 
-async function renderProjectsInto(scroll) {
-  if (!scroll) return;
-  // 渲染代：WS churn（nodeCreated/Updated/…）与手动打开会并发发起渲染，
-  // 慢的那次回来晚就会用旧数据盖掉新数据（卡片"时有时无"的根因之一）。
-  // 只有最后一次发起的渲染允许写 DOM。
-  const seq = ++renderSeq;
-  const stale = () => seq !== renderSeq || !scroll.isConnected;
-  // 已有卡片时不回退到 loading——事件驱动重渲不该让列表闪成空白。
-  if (!scroll.querySelector('.project-card')) {
-    scroll.dataset.projectsState = 'loading';
-    scroll.innerHTML = `<div class="flowmap-loading">${esc(t('project.loading'))}</div>`;
-  }
-  let projects;
-  try {
-    // Only mounted projects are shown; the API retains its unmounted data for remount.
-    const raw = await fetchProjectsRaw();
-    projects = raw.projects;
-  } catch (e) {
-    if (stale()) return;
-    // 已有卡片 ⇒ **保留现列表**（一次刷新失败不该把可见列表换成错误页——兜底 C 的
-    // 低频重拉失败尤其不能毁掉用户正看的列表）；无卡片 ⇒ 显式错误态（可诊断可断言，
-    // 旧行为：await 抛出 → 停在 loading、卡片数 0 且无任何提示）。
-    if (!scroll.querySelector('.project-card')) {
-      scroll.dataset.projectsState = 'error';
-      scroll.innerHTML = `<div class="team-empty">
-      <div style="font:600 var(--ds-fs-subtitle) -apple-system;color:var(--color-text-muted)">${esc(t('project.loadFail'))}</div>
-      <div class="hint">${esc(e?.message || '')}</div>
-    </div>`;
-      // 迟到对账通道 ①：服务/网络恢复后自己把列表补上（不等用户动作、不等 WS）。
-      scheduleProjectsRetry(scroll);
-    }
-    return;
-  }
-  if (stale()) return;
-  resetProjectsRetry(); // 取数成功（无论空态/就绪态）⇒ 本轮重试预算归零
+function projectsSignature(projects) {
+  if (!Array.isArray(projects) || projects.length === 0) return '[]';
+  return projects.map((p) => {
+    const dev = p.origin?.device || p.device || '';
+    const desc = typeof p.description === 'string' ? p.description : '';
+    const loc = p.local === false ? '0' : '1';
+    return `${p.name}\0${p.workspace || ''}\0${dev}\0${loc}\0${desc}`;
+  }).join('\n');
+}
+
+function applyProjectsList(scroll, projects) {
   if (!projects || projects.length === 0) {
     if (scroll.querySelector('.project-card')) {
-      // 名单变空但卡还在 ⇒ 逐卡定点退场（动画），最后一卡退完后由 afterCardsChanged
-      // 落空态——不在此刻用 innerHTML 把退场中的卡直接换掉。
       scroll.dataset.projectsState = 'empty';
       for (const card of projectCards(scroll)) startCardExit(scroll, card);
     } else {
@@ -749,15 +723,60 @@ async function renderProjectsInto(scroll) {
     return;
   }
   scroll.dataset.projectsState = 'ready';
-  // 名单差集 → 按名定点增删（🔴 不再全量 innerHTML 替换：那会吃掉动画，也换掉全部卡节点）。
   reconcileProjectCards(scroll, projects);
-  // 面C：徽标显示名/离线态走花名册异步补写（reconcile 定点建卡后扫一遍）。
+  for (const p of projects) {
+    const card = cardByName(scroll, p.name);
+    if (card && card.dataset.descEditing !== '1') {
+      const nextDesc = typeof p.description === 'string' ? p.description : '';
+      if (card.dataset.renderedDesc !== nextDesc) {
+        applyProjectDescription(card, nextDesc);
+        card.dataset.renderedDesc = nextDesc;
+      }
+    }
+  }
   applyDevBadges(scroll);
-  // 摘要**渐进填充**（取证 §F-1 结构性发现）：不再 `Promise.all` 等全部 flow-map 到齐
-  // 才写第一笔 DOM——先按名单画全卡（名称/工作区即刻可见），摘要槽走骨架脉冲，
-  // 逐项目到齐后就地填入。单项目 flow-map 慢/悬挂只影响它自己的槽（旧实现会把整列
-  // 钉在旧内容上）。
   for (const p of projects) loadCardSummary(scroll, p.name);
+}
+
+async function renderProjectsInto(scroll) {
+  if (!scroll) return;
+  const seq = ++renderSeq;
+  const stale = () => seq !== renderSeq || !scroll.isConnected;
+  const cached = !scroll.querySelector('.project-card') ? getCachedProjectsRaw() : null;
+  if (cached) {
+    // SWR 热开：有内存缓存时 0ms 立即渲染上次列表，后台静默校验更新（零闪烁）。
+    const cachedSig = projectsSignature(cached.projects);
+    scroll.dataset.projectsSig = cachedSig;
+    applyProjectsList(scroll, cached.projects);
+  } else if (!scroll.querySelector('.project-card')) {
+    scroll.dataset.projectsState = 'loading';
+    scroll.innerHTML = `<div class="flowmap-loading">${esc(t('project.loading'))}</div>`;
+  }
+  let projects;
+  try {
+    const raw = await fetchProjectsRaw();
+    projects = raw.projects;
+  } catch (e) {
+    if (stale()) return;
+    if (!scroll.querySelector('.project-card')) {
+      scroll.dataset.projectsState = 'error';
+      scroll.innerHTML = `<div class="team-empty">
+      <div style="font:600 var(--ds-fs-subtitle) -apple-system;color:var(--color-text-muted)">${esc(t('project.loadFail'))}</div>
+      <div class="hint">${esc(e?.message || '')}</div>
+    </div>`;
+      scheduleProjectsRetry(scroll);
+    }
+    return;
+  }
+  if (stale()) return;
+  resetProjectsRetry();
+  const nextSig = projectsSignature(projects);
+  if (!rebuildCardsOnce && scroll.dataset.projectsSig === nextSig &&
+      (scroll.dataset.projectsState === 'ready' || scroll.dataset.projectsState === 'empty')) {
+    return;
+  }
+  scroll.dataset.projectsSig = nextSig;
+  applyProjectsList(scroll, projects);
 }
 
 /** 卡节点集合（文档顺序）。 */
@@ -1709,11 +1728,11 @@ function onProjectDescriptionUpdatedFrame(msg) {
   announceProjects(scroll, t('project.descSaved', { name }));
 }
 
-onMessage('projectCreated', (msg) => onProjectCreatedFrame(msg));
-onMessage('projectArchived', (msg) => onProjectArchivedFrame(msg));
-onMessage('projectUnmounted', (msg) => onProjectUnmountedFrame(msg));
-onMessage('projectRemounted', (msg) => onProjectRemountedFrame(msg));
-onMessage('projectDescriptionUpdated', (msg) => onProjectDescriptionUpdatedFrame(msg));
+onMessage('projectCreated', (msg) => { invalidateProjectsCache(); onProjectCreatedFrame(msg); });
+onMessage('projectArchived', (msg) => { invalidateProjectsCache(); onProjectArchivedFrame(msg); });
+onMessage('projectUnmounted', (msg) => { invalidateProjectsCache(); onProjectUnmountedFrame(msg); });
+onMessage('projectRemounted', (msg) => { invalidateProjectsCache(); onProjectRemountedFrame(msg); });
+onMessage('projectDescriptionUpdated', (msg) => { invalidateProjectsCache(); onProjectDescriptionUpdatedFrame(msg); });
 
 // ── 兜底 C：低频重拉（裁定 (c) 同批）──────────────────────────────────────────
 // 为什么必须有：进程外改动（有人直接编辑/删除 `~/.nebflow/projects/<name>/project.json`，

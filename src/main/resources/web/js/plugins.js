@@ -193,48 +193,82 @@ async function api(path, opts = {}) {
  *  失败面（本批新增 `.status` 挂载，形态照 `friendsApi.js:154-160`）：错误对象带上
  *  HTTP 状态码，供渲染面分态 —— `401/403` ⇒ 登录引导卡（裁定 (c) 之②），其余
  *  （5xx / 404 / 网络）⇒ 既有「加载失败」文案（原键保留，不删）。 */
-async function fetchPluginRegistry() {
-  const resp = await api('/api/plugins');
-  if (!resp.ok) {
-    const err = /** @type {Error & {status?: number}} */ (new Error(`GET /api/plugins ${resp.status}`));
-    err.status = resp.status;
-    throw err;
-  }
-  return resp.json();
-}
-
-/** GET /api/plugins/updates — **源化插件的更新面**（作者令 2026-11-01 22:55「运行时插件
- *  不是应该要能热更新吗，立即使用我们最新的版本」）。
- *  Response: { sources: [{name, state, kind, source, installedVersion, installedCommit,
- *             remoteVersion, remoteCommit, updateAvailable, checkedAt, detail}], updatable }
- *
- *  **只在面板整页渲染（打开/切回/手动刷新）时拉一次**——每包一次 ls-remote + 浅克隆，
- *  绝不进 6s 轮询（PLUGINS_POLL_MS 那一拍只读本地注册表）。失败**不抛**：更新面是
- *  增量可见性，取不到 = 本页不显示来源行（注册表主体照常呈现，零静默降级到底线之上）。 */
-async function fetchPluginUpdates() {
-  try {
-    const resp = await api('/api/plugins/updates');
-    if (!resp.ok) return { sources: [], updatable: 0, error: `HTTP ${resp.status}` };
-    return await resp.json();
-  } catch (e) {
-    return { sources: [], updatable: 0, error: String(e?.message || e) };
-  }
-}
-
+let pluginRegistryCache = null;
+let inFlightRegistryFetch = null;
+let pluginUpdatesCache = null;
+let inFlightUpdatesFetch = null;
 let mountedProjectsCache = [];
+let mountedProjectsLoaded = false;
+let inFlightMountedProjectsFetch = null;
+
+function invalidatePluginsCache(opts = {}) {
+  pluginRegistryCache = null;
+  mountedProjectsLoaded = false;
+  if (opts.updates) pluginUpdatesCache = null;
+}
+
+async function fetchPluginRegistry() {
+  if (inFlightRegistryFetch) return inFlightRegistryFetch;
+  inFlightRegistryFetch = (async () => {
+    const resp = await api('/api/plugins');
+    if (!resp.ok) {
+      if (resp.status === 401 || resp.status === 403) pluginRegistryCache = null;
+      const err = /** @type {Error & {status?: number}} */ (new Error(`GET /api/plugins ${resp.status}`));
+      err.status = resp.status;
+      throw err;
+    }
+    const data = await resp.json();
+    pluginRegistryCache = data;
+    return data;
+  })();
+  try {
+    return await inFlightRegistryFetch;
+  } finally {
+    inFlightRegistryFetch = null;
+  }
+}
+
+async function fetchPluginUpdates() {
+  if (inFlightUpdatesFetch) return inFlightUpdatesFetch;
+  inFlightUpdatesFetch = (async () => {
+    try {
+      const resp = await api('/api/plugins/updates');
+      if (!resp.ok) return { sources: [], updatable: 0, error: `HTTP ${resp.status}` };
+      const data = await resp.json();
+      pluginUpdatesCache = { data, fetchedAt: Date.now() };
+      return data;
+    } catch (e) {
+      return { sources: [], updatable: 0, error: String(e?.message || e) };
+    }
+  })();
+  try {
+    return await inFlightUpdatesFetch;
+  } finally {
+    inFlightUpdatesFetch = null;
+  }
+}
 
 /** GET /api/projects — 已挂载项目列表（用于非 Bot 插件的归属项目多选配置）。 */
 async function fetchMountedProjects() {
+  if (inFlightMountedProjectsFetch) return inFlightMountedProjectsFetch;
+  inFlightMountedProjectsFetch = (async () => {
+    try {
+      const resp = await api('/api/projects');
+      if (!resp.ok) return mountedProjectsCache;
+      const data = await resp.json();
+      const list = Array.isArray(data?.projects) ? data.projects : [];
+      const names = list.map(p => String(p?.name || '').trim()).filter(Boolean);
+      mountedProjectsCache = names;
+      mountedProjectsLoaded = true;
+      return names;
+    } catch {
+      return mountedProjectsCache;
+    }
+  })();
   try {
-    const resp = await api('/api/projects');
-    if (!resp.ok) return mountedProjectsCache;
-    const data = await resp.json();
-    const list = Array.isArray(data?.projects) ? data.projects : [];
-    const names = list.map(p => String(p?.name || '').trim()).filter(Boolean);
-    mountedProjectsCache = names;
-    return names;
-  } catch {
-    return mountedProjectsCache;
+    return await inFlightMountedProjectsFetch;
+  } finally {
+    inFlightMountedProjectsFetch = null;
   }
 }
 
@@ -250,6 +284,7 @@ async function savePluginProjects(name, projects) {
   if (!resp.ok) {
     throw new Error(body?.error || `HTTP ${resp.status}`);
   }
+  invalidatePluginsCache();
   return body;
 }
 
@@ -341,13 +376,12 @@ function dispatchState(manifest, blocked) {
  *  与注册表并行发起；更新面失败只降级「来源行不显示」，注册表主体照常渲染。）
  * @returns {Promise<{registry: object, updates: object, mountedProjects: string[]}>}
  */
-async function loadPluginsData() {
-  const [registry, updates, mountedProjects] = await Promise.all([
+async function loadPluginsCoreData() {
+  const [registry, mountedProjects] = await Promise.all([
     fetchPluginRegistry(),
-    fetchPluginUpdates(),
     fetchMountedProjects(),
   ]);
-  return { registry, updates, mountedProjects };
+  return { registry, mountedProjects };
 }
 
 // ── Rendering ──────────────────────────────────────────────
@@ -745,71 +779,147 @@ function topStatsHtml(plugins) {
   </span>`;
 }
 
-/** Render the whole page into the Plugins tab pane. */
-export function renderPlugins() {
-  const content = pluginsContentEl();
-  if (!content) return;
-  content.innerHTML = `<div class="plugins-loading" data-cv-hint="loading">${esc(t('plugins.loading'))}</div>`;
+let pluginsRenderSeq = 0;
+const PLUGINS_UPDATES_TTL_MS = 30000;
 
-  loadPluginsData().then(async ({ registry, updates, mountedProjects }) => {
-    if (!content.isConnected) return; // tab closed while fetching
+function pluginsRenderSignature(registry, mountedProjects) {
+  const names = (registry?.plugins || []).map(p => p.name).sort().join('\0');
+  const rej = (registry?.rejected || []).map(r => `${r.name}:${r.reason}`).sort().join('\0');
+  const proj = (mountedProjects || []).join('\0');
+  return `${names}\n${rej}\n${proj}`;
+}
 
-    const plugins = (registry.plugins || []).slice().sort((a, b) => a.name.localeCompare(b.name));
-    const rejected = (registry.rejected || []).slice().sort((a, b) => a.name.localeCompare(b.name));
-    const updateMap = updatesByName(updates);
+function applyPluginUpdates(content, updates) {
+  if (!content || !content.isConnected) return;
+  const updateMap = updatesByName(updates);
+  content.querySelectorAll('.plugins-card[data-plugin]').forEach(card => {
+    if (card.classList.contains('rejected')) return;
+    const name = card.getAttribute('data-plugin') || '';
+    const detail = card.querySelector('.plugins-item-detail');
+    if (!detail) return;
+    const nextHtml = sourceRowHtml(name, updateMap);
+    const existing = detail.querySelector('.plugins-source-row[data-plugin-source]');
+    if (!nextHtml) {
+      existing?.remove();
+      return;
+    }
+    const tpl = document.createElement('template');
+    tpl.innerHTML = nextHtml.trim();
+    const nextEl = tpl.content.firstElementChild;
+    if (!nextEl) return;
+    if (existing) {
+      if (existing.outerHTML === nextEl.outerHTML) return;
+      existing.replaceWith(nextEl);
+    } else {
+      const anchor = detail.querySelector('[data-review-timeline]') || detail.querySelector('.plugins-item-actions');
+      if (anchor) detail.insertBefore(nextEl, anchor);
+      else detail.appendChild(nextEl);
+    }
+    const upd = nextEl.querySelector('[data-plugin-update]');
+    if (upd && !boundUpdateButtons.has(upd)) {
+      boundUpdateButtons.add(upd);
+      upd.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (upd.disabled) return;
+        upd.disabled = true;
+        runPluginUpdate(upd.getAttribute('data-plugin-update') || '');
+      });
+    }
+  });
+}
 
-    // 纯插件视角（2026-10-21 作者令①）：单一插件区块；顶部统计 = skill + MCP 口径。
-    const listHtml = `
-      <div class="plugins-section" id="plugins-section-plugins">
-        <div class="plugins-section-title" data-cv-hint="divider">${esc(t('plugins.list'))}</div>
-        <div class="plugins-section-hint" data-cv-hint="page">${esc(t('plugins.listHint'))}</div>
-        <div class="plugins-card-list">${(plugins.length || rejected.length)
-          ? plugins.map(p => renderPluginCard(p, updateMap, mountedProjects)).join('') + rejected.map(renderRejectedCard).join('')
-          : `<span class="plugins-none" data-cv-hint="empty">${esc(t('plugins.empty'))}</span>`}</div>
-      </div>`;
+function renderPluginsFromData(content, registry, updates, mountedProjects) {
+  const plugins = (registry.plugins || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+  const rejected = (registry.rejected || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+  const updateMap = updatesByName(updates);
 
-    content.innerHTML = `
-      <div class="plugins-topbar">
-        <span class="plugins-title">${esc(t('activity.plugins'))}</span>
-        ${topStatsHtml(plugins)}
-      </div>
-      ${listHtml}
-      <button type="button" class="stand-fab g2-fab plugins-add-fab" data-plugins-add aria-label="${esc(t('plugins.addTitle'))}" title="${esc(t('plugins.addTitle'))}">${createPlusIcon().outerHTML}</button>
-      <div class="cfg-modal-overlay plugins-add-overlay" data-plugins-add-dialog hidden role="dialog" aria-modal="true" aria-label="${esc(t('plugins.addTitle'))}">
-        <div class="cfg-modal plugins-add-modal">
-          <div class="cfg-modal-title">${esc(t('plugins.addTitle'))}</div>
-          <div class="cfg-modal-body plugins-add-body">
-            <p class="plugins-add-hint">${esc(t('plugins.addHint'))}</p>
-            <label class="cfg-label" for="plugins-add-input">${esc(t('plugins.addLink'))}</label>
-            <input id="plugins-add-input" class="cfg-input" data-plugins-add-input autocomplete="off" spellcheck="false" placeholder="stand://plugin/install?…">
-            <div class="plugins-add-feedback" data-plugins-add-error hidden role="alert"></div>
-            <div class="plugins-add-feedback" data-plugins-add-status hidden role="status" aria-live="polite"></div>
-            <div class="plugins-add-preview" data-plugins-add-preview hidden><span data-install-link-id></span><span data-install-link-version></span></div>
-            <div class="plugins-add-actions">
-              <button type="button" class="cfg-btn" data-plugins-add-close>${esc(t('plugins.addCancel'))}</button>
-              <button type="button" class="cfg-btn" data-plugins-add-resolve>${esc(t('plugins.addPreview'))}</button>
-              <button type="button" class="cfg-btn cfg-btn-primary" data-plugins-add-install disabled>${esc(t('plugins.addInstall'))}</button>
-            </div>
+  const listHtml = `
+    <div class="plugins-section" id="plugins-section-plugins">
+      <div class="plugins-section-title" data-cv-hint="divider">${esc(t('plugins.list'))}</div>
+      <div class="plugins-section-hint" data-cv-hint="page">${esc(t('plugins.listHint'))}</div>
+      <div class="plugins-card-list">${(plugins.length || rejected.length)
+        ? plugins.map(p => renderPluginCard(p, updateMap, mountedProjects)).join('') + rejected.map(renderRejectedCard).join('')
+        : `<span class="plugins-none" data-cv-hint="empty">${esc(t('plugins.empty'))}</span>`}</div>
+    </div>`;
+
+  content.innerHTML = `
+    <div class="plugins-topbar">
+      <span class="plugins-title">${esc(t('activity.plugins'))}</span>
+      ${topStatsHtml(plugins)}
+    </div>
+    ${listHtml}
+    <button type="button" class="stand-fab g2-fab plugins-add-fab" data-plugins-add aria-label="${esc(t('plugins.addTitle'))}" title="${esc(t('plugins.addTitle'))}">${createPlusIcon().outerHTML}</button>
+    <div class="cfg-modal-overlay plugins-add-overlay" data-plugins-add-dialog hidden role="dialog" aria-modal="true" aria-label="${esc(t('plugins.addTitle'))}">
+      <div class="cfg-modal plugins-add-modal">
+        <div class="cfg-modal-title">${esc(t('plugins.addTitle'))}</div>
+        <div class="cfg-modal-body plugins-add-body">
+          <p class="plugins-add-hint">${esc(t('plugins.addHint'))}</p>
+          <label class="cfg-label" for="plugins-add-input">${esc(t('plugins.addLink'))}</label>
+          <input id="plugins-add-input" class="cfg-input" data-plugins-add-input autocomplete="off" spellcheck="false" placeholder="stand://plugin/install?…">
+          <div class="plugins-add-feedback" data-plugins-add-error hidden role="alert"></div>
+          <div class="plugins-add-feedback" data-plugins-add-status hidden role="status" aria-live="polite"></div>
+          <div class="plugins-add-preview" data-plugins-add-preview hidden><span data-install-link-id></span><span data-install-link-version></span></div>
+          <div class="plugins-add-actions">
+            <button type="button" class="cfg-btn" data-plugins-add-close>${esc(t('plugins.addCancel'))}</button>
+            <button type="button" class="cfg-btn" data-plugins-add-resolve>${esc(t('plugins.addPreview'))}</button>
+            <button type="button" class="cfg-btn cfg-btn-primary" data-plugins-add-install disabled>${esc(t('plugins.addInstall'))}</button>
           </div>
         </div>
       </div>
-      <div data-install-link-modal hidden role="dialog" aria-label="Install plugin">
-        <span data-install-link-id></span> <span data-install-link-version></span>
-        <button type="button" data-install-link-install>Install</button>
-        <button type="button" data-install-link-dismiss>Cancel</button>
-      </div>`;
+    </div>
+    <div data-install-link-modal hidden role="dialog" aria-label="Install plugin">
+      <span data-install-link-id></span> <span data-install-link-version></span>
+      <button type="button" data-install-link-install>Install</button>
+      <button type="button" data-install-link-dismiss>Cancel</button>
+    </div>`;
 
-    bindPluginsEvents(content);
-    bindInstallLinks(content);
+  content.dataset.pluginsRenderSig = pluginsRenderSignature(registry, mountedProjects);
+  bindPluginsEvents(content);
+  bindInstallLinks(content);
+}
+
+/** Render the whole page into the Plugins tab pane (SWR + non-blocking updates). */
+export function renderPlugins() {
+  const content = pluginsContentEl();
+  if (!content) return;
+  const seq = ++pluginsRenderSeq;
+  const hasCached = !!pluginRegistryCache;
+  const cachedUpdates = pluginUpdatesCache?.data || { sources: [], updatable: 0 };
+
+  if (hasCached) {
+    // SWR 热开：有内存缓存时 0ms 立即渲染，绝不回退到 loading 占位。
+    renderPluginsFromData(content, pluginRegistryCache, cachedUpdates, mountedProjectsCache);
+  } else {
+    content.innerHTML = `<div class="plugins-loading" data-cv-hint="loading">${esc(t('plugins.loading'))}</div>`;
+  }
+
+  // 异步后台拉取更新面（不阻塞主列表渲染）
+  const updatesFresh = pluginUpdatesCache && (Date.now() - pluginUpdatesCache.fetchedAt < PLUGINS_UPDATES_TTL_MS);
+  if (!updatesFresh) {
+    fetchPluginUpdates().then(updates => {
+      if (!content.isConnected || seq !== pluginsRenderSeq) return;
+      applyPluginUpdates(content, updates);
+    });
+  }
+
+  loadPluginsCoreData().then(({ registry, mountedProjects }) => {
+    if (!content.isConnected || seq !== pluginsRenderSeq) return; // tab closed or superseded
+    const nextSig = pluginsRenderSignature(registry, mountedProjects);
+    const hasCards = !!content.querySelector('#plugins-section-plugins .plugins-card-list');
+    if (hasCards && content.dataset.pluginsRenderSig === nextSig) {
+      // 结构与项目名单未变：仅原地收敛卡片状态（零闪烁）
+      applyRegistryStates(registry);
+      return;
+    }
+    const latestUpdates = pluginUpdatesCache?.data || cachedUpdates;
+    renderPluginsFromData(content, registry, latestUpdates, mountedProjects);
   }).catch(err => {
-    if (!content.isConnected) return;
-    // 失败分态（2026-09-22 作者裁定 (c) 之②）：401/403 ⇒ 面板内**可见兜底**文案卡；
-    // 其余（5xx / 404 / 网络 / 解析）⇒ 既有「加载失败」文案（原键**保留**）。
-    // 登录架构落地批 A（2026-12-02 作者令）：控制台零登录 UI —— 重登键整件退役；
-    // 登录跳转 = 全局链（fm-auth-required → openLoginModal ⇒ 跳官网，sessionGate 兜底），
-    // 卡片只负责面板内可见反馈（不留白、不误报「加载失败」）。
-    if (err?.status === 401 || err?.status === 403) renderAuthRequired(content);
-    else content.innerHTML = `<div class="plugins-loading" data-cv-hint="loading">${esc(t('plugins.loadFailed', { error: err?.message || err }))}</div>`;
+    if (!content.isConnected || seq !== pluginsRenderSeq) return;
+    if (err?.status === 401 || err?.status === 403) {
+      renderAuthRequired(content);
+    } else if (!hasCached || !content.querySelector('#plugins-section-plugins .plugins-card-list')) {
+      content.innerHTML = `<div class="plugins-loading" data-cv-hint="loading">${esc(t('plugins.loadFailed', { error: err?.message || err }))}</div>`;
+    }
   });
 }
 
@@ -868,6 +978,7 @@ async function setPluginDispatch(name, enable, card) {
     const resp = await api(path, { method: 'POST' });
     const body = await resp.json().catch(() => ({}));
     if (!resp.ok || body.error) throw new Error(body.error || `HTTP ${resp.status}`);
+    invalidatePluginsCache();
     const registry = await fetchPluginRegistry().catch(() => null);
     if (registry) applyRegistryStates(registry); // re-derives both controls
     else releaseCardActions(card); // registry unreachable — keep optimistic state
@@ -915,6 +1026,7 @@ async function uninstallPlugin(name, deleteDir) {
     });
     const body = await resp.json().catch(() => ({}));
     if (!resp.ok || body.error) throw new Error(body.error || `HTTP ${resp.status}`);
+    invalidatePluginsCache({ updates: true });
     window.__showToast?.(body.message || t('plugins.uninstalled', { name }), 'success');
     renderPlugins(); // 出册 = 注册表不可见；重渲即消失（轮询收敛同样会摘卡）
   } catch (e) {
@@ -942,6 +1054,7 @@ async function runPluginUpdate(name) {
     });
     const body = await resp.json().catch(() => ({}));
     if (!resp.ok || body.error) throw new Error(body.error || `HTTP ${resp.status}`);
+    invalidatePluginsCache({ updates: true });
     window.__showToast?.(body.message || t('plugins.sourceUpdated', { name }), 'success');
     renderPlugins(); // 版本号/来源行随注册表 + 更新面刷新
   } catch (e) {
@@ -1174,6 +1287,7 @@ async function postInstallLink(link) {
   const response = await api('/api/plugins/install-link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ link }) });
   const data = await response.json();
   if (!response.ok || !data.ok) throw new Error(data.error || 'Installation failed');
+  invalidatePluginsCache({ updates: true });
 }
 function fillInstallPreview(el, data) {
   el.querySelector('[data-install-link-id]').textContent = data.id;
