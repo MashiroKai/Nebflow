@@ -6,7 +6,8 @@ import { chatViews } from './chatView.js';
 import { saveSessionScrollState } from './chat/sessionHistoryCache.js';
 import { flipAvatarToAgent, restoreAvatarAccountFace } from './activityBar.js';
 import { EVENTS, emit } from './events.js';
-import { clearBotUnread } from './botUnread.js';
+import { clearBotUnread, getBotSessionUnreadCount } from './botUnread.js';
+import { captureMainUnreadOnOpen } from './utils.js';
 import { key } from './branding.js';
 import { getCacheAccount } from './fmMessageCache.js';
 import { readRoster, writeRoster, isLocalStoreEnabled } from './localStore.js';
@@ -1585,6 +1586,7 @@ export function openSessionInMainWindow(sessionMeta) {
     saveSessionScrollState(state.activeSessionId, chatViews.primary?.dom?.chat);
   }
   state.activeSessionId = sessionMeta.id;
+  captureMainUnreadOnOpen(sessionMeta.id, getBotSessionUnreadCount(sessionMeta.id));
   clearBotUnread(sessionMeta.id);
   resetChatForActiveSession();
   syncMainSessionChrome();

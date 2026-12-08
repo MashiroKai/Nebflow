@@ -2194,8 +2194,8 @@ function renderChatModal(conv) {
       ? t('chat.unreadJump', { n: count })
       : t('chat.backToBottom')),
     onActivate: () => {
-      if (fmJumpToFirstUnread()) return;   // 有未读 ⇒ 跳到最上面那条（跳 ≠ 全读）
-      fmPillNew.scrollToBottom();          // 没未读 ⇒ 现役行为逐字不变：回到底部
+      if (fmPillNew.count() >= 2 && fmJumpToFirstUnread()) return;
+      fmPillNew.scrollToBottom();
     },
     onReturn: () => { fmUnread.clear(); },
   });
@@ -4855,20 +4855,18 @@ function fmSyncFollowPill() {
   const flow = modalEls.flow;
   const atBottom = isAtBottom(flow);
   if (fmUserScrolled) {
-    // 消费腿（现役「滚过/看见即已读」的机械落点）：
-    //   ① 滚过 = 行底缘越过可视顶缘 ⇒ 消费该行（逐条递减，不是清零）；
-    //   ② 用户自己回到底部 ⇒ 整个未读集视作已见（现役「贴底即全见」）。
     if (atBottom) fmUnread.clear();
     else if (Math.abs(flow.scrollTop - fmPruneAt) >= PRUNE_STEP_PX) {
       fmPruneAt = flow.scrollTop;
       fmUnread.prune(flow);
     }
+  } else if (fmUnread.count() > 0) {
+    fmUnread.prune(flow);
   }
   fmPill.sync({ count: fmUnread.count(), atBottom });
 }
 
-/** 跳到**最上面**那条未读（胶囊点击 / 快捷键 / 跨会话入口三处共用）。
- *  🔴 只定位、不清零：未读集的消费归 `fmSyncFollowPill` 的两条用户动作腿。 */
+/** 跳到**最上面**那条未读的顶部（点一次即完成并收起未读跳转胶囊）。 */
 function fmJumpToFirstUnread() {
   if (!modalEls) return false;
   const flow = modalEls.flow;
@@ -4877,14 +4875,11 @@ function fmJumpToFirstUnread() {
   cancelSettleBottom(flow); // 进场落底武装窗在场 ⇒ 否则下一帧就把视口拉回底部
   if (!jumpToRow(flow, target)) return false;
   flashArrival(target);
-  // 「跳过去」不是「用户读过」：把用户动作旗标清零，于是落地过程产生的 scroll
-  // （含钳位到真底部的那一次）既不消费行、也不触发「贴底即全见」—— 消费要等
-  // 用户**下一次真的动手**（gesture 监听在 flow 上）。这条也是「跳 ≠ 全读」的
-  // 机械保证：单条未读恰好是末行时定位会钳到底部，若不清旗标，点一下就把整会话
-  // 标成已读，正是作者要避免的「点一下就全清了」。
+  // 点一次直达最早未读顶部即完成：立即清空游标并同步胶囊，绝不逐条往下步进。
+  fmUnread.clear();
   fmUserScrolled = false;
   fmPruneAt = flow.scrollTop;
-  fmPill?.refresh();
+  fmSyncFollowPill();
   return true;
 }
 
