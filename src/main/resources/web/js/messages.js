@@ -4323,39 +4323,28 @@ function bindClickableAvatar(target, label, onOpen) {
 }
 
 function buildInboundMessageAvatar(m, conv) {
-  if (!conv || conv.kind === 'device') return null;
-  if (conv.kind === 'group') {
-    const sid = m && m.senderId ? String(m.senderId) : '';
-    if (!sid) return null;
-    const avWrap = el('span', 'fm-msg-avatar');
-    const bots = getCachedBots();
-    const bot = bots.find((b) => b && (String(b.id) === sid || `bot:${b.id}` === sid));
-    if (bot) {
-      avWrap.appendChild(renderBotAvatarNode(bot, 28));
-      bindClickableAvatar(avWrap, `${bot.name || 'Bot'} ${t('contacts.botProfileCard')}`, () => openBotProfileModal(bot));
-      return avWrap;
-    }
-    const friend = friendsCache.find((f) => f && String(f.userId) === sid);
-    const members = groupMemberAvatars.get(String(conv.conversationId)) || [];
-    const member = members.find((u) => u && String(u.userId) === sid);
-    const target = friend || member || { userId: sid, name: groupSenderNameOf(conv, sid) };
-    avWrap.appendChild(avatarEl(target, 28));
-    if (friend) {
-      bindClickableAvatar(avWrap, `${personLabel(friend)} ${t('profile.open')}`, () => {
-        void import('./profileFace.js').then((pm) => pm.openFriendProfile(friend)).catch(() => {});
-      });
-    }
+  if (!conv || conv.kind !== 'group') return null;
+  const sid = m && m.senderId ? String(m.senderId) : '';
+  if (!sid) return null;
+  const avWrap = el('span', 'fm-msg-avatar');
+  const bots = getCachedBots();
+  const bot = bots.find((b) => b && (String(b.id) === sid || `bot:${b.id}` === sid));
+  if (bot) {
+    avWrap.appendChild(renderBotAvatarNode(bot, 28));
+    bindClickableAvatar(avWrap, `${bot.name || 'Bot'} ${t('contacts.botProfileCard')}`, () => openBotProfileModal(bot));
     return avWrap;
   }
-  if (conv.friend) {
-    const avWrap = el('span', 'fm-msg-avatar');
-    avWrap.appendChild(avatarEl(conv.friend, 28));
-    bindClickableAvatar(avWrap, `${personLabel(conv.friend)} ${t('profile.open')}`, () => {
-      void import('./profileFace.js').then((pm) => pm.openFriendProfile(conv.friend)).catch(() => {});
+  const friend = friendsCache.find((f) => f && String(f.userId) === sid);
+  const members = groupMemberAvatars.get(String(conv.conversationId)) || [];
+  const member = members.find((u) => u && String(u.userId) === sid);
+  const target = friend || member || { userId: sid, name: groupSenderNameOf(conv, sid) };
+  avWrap.appendChild(avatarEl(target, 28));
+  if (friend) {
+    bindClickableAvatar(avWrap, `${personLabel(friend)} ${t('profile.open')}`, () => {
+      void import('./profileFace.js').then((pm) => pm.openFriendProfile(friend)).catch(() => {});
     });
-    return avWrap;
   }
-  return null;
+  return avWrap;
 }
 
 /** 会话窗气泡行构造器。`export` 面 = 真渲染验收锚点
