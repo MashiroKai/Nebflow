@@ -70,11 +70,10 @@
      （实测 5.84/4.65/4.54/4.41/4.80，最紧一档 4.41 = 判据 3:1 的 1.47 倍余量）。 */
   --nf-think-rainbow: linear-gradient(90deg, #1f56d6 0%, #0f7f5f 25%, #557d00 50%, #b35c00 75%, #c2347f 100%);
 
-  /* 统一计数角标令牌（极简 · 绿色 · 清新） */
+  /* 统一计数角标令牌（极简 · 绿色 · 无边框无描边） */
   --badge-count-bg: var(--st-primary);
   --badge-count-fg: #ffffff;
-  --badge-count-ring: var(--st-surface);
-  --badge-count-shadow: 0 1px 3px rgb(var(--st-brand-green) / 0.22);
+  --badge-count-shadow: none;
 
   /* Bot / 临时会话头像下方状态胶囊令牌 */
   --bot-status-pill-bg: rgb(0 0 0 / 0.04);
@@ -120,8 +119,7 @@ html[data-theme="dark"] {
   /* 统一计数角标令牌 · 暗档 */
   --badge-count-bg: var(--st-primary);
   --badge-count-fg: #ffffff;
-  --badge-count-ring: var(--ds-badge-ring-dark, #16181d);
-  --badge-count-shadow: 0 1px 3px rgb(0 0 0 / 0.28);
+  --badge-count-shadow: none;
 
   /* Bot / 临时会话头像下方状态胶囊令牌 · 暗档 */
   --bot-status-pill-bg: rgb(255 255 255 / 0.06);
