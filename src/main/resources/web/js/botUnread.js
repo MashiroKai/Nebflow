@@ -132,7 +132,7 @@ function notifyBotMessage(sid, botName, preview) {
 }
 
 export function incrementBotUnread(sid, { count = 1, preview = '', botName = '', dedupKey = '' } = {}) {
-  if (!sid || !isBotSessionId(sid)) return false;
+  if (!sid || !isBotOrTempSessionId(sid)) return false;
   const delta = Math.max(1, Math.floor(Number(count) || 1));
   if (dedupKey && !markDedup(dedupKey)) return false;
 
@@ -183,7 +183,7 @@ export function initBotUnread() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     const sid = state.activeSessionId;
-    if (sid && isBotSessionId(sid) && isBotSessionFocused(sid)) {
+    if (sid && isBotOrTempSessionId(sid) && isBotSessionFocused(sid)) {
       clearBotUnread(sid);
     }
   });

@@ -1858,23 +1858,26 @@ body.mobile-layer .ds-btn-row__item--icon svg {
 
 /* ── 统一计数角标（极简 · 绿色 · 清新；令牌单源 stand-tokens.css --badge-count-*）── */
 .ds-count-badge,
+.nf-count-badge,
 .fm-row-badge,
 .activity-badge,
 .bot-pill-badge,
+.reminder-badge,
+.fm-archive-badge,
 body.mobile-layer .dock-badge.is-count,
 body.mobile-layer .mh-chrome-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  min-width: 16px;
-  height: 16px;
+  min-width: 18px;
+  height: 18px;
   padding: 0 var(--ds-space-1);
   border-radius: var(--ds-radius-pill);
   background: var(--badge-count-bg);
   color: var(--badge-count-fg);
   font-size: var(--ds-fs-meta);
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1884,15 +1887,20 @@ body.mobile-layer .mh-chrome-badge {
 
 .activity-badge,
 .bot-pill-badge,
+.reminder-badge,
+.fm-archive-badge,
 body.mobile-layer .dock-badge.is-count,
 body.mobile-layer .mh-chrome-badge {
   border: 1.5px solid var(--badge-count-ring);
 }
 
 .ds-count-badge[hidden],
+.nf-count-badge[hidden],
 .fm-row-badge[hidden],
 .activity-badge[hidden],
 .bot-pill-badge[hidden],
+.reminder-badge[hidden],
+.fm-archive-badge[hidden],
 body.mobile-layer .dock-badge.is-count[hidden],
 body.mobile-layer .mh-chrome-badge[hidden] {
   display: none !important;

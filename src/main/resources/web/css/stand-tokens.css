@@ -75,6 +75,14 @@
   --badge-count-fg: #ffffff;
   --badge-count-ring: var(--st-surface);
   --badge-count-shadow: 0 1px 3px rgb(var(--st-brand-green) / 0.22);
+
+  /* Bot / 临时会话头像下方状态胶囊令牌 */
+  --bot-status-pill-bg: rgb(0 0 0 / 0.04);
+  --bot-status-pill-border: rgb(0 0 0 / 0.1);
+  --bot-status-pill-fg: var(--st-text);
+  --bot-status-dot-working: #7c3aed;
+  --bot-status-dot-bg: var(--st-primary);
+  --bot-status-dot-idle: var(--st-text-muted);
 }
 
 html[data-theme="dark"] {
@@ -114,6 +122,14 @@ html[data-theme="dark"] {
   --badge-count-fg: #ffffff;
   --badge-count-ring: var(--ds-badge-ring-dark, #16181d);
   --badge-count-shadow: 0 1px 3px rgb(0 0 0 / 0.28);
+
+  /* Bot / 临时会话头像下方状态胶囊令牌 · 暗档 */
+  --bot-status-pill-bg: rgb(255 255 255 / 0.06);
+  --bot-status-pill-border: rgb(255 255 255 / 0.12);
+  --bot-status-pill-fg: var(--st-text);
+  --bot-status-dot-working: #a78bfa;
+  --bot-status-dot-bg: var(--st-primary);
+  --bot-status-dot-idle: var(--st-text-muted);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -152,6 +168,14 @@ html[data-theme="dark"] {
     --badge-count-fg: #ffffff;
     --badge-count-ring: var(--ds-badge-ring-dark, #16181d);
     --badge-count-shadow: 0 1px 3px rgb(0 0 0 / 0.28);
+
+    /* Bot / 临时会话头像下方状态胶囊令牌 · 暗档回退 */
+    --bot-status-pill-bg: rgb(255 255 255 / 0.06);
+    --bot-status-pill-border: rgb(255 255 255 / 0.12);
+    --bot-status-pill-fg: var(--st-text);
+    --bot-status-dot-working: #a78bfa;
+    --bot-status-dot-bg: var(--st-primary);
+    --bot-status-dot-idle: var(--st-text-muted);
   }
 }
 

@@ -1806,31 +1806,46 @@ body:not(.mobile-layer) #header.bot-frameless-header .header-right {
   display: none !important;
 }
 
-/* ── Bot Live Status in Message List ────────────────────────────────────── */
+/* ── Bot / Temp Status Pill Below Avatar in Message List ────────────────── */
 .bot-conv-status {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 148px;
-  padding: var(--ds-space-half) var(--ds-space-1h);
-  border-radius: var(--ds-radius-badge);
-  background: rgb(var(--sapphire) / 0.12);
-  color: rgb(var(--sapphire) / 0.95);
-  font-size: var(--ds-fs-meta);
-  line-height: 1;
+  justify-content: center;
+  gap: 3px;
+  flex: 0 0 auto;
+  max-width: 56px;
+  padding: 1px var(--ds-space-1);
+  border-radius: var(--ds-radius-pill);
+  background: var(--bot-status-pill-bg);
+  border: 1px solid var(--bot-status-pill-border);
+  color: var(--bot-status-pill-fg);
+  font-size: var(--ds-fs-glyph);
+  font-weight: 500;
+  line-height: 1.25;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.bot-conv-status.is-idle {
+  color: var(--st-text-muted);
 }
 
 .bot-status-dot {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: rgb(var(--sapphire) / 0.95);
+  background: var(--bot-status-dot-idle);
   flex-shrink: 0;
+}
+
+.bot-conv-status.is-working .bot-status-dot {
+  background: var(--bot-status-dot-working);
+  animation: botStatusPulse 1.6s ease-in-out infinite;
+}
+
+.bot-conv-status.is-bg-running .bot-status-dot {
+  background: var(--bot-status-dot-bg);
   animation: botStatusPulse 1.6s ease-in-out infinite;
 }
 

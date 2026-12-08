@@ -112,7 +112,7 @@ import { cancelSettleBottom } from './chat/settleBottom.js';
 import { installMsgTokenChip } from './chat/msgTokenChip.js'; // msgchip 批：带短名引用小牌交互/取数腿
 import { installDelegateRefCard } from './chat/delegateRefCard.js'; // delegate-ref-card 批：delegate 引用卡交互/取数腿
 import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, isAskCertainlyClosed } from './askPending.js';
-import { isBotSessionId, isBotSessionFocused, incrementBotUnread, initBotUnread } from './botUnread.js';
+import { isBotOrTempSessionId, isBotSessionFocused, incrementBotUnread, initBotUnread } from './botUnread.js';
 import { initScrollUnderGlass } from './scrollUnderGlass.js'; // uifix ⑤
 import { initComposerCapsules } from './composerCapsules.js'; // 输入条胶囊批（作者令 2026-12-06 09:22）
 import { startSelectEnhancer } from './dropdown.js'; // 下拉统一批（F 批 2026-11-17）：select → 点击展开点选
@@ -1674,7 +1674,7 @@ onMessage('done', (msg, view) => {
     // 在场流式块全数 final 化 —— 终态后仍有流式残片 = 渲染器 bug 形态（晚到帧
     // 开出的第二块 / 指针不在场的重建面），一视同仁就地收口。
     finalizeStreamingFaces(activeView);
-    if (isBotSessionId(sid) && !isBotSessionFocused(sid) && (!!data || turnHadRealUserMessage)) {
+    if (isBotOrTempSessionId(sid) && !isBotSessionFocused(sid) && (!!data || turnHadRealUserMessage)) {
       incrementBotUnread(sid, { count: 1, preview: (data && data.text) || '' });
     }
   } else if (turnHadRealMessage || turnHadRealUserMessage) {
@@ -1682,7 +1682,7 @@ onMessage('done', (msg, view) => {
     // 工具、没有正文，也不含真实用户消息，本 turn 不产出任何被 countsAsRealMessage
     // 接受的行）不置未读。r2：加性并入「真人消息腿」（见 takeRealUserTurn / input.js）。
     markSessionUnread(msg.sessionId);
-    if (isBotSessionId(msg.sessionId) && !isBotSessionFocused(msg.sessionId)) {
+    if (isBotOrTempSessionId(msg.sessionId) && !isBotSessionFocused(msg.sessionId)) {
       incrementBotUnread(msg.sessionId, { count: 1, preview: nonViewPreview });
     }
   }
@@ -2039,7 +2039,7 @@ onMessage('askUser', (msg, view) => {
   // 附件在那里零消费者；会话切换后的补渲染由 hub 的订阅重放帧（本文件 :1520 腿，
   // 附完整 payload 含 attachments）承担 ⇒ 登记=多一份无消费方的状态。
   notePendingAsk(msg);
-  if (!msg.replayed && !msg.replaces && isBotSessionId(sid) && !isBotSessionFocused(sid)) {
+  if (!msg.replayed && !msg.replaces && isBotOrTempSessionId(sid) && !isBotSessionFocused(sid)) {
     const q0 = (Array.isArray(msg.items) && msg.items[0] && typeof msg.items[0].question === 'string')
       ? msg.items[0].question
       : '';

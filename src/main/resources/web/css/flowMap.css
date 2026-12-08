@@ -932,14 +932,10 @@
   box-shadow: var(--btn-shadow);
 }
 
-/* 计数徽章（§4.3：team-mail-badge 构型；计数 = 面板链条目数，TTL 清理同步减） */
+/* 计数徽章（造型由 design-system.css .ds-count-badge 家族单源承载） */
 .fm-archive-badge {
   position: absolute; top: -5px; right: -5px;
-  min-width: 16px; height: 16px; padding: 0 var(--ds-space-1); border-radius: var(--ds-radius-input);
-  background: rgb(var(--sapphire)); color: #fff;
-  font: 500 var(--ds-fs-meta)/var(--ds-fs-callout) -apple-system, BlinkMacSystemFont, sans-serif; text-align: center;
-  box-shadow: 0 0 0 2px var(--color-bg); pointer-events: none;
-  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 .fm-archive-badge.hidden { display: none; }
 .fm-archive-badge.pulse { animation: fm-badge-pulse 0.15s ease; }
