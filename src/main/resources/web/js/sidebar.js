@@ -6,6 +6,8 @@ import { key } from './branding.js';
 import { deviceScopedKey } from './deviceScope.js';
 import { clearBotUnread, getBotSessionUnreadCount } from './botUnread.js';
 import { captureMainUnreadOnOpen } from './utils.js';
+import { getDraft, setDraft, clearDraft, draftKeyForSession } from './input/draftStore.js';
+import { setComposerText } from './input/autosize.js';
 
 /** 消息展示两开关的**缺省 = 关**读取口（作者令 2026-11-26 18:40 网页控制台，逐字：
  *  「消息展示的事件注入消息和过程性文本要默认关闭」）。
@@ -1999,6 +2001,7 @@ export function saveInputDraft(sessionId, view) {
   view = view || activeView || chatViews.primary;
   if (!sessionId || !view?.dom?.input) return;
   const text = view.dom.input.value;
+  setDraft(draftKeyForSession(sessionId), text);
   const attachments = view.pendingAttachments;
   const skillMode = view.skillMode ? {
     name: view.skillModeName,
@@ -2006,7 +2009,7 @@ export function saveInputDraft(sessionId, view) {
     argHint: view.skillModeArgHint,
   } : null;
   const askMode = !!view.stream.askMode;
-  if (text || attachments.length > 0 || skillMode || askMode) {
+  if (text.trim() !== '' || attachments.length > 0 || skillMode || askMode) {
     state.sessionInputDrafts[sessionId] = {
       text,
       attachments: JSON.parse(JSON.stringify(attachments)),
@@ -2032,8 +2035,9 @@ function updateSessionDraftDisplay(sessionId) {
   const draft = state.sessionInputDrafts[sessionId];
   const existingDraft = infoEl.querySelector('.session-draft');
   const existingTime = infoEl.querySelector('.session-time');
-  if (draft && draft.text) {
-    const draftText = draft.text.replace(/\n/g, ' ').slice(0, 60);
+  const rawText = (draft && draft.text && draft.text.trim()) ? draft.text : getDraft(draftKeyForSession(sessionId));
+  if (rawText && rawText.trim()) {
+    const draftText = rawText.replace(/\n/g, ' ').slice(0, 60);
     if (existingDraft) {
       existingDraft.textContent = draftText;
     } else {
@@ -2060,16 +2064,16 @@ function updateSessionDraftDisplay(sessionId) {
 }
 
 // Restore input box content from draft for the given session
-function restoreInputDraft(sessionId, view) {
+export function restoreInputDraft(sessionId, view) {
   view = view || chatViews.primary;
   if (!view?.dom?.input) return;
   const input = view.dom.input;
   const draft = state.sessionInputDrafts[sessionId];
-  if (draft) {
-    input.value = draft.text;
-    input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 200) + 'px';
-    view.pendingAttachments = draft.attachments || [];
+  const storeText = getDraft(draftKeyForSession(sessionId));
+  const textToRestore = storeText || (draft && typeof draft.text === 'string' && draft.text.trim() ? draft.text : '');
+  if (textToRestore || draft) {
+    setComposerText(input, textToRestore);
+    view.pendingAttachments = draft?.attachments || [];
     import('./chat.js').then(({ renderAttachmentPreview }) => {
       setActiveView(view);
       renderAttachmentPreview();
@@ -2270,6 +2274,7 @@ export function deleteSession(sessionId) {
     cleanupCardIframes(activeView.dom.chat);
   }
   delete state.sessionInputDrafts[sessionId];
+  clearDraft(draftKeyForSession(sessionId));
   evictSessionHistoryCache(sessionId);
   state.unreadSessions.delete(sessionId);
   state.markedUnreadSessions.delete(sessionId);
@@ -2644,6 +2649,7 @@ export function batchDeleteSelected() {
   // Clean up local state
   ids.forEach(id => {
     delete state.sessionInputDrafts[id];
+    clearDraft(draftKeyForSession(id));
     state.unreadSessions.delete(id);
     state.markedUnreadSessions.delete(id);
     state.pinnedSessions.delete(id);

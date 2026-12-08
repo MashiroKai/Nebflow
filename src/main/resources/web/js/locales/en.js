@@ -658,6 +658,7 @@ export default {
   // chat / friends / group / list-summary prefix all read `messages.agentBadge`;
   // no dead keys).
   'messages.groupTag': 'Group',
+  'messages.draftTag': '[Draft]',
   'messages.groupUntitled': 'Group chat',
   'messages.memberCount': '{n} members',
   'messages.groupSettings': 'Group settings',

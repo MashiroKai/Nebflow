@@ -10,7 +10,7 @@ import { renderUserBubble, renderSystemBubble, setBusy, renderAttachmentPreview,
 import { selectionAskPending } from './selectionAsk.js';
 import { renderMarkdownWithMath, escapeHtml, smartScroll } from './utils.js';
 import { saveMsg } from './persistence.js';
-import { saveInputDraft } from './sidebar.js';
+import { saveInputDraft, restoreInputDraft } from './sidebar.js';
 // renderTaskList 未使用 import 已随旧任务区退役移除（2026-09-05 裁定）
 import { t } from './i18n.js';
 import { getLocale } from './i18n.js';
@@ -1734,6 +1734,8 @@ export function initInput(view) {
     // 输入使闸解除时（blocked→false）占位符立即回到附件/通用文案 ——
     // 闸文案由输入框自身 placeholder 承担（#531，2026-10-18）。
     updateInputPlaceholder();
+    const sid = view.sessionId || state.activeSessionId;
+    if (sid) saveInputDraft(sid, view);
   });
 
   // Voice dictation state — declared at the top of the setup scope because
@@ -1761,6 +1763,10 @@ export function initInput(view) {
   }
   syncRefOnlyGate(view);
   updateInputPlaceholder();
+  const initialSid = view.sessionId || state.activeSessionId;
+  if (initialSid && !input.value) {
+    restoreInputDraft(initialSid, view);
+  }
 
   /** Contextual composer placeholder (mobile voice redesign): the pending
    *  attachment count and the mic state replace the generic line —
