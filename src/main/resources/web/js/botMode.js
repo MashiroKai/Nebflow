@@ -341,13 +341,26 @@ export async function fetchBotFeishu(botId) {
   return data;
 }
 
-export async function saveBotFeishu(botId, payload) {
-  const res = await fetch(`/api/bots/${encodeURIComponent(botId)}/feishu`, {
-    method: 'PUT',
+export async function beginBotFeishuScan(botId) {
+  const res = await fetch(`/api/bots/${encodeURIComponent(botId)}/feishu/scan-bind/begin`, {
+    method: 'POST',
     credentials: 'same-origin',
-    headers: apiHeaders(true),
-    body: JSON.stringify(payload),
+    headers: apiHeaders(false),
   });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+export async function fetchBotFeishuScanStatus(botId, scanId) {
+  const res = await fetch(
+    `/api/bots/${encodeURIComponent(botId)}/feishu/scan-bind/status?scanId=${encodeURIComponent(scanId)}`,
+    {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: apiHeaders(false),
+    }
+  );
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -362,6 +375,85 @@ export async function unbindBotFeishu(botId) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
+}
+
+/** @type {Promise<void>|null} */
+let botQrVendorPromise = null;
+function ensureBotVendorQr() {
+  const w = /** @type {any} */ (window);
+  if (typeof w.qrcode === 'function') return Promise.resolve();
+  if (!botQrVendorPromise) {
+    botQrVendorPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = '/vendor/qrcode.js';
+      script.onload = () => resolve();
+      script.onerror = () => {
+        botQrVendorPromise = null;
+        reject(new Error('vendor qrcode.js load failed'));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return botQrVendorPromise;
+}
+
+function renderBotQrFallback(container, url) {
+  const note = document.createElement('div');
+  note.className = 'social-scan-fallback';
+  note.textContent = '请使用飞书打开以下链接完成绑定：';
+  const link = document.createElement('a');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = url;
+  container.replaceChildren(note, link);
+}
+
+function drawBotQr(container, url) {
+  const qrFactory = /** @type {any} */ (window).qrcode;
+  if (typeof qrFactory !== 'function') {
+    renderBotQrFallback(container, url);
+    return;
+  }
+  const qr = qrFactory(0, 'M');
+  qr.addData(url);
+  qr.make();
+  const count = qr.getModuleCount();
+  const cell = 5;
+  const quiet = 4 * cell;
+  const canvas = document.createElement('canvas');
+  canvas.className = 'social-scan-canvas';
+  canvas.width = count * cell + quiet * 2;
+  canvas.height = count * cell + quiet * 2;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    renderBotQrFallback(container, url);
+    return;
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#1b1e26';
+  for (let r = 0; r < count; r++) {
+    for (let c = 0; c < count; c++) {
+      if (qr.isDark(r, c)) ctx.fillRect(quiet + c * cell, quiet + r * cell, cell, cell);
+    }
+  }
+  container.replaceChildren(canvas);
+}
+
+function renderBotFeishuQr(container, url) {
+  const w = /** @type {any} */ (window);
+  if (typeof w.qrcode !== 'function') {
+    ensureBotVendorQr()
+      .then(() => {
+        if (container.isConnected) drawBotQr(container, url);
+      })
+      .catch(() => {
+        if (container.isConnected) renderBotQrFallback(container, url);
+      });
+    return;
+  }
+  drawBotQr(container, url);
 }
 
 export async function fetchAvailableProjects() {
@@ -1273,12 +1365,15 @@ export function openBotProfileModal(bot) {
   configSec.append(introField, modelField, projectsField, pluginsField, pinRow);
   modal.appendChild(configSec);
 
+  /** @type {(() => void) | null} */
+  let cleanupFeishuScan = null;
+
   if (!isMobile && currentBot.id) {
     const feishuSec = document.createElement('div');
     feishuSec.className = 'bot-profile-section bot-feishu-section';
 
     const feishuCard = document.createElement('div');
-    feishuCard.className = 'social-card bot-feishu-card';
+    feishuCard.className = 'social-card social-card-scanbind bot-feishu-card';
 
     const feishuHead = document.createElement('div');
     feishuHead.className = 'social-card-head';
@@ -1296,87 +1391,130 @@ export function openBotProfileModal(bot) {
     feishuHead.append(feishuIcon, feishuTitle, feishuPill);
     if (typeof lucide !== 'undefined') createIconsIn(feishuHead);
 
-    const feishuDesc = document.createElement('div');
-    feishuDesc.className = 'social-card-desc';
-    feishuDesc.textContent = '为当前 Bot 配置独立飞书应用（App ID / App Secret），入站消息将直接路由至该 Bot 会话。';
+    // 1. Unbound minimal state
+    const unboundFace = document.createElement('div');
+    unboundFace.className = 'bot-feishu-unbound-face';
+    const feishuGuide = document.createElement('div');
+    feishuGuide.className = 'social-card-desc bot-feishu-guide';
+    feishuGuide.textContent = '使用飞书扫码即可自动创建并绑定独立机器人，消息直达当前 Bot 会话。';
+    const unboundActions = document.createElement('div');
+    unboundActions.className = 'social-card-actions bot-feishu-actions';
+    const feishuScanBtn = createUiButton({
+      variant: 'primary',
+      label: '扫码绑定飞书',
+      icon: 'qr-code',
+      className: 'bot-feishu-scan-btn',
+    });
+    unboundActions.append(feishuScanBtn);
+    unboundFace.append(feishuGuide, unboundActions);
 
-    const feishuFields = document.createElement('div');
-    feishuFields.className = 'social-card-fields bot-feishu-fields';
+    // 2. Scanning QR code state (inline, zero text inputs)
+    const scanFace = document.createElement('div');
+    scanFace.className = 'social-scan-inline bot-feishu-scan-inline';
+    scanFace.hidden = true;
+    const scanQrBox = document.createElement('div');
+    scanQrBox.className = 'social-scan-qr';
+    scanQrBox.setAttribute('data-scan-qr', '');
+    const scanCodeEl = document.createElement('div');
+    scanCodeEl.className = 'social-scan-code';
+    scanCodeEl.setAttribute('data-scan-code', '');
+    scanCodeEl.hidden = true;
+    const scanStatusEl = document.createElement('div');
+    scanStatusEl.className = 'social-scan-status';
+    scanStatusEl.setAttribute('data-scan-status', '');
+    scanStatusEl.setAttribute('role', 'status');
+    scanStatusEl.setAttribute('aria-live', 'polite');
+    const scanActions = document.createElement('div');
+    scanActions.className = 'social-card-actions bot-feishu-scan-actions';
+    const scanRetryBtn = createUiButton({
+      variant: 'primary',
+      label: '重新扫码',
+      icon: 'refresh-cw',
+      className: 'bot-feishu-retry-btn',
+    });
+    scanRetryBtn.hidden = true;
+    const scanCancelBtn = createUiButton({
+      variant: 'secondary',
+      label: '取消',
+      className: 'bot-feishu-cancel-scan-btn',
+    });
+    scanActions.append(scanRetryBtn, scanCancelBtn);
+    scanFace.append(scanQrBox, scanCodeEl, scanStatusEl, scanActions);
 
-    const appIdWrap = document.createElement('div');
-    appIdWrap.className = 'social-field';
-    const appIdLbl = document.createElement('label');
-    appIdLbl.className = 'bot-field-label';
-    appIdLbl.textContent = 'App ID';
-    const appIdInput = document.createElement('input');
-    appIdInput.type = 'text';
-    appIdInput.className = 'bot-input bot-feishu-app-id';
-    appIdInput.placeholder = 'cli_xxxxxxxxxxxxxxxx';
-    appIdInput.autocomplete = 'off';
-    appIdInput.setAttribute('aria-label', '飞书 App ID');
-    appIdWrap.append(appIdLbl, appIdInput);
-
-    const secretWrap = document.createElement('div');
-    secretWrap.className = 'social-field';
-    const secretLbl = document.createElement('label');
-    secretLbl.className = 'bot-field-label';
-    secretLbl.textContent = 'App Secret';
-    const secretInput = document.createElement('input');
-    secretInput.type = 'password';
-    secretInput.className = 'bot-input bot-feishu-app-secret';
-    secretInput.placeholder = '输入飞书应用 App Secret';
-    secretInput.autocomplete = 'new-password';
-    secretInput.setAttribute('aria-label', '飞书 App Secret');
-    secretWrap.append(secretLbl, secretInput);
-
-    const allowWrap = document.createElement('div');
-    allowWrap.className = 'social-field bot-feishu-field-wide';
-    const allowLbl = document.createElement('label');
-    allowLbl.className = 'bot-field-label';
-    allowLbl.textContent = '允许的 Open ID（可选，留空允许租户全员）';
-    const allowInput = document.createElement('input');
-    allowInput.type = 'text';
-    allowInput.className = 'bot-input bot-feishu-allowed-ids';
-    allowInput.placeholder = '多个 open_id 用逗号分隔';
-    allowInput.autocomplete = 'off';
-    allowInput.setAttribute('aria-label', '允许的 Open ID');
-    allowWrap.append(allowLbl, allowInput);
-
-    feishuFields.append(appIdWrap, secretWrap, allowWrap);
+    // 3. Bound concise state (read-only status + rescan/unbind, zero text inputs)
+    const boundFace = document.createElement('div');
+    boundFace.className = 'bot-feishu-bound-face';
+    boundFace.hidden = true;
+    const boundInfo = document.createElement('div');
+    boundInfo.className = 'bot-feishu-bound-info';
+    const boundAppRow = document.createElement('div');
+    boundAppRow.className = 'bot-feishu-bound-row';
+    const boundAppLabel = document.createElement('span');
+    boundAppLabel.className = 'bot-feishu-bound-label';
+    boundAppLabel.textContent = '应用标识';
+    const boundAppVal = document.createElement('span');
+    boundAppVal.className = 'bot-feishu-bound-value';
+    boundAppRow.append(boundAppLabel, boundAppVal);
+    const boundConnRow = document.createElement('div');
+    boundConnRow.className = 'bot-feishu-bound-row';
+    const boundConnLabel = document.createElement('span');
+    boundConnLabel.className = 'bot-feishu-bound-label';
+    boundConnLabel.textContent = '连接状态';
+    const boundConnVal = document.createElement('span');
+    boundConnVal.className = 'bot-feishu-bound-value';
+    boundConnRow.append(boundConnLabel, boundConnVal);
+    boundInfo.append(boundAppRow, boundConnRow);
 
     const feishuHint = document.createElement('div');
     feishuHint.className = 'social-card-hint bot-feishu-hint';
     feishuHint.hidden = true;
 
-    const feishuActions = document.createElement('div');
-    feishuActions.className = 'social-card-actions bot-feishu-actions';
-
-    const feishuSaveBtn = createUiButton({
-      variant: 'primary',
-      label: '保存绑定',
-      className: 'bot-feishu-save-btn',
+    const boundActions = document.createElement('div');
+    boundActions.className = 'social-card-actions bot-feishu-actions';
+    const feishuRescanBtn = createUiButton({
+      variant: 'secondary',
+      label: '重新扫码',
+      icon: 'qr-code',
+      className: 'bot-feishu-rescan-btn',
     });
-
     const feishuUnbindBtn = createUiButton({
       variant: 'secondary',
       label: '解绑',
+      icon: 'unplug',
       className: 'social-btn-danger bot-feishu-unbind-btn',
     });
-    feishuUnbindBtn.hidden = true;
-
     const feishuSaveState = document.createElement('span');
     feishuSaveState.className = 'social-save-state bot-feishu-save-state';
+    boundActions.append(feishuRescanBtn, feishuUnbindBtn, feishuSaveState);
+    boundFace.append(boundInfo, feishuHint, boundActions);
 
-    feishuActions.append(feishuSaveBtn, feishuUnbindBtn, feishuSaveState);
-    feishuCard.append(feishuHead, feishuDesc, feishuFields, feishuHint, feishuActions);
+    feishuCard.append(feishuHead, unboundFace, scanFace, boundFace);
     feishuSec.appendChild(feishuCard);
     modal.appendChild(feishuSec);
 
-    let hasStoredSecret = false;
+    let lastIsBound = false;
+    let scanPollTimer = /** @type {number|null} */ (null);
+    let activeScanToken = 0;
+    let lastRenderedQrUrl = '';
+    let scanConsecutiveErrors = 0;
+
+    const stopScanPoll = () => {
+      activeScanToken++;
+      if (scanPollTimer !== null) {
+        clearInterval(scanPollTimer);
+        scanPollTimer = null;
+      }
+    };
+    cleanupFeishuScan = stopScanPoll;
+
+    const showFace = (mode) => {
+      unboundFace.hidden = mode !== 'unbound';
+      scanFace.hidden = mode !== 'scanning';
+      boundFace.hidden = mode !== 'bound';
+    };
 
     const applyFeishuState = (data) => {
       const fields = data?.fields || {};
-      const secrets = data?.secrets || {};
       const conn = data?.connection || {};
       const enabled = data?.enabled === true;
       const verified = data?.verified === true;
@@ -1384,44 +1522,50 @@ export function openBotProfileModal(bot) {
       const fpMatch = conn.fingerprintMatch;
       const bindError = data?.bindError || '';
       const storedAppId = fields.app_id || data?.appId || '';
-      hasStoredSecret = Boolean(secrets?.app_secret?.exists && secrets?.app_secret?.readable !== false);
-
-      appIdInput.value = storedAppId;
-      allowInput.value = fields.allowed_open_ids || '';
-      secretInput.value = '';
-      secretInput.placeholder = hasStoredSecret ? '已安全保存（留空则保持不变）' : '输入飞书应用 App Secret';
-      feishuUnbindBtn.hidden = !enabled && !storedAppId;
+      lastIsBound = enabled;
 
       let status = 'notConfigured';
       let label = '未绑定';
+      let connText = '未连接';
       if (bindError || fpMatch === 'mismatch') {
         status = 'failed';
         label = '连接异常';
+        connText = '连接异常';
       } else if (enabled && !verified) {
         status = 'configInvalid';
         label = '配置有误';
+        connText = '配置待校验';
       } else if (enabled && connected) {
         status = 'connected';
         label = '已连接';
+        connText = '长连接已就绪';
       } else if (enabled && verified) {
         status = 'configuredNotLinked';
         label = '已配置 · 未连接';
+        connText = '正在建立长连接…';
       } else if (storedAppId) {
         status = 'notConfigured';
-        label = '已停用';
+        label = '未绑定';
       }
       feishuPill.dataset.status = status;
       feishuPill.textContent = label;
+
+      boundAppVal.textContent = storedAppId || '飞书机器人';
+      boundConnVal.textContent = connText;
 
       if (bindError) {
         feishuHint.textContent = bindError;
         feishuHint.hidden = false;
       } else if (fpMatch === 'mismatch') {
-        feishuHint.textContent = '运行态连接的应用与当前保存的 App ID 不一致，请重新保存或检查凭证。';
+        feishuHint.textContent = '运行态连接的应用与当前保存的 App ID 不一致，请重新扫码绑定。';
         feishuHint.hidden = false;
       } else {
         feishuHint.textContent = '';
         feishuHint.hidden = true;
+      }
+
+      if (!scanPollTimer && scanFace.hidden) {
+        showFace(enabled ? 'bound' : 'unbound');
       }
     };
 
@@ -1434,73 +1578,139 @@ export function openBotProfileModal(bot) {
         feishuPill.textContent = '读取失败';
         feishuHint.textContent = e?.message || '无法加载飞书绑定状态';
         feishuHint.hidden = false;
+        showFace('bound');
       }
     };
     void refreshFeishu();
 
-    feishuSaveBtn.addEventListener('click', async () => {
-      const appId = appIdInput.value.trim();
-      const appSecret = secretInput.value.trim();
-      const allowedOpenIds = allowInput.value.trim();
-      feishuHint.textContent = '';
-      feishuHint.hidden = true;
-      feishuSaveState.textContent = '';
+    const formatScanError = (reason) => {
+      if (!reason) return '扫码绑定失败，请重试';
+      if (reason === 'expired') return '二维码已过期，请重新生成';
+      if (reason === 'access_denied') return '已取消授权，请重新扫码';
+      if (reason.includes('already bound to')) return `绑定冲突：${reason}`;
+      return `扫码绑定失败（${reason}）`;
+    };
 
-      if (!/^cli_[0-9a-zA-Z]{16,}$/.test(appId)) {
-        feishuHint.textContent = 'App ID 格式不正确，应为 cli_ 开头的 20 位以上字符。';
-        feishuHint.hidden = false;
-        return;
-      }
-      if (!appSecret && !hasStoredSecret) {
-        feishuHint.textContent = '请输入飞书应用的 App Secret。';
-        feishuHint.hidden = false;
-        return;
-      }
+    const beginScan = async () => {
+      stopScanPoll();
+      const token = activeScanToken;
+      lastRenderedQrUrl = '';
+      scanConsecutiveErrors = 0;
+      scanQrBox.replaceChildren();
+      scanCodeEl.textContent = '';
+      scanCodeEl.hidden = true;
+      scanRetryBtn.hidden = true;
+      scanStatusEl.classList.remove('st-err');
+      scanStatusEl.textContent = '正在生成飞书二维码…';
+      showFace('scanning');
 
-      feishuSaveBtn.disabled = true;
-      feishuUnbindBtn.disabled = true;
-      feishuSaveState.textContent = '保存中…';
+      let scanId = '';
       try {
-        const fieldsPayload = {
-          app_id: appId,
-          region: 'feishu',
-          allowed_open_ids: allowedOpenIds,
-        };
-        if (appSecret) fieldsPayload.app_secret = appSecret;
-        await saveBotFeishu(currentBot.id, { enabled: true, fields: fieldsPayload });
-        secretInput.value = '';
-        feishuSaveState.textContent = '已保存并同步连接';
-        await refreshFeishu();
+        const data = await beginBotFeishuScan(currentBot.id);
+        if (token !== activeScanToken || !feishuSec.isConnected) return;
+        scanId = typeof data?.scanId === 'string' ? data.scanId : '';
+        if (!scanId) throw new Error('missing_scan_id');
       } catch (e) {
-        feishuSaveState.textContent = '';
-        feishuHint.textContent = e?.message || '保存失败，请重试';
-        feishuHint.hidden = false;
-      } finally {
-        feishuSaveBtn.disabled = false;
-        feishuUnbindBtn.disabled = false;
+        if (token !== activeScanToken || !feishuSec.isConnected) return;
+        scanStatusEl.classList.add('st-err');
+        scanStatusEl.textContent = formatScanError(e?.message || 'io');
+        scanRetryBtn.hidden = false;
+        return;
       }
+
+      const pollOnce = async () => {
+        if (token !== activeScanToken || !feishuSec.isConnected) {
+          stopScanPoll();
+          return;
+        }
+        try {
+          const s = await fetchBotFeishuScanStatus(currentBot.id, scanId);
+          if (token !== activeScanToken || !feishuSec.isConnected) return;
+          scanConsecutiveErrors = 0;
+          const st = typeof s?.state === 'string' ? s.state : '';
+          if (st === 'qr_ready' || st === 'polling') {
+            const qrUrl = typeof s.qrUrl === 'string' ? s.qrUrl : '';
+            if (qrUrl && qrUrl !== lastRenderedQrUrl) {
+              lastRenderedQrUrl = qrUrl;
+              renderBotFeishuQr(scanQrBox, qrUrl);
+            }
+            const userCode = typeof s.userCode === 'string' ? s.userCode : '';
+            if (userCode) {
+              scanCodeEl.textContent = `确认码：${userCode}`;
+              scanCodeEl.hidden = false;
+            } else {
+              scanCodeEl.hidden = true;
+            }
+            scanStatusEl.classList.remove('st-err');
+            scanStatusEl.textContent = st === 'polling'
+              ? '已扫码，请在飞书客户端确认授权…'
+              : '请使用飞书 App 扫码确认绑定';
+          } else if (st === 'done') {
+            stopScanPoll();
+            scanStatusEl.classList.remove('st-err');
+            scanStatusEl.textContent = '绑定成功，正在同步连接…';
+            await refreshFeishu();
+            showFace('bound');
+            feishuSaveState.textContent = '已绑定';
+          } else if (st === 'failed') {
+            stopScanPoll();
+            scanStatusEl.classList.add('st-err');
+            scanStatusEl.textContent = formatScanError(typeof s.error === 'string' ? s.error : 'io');
+            scanRetryBtn.hidden = false;
+          }
+        } catch {
+          scanConsecutiveErrors++;
+          if (scanConsecutiveErrors >= 5) {
+            stopScanPoll();
+            scanStatusEl.classList.add('st-err');
+            scanStatusEl.textContent = '状态轮询失败，请重试';
+            scanRetryBtn.hidden = false;
+          }
+        }
+      };
+
+      await pollOnce();
+      if (token === activeScanToken && feishuSec.isConnected && !scanFace.hidden && scanRetryBtn.hidden) {
+        scanPollTimer = window.setInterval(() => {
+          void pollOnce();
+        }, 2000);
+      }
+    };
+
+    feishuScanBtn.addEventListener('click', () => {
+      void beginScan();
+    });
+    feishuRescanBtn.addEventListener('click', () => {
+      void beginScan();
+    });
+    scanRetryBtn.addEventListener('click', () => {
+      void beginScan();
+    });
+    scanCancelBtn.addEventListener('click', () => {
+      stopScanPoll();
+      scanQrBox.replaceChildren();
+      showFace(lastIsBound ? 'bound' : 'unbound');
     });
 
     feishuUnbindBtn.addEventListener('click', () => {
       const runUnbind = async () => {
-        feishuSaveBtn.disabled = true;
+        stopScanPoll();
+        feishuRescanBtn.disabled = true;
         feishuUnbindBtn.disabled = true;
         feishuHint.textContent = '';
         feishuHint.hidden = true;
         feishuSaveState.textContent = '解绑中…';
         try {
           await unbindBotFeishu(currentBot.id);
-          appIdInput.value = '';
-          secretInput.value = '';
-          allowInput.value = '';
-          feishuSaveState.textContent = '已解绑';
+          feishuSaveState.textContent = '';
           await refreshFeishu();
+          showFace('unbound');
         } catch (e) {
           feishuSaveState.textContent = '';
           feishuHint.textContent = e?.message || '解绑失败，请重试';
           feishuHint.hidden = false;
         } finally {
-          feishuSaveBtn.disabled = false;
+          feishuRescanBtn.disabled = false;
           feishuUnbindBtn.disabled = false;
         }
       };
@@ -1712,6 +1922,7 @@ export function openBotProfileModal(bot) {
   /** @type {{ destroy: () => void } | null} */
   let cornerFabs = null;
   const close = () => {
+    cleanupFeishuScan?.();
     backHandle?.release?.();
     cornerFabs?.destroy();
     cornerFabs = null;

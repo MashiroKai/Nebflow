@@ -1904,7 +1904,7 @@ body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #he
   50% { opacity: 0.42; transform: scale(0.82); }
 }
 
-/* ── Per-Bot Feishu Binding (Desktop-only inside Bot Profile Card) ───────── */
+/* ── Per-Bot Feishu Binding (Desktop-only, QR-driven minimal design) ─────── */
 body.mobile-layer .bot-feishu-section {
   display: none !important;
 }
@@ -1915,12 +1915,49 @@ body.mobile-layer .bot-feishu-section {
   border-radius: var(--ds-radius-card-md);
 }
 
-.bot-feishu-field-wide {
-  grid-column: 1 / -1;
+.bot-feishu-unbound-face,
+.bot-feishu-bound-face {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-3);
 }
 
-.bot-feishu-card .bot-input {
+.bot-feishu-unbound-face[hidden],
+.bot-feishu-scan-inline[hidden],
+.bot-feishu-bound-face[hidden],
+.bot-feishu-retry-btn[hidden] {
+  display: none;
+}
+
+.bot-feishu-bound-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1h);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--ds-radius-input);
+  background: var(--glass-etched-bg);
+}
+
+.bot-feishu-bound-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  font-size: var(--ds-fs-meta);
+  line-height: 1.45;
+}
+
+.bot-feishu-bound-label {
+  color: var(--color-frame-text-muted);
+  flex-shrink: 0;
+}
+
+.bot-feishu-bound-value {
   color: var(--color-frame-text-bright, var(--color-text));
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
 
 .bot-feishu-actions {
@@ -1928,13 +1965,6 @@ body.mobile-layer .bot-feishu-section {
   justify-content: flex-end;
 }
 
-.bot-feishu-save-btn {
-  padding: 7px 16px;
-  font-size: var(--ds-fs-hint, 12px);
-}
-
-.bot-feishu-unbind-btn {
-  padding: 7px 14px;
-  font-size: var(--ds-fs-hint, 12px);
-  border-radius: var(--ds-radius-control, 10px);
+.bot-feishu-scan-actions {
+  justify-content: center;
 }

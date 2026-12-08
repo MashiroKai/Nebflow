@@ -86,7 +86,12 @@ final class FeishuScanBind(
    * `FeishuBridgePlugin.sync(manager, root)` (the ONE activation point); the
    * offline spec injects a recorder.
    */
-  activate: IO[Unit] = IO.unit
+  activate: IO[Unit] = IO.unit,
+  /**
+   * Optional custom persistence leg (used by per-bot scan-bind to route
+   * credentials into `SocialChannels.saveForBot` instead of global `save`).
+   */
+  persistFn: Option[Json => IO[Either[SocialChannels.Failure, Unit]]] = None
 ):
 
   private val logger = NebflowLogger.forName("nebflow.social.feishu-scan-bind")
@@ -115,6 +120,9 @@ final class FeishuScanBind(
       fiber <- registerFiber(scanId).start
       _ <- activeRef.set(Some((scanId, fiber)))
     yield Json.obj("scanId" -> scanId.asJson, "state" -> "starting".asJson)
+
+  /** Cancel any in-flight scan session (used on bot unbind / delete). */
+  def cancelActive(): IO[Unit] = supersede()
 
   /**
    * Single-flight: mark a still-open predecessor `Failed` and cancel its
@@ -265,7 +273,10 @@ final class FeishuScanBind(
         "region" -> region.asJson
       )
     )
-    IO.blocking(SocialChannels.save(root, FeishuBridgePlugin.Name, saveBody)).flatMap {
+    val persistIo: IO[Either[SocialChannels.Failure, Unit]] = persistFn match
+      case Some(fn) => fn(saveBody)
+      case None => IO.blocking(SocialChannels.save(root, FeishuBridgePlugin.Name, saveBody).map(_ => ()))
+    persistIo.flatMap {
       case Right(_) =>
         activate.attempt.flatMap {
           case Right(_) =>

@@ -1,4 +1,4 @@
-// per-bot-feishu-binding.spec.mjs — 逐 Bot 飞书绑定（仅电脑端可见）+ 移除微信绑定入口 + 实拍证据
+// per-bot-feishu-binding.spec.mjs — 逐 Bot 飞书扫码极简绑定（零文本输入框）+ 亮/暗色实拍证据
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadPlaywright, createSession, launchBrowser, settle } from '../scripts/lib/visual-harness.mjs';
@@ -14,7 +14,7 @@ function ok(name, cond, detail = '') {
 }
 
 const EVIDENCE_DIR = path.resolve(
-  'D:/stand/stand/.stand/tmp/feat-per-bot-feishu-binding-remove-wechat-20261208/evidence'
+  'D:/stand/stand/.stand/tmp/bot-feishu-qr-minimal-20261208/evidence'
 );
 fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
 
@@ -34,24 +34,45 @@ const initialBot = {
   isDefault: false,
 };
 
-let feishuState = {
-  botId: initialBot.id,
-  enabled: false,
-  effectiveEnabled: false,
-  verified: false,
-  adapterRegistered: false,
-  connected: false,
-  appId: null,
-  fields: {},
-  secrets: { app_secret: { exists: false, modeOk: false, readable: false } },
-  connection: { connected: false, fingerprintMatch: 'unknown' },
-  bindError: null,
-  health: null,
-  isLegacyFallback: false,
-};
+function makeUnboundState() {
+  return {
+    botId: initialBot.id,
+    enabled: false,
+    effectiveEnabled: false,
+    verified: false,
+    adapterRegistered: false,
+    connected: false,
+    appId: null,
+    fields: {},
+    secrets: { app_secret: { exists: false, modeOk: false, readable: false } },
+    connection: { connected: false, fingerprintMatch: 'unknown' },
+    bindError: null,
+    health: null,
+    isLegacyFallback: false,
+  };
+}
 
-const savedPayloads = [];
-let unbindCount = 0;
+function makeBoundState(appId = 'cli_1234567890abcdef') {
+  return {
+    botId: initialBot.id,
+    enabled: true,
+    effectiveEnabled: true,
+    verified: true,
+    adapterRegistered: true,
+    connected: true,
+    appId,
+    fields: {
+      app_id: appId,
+      app_secret_ref: '~/.stand/secrets/social-feishu-bot-feishu-1-app-secret',
+      region: 'feishu',
+    },
+    secrets: { app_secret: { exists: true, modeOk: true, readable: true } },
+    connection: { connected: true, fingerprintMatch: 'match', liveAppId: appId },
+    bindError: null,
+    health: null,
+    isLegacyFallback: false,
+  };
+}
 
 const API_STUBS = {
   '/api/neblink/status': {
@@ -74,59 +95,20 @@ const API_STUBS = {
   },
 };
 
-async function attachFeishuRoutes(page) {
+async function attachFeishuScanRoutes(page, stateRef) {
   await page.route('**/api/bots/bot-feishu-1/feishu', async (route) => {
     const method = route.request().method();
     if (method === 'GET') {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify(feishuState),
-      });
-      return;
-    }
-    if (method === 'PUT' || method === 'POST') {
-      const body = JSON.parse(route.request().postData() || '{}');
-      savedPayloads.push(body);
-      const fields = body.fields || {};
-      feishuState = {
-        ...feishuState,
-        enabled: true,
-        effectiveEnabled: true,
-        verified: true,
-        adapterRegistered: true,
-        connected: true,
-        appId: fields.app_id,
-        fields: {
-          app_id: fields.app_id,
-          app_secret_ref: '~/.stand/secrets/social-feishu-bot-feishu-1-app-secret',
-          region: fields.region || 'feishu',
-          allowed_open_ids: fields.allowed_open_ids || '',
-        },
-        secrets: { app_secret: { exists: true, modeOk: true, readable: true } },
-        connection: { connected: true, fingerprintMatch: 'match', liveAppId: fields.app_id },
-      };
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ ok: true, probe: feishuState.secrets }),
+        body: JSON.stringify(stateRef.feishu),
       });
       return;
     }
     if (method === 'DELETE') {
-      unbindCount++;
-      feishuState = {
-        ...feishuState,
-        enabled: false,
-        effectiveEnabled: false,
-        verified: false,
-        adapterRegistered: false,
-        connected: false,
-        appId: null,
-        fields: {},
-        secrets: { app_secret: { exists: false, modeOk: false, readable: false } },
-        connection: { connected: false, fingerprintMatch: 'unknown' },
-      };
+      stateRef.unbindCount++;
+      stateRef.feishu = makeUnboundState();
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -136,110 +118,146 @@ async function attachFeishuRoutes(page) {
     }
     await route.continue();
   });
+
+  await page.route('**/api/bots/bot-feishu-1/feishu/scan-bind/begin', async (route) => {
+    stateRef.beginCount++;
+    stateRef.scanPhase = 'qr_ready';
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ scanId: `scan-${stateRef.beginCount}`, state: 'starting' }),
+    });
+  });
+
+  await page.route('**/api/bots/bot-feishu-1/feishu/scan-bind/status**', async (route) => {
+    const url = new URL(route.request().url());
+    const scanId = url.searchParams.get('scanId') || 'scan-1';
+    if (stateRef.scanPhase === 'done') {
+      stateRef.feishu = makeBoundState('cli_1234567890abcdef');
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ scanId, state: 'done', appId: 'cli_1234567890abcdef' }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        scanId,
+        state: 'qr_ready',
+        qrUrl: 'https://accounts.feishu.cn/open/verification?user_code=FEI-2026&from=sdk',
+        userCode: 'FEI-2026',
+        remainSec: 580,
+      }),
+    });
+  });
+}
+
+async function assertZeroTextInputs(page, stage) {
+  const count = await page.locator('.bot-feishu-section input[type="text"], .bot-feishu-section input[type="password"], .bot-feishu-section textarea').count();
+  ok(`${stage}: zero text/password inputs in .bot-feishu-section`, count === 0, `count=${count}`);
 }
 
 const loaded = loadPlaywright();
 const { browser } = await launchBrowser(loaded.mod.playwright || loaded.mod);
 
 try {
-  // 1. Desktop Light Theme: no WeChat entry, Bot profile shows Feishu binding, save works
-  const deskLight = await createSession(browser, {
-    width: 1280,
-    height: 860,
-    deviceScaleFactor: 1,
-    colorScheme: 'light',
-    locale: 'zh-CN',
-    apiStubs: API_STUBS,
-  });
-  await attachFeishuRoutes(deskLight.page);
-  await deskLight.boot({
-    sessionId: 'main-1',
-    sessions: [{ id: 'main-1', name: 'Nebula', agentName: 'Nebula' }],
-    config: OPEN_CONFIG,
-    messages: [],
-  });
-  await settle(deskLight.page, 300);
+  for (const theme of ['light', 'dark']) {
+    const stateRef = {
+      feishu: makeUnboundState(),
+      beginCount: 0,
+      unbindCount: 0,
+      scanPhase: 'qr_ready',
+    };
 
-  const socialBtnVisible = await deskLight.page.locator('#social-btn').isVisible();
-  ok('D1 global #social-btn is hidden on desktop', !socialBtnVisible, `visible=${socialBtnVisible}`);
+    const sess = await createSession(browser, {
+      width: 1280,
+      height: 860,
+      deviceScaleFactor: 1,
+      colorScheme: theme,
+      locale: 'zh-CN',
+      apiStubs: API_STUBS,
+    });
+    await attachFeishuScanRoutes(sess.page, stateRef);
+    await sess.boot({
+      sessionId: 'main-1',
+      sessions: [{ id: 'main-1', name: 'Nebula', agentName: 'Nebula' }],
+      config: OPEN_CONFIG,
+      messages: [],
+    });
+    await settle(sess.page, 300);
 
-  const weixinCardCount = await deskLight.page.locator('#social-overlay [data-channel="weixin-ilink"], #social-overlay [data-channel="wechat"]').count();
-  ok('D2 no wechat/weixin-ilink card in #social-overlay', weixinCardCount === 0, `count=${weixinCardCount}`);
+    if (theme === 'light') {
+      const socialBtnVisible = await sess.page.locator('#social-btn').isVisible();
+      ok('D1 global #social-btn is hidden on desktop', !socialBtnVisible, `visible=${socialBtnVisible}`);
+      const weixinCount = await sess.page.locator('#social-overlay [data-channel="weixin-ilink"], #social-overlay [data-channel="wechat"]').count();
+      ok('D2 no wechat/weixin-ilink card in #social-overlay', weixinCount === 0, `count=${weixinCount}`);
+    }
 
-  // Open Bot profile modal
-  await deskLight.page.evaluate(async (bot) => {
-    const mod = await import('/js/botMode.js');
-    mod.openBotProfileModal(bot);
-  }, initialBot);
-  await settle(deskLight.page, 300);
+    await sess.page.evaluate(async (bot) => {
+      const mod = await import('/js/botMode.js');
+      mod.openBotProfileModal(bot);
+    }, initialBot);
+    await settle(sess.page, 300);
 
-  const feishuSec = deskLight.page.locator('.bot-profile-modal .bot-feishu-section');
-  ok('D3 desktop bot profile renders .bot-feishu-section', await feishuSec.isVisible());
+    // 1) Unbound minimal state
+    const feishuSec = sess.page.locator('.bot-profile-modal .bot-feishu-section');
+    ok(`[${theme}] S1 renders .bot-feishu-section`, await feishuSec.isVisible());
+    await assertZeroTextInputs(sess.page, `[${theme}] S1-unbound`);
+    const pillUnbound = await sess.page.locator('.bot-feishu-card .social-status-pill').textContent();
+    ok(`[${theme}] S1 status pill is 未绑定`, pillUnbound?.trim() === '未绑定', `got=${pillUnbound}`);
+    const scanBtn = sess.page.locator('.bot-feishu-scan-btn');
+    ok(`[${theme}] S1 primary scan button visible`, await scanBtn.isVisible());
+    await feishuSec.scrollIntoViewIfNeeded();
+    await sess.page.screenshot({
+      path: path.join(EVIDENCE_DIR, `desktop-bot-feishu-unbound-${theme}.png`),
+    });
 
-  const initialStatus = await deskLight.page.locator('.bot-feishu-card .social-status-pill').textContent();
-  ok('D4 initial feishu status is 未绑定', initialStatus?.trim() === '未绑定', `got=${initialStatus}`);
+    // 2) Scanning QR code state
+    await scanBtn.click();
+    await settle(sess.page, 450);
+    await assertZeroTextInputs(sess.page, `[${theme}] S2-scanning`);
+    const qrCanvas = sess.page.locator('.bot-feishu-card .social-scan-canvas');
+    ok(`[${theme}] S2 QR canvas rendered`, await qrCanvas.isVisible());
+    const scanCode = await sess.page.locator('.bot-feishu-card [data-scan-code]').textContent();
+    ok(`[${theme}] S2 userCode shown`, scanCode?.includes('FEI-2026'), `got=${scanCode}`);
+    await feishuSec.scrollIntoViewIfNeeded();
+    await sess.page.screenshot({
+      path: path.join(EVIDENCE_DIR, `desktop-bot-feishu-scanning-${theme}.png`),
+    });
 
-  // Fill and save Feishu binding
-  await deskLight.page.locator('.bot-feishu-app-id').fill('cli_1234567890abcdef');
-  await deskLight.page.locator('.bot-feishu-app-secret').fill('sec_test_1234567890');
-  await deskLight.page.locator('.bot-feishu-allowed-ids').fill('ou_alpha, ou_beta');
-  await deskLight.page.locator('.bot-feishu-save-btn').click();
-  await settle(deskLight.page, 350);
+    // 3) Bound concise state (scan completes on next poll)
+    stateRef.scanPhase = 'done';
+    await settle(sess.page, 2300);
+    await assertZeroTextInputs(sess.page, `[${theme}] S3-bound`);
+    const pillBound = await sess.page.locator('.bot-feishu-card .social-status-pill').textContent();
+    ok(`[${theme}] S3 status pill updates to 已连接`, pillBound?.trim() === '已连接', `got=${pillBound}`);
+    const boundText = await sess.page.locator('.bot-feishu-bound-info').textContent();
+    ok(`[${theme}] S3 bound info shows appId and ready state`, boundText?.includes('cli_1234567890abcdef') && boundText?.includes('长连接已就绪'), `got=${boundText}`);
+    ok(`[${theme}] S3 rescan & unbind buttons visible`, (await sess.page.locator('.bot-feishu-rescan-btn').isVisible()) && (await sess.page.locator('.bot-feishu-unbind-btn').isVisible()));
+    await feishuSec.scrollIntoViewIfNeeded();
+    await sess.page.screenshot({
+      path: path.join(EVIDENCE_DIR, `desktop-bot-feishu-bound-${theme}.png`),
+    });
 
-  ok('D5 PUT /api/bots/:id/feishu called with fields', savedPayloads.length === 1 && savedPayloads[0].fields?.app_id === 'cli_1234567890abcdef');
-  const afterSaveStatus = await deskLight.page.locator('.bot-feishu-card .social-status-pill').textContent();
-  ok('D6 status pill updates to 已连接 after save', afterSaveStatus?.trim() === '已连接', `got=${afterSaveStatus}`);
-  ok('D7 unbind button is visible when bound', await deskLight.page.locator('.bot-feishu-unbind-btn').isVisible());
+    // 4) Unbind returns to unbound minimal state
+    await sess.page.locator('.bot-feishu-unbind-btn').click();
+    await settle(sess.page, 200);
+    const confirmOk = sess.page.locator('#delete-confirm');
+    if (await confirmOk.isVisible().catch(() => false)) {
+      await confirmOk.click();
+      await settle(sess.page, 300);
+    }
+    ok(`[${theme}] S4 DELETE /api/bots/:id/feishu called`, stateRef.unbindCount === 1, `unbindCount=${stateRef.unbindCount}`);
+    const pillAfterUnbind = await sess.page.locator('.bot-feishu-card .social-status-pill').textContent();
+    ok(`[${theme}] S4 returns to 未绑定`, pillAfterUnbind?.trim() === '未绑定', `got=${pillAfterUnbind}`);
 
-  await deskLight.page.locator('.bot-feishu-section').scrollIntoViewIfNeeded();
-  await deskLight.page.screenshot({
-    path: path.join(EVIDENCE_DIR, 'desktop-bot-feishu-light.png'),
-  });
-  await deskLight.close();
-
-  // 2. Desktop Dark Theme: verify bound state styling + unbind interaction
-  const deskDark = await createSession(browser, {
-    width: 1280,
-    height: 860,
-    deviceScaleFactor: 1,
-    colorScheme: 'dark',
-    locale: 'zh-CN',
-    apiStubs: API_STUBS,
-  });
-  await attachFeishuRoutes(deskDark.page);
-  await deskDark.boot({
-    sessionId: 'main-1',
-    sessions: [{ id: 'main-1', name: 'Nebula', agentName: 'Nebula' }],
-    config: OPEN_CONFIG,
-    messages: [],
-  });
-  await settle(deskDark.page, 300);
-
-  await deskDark.page.evaluate(async (bot) => {
-    const mod = await import('/js/botMode.js');
-    mod.openBotProfileModal(bot);
-  }, initialBot);
-  await settle(deskDark.page, 350);
-
-  await deskDark.page.locator('.bot-feishu-section').scrollIntoViewIfNeeded();
-  await deskDark.page.screenshot({
-    path: path.join(EVIDENCE_DIR, 'desktop-bot-feishu-dark.png'),
-  });
-
-  // Test unbind
-  await deskDark.page.locator('.bot-feishu-unbind-btn').click();
-  await settle(deskDark.page, 200);
-  const confirmOk = deskDark.page.locator('#delete-confirm');
-  if (await confirmOk.isVisible().catch(() => false)) {
-    await confirmOk.click();
-    await settle(deskDark.page, 300);
+    await sess.close();
   }
-  ok('D8 DELETE /api/bots/:id/feishu called on unbind', unbindCount === 1, `unbindCount=${unbindCount}`);
-  const afterUnbindStatus = await deskDark.page.locator('.bot-feishu-card .social-status-pill').textContent();
-  ok('D9 status returns to 未绑定 after unbind', afterUnbindStatus?.trim() === '未绑定', `got=${afterUnbindStatus}`);
-  await deskDark.close();
 
-  // 3. Mobile (body.mobile-layer): Feishu binding section strictly hidden / not rendered
+  // Mobile (body.mobile-layer): Feishu binding section strictly omitted
   const mob = await createSession(browser, {
     width: 390,
     height: 844,
@@ -249,7 +267,6 @@ try {
     locale: 'zh-CN',
     apiStubs: API_STUBS,
   });
-  await attachFeishuRoutes(mob.page);
   await mob.boot({
     sessionId: 'main-1',
     sessions: [{ id: 'main-1', name: 'Nebula', agentName: 'Nebula' }],
@@ -257,22 +274,14 @@ try {
     messages: [],
   });
   await settle(mob.page, 300);
-
-  const hasMobileLayer = await mob.page.evaluate(() => document.body.classList.contains('mobile-layer'));
-  ok('M1 body.mobile-layer is active on mobile', hasMobileLayer);
-
+  ok('M1 body.mobile-layer active', await mob.page.evaluate(() => document.body.classList.contains('mobile-layer')));
   await mob.page.evaluate(async (bot) => {
     const mod = await import('/js/botMode.js');
     mod.openBotProfileModal(bot);
   }, initialBot);
   await settle(mob.page, 300);
-
   const mobileFeishuCount = await mob.page.locator('.bot-feishu-section').count();
-  ok('M2 mobile bot profile strictly hides/omits .bot-feishu-section', mobileFeishuCount === 0, `count=${mobileFeishuCount}`);
-
-  await mob.page.screenshot({
-    path: path.join(EVIDENCE_DIR, 'mobile-bot-profile-no-feishu.png'),
-  });
+  ok('M2 mobile bot profile omits .bot-feishu-section', mobileFeishuCount === 0, `count=${mobileFeishuCount}`);
   await mob.close();
 
   console.log(`\nALL ${checks} CHECKS PASSED`);
