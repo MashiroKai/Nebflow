@@ -685,9 +685,9 @@ button.fm-req-decline:focus-visible {
 }
 
 .fm-conv-avatar-col {
-  width: 52px;
-  min-width: 52px;
-  max-width: 52px;
+  width: 60px;
+  min-width: 60px;
+  max-width: 60px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;

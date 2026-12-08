@@ -96,7 +96,16 @@ const liveAfterSnapshot = new Map();
 // 权威**没说过话**，权限卡一律不下「已关闭」结论——否则重连/5min 节拍的快照会把
 // 活权限卡误锁（升级不劣化线：旧后端上行为与现状逐字节一致）。
 const permissionRids = new Set();
+const pendingPermissions = new Map();
 let permissionCovered = false;
+
+function notifyPendingAsksChanged(sessionId = '') {
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('nf:pending-asks-changed', { detail: { sessionId } }));
+    }
+  } catch { /* ignore in non-DOM test env */ }
+}
 
 /** 活帧登记（快照后到达的首发帧——权威可能还没见过它）。 */
 function markLiveAfterSnapshot(requestId) {
@@ -261,6 +270,7 @@ export function notePendingAsk(msg) {
   ensureAskObserver();
   renderBar();
   schedulePlacementRerender();
+  notifyPendingAsksChanged(msg.sessionId || '');
 }
 
 /** permcard 批：权限卡帧的**登记腿**（main.js askPermission 处理器调用）。
@@ -272,6 +282,8 @@ export function notePermissionAskSeen(msg) {
   if (msg.replayed || msg.replaces) authorityRids.add(msg.requestId);
   else markLiveAfterSnapshot(msg.requestId);
   permissionRids.add(msg.requestId);
+  pendingPermissions.set(msg.requestId, msg.sessionId || '');
+  notifyPendingAsksChanged(msg.sessionId || '');
 }
 
 /** Remove on terminal resolution: answered (the card's own confirm/cancel
@@ -285,13 +297,19 @@ export function notePermissionAskSeen(msg) {
  *  into another session — that would be its own kind of surprise. */
 export function removePendingAsk(requestId) {
   if (!requestId) return;
+  const permSid = pendingPermissions.get(requestId);
+  const hadPerm = pendingPermissions.delete(requestId);
   const entry = pending.get(requestId);
-  if (!entry) return;
+  if (!entry) {
+    if (hadPerm) notifyPendingAsksChanged(permSid || '');
+    return;
+  }
   pending.delete(requestId);
   if (lastFocusedRequestId === requestId) lastFocusedRequestId = null;
   if (pending.size === 0) dropAskObserver();
   renderBar();
   schedulePlacementRerender();
+  notifyPendingAsksChanged(entry.sessionId || permSid || '');
   if (pending.size === 0) return;
   const view = entry.sessionId ? findViewBySessionId(entry.sessionId) : null;
   if (!view || !activeView || view !== activeView) return;
@@ -342,9 +360,24 @@ export function applyPendingAskSnapshot(asks, since, covers) {
   for (const [rid, msg] of incoming) {
     if (barEligible(msg)) pending.set(rid, toEntry(msg));
   }
+  if (permissionCovered) {
+    for (const [rid] of [...pendingPermissions]) {
+      if (incoming.has(rid)) continue;
+      const liveTs = liveAfterSnapshot.get(rid);
+      if (typeof liveTs === 'number' && liveTs > raced) continue;
+      pendingPermissions.delete(rid);
+    }
+  }
+  for (const [rid, msg] of incoming) {
+    if (msg && msg.type === 'askPermission') {
+      permissionRids.add(rid);
+      pendingPermissions.set(rid, msg.sessionId || '');
+    }
+  }
   if (pending.size === 0) dropAskObserver(); else ensureAskObserver();
   renderBar();
   schedulePlacementRerender();
+  notifyPendingAsksChanged('');
 }
 
 /** #250 ③: snapshot query failed (gateway sent `failed:true`). Keep the local
@@ -365,6 +398,19 @@ export function pendingAskCountForSession(sessionId) {
     if (entry && entry.sessionId === sessionId) n++;
   }
   return n;
+}
+
+export function pendingPermissionCountForSession(sessionId) {
+  if (!sessionId) return 0;
+  let n = 0;
+  for (const sid of pendingPermissions.values()) {
+    if (sid === sessionId) n++;
+  }
+  return n;
+}
+
+export function pendingConfirmCountForSession(sessionId) {
+  return pendingAskCountForSession(sessionId) + pendingPermissionCountForSession(sessionId);
 }
 
 // ---------- 溢出转待办：判据单点（本批） ----------

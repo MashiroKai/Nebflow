@@ -4249,6 +4249,7 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     // 把死卡锁掉）。请求已超时/撤回（权威集判定）⇒ 不发帧、不摘行：就地锁卡 + 明确
     // 反馈——「点了没反应 / 行凭空消失」都是静默吞掉点击的缺陷族。
     if (requestId && isAskCertainlyClosed(requestId)) {
+      removePendingAsk(requestId);
       closeAskUserCard(targetSid, requestId, t('askUser.timeoutClosed'));
       window.__showToast?.(t('askUser.timeoutClosed'), 'error');
       window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
@@ -4261,6 +4262,7 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       state.ws.send(JSON.stringify({ type: 'permissionAnswer', sessionId: targetSid, approved, ...(requestId && { requestId }), ...(doUpgrade && { upgradeMode: doUpgrade }) }));
     }
+    if (requestId) removePendingAsk(requestId);
     if (doUpgrade) {
       // The escalation lands on the SAME application-level persisted mode as the
       // shield (permshield S1: `applyPermissionUpgrade` → ConfigService
@@ -4285,6 +4287,7 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     // permcard 批（2026-12-01，#3619）：拒绝腿同一点击闸——超时/撤回的死卡点了拒绝
     // 同样不发帧、不摘行，锁卡 + 明确反馈。
     if (requestId && isAskCertainlyClosed(requestId)) {
+      removePendingAsk(requestId);
       closeAskUserCard(targetSid, requestId, t('askUser.timeoutClosed'));
       window.__showToast?.(t('askUser.timeoutClosed'), 'error');
       window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
@@ -4293,6 +4296,7 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       state.ws.send(JSON.stringify({ type: 'permissionAnswer', sessionId: targetSid, approved: false, ...(requestId && { requestId }) }));
     }
+    if (requestId) removePendingAsk(requestId);
     // Track denied permission (same reason as above)
     state.answeredPermissions.add(targetSid);
     // Remove the permission prompt row from DOM immediately after denying

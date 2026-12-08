@@ -4475,6 +4475,26 @@ object WebSocketRoutes:
       sid -> registry.get(sid).exists(_.status == AgentStatus.Processing)
     }.toMap
 
+  def sessionFrozenStates(
+    registry: Map[String, AgentRecord],
+    sessionIds: List[String]
+  ): Map[String, Boolean] =
+    sessionIds.distinct.map { sid =>
+      sid -> registry.get(sid).exists(_.status == AgentStatus.Frozen)
+    }.toMap
+
+  def sessionErrorStates(
+    registry: Map[String, AgentRecord],
+    sessionIds: List[String]
+  ): Map[String, Boolean] =
+    sessionIds.distinct.map { sid =>
+      sid -> registry.get(sid).exists { r =>
+        r.status match
+          case AgentStatus.Error(_) => true
+          case _                    => false
+      }
+    }.toMap
+
   /**
    * Which AgentRegistry entries getActiveAgents should report as running.
    *

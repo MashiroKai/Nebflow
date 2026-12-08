@@ -1865,10 +1865,14 @@ private[gateway] object WsSessionChatHandlers:
     else
       sharedResources.agentRegistry.get.flatMap { registry =>
         val states = WebSocketRoutes.sessionBusyStates(registry, sessionIds)
+        val frozen = WebSocketRoutes.sessionFrozenStates(registry, sessionIds)
+        val errors = WebSocketRoutes.sessionErrorStates(registry, sessionIds)
         wsSend(
           io.circe.Json.obj(
             "type" -> "sessionBusyStates".asJson,
-            "states" -> states.asJson
+            "states" -> states.asJson,
+            "frozen" -> frozen.asJson,
+            "errors" -> errors.asJson
           )
         )
       }

@@ -9,6 +9,11 @@ import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWi
 import { authHeaders } from './flowHelpers.js';
 import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount } from './botUnread.js';
 import {
+  sessionStatusSnapshot, statusWord, bubbleStateClass,
+  STATUS_OFFLINE, STATUS_WAITING, STATUS_FROZEN_ERROR, STATUS_FROZEN,
+  STATUS_COMPACTING, STATUS_WORKING, STATUS_BGAGENTS,
+} from './composerCapsules.js';
+import {
   convItemKey, isManualUnread, setManualUnread, clearManualUnread,
   isConvHidden, hideConv, unhideConv, setClearedBeforeTs, isClearedBefore,
   isBotSessionArchived, archiveBotSession, unarchiveBotSession,
@@ -1028,8 +1033,9 @@ function rosterSignature(list) {
   parts.push(`win:${modalEls ? 1 : 0}`);
   if (botEnabled()) {
     for (const s of getBotAndTempSessions()) {
-      const isWorking = Boolean(state.busySessionIds && state.busySessionIds.has(s.id));
-      const bgRunning = countRunningBgAgentsForSession(s.id);
+      const st = sessionStatusSnapshot(s.id, {
+        activeBarEl: s.id === state.activeSessionId ? document.getElementById('input-bar') : null,
+      });
       parts.push(
         `botSess:${s.id}`,
         s.name || '',
@@ -1038,8 +1044,8 @@ function rosterSignature(list) {
         s.lastPreview || '',
         s.updatedAt || 0,
         getBotSessionUnreadCount(s.id),
-        isWorking ? 1 : 0,
-        bgRunning,
+        st.state,
+        st.count,
         visibleDraftForKey(draftKeyForSession(s.id))
       );
     }
@@ -1208,6 +1214,35 @@ function countRunningBgAgentsForSession(sid) {
   return n;
 }
 
+const BOT_STATUS_KIND_CLASS = {
+  [STATUS_OFFLINE]: 'is-offline',
+  [STATUS_WAITING]: 'is-waiting',
+  [STATUS_FROZEN_ERROR]: 'is-error',
+  [STATUS_FROZEN]: 'is-frozen',
+  [STATUS_COMPACTING]: 'is-compacting',
+  [STATUS_WORKING]: 'is-working',
+  [STATUS_BGAGENTS]: 'is-bg-running',
+};
+
+function botStatusPresentation(sid) {
+  const snap = sessionStatusSnapshot(sid, {
+    activeBarEl: sid === state.activeSessionId ? document.getElementById('input-bar') : null,
+  });
+  const stateCls = BOT_STATUS_KIND_CLASS[snap.state] || 'is-idle';
+  const bubbleCls = bubbleStateClass(snap.state);
+  const label = statusWord(snap.state, snap.count);
+  const bgRunning = countRunningBgAgentsForSession(sid);
+  let title = label;
+  if (snap.state === STATUS_BGAGENTS) {
+    title = t('composer.status.bgAgentsFull', { n: snap.count || 0 });
+  } else if (snap.state === STATUS_WORKING && bgRunning > 0) {
+    title = `${label} · ${t('composer.status.bgAgentsFull', { n: bgRunning })}`;
+  } else if (snap.state === STATUS_WAITING) {
+    title = `${label} · ${t('composer.status.title')}`;
+  }
+  return { snap, stateCls, bubbleCls, label, title };
+}
+
 function botSessionRow(s, opts = {}) {
   const archived = Boolean(opts && opts.archived);
   const isPinned = sessionPinned(s);
@@ -1239,15 +1274,13 @@ function botSessionRow(s, opts = {}) {
   }
   avatarCol.appendChild(av);
 
-  const isWorking = Boolean(state.busySessionIds && state.busySessionIds.has(s.id));
-  const bgRunning = countRunningBgAgentsForSession(s.id);
-  const statusKind = isWorking ? 'is-working' : (bgRunning > 0 ? 'is-bg-running' : 'is-idle');
-  const statusLabel = isWorking ? '工作中' : (bgRunning > 0 ? '后台中' : '空闲');
-  const statusChip = el('span', `bot-conv-status ${statusKind}`);
+  const st = botStatusPresentation(s.id);
+  const statusChip = el('span', `bot-conv-status ${st.bubbleCls} ${st.stateCls}`);
+  statusChip.dataset.statusState = st.snap.state;
+  statusChip.dataset.bubbleState = st.bubbleCls;
   statusChip.appendChild(el('span', 'bot-status-dot'));
-  statusChip.appendChild(el('span', 'bot-status-text', statusLabel));
-  if (isWorking && bgRunning > 0) statusChip.title = `工作中 · 后台 ${bgRunning} 个`;
-  else if (bgRunning > 0) statusChip.title = `后台 ${bgRunning} 个在跑`;
+  statusChip.appendChild(el('span', 'bot-status-text', st.label));
+  statusChip.title = st.title;
   avatarCol.appendChild(statusChip);
 
   const main = el('div', 'fm-row-meta bot-conv-main');
@@ -7356,6 +7389,16 @@ export function initMessages() {
   window.addEventListener(EVENTS.SESSION_BUSY, () => renderList());
   window.addEventListener(EVENTS.SESSION_CHANGE, () => renderListIfChanged());
   window.addEventListener('nf:bg-agents-updated', () => renderList());
+  window.addEventListener('nf:pending-asks-changed', () => renderListIfChanged());
+  window.addEventListener('nf:session-runtime-updated', () => renderListIfChanged());
+  window.addEventListener('session-compacting', () => renderListIfChanged());
+  onReconnect(() => renderListIfChanged());
+  onDisconnect(() => renderListIfChanged());
+  for (const type of ['sessionBusyStates', 'activeAgents', 'frozen', 'resumed', 'error', 'errorEscalated',
+    'compactStart', 'compactEnd', 'compactComplete', 'compactFailed',
+    'askUser', 'askUserClosed', 'askUserAnsweredRemote', 'pendingAsksSnapshot', 'askPermission']) {
+    onMessage(type, () => queueMicrotask(() => renderListIfChanged()));
+  }
   window.addEventListener('fm-refs-sent', onRefsSent);
   // ①opt-A3：挂上既有 10s beacon（返回的注销函数本模块生命周期内不需要 ——
   // initMessages 本身是一次性 latch，整页生命周期只装一次）。
