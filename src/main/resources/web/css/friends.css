@@ -3002,6 +3002,105 @@ body:not(.mobile-layer) #profile-face-overlay {
 /* Going back to the Agent is the flipped avatar in the activity bar; one way back, not two. */
 #header .fm-main-head > .fm-modal-close { display: none; }
 
+/* Desktop friend/group/device conversation header: aligned with Bot/Temp frameless floating glass */
+body:not(.mobile-layer) #main.fm-social-main #header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+  gap: 12px;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  pointer-events: none;
+}
+body:not(.mobile-layer) #main.fm-social-main #header .header-left {
+  justify-self: start;
+  pointer-events: auto;
+}
+body:not(.mobile-layer) #main.fm-social-main #sidebar-toggle {
+  width: var(--cv-size-circle, 40px);
+  height: var(--cv-size-circle, 40px);
+  padding: 0;
+  margin-right: 0;
+  border-radius: var(--ds-radius-pill);
+  color: var(--color-text);
+}
+body:not(.mobile-layer) #main.fm-social-main #sidebar-toggle svg {
+  width: var(--cv-icon, 18px);
+  height: var(--cv-icon, 18px);
+}
+body:not(.mobile-layer) #main.fm-social-main #header .header-center {
+  position: static;
+  left: auto;
+  transform: none;
+  max-width: none;
+  overflow: visible;
+  pointer-events: none;
+}
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head {
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  overflow: visible;
+  pointer-events: none;
+}
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-avatar {
+  zoom: 1;
+  width: var(--cv-size-circle, 40px);
+  height: var(--cv-size-circle, 40px);
+  box-shadow: var(--btn-shadow);
+  pointer-events: auto;
+}
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-title {
+  padding: var(--ds-space-1) 14px;
+  border-radius: var(--ds-radius-pill);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  pointer-events: auto;
+}
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open {
+  width: var(--cv-size-circle, 40px);
+  height: var(--cv-size-circle, 40px);
+  padding: 0;
+  border-radius: var(--ds-radius-pill);
+  color: var(--color-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open svg {
+  width: var(--cv-icon, 18px);
+  height: var(--cv-icon, 18px);
+}
+body:not(.mobile-layer) #main.fm-social-main #header .header-right {
+  justify-self: end;
+  margin-left: 0;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+body:not(.mobile-layer) #main.fm-social-main #header .header-right > :is(#search-btn, #reminder-btn, #canvas-toggle-btn) {
+  width: var(--cv-size-circle, 40px);
+  height: var(--cv-size-circle, 40px);
+  padding: 0;
+  border-radius: var(--ds-radius-pill);
+  color: var(--color-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+body:not(.mobile-layer) #main.fm-social-main #header .header-right > :is(#search-btn, #reminder-btn, #canvas-toggle-btn) svg {
+  width: var(--cv-icon, 18px);
+  height: var(--cv-icon, 18px);
+}
+
 /* The Agent-only header controls rest while a conversation is shown. They are addressed through .header-right (a
    class that exists only in #header), not through #header itself: the glass gate reads a #header ancestor as "this
    surface sits in the top band" and would then judge those controls' own translucent fills. */

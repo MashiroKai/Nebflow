@@ -184,6 +184,7 @@ body.mobile-layer .mf-deck-card,
 body.mobile-layer .mh-search-bar:not(.g2-fab),
 body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name),
 body:not(.mobile-layer) #header.bot-frameless-header #session-name,
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-title,
 #delete-box.confirm-neutral #delete-confirm,
 #search-date-popover,
 .cal-pill-listbox,
@@ -202,7 +203,7 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .flowmap-nav-bar,
 .bubble.schedule-card,
 .scroll-under-glass::after,
 #secrets-modal,
-#sidebar,
+#sidebar::before,
 .delete-drop-zone,
 .session-ctx-menu,
 .cfg-modal,
@@ -701,6 +702,7 @@ html[data-theme="light"] {
 #canvas-head-close,
 .proj-create-fab,
 .proj-flowmap-fab,
+.delegate-archive-fab,
 .fm-fab,
 .tfl-fab-add,
 .stand-fab,
@@ -711,7 +713,13 @@ html[data-theme="light"] {
 body.mobile-layer #canvas-fav-page .cfp-tabs,
 body.mobile-layer .v2-auto-shell.is-mobile .v2-seg-bar,
 body.mobile-layer #memory-modal .memory-tabs,
-body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
+body:not(.mobile-layer) #main:is([data-session-kind="bot"], [data-session-kind="temp"]) #sidebar-toggle,
+body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header .header-right > :is(#search-btn, #voice-toggle-btn, #canvas-toggle-btn),
+body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header #bypass-toggle,
+body:not(.mobile-layer) #main.fm-social-main #sidebar-toggle,
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-title,
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open,
+body:not(.mobile-layer) #main.fm-social-main #header .header-right > :is(#search-btn, #reminder-btn, #canvas-toggle-btn) {
   background: var(--fab-glass-bg, var(--nf-glass-input-bg));
   -webkit-backdrop-filter: var(--nf-glass-input-filter);
   backdrop-filter: var(--nf-glass-input-filter);
@@ -723,7 +731,13 @@ body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
 body.mobile-layer #canvas-fav-page .cfp-tabs,
 body.mobile-layer .v2-auto-shell.is-mobile .v2-seg-bar,
 body.mobile-layer #memory-modal .memory-tabs,
-body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
+body:not(.mobile-layer) #main:is([data-session-kind="bot"], [data-session-kind="temp"]) #sidebar-toggle,
+body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header .header-right > :is(#search-btn, #voice-toggle-btn, #canvas-toggle-btn),
+body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header #bypass-toggle,
+body:not(.mobile-layer) #main.fm-social-main #sidebar-toggle,
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-title,
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open,
+body:not(.mobile-layer) #main.fm-social-main #header .header-right > :is(#search-btn, #reminder-btn, #canvas-toggle-btn) {
   box-shadow: var(--btn-shadow);
 }
 /* 聊天区「新消息 / 滚到底部」胶囊：仅取 Canvas 毛玻璃材质（居中位移 translateX(-50%) 留在 chat.css） */
@@ -751,11 +765,17 @@ body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
   #canvas-head-close:hover,
   .proj-create-fab:hover,
   .proj-flowmap-fab:hover,
+  .delegate-archive-fab:hover,
   .fm-fab:hover,
   .tfl-fab-add:hover,
   .stand-fab:hover,
   .g2-fab:hover,
-  body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle:hover {
+  body:not(.mobile-layer) #main:is([data-session-kind="bot"], [data-session-kind="temp"]) #sidebar-toggle:hover,
+  body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header .header-right > :is(#search-btn, #voice-toggle-btn, #canvas-toggle-btn):hover,
+  body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header #bypass-toggle:hover,
+  body:not(.mobile-layer) #main.fm-social-main #sidebar-toggle:hover,
+  body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open:hover,
+  body:not(.mobile-layer) #main.fm-social-main #header .header-right > :is(#search-btn, #reminder-btn, #canvas-toggle-btn):hover {
     background: var(--fab-glass-bg-hover, var(--cv-hover-bg, var(--glass-control-bg-hover)));
     transform: scale(var(--cv-hover-scale, 1.05));
   }
@@ -776,11 +796,17 @@ body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
 #canvas-head-close:active,
 .proj-create-fab:active,
 .proj-flowmap-fab:active,
+.delegate-archive-fab:active,
 .fm-fab:active,
 .tfl-fab-add:active,
 .stand-fab:active,
 .g2-fab:active,
-body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle:active {
+body:not(.mobile-layer) #main:is([data-session-kind="bot"], [data-session-kind="temp"]) #sidebar-toggle:active,
+body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header .header-right > :is(#search-btn, #voice-toggle-btn, #canvas-toggle-btn):active,
+body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header #bypass-toggle:active,
+body:not(.mobile-layer) #main.fm-social-main #sidebar-toggle:active,
+body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open:active,
+body:not(.mobile-layer) #main.fm-social-main #header .header-right > :is(#search-btn, #reminder-btn, #canvas-toggle-btn):active {
   transform: scale(var(--cv-active-scale, 0.96));
 }
 
@@ -1379,7 +1405,8 @@ body.mobile-layer #g2-edge-fade {
   /* 材质层重排（glass-desktop-header 批 2026-11-18）：桌面画布壳的模糊已挪到
      `::before`（见成员登记表该条）。降级档同摘 —— 壳本体落不透明 `--color-surface`
      已在上一组；伪元素自身零底，只需摘模糊（缺此条 = 降级引擎里白跑一次 blur）。 */
-  :root #canvas-panel::before {
+  :root #canvas-panel::before,
+  :root #sidebar::before {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -1421,6 +1448,7 @@ html.no-backdrop #deck-fab,
 html.no-backdrop #canvas-head-close,
 html.no-backdrop .proj-create-fab,
 html.no-backdrop .proj-flowmap-fab,
+html.no-backdrop .delegate-archive-fab,
 html.no-backdrop .fm-fab,
 html.no-backdrop .tfl-fab-add,
 html.no-backdrop .scroll-new-pill,
@@ -1467,7 +1495,8 @@ html.no-backdrop .ask-dock {
 }
 /* 材质层重排（glass-desktop-header 批 2026-11-18）：同上一组同注 —— 壳的模糊在
    `::before` 上，降级档一并摘掉。 */
-html.no-backdrop #canvas-panel::before {
+html.no-backdrop #canvas-panel::before,
+html.no-backdrop #sidebar::before {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }

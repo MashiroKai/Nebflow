@@ -161,35 +161,8 @@
 /* #396 adaptive header: non-fixed right buttons hide by priority (display:none,
    no overflow "⋯" menu — user 2026-08-25 裁定 仅自动隐藏). */
 #header .nb-header-hide { display: none !important; }
-#header .memory-btn {
-  background: none;
-  border: 1px solid transparent; /* reserves edge space for glass hover */
-  color: var(--color-frame-text-muted);
-  cursor: pointer;
-  padding: 0;
-  width: 28px;
-  height: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--ds-radius-chip);
-  flex-shrink: 0;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
-}
-@media (hover: hover) {
-  #header .memory-btn:hover {
-    background: var(--glass-control-bg-hover);
-    border-color: var(--glass-control-border);
-    color: var(--color-frame-text);
-  }
-}
 
-#header .memory-btn svg {
-  width: 16px;
-  height: 16px;
-}
-
-/* Search history button — same glass-icon pattern as the memory button */
+/* Search history button — glass-icon pattern */
 #header #search-btn {
   background: none;
   border: 1px solid transparent; /* reserves edge space for glass hover */

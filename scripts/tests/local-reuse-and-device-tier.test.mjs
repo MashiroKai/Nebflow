@@ -239,13 +239,15 @@ test('deviceTier: hidden heavy features have 0 visible buttons/entries on remote
   assert.equal(dt1.getDeviceTier(), 'remote-lite');
   assert.equal(dt1.canUseChatSearch(), true);
   assert.equal(env1.elMap.get('search-btn').hidden, false, 'remote-lite must keep #search-btn visible');
-  assert.equal(countVisible(env1.elMap), 0, 'remote-lite desktop must have 0 visible hidden-feature buttons');
+  assert.equal(env1.elMap.get('files-btn').hidden, true, 'remote-lite desktop must hide #files-btn');
+  assert.equal(env1.elMap.get('projects-btn').hidden, false, 'remote-lite desktop must keep #projects-btn visible');
+  assert.equal(env1.elMap.get('agents-btn').hidden, false, 'remote-lite desktop must keep #agents-btn visible');
+  assert.equal(env1.elMap.get('usage-btn').hidden, false, 'remote-lite desktop must keep #usage-btn visible');
+  assert.equal(countVisible(env1.elMap), 3, 'remote-lite desktop keeps projects/agents/usage visible');
   assert.equal(env1.elMap.get('nf-remote-explorer-card'), undefined, 'must not render collapsed card');
   assert.equal(env1.elMap.get('panel-sessions').hidden, true);
-  assert.equal(env1.elMap.get('panel-messages').classList.contains('active'), true);
-  assert.equal(env1.elMap.get('sidebar').hidden, true, 'remote-lite desktop must hide #sidebar');
-  assert.equal(env1.elMap.get('sidebar').getAttribute('aria-hidden'), 'true');
-  assert.equal(env1.elMap.get('sidebar-toggle').hidden, true, 'remote-lite desktop must hide #sidebar-toggle');
+  assert.equal(env1.elMap.get('sidebar').hidden, false, 'remote-lite desktop keeps #sidebar available');
+  assert.equal(env1.elMap.get('sidebar-toggle').hidden, false, 'remote-lite desktop keeps #sidebar-toggle available');
   assert.equal(env1.classSet.has('nf-tier-remote-lite'), true);
 
   // 2. Remote + granted -> remote-with-stand, all buttons & sidebar restored
@@ -309,8 +311,9 @@ test('deviceTier: hidden heavy features have 0 visible buttons/entries on remote
   assert.ok(!deviceTierSrc.includes('manualExplorerExpanded'), 'must not contain manualExplorerExpanded');
   assert.ok(!splitCssSrc.includes('nf-explorer-expanded'), 'split.css must not use nf-explorer-expanded');
   assert.ok(!splitCssSrc.includes('nf-remote-explorer-card'), 'split.css must not style nf-remote-explorer-card');
-  assert.ok(splitCssSrc.includes('html.nf-tier-remote-lite #sidebar'), 'split.css must hide #sidebar in remote-lite');
-  assert.ok(splitCssSrc.includes('html.nf-tier-remote-lite .col-resizer[data-left="sidebar"]'), 'split.css must hide sidebar resizer in remote-lite');
+  assert.ok(!splitCssSrc.includes('html.nf-tier-remote-lite #sidebar'), 'split.css must not hide #sidebar in remote-lite');
+  assert.ok(!splitCssSrc.includes('html.nf-tier-remote-lite .col-resizer[data-left="sidebar"]'), 'split.css must not hide sidebar resizer in remote-lite');
+  assert.ok(splitCssSrc.includes('html.nf-tier-remote-lite #files-btn'), 'split.css must hide #files-btn in remote-lite');
   assert.ok(!splitCssSrc.includes('html.nf-tier-local #sidebar'), 'negative control: must not hide #sidebar in local tier');
   assert.ok(!splitCssSrc.includes('html.nf-tier-remote-stand #sidebar'), 'negative control: must not hide #sidebar in remote-with-stand tier');
 });

@@ -479,8 +479,6 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
 }
 
 /* Hide engineering/orchestration controls only in lightweight temp sessions */
-#main[data-session-kind="temp"] #sidebar-toggle,
-#main[data-session-kind="temp"] #memory-btn,
 #main[data-session-kind="temp"] #reminder-btn,
 #main[data-session-kind="temp"] #bg-indicator,
 #main[data-session-kind="temp"] #held-receipts-indicator,
@@ -1735,7 +1733,7 @@ body:not(.mobile-layer) #header.bot-frameless-header .header-left {
   pointer-events: auto;
 }
 
-body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
+body:not(.mobile-layer) #main:is([data-session-kind="bot"], [data-session-kind="temp"]) #sidebar-toggle {
   width: var(--cv-size-circle, 40px);
   height: var(--cv-size-circle, 40px);
   padding: 0;
@@ -1744,7 +1742,7 @@ body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
   color: var(--color-text);
 }
 
-body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle svg {
+body:not(.mobile-layer) #main:is([data-session-kind="bot"], [data-session-kind="temp"]) #sidebar-toggle svg {
   width: var(--cv-icon, 18px);
   height: var(--cv-icon, 18px);
 }
@@ -1794,6 +1792,30 @@ body:not(.mobile-layer) #header.bot-frameless-header .header-right {
   justify-self: end;
   margin-left: 0;
   pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header .header-right > :is(#search-btn, #voice-toggle-btn, #canvas-toggle-btn) {
+  width: var(--cv-size-circle, 40px);
+  height: var(--cv-size-circle, 40px);
+  padding: 0;
+  border-radius: var(--ds-radius-pill);
+  color: var(--color-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header .header-right > :is(#search-btn, #voice-toggle-btn, #canvas-toggle-btn) svg {
+  width: var(--cv-icon, 18px);
+  height: var(--cv-icon, 18px);
+}
+
+body:not(.mobile-layer) #main[data-session-kind="temp"] #header.bot-frameless-header #bypass-toggle {
+  height: var(--cv-size-circle, 40px);
+  border-radius: var(--ds-radius-pill);
 }
 
 #main[data-session-kind="bot"] #header .header-right > #search-btn,

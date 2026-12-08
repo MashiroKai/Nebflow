@@ -358,15 +358,6 @@ function buildBotsEntry(count = botsCache.length, q = '') {
   const labelText = (count > 0 || q) ? `Bot (${count})` : 'Bot';
   entry.appendChild(el('span', 'fm-nf-label', labelText));
 
-  const addBtn = el('button', 'fm-nf-add-btn', t('contacts.botNew'));
-  addBtn.type = 'button';
-  addBtn.setAttribute('aria-label', t('contacts.botNew'));
-  addBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    openCreateBotModal();
-  });
-  entry.appendChild(addBtn);
-
   const chevron = el('span', 'fm-nf-chevron', '');
   chevron.replaceChildren(h('i', { 'data-lucide': expanded ? 'chevron-down' : 'chevron-right' }));
   entry.appendChild(chevron);
@@ -437,7 +428,6 @@ function botContactRow(bot) {
   const meta = el('div', 'fm-row-meta');
   const titleRow = el('div', 'fm-bot-title-row');
   titleRow.appendChild(el('div', 'fm-row-name', bot.name || 'Bot'));
-  titleRow.appendChild(el('span', 'bot-conv-badge', 'Bot'));
   meta.appendChild(titleRow);
   const pluginCount = Array.isArray(bot.plugins) ? bot.plugins.length : 0;
   const subKey = pluginCount === 1 ? 'contacts.botRowSubOne' : 'contacts.botRowSub';
@@ -449,14 +439,6 @@ function botContactRow(bot) {
   row.appendChild(meta);
 
   const profileLabel = t('contacts.botProfileCard');
-  const profileBtn = el('button', 'fm-row-action-btn', profileLabel);
-  profileBtn.type = 'button';
-  profileBtn.setAttribute('aria-label', `${bot.name || 'Bot'} ${profileLabel}`);
-  profileBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    openBotProfileModal(bot);
-  });
-  row.appendChild(profileBtn);
 
   const openBot = () => openBotSession(bot);
   row.addEventListener('click', openBot);

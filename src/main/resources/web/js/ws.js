@@ -735,10 +735,11 @@ function purgeLongLivedCopies() {
 function showTicketEntry() {
   if (ticketEntryShown) return;
   ticketEntryShown = true;
-  // 直接复用设置头像的统一账号登录（PKCE 直连本网关 Logto——与官网同一账号
-  // 体系）。登录成功 = 网关会话建立 ⇒ WS 重连即通，onopen 收口登录门。
+  // WS 握手 403 且静默重座失败 ⇒ 浏览器缺少有效会话 cookie（即使宿主守护进程
+  // `st.loggedIn === true`，也不应弹出「个人资料」浮层遮挡界面，而应直接走
+  // 官网个人主页入口重铸一次性票据；隔离实例由 officialSite 隔离闸拦截）。
   // 动态 import 保持 ws.js ↔ activityBar.js 无模块环（同 micOrb 模式）。
-  import('./activityBar.js').then((m) => m.activateAccountEntry()).catch(() => {});
+  import('./activityBar.js').then((m) => m.openOfficialProfile()).catch(() => {});
 }
 
 // Silent host-session re-establishment (same-origin console). The relay's own

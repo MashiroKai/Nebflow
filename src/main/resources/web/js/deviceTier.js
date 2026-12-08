@@ -129,8 +129,12 @@ export function applyDeviceTierDom() {
   root.dataset.deviceTier = currentTier;
 
   const hideHeavyFeatures = currentTier === 'remote-lite' || currentTier === 'mobile';
+  // 电脑端非本机（remote-lite）保留「项目」「插件」「Token 用量」三个面板入口；
+  // 仅手机端隐藏全部 4 个重型功能按钮，remote-lite 仅隐藏本地文件浏览器入口（files-btn）。
+  const hideAllButtons = currentTier === 'mobile';
   for (const id of HIDDEN_FEATURE_BUTTON_IDS) {
-    setElementHidden(document.getElementById(id), hideHeavyFeatures);
+    const hideBtn = hideAllButtons || (currentTier === 'remote-lite' && id === 'files-btn');
+    setElementHidden(document.getElementById(id), hideBtn);
   }
   for (const id of HIDDEN_PANEL_IDS) {
     setElementHidden(document.getElementById(id), hideHeavyFeatures);

@@ -50,9 +50,11 @@ export function jumpOfficialProfile(data) {
 }
 
 /**
- * 重座失败出口（sessionGate C4）：先读 status 再判 —— 已登录 ⇒ `false`（不跳，
- * 调用方走原横幅 + reload）；未登录且判据过 ⇒ 跳官网并 `true`；status 不可达 /
- * 隔离实例 ⇒ `false`（留在控制台，横幅照旧）。
+ * 重座失败出口（sessionGate C4）：本函仅在 401/403 鉴权被拒且静默重座失败后
+ * 调用，说明当前浏览器标签页的 `nebflow_session` 已失效/缺失；`/api/neblink/status`
+ * 的 `loggedIn` 只代表宿主守护进程持有的设备凭证，不代表浏览器持有效会话 cookie。
+ * 因此只要隔离闸允许（`enrollIsolated === false`）即跳官网个人主页重铸一次性票据；
+ * status 不可达 / 隔离实例 ⇒ `false`（留在控制台，横幅照旧）。
  * @returns {Promise<boolean>} 是否发起了跳转
  */
 export async function exitToOfficialProfile() {
@@ -61,7 +63,6 @@ export async function exitToOfficialProfile() {
     const resp = await doGet('/api/neblink/status');
     if (!resp.ok) return false;
     const data = await resp.json();
-    if (data.loggedIn) return false;
     return jumpOfficialProfile(data);
   } catch (e) {
     return false;

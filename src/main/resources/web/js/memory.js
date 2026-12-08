@@ -28,13 +28,8 @@ const cache = { user: null, agent: null };
 /** The session whose memory is being viewed. Set when the modal opens. */
 let memorySessionId = null;
 
-/** Show the Memory button in the activity bar. */
-export function showMemoryButton() {
-  const btn = document.getElementById('memory-btn');
-  if (btn) {
-    btn.hidden = false;
-  }
-}
+/** Memory button was retired from conversation headers (moved to profile page). */
+export function showMemoryButton() {}
 
 /**
  * Clear all cached memory. Called on session switch so the new session
@@ -198,7 +193,6 @@ function ensureMergedChrome() {
 /** Initialize memory UI — bind button, tabs, modal buttons, overlay dismiss. */
 export function initMemory() {
   ensureMergedChrome();
-  document.getElementById('memory-btn')?.addEventListener('click', () => openMergedPanel('memory'));
   document.querySelectorAll('.memory-tab').forEach(tab => {
     tab.addEventListener('click', () => switchTab((/** @type {HTMLElement} */ (tab)).dataset.scope));
   });

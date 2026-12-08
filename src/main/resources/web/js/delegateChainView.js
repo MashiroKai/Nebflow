@@ -540,11 +540,9 @@ const STRUCT_ARCHIVE_CSS = `
      right): keeps both clickable in the structure view's short body. */
   position: absolute; top: 60px; right: 14px;
   width: 34px; height: 34px; border-radius: 50%;
-  border: 1px solid var(--glass-control-border, rgba(128,128,128,0.35));
-  background: var(--glass-control-bg, transparent);
   display: flex; align-items: center; justify-content: center;
   cursor: pointer; z-index: 45; padding: 0;
-  color: var(--color-text); opacity: 0.6; transition: all 0.2s ease;
+  color: var(--color-text); opacity: 0.82; transition: all 0.2s ease;
 }
 .delegate-archive-fab svg { width: 16px; height: 16px; display: block; }
 .delegate-archive-fab:hover { background: var(--glass-control-bg-hover, rgba(128,128,128,0.12)); opacity: 1; transform: scale(1.05); }
