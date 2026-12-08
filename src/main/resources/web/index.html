@@ -30,6 +30,12 @@
         history.replaceState(null, '', '/' + location.search);
       }
     }
+    if (__nfQ.get('popout') === '1') {
+      document.documentElement.classList.add('conv-popout-boot');
+      if (location.pathname === '/index.html') {
+        history.replaceState(null, '', '/' + location.search);
+      }
+    }
   } catch (_) { /* no-history environment: canvas.js boot leg still applies */ }
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">

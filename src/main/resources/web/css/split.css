@@ -264,6 +264,11 @@
   cursor: default;
   opacity: 0.62;
 }
+.fm-context-menu .fm-context-menu-sep {
+  height: 1px;
+  background: var(--color-border, rgba(128, 128, 128, 0.18));
+  margin: var(--ds-space-1) var(--ds-space-1h);
+}
 @media (hover: hover) {
   .explorer-context-menu button.disabled:hover,
   .canvas-tab-context-menu button.disabled:hover,
@@ -4675,6 +4680,27 @@ html.card-window-boot body #main,
 body.card-window #main {
   margin: 0 !important;
   --canvas-width: 100vw;
+}
+
+/* ── 独立聊天窗口（?popout=1）：隐藏左侧主导航与会话列表，专注单会话聊天区 ── */
+html.conv-popout-boot #activity-bar,
+body.conv-popout #activity-bar,
+html.conv-popout-boot #sidebar,
+body.conv-popout #sidebar,
+html.conv-popout-boot .edge-bar,
+body.conv-popout .edge-bar,
+html.conv-popout-boot #deck-layer,
+body.conv-popout #deck-layer,
+html.conv-popout-boot #deck-fab,
+body.conv-popout #deck-fab,
+html.conv-popout-boot #sidebar-toggle,
+body.conv-popout #sidebar-toggle { display: none !important; }
+html.conv-popout-boot body #main,
+body.conv-popout #main {
+  margin: 0 !important;
+  flex: 1 1 auto !important;
+  width: 100% !important;
+  max-width: none !important;
 }
 html.card-window-boot body #canvas-panel,
 body.card-window #canvas-panel {

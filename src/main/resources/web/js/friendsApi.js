@@ -715,6 +715,26 @@ export async function setFriendPinned(friendUserId, pinned) {
   return { ok: true };
 }
 
+/** GET /api/conversations/pinned → {pinnedKeys: string[]}（群/设备/Bot/临时会话置顶）。 */
+export async function getPinnedConversations() {
+  if (!MOCK) return req('GET', '/api/conversations/pinned');
+  await delay();
+  const m = mockStore();
+  return { pinnedKeys: Array.from(m.pinnedKeys || []) };
+}
+
+/** PUT /api/conversations/pinned {key, pinned} → 200 {ok:true}（纯本地真源）。 */
+export async function setConversationPinned(itemKey, pinned) {
+  const body = { key: String(itemKey || ''), pinned: !!pinned };
+  if (!MOCK) return req('PUT', '/api/conversations/pinned', body);
+  await delay();
+  const m = mockStore();
+  if (!m.pinnedKeys) m.pinnedKeys = new Set();
+  if (body.pinned) m.pinnedKeys.add(body.key);
+  else m.pinnedKeys.delete(body.key);
+  return { ok: true };
+}
+
 /** PUT /api/profile/self-bio {selfBio} → 200 {ok:true}（纯本地真源）。 */
 export async function setSelfBio(bio) {
   const body = { selfBio: String(bio ?? '') };

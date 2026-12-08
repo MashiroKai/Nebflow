@@ -350,6 +350,25 @@ private[gateway] object SocialRoutes:
               }
         }
 
+      case req @ GET -> Root / "conversations" / "pinned" =>
+        withAuth(req) {
+          ConvPinnedStore.loadKeys.flatMap { keys =>
+            Ok(Json.obj("pinnedKeys" -> keys.toList.sorted.asJson))
+          }
+        }
+
+      case req @ PUT -> Root / "conversations" / "pinned" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            val cur = body.hcursor
+            (cur.downField("key").as[String].toOption.map(_.trim).filter(_.nonEmpty), cur.downField("pinned").as[Boolean].toOption) match
+              case (Some(itemKey), Some(pinned)) =>
+                ConvPinnedStore.setPinned(itemKey, pinned) *> Ok(ApiJson.ok)
+              case _ =>
+                BadRequest(Json.obj("error" -> "Missing key or pinned".asJson))
+          }
+        }
+
       /**
        * 会话列表（按 last_message_id 倒序，含 unreadCount）。
        *

@@ -10,6 +10,7 @@ import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount
 import {
   convItemKey, isManualUnread, setManualUnread, clearManualUnread,
   isConvHidden, hideConv, unhideConv, setClearedBeforeTs, isClearedBefore,
+  isConvPinnedLocal, setConvPinnedLocal, replaceConvPinnedLocal,
   swipeStateSignature, bindSwipeListContainer, enhanceConvRowSwipe,
 } from './components/convSwipeActions.js';
 import { fmBubbleRowClass } from './chatUi.js';
@@ -649,9 +650,79 @@ function totalUnread() {
 }
 
 // ── 会话级本地偏好（三点入口批 2026-11-05；真源 = 好友行的 muted/pinned）──
-/** 顶置（`friend.pinned === true`；后端只存 true，关 = 删键 ⇒ 回读 null）。 */
+/** 顶置（好友走 `friend.pinned === true`，群/设备走 `conv:<id>` 统一本地置顶）。 */
 function convPinned(conv) {
-  return !!(conv && conv.friend && conv.friend.pinned === true);
+  if (!conv) return false;
+  if (conv.kind !== 'group' && conv.kind !== 'device' && conv.friend && conv.friend.userId) {
+    if (conv.friend.pinned === true) return true;
+  }
+  return !!(conv.conversationId && isConvPinnedLocal(convItemKey('conv', conv.conversationId)));
+}
+/** Bot / 临时会话置顶（`sess:<id>`）。 */
+function sessionPinned(s) {
+  return !!(s && s.id && isConvPinnedLocal(convItemKey('sess', s.id)));
+}
+function toggleConvPin(conv) {
+  if (!conv || !conv.conversationId) return;
+  const next = !convPinned(conv);
+  const convKey = convItemKey('conv', conv.conversationId);
+  if (conv.kind !== 'group' && conv.kind !== 'device' && conv.friend && conv.friend.userId) {
+    conv.friend.pinned = next ? true : null;
+    for (const f of friendsCache) {
+      if (f && f.userId === conv.friend.userId) f.pinned = conv.friend.pinned;
+    }
+    setConvPinnedLocal(convKey, next);
+    renderList();
+    window.dispatchEvent(new CustomEvent('fm-conv-pinned-changed', {
+      detail: { key: convKey, friendUserId: conv.friend.userId, pinned: next },
+    }));
+    api.setFriendPinned(conv.friend.userId, next).catch(() => {});
+    return;
+  }
+  setConvPinnedLocal(convKey, next);
+  renderList();
+  window.dispatchEvent(new CustomEvent('fm-conv-pinned-changed', {
+    detail: { key: convKey, pinned: next },
+  }));
+  api.setConversationPinned(convKey, next).catch(() => {});
+}
+function toggleSessionPin(s) {
+  if (!s || !s.id) return;
+  const next = !sessionPinned(s);
+  const sessKey = convItemKey('sess', s.id);
+  setConvPinnedLocal(sessKey, next);
+  renderList();
+  window.dispatchEvent(new CustomEvent('fm-conv-pinned-changed', {
+    detail: { key: sessKey, sessionId: s.id, pinned: next },
+  }));
+  api.setConversationPinned(sessKey, next).catch(() => {});
+}
+function openPopoutWindow({ convId, sessId, botId }) {
+  const url = new URL('/', window.location.origin);
+  url.searchParams.set('popout', '1');
+  if (convId) url.searchParams.set('conv', String(convId));
+  else if (sessId) {
+    url.searchParams.set('sess', String(sessId));
+    if (botId) url.searchParams.set('botId', String(botId));
+  }
+  const rawKey = String(convId || sessId || 'chat').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
+  const w = 900;
+  const h = 720;
+  const left = Math.max(0, Math.round((window.screenX || 0) + ((window.outerWidth || w) - w) / 2));
+  const top = Math.max(0, Math.round((window.screenY || 0) + ((window.outerHeight || h) - h) / 2));
+  window.open(url.toString(), `stand-popout-${rawKey}`, `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`);
+}
+async function syncPinnedConversations() {
+  try {
+    const res = await api.getPinnedConversations();
+    if (res && Array.isArray(res.pinnedKeys)) {
+      replaceConvPinnedLocal(res.pinnedKeys);
+      renderListIfChanged();
+      for (const k of res.pinnedKeys) {
+        window.dispatchEvent(new CustomEvent('fm-conv-pinned-changed', { detail: { key: k, pinned: true } }));
+      }
+    }
+  } catch { /* 离线或旧服务端降级保留本地缓存 */ }
 }
 /** 消息免打扰（同上形态）；命中 ⇒ 行徽标与未读总数都不再计入该会话。 */
 function convMuted(conv) {
@@ -907,6 +978,11 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
       if (drawer) repaintGroupMemberLabels(drawer);
     }
   }
+  const popoutQ = new URLSearchParams(window.location.search);
+  const popoutConvId = popoutQ.get('popout') === '1' ? popoutQ.get('conv') : '';
+  if (popoutConvId && openConvId !== popoutConvId && conversations.some(c => c && c.conversationId === popoutConvId)) {
+    void openConversation(popoutConvId);
+  }
 }
 
 // ── 会话列表：本地层首帧 + 内容签名闸（sessperf Phase B · 2026-09-20）──────
@@ -1073,12 +1149,14 @@ function countRunningBgAgentsForSession(sid) {
 }
 
 function botSessionRow(s) {
-  const row = el('div', 'fm-row fm-conv-row bot-conv-row');
+  const isPinned = sessionPinned(s);
+  const row = el('div', `fm-row fm-conv-row bot-conv-row${isPinned ? ' is-pinned' : ''}`);
   row.setAttribute('role', 'option');
   row.setAttribute('tabindex', '0');
   row.setAttribute('aria-selected', String(s.id === state.activeSessionId));
   row.dataset.sessionId = s.id;
   row.dataset.sessionKind = s.sessionKind || 'temp';
+  if (isPinned) row.dataset.pinned = '1';
 
   const bots = getCachedBots();
   const botMatch = bots.find((b) => (s.botId && b.id === s.botId) || (b.sessionId || `bot-sess-${b.id}`) === s.id);
@@ -1116,6 +1194,13 @@ function botSessionRow(s) {
   top.appendChild(el('span', 'fm-row-name bot-conv-name', (botMatch && botMatch.name) || s.name || '新对话'));
   const ts = s.lastMessageAt || s.updatedAt || s.createdAt;
   if (ts) top.appendChild(el('span', 'fm-conv-time bot-conv-time', fmtTime(ts)));
+  if (isPinned) {
+    const pinEl = el('span', `fm-pin-indicator${ts ? '' : ' is-push'}`);
+    pinEl.setAttribute('aria-label', '已置顶');
+    pinEl.title = '已置顶';
+    pinEl.innerHTML = '<i data-lucide="pin"></i>';
+    top.appendChild(pinEl);
+  }
   main.appendChild(top);
   const bottom = el('div', 'fm-conv-bottom bot-conv-bottom');
   const subRow = el('div', 'bot-conv-sub-row');
@@ -1144,8 +1229,14 @@ function botSessionRow(s) {
   const sessKey = convItemKey('sess', s.id);
   enhanceConvRowSwipe(row, {
     unreadCount: unread,
+    pinned: isPinned,
     deleteKind: (s.sessionKind === 'bot' || botMatch) ? 'bot' : 'temp',
     title: titleText,
+    onTogglePin: () => toggleSessionPin(s),
+    onPopout: () => openPopoutWindow({
+      sessId: s.id,
+      botId: botMatch ? botMatch.id : (s.botId || ''),
+    }),
     onToggleRead: () => {
       setBotSessionUnreadCount(s.id, unread > 0 ? 0 : 1);
       renderList();
@@ -1262,9 +1353,9 @@ function renderListInner() {
     return;
   }
   const mixed = [
-    ...visibleConvs.map((c) => ({ kind: 'conv', ts: c.lastMessageAt || c.updatedAt || 0, item: c })),
-    ...visibleBotTemp.map((s) => ({ kind: 'botTemp', ts: s.updatedAt || s.createdAt || 0, item: s })),
-  ].sort((a, b) => b.ts - a.ts);
+    ...visibleConvs.map((c) => ({ kind: 'conv', pinned: convPinned(c) ? 1 : 0, ts: c.lastMessageAt || c.updatedAt || 0, item: c })),
+    ...visibleBotTemp.map((s) => ({ kind: 'botTemp', pinned: sessionPinned(s) ? 1 : 0, ts: s.updatedAt || s.createdAt || 0, item: s })),
+  ].sort((a, b) => (b.pinned - a.pinned) || (b.ts - a.ts));
   for (const entry of mixed) {
     box.appendChild(entry.kind === 'conv' ? convRow(entry.item) : botSessionRow(entry.item));
   }
@@ -1278,11 +1369,13 @@ function convRow(conv) {
   // 设备行（MVP-1）：形态范本 = 群行（`data-group='1'` + chip），差异 = tag 键与
   // 数据源（设备无好友档案 ⇒ 名字取设备自报，见 deviceLabel）。
   const isDevice = conv.kind === 'device';
-  const row = el('div', 'fm-row fm-conv-row');
+  const isPinned = convPinned(conv);
+  const row = el('div', `fm-row fm-conv-row${isPinned ? ' is-pinned' : ''}`);
   row.setAttribute('role', 'option');
   row.setAttribute('tabindex', '0');
   row.setAttribute('aria-selected', String(conv.conversationId === openConvId));
   row.dataset.conversationId = conv.conversationId;
+  if (isPinned) row.dataset.pinned = '1';
   // B3-2 生产者：会话行的跨重渲稳定 key（保焦协议第二级）。行是可聚焦选项
   // （role=option + tabindex=0），但重渲后是**另一个节点**，只有 key 找得回来。
   row.dataset.focusKey = `conv:${conv.conversationId}`;
@@ -1327,7 +1420,15 @@ function convRow(conv) {
   }
   top.appendChild(rowNameEl);
   if (isDevice) top.appendChild(el('span', 'fm-group-tag fm-device-tag', t('messages.deviceTag')));
-  top.appendChild(el('span', 'fm-conv-time', fmtTime(conv.lastMessage?.createdAt)));
+  const timeStr = fmtTime(conv.lastMessage?.createdAt);
+  if (timeStr) top.appendChild(el('span', 'fm-conv-time', timeStr));
+  if (isPinned) {
+    const pinEl = el('span', `fm-pin-indicator${timeStr ? '' : ' is-push'}`);
+    pinEl.setAttribute('aria-label', '已置顶');
+    pinEl.title = '已置顶';
+    pinEl.innerHTML = '<i data-lucide="pin"></i>';
+    top.appendChild(pinEl);
+  }
   meta.appendChild(top);
   const bottom = el('div', 'fm-conv-bottom');
   const sumEl = el('span', 'fm-conv-summary');
@@ -1361,8 +1462,11 @@ function convRow(conv) {
     const convKey = convItemKey('conv', conv.conversationId);
     enhanceConvRowSwipe(row, {
       unreadCount: unread,
+      pinned: isPinned,
       deleteKind: conv.kind || 'direct',
       title: rowName,
+      onTogglePin: () => toggleConvPin(conv),
+      onPopout: () => openPopoutWindow({ convId: conv.conversationId }),
       onToggleRead: () => {
         if (unread > 0) {
           clearManualUnread(convKey);
@@ -7058,6 +7162,32 @@ export function initMessages() {
     renderList();
   });
   window.addEventListener('bot-temp-session-created', () => renderList());
+  window.addEventListener('fm-conv-pinned-changed', (ev) => {
+    const detail = ev && ev.detail;
+    if (detail && detail.friendUserId) {
+      for (const c of conversations) {
+        if (c && c.friend && c.friend.userId === detail.friendUserId) {
+          c.friend.pinned = detail.pinned ? true : null;
+        }
+      }
+      for (const f of friendsCache) {
+        if (f && f.userId === detail.friendUserId) f.pinned = detail.pinned ? true : null;
+      }
+    }
+    renderList();
+  });
+  void syncPinnedConversations();
+  const popoutInitQ = new URLSearchParams(window.location.search);
+  if (popoutInitQ.get('popout') === '1') {
+    document.body.classList.add('conv-popout');
+    const popoutConvId = popoutInitQ.get('conv');
+    if (popoutConvId) {
+      if (conversations.some(c => c && c.conversationId === popoutConvId)) {
+        void openConversation(popoutConvId);
+      }
+      void refreshConversations({ friends: 'force' });
+    }
+  }
   window.addEventListener(EVENTS.USER_MESSAGE_SENT, (ev) => {
     const detail = ev && ev.detail;
     if (!detail || !detail.sessionId) return;

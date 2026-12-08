@@ -4,7 +4,7 @@ import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref}
 import munit.CatsEffectSuite
 import nebflow.neblink.core.{AgentMessagingConfig, NeblinkClient, NeblinkServerConfig}
-import nebflow.neblink.social.{FriendService, ProfileDescriptionStore, ProfileDescriptions}
+import nebflow.neblink.social.{ConvPinnedStore, FriendService, ProfileDescriptionStore, ProfileDescriptions}
 import nebflow.shared.{FriendListResponse, FriendSummary, GroupSummary, PathUtil}
 
 import java.nio.file.Files
@@ -404,6 +404,20 @@ class ProfileDescriptionStoreSpec extends CatsEffectSuite:
       ProfileDescriptions(friendBio = Map("u1" -> "我是老林"), selfBio = "我在写 Nebflow"),
       "加性两段缺席 ⇒ 空映射；既有四段必须逐字保留"
     )
+  }
+
+  test("D7 ConvPinnedStore 统一置顶落盘与取消置顶删键") {
+    for
+      init <- ConvPinnedStore.loadKeys
+      _ <- ConvPinnedStore.setPinned("sess:bot-sess-b1", pinned = true)
+      _ <- ConvPinnedStore.setPinned("conv:g1", pinned = true)
+      afterPin <- ConvPinnedStore.loadKeys
+      _ <- ConvPinnedStore.setPinned("sess:bot-sess-b1", pinned = false)
+      afterUnpin <- ConvPinnedStore.loadKeys
+    yield
+      assertEquals(init, Set.empty[String])
+      assertEquals(afterPin, Set("sess:bot-sess-b1", "conv:g1"))
+      assertEquals(afterUnpin, Set("conv:g1"))
   }
 
 end ProfileDescriptionStoreSpec

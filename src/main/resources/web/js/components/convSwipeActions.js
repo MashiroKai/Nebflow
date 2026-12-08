@@ -9,6 +9,7 @@ import { resolveHorizontalPriorityAxis } from '../gesture/axisLock.js';
 const LS_MANUAL_UNREAD = brandKey('conv_manual_unread');
 const LS_HIDDEN = brandKey('conv_hidden');
 const LS_CLEARED_BEFORE = brandKey('conv_cleared_before');
+const LS_PINNED = brandKey('conv_pinned');
 
 function readScopedMap(storageKey) {
   const acct = getCacheAccount();
@@ -115,11 +116,36 @@ export function isClearedBefore(itemKey, msgTs) {
   return (Number(msgTs) || 0) <= cut;
 }
 
+// ── Pinned conversations ("置顶 / 取消置顶") ───────────────────────────
+
+export function isConvPinnedLocal(itemKey) {
+  if (!itemKey) return false;
+  const map = readScopedMap(LS_PINNED);
+  return Boolean(map[itemKey]);
+}
+
+export function setConvPinnedLocal(itemKey, pinned) {
+  if (!itemKey) return;
+  const map = readScopedMap(LS_PINNED);
+  if (pinned) map[itemKey] = true;
+  else delete map[itemKey];
+  writeScopedMap(LS_PINNED, map);
+}
+
+export function replaceConvPinnedLocal(keys) {
+  const map = {};
+  for (const k of Array.isArray(keys) ? keys : []) {
+    if (k) map[String(k)] = true;
+  }
+  writeScopedMap(LS_PINNED, map);
+}
+
 export function swipeStateSignature() {
   const u = readScopedMap(LS_MANUAL_UNREAD);
   const h = readScopedMap(LS_HIDDEN);
   const c = readScopedMap(LS_CLEARED_BEFORE);
-  return `${Object.keys(u).sort().join(',')}|${Object.entries(h).map(([k, v]) => `${k}:${v}`).sort().join(',')}|${Object.entries(c).map(([k, v]) => `${k}:${v}`).sort().join(',')}`;
+  const p = readScopedMap(LS_PINNED);
+  return `${Object.keys(u).sort().join(',')}|${Object.entries(h).map(([k, v]) => `${k}:${v}`).sort().join(',')}|${Object.entries(c).map(([k, v]) => `${k}:${v}`).sort().join(',')}|${Object.keys(p).sort().join(',')}`;
 }
 
 // ── Global single-open swipe state ────────────────────────────────────
@@ -262,12 +288,15 @@ export function enhanceConvRowSwipe(row, opts) {
   const {
     mode = 'conversation',
     unreadCount = 0,
+    pinned = false,
     deleteKind = 'direct',
     deleteLabel = '删除',
     title = '',
     confirmViaModal = mode === 'contact',
     bindContextMenu = mode !== 'contact',
+    onTogglePin,
     onToggleRead,
+    onPopout,
     onHide,
     onDelete,
   } = opts || {};
@@ -569,21 +598,35 @@ export function enhanceConvRowSwipe(row, opts) {
       e.preventDefault();
       e.stopPropagation();
       closeActiveSwipe();
-      showPopupMenu(e.clientX, e.clientY, [
-        {
-          label: unreadCount > 0 ? '标为已读' : '标为未读',
-          onClick: () => onToggleRead?.(),
-        },
-        {
-          label: '不显示',
-          onClick: () => onHide?.(),
-        },
-        {
-          label: '删除',
-          danger: true,
-          onClick: () => showDeleteConfirmModal(deleteKind, title, onDelete),
-        },
-      ]);
+      const items = [];
+      if (onTogglePin) {
+        items.push({
+          label: pinned ? '取消置顶' : '置顶',
+          onClick: () => onTogglePin(),
+        });
+      }
+      items.push({
+        label: unreadCount > 0 ? '标为已读' : '标为未读',
+        onClick: () => onToggleRead?.(),
+      });
+      if (onPopout) {
+        items.push({ divider: true });
+        items.push({
+          label: '独立窗口打开',
+          onClick: () => onPopout(),
+        });
+      }
+      items.push({
+        label: '不显示',
+        onClick: () => onHide?.(),
+      });
+      items.push({ divider: true });
+      items.push({
+        label: '删除',
+        danger: true,
+        onClick: () => showDeleteConfirmModal(deleteKind, title, onDelete),
+      });
+      showPopupMenu(e.clientX, e.clientY, items);
     });
   }
 

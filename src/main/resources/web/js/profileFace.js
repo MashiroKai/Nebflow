@@ -43,6 +43,7 @@ import { avatarNodeFor, attachAvatarFallback } from './avatarRender.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
+import { convItemKey, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
 import { canUseChatSearch } from './deviceTier.js';
 import { EVENTS, emit } from './events.js';
 // 🔴 搜索面板（`js/chatSearch.js`）**不静态引**：它是全仓最重的一张面（chat / card
@@ -109,6 +110,7 @@ async function readFieldValue(field) {
     if (field === 'pinned') return hit.pinned === true ? 'true' : 'false';
     return field === 'bio' ? (hit.bio || '') : (hit.remark || '');
   }
+  if (field === 'pinned') return isConvPinnedLocal(convItemKey('conv', current.id)) ? 'true' : 'false';
   const env = await api.getGroups();
   const g = (env.groups || []).find((x) => String(x.conversationId) === String(current.id));
   if (!g) return '';
@@ -326,6 +328,15 @@ function switchRow(spec) {
       window.dispatchEvent(new CustomEvent(
         current && current.kind === 'friend' ? 'fm-friends-changed' : 'fm-groups-changed'
       ));
+      if (spec.field === 'pinned' && current) {
+        window.dispatchEvent(new CustomEvent('fm-conv-pinned-changed', {
+          detail: {
+            friendUserId: current.kind === 'friend' ? current.id : '',
+            key: current.kind === 'group' ? convItemKey('conv', current.id) : '',
+            pinned: truth === 'true',
+          },
+        }));
+      }
     } catch (err) {
       setToggleState(btn, !next); // 回滚：写失败绝不留在假态
       window.__showToast?.(t('messages.networkError'), 'error');
@@ -334,6 +345,20 @@ function switchRow(spec) {
       setToggleBusy(btn, false);
     }
   });
+  if (spec.field === 'pinned') {
+    const onPinSync = (ev) => {
+      if (!btn.isConnected || !current) {
+        window.removeEventListener('fm-conv-pinned-changed', onPinSync);
+        return;
+      }
+      const d = ev && ev.detail;
+      if (!d) return;
+      const match = (current.kind === 'friend' && d.friendUserId && String(d.friendUserId) === String(current.id))
+        || (current.kind === 'group' && d.key && d.key === convItemKey('conv', current.id));
+      if (match) setToggleState(btn, !!d.pinned);
+    };
+    window.addEventListener('fm-conv-pinned-changed', onPinSync);
+  }
   row.appendChild(holder);
   return row;
 }
@@ -624,6 +649,16 @@ export async function openGroupProfile(conv) {
     // groupDescription 档（同好友 bio 一套实现）。
     syncField: 'groupDescription',
     onSave: (v) => api.setGroupDescription(groupId, v),
+  }));
+  const groupConvKey = convItemKey('conv', groupId);
+  body.appendChild(switchRow({
+    field: 'pinned',
+    labelKey: 'profile.pinLabel',
+    on: isConvPinnedLocal(groupConvKey),
+    onSave: (v) => {
+      setConvPinnedLocal(groupConvKey, v);
+      return api.setConversationPinned(groupConvKey, v);
+    },
   }));
   body.appendChild(el('p', 'pf-note', t('profile.groupNote')));
 

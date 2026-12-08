@@ -103,3 +103,35 @@ object ProfileDescriptionStore:
     }
 
 end ProfileDescriptionStore
+
+/**
+ * 统一会话置顶本地存储（`<dataRoot>/conv-pinned.json`）：
+ * 覆盖群聊 / 设备 / Bot / 临时会话等非好友会话的置顶键（格式：`conv:<id>` 或 `sess:<id>`）。
+ * 好友置顶仍走 `ProfileDescriptions.friendPinned`（`PUT /api/friends/{id}/pinned`），两边同为纯本地真源。
+ */
+object ConvPinnedStore:
+
+  private val lock = new AnyRef
+  private def path = PathUtil.dataRoot / "conv-pinned.json"
+
+  private def readSetSync(): Set[String] =
+    if os.exists(path) then decode[List[String]](os.read(path)).map(_.toSet).getOrElse(Set.empty)
+    else Set.empty
+
+  def loadKeys: IO[Set[String]] =
+    IO.blocking {
+      lock.synchronized {
+        readSetSync()
+      }
+    }
+
+  def setPinned(itemKey: String, pinned: Boolean): IO[Unit] =
+    IO.blocking {
+      lock.synchronized {
+        val current = readSetSync()
+        val next = if pinned then current + itemKey else current - itemKey
+        os.write.over(path, next.toList.sorted.asJson.spaces2, createFolders = true)
+      }
+    }
+
+end ConvPinnedStore
