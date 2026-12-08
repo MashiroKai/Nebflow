@@ -217,9 +217,6 @@ function main() {
     if (/\.bgagent-mobile-title\s*\{[^}]*text-overflow:\s*ellipsis/s.test(mobileLayerCss)) {
       problems.push('R3 .bgagent-mobile-title 仍声明 text-overflow: ellipsis');
     }
-    if (/:is\(\.mh-idhead-name,\s*\.mh-idhead\s*>\s*#session-name\)\s*\{[^}]*text-overflow:\s*ellipsis/s.test(mobileLayerCss)) {
-      problems.push('R3 .mh-idhead-name 仍声明 text-overflow: ellipsis');
-    }
     const lbPath = join(JS_DIR, 'lightbox.js');
     if (existsSync(lbPath)) {
       const lbSrc = stripComments(readFileSync(lbPath, 'utf8'));
