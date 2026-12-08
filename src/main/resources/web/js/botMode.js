@@ -21,7 +21,7 @@ import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
 import { createStandSelect } from './components/standSelect.js';
 import { createUiButton, createUiCloseButton, createUiPillGroup } from './uiKit.js';
 import { syncSelectFace } from './dropdown.js';
-import { convItemKey, unhideConv, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
+import { convItemKey, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
@@ -2501,7 +2501,6 @@ export function returnToMainSession() {
 export function openSessionInMainWindow(sessionMeta) {
   if (!sessionMeta || !sessionMeta.id) return;
   const prevId = state.activeSessionId;
-  unhideConv(convItemKey('sess', sessionMeta.id));
   emit(window, 'AGENT_VIEW_REQUESTED', { sessionId: sessionMeta.id });
   rememberMainSessionIfApplicable();
   if (!Array.isArray(state.sessions)) state.sessions = [];
@@ -2587,22 +2586,51 @@ function createDashedBubbleSvg() {
   return svg;
 }
 
-function mountPanelFab({ panelId, fabKey, label, items = null, onClick = null, iconType = 'plus' }) {
+function createArchiveBoxSvg() {
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.1');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const rect = document.createElementNS(svgNS, 'rect');
+  rect.setAttribute('x', '3');
+  rect.setAttribute('y', '4');
+  rect.setAttribute('width', '18');
+  rect.setAttribute('height', '4');
+  rect.setAttribute('rx', '1');
+  svg.appendChild(rect);
+  for (const d of ['M 5 8 v 10 a 2 2 0 0 0 2 2 h 10 a 2 2 0 0 0 2 -2 V 8', 'M 10 12 h 4']) {
+    const p = document.createElementNS(svgNS, 'path');
+    p.setAttribute('d', d);
+    svg.appendChild(p);
+  }
+  return svg;
+}
+
+function mountPanelFab({ panelId, fabKey, label, items = null, onClick = null, iconType = 'plus', align = 'right' }) {
   const panel = document.getElementById(panelId);
   if (!panel || document.querySelector(`.bot-fab-wrap[data-bot-fab="${fabKey}"]`)) return;
 
   const wrap = document.createElement('div');
-  wrap.className = 'bot-fab-wrap';
+  wrap.className = align === 'left' ? 'bot-fab-wrap bot-fab-wrap--left' : 'bot-fab-wrap';
   wrap.dataset.botFab = fabKey;
 
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = iconType === 'bubble'
-    ? 'canvas-button stand-fab g2-fab ask-fab-base bot-fab-btn bot-fab-btn--bubble'
-    : 'canvas-button stand-fab g2-fab ask-fab-base bot-fab-btn';
+  const modCls = iconType === 'bubble'
+    ? ' bot-fab-btn--bubble'
+    : (iconType === 'archive' ? ' bot-fab-btn--archive' : '');
+  btn.className = `canvas-button stand-fab g2-fab ask-fab-base bot-fab-btn${modCls}`;
   btn.title = label;
   btn.setAttribute('aria-label', label);
-  btn.appendChild(iconType === 'bubble' ? createDashedBubbleSvg() : createPlusIcon());
+  const iconEl = iconType === 'bubble'
+    ? createDashedBubbleSvg()
+    : (iconType === 'archive' ? createArchiveBoxSvg() : createPlusIcon());
+  btn.appendChild(iconEl);
 
   if (Array.isArray(items) && items.length > 0) {
     const menu = document.createElement('div');
@@ -2701,6 +2729,17 @@ export function initBotFabs() {
       void createTempSession().catch((err) => {
         console.warn('[botMode] createTempSession failed:', err);
       });
+    },
+  });
+
+  mountPanelFab({
+    panelId: 'panel-messages',
+    fabKey: 'messages-archive',
+    label: t('messages.openArchive'),
+    iconType: 'archive',
+    align: 'left',
+    onClick: () => {
+      emit(window, EVENTS.BOT_ARCHIVE_VIEW_OPEN, { open: true });
     },
   });
 }

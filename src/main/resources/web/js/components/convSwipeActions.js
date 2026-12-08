@@ -8,6 +8,7 @@ import { resolveHorizontalPriorityAxis } from '../gesture/axisLock.js';
 
 const LS_MANUAL_UNREAD = brandKey('conv_manual_unread');
 const LS_HIDDEN = brandKey('conv_hidden');
+const LS_BOT_ARCHIVED = brandKey('bot_session_archived');
 const LS_CLEARED_BEFORE = brandKey('conv_cleared_before');
 const LS_PINNED = brandKey('conv_pinned');
 
@@ -95,6 +96,47 @@ export function unhideConv(itemKey) {
   }
 }
 
+// ── Archived bot/temp sessions ("归档") ─────────────────────────────────
+
+export function isBotSessionArchived(sessionId) {
+  if (!sessionId) return false;
+  const sid = String(sessionId);
+  const map = readScopedMap(LS_BOT_ARCHIVED);
+  if (Number(map[sid]) > 0) return true;
+  // Backward compatibility: migrate/honor legacy conv_hidden entries for sess:<id>
+  const hiddenMap = readScopedMap(LS_HIDDEN);
+  return Number(hiddenMap[convItemKey('sess', sid)]) > 0;
+}
+
+export function archiveBotSession(sessionId) {
+  if (!sessionId) return;
+  const sid = String(sessionId);
+  const map = readScopedMap(LS_BOT_ARCHIVED);
+  map[sid] = Date.now();
+  writeScopedMap(LS_BOT_ARCHIVED, map);
+  unhideConv(convItemKey('sess', sid));
+}
+
+export function unarchiveBotSession(sessionId) {
+  if (!sessionId) return false;
+  const sid = String(sessionId);
+  let changed = false;
+  const map = readScopedMap(LS_BOT_ARCHIVED);
+  if (sid in map) {
+    delete map[sid];
+    writeScopedMap(LS_BOT_ARCHIVED, map);
+    changed = true;
+  }
+  const legacyKey = convItemKey('sess', sid);
+  const hiddenMap = readScopedMap(LS_HIDDEN);
+  if (legacyKey in hiddenMap) {
+    delete hiddenMap[legacyKey];
+    writeScopedMap(LS_HIDDEN, hiddenMap);
+    changed = true;
+  }
+  return changed;
+}
+
 // ── Cleared-before watermark ("删除" for friend / group / device) ───────
 
 export function getClearedBeforeTs(itemKey) {
@@ -143,9 +185,10 @@ export function replaceConvPinnedLocal(keys) {
 export function swipeStateSignature() {
   const u = readScopedMap(LS_MANUAL_UNREAD);
   const h = readScopedMap(LS_HIDDEN);
+  const a = readScopedMap(LS_BOT_ARCHIVED);
   const c = readScopedMap(LS_CLEARED_BEFORE);
   const p = readScopedMap(LS_PINNED);
-  return `${Object.keys(u).sort().join(',')}|${Object.entries(h).map(([k, v]) => `${k}:${v}`).sort().join(',')}|${Object.entries(c).map(([k, v]) => `${k}:${v}`).sort().join(',')}|${Object.keys(p).sort().join(',')}`;
+  return `${Object.keys(u).sort().join(',')}|${Object.entries(h).map(([k, v]) => `${k}:${v}`).sort().join(',')}|${Object.entries(a).map(([k, v]) => `${k}:${v}`).sort().join(',')}|${Object.entries(c).map(([k, v]) => `${k}:${v}`).sort().join(',')}|${Object.keys(p).sort().join(',')}`;
 }
 
 // ── Global single-open swipe state ────────────────────────────────────
@@ -291,6 +334,8 @@ export function enhanceConvRowSwipe(row, opts) {
     pinned = false,
     deleteKind = 'direct',
     deleteLabel = '删除',
+    hideLabel = '不显示',
+    restoreLabel = '恢复',
     title = '',
     confirmViaModal = mode === 'contact',
     bindContextMenu = mode !== 'contact',
@@ -298,9 +343,11 @@ export function enhanceConvRowSwipe(row, opts) {
     onToggleRead,
     onPopout,
     onHide,
+    onRestore,
     onDelete,
   } = opts || {};
   const isContact = mode === 'contact';
+  const isArchive = mode === 'archive';
 
   ensureDocDismissBound();
 
@@ -327,7 +374,13 @@ export function enhanceConvRowSwipe(row, opts) {
   hideBtn.type = 'button';
   hideBtn.className = 'conv-swipe-btn conv-swipe-btn-hide';
   hideBtn.dataset.swipeAction = 'hide';
-  hideBtn.textContent = '不显示';
+  hideBtn.textContent = hideLabel;
+
+  const restoreBtn = document.createElement('button');
+  restoreBtn.type = 'button';
+  restoreBtn.className = 'conv-swipe-btn conv-swipe-btn-restore';
+  restoreBtn.dataset.swipeAction = 'restore';
+  restoreBtn.textContent = restoreLabel;
 
   const delBtn = document.createElement('button');
   delBtn.type = 'button';
@@ -351,6 +404,8 @@ export function enhanceConvRowSwipe(row, opts) {
 
   if (isContact) {
     actions.append(delBtn);
+  } else if (isArchive) {
+    actions.append(restoreBtn, delBtn, cancelDelBtn, confirmDelBtn);
   } else {
     actions.append(readBtn, hideBtn, delBtn, cancelDelBtn, confirmDelBtn);
   }
@@ -362,12 +417,13 @@ export function enhanceConvRowSwipe(row, opts) {
   function measureActionsWidth() {
     const w = actions.getBoundingClientRect().width;
     if (w > 0) return Math.floor(w);
-    return isContact ? 68 : 222;
+    return isContact ? 68 : (isArchive ? 140 : 222);
   }
 
   function setConfirmMode(on) {
     readBtn.hidden = on;
     hideBtn.hidden = on;
+    restoreBtn.hidden = on;
     delBtn.hidden = on;
     cancelDelBtn.hidden = !on;
     confirmDelBtn.hidden = !on;
@@ -412,6 +468,12 @@ export function enhanceConvRowSwipe(row, opts) {
     e.stopPropagation();
     closeSwipe(false);
     onHide?.();
+  });
+
+  restoreBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeSwipe(false);
+    onRestore?.();
   });
 
   delBtn.addEventListener('click', (e) => {
@@ -599,6 +661,20 @@ export function enhanceConvRowSwipe(row, opts) {
       e.stopPropagation();
       closeActiveSwipe();
       const items = [];
+      if (isArchive) {
+        items.push({
+          label: restoreLabel,
+          onClick: () => onRestore?.(),
+        });
+        items.push({ divider: true });
+        items.push({
+          label: deleteLabel,
+          danger: true,
+          onClick: () => showDeleteConfirmModal(deleteKind, title, onDelete),
+        });
+        showPopupMenu(e.clientX, e.clientY, items);
+        return;
+      }
       if (onTogglePin) {
         items.push({
           label: pinned ? '取消置顶' : '置顶',
@@ -617,12 +693,12 @@ export function enhanceConvRowSwipe(row, opts) {
         });
       }
       items.push({
-        label: '不显示',
+        label: hideLabel,
         onClick: () => onHide?.(),
       });
       items.push({ divider: true });
       items.push({
-        label: '删除',
+        label: deleteLabel,
         danger: true,
         onClick: () => showDeleteConfirmModal(deleteKind, title, onDelete),
       });

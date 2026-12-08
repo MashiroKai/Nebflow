@@ -41,22 +41,22 @@ import { EVENTS } from '../events.js';
 const anchors = new Map();
 const fabAnchors = new Map();
 
-function adoptBotFab(pageId, panelSel) {
+function adoptBotFab(pageId, panelSel, fabKey = pageId) {
   const page = document.querySelector(`#mobile-pages .mobile-page[data-page="${pageId}"]`);
   const panel = document.querySelector(panelSel);
-  const fab = panel?.querySelector(`.bot-fab-wrap[data-bot-fab="${pageId}"]`) ||
-    document.querySelector(`.bot-fab-wrap[data-bot-fab="${pageId}"]`);
+  const fab = panel?.querySelector(`.bot-fab-wrap[data-bot-fab="${fabKey}"]`) ||
+    document.querySelector(`.bot-fab-wrap[data-bot-fab="${fabKey}"]`);
   if (!page || !fab || fab.parentElement === page) return;
-  if (!fabAnchors.has(pageId)) {
-    fabAnchors.set(pageId, { fab, parent: fab.parentElement, next: fab.nextSibling });
+  if (!fabAnchors.has(fabKey)) {
+    fabAnchors.set(fabKey, { fab, parent: fab.parentElement, next: fab.nextSibling });
   }
   page.appendChild(fab);
 }
 
-function restoreBotFab(pageId) {
-  const fa = fabAnchors.get(pageId);
+function restoreBotFab(fabKey) {
+  const fa = fabAnchors.get(fabKey);
   if (!fa) return;
-  fabAnchors.delete(pageId);
+  fabAnchors.delete(fabKey);
   if (fa.fab.isConnected && fa.parent?.isConnected) {
     try { fa.parent.insertBefore(fa.fab, fa.next); } catch {}
   }
@@ -128,9 +128,11 @@ export function syncSocialFaces(stackIncludes) {
   if (stackIncludes('messages')) {
     adoptPanelFace('messages', '#panel-messages', '#fm-conversations');
     adoptBotFab('messages', '#panel-messages');
+    adoptBotFab('messages', '#panel-messages', 'messages-archive');
   } else {
     restorePanelFace('messages');
     restoreBotFab('messages');
+    restoreBotFab('messages-archive');
   }
   if (stackIncludes('contacts')) {
     adoptPanelFace('contacts', '#panel-contacts', '#fm-contacts-body');
@@ -153,6 +155,7 @@ export function ensureSocialPage(pageId, body) {
     if (friendsEnabled()) adoptPanelFace('messages', '#panel-messages', '#fm-conversations');
     else if (!body.querySelector('.mf-social-sealed')) buildSealedFace(body, '消息');
     adoptBotFab('messages', '#panel-messages');
+    adoptBotFab('messages', '#panel-messages', 'messages-archive');
     return;
   }
   const on = friendsEnabled();
@@ -193,6 +196,7 @@ export function activateSocialFaces() {
   };
   const onBotDisabled = () => {
     restoreBotFab('messages');
+    restoreBotFab('messages-archive');
     restoreBotFab('contacts');
   };
   window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, onBotEnabled);

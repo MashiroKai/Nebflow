@@ -8,6 +8,8 @@ import { clearBotUnread, getBotSessionUnreadCount } from './botUnread.js';
 import { captureMainUnreadOnOpen } from './utils.js';
 import { getDraft, setDraft, clearDraft, draftKeyForSession } from './input/draftStore.js';
 import { setComposerText } from './input/autosize.js';
+import { unarchiveBotSession } from './components/convSwipeActions.js';
+import { EVENTS } from './events.js';
 
 /** 消息展示两开关的**缺省 = 关**读取口（作者令 2026-11-26 18:40 网页控制台，逐字：
  *  「消息展示的事件注入消息和过程性文本要默认关闭」）。
@@ -2017,6 +2019,9 @@ export function saveInputDraft(sessionId, view) {
       skillMode,
       askMode,
     };
+    if (unarchiveBotSession(sessionId)) {
+      emit(window, EVENTS.BOT_SESSION_ARCHIVE_CHANGED, { sessionId, archived: false });
+    }
   } else {
     delete state.sessionInputDrafts[sessionId];
   }
