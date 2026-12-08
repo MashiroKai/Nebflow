@@ -927,6 +927,31 @@ body.mobile-layer .bot-subpage-scroll {
   line-height: 1.5;
 }
 
+.bot-profile-config-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.bot-profile-config-section .bot-field {
+  margin-bottom: 0;
+  min-width: 0;
+}
+
+.bot-profile-intro-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.45;
+}
+
+.bot-profile-intro-input:focus {
+  border-color: rgb(var(--sapphire) / 0.55);
+  box-shadow: 0 0 0 2px rgb(var(--sapphire) / 0.14);
+}
+
 /* Phase 3: Shared User.md / Memory.md personal entry (Desktop Profile & Mobile Me) */
 .shared-personal-memory {
   display: flex;

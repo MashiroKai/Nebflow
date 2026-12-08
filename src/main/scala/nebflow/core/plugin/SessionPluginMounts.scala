@@ -102,6 +102,15 @@ object SessionPluginMounts:
     mounts -= sessionId
   }
 
+  /** 按当前授权插件集合裁剪会话挂载记录（用于 Bot 插件配置更新后的即时同步）。 */
+  def retainForSession(sessionId: String, keepPlugins: Set[String]): Unit = synchronized {
+    mounts.get(sessionId).foreach { cur =>
+      val next = cur.filter(r => keepPlugins.contains(r.pluginName))
+      if next.isEmpty then mounts -= sessionId
+      else mounts(sessionId) = next
+    }
+  }
+
   // ── 守门链（纯函数面，spec 直读）────────────────────────────────────
 
   /**
@@ -172,17 +181,26 @@ object SessionPluginMounts:
    * 工具与技能入口（名称 + 一行描述 + SKILL.md 路径）。
    */
   def tailContextFor(sessionId: Option[String]): List[nebflow.shared.Message] =
+    tailContextFor(sessionId, authorizedPlugins = None)
+
+  def tailContextFor(
+    sessionId: Option[String],
+    authorizedPlugins: Option[Set[String]]
+  ): List[nebflow.shared.Message] =
     sessionId match
       case Some(sid) =>
-        mounted(sid) match
+        val recs = authorizedPlugins match
+          case Some(allowed) => mounted(sid).filter(r => allowed.contains(r.pluginName))
+          case None => mounted(sid)
+        recs match
           case Nil => Nil
-          case recs =>
+          case nonEmpty =>
             val sb = new StringBuilder
             sb.append("<system-reminder>\n")
             sb.append(
               "Plugins mounted in this session via `stand plugin mount` (tools are in this request's tools array from this turn; skills are listed below):\n"
             )
-            recs.foreach { r =>
+            nonEmpty.foreach { r =>
               sb.append(s"- plugin ${r.pluginName}: tools ${
                   if r.toolNames.isEmpty then "(provider-side MCP)" else r.toolNames.mkString(",")
                 }\n")

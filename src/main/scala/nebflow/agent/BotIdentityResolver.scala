@@ -89,9 +89,17 @@ object BotIdentityResolver:
   def buildBotTailContext(sessionId: Option[String], authorizedPlugins: Set[String]): List[Message] =
     sessionId match
       case Some(sid) if authorizedPlugins.nonEmpty =>
-        val hasAuthorized = SessionPluginMounts.mounted(sid).exists(r => authorizedPlugins.contains(r.pluginName))
-        if hasAuthorized then SessionPluginMounts.tailContextFor(Some(sid)) else Nil
+        SessionPluginMounts.tailContextFor(Some(sid), Some(authorizedPlugins))
       case _ => Nil
+
+  def syncBotPluginsRuntime(
+    sessionId: String,
+    plugins: List[String],
+    pluginMcp: PluginMcpManager
+  ): IO[Unit] =
+    val cleanPlugins = plugins.map(_.trim).filter(_.nonEmpty).distinct
+    IO(SessionPluginMounts.retainForSession(sessionId, cleanPlugins.toSet)) *>
+      ensureBotPluginsMounted(sessionId, cleanPlugins, pluginMcp)
 
   def ensureBotPluginsMounted(
     sessionId: String,

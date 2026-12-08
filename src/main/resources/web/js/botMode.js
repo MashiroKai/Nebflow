@@ -349,12 +349,18 @@ export async function fetchBotProfile(id) {
   return data;
 }
 
-export async function saveBotProfile(id, { name, soul }) {
+export async function saveBotProfile(id, { name, soul, intro, projectIds, plugins, modelRef }) {
+  /** @type {Record<string, any>} */
+  const payload = { name, soul };
+  if (intro !== undefined) payload.intro = intro;
+  if (projectIds !== undefined) payload.projectIds = projectIds;
+  if (plugins !== undefined) payload.plugins = plugins;
+  if (modelRef !== undefined) payload.modelRef = modelRef || null;
   const res = await fetch(`/api/bots/${encodeURIComponent(id)}/profile`, {
     method: 'PUT',
     credentials: 'same-origin',
     headers: apiHeaders(true),
-    body: JSON.stringify({ name, soul }),
+    body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -1089,6 +1095,193 @@ export function openBotProfileModal(bot) {
   pane.append(avatarBtn, fileInput, nameRow, metaRow);
   modal.appendChild(pane);
 
+  // Config section: intro, model, projects, bot plugins (aligned with create/edit form)
+  const configSec = document.createElement('div');
+  configSec.className = 'bot-profile-section bot-profile-config-section';
+
+  const introField = document.createElement('div');
+  introField.className = 'bot-field';
+  const introLabel = document.createElement('label');
+  introLabel.className = 'bot-field-label';
+  introLabel.textContent = '人设 / 介绍';
+  const introInput = document.createElement('textarea');
+  introInput.className = 'bot-input bot-textarea bot-profile-intro-input';
+  introInput.rows = 3;
+  introInput.placeholder = '例如：你是日程小助手，只回答日程相关问题…';
+  introInput.maxLength = 300;
+  introInput.setAttribute('aria-label', '人设 / 介绍');
+  if (currentBot.intro) introInput.value = currentBot.intro;
+  introField.append(introLabel, introInput);
+
+  let selectedModelRef = currentBot.modelRef ? String(currentBot.modelRef).trim() : '';
+  const modelField = document.createElement('div');
+  modelField.className = 'bot-field';
+  const modelLabel = document.createElement('span');
+  modelLabel.className = 'bot-field-label';
+  modelLabel.textContent = '模型（可选）';
+  const modelPicker = createStandSelect({
+    multiple: false,
+    searchable: true,
+    clearable: false,
+    fullWidth: true,
+    className: 'bot-profile-model-picker',
+    placeholder: '跟随全局默认',
+    emptyText: '加载模型列表中…',
+    searchPlaceholder: '搜索模型…',
+    ariaLabel: '模型（可选）',
+    options: [
+      { value: '', label: '跟随全局默认' },
+      ...(selectedModelRef ? [{ value: selectedModelRef, label: selectedModelRef }] : []),
+    ],
+    value: selectedModelRef,
+    onChange: (val) => {
+      selectedModelRef = typeof val === 'string' ? val.trim() : '';
+    },
+  });
+  modelField.append(modelLabel, modelPicker.el);
+
+  const selectedProjects = new Set(Array.isArray(currentBot.projectIds) ? currentBot.projectIds : []);
+  const projectsField = document.createElement('div');
+  projectsField.className = 'bot-field';
+  const projectsLabel = document.createElement('span');
+  projectsLabel.className = 'bot-field-label';
+  projectsLabel.textContent = '归属项目（支持多选，仅勾选项目会注入该 Bot 上下文）';
+  const projectsPicker = createStandSelect({
+    multiple: true,
+    searchable: true,
+    clearable: true,
+    fullWidth: true,
+    className: 'bot-profile-project-picker',
+    placeholder: '选择归属项目…',
+    emptyText: '加载项目列表中…',
+    searchPlaceholder: '搜索项目…',
+    clearLabel: '清空',
+    ariaLabel: '归属项目',
+    value: Array.from(selectedProjects),
+    onChange: (vals) => {
+      selectedProjects.clear();
+      for (const v of vals) selectedProjects.add(v);
+    },
+  });
+  projectsField.append(projectsLabel, projectsPicker.el);
+
+  const selectedPlugins = new Set(Array.isArray(currentBot.plugins) ? currentBot.plugins : []);
+  const pluginsField = document.createElement('div');
+  pluginsField.className = 'bot-field';
+  const pluginsLabel = document.createElement('span');
+  pluginsLabel.className = 'bot-field-label';
+  pluginsLabel.textContent = 'Bot 型插件（仅展示可用于 Bot 的专有插件）';
+  const pluginsPicker = createStandSelect({
+    multiple: true,
+    searchable: true,
+    clearable: true,
+    fullWidth: true,
+    className: 'bot-profile-plugin-picker',
+    placeholder: '选择 Bot 型插件…',
+    emptyText: '加载 Bot 型插件列表中…',
+    searchPlaceholder: '搜索 Bot 型插件…',
+    clearLabel: '清空',
+    ariaLabel: 'Bot 型插件',
+    value: Array.from(selectedPlugins),
+    onChange: (vals) => {
+      selectedPlugins.clear();
+      for (const v of vals) selectedPlugins.add(v);
+    },
+  });
+  pluginsField.append(pluginsLabel, pluginsPicker.el);
+
+  configSec.append(introField, modelField, projectsField, pluginsField);
+  modal.appendChild(configSec);
+
+  let loadedModels = [];
+  let loadedProjects = [];
+  let loadedPlugins = [];
+
+  const syncModelOptions = (models) => {
+    const opts = [{ value: '', label: '跟随全局默认' }];
+    const seen = new Set(['']);
+    for (const m of models) {
+      if (!m || !m.ref || seen.has(m.ref)) continue;
+      seen.add(m.ref);
+      opts.push({
+        value: m.ref,
+        label: m.label ? `${m.label} (${m.ref})` : m.ref,
+        desc: m.description || '',
+      });
+    }
+    if (selectedModelRef && !seen.has(selectedModelRef)) {
+      seen.add(selectedModelRef);
+      opts.push({ value: selectedModelRef, label: selectedModelRef });
+    }
+    modelPicker.setOptions(opts);
+    modelPicker.setValue(selectedModelRef);
+  };
+
+  const syncProjectOptions = (projects) => {
+    const listToRender = [];
+    const seen = new Set();
+    for (const p of projects) {
+      const pname = p && (p.name || p.id);
+      if (!pname || seen.has(pname)) continue;
+      seen.add(pname);
+      listToRender.push({ value: pname, label: pname, desc: p.workspace || '' });
+    }
+    for (const name of selectedProjects) {
+      if (!seen.has(name)) {
+        seen.add(name);
+        listToRender.push({ value: name, label: name, desc: '已绑定项目' });
+      }
+    }
+    projectsPicker.setOptions(listToRender);
+    projectsPicker.setValue(Array.from(selectedProjects));
+    if (!listToRender.length) {
+      projectsPicker.setDisabled(true);
+      const valEl = projectsPicker.trigger.querySelector('.stand-select-val');
+      if (valEl) valEl.textContent = '暂无已挂载项目（可在项目面板添加后再绑定）';
+    } else {
+      projectsPicker.setDisabled(false);
+    }
+  };
+
+  const syncPluginOptions = (plugins) => {
+    const listToRender = [];
+    const seen = new Set();
+    for (const p of plugins) {
+      const pname = p && p.name;
+      if (!pname || p.type !== 'bot' || seen.has(pname)) continue;
+      seen.add(pname);
+      listToRender.push({ value: pname, label: pname, desc: p.description || '' });
+    }
+    for (const pname of selectedPlugins) {
+      if (!seen.has(pname)) {
+        seen.add(pname);
+        listToRender.push({ value: pname, label: pname, desc: '已绑定插件' });
+      }
+    }
+    pluginsPicker.setOptions(listToRender);
+    pluginsPicker.setValue(Array.from(selectedPlugins));
+    if (!listToRender.length) {
+      pluginsPicker.setDisabled(true);
+      const valEl = pluginsPicker.trigger.querySelector('.stand-select-val');
+      if (valEl) valEl.textContent = '暂无可用 Bot 型插件';
+    } else {
+      pluginsPicker.setDisabled(false);
+    }
+  };
+
+  void fetchAvailableModels().then((models) => {
+    loadedModels = models;
+    syncModelOptions(loadedModels);
+  });
+  void fetchAvailableProjects().then((projects) => {
+    loadedProjects = projects;
+    syncProjectOptions(loadedProjects);
+  });
+  void fetchAvailablePlugins().then((plugins) => {
+    loadedPlugins = plugins;
+    syncPluginOptions(loadedPlugins);
+  });
+
   const soulSec = document.createElement('div');
   soulSec.className = 'bot-profile-section';
   const soulHead = document.createElement('div');
@@ -1154,6 +1347,19 @@ export function openBotProfileModal(bot) {
       if (data && data.bot) {
         currentBot = data.bot;
         nameInput.value = currentBot.name || '';
+        introInput.value = currentBot.intro || '';
+        selectedModelRef = currentBot.modelRef ? String(currentBot.modelRef).trim() : '';
+        selectedProjects.clear();
+        if (Array.isArray(currentBot.projectIds)) {
+          for (const pid of currentBot.projectIds) selectedProjects.add(pid);
+        }
+        selectedPlugins.clear();
+        if (Array.isArray(currentBot.plugins)) {
+          for (const pl of currentBot.plugins) selectedPlugins.add(pl);
+        }
+        syncModelOptions(loadedModels);
+        syncProjectOptions(loadedProjects);
+        syncPluginOptions(loadedPlugins);
         renderAvatar();
         resetAvatarBtn.hidden = !currentBot.avatarUrl;
       }
@@ -1212,12 +1418,28 @@ export function openBotProfileModal(bot) {
     saveBtn.disabled = true;
     if (mobileSaveBtn) mobileSaveBtn.disabled = true;
     try {
+      const nextIntro = introInput.value.trim();
+      const nextProjects = Array.from(selectedProjects);
+      const nextPlugins = Array.from(selectedPlugins);
+      const nextModelRef = selectedModelRef || null;
+      const updatedBot = await updateBot(currentBot.id, {
+        name: nextName,
+        intro: nextIntro,
+        projectIds: nextProjects,
+        plugins: nextPlugins,
+        modelRef: nextModelRef,
+      });
       const res = await saveBotProfile(currentBot.id, {
         name: nextName,
         soul: soulDoc.getValue(),
+        intro: nextIntro,
+        projectIds: nextProjects,
+        plugins: nextPlugins,
+        modelRef: nextModelRef,
       });
-      if (res && res.bot) {
-        currentBot = res.bot;
+      const finalBot = (res && res.bot) || updatedBot;
+      if (finalBot) {
+        currentBot = finalBot;
         syncUpdatedBotCache(currentBot);
       }
       close();
@@ -1289,6 +1511,9 @@ function compactBotMeta(b) {
     avatar: b.avatar || null,
     avatarUrl: b.avatarUrl || '',
     intro: b.intro || '',
+    plugins: Array.isArray(b.plugins) ? b.plugins : [],
+    projectIds: Array.isArray(b.projectIds) ? b.projectIds : [],
+    modelRef: b.modelRef || null,
     isDefault: Boolean(b.isDefault),
     sortOrder: Number.isFinite(b.sortOrder) ? b.sortOrder : 0,
     createdAt: b.createdAt || 0,
