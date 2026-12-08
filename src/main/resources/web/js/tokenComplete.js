@@ -21,7 +21,7 @@
 //   · 样式：沿用 `.mention-dropdown` 玻璃配方，不新增设计令牌。
 
 import { t, getLocale } from './i18n.js';
-import { isImeComposing } from './imeGuard.js';
+import { isComposingNow } from './imeGuard.js';
 import { pinyinScore, hasHan } from './pinyin.js';
 
 // ── provider 注册表 ──────────────────────────────────────────────────────
@@ -93,12 +93,13 @@ const HEX_COLOR_RE = /^[0-9a-f]{3}$|^[0-9a-f]{4}$|^[0-9a-f]{6}$|^[0-9a-f]{8}$/i;
  *   · spec.blockDigitStart ⇒ 触发符后紧跟数字不触发（任务号语义，留给它）；
  *   · spec.blockHexColor ⇒ 触发符后是 3/4/6/8 位十六进制不触发（色值语义）。
  *
- * @param {{value: string, selectionStart: number | null}} input
+ * @param {{value: string, selectionStart: number | null, selectionEnd?: number | null}} input
  * @param {ProviderSpec} spec
+ * @param {boolean} [composing]
  * @returns {{start: number, query: string} | null}
  */
-function parseToken(input, spec) {
-  const caret = input.selectionStart ?? input.value.length;
+function parseToken(input, spec, composing = false) {
+  const caret = (composing ? (input.selectionEnd ?? input.selectionStart) : input.selectionStart) ?? input.value.length;
   const before = input.value.slice(0, caret);
   const at = before.lastIndexOf(spec.trigger);
   if (at < 0) return null;
@@ -355,12 +356,13 @@ function renderDropdown(view, input, token, spec, source) {
 function updateTokenDropdown(view) {
   const input = view.dom.input;
   if (!input) return;
-  const spec = activeSpec(input);
+  const composing = isComposingNow(input);
+  const spec = activeSpec(input, composing);
   if (!spec) {
     closeTokenDropdown();
     return;
   }
-  const token = parseToken(input, spec);
+  const token = parseToken(input, spec, composing);
   if (!token) {
     closeTokenDropdown();
     return;
@@ -368,7 +370,7 @@ function updateTokenDropdown(view) {
   const seq = ++fetchSeq;
   Promise.resolve(spec.load()).then((source) => {
     if (seq !== fetchSeq) return; // 被更新的输入/关闭取代
-    const current = parseToken(input, spec); // await 期间文本可能已变
+    const current = parseToken(input, spec, isComposingNow(input)); // await 期间文本/组字状态可能已变
     if (!current) {
       closeTokenDropdown();
       return;
@@ -379,11 +381,12 @@ function updateTokenDropdown(view) {
 
 /**
  * 光标前最近的触发符所属 provider（无则 null）。
- * @param {{value: string, selectionStart: number | null}} input
+ * @param {{value: string, selectionStart: number | null, selectionEnd?: number | null}} input
+ * @param {boolean} [composing]
  * @returns {ProviderSpec | null}
  */
-function activeSpec(input) {
-  const caret = input.selectionStart ?? input.value.length;
+function activeSpec(input, composing = false) {
+  const caret = (composing ? (input.selectionEnd ?? input.selectionStart) : input.selectionStart) ?? input.value.length;
   const before = input.value.slice(0, caret);
   let best = -1;
   let spec = null;
@@ -438,10 +441,28 @@ function pickToken(index) {
   const item = items[index];
   if (!item || !ctx) return;
   const { input, spec } = ctx;
-  const token = parseToken(input, spec);
+  const composing = isComposingNow(input);
+  const token = parseToken(input, spec, composing);
   closeTokenDropdown();
   if (!token) {
     input.focus();
+    return;
+  }
+  if (composing) {
+    // 组字期鼠标拾取：先杀 IME 会话（blur→focus，此时 blur 监听的 closeTokenDropdown
+    // 为幂等 no-op），再在微任务后按预览区间置换（无论 blur 回退还是提交都整体替换）。
+    input.blur();
+    input.focus();
+    queueMicrotask(() => {
+      const range = {
+        start: token.start,
+        end: Math.min(token.start + 1 + token.query.length, input.value.length),
+      };
+      insertIntoComposer(input, spec.insertText(item) + ' ', range);
+      if (typeof spec.onPick === 'function') {
+        try { spec.onPick(item); } catch (_) { /* provider 附加动作失败不影响插入 */ }
+      }
+    });
     return;
   }
   const caret = input.selectionStart ?? input.value.length;
@@ -501,9 +522,8 @@ export function bindTokenComplete(view) {
   const input = view.dom.input;
   if (!input || input.__tokenCompleteBound) return;
   input.__tokenCompleteBound = true;
-  input.addEventListener('input', (e) => {
-    // 组字中不触发（对齐 ime-guard：判定单点 isImeComposing，绝不读原始标志）。
-    if (isImeComposing(e, input)) return;
+  input.addEventListener('input', () => {
+    // 组字期与 commit 的 input 一律驱动实时预览（键盘面仍由 imeGuard 前置短路）。
     updateTokenDropdown(view);
   });
   input.addEventListener('blur', () => { closeTokenDropdown(); });

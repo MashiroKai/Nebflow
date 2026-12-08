@@ -76,7 +76,7 @@ if (!wsLine) fail2('WHITESPACE_RE declaration not found in tokenComplete.js');
 const hexLine = tokenLines.find((l) => /^const HEX_COLOR_RE = .+;\s*$/.test(l));
 if (!hexLine) fail2('HEX_COLOR_RE declaration not found in tokenComplete.js');
 
-const parseTokenText = extractFn(tokenLines, /^function parseToken\(input, spec\) \{$/, 'parseToken');
+const parseTokenText = extractFn(tokenLines, /^function parseToken\(input, spec(?:, composing = false)?\) \{$/, 'parseToken');
 const isInsideCodeText = extractFn(tokenLines, /^function isInsideCode\(text\) \{$/, 'isInsideCode');
 
 let tokenFns;
@@ -100,7 +100,11 @@ const TODO_SPEC = {
 const PROJECT_SPEC = { trigger: '@' };
 /** @@ 只为形状合法（没有这些开关 = undefined，等同关闭）。 */
 
-const asInput = (value, caret) => ({ value, selectionStart: caret == null ? value.length : caret });
+const asInput = (value, caret, selectionEnd) => ({
+  value,
+  selectionStart: caret == null ? value.length : caret,
+  ...(selectionEnd != null ? { selectionEnd } : {}),
+});
 
 const TOKEN_CASES = [
   // ── `#` 正例（应当开 token）──
@@ -139,16 +143,26 @@ const isLiveToken = (tok) =>
   Number.isInteger(tok.start) && typeof tok.query === 'string';
 
 for (const c of TOKEN_CASES) {
-  const tok = parseToken(asInput(c.value, c.caret), c.spec);
+  const tok = parseToken(asInput(c.value, c.caret, c.selectionEnd), c.spec, !!c.composing);
   const got = isLiveToken(tok) ? 'token' : (tok === null ? 'null' : 'shape!');
   add(c.id, got === c.expect, `value=${JSON.stringify(c.value)} expect=${c.expect} got=${got}`);
 }
+
+// 组字期 caret 回归矩阵：composing=true 取 selectionEnd；composing=false 仍取 selectionStart。
+const composingTok = parseToken(asInput('@st', 1, 3), PROJECT_SPEC, true);
+add('@ ime composing caret uses selectionEnd',
+  isLiveToken(composingTok) && composingTok.start === 0 && composingTok.query === 'st',
+  `got=${JSON.stringify(composingTok)}`);
+const nonComposingTok = parseToken(asInput('@st', 1, 3), PROJECT_SPEC, false);
+add('@ non-composing caret stays selectionStart',
+  isLiveToken(nonComposingTok) && nonComposingTok.start === 0 && nonComposingTok.query === '',
+  `got=${JSON.stringify(nonComposingTok)}`);
 
 // 触发链静态断言：token 成立 ⇒ updateTokenDropdown ⇒ renderDropdown 打开弹层。
 const wiring = [
   ['bindTokenComplete 绑 input 监听', /export function bindTokenComplete\(view\) \{/.test(tokenSrc)],
   ['input 监听走 updateTokenDropdown', /addEventListener\('input',[\s\S]{0,220}updateTokenDropdown\(view\)/.test(tokenSrc)],
-  ['IME 组字中不触发（isImeComposing 守卫）', /isImeComposing\(e, input\)\) return;[\s\S]{0,120}updateTokenDropdown/.test(tokenSrc)],
+  ['IME 组字期 input 照常驱动预览（isComposingNow 单点）', /isComposingNow\(input\)/.test(tokenSrc) && !/isImeComposing\(e, input\)\) return;/.test(tokenSrc)],
   ['弹层打开类 on', /dd\.classList\.add\('on'\)/.test(tokenSrc)],
   ['Enter/Tab 确认插入', /\(e\.key === 'Enter' \|\| e\.key === 'Tab'\) && !e\.shiftKey && items\.length > 0/.test(tokenSrc)],
   ['Esc 关闭', /e\.key === 'Escape'[\s\S]{0,120}closeTokenDropdown\(\)/.test(tokenSrc)],

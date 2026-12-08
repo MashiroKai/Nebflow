@@ -89,6 +89,18 @@ export function isImeComposing(e, el) {
 }
 
 /**
+ * Element-level composition state query (no event object available, e.g.
+ * `selectionchange` or post-`await` re-parse). Single source of truth for
+ * `el.dataset.imeComposing === '1'`.
+ *
+ * @param {ImeTarget | null | undefined} el
+ * @returns {boolean}
+ */
+export function isComposingNow(el) {
+  return el?.dataset?.imeComposing === '1';
+}
+
+/**
  * Single-point commit gate for "bare Enter commits/fires the action"
  * surfaces (send message, submit search, commit inline rename/remark …).
  *

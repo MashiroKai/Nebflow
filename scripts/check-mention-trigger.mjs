@@ -49,7 +49,7 @@ if (!wsLine) fail2('WHITESPACE_RE declaration line not found in ' + SRC_PATH);
 
 // Anchor 2: the parseToken function block — from its exact signature line,
 // brace-depth scan to the line that closes depth 0.
-const startIdx = lines.findIndex((l) => /^function parseToken\(input, spec\) \{$/.test(l));
+const startIdx = lines.findIndex((l) => /^function parseToken\(input, spec(?:, composing = false)?\) \{$/.test(l));
 if (startIdx < 0) fail2('parseToken anchor line not found in ' + SRC_PATH);
 let depth = 0;
 let endIdx = -1;
