@@ -246,8 +246,8 @@ if (mod) {
       else labelsEn.push(view.label);
     }
   }
-  assert(quiet.length === 1 && quiet[0] === ASK_STATE.IDLE, 'S8', MODULE,
-    `静默态必须恰好一个且为 idle（实测 ${JSON.stringify(quiet)}）——其余状态都必须有可见文案`, 'IDLE');
+  assert(quiet.length === 2 && quiet.includes(ASK_STATE.IDLE) && quiet.includes(ASK_STATE.DONE), 'S8', MODULE,
+    `静默态必须恰好为 idle 与 done（实测 ${JSON.stringify(quiet)}）——其余状态都必须有可见文案`, 'IDLE');
   assert(new Set(labelsZh).size === labelsZh.length, 'S8', MODULE, '中文状态文案有重复（分不清状态）', 'zh');
   assert(new Set(labelsEn).size === labelsEn.length, 'S8', MODULE, '英文状态文案有重复', 'en');
   assert(ASK_STATE_PRIORITY.length === states.length

@@ -84,11 +84,11 @@ try{
 
  // ── ② 重连 → 自动核对 → 提示消失、真实结果、提问不重复发 ────────────────
  await page.clock.fastForward(40000);await isConnected();
- await test('②重连后自动核对：提示消失并显示真实结果',async()=>{
+ await test('②重连后自动核对：提示消失并静默零占位',async()=>{
    const t=await stateLine();
    assert.doesNotMatch(t,/是否已执行还不知道/);
    assert.doesNotMatch(t,/状态未知/);
-   assert.match(t,/已完成/);
+   assert.equal(await page.locator('.ask-dock .ask-state-line').isVisible(),false);
    assert.equal(events.filter(e=>e.type==='askQuestion').length,1);   // 承诺兑现：没重发
    assert.ok(events.filter(e=>e.type==='askOpen').length>=2);          // 走的是权威回放腿
  });

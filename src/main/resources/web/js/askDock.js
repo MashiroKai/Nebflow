@@ -101,7 +101,6 @@ import { askSidFor } from './askSid.js';
 // 页锚备注走既有 /api/pdf 域（复用路由，零新增），认证头走 flowHelpers 单点
 // （与全站 REST 调用同源）。
 import { authHeaders } from './flowHelpers.js';
-import { renderBotAvatarNode, getCachedBots } from './botMode.js';
 // 输入行为包批（2026-11-02 作者令「文字输入框的逻辑做成一个包，参考主 agent
 // 会话窗口的输入模式」）：键盘/IME 组字态/发送判定/中断状态机 = input/composer.js
 // 统一实现（主会话同源）——组字期 Enter 只确认候选不发送、组字结束后才发送、
@@ -631,8 +630,6 @@ function buildHandoffLine() {
   });
 }
 
-let botPickerOpen = false;
-
 function buildBotTargetBar() {
   return h('div', {
     class: 'ask-bot-target-bar',
@@ -644,93 +641,8 @@ function buildBotTargetBar() {
 function renderBotTargetBar() {
   const bar = dlg?.panel?.querySelector('[data-ask-bot-bar]');
   if (!(bar instanceof HTMLElement)) return;
-  const s = activeSession();
-  const botsPool = (s?.boundBots && s.boundBots.length) ? s.boundBots : getCachedBots();
-  if (!s || (!botsPool.length && !s.targetBotId)) {
-    bar.hidden = true;
-    bar.textContent = '';
-    return;
-  }
-  bar.hidden = false;
+  bar.hidden = true;
   bar.textContent = '';
-
-  const row = h('div', { class: 'ask-bot-bar-row' });
-  const targetBtn = h('button', {
-    type: 'button',
-    class: 'ask-bot-target-pill',
-    'data-ask-bot-picker-btn': true,
-  });
-  const matchedBot = s.targetBot || botsPool.find((b) => b.id === s.targetBotId || b.sessionId === s.targetBotId);
-  if (matchedBot) {
-    targetBtn.appendChild(renderBotAvatarNode(matchedBot, 18));
-    const lbl = document.createElement('span');
-    lbl.textContent = `${matchedBot.name}${s.projectName ? ` (${s.projectName})` : ''}`;
-    targetBtn.appendChild(lbl);
-  } else {
-    const lbl = document.createElement('span');
-    lbl.textContent = s.boundBots && s.boundBots.length > 1
-      ? `选择转交 Bot (${s.boundBots.length})`
-      : '选择转交 Bot';
-    targetBtn.appendChild(lbl);
-  }
-  targetBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    botPickerOpen = !botPickerOpen;
-    renderBotTargetBar();
-  });
-
-  const handoffBtn = h('button', {
-    type: 'button',
-    class: 'ask-bot-handoff-btn',
-    'data-ask-bot-handoff-btn': true,
-  }, ['转交']);
-  handoffBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const text = (el.input?.value || '').trim() || `请处理文档 ${s.fileName || ''} 的相关任务`;
-    if (!s.targetBotId && botsPool.length !== 1) {
-      botPickerOpen = true;
-      renderBotTargetBar();
-      return;
-    }
-    const chosenId = s.targetBotId || botsPool[0]?.id;
-    sendWs({
-      type: 'askHandoff',
-      sessionId: s.sid,
-      task: text,
-      targetBotId: chosenId || undefined,
-    });
-    if (el.input && el.input.value.trim()) {
-      el.input.value = '';
-    }
-  });
-
-  row.append(targetBtn, handoffBtn);
-  bar.appendChild(row);
-
-  if (botPickerOpen) {
-    const picker = h('div', { class: 'ask-bot-picker', 'data-ask-bot-picker': true });
-    const allBots = getCachedBots();
-    const listBots = botsPool.length ? botsPool : allBots;
-    listBots.forEach((b) => {
-      const item = h('button', {
-        type: 'button',
-        class: `ask-bot-picker-item${s.targetBotId === b.id ? ' active' : ''}`,
-      });
-      item.appendChild(renderBotAvatarNode(b, 22));
-      const nm = document.createElement('span');
-      nm.textContent = b.name || b.id;
-      item.appendChild(nm);
-      item.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        s.targetBotId = b.id;
-        s.targetBot = b;
-        botPickerOpen = false;
-        renderBotTargetBar();
-      });
-      picker.appendChild(item);
-    });
-    bar.appendChild(picker);
-  }
 }
 
 /**
@@ -1933,29 +1845,9 @@ function prefillAskFromSelection(preSel) {
  */
 function renderHandoff() {
   if (!el || !el.handoff) return;
-  const s = activeSession();
-  const hd = s && s.handoff;
-  if (!hd) {
-    // 缝行显隐补偿（chat-scroll-dup 批）：翻 hidden 前记列顶、落定后下一帧
-    // 量净位移——与 syncTurnStatus 同一处方。
-    const probe = el.handoff.hidden ? null : seamProbe();
-    el.handoff.hidden = true;
-    el.handoff.textContent = '';
-    seamSettle(probe);
-    return;
-  }
-  const tag = hd.ok ? tt('已转交主会话', 'Handed off') : tt('转交未送达', 'Handoff failed');
-  const body = hd.ok
-    ? (hd.summary || hd.task || '')
-    : (hd.error || tt('未知错误', 'unknown error'));
-  el.handoff.classList.toggle('failed', !hd.ok);
+  const probe = el.handoff.hidden ? null : seamProbe();
+  el.handoff.hidden = true;
   el.handoff.textContent = '';
-  el.handoff.appendChild(h('span', { class: 'ask-handoff-tag' }, [tag]));
-  el.handoff.appendChild(h('span', { class: 'ask-handoff-body' }, [body]));
-  // 缝行显隐补偿（chat-scroll-dup 批）：同 syncTurnStatus 处方（hidden 行
-  // 此前的内容写不触发布局，探针记在翻 hidden 前一拍即准）。
-  const probe = seamProbe();
-  el.handoff.hidden = false;
   seamSettle(probe);
 }
 

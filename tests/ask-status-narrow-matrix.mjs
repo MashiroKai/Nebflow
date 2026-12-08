@@ -234,7 +234,24 @@ async function restore() {
   await page.press('.ask-dock textarea', 'Enter');
   await page.waitForTimeout(900);
   wsSend({ type: 'done', sessionId: SID });
-  await page.waitForTimeout(3300); // 终态驻留 2600ms + 余量
+  await page.waitForTimeout(300);
+  const doneCheck = await page.evaluate(() => {
+    const chk = (sel) => {
+      const e = document.querySelector(sel);
+      if (!e) return { missing: true };
+      const r = e.getBoundingClientRect();
+      return { hidden: !!e.hidden, h: +r.height.toFixed(1) };
+    };
+    return {
+      state: chk('[data-ask-state-line]'),
+      botBar: chk('[data-ask-bot-bar]'),
+      handoff: chk('[data-ask-handoff]'),
+    };
+  });
+  if (!doneCheck.state.hidden || doneCheck.state.h !== 0 || !doneCheck.botBar.hidden || !doneCheck.handoff.hidden) {
+    throw new Error(`DONE/handoff quiet check failed: ${JSON.stringify(doneCheck)}`);
+  }
+  await page.waitForTimeout(3000); // 终态驻留 2600ms + 余量
   await page.fill('.ask-dock textarea', '');
   await page.waitForTimeout(400);
 }

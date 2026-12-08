@@ -286,7 +286,10 @@ async function scenarioNormal(page, label, steps) {
 
   wsSend({ type: 'done', sessionId: SID });
   await page.waitForTimeout(900);
-  await step(page, 'done-已完成（耗时）', steps, `${label}-06-done`);
+  const doneRow = await step(page, 'done-已完成（静默隐藏、零占位）', steps, `${label}-06-done`);
+  if (!doneRow.hidden || (doneRow.box && doneRow.box.h !== 0)) {
+    readings.errors.push(`${label} done-quiet: expected hidden=true and height=0, got hidden=${doneRow.hidden} h=${doneRow.box?.h}`);
+  }
 
   await page.waitForTimeout(2600);
   await step(page, 'idle-终态驻留到期回空闲', steps, `${label}-07-back-idle`);

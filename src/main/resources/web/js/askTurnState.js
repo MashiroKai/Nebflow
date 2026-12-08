@@ -141,7 +141,7 @@ export const DONE_DWELL_MS = 2600;
  */
 export const ASK_SILENCE_MS = 180000;
 
-/** 状态 → 呈现行（**唯一**一张；`quiet` 只准 IDLE 一态为 true）。 */
+/** 状态 → 呈现行（**唯一**一张；`quiet` 只准 IDLE / DONE 两态为 true）。 */
 const STATE_ROW = {
   [ASK_STATE.IDLE]: {
     category: 'idle', tone: 'neutral', quiet: true,
@@ -166,7 +166,7 @@ const STATE_ROW = {
     zh: '生成中', en: 'Generating',
   },
   [ASK_STATE.DONE]: {
-    category: 'done', tone: 'ok',
+    category: 'done', tone: 'ok', quiet: true,
     zh: '已完成', en: 'Done',
   },
   [ASK_STATE.ABORTED]: {
@@ -376,7 +376,6 @@ export function askStateView(state, ctx) {
     if (t && t.inflight) detail = isEn ? `queued ${secsText(elapsed)}s` : `已排队 ${secsText(elapsed)} 秒`;
   } else if (state === ASK_STATE.DONE || state === ASK_STATE.ABORTED) {
     if (elapsed) detail = isEn ? `took ${secsText(elapsed)}s` : `耗时 ${secsText(elapsed)} 秒`;
-    if (state === ASK_STATE.DONE && t && t.resultPreview && !hint) hint = t.resultPreview;
   }
   if (isEn && row.en && !((state === ASK_STATE.FAILED || state === ASK_STATE.TIMEOUT) && t && t.failure)) label = row.en;
   return {

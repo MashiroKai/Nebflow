@@ -242,16 +242,17 @@ try {
     ]);
 
     await openFileAndDock(page, fDone, waitEvent);
-    await test('完成后重开：展示已完成与结果摘要且常驻不消失', async () => {
-      const text = await page.locator('.ask-dock .ask-state-line').innerText();
-      assert.match(text, /已完成/);
-      assert.match(text, /Analysis finished cleanly/);
+    await test('完成后重开：DONE 态状态行静默隐藏且零占位，转交栏/已转交缝行恒隐', async () => {
+      const stateLine = page.locator('.ask-dock .ask-state-line');
+      assert.equal(await stateLine.isVisible(), false);
+      assert.equal(await stateLine.evaluate((el) => el.hidden && el.getBoundingClientRect().height === 0), true);
+      assert.equal(await page.locator('.ask-dock [data-ask-bot-bar]').isVisible(), false);
+      assert.equal(await page.locator('.ask-dock [data-ask-handoff]').isVisible(), false);
       await page.clock.fastForward(12000);
-      const afterText = await page.locator('.ask-dock .ask-state-line').innerText();
-      assert.match(afterText, /已完成/);
-      // Typing a draft clears sticky terminal to DRAFT
+      assert.equal(await stateLine.isVisible(), false);
+      // Typing a draft transitions from quiet DONE to DRAFT
       await page.fill('.ask-dock textarea', 'follow up');
-      const draftText = await page.locator('.ask-dock .ask-state-line').innerText();
+      const draftText = await stateLine.innerText();
       assert.match(draftText, /待发送/);
       await page.fill('.ask-dock textarea', '');
     });
@@ -347,7 +348,7 @@ try {
     });
     await test('断线期间显示连接中断', async () => {
       const text = await page.locator('.ask-dock .ask-state-line').innerText();
-      assert.match(text, /连接中断/);
+      assert.match(text, /连接断了|连接中断/);
     });
 
     await page.clock.fastForward(40000);
@@ -356,10 +357,11 @@ try {
       return m.default.connected === true;
     });
     await waitEvent((e) => e.type === 'askStatusGet' && events.filter((x) => x.type === 'askStatusGet').length > prevStatusGets);
-    await test('断线重连：自动拉取 askStatusGet 并对账为已完成，不重复提问', async () => {
+    await test('断线重连：自动拉取 askStatusGet 并对账为已完成（静默零占位），不重复提问', async () => {
       await page.waitForTimeout(100);
-      const text = await page.locator('.ask-dock .ask-state-line').innerText();
-      assert.match(text, /已完成/);
+      const stateLine = page.locator('.ask-dock .ask-state-line');
+      assert.equal(await stateLine.isVisible(), false);
+      assert.equal(await stateLine.evaluate((el) => el.hidden && el.getBoundingClientRect().height === 0), true);
       assert.equal(events.filter((e) => e.type === 'askQuestion').length, 1);
     });
 
