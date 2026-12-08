@@ -143,12 +143,12 @@ object AskUserAnswerBridge:
           // 失败出口（审计 + 桌面 toast + 渠道失败回执「问题已作废+原因」——任何
           // 出口不静默）。附件清单段随答案同走重入（同一把 formatAnswer 尺，设计
           // §3「答案语义不变」）。
-          attachmentInjection(attachments, requestId, ctx).flatMap { case (attachText, _, _) =>
+          attachmentInjection(attachments, requestId).flatMap { case (attachText, _, _) =>
             val fullText = if attachText.isEmpty then text else text + attachText
             AskAnswerLanding.land(requestId, items, fullText, ctx)
           }
         case true =>
-          attachmentInjection(attachments, requestId, ctx).flatMap { case (attachText, imageBlocks, uiLines) =>
+          attachmentInjection(attachments, requestId).flatMap { case (attachText, imageBlocks, uiLines) =>
             val injectText = if attachText.isEmpty then text else text + attachText
             val uiText = if uiLines.isEmpty then injectText else injectText + uiLines
             // blocks 在场 ⇒ LLM 消息取 blocks（Path 见 AgentProcessing drain）；UI 气泡
@@ -185,10 +185,9 @@ object AskUserAnswerBridge:
    *
    * @return (模型清单文本, 图片块, UI 气泡附加行)
    */
-  private def attachmentInjection(
+  private[agent] def attachmentInjection(
     attachments: List[Json],
-    requestId: String,
-    ctx: ToolContext
+    requestId: String
   ): IO[(String, List[ContentBlock.Image], String)] =
     if attachments.isEmpty then IO.pure(("", Nil, ""))
     else

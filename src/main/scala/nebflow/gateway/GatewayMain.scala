@@ -1117,7 +1117,8 @@ object GatewayMain extends IOApp:
                                                 ),
                                                 Some(pendingAskLedger),
                                                 Some(askTodoBridge),
-                                                Some(nebflow.agent.LatePermissionReply.deliver(sharedResources))
+                                                Some(nebflow.agent.LatePermissionReply.deliver(sharedResources)),
+                                                Some(nebflow.agent.LateAskUserReply.deliver(sharedResources))
                                               ),
                                               "interaction-hub"
                                             )
@@ -2995,6 +2996,12 @@ object GatewayMain extends IOApp:
                                                                       Some(wsRoutes.handleBridgeMessage(_, _, _, _, _))
                                                                     )
                                                                   case None => IO.unit
+                                                                val wireSessionEnsurer = wsRoutesHolder match
+                                                                  case Some(routes) =>
+                                                                    sharedResources.ensureSessionActorRef.set(
+                                                                      Some(routes.ensureSessionActor)
+                                                                    )
+                                                                  case None => IO.unit
                                                                 val wireRootResume = wsRoutesHolder match
                                                                   case Some(routes) =>
                                                                     routes
@@ -3002,7 +3009,7 @@ object GatewayMain extends IOApp:
                                                                       .start
                                                                       .void
                                                                   case None => IO.unit
-                                                                wireBridge *> wireRootResume *> (for
+                                                                wireBridge *> wireSessionEnsurer *> wireRootResume *> (for
                                                                   _ <- logger.info(
                                                                     s"gateway listening on ${cfg.host}:${cfg.port}"
                                                                   )

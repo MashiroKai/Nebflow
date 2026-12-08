@@ -31,7 +31,7 @@ import {
   renderToolPending, renderAskUser, renderPermissionPrompt, reclaimAskUserCards,
   bindCollapsibleToggle, closeAskUserCard,
 } from '../chat.js';
-import { isAskCertainlyClosed } from '../askPending.js';
+import { isAskCertainlyClosed, activatePendingHistoryCards } from '../askPending.js';
 import { cleanupCardIframes } from '../cardRegistry.js';
 import { clearHistoryIndicators } from '../main/historyIndicators.js';
 import { setCachedSessionHistory } from './sessionHistoryCache.js';
@@ -340,6 +340,7 @@ export function replayHistoryPageInitialLoad(msg, view) {
     // 对齐**的防御位，不是活路径（见过程件「构造性边界」一节）。
     renderAskUser(lastHistMsg.items, sid, lastHistMsg.agentName, lastHistMsg.requestId, { project: lastHistMsg.project, nodeName: lastHistMsg.nodeName, ownerName: lastHistMsg.ownerName }, lastHistMsg.attachments);
   }
+  activatePendingHistoryCards();
 
   // Re-create interactive AskPermission if the last history message is an unanswered askPermission.
   // Same logic as AskUser — if already answered, there would be subsequent tool messages.

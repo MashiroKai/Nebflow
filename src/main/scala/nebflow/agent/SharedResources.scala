@@ -133,6 +133,13 @@ case class SharedResources(
   pendingAskClearRef: Ref[IO, Option[String => IO[Option[String]]]] =
     Ref.unsafe[IO, Option[String => IO[Option[String]]]](None),
   /**
+   * 跨重启 AskUser 迟到答复投递用：按 sessionId 唤醒或查找既有持久化会话（Nebula root /
+   * 自定义 Bot / temp / ask 会话）的 AgentActor，绝不创建幽灵会话。GatewayMain 在
+   * WebSocketRoutes 构造后装配。带默认值 → 既有测试零改动。
+   */
+  ensureSessionActorRef: Ref[IO, Option[String => IO[Option[ActorRef[AgentCommand]]]]] =
+    Ref.unsafe[IO, Option[String => IO[Option[ActorRef[AgentCommand]]]]](None),
+  /**
    * 冻结调度（freeze-schedule，#337 黑名单语义）：全局冻结时间表（配置段=冻结
    * 时间/非工作时间，D5 一期全局粒度）。GatewayMain 启动时从 nebflow.json
    * workSchedule 节（JSON 键名保留，语义=冻结时段）fail-safe 加载覆写；

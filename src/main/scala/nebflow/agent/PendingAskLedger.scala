@@ -88,7 +88,10 @@ class PendingAskLedger(
     IO.blocking {
       synchronized {
         val current = readEntries()
-        writeEntries(current :+ entry)
+        val merged = current.find(_.requestId == entry.requestId) match
+          case Some(prev) => entry.copy(createdAt = prev.createdAt)
+          case None => entry
+        writeEntries(current.filterNot(_.requestId == entry.requestId) :+ merged)
       }
     }.handleErrorWith(e => logger.warn(s"PendingAskLedger.record failed requestId=${entry.requestId}: ${e.getMessage}"))
       .*>(openInDb(entry))
@@ -213,7 +216,8 @@ class PendingAskLedger(
           "sourceSession" -> e.sourceSession.asJson,
           "sourceAgent" -> e.sourceAgent.asJson,
           "firstQuestion" -> e.firstQuestion.asJson,
-          "createdAt" -> e.createdAt.asJson
+          "createdAt" -> e.createdAt.asJson,
+          "payload" -> e.payload
         )
       }.asJson
     )
@@ -243,18 +247,16 @@ class PendingAskLedger(
     requesterGone: String => IO[Option[String]] = _ => IO.pure(None)
   ): IO[Report] =
     for
-      // db 面先行（D-8 重水合）：permission 重装 + ask 过期关闭（终态行由库侧
-      // recoverPendingD8 追加——V6 孤儿 ask == 0）；广播/回执/销账/审计随行。
-      dbPlan <- recoverDbPendingD8(broadcast, appendReceipt, retireAskTodo, requesterGone)
       entries <- load().handleErrorWith(_ => IO.pure(Nil))
+      entriesById = entries.map(e => e.requestId -> e).toMap
+      // db 面先行（D-8 重水合）：permission 重装 + ask 按请求方死活分流（存活重挂 +
+      // 保留完整载荷于台账以支撑跨多次重启；终态/查无过期关闭）。
+      dbPlan <- recoverDbPendingD8(broadcast, appendReceipt, retireAskTodo, requesterGone, entriesById)
       now = System.currentTimeMillis()
-      // D-11 双读去重：已被 db 面处置的单（ask 已闭 / permission 已重装）不再走
-      // legacy 全量过期腿（同一 requestId 双播/双回执结构性消除）；未入 db 的
-      // 存量条目（接线前旧数据）维持 legacy 语义（全量过期关闭）。
+      // D-11 双读去重：已被 db 面处置的单（ask 已闭 / ask 已重挂 / permission 已重装）
+      // 不再走 legacy 腿；未入 db 的条目（如第二次重启时 db 行已在首次重启闭单）走
+      // legacy 腿：请求方死则过期关闭，请求方活则重装回 hub 并保留完整载荷。
       legacy = entries.filterNot(e => dbPlan.handledIds.contains(e.requestId))
-      // llm-silent-recovery 批（2026-12-02）：legacy 腿同闸——请求方存活/判据外
-      // （含判据 IO 失败，保守保留）的条目**不关不丢、留档**；只对确认终态/查无的
-      // 条目过期关闭。判定依据绝不是「重启过」或「年龄大」。
       verdicts <- legacy.traverse { e =>
         requesterGone(e.sourceSession).attempt.map {
           case Right(v) => e -> v
@@ -304,16 +306,42 @@ class PendingAskLedger(
             )
             .handleErrorWith(_ => IO.unit)
       }
-      // 清账只清已处置的；存活请求方条目留档（下一轮对账仍按同判据保守保留）。
-      _ <- IO.blocking(synchronized(writeEntries(legacyKeep.map(_._1))))
+      legacyRehung <- legacyKeep.traverse { case (e, _) =>
+        if e.kind == PendingRecord.KindPluginMount then IO.pure(0)
+        else
+          reinstallSink match
+            case Some(sink) =>
+              val ageH = "%.1f".format((now - e.createdAt) / 3600000.0)
+              audit
+                .info(
+                  s"event=ask-rehung requestId=${e.requestId} kind=${e.kind} " +
+                    s"rootSessionId=${e.rootSessionId} sourceSession=${e.sourceSession} " +
+                    s"sourceAgent=${e.sourceAgent} ageHours=$ageH reason=requester-alive source=ledger"
+                )
+                .handleErrorWith(_ => IO.unit) *>
+                (sink ! InteractionHubCommand.Request(rebuiltRequestFromEntry(e))).void
+                  .as(1)
+                  .handleErrorWith(err =>
+                    logger
+                      .warn(s"ledger pending ask rehang tell failed requestId=${e.requestId}: ${err.getMessage}")
+                      .as(0)
+                  )
+            case None => IO.pure(0)
+      }.map(_.sum)
+      // 清账只清已处置的；存活请求方条目（含 db 面首次重挂与 legacyKeep）留档以支撑多次重启。
+      retained = (dbPlan.rehungEntries ++ legacyKeep.map(_._1)).foldLeft(List.empty[Entry]) { (acc, e) =>
+        if acc.exists(_.requestId == e.requestId) then acc else acc :+ e
+      }
+      _ <- IO.blocking(synchronized(writeEntries(retained)))
+      totalRehung = dbPlan.rehung + legacyRehung
       _ <-
         if entries.nonEmpty || dbPlan.reinstalled > 0 || dbPlan.askExpired > 0 || dbPlan.cleared > 0 ||
-          dbPlan.rehung > 0 || legacyKeep.nonEmpty
+          totalRehung > 0 || legacyKeep.nonEmpty
         then
           logger.info(
             s"Pending-ask boot reconcile: expired-closed ${legacyClose.size} legacy ask(s) " +
               s"(ages ${legacyClose.map { case (e, _) => "%.1f".format((now - e.createdAt) / 3600000.0) }.mkString(", ")}h), " +
-              s"retained-alive-requester=${legacyKeep.size}; " +
+              s"retained-alive-requester=${retained.size} (rehung=$legacyRehung); " +
               s"db face (D-8): reinstalled=${dbPlan.reinstalled} permission card(s), " +
               s"cleared=${dbPlan.cleared} dead-requester card(s), ask-expired=${dbPlan.askExpired}, " +
               s"ask-rehung=${dbPlan.rehung}"
@@ -325,7 +353,7 @@ class PendingAskLedger(
       dbReinstalled = dbPlan.reinstalled,
       dbAskExpired = dbPlan.askExpired,
       dbCleared = dbPlan.cleared,
-      dbAskRehung = dbPlan.rehung
+      dbAskRehung = totalRehung
     )
 
   // ── D-8 db 重水合执行腿 ─────────────────────────────────────────────────
@@ -340,7 +368,8 @@ class PendingAskLedger(
     reinstalled: Int,
     askExpired: Int,
     cleared: Int,
-    rehung: Int = 0
+    rehung: Int = 0,
+    rehungEntries: List[Entry] = Nil
   )
 
   /**
@@ -358,7 +387,8 @@ class PendingAskLedger(
     broadcast: Json => IO[Unit],
     appendReceipt: (String, UiMessage) => IO[Unit],
     retireAskTodo: String => IO[Unit],
-    requesterGone: String => IO[Option[String]]
+    requesterGone: String => IO[Option[String]],
+    entriesById: Map[String, Entry]
   ): IO[DbBootPlan] =
     dbHandle match
       case None => IO.pure(DbBootPlan(Set.empty, 0, 0, 0))
@@ -375,9 +405,9 @@ class PendingAskLedger(
             // llm-silent-recovery 批（2026-12-02 · 作者设计令 + 00:27 报障）：ask 未闭单
             // **不再无条件过期关**——与 fix3618 的 permission 腿同一判据分流：
             // requesterGone=Some（提问方终态/查无）⇒ 过期关（原语义逐字节保留）；
-            // None（存活/判据外——根会话跨重启会被恢复）⇒ **重新挂起**（首问重建
-            // 最小可答卡回 hub，答则闭单；db 行留 open）。00:20 蓝屏事故里一张
-            // 三问答卡被本腿误关（ask-expired=1），本批即堵点。
+            // None（存活/判据外——根会话/自定义 Bot/temp 跨重启会被恢复）⇒ **重新挂起**
+            // （优先使用 pending-asks.json 的完整 payload 重建，不往历史追加系统消息以免
+            // 污染对话流或破坏 findLastRealMessage，并保留台账条目以支撑多次重启）。
             val askExpired = plan.expiredAsks.traverse { row =>
               val ageH = "%.1f".format((System.currentTimeMillis() - row.createdAt) / 3600000.0)
               requesterGone(row.sourceSession).flatMap {
@@ -412,46 +442,46 @@ class PendingAskLedger(
                           s"reason=expired-orphan detail=$detail source=db-pending"
                       )
                       .handleErrorWith(_ => IO.unit)
-                      .as(row.requestId -> true)
+                      .as((row.requestId, true, Option.empty[Entry]))
                 case None =>
                   // 请求方存活/判据外 ⇒ 重新挂起（mayReinstallAsOrdinaryCard 同闸；
                   // hub sink 缺席 = 单留库不丢，同 permission 腿语义）。
                   if !PendingAskLedger.mayReinstallAsOrdinaryCard(row) then
                     logger
                       .warn(s"mount approval recovery unavailable; retained without card requestId=${row.requestId}")
-                      .as(row.requestId -> false)
+                      .as((row.requestId, false, Option.empty[Entry]))
                   else
+                    val entryOpt = entriesById.get(row.requestId)
+                    val req = rebuiltRequest(row, entryOpt)
+                    val retainedEntry = entryOpt.getOrElse(
+                      Entry(
+                        requestId = row.requestId,
+                        kind = row.kind,
+                        rootSessionId = row.rootSessionId,
+                        sourceSession = row.sourceSession,
+                        sourceAgent = row.sourceAgent,
+                        firstQuestion = row.firstQuestion,
+                        createdAt = row.createdAt,
+                        payload = req.payload
+                      )
+                    )
                     reinstallSink match
                       case Some(sink) =>
-                        appendReceipt(
-                          row.rootSessionId,
-                          UiMessage.System(
-                            s"未答卡已重新挂起（引擎启动对账）：提问方会话存活（跨重启恢复面），不关闭；" +
-                              s"已按首问重建最小可答卡（payload 摘要不可再生，降级重建）— " +
-                              s"requestId=${row.requestId}，来源 ${row.sourceAgent}/${row.sourceSession}，挂起 ${ageH}h",
-                            None,
-                            Some(
-                              Json.obj("requestId" -> row.requestId.asJson, "expiredKind" -> "rehung-on-boot".asJson)
-                            )
+                        audit
+                          .info(
+                            s"event=ask-rehung requestId=${row.requestId} kind=${row.kind} " +
+                              s"rootSessionId=${row.rootSessionId} sourceSession=${row.sourceSession} " +
+                              s"sourceAgent=${row.sourceAgent} ageHours=$ageH reason=requester-alive source=db-pending"
                           )
-                        ).handleErrorWith(err =>
-                          logger.warn(s"ask-rehung receipt append failed requestId=${row.requestId}: ${err.getMessage}")
-                        ) *>
-                          audit
-                            .info(
-                              s"event=ask-rehung requestId=${row.requestId} kind=${row.kind} " +
-                                s"rootSessionId=${row.rootSessionId} sourceSession=${row.sourceSession} " +
-                                s"sourceAgent=${row.sourceAgent} ageHours=$ageH reason=requester-alive source=db-pending"
-                            )
-                            .handleErrorWith(_ => IO.unit) *>
-                          (sink ! InteractionHubCommand.Request(rebuiltRequest(row))).void
-                            .as(row.requestId -> false)
+                          .handleErrorWith(_ => IO.unit) *>
+                          (sink ! InteractionHubCommand.Request(req)).void
+                            .as((row.requestId, false, Some(retainedEntry)))
                             .handleErrorWith(err =>
                               logger
                                 .warn(
                                   s"db pending ask rehang tell failed requestId=${row.requestId}: ${err.getMessage}"
                                 )
-                                .as(row.requestId -> false)
+                                .as((row.requestId, false, Some(retainedEntry)))
                             )
                       case None =>
                         logger
@@ -459,7 +489,7 @@ class PendingAskLedger(
                             s"db pending ask rehang skipped (hub sink 未注册——InteractionHub 未装配): 单留库不丢 " +
                               s"requestId=${row.requestId}"
                           )
-                          .as(row.requestId -> false)
+                          .as((row.requestId, false, Some(retainedEntry)))
               }
             }
             // fix3618：重装腿按请求方死活分流——死（终态/查无）⇒ 清除；活 ⇒ 重装。
@@ -521,10 +551,10 @@ class PendingAskLedger(
                         .handleErrorWith(_ => IO.unit)
                         .as((0, 1))
                   case None =>
-                    // 请求方存活/判据外 ⇒ 现行重装语义逐字节保留。
+                    // 请求方存活/判据外 ⇒ 现行重装语义逐字节保留（优先使用完整 payload）。
                     reinstallSink match
                       case Some(sink) =>
-                        (sink ! InteractionHubCommand.Request(rebuiltRequest(row))).void
+                        (sink ! InteractionHubCommand.Request(rebuiltRequest(row, entriesById.get(row.requestId)))).void
                           .as((1, 0))
                           .handleErrorWith(err =>
                             logger
@@ -541,15 +571,17 @@ class PendingAskLedger(
             }
             (askExpired
               .flatMap { askRows =>
-                val (closedIds, outcomes) = askRows.unzip
+                val closedIds = askRows.map(_._1)
+                val outcomes = askRows.map(_._2)
+                val retainedAsks = askRows.flatMap(_._3)
                 val closedN = outcomes.count(identity)
                 val rehungN = outcomes.size - closedN
                 reinstall.map { rows =>
                   val (ri, cl) = rows.unzip
-                  (ri.sum, cl.sum, closedIds.toSet, closedN, rehungN)
+                  (ri.sum, cl.sum, closedIds.toSet, closedN, rehungN, retainedAsks)
                 }
               })
-              .flatMap { case (reinstalledN, clearedN, handledAskIds, closedN, rehungN) =>
+              .flatMap { case (reinstalledN, clearedN, handledAskIds, closedN, rehungN, retainedAsks) =>
                 logger
                   .info(
                     s"db pending recovery (D-8): reinstalled=$reinstalledN permission card(s), " +
@@ -562,7 +594,8 @@ class PendingAskLedger(
                       reinstalledN,
                       closedN,
                       clearedN,
-                      rehungN
+                      rehungN,
+                      retainedAsks
                     )
                   )
               }
@@ -579,18 +612,25 @@ class PendingAskLedger(
    * fail-closed 守卫天然不触发）。replyTo=None：提问方 actor 随旧进程亡故，
    * 答复经 hub 闭单 + db 决议行落档（permission 腿同款语义）。
    */
-  private def rebuiltRequest(row: PendingRecord): InteractionRequest =
+  private def hasFullPayload(payload: Json): Boolean =
+    payload != Json.obj() && payload.asObject.exists(_.nonEmpty)
+
+  private def fallbackPayload(firstQuestion: String): Json =
+    Json.obj(
+      "reinstalledFromRestart" -> Json.fromBoolean(true),
+      "items" -> Json.arr(Json.obj("question" -> Json.fromString(firstQuestion)))
+    )
+
+  private def rebuiltRequest(row: PendingRecord, fullEntry: Option[Entry] = None): InteractionRequest =
     val kind = row.kind match
       case PendingRecord.KindAskUser => InteractionKind.AskUser
       case PendingRecord.KindMcpPermission => InteractionKind.McpPermission
       case _ => InteractionKind.Permission
+    val payload = fullEntry.map(_.payload).filter(hasFullPayload).getOrElse(fallbackPayload(row.firstQuestion))
     InteractionRequest(
       requestId = row.requestId,
       kind = kind,
-      payload = Json.obj(
-        "reinstalledFromRestart" -> Json.fromBoolean(true),
-        "items" -> Json.arr(Json.obj("question" -> Json.fromString(row.firstQuestion)))
-      ),
+      payload = payload,
       reply = kind match
         case InteractionKind.AskUser => InteractionReply.AskUserReply(None)
         case InteractionKind.McpPermission =>
@@ -601,6 +641,27 @@ class PendingAskLedger(
       sourceSession = row.sourceSession
     )
   end rebuiltRequest
+
+  private def rebuiltRequestFromEntry(e: Entry): InteractionRequest =
+    val kind = e.kind match
+      case PendingRecord.KindAskUser => InteractionKind.AskUser
+      case PendingRecord.KindMcpPermission => InteractionKind.McpPermission
+      case _ => InteractionKind.Permission
+    val payload = if hasFullPayload(e.payload) then e.payload else fallbackPayload(e.firstQuestion)
+    InteractionRequest(
+      requestId = e.requestId,
+      kind = kind,
+      payload = payload,
+      reply = kind match
+        case InteractionKind.AskUser => InteractionReply.AskUserReply(None)
+        case InteractionKind.McpPermission =>
+          InteractionReply.McpPermissionReply(Deferred.unsafe[IO, nebflow.shared.McpPermissionAnswer])
+        case _ => InteractionReply.PermissionReply(Deferred.unsafe[IO, Boolean]),
+      rootSessionId = e.rootSessionId,
+      sourceAgent = e.sourceAgent,
+      sourceSession = e.sourceSession
+    )
+  end rebuiltRequestFromEntry
 
 end PendingAskLedger
 
@@ -653,7 +714,8 @@ object PendingAskLedger:
         agent = c.downField("sourceAgent").as[String].toOption.getOrElse("")
         question = c.downField("firstQuestion").as[String].toOption.getOrElse("")
         createdAt = c.downField("createdAt").as[Long].toOption.getOrElse(0L)
-      yield Entry(rid, kind, root, src, agent, question, createdAt)
+        payload = c.downField("payload").focus.getOrElse(Json.obj())
+      yield Entry(rid, kind, root, src, agent, question, createdAt, payload)
 
   end Entry
 

@@ -112,7 +112,7 @@ import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
 import { cancelSettleBottom } from './chat/settleBottom.js';
 import { installMsgTokenChip } from './chat/msgTokenChip.js'; // msgchip 批：带短名引用小牌交互/取数腿
 import { installDelegateRefCard } from './chat/delegateRefCard.js'; // delegate-ref-card 批：delegate 引用卡交互/取数腿
-import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, isAskCertainlyClosed } from './askPending.js';
+import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, activatePendingHistoryCards, isAskCertainlyClosed } from './askPending.js';
 import { isBotOrTempSessionId, isBotSessionFocused, incrementBotUnread, initBotUnread } from './botUnread.js';
 import { initScrollUnderGlass } from './scrollUnderGlass.js'; // uifix ⑤
 import { initComposerCapsules } from './composerCapsules.js'; // 输入条胶囊批（作者令 2026-12-06 09:22）
@@ -2277,6 +2277,7 @@ onMessage('pendingAsksSnapshot', (msg) => {
   // （移动端后台挂起 / WS 半开）DOM 里可能还挂着「可操作」的死卡，按权威集补锁
   // 成「已超时关闭，未执行」。幂等；无死卡时零 DOM 变化。
   closeStaleAskCards();
+  activatePendingHistoryCards();
 });
 
 // #250 ⑥: the hub dropped an answer (shape mismatch / unknown requestId / no
