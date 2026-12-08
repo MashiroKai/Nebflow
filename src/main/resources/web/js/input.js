@@ -263,6 +263,23 @@ export function send(resendId, targetView) {
     console.warn('[send] blocked: already sending');
     return;
   }
+  if (typeof v.sessionId === 'string' && v.sessionId.startsWith('pending-temp-')) {
+    v.isSending = true;
+    const pendingSid = v.sessionId;
+    import('./botMode.js')
+      .then(({ awaitPendingTempSession }) => awaitPendingTempSession(pendingSid))
+      .then((resolvedId) => {
+        v.isSending = false;
+        if (resolvedId && (v.sessionId === pendingSid || v.sessionId === resolvedId)) {
+          v.sessionId = resolvedId;
+          send(resendId, v);
+        }
+      })
+      .catch(() => {
+        v.isSending = false;
+      });
+    return;
+  }
   const input = v.dom.input;
   // @-mention popup: send() clears the input on every path below, which would
   // strand the popup over the next turn — close it up front.

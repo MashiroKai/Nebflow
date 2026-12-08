@@ -56,6 +56,7 @@ import { emit } from './events.js';
 import { cleanupCardIframes, resetCardAccumulator } from './cardRegistry.js';
 import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
 import { getCachedSessionHistory, getCachedSessionHistoryAsync, saveSessionScrollState, evictSessionHistoryCache, getLocalBotHistoryPage } from './chat/sessionHistoryCache.js';
+import { hideHistoryLoader } from './main/historyIndicators.js';
 import { pauseSessionPrefetch } from './chat/sessionPrefetch.js';
 import { t, getLocale, setLocale, getAvailableLocales } from './i18n.js';
 // neblink 设置页取数/绑定面（`fetchNeblinkStatus` / `neblinkSettingsHTML` /
@@ -2165,7 +2166,16 @@ export function resetChatForActiveSession() {
     pv.dom.chat.querySelectorAll('.history-loader, .history-end').forEach(el => el.remove());
     syncScrollPill(pv, true);
 
-    if (sid) {
+    const activeMeta = sid && Array.isArray(state.sessions)
+      ? state.sessions.find((s) => s && s.id === sid)
+      : null;
+    if (activeMeta && (activeMeta._pending || activeMeta._justCreated)) {
+      activeMeta._justCreated = false;
+      pv.pagination.pendingInitialLoad = false;
+      pv.pagination.pendingReconcile = false;
+      pv.pagination.hasMore = false;
+      hideHistoryLoader();
+    } else if (sid) {
       if (typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled) {
         const paginationAtStart = pv.pagination;
         void getLocalBotHistoryPage(sid, 'tail').then((bHit) => {
