@@ -65,6 +65,113 @@ export function placeStandPopover(menuEl, anchorEl, opts = {}) {
 }
 
 /**
+ * 校验触发器是否仍在可视视口与所有可滚/裁切祖先容器的可视区域内。
+ * @param {HTMLElement} triggerEl
+ * @returns {boolean}
+ */
+function isTriggerVisibleInAncestors(triggerEl) {
+  if (!triggerEl.isConnected) return false;
+  const r = triggerEl.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return false;
+  if (r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth) {
+    return false;
+  }
+  let cur = triggerEl.parentElement;
+  while (cur && cur !== document.documentElement) {
+    const st = getComputedStyle(cur);
+    const clipY = st.overflowY === 'auto' || st.overflowY === 'scroll' || st.overflowY === 'clip' || st.overflowY === 'hidden';
+    const clipX = st.overflowX === 'auto' || st.overflowX === 'scroll' || st.overflowX === 'clip' || st.overflowX === 'hidden';
+    if (clipY || clipX) {
+      const ar = cur.getBoundingClientRect();
+      if (clipY && (r.bottom <= ar.top || r.top >= ar.bottom)) return false;
+      if (clipX && (r.right <= ar.left || r.left >= ar.right)) return false;
+    }
+    cur = cur.parentElement;
+  }
+  return true;
+}
+
+/**
+ * 为浮层弹框绑定滚动跟随、视口缩放与宿主卸载自动清理（rAF 节流）。
+ * @param {HTMLElement} menuEl
+ * @param {HTMLElement} triggerEl
+ * @param {Parameters<typeof placeStandPopover>[2]} placeOpts
+ * @param {() => void} onClose
+ * @returns {() => void}
+ */
+export function trackPopoverPosition(menuEl, triggerEl, placeOpts, onClose) {
+  let rafId = 0;
+  let stopped = false;
+
+  const sync = () => {
+    rafId = 0;
+    if (stopped || !menuEl.isConnected || !triggerEl.isConnected) {
+      if (!stopped) onClose();
+      return;
+    }
+    if (!isTriggerVisibleInAncestors(triggerEl)) {
+      onClose();
+      return;
+    }
+    placeStandPopover(menuEl, triggerEl, placeOpts);
+  };
+
+  const schedule = () => {
+    if (stopped || rafId) return;
+    rafId = requestAnimationFrame(sync);
+  };
+
+  document.addEventListener('scroll', schedule, { capture: true, passive: true });
+  window.addEventListener('resize', schedule, { passive: true });
+  const vv = window.visualViewport;
+  if (vv) {
+    vv.addEventListener('resize', schedule, { passive: true });
+    vv.addEventListener('scroll', schedule, { passive: true });
+  }
+
+  /** @type {ResizeObserver|null} */
+  let ro = null;
+  if (typeof ResizeObserver === 'function') {
+    ro = new ResizeObserver(schedule);
+    ro.observe(triggerEl);
+    ro.observe(menuEl);
+  }
+
+  /** @type {MutationObserver|null} */
+  let mo = null;
+  if (typeof MutationObserver === 'function' && document.body) {
+    mo = new MutationObserver(() => {
+      if (!stopped && (!triggerEl.isConnected || !menuEl.isConnected)) {
+        onClose();
+      }
+    });
+    mo.observe(document.body, { childList: true, subtree: true });
+  }
+
+  return () => {
+    stopped = true;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    document.removeEventListener('scroll', schedule, { capture: true });
+    window.removeEventListener('resize', schedule);
+    if (vv) {
+      vv.removeEventListener('resize', schedule);
+      vv.removeEventListener('scroll', schedule);
+    }
+    if (ro) {
+      ro.disconnect();
+      ro = null;
+    }
+    if (mo) {
+      mo.disconnect();
+      mo = null;
+    }
+  };
+}
+
+/**
  * 构建菜单选项行（与主会话 .composer-model-item 同款）。
  * @param {{value: string, label: string, desc?: string, mark?: string, selected?: boolean, disabled?: boolean, extraClass?: string}} spec
  * @returns {HTMLButtonElement}
@@ -168,7 +275,8 @@ export function createStandSelect(config = {}) {
   let menuEl = null;
   /** @type {import('../focusTrap.js').Layer|null} */
   let menuLayer = null;
-  let suppressReopen = false;
+  /** @type {(() => void)|null} */
+  let stopTracking = null;
 
   function syncFace() {
     if (!options.length && config.emptyText) {
@@ -264,21 +372,18 @@ export function createStandSelect(config = {}) {
     }
   }
 
-  function onDocClickCapture(e) {
+  function onDocOutsideCapture(e) {
     if (!menuEl) return;
     const t = e.target;
     if (!(t instanceof Node)) return;
-    if (menuEl.contains(t)) return;
-    if (trigger.contains(t)) {
-      suppressReopen = true;
-      return;
-    }
+    if (menuEl.contains(t) || trigger.contains(t)) return;
     close();
   }
 
   function onDocKeyCapture(e) {
     if (!menuEl) return;
     if (e.key === 'Escape') {
+      e.preventDefault();
       e.stopPropagation();
       close();
       return;
@@ -296,9 +401,13 @@ export function createStandSelect(config = {}) {
     opts[next].focus();
   }
 
-  const onWinResize = () => close();
+  const onWinBlur = () => close();
 
   function close() {
+    if (stopTracking) {
+      stopTracking();
+      stopTracking = null;
+    }
     const l = menuLayer;
     menuLayer = null;
     if (l) l.release();
@@ -307,10 +416,10 @@ export function createStandSelect(config = {}) {
       menuEl = null;
     }
     trigger.setAttribute('aria-expanded', 'false');
-    document.removeEventListener('click', onDocClickCapture, true);
+    document.removeEventListener('pointerdown', onDocOutsideCapture, true);
+    document.removeEventListener('click', onDocOutsideCapture, true);
     document.removeEventListener('keydown', onDocKeyCapture, true);
-    window.removeEventListener('resize', onWinResize);
-    window.removeEventListener('blur', onWinResize);
+    window.removeEventListener('blur', onWinBlur);
   }
 
   function open() {
@@ -323,6 +432,7 @@ export function createStandSelect(config = {}) {
     if (multiple) menuEl.setAttribute('aria-multiselectable', 'true');
     if (config.ariaLabel) menuEl.setAttribute('aria-label', config.ariaLabel);
 
+    const placeOpts = { align: 'left', fitWidth: !!config.fullWidth, maxWidth: 360 };
     const listEl = document.createElement('div');
     listEl.className = 'stand-select-list';
 
@@ -337,7 +447,7 @@ export function createStandSelect(config = {}) {
         input.addEventListener('input', () => {
           searchQuery = input.value;
           renderList(listEl);
-          placeStandPopover(menuEl, trigger, { align: 'left', fitWidth: !!config.fullWidth, maxWidth: 360 });
+          placeStandPopover(menuEl, trigger, placeOpts);
         });
         head.appendChild(input);
       }
@@ -361,13 +471,14 @@ export function createStandSelect(config = {}) {
     renderList(listEl);
     menuEl.appendChild(listEl);
     document.body.appendChild(menuEl);
-    placeStandPopover(menuEl, trigger, { align: 'left', fitWidth: !!config.fullWidth, maxWidth: 360 });
+    placeStandPopover(menuEl, trigger, placeOpts);
     trigger.setAttribute('aria-expanded', 'true');
 
-    document.addEventListener('click', onDocClickCapture, true);
+    document.addEventListener('pointerdown', onDocOutsideCapture, true);
+    document.addEventListener('click', onDocOutsideCapture, true);
     document.addEventListener('keydown', onDocKeyCapture, true);
-    window.addEventListener('resize', onWinResize);
-    window.addEventListener('blur', onWinResize);
+    window.addEventListener('blur', onWinBlur);
+    stopTracking = trackPopoverPosition(menuEl, trigger, placeOpts, close);
 
     const initialFocus = menuEl.querySelector('.stand-select-search')
       || menuEl.querySelector('.stand-select-item[aria-selected="true"]')
@@ -375,16 +486,13 @@ export function createStandSelect(config = {}) {
     menuLayer = pushLayer(menuEl, {
       initial: initialFocus,
       contain: true,
+      onEscape: () => close(),
       name: 'stand-select-menu',
     });
   }
 
   trigger.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (suppressReopen) {
-      suppressReopen = false;
-      return;
-    }
     if (menuEl) close();
     else open();
   });

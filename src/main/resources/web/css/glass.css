@@ -705,6 +705,9 @@ html[data-theme="light"] {
 .tfl-fab-add,
 .stand-fab,
 .g2-fab,
+.ui-fab,
+.ui-btn-glass,
+.ui-pill-group,
 .bot-topbar-pill,
 .stand-fab-group.is-pill,
 .mobile-subpage-seg,
@@ -717,6 +720,8 @@ body:not(.mobile-layer) #main[data-session-kind="bot"] #sidebar-toggle {
   backdrop-filter: var(--nf-glass-input-filter);
   border: 1px solid var(--fab-glass-border, var(--glass-border));
 }
+.ui-pill-group,
+.ui-btn-glass,
 .bot-topbar-pill,
 .stand-fab-group.is-pill,
 .mobile-subpage-seg,

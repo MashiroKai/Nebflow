@@ -381,9 +381,10 @@ body.mobile-layer .mobile-page > .bot-fab-wrap {
 
 .bot-btn-primary {
   border: none;
-  background: var(--btn-ink-bg);
-  color: var(--btn-ink-ink);
-  box-shadow: var(--btn-shadow);
+  border-radius: var(--ds-radius-pill);
+  background: rgb(var(--sapphire));
+  color: #fff;
+  box-shadow: none;
 }
 
 .bot-btn-primary:disabled {
@@ -798,6 +799,7 @@ body.mobile-layer .mh-idhead .bot-header-avatar img {
   flex-direction: column;
   --fab-corner-bottom: 16px;
   --fab-corner-left: 16px;
+  --fab-corner-right: 16px;
 }
 
 .bot-profile-modal-frame > .bot-profile-modal {

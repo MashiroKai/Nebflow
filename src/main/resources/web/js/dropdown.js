@@ -30,7 +30,7 @@
 // syncSelectFace(select)（providersUi 填 context 即用）。
 
 import { pushLayer } from './focusTrap.js';
-import { createStandCaret, createStandMenuRow, placeStandPopover } from './components/standSelect.js';
+import { createStandCaret, createStandMenuRow, placeStandPopover, trackPopoverPosition } from './components/standSelect.js';
 
 const WRAP_CLASS = 'nf-select';
 const TRIGGER_CLASS = 'nf-select-trigger';
@@ -47,10 +47,15 @@ let menuEl = null;
 let menuLayer = null;
 let menuSelect = null;
 let menuTrigger = null;
-let suppressReopen = false;
+/** @type {(() => void)|null} */
+let stopTracking = null;
 
 /** 关掉打开中的选项单（幂等）。 */
 export function closeSelectMenu() {
+  if (stopTracking) {
+    stopTracking();
+    stopTracking = null;
+  }
   const l = menuLayer;
   menuLayer = null;
   if (l) l.release(); // 先出栈（回焦 trigger）再摘 DOM
@@ -63,23 +68,19 @@ export function closeSelectMenu() {
   return t;
 }
 
-function onDocClickCapture(e) {
+function onDocOutsideCapture(e) {
   if (!menuEl) return;
   const t = e.target;
   if (!(t instanceof Node)) return;
   if (menuEl.contains(t)) return; // 选项自身的 click 自己收
-  if (menuTrigger && menuTrigger.contains(t)) {
-    // 点在 trigger 上：本击交由 trigger 的 click 处理器收（toggle），
-    // 不然 capture 先关、bubble 又开，等于永远关不掉。
-    suppressReopen = true;
-    return;
-  }
+  if (menuTrigger && menuTrigger.contains(t)) return; // 交由 trigger click toggle
   closeSelectMenu();
 }
 
 function onDocKeyCapture(e) {
   if (!menuEl) return;
   if (e.key === 'Escape') {
+    e.preventDefault();
     e.stopPropagation(); // 菜单开着时这击 Esc 归菜单（contextMenu 同律）
     closeSelectMenu();
     return;
@@ -100,15 +101,15 @@ function onDocKeyCapture(e) {
 const onWinHide = () => closeSelectMenu();
 
 function bindDismiss() {
-  document.addEventListener('click', onDocClickCapture, true);
+  document.addEventListener('pointerdown', onDocOutsideCapture, true);
+  document.addEventListener('click', onDocOutsideCapture, true);
   document.addEventListener('keydown', onDocKeyCapture, true);
-  window.addEventListener('resize', onWinHide);
   window.addEventListener('blur', onWinHide);
 }
 function unbindDismiss() {
-  document.removeEventListener('click', onDocClickCapture, true);
+  document.removeEventListener('pointerdown', onDocOutsideCapture, true);
+  document.removeEventListener('click', onDocOutsideCapture, true);
   document.removeEventListener('keydown', onDocKeyCapture, true);
-  window.removeEventListener('resize', onWinHide);
   window.removeEventListener('blur', onWinHide);
 }
 
@@ -159,12 +160,15 @@ function openMenu(select, trigger) {
     }
   }
   document.body.appendChild(menuEl);
-  placeStandPopover(menuEl, trigger, { align: 'left', maxWidth: 360 });
+  const placeOpts = { align: 'left', maxWidth: 360 };
+  placeStandPopover(menuEl, trigger, placeOpts);
   trigger.setAttribute('aria-expanded', 'true');
   bindDismiss();
+  stopTracking = trackPopoverPosition(menuEl, trigger, placeOpts, closeSelectMenu);
   menuLayer = pushLayer(menuEl, {
     initial: menuEl.querySelector(`.${OPT_CLASS}.is-cur`) || menuEl.querySelector(`.${OPT_CLASS}`),
     contain: true,
+    onEscape: () => closeSelectMenu(),
     name: 'select-menu',
   });
 }
@@ -246,7 +250,6 @@ function enhance(select) {
   trigger.appendChild(createStandCaret());
   trigger.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (suppressReopen) { suppressReopen = false; return; } // 点外闭合路径已收
     if (select.disabled) return;
     if (menuEl && menuSelect === select) closeSelectMenu();
     else openMenu(select, trigger);
