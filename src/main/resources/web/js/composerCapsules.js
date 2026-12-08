@@ -181,7 +181,10 @@ export function statusSnapshot() {
   if (!state.connected) return { state: STATUS_OFFLINE, source: 'state.connected=false', count: 0 };
   if (sid && pendingAskCountForSession(sid) > 0) return { state: STATUS_WAITING, source: 'askPending:count>0', count: 0 };
   if (sid && state.errorRecovery && state.errorRecovery[sid]) return { state: STATUS_FROZEN_ERROR, source: 'state.errorRecovery', count: 0 };
-  if (sid && state.frozenSessions && state.frozenSessions.has(sid)) return { state: STATUS_FROZEN, source: 'state.frozenSessions', count: 0 };
+  const bar = sid ? document.getElementById('input-bar') : null;
+  if (sid && ((state.frozenSessions && state.frozenSessions.has(sid)) || (bar && bar.classList.contains('frozen') && !bar.classList.contains('frozen-error')))) {
+    return { state: STATUS_FROZEN, source: 'state.frozenSessions', count: 0 };
+  }
   if (sid && state.compactingSessionIds.has(sid)) return { state: STATUS_COMPACTING, source: 'state.compactingSessionIds', count: 0 };
   if (sid && state.busySessionIds.has(sid)) return { state: STATUS_WORKING, source: 'state.busySessionIds', count: 0 };
   const bg = sid ? bgAgentRunningCount(sid) : 0;
@@ -199,8 +202,8 @@ export function statusSnapshot() {
 function statusWord(s, count) {
   if (s === STATUS_OFFLINE) return t('composer.status.offline');
   if (s === STATUS_WAITING) return t('composer.status.waiting');
-  if (s === STATUS_FROZEN_ERROR) return t('chat.micOrb.frozenError');
-  if (s === STATUS_FROZEN) return t('chat.micOrb.frozen');
+  if (s === STATUS_FROZEN_ERROR) return t('composer.status.error');
+  if (s === STATUS_FROZEN) return t('composer.status.frozen');
   if (s === STATUS_COMPACTING) return t('composer.status.compacting');
   if (s === STATUS_WORKING) return t('composer.status.working');
   if (s === STATUS_BGAGENTS) return t('composer.status.bgAgents', { n: count || 0 });

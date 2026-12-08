@@ -213,21 +213,67 @@
    (main.js:423); F-1 (2026-09-10) additionally made class and disabled
    attributes always clear together (main.js:332-340) — the .frozen bar's own
    exits are 「跳过本次」 and the schedule window ending. */
-#input-bar.frozen,
-.fa-input-bar.frozen {
-  border-color: rgb(var(--sapphire) / 0.35);
-  background: rgb(var(--sapphire) / 0.07);
+/* ── Center-of-chat recovery / unfreeze pill (2026-12-08) ─────────────────
+   Input bar stays clean & restrained in both frozen and error states (state is
+   communicated solely by the micOrb color + status capsule below it). Actions
+   sit centered in the chat viewport as a light frosted-glass pill. */
+.chat-recovery-overlay {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  transform: translate(-50%, -50%);
+  z-index: 28;
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+  max-width: calc(100% - 32px);
 }
-/* Ice-blue placeholder — plain sapphire glyphs, no halo (极简批：text-shadow 退役). */
-#input-bar.frozen #input::placeholder,
-.fa-input-bar.frozen .fa-input::placeholder {
-  color: rgb(var(--sapphire) / 0.9);
+.chat-recovery-overlay[hidden] {
+  display: none;
 }
-/* Skip-current-freeze button (08-25 ruling: "跳过本次" voids the current
-   freeze window; 22:28 amendment — minimal text button, lowest visual weight).
-   Shown ONLY while the input bar is schedule-frozen (.frozen, never the amber
-   error family). Restraint: a small sapphire text chip, no glass panel — the
-   whole bar is otherwise inert, so the one interactive control stays quiet. */
+.chat-recovery-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border-radius: var(--ds-radius-pill, 999px);
+}
+.chat-recovery-btn {
+  min-height: 32px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: var(--ds-radius-pill, 999px);
+}
+body.mobile-layer .chat-recovery-btn {
+  min-height: 36px;
+  padding: 0 16px;
+}
+.chat-recovery-btn svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.chat-recovery-abandon {
+  background: transparent;
+  border: none;
+  color: var(--color-text-muted);
+}
+@media (hover: hover) {
+  .chat-recovery-abandon:hover:not(:disabled) {
+    background: var(--ds-control-bg-hover, rgba(128, 128, 128, 0.14));
+    color: var(--color-text);
+  }
+}
+.chat-recovery-abandon:active:not(:disabled) {
+  background: var(--ds-control-bg-hover, rgba(128, 128, 128, 0.2));
+}
+.chat-recovery-retry:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
 .skip-freeze-btn {
   display: none;
   align-items: center;
@@ -263,15 +309,7 @@
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
-#input-bar.frozen:not(.frozen-error) #skip-freeze-btn,
-.fa-input-bar.frozen:not(.frozen-error) #skip-freeze-btn {
-  display: inline-flex;
-}
-/* Frozen bar is fully inert (08-25 22:28): the textarea + mic/attach/send/stop
-   are disabled and dimmed, keeping the sapphire ice material readable. */
-#input-bar.frozen #input[disabled] {
-  color: rgb(var(--sapphire) / 0.6);
-}
+/* Frozen bar keeps mic/attach/stop dimmed when disabled, while send + orb stay crisp. */
 #input-bar.frozen #voice-btn[disabled],
 #input-bar.frozen #attach-btn[disabled],
 #input-bar.frozen #stop-btn[disabled] {
@@ -283,26 +321,8 @@
   cursor: default;
   pointer-events: none;
 }
-/* Frozen ≠ disabled visually: the send icon stays full-contrast (send = wake,
-   08-24 ruling, deliberate design). This guard keeps the green-family disabled
-   svg dim introduced 2026-09-03 (#send-btn:disabled svg opacity 0.45) from
-   leaking into the frozen bar. */
 #input-bar.frozen #send-btn[disabled] svg {
   opacity: 1;
-}
-/* Error-recovery input bar (frozen-error-recovery plan §4.3 dim 1) — amber
-   family. 极简批（2026-10-29）：与 .frozen 同一收敛——状态表达 = 1px 琥珀描边 +
-   淡琥珀底，3px ring / 18px glow / placeholder 光晕 / 顶缘冰线提亮全部退役；
-   材质阴影保持常态玻璃卡三件套，唯一差异 = 色相。Applied alongside the error
-   strip; the strip is the added differentiation (icon + reason + actions). */
-#input-bar.frozen-error,
-.fa-input-bar.frozen-error {
-  border-color: rgb(var(--amber) / 0.38);
-  background: rgb(var(--amber) / 0.07);
-}
-#input-bar.frozen-error #input::placeholder,
-.fa-input-bar.frozen-error .fa-input::placeholder {
-  color: rgb(var(--amber) / 0.95);
 }
 /* ── Attachment strip: in-flow row above the textarea（uifix 批 2026-10-22）──
    作者令：「设计一批附件的ui优化。让附件放在对话框上面，不要遮挡文字。」
@@ -1145,9 +1165,9 @@
 .mic-orb-wrap.s-bg, .composer-status.s-bg
                           { --orb-filter:hue-rotate(8deg) saturate(0.80) brightness(0.94); --orb-glow:rgba(144,153,203,.28); --orb-dot:#9099CB; }
 .mic-orb-wrap.s-frozen, .composer-status.s-frozen
-                          { --orb-filter:saturate(0.40) brightness(0.75); --orb-glow:rgba(126,136,162,.16); --orb-dot:#7E88A2; }
+                          { --orb-bg:radial-gradient(120% 120% at 32% 28%, #D8EEFA 0%, #6FA8CC 50%, #244568 100%); --orb-inset:rgba(14,32,56,0.30); --orb-filter:none; --orb-glow:rgba(111,168,204,.24); --orb-dot:#6FA8CC; }
 .mic-orb-wrap.s-frozenerr, .composer-status.s-frozenerr
-                          { --orb-bg:radial-gradient(120% 120% at 32% 28%, #F0D9C0 0%, #C99A6E 48%, #5E4130 100%); --orb-inset:rgba(58,38,22,0.32); --orb-filter:none; --orb-glow:rgba(214,150,110,.30); --orb-dot:#B08468; }
+                          { --orb-bg:radial-gradient(120% 120% at 32% 28%, #FFB499 0%, #E05A47 48%, #7E241E 100%); --orb-inset:rgba(64,18,16,0.32); --orb-filter:none; --orb-glow:rgba(224,90,71,.34); --orb-dot:#E05A47; }
 /* ui-status-redesign（盘点 #54，B 组）：麦克风错误 orb = 大图案载体（渐变材质
    保留）；散落取值收敛——--orb-dot / --orb-glow 归 --status-error-icon token
    （暗档随 token 提亮）。WebGL 主路径走 orbPresets 'magma'+hue（无散落字面量）。 */
@@ -1203,9 +1223,9 @@
   .mic-orb-wrap.s-bg, .composer-status.s-bg
                             { --orb-glow:rgba(96,106,168,.14); --orb-dot:#606AA8; }
   .mic-orb-wrap.s-frozen, .composer-status.s-frozen
-                            { --orb-glow:rgba(110,122,143,.12); --orb-dot:#6E7A8F; }
+                            { --orb-bg:radial-gradient(120% 120% at 32% 28%, #CBE7F7 0%, #5A96BD 50%, #1F3E5E 100%); --orb-inset:rgba(14,32,56,0.24); --orb-glow:rgba(90,150,189,.20); --orb-dot:#5A96BD; }
   .mic-orb-wrap.s-frozenerr, .composer-status.s-frozenerr
-                            { --orb-inset:rgba(66,44,26,0.26); --orb-glow:rgba(190,130,95,.22); --orb-dot:#A8765A; }
+                            { --orb-bg:radial-gradient(120% 120% at 32% 28%, #FFC2AD 0%, #D94E3B 50%, #7A2018 100%); --orb-inset:rgba(68,18,14,0.28); --orb-glow:rgba(217,78,59,.26); --orb-dot:#D94E3B; }
   .mic-orb-wrap.s-micerr, .composer-status.s-micerr
                             { --orb-bg:radial-gradient(120% 120% at 32% 28%, #F6CCC6 0%, #CE4448 52%, #762226 100%); --orb-inset:rgba(72,18,22,0.28); --orb-glow:rgba(201,54,58,.30); --orb-dot:#C9363A; }
   .mic-orb-wrap.s-offline, .composer-status.s-offline
@@ -1792,25 +1812,6 @@ html.no-backdrop #mention-dropdown {
   }
   /* Frozen ice material — dark values (极简批 2026-10-29：ring/glow/光晕同灯档
      退役，材质回落暗档常态三件套，状态差异只剩描边+底色）。 */
-  #input-bar.frozen,
-  .fa-input-bar.frozen {
-    border-color: rgb(var(--sapphire) / 0.42);
-    background: rgb(var(--sapphire) / 0.12);
-  }
-  #input-bar.frozen #input::placeholder,
-  .fa-input-bar.frozen .fa-input::placeholder {
-    color: rgb(var(--sapphire-glow) / 0.9);
-  }
-  /* Error-recovery amber material — dark values (极简批：同 frozen 收敛)。 */
-  #input-bar.frozen-error,
-  .fa-input-bar.frozen-error {
-    border-color: rgb(var(--amber) / 0.44);
-    background: rgb(var(--amber) / 0.12);
-  }
-  #input-bar.frozen-error #input::placeholder,
-  .fa-input-bar.frozen-error .fa-input::placeholder {
-    color: rgb(var(--amber-glow) / 0.95);
-  }
   #input {
     color: #e0e2e5;
   }

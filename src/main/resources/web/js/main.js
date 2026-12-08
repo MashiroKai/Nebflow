@@ -203,7 +203,7 @@ import { initChatView, chatViews, findViewBySessionId, activeView, setActiveView
 // 回合活动流条（turnActivity.js，对话层活性批 2026-10-22）已整链退役 ——
 // 2026-10-23 作者令逐字「这个活动面板我不是让删掉吗，就是对话框上面这个」。
 // 防复活钉：tests/turn-activity-stream.spec.mjs。
-import { isErrorReason, normalizeReason, applyErrorFrozen, clearErrorFrozen, renderEscalationCard } from './errorRecovery.js';
+import { isErrorReason, normalizeReason, applyErrorFrozen, clearErrorFrozen, renderEscalationCard, syncCenterRecoveryOverlay } from './errorRecovery.js';
 import { handleFlowAgentHistory, openStepPopup as openFlowStepPopup } from './flowAgentPopup.js';
 import { handleBgAgentHistory, openStepPopup as openBgAgentPopup, cleanupBgAgentView } from './bgAgentPopup.js';
 import { openBgTaskOutput } from './bgTaskOutputPopup.js';
@@ -1079,13 +1079,8 @@ onMessage('frozen', (msg) => {
         const host = v.dom.inputBar.querySelector('#input-wrap');
         const strip = host && host.querySelector('.error-recovery-strip');
         if (strip) strip.remove();
+        syncCenterRecoveryOverlay();
       }
-    }
-    if (v.dom && v.dom.input && !isError) {
-      const clock = formatResumeClock(msg.resumeAt || null);
-      v.dom.input.placeholder = clock
-        ? t('chat.frozenPlaceholder', { time: clock })
-        : t('chat.frozenPlaceholderNoTime');
     }
   }
 });
@@ -1109,6 +1104,7 @@ onMessage('resumed', (msg) => {
     // Restore the mode-appropriate placeholder (default / skill / ask / plan)
     import('./input.js').then(({ applyInputModes }) => applyInputModes());
   }
+  syncCenterRecoveryOverlay();
 });
 
 // Window boundary crossings (window start/end) without any event: tick.
@@ -3201,11 +3197,10 @@ function syncFrozenBarForSession(sessionId) {
     bar.classList.add('frozen');
     bar.dataset.frozen = 'true';
     setFrozenBarState(pv, true);
-    if (pv.dom.input) {
-      pv.dom.input.placeholder = t('chat.frozenPlaceholderNoTime');
-    }
+    syncCenterRecoveryOverlay();
     return;
   }
+  syncCenterRecoveryOverlay();
   if (pv.dom.input) {
     pv.dom.input.placeholder = '';
     import('./input.js').then(({ applyInputModes }) => {
