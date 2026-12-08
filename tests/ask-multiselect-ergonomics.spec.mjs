@@ -196,15 +196,17 @@ try {
     await page.waitForFunction(() => { const b = document.querySelector('.selection-ask-btn'); return !!b && !b.hidden; });
     const btnM = await page.evaluate(() => {
       const b = document.querySelector('.selection-ask-btn').getBoundingClientRect();
-      const bub = document.querySelector('#chat .row[data-msg-id="u-8"] .bubble').getBoundingClientRect();
+      const chat = document.getElementById('chat').getBoundingClientRect();
       return {
         askPos: document.querySelector('.selection-ask-btn').dataset.askPos,
         askSide: document.querySelector('.selection-ask-btn').dataset.askSide,
+        btnLeft: Math.round(b.left),
         btnRight: Math.round(b.right),
-        bubLeft: Math.round(bub.left),
+        chatLeft: Math.round(chat.left),
+        chatRight: Math.round(chat.right),
       };
     });
-    ok('D1-closed 按钮位于用户气泡内侧(左侧)', btnM.askPos === 'inner' && btnM.askSide === 'right' && btnM.btnRight <= btnM.bubLeft, JSON.stringify(btnM));
+    ok('D1-closed 按钮靠近用户选区悬浮且在会话列内', /^overlay-/.test(String(btnM.askPos || '')) && btnM.askSide === 'right' && btnM.btnLeft >= btnM.chatLeft && btnM.btnRight <= btnM.chatRight, JSON.stringify(btnM));
 
     await page.locator('.selection-ask-btn').click();
     await page.waitForFunction(() => { const p = document.querySelector('.ask-dock.selection-dock'); return !!p && !p.classList.contains('closed'); });
@@ -263,17 +265,19 @@ try {
     await sleep(150);
     await page.evaluate(([a, b, fn]) => new Function(`return (${fn})`)()(a, b), [aiId, aiId, SELECT_SPAN.toString()]);
     await page.waitForFunction(() => { const b = document.querySelector('.selection-ask-btn'); return !!b && !b.hidden; });
-    const aiBtnM = await page.evaluate((id) => {
+    const aiBtnM = await page.evaluate(() => {
       const b = document.querySelector('.selection-ask-btn').getBoundingClientRect();
-      const bub = document.querySelector(`#chat .row[data-msg-id="${id}"] .bubble`).getBoundingClientRect();
+      const chat = document.getElementById('chat').getBoundingClientRect();
       return {
         askPos: document.querySelector('.selection-ask-btn').dataset.askPos,
         askSide: document.querySelector('.selection-ask-btn').dataset.askSide,
         btnLeft: Math.round(b.left),
-        bubRight: Math.round(bub.right),
+        btnRight: Math.round(b.right),
+        chatLeft: Math.round(chat.left),
+        chatRight: Math.round(chat.right),
       };
-    }, aiId);
-    ok('D5-closed 按钮位于AI气泡内侧(右侧)', aiBtnM.askPos === 'inner' && aiBtnM.askSide === 'left' && aiBtnM.btnLeft >= aiBtnM.bubRight, JSON.stringify(aiBtnM));
+    });
+    ok('D5-closed 按钮靠近AI选区悬浮且在会话列内', /^overlay-/.test(String(aiBtnM.askPos || '')) && aiBtnM.askSide === 'left' && aiBtnM.btnLeft >= aiBtnM.chatLeft && aiBtnM.btnRight <= aiBtnM.chatRight, JSON.stringify(aiBtnM));
 
     ok('D4-closed 零 pageerror', errors.length === 0, errors.join('; '));
     await ctx.close();
@@ -296,17 +300,17 @@ try {
     await page.waitForFunction(() => { const b = document.querySelector('.selection-ask-btn'); return !!b && !b.hidden; });
     const btnOpen = await page.evaluate(() => {
       const b = document.querySelector('.selection-ask-btn').getBoundingClientRect();
-      const bub = document.querySelector('#chat .row[data-msg-id="u-8"] .bubble').getBoundingClientRect();
       const chat = document.getElementById('chat').getBoundingClientRect();
       return {
         askPos: document.querySelector('.selection-ask-btn').dataset.askPos,
+        btnLeft: Math.round(b.left),
         btnRight: Math.round(b.right),
-        bubLeft: Math.round(bub.left),
+        chatLeft: Math.round(chat.left),
         chatRight: Math.round(chat.right),
       };
     });
-    ok('C1-open 画布打开时按钮仍在气泡内侧且不探入画布缝',
-      btnOpen.askPos === 'inner' && btnOpen.btnRight <= btnOpen.bubLeft && btnOpen.btnRight <= btnOpen.chatRight,
+    ok('C1-open 画布打开时按钮靠近选区悬浮且不探入画布缝',
+      /^overlay-/.test(String(btnOpen.askPos || '')) && btnOpen.btnLeft >= btnOpen.chatLeft - 1 && btnOpen.btnRight <= btnOpen.chatRight,
       JSON.stringify(btnOpen));
 
     await page.locator('.selection-ask-btn').click();
@@ -345,14 +349,14 @@ try {
     await page.waitForFunction(() => { const b = document.querySelector('.selection-ask-btn'); return !!b && !b.hidden; });
     const mobBtn = await page.evaluate(() => {
       const b = document.querySelector('.selection-ask-btn').getBoundingClientRect();
-      const bub = document.querySelector('#chat .row[data-msg-id="u-8"] .bubble').getBoundingClientRect();
       return {
         askPos: document.querySelector('.selection-ask-btn').dataset.askPos,
+        btnLeft: Math.round(b.left),
         btnRight: Math.round(b.right),
-        bubLeft: Math.round(bub.left),
+        vw: window.innerWidth,
       };
     });
-    ok('M1 手机端按钮位于用户气泡内侧', mobBtn.askPos === 'inner' && mobBtn.btnRight <= mobBtn.bubLeft, JSON.stringify(mobBtn));
+    ok('M1 手机端按钮靠近选区悬浮且在视口安全区内', /^overlay-/.test(String(mobBtn.askPos || '')) && mobBtn.btnLeft >= 0 && mobBtn.btnRight <= mobBtn.vw, JSON.stringify(mobBtn));
 
     await page.locator('.selection-ask-btn').click();
     await page.waitForFunction(() => { const p = document.querySelector('.ask-dock.selection-dock'); return !!p && !p.classList.contains('closed'); });

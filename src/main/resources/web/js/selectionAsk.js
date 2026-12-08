@@ -39,7 +39,7 @@ import { linkifyAskAnswer } from './askTermLinks.js';
 // 入口钮单点（ask-entry-unify 批 2026-11-26）：气泡的 DOM 结构/class 家族/字形/落位
 // 一律走 js/askFab.js（canvas 档同一构造点）。本文件不再手抄 svg path、不再自持
 // 药丸几何（作者令逐字「这个 ask 气泡，我要跟 canvas 的 ask 按钮一样」）。
-import { createAskFab, placeAskAnchor } from './askFab.js';
+import { createAskFab } from './askFab.js';
 // 解释弹窗 = canvas 词条弹窗本体（自定义内容形态；见 termTip.js showTermTipCustom）。
 import { showTermTipCustom, hideTermTip } from './termTip.js';
 // 标注持久化（作者令 2026-12-05 12:15「…绿色下划线……我希望它持久，让我问完之后可以
@@ -787,72 +787,59 @@ function bubbleSideOf(bubble) {
   return (br.left + br.width / 2) >= (cr.left + cr.width / 2) ? 'right' : 'left';
 }
 
-/** 按钮落位 = **气泡归属侧旁边**（右气泡 ⇒ 按钮在气泡右；左气泡 ⇒ 在气泡左）。
- *
- *  G6（设计正本 §5，作者 2026-11-21 17:24「图标的位置我也交代了的。气泡框的旁边居中。
- *  类似于pop的卡片的展开按钮的位置一样」）：纵向 = **气泡盒垂直居中**，不随选区中点
- *  漂移（改前取 `range` 矩形中点 —— 选到的文字偏上/偏下按钮就跟着漂）。
- *  多选（连续跨气泡）时纵向居中于**覆盖段**（首条到末条气泡的纵向跨度）——这是 G6
- *  「居中于气泡盒」在多条上的直译；侧别仍按**起选气泡**的实测几何（用户从哪条起选，
- *  按钮就长在哪条旁边）。两条都是设计未逐字覆盖处的实施裁定，已入批报告。 */
+/** 按钮落位 = **靠近选中消息悬浮于消息之上**（overlay 悬浮定位，不再固定在气泡旁上下居中）：
+ *  Bot 回复铺满对话框后气泡两侧无留白，故按钮按选区/气泡几何悬浮在选中区域上方（优先）
+ *  或下方，若选区高到占满视口则悬浮于可视选区顶部内侧，并严格夹紧在 `seatBounds()` 安全区
+ *  内，避开顶栏/通知带、底部输入栏与手机底栏，零横向溢出。 */
 function placeAnchor(span) {
   const btn = ensureAnchor();
   btn.hidden = false;
   const br = span.startB.getBoundingClientRect();
   const er = span.endB.getBoundingClientRect();
-  const cr = (document.getElementById('chat') || document.body).getBoundingClientRect();
+  const rr = span.range && typeof span.range.getBoundingClientRect === 'function'
+    ? span.range.getBoundingClientRect()
+    : null;
+  const b = seatBounds();
   // 实测尺寸（`.ask-fab-base` 成员身份供给 40/48 正圆；缺省值只在未布局时兜底）。
   const h = btn.offsetHeight || 40;
   const w = btn.offsetWidth || 40;
-  const spanTop = Math.min(br.top, er.top);
-  const spanBottom = Math.max(br.bottom, er.bottom);
-  // 落位单点 = js/askFab.js 的 placeAskAnchor。口径分两档，两档都"同侧、贴气泡、不压
-  // 文字"（placeAskAnchor 的 outward 契约）：
-  //  · 缺省档（outward:false，内侧）= 规则面板入口，base 的两个既有调用点原样不动；
-  //  · 本档（outward:true，外边）= 主会话多选入口 —— 2026-11-21 G6 的既有验收事实
-  //    （右气泡 ⇒ 按钮在其右缘外 8px），2026-11-26 23:15 作者令「在气泡外侧且不与消息
-  //    文字重叠」同向确认；合入时若顺手改成内侧，"同侧"就变成"贴对侧边"，B16 那一测
-  //    （按钮与气泡同侧）立刻回红 —— 这正是本次合并回红的成因，已按契约复原。
-  // 纵向 = 起选气泡盒垂直居中（23:15 再收紧为「按钮中心与气泡中心 ≤1px」，取**起选
-  // 那条**气泡的实测中线；跨条多选不落在两泡之间的缝里）。避让：主输入条
-  // （#input-bar）与覆盖段气泡都不得被这枚钮盖住（「气泡不许遮住输入框」+ M2 非相交
-  // 判据）；避让是**尽力**口径，候选全不合法时退回期望位，绝不外溢。
-  const bar = document.getElementById('input-bar');
-  const mobileDockRect = uiBridge.getMobileDockRect ? uiBridge.getMobileDockRect() : null;
-  const avoid = [
-    ...(bar ? [bar.getBoundingClientRect()] : []),
-    ...(mobileDockRect ? [mobileDockRect] : []),
-    br,
-    er,
-  ];
-  // 靠会话内部侧（ask-multiselect-ergonomics 批）：按钮优先贴在气泡朝向会话中线的
-  // 内侧（outward: false）。仅当内侧实测放不下且外侧放得下时，才退回外侧。
-  const bounds = { left: Math.max(4, Math.round(cr.left)), right: Math.min(window.innerWidth - 4, Math.round(cr.right)) };
-  const sideOfRef = (br.left + br.width / 2) >= (cr.left + cr.width / 2) ? 'right' : 'left';
-  const innerFits = sideOfRef === 'right'
-    ? (br.left - 8 - w) >= bounds.left
-    : (br.right + 8 + w) <= bounds.right;
-  const outerFits = sideOfRef === 'right'
-    ? (br.right + 8 + w) <= bounds.right
-    : (br.left - 8 - w) >= bounds.left;
-  const useOutward = !innerFits && outerFits;
-  const pos = placeAskAnchor({
-    // 纵向基准 = 起选气泡（G6 + 23:15 令）：按钮中心对齐该气泡中心，不取覆盖段跨度。
-    reference: { left: br.left, right: br.right, width: br.width, top: br.top, bottom: br.bottom },
-    container: cr,
-    width: w,
-    height: h,
-    gap: 8,
-    horizontalBounds: bounds,
-    avoid,
-    outward: useOutward,
-  });
-  btn.dataset.askSide = pos.side;
-  btn.dataset.bubbleSide = pos.side;
+  const gap = 8;
+
+  const hasRangeRect = !!rr && (rr.width > 0 || rr.height > 0);
+  const selTop = hasRangeRect ? rr.top : Math.min(br.top, er.top);
+  const selBottom = hasRangeRect ? rr.bottom : Math.max(br.bottom, er.bottom);
+  const selLeft = hasRangeRect ? rr.left : Math.min(br.left, er.left);
+  const selRight = hasRangeRect ? rr.right : Math.max(br.right, er.right);
+
+  const minLeft = b.left + 4;
+  const maxLeft = Math.max(minLeft, b.right - w - 4);
+  const minTop = b.top;
+  const maxTop = Math.max(minTop, b.bottom - h);
+
+  const desiredLeft = (selLeft + selRight - w) / 2;
+  const left = Math.min(Math.max(desiredLeft, minLeft), maxLeft);
+
+  let top;
+  let posKind;
+  if (selTop - h - gap >= minTop) {
+    top = selTop - h - gap;
+    posKind = 'overlay-above';
+  } else if (selBottom + gap + h <= b.bottom) {
+    top = selBottom + gap;
+    posKind = 'overlay-below';
+  } else {
+    const visTop = Math.max(selTop, minTop);
+    top = Math.min(Math.max(visTop + gap, minTop), maxTop);
+    posKind = 'overlay-inside';
+  }
+
+  const side = bubbleSideOf(span.startB);
+  btn.dataset.askSide = side;
+  btn.dataset.bubbleSide = side;
   btn.dataset.spanCount = String(span.multi ? selectionSegments(span).length : 1);
-  btn.dataset.askPos = useOutward ? 'outer-fit' : 'inner';
-  btn.style.top = Math.round(pos.top) + 'px';
-  btn.style.left = Math.round(pos.left) + 'px';
+  btn.dataset.askPos = posKind;
+  btn.style.top = Math.round(top) + 'px';
+  btn.style.left = Math.round(left) + 'px';
   anchorSpan = span;
 }
 
@@ -1404,7 +1391,10 @@ export function initSelectionAsk() {
   window.addEventListener('resize', reanchor);
   // 面板座位重算（作者令 23:15 B4）：软键盘弹起 = visualViewport 变矮，面板与占位
   // 高度按新可用高度重算，保证面板与输入行不被键盘遮住（手机档单独验两档）。
-  const onViewport = () => { if (isSelectionAskOpen()) reseat(); };
+  const onViewport = () => {
+    if (isSelectionAskOpen()) reseat();
+    else if (anchorEl && !anchorEl.hidden) reanchor();
+  };
   window.addEventListener('resize', onViewport);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', onViewport);

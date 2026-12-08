@@ -630,21 +630,29 @@ async function runLeg(engine, browserType, mobile, theme) {
       ok(engine, `T4b [${tag}] 点遮罩关闭`, afterBackdrop, JSON.stringify({ spot, closed: afterBackdrop }));
     }
 
-    // ── T7（作者令 2026-11-26 23:15 A）：入口钮纵向中心 = 归属消息气泡纵向中心 ≤1px ──
-    // 三种气泡形态各测一条（短单行 / 多行 / 带图），避免只测单行时的"碰巧对齐"。
+    // ── T7（2026-12-08 悬浮定位重构）：入口钮靠近选中文本悬浮于消息之上 + 边界夹紧 ──
+    // 三种气泡形态各测一条（短单行 / 多行 / 带图），验证按钮靠近选区且在安全区内不越界。
     const PROBE_CENTER = (id) => {
       const row = document.querySelector(`#chat .row[data-msg-id="${id}"]`);
       const bub = row ? [...row.querySelectorAll('.bubble')].find((b) => String(b.textContent || '').trim()) : null;
       const btn = document.querySelector('.selection-ask-btn');
       if (!bub || !btn || btn.hidden) return null;
+      const sel = getSelection();
+      const rr = sel && sel.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : bub.getBoundingClientRect();
       const br = bub.getBoundingClientRect();
       const nr = btn.getBoundingClientRect();
-      const cy = (r) => (r.top + r.bottom) / 2;
+      const bar = document.getElementById('input-bar');
+      const ib = bar ? bar.getBoundingClientRect() : null;
+      const hitBar = !!ib && !(nr.right <= ib.left || nr.left >= ib.right || nr.bottom <= ib.top || nr.top >= ib.bottom);
+      const nearY = Math.min(Math.abs(rr.top - nr.bottom), Math.abs(nr.top - rr.bottom));
       return {
-        bubble: { left: br.left, right: br.right, top: br.top, bottom: br.bottom, cy: cy(br), h: br.height },
-        btn: { left: nr.left, right: nr.right, top: nr.top, bottom: nr.bottom, cy: cy(nr) },
-        dy: Math.abs(cy(nr) - cy(br)),
-        overlapX: !(nr.right <= br.left + 0.5 || nr.left >= br.right - 0.5),
+        askPos: btn.dataset.askPos || null,
+        bubble: { left: br.left, right: br.right, top: br.top, bottom: br.bottom, h: br.height },
+        selRect: { left: rr.left, right: rr.right, top: rr.top, bottom: rr.bottom },
+        btn: { left: nr.left, right: nr.right, top: nr.top, bottom: nr.bottom },
+        nearY,
+        inView: nr.left >= -1 && nr.right <= window.innerWidth + 1 && nr.top >= -1 && nr.bottom <= window.innerHeight + 1,
+        hitBar,
       };
     };
     const shapes = [
@@ -667,8 +675,8 @@ async function runLeg(engine, browserType, mobile, theme) {
       await sleep(220);
       const probe = await page.evaluate(PROBE_CENTER, sh.id);
       centerRes.push({ label: sh.label, ...(probe || {}) });
-      ok(engine, `T7-${sh.label} [${tag}] 按钮中心与「${sh.label}」气泡中心 ≤1px 且不压气泡文字`,
-        !!probe && probe.dy <= 1 && probe.overlapX === false,
+      ok(engine, `T7-${sh.label} [${tag}] 按钮靠近「${sh.label}」选区悬浮且在安全区内`,
+        !!probe && /^overlay-/.test(String(probe.askPos || '')) && probe.nearY <= 24 && probe.inView && !probe.hitBar,
         JSON.stringify(probe));
     }
     if (!mobile) console.log('CENTER', tag, JSON.stringify(centerRes));
