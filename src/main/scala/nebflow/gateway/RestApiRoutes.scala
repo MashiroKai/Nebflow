@@ -101,6 +101,8 @@ class RestApiRoutes(
       // PDF note/ask 批（2026-11-18）：/api/pdf/*（open / note / ask / page）。
       // 唯一触发解析的是 `ask`（= 发一条提问消息）；open 与 note 恒不解析。
       PdfRoutes.routes(ctx) <+>
+      // Link Layer v0.1：/api/link/unfurl（OG 元数据抓取 + SSRF 防护 + 缓存）
+      LinkUnfurlRoutes.routes(ctx) <+>
       ConfigRoutes.routes(ctx) <+>
       MigrationRoutes.routes(ctx) <+>
       // cu-stage2（2026-12-02）：CU 写类管理面（急停/解锁/会话计数，/api/desktop-write/*，

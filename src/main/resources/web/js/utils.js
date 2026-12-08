@@ -1,5 +1,6 @@
 import { sanitizeMarkdownHtml, markTrustedMath } from './mdSanitize.js';
 import { renderUiCard } from './uicard.js';
+import { transformLinksAndPaths } from './linkLayer.js';
 import state from './state.js';
 
 // ask-code-copy 修（2026-12-01）：代码块复制改走剪贴板单源（安全上下文
@@ -1212,6 +1213,10 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   //         块，围栏一闭合就整块出现一次。
   //   理由：逐 token 重渲 = 每帧一次 mermaid.render + 布局抖动，且半截语法必然
   //   报错；两条判据把「产图」钉在「这一版文本已经定稿」上。
+  // Link Layer v0.1: pipeline-level URL chipping, LinkCards, source clusters,
+  // and internal path chips (runs before uicard/mermaid/highlight so fenced &
+  // inline code stay untouched).
+  html = transformLinksAndPaths(html, { safe });
   html = _swapUiCardBlocks(html, _trailingOpenFence(protected_));
   if (allowDiagram) {
     const openFence = _trailingOpenFence(protected_);

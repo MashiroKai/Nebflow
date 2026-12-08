@@ -59,6 +59,7 @@ import { armMermaidAutoHydrate } from './mermaidRenderer.js';
 // 同一套围栏水合（fenceKit），同样在一处接线。
 import { armSvgFenceHydrate } from './svgFence.js';
 import { armMathHydrate } from './mathRender.js';
+import { armLinkLayerHydrate, installLinkLayer } from './linkLayer.js';
 // human-face batch (2026-10-30): ```human 卡内 [[词条]] 短形引用 → hover 气泡
 // （termTip.js 共享件，API 兜底腿）。同一 body 级 MutationObserver 先例。
 import { armTermCiteAutoHydrate } from './termCite.js';
@@ -444,6 +445,8 @@ armMermaidAutoHydrate(); // mermaid-md batch: global ```mermaid placeholder hydr
 armSvgFenceHydrate(); // rich-render batch: ```svg fence hydration
 armMathHydrate(); // rich-render batch: on-demand KaTeX hydration (.nf-math)
 armTermCiteAutoHydrate(); // human-face batch: global ```human card term-cite linkify
+armLinkLayerHydrate(); // Link Layer v0.1: global OG unfurl hydration
+installLinkLayer(); // Link Layer v0.1: document-level internal-chip & cite delegation
 
 // Mention-render batch (2026-09-27): the message renderer reads the shared
 // project list through this provider — mentionComplete.js owns the single
