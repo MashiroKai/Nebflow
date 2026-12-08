@@ -584,6 +584,18 @@ function render() {
   if (groupsAvailable()) body.appendChild(buildCreateGroupEntry());
 
   // Friend list
+  const q = String(searchQ || '').trim();
+  const shownFriends = (friends.length > 0 && q)
+    ? friends.filter((f) => descMatches(q, [f.remark, f.bio, f.name, f.neblinkId]))
+    : friends;
+  const friendCount = shownFriends.length;
+  const friendsLabel = (friendCount > 0 || q)
+    ? `${t('contacts.sectionFriends')} (${friendCount})`
+    : t('contacts.sectionFriends');
+  const friendsHeading = el('div', 'fm-req-group fm-friends-heading', friendsLabel);
+  friendsHeading.dataset.friendsCount = String(friendCount);
+  body.appendChild(friendsHeading);
+
   const list = el('div', 'fm-friend-list');
   list.setAttribute('role', 'listbox');
   list.setAttribute('aria-label', t('panel.contacts'));
@@ -610,23 +622,12 @@ function render() {
   } else if (friends.length === 0) {
     list.appendChild(el('div', 'fm-empty', t('contacts.empty')));
   } else {
-    // 件一（2026-11-02）「描述进检索」（作者令「这样你查询的时候，可以根据描述来做
-    // 判断」）：`searchQ` 同时驱动 (a) 后端查号结果卡（既有）+ (b) 好友列表**本地
-    // 过滤**（本段新增）。匹配面 = 备注 `remark` + 对方自我介绍 `bio` + 常规渲染面
-    // （显示名 / NL 号）——三者任一命中即保留条目。
-    // 🔴 谓词唯一实现 = `descSearch.descMatches`（禁在此另写 includes）；
-    // 🔴 过滤**不改搜索结果卡**（那是「加好友」的精确查号面，语义不同）；
-    // 🔴 命中为空时给可读空态（复用 `contacts.empty` 同族），禁静默空白。
-    const q = String(searchQ || '').trim();
-    const shown = q
-      ? friends.filter((f) => descMatches(q, [f.remark, f.bio, f.name, f.neblinkId]))
-      : friends;
-    if (shown.length === 0 && q) {
+    if (shownFriends.length === 0 && q) {
       const empty = el('div', 'fm-empty', t('contacts.empty'));
       empty.dataset.fmDescFilterEmpty = '1';
       list.appendChild(empty);
     } else {
-      for (const f of shown) list.appendChild(friendRow(f));
+      for (const f of shownFriends) list.appendChild(friendRow(f));
     }
   }
   body.appendChild(list);
@@ -655,7 +656,11 @@ function buildDevicesEntry() {
   //    `.fm-nf-icon svg{width:17px;height:17px}` 决定（`css/friends.css:473`）⇒ 零 CSS 改动。
   icon.replaceChildren(h('i', { 'data-lucide': 'laptop' }));
   entry.appendChild(icon);
-  entry.appendChild(el('span', 'fm-nf-label', t('contacts.sectionDevices')));
+  const devCount = devicePeers().length;
+  const devLabel = devCount > 0
+    ? `${t('contacts.sectionDevices')} (${devCount})`
+    : t('contacts.sectionDevices');
+  entry.appendChild(el('span', 'fm-nf-label', devLabel));
   // 🔴 **不挂计数徽章**：`nf` 的 `.fm-row-badge` 是**未读/待处理通知**语义（conv 行未读、
   // 待处理请求同款），设备台数挂上去会被读成「有新消息」。台数读数由展开体承担
   // （`data-device-count` + 行本身），空态另有 `contacts.devicesEmpty` ⇒ 零信息损失。
