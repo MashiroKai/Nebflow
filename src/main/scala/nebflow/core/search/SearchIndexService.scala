@@ -79,7 +79,7 @@ object SearchIndexService:
     occurrenceCount: Int = 1
   )
 
-  final case class Cursor(ts: Long, stableId: String, generation: String)
+  final case class Cursor(ts: Long, stableId: String, generation: String, rowId: Option[Long] = None)
 
   /** 查询参数。谓词纪律：kinds/sid/since/until 至少一个。 */
   final case class Query(
