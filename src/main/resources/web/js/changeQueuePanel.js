@@ -213,7 +213,7 @@ export function openChangeQueuePanel(pane, projectName, opts = {}) {
   const navBar = el('div', { className: 'flowmap-nav-bar' },
     el('button', {
       type: 'button',
-      className: 'flowmap-back-btn',
+      className: 'ds-btn flowmap-back-btn cq-nav-btn',
       'data-cq-back': '1',
       textContent: '← 返回项目列表',
       onClick: () => {
@@ -224,7 +224,7 @@ export function openChangeQueuePanel(pane, projectName, opts = {}) {
     el('span', { className: 'flowmap-summary flowmap-nav-summary' }),
     el('button', {
       type: 'button',
-      className: 'cq-btn',
+      className: 'ds-btn cq-btn cq-nav-btn',
       'data-cq-refresh': '1',
       textContent: '刷新',
       onClick: () => loadData(),
