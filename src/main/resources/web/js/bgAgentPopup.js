@@ -323,81 +323,135 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
   padding-bottom: 84px;
   scroll-padding-bottom: 84px;
 }
-/* ── 底部控制栏（对齐主会话 #input-bar 胶囊 + 停止按钮）─────────────── */
+/* ── 底部控制栏（无边框轻盈悬浮设计，desktop + mobile 统一）──────────── */
 .bgagent-bottom-bar {
   position: absolute;
   bottom: 0; left: 0; right: 0;
   z-index: 8;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   padding: 10px 16px 14px;
   pointer-events: none;
 }
-body.mobile-layer .bgagent-overlay .bgagent-bottom-bar {
-  padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
-}
-body.mobile-layer .bgagent-overlay .bgagent-bottom-pill {
-  gap: 4px;
-  padding: 5px 8px;
-  overflow: hidden;
-}
-body.mobile-layer .bgagent-overlay .bgagent-model-chip {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 128px;
-}
-.bgagent-bottom-pill {
+.bgagent-bottom-bar .bgagent-bottom-pill {
   pointer-events: auto;
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
+  padding: 6px 12px;
   border-radius: var(--ds-radius-pill);
   background: var(--nf-glass-input-bg);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--cv-shadow);
+  -webkit-backdrop-filter: var(--nf-glass-input-filter);
+  backdrop-filter: var(--nf-glass-input-filter);
+  border: none;
+  box-shadow: var(--nf-glass-shadow);
 }
-.bgagent-status-chip {
+.bgagent-bottom-pill .bgagent-status-chip,
+.bgagent-bottom-pill .bgagent-think-chip,
+.bgagent-bottom-pill .bgagent-model-chip {
+  height: 28px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  font-family: inherit;
+  font-size: var(--ds-fs-meta);
+  font-weight: 500;
+  border-radius: var(--ds-radius-pill);
+}
+.bgagent-bottom-pill .bgagent-status-chip {
   width: auto;
   max-width: 190px;
   flex: 0 1 auto;
   overflow: hidden;
-  border-radius: var(--nf-conc-r-pill);
+  padding: 0 8px 0 4px;
+  gap: 6px;
 }
-.bgagent-status-chip .composer-status-text {
+.bgagent-bottom-pill .bgagent-status-chip .composer-status-dot {
+  width: 7px;
+  height: 7px;
+}
+.bgagent-bottom-pill .bgagent-status-chip .composer-status-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.bgagent-think-chip {
+.bgagent-bottom-pill .bgagent-think-chip,
+.bgagent-bottom-pill .bgagent-model-chip {
+  padding: 0 10px;
+  transition: background-color var(--ds-dur-hover) var(--ds-ease-std),
+              color var(--ds-dur-hover) var(--ds-ease-std);
+}
+.bgagent-bottom-pill .bgagent-think-chip {
   margin-left: auto;
   margin-right: 0;
-  max-width: 128px;
-  border-radius: var(--ds-radius-chip);
+  max-width: 136px;
 }
-.bgagent-model-chip {
+.bgagent-bottom-pill .bgagent-model-chip {
   margin-left: 0;
-  max-width: 176px;
-  border-radius: var(--nf-conc-r-pill);
+  max-width: 184px;
+  text-overflow: ellipsis;
+}
+@media (hover: hover) {
+  .bgagent-bottom-pill .bgagent-think-chip:hover,
+  .bgagent-bottom-pill .bgagent-model-chip:hover {
+    background: var(--ds-wash-16, rgba(128, 128, 128, 0.14));
+    border-color: transparent;
+  }
+}
+.bgagent-bottom-pill .bgagent-think-chip[aria-expanded="true"],
+.bgagent-bottom-pill .bgagent-model-chip[aria-expanded="true"] {
+  background: var(--ds-wash-16, rgba(128, 128, 128, 0.14));
+}
+body.mobile-layer .bgagent-overlay .bgagent-bottom-bar {
+  gap: 8px;
+  padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+}
+body.mobile-layer .bgagent-overlay .bgagent-bottom-pill {
+  gap: 2px;
+  padding: 5px 8px;
+  overflow: hidden;
+}
+body.mobile-layer .bgagent-overlay .bgagent-status-chip {
+  max-width: 120px;
+  padding: 0 6px 0 4px;
+}
+body.mobile-layer .bgagent-overlay .bgagent-think-chip {
+  max-width: 100px;
+  padding: 0 8px;
+}
+body.mobile-layer .bgagent-overlay .bgagent-model-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 120px;
+  padding: 0 8px;
 }
 .bgagent-turn-actions {
   pointer-events: auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
-.bgagent-turn-actions .ds-turn-btn--retry {
-  background: var(--ds-surface);
-  color: var(--color-text);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--btn-shadow);
+.bgagent-turn-actions .ds-turn-btn {
+  border: none;
+  box-shadow: var(--nf-glass-shadow);
 }
-.bgagent-turn-actions .ds-turn-btn--retry:hover:not(:disabled) {
-  border-color: rgb(var(--sapphire) / 0.45);
+.bgagent-turn-actions .ds-turn-btn--retry {
+  background: var(--nf-glass-input-bg);
+  -webkit-backdrop-filter: var(--nf-glass-input-filter);
+  backdrop-filter: var(--nf-glass-input-filter);
+  color: var(--color-text);
+  border: none;
+  box-shadow: var(--nf-glass-shadow);
+}
+@media (hover: hover) {
+  .bgagent-turn-actions .ds-turn-btn--retry:hover:not(:disabled) {
+    background: var(--ds-wash-16, rgba(128, 128, 128, 0.14));
+    border-color: transparent;
+  }
 }
 .bgagent-overlay .flow-agent-footer {
   display: none;
