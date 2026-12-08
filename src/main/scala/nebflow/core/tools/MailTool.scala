@@ -1390,7 +1390,7 @@ Delivery follows recipient state (there is no delivery parameter to set):
                       ToolError(
                         s"Delegate '$id' is a recorded merger identity — the merger role is retired and this address " +
                           "can never resume. Any in-flight merge requests it owned are listed on the workspace ledger " +
-                          "for manual disposition; integration is now the author's explicit decision. (DELEGATE_MERGER_RETIRED)"
+                          "for manual disposition; full-green branches merge into the local baseline by default, while push/publish/tag still require explicit author approval. (DELEGATE_MERGER_RETIRED)"
                       )
                     )
                   )

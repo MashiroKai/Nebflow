@@ -9,7 +9,7 @@ context: |
   Keep original intent and decision history in Git. Do not invent missing historical intent.
   Keep changes proportional and remove unnecessary code and process before optimizing.
   Record links to implementation and acceptance tests; links do not prove tests passed.
-  Do not merge, push, install plugins, or restart live services without separate authorization.
+  Merge full-green branches into the local baseline branch (`feat/base`) by default; do not push, publish, tag, install plugins, promote to main/release lines, or restart live services without separate authorization.
 
 rules:
   proposal:

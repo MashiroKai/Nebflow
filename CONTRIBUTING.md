@@ -322,7 +322,7 @@ For changes to `src/main/resources/web/`, provide `before.png` and `after.png` o
 
 Check the exact commits with `python3 scripts/check-delivery.py --base <base-commit> --head <head-commit>` (head defaults to `HEAD`). It inspects committed Git trees and the diff, not uncommitted files; it requires a single changed delivery directory and each required file to change within the range. The check validates PNG signatures and document markers only, not image decoding, visual equivalence, diagram correctness, or completeness. It fails closed for bad revisions and missing artifacts. Both CI surfaces run it for pull/merge requests against the declared diff base. Check each branch's complete review range locally as well; a later change must update its own delivery. The template records the paths and the human completeness attestation.
 
-When stopping a branch and reporting its SHA, also report its `delivery/<batch-name>/` path and attest which required artifacts are complete, or explicitly say none is applicable with the reviewed classification and explain any missing artifacts. This is a handoff, not authorization to merge. The author alone verifies and lands the branch.
+When stopping a branch and reporting its SHA, also report its `delivery/<batch-name>/` path and attest which required artifacts are complete, or explicitly say none is applicable with the reviewed classification and explain any missing artifacts. Once a branch passes full green verification, merge it promptly into the local `feat/base` baseline by default so subsequent work builds on the latest baseline; `git push`, `publish`, `tag`, promoting `feat/base` to `main`/release lines, and restarting production services still require explicit author approval.
 
 ## Pull requests
 
