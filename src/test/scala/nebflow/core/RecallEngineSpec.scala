@@ -377,4 +377,62 @@ class RecallEngineSpec extends FunSuite:
     }
   }
 
+  test("水位增量：17k 大会话追加后立即可查，二次查询零全量重写") {
+    withTempRoot { root =>
+      val botId = "bot-sess-17k-0001"
+      val total = 17035
+      val baseMsgs = (0 until total).map { i =>
+        msg("user", s"历史背景填充消息第 $i 条", T0 + i.toLong * 10L)
+      }
+      val sessionsDir = root / "sessions"
+      os.write.over(
+        sessionsDir / "_index.json",
+        s"""{"sessions":[{"id":"$botId","name":"Bot 17k","sessionKind":"bot","createdAt":$T0,"updatedAt":$Tnow,"hasUnread":false}]}"""
+      )
+      os.write.over(sessionsDir / s"$botId.json", "[" + baseMsgs.mkString(",") + "]")
+      val _ = RecallEngine.update(root)
+      assertEquals(dbScalar(root, s"SELECT COUNT(*) FROM messages WHERE session_id='$botId'"), total.toString)
+
+      // 追加一条新消息并推进文件 mtime，确保触发 queryChatSearch 的同步检查
+      val newTs = T0 + total.toLong * 10L + 1000L
+      val appended = baseMsgs :+ msg("user", "增量水位探针消息：watermark_delta_hit_xyz", newTs)
+      os.write.over(sessionsDir / s"$botId.json", "[" + appended.mkString(",") + "]")
+      val futureMtime = System.currentTimeMillis() + 5000L
+      java.nio.file.Files.setLastModifiedTime(
+        (sessionsDir / s"$botId.json").toNIO,
+        java.nio.file.attribute.FileTime.fromMillis(futureMtime)
+      )
+
+      val t1 = System.nanoTime()
+      val r1 = RecallEngine
+        .queryChatSearch(root, "watermark_delta_hit_xyz", kinds = List("message"), sid = Some(botId))
+        .getOrElse(fail("first queryChatSearch failed"))
+      val firstMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t1)
+      assertEquals(r1.hits.size, 1)
+      assertEquals(dbScalar(root, s"SELECT COUNT(*) FROM messages WHERE session_id='$botId'"), (total + 1).toString)
+      val updAfterFirst = dbScalar(root, s"SELECT updated_at FROM sessions WHERE session_id='$botId'")
+
+      val t2 = System.nanoTime()
+      val r2 = RecallEngine
+        .queryChatSearch(root, "watermark_delta_hit_xyz", kinds = List("message"), sid = Some(botId))
+        .getOrElse(fail("second queryChatSearch failed"))
+      val secondMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t2)
+      assertEquals(r2.hits.size, 1)
+      assertEquals(dbScalar(root, s"SELECT updated_at FROM sessions WHERE session_id='$botId'"), updAfterFirst)
+      assert(secondMs < 500L, s"second queryChatSearch took too long (${secondMs}ms), expected no re-index")
+      println(s"[recall-17k-bench] first=${firstMs}ms second=${secondMs}ms total_msgs=${total + 1}")
+    }
+  }
+
+  test("MemoryRecallDaemon.notifySessionChanged 短窗内同 sid 合并防抖") {
+    import cats.effect.unsafe.implicits.global
+    val count = new java.util.concurrent.atomic.AtomicInteger(0)
+    val debounce = scala.concurrent.duration.FiniteDuration(100, TimeUnit.MILLISECONDS)
+    (1 to 10).foreach { _ =>
+      MemoryRecallDaemon.notifySessionChangedWith("deb-sid-0001", debounce)(_ => count.incrementAndGet()).unsafeRunSync()
+    }
+    Thread.sleep(300L)
+    assertEquals(count.get(), 1)
+  }
+
 end RecallEngineSpec

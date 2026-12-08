@@ -346,16 +346,33 @@ object MemoryRecallDaemon:
     logger.debug("[memory-recall] daemon started") *> loop.start
   end spawn
 
-  /** 会话落盘/压缩后增量入库（秒级可检索；仅主/问答/桥接会话触发，不阻塞写入）。 */
+  private val NotifyDebounceMs: Long = 500L
+  private val pendingNotifySids = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
+
+  /** 会话落盘/压缩后增量入库（秒级可检索；仅主/问答/桥接会话触发，不阻塞写入；短窗内同 sid 合并）。 */
   def notifySessionChanged(sid: String): IO[Unit] =
     if !Defaults.MemoryRecallEnabled then IO.unit
-    else
-      IO.blocking(RecallEngine.upsertSession(PathUtil.dataRoot, sid))
-        .handleErrorWith(e =>
-          logger.debug(
-            s"[memory-recall] incremental upsert failed ($sid): ${Option(e.getMessage).getOrElse(e.toString)}"
-          )
-        )
-        .start
-        .void
+    else notifySessionChangedWith(sid, NotifyDebounceMs.millis)(s => RecallEngine.upsertSession(PathUtil.dataRoot, s))
+
+  private[core] def notifySessionChangedWith(
+    sid: String,
+    debounce: FiniteDuration
+  )(
+    upsertFn: String => Unit
+  ): IO[Unit] =
+    IO(pendingNotifySids.add(sid)).flatMap { added =>
+      if !added then IO.unit
+      else
+        (IO.sleep(debounce) *>
+          IO(pendingNotifySids.remove(sid)) *>
+          IO.blocking(upsertFn(sid)))
+          .handleErrorWith { e =>
+            IO(pendingNotifySids.remove(sid)) *>
+              logger.debug(
+                s"[memory-recall] incremental upsert failed ($sid): ${Option(e.getMessage).getOrElse(e.toString)}"
+              )
+          }
+          .start
+          .void
+    }
 end MemoryRecallDaemon

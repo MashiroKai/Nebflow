@@ -250,34 +250,47 @@ object AtomicJson:
    * move instead of failing the write (usage-agg / device-profiles precedent).
    * Callers wanting strict atomic-or-fail semantics should use [[writeSync]].
    */
+  /** Effectful durability-first write — runs on the blocking thread pool. */
+  def writeDurable(path: os.Path, content: String): IO[Unit] =
+    IO.blocking(writeSyncDurable(path, content))
+
   def writeSyncDurable(path: os.Path, content: String): Unit =
     val tmp = path / os.up / s"${path.last}.tmp.${java.util.UUID.randomUUID()}"
+    val lock = lockFor(path)
+    lock.lock()
     try
       os.write.over(tmp, content, createFolders = true)
       val ch = java.nio.channels.FileChannel.open(tmp.toNIO, java.nio.file.StandardOpenOption.WRITE)
       try ch.force(true)
       finally ch.close()
-      try
-        java.nio.file.Files.move(
-          tmp.toNIO,
-          path.toNIO,
-          java.nio.file.StandardCopyOption.ATOMIC_MOVE
-        )
-      catch
-        case _: java.nio.file.AtomicMoveNotSupportedException =>
-          // Providers without atomic move support: degrade to a replacing
-          // move rather than losing the write.
+      @scala.annotation.tailrec
+      def attempt(n: Int, backoffMs: Long): Unit =
+        try
           java.nio.file.Files.move(
             tmp.toNIO,
             path.toNIO,
-            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE
           )
-      end try
+        catch
+          case _: java.nio.file.AtomicMoveNotSupportedException =>
+            // Providers without atomic move support: degrade to a replacing
+            // move rather than losing the write.
+            java.nio.file.Files.move(
+              tmp.toNIO,
+              path.toNIO,
+              java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            )
+          case _: java.nio.file.AccessDeniedException if n > 0 =>
+            Thread.sleep(backoffMs)
+            attempt(n - 1, math.min(backoffMs * 2, 800L))
+      attempt(5, 50L)
     catch
       case e: Throwable =>
         try if os.exists(tmp) then os.remove(tmp)
         catch case _: Exception => ()
         throw e
+    finally lock.unlock()
     end try
   end writeSyncDurable
 

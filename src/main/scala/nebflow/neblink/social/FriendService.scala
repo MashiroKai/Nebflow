@@ -1915,7 +1915,7 @@ final class FriendService(
     val needFriends = normalizedScope == "all" || normalizedScope == "friend"
     val needGroups = normalizedScope == "all" || normalizedScope == "group"
 
-    val friendsIo: IO[Either[String, List[(String, String, String)]]] =
+    val friendsIo: IO[Either[String, List[(String, String, String, Long, Long)]]] =
       if !needFriends then IO.pure(Right(Nil))
       else
         listConversations.map(_.map { convs =>
@@ -1929,18 +1929,21 @@ final class FriendService(
                 c.friend.displayName.toLowerCase.contains(n) ||
                 c.friend.username.toLowerCase.contains(n)
             )
-            if idMatch && nameMatch then Some((c.conversationId, "friend", name)) else None
+            val actTs = c.lastMessage.map(_.createdAt).getOrElse(0L)
+            val actId = c.lastMessage.map(_.id).getOrElse(0L)
+            if idMatch && nameMatch then Some((c.conversationId, "friend", name, actTs, actId)) else None
           }
         })
 
-    val groupsIo: IO[Either[String, List[(String, String, String)]]] =
+    val groupsIo: IO[Either[String, List[(String, String, String, Long, Long)]]] =
       if !needGroups then IO.pure(Right(Nil))
       else
         listGroups.map(_.map { groups =>
           groups.flatMap { g =>
             val idMatch = tid.forall(id => g.groupId == id)
             val nameMatch = tname.forall(n => g.title.toLowerCase.contains(n))
-            if idMatch && nameMatch then Some((g.groupId, "group", g.title)) else None
+            val actTs = if g.lastMessageId > 0L then g.createdAt else 0L
+            if idMatch && nameMatch then Some((g.groupId, "group", g.title, actTs, g.lastMessageId)) else None
           }
         })
 
@@ -1952,8 +1955,9 @@ final class FriendService(
         case (_, Left(err)) if normalizedScope == "group"  => IO.pure(Left(err))
         case (Left(err), Left(_))                          => IO.pure(Left(err))
         case _ =>
-          val entries = fr.getOrElse(Nil) ++ gr.getOrElse(Nil)
-          val metaById = entries.map { case (cid, sc, nm) => cid -> (sc, nm) }.toMap
+          val entries = (fr.getOrElse(Nil) ++ gr.getOrElse(Nil))
+            .sortBy { case (_, _, _, ts, msgId) => (-ts, -msgId) }
+          val metaById = entries.map { case (cid, sc, nm, _, _) => cid -> (sc, nm) }.toMap
           val ids = entries.map(_._1).distinct
           if ids.isEmpty then
             IO.pure(Right(nebflow.core.SocialSearchScanOutcome(Nil, 0, truncated = false, failed = false)))
