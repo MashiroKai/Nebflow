@@ -5330,7 +5330,7 @@ body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name) {
   top: calc(100% + 6px);
   left: 50%;
   transform: translateX(-50%);
-  max-width: min(220px, calc(100vw - 144px)); /* 左右各留 72 的双钮足印 */
+  max-width: min(260px, calc(100vw - 144px)); /* 左右各留 72 的双钮足印 */
   margin: 0;
   padding: var(--ds-space-1) 14px;
   border-radius: var(--ds-radius-pill);
@@ -5340,8 +5340,9 @@ body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name) {
   line-height: 1.2;
   letter-spacing: -0.01em;
   color: var(--color-frame-text-bright, var(--color-frame-text));
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: center;
   user-select: none;
   pointer-events: auto; /* 群窗：胶囊仍是群设置的第二入口（热区随名迁入头） */
