@@ -84,11 +84,11 @@ const BUBBLE_STATE_CLASS = {
  * （shared/ThinkingMode.scala:36-47）与设置页下拉的档位集合同构（js/sidebar.js:1269）。
  * 只做「滑块位置 → wire 名」的映射，不引入本地语义。
  */
-const EFFORT_LADDER = ['minimal', 'low', 'medium', 'high', 'max'];
-const EFFORT_OPTIONS = ['off', ...EFFORT_LADDER];
+export const EFFORT_LADDER = ['minimal', 'low', 'medium', 'high', 'max'];
+export const EFFORT_OPTIONS = ['off', ...EFFORT_LADDER];
 
 /** 档位 → 预算（token）：与设置页 js/sidebar.js:1268 同表，随 effort 一起写引擎。 */
-const EFFORT_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, max: 65536 };
+export const EFFORT_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, max: 65536 };
 
 /**
  * modelOptions 帧的选项行（引擎 getAllModelsDetailed + label）。
@@ -136,7 +136,7 @@ let pollTimer = null;
  * @param {string} ref
  * @returns {string}
  */
-function modelNameOf(ref) {
+export function modelNameOf(ref) {
   const raw = String(ref || '');
   return raw.includes('/') ? raw.slice(raw.indexOf('/') + 1) : raw;
 }
@@ -146,7 +146,7 @@ function modelNameOf(ref) {
  * @param {string} ref
  * @returns {string}
  */
-function providerOf(ref) {
+export function providerOf(ref) {
   const raw = String(ref || '');
   return raw.includes('/') ? raw.slice(0, raw.indexOf('/')) : '';
 }

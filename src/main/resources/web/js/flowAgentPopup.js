@@ -53,8 +53,8 @@ const POPUP_CSS = `<style id="flow-agent-popup-css">
   height: calc(100% - 48px);
   max-width: 100%; max-height: 100%;
   display: flex; flex-direction: column;
-  background: var(--glass-bg);
-  /* Panel keeps its own glass blur; only the overlay is forbidden from dimming. */
+  background: var(--ds-surface);
+  /* 电脑端实底不透明（desktop-solid-panels-20261208）：零透底，保证正文绝对清晰。 */
   border: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-shell);
   overflow: hidden;
