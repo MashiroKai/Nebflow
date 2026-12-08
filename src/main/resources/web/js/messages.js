@@ -64,6 +64,7 @@ import { showPopupMenu, isPopupMenuOpen } from './contextMenu.js';
 import { createSessionIdentityHead } from './mobile/sessionHead.js';
 // 媒体点击统一批 P16（2026-11-11）：三窗媒体附件卡手机层 = 系统直开——层判定单点。
 import { isMobileLayer } from './mobile/popSheet.js';
+import { createUiCloseButton } from './uiKit.js';
 // mobile-download 批（2026-11-18 作者令「手机端的下载我不知道存哪去了」）：下载落点
 // 单点——手机层图片/视频走系统分享（可入相册）/ 其它文件分享到「存储到文件」（可指定
 // 位置）；能力不支持 ⇒ 保留原 `<a download>` 行为 + 落点提示。本文件原 `saveBlob`
@@ -2296,14 +2297,16 @@ function renderChatModal(conv) {
   const selectCount = el('span', 'fm-modal-select-count', '');
   selectCount.hidden = true;
   header.appendChild(selectCount);
-  const closeBtn = el('span', 'fm-modal-close ds-close-btn');
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'fm-modal-close ui-close-btn nf-glass';
   const closeIc = nfIconEl('delete', 12);
   if (closeIc) closeBtn.replaceChildren(closeIc);
-  closeBtn.setAttribute('role', 'button');
-  closeBtn.setAttribute('tabindex', '0');
+  closeBtn.title = t('modal.close') || 'Close';
+  closeBtn.setAttribute('aria-label', t('modal.close') || 'Close');
   closeBtn.addEventListener('click', closeChat);
-  closeBtn.addEventListener('keydown', (e) => { if (e.key === 'Enter') closeChat(); });
-  header.appendChild(closeBtn);
+  if (!inMain) header.prepend(closeBtn);
+  else header.appendChild(closeBtn);
   // In the main area the header goes into #header (mountInMain below), not into the window.
   if (!inMain) modal.appendChild(header);
 

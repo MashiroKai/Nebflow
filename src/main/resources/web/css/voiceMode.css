@@ -155,27 +155,9 @@ body.voice-mode-active #queue-bar {
 
 .vmo-exit {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12));
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--color-text, #e8ecf4);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s;
+  top: 10px;
+  left: 12px;
   pointer-events: auto;
-}
-.vmo-exit:hover {
-  background: rgba(255, 255, 255, 0.14);
-}
-.vmo-exit svg {
-  width: 13px;
-  height: 13px;
 }
 
 /* Reduced motion: state changes land instantly (same policy as the orb's

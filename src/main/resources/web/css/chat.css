@@ -4523,11 +4523,22 @@ body.mobile-layer #notification-banner .notif-item {
   flex-direction: column;
   overflow: hidden; /* 覆写共享玻璃卡的 overflow-y:auto——列表内部滚动 */
 }
+.wsp-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: var(--ds-space-3);
+}
 .wsp-title {
   font-size: var(--ds-fs-title);
   font-weight: 600;
   color: var(--color-frame-text-bright);
   margin-bottom: var(--ds-space-3);
+}
+.wsp-header .wsp-title {
+  margin-bottom: 0;
+  flex: 1;
+  min-width: 0;
 }
 /* picker-device-switch 批（2026-10-30）：面板顶部设备选择行——复用全局
    .dev-row/.dev-btn/.dev-menu 族（projectPanel.css），仅间距按面板基调微调；

@@ -1,11 +1,6 @@
 @media (min-width: 769px) {
   #settings-modal:has(.mr-root) { width: 800px; max-height: 75vh; }
   #settings-modal:has(.mr-root)::after { content: none; }
-  /* 头带圆角随弹窗外壳（#settings-modal 的 --ds-radius-shell）：上两角与外壳合成一条
-     圆边，下缘保持直缝（头是吸顶带，下方是内容缝）——规范 §2.6「画框必圆」。 */
-  #settings-modal:has(.mr-root) .settings-modal-header { position: relative; z-index: 2; background: var(--ds-surface); box-shadow: 0 -16px 0 var(--ds-surface); border-radius: var(--ds-radius-shell) var(--ds-radius-shell) 0 0; }
-  /* 渐隐带是头带的纵向延续（同一 surface + 渐隐），不自画一族圆角：随宿主继承。 */
-  #settings-modal:has(.mr-root) .settings-modal-header::after { content: ''; position: absolute; top: 100%; left: 0; right: 0; height: 10px; background: linear-gradient(to bottom, var(--ds-surface), transparent); pointer-events: none; border-radius: inherit; }
 }
 .mr-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-3); }
 .mr-left, .mr-right { min-width: 0; }

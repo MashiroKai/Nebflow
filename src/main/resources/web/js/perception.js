@@ -24,6 +24,7 @@ import { removePendingAsk } from './askPending.js';
 // 未接伞的 REST 面——修前 401/403 只会把服务端错误体原样印进卡片死底。
 import { noteAuthRejected } from './sessionGate.js';
 import { toggleHTML, setToggleState, setToggleBusy } from './toggle.js';
+import { isMobileLayer } from './mobile/popSheet.js';
 import { createTagInput, getTagInput } from './components/tagInput.js';
 
 // ── api ─────────────────────────────────────────────────────────────────
@@ -181,13 +182,11 @@ export function openPerceptionPanel() {
     panelEl.id = 'perception-panel';
     panelEl.innerHTML = `
       <div class="pp-header">
+        <button class="pp-icon-btn ui-close-btn nf-glass" id="pp-close-btn" type="button" title="${esc(t('perception.close'))}" aria-label="${esc(t('perception.close'))}">
+          ${nfIconHtml('delete', 12)}
+        </button>
         <span class="pp-dot" id="pp-dot"></span>
         <span class="pp-title">${esc(t('perception.title'))}</span>
-        <div class="pp-header-right">
-          <button class="pp-icon-btn ds-close-btn" id="pp-close-btn" title="${esc(t('perception.close'))}">
-            ${nfIconHtml('delete', 12)}
-          </button>
-        </div>
       </div>
       <div class="pp-body" id="pp-body"></div>
       <div class="pp-footer">${esc(t('perception.footerPrivacy'))}</div>`;
@@ -431,7 +430,10 @@ function openConfigCard(existing) {
   overlay.id = 'pp-cfg-overlay';
   overlay.innerHTML = `
     <div class="pp-cfg" role="dialog" aria-label="${esc(t('perception.cfgTitle'))}">
-      <div class="pp-cfg-h">${esc(t('perception.cfgTitle'))}</div>
+      <div class="pp-cfg-head">
+        ${isMobileLayer() ? '' : `<button type="button" class="ui-close-btn nf-glass pp-cfg-close" id="pp-cfg-close" aria-label="${esc(t('perception.cancel'))}" title="${esc(t('perception.cancel'))}">${nfIconHtml('delete', 12)}</button>`}
+        <div class="pp-cfg-h">${esc(t('perception.cfgTitle'))}</div>
+      </div>
       <div class="pp-cfg-sub">${esc(t('perception.cfgSub'))}</div>
       <div class="pp-cfg-b">
         <div class="pp-field">
@@ -489,6 +491,7 @@ function openConfigCard(existing) {
   }
   overlay.addEventListener('click', (e) => { if (e.target === overlay) closeConfigCard(); });
   overlay.querySelector('#pp-cfg-cancel').addEventListener('click', closeConfigCard);
+  overlay.querySelector('#pp-cfg-close')?.addEventListener('click', closeConfigCard);
   // 自动配置显形（根治批 2026-11-01）：地址可识别 ⇒ 即时回显将拨的 host:port
   // （高级设置占位符同步预填）；不可识别 ⇒ 明说，引导高级手填。输 Mist. 300ms
   // 防抖；同地址命中缓存不重复打。失败静默（说明行保持默认文案——识别腿只是

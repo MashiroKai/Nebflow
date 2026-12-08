@@ -862,13 +862,12 @@ button.fm-req-decline:focus-visible {
     overflow: visible;
     white-space: nowrap;
   }
-  body:not(.mobile-layer) .fm-modal-header > .fm-gs-open {
+  body:not(.mobile-layer) .fm-modal-header > .fm-modal-close {
     position: absolute;
     left: var(--nf-head-pad-x);
-    top: 50%;
-    transform: translateY(-50%);
+    top: var(--nf-head-pad-y);
   }
-  body:not(.mobile-layer) .fm-modal-header > .fm-modal-close {
+  body:not(.mobile-layer) .fm-modal-header > .fm-gs-open {
     position: absolute;
     right: var(--nf-head-pad-x);
     top: 50%;
@@ -876,7 +875,7 @@ button.fm-req-decline:focus-visible {
   }
   body:not(.mobile-layer) .fm-modal-header > .fm-modal-select-count {
     position: absolute;
-    right: calc(var(--nf-head-pad-x) + 32px);
+    right: calc(var(--nf-head-pad-x) + 40px);
     top: 50%;
     transform: translateY(-50%);
   }

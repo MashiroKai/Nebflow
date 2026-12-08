@@ -51,18 +51,15 @@
 .social-modal-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  /* social-fix-confirm (2026-10-09, 水平留白对称): right padding aligns to the
-     shell's 20px rhythm (the body's L/R and this header's own left value —
-     existing values only). Measured asymmetry: the title sat 21px from the
-     modal edge, the close button 15px; cards measured 21/21 and the embedded
-     appId box 16/16 — the header chrome was the one unequal layer. */
+  justify-content: flex-start;
   padding: 14px var(--ds-space-5) var(--ds-space-3) var(--ds-space-5);
   border-bottom: 1px solid var(--glass-border);
   flex-shrink: 0;
-  gap: var(--ds-space-2);
+  gap: 12px;
 }
 #social-modal-title {
+  flex: 1;
+  min-width: 0;
   font-size: var(--ds-fs-title);
   font-weight: 600;
   color: var(--color-frame-text-bright);

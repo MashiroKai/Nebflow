@@ -714,10 +714,10 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
   popupOverlay.innerHTML = `
     <div class="flow-agent-modal">
       <div class="flow-agent-header">
+        ${isMobileLayer() ? '' : `<button type="button" class="flow-agent-close ui-close-btn nf-glass" id="bgagent-close" aria-label="${esc(t('modal.close'))}" title="${esc(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
         <span class="flow-agent-name">${esc(agentName || taskDescription || entry.meta.agentName || 'Sub-agent')}</span>
         <span class="flow-agent-model" id="bgagent-model"></span>
         <select class="bgagent-model-switch" id="bgagent-model-switch" aria-label="${esc(t('delegate.modelSwitch'))}" title="${esc(t('delegate.modelSwitch'))}"></select>
-        ${isMobileLayer() ? '' : `<button type="button" class="flow-agent-close ds-close-btn" id="bgagent-close" aria-label="${esc(t('modal.close'))}" title="${esc(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
       </div>
       <div class="flow-agent-footer" id="bgagent-footer">
         <span class="fa-status-dot"></span>

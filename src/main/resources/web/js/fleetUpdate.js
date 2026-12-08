@@ -294,8 +294,8 @@ function renderCard() {
 
   overlay.innerHTML = `<div id="${CARD_ID}" class="nf-glass" role="dialog" aria-modal="true">
     <div class="fleet-head">
+      <button class="fleet-close ui-close-btn nf-glass" type="button" data-fleet-close="1" title="${escapeHtml(t('fleet.close'))}" aria-label="${escapeHtml(t('fleet.close'))}">${nfIconHtml('delete', 12)}</button>
       <span class="fleet-title">${escapeHtml(t('fleet.title'))}</span>
-      <button class="fleet-close ds-close-btn" data-fleet-close="1" title="${escapeHtml(t('fleet.close'))}">${nfIconHtml('delete', 12)}</button>
     </div>
     <div class="fleet-body">
       <div class="fleet-sub">${escapeHtml(t('fleet.subtitle', {

@@ -941,14 +941,14 @@
          按本仓退役惯例注释留档。 -->
     <div id="todo-page" class="scroll-under-glass">
       <div class="todo-page-header">
+        <button class="todo-close-btn ui-close-btn nf-glass" id="todo-close-btn" type="button" title="Close" aria-label="Close">
+          <i data-lucide="x"></i>
+        </button>
         <div class="todo-page-title" data-i18n="todo.entryTitle">待办事项</div>
         <div class="todo-page-header-right">
           <span class="todo-page-count" id="todo-page-count"></span>
           <button class="todo-create-btn" id="todo-create-btn" title="New">
             <i data-lucide="plus"></i>
-          </button>
-          <button class="todo-close-btn ds-close-btn" id="todo-close-btn" title="Close">
-            <i data-lucide="x"></i>
           </button>
         </div>
       </div>
@@ -958,12 +958,10 @@
     <!-- Daemon Panel — floating dropdown from header button -->
     <div id="daemon-panel" class="scroll-under-glass">
       <div class="daemon-panel-header">
+        <button class="daemon-close-btn ui-close-btn nf-glass" id="daemon-close-btn" type="button" title="Close" aria-label="Close">
+          <i data-lucide="x"></i>
+        </button>
         <div class="daemon-panel-title" data-i18n="daemons.title">Heartbeat</div>
-        <div class="daemon-panel-header-right">
-          <button class="daemon-close-btn ds-close-btn" id="daemon-close-btn" title="Close">
-            <i data-lucide="x"></i>
-          </button>
-        </div>
       </div>
       <div class="daemon-panel-body"></div>
       <div class="daemon-panel-footer"></div>
@@ -1083,7 +1081,7 @@
       <div class="vmo-transcript" id="vmo-transcript" hidden></div>
       <div class="vmo-hint" id="vmo-hint" role="status" aria-live="polite"></div>
     </div>
-    <button class="vmo-exit" id="vmo-exit" type="button" title="Exit voice conversation" aria-label="Exit voice conversation">
+    <button class="vmo-exit ui-close-btn nf-glass" id="vmo-exit" type="button" title="Exit voice conversation" aria-label="Exit voice conversation">
       <i data-lucide="x"></i>
     </button>
   </div>
@@ -1095,7 +1093,10 @@
        focusTrap、mobileLayer 铺平、既有 spec）。 -->
   <div id="modal-overlay" class="ds-overlay ds-overlay--top">
     <div id="modal-box" class="ds-layer">
-      <div id="modal-title">New Session</div>
+      <div class="ds-modal-header">
+        <button id="modal-close" class="ui-close-btn nf-glass" type="button" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+        <div id="modal-title">New Session</div>
+      </div>
       <input id="modal-input" type="text" placeholder="Session name" autocomplete="off">
       <div id="modal-actions">
         <button id="modal-cancel">Cancel</button>
@@ -1103,7 +1104,10 @@
       </div>
     </div>
     <div id="delete-box" class="ds-layer">
-      <div id="delete-title">Delete Session</div>
+      <div class="ds-modal-header">
+        <button id="delete-close" class="ui-close-btn nf-glass" type="button" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+        <div id="delete-title">Delete Session</div>
+      </div>
       <div id="delete-msg"></div>
       <div id="delete-actions">
         <button id="delete-alt" hidden></button>
@@ -1115,7 +1119,10 @@
          Replace / Keep Both / Cancel. Cleaned/re-rendered by modal.js; buttons
          localized via the i18n `conflict-*` entries. -->
     <div id="conflict-box" class="ds-layer">
-      <div id="conflict-title">Replace</div>
+      <div class="ds-modal-header">
+        <button id="conflict-close" class="ui-close-btn nf-glass" type="button" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+        <div id="conflict-title">Replace</div>
+      </div>
       <div id="conflict-msg"></div>
       <div id="conflict-actions">
         <button id="conflict-cancel">Cancel</button>
@@ -1139,7 +1146,10 @@
   <!-- Memory Editor Modal (three tabs: Folder / Agent / User) -->
   <div id="memory-overlay" class="ds-overlay">
     <div id="memory-modal" class="scroll-under-glass ds-layer">
-      <div id="memory-modal-title">Memory</div>
+      <div class="ds-modal-header">
+        <button id="memory-modal-close" class="ui-close-btn nf-glass" type="button" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+        <div id="memory-modal-title">Memory</div>
+      </div>
       <div class="memory-tabs">
         <button class="memory-tab active" data-scope="agent">Agent</button>
         <button class="memory-tab" data-scope="user">User</button>
@@ -1156,7 +1166,10 @@
   <!-- Rules Editor Modal -->
   <div id="rules-overlay" class="ds-overlay">
     <div id="rules-modal" class="scroll-under-glass ds-layer">
-      <div id="rules-modal-title">Project Rules</div>
+      <div class="ds-modal-header">
+        <button id="rules-modal-close" class="ui-close-btn nf-glass" type="button" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+        <div id="rules-modal-title">Project Rules</div>
+      </div>
       <div id="rules-modal-body">
         <textarea id="rules-input" placeholder="" rows="14" spellcheck="false"></textarea>
       </div>
@@ -1171,8 +1184,8 @@
   <div id="settings-overlay" class="ds-overlay">
     <div id="settings-modal" class="scroll-under-glass ds-layer sp-panel">
       <div class="settings-modal-header sp-panel-header">
-        <span id="settings-modal-title">Settings</span>
-        <button id="settings-modal-close" class="panel-btn g2-fab" title="Close"><i data-lucide="x"></i></button>
+        <button id="settings-modal-close" class="ui-close-btn nf-glass" type="button" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+        <span id="settings-modal-title" class="nf-glass">Settings</span>
       </div>
       <div id="settings-content" class="sp-panel-body"></div>
     </div>
@@ -1213,8 +1226,8 @@
   <div id="social-overlay">
     <div id="social-modal" role="dialog" aria-modal="true" aria-labelledby="social-modal-title">
       <div class="social-modal-header">
+        <button id="social-modal-close" class="ui-close-btn nf-glass" type="button" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
         <span id="social-modal-title"></span>
-        <button id="social-modal-close" class="panel-btn"><i data-lucide="x"></i></button>
       </div>
       <div class="social-modal-body">
         <div id="social-section-remote" class="social-section" hidden>
@@ -1251,8 +1264,8 @@
   <div id="secrets-overlay">
     <div id="secrets-modal" role="dialog" aria-modal="true" aria-labelledby="secrets-modal-title">
       <div class="secrets-modal-header">
+        <button type="button" id="secrets-modal-close" class="ui-close-btn nf-glass" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
         <span id="secrets-modal-title"></span>
-        <button type="button" id="secrets-modal-close" class="panel-btn"><i data-lucide="x"></i></button>
       </div>
       <div class="secrets-modal-body">
         <!-- 可查询批（作者令 2026-11-18 21:31「secret 要加上说明和关键词 tag，

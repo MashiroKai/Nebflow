@@ -19,7 +19,7 @@ import { setHtmlTree } from './dom.js';
 import { createIconsIn } from './utils.js';
 import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
 import { createStandSelect } from './components/standSelect.js';
-import { createUiButton, createUiPillGroup } from './uiKit.js';
+import { createUiButton, createUiCloseButton, createUiPillGroup } from './uiKit.js';
 import { syncSelectFace } from './dropdown.js';
 import { convItemKey, unhideConv, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
@@ -700,10 +700,19 @@ function openBotFormModal(opts = {}) {
     : 'bot-modal' + (isEdit ? ' bot-edit-modal' : '');
 
   if (!isMobile) {
+    const header = document.createElement('div');
+    header.className = 'bot-modal-header';
+    header.appendChild(createUiCloseButton({
+      className: 'bot-modal-close',
+      ariaLabel: t('modal.cancel'),
+      title: t('modal.cancel'),
+      onClick: () => close(),
+    }));
     const title = document.createElement('h3');
     title.className = 'bot-modal-title';
     title.textContent = modalTitleText;
-    modal.appendChild(title);
+    header.appendChild(title);
+    modal.appendChild(header);
   }
 
   // Name field
@@ -1163,7 +1172,18 @@ export function openBotProfileModal(bot) {
   const modalTitle = document.createElement('h3');
   modalTitle.className = 'bot-profile-modal-title';
   modalTitle.textContent = currentBot.name || 'Bot';
-  if (!isMobile) modal.appendChild(modalTitle);
+  if (!isMobile) {
+    const profileHeader = document.createElement('div');
+    profileHeader.className = 'bot-profile-modal-header';
+    profileHeader.appendChild(createUiCloseButton({
+      className: 'bot-profile-modal-close',
+      ariaLabel: t('modal.close'),
+      title: t('modal.close'),
+      onClick: () => close(),
+    }));
+    profileHeader.appendChild(modalTitle);
+    modal.appendChild(profileHeader);
+  }
 
   const pane = document.createElement('section');
   pane.className = 'ap-pane bot-profile-ap-pane';

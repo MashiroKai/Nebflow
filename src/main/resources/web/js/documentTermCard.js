@@ -6,6 +6,7 @@
 // 产出文档查不到 ⇒ 弹窗空白。现在改查文档元数据端点（服务端按路径读文档本身），
 // 身份判定由服务端的路径解析承担，本文件不再自己猜。
 import { authHeaders } from './flowHelpers.js';
+import { createUiCloseButton } from './uiKit.js';
 
 let active = null;
 let generation = 0;
@@ -57,13 +58,13 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
   if (project) {
     const header = document.createElement('div');
     header.className = 'document-term-header';
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'document-term-close';
-    closeBtn.setAttribute('aria-label', '关闭');
-    closeBtn.textContent = '×';
-    closeBtn.addEventListener('click', () => closeCard(true));
-    header.append(heading, closeBtn);
+    const closeBtn = createUiCloseButton({
+      className: 'document-term-close',
+      ariaLabel: '关闭',
+      title: '关闭',
+      onClick: () => closeCard(true),
+    });
+    header.append(closeBtn, heading);
     card.append(header, summary, metadata, pathEl, button);
   } else {
     card.append(heading, summary, metadata, pathEl, button);

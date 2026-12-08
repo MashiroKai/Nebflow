@@ -24,6 +24,13 @@
 5. **数字角标（极简纯绿无边框圆丸 · Unified Count Badge）**：
    - 全站所有数字计数角标（`.ds-count-badge`、`.nf-count-badge`、`.fm-row-badge`、`.activity-badge`、`.bot-pill-badge`、`.reminder-badge`、`.fm-archive-badge`、`body.mobile-layer .dock-badge.is-count`、`body.mobile-layer .mh-chrome-badge`）由 `css/design-system.css` + `css/stand-tokens.css`（`--badge-count-bg` / `--badge-count-fg`）单源承载，亮/暗双色一致。
    - **严禁边框与描边**：必须保持干净纯绿实心圆丸 + 白色加粗数字，**禁止任何 `border`（必须 `border: 0`）、`outline`（必须 `outline: none`）及模拟描边的 `box-shadow`（必须 `box-shadow: none`）**，不得以任何环形描边或阴影破坏纯色圆丸边缘。
+6. **电脑端窗口关闭按钮（左上角 + Canvas 同款圆形毛玻璃 `×`）**：
+   - **位置硬约束**：电脑端所有独立窗口、模态弹窗、侧边抽屉与浮层面板的关闭按钮**必须位于窗口左上角**（`.ui-panel-header` 最左侧 `order: -1`，或面板头部容器首位），不得放在标题右侧或底部代替顶部关闭钮。
+   - **样式硬约束（1:1 对齐 Canvas `#canvas-head-close` / `.g2-fab`）**：统一使用 `createUiCloseButton(opts)` 或 `.ui-close-btn.nf-glass`：
+     - 尺寸与圆角：`40×40px`（`var(--fab-size)`）、全圆角（`border-radius: var(--ds-radius-pill)`）、居中 `18×18px` SVG `×` 图标（`stroke-width: 2`）；
+     - 材质与态：复用 `css/glass.css` `.stand-fab, .g2-fab, .ui-close-btn` 唯一真源（`var(--fab-glass-bg, var(--nf-glass-input-bg))`、`var(--fab-glass-filter, var(--nf-glass-input-filter))`、`1px solid var(--fab-glass-border, var(--glass-border))`、`var(--btn-shadow)` 及六态）。
+   - **手机端隔离**：`body.mobile-layer` 下保持既有顶部返回键规范（`.mfs-back` / 胶囊返回），`.ui-close-btn` 自动隐藏（`display: none`）且动态构造时以 `!isMobileLayer()` 守卫。
+   - **严禁**：电脑端窗口/弹层头部残留 `.ds-close-btn`（24×24 方形）或 `.panel-btn` 关闭钮。
 
 ## 2. 组件库 API / Class 速查
 

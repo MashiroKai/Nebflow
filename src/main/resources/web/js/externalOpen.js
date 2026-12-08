@@ -26,6 +26,8 @@
 import { t } from './i18n.js';
 import { EVENTS } from './events.js';
 import { h } from './dom.js';
+import { createUiCloseButton } from './uiKit.js';
+import { isMobileLayer } from './mobile/popSheet.js';
 // C5（登录架构批 2026-12-02）：本面的 401/403 归 sessionGate 统一收口（静默重座
 // 优先 → 重座失败跳官网 → 横幅+reload），不再自带「凭据必需」错误文案。
 import { noteAuthRejected } from './sessionGate.js';
@@ -96,6 +98,18 @@ function setBusy(next) {
 function ensureDialog() {
   if (overlay) return overlay;
   const titleEl = h('div', { class: 'wsp-title' });
+  const headerChildren = isMobileLayer()
+    ? [titleEl]
+    : [
+        createUiCloseButton({
+          className: 'wsp-close',
+          ariaLabel: t('externalOpen.cancel'),
+          title: t('externalOpen.cancel'),
+          onClick: closeDialog,
+        }),
+        titleEl,
+      ];
+  const headerEl = h('div', { class: 'wsp-header' }, headerChildren);
   const hintEl = h('div', { class: 'wsp-crumbs xopen-hint' });
   const input = h('input', {
     class: 'modal-input xopen-input',
@@ -118,7 +132,7 @@ function ensureDialog() {
     class: 'wsp-panel ds-layer xopen-panel',
     role: 'dialog',
     'aria-modal': 'true',
-  }, [titleEl, hintEl, input, err, foot]);
+  }, [headerEl, hintEl, input, err, foot]);
   const root = h('div', { class: 'wsp-overlay ds-overlay xopen-overlay' }, panel);
   document.body.appendChild(root);
   overlay = root;

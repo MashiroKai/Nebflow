@@ -707,6 +707,7 @@ html[data-theme="light"] {
 .tfl-fab-add,
 .stand-fab,
 .g2-fab,
+.ui-close-btn,
 .ui-fab,
 .ui-btn-glass,
 .ui-pill-group,
@@ -780,6 +781,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   .tfl-fab-add:hover,
   .stand-fab:hover,
   .g2-fab:hover,
+  .ui-close-btn:hover,
   body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open:hover {
     background: var(--fab-glass-bg-hover, var(--cv-hover-bg, var(--glass-control-bg-hover)));
     transform: scale(var(--cv-hover-scale, 1.05));
@@ -806,6 +808,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .tfl-fab-add:active,
 .stand-fab:active,
 .g2-fab:active,
+.ui-close-btn:active,
 body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open:active {
   transform: scale(var(--cv-active-scale, 0.96));
 }
@@ -838,7 +841,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .fm-fab:disabled,
 .tfl-fab-add:disabled,
 .stand-fab:disabled,
-.g2-fab:disabled {
+.g2-fab:disabled,
+.ui-close-btn:disabled {
   cursor: not-allowed;
   opacity: 0.35;
 }
@@ -859,7 +863,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   .fm-fab:disabled:hover,
   .tfl-fab-add:disabled:hover,
   .stand-fab:disabled:hover,
-  .g2-fab:disabled:hover {
+  .g2-fab:disabled:hover,
+  .ui-close-btn:disabled:hover {
     transform: none;
     background: var(--fab-glass-bg, var(--cv-bg, var(--glass-bg)));
   }
@@ -883,16 +888,20 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .fm-fab:focus-visible,
 .tfl-fab-add:focus-visible,
 .stand-fab:focus-visible,
-.g2-fab:focus-visible {
+.g2-fab:focus-visible,
+.ui-close-btn:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
-/* .stand-fab / .g2-fab 基准几何（唯一真源 --fab-size / --fab-icon-size） */
+/* .stand-fab / .g2-fab / .ui-close-btn 基准几何（唯一真源 --fab-size / --fab-icon-size） */
 .stand-fab,
-.g2-fab {
+.g2-fab,
+.ui-close-btn {
   width: var(--fab-size, var(--cv-size-circle, 40px));
   height: var(--fab-size, var(--cv-size-circle, 40px));
+  min-width: var(--fab-size, var(--cv-size-circle, 40px));
+  min-height: var(--fab-size, var(--cv-size-circle, 40px));
   padding: 0;
   border-radius: var(--fab-glass-radius, var(--ds-radius-pill));
   /* 悬浮圆钮统一标准（2026-12-07 作者令：以 Canvas 底部悬浮按钮为唯一标准） */
@@ -909,9 +918,13 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
     background-color 0.18s ease;
 }
 .stand-fab svg,
-.g2-fab svg {
+.g2-fab svg,
+.ui-close-btn svg {
   width: var(--fab-icon-size, var(--cv-icon, 18px));
   height: var(--fab-icon-size, var(--cv-icon, 18px));
+  stroke-width: 2;
+  display: block;
+  pointer-events: none;
 }
 .stand-fab--br { position: absolute; right: var(--fab-corner-right, 14px); bottom: var(--fab-corner-bottom, 24px); left: auto; top: auto; }
 .stand-fab--bl { position: absolute; left: var(--fab-corner-left, 16px); bottom: var(--fab-corner-bottom, 24px); right: auto; top: auto; }
@@ -1271,6 +1284,7 @@ body.mobile-layer .g2-fab:active {
   }
   .stand-fab,
   .g2-fab,
+  .ui-close-btn,
   .g2-pill {
     transition-duration: 0.01s;
   }
@@ -1348,6 +1362,7 @@ body.mobile-layer #g2-edge-fade {
   .scroll-new-pill,
   .stand-fab,
   .g2-fab,
+  .ui-close-btn,
   .cfp-search-bar.g2-fab,
   .g2-pill:not(.g2-pill-primary),
   /* 会话页头同构批（件二+件三，2026-11-02）：身份头本体已是零背景零描边

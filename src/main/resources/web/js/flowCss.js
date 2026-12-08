@@ -174,8 +174,8 @@ export const FLOW_CSS = `
 @keyframes flow-viewer-fade { from { opacity: 0; } to { opacity: 1; } }
 .flow-viewer { position: relative; width: calc(100% - 48px); max-height: calc(100% - 48px); display: flex; flex-direction: column; background: var(--glass-bg); border: 1px solid var(--glass-border); border-radius: var(--ds-radius-2xl); overflow: hidden; box-shadow: 0px 8px 32px rgba(0,0,0,0.16); }
 .flow-viewer-header { display: flex; align-items: center; gap: var(--ds-space-2); padding: var(--ds-space-3) var(--ds-space-4); border-bottom: 1px solid var(--glass-border); flex-shrink: 0; }
-.flow-viewer-title { font: 600 var(--ds-fs-body) -apple-system, sans-serif; color: var(--color-text); }
-.flow-viewer-close { margin-left: auto; z-index: 10; }
+.flow-viewer-title { flex: 1; min-width: 0; font: 600 var(--ds-fs-body) -apple-system, sans-serif; color: var(--color-text); }
+.flow-viewer-close { z-index: 10; }
 .flow-viewer .code-copy-btn { right: 40px; }
 .flow-viewer-body { flex: 1; overflow-y: auto; padding: 14px var(--ds-space-5); scrollbar-color: var(--color-frame-border) transparent; }
 .flow-viewer-footer { display: flex; align-items: center; gap: var(--ds-space-2); justify-content: flex-end; padding: var(--ds-space-block-y) var(--ds-space-4); border-top: 1px solid var(--glass-border); flex-shrink: 0; }

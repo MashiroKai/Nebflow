@@ -90,7 +90,8 @@ import state from './state.js';
 // ⑤ Chinese-IME takeover (author ruling 2026-09-12): the ONE composition source = imeGuard.js.
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层选择器铺满屏 + 左上返回（= 取消腿，桌面零变化）。
-import { mobileSheetBack } from './mobile/popSheet.js';
+import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
+import { createUiCloseButton } from './uiKit.js';
 
 let openCtx = null; // live dialog context (singleton reentry guard)
 
@@ -261,7 +262,18 @@ export function openPicker(opts = {}) {
         '</span>' +
       '</div>' +
     '</div>';
-  overlay.querySelector('.wsp-title-slot').replaceWith(titleEl);
+  const wspHeader = document.createElement('div');
+  wspHeader.className = 'wsp-header';
+  if (!isMobileLayer()) {
+    wspHeader.appendChild(createUiCloseButton({
+      className: 'wsp-close',
+      ariaLabel: t('workspacePicker.cancel'),
+      title: t('workspacePicker.cancel'),
+      onClick: () => finish({ type: 'cancel' }),
+    }));
+  }
+  wspHeader.appendChild(titleEl);
+  overlay.querySelector('.wsp-title-slot').replaceWith(wspHeader);
   document.body.appendChild(overlay);
 
   const listEl = overlay.querySelector('.wsp-list');

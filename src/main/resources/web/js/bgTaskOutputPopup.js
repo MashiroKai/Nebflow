@@ -763,13 +763,13 @@ export function openBgTaskOutput(task, bucketSid) {
   overlayEl.innerHTML =
     '<div class="bgt-modal">' +
       '<div class="bgt-header">' +
+        '<button class="bgt-close ui-close-btn nf-glass" type="button" title="Close" aria-label="Close">' + nfIconHtml('delete', 12) + '</button>' +
         '<span class="bgt-state-chip"><span class="bg-task-status bg-status-active bgt-dot" aria-hidden="true"></span>' +
         '<span class="bgt-state-label"></span></span>' +
         '<div class="bgt-title-wrap">' +
           '<div class="bgt-title"></div>' +
           '<div class="bgt-subtitle"></div>' +
         '</div>' +
-        '<button class="bgt-close ds-close-btn" type="button" aria-label="Close">' + nfIconHtml('delete', 12) + '</button>' +
       '</div>' +
       '<div class="bgt-error bgt-hidden"></div>' +
       '<div class="bgt-body code-block-wrap">' +

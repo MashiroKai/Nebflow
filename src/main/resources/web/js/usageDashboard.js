@@ -171,14 +171,15 @@ function buildShell() {
 
   // header
   const header = el('div', 'ud-header');
-  const title = el('span', '', t('usage.title'));
-  title.id = 'usage-title';
-  const closeBtn = el('button', 'panel-btn', '');
+  const closeBtn = el('button', 'ui-close-btn nf-glass', '');
+  closeBtn.type = 'button';
   closeBtn.id = 'usage-close';
   closeBtn.title = t('usage.close');
   closeBtn.setAttribute('aria-label', t('usage.close'));
   closeBtn.innerHTML = '<i data-lucide="x"></i>';
-  header.append(title, closeBtn);
+  const title = el('span', '', t('usage.title'));
+  title.id = 'usage-title';
+  header.append(closeBtn, title);
 
   // filter row (global filters — spec §2.3)
   const filtersWrap = el('div', 'ud-filters');
@@ -1042,12 +1043,14 @@ async function loadDrill(dateKey) {
     });
     dims.appendChild(b);
   }
-  header.appendChild(dims);
-  const closeD = el('button', 'panel-btn', '');
+  const closeD = el('button', 'ui-close-btn nf-glass', '');
+  closeD.type = 'button';
   closeD.innerHTML = '<i data-lucide="x"></i>';
   closeD.title = t('usage.close');
+  closeD.setAttribute('aria-label', t('usage.close'));
   closeD.addEventListener('click', closeDrill);
-  header.appendChild(closeD);
+  header.prepend(closeD);
+  header.appendChild(dims);
   drill.appendChild(header);
   createIconsIn(drill);
 
