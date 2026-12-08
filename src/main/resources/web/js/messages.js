@@ -10,6 +10,7 @@ import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount
 import {
   convItemKey, isManualUnread, setManualUnread, clearManualUnread,
   isConvHidden, hideConv, unhideConv, setClearedBeforeTs, isClearedBefore,
+  isBotSessionArchived, archiveBotSession, unarchiveBotSession,
   isConvPinnedLocal, setConvPinnedLocal, replaceConvPinnedLocal,
   swipeStateSignature, bindSwipeListContainer, enhanceConvRowSwipe,
 } from './components/convSwipeActions.js';
@@ -1084,6 +1085,25 @@ function renderList() {
 }
 
 let botCacheListenerBound = false;
+let archiveViewOpen = false;
+
+function syncArchiveViewHostClasses() {
+  const panel = document.getElementById('panel-messages');
+  if (panel) panel.classList.toggle('is-archive-view', archiveViewOpen);
+  const mobilePage = document.querySelector('#mobile-pages .mobile-page[data-page="messages"]');
+  if (mobilePage) mobilePage.classList.toggle('is-archive-view', archiveViewOpen);
+}
+
+function setArchiveViewOpen(open) {
+  const next = Boolean(open);
+  if (archiveViewOpen === next) {
+    syncArchiveViewHostClasses();
+    return;
+  }
+  archiveViewOpen = next;
+  syncArchiveViewHostClasses();
+  if (typeof renderList === 'function') renderList();
+}
 
 function getBotAndTempSessions() {
   // 封存（bot-release-hide 批）：bot/临时会话行整段不入列表 —— 列表里既无行可点，
@@ -1092,6 +1112,15 @@ function getBotAndTempSessions() {
   if (!botEnabled()) return [];
   if (!botCacheListenerBound) {
     botCacheListenerBound = true;
+    window.addEventListener(EVENTS.BOT_ARCHIVE_VIEW_OPEN, (e) => {
+      setArchiveViewOpen(e?.detail?.open !== false);
+    });
+    window.addEventListener(EVENTS.BOT_SESSION_ARCHIVE_CHANGED, () => {
+      if (typeof renderList === 'function') renderList();
+    });
+    window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => {
+      if (archiveViewOpen) setArchiveViewOpen(false);
+    });
     window.addEventListener(EVENTS.BOT_CACHE_UPDATED, () => {
       if (typeof renderList === 'function') renderList();
     });
@@ -1149,7 +1178,8 @@ function countRunningBgAgentsForSession(sid) {
   return n;
 }
 
-function botSessionRow(s) {
+function botSessionRow(s, opts = {}) {
+  const archived = Boolean(opts && opts.archived);
   const isPinned = sessionPinned(s);
   const row = el('div', `fm-row fm-conv-row bot-conv-row${isPinned ? ' is-pinned' : ''}`);
   row.setAttribute('role', 'option');
@@ -1229,22 +1259,30 @@ function botSessionRow(s) {
   const titleText = (botMatch && botMatch.name) || s.name || '新对话';
   const sessKey = convItemKey('sess', s.id);
   enhanceConvRowSwipe(row, {
+    mode: archived ? 'archive' : 'conversation',
     unreadCount: unread,
     pinned: isPinned,
     deleteKind: (s.sessionKind === 'bot' || botMatch) ? 'bot' : 'temp',
+    deleteLabel: t('messages.delete'),
+    hideLabel: t('messages.archive'),
+    restoreLabel: t('messages.restore'),
     title: titleText,
-    onTogglePin: () => toggleSessionPin(s),
-    onPopout: () => openPopoutWindow({
+    onTogglePin: archived ? null : () => toggleSessionPin(s),
+    onPopout: archived ? null : () => openPopoutWindow({
       sessId: s.id,
       botId: botMatch ? botMatch.id : (s.botId || ''),
     }),
-    onToggleRead: () => {
+    onToggleRead: archived ? null : () => {
       setBotSessionUnreadCount(s.id, unread > 0 ? 0 : 1);
       renderList();
       updateBadge();
     },
     onHide: () => {
-      hideConv(sessKey);
+      archiveBotSession(s.id);
+      renderList();
+    },
+    onRestore: () => {
+      unarchiveBotSession(s.id);
       renderList();
     },
     onDelete: async () => {
@@ -1254,7 +1292,7 @@ function botSessionRow(s) {
         await deleteTempSession(s.id);
       }
       clearManualUnread(sessKey);
-      unhideConv(sessKey);
+      unarchiveBotSession(s.id);
       clearDraft(draftKeyForSession(s.id));
       writeBotSessionsSnapshot(state.sessions);
       renderList();
@@ -1295,11 +1333,28 @@ function mountAuthNotice(box, kind, extraCls) {
   box.appendChild(wrap);
 }
 
+function renderArchiveHeader() {
+  const header = el('div', 'fm-archive-header');
+  const backBtn = el('button', 'fm-archive-back-btn g2-fab');
+  backBtn.type = 'button';
+  backBtn.setAttribute('aria-label', t('messages.back'));
+  backBtn.title = t('messages.back');
+  backBtn.innerHTML = '<i data-lucide="arrow-left"></i>';
+  backBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setArchiveViewOpen(false);
+  });
+  const titleEl = el('span', 'fm-archive-title', t('messages.archivedSessions'));
+  header.append(backBtn, titleEl);
+  return header;
+}
+
 /** 列表重建本体（重渲保焦包装见 renderList）。 */
 function renderListInner() {
   const box = document.getElementById('fm-conversations');
   if (!box) return;
   bindSwipeListContainer(box);
+  syncArchiveViewHostClasses();
   box.innerHTML = '';
   updateBadge();
   const sig = rosterSignature(conversations);
@@ -1335,6 +1390,23 @@ function renderListInner() {
     renderedListSig = sig;
     return;
   }
+  if (archiveViewOpen) {
+    box.appendChild(renderArchiveHeader());
+    const archivedBotTemp = botTempSessions
+      .filter((s) => s && isBotSessionArchived(s.id))
+      .map((s) => ({ kind: 'botTemp', pinned: sessionPinned(s) ? 1 : 0, ts: s.updatedAt || s.createdAt || 0, item: s }))
+      .sort((a, b) => (b.pinned - a.pinned) || (b.ts - a.ts));
+    if (archivedBotTemp.length === 0) {
+      box.appendChild(el('div', 'fm-empty fm-archive-empty', t('messages.archivedEmpty')));
+    } else {
+      for (const entry of archivedBotTemp) {
+        box.appendChild(botSessionRow(entry.item, { archived: true }));
+      }
+    }
+    createIconsIn(box);
+    renderedListSig = sig;
+    return;
+  }
   const visibleConvs = conversations.filter((c) => {
     if (!c) return false;
     const key = c.conversationId ? convItemKey('conv', c.conversationId) : '';
@@ -1345,8 +1417,7 @@ function renderListInner() {
   });
   const visibleBotTemp = botTempSessions.filter((s) => {
     if (!s) return false;
-    const lastTs = s.lastMessageAt || s.updatedAt || s.createdAt || 0;
-    return !isConvHidden(convItemKey('sess', s.id), lastTs);
+    return !isBotSessionArchived(s.id);
   });
   if (visibleConvs.length === 0 && visibleBotTemp.length === 0) {
     box.appendChild(el('div', 'fm-empty', t('messages.empty')));

@@ -458,6 +458,13 @@ export default {
   'messages.listLoadFailed': "Couldn't load conversations",
   'messages.retry': 'Retry',
   'messages.backToAgent': 'Back to the agent conversation',
+  'messages.archive': 'Archive',
+  'messages.archivedSessions': 'Archived Sessions',
+  'messages.archivedEmpty': 'No archived sessions',
+  'messages.restore': 'Restore',
+  'messages.delete': 'Delete',
+  'messages.back': 'Back',
+  'messages.openArchive': 'Archived Sessions',
   // 🔴 `systemNowFriends` belongs to the **friend-acceptance** context (its only
   // legal consumer = the `friend_accepted` branch of `onFriendEvent` in
   // messages.js) ⇒ the two group keys below are the **key split** product

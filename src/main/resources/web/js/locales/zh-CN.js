@@ -462,6 +462,13 @@ export default {
   'messages.listLoadFailed': '会话列表加载失败',
   'messages.retry': '重试',
   'messages.backToAgent': '返回智能体对话',
+  'messages.archive': '归档',
+  'messages.archivedSessions': '已归档会话',
+  'messages.archivedEmpty': '暂无已归档会话',
+  'messages.restore': '恢复',
+  'messages.delete': '删除',
+  'messages.back': '返回',
+  'messages.openArchive': '已归档会话',
   // 🔴 `systemNowFriends` = **好友接受流程**的语境（唯一合法消费点 =
   // messages.js `onFriendEvent` 的 `friend_accepted` 分支）⇒ 下条群语境键是
   // **拆键**产物（2026-09-16 作者令「入群提示还是：你们已成为好友，这不对」：
