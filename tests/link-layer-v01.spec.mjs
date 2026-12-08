@@ -254,6 +254,7 @@ async function setupContext(browser, { width, height, theme }) {
     if (th === 'dark') document.documentElement.classList.add('dark');
     else document.documentElement.classList.remove('dark');
   }, theme);
+  await page.waitForTimeout(250);
 
   return { ctx, page, pageErrors, consoleErrors };
 }
