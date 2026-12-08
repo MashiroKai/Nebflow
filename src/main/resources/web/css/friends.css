@@ -2091,26 +2091,6 @@ body:not(.mobile-layer) #profile-face-overlay {
   -webkit-user-select: none;
 }
 
-.row.ai.bot-msg-has-avatar {
-  position: relative;
-  padding-left: 36px;
-}
-
-.chat-msg-avatar {
-  position: absolute;
-  left: 0;
-  top: 2px;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  overflow: hidden;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
 /* ── ① 引用块（气泡内，被引消息摘要 + 可辨识样式）──────────────────────────
    🔴 **D1（作者 2026-09-19 04:22 照案）= 下沉面**：材质由「浮起卡面（`--color-surface`
    + `--msg-meta-card-shadow`）」改为**比气泡底再退一档的填充 + 零阴影**（light

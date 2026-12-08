@@ -399,3 +399,82 @@ test('Mobile: unified left-edge right-swipe back across conversations, subpages,
 
   expect(errors).toEqual([]);
 });
+
+test('Mobile: browser popstate guard, multi-layer back parity, widened 40px hotspot, and no bot reply avatar', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  const scenario = createScenario();
+  await bootMobile(page, scenario);
+  const baseUrl = page.url();
+
+  // 1. CSS overscroll-behavior-x: none on mobile-layer & html
+  const overscroll = await page.evaluate(() => ({
+    html: getComputedStyle(document.documentElement).overscrollBehaviorX,
+    body: getComputedStyle(document.body).overscrollBehaviorX,
+    pages: getComputedStyle(document.getElementById('mobile-pages')).overscrollBehaviorX,
+  }));
+  expect(overscroll).toEqual({ html: 'none', body: 'none', pages: 'none' });
+
+  // 2. Browser popstate guard: messages -> chat -> reminder -> 2x goBack() pops layer-by-layer without leaving app
+  await page.locator('.mobile-page[data-page="messages"] .fm-conv-row', { hasText: 'PsCube' }).first().click();
+  await expect(page.locator('#bot-mobile-topbar-pill')).toBeVisible();
+  await page.locator('#bot-mobile-topbar-pill [data-bot-action="auto-tasks"]').click();
+  await expect(page.locator('.mobile-page.live[data-page="reminder"]')).toBeVisible();
+  expect(await page.evaluate(() => window.__nfMobileNav?.stack)).toEqual(['messages', 'chat', 'reminder']);
+  expect(await page.evaluate(() => window.history.state?.__nfMobileBackSentinel)).toBe(true);
+
+  await page.goBack();
+  await page.waitForTimeout(80);
+  expect(await page.evaluate(() => window.__nfMobileNav?.stack)).toEqual(['messages', 'chat']);
+  expect(page.url()).toBe(baseUrl);
+  expect(await page.evaluate(() => window.history.state?.__nfMobileBackSentinel)).toBe(true);
+
+  await page.goBack();
+  await page.waitForTimeout(80);
+  expect(await page.evaluate(() => window.__nfMobileNav?.stack)).toEqual(['messages']);
+  expect(page.url()).toBe(baseUrl);
+  expect(await page.evaluate(() => !!window.history.state?.__nfMobileBackSentinel)).toBe(false);
+
+  // 3. Multi-layer back parity: workbench -> plugins -> left-edge swipe (x=38 inside 40px hotspot) -> returns to workbench
+  await page.locator('#mobile-dock .dock-key[data-dock="workbench"]').click();
+  await expect(page.locator('.mobile-page.live[data-page="workbench"]')).toBeVisible();
+  await page.locator('.mf-hub-row[data-hub-page="plugins"]').click();
+  await expect(page.locator('.mobile-page.live[data-page="plugins"]')).toBeVisible();
+  expect(await page.evaluate(() => window.__nfMobileNav?.stack)).toEqual(['workbench', 'plugins']);
+  await dispatchSwipe(page, { x0: 38, y0: 420, x1: 150, y1: 422 });
+  await expect(page.locator('.mobile-page.live[data-page="workbench"]')).toBeVisible();
+  expect(await page.evaluate(() => window.__nfMobileNav?.stack)).toEqual(['workbench']);
+
+  // 4. Bot reply has NO .chat-msg-avatar, header avatar still opens bot-profile, and swipe back returns chat -> messages
+  await page.locator('#mobile-dock .dock-key[data-dock="messages"]').click();
+  await page.locator('.mobile-page[data-page="messages"] .fm-conv-row', { hasText: 'PsCube' }).first().click();
+  await expect(page.locator('#bot-header-avatar')).toBeVisible();
+
+  await page.evaluate(async () => {
+    const chatMod = await import('/js/chat.js');
+    chatMod.appendAiText('你好，我是无头像气泡的 Bot 回复测试消息，正文宽度应该完整占满气泡区域。');
+    chatMod.finishAi?.();
+  });
+  await expect(page.locator('#chat .row.ai .bubble', { hasText: '无头像气泡的 Bot 回复' }).first()).toBeVisible();
+  await expect(page.locator('#chat .row.ai .chat-msg-avatar')).toHaveCount(0);
+  await expect(page.locator('#chat .row.ai.bot-msg-has-avatar')).toHaveCount(0);
+
+  await page.waitForTimeout(350);
+  await page.screenshot({
+    path: 'D:/stand/stand/.stand/tmp/fix-edge-back-browser-conflict-and-no-bot-msg-avatar-20261208/evidence/mobile-bot-reply-no-avatar.png',
+  });
+
+  // Tap #bot-header-avatar -> opens bot-profile -> left-edge swipe -> returns to chat -> left-edge swipe -> messages
+  await page.locator('#bot-header-avatar').click();
+  await expect(page.locator('.mobile-subpage[data-subpage="bot-profile"]')).toBeVisible();
+  await dispatchSwipe(page, { x0: 14, y0: 420, x1: 140, y1: 422 });
+  await expect(page.locator('.mobile-subpage[data-subpage="bot-profile"]')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__nfMobileNav?.stack)).toEqual(['messages', 'chat']);
+
+  await dispatchSwipe(page, { x0: 14, y0: 420, x1: 140, y1: 422 });
+  await expect(page.locator('.mobile-page.live[data-page="messages"]')).toBeVisible();
+  expect(await page.evaluate(() => window.__nfMobileNav?.stack)).toEqual(['messages']);
+
+  expect(errors).toEqual([]);
+});

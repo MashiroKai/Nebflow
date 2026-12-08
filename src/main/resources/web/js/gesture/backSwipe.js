@@ -67,6 +67,7 @@ export function pushBackHandler(panelId, onBack, opts = {}) {
   const entry = { id, onBack, root: opts.root || null };
   stack.push(entry);
   document.documentElement.dataset.backSwipeDepth = String(stack.length);
+  document.dispatchEvent(new CustomEvent('nf:back-stack-change'));
   return {
     id,
     release: () => popBackHandler(id),
@@ -80,6 +81,7 @@ export function popBackHandler(panelId) {
   if (i >= 0) stack.splice(i, 1);
   document.documentElement.dataset.backSwipeDepth = String(stack.length);
   if (!stack.length) cleanupGesture();
+  if (i >= 0) document.dispatchEvent(new CustomEvent('nf:back-stack-change'));
 }
 
 /** 清掉「根元素已不可见/已卸载」的残留登记项（面板自己关掉但没调 pop 的情况）。

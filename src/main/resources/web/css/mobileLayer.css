@@ -638,6 +638,15 @@ body.mobile-layer {
   --fab-corner-top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
   --mobile-fab-layer: 0px;
   --mobile-composer-layer: 0px;
+  overscroll-behavior-x: none;
+}
+html:has(body.mobile-layer),
+body.mobile-layer #mobile-pages,
+body.mobile-layer .mobile-page,
+body.mobile-layer .mobile-page-body,
+body.mobile-layer #main,
+body.mobile-layer #chat {
+  overscroll-behavior-x: none;
 }
 /* 末端净空**声明在页壳上**：两层改写（钮带/输入条）也挂在同一个 `.mobile-page`
    元素上 ⇒ `var()` 在该元素上解析，页级改写即时生效（写在 body 上会被 body 层
