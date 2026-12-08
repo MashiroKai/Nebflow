@@ -66,6 +66,7 @@ const task = (i) => {
   const event = i % 3 === 0;
   return {
     id: `cc-seed-${i}`,
+    targetSessionId: 'corner-chrome-root',
     title: event ? `事件触发任务 ${i}：日志出现 ERROR 时转发给 Spider` : `定时任务 ${i}：每天 ${String(7 + (i % 12)).padStart(2, '0')}:30 汇总昨日变更`,
     kind: event ? 'conditional' : 'schedule',
     status: i % 4 === 0 ? 'paused' : 'running',
@@ -332,9 +333,7 @@ async function runLeg(browser, spec, log) {
     await session.frame({ type: 'daemonStatus', daemons: DAEMONS });
     await settle(session.page);
     if (spec.mobile) {
-      await session.page.click('#mobile-dock .dock-key[data-dock="workbench"]');
-      await session.page.waitForSelector('.mobile-page[data-page="workbench"].live', { timeout: 8000 });
-      await session.page.click('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="reminder"]');
+      await session.page.evaluate(() => import('/js/mobile/navController.js').then((m) => m.pushPage('reminder')));
       await session.page.waitForSelector(SURFACE_MOBILE + '.live', { timeout: 8000 });
     } else {
       await session.page.evaluate(() => { /** @type {any} */ (document.getElementById('reminder-btn'))?.click(); });

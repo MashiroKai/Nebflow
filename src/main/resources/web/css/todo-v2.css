@@ -339,38 +339,81 @@
   gap: 8px;
 }
 
-/* 首让位（标准 §4.2「内容起始位置」）：本面的头带是**流内**带 ⇒ 让位机制 =
-   带高取标准角带上限 --cc-safe-top，标题/计数按角槽内距侧移。于是角件只活在带
-   内、内容主体从带下缘起笔，静止态与滚动态都不与角件相交（判据见
-   tests/corner-chrome-autotask.spec.mjs C2/C3）。 */
-#reminder-panel .reminder-panel-header {
-  min-height: var(--cc-safe-top);
-  padding-inline: calc(var(--cc-corner-inset) + var(--cc-corner-size) + var(--cc-corner-gap)) var(--ds-space-3);
-  align-items: center;
-}
-
 /* ── 自动任务独立面板（.v2-shell / #reminder-panel） ──────────────────────── */
+/* 统一悬浮顶带（桌面与手机共用）：顶栏退为零高透明悬浮层，内容区通过
+   padding-top / scroll-padding-top 让位并通顶滚动穿过。 */
 #reminder-panel .reminder-panel-body {
   padding: 0;
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
+  overflow-x: clip;
 }
 
 #reminder-panel .v2-auto-shell {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
+  overflow-x: clip;
 }
 
 #reminder-panel .v2-auto-scroll {
   /* 尾让位（标准 §4.3「内容结束位置」）：值 = 面根上实测发布的
-     --cc-bottom-clearance（js/cornerChrome.js#syncCornerClearance 只有一个来源），
-     滚到底时末条停在角件带之上、再上滑也滑不动；角件缺席 ⇒ 0，零多余留白。
-     改前这里写死 84px / 手机档 --mpage-fab-clearance，两档都与真钮带对不上
-     （标准 §5 取证表逐条给了改前读数）。 */
-  padding: 10px 14px var(--cc-bottom-clearance);
+     --cc-bottom-clearance；禁止使用 padding 简写覆盖双端 padding-top。 */
+  padding-inline: 14px;
+  padding-bottom: var(--cc-bottom-clearance);
   scroll-padding-bottom: var(--cc-bottom-clearance);
+  min-width: 0;
+  overflow-x: clip;
+}
+
+body:not(.mobile-layer) #reminder-panel .v2-auto-shell {
+  --v2-desk-clear: calc(var(--cc-corner-inset, 12px) + var(--cc-corner-size, 40px) + 8px);
+  --v2-desk-clear-seg: calc(var(--v2-desk-clear) + 38px + 8px);
+}
+
+body:not(.mobile-layer) #reminder-panel .v2-seg-wrap {
+  position: absolute;
+  top: var(--v2-desk-clear);
+  left: 0;
+  right: 0;
+  z-index: 19;
+  display: flex;
+  justify-content: center;
+  padding: 0 14px;
+  pointer-events: none;
+  background: transparent;
+}
+
+body:not(.mobile-layer) #reminder-panel .v2-seg-bar {
+  pointer-events: auto;
+  border-radius: var(--ds-radius-pill);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 3px 4px;
+  height: 38px;
+}
+
+body:not(.mobile-layer) #reminder-panel .v2-seg-bar::-webkit-scrollbar { display: none; }
+
+body:not(.mobile-layer) #reminder-panel .v2-auto-scroll {
+  min-height: 0;
+  height: 100%;
+  padding-top: var(--v2-desk-clear-seg);
+  scroll-padding-top: var(--v2-desk-clear-seg);
+}
+
+body:not(.mobile-layer) #reminder-panel .v2-auto-shell:not(:has(.v2-seg-wrap)) .v2-auto-scroll {
+  padding-top: var(--v2-desk-clear);
+  scroll-padding-top: var(--v2-desk-clear);
+}
+
+#reminder-panel .auto-task-close {
+  box-shadow: none;
 }
 
 /* 自动任务面的角件几何：尺寸/落位从标准令牌派生（改前 = 48px 字面量 + 视口
@@ -529,13 +572,17 @@ body.mobile-layer .td-scroll:has(.td-list-fab) { padding-bottom: var(--mpage-fab
 body.mobile-layer .v2-auto-shell.is-mobile .v2-auto-scroll {
   --td-fab-inset: var(--cc-corner-inset);
   --td-fab-size: var(--cc-corner-size);
-  padding: 10px 14px var(--cc-bottom-clearance);
+  padding-inline: var(--mpad-x, 16px);
+  padding-bottom: var(--cc-bottom-clearance);
   scroll-padding-bottom: var(--cc-bottom-clearance);
+  min-width: 0;
+  overflow-x: clip;
 }
 body.mobile-layer .mobile-page[data-page="reminder"] #reminder-panel {
   width: 100%;
   height: 100%;
   max-height: none;
+  padding: 0;
   border-radius: var(--ds-radius-none);
   box-shadow: none;
   border: none;
@@ -573,6 +620,12 @@ body.mobile-layer .v2-auto-shell.is-mobile .v2-seg-bar {
   height: 40px;
 }
 body.mobile-layer .v2-auto-shell.is-mobile .v2-seg-bar::-webkit-scrollbar { display: none; }
+body.mobile-layer .v2-auto-shell.is-mobile .v2-seg-bar .ds-btn-row__item {
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 13px;
+  padding: 0 11px;
+}
 body.mobile-layer .v2-auto-shell.is-mobile .v2-auto-scroll {
   min-height: 0;
   height: 100%;
@@ -596,11 +649,13 @@ body.mobile-layer .v2-auto-shell.is-mobile:not(:has(.v2-seg-wrap)) .v2-auto-scro
   flex-direction: column;
   height: 100%;
   width: 100%;
+  min-width: 0;
   border-radius: var(--ds-radius-none);
   background: var(--ds-surface-sunken);
   color: var(--color-text);
   position: relative;
   overflow: hidden;
+  overflow-x: clip;
 }
 
 .v2-header {
@@ -654,6 +709,8 @@ body.mobile-layer .v2-auto-shell.is-mobile:not(:has(.v2-seg-wrap)) .v2-auto-scro
 
 .v2-scroll {
   flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: clip;
   overflow-y: auto;
   padding: 6px 16px 24px;
   display: flex;
@@ -863,6 +920,7 @@ body.mobile-layer .v2-scroll {
   padding: 1px 7px;
   border-radius: var(--ds-radius-pill);
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .v2-cmd-code {
@@ -882,6 +940,9 @@ body.mobile-layer .v2-scroll {
   color: var(--color-text-muted);
   line-height: 1.4;
   padding-top: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .v2-row-controls {
@@ -1165,6 +1226,11 @@ body.mobile-layer .v2-top-create-btn::after {
    分段签、标签、开关同一档）。作用域只在本面表单内，待办面同名类不动。 */
 #reminder-panel .v2-inline-form :is(.v2-btn-ghost, .v2-btn-primary) {
   border-radius: var(--ds-radius-pill);
+}
+#reminder-panel .v2-inline-form .v2-btn-primary {
+  background: rgb(var(--sapphire));
+  color: #fff;
+  box-shadow: none;
 }
 
 .v2-field-label {

@@ -190,7 +190,7 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
     if (!mobile && !closeCorner && typeof onClose === 'function') {
       closeCorner = document.createElement('button');
       closeCorner.type = 'button';
-      closeCorner.className = 'g2-fab cc-corner cc-corner--tl auto-task-close';
+      closeCorner.className = 'g2-fab ui-close-btn nf-glass cc-corner cc-corner--tl auto-task-close';
       closeCorner.title = '关闭';
       closeCorner.setAttribute('aria-label', '关闭自动任务');
       closeCorner.appendChild(svgIcon(['M18 6 6 18', 'm6 6 12 12']));
@@ -415,8 +415,8 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
             <div class="v2-field-hint" style="margin-top:6px;">到点或事件满足时，自动转发给 Spider 执行并记录上次结果</div>
           </div>
           <div class="v2-form-foot">
-            <button type="button" class="v2-btn-ghost" data-auto="cancel">取消</button>
-            <button type="button" class="v2-btn-primary" data-auto="save">保存任务</button>
+            <button type="button" class="v2-btn-ghost ui-btn ui-btn-secondary" data-auto="cancel">取消</button>
+            <button type="button" class="v2-btn-primary ui-btn ui-btn-primary" data-auto="save">保存任务</button>
           </div>
         </div>
       `;
