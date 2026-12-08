@@ -52,7 +52,8 @@ import { chatViews, setActiveView, activeView } from './chatView.js';
 import { emit } from './events.js';
 import { cleanupCardIframes, resetCardAccumulator } from './cardRegistry.js';
 import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
-import { getCachedSessionHistory, saveSessionScrollState, evictSessionHistoryCache } from './chat/sessionHistoryCache.js';
+import { getCachedSessionHistory, getCachedSessionHistoryAsync, saveSessionScrollState, evictSessionHistoryCache } from './chat/sessionHistoryCache.js';
+import { pauseSessionPrefetch } from './chat/sessionPrefetch.js';
 import { t, getLocale, setLocale, getAvailableLocales } from './i18n.js';
 // neblink 设置页取数/绑定面（`fetchNeblinkStatus` / `neblinkSettingsHTML` /
 // `accountCardHTML` / `bindNeblinkEvents`）随账户栏整件退役（2026-11-18 16:36 作者令）
@@ -227,10 +228,10 @@ export function switchToSession(sessionId) {
   const prevId = state.activeSessionId;
   saveSessionScrollState(prevId, chatViews.primary?.dom?.chat);
   state.activeSessionId = sessionId;
-  window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId } }));
   setActiveView(chatViews.primary);
   saveInputDraft(prevId);
   resetChatForActiveSession();
+  window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId } }));
   restoreInputDraft(sessionId);
   clearMemoryCache();
   // Card iframes die with the previous session's chat DOM — their pending
@@ -2109,6 +2110,7 @@ export function resetChatForActiveSession() {
   });
   state.sessionToolCards = {};
   const sid = state.activeSessionId;
+  pauseSessionPrefetch();
   const isStreaming = state.busySessionIds.has(sid);
   const cached = sid ? getCachedSessionHistory(sid) : null;
 
@@ -2148,8 +2150,8 @@ export function resetChatForActiveSession() {
     sendWs({
       type: 'getHistory',
       sessionId: sid,
-      limit: 50,
-      maxBytes: 2 * 1024 * 1024,
+      limit: 20,
+      maxBytes: 512 * 1024,
       ...(cached.pageFingerprint ? { knownFingerprint: cached.pageFingerprint } : {}),
     });
   } else {
@@ -2160,7 +2162,27 @@ export function resetChatForActiveSession() {
     syncScrollPill(pv, true);
 
     if (sid) {
-      sendWs({ type: 'getHistory', sessionId: sid, limit: 50, maxBytes: 2 * 1024 * 1024 });
+      sendWs({ type: 'getHistory', sessionId: sid, limit: 20, maxBytes: 512 * 1024 });
+      const paginationAtStart = pv.pagination;
+      getCachedSessionHistoryAsync(sid).then((idbHit) => {
+        if (!idbHit || !Array.isArray(idbHit.messages)) return;
+        if (pv.sessionId !== sid || pv.pagination !== paginationAtStart || !pv.pagination.pendingInitialLoad) return;
+        hideHistoryLoader();
+        pv.pagination.pendingInitialLoad = false;
+        pv.pagination.pendingReconcile = true;
+        replayHistoryPageInitialLoad({
+          type: 'historyPage',
+          sessionId: sid,
+          messages: idbHit.messages,
+          total: idbHit.total,
+          offset: idbHit.offset,
+          hasMore: idbHit.hasMore,
+          pageFingerprint: idbHit.pageFingerprint,
+          _fromCache: true,
+          _scrollTop: idbHit.scrollTop,
+          _atBottom: idbHit.atBottom,
+        }, pv);
+      });
     }
 
     // Restore buffered thinking + text

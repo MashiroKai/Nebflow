@@ -67,7 +67,7 @@ export function replayHistoryPageInitialLoad(msg, view) {
   const isAskPermissionPending = !!(lastHistMsg && lastHistMsg.type === 'askPermission'
     && lastHistMsg.toolName);
   const replaySig = JSON.stringify([
-    msg.messages,
+    msg.pageFingerprint || msg.messages,
     state.busySessionIds.has(sid),
     isAskUserPending,
     isAskPermissionPending,
