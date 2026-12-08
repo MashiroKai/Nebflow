@@ -98,24 +98,42 @@
   to   { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-/* ── Panel Header ─────────────────────────────────────────────────────── */
+/* ── Panel Header (Unified Floating Top Band) ─────────────────────────── */
 .reminder-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--ds-space-3) 14px var(--ds-space-1h);
-  flex-shrink: 0;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 0;
+  min-height: 0;
+  padding: 0;
+  z-index: 20;
+  pointer-events: none;
+  background: transparent;
 }
 .reminder-panel-title {
+  position: absolute;
+  top: var(--cc-corner-inset, 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  height: var(--cc-corner-size, 40px);
+  padding: 0 var(--ds-space-4, 16px);
+  border-radius: var(--ds-radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: calc(100% - 128px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--ds-fs-body);
   font-weight: 600;
   color: var(--color-text);
   letter-spacing: -0.02em;
+  pointer-events: none;
 }
 .reminder-panel-header-right {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-1h);
+  display: none;
 }
 .reminder-panel-count {
   font-size: var(--ds-fs-meta);
@@ -129,6 +147,8 @@
 .reminder-panel-body {
   flex: 1;
   overflow-y: auto;
+  overflow-x: clip;
+  min-width: 0;
   padding: var(--ds-space-1) var(--ds-space-1h) var(--ds-space-2);
   min-height: 100px;
   scroll-behavior: smooth;

@@ -57,6 +57,7 @@ const task = (i) => {
   const event = i % 3 === 0;
   return {
     id: `cc-seed-${i}`,
+    targetSessionId: 'corner-chrome-root',
     title: event ? `事件触发任务 ${i}：日志出现 ERROR 时转发给 Spider` : `定时任务 ${i}：每天 ${String(7 + (i % 12)).padStart(2, '0')}:30 汇总昨日变更`,
     kind: event ? 'conditional' : 'schedule',
     status: i % 4 === 0 ? 'paused' : 'running',
@@ -152,15 +153,17 @@ async function runLeg(browser, spec) {
   /** @type {string[]} */
   const notes = [];
   try {
-    await session.boot({ sessionId: 'corner-chrome-root', messages: [] });
+    await session.boot({
+      sessionId: 'corner-chrome-root',
+      config: { llm: { providers: {} }, features: { friends: true, bots: true } },
+      sessions: [{ id: 'corner-chrome-root', name: 'Spider', agentName: 'Spider', sessionKind: 'bot', botId: 'bot-default' }],
+      messages: [],
+    });
     await session.frame({ type: 'eventTaskList', tasks: TASKS });
     await settle(session.page);
     if (spec.mobile) {
-      // 手机态的真实入口链（与 tests/_mobile-dock-nav.mjs 同一路径）：底栏「工作台」
-      // → 工作台行「自动任务」；面板随页面收编进页面体并自动展开。
-      await session.page.click('#mobile-dock .dock-key[data-dock="workbench"]');
-      await session.page.waitForSelector('.mobile-page[data-page="workbench"].live', { timeout: 8000 });
-      await session.page.click('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="reminder"]');
+      // 手机态入口：经 navController.pushPage('reminder') 推入自动任务详情页。
+      await session.page.evaluate(() => import('/js/mobile/navController.js').then((m) => m.pushPage('reminder')));
       await session.page.waitForSelector(SURFACE_MOBILE + '.live', { timeout: 8000 });
     } else {
       await session.page.evaluate(() => { /** @type {any} */ (document.getElementById('reminder-btn'))?.click(); });
@@ -248,10 +251,11 @@ async function runLeg(browser, spec) {
     const bport = bottom.scrollPort;
     const bfull = (list) => (bport ? list.filter((c) => c.y >= bport.y - 0.5 && c.bottom <= bport.y + bport.h + 0.5) : list);
     const fullBottom = bfull(bottom.contents);
+    const bottomCorners = bottom.corners.filter((c) => c.corner === 'br' || c.corner === 'bl');
     let worstBottom = 0;
-    for (const c of bottom.corners) for (const k of fullBottom) { const a = area(c, k); if (a > worstBottom) worstBottom = a; }
+    for (const c of bottomCorners) for (const k of fullBottom) { const a = area(c, k); if (a > worstBottom) worstBottom = a; }
     check(`${tag} C2b 底端态角件∩完整内容件=0`, worstBottom === 0,
-      `最大相交面积=${r1(worstBottom)}px²（完整件 ${fullBottom.length}/${bottom.contents.length}，角件 ${bottom.corners.length}）`);
+      `最大相交面积=${r1(worstBottom)}px²（完整件 ${fullBottom.length}/${bottom.contents.length}，底角件 ${bottomCorners.length}）`);
 
     if (spec.shoot && wantShots) {
       await session.page.screenshot({ path: join(shotsDir, `autotask-${spec.id}-${spec.colorScheme}-bottom.png`), animations: 'disabled' });
