@@ -90,6 +90,8 @@ import { bindImeGuard, isImeComposing } from './imeGuard.js';
 // 复用主窗同一管线 —— 识别流/双模/态机全在 voiceEngine.js，组件只做「键 ⇄ 输入框」
 // 接线）。本模块不再持任何输入条装配语句（三面零分叉；设备面本批补齐语音）。
 import { buildFmComposer } from './messages/fmComposer.js';
+import { getDraft, setDraft, clearDraft, draftKeyForSession, draftKeyForConv, formatDraftPreview, subscribeDrafts } from './input/draftStore.js';
+import { setComposerText } from './input/autosize.js';
 // Desktop: a conversation is shown in the main chat area (header, avatar flip and Agent view handled there).
 import { canHostInMain, mountInMain, unmountFromMain, setActiveSocialName } from './messages/mainHost.js';
 import { EVENTS } from './events.js';
@@ -470,6 +472,57 @@ function summaryOf(conv) {
   return (isAgentSent(m) ? `[${t(AGENT_BADGE_TEXT_KEY)}] ` : '') + normalizePreviewText(q ? q.reply : m.body);
 }
 
+function convDraftKey(conv) {
+  if (!conv) return '';
+  if (conv.conversationId) return draftKeyForConv(conv.conversationId);
+  if (conv.friend && conv.friend.userId) return draftKeyForConv('__pending__' + conv.friend.userId);
+  return '';
+}
+
+function botSessionFallbackSummary(s, botMatch) {
+  return normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'));
+}
+
+function renderSummaryContent(targetEl, draftText, fallbackText) {
+  if (!targetEl) return;
+  targetEl.textContent = '';
+  if (draftText && draftText.trim()) {
+    const tag = el('span', 'conv-draft-tag', t('messages.draftTag'));
+    targetEl.appendChild(tag);
+    targetEl.appendChild(document.createTextNode(' ' + formatDraftPreview(draftText)));
+  } else {
+    targetEl.textContent = fallbackText;
+  }
+}
+
+subscribeDrafts((key, draftText) => {
+  const box = document.getElementById('fm-conversations');
+  if (!box) return;
+  if (key.startsWith('sess:')) {
+    const sid = key.slice(5);
+    const row = box.querySelector(`.bot-conv-row[data-session-id="${CSS.escape(sid)}"]`);
+    if (!row) return;
+    const subEl = row.querySelector('.fm-conv-summary');
+    if (!subEl) return;
+    const s = getBotAndTempSessions().find((item) => item && item.id === sid);
+    const bots = getCachedBots();
+    const botMatch = s ? bots.find((b) => (s.botId && b.id === s.botId) || (b.sessionId || `bot-sess-${b.id}`) === s.id) : null;
+    const fallback = s ? botSessionFallbackSummary(s, botMatch) : '';
+    renderSummaryContent(subEl, draftText, fallback);
+    return;
+  }
+  if (key.startsWith('conv:')) {
+    const cid = key.slice(5);
+    const row = box.querySelector(`.fm-conv-row[data-conversation-id="${CSS.escape(cid)}"]`);
+    if (!row) return;
+    const sumEl = row.querySelector('.fm-conv-summary');
+    if (!sumEl) return;
+    const conv = conversations.find((c) => c && String(c.conversationId) === cid);
+    const fallback = conv ? summaryOf(conv) : '';
+    renderSummaryContent(sumEl, draftText, fallback);
+  }
+});
+
 /** 群面空会话摘要（`summaryOf` 的群分支；2026-09-16 拆键产物；本批接 `latestEvent`）。
  *
  *  🔴 取名源**两腿，按优先级**（两腿都是**契约字段**，无第三条路；零新增请求）：
@@ -845,7 +898,8 @@ function rosterSignature(list) {
       c.conversationId,
       (c.lastMessage && c.lastMessage.id) || '',
       effectiveConvUnread(c),
-      Number(c.memberCount) || 0
+      Number(c.memberCount) || 0,
+      getDraft(convDraftKey(c))
     );
   }
   parts.push(`swipe:${swipeStateSignature()}`);
@@ -864,7 +918,8 @@ function rosterSignature(list) {
         s.sessionKind || '',
         s.lastMessageAt || 0,
         s.lastPreview || '',
-        s.updatedAt || 0
+        s.updatedAt || 0,
+        getDraft(draftKeyForSession(s.id))
       );
     }
     for (const b of getCachedBots()) {
@@ -999,7 +1054,9 @@ function botSessionRow(s) {
   main.appendChild(top);
   const bottom = el('div', 'fm-conv-bottom bot-conv-bottom');
   const subRow = el('div', 'bot-conv-sub-row');
-  subRow.appendChild(el('div', 'fm-conv-summary bot-conv-sub', normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'))));
+  const subEl = el('div', 'fm-conv-summary bot-conv-sub');
+  renderSummaryContent(subEl, getDraft(draftKeyForSession(s.id)), botSessionFallbackSummary(s, botMatch));
+  subRow.appendChild(subEl);
   bottom.appendChild(subRow);
   const unread = getBotSessionUnreadCount(s.id);
   if (unread > 0) {
@@ -1041,6 +1098,7 @@ function botSessionRow(s) {
       }
       clearManualUnread(sessKey);
       unhideConv(sessKey);
+      clearDraft(draftKeyForSession(s.id));
       writeBotSessionsSnapshot(state.sessions);
       renderList();
       updateBadge();
@@ -1206,7 +1264,9 @@ function convRow(conv) {
   top.appendChild(el('span', 'fm-conv-time', fmtTime(conv.lastMessage?.createdAt)));
   meta.appendChild(top);
   const bottom = el('div', 'fm-conv-bottom');
-  bottom.appendChild(el('span', 'fm-conv-summary', summaryOf(conv)));
+  const sumEl = el('span', 'fm-conv-summary');
+  renderSummaryContent(sumEl, getDraft(convDraftKey(conv)), summaryOf(conv));
+  bottom.appendChild(sumEl);
   // 消息免打扰的会话不弹数字徽标（与 `totalUnread` 同一判据：不打扰 = 不计数、
   // 不报数；未读量本身仍在 `unreadCount` 里，进会话照旧清零）。
   const unread = effectiveConvUnread(conv);
@@ -1259,6 +1319,7 @@ function convRow(conv) {
         setClearedBeforeTs(convKey, Math.max(Date.now(), lastTs));
         clearManualUnread(convKey);
         unhideConv(convKey);
+        clearDraft(convDraftKey(conv));
         conv.unreadCount = 0;
         if (conv.lastMessage && conv.lastMessage.id) {
           api.markConversationRead(conv.conversationId, conv.lastMessage.id).catch(() => {});
@@ -1442,10 +1503,11 @@ function convKeyOf(conv) {
   return '__pending__' + (conv && conv.friend && conv.friend.userId);
 }
 
-/** Remember the draft and the reading position of the conversation that is shown (if any). Only the desktop host does
- *  this: the mobile layer keeps entering a conversation at its latest message. */
+/** Remember the draft (both desktop and mobile) and the reading position (desktop only) of the shown conversation. */
 function rememberConvUi() {
-  if (!modalEls || !modalEls.conv || !modalEls.inMain) return;
+  if (!modalEls || !modalEls.conv) return;
+  setDraft(convDraftKey(modalEls.conv), modalEls.input.value);
+  if (!modalEls.inMain) return;
   const flow = modalEls.flow;
   const id = convKeyOf(modalEls.conv);
   const entry = { draft: modalEls.input.value, scrollTop: flow.scrollTop, atBottom: isAtBottom(flow) };
@@ -1458,8 +1520,9 @@ function rememberConvUi() {
  *  for that conversation (the window shown now belongs to someone else's conversation and must not receive it). */
 function restoreUnsentText(win, conv, text) {
   const id = convKeyOf(conv);
+  setDraft(convDraftKey(conv), text);
   if (modalEls && modalEls.conv && (modalEls === win || convKeyOf(modalEls.conv) === id)) {
-    modalEls.input.value = text;
+    setComposerText(modalEls.input, text);
     syncComposerSend();
     return;
   }
@@ -2265,7 +2328,10 @@ function renderChatModal(conv) {
     canAttach: conv.kind === 'device' || attachAvailable(conv),
     onSend: () => dispatchSend(conv),
     onFiles: (files) => queueFmFiles(conv, files),
-    onTextChange: syncComposerSend,
+    onTextChange: () => {
+      syncComposerSend();
+      setDraft(convDraftKey(conv), composer.input.value);
+    },
     toast: modalToast,
   });
   const bar = composer.bar;
@@ -2320,10 +2386,18 @@ function renderChatModal(conv) {
   hasMoreHistory = false;
   loadingHistory = false;
 
-  // A conversation that was shown before gets its draft back; its reading position is applied by the first render.
+  // A conversation that was shown before gets its draft back (both desktop and mobile); its reading position is applied by the first render.
+  const savedDraft = getDraft(convDraftKey(conv));
   const kept = inMain ? convUi.get(convKeyOf(conv)) : null;
+  const draftToRestore = savedDraft || (kept && kept.draft) || '';
+  if (draftToRestore) {
+    setComposerText(input, draftToRestore);
+  } else {
+    input.value = '';
+    input.style.height = 'auto';
+  }
+  syncComposerSend();
   if (kept) {
-    if (kept.draft) input.value = kept.draft;
     modalEls.restore = kept.atBottom ? null : { scrollTop: kept.scrollTop };
   }
 
@@ -5900,7 +5974,8 @@ async function sendCurrent(conv, opts) {
   // `fm-retry` 分支）。🔴 生成点在动作边界，不在 API 层——API 层分不清「重试」与
   // 「用户又想发一句一样的」。
   const clientMsgId = (opts && opts.clientMsgId) || newClientMsgId();
-  modalEls.input.value = '';
+  setComposerText(modalEls.input, '');
+  clearDraft(convDraftKey(conv));
   syncComposerSend(); // 已清空 ⇒ 发送键回禁用态（判据单源）
 
   // ── 乐观面**三面共用调用序**（uxconsist Phase B · §4.1-#6）──────────────────
@@ -8007,7 +8082,8 @@ async function sendDeviceCurrent(conv, opts) {
     return; // 内容留在输入框（输入框此刻是禁用态，正常路径到不了这里）
   }
   if (!fromOpts) {
-    modalEls.input.value = '';
+    setComposerText(modalEls.input, '');
+    clearDraft(convDraftKey(conv));
     syncComposerSend();
   }
   // P2-b 幂等键：服务端腿才走契约幂等面（legacy 腿数据面在 dropbox.js，不在本键面）。

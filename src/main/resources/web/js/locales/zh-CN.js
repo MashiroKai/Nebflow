@@ -658,6 +658,7 @@ export default {
   // `Agent 代发` 与 `agentGroupBadge` `由 Agent 发` 二值并存 ⇒ 后者已删（主对话面 /
   // 好友面 / 群面 / 列表摘要前缀四处同取 `messages.agentBadge`；禁死键）。
   'messages.groupTag': '群',
+  'messages.draftTag': '[草稿]',
   'messages.groupUntitled': '群聊',
   'messages.memberCount': '{n} 名成员',
   'messages.groupSettings': '群设置',

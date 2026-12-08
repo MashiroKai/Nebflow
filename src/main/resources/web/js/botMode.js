@@ -1,7 +1,7 @@
 import { authHeaders } from './flowHelpers.js';
 import state, { uiBridge } from './state.js';
 import { sendWs, onMessage } from './ws.js';
-import { resetChatForActiveSession } from './sidebar.js';
+import { resetChatForActiveSession, saveInputDraft, restoreInputDraft } from './sidebar.js';
 import { chatViews } from './chatView.js';
 import { saveSessionScrollState } from './chat/sessionHistoryCache.js';
 import { flipAvatarToAgent, restoreAvatarAccountFace } from './activityBar.js';
@@ -1574,6 +1574,7 @@ export function returnToMainSession() {
 
 export function openSessionInMainWindow(sessionMeta) {
   if (!sessionMeta || !sessionMeta.id) return;
+  const prevId = state.activeSessionId;
   unhideConv(convItemKey('sess', sessionMeta.id));
   emit(window, 'AGENT_VIEW_REQUESTED', { sessionId: sessionMeta.id });
   rememberMainSessionIfApplicable();
@@ -1581,12 +1582,16 @@ export function openSessionInMainWindow(sessionMeta) {
   if (!state.sessions.some((s) => s.id === sessionMeta.id)) {
     state.sessions = [sessionMeta, ...state.sessions];
   }
-  if (state.activeSessionId && state.activeSessionId !== sessionMeta.id) {
-    saveSessionScrollState(state.activeSessionId, chatViews.primary?.dom?.chat);
+  if (prevId && prevId !== sessionMeta.id) {
+    saveSessionScrollState(prevId, chatViews.primary?.dom?.chat);
+    saveInputDraft(prevId);
   }
   state.activeSessionId = sessionMeta.id;
   clearBotUnread(sessionMeta.id);
   resetChatForActiveSession();
+  if (prevId !== sessionMeta.id) {
+    restoreInputDraft(sessionMeta.id);
+  }
   syncMainSessionChrome();
   queueMicrotask(() => syncMainSessionChrome());
   if (document.body.classList.contains('mobile-layer')) {

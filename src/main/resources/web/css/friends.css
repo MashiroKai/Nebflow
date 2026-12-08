@@ -718,6 +718,11 @@ button.fm-req-decline:focus-visible {
   white-space: nowrap; /* §3.2 single-line ellipsis (A6) */
 }
 
+.conv-draft-tag {
+  color: var(--color-danger);
+  font-weight: 500;
+}
+
 /* ── Chat modal (§2.3/§3.3) — cfg-modal glass, 560px ────── */
 .fm-modal {
   width: 560px;
