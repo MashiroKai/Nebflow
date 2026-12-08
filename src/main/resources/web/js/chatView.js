@@ -180,12 +180,28 @@ export class ChatView {
 
   /** Reset pagination state — called when loading a new session's history. */
   resetPagination() {
+    if (this.pagination?.activeRequestTimer) {
+      clearTimeout(this.pagination.activeRequestTimer);
+    }
+    if (this.pagination?.retryTimer) {
+      clearTimeout(this.pagination.retryTimer);
+    }
+    this._paginationGen = (this._paginationGen || 0) + 1;
     this.pagination = {
       offset: 0,
       total: 0,
       hasMore: false,
       loading: false,
       pendingInitialLoad: true,
+      pendingReconcile: false,
+      viewGen: this._paginationGen,
+      activeRequestId: null,
+      activeRequestCursor: null,
+      activeRequestTimer: null,
+      retryTimer: null,
+      retryCount: 0,
+      windowVersion: null,
+      trimVersion: null,
     };
   }
 

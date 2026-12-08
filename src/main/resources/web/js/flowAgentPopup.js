@@ -10,6 +10,7 @@
 // draggable — position is always centered.
 
 import { ChatView, setActiveView, activeView, chatViews } from './chatView.js';
+import { sendTrackedGetHistory, matchHistoryResponse } from './chat/historyPagination.js';
 import { sendWs, onMessage, setFlowStepInterceptor, setTeamMetaApplier } from './ws.js';
 import { restoreFromBackendHistory } from './persistence.js';
 import { authHeaders } from './flowHelpers.js';
@@ -611,7 +612,7 @@ export function openStepPopup(stepId, nodeLabel, agentName, flowName, nodeSessio
     entry.historyLoaded = true;
     setActiveView(entry.view);
     entry.view.pagination.pendingInitialLoad = true;
-    sendWs({ type: 'getHistory', sessionId: nodeSessionId, limit: 100 });
+    sendTrackedGetHistory(entry.view, nodeSessionId, { limit: 100 });
   }
 }
 
@@ -828,11 +829,22 @@ setTeamMetaApplier(applyTeamMeta);
 // This is called from main.js's historyPage handler when the sessionId
 // matches a flow agent session.
 
+export function handleFlowAgentHistoryError(msg) {
+  const entry = stepViews.get(msg?.sessionId);
+  if (!entry) return false;
+  const view = entry.view;
+  if (!matchHistoryResponse(view, msg)) return true;
+  view.pagination.loading = false;
+  view.pagination.pendingInitialLoad = false;
+  return true;
+}
+
 export function handleFlowAgentHistory(msg) {
   const entry = stepViews.get(msg.sessionId);
   if (!entry) return false; // not a flow agent session
 
   const view = entry.view;
+  if (!matchHistoryResponse(view, msg)) return true;
   view.pagination.loading = false;
 
   const isInitialLoad = view.pagination.pendingInitialLoad;

@@ -1116,6 +1116,7 @@ object RecallEngine:
     if !os.isFile(db) then Left("memory-db not initialized")
     else
       try
+        var syncFailed = false
         sid.map(_.trim).filter(_.nonEmpty).foreach { targetSid =>
           if SessionScope.isMainSession(targetSid) && !ExcludeIdPrefixes.exists(targetSid.startsWith) then
             val jsonPath = dataRoot / "sessions" / s"$targetSid.json"
@@ -1131,7 +1132,10 @@ object RecallEngine:
                   case None => true
                   case Some(dbUpd) => diskMtime > dbUpd
               }
-              if needsSync then scala.util.Try(upsertSession(dataRoot, targetSid))
+              if needsSync then
+                scala.util.Try(upsertSession(dataRoot, targetSid)) match
+                  case scala.util.Failure(_) => syncFailed = true
+                  case scala.util.Success(_) => ()
         }
         withConnection(dataRoot, SearchOpts(readonly = true)) { conn =>
           // Ensure schema migration if opening older DB? Read-only won't alter, so handle missing source/name gracefully.
@@ -1140,6 +1144,29 @@ object RecallEngine:
           val hasSourceCol = hasAttMeta.contains("source")
           val hasNameCol = hasAttMeta.contains("name")
           val gen = dbGeneration(conn)
+          val watermark = queryOne(
+            conn,
+            s"SELECT COALESCE(MAX(updated_at), 0) w FROM sessions WHERE kind IN $ChatSearchKindsSql",
+            Nil
+          )(_.getLong("w")).getOrElse(0L)
+          val globalUncovered =
+            if sid.exists(_.trim.nonEmpty) then false
+            else
+              val sessDir = dataRoot / "sessions"
+              if !os.isDir(sessDir) then false
+              else
+                val dbCount = queryOne(
+                  conn,
+                  s"SELECT COUNT(*) c FROM sessions WHERE kind IN $ChatSearchKindsSql",
+                  Nil
+                )(_.getLong("c")).getOrElse(0L)
+                dbCount == 0L && os.list(sessDir).exists { p =>
+                  val name = p.last
+                  (name.endsWith(".ui.json") || name.endsWith(".json")) &&
+                  !name.startsWith("_") &&
+                  !ExcludeIdPrefixes.exists(name.startsWith)
+                }
+          val isDegraded = syncFailed || globalUncovered
           val effLimit = math.max(1, math.min(200, limit))
           val trimmedQ = Option(q).map(_.trim).getOrElse("")
           val isMediaQuery = kinds.exists(k => k == "file" || k == "media" || k == "link")
@@ -1162,14 +1189,14 @@ object RecallEngine:
             else queryChatMessages(conn, sid, since, until, trimmedQ, effLimit, cursor, gen)
 
           val etagSeed =
-            s"$gen|${trimmedQ}|${kinds.mkString(",")}|${sid.getOrElse("")}|${since.getOrElse(0L)}|${until.getOrElse(0L)}|${cursor.map(_.stableId).getOrElse("")}|$effLimit"
+            s"$gen|$watermark|$isDegraded|${trimmedQ}|${kinds.mkString(",")}|${sid.getOrElse("")}|${since.getOrElse(0L)}|${until.getOrElse(0L)}|${cursor.map(c => s"${c.stableId}:${c.rowId.getOrElse(-1L)}").getOrElse("")}|$effLimit"
           val etag = "\"" + sha256Hex(etagSeed).take(24) + "\""
           Right(
             SearchIndexService.QueryResult(
               hits = hits,
               total = total,
               etag = etag,
-              degraded = false,
+              degraded = isDegraded,
               indexGeneration = gen,
               nextCursor = nextCur,
               generationChanged = cursor.exists(_.generation != gen)
@@ -1216,12 +1243,18 @@ object RecallEngine:
         ("FROM messages m JOIN sessions s ON s.session_id=m.session_id", " AND m.text LIKE ?", Seq(likePat))
       else ("FROM messages m JOIN sessions s ON s.session_id=m.session_id", " AND 1=0", Nil)
 
-    val cursorWhere = cursor match
-      case Some(c) if c.generation == gen => " AND m.ts <= ?"
-      case _ => ""
-    val cursorParams = cursor match
-      case Some(c) if c.generation == gen => Seq(java.lang.Long.valueOf(c.ts))
-      case _ => Nil
+    val activeCursor = cursor.filter(_.generation == gen)
+    val (cursorWhere, cursorParams, hasExactRowCursor) = activeCursor match
+      case Some(c) if c.rowId.isDefined =>
+        val rid = c.rowId.get
+        (
+          " AND (m.ts < ? OR (m.ts = ? AND m.id < ?))",
+          Seq(java.lang.Long.valueOf(c.ts), java.lang.Long.valueOf(c.ts), java.lang.Long.valueOf(rid)),
+          true
+        )
+      case Some(c) =>
+        (" AND m.ts <= ?", Seq(java.lang.Long.valueOf(c.ts)), false)
+      case None => ("", Nil, false)
 
     val baseParams = params.result() ++ matchParams
     val countSql = s"SELECT COUNT(*) c $fromSql WHERE ${where.result()}$matchWhere"
@@ -1231,7 +1264,7 @@ object RecallEngine:
       s"SELECT m.id, m.session_id, m.ts, m.role, m.text, s.first_ts " +
         s"$fromSql WHERE ${where.result()}$matchWhere$cursorWhere " +
         "ORDER BY m.ts DESC, m.id DESC LIMIT ?"
-    val fetchCap = limit + (if cursor.exists(_.generation == gen) then 50 else 1)
+    val fetchCap = limit + (if activeCursor.isDefined && !hasExactRowCursor then 50 else 1)
     val rawRows = queryAll(conn, fetchSql, baseParams ++ cursorParams ++ Seq(java.lang.Long.valueOf(fetchCap.toLong))) {
       rs =>
         val id = rs.getLong("id")
@@ -1242,26 +1275,34 @@ object RecallEngine:
         val stableId = sha256Hex(s"msg:$rSid:$id")
         val uiRole = if role == "assistant" then "ai" else role
         val extra = Json.obj("role" -> Json.fromString(uiRole), "origin" -> Json.fromString("memory-db")).noSpaces
-        SearchIndexService.Hit(
-          sid = rSid,
-          ord = (id % Int.MaxValue).toInt,
-          kind = "message",
-          ts = ts,
-          snippet = trim(text, 100),
-          extra = extra,
-          stableId = stableId,
-          occurrenceCount = 1
+        (
+          SearchIndexService.Hit(
+            sid = rSid,
+            ord = (id % Int.MaxValue).toInt,
+            kind = "message",
+            ts = ts,
+            snippet = trim(text, 100),
+            extra = extra,
+            stableId = stableId,
+            occurrenceCount = 1
+          ),
+          id
         )
-    }.filter(h => SessionScope.isMainSession(h.sid))
+    }.filter { case (h, _) => SessionScope.isMainSession(h.sid) }
 
-    val afterCursor = cursor.filter(_.generation == gen) match
-      case None => rawRows
-      case Some(c) =>
-        rawRows.dropWhile(h => h.ts > c.ts || (h.ts == c.ts && h.stableId >= c.stableId))
+    val afterCursor =
+      if hasExactRowCursor then rawRows
+      else
+        activeCursor match
+          case None => rawRows
+          case Some(c) =>
+            rawRows.dropWhile { case (h, _) => h.ts > c.ts || (h.ts == c.ts && h.stableId >= c.stableId) }
 
-    val page = afterCursor.take(limit)
+    val pageWithIds = afterCursor.take(limit)
+    val page = pageWithIds.map(_._1)
     val nextCur =
-      if afterCursor.length > limit then page.lastOption.map(h => SearchIndexService.Cursor(h.ts, h.stableId, gen))
+      if afterCursor.length > limit then
+        pageWithIds.lastOption.map { case (h, rid) => SearchIndexService.Cursor(h.ts, h.stableId, gen, Some(rid)) }
       else None
     (page, total, nextCur)
 
@@ -1313,12 +1354,18 @@ object RecallEngine:
         s"SELECT COUNT(*) c FROM attachments a JOIN sessions s ON s.session_id=a.session_id WHERE ${where.result()}"
       val total = queryOne(conn, countSql, baseParams)(_.getLong("c")).getOrElse(0L).toInt
 
-      val cursorWhere = cursor match
-        case Some(c) if c.generation == gen => " AND a.ts <= ?"
-        case _ => ""
-      val cursorParams = cursor match
-        case Some(c) if c.generation == gen => Seq(java.lang.Long.valueOf(c.ts))
-        case _ => Nil
+      val activeCursor = cursor.filter(_.generation == gen)
+      val (cursorWhere, cursorParams, hasExactRowCursor) = activeCursor match
+        case Some(c) if c.rowId.isDefined =>
+          val rid = c.rowId.get
+          (
+            " AND (a.ts < ? OR (a.ts = ? AND a.id < ?))",
+            Seq(java.lang.Long.valueOf(c.ts), java.lang.Long.valueOf(c.ts), java.lang.Long.valueOf(rid)),
+            true
+          )
+        case Some(c) =>
+          (" AND a.ts <= ?", Seq(java.lang.Long.valueOf(c.ts)), false)
+        case None => ("", Nil, false)
 
       val srcSelect = if hasSourceCol then "a.source" else "'user' AS source"
       val nameSelect = if hasNameCol then "a.name" else "'' AS name"
@@ -1326,7 +1373,7 @@ object RecallEngine:
         s"SELECT a.id, a.session_id, a.ts, a.kind, a.path, $srcSelect, $nameSelect " +
           s"FROM attachments a JOIN sessions s ON s.session_id=a.session_id " +
           s"WHERE ${where.result()}$cursorWhere ORDER BY a.ts DESC, a.id DESC LIMIT ?"
-      val fetchCap = limit + (if cursor.exists(_.generation == gen) then 50 else 1)
+      val fetchCap = limit + (if activeCursor.isDefined && !hasExactRowCursor then 50 else 1)
       val rawRows =
         queryAll(conn, fetchSql, baseParams ++ cursorParams ++ Seq(java.lang.Long.valueOf(fetchCap.toLong))) { rs =>
           val id = rs.getLong("id")
@@ -1359,26 +1406,34 @@ object RecallEngine:
               "thumbRef" -> Json.fromString("")
             )
             .noSpaces
-          SearchIndexService.Hit(
-            sid = rSid,
-            ord = (id % Int.MaxValue).toInt,
-            kind = hitKind,
-            ts = ts,
-            snippet = rawName,
-            extra = extra,
-            stableId = stableId,
-            occurrenceCount = 1
+          (
+            SearchIndexService.Hit(
+              sid = rSid,
+              ord = (id % Int.MaxValue).toInt,
+              kind = hitKind,
+              ts = ts,
+              snippet = rawName,
+              extra = extra,
+              stableId = stableId,
+              occurrenceCount = 1
+            ),
+            id
           )
-        }.filter(h => SessionScope.isMainSession(h.sid))
+        }.filter { case (h, _) => SessionScope.isMainSession(h.sid) }
 
-      val afterCursor = cursor.filter(_.generation == gen) match
-        case None => rawRows
-        case Some(c) =>
-          rawRows.dropWhile(h => h.ts > c.ts || (h.ts == c.ts && h.stableId >= c.stableId))
+      val afterCursor =
+        if hasExactRowCursor then rawRows
+        else
+          activeCursor match
+            case None => rawRows
+            case Some(c) =>
+              rawRows.dropWhile { case (h, _) => h.ts > c.ts || (h.ts == c.ts && h.stableId >= c.stableId) }
 
-      val page = afterCursor.take(limit)
+      val pageWithIds = afterCursor.take(limit)
+      val page = pageWithIds.map(_._1)
       val nextCur =
-        if afterCursor.length > limit then page.lastOption.map(h => SearchIndexService.Cursor(h.ts, h.stableId, gen))
+        if afterCursor.length > limit then
+          pageWithIds.lastOption.map { case (h, rid) => SearchIndexService.Cursor(h.ts, h.stableId, gen, Some(rid)) }
         else None
       (page, total, nextCur)
 

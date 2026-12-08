@@ -477,7 +477,9 @@ const TERMINAL_MSG_TYPES = new Set([
   // 入口过滤器静默丢弃、toast 永不出现（taskStuck/heldReceipts 同律先例）。
   'bgRateAlert',
   'cancelAgentResult', // management panel stop action result (2026-08-23 upgrade)
-  'historyPage' // flow agent popups receive historyPage with their own sessionId
+  'historyPage', // flow agent popups receive historyPage with their own sessionId
+  'historyPageError',
+  'historyAnchorResult'
 ]);
 const STREAM_MSG_TYPES = new Set([
   'thinkingDelta', 'textDelta', 'textDone', 'streamReset',

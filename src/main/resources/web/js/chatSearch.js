@@ -292,6 +292,7 @@ let streamSessions = [];
 let streamGroups = [];
 let streamMode = 'browse';   // 'browse' | 'anchor' | 'search'
 let historyCoverage = null;
+let indexDegraded = false;
 let pageInFlight = false;
 let sentinelEl = null;
 let sentinelObserver = null;
@@ -1931,10 +1932,8 @@ async function runSearchIndex(kw, scope, agentSel, ac, mySeq, statusEl, resultsE
       searchNameById = sessionNameById;
       return applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, resultsEl, false);
     };
-    const memHit = searchPageMemCache.get(url);
-    if (memHit) return take(memHit);
-
-    // C6 条件请求：缓存凭证命中 ⇒ 带 If-None-Match，304 零重发。
+    // C6 条件请求：总是带 If-None-Match 向服务端校验水位/ETag，304 零重发，
+    // 绝不跳过服务端直接复用过期空页缓存。
     const cached = searchEtagCache.get(url);
     const headers = { ...authHeaders() };
     if (cached) headers['If-None-Match'] = cached.etag;
@@ -1949,8 +1948,16 @@ async function runSearchIndex(kw, scope, agentSel, ac, mySeq, statusEl, resultsE
     // 形状把关：夹具/代理误答的 200（hits/total 缺字段）不得吞掉结果——
     // 不是合法索引响应 ⇒ 回落旧全扫（与 fetchHistory 的 malformed 同律）。
     if (!body || !Array.isArray(body.hits) || typeof body.total !== 'number' || typeof body.indexGeneration !== 'string') return false;
-    searchPageMemCache.set(url, body);
-    if (etag) searchEtagCache.set(url, { etag, body });
+    if (!body.degraded) {
+      indexDegraded = false;
+      searchPageMemCache.set(url, body);
+      if (etag) searchEtagCache.set(url, { etag, body });
+    } else {
+      indexDegraded = true;
+      historyCoverage = '索引部分未覆盖，结果可能不完整（可重试）';
+      searchPageMemCache.delete(url);
+      searchEtagCache.delete(url);
+    }
     return take(body);
   } catch (e) {
     if (e.name === 'AbortError' || e.name === 'SearchRateLimitError') throw e;
@@ -2231,21 +2238,27 @@ async function loadMoreSearch() {
     }
     if (!searchIndexPages) { p.more = false; return; }
     const url = indexPageUrl(searchIndexPages, p.cursor);
-    let body = searchPageMemCache.get(url) || null;
-    if (!body) {
-      const cached = searchEtagCache.get(url);
-      const headers = { ...authHeaders() };
-      if (cached) headers['If-None-Match'] = cached.etag;
-      const resp = await searchFetch(url, { headers, signal: searchAbort?.signal });
-      if (resp.status === 304 && cached) body = cached.body;
-      else if (resp.ok) {
-        body = await resp.json();
-        const etag = resp.headers.get('ETag') || '';
-        if (etag && body) searchEtagCache.set(url, { etag, body });
+    const cached = searchEtagCache.get(url);
+    const headers = { ...authHeaders() };
+    if (cached) headers['If-None-Match'] = cached.etag;
+    const resp = await searchFetch(url, { headers, signal: searchAbort?.signal });
+    let body = null;
+    if (resp.status === 304 && cached) {
+      body = cached.body;
+    } else if (resp.ok) {
+      body = await resp.json();
+      const etag = resp.headers.get('ETag') || '';
+      if (body && !body.degraded && etag) {
+        searchEtagCache.set(url, { etag, body });
       }
-      if (body && Array.isArray(body.hits) && typeof body.total === 'number') {
-        searchPageMemCache.set(url, body);
-      }
+    }
+    if (body && !body.degraded && Array.isArray(body.hits) && typeof body.total === 'number') {
+      searchPageMemCache.set(url, body);
+    } else if (body && body.degraded) {
+      indexDegraded = true;
+      historyCoverage = '索引部分未覆盖，结果可能不完整（可重试）';
+      searchPageMemCache.delete(url);
+      searchEtagCache.delete(url);
     }
     if (mySeq !== searchSeq) return;
     if (!body || !Array.isArray(body.hits) || typeof body.total !== 'number') {
@@ -2308,6 +2321,7 @@ async function runSearch() {
 
   streamMode = 'search';
   historyCoverage = null;
+  indexDegraded = false;
   resultsEl.dataset.loading = 'true';
   statusEl.textContent = t('search.searching');
   // 每次新查询清零分页档（续取腿只能挂在本次查询的档上）。
@@ -2560,12 +2574,26 @@ function renderStreamFresh(resultsEl, statusEl) {
   }
 
   if (!lastResults.length) {
-    // Empty state: browse/category empties use the single-line category key;
-    // keyword search keeps the v2.1 two-line no-results state.
+    // Empty state: never disguise a degraded/partial index response as confirmed 0 hits.
     const kw = (inputById('search-keyword')?.value || '').trim();
-    resultsEl.innerHTML = kw
-      ? `<div class="search-hint">${escapeHtml(t('search.noResults'))}<br>${escapeHtml(t('search.noResultsSuggestion'))}</div>`
-      : `<div class="search-hint">${escapeHtml(t('search.emptyCategory'))}</div>`;
+    if (indexDegraded) {
+      resultsEl.innerHTML = '';
+      const hint = document.createElement('div');
+      hint.className = 'search-hint search-hint-degraded';
+      hint.textContent = historyCoverage || '索引部分未覆盖，未能确认结果（可重试）';
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'glass-control cfg-btn cfg-btn-sm';
+      retryBtn.style.marginLeft = '8px';
+      retryBtn.textContent = t('search.retry');
+      retryBtn.addEventListener('click', triggerSearch);
+      hint.appendChild(retryBtn);
+      resultsEl.appendChild(hint);
+    } else {
+      resultsEl.innerHTML = kw
+        ? `<div class="search-hint">${escapeHtml(t('search.noResults'))}<br>${escapeHtml(t('search.noResultsSuggestion'))}</div>`
+        : `<div class="search-hint">${escapeHtml(t('search.emptyCategory'))}</div>`;
+    }
     statusEl.textContent = statusSummary();
     return;
   }
@@ -3507,6 +3535,7 @@ function flashRow(el) {
  * @param {{pages:number, start:number, settleTicks:number}} st jump state
  */
 function scrollToMessage(res, st) {
+  if (st.done) return;
   const pv = chatViews.primary;
   const chat = pv?.dom?.chat;
   if (!chat) return;
@@ -3530,7 +3559,7 @@ function scrollToMessage(res, st) {
   for (const snippet of snippets) {
     const rows = chat.querySelectorAll('.row, .tool-card');
     for (const el of rows) {
-      if (stripForMatch(el.textContent).includes(snippet)) { flashRow(el); return; }
+      if (stripForMatch(el.textContent).includes(snippet)) { st.done = true; flashRow(el); return; }
     }
   }
   // 2. Exact-timestamp fallback — covers image-only / very short messages
@@ -3539,27 +3568,86 @@ function scrollToMessage(res, st) {
   if (res.ts) {
     const badge = chat.querySelector(`[data-ts="${res.ts}"]`);
     const row = badge?.closest('.row, .tool-card');
-    if (row) { flashRow(row); return; }
+    if (row) { st.done = true; flashRow(row); return; }
   }
 
-  // 3. Not in the loaded window — page older history in and retry.
+  // 3. Not in the loaded window — prefer 1-shot backend locateHistoryAnchor
+  //    before falling back to serial WS pagination.
   const p = pv.pagination;
   const expired = Date.now() - st.start > JUMP_DEADLINE_MS;
-  if (!expired && p && !p.pendingInitialLoad && !p.loading && p.hasMore && p.offset > 0 && st.pages < JUMP_MAX_PAGES) {
+  if (st.anchorPending && !expired) {
+    setTimeout(() => scrollToMessage(res, st), JUMP_TICK_MS);
+    return;
+  }
+
+  if (!expired && p && !p.pendingInitialLoad && !p.loading && p.hasMore && p.offset > 0 && !st.anchorRequested) {
+    st.anchorRequested = true;
+    st.anchorPending = true;
+    const requestId = `ha-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    st.anchorRequestId = requestId;
+    const rawPrefix = candidates.find(c => typeof c === 'string' && c.trim().length > 0) || '';
+    const textPrefix = rawPrefix.trim().slice(0, 80);
+    const role = res.kind === 'user' ? 'user' : undefined;
+    let anchorTimer = null;
+    const cleanupAnchor = () => {
+      window.removeEventListener('nf-history-anchor-result', onAnchor);
+      if (anchorTimer) { clearTimeout(anchorTimer); anchorTimer = null; }
+    };
+    const onAnchor = (ev) => {
+      const detail = ev?.detail;
+      if (!detail || detail.requestId !== requestId) return;
+      cleanupAnchor();
+      st.anchorPending = false;
+      if (state.activeSessionId !== res.sessionId) { st.done = true; return; }
+      if (detail.applied) {
+        st.anchorApplied = true;
+        setTimeout(() => scrollToMessage(res, st), 0);
+        return;
+      }
+      if (detail.found === false && !detail.error) {
+        st.done = true;
+        (/** @type {any} */ (window)).__showToast?.(
+          t(res.origin === 'archive' ? 'search.jumpArchived' : 'search.jumpFailed'), 'error');
+        return;
+      }
+      st.anchorFallback = true;
+      setTimeout(() => scrollToMessage(res, st), 0);
+    };
+    window.addEventListener('nf-history-anchor-result', onAnchor);
+    anchorTimer = setTimeout(() => {
+      cleanupAnchor();
+      if (!st.anchorPending) return;
+      st.anchorPending = false;
+      st.anchorFallback = true;
+    }, 5000);
+    sendWs({
+      type: 'locateHistoryAnchor',
+      sessionId: res.sessionId,
+      requestId,
+      ...(res.ts ? { ts: res.ts } : {}),
+      ...(role ? { role } : {}),
+      ...(textPrefix ? { textPrefix } : {}),
+      currentOffset: p.offset,
+    });
+    setTimeout(() => scrollToMessage(res, st), JUMP_TICK_MS);
+    return;
+  }
+
+  if (!expired && st.anchorFallback && p && !p.pendingInitialLoad && !p.loading && p.hasMore && p.offset > 0 && st.pages < JUMP_MAX_PAGES) {
     p.loading = true;
     st.pages++;
     sendWs({ type: 'getHistory', sessionId: res.sessionId, limit: 50, beforeIndex: p.offset });
-  } else if (!expired && p && !p.pendingInitialLoad && !p.loading && !p.hasMore) {
-    // History fully loaded and still no match — allow a few settle ticks for
+  } else if (!expired && p && !p.pendingInitialLoad && !p.loading && (!p.hasMore || st.anchorApplied)) {
+    // History fully loaded (or anchor window applied) and still no match — allow a few settle ticks for
     // deferred markdown rendering, then give up.
     if (++st.settleTicks > 4) {
-      // 压缩前归档段的命中（origin='archive'）：消息本体不在回放窗口里（.ui.json
-      // 只留最新段），定位必然落空 ⇒ 报「归档」而非「没找到」（不撒谎的失败态）。
+      st.done = true;
       (/** @type {any} */ (window)).__showToast?.(
         t(res.origin === 'archive' ? 'search.jumpArchived' : 'search.jumpFailed'), 'error');
       return;
     }
   } else if (expired) {
+    st.done = true;
     (/** @type {any} */ (window)).__showToast?.(
       t(res.origin === 'archive' ? 'search.jumpArchived' : 'search.jumpFailed'), 'error');
     return;
