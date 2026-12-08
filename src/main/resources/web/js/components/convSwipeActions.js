@@ -4,6 +4,7 @@
 import { showPopupMenu } from '../contextMenu.js';
 import { getCacheAccount } from '../fmMessageCache.js';
 import { key as brandKey } from '../branding.js';
+import { resolveHorizontalPriorityAxis } from '../gesture/axisLock.js';
 
 const LS_MANUAL_UNREAD = brandKey('conv_manual_unread');
 const LS_HIDDEN = brandKey('conv_hidden');
@@ -429,13 +430,25 @@ export function enhanceConvRowSwipe(row, opts) {
     }
   }, true);
 
-  // Horizontal swipe gesture (Pointer Events)
+  // Horizontal swipe gesture (Pointer Events + passive:false touchmove lock)
   let pointerId = null;
   let startX = 0;
   let startY = 0;
   let startTime = 0;
   let baseOffset = 0;
   let lock = null; // null | 'horizontal' | 'vertical'
+  let captured = false;
+
+  function lockHorizontal(pid) {
+    lock = 'horizontal';
+    closeActiveSwipe(row);
+    row.classList.add('is-swiping');
+    row.classList.remove('is-animating');
+    if (pid !== null && pid !== undefined && !captured) {
+      captured = true;
+      try { row.setPointerCapture(pid); } catch { /* ignore */ }
+    }
+  }
 
   row.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -448,7 +461,39 @@ export function enhanceConvRowSwipe(row, opts) {
     startTime = Date.now();
     baseOffset = currentOffset;
     lock = null;
+    captured = false;
   });
+
+  // 触屏必须通过 non-passive touchmove 抢在浏览器启动原生纵向滚动之前锁定横向
+  // 并 preventDefault()，否则 pan-y 容器会发 pointercancel 杀掉横滑。
+  row.addEventListener('touchmove', (e) => {
+    if (pointerId === null) return;
+    if (e.touches && e.touches.length > 1) {
+      if (lock === 'horizontal') closeSwipe(true);
+      pointerId = null;
+      lock = null;
+      return;
+    }
+    if (lock === 'vertical') return;
+    const t = e.changedTouches && e.changedTouches[0];
+    if (!t) return;
+    if (lock === null) {
+      const axis = resolveHorizontalPriorityAxis(t.clientX - startX, t.clientY - startY);
+      if (axis === 'y') {
+        lock = 'vertical';
+        pointerId = null;
+        return;
+      }
+      if (axis === 'x') {
+        lockHorizontal(null);
+      } else {
+        return;
+      }
+    }
+    if (lock === 'horizontal' && e.cancelable) {
+      e.preventDefault();
+    }
+  }, { passive: false });
 
   row.addEventListener('pointermove', (e) => {
     if (pointerId === null || e.pointerId !== pointerId) return;
@@ -456,23 +501,24 @@ export function enhanceConvRowSwipe(row, opts) {
     const dy = e.clientY - startY;
 
     if (lock === null) {
-      if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) {
+      const axis = resolveHorizontalPriorityAxis(dx, dy);
+      if (axis === 'y') {
         lock = 'vertical';
         pointerId = null;
         return;
       }
-      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
-        lock = 'horizontal';
-        closeActiveSwipe(row);
-        row.classList.add('is-swiping');
-        row.classList.remove('is-animating');
-        try { row.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      if (axis === 'x') {
+        lockHorizontal(e.pointerId);
       } else {
         return;
       }
     }
 
     if (lock === 'horizontal') {
+      if (!captured) {
+        captured = true;
+        try { row.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      }
       e.preventDefault();
       const maxW = measureActionsWidth();
       let next = baseOffset + dx;
@@ -491,12 +537,17 @@ export function enhanceConvRowSwipe(row, opts) {
     const dt = Date.now() - startTime;
     pointerId = null;
     lock = null;
+    captured = false;
     try {
       if (row.hasPointerCapture(e.pointerId)) row.releasePointerCapture(e.pointerId);
     } catch { /* ignore */ }
 
     if (!wasHorizontal) return;
     suppressClickUntil = Date.now() + 80;
+    if (e.type === 'pointercancel') {
+      closeSwipe(true);
+      return;
+    }
     const maxW = measureActionsWidth();
     const fastLeft = dx < -28 && dt < 240;
     const fastRight = dx > 28 && dt < 240;

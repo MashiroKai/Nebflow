@@ -11,8 +11,9 @@
 import { topBackHandler, runTopBack } from './gesture/backSwipe.js';
 
 const EDGE_HOTSPOT_PX = 36;
-const LOCK_DX_PX = 12;
-const LOCK_RATIO = 1.4;
+const LOCK_DX_PX = 8;
+const LOCK_VERTICAL_PX = 12;
+const LOCK_RATIO = 0.75;
 const COMMIT_DX_PX = 72;
 const FLICK_MIN_DX_PX = 36;
 const FLICK_MAX_DT_MS = 240;
@@ -268,6 +269,34 @@ function onPointerDown(e) {
   };
 }
 
+function evaluateEdgeClaim(dx, dy) {
+  if (dx < -8) return 'y';
+  const ay = Math.abs(dy);
+  if (dx >= LOCK_DX_PX && dx >= ay * LOCK_RATIO) return 'x';
+  if (ay >= LOCK_VERTICAL_PX && Math.max(0, dx) < ay * LOCK_RATIO) return 'y';
+  return null;
+}
+
+function claimEdgeSwipe(pointerId, pointerType) {
+  if (!g || g.claimed) return;
+  g.claimed = true;
+  document.body.classList.add('mobile-edge-swiping');
+  if (g.targetEl) delete g.targetEl.dataset.edgeSwipeSpring;
+  if (g.target && g.target.isConnected) {
+    dispatchingSyntheticCancel = true;
+    try {
+      g.target.dispatchEvent(new PointerEvent('pointercancel', {
+        pointerId,
+        pointerType: pointerType || 'touch',
+        bubbles: true,
+        cancelable: false,
+      }));
+    } catch { /* ignore */ } finally {
+      dispatchingSyntheticCancel = false;
+    }
+  }
+}
+
 function onPointerMove(e) {
   if (!g || e.pointerId !== g.id) return;
   if (e.isPrimary === false) {
@@ -278,27 +307,13 @@ function onPointerMove(e) {
   const dy = e.clientY - g.y0;
 
   if (!g.claimed) {
-    if (dx < -8 || (Math.abs(dy) > LOCK_DX_PX && Math.abs(dy) * LOCK_RATIO >= Math.max(0, dx))) {
+    const decision = evaluateEdgeClaim(dx, dy);
+    if (decision === 'y') {
       g = null;
       return;
     }
-    if (dx > LOCK_DX_PX && dx > Math.abs(dy) * LOCK_RATIO) {
-      g.claimed = true;
-      document.body.classList.add('mobile-edge-swiping');
-      if (g.targetEl) delete g.targetEl.dataset.edgeSwipeSpring;
-      if (g.target && g.target.isConnected) {
-        dispatchingSyntheticCancel = true;
-        try {
-          g.target.dispatchEvent(new PointerEvent('pointercancel', {
-            pointerId: e.pointerId,
-            pointerType: e.pointerType,
-            bubbles: true,
-            cancelable: false,
-          }));
-        } catch { /* ignore */ } finally {
-          dispatchingSyntheticCancel = false;
-        }
-      }
+    if (decision === 'x') {
+      claimEdgeSwipe(e.pointerId, e.pointerType);
     } else {
       return;
     }
@@ -330,7 +345,7 @@ function settle(e) {
   const dt = Math.max(1, Date.now() - st.t0);
   const velocity = dx / dt;
   const commit = e.type !== 'pointercancel'
-    && dx > Math.abs(dy) * 1.2
+    && dx >= Math.abs(dy) * LOCK_RATIO
     && (dx >= COMMIT_DX_PX || (dx >= FLICK_MIN_DX_PX && velocity >= FLICK_MIN_VELOCITY && dt < FLICK_MAX_DT_MS));
 
   if (commit) {
@@ -347,12 +362,21 @@ function onTouchMove(e) {
     disarm();
     return;
   }
-  if (!g.claimed) return;
   const t = e.changedTouches && e.changedTouches[0];
   if (!t) return;
-  const dx = t.clientX - g.x0;
-  const dy = t.clientY - g.y0;
-  if (dx > Math.abs(dy)) e.preventDefault();
+  if (!g.claimed) {
+    const decision = evaluateEdgeClaim(t.clientX - g.x0, t.clientY - g.y0);
+    if (decision === 'y') {
+      g = null;
+      return;
+    }
+    if (decision === 'x') {
+      claimEdgeSwipe(g.id, 'touch');
+    } else {
+      return;
+    }
+  }
+  if (g.claimed && e.cancelable) e.preventDefault();
 }
 
 export function setMobileNavBackProvider(provider) {

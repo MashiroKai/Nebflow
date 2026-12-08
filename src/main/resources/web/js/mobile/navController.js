@@ -92,6 +92,7 @@ import { avatarImgNode } from '../avatarRender.js';
 import { quoteEntryIconNode } from '../quoteLogo.js';
 import state, { uiBridge } from '../state.js';
 import { clearBotUnread } from '../botUnread.js';
+import { resolveHorizontalPriorityAxis } from '../gesture/axisLock.js';
 
 /**
  * 底 dock 四栏（Phase 2 微信式 4 入口：消息 / 联系人 / 看板 / 工作台）。
@@ -1977,8 +1978,6 @@ function buildCanvasPage(body) {
 //   ③ 纵拖一律不认领（axis=y 时不 setPointerCapture、不 preventDefault，原生
 //      滚动路径保持）；横滑判定 = 双条件（|dx| ≥ 1.2×|dy| ∧ |dx| ≥ 8px），
 //      轴锁后单次成立不来回翻转。
-const STRIP_AXIS_PX = 8;        // 轴锁最小位移（与内容区 SWIPE_AXIS_PX 同参）
-const STRIP_AXIS_RATIO = 1.2;   // 横滑判据：|dx| ≥ 1.2×|dy|（两条件缺一不认）
 const STRIP_SWITCH_PX = 48;     // 提交阈（与内容区 SWIPE_SWITCH_PX 同参）
 const STRIP_BOUNCE_K = 0.35;    // 端点越界段阻尼（跟手 0.35 折 = 回弹手感）
 
@@ -1988,7 +1987,7 @@ const STRIP_BOUNCE_K = 0.35;    // 端点越界段阻尼（跟手 0.35 折 = 回
  *  ⇒ 真回弹（不靠 JS 补间）。探针 `window.__nfStripSwipe` = 只读判据面。
  *  @param {HTMLElement} strip */
 function bindStripSwipe(strip) {
-  /** @type {{id: number, x0: number, y0: number, axis: 'x'|'y'|null}|null} */
+  /** @type {{id: number, x0: number, y0: number, axis: 'x'|'y'|null, captured: boolean}|null} */
   let g = null;
   /** 横滑后必须吞掉的那一次 click（否则松手瞬间 chip 的 click 腿会把刚切好的
    *  签再切一次 / 展开中签全名）。 */
@@ -2008,6 +2007,24 @@ function bindStripSwipe(strip) {
   const rubberBand = (dx, s) => ((s.atEnd && dx < 0) || (s.atStart && dx > 0) ? dx * STRIP_BOUNCE_K : dx);
   const drop = () => { g = null; strip.classList.remove('is-swiping'); };
 
+  const lockStripAxis = (dx, dy, pointerId) => {
+    if (!g || g.axis) return g?.axis || null;
+    const axis = resolveHorizontalPriorityAxis(dx, dy);
+    if (!axis) return null;
+    g.axis = axis;
+    probe.axis = axis;
+    if (axis === 'x') {
+      if (pointerId !== null && pointerId !== undefined && !g.captured) {
+        g.captured = true;
+        try { strip.setPointerCapture(pointerId); } catch { /* 合成事件无 capture */ }
+      }
+      swallowClick = true;
+      strip.classList.add('is-swiping');
+      probe.claims += 1;
+    }
+    return axis;
+  };
+
   strip.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const target = e.target instanceof Element ? e.target : null;
@@ -2019,8 +2036,21 @@ function bindStripSwipe(strip) {
     if (g) return;
     swallowClick = false;
     probe.axis = null;
-    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null };
+    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null, captured: false };
   });
+
+  strip.addEventListener('touchmove', (e) => {
+    if (!g) return;
+    if (e.touches && e.touches.length > 1) { drop(); writeOffset(0); return; }
+    if (g.axis === 'y') return;
+    const t = e.changedTouches && e.changedTouches[0];
+    if (!t) return;
+    if (!g.axis) {
+      const axis = lockStripAxis(t.clientX - g.x0, t.clientY - g.y0, null);
+      if (axis !== 'x') return;
+    }
+    if (g.axis === 'x' && e.cancelable) e.preventDefault();
+  }, { passive: false });
 
   strip.addEventListener('pointermove', (e) => {
     if (!g || e.pointerId !== g.id) return;
@@ -2029,20 +2059,14 @@ function bindStripSwipe(strip) {
     const dx = e.clientX - g.x0;
     const dy = e.clientY - g.y0;
     if (!g.axis) {
-      const ax = Math.abs(dx);
-      const ay = Math.abs(dy);
-      if (ax >= STRIP_AXIS_PX && ax >= STRIP_AXIS_RATIO * ay) g.axis = 'x';
-      else if (ay >= STRIP_AXIS_PX) g.axis = 'y';
-      else return;                                    // 死区内：不判定（点按路径原样）
-      probe.axis = g.axis;
-      if (g.axis === 'y') return;                     // 纵拖：零 capture / 零 preventDefault
-      // 横轴锁后**单次**成立（不来回翻转）：此刻才抢 capture + 关过渡（跟手）。
-      try { strip.setPointerCapture(e.pointerId); } catch { /* 合成事件无 capture */ }
-      swallowClick = true;
-      strip.classList.add('is-swiping');
-      probe.claims += 1;
+      const axis = lockStripAxis(dx, dy, e.pointerId);
+      if (!axis || axis === 'y') return;
     }
     if (g.axis !== 'x') return;
+    if (!g.captured) {
+      g.captured = true;
+      try { strip.setPointerCapture(e.pointerId); } catch { /* 合成事件无 capture */ }
+    }
     e.preventDefault();
     probe.lastDx = dx;
     writeOffset(rubberBand(dx, ringState()));
@@ -2058,7 +2082,8 @@ function bindStripSwipe(strip) {
     const s = ringState();
     const dir = dx < 0 ? 1 : -1;              // 左滑 = 下一张签，右滑 = 上一张签
     const nextIdx = s.i + dir;
-    const canSwitch = Math.abs(dx) >= STRIP_SWITCH_PX && s.n > 1 && s.i >= 0
+    const canSwitch = e.type !== 'pointercancel'
+      && Math.abs(dx) >= STRIP_SWITCH_PX && s.n > 1 && s.i >= 0
       && nextIdx >= 0 && nextIdx < s.n;       // 端点非环式：越界一律回弹
     // 弹簧归位：先摘 `.is-swiping`（恢复 CSS transform 过渡）并强制一次样式刷新，
     // 再写 0 —— 同一帧「摘类 + 改值」在 WebKit 按无过渡直跳（实测），刷新后写值
@@ -2252,6 +2277,37 @@ function bindDocSwipe(host) {
     dropSwipePane();
     clearRings();
   };
+  const lockDocAxis = (dx, dy, pointerId) => {
+    if (!g || g.axis) return g?.axis || null;
+    const axis = resolveHorizontalPriorityAxis(dx, dy);
+    if (!axis) return null;
+    // ── A1(b)：按住期间进入选择态（长按选词 → 同指继续拖）⇒ 归选区；并复检
+    // 起手点是否已落进（按住期间才生成/扩张的）选区行盒。
+    const selNow = liveTextSelection();
+    if (selNow && (selGeneration !== g.selGen || selectionHitAt(selNow, g.x0, g.y0))) {
+      bail('selection');
+      return null;
+    }
+    const horizontal = axis === 'x';
+    // ── A2：块内横向滚动优先（容器在该方向尚有行程 ⇒ 滚它）。
+    if (horizontal && horizontalScrollOwner(g.target, dx, host)) {
+      bail('scroll');
+      return null;
+    }
+    // ── A3/A4：轴锁。横轴此刻才抢 capture（唯一认领点）；纵轴零接管。
+    g.axis = axis;
+    probe.axis = axis;
+    if (axis === 'x') {
+      ensureChrome();
+      if (pointerId !== null && pointerId !== undefined && !g.captured) {
+        g.captured = true;
+        try { host.setPointerCapture(pointerId); } catch (_) { /* 合成事件无 capture */ }
+        probe.captureAt = 'axis-lock';
+      }
+      probe.claims += 1;
+    }
+    return axis;
+  };
   host.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const target = /** @type {Element} */ (e.target);
@@ -2270,7 +2326,7 @@ function bindDocSwipe(host) {
     if (textFaceAt(target, e.pointerType)) { bail('selection'); return; }
     g = {
       id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, axis: null,
-      target, selGen: selGeneration,
+      target, selGen: selGeneration, captured: false,
     };
     paneEl = /** @type {HTMLElement|null} */ (host.querySelector(':scope > .canvas-tab-pane'));
     // ⚠️ capture **不在这里抢**（修前缺陷 = 作者报障的根因）：A1/A2 判定完、
@@ -2278,6 +2334,19 @@ function bindDocSwipe(host) {
     // 文本层的原生拖选被 host 整个抢走（viewers/pdf.js:60 的
     // [data-nf-content-gesture] 逃生口正是为绕开这一步而存在的旁证）。
   });
+  host.addEventListener('touchmove', (e) => {
+    if (!g) return;
+    if (e.touches && e.touches.length > 1) { g = null; dropSwipePane(); clearRings(); return; }
+    if (isMobileEdgeSwipeActive()) { g = null; dropSwipePane(); clearRings(); return; }
+    if (g.axis === 'y') return;
+    const t = e.changedTouches && e.changedTouches[0];
+    if (!t) return;
+    if (!g.axis) {
+      const axis = lockDocAxis(t.clientX - g.x0, t.clientY - g.y0, null);
+      if (axis !== 'x') return;
+    }
+    if (g.axis === 'x' && e.cancelable) e.preventDefault();
+  }, { passive: false });
   host.addEventListener('pointermove', (e) => {
     if (!g || e.pointerId !== g.id) return;
     // 仲裁②：第二触点落地 = pinch（调尺寸）—— 已武装的切卡手势立即解除。
@@ -2287,32 +2356,15 @@ function bindDocSwipe(host) {
     g.dx = e.clientX - g.x0;
     g.dy = e.clientY - g.y0;
     if (!g.axis) {
-      const ax = Math.abs(g.dx);
-      const ay = Math.abs(g.dy);
-      if (ax <= SWIPE_AXIS_PX && ay <= SWIPE_AXIS_PX) return;   // 死区内：不判定
-      // ── A1(b)：按住期间进入选择态（长按选词 → 同指继续拖）⇒ 归选区；并复检
-      // 起手点是否已落进（按住期间才生成/扩张的）选区行盒。
-      const selNow = liveTextSelection();
-      if (selNow && (selGeneration !== g.selGen || selectionHitAt(selNow, g.x0, g.y0))) {
-        bail('selection');
-        return;
-      }
-      const horizontal = ax > ay;
-      // ── A2：块内横向滚动优先（容器在该方向尚有行程 ⇒ 滚它）。
-      if (horizontal && horizontalScrollOwner(g.target, g.dx, host)) { bail('scroll'); return; }
-      // ── A3/A4：轴锁。横轴此刻才抢 capture（唯一认领点）；纵轴零接管。
-      g.axis = horizontal ? 'x' : 'y';
-      probe.axis = g.axis;
-      if (g.axis === 'x') {
-        ensureChrome();
-        try { host.setPointerCapture(e.pointerId); } catch (_) { /* 合成事件无 capture */ }
-        probe.captureAt = 'axis-lock';
-        probe.claims += 1;
-      } else {
-        return;   // A4：纵拖归页面/内容原生滚动
-      }
+      const axis = lockDocAxis(g.dx, g.dy, e.pointerId);
+      if (!axis || axis === 'y') return;
     }
     if (g.axis === 'x') {
+      if (!g.captured) {
+        g.captured = true;
+        try { host.setPointerCapture(e.pointerId); } catch (_) { /* 合成事件无 capture */ }
+        probe.captureAt = 'axis-lock';
+      }
       const docs = docTabs();
       if (paneEl && docs.length > 1) {
         paneEl.style.transition = 'none';
@@ -2328,7 +2380,7 @@ function bindDocSwipe(host) {
     g = null;
     if (axis !== 'x') { paneEl = null; return; }
     const docs = docTabs();
-    const hit = Math.abs(dx) > SWIPE_SWITCH_PX && docs.length > 1 && !!activeDocId();
+    const hit = e.type !== 'pointercancel' && Math.abs(dx) > SWIPE_SWITCH_PX && docs.length > 1 && !!activeDocId();
     if (hit) {
       // 过阈：即刻换卡（adoptActiveDoc 归位旧 pane、纳新 pane——松手即切是
       // 既有契约，spec T3 同步断言；跟手位移已发生在拖动段）。

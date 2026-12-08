@@ -48,6 +48,7 @@ import { showPopupMenu } from '../contextMenu.js';
 // 单点面的唯一入口（scheduled-task / scheduleCard / sidebar / todoFace 同源；
 // 手机层自动走 sheet 皮）。
 import { openPoint } from '../timeWheel.js';
+import { resolveHorizontalPriorityAxis } from '../gesture/axisLock.js';
 
 const DAY = 86_400_000;
 
@@ -1782,8 +1783,20 @@ function buildQuick(root, section) {
   // ── Pointer gesture (touch and mouse on the same leg; the inner scroller
   // keeps its vertical pan — `touch-action: pan-y` in CSS means the browser
   // never claims the horizontal axis, so the finger-follow stays live) ──
-  /** @type {{id:number,x0:number,y0:number,t0:number,claimed:boolean}|null} */
+  /** @type {{id:number,x0:number,y0:number,t0:number,claimed:boolean,captured:boolean}|null} */
   let g = null;
+
+  const claimQdSwipe = (pid) => {
+    if (!g || g.claimed) return;
+    g.claimed = true;
+    cancelSettle();
+    delete card.dataset.qdSettle;   // follow the finger: no transition
+    card.dataset.qdDrag = '1';
+    if (pid !== null && pid !== undefined && !g.captured) {
+      g.captured = true;
+      try { stage.setPointerCapture(pid); } catch { /* 走 window 兜底 */ }
+    }
+  };
 
   stage.addEventListener('pointerdown', (e) => {
     if (g) return;
@@ -1794,26 +1807,39 @@ function buildQuick(root, section) {
     // the card switch. Same discipline as the shell's edge band.
     if (e.target instanceof Element && e.target.closest('.ta-qd-float, .ta-qd-answer-input')) return;
     if (e.clientX <= QD_EDGE_PX || e.clientX >= window.innerWidth - QD_EDGE_PX) return;
-    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: Date.now(), claimed: false };
+    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: Date.now(), claimed: false, captured: false };
   });
+
+  stage.addEventListener('touchmove', (e) => {
+    if (!g) return;
+    if (e.touches && e.touches.length > 1) return;
+    const t = e.changedTouches && e.changedTouches[0];
+    if (!t) return;
+    if (!g.claimed) {
+      const axis = resolveHorizontalPriorityAxis(t.clientX - g.x0, t.clientY - g.y0, {
+        horizontalPx: Math.min(6, QUICK_DECISION_MOTION.axisPx),
+      });
+      if (axis === 'y') { g = null; return; }
+      if (axis === 'x') claimQdSwipe(null);
+      else return;
+    }
+    if (g.claimed && e.cancelable) e.preventDefault();
+  }, { passive: false });
 
   stage.addEventListener('pointermove', (e) => {
     if (!g || e.pointerId !== g.id) return;
     const dx = e.clientX - g.x0;
     const dy = e.clientY - g.y0;
     if (!g.claimed) {
-      if (Math.abs(dx) <= QUICK_DECISION_MOTION.axisPx && Math.abs(dy) <= QUICK_DECISION_MOTION.axisPx) return;
-      if (Math.abs(dy) >= Math.abs(dx)) { g = null; return; }   // vertical intent = the scroller's
-      g.claimed = true;
-      cancelSettle();
-      delete card.dataset.qdSettle;   // follow the finger: no transition
-      card.dataset.qdDrag = '1';
-      // 指针捕获（GIF 取证时发现的手势收敛缺陷，2026-11-21）：卡片跟着手指位移后，
-      // 指针往往已经离开 `.ta-qd-stage` 的盒（位移一屏宽时必然如此），此时
-      // pointerup / pointercancel 派发给**指针所在元素**而不是 stage ⇒ release 不
-      // 触发 ⇒ `--qd-dx` 停在位移值上，卡片从此错位（后续「完成」的离场键帧也从
-      // 那个偏移起步）。捕获后事件重定向到 stage，release 必然到手；捕获失败
-      // （旧内核 / 合成事件）由下面的 window 兜底腿接住。
+      const axis = resolveHorizontalPriorityAxis(dx, dy, {
+        horizontalPx: Math.min(6, QUICK_DECISION_MOTION.axisPx),
+      });
+      if (axis === 'y') { g = null; return; }   // vertical intent = the scroller's
+      if (axis !== 'x') return;
+      claimQdSwipe(e.pointerId);
+    }
+    if (!g.captured) {
+      g.captured = true;
       try { stage.setPointerCapture(e.pointerId); } catch { /* 走 window 兜底 */ }
     }
     pose(dx);

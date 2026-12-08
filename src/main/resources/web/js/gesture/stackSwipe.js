@@ -3,7 +3,8 @@
 // 防原生图片拖拽与拖动中文字选择、松手回弹/到位（含 prefers-reduced-motion）、
 // 触控板双指横滑（wheel）以及聚焦键盘方向键切换。
 
-const DRAG_LOCK_DEADZONE_PX = 6;
+import { resolveHorizontalPriorityAxis } from './axisLock.js';
+
 const DRAG_SWITCH_THRESHOLD_PX = 38;
 const CLICK_SUPPRESS_THRESHOLD_PX = 8;
 const SNAPBACK_DURATION_MS = 180;
@@ -52,11 +53,30 @@ export function attachStackSwipe({
   /** @type {null | 'x' | 'y'} */
   let axis = null;
   let pointerId = null;
+  let captured = false;
   let suppressTimer = 0;
 
   let swipeAcc = 0;
   let swipeArmed = true;
   let swipeQuietTimer = 0;
+
+  const lockStackAxis = (curDx, curDy, pid) => {
+    if (axis !== null) return axis;
+    const resolved = resolveHorizontalPriorityAxis(curDx, curDy);
+    if (!resolved) return null;
+    axis = resolved;
+    if (axis === 'x') {
+      view.classList.add('dragging');
+      document.body.classList.add('nf-stack-dragging');
+      const frontLayer = getFrontLayer();
+      if (frontLayer && !isSwitching()) frontLayer.style.willChange = 'transform';
+      if (pid !== null && pid !== undefined && !captured) {
+        captured = true;
+        try { view.setPointerCapture(pid); } catch { /* detached */ }
+      }
+    }
+    return axis;
+  };
 
   const armSuppressClick = () => {
     state.suppressClick = true;
@@ -104,6 +124,20 @@ export function attachStackSwipe({
     dy = 0;
     axis = null;
     pointerId = e.pointerId;
+    captured = false;
+  };
+
+  const onTouchMove = (e) => {
+    if (sx === null) return;
+    if (e.touches && e.touches.length > 1) return;
+    if (axis === 'y') return;
+    const t = e.changedTouches && e.changedTouches[0];
+    if (!t) return;
+    if (axis === null) {
+      const resolved = lockStackAxis(t.clientX - sx, t.clientY - sy, null);
+      if (resolved !== 'x') return;
+    }
+    if (axis === 'x' && e.cancelable) e.preventDefault();
   };
 
   const onPointerMove = (e) => {
@@ -112,22 +146,15 @@ export function attachStackSwipe({
     dy = e.clientY - sy;
 
     if (axis === null) {
-      const ax = Math.abs(dx);
-      const ay = Math.abs(dy);
-      if (Math.max(ax, ay) < DRAG_LOCK_DEADZONE_PX) return;
-      if (ay > ax) {
-        axis = 'y';
-        return;
-      }
-      axis = 'x';
-      view.classList.add('dragging');
-      document.body.classList.add('nf-stack-dragging');
-      const frontLayer = getFrontLayer();
-      if (frontLayer && !isSwitching()) frontLayer.style.willChange = 'transform';
-      try { view.setPointerCapture(e.pointerId); } catch { /* detached */ }
+      const resolved = lockStackAxis(dx, dy, e.pointerId);
+      if (!resolved || resolved === 'y') return;
     }
 
     if (axis !== 'x') return;
+    if (!captured) {
+      captured = true;
+      try { view.setPointerCapture(e.pointerId); } catch { /* detached */ }
+    }
     const frontLayer = getFrontLayer();
     if (frontLayer && !isSwitching()) {
       frontLayer.style.transform = `translate3d(${dx * 0.65}px,0,0) rotate(${dx * 0.04}deg) scale(.98)`;
@@ -141,13 +168,14 @@ export function attachStackSwipe({
     const finalDist = Math.hypot(dx, dy);
 
     clearDragChrome();
-    if (lockedAxis === 'x') {
+    if (lockedAxis === 'x' && captured) {
       try {
         if (view.hasPointerCapture && view.hasPointerCapture(e.pointerId)) {
           view.releasePointerCapture(e.pointerId);
         }
       } catch { /* detached */ }
     }
+    captured = false;
 
     const step = lockedAxis === 'x'
       && e.type !== 'pointercancel'
@@ -223,6 +251,7 @@ export function attachStackSwipe({
   view.tabIndex = 0;
   view.addEventListener('dragstart', onDragStart);
   view.addEventListener('pointerdown', onPointerDown);
+  view.addEventListener('touchmove', onTouchMove, { passive: false });
   view.addEventListener('pointermove', onPointerMove);
   view.addEventListener('pointerup', onPointerFinish);
   view.addEventListener('pointercancel', onPointerFinish);
@@ -235,6 +264,7 @@ export function attachStackSwipe({
     if (swipeQuietTimer) { clearTimeout(swipeQuietTimer); swipeQuietTimer = 0; }
     view.removeEventListener('dragstart', onDragStart);
     view.removeEventListener('pointerdown', onPointerDown);
+    view.removeEventListener('touchmove', onTouchMove);
     view.removeEventListener('pointermove', onPointerMove);
     view.removeEventListener('pointerup', onPointerFinish);
     view.removeEventListener('pointercancel', onPointerFinish);
