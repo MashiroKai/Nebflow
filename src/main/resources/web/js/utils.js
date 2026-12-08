@@ -569,9 +569,13 @@ const RE_MATH_INLINE_PAREN = /(^|[^\\])\\\(\s*(\S(?:[^\n]*?\S)?)\s*\\\)/g;
 // pass emits byte-identical output while scanning the HTML only once.
 const RE_PRE_TAG = /<pre[^>]*>|<\/pre>/g;
 const RE_VOICE_RESTORE = /VOICEBLOCK(\d+)END/g;
-const RE_OUTPUT_RESTORE = /OUTPUTBLOCK(\d+)END/g;
+const RE_OUTPUT_RESTORE = /<p>OUTPUTBLOCK(\d+)END<\/p>|OUTPUTBLOCK(\d+)END/g;
 const RE_OUTPUT_PAIR = /<report>([\s\S]*?)<\/report>/g;
 const RE_OUTPUT_ANY_TAG = /<\/?report>/g;
+const KNOWN_HTML_TAGS = new Set(
+  'a abbr b blockquote br button code dd del details div dl dt em h1 h2 h3 h4 h5 h6 hr i img input kbd li mark ol p pre s samp small span strong sub summary sup table tbody td th thead tr u ul var script iframe object embed form meta base style link template textarea select option svg math'.split(' ')
+);
+const RE_STANDALONE_TAG_LINE = /^[ \t]{0,3}<\/?([a-zA-Z][a-zA-Z0-9-]*)(?:[ \t][^>\n]*)?>[ \t]*$/;
 const RE_MENTION_RESTORE = /MENTIONBLOCK(\d+)END/g;
 const RE_TODO_RESTORE = /TODOBLOCK(\d+)END/g;
 // msgchip 批（2026-11-01 作者令「消息身份牌系统升级」）：带短名引用形态
@@ -741,11 +745,15 @@ function _renderMarkdownWithMath(text, parseVoice, safe, stream, reportFace) {
   // 成对闭合才提取，散标签（流式中间态/手误）转义为字面文本：marked 会把裸
   // `<report>` 当 HTML 块把后续内容整段吞掉，必须先行掐断。无标签文本零改动
   // （降级语义：未包裹的旧内容照常全显，不吞历史消息）。
-  // report 块可见性批（2026-11-20）：`opts.report` 由**发射会话身份**决定
-  // （root 面 true / 非 root 逐字旧面 false），总闸 `outputBlock.enabled` 已退役
-  // ——非 root 面连这一个分支都不进，标签按普通文本透传。
+  // 根因修复（2026-12-08）：此前仅在 `reportFace === true` 时提取/转义 `<report>`，
+  // 导致 Bot / Temp 会话、非 root 消息与增量流式路径把 `<report>` 裸送进 marked，
+  // 触发 CommonMark Type 7 HTML 块吞掉首段至空行前的全部 Markdown（`**加粗**` /
+  // `` `code` `` 裸露源码，空行后的列表却正常渲染），随后又被 sanitizeMarkdownHtml
+  // 剥去 `<report>` 标签。无论是否摘除框外文本（摘除仍由调用方 `applyOutputFace`
+  // 控制），管线本身都必须透明提取成对 `<report>`、转义散标签，绝不让裸标签
+  // 破坏 Markdown 块边界。
   const outputBlocks = [];
-  if (reportFace && (text.indexOf('<report>') !== -1 || text.indexOf('</report>') !== -1)) {
+  if (text.indexOf('<report>') !== -1 || text.indexOf('</report>') !== -1) {
     // 围栏安全批（作者令：块形态就是为了避开 md 语法冲突，提取器不能反被
     // 围栏骗了）：扫描/提取都先过 _maskCodeFences 掩码——围栏内的字面标签
     // 是代码内容，不触发剥离，也吃不到转义（转义会腐蚀围栏体）。与渠道侧
@@ -784,6 +792,21 @@ function _renderMarkdownWithMath(text, parseVoice, safe, stream, reportFace) {
           text.slice(0, s.start) + (s.tag === '<report>' ? '&lt;report&gt;' : '&lt;/report&gt;') + text.slice(s.end);
       }
     }
+  }
+  // 防御其他未知自定义标签独占一行触发 CommonMark Type 7 HTML 块：
+  // 非白名单 HTML/Math/SVG 标签且不在围栏内 ⇒ 转义尖括号，避免吞掉空行前段落的 Markdown。
+  if (text.indexOf('<') !== -1) {
+    const maskedLines = _maskCodeFences(text).split('\n');
+    const rawLines = text.split('\n');
+    let changed = false;
+    for (let i = 0; i < maskedLines.length; i++) {
+      const m = RE_STANDALONE_TAG_LINE.exec(maskedLines[i]);
+      if (m && !KNOWN_HTML_TAGS.has(m[1].toLowerCase())) {
+        rawLines[i] = rawLines[i].replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        changed = true;
+      }
+    }
+    if (changed) text = rawLines.join('\n');
   }
   // Extract <voice>...</voice> blocks before any markdown processing (only for AI output, not thinking)
   const voiceBlocks = [];
@@ -1074,8 +1097,10 @@ function createCjkEmphasisTokenizer(marked) {
   const tokenizer = new marked.Tokenizer();
   const original = tokenizer.emStrong;
   tokenizer.emStrong = function (source, masked, previous) {
-    const cjkClosing = /[\u3001-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65](?=\*{1,2}(?!\*)[\p{L}\p{N}])/gu;
-    return original.call(this, source, masked.replace(cjkClosing, '字'), previous);
+    const cjkClosing = /[\u3001-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\u2018-\u201f](?=\*{1,2}(?!\*)[\p{L}\p{N}])/gu;
+    const cjkOpening = /([\p{L}\p{N}]\*{1,2})[\u3001-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\u2018-\u201f]/gu;
+    const adjusted = masked.replace(cjkClosing, '字').replace(cjkOpening, '$1字');
+    return original.call(this, source, adjusted, previous);
   };
   return tokenizer;
 }
@@ -1190,8 +1215,8 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   // earlier would double-wrap the inner code blocks. Tags stay invisible
   // (transparent face); the chat removal/expand semantics live in outputTag.js.
   if (outputBlocks && outputBlocks.length) {
-    html = html.replace(RE_OUTPUT_RESTORE, (m, idx) => {
-      const inner = outputBlocks[parseInt(idx, 10)] || '';
+    html = html.replace(RE_OUTPUT_RESTORE, (m, pIdx, idx) => {
+      const inner = outputBlocks[parseInt(pIdx ?? idx, 10)] || '';
       // 信任档随嵌套下传（safe + 硬化渲染器）：output 块的内容同样来自外部
       // 消息面，不能靠「嵌套一层」逃出白名单。
       return '<div class="nf-output">' + _renderMarkdownInternal(inner, [], true, undefined, [], safe, safeRenderer) + '</div>';
