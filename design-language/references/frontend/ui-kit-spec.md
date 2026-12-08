@@ -6,6 +6,8 @@
 
 ## 1. 强制约束（Desktop 与 Mobile `body.mobile-layer` 同律）
 
+0. **双端同交付硬约束（Desktop 与 Mobile 缺一不可）**：
+   - 任何前端/UI 改动，**必须同时交付电脑端与手机端（`body.mobile-layer`）**——包括**代码适配**（双端布局、交互、样式均覆盖）与**交付验证**（Playwright 实拍截图与 DOM/几何读数必须同时包含电脑端与手机端，缺一不可；单端交付视为未完成）。
 1. **面板结构**：所有新建或改造的面板、弹窗、抽屉、Sheet，统一使用 `createUiPanel` / `.ui-panel`（`.ui-panel--modal` / `.ui-panel--sheet`）+ `.ui-panel-header` + `.ui-panel-body` + `.ui-panel-fab-bar`，预留 `--cc-bottom-clearance` 与 `env(safe-area-inset-bottom)` 安全区。
 2. **主按钮（Primary）**：一律使用 `createUiButton({ variant: 'primary' })` / `.ui-btn-primary` / `.ui-pill-btn-primary` / `.ui-fab-primary`：
    - 造型：纯扁平全圆角（`border-radius: var(--ds-radius-pill)`）+ 蓝宝石蓝底 `rgb(var(--sapphire))` + 纯白文字 `#fff`，`box-shadow: none`。
@@ -31,6 +33,12 @@
      - 材质与态：复用 `css/glass.css` `.stand-fab, .g2-fab, .ui-close-btn` 唯一真源（`var(--fab-glass-bg, var(--nf-glass-input-bg))`、`var(--fab-glass-filter, var(--nf-glass-input-filter))`、`1px solid var(--fab-glass-border, var(--glass-border))`、`var(--btn-shadow)` 及六态）。
    - **手机端隔离**：`body.mobile-layer` 下保持既有顶部返回键规范（`.mfs-back` / 胶囊返回），`.ui-close-btn` 自动隐藏（`display: none`）且动态构造时以 `!isMobileLayer()` 守卫。
    - **严禁**：电脑端窗口/弹层头部残留 `.ds-close-btn`（24×24 方形）或 `.panel-btn` 关闭钮。
+7. **面板顶栏与顶部胶囊（Desktop + Mobile 统一设计逻辑）**：
+   - 电脑端与手机端**共用同一套面板顶栏与顶部胶囊设计逻辑**，严禁做出“电脑端一套、手机端一套”的割裂面板：
+     - **透明悬浮顶带**：顶栏为透明悬浮层，正文通过 `padding-top` 让位并从顶栏下方通顶滚动穿过（禁止实底横条或 `overflow: hidden` 截断滚动区，见 `mobile-chrome-spec.md` §3–§4）。
+     - **左上角唯一圆形毛玻璃出口钮**：电脑端用 `.ui-close-btn.nf-glass`（`40×40` `×`，`order: -1`），手机端用 `.mobile-back-btn.g2-fab` / `.mfs-back.g2-fab`（`48×48` `←`），通过 `!isMobileLayer()` 互斥去重，不同时存在。
+     - **居中共享毛玻璃标题胶囊**：统一使用 `.mobile-panel-capsule.nf-glass` / `.ui-panel-header` 标题样式（允许换行，禁 `ellipsis` 截断）；有次级分段切换时，居中悬浮于标题胶囊正下方（`.mobile-subpage-seg.nf-glass`）。
+     - **右上角统一动作胶囊槽**：单颗动作钮走 `.g2-fab` / `.ui-btn-glass`；2–3 颗相邻动作必须合并为同一枚清透毛玻璃长胶囊（`createUiPillGroup` / `.ui-pill-group.nf-glass` 或 `mountCornerFabs` `.stand-fab-group.is-pill` / `.bot-topbar-pill`），且一律纯图标无文字。
 
 ## 2. 组件库 API / Class 速查
 
