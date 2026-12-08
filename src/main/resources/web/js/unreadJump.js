@@ -43,8 +43,73 @@ export const ARRIVE_ATTR = 'data-nf-arrive';
 /** prune 的最小滚动增量（px）：低于此值不重算（滚动事件高频，读几何要有理由）。 */
 export const PRUNE_STEP_PX = 16;
 
-/** 定位对齐比：目标行落在可视区顶部往下 25% 处（既看得见上文，也不是贴身一行）。 */
-export const JUMP_ALIGN_RATIO = 0.25;
+/** 顶部呼吸留白（px）：无悬浮顶栏时，目标消息顶部距离滚区顶缘至少留出此留白，不压边。 */
+export const TOP_BREATHING_PX = 12;
+
+/**
+ * 计算滚动容器的安全可视顶缘偏移（px，相对 `scrollEl.getBoundingClientRect().top`）。
+ * 扣除顶栏/悬浮头高度与呼吸留白，确保目标消息顶部不被遮挡、不压字。
+ *
+ * @param {HTMLElement|null} scrollEl
+ * @returns {number}
+ */
+export function getSafeTopOffset(scrollEl) {
+  if (!scrollEl) return TOP_BREATHING_PX;
+  const box = scrollEl.getBoundingClientRect();
+  let padTop = 0;
+  try {
+    padTop = parseFloat(getComputedStyle(scrollEl).paddingTop) || 0;
+  } catch { /* ignore */ }
+  let overlayClear = 0;
+  if (scrollEl.id === 'chat') {
+    for (const id of ['header', 'top-overlays', 'g2-edge-fade']) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.bottom > box.top) {
+        overlayClear = Math.max(overlayClear, r.bottom - box.top + 8);
+      }
+    }
+  } else {
+    const modal = scrollEl.closest ? scrollEl.closest('.fm-modal, .flow-agent-modal') : null;
+    if (modal) {
+      for (const sel of ['.fm-header', '.flow-agent-header']) {
+        const hdr = modal.querySelector(sel);
+        if (!hdr) continue;
+        const r = hdr.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && r.bottom > box.top + 1) {
+          overlayClear = Math.max(overlayClear, r.bottom - box.top + TOP_BREATHING_PX);
+        }
+      }
+    }
+  }
+  return Math.max(TOP_BREATHING_PX, Math.ceil(padTop), Math.ceil(overlayClear));
+}
+
+/**
+ * 判断「最早那条未读消息的顶部」是否已经被用户看到或向上越过。
+ * - 进入安全可视区内（`rect.top >= safeTop - 2 && rect.top < box.bottom - 12`）⇒ 已看到；
+ * - 此前在安全顶缘之上，现已越过安全顶缘（`track.seenAbove && rect.top >= safeTop - 2`）⇒ 已越过。
+ *
+ * @param {HTMLElement|null} scrollEl
+ * @param {HTMLElement|null} firstRow
+ * @param {{seenAbove?: boolean}} [track]
+ * @returns {boolean}
+ */
+export function hasReachedEarliestTop(scrollEl, firstRow, track = null) {
+  if (!scrollEl || !firstRow || !firstRow.isConnected) return false;
+  const box = scrollEl.getBoundingClientRect();
+  if (box.height <= 0) return false;
+  const safeTop = box.top + getSafeTopOffset(scrollEl);
+  const rect = firstRow.getBoundingClientRect();
+  if (rect.top < safeTop - 2) {
+    if (track) track.seenAbove = true;
+    return false;
+  }
+  if (rect.top < box.bottom - 12) return true;
+  if (track && track.seenAbove) return true;
+  return false;
+}
 
 /** 尊重 `prefers-reduced-motion`（每次动作现读：用户可运行中切换）。 */
 function reduceMotion() {
@@ -61,6 +126,7 @@ function reduceMotion() {
 export function createUnreadCursor() {
   /** @type {HTMLElement[]} */
   let rows = [];
+  const track = { seenAbove: false };
 
   /** 去掉已离树 / 重复的节点（幂等；调用方不必自己判）。 */
   function live() {
@@ -98,10 +164,11 @@ export function createUnreadCursor() {
       const i = rows.indexOf(row);
       if (i >= 0) rows.splice(i, 1);
     },
-    /** 清空（用户自己回到底部 = 现役「贴底即全见」）。 */
-    clear() { rows = []; },
+    /** 清空（点一次跳转完成 / 用户看到最早未读顶部 / 回到底部）。 */
+    clear() { rows = []; track.seenAbove = false; },
     /**
-     * 消费「已被滚过」的行：行底缘 ≤ 滚区可视顶缘 ⇒ 用户已经读过它。
+     * 消费游标：当用户已经看到或向上越过最早那条未读消息的顶部时清空游标，
+     * 同步收起未读跳转胶囊。
      * @param {HTMLElement} scrollEl 滚区（`#chat` / `.fm-flow`）
      * @returns {number} 本次消费条数（0 = 未读集无变化，调用方据此决定是否重画）
      */
@@ -109,31 +176,32 @@ export function createUnreadCursor() {
       if (!scrollEl) return 0;
       const list = live();
       if (!list.length) return 0;
-      const top = scrollEl.getBoundingClientRect().top; // 读①（滚区）
-      const consumed = list.filter((r) => r.getBoundingClientRect().bottom <= top + 1); // 读②..N（行，纯读批）
-      if (!consumed.length) return 0;
-      const gone = new Set(consumed);
-      rows = rows.filter((r) => !gone.has(r));
-      return consumed.length;
+      if (hasReachedEarliestTop(scrollEl, list[0], track)) {
+        const n = list.length;
+        rows = [];
+        track.seenAbove = false;
+        return n;
+      }
+      return 0;
     },
   };
 }
 
 /**
- * 把一行带到滚区视野内（**不消费未读、不改任何计数**）。
+ * 把最早未读行顶部带到滚区安全可视区顶部（扣除顶栏/悬浮头与呼吸留白）。
  *
  * @param {HTMLElement|null} scrollEl 滚区（`.fm-flow` / `#chat`）
  * @param {HTMLElement|null} row 目标行
- * @param {{alignRatio?: number, smooth?: boolean}} [opts]
+ * @param {{topOffset?: number, smooth?: boolean}} [opts]
  * @returns {boolean} 是否真的落了位（滚区/行不在场 ⇒ false，调用方据此降级）
  */
 export function jumpToRow(scrollEl, row, opts = {}) {
   if (!scrollEl || !row || !row.isConnected) return false;
-  const ratio = Number.isFinite(opts.alignRatio) ? opts.alignRatio : JUMP_ALIGN_RATIO;
   const box = scrollEl.getBoundingClientRect();
   const rect = row.getBoundingClientRect();
   const max = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
-  const want = scrollEl.scrollTop + (rect.top - box.top) - box.height * ratio;
+  const topOffset = Number.isFinite(opts.topOffset) ? opts.topOffset : getSafeTopOffset(scrollEl);
+  const want = scrollEl.scrollTop + (rect.top - box.top) - topOffset;
   const target = Math.max(0, Math.min(max, Math.round(want)));
   const smooth = opts.smooth === undefined ? !reduceMotion() : !!opts.smooth;
   try {

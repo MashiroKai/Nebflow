@@ -20,7 +20,7 @@ import { countUnread } from './unreadCount.js';
 // 「N 条未读 → 跳到最上面那条未读」唯一实现（unreadjump 批 2026-12-05）：游标只是
 // 「未读行集合」的持有者（本文件仍是 `rec.unreadRows` 那一份，禁第二套计数），本行
 // 取的是定位 + 到达高亮两个原语。
-import { jumpToRow, flashArrival, PRUNE_STEP_PX } from './unreadJump.js';
+import { jumpToRow, flashArrival, PRUNE_STEP_PX, hasReachedEarliestTop } from './unreadJump.js';
 
 // ── Exported protocol typedefs (P2-3 core contracts) ──────────────────────
 
@@ -2298,7 +2298,7 @@ function viewChat(view) {
 function pillRecord(view) {
   let rec = _pillRecords.get(view);
   if (!rec) {
-    rec = { el: null, pill: null, count: 0, unreadRows: new Set(), atBottom: true, obs: null, userScrolled: false, pruneAt: 0 };
+    rec = { el: null, pill: null, count: 0, unreadRows: new Set(), unreadTrack: { seenAbove: false }, persistOnOpen: false, atBottom: true, obs: null, userScrolled: false, pruneAt: 0 };
     _pillRecords.set(view, rec);
   }
   // Mirror onto the view's own stream state (per-view, as specified).
@@ -2345,12 +2345,14 @@ function ensureScrollPill(view) {
       ? t('chat.unreadJump', { n: count })
       : t('chat.backToBottom')),
     onActivate: () => {
-      if (jumpToFirstUnreadRow(view)) return;
-      rec.pill.scrollToBottom();   // 无可定位目标（行已被重渲丢弃）⇒ 退回现役回底
+      if (rec.pill.count() >= 2 && jumpToFirstUnreadRow(view)) return;
+      rec.pill.scrollToBottom();   // 无可定位目标或处于「回到底部」档 ⇒ 回底
     },
     onReturn: () => {
       rec.count = 0;
       rec.unreadRows.clear();
+      rec.unreadTrack.seenAbove = false;
+      rec.persistOnOpen = false;
       if (view.stream) view.stream.scrollSnapped = true;
     },
   });
@@ -2439,24 +2441,21 @@ export function syncScrollPill(view, atBottom) {
   const chat = viewChat(view) || view.dom.chat;
   if (atBottom === undefined) atBottom = isNearBottom(chat);
   rec.atBottom = atBottom;
-  if (atBottom) { rec.count = 0; rec.unreadRows.clear(); } // Reaching bottom marks all seen.
-  // 显隐口径单源在组件：无未读但距底 ≥ SHOW_AFTER_PX ⇒ 「回到底部」；
-  // 有未读 ⇒ 「↓ N 条新消息」——同一枚胶囊的两个文案档（单实现批 2026-11-06）。
-  pill.sync({ count: rec.count, atBottom });
+  if (atBottom && (!rec.persistOnOpen || rec.userScrolled)) {
+    rec.count = 0;
+    rec.unreadRows.clear();
+    rec.unreadTrack.seenAbove = false;
+    rec.persistOnOpen = false;
+  }
+  pill.sync({ count: rec.count, atBottom, persistAtBottom: rec.persistOnOpen });
 }
 
 /** Pill click 腿已上抬组件（`scrollPill.js` 的 `scrollToBottom`：平滑贴底 +
  *  计数清零 + 尊重 reduced-motion）——本文件不再留第二份点击实现。 */
 
-// ── 「N 条未读 → 跳到最上面那条未读」（unreadjump 批 2026-12-05）────────────
-// 主会话（含 bot 消息）的未读口径**逐字不变**：离开贴底后到达的真实消息行，
-// 集合 = `rec.unreadRows`（MutationObserver 那一腿的既有产物）。本段只加两件事：
-//   ① 定位：把集合里**最早**那一行带到视野 + 一次性到达高亮（`onActivate` 腿）；
-//   ② 消费：用户往下读、某行被滚过 ⇒ 该行出集合（逐条递减，不是清零）。
-// 🔴 「跳 ≠ 全读」：定位本身不动集合、不动 `rec.count`；清零仍只发生在
-//    `syncScrollPill` 的「回到底部」判据（现役口径）。
+// ── 「N 条未读 → 点一次直达最早未读顶部」────────────────────────────────────
 
-/** 主会话/agent 弹窗：跳到最早那条未读行。返回是否真的落了位。 */
+/** 主会话/Bot/临时会话/agent 弹窗：跳到最早那条未读行顶部并立即清空未读态。 */
 function jumpToFirstUnreadRow(view) {
   const rec = pillRecord(view);
   const chat = viewChat(view);
@@ -2467,28 +2466,76 @@ function jumpToFirstUnreadRow(view) {
   if (!row) return false;
   if (!jumpToRow(chat, row)) return false;
   flashArrival(row);
-  if (rec.pill) rec.pill.refresh();
-  syncScrollPill(view);   // 跳完仍在离底 ⇒ 计数原样（不清零）
+  // 点一次直达最早未读顶部即完成：立即清空未读行集并同步胶囊，绝不逐条往下步进。
+  rec.unreadRows.clear();
+  rec.count = 0;
+  rec.unreadTrack.seenAbove = false;
+  rec.persistOnOpen = false;
+  rec.userScrolled = false;
+  rec.pruneAt = chat.scrollTop;
+  syncScrollPill(view);
   return true;
 }
 
-/** 消费腿：滚过即已读（行底缘越过滚区可视顶缘 ⇒ 出集合 + 计数减 1）。
- *  纯读批（滚区 1 次 + 行 N 次，中间零写）⇒ 同一帧一次布局冲刷；调用方按
- *  `PRUNE_STEP_PX` 节流，本函数不自带 timer。返回消费条数。 */
+/** 消费腿：用户已经看到或向上越过最早那条未读消息的顶部 ⇒ 清空并收起跳转胶囊。 */
 function pruneMainUnread(view, chat) {
   const rec = pillRecord(view);
   if (!chat || !rec.unreadRows || !rec.unreadRows.size) return 0;
-  const top = chat.getBoundingClientRect().top;
-  /** @type {Element[]} */
-  const gone = [];
+  /** @type {HTMLElement|null} */
+  let first = null;
   for (const r of rec.unreadRows) {
-    if (!r) continue;
-    if (!r.isConnected) { gone.push(r); continue; }              // 已离树 ⇒ 顺手摘
-    if (r.getBoundingClientRect().bottom <= top + 1) gone.push(r); // 已滚过 ⇒ 已读
+    if (r && r.isConnected) { first = r; break; }
+    rec.unreadRows.delete(r);
   }
-  for (const r of gone) rec.unreadRows.delete(r);
-  if (gone.length) rec.count = Math.max(0, rec.count - gone.length);
-  return gone.length;
+  if (!first) {
+    const had = rec.count > 0;
+    rec.count = 0;
+    rec.unreadTrack.seenAbove = false;
+    rec.persistOnOpen = false;
+    return had ? 1 : 0;
+  }
+  if (hasReachedEarliestTop(chat, first, rec.unreadTrack)) {
+    const n = rec.unreadRows.size || rec.count;
+    rec.unreadRows.clear();
+    rec.count = 0;
+    rec.unreadTrack.seenAbove = false;
+    rec.persistOnOpen = false;
+    return n || 1;
+  }
+  return 0;
+}
+
+let _pendingMainUnread = null;
+
+/** 切换进入 Bot / 临时会话前记录未读条数（在 clearBotUnread 之前调用）。 */
+export function captureMainUnreadOnOpen(sessionId, count) {
+  const n = Math.max(0, Math.floor(Number(count) || 0));
+  if (!sessionId || n < 2) { _pendingMainUnread = null; return; }
+  _pendingMainUnread = { sessionId: String(sessionId), count: n };
+}
+
+/** 历史重放落底后，按开窗前未读条数种入主窗未读锚点（仅当最早未读不在安全视口内时展示）。 */
+export function seedMainUnreadOnOpen(view, sessionId) {
+  if (!_pendingMainUnread || !sessionId || _pendingMainUnread.sessionId !== String(sessionId)) return 0;
+  const chat = viewChat(view);
+  if (!chat) return 0;
+  const n = _pendingMainUnread.count;
+  _pendingMainUnread = null;
+  const realRows = [...chat.querySelectorAll('.row')].filter(countsAsRealMessage);
+  if (realRows.length < 2) return 0;
+  const pick = realRows.slice(Math.max(0, realRows.length - n));
+  const first = pick[0];
+  if (!first) return 0;
+  const rec = pillRecord(view);
+  rec.unreadRows.clear();
+  rec.unreadTrack.seenAbove = false;
+  if (hasReachedEarliestTop(chat, first, rec.unreadTrack)) return 0;
+  for (const r of pick) rec.unreadRows.add(r);
+  rec.count = rec.unreadRows.size;
+  rec.persistOnOpen = rec.count >= 2;
+  rec.userScrolled = false;
+  syncScrollPill(view, true);
+  return rec.count;
 }
 
 /**

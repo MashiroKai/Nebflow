@@ -23,7 +23,7 @@
 import state from '../state.js';
 import { activeView } from '../chatView.js';
 import { t } from '../i18n.js';
-import { renderMarkdownWithMath, shouldFollowBottom, extractOutputInner } from '../utils.js';
+import { renderMarkdownWithMath, shouldFollowBottom, extractOutputInner, seedMainUnreadOnOpen } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
 import { applyReplayFace } from '../outputTag.js';
 import { restoreFromBackendHistory, findLastRealMessage, historyRowKey } from '../persistence.js';
@@ -375,6 +375,7 @@ export function replayHistoryPageInitialLoad(msg, view) {
       chat.scrollTop = chat.scrollHeight;
       view.stream.scrollSnapped = true;
     }
+    if (!msg._fromCache) seedMainUnreadOnOpen(view, sid);
     // Second pass after deferred markdown rendering settles
     setTimeout(() => {
       if (shouldFollowBottom(view, chat)) chat.scrollTop = chat.scrollHeight;
