@@ -2718,40 +2718,57 @@ body:not(.mobile-layer) #profile-face-overlay {
 .fm-pick-modal .fm-pick-row.on .fm-pick-tick svg { opacity: 1; }
 /* 空态引导（0 人可邀）：可读引导文案（i18n `contacts.createGroupEmpty`） */
 .fm-pick-modal .fm-pick-list .fm-empty { padding: 26px var(--ds-space-4); }
-/* ══ 统一面板批（ui-kit 重构）═════════════════════════════════════════════════ */
+/* ══ 统一面板批（ui-kit 重构 · 顶部胶囊设计逻辑）═══════════════════════════════ */
 .ui-panel.fm-pick-modal {
   width: 440px;
   max-width: 92vw;
   max-height: 82vh;
 }
-.ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header {
-  justify-content: flex-start;
-  gap: var(--ds-space-3);
-  padding: var(--ds-space-3) var(--ds-space-4);
-  border-bottom: 1px solid var(--ds-border);
+body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  height: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
+  padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
+  border-bottom: none;
+  background: transparent;
+  pointer-events: none;
+}
+body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header > * {
+  pointer-events: auto;
+}
+body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header .ui-panel-title {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--fab-size, 40px);
+  max-width: calc(100% - 140px);
+  padding: 0 var(--ds-space-5, 20px);
+  border-radius: var(--ds-radius-pill);
+  font-size: var(--ds-panel-title-fs, var(--ds-fs-title));
+  font-weight: var(--ds-panel-title-fw, 600);
+  line-height: 1;
+  color: var(--color-frame-text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }
 .fm-pick-back,
 .fm-pick-close {
   flex-shrink: 0;
   align-self: center;
 }
-.ui-panel.fm-pick-modal .fm-pick-close {
-  width: var(--fab-size, 40px);
-  height: var(--fab-size, 40px);
-  min-width: var(--fab-size, 40px);
-  min-height: var(--fab-size, 40px);
-  padding: 0;
-  border-radius: var(--ds-radius-pill);
-  background: var(--cv-bg);
-  border: 1px solid var(--cv-border);
-  color: var(--color-text);
-}
-.ui-panel.fm-pick-modal .fm-pick-close svg {
-  width: var(--cv-icon, 18px);
-  height: var(--cv-icon, 18px);
-}
-.ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
-  padding: var(--ds-space-3) var(--ds-space-4) var(--cc-bottom-clearance, 84px);
+body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
+  padding: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2) var(--ds-space-4) var(--cc-bottom-clearance, 84px);
+  scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
 }
 .ui-panel.fm-pick-modal .fm-gs-rename-input {
   background: var(--ds-control-bg, rgba(128, 128, 128, 0.08));

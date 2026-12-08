@@ -37,7 +37,7 @@ import { bindImeGuard, isImeComposing } from './imeGuard.js';
 // 唯一入口 = avatarRender.js（本模块只消费，不复制池/判定）。
 import { avatarNodeFor, attachAvatarFallback } from './avatarRender.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
-import { createUiButton, createUiPanel } from './uiKit.js';
+import { createUiButton, createUiCloseButton, createUiPanel } from './uiKit.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 
 // ── 九项裁定常量（唯一落点）────────────────────────────────
@@ -450,7 +450,7 @@ export function openCreateGroupDialog() {
     disabled: true,
   });
 
-  const { panel: modal, header, body: bodyBox } = createUiPanel({
+  const { panel: modal, header, titleEl, body: bodyBox } = createUiPanel({
     title: t('contacts.createGroupTitle'),
     ariaLabel: t('contacts.createGroupTitle'),
     isMobile,
@@ -460,17 +460,16 @@ export function openCreateGroupDialog() {
   });
   bodyBox.classList.add('fm-pick-body');
 
-  // ── ① 顶栏（手机层走共享 buildPanelPageHeader；桌面端左上角放 Canvas 同款圆形 × 关闭钮 + 标题）
+  // ── ① 顶栏（手机层走共享 buildPanelPageHeader；桌面端同步顶部胶囊设计：左上圆形毛玻璃 × + 居中玻璃胶囊标题）
   if (isMobile) {
     header.replaceWith(buildPanelPageHeader({ label: t('contacts.createGroupTitle'), onBack: close }));
   } else {
     header.classList.add('fm-pick-header');
-    const closeBtn = createUiButton({
-      variant: 'glass',
-      icon: 'x',
+    titleEl.classList.add('nf-glass');
+    const closeBtn = createUiCloseButton({
       ariaLabel: t('contacts.close') || '关闭',
       title: t('contacts.close') || '关闭',
-      className: 'g2-fab fm-pick-back fm-pick-close',
+      className: 'fm-pick-close',
       onClick: close,
     });
     header.prepend(closeBtn);
