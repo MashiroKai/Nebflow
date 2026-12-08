@@ -264,7 +264,7 @@ object ChatHistorySearchTool extends Tool:
       (socialHits, socialTruncated, socialNote) <- socialLegIo
       res <-
         if scope != "all" && scope != "bot" && socialHits.isEmpty && socialNote.isDefined && botHits.isEmpty then
-          IO.pure(Left(ToolError(s"ChatHistorySearch ($scope): ${socialNote.get} (SOCIAL_SEARCH_UNAVAILABLE)")))
+          IO.pure(Left(ToolError(s"ChatHistorySearch ($scope): ${socialNote.get}")))
         else
           val merged = (botHits ++ socialHits).sortBy(-_.timestamp).take(limit)
           val jsonHits = merged.map { h =>

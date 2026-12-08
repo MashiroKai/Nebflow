@@ -704,7 +704,7 @@ class HostMigrationPackApplySpec extends FunSuite:
 
       // Tier B & Tier C checks
       val tierBNames = HostMigrationPack.DataRootInventory.filter(_.tier == InventoryTier.B).map(_.name).toSet
-      assertEquals(tierBNames, Set("history", "delegates-archive", "delegate-attachments"))
+      assertEquals(tierBNames, Set("history", "delegates-archive", "delegate-attachments", "social-media"))
 
       val delegateIdx = HostMigrationPack.DataRootInventory.find(_.name == "delegate-index")
       assert(
@@ -945,6 +945,100 @@ class HostMigrationPackApplySpec extends FunSuite:
       val undoRes = HostMigrationApply.undoReclaimLocalProjects(dataRoot, backupId).getOrElse(fail("undo failed"))
       assertEquals(undoRes.restored, List("local-proj"))
       assertEquals(os.read(dataRoot / "projects" / "local-proj" / "project.json"), localOriginal)
+    }
+
+  test("social-db VACUUM INTO snapshot packs without WAL sidecars, social-media rides Tier B toggle, and apply restores readable/searchable history"):
+    import cats.effect.unsafe.implicits.global
+    withTempDir("hm-social-db-") { tmp =>
+      val srcRoot = tmp / "src"
+      val dstDefault = tmp / "dst-default"
+      val dstAll = tmp / "dst-all"
+      val bundleDefault = tmp / "social-default.tar.gz"
+      val bundleAll = tmp / "social-all.tar.gz"
+      os.makeDir.all(srcRoot)
+      os.makeDir.all(dstDefault)
+      os.makeDir.all(dstAll)
+
+      val store = new nebflow.neblink.social.SocialHistoryStore(() => srcRoot)
+      val msg = nebflow.neblink.core.MessageSummary(
+        id = 101L,
+        senderId = "u-alice",
+        kind = "text",
+        body = "Migration social history test payload",
+        createdAt = 1700000101000L
+      )
+      assert(store.upsertMessages("conv-alice", "friend", "u-alice", "Alice", List(msg)).unsafeRunSync().isRight)
+      // Create social-media file and profile-descriptions.json + friend-remarks.json
+      val mediaFile = srcRoot / "social-media" / "conv-alice" / "att-1-photo.png"
+      os.write.over(mediaFile, Array[Byte](1, 2, 3, 4), createFolders = true)
+      os.write.over(srcRoot / "profile-descriptions.json", """{"friendBios":{"u-alice":"Bio Alice"}}""")
+      os.write.over(srcRoot / "friend-remarks.json", """{"u-alice":"Remark Alice"}""")
+
+      // Pack with allSessions = false: social-db & profile-descriptions.json included, social-media excluded, no -wal/-shm
+      val nowMs = System.currentTimeMillis()
+      val resDefault = HostMigrationPack
+        .run(
+          srcRoot,
+          HostMigrationPack.PackOptions(
+            outputPath = bundleDefault,
+            allSessions = false,
+            nowMs = nowMs,
+            passphraseProvider = passPackProvider(),
+            kdfIterations = 10_000
+          )
+        )
+        .getOrElse(fail("pack default failed"))
+      assert(resDefault.manifest.items.exists(_.archivePath == "social-db/social.db"))
+      assert(resDefault.manifest.items.find(_.archivePath == "social-db/social.db").exists(_.sha256.nonEmpty))
+      assert(!resDefault.manifest.items.exists(f => f.archivePath.endsWith("-wal") || f.archivePath.endsWith("-shm")))
+      assert(resDefault.manifest.items.exists(_.archivePath == "profile-descriptions.json"))
+      assert(resDefault.manifest.items.exists(_.archivePath == "friend-remarks.json"))
+      assert(!resDefault.manifest.items.exists(_.archivePath.startsWith("social-media/")))
+
+      // Apply default bundle on dstDefault and verify offline read & search
+      HostMigrationApply
+        .run(
+          dstDefault,
+          HostMigrationApply.ApplyOptions(
+            bundlePath = bundleDefault,
+            passphraseProvider = passApplyProvider(),
+            rebuildRecallIndex = false
+          )
+        )
+        .getOrElse(fail("apply default failed"))
+      assert(os.isFile(dstDefault / "social-db" / "social.db"))
+      assert(!os.exists(dstDefault / "social-media" / "conv-alice" / "att-1-photo.png"))
+      val restoredStore = new nebflow.neblink.social.SocialHistoryStore(() => dstDefault)
+      val readBack = restoredStore.listMessages("conv-alice", 0L, 50).unsafeRunSync().getOrElse(fail("read failed"))
+      assertEquals(readBack.map(_.body), List("Migration social history test payload"))
+      val searchHits = restoredStore.searchMessages("Migration social", "friend").unsafeRunSync().getOrElse(fail("search failed"))
+      assertEquals(searchHits.map(_.messageId), List(101L))
+
+      // Pack with allSessions = true: social-media included
+      val resAll = HostMigrationPack
+        .run(
+          srcRoot,
+          HostMigrationPack.PackOptions(
+            outputPath = bundleAll,
+            allSessions = true,
+            nowMs = nowMs,
+            passphraseProvider = passPackProvider(),
+            kdfIterations = 10_000
+          )
+        )
+        .getOrElse(fail("pack all failed"))
+      assert(resAll.manifest.items.exists(_.archivePath == "social-media/conv-alice/att-1-photo.png"))
+      HostMigrationApply
+        .run(
+          dstAll,
+          HostMigrationApply.ApplyOptions(
+            bundlePath = bundleAll,
+            passphraseProvider = passApplyProvider(),
+            rebuildRecallIndex = false
+          )
+        )
+        .getOrElse(fail("apply all failed"))
+      assert(os.isFile(dstAll / "social-media" / "conv-alice" / "att-1-photo.png"))
     }
 
 end HostMigrationPackApplySpec

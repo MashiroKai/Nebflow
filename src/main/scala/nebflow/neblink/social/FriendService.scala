@@ -129,9 +129,13 @@ final class FriendService(
    * 🔴 「本地缓存」= 语义真源在上游、本仓只回显：上游当前**没有**这两个字段，
    * 故 UI 必须标「本地缓存·未同步」（见 `ProfileDescriptions` 头注）。
    */
-  descriptionsRef: Ref[IO, ProfileDescriptions] = Ref.unsafe[IO, ProfileDescriptions](ProfileDescriptions.empty)
+  descriptionsRef: Ref[IO, ProfileDescriptions] = Ref.unsafe[IO, ProfileDescriptions](ProfileDescriptions.empty),
+  val historyStore: SocialHistoryStore = new SocialHistoryStore(() => nebflow.shared.PathUtil.dataRoot)
 ) extends FriendServicePort: // 严格DAG第⑥步第二批裁定(2026-09-27,R11):原地混入 core 窄口(searchUser/sendAsAgent/refreshFriends/listGroups/sendGroupAsAgent/listFriends,签名镜像,行为保持)
   private val logger = NebflowLogger.forName("nebflow.neblink.friends")
+  private val conversationMetaRef = Ref.unsafe[IO, Map[String, (String, String, String)]](Map.empty)
+  private val harvestCancelRef = Ref.unsafe[IO, Boolean](false)
+  private val harvester = new SocialHistoryHarvester(historyStore)
 
   // profile-sync 批（2026-11-06）：本实例是描述面的**唯一写者**，跨设备同步通道必须
   // 与它共用同一个 Ref（远端收敛改磁盘却漏改内存 Ref ⇒ 下次本地写把远端值覆盖回去）。
@@ -659,9 +663,38 @@ final class FriendService(
 
   /** 全量刷新：会话列表 + 逐会话增量补拉。重连/启动入口。 */
   def refreshAll(): IO[Unit] =
-    refreshConversations().flatMap { convs =>
-      convs.traverse_(c => pullConversation(c.conversationId, FriendPullTrigger.RefreshAll))
-    } *> refreshFriends().void
+    historyStore.initOrRecover().flatMap {
+      case Left(err) => logger.warn(s"social_store_boot_recovery code=${err.code} msg=${err.message}")
+      case Right(_)  => IO.unit
+    } *>
+      refreshConversations().flatMap { convs =>
+        convs.traverse_(c => pullConversation(c.conversationId, FriendPullTrigger.RefreshAll))
+      } *> refreshFriends().void *> listGroups.void *> triggerBackgroundHarvest()
+
+  private def triggerBackgroundHarvest(): IO[Unit] =
+    (for
+      done <- historyStore.isGlobalHarvestDone.map(_.getOrElse(true))
+      _ <-
+        if done then IO.unit
+        else
+          runHarvest().void.handleErrorWith(e => logger.warn(s"social_harvest_background_failed: ${e.getMessage}"))
+    yield ()).start.void
+
+  def runHarvest(cancelSignal: Ref[IO, Boolean] = harvestCancelRef): IO[Either[SocialStoreError, HarvestOutcome]] =
+    for
+      convs <- listConversations.map(_.getOrElse(Nil))
+      groups <- listGroups.map(_.getOrElse(Nil))
+      convTargets = convs.map { c =>
+        val k = c.kind.getOrElse(if c.deviceId.nonEmpty then "device" else "friend")
+        val title =
+          if c.friend.displayName.trim.nonEmpty then c.friend.displayName
+          else c.friend.username
+        HarvestTarget(c.conversationId, k, c.friend.userId, title)
+      }
+      groupTargets = groups.map(g => HarvestTarget(g.groupId, "group", g.groupId, g.title))
+      targets = (convTargets ++ groupTargets).distinctBy(_.conversationId)
+      res <- harvester.harvestAll(targets, (cid, after, lim) => withClient(_.listMessages(cid, after, lim)), cancelSignal)
+    yield res
 
   /**
    * 拉会话列表，合并未读 cursor。内嵌 `friend` 档案同样盖本地备注（⑦：
@@ -693,20 +726,51 @@ final class FriendService(
   def listConversations: IO[Either[String, List[ConversationSummary]]] =
     withClient(_.listConversations).flatMap {
       case Left(err) =>
-        logger
-          .warn(s"listConversations failed: $err")
-          .as(
-            Left(err): Either[String, List[ConversationSummary]]
-          )
+        val hasLocalDb = os.isFile(historyStore.currentDbPath)
+        if !hasLocalDb then
+          logger
+            .warn(s"listConversations failed: $err")
+            .as(Left(err): Either[String, List[ConversationSummary]])
+        else
+          historyStore.listOfflineConversations().flatMap {
+            case Left(storeErr) =>
+              logger
+                .warn(s"listConversations offline fallback failed: ${storeErr.code} ${storeErr.message}")
+                .as(Left(storeErr.asStructuredJson.noSpaces): Either[String, List[ConversationSummary]])
+            case Right(Nil) =>
+              logger
+                .warn(s"listConversations failed (offline store empty): $err")
+                .as(Left(err): Either[String, List[ConversationSummary]])
+            case Right(offlineConvs) =>
+              applyRemarksToConvs(offlineConvs)
+                .flatMap(applyFriendBiosToConvs)
+                .flatMap(applyFriendPrefsToConvs)
+                .flatMap(_.traverse(c => guard.mergeUnread(c).map(_ => c)))
+                .map(Right(_): Either[String, List[ConversationSummary]])
+          }
       case Right(convs) =>
+        val metaUpdates = convs.map { c =>
+          val k = c.kind.getOrElse(if c.deviceId.nonEmpty then "device" else "friend")
+          val title =
+            if c.friend.displayName.trim.nonEmpty then c.friend.displayName
+            else c.friend.username
+          c.conversationId -> (k, c.friend.userId, title)
+        }.toMap
+        val persistRosterIo =
+          val friendsFromConvs = convs.filter(_.kind.forall(_ == "friend")).map(_.friend).distinctBy(_.userId)
+          if friendsFromConvs.nonEmpty then
+            IO.unit // roster_friends is authoritatively refreshed in refreshFriends / listFriends
+          else IO.unit
         // 件一（2026-11-02）：内嵌 `friend` 档案的第二个描述（bio）同样在此合并
         // —— 与 `GET /api/friends` 同一出口口径（禁各调用点自行 map）。
-        applyRemarksToConvs(convs)
-          .flatMap(applyFriendBiosToConvs)
-          .flatMap(applyFriendPrefsToConvs)
-          .flatMap(_.traverse(c => guard.mergeUnread(c).map(_ => c)))
-          .flatTap(cs => logger.debug(s"Refreshed ${cs.size} conversations"))
-          .map(Right(_): Either[String, List[ConversationSummary]])
+        conversationMetaRef.update(_ ++ metaUpdates) *>
+          persistRosterIo *>
+          applyRemarksToConvs(convs)
+            .flatMap(applyFriendBiosToConvs)
+            .flatMap(applyFriendPrefsToConvs)
+            .flatMap(_.traverse(c => guard.mergeUnread(c).map(_ => c)))
+            .flatTap(cs => logger.debug(s"Refreshed ${cs.size} conversations"))
+            .map(Right(_): Either[String, List[ConversationSummary]])
     }
 
   /**
@@ -840,6 +904,52 @@ final class FriendService(
 
   end dispatchPulled
 
+  private def persistPulledMessages(conversationId: String, msgs: List[MessageSummary]): IO[Unit] =
+    if msgs.isEmpty then IO.unit
+    else
+      for
+        metaMap <- conversationMetaRef.get
+        (kind, peerId, title) = metaMap.getOrElse(conversationId, ("friend", "", ""))
+        mirrored <- msgs.traverse { m =>
+          m.attachments.filter(_.nonEmpty) match
+            case None => IO.pure((m, Map.empty[String, String]))
+            case Some(atts) =>
+              atts
+                .traverse { att =>
+                  SocialMediaMirror
+                    .mirrorAttachment(historyStore.currentMediaDir, conversationId, att, downloadAttachment)
+                    .map {
+                      case MirrorOutcome.Mirrored(localPath, _) =>
+                        (att, Some(att.id -> localPath))
+                      case MirrorOutcome.Placeholder(reason) =>
+                        (att.copy(state = s"placeholder:$reason"), None)
+                    }
+                }
+                .map { pairs =>
+                  val updatedAtts = pairs.map(_._1)
+                  val pathMap = pairs.flatMap(_._2).toMap
+                  (m.copy(attachments = Some(updatedAtts)), pathMap)
+                }
+        }
+        updatedMsgs = mirrored.map(_._1)
+        mediaPathsByMsgId = mirrored.collect { case (m, paths) if paths.nonEmpty => m.id -> paths }.toMap
+        res <- historyStore.upsertMessages(
+          conversationId = conversationId,
+          kind = kind,
+          peerId = peerId,
+          title = title,
+          messages = updatedMsgs,
+          mediaPathsByMsgId = mediaPathsByMsgId,
+          advanceDeliveryWatermark = true
+        )
+        _ <- res match
+          case Right(_) => IO.unit
+          case Left(err) =>
+            logger.warn(
+              s"social_store_write_failed code=${err.code} conversationId=$conversationId msg=${err.message}"
+            )
+      yield ()
+
   /**
    * 补拉主体（单页）：取数 → 逐条过**派发门** → 先派发、后推进 → 落对账行。
    *
@@ -905,7 +1015,8 @@ final class FriendService(
           // 必须越过的无身份/重复条）。没有任何派发 ⇒ `None` ⇒ **不调 advanceAnchor**：
           // 「推进而未派发」正是本批要修的病灶，绝不能在修复里复现。
           val newMark = (dispatched.map(_.id).toList ++ advanceable.toList).maxOption
-          dispatched.toList.traverse_(m => dispatchPulled(conversationId, m, oursHint)) *>
+          persistPulledMessages(conversationId, dispatched.toList) *>
+            dispatched.toList.traverse_(m => dispatchPulled(conversationId, m, oursHint)) *>
             newMark.traverse_(mk => guard.advanceAnchor(conversationId, mk)) *>
             // 行进终态从 guard **读回**（不靠本地推导）：日志行永远等于真实状态，
             // 判据③的不变式因此在**行内**自带自洽性。
@@ -1122,8 +1233,18 @@ final class FriendService(
    */
   def refreshFriends(): IO[FriendListResponse] =
     withClient(_.listFriends).flatMap {
-      case Left(err) => logger.warn(s"listFriends failed: $err").as(FriendListResponse(Nil))
-      case Right(resp) => applyRemarks(resp).flatMap(applyFriendBios).flatMap(applyFriendPrefsToResp)
+      case Left(err) =>
+        if os.isFile(historyStore.currentDbPath) then
+          historyStore.listRosterFriends().flatMap {
+            case Right(fs) if fs.nonEmpty =>
+              applyRemarks(FriendListResponse(fs)).flatMap(applyFriendBios).flatMap(applyFriendPrefsToResp)
+            case _ =>
+              logger.warn(s"listFriends failed: $err").as(FriendListResponse(Nil))
+          }
+        else logger.warn(s"listFriends failed: $err").as(FriendListResponse(Nil))
+      case Right(resp) =>
+        historyStore.saveRosterFriends(resp.friends).void *>
+          applyRemarks(resp).flatMap(applyFriendBios).flatMap(applyFriendPrefsToResp)
     }
 
   /**
@@ -1138,8 +1259,19 @@ final class FriendService(
       // 串联而非各调用点各写一套）。三点入口批（2026-11-05）：会话偏好
       // （muted / pinned）在同一出口再串一次，禁各调用点自行 map。
       case Right(resp) =>
-        applyRemarks(resp).flatMap(applyFriendBios).flatMap(applyFriendPrefsToResp).map(Right(_))
-      case Left(err) => IO.pure(Left(err))
+        historyStore.saveRosterFriends(resp.friends).void *>
+          applyRemarks(resp).flatMap(applyFriendBios).flatMap(applyFriendPrefsToResp).map(Right(_))
+      case Left(err) =>
+        if os.isFile(historyStore.currentDbPath) then
+          historyStore.listRosterFriends().flatMap {
+            case Right(fs) if fs.nonEmpty =>
+              applyRemarks(FriendListResponse(fs)).flatMap(applyFriendBios).flatMap(applyFriendPrefsToResp).map(Right(_))
+            case Left(storeErr) =>
+              IO.pure(Left(storeErr.asStructuredJson.noSpaces))
+            case _ =>
+              IO.pure(Left(err))
+          }
+        else IO.pure(Left(err))
     }
 
   /** 标记已读（本地 cursor + 服务端）。 */
@@ -1315,8 +1447,19 @@ final class FriendService(
     // 件一（2026-11-02）：群列表出站口注入 `description`（上游优先 / 本地缓存兜底）
     // 与 `remark`（恒本地），全仓唯一合并点（禁各调用点自行 map）。
     withClient(_.listGroups).flatMap {
-      case Right(gs) => applyGroupDescriptions(gs).map(Right(_))
-      case Left(err) => IO.pure(Left(err))
+      case Right(gs) =>
+        val metaUpdates = gs.map(g => g.groupId -> ("group", g.groupId, g.title)).toMap
+        conversationMetaRef.update(_ ++ metaUpdates) *>
+          historyStore.saveRosterGroups(gs).void *>
+          applyGroupDescriptions(gs).map(Right(_))
+      case Left(err) =>
+        if os.isFile(historyStore.currentDbPath) then
+          historyStore.listRosterGroups().flatMap {
+            case Right(gs) if gs.nonEmpty => applyGroupDescriptions(gs).map(Right(_))
+            case Left(storeErr)           => IO.pure(Left(storeErr.asStructuredJson.noSpaces))
+            case _                        => IO.pure(Left(err))
+          }
+        else IO.pure(Left(err))
     }
 
   /**
@@ -1838,70 +1981,83 @@ final class FriendService(
     end match
   end replaySelfSend
 
-  // ===== 暴露给 UI 的查询 =====
+  // ===== 暴露给 UI 的查询（Local-only 真源） =====
 
   def listMessages(
     conversationId: String,
     after: Long = 0L,
     limit: Int = 50
   ): IO[Either[String, List[MessageSummary]]] =
-    withClient(_.listMessages(conversationId, after, limit))
+    historyStore.listMessages(conversationId, after, limit).map(_.left.map(_.asStructuredJson.noSpaces))
 
-  private val socialSearchCache =
-    Ref.unsafe[IO, Map[(String, String, List[String]), (Long, SocialSearchScan.Result)]](Map.empty)
+  def listMessagesWithMedia(
+    conversationId: String,
+    after: Long = 0L,
+    limit: Int = 50
+  ): IO[Either[SocialStoreError, List[StoredMessageRecord]]] =
+    historyStore.listMessagesWithMedia(conversationId, after, limit)
+
+  def deleteConversationHistory(conversationId: String): IO[Either[SocialStoreError, Int]] =
+    historyStore.deleteConversationHistory(conversationId)
+
+  def evictHistoryToBudget(budgetBytes: Long = SocialHistoryStore.DefaultBudgetBytes): IO[Either[SocialStoreError, Int]] =
+    guard.dispatchedAnchors.flatMap { anchors =>
+      // Never evict un-acked messages: floor is dispatchedMax + 1 when known
+      val floors = anchors.map { case (cid, dm) => cid -> (dm + 1L) }.toMap
+      historyStore.evictToBudget(budgetBytes, floors)
+    }
+
+  def vacuumHistoryStore(): IO[Either[SocialStoreError, Unit]] =
+    historyStore.vacuum()
+
+  def backupHistoryStore(): IO[Either[SocialStoreError, os.Path]] =
+    historyStore.backupVacuumInto()
+
+  def saveGroupMembersSnapshot(groupId: String, memberUserIds: List[String]): IO[Unit] =
+    historyStore.saveRosterGroupMembers(groupId, memberUserIds).void
+
+  def listGroupMembersOfflineFallback(groupId: String): IO[Either[SocialStoreError, List[String]]] =
+    historyStore.listRosterGroupMembers(groupId)
 
   private[nebflow] def searchSocial(query: String, ids: List[String]): IO[Either[String, SocialSearchScan.Result]] =
-    currentClient.flatMap {
-      case None => IO.pure(Left("Not logged in"))
-      case Some(client) =>
-        client.currentSessionToken match
-          case None => IO.pure(Left("Not logged in"))
-          case Some(token) =>
-            val sessionKey = java.util.Base64.getEncoder.encodeToString(
-              java.security.MessageDigest
-                .getInstance("SHA-256")
-                .digest(token.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    historyStore.searchMessages(query = query, scope = "all", limit = 5000).map {
+      case Left(err) => Left(err.asStructuredJson.noSpaces)
+      case Right(hits) =>
+        val idSet = ids.toSet
+        val filtered = if idSet.isEmpty then hits else hits.filter(h => idSet.contains(h.conversationId))
+        val scanHits = filtered.map { h =>
+          SocialSearchScan.Hit(
+            h.conversationId,
+            MessageSummary(
+              id = h.messageId,
+              senderId = h.senderId,
+              kind = h.kind,
+              body = h.body,
+              createdAt = h.createdAt
             )
-            val key = (sessionKey, query, ids.distinct.take(24))
-            IO.monotonic.map(_.toMillis).flatMap { now =>
-              socialSearchCache.get.flatMap { cache =>
-                cache.get(key).filter(_._1 > now) match
-                  case Some((_, result)) => IO.pure(Right(result))
-                  case None =>
-                    SocialSearchScan
-                      .search(ids, query, (id, after, limit) => client.listMessages(id, after, limit))
-                      .flatMap { result =>
-                        if result.failed then IO.pure(Right(result))
-                        else
-                          socialSearchCache
-                            .update(m => (m.filter(_._2._1 > now).take(63) + (key -> (now + 30000L, result))))
-                            .as(Right(result))
-                      }
-              }
-            }
+          )
+        }
+        Right(SocialSearchScan.Result(scanHits, pages = 1, truncated = false, failed = false))
     }
 
   override def searchSocialMessages(
     query: String,
     ids: List[String]
   ): IO[Either[String, nebflow.core.SocialSearchScanOutcome]] =
-    searchSocial(query, ids).map(_.map { res =>
-      nebflow.core.SocialSearchScanOutcome(
-        hits = res.hits.map { h =>
-          nebflow.core.SocialSearchMessageHit(
-            conversationId = h.conversationId,
-            messageId = h.message.id,
-            senderId = h.message.senderId,
-            kind = h.message.kind,
-            body = h.message.body,
-            createdAt = h.message.createdAt
+    historyStore.searchMessages(query = query, scope = "all", limit = 5000).map {
+      case Left(err) => Left(err.asStructuredJson.noSpaces)
+      case Right(hits) =>
+        val idSet = ids.toSet
+        val filtered = if idSet.isEmpty then hits else hits.filter(h => idSet.contains(h.conversationId))
+        Right(
+          nebflow.core.SocialSearchScanOutcome(
+            hits = filtered,
+            pages = 1,
+            truncated = false,
+            failed = false
           )
-        },
-        pages = res.pages,
-        truncated = res.truncated,
-        failed = res.failed
-      )
-    })
+        )
+    }
 
   override def searchSocialByScope(
     query: String,
@@ -1911,78 +2067,39 @@ final class FriendService(
   ): IO[Either[String, nebflow.core.SocialSearchScanOutcome]] =
     val normalizedScope = scope.trim.toLowerCase
     val tid = targetId.map(_.trim).filter(_.nonEmpty)
-    val tname = targetName.map(_.trim.toLowerCase).filter(_.nonEmpty)
-    val needFriends = normalizedScope == "all" || normalizedScope == "friend"
-    val needGroups = normalizedScope == "all" || normalizedScope == "group"
-
-    val friendsIo: IO[Either[String, List[(String, String, String, Long, Long)]]] =
-      if !needFriends then IO.pure(Right(Nil))
-      else
-        listConversations.map(_.map { convs =>
-          convs.flatMap { c =>
-            val name = c.friend.remark.filter(_.trim.nonEmpty).getOrElse(
-              if c.friend.displayName.trim.nonEmpty then c.friend.displayName.trim else c.friend.username
-            )
-            val idMatch = tid.forall(id => c.conversationId == id || c.friend.userId == id)
-            val nameMatch = tname.forall(n =>
-              name.toLowerCase.contains(n) ||
-                c.friend.displayName.toLowerCase.contains(n) ||
-                c.friend.username.toLowerCase.contains(n)
-            )
-            val actTs = c.lastMessage.map(_.createdAt).getOrElse(0L)
-            val actId = c.lastMessage.map(_.id).getOrElse(0L)
-            if idMatch && nameMatch then Some((c.conversationId, "friend", name, actTs, actId)) else None
-          }
-        })
-
-    val groupsIo: IO[Either[String, List[(String, String, String, Long, Long)]]] =
-      if !needGroups then IO.pure(Right(Nil))
-      else
-        listGroups.map(_.map { groups =>
-          groups.flatMap { g =>
-            val idMatch = tid.forall(id => g.groupId == id)
-            val nameMatch = tname.forall(n => g.title.toLowerCase.contains(n))
-            val actTs = if g.lastMessageId > 0L then g.createdAt else 0L
-            if idMatch && nameMatch then Some((g.groupId, "group", g.title, actTs, g.lastMessageId)) else None
-          }
-        })
-
+    val tname = targetName.map(_.trim).filter(_.nonEmpty)
     for
-      fr <- friendsIo
-      gr <- groupsIo
-      res <- (fr, gr) match
-        case (Left(err), _) if normalizedScope == "friend" => IO.pure(Left(err))
-        case (_, Left(err)) if normalizedScope == "group"  => IO.pure(Left(err))
-        case (Left(err), Left(_))                          => IO.pure(Left(err))
-        case _ =>
-          val entries = (fr.getOrElse(Nil) ++ gr.getOrElse(Nil))
-            .sortBy { case (_, _, _, ts, msgId) => (-ts, -msgId) }
-          val metaById = entries.map { case (cid, sc, nm, _, _) => cid -> (sc, nm) }.toMap
-          val ids = entries.map(_._1).distinct
-          if ids.isEmpty then
-            IO.pure(Right(nebflow.core.SocialSearchScanOutcome(Nil, 0, truncated = false, failed = false)))
-          else
-            searchSocial(query, ids).map(_.map { scan =>
-              nebflow.core.SocialSearchScanOutcome(
-                hits = scan.hits.map { h =>
-                  val (sc, nm) = metaById.getOrElse(h.conversationId, ("friend", h.conversationId))
-                  nebflow.core.SocialSearchMessageHit(
-                    conversationId = h.conversationId,
-                    messageId = h.message.id,
-                    senderId = h.message.senderId,
-                    kind = h.message.kind,
-                    body = h.message.body,
-                    createdAt = h.message.createdAt,
-                    scope = sc,
-                    sourceName = nm
-                  )
-                },
-                pages = scan.pages,
-                truncated = scan.truncated,
-                failed = scan.failed
-              )
-            })
-    yield res
+      remarks <- remarkRef.get
+      res <- historyStore.searchMessages(
+        query = query,
+        scope = normalizedScope,
+        targetId = tid,
+        targetName = None,
+        limit = 5000
+      )
+    yield res match
+      case Left(err) => Left(err.asStructuredJson.noSpaces)
+      case Right(hits) =>
+        val enriched = hits.map { h =>
+          val remarked = remarks.get(h.conversationId).filter(_.nonEmpty).getOrElse(h.sourceName)
+          h.copy(sourceName = remarked)
+        }
+        val filteredByName = tname match
+          case None => enriched
+          case Some(needleRaw) =>
+            val needle = needleRaw.toLowerCase(java.util.Locale.ROOT)
+            enriched.filter(h =>
+              h.sourceName.toLowerCase(java.util.Locale.ROOT).contains(needle) ||
+                h.conversationId.toLowerCase(java.util.Locale.ROOT).contains(needle)
+            )
+        Right(
+          nebflow.core.SocialSearchScanOutcome(
+            hits = filteredByName,
+            pages = 1,
+            truncated = false,
+            failed = false
+          )
+        )
 
   def lookupUser(q: String): IO[Either[String, Json]] = withClient(_.lookupUser(q))
 

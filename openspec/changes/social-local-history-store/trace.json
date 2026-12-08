@@ -1,0 +1,294 @@
+{
+  "version": 1,
+  "change": "social-local-history-store",
+  "mappings": [
+    {
+      "requirement": "SLH-REQ-001",
+      "scenario": "SLH-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "src/main/scala/nebflow/neblink/social/FriendService.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-001 & 002: message is durable in social.db before ackProcessed fires and redelivery merges idempotently"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-001",
+      "scenario": "SLH-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-001 & 002: message is durable in social.db before ackProcessed fires and redelivery merges idempotently"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-001",
+      "scenario": "SLH-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "src/main/scala/nebflow/neblink/social/FriendService.scala",
+        "src/main/scala/nebflow/gateway/SocialRoutes.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-003: local delete removes conversation history with zero server round-trips"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/rest/FriendApiRoutesSpec.scala",
+          "name": "GET /conversations/:id/messages reads from local store after delivery and DELETE /history clears locally"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-002",
+      "scenario": "SLH-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/FriendService.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/FriendPulledDispatchSpec.scala",
+          "name": "A1 拉取即派发：拉取 2 条 ⇒ 派发 2 帧（backfill 形状），且 pulled==dispatched+skipped"
+        },
+        {
+          "path": "src/test/scala/nebflow/neblink/FriendAckProducerSpec.scala",
+          "name": "message-<id> 帧处理完成后 ack 一次，且位于广播/补拉之后"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-002",
+      "scenario": "SLH-SCN-005",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "src/main/scala/nebflow/neblink/social/FriendService.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-001 & 002: message is durable in social.db before ackProcessed fires and redelivery merges idempotently"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-003",
+      "scenario": "SLH-SCN-006",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "src/main/scala/nebflow/neblink/social/FriendService.scala",
+        "src/main/scala/nebflow/gateway/SocialRoutes.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-006 & 007: offline read and search cover >24 conversations across friend and group with no truncation"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-003",
+      "scenario": "SLH-SCN-007",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "src/main/scala/nebflow/neblink/social/FriendService.scala",
+        "src/main/scala/nebflow/core/tools/ChatHistorySearchTool.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-006 & 007: offline read and search cover >24 conversations across friend and group with no truncation"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-003",
+      "scenario": "SLH-SCN-008",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "src/main/scala/nebflow/neblink/social/FriendService.scala",
+        "src/main/scala/nebflow/core/tools/ChatHistorySearchTool.scala",
+        "src/main/scala/nebflow/gateway/SocialRoutes.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-008: corrupt store surfaces explicit structured error on read and search instead of silent empty"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-004",
+      "scenario": "SLH-SCN-009",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryHarvester.scala",
+        "src/main/scala/nebflow/neblink/social/FriendService.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-009, 010, 011: harvest ingests retained history, resumes from harvested_upto, and no-ops against purged server"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-004",
+      "scenario": "SLH-SCN-010",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryHarvester.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-009, 010, 011: harvest ingests retained history, resumes from harvested_upto, and no-ops against purged server"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-004",
+      "scenario": "SLH-SCN-011",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryHarvester.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-009, 010, 011: harvest ingests retained history, resumes from harvested_upto, and no-ops against purged server"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-005",
+      "scenario": "SLH-SCN-012",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialMediaMirror.scala",
+        "src/main/scala/nebflow/neblink/social/FriendService.scala",
+        "src/main/scala/nebflow/gateway/SocialRoutes.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-012 & 013: attachment mirrors with sha256 verification and degrades visibly on 410 or mismatch"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-005",
+      "scenario": "SLH-SCN-013",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialMediaMirror.scala",
+        "src/main/scala/nebflow/gateway/SocialRoutes.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-012 & 013: attachment mirrors with sha256 verification and degrades visibly on 410 or mismatch"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-006",
+      "scenario": "SLH-SCN-014",
+      "implementation": [
+        "src/main/scala/nebflow/core/migration/HostMigrationPack.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/migration/HostMigrationPackApplySpec.scala",
+          "name": "social-db VACUUM INTO snapshot packs without WAL sidecars, social-media rides Tier B toggle, and apply restores readable/searchable history"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-006",
+      "scenario": "SLH-SCN-015",
+      "implementation": [
+        "src/main/scala/nebflow/core/migration/HostMigrationPack.scala",
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/migration/HostMigrationPackApplySpec.scala",
+          "name": "social-db VACUUM INTO snapshot packs without WAL sidecars, social-media rides Tier B toggle, and apply restores readable/searchable history"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-006",
+      "scenario": "SLH-SCN-016",
+      "implementation": [
+        "src/main/scala/nebflow/core/migration/HostMigrationPack.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/migration/HostMigrationPackApplySpec.scala",
+          "name": "social-db VACUUM INTO snapshot packs without WAL sidecars, social-media rides Tier B toggle, and apply restores readable/searchable history"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-007",
+      "scenario": "SLH-SCN-017",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "src/main/scala/nebflow/neblink/social/FriendService.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-017 & 018: budget eviction preserves un-acked floor, backup VACUUM INTO works, and corrupt DB quarantines at boot"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-007",
+      "scenario": "SLH-SCN-018",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "src/main/scala/nebflow/neblink/social/FriendService.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-017 & 018: budget eviction preserves un-acked floor, backup VACUUM INTO works, and corrupt DB quarantines at boot"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-008",
+      "scenario": "SLH-SCN-019",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "src/main/scala/nebflow/neblink/social/FriendService.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-019 & 020: offline roster fallback renders with remarks and server refresh overwrites disbanded groups"
+        }
+      ]
+    },
+    {
+      "requirement": "SLH-REQ-008",
+      "scenario": "SLH-SCN-020",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "src/main/scala/nebflow/neblink/social/FriendService.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/neblink/social/SocialLocalHistoryStoreSpec.scala",
+          "name": "SLH-SCN-019 & 020: offline roster fallback renders with remarks and server refresh overwrites disbanded groups"
+        }
+      ]
+    }
+  ]
+}
