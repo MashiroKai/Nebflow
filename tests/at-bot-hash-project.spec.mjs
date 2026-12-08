@@ -284,16 +284,34 @@ try {
       await page.waitForTimeout(100);
       const chipCheck = await page.evaluate(() => {
         const chips = Array.from(document.querySelectorAll('#composer-bot-chips .composer-bot-chip'));
+        const chip = chips[0];
+        const avatar = chip?.querySelector('svg, img, .bot-mention-avatar-fallback');
+        const nameEl = chip?.querySelector('.composer-bot-chip-name');
+        const rmEl = chip?.querySelector('.composer-bot-chip-remove');
+        const cy = (el) => {
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return r.top + r.height / 2;
+        };
+        const chipCy = cy(chip);
+        const avatarCy = cy(avatar);
+        const nameCy = cy(nameEl);
+        const rmCy = cy(rmEl);
         return {
           inputVal: /** @type {HTMLTextAreaElement} */ (document.querySelector('#input')).value,
           count: chips.length,
-          text: chips[0]?.querySelector('.composer-bot-chip-name')?.textContent,
-          hasAvatar: !!chips[0]?.querySelector('svg, img, .bot-mention-avatar-fallback'),
+          text: nameEl?.textContent,
+          hasAvatar: !!avatar,
+          avatarVsNameDy: avatarCy !== null && nameCy !== null ? Math.abs(avatarCy - nameCy) : 99,
+          avatarVsChipDy: avatarCy !== null && chipCy !== null ? Math.abs(avatarCy - chipCy) : 99,
+          rmVsChipDy: rmCy !== null && chipCy !== null ? Math.abs(rmCy - chipCy) : 99,
           noOverflow: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
         };
       });
-      ok(`${prefix}: composer displays @bot avatar+name chip without overflow`,
-        chipCheck.inputVal === '@AlphaBot ' && chipCheck.count === 1 && chipCheck.text === '@AlphaBot' && chipCheck.hasAvatar && chipCheck.noOverflow,
+      ok(`${prefix}: composer displays @bot avatar+name chip centered without overflow`,
+        chipCheck.inputVal === '@AlphaBot ' && chipCheck.count === 1 && chipCheck.text === '@AlphaBot' &&
+        chipCheck.hasAvatar && chipCheck.avatarVsNameDy <= 1.5 && chipCheck.avatarVsChipDy <= 1.5 &&
+        chipCheck.rmVsChipDy <= 1.5 && chipCheck.noOverflow,
         JSON.stringify(chipCheck));
       await page.screenshot({ path: join(evidenceDir, `${prefix}-03-composer-bot-chip.png`) });
 
@@ -318,6 +336,40 @@ try {
         const aiBotTags = Array.from(document.querySelectorAll('.bubble:not(.user) .bot-mention-tag'));
         const projTags = Array.from(document.querySelectorAll('.mention-tag[data-project="proj-alpha"]'));
         const betaFallback = document.querySelector('.bot-mention-tag[data-bot-name="BetaBot"] .bot-mention-avatar-fallback');
+        const cy = (r) => (r ? r.top + r.height / 2 : null);
+        const measureTag = (tag) => {
+          if (!tag) return null;
+          const av = tag.querySelector('svg, img, .bot-mention-avatar-fallback');
+          const nm = tag.querySelector('.bot-mention-name');
+          const tagRect = tag.getBoundingClientRect();
+          const avRect = av?.getBoundingClientRect();
+          const nmRect = nm?.getBoundingClientRect();
+          let adjLineDy = null;
+          let withinLineBounds = false;
+          const sib = tag.nextSibling && tag.nextSibling.nodeType === 3 && tag.nextSibling.textContent.trim()
+            ? tag.nextSibling
+            : (tag.previousSibling && tag.previousSibling.nodeType === 3 && tag.previousSibling.textContent.trim() ? tag.previousSibling : null);
+          if (sib) {
+            const range = document.createRange();
+            const txt = sib.textContent || '';
+            const idx = sib === tag.nextSibling ? txt.search(/\S/) : Math.max(0, txt.trimEnd().length - 1);
+            if (idx >= 0 && idx < txt.length) {
+              range.setStart(sib, idx);
+              range.setEnd(sib, idx + 1);
+              const charRect = range.getBoundingClientRect();
+              adjLineDy = Math.abs(cy(tagRect) - cy(charRect));
+              withinLineBounds = tagRect.top >= charRect.top - 2.5 && tagRect.bottom <= charRect.bottom + 2.5;
+            }
+          }
+          return {
+            avatarVsNameDy: avRect && nmRect ? Math.abs(cy(avRect) - cy(nmRect)) : 99,
+            avatarVsTagDy: avRect && tagRect ? Math.abs(cy(avRect) - cy(tagRect)) : 99,
+            tagVsLineDy: adjLineDy ?? 99,
+            withinLineBounds,
+          };
+        };
+        const userAlign = measureTag(userBotTags[0]);
+        const aiAlign = measureTag(aiBotTags[0]);
         return {
           userBotCount: userBotTags.length,
           userBotName: userBotTags[0]?.querySelector('.bot-mention-name')?.textContent,
@@ -326,12 +378,18 @@ try {
           betaFallbackText: betaFallback?.textContent || null,
           projCount: projTags.length,
           projText: projTags[0]?.textContent,
+          userAlign,
+          aiAlign,
           noOverflow: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
         };
       });
-      ok(`${prefix}: sent & assistant bubbles render @bot avatar+name, fallback initial, and #project`,
+      ok(`${prefix}: sent & assistant bubbles render @bot avatar+name centered inline with text`,
         bubbleCheck.userBotCount >= 1 && bubbleCheck.userBotName === '@AlphaBot' && bubbleCheck.userBotHasAvatar &&
         bubbleCheck.betaFallbackText === 'B' && bubbleCheck.projCount >= 1 && bubbleCheck.projText === '#proj-alpha' &&
+        bubbleCheck.userAlign.avatarVsNameDy <= 1.5 && bubbleCheck.userAlign.avatarVsTagDy <= 1.5 &&
+        bubbleCheck.userAlign.tagVsLineDy <= 1.5 && bubbleCheck.userAlign.withinLineBounds &&
+        bubbleCheck.aiAlign.avatarVsNameDy <= 1.5 && bubbleCheck.aiAlign.avatarVsTagDy <= 1.5 &&
+        bubbleCheck.aiAlign.tagVsLineDy <= 1.5 && bubbleCheck.aiAlign.withinLineBounds &&
         bubbleCheck.noOverflow,
         JSON.stringify(bubbleCheck));
       await page.screenshot({ path: join(evidenceDir, `${prefix}-04-chat-bot-mention.png`) });
