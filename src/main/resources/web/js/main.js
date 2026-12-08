@@ -215,7 +215,7 @@ import { initFleetUpdate } from './fleetUpdate.js';
 import { initDropbox } from './dropbox.js';
 import { initContacts } from './contacts.js';
 import { initMessages } from './messages.js';
-import { initBotFabs, syncMainSessionChrome, syncBotModelInCache } from './botMode.js';
+import { initBotFabs, syncMainSessionChrome } from './botMode.js';
 // desktop-search-field 批（2026-11-17）：「消息」面板顶部搜索框（社交消息检索，
 // 与手机常驻条同一引擎 js/socialSearchCore.js）；随好友门控同拍装配。
 import { initPanelSearch } from './panelSearch.js';
@@ -2346,7 +2346,17 @@ onMessage('sessionList', (msg, view) => {
   // The old `state.bypassSessions` derivation (and the silent auto-approve it
   // fed) is gone — see chat.js `renderPermissionPrompt`.
   state.safetyModes = {};
-  allSessions.forEach(s => { if (s.safetyMode) state.safetyModes[s.id] = s.safetyMode; });
+  state.sessionModelSelections ||= {};
+  state.sessionThinkingSelections ||= {};
+  allSessions.forEach(s => {
+    if (s.safetyMode) state.safetyModes[s.id] = s.safetyMode;
+    state.sessionModelSelections[s.id] = typeof s.modelRef === 'string' ? s.modelRef.trim() : '';
+    if (s.thinking && typeof s.thinking === 'object') {
+      state.sessionThinkingSelections[s.id] = s.thinking;
+    } else {
+      delete state.sessionThinkingSelections[s.id];
+    }
+  });
 
   state.folders = allFolders;
   state.foldersWithRules = new Set(msg.foldersWithRules || []);
@@ -3492,9 +3502,29 @@ onMessage('modelOptions', (msg, view) => {
   if (typeof msg.defaultModel === 'string' || msg.defaultModel === null) {
     state.defaultModelRef = msg.defaultModel || '';
   }
+  if (msg.defaultThinking !== undefined) {
+    state.serverThinking = msg.defaultThinking;
+    state.thinkingMode = msg.defaultThinking;
+  }
   if (msg.sessionId) {
     state.sessionModelSelections ||= {};
-    state.sessionModelSelections[msg.sessionId] = msg.current || '';
+    if (msg.sessionOverride !== undefined) {
+      state.sessionModelSelections[msg.sessionId] = msg.sessionOverride || '';
+    } else {
+      state.sessionModelSelections[msg.sessionId] = msg.current || '';
+    }
+    if (msg.botDefault !== undefined) {
+      state.botModelDefaults ||= {};
+      state.botModelDefaults[msg.sessionId] = msg.botDefault || '';
+    }
+    if (msg.thinkingOverride !== undefined) {
+      state.sessionThinkingSelections ||= {};
+      if (msg.thinkingOverride && typeof msg.thinkingOverride === 'object') {
+        state.sessionThinkingSelections[msg.sessionId] = msg.thinkingOverride;
+      } else {
+        delete state.sessionThinkingSelections[msg.sessionId];
+      }
+    }
   }
 });
 
@@ -3509,7 +3539,23 @@ onMessage('sessionModelSet', (msg, view) => {
       try { localStorage.setItem(getLsModelInfoKey(), JSON.stringify(state.sessionModelInfo)); } catch(e) {}
     }
   }
-  syncBotModelInCache(msg.sessionId, nextRef || null);
+});
+
+onMessage('sessionThinkingSet', (msg, view) => {
+  if (!msg.sessionId) return;
+  state.sessionThinkingSelections ||= {};
+  if (msg.source === 'follow' || msg.thinkingOverride === null) {
+    delete state.sessionThinkingSelections[msg.sessionId];
+  } else {
+    const tc = (msg.thinkingOverride && typeof msg.thinkingOverride === 'object')
+      ? msg.thinkingOverride
+      : (msg.thinking && typeof msg.thinking === 'object' ? msg.thinking : null);
+    if (tc) {
+      state.sessionThinkingSelections[msg.sessionId] = tc;
+    } else {
+      delete state.sessionThinkingSelections[msg.sessionId];
+    }
+  }
 });
 
 // --- Runtime model change (fallback kicked in) ---

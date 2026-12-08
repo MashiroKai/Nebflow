@@ -1542,9 +1542,6 @@ export function connect() {
     } catch (_) { /* 取不到身份 ⇒ 省略该帧（服务端落会话退路，行为同本批之前） */ }
     // 离线期间入队的 WS 命令按序补发（观察项① 收口；先于以下引导命令）。
     flushPendingSends();
-    if (state.thinkingMode?.enabled) {
-      sendWs({type: 'setThinking', thinking: state.thinkingMode});
-    }
     sendWs({type: 'setVoiceMuted', muted: localStorage.getItem('voiceMuted') === 'true'});
     sendWs({type: 'getSkills'});
     sendWs({type: 'getTeams'});

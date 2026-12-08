@@ -531,9 +531,9 @@ function syncBotSessionModelState(bot) {
   if (!bot || !bot.id) return;
   const sid = bot.sessionId || `bot-sess-${bot.id}`;
   const nextRef = typeof bot.modelRef === 'string' ? bot.modelRef.trim() : '';
-  state.sessionModelSelections ||= {};
-  const prevRef = state.sessionModelSelections[sid] || '';
-  state.sessionModelSelections[sid] = nextRef;
+  state.botModelDefaults ||= {};
+  const prevRef = state.botModelDefaults[sid] || '';
+  state.botModelDefaults[sid] = nextRef;
   if (state.sessionModelInfo && state.sessionModelInfo[sid] && state.sessionModelInfo[sid].model) {
     if (!nextRef || (prevRef && prevRef !== nextRef) || state.sessionModelInfo[sid].model !== nextRef) {
       delete state.sessionModelInfo[sid].model;
@@ -2213,6 +2213,7 @@ export function returnToMainSession() {
   resetChatForActiveSession();
   syncMainSessionChrome();
   queueMicrotask(() => syncMainSessionChrome());
+  window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: target.id } }));
   emit(window, EVENTS.NEBFLOW_ROOT_NAME_CHANGE);
 }
 
@@ -2239,6 +2240,7 @@ export function openSessionInMainWindow(sessionMeta) {
   }
   syncMainSessionChrome();
   queueMicrotask(() => syncMainSessionChrome());
+  window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: sessionMeta.id } }));
   if (document.body.classList.contains('mobile-layer')) {
     uiBridge.focusMobileChatDock?.();
   }

@@ -545,7 +545,9 @@ object ContextRefresher:
         if agentsMdEnabledFor(state.projectSession, state.projectRoot, globalDef.name) then
           resolveAgentsMd(state.projectRoot)
         else IO.pure(None)
-      thinkingConfig <- resources.thinkingConfigRef.get
+      globalThinkingConfig <- resources.thinkingConfigRef.get
+      sessionThinkingOverrides <- resources.sessionThinkingOverrides.get
+      thinkingConfig = state.sessionId.flatMap(sessionThinkingOverrides.get).getOrElse(globalThinkingConfig)
       (branchReminder, currentBranch) <- checkBranchChange(projectRoot, state.gitBranch)
       // D.1-12（阶段 2d）：skill 目录注入新模型停注——node/general 会话不再
       // 注入 skill 目录段（§B.4 plugin 全文注入取代「目录+自读」，裁定 8/9）。

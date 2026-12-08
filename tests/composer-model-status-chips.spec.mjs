@@ -127,6 +127,18 @@ function serve(ws, raw) {
     ws.send(JSON.stringify({ type: 'serverConfig', thinking: engine.thinking }));
     return;
   }
+  if (m.type === 'setSessionThinking') {
+    engine.thinkingSets.push(m.thinking || null);
+    engine.thinking = m.thinking || null;
+    ws.send(JSON.stringify({
+      type: 'sessionThinkingSet',
+      sessionId: m.sessionId,
+      thinking: engine.thinking,
+      thinkingOverride: engine.thinking,
+      source: engine.thinking ? 'override' : 'follow',
+    }));
+    return;
+  }
   // typeless 用户消息帧（js/input.js buildFrame：{content, sessionId, clientMessageId, …}）
   if (m.sessionId && m.content !== undefined && !m.type) {
     const effective = engine.current[m.sessionId] || '';

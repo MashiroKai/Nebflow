@@ -48,6 +48,7 @@ private[gateway] object WsConfigHandlers:
     "getLlmLog" -> handleGetLlmLog,
     "getModelOptions" -> handleGetModelOptions,
     "setSessionModel" -> handleSetSessionModel,
+    "setSessionThinking" -> handleSetSessionThinking,
     "getCompactThreshold" -> handleGetCompactThreshold,
     "setCompactThreshold" -> handleSetCompactThreshold,
     "setSafetyMode" -> handleSetSafetyMode,
@@ -439,11 +440,19 @@ private[gateway] object WsConfigHandlers:
     for
       models <- sharedResources.providerRegistry.getAllModelsDetailed()
       overrides <- sharedResources.sessionModelOverrides.get
+      thinkingOverrides <- sharedResources.sessionThinkingOverrides.get
+      globalThinking <- sharedResources.thinkingConfigRef.get
       botOpt <- nebflow.agent.BotIdentityResolver.resolveForSession(Some(sessionId), sessionStore)
       defaultOpt <- sharedResources.providerRegistry.getCandidates().map(_.headOption.map(c => s"${c.providerId}/${c.model}"))
-      currentOpt = botOpt match
-        case Some(bot) => bot.modelRef.map(_.trim).filter(_.nonEmpty)
-        case None => overrides.get(sessionId).map(c => s"${c.providerId}/${c.model}")
+      sessionOverride = overrides.get(sessionId).map(c => s"${c.providerId}/${c.model}")
+      botDefault = botOpt.flatMap(_.modelRef.map(_.trim).filter(_.nonEmpty))
+      currentOpt = sessionOverride.orElse(botDefault)
+      source =
+        if sessionOverride.isDefined then "override"
+        else if botDefault.isDefined then "bot"
+        else "follow"
+      thinkingOverrideOpt = thinkingOverrides.get(sessionId)
+      effectiveThinking = thinkingOverrideOpt.getOrElse(globalThinking)
       _ <- wsSend(
         io.circe.Json.obj(
           "type" -> "modelOptions".asJson,
@@ -456,8 +465,14 @@ private[gateway] object WsConfigHandlers:
             )
           }.asJson,
           "current" -> currentOpt.asJson,
+          "sessionOverride" -> sessionOverride.asJson,
+          "botDefault" -> botDefault.asJson,
           "defaultModel" -> defaultOpt.asJson,
-          "source" -> (if currentOpt.isDefined then "override" else "follow").asJson
+          "source" -> source.asJson,
+          "thinking" -> effectiveThinking.asJson,
+          "thinkingOverride" -> thinkingOverrideOpt.asJson,
+          "defaultThinking" -> globalThinking.asJson,
+          "thinkingSource" -> (if thinkingOverrideOpt.isDefined then "override" else "follow").asJson
         )
       )
     yield ()
@@ -474,52 +489,97 @@ private[gateway] object WsConfigHandlers:
     val sessionId = json.hcursor.downField("sessionId").as[String].getOrElse("")
     val modelRef = json.hcursor.downField("modelRef").as[Option[String]].getOrElse(None).map(_.trim).filter(_.nonEmpty)
     if sessionId.nonEmpty then
-      nebflow.agent.BotIdentityResolver.resolveForSession(Some(sessionId), sessionStore).flatMap { botOpt =>
-        (modelRef match
-          case Some(ref) =>
-            sharedResources.providerRegistry.getCandidateForRef(ref).flatMap {
+      (modelRef match
+        case Some(ref) =>
+          sharedResources.providerRegistry.getCandidateForRef(ref).flatMap {
+            case Some(candidate) =>
+              val canonical = s"${candidate.providerId}/${candidate.model}"
+              sessionStore.updateSessionModel(sessionId, Some(canonical)) *>
+                sharedResources.sessionModelOverrides.update(_ + (sessionId -> candidate)) *>
+                IO.pure(Right(canonical))
+            case None =>
+              IO.pure(Left(s"Unknown model: $ref"))
+          }
+        case None =>
+          sessionStore.updateSessionModel(sessionId, None) *>
+            sharedResources.sessionModelOverrides.update(_ - sessionId).as(Right("default"))
+      ).flatMap {
+        case Right(ref) =>
+          // Notify agent actor of context window change for compaction threshold
+          val notifyAgent = sharedResources.sessionModelOverrides.get.flatMap { overrides =>
+            overrides.get(sessionId) match
               case Some(candidate) =>
-                val canonical = s"${candidate.providerId}/${candidate.model}"
-                val syncBot = botOpt match
-                  case Some(bot) =>
-                    nebflow.core.BotStore.default.update(bot.id, modelRef = Some(Some(canonical))).void
-                  case None => IO.unit
-                syncBot *>
-                  sessionStore.updateSessionModel(sessionId, Some(canonical)) *>
-                  sharedResources.sessionModelOverrides.update(_ + (sessionId -> candidate)) *>
-                  IO.pure(Right(canonical))
-              case None =>
-                IO.pure(Left(s"Unknown model: $ref"))
-            }
-          case None =>
-            val syncBot = botOpt match
-              case Some(bot) =>
-                nebflow.core.BotStore.default.update(bot.id, modelRef = Some(None)).void
+                ensureAgent(sessionId)(ref => ref ! AgentCommand.UpdateContextWindow(candidate.contextWindow))
               case None => IO.unit
-            syncBot *>
-              sessionStore.updateSessionModel(sessionId, None) *>
-              sharedResources.sessionModelOverrides.update(_ - sessionId).as(Right("default"))
-        ).flatMap {
-          case Right(ref) =>
-            // Notify agent actor of context window change for compaction threshold
-            val notifyAgent = sharedResources.sessionModelOverrides.get.flatMap { overrides =>
-              overrides.get(sessionId) match
-                case Some(candidate) =>
-                  ensureAgent(sessionId)(ref => ref ! AgentCommand.UpdateContextWindow(candidate.contextWindow))
-                case None => IO.unit
-            }
-            notifyAgent *> wsSend(
-              io.circe.Json
-                .obj("type" -> "sessionModelSet".asJson, "sessionId" -> sessionId.asJson, "modelRef" -> ref.asJson)
-            )
-          case Left(err) =>
-            // 未走 ApiJson 信封助手:{type:error,message} 是通用错误帧族(type 值不同,不与 configUpdateFailed 收敛集混并),保持手写(2026-09-25)
-            wsSend(io.circe.Json.obj("type" -> "error".asJson, "message" -> err.asJson))
-        }
+          }
+          notifyAgent *> wsSend(
+            io.circe.Json
+              .obj("type" -> "sessionModelSet".asJson, "sessionId" -> sessionId.asJson, "modelRef" -> ref.asJson)
+          )
+        case Left(err) =>
+          // 未走 ApiJson 信封助手:{type:error,message} 是通用错误帧族(type 值不同,不与 configUpdateFailed 收敛集混并),保持手写(2026-09-25)
+          wsSend(io.circe.Json.obj("type" -> "error".asJson, "message" -> err.asJson))
       }
     else IO.unit
     end if
   end handleSetSessionModel
+
+  private def handleSetSessionThinking(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: io.circe.Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    val json = parsedJson(text)
+    val hc = json.hcursor
+    val sessionId = hc.downField("sessionId").as[String].getOrElse("")
+    val thinkingOpt = hc.downField("thinking").as[Option[io.circe.Json]].toOption.flatten
+    if sessionId.isEmpty then IO.unit
+    else
+      thinkingOpt match
+        case None | Some(io.circe.Json.Null) =>
+          for
+            _ <- sessionStore.updateSessionThinking(sessionId, None)
+            _ <- sharedResources.sessionThinkingOverrides.update(_ - sessionId)
+            globalThinking <- sharedResources.thinkingConfigRef.get
+            _ <- wsSend(
+              io.circe.Json.obj(
+                "type" -> "sessionThinkingSet".asJson,
+                "sessionId" -> sessionId.asJson,
+                "thinking" -> globalThinking.asJson,
+                "thinkingOverride" -> io.circe.Json.Null,
+                "source" -> "follow".asJson
+              )
+            )
+          yield ()
+        case Some(v) =>
+          val enabled = v.hcursor.downField("enabled").as[Boolean].getOrElse(true)
+          val budgetTokens = v.hcursor.downField("budgetTokens").as[Int].getOrElse(32000)
+          decodeGlobalThinkingEffort(Some(v)) match
+            case Left(error) =>
+              wsSend(ApiJson.configUpdateFailed(s"思考模式保存失败: $error"))
+            case Right(effort) =>
+              val clearThinking =
+                v.hcursor.downField("clearThinking").as[Option[Boolean]].toOption.flatten
+              val tc = ThinkingConfig(enabled, budgetTokens, effort, clearThinking)
+              logger.info(
+                s"Session thinking set for $sessionId: enabled=$enabled budgetTokens=$budgetTokens effort=${effort.map(_.wireName)}"
+              ) *>
+                sessionStore.updateSessionThinking(sessionId, Some(tc)) *>
+                sharedResources.sessionThinkingOverrides.update(_ + (sessionId -> tc)) *>
+                wsSend(
+                  io.circe.Json.obj(
+                    "type" -> "sessionThinkingSet".asJson,
+                    "sessionId" -> sessionId.asJson,
+                    "thinking" -> tc.asJson,
+                    "thinkingOverride" -> tc.asJson,
+                    "source" -> "override".asJson
+                  )
+                )
+      end match
+    end if
+  end handleSetSessionThinking
 
   private def handleGetCompactThreshold(
     ctx: WsDispatchCtx,

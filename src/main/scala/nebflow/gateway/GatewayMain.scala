@@ -681,6 +681,8 @@ object GatewayMain extends IOApp:
               // (criterion 7). The five injection points below all read it live.
               val tokenRef: Ref[IO, String] = Ref.unsafe(token)
               val sessionModelOverrides: Ref[IO, Map[String, ModelCandidate]] = Ref.unsafe(Map.empty)
+              val sessionThinkingOverrides: Ref[IO, Map[String, nebflow.shared.ThinkingConfig]] =
+                Ref.unsafe(Map.empty)
               // Phase 5 解耦接线:core 工具面(FileRefs)经窄端口 FilePolicyPort 读端点
               // 判据(判据本体仍在 NfFilePolicy,实现不搬)。生产唯一装配点,早于一切
               // 工具执行;未接线的消费方按既有语义 fail-closed。
@@ -721,7 +723,11 @@ object GatewayMain extends IOApp:
               (configRef.get.flatMap { bootCfg =>
                 val st = bootCfg.llm.streamTimeouts.getOrElse(nebflow.shared.StreamTimeoutsConfig())
                 IO(LlmInterface.applyStreamTimeouts(st.firstTokenSec, st.inactivitySec, st.noProgressSec))
-              } *> LlmInterface.createLlm(sessionModelOverrides, configRef = Some(configRef))).flatMap {
+              } *> LlmInterface.createLlm(
+                sessionModelOverrides,
+                configRef = Some(configRef),
+                sessionThinkingOverrides = sessionThinkingOverrides
+              )).flatMap {
                 case (handle, registry, healthMonitor, releaseBackend) =>
                   succeedPortGate(cfg, healthMonitor) *> {
                     // Phase 3b: the console session store behind the HttpOnly session
@@ -770,9 +776,19 @@ object GatewayMain extends IOApp:
                           ) *>
                             nebflow.core.BotOnboardingService.runAtBoot(sessionStore)
                         } *>
-                        // Clear per-session model overrides on restart so all sessions
-                        // follow the global fallback order from config.
-                        sessionStore.clearAllSessionModels() *> McpManager.create.flatMap { mcpManager =>
+                        // Hydrate persisted per-session model and thinking overrides on restart
+                        // so modified sessions retain their own choices across restarts.
+                        sessionStore.listSessions.flatMap { allMetas =>
+                          val thinkingMap = allMetas.flatMap(m => m.thinking.map(m.id -> _)).toMap
+                          val modelHydration = allMetas
+                            .flatMap(m => m.modelRef.map(_.trim).filter(_.nonEmpty).map(m.id -> _))
+                            .traverse { case (sid, ref) =>
+                              registry.getCandidateForRef(ref).map(_.map(cand => sid -> cand))
+                            }
+                            .map(_.flatten.toMap)
+                          sessionThinkingOverrides.set(thinkingMap) *>
+                            modelHydration.flatMap(sessionModelOverrides.set)
+                        } *> McpManager.create.flatMap { mcpManager =>
                           // --- Fast path: only essential init before server start ---
                           val chatRoutes = new ChatRoutes(handle, tokenRef, gatewaySessions)
                           val isConfigured = config.llm.providers.nonEmpty
@@ -948,6 +964,7 @@ object GatewayMain extends IOApp:
                                             .fileSystem(PathUtil.dataRoot / "sessions"),
                                           fileLockManager = fileLockMgr,
                                           sessionModelOverrides = sessionModelOverrides,
+                                          sessionThinkingOverrides = sessionThinkingOverrides,
                                           providerRegistry = registry,
                                           healthMonitor = healthMonitor,
                                           actorSystem = actorSystem,

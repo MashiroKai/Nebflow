@@ -35,6 +35,7 @@ const MODELS = [
 const OPEN_CONFIG = {
   features: { friends: true, bot: true },
   llm: {
+    fallback: { preferred: 'provA/model-x' },
     providers: {
       provA: { models: [{ id: 'model-x' }, { id: 'model-z' }] },
       provB: { models: [{ id: 'model-y' }] },
@@ -43,6 +44,7 @@ const OPEN_CONFIG = {
 };
 
 // Persistent backend state across page reloads
+const sessionModelStore = {};
 const botStore = [
   {
     id: 'bot-a',
@@ -88,20 +90,27 @@ async function attachRoutesAndWs(s) {
     if (!msg || !msg.type) return null;
     if (msg.type === 'getModelOptions') {
       const bot = findBotBySessionId(msg.sessionId);
-      const current = bot ? (bot.modelRef || null) : null;
+      const sessionOverride = sessionModelStore[msg.sessionId] || null;
+      const botDefault = bot ? (bot.modelRef || null) : null;
+      const defaultModel = 'provA/model-x';
+      const current = sessionOverride || botDefault || defaultModel;
       return {
         type: 'modelOptions',
         sessionId: msg.sessionId,
         models: MODELS,
+        defaultModel,
+        botDefault,
+        sessionOverride,
         current,
-        source: current ? 'override' : 'follow',
+        source: sessionOverride ? 'override' : (botDefault ? 'bot' : 'default'),
       };
     }
     if (msg.type === 'setSessionModel') {
-      const bot = findBotBySessionId(msg.sessionId);
       const ref = msg.modelRef ? String(msg.modelRef).trim() : null;
-      if (bot) {
-        bot.modelRef = ref || null;
+      if (ref && ref !== 'default') {
+        sessionModelStore[msg.sessionId] = ref;
+      } else {
+        delete sessionModelStore[msg.sessionId];
       }
       return {
         type: 'sessionModelSet',
@@ -158,21 +167,28 @@ function makeWsHandler() {
     if (!msg || !msg.type) return false;
     if (msg.type === 'getModelOptions') {
       const bot = findBotBySessionId(msg.sessionId);
-      const current = bot ? (bot.modelRef || null) : null;
+      const sessionOverride = sessionModelStore[msg.sessionId] || null;
+      const botDefault = bot ? (bot.modelRef || null) : null;
+      const defaultModel = 'provA/model-x';
+      const current = sessionOverride || botDefault || defaultModel;
       ws.send(JSON.stringify({
         type: 'modelOptions',
         sessionId: msg.sessionId,
         models: MODELS,
+        defaultModel,
+        botDefault,
+        sessionOverride,
         current,
-        source: current ? 'override' : 'follow',
+        source: sessionOverride ? 'override' : (botDefault ? 'bot' : 'default'),
       }));
       return true;
     }
     if (msg.type === 'setSessionModel') {
-      const bot = findBotBySessionId(msg.sessionId);
       const ref = msg.modelRef ? String(msg.modelRef).trim() : null;
-      if (bot) {
-        bot.modelRef = ref || null;
+      if (ref && ref !== 'default') {
+        sessionModelStore[msg.sessionId] = ref;
+      } else {
+        delete sessionModelStore[msg.sessionId];
       }
       ws.send(JSON.stringify({
         type: 'sessionModelSet',
@@ -250,18 +266,18 @@ try {
   });
   await hookWsMock(s.page);
 
-  // 1. Open Bot A -> default
+  // 1. Open Bot A -> global default (model-x)
   await openBotFromContacts(s.page, 'bot-a');
   const a0 = await chipText(s.page);
-  ok('B1 Bot A starts with default model chip', a0 === '默认模型', a0);
+  ok('B1 Bot A starts with default model chip (model-x)', a0 === 'model-x', a0);
 
-  // 2. Select provA/model-x in Bot A composer
-  await chooseModelInComposer(s.page, 'provA', 'model-x');
+  // 2. Select provB/model-y in Bot A composer
+  await chooseModelInComposer(s.page, 'provB', 'model-y');
   const a1 = await chipText(s.page);
-  ok('B2 Bot A composer chip updates to model-x', a1 === 'model-x', a1);
-  ok('B3 Backend Bot A modelRef persisted & Bot B untouched', botStore[0].modelRef === 'provA/model-x' && botStore[1].modelRef === null);
+  ok('B2 Bot A composer chip updates to model-y', a1 === 'model-y', a1);
+  ok('B3 Session override persisted & Bot profiles untouched', sessionModelStore['bot-sess-a'] === 'provB/model-y' && botStore[0].modelRef === null && botStore[1].modelRef === null);
 
-  // 3. Open Bot A Edit Modal -> verify select has provA/model-x (composer -> modal sync)
+  // 3. Open Bot A Edit Modal -> verify select is still '' (session override does not pollute Bot profile)
   await ensureContactsOpen(s.page);
   await s.page.waitForSelector('.fm-bot-row[data-bot-id="bot-a"] .fm-row-action-btn', { timeout: 5000 });
   await s.page.click('.fm-bot-row[data-bot-id="bot-a"] .fm-row-action-btn');
@@ -269,26 +285,26 @@ try {
   await s.page.locator('.bot-profile-modal button', { hasText: '项目与模型' }).click();
   await s.page.waitForSelector('.bot-edit-modal select.bot-select', { timeout: 5000 });
   const modalValA = await s.page.locator('.bot-edit-modal select.bot-select').inputValue();
-  ok('B4 Bot A Edit Modal shows provA/model-x synced from composer', modalValA === 'provA/model-x', modalValA);
+  ok('B4 Bot A Edit Modal remains unpolluted ("")', modalValA === '', modalValA);
   await s.page.locator('.bot-edit-modal button', { hasText: '取消' }).click();
 
-  // 4. Switch to Bot B -> shows default, NOT model-x
+  // 4. Switch to Bot B -> shows global default model-x, NOT model-y
   await openBotFromContacts(s.page, 'bot-b');
   const b0 = await chipText(s.page);
-  ok('B5 Bot B shows default model chip (no leak from Bot A)', b0 === '默认模型', b0);
+  ok('B5 Bot B shows default model chip (no leak from Bot A)', b0 === 'model-x', b0);
 
-  // 5. Select provB/model-y in Bot B composer
-  await chooseModelInComposer(s.page, 'provB', 'model-y');
+  // 5. Select provA/model-z in Bot B composer
+  await chooseModelInComposer(s.page, 'provA', 'model-z');
   const b1 = await chipText(s.page);
-  ok('B6 Bot B composer chip updates to model-y', b1 === 'model-y', b1);
-  ok('B7 Backend Bot B=provB/model-y while Bot A remains provA/model-x', botStore[1].modelRef === 'provB/model-y' && botStore[0].modelRef === 'provA/model-x');
+  ok('B6 Bot B composer chip updates to model-z', b1 === 'model-z', b1);
+  ok('B7 Session B=provA/model-z while Session A remains provB/model-y', sessionModelStore['bot-sess-b'] === 'provA/model-z' && sessionModelStore['bot-sess-a'] === 'provB/model-y');
 
-  // 6. Switch back to Bot A -> shows model-x
+  // 6. Switch back to Bot A -> shows model-y
   await openBotFromContacts(s.page, 'bot-a');
   const a2 = await chipText(s.page);
-  ok('B8 Switching back to Bot A immediately shows model-x', a2 === 'model-x', a2);
+  ok('B8 Switching back to Bot A immediately shows model-y', a2 === 'model-y', a2);
 
-  // 7. Edit Bot A modal -> change model to provA/model-z -> save -> composer updates immediately
+  // 7. Edit Bot A modal -> change model to provA/model-z -> save -> Bot A profile updated, session override still wins
   await ensureContactsOpen(s.page);
   await s.page.waitForSelector('.fm-bot-row[data-bot-id="bot-a"] .fm-row-action-btn', { timeout: 5000 });
   await s.page.click('.fm-bot-row[data-bot-id="bot-a"] .fm-row-action-btn');
@@ -301,9 +317,9 @@ try {
   await s.page.locator('.bot-profile-modal button', { hasText: '关闭' }).click();
   await settle(s.page, 250);
   const a3 = await chipText(s.page);
-  ok('B9 Bot A modal save updates composer chip immediately to model-z', a3 === 'model-z', a3);
+  ok('B9 Bot A session override (model-y) takes precedence over Bot profile (model-z)', a3 === 'model-y' && botStore[0].modelRef === 'provA/model-z', a3);
 
-  // 8. Reload page -> Bot A still shows model-z, Bot B still shows model-y
+  // 8. Reload page -> Bot A still shows model-y, Bot B still shows model-z
   const s2 = await createSession(browser, {
     width: 1440,
     height: 900,
@@ -315,7 +331,7 @@ try {
   await attachRoutesAndWs(s2);
   await s2.boot({
     sessionId: 'main-1',
-    sessions: bootSessions,
+    sessions: bootSessions.map((bs) => ({ ...bs, modelRef: sessionModelStore[bs.id] || null })),
     config: OPEN_CONFIG,
     messages: [],
   });
@@ -323,11 +339,11 @@ try {
 
   await openBotFromContacts(s2.page, 'bot-a');
   const aAfterReload = await chipText(s2.page);
-  ok('B10 After reload, Bot A still shows model-z', aAfterReload === 'model-z', aAfterReload);
+  ok('B10 After reload, Bot A still shows model-y', aAfterReload === 'model-y', aAfterReload);
 
   await openBotFromContacts(s2.page, 'bot-b');
   const bAfterReload = await chipText(s2.page);
-  ok('B11 After reload, Bot B still shows model-y', bAfterReload === 'model-y', bAfterReload);
+  ok('B11 After reload, Bot B still shows model-z', bAfterReload === 'model-z', bAfterReload);
 
   writeFileSync(join(SHOTS, 'readings.json'), JSON.stringify({ checks, results }, null, 2));
   console.log(`\nALL ${checks} CHECKS PASSED`);

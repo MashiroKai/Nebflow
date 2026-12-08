@@ -258,6 +258,7 @@ private[gateway] object BotRoutes:
                 IO.blocking(nebflow.social.SocialChannels.deleteBotChannels(PathUtil.dataRoot, bot.id)) *>
                 sessionStore.deleteSession(bot.sessionId) *>
                 sharedResources.sessionModelOverrides.update(_ - bot.sessionId) *>
+                sharedResources.sessionThinkingOverrides.update(_ - bot.sessionId) *>
                 wsHub.broadcast(
                   Json.obj(
                     "type" -> "botDeleted".asJson,

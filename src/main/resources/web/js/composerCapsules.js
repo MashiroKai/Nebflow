@@ -254,6 +254,8 @@ export function modelSnapshot() {
   const sid = state.activeSessionId || '';
   const selected = (state.sessionModelSelections && sid && state.sessionModelSelections[sid]) || '';
   if (selected) return { text: modelNameOf(selected), ref: selected, source: 'session-override' };
+  const botDefault = (state.botModelDefaults && sid && state.botModelDefaults[sid]) || '';
+  if (botDefault) return { text: modelNameOf(botDefault), ref: botDefault, source: 'bot-default' };
   const defaultRef = (state.defaultModelRef || '').trim() || parsedConfigDefaultRef();
   if (defaultRef) return { text: modelNameOf(defaultRef), ref: defaultRef, source: 'default' };
   const used = (state.sessionModelInfo && sid && state.sessionModelInfo[sid] && state.sessionModelInfo[sid].model) || '';
@@ -267,12 +269,13 @@ export function modelSnapshot() {
 }
 
 /**
- * 思考强度读面（引擎侧权威值 → 胶囊文案与选中态）。state.thinkingMode 由 serverConfig 帧
- * 落地（js/main.js:3222），本函数只做读。
- * @returns {{effort: string, level: number, enabled: boolean, label: string}}
+ * 思考强度读面（会话覆盖 > 全局默认 → 胶囊文案与选中态）。
+ * @returns {{effort: string, level: number, enabled: boolean, label: string, source: string}}
  */
 export function thinkSnapshot() {
-  const tm = state.thinkingMode || null;
+  const sid = state.activeSessionId || '';
+  const sessionTm = (state.sessionThinkingSelections && sid && state.sessionThinkingSelections[sid]) || null;
+  const tm = sessionTm || state.thinkingMode || null;
   const enabled = !!(tm && tm.enabled !== false);
   const rawEffort = (tm && tm.effort) || '';
   let level = enabled ? EFFORT_LADDER.indexOf(rawEffort) : -1;
@@ -283,6 +286,7 @@ export function thinkSnapshot() {
     level,
     enabled,
     label: enabled ? t('composer.think.level.' + effort) : t('settings.thinkingEffort.off'),
+    source: sessionTm ? 'session-override' : 'default',
   };
 }
 
@@ -522,13 +526,14 @@ function chooseModel(ref) {
  */
 function commitThink(effort) {
   closeThinkMenu();
-  if (!effort) return;
+  const sid = state.activeSessionId || '';
+  if (!effort || !sid) return;
   if (effort === 'off') {
-    sendWs({ type: 'setThinking', thinking: null });
+    sendWs({ type: 'setSessionThinking', sessionId: sid, thinking: { enabled: false, budgetTokens: 32000 } });
     return;
   }
   const budgetTokens = EFFORT_BUDGETS[effort] ?? 32000;
-  sendWs({ type: 'setThinking', thinking: { enabled: true, effort, budgetTokens } });
+  sendWs({ type: 'setSessionThinking', sessionId: sid, thinking: { enabled: true, effort, budgetTokens } });
 }
 
 // ── 装配 ────────────────────────────────────────────────────────────────
@@ -688,7 +693,7 @@ export function initComposerCapsules() {
       placeMenu();
     }
   });
-  for (const type of ['configData', 'sessionList', 'sessionModelSet', 'modelChanged', 'usageUpdate', 'done',
+  for (const type of ['configData', 'sessionList', 'sessionModelSet', 'sessionThinkingSet', 'modelChanged', 'usageUpdate', 'done',
     'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'askUser', 'serverConfig',
     'agentStart', 'agentDone']) {
     // 微任务延后到同一 WS 帧的 main.js 状态写入之后再读镜像，避免注册顺序导致的 1s 轮询延迟。
@@ -696,6 +701,7 @@ export function initComposerCapsules() {
   }
   window.addEventListener('session-compacting', () => renderStatus());
   window.addEventListener('nf:session-switched', () => refreshAll());
+  window.addEventListener('nebflow-session-change', () => refreshAll());
   window.addEventListener('bot-list-changed', () => refreshAll());
 
   // 对账节拍（只读：同值不写 DOM）。状态/待答镜像/会话切换由多处状态变更驱动，

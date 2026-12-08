@@ -1652,6 +1652,12 @@ class SessionStore(
       (activeId, updated, folders)
     } *> saveIndex
 
+  def updateSessionThinking(id: String, thinking: Option[nebflow.shared.ThinkingConfig]): IO[Unit] =
+    indexRef.update { case (activeId, sessions, folders) =>
+      val updated = sessions.map(s => if s.id == id then s.copy(thinking = thinking) else s)
+      (activeId, updated, folders)
+    } *> saveIndex
+
   /**
    * ctxthresh 批（2026-09-15 方案 A）：会话级压缩阈值比例覆盖的**持久态**写入——
    * `SessionMeta.compactThresholdRatio` → `<dataRoot>/sessions/_index.json`，与
