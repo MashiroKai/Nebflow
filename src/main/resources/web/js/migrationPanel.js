@@ -1,4 +1,4 @@
-// migrationPanel.js — 主机迁移与数据备份（设置页分组 + 认领横幅 + 导出设口令弹窗 + 导入校验弹窗）
+// migrationPanel.js — 数据备份与打包（设置页分组 + 认领横幅 + 导出/导入弹窗 + 运行态/空态守卫）
 
 import { t } from './i18n.js';
 import { nfIconHtml } from './iconButtons.js';
@@ -8,6 +8,7 @@ import { statusIcon } from './utils.js';
 import { toggleHTML, setToggleState } from './toggle.js';
 import { pushLayer, popLayer } from './focusTrap.js';
 import { setHtmlTree } from './dom.js';
+import { openPicker } from './workspacePicker.js';
 
 let migrationExpanded = false;
 
@@ -246,7 +247,50 @@ function showOverlay(ov, focusEl) {
   return close;
 }
 
-export function openExportModal() {
+function renderActiveAgentsBlockedHtml(titleText, msgText, activeAgents) {
+  const listHtml = Array.isArray(activeAgents) && activeAgents.length > 0
+    ? `<div class="mig-hint">${escHtml(t('migration.exportBlockedHint'))}</div>
+       <ul class="mig-active-list">${activeAgents.slice(0, 12).map((a) => `<li>${escHtml(a.label || a.id || '')} (${escHtml(a.status || a.kind || '')})</li>`).join('')}</ul>`
+    : '';
+  return `
+    <div class="mig-warn-box" id="mig-active-blocked-box">
+      <div class="mig-warn-title">${statusIcon('circle-alert', 15, 'st-err')}<span>${escHtml(titleText)}</span></div>
+      <div class="mig-hint">${escHtml(msgText)}</div>
+      ${listHtml}
+    </div>
+    <div class="mig-modal-actions" style="margin-top:14px">
+      <button type="button" class="cfg-btn cfg-btn-primary set-btn" id="mig-blocked-close">${escHtml(t('migration.close'))}</button>
+    </div>`;
+}
+
+export async function openExportModal() {
+  let selectedDir = '';
+
+  // 导出前先预检：是否所有数据写入都已停止且无运行中 Agent / 任务
+  let preflight = null;
+  try {
+    const preRes = await fetch('/api/migration/preflight', { headers: authHeaders() });
+    if (preRes.ok) preflight = await preRes.json();
+  } catch { /* ignore when offline */ }
+
+  if (preflight && preflight.canExport === false) {
+    const ov = ensureOverlay('migration-export-overlay', `
+      <div class="mig-modal nf-glass ds-layer" role="dialog" aria-modal="true" aria-labelledby="mig-export-title">
+        <div class="mig-modal-header">
+          <span class="mig-modal-title" id="mig-export-title">${escHtml(t('migration.exportBlockedTitle'))}</span>
+          <button type="button" class="panel-btn g2-fab" id="mig-export-close" aria-label="${escHtml(t('migration.close'))}">${nfIconHtml('delete', 12)}</button>
+        </div>
+        <div id="mig-export-body">
+          ${renderActiveAgentsBlockedHtml(t('migration.exportBlockedTitle'), preflight.message || t('migration.exportBlockedMsg'), preflight.activeAgents)}
+        </div>
+      </div>`);
+    const closeBtn = /** @type {HTMLElement} */ (ov.querySelector('#mig-blocked-close'));
+    const close = showOverlay(ov, closeBtn);
+    ov.querySelector('#mig-export-close').addEventListener('click', close);
+    closeBtn.addEventListener('click', close);
+    return;
+  }
+
   const ov = ensureOverlay('migration-export-overlay', `
     <div class="mig-modal nf-glass ds-layer" role="dialog" aria-modal="true" aria-labelledby="mig-export-title">
       <div class="mig-modal-header">
@@ -255,6 +299,13 @@ export function openExportModal() {
       </div>
       <div id="mig-export-body">
         <div class="mig-field-group">
+          <span class="mig-field-label">${escHtml(t('migration.exportDirLabel'))}</span>
+          <div class="mig-path-picker-row">
+            <div class="mig-path-picker-val is-placeholder" id="mig-export-dir-val">${escHtml(t('migration.exportDirPlaceholder'))}</div>
+            <button type="button" class="cfg-btn set-btn" id="mig-export-choose-dir">${escHtml(t('migration.choosePathBtn'))}</button>
+          </div>
+        </div>
+        <div class="mig-field-group" style="margin-top:10px">
           <label class="mig-field-label" for="mig-export-pass1">${escHtml(t('migration.exportPassLabel'))}</label>
           <input type="password" class="mig-input" id="mig-export-pass1" autocomplete="new-password" />
         </div>
@@ -271,6 +322,8 @@ export function openExportModal() {
       </div>
     </div>`);
 
+  const dirValEl = /** @type {HTMLElement} */ (ov.querySelector('#mig-export-dir-val'));
+  const chooseDirBtn = /** @type {HTMLButtonElement} */ (ov.querySelector('#mig-export-choose-dir'));
   const p1 = /** @type {HTMLInputElement} */ (ov.querySelector('#mig-export-pass1'));
   const p2 = /** @type {HTMLInputElement} */ (ov.querySelector('#mig-export-pass2'));
   const errEl = /** @type {HTMLElement} */ (ov.querySelector('#mig-export-error'));
@@ -278,6 +331,22 @@ export function openExportModal() {
   const close = showOverlay(ov, p1);
   ov.querySelector('#mig-export-close').addEventListener('click', close);
   ov.querySelector('#mig-export-cancel').addEventListener('click', close);
+
+  chooseDirBtn.addEventListener('click', () => {
+    openPicker({
+      title: t('migration.exportDirLabel'),
+      deviceSwitch: false,
+      startPath: selectedDir || '~',
+      onPick: (pickedDir) => {
+        selectedDir = pickedDir || '';
+        if (selectedDir) {
+          dirValEl.textContent = selectedDir;
+          dirValEl.title = selectedDir;
+          dirValEl.classList.remove('is-placeholder');
+        }
+      },
+    });
+  });
 
   submitBtn.addEventListener('click', async () => {
     errEl.hidden = true;
@@ -296,13 +365,34 @@ export function openExportModal() {
     submitBtn.disabled = true;
     submitBtn.textContent = t('migration.exportingBtn');
     try {
+      const payload = {
+        dryRun: false,
+        allSessions: migState.allSessions,
+        retentionDays: 30,
+        passphrase: v1,
+      };
+      if (selectedDir) payload.outputDir = selectedDir;
       const res = await fetch('/api/migration/pack', {
         method: 'POST',
         headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dryRun: false, allSessions: migState.allSessions, retentionDays: 30, passphrase: v1 }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
+        if (data.error === 'ACTIVE_AGENTS_RUNNING') {
+          const exportBody = ov.querySelector('#mig-export-body');
+          const titleEl = ov.querySelector('#mig-export-title');
+          if (titleEl) titleEl.textContent = t('migration.exportBlockedTitle');
+          if (exportBody) {
+            setHtmlTree(exportBody, renderActiveAgentsBlockedHtml(
+              t('migration.exportBlockedTitle'),
+              data.message || t('migration.exportBlockedMsg'),
+              data.activeAgents
+            ));
+            ov.querySelector('#mig-blocked-close')?.addEventListener('click', close);
+          }
+          return;
+        }
         errEl.textContent = data.message || 'Export failed';
         errEl.hidden = false;
         submitBtn.disabled = false;
@@ -315,13 +405,13 @@ export function openExportModal() {
         <div class="mig-success-box">
           <div class="mig-field-label">${escHtml(t('migration.exportDoneTitle'))}</div>
           <div class="mig-hint">${escHtml(t('migration.exportDoneDesc'))}</div>
-          <div class="mig-path-box">${escHtml(data.outputPath || '')} (${fmtBytes(data.archiveBytes)})</div>
+          <div class="mig-path-box" id="mig-export-done-path">${escHtml(data.outputPath || '')} (${fmtBytes(data.archiveBytes)})</div>
         </div>
         <div class="mig-modal-actions" style="margin-top:14px">
           <button type="button" class="cfg-btn cfg-btn-primary set-btn" id="mig-export-done-close">${escHtml(t('migration.close'))}</button>
         </div>`);
       }
-      ov.querySelector('#mig-export-done-close').addEventListener('click', close);
+      ov.querySelector('#mig-export-done-close')?.addEventListener('click', close);
     } catch (e) {
       errEl.textContent = String(e && e.message || e);
       errEl.hidden = false;
@@ -332,7 +422,7 @@ export function openExportModal() {
 }
 
 export function openImportModal() {
-  let selectedFile = null;
+  let selectedBundlePath = '';
   let attemptsLeft = 3;
 
   const stepsHtml = (completedUpTo) => {
@@ -361,10 +451,10 @@ export function openImportModal() {
       <div id="mig-import-body">
         <div class="mig-field-group">
           <span class="mig-field-label">${escHtml(t('migration.importFileLabel'))}</span>
-          <label class="mig-dropzone" id="mig-dropzone">
-            <input type="file" id="mig-import-file" accept=".tar.gz,.tgz,application/gzip" hidden />
-            <span id="mig-dropzone-text">${escHtml(t('migration.importFilePlaceholder'))}</span>
-          </label>
+          <div class="mig-path-picker-row">
+            <div class="mig-path-picker-val is-placeholder" id="mig-import-file-val">${escHtml(t('migration.importFilePlaceholder'))}</div>
+            <button type="button" class="cfg-btn set-btn" id="mig-import-choose-file">${escHtml(t('migration.chooseFileBtn'))}</button>
+          </div>
         </div>
         <div class="mig-field-group" style="margin-top:10px">
           <label class="mig-field-label" for="mig-import-pass">${escHtml(t('migration.importPassLabel'))}</label>
@@ -380,38 +470,82 @@ export function openImportModal() {
       </div>
     </div>`);
 
-  const fileInput = /** @type {HTMLInputElement} */ (ov.querySelector('#mig-import-file'));
-  const dropzone = /** @type {HTMLElement} */ (ov.querySelector('#mig-dropzone'));
-  const dropText = /** @type {HTMLElement} */ (ov.querySelector('#mig-dropzone-text'));
+  const fileValEl = /** @type {HTMLElement} */ (ov.querySelector('#mig-import-file-val'));
+  const chooseFileBtn = /** @type {HTMLButtonElement} */ (ov.querySelector('#mig-import-choose-file'));
   const passInput = /** @type {HTMLInputElement} */ (ov.querySelector('#mig-import-pass'));
   const errEl = /** @type {HTMLElement} */ (ov.querySelector('#mig-import-error'));
   const submitBtn = /** @type {HTMLButtonElement} */ (ov.querySelector('#mig-import-submit'));
 
-  const close = showOverlay(ov, passInput);
+  const close = showOverlay(ov, chooseFileBtn);
   ov.querySelector('#mig-import-close').addEventListener('click', close);
   ov.querySelector('#mig-import-cancel').addEventListener('click', close);
 
-  const pickFile = (f) => {
-    if (!f) return;
-    selectedFile = f;
-    dropText.className = 'mig-dropzone-name';
-    dropText.textContent = `${f.name} (${fmtBytes(f.size)})`;
-  };
-  fileInput.addEventListener('change', () => pickFile(fileInput.files && fileInput.files[0]));
-  dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('is-dragover'); });
-  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-dragover'));
-  dropzone.addEventListener('drop', (e) => {
-    e.preventDefault();
-    dropzone.classList.remove('is-dragover');
-    const dt = e instanceof DragEvent ? e.dataTransfer : null;
-    if (dt && dt.files && dt.files[0]) {
-      pickFile(dt.files[0]);
-    }
+  chooseFileBtn.addEventListener('click', () => {
+    openPicker({
+      mode: 'file',
+      fileExts: ['.tar.gz', '.tgz'],
+      deviceSwitch: false,
+      title: t('migration.importTitle'),
+      startPath: '~',
+      onPick: (pickedFile) => {
+        selectedBundlePath = pickedFile || '';
+        if (selectedBundlePath) {
+          fileValEl.textContent = selectedBundlePath;
+          fileValEl.title = selectedBundlePath;
+          fileValEl.classList.remove('is-placeholder');
+          errEl.hidden = true;
+        }
+      },
+    });
   });
+
+  const renderImportDone = (data) => {
+    const importBody = ov.querySelector('#mig-import-body');
+    if (!importBody) return;
+    const hasBackup = !!(data.backupCreated && data.backupPath);
+    setHtmlTree(importBody, `
+      ${stepsHtml(5)}
+      <div class="mig-success-box" style="margin-top:12px">
+        <div class="mig-field-label">${escHtml(t('migration.importDoneTitle'))}</div>
+        <div class="mig-hint">${escHtml(hasBackup ? t('migration.importDoneBackupDesc') : t('migration.importDoneEmptyDesc'))}</div>
+        ${hasBackup ? `
+          <div class="mig-cmd-row">
+            <div class="mig-path-box" id="mig-backup-path">${escHtml(data.backupPath)}</div>
+            <button type="button" class="cfg-btn cfg-btn-primary set-btn" id="mig-copy-backup-path">${escHtml(t('migration.copyPathBtn'))}</button>
+          </div>` : ''}
+      </div>
+      <div class="mig-modal-actions" style="margin-top:14px">
+        <button type="button" class="cfg-btn cfg-btn-primary set-btn" id="mig-import-done-close">${escHtml(t('migration.close'))}</button>
+      </div>`);
+    ov.querySelector('#mig-import-done-close')?.addEventListener('click', close);
+    const copyBtn = ov.querySelector('#mig-copy-backup-path');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(data.backupPath || '');
+          copyBtn.textContent = t('migration.copiedPathBtn');
+        } catch { /* ignore */ }
+      });
+    }
+  };
+
+  const executeImport = async (confirmBackupAndOverwrite, passphrase) => {
+    const res = await fetch('/api/migration/import', {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bundlePath: selectedBundlePath,
+        passphrase: passphrase || '',
+        confirmBackupAndOverwrite,
+      }),
+    });
+    const data = await res.json();
+    return { res, data };
+  };
 
   submitBtn.addEventListener('click', async () => {
     errEl.hidden = true;
-    if (!selectedFile) {
+    if (!selectedBundlePath) {
       errEl.textContent = t('migration.importFilePlaceholder');
       errEl.hidden = false;
       return;
@@ -423,27 +557,23 @@ export function openImportModal() {
     }
     submitBtn.disabled = true;
     submitBtn.textContent = t('migration.importVerifyingBtn');
+    const passphrase = passInput.value || '';
     try {
-      const fd = new FormData();
-      fd.append('file', selectedFile, selectedFile.name);
-      if (passInput.value) fd.append('passphrase', passInput.value);
-
-      const res = await fetch('/api/migration/verify', {
+      const vRes = await fetch('/api/migration/verify', {
         method: 'POST',
-        headers: authHeaders(),
-        body: fd,
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bundlePath: selectedBundlePath, passphrase }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        if (data.error === 'BAD_PASSPHRASE') {
+      const vData = await vRes.json();
+      if (!vRes.ok || !vData.ok) {
+        if (vData.error === 'BAD_PASSPHRASE') {
           attemptsLeft -= 1;
           errEl.textContent = attemptsLeft > 0
             ? t('migration.importAttemptsLeft', { n: attemptsLeft })
             : t('migration.importAttemptsExhausted');
-          if (attemptsLeft <= 0) submitBtn.disabled = true;
-          else submitBtn.disabled = false;
+          submitBtn.disabled = attemptsLeft <= 0;
         } else {
-          errEl.textContent = data.message || 'Verification failed';
+          errEl.textContent = vData.message || 'Verification failed';
           submitBtn.disabled = false;
         }
         errEl.hidden = false;
@@ -451,39 +581,77 @@ export function openImportModal() {
         return;
       }
 
-      const conflicts = Array.isArray(data.conflicts) ? data.conflicts : [];
-      const skipped = Array.isArray(data.identicalSkipped) ? data.identicalSkipped : [];
-      const conflictsHtml = conflicts.length > 0
-        ? `<div class="mig-field-label" style="margin-top:8px">${escHtml(t('migration.conflictsTitle'))}</div>
-           <ul class="mig-conflicts-list">${conflicts.slice(0, 20).map(c => `<li>${escHtml(c)}</li>`).join('')}</ul>`
-        : `<div class="mig-hint" style="margin-top:6px">${escHtml(t('migration.noConflicts'))}</div>`;
+      // 校验通过后尝试执行导入（若本机非空，后端会返回 requiresConfirmation=true）
+      submitBtn.textContent = t('migration.importingBtn');
+      const { res, data } = await executeImport(false, passphrase);
 
-      const importBody = ov.querySelector('#mig-import-body');
-      if (importBody) {
-        setHtmlTree(importBody, `
-        ${stepsHtml(3)}
-        ${conflictsHtml}
-        ${skipped.length > 0 ? `<div class="mig-hint">${escHtml(t('migration.skippedIdentical', { n: skipped.length }))}</div>` : ''}
-        <div class="mig-success-box" style="margin-top:10px">
-          <div class="mig-hint">${escHtml(t('migration.importReadyHint'))}</div>
-          <div class="mig-cmd-row">
-            <div class="mig-path-box" id="mig-cli-cmd">${escHtml(data.cliCommand || '')}</div>
-            <button type="button" class="cfg-btn cfg-btn-primary set-btn" id="mig-copy-cmd">${escHtml(t('migration.copyCmdBtn'))}</button>
-          </div>
-        </div>
-        <div class="mig-modal-actions" style="margin-top:14px">
-          <button type="button" class="cfg-btn set-btn" id="mig-import-done-close">${escHtml(t('migration.close'))}</button>
-        </div>`);
+      if (res.ok && data.ok) {
+        renderImportDone(data);
+        return;
       }
 
-      ov.querySelector('#mig-import-done-close').addEventListener('click', close);
-      const copyBtn = ov.querySelector('#mig-copy-cmd');
-      copyBtn.addEventListener('click', async () => {
-        try {
-          await navigator.clipboard.writeText(data.cliCommand || '');
-          copyBtn.textContent = t('migration.copiedCmdBtn');
-        } catch { /* ignore */ }
-      });
+      if (data.error === 'ACTIVE_AGENTS_RUNNING') {
+        const importBody = ov.querySelector('#mig-import-body');
+        if (importBody) {
+          setHtmlTree(importBody, renderActiveAgentsBlockedHtml(
+            t('migration.importBlockedTitle'),
+            data.message || t('migration.importBlockedMsg'),
+            data.activeAgents
+          ));
+          ov.querySelector('#mig-blocked-close')?.addEventListener('click', close);
+        }
+        return;
+      }
+
+      if (data.requiresConfirmation) {
+        const summaryList = Array.isArray(data.localDataSummary) && data.localDataSummary.length > 0
+          ? `<ul class="mig-active-list">${data.localDataSummary.map((s) => `<li>${escHtml(s)}</li>`).join('')}</ul>`
+          : '';
+        const importBody = ov.querySelector('#mig-import-body');
+        if (importBody) {
+          setHtmlTree(importBody, `
+            <div class="mig-warn-box" id="mig-local-data-confirm-box">
+              <div class="mig-warn-title">${statusIcon('circle-alert', 15, 'st-warn')}<span>${escHtml(t('migration.importConfirmTitle'))}</span></div>
+              <div class="mig-hint">${escHtml(data.message || t('migration.importConfirmDesc'))}</div>
+              ${summaryList}
+            </div>
+            <div class="mig-error" id="mig-import-confirm-error" hidden></div>
+            <div class="mig-modal-actions" style="margin-top:14px">
+              <button type="button" class="cfg-btn set-btn" id="mig-import-confirm-cancel">${escHtml(t('migration.cancel'))}</button>
+              <button type="button" class="cfg-btn cfg-btn-primary set-btn" id="mig-import-confirm-go">${escHtml(t('migration.importConfirmContinue'))}</button>
+            </div>`);
+          ov.querySelector('#mig-import-confirm-cancel')?.addEventListener('click', close);
+          const goBtn = /** @type {HTMLButtonElement} */ (ov.querySelector('#mig-import-confirm-go'));
+          const cErr = /** @type {HTMLElement} */ (ov.querySelector('#mig-import-confirm-error'));
+          goBtn?.addEventListener('click', async () => {
+            goBtn.disabled = true;
+            goBtn.textContent = t('migration.importingBtn');
+            cErr.hidden = true;
+            try {
+              const r2 = await executeImport(true, passphrase);
+              if (r2.res.ok && r2.data.ok) {
+                renderImportDone(r2.data);
+              } else {
+                cErr.textContent = r2.data.message || 'Import failed';
+                cErr.hidden = false;
+                goBtn.disabled = false;
+                goBtn.textContent = t('migration.importConfirmContinue');
+              }
+            } catch (err) {
+              cErr.textContent = String(err && err.message || err);
+              cErr.hidden = false;
+              goBtn.disabled = false;
+              goBtn.textContent = t('migration.importConfirmContinue');
+            }
+          });
+        }
+        return;
+      }
+
+      errEl.textContent = data.message || 'Import failed';
+      errEl.hidden = false;
+      submitBtn.disabled = false;
+      submitBtn.textContent = t('migration.importVerifyBtn');
     } catch (e) {
       errEl.textContent = String(e && e.message || e);
       errEl.hidden = false;

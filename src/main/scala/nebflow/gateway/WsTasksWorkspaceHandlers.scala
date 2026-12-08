@@ -209,6 +209,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
     // （scope=browse 元数据，零字节流动、零 mkdir——G.13 序要求目录已存在）。
     // 解析复用 WsFileOpsHandlers.resolveBrowseTarget（listDir/readFile 同一单点）。
     val browseDevice = hc.downField("device").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    val includeFiles = hc.downField("includeFiles").as[Boolean].getOrElse(false)
     hc.downField("path").as[String].toOption.filter(_.nonEmpty) match
       case None => IO.unit
       case Some(raw) =>
@@ -217,23 +218,33 @@ private[gateway] object WsTasksWorkspaceHandlers:
           case None =>
             IO.blocking {
               scala.util.Try(os.Path(expandTilde(raw), os.Path(sys.props("user.home")))).toOption match
-                case None => (raw, None, List.empty[String], "invalid path")
+                case None => (raw, None, List.empty[String], List.empty[String], "invalid path")
                 case Some(dir) =>
-                  if !os.isDir(dir) then (dir.toString, None, Nil, "not a directory")
+                  if !os.isDir(dir) then (dir.toString, None, Nil, Nil, "not a directory")
                   else
                     // 2026-09-09 作者裁定：默认显示隐藏文件夹（dot 目录不过滤）——
                     // 选目录模式须能进入 ~/.nebflow/projects/（隐藏目录嵌套路径）。
-                    val entries = os
-                      .list(dir)
+                    val listing = os.list(dir).toList
+                    val entries = listing
                       .filter(os.isDir)
                       .map(_.last)
-                      .toList
                       .sorted
+                    val files =
+                      if includeFiles then
+                        listing
+                          .filter(os.isFile)
+                          .map(_.last)
+                          .sorted
+                      else Nil
                     // 根目录无上级（segmentCount==0）；其余经 os.up 规范化
                     val parent = if dir.segmentCount > 0 then Some((dir / os.up).toString) else None
-                    (dir.toString, parent, entries, null: String)
-            }.flatMap { case (path, parent, entries, err) =>
-              wsSend(wsBrowseEvent("wsBrowseList", path, parent, entries, Option(err)))
+                    (dir.toString, parent, entries, files, null: String)
+            }.flatMap { case (path, parent, entries, files, err) =>
+              val base = wsBrowseEvent("wsBrowseList", path, parent, entries, Option(err))
+              val frame =
+                if includeFiles then base.deepMerge(io.circe.Json.obj("files" -> io.circe.Json.arr(files.map(io.circe.Json.fromString)*)))
+                else base
+              wsSend(frame)
             }.handleErrorWith { e =>
               wsSend(wsBrowseEvent("wsBrowseList", raw, None, Nil, Some(e.getMessage)))
             }
