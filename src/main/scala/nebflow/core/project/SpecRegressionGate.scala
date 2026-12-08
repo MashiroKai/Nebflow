@@ -165,14 +165,23 @@ object SpecRegressionGate:
    * or silently dropped automated constraints in openspec/constraint-registry.json.
    */
   def detectGitSpecWeakening(candidateRoot: Path, baseSha: String): Option[StrictGateOutcome] =
-    val baseReg = git(candidateRoot, List("show", s"$baseSha:openspec/constraint-registry.json")).toOption
-    val candRegFile = candidateRoot.resolve("openspec/constraint-registry.json")
+    detectGitSpecWeakeningRange(candidateRoot, baseSha, "HEAD")
+
+  def detectGitSpecWeakeningRange(repoRoot: Path, baseSha: String, targetRef: String): Option[StrictGateOutcome] =
+    val baseReg = git(repoRoot, List("show", s"$baseSha:openspec/constraint-registry.json")).toOption
+    val candRegText =
+      if targetRef == "HEAD" then
+        val candRegFile = repoRoot.resolve("openspec/constraint-registry.json")
+        if Files.isRegularFile(candRegFile) then Some(Files.readString(candRegFile, StandardCharsets.UTF_8)) else None
+      else
+        git(repoRoot, List("show", s"$targetRef:openspec/constraint-registry.json")).toOption
     val droppedConstraints =
-      if baseReg.isDefined && Files.isRegularFile(candRegFile) then
-        val baseIds = parseAutomatedConstraintIds(baseReg.get)
-        val candIds = parseAutomatedConstraintIds(Files.readString(candRegFile, StandardCharsets.UTF_8))
-        (baseIds -- candIds).toList.sorted
-      else Nil
+      (baseReg, candRegText) match
+        case (Some(b), Some(c)) =>
+          val baseIds = parseAutomatedConstraintIds(b)
+          val candIds = parseAutomatedConstraintIds(c)
+          (baseIds -- candIds).toList.sorted
+        case _ => Nil
 
     if droppedConstraints.nonEmpty then
       return Some(
@@ -184,7 +193,7 @@ object SpecRegressionGate:
         )
       )
 
-    val diffLines = git(candidateRoot, List("diff", "--name-status", baseSha, "HEAD")).toOption
+    val diffLines = git(repoRoot, List("diff", "--name-status", baseSha, targetRef)).toOption
       .getOrElse("")
       .linesIterator
       .map(_.trim)
@@ -205,7 +214,7 @@ object SpecRegressionGate:
         )
       )
 
-    val patchText = git(candidateRoot, List("diff", "-U0", baseSha, "HEAD", "--", "src/test", "scripts/tests", "tests")).toOption.getOrElse("")
+    val patchText = git(repoRoot, List("diff", "-U0", baseSha, targetRef, "--", "src/test", "scripts/tests", "tests")).toOption.getOrElse("")
     val addedSkipLines = patchText.linesIterator
       .filter(line => line.startsWith("+") && !line.startsWith("+++"))
       .filter(line => skipPatterns.exists(pat => line.contains(pat)))

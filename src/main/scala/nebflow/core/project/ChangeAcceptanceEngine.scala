@@ -389,6 +389,34 @@ object ChangeAcceptanceEngine:
         detail = "Baseline cache provenance invalid or expired for no-new-red evaluation"
       )
 
+    if gateMode == "strict" then
+      val specReqs = requiredConstraints.map { c =>
+        SpecRegressionGate.ConstraintAssertion(
+          id = c.assertionId,
+          openSpecSource = c.specId,
+          testSelector = c.testSelector,
+          required = c.required,
+          verificationMode = "automated",
+          retiredBySpec = c.retiredBySpec
+        )
+      }
+      val specBase = effectiveBaseline.map { e =>
+        SpecRegressionGate.GateEvidence(e.assertionId, e.status, e.failureSignature)
+      }
+      val specCand = candidateEvidences.map { e =>
+        SpecRegressionGate.GateEvidence(e.assertionId, e.status, e.failureSignature)
+      }
+      val strictOutcome = SpecRegressionGate.evaluateStrict(specReqs, specBase, specCand)
+      return ConstraintEvalOutcome(
+        passed = strictOutcome.passed,
+        reasonCode = strictOutcome.reasonCode,
+        detail = strictOutcome.detail,
+        newFailures = strictOutcome.candidateFailures,
+        existingFailures = strictOutcome.baselineRedFailures,
+        unknownFailures = strictOutcome.unknownFailures,
+        unexecutedConstraints = strictOutcome.unexecutedConstraints ++ strictOutcome.weakenedAssertions
+      )
+
     val candById = candidateEvidences.map(e => e.assertionId -> e).toMap
     val baseById = effectiveBaseline.map(e => e.assertionId -> e).toMap
 
@@ -592,6 +620,19 @@ object ChangeAcceptanceEngine:
 
         if shadowOnly then
           return LandingOutcome("shadow_ready", "SHADOW_VERIFIED", s"Shadow-only mode: candidate $candidateSha verified for $expectedBaseSha without mutating ref", Some(candidateSha))
+
+        // Slice 1 Spec Weakening Guard (F06): block deleted/skipped/dropped constraints before landing
+        SpecRegressionGate.detectGitSpecWeakeningRange(workspace, expectedBaseSha, candidateSha) match
+          case Some(weak) =>
+            val blocked = ch.copy(
+              status = ChangeStatus.NeedsRevision,
+              reasonCode = weak.reasonCode,
+              detail = weak.detail,
+              updatedAt = Instant.now().toString
+            )
+            store.saveChange(blocked)
+            return LandingOutcome("needs_revision", weak.reasonCode, weak.detail)
+          case None => ()
 
         // F09: Checked-out target occupancy guard
         checkTargetOccupancy(workspace, ch.targetRef) match

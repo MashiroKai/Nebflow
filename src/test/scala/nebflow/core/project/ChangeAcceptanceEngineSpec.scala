@@ -307,14 +307,26 @@ class ChangeAcceptanceEngineSpec extends FunSuite:
     assertEquals(diffSig.passed, false)
     assertEquals(diffSig.reasonCode, "NEW_FAILURE")
 
-    val strictFail = evaluateConstraints(
+    // Strict mode halts on baseline red incident without silent exemption
+    val strictIncident = evaluateConstraints(
       "strict",
       reqs,
       base,
       List(GateEvidence("A1", "failed", Some("AssertionError: line 10")), GateEvidence("A2", "passed"))
     )
-    assertEquals(strictFail.passed, false)
-    assertEquals(strictFail.reasonCode, "NEW_FAILURE")
+    assertEquals(strictIncident.passed, false)
+    assertEquals(strictIncident.reasonCode, "BASELINE_RED_INCIDENT")
+
+    // Strict mode with clean baseline and failing candidate -> STRICT_GATE_FAILED
+    val cleanBase = List(GateEvidence("A1", "passed"), GateEvidence("A2", "passed"))
+    val strictCandFail = evaluateConstraints(
+      "strict",
+      reqs,
+      cleanBase,
+      List(GateEvidence("A1", "failed", Some("AssertionError: line 10")), GateEvidence("A2", "passed"))
+    )
+    assertEquals(strictCandFail.passed, false)
+    assertEquals(strictCandFail.reasonCode, "STRICT_GATE_FAILED")
   }
 
   test("Scenario 6 (SI-08/F10): orthogonal CleanupJob retries idempotently and rejects path reuse") {
