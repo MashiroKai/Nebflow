@@ -148,6 +148,10 @@
 .st-err { color: var(--status-error-icon); }
 .st-warn { color: var(--status-warn-icon); }
 .st-ok { color: var(--status-success-icon); }
+html {
+  overflow-x: clip;
+  max-width: 100%;
+}
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   background: var(--color-bg);
@@ -155,9 +159,35 @@ body {
      theme-aware value, never the UA default black (invisible on dark glass). */
   color: var(--color-text);
   height: 100vh;
+  max-width: 100%;
   display: flex;
   flex-direction: row;
   overflow: hidden;
+}
+
+/* Shared Markdown table scroll shell (horizontal-overflow-lock) */
+.md-table-wrap {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  margin: var(--ds-space-1h) 0;
+  scrollbar-color: var(--color-border) transparent;
+}
+.md-table-wrap > table {
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+}
+.md-table-wrap > table th,
+.md-table-wrap > table td {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 /* ── 双档显式镜像（2026-11-21 暗色令牌裁定）────────────────────────────────

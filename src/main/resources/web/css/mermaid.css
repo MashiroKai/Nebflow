@@ -82,7 +82,10 @@ body > [id^='dnf-mermaid-svg-'] {
   min-height: 72px; /* reserved slot: 库装载/渲染期间布局不塌 */
   display: block;   /* 定宽块：居中交给 svg 的 auto 外边距 */
   max-width: 100%;
-  overflow: visible;              /* 无内滚（见上方批次注：整幅图随文档流展开） */
+  overflow-x: auto;
+  overflow-y: visible;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   contain: layout paint;
 }
 

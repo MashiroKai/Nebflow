@@ -1119,8 +1119,8 @@ body.mobile-layer .mobile-page-body::-webkit-scrollbar { display: none; }
    pre 块）把整个页体/消息流变成横向可拖。处理 = 双容器显式 clamp（页体兜底页内
    一切收编面）+ 气泡断词 any断长串（气泡面既有 word-break:break-word 之上补
    anywhere 档，零内容丢失）；桌面零触碰。 */
-body.mobile-layer .mobile-page-body { overflow-x: hidden; }
-body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-flow { overflow-x: hidden; }
+body.mobile-layer .mobile-page-body { overflow-x: clip; min-width: 0; max-width: 100%; }
+body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-flow { overflow-x: clip; min-width: 0; max-width: 100%; }
 body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-msg-bubble { overflow-wrap: anywhere; }
 /* 正文 markdown 面（fm-md-social 批 · 2026-11-02）：手机层把**正文**字号提到 Apple
    正文档 —— 气泡里的 markdown 正文 = 用户真正要读的字，落 `--mfs-body`（17px）；
@@ -1146,6 +1146,8 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane,
 body.mobile-layer #mobile-pages .mobile-page-body > .canvas-tab-pane {
   display: flex !important;
   flex: 1;
+  min-width: 0;
+  max-width: 100%;
   min-height: 0;
 }
 
@@ -1939,11 +1941,14 @@ body.mobile-layer #canvas-content {
 /* 页内布局：chip 卡片列表（横滚）→ 工具条 → 文档区（吃满余高）→ 空态。 */
 body.mobile-layer .mf-canvas-page {
   flex: 1;
+  min-width: 0;
+  max-width: 100%;
   min-height: 0;
   position: relative;   /* 批②⑤：堆叠视角浮层（.mf-stack-view absolute inset:0）锚本页 */
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overflow-x: clip;
 }
 /* ── 标签栏 = 常驻展开的横向圆环（作者令 2026-11-02 07:22 §二；对齐修正批
    2026-11-02 09:00 重排几何）────────────────────────────────────────────

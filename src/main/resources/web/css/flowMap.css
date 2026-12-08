@@ -1216,9 +1216,9 @@
 .fm-md li { margin: var(--ds-space-half) 0; }
 .fm-md code {
   background: var(--color-frame-hover); padding: var(--ds-space-hair) var(--ds-space-1); border-radius: var(--ds-radius-badge);
-  font: 400 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all;
+  font: 400 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; word-break: break-all;
 }
-.fm-md pre { background: var(--color-frame-hover); padding: var(--ds-space-2) var(--ds-space-3); border-radius: var(--ds-radius-input); overflow-x: auto; margin: var(--ds-space-1h) 0; }
+.fm-md pre { background: var(--color-frame-hover); padding: var(--ds-space-2) var(--ds-space-3); border-radius: var(--ds-radius-input); max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; margin: var(--ds-space-1h) 0; }
 /* 代码块复制按钮的定位上下文（2026-09-11 滚动一体化批附带修复，验收口径 D）：
    renderMarkdown 注入的 .code-copy-btn 为 absolute 定位（top:4px/right:4px），而
    .fm-md 此前缺 `.code-block-wrap { position: relative }`（.bubble.ai 与
@@ -1226,20 +1226,21 @@
    右上角，恰好压住 .fm-detail-close：opacity:0 不挡命中测试，实测 elementFromPoint
    命中 .code-copy-btn ⇒ 关闭按钮不可点（改前读数见本批 evidence）。规则同族复用，
    零新视觉样式族。 */
-.fm-md .code-block-wrap { position: relative; margin: var(--ds-space-1h) 0; }
-.fm-md pre code { background: none; padding: 0; word-break: normal; }
+.fm-md .code-block-wrap { position: relative; max-width: 100%; min-width: 0; margin: var(--ds-space-1h) 0; }
+.fm-md pre code { background: none; padding: 0; white-space: pre; overflow-x: visible; overflow-wrap: normal; word-break: normal; }
 .fm-md blockquote { border-left: 3px solid var(--color-border); margin: var(--ds-space-1h) 0; padding-left: var(--ds-space-inline-x); color: var(--color-text-muted); }
 .fm-md h1, .fm-md h2, .fm-md h3, .fm-md h4, .fm-md h5, .fm-md h6 { margin: var(--ds-space-2) 0 var(--ds-space-1); font-weight: 600; }
 .fm-md h3, .fm-md h4 { font-size: var(--ds-fs-hint); }
 .fm-md h5, .fm-md h6 { font-size: var(--ds-fs-hint); }
-.fm-md table { display: block; overflow-x: auto; border-collapse: collapse; margin: var(--ds-space-1h) 0; font-size: var(--ds-fs-hint); }
+.fm-md table { border-collapse: collapse; margin: var(--ds-space-1h) 0; font-size: var(--ds-fs-hint); }
+.fm-md .md-table-wrap > table { margin: 0; }
 .fm-md th, .fm-md td {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip); border: 1px solid var(--color-border); padding: var(--ds-space-1) var(--ds-space-2); }
 .fm-md th {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip); background: var(--color-frame-hover); }
-.fm-md a { color: rgb(var(--sapphire)); }
+.fm-md a { color: rgb(var(--sapphire)); overflow-wrap: anywhere; }
 .fm-md hr { border: none; border-top: 1px solid var(--color-border); margin: var(--ds-space-2) 0; }
 .fm-md strong { font-weight: 600; }
 .fm-md .md-empty { font-style: italic; color: var(--color-text-muted); opacity: 0.7; }
