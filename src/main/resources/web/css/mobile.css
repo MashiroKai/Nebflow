@@ -79,7 +79,7 @@
     max-width: 100%;
     overflow-x: auto;
   }
-  #main img {
+  :where(#main) img {
     max-width: 100%;
     height: auto;
   }
