@@ -1595,7 +1595,7 @@ export default {
   'migration.barEphemeral': 'Tier B · With history toggle',
   'migration.barExpired': 'Tier C · Excluded',
   'migration.allSessions': 'Include all past background sessions',
-  'migration.allSessionsHint': 'When off, packs Tier A user data (pinned chats + last 30 days). Turn on to also pack Tier B cold archives, expired sessions, and delegate attachments',
+  'migration.allSessionsHint': 'When off, packs Tier A user data (including social-db; the server keeps no chat history, so history is lost on disk loss unless backed up or packed). Turn on to also pack Tier B cold archives, delegate attachments, and social-media attachment mirrors',
   'migration.exportBtn': 'Export Data Pack',
   'migration.importBtn': 'Import Data Pack',
   'migration.previewBtn': 'Preview Contents',

@@ -113,6 +113,13 @@ object HostMigrationPack:
       "VACUUM INTO 事务级在线一致性导出",
       "排除 -wal/-shm 临时页；含全部记忆索引与元数据"
     ),
+    DataRootInventoryEntry(
+      "social-db",
+      InventoryTier.A,
+      "SQLite（sqlite-jdbc WAL）",
+      "VACUUM INTO 事务级在线一致性导出",
+      "排除 -wal/-shm 临时页；含全部好友/群/设备会话历史与投递水位（本地唯一真源）"
+    ),
     DataRootInventoryEntry("profile-db", InventoryTier.A, "Markdown / YAML", "直接拷贝", "含用户/维度画像文档"),
     DataRootInventoryEntry("plugins", InventoryTier.A, "插件目录（JSON/JS/Python）", "直接拷贝", "含已安装插件"),
     DataRootInventoryEntry("weekly-report", InventoryTier.A, "Markdown / JSON", "直接拷贝", "含周报配置与记录"),
@@ -180,6 +187,13 @@ object HostMigrationPack:
       "二进制/附件",
       "开启「包含全部历史后台会话」时直接拷贝",
       "委托链历史附件（体量较大），默认不进包，打开开关后随包迁移"
+    ),
+    DataRootInventoryEntry(
+      "social-media",
+      InventoryTier.B,
+      "二进制/社交附件",
+      "开启「包含全部历史后台会话」时直接拷贝",
+      "好友/群/设备会话入站附件本地镜像（体量较大），默认不进包，打开开关后随包迁移；未迁移时历史消息保留占位提示"
     ),
 
     // ── 不会带入（派生索引、锁、临时与缓存、日志、设备身份、账号容器、运行期队列） ──
@@ -279,6 +293,13 @@ object HostMigrationPack:
       "SQLite 备份",
       "不进包（本机备份）",
       "理由：memory-db 的本机历史备份；后果：最新记忆库已随 memory-db/ 迁移，旧会话里引用的历史备份路径将打不开"
+    ),
+    DataRootInventoryEntry(
+      "social-backups",
+      InventoryTier.C,
+      "SQLite 备份",
+      "不进包（本机备份）",
+      "理由：social-db 的本机定时 VACUUM INTO 备份；后果：最新社交历史库已随 social-db/ 迁移"
     ),
     DataRootInventoryEntry(
       "plugin-sources",
@@ -671,6 +692,7 @@ object HostMigrationPack:
     collectTree(dataRoot / "chains", "chains", "chains", out)
     collectDbDir(dataRoot, opts.dryRun, out)
     collectSqliteDir(dataRoot / "memory-db", "memory-db", "memory-db", opts.dryRun, out)
+    collectSqliteDir(dataRoot / "social-db", "social-db", "social-db", opts.dryRun, out)
     collectTree(dataRoot / "profile-db", "profile-db", "profile-db", out)
     collectTree(dataRoot / "plugins", "plugins", "plugins", out)
     collectTree(dataRoot / "weekly-report", "config", "weekly-report", out)
@@ -694,6 +716,7 @@ object HostMigrationPack:
       "Soul.md",
       "User.md",
       "friend-remarks.json",
+      "profile-descriptions.json",
       "actor-watches.json"
     ).foreach { f =>
       addIfFile(dataRoot / f, "config", f, out)
@@ -704,6 +727,7 @@ object HostMigrationPack:
       collectTree(dataRoot / "history", "history", "history", out)
       collectTree(dataRoot / "delegates-archive", "delegates-archive", "delegates-archive", out)
       collectTree(dataRoot / "delegate-attachments", "delegate-attachments", "delegate-attachments", out)
+      collectTree(dataRoot / "social-media", "social-media", "social-media", out)
 
     (out.result(), sessionStats)
 

@@ -2288,6 +2288,18 @@ object GatewayMain extends IOApp:
                                               // （登录后由面板 REST / friend_event 兜底）。
                                               if neblinkClient.isDefined then
                                                 dispatcher.unsafeRunAndForget(friendService.refreshAll())
+                                              // Scheduled VACUUM INTO backup of social.db (alongside memory-backups)
+                                              dispatcher.unsafeRunAndForget(
+                                                (IO.sleep(10.minutes) *>
+                                                  (if os.isFile(friendService.historyStore.currentDbPath) then
+                                                     friendService.backupHistoryStore().void *>
+                                                       friendService.evictHistoryToBudget().void
+                                                   else IO.unit)
+                                                    .handleErrorWith(e =>
+                                                      IO(logger.warn(s"social_db_maintenance_failed: ${e.getMessage}"))
+                                                    ) *>
+                                                  IO.sleep(6.hours)).foreverM.start.void
+                                              )
                                               // enrollment 只发「确保在跑」信号（单飞 + 幂等）；
                                               // 登记必须落在 IO 链上（setRelayTunnelStarter 返回 IO，
                                               // 写成裸语句会静默不执行）。

@@ -596,18 +596,34 @@ class FriendApiRoutesSpec extends CatsEffectSuite:
     }
   }
 
-  test("GET /conversations/:id/messages passes after/limit and returns message array") {
+  test("GET /conversations/:id/messages reads from local store after delivery and DELETE /history clears locally") {
     withMockServer { (_, client, fs) =>
-      client.login("d1", "dev", "macos", Nil) *> runWith(Some(fs))(
-        authed(Request[IO](Method.GET, Uri.unsafeFromString("/conversations/c1/messages?after=0&limit=50")))
-      ).flatMap { resp =>
-        assertEquals(resp.status, Status.Ok)
-        resp.as[Json].map { body =>
-          val msgs = body.asArray.getOrElse(Vector.empty)
-          assertEquals(msgs.size, 1)
-          assertEquals(msgs.head.hcursor.downField("body").as[String].toOption, Some("hi"))
-        }
-      }
+      for
+        _ <- client.login("d1", "dev", "macos", Nil)
+        _ <- fs.historyStore.upsertMessages(
+          "c1",
+          "friend",
+          "u-1",
+          "User 1",
+          List(nebflow.neblink.core.MessageSummary(1L, "u-1", "text", "hi", 1700000000L))
+        )
+        resp <- runWith(Some(fs))(
+          authed(Request[IO](Method.GET, Uri.unsafeFromString("/conversations/c1/messages?after=0&limit=50")))
+        )
+        _ = assertEquals(resp.status, Status.Ok)
+        body <- resp.as[Json]
+        msgs = body.asArray.getOrElse(Vector.empty)
+        _ = assertEquals(msgs.size, 1)
+        _ = assertEquals(msgs.head.hcursor.downField("body").as[String].toOption, Some("hi"))
+        delResp <- runWith(Some(fs))(
+          authed(Request[IO](Method.DELETE, Uri.unsafeFromString("/conversations/c1/history")))
+        )
+        _ = assertEquals(delResp.status, Status.Ok)
+        afterDel <- runWith(Some(fs))(
+          authed(Request[IO](Method.GET, Uri.unsafeFromString("/conversations/c1/messages?after=0&limit=50")))
+        )
+        afterBody <- afterDel.as[Json]
+      yield assertEquals(afterBody.asArray.getOrElse(Vector.empty).size, 0)
     }
   }
 

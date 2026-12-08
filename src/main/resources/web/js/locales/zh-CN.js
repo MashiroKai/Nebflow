@@ -1547,7 +1547,7 @@ export default {
   'migration.barEphemeral': '可选数据',
   'migration.barExpired': '不会带入',
   'migration.allSessions': '包含全部历史后台会话',
-  'migration.allSessionsHint': '关闭：仅必带数据；开启：含历史归档与委托附件',
+  'migration.allSessionsHint': '关闭：仅必带数据（含好友/群/设备会话库 social-db；服务端不留存历史，本机丢失且未打包将无法找回）；开启：额外含历史归档、委托附件与社交附件镜像（social-media）',
   'migration.exportBtn': '打包导出',
   'migration.importBtn': '导入数据包',
   'migration.previewBtn': '预览打包清单',
