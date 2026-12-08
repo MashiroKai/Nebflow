@@ -46,6 +46,14 @@ const glassCss = read('src/main/resources/web/css/glass.css');
 for (const cls of ['.ui-fab', '.ui-btn-glass', '.ui-close-btn', '.ui-pill-group', '.stand-fab-group.is-pill']) {
   assert(glassCss.includes(cls), `css/glass.css 缺少毛玻璃登记 ${cls}`);
 }
+assert(
+  /body:not\(\.mobile-layer\)\s*:is\([\s\S]*?\.ui-panel[\s\S]*?#settings-modal[\s\S]*?\.flow-agent-modal[\s\S]*?\)\s*\{[^}]*background:\s*var\(--ds-surface\)[^}]*backdrop-filter:\s*none/s.test(glassCss),
+  'css/glass.css 必须包含电脑端 (body:not(.mobile-layer)) 面板主体实底不透明规则 (var(--ds-surface) + backdrop-filter: none)',
+);
+assert(
+  /#modal-box,[\s\S]*?\.wsp-panel\s*\{[^}]*background:\s*var\(--ds-surface\)[^}]*backdrop-filter:\s*none/s.test(glassCss),
+  'css/glass.css 共享弹窗 (#modal-box ... .wsp-panel) 必须使用实底 var(--ds-surface) 且禁用 backdrop-filter',
+);
 assert(/\.ui-close-btn\s*\{[^}]*order:\s*-1/s.test(uiKitCss), 'css/ui-kit.css .ui-close-btn 必须设置 order: -1 以固定在窗口左上角');
 const mobileLayerCss = read('src/main/resources/web/css/mobileLayer.css');
 assert(/body\.mobile-layer\s+\.ui-close-btn\s*\{\s*display:\s*none;\s*\}/.test(mobileLayerCss), 'css/mobileLayer.css 必须隐藏桌面端 .ui-close-btn（手机端保持既有返回键规范）');
