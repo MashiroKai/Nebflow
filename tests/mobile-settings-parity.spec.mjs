@@ -124,28 +124,33 @@ const TogglesOn = () => {
   };
 };
 
-test('① 手机档 390：消息可见性两枚开关存在且可点（内联，不再下钻）', async ({ page }) => {
+test('① 手机档 390：消息展示默认收起、带下钻 chevron，点击后进入子页且两枚开关可点', async ({ page }) => {
   await bootApp(page, PHONE);
   await openSettings(page, true);
+  const stBefore = await page.evaluate(TogglesOn);
+  expect(stBefore.exists, '两枚开关必须在 DOM 里').toBe(true);
+  expect(stBefore.visible, '手机设置首页中「消息展示」折叠体默认不得直接铺开').toBe(false);
+  const chev = await page.evaluate(() => {
+    const c = document.querySelector('#message-display-entry .set-nav-chev');
+    return c ? getComputedStyle(c).display : 'absent';
+  });
+  expect(chev !== 'none' && chev !== 'absent', '手机层入口行必须显示下钻 chevron').toBe(true);
+  await page.click('#message-display-entry');
+  await page.waitForSelector('.mobile-page[data-page="settings-message-display"].live');
   const st = await page.evaluate(TogglesOn);
-  expect(st.exists, '两枚开关必须在手机设置面 DOM 里').toBe(true);
-  expect(st.visible, '手机档两枚开关必须可见（内联铺开，不接受「藏在子页里」）').toBe(true);
+  expect(st.visible, '点击「消息展示」进入子页后两枚开关必须可见').toBe(true);
   // 可点：点一下必须翻转 + 落 storage（同一套 '1'/'0' 语义）。
   await page.click('#toggle-main-blue-messages');
   const after = await page.evaluate(TogglesOn);
   expect(after.on[0], '点击后必须真的翻转').toBe(!st.on[0]);
   expect(after.stored[0], '显式点击必须写 storage（开 = 1 / 关 = 0）').toBe(st.on[0] ? '0' : '1');
-  // 入口行在手机层不再是下钻行：chevron 退役（子页整条退役，见 settingsSub.js 注记）。
-  const chev = await page.evaluate(() => {
-    const c = document.querySelector('#message-display-entry .set-nav-chev');
-    return c ? getComputedStyle(c).display : 'absent';
-  });
-  expect(chev === 'none' || chev === 'absent', '手机层入口行不得再挂下钻 chevron').toBe(true);
 });
 
 test('② 手机档缺省 = 关（与桌面同一套「只认 1 为开」语义）', async ({ page }) => {
   await bootApp(page, PHONE);
   await openSettings(page, true);
+  await page.click('#message-display-entry');
+  await page.waitForSelector('.mobile-page[data-page="settings-message-display"].live');
   const st = await page.evaluate(TogglesOn);
   expect(st.on, '缺省（storage 无值）两枚开关必须都是关').toEqual([false, false]);
   expect(st.stored, '未点击过 ⇒ storage 不得被写').toEqual([null, null]);
@@ -154,6 +159,8 @@ test('② 手机档缺省 = 关（与桌面同一套「只认 1 为开」语义�
 test('③ 显式开启后刷新仍开', async ({ page }) => {
   await bootApp(page, PHONE);
   await openSettings(page, true);
+  await page.click('#message-display-entry');
+  await page.waitForSelector('.mobile-page[data-page="settings-message-display"].live');
   await page.click('#toggle-main-blue-messages');
   await page.click('#toggle-main-non-report');
   const on = await page.evaluate(TogglesOn);
@@ -164,6 +171,8 @@ test('③ 显式开启后刷新仍开', async ({ page }) => {
     return s.activeSessionId === sid && s.ws && s.ws.readyState === 1;
   }, SID, { timeout: 20000 });
   await openSettings(page, true);
+  await page.click('#message-display-entry');
+  await page.waitForSelector('.mobile-page[data-page="settings-message-display"].live');
   const again = await page.evaluate(TogglesOn);
   expect(again.on, '刷新后必须仍为开（storage 持久）').toEqual([true, true]);
   expect(again.stored).toEqual(['1', '1']);
