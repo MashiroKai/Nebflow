@@ -789,8 +789,16 @@ object RecallEngine:
           java.lang.Long.valueOf(lastTs)
         )
       )
+      val existingMaxTs =
+        queryOne(conn, "SELECT COALESCE(MAX(ts), -1) m FROM messages WHERE session_id=?", Seq(s.id))(_.getLong("m"))
+          .getOrElse(-1L)
+      val existingAttMaxTs =
+        queryOne(conn, "SELECT COALESCE(MAX(ts), -1) m FROM attachments WHERE session_id=?", Seq(s.id))(_.getLong("m"))
+          .getOrElse(-1L)
+      val deltaRows = if existingMaxTs < 0L then rows else rows.filter(_.ts >= existingMaxTs)
+      val deltaAtts = if existingAttMaxTs < 0L then atts else atts.filter(_.ts >= existingAttMaxTs)
       var nNew = 0
-      rows.foreach { case MessageRow(role, ts, text) =>
+      deltaRows.foreach { case MessageRow(role, ts, text) =>
         val idxText = cjkBigramText(text)
         val hash = sha116(text)
         val ins = execUpdate(
@@ -813,7 +821,7 @@ object RecallEngine:
               )
             }
       }
-      atts.foreach { case AttachmentRow(ts, akind, apath, asource, aname) =>
+      deltaAtts.foreach { case AttachmentRow(ts, akind, apath, asource, aname) =>
         val mid = queryOne(
           conn,
           "SELECT id FROM messages WHERE session_id=? AND ts=? AND role='user' ORDER BY id LIMIT 1",
@@ -825,9 +833,10 @@ object RecallEngine:
           Seq(s.id, mid.map(java.lang.Long.valueOf).orNull, java.lang.Long.valueOf(ts), akind, apath, asource, aname)
         )
       }
-      val cnt =
-        queryOne(conn, "SELECT COUNT(*) c FROM messages WHERE session_id=?", Seq(s.id))(_.getLong("c")).getOrElse(0L)
-      execUpdate(conn, "UPDATE sessions SET msg_count=? WHERE session_id=?", Seq(java.lang.Long.valueOf(cnt), s.id))
+      if nNew > 0 || existingMaxTs < 0L then
+        val cnt =
+          queryOne(conn, "SELECT COUNT(*) c FROM messages WHERE session_id=?", Seq(s.id))(_.getLong("c")).getOrElse(0L)
+        execUpdate(conn, "UPDATE sessions SET msg_count=? WHERE session_id=?", Seq(java.lang.Long.valueOf(cnt), s.id))
       (nNew, atts.length)
 
   def upsertSession(dataRoot: os.Path, sid: String): Unit =

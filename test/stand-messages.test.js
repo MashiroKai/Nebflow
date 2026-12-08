@@ -33,7 +33,15 @@ test('queries retained windows without changing the fixture', () => {
     assert.notEqual(run('--since', 'invalid').status, 0);
     assert.notEqual(run('--limit', '0').status, 0);
     fs.writeFileSync(path.join(dir, 'other.ui.json'), '{');
-    assert.notEqual(run('--json').status, 0);
+    const corrupt = run('--json');
+    assert.equal(corrupt.status, 0, corrupt.stderr);
+    assert.equal(JSON.parse(corrupt.stdout).length, 2);
+    assert.match(corrupt.stderr, /warning: skipped 1 unreadable window\(s\): other\.ui\.json/);
+    fs.writeFileSync(path.join(dir, 'other.ui.json'), '{"not":"array"}');
+    const nonArray = run('--json');
+    assert.equal(nonArray.status, 0, nonArray.stderr);
+    assert.equal(JSON.parse(nonArray.stdout).length, 2);
+    assert.match(nonArray.stderr, /warning: skipped 1 unreadable window\(s\): other\.ui\.json/);
     fs.writeFileSync(path.join(dir, 'other.ui.json'), before['other.ui.json']);
     assert.deepEqual(Object.fromEntries(fs.readdirSync(dir).map(n => [n, fs.readFileSync(path.join(dir, n), 'utf8')])), before);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }

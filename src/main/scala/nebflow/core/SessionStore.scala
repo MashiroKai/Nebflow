@@ -2181,7 +2181,7 @@ class SessionStore(
   private def writeUiMessagesToDisk(id: String, msgs: List[UiMessage]): IO[Unit] =
     // db 接线第一阶（C8）：单点写穿影子（saveUiMessages 直写路与 scheduleFlush
     // debounce 路都过这里）。消费裁剪前入队的增量帧 ⇒ 真正 append-only；db 故障 WARN 不拦主写。
-    AtomicJson.write(uiFile(id), msgs.asJson.noSpaces) *> removeUiIdxQuietly(id) *> shadowUiAppend(id)
+    AtomicJson.writeDurable(uiFile(id), msgs.asJson.noSpaces) *> removeUiIdxQuietly(id) *> shadowUiAppend(id)
 
   /**
    * Eager cache update + immediate disk write. Used by paths that need the
