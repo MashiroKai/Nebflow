@@ -213,63 +213,60 @@
    (main.js:423); F-1 (2026-09-10) additionally made class and disabled
    attributes always clear together (main.js:332-340) — the .frozen bar's own
    exits are 「跳过本次」 and the schedule window ending. */
-/* ── Center-of-chat recovery / unfreeze pill (2026-12-08) ─────────────────
-   Input bar stays clean & restrained in both frozen and error states (state is
-   communicated solely by the micOrb color + status capsule below it). Actions
-   sit centered in the chat viewport as a light frosted-glass pill. */
-.chat-recovery-overlay {
+/* ── In-input-bar single recovery / unfreeze button (2026-12-08) ────────────
+   LLM error -> single "重试" button; schedule freeze -> single "解除" button.
+   Centered inside #input-wrap (the main input row of #input-bar) so it never
+   overlaps the left voice orb, right attach/send buttons, or bottom chips.
+   When the user focuses #input or has draft text (.is-typing), it docks to
+   the right edge of #input-wrap so typing and cursor remain unobstructed. */
+.input-recovery-slot {
   position: absolute;
   left: 50%;
-  top: 46%;
+  top: 50%;
   transform: translate(-50%, -50%);
-  z-index: 28;
+  z-index: 4;
   pointer-events: none;
-  display: flex;
-  justify-content: center;
-  max-width: calc(100% - 32px);
-}
-.chat-recovery-overlay[hidden] {
-  display: none;
-}
-.chat-recovery-pill {
-  pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 5px;
-  border-radius: var(--ds-radius-pill, 999px);
+  justify-content: center;
 }
-.chat-recovery-btn {
-  min-height: 32px;
-  padding: 0 14px;
+.input-recovery-slot[hidden] {
+  display: none;
+}
+.input-recovery-slot.is-typing {
+  left: auto;
+  right: 4px;
+  transform: translateY(-50%);
+}
+#input-wrap.has-recovery-typing #input {
+  padding-right: 84px;
+}
+#input-bar #input-wrap.has-recovery-centered #input::placeholder {
+  color: transparent;
+  opacity: 0;
+}
+.input-recovery-btn {
+  pointer-events: auto;
+  min-height: 30px;
+  padding: 0 12px;
   font-size: 13px;
   font-weight: 500;
   border-radius: var(--ds-radius-pill, 999px);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
 }
-body.mobile-layer .chat-recovery-btn {
-  min-height: 36px;
-  padding: 0 16px;
+body.mobile-layer .input-recovery-btn {
+  min-height: 32px;
+  padding: 0 13px;
 }
-.chat-recovery-btn svg {
+.input-recovery-btn svg {
   width: 14px;
   height: 14px;
   flex-shrink: 0;
 }
-.chat-recovery-abandon {
-  background: transparent;
-  border: none;
-  color: var(--color-text-muted);
-}
-@media (hover: hover) {
-  .chat-recovery-abandon:hover:not(:disabled) {
-    background: var(--ds-control-bg-hover, rgba(128, 128, 128, 0.14));
-    color: var(--color-text);
-  }
-}
-.chat-recovery-abandon:active:not(:disabled) {
-  background: var(--ds-control-bg-hover, rgba(128, 128, 128, 0.2));
-}
-.chat-recovery-retry:disabled {
+.input-recovery-retry:disabled {
   cursor: not-allowed;
   opacity: 0.48;
 }

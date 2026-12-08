@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 const web = join(rootDir, 'src', 'main', 'resources', 'web');
-const evidenceDir = join(rootDir, '..', '..', 'tmp', 'simplify-error-and-freeze-ui-20261208', 'evidence');
+const evidenceDir = join(rootDir, '..', '..', 'tmp', 'recovery-btn-inside-input-bar-20261208', 'evidence');
 
 const mime = {
   '.html': 'text/html; charset=utf-8',
@@ -259,6 +259,72 @@ async function assertInputBarClean(page) {
   expect(info.modelDisabled).toBe(false);
 }
 
+async function assertRecoveryButtonInsideInputBar(page, expectedMode, expectedText) {
+  const geom = await page.evaluate(() => {
+    const legacy = document.getElementById('chat-recovery-overlay');
+    const bar = document.getElementById('input-bar');
+    const wrap = document.getElementById('input-wrap');
+    const slot = document.getElementById('input-recovery-slot');
+    const btn = slot ? slot.querySelector('.input-recovery-btn') : null;
+    const allBtns = slot ? Array.from(slot.querySelectorAll('button')) : [];
+    const orb = document.getElementById('mic-orb-wrap');
+    const attach = document.getElementById('attach-btn');
+    const send = document.getElementById('send-btn');
+    const stop = document.getElementById('stop-btn');
+    const chips = bar ? bar.querySelector('.composer-chips') : null;
+
+    const r = (el) => {
+      if (!el) return null;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return null;
+      const b = el.getBoundingClientRect();
+      return b.width > 0 && b.height > 0 ? { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height } : null;
+    };
+    const overlaps = (a, b) => !!(a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
+
+    const br = r(bar);
+    const wr = r(wrap);
+    const btnR = r(btn);
+    const orbR = r(orb);
+    const attachR = r(attach);
+    const sendR = r(send);
+    const stopR = r(stop);
+    const chipsR = r(chips);
+
+    return {
+      hasLegacyOverlay: !!legacy,
+      slotInInputBar: !!(bar && slot && bar.contains(slot)),
+      slotMode: slot ? slot.dataset.mode : null,
+      btnCount: allBtns.length,
+      btnText: btn ? btn.textContent.trim() : '',
+      barRect: br,
+      wrapRect: wr,
+      btnRect: btnR,
+      insideBar: !!(br && btnR && btnR.left >= br.left && btnR.right <= br.right && btnR.top >= br.top && btnR.bottom <= br.bottom),
+      wrapCenterDeltaX: (wr && btnR) ? Math.abs((wr.left + wr.width / 2) - (btnR.left + btnR.width / 2)) : 999,
+      overlapOrb: overlaps(btnR, orbR),
+      overlapAttach: overlaps(btnR, attachR),
+      overlapSend: overlaps(btnR, sendR),
+      overlapStop: overlaps(btnR, stopR),
+      overlapChips: overlaps(btnR, chipsR),
+    };
+  });
+
+  expect(geom.hasLegacyOverlay).toBe(false);
+  expect(geom.slotInInputBar).toBe(true);
+  expect(geom.slotMode).toBe(expectedMode);
+  expect(geom.btnCount).toBe(1);
+  expect(geom.btnText).toBe(expectedText);
+  expect(geom.insideBar).toBe(true);
+  expect(geom.wrapCenterDeltaX).toBeLessThan(4);
+  expect(geom.overlapOrb).toBe(false);
+  expect(geom.overlapAttach).toBe(false);
+  expect(geom.overlapSend).toBe(false);
+  expect(geom.overlapStop).toBe(false);
+  expect(geom.overlapChips).toBe(false);
+  return geom;
+}
+
 test.describe('Simplified error & freeze UI', () => {
   test.beforeAll(() => {
     mkdirSync(evidenceDir, { recursive: true });
@@ -280,33 +346,30 @@ test.describe('Simplified error & freeze UI', () => {
     await expect(page.locator('#composer-status-chip')).toHaveClass(/s-frozenerr/);
     await expect(page.locator('#composer-status-text')).toHaveText('错误');
 
-    const overlay = page.locator('#chat-recovery-overlay');
-    await expect(overlay).toBeVisible();
-    await expect(overlay).toHaveAttribute('data-mode', 'error');
-    await expect(overlay.locator('.chat-recovery-retry')).toHaveText('重试');
-    await expect(overlay.locator('.chat-recovery-abandon')).toHaveText('解除');
-
-    // Verify centered horizontally in #main
-    const geom = await page.evaluate(() => {
-      const m = document.getElementById('main').getBoundingClientRect();
-      const o = document.getElementById('chat-recovery-overlay').getBoundingClientRect();
-      return {
-        mainCenterX: m.left + m.width / 2,
-        overlayCenterX: o.left + o.width / 2,
-      };
-    });
-    expect(Math.abs(geom.mainCenterX - geom.overlayCenterX)).toBeLessThan(4);
+    const slot = page.locator('#input-recovery-slot');
+    await expect(slot).toBeVisible();
+    const geom = await assertRecoveryButtonInsideInputBar(page, 'error', '重试');
+    console.log('01-desktop-error-light geom:', JSON.stringify(geom));
 
     await page.screenshot({ path: join(evidenceDir, '01-desktop-error-light.png') });
 
+    // Verify input remains editable and button docks right while typing
+    const input = page.locator('#input');
+    await input.click({ position: { x: 16, y: 16 } });
+    await input.fill('测试输入不遮挡');
+    await expect(slot).toHaveClass(/is-typing/);
+    await input.fill('');
+    await input.evaluate(el => el.blur());
+    await expect(slot).not.toHaveClass(/is-typing/);
+
     // Click Retry -> verify WS user message frame sent
-    await overlay.locator('.chat-recovery-retry').click();
+    await slot.locator('.input-recovery-retry').click();
     await page.waitForTimeout(100);
     const sent = sentFrames.filter(f => f.content && f.clientMessageId);
     expect(sent.length).toBeGreaterThan(0);
     expect(sent[sent.length - 1].sessionId).toBe('bot-sess-alpha');
 
-    // Switch to Bot Beta -> verify zero leakage (overlay hidden, orb idle, status 空闲)
+    // Switch to Bot Beta -> verify zero leakage (slot hidden, orb idle, status 空闲)
     const betaRow = page.locator('#fm-conversations .bot-conv-row[data-session-id="bot-sess-beta"]').first();
     if (!(await betaRow.isVisible())) {
       await page.locator('#messages-btn').first().click();
@@ -314,7 +377,7 @@ test.describe('Simplified error & freeze UI', () => {
     await betaRow.waitFor({ state: 'visible', timeout: 10000 });
     await betaRow.click();
     await page.waitForTimeout(300);
-    await expect(overlay).toBeHidden();
+    await expect(slot).toBeHidden();
     await expect(page.locator('#mic-orb-wrap')).toHaveClass(/s-idle/);
     await expect(page.locator('#composer-status-text')).toHaveText('空闲');
   });
@@ -335,19 +398,19 @@ test.describe('Simplified error & freeze UI', () => {
     await expect(page.locator('#composer-status-chip')).toHaveClass(/s-frozen/);
     await expect(page.locator('#composer-status-text')).toHaveText('冻结中');
 
-    const overlay = page.locator('#chat-recovery-overlay');
-    await expect(overlay).toBeVisible();
-    await expect(overlay).toHaveAttribute('data-mode', 'frozen');
-    await expect(overlay.locator('.chat-recovery-unfreeze')).toHaveText('解除');
+    const slot = page.locator('#input-recovery-slot');
+    await expect(slot).toBeVisible();
+    const geom = await assertRecoveryButtonInsideInputBar(page, 'frozen', '解除');
+    console.log('02-desktop-frozen-dark geom:', JSON.stringify(geom));
 
     await page.screenshot({ path: join(evidenceDir, '02-desktop-frozen-dark.png') });
 
     // Click Unfreeze -> verify skipFreeze sent and UI returns to idle
-    await overlay.locator('.chat-recovery-unfreeze').click();
+    await slot.locator('.input-recovery-unfreeze').click();
     await page.waitForTimeout(300);
     const skips = sentFrames.filter(f => f.type === 'skipFreeze');
     expect(skips.length).toBeGreaterThan(0);
-    await expect(overlay).toBeHidden();
+    await expect(slot).toBeHidden();
     await expect(page.locator('#mic-orb-wrap')).toHaveClass(/s-idle/);
     await expect(page.locator('#composer-status-text')).toHaveText('空闲');
   });
@@ -366,9 +429,9 @@ test.describe('Simplified error & freeze UI', () => {
     await assertInputBarClean(page);
     await expect(page.locator('#mic-orb-wrap')).toHaveClass(/s-frozenerr/);
     await expect(page.locator('#composer-status-text')).toHaveText('错误');
-    await expect(page.locator('#chat-recovery-overlay')).toBeVisible();
-    await expect(page.locator('#chat-recovery-overlay .chat-recovery-retry')).toHaveText('重试');
-    await expect(page.locator('#chat-recovery-overlay .chat-recovery-abandon')).toHaveText('解除');
+    await expect(page.locator('#input-recovery-slot')).toBeVisible();
+    const geom = await assertRecoveryButtonInsideInputBar(page, 'error', '重试');
+    console.log('03-mobile-error-light geom:', JSON.stringify(geom));
 
     await page.screenshot({ path: join(evidenceDir, '03-mobile-error-light.png') });
   });
@@ -387,8 +450,9 @@ test.describe('Simplified error & freeze UI', () => {
     await assertInputBarClean(page);
     await expect(page.locator('#mic-orb-wrap')).toHaveClass(/s-frozen/);
     await expect(page.locator('#composer-status-text')).toHaveText('冻结中');
-    await expect(page.locator('#chat-recovery-overlay')).toBeVisible();
-    await expect(page.locator('#chat-recovery-overlay .chat-recovery-unfreeze')).toHaveText('解除');
+    await expect(page.locator('#input-recovery-slot')).toBeVisible();
+    const geom = await assertRecoveryButtonInsideInputBar(page, 'frozen', '解除');
+    console.log('04-mobile-frozen-dark geom:', JSON.stringify(geom));
 
     await page.screenshot({ path: join(evidenceDir, '04-mobile-frozen-dark.png') });
   });
