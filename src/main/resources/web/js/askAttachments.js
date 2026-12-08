@@ -437,14 +437,22 @@ export function mountAnswerAttachments(box, opts) {
   const filePick = document.createElement('input');
   filePick.type = 'file';
   filePick.multiple = true;
-  filePick.style.display = 'none';
+  filePick.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
   filePick.setAttribute('aria-hidden', 'true');
+  filePick.tabIndex = -1;
   filePick.addEventListener('change', () => {
-    enqueueFiles(ctx, Array.from(filePick.files || []));
-    filePick.value = '';
+    const files = Array.from(filePick.files || []);
+    try {
+      if (files.length > 0) enqueueFiles(ctx, files);
+    } finally {
+      filePick.value = '';
+    }
   });
   emptyBtn.addEventListener('click', () => {
-    if (!ctx.locked) filePick.click();
+    if (!ctx.locked) {
+      filePick.value = '';
+      filePick.click();
+    }
   });
 
   zone.append(head, chips, emptyBtn, filePick);

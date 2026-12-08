@@ -206,8 +206,8 @@ function createMediaTray(tt, getDraftKey) {
   };
   const strip = h('div', { class: 'ask-media-strip', 'data-ask-media-strip': true });
   strip.style.display = 'none';
-  const fileInput = h('input', { type: 'file', accept: 'image/*', multiple: true, 'aria-hidden': 'true' });
-  fileInput.style.display = 'none';
+  const fileInput = h('input', { type: 'file', accept: 'image/*', multiple: true, 'aria-hidden': 'true', tabindex: '-1' });
+  fileInput.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
   // 附件钮 = 主会话 `#attach-btn` 同一组件类 `.icon-btn`（几何/图标档/hover/焦点单源在
   // design-system 与 input.css 的 `.icon-btn` 族）；`.ask-attach` 只是身份钩子。
   const attachBtn = h('button', {
@@ -246,9 +246,20 @@ function createMediaTray(tt, getDraftKey) {
     strip.style.display = list.length ? '' : 'none';
   };
 
+  const isAskImageFile = (f) => {
+    if (!f) return false;
+    if (/^image\//.test(f.type || '')) return true;
+    return /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif|avif)$/i.test(f.name || '');
+  };
+
   const add = (files, k) => {
-    const imgs = Array.from(files || []).filter((f) => /^image\//.test(f.type || ''));
-    if (!imgs.length) return;
+    const raw = Array.from(files || []);
+    if (!raw.length) return;
+    const imgs = raw.filter(isAskImageFile);
+    if (!imgs.length) {
+      window.__showToast?.(tt('仅支持图片文件', 'Only image files are supported'), 'error');
+      return;
+    }
     const dk = keyOf(k);
     const list = itemsOf(dk);
     for (const file of imgs) {
@@ -277,8 +288,12 @@ function createMediaTray(tt, getDraftKey) {
   };
 
   fileInput.addEventListener('change', () => {
-    add(fileInput.files);
-    fileInput.value = '';
+    const files = Array.from(fileInput.files || []);
+    try {
+      if (files.length > 0) add(files);
+    } finally {
+      fileInput.value = '';
+    }
   });
 
   return {

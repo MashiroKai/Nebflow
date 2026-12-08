@@ -206,26 +206,48 @@ export async function uploadAttachmentBinary({ sessionId, blob, name, mimeType, 
   // Large file (> 2 MiB): init -> parallel binary chunks -> complete
   const chunkSize = UPLOAD_CHUNK_SIZE;
   const totalChunks = Math.ceil(total / chunkSize);
-  const initResp = await fetch('/api/uploads/init', {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    signal,
-    body: JSON.stringify({
+  const fetchJsonWithRetry = (url, bodyObj, fallbackLabel) => withRetry(async () => {
+    let resp;
+    try {
+      resp = await fetch(url, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+        body: JSON.stringify(bodyObj),
+      });
+    } catch (netErr) {
+      if (netErr && netErr.name === 'AbortError') throw netErr;
+      const err = new Error((netErr && netErr.message) || 'Network error during upload');
+      err.status = 0;
+      err.retryable = true;
+      throw err;
+    }
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok || !json.ok) {
+      const err = new Error(json.error || `${fallbackLabel} (HTTP ${resp.status})`);
+      err.status = resp.status;
+      err.code = json.code;
+      err.retryable = isRetryableStatus(resp.status);
+      throw err;
+    }
+    return json;
+  }, signal);
+
+  const initJson = await fetchJsonWithRetry(
+    '/api/uploads/init',
+    {
       sessionId,
       name: name || 'file',
       mimeType: mime,
       size: total,
       chunkSize,
       totalChunks,
-    }),
-  });
-  const initJson = await initResp.json().catch(() => ({}));
-  if (!initResp.ok || !initJson.ok || !initJson.uploadId) {
-    const err = new Error(initJson.error || `Upload init failed (HTTP ${initResp.status})`);
-    err.status = initResp.status;
-    err.code = initJson.code;
-    throw err;
+    },
+    'Upload init failed',
+  );
+  if (!initJson.uploadId) {
+    throw new Error('Upload init failed (missing uploadId)');
   }
 
   const uploadId = initJson.uploadId;
@@ -268,19 +290,13 @@ export async function uploadAttachmentBinary({ sessionId, blob, name, mimeType, 
 
   await Promise.all(chunkTasks);
 
-  const completeResp = await fetch(`/api/uploads/${encodeURIComponent(uploadId)}/complete`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    signal,
-    body: '{}',
-  });
-  const completeJson = await completeResp.json().catch(() => ({}));
-  if (!completeResp.ok || !completeJson.ok || !completeJson.path) {
-    const err = new Error(completeJson.error || `Upload complete failed (HTTP ${completeResp.status})`);
-    err.status = completeResp.status;
-    err.code = completeJson.code;
-    throw err;
+  const completeJson = await fetchJsonWithRetry(
+    `/api/uploads/${encodeURIComponent(uploadId)}/complete`,
+    {},
+    'Upload complete failed',
+  );
+  if (!completeJson.path) {
+    throw new Error('Upload complete failed (missing path)');
   }
 
   emitProgress(total);

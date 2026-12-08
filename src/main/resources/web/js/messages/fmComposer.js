@@ -273,10 +273,18 @@ export function buildFmComposer(opts) {
   // 也不做灰置假入口。
   if (attachBtn && attachInput) {
     attachInput.addEventListener('change', () => {
-      if (attachInput.files && attachInput.files.length > 0) opts.onFiles(attachInput.files);
-      attachInput.value = '';
+      const files = Array.from(attachInput.files || []);
+      try {
+        if (files.length > 0) opts.onFiles(files);
+      } finally {
+        attachInput.value = '';
+      }
     });
-    attachBtn.addEventListener('click', () => attachInput.click());
+    attachBtn.addEventListener('click', () => {
+      if (attachBtn.disabled || input.disabled) return;
+      attachInput.value = '';
+      attachInput.click();
+    });
   }
 
   // ── 发送 + 键盘契约（④；三面同款）────────────────────────────────────────
