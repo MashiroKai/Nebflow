@@ -3099,6 +3099,15 @@ class WebSocketRoutes(
                                     // 曾以直通覆盖的「刷新后 busy 标志丢失」窗口（#43-domain）
                                     // 随之回到功能前口径：pending 卡保持 pending、须点卡作答。
                                     // ref/附件携带帧本就只走本通道，形态逐字节不变。
+                                    val isUserOrigin = !json.hcursor.downField("injected").as[Boolean].getOrElse(false)
+                                    val titleSourceText =
+                                      if resolvedContent.trim.nonEmpty then resolvedContent
+                                      else
+                                        attachments.headOption
+                                          .flatMap(_.hcursor.downField("name").as[String].toOption)
+                                          .map(_.trim)
+                                          .filter(_.nonEmpty)
+                                          .getOrElse("")
                                     ensureAgent(msgSessionId)(ref =>
                                       ref ! AgentCommand
                                         .UserInput(
@@ -3109,7 +3118,21 @@ class WebSocketRoutes(
                                           chatWidth,
                                           deviceZone = nebflow.core.scheduler.TodoDue.deviceZoneFromFrame(json)
                                         )
-                                    )
+                                    ) *>
+                                      (if isUserOrigin && msgSessionId.nonEmpty && titleSourceText.nonEmpty then
+                                         nebflow.llm.decision.SessionAutoTitleLeg
+                                           .autoTitleFromUserText(
+                                             sharedResources.sessionStore,
+                                             sharedResources.providerRegistry,
+                                             wsHub.broadcast,
+                                             msgSessionId,
+                                             titleSourceText
+                                           )
+                                           .void
+                                           .handleErrorWith(_ => IO.unit)
+                                           .start
+                                           .void
+                                       else IO.unit)
                                   }
                               }
                             }

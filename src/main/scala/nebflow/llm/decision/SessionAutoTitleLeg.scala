@@ -95,30 +95,59 @@ object SessionAutoTitleLeg:
     rawUserText: String,
     timeout: FiniteDuration
   ): IO[Option[String]] =
+    autoTitleWithGenerator(sessionStore, registry, wsSend, sessionId, rawUserText, timeout)(generateTitle)
+
+  private[decision] def autoTitleWithGenerator(
+    sessionStore: SessionStore,
+    registry: ProviderRegistry,
+    wsSend: Json => IO[Unit],
+    sessionId: String,
+    rawUserText: String,
+    timeout: FiniteDuration
+  )(
+    generator: (ProviderRegistry, String, FiniteDuration) => IO[String]
+  ): IO[Option[String]] =
     val cleanText = stripSystemReminders(rawUserText)
     if cleanText.isEmpty then IO.pure(None)
     else
       IO(inFlightSessions.add(sessionId)).flatMap {
         case false => IO.pure(None)
         case true =>
+          val fallback = fallbackTitle(cleanText)
           val run = sessionStore.getSessionMeta(sessionId).flatMap {
             case Some(meta) if meta.sessionKind.contains("temp") && DefaultTempNames.contains(meta.name.trim) =>
-              generateTitle(registry, cleanText, timeout).flatMap { title =>
-                // Re-check meta after async LLM call so a manual rename or concurrent update is never overwritten.
-                sessionStore.getSessionMeta(sessionId).flatMap {
-                  case Some(latest)
-                      if latest.sessionKind.contains("temp") && DefaultTempNames.contains(latest.name.trim) =>
-                    sessionStore.renameSession(sessionId, title) *>
-                      wsSend(
-                        Json.obj(
-                          "type" -> "sessionRenamed".asJson,
-                          "sessionId" -> sessionId.asJson,
-                          "name" -> title.asJson
-                        )
-                      ).handleErrorWith(_ => IO.unit) *>
-                      IO.pure(Some(title))
-                  case _ => IO.pure(None)
-                }
+              val immediateStep =
+                if fallback.nonEmpty && fallback != meta.name.trim then
+                  sessionStore.renameSession(sessionId, fallback) *>
+                    wsSend(
+                      Json.obj(
+                        "type" -> "sessionRenamed".asJson,
+                        "sessionId" -> sessionId.asJson,
+                        "name" -> fallback.asJson
+                      )
+                    ).handleErrorWith(_ => IO.unit)
+                else IO.unit
+
+              immediateStep *> generator(registry, cleanText, timeout).flatMap { title =>
+                if title == fallback && fallback != meta.name.trim then
+                  IO.pure(Some(fallback))
+                else
+                  // Re-check meta after async LLM call so a manual rename or concurrent update is never overwritten.
+                  sessionStore.getSessionMeta(sessionId).flatMap {
+                    case Some(latest)
+                        if latest.sessionKind.contains("temp") &&
+                          (DefaultTempNames.contains(latest.name.trim) || latest.name.trim == fallback) =>
+                      sessionStore.renameSession(sessionId, title) *>
+                        wsSend(
+                          Json.obj(
+                            "type" -> "sessionRenamed".asJson,
+                            "sessionId" -> sessionId.asJson,
+                            "name" -> title.asJson
+                          )
+                        ).handleErrorWith(_ => IO.unit) *>
+                        IO.pure(Some(title))
+                    case _ => IO.pure(None)
+                  }
               }
             case _ => IO.pure(None)
           }

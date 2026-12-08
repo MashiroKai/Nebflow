@@ -2,6 +2,7 @@
 // All send logic, keyboard/input events, slash commands, attachments, drag/drop, voice.
 
 import state, { uiBridge } from './state.js';
+import { EVENTS, emit } from './events.js';
 import { key } from './branding.js';
 import { deviceScopedKey } from './deviceScope.js';
 import { activeView, setActiveView, chatViews, findViewBySessionId } from './chatView.js';
@@ -154,6 +155,18 @@ function wireAttBytes(a) {
  *     nonEmpty` 早覆盖）⇒ 附件帧对未升级服务端同样可达（落 UiMessage.User + 块注入）。
  * 返回首帧 sendWs 结果（false = 帧进 ws.js pendingSends 内存轨，离线补发腿据此留队）。
  */
+function notifySessionUserMessageSent(sessionId, text, hasAttachments) {
+  if (!sessionId) return;
+  const trimmed = typeof text === 'string' ? text.trim() : '';
+  if (!trimmed && !hasAttachments) return;
+  emit(window, EVENTS.USER_MESSAGE_SENT, {
+    sessionId,
+    text: trimmed,
+    hasAttachments: Boolean(hasAttachments),
+    timestamp: Date.now(),
+  });
+}
+
 export function dispatchUserMessageFrames({ sessionId, content, clientMessageId, taskRefs, refs, wireAtts, chatWidth }) {
   const baseBytes = (content ? content.length : 0) + (sessionId ? sessionId.length : 0)
     + (clientMessageId ? clientMessageId.length : 0) + JSON.stringify(refs || []).length
@@ -170,7 +183,9 @@ export function dispatchUserMessageFrames({ sessionId, content, clientMessageId,
     chatWidth: chatWidth || 0
   });
   if (totalBytes <= WS_SPLIT_MAX_BYTES || (wireAtts || []).length === 0) {
-    return sendWs(buildFrame(wireAtts || [], clientMessageId, true));
+    const sent = sendWs(buildFrame(wireAtts || [], clientMessageId, true));
+    if (sent) notifySessionUserMessageSent(sessionId, content, (wireAtts || []).length > 0);
+    return sent;
   }
   console.info('[send] frame over split threshold — text first, attachments chunked:', {
     sessionId, estimatedBytes: totalBytes, attachments: wireAtts.length
@@ -208,6 +223,7 @@ export function dispatchUserMessageFrames({ sessionId, content, clientMessageId,
     chunkBytes += ab;
   }
   flush();
+  if (first) notifySessionUserMessageSent(sessionId, content, (wireAtts || []).length > 0);
   return first;
 }
 
@@ -1225,7 +1241,9 @@ function sendImmediate(sessionId, item) {
     // resend-dedup 批：immediateInput 帧带客户端唯一 id（gateway 本批不消费该腿的
     // id——ImmediateInput 命令无此字段；wire 先行，候二期命令形状收口）。
     // device-provenance 批：「立即发送」腿同律随帧声明。
-    sendWs({ type: 'immediateInput', content: item.text, device: deviceStamp(), clientMessageId: itemMsgId, sessionId });
+    if (sendWs({ type: 'immediateInput', content: item.text, device: deviceStamp(), clientMessageId: itemMsgId, sessionId })) {
+      notifySessionUserMessageSent(sessionId, item.text, false);
+    }
   }
   // Render in chat
   // resend-dedup 批：renderUserBubble 落 data-msg-id = 幂等键（与普通发送同键）。
@@ -1483,7 +1501,9 @@ function dispatchQueuedItemNow(sessionId, item, opts = {}) {
     // 附件，sendImmediate 同律——引擎侧落 UserInput，由 turn 末处理）。
     // drain 腿（wire 缺省）一律默认用户帧（旧行为逐字）。
     if (opts.wire === 'immediate' && taskRefs.length === 0 && refs.length === 0 && fileAtts.length === 0) {
-      sendWs({ type: 'immediateInput', content: item.text, device: deviceStamp(), clientMessageId, sessionId });
+      if (sendWs({ type: 'immediateInput', content: item.text, device: deviceStamp(), clientMessageId, sessionId })) {
+        notifySessionUserMessageSent(sessionId, item.text, false);
+      }
     } else {
       dispatchUserMessageFrames({
         sessionId,

@@ -736,8 +736,26 @@ async function refreshSessionPreviews() {
       if (!resp.ok) return;
       const data = await resp.json();
       if (Array.isArray(data.sessions)) {
-        state.sessions = data.sessions;
-        writeBotSessionsSnapshot(data.sessions);
+        const prevById = new Map(
+          (Array.isArray(state.sessions) ? state.sessions : [])
+            .filter((s) => s && s.id)
+            .map((s) => [s.id, s])
+        );
+        state.sessions = data.sessions.map((s) => {
+          if (!s || !s.id) return s;
+          const prev = prevById.get(s.id);
+          if (!prev) return s;
+          if (!(s.lastMessageAt || s.lastPreview) && (prev.lastMessageAt || prev.lastPreview)) {
+            return {
+              ...s,
+              lastMessageAt: prev.lastMessageAt || 0,
+              lastPreview: prev.lastPreview || '',
+              updatedAt: Math.max(s.updatedAt || 0, prev.updatedAt || 0),
+            };
+          }
+          return s;
+        });
+        writeBotSessionsSnapshot(state.sessions);
         if (!initialListSyncPending) renderListIfChanged();
       }
     } catch (_) {
@@ -6932,6 +6950,35 @@ export function initMessages() {
     renderList();
   });
   window.addEventListener('bot-temp-session-created', () => renderList());
+  window.addEventListener(EVENTS.USER_MESSAGE_SENT, (ev) => {
+    const detail = ev && ev.detail;
+    if (!detail || !detail.sessionId) return;
+    const sid = detail.sessionId;
+    const ts = detail.timestamp || Date.now();
+    const rawText = typeof detail.text === 'string' ? detail.text.replace(/\s+/g, ' ').trim() : '';
+    const snippet = rawText
+      ? (rawText.length > 80 ? rawText.slice(0, 80) + '…' : rawText)
+      : (detail.hasAttachments ? '[附件]' : '');
+    let found = false;
+    if (Array.isArray(state.sessions)) {
+      state.sessions = state.sessions.map((s) => {
+        if (!s || s.id !== sid) return s;
+        found = true;
+        return {
+          ...s,
+          lastMessageAt: Math.max(s.lastMessageAt || 0, ts),
+          updatedAt: Math.max(s.updatedAt || 0, ts),
+          lastPreview: snippet || s.lastPreview || '',
+        };
+      });
+    }
+    if (found) {
+      writeBotSessionsSnapshot(state.sessions);
+      renderList();
+    } else {
+      void refreshSessionPreviews();
+    }
+  });
   window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => renderList());
   window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => renderList());
   window.addEventListener(EVENTS.SESSION_BUSY, () => renderList());

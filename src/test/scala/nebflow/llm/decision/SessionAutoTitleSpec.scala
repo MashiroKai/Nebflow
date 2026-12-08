@@ -1,6 +1,6 @@
 package nebflow.llm.decision
 
-import cats.effect.{IO, Ref}
+import cats.effect.{Deferred, IO, Ref}
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import munit.FunSuite
@@ -9,6 +9,7 @@ import nebflow.llm.kernel.KernelCallSites
 import nebflow.shared.{ContentBlock, Message, MessageRole}
 
 import java.nio.file.Files
+import scala.concurrent.duration.*
 
 class SessionAutoTitleSpec extends FunSuite:
 
@@ -124,4 +125,78 @@ class SessionAutoTitleSpec extends FunSuite:
 
   test("KernelCallSites.all includes SessionAutoTitle") {
     assert(KernelCallSites.all.exists(_.id == KernelCallSites.SessionAutoTitle.id))
+  }
+
+  test("autoTitleWithGenerator immediately persists fallback title while async LLM call runs in parallel") {
+    withSessionStore { store =>
+      for
+        meta <- store.createSession("新对话", sessionKind = Some("temp"))
+        sentRef <- Ref.of[IO, List[Json]](Nil)
+        gate <- Deferred[IO, Unit]
+        started <- Deferred[IO, Unit]
+        fiber <- SessionAutoTitleLeg
+          .autoTitleWithGenerator(
+            store,
+            null,
+            json => sentRef.update(_ :+ json),
+            meta.id,
+            "帮我设计一组7*7像素的bot头像 用于替换我们目前的bot预设头像",
+            4.seconds
+          ) { (_, _, _) =>
+            started.complete(()) *> gate.get.as("7x7像素Bot头像设计")
+          }
+          .start
+        _ <- started.get
+        // Before LLM finishes (user may have exited/switched), fallback title is already persisted & emitted
+        midMeta <- store.getSessionMeta(meta.id)
+        midFrames <- sentRef.get
+        _ <- gate.complete(())
+        outcome <- fiber.joinWithNever
+        finalMeta <- store.getSessionMeta(meta.id)
+        finalFrames <- sentRef.get
+      yield
+        assertEquals(midMeta.map(_.name), Some("帮我设计一组7*7像素的bot头…"))
+        assertEquals(midFrames.size, 1)
+        assertEquals(
+          midFrames.head.hcursor.downField("name").as[String].toOption,
+          Some("帮我设计一组7*7像素的bot头…")
+        )
+        assertEquals(outcome, Some("7x7像素Bot头像设计"))
+        assertEquals(finalMeta.map(_.name), Some("7x7像素Bot头像设计"))
+        assertEquals(finalFrames.size, 2)
+        assertEquals(
+          finalFrames.last.hcursor.downField("name").as[String].toOption,
+          Some("7x7像素Bot头像设计")
+        )
+    }
+  }
+
+  test("autoTitleWithGenerator preserves manual rename made while async LLM call is in flight") {
+    withSessionStore { store =>
+      for
+        meta <- store.createSession("新对话", sessionKind = Some("temp"))
+        sentRef <- Ref.of[IO, List[Json]](Nil)
+        gate <- Deferred[IO, Unit]
+        started <- Deferred[IO, Unit]
+        fiber <- SessionAutoTitleLeg
+          .autoTitleWithGenerator(
+            store,
+            null,
+            json => sentRef.update(_ :+ json),
+            meta.id,
+            "帮我查一下明天的天气预报",
+            4.seconds
+          ) { (_, _, _) =>
+            started.complete(()) *> gate.get.as("明日天气查询")
+          }
+          .start
+        _ <- started.get
+        _ <- store.renameSession(meta.id, "用户手动标题")
+        _ <- gate.complete(())
+        outcome <- fiber.joinWithNever
+        finalMeta <- store.getSessionMeta(meta.id)
+      yield
+        assertEquals(outcome, None)
+        assertEquals(finalMeta.map(_.name), Some("用户手动标题"))
+    }
   }
