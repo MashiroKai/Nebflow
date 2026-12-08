@@ -109,7 +109,7 @@ try {
   await page.screenshot({ path: process.env.MIGRATION_DESKTOP_SHOT || `${SHOT_DIR}/after-desktop-light.png`, fullPage: true });
 
   const fullPanelText = await page.locator('#migration-disclosure-body').innerText();
-  assert.ok(fullPanelText.includes('导出迁移包') && fullPanelText.includes('导入迁移包') && fullPanelText.includes('预览导出清单'));
+  assert.ok(fullPanelText.includes('打包导出') && fullPanelText.includes('导入数据包') && fullPanelText.includes('预览打包清单'));
   assert.ok(!/[甲乙丙]/.test(fullPanelText), 'visible migration panel has no tier labels');
 
   await page.click('#btn-migration-preview');

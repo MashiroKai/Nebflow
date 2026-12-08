@@ -5,8 +5,10 @@ import cats.syntax.all.*
 import fs2.io.file.{Files as Fs2Files, Path as Fs2Path}
 import io.circe.Json
 import io.circe.syntax.*
+import nebflow.actor.AgentStatus
 import nebflow.core.migration.{HostMigrationApply, HostMigrationPack}
 import nebflow.core.root.AccountRoot
+import nebflow.core.tools.ShellSession
 import nebflow.shared.{NebflowLogger, PathUtil}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -43,12 +45,78 @@ private[gateway] object MigrationRoutes:
     createdAtMs: Long
   )
 
+  final case class ActiveWorkItem(
+    id: String,
+    kind: String,
+    status: String,
+    label: String
+  )
+
   private val pendingReclaimTokens = new ConcurrentHashMap[String, ReclaimConfirmToken]()
 
-  def routes(ctx: RestApiCtx, dataRootProvider: () => os.Path = () => PathUtil.dataRoot): HttpRoutes[IO] =
+  def defaultActiveWorkCheck(ctx: RestApiCtx): IO[List[ActiveWorkItem]] =
+    val regCheck =
+      if ctx.sharedResources == null then IO.pure(Nil)
+      else
+        ctx.sharedResources.agentRegistry.get.map { reg =>
+          reg.values.toList
+            .filter(r => r.status == AgentStatus.Processing || r.status == AgentStatus.WaitingForUser)
+            .map(r => ActiveWorkItem(r.sessionId, r.kind.toString, r.status.toString, s"${r.kind} (${r.sessionId.take(12)})"))
+        }
+    val turnCheck = TurnEndpoint.inFlightSessionIds.map { ids =>
+      ids.toList.map(sid => ActiveWorkItem(sid, "Turn", "Processing", s"进行中轮次 (${sid.take(12)})"))
+    }
+    val bgJobCheck = ShellSession.activeBackgroundJobsSummary.map { jobs =>
+      jobs.map { case (sid, jid, cmd) =>
+        val shortCmd = if cmd.length > 36 then cmd.take(36) + "…" else cmd
+        ActiveWorkItem(s"$sid:$jid", "BackgroundJob", "Running", s"后台任务 ($shortCmd)")
+      }
+    }
+    for
+      r <- regCheck
+      t <- turnCheck
+      b <- bgJobCheck
+    yield (r ++ t ++ b).distinctBy(_.id)
+
+  private def activeWorkItemJson(item: ActiveWorkItem): Json =
+    Json.obj(
+      "id" -> item.id.asJson,
+      "kind" -> item.kind.asJson,
+      "status" -> item.status.asJson,
+      "label" -> item.label.asJson
+    )
+
+  private def expandUserPath(raw: String): os.Path =
+    val trimmed = raw.trim
+    val expanded =
+      if trimmed == "~" then os.home.toString
+      else if trimmed.startsWith("~/") || trimmed.startsWith("~\\") then (os.home / os.RelPath(trimmed.drop(2).replace('\\', '/'))).toString
+      else trimmed
+    os.Path(expanded, os.home)
+
+  def routes(
+    ctx: RestApiCtx,
+    dataRootProvider: () => os.Path = () => PathUtil.dataRoot,
+    activeWorkCheck: Option[() => IO[List[ActiveWorkItem]]] = None
+  ): HttpRoutes[IO] =
     import ctx.*
+    val checkActiveWork: () => IO[List[ActiveWorkItem]] = activeWorkCheck.getOrElse(() => defaultActiveWorkCheck(ctx))
 
     HttpRoutes.of[IO] {
+      case req @ GET -> Root / "migration" / "preflight" =>
+        withAuth(req) {
+          checkActiveWork().flatMap { active =>
+            Ok(
+              Json.obj(
+                "ok" -> true.asJson,
+                "canExport" -> active.isEmpty.asJson,
+                "activeAgents" -> active.map(activeWorkItemJson).asJson,
+                "message" -> (if active.isEmpty then "所有运行中任务已停止，可以开始打包导出" else "需要停止所有运行中的 Agent 才可开始数据导出").asJson
+              )
+            )
+          }
+        }
+
       case req @ GET -> Root / "migration" / "status" =>
         withAuth(req) {
           IO.blocking {
@@ -121,91 +189,122 @@ private[gateway] object MigrationRoutes:
               val retentionDays = c.get[Int]("retentionDays").getOrElse(30).max(1)
               val passphrase = c.get[String]("passphrase").toOption.filter(_.nonEmpty)
               val requestedOut = c.get[String]("outputPath").toOption.map(_.trim).filter(_.nonEmpty)
+              val requestedDir = c.get[String]("outputDir").toOption.map(_.trim).filter(_.nonEmpty)
 
               if !dryRun && passphrase.isEmpty then
                 BadRequest(
                   Json.obj("ok" -> false.asJson, "error" -> "passphrase_required".asJson, "message" -> "请设置保护口令".asJson)
                 )
               else
-                IO.blocking {
-                  val dataRoot = dataRootProvider()
-                  val outPath = requestedOut
-                    .map(s => os.Path(s, os.home))
-                    .getOrElse(defaultExportPath())
-                  val passChars = passphrase.map(_.toCharArray)
-                  val provider = passChars.map(chars => () => Right(chars.clone()))
-                  try
-                    HostMigrationPack.run(
-                      dataRoot,
-                      HostMigrationPack.PackOptions(
-                        outputPath = outPath,
-                        dryRun = dryRun,
-                        allSessions = allSessions,
-                        retentionDays = retentionDays,
-                        passphraseProvider = provider
-                      )
-                    )
-                  finally
-                    passChars.foreach(Arrays.fill(_, '\u0000'))
-                }.flatMap {
-                  case Left(err) =>
-                    BadRequest(Json.obj("ok" -> false.asJson, "error" -> "pack_failed".asJson, "message" -> err.asJson))
-                  case Right(res) =>
-                    Ok(
+                val activeGateIO =
+                  if dryRun then IO.pure(Nil)
+                  else checkActiveWork()
+                activeGateIO.flatMap { active =>
+                  if !dryRun && active.nonEmpty then
+                    Conflict(
                       Json.obj(
-                        "ok" -> true.asJson,
-                        "dryRun" -> res.dryRun.asJson,
-                        "outputPath" -> res.outputPath.map(_.toString).asJson,
-                        "archiveBytes" -> res.archiveBytes.asJson,
-                        "sourceHostName" -> res.manifest.sourceHostName.asJson,
-                        "sourceAccountDir" -> res.manifest.sourceAccountDir.asJson,
-                        "categories" -> res.categories.map(categoryJson).asJson,
-                        "inventory" -> res.inventory.map(inventoryJson).asJson,
-                        "sessionStats" -> sessionStatsJson(res.manifest.sessionStats)
+                        "ok" -> false.asJson,
+                        "error" -> "ACTIVE_AGENTS_RUNNING".asJson,
+                        "message" -> "需要停止所有运行中的 Agent 才可开始数据导出".asJson,
+                        "activeAgents" -> active.map(activeWorkItemJson).asJson
                       )
                     )
+                  else
+                    IO.blocking {
+                      val dataRoot = dataRootProvider()
+                      val outPathEither: Either[String, os.Path] = requestedOut match
+                        case Some(p) => Right(expandUserPath(p))
+                        case None =>
+                          requestedDir match
+                            case Some(d) =>
+                              scala.util.Try(expandUserPath(d)).toEither.left.map(_.getMessage).flatMap { dirPath =>
+                                if !os.isDir(dirPath) then Left(s"目标路径不是有效目录: $dirPath")
+                                else Right(dirPath / defaultPackFileName())
+                              }
+                            case None => Right(defaultExportPath())
+
+                      outPathEither.flatMap { outPath =>
+                        val passChars = passphrase.map(_.toCharArray)
+                        val provider = passChars.map(chars => () => Right(chars.clone()))
+                        try
+                          HostMigrationPack.run(
+                            dataRoot,
+                            HostMigrationPack.PackOptions(
+                              outputPath = outPath,
+                              dryRun = dryRun,
+                              allSessions = allSessions,
+                              retentionDays = retentionDays,
+                              passphraseProvider = provider
+                            )
+                          )
+                        finally
+                          passChars.foreach(Arrays.fill(_, '\u0000'))
+                      }
+                    }.flatMap {
+                      case Left(err) =>
+                        BadRequest(Json.obj("ok" -> false.asJson, "error" -> "pack_failed".asJson, "message" -> err.asJson))
+                      case Right(res) =>
+                        Ok(
+                          Json.obj(
+                            "ok" -> true.asJson,
+                            "dryRun" -> res.dryRun.asJson,
+                            "outputPath" -> res.outputPath.map(_.toString).asJson,
+                            "archiveBytes" -> res.archiveBytes.asJson,
+                            "sourceAccountDir" -> res.manifest.sourceAccountDir.asJson,
+                            "categories" -> res.categories.map(categoryJson).asJson,
+                            "inventory" -> res.inventory.map(inventoryJson).asJson,
+                            "sessionStats" -> sessionStatsJson(res.manifest.sessionStats)
+                          )
+                        )
+                    }
                 }
           }
         }
 
       case req @ POST -> Root / "migration" / "verify" =>
         withAuth(req) {
-          req.decode[Multipart[IO]] { mp =>
-            val filePartOpt = mp.parts.collectFirst { case p if p.name.contains("file") || p.filename.nonEmpty => p }
-            val passPartOpt = mp.parts.collectFirst { case p if p.name.contains("passphrase") => p }
-            filePartOpt match
-              case None =>
-                BadRequest(
-                  Json.obj(
-                    "ok" -> false.asJson,
-                    "error" -> "MISSING_FILE".asJson,
-                    "message" -> "请先选择迁移包文件（.tar.gz）".asJson
-                  )
-                )
-              case Some(filePart) =>
-                val fileName = filePart.filename.map(_.trim).filter(_.nonEmpty).getOrElse("stand-migration.tar.gz")
-                val tmpFileIO = IO.blocking(os.Path(Files.createTempFile("stand-verify-upload-", ".tar.gz")))
-                tmpFileIO.flatMap { tmpPath =>
-                  (for
-                    _ <- filePart.body.through(Fs2Files[IO].writeAll(Fs2Path.fromNioPath(tmpPath.toNIO))).compile.drain
-                    passStrOpt <- passPartOpt.traverse(_.as[String])
-                    passChars = passStrOpt.map(_.trim).filter(_.nonEmpty).map(_.toCharArray)
-                    res <- IO.blocking {
-                      try HostMigrationApply.inspectAndVerify(dataRootProvider(), tmpPath, passChars)
-                      finally passChars.foreach(Arrays.fill(_, '\u0000'))
-                    }
-                    resp <- res match
+          val isJson = req.headers.get(CIString("Content-Type")).exists(_.head.value.toLowerCase.contains("application/json"))
+          if isJson then
+            req.as[Json].attempt.flatMap {
+              case Left(_) =>
+                BadRequest(Json.obj("ok" -> false.asJson, "error" -> "invalid_json".asJson, "message" -> "请求体必须是 JSON".asJson))
+              case Right(body) =>
+                val c = body.hcursor
+                val bundlePathOpt = c.get[String]("bundlePath").toOption.map(_.trim).filter(_.nonEmpty)
+                val passphraseOpt = c.get[String]("passphrase").toOption.map(_.trim).filter(_.nonEmpty)
+                bundlePathOpt match
+                  case None =>
+                    BadRequest(
+                      Json.obj(
+                        "ok" -> false.asJson,
+                        "error" -> "MISSING_FILE".asJson,
+                        "message" -> "请先选择数据包文件（.tar.gz）".asJson
+                      )
+                    )
+                  case Some(rawPath) =>
+                    IO.blocking {
+                      val dataRoot = dataRootProvider()
+                      val bundlePath = expandUserPath(rawPath)
+                      if !os.isFile(bundlePath) then
+                        Left(HostMigrationApply.VerifyFailure("MISSING_FILE", s"找不到数据包文件: $bundlePath"))
+                      else
+                        val passChars = passphraseOpt.map(_.toCharArray)
+                        val res =
+                          try HostMigrationApply.inspectAndVerify(dataRoot, bundlePath, passChars)
+                          finally passChars.foreach(Arrays.fill(_, '\u0000'))
+                        res.map(v => (v, HostMigrationApply.inspectLocalDataState(dataRoot), bundlePath))
+                    }.flatMap {
                       case Left(fail) =>
                         BadRequest(
                           Json.obj("ok" -> false.asJson, "error" -> fail.code.asJson, "message" -> fail.message.asJson)
                         )
-                      case Right(v) =>
-                        val quotedFile = if fileName.contains(" ") then s"\"$fileName\"" else fileName
+                      case Right((v, localState, bundlePath)) =>
                         Ok(
                           Json.obj(
                             "ok" -> true.asJson,
-                            "fileName" -> fileName.asJson,
-                            "sourceHostName" -> v.sourceHostName.asJson,
+                            "isStandFormat" -> true.asJson,
+                            "bundlePath" -> bundlePath.toString.asJson,
+                            "fileName" -> bundlePath.last.asJson,
                             "sourceAccountDir" -> v.sourceAccountDir.asJson,
                             "createdAt" -> v.createdAt.asJson,
                             "itemCount" -> v.itemCount.asJson,
@@ -214,14 +313,177 @@ private[gateway] object MigrationRoutes:
                             "conflicts" -> v.conflicts.asJson,
                             "identicalSkipped" -> v.identicalSkipped.asJson,
                             "sessionStats" -> sessionStatsJson(v.sessionStats),
-                            "cliCommand" -> s"stand apply $quotedFile --rebind-self".asJson
+                            "localDataEmpty" -> localState.isEmpty.asJson,
+                            "localDataSummary" -> localState.summary.asJson
                           )
                         )
-                  yield resp).guarantee(IO.blocking {
-                    try os.remove(tmpPath)
-                    catch case _: Throwable => ()
-                  })
-                }
+                    }
+            }
+          else
+            req.decode[Multipart[IO]] { mp =>
+              val filePartOpt = mp.parts.collectFirst { case p if p.name.contains("file") || p.filename.nonEmpty => p }
+              val passPartOpt = mp.parts.collectFirst { case p if p.name.contains("passphrase") => p }
+              filePartOpt match
+                case None =>
+                  BadRequest(
+                    Json.obj(
+                      "ok" -> false.asJson,
+                      "error" -> "MISSING_FILE".asJson,
+                      "message" -> "请先选择数据包文件（.tar.gz）".asJson
+                    )
+                  )
+                case Some(filePart) =>
+                  val fileName = filePart.filename.map(_.trim).filter(_.nonEmpty).getOrElse("stand-data-pack.tar.gz")
+                  val tmpFileIO = IO.blocking(os.Path(Files.createTempFile("stand-verify-upload-", ".tar.gz")))
+                  tmpFileIO.flatMap { tmpPath =>
+                    (for
+                      _ <- filePart.body.through(Fs2Files[IO].writeAll(Fs2Path.fromNioPath(tmpPath.toNIO))).compile.drain
+                      passStrOpt <- passPartOpt.traverse(_.as[String])
+                      passChars = passStrOpt.map(_.trim).filter(_.nonEmpty).map(_.toCharArray)
+                      res <- IO.blocking {
+                        val dr = dataRootProvider()
+                        val vr =
+                          try HostMigrationApply.inspectAndVerify(dr, tmpPath, passChars)
+                          finally passChars.foreach(Arrays.fill(_, '\u0000'))
+                        vr.map(v => (v, HostMigrationApply.inspectLocalDataState(dr)))
+                      }
+                      resp <- res match
+                        case Left(fail) =>
+                          BadRequest(
+                            Json.obj("ok" -> false.asJson, "error" -> fail.code.asJson, "message" -> fail.message.asJson)
+                          )
+                        case Right((v, localState)) =>
+                          val quotedFile = if fileName.contains(" ") then s"\"$fileName\"" else fileName
+                          Ok(
+                            Json.obj(
+                              "ok" -> true.asJson,
+                              "isStandFormat" -> true.asJson,
+                              "fileName" -> fileName.asJson,
+                              "sourceAccountDir" -> v.sourceAccountDir.asJson,
+                              "createdAt" -> v.createdAt.asJson,
+                              "itemCount" -> v.itemCount.asJson,
+                              "secretsCount" -> v.secretsCount.asJson,
+                              "willCreateCount" -> v.willCreateCount.asJson,
+                              "conflicts" -> v.conflicts.asJson,
+                              "identicalSkipped" -> v.identicalSkipped.asJson,
+                              "sessionStats" -> sessionStatsJson(v.sessionStats),
+                              "localDataEmpty" -> localState.isEmpty.asJson,
+                              "localDataSummary" -> localState.summary.asJson,
+                              "cliCommand" -> s"stand apply $quotedFile --rebind-self".asJson
+                            )
+                          )
+                    yield resp).guarantee(IO.blocking {
+                      try os.remove(tmpPath)
+                      catch case _: Throwable => ()
+                    })
+                  }
+            }
+        }
+
+      case req @ POST -> Root / "migration" / "import" =>
+        withAuth(req) {
+          req.as[Json].attempt.flatMap {
+            case Left(_) =>
+              BadRequest(Json.obj("ok" -> false.asJson, "error" -> "invalid_json".asJson, "message" -> "请求体必须是 JSON".asJson))
+            case Right(body) =>
+              val c = body.hcursor
+              val bundlePathOpt = c.get[String]("bundlePath").toOption.map(_.trim).filter(_.nonEmpty)
+              val passphraseOpt = c.get[String]("passphrase").toOption.map(_.trim).filter(_.nonEmpty)
+              val confirmBackupAndOverwrite = c.get[Boolean]("confirmBackupAndOverwrite").getOrElse(false)
+
+              bundlePathOpt match
+                case None =>
+                  BadRequest(
+                    Json.obj("ok" -> false.asJson, "error" -> "MISSING_FILE".asJson, "message" -> "请先选择数据包文件".asJson)
+                  )
+                case Some(rawPath) =>
+                  checkActiveWork().flatMap { active =>
+                    if active.nonEmpty then
+                      Conflict(
+                        Json.obj(
+                          "ok" -> false.asJson,
+                          "error" -> "ACTIVE_AGENTS_RUNNING".asJson,
+                          "message" -> "需要停止所有运行中的 Agent 才可开始数据导入".asJson,
+                          "activeAgents" -> active.map(activeWorkItemJson).asJson
+                        )
+                      )
+                    else
+                      IO.blocking {
+                        val dataRoot = dataRootProvider()
+                        val bundlePath = expandUserPath(rawPath)
+                        if !os.isFile(bundlePath) then
+                          Left(("MISSING_FILE", s"找不到数据包文件: $bundlePath", None))
+                        else
+                          val passChars = passphraseOpt.map(_.toCharArray)
+                          val verifyRes =
+                            try HostMigrationApply.inspectAndVerify(dataRoot, bundlePath, passChars)
+                            finally passChars.foreach(Arrays.fill(_, '\u0000'))
+                          verifyRes match
+                            case Left(fail) =>
+                              Left((fail.code, fail.message, None))
+                            case Right(_) =>
+                              val localState = HostMigrationApply.inspectLocalDataState(dataRoot)
+                              if !localState.isEmpty && !confirmBackupAndOverwrite then
+                                Left(("LOCAL_DATA_EXISTS", "检测到本机已存在数据，继续导入将先完整备份当前本地数据，再执行导入", Some(localState.summary)))
+                              else
+                                val backupRes: Either[String, Option[os.Path]] =
+                                  if !localState.isEmpty then HostMigrationApply.backupLocalData(dataRoot).map(Some(_))
+                                  else Right(None)
+                                backupRes match
+                                  case Left(err) =>
+                                    Left(("BACKUP_FAILED", err, None))
+                                  case Right(backupDirOpt) =>
+                                    val applyPass = passphraseOpt.map(p => (_: Int) => Right(p.toCharArray))
+                                    val selfId = readSelfDeviceId(ctx, dataRoot)
+                                    HostMigrationApply.run(
+                                      dataRoot,
+                                      HostMigrationApply.ApplyOptions(
+                                        bundlePath = bundlePath,
+                                        dryRun = false,
+                                        conflictMode = HostMigrationApply.ConflictMode.Overwrite,
+                                        rebindSelf = selfId.isDefined,
+                                        targetDeviceId = selfId,
+                                        rebuildRecallIndex = true,
+                                        passphraseProvider = applyPass,
+                                        maxPassphraseAttempts = 1,
+                                        skipPidCheck = true
+                                      )
+                                    ) match
+                                      case Left(err) =>
+                                        Left(("APPLY_FAILED", err, None))
+                                      case Right(applyRes) =>
+                                        Right((applyRes, backupDirOpt.orElse(applyRes.backupDir)))
+                      }.flatMap {
+                        case Left(("LOCAL_DATA_EXISTS", msg, summaryOpt)) =>
+                          Conflict(
+                            Json.obj(
+                              "ok" -> false.asJson,
+                              "error" -> "LOCAL_DATA_EXISTS".asJson,
+                              "requiresConfirmation" -> true.asJson,
+                              "localDataSummary" -> summaryOpt.getOrElse(Nil).asJson,
+                              "message" -> msg.asJson
+                            )
+                          )
+                        case Left((code, msg, _)) =>
+                          BadRequest(Json.obj("ok" -> false.asJson, "error" -> code.asJson, "message" -> msg.asJson))
+                        case Right((applyRes, backupDirOpt)) =>
+                          Ok(
+                            Json.obj(
+                              "ok" -> true.asJson,
+                              "backupCreated" -> backupDirOpt.isDefined.asJson,
+                              "backupPath" -> backupDirOpt.map(_.toString).asJson,
+                              "createdCount" -> applyRes.createdCount.asJson,
+                              "overwrittenCount" -> applyRes.overwrittenCount.asJson,
+                              "skippedIdempotentCount" -> applyRes.skippedIdempotentCount.asJson,
+                              "secretsRestoredCount" -> applyRes.secretsRestoredCount.asJson,
+                              "message" -> (
+                                if backupDirOpt.isDefined then "已备份本机数据并完成数据包导入"
+                                else "已完成数据包导入"
+                              ).asJson
+                            )
+                          )
+                      }
+                  }
           }
         }
 
@@ -508,15 +770,14 @@ private[gateway] object MigrationRoutes:
               )
             }
 
+  private def defaultPackFileName(): String =
+    val ts = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault()).format(Instant.now())
+    s"stand-data-pack-$ts.tar.gz"
+
   private def defaultExportPath(): os.Path =
-    val rawHost =
-      try java.net.InetAddress.getLocalHost.getHostName
-      catch case _: Throwable => "stand"
-    val safeHost = rawHost.replaceAll("[^A-Za-z0-9._-]", "-")
-    val ts = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm").withZone(ZoneId.systemDefault()).format(Instant.now())
     val desktop = os.home / "Desktop"
     val dir = if os.isDir(desktop) then desktop else os.home
-    dir / s"stand-migration-$safeHost-$ts.tar.gz"
+    dir / defaultPackFileName()
 
   private def sessionStatsJson(s: nebflow.core.migration.MigrationManifest.SessionStats): Json =
     Json.obj(

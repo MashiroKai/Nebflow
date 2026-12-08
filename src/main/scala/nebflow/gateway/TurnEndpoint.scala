@@ -41,6 +41,9 @@ object TurnEndpoint:
   private[gateway] def releaseGate(sessionId: String): IO[Unit] =
     inFlightTurns.update(_ - sessionId) // idempotent
 
+  private[gateway] def inFlightSessionIds: IO[Set[String]] =
+    inFlightTurns.get
+
   /** Gate a turn body; Conflict when the session already has one in flight. */
   def gated(sessionId: String)(body: IO[Response[IO]]): IO[Response[IO]] =
     acquireGate(sessionId).flatMap {

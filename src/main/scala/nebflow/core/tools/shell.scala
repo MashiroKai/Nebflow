@@ -222,7 +222,7 @@ final case class RunningDuplicate(
 final class ShellSession private (
   val sessionId: String,
   currentDir: Ref[IO, String],
-  backgroundJobs: Ref[IO, Map[String, BackgroundJob]],
+  private[tools] val backgroundJobs: Ref[IO, Map[String, BackgroundJob]],
   /**
    * 机制 E：本 session 当前存活的 OS 进程（前台 + 后台 runProcess 启动时
    * 注册、bracket release 注销）。AgentControl restart/Stop 时 killSessionProcesses
@@ -1867,6 +1867,17 @@ object ShellSession:
 
   private val sessions: Ref[IO, Map[String, ShellSession]] =
     Ref.unsafe[IO, Map[String, ShellSession]](Map.empty)
+
+  def activeBackgroundJobsSummary: IO[List[(String, String, String)]] =
+    sessions.get.flatMap { m =>
+      m.toList.flatTraverse { case (sid, sess) =>
+        sess.backgroundJobs.get.flatMap { jobs =>
+          jobs.toList.traverseFilter { case (jid, job) =>
+            job.isComplete.map(done => if done then None else Some((sid, jid, job.description.getOrElse(job.command))))
+          }
+        }
+      }
+    }
   // Guards concurrent get-or-create to prevent duplicate ShellSession + cleanupFiber leaks
   private val createMutex: IO[Mutex[IO]] = Mutex[IO].memoize.flatten
 

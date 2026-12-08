@@ -192,6 +192,9 @@ export function openPicker(opts = {}) {
     // 设备选择行开关（picker-device-switch 批）：默认常驻；绑定本机语义的消费方
     // （sidebar set-project-root）显式 deviceSwitch:false（其回写面无设备定语）。
     deviceSwitch: opts.deviceSwitch !== false,
+    mode: opts.mode === 'file' ? 'file' : 'dir',
+    fileExts: Array.isArray(opts.fileExts) ? opts.fileExts.map((s) => String(s).toLowerCase()) : null,
+    selectedFile: null,
     current: opts.startPath || '~',
     home: '',
     seq: 0, // monotonic request token (staleness guard)
@@ -226,7 +229,7 @@ export function openPicker(opts = {}) {
   // 弹层层族批（ui-unification-20261103-overlays）：`ds-overlay` = 遮罩形单点
   // （design-system.css 层类族），`wsp-overlay` 保留为 DOM 寻址钩子
   // （workspacePicker.js / projectTab.js 的 querySelector('.wsp-overlay')）。
-  overlay.className = 'wsp-overlay ds-overlay';
+  overlay.className = 'wsp-overlay ds-overlay ds-overlay--top';
   overlay.innerHTML =
     '<div class="wsp-panel ds-layer" role="dialog" aria-modal="true">' +
       '<div class="wsp-title-slot"></div>' +
@@ -254,7 +257,7 @@ export function openPicker(opts = {}) {
         '<span class="wsp-foot-btns">' +
           '<button type="button" class="wsp-cancel">' + escapeHtml(t('workspacePicker.cancel')) + '</button>' +
           (opts.showClear ? '<button type="button" class="wsp-clear">' + statusIcon('trash-2', 12, 'st-err') + escapeHtml(t('workspacePicker.clear')) + '</button>' : '') +
-          '<button type="button" class="wsp-pick">' + escapeHtml(t('workspacePicker.selectHere')) + '</button>' +
+          '<button type="button" class="wsp-pick"' + (ctx.mode === 'file' ? ' disabled' : '') + '>' + escapeHtml(opts.pickLabel || (ctx.mode === 'file' ? (t('workspacePicker.selectFile') || '选择此文件') : t('workspacePicker.selectHere'))) + '</button>' +
         '</span>' +
       '</div>' +
     '</div>';
@@ -443,12 +446,14 @@ export function openPicker(opts = {}) {
       '</div>';
     gotoEl = /** @type {HTMLInputElement} */ (chromeEl.querySelector('.wsp-goto-input'));
     searchEl = /** @type {HTMLInputElement} */ (chromeEl.querySelector('.wsp-search-input'));
-    const mkdir = document.createElement('button');
-    mkdir.type = 'button';
-    mkdir.className = 'wsp-mkdir';
-    mkdir.textContent = '+ ' + t('workspacePicker.newFolder');
-    mkdir.onclick = () => startMkdir();
-    footSlot.appendChild(mkdir);
+    if (ctx.mode !== 'file') {
+      const mkdir = document.createElement('button');
+      mkdir.type = 'button';
+      mkdir.className = 'wsp-mkdir';
+      mkdir.textContent = '+ ' + t('workspacePicker.newFolder');
+      mkdir.onclick = () => startMkdir();
+      footSlot.appendChild(mkdir);
+    }
     bindLocalChromeInputs();
   }
 
@@ -467,9 +472,16 @@ export function openPicker(opts = {}) {
   };
   document.addEventListener('keydown', onKey);
 
+  const pickBtn = /** @type {HTMLButtonElement} */ (overlay.querySelector('.wsp-pick'));
   overlay.addEventListener('click', (e) => { if (e.target === overlay) finish({ type: 'cancel' }); }); // overlay click = cancel
   /** @type {HTMLElement} */ (overlay.querySelector('.wsp-cancel')).onclick = () => finish({ type: 'cancel' });
-  /** @type {HTMLElement} */ (overlay.querySelector('.wsp-pick')).onclick = () => finish({ type: 'pick', path: ctx.current });
+  pickBtn.onclick = () => {
+    if (ctx.mode === 'file') {
+      if (ctx.selectedFile) finish({ type: 'pick', path: ctx.selectedFile });
+    } else {
+      finish({ type: 'pick', path: ctx.current });
+    }
+  };
   const clearBtn = /** @type {HTMLElement|null} */ (overlay.querySelector('.wsp-clear'));
   if (clearBtn) clearBtn.onclick = () => finish({ type: 'clear' }); // legacy parity: Clear closes WITHOUT onCancel
 
@@ -593,6 +605,10 @@ export function openPicker(opts = {}) {
     hideErr();
     hideNote();
     curEl.textContent = ''; // transient line only (mkdir failures etc.)
+    if (ctx.mode === 'file') {
+      ctx.selectedFile = null;
+      pickBtn.disabled = true;
+    }
     if (origin !== 'goto') {
       // goto keeps the current listing + breadcrumbs on screen while the jump
       // is in flight (error must not wipe what the user was looking at).
@@ -603,9 +619,10 @@ export function openPicker(opts = {}) {
       // key (metadata listing; browsePath has no remote leg, goto/search hidden).
       ? await wsRequest('wsBrowseList', () =>
           sendWs({ type: 'wsBrowse.list', path, sessionId: ctx.sessionId, device: ctx.device }))
-      : (origin === 'goto' || query)
+      : (origin === 'goto' || (query && ctx.mode !== 'file'))
       ? await wsRequest('browseResult', () => sendWs({ type: 'browsePath', path, query }), echoCurrent)
-      : await wsRequest('wsBrowseList', () => sendWs({ type: 'wsBrowse.list', path, sessionId: ctx.sessionId }));
+      : await wsRequest('wsBrowseList', () =>
+          sendWs({ type: 'wsBrowse.list', path, sessionId: ctx.sessionId, ...(ctx.mode === 'file' ? { includeFiles: true } : {}) }));
     if (openCtx !== ctx || seq !== ctx.seq) return; // closed or superseded by a newer request
     renderResult(res, { origin, query, requested: path });
   }
@@ -685,7 +702,18 @@ export function openPicker(opts = {}) {
       listEl.appendChild(parentRow);
     }
 
-    if (!entries.length) {
+    const rawFiles = ctx.mode === 'file' && Array.isArray(res.files) ? res.files : [];
+    const qLower = (env.query || '').toLowerCase();
+    const files = rawFiles.filter((name) => {
+      const nLower = String(name).toLowerCase();
+      if (qLower && !nLower.includes(qLower)) return false;
+      if (ctx.fileExts && ctx.fileExts.length > 0) {
+        return ctx.fileExts.some((ext) => nLower.endsWith(ext));
+      }
+      return true;
+    });
+
+    if (!entries.length && !files.length) {
       // Empty state names its own way out: "nothing here" vs "nothing matched".
       const empty = document.createElement('div');
       empty.className = 'wsp-row wsp-empty';
@@ -715,6 +743,27 @@ export function openPicker(opts = {}) {
         entry.name
       );
       row.onclick = () => navigate(child);
+      listEl.appendChild(row);
+    }
+    for (const fileName of files) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'wsp-row wsp-file';
+      row.innerHTML =
+        '<span class="wsp-row-icon">' +
+          '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>' +
+        '</span>' +
+        '<span class="wsp-row-name">' + escapeHtml(fileName) + '</span>';
+      const sep = ctx.current.indexOf('\\') >= 0 ? '\\' : '/';
+      const filePath = (ctx.current === '/' || ctx.current.endsWith(sep) ? ctx.current : ctx.current + sep) + fileName;
+      row.onclick = () => {
+        listEl.querySelectorAll('.wsp-file.is-selected').forEach((el) => el.classList.remove('is-selected'));
+        row.classList.add('is-selected');
+        ctx.selectedFile = filePath;
+        curEl.textContent = fileName;
+        pickBtn.disabled = false;
+      };
+      row.ondblclick = () => finish({ type: 'pick', path: filePath });
       listEl.appendChild(row);
     }
   }

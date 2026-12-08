@@ -45,7 +45,13 @@ object HostMigrationApply:
     passphraseProvider: Option[Int => Either[String, Array[Char]]] = None,
     maxPassphraseAttempts: Int = 3,
     conflictPromptConfirm: Option[(List[String], os.Path) => Boolean] = None,
-    onBeforeFinishHook: () => Unit = () => ()
+    onBeforeFinishHook: () => Unit = () => (),
+    skipPidCheck: Boolean = false
+  )
+
+  final case class LocalDataState(
+    isEmpty: Boolean,
+    summary: List[String]
   )
 
   final case class ApplyResult(
@@ -98,14 +104,18 @@ object HostMigrationApply:
     else
       val stageDir = os.Path(Files.createTempDirectory("stand-verify-stage-"))
       try
-        TarGzArchive.extractTo(bundlePath, stageDir)
+        scala.util.Try(TarGzArchive.extractTo(bundlePath, stageDir)) match
+          case scala.util.Failure(_) =>
+            return Left(VerifyFailure("INVALID_BUNDLE", "该文件不是有效的 Stand 数据包格式（归档格式无效或已损坏）"))
+          case scala.util.Success(_) => ()
         val manifestPath = stageDir / ManifestFileName
         if !os.isFile(manifestPath) then
-          return Left(VerifyFailure("INVALID_BUNDLE", s"Invalid migration bundle: missing $ManifestFileName"))
+          return Left(VerifyFailure("INVALID_BUNDLE", s"该文件不是有效的 Stand 数据包格式（缺少 $ManifestFileName）"))
 
         val manifest = decode[Manifest](os.read(manifestPath)) match
           case Right(m) => m
-          case Left(e) => return Left(VerifyFailure("INVALID_BUNDLE", s"Invalid $ManifestFileName: ${e.getMessage}"))
+          case Left(e) =>
+            return Left(VerifyFailure("INVALID_BUNDLE", s"该文件不是有效的 Stand 数据包格式（$ManifestFileName 解析失败：${e.getMessage}）"))
 
         if manifest.formatVersion != FormatVersion then
           return Left(
@@ -202,8 +212,8 @@ object HostMigrationApply:
         catch case _: Throwable => ()
 
   def run(dataRoot: os.Path, opts: ApplyOptions): Either[String, ApplyResult] =
-    if !os.isFile(opts.bundlePath) then Left(s"Migration bundle not found: ${opts.bundlePath}")
-    else if !opts.dryRun then
+    if !os.isFile(opts.bundlePath) then Left(s"Data pack not found: ${opts.bundlePath}")
+    else if !opts.dryRun && !opts.skipPidCheck then
       checkTargetNotRunning(dataRoot) match
         case Left(err) => Left(err)
         case Right(_) => runAfterPidCheck(dataRoot, opts)
@@ -213,7 +223,10 @@ object HostMigrationApply:
     val stageDir = os.Path(Files.createTempDirectory("stand-apply-stage-"))
     try
       // 1. Extract to temp staging dir
-      TarGzArchive.extractTo(opts.bundlePath, stageDir)
+      scala.util.Try(TarGzArchive.extractTo(opts.bundlePath, stageDir)) match
+        case scala.util.Failure(_) =>
+          return Left("该文件不是有效的 Stand 数据包格式（归档格式无效或已损坏）")
+        case scala.util.Success(_) => ()
 
       // 2. Parse and validate manifest.json
       val manifestPath = stageDir / ManifestFileName
@@ -775,5 +788,125 @@ object HostMigrationApply:
     norm.startsWith("portal-uplink-deadletter/") ||
     norm.startsWith("accounts/") ||
     norm.startsWith("pending-claim/")
+
+  /**
+   * 检测本机 dataRoot 是否为「真·空数据」（仅空骨架或刚初始化的机器/运行时文件不算有数据）。
+   */
+  def inspectLocalDataState(dataRoot: os.Path): LocalDataState =
+    if !os.isDir(dataRoot) then LocalDataState(isEmpty = true, summary = Nil)
+    else
+      val summary = ListBuffer.empty[String]
+
+      def countFilesInDir(sub: String, filterFn: os.Path => Boolean = _ => true): Int =
+        val d = dataRoot / sub
+        if !os.isDir(d) then 0
+        else
+          try
+            os.walk(d).count(p => os.isFile(p) && !p.last.endsWith(".lock") && filterFn(p))
+          catch case _: Throwable => 0
+
+      val sessionFiles = countFilesInDir(
+        "sessions",
+        p =>
+          if p.last == "index.json" then
+            try
+              val raw = os.read(p).trim
+              raw.nonEmpty && raw != "[]" && raw != "{}" && raw != """{"sessions":[]}"""
+            catch case _: Throwable => true
+          else p.last.endsWith(".jsonl") || p.last.endsWith(".json")
+      )
+      if sessionFiles > 0 then summary += s"会话记录（$sessionFiles 项）"
+
+      val projectItems =
+        val pd = dataRoot / "projects"
+        if !os.isDir(pd) then 0
+        else
+          try os.list(pd).count(p => os.isDir(p) || (os.isFile(p) && p.last.endsWith(".json")))
+          catch case _: Throwable => 0
+      if projectItems > 0 then summary += s"项目配置（$projectItems 项）"
+
+      val taskFiles = countFilesInDir(
+        "tasks",
+        p =>
+          if p.last == "tasks-v2.json" then
+            try
+              val raw = os.read(p).trim
+              raw.nonEmpty && raw != "[]" && raw != "{}"
+            catch case _: Throwable => true
+          else true
+      ) + countFilesInDir("scheduled-tasks") + countFilesInDir("event-tasks") + countFilesInDir("todos")
+      if taskFiles > 0 then summary += s"任务记录（$taskFiles 项）"
+
+      val memoryFiles = countFilesInDir("memories") + countFilesInDir("memory-db") + countFilesInDir("workspace-items")
+      if memoryFiles > 0 then summary += s"记忆与知识库（$memoryFiles 项）"
+
+      val agentFiles =
+        countFilesInDir("delegates") + countFilesInDir("chains") + countFilesInDir("subagent-tasks") +
+          countFilesInDir("bots") + countFilesInDir("agents")
+      if agentFiles > 0 then summary += s"Bot / Agent 记录（$agentFiles 项）"
+
+      val secretFiles = countFilesInDir("secrets", p => !p.toString.replace('\\', '/').contains("/.otp/"))
+      if secretFiles > 0 then summary += s"凭据记录（$secretFiles 项）"
+
+      val skillAndMediaFiles = countFilesInDir("skills") + countFilesInDir("ask") + countFilesInDir("uploads")
+      if skillAndMediaFiles > 0 then summary += s"技能与附件（$skillAndMediaFiles 项）"
+
+      val hasUserConfig = List("stand.json", "nebflow.json").exists { name =>
+        val cfgPath = dataRoot / name
+        if !os.isFile(cfgPath) then false
+        else
+          try
+            io.circe.parser.parse(os.read(cfgPath)).toOption.exists { j =>
+              val c = j.hcursor
+              val hasProviders = c.downField("llm").downField("providers").as[Map[String, Json]].exists(_.nonEmpty)
+              val hasBots = c.downField("bots").as[Map[String, Json]].exists(_.nonEmpty) ||
+                c.downField("bots").as[List[Json]].exists(_.nonEmpty)
+              val hasMcp = c.downField("mcpServers").as[Map[String, Json]].exists(_.nonEmpty)
+              hasProviders || hasBots || hasMcp
+            }
+          catch case _: Throwable => false
+      }
+      if hasUserConfig then summary += "本地服务与模型配置"
+
+      LocalDataState(isEmpty = summary.isEmpty, summary = summary.toList)
+
+  /**
+   * 完整备份当前本地数据至独立带时间戳的安全目录，并在返回前校验备份完整性。
+   */
+  def backupLocalData(dataRoot: os.Path): Either[String, os.Path] =
+    if !os.isDir(dataRoot) then Left(s"数据目录不存在: $dataRoot")
+    else
+      val ts = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault()).format(Instant.now())
+      var candidate = dataRoot / os.up / s"${dataRoot.last}.bak-$ts"
+      var idx = 1
+      while os.exists(candidate) do
+        candidate = dataRoot / os.up / s"${dataRoot.last}.bak-$ts-$idx"
+        idx += 1
+
+      val skipTopDirs = Set("backups", "logs", "tmp", "cache")
+      val skipExactFiles = Set(".pid", ".pid.meta", "INSTANCE.lock")
+
+      try
+        os.makeDir.all(candidate)
+        os.walk(dataRoot).foreach { src =>
+          if os.isFile(src) then
+            val rel = src.relativeTo(dataRoot)
+            val top = rel.segments.headOption.getOrElse("")
+            val isSkipped =
+              skipTopDirs.contains(top) ||
+                skipExactFiles.contains(src.last) ||
+                src.last.endsWith(".lock")
+            if !isSkipped then
+              val dst = candidate / rel
+              os.makeDir.all(dst / os.up)
+              Files.copy(src.toNIO, dst.toNIO, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+              if !os.isFile(dst) || os.size(dst) != os.size(src) then
+                throw new IllegalStateException(s"Backup verification failed for $rel")
+        }
+        if !os.isDir(candidate) then Left("备份目录创建失败")
+        else Right(candidate)
+      catch
+        case e: Throwable =>
+          Left(s"本地数据备份失败（已中止导入，原数据未受影响）：${e.getMessage}")
 
 end HostMigrationApply

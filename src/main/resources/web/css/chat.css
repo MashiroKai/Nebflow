@@ -4611,9 +4611,22 @@ body.mobile-layer #notification-banner .notif-item {
   transition: background 0.1s;
 }
 .wsp-row:last-child { border-bottom: none; }
-.wsp-row.wsp-dir:hover {
+.wsp-row.wsp-dir:hover,
+.wsp-row.wsp-file:hover {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip); background: var(--color-frame-hover); }
+.wsp-row.wsp-file.is-selected {
+  border-radius: var(--ds-radius-chip);
+  background: rgb(var(--sapphire) / 0.14);
+  color: rgb(var(--sapphire));
+}
+.wsp-row.wsp-file.is-selected .wsp-row-icon {
+  color: rgb(var(--sapphire));
+}
+.wsp-pick:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 .wsp-row-icon { color: var(--color-frame-text-muted); flex-shrink: 0; width: 16px; text-align: center; display: inline-flex; justify-content: center; }
 .wsp-row-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wsp-row.wsp-empty {
