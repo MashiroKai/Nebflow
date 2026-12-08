@@ -125,6 +125,18 @@ function showAttachmentBanner(message) {
 // 上限 ⇒ 拆分后的每一帧对未升级服务端同样安全；服务端新上限已提 64MB（双保险）。
 const WS_SPLIT_MAX_BYTES = 3 * 1024 * 1024;
 
+function isHollowAttachment(a) {
+  if (!a || a.type === 'taskRef' || a.type === 'ref') return false;
+  if (a.uploadState === 'uploading' || a.uploadState === 'error') return false;
+  if (typeof a.path === 'string' && a.path.length > 0) return false;
+  if (typeof a.data === 'string' && a.data.length > 0) return false;
+  if (a.stripped === true) return true;
+  // Images require either inline base64 data or a pre-uploaded server path;
+  // the backend never resolves images by hash alone.
+  if (a.type === 'image') return true;
+  return false;
+}
+
 function toWireAtt(a) {
   return {
     mimeType: a.mimeType,
@@ -235,14 +247,15 @@ export function dispatchUserMessageFrames({ sessionId, content, clientMessageId,
 //     一份就是「重复气泡」的客户端半边）——只把帧再写一次线。服务端 recentMessageIds
 //     命中该 id ⇒ 丢弃并回 `messageDuplicate` 回执（已送达场景 = 无第二次 turn、
 //     无第二个气泡）；没见过 ⇒ 正常受理（真未送达场景 = 补送不丢）。
-export function send(resendId) {
+export function send(resendId, targetView) {
   // 同 id 重发：输入框常是空的（历史末条重放），空文本守卫要放行。
   const isResend = typeof resendId === 'string' && resendId.length > 0;
   // Capture the view at entry — activeView is a live module binding that ws.js
   // changes on every incoming message. Without capturing, setTimeout closures
   // (e.g. the 300ms isSending debounce) would clear the flag on the wrong view
   // when another session's streaming messages arrive during the window.
-  const v = activeView;
+  const v = targetView || activeView;
+  if (!v || !v.dom || !v.dom.input) return;
   if (v.isSending) {
     console.warn('[send] blocked: already sending');
     return;
@@ -376,11 +389,7 @@ export function send(resendId) {
   // 提示 —— 撤回腿的 toast 已说过一次；这里拦的是「不理会提示直接重发」的残余面。
   // 禁静默：剔除可见。判据与 lostPayloadAttsOf 同律（image 结构兜底同款）。
   {
-    const hollow = (v.pendingAttachments || []).filter(a => a && a.type !== 'taskRef' && a.type !== 'ref'
-      && !a.uploadState
-      && !(typeof a.path === 'string' && a.path.length > 0)
-      && !(typeof a.data === 'string' && a.data.length > 0)
-      && (a.stripped === true || (a.type === 'image' && !a.hash)));
+    const hollow = (v.pendingAttachments || []).filter(isHollowAttachment);
     if (hollow.length > 0) {
       v.pendingAttachments = v.pendingAttachments.filter(a => !hollow.includes(a));
       renderAttachmentPreview({ attPreviewEl: v.dom.attPreview, attachments: v.pendingAttachments });
@@ -396,7 +405,14 @@ export function send(resendId) {
   // to prevent race condition where image is lost because send() runs before
   // addFileAttachment finishes pushing to pendingAttachments.
   if (pendingAttCount.value > 0) {
-    setTimeout(() => send(resendId), 200);
+    if (v._awaitingUploadSend) return;
+    v._awaitingUploadSend = true;
+    v.dom.sendBtn?.classList.add('is-uploading-wait');
+    setTimeout(() => {
+      v._awaitingUploadSend = false;
+      v.dom.sendBtn?.classList.remove('is-uploading-wait');
+      send(resendId, v);
+    }, 200);
     return;
   }
   // Binary HTTP upload gate: never send partial/missing-source attachments!
@@ -408,10 +424,22 @@ export function send(resendId) {
     }
     const uploadingAtts = (v.pendingAttachments || []).filter(a => a && a.uploadState === 'uploading');
     if (uploadingAtts.length > 0) {
+      const promises = uploadingAtts.map(a => a._uploadPromise).filter(Boolean);
+      if (promises.length === 0) {
+        if (v._awaitingUploadSend) return;
+        v._awaitingUploadSend = true;
+        v.dom.sendBtn?.classList.add('is-uploading-wait');
+        setTimeout(() => {
+          v._awaitingUploadSend = false;
+          v.dom.sendBtn?.classList.remove('is-uploading-wait');
+          send(resendId, v);
+        }, 100);
+        return;
+      }
       if (v._awaitingUploadSend) return;
       v._awaitingUploadSend = true;
       v.dom.sendBtn?.classList.add('is-uploading-wait');
-      Promise.allSettled(uploadingAtts.map(a => a._uploadPromise).filter(Boolean)).then(() => {
+      Promise.allSettled(promises).then(() => {
         v._awaitingUploadSend = false;
         v.dom.sendBtn?.classList.remove('is-uploading-wait');
         const stillFailed = (v.pendingAttachments || []).some(a => a && a.uploadState === 'error');
@@ -419,7 +447,7 @@ export function send(resendId) {
           showAttError(t('send.uploadFailedRetry') || '部分文件上传失败，请重试或移除失败文件后再发送', { attPreviewEl: v.dom.attPreview });
           return;
         }
-        send(resendId);
+        send(resendId, v);
       });
       return;
     }
@@ -468,16 +496,13 @@ export function send(resendId) {
     // —— direct 直通腿：立即派发（「立即发送」等价形）────────────────────
     // 附件派发闸先行：载荷丢失的空心帧禁出线（与直发腿 :298 同律，可见剔除）。
     {
-      const hollow = v.pendingAttachments.filter(a => a && a.type !== 'taskRef' && a.type !== 'ref'
-        && !a.uploadState
-        && !(typeof a.path === 'string' && a.path.length > 0)
-        && !(typeof a.data === 'string' && a.data.length > 0)
-        && (a.stripped === true || (a.type === 'image' && !a.hash)));
+      const hollow = v.pendingAttachments.filter(isHollowAttachment);
       if (hollow.length > 0) {
         v.pendingAttachments = v.pendingAttachments.filter(a => !hollow.includes(a));
         renderAttachmentPreview({ attPreviewEl: v.dom.attPreview, attachments: v.pendingAttachments });
         showAttError(t('messages.queueAttachUnrecoverable', { n: hollow.length }));
         console.warn('[send] direct leg dropped ' + hollow.length + ' stripped attachment(s) with no recoverable payload');
+        if (!effText && v.pendingAttachments.length === 0) return;
       }
     }
     const directItem = {
@@ -796,9 +821,7 @@ export function restoreQueue() {
  *  恒不带 hash ⇒ 队列项里的 image 无 data = 必然是丢字节的骨架（大文件 text 腿
  *  靠 hash 服务端解析，不在兜底内，禁误伤）。 */
 function lostPayloadAttsOf(item) {
-  return (item.attachments || []).filter(a => a && a.type !== 'taskRef' && a.type !== 'ref'
-    && !(typeof a.data === 'string' && a.data.length > 0)
-    && (a.stripped === true || (a.type === 'image' && !a.hash)));
+  return (item.attachments || []).filter(isHollowAttachment);
 }
 
 /** 入队点：把项内真载荷写进载荷库（fire-and-forget；写失败 ⇒ 跨刷新水合不中 ⇒
@@ -1232,9 +1255,7 @@ function sendImmediate(sessionId, item) {
       clientMessageId,
       taskRefs: taskRefs.length > 0 ? taskRefs.map(a => ({ taskId: a.taskId, sessionId: a.sessionId || sessionId })) : taskRefs,
       refs: refs.length > 0 ? refs.map(a => ({ refType: a.refType, id: a.id, source: a.source, anchor: a.anchor, meta: a.meta, display: a.display, ...(a.content ? { content: a.content } : {}) })) : refs,
-      wireAtts: (item.attachments || []).filter(a => a.type !== 'taskRef' && a.type !== 'ref').map(a => ({
-        mimeType: a.mimeType, data: a.data, name: a.name, hash: a.hash || '', size: a.size || 0
-      })),
+      wireAtts: fileAtts.map(toWireAtt),
       chatWidth: activeView?.dom?.chat?.clientWidth || 0
     });
   } else {
@@ -1270,7 +1291,7 @@ function sendImmediate(sessionId, item) {
     ? { type: a.type, name: a.subject, taskId: a.taskId, sessionId: a.sessionId, subject: a.subject }
     : a.type === 'ref'
       ? { type: 'ref', refType: a.refType, id: a.id, source: a.source, anchor: a.anchor, meta: a.meta, display: a.display }
-      : { type: a.type, name: a.name, preview: a.preview }) }, sessionId);
+      : { type: a.type, name: a.name, preview: a.preview, ...(a.path ? { path: a.path } : {}) }) }, sessionId);
   // Save to input history (same as normal send and drainMessageQueue)
   recordSentInput(item.text, item.attachments);
   // Remove from queue and refresh bar
@@ -1467,7 +1488,7 @@ function dispatchQueuedItemNow(sessionId, item, opts = {}) {
     ? { type: a.type, name: a.subject, taskId: a.taskId, sessionId: a.sessionId, subject: a.subject }
     : a.type === 'ref'
       ? { type: 'ref', refType: a.refType, id: a.id, source: a.source, anchor: a.anchor, meta: a.meta, display: a.display }
-      : { type: a.type, name: a.name, preview: a.preview }) }, sessionId);
+      : { type: a.type, name: a.name, preview: a.preview, ...(a.path ? { path: a.path } : {}) }) }, sessionId);
 
   // Send as normal UserInput
   if (sessionId) { state.turnExpecting[sessionId] = true; markRealUserTurn(sessionId); }
@@ -1511,9 +1532,7 @@ function dispatchQueuedItemNow(sessionId, item, opts = {}) {
         clientMessageId,
         taskRefs: taskRefs.length > 0 ? taskRefs.map(a => ({ taskId: a.taskId, sessionId: a.sessionId || sessionId })) : taskRefs,
         refs: refs.length > 0 ? refs.map(a => ({ refType: a.refType, id: a.id, source: a.source, anchor: a.anchor, meta: a.meta, display: a.display, ...(a.content ? { content: a.content } : {}) })) : refs,
-        wireAtts: fileAtts.map(a => ({
-          mimeType: a.mimeType, data: a.data, name: a.name, hash: a.hash || '', size: a.size || 0
-        })),
+        wireAtts: fileAtts.map(toWireAtt),
         chatWidth: view?.dom?.chat?.clientWidth || 0
       });
     }

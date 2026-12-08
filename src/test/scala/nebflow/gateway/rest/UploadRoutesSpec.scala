@@ -213,4 +213,38 @@ class UploadRoutesSpec extends CatsEffectSuite:
       PathUtil.setDataRoot(original)
       os.remove.all(tmp)
   }
+
+  test("single upload commits Chinese+space screenshot filename and preserves display name") {
+    val tmp = os.temp.dir(prefix = "upload-cjk-space-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    try
+      (for
+        (api, sessions) <- makeApi(tmp)
+        acc <- sessions.create("acc-cjk", GatewaySessionStore.OriginRelayMint, "test")
+        payload = Array[Byte](0x89.toByte, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4)
+        expectedSha = sha256Hex(payload)
+        sid = "cjk-session-1"
+        rawName = "截屏2026-12-08 14.53.28.png"
+        req = Request[IO](
+          Method.POST,
+          Uri.unsafeFromString(s"/uploads/single?sessionId=$sid&name=${Uri.encode(rawName)}&mimeType=${Uri.encode("image/png")}&sha256=$expectedSha")
+        )
+          .withBodyStream(fs2.Stream.emits(payload).covary[IO])
+          .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+        resp <- api(req).value
+        _ = assertEquals(resp.map(_.status), Some(Status.Ok))
+        json <- resp.get.as[Json]
+        _ = assertEquals(json.hcursor.downField("ok").as[Boolean], Right(true))
+        _ = assertEquals(json.hcursor.downField("name").as[String], Right(rawName))
+        _ = assertEquals(json.hcursor.downField("sha256").as[String], Right(expectedSha))
+        savedPath = Paths.get(json.hcursor.downField("path").as[String].toOption.get)
+        _ = assert(Files.isRegularFile(savedPath))
+        _ = assertEquals(savedPath.getParent, tmp.toNIO.resolve("uploads").resolve(sid).toRealPath())
+        _ = assertEquals(Files.readAllBytes(savedPath).toSeq, payload.toSeq)
+      yield ()).unsafeRunSync()
+    finally
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+  }
 end UploadRoutesSpec
