@@ -118,7 +118,7 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
     cardTitle.textContent = name;
     cardTitle.hidden = !name;
   };
-  heading.append(title, pill);
+  heading.append(title);
   overlay.appendChild(heading);
 
   // ③ 右上 ⋯ 键（g2-fab；几何 = 会话页 .mh-sess-more 同一条 CSS 档）。
@@ -173,21 +173,8 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
     setSheet(false);
   });
 
-  // ⑤ 终止钮 = 右下悬浮圆钮：**同一节点**迁出 footer（管理条线路零复制）。
-  // 类三件：.g2-fab = glass.css 圆钮级浮件档（材质/hover/active/禁用/弹簧单源，
-  // 「发起群聊」批同款）；.bgagent-stop-fab = 本批落位（右下离边令牌）+ 危险档
-  // 配色（mobileLayer.css）；.fa-mgmt-btn 原类保留（桌面 scoped 规则不追出 footer，
-  // 无副作用）。行内小方块随 footer 退役（mobileLayer.css display:none）。
-  const stopFab = bar && bar.stopBtn;
-  if (stopFab) {
-    stopFab.classList.add('g2-fab', 'bgagent-stop-fab');
-    overlay.appendChild(stopFab);
-  }
-  // ⑥ retry + 计数 chip 迁入详情浮层动作区（syncManageControls 照旧驱动可见性）。
-  if (bar && bar.retryBtn) {
-    bar.retryBtn.classList.add('bgagent-sheet-retry');
-    actions.appendChild(bar.retryBtn);
-  }
+  // ⑤ 终止钮 / 重试钮统一留在底部控制栏（.bgagent-bottom-bar），与主会话 .ds-turn-btn--stop 同款；
+  // 详情浮层动作区保留重试计数提示。
   if (bar && bar.retriesEl) {
     bar.retriesEl.classList.add('bgagent-sheet-retries');
     actions.appendChild(bar.retriesEl);
@@ -196,8 +183,6 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
     setTimeout(() => {
       if (!overlay.isConnected) return;
       createIconsIn(moreBtn);
-      if (stopFab && stopFab.isConnected) createIconsIn(stopFab);
-      if (bar && bar.retryBtn && bar.retryBtn.isConnected) createIconsIn(bar.retryBtn);
     }, 0);
   }
 

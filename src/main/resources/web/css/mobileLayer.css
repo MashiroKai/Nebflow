@@ -4701,6 +4701,44 @@ body.mobile-layer #attachment-preview .att-file .att-remove svg {
   width: var(--mfs-min);
   height: var(--mfs-min);
 }
+body.mobile-layer #attachment-preview .att-thumb-wrap .att-remove {
+  --att-remove-size: 22px;
+  font-size: var(--mfs-min);
+}
+body.mobile-layer #attachment-preview .att-thumb-wrap .att-remove::after {
+  inset: calc((var(--mtap) - var(--att-remove-size)) / -2);
+}
+body.mobile-layer #attachment-preview .att-thumb-wrap .att-remove svg {
+  width: var(--mfs-min);
+  height: var(--mfs-min);
+}
+body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] {
+  height: var(--mtap);
+  min-height: var(--mtap);
+  padding: 0 var(--ds-space-2);
+  gap: var(--ds-space-1h);
+}
+body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"].expanded {
+  height: auto;
+  max-height: 96px;
+}
+body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove {
+  --att-remove-size: 22px;
+  width: var(--att-remove-size);
+  height: var(--att-remove-size);
+  position: relative;
+  z-index: 1;
+}
+body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove::after {
+  content: '';
+  position: absolute;
+  inset: calc((var(--mtap) - var(--att-remove-size)) / -2);
+  border-radius: 50%;
+}
+body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove svg {
+  width: var(--mfs-min);
+  height: var(--mfs-min);
+}
 
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -6701,10 +6739,12 @@ body.mobile-layer .tfl-hit-send {
 
 /* ── ① 顶带简洁：标题行（名字/模型/✕）整条退役 —— 关闭路径只留 popSheet 左上
    返回圆钮（删重复叉号），状态进胶囊，名字/模型/任务全文进 ⋯ 详情。 */
-body.mobile-layer .bgagent-overlay .flow-agent-header { display: none; }
-/* ── ④ 底部状态条退役：只留顶带胶囊（状态词面+时长）+ 消息流 + 右下悬浮终止钮。
-   管理条节点已由 JS 迁出（stopBtn → 悬浮钮 / retry+chip → ⋯ 详情），隐藏不伤线。 */
+body.mobile-layer .bgagent-overlay .flow-agent-header,
+body.mobile-layer .bgagent-overlay .bgagent-floating-header { display: none; }
+/* ── ④ 底部控制栏统一由 .bgagent-bottom-bar 承担（状态/思考/模型/终止同款主会话）；
+   旧 .flow-agent-footer 隐藏。 */
 body.mobile-layer .bgagent-overlay .flow-agent-footer { display: none; }
+body.mobile-layer .bgagent-overlay .flow-agent-modal { padding-top: 0; }
 
 /* ── ① 状态胶囊（顶带中）：只显示当前状态（词面 + 时长），不带任务标题全文。
    几何 = 聊天 chrome 带（top 16+safe；48px 钮带内垂直居中 = +10）；材质 =
@@ -6915,8 +6955,10 @@ body.mobile-layer .bgagent-overlay .bgagent-stop-fab svg {
    测量缺席前的兜底为 0：该钮本身也由 JS 挂载，两者同生命周期，不存在「JS 未到而
    钮已压住末条」的窗口（常量兜底只会把作者报的死白再带回来）。 */
 body.mobile-layer .bgagent-overlay .flow-agent-chat {
-  padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3));
-  scroll-padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3));
+  padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(var(--bgagent-chat-reserve, 72px) + var(--ds-space-3));
+  scroll-padding-bottom: calc(var(--bgagent-chat-reserve, 72px) + var(--ds-space-3));
 }
 /* 只读 kinds（Team/Root）灰档：权限矩阵语义照旧（syncManageControls 挂 readonly）。 */
 body.mobile-layer .bgagent-overlay .bgagent-stop-fab.readonly {

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 const web = join(rootDir, 'src', 'main', 'resources', 'web');
-const evidenceDir = join(rootDir, '..', '..', 'tmp', 'bot-session-archive-20261208', 'evidence');
+const evidenceDir = join(rootDir, '..', '..', 'tmp', 'archive-header-panel-standard-20261208', 'evidence');
 
 const mime = {
   '.html': 'text/html; charset=utf-8',
@@ -206,6 +206,43 @@ async function swipeRowLeft(page, locator) {
   await page.mouse.up();
 }
 
+async function assertStandardArchiveHeader(page, { isMobile }) {
+  const header = page.locator('.fm-archive-header.mobile-page-header.ds-chrome-band');
+  await expect(header).toHaveCount(1);
+  const backBtn = header.locator('.mobile-back-btn.g2-fab');
+  const capsule = header.locator('.mobile-panel-capsule.nf-glass');
+  await expect(backBtn).toBeVisible();
+  await expect(capsule).toBeVisible();
+  await expect(capsule).toHaveText('已归档会话');
+  await expect(backBtn.locator('svg')).toHaveCount(1);
+
+  const expectedSize = isMobile ? 48 : 40;
+  const backBox = await backBtn.boundingBox();
+  const capBox = await capsule.boundingBox();
+  expect(backBox).toBeTruthy();
+  expect(capBox).toBeTruthy();
+  expect(Math.abs(backBox.width - expectedSize)).toBeLessThanOrEqual(1);
+  expect(Math.abs(backBox.height - expectedSize)).toBeLessThanOrEqual(1);
+  expect(Math.abs(capBox.height - expectedSize)).toBeLessThanOrEqual(1);
+  // Zero overlap between back button and centered title capsule
+  expect(backBox.x + backBox.width).toBeLessThan(capBox.x);
+
+  const headerStyle = await header.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      position: cs.position,
+      backgroundColor: cs.backgroundColor,
+      borderBottomWidth: cs.borderBottomWidth,
+      height: el.getBoundingClientRect().height,
+    };
+  });
+  expect(headerStyle.position).toBe('absolute');
+  expect(headerStyle.backgroundColor).toBe('rgba(0, 0, 0, 0)');
+  expect(headerStyle.height).toBe(0);
+
+  return { backBox, capBox, gap: capBox.x - (backBox.x + backBox.width) };
+}
+
 test.describe('Bot session archive & auto-restore', () => {
   test.beforeAll(() => {
     mkdirSync(evidenceDir, { recursive: true });
@@ -258,10 +295,11 @@ test.describe('Bot session archive & auto-restore', () => {
     // 3. Click bottom-left Archive FAB -> opens archive list view with back button
     await archiveFab.click();
     await expect(page.locator('#panel-messages.is-archive-view')).toBeVisible();
-    await expect(page.locator('.fm-archive-header .fm-archive-back-btn')).toBeVisible();
+    const deskLightGeo = await assertStandardArchiveHeader(page, { isMobile: false });
+    console.log('[GEO desktop-light]', JSON.stringify(deskLightGeo));
     await expect(page.locator('#fm-conversations .bot-conv-row[data-session-id="bot-sess-helper"]')).toBeVisible();
     await expect(page.locator('#fm-conversations .bot-conv-row[data-session-id="temp-sess-1"]')).toBeVisible();
-    await page.screenshot({ path: join(evidenceDir, '03-desktop-light-archive-list.png') });
+    await page.screenshot({ path: join(evidenceDir, '01-desktop-archive-light.png') });
 
     // 4. Right-click archived session -> shows "恢复" and "删除"
     const archivedHelper = page.locator('#fm-conversations .bot-conv-row[data-session-id="bot-sess-helper"]');
@@ -314,8 +352,10 @@ test.describe('Bot session archive & auto-restore', () => {
 
     await page.locator('.bot-fab-wrap[data-bot-fab="messages-archive"] .bot-fab-btn').click();
     await expect(page.locator('#panel-messages.is-archive-view')).toBeVisible();
+    const deskDarkGeo = await assertStandardArchiveHeader(page, { isMobile: false });
+    console.log('[GEO desktop-dark]', JSON.stringify(deskDarkGeo));
     await expect(page.locator('#fm-conversations .bot-conv-row[data-session-id="bot-sess-helper"]')).toBeVisible();
-    await page.screenshot({ path: join(evidenceDir, '05-desktop-dark-archive-list.png') });
+    await page.screenshot({ path: join(evidenceDir, '02-desktop-archive-dark.png') });
   });
 
   test('Mobile: symmetric archive FAB, swipe archive, archive list with back button, swipe restore/delete', async ({ browser }) => {
@@ -352,10 +392,11 @@ test.describe('Bot session archive & auto-restore', () => {
     // Enter Archive view on mobile
     await archiveFab.click();
     await expect(page.locator('.mobile-page[data-page="messages"].is-archive-view')).toBeVisible();
-    await expect(page.locator('.fm-archive-header .fm-archive-back-btn')).toBeVisible();
+    const mobLightGeo = await assertStandardArchiveHeader(page, { isMobile: true });
+    console.log('[GEO mobile-light]', JSON.stringify(mobLightGeo));
     const archivedHelper = page.locator('#fm-conversations .bot-conv-row[data-session-id="bot-sess-helper"]');
     await expect(archivedHelper).toBeVisible();
-    await page.screenshot({ path: join(evidenceDir, '08-mobile-archive-list.png') });
+    await page.screenshot({ path: join(evidenceDir, '03-mobile-archive-light.png') });
 
     // Left-swipe archived session -> shows "恢复" and "删除"
     await swipeRowLeft(page, archivedHelper);
@@ -372,5 +413,29 @@ test.describe('Bot session archive & auto-restore', () => {
     await expect(page.locator('#fm-conversations .bot-conv-row[data-session-id="bot-sess-helper"]')).toHaveCount(0);
     await page.locator('.fm-archive-header .fm-archive-back-btn').click();
     await expect(page.locator('#fm-conversations .bot-conv-row[data-session-id="bot-sess-helper"]')).toBeVisible();
+  });
+
+  test('Mobile dark: archive list view', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, colorScheme: 'dark' });
+    const page = await context.newPage();
+    const state = createFixtureState();
+    await setupRoutes(page, state, 'dark');
+    await page.goto('http://127.0.0.1:4173/', { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => { document.documentElement.setAttribute('data-theme', 'dark'); });
+    await page.waitForFunction(() => document.body.classList.contains('mobile-layer'));
+    await openMessagesTab(page, true);
+
+    const helperRow = page.locator('#fm-conversations .bot-conv-row[data-session-id="bot-sess-helper"]');
+    await swipeRowLeft(page, helperRow);
+    const hideBtn = helperRow.locator('[data-swipe-action="hide"]');
+    await expect(hideBtn).toBeVisible();
+    await hideBtn.click();
+
+    await page.locator('.bot-fab-wrap[data-bot-fab="messages-archive"] .bot-fab-btn').click();
+    await expect(page.locator('.mobile-page[data-page="messages"].is-archive-view')).toBeVisible();
+    const mobDarkGeo = await assertStandardArchiveHeader(page, { isMobile: true });
+    console.log('[GEO mobile-dark]', JSON.stringify(mobDarkGeo));
+    await expect(page.locator('#fm-conversations .bot-conv-row[data-session-id="bot-sess-helper"]')).toBeVisible();
+    await page.screenshot({ path: join(evidenceDir, '04-mobile-archive-dark.png') });
   });
 });

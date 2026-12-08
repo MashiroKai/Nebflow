@@ -557,7 +557,7 @@ html[data-theme="light"] {
   z-index: 1;
 }
 
-/* 对话框共享玻璃卡（modal.css 整块迁入）。 */
+/* 对话框共享实底卡（modal.css 整块迁入；desktop-solid-panels-20261208 去毛玻璃透底）。 */
 #modal-box,
 #delete-box,
 #conflict-box,
@@ -570,9 +570,9 @@ html[data-theme="light"] {
   /* 全面圆角批 2026-11-22（§2.6）：弹窗外壳档（20px，`--ds-radius-shell`）——
      这一组是外壳本体，几何归它自己，不是成员给。 */
   border-radius: var(--ds-radius-shell);
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: var(--nf-glass-input-filter);
-  backdrop-filter: var(--nf-glass-input-filter);
+  background: var(--ds-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   border: 1px solid var(--glass-border);
   box-shadow: var(--cv-shadow);
 }
@@ -1525,3 +1525,56 @@ html.no-backdrop #sidebar::before {
   backdrop-filter: var(--nf-glass-input-filter);
 }
 /* 渐隐带降级档：见上一条 @supports 块同注（收编到 .ds-edge-fade 单源）。 */
+
+/* ── 桌面端面板主体实底不透明（desktop-solid-panels-20261208）───────────────
+   电脑端（body:not(.mobile-layer)）所有弹窗、浮层、抽屉、覆盖内容面板主体容器
+   禁用半透明毛玻璃透底，统一使用不透明实底色 var(--ds-surface)（亮 #ffffff /
+   暗 #1c1f27），确保底层图文零透出、阅读绝对清晰。
+   顶部悬浮圆钮（40×40 .ui-close-btn / .g2-fab）、居中标题胶囊、工具胶囊等
+   小悬浮控件仍保持既有毛玻璃规范。 */
+body:not(.mobile-layer) :is(
+  .ui-panel,
+  #modal-box,
+  #delete-box,
+  #conflict-box,
+  #memory-modal,
+  #rules-modal,
+  #settings-modal,
+  #search-modal,
+  .model-panel,
+  .wsp-panel,
+  .cfg-modal,
+  #secrets-modal,
+  #social-modal,
+  .mig-modal,
+  #fleet-update-card,
+  .flow-agent-modal,
+  .bgt-modal,
+  .flow-viewer,
+  #perception-panel,
+  .pp-cfg,
+  #reminder-panel,
+  #todo-page,
+  .tfl-card[data-state="open"],
+  .task-card,
+  .tw-panel,
+  #usage-dashboard,
+  #daemon-panel,
+  #daemon-config-overlay,
+  .delegate-archive-drawer,
+  .fm-archive-panel,
+  .fm-detail,
+  .ask-dock,
+  .note-body,
+  .gitviz-ask-dock,
+  .gitviz-sheet,
+  .document-term-card,
+  .deck-card,
+  .plugins-card,
+  .mobile-card-pop,
+  #voice-mode-overlay
+) {
+  background: var(--ds-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}

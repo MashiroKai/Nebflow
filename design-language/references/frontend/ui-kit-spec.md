@@ -8,7 +8,9 @@
 
 0. **双端同交付硬约束（Desktop 与 Mobile 缺一不可）**：
    - 任何前端/UI 改动，**必须同时交付电脑端与手机端（`body.mobile-layer`）**——包括**代码适配**（双端布局、交互、样式均覆盖）与**交付验证**（Playwright 实拍截图与 DOM/几何读数必须同时包含电脑端与手机端，缺一不可；单端交付视为未完成）。
-1. **面板结构**：所有新建或改造的面板、弹窗、抽屉、Sheet，统一使用 `createUiPanel` / `.ui-panel`（`.ui-panel--modal` / `.ui-panel--sheet`）+ `.ui-panel-header` + `.ui-panel-body` + `.ui-panel-fab-bar`，预留 `--cc-bottom-clearance` 与 `env(safe-area-inset-bottom)` 安全区。
+1. **面板结构与电脑端实底不透明**：
+   - 所有新建或改造的面板、弹窗、抽屉、Sheet，统一使用 `createUiPanel` / `.ui-panel`（`.ui-panel--modal` / `.ui-panel--sheet`）+ `.ui-panel-header` + `.ui-panel-body` + `.ui-panel-fab-bar`，预留 `--cc-bottom-clearance` 与 `env(safe-area-inset-bottom)` 安全区。
+   - **电脑端面板主体必须实底不透明（禁用透底毛玻璃）**：电脑端（`body:not(.mobile-layer)`）所有弹窗、浮层、抽屉、Sheet 与覆盖内容面板的**主体容器**（包括 `.ui-panel`、`#modal-box`、`#settings-modal`、`.cfg-modal`、`.flow-agent-modal`、`#secrets-modal`、`#social-modal`、`.mig-modal` 等，统一登记于 `css/glass.css` 桌面端实底规则）必须使用不透明实底色 `var(--ds-surface)`（亮 `#ffffff` / 暗 `#1c1f27`，alpha === 1）并声明 `backdrop-filter: none`，严禁半透明毛玻璃透出底层图文影响阅读。仅顶部悬浮圆钮（40×40 `×`/`<`）、居中标题胶囊、工具胶囊等小悬浮控件保留既有玻璃规范。
 2. **主按钮（Primary）**：一律使用 `createUiButton({ variant: 'primary' })` / `.ui-btn-primary` / `.ui-pill-btn-primary` / `.ui-fab-primary`：
    - 造型：纯扁平全圆角（`border-radius: var(--ds-radius-pill)`）+ 蓝宝石蓝底 `rgb(var(--sapphire))` + 纯白文字 `#fff`，`box-shadow: none`。
    - **严禁**：亮/暗主题下出现白底黑字主按钮（`--btn-ink-bg`）、绿色主按钮或私写渐变/投影主按钮。

@@ -1523,20 +1523,29 @@ class MicOrb {
       this.orbSel = orbPresets.loadSaved();
       this.applyTheme();
     });
-    // Busy / bg-agents / offline have no push event on state.js — poll 1s.
+    // Session switch: immediately re-evaluate per-session orb state (busy / frozen / error).
+    window.addEventListener('nebflow-session-change', () => this.pollDerived());
+    window.addEventListener('nf:session-switched', () => this.pollDerived());
+    // Busy / bg-agents / offline / frozen have no push event on state.js — poll 1s.
     setInterval(() => this.pollDerived(), 1000);
   }
 
-  /* Poll the push-less dimensions from state.js (busy / bg-agents / offline). */
+  /* Poll the push-less dimensions from state.js (busy / bg-agents / offline / frozen). */
   pollDerived() {
     const sid = state.activeSessionId;
     const nebulaBusy = !!(sid && state.busySessionIds && state.busySessionIds.has(sid));
     const bgAgents = bgAgentRunningCount(sid) > 0;
     const offline = state.connected === false;
-    if (nebulaBusy !== dims.nebulaBusy || bgAgents !== dims.bgAgents || offline !== dims.offline) {
+    const bar = document.getElementById('input-bar');
+    const frozenError = !!(sid && state.errorRecovery && state.errorRecovery[sid]) || !!(bar && bar.classList.contains('frozen-error'));
+    const frozen = !frozenError && (!!(sid && state.frozenSessions && state.frozenSessions.has(sid)) || !!(bar && bar.classList.contains('frozen')));
+    if (nebulaBusy !== dims.nebulaBusy || bgAgents !== dims.bgAgents || offline !== dims.offline
+        || frozenError !== dims.frozenError || frozen !== dims.frozen) {
       dims.nebulaBusy = nebulaBusy;
       dims.bgAgents = bgAgents;
       dims.offline = offline;
+      dims.frozenError = frozenError;
+      dims.frozen = frozen;
       this.refresh();
     }
   }

@@ -293,23 +293,14 @@ export class ChatView {
     // 旧值 ⇒ 用户看到「中间一段、没有完全显示」。入口把 写值/量高/锚定 一次做完。
     setComposerText(this.dom.input, draft ? (draft.text || '') : '');
     if (draft) {
-      this.pendingAttachments = draft.attachments || [];
+      this.pendingAttachments = Array.isArray(draft.attachments) ? JSON.parse(JSON.stringify(draft.attachments)) : [];
     } else {
       this.pendingAttachments = [];
     }
     // Render attachment preview for restored image/file attachments
-    if (this.dom.attPreview) this.dom.attPreview.innerHTML = '';
-    // quote-message 一期：引用 chip 随新会话草稿复原/清空（数据单点 = pendingAttachments；
-    // 2026-10-09 改版：chip 宿主 = 附件条 attPreview，与附件同一落面 —— popups 无
-    // attPreview 宿主 ⇒ 跳过，renderQuoteStrip 内部动态导入亦兜底早退，零影响）。
     if (this.dom.attPreview) {
+      this.dom.attPreview.innerHTML = '';
       renderQuoteStrip({ attPreviewEl: this.dom.attPreview, attachments: this.pendingAttachments });
-    }
-    if (this.pendingAttachments.length > 0) {
-      import('./chat.js').then(({ renderAttachmentPreview }) => {
-        setActiveView(this);
-        renderAttachmentPreview();
-      });
     }
   }
 }

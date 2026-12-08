@@ -59,30 +59,61 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mh-search-
 }
 
 body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-page-body > #fm-conversations {
-  padding-top: var(--ds-space-2);
+  padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
 }
 
-.fm-archive-header {
-  position: sticky;
-  top: 0;
-  z-index: 6;
+#panel-messages.is-archive-view > #fm-conversations {
+  padding-top: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
+  scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
+}
+
+#panel-messages.is-archive-view > .fm-archive-header {
+  height: 0;
+  z-index: 20;
+}
+
+#panel-messages.is-archive-view > .fm-archive-header .mobile-back-btn {
+  position: absolute;
+  top: var(--ds-space-3, 12px);
+  left: var(--ds-space-3, 12px);
+  width: var(--fab-size, 40px);
+  height: var(--fab-size, 40px);
+  padding: 0;
+  border-radius: 50%;
+  color: var(--color-frame-text-bright, var(--color-frame-text));
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 12px 10px;
-  background: var(--color-surface);
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 6;
 }
 
-body.mobile-layer .fm-archive-header {
-  padding: 8px 16px 10px;
-  background: var(--color-bg);
+#panel-messages.is-archive-view > .fm-archive-header .mobile-panel-capsule {
+  position: absolute;
+  top: var(--ds-space-3, 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  height: var(--fab-size, 40px);
+  max-width: calc(100% - 128px);
+  padding: 0 var(--ds-space-4, 16px);
+  border-radius: var(--ds-radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--ds-panel-title-fs, var(--ds-fs-title, 14px));
+  font-weight: var(--ds-panel-title-fw, 600);
+  line-height: 1;
+  color: var(--color-frame-text-bright, var(--color-text));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }
 
-.fm-archive-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--color-text);
-  line-height: 1.3;
+#panel-messages.is-archive-view > .fm-archive-header .mobile-panel-actions {
+  display: none;
 }
 
 .fm-archive-empty {

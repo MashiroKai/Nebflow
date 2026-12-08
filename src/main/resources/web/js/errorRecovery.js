@@ -33,6 +33,7 @@ import { confirmStopSession } from './managePanel.js';
 // device-provenance 批（2026-10-23）：重发腿同为真人消息帧，随帧声明来源设备
 // （叶子模块，静态 import 无环）。
 import { deviceStamp } from './deviceIdentity.js';
+import { skipCurrentFreeze } from './main/freeze.js';
 
 // ── Reason metadata ──────────────────────────────────────────────────────
 // wire names are the FreezeReason enum cases (kebab) emitted by protocol.scala.
@@ -248,97 +249,159 @@ export function sendParentRestart(sid) {
   sendWs({ type: 'parentRestart', sessionId: sid });
 }
 
-// ── Input-bar strip (dims 1-5 for the active/root view) ──────────────────
+// ── In-input-bar single recovery / unfreeze button (2026-12-08) ─────────────
 const STRIP_CLASS = 'error-recovery-strip';
+const SLOT_ID = 'input-recovery-slot';
 
-/** Resolve the error strip's host element inside a view's input bar.
- *  Returns the input-wrap (which holds the textarea) or null. */
+const RETRY_ICON_SVG =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
+
+const UNFREEZE_ICON_SVG =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>';
+
+/** Resolve the input-wrap element inside a view's input bar (cleanup helper). */
 function stripHost(view) {
   if (!view || !view.dom || !view.dom.inputBar) return null;
   const bar = view.dom.inputBar;
   return bar.querySelector('#input-wrap') || bar;
 }
 
-function ensureStrip(view, info) {
-  const host = stripHost(view);
-  if (!host) return null;
-  let strip = host.querySelector('.' + STRIP_CLASS);
-  if (!strip) {
-    strip = document.createElement('div');
-    strip.className = STRIP_CLASS;
-    strip.dataset.reason = normalizeReason(info.reason);
-    // Insert before the textarea (#input for main, .fa-input for popups).
-    const input = host.querySelector('#input, .fa-input');
-    if (input && input.parentNode === host) host.insertBefore(strip, input);
-    else host.appendChild(strip);
-  } else {
-    strip.dataset.reason = normalizeReason(info.reason);
-  }
-  strip.innerHTML =
-    `<span class="error-recovery-icon">${errorIcon(info.reason)}</span>` +
-    `<span class="error-recovery-text"></span>` +
-    `<button class="error-retry-btn" type="button">${escapeHtml(t('chat.errorRetry'))}</button>` +
-    `<button class="error-abandon-btn" type="button">${escapeHtml(t('chat.errorAbandon'))}</button>`;
-  strip.querySelector('.error-recovery-text').textContent = buildStripText(info);
-  const sid = info.sessionId;
-  // N-1 (2026-09-10): the retry button is only actionable when there IS a
-  // user-authored text to re-send — sendRetry's payload source is
-  // lastUserMessageText(), so an injected-only conversation (scheduled task /
-  // Mail / delegate driven) has nothing to replay. Until now the button stayed
-  // visible and clickable in that case while the click did nothing but a
-  // console.warn — the same "visible, clickable, no feedback" defect class this
-  // batch exists to remove (and the strip text promised 重试). Probe the SAME
-  // function the click path uses, so the state can never disagree with it, and
-  // turn the no-op into a disabled control that says why.
-  //
-  // The reason rides ON the button (label swap) rather than in a sibling hint
-  // span on purpose: the strip row is a fixed-width flex row (icon + reason +
-  // 2 buttons), and a third text item costs the reason line its width — the
-  // measured first cut dropped it from 13 to ~3 visible chars, and giving the
-  // hint its own wrapped row grew the strip from 1 to 3 rows. Label swap is the
-  // only shape that explains the disabled state at zero layout cost.
-  const retryBtn = strip.querySelector('.error-retry-btn');
-  if (!lastUserMessageText(sid)) {
-    retryBtn.disabled = true;
-    retryBtn.setAttribute('aria-disabled', 'true');
-    retryBtn.dataset.unavailable = 'no-user-message';   // DOM assertion contract
-    retryBtn.textContent = t('chat.errorRetryNoText');
-    retryBtn.title = t('chat.errorRetryNoTextTitle');
-  }
-  retryBtn.addEventListener('click', () => sendRetry(sid));
-  strip.querySelector('.error-abandon-btn').addEventListener('click', () => sendAbandon(sid));
-  return strip;
+function syncRecoveryTypingState(wrap, slot) {
+  if (!wrap || !slot) return;
+  const input = wrap.querySelector('#input');
+  const visible = !slot.hidden;
+  const active = visible && !!input && !input.disabled && (input.value || '').length > 0;
+  slot.classList.toggle('is-typing', active);
+  wrap.classList.toggle('has-recovery-typing', active);
+  wrap.classList.toggle('has-recovery-centered', visible && !active);
 }
 
-/** Apply the amber error-family state to a view's input bar: tint + reason
- *  strip + wake placeholder. Called from main.js on frozen(reason≠schedule). */
+function bindRecoveryTypingListeners(wrap, slot) {
+  const input = wrap && wrap.querySelector('#input');
+  if (!input || input.dataset.recoveryTypingBound === '1') return;
+  input.dataset.recoveryTypingBound = '1';
+  const update = () => syncRecoveryTypingState(wrap, document.getElementById(SLOT_ID));
+  input.addEventListener('focus', update);
+  input.addEventListener('blur', update);
+  input.addEventListener('input', update);
+}
+
+/** Sync the minimalist centered recovery/unfreeze button inside #input-bar for
+ *  the currently active session. Strictly isolated per sessionId.
+ *  - LLM error state: single "重试" button
+ *  - Frozen state: single "解除" button */
+export function syncCenterRecoveryOverlay() {
+  const activeSid = state.activeSessionId || '';
+  const bar = document.getElementById('input-bar');
+  if (!bar) return;
+  const wrap = bar.querySelector('#input-wrap') || bar;
+
+  const legacyOverlay = document.getElementById('chat-recovery-overlay');
+  if (legacyOverlay) legacyOverlay.remove();
+
+  const errInfo = activeSid && state.errorRecovery ? state.errorRecovery[activeSid] : null;
+  const isFrozen = !errInfo && !!activeSid && (
+    (state.frozenSessions && state.frozenSessions.has(activeSid)) ||
+    !!(bar.classList.contains('frozen') && !bar.classList.contains('frozen-error'))
+  );
+
+  let slot = document.getElementById(SLOT_ID);
+  if (!errInfo && !isFrozen) {
+    if (slot) {
+      slot.hidden = true;
+      slot.textContent = '';
+      slot.classList.remove('is-typing');
+      delete slot.dataset.sessionId;
+      delete slot.dataset.mode;
+    }
+    wrap.classList.remove('has-recovery-typing', 'has-recovery-centered');
+    return;
+  }
+
+  if (!slot) {
+    slot = document.createElement('div');
+    slot.id = SLOT_ID;
+    slot.className = 'input-recovery-slot';
+    slot.setAttribute('role', 'region');
+    wrap.appendChild(slot);
+  } else if (slot.parentElement !== wrap) {
+    wrap.appendChild(slot);
+  }
+  bindRecoveryTypingListeners(wrap, slot);
+
+  slot.hidden = false;
+  slot.dataset.sessionId = activeSid;
+  slot.textContent = '';
+
+  if (errInfo) {
+    slot.dataset.mode = 'error';
+    const reason = reasonText(errInfo.reason);
+    slot.setAttribute('aria-label', reason || t('composer.status.error'));
+
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'ui-btn ui-btn-primary input-recovery-btn input-recovery-retry';
+    retryBtn.innerHTML = `${RETRY_ICON_SVG}<span>${escapeHtml(t('chat.recovery.retry'))}</span>`;
+    if (!lastUserMessageText(activeSid)) {
+      retryBtn.disabled = true;
+      retryBtn.setAttribute('aria-disabled', 'true');
+      retryBtn.dataset.unavailable = 'no-user-message';
+      retryBtn.title = t('chat.errorRetryNoTextTitle');
+    } else {
+      retryBtn.title = reason ? `${t('chat.errorRetry')} · ${reason}` : t('chat.errorRetry');
+    }
+    retryBtn.addEventListener('click', () => sendRetry(activeSid));
+    slot.appendChild(retryBtn);
+  } else {
+    slot.dataset.mode = 'frozen';
+    slot.setAttribute('aria-label', t('composer.status.frozen'));
+
+    const unfreezeBtn = document.createElement('button');
+    unfreezeBtn.type = 'button';
+    unfreezeBtn.className = 'ui-btn ui-btn-primary input-recovery-btn input-recovery-unfreeze';
+    unfreezeBtn.innerHTML = `${UNFREEZE_ICON_SVG}<span>${escapeHtml(t('chat.recovery.release'))}</span>`;
+    unfreezeBtn.title = t('chat.recovery.releaseFreezeTitle');
+    unfreezeBtn.addEventListener('click', () => skipCurrentFreeze());
+    slot.appendChild(unfreezeBtn);
+  }
+
+  syncRecoveryTypingState(wrap, slot);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('nf:freeze-changed', () => syncCenterRecoveryOverlay());
+}
+
+/** Apply the error-family state marker to a view's input bar and show the
+ *  centered recovery pill (no input-bar tint/strip/placeholder). */
 export function applyErrorFrozen(view, info) {
   const v = view || (info.sessionId ? findViewBySessionIdSafe(info.sessionId) : null);
-  if (!v || !v.dom || !v.dom.inputBar) return;
-  const bar = v.dom.inputBar;
-  // Amber family: add .frozen-error, NOT .frozen (UI-1 mutex).
-  bar.classList.remove('frozen');
-  bar.classList.add('frozen-error');
-  bar.dataset.errorFrozen = 'true';
-  ensureStrip(v, info);
-  if (v.dom.input) {
-    v.dom.input.placeholder = t('chat.errorRecoveringHint');
+  if (v && v.dom && v.dom.inputBar) {
+    const bar = v.dom.inputBar;
+    bar.classList.remove('frozen');
+    bar.classList.add('frozen-error');
+    bar.dataset.errorFrozen = 'true';
+    const host = stripHost(v);
+    const strip = host && host.querySelector('.' + STRIP_CLASS);
+    if (strip) strip.remove();
   }
+  syncCenterRecoveryOverlay();
 }
 
-/** Clear the amber error-family state from a view (on resumed / terminal).
- *  Removes the tint + strip, resets the placeholder. Does NOT restore the
- *  mode-appropriate placeholder itself — callers run applyInputModes(). */
+/** Clear the error-family state marker from a view and hide the centered pill. */
 export function clearErrorFrozen(sid) {
   const v = findViewBySessionIdSafe(sid);
-  if (!v || !v.dom || !v.dom.inputBar) return;
-  const bar = v.dom.inputBar;
-  bar.classList.remove('frozen-error');
-  delete bar.dataset.errorFrozen;
-  const host = stripHost(v);
-  const strip = host && host.querySelector('.' + STRIP_CLASS);
-  if (strip) strip.remove();
-  if (v.dom.input) v.dom.input.placeholder = '';
+  if (v && v.dom && v.dom.inputBar) {
+    const bar = v.dom.inputBar;
+    bar.classList.remove('frozen-error');
+    delete bar.dataset.errorFrozen;
+    const host = stripHost(v);
+    const strip = host && host.querySelector('.' + STRIP_CLASS);
+    if (strip) strip.remove();
+  }
+  syncCenterRecoveryOverlay();
 }
 
 // ── Escalation decision card (dim: escalated state, §5.3.2) ──────────────

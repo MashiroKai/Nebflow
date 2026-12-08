@@ -18,7 +18,12 @@ import { nfIconHtml } from './iconButtons.js';
 import state from './state.js';
 import { key } from './branding.js';
 import { t } from './i18n.js';
-import { buildManageBar, bindManageActions, syncManageControls, onCancelResult, isFailedSnapshotStatus } from './managePanel.js';
+import { buildManageBar, bindManageActions, syncManageControls, onCancelResult, isFailedSnapshotStatus, fmtUptime } from './managePanel.js';
+import { createUiButton, createUiCloseButton } from './uiKit.js';
+import { buildPanelTitleCapsule } from './mobile/panelHeader.js';
+import { placeStandPopover } from './components/standSelect.js';
+import { EFFORT_OPTIONS, EFFORT_LADDER, EFFORT_BUDGETS, modelNameOf, providerOf } from './composerCapsules.js';
+import { h } from './dom.js';
 import { isErrorReason, errorTileText, errorIcon, reasonText } from './errorRecovery.js';
 // 冻结态误报批（2026-11-05）：页脚冻结词按呈现分类分词（自动恢复族 vs 需人介入族）。
 import { FREEZE_KIND, freezeKindOf } from './freezeState.js';
@@ -218,6 +223,238 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
 .bgagent-md-expand-btn:hover,
 .ds-tool-expand-more:hover {
   color: var(--color-text);
+}
+/* ── 统一面板标准重构（desktop + mobile 同律）─────────────────────────── */
+.bgagent-overlay.flow-agent-overlay.fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  visibility: visible;
+}
+.bgagent-overlay .flow-agent-modal {
+  position: relative;
+  left: auto; top: auto; transform: none;
+  margin: auto;
+  width: min(760px, calc(100vw - 48px));
+  height: min(84vh, 860px);
+}
+body.mobile-layer .bgagent-overlay .flow-agent-modal {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+.bgagent-floating-header {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  z-index: 8;
+  display: grid;
+  grid-template-columns: 40px 1fr 40px;
+  align-items: center;
+  gap: var(--ds-space-2);
+  padding: 14px 16px 8px;
+  background: transparent;
+  border: 0;
+  pointer-events: none;
+}
+.bgagent-floating-header > * {
+  pointer-events: auto;
+}
+.bgagent-floating-header .bgagent-title-capsule {
+  position: relative;
+  top: auto; left: auto; transform: none;
+  justify-self: center;
+  max-width: min(440px, 100%);
+  padding: 7px 18px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--glass-border);
+  background: var(--nf-glass-input-bg);
+  color: var(--color-text);
+  font-size: var(--ds-fs-body);
+  font-weight: var(--ds-fw-title);
+  box-shadow: var(--btn-shadow);
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
+}
+.bgagent-info-fab {
+  position: relative;
+  justify-self: end;
+}
+.bgagent-info-fab svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2;
+  display: block;
+}
+.bgagent-info-fab.has-alert::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-error, #ef4444);
+  pointer-events: none;
+}
+.bgagent-detail-popover {
+  position: absolute;
+  top: 62px;
+  right: 16px;
+  width: min(440px, calc(100% - 32px));
+  max-height: 62vh;
+  overflow-y: auto;
+  z-index: 12;
+  background: var(--ds-surface);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--ds-radius-shell);
+  box-shadow: var(--ds-shadow-panel);
+  padding: var(--ds-space-2);
+}
+.bgagent-detail-popover[hidden] {
+  display: none;
+}
+.bgagent-overlay .flow-agent-chat {
+  padding-top: 72px;
+  scroll-padding-top: 72px;
+  padding-bottom: 84px;
+  scroll-padding-bottom: 84px;
+}
+/* ── 底部控制栏（无边框轻盈悬浮设计，desktop + mobile 统一）──────────── */
+.bgagent-bottom-bar {
+  position: absolute;
+  bottom: 0; left: 0; right: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px 14px;
+  pointer-events: none;
+}
+.bgagent-bottom-bar .bgagent-bottom-pill {
+  pointer-events: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--nf-glass-input-bg);
+  -webkit-backdrop-filter: var(--nf-glass-input-filter);
+  backdrop-filter: var(--nf-glass-input-filter);
+  border: none;
+  box-shadow: var(--nf-glass-shadow);
+}
+.bgagent-bottom-pill .bgagent-status-chip,
+.bgagent-bottom-pill .bgagent-think-chip,
+.bgagent-bottom-pill .bgagent-model-chip {
+  height: 28px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  font-family: inherit;
+  font-size: var(--ds-fs-meta);
+  font-weight: 500;
+  border-radius: var(--ds-radius-pill);
+}
+.bgagent-bottom-pill .bgagent-status-chip {
+  width: auto;
+  max-width: 190px;
+  flex: 0 1 auto;
+  overflow: hidden;
+  padding: 0 8px 0 4px;
+  gap: 6px;
+}
+.bgagent-bottom-pill .bgagent-status-chip .composer-status-dot {
+  width: 7px;
+  height: 7px;
+}
+.bgagent-bottom-pill .bgagent-status-chip .composer-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bgagent-bottom-pill .bgagent-think-chip,
+.bgagent-bottom-pill .bgagent-model-chip {
+  padding: 0 10px;
+  transition: background-color var(--ds-dur-hover) var(--ds-ease-std),
+              color var(--ds-dur-hover) var(--ds-ease-std);
+}
+.bgagent-bottom-pill .bgagent-think-chip {
+  margin-left: auto;
+  margin-right: 0;
+  max-width: 136px;
+}
+.bgagent-bottom-pill .bgagent-model-chip {
+  margin-left: 0;
+  max-width: 184px;
+  text-overflow: ellipsis;
+}
+@media (hover: hover) {
+  .bgagent-bottom-pill .bgagent-think-chip:hover,
+  .bgagent-bottom-pill .bgagent-model-chip:hover {
+    background: var(--ds-wash-16, rgba(128, 128, 128, 0.14));
+    border-color: transparent;
+  }
+}
+.bgagent-bottom-pill .bgagent-think-chip[aria-expanded="true"],
+.bgagent-bottom-pill .bgagent-model-chip[aria-expanded="true"] {
+  background: var(--ds-wash-16, rgba(128, 128, 128, 0.14));
+}
+body.mobile-layer .bgagent-overlay .bgagent-bottom-bar {
+  gap: 8px;
+  padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+}
+body.mobile-layer .bgagent-overlay .bgagent-bottom-pill {
+  gap: 2px;
+  padding: 5px 8px;
+  overflow: hidden;
+}
+body.mobile-layer .bgagent-overlay .bgagent-status-chip {
+  max-width: 120px;
+  padding: 0 6px 0 4px;
+}
+body.mobile-layer .bgagent-overlay .bgagent-think-chip {
+  max-width: 100px;
+  padding: 0 8px;
+}
+body.mobile-layer .bgagent-overlay .bgagent-model-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 120px;
+  padding: 0 8px;
+}
+.bgagent-turn-actions {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.bgagent-turn-actions .ds-turn-btn {
+  border: none;
+  box-shadow: var(--nf-glass-shadow);
+}
+.bgagent-turn-actions .ds-turn-btn--retry {
+  background: var(--nf-glass-input-bg);
+  -webkit-backdrop-filter: var(--nf-glass-input-filter);
+  backdrop-filter: var(--nf-glass-input-filter);
+  color: var(--color-text);
+  border: none;
+  box-shadow: var(--nf-glass-shadow);
+}
+@media (hover: hover) {
+  .bgagent-turn-actions .ds-turn-btn--retry:hover:not(:disabled) {
+    background: var(--ds-wash-16, rgba(128, 128, 128, 0.14));
+    border-color: transparent;
+  }
+}
+.bgagent-overlay .flow-agent-footer {
+  display: none;
 }
 </style>`);
 }
@@ -711,15 +948,23 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
   // 关不掉窗口）；② 靠右改由 `.flow-agent-name { margin-right: auto }` 实现
   // （见上方注入样式块），关闭键因此贴行尾右缘。`id` 不变 ⇒ 既有点击腿、
   // 探针与规格（bg-merged-panel / subagent-panel-open-geometry）零改动。
+  const shortTitle = agentName || taskDescription || entry.meta.agentName || 'Sub-agent';
   popupOverlay.innerHTML = `
     <div class="flow-agent-modal">
-      <div class="flow-agent-header">
-        ${isMobileLayer() ? '' : `<button type="button" class="flow-agent-close ui-close-btn nf-glass" id="bgagent-close" aria-label="${esc(t('modal.close'))}" title="${esc(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
-        <span class="flow-agent-name">${esc(agentName || taskDescription || entry.meta.agentName || 'Sub-agent')}</span>
-        <span class="flow-agent-model" id="bgagent-model"></span>
-        <select class="bgagent-model-switch" id="bgagent-model-switch" aria-label="${esc(t('delegate.modelSwitch'))}" title="${esc(t('delegate.modelSwitch'))}"></select>
+      <div class="bgagent-floating-header"></div>
+      <div class="bgagent-detail-popover" id="bgagent-detail-popover" hidden></div>
+      <div class="bgagent-bottom-bar" id="bgagent-bottom-bar">
+        <div class="bgagent-bottom-pill nf-glass">
+          <div class="mchain-chip composer-status s-idle bgagent-status-chip" id="bgagent-status-chip" role="status">
+            <span class="composer-status-dot" aria-hidden="true"></span>
+            <span class="composer-status-text" id="bgagent-status-text"></span>
+          </div>
+          <button type="button" class="mchain-chip composer-model composer-think bgagent-think-chip" id="bgagent-think-chip" aria-haspopup="listbox" aria-expanded="false"></button>
+          <button type="button" class="mchain-chip composer-model bgagent-model-chip" id="bgagent-model-chip" aria-haspopup="listbox" aria-expanded="false"></button>
+        </div>
+        <div class="bgagent-turn-actions" id="bgagent-turn-actions"></div>
       </div>
-      <div class="flow-agent-footer" id="bgagent-footer">
+      <div class="flow-agent-footer" id="bgagent-footer" style="display:none">
         <span class="fa-status-dot"></span>
         <span class="fa-task">${esc(entry.meta.task || 'Session')}</span>
         <span class="fa-phase" style="display:none"></span>
@@ -735,24 +980,76 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
 
   document.body.appendChild(popupOverlay);
   const modal = /** @type {HTMLElement} */ (popupOverlay.querySelector('.flow-agent-modal'));
+  const detailPopover = /** @type {HTMLElement} */ (popupOverlay.querySelector('#bgagent-detail-popover'));
+  const bottomBar = /** @type {HTMLElement} */ (popupOverlay.querySelector('#bgagent-bottom-bar'));
   const footer = popupOverlay.querySelector('#bgagent-footer');
-  modal.insertBefore(entry.container, footer);
+  modal.insertBefore(entry.container, bottomBar);
   entry.footerEl = footer;
+
+  // 统一悬浮透明顶带（桌面端：左上 40×40 × + 居中毛玻璃标题胶囊 + 右上 40×40 info 详情钮）
+  const floatingHeader = popupOverlay.querySelector('.bgagent-floating-header');
+  if (floatingHeader && !isMobileLayer()) {
+    const closeBtn = createUiCloseButton({
+      id: 'bgagent-close',
+      ariaLabel: t('modal.close'),
+      title: t('modal.close'),
+      onClick: () => closeStepPopup(),
+    });
+    const titleCapsule = buildPanelTitleCapsule(shortTitle);
+    titleCapsule.classList.add('bgagent-title-capsule');
+    const infoBtn = createUiButton({
+      variant: 'glass',
+      icon: 'info',
+      iconOnly: true,
+      ariaLabel: t('bgagent.more'),
+      title: t('bgagent.more'),
+      className: 'g2-fab bgagent-info-fab',
+      onClick: (e) => {
+        e.stopPropagation();
+        if (!detailPopover) return;
+        const nextOpen = detailPopover.hidden;
+        detailPopover.hidden = !nextOpen;
+        infoBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+      },
+    });
+    infoBtn.id = 'bgagent-info-fab';
+    infoBtn.setAttribute('aria-expanded', 'false');
+    floatingHeader.append(closeBtn, titleCapsule, infoBtn);
+  }
 
   setTimeout(() => {
     if (currentStepId !== nodeSessionId || !popupOverlay || !entry.view.visible) return;
+    mountBottomCapsules(popupOverlay, nodeSessionId);
     renderModelBadge();
     if (nodeSessionId.startsWith('external-')) mountExternalModelControl(popupOverlay, nodeSessionId);
     mobileSheetBack(popupOverlay, closeStepPopup);
 
     const bar = buildManageBar();
-    footer.querySelector('.fa-manage-slot')?.replaceWith(bar.root);
+    // 终止/重试按钮对齐主会话 .ds-turn-btn--stop / --retry 设计
+    if (bar.stopBtn) {
+      bar.stopBtn.className = 'ds-turn-btn ds-turn-btn--stop';
+      bar.stopBtn.innerHTML = '';
+      bar.stopBtn.appendChild(h('i', { 'data-lucide': 'square' }));
+    }
+    if (bar.retryBtn) {
+      bar.retryBtn.className = 'ds-turn-btn ds-turn-btn--retry';
+      bar.retryBtn.innerHTML = '';
+      bar.retryBtn.appendChild(h('i', { 'data-lucide': 'rotate-ccw' }));
+    }
+    const turnActions = popupOverlay.querySelector('#bgagent-turn-actions');
+    if (turnActions) {
+      if (bar.retryBtn) turnActions.appendChild(bar.retryBtn);
+      if (bar.stopBtn) turnActions.appendChild(bar.stopBtn);
+    }
     entry.manageBar = bar;
     bindManageActions(bar, () => currentStepId, () => ({
       name: agentName || taskDescription || entry.meta.agentName || entry.meta.task || '',
       status: entry.meta.status || '',
     }));
-    import('./utils.js').then(({ createIconsIn }) => { createIconsIn(bar.root); });
+    import('./utils.js').then(({ createIconsIn }) => {
+      if (turnActions && turnActions.isConnected) createIconsIn(turnActions);
+      if (floatingHeader && floatingHeader.isConnected) createIconsIn(floatingHeader);
+    });
     updateFooterStatus(entry);
 
     setTimeout(() => {
@@ -762,14 +1059,6 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
       });
       if (bgMobileChromeApi) {
         updateFooterStatus(entry);
-        // 流末端净空批（作者 2026-12-05 21:01「后台智能体对话窗口底部有一大段截断」）：
-        // 本弹窗的底部让位此前是**常量公式**（--ask-fab-bottom + --mtap-lg +
-        // --ds-space-3 = 84px，语义 = 给右下悬浮终止钮让位）。终止钮只在可终止态
-        // 才有盒子：冻结/已停态 display:none、盒子 0×0，常量照付 84px ⇒ 流末端
-        // 永远留一块内容吃不到的死白（实测 390×844 冻结态 84.2px，滚到底也补不平）。
-        // 改为按层实测：钮在场 = 84px（视觉逐值不变），钮缺席 = 0（死白消失）。
-        // 发布面 = overlay（.flow-agent-chat 的祖先），关窗时随 DOM 一起消失，
-        // 并由 closeStepPopup 显式停表（不留陈旧读数）。
         if (entry.stopTailReserve) entry.stopTailReserve();
         entry.stopTailReserve = watchBottomReserve(
           entry.container, BGAGENT_BOTTOM_CHROME, popupOverlay, '--bgagent-chat-reserve',
@@ -777,15 +1066,13 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
       }
       setTimeout(() => {
         if (currentStepId !== nodeSessionId || !popupOverlay || !entry.view.visible) return;
-        const stripHost = bgMobileChromeApi ? bgMobileChromeApi.sheetBody : modal;
-        const stripAnchor = bgMobileChromeApi ? bgMobileChromeApi.sheetAnchor : entry.container;
-        // 信息头先挂（弹窗头正下方 / 手机 ⋯ 详情体顶部）：作者要的「项目/任务/插件/
-        // 产物」四项在这里如实可读，对话内容区零触碰。
-        mountAgentInfoHeader(nodeSessionId, stripHost, stripAnchor);
-        mountDelegateStrip(nodeSessionId, stripHost, stripAnchor, { hideTask: !bgMobileChromeApi });
-        if (entry.lastRawMsgs) fillStripTaskBody(nodeSessionId, entry.lastRawMsgs);
-        if (bgMobileChromeApi) bgMobileChromeApi.autoExpandStrip(bgMobileChromeApi.sheetBody, nodeSessionId);
+        const stripHost = bgMobileChromeApi ? bgMobileChromeApi.sheetBody : detailPopover;
+        const stripAnchor = bgMobileChromeApi ? bgMobileChromeApi.sheetAnchor : null;
         if (stripHost instanceof HTMLElement) {
+          mountAgentInfoHeader(nodeSessionId, stripHost, stripAnchor);
+          mountDelegateStrip(nodeSessionId, stripHost, stripAnchor, { hideTask: !bgMobileChromeApi });
+          if (entry.lastRawMsgs) fillStripTaskBody(nodeSessionId, entry.lastRawMsgs);
+          if (bgMobileChromeApi) bgMobileChromeApi.autoExpandStrip(bgMobileChromeApi.sheetBody, nodeSessionId);
           mountSessionWorkStrip(nodeSessionId, stripHost, stripAnchor);
         }
       }, 24);
@@ -794,8 +1081,11 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
 
   popupOverlay.addEventListener('click', (e) => {
     const target = e.target;
-    // `id` is declared on Element, not on EventTarget — narrow before reading it.
-    if (target === popupOverlay || (target instanceof Element && target.id === 'bgagent-close')) closeStepPopup();
+    if (detailPopover && !detailPopover.hidden && target instanceof Element && !detailPopover.contains(target) && !target.closest('#bgagent-info-fab')) {
+      detailPopover.hidden = true;
+      popupOverlay.querySelector('#bgagent-info-fab')?.setAttribute('aria-expanded', 'false');
+    }
+    if (target === popupOverlay || (target instanceof Element && target.closest('#bgagent-close'))) closeStepPopup();
   });
 
   // Scroll-to-top gate → the older page, same gate the primary window uses
@@ -861,6 +1151,7 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
 
 export function closeStepPopup() {
   if (!popupOverlay) return;
+  unmountBottomCapsules();
   closeBgAgentMobileChrome(); // 手机端简化批：chrome 账本（胶囊节拍）随弹窗关闭停（幂等）
   bgMobileChromeApi = null;
   unmountSessionWorkStrip(); // #752「会话在做什么」条随弹窗关闭停拍、摘除（幂等）
@@ -1380,6 +1671,12 @@ function updateFooterStatus(entry) {
   }
   // Management cluster: state-linked buttons + permission matrix.
   syncManageControls(entry.manageBar, entry.meta, currentStepId);
+  syncBgStatusChip(entry);
+  const infoFab = popupOverlay?.querySelector('#bgagent-info-fab');
+  if (infoFab) {
+    const st = String(entry.meta.status || '');
+    infoFab.classList.toggle('has-alert', st === 'failed' || st === 'stuck' || st === 'frozen');
+  }
   // 手机端简化批：顶带状态胶囊与页脚同一拍刷新（词面/时长/动作区开合）。
   if (bgMobileChromeApi) bgMobileChromeApi.refresh(entry.meta);
 }
@@ -1448,33 +1745,314 @@ function modelBadgeHtml(current, preferred) {
     : `<span class="flow-agent-subtitle">${esc(current)}</span>`;
 }
 
-function renderModelBadge() {
-  renderModelSwitch(); // 模型粒度批：单切下拉与徽标同帧刷新（自带值变化守卫）
-  const el = popupOverlay?.querySelector('#bgagent-model');
-  if (!el) return;
-  const live = currentStepId ? state.sessionModelInfo[currentStepId]?.model : null;
+let bgModelMenuEl = null;
+let bgThinkMenuEl = null;
+let bgMenuCleanup = null;
+let bgModelMenuLevel = 'providers';
+let bgModelMenuProvider = '';
+
+function closeBgCapsuleMenus() {
+  if (bgModelMenuEl && !bgModelMenuEl.hidden) {
+    bgModelMenuEl.hidden = true;
+    popupOverlay?.querySelector('#bgagent-model-chip')?.setAttribute('aria-expanded', 'false');
+  }
+  if (bgThinkMenuEl && !bgThinkMenuEl.hidden) {
+    bgThinkMenuEl.hidden = true;
+    popupOverlay?.querySelector('#bgagent-think-chip')?.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function unmountBottomCapsules() {
+  closeBgCapsuleMenus();
+  if (bgMenuCleanup) {
+    bgMenuCleanup();
+    bgMenuCleanup = null;
+  }
+  if (bgModelMenuEl) { bgModelMenuEl.remove(); bgModelMenuEl = null; }
+  if (bgThinkMenuEl) { bgThinkMenuEl.remove(); bgThinkMenuEl = null; }
+}
+
+function syncBgStatusChip(entry) {
+  const chip = popupOverlay?.querySelector('#bgagent-status-chip');
+  const textEl = popupOverlay?.querySelector('#bgagent-status-text');
+  if (!chip || !textEl || !entry) return;
+  const status = String(entry.meta?.status || '');
+  const stateCls =
+    (status === 'running' || status === 'thinking' || status === 'tool' || status === 'responding') ? 's-nebula'
+      : (status === 'failed' || status === 'stuck') ? 's-frozenerr'
+      : (status === 'waiting' || status === 'frozen') ? 's-frozen'
+      : 's-idle';
+  for (const c of ['s-idle', 's-nebula', 's-frozen', 's-frozenerr', 's-processing', 's-offline', 's-bg']) {
+    chip.classList.toggle(c, c === stateCls);
+  }
+  const word =
+    (status === 'running' || status === 'thinking' || status === 'tool' || status === 'responding') ? t('bg.running')
+      : status === 'waiting' ? t('subagents.status.waiting')
+      : status === 'frozen' ? t('subagents.status.frozen')
+      : status === 'stuck' ? t('subagents.status.stuck')
+      : status === 'failed' ? t('bg.failed')
+      : status === 'done' ? t('bg.completed')
+      : status === 'stopped' ? t('bg.cancelled')
+      : t('subagents.status.idle');
+  const started = entry.meta?.startedAt || null;
+  const dur = (started && status !== 'done') ? fmtUptime(Date.now() - started) : '';
+  const label = dur ? `${word} · ${dur}` : word;
+  textEl.textContent = label;
+  chip.title = label;
+}
+
+function bgThinkSnapshot(sessionId) {
+  const sessionTm = (state.sessionThinkingSelections && sessionId && state.sessionThinkingSelections[sessionId]) || null;
+  const tm = sessionTm || state.thinkingMode || null;
+  const enabled = !!(tm && tm.enabled !== false);
+  const rawEffort = (tm && tm.effort) || '';
+  let level = enabled ? EFFORT_LADDER.indexOf(rawEffort) : -1;
+  if (enabled && level < 0) level = 2;
+  const effort = enabled ? EFFORT_LADDER[level] : 'off';
+  return {
+    effort,
+    enabled,
+    label: enabled ? t('composer.think.level.' + effort) : t('settings.thinkingEffort.off'),
+  };
+}
+
+function bgModelSnapshot(sessionId) {
+  const selected = state.sessionModelSelections?.[sessionId];
+  const explicit = selected !== undefined ? selected : '';
+  const live = sessionId ? state.sessionModelInfo[sessionId]?.model : '';
   const cfg = popupModelCfg || {};
-  const current = live || cfg.current || cfg.preferred || '';
-  let html = modelBadgeHtml(current, cfg.preferred);
-  // 一并收掉重复串（下拉收编批 2026-11-07 作者报障「不美观」的实拍构成）：下拉
-  // 选的当前值本身就等于 current（选项表由 current 领衔）⇒ 徽标再印一遍同一串
-  // 就是同一个模型名在标题行出现两次。徽标只在**它说的是另一件事**时出现：
-  // 会话实际在用 B 而下拉已指向 C（下一 turn 才生效 / 引擎回落），此时 B 是有
-  // 增量的信息（#308 口径：不许把配置值当实际值展示）。
-  const shown = popupOverlay?.querySelector('#bgagent-model-switch')?.value || '';
-  if (shown && current === shown) html = '';
-  // 空徽标不留位（flex gap 会给零宽件也留一格缝）：徽标是条件件，无内容即隐形。
-  el.hidden = !html;
-  if (html === lastModelBadgeHtml) return; // unchanged — no DOM write
-  lastModelBadgeHtml = html;
-  el.innerHTML = html;
+  const effective = explicit || live || cfg.current || cfg.preferred || '';
+  const text = explicit ? modelNameOf(explicit) : (effective ? modelNameOf(effective) : t('delegate.modelFollowSlot'));
+  return { explicit, effective, text };
+}
+
+function makeCapsuleMenuRow({ text, sub = '', current = false, ref = '' }) {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'composer-model-item' + (current ? ' active' : '');
+  row.setAttribute('role', 'option');
+  row.setAttribute('aria-selected', current ? 'true' : 'false');
+  row.dataset.ref = ref;
+  const top = document.createElement('div');
+  top.className = 'composer-model-row';
+  const name = document.createElement('span');
+  name.className = 'composer-model-name';
+  name.textContent = text;
+  top.appendChild(name);
+  row.appendChild(top);
+  if (sub) {
+    const subEl = document.createElement('span');
+    subEl.className = 'composer-model-sub';
+    subEl.textContent = sub;
+    row.appendChild(subEl);
+  }
+  return row;
+}
+
+function renderBgThinkChip(sessionId) {
+  const chip = popupOverlay?.querySelector('#bgagent-think-chip');
+  if (!chip) return;
+  const snap = bgThinkSnapshot(sessionId);
+  chip.textContent = t('composer.think.chip', { label: snap.label });
+  chip.title = t('composer.think.title');
+}
+
+function renderBgModelChip(sessionId) {
+  const chip = popupOverlay?.querySelector('#bgagent-model-chip');
+  if (!chip) return;
+  const snap = bgModelSnapshot(sessionId);
+  chip.textContent = snap.text;
+  chip.title = snap.effective || t('delegate.modelFollowSlot');
+}
+
+function renderBgThinkMenu(sessionId) {
+  if (!bgThinkMenuEl) return;
+  const snap = bgThinkSnapshot(sessionId);
+  bgThinkMenuEl.textContent = '';
+  for (const effort of EFFORT_OPTIONS) {
+    const label = effort === 'off' ? t('settings.thinkingEffort.off') : t('composer.think.level.' + effort);
+    const row = makeCapsuleMenuRow({ ref: effort, text: label, current: snap.effort === effort });
+    row.dataset.effort = effort;
+    bgThinkMenuEl.appendChild(row);
+  }
+}
+
+function renderBgModelMenu(sessionId) {
+  if (!bgModelMenuEl) return;
+  const snap = bgModelSnapshot(sessionId);
+  const currentRef = snap.explicit || '';
+  const currentProvider = providerOf(currentRef || snap.effective);
+  const refs = (state.allModelRefs || []).slice();
+  if (currentRef && !refs.includes(currentRef)) refs.unshift(currentRef);
+  bgModelMenuEl.textContent = '';
+  if (bgModelMenuLevel === 'models') {
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'composer-model-back';
+    back.dataset.action = 'back';
+    back.textContent = t('composer.modelChip.back');
+    bgModelMenuEl.appendChild(back);
+    for (const r of refs) {
+      if (providerOf(r) !== bgModelMenuProvider) continue;
+      bgModelMenuEl.appendChild(makeCapsuleMenuRow({
+        ref: r,
+        text: modelNameOf(r),
+        current: r === currentRef,
+      }));
+    }
+    return;
+  }
+  bgModelMenuEl.appendChild(makeCapsuleMenuRow({
+    ref: '',
+    text: t('delegate.modelFollowSlot'),
+    current: !currentRef,
+  }));
+  const seen = new Set();
+  for (const r of refs) {
+    const pid = providerOf(r);
+    if (!pid || seen.has(pid)) continue;
+    seen.add(pid);
+    bgModelMenuEl.appendChild(makeCapsuleMenuRow({
+      ref: pid,
+      text: pid,
+      current: !!(currentRef && pid === currentProvider),
+    }));
+  }
+}
+
+function mountBottomCapsules(overlay, sessionId) {
+  unmountBottomCapsules();
+  const thinkChip = overlay.querySelector('#bgagent-think-chip');
+  const modelChip = overlay.querySelector('#bgagent-model-chip');
+  if (!thinkChip || !modelChip) return;
+
+  bgThinkMenuEl = document.createElement('div');
+  bgThinkMenuEl.className = 'composer-model-menu';
+  bgThinkMenuEl.id = 'bgagent-think-menu';
+  bgThinkMenuEl.setAttribute('role', 'listbox');
+  bgThinkMenuEl.hidden = true;
+  document.body.appendChild(bgThinkMenuEl);
+
+  bgModelMenuEl = document.createElement('div');
+  bgModelMenuEl.className = 'composer-model-menu';
+  bgModelMenuEl.id = 'bgagent-model-menu';
+  bgModelMenuEl.setAttribute('role', 'listbox');
+  bgModelMenuEl.hidden = true;
+  document.body.appendChild(bgModelMenuEl);
+
+  renderBgThinkChip(sessionId);
+  renderBgModelChip(sessionId);
+
+  thinkChip.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (!bgThinkMenuEl) return;
+    const willOpen = bgThinkMenuEl.hidden;
+    closeBgCapsuleMenus();
+    if (!willOpen) return;
+    renderBgThinkMenu(currentStepId || sessionId);
+    bgThinkMenuEl.hidden = false;
+    thinkChip.setAttribute('aria-expanded', 'true');
+    placeStandPopover(bgThinkMenuEl, thinkChip, { maxWidth: 180, minWidth: 140, align: 'center', fitWidth: true, prefer: 'up' });
+  });
+
+  bgThinkMenuEl.addEventListener('click', (ev) => {
+    const row = ev.target instanceof Element ? ev.target.closest('button') : null;
+    if (!row) return;
+    const effort = row.dataset.effort || '';
+    const sid = currentStepId || sessionId;
+    closeBgCapsuleMenus();
+    if (!effort || !sid) return;
+    if (effort === 'off') {
+      sendWs({ type: 'setSessionThinking', sessionId: sid, thinking: { enabled: false, budgetTokens: 32000 } });
+    } else {
+      const budgetTokens = EFFORT_BUDGETS[effort] ?? 32000;
+      sendWs({ type: 'setSessionThinking', sessionId: sid, thinking: { enabled: true, effort, budgetTokens } });
+    }
+    if (!state.sessionThinkingSelections) state.sessionThinkingSelections = {};
+    state.sessionThinkingSelections[sid] = effort === 'off'
+      ? { enabled: false, budgetTokens: 32000 }
+      : { enabled: true, effort, budgetTokens: EFFORT_BUDGETS[effort] ?? 32000 };
+    renderBgThinkChip(sid);
+  });
+
+  modelChip.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (!bgModelMenuEl) return;
+    const willOpen = bgModelMenuEl.hidden;
+    closeBgCapsuleMenus();
+    if (!willOpen) return;
+    bgModelMenuLevel = 'providers';
+    bgModelMenuProvider = '';
+    const sid = currentStepId || sessionId;
+    if (sid) sendWs({ type: 'getModelOptions', sessionId: sid });
+    renderBgModelMenu(sid);
+    bgModelMenuEl.hidden = false;
+    modelChip.setAttribute('aria-expanded', 'true');
+    placeStandPopover(bgModelMenuEl, modelChip, { maxWidth: 260, minWidth: 180, align: 'right', fitWidth: true, prefer: 'up' });
+  });
+
+  bgModelMenuEl.addEventListener('click', (ev) => {
+    const row = ev.target instanceof Element ? ev.target.closest('button') : null;
+    if (!row) return;
+    ev.stopPropagation();
+    const sid = currentStepId || sessionId;
+    if (row.dataset.action === 'back') {
+      bgModelMenuLevel = 'providers';
+      bgModelMenuProvider = '';
+      renderBgModelMenu(sid);
+      placeStandPopover(bgModelMenuEl, modelChip, { maxWidth: 260, minWidth: 180, align: 'right', fitWidth: true, prefer: 'up' });
+      return;
+    }
+    const ref = row.dataset.ref ?? '';
+    if (bgModelMenuLevel === 'providers' && ref !== '') {
+      bgModelMenuLevel = 'models';
+      bgModelMenuProvider = ref;
+      renderBgModelMenu(sid);
+      placeStandPopover(bgModelMenuEl, modelChip, { maxWidth: 260, minWidth: 180, align: 'right', fitWidth: true, prefer: 'up' });
+      return;
+    }
+    closeBgCapsuleMenus();
+    if (!sid) return;
+    sendWs({ type: 'setSessionModel', sessionId: sid, modelRef: ref || null });
+    if (!state.sessionModelSelections) state.sessionModelSelections = {};
+    state.sessionModelSelections[sid] = ref || '';
+    renderBgModelChip(sid);
+  });
+
+  const onDocClick = (ev) => {
+    const tgt = ev.target;
+    if (tgt instanceof Node && (bgModelMenuEl?.contains(tgt) || bgThinkMenuEl?.contains(tgt) || modelChip.contains(tgt) || thinkChip.contains(tgt))) return;
+    closeBgCapsuleMenus();
+  };
+  const onDocKey = (ev) => {
+    if (ev.key === 'Escape') closeBgCapsuleMenus();
+  };
+  document.addEventListener('click', onDocClick);
+  document.addEventListener('keydown', onDocKey);
+  bgMenuCleanup = () => {
+    document.removeEventListener('click', onDocClick);
+    document.removeEventListener('keydown', onDocKey);
+  };
+}
+
+function renderModelBadge() {
+  if (currentStepId) {
+    renderBgModelChip(currentStepId);
+    renderBgThinkChip(currentStepId);
+  }
 }
 
 function mountExternalModelControl(overlay, sessionId) {
   const executor = ['claude-code', 'codex', 'zcode'].find(id => sessionId.startsWith(`external-${id}-`));
   if (!executor) return;
-  const select = overlay.querySelector('#bgagent-model-switch');
-  select.hidden = true;
+  const modelChip = overlay.querySelector('#bgagent-model-chip');
+  const thinkChip = overlay.querySelector('#bgagent-think-chip');
+  if (modelChip) modelChip.hidden = true;
+  if (thinkChip) thinkChip.hidden = true;
+  const host = overlay.querySelector('#bgagent-detail-popover') || overlay.querySelector('.flow-agent-modal');
+  if (!host) return;
   const container = document.createElement('div');
   container.className = 'bgagent-delegate-strip';
   const label = document.createElement('label');
@@ -1482,7 +2060,7 @@ function mountExternalModelControl(overlay, sessionId) {
   const status = document.createElement('span');
   status.setAttribute('role', 'status');
   container.append(label, status);
-  overlay.querySelector('.flow-agent-header').after(container);
+  host.prepend(container);
   const token = localStorage.getItem(key('token')) || '';
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const url = `/api/executors/${encodeURIComponent(executor)}/model`;
@@ -1525,51 +2103,7 @@ function mountExternalModelControl(overlay, sessionId) {
   }).catch(() => { if (overlay.isConnected) status.textContent = t('delegate.externalModelError'); });
 }
 
-// 模型粒度批（作者令 2026-11-06 20:36）：弹窗头**单切**下拉 = 单会话模型切换的
-// 承载面（「点击具体的对话框里去选择切换」）。选项 = state.allModelRefs（WS
-// modelOptions 帧，main.js 单点落 state）∪ 当前生效值；空值项 = 「跟随类别（默认）」
-// ⇒ modelRef null（清会话 override，回落类别槽链/派发钉链/agent 自身链的既有
-// 优先级）。发送 = WS `setSessionModel`（引擎 WsConfigHandlers 单点：解析 ref →
-// sessionModelOverrides；模型失效时只在面板显示 + 静默等待，零向上通知）。
 let lastModelSwitchSig = null; // value-change guard — keep DOM stable
-
-function renderModelSwitch() {
-  const el = popupOverlay?.querySelector('#bgagent-model-switch');
-  if (!el) return;
-  const selected = state.sessionModelSelections?.[currentStepId];
-  // The live/role model is not a session override. Only the explicit
-  // selection determines the source shown by this control.
-  const current = selected !== undefined ? selected : '';
-  const refs = (state.allModelRefs || []).slice();
-  if (current && !refs.includes(current)) refs.unshift(current);
-  const sig = current + '|' + refs.join(',');
-  // 守卫双条件：sig 未变**且**这个 DOM 实例已经填过选项。只看 sig 会在「换到另一个
-  // 同模型同选项表的会话」时把新 <select> 留成空壳（与 open 复位互为冗余防线）。
-  if (sig === lastModelSwitchSig && el.options.length) return;
-  lastModelSwitchSig = sig;
-  // DOM 构建器写法（component-contract R5：不裸写 innerHTML——选项文本全部
-  // textContent，无净化面绕过）。
-  el.textContent = '';
-  const def = document.createElement('option');
-  def.value = '';
-  def.textContent = t('delegate.modelFollowSlot');
-  if (!current) def.selected = true;
-  el.appendChild(def);
-  for (const r of refs) {
-    const opt = document.createElement('option');
-    opt.value = r;
-    opt.textContent = r;
-    if (r === current) opt.selected = true;
-    el.appendChild(opt);
-  }
-  el.onchange = () => {
-    const v = el.value || '';
-    if (!currentStepId) return;
-    sendWs({ type: 'setSessionModel', sessionId: currentStepId, modelRef: v || null });
-    // Wait for the server acknowledgement; selecting is not a retry.
-    el.value = current;
-  };
-}
 
 /** Fetch agent model config and render a badge in the popup header. */
 async function fetchAgentModelBadge(agentName) {

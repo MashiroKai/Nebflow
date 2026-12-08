@@ -230,7 +230,7 @@ import { initChatView, chatViews, findViewBySessionId, activeView, setActiveView
 // 回合活动流条（turnActivity.js，对话层活性批 2026-10-22）已整链退役 ——
 // 2026-10-23 作者令逐字「这个活动面板我不是让删掉吗，就是对话框上面这个」。
 // 防复活钉：tests/turn-activity-stream.spec.mjs。
-import { isErrorReason, normalizeReason, applyErrorFrozen, clearErrorFrozen, renderEscalationCard } from './errorRecovery.js';
+import { isErrorReason, normalizeReason, applyErrorFrozen, clearErrorFrozen, renderEscalationCard, syncCenterRecoveryOverlay } from './errorRecovery.js';
 import { handleFlowAgentHistory, openStepPopup as openFlowStepPopup } from './flowAgentPopup.js';
 import { handleBgAgentHistory, openStepPopup as openBgAgentPopup, cleanupBgAgentView } from './bgAgentPopup.js';
 import { openBgTaskOutput } from './bgTaskOutputPopup.js';
@@ -1100,18 +1100,14 @@ onMessage('frozen', (msg) => {
         setFrozenBarState(v, true);
         // Clear any stale error-family state (reason may change across events —
         // UI-1 mutex must hold in both directions).
+        delete state.errorRecovery[sid];
         v.dom.inputBar.classList.remove('frozen-error');
         delete v.dom.inputBar.dataset.errorFrozen;
         const host = v.dom.inputBar.querySelector('#input-wrap');
         const strip = host && host.querySelector('.error-recovery-strip');
         if (strip) strip.remove();
+        syncCenterRecoveryOverlay();
       }
-    }
-    if (v.dom && v.dom.input && !isError) {
-      const clock = formatResumeClock(msg.resumeAt || null);
-      v.dom.input.placeholder = clock
-        ? t('chat.frozenPlaceholder', { time: clock })
-        : t('chat.frozenPlaceholderNoTime');
     }
   }
 });
@@ -1135,6 +1131,7 @@ onMessage('resumed', (msg) => {
     // Restore the mode-appropriate placeholder (default / skill / ask / plan)
     import('./input.js').then(({ applyInputModes }) => applyInputModes());
   }
+  syncCenterRecoveryOverlay();
 });
 
 // Window boundary crossings (window start/end) without any event: tick.
@@ -3248,14 +3245,52 @@ onMessage('agentDone', (msg, view) => {
   if (view) view.stream.activeAgentId = null;
 });
 
+function syncFrozenBarForSession(sessionId) {
+  const pv = chatViews.primary;
+  const bar = pv && pv.dom && pv.dom.inputBar;
+  if (!pv || !bar) return;
+  const sid = sessionId || state.activeSessionId || '';
+  bar.classList.remove('frozen', 'frozen-error');
+  delete bar.dataset.frozen;
+  delete bar.dataset.errorFrozen;
+  const host = bar.querySelector('#input-wrap') || bar;
+  const strip = host.querySelector('.error-recovery-strip');
+  if (strip) strip.remove();
+  setFrozenBarState(pv, false);
+
+  const errInfo = sid && state.errorRecovery ? state.errorRecovery[sid] : null;
+  if (errInfo) {
+    applyErrorFrozen(pv, { sessionId: sid, ...errInfo });
+    setFrozenBarState(pv, false);
+    return;
+  }
+  if (sid && state.frozenSessions.has(sid)) {
+    bar.classList.add('frozen');
+    bar.dataset.frozen = 'true';
+    setFrozenBarState(pv, true);
+    syncCenterRecoveryOverlay();
+    return;
+  }
+  syncCenterRecoveryOverlay();
+  if (pv.dom.input) {
+    pv.dom.input.placeholder = '';
+    import('./input.js').then(({ applyInputModes }) => {
+      if ((state.activeSessionId || '') === sid && !bar.classList.contains('frozen') && !bar.classList.contains('frozen-error')) {
+        applyInputModes();
+      }
+    });
+  }
+  applyLocalFreeze();
+}
+
 // --- Session switch → explorer / task list refresh ---
 window.addEventListener('nebflow-session-change', (e) => {
   const { sessionId } = /** @type {CustomEvent<{sessionId: string}>} */ (e).detail;
   refreshExplorer(sessionId);
   refreshScheduledTasks(sessionId);
   if (sessionId) sendWs({ type: 'getTaskList', sessionId });
-  // ⑩ the frozen input-bar visual follows the newly activated session.
-  applyLocalFreeze();
+  // ⑩ the frozen / error-frozen input-bar visual strictly follows the active sessionId.
+  syncFrozenBarForSession(sessionId);
 });
 
 // --- Compaction events (per-session) ---
