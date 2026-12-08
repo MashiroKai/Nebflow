@@ -180,6 +180,14 @@ export async function showTermTipCustom(a, data) {
   if (generation === termTipGeneration) termCard = card;
 }
 
+/** 选区解释回包到达时就地更新当前打开的自定义卡片。 */
+export function updateTermTipCustom(a, data) {
+  if (!termCard || typeof termCard.update !== 'function') return false;
+  if (a && termTipLink && termTipLink !== a) return false;
+  termCard.update({ title: data?.title || '', summary: data?.content || '' });
+  return true;
+}
+
 /** Click toggles the preview on both desktop and touch, without navigation. */
 export function termTapExpand(a, host) {
   const kind = a.dataset.wikiTermKind;

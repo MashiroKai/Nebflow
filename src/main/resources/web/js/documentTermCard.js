@@ -92,14 +92,16 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
     card.setAttribute('aria-label', '词条预览');
     summary.setAttribute('aria-live', 'polite');
     pathEl.hidden = true;
-    button.textContent = '↗ 打开原词条';
-    button.setAttribute('aria-label', '打开原词条');
     const update = (data) => {
       if (active?.card !== card) return;
       heading.textContent = data.title || '词条';
       summary.textContent = data.summary || '';
       metadata.textContent = data.metadata || '';
+      metadata.hidden = !data.metadata;
       button.hidden = !data.open;
+      button.textContent = data.open ? '↗ 打开原词条' : '';
+      if (data.open) button.setAttribute('aria-label', '打开原词条');
+      else button.removeAttribute('aria-label');
       button.onclick = data.open ? () => { closeCard(false); data.open(); } : null;
       let retry = /** @type {HTMLButtonElement | null} */ (card.querySelector('.document-term-retry'));
       if (data.retry && !retry) {

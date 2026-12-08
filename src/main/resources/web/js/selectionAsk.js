@@ -41,7 +41,7 @@ import { linkifyAskAnswer } from './askTermLinks.js';
 // 药丸几何（作者令逐字「这个 ask 气泡，我要跟 canvas 的 ask 按钮一样」）。
 import { createAskFab } from './askFab.js';
 // 解释弹窗 = canvas 词条弹窗本体（自定义内容形态；见 termTip.js showTermTipCustom）。
-import { showTermTipCustom, hideTermTip } from './termTip.js';
+import { showTermTipCustom, updateTermTipCustom, hideTermTip } from './termTip.js';
 // 标注持久化（作者令 2026-12-05 12:15「…绿色下划线……我希望它持久，让我问完之后可以
 // 一直点击查看」）：落盘层单点 = js/explainStore.js（设备本地 IDB，按会话 id 分区）。
 // 本文件只负责「把选区变成可寻址锚点 + 把锚点画回 DOM + 点击读存档」。
@@ -757,8 +757,9 @@ function ensureAnchor() {
   // 站点类刻意不挂 `.ask-fab`（页面级单点类名归 canvas 那颗，见 askFab.js 头注）。
   const btn = createAskFab({
     className: 'selection-ask-btn',
-    title: tt('就选中的文字提问', 'Ask about the selection'),
-    label: tt('就选中的文字提问', 'Ask about the selection'),
+    icon: 'explain',
+    title: tt('解释选中的文字', 'Explain selection'),
+    label: tt('解释选中的文字', 'Explain selection'),
   });
   // 保住选区：按钮上的按下不得清掉当前选中（否则 snapshot 落空）。
   btn.addEventListener('mousedown', (e) => e.preventDefault());
@@ -863,9 +864,54 @@ function onAnchorClick() {
   const cur = anchorSpan || selectionSpan();
   if (!cur) { hideAnchor(); return; }
   const snapshot = mergedSelectionSnapshot(cur);
-  // 空选（只有空白）与「跨气泡但一段正文都没取到」都不开面板。
+  // 空选（只有空白）与「跨气泡但一段正文都没取到」都不发解释。
   if (!snapshot || !String(snapshot.selected || '').trim()) { hideAnchor(); return; }
-  openSelectionAsk(snapshot, anchorEl, cur);
+  directExplainSelection(snapshot, cur);
+}
+
+/**
+ * 一键直接解释选中的文字（不弹提问对话框）：
+ * 1. 先按当前文本流记录可寻址锚点并包裹 `.selection-explain-chip` 可点击标注；
+ * 2. 立即在首枚标注旁弹出解释卡片（「解释中…」）；
+ * 3. 发送 `{type:'selectionExplain'}`，回包后原地刷新卡片并落盘 `explainStore`；
+ * 4. 即使关闭卡片，气泡内的绿色下划线可点击标注始终保留，点击可重开查看。
+ */
+function directExplainSelection(snapshot, span) {
+  const sid = sidOfChat();
+  hideAnchor();
+  hideTermTip();
+  const anch = recordAnchor(span, sid);
+  if (anch) ensureAnchorChips(anch);
+  try { window.getSelection()?.removeAllRanges(); } catch { /* noop */ }
+  const explainRow = {
+    role: 'ai',
+    text: tt('解释中…', 'Explaining…'),
+    cls: 'selection-explain-answer',
+    ts: Date.now(),
+    pending: true,
+    anchorId: anch ? anch.id : '',
+    round: anch ? anch.round : '',
+  };
+  liveExplainRow = explainRow;
+  const chat = document.getElementById('chat');
+  const firstChip = anch && chat ? chipsOfAnchor(chat, anch.id)[0] || null : null;
+  if (firstChip && anch) {
+    explainPickEl = firstChip;
+    explainTipBody = () => archiveTextOf(anch);
+    explainTipShow(firstChip, tt('解释中…', 'Explaining…'), archiveTextOf(anch));
+  }
+  const requestId = 'sx' + (++explainSeq) + '-' + Date.now().toString(36);
+  explainPending = { requestId, row: explainRow, anchor: anch };
+  const ok = sendWs({ type: 'selectionExplain', requestId, question: buildQuestion(snapshot) });
+  if (!ok) {
+    explainPending = null;
+    explainRow.pending = false;
+    explainRow.text = tt('连接已断开，重连后再选一次。', 'Disconnected — select again once reconnected.');
+    if (firstChip && anch) {
+      updateTermTipCustom(firstChip, { title: tt('解释存档', 'Explanation archive'), content: archiveTextOf(anch) });
+    }
+  }
+  return true;
 }
 
 // ── 选区解释（r2 批 2026-11-23；作者四点 2–4）────────────────────────────────
@@ -949,7 +995,7 @@ function anchorPartsOf(span) {
   /** @type {AnchorPart[]} */
   const out = [];
   if (!span || !span.range) return out;
-  const rows = span.multi ? coveredRows(span.chat, span.startRow, span.endRow) : [span.startRow];
+  const rows = span.multi && span.startRow !== span.endRow ? coveredRows(span.chat, span.startRow, span.endRow) : [span.startRow];
   for (const row of rows) {
     const bubble = bodyBubbleOf(row, span.range);
     if (!bubble) continue;
@@ -1117,6 +1163,7 @@ function archiveTextOf(anchor) {
   const stored = getAnchor(anchor.sid, anchor.id) || anchor;
   /** @type {AnchorEntry[]} */
   const entries = (stored.entries || []).filter((e) => e && String(e.a || '').trim());
+  const isLivePending = !!(liveExplainRow && liveExplainRow.pending && liveExplainRow.anchorId === anchor.id);
   if (!entries.length) {
     return String((liveExplainRow && liveExplainRow.text) || tt('解释中…', 'Explaining…'));
   }
@@ -1129,9 +1176,10 @@ function archiveTextOf(anchor) {
     return (q ? `${head}\n${tt('问：', 'Q: ')}${q}\n${String(e.a).trim()}` : `${head}\n${String(e.a).trim()}`);
   }).join('\n\n');
   const moved = (stored.parts || []).some((p) => p && p.relocated);
-  return moved
+  const body = moved
     ? parts + '\n\n' + tt('（原文已移动，标记按上下文重新定位）', '(The text moved — the mark was re-located from its context.)')
     : parts;
+  return isLivePending ? `${body}\n\n${String(liveExplainRow.text || tt('解释中…', 'Explaining…'))}` : body;
 }
 
 function showAnchorArchive(a, anchor) {
@@ -1218,11 +1266,11 @@ function derivedEntries() {
  * 把本轮问答写进存档（关窗、解释回包、追问回包、刷新前都走这里，幂等）。
  * 同一锚点第二次解释 ⇒ 条目**追加**到既有存档（`round` 标记本轮，重复调用不重复写）。
  */
-function syncActiveAnchor() {
-  const a = activeAnchor;
+function syncActiveAnchor(targetAnchor, directEntry) {
+  const a = targetAnchor || activeAnchor;
   if (!a || !a.sid) return false;
-  if (session && session.sid && session.sid !== a.sid) return false;
-  const fresh = derivedEntries();
+  if (!targetAnchor && session && session.sid && session.sid !== a.sid) return false;
+  const fresh = directEntry && String(directEntry.a || '').trim() ? [directEntry] : derivedEntries();
   if (!fresh.length) return false;
   const stored = getAnchor(a.sid, a.id);
   const prior = (stored && Array.isArray(stored.entries) ? stored.entries : [])
@@ -1325,23 +1373,20 @@ export function selectionExplainFrame(type, msg) {
     p.row.text = text;
     p.row.pending = false; // 占位解除 ⇒ 这一条才算「原回答」（同步进存档）
   }
-  // 存档（作者令「问完之后可以一直点击查看」）：回包即落盘，**不等关窗** —— 关窗只
-  // 是收面板，存档已经在了（关窗路径 flushActiveAnchor 幂等再写一次）。
-  syncActiveAnchor();
-  // 面板开着 ⇒ 就地换掉那一行正文（不整列重渲：重渲会吞掉正在飞的回答 spinner）。
-  // ask-parity 批（2026-12-05，作者令「……包括输出的md没渲染」）：改前这里是
-  // `node.textContent = text` —— 绕过内核唯一的 HTML 落点，标题/列表/代码块/表格
-  // 全被压成纯文本。改走内核的 `landMarkdown`（同一份 renderMarkdownWithMath +
-  // sanitize + 词条化 + 相对路径图片 pass），两档同一套渲染器。
+  const targetAnchor = p.anchor || activeAnchor;
+  // 存档（作者令「问完之后可以一直点击查看」）：回包即落盘，**不等关窗**。
+  syncActiveAnchor(targetAnchor, text.trim()
+    ? { ts: (p.row && p.row.ts) || Date.now(), kind: 'explain', q: '', a: text.trim() }
+    : null);
+  if (targetAnchor) ensureAnchorChips(targetAnchor);
   const node = explainNode();
-  if (node) {
+  if (node && isSelectionAskOpen()) {
     dlg.landMarkdown(node, text);
-    if (isSelectionAskOpen()) reseat();
+    reseat();
   }
-  // 弹窗开着 ⇒ 同步到最新解释（回包晚于点击时）。
-  const tipEl = /** @type {HTMLElement|null} */ (document.querySelector('.nf-term-tip.interactive, .nf-term-tip'));
-  if (explainPickEl && explainPickEl.isConnected && explainTipBody && tipEl && tipEl.style.display !== 'none') {
-    tipEl.querySelector('.ts').textContent = explainTipBody();
+  // 弹窗开着 ⇒ 同步到最新解释（回包晚于点击时；统一走 termTip.js 的 updateTermTipCustom）。
+  if (explainPickEl && explainPickEl.isConnected && explainTipBody) {
+    updateTermTipCustom(explainPickEl, { title: tt('解释存档', 'Explanation archive'), content: explainTipBody() });
   }
   return true;
 }
@@ -1379,7 +1424,7 @@ export function initSelectionAsk() {
     const t = e.target;
     if (!isSelectionAskOpen()) return;
     if (dlg && t instanceof Node && dlg.panel.contains(t)) return;
-    if (t instanceof Element && t.closest('.selection-explain-chip, .nf-term-tip')) return;
+    if (t instanceof Element && t.closest('.selection-explain-chip, .nf-term-tip, .document-term-card')) return;
     if (anchorEl && t instanceof Node && anchorEl.contains(t)) return;
     closeSelectionAsk();
   }, true);

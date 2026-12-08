@@ -26,10 +26,15 @@ import { svgNode } from './askDialog.js';
 // 线性图标档（lucide 同族；构形器 svgNode 单点 = askDialog.js，命名空间理由见该文件）。
 const STROKE = { fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
 
-/** 入口钮字形：问（气泡）/ 收（上折角）。与 canvas 档改前逐属性相同（24 视框）。 */
+/** 入口钮字形：问（气泡）/ 解释（灯泡）/ 收（上折角）。与 canvas 档改前逐属性相同（24 视框）。 */
 const ICONS = {
   chat: () => svgNode('svg', { class: 'ask-fab-ic-chat', viewBox: '0 0 24 24', 'stroke-width': '2', ...STROKE },
     [svgNode('path', { d: 'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z' })]),
+  explain: () => svgNode('svg', { class: 'ask-fab-ic-chat ask-fab-ic-explain', viewBox: '0 0 24 24', 'stroke-width': '2', ...STROKE }, [
+    svgNode('path', { d: 'M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5' }),
+    svgNode('path', { d: 'M9 18h6' }),
+    svgNode('path', { d: 'M10 22h4' }),
+  ]),
   close: () => svgNode('svg', { class: 'ask-fab-ic-close', viewBox: '0 0 24 24', 'stroke-width': '2.2', ...STROKE },
     [svgNode('path', { d: 'm18 15-6-6-6 6' })]),
 };
@@ -45,17 +50,20 @@ const ICONS = {
  * @param {string} [opts.className] 站点类（canvas 档 `ask-fab` / 多选档 `selection-ask-btn`）
  * @param {string} [opts.title] 悬停提示（站点文案）
  * @param {string} [opts.label] aria-label（站点文案）
+ * @param {'chat'|'explain'} [opts.icon] 图标字形（缺省 `chat`；多选直接解释档传 `explain`）
  * @param {(e: MouseEvent) => void} [opts.onClick] 点击腿（可选）
  * @returns {HTMLButtonElement}
  */
-export function createAskFab({ className, title, label, onClick } = {}) {
+export function createAskFab({ className, title, label, icon = 'chat', onClick } = {}) {
+  const iconFn = ICONS[icon] || ICONS.chat;
   const button = h('button', {
     type: 'button',
     class: 'canvas-button ask-fab-base ' + (className || ''),
     title: title || '',
     'aria-label': label || title || '',
+    'data-ask-icon': icon,
   }, [
-    ICONS.chat(),
+    iconFn(),
     ICONS.close(),
     h('span', { class: 'ask-sess-dot', 'aria-hidden': 'true' }),
   ]);

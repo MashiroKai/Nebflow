@@ -113,6 +113,13 @@ try {
         let m; try { m = JSON.parse(String(raw)); } catch { return; }
         if (m.type === 'ping') send({ type: 'pong' });
         else if (m.type === 'getHistory') send({ type: 'historyPage', sessionId: m.sessionId || 's1', messages: [], hasMore: false, offset: 0, total: 0 });
+        else if (m.type === 'selectionExplain') {
+          setTimeout(() => send({
+            type: 'selectionExplain',
+            requestId: m.requestId,
+            text: '直接解释结果：跨消息选区已直接完成解释（未弹出输入对话框），并保留可点击绿色下划线标注。',
+          }), 80);
+        }
       });
     });
     await page.addInitScript((theme) => {
@@ -243,6 +250,10 @@ try {
       const hit = (a, b) => !!a && !!b && b.height > 0 && !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
       return {
         askPos: btn.dataset.askPos,
+        askIcon: btn.dataset.askIcon,
+        hasExplainSvg: !!btn.querySelector('.ask-fab-ic-explain'),
+        ariaLabel: btn.getAttribute('aria-label') || '',
+        title: btn.getAttribute('title') || '',
         spanCount: btn.dataset.spanCount,
         zIndex: getComputedStyle(btn).zIndex,
         btn: { left: Math.round(nr.left), right: Math.round(nr.right), top: Math.round(nr.top), bottom: Math.round(nr.bottom) },
@@ -251,6 +262,11 @@ try {
         hitsChrome: hit(nr, header) || hit(nr, overlays) || hit(nr, inputBar) || hit(nr, mobileDock),
       };
     });
+
+    ok(`[${c.tag}] 悬浮按钮为解释语义图标 (${floatCheck.askIcon})`,
+      floatCheck.askIcon === 'explain' && floatCheck.hasExplainSvg
+      && /解释|Explain/.test(floatCheck.ariaLabel) && /解释|Explain/.test(floatCheck.title),
+      JSON.stringify({ askIcon: floatCheck.askIcon, ariaLabel: floatCheck.ariaLabel, title: floatCheck.title }));
 
     ok(`[${c.tag}] 多选 Ask 悬浮定位生效 (${floatCheck.askPos}) 且不遮挡顶栏/输入栏/底栏`,
       /^overlay-/.test(String(floatCheck.askPos || '')) && floatCheck.spanCount === '2'
@@ -275,6 +291,58 @@ try {
       };
     });
     ok(`[${c.tag}] 滚动后 Ask 按钮位置保持在视口安全区内`, afterScroll.hidden || afterScroll.inView, JSON.stringify(afterScroll));
+
+    // Direct explain test: click floating explain button -> no dialog opens, explanation card appears directly,
+    // and clickable chips remain after closing the card
+    await page.locator('.selection-ask-btn').click({ timeout: 6000 });
+    await page.waitForFunction(() => {
+      const card = document.querySelector('.document-term-card');
+      return !!card && String(card.textContent || '').includes('直接解释结果');
+    }, null, { timeout: 6000 });
+    const directCheck = await page.evaluate(() => {
+      const dock = document.querySelector('.ask-dock.selection-dock');
+      const dockOpened = !!dock && !dock.classList.contains('closed');
+      const card = document.querySelector('.document-term-card');
+      const chips = [...document.querySelectorAll('#chat .selection-explain-chip')];
+      return {
+        dockOpened,
+        cardText: card ? String(card.textContent || '') : '',
+        chipCount: chips.length,
+        inUserRow: !!document.querySelector('#chat .row[data-msg-id="u-compare"] .selection-explain-chip'),
+        inAiRow: !!document.querySelector('#chat .row[data-msg-id="ai-compare"] .selection-explain-chip'),
+      };
+    });
+    ok(`[${c.tag}] 点击直接触发解释、不弹出提问对话框`,
+      !directCheck.dockOpened && directCheck.cardText.includes('直接解释结果') && directCheck.chipCount >= 2,
+      JSON.stringify(directCheck));
+
+    // Close card, verify clickable chips remain, click chip to reopen explanation
+    await page.keyboard.press('Escape');
+    await sleep(250);
+    const chipRect = await page.evaluate(() => {
+      const a = document.querySelector('#chat .row[data-msg-id="ai-compare"] .selection-explain-chip')
+        || document.querySelector('#chat .selection-explain-chip');
+      if (!a) return null;
+      const r = (a.getClientRects && a.getClientRects()[0]) || a.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    });
+    if (chipRect) {
+      if (c.mobile) await page.touchscreen.tap(chipRect.x, chipRect.y);
+      else await page.mouse.click(chipRect.x, chipRect.y);
+    }
+    await sleep(300);
+    const reopenCheck = await page.evaluate(() => {
+      const card = document.querySelector('.document-term-card');
+      return {
+        reopened: !!card && getComputedStyle(card).display !== 'none' && String(card.textContent || '').includes('直接解释结果'),
+        chipsStillPresent: document.querySelectorAll('#chat .selection-explain-chip').length,
+      };
+    });
+    ok(`[${c.tag}] 解释完成后保留可点击状态，再次点击可重开查看解释`,
+      reopenCheck.reopened && reopenCheck.chipsStillPresent >= 2,
+      JSON.stringify(reopenCheck));
+
+    await page.screenshot({ path: join(EVIDENCE, `${c.tag}-explain-clickable-chip.png`) });
 
     ok(`[${c.tag}] 零 pageerror`, errors.length === 0, errors.join('; '));
     await ctx.close();

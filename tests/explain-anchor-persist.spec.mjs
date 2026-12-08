@@ -210,7 +210,7 @@ async function waitChip(page, timeout = 12000) {
   } catch { return false; }
 }
 
-/** 一轮「选中 → 问解释」：返回面板是否打开。 */
+/** 一轮「选中 → 一键直接解释」：不弹提问框，直接产出绿色下划线标注与解释卡片。 */
 async function askExplanation(page) {
   const sel = await page.evaluate(() => window.__nf.select('绿色下划线的解释标记'));
   if (process.env.DUMP) console.log('SELECT', JSON.stringify(sel));
@@ -222,8 +222,11 @@ async function askExplanation(page) {
   let open = false;
   try {
     await page.waitForFunction(() => {
-      const d = document.querySelector('.ask-dock.selection-dock');
-      return !!d && !d.classList.contains('closed');
+      const dock = document.querySelector('.ask-dock.selection-dock');
+      const dockClosed = !dock || dock.classList.contains('closed');
+      const card = document.querySelector('.document-term-card');
+      const chip = document.querySelector('#chat .selection-explain-chip');
+      return dockClosed && !!chip && !!card && getComputedStyle(card).display !== 'none';
     }, null, { timeout: 8000 });
     open = true;
   } catch { open = false; }
@@ -396,18 +399,17 @@ try {
     await sleep(500);
     const chips = await page.evaluate(() => window.__nf.chips());
     const h = chips.length ? chips[0].rect.h : 0;
-    // 命中区实测：标记中心点做 elementFromPoint 命中测试
+    // 命中区实测：取首行行盒（getClientRects()[0]）中心点做 elementFromPoint 命中测试（跨行折行时 union bbox 中心可能落在行间空白）
     const hit = await page.evaluate(() => {
       const a = document.querySelector('#chat .selection-explain-chip');
       if (!a) return null;
-      const r = a.getBoundingClientRect();
+      const r = (a.getClientRects && a.getClientRects()[0]) || a.getBoundingClientRect();
       const el = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
-      return { inside: !!el && (a.contains(el) || el === a), h: Math.round(r.height) };
+      return { inside: !!el && (a.contains(el) || el === a), h: Math.round(r.height), x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
     });
     await page.screenshot({ path: `${EVID}/${TAG}-${label}-1-underline.png` });
     // 轻点命中 ⇒ 打开存档
-    const box = await page.locator('#chat .selection-explain-chip').first().boundingBox().catch(() => null);
-    if (box) await page.touchscreen.tap(Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)).catch(() => {});
+    if (hit) await page.touchscreen.tap(hit.x, hit.y).catch(() => {});
     await sleep(600);
     const tip = await page.evaluate(() => window.__nf.tip());
     await page.screenshot({ path: `${EVID}/${TAG}-${label}-2-tap-tip.png` });
