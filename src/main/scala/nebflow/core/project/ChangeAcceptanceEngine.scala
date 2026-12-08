@@ -292,6 +292,17 @@ object ChangeAcceptanceEngine:
         case ChangeStatus.AwaitingApproval => List("approve", "cancel", "revise")
         case ChangeStatus.Landed => List("cleanup_plan")
         case _ => Nil
+      val latestAttempt = store.listAttempts(changeId).sortBy(_.recordedAt).lastOption
+      val receipt = store.listReceipts().filter(_.changeId == changeId).lastOption
+      val binding = store.getBinding(ch.taskId)
+      val cleanupJob = store.listCleanupJobs().filter(_.changeId == changeId).lastOption
+      val specId = rev.map(_.specId).getOrElse("")
+      val title = rev.flatMap(_.note).map(_.trim).filter(_.nonEmpty).getOrElse(
+        if specId.nonEmpty then s"$specId · ${ch.changeId}" else ch.changeId
+      )
+      val disabledReasons = Map(
+        "bypass_gate" -> "策略禁止：不授予绕过测试的权限"
+      )
       ChangeStatusResponse(
         changeId = ch.changeId,
         revision = ch.currentRevision,
@@ -303,7 +314,25 @@ object ChangeAcceptanceEngine:
         sourceSha = rev.map(_.sourceSha).getOrElse(""),
         allowedActions = actions,
         retryable = ch.status == ChangeStatus.NeedsRevision || ch.status == ChangeStatus.Blocked,
-        enqueued = ch.status != ChangeStatus.Cancelled && ch.status != ChangeStatus.Superseded
+        enqueued = ch.status != ChangeStatus.Cancelled && ch.status != ChangeStatus.Superseded,
+        worktreeId = ch.worktreeId,
+        taskId = ch.taskId,
+        specId = specId,
+        title = title,
+        baseSha = latestAttempt.map(_.targetBaseSha).orElse(receipt.map(_.targetBaseSha)).orElse(binding.flatMap(_.baseSha)),
+        candidateSha = latestAttempt.flatMap(_.candidateSha).orElse(receipt.map(_.candidateSha)).orElse(ch.approvedCandidateSha),
+        newFailures = latestAttempt.map(_.newFailures).getOrElse(Nil),
+        existingFailures = latestAttempt.map(_.existingFailures).getOrElse(Nil),
+        conflictFiles = latestAttempt.map(_.conflictFiles).getOrElse(Nil),
+        roundNumber = latestAttempt.map(_.roundNumber).orElse(receipt.map(_.roundNumber)),
+        policyVersion = latestAttempt.map(_.policyVersion).orElse(receipt.map(_.policyVersion)).orElse(ch.approvedPolicyVersion),
+        gateMode = latestAttempt.map(_.gateMode).orElse(receipt.map(_.gateMode)),
+        receiptId = receipt.map(_.receiptId),
+        auditId = receipt.map(_.receiptId).getOrElse(s"AUD-${ch.changeId}-r${ch.currentRevision}"),
+        constraints = rev.map(_.constraints).getOrElse(Nil),
+        worktreePath = binding.flatMap(_.worktreePath),
+        cleanupStatus = cleanupJob.map(_.status.value),
+        disabledActions = disabledReasons
       )
     }
 

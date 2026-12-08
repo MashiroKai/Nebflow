@@ -396,3 +396,62 @@ class ChangeAcceptanceEngineSpec extends FunSuite:
       assertEquals(killSwitch.reasonCode, "AUTO_LAND_DISABLED")
     finally deleteRecursive(root)
   }
+
+  test("Scenario 8 (P4): statusOf projects allowedActions, disabledActions(bypass_gate), and attempt/constraint details") {
+    val root = Files.createTempDirectory("stand-status-proj-")
+    try
+      val ack = submitChange(
+        root,
+        SubmitInput(
+          repoId = "stand",
+          project = "stand",
+          taskId = "task-p4-1",
+          worktreeId = "wt-p4-1",
+          originDevice = "local",
+          workspaceId = root.toString,
+          targetRef = "feat/base",
+          sourceBranch = "task/p4-ui",
+          sourceSha = "11223344",
+          specId = "GIT-HANDOFF-01",
+          constraints = List(ConstraintAssertion("GIT-HANDOFF-01", "GIT-HANDOFF-01-a", "tests/git-handoff.spec.ts:48")),
+          idempotencyKey = "k-p4-1",
+          note = Some("Git 面板只读边界与移交门禁")
+        )
+      ).toOption.get
+
+      val store = new ChangeQueueStore(root)
+      val blocked = ack.change.copy(status = ChangeStatus.Blocked, reasonCode = "NEW_FAILURE", detail = "GIT-HANDOFF-01 failed")
+      store.saveChange(blocked)
+      store.saveAttempt(
+        Attempt(
+          attemptId = "att-p4-1",
+          changeId = ack.change.changeId,
+          revision = 1,
+          roundNumber = 7L,
+          sourceSha = "11223344",
+          targetBaseSha = "a4f91c2",
+          candidateSha = Some("deadbeef"),
+          policyVersion = 2,
+          toolchainEnv = "jdk21",
+          gateMode = "no-new-red",
+          outcome = "failed",
+          reasonCode = "NEW_FAILURE",
+          newFailures = List("GIT-HANDOFF-01-a"),
+          recordedAt = "2026-12-08T18:00:00Z"
+        )
+      )
+
+      val resp = statusOf(root, ack.change.changeId).get
+      assertEquals(resp.title, "Git 面板只读边界与移交门禁")
+      assertEquals(resp.specId, "GIT-HANDOFF-01")
+      assertEquals(resp.baseSha, Some("a4f91c2"))
+      assertEquals(resp.candidateSha, Some("deadbeef"))
+      assertEquals(resp.newFailures, List("GIT-HANDOFF-01-a"))
+      assertEquals(resp.roundNumber, Some(7L))
+      assertEquals(resp.policyVersion, Some(2))
+      assertEquals(resp.constraints.map(_.assertionId), List("GIT-HANDOFF-01-a"))
+      assert(!resp.allowedActions.contains("bypass_gate"))
+      assertEquals(resp.allowedActions, List("revise", "retry", "cancel"))
+      assert(resp.disabledActions.get("bypass_gate").exists(_.nonEmpty))
+    finally deleteRecursive(root)
+  }

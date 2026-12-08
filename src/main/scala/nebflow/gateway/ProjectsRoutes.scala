@@ -553,6 +553,7 @@ private[gateway] object ProjectsRoutes:
             val specId = body.hcursor.get[String]("specId").getOrElse("GIT-HANDOFF-01").trim
             val idempotencyKey = body.hcursor.get[String]("idempotencyKey").getOrElse(s"$taskId:$worktreeId:$sourceSha").trim
             val originDevice = body.hcursor.get[String]("originDevice").getOrElse("local").trim
+            val noteOpt = body.hcursor.get[String]("note").toOption.map(_.trim).filter(_.nonEmpty)
             if taskId.isEmpty || worktreeId.isEmpty || sourceBranch.isEmpty || sourceSha.isEmpty then
               BadRequest(Json.obj("error" -> "taskId, worktreeId, sourceBranch, and sourceSha are required".asJson))
             else
@@ -575,7 +576,8 @@ private[gateway] object ProjectsRoutes:
                       sourceSha = sourceSha,
                       specId = specId,
                       constraints = List(ChangeQueueModels.ConstraintAssertion(specId, s"$specId-default", s"spec:$specId")),
-                      idempotencyKey = idempotencyKey
+                      idempotencyKey = idempotencyKey,
+                      note = noteOpt
                     )
                     ChangeAcceptanceEngine.submitChange(ws, input)
                   }.flatMap {
@@ -612,7 +614,11 @@ private[gateway] object ProjectsRoutes:
                   .listChanges()
                   .filter(c => targetFilter.forall(_ == c.targetRef))
                   .flatMap(c => ChangeAcceptanceEngine.statusOf(ws, c.changeId))
-                Json.obj("protocolVersion" -> 1.asJson, "changes" -> items.asJson)
+                Json.obj(
+                  "protocolVersion" -> 1.asJson,
+                  "baselineRef" -> "refs/heads/feat/base".asJson,
+                  "changes" -> items.asJson
+                )
               }.flatMap(Ok(_))
           }
         }
@@ -649,6 +655,52 @@ private[gateway] object ProjectsRoutes:
                 case Right(ch) => Ok(Json.obj("changeId" -> ch.changeId.asJson, "status" -> ch.status.value.asJson, "reasonCode" -> ch.reasonCode.asJson))
               }
           }
+        }
+
+      case req @ POST -> Root / "projects" / name / "changes" / changeId / "approve" =>
+        withAuth(req) {
+          req.as[Json].attempt.flatMap { bodyOrErr =>
+            val body = bodyOrErr.getOrElse(Json.obj())
+            ProjectStore.load(name).flatMap {
+              case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+              case Some(project) if !ProjectStore.isLocalDevice(project) =>
+                Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+              case Some(project) =>
+                IO.blocking {
+                  val ws = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+                  ChangeAcceptanceEngine.statusOf(ws, changeId) match
+                    case None => Left(("NOT_FOUND", s"Change $changeId not found"))
+                    case Some(st) if !st.allowedActions.contains("approve") =>
+                      Left(("APPROVAL_NOT_ALLOWED", s"Action approve is not allowed in status ${st.status}"))
+                    case Some(st) =>
+                      val candidateSha = body.hcursor.get[String]("candidateSha").toOption.map(_.trim).filter(_.nonEmpty)
+                        .getOrElse(st.candidateSha.getOrElse(st.sourceSha))
+                      val policyVersion = body.hcursor.get[Int]("policyVersion").toOption
+                        .orElse(st.policyVersion).getOrElse(1)
+                      val approvedBy = body.hcursor.get[String]("approvedBy").toOption.map(_.trim).filter(_.nonEmpty)
+                        .getOrElse("operator")
+                      ChangeAcceptanceEngine.approveCandidate(ws, changeId, candidateSha, policyVersion, approvedBy) match
+                        case Left(err) => Left(("CONFLICT", err))
+                        case Right(_) => Right(ChangeAcceptanceEngine.statusOf(ws, changeId))
+                }.flatMap {
+                  case Left(("NOT_FOUND", msg)) => NotFound(Json.obj("error" -> msg.asJson))
+                  case Left((_, msg)) => Conflict(Json.obj("error" -> msg.asJson))
+                  case Right(Some(updated)) => Ok(updated.asJson)
+                  case Right(None) => NotFound(Json.obj("error" -> s"Change $changeId not found".asJson))
+                }
+            }
+          }
+        }
+
+      case req @ POST -> Root / "projects" / name / "changes" / changeId / "bypass" =>
+        withAuth(req) {
+          Forbidden(
+            Json.obj(
+              "error" -> "POLICY_FORBIDDEN".asJson,
+              "changeId" -> changeId.asJson,
+              "reason" -> "策略禁止：不授予绕过测试的权限".asJson
+            )
+          )
         }
 
       case req @ GET -> Root / "projects" / name / "cleanup-plan" =>

@@ -53,6 +53,15 @@ export const API = {
     const s = q.toString();
     return `/api/projects/${encodeURIComponent(name)}/git-graph${s ? `?${s}` : ''}`;
   },
+  // 变更申请与验收队列（P4 双面板真实数据面）
+  projectChanges: (name, target) => {
+    const base = `/api/projects/${encodeURIComponent(name)}/changes`;
+    return target ? `${base}?target=${encodeURIComponent(target)}` : base;
+  },
+  projectChangeAction: (name, changeId, action) =>
+    `/api/projects/${encodeURIComponent(name)}/changes/${encodeURIComponent(changeId)}/${action}`,
+  projectCleanupPlan: (name) =>
+    `/api/projects/${encodeURIComponent(name)}/cleanup-plan`,
   // 项目 AGENTS.md（契约 §1）：GET 读 → {content} / PUT 存 → body {content} → {saved:true}；
   // URL 不变，磁盘读写工作区根 AGENTS.md（旧 .nebflow/Agent.md 由后端回落兼容）
   agentFile: (name) => `/api/projects/${encodeURIComponent(name)}/agent.md`,
@@ -506,4 +515,45 @@ export async function fetchGitGraph(projectName, opts) {
   if (res.state === 'ok') return res.data;
   if (res.state === 'http') throw new Error(`git-graph ${res.status}${res.data?.error ? `: ${res.data.error}` : ''}`);
   throw new Error('git-graph 网络不可达');
+}
+
+/** 拉取项目变更申请队列（P4 真实后端投影）。
+ *  @param {string} projectName
+ *  @param {string} [target]
+ *  @returns {Promise<{protocolVersion:number, baselineRef?:string, changes:any[]}>} */
+export async function fetchProjectChanges(projectName, target) {
+  const r = await fetch(API.projectChanges(projectName, target), { headers: authHeaders() });
+  if (r.status === 401 || r.status === 403) noteAuthRejected('changes');
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `changes ${r.status}`);
+  return data;
+}
+
+/** 拉取托管工作树回收预演计划（只读 dry-run）。
+ *  @param {string} projectName
+ *  @returns {Promise<any>} */
+export async function fetchProjectCleanupPlan(projectName) {
+  const r = await fetch(API.projectCleanupPlan(projectName), { headers: authHeaders() });
+  if (r.status === 401 || r.status === 403) noteAuthRejected('cleanup-plan');
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `cleanup-plan ${r.status}`);
+  return data;
+}
+
+/** 触发变更申请动作（approve / cancel 等；服务端鉴权）。
+ *  @param {string} projectName
+ *  @param {string} changeId
+ *  @param {string} action
+ *  @param {Record<string, any>} [body]
+ *  @returns {Promise<any>} */
+export async function postProjectChangeAction(projectName, changeId, action, body) {
+  const r = await fetch(API.projectChangeAction(projectName, changeId, action), {
+    method: 'POST',
+    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  if (r.status === 401) noteAuthRejected(`change-${action}`);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.reason || data.error || `change ${action} ${r.status}`);
+  return data;
 }

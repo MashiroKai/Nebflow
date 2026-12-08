@@ -1180,7 +1180,19 @@ export async function openGitViz(pane, projectName, opts = {}) {
   const navTitle = el('span', 'delegate-chain-title', 'Git 可视化 · 只读');
   const navSummary = el('span', 'flowmap-summary flowmap-nav-summary');
   navSummary.setAttribute('aria-live', 'polite');
-  nav.append(back, navTitle, navSummary);
+  const queueBtn = el('button', 'cq-btn', '交付队列');
+  queueBtn.type = 'button';
+  queueBtn.setAttribute('data-gitviz-queue', '');
+  queueBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    import('./changeQueuePanel.js')
+      .then(({ openChangeQueuePanel }) => openChangeQueuePanel(pane, projectName, {
+        initialTab: 'git',
+        onBack: () => openGitViz(pane, projectName, opts),
+      }))
+      .catch(() => {});
+  });
+  nav.append(back, navTitle, navSummary, queueBtn);
 
   const body = el('div', 'flowmap-view-body gitviz-view-body');
   const root = el('div', 'gitviz');
