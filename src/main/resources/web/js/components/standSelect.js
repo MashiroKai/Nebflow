@@ -183,7 +183,7 @@ export function createStandMenuRow(spec) {
     row.appendChild(mark);
   }
 
-  if (spec.selected) {
+  if (spec.selected && !spec.extraClass?.includes('stand-select-group-item')) {
     const check = document.createElement('span');
     check.className = 'stand-select-check';
     check.setAttribute('aria-hidden', 'true');
@@ -399,7 +399,7 @@ export function createStandSelect(config = {}) {
         const row = createStandMenuRow({
           value: `__group__:${g}`,
           label: g,
-          mark: selCount > 0 ? `${selCount} · \u203A` : `${gOpts.length} · \u203A`,
+          mark: '\u203A',
           selected: selCount > 0,
           extraClass: 'stand-select-group-item',
         });
@@ -505,16 +505,18 @@ export function createStandSelect(config = {}) {
     const placeOpts = {
       align: config.align || 'left',
       fitWidth: !!config.fullWidth,
-      minWidth: config.minMenuWidth ?? 220,
-      maxWidth: config.maxMenuWidth ?? 360,
+      minWidth: config.minMenuWidth ?? 160,
+      maxWidth: config.maxMenuWidth ?? 260,
     };
     const listEl = document.createElement('div');
     listEl.className = 'stand-select-list';
 
-    if (searchable || (clearable && multiple)) {
+    const searchThreshold = config.searchThreshold ?? 8;
+    const showSearch = searchable && options.length > searchThreshold;
+    if (showSearch || (clearable && multiple)) {
       const head = document.createElement('div');
       head.className = 'stand-select-menu-head';
-      if (searchable) {
+      if (showSearch) {
         const input = document.createElement('input');
         input.type = 'search';
         input.className = 'stand-select-search';

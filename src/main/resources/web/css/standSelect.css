@@ -14,22 +14,22 @@
   width: 100%;
 }
 
-/* ── 极简无箭头触发胶囊（与主会话「思考 · 最高 / gemini-4-neon」同源）────── */
+/* ── 极简无箭头触发胶囊（1:1 对齐主会话 .composer-model / .composer-think）── */
 .stand-select-trigger {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 5px;
-  min-height: 28px;
+  gap: var(--ds-space-1);
+  height: 24px;
   max-width: 100%;
-  padding: 4px 12px;
+  padding: 0 10px;
   background: var(--ds-etched-bg);
   border: 1px solid var(--ds-etched-border);
   border-radius: var(--ds-radius-pill);
   color: var(--color-text);
   font: 400 var(--ds-fs-meta) inherit;
-  line-height: 1.25;
+  line-height: 1.2;
   text-align: left;
   cursor: pointer;
   transition: border-color 140ms ease, background-color 140ms ease;
@@ -93,26 +93,27 @@
   display: flex;
   align-items: center;
   gap: var(--ds-space-1);
-  padding: 2px 2px 4px;
+  padding: 0 2px 4px;
+  border-bottom: 1px solid var(--ds-etched-border);
+  margin-bottom: 2px;
 }
 .stand-select-search {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 5px var(--ds-space-2);
-  border: 1px solid var(--ds-etched-border);
+  padding: 4px var(--ds-space-2);
+  border: 0;
   border-radius: var(--ds-radius-chip);
-  background: var(--ds-etched-bg);
+  background: transparent;
   color: var(--color-text);
   font: 400 var(--ds-fs-meta) inherit;
 }
 .stand-select-search:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+  outline: none;
 }
 .stand-select-clear {
   flex-shrink: 0;
-  padding: 4px var(--ds-space-2);
-  border: 1px solid transparent;
+  padding: 3px var(--ds-space-2);
+  border: 0;
   border-radius: var(--ds-radius-chip);
   background: transparent;
   color: var(--color-text-muted);
@@ -139,19 +140,24 @@
 }
 
 .stand-select-back {
+  align-self: flex-start;
+  width: auto;
+  padding: var(--ds-space-1) var(--ds-space-2) var(--ds-space-1h);
+  border: 0;
+  background: transparent;
   color: var(--color-text-muted);
-  font-size: var(--ds-fs-hint);
-  border-bottom: 1px solid var(--ds-etched-border);
-  border-radius: var(--ds-radius-chip) var(--ds-radius-chip) 0 0;
-  margin-bottom: 2px;
+  font: 400 var(--ds-fs-meta) inherit;
+  border-radius: var(--ds-radius-chip);
   justify-content: flex-start;
 }
 .stand-select-back:hover:not(:disabled) {
   color: var(--color-text);
+  background: transparent;
 }
 
 .stand-select-group-item .stand-select-item-mark {
   font-size: var(--ds-fs-hint);
+  opacity: 0.6;
 }
 
 .stand-select-item {
@@ -160,26 +166,27 @@
   justify-content: space-between;
   gap: var(--ds-space-2);
   width: 100%;
-  padding: 6px var(--ds-space-2);
-  border: 1px solid transparent;
+  padding: 5px var(--ds-space-2);
+  border: 0;
   border-radius: var(--ds-radius-chip);
   background: transparent;
   color: var(--color-text);
   font: 400 var(--ds-fs-meta) inherit;
+  line-height: 1.35;
   text-align: left;
   cursor: pointer;
+  transition: background-color 120ms ease;
 }
 .stand-select-item:hover:not(:disabled),
 .stand-select-item:focus-visible {
   background: var(--ds-etched-bg);
-  border-color: var(--ds-etched-border);
 }
 .stand-select-item:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 .stand-select-item[aria-selected="true"] {
-  border-color: rgb(var(--sapphire) / 0.5);
+  background: rgb(var(--sapphire) / 0.12);
   font-weight: 500;
 }
 .stand-select-item:disabled {
