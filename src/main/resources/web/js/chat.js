@@ -4397,6 +4397,21 @@ const renderAttachmentFace = attachmentFace;
  *  target: optional { attPreviewEl, attachments } for non-primary windows.
  *  Defaults to the primary window's attPreview + pendingAttachments so existing
  *  call sites are unaffected. */
+function syncDraftAfterAttachmentRemoval(attachments) {
+  if (!activeView || !activeView.sessionId || attachments !== activeView.pendingAttachments) return;
+  import('./sidebar.js').then(({ saveInputDraft }) => {
+    if (activeView && activeView.sessionId) saveInputDraft(activeView.sessionId, activeView);
+  }).catch(() => {});
+}
+
+function removeAttachmentFromStrip(attachments, att, idx, target) {
+  const removeIdx = attachments.indexOf(att);
+  if (removeIdx >= 0) attachments.splice(removeIdx, 1);
+  else if (idx >= 0 && idx < attachments.length) attachments.splice(idx, 1);
+  renderAttachmentPreview(target);
+  syncDraftAfterAttachmentRemoval(attachments);
+}
+
 function renderAttachmentPreviewInner(target) {
   const attPreview = (target && target.attPreviewEl) || activeView.dom.attPreview;
   const attachments = (target && target.attachments) || activeView.pendingAttachments;
@@ -4424,10 +4439,7 @@ function renderAttachmentPreviewInner(target) {
     // 原整宽引用条 #msg-quote-strip 退役，引用态渲染自此与附件单点合一。
     if (att.type === 'ref' || att.type === 'taskRef') {
       const ref = att.type === 'ref' ? att : normalizeTaskRef(att);
-      const remove = () => {
-        attachments.splice(idx, 1);
-        renderAttachmentPreview(target);
-      };
+      const remove = () => removeAttachmentFromStrip(attachments, att, idx, target);
       // 多选引用批：≥2 条 ⇒ chat-message 引用牌走紧凑档（图标 chip）。单条与其余
       // refType 逐字走原整卡面（零回归）。
       const isQuoteRef = att.type === 'ref' && att.refType === 'chat-message';
@@ -4451,8 +4463,7 @@ function renderAttachmentPreviewInner(target) {
       // ✕ 圆盘 = attachmentFace 单源（几何对称 SVG ✕；修正②语义同前）。
       const rm = attachmentRemoveButton(() => {
         if (typeof att.abortUpload === 'function') att.abortUpload();
-        attachments.splice(idx, 1);
-        renderAttachmentPreview(target);
+        removeAttachmentFromStrip(attachments, att, idx, target);
       });
       // 面本体 = 单源组件（图片档 ⇒ .att-thumb 真缩略帧 + ✕；卡区同函数同面）。
       const wrap = renderAttachmentFace(
@@ -4465,8 +4476,7 @@ function renderAttachmentPreviewInner(target) {
       const nameText = String(att.name || '');
       const rm = attachmentRemoveButton(() => {
         if (typeof att.abortUpload === 'function') att.abortUpload();
-        attachments.splice(idx, 1);
-        renderAttachmentPreview(target);
+        removeAttachmentFromStrip(attachments, att, idx, target);
       });
       const wrap = renderAttachmentFace({ name: nameText }, { rm });
       decorateUploadState(wrap, att, idx);

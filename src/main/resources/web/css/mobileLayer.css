@@ -4701,6 +4701,44 @@ body.mobile-layer #attachment-preview .att-file .att-remove svg {
   width: var(--mfs-min);
   height: var(--mfs-min);
 }
+body.mobile-layer #attachment-preview .att-thumb-wrap .att-remove {
+  --att-remove-size: 22px;
+  font-size: var(--mfs-min);
+}
+body.mobile-layer #attachment-preview .att-thumb-wrap .att-remove::after {
+  inset: calc((var(--mtap) - var(--att-remove-size)) / -2);
+}
+body.mobile-layer #attachment-preview .att-thumb-wrap .att-remove svg {
+  width: var(--mfs-min);
+  height: var(--mfs-min);
+}
+body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] {
+  height: var(--mtap);
+  min-height: var(--mtap);
+  padding: 0 var(--ds-space-2);
+  gap: var(--ds-space-1h);
+}
+body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"].expanded {
+  height: auto;
+  max-height: 96px;
+}
+body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove {
+  --att-remove-size: 22px;
+  width: var(--att-remove-size);
+  height: var(--att-remove-size);
+  position: relative;
+  z-index: 1;
+}
+body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove::after {
+  content: '';
+  position: absolute;
+  inset: calc((var(--mtap) - var(--att-remove-size)) / -2);
+  border-radius: 50%;
+}
+body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove svg {
+  width: var(--mfs-min);
+  height: var(--mfs-min);
+}
 
 
 /* ═══════════════════════════════════════════════════════════════════════

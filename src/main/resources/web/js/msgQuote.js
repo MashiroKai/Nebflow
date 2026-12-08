@@ -401,6 +401,13 @@ export const MAX_PENDING_QUOTES = 8;
  * 缺席）不进引用态。
  * @returns {boolean} 引用态是否被本次调用改变（true = 有变化）
  */
+function syncQuoteDraft(view) {
+  if (!view || !view.sessionId) return;
+  import('./sidebar.js').then(({ saveInputDraft }) => {
+    if (view.sessionId) saveInputDraft(view.sessionId, view);
+  }).catch(() => {});
+}
+
 export function startQuote(d) {
   if (!d) return false;
   const view = state.getActiveView && state.getActiveView();
@@ -412,8 +419,11 @@ export function startQuote(d) {
   if (key) {
     const hit = existing.find(a => quoteKeyOf(a) === key);
     if (hit) {
-      view.pendingAttachments = view.pendingAttachments.filter(a => a !== hit);
+      for (let i = view.pendingAttachments.length - 1; i >= 0; i -= 1) {
+        if (view.pendingAttachments[i] === hit) view.pendingAttachments.splice(i, 1);
+      }
       renderQuoteStrip();
+      syncQuoteDraft(view);
       return true;
     }
   }
@@ -423,6 +433,7 @@ export function startQuote(d) {
   if (!ref) return false;
   view.pendingAttachments.push(ref);   // 顺序 = 选择顺序（②③ 两腿逐字依赖）
   renderQuoteStrip();
+  syncQuoteDraft(view);
   return true;
 }
 
@@ -431,9 +442,13 @@ export function startQuote(d) {
 export function clearQuote() {
   const view = state.getActiveView && state.getActiveView();
   if (view && Array.isArray(view.pendingAttachments)) {
-    view.pendingAttachments = view.pendingAttachments.filter(a => !(a && a.type === 'ref' && a.refType === 'chat-message'));
+    for (let i = view.pendingAttachments.length - 1; i >= 0; i -= 1) {
+      const a = view.pendingAttachments[i];
+      if (a && a.type === 'ref' && a.refType === 'chat-message') view.pendingAttachments.splice(i, 1);
+    }
   }
   renderQuoteStrip();
+  syncQuoteDraft(view);
 }
 
 

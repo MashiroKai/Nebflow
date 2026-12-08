@@ -203,7 +203,7 @@ function renderCompactInputRef(ref, onRemove, order, onOpen) {
   rm.appendChild(closeXNode());
   rm.title = t('ref.remove');
   rm.setAttribute('aria-label', t('ref.remove'));
-  rm.addEventListener('click', (e) => { e.stopPropagation(); onRemove?.(ref); });
+  rm.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onRemove?.(ref); });
 
   wrap.append(open, meta, rm);
   return wrap;
@@ -349,7 +349,7 @@ function renderFriendInputRef(ref, onRemove, closeStyle) {
   if (disc) rm.innerHTML = CLOSE_X_SVG; else rm.textContent = '×';
   rm.title = t('ref.remove');
   rm.setAttribute('aria-label', t('ref.remove'));
-  rm.addEventListener('click', (e) => { e.stopPropagation(); onRemove?.(ref); });
+  rm.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onRemove?.(ref); });
 
   wrap.append(icon, body, rm);                 // expand 按需挂载（溢出才进 DOM）
   armFmOverflow(wrap, syncExpand);             // 渲染后实测 ⇒ 落定即补正显隐
@@ -466,7 +466,7 @@ function renderInputRef(ref, onRemove, closeStyle) {
   if (disc) rm.innerHTML = CLOSE_X_SVG; else rm.textContent = '×';
   rm.title = t('ref.remove');
   rm.setAttribute('aria-label', t('ref.remove'));
-  rm.addEventListener('click', (e) => { e.stopPropagation(); onRemove?.(ref); });
+  rm.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onRemove?.(ref); });
 
   // 点击整卡 = 预览开合（A4 沿用；⤢ 按钮按裁定离开标签面，cursor:pointer 提示可点）。
   wrap.addEventListener('click', () => {
