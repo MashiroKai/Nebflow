@@ -822,29 +822,6 @@ export function appendAiText(text, mark) {
   if (!view.stream.currentAiBubble) {
     const row = document.createElement('div');
     row.className = 'row ai';
-    const bot = uiBridge.getBotForSession?.(view.sessionId);
-    if (bot && uiBridge.renderBotAvatarNode && uiBridge.openBotProfileModal) {
-      row.classList.add('bot-msg-has-avatar');
-      const avWrap = document.createElement('span');
-      avWrap.className = 'chat-msg-avatar chat-avatar-clickable';
-      avWrap.setAttribute('role', 'button');
-      avWrap.tabIndex = 0;
-      avWrap.title = `${bot.name || 'Bot'} 资料与 Soul`;
-      avWrap.setAttribute('aria-label', `${bot.name || 'Bot'} 资料`);
-      avWrap.appendChild(uiBridge.renderBotAvatarNode(bot, 28));
-      const openProfile = (e) => {
-        e.stopPropagation();
-        uiBridge.openBotProfileModal(bot);
-      };
-      avWrap.addEventListener('click', openProfile);
-      avWrap.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          openProfile(e);
-        }
-      });
-      row.appendChild(avWrap);
-    }
     view.stream.currentAiBubble = document.createElement('div');
     view.stream.currentAiBubble.className = mainBubbleClass('ai');
     row.appendChild(view.stream.currentAiBubble);

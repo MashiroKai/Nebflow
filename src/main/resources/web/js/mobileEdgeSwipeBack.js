@@ -10,7 +10,7 @@
 
 import { topBackHandler, runTopBack } from './gesture/backSwipe.js';
 
-const EDGE_HOTSPOT_PX = 36;
+const EDGE_HOTSPOT_PX = 40;
 const LOCK_DX_PX = 12;
 const LOCK_RATIO = 1.4;
 const COMMIT_DX_PX = 72;
@@ -19,6 +19,7 @@ const FLICK_MAX_DT_MS = 240;
 const FLICK_MIN_VELOCITY = 0.35; // px/ms
 const SPRING_MS = 220;
 const SPRING_EASE = 'cubic-bezier(0.16, 1, 0.3, 1)';
+const SENTINEL_KEY = '__nfMobileBackSentinel';
 
 const FORM_OR_BACK_SEL = [
   'input',
@@ -27,6 +28,8 @@ const FORM_OR_BACK_SEL = [
   '[contenteditable="true"]',
   '.mobile-back-btn',
   '.mfs-back',
+  '.fm-pick-back',
+  '.flowmap-back-btn',
   '#bot-mobile-return-btn',
 ].join(',');
 
@@ -45,6 +48,7 @@ let navProvider = null;
 let g = null;
 let pillEl = null;
 let dispatchingSyntheticCancel = false;
+let suppressSentinelPopCount = 0;
 
 const reduceMotion = () => {
   try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
@@ -347,16 +351,68 @@ function onTouchMove(e) {
     disarm();
     return;
   }
-  if (!g.claimed) return;
   const t = e.changedTouches && e.changedTouches[0];
   if (!t) return;
   const dx = t.clientX - g.x0;
   const dy = t.clientY - g.y0;
-  if (dx > Math.abs(dy)) e.preventDefault();
+  // Left-edge rightward intent: prevent native browser back-swipe even before LOCK_DX_PX
+  // so iOS Safari / Android Chrome cannot hijack the pointer stream mid-lock.
+  if (g.claimed) {
+    if (dx > Math.abs(dy)) e.preventDefault();
+  } else if (dx > 4 && dx > Math.abs(dy) * 1.1) {
+    e.preventDefault();
+  }
+}
+
+function hasSentinelState() {
+  try {
+    return !!(window.history?.state && window.history.state[SENTINEL_KEY] === true);
+  } catch {
+    return false;
+  }
+}
+
+export function hasActiveMobileBackTarget() {
+  return isMobileMode() && !!resolveTopBackTarget();
+}
+
+export function syncHistorySentinel() {
+  if (!installed || typeof window.history?.pushState !== 'function') return;
+  if (!isMobileMode()) return;
+  const canBack = !!resolveTopBackTarget();
+  const hasSentinel = hasSentinelState();
+  if (canBack && !hasSentinel) {
+    const base = (window.history.state && typeof window.history.state === 'object') ? window.history.state : {};
+    try {
+      window.history.pushState({ ...base, [SENTINEL_KEY]: true }, '', window.location.href);
+    } catch { /* ignore */ }
+  } else if (!canBack && hasSentinel) {
+    suppressSentinelPopCount += 1;
+    try {
+      window.history.back();
+    } catch {
+      suppressSentinelPopCount = Math.max(0, suppressSentinelPopCount - 1);
+    }
+  }
+}
+
+function onPopState() {
+  if (suppressSentinelPopCount > 0) {
+    suppressSentinelPopCount -= 1;
+    return;
+  }
+  if (!installed || !isMobileMode()) return;
+  const resolved = resolveTopBackTarget();
+  if (!resolved) return;
+  try {
+    resolved.onBack('popstate');
+  } catch { /* ignore */ }
+  queueMicrotask(() => syncHistorySentinel());
 }
 
 export function setMobileNavBackProvider(provider) {
   navProvider = provider || null;
+  syncHistorySentinel();
 }
 
 export function isMobileEdgeSwipeActive() {
@@ -371,6 +427,10 @@ export function installMobileEdgeSwipeBack() {
   document.addEventListener('pointerup', settle, true);
   document.addEventListener('pointercancel', settle, true);
   document.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
+  document.addEventListener('nf:mobile-nav', syncHistorySentinel);
+  document.addEventListener('nf:back-stack-change', syncHistorySentinel);
+  window.addEventListener('popstate', onPopState);
+  syncHistorySentinel();
 }
 
 export function uninstallMobileEdgeSwipeBack() {
@@ -381,6 +441,15 @@ export function uninstallMobileEdgeSwipeBack() {
   document.removeEventListener('pointerup', settle, true);
   document.removeEventListener('pointercancel', settle, true);
   document.removeEventListener('touchmove', onTouchMove, { capture: true });
+  document.removeEventListener('nf:mobile-nav', syncHistorySentinel);
+  document.removeEventListener('nf:back-stack-change', syncHistorySentinel);
+  window.removeEventListener('popstate', onPopState);
+  suppressSentinelPopCount = 0;
+  if (hasSentinelState() && typeof window.history?.replaceState === 'function') {
+    const clean = { ...window.history.state };
+    delete clean[SENTINEL_KEY];
+    try { window.history.replaceState(clean, '', window.location.href); } catch { /* ignore */ }
+  }
   disarm();
   if (pillEl) {
     pillEl.remove();
