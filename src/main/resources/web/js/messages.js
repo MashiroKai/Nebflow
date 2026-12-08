@@ -484,6 +484,18 @@ function botSessionFallbackSummary(s, botMatch) {
   return normalizePreviewText(s.lastPreview || botMatch?.intro || (s.sessionKind === 'bot' ? '常驻 Bot 对话' : '一问一答临时会话'));
 }
 
+function getActiveDraftKey() {
+  if (modalEls && modalEls.conv) return convDraftKey(modalEls.conv);
+  if (!isMobileLayer() && state.currentSession) return draftKeyForSession(state.currentSession);
+  return '';
+}
+
+function visibleDraftForKey(key) {
+  if (!key) return '';
+  if (key === getActiveDraftKey()) return '';
+  return getDraft(key);
+}
+
 function renderSummaryContent(targetEl, draftText, fallbackText) {
   if (!targetEl) return;
   targetEl.textContent = '';
@@ -499,6 +511,7 @@ function renderSummaryContent(targetEl, draftText, fallbackText) {
 subscribeDrafts((key, draftText) => {
   const box = document.getElementById('fm-conversations');
   if (!box) return;
+  const effectiveDraft = (key && key === getActiveDraftKey()) ? '' : draftText;
   if (key.startsWith('sess:')) {
     const sid = key.slice(5);
     const row = box.querySelector(`.bot-conv-row[data-session-id="${CSS.escape(sid)}"]`);
@@ -509,7 +522,7 @@ subscribeDrafts((key, draftText) => {
     const bots = getCachedBots();
     const botMatch = s ? bots.find((b) => (s.botId && b.id === s.botId) || (b.sessionId || `bot-sess-${b.id}`) === s.id) : null;
     const fallback = s ? botSessionFallbackSummary(s, botMatch) : '';
-    renderSummaryContent(subEl, draftText, fallback);
+    renderSummaryContent(subEl, effectiveDraft, fallback);
     return;
   }
   if (key.startsWith('conv:')) {
@@ -520,7 +533,7 @@ subscribeDrafts((key, draftText) => {
     if (!sumEl) return;
     const conv = conversations.find((c) => c && String(c.conversationId) === cid);
     const fallback = conv ? summaryOf(conv) : '';
-    renderSummaryContent(sumEl, draftText, fallback);
+    renderSummaryContent(sumEl, effectiveDraft, fallback);
   }
 });
 
@@ -918,11 +931,12 @@ function rosterSignature(list) {
       (c.lastMessage && c.lastMessage.id) || '',
       effectiveConvUnread(c),
       Number(c.memberCount) || 0,
-      getDraft(convDraftKey(c))
+      visibleDraftForKey(convDraftKey(c))
     );
   }
   parts.push(`swipe:${swipeStateSignature()}`);
   parts.push(`open:${openConvId || ''}`);
+  parts.push(`activeDraft:${getActiveDraftKey()}`);
   parts.push(`err:${convListError || ''}`);
   // unreadjump 批：列表顶部「N 条未读」入口的在场与否取决于**有没有会话窗**（单一
   // 一颗入口的口径，见 renderUnreadJumpEntry），它同样是渲染输入 —— 不进签名就会
@@ -938,7 +952,7 @@ function rosterSignature(list) {
         s.lastMessageAt || 0,
         s.lastPreview || '',
         s.updatedAt || 0,
-        getDraft(draftKeyForSession(s.id))
+        visibleDraftForKey(draftKeyForSession(s.id))
       );
     }
     for (const b of getCachedBots()) {
@@ -1101,7 +1115,7 @@ function botSessionRow(s) {
   const bottom = el('div', 'fm-conv-bottom bot-conv-bottom');
   const subRow = el('div', 'bot-conv-sub-row');
   const subEl = el('div', 'fm-conv-summary bot-conv-sub');
-  renderSummaryContent(subEl, getDraft(draftKeyForSession(s.id)), botSessionFallbackSummary(s, botMatch));
+  renderSummaryContent(subEl, visibleDraftForKey(draftKeyForSession(s.id)), botSessionFallbackSummary(s, botMatch));
   subRow.appendChild(subEl);
   bottom.appendChild(subRow);
   const unread = getBotSessionUnreadCount(s.id);
@@ -1311,7 +1325,7 @@ function convRow(conv) {
   meta.appendChild(top);
   const bottom = el('div', 'fm-conv-bottom');
   const sumEl = el('span', 'fm-conv-summary');
-  renderSummaryContent(sumEl, getDraft(convDraftKey(conv)), summaryOf(conv));
+  renderSummaryContent(sumEl, visibleDraftForKey(convDraftKey(conv)), summaryOf(conv));
   bottom.appendChild(sumEl);
   // 消息免打扰的会话不弹数字徽标（与 `totalUnread` 同一判据：不打扰 = 不计数、
   // 不报数；未读量本身仍在 `unreadCount` 里，进会话照旧清零）。
@@ -2420,6 +2434,7 @@ function renderChatModal(conv) {
     document.body.appendChild(overlay);
   }
   modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, conv, quoteStrip, selectBar, selectCount, selectForward, selectForwardEach, selectForwardMerge, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, stopComposerFootprint, composer, idHead, head: header, inMain, restore: null };
+  renderListIfChanged();
   // （渐隐解绑器 `unbindFade` 已随身份头常显批 2026-11-04 删除 —— 身份头不再有
   // 滚动监听，故 modalEls 无需解绑字段，closeChat 也没有对应的解绑腿。）
   // Fresh modal → reset history-window state (a stale older conversation's
@@ -7060,6 +7075,7 @@ export function initMessages() {
   window.addEventListener(EVENTS.BOT_FEATURE_ENABLED, () => renderList());
   window.addEventListener(EVENTS.BOT_FEATURE_DISABLED, () => renderList());
   window.addEventListener(EVENTS.SESSION_BUSY, () => renderList());
+  window.addEventListener(EVENTS.SESSION_CHANGE, () => renderListIfChanged());
   window.addEventListener('nf:bg-agents-updated', () => renderList());
   window.addEventListener('fm-refs-sent', onRefsSent);
   // ①opt-A3：挂上既有 10s beacon（返回的注销函数本模块生命周期内不需要 ——

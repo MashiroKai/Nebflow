@@ -72,7 +72,6 @@ export function applyLocaleToHtml() {
     'sidebar-toggle': ['title', 'sidebar.toggle'],
     'search-input': ['placeholder', 'sidebar.searchPlaceholder'],
     'panel-title-settings': ['text', 'sidebar.settingsTitle'],
-    'memory-btn': ['title', 'header.memory'],
     'bypass-toggle': ['title', 'bypass.toggle'],
     'input': ['placeholder', 'input.placeholder'],
     'skip-freeze-btn': ['title', 'chat.skipFreeze'],

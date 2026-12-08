@@ -1809,7 +1809,7 @@ export function syncMainSessionChrome() {
   const isBotSession = isSpecial && kind === 'bot';
   const headerEl = document.getElementById('header');
   if (headerEl) {
-    headerEl.classList.toggle('bot-frameless-header', isBotSession);
+    headerEl.classList.toggle('bot-frameless-header', isSpecial);
   }
 
   const pillEl = document.getElementById('bot-topbar-pill');

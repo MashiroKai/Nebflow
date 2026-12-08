@@ -48,6 +48,7 @@ const COL_EL = {
 };
 
 let initialized = false;
+let toggleCallbacks = { sidebar: null, canvas: null };
 
 // True when the canvas width is a USER-pinned value (dragged on the
 // main|canvas handle, or restored from a persisted drag on load). openCanvas
@@ -60,7 +61,9 @@ let initialized = false;
 let canvasPinned = false;
 
 /** Initialize resizer handles. Idempotent — safe to call multiple times. */
-export function initColResizers() {
+export function initColResizers({ onToggleSidebar = null, onToggleCanvas = null } = {}) {
+  if (onToggleSidebar) toggleCallbacks.sidebar = onToggleSidebar;
+  if (onToggleCanvas) toggleCallbacks.canvas = onToggleCanvas;
   if (initialized) return;
   initialized = true;
 
@@ -106,16 +109,24 @@ function isPanelVisible(id) {
   return true; // main is always visible
 }
 
-/** Show/hide a resizer based on whether both adjacent panels are visible.
+/** Show/hide a resizer and update its collapsed state & tooltip.
  *
- *  The main/canvas handle additionally requires the side-by-side form: in the
- *  narrow-window overlay form (body.canvas-overlay, set by canvas.js) the panel
- *  is out of the flex row, so there is no column boundary left for this handle
- *  to separate — a draggable handle over a boundary that does not exist is a
- *  UI lie. Sidebar width is still adjustable there (sidebar|main handle). */
+ *  Both left (sidebar|main) and right (main|canvas) handles remain visible on
+ *  desktop even when their adjacent side panel is collapsed so users can
+ *  double-click the bar at the edge to expand it again. Only narrow-window
+ *  overlay mode (body.canvas-overlay) hides the main|canvas handle. */
 function updateResizerVisibility(resizer, leftId, rightId) {
-  let show = isPanelVisible(leftId) && isPanelVisible(rightId);
-  if (rightId === 'canvas') show = show && !document.body.classList.contains('canvas-overlay');
+  let show = true;
+  let collapsed = false;
+  if (leftId === 'sidebar') {
+    collapsed = !isPanelVisible('sidebar');
+    resizer.title = collapsed ? '双击展开左侧栏' : '拖拽调宽 · 双击收起左侧栏';
+  } else if (rightId === 'canvas') {
+    show = !document.body.classList.contains('canvas-overlay');
+    collapsed = !isPanelVisible('canvas');
+    resizer.title = collapsed ? '双击展开右侧栏' : '拖拽调宽 · 双击收起右侧栏';
+  }
+  resizer.classList.toggle('is-collapsed', collapsed);
   resizer.style.display = show ? 'block' : 'none';
 }
 
@@ -176,6 +187,7 @@ function clearPin(name) {
  *  fill the remaining space. */
 function bindResizer(handle) {
   handle.addEventListener('mousedown', (e) => {
+    if (handle.classList.contains('is-collapsed')) return;
     e.preventDefault();
     const leftName = handle.dataset.left;
     const rightName = handle.dataset.right;
@@ -183,31 +195,25 @@ function bindResizer(handle) {
     const rightEl = COL_EL[rightName]?.();
     if (!leftEl || !rightEl) return;
 
-    // Main must be flex:1 (unpinned) so it absorbs width changes.
-    clearPin('main');
-
     const startX = e.clientX;
-    const leftW0 = leftEl.getBoundingClientRect().width;
-    const rightW0 = rightEl.getBoundingClientRect().width;
-    // Pin sidebar and canvas at their current rendered widths.
-    if (leftName === 'sidebar') {
-      pinWidth(leftName, leftW0);
-    }
-    if (leftName === 'canvas') {
-      pinWidth(leftName, leftW0);
-    }
-    if (rightName === 'sidebar') {
-      pinWidth(rightName, rightW0);
-    }
-    if (rightName === 'canvas') {
-      pinWidth(rightName, rightW0);
-    }
-
-    handle.classList.add('dragging');
-    document.body.classList.add('col-resizing');
+    let dragging = false;
+    let leftW0 = 0;
+    let rightW0 = 0;
 
     const onMove = (ev) => {
       const dx = ev.clientX - startX;
+      if (!dragging) {
+        if (Math.abs(dx) < 3) return;
+        dragging = true;
+        // Main must be flex:1 (unpinned) so it absorbs width changes.
+        clearPin('main');
+        leftW0 = leftEl.getBoundingClientRect().width;
+        rightW0 = rightEl.getBoundingClientRect().width;
+        if (leftName === 'sidebar' || leftName === 'canvas') pinWidth(leftName, leftW0);
+        if (rightName === 'sidebar' || rightName === 'canvas') pinWidth(rightName, rightW0);
+        handle.classList.add('dragging');
+        document.body.classList.add('col-resizing');
+      }
       const minL = MIN_WIDTHS[leftName] || 0;
       const minR = MIN_WIDTHS[rightName] || 0;
       // Clamp so neither column shrinks below its minimum.
@@ -223,10 +229,11 @@ function bindResizer(handle) {
     };
 
     const onUp = () => {
-      handle.classList.remove('dragging');
-      document.body.classList.remove('col-resizing');
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      if (!dragging) return;
+      handle.classList.remove('dragging');
+      document.body.classList.remove('col-resizing');
       saveWidths();
       notifyResize();
     };
@@ -235,17 +242,16 @@ function bindResizer(handle) {
     window.addEventListener('mouseup', onUp);
   });
 
-  // Double-click a resizer to reset that pair to defaults.
-  handle.addEventListener('dblclick', () => {
+  // Double-click a resizer to collapse/expand its side panel.
+  handle.addEventListener('dblclick', (e) => {
+    e.preventDefault();
     const leftName = handle.dataset.left;
     const rightName = handle.dataset.right;
-    clearPin(leftName);
-    clearPin(rightName);
-    // Sidebar falls back to its default width (it can't be content-driven in
-    // 2-column mode the way Main/Canvas can).
-    if (leftName === 'sidebar' || rightName === 'sidebar') pinWidth('sidebar', DEFAULT_SIDEBAR);
-    clearWidths();
-    notifyResize();
+    if (leftName === 'sidebar' || rightName === 'sidebar') {
+      toggleCallbacks.sidebar?.();
+    } else if (leftName === 'canvas' || rightName === 'canvas') {
+      toggleCallbacks.canvas?.();
+    }
   });
 }
 

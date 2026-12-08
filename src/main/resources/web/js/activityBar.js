@@ -628,21 +628,7 @@ function bindAvatar() {
 let agentFaceReturn = null;
 /** @type {(() => void)|null} */
 let unsubscribeAgentAvatar = null;
-let flipTimer = 0;
-let flipEndTimer = 0;
-/** @type {((e: AnimationEvent) => void)|null} */
-let flipEndHandler = null;
-/** One card flip lasts this long (the CSS animation `nf-avatar-flip` runs for the same time); the face changes at half. */
-const FLIP_MS = 280;
-
-/** Stop the flip class: the animation is over, or a new face was asked for before it was. */
-function endFlip(button) {
-  window.clearTimeout(flipEndTimer);
-  if (flipEndHandler) button.removeEventListener('animationend', flipEndHandler);
-  flipEndHandler = null;
-  button.classList.remove('is-flipping');
-}
-/** Title and label of the account face, put back when the avatar flips back. While the Agent face is shown the status
+/** Title and label of the account face, put back when returning from a conversation. While the Agent face is shown the status
  *  refresh keeps `title` current here instead of writing the button. */
 let accountFace = { title: '', label: /** @type {string|null} */ (null) };
 
@@ -681,35 +667,20 @@ function paintAgentFace(button) {
 function setAvatarFace(face) {
   const button = document.getElementById('activity-avatar');
   if (!button) return;
-  window.clearTimeout(flipTimer);
   const showing = button.dataset.face === 'agent' ? 'agent' : 'account';
-  // The account's title and label are read now, before the flip replaces them half way through it.
   if (face === 'agent' && showing === 'account') accountFace = { title: button.title, label: button.getAttribute('aria-label') };
-  const apply = () => {
-    if (face === 'agent') {
-      paintAgentFace(button);
-      button.dataset.face = 'agent';
-      button.setAttribute('aria-label', t('messages.backToAgent'));
-      button.title = t('messages.backToAgent');
-    } else {
-      delete button.dataset.face;
-      if (accountFace.label === null) button.removeAttribute('aria-label');
-      else button.setAttribute('aria-label', accountFace.label);
-      button.title = accountFace.title;
-    }
-  };
-  endFlip(button);
-  // Already showing that face: nothing to change (a flip that was on its way elsewhere is cancelled above).
   if (showing === face) return;
-  const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (reduced) { apply(); return; }
-  // A short card flip: the face changes at its half-way point and the flip runs on to its end.
-  button.classList.add('is-flipping');
-  flipTimer = window.setTimeout(apply, FLIP_MS / 2);
-  // The class goes when the animation has run to its end; the timer is only the way out if no animation ever runs.
-  flipEndHandler = (e) => { if (e.target === button) endFlip(button); };
-  button.addEventListener('animationend', flipEndHandler);
-  flipEndTimer = window.setTimeout(() => endFlip(button), FLIP_MS + 200);
+  if (face === 'agent') {
+    paintAgentFace(button);
+    button.dataset.face = 'agent';
+    button.setAttribute('aria-label', t('messages.backToAgent'));
+    button.title = t('messages.backToAgent');
+  } else {
+    delete button.dataset.face;
+    if (accountFace.label === null) button.removeAttribute('aria-label');
+    else button.setAttribute('aria-label', accountFace.label);
+    button.title = accountFace.title;
+  }
 }
 
 /**

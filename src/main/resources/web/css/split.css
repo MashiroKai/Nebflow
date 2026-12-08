@@ -3838,6 +3838,12 @@ html.ui-init #canvas-panel {
   pointer-events: none;
   z-index: 2;
 }
+.col-resizer.is-collapsed {
+  cursor: pointer;
+}
+.col-resizer.is-collapsed::before {
+  opacity: 0.35;
+}
 .col-resizer:hover::before,
 .col-resizer.dragging::before {
   /* Keep the grip's pill shape when its dimensions grow on hover/drag. */
@@ -4901,12 +4907,7 @@ html.nf-tier-mobile #panel-sessions {
    （2026-12-05 13:29 作者令「这几个按钮都点不开了」）。 */
 html.nf-tier-remote-lite #files-btn,
 html.nf-tier-remote-lite #explorer-section,
-html.nf-tier-remote-lite #panel-sessions,
-html.nf-tier-remote-lite #projects-btn,
-html.nf-tier-remote-lite #agents-btn,
-html.nf-tier-remote-lite #usage-btn,
-html.nf-tier-remote-lite .col-resizer[data-left="sidebar"],
-html.nf-tier-remote-lite #sidebar-toggle {
+html.nf-tier-remote-lite #panel-sessions {
   display: none !important;
 }
 html.nf-hide-chat-search #search-btn,

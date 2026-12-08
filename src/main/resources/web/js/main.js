@@ -331,7 +331,6 @@ state.dom = {
   bgagentIndicatorEl: document.getElementById('bgagent-indicator'),
   bgagentDropdownEl: document.getElementById('bgagent-dropdown'),
   bgagentDropdownListEl: document.getElementById('bgagent-dropdown')?.querySelector('.bg-dropdown-list'),
-  memoryBtnEl: document.getElementById('memory-btn'),
 };
 
 // ── Initialize ChatView ───────────────────────────────────────────────
@@ -4751,7 +4750,6 @@ onMessage('forkComplete', (msg, view) => {
     'bgagent-indicator',       // v2 tier 1
     'pending-asks-indicator',  // v2 tier 1 (same capsule family)
     'held-receipts-indicator', // v2 tier 1 (held-receipt 投递可靠性批 2026-10-21，同胶囊族)
-    'memory-btn',              // v2 tier 2
     'reminder-btn',            // v2 tier 3 — survives longest …
     'search-btn',
     'voice-toggle-btn',
@@ -4867,7 +4865,6 @@ onMessage('forkComplete', (msg, view) => {
       // (min(safe, the CSS max-width:70%)); only the box-hugging is gone.
       const f = fit(0);
       const center = centerEl();
-      const mem = byId('memory-btn');
       const isSocial = !!mainEl?.classList.contains('fm-social-main');
       if (isSocial) {
         center.style.width = Math.max(0, f.safe) + 'px';
@@ -4876,7 +4873,7 @@ onMessage('forkComplete', (msg, view) => {
       } else {
         center.style.width = '';
         center.style.maxWidth = Math.max(f.need, f.safe) + 'px';
-        center.style.minWidth = (inContent(mem) ? mem.offsetWidth : 0) + 'px';
+        center.style.minWidth = '0';
       }
       // Test observability contract (scripts/e2e-header-collision.cjs): the
       // settled cut + last measurements. Plain data — nothing reads it in
@@ -4905,7 +4902,7 @@ onMessage('forkComplete', (msg, view) => {
   // fires one extra observer pass that converges (a steady-state pass changes
   // nothing → no further observer events).
   ['sidebar-toggle', 'session-name', 'bg-indicator', 'bgagent-indicator',
-    'pending-asks-indicator', 'memory-btn', 'canvas-toggle-btn']
+    'pending-asks-indicator', 'canvas-toggle-btn']
     .forEach(id => { const el = byId(id); if (el) ro.observe(el); });
   layout();
 })();
@@ -5232,7 +5229,16 @@ import('./nfTicket.js').then((m) => m.armTicketedAssetRemint()).catch(() => {});
 import('./nfTicket.js').then((m) => m.armTicketRenewal()).catch(() => {});
 initSelectionAsk(); // 选区 Ask 批（2026-11-18）：气泡同侧选区按钮 + 共用件 Ask 对话框
 initAskEditReview(); // canvas-inline-diff-review（2026-11-16）：审阅页签动作/快捷键接线
-initColResizers();
+initColResizers({
+  onToggleSidebar: toggleSideBar,
+  onToggleCanvas: () => {
+    if (document.body.classList.contains('canvas-open')) {
+      closeCanvas();
+    } else {
+      openCanvas();
+    }
+  },
+});
 // #27: Project 标签页按钮（取代 Team/Flow 主导位置）——打开发布 projects 标签页
 registerCanvasPanelButton('projects', 'projects-btn', () => openProjectsTab());
 // In-file Ctrl/Cmd+F routing (file content first, chat search as fallback —
