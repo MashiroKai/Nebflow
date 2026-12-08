@@ -1,0 +1,211 @@
+package nebflow.core.livesession
+
+import munit.FunSuite
+
+final class LiveSessionRegistrySpec extends FunSuite:
+
+  test("R1 & A5: owner isolation — unrelated owner cannot list, observe, or take over") {
+    val reg = new LiveSessionRegistry()
+    val id = reg.registerTarget(
+      owner = "owner-a",
+      taskSessionId = "sess-1",
+      kind = LiveKind.Bu,
+      deviceId = "local",
+      targetKey = "b1:tab-1",
+      agentName = Some("Spider"),
+      title = "Test Page A",
+      redactedUrl = Some("http://127.0.0.1/test")
+    )
+
+    assertEquals(reg.listForOwner("owner-a").map(_.identity), List(id))
+    assertEquals(reg.listForOwner("owner-b"), Nil)
+    assertEquals(
+      reg.authorizeObserver("owner-b", LiveKind.Bu, "sess-1", "local", "b1:tab-1"),
+      Left(TakeoverRejectReason.Unauthorized)
+    )
+    assertEquals(
+      reg.requestTakeover(
+        "owner-b",
+        LiveKind.Bu,
+        "sess-1",
+        "local",
+        "b1:tab-1",
+        id.generation,
+        TakeoverOrigin.UserInitiated,
+        "user-1"
+      ),
+      Left(TakeoverRejectReason.Unauthorized)
+    )
+  }
+
+  test("R2 & R7: generation bump on close/re-register prevents stale target follow") {
+    val reg = new LiveSessionRegistry()
+    val gen1 = reg.registerTarget("owner-a", "sess-1", LiveKind.Cu, "local", "hwnd:1001", None, "Window A")
+    reg.invalidateTarget(LiveKind.Cu, "sess-1", "local", "hwnd:1001")
+    val gen2 = reg.registerTarget("owner-a", "sess-1", LiveKind.Cu, "local", "hwnd:1001", None, "Window A (reused)")
+
+    assert(gen2.generation > gen1.generation)
+    assertEquals(
+      reg.authorizeObserver("owner-a", LiveKind.Cu, "sess-1", "local", "hwnd:1001", Some(gen1.generation)),
+      Left(TakeoverRejectReason.GenerationMismatch)
+    )
+    assertEquals(
+      reg.requestTakeover(
+        "owner-a",
+        LiveKind.Cu,
+        "sess-1",
+        "local",
+        "hwnd:1001",
+        gen1.generation,
+        TakeoverOrigin.UserInitiated,
+        "user-2"
+      ),
+      Left(TakeoverRejectReason.GenerationMismatch)
+    )
+  }
+
+  test("R3: read-only observation does not pause agent and cannot send input") {
+    val reg = new LiveSessionRegistry()
+    val id = reg.registerTarget("owner-a", "sess-1", LiveKind.Bu, "local", "b1:tab-1", None, "Page A")
+
+    assert(reg.authorizeObserver("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", Some(id.generation)).isRight)
+    assert(reg.enterAgentWrite(LiveKind.Bu, "sess-1", "local", "b1:tab-1").isRight)
+    reg.exitAgentWrite(LiveKind.Bu, "sess-1", "local", "b1:tab-1")
+
+    assertEquals(
+      reg.authorizeInput("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", id.generation, "no-lease"),
+      Left(TakeoverRejectReason.Unauthorized)
+    )
+  }
+
+  test("R4: user-initiated takeover works without AskHost and deduplicates when AskHost is pending") {
+    val reg = new LiveSessionRegistry()
+    val id1 = reg.registerTarget("owner-a", "sess-1", LiveKind.Bu, "local", "b1:tab-1", None, "Page A")
+    val grant1 = reg.requestTakeover(
+      "owner-a",
+      LiveKind.Bu,
+      "sess-1",
+      "local",
+      "b1:tab-1",
+      id1.generation,
+      TakeoverOrigin.UserInitiated,
+      "user-req-1"
+    )
+    assert(grant1.isRight)
+    assertEquals(grant1.toOption.get.origin, TakeoverOrigin.UserInitiated)
+    assertEquals(grant1.toOption.get.boundExistingAskHost, false)
+    assertEquals(
+      reg.handback("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", grant1.toOption.get.leaseId, true, true),
+      Right(HandbackOutcome.Resumed(TakeoverOrigin.UserInitiated, "user-req-1"))
+    )
+
+    // With pending AskHost request on the same target, UserInitiated binds to existing AskHost ID
+    val id2 = reg.registerTarget(
+      "owner-a",
+      "sess-1",
+      LiveKind.Bu,
+      "local",
+      "b1:tab-1",
+      None,
+      "Page A",
+      pendingAskHostId = Some("ask-99")
+    )
+    val grant2 = reg.requestTakeover(
+      "owner-a",
+      LiveKind.Bu,
+      "sess-1",
+      "local",
+      "b1:tab-1",
+      id2.generation,
+      TakeoverOrigin.UserInitiated,
+      "user-req-2"
+    )
+    assert(grant2.isRight)
+    assertEquals(grant2.toOption.get.origin, TakeoverOrigin.AskHost)
+    assertEquals(grant2.toOption.get.requestId, "ask-99")
+    assertEquals(grant2.toOption.get.boundExistingAskHost, true)
+  }
+
+  test("R5 & A4: in-flight agent write blocks takeover; active lease blocks agent write and dual-client race") {
+    val reg = new LiveSessionRegistry()
+    val id = reg.registerTarget("owner-a", "sess-1", LiveKind.Bu, "local", "b1:tab-1", None, "Page A")
+
+    assert(reg.enterAgentWrite(LiveKind.Bu, "sess-1", "local", "b1:tab-1").isRight)
+    assertEquals(
+      reg.requestTakeover("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", id.generation, TakeoverOrigin.UserInitiated, "u1"),
+      Left(TakeoverRejectReason.InFlightAgentWrite)
+    )
+    reg.exitAgentWrite(LiveKind.Bu, "sess-1", "local", "b1:tab-1")
+
+    val grant = reg.requestTakeover(
+      "owner-a",
+      LiveKind.Bu,
+      "sess-1",
+      "local",
+      "b1:tab-1",
+      id.generation,
+      TakeoverOrigin.UserInitiated,
+      "u1"
+    ).toOption.get
+
+    assert(reg.enterAgentWrite(LiveKind.Bu, "sess-1", "local", "b1:tab-1").isLeft)
+    assertEquals(
+      reg.requestTakeover("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", id.generation, TakeoverOrigin.UserInitiated, "u2"),
+      Left(TakeoverRejectReason.TargetBusy)
+    )
+    assert(reg.authorizeInput("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", id.generation, grant.leaseId).isRight)
+  }
+
+  test("R6: handback is idempotent, closes finished tasks without reviving, and pauses unrecoverable targets") {
+    val reg = new LiveSessionRegistry()
+    val id = reg.registerTarget("owner-a", "sess-1", LiveKind.Bu, "local", "b1:tab-1", None, "Page A")
+    val g1 = reg.requestTakeover("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", id.generation, TakeoverOrigin.UserInitiated, "u1").toOption.get
+
+    // Unrecoverable target keeps Paused
+    assert(
+      reg.handback("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", g1.leaseId, targetRecoverable = false, taskAlive = true)
+        .exists(_.isInstanceOf[HandbackOutcome.KeptPaused])
+    )
+    assert(reg.enterAgentWrite(LiveKind.Bu, "sess-1", "local", "b1:tab-1").isLeft)
+
+    // Finished task closes scene without reviving
+    assertEquals(
+      reg.handback("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", g1.leaseId, targetRecoverable = true, taskAlive = false),
+      Right(HandbackOutcome.ClosedFinishedTask(TakeoverOrigin.UserInitiated, "u1"))
+    )
+    // Idempotent repeat
+    assertEquals(
+      reg.handback("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", g1.leaseId, targetRecoverable = true, taskAlive = false),
+      Right(HandbackOutcome.AlreadySettled)
+    )
+  }
+
+  test("R7 & R8: disconnect revokes input and pauses; reconnect restores; revokeAllTakeovers clears kind") {
+    val reg = new LiveSessionRegistry()
+    val bu = reg.registerTarget("owner-a", "sess-1", LiveKind.Bu, "local", "b1:tab-1", None, "Page A")
+    val cu = reg.registerTarget("owner-a", "sess-1", LiveKind.Cu, "local", "hwnd:2", None, "Win B")
+
+    val gBu = reg.requestTakeover("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", bu.generation, TakeoverOrigin.UserInitiated, "u-bu").toOption.get
+    val gCu = reg.requestTakeover("owner-a", LiveKind.Cu, "sess-1", "local", "hwnd:2", cu.generation, TakeoverOrigin.UserInitiated, "u-cu").toOption.get
+
+    reg.onDisconnect(LiveKind.Bu, "sess-1", "local", "b1:tab-1", lastFrameAvailable = true)
+    assertEquals(
+      reg.authorizeInput("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", bu.generation, gBu.leaseId),
+      Left(TakeoverRejectReason.Disconnected)
+    )
+    assert(reg.enterAgentWrite(LiveKind.Bu, "sess-1", "local", "b1:tab-1").isLeft)
+    assertEquals(
+      reg.reconnectTakeover("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", bu.generation, gBu.leaseId),
+      Right(())
+    )
+    assert(reg.authorizeInput("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", bu.generation, gBu.leaseId).isRight)
+
+    // Rollback CU only
+    assertEquals(reg.revokeAllTakeovers(Some(LiveKind.Cu)), 1)
+    assertEquals(
+      reg.authorizeInput("owner-a", LiveKind.Cu, "sess-1", "local", "hwnd:2", cu.generation, gCu.leaseId),
+      Left(TakeoverRejectReason.Unauthorized)
+    )
+    assert(reg.authorizeInput("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", bu.generation, gBu.leaseId).isRight)
+    assert(reg.recentAuditEvents().nonEmpty)
+  }

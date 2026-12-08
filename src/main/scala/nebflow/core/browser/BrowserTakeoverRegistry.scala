@@ -76,6 +76,12 @@ final class BrowserTakeoverRegistry:
       .flatten
       .toList
 
+  def activeOwners(): List[String] =
+    states.values().asScala.iterator
+      .flatMap(s => s.synchronized { s.owner })
+      .toList
+      .distinct
+
   def remove(session: String): Unit =
     val s = state(session)
     s.synchronized { s.owner = None; s.lease = None }

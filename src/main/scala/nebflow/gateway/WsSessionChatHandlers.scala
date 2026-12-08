@@ -1722,14 +1722,15 @@ private[gateway] object WsSessionChatHandlers:
                       val watchRowIO: IO[WebSocketRoutes.BrowserWatchRow] =
                         IO
                           .blocking {
-                            val mounted =
-                              rec.kind == AgentKind.Delegate && nebflow.core.delegate.DelegateRegistry
-                                .find(rec.sessionId)
-                                .flatMap(_.plugins)
-                                .exists(_.contains("browser-use"))
                             val owned =
                               nebflow.core.browser.BrowserSessions.takeoverRegistry
                                 .sessionsOwnedBy(rec.sessionId)
+                            val mounted =
+                              (rec.kind == AgentKind.Delegate && nebflow.core.delegate.DelegateRegistry
+                                .find(rec.sessionId)
+                                .flatMap(_.plugins)
+                                .exists(_.contains("browser-use"))) ||
+                                owned.exists(nebflow.core.browser.BrowserSessions.isSessionLive)
                             val sessions = owned.map(n =>
                               (
                                 nebflow.core.browser.BrowserSessions.isSessionLive(n),

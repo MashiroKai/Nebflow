@@ -11,17 +11,24 @@ private[nebflow] final class BrowserTakeoverTickets(now: () => Long, ttlMillis: 
     agent: String,
     session: String,
     expires: Long,
-    tabId: Option[String] = None
+    tabId: Option[String] = None,
+    userInitiated: Boolean = false
   )
   private val random = new SecureRandom
   private val entries = scala.collection.mutable.ArrayBuffer.empty[(Array[Byte], Binding)]
 
-  def issue(request: String, agent: String, session: String, tabId: Option[String] = None): String = synchronized {
+  def issue(
+    request: String,
+    agent: String,
+    session: String,
+    tabId: Option[String] = None,
+    userInitiated: Boolean = false
+  ): String = synchronized {
     val raw = new Array[Byte](32)
     random.nextBytes(raw)
     entries.filterInPlace(_._2.expires > now())
     val normalizedTabId = tabId.map(_.trim).filter(_.nonEmpty)
-    entries += ((raw, Binding(request, agent, session, now() + ttlMillis, normalizedTabId)))
+    entries += ((raw, Binding(request, agent, session, now() + ttlMillis, normalizedTabId, userInitiated)))
     Base64.getUrlEncoder.withoutPadding().encodeToString(raw)
   }
 
