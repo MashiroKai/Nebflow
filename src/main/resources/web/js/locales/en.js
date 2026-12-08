@@ -2279,6 +2279,7 @@ export default {
   'bgagent.detail.worktree': 'Worktree',
   'bgagent.detail.plugins': 'Plugins',
   'bgagent.detail.noWorktree': 'In place (no worktree)',
+  'bgagent.historyLoadFailed': 'Load failed · Tap to retry',
   // 后台智能体对话窗口「信息头」批（2026-12-05）：缺字段一律 "Not provided"——不猜、
   // 不留空（与 zh-CN 逐键对位）。
   'aih.aria': 'Session info header',

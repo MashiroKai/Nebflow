@@ -183,6 +183,31 @@ function section(titleKey) {
   return { sec, body };
 }
 
+/**
+ * 标题清洗兜底（弹窗五项问题批 ⑤）：剥离行首 markdown 结构符号与加粗/斜体星号，
+ * 供信息头标题/brief 首行与摘要条收起行复用（既有存量记录也干净）。
+ * @param {string} raw
+ * @returns {string}
+ */
+export function cleanHeading(raw) {
+  if (raw == null) return '';
+  let s = String(raw).trim();
+  let prev = '';
+  while (s !== prev) {
+    prev = s;
+    s = s
+      .replace(/^(?:>\s*|#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)/, '')
+      .replace(/^["'「《【]+/, '')
+      .replace(/["'」》】]+$/, '')
+      .trim();
+  }
+  return s
+    .replace(/\*+/g, '')
+    .replace(/(^|[^\w])_+|_+([^\w]|$)/g, '$1$2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** 卡片读数 → 收起态摘要（只拼**已有**的字段；一个都没有 ⇒ 显式「未提供」）。 */
 function summaryOf(card) {
   const parts = [];
@@ -255,10 +280,10 @@ export function mountAgentInfoHeader(nodeSessionId, host, anchor) {
     // ② 任务（号 / 标题 / brief 可达性）
     const k = section('aih.task');
     k.body.appendChild(row(t('aih.taskNo'), card && card.taskNo));
-    k.body.appendChild(row(t('aih.taskTitle'), card && card.title, { plain: true }));
+    k.body.appendChild(row(t('aih.taskTitle'), card && card.title ? cleanHeading(card.title) : '', { plain: true }));
     if (card) {
       if (card.briefPresent && card.brief) {
-        const firstLine = String(card.brief).split('\n').map((s) => s.trim()).find(Boolean) || '';
+        const firstLine = String(card.brief).split('\n').map((s) => cleanHeading(s)).find(Boolean) || '';
         k.body.appendChild(row(t('aih.briefShort'), firstLine, { plain: true }));
       } else {
         k.body.appendChild(row(t('aih.briefShort'), '', { plain: true, missing: t('aih.briefGone'), warn: true }));

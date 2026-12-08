@@ -7,7 +7,7 @@ import { sendWs } from '../ws.js';
 let _historyReqSeq = 0;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
 const DEFAULT_RETRY_DELAY_MS = 600;
-const MAX_AUTO_RETRIES = 2;
+export const MAX_AUTO_RETRIES = 2;
 
 export function clearPaginationTimers(pag) {
   if (!pag) return;

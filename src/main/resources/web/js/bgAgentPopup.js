@@ -9,7 +9,7 @@ import { renderProviderFailureStatus, isSessionFrozenExpired } from './providerF
 // The user opens the popup by clicking the bg-agent dropdown entry.
 
 import { ChatView, setActiveView, activeView, chatViews } from './chatView.js';
-import { sendTrackedGetHistory, matchHistoryResponse } from './chat/historyPagination.js';
+import { sendTrackedGetHistory, matchHistoryResponse, MAX_AUTO_RETRIES } from './chat/historyPagination.js';
 import { sendWs, onMessage, onReconnect, setBgAgentStepInterceptor } from './ws.js';
 import { listScopedTasks, onDurableTasksChanged, refreshScopedTasks } from './delegateChainProvider.js';
 import { taskExecutionPresentation } from './subagentRevision.js';
@@ -42,7 +42,7 @@ import { mountSessionWorkStrip, unmountSessionWorkStrip } from './bgAgentWorkStr
 // 会话信息头批（2026-12-05 作者令「智能体对话窗口，也缺少了比如说插件，任务，等细节」）：
 // 弹窗头下的**可折叠信息头**（项目/任务/插件/产物/状态读数）。状态读数单点 = 引擎
 // DelegateCard.readingOf（经 /delegates/:id/card），本模块零推导。
-import { mountAgentInfoHeader, unmountAgentInfoHeader } from './bgAgentInfoHeader.js';
+import { mountAgentInfoHeader, unmountAgentInfoHeader, cleanHeading } from './bgAgentInfoHeader.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层查看器铺满屏 + 左上返回（桌面零变化）。
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 // 手机端简化批（作者令 2026-11-06 10:00/12:03）：手机层 chrome 化——顶带状态胶囊
@@ -596,9 +596,10 @@ function mountDelegateStrip(nodeSessionId, modal, chatContainer, opts) {
     // （正文唯一权威在历史——台账标题只是历史不可达时的降级占位）。
     const ledgerTask = detail && detail.task && typeof detail.task === 'object' ? detail.task : null;
     const ledgerTitle = String((ledgerTask && ledgerTask.title) || (record && record.title) || '');
-    if (!hideTask && ledgerTitle && strip.dataset.briefSource !== 'history') {
-      briefLine.textContent = ledgerTitle;
-      briefLine.title = ledgerTitle;
+    const cleanLedgerTitle = cleanHeading(ledgerTitle) || ledgerTitle;
+    if (!hideTask && cleanLedgerTitle && strip.dataset.briefSource !== 'history') {
+      briefLine.textContent = cleanLedgerTitle;
+      briefLine.title = cleanLedgerTitle;
       taskText.textContent = ledgerTitle;
       taskText.title = ledgerTitle;
       taskText.hidden = false;
@@ -658,11 +659,13 @@ function fillStripTaskBody(nodeSessionId, messages) {
     el.title = text;
     el.hidden = false;
   }
-  // 收起态一行摘要同源更新（首刷回执前 = 台账标题占位，正文到位即换真值）。
+  // 收起态一行摘要同源更新（首刷回执前 = 台账标题占位，正文到位即换真值；
+  // 仅清洗首行 markdown 符号，展开态正文保留原文）。
   const line = strip.querySelector('.bgagent-strip-briefline');
   if (line) {
-    line.textContent = text;
-    line.title = text;
+    const firstLine = text.split('\n').map((s) => cleanHeading(s)).find(Boolean) || cleanHeading(text) || text;
+    line.textContent = firstLine;
+    line.title = firstLine;
   }
   strip.dataset.briefSource = 'history'; // G4 回执侧竞态守卫读位（台账标题让位）
 }
@@ -676,22 +679,10 @@ let popupResizeObs = null;
 // 手机端简化批：手机层 chrome 的活跃 api（状态胶囊 refresh 直呼口；桌面恒 null）。
 let bgMobileChromeApi = null;
 
-// ── Bounded history back-paging ─────────────────────────────────────────
-// The panel used to fetch exactly ONE tail page and never ask for anything
-// older, so for any session longer than a page the earliest rows — including
-// the injected task prompt the sub-agent received at index 0 — never entered
-// the panel at all. The primary window has always been able to walk back
-// (main.js scroll-to-top → beforeIndex); the panel now reuses that same
-// backend contract (SessionStore.getHistoryPage: beforeIndex = the ≤limit
-// messages before that index) but with explicit ceilings, because the popup
-// must stay cheap to open:
-//   · BG_PAGE_LIMIT          rows per request (the first frame's limit, unchanged)
-//   · BG_MAX_BACKFILL_PAGES  cap on back-fill requests per load cycle
-//   · BG_MAX_BACKFILL_ROWS   cap on rows accumulated per load cycle
-//   · BG_BACKFILL_BUDGET_MS  wall-clock budget for the automatic head-seek
-// The automatic head-seek runs once per load cycle and stops at index 0 or at
-// a ceiling; the user-driven scroll-up continues under the same page/row caps,
-// so neither path can page without bound.
+// ── Bounded history paging ─────────────────────────────────────────────
+// Opens with one tail page bounded by BG_PAGE_LIMIT / BG_MAX_PAGE_BYTES;
+// older pages are fetched only on user action (scroll-to-top debounce gate
+// or clicking "加载更早的消息"), with no automatic head-seek backfill.
 const BG_PAGE_LIMIT = 30;
 const BG_MAX_PAGE_BYTES = 80 * 1024;
 const SCROLL_TOP_DEBOUNCE_MS = 180;
@@ -769,7 +760,36 @@ function syncHistoryBar(entry) {
     loading: !!pag.loading,
     hasMore: !!pag.hasMore && pag.offset > 0,
     hasItems: entry.historyLoaded && entry.vlist.items.length > 0,
+    failed: !!entry.historyLoadFailed,
     onLoadMore: () => requestOlderPage(entry),
+    onRetry: () => {
+      if (!currentStepId || entry.view.sessionId !== currentStepId) return;
+      pag.retryCount = 0;
+      sendBgInitialHistory(entry, currentStepId, entry.vlist.items.length > 0);
+    },
+  });
+}
+
+function sendBgInitialHistory(entry, sessionId, isRefresh) {
+  if (!entry?.view?.pagination || !sessionId) return;
+  const pag = entry.view.pagination;
+  entry.historyLoadFailed = false;
+  pag.pendingInitialLoad = !isRefresh;
+  pag.pendingRefresh = !!isRefresh;
+  syncHistoryBar(entry);
+  sendTrackedGetHistory(entry.view, sessionId, { limit: BG_PAGE_LIMIT, maxBytes: BG_MAX_PAGE_BYTES }, {
+    onTimeout: (v) => {
+      if ((v.pagination.retryCount || 0) >= MAX_AUTO_RETRIES) {
+        v.pagination.pendingInitialLoad = false;
+        v.pagination.pendingRefresh = false;
+        entry.historyLoadFailed = true;
+      }
+      syncHistoryBar(entry);
+    },
+    onRetry: (v, targetSid) => {
+      if (currentStepId !== targetSid || !popupOverlay || !v.visible) return;
+      sendBgInitialHistory(entry, targetSid, isRefresh);
+    },
   });
 }
 
@@ -790,14 +810,7 @@ function refreshDurablePopupHistory() {
     return;
   }
   dirtyDurableHistories.delete(currentStepId);
-  if (entry.historyLoaded) {
-    entry.view.pagination.pendingRefresh = true;
-  } else {
-    entry.view.pagination.pendingInitialLoad = true;
-  }
-  sendTrackedGetHistory(entry.view, currentStepId, { limit: BG_PAGE_LIMIT, maxBytes: BG_MAX_PAGE_BYTES }, {
-    onTimeout: () => syncHistoryBar(entry),
-  });
+  sendBgInitialHistory(entry, currentStepId, !!entry.historyLoaded);
 }
 
 function applyDurableTaskMeta(entry, row) {
@@ -1146,11 +1159,8 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
     entry.historyLoaded = true;
     entry.renderedHistory = null;
     setActiveView(entry.view);
-    entry.view.pagination.pendingInitialLoad = true;
-    entry.view.pagination.pendingRefresh = false;
-    sendTrackedGetHistory(entry.view, nodeSessionId, { limit: BG_PAGE_LIMIT, maxBytes: BG_MAX_PAGE_BYTES }, {
-      onTimeout: () => syncHistoryBar(entry),
-    });
+    entry.view.pagination.retryCount = 0;
+    sendBgInitialHistory(entry, nodeSessionId, false);
   }
 }
 
@@ -1416,9 +1426,11 @@ export function handleBgAgentHistoryError(msg) {
   if (!entry) return false;
   const view = entry.view;
   if (!matchHistoryResponse(view, msg)) return true;
+  const wasInitial = !!(view.pagination.pendingInitialLoad || view.pagination.pendingRefresh);
   view.pagination.loading = false;
   view.pagination.pendingInitialLoad = false;
   view.pagination.pendingRefresh = false;
+  if (wasInitial && entry.vlist.items.length === 0) entry.historyLoadFailed = true;
   syncHistoryBar(entry);
   return true;
 }
@@ -1430,6 +1442,7 @@ export function handleBgAgentHistory(msg) {
   const view = entry.view;
   if (!matchHistoryResponse(view, msg)) return true;
   view.pagination.loading = false;
+  entry.historyLoadFailed = false;
   entry.suppressScrollGateUntil = Date.now() + 800;
 
   const isInitialLoad = view.pagination.pendingInitialLoad;
