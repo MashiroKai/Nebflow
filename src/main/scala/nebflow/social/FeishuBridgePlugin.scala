@@ -163,14 +163,30 @@ final class FeishuBridgePlugin(
    * 之后连续这么久没有任何入站事件 ⇒ 判定 ws 半死并重建连接。生产 = 30 分钟；
    * spec 钉 0 让「静默」立即可判。
    */
-  healthProbeSilenceMillis: Long = FeishuBridgePlugin.SilenceReconnectMillis
+  healthProbeSilenceMillis: Long = FeishuBridgePlugin.SilenceReconnectMillis,
+  private[social] val botIdOpt: Option[String] = None,
+  private[social] val targetSessionIdOpt: Option[String] = None,
+  private[social] val isDefaultBot: Boolean = false
 ) extends BridgePlugin:
 
   private val logger = NebflowLogger.forName("nebflow.social.feishu-bridge")
 
   import FeishuBridgePlugin.*
 
-  def name: String = FeishuBridgePlugin.Name
+  def name: String = botIdOpt.fold(FeishuBridgePlugin.Name)(FeishuBridgePlugin.pluginNameFor)
+
+  private def resolveCreds(): Either[FeishuCredentials.Failure, FeishuCredentials.Credential] =
+    botIdOpt.fold(FeishuCredentials.resolve(root))(id => FeishuCredentials.resolveForBot(root, id, isDefaultBot))
+
+  private def resolveCallbackCreds(): FeishuCredentials.CallbackCredentials =
+    botIdOpt.fold(FeishuCredentials.resolveCallbackCredentials(root))(id =>
+      FeishuCredentials.resolveCallbackCredentialsForBot(root, id, isDefaultBot)
+    )
+
+  private def loadChannelConfig(): ChannelConfig =
+    botIdOpt.fold(FeishuBridgePlugin.readChannelConfig(root))(id =>
+      FeishuBridgePlugin.readChannelConfigForBot(root, id, isDefaultBot)
+    )
 
   // ── runtime state (all mutation behind IO; one start/stop cycle at a time) ──
   /** chat_id → session id, the routing table rebuilt from SessionMeta.bridges. */
@@ -379,11 +395,11 @@ final class FeishuBridgePlugin(
         val body =
           for
             _ <- ctxRef.set(Some(ctx))
-            cfg <- IO.blocking(FeishuBridgePlugin.readChannelConfig(root))
+            cfg <- IO.blocking(loadChannelConfig())
             _ = region = cfg.region
             _ <- allowedRef.set(pinnedAllowedOpenIds.getOrElse(cfg.allowedOpenIds))
             _ <- rebuildRoutes(ctx)
-            resolved <- IO.blocking(FeishuCredentials.resolve(root))
+            resolved <- IO.blocking(resolveCreds())
             _ <- resolved match
               case Right(c) =>
                 if stopped
@@ -458,7 +474,7 @@ final class FeishuBridgePlugin(
             connUpSince = System.currentTimeMillis()
             lastInboundAt = 0L
           }
-          resolved <- IO.blocking(FeishuCredentials.resolve(root))
+          resolved <- IO.blocking(resolveCreds())
           _ <- resolved match
             case Right(c) =>
               IO(connectSeam.fold(openListener(ctx, c, generation.get())) { f =>
@@ -968,14 +984,14 @@ final class FeishuBridgePlugin(
    * behaviour, unchanged: drop + log.
    */
   private def autoBind(ctx: BridgeContext, in: FeishuMessage.Inbound): IO[Unit] =
-    IO.blocking(readDefaultSession(root)).flatMap {
+    IO.blocking(targetSessionIdOpt.orElse(readDefaultSession(root))).flatMap {
       case Some(sessionId) =>
         val cfg = Json.obj(
           "chat_id" -> in.chatId.asJson,
           "source" -> "auto".asJson,
           "boundAt" -> System.currentTimeMillis().asJson
         )
-        ctx.updateBridgeConfig(sessionId, FeishuBridgePlugin.Name, Some(cfg)) *>
+        ctx.updateBridgeConfig(sessionId, name, Some(cfg)) *>
           routesRef.update(_ + (in.chatId -> sessionId)) *>
           logger.info("feishu bridge: chat auto-bound to default session") *>
           // feishu-inbound-image batch: the bind tail grew the image arm (the
@@ -1008,7 +1024,7 @@ final class FeishuBridgePlugin(
   private def openListener(ctx: BridgeContext, c: FeishuCredentials.Credential, gen: Long): Unit =
     // askuser-remote P1: the callback credential pair rides the SAME
     // zero-leak resolution face; the VALUES go into the SDK builder only.
-    val cb = FeishuCredentials.resolveCallbackCredentials(root)
+    val cb = resolveCallbackCreds()
     val l = new FeishuChannel.Listener(
       c.appId,
       c.appSecret,
@@ -1053,9 +1069,15 @@ final class FeishuBridgePlugin(
 
   private[social] def rebuildRoutes(ctx: BridgeContext): IO[Unit] =
     ctx.listSessions.flatMap { metas =>
-      val pairs = metas.flatMap { s =>
-        s.bridges
-          .get(FeishuBridgePlugin.Name)
+      val filtered = targetSessionIdOpt match
+        case Some(targetSid) => metas.filter(_.id == targetSid)
+        case None => metas
+      val pairs = filtered.flatMap { s =>
+        val bridgeObj =
+          s.bridges
+            .get(name)
+            .orElse(if isDefaultBot then s.bridges.get(FeishuBridgePlugin.Name) else None)
+        bridgeObj
           .flatMap(b => b.hcursor.downField("chat_id").as[String].toOption.map(_.trim).filter(_.nonEmpty))
           .map(_ -> s.id)
       }
@@ -1063,10 +1085,10 @@ final class FeishuBridgePlugin(
       val dupes = pairs.groupBy(_._1).count((_, v) => v.sizeIs > 1)
       val warn =
         if dupes > 0 then
-          logger.warn(s"feishu bridge: $dupes chat(s) bound to more than one session — the last binding wins")
+          logger.warn(s"feishu bridge ($name): $dupes chat(s) bound to more than one session — the last binding wins")
         else IO.unit
       warn *> routesRef.set(bound) *>
-        logger.info(s"feishu bridge: routing table rebuilt — ${bound.size} chat(s) bound to sessions")
+        logger.info(s"feishu bridge ($name): routing table rebuilt — ${bound.size} chat(s) bound to sessions")
     }
 
   // ───────────────────────────── outbound ─────────────────────────────
@@ -1109,6 +1131,10 @@ final class FeishuBridgePlugin(
     }
 
   private def onAgentEventWhenAllowed(sessionId: String, event: Json): IO[Unit] =
+    if targetSessionIdOpt.exists(_ != sessionId) then IO.unit
+    else onAgentEventForTarget(sessionId, event)
+
+  private def onAgentEventForTarget(sessionId: String, event: Json): IO[Unit] =
     val c = event.hcursor
     val rememberSource =
       c.downField("isRoot")
@@ -1210,7 +1236,7 @@ final class FeishuBridgePlugin(
         val rid = c.downField("requestId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
         rid.fold(IO.unit)(r => askChatRef.update(_ - r) *> permissionRoutes.update(_ - r))
       case _ => IO.unit)
-  end onAgentEventWhenAllowed
+  end onAgentEventForTarget
 
   private[social] def onPermissionFrame(
     sessionId: String,
@@ -1914,14 +1940,13 @@ final class FeishuBridgePlugin(
         "firstAt" -> firstAt.asJson,
         "lastAt" -> now.asJson
       )
-      SocialChannels.writeChannelHealth(
-        root,
-        FeishuBridgePlugin.Name,
-        Json.obj(
-          "channel" -> FeishuBridgePlugin.Name.asJson,
-          "updatedAt" -> now.asJson,
-          "strikes" -> (strike :: rest).asJson
-        )
+      val payload = Json.obj(
+        "channel" -> name.asJson,
+        "updatedAt" -> now.asJson,
+        "strikes" -> (strike :: rest).asJson
+      )
+      botIdOpt.fold(SocialChannels.writeChannelHealth(root, FeishuBridgePlugin.Name, payload))(id =>
+        SocialChannels.writeBotChannelHealth(root, id, payload)
       )
     }.handleError(_ => false)
       .flatMap {
@@ -1936,21 +1961,20 @@ final class FeishuBridgePlugin(
       val rest = previous.filterNot(isOutboundStrike(sessionId, _))
       if rest == previous then false // nothing to clear — no write
       else
-        SocialChannels.writeChannelHealth(
-          root,
-          FeishuBridgePlugin.Name,
-          Json.obj(
-            "channel" -> FeishuBridgePlugin.Name.asJson,
-            "updatedAt" -> System.currentTimeMillis().asJson,
-            "strikes" -> rest.asJson
-          )
+        val payload = Json.obj(
+          "channel" -> name.asJson,
+          "updatedAt" -> System.currentTimeMillis().asJson,
+          "strikes" -> rest.asJson
+        )
+        botIdOpt.fold(SocialChannels.writeChannelHealth(root, FeishuBridgePlugin.Name, payload))(id =>
+          SocialChannels.writeBotChannelHealth(root, id, payload)
         )
     }.handleError(_ => false)
       .as(())
 
   private def strikes(): List[Json] =
-    SocialChannels
-      .channelHealth(root, FeishuBridgePlugin.Name)
+    botIdOpt
+      .fold(SocialChannels.channelHealth(root, FeishuBridgePlugin.Name))(id => SocialChannels.botChannelHealth(root, id))
       .flatMap(_.hcursor.downField("strikes").as[List[Json]].toOption)
       .getOrElse(Nil)
 
@@ -2513,7 +2537,7 @@ object FeishuBridgePlugin:
     // 全身惰性（#4023）：storedAppId 读盘、liveAppId 读 `creds`、fingerprint 计算
     // 三处都不能在 IO 构造期发生 —— 它们必须落在执行期（即 startOne 之后）。
     IO.defer {
-      val stored = storedAppId(root)
+      val stored = fb.botIdOpt.fold(storedAppId(root))(id => storedAppIdForBot(root, id, fb.isDefaultBot))
       val verdict = fingerprintVerdict(stored, fb.liveAppId)
       fb.guardVerdict = Some(verdict)
       verdict match
@@ -2603,5 +2627,111 @@ object FeishuBridgePlugin:
         "boundAt" -> b.boundAt.asJson
       )
     }.asJson)
+
+  // ───────────────── per-bot feishu lifecycle (per-bot-feishu batch) ─────────────────
+
+  def pluginNameFor(botId: String): String = s"$Name:$botId"
+
+  def readChannelConfigForBot(root: os.Path, botId: String, isDefault: Boolean): ChannelConfig =
+    val fields = SocialChannels.effectiveFeishuFields(root, botId, isDefault)
+    val region = fields.hcursor
+      .downField("region")
+      .as[String]
+      .toOption
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .getOrElse("feishu")
+    val allowed = fields.hcursor
+      .downField("allowed_open_ids")
+      .as[String]
+      .toOption
+      .getOrElse("")
+      .split("[,;\\s]+")
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .toList
+    ChannelConfig(region, allowed)
+
+  def storedAppIdForBot(root: os.Path, botId: String, isDefault: Boolean): Option[String] =
+    SocialChannels
+      .effectiveFeishuFields(root, botId, isDefault)
+      .hcursor
+      .downField("app_id")
+      .as[String]
+      .toOption
+      .map(_.trim)
+      .filter(_.nonEmpty)
+
+  def connectionJsonForBot(
+    root: os.Path,
+    botId: String,
+    isDefault: Boolean,
+    plugin: Option[FeishuBridgePlugin]
+  ): Json =
+    val stored = storedAppIdForBot(root, botId, isDefault)
+    val liveId = plugin.flatMap(_.liveAppId)
+    Json.obj(
+      "channel" -> pluginNameFor(botId).asJson,
+      "botId" -> botId.asJson,
+      "enabled" -> SocialChannels.isEnabledForBot(root, botId, isDefault).asJson,
+      "adapterRegistered" -> plugin.isDefined.asJson,
+      "connected" -> plugin.exists(_.connected).asJson,
+      "liveAppId" -> liveId.asJson,
+      "liveAppIdFp" -> liveId.map(FeishuCredentials.fingerprint).asJson,
+      "liveAppName" -> Json.Null,
+      "storedAppId" -> stored.asJson,
+      "storedAppIdFp" -> stored.map(FeishuCredentials.fingerprint).asJson,
+      "fingerprintMatch" -> fingerprintVerdict(stored, liveId).asJson
+    )
+
+  def unregisterBot(manager: BridgeManager, botId: String): IO[Unit] =
+    manager.unregister(pluginNameFor(botId)) *> manager.refreshRoutes
+
+  def syncBot(
+    manager: BridgeManager,
+    root: os.Path,
+    bot: nebflow.core.BotRecord,
+    readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding,
+    factory: (os.Path, nebflow.core.BotRecord) => BridgePlugin = (r, b) =>
+      new FeishuBridgePlugin(
+        r,
+        retryPolicy = DefaultRetryPolicy,
+        readBinding = InstanceRoleStore.defaultReadBinding,
+        botIdOpt = Some(b.id),
+        targetSessionIdOpt = Some(b.sessionId),
+        isDefaultBot = b.isDefault
+      )
+  ): IO[Unit] =
+    val pName = pluginNameFor(bot.id)
+    val want = IO.blocking(
+      SocialChannels.isEffectivelyEnabledForBot(root, bot.id, bot.isDefault, readBinding) &&
+        SocialChannels.verifiedForBot(root, bot.id, bot.isDefault)
+    )
+    want.flatMap {
+      case true =>
+        val plugin = factory(root, bot)
+        val clearLegacy = if bot.isDefault then manager.unregister(Name) else IO.unit
+        clearLegacy *> manager.unregister(pName) *> manager.register(plugin) *> manager.startOne(pName) *> {
+          plugin match
+            case fb: FeishuBridgePlugin => IO.defer(guardFingerprint(fb, root))
+            case _ => IO.unit
+        } *> manager.refreshRoutes
+      case false =>
+        val clearLegacy = if bot.isDefault then manager.unregister(Name) else IO.unit
+        clearLegacy *> manager.unregister(pName) *> manager.refreshRoutes
+    }
+
+  def syncAll(
+    manager: BridgeManager,
+    root: os.Path,
+    botStore: nebflow.core.BotStore = nebflow.core.BotStore.default,
+    readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding
+  ): IO[Unit] =
+    botStore.list.flatMap { bots =>
+      if bots.isEmpty then sync(manager, root, readBinding = readBinding)
+      else
+        import cats.syntax.all.*
+        manager.unregister(Name) *> bots.traverse_(b => syncBot(manager, root, b, readBinding))
+    }
 
 end FeishuBridgePlugin

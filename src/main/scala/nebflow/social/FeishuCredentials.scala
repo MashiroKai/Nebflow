@@ -94,6 +94,26 @@ object FeishuCredentials:
    *  that surface is what the fingerprint guard (FeishuBridgePlugin.sync)
    *  exists to expose.
    */
+  def resolveForBot(root: os.Path, botId: String, isDefault: Boolean): Either[Failure, Credential] =
+    SocialChannels.botFeishuEntry(root, botId) match
+      case Some(entry) =>
+        val fields = entry.hcursor.downField("fields").focus.getOrElse(Json.obj())
+        fromFields(root, fields, s"socialChannels.botChannels.$botId.feishu.fields") match
+          case Some(res) => res
+          case None =>
+            Left(
+              Failure.Missing(
+                s"no Feishu credential found for bot '$botId' in socialChannels.botChannels.$botId.feishu.fields"
+              )
+            )
+      case None if isDefault => resolve(root)
+      case None =>
+        Left(
+          Failure.Missing(
+            s"no Feishu credential found for bot '$botId'"
+          )
+        )
+
   def resolve(root: os.Path): Either[Failure, Credential] =
     fromSocialChannelsSchema(root).orElse(fromLegacyFile(root)) match
       case Some(Right(c)) => Right(c)
@@ -158,38 +178,38 @@ object FeishuCredentials:
             .downField("fields")
             .focus
             .getOrElse(Json.obj())
-          val id = fields.hcursor.downField("app_id").as[String].toOption.filter(_.nonEmpty)
-          val secretRef = fields.hcursor.downField("app_secret_ref").as[String].toOption.filter(_.nonEmpty)
-          (id, secretRef) match
-            case (Some(a), Some(ref)) =>
-              val secretPath = resolveRef(root, ref)
-              if !Files.exists(secretPath.toNIO) then
-                Some(
-                  Left(
-                    Failure.Missing(
-                      s"socialChannels.feishu.fields.app_secret_ref points at $secretPath, which does not exist"
-                    )
+          fromFields(root, fields, "socialChannels.feishu.fields")
+    end if
+  end fromSocialChannelsSchema
+
+  private def fromFields(root: os.Path, fields: Json, sourceLabel: String): Option[Either[Failure, Credential]] =
+    val id = fields.hcursor.downField("app_id").as[String].toOption.filter(_.nonEmpty)
+    val secretRef = fields.hcursor.downField("app_secret_ref").as[String].toOption.filter(_.nonEmpty)
+    (id, secretRef) match
+      case (Some(a), Some(ref)) =>
+        val secretPath = resolveRef(root, ref)
+        if !Files.exists(secretPath.toNIO) then
+          Some(
+            Left(
+              Failure.Missing(
+                s"$sourceLabel.app_secret_ref points at $secretPath, which does not exist"
+              )
+            )
+          )
+        else
+          try Some(Right(Credential(a, os.read(secretPath).trim, s"schema:$secretPath")))
+          catch
+            case e: Exception =>
+              Some(
+                Left(
+                  Failure.Unreadable(
+                    s"could not read the app_secret referenced by $secretPath: ${e.getClass.getSimpleName}"
                   )
                 )
-              else
-                try Some(Right(Credential(a, os.read(secretPath).trim, s"schema:$secretPath")))
-                catch
-                  case e: Exception =>
-                    Some(
-                      Left(
-                        Failure.Unreadable(
-                          s"could not read the app_secret referenced by $secretPath: ${e.getClass.getSimpleName}"
-                        )
-                      )
-                    )
-              end if
-            case _ => None
-
-          end match
-
-    end if
-
-  end fromSocialChannelsSchema
+              )
+        end if
+      case _ => None
+  end fromFields
 
   /**
    * Inverse of the `_ref` rendering: data-root token forms (current brand
@@ -226,6 +246,21 @@ object FeishuCredentials:
    * runs with empty credentials), and NOTHING here logs a value — only the
    * caller-side name/length reading leaves.
    */
+  def resolveCallbackCredentialsForBot(root: os.Path, botId: String, isDefault: Boolean): CallbackCredentials =
+    val fields = SocialChannels.effectiveFeishuFields(root, botId, isDefault)
+    def readRef(ref: String): Option[String] =
+      val p = resolveRef(root, ref)
+      try
+        val v = os.read(p).trim
+        if v.isEmpty then None else Some(v)
+      catch case _: Exception => None
+    def fieldRef(name: String): Option[String] =
+      fields.hcursor.downField(s"${name}_ref").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    CallbackCredentials(
+      verificationToken = fieldRef("verification_token").flatMap(readRef),
+      encryptKey = fieldRef("encrypt_key").flatMap(readRef)
+    )
+
   def resolveCallbackCredentials(root: os.Path): CallbackCredentials =
     def readRef(ref: String): Option[String] =
       val p = resolveRef(root, ref)

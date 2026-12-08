@@ -165,6 +165,7 @@ object SocialChannels:
     case UnknownChannel(id: String)
     case InvalidField(field: String, reason: String)
     case SecretMode(field: String, reason: String)
+    case AppIdConflict(appId: String, conflictBotId: String, conflictBotName: String)
     case Io(reason: String)
 
   // ─────────────────────────── read side ───────────────────────────
@@ -430,7 +431,16 @@ object SocialChannels:
     plain: String,
     restrict: Path => Unit
   ): Either[Failure, Unit] =
-    val target = secretPath(root, spec, f).toNIO
+    writeSecretTo(secretPath(root, spec, f), spec.id, f, plain, restrict)
+
+  private def writeSecretTo(
+    targetOs: os.Path,
+    channelLabel: String,
+    f: FieldSpec,
+    plain: String,
+    restrict: Path => Unit
+  ): Either[Failure, Unit] =
+    val target = targetOs.toNIO
     var ours = false // the file currently at `target` was created or written by THIS call
     try
       Files.createDirectories(target.getParent)
@@ -465,7 +475,7 @@ object SocialChannels:
         Left(
           Failure.SecretMode(
             f.key,
-            s"could not store credential for ${spec.id}.${f.key}: " +
+            s"could not store credential for $channelLabel.${f.key}: " +
               s"${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")} " +
               s"(path=$target residual=$residual)"
           )
@@ -473,7 +483,7 @@ object SocialChannels:
 
     end try
 
-  end writeSecret
+  end writeSecretTo
 
   /**
    * POST /api/social/channels/<id>.
@@ -758,5 +768,301 @@ object SocialChannels:
       os.write.over(p, health.noSpaces)
       true
     catch case _: Exception => false
+
+  // ───────────────── per-bot feishu channel config (per-bot-feishu batch) ─────────────────
+
+  val BotChannelsKey = "botChannels"
+
+  private def botSecretName(botId: String, f: FieldSpec): String =
+    val safeId = botId.replaceAll("[^a-zA-Z0-9_-]", "_")
+    s"social-feishu-$safeId-${f.key}"
+
+  private def botSecretPath(root: os.Path, botId: String, f: FieldSpec): os.Path =
+    root / "secrets" / botSecretName(botId, f)
+
+  def botFeishuEntry(root: os.Path, botId: String): Option[Json] =
+    readChannels(root).hcursor
+      .downField(BotChannelsKey)
+      .downField(botId)
+      .downField("feishu")
+      .focus
+
+  /**
+   * Effective Feishu channel entry for a bot:
+   *  1. Explicit `socialChannels.botChannels.<botId>.feishu` (takes precedence, even if disabled)
+   *  2. If absent and `isDefault == true`, fall back to legacy `socialChannels.channels.feishu`.
+   */
+  def effectiveFeishuEntry(root: os.Path, botId: String, isDefault: Boolean): (Json, Boolean) =
+    botFeishuEntry(root, botId) match
+      case Some(entry) => (entry, false)
+      case None if isDefault =>
+        readChannels(root).hcursor.downField("channels").downField("feishu").focus match
+          case Some(legacy) => (legacy, true)
+          case None => (Json.obj(), false)
+      case None => (Json.obj(), false)
+
+  def effectiveFeishuFields(root: os.Path, botId: String, isDefault: Boolean): Json =
+    effectiveFeishuEntry(root, botId, isDefault)._1.hcursor.downField("fields").focus.getOrElse(Json.obj())
+
+  def isEnabledForBot(root: os.Path, botId: String, isDefault: Boolean): Boolean =
+    effectiveFeishuEntry(root, botId, isDefault)._1.hcursor.downField("enabled").as[Boolean].getOrElse(false)
+
+  def isEffectivelyEnabledForBot(
+    root: os.Path,
+    botId: String,
+    isDefault: Boolean,
+    readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding
+  ): Boolean =
+    isEnabledForBot(root, botId, isDefault) && InstanceRoleStore.allowsSocialChannels(root, readBinding)
+
+  def verifiedForBot(root: os.Path, botId: String, isDefault: Boolean): Boolean =
+    channel("feishu").exists { spec =>
+      val fields = effectiveFeishuFields(root, botId, isDefault)
+      val osName = CredentialFileAcl.currentOsName
+      spec.fields.filter(_.required).forall { f =>
+        if f.isSecret then
+          fields.hcursor
+            .downField(f.storedKey)
+            .as[String]
+            .toOption
+            .filter(_.nonEmpty)
+            .exists(ref => tripleAllTrue(probePath(resolveRef(root, ref), osName)))
+        else
+          fields.hcursor
+            .downField(f.key)
+            .as[String]
+            .toOption
+            .filter(_.nonEmpty)
+            .exists(v => f.pattern.forall(p => v.matches(p)))
+      }
+    }
+
+  def botHealthPath(root: os.Path, botId: String): os.Path =
+    val safeId = botId.replaceAll("[^a-zA-Z0-9_-]", "_")
+    root / "tmp" / "social-health" / s"feishu-$safeId.json"
+
+  def botChannelHealth(root: os.Path, botId: String): Option[Json] =
+    val p = botHealthPath(root, botId)
+    try
+      if !os.isFile(p) then None
+      else io.circe.parser.parse(os.read(p)).toOption.filter(_.isObject)
+    catch case _: Exception => None
+
+  def writeBotChannelHealth(root: os.Path, botId: String, health: Json): Boolean =
+    try
+      val p = botHealthPath(root, botId)
+      os.makeDir.all(p / os.up)
+      os.write.over(p, health.noSpaces)
+      true
+    catch case _: Exception => false
+
+  def bindErrorForBot(root: os.Path, botId: String, isDefault: Boolean): Option[String] =
+    effectiveFeishuEntry(root, botId, isDefault)._1.hcursor
+      .downField(BindErrorKey)
+      .as[String]
+      .toOption
+      .map(_.trim)
+      .filter(_.nonEmpty)
+
+  def setBindErrorForBot(root: os.Path, botId: String, error: Option[String]): Either[Failure, Unit] =
+    val entry = botFeishuEntry(root, botId).getOrElse(Json.obj())
+    val obj = entry.asObject.getOrElse(JsonObject.empty)
+    val next = error.map(_.trim).filter(_.nonEmpty) match
+      case Some(e) => obj.add(BindErrorKey, Json.fromString(e))
+      case None => obj.remove(BindErrorKey)
+    persistBot(root, botId, Some(Json.fromJsonObject(next)))
+
+  private def probeOfFields(root: os.Path, spec: ChannelSpec, fields: Json): Json =
+    val osName = CredentialFileAcl.currentOsName
+    val triples = spec.secretFields.map { f =>
+      fields.hcursor.downField(f.storedKey).as[String].toOption.filter(_.nonEmpty) match
+        case Some(ref) => f.key -> probePath(resolveRef(root, ref), osName)
+        case None => f.key -> Json.obj("exists" -> false.asJson, "modeOk" -> false.asJson, "readable" -> false.asJson)
+    }
+    Json.fromFields(triples)
+
+  def botFeishuJson(
+    root: os.Path,
+    botId: String,
+    isDefault: Boolean,
+    registered: Set[String] = Set.empty,
+    readBinding: os.Path => Either[String, InstanceRoleStore.DeviceBinding] = InstanceRoleStore.defaultReadBinding
+  ): Json =
+    val spec = channel("feishu").get
+    val (entry, isLegacyFallback) = effectiveFeishuEntry(root, botId, isDefault)
+    val enabled = entry.hcursor.downField("enabled").as[Boolean].getOrElse(false)
+    val fields = entry.hcursor.downField("fields").focus.getOrElse(Json.obj())
+    val roleAllowed = InstanceRoleStore.allowsSocialChannels(root, readBinding)
+    val bindError = entry.hcursor.downField(BindErrorKey).as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    val pluginName = s"feishu:$botId"
+    val adapterReg = registered.contains(pluginName) || (isDefault && registered.contains("feishu"))
+    val appId = fields.hcursor.downField("app_id").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    Json.obj(
+      "botId" -> botId.asJson,
+      "enabled" -> enabled.asJson,
+      "effectiveEnabled" -> (enabled && roleAllowed).asJson,
+      "verified" -> verifiedForBot(root, botId, isDefault).asJson,
+      "adapterRegistered" -> adapterReg.asJson,
+      "appId" -> appId.asJson,
+      "fields" -> fields,
+      "secrets" -> probeOfFields(root, spec, fields),
+      "bindError" -> bindError.asJson,
+      "health" -> botChannelHealth(root, botId).asJson,
+      "instanceRole" -> InstanceRoleStore.statusJson(root, readBinding),
+      "isLegacyFallback" -> isLegacyFallback.asJson
+    )
+
+  /**
+   * Check whether `appId` is already actively bound to another bot.
+   */
+  def findAppIdConflict(
+    root: os.Path,
+    botId: String,
+    appId: String,
+    bots: List[nebflow.core.BotRecord]
+  ): Option[nebflow.core.BotRecord] =
+    val normalized = appId.trim
+    if normalized.isEmpty then None
+    else
+      bots.find { other =>
+        other.id != botId && {
+          val (entry, _) = effectiveFeishuEntry(root, other.id, other.isDefault)
+          val otherEnabled = entry.hcursor.downField("enabled").as[Boolean].getOrElse(false)
+          val otherAppId = entry.hcursor.downField("fields").downField("app_id").as[String].toOption.map(_.trim).getOrElse("")
+          otherEnabled && otherAppId == normalized
+        }
+      }
+
+  def saveForBot(
+    root: os.Path,
+    botId: String,
+    isDefault: Boolean,
+    body: Json,
+    bots: List[nebflow.core.BotRecord] = Nil,
+    restrict: Path => Unit = defaultRestrict
+  ): Either[Failure, Json] =
+    val spec = channel("feishu").get
+    val incoming = body.hcursor.downField("fields").focus.getOrElse(Json.obj())
+    val plainPairs = spec.fields.filterNot(_.isSecret).flatMap { f =>
+      incoming.hcursor.downField(f.key).as[String].toOption.map(v => f -> v.trim)
+    }
+    plainPairs.find { case (f, v) => v.nonEmpty && f.pattern.exists(p => !v.matches(p)) } match
+      case Some((f, _)) =>
+        Left(Failure.InvalidField(f.key, s"value does not match ${f.pattern.getOrElse("")}"))
+      case None =>
+        val (existingEntry, _) = effectiveFeishuEntry(root, botId, isDefault)
+        val existingFields = existingEntry.hcursor.downField("fields").focus.getOrElse(Json.obj())
+        val existingEnabled = existingEntry.hcursor.downField("enabled").as[Boolean].toOption
+        val nextEnabled = body.hcursor.downField("enabled").as[Boolean].toOption.orElse(existingEnabled)
+        val effectiveAppId = plainPairs
+          .find(_._1.key == "app_id")
+          .map(_._2)
+          .filter(_.nonEmpty)
+          .orElse(existingFields.hcursor.downField("app_id").as[String].toOption.map(_.trim).filter(_.nonEmpty))
+          .getOrElse("")
+
+        val conflictOpt =
+          if nextEnabled.getOrElse(false) && effectiveAppId.nonEmpty then
+            findAppIdConflict(root, botId, effectiveAppId, bots)
+          else None
+
+        conflictOpt match
+          case Some(conflictBot) =>
+            Left(Failure.AppIdConflict(effectiveAppId, conflictBot.id, conflictBot.name))
+          case None =>
+            val secretWrites = spec.secretFields.flatMap { f =>
+              incoming.hcursor.downField(f.key).as[String].toOption.filter(_.nonEmpty).map(f -> _)
+            }
+            val writeResults = secretWrites.map { case (f, plain) =>
+              writeSecretTo(botSecretPath(root, botId, f), s"feishu:$botId", f, plain, restrict)
+            }
+            writeResults.collectFirst { case Left(err) => err } match
+              case Some(err) => Left(err)
+              case None =>
+                val secretRefs = spec.secretFields.flatMap { f =>
+                  if secretWrites.exists(_._1.key == f.key) then
+                    Some(f.storedKey -> Json.fromString(s"${renderRoot(root)}/secrets/${botSecretName(botId, f)}"))
+                  else None
+                }
+                val plainJson = plainPairs.map { case (f, v) => f.key -> Json.fromString(v) }
+                val baseObj = existingFields.asObject.getOrElse(JsonObject.empty)
+                val mergedObj = (secretRefs ++ plainJson).foldLeft(baseObj) { case (acc, (k, v)) =>
+                  if v.asString.exists(_.isEmpty) then acc.remove(k) else acc.add(k, v)
+                }
+                // Default region to "feishu" if absent
+                val finalFieldsObj =
+                  if mergedObj("region").flatMap(_.asString).exists(_.nonEmpty) then mergedObj
+                  else mergedObj.add("region", Json.fromString("feishu"))
+                val entry = Json.fromJsonObject(
+                  JsonObject.fromIterable(
+                    nextEnabled.map(b => "enabled" -> b.asJson).toList ++
+                      List(
+                        "fields" -> Json.fromJsonObject(finalFieldsObj),
+                        "updatedAt" -> (System.currentTimeMillis() / 1000).asJson
+                      )
+                  )
+                )
+                persistBot(root, botId, Some(entry)).map { _ =>
+                  Json.obj("ok" -> true.asJson, "probe" -> probeOfFields(root, spec, Json.fromJsonObject(finalFieldsObj)))
+                }
+
+  def unbindForBot(root: os.Path, botId: String): Either[Failure, Unit] =
+    val spec = channel("feishu").get
+    val entry = Json.obj(
+      "enabled" -> false.asJson,
+      "fields" -> Json.obj(),
+      "updatedAt" -> (System.currentTimeMillis() / 1000).asJson
+    )
+    persistBot(root, botId, Some(entry)).map { _ =>
+      spec.secretFields.foreach { f =>
+        try Files.deleteIfExists(botSecretPath(root, botId, f).toNIO)
+        catch case _: Exception => ()
+      }
+      try Files.deleteIfExists(botHealthPath(root, botId).toNIO)
+      catch case _: Exception => ()
+    }
+
+  def deleteBotChannels(root: os.Path, botId: String): Either[Failure, Unit] =
+    val spec = channel("feishu").get
+    persistBot(root, botId, None).map { _ =>
+      spec.secretFields.foreach { f =>
+        try Files.deleteIfExists(botSecretPath(root, botId, f).toNIO)
+        catch case _: Exception => ()
+      }
+      try Files.deleteIfExists(botHealthPath(root, botId).toNIO)
+      catch case _: Exception => ()
+    }
+
+  private def persistBot(root: os.Path, botId: String, entryOpt: Option[Json]): Either[Failure, Unit] =
+    val p = configPath(root)
+    try
+      Files.createDirectories(p.toNIO.getParent)
+      val current = if Files.exists(p.toNIO) then os.read(p) else "{}"
+      io.circe.parser.parse(current) match
+        case Left(err) =>
+          Left(Failure.Io(s"config unparseable — refusing to rewrite for a bot social channel: ${err.message}"))
+        case Right(rootJson) =>
+          val social = rootJson.hcursor.downField("socialChannels").focus.getOrElse(Json.obj())
+          val botChannels = social.hcursor.downField(BotChannelsKey).focus.getOrElse(Json.obj())
+          val botObj = botChannels.hcursor.downField(botId).focus.getOrElse(Json.obj()).asObject.getOrElse(JsonObject.empty)
+          val nextBotChannels = entryOpt match
+            case Some(entry) =>
+              val nextBotObj = Json.fromJsonObject(botObj.add("feishu", entry))
+              Json.fromJsonObject(botChannels.asObject.getOrElse(JsonObject.empty).add(botId, nextBotObj))
+            case None =>
+              Json.fromJsonObject(botChannels.asObject.getOrElse(JsonObject.empty).remove(botId))
+          val nextSocial = Json.fromJsonObject(
+            social.asObject.getOrElse(JsonObject.empty).add("version", Json.fromInt(1)).add(BotChannelsKey, nextBotChannels)
+          )
+          val out = Json.fromJsonObject(
+            rootJson.asObject.getOrElse(JsonObject.empty).add("socialChannels", nextSocial)
+          )
+          AtomicJson.writeSyncRestricted(PathUtil.configJsonWritePath(root), out.noSpaces)
+          logger.infoSync(s"socialChannels: bot '$botId' feishu config ${if entryOpt.isDefined then "written" else "deleted"}")
+          Right(())
+      end match
+    catch case e: Exception => Left(Failure.Io(s"could not persist bot social channel config: ${e.getMessage}"))
+    end try
+  end persistBot
 
 end SocialChannels

@@ -252,7 +252,11 @@ private[gateway] object BotRoutes:
         withAuth(req) {
           store.deleteChecked(botId).flatMap {
             case Right(bot) =>
-              (sessionStore.deleteSession(bot.sessionId) *>
+              (sharedResources.bridgeManager.traverse_(m =>
+                nebflow.social.FeishuBridgePlugin.unregisterBot(m, bot.id)
+              ) *>
+                IO.blocking(nebflow.social.SocialChannels.deleteBotChannels(PathUtil.dataRoot, bot.id)) *>
+                sessionStore.deleteSession(bot.sessionId) *>
                 sharedResources.sessionModelOverrides.update(_ - bot.sessionId) *>
                 wsHub.broadcast(
                   Json.obj(
@@ -444,6 +448,110 @@ private[gateway] object BotRoutes:
           store.clearBotAvatar(botId).flatMap {
             case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
             case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+          }
+        }
+
+      case req @ GET -> Root / "bots" / botId / "feishu" =>
+        withAuth(req) {
+          store.get(botId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+            case Some(bot) =>
+              val pName = nebflow.social.FeishuBridgePlugin.pluginNameFor(bot.id)
+              for
+                reg <- sharedResources.bridgeManager.fold(IO.pure(Set.empty[String]))(_.registeredNames)
+                pluginOpt <- sharedResources.bridgeManager.fold(IO.pure(Option.empty[nebflow.bridge.BridgePlugin])) {
+                  mgr =>
+                    mgr.plugin(pName).flatMap {
+                      case some @ Some(_) => IO.pure(some)
+                      case None if bot.isDefault => mgr.plugin(nebflow.social.FeishuBridgePlugin.Name)
+                      case None => IO.pure(None)
+                    }
+                }
+                fbOpt = pluginOpt.collect { case fb: nebflow.social.FeishuBridgePlugin => fb }
+                payload <- IO.blocking {
+                  val base = nebflow.social.SocialChannels.botFeishuJson(PathUtil.dataRoot, bot.id, bot.isDefault, reg)
+                  val conn = nebflow.social.FeishuBridgePlugin.connectionJsonForBot(
+                    PathUtil.dataRoot,
+                    bot.id,
+                    bot.isDefault,
+                    fbOpt
+                  )
+                  val connected = conn.hcursor.downField("connected").as[Boolean].getOrElse(false)
+                  base.deepMerge(Json.obj("connected" -> connected.asJson, "connection" -> conn))
+                }
+                resp <- Ok(payload)
+              yield resp
+          }
+        }
+
+      case req @ (PUT | POST) -> Root / "bots" / botId / "feishu" =>
+        withAuth(req) {
+          store.get(botId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+            case Some(bot) =>
+              req.as[Json].flatMap { body =>
+                store.list.flatMap { bots =>
+                  IO.blocking(
+                    nebflow.social.SocialChannels.saveForBot(PathUtil.dataRoot, bot.id, bot.isDefault, body, bots)
+                  ).flatMap {
+                    case Right(res) =>
+                      sharedResources.bridgeManager
+                        .traverse_(m => nebflow.social.FeishuBridgePlugin.syncBot(m, PathUtil.dataRoot, bot))
+                        .start
+                        .void *> Ok(res)
+                    case Left(nebflow.social.SocialChannels.Failure.AppIdConflict(appId, cId, cName)) =>
+                      Conflict(
+                        Json.obj(
+                          "error" -> s"该飞书 App ID ($appId) 已被 Bot「$cName」绑定，请先解绑或使用其他飞书应用".asJson,
+                          "code" -> "feishu_app_id_conflict".asJson,
+                          "conflictBotId" -> cId.asJson,
+                          "conflictBotName" -> cName.asJson
+                        )
+                      )
+                    case Left(nebflow.social.SocialChannels.Failure.InvalidField(f, r)) =>
+                      BadRequest(
+                        Json.obj(
+                          "error" -> s"Invalid field '$f': $r".asJson,
+                          "code" -> "invalid_field".asJson,
+                          "field" -> f.asJson
+                        )
+                      )
+                    case Left(nebflow.social.SocialChannels.Failure.SecretMode(f, r)) =>
+                      Forbidden(
+                        Json.obj(
+                          "error" -> r.asJson,
+                          "code" -> "secret_mode".asJson,
+                          "field" -> f.asJson
+                        )
+                      )
+                    case Left(nebflow.social.SocialChannels.Failure.UnknownChannel(id)) =>
+                      BadRequest(Json.obj("error" -> s"Unknown channel: $id".asJson))
+                    case Left(nebflow.social.SocialChannels.Failure.Io(r)) =>
+                      InternalServerError(Json.obj("error" -> r.asJson, "code" -> "io_error".asJson))
+                  }
+                }
+              }
+          }
+        }
+
+      case req @ DELETE -> Root / "bots" / botId / "feishu" =>
+        withAuth(req) {
+          store.get(botId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+            case Some(bot) =>
+              IO.blocking(nebflow.social.SocialChannels.unbindForBot(PathUtil.dataRoot, bot.id)).flatMap {
+                case Left(err) =>
+                  InternalServerError(Json.obj("error" -> err.toString.asJson))
+                case Right(()) =>
+                  val clearLegacy =
+                    if bot.isDefault then
+                      sharedResources.bridgeManager.traverse_(_.unregister(nebflow.social.FeishuBridgePlugin.Name))
+                    else IO.unit
+                  clearLegacy *>
+                    sharedResources.bridgeManager
+                      .traverse_(m => nebflow.social.FeishuBridgePlugin.unregisterBot(m, bot.id)) *>
+                    Ok(Json.obj("ok" -> true.asJson, "botId" -> bot.id.asJson))
+              }
           }
         }
 
