@@ -1085,7 +1085,7 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
         const stripHost = bgMobileChromeApi ? bgMobileChromeApi.sheetBody : detailPopover;
         const stripAnchor = bgMobileChromeApi ? bgMobileChromeApi.sheetAnchor : null;
         if (stripHost instanceof HTMLElement) {
-          mountAgentInfoHeader(nodeSessionId, stripHost, stripAnchor);
+          mountAgentInfoHeader(nodeSessionId, stripHost, stripAnchor, { compact: !!bgMobileChromeApi });
           mountDelegateStrip(nodeSessionId, stripHost, stripAnchor, { hideTask: !bgMobileChromeApi });
           if (entry.lastRawMsgs) fillStripTaskBody(nodeSessionId, entry.lastRawMsgs);
           if (bgMobileChromeApi) bgMobileChromeApi.autoExpandStrip(bgMobileChromeApi.sheetBody, nodeSessionId);

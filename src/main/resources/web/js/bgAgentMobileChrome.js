@@ -39,6 +39,7 @@ import { FREEZE_KIND, freezeKindOf } from './freezeState.js';
 import { isErrorReason } from './errorRecovery.js';
 import { h } from './dom.js';
 import { buildPanelTitleCapsule } from './mobile/panelHeader.js';
+import { cleanHeading } from './bgAgentInfoHeader.js';
 
 const REFRESH_MS = 15000; // 与 bgAgentWorkStrip 同拍（时长/活动戳滚动节奏一致）
 
@@ -206,11 +207,12 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
       if (!active || active.overlay !== overlay) return; // 弹窗已切走 → 静默弃
       const record = detail && detail.record && typeof detail.record === 'object' ? detail.record : null;
       if (!record) return; // 拉取失败 → meta 区缺席（fail-soft，浮层其余部分不受影响）
-      setTitle(record.name || record.title || agentName || taskDescription || '');
+      const rawTitle = record.name || record.title || agentName || taskDescription || '';
+      setTitle(cleanHeading(rawTitle) || rawTitle);
       metaRow('bgagent.detail.source', [
         badgeFaceOfKind('Delegate'),
         String(record.executor || ''),
-        String(record.parentSessionId || ''),
+        String(record.ownerName || record.name || ''),
       ].filter(Boolean).join(' · '));
       if (record.createdAt) {
         metaRow('bgagent.detail.created', new Date(Number(record.createdAt)).toLocaleString());
