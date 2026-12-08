@@ -2655,11 +2655,12 @@ class SessionStore(
         .flatMap {
           case Some(all) =>
             val total = all.size
-            val offset = Math.max(0, total - Math.max(0, limit))
+            val safeLimit = Math.max(0, limit)
+            val offset = Math.max(0, total - safeLimit)
             val rawSlice = all.slice(offset, total)
             IO.pure(trimHistoryPageByBytes(rawSlice, offset, total, offset > 0, maxBytes))
           case None =>
-            loadUiTailFromDisk(sessionId, limit).map { case (rawSlice, total) =>
+            loadUiTailFromDisk(sessionId, Math.max(0, limit)).map { case (rawSlice, total) =>
               val offset = Math.max(0, total - rawSlice.size)
               trimHistoryPageByBytes(rawSlice, offset, total, offset > 0, maxBytes)
             }
@@ -2667,14 +2668,16 @@ class SessionStore(
     else
       loadHistoryMessages(sessionId).map { all =>
         val total = all.size
+        val safeLimit = Math.max(0, limit)
         val (rawOffset, rawSlice, rawHasMore) = beforeIndex match
           case None =>
-            val offset = Math.max(0, total - limit)
-            (offset, all.slice(offset, total), total > limit)
+            val offset = Math.max(0, total - safeLimit)
+            (offset, all.slice(offset, total), offset > 0)
           case Some(before) =>
-            val offset = Math.max(0, before - limit)
-            val actualLimit = Math.min(limit, before)
-            (offset, all.slice(offset, offset + actualLimit), before > limit)
+            val clampedBefore = Math.max(0, Math.min(before, total))
+            val offset = Math.max(0, clampedBefore - safeLimit)
+            val actualLimit = Math.min(safeLimit, clampedBefore)
+            (offset, all.slice(offset, offset + actualLimit), offset > 0)
         trimHistoryPageByBytes(rawSlice, rawOffset, total, rawHasMore, maxBytes)
       }
 
