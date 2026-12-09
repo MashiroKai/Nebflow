@@ -704,3 +704,17 @@ export function closeProfile() {
 export function isProfileOpen() {
   return !!overlay && !overlay.hidden;
 }
+
+window.addEventListener(EVENTS.FM_REMARK_CHANGED, (e) => {
+  const d = /** @type {CustomEvent<{userId?: string, remark?: string|null}>} */ (e).detail || {};
+  if (!d.userId || !overlay || overlay.hidden || !current || current.kind !== 'friend') return;
+  if (String(current.id) !== String(d.userId)) return;
+  const nextRemark = d.remark || null;
+  if (current.conv) current.conv.remark = nextRemark;
+  const heroName = overlay.querySelector('.pf-hero-name');
+  if (heroName) heroName.textContent = subjectTitle();
+  const remarkInput = /** @type {HTMLInputElement|null} */ (overlay.querySelector('[data-pf-field="remark"] input'));
+  if (remarkInput && document.activeElement !== remarkInput) {
+    remarkInput.value = nextRemark || '';
+  }
+});

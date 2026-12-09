@@ -461,12 +461,16 @@ class FriendApiRoutesSpec extends CatsEffectSuite:
           assertEquals(friends(1).hcursor.downField("display_name").as[String].toOption, Some("u2"))
           assertEquals(friends(1).hcursor.downField("avatar").as[Option[String]].toOption, Some(None))
           assertEquals(friends(1).hcursor.downField("blocked").as[Boolean].toOption, Some(true))
-          // ⑦（2026-09-12）：`remark` 键**恒在**（未设 ⇒ null，不是省略键），
-          // 且 **Decoder 不读上游同名键**（u2 的上游 wire 带了 remark，出参必须仍是 null）
+          // 未设备注时 `remark` 键仍恒在（null 形态）；上游带了账号备注时以其为真源写入本地缓存。
           assertEquals(
-            friends(1).hcursor.downField("remark").focus.map(_.isNull),
+            friends(0).hcursor.downField("remark").focus.map(_.isNull),
             Some(true),
-            "remark 键恒在（null 形态；focus=None 即键缺席=红）+ 上游同名键被忽略（备注是本地态）"
+            "remark 键恒在（null 形态；focus=None 即键缺席=红）"
+          )
+          assertEquals(
+            friends(1).hcursor.downField("remark").as[Option[String]].toOption,
+            Some(Some("上游不该出现的键")),
+            "上游账号备注作为真源透传写入本地缓存"
           )
         }
       }

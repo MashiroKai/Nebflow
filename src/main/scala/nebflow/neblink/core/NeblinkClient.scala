@@ -839,6 +839,41 @@ class NeblinkClient(
   def unblockFriend(friendUserId: String): IO[Either[String, String]] =
     withSessionRaw("POST", s"/api/friends/$friendUserId/unblock", "")
 
+  /** 设置或清除好友备注（PUT /api/friends/{friendUserId}/remark）。 */
+  def setFriendRemark(friendUserId: String, remark: String): IO[SetFriendRemarkOutcome] =
+    val body = Json.obj("remark" -> remark.asJson).noSpaces
+    withSession { token =>
+      sendRequestJsonWithStatus(
+        "PUT",
+        s"${config.url}/api/friends/${enc(friendUserId)}/remark",
+        body,
+        Some(token)
+      ).map {
+        case Right((status, respBody)) if NeblinkClient.sessionRecoverable(s"HTTP $status: $respBody") =>
+          Left(s"HTTP $status: $respBody")
+        case other => other
+      }
+    }.map {
+      case Left(err) => SetFriendRemarkOutcome.Failed(err)
+      case Right((status, respBody)) if status >= 200 && status < 300 =>
+        decode[Json](respBody) match
+          case Right(j) =>
+            val r = j.hcursor.get[Option[String]]("remark").toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            val ts = j.hcursor.get[Long]("updatedAt").getOrElse(System.currentTimeMillis())
+            SetFriendRemarkOutcome.Synced(r, ts)
+          case Left(_) =>
+            SetFriendRemarkOutcome.Synced(Option(remark.trim).filter(_.nonEmpty), System.currentTimeMillis())
+      case Right((status @ (404 | 501), _)) =>
+        SetFriendRemarkOutcome.UnsupportedByServer(status)
+      case Right((status, respBody)) if status >= 400 && status < 500 =>
+        val code = decode[Json](respBody).toOption
+          .flatMap(_.hcursor.get[String]("error").toOption)
+          .getOrElse(s"http_$status")
+        SetFriendRemarkOutcome.Rejected(status, code, respBody)
+      case Right((status, respBody)) =>
+        SetFriendRemarkOutcome.Failed(s"HTTP $status: $respBody")
+    }
+
   /** 会话列表（按 last_message_id 倒序，含 unreadCount）。 */
   def listConversations: IO[Either[String, List[ConversationSummary]]] =
     withSessionJson[List[ConversationSummary]]("GET", "/api/conversations", "")

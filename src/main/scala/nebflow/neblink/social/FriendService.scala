@@ -130,12 +130,15 @@ final class FriendService(
    * 故 UI 必须标「本地缓存·未同步」（见 `ProfileDescriptions` 头注）。
    */
   descriptionsRef: Ref[IO, ProfileDescriptions] = Ref.unsafe[IO, ProfileDescriptions](ProfileDescriptions.empty),
-  val historyStore: SocialHistoryStore = new SocialHistoryStore(() => nebflow.shared.PathUtil.dataRoot)
+  val historyStore: SocialHistoryStore = new SocialHistoryStore(() => nebflow.shared.PathUtil.dataRoot),
+  remarkSyncRef: Ref[IO, FriendRemarkSyncState] = Ref.unsafe[IO, FriendRemarkSyncState](FriendRemarkSyncState.empty)
 ) extends FriendServicePort: // 严格DAG第⑥步第二批裁定(2026-09-27,R11):原地混入 core 窄口(searchUser/sendAsAgent/refreshFriends/listGroups/sendGroupAsAgent/listFriends,签名镜像,行为保持)
   private val logger = NebflowLogger.forName("nebflow.neblink.friends")
   private val conversationMetaRef = Ref.unsafe[IO, Map[String, (String, String, String)]](Map.empty)
   private val harvestCancelRef = Ref.unsafe[IO, Boolean](false)
   private val harvester = new SocialHistoryHarvester(historyStore)
+  private val remarkServerUnsupportedRef = Ref.unsafe[IO, Boolean](false)
+  private val remarkUploadBusyRef = Ref.unsafe[IO, Boolean](false)
 
   // profile-sync 批（2026-11-06）：本实例是描述面的**唯一写者**，跨设备同步通道必须
   // 与它共用同一个 Ref（远端收敛改磁盘却漏改内存 Ref ⇒ 下次本地写把远端值覆盖回去）。
@@ -183,15 +186,238 @@ final class FriendService(
    * 消费侧的 `.filter(_.nonEmpty)`）。持久化同族先例：改 Ref → `save`（写失败
    * 即上抛，不由本层吞掉）。
    */
-  def setRemark(friendUserId: String, remark: String): IO[Unit] =
-    val r = remark.trim
+  private def writeLocalRemark(
+    friendUserId: String,
+    remark: Option[String],
+    updatedAt: Option[Long],
+    pendingAt: Option[Long],
+    markMigrated: Boolean
+  ): IO[Unit] =
+    val normalized = remark.map(_.trim).filter(_.nonEmpty)
     for
       updated <- remarkRef.modify { m =>
-        val next = if r.isEmpty then m - friendUserId else m + (friendUserId -> r)
+        val next = normalized match
+          case Some(v) => m + (friendUserId -> v)
+          case None    => m - friendUserId
         (next, next)
       }
       _ <- FriendRemarkStore.save(updated)
+      nextSync <- remarkSyncRef.modify { st =>
+        val nextUpdatedAt = updatedAt match
+          case Some(ts) => st.updatedAt + (friendUserId -> ts)
+          case None     => st.updatedAt
+        val nextPending = pendingAt match
+          case Some(ts) => st.pending + (friendUserId -> ts)
+          case None     => st.pending - friendUserId
+        val nextMigrated = if markMigrated then st.migrated + friendUserId else st.migrated
+        val next = st.copy(updatedAt = nextUpdatedAt, pending = nextPending, migrated = nextMigrated)
+        (next, next)
+      }
+      _ <- FriendRemarkSyncStore.save(nextSync)
     yield ()
+
+  private def broadcastLocalRemarkUpdate(
+    friendUserId: String,
+    remark: Option[String],
+    updatedAt: Long
+  ): IO[Unit] =
+    val envelope = Json.obj(
+      "type" -> "friend_remark_updated".asJson,
+      "payload" -> Json.obj(
+        "friendUserId" -> friendUserId.asJson,
+        "remark" -> remark.asJson,
+        "updatedAt" -> updatedAt.asJson
+      )
+    )
+    onFriendEvent.traverse_(cb =>
+      cb(FriendEvent("friend_remark_updated", envelope)).handleErrorWith(e =>
+        logger.warn(s"friend_remark_updated local broadcast failed for $friendUserId: ${e.getMessage}")
+      )
+    )
+
+  /**
+   * 设置 / 清除某好友的备注（账号级同步：`PUT /api/friends/{friendUserId}/remark`）。
+   *
+   * - 未登录（`currentClient = None`）：写本地 `remarkRef` + `FriendRemarkStore` 并记待同步时间戳；
+   * - 上游 `200 OK`：以服务端返回的 `remark` / `updatedAt` 更新本地缓存并广播刷新；
+   * - 上游 `404` / `501`（旧版 server）：记录告警并降级写本地，不崩溃；
+   * - 上游 `403` / `422` / `429`（业务拒绝）：原样返回 `Left(Rejected)`，不写本地；
+   * - 网络失败 / 5xx（离线回退）：记录告警，写本地并记 `pending`，重连后自动补推。
+   */
+  def setRemarkWithOutcome(
+    friendUserId: String,
+    remark: String
+  ): IO[Either[SetFriendRemarkOutcome.Rejected, Unit]] =
+    val r = remark.trim
+    val normalized = if r.isEmpty then None else Some(r)
+    currentClient.flatMap {
+      case None =>
+        val now = System.currentTimeMillis()
+        writeLocalRemark(friendUserId, normalized, updatedAt = None, pendingAt = Some(now), markMigrated = false)
+          .as(Right(()))
+      case Some(client) =>
+        client.setFriendRemark(friendUserId, r).flatMap {
+          case SetFriendRemarkOutcome.Synced(srvRemark, ts) =>
+            remarkServerUnsupportedRef.set(false) *>
+              writeLocalRemark(friendUserId, srvRemark, updatedAt = Some(ts), pendingAt = None, markMigrated = true) *>
+              broadcastLocalRemarkUpdate(friendUserId, srvRemark, ts) *>
+              IO.pure(Right(()))
+          case SetFriendRemarkOutcome.UnsupportedByServer(status) =>
+            remarkServerUnsupportedRef.set(true) *>
+              logger.warn(
+                s"neblink-server returned HTTP $status for PUT /api/friends/$friendUserId/remark (legacy server); falling back to local remark store"
+              ) *>
+              writeLocalRemark(friendUserId, normalized, updatedAt = None, pendingAt = None, markMigrated = false) *>
+              broadcastLocalRemarkUpdate(friendUserId, normalized, System.currentTimeMillis()) *>
+              IO.pure(Right(()))
+          case rej @ SetFriendRemarkOutcome.Rejected(status, code, _) =>
+            logger.warn(s"upstream rejected friend remark update for $friendUserId: status=$status code=$code") *>
+              IO.pure(Left(rej))
+          case SetFriendRemarkOutcome.Failed(err) =>
+            val now = System.currentTimeMillis()
+            logger.warn(s"upstream friend remark update failed for $friendUserId (offline fallback): $err") *>
+              writeLocalRemark(friendUserId, normalized, updatedAt = None, pendingAt = Some(now), markMigrated = false) *>
+              broadcastLocalRemarkUpdate(friendUserId, normalized, now) *>
+              IO.pure(Right(()))
+        }
+    }
+
+  def setRemark(friendUserId: String, remark: String): IO[Unit] =
+    setRemarkWithOutcome(friendUserId, remark).flatMap {
+      case Right(()) => IO.unit
+      case Left(SetFriendRemarkOutcome.Rejected(status, code, _)) =>
+        IO.raiseError(new IllegalArgumentException(s"Remark rejected (HTTP $status: $code)"))
+    }
+
+  /**
+   * 好友列表同步时的备注对账与一次性无损迁移：
+   *  1. 若存在本地离线待推（`pending`）且上游时间戳更旧或缺失 ⇒ 保留本地并排队补推；
+   *  2. 若上游带 `remark`（或显式清除 `remark=None` 且 `remarkUpdatedAt=Some(ts)`）且不旧于本地 ⇒ 以上游真源覆盖本地缓存；
+   *  3. 若上游 `remark=None` 且 `remarkUpdatedAt=None`，而本地有未迁移的旧非空备注 ⇒ 触发一次性无损回填上传；
+   *  4. 若对端返回 404/501 ⇒ 标记本次会话不支持并停止继续回填，保留本地备注不丢失。
+   */
+  private[neblink] def syncRemarksFromUpstream(
+    client: NeblinkClient,
+    friends: List[FriendSummary]
+  ): IO[Unit] =
+    for
+      currentRemarks <- remarkRef.get
+      currentSync <- remarkSyncRef.get
+      plan = friends.foldLeft((currentRemarks, currentSync, List.empty[(String, String)], false, false)) {
+        case ((rMap, syncSt, uploads, rChanged, sChanged), f) =>
+          val uid = f.userId
+          val upRemark = f.remark.map(_.trim).filter(_.nonEmpty)
+          val upTsOpt = f.remarkUpdatedAt
+          val localRemark = rMap.get(uid).map(_.trim).filter(_.nonEmpty)
+          val localTsOpt = syncSt.updatedAt.get(uid)
+          val pendingTsOpt = syncSt.pending.get(uid)
+          val alreadyMigrated = syncSt.migrated.contains(uid)
+
+          pendingTsOpt match
+            case Some(pendingTs) =>
+              upTsOpt match
+                case Some(upTs) if upTs >= pendingTs =>
+                  val nextR = upRemark match
+                    case Some(v) => rMap + (uid -> v)
+                    case None    => rMap - uid
+                  val nextS = syncSt.copy(
+                    updatedAt = syncSt.updatedAt + (uid -> upTs),
+                    pending = syncSt.pending - uid,
+                    migrated = syncSt.migrated + uid
+                  )
+                  (nextR, nextS, uploads, rChanged || nextR != rMap, true)
+                case _ =>
+                  (rMap, syncSt, uploads :+ (uid -> localRemark.getOrElse("")), rChanged, sChanged)
+            case None =>
+              (upRemark, upTsOpt) match
+                case (Some(v), Some(upTs)) if localTsOpt.forall(upTs >= _) =>
+                  val nextR = rMap + (uid -> v)
+                  val nextS = syncSt.copy(
+                    updatedAt = syncSt.updatedAt + (uid -> upTs),
+                    migrated = syncSt.migrated + uid
+                  )
+                  (nextR, nextS, uploads, rChanged || nextR != rMap, sChanged || nextS != syncSt)
+                case (Some(v), None) =>
+                  val nextR = rMap + (uid -> v)
+                  val nextS = syncSt.copy(migrated = syncSt.migrated + uid)
+                  (nextR, nextS, uploads, rChanged || nextR != rMap, sChanged || nextS != syncSt)
+                case (None, Some(clearTs)) if localTsOpt.forall(clearTs >= _) =>
+                  val nextR = rMap - uid
+                  val nextS = syncSt.copy(
+                    updatedAt = syncSt.updatedAt + (uid -> clearTs),
+                    migrated = syncSt.migrated + uid
+                  )
+                  (nextR, nextS, uploads, rChanged || nextR != rMap, sChanged || nextS != syncSt)
+                case (None, None) if localRemark.isDefined && !alreadyMigrated =>
+                  (rMap, syncSt, uploads :+ (uid -> localRemark.get), rChanged, sChanged)
+                case _ =>
+                  (rMap, syncSt, uploads, rChanged, sChanged)
+      }
+      (nextRemarks, nextSync, uploads, rChanged, sChanged) = plan
+      _ <- if rChanged then remarkRef.set(nextRemarks) *> FriendRemarkStore.save(nextRemarks) else IO.unit
+      _ <- if sChanged then remarkSyncRef.set(nextSync) *> FriendRemarkSyncStore.save(nextSync) else IO.unit
+      _ <-
+        if uploads.isEmpty then IO.unit
+        else
+          remarkUploadBusyRef.modify(busy => if busy then (true, false) else (true, true)).flatMap { acquired =>
+            if !acquired then IO.unit
+            else
+              uploadPendingRemarks(client, uploads).guarantee(remarkUploadBusyRef.set(false))
+          }
+    yield ()
+
+  private def uploadPendingRemarks(client: NeblinkClient, uploads: List[(String, String)]): IO[Unit] =
+    def loop(rest: List[(String, String)]): IO[Unit] =
+      rest match
+        case Nil => IO.unit
+        case (uid, value) :: tail =>
+          remarkServerUnsupportedRef.get.flatMap {
+            case true => IO.unit
+            case false =>
+              client.setFriendRemark(uid, value).flatMap {
+                case SetFriendRemarkOutcome.Synced(srvRemark, ts) =>
+                  writeLocalRemark(uid, srvRemark, updatedAt = Some(ts), pendingAt = None, markMigrated = true) *>
+                    loop(tail)
+                case SetFriendRemarkOutcome.UnsupportedByServer(status) =>
+                  remarkServerUnsupportedRef.set(true) *>
+                    logger.warn(
+                      s"neblink-server returned HTTP $status during friend remark migration (legacy server); skipping remaining uploads"
+                    )
+                case SetFriendRemarkOutcome.Rejected(status, code, _) =>
+                  logger.warn(s"friend remark migration/push rejected for $uid: status=$status code=$code") *>
+                    remarkSyncRef.modify { st =>
+                      val next = st.copy(pending = st.pending - uid, migrated = st.migrated + uid)
+                      (next, next)
+                    }.flatMap(FriendRemarkSyncStore.save) *>
+                    loop(tail)
+                case SetFriendRemarkOutcome.Failed(err) =>
+                  logger.warn(s"friend remark migration/push failed for $uid (will retry on next sync): $err") *>
+                    loop(tail)
+              }
+          }
+    loop(uploads)
+
+  private def applyRemarkUpdatedEvent(event: Json): IO[Unit] =
+    val payloadCursor =
+      val pc = event.hcursor.downField("payload")
+      if pc.succeeded then pc else event.hcursor
+    payloadCursor.get[String]("friendUserId").toOption.map(_.trim).filter(_.nonEmpty) match
+      case None =>
+        logger.warn(s"friend_remark_updated missing friendUserId: ${event.noSpaces.take(200)}")
+      case Some(uid) =>
+        val newRemark = payloadCursor.get[Option[String]]("remark").toOption.flatten.map(_.trim).filter(_.nonEmpty)
+        val tsOpt = payloadCursor.get[Long]("updatedAt").toOption
+        for
+          syncSt <- remarkSyncRef.get
+          localTs = syncSt.updatedAt.getOrElse(uid, Long.MinValue)
+          pendingTs = syncSt.pending.getOrElse(uid, Long.MinValue)
+          shouldApply = tsOpt.forall(ts => ts >= localTs && ts >= pendingTs)
+          _ <-
+            if shouldApply then
+              writeLocalRemark(uid, newRemark, updatedAt = tsOpt, pendingAt = None, markMigrated = true)
+            else
+              logger.debug(s"ignoring stale friend_remark_updated for $uid (eventTs=$tsOpt localTs=$localTs pendingTs=$pendingTs)")
+        yield ()
 
   /** 当前备注快照（键 = `userId`）。仅供查询/seam；写面唯一入口是 `setRemark`。 */
   def remarks: IO[Map[String, String]] = remarkRef.get
@@ -375,6 +601,7 @@ final class FriendService(
    */
   private val MessageNew = "message_new"
   private val MessageNewSelf = "message_new_self"
+  private val FriendRemarkUpdated = "friend_remark_updated"
 
   /**
    * 消息推送 eventId 前缀 —— 与 neblink-server `message_event_id`
@@ -541,25 +768,34 @@ final class FriendService(
               // at-least-once 重放：去重后仍须 ack（否则服务端重放永不退掉）。
               ackProcessed(eventId)
           case true =>
+            // For friend_remark_updated, update local remarkRef/store BEFORE broadcasting
+            // so any immediate frontend GET /api/friends sees the updated remark.
+            val preBroadcast =
+              if evType == FriendRemarkUpdated then
+                applyRemarkUpdatedEvent(event).handleErrorWith(e =>
+                  logger.warn(s"applyRemarkUpdatedEvent failed for eventId=$eventId: ${e.getMessage}")
+                )
+              else IO.unit
             // K-1：先广播（best-effort，绝不阻塞/绝不吃掉补拉），再补拉 + 未读维护。
             // W4（§3.3）：广播异常修前被 `handleErrorWith(_ => IO.unit)` **静默**吞掉
             // ——best-effort 语义不变（仍继续补拉），但**必须留痕**：UI 没收到帧是
             // 「前端不刷新」类症状的第一嫌疑，零痕迹等于不可归因。
-            (onFriendEvent.traverse_(cb =>
-              cb(FriendEvent(evType, event)).handleErrorWith(e =>
-                droppedWarn(
-                  branch = "W4",
-                  conversationId = conversationIdOf(event),
-                  messageId = event.hcursor
-                    .get[Long]("messageId")
-                    .toOption
-                    .orElse(event.hcursor.downField("payload").get[Long]("messageId").toOption),
-                  eventId = Some(eventId),
-                  reason = "broadcast_failed",
-                  extra = s"type=$evType err=${e.getClass.getSimpleName}: ${e.getMessage}"
+            (preBroadcast *>
+              onFriendEvent.traverse_(cb =>
+                cb(FriendEvent(evType, event)).handleErrorWith(e =>
+                  droppedWarn(
+                    branch = "W4",
+                    conversationId = conversationIdOf(event),
+                    messageId = event.hcursor
+                      .get[Long]("messageId")
+                      .toOption
+                      .orElse(event.hcursor.downField("payload").get[Long]("messageId").toOption),
+                    eventId = Some(eventId),
+                    reason = "broadcast_failed",
+                    extra = s"type=$evType err=${e.getClass.getSimpleName}: ${e.getMessage}"
+                  )
                 )
-              )
-            ) *>
+              ) *>
               handleEvent(evType, event, eventId) *>
               // 走 `emit`（同一行既进日志、又进 trace 环）⇒ 判据①的**配对判据**可在真
               // 调用链上机械断言：「∀ `friend_pull … eventId=X` 存在同 X 的 processed 行」。
@@ -645,6 +881,9 @@ final class FriendService(
               reason = "message_new_self_without_conversationId",
               extra = s"event=$evType payload=${event.noSpaces.take(200)}"
             )
+      case FriendRemarkUpdated =>
+        // Already applied before broadcast in onFriendEvent.
+        IO.unit
       case "friend_request" | "friend_accepted" =>
         refreshFriends().void.handleErrorWith(e => logger.warn(s"friend event refresh failed: ${e.getMessage}"))
       case other =>
@@ -667,9 +906,10 @@ final class FriendService(
       case Left(err) => logger.warn(s"social_store_boot_recovery code=${err.code} msg=${err.message}")
       case Right(_)  => IO.unit
     } *>
+      refreshFriends().void *>
       refreshConversations().flatMap { convs =>
         convs.traverse_(c => pullConversation(c.conversationId, FriendPullTrigger.RefreshAll))
-      } *> refreshFriends().void *> listGroups.void *> triggerBackgroundHarvest()
+      } *> listGroups.void *> triggerBackgroundHarvest()
 
   private def triggerBackgroundHarvest(): IO[Unit] =
     (for
@@ -1225,6 +1465,19 @@ final class FriendService(
       }
     }
 
+  private def fetchAndSyncFriends: IO[Either[String, FriendListResponse]] =
+    currentClient.flatMap {
+      case None => IO.pure(Left("Not logged in"))
+      case Some(client) =>
+        client.listFriends.flatMap {
+          case Left(err) => IO.pure(Left(err))
+          case Right(resp) =>
+            syncRemarksFromUpstream(client, resp.friends) *>
+              historyStore.saveRosterFriends(resp.friends).void *>
+              applyRemarks(resp).flatMap(applyFriendBios).flatMap(applyFriendPrefsToResp).map(Right(_))
+        }
+    }
+
   /**
    * 好友列表快照（后台刷新语义：失败折叠空列表——refreshAll/事件触发链
    * 不该把上游故障转成 REST 错误）。REST 直通面用 listFriends（F4）。
@@ -1232,7 +1485,7 @@ final class FriendService(
    * 拿到备注（`FriendRoster.resolve` 的 L0 层与候选文案都读它）。
    */
   def refreshFriends(): IO[FriendListResponse] =
-    withClient(_.listFriends).flatMap {
+    fetchAndSyncFriends.flatMap {
       case Left(err) =>
         if os.isFile(historyStore.currentDbPath) then
           historyStore.listRosterFriends().flatMap {
@@ -1242,9 +1495,7 @@ final class FriendService(
               logger.warn(s"listFriends failed: $err").as(FriendListResponse(Nil))
           }
         else logger.warn(s"listFriends failed: $err").as(FriendListResponse(Nil))
-      case Right(resp) =>
-        historyStore.saveRosterFriends(resp.friends).void *>
-          applyRemarks(resp).flatMap(applyFriendBios).flatMap(applyFriendPrefsToResp)
+      case Right(enriched) => IO.pure(enriched)
     }
 
   /**
@@ -1254,13 +1505,11 @@ final class FriendService(
    * 不把后台拉取失败泄成 UI 错误。出口同样注入本地备注（⑦）。
    */
   def listFriends: IO[Either[String, FriendListResponse]] =
-    withClient(_.listFriends).flatMap {
+    fetchAndSyncFriends.flatMap {
       // 件一（2026-11-02）：两个本地描述在**同一出口**合并（备注 + bio，两次 map
       // 串联而非各调用点各写一套）。三点入口批（2026-11-05）：会话偏好
       // （muted / pinned）在同一出口再串一次，禁各调用点自行 map。
-      case Right(resp) =>
-        historyStore.saveRosterFriends(resp.friends).void *>
-          applyRemarks(resp).flatMap(applyFriendBios).flatMap(applyFriendPrefsToResp).map(Right(_))
+      case Right(enriched) => IO.pure(Right(enriched))
       case Left(err) =>
         if os.isFile(historyStore.currentDbPath) then
           historyStore.listRosterFriends().flatMap {

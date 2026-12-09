@@ -306,7 +306,12 @@ private[gateway] object SocialRoutes:
               req.as[Json].flatMap { body =>
                 body.hcursor.downField("remark").as[String].toOption match
                   case Some(remark) =>
-                    fs.setRemark(friendUserId, remark) *> Ok(ApiJson.ok)
+                    fs.setRemarkWithOutcome(friendUserId, remark).flatMap {
+                      case Right(()) => Ok(ApiJson.ok)
+                      case Left(nebflow.neblink.core.SetFriendRemarkOutcome.Rejected(status, code, _)) =>
+                        val st = Status.fromInt(status).getOrElse(Status.UnprocessableEntity)
+                        IO.pure(Response[IO](st).withEntity(Json.obj("error" -> code.asJson)))
+                    }
                   case None => BadRequest(Json.obj("error" -> "Missing remark".asJson))
               }
         }
