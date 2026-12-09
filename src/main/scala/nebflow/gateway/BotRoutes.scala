@@ -150,35 +150,47 @@ private[gateway] object BotRoutes:
         if avatarUrlField.succeeded then
           Some(avatarUrlField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
         else None
+      val avatarDataUrl = c.downField("avatarDataUrl").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+      val decodedAvatarBytes: Either[String, Option[Array[Byte]]] = avatarDataUrl match
+        case Some(raw) => decodeAvatarDataUrl(raw).map(Some(_))
+        case None => Right(None)
       val projectIds = parseProjectIds(c)
       val validatedPluginsIO: IO[Either[String, Option[List[String]]]] = pluginsOpt match
         case Some(ps) => validateBotPlugins(ps).map(_.map(Some(_)))
         case None => IO.pure(Right(None))
-      validatedPluginsIO.flatMap {
+      decodedAvatarBytes match
         case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-        case Right(validPlugins) =>
-          store
-            .update(
-              botId,
-              name = name,
-              avatar = avatar,
-              intro = intro,
-              plugins = validPlugins,
-              modelRef = modelRef,
-              avatarUrl = avatarUrl,
-              projectIds = projectIds
-            )
-            .flatMap {
-              case Right(bot) =>
-                syncBotRuntimeAfterUpdate(
-                  ctx,
-                  bot,
-                  modelRefUpdated = modelRefField.succeeded,
-                  pluginsUpdated = pluginsOpt.isDefined
-                ) *> Ok(Json.obj("bot" -> bot.asJson))
-              case Left(err) => NotFound(Json.obj("error" -> err.asJson))
-            }
-      }
+        case Right(avatarBytesOpt) =>
+          validatedPluginsIO.flatMap {
+            case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+            case Right(validPlugins) =>
+              store
+                .update(
+                  botId,
+                  name = name,
+                  avatar = avatar,
+                  intro = intro,
+                  plugins = validPlugins,
+                  modelRef = modelRef,
+                  avatarUrl = avatarUrl,
+                  projectIds = projectIds
+                )
+                .flatMap {
+                  case Right(bot) =>
+                    val persistAvatarIO: IO[BotRecord] = avatarBytesOpt match
+                      case Some(bytes) => store.writeBotAvatar(bot.id, bytes).map(_.getOrElse(bot))
+                      case None => IO.pure(bot)
+                    persistAvatarIO.flatMap { savedBot =>
+                      syncBotRuntimeAfterUpdate(
+                        ctx,
+                        savedBot,
+                        modelRefUpdated = modelRefField.succeeded,
+                        pluginsUpdated = pluginsOpt.isDefined
+                      ) *> Ok(Json.obj("bot" -> savedBot.asJson))
+                    }
+                  case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+                }
+          }
     }
 
   def routes(
@@ -237,38 +249,50 @@ private[gateway] object BotRoutes:
             val modelRef = c.downField("modelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             val projectIds = parseProjectIds(c).getOrElse(Nil)
             val avatarUrl = c.downField("avatarUrl").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
-            validateBotPlugins(plugins).flatMap {
+            val avatarDataUrl = c.downField("avatarDataUrl").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            val decodedAvatarBytes: Either[String, Option[Array[Byte]]] = avatarDataUrl match
+              case Some(raw) => decodeAvatarDataUrl(raw).map(Some(_))
+              case None => Right(None)
+            decodedAvatarBytes match
               case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-              case Right(validPlugins) =>
-                store
-                  .create(
-                    name = name,
-                    avatar = avatar,
-                    intro = intro,
-                    plugins = validPlugins,
-                    modelRef = modelRef,
-                    avatarUrl = avatarUrl,
-                    projectIds = projectIds
-                  )
-                  .flatMap {
-                    case Right(bot) =>
-                      val syncModel = bot.modelRef.map(_.trim).filter(_.nonEmpty) match
-                        case Some(ref) =>
-                          sharedResources.providerRegistry.getCandidateForRef(ref).flatMap {
-                            case Some(cand) =>
-                              val canonical = s"${cand.providerId}/${cand.model}"
-                              sessionStore.updateSessionModel(bot.sessionId, Some(canonical)) *>
-                                sharedResources.sessionModelOverrides.update(_ + (bot.sessionId -> cand))
-                            case None => IO.unit
+              case Right(avatarBytesOpt) =>
+                validateBotPlugins(plugins).flatMap {
+                  case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                  case Right(validPlugins) =>
+                    store
+                      .create(
+                        name = name,
+                        avatar = avatar,
+                        intro = intro,
+                        plugins = validPlugins,
+                        modelRef = modelRef,
+                        avatarUrl = avatarUrl,
+                        projectIds = projectIds
+                      )
+                      .flatMap {
+                        case Right(bot) =>
+                          val persistAvatarIO: IO[BotRecord] = avatarBytesOpt match
+                            case Some(bytes) => store.writeBotAvatar(bot.id, bytes).map(_.getOrElse(bot))
+                            case None => IO.pure(bot)
+                          persistAvatarIO.flatMap { savedBot =>
+                            val syncModel = savedBot.modelRef.map(_.trim).filter(_.nonEmpty) match
+                              case Some(ref) =>
+                                sharedResources.providerRegistry.getCandidateForRef(ref).flatMap {
+                                  case Some(cand) =>
+                                    val canonical = s"${cand.providerId}/${cand.model}"
+                                    sessionStore.updateSessionModel(savedBot.sessionId, Some(canonical)) *>
+                                      sharedResources.sessionModelOverrides.update(_ + (savedBot.sessionId -> cand))
+                                  case None => IO.unit
+                                }
+                              case None => IO.unit
+                            (sessionStore.getOrCreateSession(savedBot.sessionId, savedBot.name, sessionKind = Some("bot")) *>
+                              sessionStore.promoteToBotSession(savedBot.sessionId, savedBot.id, Some(savedBot.name)) *>
+                              syncModel).attempt *>
+                              Ok(Json.obj("bot" -> savedBot.asJson))
                           }
-                        case None => IO.unit
-                      (sessionStore.getOrCreateSession(bot.sessionId, bot.name, sessionKind = Some("bot")) *>
-                        sessionStore.promoteToBotSession(bot.sessionId, bot.id, Some(bot.name)) *>
-                        syncModel).attempt *>
-                        Ok(Json.obj("bot" -> bot.asJson))
-                    case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-                  }
-            }
+                        case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                      }
+                }
           }
         }
 

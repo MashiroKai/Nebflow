@@ -355,10 +355,108 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   font-size: 13px;
 }
 
-.bot-avatar-editor {
+.bot-create-avatar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bot-create-avatar-header .bot-field-label {
+  margin-bottom: 0;
+}
+
+.bot-create-avatar-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken);
+}
+
+.bot-create-avatar-tab {
+  padding: 4px 10px;
+  border: none;
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.bot-create-avatar-tab.active {
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.bot-create-upload-panel {
   display: flex;
   align-items: center;
   gap: 14px;
+  padding: 12px;
+  border-radius: var(--ds-radius-card);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken);
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.bot-create-upload-panel[hidden] {
+  display: none;
+}
+
+.bot-create-upload-preview {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--avatar-border);
+  background: var(--avatar-bg);
+}
+
+.bot-create-upload-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bot-create-upload-hint {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  line-height: 1.4;
+}
+
+.bot-avatar-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.bot-avatar-editor[hidden] {
+  display: none;
+}
+
+.bot-pixel-top-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .bot-avatar-preview {
@@ -375,77 +473,144 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   background: var(--avatar-bg);
 }
 
+.bot-pixel-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.bot-pixel-tool-btn,
+.bot-preset-btn {
+  padding: 4px 9px;
+  border-radius: var(--ds-radius-chip);
+  border: 1px solid var(--ds-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.bot-pixel-tool-btn:hover,
+.bot-preset-btn:hover {
+  border-color: var(--color-text);
+  color: var(--color-text);
+}
+
+.bot-pixel-tool-btn.active {
+  background: var(--color-text);
+  border-color: var(--color-text);
+  color: var(--color-surface);
+  font-weight: 600;
+}
+
 .bot-pixel-grid {
   display: grid;
-  grid-template-columns: repeat(7, 16px);
-  grid-template-rows: repeat(7, 16px);
+  grid-template-columns: repeat(var(--pixel-grid-size, 12), minmax(0, 1fr));
   gap: 2px;
+  width: 100%;
+  max-width: 264px;
+  aspect-ratio: 1 / 1;
   padding: 6px;
+  box-sizing: border-box;
   border-radius: var(--ds-radius-card-sm);
   border: 1px solid var(--ds-border);
   background: var(--ds-surface-sunken);
+  touch-action: none;
+  user-select: none;
 }
 
 .bot-pixel-cell {
-  width: 16px;
-  height: 16px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   padding: 0;
   border: none;
-  border-radius: var(--ds-radius-badge);
+  border-radius: 2px;
   background: var(--ds-etched-bg);
-  cursor: pointer;
+  cursor: crosshair;
+  touch-action: none;
 }
 
 .bot-avatar-controls {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 
 .bot-color-row {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 7px;
   flex-wrap: wrap;
 }
 
 .bot-color-swatch {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  border: 2px solid transparent;
+  border: 1px solid rgba(128, 128, 128, 0.35);
   cursor: pointer;
   padding: 0;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
 
 .bot-color-swatch.active {
-  border-color: var(--color-text);
-  transform: scale(1.1);
+  box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 3.5px var(--color-text);
+  transform: scale(1.08);
 }
 
-/* 画笔行的橡皮（2026-12-07 多色预设批）：白底红斜杠，占位与色板一致 */
-.bot-eraser-swatch {
+.bot-custom-color-wrap {
   position: relative;
-  background: var(--color-surface);
-  border: 2px solid var(--ds-border);
-  overflow: hidden;
-}
-
-.bot-eraser-swatch::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(to top right, transparent 45%, var(--color-danger) 45%, var(--color-danger) 55%, transparent 55%);
-}
-
-.bot-preset-btn {
-  padding: 4px 8px;
-  border-radius: var(--ds-radius-chip);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px 3px 5px;
+  border-radius: var(--ds-radius-pill);
   border: 1px solid var(--ds-border);
-  background: transparent;
+  background: var(--color-surface);
   color: var(--color-text-muted);
   font-size: 11px;
   cursor: pointer;
-  align-self: flex-start;
+}
+
+.bot-custom-color-wrap.active {
+  border-color: var(--color-text);
+  color: var(--color-text);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--color-text);
+}
+
+.bot-custom-color-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.bot-custom-color-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, 0.4);
+  flex-shrink: 0;
+}
+
+.bot-custom-color-label {
+  pointer-events: none;
 }
 
 .bot-modal-error {

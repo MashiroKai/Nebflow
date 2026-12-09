@@ -349,3 +349,61 @@ class BotUnifyRoutesAndScopeSpec extends CatsEffectSuite:
     assertEquals(botStore.get(customBot.id).unsafeRunSync(), None)
     assert(!os.exists(botStore.botDir(customBot.id)))
   }
+
+  test("POST /api/bots and PUT /api/bots/:id persist avatarDataUrl and reject invalid dataUrl") {
+    val botStore = BotStore.default
+    val pngBytes = Array[Byte](0x89.toByte, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4)
+    val pngDataUrl = "data:image/png;base64," + java.util.Base64.getEncoder.encodeToString(pngBytes)
+
+    // 1. Invalid avatarDataUrl is rejected with 400 and does not create bot
+    val beforeCount = botStore.list.unsafeRunSync().size
+    val badResp = routes
+      .run(
+        authed(
+          Request[IO](Method.POST, Uri.unsafeFromString("/api/bots"))
+            .withEntity(Json.obj("name" -> "BadAvatarBot".asJson, "avatarDataUrl" -> "not-a-data-url".asJson))
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(badResp.status, Status.BadRequest)
+    assertEquals(botStore.list.unsafeRunSync().size, beforeCount)
+
+    // 2. Valid avatarDataUrl on POST /api/bots persists avatar file and sets avatarUrl
+    val createResp = routes
+      .run(
+        authed(
+          Request[IO](Method.POST, Uri.unsafeFromString("/api/bots"))
+            .withEntity(Json.obj("name" -> "PixelBot".asJson, "avatarDataUrl" -> pngDataUrl.asJson))
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(createResp.status, Status.Ok)
+    val createdJson = createResp.as[Json].unsafeRunSync()
+    val botId = createdJson.hcursor.downField("bot").downField("id").as[String].toOption.get
+    val avatarUrl = createdJson.hcursor.downField("bot").downField("avatarUrl").as[Option[String]].toOption.flatten
+    assertEquals(avatarUrl, Some(s"/api/bots/$botId/avatar"))
+
+    val getAvatarResp = routes
+      .run(Request[IO](Method.GET, Uri.unsafeFromString(s"/api/bots/$botId/avatar")))
+      .unsafeRunSync()
+    assertEquals(getAvatarResp.status, Status.Ok)
+    assertEquals(getAvatarResp.body.compile.toList.unsafeRunSync(), pngBytes.toList)
+
+    // 3. PUT /api/bots/:id with new avatarDataUrl updates stored avatar bytes
+    val pngBytes2 = Array[Byte](0x89.toByte, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 8, 7, 6)
+    val pngDataUrl2 = "data:image/png;base64," + java.util.Base64.getEncoder.encodeToString(pngBytes2)
+    val putResp = routes
+      .run(
+        authed(
+          Request[IO](Method.PUT, Uri.unsafeFromString(s"/api/bots/$botId"))
+            .withEntity(Json.obj("avatarDataUrl" -> pngDataUrl2.asJson))
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(putResp.status, Status.Ok)
+    val getAvatarResp2 = routes
+      .run(Request[IO](Method.GET, Uri.unsafeFromString(s"/api/bots/$botId/avatar")))
+      .unsafeRunSync()
+    assertEquals(getAvatarResp2.status, Status.Ok)
+    assertEquals(getAvatarResp2.body.compile.toList.unsafeRunSync(), pngBytes2.toList)
+  }

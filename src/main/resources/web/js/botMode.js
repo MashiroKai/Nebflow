@@ -27,6 +27,15 @@ import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
+import {
+  PIXEL_GRID_SIZE,
+  PIXEL_PALETTE_PRESETS,
+  createEmptyPixelGrid,
+  avatarToPixelGrid,
+  pixelGridToBotAvatar,
+  generateRandomPixelGrid,
+  exportPixelGridToPngDataUrl,
+} from './botPixelAvatar.js';
 
 let botReturnBound = false;
 let botFabConfigBound = false;
@@ -204,7 +213,7 @@ export const BOT_AVATAR_PRESETS = [
 ];
 
 function normalizePattern(pattern) {
-  if (Array.isArray(pattern) && pattern.length === 7) return pattern;
+  if (Array.isArray(pattern) && pattern.length >= 1 && pattern.length <= 16) return pattern;
   return BOT_AVATAR_PRESETS[0].pattern;
 }
 
@@ -218,20 +227,22 @@ function normalizePalette(palette) {
 export function renderBotAvatarSvg(avatar, size = 36) {
   const color = (avatar && avatar.color) || BOT_AVATAR_COLORS[0];
   const pattern = normalizePattern(avatar && avatar.pattern);
+  const gridSize = pattern.length;
+  const viewBoxSize = gridSize + 4;
   // 多色：digit '1'..'9' → palette[N-1]；旧单色（无 palette）→ color（'1'）。
   const pal = normalizePalette(avatar && avatar.palette);
   const fillOf = (ch) => (pal.length ? pal[Number(ch) - 1] || color : color);
   const svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg');
-  svg.setAttribute('viewBox', '0 0 11 11');
+  svg.setAttribute('viewBox', `0 0 ${viewBoxSize} ${viewBoxSize}`);
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
   svg.setAttribute('aria-hidden', 'true');
   svg.classList.add('bot-avatar-svg');
 
-  for (let r = 0; r < 7; r++) {
+  for (let r = 0; r < gridSize; r++) {
     const row = String(pattern[r] || '');
-    for (let c = 0; c < 7; c++) {
+    for (let c = 0; c < gridSize; c++) {
       const ch = row[c];
       if (ch >= '1' && ch <= '9') {
         const px = document.createElementNS(svgNS, 'rect');
@@ -298,12 +309,17 @@ export async function fetchBots() {
   return Array.isArray(data.bots) ? data.bots : [];
 }
 
-export async function createBot({ name, avatar, intro, plugins = [], projectIds = [], modelRef = null }) {
+export async function createBot({ name, avatar, avatarDataUrl = undefined, intro, plugins = [], projectIds = [], modelRef = null }) {
+  /** @type {Record<string, any>} */
+  const payload = { name, avatar, intro, plugins, projectIds, modelRef: modelRef || null };
+  if (typeof avatarDataUrl === 'string' && avatarDataUrl.trim()) {
+    payload.avatarDataUrl = avatarDataUrl.trim();
+  }
   const res = await fetch('/api/bots', {
     method: 'POST',
     credentials: 'same-origin',
     headers: apiHeaders(true),
-    body: JSON.stringify({ name, avatar, intro, plugins, projectIds, modelRef: modelRef || null }),
+    body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -311,12 +327,13 @@ export async function createBot({ name, avatar, intro, plugins = [], projectIds 
 }
 
 export async function updateBot(id, opts = {}) {
-  const { name, avatar, avatarUrl, intro, plugins, projectIds, modelRef } = opts;
+  const { name, avatar, avatarUrl, avatarDataUrl, intro, plugins, projectIds, modelRef } = opts;
   /** @type {Record<string, any>} */
   const payload = {};
   if (name !== undefined) payload.name = name;
   if (avatar !== undefined) payload.avatar = avatar;
   if (avatarUrl !== undefined) payload.avatarUrl = avatarUrl;
+  if (avatarDataUrl !== undefined) payload.avatarDataUrl = avatarDataUrl;
   if (intro !== undefined) payload.intro = intro;
   if (plugins !== undefined) payload.plugins = plugins;
   if (projectIds !== undefined) payload.projectIds = projectIds;
@@ -672,44 +689,106 @@ export function syncUpdatedBotCache(updated) {
 }
 
 /**
- * Shared 7×7 pixel avatar editor used by Create Bot & Bot Profile.
+ * Shared 12×12 interactive pixel avatar editor used by Create Bot & Bot Profile.
  * @param {{ initialAvatar?: any, getPreviewBot?: () => any, onChange?: (avatar: any) => void }} [opts]
  */
 function createBotPixelAvatarEditor(opts = {}) {
   const { initialAvatar = null, getPreviewBot = null, onChange = null } = opts;
-  let color = (initialAvatar && initialAvatar.color) || BOT_AVATAR_COLORS[0];
+  const gridSize = PIXEL_GRID_SIZE;
   let presetIdx = 0;
-  let palette = initialAvatar ? normalizePalette(initialAvatar.palette) : BOT_AVATAR_PRESETS[0].palette.slice();
-  if (initialAvatar && !palette.length) palette = [color];
-  let brush = '1'; // 画笔：'0'=橡皮，'1'..'9'=palette 索引
-  let grid = normalizePattern(initialAvatar && initialAvatar.pattern)
-    .map((r) => String(r).split('').map((ch) => (ch >= '1' && ch <= '9') ? Number(ch) : 0));
+  let grid = avatarToPixelGrid(initialAvatar || BOT_AVATAR_PRESETS[0], gridSize);
+  let activeColor = PIXEL_PALETTE_PRESETS[0];
+  let tool = 'brush'; // 'brush' | 'eraser'
+  let isDrawing = false;
+  let lastPaintedKey = '';
 
   const editor = document.createElement('div');
   editor.className = 'bot-avatar-editor';
 
-  const pixelGridEl = document.createElement('div');
-  pixelGridEl.className = 'bot-pixel-grid';
+  const topRow = document.createElement('div');
+  topRow.className = 'bot-pixel-top-row';
 
   const avatarPreviewEl = document.createElement('div');
   avatarPreviewEl.className = 'bot-avatar-preview';
   avatarPreviewEl.setAttribute('aria-hidden', 'true');
 
-  function currentGridPattern() {
-    return grid.map((row) => row.map((v) => (v ? String(v) : '0')).join(''));
+  const toolRow = document.createElement('div');
+  toolRow.className = 'bot-pixel-tools';
+
+  const mkToolBtn = (id, label, onClick) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'bot-pixel-tool-btn';
+    btn.dataset.tool = id;
+    btn.textContent = label;
+    btn.addEventListener('click', onClick);
+    return btn;
+  };
+
+  const brushBtn = mkToolBtn('brush', '画笔', () => {
+    tool = 'brush';
+    syncToolButtons();
+    renderBrushes();
+  });
+  const eraserBtn = mkToolBtn('eraser', '橡皮', () => {
+    tool = 'eraser';
+    syncToolButtons();
+    renderBrushes();
+  });
+  const clearBtn = mkToolBtn('clear', '清空', () => {
+    grid = createEmptyPixelGrid(gridSize);
+    paintGrid(true);
+  });
+  const randomBtn = mkToolBtn('random', '随机生成', () => {
+    grid = generateRandomPixelGrid(gridSize);
+    tool = 'brush';
+    syncToolButtons();
+    paintGrid(true);
+  });
+  const presetBtn = document.createElement('button');
+  presetBtn.type = 'button';
+  presetBtn.className = 'bot-preset-btn';
+  presetBtn.textContent = '换一个图案';
+  presetBtn.addEventListener('click', () => {
+    presetIdx = (presetIdx + 1) % BOT_AVATAR_PRESETS.length;
+    grid = avatarToPixelGrid(BOT_AVATAR_PRESETS[presetIdx], gridSize);
+    tool = 'brush';
+    syncToolButtons();
+    paintGrid(true);
+  });
+
+  function syncToolButtons() {
+    brushBtn.classList.toggle('active', tool === 'brush');
+    brushBtn.setAttribute('aria-pressed', tool === 'brush' ? 'true' : 'false');
+    eraserBtn.classList.toggle('active', tool === 'eraser');
+    eraserBtn.setAttribute('aria-pressed', tool === 'eraser' ? 'true' : 'false');
   }
 
+  toolRow.append(brushBtn, eraserBtn, clearBtn, randomBtn, presetBtn);
+  topRow.append(avatarPreviewEl, toolRow);
+
+  const pixelGridEl = document.createElement('div');
+  pixelGridEl.className = 'bot-pixel-grid';
+  pixelGridEl.style.setProperty('--pixel-grid-size', String(gridSize));
+  pixelGridEl.setAttribute('role', 'grid');
+  pixelGridEl.setAttribute('aria-label', `${gridSize}×${gridSize} 像素画板`);
+
   function getAvatar() {
-    return { color, pattern: currentGridPattern(), palette: palette.slice() };
+    return pixelGridToBotAvatar(grid);
+  }
+
+  function exportPngDataUrl(outSize = 256) {
+    return exportPixelGridToPngDataUrl(grid, outSize);
   }
 
   const cellButtons = [];
   function paintGrid(notify = false) {
-    for (let r = 0; r < 7; r++) {
-      for (let c = 0; c < 7; c++) {
-        const btn = cellButtons[r * 7 + c];
-        btn.style.background = grid[r][c] ? (palette[grid[r][c] - 1] || color) : '';
-        btn.setAttribute('aria-pressed', grid[r][c] ? 'true' : 'false');
+    for (let r = 0; r < gridSize; r++) {
+      for (let c = 0; c < gridSize; c++) {
+        const btn = cellButtons[r * gridSize + c];
+        const hex = grid[r][c];
+        btn.style.background = hex || '';
+        btn.setAttribute('aria-pressed', hex ? 'true' : 'false');
       }
     }
     const base = typeof getPreviewBot === 'function' ? getPreviewBot() : null;
@@ -720,74 +799,126 @@ function createBotPixelAvatarEditor(opts = {}) {
     if (notify && typeof onChange === 'function') onChange(getAvatar());
   }
 
-  for (let r = 0; r < 7; r++) {
-    for (let c = 0; c < 7; c++) {
+  function applyCellAt(r, c) {
+    if (r < 0 || r >= gridSize || c < 0 || c >= gridSize) return;
+    const nextVal = tool === 'eraser' ? null : activeColor;
+    if (grid[r][c] === nextVal) return;
+    grid[r][c] = nextVal;
+    paintGrid(true);
+  }
+
+  for (let r = 0; r < gridSize; r++) {
+    for (let c = 0; c < gridSize; c++) {
       const cell = document.createElement('button');
       cell.type = 'button';
       cell.className = 'bot-pixel-cell';
+      cell.dataset.r = String(r);
+      cell.dataset.c = String(c);
       cell.setAttribute('aria-label', `像素 ${r + 1},${c + 1}`);
-      cell.addEventListener('click', () => {
-        grid[r][c] = brush === '0' ? 0 : Number(brush);
-        paintGrid(true);
+      cell.addEventListener('pointerdown', (e) => {
+        if (e.button !== undefined && e.button !== 0) return;
+        e.preventDefault();
+        isDrawing = true;
+        lastPaintedKey = `${r},${c}`;
+        applyCellAt(r, c);
+      });
+      cell.addEventListener('click', (e) => {
+        // 键盘回车/空格触发时 detail === 0；鼠标/触控已由 pointerdown 处理
+        if (e.detail === 0) applyCellAt(r, c);
       });
       cellButtons.push(cell);
       pixelGridEl.appendChild(cell);
     }
   }
 
+  pixelGridEl.addEventListener('pointermove', (e) => {
+    if (!isDrawing) return;
+    const hit = document.elementFromPoint(e.clientX, e.clientY);
+    const cell = hit && hit.closest ? hit.closest('.bot-pixel-cell') : null;
+    if (!cell || !pixelGridEl.contains(cell)) return;
+    const key = `${cell.dataset.r},${cell.dataset.c}`;
+    if (key === lastPaintedKey) return;
+    lastPaintedKey = key;
+    applyCellAt(Number(cell.dataset.r), Number(cell.dataset.c));
+  });
+
+  const stopDrawing = () => {
+    isDrawing = false;
+    lastPaintedKey = '';
+  };
+  window.addEventListener('pointerup', stopDrawing);
+  window.addEventListener('pointercancel', stopDrawing);
+
   const controls = document.createElement('div');
   controls.className = 'bot-avatar-controls';
   const colorRow = document.createElement('div');
   colorRow.className = 'bot-color-row';
+
+  const customWrap = document.createElement('label');
+  customWrap.className = 'bot-custom-color-wrap';
+  customWrap.title = '自定义颜色';
+  const customInput = document.createElement('input');
+  customInput.type = 'color';
+  customInput.className = 'bot-custom-color-input';
+  customInput.value = activeColor;
+  customInput.setAttribute('aria-label', '自定义颜色');
+  const customDot = document.createElement('span');
+  customDot.className = 'bot-custom-color-dot';
+  customDot.setAttribute('aria-hidden', 'true');
+  const customText = document.createElement('span');
+  customText.className = 'bot-custom-color-label';
+  customText.textContent = '自定义';
+  customWrap.append(customInput, customDot, customText);
+
+  customInput.addEventListener('input', () => {
+    activeColor = customInput.value.toUpperCase();
+    tool = 'brush';
+    syncToolButtons();
+    renderBrushes();
+  });
+
   const renderBrushes = () => {
     colorRow.replaceChildren();
-    const mk = (value, cls, label, bg) => {
+    PIXEL_PALETTE_PRESETS.forEach((hex) => {
       const sw = document.createElement('button');
       sw.type = 'button';
-      sw.className = 'bot-color-swatch' + (cls ? ` ${cls}` : '') + (brush === value ? ' active' : '');
-      if (bg) sw.style.background = bg;
-      sw.setAttribute('aria-label', label);
-      sw.title = label;
+      const isSelected = tool === 'brush' && activeColor.toUpperCase() === hex.toUpperCase();
+      sw.className = 'bot-color-swatch' + (isSelected ? ' active' : '');
+      sw.dataset.color = hex;
+      sw.style.background = hex;
+      sw.setAttribute('aria-label', `颜色 ${hex}`);
+      sw.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      sw.title = `颜色 ${hex}`;
       sw.addEventListener('click', () => {
-        brush = value;
+        activeColor = hex;
+        customInput.value = hex;
+        tool = 'brush';
+        syncToolButtons();
         renderBrushes();
       });
       colorRow.appendChild(sw);
-    };
-    mk('0', 'bot-eraser-swatch', '橡皮（擦除像素）', '');
-    palette.forEach((c, i) => mk(String(i + 1), '', `颜色 ${c}`, c));
+    });
+    const isCustomActive = tool === 'brush' && !PIXEL_PALETTE_PRESETS.some((p) => p.toUpperCase() === activeColor.toUpperCase());
+    customWrap.classList.toggle('active', isCustomActive);
+    customDot.style.background = activeColor;
+    colorRow.appendChild(customWrap);
   };
+
+  syncToolButtons();
   renderBrushes();
-
-  const presetBtn = document.createElement('button');
-  presetBtn.type = 'button';
-  presetBtn.className = 'bot-preset-btn';
-  presetBtn.textContent = '换一个图案';
-  presetBtn.addEventListener('click', () => {
-    presetIdx = (presetIdx + 1) % BOT_AVATAR_PRESETS.length;
-    const preset = BOT_AVATAR_PRESETS[presetIdx];
-    grid = preset.pattern.map((row) => String(row).split('').map((ch) => (ch >= '1' && ch <= '9') ? Number(ch) : 0));
-    palette = preset.palette.slice();
-    brush = '1';
-    renderBrushes();
-    paintGrid(true);
-  });
-
-  controls.append(colorRow, presetBtn);
-  editor.append(avatarPreviewEl, pixelGridEl, controls);
+  controls.append(colorRow);
+  editor.append(topRow, pixelGridEl, controls);
   paintGrid(false);
 
   return {
     el: editor,
     getAvatar,
+    exportPngDataUrl,
     refreshPreview: () => paintGrid(false),
     setAvatar: (nextAvatar) => {
-      color = (nextAvatar && nextAvatar.color) || BOT_AVATAR_COLORS[0];
-      palette = nextAvatar ? normalizePalette(nextAvatar.palette) : BOT_AVATAR_PRESETS[0].palette.slice();
-      if (nextAvatar && !palette.length) palette = [color];
-      grid = normalizePattern(nextAvatar && nextAvatar.pattern)
-        .map((r) => String(r).split('').map((ch) => (ch >= '1' && ch <= '9') ? Number(ch) : 0));
-      brush = '1';
+      grid = avatarToPixelGrid(nextAvatar || BOT_AVATAR_PRESETS[0], gridSize);
+      tool = 'brush';
+      syncToolButtons();
       renderBrushes();
       paintGrid(false);
     },
@@ -845,14 +976,112 @@ function openBotFormModal(opts = {}) {
   nameField.append(nameLabel, nameInput);
   modal.appendChild(nameField);
 
-  // 7x7 Pixel Avatar editor
+  // Avatar setting: Pixel Avatar Editor (default) OR Local Image Upload
   const avatarField = document.createElement('div');
   avatarField.className = 'bot-field';
+  const avatarHeader = document.createElement('div');
+  avatarHeader.className = 'bot-create-avatar-header';
   const avatarLabel = document.createElement('span');
   avatarLabel.className = 'bot-field-label';
-  avatarLabel.textContent = '头像（7×7 像素）';
+  avatarLabel.textContent = '头像设置';
+
+  let avatarMode = 'pixel'; // 'pixel' | 'upload'
+  let uploadedAvatarDataUrl = '';
+
+  const modeTabs = document.createElement('div');
+  modeTabs.className = 'bot-create-avatar-tabs';
+  modeTabs.setAttribute('role', 'tablist');
+  const pixelModeBtn = document.createElement('button');
+  pixelModeBtn.type = 'button';
+  pixelModeBtn.className = 'bot-create-avatar-tab active';
+  pixelModeBtn.dataset.mode = 'pixel';
+  pixelModeBtn.textContent = '像素画板';
+  pixelModeBtn.setAttribute('role', 'tab');
+  pixelModeBtn.setAttribute('aria-selected', 'true');
+
+  const uploadModeBtn = document.createElement('button');
+  uploadModeBtn.type = 'button';
+  uploadModeBtn.className = 'bot-create-avatar-tab';
+  uploadModeBtn.dataset.mode = 'upload';
+  uploadModeBtn.textContent = '上传图片';
+  uploadModeBtn.setAttribute('role', 'tab');
+  uploadModeBtn.setAttribute('aria-selected', 'false');
+
+  modeTabs.append(pixelModeBtn, uploadModeBtn);
+  avatarHeader.append(avatarLabel, modeTabs);
+
   const pixelEditor = createBotPixelAvatarEditor();
-  avatarField.append(avatarLabel, pixelEditor.el);
+
+  const uploadPanel = document.createElement('div');
+  uploadPanel.className = 'bot-create-upload-panel';
+  uploadPanel.hidden = true;
+
+  const uploadPreview = document.createElement('div');
+  uploadPreview.className = 'bot-create-upload-preview';
+  const uploadFileInput = document.createElement('input');
+  uploadFileInput.type = 'file';
+  uploadFileInput.accept = 'image/*';
+  uploadFileInput.hidden = true;
+
+  const uploadPickBtn = document.createElement('button');
+  uploadPickBtn.type = 'button';
+  uploadPickBtn.className = 'bot-btn-secondary bot-create-upload-btn';
+  uploadPickBtn.textContent = '选择本地图片';
+  uploadPickBtn.addEventListener('click', () => uploadFileInput.click());
+
+  const uploadHint = document.createElement('span');
+  uploadHint.className = 'bot-create-upload-hint';
+  uploadHint.textContent = '支持 PNG / JPG / WebP，自动裁切为正方形头像';
+
+  const renderUploadPreview = () => {
+    if (uploadedAvatarDataUrl) {
+      const img = document.createElement('img');
+      img.className = 'bot-avatar-img';
+      img.src = uploadedAvatarDataUrl;
+      img.alt = '待上传头像预览';
+      img.width = 64;
+      img.height = 64;
+      uploadPreview.replaceChildren(img);
+      uploadPickBtn.textContent = '更换图片';
+    } else {
+      uploadPreview.replaceChildren(renderBotAvatarNode(pixelEditor.getAvatar(), 64));
+      uploadPickBtn.textContent = '选择本地图片';
+    }
+  };
+  renderUploadPreview();
+
+  uploadFileInput.addEventListener('change', async () => {
+    const file = uploadFileInput.files && uploadFileInput.files[0];
+    uploadFileInput.value = '';
+    if (!file) return;
+    try {
+      uploadedAvatarDataUrl = await cropSquareAvatarDataUrl(file);
+      errEl.textContent = '';
+      renderUploadPreview();
+    } catch (e) {
+      errEl.textContent = e?.message || '读取图片失败';
+    }
+  });
+
+  const uploadInfo = document.createElement('div');
+  uploadInfo.className = 'bot-create-upload-info';
+  uploadInfo.append(uploadPickBtn, uploadHint);
+  uploadPanel.append(uploadPreview, uploadInfo, uploadFileInput);
+
+  const setAvatarMode = (nextMode) => {
+    avatarMode = nextMode === 'upload' ? 'upload' : 'pixel';
+    pixelModeBtn.classList.toggle('active', avatarMode === 'pixel');
+    pixelModeBtn.setAttribute('aria-selected', avatarMode === 'pixel' ? 'true' : 'false');
+    uploadModeBtn.classList.toggle('active', avatarMode === 'upload');
+    uploadModeBtn.setAttribute('aria-selected', avatarMode === 'upload' ? 'true' : 'false');
+    pixelEditor.el.hidden = avatarMode !== 'pixel';
+    uploadPanel.hidden = avatarMode !== 'upload';
+    if (avatarMode === 'upload') renderUploadPreview();
+  };
+  pixelModeBtn.addEventListener('click', () => setAvatarMode('pixel'));
+  uploadModeBtn.addEventListener('click', () => setAvatarMode('upload'));
+
+  avatarField.append(avatarHeader, pixelEditor.el, uploadPanel);
   modal.appendChild(avatarField);
 
   // Intro field
@@ -1022,20 +1251,28 @@ function openBotFormModal(opts = {}) {
       nameInput.focus();
       return;
     }
+    if (avatarMode === 'upload' && !uploadedAvatarDataUrl) {
+      errEl.textContent = '请先选择要上传的头像图片，或切换回像素画板';
+      return;
+    }
     errEl.textContent = '';
     submitBtn.disabled = true;
     if (mobileSaveBtn) mobileSaveBtn.disabled = true;
     try {
+      const avatarDataUrl = avatarMode === 'upload'
+        ? uploadedAvatarDataUrl
+        : pixelEditor.exportPngDataUrl();
       const saved = await createBot({
         name,
         avatar: pixelEditor.getAvatar(),
+        avatarDataUrl,
         intro: introInput.value.trim(),
         projectIds: Array.from(selectedProjects),
         plugins: Array.from(selectedPlugins),
         modelRef: modelSelect.value.trim() || null,
       });
       close();
-      emit(window, EVENTS.BOT_LIST_CHANGED, { bot: saved });
+      syncUpdatedBotCache(saved);
       if (typeof onSaved === 'function') onSaved(saved);
     } catch (e) {
       errEl.textContent = e?.message || '创建失败，请重试';
@@ -2010,9 +2247,11 @@ export function openBotProfileModal(bot) {
       const nextProjects = Array.from(selectedProjects);
       const nextPlugins = Array.from(selectedPlugins);
       const nextModelRef = selectedModelRef || null;
+      const shouldExportPixelPng = pixelDirty && (!currentBot.avatarUrl || clearUploadedAvatar);
       const updatedBot = await updateBot(currentBot.id, {
         name: nextName,
         ...(pixelDirty ? { avatar: pixelEditor.getAvatar() } : {}),
+        ...(shouldExportPixelPng ? { avatarDataUrl: pixelEditor.exportPngDataUrl() } : {}),
         ...(clearUploadedAvatar ? { avatarUrl: null } : {}),
         intro: nextIntro,
         projectIds: nextProjects,
