@@ -132,7 +132,7 @@ function paintAvatarFrame(frame) {
 }
 
 /** 资料卡 + 只读身份 + 官网指引 + 设备清单（单页全部内容；底部账号卡已随 #4 退役）。 */
-function buildMeHome(body, teardowns = []) {
+function buildMeHome(body, teardowns = [], nav = null) {
   const id = getIdentityReadout();
   // ① 资料卡：**只有头像**（未登录态给登录键，与顶栏批登录面同源）。
   //    大头像 = 官网出口（profile-complete 批，作者令「再次点击头像跳转官网」）：
@@ -169,10 +169,10 @@ function buildMeHome(body, teardowns = []) {
   gapNote.hidden = true;
 
   // ④ 设备清单（与桌面资料面同一份只读标记；标记由
-  //    profileDevices.buildDeviceList() 单点产出，本面只做挂载 —— 零第二套 HTML 串）。
+  //    profileDevices.buildDeviceList({ onSwitch: () => nav?.goHome?.() }) 单点产出，本面只做挂载 —— 零第二套 HTML 串）。
   el(body, 'mf-hub-label mf-me-grouplabel').textContent = t('profile.deviceSection');
   const devHost = el(body, 'mf-hub-rows mf-me-fields');
-  devHost.replaceChildren(buildDeviceList());
+  devHost.replaceChildren(buildDeviceList({ onSwitch: () => nav?.goHome?.() }));
   ensureDeviceListLive(devHost);
   paintDeviceList(devHost);
 
@@ -270,7 +270,7 @@ function buildMeHome(body, teardowns = []) {
     // 设备集合变了才重建行（重建会吃掉正在进行的退出动作的禁用态）。
     const wanted = deviceIdKey();
     if (devHost.dataset.pdIds !== wanted) {
-      devHost.replaceChildren(buildDeviceList());
+      devHost.replaceChildren(buildDeviceList({ onSwitch: () => nav?.goHome?.() }));
       devHost.dataset.pdIds = wanted;
     }
     paintDeviceList(devHost);
@@ -296,8 +296,7 @@ export function buildMeFace(pageId, body, nav) {
   const existingCbs = new Set(paintCbs);
   /** @type {Array<() => void>} */
   const teardowns = [];
-  build(body, teardowns);
-  void nav;
+  build(body, teardowns, nav);
   const ownCbs = [...paintCbs].filter(cb => !existingCbs.has(cb));
   for (const cb of ownCbs) cb();
   if (pageId === 'me') { ensureIdentityLive(); void fetchNeblinkStatus(); }

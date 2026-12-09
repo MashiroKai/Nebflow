@@ -21,9 +21,12 @@
 // 模块纪律：叶子模块（只 import neblink / i18n / utils），不 import
 // settingsIdentity / activityBar / navController，无回边成环。
 
-import { getNeblinkState, onNeblinkStatus, platformDisplay } from './neblink.js';
+import { fetchNeblinkStatus, getNeblinkState, onNeblinkStatus, platformDisplay } from './neblink.js';
+import { getActiveDeviceId, setActiveDeviceId } from './deviceScope.js';
 import { h } from './dom.js';
 import { t } from './i18n.js';
+
+const CHEVRON_RIGHT_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>';
 
 /** @typedef {{id: string, name: string, platform: string, lastSeen: number|null,
  *   online: boolean|null, current: boolean}} ProfileDevice */
@@ -65,11 +68,13 @@ function statusText(online) {
 export function getDeviceList() {
   const st = getNeblinkState();
   const d = st && st.device;
+  const rawSelfId = d && d.deviceId ? String(d.deviceId) : '';
+  const activeId = String(getActiveDeviceId() || '').trim();
   /** @type {ProfileDevice|null} */
-  const current = d && d.deviceId
+  const hostEntry = rawSelfId
     ? {
-        id: String(d.deviceId),
-        name: String(d.deviceName || d.deviceId),
+        id: rawSelfId,
+        name: String(d.deviceName || rawSelfId),
         platform: String(d.platform || ''),
         lastSeen: null,
         online: st.loggedIn === true ? true : null, // 本机在线 = 自己的登录态；未登录 ⇒ 未知
@@ -86,7 +91,20 @@ export function getDeviceList() {
       online: typeof p.online === 'boolean' ? p.online : null,
       current: false,
     }));
-  return { current, peers };
+  if (activeId && hostEntry && activeId !== rawSelfId) {
+    const idx = peers.findIndex((p) => p.id === activeId);
+    if (idx >= 0) {
+      const [picked] = peers.splice(idx, 1);
+      const current = {
+        ...picked,
+        current: true,
+        lastSeen: null,
+        online: picked.online ?? (st.loggedIn === true ? true : null),
+      };
+      return { current, peers: [{ ...hostEntry, current: false }, ...peers] };
+    }
+  }
+  return { current: hostEntry, peers };
 }
 
 /**
@@ -126,14 +144,98 @@ function svgNode(markup) {
 }
 
 /**
+ * 切换到目标在线设备（只允许对端在线设备；当前设备或离线/未知设备直接忽略）。
+ * @param {string} deviceId
+ * @param {((dev: ProfileDevice) => void) | null} onSwitch
+ */
+function switchToDevice(deviceId, onSwitch) {
+  const targetId = String(deviceId || '').trim();
+  if (!targetId) return;
+  const { current, peers } = getDeviceList();
+  if (current && current.id === targetId) return;
+  const peer = peers.find((p) => p.id === targetId);
+  if (!peer || peer.online !== true) return;
+  if (typeof onSwitch === 'function') onSwitch(peer);
+  setActiveDeviceId(targetId);
+  document.dispatchEvent(new CustomEvent('nf-device-switcher-select', { detail: { deviceId: targetId } }));
+  void import('./ws.js').then((m) => {
+    if (typeof m.forceReconnect === 'function') m.forceReconnect();
+  }).catch(() => {});
+  void fetchNeblinkStatus();
+}
+
+/**
+ * 同步单行设备状态与交互属性（建表与重绘共用）。
+ * @param {HTMLElement} row
+ * @param {ProfileDevice} dev
+ */
+function applyRowState(row, dev) {
+  const switchable = !dev.current && dev.online === true;
+  const offline = !dev.current && dev.online === false;
+  const unavailable = !dev.current && dev.online !== true;
+
+  row.dataset.deviceCurrent = dev.current ? '1' : '0';
+  row.dataset.deviceOnline = dev.online === true ? 'online' : dev.online === false ? 'offline' : 'unknown';
+  row.dataset.deviceSwitchable = switchable ? '1' : '0';
+
+  row.classList.toggle('is-current', !!dev.current);
+  row.classList.toggle('is-switchable', switchable);
+  row.classList.toggle('is-offline', offline);
+  row.classList.toggle('is-unavailable', unavailable);
+
+  if (dev.current) {
+    row.setAttribute('aria-current', 'true');
+  } else {
+    row.removeAttribute('aria-current');
+  }
+
+  if (switchable) {
+    row.setAttribute('role', 'button');
+    row.tabIndex = 0;
+    row.setAttribute('aria-label', t('profile.deviceSwitchTo', { name: dev.name }));
+    row.removeAttribute('aria-disabled');
+  } else {
+    row.removeAttribute('role');
+    row.removeAttribute('tabindex');
+    row.removeAttribute('aria-label');
+    if (unavailable) {
+      row.setAttribute('aria-disabled', 'true');
+    } else {
+      row.removeAttribute('aria-disabled');
+    }
+  }
+
+  const actionEl = row.querySelector('.pd-device-action');
+  if (actionEl instanceof HTMLElement) {
+    if (dev.current) {
+      actionEl.hidden = true;
+      actionEl.replaceChildren();
+    } else if (switchable) {
+      actionEl.hidden = false;
+      actionEl.classList.remove('is-disabled');
+      actionEl.replaceChildren(
+        h('span', { class: 'pd-device-action-text', text: t('profile.deviceSwitch') }),
+        svgNode(CHEVRON_RIGHT_SVG),
+      );
+    } else {
+      actionEl.hidden = false;
+      actionEl.classList.add('is-disabled');
+      actionEl.replaceChildren(
+        h('span', { class: 'pd-device-action-text', text: t('profile.deviceUnavailable') }),
+      );
+    }
+  }
+}
+
+/**
  * 设备清单节点（**唯一**标记源，两个消费面共用这一份 ⇒ 不存在两套列表）。
  * 构建走 `dom.js` 的 `h()`：零 HTML 串落 DOM（R5），文本一律 `textContent`
  * ⇒ 不需要第二套转义口径。
- * 行 = `data-device-id` + `data-device-current`，退出键 = `[data-device-signout]`。
- * 名称/副行建时即填一次初值（免空帧），其后由 `paintDeviceList` 单点刷。
+ * @param {{ onSwitch?: (dev: ProfileDevice) => void }} [opts]
  * @returns {HTMLElement}
  */
-export function buildDeviceList() {
+export function buildDeviceList(opts = {}) {
+  const onSwitch = opts && typeof opts.onSwitch === 'function' ? opts.onSwitch : null;
   const { current, peers } = getDeviceList();
   const all = current ? [current, ...peers] : peers;
   const box = h('div', { class: 'pd-devices', 'data-device-list': '1' });
@@ -157,9 +259,18 @@ export function buildDeviceList() {
         nameWrap,
         h('span', { class: 'pd-device-meta', text: deviceMetaText(dev) }),
       ]),
-      // C7（登录架构批 2026-12-02）：退出键退役 —— 清单只读（退出的两口 = 官网
-      // 个人主页、CLI；后端 sign-out 端点保留给它们）。
+      h('span', { class: 'pd-device-action', 'aria-hidden': 'true' }),
     ]);
+    applyRowState(row, dev);
+    row.addEventListener('click', () => {
+      if (row.dataset.deviceSwitchable === '1') switchToDevice(dev.id, onSwitch);
+    });
+    row.addEventListener('keydown', (e) => {
+      if (row.dataset.deviceSwitchable === '1' && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        switchToDevice(dev.id, onSwitch);
+      }
+    });
     box.append(row);
   }
   return box;
@@ -167,9 +278,7 @@ export function buildDeviceList() {
 
 /**
  * 绘制清单文本（建表与重绘共用；元素不在场零成本）。
- * 只改文本与状态位，**不重建行**（重建会吃掉正在进行的退出动作的焦点/禁用态）。
- * `root` 可传容器（其下含清单）**或**清单元素本身 —— 状态拍订阅要逐表重绘，
- * 手里拿到的正是清单节点（见 ensureDeviceListLive）。
+ * 只改文本与状态位，**不重建行**。
  * @param {ParentNode} root
  */
 export function paintDeviceList(root) {
@@ -190,7 +299,7 @@ export function paintDeviceList(root) {
     if (nameEl instanceof HTMLElement) nameEl.textContent = dev.name;
     const metaEl = row.querySelector('.pd-device-meta');
     if (metaEl instanceof HTMLElement) metaEl.textContent = deviceMetaText(dev);
-    row.dataset.deviceOnline = dev.online === true ? 'online' : dev.online === false ? 'offline' : 'unknown';
+    applyRowState(row, dev);
   }
 }
 
