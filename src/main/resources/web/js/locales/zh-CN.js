@@ -3990,5 +3990,24 @@ export default {
   // 客户端版本握手批（2026-12-05）：服务端判定本端版本低于最低可接受版本时的
   // 一次性提示条正文（非阻断、可关；判定与档位见 js/clientVersionGate.js）。
   'clientVersion.upgradeNotice': '客户端 {client} 低于引擎 {min}，建议升级。',
+  // 首批外部用户引导（A-P2）
+  'onboarding.title': '快速开始',
+  'onboarding.subtitle': '完成以下准备，即可顺畅使用控制台。可随时关闭，不再打扰。',
+  'onboarding.progress': '{done}/{total}',
+  'onboarding.close': '关闭引导',
+  'onboarding.dismiss': '跳过，不再提示',
+  'onboarding.doneBadge': '已完成',
+  'onboarding.stepModelTitle': '配置一个可用模型',
+  'onboarding.stepModelDesc': '添加模型服务商与 API Key，开启智能对话。',
+  'onboarding.stepModelAction': '去配置模型',
+  'onboarding.stepModelManage': '查看模型设置',
+  'onboarding.stepChatTitle': '开始对话或创建 Bot',
+  'onboarding.stepChatDesc': '直接向默认助手提问，或新建专属 Bot。',
+  'onboarding.stepChatStart': '开始对话',
+  'onboarding.stepChatCreateBot': '创建首个 Bot',
+  'onboarding.stepExploreTitle': '设备切换与官网入口',
+  'onboarding.stepExploreDesc': '在个人资料中切换在线设备，或随时返回官网管理账号。',
+  'onboarding.stepExploreDevices': '查看设备切换',
+  'onboarding.stepExploreSite': '回到官网',
 };
 
