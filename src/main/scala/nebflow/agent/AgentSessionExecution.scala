@@ -4118,7 +4118,19 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     val baseResult =
       if askGitViz then nebflow.core.ask.AskSessions.GitVizAllowedTools
       else if askSession then nebflow.core.ask.AskSessions.AllowedTools
-      else if tempSession then nebflow.core.ask.AskSessions.tempSessionAllowedTools(imagegenEnabled)
+      else if tempSession then
+        val ledgerServerIds = nebflow.core.plugin.SessionPluginMounts.serverIdsFor(sessionId)
+        val ledgerMcpTools =
+          if ledgerServerIds.isEmpty then Set.empty[String]
+          else
+            val prefixes = ledgerServerIds.map(sid => s"mcp__${sid}__")
+            ToolRegistry.registeredToolNames.filter(t => prefixes.exists(t.startsWith))
+        val ledgerEngineTools = nebflow.core.plugin.PluginRegistry.engineGrantFor(ledgerServerIds)
+        val ledgerBuiltinTools =
+          nebflow.core.plugin.SessionPluginMounts
+            .builtinToolsFor(sessionId)
+            .filter(nebflow.core.plugin.PluginRegistry.BuiltinToolWhitelist)
+        nebflow.core.ask.AskSessions.tempSessionAllowedTools(imagegenEnabled) ++ ledgerMcpTools ++ ledgerEngineTools ++ ledgerBuiltinTools
       else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName then ordinary
       else if isUserFacingStandaloneBot(agentDef, depth, isFlowNode, delegateSession, askSession, askGitViz) then
         ordinary + "request_plugin_mount" + nebflow.core.tools.AskUserQuestionTool.Name + "SendMessage" + nebflow.core.tools.SocialReadTool.Name ++ imagegenTools

@@ -298,22 +298,27 @@ private[gateway] object PresenceRoutes:
     if !cfg.agentLoad then
       BadRequest(Json.obj("error" -> "dynamic plugin loading is disabled (dynload.agentLoad.enabled=false)".asJson))
     else
-      sharedResources.agentRegistry.get.flatMap { reg =>
-        val recordOpt = reg.get(session)
+      (for
+        reg <- sharedResources.agentRegistry.get
+        recordOpt = reg.get(session)
+        isTemp <-
+          if recordOpt.isDefined || sharedResources.sessionStore == null then IO.pure(false)
+          else nebflow.agent.BotIdentityResolver.isTempSession(Some(session), sharedResources.sessionStore)
+        sessionLive = recordOpt.isDefined || isTemp
         // 卡面与答复按 root 桶路由（sendPermissionRequest 同款回退：root 缺省 = 会话自身）。
-        val rootSessionId = recordOpt
+        rootSessionId = recordOpt
           .map(_.rootSessionId)
           .filter(_.nonEmpty)
           .getOrElse(session)
-        val layer2Names = nebflow.core.plugin.SessionPluginMounts.mountedPluginNames(session)
-        val spawnIds = nebflow.core.plugin.DynLoadObservation.lastObservedServerIds(session)
-        val resolved = recordOpt match
-          case None =>
+        layer2Names = nebflow.core.plugin.SessionPluginMounts.mountedPluginNames(session)
+        spawnIds = nebflow.core.plugin.DynLoadObservation.lastObservedServerIds(session)
+        resolved =
+          if !sessionLive then
             IO.pure(
               Left(s"unknown session '$session' — mount requires a live session (cross-session refusals are by design)")
             )
-          case Some(_) => nebflow.core.plugin.PluginRegistry.resolve(plugin)
-        (for
+          else nebflow.core.plugin.PluginRegistry.resolve(plugin)
+        res <- (for
           p <- resolved.flatMap {
             case Left(err) =>
               IO.raiseError[nebflow.core.plugin.PluginRegistry.PluginDef](new IllegalArgumentException(err))
@@ -517,7 +522,7 @@ private[gateway] object PresenceRoutes:
             // 收敛成可读 400 回执（CLI 的 Error 显示面同文），不外溢成 500。
             BadRequest(Json.obj("error" -> (if e.getMessage == null then "mount refused" else e.getMessage).asJson))
           }
-      }
+      yield res)
 
   def routes(wsb: WebSocketBuilder2[IO], ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
@@ -2467,18 +2472,20 @@ private[gateway] object PresenceRoutes:
             for
               defs <- nebflow.core.plugin.PluginRegistry.scan()
               reg <- sharedResources.agentRegistry.get
-              sessionKnown = sessionOpt.exists(reg.contains)
-              spawnIds = sessionOpt
-                .filter(reg.contains)
+              isTemp <-
+                if sharedResources.sessionStore == null then IO.pure(false)
+                else nebflow.agent.BotIdentityResolver.isTempSession(sessionOpt, sharedResources.sessionStore)
+              sessionKnown = sessionOpt.exists(reg.contains) || isTemp
+              knownSessionOpt = sessionOpt.filter(_ => sessionKnown)
+              spawnIds = knownSessionOpt
                 .map(sid => nebflow.core.plugin.DynLoadObservation.lastObservedServerIds(sid))
                 .getOrElse(Set.empty[String])
-              layer2 = sessionOpt
-                .filter(reg.contains)
+              layer2 = knownSessionOpt
                 .map(sid => nebflow.core.plugin.SessionPluginMounts.mountedPluginNames(sid))
                 .getOrElse(Set.empty[String])
               entries = nebflow.core.plugin.SessionPluginMounts.availableEntries(defs, spawnIds, layer2, sessionKnown)
               _ <- IO.blocking(
-                sessionOpt.filter(reg.contains).foreach { sid =>
+                knownSessionOpt.foreach { sid =>
                   val avail = entries.count(e => e.hcursor.downField("mountable").as[Boolean].getOrElse(false))
                   nebflow.core.plugin.DynLoadObservation
                     .event(nebflow.core.plugin.DynLoadObservation.Query, sid, Map("availableCount" -> avail.toString))
