@@ -18,6 +18,7 @@ import { initBranding, brand } from './brand.js';
 import './dom.js';
 import './events.js';
 import './component.js';
+import { initFirstUserOnboarding, noteOnboardingConfig } from './firstUserOnboarding.js';
 // 输入嫌体（input-surface-unify 批 2026-11-06）：把「最近一次交互是键盘还是指针」
 // 写进 html[data-nf-modality]，供 css/inputSurface.css 的焦点态读取 —— 纯 CSS
 // 做不到「点进去不出环 / Tab 进去出环」，因为浏览器对文本输入件的 :focus-visible
@@ -3794,6 +3795,8 @@ onMessage('configData', (msg, view) => {
     renderSettings();
   }
   window.dispatchEvent(new CustomEvent('nf:config-updated'));
+  initFirstUserOnboarding();
+  noteOnboardingConfig(msg.configured);
 });
 
 window.addEventListener('nf:open-settings-models', () => {

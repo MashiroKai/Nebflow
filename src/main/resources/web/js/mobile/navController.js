@@ -92,6 +92,7 @@ import { avatarImgNode } from '../avatarRender.js';
 // i18n.js / fileIcon.js，对本模块零回边 ⇒ scripts/check-circular.mjs 不新增环）。
 import { quoteEntryIconNode } from '../quoteLogo.js';
 import state, { uiBridge } from '../state.js';
+import { syncFirstUserOnboarding } from '../firstUserOnboarding.js';
 import { clearBotUnread, isBotOrTempSessionId, isBotSessionFocused } from '../botUnread.js';
 import { resolveHorizontalPriorityAxis } from '../gesture/axisLock.js';
 
@@ -3205,6 +3206,7 @@ export function activateNav() {
   // 激活即收编启动恢复已建成的面板 pane（同步路径；异步路径走 watchCanvasContent）。
   for (const def of PAGES) if (def.tabId) adoptPane(def.id);
   renderPages();
+  syncFirstUserOnboarding();
   // 只读探针（App 壳/深链留缝点）。
   (/** @type {any} */ (window)).__nfMobileNav = {
     get stack() { return navState().stack; },
@@ -3269,5 +3271,6 @@ export function getMobileDockRect() {
   return el ? el.getBoundingClientRect() : null;
 }
 uiBridge.focusMobileChatDock = focusMobileChatDock;
+uiBridge.openMobileMePage = () => pushPage('me');
 uiBridge.getMobileDockRect = getMobileDockRect;
 uiBridge.isMobileChatActive = () => stack[stack.length - 1] === 'chat';
