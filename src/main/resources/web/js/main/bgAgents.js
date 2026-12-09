@@ -13,7 +13,7 @@ import { key } from '../branding.js';
 // bgAgentflowWord / bgMemberKindWord）不再自带词表、也不再走 locale 键族
 // （subagents.kind* 已整族退役）。协议/来源数据词经 badgeFaceOfKind 单点归一。
 import { badgeWord, badgeFaceOfKind, isMemberOnlyBadge } from '../termWords.js';
-import { escapeHtml, isBgAgentId, createIconsIn, statusIcon, bgHealthNorm } from '../utils.js';
+import { escapeHtml, isBgAgentId, createIconsIn, statusIcon, bgHealthNorm, resolveBotAvatarSrc } from '../utils.js';
 // 统一图标钮批（2026-11-26 18:40 作者令「为什么重置按钮有些不统一」）：行右槽的
 // 恢复/删除圆钮不再各自写图标名，只给语义键（data-nf-ic）与 nfIconHtml——同一语义
 // 全产品同一图形，单源 = js/iconButtons.js 的 NF_ICON。
@@ -2799,8 +2799,9 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   const botOwnerPart = ownerBot
     ? (() => {
       const bName = escapeHtml(String(ownerBot.name || 'Bot'));
-      const avHtml = ownerBot.avatarUrl
-        ? '<img class="bg-task-bot-av" src="' + escapeHtml(String(ownerBot.avatarUrl)) + '" alt="" width="14" height="14">'
+      const avSrc = resolveBotAvatarSrc(ownerBot);
+      const avHtml = avSrc
+        ? '<img class="bg-task-bot-av" src="' + escapeHtml(avSrc) + '" alt="" width="14" height="14">'
         : '<span class="bg-task-bot-dot" style="background:' + escapeHtml(String(ownerBot.avatar?.color || 'var(--ds-accent)')) + '"></span>';
       return '<span class="bg-task-bot" title="归属 Bot: ' + bName + '">' + avHtml + '<span class="bg-task-bot-name">' + bName + '</span></span>';
     })()

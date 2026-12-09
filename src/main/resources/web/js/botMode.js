@@ -2308,16 +2308,9 @@ export function openBotProfileModal(bot) {
         try {
           await deleteBot(targetBot.id);
           setCachedBots(getCachedBots().filter((b) => b.id !== targetBot.id));
-          if (Array.isArray(state.sessions) && targetBot.sessionId) {
-            state.sessions = state.sessions.filter((s) => s.id !== targetBot.sessionId);
-          }
           close();
           emit(window, EVENTS.BOT_CACHE_UPDATED);
           emit(window, EVENTS.BOT_DELETED, { botId: targetBot.id, sessionId: targetBot.sessionId || '' });
-          if (state.activeSessionId && state.activeSessionId === targetBot.sessionId) {
-            returnToMainSession();
-            uiBridge.popMobilePage?.();
-          }
         } catch (e) {
           deleteBtn.disabled = false;
           errEl.textContent = e?.message || '删除失败，请重试';
@@ -2523,6 +2516,24 @@ uiBridge.getActiveSessionBotScope = () => {
   };
 };
 
+function getDefaultBot() {
+  if (!Array.isArray(cachedBots) || cachedBots.length === 0) return null;
+  return (
+    cachedBots.find((b) => b && (b.isDefault || b.id === 'bot-default')) ||
+    cachedBots.find((b) => b && b.sessionId) ||
+    null
+  );
+}
+
+function isLegacyRootSession(s) {
+  return Boolean(
+    s &&
+    !s.sessionKind &&
+    !s.isBackground &&
+    (!s.agentName || s.agentName === 'Nebula')
+  );
+}
+
 function isMainSession(s) {
   return s && s.sessionKind !== 'bot' && s.sessionKind !== 'temp';
 }
@@ -2617,7 +2628,10 @@ export function syncMainSessionChrome() {
   const active = Array.isArray(state.sessions)
     ? state.sessions.find((s) => s.id === state.activeSessionId)
     : null;
-  const botMatch = getBotBySessionId(state.activeSessionId, active?.botId);
+  let botMatch = getBotBySessionId(state.activeSessionId, active?.botId);
+  if (!botMatch && botEnabled() && isLegacyRootSession(active)) {
+    botMatch = getDefaultBot();
+  }
   const kind = active?.sessionKind || (botMatch ? 'bot' : '');
   // 缺席配置不显示 bot/temp 特殊会话壳；会话数据与侧栏条目仍留存。
   const isSpecial = botEnabled() && (kind === 'bot' || kind === 'temp');
@@ -2689,7 +2703,7 @@ export function syncMainSessionChrome() {
       avatarEl.removeAttribute('aria-disabled');
       avatarEl.onclick = null;
       avatarEl.onkeydown = null;
-      if (agentAvatarBtn) agentAvatarBtn.style.display = '';
+      if (agentAvatarBtn) agentAvatarBtn.style.display = (botEnabled() && !state.activeSessionId) ? 'none' : '';
     }
   }
 
@@ -2724,10 +2738,55 @@ uiBridge.openBotProfileModal = openBotProfileModal;
 
 export function returnToMainSession() {
   const sessions = Array.isArray(state.sessions) ? state.sessions : [];
-  const target =
-    (savedMainSessionId && sessions.find((s) => s.id === savedMainSessionId && isMainSession(s))) ||
-    sessions.find(isMainSession);
-  if (!target) return;
+  let target = null;
+  if (botEnabled()) {
+    const defaultBot = getDefaultBot();
+    if (defaultBot) {
+      const sid = defaultBot.sessionId || `bot-sess-${defaultBot.id}`;
+      let botSession = sessions.find((s) => s && (s.id === sid || s.botId === defaultBot.id));
+      if (!botSession) {
+        botSession = {
+          id: sid,
+          name: defaultBot.name || 'Spider',
+          sessionKind: 'bot',
+          botId: defaultBot.id,
+          createdAt: defaultBot.createdAt || Date.now(),
+          updatedAt: defaultBot.updatedAt || Date.now(),
+        };
+        state.sessions = [botSession, ...sessions];
+      }
+      syncBotSessionModelState(defaultBot);
+      target = botSession;
+    } else {
+      target =
+        sessions.find((s) => s && s.botId === 'bot-default') ||
+        sessions.find((s) => s && s.sessionKind === 'bot') ||
+        null;
+    }
+    if (!target) {
+      if (state.activeSessionId) {
+        saveSessionScrollState(state.activeSessionId, chatViews.primary?.dom?.chat);
+      }
+      state.activeSessionId = null;
+      resetChatForActiveSession();
+      syncMainSessionChrome();
+      queueMicrotask(() => syncMainSessionChrome());
+      window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: null } }));
+      if (botsFetchedAt === 0 && !botsFetchInFlight) {
+        void ensureBotsLoaded()
+          .then(() => {
+            if (!state.activeSessionId && getDefaultBot()) returnToMainSession();
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+  } else {
+    target =
+      (savedMainSessionId && sessions.find((s) => s.id === savedMainSessionId && isMainSession(s))) ||
+      sessions.find(isMainSession);
+    if (!target) return;
+  }
   if (state.activeSessionId && state.activeSessionId !== target.id) {
     saveSessionScrollState(state.activeSessionId, chatViews.primary?.dom?.chat);
   }
@@ -2738,6 +2797,32 @@ export function returnToMainSession() {
   queueMicrotask(() => syncMainSessionChrome());
   window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: target.id } }));
   emit(window, EVENTS.NEBFLOW_ROOT_NAME_CHANGE);
+}
+
+function handleBotDeletedTransition(botId, sessionId) {
+  if (botId && cachedBots.some((b) => b && b.id === botId)) {
+    setCachedBots(cachedBots.filter((b) => b && b.id !== botId));
+  }
+  const wasActive = Boolean(
+    state.activeSessionId &&
+    ((sessionId && state.activeSessionId === sessionId) || (botId && state.activeBotId === botId))
+  );
+  if (Array.isArray(state.sessions)) {
+    state.sessions = state.sessions.filter(
+      (s) => !(s && ((sessionId && s.id === sessionId) || (botId && s.botId === botId)))
+    );
+  }
+  if (wasActive) {
+    returnToMainSession();
+    uiBridge.popMobilePage?.();
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(EVENTS.BOT_DELETED, (e) => {
+    const detail = /** @type {CustomEvent} */ (e)?.detail || {};
+    handleBotDeletedTransition(detail.botId || '', detail.sessionId || '');
+  });
 }
 
 export function openSessionInMainWindow(sessionMeta) {

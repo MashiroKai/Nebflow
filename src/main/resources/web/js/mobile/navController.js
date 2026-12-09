@@ -3271,3 +3271,6 @@ export function getMobileDockRect() {
 uiBridge.focusMobileChatDock = focusMobileChatDock;
 uiBridge.getMobileDockRect = getMobileDockRect;
 uiBridge.isMobileChatActive = () => stack[stack.length - 1] === 'chat';
+uiBridge.popMobilePage = () => {
+  if (stack[stack.length - 1] === 'chat') popPage();
+};

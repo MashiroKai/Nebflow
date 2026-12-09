@@ -347,7 +347,7 @@ function isMentionWordStart(text, at) {
   return at === 0 || !MENTION_ASCII_ALNUM_RE.test(text[at - 1]);
 }
 
-function resolveBotAvatarSrc(bot) {
+export function resolveBotAvatarSrc(bot) {
   const raw = bot && typeof bot.avatarUrl === 'string' ? bot.avatarUrl.trim() : '';
   if (!raw) return '';
   const ver = bot && bot.updatedAt ? String(bot.updatedAt) : '';
