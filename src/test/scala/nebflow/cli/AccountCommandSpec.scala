@@ -124,12 +124,26 @@ class AccountCommandSpec extends munit.FunSuite:
     assert(migHelpOut.contains("[deprecated"), s"stand migrate --help 必须标为弃用: $migHelpOut")
     assert(migHelpOut.contains("stand account migrate"), migHelpOut)
 
-    // 验证 SwitchCommand.subcommands.head.run 会先打印弃用提示
-    val switchSub = SwitchCommand.subcommands.head
-    val (_, err) = captureAll {
-      switchSub.run(CliContext.offline()).attempt.unsafeRunSync()
-    }
-    assert(err.contains("已改名，请用 stand account switch"), s"SwitchCommand.run 必须打印改名提示: $err")
+    // 验证 SwitchCommand.subcommands.head.run 会先打印弃用提示（必须隔离根，绝不触碰宿主 ~/.stand 或 :6138）
+    val prevMachine = PathUtil.machineRoot
+    val prevData = PathUtil.dataRoot
+    val temp = os.Path(Files.createTempDirectory("cli-switch-deprecation-spec-"), os.pwd)
+    try
+      PathUtil.setMachineRoot(temp)
+      PathUtil.setDataRoot(temp)
+      GatewayClient.resetPort()
+      val switchSub = SwitchCommand.subcommands.head
+      val (_, err) = captureAll {
+        switchSub.run(CliContext.offline()).unsafeRunSync() match
+          case CliResult.Error(_, code) => assertEquals(code, 1)
+          case other => fail(s"隔离根无端口配置应由 PortRefusal 拒绝退出: $other")
+      }
+      assert(err.contains("已改名，请用 stand account switch"), s"SwitchCommand.run 必须打印改名提示: $err")
+    finally
+      GatewayClient.resetPort()
+      PathUtil.setMachineRoot(prevMachine)
+      PathUtil.setDataRoot(prevData)
+      os.remove.all(temp)
 
   test("帮助不混排（含负控）：stand --help 将跨机迁移、本机账号与弃用别名分列"):
     val (out, _, code) = runRouter("--help")
@@ -173,5 +187,40 @@ class AccountCommandSpec extends munit.FunSuite:
     val depSec = sectionBetween(out, "Deprecated aliases:", List("Global flags:"))
     assert(depSec.contains("switch") && depSec.contains("[deprecated"), depSec)
     assert(depSec.contains("migrate") && depSec.contains("[deprecated"), depSec)
+
+  test("隔离防回归：SwitchCommand.run 隔离根无端口拒绝（不回落 6138）且 GatewayClient.readToken 跟随 dataRoot"):
+    val prevMachine = PathUtil.machineRoot
+    val prevData = PathUtil.dataRoot
+    val temp = os.Path(Files.createTempDirectory("cli-switch-isolation-guard-"), os.pwd)
+    try
+      PathUtil.setMachineRoot(temp)
+      PathUtil.setDataRoot(temp)
+      GatewayClient.resetPort()
+
+      // 1) GatewayClient.readToken 必须跟随动态 dataRoot，绝不读宿主缓存 auth.json
+      assertEquals(GatewayClient.readToken.unsafeRunSync(), None, "空隔离根不应读到宿主 auth.json")
+      os.write.over(temp / "auth.json", "\"isolated-test-token\"")
+      assertEquals(GatewayClient.readToken.unsafeRunSync(), Some("isolated-test-token"))
+
+      // 2) SwitchCommand.run 在无端口声明的隔离根必须立即 PortRefusal 拒绝，绝不回落 6138 触发登出
+      val switchSub = SwitchCommand.subcommands.head
+      val (res, (_, err)) = {
+        var r: CliResult = CliResult.ok
+        val captured = captureAll {
+          r = switchSub.run(CliContext.offline()).unsafeRunSync()
+        }
+        (r, captured)
+      }
+      res match
+        case CliResult.Error(msg, code) =>
+          assertEquals(code, 1)
+          assert(msg.contains("6138") || msg.contains("--port"), s"应明确拒绝回落品牌缺省口: $msg")
+        case other => fail(s"expected CliResult.Error(PortRefusal), got $other")
+      assert(err.contains("已改名，请用 stand account switch"), err)
+    finally
+      GatewayClient.resetPort()
+      PathUtil.setMachineRoot(prevMachine)
+      PathUtil.setDataRoot(prevData)
+      os.remove.all(temp)
 
 end AccountCommandSpec
