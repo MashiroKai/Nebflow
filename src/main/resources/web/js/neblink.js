@@ -277,7 +277,6 @@ export async function fetchNeblinkStatus() {
     if (d && d.id) {
       const tabDev = getActiveDeviceId();
       if (!tabDev) {
-        setDeviceScopeId(d.id);
         setActiveDeviceId(d.id);
       }
     }

@@ -11,7 +11,7 @@
 //   5. 覆盖桌面 1440×900 与手机 390×844。
 
 import { test, expect } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +19,7 @@ import { installTicketMock } from './nf-ticket-mock.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = resolve(HERE, '../src/main/resources/web');
+const EVIDENCE_DIR = process.env.EVIDENCE_DIR || '';
 const PORT = Number(process.env.PORT || 8247);
 const BASE = `http://127.0.0.1:${PORT}`;
 
@@ -59,6 +60,7 @@ const DOCS = {
 function makeBackendState() {
   return {
     currentDevice: 'dev-a',
+    unscopedCookieDevice: '',
     identityDelayMs: 0,
     devices: {
       'dev-a': {
@@ -86,7 +88,9 @@ async function wireConsoleRoutes(context, state) {
 
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
-    const dev = state.devices[state.currentDevice];
+    const hdrDev = String(route.request().headers()['x-neblink-device-id'] || '').trim();
+    const targetDevId = hdrDev || state.unscopedCookieDevice || state.currentDevice;
+    const dev = state.devices[targetDevId] || state.devices[state.currentDevice];
     if (url.pathname === '/api/neblink/status') {
       const reply = () => route.fulfill({
         json: {
@@ -210,6 +214,12 @@ async function wireConsoleRoutes(context, state) {
   };
 }
 
+async function captureShot(page, name) {
+  if (!EVIDENCE_DIR) return;
+  mkdirSync(EVIDENCE_DIR, { recursive: true });
+  await page.screenshot({ path: join(EVIDENCE_DIR, name), fullPage: false });
+}
+
 for (const vp of [
   { name: 'desktop', width: 1440, height: 900 },
   { name: 'mobile', width: 390, height: 844 },
@@ -241,6 +251,7 @@ for (const vp of [
       await expect(conn1.page.locator('.canvas-tab-pane[data-tab-id="file:/dev-a/beta.md"]')).toBeAttached({ timeout: 10000 });
       await expect.poll(() => state.devices['dev-a'].tabsPutLog.length, { timeout: 5000 }).toBeGreaterThan(0);
       await expect.poll(() => state.devices['dev-a'].favorites.length, { timeout: 5000 }).toBeGreaterThan(0);
+      await captureShot(conn1.page, `${vp.name}-dev-a-tabs.png`);
 
       // Verify localStorage has NO bare un-scoped keys and DOES have dev-a scoped keys
       const lsAfterA = await conn1.page.evaluate(() => Object.keys(localStorage));
@@ -249,8 +260,9 @@ for (const vp of [
       expect(lsAfterA.some((k) => k.includes('dev-a') && k.includes('canvas_tabs'))).toBe(true);
       await conn1.page.close();
 
-      // ── Step 2: Switch to Device B (dev-b) on SAME origin with cold-start identity delay + legacy bare key poison ──
+      // ── Step 2: Switch to Device B (dev-b) on SAME origin with cold-start identity delay + unscoped cookie pointing to dev-a + legacy bare key poison ──
       state.currentDevice = 'dev-b';
+      state.unscopedCookieDevice = 'dev-a';
       state.identityDelayMs = 250;
       const conn2 = await wireConsoleRoutes(ctx, state);
       await conn2.page.addInitScript(() => {
@@ -265,11 +277,16 @@ for (const vp of [
       });
       await conn2.page.goto(BASE + '/index.html');
       await conn2.page.waitForSelector('#activity-bar', { state: 'attached', timeout: 20000 });
-      await conn2.page.waitForTimeout(500);
+      await conn2.page.waitForTimeout(600);
 
-      // Device B must have ZERO tabs/favorites from Device A
+      // Device B must have ZERO tabs/favorites from Device A, and dev-b localStorage must NOT be poisoned
       await expect(conn2.page.locator('.canvas-tab-pane[data-tab-id="file:/dev-a/alpha.md"]')).toHaveCount(0);
       await expect(conn2.page.locator('.canvas-tab-pane[data-tab-id="file:/dev-a/beta.md"]')).toHaveCount(0);
+      const devBLocalPoisoned = await conn2.page.evaluate(() => {
+        const raw = localStorage.getItem('stand_canvas_tabs::dev-b') || '';
+        return raw.includes('/dev-a/');
+      });
+      expect(devBLocalPoisoned).toBe(false);
       const devBFavs = await conn2.page.evaluate(async () => {
         const { loadFavorites } = await import('/js/canvasFavorites.js');
         return loadFavorites();
@@ -278,9 +295,11 @@ for (const vp of [
       // Device B backend must NOT have received Device A's tabs or favorites
       expect(state.devices['dev-b'].tabsPutLog.some((b) => JSON.stringify(b).includes('/dev-a/'))).toBe(false);
       expect(state.devices['dev-b'].favoritesPutLog.some((b) => JSON.stringify(b).includes('/dev-a/'))).toBe(false);
+      await captureShot(conn2.page, `${vp.name}-dev-b-clean.png`);
 
       // ── Step 3: Open independent tab & favorite on Device B ──
       state.identityDelayMs = 0;
+      state.unscopedCookieDevice = '';
       await conn2.page.evaluate(async () => {
         const { openWorkspaceItem } = await import('/js/canvas.js');
         const { toggleFavoritePath } = await import('/js/canvasFavorites.js');
@@ -289,6 +308,15 @@ for (const vp of [
       });
       await expect(conn2.page.locator('.canvas-tab-pane[data-tab-id="file:/dev-b/gamma.md"]')).toBeAttached({ timeout: 10000 });
       await expect.poll(() => state.devices['dev-b'].tabsPutLog.length, { timeout: 5000 }).toBeGreaterThan(0);
+      await captureShot(conn2.page, `${vp.name}-dev-b-own-tab.png`);
+
+      // Reload Device B and verify only gamma.md restores (never alpha.md/beta.md) + zero horizontal overflow on mobile
+      await conn2.page.reload();
+      await conn2.page.waitForSelector('#activity-bar', { state: 'attached', timeout: 20000 });
+      await expect(conn2.page.locator('.canvas-tab-pane[data-tab-id="file:/dev-b/gamma.md"]')).toBeAttached({ timeout: 10000 });
+      await expect(conn2.page.locator('.canvas-tab-pane[data-tab-id="file:/dev-a/alpha.md"]')).toHaveCount(0);
+      const overflowB = await conn2.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+      expect(overflowB).toBe(false);
 
       // ── Step 4: Switch BACK to Device A (in-page WS serverConfig switch) ──
       state.currentDevice = 'dev-a';
@@ -315,6 +343,13 @@ for (const vp of [
         });
         return favs;
       }, { timeout: 5000 }).toEqual(['/dev-a/alpha.md']);
+
+      // ── Step 5: Same-tab navigation via ?ticket= without ?device= must NOT stay pinned to dev-a ──
+      state.currentDevice = 'dev-b';
+      await conn2.page.goto(BASE + '/index.html?ticket=tk-dev-b');
+      await conn2.page.waitForSelector('#activity-bar', { state: 'attached', timeout: 20000 });
+      await expect(conn2.page.locator('.canvas-tab-pane[data-tab-id="file:/dev-b/gamma.md"]')).toBeAttached({ timeout: 10000 });
+      await expect(conn2.page.locator('.canvas-tab-pane[data-tab-id="file:/dev-a/alpha.md"]')).toHaveCount(0);
       expect(conn2.errors).toEqual([]);
       await ctx.close();
     });

@@ -137,10 +137,11 @@ const canvasTabInstanceId = globalThis.crypto?.randomUUID?.() || `tab-${Date.now
 const canvasIdentity = () => ({ clientId: deviceClientId(), tabInstanceId: canvasTabInstanceId });
 let localUnsynced = false;
 let lastAckedPayloadJson = null;
+let switchingDevice = false;
 function writerChanged(role, lost = false) {
   // A writer transition is not proof of another console. Preserve local data
   // without presenting the console conflict dialog.
-  if (lost) {
+  if (lost && !switchingDevice) {
     localUnsynced = true;
     // 静默接管批（2026-11-19）：失权端**零用户可见通知**地把当前编辑缓冲落成
     // 未合并草稿（这里就是「从写者掉到只读」的唯一时刻）。绝不弹通知（作者原话
@@ -7306,13 +7307,18 @@ function bindPersistReconnect() {
       // canvas-tab-sync 批：重连 = 补对账——离线期间错过的广播帧无从重放，
       // 经权威存档 GET 一次收敛（先对账后重放脏写：反过来会把离线旧视图
       // 盖回权威存档）。404/网络失败 = 无可收敛，本地态照旧。
-      const convergeFromServer = () => fetch(TABS_API, { headers: { ...authHeaders() } })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((serverData) => {
-          const parsed = parseTabsData(serverData);
-          if (parsed && !localUnsynced) applyLiveTabsFrame(parsed);
-        })
-        .catch(() => { /* 离线：待下次重连 */ });
+      const convergeFromServer = () => {
+        const devAtStart = getDeviceScopeId();
+        if (!devAtStart) return Promise.resolve();
+        return fetch(TABS_API, { headers: { ...authHeaders() } })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((serverData) => {
+            if (getDeviceScopeId() !== devAtStart) return;
+            const parsed = parseTabsData(serverData);
+            if (parsed && !localUnsynced) applyLiveTabsFrame(parsed);
+          })
+          .catch(() => { /* 离线：待下次重连 */ });
+      };
       onReconnect(() => {
         convergeFromServer().finally(() => {
           if (!persistDirty) return;
@@ -7333,6 +7339,8 @@ function bindPersistReconnect() {
         }
       });
       onMessage('canvasTabsChanged', (msg) => {
+        const curDev = getDeviceScopeId();
+        if (msg && typeof msg.deviceId === 'string' && msg.deviceId && curDev && msg.deviceId !== curDev) return;
         const parsed = parseTabsData(msg);
         if (parsed && !localUnsynced) applyLiveTabsFrame(parsed);
       });
@@ -7426,10 +7434,13 @@ function sendFileRestoreRequests(fileTabs) {
   });
   if (fresh.length === 0) return;
   fresh.forEach((t) => requestedFilePaths.add(canonicalFileKey(t.absPath, t.device || '') || t.absPath));
+  const gen = restoreGeneration;
   // Defer WS import to avoid circular dependency.
   Promise.all([import('./ws.js'), import('./state.js')]).then(([{ sendWs, onReconnect }, stateMod]) => {
+    if (gen !== restoreGeneration) return;
     const state = stateMod.default;
     const doSend = () => {
+      if (gen !== restoreGeneration) return;
       fresh.forEach((tab) => {
         const rKey = canonicalFileKey(tab.absPath, tab.device || '') || tab.absPath;
         // 跨机 Pop 批（2026-11-29）：远端引用页签（来源身份在场）恢复请求走
@@ -7445,6 +7456,7 @@ function sendFileRestoreRequests(fileTabs) {
         const managed = requestFile('pop.readFile', isRemote ? { device: pointer.device } : {}, reqPath, tab.id, (msg) => {
           requestedFilePaths.delete(rKey);
           requestedFilePaths.delete(tab.absPath);
+          if (gen !== restoreGeneration) return;
           void openWorkspaceItem({ id: tab.id, title: msg.fileName || basenameLike(tab.title), itemType: msg.itemType || 'code',
             content: msg.content || '', absPath: msg.absPath || tab.absPath, path: msg.path,
             device: pointer?.device || msg.pointer?.device || msg.device || '', pointer: msg.pointer || pointer,
@@ -7470,7 +7482,7 @@ function sendFileRestoreRequests(fileTabs) {
       console.log('[restoreTabs] WS not open — deferring file tab restore to onopen');
       let sent = false;
       onReconnect(() => {
-        if (sent) return;
+        if (sent || gen !== restoreGeneration) return;
         sent = true;
         doSend();
       });
@@ -7620,6 +7632,7 @@ function resolveArchiveTabId(archive, targetId) {
 
 let restoreGeneration = 0;
 let lastServerArchive = null;
+let lastServerArchiveDeviceId = '';
 let restoredFromArchive = false;
 let restoreFetchSettled = false;
 
@@ -7637,9 +7650,30 @@ function restoreFromScopedLocalStorage() {
   return false;
 }
 
+function persistTabsToDeviceStorage(devId) {
+  if (!devId || cardWindowMode) return;
+  const lsKey = deviceKey('canvas_tabs', devId);
+  if (!lsKey) return;
+  if (tabs.size === 0 && sessionTombstones.size === 0 && !pendingPersistPayload) return;
+  try {
+    const serializable = collectSerializableTabs();
+    const wireTombstones = sessionTombstones.size > 0
+      ? [...sessionTombstones.values()].map(({ _canonKey, ...rest }) => rest)
+      : null;
+    const lsRecord = {
+      v: 2,
+      tabs: serializable,
+      activeTabId: (activeTabId && !readerLocalTabs.has(activeTabId)) ? activeTabId : null,
+    };
+    if (wireTombstones) lsRecord.tombstones = wireTombstones;
+    localStorage.setItem(lsKey, JSON.stringify(lsRecord));
+  } catch { /* storage full */ }
+}
+
 function resetCanvasForDeviceSwitch() {
   restoreGeneration++;
   lastServerArchive = null;
+  lastServerArchiveDeviceId = '';
   restoredFromArchive = false;
   restoreFetchSettled = false;
   if (serverPersistTimer) {
@@ -7650,6 +7684,15 @@ function resetCanvasForDeviceSwitch() {
   persistDirty = false;
   lastAckedPayloadJson = null;
   localUnsynced = false;
+  lastCanvasVersion = 0;
+  pendingLocalActivation = null;
+  restoreTabsPromise = null;
+  claimEnsurePromise = null;
+  switchingDevice = true;
+  try { canvasWriter.lost(); } finally { switchingDevice = false; }
+  localUnsynced = false;
+  hideCanvasPersistAlert();
+  if (deck.open) deckShutdown();
   for (const [id, entry] of [...tabs.entries()]) {
     clearTimeout(entry._autoRefreshTimer);
     closeFileReadTab(id);
@@ -7674,6 +7717,7 @@ function resetCanvasForDeviceSwitch() {
 onDeviceScopeChange((next, prev) => {
   if (cardWindowMode) return;
   if (prev && next !== prev) {
+    persistTabsToDeviceStorage(prev);
     resetCanvasForDeviceSwitch();
     restoreTabs().then((restored) => {
       if (!restored && tabs.size === 0) closeCanvas();
@@ -7681,33 +7725,28 @@ onDeviceScopeChange((next, prev) => {
     });
   } else if (!prev && next) {
     const lsKey = tabsStorageKey();
-    if (lastServerArchive && lastServerArchive.tabs.length > 0 && lsKey) {
+    if (lastServerArchiveDeviceId === next && lastServerArchive && lastServerArchive.tabs.length > 0 && lsKey) {
       try {
         const lsRecord = { v: 2, tabs: lastServerArchive.tabs, activeTabId };
         if (Array.isArray(lastServerArchive.tombstones)) lsRecord.tombstones = lastServerArchive.tombstones;
         localStorage.setItem(lsKey, JSON.stringify(lsRecord));
       } catch { /* storage full */ }
-    } else if (restoreFetchSettled && !restoredFromArchive) {
-      if (tabs.size === 1 && tabs.has('plugins')) {
-        const pluginsEntry = tabs.get('plugins');
-        pluginsEntry.paneEl.remove();
-        pluginsEntry.tabEl.remove();
-        tabs.delete('plugins');
-        activeTabId = null;
-      }
-      if (withCanvasIntent('restore', restoreFromScopedLocalStorage)) {
-        const targetId = (restoreActiveId && tabs.has(restoreActiveId))
-          ? restoreActiveId
-          : (tabs.size > 0 ? [...tabs.keys()][0] : null);
-        if (targetId) activateRestoredTab(targetId);
-      }
+      restoreOwnSeatDraft();
+    } else if (lastServerArchiveDeviceId !== next) {
+      resetCanvasForDeviceSwitch();
+      restoreTabs().then((restored) => {
+        if (!restored && tabs.size === 0) closeCanvas();
+        restoreOwnSeatDraft();
+      });
+    } else {
+      restoreOwnSeatDraft();
     }
-    restoreOwnSeatDraft();
   }
 });
 
 export function restoreTabs() {
   const gen = ++restoreGeneration;
+  const fetchDeviceId = getDeviceScopeId();
   restoreFetchSettled = false;
   const p = new Promise((resolve) => {
     // UI 批⑧：独立卡窗不恢复主窗标签组（只承载 ?path= 单卡）；返回 true 让
@@ -7730,10 +7769,11 @@ export function restoreTabs() {
     fetch(TABS_API, { headers: { ...authHeaders() } })
       .then((r) => (r.ok ? r.json() : null))
       .then((serverData) => {
-        if (gen !== restoreGeneration) { resolve(false); return; }
+        if (gen !== restoreGeneration) { resolve(restoreTabsPromise || false); return; }
         restoreFetchSettled = true;
         const parsed = parseTabsData(serverData);
         lastServerArchive = parsed;
+        lastServerArchiveDeviceId = fetchDeviceId;
         if (parsed) {
           // #910 追补：服务端权威墓碑先播种，再把「先恢复进来、但带生效
           // 墓碑」的页签压掉（本地缓存陈旧/老缓存不带墓碑的恢复时序洞），
@@ -7767,7 +7807,7 @@ export function restoreTabs() {
         }
       })
       .catch(() => {
-        if (gen !== restoreGeneration) { resolve(false); return; }
+        if (gen !== restoreGeneration) { resolve(restoreTabsPromise || false); return; }
         restoreFetchSettled = true;
         if (!didLocal) didLocal = restoreFromScopedLocalStorage();
         activateFallback();

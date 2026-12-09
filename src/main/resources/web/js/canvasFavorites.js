@@ -7,7 +7,7 @@
 // 数据模型（作者裁定：存储按仓内惯例 = 既有 UI 状态存储 localStorage，版本化 key）：
 //   key = key('canvas_favorites_v1') → JSON FavoriteEntry[]（见 canvasFavoritesCore.js）。
 // 纯逻辑（增删/去重/归一化）在 canvasFavoritesCore.js；本文件只做 IO 与 DOM。
-import { key, deviceKey, onDeviceScopeChange } from './branding.js';
+import { key, deviceKey, getDeviceScopeId, onDeviceScopeChange } from './branding.js';
 import { t } from './i18n.js';
 import { showToast } from './modal.js';
 import {
@@ -47,6 +47,7 @@ function remember(list) {
 /** 一次性同步的 promise（mount 多处调用，只发一次 GET；force=true 时强制重拉）。 */
 let syncPromise = null;
 let hasSyncedOnce = false;
+let lastSyncedDeviceId = '';
 let remoteVersion = 0;
 let mutationQueue = Promise.resolve();
 let inFlightMutations = 0;
@@ -73,17 +74,25 @@ onDeviceScopeChange((next, prev) => {
     cacheRaw = null;
     syncPromise = null;
     hasSyncedOnce = false;
+    lastSyncedDeviceId = '';
     remoteVersion = 0;
     window.dispatchEvent(new CustomEvent(FAVORITES_CHANGE_EVENT));
     void syncFavoritesFromEngine({ force: true });
   } else if (!prev && next) {
-    if (hasSyncedOnce && Array.isArray(cache)) {
+    if (hasSyncedOnce && lastSyncedDeviceId === next && Array.isArray(cache)) {
       const k = storageKey();
       if (k) {
         try { localStorage.setItem(k, JSON.stringify(cache)); } catch (_) {}
         remember(cache);
       }
     } else {
+      cache = null;
+      cacheRaw = null;
+      syncPromise = null;
+      hasSyncedOnce = false;
+      lastSyncedDeviceId = '';
+      remoteVersion = 0;
+      window.dispatchEvent(new CustomEvent(FAVORITES_CHANGE_EVENT));
       void syncFavoritesFromEngine({ force: true });
     }
   }
@@ -113,6 +122,7 @@ export function loadFavorites() {
 export function syncFavoritesFromEngine(opts = {}) {
   const force = Boolean(opts && opts.force);
   if (!force && syncPromise) return syncPromise;
+  const fetchDev = getDeviceScopeId();
   const run = (async () => {
     try {
       const resp = await fetch('/api/canvas-favorites', {
@@ -120,6 +130,7 @@ export function syncFavoritesFromEngine(opts = {}) {
         credentials: 'same-origin',
       });
       if (!resp.ok) return;
+      if (getDeviceScopeId() !== fetchDev) return;
       const data = await resp.json();
       const remote = normalizeList(data && data.list);
       const serverVer = Number.isFinite(data && data.version) ? Number(data.version) : 0;
@@ -127,6 +138,7 @@ export function syncFavoritesFromEngine(opts = {}) {
       if (!hasSyncedOnce && !remote.length && local.length) {
         // 唯一保留的整表写场景：首次启动且网关真源为空时，将旧 localStorage 迁入引擎（带版本+非空校验）。
         hasSyncedOnce = true;
+        lastSyncedDeviceId = fetchDev;
         remoteVersion = serverVer;
         const migResp = await fetch('/api/canvas-favorites', {
           method: 'PUT',
@@ -149,6 +161,7 @@ export function syncFavoritesFromEngine(opts = {}) {
         return;
       }
       hasSyncedOnce = true;
+      lastSyncedDeviceId = fetchDev;
       remoteVersion = serverVer;
       applyFavoritesView(remote);
     } catch (_) {
