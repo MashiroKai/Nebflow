@@ -173,7 +173,7 @@ function pickHydratedFaceEl(els, fallbackEl) {
  */
 export function collectSessionMedia(anchorItem, anchorEl) {
   if (typeof document === 'undefined') return null;
-  const msgs = document.getElementById('messages');
+  const msgs = document.getElementById('messages') || document.getElementById('chat');
   if (!msgs) return null;
   if (anchorEl && !msgs.contains(anchorEl)) return null;
 
@@ -184,17 +184,38 @@ export function collectSessionMedia(anchorItem, anchorEl) {
     if (el.classList.contains('pop-stack-area') || el.classList.contains('pop-media-flat')) {
       const faces = /** @type {any} */ (el).popFaces;
       if (!Array.isArray(faces)) continue;
-      for (const face of faces) {
-        if (!face || !face.item) continue;
+      const row = el.closest('.row');
+      const totalFaces = faces.length;
+      faces.forEach((face, fi) => {
+        if (!face || !face.item) return;
         const k = mediaKind(face.item);
-        if (k !== 'image' && k !== 'video') continue;
+        if (k !== 'image' && k !== 'video') return;
         const faceEl = pickHydratedFaceEl(face.els, el);
+        const norm = normalizeGalleryItem(face.item, faceEl);
+        if (row) {
+          const itemPath = face.item.path || face.item.remotePath || '';
+          const itemName = face.item.name || itemPath.split(/[\\/]/).pop() || '';
+          const itemDesc = totalFaces > 1 ? {
+            kind: 'image',
+            fileName: itemName,
+            path: itemPath,
+            attachments: [{
+              type: k,
+              name: itemName,
+              path: itemPath,
+              preview: (typeof face.item.src === 'string' && face.item.src.startsWith('data:')) ? face.item.src : undefined,
+            }],
+            itemIndex: fi,
+            itemTotal: totalFaces,
+          } : null;
+          norm.onQuote = () => import('./msgQuote.js').then(({ quoteRow }) => quoteRow(row, itemDesc));
+        }
         entries.push({
-          item: normalizeGalleryItem(face.item, faceEl),
+          item: norm,
           raw: face.item,
           el: faceEl,
         });
-      }
+      });
       continue;
     }
     if (el.matches('img.nf-zoom-img')) {
@@ -203,12 +224,14 @@ export function collectSessionMedia(anchorItem, anchorEl) {
       const src = img.currentSrc || img.src || '';
       const dsPath = (img.dataset && img.dataset.nfMdPath) || '';
       const path = dsPath || (src.startsWith('/') && !src.startsWith('//') && !src.startsWith('/uploads/') && !src.startsWith('/api/') ? src : '');
+      const row = img.closest('.row');
       const item = {
         kind: 'image',
         name: img.alt || (path ? path.split('/').pop() : '') || '',
         src,
         path,
         previewSrc: (img.complete && img.naturalWidth > 0 && src) ? src : '',
+        ...(row ? { onQuote: () => import('./msgQuote.js').then(({ quoteRow }) => quoteRow(row)) } : {}),
       };
       entries.push({ item, raw: null, el: img });
     }

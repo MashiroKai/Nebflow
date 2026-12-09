@@ -268,6 +268,13 @@ export function startItemQuote(rowEl, itemDesc) {
   return startQuote(resolveQuoteDesc(rowEl, { ...base, ...itemDesc }));
 }
 
+export function quoteRow(rowEl, itemDesc = null) {
+  if (!rowEl) return false;
+  if (itemDesc) return startItemQuote(rowEl, itemDesc);
+  const base = /** @type {any} */ (rowEl).__nfQuoteDesc || {};
+  return startQuote(resolveQuoteDesc(rowEl, base));
+}
+
 /** 徽章收敛：行内每个直属 footer 徽章补一枚引用按钮（复制钮右侧；徽章级幂等）。
  *  无徽章的行（工具卡/AskUser 活卡）不动 —— 按钮 ⊆ footer（见文件头顶注）。 */
 export function mountQuoteFooterButton(rowEl) {

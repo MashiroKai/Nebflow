@@ -721,8 +721,8 @@ function canvasCornerButton(item) {
  *    复用；静态 import 会成环。）
  *  mobile-image-lightbox 批（2026-11-17）：`group` = 所属图组（叠卡整组/引用块
  *  所在组），只被手机画廊腿消费（左右滑切图）；桌面行为逐字不变。 */
-export function openMediaItemClick(item, group) {
-  routeMediaClick(item, openPopArtifact, () => openMediaLightbox(item), group);
+export function openMediaItemClick(item, group, anchorEl) {
+  routeMediaClick(item, openPopArtifact, () => openMediaLightbox(item), group, undefined, anchorEl);
 }
 
 /* ── 触控板横滑翻页（2026-10-22 作者令「除了长按左右拖动来切换，mac的双指
