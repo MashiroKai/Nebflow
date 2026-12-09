@@ -127,6 +127,13 @@ CI 以新构建的 JAR 跑 smoke 套件，因此前端改动的门槛 = 本地�
 
 ### 发布流转
 
+**硬规则（2026-12-09 作者裁定）——「发布」指完整走完 CI/CD 全链路直至官网（`mystand.space`）**：
+作者说「发布」（含发布 Beta / 正式版）默认指**完整走完 CI/CD 发布全链路直至发布到官网（`mystand.space`）**，必须依次闭环以下全部环节：
+1. **版本号更新与 tag**：更新 `VERSION` 并打/推送 `v<VERSION>` tag（Beta 按 `YYYY.MM.DD-beta.N` 规则）。
+2. **CI/CD 构建与二进制资产上传**：通过对应发布分支触发完整 CI/CD（`release/beta` → `.github/workflows/release.yml`，`release/stable` → `.github/workflows/auto-release.yml`）或经授权的标准发版构建，将 fat JAR 上传至 **GitHub Release 资产** 与 **阿里云 OSS `nebflow-releases` 镜像及版本指针**（`latest-beta-version.txt` / `latest-version.txt`），并通过 `scripts/release-oss-verify.py` 公读回读校验闸。
+3. **`stand-website` 清单更新与官网部署验证**：更新 `stand-website` 更新清单（`public/updates/manifest-beta.json` / `manifest.json`）并验证官网 `mystand.space` 部署生效、下载链接可用。
+4. **严禁半途报完**：严禁只打 tag、只建空 Release（无二进制资产）、漏传 OSS 镜像/指针，或未上线官网就汇报「发布完成」。
+
 作者批准并晋级经核验的变更至 `main` 后：检出 `main`，在 `main` 上跑完门禁与发布前全量 E2E，全绿后**以快进（fast-forward）方式推送**到 release 线（`release/beta`；`release/stable` 同法），由管线发布对应通道。**所有 release 支都只从 `main` 派生**（`release/beta`、`release/stable` 各自从 `main` 拉出）。发布线只向下游流转，永不合并或回写 `main`；发布问题从 `main` 修复，再按同一路径推进。发布流程的权威正文在 stand-dev 插件包规范面，措辞冲突以规范面为准。
 
 Beta `VERSION` 编号规则（`YYYY.MM.DD-beta.N`，如 `2026.12.07-beta.1`）：末尾数字 `N` 仅用于**同一自然日内**区分多次 beta 发版（同日递进 `.1 → .2 → .3`）；**跨自然日必须清零重计，从 `.1` 重新开始**（例如前一日最后为 `2026.12.06-beta.6`，次日首版为 `2026.12.07-beta.1`，绝不跨日累加为 `.7`）。

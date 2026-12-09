@@ -286,8 +286,16 @@ release-line concern, never an integration-line admission requirement.
 
 The authoritative text of the release procedure lives on the **spec surface of the Stand Dev package**. A dedicated release spec is being added there and wired to a gate. The frontend design gates of `check:static` resolve their own text from the in-repo `design-language/` set through `scripts/lib/design-spec-source.mjs` (in-repo since 2026-11-21; they are never `SKIP`ped). **Where wording conflicts, that spec surface wins**: this section is only an operation summary and holds no definition authority.
 
-Operation summary (author, 2026-11-19) — after the integration line is approved and promoted to `main` (rule 2 above), the author alone controls the release:
+Operation summary (author, 2026-11-19; end-to-end scope ruling 2026-12-09) — after the integration line is approved and promoted to `main` (rule 2 above), the author alone controls the release:
 
+**Hard rule — "Release" means end-to-end CI/CD to `mystand.space`**:
+Whenever the author says **"release"** (including Beta or stable releases), it defaults to **completing the full CI/CD release pipeline all the way to the official website (`mystand.space`)**:
+1. **Version bump & tag**: Update `VERSION` and create/push tag `v<VERSION>` (for Beta, `YYYY.MM.DD-beta.N`).
+2. **CI/CD build & binary asset upload**: Run the release pipeline (`release/beta` → `.github/workflows/release.yml`, `release/stable` → `.github/workflows/auto-release.yml`) or authorized release build, upload the fat JAR to **both** GitHub Release assets and the Aliyun OSS `nebflow-releases` mirror along with the channel pointer (`latest-beta-version.txt` / `latest-version.txt`), and pass the public-GET read-back gate (`scripts/release-oss-verify.py`).
+3. **`stand-website` manifest & deployment verification**: Update the `stand-website` update manifest (`public/updates/manifest-beta.json` / `manifest.json`) and verify the official website (`mystand.space`) deployment serves the new version and valid download URLs.
+4. **Prohibition**: Never report a release as complete after only pushing a tag, creating an empty GitHub Release (without binary assets), skipping OSS mirror/pointer upload, or before `mystand.space` is updated and verified.
+
+Standard branch-promotion steps:
 1. Check out `main`, so the release candidate is the promoted `main` content.
 2. Run the full release gate set **on `main`** — the blocking static profile plus the pre-release full E2E gate.
 3. Only when everything is green, **push (fast-forward)** to the derived release line (`release/beta`; `release/stable` the same way) to trigger its release legs.
