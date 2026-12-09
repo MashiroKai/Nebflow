@@ -2590,6 +2590,7 @@ onMessage('historyPage', (msg, view) => {
     }
     return;
   }
+  const requestedBefore = msg?.requestedBeforeIndex ?? view.pagination?.activeRequestCursor ?? null;
   if (!matchHistoryResponse(view, msg)) {
     // Stale / out-of-order frame (e.g. A -> B -> A): ignore without touching loading, cursor, or DOM.
     return;
@@ -2611,6 +2612,12 @@ onMessage('historyPage', (msg, view) => {
         view.pagination.offset = typeof msg.offset === 'number' ? msg.offset : view.pagination.offset;
         view.pagination.hasMore = !!msg.hasMore;
       }
+      const chat = view.dom?.chat;
+      if (chat && (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
+          view.pagination.hasMore && !view.pagination.loading &&
+          state.activeSessionId === sid && view.pagination.offset > 0) {
+        sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
+      }
       return;
     }
   }
@@ -2631,19 +2638,31 @@ onMessage('historyPage', (msg, view) => {
         deltaMsgs.push(m);
       }
     }
+    const maybePrefetchTop = () => {
+      const chat = view.dom?.chat;
+      if (chat && (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
+          view.pagination.hasMore && !view.pagination.loading &&
+          state.activeSessionId === sid && view.pagination.offset > 0) {
+        sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
+      }
+    };
     if (deltaMsgs.length && view.dom?.chat) {
       mountHistoryPageChunked(deltaMsgs, { scrollAnchor: view.dom.chat }, {
         onBuilt: (container) => {
           view.dom.chat.append(container);
           return true;
         },
+        onDone: maybePrefetchTop,
       }).catch(() => {});
+    } else {
+      maybePrefetchTop();
     }
     return;
   }
 
   // Use explicit flag instead of historyOffset === 0 to prevent double-clear.
-  const isInitialLoad = view.pagination.pendingInitialLoad || view.pagination.pendingReconcile;
+  // Never treat a paginated `beforeIndex` response as an initial/reconcile full wipe.
+  const isInitialLoad = requestedBefore == null && (view.pagination.pendingInitialLoad || view.pagination.pendingReconcile);
   // perf 台账 #922（2026-10-26）：放闸只发生在初载腿与迟到/重复帧——补页腿的
   // `loading` 闸必须跨**异步挂载**保持 true（改前 = 帧到即无条件 loading=false，
   // 挂载窗内任何滚动事件都会打出同游标重复请求 ⇒ 同页双挂载 ⇒ 历史行成对重复）。
@@ -2664,7 +2683,7 @@ onMessage('historyPage', (msg, view) => {
       const chat = view.dom?.chat;
       if (chat && view.pagination.hasMore && !view.pagination.loading &&
           view.pagination.offset > 0 && state.activeSessionId === sid &&
-          chat.scrollHeight <= chat.clientHeight + 4) {
+          (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4)) {
         sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
       }
     });
@@ -2687,7 +2706,7 @@ onMessage('historyPage', (msg, view) => {
     // 但整页一枚长任务被拆成 rAF 切片 + 大工具正文/markdown 空闲升级批；渲染
     // 遮蔽门横跨全程（门内宽限窗 miss 走 ws.js 遮蔽旁路）。`loading` 闸保持
     // 到 onDone（升级批 drain 完）才放行 —— 期间不会发出第二页请求。
-    const chat = activeView.dom.chat;
+    const chat = view.dom?.chat || activeView.dom.chat;
     // The anchor is captured at prepend time, after any intervening user gesture.
     // 进场落底武装窗（2026-11-02 手机端进场落顶修复批）：**回看补页腿撤窗**——
     // 本腿以 `chat.prepend + scrollTop += 增量` 相对补偿把读者钉在原来读的那一行，
@@ -6388,8 +6407,11 @@ const _primChat = chatViews.primary.dom.chat;
 const HISTORY_PREFETCH_PX = 400;
 const _primScrollGate = () => {
   const pv = chatViews.primary;
-  // Scroll-to-top: load older messages
-  if (_primChat.scrollTop < HISTORY_PREFETCH_PX && pv?.pagination?.hasMore && !pv?.pagination?.loading && pv?.pagination?.offset > 0) {
+  // Scroll-to-top: load older messages (wait for initial/reconcile tail load to settle
+  // so sendOlderHistoryRequest never overwrites activeRequestId mid-reconcile).
+  if (_primChat.scrollTop < HISTORY_PREFETCH_PX && pv?.pagination?.hasMore &&
+      !pv?.pagination?.loading && !pv?.pagination?.pendingInitialLoad &&
+      !pv?.pagination?.pendingReconcile && pv?.pagination?.offset > 0) {
     setActiveView(pv);
     sendOlderHistoryRequest(state.activeSessionId, pv.pagination.offset);
   }

@@ -102,6 +102,7 @@ export function matchHistoryResponse(view, msg) {
   pag.activeRequestId = null;
   if (msg?.type === 'historyPage' && msg?.status !== 'error' && msg?.ok !== false) {
     pag.retryCount = 0;
+    pag.activeRequestCursor = null;
   }
   if (typeof msg?.windowVersion === 'number') pag.windowVersion = msg.windowVersion;
   if (typeof msg?.trimVersion === 'number') pag.trimVersion = msg.trimVersion;
