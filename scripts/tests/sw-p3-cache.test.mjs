@@ -201,3 +201,101 @@ test('P3 version consistency: index hash change purges unhashed JS caches so nex
   assert.ok(networkHits.includes('/js/unlisted-plugin.js'), 'unlisted JS must be fetched from network after index change');
   assert.ok(networkHits.includes('/extra-root.js'), 'root JS must be fetched from network after index change');
 });
+
+test('portal boot fix: ?ticket= and cross-device ?device= bypass stale SWR and never emit INDEX_UPDATED', async () => {
+  let currentHtml = '<html>device-a</html>';
+  const h = createSwHarness(async (reqOrUrl) => {
+    const u = typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url;
+    const parsed = new URL(u, 'https://remote.stand.test');
+    if (parsed.pathname === '/') {
+      return new Response(currentHtml, { status: 200, headers: { 'Content-Type': 'text/html' } });
+    }
+    return new Response('not found', { status: 404 });
+  });
+
+  // 1. Warm up device-a
+  const rA = await h.dispatchFetch({ url: 'https://remote.stand.test/?device=devA', mode: 'navigate' });
+  assert.equal(await rA.text(), '<html>device-a</html>');
+
+  // 2. Navigate with ?ticket=... to devB -> must go network-first and return fresh HTML immediately
+  currentHtml = '<html>device-b-ticket</html>';
+  h.postedToClients.length = 0;
+  const rTicket = await h.dispatchFetch({ url: 'https://remote.stand.test/?ticket=t123&device=devB', mode: 'navigate' });
+  assert.equal(await rTicket.text(), '<html>device-b-ticket</html>');
+  assert.equal(h.postedToClients.some((m) => m.type === 'INDEX_UPDATED'), false, 'ticket nav must not post INDEX_UPDATED');
+
+  // 3. Navigate to devC without ?ticket= when cached device is devB -> must go network-first
+  currentHtml = '<html>device-c</html>';
+  const rC = await h.dispatchFetch({ url: 'https://remote.stand.test/?device=devC', mode: 'navigate' });
+  assert.equal(await rC.text(), '<html>device-c</html>');
+  assert.equal(h.postedToClients.some((m) => m.type === 'INDEX_UPDATED'), false, 'device switch nav must not post INDEX_UPDATED');
+});
+
+test('portal boot fix: HTML-disguised CSS is rejected and loopback circuit-breaker trips after 3 fails', async () => {
+  const hits = [];
+  const h = createSwHarness(async (reqOrUrl) => {
+    const u = typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url;
+    hits.push(u);
+    if (u.startsWith('http://127.0.0.1:6138/')) {
+      throw new Error('ECONNREFUSED');
+    }
+    if (u.endsWith('/css/bad.css')) {
+      return new Response('<html>login</html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    }
+    if (u.includes('/assets/app-')) {
+      return new Response('body{color:red}', { status: 200, headers: { 'Content-Type': 'text/css' } });
+    }
+    return new Response('not found', { status: 404 });
+  });
+
+  // 1. HTML returned for .css in unkeyed branch must not be cached
+  const rBad = await h.dispatchFetch({ url: 'https://remote.stand.test/css/bad.css' });
+  assert.equal(rBad.headers.get('content-type'), 'text/html');
+  const assetsCache = h.cacheStores.get('nfsw-assets-v2');
+  assert.equal(assetsCache && assetsCache.get('https://remote.stand.test/css/bad.css'), undefined);
+
+  // 2. Configure loopback with matching sha256; 3 failures trip breaker so 4th skips 127.0.0.1
+  const cssBuf = new TextEncoder().encode('body{color:red}');
+  const sha = [...new Uint8Array(await webcrypto.subtle.digest('SHA-256', cssBuf))]
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const msgEv = {
+    data: {
+      type: 'SET_ASSET_CONFIG',
+      manifest: {
+        version: 'v1',
+        files: {
+          'assets/app-1.css': { sha256: sha, size: cssBuf.byteLength },
+          'assets/app-2.css': { sha256: sha, size: cssBuf.byteLength },
+          'assets/app-3.css': { sha256: sha, size: cssBuf.byteLength },
+          'assets/app-4.css': { sha256: sha, size: cssBuf.byteLength },
+        },
+      },
+      cdnBase: '',
+      cdnEnabled: false,
+      loopbackBase: 'http://127.0.0.1:6138',
+      loopbackFiles: {
+        'assets/app-1.css': sha,
+        'assets/app-2.css': sha,
+        'assets/app-3.css': sha,
+        'assets/app-4.css': sha,
+      },
+    },
+    waitUntil: () => {},
+  };
+  h.listeners.get('message')(msgEv);
+  await new Promise((r) => setTimeout(r, 20));
+
+  hits.length = 0;
+  await h.dispatchFetch({ url: 'https://remote.stand.test/assets/app-1.css' });
+  await h.dispatchFetch({ url: 'https://remote.stand.test/assets/app-2.css' });
+  await h.dispatchFetch({ url: 'https://remote.stand.test/assets/app-3.css' });
+  const lbHitsBefore = hits.filter((u) => u.startsWith('http://127.0.0.1:6138/')).length;
+  assert.equal(lbHitsBefore, 3);
+
+  hits.length = 0;
+  const r4 = await h.dispatchFetch({ url: 'https://remote.stand.test/assets/app-4.css' });
+  assert.equal(r4.status, 200);
+  const lbHitsAfter = hits.filter((u) => u.startsWith('http://127.0.0.1:6138/')).length;
+  assert.equal(lbHitsAfter, 0, 'loopback circuit-breaker must skip 127.0.0.1 after 3 consecutive fails');
+});

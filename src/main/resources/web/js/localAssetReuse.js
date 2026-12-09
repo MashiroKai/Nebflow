@@ -143,10 +143,12 @@ export async function probeLoopbackReuse(remoteManifest, portOverride = null) {
     /** @type {Record<string, string>} */
     const matched = {};
     for (const [rel, meta] of Object.entries(remoteFiles)) {
+      if (!rel.startsWith('assets/')) continue; // 仅 /assets/* 具备网关 CORS + PNA 放行头
       if (lbFiles[rel] && lbFiles[rel].sha256 && lbFiles[rel].sha256 === meta.sha256) {
         matched[rel] = meta.sha256;
       }
     }
+    if (Object.keys(matched).length === 0) return null;
     return { loopbackBase: base, loopbackFiles: matched, port };
   } catch {
     writeNegCache();

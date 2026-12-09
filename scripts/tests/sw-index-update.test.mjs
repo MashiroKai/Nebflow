@@ -154,3 +154,23 @@ test('INDEX_UPDATED negative control: duplicate hash is ignored and non-INDEX_UP
   assert.equal(handleSwMessage({ type: 'INDEX_UPDATED', hash: 'h1' }, { reload: () => { reloadCount++; } }), 'ignored');
   assert.equal(reloadCount, 1);
 });
+
+test('INDEX_UPDATED: blocks auto-reload while html.nf-boot-gate is active (boot-in-progress)', async () => {
+  setupEnv();
+  globalThis.document.documentElement = {
+    classList: { contains: (c) => c === 'nf-boot-gate' },
+  };
+  const { handleSwMessage, getIndexUpdateBlockers, resetIndexUpdateStateForTest } = await import('../../src/main/resources/web/js/swReg.js');
+  resetIndexUpdateStateForTest();
+
+  assert.ok(getIndexUpdateBlockers().includes('boot-in-progress'), 'nf-boot-gate must block mid-boot reload');
+  let reloadCount = 0;
+  let notifyCount = 0;
+  const result = handleSwMessage(
+    { type: 'INDEX_UPDATED', hash: 'hash-boot' },
+    { reload: () => { reloadCount++; }, notify: () => { notifyCount++; } }
+  );
+  assert.equal(result, 'notified');
+  assert.equal(reloadCount, 0);
+  assert.equal(notifyCount, 1);
+});

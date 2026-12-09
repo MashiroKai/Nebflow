@@ -461,9 +461,18 @@
         el.items.appendChild(frag);
         entry.armed = true;
         paintEntry();
-        // 安全阀：入场项 20s 仍未齐（TCP 黑洞/挂死握手形状）——揭幕让位给应用
-        // 自身的活性面（conn-banner/登录门），绝不无限期扣住入口。
-        entry.watchdog = setTimeout(function () { reveal(true); }, 20000);
+        // 安全阀：入场项 20s 仍未齐——仅当 css 与 ui 均已就绪时才揭幕让位给应用
+        // 自身的活性面（conn-banner/登录门）；若 ui 尚未完成，绝不揭露半成品破损壳，
+        // 而是落失败恢复卡（提供重试 / ?nfsw=0 绕过缓存逃生门）。
+        entry.watchdog = setTimeout(function () {
+          if (entry.states.css === 'done' && entry.states.ui === 'done') {
+            reveal(true);
+          } else {
+            failedHard = true;
+            window.__nfBootGateFailed = true;
+            showFailedFace();
+          }
+        }, 20000);
       }
 
       function reveal(fade) {

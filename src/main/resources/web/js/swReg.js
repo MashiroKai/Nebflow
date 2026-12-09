@@ -54,6 +54,9 @@ export function getIndexUpdateBlockers() {
   /** @type {string[]} */
   const blockers = [];
   if (typeof document !== 'undefined') {
+    if (document.documentElement && document.documentElement.classList && document.documentElement.classList.contains('nf-boot-gate')) {
+      blockers.push('boot-in-progress');
+    }
     const inputEl = /** @type {HTMLInputElement|HTMLTextAreaElement|null} */ (document.getElementById('msg-input'));
     if (inputEl && typeof inputEl.value === 'string' && inputEl.value.trim().length > 0) {
       blockers.push('unsent-input');
