@@ -576,6 +576,23 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   white-space: nowrap;
 }
 #settings-content .about-version { color: var(--ds-text-muted); font-size: var(--ds-fs-hint); }
+#settings-content #about-update-block { position: relative; }
+#settings-content #about-update-block > .set-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: var(--set-row-pad-x);
+  right: var(--set-row-pad-x);
+  height: 1px;
+  background: var(--ds-border-hairline);
+}
+#settings-content .about-update-status.is-available { color: var(--accent); font-weight: 500; }
+#settings-content .about-update-status.is-ok { color: var(--status-ok, var(--ds-text-muted)); }
+#settings-content .about-update-status.is-error { color: var(--status-err); }
+#settings-content .about-update-status.is-checking { color: var(--ds-text-muted); }
+#settings-content .about-update-actions { padding-top: var(--ds-space-1); padding-bottom: var(--ds-space-3); }
+#settings-content #btn-do-update:disabled,
+#settings-content #btn-check-update:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* `#settings-content .neblink-account-actions`（账号修复操作安全区内缩）随账户卡
    整件退役（作者令 2026-11-18）——零发射点。 */

@@ -1505,6 +1505,19 @@ export default {
   'settings.connection': '连接状态',
   'settings.connected': '已连接',
   'settings.disconnected': '已断开',
+  'settings.updateChannel': '更新通道',
+  'settings.updateStatus': '版本状态',
+  'settings.checkingUpdate': '正在检查更新…',
+  'settings.upToDate': '已是最新版本',
+  'settings.updateAvailable': '发现新版本',
+  'settings.channelSwitchAvailable': '目标通道版本',
+  'settings.updateCheckFailed': '检查更新失败',
+  'settings.retryCheck': '重试',
+  'settings.recheckUpdate': '重新检查',
+  'settings.updateNow': '更新',
+  'settings.updating': '正在更新…',
+  'settings.updateStarted': '更新已启动，正在重启…',
+  'settings.updateFailed': '更新失败',
   // 更新检查/更新执行键组（settings.checkUpdate/checking/upToDate/updateAvailable/
   // updateNow/updating/updateLater/updateError + update.phase.*/update.versions/
   // update.impact/update.receipt.*/update.reason.*/update.source.*）已随 auth-trim 批

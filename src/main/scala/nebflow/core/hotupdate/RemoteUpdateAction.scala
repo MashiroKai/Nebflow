@@ -122,7 +122,7 @@ object RemoteUpdateAction:
    * 校验字段不齐 ⇒ `Right(None)` + WARN（发布侧 schema 违约的防御性降级，M1 校验器
    * 本应拦住）；校验失败 ⇒ `Left`（拒装）。
    */
-  private[hotupdate] def verifiedStagedJar(beta: Boolean): IO[Either[String, Option[StagedJar]]] =
+  private[nebflow] def verifiedStagedJar(beta: Boolean): IO[Either[String, Option[StagedJar]]] =
     VersionCheck.fetchManifest(beta).flatMap {
       case None => IO.pure(Right(None)) // txt 回落时代：无校验面，legacy 照旧
       case Some(m) =>

@@ -1552,6 +1552,19 @@ export default {
   'settings.connection': 'Connection',
   'settings.connected': 'Connected',
   'settings.disconnected': 'Disconnected',
+  'settings.updateChannel': 'Update Channel',
+  'settings.updateStatus': 'Version Status',
+  'settings.checkingUpdate': 'Checking for updates…',
+  'settings.upToDate': 'Up to date',
+  'settings.updateAvailable': 'Update available',
+  'settings.channelSwitchAvailable': 'Channel version',
+  'settings.updateCheckFailed': 'Update check failed',
+  'settings.retryCheck': 'Retry',
+  'settings.recheckUpdate': 'Check Again',
+  'settings.updateNow': 'Update',
+  'settings.updating': 'Updating…',
+  'settings.updateStarted': 'Update started, restarting…',
+  'settings.updateFailed': 'Update failed',
   // Update-check / update-run key groups (settings.checkUpdate/checking/upToDate/
   // updateAvailable/updateNow/updating/updateLater/updateError + update.phase.*/
   // update.versions/update.impact/update.receipt.*/update.reason.*/update.source.*)

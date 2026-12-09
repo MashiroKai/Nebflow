@@ -35,16 +35,35 @@ object UpdateCommand extends CliCommand:
   def subcommands = List(UpdateRun)
 
   def examples =
-    List("stand update", "stand update --beta", "stand update --device DESKTOP-IJBBEOT", "stand update --from <jar>")
+    List(
+      "stand update",
+      "stand update --beta",
+      "stand update --channel stable",
+      "stand update --channel beta --dry-run",
+      "stand update --device DESKTOP-IJBBEOT",
+      "stand update --from <jar>"
+    )
 
   // private[cli]（非 private）：twoPhaseLocal 的装配面 spec（DetachedApplySpec）
   // 直接调用——方法面早已 private[cli]，对象面的 private 会把测试口一并封死。
   private[cli] object UpdateRun extends CliSubcommand:
     def name = "run"
-    def description = "Run update (--from <jar> two-phase local; --beta for latest beta, --device for remote)"
+    def description =
+      "Run update (--channel stable|beta, --beta, --dry-run, --from <jar> two-phase local, --device for remote)"
 
     def params = List(
       CliParam("beta", short = Some('b'), description = "Install latest beta version", isFlag = true),
+      CliParam(
+        "channel",
+        short = Some('c'),
+        description = "Target update channel (stable or beta; default: current installed channel)"
+      ),
+      CliParam(
+        "dry-run",
+        None,
+        "Check target channel manifest and report available version without installing or restarting",
+        isFlag = true
+      ),
       CliParam("device", short = Some('d'), description = "Update a remote device (requires running gateway)"),
       CliParam(
         "from",
@@ -59,27 +78,68 @@ object UpdateCommand extends CliCommand:
       )
     )
 
+    private[cli] def resolveBetaFlag(
+      args: Map[String, String],
+      currentChannel: String = nebflow.Version.channel
+    ): Either[String, Boolean] =
+      args.get("channel").map(_.trim.toLowerCase) match
+        case Some("beta") => Right(true)
+        case Some("stable") => Right(false)
+        case Some(other) =>
+          Left(s"Invalid --channel '$other': expected 'stable' or 'beta'")
+        case None =>
+          if args.get("beta").contains("true") then Right(true)
+          else Right(currentChannel == "beta")
+
+    private[cli] def dryRunCheck(
+      beta: Boolean,
+      currentVer: String = nebflow.Version.string,
+      fetchLatest: Boolean => IO[Option[String]] = b => nebflow.core.hotupdate.VersionCheck.fetchLatestVersion(b)
+    ): IO[CliResult] =
+      val channelWire = if beta then "beta" else "stable"
+      val cleanCurrent = currentVer.stripPrefix("v")
+      fetchLatest(beta).map {
+        case None =>
+          CliResult.Error(s"Update check failed for channel $channelWire: release pointer unreachable", 1)
+        case Some(rawLatest) =>
+          val cleanLatest = rawLatest.stripPrefix("v")
+          val needsUpdate = nebflow.core.hotupdate.VersionCheck.hasUpdate(cleanCurrent, cleanLatest)
+          if needsUpdate then
+            CliResult.text(
+              s"Update available [$channelWire]: $cleanCurrent -> $cleanLatest (dry-run, no changes made)"
+            )
+          else
+            CliResult.text(
+              s"Already up to date [$channelWire]: $cleanCurrent (dry-run, no changes made)"
+            )
+      }
+
     def run(ctx: CliContext): IO[CliResult] =
-      ctx.args.get("device") match
-        case Some(deviceName) if deviceName != "true" =>
-          // Remote update — call the target device's /api/neblink/update via neblink
-          remoteUpdate(deviceName, ctx.args.get("beta").contains("true"))
-        case _ =>
-          ctx.args.get("from") match
-            case Some(jar) if jar != "true" && jar.trim.nonEmpty =>
-              twoPhaseLocal(os.Path(jar.trim), stageOnly = ctx.args.get("stage-only").contains("true"))
-            case Some(_) =>
-              IO.pure(
-                CliResult.Error(
-                  "--from requires the jar path: stand update --from <path>/stand-assembly-<version>.jar",
-                  1
-                )
-              )
-            case None =>
-              // Local channel update: the installer is fetched to a temp file
-              // first and only then executed; a download failure and an installer
-              // failure are reported apart (see localChannelInstall).
-              IO.blocking(localChannelInstall(ctx.args.get("beta").contains("true"), isWindows))
+      resolveBetaFlag(ctx.args) match
+        case Left(err) => IO.pure(CliResult.Error(err, 1))
+        case Right(beta) =>
+          if ctx.args.get("dry-run").contains("true") then dryRunCheck(beta)
+          else
+            ctx.args.get("device") match
+              case Some(deviceName) if deviceName != "true" =>
+                // Remote update — call the target device's /api/neblink/update via neblink
+                remoteUpdate(deviceName, beta)
+              case _ =>
+                ctx.args.get("from") match
+                  case Some(jar) if jar != "true" && jar.trim.nonEmpty =>
+                    twoPhaseLocal(os.Path(jar.trim), stageOnly = ctx.args.get("stage-only").contains("true"))
+                  case Some(_) =>
+                    IO.pure(
+                      CliResult.Error(
+                        "--from requires the jar path: stand update --from <path>/stand-assembly-<version>.jar",
+                        1
+                      )
+                    )
+                  case None =>
+                    // Local channel update: the installer is fetched to a temp file
+                    // first and only then executed; a download failure and an installer
+                    // failure are reported apart (see localChannelInstall).
+                    IO.blocking(localChannelInstall(beta, isWindows))
 
     // ── two-phase local update（台账 #916）────────────────────────────────
 

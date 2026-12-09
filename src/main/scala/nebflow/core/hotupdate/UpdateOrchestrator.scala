@@ -65,7 +65,8 @@ class UpdateOrchestrator(
    * 🔴 语义边界：本钩子是**只读旁路**——相位推进的唯一权威仍是 [[step]]；
    * 钩子异常一律吞进日志，绝不改变更新链的走向（可见性不得影响执行）。
    */
-  onPhase: (UpdatePhase, Option[Double], String) => IO[Unit] = (_, _, _) => IO.unit
+  onPhase: (UpdatePhase, Option[Double], String) => IO[Unit] = (_, _, _) => IO.unit,
+  latestVersionForChannel: Option[UpdateChannel => IO[Option[String]]] = None
 ):
 
   private val logger = NebflowLogger.forName("nebflow.hotupdate")
@@ -158,7 +159,7 @@ class UpdateOrchestrator(
         None,
         onProgress = onProgress
       )
-      latest <- latestVersion()
+      latest <- latestVersionForChannel.map(_(req.channel)).getOrElse(latestVersion())
       _ <- step(
         run,
         UpdatePhase.Preparing,

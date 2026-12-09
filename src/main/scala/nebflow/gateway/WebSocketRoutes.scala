@@ -2226,6 +2226,7 @@ class WebSocketRoutes(
                             "type" -> "serverConfig".asJson,
                             "streamTimeoutMs" -> (Defaults.StreamTimeoutSec.toLong * 1000).asJson,
                             "version" -> nebflow.Version.string.asJson,
+                            "channel" -> nebflow.Version.channel.asJson,
                             // 陈旧 SPA 指纹提示批（方案 B 小刀③，2026-10-28）：前端
                             // 资源指纹随连接初始态/广播帧下行；ws/main 面与本页被
                             // serve 时注入的 window.__WEB_FINGERPRINT__ 比对，不等
@@ -2605,6 +2606,7 @@ class WebSocketRoutes(
           "type" -> "serverConfig".asJson,
           "streamTimeoutMs" -> (Defaults.StreamTimeoutSec.toLong * 1000).asJson,
           "version" -> nebflow.Version.string.asJson,
+          "channel" -> nebflow.Version.channel.asJson,
           "thinking" -> thinkingCfg.asJson,
           "workSchedule" -> workScheduleCfg.asJson,
           // 现象 2 契约（2026-08-30）：全局冻结态节点（enabled/frozen/skipped/

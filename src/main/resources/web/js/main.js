@@ -3655,6 +3655,10 @@ onMessage('serverConfig', (msg, view) => {
   if (msg && typeof msg.deviceId === 'string' && msg.deviceId) setActiveDeviceId(msg.deviceId);
   if (msg.streamTimeoutMs) state.streamTimeoutMs = msg.streamTimeoutMs;
   if (msg.version) state.serverVersion = msg.version;
+  if (msg.channel === 'stable' || msg.channel === 'beta') state.serverChannel = msg.channel;
+  if (msg.version || msg.channel) {
+    import('./updateCheck.js').then((u) => u.onServerVersionReady()).catch(() => {});
+  }
   if (msg.thinking !== undefined) {
     state.serverThinking = msg.thinking;
     state.thinkingMode = msg.thinking;

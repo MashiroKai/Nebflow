@@ -1767,6 +1767,12 @@ object GatewayMain extends IOApp:
                                             fleetUpdateRef.get() match
                                               case Some(f) => f.onLocalPhase(phase, progress, detail)
                                               case None => IO.unit
+                                          ,
+                                          latestVersionForChannel = Some(ch =>
+                                            nebflow.core.hotupdate.VersionCheck.fetchLatestVersion(
+                                              ch == nebflow.core.hotupdate.UpdateChannel.Beta
+                                            )
+                                          )
                                         )
                                         // 统一更新收敛闭环（M3 ③，DESIGN §7.2）：心跳响应领账
                                         // → 采纳闸（跨通道拒采/前向-only）→ 全复用上面的编排器

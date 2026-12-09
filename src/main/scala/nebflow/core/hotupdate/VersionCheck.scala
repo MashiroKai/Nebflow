@@ -41,10 +41,16 @@ object VersionCheck:
    * `nebflow.hotupdate.installCommand` 同款口径）。
    */
   def manifestUrl(beta: Boolean): String =
-    sys.props
-      .get("nebflow.updates.manifestUrl")
-      .map(_.trim)
-      .filter(_.nonEmpty)
+    val specific =
+      if beta then sys.props.get("nebflow.updates.manifestBetaUrl").map(_.trim).filter(_.nonEmpty)
+      else None
+    specific
+      .orElse(sys.props.get("nebflow.updates.manifestUrl").map(_.trim).filter(_.nonEmpty))
+      .orElse(
+        sys.props.get("nebflow.updates.manifestBaseUrl").map(_.trim.stripSuffix("/")).filter(_.nonEmpty).map { base =>
+          if beta then s"$base/manifest-beta.json" else s"$base/manifest.json"
+        }
+      )
       .getOrElse:
         val base = s"https://${Branding.domain}/updates/manifest"
         if beta then s"$base-beta.json" else s"$base.json"

@@ -329,6 +329,7 @@ const state = {
   // Server config (sent on WS connect)
   streamTimeoutMs: 600000,
   serverVersion: '',
+  serverChannel: '',
 
   serverThinking: null,
 

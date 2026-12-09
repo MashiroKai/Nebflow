@@ -34,7 +34,7 @@ import scala.concurrent.duration.*
 import scala.io.Source
 
 /** 系统域(system):ping/转写/热重启/更新/自启/后台任务/智能体提示词等。 */
-private[gateway] object WsSystemHandlers:
+private[nebflow] object WsSystemHandlers:
 
   private[gateway] val handlers: Map[String, WsDispatch.WsHandler] = Map(
     "restart" -> handleRestart,
@@ -412,6 +412,46 @@ private[gateway] object WsSystemHandlers:
     )
   end handleUpdateAgentTools
 
+  private[nebflow] def resolveUpdateBetaFlag(
+    text: String,
+    defaultChannel: String = nebflow.Version.channel
+  ): Boolean =
+    val rc = parsedJson(text).hcursor
+    rc.downField("channel").as[String].toOption.map(_.trim.toLowerCase) match
+      case Some("beta") => true
+      case Some("stable") => false
+      case _ =>
+        rc.downField("beta").as[Boolean].getOrElse(defaultChannel == "beta")
+
+  private[nebflow] def checkUpdateResponse(
+    currentVer: String,
+    beta: Boolean,
+    latestOpt: Option[String]
+  ): io.circe.Json =
+    val cleanCurrent = currentVer.stripPrefix("v")
+    val channelWire = if beta then "beta" else "stable"
+    latestOpt match
+      case Some(latestRaw) =>
+        val latestVer = latestRaw.stripPrefix("v")
+        val hasUpdate = nebflow.core.hotupdate.VersionCheck.hasUpdate(cleanCurrent, latestVer)
+        io.circe.Json.obj(
+          "type" -> "updateCheckResult".asJson,
+          "currentVersion" -> cleanCurrent.asJson,
+          "channel" -> channelWire.asJson,
+          "beta" -> beta.asJson,
+          "latestVersion" -> latestVer.asJson,
+          "hasUpdate" -> hasUpdate.asJson,
+          "releaseName" -> latestVer.asJson
+        )
+      case None =>
+        io.circe.Json.obj(
+          "type" -> "updateCheckResult".asJson,
+          "currentVersion" -> cleanCurrent.asJson,
+          "channel" -> channelWire.asJson,
+          "beta" -> beta.asJson,
+          "error" -> "Failed to check for updates".asJson
+        )
+
   private def handleCheckUpdate(
     ctx: WsDispatchCtx,
     text: String,
@@ -420,35 +460,14 @@ private[gateway] object WsSystemHandlers:
   ): IO[Unit] =
     import ctx.*
     val currentVer = nebflow.Version.string
+    val beta = resolveUpdateBetaFlag(text)
     // #29: 仓库 private 后 GH API 未认证不可用——版本检查读发布镜像。
     // 统一更新系统 M3 ②：读源换官网 manifest（stand-website M1 批发布的权威源），
     // manifest 不可达回落 OSS 裸 txt（只检不装，双读过渡期）；读序收在 VersionCheck
-    // 单一实现内，本分支与其余检查入口同源，禁第二套比对。帧形状逐字段不变
-    // （releaseName：manifest 时代 = manifest version；txt 时代 = 裸 tag 原文）。
-    val result = nebflow.core.hotupdate.VersionCheck
-      .fetchLatestVersion()
-      .flatMap {
-        case Some(latestVer) =>
-          val hasUpdate = nebflow.core.hotupdate.VersionCheck.hasUpdate(currentVer, latestVer)
-          wsSend(
-            io.circe.Json.obj(
-              "type" -> "updateCheckResult".asJson,
-              "currentVersion" -> currentVer.asJson,
-              "latestVersion" -> latestVer.asJson,
-              "hasUpdate" -> hasUpdate.asJson,
-              "releaseName" -> latestVer.asJson
-            )
-          )
-        case None =>
-          wsSend(
-            io.circe.Json.obj(
-              "type" -> "updateCheckResult".asJson,
-              "currentVersion" -> currentVer.asJson,
-              "error" -> "Failed to check for updates".asJson
-            )
-          )
-      }
-    result
+    // 单一实现内，本分支与其余检查入口同源，禁第二套比对。
+    nebflow.core.hotupdate.VersionCheck
+      .fetchLatestVersion(beta)
+      .flatMap(latestOpt => wsSend(checkUpdateResponse(currentVer, beta, latestOpt)))
   end handleCheckUpdate
 
   private def handleDoUpdate(
@@ -466,7 +485,7 @@ private[gateway] object WsSystemHandlers:
     // onInstallOutcome 发出，形状与字段语义不变）；相位进度走统一 updateProgress 帧。
     // 确认位：沿用既有 restart 命令的强制位语义——缺 confirm 直接拒绝 + 可行动错误。
     val rc = parsedJson(text).hcursor
-    val beta = rc.downField("beta").as[Boolean].getOrElse(false)
+    val beta = resolveUpdateBetaFlag(text)
     val confirmed = rc.downField("confirm").as[Boolean].getOrElse(false)
     val idemKey = rc.downField("idempotencyKey").as[String].toOption
     sharedResources.updateOrchestrator match

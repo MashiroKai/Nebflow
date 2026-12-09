@@ -375,72 +375,48 @@ test('T4b settings avatar logged-in → photo + click starts avatar-change flow 
 // 设置页零复述。该链本体（neblink.js `openEndSessionHandoff`）保留。
 // 现行受检点见 T3（账号栏零命中）。
 
-// ══ T5 · ⑤ 更新功能退役（auth-trim 批 2026-10-20 作者令）═══════════════════
-// 设置页「更新」整链退役（未来由官网统一检测更新取代）：入口 DOM 零残留、不发
-// checkUpdate/doUpdate 帧、无绿点、updateCheck.js 模块已删、update.* 键组双语已删；
-// 「重启服务」键与其状态行（restartStatus/restartResult 消费）保留。
-test('T5 update feature fully retired: no entry DOM, no update WS frames, no dot, module + keys gone; restart kept', async ({ page }) => {
+// ══ T5 · ⑤ 设置页关于区自动检查更新 + 通道切换（2026-12-09 需求恢复）════════════
+// 关于卡保留版本号（无 v 前缀）+ 连接状态 + 通道下拉 + 自动检查/点击更新按钮；
+// 不再使用旧 #settings-btn .settings-update-dot 绿点；「重启服务」键与状态行保留；
+// zh/en 新增更新键保持逐键对称。
+test('T5 settings about update controls active without legacy dot; restart kept', async ({ page }) => {
   const h = await bootPage(page, { locale: 'zh-CN' });
   await openSettings(page);
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(300);
   const dump = await page.evaluate(() => {
     const content = document.getElementById('settings-content');
-    const sels = ['#btn-check-update', '#update-status', '#update-progress', '#update-progress-impact',
-      '#update-progress-versions', '#update-action', '#btn-do-update', '#btn-dismiss-update'];
     return {
-      leaked: sels.filter(s => content.querySelector(s)),
+      channelSelect: !!content.querySelector('#update-channel-select'),
+      checkBtn: !!content.querySelector('#btn-check-update'),
+      doUpdateBtn: !!content.querySelector('#btn-do-update'),
+      statusEl: !!content.querySelector('#update-status'),
       dot: !!document.querySelector('#settings-btn .settings-update-dot'),
       restartBtn: !!content.querySelector('#btn-restart-gateway'),
       restartStatus: !!content.querySelector('#restart-status'),
       aboutText: content.querySelector('.about-info')?.textContent || '',
     };
   });
-  expect(dump.leaked, 'update selectors must be zero-hit: ' + JSON.stringify(dump.leaked)).toEqual([]);
-  expect(dump.dot, 'no update dot on the settings button').toBe(false);
+  expect(dump.channelSelect, 'channel select must be present').toBe(true);
+  expect(dump.checkBtn, 'check update button must be present').toBe(true);
+  expect(dump.doUpdateBtn, 'do update button must be present').toBe(true);
+  expect(dump.statusEl, 'update status element must be present').toBe(true);
+  expect(dump.dot, 'no legacy update dot on the settings button').toBe(false);
   expect(dump.restartBtn, 'restart service button must remain').toBe(true);
   expect(dump.restartStatus, 'restart status line must remain').toBe(true);
   expect(dump.aboutText, 'About section still renders version + connection').toContain('1.4.0');
 
-  // No update WS frame may be sent (silent auto check retired) — probe all frames.
-  const updateFrames = h.frames.filter(m => m.type === 'checkUpdate' || m.type === 'doUpdate');
-  expect(updateFrames, 'no checkUpdate/doUpdate frames may be sent').toEqual([]);
+  // Auto-check sent checkUpdate for stable channel (version 1.4.0).
+  const checkFrames = h.frames.filter(m => m.type === 'checkUpdate');
+  expect(checkFrames.length, 'opening settings must auto-send checkUpdate').toBeGreaterThanOrEqual(1);
+  expect(checkFrames[0].channel).toBe('stable');
 
-  // A legacy updateCheckResult push must stay fully inert (no dot, no crash).
-  h.send({ type: 'updateCheckResult', hasUpdate: true, latestVersion: '9.9.9' });
-  await page.waitForTimeout(300);
+  // updateCheckResult updates #update-status without adding legacy dot.
+  h.send({ type: 'updateCheckResult', channel: 'stable', currentVersion: '1.4.0', latestVersion: '1.5.0', hasUpdate: true });
+  await page.waitForTimeout(200);
   expect(await page.evaluate(() => !!document.querySelector('#settings-btn .settings-update-dot')),
-    'legacy updateCheckResult frame must be inert (no dot)').toBe(false);
-
-  // Chain retired at the source: module gone, keys gone, no sender in sidebar code.
-  const probe = await page.evaluate(async () => {
-    const mod = await fetch('/js/updateCheck.js');
-    const sidebarSrc = await (await fetch('/js/sidebar.js')).text();
-    const mainSrc = await (await fetch('/js/main.js')).text();
-    const activitySrc = await (await fetch('/js/activityBar.js')).text();
-    const zh = (await import('/js/locales/zh-CN.js')).default;
-    const en = (await import('/js/locales/en.js')).default;
-    const updKeys = (m) => Object.keys(m).filter(k => k.startsWith('update.') || k.startsWith('settings.check') || k.startsWith('settings.update') || k.startsWith('settings.upT'));
-    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
-    return {
-      modStatus: mod.status,
-      updZh: updKeys(zh), updEn: updKeys(en),
-      zhRestart: Object.keys(zh).filter(k => k.startsWith('restart.phase.') || k.startsWith('settings.restart')),
-      sendsSidebar: ['checkUpdate', 'doUpdate'].filter(s => strip(sidebarSrc).includes(`'${s}'`)),
-      importSidebar: strip(sidebarSrc).includes('updateCheck'),
-      importMain: strip(mainSrc).includes('updateCheck'),
-      importActivity: strip(activitySrc).includes('updateCheck'),
-      knownAccountsStatus: (await fetch('/js/knownAccounts.js')).status,
-    };
-  });
-  expect(probe.modStatus, 'updateCheck.js must be deleted').toBe(404);
-  expect(probe.updZh, 'zh update keys must be gone').toEqual([]);
-  expect(probe.updEn, 'en update keys must be gone').toEqual([]);
-  expect(probe.zhRestart.length, 'restart keys must be retained').toBeGreaterThanOrEqual(10);
-  expect(probe.sendsSidebar, 'sidebar must not send checkUpdate/doUpdate').toEqual([]);
-  expect(probe.importSidebar, 'sidebar must not reference updateCheck').toBe(false);
-  expect(probe.importMain, 'main must not reference updateCheck').toBe(false);
-  expect(probe.importActivity, 'activityBar must not reference updateCheck').toBe(false);
-  expect(probe.knownAccountsStatus, 'knownAccounts.js must be deleted (auth-trim)').toBe(404);
+    'updateCheckResult must not add legacy dot').toBe(false);
+  expect(await page.textContent('#update-status')).toContain('1.5.0');
+  expect(await page.isDisabled('#btn-do-update')).toBe(false);
 });
 
 // ══ P · i18n zh/en 对称基线（非零偏差基线化；件四·2026-11-02 重锚）═══════

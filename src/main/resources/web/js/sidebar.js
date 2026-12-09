@@ -11,6 +11,12 @@ import { setComposerText } from './input/autosize.js';
 import { unarchiveBotSession } from './components/convSwipeActions.js';
 import { EVENTS } from './events.js';
 import { sendTrackedGetHistory } from './chat/historyPagination.js';
+import {
+  cleanVersion,
+  autoCheckOnSettingsOpen,
+  renderAboutUpdateRows,
+  bindAboutUpdateEvents,
+} from './updateCheck.js';
 
 /** 消息展示两开关的**缺省 = 关**读取口（作者令 2026-11-26 18:40 网页控制台，逐字：
  *  「消息展示的事件注入消息和过程性文本要默认关闭」）。
@@ -174,6 +180,7 @@ export function openSettingsPanel(opts = {}) {
   sendWs({type: 'getConfig'});
   sendWs({type: 'getToolResultTtl'}); // #341: fresh TTL echo every open
   renderSettings();
+  autoCheckOnSettingsOpen();
   refreshMigrationStatus(() => { if (isSettingsPanelActive()) renderSettings(); });
   if (expandProviders || expandModels) {
     requestAnimationFrame(() => {
@@ -1057,7 +1064,7 @@ export function renderSettings() {
          + 词面），与 .set-row 的「左标题右读数」同格。 -->
     ${setCard({ body: `
       <div class="about-info">
-        <div class="about-version">${brand.productName} ${state.serverVersion || '...'}</div>
+        <div class="about-version">${brand.productName} ${escapeHtml(cleanVersion(state.serverVersion) || '...')}</div>
         <div class="about-conn">
           <span class="about-conn-label">${t('settings.connection')}</span>
           <span class="about-conn-value">${state.connected
@@ -1065,6 +1072,7 @@ export function renderSettings() {
             : statusIcon('wifi-off', 14, 'st-err') + '<span style="color:var(--status-word)">' + t('settings.disconnected') + '</span>'}</span>
         </div>
       </div>
+      ${renderAboutUpdateRows()}
     ` })}</section>`;
 
   for (const name of ['general', 'models', 'advanced', 'migration', 'about']) {
@@ -1248,6 +1256,14 @@ function bindSettingsDisclosure(content) {
 }
 
 function bindSettingsEvents(content, cfg) {
+  const refreshAboutUpdate = () => {
+    const block = content.querySelector('#about-update-block');
+    if (!block) return;
+    block.outerHTML = renderAboutUpdateRows();
+    bindAboutUpdateEvents(content, refreshAboutUpdate);
+  };
+  bindAboutUpdateEvents(content, refreshAboutUpdate);
+
   const keepWarmStatus = document.getElementById('keep-warm-status');
   const keepWarmPricing = document.getElementById('keep-warm-pricing');
   const refreshKeepWarmStatus = async () => {
