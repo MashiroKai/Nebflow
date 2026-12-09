@@ -4,6 +4,7 @@
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
 import { nfIconEl } from './iconButtons.js';
+import { quoteEntryIconNode } from './quoteLogo.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
 import { authHeaders } from './flowHelpers.js';
@@ -3389,7 +3390,13 @@ function buildMediaStackGroup(entrys) {
             .then(need => { if (need) modalToast(t('messages.attachPreviewFailed')); })
             .catch(() => modalToast(t('messages.attachPreviewFailed')));
           import('./lightbox.js')
-            .then((lb) => { if (!lb.openImageGallery(group, gi)) single(); })
+            .then((lb) => {
+              const rowWrap = area.closest('[data-message-id]');
+              const onQuote = rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
+                ? (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it)
+                : null;
+              if (!lb.openImageGallery(group, gi, onQuote ? { onQuote } : undefined)) single();
+            })
             .catch(single);
           return;
         }
@@ -3560,9 +3567,14 @@ export function previewAttachmentOf(att, card, kind, src) {
         try { item.blob = (await api.downloadAttachment(att.id)).blob; }
         catch (err) { if (!thumbUrl) throw err; item = { kind: mediaType, name, src: thumbUrl }; }
       }
-      if (!lb.openImageGallery([item], 0)) {
+      const rowWrap = card && card.closest ? card.closest('[data-message-id]') : null;
+      const onQuote = rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
+        ? (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it)
+        : null;
+      const quoteOpt = onQuote ? { onQuote } : undefined;
+      if (!lb.openImageGallery([item], 0, quoteOpt)) {
         if (!thumbUrl) throw new Error('No media source');
-        lb.openImageGallery([{ kind: mediaType, name, src: thumbUrl }], 0);
+        lb.openImageGallery([{ kind: mediaType, name, src: thumbUrl }], 0, quoteOpt);
       }
     })().catch(() => window.__showToast?.(t('messages.attachPreviewFailed'), 'error'));
     return false;
@@ -4804,6 +4816,7 @@ export function bubbleEl(m, conv) {
   // msgmenu 一期：被引消息 id 挂**气泡节点** dataset（🔴「跳转」的**唯一**预留挂点；
   // 跳转逻辑本批不写）。同一函数也在 `keyedDiff` 复用分支调用（收敛点单一）。
   syncQuoteDataset(wrap, m, conv);
+  /** @type {any} */ (wrap).__nfFmQuote = (item) => startQuote(wrap, conv, item);
 
   // #290 addendum §3.3: bubble right-click = primary desktop entry for
   // 转发给 agent (same action as the hover/header buttons - one handler).
@@ -4886,8 +4899,18 @@ export function bubbleEl(m, conv) {
   fwd.title = t('messages.forwardToAgent');
   fwd.setAttribute('aria-label', t('messages.forwardToAgent'));
   fwd.addEventListener('click', () => forwardBubble(wrap, conv));
+  const quoteBtn = el('button', 'fm-msg-act fm-msg-quote');
+  const quoteIcon = quoteEntryIconNode();
+  if (quoteIcon) quoteBtn.replaceChildren(quoteIcon);
+  quoteBtn.title = t('messages.quote');
+  quoteBtn.setAttribute('aria-label', t('messages.quote'));
+  quoteBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    startQuote(wrap, conv);
+  });
   actions.appendChild(copyBtn);
   actions.appendChild(fwd);
+  actions.appendChild(quoteBtn);
   // 分隔符 = 主会话**真节点**（`.duration-badge-divider` / 设备面 `.dropbox-msg-divider`
   // 同族；本面口径类 = `.fm-msg-divider`，sapphire.css 既有定义 1px×10px currentColor
   // @.2 + flex-shrink:0）—— fm-footer-align 批 2026-11-02：旧形态用
@@ -6037,11 +6060,21 @@ async function jumpToQuote(box) {
 // ── 引用态（输入框面：被引消息摘要 + 可取消）────────────────────────────
 /** 进入引用态。只读气泡既有 `dataset`（`data-message-id`/`data-body`/`data-created-at`，
  *  见 `bubbleEl`）⇒ **零新增数据面**。 */
-function startQuote(wrap, conv) {
+function startQuote(wrap, conv, item = null) {
   if (!wrap || !conv) return;
   const rawBody = wrap.dataset.body || '';
   // 引用一条「本身就是引用的」消息 ⇒ 只取它的正文（信封不再嵌套：一层引用一个信封）。
   const inner = parseQuoteBody(rawBody);
+  let bodyText = inner ? inner.reply : rawBody;
+  if (!String(bodyText).trim()) {
+    const itemName = item && item.name ? String(item.name).trim() : '';
+    const domAttName = wrap.querySelector('.fm-att-name, .pop-file-name')?.textContent?.trim() || '';
+    const imgAlt = wrap.querySelector('img[alt]')?.getAttribute('alt')?.trim() || '';
+    const label = itemName || domAttName || imgAlt;
+    const isMedia = (item && (item.kind === 'image' || item.kind === 'video'))
+      || !!wrap.querySelector('.fm-att-stack, .pop-media-flat, img.pop-img, img.nf-zoom-img');
+    bodyText = label ? (isMedia ? `${t('chat.quoteTypeImage')} ${label}` : label) : (isMedia ? t('chat.quoteTypeImage') : '');
+  }
   // D-1（群面署名，作者已裁随批）：发送者 id 的**唯一**查询点 —— 群窗入站气泡挂
   // `.fm-msg-sender[data-sender-id]`（既有渲染点，仅群 + 仅入站）；群内**自发言**
   // 无该子节点 ⇒ 走既有 viewer 身份单点 `groupSelfUserId()`（零新增数据面）。
@@ -6060,7 +6093,7 @@ function startQuote(wrap, conv) {
       direction: wrap.classList.contains('out') ? 'out' : 'in',
       date: refDate(wrap.dataset.createdAt),
     },
-    content: { fullText: inner ? inner.reply : rawBody },
+    content: { fullText: bodyText },
   });
   if (!ref) return;
   pendingQuoteRef = ref;

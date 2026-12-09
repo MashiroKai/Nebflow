@@ -1256,6 +1256,14 @@ body.mobile-layer .mobile-page[data-page='conversation'] .fm-input-bar {
   margin: 0;
   z-index: 2;
 }
+body.mobile-layer .mobile-page[data-page='conversation'] .fm-quote-strip:not([hidden]) {
+  position: absolute;
+  left: var(--dock-inset-x);
+  right: var(--dock-inset-x);
+  bottom: calc(var(--mobile-dock-clearance) + var(--mobile-composer-measured, 62px) + var(--ds-space-2, 8px));
+  padding: 0;
+  z-index: 2;
+}
 /* 玻璃 backdrop 捕获修复（浮层三件批实测）：`overflow: hidden` 的祖先会把
    `backdrop-filter` 的取材截断到该祖先自己的底面上（实测：输入条玻璃带在
    背后气泡可见/不可见两态下像素逐值相同、sd=0.00 ⇒ 玻璃其实取到的是**平坦的
@@ -3827,6 +3835,7 @@ body.mobile-layer .ask-dock.closed .ask-input {
 /* ── 大图查看器顶部悬浮圆钮（item 16：手机层归 48px g2-fab 基准；桌面保持 30px）── */
 body.mobile-layer .nf-lightbox-close,
 body.mobile-layer .nf-lightbox-fav,
+body.mobile-layer .nf-lightbox-quote,
 body.mobile-layer .nf-lightbox-opentab {
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
   width: var(--mtap-lg, 48px);
@@ -3835,12 +3844,19 @@ body.mobile-layer .nf-lightbox-opentab {
 }
 body.mobile-layer .nf-lightbox-close { left: var(--mchrome-top, 16px); }
 body.mobile-layer .nf-lightbox-fav,
+body.mobile-layer .nf-lightbox-quote,
 body.mobile-layer .nf-lightbox-opentab { right: var(--mchrome-top, 16px); }
-body.mobile-layer .nf-lightbox[data-nf-lb-gallery="on"] .nf-lightbox-fav {
+body.mobile-layer .nf-lightbox[data-nf-lb-gallery="on"] .nf-lightbox-fav,
+body.mobile-layer .nf-lightbox[data-nf-lb-fav="on"] .nf-lightbox-quote,
+body.mobile-layer .nf-lightbox[data-nf-lb-gallery="on"] .nf-lightbox-quote {
   right: calc(var(--mchrome-top, 16px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px));
+}
+body.mobile-layer .nf-lightbox[data-nf-lb-gallery="on"][data-nf-lb-fav="on"] .nf-lightbox-quote {
+  right: calc(var(--mchrome-top, 16px) + (var(--mtap-lg, 48px) + var(--ds-space-2, 8px)) * 2);
 }
 body.mobile-layer .nf-lightbox-close svg,
 body.mobile-layer .nf-lightbox-fav svg,
+body.mobile-layer .nf-lightbox-quote svg,
 body.mobile-layer .nf-lightbox-opentab svg {
   width: var(--micon-sm, 20px);
   height: var(--micon-sm, 20px);
