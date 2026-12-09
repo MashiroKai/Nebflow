@@ -3,6 +3,7 @@
 // for optimistic display during streaming, and a fallback when backend is unreachable.
 
 import state, { getLsKey, getLsSessionsKey } from './state.js';
+import { appendDeviceRouteQuery } from './deviceScope.js';
 import { renderTakeoverCards } from './viewers/browserTakeover.js';
 // ⑨ 淘汰顺序挂靠点（作者 2026-09-12 口径）：好友消息缓存是纯缓存且已硬封顶
 // （512 KB / 30 会话，见 fmMessageCache.js）——配额压力下**先丢它**，
@@ -526,7 +527,7 @@ export function attachmentImageUrl(path) {
   const rel = norm.slice(idx + '/uploads/'.length); // <sid>/<file>
   if (!rel || rel.includes('..')) return null;
   const encoded = rel.split('/').map(encodeURIComponent).join('/');
-  return `/uploads/${encoded}`;
+  return appendDeviceRouteQuery(`/uploads/${encoded}`);
 }
 
 /** Append ONE in-bubble attachment: the reference cards only (type ref /

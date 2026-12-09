@@ -17,6 +17,7 @@
 // same-origin cookie, with a Bearer retry as the fallback.
 
 import { key } from './branding.js';
+import { appendDeviceRouteQuery } from './deviceScope.js';
 
 /** @typedef {{ t: string, exp: number, size?: number, cid?: string }} CachedTicket */
 
@@ -395,7 +396,7 @@ export async function ticketUrl(path) {
   const map = await mintTickets([path]);
   const t = map.get(path);
   const base = '/api/nf-file?path=' + encodeURIComponent(path);
-  return t ? base + '&ticket=' + encodeURIComponent(t) : base;
+  return appendDeviceRouteQuery(t ? base + '&ticket=' + encodeURIComponent(t) : base);
 }
 
 /** Pointer resources use the authenticated remote byte route, never local nf-file tickets. */
@@ -459,7 +460,7 @@ export function cachedTicket(path) {
 /** Build a URL from an already-known ticket (no await). */
 export function urlWithTicket(path, ticket) {
   const base = '/api/nf-file?path=' + encodeURIComponent(path);
-  return ticket ? base + '&ticket=' + encodeURIComponent(ticket) : base;
+  return appendDeviceRouteQuery(ticket ? base + '&ticket=' + encodeURIComponent(ticket) : base);
 }
 
 // ── 内容寻址 URL（按对象复用批 2026-11-18 · 第 1 件）────────────────────────

@@ -22,7 +22,7 @@
 //
 // 本模块不认识任何消费面（不查画布 DOM、不开面级事件）；作用域一律由调用方传入。
 
-import { mintTickets, ticketRejects, reMint, stripCredentialParams, decodePathParam } from './nfTicket.js';
+import { mintTickets, ticketRejects, reMint, stripCredentialParams, decodePathParam, urlWithTicket } from './nfTicket.js';
 // 账本单点（二次加载清剿批 2026-10-24 语义原样）：nfViewerUrl 命中零抓取 / 未命中
 // 取数即入账；blob 解码失败自愈逐出（nfCacheDrop，见下方 mdImgFail ①）。
 import { nfViewerUrl, nfCacheDrop } from './nfFileCache.js';
@@ -487,7 +487,7 @@ export async function resolveRelativeImages(scope, opts = {}) {
     /** @param {string} p */
     const urlOf = (p) => {
       const tk = tickets.get(p);
-      return `/api/nf-file?path=${encodeURIComponent(p)}${tk ? `&ticket=${encodeURIComponent(tk)}` : ''}`;
+      return urlWithTicket(p, tk || '');
     };
     const urls = usable.map(urlOf);
     t.img.dataset.nfMdPath = usable[0];

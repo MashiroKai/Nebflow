@@ -18,6 +18,7 @@ import { t } from '../i18n.js';
 import { viewerControlIcon } from './shared.js';
 import { enableViewerZoom } from './zoom.js';
 import { setHtmlTree } from '../dom.js';
+import { getActiveDeviceId } from '../deviceScope.js';
 
 // Replace only rendered text nodes; malformed markers and code examples remain literal.
 export function renderTakeoverCards(root) {
@@ -481,7 +482,9 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   };
   const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
   // 围观走只读订阅面（支1）：无 input/elements 分支；接管面现状不动。
-  const wsPath = `${scheme}//${location.host}/ws/browser${watch ? '-watch' : '-takeover'}`;
+  const wsDev = getActiveDeviceId();
+  const wsPath = `${scheme}//${location.host}/ws/browser${watch ? '-watch' : '-takeover'}` +
+    (wsDev ? `?device=${encodeURIComponent(wsDev)}` : '');
   let socket = null;
   let closed = false;
   let viewport = null;

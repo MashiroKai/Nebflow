@@ -6,6 +6,7 @@ import { renderProviderFailureStatus, isSessionFrozenExpired } from './providerF
 import { renderLlmFailureCard, findLlmFailureCard, llmFailureKey, createLlmDismissStore } from './llmFailureCard.js';
 import { saveSlotPreferredModel, getAllModelRefs } from './modelPanel.js';
 import { key, setDeviceScopeId } from './branding.js'; // MUST be first: storage-key migration runs at module init, before state.js/i18n.js read localStorage.
+import { setActiveDeviceId } from './deviceScope.js';
 import state from './state.js';
 import { installPanelBackSwipeWire as initBackSwipe, hasBackHandler, topBackHandler } from './gesture/backSwipe.js';
 import { initBranding, brand } from './brand.js';
@@ -3651,7 +3652,7 @@ onMessage('agentSessionList', (msg, view) => {
 
 // --- Server config ---
 onMessage('serverConfig', (msg, view) => {
-  if (msg && typeof msg.deviceId === 'string' && msg.deviceId) setDeviceScopeId(msg.deviceId);
+  if (msg && typeof msg.deviceId === 'string' && msg.deviceId) setActiveDeviceId(msg.deviceId);
   if (msg.streamTimeoutMs) state.streamTimeoutMs = msg.streamTimeoutMs;
   if (msg.version) state.serverVersion = msg.version;
   if (msg.thinking !== undefined) {

@@ -8,6 +8,7 @@ import { EVENTS, emit } from './events.js';
 import { clearBotUnread, getBotSessionUnreadCount } from './botUnread.js';
 import { captureMainUnreadOnOpen } from './utils.js';
 import { key } from './branding.js';
+import { appendDeviceRouteQuery, deviceScopedKey } from './deviceScope.js';
 import { getCacheAccount } from './fmMessageCache.js';
 import { readRoster, writeRoster, isLocalStoreEnabled } from './localStore.js';
 // 发布隐藏开关（bot-release-hide 批）：封存判据唯一真源，本文件只读不另立（见
@@ -256,6 +257,7 @@ export function renderBotAvatarNode(botOrAvatar, size = 36) {
     if (ver && src.startsWith('/api/bots/') && !src.includes('v=')) {
       src += (src.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(ver);
     }
+    if (src.startsWith('/api/')) src = appendDeviceRouteQuery(src);
     const img = document.createElement('img');
     img.className = 'bot-avatar-img';
     img.src = src;
@@ -2144,7 +2146,7 @@ export function openBotProfileModal(bot) {
   backHandle = registerOverlayBack('bot-profile', close, hostEl);
 }
 
-const LS_BOT_LIST_KEY = key('bot_list_cache');
+const botListCacheKey = () => deviceScopedKey('bot_list_cache');
 const BOT_CACHE_TTL_MS = 60 * 1000;
 
 let cachedBots = [];
@@ -2180,7 +2182,7 @@ function writeBotSnapshot(bots) {
     writeRoster('bots', compact);
   }
   try {
-    localStorage.setItem(LS_BOT_LIST_KEY, JSON.stringify({ acct, bots: compact }));
+    localStorage.setItem(botListCacheKey(), JSON.stringify({ acct, bots: compact }));
   } catch { /* private mode / quota */ }
 }
 
@@ -2192,7 +2194,7 @@ function readBotSnapshot() {
     if (cached && Array.isArray(cached.payload)) return cached.payload;
   }
   try {
-    const raw = JSON.parse(localStorage.getItem(LS_BOT_LIST_KEY) || 'null');
+    const raw = JSON.parse(localStorage.getItem(botListCacheKey()) || 'null');
     if (raw && raw.acct === acct && Array.isArray(raw.bots)) return raw.bots;
   } catch { /* non-critical */ }
   return [];

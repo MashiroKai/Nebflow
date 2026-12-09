@@ -1,6 +1,8 @@
 // input/uploader.js — Binary HTTP chunked/streaming uploader with controlled concurrency & retry.
 // Pure leaf module (no imports from chat.js / input.js / ws.js / attachments.js).
 
+import { getActiveDeviceId, appendDeviceRouteQuery } from '../deviceScope.js';
+
 export const UPLOAD_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MiB (relay-friendly, zero base64 overhead)
 export const UPLOAD_MAX_CONCURRENT = 4;
 export const UPLOAD_MAX_RETRIES = 3;
@@ -87,10 +89,13 @@ function xhrUploadBinary(url, method, bodyBlob, { timeoutMs = REQUEST_TIMEOUT_MS
       return;
     }
     const xhr = new XMLHttpRequest();
-    xhr.open(method, url, true);
+    const routedUrl = appendDeviceRouteQuery(url);
+    xhr.open(method, routedUrl, true);
     xhr.withCredentials = true;
     xhr.timeout = timeoutMs;
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    const devId = getActiveDeviceId();
+    if (devId) xhr.setRequestHeader('X-Neblink-Device-Id', devId);
 
     const cleanup = () => {
       if (signal) signal.removeEventListener('abort', onAbort);

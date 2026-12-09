@@ -9,7 +9,7 @@ import { armSessionKeepalive, takeReseatSlot } from './sessionGate.js';
 // renderGate 是零依赖叶子模块 —— 静态环零增量（check-circular）。
 import { renderGateBegin, renderGateEnd, renderGateBusy } from './chat/renderGate.js';
 import { key, setDeviceScopeId } from './branding.js';
-import { setActiveDeviceId } from './deviceScope.js';
+import { getActiveDeviceId, setActiveDeviceId } from './deviceScope.js';
 import { t } from './i18n.js';
 // 设备识别快速通道（console-fastpath 批 2026-10-23·作者令腿①）：nearpath.js
 // 只依赖 deviceIdentity/branding（无 ws.js 回边——零环）；ws.js 负责「何时
@@ -1116,7 +1116,7 @@ async function attemptLoopbackNearPath() {
       if (!r.ok) return { ok: false, reason: `portal_status_http_${r.status}` };
       const id = (await r.json().catch(() => null))?.boundHost?.deviceId;
       if (typeof id !== 'string' || id === '') return { ok: false, reason: 'no_bound_host' };
-      setDeviceScopeId(id);
+      setActiveDeviceId(id);
       return { ok: true, deviceId: id };
     }).catch(() => ({ ok: false, reason: 'portal_status_unreachable' }));
 
@@ -1236,7 +1236,7 @@ async function attemptLanNearPathJump() {
     if (!status.ok) return false;
     const deviceId = (await status.json())?.boundHost?.deviceId;
     if (typeof deviceId !== 'string' || deviceId === '') return false;
-    setDeviceScopeId(deviceId);
+    setActiveDeviceId(deviceId);
     const mint = await fetch('/api/portal/console-ticket', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1488,8 +1488,13 @@ export function connect() {
       connOpenedAt = 0;
     }
   } catch (_) { /* 异形 location：零副作用 */ }
+  const wsParams = [];
+  if (clientIdParam) wsParams.push(`clientId=${encodeURIComponent(clientIdParam)}`);
+  let wsDeviceParam = '';
+  try { wsDeviceParam = getActiveDeviceId() || ''; } catch (_) { wsDeviceParam = ''; }
+  if (wsDeviceParam) wsParams.push(`device=${encodeURIComponent(wsDeviceParam)}`);
   const wsUrl = `${proto}//${location.host}/ws` +
-    (clientIdParam ? `?clientId=${encodeURIComponent(clientIdParam)}` : '');
+    (wsParams.length ? `?${wsParams.join('&')}` : '');
   try {
     state.ws = new WebSocket(wsUrl);
   } catch (e) {

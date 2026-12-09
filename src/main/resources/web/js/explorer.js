@@ -11,6 +11,7 @@ import { EVENTS } from './events.js';
 import state from './state.js';
 import { computeDeviceTierNow } from './deviceTier.js';
 import { key } from './branding.js';
+import { deviceScopedKey, deviceScopedRawKey, onDeviceSwitch } from './deviceScope.js';
 import { sendWs, onMessage, onReconnect } from './ws.js';
 import { createIconsIn, escapeHtml } from './utils.js';
 import { t } from './i18n.js';
@@ -44,7 +45,7 @@ injectSelectionHostFns({ getTargetDir, deleteSelected });
 /** Explorer root path (absolute). null = default ~/.nebflow/projects/.
  *  Persisted to localStorage so it survives restarts. */
 let explorerRoot = null;
-const EXPLORER_ROOT_KEY = key('explorer_root');
+const explorerRootKey = () => deviceScopedKey('explorer_root');
 /**
  * Explorer root ORIGIN device (ui-device-faces 批 2026-10-10 · 设计稿 §2.1)：远端项目
  * 「在文件浏览器中打开」以 {path, device} 建根——整棵树同源一设备，所有 listDir /
@@ -53,7 +54,7 @@ const EXPLORER_ROOT_KEY = key('explorer_root');
  * 缺 device = 本机，存量零迁移。
  */
 let explorerRootDevice = null;
-const EXPLORER_ROOT_DEVICE_KEY = key('explorer_root_device');
+const explorerRootDeviceKey = () => deviceScopedKey('explorer_root_device');
 
 /**
  * 远端目录列表摘要缓存（file-list-incremental 批 2026-12-01 · 增量化）：key =
@@ -77,10 +78,10 @@ let rootResolvedPath = null;
 
 function loadPersistedRoot() {
   try {
-    const saved = localStorage.getItem(EXPLORER_ROOT_KEY);
+    const saved = localStorage.getItem(explorerRootKey());
     if (!saved) return null;
     // 伴生 device 键只在 root 在场时有效（悬挂 device = 视为本机根）。
-    explorerRootDevice = localStorage.getItem(EXPLORER_ROOT_DEVICE_KEY) || null;
+    explorerRootDevice = localStorage.getItem(explorerRootDeviceKey()) || null;
     if (!explorerRootDevice) localRootMemory = saved;
     return saved;
   } catch (_) { return null; }
@@ -91,13 +92,22 @@ function persistRoot(path, device = null) {
   explorerRootDevice = path ? (device || null) : null;
   if (!explorerRootDevice && path) localRootMemory = path; // 本机根入记忆（切远端后可还原）
   try {
-    if (path) localStorage.setItem(EXPLORER_ROOT_KEY, path);
-    else localStorage.removeItem(EXPLORER_ROOT_KEY);
-    if (explorerRootDevice) localStorage.setItem(EXPLORER_ROOT_DEVICE_KEY, explorerRootDevice);
-    else localStorage.removeItem(EXPLORER_ROOT_DEVICE_KEY);
+    if (path) localStorage.setItem(explorerRootKey(), path);
+    else localStorage.removeItem(explorerRootKey());
+    if (explorerRootDevice) localStorage.setItem(explorerRootDeviceKey(), explorerRootDevice);
+    else localStorage.removeItem(explorerRootDeviceKey());
   } catch (_) {}
   updateExplorerTitle();
 }
+
+onDeviceSwitch(() => {
+  explorerRootDevice = null;
+  localRootMemory = null;
+  rootResolvedPath = null;
+  remoteListDigests.clear();
+  explorerRoot = loadPersistedRoot();
+  try { updateExplorerTitle(); } catch (_) {}
+});
 
 /** hard-drive icon（lucide 同源描边；芯片/徽标两处共用一串 SVG）。 */
 const DEVICE_HD_SVG =
@@ -1001,11 +1011,11 @@ export function clearTreeSelection() {
 // 搜索是「已渲染行」的浅过滤：只有展开过的目录里的行在 DOM 里，未展开的深处
 // 命中不了（要深层全量命中得先全量 listDir，那是另一个量级的改动，本批不做）。
 // 目录名自身命中时整枝保留，避免"明明搜到了目录名却看不见"。
-const EXPLORER_SORT_KEY = 'nf.explorerSort';
+const explorerSortKey = () => deviceScopedRawKey('nf.explorerSort');
 /** @type {'default'|'name-asc'|'name-desc'|'mtime-desc'|'size-desc'} */
 let explorerSortMode = (() => {
   try {
-    const v = localStorage.getItem(EXPLORER_SORT_KEY);
+    const v = localStorage.getItem(explorerSortKey());
     return v === 'name-asc' || v === 'name-desc' || v === 'mtime-desc' || v === 'size-desc' ? v : 'default';
   } catch { return 'default'; }
 })();
@@ -1105,7 +1115,7 @@ function ensureExplorerSearch() {
     e.stopPropagation();
     const i = SORT_CYCLE.indexOf(/** @type {any} */ (explorerSortMode));
     explorerSortMode = SORT_CYCLE[(i + 1) % SORT_CYCLE.length];
-    try { localStorage.setItem(EXPLORER_SORT_KEY, explorerSortMode); } catch { /* ignore */ }
+    try { localStorage.setItem(explorerSortKey(), explorerSortMode); } catch { /* ignore */ }
     sortBtn.textContent = sortModeLabel(explorerSortMode);
     sortBtn.title = sortModeLabel(explorerSortMode);
     sortBtn.setAttribute('aria-label', sortModeLabel(explorerSortMode));

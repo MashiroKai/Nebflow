@@ -4,7 +4,7 @@
  */
 import state from './state.js';
 import { key, setDeviceScopeId } from './branding.js';
-import { setActiveDeviceId } from './deviceScope.js';
+import { setActiveDeviceId, appendDeviceQuery } from './deviceScope.js';
 // ⑨ 消息缓存生命周期挂靠点（作者 2026-09-12 口径：v1 介质 = localStorage 持久
 // 落盘；登出清缓存）。方向是单向的：fmMessageCache 只依赖 branding.js，
 // 本模块依赖它 —— 无环（scripts/check-circular.mjs 守）。
@@ -92,7 +92,7 @@ export function avatarViewState() {
   let loggedIn = !!neblinkState.loggedIn;
   if (validAvatarUrl) {
     const cached = lookupAvatar(validAvatarUrl);
-    displayUrl = cached || '/api/neblink/avatar';
+    displayUrl = cached || appendDeviceQuery('/api/neblink/avatar');
     rememberAvatarProfile(loggedIn, validAvatarUrl); // value-change short-circuited inside
   } else if (!neblinkState.device) {
     // No live status this session (offline boot / gateway restarting) — fall

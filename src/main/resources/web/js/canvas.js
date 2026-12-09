@@ -6586,6 +6586,11 @@ function acceptCardPeerMessage(e) {
 // PM 桥安装旗标（checkJs 批从函数属性 ensureCardChannel._pmInstalled 收编为
 // 模块级 let —— 行为逐字等价，tsc 可推类型；词条引用批 batch 2 顺带清偿）。
 let cardPmInstalled = false;
+let cardBcScopeInstalled = false;
+function cardBcChannelName() {
+  const dev = getDeviceScopeId();
+  return dev ? `nebflow-canvas-cards::${dev}` : 'nebflow-canvas-cards';
+}
 function ensureCardChannel() {
   // PM 桥收信腿先行安装（不依赖 BroadcastChannel 在场 —— 直连卡窗的通道生命线
   // 是 postMessage；BC 缺席的老浏览器至少保住跨源直连形态的通道）。
@@ -6593,8 +6598,19 @@ function ensureCardChannel() {
     cardPmInstalled = true;
     window.addEventListener('message', acceptCardPeerMessage);
   }
+  if (!cardBcScopeInstalled) {
+    cardBcScopeInstalled = true;
+    onDeviceScopeChange(() => {
+      if (!cardBC || typeof BroadcastChannel === 'undefined') return;
+      const targetName = cardBcChannelName();
+      if (cardBC.name === targetName) return;
+      try { cardBC.close(); } catch {}
+      cardBC = new BroadcastChannel(targetName);
+      cardBC.onmessage = (e) => cardChannelDispatch(e.data);
+    });
+  }
   if (cardBC || typeof BroadcastChannel === 'undefined') return;
-  cardBC = new BroadcastChannel('nebflow-canvas-cards');
+  cardBC = new BroadcastChannel(cardBcChannelName());
   cardBC.onmessage = (e) => cardChannelDispatch(e.data);
   if (!cardWindowMode) {
     // 主窗心跳：卡窗 8s 静默自守卫的喂食腿（首弹卡时起搏，见 popoutCardWindow）。

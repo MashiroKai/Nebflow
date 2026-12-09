@@ -31,6 +31,7 @@
 // 上限 = LRU 兜底，防长会话累积（头像 URL 数 ≪ 上限，正常永不触发）。
 
 import { readAvatar, buildAvatarLater, avatarKey } from './localStore.js';
+import { appendDeviceQuery, appendDeviceRouteQuery } from './deviceScope.js';
 
 /** 每个 URL 最多留几个节点（同一头像可能同时出现在列表行 + 窗头 + 抽屉）。 */
 const MAX_PER_URL = 3;
@@ -121,12 +122,12 @@ export function avatarSrc(person) {
   if (!url) return '';
   const isLocalSrc = url.startsWith('/') || url.startsWith('data:') || url.startsWith('blob:');
   const userId = (person && person.userId) ? String(person.userId) : '';
-  if (!userId) return isLocalSrc ? url : ''; // 无稳定身份键且为外部 URL ⇒ 禁直连撞 CSP
+  if (!userId) return isLocalSrc ? appendDeviceRouteQuery(url) : ''; // 无稳定身份键且为外部 URL ⇒ 禁直连撞 CSP
   const key = avatarKey(userId);
   const cached = readAvatar(key);
   if (cached) return cached;
   buildAvatarLater(key, { userId, url });
-  return isLocalSrc ? url : `/api/avatars/${encodeURIComponent(userId)}`;
+  return isLocalSrc ? appendDeviceRouteQuery(url) : appendDeviceQuery(`/api/avatars/${encodeURIComponent(userId)}`);
 }
 
 /**

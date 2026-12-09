@@ -7,7 +7,8 @@ import state from './state.js';
 // navigator.clipboard；局域网 http 非安全上下文回退 textarea+execCommand）。
 import { copyToClipboard } from './clipboard.js';
 
-import { t, getLocale } from './i18n.js';// 本机设备显示名读数（设备角标本名批 2026-10-27）：deviceRoster 单一读取点
+import { t, getLocale } from './i18n.js';
+import { appendDeviceRouteQuery } from './deviceScope.js';// 本机设备显示名读数（设备角标本名批 2026-10-27）：deviceRoster 单一读取点
 // （花名册 self + configData.selfDevice 两源缓存），utils 只消费其同步读数面。
 import { currentSelfDeviceName } from './deviceRoster.js';
 // voice 块补封批 2026-10-31（作者令「封存所有会话的 voice 块——应随全双工 TTS
@@ -350,10 +351,10 @@ function resolveBotAvatarSrc(bot) {
   const raw = bot && typeof bot.avatarUrl === 'string' ? bot.avatarUrl.trim() : '';
   if (!raw) return '';
   const ver = bot && bot.updatedAt ? String(bot.updatedAt) : '';
-  if (ver && raw.startsWith('/api/bots/') && !raw.includes('v=')) {
-    return raw + (raw.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(ver);
-  }
-  return raw;
+  const withVer = (ver && raw.startsWith('/api/bots/') && !raw.includes('v='))
+    ? (raw + (raw.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(ver))
+    : raw;
+  return withVer.startsWith('/api/') ? appendDeviceRouteQuery(withVer) : withVer;
 }
 
 function buildBotAvatarHtml(bot) {

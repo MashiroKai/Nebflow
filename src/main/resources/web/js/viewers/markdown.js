@@ -17,7 +17,7 @@ import { showDocumentTermCard } from '../documentTermCard.js';
 //  仅电子书格式生效（epub/mobi/azw3 等）」——md 退出统一阅读 chrome，正文
 //  滚回 .canvas-md-scroll 原生滚动面；阅读位记账（pane._mdScrollPos +
 //  canvas-tab-activated 恢复）是 pane 级机制、不依赖 chrome，逐字保留。）
-import { mintTickets, ticketRejects } from '../nfTicket.js';
+import { mintTickets, ticketRejects, urlWithTicket } from '../nfTicket.js';
 // 二次加载清剿批（2026-10-24 · #816 同法）：文档图片字节改经 **nfFileCache 账本
 // 单点**——`nfViewerUrl` 命中零抓取 / 未命中取数即入账；blob 解码失败自愈逐出
 // （`nfCacheDrop`，级联里的腿，见 mdImagePass.js）。
@@ -1261,7 +1261,7 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
       const usable = live.concat(unknown);
       const urlOf = (p) => {
         const tk = tickets.get(p);
-        return `/api/nf-file?path=${encodeURIComponent(p)}${tk ? `&ticket=${encodeURIComponent(tk)}` : ''}`;
+        return urlWithTicket(p, tk || '');
       };
       if (!usable.length) {
         // 全部候选被端点拒绝 ⇒ **零请求**，当场给明确失败占位（原因来自服务端判决）。

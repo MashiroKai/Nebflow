@@ -3,7 +3,7 @@
 
 import { key } from '../branding.js';
 import { t } from '../i18n.js';
-import { mintTickets, nfFilePathsIn, injectTickets, decodePathParam } from '../nfTicket.js';
+import { mintTickets, nfFilePathsIn, injectTickets, decodePathParam, urlWithTicket } from '../nfTicket.js';
 
 /** @type {(() => HTMLElement|null)|null} */
 let canvasPanelGetter = null;
@@ -241,7 +241,7 @@ export async function resolveLocalFiles(html, dir) {
   const tickets = await mintTickets([...candidates]);
   const toUrl = (p) => {
     const t = tickets.get(p);
-    return `/api/nf-file?path=${encodeURIComponent(p)}${t ? '&ticket=' + encodeURIComponent(t) : ''}`;
+    return urlWithTicket(p, t || '');
   };
   html = mapTags(html, (tag, attrs) => {
     const isAnchor = tag === 'a';
