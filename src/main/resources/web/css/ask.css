@@ -567,6 +567,7 @@ body.mobile-layer .note-dock .ds-resize-handle {
      （`.ask-dock .ask-state-line`）供给 —— 单一配方，本块零材质声明。 */
   align-self: flex-end;
   max-width: 100%;
+  min-width: 0;
   box-sizing: border-box;
   padding: var(--ds-space-hair) var(--ds-space-2);
   border-radius: var(--ds-radius-pill);
@@ -581,9 +582,23 @@ body.mobile-layer .note-dock .ds-resize-handle {
   opacity: 1;
 }
 .ask-state-line[hidden] { display: none; }
-.ask-state-text { white-space: nowrap; }
-.ask-state-next,
-.ask-state-text { min-width: 0; }
+.ask-state-head,
+.ask-state-foot { display: contents; }
+.ask-state-head[hidden],
+.ask-state-foot[hidden] { display: none; }
+.ask-state-dot { display: none; }
+.ask-state-text {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.ask-state-next {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 /* 换行段（下一步）自成的每一行都右对齐，与整行右缘钉位一致。 */
 .ask-state-next { opacity: 0.85; text-align: right; }
 .ask-state-next[hidden] { display: none; }
@@ -604,13 +619,108 @@ body.mobile-layer .note-dock .ds-resize-handle {
   background: none;
   color: inherit;
   text-decoration: underline dotted;
-  text-underline-offset: 2px;
+  text-underline-offset: var(--ds-space-half);
   cursor: pointer;
   opacity: 0.85;
 }
 .ask-state-diag[hidden] { display: none; }
-.ask-state-line.is-warn { color: var(--ds-warn-ink); }
-.ask-state-line.is-error { color: var(--ds-danger-icon); }
+.ask-state-retry {
+  margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-family: inherit;
+  font-size: var(--ds-fs-btn);
+  font-weight: var(--ds-fw-btn);
+  line-height: 1.35;
+  padding: var(--ds-space-1) var(--ds-space-inline-x);
+  border-radius: var(--ds-radius-input);
+  border: var(--ds-space-hair) solid var(--ds-border);
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  cursor: pointer;
+  transition: background var(--ds-dur-hover) ease, border-color var(--ds-dur-hover) ease, opacity var(--ds-dur-hover) ease;
+}
+.ask-state-retry[hidden] { display: none; }
+.ask-state-retry:hover:not(:disabled) {
+  background: var(--ds-control-bg-hover);
+  border-color: var(--ds-border);
+}
+.ask-state-retry:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 卡片态（断连未确认 / 未发出 / 失败 / 超时）：横向锁宽零溢出、清爽层级、高对比按钮。 */
+.ask-state-line.is-card {
+  align-self: stretch;
+  width: 100%;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-card-sm);
+  color: var(--ds-text);
+}
+.ask-state-line.is-card .ask-state-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-1h);
+  min-width: 0;
+  max-width: 100%;
+}
+.ask-state-line.is-card .ask-state-dot {
+  display: block;
+  width: var(--ds-space-2);
+  height: var(--ds-space-2);
+  margin-top: var(--ds-space-1);
+  border-radius: var(--ds-radius-pill);
+  flex-shrink: 0;
+  background: var(--ds-text-dim);
+}
+.ask-state-line.is-card .ask-state-dot[hidden] { display: none; }
+.ask-state-line.is-card .ask-state-text {
+  flex: 1 1 auto;
+  font-weight: var(--ds-fw-btn);
+  color: var(--ds-text);
+}
+.ask-state-line.is-card .ask-state-next {
+  text-align: left;
+  opacity: 1;
+  color: var(--ds-text-muted);
+  padding-left: calc(var(--ds-space-2) + var(--ds-space-1h));
+}
+.ask-state-line.is-card .ask-state-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1) var(--ds-space-2);
+  padding-left: calc(var(--ds-space-2) + var(--ds-space-1h));
+  margin-top: var(--ds-space-half);
+  min-width: 0;
+  max-width: 100%;
+}
+.ask-state-line.is-card .ask-state-diag {
+  font-size: var(--ds-fs-meta);
+  color: var(--ds-text-dim);
+  opacity: 1;
+  text-decoration: none;
+  text-align: left;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.ask-state-line.is-card .ask-state-diag:hover {
+  color: var(--ds-text-muted);
+  text-decoration: underline dotted;
+}
+.ask-state-line.is-warn:not(.is-card) { color: var(--ds-warn-ink); }
+.ask-state-line.is-error:not(.is-card) { color: var(--ds-danger-icon); }
+.ask-state-line.is-warn .ask-state-dot { background: var(--ds-warn-icon); }
+.ask-state-line.is-error .ask-state-dot { background: var(--ds-danger-icon); }
 
 
 /* 气泡列：从按钮位置长出；顶缘渐隐 = 内容本体 alpha 渐到 0（作者令 2026-11-04

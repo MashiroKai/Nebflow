@@ -174,7 +174,7 @@ export const INTERNAL_CLASSES = [
   'ask-bub', 'ask-send', 'ask-stop', 'ask-sess-dot',
   // 状态可见性与失败上报批（2026-11-18）：状态行三段仍只在本模块内建/查
   //（唯一写点 = syncTurnStatus；`.ask-state-line` 是组件私有身份，不是通知族）。
-  'ask-state-line', 'ask-state-text', 'ask-state-next', 'ask-state-diag',
+  'ask-state-line', 'ask-state-head', 'ask-state-dot', 'ask-state-text', 'ask-state-next', 'ask-state-foot', 'ask-state-diag',
   // 记事本批（2026-11-05）：同一组件的第二对节点，同样只在本模块内建/查。
   'note-fab', 'note-dock', 'note-body',
   // canvas-inline-diff-review（2026-11-16）：提案 diff 卡一族随问答路径整体退役
@@ -563,7 +563,10 @@ function canvasFrameKind(msg) {
  * role=status + aria-live=polite：屏幕阅读器同样拿得到状态变化。
  */
 function buildStateLine() {
+  const stateDot = h('span', { class: 'ask-state-dot', 'aria-hidden': 'true' });
+  stateDot.hidden = true;
   const stateText = h('span', { class: 'ask-state-text' });
+  const stateHead = h('div', { class: 'ask-state-head' }, [stateDot, stateText]);
   const stateNext = h('span', { class: 'ask-state-next' });
   const retry = h('button', { type: 'button', class: 'ask-state-retry' }, [tt('重试', 'Retry')]);
   retry.hidden = true;
@@ -599,12 +602,14 @@ function buildStateLine() {
     stateDiag.setAttribute('title', tt('已复制', 'Copied'));
     setTimeout(() => { try { stateDiag.setAttribute('title', prev); } catch { /* detached */ } }, 1200);
   });
+  const stateFoot = h('div', { class: 'ask-state-foot' }, [stateDiag, retry]);
+  stateFoot.hidden = true;
   const line = h('div', {
     class: 'ask-state-line',
     'data-ask-state-line': true,
     role: 'status',
     'aria-live': 'polite',
-  }, [stateText, stateNext, retry, stateDiag]);
+  }, [stateHead, stateNext, stateFoot]);
   line.hidden = true;
   return line;
 }
@@ -752,8 +757,10 @@ function ensureInner() {
     inputRow: dock.querySelector('.ask-input'),
     // 状态行（状态可见性与失败上报批）：唯一写点 = syncTurnStatus()。
     stateLine: dock.querySelector('[data-ask-state-line]'),
+    stateDot: dock.querySelector('.ask-state-dot'),
     stateText: dock.querySelector('.ask-state-text'),
     stateNext: dock.querySelector('.ask-state-next'),
+    stateFoot: dock.querySelector('.ask-state-foot'),
     stateRetry: dock.querySelector('.ask-state-retry'),
     stateDiag: dock.querySelector('.ask-state-diag'),
     // 转交状态行（ask-scope 批）：唯一写点 = renderHandoff()。
@@ -2089,9 +2096,10 @@ function syncTurnStatus() {
   else el.stateRetry.textContent = tt('重试', 'Retry');
   const hint = view.hint || '';
   const diag = view.diagnostic || '';
-  // 分隔符**跟随前一段**（见 ASK_SEP）：有后续段才补一枚，补在前一段的文本尾巴上。
-  const text = (view.detail ? `${view.label} · ${view.detail}` : view.label) + (hint || diag ? ASK_SEP : '');
-  const hintText = hint ? hint + (diag ? ASK_SEP : '') : '';
+  const isCard = view.tone === 'warn' || view.tone === 'error' || actNow;
+  // 分隔符**跟随前一段**（见 ASK_SEP）：行内胶囊态有后续段才补一枚，卡片态各自成行。
+  const text = (view.detail ? `${view.label} · ${view.detail}` : view.label) + ((hint || diag) && !isCard ? ASK_SEP : '');
+  const hintText = hint ? hint + (diag && !isCard ? ASK_SEP : '') : '';
   const shown = !view.quiet && isOpen();
   // 缝行显隐 = 列盒整体位移一格（chat-scroll-dup 批；唯一写点即此处）：
   // 翻显隐前记列顶，同拍内子段显隐落定后由 seamSettle 下一帧统一量净位移
@@ -2101,11 +2109,14 @@ function syncTurnStatus() {
   el.stateLine.hidden = !shown;
   el.stateLine.classList.toggle('is-warn', view.tone === 'warn');
   el.stateLine.classList.toggle('is-error', view.tone === 'error');
+  el.stateLine.classList.toggle('is-card', isCard);
+  if (el.stateDot) el.stateDot.hidden = !isCard;
   if (el.stateText.textContent !== text) el.stateText.textContent = text;
   if (el.stateNext.textContent !== hintText) el.stateNext.textContent = hintText;
   el.stateNext.hidden = !hint;
   if (el.stateDiag.textContent !== diag) el.stateDiag.textContent = diag;
   el.stateDiag.hidden = !diag;
+  if (el.stateFoot) el.stateFoot.hidden = !actNow && !diag;
   seamSettle(shiftProbe);
   lastTurnView = view;
   return view;
