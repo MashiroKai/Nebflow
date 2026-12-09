@@ -703,7 +703,7 @@ object AgentCore:
    * 第四条、工作区语义通道；授权面 = SendMessage 先例（本集单点 + RootExclusiveTools
    * 防声明逃逸 + 工具内身份闸）。
    */
-  val RootOrchestrationToolsExpectedSize: Int = 26
+  val RootOrchestrationToolsExpectedSize: Int = 27
 
   /**
    * 退役工具迁移指引表（R2「一个 Mail 统一」批，2026-09-12；设计件 §A.3 C-1）。
