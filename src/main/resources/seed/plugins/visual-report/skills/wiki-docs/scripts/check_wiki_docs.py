@@ -172,6 +172,9 @@ import json
 import os
 import posixpath
 import re
+import shutil
+import sqlite3
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -1379,21 +1382,49 @@ def eli5_issue(rel, doc):
     return None
 
 
+def strip_trailing_parens(name):
+    """剥除尾部全角/半角括注，返回 (主名, 括注内容或 None)。"""
+    t = (name or "").strip()
+    for close, open_ch in (("）", "（"), (")", "(")):
+        if t.endswith(close) and t.rfind(open_ch) > 0:
+            start = t.rfind(open_ch)
+            main = t[:start].strip()
+            inner = t[start + 1:-1].strip()
+            if main and inner:
+                return main, inner
+    return t, None
+
+
 def parse_glossary(doc):
-    """词表条目：以 ^block-id 结尾的连续非空行组。术语 = 组首行第一个 —/——/：/: 之前的部分；
-    组首行是标题时术语 = 标题文本。空行断组（组必须整体连续）。"""
+    """词表条目：以 ^block-id 结尾的连续非空行组（逐行识别声明块）。术语 = 组首行第一个 —/——/：/: 之前的部分；
+    组首行是标题时术语 = 标题文本；剥除尾部全角/半角括注作为 R3 统一主键。空行或行末 ^block-id 断组。"""
     if not doc.body_lines:
         return
-    solid = [(line_no, text) for line_no, text in doc.body_lines if text.strip()]
-    region_start = {}
+    groups = []
+    cur = []
     prev_no = None
-    for line_no, _ in solid:
-        region_start[line_no] = line_no if prev_no is None or line_no != prev_no + 1 else region_start[prev_no]
+    for line_no, text in doc.body_lines:
+        if not text.strip():
+            if cur:
+                groups.append(cur)
+                cur = []
+            prev_no = line_no
+            continue
+        has_block_id = bool(BLOCKID_RE.match(text))
+        is_bullet_block = has_block_id and bool(re.match(r"^\s*(?:[-*+]|\d+[.)])\s+", text))
+        if cur and prev_no is not None and line_no == prev_no + 1 and not is_bullet_block:
+            cur.append((line_no, text))
+        else:
+            if cur:
+                groups.append(cur)
+            cur = [(line_no, text)]
+        if has_block_id:
+            groups.append(cur)
+            cur = []
         prev_no = line_no
-    region_lines = {}
-    for line_no, text in solid:
-        region_lines.setdefault(region_start[line_no], []).append((line_no, text))
-    for start, group in region_lines.items():
+    if cur:
+        groups.append(cur)
+    for group in groups:
         bm = BLOCKID_RE.match(group[-1][1])
         if not bm:
             continue
@@ -1406,8 +1437,9 @@ def parse_glossary(doc):
             seg = re.split(r"\s*[—–]\s*|\s*[:：]\s*", first_text, maxsplit=1)
             term = seg[0].strip().lstrip("#*- ").strip()
             term = re.sub(r"^\*+|\*+$", "", term).strip()
-        if term:
-            doc.glossary_entries.append((term, block_id, first_no))
+        norm_term, _ = strip_trailing_parens(term)
+        if norm_term:
+            doc.glossary_entries.append((norm_term, block_id, first_no))
 
 
 # ── 段落索引（wiki-graph 段落级引用批；与 WikiIndex.scala 同构） ───────
@@ -1426,7 +1458,7 @@ def _para_text(raw):
 
 
 def block_groups(doc):
-    """块段落分组：连续非空、非标题行的行组（空行 / 标题 / 围栏缺口断组）。
+    """块段落分组：连续非空、非标题行的行组（空行 / 标题 / 围栏缺口 / 行末 ^block-id 断组）。
 
     与 WikiIndex.contentRuns 同构，且是**唯一**的分组定义——段落索引
     （build_paragraphs）与词条标签解析（tag_window）都从这一份拿边界，
@@ -1436,12 +1468,18 @@ def block_groups(doc):
     prev_no = None
     for line_no, line in doc.body_lines:
         content = bool(line.strip()) and not HEADING_RE.match(line)
-        if content and cur and prev_no is not None and line_no == prev_no + 1:
-            cur.append((line_no, line))
-        elif content:
-            if cur:
+        if content:
+            has_block_id = bool(BLOCKID_RE.match(line))
+            is_bullet_block = has_block_id and bool(re.match(r"^\s*(?:[-*+]|\d+[.)])\s+", line))
+            if cur and prev_no is not None and line_no == prev_no + 1 and not is_bullet_block:
+                cur.append((line_no, line))
+            else:
+                if cur:
+                    groups.append(cur)
+                cur = [(line_no, line)]
+            if has_block_id:
                 groups.append(cur)
-            cur = [(line_no, line)]
+                cur = []
         else:
             if cur:
                 groups.append(cur)
@@ -2438,7 +2476,7 @@ def check(root, docs, resolve, glossary_rel, exclude_glossary_check, terms_by_re
     for rel, doc in sorted(docs.items()):
         seen = {}
         for t in terms_by_rel.get(rel, []):
-            k = t["name"].strip().lower()
+            k = strip_trailing_parens(t["name"])[0].strip().lower()
             if k in seen:
                 add("term-duplicate", rel, t["line"],
                     f"词条「{t['name']}」在本档重复声明（{seen[k]} 与本条）——同一文档内词条名唯一")
@@ -3073,6 +3111,130 @@ def print_rule_counts(violations, exempts=None):
     print()
 
 
+DEFAULT_REBUILD_THRESHOLD = 10
+
+
+def find_stand_terms_bin():
+    """定位 stand-terms CLI：STAND_TERMS_BIN > PATH > 从脚本向上找 tools/stand-terms。"""
+    env_bin = (os.environ.get("STAND_TERMS_BIN") or "").strip()
+    if env_bin:
+        p = Path(os.path.expanduser(env_bin))
+        if p.is_file():
+            return p
+    which = shutil.which("stand-terms")
+    if which:
+        return Path(which)
+    cur = Path(__file__).resolve().parent
+    for parent in [cur, *cur.parents]:
+        cand = parent / "tools" / "stand-terms"
+        if cand.is_file():
+            return cand
+    return None
+
+
+def maybe_auto_rebuild(args, root, docs):
+    """校验后顺带检查 terms.db 文档数与新鲜度；落后 >= 阈值或陈旧时自动全量 rebuild。
+
+    安全隔离：仅当 root 为项目注册 vault（或显式传入 --auto-rebuild-db）时才触发，
+    避免测试 fixture / 只读演练误触生产 terms.db；亦可通过 --no-auto-rebuild 或
+    STAND_WIKI_NO_AUTO_REBUILD=1 显式关闭。
+    """
+    if getattr(args, "no_auto_rebuild", False):
+        return None
+    if os.environ.get("STAND_WIKI_NO_AUTO_REBUILD", "").strip().lower() in ("1", "true", "yes"):
+        return None
+
+    data_root = resolve_data_root()
+    explicit_db = getattr(args, "auto_rebuild_db", None)
+    try:
+        expected_vault = resolve_project_docs_root(args.project).resolve()
+        is_prod_vault = root.resolve() == expected_vault
+    except Exception:
+        is_prod_vault = False
+
+    if not is_prod_vault and not explicit_db:
+        return None
+
+    db_path = Path(os.path.expanduser(explicit_db)) if explicit_db else (data_root / "wiki-index" / "terms.db")
+    threshold = getattr(args, "rebuild_threshold", None)
+    if threshold is None:
+        raw_th = os.environ.get("STAND_TERMS_REBUILD_THRESHOLD", str(DEFAULT_REBUILD_THRESHOLD)).strip()
+        try:
+            threshold = int(raw_th)
+        except ValueError:
+            threshold = DEFAULT_REBUILD_THRESHOLD
+    threshold = max(1, threshold)
+
+    vault_doc_count = len(docs)
+    vault_max_mtime = 0
+    for rel in docs:
+        try:
+            vault_max_mtime = max(vault_max_mtime, int((root / rel).stat().st_mtime))
+        except OSError:
+            pass
+
+    needs_rebuild = False
+    reason = ""
+    if not db_path.is_file():
+        needs_rebuild = True
+        reason = "索引库不存在"
+    else:
+        try:
+            con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
+            db_doc_count = con.execute(
+                "SELECT count(*) FROM documents WHERE project = ?", (args.project,)
+            ).fetchone()[0]
+            con.close()
+            lag = abs(vault_doc_count - int(db_doc_count))
+            last_rebuild_str = meta.get("last_rebuild", "")
+            last_rebuild_epoch = None
+            if last_rebuild_str:
+                try:
+                    last_rebuild_epoch = int(datetime.fromisoformat(last_rebuild_str).timestamp())
+                except ValueError:
+                    last_rebuild_epoch = None
+            if lag >= threshold:
+                needs_rebuild = True
+                reason = f"文档数差 {lag} 篇（>= {threshold}）"
+            elif last_rebuild_epoch is None or vault_max_mtime > last_rebuild_epoch:
+                needs_rebuild = True
+                reason = "索引已陈旧"
+        except sqlite3.Error:
+            needs_rebuild = True
+            reason = "索引库不可读或结构旧"
+
+    if not needs_rebuild:
+        return None
+
+    stand_terms = find_stand_terms_bin()
+    if stand_terms is None:
+        return None
+
+    cmd = [
+        sys.executable, str(stand_terms),
+        "--data-root", str(data_root),
+        "--db", str(db_path),
+        "rebuild",
+        "--scripts", str(Path(__file__).resolve().parent),
+        "--json",
+    ]
+    if explicit_db and not is_prod_vault:
+        cmd.extend(["--root", str(root), "--project", args.project])
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    if proc.returncode != 0:
+        return None
+    try:
+        info = json.loads(proc.stdout)
+        msg = f"提示：词条索引已自动重建（{reason}；词条 {info.get('terms', '?')}，文档 {info.get('documents', '?')}）"
+    except json.JSONDecodeError:
+        msg = f"提示：词条索引已自动重建（{reason}）"
+    stream = sys.stderr if getattr(args, "json", False) else sys.stdout
+    print(msg, file=stream)
+    return msg
+
+
 def main():
     global STACKED_RUN_MIN
     ap = argparse.ArgumentParser(description="wiki-docs 文档纪律校验器 + 图谱数据导出")
@@ -3121,6 +3283,11 @@ def main():
     ap.add_argument("--fold-threshold", type=int, default=DETAIL_FOLD_THRESHOLD,
                     help="兼容旧参数；R16 不再检查开放正文长度")
     ap.add_argument('--math-strict', action='store_true', help='公式检查全库硬查；缺省仅告警')
+    ap.add_argument("--no-auto-rebuild", action="store_true",
+                    help="跳过校验后的 terms.db 自动重建检查")
+    ap.add_argument("--rebuild-threshold", type=int, default=None,
+                    help="vault 与 terms.db 文档数差达此阈值时自动重建（默认 STAND_TERMS_REBUILD_THRESHOLD 或 10）")
+    ap.add_argument("--auto-rebuild-db", default=None, help=argparse.SUPPRESS)
     args = ap.parse_args()
 
     if args.fold_run and args.fold_run > 0:
@@ -3247,6 +3414,7 @@ def main():
                               "violations": [v for r in per_vault for v in r["violations"]],
                               "counts": summarise([v for r in per_vault for v in r["violations"]])},
                              ensure_ascii=False, indent=1))
+        maybe_auto_rebuild(args, root, docs)
         return 1 if total_violations else 0
 
     if len(per_vault) == 1:
@@ -3301,6 +3469,7 @@ def main():
                 print(f"  {c['from']}:{c['line']}  [[{c['target']}]] → {c['inVault']}/{c['resolved']}")
             print()
 
+    maybe_auto_rebuild(args, root, docs)
     return 1 if total_violations else 0
 
 

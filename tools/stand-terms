@@ -331,9 +331,23 @@ def clean_name(raw):
     return re.sub(r"\s+", " ", text)
 
 
+def strip_trailing_parens(raw):
+    """剥除尾部全角/半角括注，返回 (主名, 括注内容或 None)。"""
+    text = clean_name(raw)
+    for close, open_ch in (("）", "（"), (")", "(")):
+        if text.endswith(close) and text.rfind(open_ch) > 0:
+            start = text.rfind(open_ch)
+            main = text[:start].strip()
+            inner = text[start + 1:-1].strip()
+            if main and inner:
+                return main, inner
+    return text, None
+
+
 def name_key(raw):
-    """查找键：干净名、小写、空白折叠（大小写不敏感 = 精确判定口径）。"""
-    return clean_name(raw).lower()
+    """查找键：干净名去尾部全角/半角括注、小写、空白折叠（大小写不敏感 = 精确判定口径）。"""
+    main, _ = strip_trailing_parens(raw)
+    return main.lower()
 
 
 def short_definition(definition, name, limit=120):
@@ -666,10 +680,14 @@ def cmd_rebuild(args, data_root):
                     v_terms += 1
                     keys.setdefault(key, []).append((term_id, t.get("source", "doc")))
                     aliases = {}
-                    for alias in t.get("aliases") or []:
-                        akey = name_key(alias)
+                    _, paren_alias = strip_trailing_parens(t["name"])
+                    raw_aliases = list(t.get("aliases") or [])
+                    if paren_alias:
+                        raw_aliases.append(paren_alias)
+                    for alias in raw_aliases:
                         araw = clean_name(alias)
-                        if not akey or akey in aliases:
+                        akey = araw.lower()
+                        if not akey or akey == key or akey in aliases:
                             continue
                         aliases[akey] = araw
                     for akey in sorted(aliases):
@@ -986,6 +1004,81 @@ def cmd_list(con, args, root_project):
     return EXIT_OK
 
 
+def escape_like(text):
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def cmd_search(con, args, root_project):
+    query = (args.query or "").strip()
+    if not query:
+        fail(EXIT_USAGE, "search 需要非空关键词")
+    needle = f"%{escape_like(query.lower())}%"
+    sql = ["SELECT * FROM v_term_summary WHERE 1 = 1"]
+    params = []
+    if args.project:
+        value = normalize_tag(args.project, "project")
+        if not value:
+            fail(EXIT_USAGE, "--project 需要一个标签值（如 stand / #proj/stand）")
+        sql.append("AND EXISTS (SELECT 1 FROM term_tags x WHERE x.term_id ="
+                   " v_term_summary.term_id AND x.facet = 'project' AND x.value = ?)")
+        params.append(value)
+    if args.topic:
+        value = normalize_tag(args.topic, "topic")
+        if not value:
+            fail(EXIT_USAGE, "--topic 需要一个标签值（如 term-index / #topic/term-index）")
+        sql.append("AND EXISTS (SELECT 1 FROM term_tags x WHERE x.term_id ="
+                   " v_term_summary.term_id AND x.facet = 'topic' AND x.value = ?)")
+        params.append(value)
+    if args.source:
+        sql.append("AND source = ?")
+        params.append(args.source)
+    elif not getattr(args, "include_summaries", False):
+        sql.append("AND source != 'document_summary'")
+    if root_project and not args.project:
+        sql.append("AND project = ?")
+        params.append(root_project)
+    sql.append(
+        "AND (lower(name) LIKE ? ESCAPE '\\' OR name_key LIKE ? ESCAPE '\\'"
+        " OR lower(definition) LIKE ? ESCAPE '\\'"
+        " OR EXISTS (SELECT 1 FROM term_aliases a WHERE a.term_id = v_term_summary.term_id"
+        " AND (lower(a.alias) LIKE ? ESCAPE '\\' OR a.alias_key LIKE ? ESCAPE '\\')))"
+    )
+    params.extend([needle, needle, needle, needle, needle])
+    sql.append(
+        "ORDER BY (CASE WHEN lower(name) LIKE ? ESCAPE '\\' OR name_key LIKE ? ESCAPE '\\' THEN 0"
+        " WHEN EXISTS (SELECT 1 FROM term_aliases a WHERE a.term_id = v_term_summary.term_id"
+        " AND (lower(a.alias) LIKE ? ESCAPE '\\' OR a.alias_key LIKE ? ESCAPE '\\')) THEN 1"
+        " ELSE 2 END), name_key, project, rel, line"
+    )
+    params.extend([needle, needle, needle, needle])
+    rows = con.execute(" ".join(sql), params).fetchall()
+    limit = args.limit if args.limit is not None else 50
+    shown = rows[:limit] if limit and limit > 0 else rows
+    if args.json:
+        print(json.dumps({
+            "query": args.query,
+            "count": len(rows),
+            "shown": len(shown),
+            "filters": {"project": args.project, "topic": args.topic,
+                        "source": args.source,
+                        "include_summaries": bool(getattr(args, "include_summaries", False)),
+                        "limit": limit},
+            "results": [summary_json(r) for r in shown],
+        }, ensure_ascii=False, indent=1))
+        return EXIT_OK if rows else EXIT_NONE
+    if not rows:
+        print(f"（无结果：没有匹配「{args.query}」的词条——放宽过滤条件或先 rebuild）")
+        return EXIT_NONE
+    note = ""
+    if limit and limit > 0 and len(rows) > limit:
+        note = f"（显示 {limit}/{len(rows)} 条；--limit 0 看全部）"
+    print(render_terms(shown, note))
+    for item in shown:
+        if item["source"] == "document_summary":
+            print("\n" + render_term_detail(item))
+    return EXIT_OK
+
+
 def cmd_show(con, args, root_project):
     rows = resolve_name(con, args.name, fuzzy=args.fuzzy)
     if root_project:
@@ -1267,6 +1360,14 @@ vault 与数据根：
     ls.add_argument("--include-summaries", action="store_true", help="包含 document_summary 文档提要词条（默认排除）")
     ls.add_argument("--limit", type=int, default=50, help="最多显示 N 条（0 = 全部；默认 50）")
 
+    sr = sub.add_parser("search", parents=[common], help="按关键词检索词条名、别名与定义内文")
+    sr.add_argument("query", help="检索关键词（大小写不敏感子串匹配）")
+    sr.add_argument("--project", help="按 #proj/<slug> 标签过滤（接受 stand / proj/stand / #proj/stand）")
+    sr.add_argument("--topic", help="按 #topic/<slug> 标签过滤（接受 term-index / #topic/term-index）")
+    sr.add_argument("--source", choices=("glossary", "doc", "document_summary"), help="来源：glossary=词表，doc=文档声明块，document_summary=文档提要")
+    sr.add_argument("--include-summaries", action="store_true", help="包含 document_summary 文档提要词条（默认排除）")
+    sr.add_argument("--limit", type=int, default=50, help="最多显示 N 条（0 = 全部；默认 50）")
+
     sh = sub.add_parser("show", parents=[common], help="按词条名显示详情（精确优先）")
     sh.add_argument("name", help="词条名（含别名；大小写不敏感）")
     sh.add_argument("--fuzzy", action="store_true", help="精确未命中时走子串模糊（名与别名）")
@@ -1314,6 +1415,8 @@ def main(argv=None):
     try:
         if args.cmd == "list":
             return cmd_list(con, args, root_project)
+        if args.cmd == "search":
+            return cmd_search(con, args, root_project)
         if args.cmd == "show":
             return cmd_show(con, args, root_project)
         if args.cmd == "doc":
