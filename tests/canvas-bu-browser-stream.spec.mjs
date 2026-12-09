@@ -141,13 +141,33 @@ try {
     const check = await page.evaluate(() => {
       const pane = document.querySelector('.canvas-tab-pane[data-type="url"]');
       const bar = pane.querySelector('.canvas-url-bar');
+      const backBtn = pane.querySelector('.canvas-url-nav-btn[data-nav="back"]');
       const addr = pane.querySelector('.canvas-url-address');
       const openLink = pane.querySelector('.canvas-url-open');
       const hint = pane.querySelector('.canvas-url-hint');
       const img = pane.querySelector('img.takeover-image');
+
+      const headerEls = [
+        ...document.querySelectorAll('.canvas-header, .canvas-header button, .canvas-header [role="button"], .canvas-header .canvas-tab, .canvas-corner-close, #canvas-close-btn'),
+      ].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && getComputedStyle(el).display !== 'none';
+      });
+      const headerBottom = headerEls.length ? Math.max(...headerEls.map((el) => el.getBoundingClientRect().bottom)) : 0;
+
+      const barRect = bar.getBoundingClientRect();
+      const backRect = backBtn.getBoundingClientRect();
+      const openRect = openLink.getBoundingClientRect();
+      const hitBack = document.elementFromPoint(backRect.left + backRect.width / 2, backRect.top + backRect.height / 2);
+      const hitOpen = document.elementFromPoint(openRect.left + openRect.width / 2, openRect.top + openRect.height / 2);
+
       return {
         overflowX: document.documentElement.scrollWidth - window.innerWidth,
-        barVisible: !!bar && bar.getBoundingClientRect().height > 0,
+        barVisible: !!bar && barRect.height > 0,
+        barTop: barRect.top,
+        headerBottom,
+        backHittable: hitBack === backBtn || backBtn.contains(hitBack),
+        openLinkHittable: hitOpen === openLink || openLink.contains(hitOpen),
         addrText: addr?.textContent || '',
         openLinkText: openLink?.textContent || '',
         hintVisible: !!hint && hint.getBoundingClientRect().height > 0,
@@ -156,8 +176,22 @@ try {
       };
     });
 
+    console.log(`desktop ${theme} geometry:`, {
+      barTop: check.barTop,
+      headerBottom: check.headerBottom,
+      backHittable: check.backHittable,
+      openLinkHittable: check.openLinkHittable,
+      overflowX: check.overflowX,
+    });
+
     assert.equal(check.overflowX, 0, `desktop ${theme}: overflowX must be 0`);
     assert.ok(check.barVisible, `desktop ${theme}: url bar visible`);
+    assert.ok(
+      check.barTop >= check.headerBottom - 1,
+      `desktop ${theme}: url bar (${check.barTop}) must clear desktop floating header (${check.headerBottom})`
+    );
+    assert.ok(check.backHittable, `desktop ${theme}: back button must be hittable (not occluded)`);
+    assert.ok(check.openLinkHittable, `desktop ${theme}: "在新窗口打开" link must be hittable (not occluded)`);
     assert.ok(check.addrText.includes('example.com'), `desktop ${theme}: address shown`);
     assert.equal(check.openLinkText, '在新窗口打开');
     assert.ok(check.hintVisible, `desktop ${theme}: hint visible`);

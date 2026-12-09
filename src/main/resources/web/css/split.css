@@ -4991,6 +4991,8 @@ html.nf-hide-chat-search [data-chrome="search"] {
 .canvas-tab-pane[data-type="url"] {
   background: var(--color-surface);
   color: var(--color-text);
+  padding-top: var(--cv-safe-top, calc(var(--cv-head-h, 36px) + 20px));
+  box-sizing: border-box;
   overflow: hidden;
   min-width: 0;
 }
