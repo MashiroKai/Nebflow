@@ -97,6 +97,55 @@ class StandTermsCliTests(unittest.TestCase):
         self.assertFalse(rb2_data.get("skipped", False))
         self.assertEqual(rb2_data["documents"], 3)
 
+    def test_search_and_adjacent_extraction_and_paren_normalization(self):
+        (self.vault / "glossary.md").write_text(
+            "---\ntype: glossary\nstatus: open\n---\n\n# Glossary\n\n"
+            "- 设备迁移（Device Migration） — 跨设备无缝接管工作流。 #proj/demo #topic/mig ^device-mig\n"
+            "- 锚点对齐 (Anchor Align) — 确保双端块锚一致。 #proj/demo #topic/align ^anchor-align\n",
+            encoding="utf-8",
+        )
+        (self.vault / "terms__20261209_120500.md").write_text(
+            "---\ntype: note\nstatus: open\n---\n\n# 词条包\n\n"
+            "- 词条甲 — 第一条独立定义。 #proj/demo #topic/test ^term-one\n"
+            "- 词条乙 — 第二条独立定义，含特殊关键词量子门。 #proj/demo #topic/test ^term-two\n",
+            encoding="utf-8",
+        )
+
+        rb = run_cli(["rebuild", "--scripts", str(SCRIPTS_DIR), "--json"], self.data_root)
+        self.assertEqual(rb.returncode, 0, rb.stderr)
+        rb_data = json.loads(rb.stdout)
+        # 2 glossary + 2 doc + 1 document_summary = 5
+        self.assertEqual(rb_data["terms"], 5, rb_data)
+
+        # show by normalized main name (full-width & half-width parens stripped)
+        sh1 = run_cli(["show", "设备迁移", "--json"], self.data_root)
+        self.assertEqual(sh1.returncode, 0, sh1.stderr)
+        self.assertEqual(json.loads(sh1.stdout)["results"][0]["anchor"], "#^device-mig")
+
+        # show by parenthetical alias (case-insensitive)
+        sh2 = run_cli(["show", "anchor align", "--json"], self.data_root)
+        self.assertEqual(sh2.returncode, 0, sh2.stderr)
+        self.assertEqual(json.loads(sh2.stdout)["results"][0]["anchor"], "#^anchor-align")
+
+        # search matches name, alias, and definition body (case-insensitive Chinese/English)
+        s_def = run_cli(["search", "量子门", "--json"], self.data_root)
+        self.assertEqual(s_def.returncode, 0, s_def.stderr)
+        self.assertEqual([r["anchor"] for r in json.loads(s_def.stdout)["results"]], ["#^term-two"])
+
+        s_alias = run_cli(["search", "migration", "--json"], self.data_root)
+        self.assertEqual(s_alias.returncode, 0, s_alias.stderr)
+        self.assertEqual([r["anchor"] for r in json.loads(s_alias.stdout)["results"]], ["#^device-mig"])
+
+        # search excludes document_summary by default, includes with --include-summaries or --source
+        s_sum_off = run_cli(["search", "样本文档", "--json"], self.data_root)
+        self.assertEqual(s_sum_off.returncode, 1)
+        s_sum_on = run_cli(["search", "样本文档", "--include-summaries", "--json"], self.data_root)
+        self.assertEqual(s_sum_on.returncode, 0, s_sum_on.stderr)
+        self.assertEqual(json.loads(s_sum_on.stdout)["results"][0]["source"], "document_summary")
+        s_sum_src = run_cli(["search", "样本文档", "--source", "document_summary", "--json"], self.data_root)
+        self.assertEqual(s_sum_src.returncode, 0, s_sum_src.stderr)
+        self.assertEqual(json.loads(s_sum_src.stdout)["count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

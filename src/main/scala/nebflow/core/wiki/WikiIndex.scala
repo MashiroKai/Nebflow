@@ -511,6 +511,8 @@ object WikiIndex:
    * paragraph even if the next content line is index-adjacent (the Python
    * exporter breaks the same way; keep the two isomorphic).
    */
+  private val BulletStartRe = raw"^\s*(?:[-*+]|\d+[.)])\s+".r
+
   private def contentRuns(lines: Vector[String], mask: Vector[Boolean]): List[List[(Int, String)]] =
     val runs = ListBuffer.empty[List[(Int, String)]]
     var cur = ListBuffer.empty[(Int, String)]
@@ -523,10 +525,13 @@ object WikiIndex:
       val line = lines(i)
       val content = !mask(i) && line.trim.nonEmpty && HeadingRe.findFirstMatchIn(line).isEmpty
       if content then
-        if cur.nonEmpty && i == prevIdx + 1 then cur += ((i, line))
+        val hasBlockId = BlockIdRe.findFirstMatchIn(line).isDefined
+        val isBulletBlock = hasBlockId && BulletStartRe.findFirstMatchIn(line).isDefined
+        if cur.nonEmpty && i == prevIdx + 1 && !isBulletBlock then cur += ((i, line))
         else
           flush()
           cur = ListBuffer((i, line))
+        if hasBlockId then flush()
       else flush() // blank / fence / heading — run boundary (parity with check_wiki_docs.py)
       prevIdx = i
     flush()
