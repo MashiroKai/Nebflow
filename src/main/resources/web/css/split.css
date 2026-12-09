@@ -1,5 +1,5 @@
 /* Browser takeover & live observe: shared Canvas surface and M1 dual-entry toolbar. */
-.takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; position:relative; }
+.takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; position:relative; box-sizing:border-box; padding-top:var(--cv-safe-top, 56px); }
 .takeover-title { margin:0; padding:var(--ds-space-3); color:var(--color-frame-text, var(--color-text)); background:var(--color-bg); border-radius:var(--ds-radius-chip); position:relative; z-index:2; }
 .live-banner-strip {
   position: relative;
@@ -1281,6 +1281,7 @@ body:not(.mobile-layer) .canvas-header .canvas-close-btn {
 /* ── Tab panes — seamless fill inside canvas panel ──────────── */
 .canvas-tab-pane {
   display: none;
+  box-sizing: border-box;
   flex: 1;
   flex-direction: column;
   min-width: 0;
@@ -3309,6 +3310,7 @@ body.mobile-layer .canvas-video-viewer {
   --cvv-btn: var(--ds-hit-tap-lg);
   --cvv-icon: 20px;
   padding-top: var(--mchrome-clear, 72px);
+  padding-bottom: calc(max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end, 0px)) + var(--ds-space-3));
   padding-left: var(--ds-space-3);
   padding-right: var(--ds-space-3);
 }
