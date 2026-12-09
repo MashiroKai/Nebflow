@@ -6950,8 +6950,8 @@ body.mobile-layer .bgagent-overlay .bgagent-stop-fab svg {
 body.mobile-layer .bgagent-overlay .flow-agent-chat {
   padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
   scroll-padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
-  padding-bottom: calc(var(--bgagent-chat-reserve, 72px) + var(--ds-space-3));
-  scroll-padding-bottom: calc(var(--bgagent-chat-reserve, 72px) + var(--ds-space-3));
+  padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3));
+  scroll-padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3));
 }
 /* 只读 kinds（Team/Root）灰档：权限矩阵语义照旧（syncManageControls 挂 readonly）。 */
 body.mobile-layer .bgagent-overlay .bgagent-stop-fab.readonly {

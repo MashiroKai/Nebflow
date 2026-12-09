@@ -52,7 +52,7 @@ const POPUP_MEASURE = (gapFallback) => {
   const overlay = q('.bgagent-overlay');
   const chat = overlay ? overlay.querySelector('.flow-agent-chat') : null;
   const footer = q('#bgagent-footer');
-  const fab = q('.bgagent-stop-fab');
+  const fab = q('#bgagent-bottom-bar') || q('.bgagent-stop-fab');
   if (!chat) return { violations: [{ rule: 'R0', what: 'no popup chat container' }], tag: 'no-popup' };
   chat.style.scrollBehavior = 'auto';
   chat.scrollTop = chat.scrollHeight;

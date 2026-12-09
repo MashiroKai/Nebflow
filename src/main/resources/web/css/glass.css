@@ -1548,6 +1548,7 @@ body:not(.mobile-layer) :is(
   #social-modal,
   .mig-modal,
   #fleet-update-card,
+  #bg-dropdown,
   .flow-agent-modal,
   .bgt-modal,
   .flow-viewer,

@@ -2291,6 +2291,8 @@ export default {
   'bgws.moreTasks': '{count} more background tasks (see the main window panel)',
   // Mobile bg-agent dialog simplification (2026-11-06): ⋯ details sheet meta labels.
   'bgagent.more': 'Task details',
+  'bgagent.expand': 'Expand window',
+  'bgagent.restore': 'Restore window',
   'bgagent.detail.source': 'Source',
   'bgagent.detail.created': 'Created',
   'bgagent.detail.worktree': 'Worktree',
