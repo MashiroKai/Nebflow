@@ -371,6 +371,15 @@ RECOVERY_POINT=""
 STOP_ROUTE=""
 ROLLED_BACK=0
 RECOVERY_WAIT=180            # 恢复腿就绪监督上限（秒）——超时如实记「已停未起」，不假装成功
+CLI_INSTALL_DIR="${NEBFLOW_RESTART_CLI_DIR:-}"        # CLI 安装目录（默认: PORT=6138 时自动解析 PATH 中 stand 所在目录；设为 none 跳过）
+CLI_BIN="${NEBFLOW_RESTART_CLI_BIN:-}"                # CLI 可执行入口（默认: 自动解析 stand.cmd / stand）
+TARGET_VERSION="${NEBFLOW_RESTART_TARGET_VERSION:-}"  # 目标版本号（缺省从 CANDIDATE_JAR 文件名提取）
+SKIP_CLI_SYNC="${NEBFLOW_RESTART_SKIP_CLI_SYNC:-0}"   # 1=显式跳过 CLI 安装目录同步与 stand version 核验
+VERIFY_DUAL="${NEBFLOW_RESTART_VERIFY_DUAL:-0}"       # 1=强制执行双核验门禁（PORT=6138 或显式注入 CLI_DIR 时自动开启）
+CLI_SYNC_DONE=0
+CLI_SYNCED_JAR=""
+CLI_PREV_VERSION=""
+CLI_PREV_VERSION_EXISTED=0
 
 STAGE_TO_FILE=1            # 动作模式默认落盘；--check 这类纯检测不建文件（防刷目录；判定见参数解析后）
 maybe_detach_log() {
@@ -737,6 +746,244 @@ preflight_candidate() {
   state_write preflight "${RECOVERY_POINT}" "form=jar sha=${sha}"
 }
 
+# 从 CANDIDATE_JAR 文件名提取目标版本号（stand-assembly-<V>.jar / nebflow-assembly-<V>.jar）。
+extract_target_version() {
+  if [[ -n "${TARGET_VERSION}" ]]; then
+    printf '%s' "${TARGET_VERSION}"
+    return 0
+  fi
+  if [[ -z "${CANDIDATE_JAR}" ]]; then
+    return 0
+  fi
+  local base ver
+  base="${CANDIDATE_JAR##*/}"
+  ver="${base#*-assembly-}"
+  if [[ "${ver}" != "${base}" && "${ver}" == *.jar ]]; then
+    ver="${ver%.jar}"
+    TARGET_VERSION="${ver}"
+    printf '%s' "${TARGET_VERSION}"
+  fi
+}
+
+# 解析当前 PATH 命中的 CLI 安装目录（Windows: %LOCALAPPDATA%\stand；Unix: which stand 所在目录）。
+# 隔离端口（非 6138）且未显式注入 NEBFLOW_RESTART_CLI_DIR 时跳过，避免污染本机全局 CLI 目录。
+resolve_cli_install_dir() {
+  if [[ "${SKIP_CLI_SYNC}" == "1" || "${CLI_INSTALL_DIR}" == "none" ]]; then
+    return 1
+  fi
+  if [[ -n "${CLI_INSTALL_DIR}" ]]; then
+    CLI_INSTALL_DIR="$(normalize_path "${CLI_INSTALL_DIR}")"
+    return 0
+  fi
+  if [[ "${PORT}" != "6138" && "${VERIFY_DUAL}" != "1" ]]; then
+    return 1
+  fi
+  local hit=""
+  if command -v stand.cmd >/dev/null 2>&1; then
+    hit="$(command -v stand.cmd)"
+  elif command -v stand >/dev/null 2>&1; then
+    hit="$(command -v stand)"
+  elif command -v cmd.exe >/dev/null 2>&1; then
+    hit="$(MSYS_NO_PATHCONV=1 cmd.exe /c where stand 2>/dev/null | head -n 1 | tr -d '\r')"
+  fi
+  if [[ -n "${hit}" ]]; then
+    hit="$(normalize_path "${hit}")"
+    CLI_INSTALL_DIR="${hit%/*}"
+    return 0
+  fi
+  if [[ -n "${LOCALAPPDATA:-}" ]]; then
+    local win_dir
+    win_dir="$(normalize_path "${LOCALAPPDATA}")/stand"
+    if [[ -d "${win_dir}" ]]; then
+      CLI_INSTALL_DIR="${win_dir}"
+      return 0
+    fi
+  fi
+  if [[ -d "${NF_HOME}/bin" ]]; then
+    CLI_INSTALL_DIR="${NF_HOME}/bin"
+    return 0
+  fi
+  return 1
+}
+
+# 防回滚双同步: 热切前将目标产包同步落盘到 CLI 安装目录，维护 current-version，并保留旧包备份。
+sync_cli_install_dir() {
+  [[ "${LAUNCH_FORM}" == "jar" ]] || return 0
+  [[ -n "${CANDIDATE_JAR}" && -r "${CANDIDATE_JAR}" ]] || return 0
+  extract_target_version >/dev/null
+  if ! resolve_cli_install_dir; then
+    stage "[cli-sync] 跳过 CLI 安装目录同步（port=${PORT}，skip=${SKIP_CLI_SYNC}，cli_dir=${CLI_INSTALL_DIR:-auto}）"
+    return 0
+  fi
+  if [[ -z "${TARGET_VERSION}" ]]; then
+    stage "[cli-sync] ✗ 无法从 ${CANDIDATE_JAR} 提取目标版本号（请设置 NEBFLOW_RESTART_TARGET_VERSION）"
+    state_write preflight-failed "${RECOVERY_POINT}" "missing target version for cli sync"
+    stage "终态: 失败（交权前闸：缺目标版本号，无法同步 CLI 安装目录；旧实例未动）"
+    exit 2
+  fi
+  mkdir -p "${CLI_INSTALL_DIR}" 2>/dev/null || {
+    stage "[cli-sync] ✗ 无法创建 CLI 安装目录: ${CLI_INSTALL_DIR}"
+    state_write preflight-failed "${RECOVERY_POINT}" "cli dir mkdir failed"
+    stage "终态: 失败（交权前闸：CLI 安装目录不可写；旧实例未动）"
+    exit 2
+  }
+  if [[ -f "${CLI_INSTALL_DIR}/current-version" ]]; then
+    CLI_PREV_VERSION="$(tr -d '\r\n' < "${CLI_INSTALL_DIR}/current-version" 2>/dev/null || true)"
+    CLI_PREV_VERSION_EXISTED=1
+    if [[ -n "${CLI_PREV_VERSION}" ]]; then
+      printf '%s\n' "${CLI_PREV_VERSION}" > "${CLI_INSTALL_DIR}/previous-version.tmp.$$" 2>/dev/null && \
+        mv -f "${CLI_INSTALL_DIR}/previous-version.tmp.$$" "${CLI_INSTALL_DIR}/previous-version" 2>/dev/null || true
+    fi
+  fi
+  local cand_base dest_dir dest_jar existing_sha backup_dir copied_sha
+  cand_base="${CANDIDATE_JAR##*/}"
+  if [[ -d "${CLI_INSTALL_DIR}/versions" ]]; then
+    dest_dir="${CLI_INSTALL_DIR}/versions/${TARGET_VERSION}"
+    mkdir -p "${dest_dir}" 2>/dev/null || {
+      stage "[cli-sync] ✗ 无法创建版本目录: ${dest_dir}"
+      state_write preflight-failed "${RECOVERY_POINT}" "cli version dir mkdir failed"
+      stage "终态: 失败（交权前闸：CLI 版本目录不可写；旧实例未动）"
+      exit 2
+    }
+    dest_jar="${dest_dir}/${cand_base}"
+  else
+    dest_jar="${CLI_INSTALL_DIR}/${cand_base}"
+  fi
+  # 同名产包若已存在且 SHA 不同，先备份到 backups/jar-sync-<ts>/ 再覆盖（旧版本 jar 原样保留作备份）。
+  if [[ -f "${dest_jar}" ]]; then
+    existing_sha="$(sha256_of "${dest_jar}")"
+    if [[ -n "${existing_sha}" && "${existing_sha}" != "${CANDIDATE_SHA_ACTUAL}" ]]; then
+      backup_dir="${CLI_INSTALL_DIR}/backups/jar-sync-$(date +%Y%m%d-%H%M%S)"
+      mkdir -p "${backup_dir}" 2>/dev/null && cp -p "${dest_jar}" "${backup_dir}/${cand_base}" 2>/dev/null || {
+        stage "[cli-sync] ✗ 无法备份既有 CLI jar: ${dest_jar}"
+        state_write preflight-failed "${RECOVERY_POINT}" "cli backup failed"
+        stage "终态: 失败（交权前闸：CLI 旧包备份失败；旧实例未动）"
+        exit 2
+      }
+      stage "[cli-sync] 已备份既有 CLI 包: ${backup_dir}/${cand_base} (sha256=${existing_sha})"
+    fi
+  fi
+  if [[ -f "${dest_jar}" && "$(sha256_of "${dest_jar}")" == "${CANDIDATE_SHA_ACTUAL}" ]]; then
+    stage "[cli-sync] CLI 目录已存在同指纹产包: ${dest_jar}"
+  else
+    cp "${CANDIDATE_JAR}" "${dest_jar}.tmp.$$" 2>/dev/null || {
+      rm -f "${dest_jar}.tmp.$$" 2>/dev/null || true
+      stage "[cli-sync] ✗ 复制产包到 CLI 目录失败: ${dest_jar}"
+      state_write preflight-failed "${RECOVERY_POINT}" "cli jar copy failed"
+      stage "终态: 失败（交权前闸：CLI 产包同步失败；旧实例未动）"
+      exit 2
+    }
+    copied_sha="$(sha256_of "${dest_jar}.tmp.$$")"
+    if [[ -z "${copied_sha}" || "${copied_sha}" != "${CANDIDATE_SHA_ACTUAL}" ]]; then
+      rm -f "${dest_jar}.tmp.$$" 2>/dev/null || true
+      stage "[cli-sync] ✗ CLI 同步产包指纹不符: ${copied_sha:-empty} != ${CANDIDATE_SHA_ACTUAL}"
+      state_write preflight-failed "${RECOVERY_POINT}" "cli jar sha mismatch"
+      stage "终态: 失败（交权前闸：CLI 同步产包校验失败；旧实例未动）"
+      exit 2
+    fi
+    mv -f "${dest_jar}.tmp.$$" "${dest_jar}" 2>/dev/null || {
+      rm -f "${dest_jar}.tmp.$$" 2>/dev/null || true
+      stage "[cli-sync] ✗ 落盘 CLI 产包失败: ${dest_jar}"
+      state_write preflight-failed "${RECOVERY_POINT}" "cli jar rename failed"
+      stage "终态: 失败（交权前闸：CLI 产包落盘失败；旧实例未动）"
+      exit 2
+    }
+  fi
+  printf '%s\n' "${TARGET_VERSION}" > "${CLI_INSTALL_DIR}/current-version.tmp.$$" 2>/dev/null && \
+    mv -f "${CLI_INSTALL_DIR}/current-version.tmp.$$" "${CLI_INSTALL_DIR}/current-version" 2>/dev/null || {
+    rm -f "${CLI_INSTALL_DIR}/current-version.tmp.$$" 2>/dev/null || true
+    stage "[cli-sync] ✗ 写入 CLI current-version 失败: ${CLI_INSTALL_DIR}/current-version"
+    state_write preflight-failed "${RECOVERY_POINT}" "cli current-version write failed"
+    stage "终态: 失败（交权前闸：CLI current-version 写入失败；旧实例未动）"
+    exit 2
+  }
+  CLI_SYNC_DONE=1
+  CLI_SYNCED_JAR="${dest_jar}"
+  stage "[cli-sync] ✓ 已同步产包到 CLI 安装目录: ${dest_jar}（current-version=${TARGET_VERSION}, sha256=${CANDIDATE_SHA_ACTUAL}）"
+}
+
+restore_cli_install_dir() {
+  [[ "${CLI_SYNC_DONE}" == "1" ]] || return 0
+  if [[ "${CLI_PREV_VERSION_EXISTED}" == "1" && -n "${CLI_PREV_VERSION}" ]]; then
+    printf '%s\n' "${CLI_PREV_VERSION}" > "${CLI_INSTALL_DIR}/current-version.tmp.$$" 2>/dev/null && \
+      mv -f "${CLI_INSTALL_DIR}/current-version.tmp.$$" "${CLI_INSTALL_DIR}/current-version" 2>/dev/null || true
+    stage "[rollback] ✓ 已恢复 CLI current-version=${CLI_PREV_VERSION}"
+  fi
+}
+
+# 双核验门禁: 热切完成后同时校验 ① /api/health version 与目标一致 且 ② 终端 stand version 与目标一致。
+verify_dual_version_gate() {
+  local vport="$1"
+  extract_target_version >/dev/null
+  if [[ -z "${TARGET_VERSION}" ]]; then
+    return 0
+  fi
+  if [[ "${PORT}" != "6138" && "${CLI_SYNC_DONE}" != "1" && "${VERIFY_DUAL}" != "1" ]]; then
+    return 0
+  fi
+  local health_json health_ver cli_cmd cli_out cli_ver
+  health_json="$(curl -fsS -m 5 "http://127.0.0.1:${vport}/api/health" 2>/dev/null || true)"
+  health_ver="$("$(os_python)" -c 'import json, sys; print((json.loads(sys.argv[1]).get("version") or "").strip())' "${health_json}" 2>/dev/null || true)"
+  if [[ -z "${health_ver}" || "${health_ver}" != "${TARGET_VERSION}" ]]; then
+    stage "[verify] ✗ /api/health version 核验失败: 实测=${health_ver:-empty} 期望=${TARGET_VERSION}"
+    if [[ "${LAUNCH_FORM}" == "jar" ]]; then
+      rollback_to_known_good "health version mismatch: ${health_ver:-empty} != ${TARGET_VERSION}" "${vport}"
+    else
+      abandon_restart "health version mismatch: ${health_ver:-empty} != ${TARGET_VERSION}"
+    fi
+  fi
+  if [[ "${SKIP_CLI_SYNC}" == "1" || "${CLI_INSTALL_DIR}" == "none" ]]; then
+    stage "[verify] ✓ /api/health version=${health_ver}（CLI 核验已按配置跳过）"
+    return 0
+  fi
+  cli_cmd="${CLI_BIN}"
+  if [[ -z "${cli_cmd}" && -n "${CLI_INSTALL_DIR}" ]]; then
+    if [[ -f "${CLI_INSTALL_DIR}/stand.cmd" ]]; then
+      cli_cmd="${CLI_INSTALL_DIR}/stand.cmd"
+    elif [[ -x "${CLI_INSTALL_DIR}/stand" ]]; then
+      cli_cmd="${CLI_INSTALL_DIR}/stand"
+    fi
+  fi
+  if [[ -z "${cli_cmd}" ]]; then
+    cli_cmd="stand"
+  fi
+  if [[ "${cli_cmd}" == *.cmd || "${cli_cmd}" == *.bat || "${cli_cmd}" == *.CMD || "${cli_cmd}" == *.BAT ]]; then
+    local win_cmd
+    win_cmd="${cli_cmd}"
+    if command -v cygpath >/dev/null 2>&1; then
+      win_cmd="$(cygpath -w "${cli_cmd}" 2>/dev/null || printf '%s' "${cli_cmd}")"
+    fi
+    cli_out="$(MSYS_NO_PATHCONV=1 cmd.exe /c "\"${win_cmd}\" version" 2>&1 | tr -d '\r' || true)"
+  elif command -v cmd.exe >/dev/null 2>&1 && [[ "$(command -v "${cli_cmd}" 2>/dev/null || true)" == *.cmd ]]; then
+    cli_out="$(MSYS_NO_PATHCONV=1 cmd.exe /c "${cli_cmd} version" 2>&1 | tr -d '\r' || true)"
+  else
+    cli_out="$("${cli_cmd}" version 2>&1 | tr -d '\r' || true)"
+  fi
+  cli_ver="$("$(os_python)" -c '
+import re, sys
+lines = [ln.strip() for ln in (sys.argv[1] or "").splitlines() if ln.strip()]
+val = ""
+for ln in reversed(lines):
+    m = re.match(r"^(?:stand|nebflow)\s+(\S+)$", ln)
+    if m:
+        val = m.group(1)
+        break
+    if re.match(r"^[0-9]{4}\.[0-9]{2}\.[0-9]{2}", ln):
+        val = ln.split()[0]
+        break
+print(val)
+' "${cli_out}" 2>/dev/null || true)"
+  if [[ -z "${cli_ver}" || "${cli_ver}" != "${TARGET_VERSION}" ]]; then
+    stage "[verify] ✗ 终端 stand version 核验失败: 实测=${cli_ver:-empty} 期望=${TARGET_VERSION} (cmd=${cli_cmd}, raw=${cli_out})"
+    if [[ "${LAUNCH_FORM}" == "jar" ]]; then
+      rollback_to_known_good "cli version mismatch: ${cli_ver:-empty} != ${TARGET_VERSION}" "${vport}"
+    else
+      abandon_restart "cli version mismatch: ${cli_ver:-empty} != ${TARGET_VERSION}"
+    fi
+  fi
+  stage "[verify] ✓ 双核验门禁通过: /api/health version=${health_ver}, stand version=${cli_ver} (target=${TARGET_VERSION})"
+}
+
 # 旧腿身份与「可回滚到的可用旧包」——在任何 kill 之前采（kill 之后就不可证了）。
 
 # boot 身份 = pid@进程创建时刻(epoch ms)。这是「这一刻这个 boot」的判据；**版本号不是身份**
@@ -924,6 +1171,7 @@ rollback_to_known_good() {
   log="$SBT_OUT"
   stage "[rollback] ⚠ 交接失败（${reason}）——进入独立恢复腿"
   state_write rollback "${point}" "${reason}"
+  restore_cli_install_dir
   if [[ -z "$point" || "$point" == "none" || ! -r "$point" ]]; then
     stage "[rollback] ✗ 无可用旧包（recoveryPoint=${point:-none}）——如实记「已停未起」，请人工拉起"
     state_write failed "none" "no recovery point: ${reason}"
@@ -1577,6 +1825,7 @@ do_restart() {
           stage "[restart] ✗ 新腿身份不符: ${IDENTITY_WHY}"
           rollback_to_known_good "identity: ${IDENTITY_WHY}" "$PORT"
         fi
+        verify_dual_version_gate "$PORT"
         stage "[restart] ✓ 新实例就绪 pid=$listener 耗时 $(( now2 - started ))s（API=${code}）"
         stage "终态: 成功 pid=$listener API=${code} 耗时 $(( now2 - started ))s"
         state_write ready "${RECOVERY_POINT}" "pid=${listener} api=${code} exit=${STOP_ROUTE:-term}"
@@ -1584,7 +1833,7 @@ do_restart() {
         # 指错家（NEBFLOW_HOME 通常 unset ⇒ 落 ~/.nebflow，引擎读不到）——对齐 NF_HOME。
         printf '{"startedBy":"restart-script"}\n' > "$NF_HOME/.pid.meta" 2>/dev/null || true
         echo "[restart] 前端请刷新重连；会话持久化将自动恢复"
-        { echo "== stand-restart $(ts_str) =="; echo "结果: 成功 pid=$listener API=${code}"; echo "退出路径: ${STOP_ROUTE:-term}"; echo "身份: 新 boot + 候选指纹 $( [[ "${LAUNCH_FORM}" == "jar" ]] && echo "${CANDIDATE_SHA_ACTUAL:-unset}" || echo "sbt" )"; echo "回滚点: ${RECOVERY_POINT:-none}"; echo "四信号快照: ${LAST_SNAPSHOT:-n/a}"; echo "在册 delegate 快照:"; echo "${INTERRUPTED_LIST:-（空）}"; echo "运行日志: ${DETACH_LOG:-（未创建）}"; } > "$REPORT"
+        { echo "== stand-restart $(ts_str) =="; echo "结果: 成功 pid=$listener API=${code}"; echo "退出路径: ${STOP_ROUTE:-term}"; echo "身份: 新 boot + 候选指纹 $( [[ "${LAUNCH_FORM}" == "jar" ]] && echo "${CANDIDATE_SHA_ACTUAL:-unset}" || echo "sbt" )"; echo "CLI同步: $( [[ "${CLI_SYNC_DONE}" == "1" ]] && echo "${CLI_SYNCED_JAR} (current-version=${TARGET_VERSION})" || echo "跳过/未触发" )"; echo "回滚点: ${RECOVERY_POINT:-none}"; echo "四信号快照: ${LAST_SNAPSHOT:-n/a}"; echo "在册 delegate 快照:"; echo "${INTERRUPTED_LIST:-（空）}"; echo "运行日志: ${DETACH_LOG:-（未创建）}"; } > "$REPORT"
         notify_nebula
         exit 0
       fi
@@ -1705,8 +1954,9 @@ case "$MODE" in
       stage "[dry-run]   阶段 1 预检: $( [[ "${LAUNCH_FORM}" == "jar" ]] && echo '候选指纹+装机形态+java 版本（编译预检由指纹闸替代——部署物是 jar，不是源码树）' || echo '编译预检（--no-compile 则跳过）' )"
       stage "[dry-run]   阶段 2 预检: 隔离 canary 真启动验证（port=${CANARY_PORT}）"
       stage "[dry-run]   阶段 3 预检: 退出路径自证（在带排水门 GET /api/shutdown；无门则按 REQUIRE_GRACEFUL 决策）"
-      stage "[dry-run]   阶段 4 动作: 旧实例退出（门 or TERM→KILL）→ 进程表验证死亡 → TIME_WAIT 排空"
-      stage "[dry-run]   阶段 5 动作: 起新腿（形态见上）→ 就绪 + 身份(SHA+boot)核验 → 失败则回滚旧包"
+      stage "[dry-run]   阶段 4 动作: 防回滚双同步（jar 模式同步产包到 PATH 命中的 CLI 安装目录 + 维护 current-version + 保留旧包备份）"
+      stage "[dry-run]   阶段 5 动作: 旧实例退出（门 or TERM→KILL）→ 进程表验证死亡 → TIME_WAIT 排空"
+      stage "[dry-run]   阶段 6 动作: 起新腿（形态见上）→ 就绪 + 身份(SHA+boot) + 双核验(/api/health version 与 stand version 一致) → 失败则回滚旧包"
       stage "[dry-run]   真实模式将跳过四信号 S1-S4 / 300s 观察窗 / 终检（断点续跑兜底）"
       do_restart   # do_restart 的 dry-run 分支打印杀/起计划后按约定退出（exit 0）
     fi
@@ -1731,6 +1981,7 @@ case "$MODE" in
     # v4.8 交权前闸 ③: 退出路径自证（无门 + REQUIRE_GRACEFUL=1 ⇒ 在动旧实例之前就放弃）
     preflight_exit_path "$PORT"
     preflight_canary
+    sync_cli_install_dir
     LAST_SNAPSHOT="hot 主路径（按设计跳过四信号/观察窗/终检；编译预检+canary+进程表验证护栏全保留）"
     stage "[hot] 预检链全过（编译 + canary）——进入重启动作"
     do_restart ;;

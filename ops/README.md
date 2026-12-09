@@ -670,3 +670,11 @@ daemon.out 前后对照（10:32「已自动重登记」→10:48「不属于本�
    入库目的是换机/灾备有源可寻。旧名 `nebflow-restart.sh` 的自造副本在 live 侧已被
    `ops/bin/nebflow-restart-shim` 的弃用垫片取代（打印一行提示后 exec 转发），
    老调用点/老脚本/老文档里的旧名一律继续可用。
+
+## 热重启防回滚规范（双同步 + 双核验门禁）
+
+针对「仅替换/拉起 `target/scala-3.5.2/` 产包而未同步 CLI 安装目录，导致 `stand version` / `stand restart` 扫到旧包回滚」的分裂风险，`ops/stand-restart.sh`（v4.9 起）在 `jar` 形态热切 `:6138` 时强制执行：
+
+1. **双同步（`sync_cli_install_dir`）**：在 `preflight_canary` 通过后、停止旧实例前，自动解析 `PATH` 命中的 CLI 安装目录（Windows 默认 `%LOCALAPPDATA%\stand\`，macOS/Linux 默认 `~/.stand/bin` 或 `which stand` 所在目录，可用 `NEBFLOW_RESTART_CLI_DIR` 覆盖、`NEBFLOW_RESTART_SKIP_CLI_SYNC=1` 显式跳过），将目标产包原子落盘（同版本不同 SHA 时先备份至 `backups/jar-sync-<ts>/`），并更新 `current-version`（同时写 `previous-version`）。
+2. **双核验门禁（`verify_dual_version_gate`）**：新实例就绪且 SHA+boot 身份自证后，同时校验 ① `GET http://127.0.0.1:6138/api/health` 的 `version` 与目标版本一致，且 ② 终端 `stand version` 输出与目标版本一致；任一不符立即触发回滚并恢复 `current-version` 指针。
+3. **对应单测**：`python3 ops/test/restart-cli-sync-gate.test.py`。

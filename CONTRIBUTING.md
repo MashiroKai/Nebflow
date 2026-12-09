@@ -43,6 +43,16 @@ node scripts/build-web.mjs    # esbuild bundle -> build/web-dist
 
 The `Makefile` wraps the common invocations: `make compile`, `make run`, `make assembly`, `make install` (JAR to `~/.local/bin`), and `make check` (compile + format/lint checks, see [Code style](#code-style)).
 
+### Local hot-restart anti-rollback discipline
+
+To prevent split-brain version drift between a running `:6138` instance (e.g., launched from `target/scala-3.5.2/`) and the `stand` CLI on `PATH` (which can cause `stand version` or `stand restart` to resolve an older jar):
+
+1. **Dual-Sync (before cutting `:6138`)**: Whenever hot-restarting or swapping the local `:6138` instance, sync the target assembly jar into the CLI install directory matched by `PATH` (`%LOCALAPPDATA%\stand\` on Windows; the `stand` install dir such as `~/.stand/bin` on macOS/Linux), update `current-version` (when pointer layout is used or maintained), and back up any existing same-name jar before replacing it (keeping older version jars intact as rollback points).
+2. **Dual-Verify Gate (after cutting `:6138`)**: After the new instance is up, verify BOTH:
+   - `GET http://127.0.0.1:6138/api/health` returns `"version"` matching the target version, AND
+   - terminal `stand version` outputs the same target version.
+   If either check fails, roll back or fail closed rather than leaving a split state. `ops/stand-restart.sh` automates both steps (`sync_cli_install_dir` and `verify_dual_version_gate`).
+
 ## Bot feature hidden by default
 
 Resident Bot and temp-session entries ship sealed in every build (including release installers); enable them locally with `"features": { "bot": true }` in `<home>/nebflow.json` and reload — the switch is `src/main/resources/web/js/featureFlags.js` → `botEnabled()`.
