@@ -1028,6 +1028,7 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
   if (friendsRefreshed && modalEls) {
     applyBlockState(currentConv());
     const c = currentConv();
+    updateModalTitle(c);
     if (c && c.kind === 'group') {
       paintGroupSenderNames(c);
       // The member drawer is another render point this module does not own
@@ -1062,6 +1063,10 @@ function rosterSignature(list) {
     if (!c) continue;
     parts.push(
       c.conversationId,
+      (c.friend && c.friend.remark) || '',
+      (c.friend && c.friend.name) || '',
+      c.remark || '',
+      c.title || '',
       (c.lastMessage && c.lastMessage.id) || '',
       convSortTimestamp(c),
       convPinned(c) ? 1 : 0,

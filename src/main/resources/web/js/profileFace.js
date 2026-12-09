@@ -182,6 +182,12 @@ function fieldRow(spec) {
       const fresh = await readFieldValue(spec.field);
       input.value = fresh || '';
       baseline = input.value;
+      if (current && current.kind === 'friend' && spec.field === 'remark') {
+        if (current.conv) current.conv.remark = fresh || null;
+        const heroName = overlay?.querySelector('.pf-hero-name');
+        if (heroName) heroName.textContent = subjectTitle();
+        emit(window, EVENTS.FM_REMARK_CHANGED, { userId: current.id, remark: fresh || null });
+      }
       // 列表面的**唯一刷新信号**（禁本模块自己去摸 contacts/messages 的 DOM）：
       // 好友域 ⇒ `fm-friends-changed`（contacts 重取 + messages 重取会话），
       // 群域 ⇒ `fm-groups-changed`。这正是「描述进检索」成立的前提——过滤面读的是
