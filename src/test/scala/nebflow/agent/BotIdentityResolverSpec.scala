@@ -85,8 +85,8 @@ class BotIdentityResolverSpec extends FunSuite:
     finally os.remove.all(dir)
   }
 
-  test("buildBotAllowedToolSet always includes AskUserQuestion, WebSearch, WebFetch even with empty plugins or no sessionId") {
-    val expectedMandatory = Set("AskUserQuestion", "WebSearch", "WebFetch")
+  test("buildBotAllowedToolSet always includes AskUserQuestion, WebSearch, WebFetch, Card even with empty plugins or no sessionId") {
+    val expectedMandatory = Set("AskUserQuestion", "WebSearch", "WebFetch", "Card")
     assertEquals(BotIdentityResolver.BotMandatoryTools, expectedMandatory)
 
     val noSessionTools = BotIdentityResolver.buildBotAllowedToolSet(None, Set.empty)

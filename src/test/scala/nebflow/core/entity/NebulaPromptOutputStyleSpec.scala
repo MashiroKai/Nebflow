@@ -123,13 +123,18 @@ class NebulaPromptOutputStyleSpec extends FunSuite:
     assert(v.contains("an emoji"), "emoji for mood is allowed")
     assert(v.contains("Short is not robotic"), "short ≠ robotic")
 
-  test("陈旧的 Card 指针已修（Card 工具 2026-10-03 退役，指向它等于教模型调错工具）"):
+  test("Card 指针已同步为 2026-12-09 全会话恢复口径（Card = 演示，Pop = 交付）"):
     val p = nebulaPrompt
-    assert(!p.contains("MUST be rendered with the Card tool"), "the retired-tool instruction is gone")
-    assert(!p.contains("use Card for status and results"), "the second retired-tool instruction is gone")
+    assert(!p.contains("MUST be rendered with the Card tool"), "the old pre-retirement instruction is gone")
+    assert(!p.contains("use Card for status and results"), "the second old instruction is gone")
+    assert(!p.contains("the Card tool is retired"), "the retired-tool claim is gone after 2026-12-09 restore")
     assert(
-      p.contains("the Card tool is retired, `Pop` is the surface for files and images"),
-      "the retired state is stated in place, so the model cannot re-derive the old pointer"
+      p.contains("`Card` is the surface for one-off visual/interactive demos"),
+      "the restored Card demo role is stated in place"
+    )
+    assert(
+      p.contains("`Pop` is the delivery surface for retained files, reports, and images"),
+      "the Pop delivery role is stated in place"
     )
 
   // ============================================================

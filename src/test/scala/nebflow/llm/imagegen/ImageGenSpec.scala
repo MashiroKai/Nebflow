@@ -220,7 +220,7 @@ class ImageGenSpec extends munit.FunSuite:
   }
 
   test("seal: 期望常量 = 静态集大小（24；AskHostReply/AskHostClarify 在集内）") {
-    // 2026-12-07 bot-unify-phase3: +ChatHistorySearch, +Card (24 → 26)
+    // 2026-12-09 Card 全会话恢复: +Card (25 → 26)
     assertEquals(nebflow.agent.AgentCore.RootOrchestrationToolsExpectedSize, 26)
   }
 end ImageGenSpec

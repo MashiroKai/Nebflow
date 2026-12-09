@@ -41,7 +41,7 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
 
   // ── ① Ask 拿得到 Card ────────────────────────────────────────────────────
 
-  test("① Canvas Ask is the ONE identity whose face carries Card"):
+  test("① Canvas Ask, Temp, and Bot/Root main sessions carry Card while Ask keeps its closed set"):
     val ask = ToolFaceReadings.row(AskLeg)
     assert(
       ask.allowedHas("Card"),
@@ -53,9 +53,11 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
       AskSessions.AllowedTools,
       "the ask face must be exactly AskSessions.AllowedTools (closed set)"
     )
-    // uicard rollout (2026-12-08): Ask = uicard + Card; Bot/Temp = uicard + Pop.
-    assert(AskSessions.AskExclusiveTools.contains("Card"), "Card must be Ask-exclusive")
-    assert(!AskSessions.TempSessionAllowedTools.contains("Card"), "Card must not be in TempSessionAllowedTools")
+    // 2026-12-09 裁定：Ask = uicard + Card; Bot / 临时 = uicard + Pop + Card; 次级 agent 排除 Card。
+    assert(!AskSessions.AskExclusiveTools.contains("Card"), "Card must not be in AskExclusiveTools (moved to UserFacingOnlyTools)")
+    assert(AskSessions.UserFacingOnlyTools.contains("Card"), "Card must be in UserFacingOnlyTools")
+    assert(AskSessions.TempSessionAllowedTools.contains("Card"), "Card must be in TempSessionAllowedTools")
+    assert(AskSessions.TempSessionAllowedTools.contains("Pop"), "Pop must stay in TempSessionAllowedTools")
     // LLM 实际面：注册表里能取到 Card 的 schema（否则名字进集也发不出去）。
     assert(
       ask.llmFaceHas("Card"),
@@ -141,10 +143,11 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
     assert(ToolRegistry.TOOL_MAP.contains("Pop"), "Pop stays registered")
     // Pop 不在 ask 面（ask 面是封闭集，Card 的复活不得顺带把 Pop 带进去）。
     assert(!AskSessions.AllowedTools.contains("Pop"), "Pop must NOT enter the ask face")
-    // Pop 仍只挂在 Nebula 的编排面上；Phase 3: Card 开放给 Bot/Root 面。
+    // Pop 仍只挂在 Nebula 的编排面上；2026-12-09 裁定：Card 恢复给 Nebula root / Bot / 临时主会话。
     val nb = ToolFaceReadings.row("Nebula root (converged, decl=[])")
     assert(nb.allowedHas("Pop"), "Pop stays on the Nebula root face")
-    assert(!nb.allowedHas("Card"), "uicard rollout: Nebula root/Bot face uses Pop, not Card")
+    assert(nb.allowedHas("Card"), "2026-12-09 ruling: Nebula root/Bot face carries Card alongside Pop")
+    assert(nb.llmFaceHas("Card"), "2026-12-09 ruling: Card schema reaches Nebula root LLM face")
     val general = ToolFaceReadings.row("general (tools=[*])")
     assert(!general.allowedHas("Pop"), "Pop stays off the general face")
 
@@ -157,5 +160,83 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
       !nebflow.core.tools.RemoteExecutor.remoteableTools.contains("Pop"),
       "Pop must not be remotely executable"
     )
+
+  test("⑤ 2026-12-09 Card restore: subagent-worker & secondary prefixes excluded; Bot/Temp/Ask persist to cards/; prompt updated"):
+    // 1. subagent-worker (mode="worker") must NOT have Card even if tools=["*"]
+    object WorkerProbe extends AgentCore:
+      def allowed(d: nebflow.actor.AgentDef): Set[String] = buildAllowedToolSet(d)
+    val workerAllowed = WorkerProbe.allowed(
+      nebflow.actor.AgentDef(name = nebflow.core.entity.BuiltinAgents.SubagentWorkerName, description = "", tools = List("*"))
+    )
+    assert(!workerAllowed.contains("Card"), s"subagent-worker must not carry Card: $workerAllowed")
+    assert(!workerAllowed.contains("Pop"), s"subagent-worker must not carry Pop: $workerAllowed")
+
+    // 2. All secondary/background session prefixes are refused by CardTool in-tool gate
+    nebflow.shared.SessionScope.BackgroundAgentPrefixes.foreach { prefix =>
+      val res = cardTool
+        .call(
+          JsonObject("html" -> io.circe.Json.fromString("<div>blocked</div>")),
+          ToolContext(projectRoot = "/tmp", sessionId = Some(s"${prefix}test1234"))
+        )
+        .unsafeRunSync()
+      assert(res.isLeft, s"background/secondary prefix '$prefix' must be refused by CardTool")
+    }
+
+    // 3. Bot, Temp, and Ask sessions succeed and persist to cards/ (isolated dataRoot)
+    val prevRoot = nebflow.shared.PathUtil.dataRoot
+    val tempRoot = os.pwd / "target" / "test-card-restore-cards"
+    try
+      os.remove.all(tempRoot)
+      os.makeDir.all(tempRoot)
+      nebflow.shared.PathUtil.setDataRoot(tempRoot)
+      val sessionSamples = List(
+        "bot-main-3f2b0c1a-1111-2222-3333-444455556666",
+        "temp-main-4f2b0c1a-1111-2222-3333-444455556666",
+        "ask-12345678"
+      )
+      sessionSamples.foreach { sid =>
+        val res = cardTool
+          .call(
+            JsonObject(
+              "title" -> io.circe.Json.fromString(s"verify-$sid"),
+              "html" -> io.circe.Json.fromString("<div>ok</div>")
+            ),
+            ToolContext(projectRoot = "/tmp", sessionId = Some(sid))
+          )
+          .unsafeRunSync()
+        val body = res.getOrElse(fail(s"CardTool failed for $sid: $res"))
+        val rawJson = body.stripPrefix("___CARD_HTML___")
+        val json = io.circe.parser.parse(rawJson).getOrElse(fail(s"invalid json: $body"))
+        val persistOk = json.hcursor.downField("persist").get[Boolean]("ok").getOrElse(false)
+        val persistPathStr = json.hcursor.downField("persist").get[String]("path").getOrElse("")
+        assert(persistOk, s"CardTool must persist to cards/ for $sid: $body")
+        assert(persistPathStr.nonEmpty, s"persist.path must be non-empty for $sid")
+        val p = java.nio.file.Paths.get(persistPathStr)
+        assert(java.nio.file.Files.exists(p), s"persisted card file must exist: $p")
+        assert(p.getParent.getFileName.toString == "cards", s"card must be persisted under cards/: $p")
+      }
+    finally
+      nebflow.shared.PathUtil.setDataRoot(prevRoot)
+      os.remove.all(tempRoot)
+
+    // 4. PromptSections.uiCardSelectionSection & PromptCatalog have new decision tree without stale wording
+    val sec = PromptSections.uiCardSelectionSection
+    assert(!sec.contains("(in Ask sessions, use `Card`)"), "stale '(in Ask sessions, use `Card`)' must be removed")
+    assert(!sec.contains("(or `Card` in Ask)"), "stale '(or `Card` in Ask)' must be removed")
+    assert(sec.contains("一次性演示/画稿（可含交互）"), "new Card demo rule must be present")
+    assert(sec.contains("交付物/要留存的文件（不限 HTML）"), "new Pop delivery rule must be present")
+    assert(sec.contains("delegate/subagent"), "secondary agent exclusion must be stated")
+
+    val botBlocks = PromptSections.buildConditionalBlocks(
+      PromptSections.PromptContext(
+        availableTools = BotIdentityResolver.BotMandatoryTools + "Pop",
+        isRootAgent = true
+      )
+    )
+    assert(botBlocks.contains("一次性演示/画稿（可含交互）"), "Bot prompt must inject new uiCardSelectionSection")
+    assert(!botBlocks.contains("(in Ask sessions, use `Card`)"), "Bot prompt must not carry stale Ask-only Card wording")
+
+    val nebulaTpl = nebflow.prompts.PromptCatalog.Roles.NebulaPromptTemplate
+    assert(!nebulaTpl.contains("Card tool is retired"), "PromptCatalog must not claim Card tool is retired")
 
 end CardToolReviveFaceSpec

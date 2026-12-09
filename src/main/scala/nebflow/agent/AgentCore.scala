@@ -528,21 +528,14 @@ object AgentCore:
     "Bash",
     "Write",
     "Edit",
-    // Card **曾退役**（pop-upgrade 批 2026-10-03 作者令「去掉card工具」）：从本集
-    // 摘除（19 → 18，见 RootOrchestrationToolsExpectedSize）。**card-tool-revive
-    // 批（2026-11-18 作者令「找到我们 git 历史中的 card 工具 让 canvas ask 可以使用
-    // card 工具」）复活了工具本体，但本集逐字不含它**——复活后的授权面 = Canvas Ask
-    // 唯一（`AskSessions.AskExclusiveTools` 单点；见 registry.scala 的 "Card" 条目）。
-    // Nebula 面的「向用户展示成果」职责仍在 Pop（媒体对话内直显叠卡 / 文件卡片转发
-    // Canvas，见 PopTool 的 pop-upgrade 批注）；两张牌职责不重叠：Card = 提问者在
-    // ask 里让 agent 直接出 HTML 卡；Pop = Nebula root 展示已完成工件。
-    // 历史沿革（史实）：commit 793f62c1（2026-08-11）曾整体删除，2026-09-05 08:40
-    // 作者裁定解封恢复，2026-10-03 本集终裁摘除（工具本体同批删除），2026-11-18
-    // 复活但只给 ask。
-    // 用户面（Pop = Nebula 专属可视化出口，2026-09-10 作者裁定——Nebula 本体
-    // 专属保留；非 Nebula 身份由 NebulaExclusiveTools 剥 + PopTool 身份闸兜底）
+    // Card（2026-12-09 作者裁定「恢复 但是排除delegate subagent等次级的agent」）：
+    // 全会话主会话（Ask / Bot / 临时 / Nebula root）恢复 Card 演示/画稿面；
+    // delegate / subagent 等次级 agent 仍不装载 Card（buildAllowedToolSet 尾段
+    // UserFacingOnlyTools 剥除 + CardTool 工具内 SessionScope.isMainSession 双保险）。
+    // Pop 保留交付职责（不限 HTML，任意要留存的交付物）。
     "AskUserQuestion",
     "Pop",
+    "Card",
     // 平台
     "Schedule",
     // 记忆（§C.2 MemoryNote）

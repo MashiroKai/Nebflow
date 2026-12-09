@@ -13,7 +13,7 @@ import nebflow.shared.{AgentModelConfig, Message, NebflowLogger, SessionMeta}
  * Keeps Bot execution strictly isolated from the Nebula orchestrator prompt and root tools:
  *   - System prompt uses `BotRecord.intro` as persona + basic behavior & safety rules.
  *   - Model uses `BotRecord.modelRef` when configured, otherwise falls back to the global default chain.
- *   - Tools include `BotMandatoryTools` (`AskUserQuestion`, `WebSearch`, `WebFetch`) plus tools/skills from
+ *   - Tools include `BotMandatoryTools` (`AskUserQuestion`, `WebSearch`, `WebFetch`, `Card`) plus tools/skills from
  *     explicitly authorized & mounted plugins (`SessionPluginMounts`).
  */
 object BotIdentityResolver:
@@ -35,7 +35,7 @@ object BotIdentityResolver:
   val TempSessionAgentName: String = "temp"
 
   /** Unremovable mandatory base tools for every user-facing Bot session. */
-  val BotMandatoryTools: Set[String] = Set("AskUserQuestion", "WebSearch", "WebFetch")
+  val BotMandatoryTools: Set[String] = Set("AskUserQuestion", "WebSearch", "WebFetch", "Card")
 
   def buildTempSessionSystemPrompt: String =
     """You are a helpful AI assistant in a lightweight temporary chat session.

@@ -894,7 +894,7 @@ class AllowedToolSetSpec extends FunSuite:
       assertEquals(listNames, nebflow.core.ask.AskSessions.TempSessionAllowedTools)
       assert(planNames.contains("AskUserQuestion"), "tempSession must expose AskUserQuestion")
       assert(planNames.contains("Pop"), "tempSession must expose Pop")
-      assert(!planNames.contains("Card"), "tempSession must not expose Card")
+      assert(planNames.contains("Card"), "tempSession must expose Card")
       Set("Delegate", "Mail", "Project", "AgentControl", "Task", "Schedule", "TaskList").foreach { forbidden =>
         assert(!planNames.contains(forbidden), s"tempSession must not expose orchestration tool $forbidden")
       }

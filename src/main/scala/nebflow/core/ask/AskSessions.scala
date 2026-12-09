@@ -41,7 +41,8 @@ object AskSessions:
     // PDF note/ask 批（2026-11-18）：PdfPage = 绑定 PDF 的按需取页件（只读缓存
     // 条目，不整篇载入；答案引用页码的取数面）。ask 专属同 ask_edit。
     // gitviz 分支管理问答批（2026-11-19 第二轮）：gitviz_graph / gitviz_handoff。
-    // Phase 3：Card 已从本集解绑，对 Bot、临时会话与 Canvas Ask 均开放。
+    // 2026-12-09 裁定：Card 恢复至全会话主会话（Ask / Bot / 临时），移入 UserFacingOnlyTools；
+    // delegate / subagent 等次级 agent 仍不装载 Card。
     Set(
       "message_record_search",
       "send_message_to_main_chat",
@@ -49,23 +50,22 @@ object AskSessions:
       "ask_write",
       "PdfPage",
       "gitviz_graph",
-      "gitviz_handoff",
-      "Card"
+      "gitviz_handoff"
     )
 
   /** Kernel base tools shared across Temp and Canvas Ask sessions (no orchestration tools). */
   val KernelBaseTools: Set[String] =
     Set("Read", "Glob", "Grep", "Write", "Edit", "Bash")
 
-  /** Tools exposed only to user-facing sessions (Bot/Temp/Ask), stripped from background/node/general roles. */
+  /** Tools exposed only to user-facing main sessions (Bot/Temp/Ask), stripped from delegate/subagent/background/node/general roles. */
   val UserFacingOnlyTools: Set[String] =
-    Set("ChatHistorySearch", "HandoffToBot")
+    Set("ChatHistorySearch", "HandoffToBot", "Card")
 
-  /** Temp session toolset: Kernel base tools + AskUserQuestion + Pop + WebSearch/WebFetch + ChatHistorySearch + HandoffToBot. */
+  /** Temp session toolset: Kernel base tools + AskUserQuestion + Pop + WebSearch/WebFetch + ChatHistorySearch + HandoffToBot + Card. */
   val TempSessionAllowedTools: Set[String] =
     KernelBaseTools ++ Set("WebSearch", "WebFetch", "AskUserQuestion", "Pop") ++ UserFacingOnlyTools
 
-  /** Canvas Ask toolset: Ask exclusives (incl. Card) + Kernel base tools + WebSearch/WebFetch + ChatHistorySearch + HandoffToBot (no Pop). */
+  /** Canvas Ask toolset: Ask exclusives + Kernel base tools + WebSearch/WebFetch + ChatHistorySearch + HandoffToBot + Card (no Pop). */
   val AllowedTools: Set[String] =
     AskExclusiveTools ++ (TempSessionAllowedTools - "AskUserQuestion" - "Pop")
 
