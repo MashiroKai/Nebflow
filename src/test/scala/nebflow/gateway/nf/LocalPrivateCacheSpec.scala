@@ -94,13 +94,17 @@ class LocalPrivateCacheSpec extends FunSuite:
     try
       val store = new LocalPrivateCacheStore(rootDir = tmp / "obj")
       val msgStore = new LocalMessageCacheStore(rootDir = tmp / "msg")
+      val capStore = new NfCacheCapabilityStore()
+      val verifier: (String, String, String, String) => IO[Either[String, Unit]] = (_, cap, bDev, acct) =>
+        IO.pure(capStore.consumeAndVerify(cap, acct, bDev).map(_ => ()))
       val cfg = CrossDeviceCacheConfig(privateFileCacheEnabled = true, messageCacheEnabled = true)
       val routes = new LocalPrivateCacheRoutes(
         store = store,
         msgStore = msgStore,
         gatewayPort = PortB,
         configProvider = () => cfg,
-        deviceIdProvider = () => Some("device-B-uuid")
+        deviceIdProvider = () => Some("device-B-uuid"),
+        capabilityVerifier = Some(verifier)
       ).routes.orNotFound
 
       // 1. Non-loopback or bad Origin rejected with 403 and no ACAO
@@ -110,14 +114,27 @@ class LocalPrivateCacheSpec extends FunSuite:
       assertEquals(badOriginResp.status, Status.Forbidden)
       assert(badOriginResp.headers.get(CIString("Access-Control-Allow-Origin")).isEmpty)
 
-      // 2. Mint scoped grant for u1
-      val grantResp = routes
+      // 1b. Allowed Origin but missing capability (simulating local OS process spoofing Origin) -> 403
+      val noCapResp = routes
         .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "u1".asJson)))
+        .unsafeRunSync()
+      assertEquals(noCapResp.status, Status.Forbidden)
+
+      // 2. Mint capability on A & exchange for scoped grant on B for u1
+      val cap1 = capStore.mint("u1", "device-B-uuid", "auth-A").capability
+      val grantResp = routes
+        .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "u1".asJson, "capability" -> cap1.asJson)))
         .unsafeRunSync()
       assertEquals(grantResp.status, Status.Ok)
       assertEquals(grantResp.headers.get(CIString("Access-Control-Allow-Origin")).map(_.head.value), Some(OriginA))
       val grantJson = grantResp.as[Json].unsafeRunSync()
       val grantToken = grantJson.hcursor.downField("grant").as[String].toOption.get
+
+      // 2b. Replaying the same capability must be rejected (403)
+      val replayResp = routes
+        .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "u1".asJson, "capability" -> cap1.asJson)))
+        .unsafeRunSync()
+      assertEquals(replayResp.status, Status.Forbidden)
 
       // 3. Put and Get object for u1
       val bytes = "secret-png-payload".getBytes(StandardCharsets.UTF_8)
@@ -266,16 +283,19 @@ class LocalPrivateCacheSpec extends FunSuite:
 
       // Gate: messageCacheEnabled = false rejects /api/local-cache/messages/*
       val objStore = new LocalPrivateCacheStore(rootDir = tmp / "obj")
+      val capStore2 = new NfCacheCapabilityStore()
       val disabledRoutes = new LocalPrivateCacheRoutes(
         store = objStore,
         msgStore = msgStore2,
         gatewayPort = PortB,
         configProvider = () => CrossDeviceCacheConfig(privateFileCacheEnabled = true, messageCacheEnabled = false),
-        deviceIdProvider = () => Some("device-B-uuid")
+        deviceIdProvider = () => Some("device-B-uuid"),
+        capabilityVerifier = Some((_, cap, bDev, acct) => IO.pure(capStore2.consumeAndVerify(cap, acct, bDev).map(_ => ())))
       ).routes.orNotFound
 
+      val cap2 = capStore2.mint("u2", "device-B-uuid", "auth-A").capability
       val grantResp = disabledRoutes
-        .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "u2".asJson)))
+        .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "u2".asJson, "capability" -> cap2.asJson)))
         .unsafeRunSync()
       assertEquals(grantResp.status, Status.Ok)
       val grantToken = grantResp.as[Json].unsafeRunSync().hcursor.downField("grant").as[String].toOption.get
@@ -320,6 +340,122 @@ class LocalPrivateCacheSpec extends FunSuite:
         .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "u1".asJson)))
         .unsafeRunSync()
       assertEquals(grantResp.status, Status.Forbidden)
+    finally os.remove.all(tmp)
+  }
+
+  test("A-side grant-capability / verify-capability endorsement, replay guard, binding check, and authority-unreachable degradation") {
+    val tmp = os.temp.dir(prefix = "nf-cap-endorse-")
+    try
+      val tokenRef = Ref.unsafe[IO, String]("file-tok-123")
+      val sessions = GatewaySessionStore.unsafeCreate()
+      val policy = NfFilePolicy.NfPathPolicy.memoized()
+      val objects = NfObjStore.unsafeCreate()
+      val capStore = new NfCacheCapabilityStore()
+      val appA = NfFileRoutes
+        .nfCacheDescribeRoutes(tokenRef, policy, sessions, tmp.toNIO, objects, capabilities = capStore)
+        .orNotFound
+
+      // 1. Unauthenticated caller cannot mint capability on A
+      val unauthCap = appA
+        .run(
+          Request[IO](Method.POST, Uri.unsafeFromString("/api/nf-cache/grant-capability"))
+            .withEntity(Json.obj("bDeviceId" -> "device-B-uuid".asJson))
+        )
+        .unsafeRunSync()
+      assert(unauthCap.status == Status.Unauthorized || unauthCap.status == Status.Forbidden)
+
+      // 2. Authenticated caller mints capability bound to (accountSub, bDeviceId, exp <= 5 min)
+      val mintResp = appA
+        .run(
+          Request[IO](Method.POST, Uri.unsafeFromString("/api/nf-cache/grant-capability"))
+            .putHeaders(Header.Raw(CIString("Authorization"), "Bearer file-tok-123"))
+            .withEntity(Json.obj("bDeviceId" -> "device-B-uuid".asJson))
+        )
+        .unsafeRunSync()
+      assertEquals(mintResp.status, Status.Ok)
+      assertEquals(mintResp.headers.get(CIString("Cache-Control")).map(_.head.value), Some("no-store"))
+      val mintJs = mintResp.as[Json].unsafeRunSync()
+      val cap = mintJs.hcursor.downField("capability").as[String].toOption.get
+      val exp = mintJs.hcursor.downField("expiresAt").as[Long].toOption.get
+      assert(cap.nonEmpty)
+      assert(exp - System.currentTimeMillis() <= 5L * 60 * 1000 + 1000L)
+
+      // 3. Binding mismatch (wrong bDeviceId) must be rejected and consume capability
+      val wrongDevResp = appA
+        .run(
+          Request[IO](Method.POST, Uri.unsafeFromString("/api/nf-cache/verify-capability"))
+            .withEntity(Json.obj("capability" -> cap.asJson, "bDeviceId" -> "other-device".asJson, "accountSub" -> "local-owner".asJson))
+        )
+        .unsafeRunSync()
+      assertEquals(wrongDevResp.status, Status.Forbidden)
+
+      // 4. Mint fresh capability and wire B routes to A
+      val mintResp2 = appA
+        .run(
+          Request[IO](Method.POST, Uri.unsafeFromString("/api/nf-cache/grant-capability"))
+            .putHeaders(Header.Raw(CIString("Authorization"), "Bearer file-tok-123"))
+            .withEntity(Json.obj("bDeviceId" -> "device-B-uuid".asJson))
+        )
+        .unsafeRunSync()
+      val cap2 = mintResp2.as[Json].unsafeRunSync().hcursor.downField("capability").as[String].toOption.get
+
+      @volatile var aReachable = true
+      val routesB = new LocalPrivateCacheRoutes(
+        store = new LocalPrivateCacheStore(rootDir = tmp / "obj"),
+        msgStore = new LocalMessageCacheStore(rootDir = tmp / "msg"),
+        gatewayPort = PortB,
+        configProvider = () => CrossDeviceCacheConfig(privateFileCacheEnabled = true, messageCacheEnabled = true),
+        deviceIdProvider = () => Some("device-B-uuid"),
+        capabilityVerifier = Some { (_, c, bDev, acct) =>
+          if !aReachable then IO.pure(Left("authority-unreachable"))
+          else
+            appA
+              .run(
+                Request[IO](Method.POST, Uri.unsafeFromString("/api/nf-cache/verify-capability"))
+                  .withEntity(Json.obj("capability" -> c.asJson, "bDeviceId" -> bDev.asJson, "accountSub" -> acct.asJson))
+              )
+              .flatMap { r =>
+                if r.status == Status.Ok then IO.pure(Right(()))
+                else r.as[Json].map(j => Left(j.hcursor.downField("reason").as[String].getOrElse("rejected")))
+              }
+        }
+      ).routes.orNotFound
+
+      // 5. /api/local-cache/info returns bDeviceId with no-store
+      val infoResp = routesB.run(loopbackReq(Method.GET, "/api/local-cache/info")).unsafeRunSync()
+      assertEquals(infoResp.status, Status.Ok)
+      assertEquals(infoResp.as[Json].unsafeRunSync().hcursor.downField("bDeviceId").as[String], Right("device-B-uuid"))
+
+      // 6. Exchange cap2 for grant on B -> 200 OK
+      val okGrant = routesB
+        .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "local-owner".asJson, "capability" -> cap2.asJson)))
+        .unsafeRunSync()
+      assertEquals(okGrant.status, Status.Ok)
+      val grantTok = okGrant.as[Json].unsafeRunSync().hcursor.downField("grant").as[String].toOption.get
+
+      // 7. When A becomes unreachable: new grant fails (503), existing grant still works
+      aReachable = false
+      val mintResp3 = appA
+        .run(
+          Request[IO](Method.POST, Uri.unsafeFromString("/api/nf-cache/grant-capability"))
+            .putHeaders(Header.Raw(CIString("Authorization"), "Bearer file-tok-123"))
+            .withEntity(Json.obj("bDeviceId" -> "device-B-uuid".asJson))
+        )
+        .unsafeRunSync()
+      val cap3 = mintResp3.as[Json].unsafeRunSync().hcursor.downField("capability").as[String].toOption.get
+      val downGrant = routesB
+        .run(loopbackReq(Method.POST, "/api/local-cache/grant").withEntity(Json.obj("accountSub" -> "local-owner".asJson, "capability" -> cap3.asJson)))
+        .unsafeRunSync()
+      assertEquals(downGrant.status, Status.ServiceUnavailable)
+
+      val existingWorks = routesB
+        .run(
+          loopbackReq(Method.POST, "/api/local-cache/check")
+            .putHeaders(Header.Raw(CIString("X-Stand-Cache-Grant"), grantTok))
+            .withEntity(Json.obj("items" -> Json.arr()))
+        )
+        .unsafeRunSync()
+      assertEquals(existingWorks.status, Status.Ok)
     finally os.remove.all(tmp)
   }
 

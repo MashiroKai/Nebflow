@@ -482,6 +482,63 @@ async function main() {
     check('P1-10MiB-PDF-speed', warmP95 <= coldP95 * 0.30,
       `warm_p50=${warmP50}ms warm_p95=${warmP95}ms vs cold_p50=${coldP50}ms cold_p95=${coldP95}ms (ratio=${(warmP95 / coldP95).toFixed(3)})`);
 
+    // ── S1-S3: 安全回归用例（伪造Origin无capability / capability重放 / A不可达降级）──
+    const spoofNoCapRes = await fetch(`${BASE_B}/api/local-cache/grant`, {
+      method: 'POST',
+      headers: { Origin: ORIGIN_A, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountSub: 'local' }),
+    });
+    check('S1-spoofed-origin-no-capability-rejected', spoofNoCapRes.status === 403, `status=${spoofNoCapRes.status}`);
+
+    const infoRes = await fetch(`${BASE_B}/api/local-cache/info`, { headers: { Origin: ORIGIN_A } });
+    const infoJson = await infoRes.json();
+    const bDeviceId = infoJson.bDeviceId;
+
+    const capRes1 = await fetch(`${ORIGIN_A}/api/nf-cache/grant-capability`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokenA}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bDeviceId }),
+    });
+    const capJson1 = await capRes1.json();
+
+    const firstGrantRes = await fetch(`${BASE_B}/api/local-cache/grant`, {
+      method: 'POST',
+      headers: { Origin: ORIGIN_A, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountSub: capJson1.accountSub, capability: capJson1.capability, authorityId: capJson1.authorityId }),
+    });
+    const firstGrantJson = await firstGrantRes.json();
+    const replayGrantRes = await fetch(`${BASE_B}/api/local-cache/grant`, {
+      method: 'POST',
+      headers: { Origin: ORIGIN_A, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountSub: capJson1.accountSub, capability: capJson1.capability, authorityId: capJson1.authorityId }),
+    });
+    check('S2-capability-replay-rejected',
+      firstGrantRes.status === 200 && !!firstGrantJson.grant && replayGrantRes.status === 403,
+      `first=${firstGrantRes.status} replay=${replayGrantRes.status}`);
+
+    // Mint a fresh capability while A is up, then stop A -> new grant must be rejected (503), existing grant still works
+    const capRes2 = await fetch(`${ORIGIN_A}/api/nf-cache/grant-capability`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokenA}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bDeviceId }),
+    });
+    const capJson2 = await capRes2.json();
+    await engA.stop();
+
+    const downGrantRes = await fetch(`${BASE_B}/api/local-cache/grant`, {
+      method: 'POST',
+      headers: { Origin: ORIGIN_A, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountSub: capJson2.accountSub, capability: capJson2.capability, authorityId: capJson2.authorityId }),
+    });
+    const existingGrantCheckRes = await fetch(`${BASE_B}/api/local-cache/check`, {
+      method: 'POST',
+      headers: { Origin: ORIGIN_A, 'Content-Type': 'application/json', 'X-Stand-Cache-Grant': firstGrantJson.grant },
+      body: JSON.stringify({ items: [] }),
+    });
+    check('S3-authority-unreachable-rejects-new-grant-keeps-existing',
+      downGrantRes.status === 503 && existingGrantCheckRes.status === 200,
+      `downGrant=${downGrantRes.status} existingCheck=${existingGrantCheckRes.status}`);
+
     console.log(`\nSUMMARY: ${pass} passed, ${fail} failed`);
     writeFileSync(
       'D:/stand/stand/.stand/tmp/cross-device-console-cache-20261208/evidence/p1-e2e-results.json',

@@ -854,8 +854,98 @@ object NfFileRoutes:
     sessions: GatewaySessionStore,
     home: java.nio.file.Path = NfFilePolicy.processHome,
     objects: NfObjStore = NfObjStore.memoized,
-    thumbCacheDir: os.Path = NfThumb.defaultCacheDir
-  ): HttpRoutes[IO] = HttpRoutes.of[IO] { case req @ POST -> Root / "api" / "nf-cache" / "describe" =>
+    thumbCacheDir: os.Path = NfThumb.defaultCacheDir,
+    capabilities: NfCacheCapabilityStore = NfCacheCapabilityStore.memoized
+  ): HttpRoutes[IO] = HttpRoutes.of[IO] {
+    case req @ POST -> Root / "api" / "nf-cache" / "grant-capability" =>
+      tokenRef.get
+        .flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))
+        .flatMap {
+          case None => IO.pure(authDenied)
+          case Some(cred) =>
+            val accountSub = cred match
+              case Credential.ViaSession(rec) => rec.accountSub
+              case _ => "local-owner"
+            val authorityId = DeviceIdentity.readDeviceIdOnly.getOrElse("local-authority")
+            req.as[Json].attempt.flatMap {
+              case Left(e) => BadRequest(s"malformed grant-capability body: ${e.getMessage}")
+              case Right(body) =>
+                val bDeviceId = body.hcursor.downField("bDeviceId").as[String].getOrElse("").trim
+                if bDeviceId.isEmpty || bDeviceId.length > 128 then
+                  BadRequest(Json.obj("error" -> "invalid-b-device-id".asJson))
+                else
+                  val entry = capabilities.mint(accountSub, bDeviceId, authorityId)
+                  Ok(
+                    Json.obj(
+                      "capability" -> entry.capability.asJson,
+                      "accountSub" -> entry.accountSub.asJson,
+                      "bDeviceId" -> entry.bDeviceId.asJson,
+                      "authorityId" -> entry.authorityId.asJson,
+                      "expiresAt" -> entry.expiresAt.asJson
+                    )
+                  ).map(_.putHeaders(Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "no-store")))
+            }
+        }
+
+    case req @ POST -> Root / "api" / "nf-cache" / "verify-capability" =>
+      req.body.through(fs2.text.utf8.decode).compile.string.flatMap { rawBody =>
+        val hdrDev = req.headers.get(org.typelevel.ci.CIString(nebflow.shared.DeviceHeader)).map(_.head.value.trim).filter(_.nonEmpty)
+        val hdrTs = req.headers.get(org.typelevel.ci.CIString(nebflow.core.device.DeviceHmac.HeaderTs)).map(_.head.value)
+        val hdrNonce = req.headers.get(org.typelevel.ci.CIString(nebflow.core.device.DeviceHmac.HeaderNonce)).map(_.head.value)
+        val hdrSig = req.headers.get(org.typelevel.ci.CIString(nebflow.core.device.DeviceHmac.HeaderSignature)).map(_.head.value)
+        val hmacCheckIO: IO[Either[String, Unit]] =
+          if hdrDev.isDefined || hdrTs.isDefined || hdrNonce.isDefined || hdrSig.isDefined then
+            hdrDev match
+              case None => IO.pure(Left("missing-device-header"))
+              case Some(dev) =>
+                nebflow.core.device.DeviceRegistry.secretFor(dev).map {
+                  case None => Left("unknown-paired-device")
+                  case Some(key) =>
+                    nebflow.core.device.DeviceHmac
+                      .verifyHeaders(key, dev, hdrTs, hdrNonce, hdrSig, req.method.name, req.uri.path.toString, rawBody) match
+                      case None => Right(())
+                      case Some(reason) => Left(s"hmac-invalid:$reason")
+                }
+          else IO.pure(Right(()))
+
+        hmacCheckIO.flatMap {
+          case Left(reason) =>
+            IO.pure(
+              Response[IO](Status.Unauthorized)
+                .withEntity(Json.obj("valid" -> false.asJson, "reason" -> reason.asJson))
+                .putHeaders(Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "no-store"))
+            )
+          case Right(_) =>
+            io.circe.parser.decode[Json](rawBody) match
+              case Left(_) =>
+                BadRequest(Json.obj("valid" -> false.asJson, "reason" -> "malformed-json".asJson))
+                  .map(_.putHeaders(Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "no-store")))
+              case Right(body) =>
+                val c = body.hcursor
+                val cap = c.downField("capability").as[String].getOrElse("").trim
+                val bDeviceId = c.downField("bDeviceId").as[String].getOrElse("").trim
+                val acct = c.downField("accountSub").as[String].getOrElse("").trim
+                capabilities.consumeAndVerify(cap, acct, bDeviceId) match
+                  case Left(reason) =>
+                    IO.pure(
+                      Response[IO](Status.Forbidden)
+                        .withEntity(Json.obj("valid" -> false.asJson, "reason" -> reason.asJson))
+                        .putHeaders(Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "no-store"))
+                    )
+                  case Right(entry) =>
+                    Ok(
+                      Json.obj(
+                        "valid" -> true.asJson,
+                        "accountSub" -> entry.accountSub.asJson,
+                        "bDeviceId" -> entry.bDeviceId.asJson,
+                        "authorityId" -> entry.authorityId.asJson,
+                        "expiresAt" -> entry.expiresAt.asJson
+                      )
+                    ).map(_.putHeaders(Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "no-store")))
+        }
+      }
+
+    case req @ POST -> Root / "api" / "nf-cache" / "describe" =>
     tokenRef.get
       .flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))
       .flatMap {
@@ -994,3 +1084,55 @@ object NfFileRoutes:
   }
 
 end NfFileRoutes
+
+/**
+ * A 端短效一次性 capability 存储（绑定 accountSub + bDeviceId + exp，TTL ≤ 5 分钟）。
+ * 仅由同源已鉴权的 `POST /api/nf-cache/grant-capability` 铸造，
+ * 并由 `POST /api/nf-cache/verify-capability` 原子核销，防止同机其他进程伪造 Origin 或重放换取 B 端 grant。
+ */
+final class NfCacheCapabilityStore(defaultTtlMs: Long = 2L * 60 * 1000):
+  import java.security.SecureRandom
+  import java.util.Base64
+  import java.util.concurrent.ConcurrentHashMap
+
+  final case class CapabilityEntry(
+    capability: String,
+    accountSub: String,
+    bDeviceId: String,
+    authorityId: String,
+    expiresAt: Long
+  )
+
+  private val rng = new SecureRandom()
+  private val entries = new ConcurrentHashMap[String, CapabilityEntry]()
+
+  private def pruneExpired(now: Long): Unit =
+    if entries.size() > 512 then
+      val it = entries.entrySet().iterator()
+      while it.hasNext do
+        if it.next().getValue.expiresAt < now then it.remove()
+
+  def mint(accountSub: String, bDeviceId: String, authorityId: String, ttlMs: Long = defaultTtlMs): CapabilityEntry =
+    val now = System.currentTimeMillis()
+    pruneExpired(now)
+    val cappedTtl = math.max(1000L, math.min(ttlMs, 5L * 60 * 1000))
+    val bytes = new Array[Byte](32)
+    rng.nextBytes(bytes)
+    val tok = Base64.getUrlEncoder.withoutPadding().encodeToString(bytes)
+    val entry = CapabilityEntry(tok, accountSub, bDeviceId, authorityId, now + cappedTtl)
+    entries.put(tok, entry)
+    entry
+
+  def consumeAndVerify(capability: String, accountSub: String, bDeviceId: String): Either[String, CapabilityEntry] =
+    if capability.isEmpty then Left("capability-required")
+    else
+      Option(entries.remove(capability)) match
+        case None => Left("capability-unknown-or-replayed")
+        case Some(entry) =>
+          if System.currentTimeMillis() > entry.expiresAt then Left("capability-expired")
+          else if entry.accountSub != accountSub || entry.bDeviceId != bDeviceId then Left("capability-binding-mismatch")
+          else Right(entry)
+
+object NfCacheCapabilityStore:
+  val memoized: NfCacheCapabilityStore = new NfCacheCapabilityStore()
+

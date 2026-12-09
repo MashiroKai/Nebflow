@@ -37,7 +37,8 @@ final class LocalPrivateCacheRoutes(
   msgStore: LocalMessageCacheStore = LocalMessageCacheStore.memoized,
   gatewayPort: => Int = GatewayConfig.effectiveLocalPort,
   configProvider: () => CrossDeviceCacheConfig = () => CrossDeviceCacheConfig.current,
-  deviceIdProvider: () => Option[String] = () => DeviceIdentity.readDeviceIdOnly
+  deviceIdProvider: () => Option[String] = () => DeviceIdentity.readDeviceIdOnly,
+  capabilityVerifier: Option[(String, String, String, String) => IO[Either[String, Unit]]] = None
 ):
   private val logger = NebflowLogger.forName("nebflow.gateway.local-private-cache-routes")
 
@@ -50,6 +51,15 @@ final class LocalPrivateCacheRoutes(
   /** 账号撤销/登出代数：登出或 purge 时递增，使已签发的 grant 立即失效。 */
   private val accountEpochs = new ConcurrentHashMap[String, AtomicLong]()
   private val loggedOutAccounts = new ConcurrentHashMap[String, java.lang.Boolean]()
+
+  /** B 端本地防重放记账：已核销过的 capability 在有效期内绝不二次接受。 */
+  private val consumedCapabilities = new ConcurrentHashMap[String, java.lang.Long]()
+
+  private lazy val httpClient: java.net.http.HttpClient =
+    java.net.http.HttpClient
+      .newBuilder()
+      .connectTimeout(java.time.Duration.ofMillis(1500))
+      .build()
 
   private def currentEpoch(accountSub: String): Long =
     accountEpochs.computeIfAbsent(accountSub, _ => new AtomicLong(1L)).get()
@@ -160,6 +170,86 @@ final class LocalPrivateCacheRoutes(
     val base = Response[IO](Status.Forbidden).withEntity(Json.obj("error" -> reason.asJson))
     IO.pure(originOpt.fold(base)(o => withCors(o, base)))
 
+  private def serviceUnavailable(reason: String, origin: String): IO[Response[IO]] =
+    val base = Response[IO](Status.ServiceUnavailable).withEntity(Json.obj("error" -> reason.asJson))
+    IO.pure(withCors(origin, base))
+
+  private def pruneConsumedCapabilities(now: Long): Unit =
+    if consumedCapabilities.size() > 512 then
+      val it = consumedCapabilities.entrySet().iterator()
+      while it.hasNext do
+        if it.next().getValue.longValue() < now then it.remove()
+
+  private def verifyCapabilityWithAuthority(
+    authorityOrigin: String,
+    capability: String,
+    bDevId: String,
+    accountSub: String,
+    authorityIdOpt: Option[String]
+  ): IO[Either[String, Unit]] =
+    val payload = Json
+      .obj(
+        "capability" -> capability.asJson,
+        "bDeviceId" -> bDevId.asJson,
+        "accountSub" -> accountSub.asJson
+      )
+      .noSpaces
+    val path = "/api/nf-cache/verify-capability"
+    val hmacHeadersIO: IO[List[(String, String)]] = (authorityIdOpt, deviceIdProvider()) match
+      case (Some(authId), Some(myDevId)) if authId.nonEmpty && myDevId.nonEmpty =>
+        nebflow.core.device.DeviceRegistry.secretFor(authId).map {
+          case None => Nil
+          case Some(sharedKey) =>
+            val ts = (System.currentTimeMillis() / 1000L).toString
+            val nonce = java.util.UUID.randomUUID().toString.replace("-", "")
+            val bodySha = java.security.MessageDigest
+              .getInstance("SHA-256")
+              .digest(payload.getBytes(StandardCharsets.UTF_8))
+              .map(b => "%02x".format(b & 0xff))
+              .mkString
+            val canon = nebflow.core.device.DeviceHmac.canonical(myDevId, ts, nonce, "POST", path, bodySha)
+            val sig = nebflow.core.device.DeviceHmac.sign(sharedKey, canon)
+            List(
+              nebflow.shared.DeviceHeader -> myDevId,
+              nebflow.core.device.DeviceHmac.HeaderTs -> ts,
+              nebflow.core.device.DeviceHmac.HeaderNonce -> nonce,
+              nebflow.core.device.DeviceHmac.HeaderSignature -> sig
+            )
+        }
+      case _ => IO.pure(Nil)
+
+    hmacHeadersIO.flatMap { extraHeaders =>
+      IO.blocking {
+        val builder = java.net.http.HttpRequest
+          .newBuilder(java.net.URI.create(s"$authorityOrigin$path"))
+          .timeout(java.time.Duration.ofMillis(2000))
+          .header("Content-Type", "application/json")
+          .POST(java.net.http.HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
+        extraHeaders.foreach { case (k, v) => builder.header(k, v) }
+        val resp = httpClient.send(builder.build(), java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+        val status = resp.statusCode()
+        if status >= 500 then Left("authority-unreachable")
+        else if status != 200 then
+          val reason = io.circe.parser
+            .decode[Json](resp.body())
+            .toOption
+            .flatMap(_.hcursor.downField("reason").as[String].toOption)
+            .filter(_.nonEmpty)
+            .getOrElse(s"authority-rejected-$status")
+          Left(reason)
+        else
+          val valid = io.circe.parser
+            .decode[Json](resp.body())
+            .toOption
+            .flatMap(_.hcursor.downField("valid").as[Boolean].toOption)
+            .getOrElse(false)
+          if valid then Right(()) else Left("capability-invalid")
+      }.handleErrorWith { err =>
+        logger.warn(s"verify-capability call to $authorityOrigin failed: ${err.getMessage}")
+        IO.pure(Left("authority-unreachable"))
+      }
+    }
+
   def routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
     // ── OPTIONS 预检（仅白名单 Origin + 严格回环放行）────────────────────────
     case req @ OPTIONS -> Root / "api" / "local-cache" / _ =>
@@ -174,7 +264,24 @@ final class LocalPrivateCacheRoutes(
         case Left(reason) => forbidden(reason)
         case Right(origin) => NoContent().map(withCors(origin, _))
 
-    // ── 签发 B 本机短效限权能力令牌 ──────────────────────────────────────────
+    // ── B 设备公开标识发现（仅环回+白名单Origin，不含任何凭据或私有数据）─────
+    case req @ GET -> Root / "api" / "local-cache" / "info" =>
+      val cfg = configProvider()
+      admitLoopback(req, cfg) match
+        case Left(reason) => forbidden(reason)
+        case Right(origin) =>
+          if !cfg.privateFileCacheEnabled && !cfg.messageCacheEnabled then
+            forbidden("cache-disabled", Some(origin))
+          else
+            Ok(
+              Json.obj(
+                "bDeviceId" -> bDeviceId.asJson,
+                "privateFileCacheEnabled" -> cfg.privateFileCacheEnabled.asJson,
+                "messageCacheEnabled" -> cfg.messageCacheEnabled.asJson
+              )
+            ).map(withCors(origin, _))
+
+    // ── 签发 B 本机短效限权能力令牌（须 A 实时一次性 capability 背书）──────────
     case req @ POST -> Root / "api" / "local-cache" / "grant" =>
       val cfg = configProvider()
       admitLoopback(req, cfg) match
@@ -186,24 +293,48 @@ final class LocalPrivateCacheRoutes(
             req.as[Json].attempt.flatMap {
               case Left(_) => BadRequest("malformed json").map(withCors(origin, _))
               case Right(body) =>
-                val acct = body.hcursor.downField("accountSub").as[String].getOrElse("").trim
-                val action = body.hcursor.downField("action").as[String].getOrElse("login")
+                val c = body.hcursor
+                val acct = c.downField("accountSub").as[String].getOrElse("").trim
+                val action = c.downField("action").as[String].getOrElse("login")
                 if acct.isEmpty then forbidden("account-required", Some(origin))
                 else if action == "logout" then
                   revokeAccountGrants(acct)
                   Ok(Json.obj("loggedOut" -> true.asJson)).map(withCors(origin, _))
                 else
-                  clearLoggedOut(acct)
-                  val (grant, exp) = issueGrant(origin, acct)
-                  Ok(
-                    Json.obj(
-                      "grant" -> grant.asJson,
-                      "expiresAt" -> exp.asJson,
-                      "bDeviceId" -> bDeviceId.asJson,
-                      "privateFileCacheEnabled" -> cfg.privateFileCacheEnabled.asJson,
-                      "messageCacheEnabled" -> cfg.messageCacheEnabled.asJson
-                    )
-                  ).map(withCors(origin, _))
+                  val cap = c.downField("capability").as[String].getOrElse("").trim
+                  if cap.isEmpty then forbidden("capability-required", Some(origin))
+                  else
+                    val now = System.currentTimeMillis()
+                    pruneConsumedCapabilities(now)
+                    if consumedCapabilities.containsKey(cap) then
+                      forbidden("capability-replayed", Some(origin))
+                    else
+                      val canonOrigin = HealthRoutes.canonicalOrigin(origin).getOrElse(origin)
+                      val authIdOpt = c.downField("authorityId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+                      val verifyIO = capabilityVerifier match
+                        case Some(fn) => fn(canonOrigin, cap, bDeviceId, acct)
+                        case None => verifyCapabilityWithAuthority(canonOrigin, cap, bDeviceId, acct, authIdOpt)
+                      verifyIO.flatMap {
+                        case Left("authority-unreachable") =>
+                          serviceUnavailable("authority-unreachable", origin)
+                        case Left(reason) =>
+                          forbidden(reason, Some(origin))
+                        case Right(()) =>
+                          val prev = consumedCapabilities.putIfAbsent(cap, java.lang.Long.valueOf(now + 5L * 60 * 1000))
+                          if prev != null then forbidden("capability-replayed", Some(origin))
+                          else
+                            clearLoggedOut(acct)
+                            val (grant, exp) = issueGrant(origin, acct)
+                            Ok(
+                              Json.obj(
+                                "grant" -> grant.asJson,
+                                "expiresAt" -> exp.asJson,
+                                "bDeviceId" -> bDeviceId.asJson,
+                                "privateFileCacheEnabled" -> cfg.privateFileCacheEnabled.asJson,
+                                "messageCacheEnabled" -> cfg.messageCacheEnabled.asJson
+                              )
+                            ).map(withCors(origin, _))
+                      }
             }
 
     // ── P1：批量核对 B 磁盘命中 ───────────────────────────────────────────────

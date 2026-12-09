@@ -598,6 +598,24 @@ async function main() {
     console.log(`Friend outbound stats: requests=${friendOutStats.requests}, bytes=${friendOutStats.bytes}`);
     console.log(`Bot warm p50=${percentile(warmSorted, 50).toFixed(1)}ms, p95=${percentile(warmSorted, 95).toFixed(1)}ms`);
 
+    writeFileSync(
+      'D:/stand/stand/.stand/tmp/cross-device-console-cache-20261208/evidence/p2-e2e-results.json',
+      JSON.stringify(
+        {
+          pass,
+          fail,
+          results,
+          botWarmP50Ms: Math.round(percentile(warmSorted, 50) * 10) / 10,
+          botWarmP95Ms: Math.round(percentile(warmSorted, 95) * 10) / 10,
+          friendOutbound: friendOutStats,
+          engineAMetrics: aFinal,
+          engineBMetrics: bFinal,
+        },
+        null,
+        2
+      )
+    );
+
     if (fail > 0) process.exitCode = 1;
   } finally {
     await browser.close().catch(() => {});

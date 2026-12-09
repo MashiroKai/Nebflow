@@ -16,6 +16,12 @@ const PROBE_TIMEOUT_MS = 500;
 /** @type {Map<string, { grant: string, expiresAt: number, bDeviceId: string, port: number }>} */
 const grantCache = new Map();
 
+/** @type {Map<number, string>} */
+const bDeviceIdCache = new Map();
+
+/** @type {Map<string, Promise<any>>} */
+const grantInFlight = new Map();
+
 /** @type {Map<string, Promise<any>>} */
 const inTabLocks = new Map();
 
@@ -115,7 +121,27 @@ export async function isPrivateCacheReady() {
   return { port, base: `http://127.0.0.1:${port}`, flags };
 }
 
-/** 获取绑定到 (bDeviceId, origin, accountSub) 的短效限权令牌（不暴露任何管理员凭据）。 */
+async function discoverBDeviceId(ready) {
+  const cachedId = bDeviceIdCache.get(ready.port);
+  if (cachedId) return cachedId;
+  const infoRes = await fetch(`${ready.base}/api/local-cache/info`, {
+    method: 'GET',
+    mode: 'cors',
+    credentials: 'omit',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+  });
+  if (!infoRes.ok) {
+    if (infoRes.status >= 500) writeNegCache();
+    return null;
+  }
+  const info = await infoRes.json();
+  if (!info || !info.bDeviceId) return null;
+  bDeviceIdCache.set(ready.port, info.bDeviceId);
+  return info.bDeviceId;
+}
+
+/** 获取绑定到 (bDeviceId, origin, accountSub) 的短效限权令牌（经 A 同源鉴权铸造 capability 实时背书，绝不暴露任何管理员凭据）。 */
 export async function ensureLocalCacheGrant(accountSub) {
   if (!accountSub) return null;
   lastActiveAccountSub = accountSub;
@@ -127,33 +153,66 @@ export async function ensureLocalCacheGrant(accountSub) {
     return { ...cached, base: ready.base, flags: ready.flags };
   }
 
-  try {
-    const res = await fetch(`${ready.base}/api/local-cache/grant`, {
-      method: 'POST',
-      mode: 'cors',
-      credentials: 'omit',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ accountSub }),
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      if (res.status >= 500) writeNegCache();
+  const inflight = grantInFlight.get(accountSub);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    try {
+      const bDeviceId = await discoverBDeviceId(ready);
+      if (!bDeviceId) return null;
+
+      const capRes = await fetch('/api/nf-cache/grant-capability', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bDeviceId }),
+      });
+      if (!capRes.ok) {
+        if (capRes.status === 401 || capRes.status === 403) {
+          void notifyLocalCacheLogout(accountSub);
+        }
+        return null;
+      }
+      const capData = await capRes.json();
+      if (!capData || !capData.capability) return null;
+
+      const res = await fetch(`${ready.base}/api/local-cache/grant`, {
+        method: 'POST',
+        mode: 'cors',
+        credentials: 'omit',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accountSub: capData.accountSub || accountSub,
+          capability: capData.capability,
+          authorityId: capData.authorityId || '',
+        }),
+        signal: AbortSignal.timeout(1500),
+      });
+      if (!res.ok) {
+        if (res.status >= 500) writeNegCache();
+        return null;
+      }
+      const data = await res.json();
+      if (!data || !data.grant) return null;
+      const entry = {
+        grant: data.grant,
+        expiresAt: Number(data.expiresAt) || (Date.now() + 240000),
+        bDeviceId: data.bDeviceId || bDeviceId,
+        port: ready.port,
+      };
+      grantCache.set(accountSub, entry);
+      return { ...entry, base: ready.base, flags: ready.flags };
+    } catch {
+      writeNegCache();
       return null;
+    } finally {
+      if (grantInFlight.get(accountSub) === task) grantInFlight.delete(accountSub);
     }
-    const data = await res.json();
-    if (!data || !data.grant) return null;
-    const entry = {
-      grant: data.grant,
-      expiresAt: Number(data.expiresAt) || (Date.now() + 240000),
-      bDeviceId: data.bDeviceId || '',
-      port: ready.port,
-    };
-    grantCache.set(accountSub, entry);
-    return { ...entry, base: ready.base, flags: ready.flags };
-  } catch {
-    writeNegCache();
-    return null;
-  }
+  })();
+  grantInFlight.set(accountSub, task);
+  return task;
 }
 
 export async function notifyLocalCacheLogout(accountSub) {
