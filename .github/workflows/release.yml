@@ -91,7 +91,17 @@ jobs:
 
       - name: Install ripgrep (Glob/Grep runtime dependency)
         if: steps.check.outputs.skipped == 'false'
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
+        run: |
+          if command -v rg >/dev/null 2>&1; then
+            rg --version
+          else
+            sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y ripgrep || {
+              curl -fL "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz" -o /tmp/rg.tar.gz
+              tar -xzf /tmp/rg.tar.gz -C /tmp
+              sudo install -m 755 /tmp/ripgrep-14.1.1-x86_64-unknown-linux-musl/rg /usr/local/bin/rg
+              rg --version
+            }
+          fi
 
       - name: Run tests
         if: steps.check.outputs.skipped == 'false'
