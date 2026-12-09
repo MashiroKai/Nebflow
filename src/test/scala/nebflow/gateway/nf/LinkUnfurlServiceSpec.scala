@@ -4,7 +4,7 @@ import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import cats.syntax.parallel.*
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
-import nebflow.gateway.{ExternalOpenPolicy, LinkUnfurlService}
+import nebflow.gateway.{ExternalOpenPolicy, LinkImgProxyService, LinkUnfurlService}
 
 import java.net.{InetAddress, InetSocketAddress, URI}
 import java.nio.charset.StandardCharsets
@@ -137,4 +137,164 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
       val bad = svc.unfurl("not a url").unsafeRunSync()
       assertEquals(bad.status, LinkUnfurlService.StatusPendingVerify)
       assertEquals(bad.url, "not a url")
+    }
+
+  test("unfurl falls back to Google S2 favicon when site has no <link> icon and /favicon.ico 404s"):
+    withLocalServer { ex =>
+      val path = ex.getRequestURI.getPath
+      if path == "/favicon.ico" then
+        sendHtml(ex, 404, "not found")
+      else
+        sendHtml(ex, 200, "<html><head><title>No Icon Site</title></head><body>ok</body></html>")
+    } { port =>
+      val testGate: nebflow.gateway.ExternalFetch.Gate = uri =>
+        Right((uri, "noicon.example", List(InetAddress.getLoopbackAddress)))
+      val svc = new LinkUnfurlService.Instance(gate = testGate)
+      val res = svc.unfurl(s"http://noicon.example:$port/page").unsafeRunSync()
+      assertEquals(res.status, LinkUnfurlService.StatusOk)
+      assertEquals(res.favicon, Some("https://www.google.com/s2/favicons?domain=noicon.example&sz=64"))
+    }
+
+  test("parseHtmlMeta og:image fallback chain: og:image > og:image:secure_url > twitter:image > link rel=image_src"):
+    val base = new URI("https://example.com/post")
+
+    val allHtml =
+      """<html><head>
+        |<meta property="og:image" content="/og.png">
+        |<meta property="og:image:secure_url" content="/og-sec.png">
+        |<meta name="twitter:image" content="/tw.png">
+        |<link rel="image_src" href="/imgsrc.png">
+        |</head></html>""".stripMargin
+    assertEquals(LinkUnfurlService.parseHtmlMeta(allHtml, base).image, Some("https://example.com/og.png"))
+
+    val secHtml =
+      """<html><head>
+        |<meta property="og:image:secure_url" content="/og-sec.png">
+        |<meta name="twitter:image" content="/tw.png">
+        |<link rel="image_src" href="/imgsrc.png">
+        |</head></html>""".stripMargin
+    assertEquals(LinkUnfurlService.parseHtmlMeta(secHtml, base).image, Some("https://example.com/og-sec.png"))
+
+    val twHtml =
+      """<html><head>
+        |<meta name="twitter:image" content="/tw.png">
+        |<link rel="image_src" href="/imgsrc.png">
+        |</head></html>""".stripMargin
+    assertEquals(LinkUnfurlService.parseHtmlMeta(twHtml, base).image, Some("https://example.com/tw.png"))
+
+    val linkSrcHtml =
+      """<html><head>
+        |<link rel="image_src" href="/imgsrc.png">
+        |</head></html>""".stripMargin
+    assertEquals(LinkUnfurlService.parseHtmlMeta(linkSrcHtml, base).image, Some("https://example.com/imgsrc.png"))
+
+  test("parseHtmlMeta prefers >=32px icon (e.g. fluidicon.png 128px) over 16px ico"):
+    val base = new URI("https://github.com/octocat")
+    val html1 =
+      """<html><head>
+        |<link rel="icon" sizes="16x16" href="/favicon-16.ico">
+        |<link rel="icon" sizes="128x128" href="/fluidicon.png">
+        |</head></html>""".stripMargin
+    assertEquals(LinkUnfurlService.parseHtmlMeta(html1, base).favicon, Some("https://github.com/fluidicon.png"))
+
+    val html2 =
+      """<html><head>
+        |<link rel="icon" sizes="16x16" href="/favicon-16.ico">
+        |<link rel="fluid-icon" href="/fluidicon.png">
+        |</head></html>""".stripMargin
+    assertEquals(LinkUnfurlService.parseHtmlMeta(html2, base).favicon, Some("https://github.com/fluidicon.png"))
+
+  test("LinkImgProxyService: happy path, positive cache hit, and SVG inert allowance"):
+    val hits = new AtomicInteger(0)
+    val icoBytes = Array[Byte](0, 0, 1, 0, 1, 0, 16, 16)
+    withLocalServer { ex =>
+      hits.incrementAndGet()
+      val path = ex.getRequestURI.getPath
+      if path == "/icon.svg" then
+        val svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".getBytes(StandardCharsets.UTF_8)
+        ex.getResponseHeaders.set("Content-Type", "image/svg+xml; charset=utf-8")
+        ex.sendResponseHeaders(200, svg.length.toLong)
+        ex.getResponseBody.write(svg)
+        ex.getResponseBody.close()
+      else
+        ex.getResponseHeaders.set("Content-Type", "image/x-icon")
+        ex.sendResponseHeaders(200, icoBytes.length.toLong)
+        ex.getResponseBody.write(icoBytes)
+        ex.getResponseBody.close()
+    } { port =>
+      val testGate: nebflow.gateway.ExternalFetch.Gate = uri =>
+        Right((uri, "img.example", List(InetAddress.getLoopbackAddress)))
+      val proxy = new LinkImgProxyService.Instance(gate = testGate)
+
+      val url = s"http://img.example:$port/favicon.ico"
+      val r1 = proxy.fetchImage(url).unsafeRunSync()
+      r1 match
+        case LinkImgProxyService.ImageResult.Hit(ct, bytes, _) =>
+          assertEquals(ct, "image/x-icon")
+          assertEquals(bytes.toSeq, icoBytes.toSeq)
+        case other => fail(s"expected Hit, got $other")
+
+      // Positive cache hit
+      val r2 = proxy.fetchImage(url).unsafeRunSync()
+      assert(r2.isInstanceOf[LinkImgProxyService.ImageResult.Hit])
+      assertEquals(hits.get(), 1)
+
+      // image/svg+xml allowed
+      val rSvg = proxy.fetchImage(s"http://img.example:$port/icon.svg").unsafeRunSync()
+      rSvg match
+        case LinkImgProxyService.ImageResult.Hit(ct, _, _) => assertEquals(ct, "image/svg+xml")
+        case other => fail(s"expected SVG Hit, got $other")
+    }
+
+  test("LinkImgProxyService: rejects non-image content-type, >2MB body, SSRF, and caches negative hits"):
+    val hits = new AtomicInteger(0)
+    withLocalServer { ex =>
+      hits.incrementAndGet()
+      val path = ex.getRequestURI.getPath
+      if path == "/html" then
+        sendHtml(ex, 200, "<html><body>not an image</body></html>")
+      else if path == "/huge.png" then
+        val huge = new Array[Byte](LinkImgProxyService.MaxImageBytes + 1024)
+        ex.getResponseHeaders.set("Content-Type", "image/png")
+        ex.sendResponseHeaders(200, huge.length.toLong)
+        ex.getResponseBody.write(huge)
+        ex.getResponseBody.close()
+      else
+        sendHtml(ex, 404, "missing")
+    } { port =>
+      // 1. SSRF guard with default production gate
+      val prodProxy = new LinkImgProxyService.Instance()
+      val ssrfRes = prodProxy.fetchImage("http://127.0.0.1:6138/favicon.ico").unsafeRunSync()
+      ssrfRes match
+        case LinkImgProxyService.ImageResult.Miss(status, reason, _, _) =>
+          assertEquals(status, 403)
+          assert(reason.startsWith("ssrf-"), s"expected ssrf-*, got $reason")
+        case other => fail(s"expected Miss for SSRF, got $other")
+
+      // 2. Non-image content-type, >2MB, and negative cache
+      val testGate: nebflow.gateway.ExternalFetch.Gate = uri =>
+        Right((uri, "img.example", List(InetAddress.getLoopbackAddress)))
+      val proxy = new LinkImgProxyService.Instance(gate = testGate)
+
+      val htmlRes = proxy.fetchImage(s"http://img.example:$port/html").unsafeRunSync()
+      htmlRes match
+        case LinkImgProxyService.ImageResult.Miss(status, reason, _, _) =>
+          assertEquals(status, 415)
+          assertEquals(reason, "unsupported-media-type")
+        case other => fail(s"expected 415 Miss, got $other")
+
+      val hugeRes = proxy.fetchImage(s"http://img.example:$port/huge.png").unsafeRunSync()
+      hugeRes match
+        case LinkImgProxyService.ImageResult.Miss(status, reason, _, _) =>
+          assertEquals(status, 413)
+          assertEquals(reason, "too-large")
+        case other => fail(s"expected 413 Miss, got $other")
+
+      // Negative cache hit for 404
+      val missUrl = s"http://img.example:$port/404.png"
+      val m1 = proxy.fetchImage(missUrl).unsafeRunSync()
+      val m2 = proxy.fetchImage(missUrl).unsafeRunSync()
+      assert(m1.isInstanceOf[LinkImgProxyService.ImageResult.Miss])
+      assert(m2.isInstanceOf[LinkImgProxyService.ImageResult.Miss])
+      assertEquals(hits.get(), 3) // 1 for /html, 1 for /huge.png (Content-Length fast reject), 1 for /404.png
     }

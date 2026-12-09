@@ -268,21 +268,39 @@ object DaemonSpawn:
       ReadyPollMs
     ) match
       case Right(()) => Launched(child.pid())
-      case Left(ChildDied) => DiedBeforeReady(tailOf(daemonOut, 5))
+      case Left(ChildDied) => DiedBeforeReady(tailOf(daemonOut, 20) :+ s"(full log: $daemonOut)")
       case Left(TimedOut) =>
         // Self-started process self-clean: WE spawned it, WE take it down.
         child.destroy()
-        ReadinessTimeout(child.pid(), tailOf(daemonOut, 5))
+        ReadinessTimeout(child.pid(), tailOf(daemonOut, 20) :+ s"(full log: $daemonOut)")
 
   end spawnAndAwait
 
   private def stderrLines(lines: List[String]): IO[Unit] =
     lines.traverse_(l => IO.blocking(System.err.println(l)))
 
+  /**
+   * Preserve the root exception/error line when Cats Effect fiber traces push
+   * it above the last `tailLimit` lines of `daemon.out`.
+   */
+  private[cli] def summarizeFailureLines(lines: List[String], tailLimit: Int = 20): List[String] =
+    if lines.size <= tailLimit then lines
+    else
+      val tail = lines.takeRight(tailLimit)
+      val head = lines.dropRight(tailLimit)
+      val rootErr = head.reverse.find { l =>
+        val trimmed = l.trim
+        trimmed.nonEmpty && !l.startsWith(" ") && !l.startsWith("\t") &&
+        (trimmed.contains("Exception") || trimmed.contains("Error") || trimmed.contains("ERROR") || trimmed.contains(
+          "FATAL"
+        ))
+      }
+      rootErr match
+        case Some(err) => List(err, "...") ++ tail
+        case None => tail
+
   private def tailOf(f: os.Path, n: Int): List[String] =
     if !os.exists(f) then Nil
-    else
-      val all = os.read(f).linesIterator.toList
-      if all.size <= n then all else all.takeRight(n)
+    else summarizeFailureLines(os.read(f).linesIterator.toList, n)
 
 end DaemonSpawn

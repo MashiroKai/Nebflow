@@ -266,4 +266,19 @@ class DaemonSpawnSpec extends FunSuite:
     )
   }
 
+  test("summarizeFailureLines preserves root exception header when Cats Effect trace exceeds tailLimit") {
+    val lines = List(
+      "14:00:00.123 INFO nebflow.gateway - booting",
+      "java.lang.IllegalStateException: boom on macOS",
+      "    at nebflow.gateway.GatewayMain$.run(GatewayMain.scala:999)"
+    ) ++ (1 to 25).map(i => s"    at flatMap @ nebflow.Step$i(File.scala:$i)").toList ++ List(
+      "    at *> @ nebflow.MainBoot$.strictBoot(Main.scala:355)"
+    )
+    val summary = DaemonSpawn.summarizeFailureLines(lines, tailLimit = 5)
+    assertEquals(summary.head, "java.lang.IllegalStateException: boom on macOS")
+    assertEquals(summary(1), "...")
+    assertEquals(summary.last, "    at *> @ nebflow.MainBoot$.strictBoot(Main.scala:355)")
+    assertEquals(summary.size, 7)
+  }
+
 end DaemonSpawnSpec

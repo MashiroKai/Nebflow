@@ -532,7 +532,8 @@
   max-width: calc(100vw - 48px);
   max-height: 85vh;
   padding: 0;
-  overflow: hidden;
+  /* overflow: clip（非 hidden）既保留圆角裁剪，又不建立滚动容器，避免 scrollIntoView / focus 把顶部悬浮头顶出视口。 */
+  overflow: clip;
 }
 #settings-overlay.on #settings-modal {
   display: flex;

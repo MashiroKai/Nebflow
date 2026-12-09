@@ -179,6 +179,21 @@ async function setupContext(browser, { width, height, theme }) {
 
   await page.route('**/api/**', async (route) => {
     const u = new URL(route.request().url());
+    if (u.pathname === '/api/link/img') {
+      const target = u.searchParams.get('u') || '';
+      if (target === '/__e2e_thumb.png' || target === '/__e2e_fav.png') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'image/png',
+          headers: {
+            'Cache-Control': 'private, max-age=604800',
+            'X-Content-Type-Options': 'nosniff',
+          },
+          body: PNG,
+        });
+      }
+      return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"http-404"}' });
+    }
     if (u.pathname === '/api/link/unfurl') {
       const target = u.searchParams.get('url') || '';
       const payload = UNFURL_MAP[target] || {
@@ -299,13 +314,18 @@ test.describe('Link Layer v0.1 E2E (Ask / Bot / Temp x Desktop & Mobile x Light 
     const chat = page.locator('#chat');
     await expect(chat.locator('.nf-link-chip')).toBeVisible({ timeout: 10000 });
     await expect(chat.locator('.nf-link-chip[data-link-domain="xiaohu.ai"]')).toHaveAttribute('data-link-state', 'ok', { timeout: 10000 });
-    await expect(chat.locator('.nf-link-chip[data-link-domain="xiaohu.ai"] img.nf-link-fav-img')).toBeVisible({ timeout: 10000 });
+    const favImg = chat.locator('.nf-link-chip[data-link-domain="xiaohu.ai"] img.nf-link-fav-img');
+    await expect(favImg).toBeVisible({ timeout: 10000 });
+    await expect(favImg).toHaveAttribute('src', /\/api\/link\/img\?u=/);
     await expect(chat.locator('.nf-link-card')).toHaveCount(2);
 
     const okCard = chat.locator('.nf-link-card[data-link-domain="xiaohu.ai"]');
     await expect(okCard).toHaveAttribute('data-link-state', 'ok', { timeout: 10000 });
     await expect(okCard.locator('.nf-link-card-title')).toContainText('ChatGPT Intelligent UI 技术拆解');
     await expect(okCard.locator('.nf-link-card-desc')).toContainText('沿 DIL 描述');
+    const thumbImg = okCard.locator('.nf-link-card-thumb img');
+    await expect(thumbImg).toBeVisible({ timeout: 10000 });
+    await expect(thumbImg).toHaveAttribute('src', /\/api\/link\/img\?u=/);
 
     const pendingCard = chat.locator('.nf-link-card[data-link-domain="broken.example.test"]');
     await expect(pendingCard).toHaveAttribute('data-link-state', 'pending_verify', { timeout: 10000 });

@@ -350,13 +350,13 @@ jobs:
           node-version: '20'
 
   compile:
-    name: Compile (${{ matrix.os }})
-    timeout-minutes: 30
+    name: Compile & Core Tests (${{ matrix.os }})
+    timeout-minutes: 35
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-14]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -376,6 +376,31 @@ jobs:
       - name: Compile
         shell: bash
         run: sbt compile
+      - name: Core platform-sensitive unit tests (FileChangeTracker / Path / Shell / Process)
+        shell: bash
+        run: >-
+          sbt "testOnly
+          nebflow.core.FileChangeTrackerBootGuardSpec
+          nebflow.core.FileChangeTrackerNebflowExcludeSpec
+          nebflow.core.FileChangeLedgerSpec
+          nebflow.core.project.FileChangeReportSpec
+          nebflow.core.PathUtilSpec
+          nebflow.gateway.infra.MovePathSpec
+          nebflow.gateway.nf.NfPathEncodingProbeSpec
+          nebflow.core.plugin.PluginInstallPathGuardSpec
+          nebflow.core.tools.ShellSessionRestartSpec
+          nebflow.core.tools.ShellSessionCharsetProbeSpec
+          nebflow.core.tools.ShellKillOnRestartSpec
+          nebflow.core.tools.ShellOutputSpillSpec
+          nebflow.core.tools.ShellStuckDetectorSpec
+          nebflow.core.tools.ShellEnvCordonSpec
+          nebflow.cli.ProcessManagerSpec
+          nebflow.cli.StartAttemptLogSpec
+          nebflow.core.util.ProcessTreeSpec
+          nebflow.core.boot.ProcessSealSpec
+          nebflow.core.dataroot.StartupLadderSpec
+          nebflow.shared.WindowlessTaskActionSpec
+          nebflow.cli.IsolatedInstanceScopeSpec"
 
   api-routes-live:
     # 路由存在性哨兵 · 运行期腿（empty-state-must-not-lie 批 · 件三②，2026-11-05）。
@@ -515,7 +540,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-14]
     steps:
       - uses: actions/checkout@v4
       - name: Brand values from brand.conf
@@ -531,6 +556,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 23
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
       - uses: actions/download-artifact@v4
         with:
           name: ${{ env.LOWER_NAME }}-jar
@@ -539,6 +568,9 @@ jobs:
         id: jar
         shell: bash
         run: echo "jar=$(ls dist/${LOWER_NAME}-assembly-*.jar | head -1)" >> $GITHUB_OUTPUT
+      - name: Fresh-environment daemon startup smoke (version -> start -> health -> stop)
+        shell: bash
+        run: node scripts/smoke-startup.mjs --jar "${{ steps.jar.outputs.jar }}" --timeout 60
       - name: Test version command
         shell: bash
         run: java --add-opens java.base/java.lang=ALL-UNNAMED -jar "${{ steps.jar.outputs.jar }}" version 2>&1 | head -5
@@ -578,10 +610,6 @@ jobs:
           curl -s -o /dev/null -w "GET / -> %{http_code}\n" http://localhost:6138/
           echo "--- Config endpoint ---"
           CONFIG=$(curl -sf http://localhost:6138/api/config 2>&1) && echo "${CONFIG:0:200}..." || echo "Config not available"
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
       - name: Verify web assets (C1 contract)
         shell: bash
         # Traversal-based: every file under src/main/resources/web must be

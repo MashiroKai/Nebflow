@@ -66,38 +66,60 @@ object ToolLoader:
    */
   def startFileWatcher(): IO[Unit] =
     IO.blocking {
-      val watchService = java.nio.file.FileSystems.getDefault.newWatchService()
-      val dirs = globalToolsDir() ++ existingLayerToolsDirs()
-      dirs.foreach { dir =>
-        if !java.nio.file.Files.exists(dir.toIO.toPath) then java.nio.file.Files.createDirectories(dir.toIO.toPath)
-        dir.toIO.toPath.register(
-          watchService,
-          java.nio.file.StandardWatchEventKinds.ENTRY_CREATE,
-          java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY,
-          java.nio.file.StandardWatchEventKinds.ENTRY_DELETE
-        )
-      }
-      logger.info(
-        s"Watching ${dirs.size} tool config director${if dirs.size == 1 then "y" else "ies"}: ${dirs.map(_.toString).mkString(", ")}"
-      )
-      while true do
-        val key = watchService.take()
-        var hasJsonChange = false
-        key.pollEvents().forEach { event =>
-          if event.context().toString.endsWith(".json") then hasJsonChange = true
-        }
-        key.reset()
-        if hasJsonChange then
-          // Debounce: wait for file system to settle, then drain queued events
-          Thread.sleep(500)
-          var wk = watchService.poll()
-          while wk != null do
-            wk.pollEvents(); wk.reset(); wk = watchService.poll()
-          try reload().unsafeRunSync()
-          catch
-            case e: Exception =>
-              logger.warn(s"Tool reload failed: ${e.getMessage}").unsafeRunSync()
-      end while
+      try
+        val watchService = java.nio.file.FileSystems.getDefault.newWatchService()
+        try
+          val dirs = globalToolsDir() ++ existingLayerToolsDirs()
+          var registered = 0
+          dirs.foreach { dir =>
+            try
+              val nioDir = dir.toIO.toPath
+              if !java.nio.file.Files.exists(nioDir) then java.nio.file.Files.createDirectories(nioDir)
+              nioDir.register(
+                watchService,
+                java.nio.file.StandardWatchEventKinds.ENTRY_CREATE,
+                java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY,
+                java.nio.file.StandardWatchEventKinds.ENTRY_DELETE
+              )
+              registered += 1
+            catch
+              case e: Exception =>
+                logger.warnSync(
+                  s"Tool file watcher skipped directory '$dir': ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"
+                )
+          }
+          if registered > 0 then
+            logger.infoSync(
+              s"Watching $registered tool config director${if registered == 1 then "y" else "ies"}: ${dirs.map(_.toString).mkString(", ")}"
+            )
+            var active = true
+            while active do
+              val key = watchService.take()
+              var hasJsonChange = false
+              key.pollEvents().forEach { event =>
+                if Option(event.context()).exists(_.toString.endsWith(".json")) then hasJsonChange = true
+              }
+              if !key.reset() then active = false
+              if hasJsonChange then
+                // Debounce: wait for file system to settle, then drain queued events
+                Thread.sleep(500)
+                var wk = watchService.poll()
+                while wk != null do
+                  wk.pollEvents(); wk.reset(); wk = watchService.poll()
+                try reload().unsafeRunSync()
+                catch
+                  case e: Exception =>
+                    logger.warn(s"Tool reload failed: ${e.getMessage}").unsafeRunSync()
+            end while
+        finally
+          try watchService.close()
+          catch case _: Exception => ()
+      catch
+        case _: InterruptedException => ()
+        case e: Exception =>
+          logger.warnSync(
+            s"Tool file watcher disabled: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"
+          )
     }.void
       .handleErrorWith(e => logger.warn(s"Tool file watcher error: ${e.getMessage}").void)
 
