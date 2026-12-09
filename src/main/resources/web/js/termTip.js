@@ -136,14 +136,55 @@ async function legacyTermInfoFor(a, signal) {
   return info;
 }
 
+export function isMobileTermViewport() {
+  return typeof window !== 'undefined' && window.innerWidth <= 767;
+}
+
+export async function checkWikiSource({ project = '', rel = '', path = '', basePath = '' } = {}) {
+  try {
+    const { authHeaders } = await import('./flowHelpers.js');
+    const res = await fetch('/api/wiki/source/check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({
+        project: project || undefined,
+        rel: rel || undefined,
+        path: path || undefined,
+        basePath: basePath || undefined,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return { allowed: false, status: 'indeterminate', message: '来源预检失败，请重试' };
+    return await res.json();
+  } catch {
+    return { allowed: false, status: 'indeterminate', message: '来源预检超时或不可用' };
+  }
+}
+
 function paintTermTip(a, info, retry = false) {
-  const available = info.name && termTipNav && termTipHost && a.dataset.wikiResolved;
+  let resolved = null;
+  try { resolved = JSON.parse(a.dataset.wikiResolved || 'null'); } catch (e) { /* ignore */ }
+  const available = Boolean(info.name && termTipNav && termTipHost && a.dataset.wikiResolved);
   const host = termTipHost;
+  const project = a.dataset.wikiProject || '';
+  const rel = info.rel || resolved?.term?.rel || '';
+  const revealPath = resolved?.absPath || '';
+  const isRemote = Boolean(resolved?.remote);
+  const isDocMention = a.dataset.wikiMention === 'doc' || a.dataset.wikiMention === 'path';
+  const canPreflight = Boolean(available && !isRemote && (project || rel || revealPath));
+  const canReveal = Boolean(available && !isRemote && !isMobileTermViewport() && (revealPath || rel));
   termCard?.update({
     title: info.name || a.dataset.wikiTarget || a.dataset.wikiTermFallback || '词条',
     summary: info.definition || '',
-    metadata: `类型：词条　出处：${info.rel || info.doc || '不可用'}${available ? '' : '　来源不可用'}`,
+    metadata: `类型：${isDocMention ? '文档' : '词条'}　出处：${info.rel || info.doc || '不可用'}${available ? '' : '　来源不可用'}`,
+    openLabel: isDocMention ? '↗ 打开原文' : '↗ 打开原词条',
+    preflight: canPreflight ? () => checkWikiSource({ project, rel, path: revealPath, basePath: a.dataset.wikiBasePath || '' }) : null,
     open: available ? () => termTipNav(a, host) : null,
+    reveal: canReveal ? (res) => {
+      const target = res?.resolvedPath || revealPath;
+      if (!target) return;
+      import('./explorer.js').then(({ revealExplorerPath }) => revealExplorerPath(target)).catch(() => {});
+    } : null,
     retry: retry ? () => requestTermTip(a, host, 0) : null,
   });
 }

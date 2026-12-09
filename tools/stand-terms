@@ -485,6 +485,44 @@ def meta_of(con):
         return {}
 
 
+def check_staleness(con, vaults, full_scope=True):
+    """比对磁盘文档集合与库内 documents(rel, mtime, size)，返回 (is_stale, stale_count)。"""
+    meta = meta_of(con)
+    if meta.get("schema_version") != SCHEMA_VERSION or not meta.get("last_rebuild"):
+        return True, 1
+    stale_count = 0
+    vault_projects = {p for p, _v in vaults}
+    if full_scope:
+        db_projects = {r["project"] for r in con.execute("SELECT DISTINCT project FROM documents")}
+        for removed_proj in db_projects - vault_projects:
+            stale_count += con.execute(
+                "SELECT count(*) FROM documents WHERE project = ?", (removed_proj,)
+            ).fetchone()[0]
+    for project, vault in vaults:
+        db_docs = {
+            r["rel"]: (int(r["mtime"]), int(r["size"]))
+            for r in con.execute("SELECT rel, mtime, size FROM documents WHERE project = ?", (project,))
+        }
+        disk_docs = {}
+        if vault.is_dir():
+            for path in vault.rglob("*"):
+                if not path.is_file() or path.suffix.lower() not in DOC_EXTENSIONS:
+                    continue
+                rel = path.relative_to(vault).as_posix()
+                try:
+                    st = path.stat()
+                    disk_docs[rel] = (int(st.st_mtime), int(st.st_size))
+                except OSError:
+                    continue
+        for rel, sig in disk_docs.items():
+            if db_docs.get(rel) != sig:
+                stale_count += 1
+        for rel in db_docs:
+            if rel not in disk_docs:
+                stale_count += 1
+    return stale_count > 0, stale_count
+
+
 # ── rebuild ──────────────────────────────────────────────────────────
 
 
@@ -524,6 +562,32 @@ def cmd_rebuild(args, data_root):
                 fail(EXIT_NONE, f"项目 {keep} 没有 .stand/docs vault")
 
     db_path = Path(os.path.expanduser(str(args.db))) if args.db else data_root.joinpath(*INDEX_REL)
+    if getattr(args, "if_stale", False) and db_path.is_file():
+        probe_con = None
+        try:
+            probe_con = connect(db_path)
+            full_scope = not args.root and not (args.project or "").strip()
+            is_stale, stale_count = check_staleness(probe_con, vaults, full_scope=full_scope)
+            if not is_stale:
+                last_rebuild = meta_of(probe_con).get("last_rebuild", "")
+                probe_con.close()
+                if args.json:
+                    print(json.dumps({
+                        "db": str(db_path), "skipped": True, "reason": "fresh",
+                        "last_rebuild": last_rebuild, "stale_count": 0,
+                    }, ensure_ascii=False, indent=1))
+                else:
+                    print(f"索引库已是最新（跳过重建）：{db_path}（最后重建：{fmt_ts(last_rebuild)}）")
+                return EXIT_OK
+        except sqlite3.Error:
+            pass
+        finally:
+            if probe_con is not None:
+                try:
+                    probe_con.close()
+                except sqlite3.Error:
+                    pass
+
     now = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     con = connect(db_path, create=True)
     con.execute("DROP VIEW IF EXISTS v_term_summary")
@@ -887,6 +951,8 @@ def cmd_list(con, args, root_project):
     if args.source:
         sql.append("AND source = ?")
         params.append(args.source)
+    elif not getattr(args, "include_summaries", False):
+        sql.append("AND source != 'document_summary'")
     if root_project and not args.project:
         sql.append("AND project = ?")
         params.append(root_project)
@@ -901,7 +967,9 @@ def cmd_list(con, args, root_project):
         print(json.dumps({
             "count": len(rows), "shown": len(shown),
             "filters": {"project": args.project, "topic": args.topic,
-                        "source": args.source, "limit": limit},
+                        "source": args.source,
+                        "include_summaries": bool(getattr(args, "include_summaries", False)),
+                        "limit": limit},
             "results": [summary_json(r, with_definition=False) for r in shown],
         }, ensure_ascii=False, indent=1))
         return EXIT_OK if rows else EXIT_NONE
@@ -1059,7 +1127,7 @@ def cmd_refs(con, args, root_project):
     return EXIT_OK
 
 
-def cmd_stats(con, args, root_project):
+def cmd_stats(con, args, root_project, data_root=None):
     where, params = "", []
     if root_project:
         where, params = " WHERE project = ?", [root_project]
@@ -1090,11 +1158,21 @@ def cmd_stats(con, args, root_project):
         f"SELECT source, count(*) AS n FROM v_term_summary{where}"
         " GROUP BY source ORDER BY source", params).fetchall()]
     meta = meta_of(con)
+    vaults = []
+    if getattr(args, "root", None):
+        vaults = [(root_project, Path(os.path.expanduser(str(args.root))))]
+    elif data_root is not None:
+        vaults = enumerate_vaults(data_root)
+    is_stale, stale_count = check_staleness(
+        con, vaults, full_scope=not getattr(args, "root", None)
+    )
     if args.json:
         print(json.dumps({
             "db": str(args.db_path), "schema_version": meta.get("schema_version", ""),
             "last_rebuild": meta.get("last_rebuild", ""),
             "rebuild_source": meta.get("rebuild_source", ""),
+            "stale": is_stale,
+            "stale_count": stale_count,
             "totals": totals,
             "by_project": [{"value": v, "terms": n} for v, n in by_project],
             "by_topic": [{"value": v, "terms": n} for v, n in by_topic],
@@ -1104,6 +1182,10 @@ def cmd_stats(con, args, root_project):
     print(f"库：{args.db_path}")
     print(f"schema 版本：{meta.get('schema_version', '-')}　"
           f"最后重建：{fmt_ts(meta.get('last_rebuild'))}")
+    if is_stale:
+        print(f"状态：已陈旧（有 {stale_count} 篇文档新增/修改/删除，建议运行 tools/stand-terms rebuild）")
+    else:
+        print("状态：最新（索引与 vault 一致）")
     print()
     print(f"总词条：{totals['terms']}　文档：{totals['documents']}"
           f"（其中带词条 {totals['documents_with_terms']}）　"
@@ -1176,11 +1258,13 @@ vault 与数据根：
                         description="重建索引库：逐个项目 vault 调抽取出口，单事务全量替换。")
     rb.add_argument("--project", help="项目名（--root 时用作库内项目标签；缺省从路径推断）")
     rb.add_argument("--scripts", help="wiki-docs/scripts 目录（含 check_wiki_docs.py）或该脚本路径")
+    rb.add_argument("--if-stale", action="store_true", help="仅当索引陈旧（有新增/修改/删除文档）时重建，否则快速跳过")
 
     ls = sub.add_parser("list", parents=[common], help="按项目/主题/来源过滤列词条")
     ls.add_argument("--project", help="按 #proj/<slug> 标签过滤（不是文档所属项目；接受 stand / proj/stand / #proj/stand）")
     ls.add_argument("--topic", help="按 #topic/<slug> 标签过滤（接受 term-index / #topic/term-index）")
     ls.add_argument("--source", choices=("glossary", "doc", "document_summary"), help="来源：glossary=词表，doc=文档声明块，document_summary=文档提要")
+    ls.add_argument("--include-summaries", action="store_true", help="包含 document_summary 文档提要词条（默认排除）")
     ls.add_argument("--limit", type=int, default=50, help="最多显示 N 条（0 = 全部；默认 50）")
 
     sh = sub.add_parser("show", parents=[common], help="按词条名显示详情（精确优先）")
@@ -1237,7 +1321,7 @@ def main(argv=None):
         if args.cmd == "refs":
             return cmd_refs(con, args, root_project)
         if args.cmd == "stats":
-            return cmd_stats(con, args, root_project)
+            return cmd_stats(con, args, root_project, data_root=data_root)
         con.close()
         ap.error(f"未知子命令：{args.cmd}")
     finally:

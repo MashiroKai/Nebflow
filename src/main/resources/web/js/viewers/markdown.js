@@ -407,7 +407,7 @@ function resolveTermKey(key, data, currentProject) {
 // 词条 hover 气泡机制本体已抽为共享件 ../termTip.js（human-face 批
 // 2026-10-30）：docs viewer 与 chat 等无图谱面共用同一份气泡/兜底腿实现。
 // 本文件只消费其导出面；深链导航回调在模块装载时注入（onWikilinkClick）。
-import { attachTermFace, termTapExpand, hideTermTip, setTermTipNav } from '../termTip.js';
+import { attachTermFace, termTapExpand, hideTermTip, setTermTipNav, isMobileTermViewport, checkWikiSource, showTermTipCustom } from '../termTip.js';
 // onWikilinkClick 是函数声明（提升），模块装载时即可注入气泡的深链导航回调。
 setTermTipNav(onWikilinkClick);
 // 正文裸词识别（B5-1）：匹配规则是纯函数（零依赖、可离线断言），DOM 面的排除
@@ -602,6 +602,171 @@ export function renderDocumentMentions(host, data, projectName, absPath = '') {
   return count;
 }
 
+const GENERIC_FILENAMES = new Set([
+  'package.json', 'package-lock.json', 'tsconfig.json', 'jsconfig.json',
+  'index.html', 'index.js', 'index.ts', 'readme.md', 'license', 'makefile',
+  'dockerfile', '.gitignore', '.eslintrc', 'eslint.config.mjs',
+]);
+
+const PATH_CANDIDATE_RE = /(~\/[^\s`"'<>()[\]{},;]+|[A-Za-z]:[\\/][^\s`"'<>()[\]{},;]+|(?:\/[A-Za-z0-9_.-]+){2,}[^\s`"'<>()[\]{},;]*|(?:[A-Za-z0-9_.\u4e00-\u9fa5-]+\/)+[A-Za-z0-9_.\u4e00-\u9fa5-]+\.[A-Za-z0-9]{1,10}(?:#[^\s`"'<>()[\]{},;]+)?|\b[A-Za-z0-9_.\u4e00-\u9fa5-]+\.(?:md|markdown|html|js|mjs|cjs|ts|tsx|scala|py|css|json|yaml|yml|sh|txt)(?:#[^\s`"'<>()[\]{},;]+)?)/g;
+
+function splitPathAnchor(raw) {
+  const hashIdx = raw.indexOf('#');
+  if (hashIdx > 0) return { filePart: raw.slice(0, hashIdx), anchorPart: raw.slice(hashIdx + 1) };
+  return { filePart: raw, anchorPart: '' };
+}
+
+function isExcludedPathToken(text, start, fullText) {
+  if (!text) return true;
+  const prev = start > 0 ? fullText[start - 1] : '';
+  if (prev === '@' || prev === ':') return true;
+  if (/^https?:\/\//i.test(text)) return true;
+  if (start >= 8 && /https?:\/\/$/i.test(fullText.slice(0, start))) return true;
+  if (/^v?\d+\.\d+(?:\.\d+)*$/i.test(text)) return true;
+  const { filePart } = splitPathAnchor(text);
+  const lower = filePart.toLowerCase();
+  if (GENERIC_FILENAMES.has(lower)) return true;
+  if (!filePart.includes('/') && !filePart.includes('\\') && !filePart.startsWith('~')) {
+    if (/^[a-z0-9-]+\.(?:com|org|net|io|cn|dev|ai)$/i.test(filePart)) return true;
+  }
+  return false;
+}
+
+export function renderPathMentions(host, data, projectName = '', absPath = '') {
+  if (!host) return 0;
+  const mobile = isMobileTermViewport();
+  const project = data && projectName ? (data.projects || []).find((p) => p.name === projectName) : null;
+  const uniqueByBase = new Map();
+  const byRel = new Map();
+  if (data && Array.isArray(data.nodes) && project) {
+    const counts = new Map();
+    for (const node of data.nodes) {
+      if (!node || node.stub || node.project !== projectName || !node.rel) continue;
+      const relLower = String(node.rel).toLowerCase();
+      byRel.set(relLower, node);
+      const base = String(node.rel).split('/').pop().toLowerCase();
+      if (!counts.has(base)) counts.set(base, []);
+      counts.get(base).push(node);
+    }
+    for (const [base, list] of counts.entries()) {
+      if (list.length === 1) uniqueByBase.set(base, list[0]);
+    }
+  }
+
+  let made = 0;
+  // 1. Prose path/filename mentions
+  const proseWalker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const p = node.parentElement;
+      if (!p || p.closest('pre,code,a,button,script,style,.katex,.nf-term,.nf-code-path,h1,h2,h3,h4,h5,h6')) return NodeFilter.FILTER_REJECT;
+      return node.nodeValue?.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    },
+  });
+  const proseNodes = [];
+  while (proseWalker.nextNode()) proseNodes.push(proseWalker.currentNode);
+  for (const node of proseNodes) {
+    const value = node.nodeValue || '';
+    PATH_CANDIDATE_RE.lastIndex = 0;
+    const hits = [];
+    let m;
+    while ((m = PATH_CANDIDATE_RE.exec(value)) !== null) {
+      const raw = m[0];
+      if (isExcludedPathToken(raw, m.index, value)) continue;
+      const { filePart, anchorPart } = splitPathAnchor(raw);
+      const isBareFile = !filePart.includes('/') && !filePart.includes('\\') && !filePart.startsWith('~');
+      const matchedNode = byRel.get(filePart.toLowerCase()) || (isBareFile ? uniqueByBase.get(filePart.toLowerCase()) : null);
+      if (isBareFile && !matchedNode) continue;
+      if (mobile && !matchedNode) continue;
+      hits.push({ start: m.index, end: m.index + raw.length, raw, filePart, anchorPart, matchedNode });
+    }
+    if (!hits.length) continue;
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    for (const hit of hits) {
+      if (hit.start > last) frag.appendChild(document.createTextNode(value.slice(last, hit.start)));
+      const a = document.createElement('a');
+      a.className = 'nf-term nf-path-mention';
+      a.href = '#';
+      a.textContent = hit.raw;
+      const doc = hit.matchedNode;
+      const resolved = doc && project ? resolvedForNode(doc, project) : { absPath: hit.filePart };
+      if (!resolved) {
+        frag.appendChild(document.createTextNode(hit.raw));
+        last = hit.end;
+        continue;
+      }
+      resolved.term = {
+        name: hit.filePart,
+        definition: doc ? String(doc.summary || '路径候选（点击可预检并定位）') : '路径候选（点击可预检并定位）',
+        rel: doc ? String(doc.rel) : hit.filePart,
+        doc: doc ? String(doc.title || '') : '',
+      };
+      a.dataset.wikiResolved = JSON.stringify(resolved);
+      if (projectName) a.dataset.wikiProject = projectName;
+      if (absPath) a.dataset.wikiBasePath = absPath;
+      a.dataset.wikiTarget = hit.filePart;
+      if (hit.anchorPart) a.dataset.wikiAnchor = hit.anchorPart;
+      a.dataset.wikiMention = 'path';
+      attachTermFace(a, host, { term: resolved.term });
+      frag.appendChild(a);
+      made++;
+      last = hit.end;
+    }
+    if (last < value.length) frag.appendChild(document.createTextNode(value.slice(last)));
+    node.parentNode?.replaceChild(frag, node);
+  }
+
+  // 2. Desktop code/inline-code paths: focusable inline span preserving textContent verbatim
+  if (!mobile) {
+    const codeWalker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const p = node.parentElement;
+        if (!p || !p.closest('code,pre')) return NodeFilter.FILTER_REJECT;
+        if (p.closest('a,button,script,style,.katex,.nf-code-path')) return NodeFilter.FILTER_REJECT;
+        return node.nodeValue?.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+      },
+    });
+    const codeNodes = [];
+    while (codeWalker.nextNode()) codeNodes.push(codeWalker.currentNode);
+    for (const node of codeNodes) {
+      const value = node.nodeValue || '';
+      PATH_CANDIDATE_RE.lastIndex = 0;
+      const hits = [];
+      let m;
+      while ((m = PATH_CANDIDATE_RE.exec(value)) !== null) {
+        const raw = m[0];
+        if (isExcludedPathToken(raw, m.index, value)) continue;
+        const { filePart, anchorPart } = splitPathAnchor(raw);
+        const isBareFile = !filePart.includes('/') && !filePart.includes('\\') && !filePart.startsWith('~');
+        const matchedNode = byRel.get(filePart.toLowerCase()) || (isBareFile ? uniqueByBase.get(filePart.toLowerCase()) : null);
+        if (isBareFile && !matchedNode) continue;
+        hits.push({ start: m.index, end: m.index + raw.length, raw, filePart, anchorPart });
+      }
+      if (!hits.length) continue;
+      const frag = document.createDocumentFragment();
+      let last = 0;
+      for (const hit of hits) {
+        if (hit.start > last) frag.appendChild(document.createTextNode(value.slice(last, hit.start)));
+        const span = document.createElement('span');
+        span.className = 'nf-code-path';
+        span.setAttribute('role', 'link');
+        span.tabIndex = 0;
+        span.textContent = hit.raw;
+        span.dataset.wikiPath = hit.filePart;
+        if (hit.anchorPart) span.dataset.wikiAnchor = hit.anchorPart;
+        if (projectName) span.dataset.wikiProject = projectName;
+        if (absPath) span.dataset.wikiBasePath = absPath;
+        frag.appendChild(span);
+        made++;
+        last = hit.end;
+      }
+      if (last < value.length) frag.appendChild(document.createTextNode(value.slice(last)));
+      node.parentNode?.replaceChild(frag, node);
+    }
+  }
+  return made;
+}
+
 /**
  * 任意 DOM 宿主的词条化落面（Ask 回答词条化批 2026-11-23；设计正本 §5 G4/G5
  * 「在 createAskDialog 增加 termLinks 钩子，复用 termLexicon.js 同源」）。
@@ -731,6 +896,7 @@ async function renderWikilinks(mdViewer, baseDir, absPath) {
   // 正文裸词识别（B5-1）：显式 `[[词条]]` 全部就位后再跑（walker 已拒 A 子树，
   // 这里是顺序兜底：绝不把刚生成的 wikilink 文本再链一次）。无词条 ⇒ 零开销、
   // 输出与改造前逐字节相同。
+  renderPathMentions(mdViewer, data, currentProject, absPath);
   if (data) {
     renderAutoTerms(mdViewer, data, currentProject, absPath);
     renderDocumentMentions(mdViewer, data, currentProject, absPath);
@@ -1493,7 +1659,39 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
     // 2026-09-12 (canvas-preview nav parity, residual face): a markdown
     // deliverable is the same authored-markup surface as an HTML one and gets
     // the same browser-grade link behaviour.
+    async function activateCodePath(el) {
+      const targetPath = el.dataset.wikiPath || '';
+      if (!targetPath) return;
+      const res = await checkWikiSource({
+        project: el.dataset.wikiProject || '',
+        path: targetPath,
+        basePath: el.dataset.wikiBasePath || baseDir || '',
+      });
+      if (res && res.allowed && res.resolvedPath) {
+        import('../explorer.js').then(({ revealExplorerPath }) => revealExplorerPath(res.resolvedPath)).catch(() => {});
+      } else {
+        showTermTipCustom(el, { title: targetPath, content: (res && res.message) || '来源不可访问' });
+      }
+    }
+    mdViewer.addEventListener('keydown', (e) => {
+      const codePath = e.target instanceof Element ? e.target.closest('.nf-code-path') : null;
+      if (!codePath) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        void activateCodePath(/** @type {HTMLElement} */ (codePath));
+      }
+    });
     mdViewer.addEventListener('click', (e) => {
+      const codePath = e.target instanceof Element ? e.target.closest('.nf-code-path') : null;
+      if (codePath) {
+        const sel = window.getSelection()?.toString() || '';
+        if (sel.trim()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void activateCodePath(/** @type {HTMLElement} */ (codePath));
+        return;
+      }
       const wikilink = e.target instanceof Element ? e.target.closest('a.nf-wikilink, a.nf-term') : null;
       if (wikilink) {
         // 词条点击显示释义小弹层并消费点击；预览不触发文档导航。
@@ -1502,7 +1700,7 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
           e.stopPropagation();
           // S2 定位腿（#2936）：文档名词条点击旁路定位文件浏览器里的目标文件
           //（与释义气泡同一次点击，两动作互不阻塞——定位是纯旁路）。
-          if (wikilink.dataset.wikiMention) revealMentionInExplorer(/** @type {HTMLAnchorElement} */ (wikilink), baseDir);
+          if (wikilink.dataset.wikiMention === 'doc') revealMentionInExplorer(/** @type {HTMLAnchorElement} */ (wikilink), baseDir);
           return;
         }
         e.preventDefault();

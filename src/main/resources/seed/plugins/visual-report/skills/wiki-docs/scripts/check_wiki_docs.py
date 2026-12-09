@@ -214,7 +214,7 @@ RULES = (
     # 重号修正批（2026-11-05 14:xx）：detail-fold 原与 doc-structure 同时占 R11，
     # 让号到表尾 R16（最大号之后）。同一条款「细节放在点击展开后的内容」的两个
     # 独立断言从此各占一个号：R11 = 章节首行加粗结论，R16 = 敞开细节必须折叠。
-    ("R16", "detail-fold", "细节折叠（同批「具体的论证细节，放在点击展开后的内容」）：一个 `##` 章节里敞开的正文超过阈值（缺省 600 可视字符，`--fold-threshold` 可调）却没有任何 `<details>` 折叠块 ⇒ 报；表格 / 列表 / 代码块 / 图注不算「敞开的长论证」，只算敞开的句子"),
+    ("R16", "detail-fold", "非代码围栏内的未识别折叠块仅提示人工复核；过程记录标签可放行，关键依据必须可见。"),
 
     # 「图不显示」批（2026-11-05 作者报障）：两条堵的是渲染器确定性断点，
     # 不是风格偏好——命中即「页面必然不出图」。条款原文见 SKILL.md ⑥ 的两个绑定点。
@@ -223,12 +223,14 @@ RULES = (
 
     # 以图为主批（作者令 2026-11-05 21:24「一定要以图为主……文字要尽量少……
     # 不得不补充的细节，就放在可点击展开的块里」）：条款原文见 SKILL.md ⑬。
-    ("R19", "image-required", "以图为主：一篇文档至少要有一张图——图片引用（`![[…]]` / `![](…)` / `<img src>`）或 ```mermaid 围栏块，两种形态都算。一张图都没有的文档读者拿不到「图里一眼看懂」的那一层，只剩散文 ⇒ 违规。例外必须写在文档里：`<!-- wiki-figure-exempt: 理由 -->`（理由非空，对应条款 ⑬(d)「允许例外但必须显式声明为什么」）"),
-    ("R20", "stacked-detail", "逐条细节不得敞在正文：一个 `##` 章节里连续 ≥12 行「逐条细节」（列表项 / 代码围栏内的行；```mermaid 与表格不算——前者是图、后者是压缩形态）且该节没有 `<details>` 折叠块 ⇒ 违规，提示移入 `<details><summary>过程</summary>`。已被折叠包住的行不判；一节只报最长那一段（缺省 12 行，`--fold-run` 可调）"),
-    ("R21", "eli5-section-required", "结论／汇报类新文档必须有 ELI5 小节，列明未定事项、原因与补齐条件"),
-    # R22 已被安装实例占用，待作者裁定是否并回，不复用编号。
-    ("R23", "png-primary", "禁止正文内嵌 PDF；新文件硬查，旧文件告警；普通下载链接允许。"),
-    ("R24", "latex-math", "疑似非 LaTeX 公式默认告警；--math-strict 全库硬查。抽样精确率不足 95%。"),
+    ("R19", "image-required", "新文档至少一张图；声明 data-breakdown 至少两张。旧基线提示，旧件免图声明可抑制提示；不验证渲染或图义。"),
+    ("R20", "stacked-detail", "已停用：开放依据不应因长度被要求折叠。"),
+    ("R21", "reader-summary", "读者提要 40–100 字：summary 字段或 reader-summary 标记后的可见段；新文档硬检查，基线仅提示。"),
+    ("R22", "legacy-ledger", "当前 vault 基线条目指向不存在的文档时硬失败，须核对并更新清单。"),
+    ("R23", "doc-mermaid", "交付文档不得用 ```mermaid 充当结构图（作者令 2026-12-05 19:07）：mermaid 只给主会话聊天回复用；文档里的图必须由工具真实渲染成文件后嵌入（graphviz dot / matplotlib / schemdraw / wavedrom），并带图注与数据来源。生效面 = 文件名时间块 ≥ MERMAID_BAN_STAMP 的文档硬判，此前存量只打 advisory（--strict-style 不追溯）。"),
+    ("R24", "eli5-section-required", "结论／汇报类新文档必须有 ELI5 小节，列明未定事项、原因与补齐条件"),
+    ("R25", "png-primary", "禁止正文内嵌 PDF；新文件硬查，旧文件告警；普通下载链接允许。"),
+    ("R26", "latex-math", "疑似非 LaTeX 公式默认告警；--math-strict 全库硬查。抽样精确率不足 95%。"),
 )
 
 # ── R5 文档命名制（作者令 2026-11-04 18:12；条款原文见 wiki-docs SKILL.md
@@ -377,6 +379,18 @@ STACKED_RUN_MIN = 12
 FIGURE_EXEMPT_RE = re.compile(r"<!--\s*wiki-figure-exempt\s*:\s*(.*?)\s*-->")
 FOLD_EXEMPT_RE = re.compile(r"<!--\s*wiki-fold-exempt\s*:\s*(.*?)\s*-->")
 MERMAID_FENCE_RE = re.compile(r"^\s*(?:```+|~~~+)\s*mermaid\b", re.IGNORECASE)
+
+# ── R23 交付文档不得用 ```mermaid 作图（作者令 2026-12-05 19:07）──────────────
+# 作者原话：「我想主会话可以用 mermaid 画，方便渲染再对话里，但是子智能体交付的
+# 文档里就不要来」。两面的分工是硬边界：聊天面把 mermaid 渲成 SVG 给人看，可以用；
+# 文档面的图必须由工具真实渲染成文件后嵌入（graphviz dot / matplotlib / schemdraw /
+# wavedrom ——图源清单见 visual-report core §1），因为文档要求图注、数据来源与可复现
+# 的渲染记录，代码块里的图给不出这些。
+# 生效面：文件名时间块 ≥ MERMAID_BAN_STAMP 的文档硬判；此前存量只打 advisory——
+# 2026-12-05 之前写下的文档不知道这条令，硬判等于凭空造违规。--strict-style 不追溯
+# 提升存量（与 R19/R21 同一口径：这条只判本令之后写下的文档）。
+MERMAID_BAN_STAMP = "20261205_190700"
+
 SECTION_HEADING_RE = re.compile(r"^##\s+\S")
 STACKED_LIST_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\S")
 # 「结构性文档」不判 R19：目录 / 词表 / README 是导航与词条面，本来就不是图文报告
@@ -2234,6 +2248,32 @@ def check_reference_gate(docs, resolve, resolve_term, add, suppress):
                  "（`^term-<slug>` 段落），再按词条名引用")
 
 
+def extract_reader_summary(doc):
+    """Single source selector; location pending author decision."""
+    value = doc.frontmatter.get("summary", "").strip()
+    if value:
+        return value, 1
+    for i, line in enumerate(doc.raw_lines):
+        if re.match(r"^\s*<!--\s*reader-summary\s*-->\s*$", line):
+            parts = []
+            start = i + 1
+            for j in range(i + 1, len(doc.raw_lines)):
+                text = doc.raw_lines[j].strip()
+                if not text:
+                    if parts:
+                        break
+                    continue
+                if not parts:
+                    start = j + 1
+                parts.append(text)
+            return " ".join(parts), start
+    return "", 1
+
+
+def reader_summary_length(value):
+    return len(re.findall(r"[\u3400-\u9fff]|[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*", value))
+
+
 def check(root, docs, resolve, glossary_rel, exclude_glossary_check, terms_by_rel=None,
           resolve_term=None, style_opts=None, advisories=None, exempt_sink=None):
     violations = []
@@ -2450,7 +2490,61 @@ def check(root, docs, resolve, glossary_rel, exclude_glossary_check, terms_by_re
                 add("image-outside-vault", rel, ref["line"],
                     f"`{ref['target']}` → {detail}")
 
-    # R21 is independent of --skip-style: new conclusion/report documents only.
+    # 清单中本 vault 的失效路径必须显形；其他项目不因本次检查受影响。
+    projects_root = resolve_project_docs_root("stand").parents[2].resolve()
+    legacy_file = Path(__file__).with_name("legacy-docs.txt")
+    legacy_lines = legacy_file.read_text(encoding="utf-8").splitlines() if legacy_file.exists() else []
+    ignored = [x.split(":", 1)[1].strip() for x in legacy_lines if x.startswith("# ignore:")]
+    try:
+        vault_prefix = Path(root).resolve().relative_to(projects_root).as_posix().rstrip('/') + '/'
+    except ValueError:
+        vault_prefix = None
+    if vault_prefix:
+        for entry in legacy_lines:
+            if entry.startswith(vault_prefix) and not (projects_root / entry).is_file():
+                add("legacy-ledger", entry, 1, "基线条目失效：文档不存在或路径已变更，请人工核对并更新清单。")
+    for rel, doc in sorted(docs.items()):
+        if not rel.lower().endswith((".md", ".markdown")):
+            continue
+        try:
+            key = (Path(root) / rel).resolve().relative_to(projects_root).as_posix()
+        except ValueError:
+            key = None
+        legacy = bool(key and (key in legacy_lines or any(key.startswith(p) for p in ignored)))
+        summary, summary_line = extract_reader_summary(doc)
+        count = reader_summary_length(summary)
+        if not summary or not 40 <= count <= 100:
+            detail = ("缺少读者提要（summary 或 reader-summary 段），须为 40–100 字。"
+                      if not summary else f"读者提要为 {count} 字，须为 40–100 字。")
+            if not legacy:
+                add("reader-summary", rel, summary_line, detail)
+            elif advisories is not None:
+                advisories.append({"rule": "reader-summary", "file": rel, "line": summary_line,
+                                   "detail": detail, "scope": "legacy"})
+
+    # R23 — 交付文档不得用 ```mermaid 充当结构图（作者令 2026-12-05 19:07；
+    # 条款原文与替换路线见 wiki-docs SKILL.md「Figure sources」节）
+    for rel, doc in sorted(docs.items()):
+        if not rel.lower().endswith((".md", ".markdown")):
+            continue
+        mermaid_lines = [i for i, line in enumerate(doc.raw_lines, 1)
+                         if MERMAID_FENCE_RE.match(line)]
+        if not mermaid_lines:
+            continue
+        hard = style_scoped_v2(rel, doc, MERMAID_BAN_STAMP, strict=False)
+        for line_no in mermaid_lines:
+            detail = ("```mermaid 围栏（第 %d 行）——交付文档的图必须由工具真实渲染成文件后"
+                      "嵌入：graphviz dot（结构/流程/架构图，含虚线分组容器与彩色区块）、"
+                      "matplotlib（数据图）、schemdraw / wavedrom（电路/时序）；渲染后把文件"
+                      "放进 vault 的 assets/ 或 attachments/，写 vault 相对路径 + 图注。"
+                      "mermaid 只留给主会话聊天回复" % line_no)
+            if hard:
+                add("doc-mermaid", rel, line_no, detail)
+            elif advisories is not None:
+                advisories.append({"rule": "doc-mermaid", "file": rel, "line": line_no,
+                                   "detail": detail, "scope": "legacy"})
+
+    # R24 is independent of --skip-style: new conclusion/report documents only.
     for rel, doc in sorted(docs.items()):
         if rel.lower().endswith((".md", ".markdown")):
             issue = eli5_issue(rel, doc)
@@ -2523,33 +2617,36 @@ def check(root, docs, resolve, glossary_rel, exclude_glossary_check, terms_by_re
                                            "line": iss["line"], "detail": iss["detail"],
                                            "scope": "legacy"})
 
-            # R19 — 必须有图 / R20 — 逐条细节未折叠（以图为主批，作者令 21:24）
+            # 新写作规则只对本批后的命名文档硬判；旧件保留 advisory。
+            # 基线按 projects 相对路径匹配；无法归属项目的 --root 默认视为新文档。
+            legacy_file = Path(__file__).with_name("legacy-docs.txt")
+            legacy_lines = legacy_file.read_text(encoding="utf-8").splitlines() if legacy_file.exists() else []
+            projects_root = resolve_project_docs_root("stand").parents[2]
+            try:
+                key = (Path(root) / rel).resolve().relative_to(projects_root.resolve()).as_posix()
+            except ValueError:
+                key = None
+            ignored = [x.split(":", 1)[1].strip() for x in legacy_lines if x.startswith("# ignore:")]
+            scoped_writing = not (key and (key in legacy_lines or any(key.startswith(p) for p in ignored)))
             fig_issues = []
             full_text = "\n".join(doc.raw_lines)
             structural = Path(rel).stem.lower() in STRUCTURAL_DOC_STEMS
             if not structural and not doc_has_figure(doc):
-                if not declared_reason(FIGURE_EXEMPT_RE, full_text):
+                if scoped_writing or not declared_reason(FIGURE_EXEMPT_RE, full_text):
                     fig_issues.append({
                         "rule": "image-required", "line": 1,
                         "detail": ("一篇图都没有（图片嵌入与 ```mermaid 块都没有）——"
                                    "visual report 以图为主：正文的主体是图，文字只做注解与结论；"
-                                   "补一张图（截图 / 数据图表 / ```mermaid），"
-                                   "或若本文确实不该有图，写 `<!-- wiki-figure-exempt: 理由 -->` 明说为什么"),
+                                   "补充可验证的图；无可靠数据时向作者请求裁定。"),
                     })
-            runs = stacked_detail_runs(doc)
-            if runs and declared_reason(FOLD_EXEMPT_RE, full_text):
-                runs = []
-            for run in runs:
-                fig_issues.append({
-                    "rule": "stacked-detail", "line": run["line"],
-                    "detail": (f"章节「{run['section']}」连续 {run['run']} 行逐条细节敞在正文"
-                               f"（第 {run['line']} 行起），该节没有折叠块——把这段移进 "
-                               "`<details><summary>过程</summary>` + 空行 + 正文 + 空行 + "
-                               "`</details>`（标题用「过程 / 取证读数 / 复现步骤」这类短标签）；"
-                               "正文只留结论、决策与读数"),
-                })
+            # 数据分解的判定必须显式声明，避免把一般数字误当分解；语义仍需人工复核。
+            figures = len(re.findall(r"(?m)^\s*```mermaid\s*$", full_text)) + len(doc.image_refs)
+            if re.search(r"(?im)^\s*<!--\s*data-breakdown\s*-->\s*$", full_text) and figures < 2:
+                fig_issues.append({"rule": "image-required", "line": 1,
+                                   "detail": "声明数据分解但图不足两张；补充可靠关系或请求作者裁定。"})
+            # 开放的逐条依据不再要求折叠；长列表的可读性由人工审查。
             if fig_issues:
-                scoped_fig = style_scoped_v2(rel, doc, since_fig, strict)
+                scoped_fig = scoped_writing
                 stats["fig_hard" if scoped_fig else "fig_legacy"] += len(fig_issues)
                 for iss in fig_issues:
                     if iss["rule"] == "image-required":
@@ -2581,18 +2678,8 @@ def check(root, docs, resolve, glossary_rel, exclude_glossary_check, terms_by_re
                      f"彩色 {len(spans)} 处，超出预算（建议 ≤3，硬顶 {DOC_COLOR_BUDGET}）——"
                      "多出来的收成加粗，颜色留给真正要读者停一下的结论与风险")
 
-            # R8 — 正文段落首行缩进
+            # R8 retired: paragraph indentation is not checked.
             stats["paragraph"] += len(doc.para_starts)
-            for line_no, text in doc.para_starts:
-                if INDENT_RE.match(text) or visible_len(text) < INDENT_MIN_CHARS:
-                    continue
-                if INDENT_BARE_SPACES_RE.match(text):
-                    emit("doc-indent", line_no,
-                         "四空格起行会被渲染成**代码块**（不是缩进）——段首改用 `&emsp;&emsp;`")
-                else:
-                    emit("doc-indent", line_no,
-                         "正文段落未缩进——段首以 `&emsp;&emsp;` 起行（两个半角空格被 HTML 折叠吃掉，"
-                         "四个变代码块）")
 
             # R9 — 缩写首现必须展开或挂词条
             first = {}
@@ -2635,17 +2722,26 @@ def check(root, docs, resolve, glossary_rel, exclude_glossary_check, terms_by_re
                 if not CONCLUSION_BOLD_RE.match(scan):
                     emit_v2("doc-structure", line_no,
                          f"章节「{sec['heading']}」开头缺分点结论句——首行写一句加粗结论"
-                         "（`**一句话结论。**`），论证细节往下放进折叠块")
+                         "（`**一句话结论。**`），关键论证与限制直接展示")
                 elif visible_len(scan) > CONCLUSION_MAX_CHARS:
                     emit_v2("doc-structure", line_no,
                          f"章节「{sec['heading']}」首行 {visible_len(scan)} 字符，超出一句话"
-                         f"（上限 {CONCLUSION_MAX_CHARS}）——结论压成一句，其余进折叠块")
-                if sec["prose_chars"] > fold_limit and not sec["has_details"]:
-                    stats["unfolded"] += 1
-                    emit_v2("detail-fold", sec["line"],
-                         f"章节「{sec['heading']}」敞开正文 {sec['prose_chars']} 可视字符"
-                         f"（阈值 {fold_limit}）且没有折叠块——把论证细节包进 "
-                         "`<details><summary>论证细节</summary>…</details>`，结论与关键数字留在外面")
+                         f"（上限 {CONCLUSION_MAX_CHARS}）——结论压成一句，依据在正文直接展示")
+            # R16：保守识别所有折叠块，人工确认是否仅为原始过程记录。
+            # 无法可靠识别关键依据，因此新件默认报错，旧件仅 advisory。
+            for match in re.finditer(r"<details\b[^>]*>([\s\S]*?)</details\s*>", full_text, re.I):
+                line = full_text.count("\n", 0, match.start()) + 1
+                if line - 1 < len(doc.fence_mask) and doc.fence_mask[line - 1]:
+                    continue
+                body = match.group(1)
+                summary = re.search(r"<summary[^>]*>(.*?)</summary\s*>", body, re.I | re.S)
+                label = summary.group(1).strip() if summary else ""
+                if re.fullmatch(r"(?:原始)?(?:过程记录|原始日志|日志|原始输出)", label):
+                    continue
+                detail = "折叠内容无法判定是否为原始过程；请人工核验，结论和依据不得隐藏。"
+                if advisories is not None:
+                    advisories.append({"rule": "detail-fold", "file": rel, "line": line,
+                                       "detail": detail, "scope": "review"})
 
             # R12 — 图注：图下一行必须有图注；图注过长只提示
             stats["images"] += len(doc.captions)
@@ -2995,7 +3091,7 @@ def main():
                          "terms 按 (rel, line)、refs 按 (from_rel, line, raw)")
     ap.add_argument("--exclude", action="append", default=[],
                     help="排除 glob（vault 相对，可多次；默认排除 assets/**）")
-    ap.add_argument("--rules", action="store_true", help="打印规则与检查对照表后退出")
+    ap.add_argument("--rules", action="store_true", help="打印规则；R21 需要 summary 或 reader-summary 段 40–100 字（汉字和英文单词各计一）；--skip-style 不跳过 R21")
     ap.add_argument("--skip-concepts", action="store_true", help="跳过 R3 概念首现检查（词表缺席时自动跳过）")
     ap.add_argument("--include-subvaults", action="store_true",
                     help="#744-B：发现 <sub>/docs 子 vault 并逐 vault 独立校验（R1-R3 各自跑；"
@@ -3003,18 +3099,17 @@ def main():
     ap.add_argument("--style-since", default=STYLE_CONTRACT_STAMP,
                     help=f"R7-R9 硬查的时间界（文件名时间块 ≥ 此值即入硬查；缺省 {STYLE_CONTRACT_STAMP}）")
     ap.add_argument("--style-since-v2", default=STYLE_V2_STAMP,
-                    help=f"R10-R12/R16 硬查的时间界（写作风格批 v2 自己的生效界；缺省 {STYLE_V2_STAMP}）")
+                    help=f"R10-R12 硬查时间界（缺省 {STYLE_V2_STAMP}）；R16 仅人工复核提示")
     ap.add_argument("--image-since", default=IMAGE_EMBED_STAMP,
                     help=f"R17-R18 硬查的时间界（「图不显示」批自己的生效界；缺省 {IMAGE_EMBED_STAMP}）")
     ap.add_argument("--figure-since", default=FIGURE_STAMP,
-                    help=f"R19-R20 硬查的时间界（「以图为主」批自己的生效界；缺省 {FIGURE_STAMP}）")
+                    help="兼容旧参数；R19 使用 legacy-docs.txt 清单，R16 为人工复核提示")
     ap.add_argument("--fold-run", type=int, default=STACKED_RUN_MIN,
-                    help=f"R20 逐条细节连续行数阈值（缺省 {STACKED_RUN_MIN}）")
+                    help="兼容旧参数；R20 已停用")
     ap.add_argument("--strict-style", action="store_true",
-                    help="R7-R12/R16 与 R17-R18 全库硬查（存量整改批次用：所有文档都按新制判，不再记 advisory）")
+                    help="R7-R12、R17-R18 全库硬查；不改变 R16 人工提示及 R19/R21 基线")
     ap.add_argument("--skip-style", action="store_true",
-                    help="跳过 R7 彩色 / R8 缩进 / R9 缩写 / R10 禁用词 / R11 结构 / R12 图注 / R16 折叠"
-                         " / R17 裸名嵌入 / R18 围栏内嵌图路径（历史批次对照用）")
+                    help="跳过 R7-R12、R16-R19 的样式检查；R21 提要、R22 基线账本与 R23 图源仍执行")
     ap.add_argument("--allowlist", default=None,
                     help="R9 缩写允许清单文件（缺省 = 本 skill 的 SKILL.md 标记块）")
     ap.add_argument("--allowlist-extra", action="append", default=[],
@@ -3024,7 +3119,7 @@ def main():
     ap.add_argument("--plainwords-extra", action="append", default=[],
                     help="命令行追加禁用词（可多次；逗号/空白分隔）")
     ap.add_argument("--fold-threshold", type=int, default=DETAIL_FOLD_THRESHOLD,
-                    help=f"R16 细节折叠的敞开正文阈值（可视字符；缺省 {DETAIL_FOLD_THRESHOLD}）")
+                    help="兼容旧参数；R16 不再检查开放正文长度")
     ap.add_argument('--math-strict', action='store_true', help='公式检查全库硬查；缺省仅告警')
     args = ap.parse_args()
 
@@ -3299,7 +3394,7 @@ def print_style_readout(stats, advisories, indent="", since=STYLE_CONTRACT_STAMP
         return
     by_rule = summarise(rest)
     detail = " · ".join(f"{name} {n}" for name, n in sorted(by_rule.items()))
-    print(f"{indent}  存量样式/缩写/图注（advisory，不计违规，时间界 {since}）：{len(rest)} 条 —— {detail}")
+    print(f"{indent}  存量样式/缩写/图注/图源（advisory，不计违规，时间界 {since}）：{len(rest)} 条 —— {detail}")
     for adv in rest[:STYLE_ADVISORY_PRINT_MAX]:
         print(f"{indent}    {adv['file']}:{adv['line']}  【{adv['rule']}】{adv['detail']}")
     if len(rest) > STYLE_ADVISORY_PRINT_MAX:

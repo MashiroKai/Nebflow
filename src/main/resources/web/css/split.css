@@ -4281,6 +4281,34 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
   line-height: var(--ds-lh-tight);
   cursor: pointer;
 }
+.document-term-open.document-term-secondary {
+  background: var(--glass-control-bg);
+  color: var(--cv-hint-color-strong);
+  border-color: var(--glass-border, var(--color-border));
+}
+.document-term-open:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+.document-term-error {
+  margin-top: var(--ds-space-1h);
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border-radius: var(--ds-radius-input);
+  background: var(--glass-control-bg);
+  color: var(--cv-hint-color-strong);
+  font-size: var(--cv-hint-fs-m);
+  line-height: var(--cv-hint-lh-h);
+}
+.nf-code-path {
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  border-radius: 2px;
+}
+.nf-code-path:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: 1px;
+}
 .document-term-card [hidden] { display: none; }
 @media (hover: hover) {
   .document-term-open:hover { opacity: .88; }
