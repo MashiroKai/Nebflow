@@ -320,9 +320,16 @@ function ensureProfileFace() {
   mobileSheetBack(overlay, close);
   // 设备清单挂载（标记单点 = profileDevices.buildDeviceList()；本面只挂，零第二套
   // HTML 串 —— 清单节点本身不参与上面那条 overlay 模板串）。
+  const onDeviceSwitch = () => {
+    closeProfileFace();
+    const settingsModal = document.getElementById('settings-modal');
+    if (settingsModal instanceof HTMLElement && settingsModal.classList.contains('open')) {
+      document.getElementById('settings-close')?.click();
+    }
+  };
   const devHost = overlay.querySelector('#settings-profile-devices');
   if (devHost instanceof HTMLElement) {
-    devHost.replaceChildren(buildDeviceList());
+    devHost.replaceChildren(buildDeviceList({ onSwitch: onDeviceSwitch }));
     devHost.dataset.pdIds = deviceIdKey();
   }
   ensureDeviceListLive(overlay);
@@ -390,7 +397,15 @@ function paintProfileFace() {  const overlay = profileOverlay && profileOverlay.
   if (devHost instanceof HTMLElement) {
     const wanted = deviceIdKey();
     if (devHost.dataset.pdIds !== wanted) {
-      devHost.replaceChildren(buildDeviceList());
+      devHost.replaceChildren(buildDeviceList({
+        onSwitch: () => {
+          closeProfileFace();
+          const settingsModal = document.getElementById('settings-modal');
+          if (settingsModal instanceof HTMLElement && settingsModal.classList.contains('open')) {
+            document.getElementById('settings-close')?.click();
+          }
+        },
+      }));
       devHost.dataset.pdIds = wanted;
     }
     paintDeviceList(devHost);

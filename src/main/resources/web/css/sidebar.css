@@ -881,14 +881,24 @@
    壳 = 既有 `.cfg-modal-overlay` + `.cfg-modal`（dropbox / friendGroups 同族，
    零新弹层形态）；手机层铺平由 mobileLayer.css 的 A 族既有规则覆盖（两个类名
    都在该族选择器里），此处只补本面自己的字段/英雄区样式。 */
-#settings-profile-overlay { z-index: 10020; }
+#settings-profile-overlay {
+  z-index: 10020;
+  animation: none;
+  opacity: 1;
+}
 #settings-profile-overlay[hidden] { display: none; }
 #settings-profile-overlay .settings-profile-modal {
   width: 520px;
   max-width: calc(100vw - 32px);
   max-height: 86vh;
   overflow-y: auto;
-  background: var(--color-surface);
+  padding-bottom: var(--ds-space-5, 20px);
+  background: var(--ds-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+#settings-profile-overlay .settings-profile-modal::before {
+  display: none;
 }
 .sp-memory-card {
   margin-top: var(--ds-space-1);
