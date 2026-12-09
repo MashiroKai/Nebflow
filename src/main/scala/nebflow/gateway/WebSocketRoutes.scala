@@ -3902,13 +3902,33 @@ class WebSocketRoutes(
   private def quotesFromRefs(frame: io.circe.Json): List[io.circe.Json] =
     val refs = frame.hcursor.downField("refs").as[List[io.circe.Json]].getOrElse(Nil)
     refs
-      .filter(r => r.hcursor.downField("refType").as[String].getOrElse("") == "chat-message")
+      .filter { r =>
+        val rt = r.hcursor.downField("refType").as[String].getOrElse("")
+        rt == "chat-message" || rt == "friend-message"
+      }
       .take(MaxPendingQuotes)
       .flatMap { ref =>
         val c = ref.hcursor
+        val rt = c.downField("refType").as[String].getOrElse("")
         val src = c.downField("source")
         val mid = RefResolver.sanitize(src.downField("messageId").as[String].getOrElse(""))
         if mid.isEmpty then None
+        else if rt == "friend-message" then
+          val rawExcerpt = c.downField("content").downField("preview").as[String].getOrElse("") match
+            case "" => c.downField("content").downField("fullText").as[String].getOrElse("")
+            case s => s
+          val excerpt = RefResolver.sanitize(rawExcerpt).take(80)
+          val senderName = List(
+            src.downField("conversationName").as[String].getOrElse(""),
+            src.downField("friendName").as[String].getOrElse("")
+          ).map(RefResolver.sanitize).find(_.nonEmpty).getOrElse("")
+          val base = scala.collection.mutable.LinkedHashMap[String, io.circe.Json](
+            "refMessageId" -> mid.asJson,
+            "excerpt" -> excerpt.asJson,
+            "senderRole" -> "social".asJson
+          )
+          if senderName.nonEmpty then base("senderName") = senderName.asJson
+          Some(io.circe.Json.fromFields(base))
         else
           val excerpt = RefResolver
             .sanitize(c.downField("content").downField("excerpt").as[String].getOrElse(""))

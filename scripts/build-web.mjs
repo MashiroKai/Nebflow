@@ -49,8 +49,6 @@ const OUT = join(ROOT, 'build', 'web-dist');
 // Every entry MUST carry a reason.
 const ORPHAN_EXEMPTIONS = new Map([
   // ['js/example.js', 'reason'],
-  // C-1 single-point nfmsg:// locator module; C-2 (forward with locator) and C-3 (fm quote) will import it.
-  ['js/socialLocator.js', 'C-1 single-point nfmsg:// locator module; UI wiring intentionally deferred to C-2/C-3'],
   // imgpreview decoupled package (eaa9221c9) — friends/group family, flag-sealed; wiring intentionally deferred pending neblink-server attachment DTO leg. Do not delete, do not wire while sealed.
   ['js/attachImagePreview.js', 'imgpreview decoupled package (eaa9221c9): flag-sealed family, wiring intentionally deferred (see comment above)'],
   ['js/attachPreviewField.js', 'imgpreview decoupled package (eaa9221c9): flag-sealed family, wiring intentionally deferred (see comment above)'],

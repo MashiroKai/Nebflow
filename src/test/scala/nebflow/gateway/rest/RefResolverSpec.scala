@@ -368,4 +368,43 @@ class RefResolverSpec extends FunSuite:
     val expected = d.format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))
     assertEquals(RefResolver.formatMsgTs(1760000000000L), expected)
 
+  test("friend-message ref includes validated nfmsg:// locator for Bot handoff (C-2)"):
+    val ref = Json.obj(
+      "refType" -> "friend-message".asJson,
+      "source" -> Json.obj(
+        "kind" -> "friend-message".asJson,
+        "sourceKind" -> "group".asJson,
+        "conversationId" -> "grp-42".asJson,
+        "conversationName" -> "产品讨论群".asJson,
+        "messageId" -> "991".asJson,
+        "friendName" -> "胜意".asJson,
+        "friendNeblinkId" -> "".asJson,
+        "locator" -> "nfmsg://group/grp-42?m=991".asJson
+      ),
+      "meta" -> Json.obj("date" -> "2026-12-09 22:30".asJson),
+      "content" -> Json.obj("fullText" -> "请确认发布窗口".asJson)
+    )
+    assertEquals(
+      RefResolver.resolve(ref).get,
+      "[引用 · 群消息 | 来自 产品讨论群 | 2026-12-09 22:30 | locator: nfmsg://group/grp-42?m=991]\n请确认发布窗口"
+    )
+
+  test("friend-message ref drops invalid locator while preserving body"):
+    val ref = Json.obj(
+      "refType" -> "friend-message".asJson,
+      "source" -> Json.obj(
+        "kind" -> "friend-message".asJson,
+        "sourceKind" -> "friend".asJson,
+        "friendName" -> "Alice".asJson,
+        "friendNeblinkId" -> "nl-1".asJson,
+        "locator" -> "http://evil.invalid/bad".asJson
+      ),
+      "meta" -> Json.obj("date" -> "2026-12-09 22:30".asJson),
+      "content" -> Json.obj("fullText" -> "hello".asJson)
+    )
+    assertEquals(
+      RefResolver.resolve(ref).get,
+      "[引用 · 好友消息 | 来自 Alice(nl-1) | 2026-12-09 22:30]\nhello"
+    )
+
 end RefResolverSpec
