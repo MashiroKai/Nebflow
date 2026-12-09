@@ -515,11 +515,7 @@ case class SharedResources(
                           ("[附件]", if u.timestamp > 0L then u.timestamp else m.updatedAt)
                       }
                       lastTextOpt.map { case (raw, ts) =>
-                        val cleaned = raw
-                          .replaceAll("</?report>", " ")
-                          .replaceAll("\\s+", " ")
-                          .trim
-                        val snippet = if cleaned.length > 80 then cleaned.take(80) + "…" else cleaned
+                        val snippet = nebflow.shared.PreviewPlainText.toSnippet(raw, 80)
                         m.id -> (snippet, ts)
                       }
                     }

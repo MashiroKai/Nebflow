@@ -6,7 +6,7 @@ import { key } from './branding.js';
 import { deviceScopedKey } from './deviceScope.js';
 import { clearBotUnread, getBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused } from './botUnread.js';
 import { captureMainUnreadOnOpen } from './utils.js';
-import { getDraft, setDraft, clearDraft, draftKeyForSession } from './input/draftStore.js';
+import { getDraft, setDraft, clearDraft, draftKeyForSession, formatDraftPreview } from './input/draftStore.js';
 import { setComposerText } from './input/autosize.js';
 import { unarchiveBotSession } from './components/convSwipeActions.js';
 import { EVENTS } from './events.js';
@@ -1666,8 +1666,9 @@ function renderOneSessionItem(s, container, opts = {}) {
   const draft = state.sessionInputDrafts[s.id];
   // 行内文字形态走族内槽（.ds-side-title 主文案 / .ds-side-meta 时间与草稿），
   // 旧 class 全保留为钩子（重命名 contenteditable 与查询都按旧名）。
-  const draftHtml = draft && draft.text
-    ? '<div class="session-draft ds-side-meta ds-side-meta--dim">' + escapeHtml(draft.text.replace(/\n/g, ' ').slice(0, 60)) + '</div>'
+  const draftClean = draft && draft.text ? formatDraftPreview(draft.text) : '';
+  const draftHtml = draftClean
+    ? '<div class="session-draft ds-side-meta ds-side-meta--dim">' + escapeHtml(draftClean.slice(0, 60)) + '</div>'
     : '';
   const deleteBtnHtml = '<button class="session-delete ds-side-danger" title="' + t('session.delete') + '"><i data-lucide="x"></i></button>';
   item.innerHTML =
@@ -2065,7 +2066,7 @@ function updateSessionDraftDisplay(sessionId) {
   const existingTime = infoEl.querySelector('.session-time');
   const rawText = (draft && draft.text && draft.text.trim()) ? draft.text : getDraft(draftKeyForSession(sessionId));
   if (rawText && rawText.trim()) {
-    const draftText = rawText.replace(/\n/g, ' ').slice(0, 60);
+    const draftText = formatDraftPreview(rawText).slice(0, 60);
     if (existingDraft) {
       existingDraft.textContent = draftText;
     } else {

@@ -105,6 +105,7 @@ import { bindImeGuard, isImeComposing } from './imeGuard.js';
 // 接线）。本模块不再持任何输入条装配语句（三面零分叉；设备面本批补齐语音）。
 import { buildFmComposer } from './messages/fmComposer.js';
 import { getDraft, setDraft, clearDraft, draftKeyForSession, draftKeyForConv, formatDraftPreview, subscribeDrafts } from './input/draftStore.js';
+import { toPreviewPlainText } from './chat/previewPlainText.js';
 import { setComposerText } from './input/autosize.js';
 // Desktop: a conversation is shown in the main chat area (header, avatar flip and Agent view handled there).
 import { canHostInMain, mountInMain, unmountFromMain, setActiveSocialName } from './messages/mainHost.js';
@@ -452,26 +453,8 @@ const AGENT_BADGE_TEXT_KEY = 'messages.agentBadge';
  *  处置 = **拆键**：群面走新键；`systemNowFriends` 的**键值与消费点对好友面
  *  **逐字不变**（🔴 禁只改共用键的值 —— 那会反噬好友场景）。
  *  有 `lastMessage.body` 时三面**同走正文**（不改：正文是服务端载荷，不是语境文案）。 */
-function stripMarkdownForPreview(text) {
-  return String(text || '')
-    .replace(/```[\s\S]*?```/g, (m) => m.replace(/```[^\n]*\n?|```/g, ' '))
-    .replace(/`([^`\n]+)`/g, '$1')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
-    .replace(/__([^_\n]+)__/g, '$1')
-    .replace(/~~([^~\n]+)~~/g, '$1')
-    .replace(/(^|[\s(（【「])\*([^*\n]+)\*(?=$|[\s.,!?;:，。！？；：)）】」])/g, '$1$2')
-    .replace(/(^|[\s(（【「])_([^_\n]+)_(?=$|[\s.,!?;:，。！？；：)）】」])/g, '$1$2')
-    .replace(/^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*$/gm, ' ')
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/^\s{0,3}>\s?/gm, '')
-    .replace(/^\s{0,3}[-*+]\s+/gm, '')
-    .replace(/\|/g, ' ');
-}
-
 function normalizePreviewText(text) {
-  return stripMarkdownForPreview(text).replace(/\s+/g, ' ').trim();
+  return toPreviewPlainText(text);
 }
 
 function summaryOf(conv) {
@@ -7465,7 +7448,7 @@ export function initMessages() {
     if (!detail || !detail.sessionId) return;
     const sid = detail.sessionId;
     const ts = detail.timestamp || Date.now();
-    const rawText = typeof detail.text === 'string' ? detail.text.replace(/\s+/g, ' ').trim() : '';
+    const rawText = typeof detail.text === 'string' ? toPreviewPlainText(detail.text) : '';
     const snippet = rawText
       ? (rawText.length > 80 ? rawText.slice(0, 80) + '…' : rawText)
       : (detail.hasAttachments ? '[附件]' : '');
