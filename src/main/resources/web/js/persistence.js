@@ -31,6 +31,7 @@ import { isBotOnboardingMarker, renderBotOnboardingMessage, applyDiscreteOnboard
 // schedule-created-card 批（2026-11-05）：历史重放两腿与 live renderTool 共用
 // 同一个卡片行 builder（零第二套判据）。
 import { scheduleCardRowForTool } from './scheduleCard.js';
+import { delegateCardRowForTool } from './delegateCard.js';
 // 审批卡三要素（命令正文 / 为什么危险 / 作用域）：历史重放两腿与 live 腿同点渲染。
 import { permDetailFrom, renderPermDetail, writeFaceOf } from './permDetail.js';
 import { createDurationBadgeElement, createMsgFooterBadge, buildInjectedRow, bindCollapsibleToggle, renderAskUserHistory, buildCompactCardRow, sameAskCards, applyThinkingWindowCap } from './chat.js';
@@ -982,6 +983,13 @@ export function restoreFromStorage(opts = {}) {
           schedRow.dataset.msgId = historyMsgId(i) + '-sched';
           chat.appendChild(schedRow);
         }
+        const delegateRow = delegateCardRowForTool({
+          label: m.label, inputJson: m.input, content: m.content, isError: m.isError, sessionId: ownerSessionId,
+        });
+        if (delegateRow) {
+          delegateRow.dataset.msgId = historyMsgId(i) + '-delegate';
+          chat.appendChild(delegateRow);
+        }
       }
     } else if (m.type === 'askUser') {
       // Same card component + lock state as the live path (see
@@ -1537,6 +1545,13 @@ function buildHistoryRow(m, i, ctx) {
         if (schedRow) {
           schedRow.dataset.msgId = historyMsgId(i) + '-sched';
           fragment.appendChild(schedRow);
+        }
+        const delegateRow = delegateCardRowForTool({
+          label: m.label, inputJson: m.input, content: m.content, isError: m.isError, sessionId: ownerSessionId,
+        });
+        if (delegateRow) {
+          delegateRow.dataset.msgId = historyMsgId(i) + '-delegate';
+          fragment.appendChild(delegateRow);
         }
         }
       }

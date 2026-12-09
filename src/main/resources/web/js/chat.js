@@ -24,6 +24,7 @@ import { renderWithRegistry } from './cardRegistry.js';
 // schedule-created-card 批（2026-11-05）：Schedule 工具创建/编辑成功后落卡片行。
 // 单一调用点 = 本文件 renderTool + persistence.js 两条历史重放腿（同一个 builder）。
 import { scheduleCardRowForTool } from './scheduleCard.js';
+import { delegateCardRowForTool } from './delegateCard.js';
 import { t } from './i18n.js';
 // mobile-download 批（2026-11-18 作者令）：「下载落点」单点——AskUser 附件下载腿
 // 也经此选路（手机层分享/原下载 + 落点提示；桌面层逐字原行为）。
@@ -1482,6 +1483,13 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
   });
   if (schedRow) {
     row.after(schedRow);
+    smartScroll();
+  }
+  const delegateRow = delegateCardRowForTool({
+    label: _toolName, inputJson, content, isError, sessionId: sid,
+  });
+  if (delegateRow) {
+    row.after(delegateRow);
     smartScroll();
   }
   return { type: 'tool', label, summary, content, isError, input: inputJson };
