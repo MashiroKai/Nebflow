@@ -130,4 +130,62 @@ class FriendRemarkStoreSpec extends CatsEffectSuite:
     yield assertEquals(seenByB, Map("u1" -> "老林"), "重启等价路径：启动期 load → Ref 后，备注（含 L0 匹配键）立刻可用")
   }
 
+  test("searchSocialByScope：经 conversation -> friendUserId 映射查备注表并支持按备注名过滤") {
+    val fs = service()
+    val msg = MessageSummary(
+      id = 101L,
+      senderId = "u-alice",
+      kind = "text",
+      body = "明天下午两点开会",
+      createdAt = 1700000000000L
+    )
+    for
+      _ <- fs.historyStore.initOrRecover()
+      _ <- fs.historyStore.upsertMessages(
+        conversationId = "conv-u1-001",
+        kind = "friend",
+        peerId = "u-alice",
+        title = "Alice",
+        messages = List(msg)
+      )
+      _ <- fs.setRemark("u-alice", "老爱")
+      byBody <- fs.searchSocialByScope(query = "开会", scope = "friend", targetId = None, targetName = None)
+      byRemarkName <- fs.searchSocialByScope(query = "开会", scope = "friend", targetId = None, targetName = Some("老爱"))
+      byOldName <- fs.searchSocialByScope(query = "开会", scope = "friend", targetId = None, targetName = Some("Alice"))
+    yield
+      val hits = byBody.getOrElse(fail(s"expected Right, got $byBody")).hits
+      assertEquals(hits.size, 1)
+      assertEquals(hits.head.conversationId, "conv-u1-001")
+      assertEquals(hits.head.sourceName, "老爱", "必须经 convId -> friendUserId 命中备注表")
+      val remarkHits = byRemarkName.getOrElse(fail(s"expected Right, got $byRemarkName")).hits
+      assertEquals(remarkHits.size, 1, "按备注名 targetName 搜索必须命中")
+      assertEquals(remarkHits.head.sourceName, "老爱")
+      val oldHits = byOldName.getOrElse(fail(s"expected Right, got $byOldName")).hits
+      assertEquals(oldHits.size, 0, "已有备注覆盖 sourceName 后，旧原名不再误命中 sourceName")
+  }
+
+  test("searchSocialByScope：群会话不误用 friend remarkRef，且清除备注后回落原名") {
+    val fs = service()
+    val friendMsg = MessageSummary(id = 201L, senderId = "u-bob", kind = "text", body = "项目进度", createdAt = 1700000001000L)
+    val groupMsg = MessageSummary(id = 202L, senderId = "u-bob", kind = "text", body = "项目进度", createdAt = 1700000002000L)
+    for
+      _ <- fs.historyStore.initOrRecover()
+      _ <- fs.historyStore.upsertMessages("conv-bob-001", "friend", "u-bob", "Bob", List(friendMsg))
+      _ <- fs.historyStore.upsertMessages("grp-001", "group", "", "研发群", List(groupMsg))
+      // 故意写入一个与 groupId 同名的 key 到 friend remarkRef，验证 group 不会误命中
+      _ <- fs.setRemark("grp-001", "不应生效的群key")
+      _ <- fs.setRemark("u-bob", "鲍勃备注")
+      res1 <- fs.searchSocialByScope(query = "项目进度", scope = "all", targetId = None, targetName = None)
+      _ <- fs.setRemark("u-bob", "")
+      res2 <- fs.searchSocialByScope(query = "项目进度", scope = "friend", targetId = None, targetName = None)
+    yield
+      val hits1 = res1.getOrElse(fail(s"expected Right, got $res1")).hits
+      val friendHit1 = hits1.find(_.conversationId == "conv-bob-001").getOrElse(fail("missing friend hit"))
+      val groupHit1 = hits1.find(_.conversationId == "grp-001").getOrElse(fail("missing group hit"))
+      assertEquals(friendHit1.sourceName, "鲍勃备注")
+      assertEquals(groupHit1.sourceName, "研发群", "群会话不得误读 friend remarkRef")
+      val hits2 = res2.getOrElse(fail(s"expected Right, got $res2")).hits
+      assertEquals(hits2.head.sourceName, "Bob", "清除备注后回落原名")
+  }
+
 end FriendRemarkStoreSpec

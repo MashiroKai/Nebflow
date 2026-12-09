@@ -2070,6 +2070,7 @@ final class FriendService(
     val tname = targetName.map(_.trim).filter(_.nonEmpty)
     for
       remarks <- remarkRef.get
+      metaMap <- conversationMetaRef.get
       res <- historyStore.searchMessages(
         query = query,
         scope = normalizedScope,
@@ -2081,7 +2082,12 @@ final class FriendService(
       case Left(err) => Left(err.asStructuredJson.noSpaces)
       case Right(hits) =>
         val enriched = hits.map { h =>
-          val remarked = remarks.get(h.conversationId).filter(_.nonEmpty).getOrElse(h.sourceName)
+          val remarked =
+            if h.scope == "friend" then
+              val friendUserId = Option(h.peerId).map(_.trim).filter(_.nonEmpty)
+                .orElse(metaMap.get(h.conversationId).filter(_._1 == "friend").map(_._2).map(_.trim).filter(_.nonEmpty))
+              friendUserId.flatMap(uid => remarks.get(uid).filter(_.nonEmpty)).getOrElse(h.sourceName)
+            else h.sourceName
           h.copy(sourceName = remarked)
         }
         val filteredByName = tname match

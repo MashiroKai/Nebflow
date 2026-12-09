@@ -344,7 +344,8 @@ final case class SocialSearchMessageHit(
   body: String,
   createdAt: Long,
   scope: String = "friend",
-  sourceName: String = ""
+  sourceName: String = "",
+  peerId: String = ""
 )
 
 final case class SocialSearchScanOutcome(

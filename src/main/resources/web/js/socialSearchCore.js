@@ -669,7 +669,17 @@ export function createSocialMessageSearch(host) {
       : `${t('mhsearch.noResults')} · ${t('mhsearch.noResultsHint')}`);
   }
 
+  const onRemarkChanged = () => {
+    if ((input.value || '').trim()) {
+      queueMicrotask(() => {
+        if ((input.value || '').trim()) submitNow();
+      });
+    }
+  };
+  window.addEventListener('fm-remark-changed', onRemarkChanged);
+
   function destroy() {
+    window.removeEventListener('fm-remark-changed', onRemarkChanged);
     if (debTimer) { clearTimeout(debTimer); debTimer = null; }
     seq++;
     abortCtl?.abort();

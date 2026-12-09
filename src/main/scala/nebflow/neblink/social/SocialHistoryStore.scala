@@ -553,6 +553,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
         val sql =
           s"""SELECT m.conversation_id, m.message_id, m.sender_id, m.kind AS msg_kind, m.body, m.created_at,
              |       COALESCE(c.kind, 'friend') AS conv_kind,
+             |       COALESCE(c.peer_id, '') AS peer_id,
              |       COALESCE(NULLIF(rg.title, ''), NULLIF(rf.display_name, ''), NULLIF(rf.username, ''), NULLIF(c.title, ''), m.conversation_id) AS source_name,
              |       COALESCE(rf.username, '') AS rf_username,
              |       COALESCE(rf.display_name, '') AS rf_display_name
@@ -598,7 +599,8 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
                   body = rs.getString("body"),
                   createdAt = rs.getLong("created_at"),
                   scope = convKind,
-                  sourceName = srcName
+                  sourceName = srcName,
+                  peerId = rs.getString("peer_id")
                 )
             buf.result()
           finally rs.close()

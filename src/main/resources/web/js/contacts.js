@@ -1495,6 +1495,28 @@ export function initContacts() {
     invalidateSearchCard('fm-friends-changed');
     refresh();
   });
+  window.addEventListener(EVENTS.FM_REMARK_CHANGED, (e) => {
+    const d = /** @type {CustomEvent<{userId?: string, remark?: string|null}>} */ (e).detail || {};
+    if (!d.userId) return;
+    const remark = d.remark || null;
+    let changed = false;
+    for (const f of friends) {
+      if (f && f.userId === d.userId && (f.remark || null) !== remark) {
+        f.remark = remark;
+        changed = true;
+      }
+    }
+    const blocked = loadBlockedCache();
+    let blockedChanged = false;
+    for (const b of blocked) {
+      if (b && b.userId === d.userId && (b.remark || null) !== remark) {
+        b.remark = remark;
+        blockedChanged = true;
+      }
+    }
+    if (blockedChanged) saveBlockedCache(blocked);
+    if (changed || blockedChanged) render();
+  });
 
   // Refresh when the panel becomes active (covers login-state changes + §3.1③ 惰性标记)。
   const panel = document.getElementById('panel-contacts');
