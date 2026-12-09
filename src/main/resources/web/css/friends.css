@@ -771,7 +771,8 @@ button.fm-req-decline:focus-visible {
   display: flex;
   flex-direction: column;
   padding: 0;
-  overflow: hidden;
+  /* overflow: clip（非 hidden）：保留圆角裁剪且不建滚动容器，保护 position:absolute 悬浮窗头 .fm-modal-header 不被滚动裁切。 */
+  overflow: clip;
   position: relative;
   /* ── 窗头让位的两个派生量（contact-panel-unify 链「顶栏与输入框仿照主会话」）──
      窗头 = **离流悬浮覆盖**（`.fm-modal-header` position:absolute，见下），所以

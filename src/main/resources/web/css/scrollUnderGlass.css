@@ -71,7 +71,10 @@
 
    记忆弹窗会把盒外裙边裁掉；控制实验关掉它后假溢出消失。只修改记忆面板，
    其他面板及其裙边保持原样，避免影响并行的设置工作。 */
-#memory-modal::after {
+/* #settings-modal 与 #memory-modal 同理：外层自身裁边（overflow: clip），
+   盒外 top:100% 的 28px 裙边既不可见，又会把 scrollHeight 凭空撑高 28px。 */
+#memory-modal::after,
+#settings-modal::after {
   content: none;
 }
 
