@@ -3357,10 +3357,8 @@ function buildMediaStackGroup(entrys) {
       // 被点那一件的水合 <img>（手机图片预览修复：原图腿败时复用它的字节，见 previewAttachmentOf）。
       const clickedFaceEls = (area.popFaces && area.popFaces[index] && area.popFaces[index].els) || [];
       const clickedImg = clickedFaceEls.filter(el => el.tagName === 'IMG')[0] || area;
-      // mobile-image-lightbox 批（2026-11-17）：手机层叠卡图组 = 整组进画廊（字节 =
-      // 各层已水合的同一枚 URL，零第二条取字节路）；视频张/未水合层不入组，组尽空
-      // 或点的张不在组内 ⇒ 落回下方单卡既有腿。
-      if (isMobileLayer() && item.kind === 'image') {
+      // Multi-image stack gallery lightbox (aligned with Bot ChatView on both desktop & mobile).
+      if (item.kind === 'image') {
         /** @type {{kind: string, name: string, src: string}[]} */
         const group = [];
         let gi = -1;
@@ -4889,7 +4887,7 @@ export function bubbleEl(m, conv) {
   fwd.title = t('messages.forwardToAgent');
   fwd.setAttribute('aria-label', t('messages.forwardToAgent'));
   fwd.addEventListener('click', () => forwardBubble(wrap, conv));
-  const quoteBtn = el('button', 'fm-msg-act fm-msg-quote');
+  const quoteBtn = el('button', 'fm-msg-act fm-msg-quote msg-quote-btn');
   const quoteIcon = quoteEntryIconNode();
   if (quoteIcon) quoteBtn.replaceChildren(quoteIcon);
   quoteBtn.title = t('messages.quote');
@@ -6741,7 +6739,12 @@ function resortAndRender() {
  */
 async function sendAttachCurrent(conv, fileList) {
   if (!modalEls || !conv) return false; // 社交同标准批：早退 = 未受理（队列保留）
-  const text = modalEls.input.value.trim();
+  const rawText = modalEls.input.value.trim();
+  const quote = pendingQuoteRef;
+  const text = quote ? buildQuoteBody(quote, rawText) : rawText;
+  const quoteRefId = quote ? wireQuoteId(quote.source?.messageId) : '';
+  const replyToMessageId = quoteRefId ? Number(quoteRefId) : undefined;
+  if (quote) clearQuote();
   // 件集在**第一个 await 之前**取定：调用方（纸夹 input）随后即清 `value`，
   // 而 `File` 对象本身在本次任务内保持有效。
   const files = Array.from(fileList || []);
@@ -6759,12 +6762,16 @@ async function sendAttachCurrent(conv, fileList) {
   // 「有乐观气泡的腿 = 卡不出百分比（反馈由气泡承担）；无乐观面的腿 = 卡给进度条 + 数值」
   // 由 R6-friend / R6-group 两格的「个案」升为**规则**（消除三面漂移）。
   const caps = capabilitiesOf(conv, optimistic ? SEND_LEG.ATTACH_OPTIMISTIC : SEND_LEG.ATTACH);
-  const res = await sendFiles(conv, files, text, optimistic ? {
-    quiet: !caps.numericProgress, // ④：本路径不给百分比（反馈 = 乐观直显）
-    onUploaded: (attachmentId, file) => { if (pending) noteUploadedForPending(pending, attachmentId, file); },
-  } : undefined);
+  const sendOpts = {
+    ...(replyToMessageId ? { replyToMessageId } : {}),
+    ...(optimistic ? {
+      quiet: !caps.numericProgress, // ④：本路径不给百分比（反馈 = 乐观直显）
+      onUploaded: (attachmentId, file) => { if (pending) noteUploadedForPending(pending, attachmentId, file); },
+    } : {}),
+  };
+  const res = await sendFiles(conv, files, text, Object.keys(sendOpts).length ? sendOpts : undefined);
   if (!res.ok) {
-    if (pending) rollbackOptimisticAttach(pending, text);
+    if (pending) rollbackOptimisticAttach(pending, rawText);
     modalToast(res.reason || t('messages.attachFailed'));
     return false; // 正文回填见 rollbackOptimisticAttach（与 sendCurrent 的失败面同语义：正文不丢）；
     // 社交同标准批：失败也如实上报 ⇒ dispatchSend 保留预发送队列（可重试）。
@@ -8742,8 +8749,11 @@ async function sendDeviceCurrent(conv, opts) {
   if (!modalEls || !conv || !conv.device) return;
   // 重试面（气泡上的重试键）把正文与键**显式带来**（正文此时只在气泡上，不回填输入框）。
   const fromOpts = !!(opts && opts.body);
-  const body = String(fromOpts ? opts.body : modalEls.input.value).trim();
-  if (!body || body.length > 2000) return; // D8：与好友窗同闸（2000，服务端无 enforcement）
+  const rawBody = String(fromOpts ? opts.body : modalEls.input.value).trim();
+  if (!rawBody || rawBody.length > 2000) return; // D8：与好友窗同闸（2000，服务端无 enforcement）
+  const quote = !fromOpts ? pendingQuoteRef : null;
+  const body = quote ? buildQuoteBody(quote, rawBody) : rawBody;
+  if (quote) clearQuote();
   const selfId = selfDeviceId();
   if (conv.sourceServer && !selfId) {
     modalToast(t('messages.deviceSendUnavailable'));

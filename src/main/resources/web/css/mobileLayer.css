@@ -1264,7 +1264,8 @@ body.mobile-layer .mobile-page[data-page='conversation'] .fm-quote-strip:not([hi
   right: var(--dock-inset-x);
   bottom: calc(var(--mobile-dock-clearance) + var(--mobile-composer-measured, 62px) + var(--ds-space-2, 8px));
   padding: 0;
-  z-index: 2;
+  margin: 0;
+  z-index: 3;
 }
 /* 玻璃 backdrop 捕获修复（浮层三件批实测）：`overflow: hidden` 的祖先会把
    `backdrop-filter` 的取材截断到该祖先自己的底面上（实测：输入条玻璃带在
