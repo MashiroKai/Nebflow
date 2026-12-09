@@ -4,7 +4,7 @@ import state, { getLsSessionsKey, getLsDraftsKey, uiBridge } from './state.js';
 import { brand } from './brand.js';
 import { key } from './branding.js';
 import { deviceScopedKey } from './deviceScope.js';
-import { clearBotUnread, getBotSessionUnreadCount } from './botUnread.js';
+import { clearBotUnread, getBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused } from './botUnread.js';
 import { captureMainUnreadOnOpen } from './utils.js';
 import { getDraft, setDraft, clearDraft, draftKeyForSession } from './input/draftStore.js';
 import { setComposerText } from './input/autosize.js';
@@ -1793,6 +1793,10 @@ function renderSessionSidebarInner(sessionData, activeId) {
   if (activeId) {
     state.activeSessionId = activeId;
     window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: activeId } }));
+  }
+  const focusedSid = activeId || state.activeSessionId;
+  if (focusedSid && isBotOrTempSessionId(focusedSid) && isBotSessionFocused(focusedSid)) {
+    clearBotUnread(focusedSid);
   }
   // If active session changed (new session, agent session, delete active), reset chat area
   if (activeId && activeId !== prevActiveId) {

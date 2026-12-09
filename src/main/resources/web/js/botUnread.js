@@ -133,6 +133,10 @@ function notifyBotMessage(sid, botName, preview) {
 
 export function incrementBotUnread(sid, { count = 1, preview = '', botName = '', dedupKey = '' } = {}) {
   if (!sid || !isBotOrTempSessionId(sid)) return false;
+  if (isBotSessionFocused(sid)) {
+    clearBotUnread(sid);
+    return false;
+  }
   const delta = Math.max(1, Math.floor(Number(count) || 1));
   if (dedupKey && !markDedup(dedupKey)) return false;
 
@@ -157,7 +161,7 @@ export function incrementBotUnread(sid, { count = 1, preview = '', botName = '',
   return true;
 }
 
-export function clearBotUnread(sid) {
+export function clearBotUnread(sid, { silent = false } = {}) {
   if (!sid) return false;
   const hadCount = getBotSessionUnreadCount(sid) > 0;
   const hadFlag = state.unreadSessions && state.unreadSessions.has(sid);
@@ -171,10 +175,17 @@ export function clearBotUnread(sid) {
     persistLegacyUnreadSet();
   }
   if (hadCount || hadFlag) {
-    emitUnreadChanged(sid, 0);
+    if (!silent) emitUnreadChanged(sid, 0);
     return true;
   }
   return false;
+}
+
+function clearFocusedActiveBotUnread() {
+  const sid = state.activeSessionId;
+  if (sid && isBotOrTempSessionId(sid) && isBotSessionFocused(sid)) {
+    clearBotUnread(sid);
+  }
 }
 
 export function initBotUnread() {
@@ -182,9 +193,9 @@ export function initBotUnread() {
   visibilityHooked = true;
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    const sid = state.activeSessionId;
-    if (sid && isBotOrTempSessionId(sid) && isBotSessionFocused(sid)) {
-      clearBotUnread(sid);
-    }
+    clearFocusedActiveBotUnread();
   });
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', clearFocusedActiveBotUnread);
+  }
 }

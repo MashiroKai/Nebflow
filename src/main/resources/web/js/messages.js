@@ -7,7 +7,7 @@ import { nfIconEl } from './iconButtons.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
 import { authHeaders } from './flowHelpers.js';
-import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount } from './botUnread.js';
+import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread } from './botUnread.js';
 import {
   sessionStatusSnapshot, statusWord, bubbleStateClass,
   STATUS_OFFLINE, STATUS_WAITING, STATUS_FROZEN_ERROR, STATUS_FROZEN,
@@ -1147,6 +1147,9 @@ function seedConversationsFromStore() {
 }
 
 function renderList() {
+  if (state.activeSessionId && isBotOrTempSessionId(state.activeSessionId) && isBotSessionFocused(state.activeSessionId)) {
+    if (clearBotUnread(state.activeSessionId, { silent: true })) updateBadge();
+  }
   // B3-2：会话列表 = `innerHTML` 全量重建（行节点整批换掉）。行自带
   // `data-focus-key="conv:<id>"`（本批补上的生产者），重渲前后按 key 回焦 ——
   // 键盘用户在名册刷新 / 收到消息时不再被踢回 body。
@@ -1841,6 +1844,9 @@ export function closeChat(opts) {
   }
   // Desktop: the Agent view, header and avatar come back.
   unmountFromMain();
+  if (state.activeSessionId && isBotOrTempSessionId(state.activeSessionId) && isBotSessionFocused(state.activeSessionId)) {
+    if (clearBotUnread(state.activeSessionId, { silent: true })) updateBadge();
+  }
   // U-b：窗口一关，在飞乐观项的节点即脱离文档 ⇒ 登记随之作废（在飞 POST 的
   // 续接腿会因 `node.isConnected === false` 自动走最小回落）。
   resetPending();

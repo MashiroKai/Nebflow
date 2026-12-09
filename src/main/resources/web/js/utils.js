@@ -2700,7 +2700,7 @@ function viewChat(view) {
 function pillRecord(view) {
   let rec = _pillRecords.get(view);
   if (!rec) {
-    rec = { el: null, pill: null, count: 0, unreadRows: new Set(), unreadTrack: { seenAbove: false }, persistOnOpen: false, atBottom: true, obs: null, userScrolled: false, pruneAt: 0 };
+    rec = { el: null, pill: null, count: 0, unreadRows: new Set(), recentRows: new Set(), unreadTrack: { seenAbove: false }, persistOnOpen: false, atBottom: true, obs: null, userScrolled: false, pruneAt: 0 };
     _pillRecords.set(view, rec);
   }
   // Mirror onto the view's own stream state (per-view, as specified).
@@ -2753,6 +2753,7 @@ function ensureScrollPill(view) {
     onReturn: () => {
       rec.count = 0;
       rec.unreadRows.clear();
+      if (rec.recentRows) rec.recentRows.clear();
       rec.unreadTrack.seenAbove = false;
       rec.persistOnOpen = false;
       if (view.stream) view.stream.scrollSnapped = true;
@@ -2879,6 +2880,7 @@ function jumpToFirstUnreadRow(view) {
   flashArrival(row);
   // 点一次直达最早未读顶部即完成：立即清空未读行集并同步胶囊，绝不逐条往下步进。
   rec.unreadRows.clear();
+  if (rec.recentRows) rec.recentRows.clear();
   rec.count = 0;
   rec.unreadTrack.seenAbove = false;
   rec.persistOnOpen = false;
@@ -2905,6 +2907,7 @@ function pruneMainUnread(view, chat) {
   }
   if (!first) {
     const had = rec.count > 0;
+    if (rec.recentRows) rec.recentRows.clear();
     rec.count = 0;
     rec.unreadTrack.seenAbove = false;
     rec.persistOnOpen = false;
@@ -2913,6 +2916,7 @@ function pruneMainUnread(view, chat) {
   if (areRowsCompletelyVisible(chat, liveList) || hasReachedEarliestTop(chat, first, rec.unreadTrack)) {
     const n = rec.unreadRows.size || rec.count;
     rec.unreadRows.clear();
+    if (rec.recentRows) rec.recentRows.clear();
     rec.count = 0;
     rec.unreadTrack.seenAbove = false;
     rec.persistOnOpen = false;
@@ -2944,6 +2948,7 @@ export function seedMainUnreadOnOpen(view, sessionId) {
   if (!first) return 0;
   const rec = pillRecord(view);
   rec.unreadRows.clear();
+  if (rec.recentRows) rec.recentRows.clear();
   rec.unreadTrack.seenAbove = false;
   if (areRowsCompletelyVisible(chat, pick)) return 0;
   for (const r of pick) rec.unreadRows.add(r);
@@ -2979,7 +2984,8 @@ export function initScrollFollow(view, opts = {}) {
   if (rec.obs) return;
   _viewChats.set(view, chat);
   rec.atBottom = isNearBottom(chat);
-  const recentRows = new Set();
+  if (!rec.recentRows) rec.recentRows = new Set();
+  const recentRows = rec.recentRows;
   let subSyncRaf = 0;
   const promoteOverflowingRecent = () => {
     if (!recentRows.size || isNearBottom(chat)) return;
@@ -3009,6 +3015,8 @@ export function initScrollFollow(view, opts = {}) {
     let hasRemovedUnread = false;
     for (const m of mutations) {
       if (m.target !== chat || m.type !== 'childList') {
+        const el = m.target instanceof Element ? m.target : m.target?.parentElement;
+        if (el && el.closest('.history-page, .history-loader, .history-end')) continue;
         hasSubtreeChange = true;
         continue;
       }
@@ -3099,7 +3107,13 @@ export function initScrollFollow(view, opts = {}) {
   }
   // The view's ONE scroll listener (B4). Latch + pill share this probe; the
   // caller's pagination gate rides the same event.
+  let lastScrollTop = chat.scrollTop;
   chat.addEventListener('scroll', () => {
+    const curTop = chat.scrollTop;
+    if (curTop < lastScrollTop - 2) {
+      recentRows.clear();
+    }
+    lastScrollTop = curTop;
     updateScrollSnapped(view, chat);
     // 消费腿（读几何在 pruneMainUnread 内是一整批纯读；按滚动增量节流）。
     if (rec.userScrolled && !isNearBottom(chat)

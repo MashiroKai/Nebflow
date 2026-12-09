@@ -92,7 +92,7 @@ import { avatarImgNode } from '../avatarRender.js';
 // i18n.js / fileIcon.js，对本模块零回边 ⇒ scripts/check-circular.mjs 不新增环）。
 import { quoteEntryIconNode } from '../quoteLogo.js';
 import state, { uiBridge } from '../state.js';
-import { clearBotUnread } from '../botUnread.js';
+import { clearBotUnread, isBotOrTempSessionId, isBotSessionFocused } from '../botUnread.js';
 import { resolveHorizontalPriorityAxis } from '../gesture/axisLock.js';
 
 /**
@@ -2672,6 +2672,13 @@ export function pushPage(pageId) {
   emitNav('push');
 }
 
+function clearFocusedBotUnreadIfActive() {
+  const sid = state.activeSessionId;
+  if (sid && isBotOrTempSessionId(sid) && isBotSessionFocused(sid)) {
+    clearBotUnread(sid);
+  }
+}
+
 /** pop 一层（返回钮契约）。 */
 export function popPage() {
   if (stack.length <= 1) return;
@@ -2679,6 +2686,7 @@ export function popPage() {
   logEvent('nav-pop', { page: pageId });
   closePageFace(pageId);
   renderPages();
+  clearFocusedBotUnreadIfActive();
   emitNav('pop');
 }
 
@@ -2687,6 +2695,7 @@ export function popToRoot() {
   if (stack.length <= 1) return;
   while (stack.length > 1) closePageFace(stack.pop());
   renderPages();
+  clearFocusedBotUnreadIfActive();
   emitNav('pop-to-root');
 }
 
@@ -2696,6 +2705,7 @@ export function popToPage(pageId) {
   if (i === -1) return;
   while (stack.length - 1 > i) closePageFace(stack.pop());
   renderPages();
+  clearFocusedBotUnreadIfActive();
   emitNav('pop');
 }
 
