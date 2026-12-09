@@ -26,18 +26,19 @@ function startWebServer() {
     if (urlPath === '/__fixture__.html') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(`<!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <link rel="stylesheet" href="/css/tokens.css" />
-  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/css/base.css" />
   <link rel="stylesheet" href="/css/glass.css" />
   <link rel="stylesheet" href="/css/split.css" />
+  <link rel="stylesheet" href="/css/design-system.css" />
+  <link rel="stylesheet" href="/css/sapphire.css" />
   <style>
-    body { margin: 0; padding: 24px; background: var(--color-surface, #f8fafc); color: var(--color-text, #0f172a); font-family: var(--ds-font-ui, sans-serif); }
-    #md-host { max-width: 720px; line-height: 1.7; }
-    code, pre { font-family: ui-monospace, monospace; background: rgba(148,163,184,0.16); padding: 2px 5px; border-radius: 4px; }
+    html, body { margin: 0; padding: 0; min-height: 100vh; background: var(--color-surface); color: var(--color-text); font-family: var(--ds-font-ui, sans-serif); }
+    #md-host { max-width: 720px; padding: 24px; line-height: 1.7; }
+    code, pre { font-family: ui-monospace, monospace; background: var(--glass-control-bg, rgba(148,163,184,0.16)); padding: 2px 5px; border-radius: 4px; }
     pre { padding: 12px; overflow-x: auto; }
   </style>
 </head>
