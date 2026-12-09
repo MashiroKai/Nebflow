@@ -45,7 +45,7 @@ class LogtoAuthCodeSpec extends FunSuite:
     )
     assertEquals(
       url,
-      "https://auth.example/oidc/auth?client_id=pkce-app&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2Fauth%2Fcallback&response_type=code&scope=openid+email+profile&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=st-123&prompt=login"
+      "https://auth.example/oidc/auth?client_id=pkce-app&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2Fauth%2Fcallback&response_type=code&scope=openid+email+profile&prompt=login&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=st-123"
     )
     // O5 (2026-09-11, refresh-revoke plan): the client MUST NOT request
     // offline_access — the provider then issues no refresh_token for this

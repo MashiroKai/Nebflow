@@ -1081,7 +1081,7 @@ class FreezeGateSpec extends CatsEffectSuite:
       onAttempt: Option[FallbackAttempt => IO[Unit]] = None
     ): Stream[IO, StreamChunk] =
       Stream.eval(counter.update(_ + 1)) >>
-        Stream.raiseError[IO](new RuntimeException("connection timeout after 30s"))
+        Stream.raiseError[IO](sttp.client4.HttpError("context_length_exceeded", sttp.model.StatusCode.BadRequest))
 
   /**
    * #692 场景① mock：前 failCount 次抛**类型化**网络不可达（ConnectException，
@@ -1140,7 +1140,9 @@ class FreezeGateSpec extends CatsEffectSuite:
         // 失败1 → retry（5s backoff）→ 失败2（预算耗尽）→ ErrorFrozen
         _ <- waitUntil(System.currentTimeMillis() + 15000)(counter.get.map(_ >= 2))
         _ <- waitUntil(System.currentTimeMillis() + 15000)(
-          resources.agentRegistry.get.map(_.get(sid).exists(_.status == AgentStatus.Frozen))
+          resources.agentRegistry.get.map(_.get(sid).exists(r =>
+            r.status == AgentStatus.Frozen && r.frozenReason.contains("llm-transient")
+          ))
         )
         reg <- resources.agentRegistry.get.map(_.get(sid))
         _ = assertEquals(reg.flatMap(_.frozenReason), Some("llm-transient"), "frozenReason must be llm-transient")
@@ -1276,7 +1278,7 @@ class FreezeGateSpec extends CatsEffectSuite:
         _ <- IO.sleep(6500.millis)
         _ <- ref ! AgentCommand.CheckFreezeGate
         _ <- waitUntil(System.currentTimeMillis() + 15000)(counter.get.map(_ >= 3))
-        _ <- IO.sleep(6500.millis)
+        _ <- IO.sleep((AgentActor.waitingNetworkBackoffMs(2) + 1500).millis)
         _ <- ref ! AgentCommand.CheckFreezeGate
         // 轮3 冻结完成 → 升级链：父收到 error-escalated，agent 仍 Frozen（非 fatal）
         // 注意：waitUntil Frozen 在 CheckFreezeGate 前已满足（本就 Frozen），必须等

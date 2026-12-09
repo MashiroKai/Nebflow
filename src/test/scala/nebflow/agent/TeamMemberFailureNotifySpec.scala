@@ -42,7 +42,7 @@ class TeamMemberFailureNotifySpec extends CatsEffectSuite:
       req: LlmRequest,
       onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]] = None
     ): Stream[IO, StreamChunk] =
-      Stream.raiseError[IO](new RuntimeException("401 unauthorized: invalid api key"))
+      Stream.raiseError[IO](sttp.client4.HttpError("context_length_exceeded", sttp.model.StatusCode.BadRequest))
 
   private def mkResources(system: ActorSystem, tmp: os.Path, llm: LlmHandle[IO]): IO[SharedResources] =
     for

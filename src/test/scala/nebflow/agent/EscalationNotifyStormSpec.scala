@@ -167,7 +167,7 @@ class EscalationNotifyStormSpec extends CatsEffectSuite:
         _ <- IO.sleep(6500.millis)
         _ <- ref ! AgentCommand.CheckFreezeGate
         _ <- waitUntil(System.currentTimeMillis() + 30000)(counter.get.map(_ >= 3))
-        _ <- IO.sleep(6500.millis)
+        _ <- IO.sleep((AgentActor.waitingNetworkBackoffMs(2) + 1500).millis)
         _ <- ref ! AgentCommand.CheckFreezeGate
         _ <- waitUntil(System.currentTimeMillis() + 30000)(counter.get.map(_ >= 4))
         // 升级链整体缺席：registry 无 escalation 快照、父零通知

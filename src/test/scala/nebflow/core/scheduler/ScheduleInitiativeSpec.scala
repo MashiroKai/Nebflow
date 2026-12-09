@@ -302,7 +302,8 @@ class ScheduleInitiativeSpec extends CatsEffectSuite:
       actorSystem = null,
       voiceMutedRef = cats.effect.Ref.unsafe[IO, Boolean](false),
       scheduledTaskStore = taskStore,
-      scheduledTaskService = None
+      scheduledTaskService = None,
+      eventTaskStore = new nebflow.core.eventtask.EventTaskStore(tempRoot / "event-tasks")
     )
     nebflow.core.tools.ToolContext(
       projectRoot = "/tmp",
@@ -314,6 +315,8 @@ class ScheduleInitiativeSpec extends CatsEffectSuite:
   end mkCtx
 
   test("tool create with condition stores the probe; list marks it"):
+    val ctx = mkCtx()
+    val evStore = ctx.sharedResources.get.eventTaskStore
     for
       _ <- reset()
       res <- IO {
@@ -329,23 +332,23 @@ class ScheduleInitiativeSpec extends CatsEffectSuite:
               )
               .asObject
               .get,
-            mkCtx()
+            ctx
           )
           .unsafeRunSync()
       }
-      stored <- taskStore.loadTasks("s-tool")
+      stored <- evStore.listAll()
       _ <- IO {
         assert(res.isRight, res.toString)
-        assertEquals(stored.head.condition, Some("exit 1"))
-        assertEquals(stored.head.repeat, Some("hourly"))
+        assert(stored.nonEmpty, "eventTaskStore must record the created conditional task")
+        assertEquals(stored.head.kind, nebflow.core.eventtask.EventTaskKind.Conditional)
       }
       listedRes <- IO {
         ScheduleTool
-          .call(Json.obj("action" -> "list".asJson).asObject.get, mkCtx())
+          .call(Json.obj("action" -> "list".asJson).asObject.get, ctx)
           .unsafeRunSync()
       }
     yield
       val text = listedRes.toOption.get
-      assert(text.contains("cond: exit 1"), text)
+      assert(text.contains("conditional"), text)
 
 end ScheduleInitiativeSpec

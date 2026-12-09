@@ -82,7 +82,7 @@ class ModelDecisionGoldenMatrixSpec extends CatsEffectSuite:
       yield
         assertEquals(legacySlot.map(_.preferred), Some(Some("b/m1")))
         assertEquals(composed, legacySlot, "槽必须压过钉链与 base")
-        assertEquals(hits.head.detail, "slot chain (slot configured)")
+        assertEquals(hits.head.detail, "slot chain (legacy pin absent)")
         assertEquals(keys(d.candidates), keys(legacyCands))
     }
   }

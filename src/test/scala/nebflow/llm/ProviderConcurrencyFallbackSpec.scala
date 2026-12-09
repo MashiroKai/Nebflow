@@ -451,9 +451,11 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
         ttl: Option[FiniteDuration],
         onTerminate: IO[Unit]
       ): IO[nebflow.actor.ActorRef[Msg]] =
-        delegate
-          .spawn(behavior, name, ttl, observed.update(_ + 1) *> onTerminate)
-          .flatMap(ref => delegate.stop(ref) *> onTerminate.as(ref))
+        cats.effect.Deferred[IO, Unit].flatMap { terminated =>
+          delegate
+            .spawn(behavior, name, ttl, observed.update(_ + 1) *> onTerminate *> terminated.complete(()).void)
+            .flatMap(ref => delegate.stop(ref) *> terminated.get *> onTerminate.as(ref))
+        }
       def resolve[Msg](path: String): IO[nebflow.actor.ActorRef[Msg]] = delegate.resolve(path)
       def stop(ref: nebflow.actor.ActorRef[?]) = delegate.stop(ref)
       def stopAll = delegate.stopAll

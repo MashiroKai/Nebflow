@@ -109,7 +109,10 @@ class AutoLoginCallbackIntegrationSpec extends CatsEffectSuite:
       for
         _ <- AuthRoutes.pkceLogin.start("test-verifier", "state-success", Some(target))
         resp <- callback(routes, "code=test-code&state=state-success")
-        cred <- DeviceCredential.load
+        cred <- DeviceCredential.load.map(_.orElse {
+          val p = nebflow.core.root.AccountRoot.accountRoot(PathUtil.machineRoot, "user-B") / "neblink" / "device.json"
+          if os.isFile(p) then io.circe.parser.decode[DeviceCredential](os.read(p)).toOption else None
+        })
         _ = assertEquals(resp.status, Status.Found)
         _ = assert(
           resp.headers.headers.exists(h =>

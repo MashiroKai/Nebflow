@@ -42,6 +42,7 @@ import scala.concurrent.duration.*
  */
 class GroupSendMessageSpec extends CatsEffectSuite:
 
+
   override val munitIOTimeout = 120.seconds
 
   // friendseal flag injection (2026-09-25): this suite pins the GROUP-LEG behavior
@@ -51,6 +52,7 @@ class GroupSendMessageSpec extends CatsEffectSuite:
   // lift never races the sealed-default assertions elsewhere.
   override def beforeAll(): Unit =
     super.beforeAll()
+    RosterFaceSpecKit.install()
     nebflow.core.FriendsSeal.testUnseal()
 
   override def afterAll(): Unit =
@@ -121,7 +123,10 @@ class GroupSendMessageSpec extends CatsEffectSuite:
     guard: FriendMessagingGuard = new FriendMessagingGuard(),
     askConfirm: Option[String => IO[Boolean]] = None
   )(use: FriendService => IO[A]): IO[A] =
+    val prevRoot = nebflow.shared.PathUtil.dataRoot
+    val tempData = os.temp.dir(prefix = "group-send-msg-")
     IO.delay {
+      nebflow.shared.PathUtil.setDataRoot(tempData)
       stub.login()
       new FriendService(
         IO.pure(Some(stub.client)),
@@ -129,7 +134,10 @@ class GroupSendMessageSpec extends CatsEffectSuite:
         guard = guard,
         askConfirm = askConfirm
       )
-    }.flatMap(use)
+    }.flatMap(use).guarantee(IO {
+      nebflow.shared.PathUtil.setDataRoot(prevRoot)
+      os.remove.all(tempData)
+    })
 
   private def callTool(fs: FriendService, input: JsonObject): IO[Either[ToolError, String]] =
     FriendMessageTool.initialize(fs)

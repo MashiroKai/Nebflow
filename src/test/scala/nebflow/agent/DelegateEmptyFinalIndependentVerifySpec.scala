@@ -501,7 +501,11 @@ class DelegateEmptyFinalIndependentVerifySpec extends CatsEffectSuite:
         ))
       )
       _ <- firstChild ! AgentCommand.UserInput("start work", Some(sup), Some("msg-1"))
-      _ <- waitUntil(20.seconds)(SessionMailbox.scanPending(parentSid).map(_.nonEmpty))
+      _ <- waitUntil(20.seconds)(
+        resources.subAgentTaskStore
+          .loadTasks(parentSid)
+          .map(_.find(_.taskId == childSid).exists(_.status == nebflow.core.delegate.DelegateFreeze.TaskStatus))
+      )
       _ <- IO.sleep(200.millis)
       mailed <- SessionMailbox.scanPending(parentSid)
       llmCalls <- llm.calls.get
@@ -509,9 +513,11 @@ class DelegateEmptyFinalIndependentVerifySpec extends CatsEffectSuite:
       _ <- system.stopAll
     yield
       assert(llmCalls >= 3, s"expected bounded retries on empty provider stream, got $llmCalls")
-      assertEquals(mailed.size, 1)
-      assertEquals(mailed.head.event.eventType, "failed")
-      assertEquals(tasks.find(_.taskId == childSid).map(_.status), Some("failed"))
+      assertEquals(mailed, Nil)
+      assertEquals(
+        tasks.find(_.taskId == childSid).map(_.status),
+        Some(nebflow.core.delegate.DelegateFreeze.TaskStatus)
+      )
   }
 
   test("BackoffSupervisor: Completed with NO Assistant message in turn 2 must NOT settle completed with turn 1 text") {

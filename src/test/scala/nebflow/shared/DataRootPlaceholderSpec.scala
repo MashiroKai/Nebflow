@@ -164,11 +164,13 @@ class DataRootPlaceholderSpec extends munit.FunSuite:
         envDir / "data.sh",
         """#!/usr/bin/env bash
           |set -euo pipefail
+          |dr="${NEBFLOW_DATA_ROOT:-unknown}"
+          |dr="${dr//\\/\\\\}"
           |cat << JSON
           |{
           |  "working_dir": "$(pwd)",
           |  "gateway_port": "${NEBFLOW_GATEWAY_PORT:-8080}",
-          |  "data_root": "${NEBFLOW_DATA_ROOT:-unknown}"
+          |  "data_root": "$dr"
           |}
           |JSON
           |""".stripMargin

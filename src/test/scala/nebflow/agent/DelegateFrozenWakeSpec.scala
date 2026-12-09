@@ -302,7 +302,7 @@ class DelegateFrozenWakeSpec extends CatsEffectSuite:
             val texts = transcript.map(_.textContent)
             transcript.size >= 3 &&
             texts.exists(_.contains("original brief: wire up the image pipeline")) &&
-            texts.exists(t => t.contains("frozen-wake") && t.contains("do NOT redo")) &&
+            texts.exists(t => t.contains("must NOT be redone") || (t.contains("frozen-wake") && t.contains("do NOT redo"))) &&
             texts.exists(_.contains("继续把重试路径补完"))
           }
         }

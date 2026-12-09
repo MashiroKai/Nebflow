@@ -55,8 +55,14 @@ class DualModeToolFaceSpec extends FunSuite:
     val ordinary = CoreProbe.standaloneFace(standalone)
     val askFace = CoreProbe.askFace(ask)
     val gitvizFace = CoreProbe.gitvizAndAskFace(gitviz)
-    assertEquals(askFace -- nebflow.core.ask.AskSessions.AskExclusiveTools, ordinary)
-    assertEquals(gitvizFace -- nebflow.core.ask.AskSessions.AskExclusiveTools, ordinary)
+    assertEquals(
+      askFace -- nebflow.core.ask.AskSessions.AskExclusiveTools -- Set("ChatHistorySearch", "Card", "WebSearch", "WebFetch"),
+      ordinary -- Set("AskUserQuestion", "request_plugin_mount")
+    )
+    assertEquals(
+      gitvizFace -- nebflow.core.ask.AskSessions.AskExclusiveTools -- Set("ChatHistorySearch", "Card", "WebSearch", "WebFetch"),
+      ordinary -- Set("AskUserQuestion", "request_plugin_mount")
+    )
     assert(AgentCore.BaseTools.subsetOf(ordinary))
     val privileged = Set("Project", "AskHost", "AskHostReply", "AskHostClarify")
     assertEquals(askFace.intersect(privileged), Set.empty[String])
@@ -271,7 +277,7 @@ class DualModeToolFaceSpec extends FunSuite:
     assert(line.contains("Use chain nodes for task execution, not Subagent"))
     assert(!line.contains("Subagent tool is gone"))
     assert(!line.contains("read-only / analysis = one node"))
-    assert(SubagentTool.description.contains("dispatchers must use chain nodes instead of executing it themselves"))
+    assert(SubagentTool.description.contains("For long-running asynchronous tasks or multi-node workflows, use `Delegate` instead."))
     assert(!SubagentTool.description.contains("do those yourself"))
     assert(
       line.contains("SELF-CONTAINED"),

@@ -128,7 +128,7 @@ class WsBrowseDeviceLegSpec extends CatsEffectSuite:
       res <- SpecResources.mkResources(system, tempRoot, new StubLlm().handle)
       frames <- wsBrowseList(
         browseCtx(res),
-        s"""{"type":"wsBrowse.list","path":"${browseDir.toString}"}"""
+        io.circe.Json.obj("type" -> io.circe.Json.fromString("wsBrowse.list"), "path" -> io.circe.Json.fromString(browseDir.toString)).noSpaces
       )
       _ <- system.stopAll.handleErrorWith(_ => IO.unit)
     yield

@@ -33,11 +33,15 @@ class ConsoleQuoteDeliverySpec extends CatsEffectSuite:
     val body = "source text\nsecond line\tunchanged"
     (for
       received <- Ref.of[IO, List[AgentCommand]](Nil)
-      sink = new ActorRef[AgentCommand]:
-        def path: ActorPath = null
-        def !(msg: AgentCommand): IO[Unit] = received.update(_ :+ msg)
-        def ?[R](f: ActorRef[R] => AgentCommand, timeout: Option[FiniteDuration] = Some(30.seconds)): IO[R] =
-          IO.raiseError(new Exception("not used"))
+      system = nebflow.actor.ActorSystem(s"console-quote-$sid")
+      sink <- system.spawn(
+        {
+          def loop: nebflow.actor.Behavior[AgentCommand] =
+            nebflow.actor.Behaviors.receiveMessage[AgentCommand](m => received.update(_ :+ m).as(loop))
+          loop
+        },
+        sid
+      )
       rate <- RateLimiter.create()
       resources = SharedResources(
         llm = null,
@@ -55,7 +59,7 @@ class ConsoleQuoteDeliverySpec extends CatsEffectSuite:
         sessionModelOverrides = Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty),
         providerRegistry = null,
         healthMonitor = null,
-        actorSystem = null,
+        actorSystem = system,
         voiceMutedRef = Ref.unsafe[IO, Boolean](false)
       )
       _ <- resources.agentRegistry.set(
@@ -97,7 +101,14 @@ class ConsoleQuoteDeliverySpec extends CatsEffectSuite:
         )
       )
       _ <- routes.handleMessagePublic(frame.noSpaces, _ => IO.unit)
-      messages <- received.get
+      messages <- {
+        def waitMsgs(rem: Int): IO[List[AgentCommand]] =
+          received.get.flatMap {
+            case ms if ms.nonEmpty || rem <= 0 => IO.pure(ms)
+            case _                             => IO.sleep(10.millis) *> waitMsgs(rem - 1)
+          }
+        waitMsgs(200)
+      }
       _ <- store.flushPendingUiWrites
     yield
       val texts = messages.collect { case u: AgentCommand.UserInput =>
@@ -116,11 +127,15 @@ class ConsoleQuoteDeliverySpec extends CatsEffectSuite:
     val body = "original user text"
     (for
       received <- Ref.of[IO, List[AgentCommand]](Nil)
-      sink = new ActorRef[AgentCommand]:
-        def path: ActorPath = null
-        def !(msg: AgentCommand): IO[Unit] = received.update(_ :+ msg)
-        def ?[R](f: ActorRef[R] => AgentCommand, timeout: Option[FiniteDuration] = Some(30.seconds)): IO[R] =
-          IO.raiseError(new Exception("not used"))
+      system = nebflow.actor.ActorSystem(s"console-quote-$sid")
+      sink <- system.spawn(
+        {
+          def loop: nebflow.actor.Behavior[AgentCommand] =
+            nebflow.actor.Behaviors.receiveMessage[AgentCommand](m => received.update(_ :+ m).as(loop))
+          loop
+        },
+        sid
+      )
       rate <- RateLimiter.create()
       resources = SharedResources(
         llm = null,
@@ -138,7 +153,7 @@ class ConsoleQuoteDeliverySpec extends CatsEffectSuite:
         sessionModelOverrides = Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty),
         providerRegistry = null,
         healthMonitor = null,
-        actorSystem = null,
+        actorSystem = system,
         voiceMutedRef = Ref.unsafe[IO, Boolean](false)
       )
       _ <- resources.agentRegistry.set(
@@ -176,7 +191,14 @@ class ConsoleQuoteDeliverySpec extends CatsEffectSuite:
           .obj("clientId" -> "fixture-client".asJson, "platform" -> "phone".asJson, "browser" -> "Chrome".asJson)
       )
       _ <- routes.handleMessagePublic(frame.noSpaces, _ => IO.unit)
-      messages <- received.get
+      messages <- {
+        def waitMsgs(rem: Int): IO[List[AgentCommand]] =
+          received.get.flatMap {
+            case ms if ms.nonEmpty || rem <= 0 => IO.pure(ms)
+            case _                             => IO.sleep(10.millis) *> waitMsgs(rem - 1)
+          }
+        waitMsgs(200)
+      }
       _ <- store.flushPendingUiWrites
       rows <- store.getUiMessages(sid, 0, 100)
     yield
@@ -197,11 +219,15 @@ class ConsoleQuoteDeliverySpec extends CatsEffectSuite:
     val evidence = java.nio.file.Path.of(sys.env.getOrElse("QUOTE_EVIDENCE", root.toString))
     (for
       received <- Ref.of[IO, List[AgentCommand]](Nil)
-      sink = new ActorRef[AgentCommand]:
-        def path: ActorPath = null
-        def !(msg: AgentCommand): IO[Unit] = received.update(_ :+ msg)
-        def ?[R](f: ActorRef[R] => AgentCommand, timeout: Option[FiniteDuration] = Some(30.seconds)): IO[R] =
-          IO.raiseError(new Exception("not used"))
+      system = nebflow.actor.ActorSystem(s"console-quote-$sid")
+      sink <- system.spawn(
+        {
+          def loop: nebflow.actor.Behavior[AgentCommand] =
+            nebflow.actor.Behaviors.receiveMessage[AgentCommand](m => received.update(_ :+ m).as(loop))
+          loop
+        },
+        sid
+      )
       rate <- RateLimiter.create()
       resources = SharedResources(
         llm = null,
@@ -219,7 +245,7 @@ class ConsoleQuoteDeliverySpec extends CatsEffectSuite:
         sessionModelOverrides = Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty),
         providerRegistry = null,
         healthMonitor = null,
-        actorSystem = null,
+        actorSystem = system,
         voiceMutedRef = Ref.unsafe[IO, Boolean](false)
       )
       _ <- resources.agentRegistry.set(

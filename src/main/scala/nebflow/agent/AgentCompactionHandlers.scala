@@ -410,7 +410,17 @@ private[agent] object AgentCompactionHandlers:
           if stopReason.nonEmpty then
             s"LLM returned empty response after $MaxEmptyResponseRetries retries (stopReason: $stopReason)"
           else s"LLM returned empty response with no content after $MaxEmptyResponseRetries retries"
-        for _ <- state.sessionId.fold(IO.unit) { sid =>
+        val failTargets = (replyTo.toList ++ state.execution.owedCompletion).distinct
+        val agentError = AgentError(
+          ctx.self.path.name,
+          agentDef.name,
+          depth,
+          AgentErrorType.LlmFailed,
+          errMsg,
+          retryable = Some(false)
+        )
+        for
+          _ <- state.sessionId.fold(IO.unit) { sid =>
             val doneEvent = AgentStreamEvent.Done(result.model)
             val doneJson = doneEvent.toJson(ctx.self.path.name, false, state.sessionId)
             ctx.forkTurn(
@@ -423,7 +433,8 @@ private[agent] object AgentCompactionHandlers:
                 emitSessionBusy(state.wsSend, sid, busy = false)
             )
           }
-        yield idle(agentDef, resources, depth, parentRef, state)
+          _ <- failTargets.traverse_(_ ! AgentEvent.Failed(state.sessionId.getOrElse(""), agentError))
+        yield idle(agentDef, resources, depth, parentRef, state.copy(execution = state.execution.copy(owedCompletion = Nil)))
       end if
     end if
   end handleEmptyResponse

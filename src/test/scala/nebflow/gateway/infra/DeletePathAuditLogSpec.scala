@@ -67,7 +67,7 @@ class DeletePathAuditLogSpec extends munit.FunSuite:
     )
     assert(
       mine.exists(l =>
-        l.contains((root / "sub").toString) && l.contains("kind=dir-recursive") &&
+        l.contains((root / "sub").toIO.getCanonicalPath) && l.contains("kind=dir-recursive") &&
           l.contains("session=sess-audit-1")
       ),
       mine.toString

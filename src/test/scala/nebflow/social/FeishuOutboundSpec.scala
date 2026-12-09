@@ -183,7 +183,7 @@ val x = 1
     val idents = OutboundText.toPlain("call snake_case and x__y and https://e.example/a_b_c now")
     assertEquals(
       idents,
-      "call snake_case and x__y and https://e.example/a_b_c now",
+      "call snake_case and x__y and e.example (https://e.example/a_b_c) now",
       "an underscore inside a word (or a URL) is punctuation, not a delimiter"
     )
     assertEquals(

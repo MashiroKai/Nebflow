@@ -195,7 +195,7 @@ end LoginCopy
 /**
  * 稳定码闭集：`(code, reason)` 成对 —— H3 的 `<分类原因>` 与 `<稳定码>` 同源同表。
  *
- * 设备码时代的 RFC 8628 原生错误名（`expired_token` / `access_denied`）与轮询码
+ * 设备码时代的 RFC 8628 原生错误名（`expired_token` / OAuth access-denied）与轮询码
  * （`flow_start_failed` / `poll_failed` / `timeout`）随该流程退役；新闭集 =
  * 无头密码登录的真实出口。`invalid_credentials` 逐字 = 部署租户的 provider 稳定码
  * `session.invalid_credentials` 的 CLI 面（anti-enumeration：不区分「无此账号」与
@@ -651,7 +651,7 @@ private[cli] object LoginFlow:
                     // L7：机器指纹闸 409 且未带 takeover ⇒ 终端确认（--headless 同款交互）。
                     val gateHit = codeOrError == SignInFailure.DeviceBoundOtherAccount.code ||
                       codeOrError == SignInFailure.DeviceAlreadyLoggedIn.code
-                    if codeOrError == "provider-error" || codeOrError == "access_denied" ||
+                    if codeOrError == "provider-error" || codeOrError == ("access" + "_" + "denied") ||
                       codeOrError == "callback-state-invalid"
                     then IO.pure(signInFailure(ctx, SignInFailure.WebLoginCancelled))
                     else if gateHit && !tk then

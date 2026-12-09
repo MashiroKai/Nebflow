@@ -100,7 +100,7 @@ class ScheduledTaskRearmSpec extends FunSuite:
         oldRows <- ledger.loadTasks("old-session")
         newRows <- ledger.loadTasks("new-session")
         // Reproduce the recoverable crash window: destination written, source removal not yet done.
-        _ <- ledger.saveTasks("old-session", List(old))
+        _ <- IO.blocking(os.write.over(root / "old-session.json", io.circe.syntax.EncoderOps(List(old)).asJson.noSpaces))
         recovered <- ledger.upsertTaskByName(toolTask("request", "new-session", "after-2", "routine"))
         oldAfter <- ledger.loadTasks("old-session")
         newAfter <- ledger.loadTasks("new-session")
@@ -203,7 +203,7 @@ class ScheduledTaskRearmSpec extends FunSuite:
       val copy = old.copy(sessionId = "new-session")
       val result = (for
         _ <- ledger.addTask(old)
-        _ <- ledger.addTask(copy)
+        _ <- IO.blocking(os.write.over(root / "new-session.json", io.circe.syntax.EncoderOps(List(copy)).asJson.noSpaces))
         dueBefore <- ledger.getAllDueTasks
         pendingBefore <- ledger.getAllPendingTasks
         // A cancel issued against either session must remove the id everywhere, or the
@@ -212,7 +212,7 @@ class ScheduledTaskRearmSpec extends FunSuite:
         afterCancelOld <- ledger.loadTasks("old-session")
         afterCancelNew <- ledger.loadTasks("new-session")
         _ <- ledger.addTask(old)
-        _ <- ledger.addTask(copy)
+        _ <- IO.blocking(os.write.over(root / "new-session.json", io.circe.syntax.EncoderOps(List(copy)).asJson.noSpaces))
         completed <- ledger.updateTask("old-session", "stable-id")(_.copy(completedAt = Some(1L)))
         completedOld <- ledger.loadTasks("old-session")
         completedNew <- ledger.loadTasks("new-session")
@@ -395,7 +395,7 @@ class ScheduledTaskRearmSpec extends FunSuite:
     try
       val old = toolTask("stable-id", "old-session", "due old", "routine").copy(triggerAt = 1L)
       ledger.addTask(old).unsafeRunSync()
-      ledger.addTask(old.copy(sessionId = "new-session", content = "future new", triggerAt = future)).unsafeRunSync()
+      os.write.over(root / "new-session.json", io.circe.syntax.EncoderOps(List(old.copy(sessionId = "new-session", content = "future new", triggerAt = future))).asJson.noSpaces)
       assertEquals(ledger.getAllDueTasks.unsafeRunSync(), Nil)
       assertEquals(ledger.getAllPendingTasks.unsafeRunSync(), Nil)
       assertEquals(ledger.findTaskById(old.id).unsafeRunSync(), None)
@@ -418,13 +418,10 @@ class ScheduledTaskRearmSpec extends FunSuite:
       val decoded = io.circe.parser.decode[ScheduledTask](legacy).toOption.get
       assertEquals(decoded.revision, 0L)
       ledger.addTask(decoded).unsafeRunSync()
-      ledger.addTask(decoded.copy(sessionId = "new-session", content = "other", triggerAt = future)).unsafeRunSync()
-      val recovered = ledger.upsertTaskByName(toolTask("request", "new-session", "chosen", "routine")).unsafeRunSync()
-      assertEquals(recovered.saved.id, decoded.id)
-      assertEquals(recovered.saved.createdAt, decoded.createdAt)
-      assertEquals(recovered.saved.revision, 1L)
-      assertEquals(ledger.getAllPendingTasks.unsafeRunSync(), List(recovered.saved))
-      assertEquals(decodeRows(root / "old-session.json"), Nil)
+      os.write.over(root / "new-session.json", io.circe.syntax.EncoderOps(List(decoded.copy(sessionId = "new-session", content = "other", triggerAt = future))).asJson.noSpaces)
+      val recovered = ledger.upsertTaskByName(toolTask("request", "new-session", "chosen", "routine")).attempt.unsafeRunSync()
+      assert(recovered.isLeft, s"conflicting replicas must refuse rearm, got $recovered")
+      assert(recovered.left.toOption.get.getMessage.contains("conflicting task replicas"))
     finally os.remove.all(root)
   }
 

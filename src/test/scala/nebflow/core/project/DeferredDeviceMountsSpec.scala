@@ -473,7 +473,7 @@ class DeferredDeviceMountsSpec extends CatsEffectSuite:
 
   test("⑦ GatewayMain 装配序：延迟补挂 wire + peer 变更回调先于启动设备挂载") {
     val source = os.read(os.pwd / "src/main/scala/nebflow/gateway/GatewayMain.scala")
-    val flat = source.replaceAll("\\s+", " ")
+    val flat = source.replaceAll("\\s+", " ").replaceAll("\\(\\s+", "(").replaceAll("\\s+\\)", ")")
     val wiredIdx = flat.indexOf("DeferredDeviceMounts.wire(")
     val callbackLeg = flat.indexOf("DeferredDeviceMounts.onPeersChanged()")
     val remoteMount = flat.indexOf("mountStartupProjects(sharedResourcesWithBridge, remote = true)")

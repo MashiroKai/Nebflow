@@ -172,7 +172,17 @@ object PidMeta:
   private def selfCommandLine(): Option[String] =
     try
       import scala.jdk.OptionConverters.*
-      java.lang.ProcessHandle.current().info.commandLine.toScala.map(_.trim).filter(_.nonEmpty)
+      val info = java.lang.ProcessHandle.current().info
+      info.commandLine.toScala
+        .orElse {
+          info.command.toScala.map { cmd =>
+            val args = info.arguments.toScala.map(_.mkString(" ")).getOrElse("")
+            if args.nonEmpty then s"$cmd $args" else cmd
+          }
+        }
+        .orElse(sys.props.get("sun.java.command"))
+        .map(_.trim)
+        .filter(_.nonEmpty)
     catch case _: Exception => None
 
   private def sha256Hex(s: String): String =

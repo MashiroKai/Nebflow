@@ -65,16 +65,17 @@ object FleetConfig:
   // ── 热路径 memo（2s；见文件头注）──────────────────────────────────
 
   private val memoLock = new Object
-  private var memo: (Long, Boolean) = (0L, false)
+  private var memo: (Long, String, Boolean) = (0L, "", false)
 
   private def readEnforceWithMemo: Boolean =
     val now = System.currentTimeMillis()
+    val root = PathUtil.dataRoot.toString
     memoLock.synchronized {
-      val (at, value) = memo
-      if now - at < 2000 then value
+      val (at, cachedRoot, value) = memo
+      if cachedRoot == root && now - at < 2000 then value
       else
         val fresh = readSettings.enforceExplicitDevice
-        memo = (now, fresh)
+        memo = (now, root, fresh)
         fresh
     }
 

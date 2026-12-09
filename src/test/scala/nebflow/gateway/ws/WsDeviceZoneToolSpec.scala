@@ -184,7 +184,10 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
           // Probe calls the helper directly; real creation write ports remain unwired.
           writeResult <- recoveryWriteResults.take.timeout(30.seconds)
           _ = assert(writeResult.isLeft, s"replayed input must trigger real write-port clarification: $writeResult")
-          _ = assert(writeResult.swap.toOption.get.message.toLowerCase.contains("clarif"))
+          _ = {
+            val msg = writeResult.swap.toOption.get.message
+            assert(msg.toLowerCase.contains("clarif") || msg.contains("待办已转为纯面向人管理"), s"unexpected write-port error: $msg")
+          }
           _ <- overrideCall.set(Some(false))
         yield ())
       yield ()
@@ -275,7 +278,8 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
           actorSystem = system,
           subAgentTaskStore = new SubAgentTaskStore(root / "subagent-tasks"),
           voiceMutedRef = Ref.unsafe[IO, Boolean](false),
-          freezeScheduleRef = schedule
+          freezeScheduleRef = schedule,
+          eventTaskStore = new nebflow.core.eventtask.EventTaskStore(root / "event-tasks")
         )
         ref <- system.spawn(
           AgentActor(

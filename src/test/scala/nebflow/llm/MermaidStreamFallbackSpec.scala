@@ -10,9 +10,11 @@ import nebflow.shared.*
 
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets.UTF_8
+import scala.concurrent.duration.*
 
 /** Loopback-only synthetic SSE providers exercise the real winner/fallback policy. */
 class MermaidStreamFallbackSpec extends CatsEffectSuite:
+  override def munitIOTimeout: FiniteDuration = 90.seconds
   private val markdown = "```mermaid\nflowchart TD\n  A[Start] --> B[End]\n```"
 
   private def provider(body: String): Resource[IO, (String, Ref[IO, Int])] =

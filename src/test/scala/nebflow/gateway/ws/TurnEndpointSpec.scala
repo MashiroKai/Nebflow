@@ -184,7 +184,7 @@ class TurnEndpointSpec extends CatsEffectSuite:
       // 本测试改用 timeout（classifyError → Timeout → Permanent）验证 fatal 语义。
       val llm = new RecordingLlm(
         List(
-          Stream.raiseError[IO](new RuntimeException("request timeout after 30s"))
+          Stream.raiseError[IO](sttp.client4.HttpError("context_length_exceeded", sttp.model.StatusCode.BadRequest))
         )
       )
       val sessionStore = new SessionStore(tmp / "sessions", tmp / "tasks")

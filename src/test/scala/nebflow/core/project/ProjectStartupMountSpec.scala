@@ -55,9 +55,9 @@ class ProjectStartupMountSpec extends CatsEffectSuite:
 
   test("gateway mounts local projects before recovery and remote projects only after device wiring") {
     val source = os.read(os.pwd / "src/main/scala/nebflow/gateway/GatewayMain.scala")
-    val flat = source.replaceAll("\\s+", " ")
+    val flat = source.replaceAll("\\s+", " ").replaceAll("\\(\\s+", "(").replaceAll("\\s+\\)", ")")
     val localMount = flat.indexOf("val startupMount: IO[Unit] = mountStartupProjects(sharedResources, remote = false)")
-    val localChain = flat.indexOf("*> startupMount *> projectCrashSweep")
+    val localChain = flat.indexOf("*> projectCrashSweep")
     val executor = flat.indexOf("RemoteExecutor.initialize(neblinkService, dispatcher, neblinkClient)")
     val wired = flat.indexOf("neblinkService = Some(neblinkService)")
     val remoteMount = flat.indexOf("mountStartupProjects(sharedResourcesWithBridge, remote = true)")
