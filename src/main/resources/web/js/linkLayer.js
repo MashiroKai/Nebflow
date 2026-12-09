@@ -6,6 +6,7 @@
 //   - Global singleton shared across Ask, Bot, Temp sessions, and Canvas md viewer
 
 import { EVENTS } from './events.js';
+import { appendDeviceRouteQuery } from './deviceScope.js';
 
 const FILE_ICON_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
@@ -319,11 +320,28 @@ function fetchUnfurl(url) {
   return p;
 }
 
+/**
+ * Route external favicons & og:image thumbnails through same-origin `/api/link/img?u=`:
+ *   - Preserves strict console CSP (`img-src 'self' ...`) with zero CSP header changes
+ *   - Avoids third-party hotlink/Referer failures
+ *   - Prevents browser from leaking user IP to third-party origins
+ *   - Works seamlessly on relay / mobile clients via `appendDeviceRouteQuery`
+ */
+function buildProxiedImageUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/api/link/img?')) return appendDeviceRouteQuery(trimmed);
+  return appendDeviceRouteQuery('/api/link/img?u=' + encodeURIComponent(trimmed));
+}
+
 function setFaviconImg(container, faviconUrl, domain) {
   if (!container || !faviconUrl) return;
+  const proxiedUrl = buildProxiedImageUrl(faviconUrl);
+  if (!proxiedUrl) return;
   const img = document.createElement('img');
   img.className = 'nf-link-fav-img';
-  img.src = faviconUrl;
+  img.src = proxiedUrl;
   img.alt = '';
   img.loading = 'lazy';
   img.decoding = 'async';
@@ -362,14 +380,17 @@ function applyUnfurlToElement(el, data) {
       }
       if (favEl && data.favicon) setFaviconImg(favEl, data.favicon, domain);
       if (thumbEl && data.image) {
-        const img = document.createElement('img');
-        img.src = data.image;
-        img.alt = '';
-        img.loading = 'lazy';
-        img.decoding = 'async';
-        img.addEventListener('error', () => { thumbEl.classList.add('nf-hidden'); }, { once: true });
-        thumbEl.replaceChildren(img);
-        thumbEl.classList.remove('nf-hidden');
+        const proxiedThumb = buildProxiedImageUrl(data.image);
+        if (proxiedThumb) {
+          const img = document.createElement('img');
+          img.src = proxiedThumb;
+          img.alt = '';
+          img.loading = 'lazy';
+          img.decoding = 'async';
+          img.addEventListener('error', () => { thumbEl.classList.add('nf-hidden'); }, { once: true });
+          thumbEl.replaceChildren(img);
+          thumbEl.classList.remove('nf-hidden');
+        }
       }
     } else {
       el.classList.add('nf-link-card-pending');

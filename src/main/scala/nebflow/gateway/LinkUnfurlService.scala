@@ -166,10 +166,99 @@ object LinkUnfurlService:
                     if status < 200 || status >= 300 then
                       IO.pure(pendingResult(rawUrl, s"http-$status", now()))
                     else
-                      IO.pure(buildSuccessResult(rawUrl, finalUri, contentType, body, now()))
+                      resolveResultWithFaviconFallback(rawUrl, finalUri, contentType, body, gateFn, deadline)
                 }
 
           hop(uri, P.MaxRedirects)
+
+    /**
+     * Favicon 3-tier chain:
+     *   1. Site `<link rel>` icon (multi-icon >=32px preferred) or `/favicon.ico` (probed)
+     *   2. Google S2 fallback (`https://www.google.com/s2/favicons?domain=<host>&sz=64`;
+     *      301 -> `t3.gstatic.com/faviconV2`, both public hosts permitted by ExternalOpenPolicy)
+     *      Note privacy trade-off: target domain is sent to Google when site lacks its own icon.
+     *   3. Frontend `<img>` `onerror` letter fallback.
+     */
+    private def resolveResultWithFaviconFallback(
+      rawUrl: String,
+      finalUri: URI,
+      contentType: String,
+      body: Array[Byte],
+      gateFn: ExternalFetch.Gate,
+      deadline: Long
+    ): IO[UnfurlResult] =
+      val initial = buildSuccessResult(rawUrl, finalUri, contentType, body, now())
+      if initial.favicon.isDefined then IO.pure(initial)
+      else
+        val defaultFav = defaultFaviconUrl(finalUri)
+        val probeIo: IO[Option[String]] = defaultFav match
+          case None => IO.pure(None)
+          case Some(favUrl) =>
+            probeFaviconExists(favUrl, gateFn, deadline).map(ok => if ok then Some(favUrl) else None)
+        probeIo.map { probed =>
+          val resolvedFav = probed.orElse(googleS2FaviconUrl(finalUri))
+          initial.copy(favicon = resolvedFav)
+        }
+
+    private def probeFaviconExists(
+      rawFavUrl: String,
+      gateFn: ExternalFetch.Gate,
+      deadline: Long
+    ): IO[Boolean] =
+      val startOpt =
+        try Some(new URI(rawFavUrl))
+        catch case _: Throwable => None
+      startOpt match
+        case None => IO.pure(false)
+        case Some(uri) =>
+          def hop(current: URI, hopsLeft: Int): IO[Boolean] =
+            gateFn(current) match
+              case Left(_) => IO.pure(false)
+              case Right((judged, host, addrs)) =>
+                IO.blocking(probeOnce(judged, host, addrs.head, deadline)).attempt.flatMap {
+                  case Left(_) => IO.pure(false)
+                  case Right(Left(to)) =>
+                    if hopsLeft <= 0 then IO.pure(false)
+                    else
+                      val nextOpt =
+                        try Some(if Option(to.getScheme).exists(_.nonEmpty) then to else current.resolve(to))
+                        catch case _: Throwable => None
+                      nextOpt match
+                        case Some(nextUri) => hop(nextUri, hopsLeft - 1)
+                        case None          => IO.pure(false)
+                  case Right(Right((status, ct))) =>
+                    val lowerCt = ct.toLowerCase(Locale.ROOT)
+                    val looksImage = lowerCt.startsWith("image/") || lowerCt.contains("octet-stream") || lowerCt.isEmpty
+                    IO.pure(status >= 200 && status < 300 && looksImage)
+                }
+          hop(uri, P.MaxRedirects)
+
+    private def probeOnce(
+      uri: URI,
+      host: String,
+      addr: InetAddress,
+      deadline: Long
+    ): Either[URI, (Int, String)] =
+      val scheme = Option(uri.getScheme).map(_.toLowerCase(Locale.ROOT)).getOrElse("http")
+      val defaultPort = if scheme == "https" then 443 else 80
+      val port = if uri.getPort > 0 then uri.getPort else defaultPort
+      val remainingMs = math.max(500L, math.min(2500L, deadline - now())).toInt
+      val socket = SocketFaces.dialJudged(scheme, host, addr, port, math.min(ConnectTimeoutMs, remainingMs), remainingMs)
+      try
+        val out = socket.getOutputStream
+        val in = new BufferedInputStream(socket.getInputStream)
+        out.write(requestBytes(uri, host, port, defaultPort))
+        out.flush()
+        val (status, headers) = readHead(in)
+        if status >= 300 && status < 400 then
+          headers.get("location").filter(_.nonEmpty) match
+            case Some(loc) => Left(new URI(loc))
+            case None      => Right((status, ""))
+        else
+          Right((status, headers.getOrElse("content-type", "")))
+      finally
+        try socket.close()
+        catch case _: Throwable => ()
 
     private def fetchOnce(
       uri: URI,
@@ -230,7 +319,6 @@ object LinkUnfurlService:
   ): UnfurlResult =
     val finalStr = finalUri.toString
     val domain = extractDomain(finalStr)
-    val defaultFavicon = defaultFaviconUrl(finalUri)
     if body.isEmpty || !isLikelyHtml(contentType) then
       val fallbackTitle = Option(finalUri.getPath).map(_.split('/').lastOption.getOrElse("")).filter(_.nonEmpty)
       UnfurlResult(
@@ -239,7 +327,7 @@ object LinkUnfurlService:
         domain = domain,
         status = StatusOk,
         title = fallbackTitle.orElse(Some(domain)),
-        favicon = defaultFavicon,
+        favicon = None,
         fetchedAt = ts
       )
     else
@@ -254,7 +342,7 @@ object LinkUnfurlService:
         title = meta.title.orElse(Some(domain)),
         description = meta.description,
         image = meta.image,
-        favicon = meta.favicon.orElse(defaultFavicon),
+        favicon = meta.favicon,
         siteName = meta.siteName,
         fetchedAt = ts
       )
@@ -278,6 +366,19 @@ object LinkUnfurlService:
       val portPart = if uri.getPort > 0 then s":${uri.getPort}" else ""
       s"$scheme://$host$portPart/favicon.ico"
 
+  /**
+   * Google S2 favicon service fallback (sz=64).
+   * Note on privacy trade-off: when a site neither declares `<link rel=...icon>`
+   * nor serves `/favicon.ico`, the target host is sent to `www.google.com`
+   * (which 301-redirects to `t3.gstatic.com/faviconV2`, both allowed by
+   * ExternalOpenPolicy / `/api/link/img`).
+   */
+  private[gateway] def googleS2FaviconUrl(uri: URI): Option[String] =
+    Option(uri.getHost).map(_.trim).filter(_.nonEmpty).map { host =>
+      val encoded = java.net.URLEncoder.encode(host, StandardCharsets.UTF_8)
+      s"https://www.google.com/s2/favicons?domain=$encoded&sz=64"
+    }
+
   // ── HTML <head> Metadata Parser ────────────────────────────────────────
 
   final case class ParsedMeta(
@@ -288,12 +389,29 @@ object LinkUnfurlService:
     siteName: Option[String]
   )
 
+  private final case class IconCandidate(url: String, tier: Int, sizePx: Int, order: Int)
+
   private val ReMetaTag: Regex = "(?is)<meta\\b([^>]*)/?>".r
   private val ReLinkTag: Regex = "(?is)<link\\b([^>]*)/?>".r
   private val ReTitleTag: Regex = "(?is)<title\\b[^>]*>([\\s\\S]*?)</title>".r
   private val ReAttr: Regex = """(?is)([a-zA-Z_:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""".r
   private val ReCharsetHeader: Regex = """(?i)charset\s*=\s*"?([A-Za-z0-9._-]+)"?""".r
   private val ReMetaCharset: Regex = """(?is)<meta\b[^>]*charset\s*=\s*["']?([A-Za-z0-9._-]+)["']?""".r
+  private val ReIconSize: Regex = """(\d+)x(\d+)""".r
+
+  private def parseIconSizePx(sizesAttr: Option[String], typeAttr: Option[String]): (Boolean, Int) =
+    val isSvg = typeAttr.exists(_.toLowerCase(Locale.ROOT).contains("image/svg+xml"))
+    val sizesLower = sizesAttr.map(_.toLowerCase(Locale.ROOT).trim).getOrElse("")
+    if sizesLower == "any" || isSvg then (true, 128)
+    else
+      val dims = ReIconSize.findAllMatchIn(sizesLower).flatMap { m =>
+        for
+          w <- m.group(1).toIntOption
+          h <- m.group(2).toIntOption
+        yield math.max(w, h)
+      }.toList
+      if dims.nonEmpty then (true, dims.max)
+      else (false, 0)
 
   private[gateway] def parseHtmlMeta(html: String, baseUri: URI): ParsedMeta =
     // Focus on <head> if present to avoid scanning huge body content
@@ -306,43 +424,73 @@ object LinkUnfurlService:
     var twDesc: Option[String] = None
     var metaDesc: Option[String] = None
     var ogImage: Option[String] = None
+    var ogImageSecure: Option[String] = None
     var twImage: Option[String] = None
+    var linkImageSrc: Option[String] = None
     var ogSiteName: Option[String] = None
-    var favicon: Option[String] = None
+    val iconCandidates = List.newBuilder[IconCandidate]
+    var iconOrder = 0
 
     ReMetaTag.findAllMatchIn(headSlice).foreach { m =>
       val attrs = parseAttrs(m.group(1))
       val key = attrs.get("property").orElse(attrs.get("name")).map(_.toLowerCase(Locale.ROOT)).getOrElse("")
       val content = attrs.get("content").map(cleanText).filter(_.nonEmpty)
       (key, content) match
-        case ("og:title", Some(v))       if ogTitle.isEmpty    => ogTitle = Some(v)
-        case ("twitter:title", Some(v))  if twTitle.isEmpty    => twTitle = Some(v)
-        case ("og:description", Some(v)) if ogDesc.isEmpty     => ogDesc = Some(v)
-        case ("twitter:description", Some(v)) if twDesc.isEmpty => twDesc = Some(v)
-        case ("description", Some(v))    if metaDesc.isEmpty   => metaDesc = Some(v)
-        case ("og:image", Some(v))       if ogImage.isEmpty    => ogImage = resolveHttpUrl(baseUri, v)
-        case ("twitter:image", Some(v))  if twImage.isEmpty    => twImage = resolveHttpUrl(baseUri, v)
-        case ("og:site_name", Some(v))   if ogSiteName.isEmpty => ogSiteName = Some(v)
-        case _                                                 => ()
+        case ("og:title", Some(v))            if ogTitle.isEmpty       => ogTitle = Some(v)
+        case ("twitter:title", Some(v))       if twTitle.isEmpty       => twTitle = Some(v)
+        case ("og:description", Some(v))      if ogDesc.isEmpty        => ogDesc = Some(v)
+        case ("twitter:description", Some(v)) if twDesc.isEmpty        => twDesc = Some(v)
+        case ("description", Some(v))         if metaDesc.isEmpty      => metaDesc = Some(v)
+        case ("og:image", Some(v))            if ogImage.isEmpty       => ogImage = resolveHttpUrl(baseUri, v)
+        case ("og:image:secure_url", Some(v)) if ogImageSecure.isEmpty => ogImageSecure = resolveHttpUrl(baseUri, v)
+        case ("twitter:image", Some(v))       if twImage.isEmpty       => twImage = resolveHttpUrl(baseUri, v)
+        case ("og:site_name", Some(v))        if ogSiteName.isEmpty    => ogSiteName = Some(v)
+        case _                                                         => ()
     }
 
     ReLinkTag.findAllMatchIn(headSlice).foreach { m =>
       val attrs = parseAttrs(m.group(1))
       val rel = attrs.get("rel").map(_.toLowerCase(Locale.ROOT)).getOrElse("")
       val tokens = rel.split("\\s+").toSet
-      if tokens.contains("icon") || tokens.contains("apple-touch-icon") then
+      if tokens.contains("image_src") then
         attrs.get("href").map(cleanText).filter(_.nonEmpty).foreach { href =>
-          if favicon.isEmpty then favicon = resolveHttpUrl(baseUri, href)
+          if linkImageSrc.isEmpty then linkImageSrc = resolveHttpUrl(baseUri, href)
+        }
+      if tokens.contains("icon") || tokens.contains("apple-touch-icon") ||
+        tokens.contains("apple-touch-icon-precomposed") || tokens.contains("fluid-icon")
+      then
+        attrs.get("href").map(cleanText).filter(_.nonEmpty).foreach { href =>
+          resolveHttpUrl(baseUri, href).foreach { resolvedUrl =>
+            val (hasExplicit, px) = parseIconSizePx(attrs.get("sizes"), attrs.get("type"))
+            val isHighResRel = tokens.contains("fluid-icon") || tokens.contains("apple-touch-icon") || tokens.contains("apple-touch-icon-precomposed")
+            // Tier preference (lower tier number = higher priority):
+            //   0: explicit size >= 32px (or SVG / sizes="any")
+            //   1: fluid-icon / apple-touch-icon without explicit < 32px
+            //   2: unsized icon
+            //   3: explicit size < 32px (e.g. 16x16)
+            val tier =
+              if hasExplicit && px >= 32 then 0
+              else if isHighResRel && (!hasExplicit || px >= 32) then 1
+              else if !hasExplicit then 2
+              else 3
+            iconCandidates += IconCandidate(resolvedUrl, tier, px, iconOrder)
+            iconOrder += 1
+          }
         }
     }
+
+    val bestFavicon = iconCandidates.result()
+      .sortBy(c => (c.tier, -c.sizePx, c.order))
+      .headOption
+      .map(_.url)
 
     val htmlTitle = ReTitleTag.findFirstMatchIn(headSlice).map(m => cleanText(m.group(1))).filter(_.nonEmpty)
 
     ParsedMeta(
       title = ogTitle.orElse(twTitle).orElse(htmlTitle).map(_.take(200)),
       description = ogDesc.orElse(twDesc).orElse(metaDesc).map(_.take(400)),
-      image = ogImage.orElse(twImage),
-      favicon = favicon,
+      image = ogImage.orElse(ogImageSecure).orElse(twImage).orElse(linkImageSrc),
+      favicon = bestFavicon,
       siteName = ogSiteName.map(_.take(100))
     )
 
