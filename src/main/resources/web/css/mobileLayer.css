@@ -881,10 +881,12 @@ body.mobile-layer .mobile-page {
   flex-direction: column;
   overflow: hidden;
   background: var(--color-bg);
+  z-index: 1;
   visibility: hidden;
   pointer-events: none;
 }
 body.mobile-layer .mobile-page.live {
+  z-index: 2;
   visibility: visible;
   pointer-events: auto;
 }

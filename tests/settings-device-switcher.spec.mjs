@@ -253,6 +253,35 @@ for (const scheme of ['light', 'dark']) {
       await expect(rowC).toHaveAttribute('aria-disabled', 'true');
       await expect(rowC).toHaveAttribute('data-device-switchable', '0');
 
+      // Solid opaque surface & zero bleed-through / clipping on desktop profile modal
+      const modalSurface = await page.evaluate(() => {
+        const ov = document.getElementById('settings-profile-overlay');
+        const box = ov?.querySelector('.settings-profile-modal');
+        if (!ov || !box) return null;
+        const ovCs = getComputedStyle(ov);
+        const boxCs = getComputedStyle(box);
+        const r = box.getBoundingClientRect();
+        const hitCenter = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        const hitBottom = document.elementFromPoint(r.left + r.width / 2, r.bottom - 8);
+        return {
+          ovOpacity: Number(ovCs.opacity),
+          ovZ: Number(ovCs.zIndex),
+          bg: boxCs.backgroundColor,
+          backdrop: boxCs.backdropFilter,
+          padBottom: parseFloat(boxCs.paddingBottom),
+          centerInsideModal: !!hitCenter && box.contains(hitCenter),
+          bottomInsideModal: !!hitBottom && box.contains(hitBottom),
+        };
+      });
+      expect(modalSurface).not.toBeNull();
+      expect(modalSurface.ovOpacity).toBe(1);
+      expect(modalSurface.ovZ).toBeGreaterThanOrEqual(10020);
+      expect(modalSurface.bg).toMatch(/^rgb\(\d+,\s*\d+,\s*\d+\)$/);
+      expect(modalSurface.backdrop).toBe('none');
+      expect(modalSurface.padBottom).toBeGreaterThanOrEqual(16);
+      expect(modalSurface.centerInsideModal).toBe(true);
+      expect(modalSurface.bottomInsideModal).toBe(true);
+
       await saveShot(page, `desktop-1440-${scheme}.png`);
 
       // Clicking current device or offline device must NOT switch or close overlay
@@ -269,7 +298,7 @@ for (const scheme of ['light', 'dark']) {
       await expect(overlay).toBeHidden();
       await page.waitForFunction(() => new URL(window.location.href).searchParams.get('device') === 'dev-b', null, { timeout: 10000 });
       await page.waitForFunction(() => !document.querySelector('.canvas-tab[data-tab-id="file:/dev-a/alpha.md"]'), null, { timeout: 10000 });
-      expect(state.wsDevices).toContain('dev-b');
+      await expect.poll(() => state.wsDevices).toContain('dev-b');
 
       // Re-open overlay: dev-b is now current, dev-a is switchable
       await page.locator('#activity-avatar').click();
@@ -318,7 +347,37 @@ for (const scheme of ['light', 'dark']) {
       const rowB = mePage.locator('.pd-device-row[data-device-id="dev-b"]');
       const rowC = mePage.locator('.pd-device-row[data-device-id="dev-c"]');
       await rowB.scrollIntoViewIfNeeded();
-      await page.waitForTimeout(100);
+      await page.waitForTimeout(200);
+
+      // Mobile me page must be solid opaque, top-layered, with zero FAB bleed-through/overlap on devices/headings
+      const mobileLayerCheck = await page.evaluate(() => {
+        const me = document.querySelector('.mobile-page[data-page="me"]');
+        const body = me?.querySelector('.mobile-page-body');
+        if (!me || !body) return null;
+        const meCs = getComputedStyle(me);
+        const bodyCs = getComputedStyle(body);
+        const srcFab = me.querySelector('#me-memory-source-fab');
+        const saveFab = me.querySelector('#me-memory-save-fab');
+        const labels = [...me.querySelectorAll('.mf-hub-label')];
+        const memLabel = labels.find((el) => el.textContent?.includes('个人资料与记忆'));
+        const lr = memLabel ? memLabel.getBoundingClientRect() : null;
+        const hitLabel = lr ? document.elementFromPoint(lr.left + 20, lr.top + lr.height / 2) : null;
+        return {
+          bg: meCs.backgroundColor,
+          z: Number(meCs.zIndex),
+          padBottom: parseFloat(bodyCs.paddingBottom),
+          srcFabPointer: srcFab ? getComputedStyle(srcFab).pointerEvents : 'none',
+          saveFabPointer: saveFab ? getComputedStyle(saveFab).pointerEvents : 'none',
+          memLabelHitSelf: !memLabel || (!!hitLabel && (hitLabel === memLabel || memLabel.contains(hitLabel))),
+        };
+      });
+      expect(mobileLayerCheck).not.toBeNull();
+      expect(mobileLayerCheck.bg).toMatch(/^rgb\(\d+,\s*\d+,\s*\d+\)$/);
+      expect(mobileLayerCheck.z).toBeGreaterThanOrEqual(2);
+      expect(mobileLayerCheck.padBottom).toBeGreaterThanOrEqual(150);
+      expect(mobileLayerCheck.srcFabPointer).toBe('none');
+      expect(mobileLayerCheck.saveFabPointer).toBe('none');
+      expect(mobileLayerCheck.memLabelHitSelf).toBe(true);
 
       await saveShot(page, `mobile-390-${scheme}.png`);
 
@@ -333,7 +392,7 @@ for (const scheme of ['light', 'dark']) {
       await page.waitForFunction(() => !document.querySelector('.mobile-page[data-page="me"]')?.classList.contains('live'), null, { timeout: 10000 });
       await page.waitForFunction(() => new URL(window.location.href).searchParams.get('device') === 'dev-b', null, { timeout: 10000 });
       await page.waitForFunction(() => !document.querySelector('.canvas-tab[data-tab-id="file:/dev-a/alpha.md"]'), null, { timeout: 10000 });
-      expect(state.wsDevices).toContain('dev-b');
+      await expect.poll(() => state.wsDevices).toContain('dev-b');
 
       expect(errors).toEqual([]);
       await context.close();

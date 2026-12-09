@@ -1362,12 +1362,19 @@ body.mobile-layer .bot-subpage-scroll {
 }
 
 body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
-  padding-bottom: calc(var(--fab-corner-bottom, 90px) + 72px);
+  padding-bottom: calc(var(--fab-corner-bottom, 90px) + 96px);
 }
 
 .me-memory-source-fab,
 .me-memory-save-fab {
   z-index: 20;
+  transition: opacity 0.16s ease;
+}
+
+.mobile-page[data-page="me"][data-mem-fabs="0"] .me-memory-source-fab,
+.mobile-page[data-page="me"][data-mem-fabs="0"] .me-memory-save-fab {
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* Phase 2: Project panel assigned Bot badges */

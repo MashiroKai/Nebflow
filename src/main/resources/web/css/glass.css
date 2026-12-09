@@ -564,6 +564,7 @@ html[data-theme="light"] {
 #memory-modal,
 #rules-modal,
 #settings-modal,
+#settings-profile-overlay .settings-profile-modal,
 #search-modal,
 .model-panel,
 .wsp-panel {

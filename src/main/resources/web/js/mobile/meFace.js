@@ -238,6 +238,18 @@ function buildMeHome(body, teardowns = [], nav = null) {
     });
     sourceFabBtn = pageSection.querySelector('#me-memory-source-fab');
     saveFabBtn = pageSection.querySelector('#me-memory-save-fab');
+    const syncMemFabs = () => {
+      const rect = memHost.getBoundingClientRect();
+      const visible = rect.height > 0 && rect.top <= window.innerHeight - 160;
+      pageSection.dataset.memFabs = visible ? '1' : '0';
+    };
+    syncMemFabs();
+    body.addEventListener('scroll', syncMemFabs, { passive: true });
+    window.addEventListener('resize', syncMemFabs, { passive: true });
+    teardowns.push(() => {
+      body.removeEventListener('scroll', syncMemFabs);
+      window.removeEventListener('resize', syncMemFabs);
+    });
   }
   teardowns.push(() => {
     cornerFabs?.destroy();
