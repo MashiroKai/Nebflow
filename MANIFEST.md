@@ -24,7 +24,9 @@
 - `src/main/resources/web/js/sessionGate.js`: notify B-engine logout revocation on auth rejection
 
 ### Tests & Evidence
-- `src/test/scala/nebflow/gateway/nf/LocalPrivateCacheSpec.scala` (new): 3/3 PASS
-- `tests/cross-device-cache-p1-e2e.spec.mjs` (new): isolated dual-engine + Playwright E2E (12/12 PASS)
+- `src/test/scala/nebflow/gateway/nf/LocalPrivateCacheSpec.scala` (updated): 6/6 PASS (`sbt "testOnly nebflow.gateway.nf.LocalPrivateCacheSpec"`) — covers store/routes/describe/message-store/config-gate + A-endorsed capability mint/verify, replay guard, binding check & authority-unreachable degradation
+- `tests/cross-device-cache-p1-e2e.spec.mjs` (updated): isolated dual-engine + Playwright E2E (15/15 PASS: 12 P1 checks + S1 spoofed-Origin no-capability / S2 capability replay / S3 A-unreachable degradation; rerun: `node tests/cross-device-cache-p1-e2e.spec.mjs`)
+- `tests/cross-device-cache-p2-e2e.spec.mjs`: isolated dual-engine + Playwright E2E (9/9 PASS: Bot / Friend / Dropbox domains & `messageCacheEnabled=false` gate; rerun: `node tests/cross-device-cache-p2-e2e.spec.mjs`)
 - `D:\stand\stand\.stand\tmp\cross-device-console-cache-20261208\evidence\P0-entry-matrix-and-baseline.md`
 - `D:\stand\stand\.stand\tmp\cross-device-console-cache-20261208\evidence\p1-e2e-results.json`
+- `D:\stand\stand\.stand\tmp\cross-device-console-cache-20261208\evidence\p2-e2e-results.json`
