@@ -50,8 +50,10 @@ pub fn cmd_help(version: &str) -> i32 {
            logs               Locate and read log files (path | list | tail)\n\
            doctor             Diagnose environment and configuration (--fix)\n\
            update             Check or install Stand updates (--beta, --dry-run)\n\
+           config path        Show active configuration file path\n\
+           secrets            List or inspect secret metadata (list | show)\n\
          \n\
-         Other commands (recall, secrets, config, chat, etc.)\n\
+         Other commands (recall, config validate/get/set, secrets meta, chat, etc.)\n\
          are forwarded seamlessly to the Stand JVM."
     );
     0
@@ -888,6 +890,528 @@ pub fn cmd_update(args: &[String], raw_args: &[String], json_out: bool) -> i32 {
     0
 }
 
+fn config_path_info(data_root: &Path) -> (PathBuf, PathBuf, bool) {
+    let write_path = data_root.join("stand.json");
+    let read_path = if write_path.is_file() {
+        write_path.clone()
+    } else {
+        let legacy = data_root.join("nebflow.json");
+        if legacy.is_file() {
+            legacy
+        } else {
+            write_path.clone()
+        }
+    };
+    let exists = read_path.is_file();
+    (read_path, write_path, exists)
+}
+
+pub fn cmd_config_path(data_root: &Path, json_out: bool) -> i32 {
+    let (read_path, write_path, exists) = config_path_info(data_root);
+    if json_out {
+        println!(
+            "{}",
+            json!({
+                "path": read_path.display().to_string(),
+                "exists": exists,
+                "writePath": write_path.display().to_string(),
+                "dataRoot": data_root.display().to_string(),
+            })
+        );
+    } else {
+        println!("{}", read_path.display());
+    }
+    0
+}
+
+#[derive(Debug, Default, Clone)]
+struct SecretSidecar {
+    variable_name: Option<String>,
+    description: Option<String>,
+    tags: Vec<String>,
+}
+
+fn read_secrets_sidecar(data_root: &Path) -> std::collections::HashMap<String, SecretSidecar> {
+    let mut map = std::collections::HashMap::new();
+    let meta_path = data_root.join("secrets-meta.json");
+    let Ok(raw) = fs::read_to_string(&meta_path) else {
+        return map;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return map;
+    };
+    let Some(secrets_obj) = val.get("secrets").and_then(|v| v.as_object()) else {
+        return map;
+    };
+    for (name, entry) in secrets_obj {
+        let variable_name = entry
+            .get("variableName")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let description = entry
+            .get("description")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let tags = entry
+            .get("tags")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        map.insert(
+            name.clone(),
+            SecretSidecar {
+                variable_name,
+                description,
+                tags,
+            },
+        );
+    }
+    map
+}
+
+fn default_secret_var_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn format_epoch_ms_utc(epoch_ms: u64) -> String {
+    if epoch_ms == 0 {
+        return String::new();
+    }
+    let total_secs = (epoch_ms / 1000) as i64;
+    let secs_of_day = total_secs.rem_euclid(86_400);
+    let days = total_secs.div_euclid(86_400);
+    let hour = secs_of_day / 3600;
+    let minute = (secs_of_day % 3600) / 60;
+    let second = secs_of_day % 60;
+
+    // Howard Hinnant's civil_from_days algorithm (days since 1970-01-01).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+fn format_secret_mode(meta: &fs::Metadata) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        format!("{:04o}", meta.permissions().mode() & 0o7777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        "owner-only".to_string()
+    }
+}
+
+fn build_secret_entry(
+    name: &str,
+    secrets_dir: &Path,
+    meta: Option<&fs::Metadata>,
+    sidecar: Option<&SecretSidecar>,
+) -> serde_json::Value {
+    let variable_name = sidecar
+        .and_then(|s| s.variable_name.clone())
+        .unwrap_or_else(|| default_secret_var_name(name));
+    let description = sidecar
+        .and_then(|s| s.description.clone())
+        .unwrap_or_default();
+    let tags: Vec<String> = sidecar.map(|s| s.tags.clone()).unwrap_or_default();
+    let (stored, size, mtime, updated, mode) = match meta {
+        Some(m) => {
+            let ms = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            (
+                true,
+                m.len(),
+                ms,
+                format_epoch_ms_utc(ms),
+                format_secret_mode(m),
+            )
+        }
+        None => (false, 0, 0, String::new(), String::new()),
+    };
+    let path = secrets_dir.join(name).display().to_string();
+    json!({
+        "name": name,
+        "variableName": variable_name,
+        "description": description,
+        "tags": tags,
+        "size": size,
+        "mtime": mtime,
+        "updated": updated,
+        "mode": mode,
+        "refs": [],
+        "path": path,
+        "stored": stored,
+    })
+}
+
+fn build_secrets_list(
+    data_root: &Path,
+    keyword: Option<&str>,
+    tags: &[String],
+) -> serde_json::Value {
+    let secrets_dir = data_root.join("secrets");
+    let sidecar_map = read_secrets_sidecar(data_root);
+
+    // IRON RULE: only read_dir + metadata — NEVER open or read secret file contents.
+    let mut disk_entries: Vec<(String, fs::Metadata)> = fs::read_dir(&secrets_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || name.to_ascii_lowercase().contains("rollback") {
+                return None;
+            }
+            let meta = e.metadata().ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            Some((name, meta))
+        })
+        .collect();
+    disk_entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let total = disk_entries.len();
+    let kw_low = keyword
+        .map(|k| k.trim().to_ascii_lowercase())
+        .filter(|k| !k.is_empty());
+
+    let mut filtered: Vec<serde_json::Value> = Vec::new();
+    for (name, meta) in &disk_entries {
+        let sidecar = sidecar_map.get(name);
+        let entry = build_secret_entry(name, &secrets_dir, Some(meta), sidecar);
+
+        if let Some(ref kw) = kw_low {
+            let var_name = entry
+                .get("variableName")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let desc = entry
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let entry_tags: Vec<&str> = entry
+                .get("tags")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            let matched = name.to_ascii_lowercase().contains(kw)
+                || var_name.to_ascii_lowercase().contains(kw)
+                || desc.to_ascii_lowercase().contains(kw)
+                || entry_tags
+                    .iter()
+                    .any(|t| t.to_ascii_lowercase().contains(kw));
+            if !matched {
+                continue;
+            }
+        }
+
+        if !tags.is_empty() {
+            let entry_tags: Vec<&str> = entry
+                .get("tags")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            let all_tags_match = tags
+                .iter()
+                .all(|req| entry_tags.iter().any(|t| t.eq_ignore_ascii_case(req)));
+            if !all_tags_match {
+                continue;
+            }
+        }
+
+        filtered.push(entry);
+    }
+
+    json!({
+        "count": filtered.len(),
+        "total": total,
+        "store": secrets_dir.display().to_string(),
+        "query": {
+            "keyword": keyword,
+            "tags": tags,
+        },
+        "secrets": filtered,
+    })
+}
+
+fn build_secret_show(data_root: &Path, name: &str) -> Result<serde_json::Value, String> {
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+        return Err(format!("Secret '{name}' not found"));
+    }
+    let secrets_dir = data_root.join("secrets");
+    let secret_path = secrets_dir.join(name);
+    // IRON RULE: stat only — NEVER open or read the secret file.
+    let meta_opt = fs::metadata(&secret_path).ok().filter(|m| m.is_file());
+    let sidecar_map = read_secrets_sidecar(data_root);
+    let sidecar_opt = sidecar_map.get(name);
+    if meta_opt.is_none() && sidecar_opt.is_none() {
+        return Err(format!("Secret '{name}' not found"));
+    }
+    Ok(build_secret_entry(
+        name,
+        &secrets_dir,
+        meta_opt.as_ref(),
+        sidecar_opt,
+    ))
+}
+
+pub fn cmd_secrets(data_root: &Path, args: &[String], json_out: bool) -> i32 {
+    let sub = args.first().map(|s| s.as_str()).unwrap_or("usage");
+    let rest = if args.is_empty() { &[][..] } else { &args[1..] };
+    let secrets_dir = data_root.join("secrets");
+
+    match sub {
+        "usage" => {
+            let usage_lines = [
+                "stand secrets list [--keyword <kw>] [--tag <t1,t2>] [--json]",
+                "stand secrets show <name> [--json]",
+                "stand secrets show --name <name> [--json]",
+                "stand secrets meta <set|delete> ...",
+            ];
+            let discipline = "values are never displayed by this command (owner-only files)";
+            if json_out {
+                println!(
+                    "{}",
+                    json!({
+                        "usage": usage_lines,
+                        "store": secrets_dir.display().to_string(),
+                        "valueDiscipline": discipline,
+                    })
+                );
+            } else {
+                println!("Stand secrets — credential metadata store\n");
+                println!("Usage:");
+                for line in &usage_lines {
+                    println!("  {line}");
+                }
+                println!("\nStore: {}", secrets_dir.display());
+                println!("Note: {discipline}");
+            }
+            0
+        }
+        "list" => {
+            let mut keyword: Option<String> = None;
+            let mut tags: Vec<String> = Vec::new();
+            let mut i = 0usize;
+            while i < rest.len() {
+                let a = &rest[i];
+                if (a == "--keyword" || a == "-k") && i + 1 < rest.len() {
+                    keyword = Some(rest[i + 1].clone());
+                    i += 2;
+                    continue;
+                }
+                if let Some(v) = a.strip_prefix("--keyword=").or_else(|| a.strip_prefix("-k=")) {
+                    keyword = Some(v.to_string());
+                    i += 1;
+                    continue;
+                }
+                if (a == "--tag" || a == "-t") && i + 1 < rest.len() {
+                    for part in rest[i + 1].split(',') {
+                        let trimmed = part.trim();
+                        if !trimmed.is_empty() {
+                            tags.push(trimmed.to_string());
+                        }
+                    }
+                    i += 2;
+                    continue;
+                }
+                if let Some(v) = a.strip_prefix("--tag=").or_else(|| a.strip_prefix("-t=")) {
+                    for part in v.split(',') {
+                        let trimmed = part.trim();
+                        if !trimmed.is_empty() {
+                            tags.push(trimmed.to_string());
+                        }
+                    }
+                    i += 1;
+                    continue;
+                }
+                i += 1;
+            }
+
+            let result = build_secrets_list(data_root, keyword.as_deref(), &tags);
+            if json_out {
+                println!("{result}");
+            } else {
+                let items = result
+                    .get("secrets")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                if items.is_empty() {
+                    println!("No secrets found.");
+                } else {
+                    let rows: Vec<(String, String, String, String, String)> = items
+                        .iter()
+                        .map(|e| {
+                            let name = e
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let var_name = e
+                                .get("variableName")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let updated = e
+                                .get("updated")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let tag_str = e
+                                .get("tags")
+                                .and_then(|v| v.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|v| v.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(",")
+                                })
+                                .unwrap_or_default();
+                            let desc = e
+                                .get("description")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            (name, var_name, updated, tag_str, desc)
+                        })
+                        .collect();
+
+                    let w_name = rows.iter().map(|r| r.0.len()).max().unwrap_or(0).max(4);
+                    let w_var = rows.iter().map(|r| r.1.len()).max().unwrap_or(0).max(8);
+                    let w_upd = rows.iter().map(|r| r.2.len()).max().unwrap_or(0).max(7);
+                    let w_tags = rows.iter().map(|r| r.3.len()).max().unwrap_or(0).max(4);
+
+                    println!(
+                        "{:<w_name$}  {:<w_var$}  {:<w_upd$}  {:<w_tags$}  DESCRIPTION",
+                        "NAME", "VARIABLE", "UPDATED", "TAGS"
+                    );
+                    for (name, var_name, updated, tag_str, desc) in &rows {
+                        println!(
+                            "{name:<w_name$}  {var_name:<w_var$}  {updated:<w_upd$}  {tag_str:<w_tags$}  {desc}"
+                        );
+                    }
+                }
+            }
+            0
+        }
+        "show" => {
+            let mut name_opt: Option<String> = None;
+            let mut i = 0usize;
+            while i < rest.len() {
+                let a = &rest[i];
+                if a == "--name" && i + 1 < rest.len() {
+                    name_opt = Some(rest[i + 1].clone());
+                    i += 2;
+                    continue;
+                }
+                if let Some(v) = a.strip_prefix("--name=") {
+                    name_opt = Some(v.to_string());
+                    i += 1;
+                    continue;
+                }
+                if !a.starts_with('-') && name_opt.is_none() {
+                    name_opt = Some(a.clone());
+                }
+                i += 1;
+            }
+
+            let Some(name) = name_opt.filter(|s| !s.is_empty()) else {
+                eprintln!("Missing secret name. Usage: stand secrets show <name>");
+                return 1;
+            };
+
+            match build_secret_show(data_root, &name) {
+                Ok(entry) => {
+                    if json_out {
+                        println!("{entry}");
+                    } else {
+                        let e_name = entry.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                        let var_name = entry
+                            .get("variableName")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let desc = entry
+                            .get("description")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let tags_str = entry
+                            .get("tags")
+                            .and_then(|v| v.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|v| v.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            })
+                            .unwrap_or_default();
+                        let stored = entry
+                            .get("stored")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        let size = entry.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+                        let updated = entry
+                            .get("updated")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let mode = entry.get("mode").and_then(|v| v.as_str()).unwrap_or("");
+                        let path = entry.get("path").and_then(|v| v.as_str()).unwrap_or("");
+
+                        println!("Name:        {e_name}");
+                        println!("Variable:    {var_name}");
+                        println!("Description: {desc}");
+                        println!("Tags:        {tags_str}");
+                        println!("Stored:      {stored}");
+                        println!("Size:        {size} B");
+                        println!("Updated:     {updated}");
+                        println!("Mode:        {mode}");
+                        println!("Path:        {path}");
+                        println!("The value is never displayed by this command.");
+                    }
+                    0
+                }
+                Err(msg) => {
+                    eprintln!("{msg}");
+                    1
+                }
+            }
+        }
+        other => {
+            eprintln!("Unknown secrets subcommand '{other}'. Expected: list, show, usage");
+            1
+        }
+    }
+}
+
 pub fn cmd_passthrough(raw_args: &[String]) -> i32 {
     let Some(java_exe) = find_java() else {
         eprintln!("ERROR: no java found - set JAVA_HOME or put a JDK 21+ on PATH");
@@ -952,5 +1476,146 @@ mod tests {
             false,
         );
         assert_eq!(rc, 1);
+    }
+
+    #[test]
+    fn config_path_resolves_stand_then_legacy_then_default() {
+        let dir =
+            std::env::temp_dir().join(format!("stand-cfgpath-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // Neither exists -> defaults to stand.json, exists = false
+        let (read_p, write_p, exists) = config_path_info(&dir);
+        assert_eq!(read_p, dir.join("stand.json"));
+        assert_eq!(write_p, dir.join("stand.json"));
+        assert!(!exists);
+        assert_eq!(cmd_config_path(&dir, true), 0);
+        assert_eq!(cmd_config_path(&dir, false), 0);
+
+        // Legacy nebflow.json exists -> read_path is nebflow.json, write_path is stand.json
+        fs::write(dir.join("nebflow.json"), "{}\n").unwrap();
+        let (read_p, write_p, exists) = config_path_info(&dir);
+        assert_eq!(read_p, dir.join("nebflow.json"));
+        assert_eq!(write_p, dir.join("stand.json"));
+        assert!(exists);
+
+        // Both exist -> prefers stand.json
+        fs::write(dir.join("stand.json"), "{}\n").unwrap();
+        let (read_p, write_p, exists) = config_path_info(&dir);
+        assert_eq!(read_p, dir.join("stand.json"));
+        assert_eq!(write_p, dir.join("stand.json"));
+        assert!(exists);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn secrets_list_and_show_never_expose_secret_values() {
+        let dir =
+            std::env::temp_dir().join(format!("stand-secrets-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let secrets_dir = dir.join("secrets");
+        fs::create_dir_all(&secrets_dir).unwrap();
+
+        let sentinel_a = "SUPER_SECRET_VALUE_DO_NOT_LEAK_12345";
+        let sentinel_b = "ANOTHER_SECRET_TOKEN_98765";
+        fs::write(secrets_dir.join("aliyun-oss"), sentinel_a).unwrap();
+        fs::write(secrets_dir.join("github-pat"), sentinel_b).unwrap();
+        // Should be ignored by list
+        fs::write(secrets_dir.join(".hidden"), "ignored").unwrap();
+        fs::write(secrets_dir.join("aliyun-oss.rollback"), "ignored").unwrap();
+
+        let sidecar = json!({
+            "version": 2,
+            "secrets": {
+                "aliyun-oss": {
+                    "variableName": "ALIYUN_OSS_KEY",
+                    "description": "Object storage key",
+                    "tags": ["cloud", "prod"]
+                },
+                "ghost-meta": {
+                    "variableName": "GHOST_VAR",
+                    "description": "Sidecar only",
+                    "tags": ["orphan"]
+                }
+            }
+        });
+        fs::write(dir.join("secrets-meta.json"), sidecar.to_string()).unwrap();
+
+        // List all
+        let list_all = build_secrets_list(&dir, None, &[]);
+        let list_all_str = list_all.to_string();
+        assert!(!list_all_str.contains(sentinel_a));
+        assert!(!list_all_str.contains(sentinel_b));
+        assert_eq!(list_all["total"], 2);
+        assert_eq!(list_all["count"], 2);
+        let items = list_all["secrets"].as_array().unwrap();
+        assert_eq!(items[0]["name"], "aliyun-oss");
+        assert_eq!(items[0]["variableName"], "ALIYUN_OSS_KEY");
+        assert_eq!(items[0]["size"], sentinel_a.len() as u64);
+        assert_eq!(items[0]["stored"], true);
+        assert_eq!(items[1]["name"], "github-pat");
+        assert_eq!(items[1]["variableName"], "GITHUB_PAT");
+        assert_eq!(items[1]["size"], sentinel_b.len() as u64);
+
+        // Filter by keyword + tags (AND semantics)
+        let filtered = build_secrets_list(
+            &dir,
+            Some("storage"),
+            &["cloud".to_string(), "prod".to_string()],
+        );
+        assert_eq!(filtered["total"], 2);
+        assert_eq!(filtered["count"], 1);
+        assert_eq!(filtered["secrets"][0]["name"], "aliyun-oss");
+
+        // Tag mismatch -> 0 results
+        let none = build_secrets_list(
+            &dir,
+            None,
+            &["cloud".to_string(), "staging".to_string()],
+        );
+        assert_eq!(none["total"], 2);
+        assert_eq!(none["count"], 0);
+
+        // Show existing file
+        let shown = build_secret_show(&dir, "aliyun-oss").unwrap();
+        let shown_str = shown.to_string();
+        assert!(!shown_str.contains(sentinel_a));
+        assert_eq!(shown["name"], "aliyun-oss");
+        assert_eq!(shown["variableName"], "ALIYUN_OSS_KEY");
+        assert_eq!(shown["stored"], true);
+        assert_eq!(shown["size"], sentinel_a.len() as u64);
+
+        // Show sidecar-only entry
+        let ghost = build_secret_show(&dir, "ghost-meta").unwrap();
+        assert_eq!(ghost["name"], "ghost-meta");
+        assert_eq!(ghost["variableName"], "GHOST_VAR");
+        assert_eq!(ghost["stored"], false);
+
+        // Show missing entry -> Err
+        assert!(build_secret_show(&dir, "does-not-exist").is_err());
+
+        // CLI entrypoints exit codes
+        assert_eq!(cmd_secrets(&dir, &[], true), 0);
+        assert_eq!(cmd_secrets(&dir, &["list".to_string()], false), 0);
+        assert_eq!(
+            cmd_secrets(
+                &dir,
+                &["show".to_string(), "--name".to_string(), "aliyun-oss".to_string()],
+                true
+            ),
+            0
+        );
+        assert_eq!(
+            cmd_secrets(&dir, &["show".to_string(), "missing".to_string()], false),
+            1
+        );
+        assert_eq!(
+            cmd_secrets(&dir, &["bogus".to_string()], false),
+            1
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

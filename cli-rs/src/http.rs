@@ -54,7 +54,8 @@ fn request_json(
     timeout: Duration,
 ) -> Result<(u16, Value), String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut stream = TcpStream::connect_timeout(&addr, timeout)
+    let connect_timeout = timeout.min(Duration::from_millis(20));
+    let mut stream = TcpStream::connect_timeout(&addr, connect_timeout)
         .map_err(|e| format!("connect 127.0.0.1:{port}: {e}"))?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));

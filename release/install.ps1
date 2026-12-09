@@ -1279,7 +1279,11 @@ if ($cdsJava -and (Test-Path $jarPath)) {
         $ErrorActionPreference = "Continue"
         Remove-Item $jsaPath -Force -ErrorAction SilentlyContinue
         Remove-Item $jsaMetaPath -Force -ErrorAction SilentlyContinue
-        & $cdsJava --add-opens java.base/java.lang=ALL-UNNAMED "-XX:ArchiveClassesAtExit=$jsaPath" -cp $jarPath nebflow.Main version 2>&1 | Out-Null
+        & $cdsJava --add-opens java.base/java.lang=ALL-UNNAMED -XX:TieredStopAtLevel=1 "-XX:ArchiveClassesAtExit=$jsaPath" -cp $jarPath nebflow.Main --warmup-cds 2>&1 | Out-Null
+        if (-not ((Test-Path $jsaPath) -and ((Get-Item $jsaPath).Length -gt 0))) {
+            Remove-Item $jsaPath -Force -ErrorAction SilentlyContinue
+            & $cdsJava --add-opens java.base/java.lang=ALL-UNNAMED -XX:TieredStopAtLevel=1 "-XX:ArchiveClassesAtExit=$jsaPath" -cp $jarPath nebflow.Main version 2>&1 | Out-Null
+        }
         if ((Test-Path $jsaPath) -and ((Get-Item $jsaPath).Length -gt 0)) {
             $jarSize = [int64](Get-Item $jarPath).Length
             $metaObj = [ordered]@{

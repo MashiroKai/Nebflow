@@ -1653,7 +1653,8 @@ warmup_appcds() {  # <version> <jar_path> [if-missing]
         return 0
     fi
     rm -f "$_jsa" "$_meta"
-    if "$_java_bin" --add-opens java.base/java.lang=ALL-UNNAMED "-XX:ArchiveClassesAtExit=${_jsa}" -cp "$_jar" nebflow.Main version >/dev/null 2>&1 \
+    if { "$_java_bin" --add-opens java.base/java.lang=ALL-UNNAMED -XX:TieredStopAtLevel=1 "-XX:ArchiveClassesAtExit=${_jsa}" -cp "$_jar" nebflow.Main --warmup-cds >/dev/null 2>&1 \
+            || "$_java_bin" --add-opens java.base/java.lang=ALL-UNNAMED -XX:TieredStopAtLevel=1 "-XX:ArchiveClassesAtExit=${_jsa}" -cp "$_jar" nebflow.Main version >/dev/null 2>&1; } \
         && [ -s "$_jsa" ]; then
         _jar_size=$(wc -c < "$_jar" | tr -d '[:space:]')
         _java_json=$(printf '%s' "$_java_bin" | sed 's/\\/\\\\/g; s/"/\\"/g')

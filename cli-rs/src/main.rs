@@ -24,6 +24,8 @@ pub enum Route {
     Logs { args: Vec<String> },
     Doctor { args: Vec<String> },
     Update { args: Vec<String> },
+    ConfigPath,
+    Secrets { args: Vec<String> },
     Passthrough,
 }
 
@@ -166,7 +168,9 @@ pub fn parse_cli(raw_args: &[String]) -> ParsedCli {
                 i += 1;
             }
             _ => {
-                if positional.is_empty() && matches!(a.as_str(), "logs" | "doctor" | "update") {
+                if positional.is_empty()
+                    && matches!(a.as_str(), "logs" | "doctor" | "update" | "secrets")
+                {
                     in_sub_tail = true;
                 }
                 positional.push(a.clone());
@@ -203,6 +207,19 @@ pub fn parse_cli(raw_args: &[String]) -> ParsedCli {
             "update" if !has_help_flag => Route::Update {
                 args: sub_tail_args,
             },
+            "config"
+                if !has_help_flag && positional.len() == 2 && positional[1] == "path" =>
+            {
+                Route::ConfigPath
+            }
+            "secrets"
+                if !has_help_flag
+                    && sub_tail_args.first().map(|s| s.as_str()) != Some("meta") =>
+            {
+                Route::Secrets {
+                    args: sub_tail_args,
+                }
+            }
             _ => Route::Passthrough,
         }
     };
@@ -348,6 +365,14 @@ fn main() {
             commands::cmd_doctor(&home.path, port, &args, parsed.json)
         }
         Route::Update { args } => commands::cmd_update(&args, &raw_args, parsed.json),
+        Route::ConfigPath => {
+            let home = paths::resolve_data_root(parsed.home.as_deref());
+            commands::cmd_config_path(&home.path, parsed.json)
+        }
+        Route::Secrets { args } => {
+            let home = paths::resolve_data_root(parsed.home.as_deref());
+            commands::cmd_secrets(&home.path, &args, parsed.json)
+        }
         Route::Passthrough => commands::cmd_passthrough(&raw_args),
     };
 
@@ -418,7 +443,19 @@ mod tests {
             Route::Passthrough
         );
         assert_eq!(
-            parse_cli(&args(&["secrets", "list"])).route,
+            parse_cli(&args(&["secrets", "meta", "set", "foo"])).route,
+            Route::Passthrough
+        );
+        assert_eq!(
+            parse_cli(&args(&["secrets", "--help"])).route,
+            Route::Passthrough
+        );
+        assert_eq!(
+            parse_cli(&args(&["config", "validate"])).route,
+            Route::Passthrough
+        );
+        assert_eq!(
+            parse_cli(&args(&["config", "path", "--help"])).route,
             Route::Passthrough
         );
         assert_eq!(
@@ -428,6 +465,39 @@ mod tests {
         assert_eq!(
             parse_cli(&args(&["doctor", "--help"])).route,
             Route::Passthrough
+        );
+    }
+
+    #[test]
+    fn route_config_path_and_secrets() {
+        let cp = parse_cli(&args(&["--home", "D:/tmp/h2", "config", "path", "--json"]));
+        assert_eq!(cp.home.as_deref(), Some("D:/tmp/h2"));
+        assert!(cp.json);
+        assert_eq!(cp.route, Route::ConfigPath);
+
+        let sl = parse_cli(&args(&[
+            "secrets",
+            "list",
+            "--keyword",
+            "oss",
+            "-t",
+            "prod,cloud",
+            "--json",
+        ]));
+        assert!(sl.json);
+        assert_eq!(
+            sl.route,
+            Route::Secrets {
+                args: args(&["list", "--keyword", "oss", "-t", "prod,cloud"])
+            }
+        );
+
+        let ss = parse_cli(&args(&["secrets", "show", "--name", "aliyun-oss"]));
+        assert_eq!(
+            ss.route,
+            Route::Secrets {
+                args: args(&["show", "--name", "aliyun-oss"])
+            }
         );
     }
 

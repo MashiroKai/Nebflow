@@ -150,6 +150,16 @@ private object MainBoot:
    * 副作用）。本对象**不实现** `IOApp` —— 把退出码交给 JVM 是入口壳的职责。
    */
   def run(args: List[String]): IO[ExitCode] =
+    if args == List("--warmup-cds") then
+      // Preload Zone A core classes for AppCDS archive generation without touching disk or ports.
+      val _ = (
+        nebflow.gateway.GatewayMain.getClass,
+        org.http4s.ember.server.EmberServerBuilder.getClass,
+        io.circe.parser.parse("{}"),
+        nebflow.llm.LlmInterface.getClass,
+        classOf[ch.qos.logback.classic.Logger]
+      )
+      return IO.pure(ExitCode.Success)
     nebflow.cli.CliConsole.init()
     // Phase 1: Parse global flags before any dispatching
     val (homeOpt, portOpt, succeedOpt, daemonChild, explicitForeground, remaining) = parseGlobalFlags(args)

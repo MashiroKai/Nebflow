@@ -14,7 +14,7 @@ use crate::paths::{
 use crate::proc::{is_pid_running, stop_pid};
 
 const DAEMON_OUT_MAX_BYTES: u64 = 16 * 1024 * 1024;
-const READY_POLL_MS: u64 = 20;
+const READY_POLL_MS: u64 = 10;
 const DEFAULT_READY_TIMEOUT_SEC: u64 = 120;
 
 pub fn read_pid(data_root: &Path) -> Option<u32> {
@@ -355,11 +355,12 @@ pub fn spawn_appcds_warmup(install_dir: &Path, version: &str, jar_path: &Path, j
         .arg("-Dstderr.encoding=UTF-8")
         .arg("--add-opens")
         .arg("java.base/java.lang=ALL-UNNAMED")
+        .arg("-XX:TieredStopAtLevel=1")
         .arg(format!("-XX:ArchiveClassesAtExit={}", jsa_path.display()))
         .arg("-cp")
         .arg(jar_path)
         .arg("nebflow.Main")
-        .arg("version")
+        .arg("--warmup-cds")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -416,6 +417,10 @@ fn spawn_and_wait_daemon(
         .arg("-Dstderr.encoding=UTF-8")
         .arg("--add-opens")
         .arg("java.base/java.lang=ALL-UNNAMED");
+
+    if std::env::var("STAND_FULL_JIT").as_deref() != Ok("1") {
+        cmd.arg("-XX:TieredStopAtLevel=1");
+    }
 
     if let Some(jsa) = appcds {
         cmd.arg(format!("-XX:SharedArchiveFile={}", jsa.display()));
@@ -504,19 +509,18 @@ pub fn cmd_start(data_root: &Path, port: u16, no_browser: bool, json_out: bool) 
     }
 
     let token = read_auth_token(data_root);
-    if check_health(port, token.as_deref(), Duration::from_millis(150)).is_some() {
-        if json_out {
-            println!(
-                "{}",
-                json!({"started": true, "alreadyRunning": true, "port": port})
-            );
-        } else {
-            println!("Stand is already running (port {port}) — http://localhost:{port}");
+    if tcp_connect_accepted(port, Duration::from_millis(15)) {
+        if check_health(port, token.as_deref(), Duration::from_millis(150)).is_some() {
+            if json_out {
+                println!(
+                    "{}",
+                    json!({"started": true, "alreadyRunning": true, "port": port})
+                );
+            } else {
+                println!("Stand is already running (port {port}) — http://localhost:{port}");
+            }
+            return 0;
         }
-        return 0;
-    }
-
-    if tcp_connect_accepted(port, Duration::from_millis(100)) {
         eprintln!("Port {port} is already occupied by another process");
         return 1;
     }
