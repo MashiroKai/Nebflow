@@ -2027,4 +2027,58 @@ class ExecutionCommitStoreSpec extends CatsEffectSuite:
       }
     }
   }
+
+  test("same-JVM re-entry fails immediately with diagnostic IllegalStateException") {
+    isolated { root =>
+      ExecutionCommitStore.resource(root).use { _ =>
+        ExecutionCommitStore.resource(root).use(_ => IO.unit).attempt.map {
+          case Left(err: IllegalStateException) =>
+            assert(err.getMessage.contains("authority already owned in current process"))
+            assert(err.getMessage.contains("execution-authority.lock"))
+          case other =>
+            fail(s"expected IllegalStateException for same-JVM re-entry, got $other")
+        }
+      }
+    }
+  }
+
+  test("lock file records live holder pid metadata and ignores self/dead pids") {
+    isolated { root =>
+      val lockPath = root.resolve("execution-authority.lock")
+      val selfPid = ProcessHandle.current().pid()
+      ExecutionCommitStore.resource(root).use { _ =>
+        IO.blocking {
+          // On POSIX advisory locks allow reading; on Windows mandatory locks may block external reads.
+          val readAttempt = scala.util.Try(Files.readString(lockPath, UTF_8))
+          readAttempt.foreach { raw =>
+            assert(raw.contains(s"\"pid\":$selfPid"), s"expected self pid in lock metadata: $raw")
+          }
+          // Self pid must be ignored by readLiveLockMetadataPid
+          assertEquals(ExecutionCommitStore.readLiveLockMetadataPid(lockPath, selfPid), None)
+        }
+      } *> IO.blocking {
+        // Dead pid in lock metadata is ignored
+        Files.writeString(lockPath, "{\"version\":1,\"pid\":99999999,\"acquiredAt\":1}\n", UTF_8)
+        assertEquals(ExecutionCommitStore.readLiveLockMetadataPid(lockPath, selfPid), None)
+      }
+    }
+  }
+
+  test("formatAuthorityOwned includes lock path, holder pid, command, and recovery hint") {
+    val lockPath = java.nio.file.Path.of("/Users/test/.stand/sessions/execution-authority.lock")
+    val withHolder = ExecutionCommitStore.formatAuthorityOwned(
+      lockPath,
+      List((4242L, Some("java -jar /Users/test/.stand/bin/stand-assembly.jar --daemon-child")))
+    )
+    assert(withHolder.contains("authority already owned"))
+    assert(withHolder.contains("execution-authority.lock"))
+    assert(withHolder.contains("pid 4242"))
+    assert(withHolder.contains("stand-assembly.jar"))
+    assert(withHolder.contains("stand stop"))
+
+    val withoutHolder = ExecutionCommitStore.formatAuthorityOwned(lockPath, Nil)
+    assert(withoutHolder.contains("authority already owned"))
+    assert(withoutHolder.contains("execution-authority.lock"))
+    assert(withoutHolder.contains("lsof"))
+  }
 end ExecutionCommitStoreSpec
