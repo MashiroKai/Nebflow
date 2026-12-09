@@ -582,8 +582,16 @@ object AgentCore:
    * 工具在面；显式 `STAND_IMAGEGEN=0` 构建（seal=false，final val 常量折叠）⇒
    * 名字永不抵达 LLM——幻觉调用在 allowed-set 分区即落，与 friends seal 同机制。
    */
+  /**
+   * Single source of truth for whether `GenerateImage` is enabled on user-facing
+   * tool faces (Spider / Bot / Temp): compile-time seal AND runtime `imagegen`
+   * settings toggle.
+   */
+  def isImageGenToolEnabled: Boolean =
+    nebflow.core.ImageGenSeal.CompiledIn && nebflow.service.ConfigService.imagegenEnabledForToolFace
+
   def imageGenSealedStrip: Set[String] =
-    if nebflow.core.ImageGenSeal.CompiledIn && nebflow.service.ConfigService.imagegenEnabledForToolFace then Set.empty
+    if isImageGenToolEnabled then Set.empty
     else Set("GenerateImage")
 
   /**

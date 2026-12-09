@@ -116,3 +116,10 @@ class BotIdentityResolverSpec extends FunSuite:
     assert(tempPrompt.contains("#<project>"))
     assert(!tempPrompt.contains("prioritize handing it off"))
   }
+
+  test("buildBotAllowedToolSet includes GenerateImage when imagegenEnabled=true and omits it when false") {
+    val enabled = BotIdentityResolver.buildBotAllowedToolSet(Some("bot-sess-1"), Set.empty, imagegenEnabled = true)
+    val disabled = BotIdentityResolver.buildBotAllowedToolSet(Some("bot-sess-1"), Set.empty, imagegenEnabled = false)
+    assert(enabled.contains("GenerateImage"), s"expected GenerateImage when enabled, got: $enabled")
+    assert(!disabled.contains("GenerateImage"), s"expected no GenerateImage when disabled, got: $disabled")
+  }

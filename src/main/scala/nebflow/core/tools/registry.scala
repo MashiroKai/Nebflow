@@ -279,6 +279,15 @@ object ToolRegistry:
   def lookupTool(name: String): Option[Tool] =
     Option(tools.get(name)).orElse(legacyCompatTools.get(name))
 
+  /** Syncs GenerateImage registration after runtime settings changes without requiring restart. */
+  def syncImageGenTool(): Unit =
+    if nebflow.core.ImageGenSeal.CompiledIn && nebflow.service.ConfigService.imagegenEnabledForToolFace then
+      tools.putIfAbsent("GenerateImage", GenerateImageTool)
+      ()
+    else
+      tools.remove("GenerateImage")
+      ()
+
   def TOOL_MAP: Map[String, Tool] = tools.asScala.toMap
 
   /**

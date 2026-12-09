@@ -780,11 +780,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             )
             allowedTools = botRecordOpt match
               case Some(bot) =>
-                baseAllowedTools + "Pop" ++ BotIdentityResolver.BotMandatoryTools ++ (
-                  if bot.plugins.nonEmpty then
-                    BotIdentityResolver.buildBotAllowedToolSet(stateForLlm.sessionId, bot.plugins.toSet)
-                  else Set.empty
-                )
+                baseAllowedTools + "Pop" ++
+                  BotIdentityResolver.buildBotAllowedToolSet(stateForLlm.sessionId, bot.plugins.toSet)
               case None => baseAllowedTools
             // #16 observability: one log line per LLM call when MCP tools are
             // injected — names the servers explicitly so phantom-tool suspicion
@@ -1687,11 +1684,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           )
           botRecordOpt match
             case Some(bot) =>
-              baseAllowedTools + "Pop" ++ BotIdentityResolver.BotMandatoryTools ++ (
-                if bot.plugins.nonEmpty then
-                  BotIdentityResolver.buildBotAllowedToolSet(state.sessionId, bot.plugins.toSet)
-                else Set.empty
-              )
+              baseAllowedTools + "Pop" ++
+                BotIdentityResolver.buildBotAllowedToolSet(state.sessionId, bot.plugins.toSet)
             case None => baseAllowedTools
       // An AskHost must not become externally visible before its original tool-use
       // boundary is durable. Mixed batches remain subject to the existing
@@ -3934,7 +3928,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定——本参数全部分叉即失效）。 */
     delegateMode: Option[String] = None,
     /** dynload-layer2 批：所属会话 id（第二层挂载账本判据腿；None = 旧形态逐字节）。 */
-    sessionId: Option[String] = None
+    sessionId: Option[String] = None,
+    /** 生图设置开关（默认读 AgentCore.isImageGenToolEnabled；测试可显式注入）。 */
+    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled
   ): Set[String] =
     // Ask uses the ordinary authorization chain; scoped extras are added at the end.
     // 阶段 2c（§C.1/裁定 11）：收敛三定义（Nebula/project-dispatcher/general）
@@ -4118,13 +4114,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       if isRoot then nebflow.core.ask.AskSessions.AskExclusiveTools
       else nebflow.core.ask.AskSessions.AskExclusiveTools ++ nebflow.core.ask.AskSessions.UserFacingOnlyTools
     val ordinary = (withDelegateMail ++ pluginEngineGrant) -- stripSet
+    val imagegenTools = if imagegenEnabled then Set("GenerateImage") else Set.empty[String]
     val baseResult =
       if askGitViz then nebflow.core.ask.AskSessions.GitVizAllowedTools
       else if askSession then nebflow.core.ask.AskSessions.AllowedTools
-      else if tempSession then nebflow.core.ask.AskSessions.TempSessionAllowedTools
+      else if tempSession then nebflow.core.ask.AskSessions.tempSessionAllowedTools(imagegenEnabled)
       else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName then ordinary
       else if isUserFacingStandaloneBot(agentDef, depth, isFlowNode, delegateSession, askSession, askGitViz) then
-        ordinary + "request_plugin_mount" + nebflow.core.tools.AskUserQuestionTool.Name + "SendMessage"
+        ordinary + "request_plugin_mount" + nebflow.core.tools.AskUserQuestionTool.Name + "SendMessage" ++ imagegenTools
       else ordinary + "request_plugin_mount"
     agentDef.parentAllowedTools.fold(baseResult)(baseResult.intersect)
 
@@ -4172,7 +4169,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** browser-tools-wire-grant 批：dynload 开关快照（缺省 = 读盘；测试显式传）。 */
     dynCfg: nebflow.core.DynamicToolLoadConfig.Snapshot = nebflow.core.DynamicToolLoadConfig.snapshot(),
     /** dynload-layer2 批：所属会话 id（透传 buildToolPlan；None = 旧形态）。 */
-    sessionId: Option[String] = None
+    sessionId: Option[String] = None,
+    /** 生图设置开关（默认读 AgentCore.isImageGenToolEnabled；测试可显式注入）。 */
+    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled
   ): Option[List[ToolDefinition]] =
     Some(
       buildToolPlan(
@@ -4192,7 +4191,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         tempSession,
         delegateMode,
         dynCfg,
-        sessionId
+        sessionId,
+        imagegenEnabled
       ).wireTools
     )
 
@@ -4231,7 +4231,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** browser-tools-wire-grant 批：dynload 开关快照（缺省 = 读盘；测试显式传）。 */
     dynCfg: nebflow.core.DynamicToolLoadConfig.Snapshot = nebflow.core.DynamicToolLoadConfig.snapshot(),
     /** dynload-layer2 批：所属会话 id（观测面 / 第二层挂载账本判据；None = 旧形态）。 */
-    sessionId: Option[String] = None
+    sessionId: Option[String] = None,
+    /** 生图设置开关（默认读 AgentCore.isImageGenToolEnabled；测试可显式注入）。 */
+    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled
   ): nebflow.llm.DynamicToolLoad.Plan =
     val allowedSet = buildAllowedToolSet(
       agentDef,
@@ -4248,7 +4250,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       askGitViz,
       tempSession = tempSession,
       delegateMode,
-      sessionId = sessionId
+      sessionId = sessionId,
+      imagegenEnabled = imagegenEnabled
     )
     // 2026-09-06 工具面裁撤批：FlowReport 的 per-node contract describe 注入
     // 随工具退役一并移除（contract 数据本体仍在 AgentDef.flowContract，引擎
