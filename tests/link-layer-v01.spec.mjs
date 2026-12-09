@@ -96,6 +96,16 @@ const UNFURL_MAP = {
     favicon: '/__e2e_fav.png',
     fetchedAt: Date.now(),
   },
+  'https://xiaohu.ai/search?q=ui&lang=zh': {
+    url: 'https://xiaohu.ai/search?q=ui&lang=zh',
+    finalUrl: 'https://xiaohu.ai/search?q=ui&lang=zh',
+    domain: 'xiaohu.ai',
+    status: 'ok',
+    title: 'Xiaohu Search',
+    description: 'Search results',
+    favicon: '/__e2e_fav.png',
+    fetchedAt: Date.now(),
+  },
   'https://broken.example.test/404': {
     url: 'https://broken.example.test/404',
     finalUrl: 'https://broken.example.test/404',
@@ -288,6 +298,8 @@ test.describe('Link Layer v0.1 E2E (Ask / Bot / Temp x Desktop & Mobile x Light 
     // 1. Bot session: Scene A (chip + LinkCard + pending_verify), Scene B (sources), Scene C (internal chip)
     const chat = page.locator('#chat');
     await expect(chat.locator('.nf-link-chip')).toBeVisible({ timeout: 10000 });
+    await expect(chat.locator('.nf-link-chip[data-link-domain="xiaohu.ai"]')).toHaveAttribute('data-link-state', 'ok', { timeout: 10000 });
+    await expect(chat.locator('.nf-link-chip[data-link-domain="xiaohu.ai"] img.nf-link-fav-img')).toBeVisible({ timeout: 10000 });
     await expect(chat.locator('.nf-link-card')).toHaveCount(2);
 
     const okCard = chat.locator('.nf-link-card[data-link-domain="xiaohu.ai"]');
@@ -317,7 +329,7 @@ test.describe('Link Layer v0.1 E2E (Ask / Bot / Temp x Desktop & Mobile x Light 
       await page.screenshot({ path: join(SHOTS_DIR, 'desktop-light-bot-links.png') });
     }
 
-    // 2. Temporary session parity (renderMarkdownWithMath shared pipeline)
+    // 2. Temporary session parity (renderMarkdownWithMath shared pipeline + bare URL chip unfurl)
     await page.evaluate(async (md) => {
       const { renderMarkdownWithMath } = await import('/js/utils.js');
       const tempBox = document.createElement('div');
@@ -328,10 +340,12 @@ test.describe('Link Layer v0.1 E2E (Ask / Bot / Temp x Desktop & Mobile x Light 
     }, BOT_MD);
     const tempBox = page.locator('#e2e-temp-session');
     await expect(tempBox.locator('.nf-link-card[data-link-domain="xiaohu.ai"]')).toHaveAttribute('data-link-state', 'ok', { timeout: 10000 });
+    await expect(tempBox.locator('.nf-link-chip[data-link-domain="xiaohu.ai"]').first()).toHaveAttribute('data-link-state', 'ok', { timeout: 10000 });
+    await expect(tempBox.locator('.nf-link-chip[data-link-domain="xiaohu.ai"] img.nf-link-fav-img').first()).toBeVisible({ timeout: 10000 });
     await expect(tempBox.locator('.nf-internal-chip')).toBeVisible();
     await tempBox.evaluate((el) => el.remove());
 
-    // 3. Ask session parity (window.renderMarkdown shared pipeline)
+    // 3. Ask session parity (window.renderMarkdown shared pipeline + bare URL chip unfurl)
     await page.evaluate((md) => {
       const host = document.createElement('div');
       host.id = 'e2e-ask-dialog';
@@ -342,6 +356,8 @@ test.describe('Link Layer v0.1 E2E (Ask / Bot / Temp x Desktop & Mobile x Light 
     }, BOT_MD);
     const askBox = page.locator('#e2e-ask-dialog');
     await expect(askBox.locator('.nf-link-card[data-link-domain="xiaohu.ai"]')).toHaveAttribute('data-link-state', 'ok', { timeout: 10000 });
+    await expect(askBox.locator('.nf-link-chip[data-link-domain="xiaohu.ai"]').first()).toHaveAttribute('data-link-state', 'ok', { timeout: 10000 });
+    await expect(askBox.locator('.nf-link-chip[data-link-domain="xiaohu.ai"] img.nf-link-fav-img').first()).toBeVisible({ timeout: 10000 });
     await expect(askBox.locator('.nf-source-item')).toHaveCount(3);
     await expect(askBox.locator('.nf-internal-chip')).toBeVisible();
     if (SHOTS_DIR) {
@@ -420,5 +436,148 @@ test.describe('Link Layer v0.1 E2E (Ask / Bot / Temp x Desktop & Mobile x Light 
       expect(consoleErrors, `mobile-${theme} consoleErrors`).toEqual([]);
       await ctx.close();
     }
+  });
+
+  test('Bare URL text-node chipping: 6 edge cases + safe mode + attribute guard + unfurl', async ({ browser }) => {
+    const { ctx, page, pageErrors, consoleErrors } = await setupContext(browser, {
+      width: 1440,
+      height: 900,
+      theme: 'light',
+    });
+
+    const results = await page.evaluate(async () => {
+      const { transformLinksAndPaths } = await import('/js/linkLayer.js');
+      const { renderMarkdownWithMath } = await import('/js/utils.js');
+
+      // 1. 中文句子中段裸 URL（含无空格紧接中文与标点场景）
+      const case1Html = transformLinksAndPaths(
+        '<p>请看这里https://xiaohu.ai/article/chatgpt-intelligent-ui，后续还有拆解说明。</p>'
+      );
+
+      // 2. 句尾带标点（中英文句号/括号/引号等）
+      const case2Html = transformLinksAndPaths(
+        '<p>参见（https://xiaohu.ai/article/chatgpt-intelligent-ui）。以及"https://help.openai.com/en/articles/20001598-intelligent-ui-in-chatgpt"!</p>'
+      );
+      const case2EntitiesHtml = transformLinksAndPaths(
+        '<p>引号实体：&quot;https://xiaohu.ai/article/chatgpt-intelligent-ui&quot;。</p>'
+      );
+
+      // 3. 已是 [label](url) 的不得双处理（无嵌套 <a>、保留 customTitle）
+      const case3Html = renderMarkdownWithMath(
+        '推荐阅读[自定义标题](https://xiaohu.ai/article/chatgpt-intelligent-ui)继续了解。'
+      );
+
+      // 4. 代码围栏 / 行内代码内 URL 保持原样
+      const case4Html = renderMarkdownWithMath(
+        '行内代码 `https://xiaohu.ai/inline-code` 不应转换。\n\n```text\nhttps://xiaohu.ai/fenced-code\n```'
+      );
+
+      // 5. 含 &amp; 查询串（href 与 data-link-url 正确还原并在属性中安全转义）
+      const case5Html = transformLinksAndPaths(
+        '<p>搜索结果：https://xiaohu.ai/search?q=ui&amp;lang=zh。</p>'
+      );
+
+      // 6. 行尾 URL（无尾部空白或标点）
+      const case6Html = transformLinksAndPaths(
+        '<p>行尾直贴 https://xiaohu.ai/article/chatgpt-intelligent-ui</p>'
+      );
+
+      // 7. 属性残留防护（= / =" / =' 后不匹配）与 safe 档策略
+      const attrGuardHtml = transformLinksAndPaths(
+        '<p>attr=https://xiaohu.ai/eq data-a="https://xiaohu.ai/dq" data-b=\'https://xiaohu.ai/sq\'</p>'
+      );
+      const safeHtml = transformLinksAndPaths(
+        '<p>安全档裸链 https://xiaohu.ai/article/chatgpt-intelligent-ui 与内部路径 docs/readme.md</p>',
+        { safe: true }
+      );
+
+      // Mount case 1, 2, 3, 4, 5, 6 into DOM to verify structure + MutationObserver unfurl
+      const box = document.createElement('div');
+      box.id = 'e2e-bare-url-cases';
+      box.className = 'msg-content';
+      box.innerHTML = [
+        `<div data-case="1">${case1Html}</div>`,
+        `<div data-case="2">${case2Html}</div>`,
+        `<div data-case="2b">${case2EntitiesHtml}</div>`,
+        `<div data-case="3">${case3Html}</div>`,
+        `<div data-case="4">${case4Html}</div>`,
+        `<div data-case="5">${case5Html}</div>`,
+        `<div data-case="6">${case6Html}</div>`,
+        `<div data-case="attr">${attrGuardHtml}</div>`,
+        `<div data-case="safe">${safeHtml}</div>`,
+      ].join('');
+      document.getElementById('chat')?.appendChild(box);
+
+      return {
+        case1Text: box.querySelector('[data-case="1"]')?.textContent || '',
+        case2Text: box.querySelector('[data-case="2"]')?.textContent || '',
+        case2bText: box.querySelector('[data-case="2b"]')?.textContent || '',
+        case3Count: box.querySelectorAll('[data-case="3"] a.nf-link-chip').length,
+        case3NestedA: box.querySelectorAll('[data-case="3"] a a').length,
+        case3Title: box.querySelector('[data-case="3"] .nf-link-chip-title')?.textContent || '',
+        case4ChipCount: box.querySelectorAll('[data-case="4"] .nf-link-chip').length,
+        case4CodeText: box.querySelector('[data-case="4"] code')?.textContent || '',
+        case4PreText: box.querySelector('[data-case="4"] pre')?.textContent || '',
+        case5Url: box.querySelector('[data-case="5"] .nf-link-chip')?.getAttribute('data-link-url') || '',
+        case5Href: box.querySelector('[data-case="5"] .nf-link-chip')?.getAttribute('href') || '',
+        case5Text: box.querySelector('[data-case="5"]')?.textContent || '',
+        case6Url: box.querySelector('[data-case="6"] .nf-link-chip')?.getAttribute('data-link-url') || '',
+        attrChipCount: box.querySelectorAll('[data-case="attr"] .nf-link-chip').length,
+        safeBareChipCount: box.querySelectorAll('[data-case="safe"] .nf-link-chip').length,
+        safeInternalChipCount: box.querySelectorAll('[data-case="safe"] .nf-internal-chip').length,
+      };
+    });
+
+    // ① 中文句子中段裸 URL
+    expect(results.case1Text).toContain('请看这里');
+    expect(results.case1Text).toContain('，后续还有拆解说明。');
+    await expect(page.locator('#e2e-bare-url-cases [data-case="1"] .nf-link-chip')).toHaveAttribute(
+      'data-link-url',
+      'https://xiaohu.ai/article/chatgpt-intelligent-ui'
+    );
+
+    // ② 句尾带标点（中英文句号/括号/引号/实体引号）
+    expect(results.case2Text).toContain('参见（');
+    expect(results.case2Text).toContain('）。以及"');
+    expect(results.case2Text).toContain('"!'.trim());
+    expect(results.case2bText).toContain('引号实体："');
+    expect(results.case2bText).toContain('"。');
+    await expect(page.locator('#e2e-bare-url-cases [data-case="2"] .nf-link-chip')).toHaveCount(2);
+    await expect(page.locator('#e2e-bare-url-cases [data-case="2b"] .nf-link-chip')).toHaveAttribute(
+      'data-link-url',
+      'https://xiaohu.ai/article/chatgpt-intelligent-ui'
+    );
+
+    // ③ 已是 [label](url) 的不得双处理
+    expect(results.case3Count).toBe(1);
+    expect(results.case3NestedA).toBe(0);
+    expect(results.case3Title).toBe('自定义标题');
+
+    // ④ 代码围栏 / 行内代码内 URL 保持原样
+    expect(results.case4ChipCount).toBe(0);
+    expect(results.case4CodeText).toContain('https://xiaohu.ai/inline-code');
+    expect(results.case4PreText).toContain('https://xiaohu.ai/fenced-code');
+
+    // ⑤ 含 &amp; 查询串
+    expect(results.case5Url).toBe('https://xiaohu.ai/search?q=ui&lang=zh');
+    expect(results.case5Href).toBe('https://xiaohu.ai/search?q=ui&lang=zh');
+    expect(results.case5Text).toContain('。');
+
+    // ⑥ 行尾 URL
+    expect(results.case6Url).toBe('https://xiaohu.ai/article/chatgpt-intelligent-ui');
+
+    // 属性残留防护 + safe 档策略
+    expect(results.attrChipCount).toBe(0);
+    expect(results.safeBareChipCount).toBe(1);
+    expect(results.safeInternalChipCount).toBe(0);
+
+    // 水合链路确认：MutationObserver 自动水合并加载 favicon
+    const case5Chip = page.locator('#e2e-bare-url-cases [data-case="5"] .nf-link-chip');
+    await expect(case5Chip).toHaveAttribute('data-link-state', 'ok', { timeout: 10000 });
+    await expect(case5Chip.locator('img.nf-link-fav-img')).toBeVisible({ timeout: 10000 });
+
+    expect(pageErrors, 'bare-url-cases pageErrors').toEqual([]);
+    expect(consoleErrors, 'bare-url-cases consoleErrors').toEqual([]);
+    await ctx.close();
   });
 });

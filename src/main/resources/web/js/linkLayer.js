@@ -15,6 +15,10 @@ const FILE_ICON_SVG =
 
 const RE_CODE_SPLIT = /(<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>)/gi;
 
+// Bare HTTP(S) URLs left as plain text by marked.parse (host must contain a dot; stop before CJK text)
+const RE_BARE_URL = /https?:\/\/[^\s<>"'`./\u4e00-\u9fff]+\.[^\s<>"'`./\u4e00-\u9fff][^\s<>"'`\u4e00-\u9fff]*/g;
+const RE_BARE_URL_TRAIL = /(?:[.,;:!?'"\)\]}）］｝】。，；：！？、》」』”’]+|&(?:quot|#39|apos|rdquo|rsquo);)+$/;
+
 // Internal path patterns (Windows & POSIX/.stand/cards/openspec/docs)
 const RE_INTERNAL_PATH =
   /(?:[A-Za-z]:\\(?:[^\s<>"'`)\],;\\]+\\)*[^\s<>"'`)\],;\\]+\.(?:md|html|htm|svg|png|jpg|jpeg|webp|json|txt|scala|js|ts|css)|(?:\/[^\s<>"'`)\],;]+)*\/(?:\.stand|cards|openspec|docs)\/[^\s<>"'`)\],;]+\.(?:md|html|htm|svg|png|jpg|jpeg|webp|json|txt|scala|js|ts|css)|(?:\.stand|cards|openspec|docs)\/[^\s<>"'`)\],;]+\.(?:md|html|htm|svg|png|jpg|jpeg|webp|json|txt|scala|js|ts|css))/g;
@@ -82,6 +86,26 @@ function shortInternalTitle(rawPath) {
   const noExt = file.replace(/\.[^.]+$/, '');
   const noStamp = noExt.replace(/__\d{8}_\d{6}(?:__[\w-]+)?$/, '');
   return noStamp.length > 36 ? noStamp.slice(0, 35) + '…' : noStamp || file;
+}
+
+function buildChipHtml(url, customTitle) {
+  const domain = extractDomain(url);
+  if (!domain) return '';
+  const cleanTitle = customTitle || '';
+  const letter = favLetterForDomain(domain);
+  const urlEsc = esc(url);
+  const domainEsc = esc(domain);
+  const titleSpan = cleanTitle
+    ? `<span class="nf-link-chip-sep"> · </span><span class="nf-link-chip-title">${esc(cleanTitle)}</span>`
+    : `<span class="nf-link-chip-sep nf-hidden"> · </span><span class="nf-link-chip-title nf-hidden"></span>`;
+  return (
+    `<a class="nf-link-chip" href="${urlEsc}" target="_blank" rel="noopener noreferrer"` +
+    ` data-link-url="${urlEsc}" data-link-domain="${domainEsc}" data-link-state="pending"` +
+    (cleanTitle ? ` data-link-custom-title="1"` : '') + `>` +
+      `<span class="nf-link-chip-fav" aria-hidden="true"><span class="nf-link-fav-letter">${esc(letter)}</span></span>` +
+      `<span class="nf-link-chip-text"><span class="nf-link-chip-domain">${domainEsc}</span>${titleSpan}</span>` +
+    `</a>`
+  );
 }
 
 function renderSourceClusterHtml(items, citeIndices) {
@@ -176,29 +200,19 @@ function transformSegment(seg, opts, clusterStore) {
   const chipStore = [];
   out = out.replace(RE_INLINE_LINK_A, (full, attrs, rawHref, innerHtml) => {
     const url = unescHtml(rawHref);
-    const domain = extractDomain(url);
-    if (!domain) return full;
     const label = stripTags(innerHtml);
     const customTitle = !isUrlLikeLabel(label, url) ? label : '';
-    const letter = favLetterForDomain(domain);
-    const urlEsc = esc(url);
-    const domainEsc = esc(domain);
-    const titleSpan = customTitle
-      ? `<span class="nf-link-chip-sep"> · </span><span class="nf-link-chip-title">${esc(customTitle)}</span>`
-      : `<span class="nf-link-chip-sep nf-hidden"> · </span><span class="nf-link-chip-title nf-hidden"></span>`;
-    const html =
-      `<a class="nf-link-chip" href="${urlEsc}" target="_blank" rel="noopener noreferrer"` +
-      ` data-link-url="${urlEsc}" data-link-domain="${domainEsc}" data-link-state="pending"` +
-      (customTitle ? ` data-link-custom-title="1"` : '') + `>` +
-        `<span class="nf-link-chip-fav" aria-hidden="true"><span class="nf-link-fav-letter">${esc(letter)}</span></span>` +
-        `<span class="nf-link-chip-text"><span class="nf-link-chip-domain">${domainEsc}</span>${titleSpan}</span>` +
-      `</a>`;
+    const html = buildChipHtml(url, customTitle);
+    if (!html) return full;
     const idx = chipStore.length;
     chipStore.push(html);
     return `NF_LINK_CHIP_${idx}_END`;
   });
 
-  // 4. Text-node-only transforms (outside HTML tags): cite superscripts [1][2] & internal path chips
+  // 4. Text-node-only transforms (outside HTML tags): cite superscripts [1][2], bare URL chips & internal path chips
+  // Note on `safe` mode: internal path chips are gated by `allowInternal` (!opts.safe) because they open local files,
+  // whereas bare URL chips follow existing <a> chip policy (rendered across all surfaces including safe mode) and rely
+  // on buildChipHtml + esc() + rel="noopener noreferrer" for sanitization.
   const allowInternal = !(opts && opts.safe);
   out = out.replace(/(<[^>]+>)|([^<]+)/g, (m, tag, text) => {
     if (tag) return tag;
@@ -210,6 +224,24 @@ function transformSegment(seg, opts, clusterStore) {
         return `<sup class="nf-cite-sup" data-cite-index="${n}" role="button" tabindex="0" aria-label="查看来源 ${n}" title="查看来源 [${n}]">[${n}]</sup>`;
       });
     }
+    t = t.replace(RE_BARE_URL, (rawUrl, offset, fullStr) => {
+      // Attribute residue guard: do not match after = / =" / ='
+      if (offset > 0) {
+        if (fullStr[offset - 1] === '=') return rawUrl;
+        if (offset >= 2) {
+          const prev2 = fullStr.slice(offset - 2, offset);
+          if (prev2 === '="' || prev2 === "='") return rawUrl;
+        }
+      }
+      const cleanRaw = rawUrl.replace(RE_BARE_URL_TRAIL, '');
+      const trail = rawUrl.slice(cleanRaw.length);
+      const url = unescHtml(cleanRaw);
+      const domain = extractDomain(url);
+      if (!domain || !domain.includes('.')) return rawUrl;
+      const chip = buildChipHtml(url, '');
+      if (!chip) return rawUrl;
+      return `${chip}${trail}`;
+    });
     if (allowInternal) {
       t = t.replace(RE_INTERNAL_PATH, (rawPath) => {
         const cleanPath = rawPath.replace(/[.,;:!?。，；：！？]+$/, '');
