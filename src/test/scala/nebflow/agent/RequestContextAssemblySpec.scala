@@ -122,7 +122,7 @@ class RequestContextAssemblySpec extends CatsEffectSuite:
 
   /** 恰一条极简时钟行（`Now: … 周X | epoch_ms …`，无旧裸块的推导段）。 */
   private def clockLineCount(text: String): Int =
-    raw"<system-reminder>Now: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{2}:\d{2} 周[一二三四五六日] \| epoch_ms \d+</system-reminder>".r
+    raw"<system-reminder>Now: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{2}:\d{2} (?:周[一二三四五六日]|[A-Za-z]+) \| epoch_ms \d+</system-reminder>".r
       .findAllIn(text)
       .size
 

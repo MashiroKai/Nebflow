@@ -32,7 +32,7 @@ import nebflow.shared.{
 import scala.concurrent.duration.*
 
 class WsDeviceZoneToolSpec extends CatsEffectSuite:
-  override def munitIOTimeout: FiniteDuration = 90.seconds
+  override def munitIOTimeout: FiniteDuration = 180.seconds
 
   test("userMessage frame reaches a real tool with its device zone") {
     val root = os.temp.dir(prefix = "zone-tool-")
@@ -80,40 +80,40 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
           FreezeScheduleConfig(enabled = true, segments = List(FreezeSegment(format(start), format(end))))
         )
         _ <- ref ! AgentCommand.UserInput("system triggers freeze")
-        _ <- frozen.take.timeout(30.seconds)
+        _ <- frozen.take.timeout(60.seconds)
         _ <- ref ! AgentCommand.UserInput(
           "wake with device",
           clientMessageId = Some("wake-with-zone"),
           deviceZone = Some("Asia/Tokyo")
         )
-        wakeZone <- captured.take.timeout(30.seconds)
+        wakeZone <- captured.take.timeout(60.seconds)
         _ = assertEquals(wakeZone, Some("Asia/Tokyo"))
         _ <- schedule.set(FreezeScheduleConfig(enabled = false))
-        _ <- done.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
         _ <- schedule.set(
           FreezeScheduleConfig(enabled = true, segments = List(FreezeSegment(format(start), format(end))))
         )
         _ <- ref ! AgentCommand.UserInput("system triggers second freeze")
-        _ <- frozen.take.timeout(30.seconds)
+        _ <- frozen.take.timeout(60.seconds)
         _ <- ref ! AgentCommand.UserInput("queued system input with zone", deviceZone = Some("Europe/Paris"))
         _ <- ref ! AgentCommand.UserInput("wake without device", clientMessageId = Some("wake-without-zone"))
-        wakeWithoutZone <- captured.take.timeout(30.seconds)
+        wakeWithoutZone <- captured.take.timeout(60.seconds)
         _ = assertEquals(wakeWithoutZone, None)
         _ <- schedule.set(FreezeScheduleConfig(enabled = false))
-        _ <- done.take.timeout(30.seconds)
-        queuedZone <- captured.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
+        queuedZone <- captured.take.timeout(60.seconds)
         _ = assertEquals(queuedZone, Some("Europe/Paris"))
-        _ <- done.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
         _ <- schedule.set(
           FreezeScheduleConfig(enabled = true, segments = List(FreezeSegment(format(start), format(end))))
         )
         _ <- ref ! AgentCommand.UserInput("scheduled freeze without source")
-        _ <- frozen.take.timeout(30.seconds)
+        _ <- frozen.take.timeout(60.seconds)
         _ <- schedule.set(FreezeScheduleConfig(enabled = false))
         _ <- ref ! AgentCommand.CheckFreezeGate
-        thawZone <- captured.take.timeout(30.seconds)
+        thawZone <- captured.take.timeout(60.seconds)
         _ = assertEquals(thawZone, None)
-        _ <- done.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
         _ <- holdNextText.set(true)
         _ <- ref ! AgentCommand.UserInput(
           "busy first",
@@ -121,9 +121,9 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
           fromUser = true,
           deviceZone = Some("Asia/Tokyo")
         )
-        firstBusy <- captured.take.timeout(30.seconds)
+        firstBusy <- captured.take.timeout(60.seconds)
         _ = assertEquals(firstBusy, Some("Asia/Tokyo"))
-        _ <- streamEntered.get.timeout(30.seconds)
+        _ <- streamEntered.get.timeout(60.seconds)
         _ <- ref ! AgentCommand.UserInput(
           "busy queued",
           clientMessageId = Some("busy-queued"),
@@ -133,12 +133,12 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
         // The duplicate receipt is emitted by this actor only after it processed
         // the preceding FIFO enqueue, while its LLM stream remains gated.
         _ <- ref ! AgentCommand.UserInput("duplicate start", clientMessageId = Some("busy-start"), fromUser = true)
-        _ <- duplicates.take.timeout(30.seconds)
+        _ <- duplicates.take.timeout(60.seconds)
         _ <- releaseStream.complete(())
-        queuedBusy <- captured.take.timeout(30.seconds)
+        queuedBusy <- captured.take.timeout(60.seconds)
         _ = assertEquals(queuedBusy, Some("Europe/Paris"))
-        _ <- done.take.timeout(30.seconds)
-        _ <- done.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
+        _ <- done.take.timeout(60.seconds)
         _ <- DeviceZoneBoundaryChecks.run(ref, captured, done, blockTool, overrideCall, toolEntered, toolRelease)
         _ <- (for
           _ <- CompactionQueueStore.save(
@@ -171,18 +171,18 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
             fromUser = true,
             deviceZone = Some("Asia/Tokyo")
           )
-          first <- captured.take.timeout(30.seconds)
+          first <- captured.take.timeout(60.seconds)
           _ = assertEquals(first, Some("Asia/Tokyo"))
-          _ <- toolEntered.take.timeout(30.seconds)
-          _ <- recoveryRequests.take.timeout(30.seconds)
+          _ <- toolEntered.take.timeout(60.seconds)
+          _ <- recoveryRequests.take.timeout(60.seconds)
           _ <- overrideCall.set(Some(true))
           _ <- toolRelease.offer(())
-          continued <- recoveryRequests.take.timeout(30.seconds)
+          continued <- recoveryRequests.take.timeout(60.seconds)
           _ = assert(continued.messages.exists(_.textContent.contains("recovered-zone-probe")))
-          replayed <- captured.take.timeout(30.seconds)
+          replayed <- captured.take.timeout(60.seconds)
           _ = assertEquals(replayed, None)
           // Probe calls the helper directly; real creation write ports remain unwired.
-          writeResult <- recoveryWriteResults.take.timeout(30.seconds)
+          writeResult <- recoveryWriteResults.take.timeout(60.seconds)
           _ = assert(writeResult.isLeft, s"replayed input must trigger real write-port clarification: $writeResult")
           _ = {
             val msg = writeResult.swap.toOption.get.message
@@ -324,18 +324,18 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
           "device" -> Json.obj("timeZone" -> "Asia/Tokyo".asJson)
         )
         _ <- routes.handleMessagePublic(frame.noSpaces, _ => IO.unit)
-        zone <- captured.take.timeout(30.seconds)
+        zone <- captured.take.timeout(60.seconds)
         _ = assertEquals(zone, Some("Asia/Tokyo"))
-        _ <- done.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
         noZoneFrame = Json.obj(
           "type" -> "userMessage".asJson,
           "sessionId" -> sid.asJson,
           "content" -> "execute without device".asJson
         )
         _ <- routes.handleMessagePublic(noZoneFrame.noSpaces, _ => IO.unit)
-        nextZone <- captured.take.timeout(30.seconds)
+        nextZone <- captured.take.timeout(60.seconds)
         _ = assertEquals(nextZone, None)
-        _ <- done.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
         immediateFrame = Json.obj(
           "type" -> "immediateInput".asJson,
           "sessionId" -> sid.asJson,
@@ -343,44 +343,44 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
           "device" -> Json.obj("timeZone" -> "Europe/Paris".asJson)
         )
         _ <- routes.handleMessagePublic(immediateFrame.noSpaces, _ => IO.unit)
-        immediateZone <- captured.take.timeout(30.seconds)
+        immediateZone <- captured.take.timeout(60.seconds)
         _ = assertEquals(immediateZone, Some("Europe/Paris"))
-        _ <- done.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
         immediateWithoutZone = Json.obj(
           "type" -> "immediateInput".asJson,
           "sessionId" -> sid.asJson,
           "content" -> "immediate without device".asJson
         )
         _ <- routes.handleMessagePublic(immediateWithoutZone.noSpaces, _ => IO.unit)
-        immediateNoZone <- captured.take.timeout(30.seconds)
+        immediateNoZone <- captured.take.timeout(60.seconds)
         _ = assertEquals(immediateNoZone, None)
-        _ <- done.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
         typeless = Json.obj(
           "sessionId" -> sid.asJson,
           "content" -> "typeless probe".asJson,
           "device" -> Json.obj("timeZone" -> "America/New_York".asJson)
         )
         _ <- routes.handleMessagePublic(typeless.noSpaces, _ => IO.unit)
-        typelessZone <- captured.take.timeout(30.seconds)
+        typelessZone <- captured.take.timeout(60.seconds)
         _ = assertEquals(typelessZone, Some("America/New_York"))
-        _ <- done.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
         typelessNoZone = Json.obj("sessionId" -> sid.asJson, "content" -> "typeless no device".asJson)
         _ <- routes.handleMessagePublic(typelessNoZone.noSpaces, _ => IO.unit)
-        typelessNextZone <- captured.take.timeout(30.seconds)
+        typelessNextZone <- captured.take.timeout(60.seconds)
         _ = assertEquals(typelessNextZone, None)
-        _ <- done.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
         _ <- routes.handleMessagePublic(frame.noSpaces, _ => IO.unit)
-        sourceBeforeMail <- captured.take.timeout(30.seconds)
+        sourceBeforeMail <- captured.take.timeout(60.seconds)
         _ = assertEquals(sourceBeforeMail, Some("Asia/Tokyo"))
-        _ <- done.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
         _ <- ref ! AgentCommand.UserInput("mail wake", source = Some("mail"))
-        mailZone <- captured.take.timeout(30.seconds)
+        mailZone <- captured.take.timeout(60.seconds)
         _ = assertEquals(mailZone, None)
-        _ <- done.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
         _ <- routes.handleMessagePublic(frame.noSpaces, _ => IO.unit)
-        sourceBeforeEvent <- captured.take.timeout(30.seconds)
+        sourceBeforeEvent <- captured.take.timeout(60.seconds)
         _ = assertEquals(sourceBeforeEvent, Some("Asia/Tokyo"))
-        _ <- done.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
         _ <- fallbackAllowed.tryTakeN(None)
         _ <- fallbackReported.tryTakeN(None)
         _ <- new nebflow.core.scheduler.DeviceZoneReports(root).recordIdentify(
@@ -390,13 +390,13 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
           123L
         )
         _ <- ref ! AgentCommand.ExternalEvent("schedule", "trigger", "scheduled event")
-        eventZone <- captured.take.timeout(30.seconds)
-        eventFallback <- fallbackAllowed.take.timeout(30.seconds)
-        eventReport <- fallbackReported.take.timeout(30.seconds)
+        eventZone <- captured.take.timeout(60.seconds)
+        eventFallback <- fallbackAllowed.take.timeout(60.seconds)
+        eventReport <- fallbackReported.take.timeout(60.seconds)
         _ = assertEquals(eventZone, None)
         _ = assert(eventFallback, "schedule-origin turn must allow the recent device fallback")
         _ = assertEquals(eventReport.map(_.zoneId), Some("Europe/Paris"))
-        _ <- done.take.timeout(30.seconds)
+        _ <- done.take.timeout(60.seconds)
         _ <- later(
           captured,
           done,

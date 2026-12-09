@@ -98,6 +98,7 @@ class EgressWhitelistSpec extends CatsEffectSuite:
 
   /** mklink /J（目录 junction；非 Windows / 无权限 ⇒ 抛带说明的异常供 assume 跳过）。 */
   private def mkJunction(jlink: os.Path, real: os.Path): Boolean =
+    if !scala.util.Properties.isWin then throw new IllegalStateException("Windows-only junction test")
     val res =
       os.proc("cmd", "/c", "mklink", "/J", jlink.toString, real.toString)
         .call(check = false, stderr = os.Pipe, stdout = os.Pipe)

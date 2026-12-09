@@ -371,12 +371,13 @@ class WeixinSidecarSupervisorSpec extends CatsEffectSuite:
   }
 
   test("SC-R4 default starts are ordered jar directory, STAND_HOME, cwd") {
+    val base = if scala.util.Properties.isWin then "D:" else ""
     val starts = WeixinSidecarSupervisor.scriptStartsFrom(
-      Some(os.Path("D:/jar")),
-      Some(os.Path("D:/home")),
-      Some(os.Path("D:/cwd"))
+      Some(os.Path(s"$base/jar")),
+      Some(os.Path(s"$base/home")),
+      Some(os.Path(s"$base/cwd"))
     )
-    assertEquals(starts, Seq(os.Path("D:/jar"), os.Path("D:/home"), os.Path("D:/cwd")))
+    assertEquals(starts, Seq(os.Path(s"$base/jar"), os.Path(s"$base/home"), os.Path(s"$base/cwd")))
   }
 
   test("SC-R4d missing shim diagnosis lists absolute candidate paths") {

@@ -863,10 +863,11 @@ class PromptSectionsSpec extends munit.FunSuite:
         )
       )
       val text = MountedProjectList.renderLinesWithLocation(entries)
+      val selfName = nebflow.core.project.ProjectStore.displayDevice("self", Map("dev-self" -> "DESKTOP-SPE3UDA").get).trim
       // 本机 Windows 项目：设备名 + 平台 + 绝对路径齐备
       assert(text.contains("- ios-app (M4-MacBook · macos): /Users/kai/ios-app"), text)
       // 远端 macOS 项目：平台取自名册、路径为设备盘绝对路径
-      assert(text.contains("- stand (DESKTOP-SPE3UDA · windows): D:\\stand\\stand — 引擎主仓"), text)
+      assert(text.contains(s"- stand ($selfName · windows): D:\\stand\\stand — 引擎主仓"), text)
       // 段装配面（根会话）：`# Mounted Projects` 头 + 上述各行
       val blocks = buildConditionalBlocks(PromptContext(isRootAgent = true, mountedProjectsText = text))
       assert(blocks.contains("# Mounted Projects"), blocks)

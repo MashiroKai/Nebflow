@@ -661,7 +661,9 @@ class ProjectCreatePanelSpec extends CatsEffectSuite:
     val system = ActorSystem(s"pcp-9-${scala.util.Random.nextInt(100000)}")
     val res = minimalResources(ws)
     val trailing = ws.toString + "/"
-    val upper = ws.toString.toUpperCase
+    val upperPath = tempRoot / "WS-GUARD-NORM"
+    if !os.exists(upperPath) then os.makeDir.all(upperPath)
+    val upper = upperPath.toString
     for
       first <- ProjectTool.call(mkInput("norm-one", ws.toString), toolCtx(ws, system, res))
       rTrailing <- ProjectTool.call(mkInput("norm-two", trailing), toolCtx(ws, system, res))

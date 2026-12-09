@@ -103,16 +103,23 @@ jobs:
             }
           fi
 
-      - name: Run tests
-        if: steps.check.outputs.skipped == 'false'
-        run: sbt -Dmunit.failOnFlaky=false test
-
       - name: Setup Node.js
         if: steps.check.outputs.skipped == 'false'
         uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: npm
+
+      - name: Install Node dependencies & Playwright (required by ConsoleQuoteDeliverySpec / BrowserTakeoverWebSocketSpec)
+        if: steps.check.outputs.skipped == 'false'
+        run: |
+          npm ci
+          npm install --no-save --no-package-lock @playwright/test@1.62.0
+          npx playwright install --with-deps chromium
+
+      - name: Run tests
+        if: steps.check.outputs.skipped == 'false'
+        run: sbt -Dmunit.failOnFlaky=false test
 
       - name: Build web bundle (P1)
         if: steps.check.outputs.skipped == 'false'
@@ -124,7 +131,6 @@ jobs:
         # (author ruling 2026-09-14, D1②); build-web.mjs keeps stripping as an
         # opt-in switch — add `--strip-friends` to re-seal.
         run: |
-          npm ci
           node scripts/build-web.mjs
 
       - name: Build assembly

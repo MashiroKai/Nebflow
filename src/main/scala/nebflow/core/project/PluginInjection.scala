@@ -285,10 +285,11 @@ object PluginInjection:
    */
   private def injectedPluginBlock(defn: PluginRegistry.PluginDef): IO[Either[String, String]] =
     val root = os.Path(defn.dir)
-    val readPrimary = IO.blocking(os.read(root / "Plugin.md")).attempt
-    val readLowercase = IO.blocking(os.read(root / "plugin.md")).attempt
+    val readPrimary = IO.blocking(os.read(root / "Plugin.md"))
+    val readLowercase = IO.blocking(os.read(root / "plugin.md"))
     readPrimary
       .orElse(readLowercase)
+      .attempt
       .flatMap {
         case Right(text) =>
           IO.pure(

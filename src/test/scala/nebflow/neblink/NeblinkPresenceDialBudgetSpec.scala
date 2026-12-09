@@ -814,6 +814,7 @@ class NeblinkPresenceDialBudgetSpec extends CatsEffectSuite:
           _ <- ps.connect(p) // 首拍：黑洞候选 1 次 refused
           _ <- awaitConnected(ps, "readout")
           _ <- driveReconnectRounds(ps, p, acc, 2) // 再 2 拍 ⇒ 3 连击 ⇒ 置窗 + 1 条 WARN
+          _ <- IO.sleep(400.millis) // 等并发黑洞候选第 3 拍失败落盘并触发 suppressed WARN，再 syncPeers 重置
           // 指纹只由 syncPeers 登记（connect/梯子腿不写）⇒ 先落一次原序名册作基线
           // （prev=null 不触发日志），下一行的重序才构成「候选集合变化」。
           _ <- ps.syncPeers(List(p))

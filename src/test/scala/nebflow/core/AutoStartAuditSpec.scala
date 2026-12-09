@@ -152,10 +152,13 @@ class AutoStartAuditSpec extends FunSuite:
   private val jarName = "stand-assembly-2026.11.30.4.jar"
 
   test("classify 产品任务: 登记包 = 在役包 ⇒ ok；安装目录有更新包 ⇒ info 建议重登记") {
+    val dirPrefix =
+      if scala.util.Properties.isWin then "C:\\Users\\admin\\AppData\\Local\\stand\\"
+      else "/Users/admin/AppData/Local/stand/"
     val findings = AutoStartAudit.classify(
       "NebflowAutoStart",
       liveSnap,
-      runningJar = Some("C:\\Users\\admin\\AppData\\Local\\stand\\" + jarName),
+      runningJar = Some(dirPrefix + jarName),
       installedDirNewest = Some("stand-assembly-2026.12.1.0.jar")
     )
     assert(findings.exists(f => f.severity == "ok" && f.message.contains(jarName)))
@@ -168,10 +171,11 @@ class AutoStartAuditSpec extends FunSuite:
   }
 
   test("classify 产品任务: 登记包 ≠ 在役包 ⇒ high（boot 对账主判据）") {
+    val dirPrefix = if scala.util.Properties.isWin then "C:\\x\\" else "/x/"
     val findings = AutoStartAudit.classify(
       "NebflowAutoStart",
       liveSnap,
-      runningJar = Some("C:\\x\\stand-assembly-2026.12.2.0.jar"),
+      runningJar = Some(dirPrefix + "stand-assembly-2026.12.2.0.jar"),
       installedDirNewest = None
     )
     val high = findings.filter(_.severity == "high")

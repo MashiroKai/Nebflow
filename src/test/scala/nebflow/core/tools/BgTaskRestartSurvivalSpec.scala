@@ -220,8 +220,17 @@ class BgTaskRestartSurvivalSpec extends CatsEffectSuite:
 
     // 真实 OS 进程：alive 腿 = ping 自身 ~30s（Windows 无 sleep；destroy 收尾）；
     // dead 腿 = 已退出的 ping 进程 pid。
-    val aliveProc = new ProcessBuilder("cmd", "/c", "ping", "-n", "30", "127.0.0.1").start()
-    val deadProc = new ProcessBuilder("cmd", "/c", "ping", "-n", "1", "127.0.0.1").start()
+    val (aliveProc, deadProc) =
+      if scala.util.Properties.isWin then
+        (
+          new ProcessBuilder("cmd", "/c", "ping", "-n", "30", "127.0.0.1").start(),
+          new ProcessBuilder("cmd", "/c", "ping", "-n", "1", "127.0.0.1").start()
+        )
+      else
+        (
+          new ProcessBuilder("sleep", "30").start(),
+          new ProcessBuilder("true").start()
+        )
     try
       deadProc.waitFor()
       os.write.over(BgTaskOutputDisk.logPath(dir, "job-alive"), "line-1\nline-2\n", createFolders = true)

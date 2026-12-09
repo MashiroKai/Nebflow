@@ -168,6 +168,7 @@ final class AskSessionIdentitySpec extends munit.FunSuite:
   // ── K5 Junction 别名（实盘同文件复用）──────────────────────────────────────
 
   test("K5 目录 Junction 的链接拼写与目标拼写 bind ⇒ 同一绑定（无权限环境跳过）") {
+    assume(scala.util.Properties.isWin, "junction 仅 Windows 可用")
     val root = tempRoot()
     val realDir = root / "real"
     val target = realDir / "report.md"

@@ -277,12 +277,19 @@ class ExternalResultReliabilitySpec extends CatsEffectSuite:
         run <- spawn(f, "codex", List(codexMessage("reply", "fixture response"), codexEnd), gated = true)
         _ <- eventually("fixture start")(IO.blocking(os.exists(run.script.pid)))(identity)
         record <- IO.blocking(nebflow.core.delegate.DelegateRegistry.find(run.id).get)
-        receipt <- ExternalSessionRunner.continueExternal(
+        resolve = (_: String) =>
+          Right(
+            ExecutorRegistry.ResolvedSelection
+              .External(ExecutorRegistry.defs.find(_.id == "codex").get, run.script.bin.toString)
+          )
+        receipt <- ExternalSessionRunner.continueExternalResolved(
           record,
           "recognizable queued supplement",
           None,
           None,
-          f.resources
+          f.resources,
+          java.util.UUID.randomUUID().toString,
+          resolve
         )
         _ = assert(receipt.isRight, receipt.toString)
         _ = assert(receipt.toOption.get.toLowerCase.contains("queued"), receipt.toString)
