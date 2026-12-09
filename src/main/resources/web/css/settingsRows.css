@@ -593,6 +593,94 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
 #settings-content .about-update-actions { padding-top: var(--ds-space-1); padding-bottom: var(--ds-space-3); }
 #settings-content #btn-do-update:disabled,
 #settings-content #btn-check-update:disabled { opacity: 0.45; cursor: not-allowed; }
+#settings-content .update-progress-panel {
+  margin: var(--ds-space-2) var(--set-row-pad-x);
+  padding: var(--ds-space-3);
+  border-radius: var(--ds-radius-button);
+  border: 1px solid var(--ds-border-hairline);
+  background: var(--ds-bg-card, var(--color-frame-bg));
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+#settings-content .update-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-1) var(--ds-space-2);
+  margin-bottom: var(--ds-space-2);
+  min-width: 0;
+}
+#settings-content .update-progress-title {
+  font-size: var(--ds-fs-body);
+  font-weight: 600;
+  color: var(--ds-text);
+}
+#settings-content .update-progress-panel.is-failed .update-progress-title { color: var(--status-err); }
+#settings-content .update-progress-panel.is-done .update-progress-title { color: var(--status-ok, var(--accent)); }
+#settings-content .update-progress-metrics {
+  font-size: var(--ds-fs-meta);
+  color: var(--ds-text-muted);
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+#settings-content .update-progress-bar {
+  height: 6px;
+  border-radius: var(--ds-radius-thin);
+  background: var(--glass-control-bg);
+  overflow: hidden;
+  margin-bottom: var(--ds-space-2);
+}
+#settings-content .update-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--ds-radius-thin);
+  transition: width 0.2s ease;
+}
+#settings-content .update-progress-fill.is-done { background: var(--status-ok, var(--accent)); }
+#settings-content .update-progress-fill.is-failed { background: var(--status-err); }
+#settings-content .update-step-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ds-space-1) var(--ds-space-2);
+}
+#settings-content .update-step-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  font-size: var(--ds-fs-meta);
+  color: var(--ds-text-muted);
+  min-width: 0;
+}
+#settings-content .update-step-item.is-active { color: var(--accent); font-weight: 600; }
+#settings-content .update-step-item.is-done { color: var(--status-ok, var(--ds-text)); }
+#settings-content .update-step-item.is-failed { color: var(--status-err); font-weight: 600; }
+#settings-content .update-step-mark { flex-shrink: 0; width: 14px; text-align: center; }
+#settings-content .update-step-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#settings-content .update-error-box {
+  margin-top: var(--ds-space-2);
+  padding: var(--ds-space-2);
+  border-radius: var(--ds-radius-button);
+  border: 1px solid var(--status-err);
+  background: var(--glass-control-bg);
+  font-size: var(--ds-fs-meta);
+  color: var(--ds-text);
+  overflow-wrap: anywhere;
+}
+#settings-content .update-error-head { color: var(--status-err); margin-bottom: var(--ds-space-1); }
+#settings-content .update-error-msg { color: var(--ds-text-muted); line-height: 1.45; }
+#settings-content .update-error-actions { margin-top: var(--ds-space-2); display: flex; justify-content: flex-end; }
+@media (max-width: 768px) {
+  body.mobile-layer #settings-content .update-progress-panel {
+    margin-left: var(--mpad-x);
+    margin-right: var(--mpad-x);
+  }
+  body.mobile-layer #settings-content .update-step-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 
 /* `#settings-content .neblink-account-actions`（账号修复操作安全区内缩）随账户卡
    整件退役（作者令 2026-11-18）——零发射点。 */

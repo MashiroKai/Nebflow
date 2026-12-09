@@ -1518,6 +1518,18 @@ export default {
   'settings.updating': '正在更新…',
   'settings.updateStarted': '更新已启动，正在重启…',
   'settings.updateFailed': '更新失败',
+  'settings.updateRetry': '重试更新',
+  'settings.updateFailedAt': '卡在步骤',
+  'settings.updateElapsed': '已耗时',
+  'settings.updateStep.checking': '检查版本',
+  'settings.updateStep.downloading': '下载更新包',
+  'settings.updateStep.verifying': '校验完整性',
+  'settings.updateStep.staging': '写入与切换',
+  'settings.updateStep.warmup_cds': '预热加速缓存',
+  'settings.updateStep.restarting': '重启服务',
+  'settings.updateStep.verifying_health': '健康回读',
+  'settings.updateStep.done': '更新完成',
+  'settings.updateStep.failed': '更新失败',
   // 更新检查/更新执行键组（settings.checkUpdate/checking/upToDate/updateAvailable/
   // updateNow/updating/updateLater/updateError + update.phase.*/update.versions/
   // update.impact/update.receipt.*/update.reason.*/update.source.*）已随 auth-trim 批

@@ -93,6 +93,16 @@ object RemoteUpdateAction:
 
   /** Run the install script. Returns Right(msg) on success, Left(error) on failure. */
   def runInstallScript(beta: Boolean): IO[Either[String, String]] =
+    runInstallScriptWithProgress(beta, _ => IO.unit)
+
+  /**
+   * Run the install script with structured streaming progress callbacks
+   * (`downloading` -> `verifying` -> `staging`).
+   */
+  def runInstallScriptWithProgress(
+    beta: Boolean,
+    onProgress: UpdateProgressDetail => IO[Unit]
+  ): IO[Either[String, String]] =
     if nebflow.core.InstallLayout.isMsiInstall then
       IO.pure(
         Left(
@@ -103,7 +113,7 @@ object RemoteUpdateAction:
       )
     else
       // M3 ③：manifest 时代先取件校验；校验不过 ⇒ 拒装（Aborted 相位，在役包不动）
-      verifiedStagedJar(beta).flatMap {
+      verifiedStagedJar(beta, onProgress).flatMap {
         case Left(verifyErr) =>
           IO.pure(
             Left(
@@ -112,9 +122,16 @@ object RemoteUpdateAction:
             )
           )
         case Right(staged) =>
-          runScript(beta, staged).guarantee(
-            staged.traverse_(s => IO.blocking(os.remove(s.path)).handleErrorWith(_ => IO.unit))
-          )
+          onProgress(
+            UpdateProgressDetail(
+              step = UpdateStep.Staging,
+              stepIndex = UpdateStep.Staging.defaultIndex,
+              detail = s"staging update package (channel=${if beta then "beta" else "stable"})"
+            )
+          ) *>
+            runScript(beta, staged).guarantee(
+              staged.traverse_(s => IO.blocking(os.remove(s.path)).handleErrorWith(_ => IO.unit))
+            )
       }
 
   /**
@@ -122,7 +139,10 @@ object RemoteUpdateAction:
    * 校验字段不齐 ⇒ `Right(None)` + WARN（发布侧 schema 违约的防御性降级，M1 校验器
    * 本应拦住）；校验失败 ⇒ `Left`（拒装）。
    */
-  private[nebflow] def verifiedStagedJar(beta: Boolean): IO[Either[String, Option[StagedJar]]] =
+  private[nebflow] def verifiedStagedJar(
+    beta: Boolean,
+    onProgress: UpdateProgressDetail => IO[Unit] = _ => IO.unit
+  ): IO[Either[String, Option[StagedJar]]] =
     VersionCheck.fetchManifest(beta).flatMap {
       case None => IO.pure(Right(None)) // txt 回落时代：无校验面，legacy 照旧
       case Some(m) =>
@@ -139,7 +159,7 @@ object RemoteUpdateAction:
           case _ =>
             (m.jarUrl, m.jarSha256, m.jarSizeBytes) match
               case (Some(url), Some(sha), Some(size)) =>
-                pullAndVerify(url, sha, size).map(_.map(Some(_)))
+                pullAndVerify(url, sha, size, onProgress).map(_.map(Some(_)))
               case _ =>
                 logger.warn(
                   s"[hotupdate] manifest ${m.version} reachable but artifacts.jar integrity fields " +
@@ -149,38 +169,122 @@ object RemoteUpdateAction:
         end match
     }
 
-  /** 拉 jar 到临时文件 + sizeBytes/sha256 逐项校验；任一不过 ⇒ Left（临时件即删）。 */
-  private def pullAndVerify(url: String, expectedSha: String, expectedSize: Long): IO[Either[String, StagedJar]] =
-    IO.blocking {
-      val target = os.temp(prefix = "stand-staged-jar-", suffix = ".jar")
-      try
-        val conn = HttpFaces.urlConnection(
-          HttpFaces.UrlConnRequest(java.net.URI.create(url).toURL, Some(5.seconds), Some(5.seconds))
-        )
-        val in = conn.getInputStream
-        try
-          java.nio.file.Files.copy(
-            in,
-            target.toNIO,
-            java.nio.file.StandardCopyOption.REPLACE_EXISTING
-          )
-        finally in.close()
-        val actualSize = os.size(target)
-        if actualSize != expectedSize then
-          os.remove(target)
-          Left(s"size mismatch for $url: got $actualSize bytes, manifest declares $expectedSize")
-        else
-          val actualSha = sha256Of(target)
-          if actualSha != expectedSha then
-            os.remove(target)
-            Left(s"sha256 mismatch for $url: got $actualSha, manifest declares $expectedSha")
-          else Right(StagedJar(target, actualSha, actualSize))
-      catch
-        case t: Throwable =>
-          try os.remove(target)
+  /** 拉 jar 到临时文件（流式读块实时计算字节/百分比/速率并节流上报）+ sizeBytes/sha256 逐项校验；任一不过 ⇒ Left（临时件即删）。 */
+  private def pullAndVerify(
+    url: String,
+    expectedSha: String,
+    expectedSize: Long,
+    onProgress: UpdateProgressDetail => IO[Unit]
+  ): IO[Either[String, StagedJar]] =
+    cats.effect.std.Dispatcher.sequential[IO].use { dispatcher =>
+      IO.blocking {
+        val target = os.temp(prefix = "stand-staged-jar-", suffix = ".jar")
+        val emit: UpdateProgressDetail => Unit = detail =>
+          try dispatcher.unsafeRunAndForget(onProgress(detail))
           catch case _: Throwable => ()
-          Left(s"artifact fetch failed for $url: ${Option(t.getMessage).getOrElse(t.toString)}")
-      end try
+        try
+          val conn = HttpFaces.urlConnection(
+            HttpFaces.UrlConnRequest(java.net.URI.create(url).toURL, Some(5.seconds), Some(5.seconds))
+          )
+          val headerLen = conn.getContentLengthLong
+          val totalBytes = if headerLen > 0 then headerLen else if expectedSize > 0 then expectedSize else -1L
+          val startNs = System.nanoTime()
+          var lastEmitNs = startNs
+          var lastPercent = -10.0
+          var downloaded = 0L
+
+          emit(
+            UpdateProgressDetail(
+              step = UpdateStep.Downloading,
+              stepIndex = UpdateStep.Downloading.defaultIndex,
+              downloadedBytes = Some(0L),
+              totalBytes = Option.when(totalBytes > 0)(totalBytes),
+              percent = Option.when(totalBytes > 0)(0.0),
+              speedBps = Some(0L),
+              detail = s"downloading artifact from $url"
+            )
+          )
+
+          val in = conn.getInputStream
+          val out = java.nio.file.Files.newOutputStream(target.toNIO)
+          try
+            val buf = new Array[Byte](64 * 1024)
+            var n = 0
+            while { n = in.read(buf); n != -1 } do
+              out.write(buf, 0, n)
+              downloaded += n
+              val nowNs = System.nanoTime()
+              val elapsedNs = math.max(1L, nowNs - startNs)
+              val speed = (downloaded.toDouble * 1_000_000_000.0 / elapsedNs.toDouble).toLong
+              val pctOpt =
+                if totalBytes > 0 then Some(math.min(100.0, (downloaded.toDouble * 100.0) / totalBytes.toDouble))
+                else None
+              val timeDue = (nowNs - lastEmitNs) >= 200_000_000L
+              val pctDue = pctOpt.exists(p => (p - lastPercent) >= 2.0)
+              if timeDue || pctDue then
+                lastEmitNs = nowNs
+                pctOpt.foreach(p => lastPercent = p)
+                val pctStr = pctOpt.map(p => f"$p%.1f%%").getOrElse(s"${downloaded / 1024} KB")
+                emit(
+                  UpdateProgressDetail(
+                    step = UpdateStep.Downloading,
+                    stepIndex = UpdateStep.Downloading.defaultIndex,
+                    downloadedBytes = Some(downloaded),
+                    totalBytes = Option.when(totalBytes > 0)(totalBytes),
+                    percent = pctOpt.map(p => math.round(p * 10.0) / 10.0),
+                    speedBps = Some(speed),
+                    detail = s"downloading artifact ($pctStr)"
+                  )
+                )
+          finally
+            try in.close()
+            catch case _: Throwable => ()
+            out.close()
+          end try
+
+          val finalElapsedNs = math.max(1L, System.nanoTime() - startNs)
+          val finalSpeed = (downloaded.toDouble * 1_000_000_000.0 / finalElapsedNs.toDouble).toLong
+          val finalTotal = if totalBytes > 0 then totalBytes else downloaded
+          emit(
+            UpdateProgressDetail(
+              step = UpdateStep.Downloading,
+              stepIndex = UpdateStep.Downloading.defaultIndex,
+              downloadedBytes = Some(downloaded),
+              totalBytes = Some(finalTotal),
+              percent = Some(100.0),
+              speedBps = Some(finalSpeed),
+              detail = "artifact downloaded (100.0%)"
+            )
+          )
+
+          emit(
+            UpdateProgressDetail(
+              step = UpdateStep.Verifying,
+              stepIndex = UpdateStep.Verifying.defaultIndex,
+              downloadedBytes = Some(downloaded),
+              totalBytes = Some(finalTotal),
+              percent = Some(100.0),
+              detail = "verifying artifact size and SHA-256"
+            )
+          )
+
+          val actualSize = os.size(target)
+          if actualSize != expectedSize then
+            os.remove(target)
+            Left(s"size mismatch for $url: got $actualSize bytes, manifest declares $expectedSize")
+          else
+            val actualSha = sha256Of(target)
+            if actualSha != expectedSha then
+              os.remove(target)
+              Left(s"sha256 mismatch for $url: got $actualSha, manifest declares $expectedSha")
+            else Right(StagedJar(target, actualSha, actualSize))
+        catch
+          case t: Throwable =>
+            try os.remove(target)
+            catch case _: Throwable => ()
+            Left(s"artifact fetch failed for $url: ${Option(t.getMessage).getOrElse(t.toString)}")
+        end try
+      }
     }
 
   /** 流式 sha256（64MB 级 jar 不进内存）。 */

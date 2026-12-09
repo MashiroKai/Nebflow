@@ -551,7 +551,10 @@ private[nebflow] object WsSystemHandlers:
     // 未走信封助手:此处产出 HCursor(失败回退 Json.Null.hcursor),非 Json 回退同形,保持原样(2026-09-24)
     val hc = parse(text).toOption.map(_.hcursor).getOrElse(io.circe.Json.Null.hcursor)
     val targetDevice = hc.downField("device").as[String].getOrElse("")
-    val beta = hc.downField("beta").as[Boolean].getOrElse(false)
+    val beta = hc.downField("channel").as[String].toOption.map(_.trim.toLowerCase) match
+      case Some("beta") => true
+      case Some("stable") => false
+      case _ => hc.downField("beta").as[Boolean].getOrElse(false)
     val clientRequestId = hc
       .downField("clientRequestId")
       .as[String]
@@ -673,7 +676,10 @@ private[nebflow] object WsSystemHandlers:
     import ctx.*
     val hc = parse(text).toOption.map(_.hcursor).getOrElse(io.circe.Json.Null.hcursor)
     val confirm = hc.downField("confirm").as[Boolean].getOrElse(false)
-    val beta = hc.downField("beta").as[Boolean].getOrElse(false)
+    val beta = hc.downField("channel").as[String].toOption.map(_.trim.toLowerCase) match
+      case Some("beta") => true
+      case Some("stable") => false
+      case _ => hc.downField("beta").as[Boolean].getOrElse(false)
     val source = hc.downField("source").as[String].toOption.filter(_.trim.nonEmpty).getOrElse("console")
     sharedResources.fleetUpdate match
       case None => wsSend(fleetFrame(false, "start", "error" -> "fleet update is not wired".asJson))

@@ -41,6 +41,9 @@ let cardOpen = false;
 let expanded = new Set();
 /** 正在等待 `fleetUpdateResult` 回执的动作（用于卡上的按钮禁用态）。 */
 let pendingAction = '';
+/** 目标更新通道（stable | beta）。 */
+let selectedChannel = 'stable';
+let channelInitialized = false;
 
 const CARD_ID = 'fleet-update-card';
 const OVERLAY_ID = 'fleet-update-overlay';
@@ -252,6 +255,10 @@ function renderCard() {
   const running = jobRunning();
   const stages = t('fleet.stages');
   const curVersion = fleetFrame && fleetFrame.currentVersion ? String(fleetFrame.currentVersion) : '';
+  if (!channelInitialized && curVersion) {
+    channelInitialized = true;
+    selectedChannel = curVersion.includes('-beta') ? 'beta' : 'stable';
+  }
   const localRun = runs.find((r) => r && r.isLocal === true);
   const localStage = localRun ? wireOf(localRun, 'stage', '') : '';
 
@@ -296,6 +303,10 @@ function renderCard() {
     <div class="fleet-head">
       <button class="fleet-close ui-close-btn nf-glass" type="button" data-fleet-close="1" title="${escapeHtml(t('fleet.close'))}" aria-label="${escapeHtml(t('fleet.close'))}">${nfIconHtml('delete', 12)}</button>
       <span class="fleet-title">${escapeHtml(t('fleet.title'))}</span>
+      <select id="fleet-channel-select" class="fleet-btn" aria-label="${escapeHtml(t('settings.updateChannel'))}" ${running ? 'disabled' : ''}>
+        <option value="stable"${selectedChannel === 'stable' ? ' selected' : ''}>${escapeHtml(t('neblink.stable'))}</option>
+        <option value="beta"${selectedChannel === 'beta' ? ' selected' : ''}>${escapeHtml(t('neblink.beta'))}</option>
+      </select>
     </div>
     <div class="fleet-body">
       <div class="fleet-sub">${escapeHtml(t('fleet.subtitle', {
@@ -368,7 +379,13 @@ function authHeaders() {
 export function startFleetUpdate(source) {
   pendingAction = 'start';
   renderCard();
-  sendWs({ type: 'fleetUpdateStart', confirm: true, source: source || 'console' });
+  sendWs({
+    type: 'fleetUpdateStart',
+    confirm: true,
+    channel: selectedChannel,
+    beta: selectedChannel === 'beta',
+    source: source || 'console',
+  });
 }
 
 function cancelFleetUpdate() {
@@ -441,6 +458,12 @@ export function initFleetUpdate() {
   });
 
   // 卡内交互（文档级委托：重渲染不叠监听）。
+  document.addEventListener('change', (e) => {
+    const sel = e.target instanceof HTMLSelectElement ? e.target : null;
+    if (sel && sel.id === 'fleet-channel-select') {
+      selectedChannel = sel.value === 'beta' ? 'beta' : 'stable';
+    }
+  });
   document.addEventListener('click', (e) => {
     const target = e.target instanceof Element ? e.target : null;
     if (!target) return;

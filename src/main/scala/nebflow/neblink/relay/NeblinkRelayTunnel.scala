@@ -1241,7 +1241,11 @@ final class NeblinkRelayTunnel(
             )
           neblinkService.handleDataMessage(payload).as(("notified", ""))
         case "RemoteUpdate" =>
-          val beta = params("beta").flatMap(_.asBoolean).getOrElse(false)
+          val channelParam = params("channel").flatMap(_.asString).map(_.trim.toLowerCase)
+          val beta = channelParam match
+            case Some("beta") => true
+            case Some("stable") => false
+            case _ => params("beta").flatMap(_.asBoolean).getOrElse(false)
           val confirmed = params("confirm").flatMap(_.asBoolean).getOrElse(true)
           val idemKey = params("idempotencyKey")
             .flatMap(_.asString)
@@ -1880,10 +1884,23 @@ object NeblinkRelayTunnel:
       "detail" -> hc.downField("detail").as[Json].getOrElse(Json.Null),
       "source" -> hc.downField("source").as[Json].getOrElse(Json.Null),
       "channel" -> hc.downField("channel").as[Json].getOrElse(Json.Null),
+      "beta" -> hc.downField("beta").as[Json].getOrElse(Json.Null),
       "idempotencyKey" -> hc.downField("idempotencyKey").as[Json].getOrElse(Json.Null),
       "currentVersion" -> hc.downField("currentVersion").as[Json].getOrElse(Json.Null),
       "latestVersion" -> hc.downField("latestVersion").as[Json].getOrElse(Json.Null),
-      "progress" -> hc.downField("progress").as[Json].getOrElse(Json.Null)
+      "progress" -> hc.downField("progress").as[Json].getOrElse(Json.Null),
+      "step" -> hc.downField("step").as[Json].getOrElse(Json.Null),
+      "stepIndex" -> hc.downField("stepIndex").as[Json].getOrElse(Json.Null),
+      "totalSteps" -> hc.downField("totalSteps").as[Json].getOrElse(Json.Null),
+      "downloadedBytes" -> hc.downField("downloadedBytes").as[Json].getOrElse(Json.Null),
+      "totalBytes" -> hc.downField("totalBytes").as[Json].getOrElse(Json.Null),
+      "percent" -> hc.downField("percent").as[Json].getOrElse(Json.Null),
+      "speedBps" -> hc.downField("speedBps").as[Json].getOrElse(Json.Null),
+      "startedAt" -> hc.downField("startedAt").as[Json].getOrElse(Json.Null),
+      "stepStartedAt" -> hc.downField("stepStartedAt").as[Json].getOrElse(Json.Null),
+      "elapsedMs" -> hc.downField("elapsedMs").as[Json].getOrElse(Json.Null),
+      "failedStep" -> hc.downField("failedStep").as[Json].getOrElse(Json.Null),
+      "error" -> hc.downField("error").as[Json].getOrElse(Json.Null)
     )
 
   /**

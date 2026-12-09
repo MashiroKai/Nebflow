@@ -55,7 +55,7 @@ class UpdateOrchestrator(
    * `nebflow.hotupdate.installCommand` 注入时，以该**良性命令**替换真实安装脚本
    * （验证用注入面，既有 `HotRestart.Timing.fromSystemProps` 同款口径；生产未设 ⇒ 真实脚本）。
    */
-  install: UpdateChannel => IO[Either[String, String]] = UpdateOrchestrator.defaultInstall,
+  install: UpdateChannel => IO[Either[String, String]] = UpdateOrchestrator.defaultInstallFn,
   /** 幂等键保留窗口（本批冻结值 300s，契约对齐点 ④）——见 [[UpdateDefaults]]。 */
   idempotencyWindowMs: Long = UpdateDefaults.idempotencyKeyWindowMs,
   /**
@@ -80,8 +80,13 @@ class UpdateOrchestrator(
   private val activeRef: Ref[IO, Option[ActiveUpdate]] =
     Ref.unsafe[IO, Option[ActiveUpdate]](None)
 
+  private val latestFrameRef = new AtomicReference[Option[Json]](None)
+
   /** 现读编排器状态（读面，非端点）：None = 空闲。 */
   def status: IO[Option[ActiveUpdate]] = activeRef.get
+
+  /** 现读最近一帧完整进度快照（供状态查询 / 断线重连使用）。 */
+  def latestProgressFrame: IO[Option[Json]] = IO(latestFrameRef.get())
 
   /**
    * 受理更新请求。判据顺序（与既有重启命令同构）：
@@ -205,14 +210,21 @@ class UpdateOrchestrator(
     onInstallOutcome: Either[String, String] => IO[Unit],
     onProgress: Json => IO[Unit]
   ): IO[Unit] =
+    val emitSub: UpdateProgressDetail => IO[Unit] = detail =>
+      emitDetailFrame(run, UpdatePhase.Updating, latest, detail, onProgress)
+    val execInstall =
+      if install eq UpdateOrchestrator.defaultInstallFn then
+        RemoteUpdateAction.runInstallScriptWithProgress(req.channel == UpdateChannel.Beta, emitSub)
+      else install(req.channel)
     step(
       run,
       UpdatePhase.Updating,
       s"running the install action (channel=${req.channel.wire})",
       latest,
+      stepOverride = Some(UpdateStep.Downloading),
       onProgress = onProgress
     ) *>
-      install(req.channel).attempt
+      execInstall.attempt
         .map {
           case Right(result) => result
           case Left(e) => Left(s"install action raised: ${msg(e)}")
@@ -292,15 +304,52 @@ class UpdateOrchestrator(
     latest: Option[String],
     progress: Option[Double] = None,
     reason: Option[UpdateReason] = None,
+    stepOverride: Option[UpdateStep] = None,
+    failedStep: Option[UpdateStep] = None,
+    error: Option[String] = None,
     onProgress: Json => IO[Unit] = _ => IO.unit
   ): IO[Unit] =
-    val frame = progressFrame(run, phase, detail, latest, progress, reason)
-    IO(run.moveTo(phase)) *>
-      (if phase == UpdatePhase.Completed then run.markFinished(System.currentTimeMillis())
+    val mappedStep = stepOverride.getOrElse(defaultStepFor(phase))
+    val nowMs = System.currentTimeMillis()
+    val stepStart = run.moveToStep(mappedStep, nowMs)
+    val subDetail = UpdateProgressDetail(
+      step = mappedStep,
+      stepIndex = mappedStep.defaultIndex,
+      totalSteps = 6,
+      percent = progress.map(p => math.round(p * 1000.0) / 10.0),
+      detail = detail,
+      failedStep = failedStep,
+      error = error
+    )
+    val frame = progressFrame(run, phase, detail, latest, progress, reason, subDetail, stepStart, nowMs)
+    IO {
+      run.moveTo(phase)
+      latestFrameRef.set(Some(frame))
+    } *>
+      (if phase == UpdatePhase.Completed then run.markFinished(nowMs)
        else IO.unit) *>
-      logger.info(s"[hotupdate] phase=${phase.wire} key=${run.key} source=${run.source.wire}: $detail") *>
+      logger.info(s"[hotupdate] phase=${phase.wire} step=${mappedStep.wire} key=${run.key} source=${run.source.wire}: $detail") *>
       // 旁路观察（fleet 批）：**只读**——失败只记日志，绝不改变相位推进结果。
       onPhase(phase, progress, detail)
+        .handleErrorWith(e => logger.warn(s"[hotupdate] phase observer failed (ignored): ${msg(e)}")) *>
+      onProgress(frame)
+        .handleErrorWith(e => logger.warn(s"[hotupdate] request progress observer failed (ignored): ${msg(e)}")) *>
+      broadcast(frame)
+
+  /** 细粒度子步骤（如 downloading 字节流）进度发射：保持既有 phase 不变，刷新 step/percent/bytes/speed。 */
+  private def emitDetailFrame(
+    run: ActiveUpdate,
+    phase: UpdatePhase,
+    latest: Option[String],
+    subDetail: UpdateProgressDetail,
+    onProgress: Json => IO[Unit]
+  ): IO[Unit] =
+    val nowMs = System.currentTimeMillis()
+    val stepStart = run.moveToStep(subDetail.step, nowMs)
+    val progressRatio = subDetail.percent.map(p => math.max(0.0, math.min(1.0, p / 100.0)))
+    val frame = progressFrame(run, phase, subDetail.detail, latest, progressRatio, None, subDetail, stepStart, nowMs)
+    IO(latestFrameRef.set(Some(frame))) *>
+      onPhase(phase, progressRatio, subDetail.detail)
         .handleErrorWith(e => logger.warn(s"[hotupdate] phase observer failed (ignored): ${msg(e)}")) *>
       onProgress(frame)
         .handleErrorWith(e => logger.warn(s"[hotupdate] request progress observer failed (ignored): ${msg(e)}")) *>
@@ -318,10 +367,13 @@ class UpdateOrchestrator(
     latest: Option[String],
     onProgress: Json => IO[Unit] = _ => IO.unit
   ): IO[Unit] =
+    val lastActive = run.currentStep match
+      case UpdateStep.Failed | UpdateStep.Done => UpdateStep.Staging
+      case other => other
     hotRestart.traverse_(_.releaseDrain()) *>
       releasePlaceholder(run) *>
       logger.error(
-        s"[hotupdate] UPDATE ABORTED [${reason.wire}]: $detail — old instance keeps serving (admission reopened, zero downtime)"
+        s"[hotupdate] UPDATE ABORTED [${reason.wire}] at step=${lastActive.wire}: $detail — old instance keeps serving (admission reopened, zero downtime)"
       ) *>
       step(
         run,
@@ -329,6 +381,9 @@ class UpdateOrchestrator(
         s"update aborted: $detail — this instance keeps serving",
         latest,
         reason = Some(reason),
+        stepOverride = Some(UpdateStep.Failed),
+        failedStep = Some(lastActive),
+        error = Some(detail),
         onProgress = onProgress
       )
 
@@ -338,11 +393,18 @@ class UpdateOrchestrator(
       case other => other
     }
 
+  private def defaultStepFor(phase: UpdatePhase): UpdateStep = phase match
+    case UpdatePhase.Idle | UpdatePhase.Checking | UpdatePhase.Preparing | UpdatePhase.Freezing => UpdateStep.Checking
+    case UpdatePhase.Updating => UpdateStep.Downloading
+    case UpdatePhase.Restarting => UpdateStep.Restarting
+    case UpdatePhase.Recovering => UpdateStep.VerifyingHealth
+    case UpdatePhase.Completed => UpdateStep.Done
+    case UpdatePhase.Aborted | UpdatePhase.RolledBack => UpdateStep.Failed
+
   /**
    * 统一进度帧（设计 §4）：相位 / 详情 / 来源 / 幂等键 / 当前版本 / 最新版本 / 可选进度
-   * + `messageKey`（裁定 10 / D6：展示文案一律走文案键，帧内不携带展示文案）。
-   * `detail` 是**诊断明细**（复用既有件产生的事实描述，既有 `restartStatus.detail` 同款），
-   * 不是展示文案。
+   * + `messageKey`（裁定 10 / D6：展示文案一律走文案键，帧内不携带展示文案）
+   * + 全链路可视反馈增量字段（step/stepIndex/totalSteps/downloadedBytes/totalBytes/percent/speedBps/elapsedMs/failedStep/error）。
    */
   private def progressFrame(
     run: ActiveUpdate,
@@ -350,7 +412,10 @@ class UpdateOrchestrator(
     detail: String,
     latest: Option[String],
     progress: Option[Double],
-    reason: Option[UpdateReason]
+    reason: Option[UpdateReason],
+    sub: UpdateProgressDetail,
+    stepStartMs: Long,
+    nowMs: Long
   ): Json =
     Json.obj(
       "type" -> "updateProgress".asJson,
@@ -363,10 +428,23 @@ class UpdateOrchestrator(
       "detail" -> detail.asJson,
       "source" -> run.source.wire.asJson,
       "channel" -> run.channel.wire.asJson,
+      "beta" -> (run.channel == UpdateChannel.Beta).asJson,
       "idempotencyKey" -> run.key.asJson,
       "currentVersion" -> currentVersion().asJson,
       "latestVersion" -> latest.asJson,
-      "progress" -> progress.asJson
+      "progress" -> progress.asJson,
+      "step" -> sub.step.wire.asJson,
+      "stepIndex" -> sub.stepIndex.asJson,
+      "totalSteps" -> sub.totalSteps.asJson,
+      "downloadedBytes" -> sub.downloadedBytes.asJson,
+      "totalBytes" -> sub.totalBytes.asJson,
+      "percent" -> sub.percent.asJson,
+      "speedBps" -> sub.speedBps.asJson,
+      "startedAt" -> run.startedAt.asJson,
+      "stepStartedAt" -> stepStartMs.asJson,
+      "elapsedMs" -> math.max(0L, nowMs - run.startedAt).asJson,
+      "failedStep" -> sub.failedStep.map(_.wire).asJson,
+      "error" -> sub.error.asJson
     )
 
   /** 冻结原因映射（本件内单点）：既有编排器的排空失败类别 → 编排层原因字面。 */
@@ -394,14 +472,26 @@ final class ActiveUpdate private[hotupdate] (
   val source: UpdateSource,
   val channel: UpdateChannel
 ):
+  val startedAt: Long = System.currentTimeMillis()
   private val phaseRef = new AtomicReference[UpdatePhase](UpdatePhase.Idle)
+  private val stepRef = new AtomicReference[UpdateStep](UpdateStep.Checking)
+  private val stepStartedAtRef = new AtomicReference[Long](startedAt)
 
   /** 成功终态时刻（0 = 未终态）——幂等键保留窗口的起算点（契约对齐点 ④）。 */
   private val finishedAtRef = new AtomicReference[Long](0L)
 
   def phase: UpdatePhase = phaseRef.get()
+  def currentStep: UpdateStep = stepRef.get()
+  def stepStartedAt: Long = stepStartedAtRef.get()
 
   private[hotupdate] def moveTo(p: UpdatePhase): Unit = phaseRef.set(p)
+
+  private[hotupdate] def moveToStep(s: UpdateStep, nowMs: Long): Long =
+    val prev = stepRef.getAndSet(s)
+    if prev != s then
+      stepStartedAtRef.set(nowMs)
+      nowMs
+    else stepStartedAtRef.get()
 
   private[hotupdate] def markFinished(nowMs: Long): IO[Unit] =
     IO(finishedAtRef.set(nowMs)).void
@@ -431,8 +521,11 @@ object UpdateOrchestrator:
    * **收在 RemoteUpdateAction 单一处**（本伴生对象不再复读同一属性——禁双实现）；
    * 换的是**命令文本**，不是安装动作本体的第二实现。
    */
+  val defaultInstallFn: UpdateChannel => IO[Either[String, String]] =
+    channel => RemoteUpdateAction.runInstallScript(channel == UpdateChannel.Beta)
+
   def defaultInstall(channel: UpdateChannel): IO[Either[String, String]] =
-    RemoteUpdateAction.runInstallScript(channel == UpdateChannel.Beta)
+    defaultInstallFn(channel)
 
   end defaultInstall
 

@@ -158,6 +158,38 @@ enum UpdatePhase(val wire: String):
 end UpdatePhase
 
 /**
+ * 统一更新步骤（全链路可视反馈协议：`checking` → `downloading` → `verifying` →
+ * `staging` → `warmup_cds` → `restarting` → `verifying_health` → `done` / `failed`）。
+ */
+enum UpdateStep(val wire: String, val defaultIndex: Int):
+  case Checking extends UpdateStep("checking", 1)
+  case Downloading extends UpdateStep("downloading", 2)
+  case Verifying extends UpdateStep("verifying", 3)
+  case Staging extends UpdateStep("staging", 4)
+  case WarmupCds extends UpdateStep("warmup_cds", 5)
+  case Restarting extends UpdateStep("restarting", 5)
+  case VerifyingHealth extends UpdateStep("verifying_health", 6)
+  case Done extends UpdateStep("done", 6)
+  case Failed extends UpdateStep("failed", 0)
+end UpdateStep
+
+/**
+ * 细粒度更新进度明细（字节/百分比/速率/卡点步骤），作为 additive 字段并入 `updateProgress` 帧。
+ */
+final case class UpdateProgressDetail(
+  step: UpdateStep,
+  stepIndex: Int,
+  totalSteps: Int = 6,
+  downloadedBytes: Option[Long] = None,
+  totalBytes: Option[Long] = None,
+  percent: Option[Double] = None,
+  speedBps: Option[Long] = None,
+  detail: String = "",
+  failedStep: Option[UpdateStep] = None,
+  error: Option[String] = None
+)
+
+/**
  * 统一更新请求（设计 §4 请求契约）：来源 / 目标设备 / 通道 / 模式 / 等待上限 /
  * 幂等键 / **必带确认位**。
  *

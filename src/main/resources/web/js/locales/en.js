@@ -1565,6 +1565,18 @@ export default {
   'settings.updating': 'Updating…',
   'settings.updateStarted': 'Update started, restarting…',
   'settings.updateFailed': 'Update failed',
+  'settings.updateRetry': 'Retry Update',
+  'settings.updateFailedAt': 'Failed at step',
+  'settings.updateElapsed': 'Elapsed',
+  'settings.updateStep.checking': 'Checking version',
+  'settings.updateStep.downloading': 'Downloading package',
+  'settings.updateStep.verifying': 'Verifying integrity',
+  'settings.updateStep.staging': 'Staging & swapping',
+  'settings.updateStep.warmup_cds': 'Warming up cache',
+  'settings.updateStep.restarting': 'Restarting service',
+  'settings.updateStep.verifying_health': 'Verifying health',
+  'settings.updateStep.done': 'Update complete',
+  'settings.updateStep.failed': 'Update failed',
   // Update-check / update-run key groups (settings.checkUpdate/checking/upToDate/
   // updateAvailable/updateNow/updating/updateLater/updateError + update.phase.*/
   // update.versions/update.impact/update.receipt.*/update.reason.*/update.source.*)

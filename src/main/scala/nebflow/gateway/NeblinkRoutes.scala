@@ -1268,7 +1268,11 @@ private[gateway] object NeblinkRoutes:
           case Right((_, req)) =>
             req.as[Json].flatMap { body =>
               val hc = body.hcursor
-              val beta = hc.downField("beta").as[Boolean].getOrElse(false)
+              val channelParam = hc.downField("channel").as[String].toOption.map(_.trim.toLowerCase)
+              val beta = channelParam match
+                case Some("beta") => true
+                case Some("stable") => false
+                case _ => hc.downField("beta").as[Boolean].getOrElse(false)
               val confirmed = hc.downField("confirm").as[Boolean].getOrElse(true)
               val idemKey = hc
                 .downField("idempotencyKey")

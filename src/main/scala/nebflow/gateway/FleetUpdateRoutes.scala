@@ -35,6 +35,25 @@ private[gateway] object FleetUpdateRoutes:
     import ctx.*
     HttpRoutes.of[IO] {
 
+      // 单机本地更新实时进度查询（供断线重连 / CLI / 控制台轮询回读）。
+      case req @ GET -> Root / "update" / "status" =>
+        withAuth(req) {
+          sharedResources.updateOrchestrator.flatTraverse(_.latestProgressFrame).flatMap {
+            case Some(frame) => Ok(frame)
+            case None =>
+              Ok(
+                Json.obj(
+                  "type" -> "updateProgress".asJson,
+                  "phase" -> "idle".asJson,
+                  "step" -> "idle".asJson,
+                  "state" -> "pending".asJson,
+                  "channel" -> nebflow.Version.channel.asJson,
+                  "currentVersion" -> nebflow.Version.string.asJson
+                )
+              )
+          }
+        }
+
       // 计划相（版本核对 + 能力门槛 + 分发分支 + 收口状态）：只读，零动作。
       case req @ GET -> Root / "update" / "fleet" =>
         withAuth(req) {
@@ -67,7 +86,10 @@ private[gateway] object FleetUpdateRoutes:
               req.as[Json].attempt.flatMap { body =>
                 val hc = body.toOption.getOrElse(Json.Null).hcursor
                 val confirm = hc.downField("confirm").as[Boolean].getOrElse(false)
-                val beta = hc.downField("beta").as[Boolean].getOrElse(false)
+                val beta = hc.downField("channel").as[String].toOption.map(_.trim.toLowerCase) match
+                  case Some("beta") => true
+                  case Some("stable") => false
+                  case _ => hc.downField("beta").as[Boolean].getOrElse(false)
                 val source = hc.downField("source").as[String].toOption.filter(_.trim.nonEmpty).getOrElse("api")
                 fleet.start(confirm, source, beta).flatMap {
                   case Left(err) =>
