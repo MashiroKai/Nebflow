@@ -493,13 +493,30 @@ export function parseIncomingHandoffText(raw, source = '') {
   return { sourceSessionId, taskTitle, taskDetail, contextRefsText };
 }
 
+function findSessionById(sid) {
+  if (!sid) return null;
+  if (Array.isArray(state.sessions)) {
+    return state.sessions.find((s) => s && s.id === sid) || null;
+  }
+  return state.sessions?.[sid] || null;
+}
+
 function resolveIncomingSourceMeta(sourceSessionId) {
   const sid = String(sourceSessionId || '').trim();
   if (!sid || sid === 'root' || sid === 'main') {
-    return { label: '来自主会话', badge: '主', navigable: true, targetId: 'main', kind: 'main' };
+    const defaultBot = Array.isArray(state.bots)
+      ? state.bots.find((b) => b && (b.isDefault || b.sessionId === 'main' || b.id === 'main'))
+      : null;
+    const mainSess = findSessionById('main');
+    const rawName = (defaultBot && typeof defaultBot.name === 'string' && defaultBot.name.trim())
+      || (mainSess && typeof mainSess.name === 'string' && mainSess.name.trim())
+      || '';
+    const botName = rawName || '默认 Bot';
+    const badge = botName === '默认 Bot' ? 'B' : (botName.charAt(0).toUpperCase() || 'B');
+    return { label: `来自 ${botName}`, badge, navigable: true, targetId: 'main', kind: 'bot' };
   }
   if (sid.startsWith('temp-')) {
-    const known = state.sessions?.[sid];
+    const known = findSessionById(sid);
     return {
       label: known?.name ? `来自 ${known.name}` : '来自临时会话',
       badge: '临',
@@ -512,7 +529,7 @@ function resolveIncomingSourceMeta(sourceSessionId) {
     return { label: '来自文件问答', badge: '问', navigable: false, targetId: '', kind: 'ask' };
   }
   if (sid.startsWith('bot-sess-') || sid.startsWith('bot-')) {
-    const known = state.sessions?.[sid];
+    const known = findSessionById(sid);
     return {
       label: known?.name ? `来自 ${known.name}` : '来自 Bot',
       badge: 'B',

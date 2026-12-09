@@ -379,7 +379,8 @@ test('History replay renders receiver mini-card & unified receipt card, and dark
 
   const miniCard = page.locator('.nf-handoff-mini-card');
   await expect(miniCard).toBeVisible();
-  await expect(miniCard).toContainText('来自主会话');
+  await expect(miniCard).toContainText('来自 Spider');
+  await expect(miniCard).not.toContainText('主会话');
   await expect(miniCard).toContainText('历史回放验证');
 
   const receiptCard = page.locator('.nf-handoff-receipt-card[data-target-kind="friend"]');

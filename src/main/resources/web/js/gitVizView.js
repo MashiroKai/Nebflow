@@ -5,7 +5,7 @@
 // design__20261119_123007.md` §七「项目面板次级面板（git 树 + 多选转发）」+ §八「复用什么、
 // 新造什么」。作者 2026-11-19 18:41 逐字（第二轮）：「手机端操作逻辑可以像 canvas 一样
 // 控件放四角，然后也有 canvas ask 那样的对话框，这个是专门设计的分支管理问答 agent，
-// 它也是像 canvas ask 一样只问答，做事就转发给主会话 …… 手机端也要能看到泳道，然后就是
+// 它也是像 canvas ask 一样只问答，做事就转发给默认 Bot …… 手机端也要能看到泳道，然后就是
 // ui 风格，要好好根据 stand 的风格优化一下。」
 //
 // 复用（不新造第二套）：
@@ -23,8 +23,8 @@
 //
 // 硬约束（只读口径，两轮不变）：本面板**没有 git 写能力** —— 数据面只有只读端点
 // `GET /projects/<p>/git-graph`（后端子命令白名单 log/for-each-ref/rev-list/merge-base/
-// rev-parse）；本文件的对外动作只有「向主会话交办」一种，且它只是**请求文本**，真正的
-// 合并/建支/push 一律由主会话（Nebula）按落支规则派发执行。
+// rev-parse）；本文件的对外动作只有「向默认 Bot交办」一种，且它只是**请求文本**，真正的
+// 合并/建支/push 一律由默认 Bot（Nebula）按落支规则派发执行。
 
 import { fetchGitGraph } from './nodeData.js';
 import { prefersReducedMotion } from './listFlip.js';
@@ -648,12 +648,12 @@ function toggleSelect(state, item) {
  * 结构化交办请求的形状（**唯一构造点**）。
  *
  * 作者口径（2026-11-19 18:41 + 设计稿 §七「权限口径」）：面板与问答 agent 都**没有
- * git 写能力**；「把 A、B 合进 feat/base」这类请求一律表达为**请求文本**交给主会话，
- * 由主会话按落支规则派发执行。四件 = 分支清单 · 目标线 · 意图 · 理由（+ 逐项备注）。
+ * git 写能力**；「把 A、B 合进 feat/base」这类请求一律表达为**请求文本**交给默认 Bot，
+ * 由默认 Bot按落支规则派发执行。四件 = 分支清单 · 目标线 · 意图 · 理由（+ 逐项备注）。
  *
  * 通道 = 既有 `askHandoff` WS 帧（canvas ask §7 转交的同一条腿，见
  * src/main/scala/nebflow/gateway/WsAskHandlers.scala:241 handleAskHandoff）：
- * 它已经是「结构化四件 + 投进主会话 + askHandoffAck 回执」的现成通路，
+ * 它已经是「结构化四件 + 投进默认 Bot + askHandoffAck 回执」的现成通路，
  * 本轮只加一个 `git` 子对象承载 gitviz 特有字段（分支清单/目标线），不新造第二条。
  */
 export function buildGitHandoff(gvState, input = {}) {
@@ -666,7 +666,7 @@ export function buildGitHandoff(gvState, input = {}) {
     branches,
     target,
     intent: String(input.intent || 'merge').trim(),
-    reason: String(input.reason || '面板/问答 agent 只读，写操作唯一执行者 = 主会话').trim(),
+    reason: String(input.reason || '面板/问答 agent 只读，写操作唯一执行者 = 默认 Bot').trim(),
     notes,
     source: input.source === 'ask' ? 'ask' : 'panel',
     project: gvState.project,
@@ -784,7 +784,7 @@ export function onGitVizAskFrame(msg) {
       gv.ask.msgs.push({
         role: 'sys',
         text: msg.ok
-          ? `已转交主会话：${msg.summary || msg.question || ''}`
+          ? `已转交默认 Bot：${msg.summary || msg.question || ''}`
           : `转交失败：${msg.error || '未知原因'}`,
       });
       gv.ask.paint();
@@ -811,7 +811,7 @@ function buildAskDock(gvState, root) {
   head.appendChild(closeBtn);
   head.append(el('b', null, '分支管理问答'));
   const ro = el('span', 'gitviz-ask-ro', '只问答');
-  ro.title = '本 agent 没有任何 git 写能力：数据面只有只读子命令，合并/建支/push 一律交办主会话';
+  ro.title = '本 agent 没有任何 git 写能力：数据面只有只读子命令，合并/建支/push 一律交办默认 Bot';
   head.appendChild(ro);
 
   const col = el('div', 'gitviz-ask-col');
@@ -823,7 +823,7 @@ function buildAskDock(gvState, root) {
   const form = el('div', 'gitviz-ask-input');
   const ta = /** @type {HTMLTextAreaElement} */ (document.createElement('textarea'));
   ta.rows = 1;
-  ta.placeholder = '问分支状态，或说「把 A、B 合进 feat/base」——后者转交主会话';
+  ta.placeholder = '问分支状态，或说「把 A、B 合进 feat/base」——后者转交默认 Bot';
   ta.setAttribute('aria-label', '问答输入');
   const sendBtn = el('button', 'gitviz-btn gitviz-ask-send');
   sendBtn.type = 'button';
@@ -838,7 +838,7 @@ function buildAskDock(gvState, root) {
     col.textContent = '';
     if (!gvState.ask.msgs.length) {
       col.appendChild(el('div', 'gitviz-ask-bub is-sys',
-        '我是分支管理问答分身：能回答分支/提交/合并基数的问题。要动手（合并、建支、push）请直接说——我产出结构化交办请求转给主会话，我自己没有任何 git 写能力。'));
+        '我是分支管理问答分身：能回答分支/提交/合并基数的问题。要动手（合并、建支、push）请直接说——我产出结构化交办请求转给默认 Bot，我自己没有任何 git 写能力。'));
     }
     for (const m of gvState.ask.msgs) col.appendChild(el('div', `gitviz-ask-bub is-${m.role}`, m.text));
     col.scrollTop = col.scrollHeight;
@@ -1067,7 +1067,7 @@ function paint(pane, g, opts = {}) {
   targetRow.appendChild(targetSel);
 
   const footer = el('div', 'gitviz-forward');
-  const btn = el('button', 'gitviz-btn', '多选合并 → 交办主会话');
+  const btn = el('button', 'gitviz-btn', '多选合并 → 交办默认 Bot');
   btn.type = 'button';
   btn.disabled = true;
   const hint = el('span', 'gitviz-forward-hint', '只收集与展示，不写仓库');

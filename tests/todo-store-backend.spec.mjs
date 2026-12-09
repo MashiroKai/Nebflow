@@ -197,7 +197,7 @@ async function bootApp(page) {
           const row = findRow(m.id);
           if (!row) { errFrame('forwardTodoToSpider', `Todo ${m.id} not found`); break; }
           row.forwardedToSessionId = String(m.targetSessionId || SID);
-          row.forwardedToLabel = 'Spider · 主会话';
+          row.forwardedToLabel = 'Spider · 默认 Bot';
           row.forwardedAt = Date.now();
           send({ type: 'humanTodoUpdated', item: row });
           break;

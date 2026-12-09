@@ -326,7 +326,7 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
             : (Number.isFinite(it.due) ? formatTimeShort(it.due) : '无截止时间');
           const tg = listTarget.mode !== 'tag' ? todoStore.tagById(it.tagId) : null;
           const fwdPill = it.forwardedToSessionId
-            ? `<span class="v2-pill v2-pill-forwarded">已转发 → ${esc(it.forwardedToLabel || 'Spider · 主会话')}</span>`
+            ? `<span class="v2-pill v2-pill-forwarded">已转发 → ${esc(it.forwardedToLabel || 'Spider · 默认 Bot')}</span>`
             : '';
           const fwdCls = it.forwardedToSessionId ? 'is-primary' : '';
           return `
@@ -383,7 +383,7 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
       `).join('');
 
       const fwdPill = item.forwardedToSessionId
-        ? `<span class="v2-pill v2-pill-forwarded">已转发 → ${esc(item.forwardedToLabel || 'Spider · 主会话')}</span>`
+        ? `<span class="v2-pill v2-pill-forwarded">已转发 → ${esc(item.forwardedToLabel || 'Spider · 默认 Bot')}</span>`
         : '';
 
       bodyHtml = `

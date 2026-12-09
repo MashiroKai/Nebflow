@@ -486,7 +486,7 @@ const fwdCheck = await page.evaluate(() => ({
   pillText: document.querySelector('.mobile-page[data-page="todo-apple-list"] .ta-fwd-pill')?.textContent?.trim() || '',
   hasPrimaryBtn: !!document.querySelector('.mobile-page[data-page="todo-apple-list"] .ta-fwd-btn.is-primary'),
 }));
-ok('TS-2 手机列表行点转发钮渲染「已转发 → Spider · 主会话」',
+ok('TS-2 手机列表行点转发钮渲染「已转发 → Spider · 默认 Bot」',
   fwdCheck.hasPill && fwdCheck.pillText.includes('已转发') && fwdCheck.hasPrimaryBtn,
   JSON.stringify(fwdCheck));
 await page.screenshot({ path: join(SHOTS, '02-mobile-list-inline-add.png') });
