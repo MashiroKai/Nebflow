@@ -42,7 +42,7 @@ class AgentPanelConvergenceSpec extends CatsEffectSuite:
 
   private val TestToken = "panel-convergence-token"
 
-  private val Keepers = Set("Nebula", "nebflow", "subagent")
+  private val Keepers = Set("Nebula", "nebflow", "subagent", "subagent-worker")
 
   private def writeAgentJson(dir: os.Path, name: String): Unit =
     os.makeDir.all(dir)
@@ -142,7 +142,7 @@ class AgentPanelConvergenceSpec extends CatsEffectSuite:
       getAgents.flatMap { resp =>
         resp.as[io.circe.Json].map { json =>
           val agents = json.hcursor.downField("agents").as[List[io.circe.Json]].getOrElse(Nil)
-          assertEquals(agents.size, 3, "恰三 keeper")
+          assertEquals(agents.size, 4, "恰四 keeper")
           agents.foreach { a =>
             assertEquals(a.hcursor.downField("layer").as[String].toOption, Some("global"), "layer 恒 global")
             assert(!a.hcursor.downField("scope").succeeded, "scope 字段随 team/flow 层删除而消失（无 scope 键）")

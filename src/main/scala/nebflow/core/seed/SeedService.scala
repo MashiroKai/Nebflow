@@ -335,10 +335,10 @@ object SeedService:
       false
     else
       files.foreach { rel =>
-        readResource(join(base, rel)).foreach { text =>
+        readResourceBytes(join(base, rel)).foreach { bytes =>
           val target = targetDir / rel
           os.makeDir.all(target / os.up)
-          os.write.over(target, text)
+          os.write.over(target, bytes)
         }
       }
       // 审批记录（digest 与目录内容天然一致——approve 复用同一 computeDigest）。

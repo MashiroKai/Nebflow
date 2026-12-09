@@ -427,7 +427,7 @@ class TodoDuePersistenceSpec extends CatsEffectSuite:
 
   test("legacy encoded golden bytes are identical after decoding and encoding"):
     val expected =
-      """{"id":"old","sessionId":"s1","content":"legacy","triggerAt":123456,"createdAt":100,"triggered":false,"triggeredAt":null,"referencePath":null,"repeat":null,"enabled":true,"name":null,"detail":null,"kind":"todo","condition":null,"conditionState":null,"idleStreak":0,"reviewFlag":false,"lastFiredAt":null,"missCount":0,"project":null,"priority":0,"completedAt":null,"source":null,"revision":0,"decision":null}"""
+      """{"id":"old","sessionId":"s1","content":"legacy","triggerAt":123456,"createdAt":100,"triggered":false,"triggeredAt":null,"referencePath":null,"repeat":null,"enabled":true,"name":null,"detail":null,"kind":"todo","condition":null,"conditionState":null,"idleStreak":0,"reviewFlag":false,"lastFiredAt":null,"missCount":0,"project":null,"priority":0,"completedAt":null,"source":null,"revision":0,"decision":null,"originalInput":null,"executionPolicy":null,"botId":null}"""
     val output = legacy.as[ScheduledTask].toOption.get.asJson.noSpaces
     assertEquals(output, expected)
     assert(!output.contains("\"due\""))

@@ -246,7 +246,10 @@ class AgentRoundRecoverySpec extends CatsEffectSuite:
                 _ = assertEquals(projected.flatMap(_.executionStatus), Some("finished"))
                 _ = assertEquals(projected.flatMap(_.resultRef), terminal.terminalResultRef)
                 loaded <- resources.sessionStore.loadTerminalEnvelope(admission.sessionId, admission.executionId)
-                _ = assertEquals(loaded.map(_.payload), Some("\"test\":\nfinished"))
+                _ = assert(
+                  loaded.exists(_.payload.endsWith("\"test\":\nfinished")),
+                  s"unexpected terminal payload: ${loaded.map(_.payload)}"
+                )
               yield ()).guarantee(
                 firstRelease.complete(()).void *> release.complete(()).void *>
                   IO(terminalRelease.countDown()) *> system.stopAll

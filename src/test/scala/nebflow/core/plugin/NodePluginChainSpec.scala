@@ -546,9 +546,12 @@ class NodePluginChainSpec extends CatsEffectSuite:
       val granted = grantedNames.filter(_.startsWith(prefix))
       assert(granted.nonEmpty, "execution gate must authorize the registered plugin tool")
       assert(!revokedNames.exists(_.startsWith(prefix)), "execution gate must reject the tool without the plugin grant")
-      assert(!toolNames.exists(_.startsWith(prefix)), "ExecutionGate dynamic tools must not enter wire tools")
-      val tail = req.requestOnlyContext.map(_.textContent).mkString("\n")
-      assert(granted.exists(tail.contains), s"request-only tail must advertise the authorized plugin tool: $tail")
+      if nebflow.core.DynamicToolLoadConfig.snapshot().wireGrant then
+        assert(toolNames.exists(_.startsWith(prefix)), "StaticWire dynamic tools must enter wire tools")
+      else
+        assert(!toolNames.exists(_.startsWith(prefix)), "ExecutionGate dynamic tools must not enter wire tools")
+        val tail = req.requestOnlyContext.map(_.textContent).mkString("\n")
+        assert(granted.exists(tail.contains), s"request-only tail must advertise the authorized plugin tool: $tail")
       assert(
         !toolsAfter.exists(_.startsWith("mcp__plugin_echo-mcp_srv__")),
         "plugin tools must be unregistered after node terminal state (recycle)"

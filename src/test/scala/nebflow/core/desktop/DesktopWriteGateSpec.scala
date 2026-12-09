@@ -289,7 +289,7 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
     val extra = DesktopWriteGate.cardExtra(sid)
     assertEquals(extra("sessionCount").flatMap(_.asNumber).flatMap(_.toInt), Some(2))
     assertEquals(extra("breakerLimit").flatMap(_.asNumber).flatMap(_.toInt), Some(3))
-    assertEquals(extra("timeoutSec").flatMap(_.asNumber).flatMap(_.toInt), Some(120))
+    assertEquals(extra("timeoutSec").flatMap(_.asNumber).flatMap(_.toInt), Some(300))
     assertEquals(extra("scopeMode").flatMap(_.asString), Some("single-action"))
   }
 

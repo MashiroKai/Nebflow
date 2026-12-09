@@ -441,7 +441,7 @@ object DelegateRevival:
               ResumeHandoff.plan(
                 transcript = transcript,
                 cause = if frozen.isDefined then ResumeHandoff.Cause.Freeze else ResumeHandoff.Cause.EngineRestart,
-                instruction = (if effectiveInstruction.trim.isEmpty then "" else effectiveInstruction) + ckLine,
+                instruction = if effectiveInstruction.trim.isEmpty then "" else s"$effectiveInstruction$ckLine",
                 legacyText = if frozen.isDefined then
                   val banner =
                     nebflow.core.delegate.DelegateFreeze.wakeBanner(task.taskId, frozenReason, frozenDetail)

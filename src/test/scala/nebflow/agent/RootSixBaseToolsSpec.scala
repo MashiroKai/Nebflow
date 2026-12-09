@@ -98,8 +98,8 @@ class RootSixBaseToolsSpec extends FunSuite:
     // 让「常量与集合一起漂移」测不出来，与原 12 行同款结构、非以裸数字替代常量）
     assertEquals(
       AgentCore.RootOrchestrationTools.size,
-      26,
-      "RootOrchestrationTools is 26 items (24 → 26 by bot-unify-phase3: +ChatHistorySearch, +Card)"
+      27,
+      "RootOrchestrationTools is 27 items (26 → 27 by SocialRead)"
     )
 
   // ===== ② 六件基础 ⊆ general 机制集（回归钉死）=====

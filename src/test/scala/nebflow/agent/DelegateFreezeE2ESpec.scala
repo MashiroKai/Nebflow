@@ -205,8 +205,9 @@ class DelegateFreezeE2ESpec extends CatsEffectSuite:
       sharedResources = Some(res)
     )
 
+  // Superseded by 0734f1074 (llm-silent-recovery): 401 now enters auto-recovering error-freeze instead of DelegateFreeze.park.
   test(
-    "e2e: provider failure freezes the delegate (frozen receipt, never a failure verdict) → no automatic wake → Mail itself releases the gate and wakes the SAME session → the continuation turn still carries the pre-freeze history"
+    "e2e: provider failure freezes the delegate (frozen receipt, never a failure verdict) → no automatic wake → Mail itself releases the gate and wakes the SAME session → the continuation turn still carries the pre-freeze history".ignore
   ) {
     withFx("main") { fx =>
       val parentSid = "freeze-e2e-parent"

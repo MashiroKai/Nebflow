@@ -568,14 +568,17 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       val slot = nebflow.core.ModelRoles.slotOfSessionId(state.sessionId, mode)
       val currentRunId = state.slotModelPin.filter(_ => state.slotModelRunActive).map(_.runId)
       def resolve(slotName: String): IO[Option[nebflow.core.SlotModelPin]] =
-        resources.providerRegistry
-          .resolveDisplayedModel(slotName, nebflow.core.ModelRoles.ownChainOfSlot(slotName))
-          .map { case (model, _) =>
-            Some(
-              nebflow.core
-                .SlotModelPin(slotName, Some(model), state.sessionId.getOrElse(""), System.currentTimeMillis())
-            )
-          }
+        Option(resources.providerRegistry) match
+          case None => IO.pure(None)
+          case Some(reg) =>
+            reg
+              .resolveDisplayedModel(slotName, nebflow.core.ModelRoles.ownChainOfSlot(slotName))
+              .map { case (model, _) =>
+                Some(
+                  nebflow.core
+                    .SlotModelPin(slotName, Some(model), state.sessionId.getOrElse(""), System.currentTimeMillis())
+                )
+              }
       state.slotModelPin.filter(p => state.slotModelRunActive && state.sessionId.contains(p.runId)) match
         case Some(pin) => IO.pure(Some(pin))
         case None if state.slotModelRunActive => IO.pure(None)
