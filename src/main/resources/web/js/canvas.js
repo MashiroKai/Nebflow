@@ -2316,90 +2316,249 @@ export function activeCanvasEntry() {
 
 // ── File viewers ───────────────────────────────────────────
 
-/** Render a web URL into a tab pane: slim toolbar (hostname + "open in new
- *  window"), the sandboxed iframe (flex:1), and a permanent low-key hint
- *  strip below. X-Frame-Options blocking cannot be detected reliably — the
- *  iframe's load event fires even when the page refuses to embed — so the
- *  hint is always visible rather than conditional. All text goes through
- *  textContent (never innerHTML) since url/title are agent-controlled.
+function formatUrlDisplay(raw) {
+  try {
+    const u = new URL(raw);
+    const path = (u.pathname && u.pathname !== '/') ? u.pathname : '';
+    return `${u.hostname}${path}${u.search || ''}`;
+  } catch (_) {
+    return raw;
+  }
+}
+
+/** Render a URL tab backed by the engine-side BU browser stream, with graceful
+ *  degradation to a clear fallback card + "open in new window" when Chrome is
+ *  unavailable or the stream cannot start. All text goes through textContent.
  *  @param {HTMLElement} pane — The tab content pane.
- *  @param {string} url      — The http(s) URL to embed. */
+ *  @param {string} url      — The http(s) URL to open. */
 function renderUrlPane(pane, url) {
-  // Only http(s) pages belong in an iframe — reject anything else
-  // (javascript:, data:, file:) so the sandbox stays meaningful.
   if (!/^https?:\/\//i.test(url)) {
     const err = document.createElement('div');
-    err.style.cssText = 'padding:var(--ds-space-6);font-size:var(--ds-fs-body);color:var(--color-text-muted)';
+    err.className = 'canvas-url-invalid';
     err.textContent = '无法显示该链接：仅支持 http/https 网页。';
     pane.appendChild(err);
     return;
   }
 
-  // ── Top toolbar: hostname + "open in new window" fallback ──
-  const bar = document.createElement('div');
-  bar.style.cssText = 'flex:none;display:flex;align-items:center;gap:var(--ds-space-3);' +
-    'height:32px;padding:0 var(--ds-space-3);min-width:0;' +
-    'border-bottom:1px solid var(--color-border);' +
-    'font-size:var(--ds-fs-hint);color:var(--color-text-muted);user-select:none';
+  let currentUrl = url;
+  let disposed = false;
+  let abortCtrl = null;
+  let streamHandle = null;
+  let openedSession = '';
+  let openedTabId = '';
 
-  const host = document.createElement('span');
-  let hostText = url;
-  try { hostText = new URL(url).hostname || url; } catch (_) { /* keep raw url */ }
-  host.textContent = hostText;
-  host.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+  const closeServerTab = () => {
+    if (!openedTabId) return;
+    const payload = JSON.stringify({ session: openedSession || 'canvas', tabId: openedTabId });
+    openedTabId = '';
+    fetch('/api/canvas/browser-close', {
+      method: 'POST',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+    }).catch(() => {});
+  };
+
+  // ── Top toolbar: back / forward / reload + address + "open in new window" ──
+  const bar = document.createElement('div');
+  bar.className = 'canvas-url-bar';
+
+  const makeNavBtn = (label, title, action) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'canvas-url-nav-btn';
+    btn.dataset.nav = action;
+    btn.textContent = label;
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    btn.disabled = true;
+    btn.addEventListener('click', () => {
+      if (streamHandle && typeof streamHandle.nav === 'function') {
+        streamHandle.nav(action);
+      }
+    });
+    return btn;
+  };
+
+  const backBtn = makeNavBtn('←', '后退', 'back');
+  const fwdBtn = makeNavBtn('→', '前进', 'forward');
+  const reloadBtn = makeNavBtn('↻', '刷新', 'reload');
+
+  const addr = document.createElement('span');
+  addr.className = 'canvas-url-address';
+  addr.textContent = formatUrlDisplay(currentUrl);
+  addr.title = currentUrl;
 
   const openLink = document.createElement('a');
-  openLink.href = url;
+  openLink.className = 'canvas-url-open';
+  openLink.href = currentUrl;
   openLink.target = '_blank';
   openLink.rel = 'noopener noreferrer';
   openLink.textContent = '在新窗口打开';
-  openLink.style.cssText = 'flex:none;color:var(--color-text-muted);text-decoration:none;cursor:pointer';
-  openLink.addEventListener('mouseenter', () => { openLink.style.color = 'var(--color-text)'; });
-  openLink.addEventListener('mouseleave', () => { openLink.style.color = 'var(--color-text-muted)'; });
 
-  bar.append(host, openLink);
+  bar.append(backBtn, fwdBtn, reloadBtn, addr, openLink);
 
-  // ── The embedded page ──
-  const iframe = document.createElement('iframe');
-  iframe.src = url;
-  iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-forms');
-  iframe.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
-  iframe.setAttribute('allow', 'clipboard-read; clipboard-write');
-  iframe.style.cssText = 'flex:1;min-height:0;width:100%;border:none;background:var(--color-surface)';
+  // ── Main body: stream host / loading / fallback card ──
+  const body = document.createElement('div');
+  body.className = 'canvas-url-body';
 
-  // ── Bottom hint strip — always visible (embedding refusal is undetectable) ──
+  // ── Bottom status strip ──
   const hint = document.createElement('div');
-  hint.style.cssText = 'flex:none;display:flex;align-items:center;justify-content:center;gap:var(--ds-space-1h);' +
-    'padding:var(--ds-space-1) var(--ds-space-3);font-size:var(--ds-fs-meta);color:var(--color-text-muted);opacity:.7;user-select:none';
+  hint.className = 'canvas-url-hint';
   const hintText = document.createElement('span');
-  hintText.textContent = '如果页面没有显示，可能是该网站不允许嵌入';
+  hintText.textContent = '正在启动内置浏览器流…';
   const hintLink = document.createElement('a');
-  hintLink.href = url;
+  hintLink.className = 'canvas-url-hint-link';
+  hintLink.href = currentUrl;
   hintLink.target = '_blank';
   hintLink.rel = 'noopener noreferrer';
-  hintLink.textContent = '点击在新窗口打开';
-  hintLink.style.cssText = 'flex:none;color:inherit;text-decoration:underline;cursor:pointer';
+  hintLink.textContent = '在新窗口打开';
   hint.append(hintText, hintLink);
 
-  // Best-effort blocked detection: a refused embed still fires load, and a
-  // cross-origin frame legitimately has null contentDocument — so neither
-  // can diagnose XFO. The only certain signal is no contentWindow at all;
-  // on that (or onerror, which some embed failures do trigger) the hint is
-  // emphasized. Everything else stays ambiguous and relies on the hint.
-  const emphasizeHint = () => {
-    hint.style.opacity = '1';
-    hintText.textContent = '该网站似乎不允许嵌入显示';
+  const syncUrlUi = (nextUrl) => {
+    if (!nextUrl || !/^https?:\/\//i.test(nextUrl)) return;
+    currentUrl = nextUrl;
+    addr.textContent = formatUrlDisplay(nextUrl);
+    addr.title = nextUrl;
+    openLink.href = nextUrl;
+    hintLink.href = nextUrl;
   };
-  iframe.addEventListener('error', emphasizeHint);
-  iframe.addEventListener('load', () => {
-    setTimeout(() => {
-      try {
-        if (!iframe.contentWindow) emphasizeHint();
-      } catch (_) { /* cross-origin access may throw — expected, ignore */ }
-    }, 3000);
-  });
 
-  pane.append(bar, iframe, hint);
+  const showLoading = () => {
+    const box = document.createElement('div');
+    box.className = 'canvas-url-loading';
+    box.setAttribute('role', 'status');
+    const title = document.createElement('div');
+    title.className = 'canvas-url-loading-title';
+    title.textContent = '正在连接内置浏览器…';
+    const sub = document.createElement('div');
+    sub.className = 'canvas-url-loading-sub';
+    sub.textContent = formatUrlDisplay(currentUrl);
+    box.append(title, sub);
+    body.replaceChildren(box);
+  };
+
+  const showFallback = (reason) => {
+    if (disposed) return;
+    if (streamHandle) {
+      try { streamHandle.dispose(); } catch (_) {}
+      streamHandle = null;
+    }
+    closeServerTab();
+    backBtn.disabled = true;
+    fwdBtn.disabled = true;
+    reloadBtn.disabled = true;
+    hintText.textContent = '内置浏览器未就绪 · 可点击右侧在新窗口打开';
+
+    const card = document.createElement('div');
+    card.className = 'canvas-url-fallback';
+    card.setAttribute('role', 'status');
+
+    const title = document.createElement('div');
+    title.className = 'canvas-url-fallback-title';
+    title.textContent = '无法通过内置浏览器打开该页面';
+
+    const msg = document.createElement('div');
+    msg.className = 'canvas-url-fallback-reason';
+    msg.textContent = String(reason || '内置浏览器不可用或连接中断');
+
+    const actions = document.createElement('div');
+    actions.className = 'canvas-url-fallback-actions';
+
+    const extBtn = document.createElement('a');
+    extBtn.className = 'canvas-url-fallback-primary';
+    extBtn.href = currentUrl;
+    extBtn.target = '_blank';
+    extBtn.rel = 'noopener noreferrer';
+    extBtn.textContent = '在新窗口打开';
+
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'canvas-url-fallback-retry';
+    retryBtn.textContent = '重试';
+    retryBtn.addEventListener('click', () => {
+      if (!disposed) startStream();
+    });
+
+    actions.append(extBtn, retryBtn);
+    card.append(title, msg, actions);
+    body.replaceChildren(card);
+  };
+
+  const startStream = async () => {
+    if (disposed) return;
+    if (abortCtrl) abortCtrl.abort();
+    abortCtrl = new AbortController();
+    showLoading();
+    hintText.textContent = '正在启动内置浏览器流…';
+
+    try {
+      const resp = await fetch('/api/canvas/browser-open', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: currentUrl }),
+        signal: abortCtrl.signal,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (disposed) return;
+      if (!resp.ok || !data.ok || !data.ticket) {
+        showFallback(data.error || `打开失败（HTTP ${resp.status}）`);
+        return;
+      }
+
+      openedSession = data.session || 'canvas';
+      openedTabId = data.tabId || '';
+      if (data.url) syncUrlUi(data.url);
+
+      const streamHost = document.createElement('div');
+      streamHost.className = 'canvas-url-stream-host';
+      body.replaceChildren(streamHost);
+
+      const { mountCanvasBrowserStream } = await import('./viewers/browserTakeover.js');
+      if (disposed) {
+        closeServerTab();
+        return;
+      }
+      reloadBtn.disabled = false;
+      hintText.textContent = '内置浏览器实时流 · 可点击、滚动与输入';
+
+      streamHandle = mountCanvasBrowserStream(streamHost, {
+        ticket: data.ticket,
+        session: openedSession,
+        tabId: openedTabId,
+        onReady: () => {
+          if (disposed) return;
+          reloadBtn.disabled = false;
+          hintText.textContent = '内置浏览器实时流 · 可点击、滚动与输入';
+        },
+        onUrlChange: (msg) => {
+          if (disposed || !msg) return;
+          if (msg.url) syncUrlUi(msg.url);
+          if (typeof msg.canGoBack === 'boolean') backBtn.disabled = !msg.canGoBack;
+          if (typeof msg.canGoForward === 'boolean') fwdBtn.disabled = !msg.canGoForward;
+        },
+        onFallback: (reason) => {
+          showFallback(reason);
+        },
+      });
+    } catch (err) {
+      if (disposed || (err && err.name === 'AbortError')) return;
+      showFallback((err && err.message) || '无法连接到内置浏览器服务');
+    }
+  };
+
+  pane._nfViewerDispose = () => {
+    disposed = true;
+    if (abortCtrl) abortCtrl.abort();
+    if (streamHandle) {
+      try { streamHandle.dispose(); } catch (_) {}
+      streamHandle = null;
+    }
+    closeServerTab();
+  };
+
+  pane.append(bar, body, hint);
+  startStream();
 }
 
 // F3 (2026-08-30 作者裁定 + 方案 §8.4 F3): 「文件不可读」骨架标签的内容渲染。

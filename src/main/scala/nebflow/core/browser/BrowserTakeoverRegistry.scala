@@ -12,6 +12,7 @@ final class BrowserTakeoverRegistry:
     var lease: Option[String] = None
     var inputEnabled = false
   private val states = new ConcurrentHashMap[String, State]()
+  private val directLeases = new ConcurrentHashMap[String, String]()
   private def state(session: String): State = states.computeIfAbsent(session, _ => new State)
 
   def withVerb[A](session: String)(body: => A): A =
@@ -35,24 +36,42 @@ final class BrowserTakeoverRegistry:
         case _ => s.lease = Some(request); s.inputEnabled = true; Right(())
     }
 
-  def withInput[A](session: String, request: String)(body: => A): Either[String, A] =
+  /** Direct Canvas browser-stream lease: allows multiple concurrent tabs on the same session. */
+  def beginDirect(session: String, owner: String, request: String): Either[String, Unit] =
     val s = state(session)
     s.synchronized {
-      if !s.lease.contains(request) || !s.inputEnabled then Left("接管输入未授权")
-      else Right(body)
+      s.owner match
+        case None => Left("该浏览器会话没有归属记录")
+        case Some(existing) if existing != owner => Left("浏览器会话归属不匹配")
+        case _ =>
+          directLeases.put(request, session)
+          Right(())
     }
 
+  def withInput[A](session: String, request: String)(body: => A): Either[String, A] =
+    if Option(directLeases.get(request)).contains(session) then Right(body)
+    else
+      val s = state(session)
+      s.synchronized {
+        if !s.lease.contains(request) || !s.inputEnabled then Left("接管输入未授权")
+        else Right(body)
+      }
+
   def holds(session: String, request: String): Boolean =
-    val s = state(session)
-    s.synchronized { s.lease.contains(request) }
+    if Option(directLeases.get(request)).contains(session) then true
+    else
+      val s = state(session)
+      s.synchronized { s.lease.contains(request) }
 
   def ownedBy(session: String, owner: String): Boolean =
     val s = state(session)
     s.synchronized { s.owner.contains(owner) }
 
   def isTakingOver(session: String): Boolean =
-    val s = state(session)
-    s.synchronized { s.lease.nonEmpty }
+    if directLeases.containsValue(session) then true
+    else
+      val s = state(session)
+      s.synchronized { s.lease.nonEmpty }
 
   /**
    * BU 按需围观入口批 · 支1（2026-12-02）：该浏览器会话是否存在**可信归属登记**
@@ -83,15 +102,18 @@ final class BrowserTakeoverRegistry:
       .distinct
 
   def remove(session: String): Unit =
+    directLeases.entrySet().removeIf(_.getValue == session)
     val s = state(session)
     s.synchronized { s.owner = None; s.lease = None }
 
   def disableInput(request: String): Unit =
+    directLeases.remove(request)
     states.values().asScala.foreach { s =>
       s.synchronized { if s.lease.contains(request) then s.inputEnabled = false }
     }
 
   def finish(request: String): Unit =
+    directLeases.remove(request)
     states.values().asScala.foreach { s =>
       s.synchronized {
         if s.lease.contains(request) then

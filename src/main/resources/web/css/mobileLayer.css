@@ -5633,6 +5633,33 @@ body.mobile-layer .mobile-page[data-page="canvas"] .takeover-viewport {
   padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));
   scroll-padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));
 }
+/* ── Canvas `url` 页签手机端顶/底悬浮胶囊让位 + 内置浏览器流适配 ─────────── */
+body.mobile-layer .mf-canvas-page .canvas-tab-pane[data-type="url"],
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="url"] {
+  padding-top: var(--mf-strip-h, calc(var(--mchrome-clear) + var(--ds-space-6) - var(--ds-space-1)));
+  padding-bottom: max(
+    var(--canvas-bottom-clearance, 0px),
+    var(--mobile-scroll-end, 72px),
+    calc(var(--mf-row-bottom, 70px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px))
+  );
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow: hidden;
+}
+body.mobile-layer .mf-canvas-page .canvas-tab-pane[data-type="url"] .takeover-viewport,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="url"] .takeover-viewport {
+  padding-top: 0;
+  padding-bottom: 0;
+  scroll-padding-bottom: 0;
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="url"] .live-viewer-pills {
+  bottom: var(--ds-space-3);
+  right: var(--ds-space-3);
+  left: auto;
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="url"] .takeover-text-input:not([hidden]) {
+  bottom: calc(var(--ds-space-3) + var(--fab-size, 40px) + var(--ds-space-2));
+}
 
 /* ── 手机层 canvas **底部控件带**的族清单与进带判据（2026-11-19 补漏批）───────
    作者 2026-11-19 复用 11-18 报障口径要求：**先把「哪些控件族应在带内」定清楚

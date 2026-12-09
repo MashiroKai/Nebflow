@@ -233,14 +233,36 @@ export function mountBrowserTakeover(pane, ticket, correlationId, ctx = {}) {
 }
 
 /**
+ * Mount a direct BU browser stream inside a Canvas `url` tab (no AskHost correlationId).
  * @param {HTMLElement} pane
- * @param {{ mode: string, ticket?: string, correlationId?: string, agentSessionId?: string, agentName?: string, session?: string, tabId?: string }} opts
+ * @param {{ ticket: string, session?: string, tabId?: string, onReady?: () => void, onUrlChange?: (msg: any) => void, onFallback?: (reason: string) => void }} opts
  */
-function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId, agentName, session, tabId }) {
+export function mountCanvasBrowserStream(pane, opts = {}) {
+  let navFn = () => false;
+  const dispose = mountBrowserViewer(pane, {
+    mode: 'takeover',
+    ticket: opts.ticket,
+    session: opts.session,
+    tabId: opts.tabId,
+    canvasUrlMode: true,
+    onReady: opts.onReady,
+    onUrlChange: opts.onUrlChange,
+    onFallback: opts.onFallback,
+    onNavReady: fn => { navFn = fn; },
+  });
+  return { dispose, nav: action => navFn(action) };
+}
+
+/**
+ * @param {HTMLElement} pane
+ * @param {{ mode: string, ticket?: string, correlationId?: string, agentSessionId?: string, agentName?: string, session?: string, tabId?: string, canvasUrlMode?: boolean, onReady?: () => void, onUrlChange?: (msg: any) => void, onFallback?: (reason: string) => void, onNavReady?: (fn: (action: string) => boolean) => void }} opts
+ */
+function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId, agentName, session, tabId, canvasUrlMode = false, onReady, onUrlChange, onFallback, onNavReady }) {
   const watch = mode === 'watch';
   let currentSession = String(session || '').trim();
   let currentTabId = String(tabId || '').trim();
   let inputRevoked = watch;
+  let readyNotified = false;
   pane.classList.add('takeover-viewer');
   // 异常/终态轻量提示条（正常态零遮挡，仅在异常/超时时弹出）。
   const notice = document.createElement('div');
@@ -509,6 +531,13 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
       if (msg.type === 'frame') {
         viewport = msg.frame.metadata;
         image.src = `data:image/jpeg;base64,${msg.frame.data}`;
+        if (!readyNotified) {
+          readyNotified = true;
+          if (onReady) onReady();
+        }
+      }
+      if (msg.type === 'url' && onUrlChange) {
+        onUrlChange(msg);
       }
       if (msg.type === 'elements' && selecting && viewport) {
         overlay.replaceChildren();
@@ -537,8 +566,16 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
           setNotice(msg.error || '');
           if (msg.error) setDisconnectedBanner(true);
         } else {
+          if (msg.ready && !readyNotified) {
+            readyNotified = true;
+            if (onReady) onReady();
+          }
           if (msg.error) {
             inputRevoked = true;
+            if (canvasUrlMode && onFallback) {
+              onFallback(msg.error);
+              return;
+            }
             setDisconnectedBanner(true);
           }
           setNotice(msg.error || (msg.timedOut ? t('takeover.timedOut') : ''));
@@ -555,16 +592,29 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
       inputRevoked = true;
       if (textInput) { textInput.hidden = true; textInput.blur(); }
       if (overlay) overlay.replaceChildren();
+      if (canvasUrlMode && onFallback) {
+        onFallback('内置浏览器流连接已断开');
+        return;
+      }
       setDisconnectedBanner(true);
       setNotice(watch ? t('browserWatch.statusRestartGap') : '');
     };
     ws.onerror = () => {
       if (ws !== socket) return;
       inputRevoked = true;
+      if (canvasUrlMode && onFallback) {
+        onFallback('内置浏览器流连接失败');
+        return;
+      }
       setDisconnectedBanner(true);
       setNotice(watch ? t('browserWatch.streamError') : '');
     };
   };
+  if (canvasUrlMode) {
+    if (finish) finish.hidden = true;
+    if (banner) banner.hidden = true;
+  }
+  if (onNavReady) onNavReady(action => send({ type: 'nav', action }));
   connectStream(ticket);
   ticket = null;
 

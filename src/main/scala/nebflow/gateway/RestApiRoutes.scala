@@ -126,6 +126,10 @@ class RestApiRoutes(
       AssetStampRoutes.routes(ctx) <+>
       // 文档收藏引擎侧存储（2026-11-23 项 5）：两端同一份收藏，不依赖 origin 的 localStorage。
       CanvasFavoritesRoutes.routes(ctx) <+>
+      // Canvas `url` 页签内置浏览器流受控路由：/api/canvas/browser-open / browser-close
+      Option(wsRoutes)
+        .map(ws => CanvasBrowserRoutes.routes(ctx, ws.browserTakeoverTickets))
+        .getOrElse(HttpRoutes.empty[IO]) <+>
       // 账号级同步面（去主机化 · 期 3-A）：/api/account/sync 读/写 + 历史。账号级数据
       // （收藏 / 密钥密文条目 / 面板配置）的跨设备轮询通道；`/account/*` 前缀与既有域互不重叠。
       AccountSyncRoutes.routes(ctx) <+>
