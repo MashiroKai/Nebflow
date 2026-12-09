@@ -136,6 +136,93 @@ final class FriendService(
   private val conversationMetaRef = Ref.unsafe[IO, Map[String, (String, String, String)]](Map.empty)
   private val harvestCancelRef = Ref.unsafe[IO, Boolean](false)
   private val harvester = new SocialHistoryHarvester(historyStore)
+  private val CapabilityCacheTtlMs = 300_000L
+  private val capabilityCache = new java.util.concurrent.ConcurrentHashMap[(Int, String), (AttachmentCapability.Supported, Long)]()
+  private val capabilityInFlight = new java.util.concurrent.ConcurrentHashMap[(Int, String), cats.effect.Deferred[IO, Either[Throwable, AttachmentCapability]]]()
+  private val uploadedAttMeta = new java.util.concurrent.ConcurrentHashMap[String, (String, Long, String, Option[String])]()
+
+  private def probeAttachmentCapabilityCached(cli: NeblinkClient, conversationId: String): IO[AttachmentCapability] =
+    val key = (System.identityHashCode(cli), conversationId)
+    val now = System.currentTimeMillis()
+    Option(capabilityCache.get(key)) match
+      case Some((sup, cachedAt)) if now - cachedAt < CapabilityCacheTtlMs =>
+        IO.pure(sup)
+      case _ =>
+        cats.effect.Deferred[IO, Either[Throwable, AttachmentCapability]].flatMap { fresh =>
+          val existing = capabilityInFlight.putIfAbsent(key, fresh)
+          if existing != null then
+            existing.get.flatMap {
+              case Right(v) => IO.pure(v)
+              case Left(e)  => IO.raiseError(e)
+            }
+          else
+            cli
+              .probeAttachmentCapability(conversationId)
+              .attempt
+              .flatMap { res =>
+                res match
+                  case Right(sup: AttachmentCapability.Supported) =>
+                    if capabilityCache.size() > 1024 then capabilityCache.clear()
+                    capabilityCache.put(key, (sup, System.currentTimeMillis()))
+                  case _ =>
+                    capabilityCache.remove(key)
+                capabilityInFlight.remove(key, fresh)
+                fresh.complete(res).void *> IO.fromEither(res)
+              }
+        }
+
+  private def persistSentMessageLocally(
+    convId: String,
+    friendUserId: String,
+    messageId: Long,
+    senderId: String,
+    body: String,
+    createdAt: Long,
+    attachmentIds: List[String]
+  ): IO[Unit] =
+    for
+      metaMap <- conversationMetaRef.get
+      (kind, peerId, title) = metaMap.getOrElse(convId, ("friend", friendUserId, ""))
+      attPairs = attachmentIds.flatMap { attId =>
+        Option(uploadedAttMeta.get(attId)).map { case (name, size, sha256, localPath) =>
+          val att = AttachmentSummary(
+            id = attId,
+            name = name,
+            size = size,
+            sha256 = sha256,
+            state = "ready"
+          )
+          (att, localPath.map(attId -> _))
+        }
+      }
+      attsOpt = if attPairs.nonEmpty then Some(attPairs.map(_._1)) else None
+      pathMap = attPairs.flatMap(_._2).toMap
+      mediaPathsByMsgId = if pathMap.nonEmpty then Map(messageId -> pathMap) else Map.empty[Long, Map[String, String]]
+      summary = MessageSummary(
+        id = messageId,
+        senderId = senderId,
+        kind = if attPairs.nonEmpty then "attachment" else "text",
+        body = body,
+        createdAt = createdAt,
+        attachments = attsOpt,
+        origin = Some("user")
+      )
+      res <- historyStore.upsertMessages(
+        conversationId = convId,
+        kind = kind,
+        peerId = if peerId.nonEmpty then peerId else friendUserId,
+        title = title,
+        messages = List(summary),
+        mediaPathsByMsgId = mediaPathsByMsgId,
+        advanceDeliveryWatermark = false
+      )
+      _ <- res match
+        case Right(_) => IO.unit
+        case Left(err) =>
+          logger.warn(
+            s"social_store_write_failed code=${err.code} conversationId=$convId msg=${err.message}"
+          )
+    yield ()
 
   // profile-sync 批（2026-11-06）：本实例是描述面的**唯一写者**，跨设备同步通道必须
   // 与它共用同一个 Ref（远端收敛改磁盘却漏改内存 Ref ⇒ 下次本地写把远端值覆盖回去）。
@@ -1764,7 +1851,7 @@ final class FriendService(
                       )
                     )
                   else
-                    cli.probeAttachmentCapability(conversationId).flatMap {
+                    probeAttachmentCapabilityCached(cli, conversationId).flatMap {
                       case AttachmentCapability.Supported(ev) =>
                         logger.info(s"attachment capability probe (web leg): supported ($ev)")
                         AttachUpload
@@ -1780,7 +1867,23 @@ final class FriendService(
                             hooks = hooks
                           )
                           .flatMap {
-                            case Right(up) => IO.pure(Right(up))
+                            case Right(up) =>
+                              SocialMediaMirror
+                                .seedFromLocalFile(
+                                  historyStore.currentMediaDir,
+                                  conversationId,
+                                  up.attachmentId,
+                                  displayName,
+                                  tempPath
+                                )
+                                .map { mirroredOpt =>
+                                  if uploadedAttMeta.size() > 512 then uploadedAttMeta.clear()
+                                  uploadedAttMeta.put(
+                                    up.attachmentId,
+                                    (displayName, size, whole, mirroredOpt.map(_.toString))
+                                  )
+                                  Right(up)
+                                }
                             case Left(fail) => IO.pure(Left((AttachUpload.errorCode(fail), fail.render)))
                           }
                       case other =>
@@ -2233,14 +2336,36 @@ final class FriendService(
     ).flatMap {
       case Right((code, raw)) if code >= 200 && code < 300 =>
         val parsed = io.circe.parser.parse(raw).toOption
-        parsed.flatMap(_.hcursor.get[String]("conversationId").toOption) match
+        val convIdOpt = parsed.flatMap(_.hcursor.get[String]("conversationId").toOption)
+        val msgIdOpt = parsed.flatMap(_.hcursor.get[Long]("messageId").toOption)
+        val senderId = parsed
+          .flatMap(_.hcursor.get[String]("senderId").toOption)
+          .filter(_.nonEmpty)
+          .getOrElse("me")
+        val createdAt = parsed
+          .flatMap(_.hcursor.get[Long]("createdAt").toOption)
+          .getOrElse(System.currentTimeMillis())
+        convIdOpt match
           case Some(convId) =>
-            pullConversation(
+            val localWrite = msgIdOpt match
+              case Some(msgId) =>
+                persistSentMessageLocally(
+                  convId = convId,
+                  friendUserId = friendUserId,
+                  messageId = msgId,
+                  senderId = senderId,
+                  body = body,
+                  createdAt = createdAt,
+                  attachmentIds = attachmentIds
+                ).handleErrorWith(_ => IO.unit)
+              case None => IO.unit
+            val asyncPull = pullConversation(
               convId,
               FriendPullTrigger.SendAsUser,
               oursHint = Some(true),
-              afterHint = parsed.flatMap(_.hcursor.get[Long]("messageId").toOption)
-            ).void.handleErrorWith(_ => IO.unit).as(Right((code, raw)))
+              afterHint = msgIdOpt
+            ).void.handleErrorWith(_ => IO.unit)
+            (localWrite *> asyncPull.start.void).as(Right((code, raw)))
           case None => IO.pure(Right((code, raw)))
       // 非 2xx：状态码与体**原样**上抛（不解析、不改写）—— 透传判定在网关一处。
       case Right((code, raw)) => IO.pure(Right((code, raw)))

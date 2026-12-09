@@ -34,6 +34,34 @@ object SocialMediaMirror:
   def targetPath(mediaRoot: os.Path, conversationId: String, attachmentId: String, name: String): os.Path =
     mediaRoot / sanitizeSegment(conversationId) / s"${sanitizeSegment(attachmentId)}-${sanitizeFileName(name)}"
 
+  /**
+   * Seed the local media mirror directly from an already-staged upload file so subsequent
+   * `pullConversation` / `mirrorAttachment` hits on self-sent attachments do not re-download
+   * the bytes from neblink-server.
+   */
+  def seedFromLocalFile(
+    mediaRoot: os.Path,
+    conversationId: String,
+    attachmentId: String,
+    name: String,
+    sourcePath: os.Path
+  ): IO[Option[os.Path]] =
+    IO.blocking {
+      if !os.isFile(sourcePath) || conversationId.trim.isEmpty || attachmentId.trim.isEmpty then None
+      else
+        val dest = targetPath(mediaRoot, conversationId, attachmentId, name)
+        os.makeDir.all(dest / os.up)
+        try
+          os.move(sourcePath, dest, replaceExisting = true)
+        catch
+          case _: Throwable =>
+            val tmp = dest / os.up / s".${dest.last}.tmp"
+            os.copy.over(sourcePath, tmp, createFolders = true)
+            os.move(tmp, dest, replaceExisting = true)
+            os.remove(sourcePath)
+        Some(dest)
+    }.handleError(_ => None)
+
   def mirrorAttachment(
     mediaRoot: os.Path,
     conversationId: String,

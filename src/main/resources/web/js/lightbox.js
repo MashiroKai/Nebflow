@@ -67,6 +67,7 @@ import {
 // 弹窗退场批（作者令 2026-10-31②）：手机层灯箱补左上返回（灯箱本已全屏；桌面零变化）。
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { FAVORITES_CHANGE_EVENT, FAV_STAR_PATH, isFavoritePath, toggleFavoritePath } from './canvasFavorites.js';
+import { quoteEntryIconNode } from './quoteLogo.js';
 
 let overlayEl = null;   // lazily-created singleton
 let imgEl = null;
@@ -136,6 +137,11 @@ let galNextBtnEl = null;
 let favBtnEl = null;
 /** @type {{path: string, title: string}|null} */
 let currentFavTarget = null;
+let quoteBtnEl = null;
+/** @type {((item: any, index: number) => any)|null} */
+let currentQuoteHandler = null;
+/** @type {((item: any, index: number) => any)|null} */
+let galQuoteHandler = null;
 let galMediaEl = null;
 const GAL_HEAL_BACKOFF_MS = [300, 1000, 3000];
 const galPrefetched = new Set();
@@ -352,6 +358,7 @@ function armViewportPin() {
 
 function syncLightboxFav(target) {
   currentFavTarget = target && target.path ? { path: target.path, title: target.title || '' } : null;
+  if (overlayEl) overlayEl.dataset.nfLbFav = currentFavTarget ? 'on' : 'off';
   if (!favBtnEl) return;
   if (!currentFavTarget) {
     favBtnEl.style.display = 'none';
@@ -368,9 +375,16 @@ function syncLightboxFav(target) {
   favBtnEl.setAttribute('aria-label', lbl);
 }
 
+function syncLightboxQuote(handler) {
+  currentQuoteHandler = typeof handler === 'function' ? handler : null;
+  if (overlayEl) overlayEl.dataset.nfLbQuote = currentQuoteHandler ? 'on' : 'off';
+  if (!quoteBtnEl) return;
+  quoteBtnEl.style.display = currentQuoteHandler ? '' : 'none';
+}
+
 function syncMobileLightboxFabs() {
   const on = document.body.classList.contains('mobile-layer');
-  for (const btn of [overlayEl?.querySelector('.nf-lightbox-close'), favBtnEl, galTabBtnEl]) {
+  for (const btn of [overlayEl?.querySelector('.nf-lightbox-close'), favBtnEl, quoteBtnEl, galTabBtnEl]) {
     if (btn) btn.classList.toggle('g2-fab', on);
   }
 }
@@ -421,6 +435,26 @@ function ensureDom() {
     }
   });
 
+  quoteBtnEl = document.createElement('button');
+  quoteBtnEl.type = 'button';
+  quoteBtnEl.className = 'nf-lightbox-quote';
+  quoteBtnEl.style.display = 'none';
+  quoteBtnEl.title = t('messages.quote');
+  quoteBtnEl.setAttribute('aria-label', t('messages.quote'));
+  {
+    const qIcon = quoteEntryIconNode();
+    if (qIcon) quoteBtnEl.replaceChildren(qIcon);
+  }
+  quoteBtnEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const handler = currentQuoteHandler;
+    if (!handler) return;
+    const item = (galItems && galItems[galIndex]) || null;
+    const idx = galIndex;
+    closeLightbox();
+    Promise.resolve(handler(item, idx)).catch(() => {});
+  });
+
   imgEl = document.createElement('img');
   imgEl.className = 'nf-lightbox-img';
   imgEl.draggable = false;
@@ -429,7 +463,7 @@ function ensureDom() {
   statusEl = document.createElement('div');
   statusEl.className = 'nf-lightbox-status';
 
-  overlayEl.append(closeBtn, favBtnEl, imgEl, statusEl);
+  overlayEl.append(closeBtn, favBtnEl, quoteBtnEl, imgEl, statusEl);
   // Backdrop click closes; clicks on the image itself do not.
   // 画廊态多一道「刚拖完」闸：跟手拖动松手会续派一次 click 到遮罩（指针捕获把它
   // 重定向到浮层），那一枚不当作关闭 —— 闸是**一次性旗标**（拖动收尾置位、这一枚
@@ -806,8 +840,10 @@ export function openDiagramLightbox(svg) {
  * @param {string} [alt]
  * @param {string} [path] proxied local path (derived from `src` when omitted)
  */
-export function openLightbox(src, alt, path) {
+export function openLightbox(src, alt, pathOrOpts) {
   if (!src || typeof src !== 'string') return;
+  const path = typeof pathOrOpts === 'string' ? pathOrOpts : pathOrOpts?.path;
+  const onQuote = typeof pathOrOpts === 'object' && pathOrOpts ? pathOrOpts.onQuote : null;
   clearGalleryState();        // 单图面进入 = 画廊态清零（面语义互斥；非画廊时零动作）
   ensureDom();
   setMode('img');
@@ -817,6 +853,7 @@ export function openLightbox(src, alt, path) {
   overlayEl.setAttribute('aria-label', t('lightbox.ariaLabel'));
   lastFocus = document.activeElement;
   syncLightboxFav({ path: path || nfPathOf(src), title: alt || '' });
+  syncLightboxQuote(onQuote);
   presentImage(src, alt, path);
 
   overlayEl.classList.add('on');
@@ -966,6 +1003,7 @@ export function closeLightbox() {
   overlayEl.classList.remove('on');
   document.body.classList.remove('nf-lightbox-open');
   syncLightboxFav(null);
+  syncLightboxQuote(null);
   clearGalleryState();            // 画廊态/页码/开标签页钮/组内 objectURL 一并收尾
   openSeq += 1;                   // invalidate any in-flight ticket fetch
   imgEl.onload = null;
@@ -1079,6 +1117,7 @@ function updateGalChrome() {
  *  （单图面进入）与 closeLightbox 都走这里；非画廊时除属性清零外零动作。 */
 function clearGalleryState() {
   galItems = null;
+  galQuoteHandler = null;
   galIndex = 0;
   galSlideSeq += 1;               // 作废在飞的滑装载
   galPrefetched.clear();
@@ -1230,6 +1269,7 @@ function galGo(i) {
   updateGalChrome();
   const item = galItems[galIndex];
   syncLightboxFav({ path: item.path || nfPathOf(item.src), title: item.name || '' });
+  syncLightboxQuote(typeof item.onQuote === 'function' ? item.onQuote : galQuoteHandler);
   // 换图 = 回到初始态（作者令「再次打开同一张时回到初始态」，横向切图同理）：
   // 缩放/平移档与捏合会话一并清零，再绘画一次落下 data-* 读数。
   galGesture = null;
@@ -1375,7 +1415,7 @@ function galSlide(dir) {
  * @param {number} [index] 起始张序号
  * @returns {boolean} 是否真开（无可装载项 = false，调用方落直开兜底）
  */
-export function openImageGallery(items, index) {
+export function openImageGallery(items, index, opts) {
   const list = (Array.isArray(items) ? items : []).filter(
     (it) => it && ['image', 'video', 'audio'].includes(it.kind) && (it.src || it.path || it.blob),
   );
@@ -1387,6 +1427,7 @@ export function openImageGallery(items, index) {
   if (!wasOn) lastFocus = document.activeElement;
   clearGalleryState();            // 上一组的 objectURL/页码/跟手内联样式先收
   galItems = list;
+  galQuoteHandler = (opts && typeof opts.onQuote === 'function') ? opts.onQuote : null;
   openCount += 1;
   overlayEl.setAttribute('data-nf-open-seq', String(openCount));
   overlayEl.setAttribute('data-nf-lb-gallery', 'on');

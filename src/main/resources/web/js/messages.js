@@ -4,6 +4,7 @@
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
 import { nfIconEl } from './iconButtons.js';
+import { quoteEntryIconNode } from './quoteLogo.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
 import { authHeaders } from './flowHelpers.js';
@@ -3372,10 +3373,8 @@ function buildMediaStackGroup(entrys) {
       // 被点那一件的水合 <img>（手机图片预览修复：原图腿败时复用它的字节，见 previewAttachmentOf）。
       const clickedFaceEls = (area.popFaces && area.popFaces[index] && area.popFaces[index].els) || [];
       const clickedImg = clickedFaceEls.filter(el => el.tagName === 'IMG')[0] || area;
-      // mobile-image-lightbox 批（2026-11-17）：手机层叠卡图组 = 整组进画廊（字节 =
-      // 各层已水合的同一枚 URL，零第二条取字节路）；视频张/未水合层不入组，组尽空
-      // 或点的张不在组内 ⇒ 落回下方单卡既有腿。
-      if (isMobileLayer() && item.kind === 'image') {
+      // Multi-image stack gallery lightbox (aligned with Bot ChatView on both desktop & mobile).
+      if (item.kind === 'image') {
         /** @type {{kind: string, name: string, src: string}[]} */
         const group = [];
         let gi = -1;
@@ -3394,7 +3393,13 @@ function buildMediaStackGroup(entrys) {
             .then(need => { if (need) modalToast(t('messages.attachPreviewFailed')); })
             .catch(() => modalToast(t('messages.attachPreviewFailed')));
           import('./lightbox.js')
-            .then((lb) => { if (!lb.openImageGallery(group, gi)) single(); })
+            .then((lb) => {
+              const rowWrap = area.closest('[data-message-id]');
+              const onQuote = rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
+                ? (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it)
+                : null;
+              if (!lb.openImageGallery(group, gi, onQuote ? { onQuote } : undefined)) single();
+            })
             .catch(single);
           return;
         }
@@ -3565,9 +3570,14 @@ export function previewAttachmentOf(att, card, kind, src) {
         try { item.blob = (await api.downloadAttachment(att.id)).blob; }
         catch (err) { if (!thumbUrl) throw err; item = { kind: mediaType, name, src: thumbUrl }; }
       }
-      if (!lb.openImageGallery([item], 0)) {
+      const rowWrap = card && card.closest ? card.closest('[data-message-id]') : null;
+      const onQuote = rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
+        ? (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it)
+        : null;
+      const quoteOpt = onQuote ? { onQuote } : undefined;
+      if (!lb.openImageGallery([item], 0, quoteOpt)) {
         if (!thumbUrl) throw new Error('No media source');
-        lb.openImageGallery([{ kind: mediaType, name, src: thumbUrl }], 0);
+        lb.openImageGallery([{ kind: mediaType, name, src: thumbUrl }], 0, quoteOpt);
       }
     })().catch(() => window.__showToast?.(t('messages.attachPreviewFailed'), 'error'));
     return false;
@@ -4809,6 +4819,7 @@ export function bubbleEl(m, conv) {
   // msgmenu 一期：被引消息 id 挂**气泡节点** dataset（🔴「跳转」的**唯一**预留挂点；
   // 跳转逻辑本批不写）。同一函数也在 `keyedDiff` 复用分支调用（收敛点单一）。
   syncQuoteDataset(wrap, m, conv);
+  /** @type {any} */ (wrap).__nfFmQuote = (item) => startQuote(wrap, conv, item);
 
   // #290 addendum §3.3: bubble right-click = primary desktop entry for
   // 转发给 agent (same action as the hover/header buttons - one handler).
@@ -4891,8 +4902,18 @@ export function bubbleEl(m, conv) {
   fwd.title = t('messages.forwardToAgent');
   fwd.setAttribute('aria-label', t('messages.forwardToAgent'));
   fwd.addEventListener('click', () => forwardBubble(wrap, conv));
+  const quoteBtn = el('button', 'fm-msg-act fm-msg-quote msg-quote-btn');
+  const quoteIcon = quoteEntryIconNode();
+  if (quoteIcon) quoteBtn.replaceChildren(quoteIcon);
+  quoteBtn.title = t('messages.quote');
+  quoteBtn.setAttribute('aria-label', t('messages.quote'));
+  quoteBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    startQuote(wrap, conv);
+  });
   actions.appendChild(copyBtn);
   actions.appendChild(fwd);
+  actions.appendChild(quoteBtn);
   // 分隔符 = 主会话**真节点**（`.duration-badge-divider` / 设备面 `.dropbox-msg-divider`
   // 同族；本面口径类 = `.fm-msg-divider`，sapphire.css 既有定义 1px×10px currentColor
   // @.2 + flex-shrink:0）—— fm-footer-align 批 2026-11-02：旧形态用
@@ -6042,11 +6063,21 @@ async function jumpToQuote(box) {
 // ── 引用态（输入框面：被引消息摘要 + 可取消）────────────────────────────
 /** 进入引用态。只读气泡既有 `dataset`（`data-message-id`/`data-body`/`data-created-at`，
  *  见 `bubbleEl`）⇒ **零新增数据面**。 */
-function startQuote(wrap, conv) {
+function startQuote(wrap, conv, item = null) {
   if (!wrap || !conv) return;
   const rawBody = wrap.dataset.body || '';
   // 引用一条「本身就是引用的」消息 ⇒ 只取它的正文（信封不再嵌套：一层引用一个信封）。
   const inner = parseQuoteBody(rawBody);
+  let bodyText = inner ? inner.reply : rawBody;
+  if (!String(bodyText).trim()) {
+    const itemName = item && item.name ? String(item.name).trim() : '';
+    const domAttName = wrap.querySelector('.fm-att-name, .pop-file-name')?.textContent?.trim() || '';
+    const imgAlt = wrap.querySelector('img[alt]')?.getAttribute('alt')?.trim() || '';
+    const label = itemName || domAttName || imgAlt;
+    const isMedia = (item && (item.kind === 'image' || item.kind === 'video'))
+      || !!wrap.querySelector('.fm-att-stack, .pop-media-flat, img.pop-img, img.nf-zoom-img');
+    bodyText = label ? (isMedia ? `${t('chat.quoteTypeImage')} ${label}` : label) : (isMedia ? t('chat.quoteTypeImage') : '');
+  }
   // D-1（群面署名，作者已裁随批）：发送者 id 的**唯一**查询点 —— 群窗入站气泡挂
   // `.fm-msg-sender[data-sender-id]`（既有渲染点，仅群 + 仅入站）；群内**自发言**
   // 无该子节点 ⇒ 走既有 viewer 身份单点 `groupSelfUserId()`（零新增数据面）。
@@ -6065,7 +6096,7 @@ function startQuote(wrap, conv) {
       direction: wrap.classList.contains('out') ? 'out' : 'in',
       date: refDate(wrap.dataset.createdAt),
     },
-    content: { fullText: inner ? inner.reply : rawBody },
+    content: { fullText: bodyText },
   });
   if (!ref) return;
   pendingQuoteRef = ref;
@@ -6690,7 +6721,12 @@ function resortAndRender() {
  */
 async function sendAttachCurrent(conv, fileList) {
   if (!modalEls || !conv) return false; // 社交同标准批：早退 = 未受理（队列保留）
-  const text = modalEls.input.value.trim();
+  const rawText = modalEls.input.value.trim();
+  const quote = pendingQuoteRef;
+  const text = quote ? buildQuoteBody(quote, rawText) : rawText;
+  const quoteRefId = quote ? wireQuoteId(quote.source?.messageId) : '';
+  const replyToMessageId = quoteRefId ? Number(quoteRefId) : undefined;
+  if (quote) clearQuote();
   // 件集在**第一个 await 之前**取定：调用方（纸夹 input）随后即清 `value`，
   // 而 `File` 对象本身在本次任务内保持有效。
   const files = Array.from(fileList || []);
@@ -6708,12 +6744,16 @@ async function sendAttachCurrent(conv, fileList) {
   // 「有乐观气泡的腿 = 卡不出百分比（反馈由气泡承担）；无乐观面的腿 = 卡给进度条 + 数值」
   // 由 R6-friend / R6-group 两格的「个案」升为**规则**（消除三面漂移）。
   const caps = capabilitiesOf(conv, optimistic ? SEND_LEG.ATTACH_OPTIMISTIC : SEND_LEG.ATTACH);
-  const res = await sendFiles(conv, files, text, optimistic ? {
-    quiet: !caps.numericProgress, // ④：本路径不给百分比（反馈 = 乐观直显）
-    onUploaded: (attachmentId, file) => { if (pending) noteUploadedForPending(pending, attachmentId, file); },
-  } : undefined);
+  const sendOpts = {
+    ...(replyToMessageId ? { replyToMessageId } : {}),
+    ...(optimistic ? {
+      quiet: !caps.numericProgress, // ④：本路径不给百分比（反馈 = 乐观直显）
+      onUploaded: (attachmentId, file) => { if (pending) noteUploadedForPending(pending, attachmentId, file); },
+    } : {}),
+  };
+  const res = await sendFiles(conv, files, text, Object.keys(sendOpts).length ? sendOpts : undefined);
   if (!res.ok) {
-    if (pending) rollbackOptimisticAttach(pending, text);
+    if (pending) rollbackOptimisticAttach(pending, rawText);
     modalToast(res.reason || t('messages.attachFailed'));
     return false; // 正文回填见 rollbackOptimisticAttach（与 sendCurrent 的失败面同语义：正文不丢）；
     // 社交同标准批：失败也如实上报 ⇒ dispatchSend 保留预发送队列（可重试）。
@@ -8683,8 +8723,11 @@ async function sendDeviceCurrent(conv, opts) {
   if (!modalEls || !conv || !conv.device) return;
   // 重试面（气泡上的重试键）把正文与键**显式带来**（正文此时只在气泡上，不回填输入框）。
   const fromOpts = !!(opts && opts.body);
-  const body = String(fromOpts ? opts.body : modalEls.input.value).trim();
-  if (!body || body.length > 2000) return; // D8：与好友窗同闸（2000，服务端无 enforcement）
+  const rawBody = String(fromOpts ? opts.body : modalEls.input.value).trim();
+  if (!rawBody || rawBody.length > 2000) return; // D8：与好友窗同闸（2000，服务端无 enforcement）
+  const quote = !fromOpts ? pendingQuoteRef : null;
+  const body = quote ? buildQuoteBody(quote, rawBody) : rawBody;
+  if (quote) clearQuote();
   const selfId = selfDeviceId();
   if (conv.sourceServer && !selfId) {
     modalToast(t('messages.deviceSendUnavailable'));

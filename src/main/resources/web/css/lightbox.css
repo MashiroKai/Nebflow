@@ -350,6 +350,7 @@ body.mobile-layer .nf-lightbox-nav { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .nf-lightbox-opentab { transition: none; }
   .nf-lightbox-fav { transition: none; }
+  .nf-lightbox-quote { transition: none; }
 }
 
 .nf-lightbox-fav {
@@ -385,4 +386,39 @@ body.mobile-layer .nf-lightbox-nav { display: none; }
 }
 .nf-lightbox-fav.is-on svg {
   fill: currentColor;
+}
+
+.nf-lightbox-quote {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 3;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ds-ink-inverse);
+  cursor: pointer;
+  opacity: 0.65;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+.nf-lightbox-quote svg {
+  width: 16px;
+  height: 16px;
+}
+.nf-lightbox[data-nf-lb-fav="on"] .nf-lightbox-quote,
+.nf-lightbox[data-nf-lb-gallery="on"] .nf-lightbox-quote {
+  right: 54px;
+}
+.nf-lightbox[data-nf-lb-gallery="on"][data-nf-lb-fav="on"] .nf-lightbox-quote {
+  right: 92px;
+}
+.nf-lightbox-quote:hover { opacity: 0.92; transform: scale(1.08); }
+.nf-lightbox-quote:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }

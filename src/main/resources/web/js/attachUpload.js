@@ -656,45 +656,57 @@ export async function sendFiles(conv, fileList, text, opts) {
   /** ① imgmsg 批：逐件上传回执的**加性回调**（缺席 ⇒ 逐字现状）。调用方据此把
    *  「本机件 → 附件 id」的强键与句柄登记进未决乐观项（回显认领的身份判据）。 */
   const onUploaded = opts && typeof opts.onUploaded === 'function' ? opts.onUploaded : null;
-  const ids = [];
-  // ── S1 排队（uxconsist Phase B · §3.2 排队行前置 / §5 R8-friend + R8-group）────
-  // 件集在**动作入口**（第一个 await 之前）**全量登记为 `queued` 行**，轮到本件才转
-  // `uploading`。传输行为**零变化** —— 仍是同一条串行 for 循环，队列只是把既有
-  // 「一次一件、按序进行」的语义**可见化**（禁借排队改并发/改顺序）。
+  const UPLOAD_CONCURRENCY = 3;
   const batch = files.map(file => beginItem(convId, nextUploadId(), file, action, quiet, UPLOAD_STATE.QUEUED));
-  for (let i = 0; i < files.length; i += 1) {
-    const file = files[i];
-    const item = batch[i];
-    item.state = UPLOAD_STATE.UPLOADING; // 轮到本件（S1 → S2/S3）
-    paint();
-    const res = await uploadOne(item, file, targetId);
-    if (res.ok) {
-      item.attachmentId = res.attachmentId;
-      item.bytesSent = file.size;
-      item.totalBytes = file.size;
-      ids.push(res.attachmentId);
-      if (onUploaded) {
-        // 🔴 回调失败**绝不**影响发送链（与「回执面永不影响用户」同一条纪律）。
-        try { onUploaded(res.attachmentId, file); } catch { /* non-critical */ }
+  const idsByIndex = new Array(files.length);
+  let nextIdx = 0;
+  let firstFailure = null;
+  const workerCount = Math.max(1, Math.min(files.length, Number(opts && opts.concurrency) || UPLOAD_CONCURRENCY));
+  const runWorker = async () => {
+    while (true) {
+      if (firstFailure) return;
+      const i = nextIdx;
+      nextIdx += 1;
+      if (i >= files.length) return;
+      const file = files[i];
+      const item = batch[i];
+      item.state = UPLOAD_STATE.UPLOADING;
+      paint();
+      const res = await uploadOne(item, file, targetId);
+      if (res.ok) {
+        item.attachmentId = res.attachmentId;
+        item.bytesSent = file.size;
+        item.totalBytes = file.size;
+        idsByIndex[i] = res.attachmentId;
+        if (onUploaded) {
+          // 🔴 回调失败**绝不**影响发送链（与「回执面永不影响用户」同一条纪律）。
+          try { onUploaded(res.attachmentId, file); } catch { /* non-critical */ }
+        }
+      } else {
+        item.state = res.code === 'cancelled' ? UPLOAD_STATE.CANCELLED : UPLOAD_STATE.FAILED;
+        item.code = res.code || 'upload_failed';
+        item.error = res.message || t('messages.attachFailed');
+        if (!firstFailure) firstFailure = item;
+        return;
       }
-    } else {
-      item.state = res.code === 'cancelled' ? UPLOAD_STATE.CANCELLED : UPLOAD_STATE.FAILED;
-      item.code = res.code || 'upload_failed';
-      item.error = res.message || t('messages.attachFailed');
-      // 取消 ⇒ 用户主动停 ⇒ 剩余件不再上传（禁「偷偷继续传」）。
-      // 剩余件 = **本批已登记的排队行**（S1 → 未发），就地翻终态（不再另建条目：
-      // 同一次动作在屏上恒一组卡，禁两套行）。
-      const reasonKey = item.state === UPLOAD_STATE.CANCELLED ? 'messages.attachCancelledRest' : 'messages.attachNotSentRest';
-      for (let j = i + 1; j < files.length; j += 1) {
-        const rest = batch[j];
+    }
+  };
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  if (firstFailure) {
+    const reasonKey = firstFailure.state === UPLOAD_STATE.CANCELLED
+      ? 'messages.attachCancelledRest'
+      : 'messages.attachNotSentRest';
+    for (const rest of batch) {
+      if (rest.state === UPLOAD_STATE.QUEUED) {
         rest.state = UPLOAD_STATE.SKIPPED;
-        rest.code = item.code;
+        rest.code = firstFailure.code;
         rest.error = t(reasonKey);
       }
-      paint();
-      return { ok: false, reason: item.error };
     }
+    paint();
+    return { ok: false, reason: firstFailure.error };
   }
+  const ids = idsByIndex;
 
   // 全部上传成功 ⇒ 发消息（正文可空：服务端 §B.4 生成占位正文）。
   // 幂等键 = 第 4 实参（P2-b 落地签名：`(…, attachments, clientMsgId)`，现读非猜形）。
@@ -702,9 +714,12 @@ export async function sendFiles(conv, fileList, text, opts) {
   // 需要它；改前本层把它丢掉 ⇒ 调用方只能等回显腿，正是重复面的温床）。
   let sentMessageId = '';
   try {
+    const replyToId = opts && Number.isInteger(opts.replyToMessageId) && opts.replyToMessageId > 0
+      ? opts.replyToMessageId
+      : undefined;
     const resp = conv.kind === 'group'
       ? await api.sendGroupMessage(conv.conversationId, text, ids, clientMsgId)
-      : await api.sendFriendMessage(conv.friend.userId, text, ids, clientMsgId);
+      : await api.sendFriendMessage(conv.friend.userId, text, ids, clientMsgId, replyToId);
     if (resp && resp.messageId !== undefined && resp.messageId !== null) sentMessageId = String(resp.messageId);
   } catch (e) {
     const message = t('messages.attachSendFailed');
