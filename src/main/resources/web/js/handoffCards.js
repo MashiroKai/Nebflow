@@ -1,5 +1,5 @@
 // handoffCards.js — Phase 3: HandoffToBot receipt card & Bot selection card renderers (pure leaf module).
-import { appendTextWithRefs } from './utils.js';
+import { appendTextWithRefs, resolveBotAvatarSrc } from './utils.js';
 import { authHeaders } from './flowHelpers.js';
 import state from './state.js';
 
@@ -10,10 +10,11 @@ function notifyToast(message, type = 'error') {
 export const HANDOFF_RECEIPT_SENTINEL = '___HANDOFF_RECEIPT_JSON___';
 
 function renderLeafBotAvatar(bot, size = 36) {
-  if (bot?.avatarUrl) {
+  const src = resolveBotAvatarSrc(bot);
+  if (src) {
     const img = document.createElement('img');
     img.className = 'bot-avatar-img';
-    img.src = bot.avatarUrl;
+    img.src = src;
     img.alt = bot.name || 'Bot';
     img.width = size;
     img.height = size;
