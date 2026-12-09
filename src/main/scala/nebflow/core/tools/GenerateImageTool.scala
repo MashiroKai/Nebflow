@@ -85,11 +85,26 @@ object GenerateImageTool extends Tool:
     if result.startsWith(PopSentinel) then "image shown in chat"
     else result.split("\n").headOption.getOrElse(result)
 
+  private val DisallowedAgentNames: Set[String] =
+    nebflow.core.entity.BuiltinAgents.Names - nebflow.actor.RootAgentIdentity.Name
+
+  private[tools] def isAuthorizedCaller(ctx: ToolContext): Boolean =
+    ctx.isRootAgent ||
+      (ctx.depth == 0 && ctx.executionIdentity.exists(id => id.role == "root" || id.role == "bot" || id.role == "temp")) ||
+      (ctx.depth == 0 && ctx.agentDef.exists(_.name == "temp")) ||
+      (ctx.depth == 0 &&
+        !ctx.agentDef.exists(d => DisallowedAgentNames.contains(d.name)) &&
+        ctx.sessionId.exists(sid =>
+          nebflow.shared.SessionScope.isMainSession(sid) && !nebflow.core.ask.AskSessions.isAskSession(sid)
+        ))
+
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] = IO.defer {
-    if !ctx.isRootAgent then
+    if !isAuthorizedCaller(ctx) then
       IO.pure(
         Left(
-          ToolError("GenerateImage is Nebula-only (IMAGEGEN_ROOT_ONLY) — delegates use the imagegen plugin instead.")
+          ToolError(
+            "GenerateImage is only available in main/Bot/Temp sessions (IMAGEGEN_ROOT_ONLY) — delegates use the imagegen plugin instead."
+          )
         )
       )
     else

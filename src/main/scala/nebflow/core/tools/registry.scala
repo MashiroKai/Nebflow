@@ -271,6 +271,15 @@ object ToolRegistry:
   private[nebflow] def imageGenTools(compiledIn: Boolean, panelEnabled: Boolean): Map[String, Tool] =
     if compiledIn && panelEnabled then Map("GenerateImage" -> GenerateImageTool) else Map.empty
 
+  /** Syncs GenerateImage registration after runtime settings changes without requiring restart. */
+  def syncImageGenTool(): Unit =
+    if nebflow.core.ImageGenSeal.CompiledIn && nebflow.service.ConfigService.imagegenEnabledForToolFace then
+      tools.putIfAbsent("GenerateImage", GenerateImageTool)
+      ()
+    else
+      tools.remove("GenerateImage")
+      ()
+
   def TOOL_MAP: Map[String, Tool] = tools.asScala.toMap
 
   /**

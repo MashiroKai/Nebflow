@@ -158,7 +158,7 @@ class GenerateImageToolSpec extends munit.FunSuite:
 
   // ── T5 三面闸 ─────────────────────────────────────────────────────────────
 
-  test("T5a 身份闸：非 Nebula 身份拒绝（IMAGEGEN_ROOT_ONLY）") {
+  test("T5a 身份闸：非主会话/非 Bot/非 Temp 身份拒绝（IMAGEGEN_ROOT_ONLY）") {
     val ctx = ToolContext(
       projectRoot = os.pwd.toString,
       agentDef = Some(AgentDef(name = "nebflow", description = "executor")),
@@ -166,6 +166,27 @@ class GenerateImageToolSpec extends munit.FunSuite:
     )
     val result = GenerateImageTool.call(input("a cat"), ctx).unsafeRunSync()
     assert(result.isLeft && result.left.toOption.get.message.contains("IMAGEGEN_ROOT_ONLY"), s"got $result")
+    assert(!GenerateImageTool.isAuthorizedCaller(ctx.copy(sessionId = Some("delegate-12345678"))))
+    assert(!GenerateImageTool.isAuthorizedCaller(ctx.copy(sessionId = Some("ask-12345678"), agentDef = None)))
+    assert(!GenerateImageTool.isAuthorizedCaller(rootCtx().copy(depth = 1)))
+  }
+
+  test("T5a-2 身份闸：Spider/root、Bot 与 Temp 主会话均放行") {
+    val tempCtx = ToolContext(
+      projectRoot = os.pwd.toString,
+      agentDef = Some(AgentDef(name = "temp", description = "temp")),
+      depth = 0
+    )
+    val botCtx = ToolContext(
+      projectRoot = os.pwd.toString,
+      agentDef = Some(AgentDef(name = "custom-bot", description = "bot")),
+      sessionId = Some("3f2b0c1a-1111-2222-3333-444455556666"),
+      executionIdentity = Some(ToolExecutionIdentity.issue("custom-bot", "bot")),
+      depth = 0
+    )
+    assert(GenerateImageTool.isAuthorizedCaller(rootCtx()))
+    assert(GenerateImageTool.isAuthorizedCaller(tempCtx))
+    assert(GenerateImageTool.isAuthorizedCaller(botCtx))
   }
 
   test("T5b prompt 空 → IMAGEGEN_PROMPT") {

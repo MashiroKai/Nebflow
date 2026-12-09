@@ -707,6 +707,7 @@ private[gateway] object ConfigRoutes:
             ConfigService.setImagegenSection(body).flatMap {
               case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
               case Right(_) =>
+                nebflow.core.tools.ToolRegistry.syncImageGenTool()
                 wsHub.broadcast(Json.obj("type" -> "configUpdated".asJson, "success" -> true.asJson)) *>
                   Ok(Json.obj("updated" -> true.asJson))
             }

@@ -76,7 +76,8 @@ object BotIdentityResolver:
   def buildBotAllowedToolSet(
     sessionId: Option[String],
     authorizedPlugins: Set[String],
-    registeredTools: Set[String] = ToolRegistry.registeredToolNames.toSet
+    registeredTools: Set[String] = ToolRegistry.registeredToolNames.toSet,
+    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled
   ): Set[String] =
     val pluginTools =
       sessionId match
@@ -93,7 +94,8 @@ object BotIdentityResolver:
             val engineTools = PluginRegistry.engineGrantFor(serverIds)
             mcpTools ++ builtinTools ++ engineTools
         case _ => Set.empty[String]
-    BotMandatoryTools ++ pluginTools
+    val imagegenTools = if imagegenEnabled then Set("GenerateImage") else Set.empty[String]
+    BotMandatoryTools ++ imagegenTools ++ pluginTools
 
   def buildBotTailContext(sessionId: Option[String], authorizedPlugins: Set[String]): List[Message] =
     sessionId match

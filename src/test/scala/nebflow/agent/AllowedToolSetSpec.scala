@@ -99,6 +99,12 @@ class AllowedToolSetSpec extends FunSuite:
     def wireListForTempSession(defn: AgentDef, tempSession: Boolean): List[String] =
       buildToolList(defn, 0, tempSession = tempSession).getOrElse(Nil).map(_.name)
 
+    def allowedForTempSession(defn: AgentDef, imagegenEnabled: Boolean): Set[String] =
+      buildAllowedToolSet(defn, 0, tempSession = true, imagegenEnabled = imagegenEnabled)
+
+    def allowedForStandaloneBot(defn: AgentDef, imagegenEnabled: Boolean): Set[String] =
+      buildAllowedToolSet(defn, 0, imagegenEnabled = imagegenEnabled)
+
   end CoreProbe
 
   private def mkDef(name: String, tools: List[String], mcpServers: List[String] = Nil): AgentDef =
@@ -887,11 +893,14 @@ class AllowedToolSetSpec extends FunSuite:
   test("tempSession = true produces exact TempSessionAllowedTools wire schemas with zero orchestration leaks"):
     val nebula = mkDef("Nebula", Nil)
     val tempDef = mkDef(BotIdentityResolver.TempSessionAgentName, Nil)
+    val expectedWire = nebflow.core.ask.AskSessions.tempSessionAllowedTools(
+      AgentCore.isImageGenToolEnabled && ToolRegistry.TOOL_MAP.contains("GenerateImage")
+    )
     List(nebula, tempDef).foreach { defn =>
       val planNames = CoreProbe.wirePlanForTempSession(defn, tempSession = true).toSet
       val listNames = CoreProbe.wireListForTempSession(defn, tempSession = true).toSet
-      assertEquals(planNames, nebflow.core.ask.AskSessions.TempSessionAllowedTools)
-      assertEquals(listNames, nebflow.core.ask.AskSessions.TempSessionAllowedTools)
+      assertEquals(planNames, expectedWire)
+      assertEquals(listNames, expectedWire)
       assert(planNames.contains("AskUserQuestion"), "tempSession must expose AskUserQuestion")
       assert(planNames.contains("Pop"), "tempSession must expose Pop")
       assert(planNames.contains("Card"), "tempSession must expose Card")
@@ -899,6 +908,14 @@ class AllowedToolSetSpec extends FunSuite:
         assert(!planNames.contains(forbidden), s"tempSession must not expose orchestration tool $forbidden")
       }
     }
+
+  test("imagegen toggle gates GenerateImage for Temp and standalone Bot sessions"):
+    val tempDef = mkDef(BotIdentityResolver.TempSessionAgentName, Nil)
+    val customBot = mkDef("custom-bot", List("Read"))
+    assert(CoreProbe.allowedForTempSession(tempDef, imagegenEnabled = true).contains("GenerateImage"))
+    assert(!CoreProbe.allowedForTempSession(tempDef, imagegenEnabled = false).contains("GenerateImage"))
+    assert(CoreProbe.allowedForStandaloneBot(customBot, imagegenEnabled = true).contains("GenerateImage"))
+    assert(!CoreProbe.allowedForStandaloneBot(customBot, imagegenEnabled = false).contains("GenerateImage"))
 
   test("tempSession prompt isolation: defaults non-modification tasks to self-handling & restricts HandoffToBot, excludes root routing & memory"):
     val ctx = PromptSections.PromptContext(

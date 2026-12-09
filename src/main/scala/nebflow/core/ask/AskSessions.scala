@@ -65,6 +65,11 @@ object AskSessions:
   val TempSessionAllowedTools: Set[String] =
     KernelBaseTools ++ Set("WebSearch", "WebFetch", "AskUserQuestion", "Pop") ++ UserFacingOnlyTools
 
+  /** Temp session toolset gated by the runtime imagegen setting (adds GenerateImage when enabled). */
+  def tempSessionAllowedTools(imagegenEnabled: Boolean): Set[String] =
+    if imagegenEnabled then TempSessionAllowedTools + "GenerateImage"
+    else TempSessionAllowedTools
+
   /** Canvas Ask toolset: Ask exclusives + Kernel base tools + WebSearch/WebFetch + ChatHistorySearch + HandoffToBot + Card (no Pop). */
   val AllowedTools: Set[String] =
     AskExclusiveTools ++ (TempSessionAllowedTools - "AskUserQuestion" - "Pop")
