@@ -28,6 +28,12 @@ import { key, deviceKey, deviceScopePrefix, getDeviceScopeId, onDeviceScopeChang
 import { t } from './i18n.js';
 import { makeReference } from './reference.js';
 import { initCanvasDrop } from './canvasDrop.js';
+import { openTermSearch, setTermSearchOpenHandler } from './termSearch.js';
+setTermSearchOpenHandler(({ resolvedPath }) => {
+  if (!resolvedPath) return;
+  import('./explorer.js').then(({ revealExplorerPath }) => revealExplorerPath(resolvedPath)).catch(() => {});
+});
+export { openTermSearch };
 import { authHeaders } from './flowHelpers.js'; // Bearer token for REST withAuth (/api/canvas-tabs)
 // 「在访达/文件管理器中显示」REST 单点（pop-file-card-ctx 批 2026-12-01 自本文件
 // 收敛为共享模块——Pop 文件卡右键同取一份；端点/能力缓存/动作/探测/文案映射）。

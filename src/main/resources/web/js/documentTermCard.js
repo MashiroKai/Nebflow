@@ -6,7 +6,37 @@
 // 产出文档查不到 ⇒ 弹窗空白。现在改查文档元数据端点（服务端按路径读文档本身），
 // 身份判定由服务端的路径解析承担，本文件不再自己猜。
 import { authHeaders } from './flowHelpers.js';
+import { t } from './i18n.js';
 import { createUiCloseButton } from './uiKit.js';
+
+function positionCard(card, trigger) {
+  const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+  const vpLeft = vv ? vv.offsetLeft : 0;
+  const vpTop = vv ? vv.offsetTop : 0;
+  const vpW = vv ? vv.width : window.innerWidth;
+  const vpH = vv ? vv.height : window.innerHeight;
+  const margin = 16;
+  const gap = 8;
+  const r = trigger.getBoundingClientRect();
+  card.style.maxHeight = `${Math.max(160, vpH - margin * 2)}px`;
+  const cardW = card.offsetWidth;
+  const cardH = card.offsetHeight;
+  const x = Math.max(vpLeft + margin, Math.min(r.left, vpLeft + vpW - cardW - margin));
+  const spaceBelow = (vpTop + vpH - margin) - (r.bottom + gap);
+  const spaceAbove = (r.top - gap) - (vpTop + margin);
+  let y;
+  if (spaceBelow >= cardH || spaceBelow >= spaceAbove) {
+    y = r.bottom + gap;
+    if (spaceBelow < cardH) card.style.maxHeight = `${Math.max(120, spaceBelow)}px`;
+  } else {
+    const avail = Math.max(120, spaceAbove);
+    if (spaceAbove < cardH) card.style.maxHeight = `${avail}px`;
+    const clampedH = Math.min(cardH, avail);
+    y = Math.max(vpTop + margin, r.top - clampedH - gap);
+  }
+  card.style.left = `${x}px`;
+  card.style.top = `${y}px`;
+}
 
 let active = null;
 let generation = 0;
@@ -60,8 +90,8 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
     header.className = 'document-term-header';
     const closeBtn = createUiCloseButton({
       className: 'document-term-close',
-      ariaLabel: '关闭',
-      title: '关闭',
+      ariaLabel: t('termPreview.close'),
+      title: t('termPreview.close'),
       onClick: () => closeCard(true),
     });
     header.append(closeBtn, heading);
@@ -72,10 +102,7 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
   document.body.append(card);
   active = { card, trigger, onClose };
   const current = ++generation;
-  const rect = trigger.getBoundingClientRect();
-  const x = Math.max(8, Math.min(rect.left, window.innerWidth - card.offsetWidth - 8));
-  const y = rect.bottom + 8 + card.offsetHeight <= window.innerHeight ? rect.bottom + 8 : Math.max(8, rect.top - card.offsetHeight - 8);
-  card.style.left = `${x}px`; card.style.top = `${y}px`;
+  positionCard(card, trigger);
   let resolvedPath = '';
   button.addEventListener('click', () => { if (!term && !project) { closeCard(false); openDocument(resolvedPath); } });
   // Place the button immediately after the trigger in keyboard order without
@@ -96,8 +123,8 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
     header.className = 'document-term-header';
     const closeBtn = createUiCloseButton({
       className: 'document-term-close',
-      ariaLabel: '关闭',
-      title: '关闭',
+      ariaLabel: t('termPreview.close'),
+      title: t('termPreview.close'),
       onClick: () => closeCard(true),
     });
     heading.replaceWith(header);
@@ -153,6 +180,7 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
       currentData = data;
       heading.textContent = data.title || '词条';
       summary.textContent = data.summary || '';
+      summary.classList.toggle('document-term-empty', Boolean(data.empty));
       metadata.textContent = data.metadata || '';
       metadata.hidden = !data.metadata;
       if (data.error) {
@@ -162,7 +190,7 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
         errorEl.textContent = '';
         errorEl.hidden = true;
       }
-      const openLabel = data.openLabel || '↗ 打开原词条';
+      const openLabel = data.openLabel || `↗ ${t('termPreview.openSource')}`;
       button.hidden = !data.open;
       button.disabled = false;
       button.textContent = data.open ? openLabel : '';
@@ -179,12 +207,14 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
       if (data.retry && !retry) {
         retry = document.createElement('button');
         retry.type = 'button'; retry.className = 'document-term-open document-term-secondary document-term-retry';
-        retry.textContent = '重试'; card.append(retry);
+        retry.textContent = t('termPreview.retry'); card.append(retry);
       }
-      if (retry) { retry.hidden = !data.retry; retry.onclick = data.retry || null; }
-      const r = trigger.getBoundingClientRect();
-      card.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - card.offsetWidth - 8))}px`;
-      card.style.top = `${r.bottom + 8 + card.offsetHeight <= window.innerHeight ? r.bottom + 8 : Math.max(8, r.top - card.offsetHeight - 8)}px`;
+      if (retry) {
+        retry.textContent = t('termPreview.retry');
+        retry.hidden = !data.retry;
+        retry.onclick = data.retry || null;
+      }
+      positionCard(card, trigger);
     };
     update(term);
     return { update };
