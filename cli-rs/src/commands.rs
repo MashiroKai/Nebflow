@@ -1,9 +1,9 @@
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{IsTerminal, Read, Seek, SeekFrom, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Duration, SystemTime};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::json;
 
@@ -605,12 +605,51 @@ fn http_fetch_text(url: &str) -> Result<String, String> {
     Err(format!("failed to fetch {url}"))
 }
 
+fn http_probe_content_length(url: &str) -> Option<u64> {
+    let curl = find_in_path(if cfg!(windows) { "curl.exe" } else { "curl" })?;
+    let out = Command::new(curl)
+        .args(["-fsSLI", "--connect-timeout", "5", "--max-time", "10", url])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let headers = String::from_utf8_lossy(&out.stdout);
+    headers
+        .lines()
+        .filter_map(|line| {
+            let (k, v) = line.split_once(':')?;
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                v.trim().parse::<u64>().ok()
+            } else {
+                None
+            }
+        })
+        .next_back()
+}
+
 fn http_download_file(url: &str, dest: &Path) -> Result<(), String> {
+    http_download_file_with_progress(url, dest, None, |_, _, _| {})
+}
+
+fn http_download_file_with_progress<F>(
+    url: &str,
+    dest: &Path,
+    total_hint: Option<u64>,
+    mut on_progress: F,
+) -> Result<(), String>
+where
+    F: FnMut(u64, Option<u64>, u64),
+{
     if let Some(parent) = dest.parent() {
         let _ = fs::create_dir_all(parent);
     }
+    let _ = fs::remove_file(dest);
+    let total_bytes = total_hint.or_else(|| http_probe_content_length(url));
+    let start = Instant::now();
+
     if let Some(curl) = find_in_path(if cfg!(windows) { "curl.exe" } else { "curl" }) {
-        let out = Command::new(curl)
+        let mut child = Command::new(curl)
             .args([
                 "-fsSL",
                 "--connect-timeout",
@@ -621,10 +660,42 @@ fn http_download_file(url: &str, dest: &Path) -> Result<(), String> {
                 &dest.to_string_lossy(),
                 url,
             ])
-            .output()
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(|e| format!("curl failed: {e}"))?;
-        if out.status.success() {
-            return Ok(());
+
+        on_progress(0, total_bytes, 0);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let final_bytes = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+                    let elapsed = start.elapsed().as_secs_f64().max(0.001);
+                    let speed = (final_bytes as f64 / elapsed) as u64;
+                    if status.success() {
+                        on_progress(final_bytes, total_bytes.or(Some(final_bytes)), speed);
+                        return Ok(());
+                    }
+                    let mut err_buf = String::new();
+                    if let Some(mut stderr) = child.stderr.take() {
+                        let _ = stderr.read_to_string(&mut err_buf);
+                    }
+                    let msg = err_buf.trim().to_string();
+                    return Err(if msg.is_empty() {
+                        format!("curl exited with status {status}")
+                    } else {
+                        msg
+                    });
+                }
+                Ok(None) => {
+                    let bytes = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+                    let elapsed = start.elapsed().as_secs_f64().max(0.001);
+                    let speed = (bytes as f64 / elapsed) as u64;
+                    on_progress(bytes, total_bytes, speed);
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+                Err(e) => return Err(format!("curl wait failed: {e}")),
+            }
         }
     }
     #[cfg(windows)]
@@ -634,14 +705,39 @@ fn http_download_file(url: &str, dest: &Path) -> Result<(), String> {
             url.replace('\'', "''"),
             dest.to_string_lossy().replace('\'', "''")
         );
-        let out = Command::new("powershell")
+        let mut child = Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", &ps_cmd])
-            .output()
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(|e| format!("powershell failed: {e}"))?;
-        if out.status.success() {
-            return Ok(());
+        on_progress(0, total_bytes, 0);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let final_bytes = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+                    let elapsed = start.elapsed().as_secs_f64().max(0.001);
+                    let speed = (final_bytes as f64 / elapsed) as u64;
+                    if status.success() {
+                        on_progress(final_bytes, total_bytes.or(Some(final_bytes)), speed);
+                        return Ok(());
+                    }
+                    let mut err_buf = String::new();
+                    if let Some(mut stderr) = child.stderr.take() {
+                        let _ = stderr.read_to_string(&mut err_buf);
+                    }
+                    return Err(err_buf.trim().to_string());
+                }
+                Ok(None) => {
+                    let bytes = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+                    let elapsed = start.elapsed().as_secs_f64().max(0.001);
+                    let speed = (bytes as f64 / elapsed) as u64;
+                    on_progress(bytes, total_bytes, speed);
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+                Err(e) => return Err(format!("powershell wait failed: {e}")),
+            }
         }
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
     #[cfg(not(windows))]
     Err(format!("failed to download {url}"))
@@ -702,16 +798,164 @@ fn replace_self_binary(new_bin: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn resolve_update_channel(
+    channel_arg: Option<&str>,
+    beta_flag: bool,
+    stable_flag: bool,
+    current: &str,
+) -> Result<&'static str, String> {
+    if let Some(ch) = channel_arg {
+        match ch.to_ascii_lowercase().as_str() {
+            "stable" => Ok("stable"),
+            "beta" => Ok("beta"),
+            other => Err(format!(
+                "Invalid --channel '{other}': expected 'stable' or 'beta'"
+            )),
+        }
+    } else if beta_flag {
+        Ok("beta")
+    } else if stable_flag {
+        Ok("stable")
+    } else if current.contains("-beta.") {
+        Ok("beta")
+    } else {
+        Ok("stable")
+    }
+}
+
+fn render_progress_bar(percent: f64, width: usize) -> String {
+    let clamped = percent.clamp(0.0, 100.0);
+    let filled = ((clamped / 100.0) * width as f64).round() as usize;
+    let filled = filled.min(width);
+    let empty = width.saturating_sub(filled);
+    if filled > 0 && filled < width {
+        format!(
+            "[{}>{}{}]",
+            "=".repeat(filled.saturating_sub(1)),
+            "",
+            " ".repeat(empty)
+        )
+    } else {
+        format!("[{}{}]", "=".repeat(filled), " ".repeat(empty))
+    }
+}
+
+fn format_bytes_human(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+fn format_speed_human(bps: u64) -> String {
+    if bps < 1024 {
+        format!("{bps} B/s")
+    } else if bps < 1024 * 1024 {
+        format!("{:.1} KB/s", bps as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB/s", bps as f64 / (1024.0 * 1024.0))
+    }
+}
+
+struct UpdateManifestInfo {
+    version: String,
+    jar_url: Option<String>,
+    jar_size_bytes: Option<u64>,
+}
+
+fn fetch_update_target(base: &str, channel: &str) -> Result<UpdateManifestInfo, String> {
+    let manifest_url = if channel == "beta" {
+        format!("{base}/manifest-beta.json")
+    } else {
+        format!("{base}/manifest.json")
+    };
+    if let Ok(raw) = http_fetch_text(&manifest_url) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(ver) = v.get("version").and_then(|x| x.as_str()) {
+                let clean = normalize_version(ver);
+                if !clean.is_empty() {
+                    let jar_obj = v.get("artifacts").and_then(|a| a.get("jar"));
+                    let jar_url = jar_obj
+                        .and_then(|j| j.get("url"))
+                        .and_then(|u| u.as_str())
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+                    let jar_size_bytes = jar_obj
+                        .and_then(|j| j.get("sizeBytes"))
+                        .and_then(|n| n.as_u64())
+                        .filter(|n| *n > 0);
+                    return Ok(UpdateManifestInfo {
+                        version: clean,
+                        jar_url,
+                        jar_size_bytes,
+                    });
+                }
+            }
+        }
+    }
+
+    let pointer_url = if channel == "beta" {
+        format!("{base}/latest-beta-version.txt")
+    } else {
+        format!("{base}/latest-version.txt")
+    };
+    let latest_raw = http_fetch_text(&pointer_url)
+        .map_err(|e| format!("Failed to check {channel} version from {pointer_url}: {e}"))?;
+    let latest = normalize_version(&latest_raw);
+    if latest.is_empty() {
+        return Err(format!("Empty version pointer returned from {pointer_url}"));
+    }
+    Ok(UpdateManifestInfo {
+        version: latest,
+        jar_url: None,
+        jar_size_bytes: None,
+    })
+}
+
+fn fail_update(
+    json_out: bool,
+    channel: &str,
+    current: &str,
+    latest: Option<&str>,
+    failed_step: &str,
+    error: &str,
+) -> i32 {
+    if json_out {
+        println!(
+            "{}",
+            json!({
+                "ok": false,
+                "updated": false,
+                "channel": channel,
+                "current": current,
+                "latest": latest,
+                "step": "failed",
+                "failedStep": failed_step,
+                "error": error
+            })
+        );
+    } else {
+        eprintln!("FAILED at step [{failed_step}]: {error}");
+    }
+    1
+}
+
 pub fn cmd_update(args: &[String], raw_args: &[String], json_out: bool) -> i32 {
     cleanup_old_self_binary();
+    let started_at = Instant::now();
 
     let mut beta = false;
+    let mut stable = false;
     let mut channel_arg: Option<String> = None;
     let mut dry_run = false;
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
             "-b" | "--beta" => beta = true,
+            "--stable" => stable = true,
             "--dry-run" => dry_run = true,
             "-c" | "--channel" => {
                 if i + 1 >= args.len() {
@@ -730,40 +974,33 @@ pub fn cmd_update(args: &[String], raw_args: &[String], json_out: bool) -> i32 {
     }
 
     let current = resolve_version();
-    let channel = if let Some(ch) = channel_arg {
-        match ch.to_ascii_lowercase().as_str() {
-            "stable" => "stable",
-            "beta" => "beta",
-            other => {
-                eprintln!("Invalid --channel '{other}': expected 'stable' or 'beta'");
-                return 1;
-            }
-        }
-    } else if beta || current.contains("-beta.") {
-        "beta"
-    } else {
-        "stable"
-    };
-
-    let base = release_base_url();
-    let pointer_url = if channel == "beta" {
-        format!("{base}/latest-beta-version.txt")
-    } else {
-        format!("{base}/latest-version.txt")
-    };
-
-    let latest_raw = match http_fetch_text(&pointer_url) {
-        Ok(s) => s,
+    let channel = match resolve_update_channel(channel_arg.as_deref(), beta, stable, &current) {
+        Ok(c) => c,
         Err(e) => {
-            eprintln!("Failed to check {channel} version from {pointer_url}: {e}");
+            if json_out {
+                println!(
+                    "{}",
+                    json!({"ok": false, "updated": false, "step": "failed", "failedStep": "checking", "error": e})
+                );
+            } else {
+                eprintln!("{e}");
+            }
             return 1;
         }
     };
-    let latest = normalize_version(&latest_raw);
-    if latest.is_empty() {
-        eprintln!("Empty version pointer returned from {pointer_url}");
-        return 1;
+
+    let base = release_base_url();
+    if !json_out && !dry_run {
+        println!("[1/6] Checking {channel} release (current: {current})...");
     }
+
+    let manifest = match fetch_update_target(&base, channel) {
+        Ok(m) => m,
+        Err(e) => {
+            return fail_update(json_out, channel, &current, None, "checking", &e);
+        }
+    };
+    let latest = manifest.version.clone();
 
     if dry_run {
         let up_to_date = current == latest;
@@ -781,7 +1018,9 @@ pub fn cmd_update(args: &[String], raw_args: &[String], json_out: bool) -> i32 {
         } else if up_to_date {
             println!("Already up to date [{channel}]: {current} (dry-run, no changes made)");
         } else {
-            println!("Update available [{channel}]: {current} -> {latest} (dry-run, no changes made)");
+            println!(
+                "Update available [{channel}]: {current} -> {latest} (dry-run, no changes made)"
+            );
         }
         return 0;
     }
@@ -790,12 +1029,16 @@ pub fn cmd_update(args: &[String], raw_args: &[String], json_out: bool) -> i32 {
         if json_out {
             println!(
                 "{}",
-                json!({"updated": false, "channel": channel, "current": current, "latest": latest})
+                json!({"ok": true, "updated": false, "channel": channel, "current": current, "latest": latest})
             );
         } else {
             println!("Already up to date [{channel}]: {current}");
         }
         return 0;
+    }
+
+    if !json_out {
+        println!("Channel: {channel} | Target: {current} -> {latest}");
     }
 
     let install_dir = resolve_install_dir();
@@ -807,15 +1050,84 @@ pub fn cmd_update(args: &[String], raw_args: &[String], json_out: bool) -> i32 {
         install_dir.join(&jar_name)
     };
     let jar_tmp = jar_dest.with_extension("jar.tmp");
-    let jar_url = format!("{base}/{jar_name}");
+    let jar_url = manifest
+        .jar_url
+        .unwrap_or_else(|| format!("{base}/{jar_name}"));
+
+    let is_tty = std::io::stdout().is_terminal();
+    let mut last_milestone: i32 = -1;
+
+    if !json_out && !is_tty {
+        println!("[2/6] Downloading {jar_name} ({channel})...");
+    }
+
+    if let Err(e) = http_download_file_with_progress(
+        &jar_url,
+        &jar_tmp,
+        manifest.jar_size_bytes,
+        |downloaded, total_opt, speed_bps| {
+            if json_out {
+                return;
+            }
+            let pct_opt = total_opt
+                .filter(|t| *t > 0)
+                .map(|t| ((downloaded as f64 * 100.0) / t as f64).min(100.0));
+            if is_tty {
+                let mut out = std::io::stdout().lock();
+                if let Some(pct) = pct_opt {
+                    let bar = render_progress_bar(pct, 20);
+                    let total = total_opt.unwrap_or(downloaded);
+                    let _ = write!(
+                        out,
+                        "\r\x1b[K[2/6] Downloading {bar} {:5.1}% ({} / {}, {})",
+                        pct,
+                        format_bytes_human(downloaded),
+                        format_bytes_human(total),
+                        format_speed_human(speed_bps)
+                    );
+                } else {
+                    let _ = write!(
+                        out,
+                        "\r\x1b[K[2/6] Downloading {} ({})",
+                        format_bytes_human(downloaded),
+                        format_speed_human(speed_bps)
+                    );
+                }
+                let _ = out.flush();
+            } else if let Some(pct) = pct_opt {
+                let milestone = (pct as i32 / 25) * 25;
+                if milestone > last_milestone && (milestone == 0 || milestone == 25 || milestone == 50 || milestone == 75 || milestone == 100) {
+                    last_milestone = milestone;
+                    let total = total_opt.unwrap_or(downloaded);
+                    println!(
+                        "  [2/6] Downloading {milestone}% ({} / {}, {})",
+                        format_bytes_human(downloaded),
+                        format_bytes_human(total),
+                        format_speed_human(speed_bps)
+                    );
+                }
+            }
+        },
+    ) {
+        if !json_out && is_tty {
+            println!();
+        }
+        let _ = fs::remove_file(&jar_tmp);
+        return fail_update(
+            json_out,
+            channel,
+            &current,
+            Some(&latest),
+            "downloading",
+            &format!("Failed to download {jar_url}: {e}"),
+        );
+    }
+    if !json_out && is_tty {
+        println!();
+    }
 
     if !json_out {
-        println!("Downloading Stand {latest} ({channel})...");
-    }
-    if let Err(e) = http_download_file(&jar_url, &jar_tmp) {
-        let _ = fs::remove_file(&jar_tmp);
-        eprintln!("Failed to download {jar_url}: {e}");
-        return 1;
+        println!("[3/6] Verifying artifact integrity...");
     }
     let valid_jar = File::open(&jar_tmp)
         .ok()
@@ -827,13 +1139,45 @@ pub fn cmd_update(args: &[String], raw_args: &[String], json_out: bool) -> i32 {
         .unwrap_or(false);
     if !valid_jar {
         let _ = fs::remove_file(&jar_tmp);
-        eprintln!("Downloaded JAR is invalid or corrupt: {jar_url}");
-        return 1;
+        return fail_update(
+            json_out,
+            channel,
+            &current,
+            Some(&latest),
+            "verifying",
+            &format!("Downloaded JAR is invalid or corrupt: {jar_url}"),
+        );
+    }
+    if let Some(expected_size) = manifest.jar_size_bytes {
+        let actual_size = fs::metadata(&jar_tmp).map(|m| m.len()).unwrap_or(0);
+        if actual_size != expected_size {
+            let _ = fs::remove_file(&jar_tmp);
+            return fail_update(
+                json_out,
+                channel,
+                &current,
+                Some(&latest),
+                "verifying",
+                &format!(
+                    "Size mismatch for {jar_url}: got {actual_size} bytes, expected {expected_size}"
+                ),
+            );
+        }
+    }
+
+    if !json_out {
+        println!("[4/6] Staging binary & JAR...");
     }
     if let Err(e) = fs::rename(&jar_tmp, &jar_dest) {
         let _ = fs::remove_file(&jar_tmp);
-        eprintln!("Failed to install JAR to {}: {e}", jar_dest.display());
-        return 1;
+        return fail_update(
+            json_out,
+            channel,
+            &current,
+            Some(&latest),
+            "staging",
+            &format!("Failed to install JAR to {}: {e}", jar_dest.display()),
+        );
     }
 
     let mut cli_updated = false;
@@ -855,7 +1199,9 @@ pub fn cmd_update(args: &[String], raw_args: &[String], json_out: bool) -> i32 {
                 Ok(()) => cli_updated = true,
                 Err(e) => {
                     let _ = fs::remove_file(&exe_new);
-                    eprintln!("warning: native CLI binary update skipped: {e}");
+                    if !json_out {
+                        eprintln!("warning: native CLI binary update skipped: {e}");
+                    }
                 }
             }
         } else {
@@ -869,23 +1215,32 @@ pub fn cmd_update(args: &[String], raw_args: &[String], json_out: bool) -> i32 {
     let _ = fs::write(install_dir.join("current-version"), format!("{latest}\n"));
 
     if let Some(java_exe) = find_java() {
+        if !json_out {
+            println!("[5/6] Warming up AppCDS cache...");
+        }
         spawn_appcds_warmup(&install_dir, &latest, &jar_dest, &java_exe);
+    } else if !json_out {
+        println!("[5/6] Skipping AppCDS warmup (java not found)");
     }
 
+    let elapsed_ms = started_at.elapsed().as_millis() as u64;
     if json_out {
         println!(
             "{}",
             json!({
+                "ok": true,
                 "updated": true,
                 "channel": channel,
                 "previous": current,
                 "version": latest,
                 "jar": jar_dest.display().to_string(),
-                "cliUpdated": cli_updated
+                "cliUpdated": cli_updated,
+                "step": "done",
+                "elapsedMs": elapsed_ms
             })
         );
     } else {
-        println!("Updated Stand [{channel}]: {current} -> {latest}");
+        println!("[6/6] Done! Updated Stand [{channel}]: {current} -> {latest}");
     }
     0
 }
@@ -1617,5 +1972,42 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_channel_resolution_and_progress_formatting() {
+        assert_eq!(
+            resolve_update_channel(Some("beta"), false, true, "2026.12.01").unwrap(),
+            "beta"
+        );
+        assert_eq!(
+            resolve_update_channel(Some("STABLE"), true, false, "2026.12.01-beta.1").unwrap(),
+            "stable"
+        );
+        assert_eq!(
+            resolve_update_channel(None, true, false, "2026.12.01").unwrap(),
+            "beta"
+        );
+        assert_eq!(
+            resolve_update_channel(None, false, true, "2026.12.01-beta.1").unwrap(),
+            "stable"
+        );
+        assert_eq!(
+            resolve_update_channel(None, false, false, "2026.12.01-beta.1").unwrap(),
+            "beta"
+        );
+        assert_eq!(
+            resolve_update_channel(None, false, false, "2026.12.01").unwrap(),
+            "stable"
+        );
+        assert!(resolve_update_channel(Some("nightly"), false, false, "2026.12.01").is_err());
+
+        assert_eq!(render_progress_bar(0.0, 10), "[          ]");
+        assert_eq!(render_progress_bar(50.0, 10), "[====>     ]");
+        assert_eq!(render_progress_bar(100.0, 10), "[==========]");
+        assert_eq!(format_bytes_human(512), "512 B");
+        assert_eq!(format_bytes_human(2048), "2.0 KB");
+        assert_eq!(format_bytes_human(5 * 1024 * 1024), "5.0 MB");
+        assert_eq!(format_speed_human(1024 * 1024), "1.0 MB/s");
     }
 }

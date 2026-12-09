@@ -53,6 +53,7 @@ object UpdateCommand extends CliCommand:
 
     def params = List(
       CliParam("beta", short = Some('b'), description = "Install latest beta version", isFlag = true),
+      CliParam("stable", None, description = "Install latest stable version", isFlag = true),
       CliParam(
         "channel",
         short = Some('c'),
@@ -89,6 +90,7 @@ object UpdateCommand extends CliCommand:
           Left(s"Invalid --channel '$other': expected 'stable' or 'beta'")
         case None =>
           if args.get("beta").contains("true") then Right(true)
+          else if args.get("stable").contains("true") then Right(false)
           else Right(currentChannel == "beta")
 
     private[cli] def dryRunCheck(
@@ -306,9 +308,12 @@ object UpdateCommand extends CliCommand:
      * step has its own failure message; the temp file is always removed.
      */
     private[cli] def localChannelInstall(beta: Boolean, isWindows: Boolean): CliResult =
+      val channelWire = if beta then "beta" else "stable"
       val url = if isWindows then nebflow.shared.Branding.installPs1Url else nebflow.shared.Branding.installUrl
       val tmp = java.nio.file.Files.createTempFile("stand-install-", if isWindows then ".ps1" else ".sh")
       try
+        println(s"[1/4] Checking update channel [$channelWire] (current: ${nebflow.Version.string})...")
+        println(s"[2/4] Downloading installer from $url...")
         val fetch =
           if isWindows then
             runCapture(
@@ -325,12 +330,16 @@ object UpdateCommand extends CliCommand:
           else runCapture(Seq("curl", "-fsSL", "-o", tmp.toString, url), Map.empty)
         if fetch.exitCode != 0 then
           CliResult.Error(
-            s"Update failed: could not download the installer from $url (download exit ${fetch.exitCode})${outputTail(fetch.output)}",
+            s"Update failed at step [downloading]: could not download the installer from $url (download exit ${fetch.exitCode})${outputTail(fetch.output)}",
             fetch.exitCode
           )
         else if java.nio.file.Files.size(tmp) == 0L then
-          CliResult.Error(s"Update failed: the installer downloaded from $url is empty — nothing was run", 1)
+          CliResult.Error(
+            s"Update failed at step [verifying]: the installer downloaded from $url is empty — nothing was run",
+            1
+          )
         else
+          println(s"[3/4] Running installer [$channelWire] (staging & updating)...")
           val run =
             if isWindows then
               runCapture(
@@ -338,10 +347,10 @@ object UpdateCommand extends CliCommand:
                 if beta then Map("CHANNEL" -> "beta") else Map.empty
               )
             else runCapture(Seq("sh", tmp.toString) ++ (if beta then Seq("--beta") else Nil), Map.empty)
-          if run.exitCode == 0 then CliResult.text("Update completed")
+          if run.exitCode == 0 then CliResult.text(s"[4/4] Update completed [$channelWire]")
           else
             CliResult.Error(
-              s"Update failed: the installer exited with code ${run.exitCode}${outputTail(run.output)}",
+              s"Update failed at step [staging]: the installer exited with code ${run.exitCode}${outputTail(run.output)}",
               run.exitCode
             )
       finally java.nio.file.Files.deleteIfExists(tmp)
@@ -354,15 +363,11 @@ object UpdateCommand extends CliCommand:
             CliResult.Error("Gateway not running. Start with 'stand start' (local gateway needed for neblink status)")
           )
         case Some(client) =>
-          // hotupdate 批 3 · G8（设计 §9:173 契约增量）：载荷**新增可选**幂等键
-          // `clientRequestId`（加法字段 + 双向容错——老端忽略未知键，本端缺席即现行为
-          // 逐字节不变）。🔴 既有 `device` / `beta` 两字段的语义与存在性零改动。
-          // 键的生成方 = 调用方：一次命令行调用 = 一次逻辑更新请求。命令行面无自动重试
-          // 链（一次尝试零重试），故无需跨调用保留键；界面侧设备行的重试复用规则见
-          // resources/web/js/contacts.js 的触发点注释。
+          val channelWire = if beta then "beta" else "stable"
           val clientRequestId = java.util.UUID.randomUUID().toString
           val payload = io.circe.Json.obj(
             "device" -> deviceName.asJson,
+            "channel" -> channelWire.asJson,
             "beta" -> beta.asJson,
             "clientRequestId" -> clientRequestId.asJson
           )
