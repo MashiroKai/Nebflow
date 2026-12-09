@@ -414,6 +414,14 @@ function extractNavDeviceId(url) {
   return (url.searchParams.get('device') || url.searchParams.get('deviceId') || url.searchParams.get('d') || '').trim();
 }
 
+function indexCacheKey(deviceId) {
+  return deviceId ? `/__nfsw-index?device=${encodeURIComponent(deviceId)}` : INDEX_URL;
+}
+
+function indexHashKey(deviceId) {
+  return deviceId ? `${INDEX_HASH_KEY}?device=${encodeURIComponent(deviceId)}` : INDEX_HASH_KEY;
+}
+
 async function navigateResponse(event) {
   const req = event.request;
   const url = new URL(req.url);
@@ -427,33 +435,25 @@ async function navigateResponse(event) {
   }
 
   const idxCache = await caches.open(INDEX_CACHE);
-  const cached = await idxCache.match(INDEX_URL);
   const reqDevice = extractNavDeviceId(url);
+  const cacheKey = indexCacheKey(reqDevice);
+  const hashKey = indexHashKey(reqDevice);
+  const cached = await idxCache.match(cacheKey);
   const hasTicket = url.searchParams.has('ticket');
-  let cachedDevice = '';
-  if (reqDevice && cached) {
-    try {
-      const devRes = await idxCache.match(INDEX_DEVICE_KEY);
-      cachedDevice = devRes ? (await devRes.text()).trim() : '';
-    } catch (_) {}
-  }
-  const mustNetworkFirst = hasTicket || (!!reqDevice && !!cachedDevice && reqDevice !== cachedDevice);
+  const mustNetworkFirst = hasTicket;
 
   const reval = fetch(req, { cache: 'no-cache', credentials: 'same-origin' })
     .then(async (fresh) => {
       if (!fresh || !fresh.ok) return fresh;
       const buf = await fresh.clone().arrayBuffer();
       const hash = await sha256Hex(buf);
-      const prevHashRes = await idxCache.match(INDEX_HASH_KEY);
+      const prevHashRes = await idxCache.match(hashKey);
       const prevHash = prevHashRes ? await prevHashRes.text() : null;
-      await idxCache.put(INDEX_URL, fresh.clone());
-      await idxCache.put(INDEX_HASH_KEY, new Response(hash));
-      if (reqDevice) {
-        await idxCache.put(INDEX_DEVICE_KEY, new Response(reqDevice));
-      }
+      await idxCache.put(cacheKey, fresh.clone());
+      await idxCache.put(hashKey, new Response(hash));
       if (prevHash && prevHash !== hash) {
         await clearUnhashedAssetCaches().catch(() => {});
-        // 若本次导航是 network-first（新票据或跨设备），客户端拿到的是最新 HTML，不发 INDEX_UPDATED
+        // 若本次导航是 network-first（新票据），客户端拿到的是最新 HTML，不发 INDEX_UPDATED
         if (!mustNetworkFirst && self.clients && self.clients.matchAll) {
           const clients = await self.clients.matchAll({ type: 'window' }).catch(() => []);
           for (const c of clients) {

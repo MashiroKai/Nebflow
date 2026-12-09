@@ -29,10 +29,10 @@ const CARD_TITLE = 'title';
 /**
  * 读当前页的重座上下文（纯函数：只吃入参，不碰 DOM/URL）。
  * @param {string} search 当前页的 location.search（含 '?'）
- * @returns {{cardWindow: boolean, path: string, title: string}}
+ * @returns {{cardWindow: boolean, path: string, title: string, device: string}}
  */
 export function readReseatContext(search) {
-  const ctx = { cardWindow: false, path: '', title: '' };
+  const ctx = { cardWindow: false, path: '', title: '', device: '' };
   let q;
   try {
     q = new URLSearchParams(typeof search === 'string' ? search : '');
@@ -42,6 +42,7 @@ export function readReseatContext(search) {
   ctx.cardWindow = q.get(CARD_FLAG) === '1';
   ctx.path = q.get(CARD_PATH) || '';
   ctx.title = q.get(CARD_TITLE) || '';
+  ctx.device = (q.get('device') || q.get('deviceId') || q.get('d') || '').trim();
   return ctx;
 }
 
@@ -63,16 +64,23 @@ export function readReseatContext(search) {
  */
 export function resolveReseatTarget(target, ctx, base) {
   if (typeof target !== 'string' || target === '') return target;
-  if (!ctx || !ctx.cardWindow) return target;          // ① 现状逐字
+  const hasCard = !!(ctx && ctx.cardWindow);
+  const dev = ctx && typeof ctx.device === 'string' ? ctx.device.trim() : '';
+  if (!hasCard && !dev) return target;                 // ① 现状逐字
   let u;
   try {
     u = new URL(target, base || undefined);
   } catch (_) {
     return target;                                     // ④ 不可解析：现状
   }
-  u.searchParams.set(CARD_FLAG, '1');                  // ②③ 卡窗守恒
-  if (typeof ctx.path === 'string' && ctx.path !== '') u.searchParams.set(CARD_PATH, ctx.path);
-  if (typeof ctx.title === 'string' && ctx.title !== '') u.searchParams.set(CARD_TITLE, ctx.title);
+  if (hasCard) {
+    u.searchParams.set(CARD_FLAG, '1');                // ②③ 卡窗守恒
+    if (typeof ctx.path === 'string' && ctx.path !== '') u.searchParams.set(CARD_PATH, ctx.path);
+    if (typeof ctx.title === 'string' && ctx.title !== '') u.searchParams.set(CARD_TITLE, ctx.title);
+  }
+  if (dev && !u.searchParams.has('device') && !u.searchParams.has('deviceId') && !u.searchParams.has('d')) {
+    u.searchParams.set('device', dev);
+  }
   return u.toString();
 }
 

@@ -814,10 +814,14 @@ async function remintHostSessionOutcome() {
       } catch (_) { /* not a relay-served origin — keep the legacy fallback */ }
       return 'auth_failed';
     }
-    const deviceId = (await status.json())?.boundHost?.deviceId;
+    const boundDeviceId = (await status.json())?.boundHost?.deviceId;
+    const tabDeviceId = getActiveDeviceId();
+    const deviceId = tabDeviceId || (typeof boundDeviceId === 'string' ? boundDeviceId.trim() : '');
     if (typeof deviceId !== 'string' || deviceId === '') return 'auth_failed';
-    setDeviceScopeId(deviceId);
-    setActiveDeviceId(deviceId);
+    if (!tabDeviceId) {
+      setDeviceScopeId(deviceId);
+      setActiveDeviceId(deviceId);
+    }
     const mint = await fetch('/api/portal/console-ticket', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1116,7 +1120,9 @@ async function attemptLoopbackNearPath() {
       if (!r.ok) return { ok: false, reason: `portal_status_http_${r.status}` };
       const id = (await r.json().catch(() => null))?.boundHost?.deviceId;
       if (typeof id !== 'string' || id === '') return { ok: false, reason: 'no_bound_host' };
-      setActiveDeviceId(id);
+      const tabDev = getActiveDeviceId();
+      if (tabDev && tabDev !== id) return { ok: false, reason: 'tab_device_mismatch' };
+      if (!tabDev) setActiveDeviceId(id);
       return { ok: true, deviceId: id };
     }).catch(() => ({ ok: false, reason: 'portal_status_unreachable' }));
 
@@ -1236,7 +1242,9 @@ async function attemptLanNearPathJump() {
     if (!status.ok) return false;
     const deviceId = (await status.json())?.boundHost?.deviceId;
     if (typeof deviceId !== 'string' || deviceId === '') return false;
-    setActiveDeviceId(deviceId);
+    const tabDev = getActiveDeviceId();
+    if (tabDev && tabDev !== deviceId) return false;
+    if (!tabDev) setActiveDeviceId(deviceId);
     const mint = await fetch('/api/portal/console-ticket', {
       method: 'POST',
       credentials: 'same-origin',

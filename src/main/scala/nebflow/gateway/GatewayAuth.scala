@@ -127,21 +127,55 @@ object GatewayAuth:
     rails: Rails
   ): IO[Option[Credential]] =
 
+    def requestDeviceId: Option[String] =
+      req.headers
+        .get(org.typelevel.ci.CIString("X-Neblink-Device-Id"))
+        .map(_.head.value.trim)
+        .filter(_.nonEmpty)
+        .orElse(
+          req.params
+            .get("device")
+            .orElse(req.params.get("deviceId"))
+            .orElse(req.params.get("d"))
+            .map(_.trim)
+            .filter(_.nonEmpty)
+        )
+
     def sessionLeg: IO[Option[Credential]] =
       if !rails.session then IO.pure(None)
       else
-        req.cookies.find(_.name == GatewaySessionStore.CookieName).map(_.content).filter(_.nonEmpty) match
-          case None => IO.pure(None)
-          case Some(sid) =>
-            sessions.verifyAndTouch(sid).map {
+        val reqDev = requestDeviceId
+        val candidateNames: List[String] = reqDev match
+          case Some(dev) =>
+            List(GatewaySessionStore.cookieNameForDevice(dev), GatewaySessionStore.CookieName).distinct
+          case None =>
+            val hostCookie = sessions.hostDeviceId.map(GatewaySessionStore.cookieNameForDevice).toList
+            val otherSessionCookies = req.cookies.collect {
+              case c if GatewaySessionStore.isSessionCookieName(c.name) => c.name
+            }
+            (hostCookie ++ List(GatewaySessionStore.CookieName) ++ otherSessionCookies).distinct
+
+        val candidateSids: List[String] = candidateNames.flatMap { name =>
+          req.cookies.find(_.name == name).map(_.content).filter(_.nonEmpty)
+        }.distinct
+
+        def tryNext(rem: List[String]): IO[Option[Credential]] = rem match
+          case Nil => IO.pure(None)
+          case sid :: rest =>
+            sessions.verifyAndTouch(sid).flatMap {
               // 本地加速批 ①（v2 §3.3 近路 + 会话令牌绑定）：local-ticket 会话
               // 只在环回腿上作数 —— 见 localTicketOnLeg。命中即原样放行；
               // off-leg 时本轨拒绝（None ⇒ fall-through，纪律不变）。
-              case rec @ Some(record) if localTicketOnLeg(record, req) =>
-                rec.map(Credential.ViaSession.apply)
-              case Some(_) => None // local-ticket 脱腿：会话轨拒绝（可继续 fall-through）
-              case None => None
+              case Some(record) if localTicketOnLeg(record, req) =>
+                val deviceMatches = (reqDev, record.deviceId) match
+                  case (Some(rd), Some(recDev)) => rd == recDev
+                  case _                        => true
+                if deviceMatches then IO.pure(Some(Credential.ViaSession(record)))
+                else tryNext(rest)
+              case _ => tryNext(rest)
             }
+
+        tryNext(candidateSids)
 
     def bearerLeg: IO[Option[Credential]] =
       if !rails.bearerFile && !rails.pat then IO.pure(None)

@@ -13,20 +13,22 @@ const TAB_DEVICE_KEY = key('tab_device_id');
 
 function readInitialDeviceId() {
   try {
-    if (typeof window !== 'undefined') {
-      const injected = /** @type {any} */ (window).__NF_DEVICE_ID__;
-      if (typeof injected === 'string' && injected.trim()) return injected.trim();
-      if (window.location && window.location.search) {
-        const sp = new URLSearchParams(window.location.search);
-        const q = (sp.get('device') || sp.get('deviceId') || sp.get('d') || '').trim();
-        if (q) return q;
-      }
+    if (typeof window !== 'undefined' && window.location && window.location.search) {
+      const sp = new URLSearchParams(window.location.search);
+      const q = (sp.get('device') || sp.get('deviceId') || sp.get('d') || '').trim();
+      if (q) return q;
     }
   } catch { /* ignore */ }
   try {
     if (typeof sessionStorage !== 'undefined') {
       const tabId = (sessionStorage.getItem(TAB_DEVICE_KEY) || '').trim();
       if (tabId) return tabId;
+    }
+  } catch { /* ignore */ }
+  try {
+    if (typeof window !== 'undefined') {
+      const injected = /** @type {any} */ (window).__NF_DEVICE_ID__;
+      if (typeof injected === 'string' && injected.trim()) return injected.trim();
     }
   } catch { /* ignore */ }
   return '';

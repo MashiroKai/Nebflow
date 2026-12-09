@@ -95,7 +95,18 @@ object ConsoleTicketRoutes:
                   if unbound then refuseUnbound
                   else
                     networkIdNow.flatMap { nid =>
-                      sessions.create(t.accountSub, t.origin, nid).flatMap { rec =>
+                      val queryDeviceId = req.params
+                        .get("device")
+                        .orElse(req.params.get("deviceId"))
+                        .orElse(req.params.get("d"))
+                        .map(_.trim)
+                        .filter(_.nonEmpty)
+                      val tunnelMarked = nebflow.shared.TunnelOriginMark.isMarked(req)
+                      val scopedDeviceId =
+                        if queryDeviceId.isDefined then queryDeviceId
+                        else if tunnelMarked then Option(t.boundHost).map(_.trim).filter(_.nonEmpty)
+                        else None
+                      sessions.create(t.accountSub, t.origin, nid, deviceId = scopedDeviceId).flatMap { rec =>
                         // #522: Secure rides the consuming browser origin, not the
                         // server's preference — https and tunnel-marked legs (the
                         // relay console behind the HTTPS ingress) keep `Secure`;
@@ -110,8 +121,7 @@ object ConsoleTicketRoutes:
                         // "marked" is exactly "the cookie will be consumed at an
                         // HTTPS origin".
                         val secure =
-                          req.uri.scheme.exists(_.value.equalsIgnoreCase("https")) ||
-                            nebflow.shared.TunnelOriginMark.isMarked(req)
+                          req.uri.scheme.exists(_.value.equalsIgnoreCase("https")) || tunnelMarked
                         // `*>` 绑进链：裸 logger.info 是孤儿 IO（构造即丢弃，永不执行
                         // ——兑换已发生而日志零痕迹的存量缺陷，2026-10-29 随门户身份
                         // 透传批 e2e 取证修正）。
@@ -148,7 +158,9 @@ object ConsoleTicketRoutes:
                             val loc = Uri(path = Uri.Path.unsafeFromString("/"), query = carried)
                             Response[IO](Status.SeeOther)
                               .putHeaders(Location(loc))
-                              .addCookie(GatewaySessionStore.newCookie(rec.sessionId, secure = secure))
+                              .addCookie(
+                                GatewaySessionStore.newCookie(rec.sessionId, secure = secure, deviceId = scopedDeviceId)
+                              )
                           })
                       }
                     }

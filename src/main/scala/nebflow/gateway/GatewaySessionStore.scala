@@ -10,9 +10,10 @@ import org.http4s.{ResponseCookie, SameSite}
 
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
-import java.security.SecureRandom
+import java.nio.charset.StandardCharsets
+import java.security.{MessageDigest, SecureRandom}
 import java.util.Base64
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import java.util.concurrent.{ScheduledThreadPoolExecutor, TimeUnit}
 
 /**
@@ -41,12 +42,38 @@ final case class SessionRecord(
   absoluteExpiresAt: Long,
   lastSeenAt: Long,
   /** `lastSeen + idle`; expiry is `min(absolute, sliding)`. */
-  slidingExpiresAt: Long
+  slidingExpiresAt: Long,
+  /** Bound host device ID for device-scoped cookie isolation (optional for backward compat). */
+  deviceId: Option[String] = None
 )
 
 object SessionRecord:
   /** Snapshot (de)serialization for the optional persistence file — field names are the wire. */
-  given io.circe.Codec[SessionRecord] = io.circe.generic.semiauto.deriveCodec
+  private val baseEncoder: io.circe.Encoder[SessionRecord] = io.circe.generic.semiauto.deriveEncoder
+  private val compatDecoder: io.circe.Decoder[SessionRecord] = io.circe.Decoder.instance { c =>
+    for
+      sessionId <- c.get[String]("sessionId")
+      accountSub <- c.get[String]("accountSub")
+      origin <- c.get[String]("origin")
+      boundNetworkId <- c.get[String]("boundNetworkId")
+      createdAt <- c.get[Long]("createdAt")
+      absoluteExpiresAt <- c.get[Long]("absoluteExpiresAt")
+      lastSeenAt <- c.get[Long]("lastSeenAt")
+      slidingExpiresAt <- c.get[Long]("slidingExpiresAt")
+      deviceId <- c.get[Option[String]]("deviceId")
+    yield SessionRecord(
+      sessionId,
+      accountSub,
+      origin,
+      boundNetworkId,
+      createdAt,
+      absoluteExpiresAt,
+      lastSeenAt,
+      slidingExpiresAt,
+      deviceId
+    )
+  }
+  given io.circe.Codec[SessionRecord] = io.circe.Codec.from(compatDecoder, baseEncoder)
 
 /**
  * Diagnostics/CLI view of a live session. `maskedId` is the FIRST 8
@@ -96,6 +123,14 @@ class GatewaySessionStore private (
   ownerStore: Option[OwnerStore]
 ):
   private val log = org.slf4j.LoggerFactory.getLogger(classOf[GatewaySessionStore])
+
+  private val hostDeviceIdRef = new AtomicReference[Option[String]](None)
+
+  def setHostDeviceId(deviceId: String): Unit =
+    val clean = Option(deviceId).map(_.trim).filter(_.nonEmpty)
+    if clean.isDefined then hostDeviceIdRef.set(clean)
+
+  def hostDeviceId: Option[String] = hostDeviceIdRef.get()
 
   /** Sliding-touch dirtiness — the daemon's flush signal (write amplification guard). */
   private val dirty = new AtomicBoolean(false)
@@ -180,7 +215,14 @@ class GatewaySessionStore private (
    * Mint a session. Sweeps expired rows in the same `modify` (opportunistic
    * sweep, no background fiber).
    */
-  def create(accountSub: String, origin: String, boundNetworkId: String): IO[SessionRecord] =
+  def create(
+    accountSub: String,
+    origin: String,
+    boundNetworkId: String,
+    deviceId: Option[String] = None
+  ): IO[SessionRecord] =
+    val cleanDevice = deviceId.map(_.trim).filter(_.nonEmpty)
+    cleanDevice.foreach(d => if hostDeviceIdRef.get().isEmpty then setHostDeviceId(d))
     IO.realTime.map(_.toMillis).flatMap { now =>
       val sid = GatewaySessionStore.newSessionId()
       val rec = SessionRecord(
@@ -191,7 +233,8 @@ class GatewaySessionStore private (
         createdAt = now,
         absoluteExpiresAt = now + absoluteTtlSeconds * 1000L,
         lastSeenAt = now,
-        slidingExpiresAt = now + idleTimeoutSeconds * 1000L
+        slidingExpiresAt = now + idleTimeoutSeconds * 1000L,
+        deviceId = cleanDevice
       )
       // Register only the server-minted session record. Persist the owner mapping
       // before exposing a session that resource routes may later authorize.
@@ -358,6 +401,24 @@ object GatewaySessionStore:
   val CookieName: String = s"${Branding.lowerName}_session"
 
   /**
+   * Device-scoped session cookie name so multiple devices accessed under the
+   * same origin (e.g. `https://link.mystand.space/?device=dev-kai` and
+   * `?device=dev-local` in parallel browser tabs) never overwrite each other's
+   * HttpOnly session cookie. Empty deviceId falls back to legacy [[CookieName]].
+   */
+  def cookieNameForDevice(deviceId: String): String =
+    val clean = Option(deviceId).map(_.trim).getOrElse("")
+    if clean.isEmpty then CookieName
+    else
+      val md = MessageDigest.getInstance("SHA-256")
+      val digest = md.digest(clean.getBytes(StandardCharsets.UTF_8))
+      val hex = digest.take(4).map("%02x".format(_)).mkString
+      s"${CookieName}_$hex"
+
+  def isSessionCookieName(name: String): Boolean =
+    name == CookieName || name.startsWith(s"${CookieName}_")
+
+  /**
    * The session cookie, with the frozen attribute set (v3 :145): HttpOnly +
    * SameSite=Lax + host-only (no `domain`) + `Path=/` + `Max-Age=<absolute
    * TTL>` (today 2592000 = 30d), plus `Secure` on the faces where the
@@ -378,9 +439,10 @@ object GatewaySessionStore:
    * expiry. Both faces recompute `secure` from the consuming origin, never
    * from a stored flag.
    */
-  def newCookie(sessionId: String, secure: Boolean = true): ResponseCookie =
+  def newCookie(sessionId: String, secure: Boolean = true, deviceId: Option[String] = None): ResponseCookie =
+    val cookieName = deviceId.map(_.trim).filter(_.nonEmpty).map(cookieNameForDevice).getOrElse(CookieName)
     ResponseCookie(
-      name = CookieName,
+      name = cookieName,
       content = sessionId,
       expires = None,
       maxAge = Some(AbsoluteTtlSeconds),

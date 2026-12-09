@@ -429,7 +429,7 @@ object NfFileRoutes:
 
   /** 请求面上**是否出示了**任何凭据（区分「未授权 401」与「凭据被拒 403」）。 */
   private def credentialPresented(req: Request[IO]): Boolean =
-    req.cookies.exists(_.name == GatewaySessionStore.CookieName) ||
+    req.cookies.exists(c => GatewaySessionStore.isSessionCookieName(c.name)) ||
       req.headers.get(org.typelevel.ci.CIString("Authorization")).isDefined
 
   /** 未出示任何凭据 → 401（`nf-file` 缺票 401 的同族语义）。 */
@@ -786,7 +786,8 @@ object NfFileRoutes:
               req.uri.scheme.exists(_.value.equalsIgnoreCase("https")) ||
                 nebflow.shared.TunnelOriginMark.isMarked(req)
             val slid = cred match
-              case Credential.ViaSession(rec) => Some(GatewaySessionStore.newCookie(rec.sessionId, secure = secure))
+              case Credential.ViaSession(rec) =>
+                Some(GatewaySessionStore.newCookie(rec.sessionId, secure = secure, deviceId = rec.deviceId))
               case _ => None
             NoContent().map(resp =>
               slid
