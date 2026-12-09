@@ -3412,7 +3412,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           executeToolInner(call, ctx)
 
   private def executeToolInner(call: ToolCall, ctx: ToolContext): IO[ToolExecResult] =
-    ToolRegistry.TOOL_MAP.get(call.name) match
+    ToolRegistry.lookupTool(call.name) match
       case Some(tool)
           if tool.requiresTrustedExecutionIdentity &&
             !(ctx.isTrustedRootExecution ||
@@ -3929,7 +3929,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     askSession: Boolean = false,
     /** GitViz retains scoped extra tools in addition to ordinary grants. */
     askGitViz: Boolean = false,
-    /** Phase 3: temp session (sessionKind = "temp") gets unified kernel base + Card + WebSearch + ChatHistorySearch + HandoffToBot. */
+    /** Phase 3: temp session (sessionKind = "temp") gets unified kernel base + Card + WebSearch + ChatHistorySearch + SendMessage. */
     tempSession: Boolean = false,
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定——本参数全部分叉即失效）。 */
     delegateMode: Option[String] = None,
@@ -4124,7 +4124,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       else if tempSession then nebflow.core.ask.AskSessions.TempSessionAllowedTools
       else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName then ordinary
       else if isUserFacingStandaloneBot(agentDef, depth, isFlowNode, delegateSession, askSession, askGitViz) then
-        ordinary + "request_plugin_mount" + nebflow.core.tools.AskUserQuestionTool.Name
+        ordinary + "request_plugin_mount" + nebflow.core.tools.AskUserQuestionTool.Name + "SendMessage"
       else ordinary + "request_plugin_mount"
     agentDef.parentAllowedTools.fold(baseResult)(baseResult.intersect)
 

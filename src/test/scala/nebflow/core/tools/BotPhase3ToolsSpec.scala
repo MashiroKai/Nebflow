@@ -15,17 +15,20 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
 
   private val PascalCasePattern = "^[A-Z][A-Za-z0-9]*$".r
 
-  test("Phase 3 tool naming: ChatHistorySearch and HandoffToBot are strict Scala PascalCase and registered"):
-    Set("ChatHistorySearch", "HandoffToBot", "Card").foreach { name =>
+  test("Phase 3 tool naming: ChatHistorySearch, SendMessage, Card are registered; HandoffToBot is compat-only"):
+    Set("ChatHistorySearch", "SendMessage", "Card").foreach { name =>
       assert(PascalCasePattern.matches(name), s"tool name '$name' must be PascalCase")
       assert(ToolRegistry.TOOL_MAP.contains(name), s"tool '$name' must be registered")
     }
+    assert(!ToolRegistry.ALL_TOOLS.exists(_.name == "HandoffToBot"), "HandoffToBot must not be exposed in ALL_TOOLS")
+    assert(!ToolRegistry.builtinToolNames.contains("HandoffToBot"), "HandoffToBot must not be in builtinToolNames")
+    assertEquals(ToolRegistry.lookupTool("HandoffToBot"), Some(HandoffToBotTool))
 
   test(
-    "Temp and Canvas Ask allowlists carry kernel base + ChatHistorySearch + HandoffToBot + Card with Pop on Temp only"
+    "Temp and Canvas Ask allowlists carry kernel base + ChatHistorySearch + SendMessage + Card with Pop on Temp only"
   ):
     val expectedBase = Set("Read", "Glob", "Grep", "Write", "Edit", "Bash")
-    val expectedShared = expectedBase ++ Set("WebSearch", "WebFetch", "ChatHistorySearch", "HandoffToBot", "Card")
+    val expectedShared = expectedBase ++ Set("WebSearch", "WebFetch", "ChatHistorySearch", "SendMessage", "Card")
     assertEquals(AskSessions.TempSessionAllowedTools, expectedShared ++ Set("AskUserQuestion", "Pop"))
     assert(AskSessions.TempSessionAllowedTools.contains("Card"), "Card must be in TempSessionAllowedTools")
     assert(AskSessions.TempSessionAllowedTools.contains("Pop"), "Pop must stay in TempSessionAllowedTools")

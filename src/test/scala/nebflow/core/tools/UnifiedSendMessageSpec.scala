@@ -90,3 +90,13 @@ class UnifiedSendMessageSpec extends CatsEffectSuite:
           case Right(v) => fail(s"expected TARGET_BOT_NOT_FOUND, got $v")
         }
     })
+
+  test("model tool surface exposes ONLY SendMessage; HandoffToBot stays compat-callable via lookupTool"):
+    assert(ToolRegistry.ALL_TOOLS.exists(_.name == "SendMessage"))
+    assert(!ToolRegistry.ALL_TOOLS.exists(_.name == "HandoffToBot"))
+    assert(!ToolRegistry.builtinToolNames.contains("HandoffToBot"))
+    assertEquals(ToolRegistry.lookupTool("HandoffToBot"), Some(HandoffToBotTool))
+    assert(nebflow.core.ask.AskSessions.TempSessionAllowedTools.contains("SendMessage"))
+    assert(!nebflow.core.ask.AskSessions.TempSessionAllowedTools.contains("HandoffToBot"))
+    assert(nebflow.core.ask.AskSessions.AllowedTools.contains("SendMessage"))
+    assert(!nebflow.core.ask.AskSessions.AllowedTools.contains("HandoffToBot"))

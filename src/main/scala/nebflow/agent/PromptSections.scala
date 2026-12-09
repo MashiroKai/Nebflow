@@ -364,8 +364,8 @@ object PromptSections:
       |This is a lightweight temporary session (`sessionKind = "temp"`). It has no long-term project orchestration, task-board, or cross-session memory capabilities.
       |
       |- **Project-Responsible Bot Priority**: When you receive a task, first check whether the target project has a responsible Bot (check `# Mounted Projects` and any `#<project>` / `@<project>` context).
-      |  - If the target project has a responsible Bot, **prioritize forwarding the task to that responsible Bot** via `HandoffToBot` (supplying `targetBotId` / `targetBotName`, `taskTitle`, `taskDetail`, and `contextRefs` as needed) instead of executing it directly here.
-      |  - If multiple Bots are responsible for the project and the user did not specify which one, ask the user to choose via `AskUserQuestion` (or let `HandoffToBot` return candidate Bots) before handing off.
+      |  - If the target project has a responsible Bot, **prioritize forwarding the task to that responsible Bot** via `SendMessage` (setting `to="bot:<name|botId>"`, `message=<taskDetail>`, and optional `taskTitle` / `contextRefs` as needed) instead of executing it directly here.
+      |  - If multiple Bots are responsible for the project and the user did not specify which one, ask the user to choose via `AskUserQuestion` (or let `SendMessage(to="bot:...")` return candidate Bots) before handing off.
       |  - **Exception (Direct Execution)**: Only execute the task directly in this temporary session when the **user explicitly asks you to execute it directly in this session**, or when the task is a general/standalone question not tied to a project with a responsible Bot.
       |- Handle direct questions, quick lookups, and user-approved direct tasks using the tools available in this session.
       |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin

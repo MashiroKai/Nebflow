@@ -109,6 +109,7 @@ class BotIdentityResolverSpec extends FunSuite:
 
     assert(BotIdentityResolver.buildBotSystemPrompt(sampleBot).contains("AskUserQuestion"))
     assert(BotIdentityResolver.buildTempSessionSystemPrompt.contains("AskUserQuestion"))
-    assert(BotIdentityResolver.buildTempSessionSystemPrompt.contains("HandoffToBot"))
+    assert(BotIdentityResolver.buildTempSessionSystemPrompt.contains("SendMessage"))
+    assert(!BotIdentityResolver.buildTempSessionSystemPrompt.contains("HandoffToBot"))
     assert(BotIdentityResolver.buildTempSessionSystemPrompt.contains("responsible Bot"))
   }

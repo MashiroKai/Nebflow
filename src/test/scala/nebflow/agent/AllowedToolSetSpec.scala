@@ -915,7 +915,8 @@ class AllowedToolSetSpec extends FunSuite:
       rendered.contains("Project-Responsible Bot Priority"),
       "temp session prompt must include project-responsible Bot priority guidance"
     )
-    assert(rendered.contains("HandoffToBot"), "temp session prompt must mention HandoffToBot")
+    assert(rendered.contains("SendMessage"), "temp session prompt must mention SendMessage")
+    assert(!rendered.contains("HandoffToBot"), "temp session prompt must not expose retired HandoffToBot")
     assert(rendered.contains("# Mounted Projects"), "temp session prompt must include Mounted Projects")
     assert(
       !rendered.contains("Routing discipline (root agent)"),

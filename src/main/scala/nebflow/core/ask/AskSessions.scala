@@ -59,13 +59,13 @@ object AskSessions:
 
   /** Tools exposed only to user-facing main sessions (Bot/Temp/Ask), stripped from delegate/subagent/background/node/general roles. */
   val UserFacingOnlyTools: Set[String] =
-    Set("ChatHistorySearch", "HandoffToBot", "Card")
+    Set("ChatHistorySearch", "SendMessage", "Card")
 
-  /** Temp session toolset: Kernel base tools + AskUserQuestion + Pop + WebSearch/WebFetch + ChatHistorySearch + HandoffToBot + Card. */
+  /** Temp session toolset: Kernel base tools + AskUserQuestion + Pop + WebSearch/WebFetch + ChatHistorySearch + SendMessage + Card. */
   val TempSessionAllowedTools: Set[String] =
     KernelBaseTools ++ Set("WebSearch", "WebFetch", "AskUserQuestion", "Pop") ++ UserFacingOnlyTools
 
-  /** Canvas Ask toolset: Ask exclusives + Kernel base tools + WebSearch/WebFetch + ChatHistorySearch + HandoffToBot + Card (no Pop). */
+  /** Canvas Ask toolset: Ask exclusives + Kernel base tools + WebSearch/WebFetch + ChatHistorySearch + SendMessage + Card (no Pop). */
   val AllowedTools: Set[String] =
     AskExclusiveTools ++ (TempSessionAllowedTools - "AskUserQuestion" - "Pop")
 

@@ -1041,7 +1041,8 @@ class PromptSectionsSpec extends munit.FunSuite:
       )
       val blocks = buildConditionalBlocks(PromptContext(isTempSession = true, mountedProjectsText = mounted))
       assert(blocks.contains("Project-Responsible Bot Priority"), blocks)
-      assert(blocks.contains("HandoffToBot"), blocks)
+      assert(blocks.contains("SendMessage"), blocks)
+      assert(!blocks.contains("HandoffToBot"), blocks)
       assert(blocks.contains("explicitly asks you to execute it directly in this session"), blocks)
       assert(blocks.contains("# Mounted Projects"), blocks)
       assert(
