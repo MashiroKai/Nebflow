@@ -966,8 +966,12 @@ final class DropboxService private (
     yield ()
 
   /** Get message history for a peer. */
-  def getHistory(deviceId: String): IO[List[DropboxMessage]] =
+  override def getHistory(deviceId: String): IO[List[DropboxMessage]] =
     messagesRef.get.map(_.getOrElse(deviceId, Nil))
+
+  /** List all peer deviceIds that have local message history. */
+  override def listDeviceIds: IO[List[String]] =
+    messagesRef.get.map(_.keys.toList.sorted)
 
   // ===== HTTP File Transfer (called from RestApiRoutes) =====
 

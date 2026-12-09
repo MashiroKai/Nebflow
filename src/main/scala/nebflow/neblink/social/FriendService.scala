@@ -1990,6 +1990,42 @@ final class FriendService(
   ): IO[Either[String, List[MessageSummary]]] =
     historyStore.listMessages(conversationId, after, limit).map(_.left.map(_.asStructuredJson.noSpaces))
 
+  override def listConversationEntries: IO[Either[String, List[nebflow.shared.SocialConversationEntry]]] =
+    listConversations.map(_.map(_.map { c =>
+      val kind = c.kind
+        .filter(nebflow.shared.SocialMessageLocator.ValidKinds.contains)
+        .getOrElse(if c.conversationId.startsWith("grp-") then "group" else "friend")
+      val disp =
+        c.friend.remark
+          .filter(_.nonEmpty)
+          .orElse(Option(c.friend.displayName).filter(_.nonEmpty))
+          .orElse(Option(c.friend.username).filter(_.nonEmpty))
+          .getOrElse(c.conversationId)
+      val lastTs = c.lastMessage.map(_.createdAt).getOrElse(0L)
+      nebflow.shared.SocialConversationEntry(
+        conversationId = c.conversationId,
+        kind = kind,
+        displayName = disp,
+        remark = c.friend.remark.filter(_.nonEmpty),
+        peerId = c.friend.userId,
+        unreadCount = c.unreadCount,
+        lastMessageId = c.lastMessage.map(_.id),
+        lastMessageAt = lastTs,
+        lastMessagePreview = c.lastMessage.map(_.body)
+      )
+    }))
+
+  override def listMessagesWindow(
+    conversationId: String,
+    around: Option[Long] = None,
+    before: Option[Long] = None,
+    after: Option[Long] = None,
+    limit: Int = 50
+  ): IO[Either[String, nebflow.shared.SocialMessageWindow]] =
+    historyStore
+      .listMessagesWindow(conversationId, around = around, before = before, after = after, limit = limit)
+      .map(_.left.map(_.asStructuredJson.noSpaces))
+
   def listMessagesWithMedia(
     conversationId: String,
     after: Long = 0L,
@@ -2081,7 +2117,13 @@ final class FriendService(
       case Left(err) => Left(err.asStructuredJson.noSpaces)
       case Right(hits) =>
         val enriched = hits.map { h =>
-          val remarked = remarks.get(h.conversationId).filter(_.nonEmpty).getOrElse(h.sourceName)
+          val remarkKey = if h.peerId.nonEmpty then h.peerId else h.conversationId
+          val remarked =
+            remarks
+              .get(remarkKey)
+              .orElse(remarks.get(h.conversationId))
+              .filter(_.nonEmpty)
+              .getOrElse(h.sourceName)
           h.copy(sourceName = remarked)
         }
         val filteredByName = tname match

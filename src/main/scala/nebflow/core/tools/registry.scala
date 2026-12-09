@@ -209,6 +209,7 @@ object ToolRegistry:
       // Nebula-root-only on-demand history lookup; no plugin or remoteable authorization.
       "ConversationSearch" -> ConversationSearchTool,
       "ChatHistorySearch" -> ChatHistorySearchTool,
+      "SocialRead" -> SocialReadTool,
       "HandoffToBot" -> HandoffToBotTool,
       "StructuredMemorySearch" -> StructuredMemorySearchTool,
       // Ask-only tools are stripped from other roles, including wildcard definitions.

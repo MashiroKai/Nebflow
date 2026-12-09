@@ -496,6 +496,8 @@ object AgentCore:
     "ConversationSearch",
     // Unified public chat history search across bot, friend, and group scopes.
     "ChatHistorySearch",
+    // Read-only social conversation & message retrieval across friend, group, and device scopes.
+    "SocialRead",
     // Root Nebula on-demand structured memory search (Phase 2).
     "StructuredMemorySearch",
     // 通信（好友功能非旧体系）
