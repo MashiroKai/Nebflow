@@ -87,7 +87,7 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   justify-content: center;
   cursor: pointer;
   pointer-events: auto;
-  z-index: 6;
+  z-index: var(--z-overlay, 20);
 }
 
 #panel-messages.is-archive-view > .fm-archive-header .mobile-panel-capsule {

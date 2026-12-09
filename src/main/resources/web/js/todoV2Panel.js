@@ -338,7 +338,7 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
       <div class="v2-log-backdrop" data-daemon-act="close-log">
         <div class="v2-log-dialog" role="dialog" aria-modal="true" aria-label="进程日志">
           <div class="v2-log-head">
-            <button type="button" class="v2-ico-btn ui-close-btn nf-glass" data-daemon-act="close-log" title="关闭日志" aria-label="关闭日志">${ICON_CLOSE}</button>
+            <button type="button" class="v2-ico-btn g2-fab ui-close-btn nf-glass" data-daemon-act="close-log" title="关闭日志" aria-label="关闭日志">${ICON_CLOSE}</button>
             <div class="v2-log-title-wrap">
               <span class="v2-log-title">${esc(d.name || d.id)}</span>
               <span class="v2-pill v2-pill-paused">${esc(pillLabel)}</span>

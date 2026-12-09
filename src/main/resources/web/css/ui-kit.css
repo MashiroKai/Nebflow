@@ -184,12 +184,18 @@ body.mobile-layer .ui-btn {
 .ui-btn-primary,
 .ui-pill-group > .ui-btn-primary,
 .ui-pill-btn-primary,
-.stand-fab-pill-btn.ui-pill-btn-primary,
-.g2-fab.ui-fab-primary {
+.stand-fab-pill-btn.ui-pill-btn-primary {
   background: rgb(var(--sapphire));
   color: #fff;
   border: none;
   box-shadow: none;
+}
+
+.g2-fab.ui-fab-primary {
+  background: rgb(var(--sapphire));
+  color: #fff;
+  border: none;
+  box-shadow: var(--btn-shadow);
 }
 
 .ui-pill-group > .ui-btn-primary,

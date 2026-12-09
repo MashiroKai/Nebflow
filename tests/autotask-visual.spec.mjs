@@ -401,9 +401,13 @@ async function runLeg(browser, spec, log) {
     check(`${tag} V1d 中性成员材质底唯一`, bgs.length === 1, `实测底色=${bgs.join(' / ') || '无'}（中性成员 ${neutralFam.length}）`);
     check(`${tag} V1e 中性成员描边档唯一`, bds.length === 1, `实测描边=${bds.join(' / ') || '无'}`);
     check(`${tag} V1f 材质(backdrop)唯一`, filters.length === 1, `实测 backdrop=${filters.join(' / ') || '无'}`);
-    check(`${tag} V1g 全族零投影（含右下新建按钮统一中性圆钮）`,
-      neutralShadows.length === 1 && neutralShadows[0] === 'none' && mainShadows.length === 1 && mainShadows[0] === 'none',
-      `中性成员投影=${neutralShadows.join(' / ')} · 新建角件投影=${mainShadows.join(' / ')}`);
+    const cornerFam = fam.filter((f) => /cc-corner|auto-task-fab|v2-ico-btn/.test(f.sel));
+    const rowFam = fam.filter((f) => !/cc-corner|auto-task-fab|v2-ico-btn/.test(f.sel));
+    const cornerShadows = uniq(cornerFam.map((f) => f.shadow));
+    const rowShadows = uniq(rowFam.map((f) => f.shadow));
+    check(`${tag} V1g 悬浮角件统一投影（var(--btn-shadow)）+ 行内键零投影`,
+      cornerShadows.length === 1 && cornerShadows[0] === 'set' && (!rowShadows.length || (rowShadows.length === 1 && rowShadows[0] === 'none')),
+      `悬浮角件投影=${cornerShadows.join(' / ') || '无'} · 行内键投影=${rowShadows.join(' / ') || '无'}`);
     check(`${tag} V1h 图标档唯一`, iconSizes.length === 1, `实测图标=${iconSizes.join(' / ') || '无'}`);
     // 圆钮几何：半径必须 = 边长/2（圆钮档，不允许方角/异形混入族内）
     const notRound = fam.filter((f) => Math.abs(radPx(f) - f.rect.w / 2) > 0.6 || Math.abs(f.rect.w - f.rect.h) > 0.6);

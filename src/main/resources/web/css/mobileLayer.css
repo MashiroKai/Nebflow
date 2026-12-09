@@ -967,7 +967,7 @@ body.mobile-layer .mobile-back-btn {
   cursor: pointer;
   touch-action: manipulation;
   pointer-events: auto;
-  z-index: 6;
+  z-index: var(--z-overlay, 20);
 }
 /* 玻璃空间相对按钮图标居中（统一批「全清查」）：图标块在圆内水平垂直居中，
    svg 转块级消除行内基线隙——顶栏全部圆形玻璃键同口径。尺寸随 g2-fab 移动档
@@ -6180,7 +6180,7 @@ body.mobile-layer #reminder-panel .reminder-fab-add {
   position: absolute;
   right: var(--fab-corner-right, 16px);
   bottom: calc(var(--mobile-dock-clearance) + 6px);
-  z-index: 2;
+  z-index: var(--z-overlay, 20);
 }
 
 /* ── ④ 新建抽屉（两页共用一族类名：.mf-drawer*）──────────────────────────
@@ -6369,7 +6369,7 @@ body.mobile-layer .tfl-topmenu-btn {
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  z-index: 6;
+  z-index: var(--z-overlay, 20);
 }
 body.mobile-layer .tfl-topmenu-btn svg {
   display: block;

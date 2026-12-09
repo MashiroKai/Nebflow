@@ -412,17 +412,13 @@ body:not(.mobile-layer) #reminder-panel .v2-auto-shell:not(:has(.v2-seg-wrap)) .
   scroll-padding-top: var(--v2-desk-clear);
 }
 
-#reminder-panel .auto-task-close {
-  box-shadow: none;
-}
-
 /* 自动任务面的角件几何：尺寸/落位从标准令牌派生（改前 = 48px 字面量 + 视口
    fixed 定位，那颗钮脱面飘到视口右下角、压在输入条上）。共享 FAB 自带的
    --td-fab-size/--td-fab-inset 在这里被标准角槽接管：右/底边分别取角槽内距与
    底带尺（手机档 = --mpage-fab-clearance，桌面档 = 角槽内距）。 */
 #reminder-panel .auto-task-fab {
   --td-fab-size: var(--cc-corner-size);
-  right: var(--cc-corner-inset);
+  right: var(--ds-space-4, 16px);
   bottom: var(--cc-corner-bottom);
 }
 
@@ -452,7 +448,6 @@ body:not(.mobile-layer) #reminder-panel .v2-auto-shell:not(:has(.v2-seg-wrap)) .
    取消私有绿色底/绿边/绿字及独立投影，与全局面板 `+` 按钮视觉一致。 */
 #reminder-panel .auto-task-fab {
   border-radius: var(--ds-radius-pill);
-  box-shadow: none;
 }
 #reminder-panel .auto-task-fab[hidden] {
   display: none;
@@ -480,16 +475,12 @@ body:not(.mobile-layer) #reminder-panel .v2-auto-shell:not(:has(.v2-seg-wrap)) .
 }
 
 /* ② 弹层（进程日志）关闭键同族：几何/材质与角件同一档（.g2-fab 由 JS 挂上，
-   这里只把 .v2-ico-btn 的私有 30px/4% 底/投影收回族口径）。 */
+   材质与投影由 glass.css .g2-fab 单源供给）。 */
 #reminder-panel .v2-log-dialog .v2-ico-btn {
   width: var(--cc-corner-size);
   height: var(--cc-corner-size);
   min-width: var(--cc-corner-size);
   min-height: var(--cc-corner-size);
-  border-radius: var(--ds-radius-pill);
-  border-color: var(--glass-border);
-  background: var(--nf-glass-input-bg);
-  box-shadow: none;
 }
 
 /* Apple Reminders create FAB: one shared button, anchored to its scroll content. */
@@ -521,7 +512,7 @@ body.mobile-layer .v2-auto-shell.is-mobile { position: relative; }
 #reminder-panel .reminder-create-btn { display: none; }
 body.mobile-layer #reminder-panel .reminder-create-btn { display: none; }
 .td-scroll:has(.todo-create-fab) { padding-bottom: 80px; }
-.tfl-fab-add.capsule-todo-fab { width: var(--fab-size, 40px); height: var(--fab-size, 40px); z-index: 2; }
+.tfl-fab-add.capsule-todo-fab { width: var(--fab-size, 40px); height: var(--fab-size, 40px); z-index: var(--z-overlay, 20); }
 .tfl-list-wrap { --tfl-fab-size: var(--fab-size, 40px); }
 .tfl-fab-add.capsule-todo-fab:not(.g2-fab) { pointer-events: auto; }
 .td-list-fab { position: fixed; right: var(--fab-corner-right, 14px); bottom: var(--fab-corner-bottom, 24px); }

@@ -539,14 +539,9 @@ const STRUCT_ARCHIVE_CSS = `
   /* Below the body-level deck FAB (40px round, anchored at the panel's top
      right): keeps both clickable in the structure view's short body. */
   position: absolute; top: 60px; right: 14px;
-  width: 34px; height: 34px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  cursor: pointer; z-index: 45; padding: 0;
-  color: var(--color-text); opacity: 0.82; transition: all 0.2s ease;
+  z-index: 45; padding: 0;
 }
-.delegate-archive-fab svg { width: 16px; height: 16px; display: block; }
-.delegate-archive-fab:hover { background: var(--glass-control-bg-hover, rgba(128,128,128,0.12)); opacity: 1; transform: scale(1.05); }
-.delegate-archive-fab.active { opacity: 1; color: rgb(var(--sapphire)); border-color: rgb(var(--sapphire) / 0.35); background: rgb(var(--sapphire) / 0.12); transform: none; }
+.delegate-archive-fab.active { color: rgb(var(--sapphire)); border-color: rgb(var(--sapphire) / 0.35); background: rgb(var(--sapphire) / 0.12); transform: none; }
 .delegate-archive-badge {
   position: absolute; top: -5px; right: -5px; min-width: 15px; height: 15px; padding: 0 var(--ds-space-1);
   border-radius: var(--ds-radius-input); background: rgb(var(--sapphire)); color: #fff;
@@ -651,7 +646,7 @@ export function attachStructureArchive(body) {
   const pane = body.closest('.canvas-tab-pane') || body.parentElement;
   const fab = document.createElement('button');
   fab.type = 'button';
-  fab.className = 'delegate-archive-fab';
+  fab.className = 'g2-fab delegate-archive-fab';
   fab.dataset.testid = 'delegate-structure-archive';
   fab.setAttribute('aria-expanded', 'false');
   fab.title = t('delegate.archive.drawerTitle');

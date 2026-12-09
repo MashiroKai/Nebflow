@@ -130,6 +130,10 @@ export const CHECKS = [
   nodeCheck('radius-tokens', 'check-radius-tokens'),
   nodeCheck('sidebar-top', 'check-sidebar-top'),
   nodeCheck('page-back-tokens', 'check-page-back-tokens'),
+  // 全站悬浮按钮（FAB）毛玻璃/阴影/层级/位置防复发门禁（2026-12-09）
+  nodeCheck('fab-unify', 'check-fab-unify'),
+  { name: 'fab-unify-guard', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/fab-unify-guard.spec.mjs', '--no-shots'] },
   // 文档收藏纯逻辑闸（2026-11-23 前端功能批）：收藏切换 / 同文档去重=置顶 / 归一化 / 上限。
   // 主会话多选合并 Ask 现场探针（loopback mock LLM + 隔离网关；CI 安全）。
   { name: 'selection-ask-multi-live', profiles: ['static'], timeoutMs: 300_000,

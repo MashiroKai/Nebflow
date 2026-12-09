@@ -91,7 +91,7 @@ body.mobile-layer .mh-search-dock:not(.has-query) {
   left: 0;
   right: 0;
   height: var(--mhsc-band);
-  z-index: 2;
+  z-index: var(--z-overlay, 20);
   background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

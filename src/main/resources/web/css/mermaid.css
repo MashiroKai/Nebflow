@@ -9,13 +9,6 @@
 #canvas-slide:has(.canvas-tab-pane.active[data-canvas-kind="mermaid"]) > .canvas-header {
   display: none;
 }
-.canvas-tab-pane[data-canvas-kind="mermaid"] .canvas-source-toggle,
-.canvas-tab-pane[data-canvas-kind="mermaid"] .canvas-find-toggle,
-.canvas-tab-pane[data-canvas-kind="mermaid"] .canvas-select-toggle {
-  border-radius: var(--ds-radius-chip);
-  background: var(--glass-control-bg);
-  box-shadow: none;
-}
 .canvas-md-viewer .nf-mermaid { width: 100%; }
 
 /* ── 块级围栏（图）：mermaid / svg 同一几何 ───────────────────────────── */

@@ -34,7 +34,8 @@
     "check:askpanel-facade": "node scripts/check-askpanel-facade.mjs && node --test tests/askpanel-facade.test.mjs",
     "check:model-rules-panel": "node scripts/check-model-rules-panel.mjs && node --test tests/model-rules-panel.test.mjs",
     "check:ask-time-divider": "node scripts/check-ask-time-divider.mjs",
-    "check:ui-kit": "node scripts/check-ui-kit.mjs"
+    "check:ui-kit": "node scripts/check-ui-kit.mjs",
+    "check:fab-unify": "node scripts/check-fab-unify.mjs"
   },
   "devDependencies": {
     "@eslint/js": "9.39.1",
