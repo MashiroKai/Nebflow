@@ -14,7 +14,9 @@ class FileChangeTracker private (
   lastCheckRef: Ref[IO, Long]
 ):
 
-  private val rootPath = Paths.get(projectRoot).toAbsolutePath.normalize
+  private val rootPath =
+    try Paths.get(projectRoot).toAbsolutePath.normalize
+    catch case _: Exception => Paths.get(".").toAbsolutePath.normalize
 
   private val DebounceMs: Long = 5 * 1000L // 5 seconds
 
@@ -169,8 +171,20 @@ object FileChangeTracker:
 
   private[core] def isUnscannableRoot(p: Path): Boolean =
     val norm = p.toAbsolutePath.normalize
-    val home = Paths.get(System.getProperty("user.home")).toAbsolutePath.normalize
-    norm == home || Option(norm.getParent).isEmpty
+    val homeOpt = Option(System.getProperty("user.home")).map(_.trim).filter(_.nonEmpty).flatMap { h =>
+      try Some(Paths.get(h).toAbsolutePath.normalize)
+      catch case _: Exception => None
+    }
+    if homeOpt.exists(_ == norm) || Option(norm.getParent).isEmpty then true
+    else
+      // Best-effort symlink resolution (macOS /var -> /private/var, symlinked home)
+      try
+        val realP = if Files.exists(norm) then norm.toRealPath() else norm
+        homeOpt.exists { h =>
+          val realH = if Files.exists(h) then h.toRealPath() else h
+          realP == realH
+        }
+      catch case _: Exception => false
 
   /**
    * Full scan of the project tree with excluded directories PRUNED from the
@@ -201,7 +215,7 @@ object FileChangeTracker:
           scanned += 1
           if budgetBreached then throw new ScanBudgetExceeded
           // The start root itself is never subject to its own exclusion list.
-          if dir == rootPath || !ExcludedDirs.contains(dir.getFileName.toString) then
+          if dir == rootPath || !Option(dir.getFileName).exists(n => ExcludedDirs.contains(n.toString)) then
             java.nio.file.FileVisitResult.CONTINUE
           else java.nio.file.FileVisitResult.SKIP_SUBTREE
         override def visitFile(
@@ -229,29 +243,35 @@ object FileChangeTracker:
   def scanProject(projectRoot: String): Map[String, Long] =
     scanTree(Paths.get(projectRoot).toAbsolutePath.normalize)
 
+  private def emptyTracker(projectRoot: String): IO[FileChangeTracker] =
+    for
+      snapshotRef <- Ref.of[IO, Map[String, Long]](Map.empty)
+      agentRef <- Ref.of[IO, Set[(String, Long)]](Set.empty)
+      lastCheckRef <- Ref.of[IO, Long](0L)
+    yield new FileChangeTracker(projectRoot, snapshotRef, agentRef, lastCheckRef)
+
   def create(projectRoot: String): IO[FileChangeTracker] =
-    val root = Paths.get(projectRoot).toAbsolutePath.normalize
-    if isUnscannableRoot(root) then
-      NebflowLogger
-        .forName("nebflow.core.FileChangeTracker")
-        .warn(
+    val logger = NebflowLogger.forName("nebflow.core.FileChangeTracker")
+    IO.defer {
+      val root = Paths.get(projectRoot).toAbsolutePath.normalize
+      if isUnscannableRoot(root) then
+        logger.warn(
           s"FileChangeTracker: refusing to walk '$projectRoot' (user home / filesystem root) — " +
             "external-change reminders stay disabled for this launch; start the engine from a project directory to enable them."
-        ) *>
-        Ref.of[IO, Map[String, Long]](Map.empty).flatMap { snapshotRef =>
-          Ref.of[IO, Set[(String, Long)]](Set.empty).flatMap { agentRef =>
-            Ref.of[IO, Long](0L).map { lastCheckRef =>
-              new FileChangeTracker(projectRoot, snapshotRef, agentRef, lastCheckRef)
-            }
-          }
-        }
-    else
-      for
-        initialSnapshot <- IO.blocking(scanProject(projectRoot))
-        snapshotRef <- Ref.of[IO, Map[String, Long]](initialSnapshot)
-        agentRef <- Ref.of[IO, Set[(String, Long)]](Set.empty)
-        lastCheckRef <- Ref.of[IO, Long](0L)
-      yield new FileChangeTracker(projectRoot, snapshotRef, agentRef, lastCheckRef)
-    end if
+        ) *> emptyTracker(projectRoot)
+      else
+        for
+          initialSnapshot <- IO.blocking(scanProject(projectRoot))
+          snapshotRef <- Ref.of[IO, Map[String, Long]](initialSnapshot)
+          agentRef <- Ref.of[IO, Set[(String, Long)]](Set.empty)
+          lastCheckRef <- Ref.of[IO, Long](0L)
+        yield new FileChangeTracker(projectRoot, snapshotRef, agentRef, lastCheckRef)
+      end if
+    }.handleErrorWith { e =>
+      val detail = Option(e.getMessage).filter(_.nonEmpty).getOrElse(e.getClass.getSimpleName)
+      logger.warn(
+        s"FileChangeTracker: failed to initialize for '$projectRoot' ($detail) — external-change reminders disabled"
+      ) *> emptyTracker(projectRoot)
+    }
   end create
 end FileChangeTracker

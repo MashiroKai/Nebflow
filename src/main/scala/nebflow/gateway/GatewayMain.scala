@@ -402,7 +402,7 @@ object GatewayMain extends IOApp:
 
   private def loadExternalTools(): IO[Unit] =
     for
-      _ <- ToolLoader.reload()
+      _ <- ToolLoader.reload().handleErrorWith(e => logger.warn(s"External tool reload failed: ${e.getMessage}"))
       _ <- ToolLoader.startFileWatcher().start // background fiber — hot reload on file changes
     yield ()
 
@@ -727,55 +727,54 @@ object GatewayMain extends IOApp:
                 sessionModelOverrides,
                 configRef = Some(configRef),
                 sessionThinkingOverrides = sessionThinkingOverrides
-              )).flatMap {
-                case (handle, registry, healthMonitor, releaseBackend) =>
-                  succeedPortGate(cfg, healthMonitor) *> {
-                    // Phase 3b: the console session store behind the HttpOnly session
-                    // cookie (plan §2). Persistence（portal 会话短命根修批 2026-10-31，
-                    // #908 修法②）：快照落 `<dataRoot>/gateway-sessions.json`——引擎重启
-                    // 不再杀 portal 会话（修前：内存 store 每次重启清空，隧道里 relay 会话
-                    // 还活着而 host 会话已死 ⇒ 每个转发调用 401 ⇒ 控制台「登录已失效」，
-                    // 只能靠手动重进）。结构变更写穿、滑动触摸 60s 守护落盘；置
-                    // NEBFLOW_GATEWAY_SESSION_PERSIST=0 即回到纯内存旧行为（应急闸）。
-                    val sessionSnapshotFile =
-                      if sys.env
-                          .get("NEBFLOW_GATEWAY_SESSION_PERSIST")
-                          .exists(v => v == "0" || v.equalsIgnoreCase("off") || v.equalsIgnoreCase("false"))
-                      then None
-                      else Some(PathUtil.dataRoot / "gateway-sessions.json")
-                    // Authoritative session → accountSub mapping, independent from the
-                    // optional session snapshot toggle. Missing/legacy owner rows remain unknown.
-                    val gatewayOwnerStore = OwnerStore.forDataRoot(PathUtil.dataRoot.toNIO)
-                    val gatewaySessions = GatewaySessionStore.unsafeCreate(
-                      persistenceFile = sessionSnapshotFile,
-                      ownerStore = Some(gatewayOwnerStore)
-                    )
-                    // Global session state shared across all connections
-                    val sessionStore = new SessionStore(PathUtil.dataRoot / "sessions", PathUtil.dataRoot / "tasks")
-                    // chat.db（search-index/chat.db）已退役：聊天检索统一走 memory-db/memory.db（RecallEngine）。
-                    // 仅保留 MemoryRecallDaemon.notifySessionChanged(sid) 异步增量同步，不再注册/重建/写入 chat.db。
-                    wireChatSearchHooks(sessionStore)
-                    sessionStore.load
-                      .flatMap { _ =>
-                        // Single-session architecture: guarantee the primary agent Nebula
-                        // has exactly one session and that it is the active session shown in
-                        // the Main window, before any WS client connects. Adopts legacy
-                        // agentless sessions (preserving history) and activates as needed.
-                        // freshinstall-rootsessionid 批 M1：返回值**不再丢弃**——它就是
-                        // 「开机补建」的产物，是启动挂载根的唯一真源（此前 startupMount
-                        // 另起一次 listSessionsByAgent 现查 + `getOrElse("")`）。
-                        sessionStore.ensureActiveAgentSession(RootAgentIdentity.Name)
-                      }
-                      .flatMap { bootRoot =>
-                        ProjectStore.list().attempt.flatMap { mountedRes =>
-                          val mountedNames = mountedRes.toOption.getOrElse(Nil).map(_.name)
-                          nebflow.core.BotMainUnifyMigration.runAtBoot(
-                            sessionStore,
-                            mountedNames,
-                            preferredSessionId = Some(bootRoot.id)
-                          ) *>
-                            nebflow.core.BotOnboardingService.runAtBoot(sessionStore)
-                        } *>
+              )).flatMap { case (handle, registry, healthMonitor, releaseBackend) =>
+                succeedPortGate(cfg, healthMonitor) *> {
+                  // Phase 3b: the console session store behind the HttpOnly session
+                  // cookie (plan §2). Persistence（portal 会话短命根修批 2026-10-31，
+                  // #908 修法②）：快照落 `<dataRoot>/gateway-sessions.json`——引擎重启
+                  // 不再杀 portal 会话（修前：内存 store 每次重启清空，隧道里 relay 会话
+                  // 还活着而 host 会话已死 ⇒ 每个转发调用 401 ⇒ 控制台「登录已失效」，
+                  // 只能靠手动重进）。结构变更写穿、滑动触摸 60s 守护落盘；置
+                  // NEBFLOW_GATEWAY_SESSION_PERSIST=0 即回到纯内存旧行为（应急闸）。
+                  val sessionSnapshotFile =
+                    if sys.env
+                        .get("NEBFLOW_GATEWAY_SESSION_PERSIST")
+                        .exists(v => v == "0" || v.equalsIgnoreCase("off") || v.equalsIgnoreCase("false"))
+                    then None
+                    else Some(PathUtil.dataRoot / "gateway-sessions.json")
+                  // Authoritative session → accountSub mapping, independent from the
+                  // optional session snapshot toggle. Missing/legacy owner rows remain unknown.
+                  val gatewayOwnerStore = OwnerStore.forDataRoot(PathUtil.dataRoot.toNIO)
+                  val gatewaySessions = GatewaySessionStore.unsafeCreate(
+                    persistenceFile = sessionSnapshotFile,
+                    ownerStore = Some(gatewayOwnerStore)
+                  )
+                  // Global session state shared across all connections
+                  val sessionStore = new SessionStore(PathUtil.dataRoot / "sessions", PathUtil.dataRoot / "tasks")
+                  // chat.db（search-index/chat.db）已退役：聊天检索统一走 memory-db/memory.db（RecallEngine）。
+                  // 仅保留 MemoryRecallDaemon.notifySessionChanged(sid) 异步增量同步，不再注册/重建/写入 chat.db。
+                  wireChatSearchHooks(sessionStore)
+                  sessionStore.load
+                    .flatMap { _ =>
+                      // Single-session architecture: guarantee the primary agent Nebula
+                      // has exactly one session and that it is the active session shown in
+                      // the Main window, before any WS client connects. Adopts legacy
+                      // agentless sessions (preserving history) and activates as needed.
+                      // freshinstall-rootsessionid 批 M1：返回值**不再丢弃**——它就是
+                      // 「开机补建」的产物，是启动挂载根的唯一真源（此前 startupMount
+                      // 另起一次 listSessionsByAgent 现查 + `getOrElse("")`）。
+                      sessionStore.ensureActiveAgentSession(RootAgentIdentity.Name)
+                    }
+                    .flatMap { bootRoot =>
+                      ProjectStore.list().attempt.flatMap { mountedRes =>
+                        val mountedNames = mountedRes.toOption.getOrElse(Nil).map(_.name)
+                        nebflow.core.BotMainUnifyMigration.runAtBoot(
+                          sessionStore,
+                          mountedNames,
+                          preferredSessionId = Some(bootRoot.id)
+                        ) *>
+                          nebflow.core.BotOnboardingService.runAtBoot(sessionStore)
+                      } *>
                         // Hydrate persisted per-session model and thinking overrides on restart
                         // so modified sessions retain their own choices across restarts.
                         sessionStore.listSessions.flatMap { allMetas =>
@@ -1461,7 +1460,11 @@ object GatewayMain extends IOApp:
                                                 else IO.unit
                                             yield ()
                                         val startupMount: IO[Unit] =
-                                          mountStartupProjects(sharedResources, remote = false)
+                                          mountStartupProjects(sharedResources, remote = false).handleErrorWith(e =>
+                                            logger.warn(
+                                              s"Startup mount failed: ${Option(e.getMessage).getOrElse(e.toString)}"
+                                            )
+                                          )
                                         // boot-time 崩溃断点恢复（crash-recovery 批 2026-09-07）：
                                         // 挂载后、TtlTick 首拍前同步跑快段（分类+认领，秒级——被认领
                                         // 节点翻 Pending 即刻脱离 watchdog 判死口径，竞速由挂载顺序
@@ -1481,6 +1484,11 @@ object GatewayMain extends IOApp:
                                                   )
                                                 else IO.unit
                                               }
+                                              .handleErrorWith(e =>
+                                                logger.warn(
+                                                  s"Boot crash-recovery sweep failed: ${Option(e.getMessage).getOrElse(e.toString)}"
+                                                )
+                                              )
                                           else IO.unit
                                         // 后台任务崩溃对账（生存边界批 · 作者令 2026-11-29）：boot 时
                                         // 扫描 bg-task-logs 残留 running 账面——上一引擎死亡时在跑的后台
@@ -1577,7 +1585,12 @@ object GatewayMain extends IOApp:
                                                 .flatMap(r => logger.info(s"Boot dispatcher wake: ${r.summary}"))
                                             }
                                           else IO.unit
-                                        val projectBootWake: IO[Unit] = startupProjectWake(remote = false)
+                                        val projectBootWake: IO[Unit] =
+                                          startupProjectWake(remote = false).handleErrorWith(e =>
+                                            logger.warn(
+                                              s"Boot dispatcher wake failed: ${Option(e.getMessage).getOrElse(e.toString)}"
+                                            )
+                                          )
                                         // The early sweep has already handled local runtimes. Recover only
                                         // newly mounted device runtimes, preserving the same exclusion and
                                         // fail-soft boundaries as recoverAll before their first boot wake.
@@ -3076,65 +3089,73 @@ object GatewayMain extends IOApp:
                                                                   // 当存在待恢复工作或根会话中断或看门狗拉起时，向对应 owner 根会话发一条通报。
                                                                   _ <- (for
                                                                     _ <- IO.unit
-                                                                    hotRestartActive = nebflow.core.hotrestart.SuccessorContext.get.isDefined
+                                                                    hotRestartActive =
+                                                                      nebflow.core.hotrestart.SuccessorContext.get.isDefined
                                                                     procStartMs = ProcessHandle.current
                                                                       .info()
                                                                       .startInstant()
                                                                       .map(_.toEpochMilli)
                                                                       .orElse(System.currentTimeMillis())
                                                                     selfPid = ProcessHandle.current.pid
-                                                                    bootId = nebflow.core.project.BootDispatcherWake.instanceId
-                                                                    summary <- nebflow.agent.RestartRecoveryNotice.notifyOnStartup(
-                                                                      dataRoot = PathUtil.dataRoot,
-                                                                      store = sharedResourcesWithDaemon.subAgentTaskStore,
-                                                                      sessionStore = sessionStore,
-                                                                      defaultRootSessionId = bootRoot.id,
-                                                                      bootId = bootId,
-                                                                      currentStartedAtMs = procStartMs,
-                                                                      actualNewPid = selfPid,
-                                                                      hotRestartActive = hotRestartActive
-                                                                    ) { (sid, msg) =>
-                                                                      wsRoutesHolder match
-                                                                        case Some(wsRoutes) =>
-                                                                          wsRoutes.handleBridgeMessage(
-                                                                            sessionId = sid,
-                                                                            content = msg,
-                                                                            senderId = Some("restart-notice"),
-                                                                            origin = None,
-                                                                            attachments = Nil
-                                                                          )
-                                                                        case None => IO.unit
-                                                                    }
+                                                                    bootId =
+                                                                      nebflow.core.project.BootDispatcherWake.instanceId
+                                                                    summary <- nebflow.agent.RestartRecoveryNotice
+                                                                      .notifyOnStartup(
+                                                                        dataRoot = PathUtil.dataRoot,
+                                                                        store =
+                                                                          sharedResourcesWithDaemon.subAgentTaskStore,
+                                                                        sessionStore = sessionStore,
+                                                                        defaultRootSessionId = bootRoot.id,
+                                                                        bootId = bootId,
+                                                                        currentStartedAtMs = procStartMs,
+                                                                        actualNewPid = selfPid,
+                                                                        hotRestartActive = hotRestartActive
+                                                                      ) { (sid, msg) =>
+                                                                        wsRoutesHolder match
+                                                                          case Some(wsRoutes) =>
+                                                                            wsRoutes.handleBridgeMessage(
+                                                                              sessionId = sid,
+                                                                              content = msg,
+                                                                              senderId = Some("restart-notice"),
+                                                                              origin = None,
+                                                                              attachments = Nil
+                                                                            )
+                                                                          case None => IO.unit
+                                                                      }
                                                                     _ <- IO.whenA(summary.notifiedRoots.nonEmpty)(
                                                                       logger.info(
                                                                         s"[restart-notice] notified ${summary.notifiedRoots.size} root(s) " +
                                                                           s"(cause=${summary.cause.label}): ${summary.notifiedRoots.mkString(",")}"
                                                                       )
                                                                     )
-                                                                    _ <- nebflow.core.RestartNotice.writeInstanceActivity(
-                                                                      PathUtil.dataRoot,
-                                                                      nebflow.core.RestartNotice.InstanceActivity(
-                                                                        pid = selfPid,
-                                                                        bootId = bootId,
-                                                                        startedAtMs = procStartMs,
-                                                                        lastActiveAtMs = System.currentTimeMillis()
+                                                                    _ <- nebflow.core.RestartNotice
+                                                                      .writeInstanceActivity(
+                                                                        PathUtil.dataRoot,
+                                                                        nebflow.core.RestartNotice.InstanceActivity(
+                                                                          pid = selfPid,
+                                                                          bootId = bootId,
+                                                                          startedAtMs = procStartMs,
+                                                                          lastActiveAtMs = System.currentTimeMillis()
+                                                                        )
                                                                       )
-                                                                    )
-                                                                    _ = nebflow.core.tools.BgTaskRegistry.enableSnapshotPersistence(
-                                                                      PathUtil.dataRoot
-                                                                    )
+                                                                    _ = nebflow.core.tools.BgTaskRegistry
+                                                                      .enableSnapshotPersistence(
+                                                                        PathUtil.dataRoot
+                                                                      )
                                                                     _ <- fs2.Stream
                                                                       .fixedRate[IO](30.seconds)
                                                                       .evalMap(_ =>
-                                                                        nebflow.core.RestartNotice.writeInstanceActivity(
-                                                                          PathUtil.dataRoot,
-                                                                          nebflow.core.RestartNotice.InstanceActivity(
-                                                                            pid = selfPid,
-                                                                            bootId = bootId,
-                                                                            startedAtMs = procStartMs,
-                                                                            lastActiveAtMs = System.currentTimeMillis()
+                                                                        nebflow.core.RestartNotice
+                                                                          .writeInstanceActivity(
+                                                                            PathUtil.dataRoot,
+                                                                            nebflow.core.RestartNotice.InstanceActivity(
+                                                                              pid = selfPid,
+                                                                              bootId = bootId,
+                                                                              startedAtMs = procStartMs,
+                                                                              lastActiveAtMs =
+                                                                                System.currentTimeMillis()
+                                                                            )
                                                                           )
-                                                                        )
                                                                       )
                                                                       .compile
                                                                       .drain
@@ -3575,8 +3596,8 @@ object GatewayMain extends IOApp:
                               } // end fileTracker
                             } // end rateLimiter
                         } // end mcpManager
-                      } // end bootRoot
-                  } // end succeedPortGate scope
+                    } // end bootRoot
+                } // end succeedPortGate scope
               } // end createLlm
             } // end config flatMap
           }

@@ -73,4 +73,19 @@ class FileChangeTrackerBootGuardSpec extends CatsEffectSuite:
         assert(breached.isEmpty, s"breached scan should be discarded, got ${breached.size} entries")
         assert(full.size == 200, s"capped-off rescan should see all files, got ${full.size}")
     }
+
+  test("create() degrades fail-soft to an empty tracker on invalid projectRoot instead of throwing"):
+    val invalidRoot = "bad\u0000root"
+    FileChangeTracker.create(invalidRoot).flatMap { tracker =>
+      tracker.checkChanges().map(result => assert(result.isEmpty))
+    }
+
+  test("isUnscannableRoot handles missing/blank user.home without throwing"):
+    val prevHome = System.getProperty("user.home")
+    try
+      System.setProperty("user.home", "")
+      assert(FileChangeTracker.isUnscannableRoot(Paths.get("/")))
+      val tmp = Files.createTempDirectory("fct-blank-home")
+      assert(!FileChangeTracker.isUnscannableRoot(tmp))
+    finally System.setProperty("user.home", prevHome)
 end FileChangeTrackerBootGuardSpec
