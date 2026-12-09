@@ -3,32 +3,42 @@ package nebflow.gateway.rest
 import cats.effect.{IO, Ref}
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
+import com.sun.net.httpserver.{HttpExchange, HttpServer}
+import io.circe.{Json, JsonObject}
+import io.circe.parser.parse
 import io.circe.syntax.*
 import munit.FunSuite
 import nebflow.agent.{SharedResources, SubAgentTaskStore}
-import nebflow.core.tools.RemoteBgOutputLog
+import nebflow.core.tools.{BgTaskRegistry, RemoteBgOutputLog, RemoteExecutor}
 import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
-import nebflow.shared.{NebflowServiceConfig, ServiceLlmConfig, SubAgentTask, SubscriptionReadFlags}
+import nebflow.neblink.core.NeblinkService
+import nebflow.shared.{NebflowServiceConfig, PathUtil, PeerInfo, ServiceLlmConfig, SubAgentTask, SubscriptionReadFlags}
 import org.http4s.*
 import org.http4s.headers.`Accept-Encoding`
 import org.http4s.server.websocket.WebSocketBuilder2
 import org.typelevel.ci.CIString
 
 import java.io.RandomAccessFile
+import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 class SubscriptionReadBenchmarkSpec extends FunSuite:
 
   private val token = "bench-token"
 
-  private def p95(samplesNs: Vector[Long]): Double =
+  private def percentileMs(samplesNs: Vector[Long], q: Double): Double =
     if samplesNs.isEmpty then 0.0
     else
       val sorted = samplesNs.sorted
-      val idx = math.min(sorted.length - 1, math.ceil(sorted.length * 0.95).toInt - 1)
+      val idx = math.min(sorted.length - 1, math.ceil(sorted.length * q).toInt - 1)
       sorted(math.max(0, idx)).toDouble / 1_000_000.0
+
+  private def p50(samplesNs: Vector[Long]): Double = percentileMs(samplesNs, 0.50)
+  private def p95(samplesNs: Vector[Long]): Double = percentileMs(samplesNs, 0.95)
 
   private def mkTask(taskId: String, parentId: String, rootId: String, desc: String, status: String, now: Long): SubAgentTask =
     SubAgentTask(
@@ -317,6 +327,430 @@ class SubscriptionReadBenchmarkSpec extends FunSuite:
     finally
       SubscriptionReadFlags.resetDefaults()
       try os.remove.all(tmpRoot)
+      catch case _: Throwable => ()
+    end try
+  }
+
+  private final case class SnapshotBenchMetrics(
+    requests: Int,
+    status200: Int,
+    status304: Int,
+    initBytes: Long,
+    modBytes: Long,
+    totalWireBodyBytes: Long,
+    diskScans: Long,
+    diskBytesRead: Long,
+    p50Ms: Double,
+    p95Ms: Double
+  )
+
+  private def runSnapshotBench(weakEtag: Boolean, fastPath: Boolean): SnapshotBenchMetrics =
+    SubscriptionReadFlags.resetDefaults()
+    SubscriptionReadFlags.setSnapshotWeakEtagEnabled(weakEtag)
+    SubscriptionReadFlags.setSnapshotFastPathEnabled(fastPath)
+    val tmpRoot = os.Path(Files.createTempDirectory("sub-read-snap-cmp").toRealPath().toString)
+    val (dispatcher, releaseDispatcher) = Dispatcher.parallel[IO].allocated.unsafeRunSync()
+    try
+      val taskStore = new SubAgentTaskStore(tmpRoot / "subagent-tasks")
+      val rootId = "node-root-bench"
+      val now = System.currentTimeMillis()
+      val rootTasks = (1 to 20).map { i =>
+        mkTask(
+          taskId = s"delegate-child-$i",
+          parentId = rootId,
+          rootId = rootId,
+          desc = s"Task description $i " + ("x" * 120),
+          status = if i % 2 == 0 then "completed" else "running",
+          now = now
+        )
+      }.toList
+      taskStore.saveTasks(rootId, rootTasks).unsafeRunSync()
+      (1 to 20).foreach { p =>
+        val otherRoot = s"node-other-$p"
+        val otherList = List(
+          mkTask(
+            taskId = s"delegate-other-child-$p",
+            parentId = otherRoot,
+            rootId = otherRoot,
+            desc = "Other task " + ("y" * 200),
+            status = "completed",
+            now = now
+          )
+        )
+        taskStore.saveTasks(otherRoot, otherList).unsafeRunSync()
+      }
+
+      val cfg = NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))
+      val inner = new RestApiRoutes(
+        tokenRef = Ref.unsafe[IO, String](token),
+        configRef = Ref.unsafe[IO, NebflowServiceConfig](cfg),
+        sharedResources = SharedResources(
+          llm = null,
+          dispatcher = dispatcher,
+          sessionStore = null,
+          projectRoot = tmpRoot,
+          thinkingConfigRef = null,
+          rateLimiter = null,
+          fileChangeTracker = null,
+          contextWindow = 100_000,
+          agentLibrary = null,
+          taskStore = null,
+          historyArchiver = null,
+          fileLockManager = null,
+          sessionModelOverrides = Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty),
+          providerRegistry = null,
+          healthMonitor = null,
+          actorSystem = null,
+          voiceMutedRef = Ref.unsafe[IO, Boolean](false),
+          subAgentTaskStore = taskStore
+        ),
+        sessionStore = null,
+        wsRoutes = null
+      )
+      val wsb = null.asInstanceOf[WebSocketBuilder2[IO]]
+      val routes = ApiGzipMiddleware(inner.presenceWsRoutes(wsb))
+
+      var lastEtag: Option[String] = None
+      var status200 = 0
+      var status304 = 0
+      var wireBodyBytes = 0L
+      val unchangedLatencies = Vector.newBuilder[Long]
+
+      def doGet(): (Status, Long) =
+        val base = Request[IO](
+          Method.GET,
+          Uri.unsafeFromString(s"/subagent-tasks/$rootId"),
+          headers = Headers(
+            `Accept-Encoding`(ContentCoding.gzip),
+            Header.Raw(CIString("Authorization"), s"Bearer $token")
+          )
+        )
+        val req = lastEtag.fold(base)(e => base.putHeaders(Header.Raw(CIString("If-None-Match"), e)))
+        val t0 = System.nanoTime()
+        val resp = routes(req).value.unsafeRunSync().getOrElse(fail("route fell through"))
+        val bytes = resp.body.compile.toVector.unsafeRunSync()
+        val dt = System.nanoTime() - t0
+        if resp.status == Status.Ok then status200 += 1
+        else if resp.status == Status.NotModified then status304 += 1
+        wireBodyBytes += bytes.length.toLong
+        resp.headers.get(CIString("ETag")).map(_.head.value) match
+          case Some(e) => lastEtag = Some(e)
+          case None    => lastEtag = None
+        unchangedLatencies += dt
+        (resp.status, bytes.length.toLong)
+
+      val (_, initBytes) = doGet()
+      (1 to 60).foreach(_ => doGet())
+      val updatedTasks = rootTasks.updated(0, rootTasks.head.copy(status = "completed", completedAt = Some(now + 5000L)))
+      taskStore.saveTasks(rootId, updatedTasks).unsafeRunSync()
+      val (_, modBytes) = doGet()
+
+      val pollSamples = unchangedLatencies.result().drop(1).dropRight(1)
+      SnapshotBenchMetrics(
+        requests = 62,
+        status200 = status200,
+        status304 = status304,
+        initBytes = initBytes,
+        modBytes = modBytes,
+        totalWireBodyBytes = wireBodyBytes,
+        diskScans = taskStore.totalDiskScans,
+        diskBytesRead = taskStore.totalDiskBytesRead,
+        p50Ms = p50(pollSamples),
+        p95Ms = p95(pollSamples)
+      )
+    finally
+      SubscriptionReadFlags.resetDefaults()
+      releaseDispatcher.unsafeRunSync()
+      try os.remove.all(tmpRoot)
+      catch case _: Throwable => ()
+    end try
+
+  test("Follow-up baseline vs optimized: static snapshot list (n=60) with p50/p95") {
+    val before = runSnapshotBench(weakEtag = false, fastPath = false)
+    val after = runSnapshotBench(weakEtag = true, fastPath = true)
+
+    println(
+      s"[BASELINE_SNAPSHOT] requests=${before.requests} status200=${before.status200} status304=${before.status304} " +
+        s"initBytes=${before.initBytes} modBytes=${before.modBytes} totalWireBodyBytes=${before.totalWireBodyBytes} " +
+        s"diskScans=${before.diskScans} diskBytesRead=${before.diskBytesRead} " +
+        s"p50Ms=${f"${before.p50Ms}%.2f"} p95Ms=${f"${before.p95Ms}%.2f"}"
+    )
+    println(
+      s"[OPTIMIZED_SNAPSHOT] requests=${after.requests} status200=${after.status200} status304=${after.status304} " +
+        s"initBytes=${after.initBytes} modBytes=${after.modBytes} totalWireBodyBytes=${after.totalWireBodyBytes} " +
+        s"diskScans=${after.diskScans} diskBytesRead=${after.diskBytesRead} " +
+        s"p50Ms=${f"${after.p50Ms}%.2f"} p95Ms=${f"${after.p95Ms}%.2f"}"
+    )
+
+    assertEquals(before.status200, 62)
+    assertEquals(before.status304, 0)
+    assert(before.diskScans >= 62L)
+
+    assertEquals(after.status200, 2)
+    assertEquals(after.status304, 60)
+    assert(after.totalWireBodyBytes < before.totalWireBodyBytes)
+    assert(after.diskScans < before.diskScans)
+    assert(after.diskBytesRead < before.diskBytesRead)
+  }
+
+  private def gunzipIfNeeded(bytes: Vector[Byte], ce: Option[String]): String =
+    val arr = bytes.toArray
+    if ce.exists(_.toLowerCase.contains("gzip")) then
+      val gis = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(arr))
+      try new String(gis.readAllBytes(), StandardCharsets.UTF_8)
+      finally gis.close()
+    else new String(arr, StandardCharsets.UTF_8)
+
+  private final class BenchPeerExecServer(bashRunner: String => String):
+    private val pool = Executors.newFixedThreadPool(2)
+    private val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)
+    val reqBytes = new AtomicLong(0L)
+    val respBytes = new AtomicLong(0L)
+    val execCount = new AtomicLong(0L)
+
+    server.setExecutor(pool)
+    server.createContext(
+      "/api/neblink/remote-exec",
+      (ex: HttpExchange) =>
+        val bodyBytes = ex.getRequestBody.readAllBytes()
+        reqBytes.addAndGet(bodyBytes.length.toLong)
+        execCount.incrementAndGet()
+        val bodyStr = new String(bodyBytes, StandardCharsets.UTF_8)
+        val cmd = parse(bodyStr)
+          .toOption
+          .flatMap(_.hcursor.downField("params").downField("command").as[String].toOption)
+          .getOrElse("")
+        val out = bashRunner(cmd)
+        val respJson = Json.obj("output" -> out.asJson, "error" -> "".asJson).noSpaces
+        val outBytes = respJson.getBytes(StandardCharsets.UTF_8)
+        respBytes.addAndGet(outBytes.length.toLong)
+        ex.getResponseHeaders.add("Content-Type", "application/json")
+        ex.sendResponseHeaders(200, outBytes.length.toLong)
+        ex.getResponseBody.write(outBytes)
+        ex.close()
+    )
+    server.start()
+
+    def address: String = s"http://127.0.0.1:${server.getAddress.getPort}"
+    def resetCounters(): Unit =
+      reqBytes.set(0L)
+      respBytes.set(0L)
+      execCount.set(0L)
+    def close(): Unit =
+      server.stop(0)
+      pool.shutdownNow()
+      ()
+
+  test("Follow-up baseline vs optimized: growing log (1MiB + 100x1KiB) via real PresenceRoutes + RemoteExecutor P2P") {
+    SubscriptionReadFlags.resetDefaults()
+    RemoteExecutor.resetForTests()
+    val savedRoot = PathUtil.dataRoot
+    val tmpDataRoot = os.Path(Files.createTempDirectory("sub-read-data-root").toRealPath().toString)
+    val tmpLogRoot = os.Path(Files.createTempDirectory("sub-read-log-e2e").toRealPath().toString)
+    PathUtil.setDataRoot(tmpDataRoot)
+    val stub = new BenchPeerExecServer(runBash)
+    val (dispatcher, releaseDispatcher) = Dispatcher.parallel[IO].allocated.unsafeRunSync()
+    val registeredJobs = scala.collection.mutable.ListBuffer.empty[String]
+    try
+      val ms = NeblinkService.create(0, dispatcher).unsafeRunSync()
+      ms.setRelayClient(None)
+      RemoteExecutor.initialize(ms, dispatcher, None)
+      ms.upsertPeer(PeerInfo("bench-peer-id", "bench-peer", "windows", stub.address)).unsafeRunSync()
+
+      // Warm up one-time ensureProfile probe before benchmark measurements
+      val warmup = RemoteExecutor.current.get
+        .execute("bench-peer", "Bash", JsonObject("command" -> "echo warmup".asJson), None)
+        .unsafeRunSync()
+      assert(warmup.isRight, s"warmup failed: $warmup")
+      stub.resetCounters()
+
+      val cfg = NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))
+      val inner = new RestApiRoutes(
+        tokenRef = Ref.unsafe[IO, String](token),
+        configRef = Ref.unsafe[IO, NebflowServiceConfig](cfg),
+        sharedResources = SharedResources(
+          llm = null,
+          dispatcher = dispatcher,
+          sessionStore = null,
+          projectRoot = tmpLogRoot,
+          thinkingConfigRef = null,
+          rateLimiter = null,
+          fileChangeTracker = null,
+          contextWindow = 100_000,
+          agentLibrary = null,
+          taskStore = null,
+          historyArchiver = null,
+          fileLockManager = null,
+          sessionModelOverrides = Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty),
+          providerRegistry = null,
+          healthMonitor = null,
+          actorSystem = null,
+          voiceMutedRef = Ref.unsafe[IO, Boolean](false)
+        ),
+        sessionStore = null,
+        wsRoutes = null
+      )
+      val wsb = null.asInstanceOf[WebSocketBuilder2[IO]]
+      val routes = ApiGzipMiddleware(inner.presenceWsRoutes(wsb))
+
+      def callRemoteOutput(jobId: String, query: String): (Long, Long, Json) =
+        val uri = if query.isEmpty then s"/bg-tasks/$jobId/remote-output" else s"/bg-tasks/$jobId/remote-output?$query"
+        val req = Request[IO](
+          Method.GET,
+          Uri.unsafeFromString(uri),
+          headers = Headers(
+            `Accept-Encoding`(ContentCoding.gzip),
+            Header.Raw(CIString("Authorization"), s"Bearer $token")
+          )
+        )
+        val resp = routes(req).value.unsafeRunSync().getOrElse(fail(s"route fell through: $uri"))
+        assertEquals(resp.status, Status.Ok)
+        val wireBytes = resp.body.compile.toVector.unsafeRunSync()
+        val ce = resp.headers.get(CIString("Content-Encoding")).map(_.head.value)
+        val rawStr = gunzipIfNeeded(wireBytes, ce)
+        val json = parse(rawStr).fold(e => fail(s"invalid json: $e"), identity)
+        (wireBytes.length.toLong, rawStr.getBytes(StandardCharsets.UTF_8).length.toLong, json)
+
+      def writeInit1MiB(file: os.Path): Unit =
+        val initChunk = ("A" * 1023 + "\n").getBytes(StandardCharsets.UTF_8)
+        val raf = new RandomAccessFile(file.toIO, "rw")
+        try
+          raf.setLength(0L)
+          var written = 0
+          while written < 1024 * 1024 do
+            raf.write(initChunk)
+            written += initChunk.length
+        finally raf.close()
+
+      // ── 1) Baseline (remoteLogStream = false -> legacy-tail) ──
+      SubscriptionReadFlags.setRemoteLogStreamEnabled(false)
+      val legFile = tmpLogRoot / "bench-legacy.log"
+      val legPosix = legFile.toString.replace('\\', '/')
+      writeInit1MiB(legFile)
+      (0 to 100).foreach { idx =>
+        val jid = f"bench-leg-$idx%03d"
+        registeredJobs += jid
+        BgTaskRegistry.register(jid, "bench-sess", "bench", "remote", deviceName = "bench-peer", outputPath = legPosix).unsafeRunSync()
+      }
+      stub.resetCounters()
+
+      var legHttpWireBytes = 0L
+      var legHttpRawBytes = 0L
+      var legSourceReadBytes = 0L
+      val legLatencies = Vector.newBuilder[Long]
+
+      val (legInitWire, legInitRaw, legInitJson) = callRemoteOutput("bench-leg-000", "")
+      assertEquals(legInitJson.hcursor.get[String]("protocol").toOption, Some("legacy-tail"))
+      legHttpWireBytes += legInitWire
+      legHttpRawBytes += legInitRaw
+      legSourceReadBytes += RemoteBgOutputLog.TailMaxBytes
+
+      (1 to 100).foreach { idx =>
+        val line = f"L$idx%03d:" + ("B" * 1018) + "\n"
+        val r = new RandomAccessFile(legFile.toIO, "rw")
+        try
+          r.seek(r.length())
+          r.write(line.getBytes(StandardCharsets.UTF_8))
+        finally r.close()
+
+        val jid = f"bench-leg-$idx%03d"
+        val t0 = System.nanoTime()
+        val (w, rawLen, j) = callRemoteOutput(jid, "")
+        legLatencies += (System.nanoTime() - t0)
+        assertEquals(j.hcursor.get[String]("protocol").toOption, Some("legacy-tail"))
+        assertEquals(j.hcursor.get[Boolean]("available").toOption, Some(true))
+        legHttpWireBytes += w
+        legHttpRawBytes += rawLen
+        legSourceReadBytes += RemoteBgOutputLog.TailMaxBytes
+      }
+      val legDevReq = stub.reqBytes.get()
+      val legDevResp = stub.respBytes.get()
+      val legP50 = p50(legLatencies.result())
+      val legP95 = p95(legLatencies.result())
+
+      // ── 2) Optimized (remoteLogStream = true -> stream-v1) ──
+      SubscriptionReadFlags.setRemoteLogStreamEnabled(true)
+      val strFile = tmpLogRoot / "bench-stream.log"
+      val strPosix = strFile.toString.replace('\\', '/')
+      writeInit1MiB(strFile)
+      val strJob = "bench-str-000"
+      registeredJobs += strJob
+      BgTaskRegistry.register(strJob, "bench-sess", "bench", "remote", deviceName = "bench-peer", outputPath = strPosix).unsafeRunSync()
+      stub.resetCounters()
+
+      var strHttpWireBytes = 0L
+      var strHttpRawBytes = 0L
+      var strSourceReadBytes = 0L
+      val strLatencies = Vector.newBuilder[Long]
+      val reconstructed = new StringBuilder
+      val expectedAppended = new StringBuilder
+
+      val (strInitWire, strInitRaw, strInitJson) = callRemoteOutput(strJob, "offset=0")
+      assertEquals(strInitJson.hcursor.get[String]("protocol").toOption, Some("stream-v1"))
+      assertEquals(strInitJson.hcursor.get[String]("kind").toOption, Some("reset"))
+      var gen = strInitJson.hcursor.get[String]("generation").toOption.getOrElse(fail("missing generation"))
+      var offset = strInitJson.hcursor.get[Long]("next").toOption.getOrElse(fail("missing next"))
+      val initFrom = strInitJson.hcursor.get[Long]("from").toOption.getOrElse(0L)
+      strHttpWireBytes += strInitWire
+      strHttpRawBytes += strInitRaw
+      strSourceReadBytes += (offset - initFrom)
+
+      (1 to 100).foreach { idx =>
+        val line = f"L$idx%03d:" + ("B" * 1018) + "\n"
+        expectedAppended.append(line)
+        val r = new RandomAccessFile(strFile.toIO, "rw")
+        try
+          r.seek(r.length())
+          r.write(line.getBytes(StandardCharsets.UTF_8))
+        finally r.close()
+
+        val t0 = System.nanoTime()
+        val (w, rawLen, j) = callRemoteOutput(strJob, s"offset=$offset&generation=$gen")
+        strLatencies += (System.nanoTime() - t0)
+        assertEquals(j.hcursor.get[String]("protocol").toOption, Some("stream-v1"))
+        assertEquals(j.hcursor.get[String]("kind").toOption, Some("append"))
+        val from = j.hcursor.get[Long]("from").toOption.getOrElse(-1L)
+        val next = j.hcursor.get[Long]("next").toOption.getOrElse(-1L)
+        val data = j.hcursor.get[String]("data").toOption.getOrElse("")
+        assertEquals(from, offset)
+        reconstructed.append(data)
+        strHttpWireBytes += w
+        strHttpRawBytes += rawLen
+        strSourceReadBytes += (next - from)
+        offset = next
+      }
+      assertEquals(reconstructed.toString, expectedAppended.toString, "stream-v1 over HTTP+P2P must be 100% lossless")
+
+      val strDevReq = stub.reqBytes.get()
+      val strDevResp = stub.respBytes.get()
+      val strP50 = p50(strLatencies.result())
+      val strP95 = p95(strLatencies.result())
+
+      println(
+        s"[BASELINE_LOG_CHANNEL] requests=101 httpWireGzipBytes=$legHttpWireBytes httpRawJsonBytes=$legHttpRawBytes " +
+          s"deviceReqBytes=$legDevReq deviceRespBytes=$legDevResp deviceTotalBytes=${legDevReq + legDevResp} " +
+          s"sourceReadBytes=$legSourceReadBytes p50Ms=${f"$legP50%.2f"} p95Ms=${f"$legP95%.2f"}"
+      )
+      println(
+        s"[OPTIMIZED_LOG_CHANNEL] requests=101 httpWireGzipBytes=$strHttpWireBytes httpRawJsonBytes=$strHttpRawBytes " +
+          s"deviceReqBytes=$strDevReq deviceRespBytes=$strDevResp deviceTotalBytes=${strDevReq + strDevResp} " +
+          s"sourceReadBytes=$strSourceReadBytes p50Ms=${f"$strP50%.2f"} p95Ms=${f"$strP95%.2f"}"
+      )
+
+      assert(strHttpWireBytes < legHttpWireBytes)
+      assert(strHttpRawBytes < legHttpRawBytes)
+      assert(strDevResp < legDevResp)
+      assert(strSourceReadBytes < legSourceReadBytes)
+    finally
+      SubscriptionReadFlags.resetDefaults()
+      registeredJobs.foreach(jid => BgTaskRegistry.unregister(jid).unsafeRunSync())
+      RemoteExecutor.resetForTests()
+      PathUtil.setDataRoot(savedRoot)
+      stub.close()
+      releaseDispatcher.unsafeRunSync()
+      try os.remove.all(tmpDataRoot)
+      catch case _: Throwable => ()
+      try os.remove.all(tmpLogRoot)
       catch case _: Throwable => ()
     end try
   }
