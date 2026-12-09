@@ -1645,8 +1645,35 @@ def tag_window(group):
     return window[m.end():] if m else ""
 
 
-def term_tag_problem(tags):
-    """标签合规判据 → None（合规）或人话原因（说明缺哪个 facet）。"""
+TERM_TAG_MAX_TOPICS = 3
+
+
+def registered_project_slugs(env=None):
+    """已登记项目 slug 白名单 + `shared` 兜底；若无 projects 注册目录则返回 None（不限制）。"""
+    pdir = resolve_data_root(env) / "projects"
+    if not pdir.is_dir():
+        return None
+    slugs = set()
+    for entry in pdir.iterdir():
+        if not entry.is_dir() or not (entry / "project.json").is_file():
+            continue
+        raw = entry.name.strip()
+        if not raw:
+            continue
+        slugs.add(raw)
+        low = raw.lower()
+        slugs.add(low)
+        kebab = re.sub(r"[^a-z0-9\u4e00-\u9fa5._-]+", "-", low).strip("-")
+        if kebab:
+            slugs.add(kebab)
+    if not slugs:
+        return None
+    slugs.add("shared")
+    return slugs
+
+
+def term_tag_problem(tags, allowed_projects=None):
+    """标签合规判据 → None（合规）或人话原因（说明缺/超哪个 facet）。"""
     reasons = []
     project, topic = tags["project"], tags["topic"]
     if not project:
@@ -1654,8 +1681,13 @@ def term_tag_problem(tags):
     elif len(project) > 1:
         reasons.append("`#proj/` 多于一个（%s）——必须恰好一个"
                        % "、".join("#proj/" + p for p in project))
+    elif allowed_projects is not None and project[0] not in allowed_projects:
+        reasons.append("未知 `#proj/%s`（仅限已登记项目 slug 或 shared）" % project[0])
     if not topic:
         reasons.append("缺 #topic/<slug>（至少一个主题标签）")
+    elif len(topic) > TERM_TAG_MAX_TOPICS:
+        reasons.append("`#topic/` 多于 %d 个（%s）——每词条最多 %d 个主题标签"
+                       % (TERM_TAG_MAX_TOPICS, "、".join("#topic/" + t for t in topic), TERM_TAG_MAX_TOPICS))
     return "；".join(reasons) if reasons else None
 
 
@@ -2452,11 +2484,12 @@ def check(root, docs, resolve, glossary_rel, exclude_glossary_check, terms_by_re
     # R4 — 词条标签 v2：恰好一个 #proj/<slug> + 至少一个 #topic/<slug>，缺一个即
     # term-tag-missing。豁免只认行内 `<!-- wiki-term-exempt: 理由 -->`（同行或紧邻
     # 上一行、理由非空），单独计入 exempts 显形——不接受整文件豁免。
+    allowed_projects = registered_project_slugs()
     for rel, doc in sorted(docs.items()):
         if rel.lower().endswith(".html"):
             continue
         for t in terms_by_rel.get(rel, []):
-            problem = term_tag_problem(t["tags"])
+            problem = term_tag_problem(t["tags"], allowed_projects=allowed_projects)
             if not problem:
                 continue
             raw = (doc_line_text(doc, t["line"]) or "").strip()
