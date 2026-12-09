@@ -133,7 +133,7 @@ async function setupConsolePage(context, { configured = false, onboardingState =
     sendConfig();
     ws.send(JSON.stringify({
       type: 'sessionList',
-      sessions: [{ id: 'root-dev-a', name: 'Stand', agentName: 'Spider', sessionKind: 'bot', isDefault: true }],
+      sessions: [{ id: 'root-dev-a', name: 'Stand', agentName: 'Stand', sessionKind: 'bot', isDefault: true }],
       folders: [],
       activeId: 'root-dev-a',
     }));
@@ -208,6 +208,7 @@ for (const scheme of ['light', 'dark']) {
       expect(surface.hitInside, `hit=${surface.hitDesc} top=${surface.top}`).toBe(true);
 
       await saveShot(page, `desktop-1440-${scheme}.png`);
+      expect(await card.textContent()).not.toMatch(/spider/i);
 
       // Step 1: Configure model -> opens settings overlay
       await expect(card.locator('[data-ob-step="model"]')).not.toHaveClass(/is-done/);
@@ -220,8 +221,8 @@ for (const scheme of ['light', 'dark']) {
       pushConfiguredTrue();
       await expect(card.locator('[data-ob-step="model"]')).toHaveClass(/is-done/, { timeout: 5000 });
 
-      // Step 2: Chat with Spider -> marks Step 2 done & focuses chat input
-      await card.locator('[data-ob-action="spider"]').click();
+      // Step 2: Start chatting -> marks Step 2 done & focuses chat input
+      await card.locator('[data-ob-action="start-chat"]').click();
       await expect(card.locator('[data-ob-step="chat"]')).toHaveClass(/is-done/);
 
       // Step 3: Official site link + Device switcher
@@ -313,6 +314,7 @@ for (const scheme of ['light', 'dark']) {
       expect(layout.cardBottom).toBeLessThanOrEqual(layout.dockTop);
 
       await saveShot(page, `mobile-390-${scheme}.png`);
+      expect(await card.textContent()).not.toMatch(/spider/i);
 
       // Step 1 -> adopts into fullscreen settings page on mobile
       await card.locator('[data-ob-action="model"]').click();

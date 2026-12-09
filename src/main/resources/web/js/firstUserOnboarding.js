@@ -235,10 +235,10 @@ function buildOnboardingCard(surface) {
     })
   );
 
-  // Step 2: Chat with Spider / Create first Bot
-  const spiderBtn = makeActionBtn(
-    t('onboarding.stepChatSpider'),
-    'spider',
+  // Step 2: Start chatting with default assistant / Create first Bot
+  const startChatBtn = makeActionBtn(
+    t('onboarding.stepChatStart'),
+    'start-chat',
     modelDone && !chatDone,
     () => {
       markOnboardingStep2Done();
@@ -270,7 +270,7 @@ function buildOnboardingCard(surface) {
       title: t('onboarding.stepChatTitle'),
       desc: t('onboarding.stepChatDesc'),
       done: chatDone,
-      actions: [spiderBtn, botBtn],
+      actions: [startChatBtn, botBtn],
     })
   );
 
