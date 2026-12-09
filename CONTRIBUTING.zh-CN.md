@@ -35,6 +35,16 @@ node scripts/build-web.mjs    # esbuild bundle -> build/web-dist
 
 `Makefile` 封装了常用命令：`make compile`、`make run`、`make assembly`、`make install`（JAR 装到 `~/.local/bin`）、`make check`（编译 + 格式/lint 检查，见 [代码风格](#代码风格)）。
 
+### 本机热重启防回滚规范
+
+为杜绝「`:6138` 运行着 `target/scala-3.5.2/` 下的新产包，但 `PATH` 命中的 `stand` CLI 目录仍是旧包」导致的 `stand version` 版本回退假象与 `stand restart` 重启回滚风险，本机热切必须遵守**双同步 + 双核验**纪律：
+
+1. **防回滚双同步（热切 `:6138` 前）**：每次本机热重启/热切 `:6138` 前，必须将目标产包同步落盘到当前 `PATH` 命中的 CLI 安装目录（Windows 为 `%LOCALAPPDATA%\stand\`；macOS/Linux 为对应 `stand` 安装目录如 `~/.stand/bin`），同步维护 `current-version` 指针并保留旧包备份。
+2. **双核验门禁（热切完成后）**：热切完成后必须同时校验：
+   - ① `GET http://127.0.0.1:6138/api/health` 返回的 `version` 与目标版本一致；
+   - ② 终端执行 `stand version` 输出与目标版本一致。
+   任一不符即回滚或失败关闭，严禁遗留分裂状态。`ops/stand-restart.sh` 已内置 `sync_cli_install_dir` 与 `verify_dual_version_gate` 自动执行上述门禁。
+
 ## 测试
 
 ### 后端（Scala，munit）

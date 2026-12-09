@@ -42,3 +42,4 @@ python3 scripts/release-oss-verify.py head <key>
 - 「上传成功」永远不等于「对象正确」：没有 `PUBLISH GATE PASSED` 行，就视为该制品未发布。
 - 不跳过、不mock、不因「HEAD 200 + 大小一致」而省略回读下载——大小一致、内容损坏正是 2026-12-03 设备侧坏包事故的表象。
 - 上传前先 `sha256sum` 本地原件并记录；上传后回执里的 sha256 必须能同时追到：本地原件、OSS 回读、（如已挂）GitHub Release 资产三处一致。
+- 本机验证或热切 `:6138`（如发版前用本地 assembly 包拉起 `:6138`）须遵守 `CONTRIBUTING.zh-CN.md` §本机热重启防回滚规范：切包前同步落盘到 `PATH` 命中的 CLI 安装目录（Windows 为 `%LOCALAPPDATA%\stand\`）并维护 `current-version` 与旧包备份，切完同时校验 `GET http://127.0.0.1:6138/api/health` 的 `version` 与 `stand version` 一致。
