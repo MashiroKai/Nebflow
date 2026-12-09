@@ -136,6 +136,10 @@ CI 以新构建的 JAR 跑 smoke 套件，因此前端改动的门槛 = 本地�
 
 作者批准并晋级经核验的变更至 `main` 后：检出 `main`，在 `main` 上跑完门禁与发布前全量 E2E，全绿后**以快进（fast-forward）方式推送**到 release 线（`release/beta`；`release/stable` 同法），由管线发布对应通道。**所有 release 支都只从 `main` 派生**（`release/beta`、`release/stable` 各自从 `main` 拉出）。发布线只向下游流转，永不合并或回写 `main`；发布问题从 `main` 修复，再按同一路径推进。发布流程的权威正文在 stand-dev 插件包规范面，措辞冲突以规范面为准。
 
+**三平台 CI 矩阵与发版前真实启动冒烟门禁（2026-12-09）**：
+- **PR / 主干 CI 矩阵（`.github/workflows/ci.yml`）**：`compile` 与 `smoke-test` 覆盖 `ubuntu-latest`、`windows-latest`、`macos-14`（Apple Silicon）三平台，运行 Scala 编译、平台敏感核心单测（`FileChangeTracker*`、`PathUtilSpec`、`MovePathSpec`、`Shell*`、`ProcessManagerSpec`、`WindowlessTaskActionSpec` 等）以及干净环境启动冒烟。
+- **发版前真实启动冒烟门禁（`release.yml` 与 `auto-release.yml` → `startup-smoke` job）**：`release` job（打 tag、发 GitHub Release、上传阿里云 OSS 镜像与指针）必须 `needs` 三平台 `startup-smoke` 全绿。三平台均在全新隔离临时 `STAND_HOME` / `HOME` 环境下执行 `node scripts/smoke-startup.mjs`（校验 `stand version` 无 `v` 前缀 → `stand start` 真实拉起 daemon → 轮询 `/api/health` 返回 200 OK → `stand stop` 优雅回收进程，失败自动打印 `daemon.out` / `stand.log` 尾部），任一平台失败即阻断发版。
+
 Beta `VERSION` 编号规则（`YYYY.MM.DD-beta.N`，如 `2026.12.07-beta.1`）：末尾数字 `N` 仅用于**同一自然日内**区分多次 beta 发版（同日递进 `.1 → .2 → .3`）；**跨自然日必须清零重计，从 `.1` 重新开始**（例如前一日最后为 `2026.12.06-beta.6`，次日首版为 `2026.12.07-beta.1`，绝不跨日累加为 `.7`）。
 
 USTC 保护与旧分支清理由作者按[保护清单](CONTRIBUTING.md#ustc-server-protection-checklist-author-only)执行：先归档为 `achieve/beta-20261116`、`achieve/release-20261116`，核对归档指向原分支尖端后再删除旧分支。

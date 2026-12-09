@@ -402,12 +402,52 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  startup-smoke:
+    name: Startup Smoke (${{ matrix.os }})
+    # Pre-release 3-platform fresh-environment daemon startup gate:
+    # Verifies version (no `v` prefix) -> `stand start` -> /api/health 200 -> `stand stop`.
+    # Blocks `release` job if ANY platform fails.
+    needs: build-jar
+    if: needs.build-jar.outputs.skipped == 'false'
+    timeout-minutes: 15
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-14]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Download jar
+        uses: actions/download-artifact@v4
+        with:
+          name: jar
+          path: ./dist
+      - name: Brand values from brand.conf
+        shell: bash
+        run: |
+          bv() { sed -n "s/^$1[[:space:]]*=[[:space:]]*//p" brand.conf | sed 's/[[:space:]]#.*$//; s/[[:space:]]*$//' | head -1; }
+          echo "LOWER_NAME=$(bv lowerName)" >> "$GITHUB_ENV"
+      - name: Run fresh-environment startup smoke (version -> start -> health -> stop)
+        shell: bash
+        run: |
+          JAR=$(ls dist/${LOWER_NAME}-assembly-*.jar | head -1)
+          EXPECTED_VER=$(tr -d '[:space:]' < VERSION)
+          node scripts/smoke-startup.mjs --jar "$JAR" --expected-version "$EXPECTED_VER" --timeout 60
+
   release:
     name: Tag, Release & Mirror
     # [FROZEN 2026-09-06] needs narrowed to build-jar (package-* jobs sealed)
     # 2026-11-16: needs widened to [build-jar, e2e] — 发布前全量 E2E 门禁
-    # （作者裁定）阻塞 tag/release；dry_run dispatch 时跳过发布副作用。
-    needs: [build-jar, e2e]
+    # 2026-12-09: needs widened to [build-jar, e2e, startup-smoke] — 三平台真实启动冒烟门禁
+    # （作者裁定）阻塞 tag/release/OSS；dry_run dispatch 时跳过发布副作用。
+    needs: [build-jar, e2e, startup-smoke]
     if: needs.build-jar.outputs.skipped == 'false' && inputs.dry_run != true
     runs-on: ubuntu-latest
     steps:
