@@ -274,6 +274,36 @@ async function runCase(browser, { tag, dark, mobile, width, height }) {
     const liveMetrics = await checkBottomState('live-append');
 
     await page.screenshot({ path: join(EVIDENCE_DIR, `${formName}-detail-${themeName}.png`) });
+
+    if (!mobile) {
+      const iconSizes = await page.evaluate(() => {
+        const infoSvg = document.querySelector('#bgagent-info-fab svg')?.getBoundingClientRect();
+        const expandSvg = document.querySelector('#bgagent-expand-fab svg')?.getBoundingClientRect();
+        return {
+          infoW: infoSvg ? infoSvg.width : 0,
+          infoH: infoSvg ? infoSvg.height : 0,
+          expandW: expandSvg ? expandSvg.width : 0,
+          expandH: expandSvg ? expandSvg.height : 0,
+        };
+      });
+      assert(iconSizes.infoW >= 16 && iconSizes.infoH >= 16, `[${tag}] #bgagent-info-fab svg squished: ${JSON.stringify(iconSizes)}`);
+      assert(iconSizes.expandW >= 16 && iconSizes.expandH >= 16, `[${tag}] #bgagent-expand-fab svg squished: ${JSON.stringify(iconSizes)}`);
+
+      // 点击展开按钮 -> 展开态验证与实拍
+      await page.locator('#bgagent-expand-fab').click();
+      await settle(page, 320);
+      const expandedMetrics = await checkBottomState('expanded');
+      assert(expandedMetrics.modalBox.width > liveMetrics.modalBox.width + 200, `[${tag}] expanded modal width did not grow: ${expandedMetrics.modalBox.width} vs ${liveMetrics.modalBox.width}`);
+      assert(expandedMetrics.modalBox.height > liveMetrics.modalBox.height + 50, `[${tag}] expanded modal height did not grow: ${expandedMetrics.modalBox.height} vs ${liveMetrics.modalBox.height}`);
+      await page.screenshot({ path: join(EVIDENCE_DIR, `${formName}-detail-expanded-${themeName}.png`) });
+
+      // 再次点击 -> 还原态验证
+      await page.locator('#bgagent-expand-fab').click();
+      await settle(page, 320);
+      const restoredMetrics = await checkBottomState('restored');
+      assert(Math.abs(restoredMetrics.modalBox.width - liveMetrics.modalBox.width) <= 2, `[${tag}] restored modal width mismatch: ${restoredMetrics.modalBox.width} vs ${liveMetrics.modalBox.width}`);
+    }
+
     console.log(`PASS ${tag}`, JSON.stringify({
       listOverflowX: listCheck.scrollWidth - listCheck.clientWidth,
       initialLastBottom: +(initialMetrics.lastBox.y + initialMetrics.lastBox.height).toFixed(1),

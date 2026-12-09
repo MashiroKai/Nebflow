@@ -243,6 +243,14 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
   width: min(760px, calc(100vw - 48px));
   height: min(84vh, 860px);
   overflow: hidden;
+  transition: width var(--ds-dur-panel, 220ms) var(--ds-ease-std, cubic-bezier(0.2, 0.8, 0.2, 1)),
+              height var(--ds-dur-panel, 220ms) var(--ds-ease-std, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+.bgagent-overlay .flow-agent-modal.is-expanded {
+  width: calc(100vw - 32px);
+  height: calc(100vh - 32px);
+  max-width: none;
+  max-height: none;
 }
 body.mobile-layer .bgagent-overlay .flow-agent-modal {
   width: 100%;
@@ -254,7 +262,7 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
   top: 0; left: 0; right: 0;
   z-index: 8;
   display: grid;
-  grid-template-columns: 40px 1fr 40px;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: var(--ds-space-2);
   padding: 14px 16px 8px;
@@ -264,6 +272,9 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
 }
 .bgagent-floating-header > * {
   pointer-events: auto;
+}
+.bgagent-floating-header #bgagent-close {
+  justify-self: start;
 }
 .bgagent-floating-header .bgagent-title-capsule {
   position: relative;
@@ -286,15 +297,22 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
   text-overflow: ellipsis;
   text-align: center;
 }
-.bgagent-info-fab {
-  position: relative;
+.bgagent-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   justify-self: end;
 }
-.bgagent-info-fab svg {
+.bgagent-info-fab,
+.bgagent-expand-fab {
+  position: relative;
+}
+.bgagent-header-actions .g2-fab svg {
   width: 18px;
   height: 18px;
   stroke-width: 2;
   display: block;
+  flex-shrink: 0;
 }
 .bgagent-info-fab.has-alert::after {
   content: '';
@@ -1036,7 +1054,61 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
     });
     infoBtn.id = 'bgagent-info-fab';
     infoBtn.setAttribute('aria-expanded', 'false');
-    floatingHeader.append(closeBtn, titleCapsule, infoBtn);
+
+    const renderExpandSvg = (expanded) => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('width', '18');
+      svg.setAttribute('height', '18');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.innerHTML = expanded
+        ? '<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>'
+        : '<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>';
+      return svg;
+    };
+
+    const expandBtn = createUiButton({
+      variant: 'glass',
+      icon: 'maximize-2',
+      iconOnly: true,
+      ariaLabel: t('bgagent.expand'),
+      title: t('bgagent.expand'),
+      className: 'g2-fab bgagent-expand-fab',
+      onClick: (e) => {
+        e.stopPropagation();
+        const expanded = modal.classList.toggle('is-expanded');
+        const label = expanded ? t('bgagent.restore') : t('bgagent.expand');
+        expandBtn.setAttribute('aria-pressed', expanded ? 'true' : 'false');
+        expandBtn.setAttribute('aria-label', label);
+        expandBtn.title = label;
+        expandBtn.replaceChildren(renderExpandSvg(expanded));
+        requestAnimationFrame(() => {
+          resetCardWidths(entry.container);
+          if (entry.view.stream.scrollSnapped && entry.container.isConnected) {
+            entry.container.scrollTop = entry.container.scrollHeight;
+          }
+        });
+      },
+    });
+    expandBtn.id = 'bgagent-expand-fab';
+    expandBtn.setAttribute('aria-pressed', 'false');
+    expandBtn.replaceChildren(renderExpandSvg(false));
+
+    modal.addEventListener('transitionend', (e) => {
+      if (e.target !== modal || (e.propertyName !== 'width' && e.propertyName !== 'height')) return;
+      resetCardWidths(entry.container);
+      if (entry.view.stream.scrollSnapped && entry.container.isConnected) {
+        entry.container.scrollTop = entry.container.scrollHeight;
+      }
+    });
+
+    const headerActions = h('div', { className: 'bgagent-header-actions' }, [infoBtn, expandBtn]);
+    floatingHeader.append(closeBtn, titleCapsule, headerActions);
   }
 
   setTimeout(() => {

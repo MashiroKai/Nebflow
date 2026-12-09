@@ -2229,6 +2229,8 @@ export default {
   'bgws.moreTasks': '还有 {count} 个后台任务（主窗口面板查看）',
   // 手机端后台 agent 对话框简化批（2026-11-06）：⋯ 详情浮层的 meta 行标签。
   'bgagent.more': '任务详情',
+  'bgagent.expand': '展开窗口',
+  'bgagent.restore': '还原窗口',
   'bgagent.detail.source': '来源',
   'bgagent.detail.created': '创建',
   'bgagent.detail.worktree': '工作树',

@@ -175,6 +175,12 @@ body.mobile-layer .ui-pill-group > .ui-btn {
               transform var(--btn-dur-state, 0.14s) ease,
               opacity var(--btn-dur-state, 0.14s) ease;
 }
+.ui-btn.is-icon-only {
+  padding: 0;
+}
+.ui-btn.is-icon-only > svg {
+  flex-shrink: 0;
+}
 
 body.mobile-layer .ui-btn {
   min-height: var(--mtap, 40px);
