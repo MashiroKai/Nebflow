@@ -1051,7 +1051,14 @@ export function createAskDialog(cfg) {
           // 服务端回放未带时间的行，沿用本地同位行的 ts（只补缺，防状态帧抹掉分隔线）。
           if (Array.isArray(msg.messages)) serverMsgs = carryTs(serverMsgs, entry.msgs);
           const localLastUser = entry.msgs.filter((m) => m.role === 'user').slice(-1)[0];
-          const adopted = serverMsgs.length >= entry.msgs.length ? serverMsgs : entry.msgs;
+          const localUsers = entry.msgs.filter((m) => m.role === 'user').length;
+          const serverUsers = serverMsgs.filter((m) => m.role === 'user').length;
+          const localAiChars = entry.msgs.filter((m) => m.role === 'ai').reduce((n, m) => n + (m.text || '').length, 0);
+          const serverAiChars = serverMsgs.filter((m) => m.role === 'ai').reduce((n, m) => n + (m.text || '').length, 0);
+          const adoptServer = serverMsgs.length >= entry.msgs.length
+            || serverUsers > localUsers
+            || (serverUsers === localUsers && serverAiChars >= localAiChars && serverAiChars > 0);
+          const adopted = adoptServer ? serverMsgs : entry.msgs;
           const adoptedLastUser = adopted.filter((m) => m.role === 'user').slice(-1)[0];
           entry.msgs = adopted;
           // 本地发问尚不在账（回放快照早于本拍提问落账）⇒ 补挂到尾。幂等双闸。
@@ -1064,8 +1071,11 @@ export function createAskDialog(cfg) {
           }
           cfg.onPersist?.(entry);
           cfg.onStateExtra?.(msg, entry);
-          // 断线中 turn 已终了的形态：回放转录末条已是 ai 答复而本地仍臂着 busy ⇒ 收口。
-          if (entry.busy && adopted.length && adopted[adopted.length - 1].role === 'ai') dlg.settleTurn(entry);
+          // 断线中 turn 已终了的形态：回放转录末条已是 ai 答复而本地仍臂着 busy ⇒ 收口（先清已含在权威快照内的半截缓冲）。
+          if (entry.busy && entry.msgs.length && entry.msgs[entry.msgs.length - 1].role === 'ai') {
+            entry.askBufferedText = '';
+            dlg.settleTurn(entry);
+          }
           if (entry === cfg.activeSession()) {
             if (dlg.isOpen()) {
               entry.unread = false;

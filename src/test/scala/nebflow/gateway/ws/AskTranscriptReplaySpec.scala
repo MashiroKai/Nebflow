@@ -268,4 +268,33 @@ class AskTranscriptReplaySpec extends CatsEffectSuite:
       yield ()
     }
   }
+
+  test("⑥ fallbackStatusFromRegistry: Processing/Frozen/Error/Idle 映射正确，不误报 idle") {
+    val dummyRef = null.asInstanceOf[nebflow.actor.ActorRef[nebflow.actor.AgentCommand]]
+    val base = nebflow.actor.AgentRecord(
+      sessionId = Sid,
+      ref = dummyRef,
+      kind = nebflow.actor.AgentKind.Root,
+      rootSessionId = Sid,
+      turnStartedAt = 1000L,
+      lastActivityMs = 2000L
+    )
+    val proc = WsAskHandlers.fallbackStatusFromRegistry(
+      base.copy(status = nebflow.actor.AgentStatus.Processing, currentToolName = Some("Read"))
+    )
+    assertEquals(proc.map(_.running), Some(true))
+    assertEquals(proc.map(_.status), Some("running"))
+    assertEquals(proc.map(_.activity), Some("Read"))
+
+    val frozen = WsAskHandlers.fallbackStatusFromRegistry(base.copy(status = nebflow.actor.AgentStatus.Frozen))
+    assertEquals(frozen.map(_.queued), Some(true))
+    assertEquals(frozen.map(_.status), Some("queued"))
+
+    val err = WsAskHandlers.fallbackStatusFromRegistry(base.copy(status = nebflow.actor.AgentStatus.Error("boom")))
+    assertEquals(err.map(_.status), Some("failed"))
+    assertEquals(err.map(_.reason), Some("boom"))
+
+    val idle = WsAskHandlers.fallbackStatusFromRegistry(base.copy(status = nebflow.actor.AgentStatus.Idle))
+    assertEquals(idle, None)
+  }
 end AskTranscriptReplaySpec

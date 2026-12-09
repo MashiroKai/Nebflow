@@ -101,6 +101,49 @@ private[nebflow] object WsAskHandlers:
     )
     requestId.filter(_.nonEmpty).fold(base)(rid => base.deepMerge(Json.obj("requestId" -> rid.asJson)))
 
+  private[gateway] def fallbackStatusFromRegistry(rec: nebflow.actor.AgentRecord): Option[AgentCommand.AskActorStatus] =
+    rec.status match
+      case nebflow.actor.AgentStatus.Processing =>
+        Some(
+          AgentCommand.AskActorStatus(
+            running = true,
+            queued = false,
+            status = "running",
+            startedAt = rec.turnStartedAt,
+            lastActivityAt = rec.lastActivityMs,
+            activity = rec.currentToolName.filter(_.nonEmpty).getOrElse("Thinking"),
+            reason = "",
+            round = 0
+          )
+        )
+      case nebflow.actor.AgentStatus.Frozen =>
+        Some(
+          AgentCommand.AskActorStatus(
+            running = false,
+            queued = true,
+            status = "queued",
+            startedAt = rec.turnStartedAt,
+            lastActivityAt = rec.lastActivityMs,
+            activity = "",
+            reason = "",
+            round = 0
+          )
+        )
+      case nebflow.actor.AgentStatus.Error(msg) =>
+        Some(
+          AgentCommand.AskActorStatus(
+            running = false,
+            queued = false,
+            status = "failed",
+            startedAt = rec.turnStartedAt,
+            lastActivityAt = rec.lastActivityMs,
+            activity = "",
+            reason = msg,
+            round = 0
+          )
+        )
+      case _ => None
+
   private def queryActorStatus(
     ctx: WsDispatchCtx,
     sid: String
@@ -111,8 +154,8 @@ private[nebflow] object WsAskHandlers:
         case Some(rec) =>
           Deferred[IO, AgentCommand.AskActorStatus].flatMap { d =>
             (rec.ref ! AgentCommand.QueryAskStatus(d)) *>
-              d.get.map(Some(_)).timeoutTo(1500.millis, IO.pure(None))
-          }.handleError(_ => None)
+              d.get.map(Some(_)).timeoutTo(1500.millis, IO.pure(fallbackStatusFromRegistry(rec)))
+          }.handleError(_ => fallbackStatusFromRegistry(rec))
     }
 
   private[nebflow] def resolveAskStatus(

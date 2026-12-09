@@ -956,8 +956,9 @@ function wireObserversOnce() {
         // 判据由 js/askTurnState.js 单点消费（unverified 态），本文件只落事实。
         const t = s.turn || turnOf(s);
         if (t.inflight && !t.queued) t.unconfirmed = true;
-        // Reconnect replays the authoritative transcript; never append stale partial text to it.
-        s.askBufferedText = '';
+        // Keep s.askBufferedText across transient disconnects: if the stream resumes before
+        // `done`, new deltas concatenate into the same bubble; if `askState` replay shows the
+        // turn already finished, reconcileAfterReplay/case 'state' clears the stale buffer.
       }
     }
     syncTurnStatus();
@@ -2156,7 +2157,12 @@ function applyAskStatusSnapshot(s, msg, opts) {
   const o = opts || {};
   const tr = turnOf(s);
   s.lastStatusPollAt = Date.now();
+  const streamingActive = !o.fromSnapshot && tr.inflight && (
+    !!s.askBufferedText ||
+    (tr.lastFrameAt && Date.now() - tr.lastFrameAt < ASK_SILENCE_MS)
+  );
   if (msg.exists === false || msg.status === 'ended') {
+    if (streamingActive) return;
     if (tr.inflight || s.busy || s.recoveryUnknown) settleTurn(s);
     s.recoveryUnknown = false;
     syncTurnStatus();
@@ -2207,6 +2213,9 @@ function applyAskStatusSnapshot(s, msg, opts) {
     return;
   }
   if (msg.status === 'completed') {
+    if (!o.fromSnapshot && tr.inflight && s.askBufferedText && tr.lastFrameAt && Date.now() - tr.lastFrameAt < 2000) {
+      return;
+    }
     if (o.fromSnapshot || tr.inflight || s.busy || s.recoveryUnknown) {
       settleTurn(s, { stickyTerminal: !!o.fromSnapshot });
       if (msg.endedAt) tr.settledAt = Number(msg.endedAt);
@@ -2217,6 +2226,7 @@ function applyAskStatusSnapshot(s, msg, opts) {
     return;
   }
   if (msg.status === 'idle') {
+    if (streamingActive) return;
     if (tr.inflight || s.busy || s.recoveryUnknown) {
       settleTurn(s);
     }
@@ -2266,8 +2276,11 @@ function reconcileAfterReplay(s, msg) {
     t.unconfirmedNote = tt('回放里没有会话正文，无法核对', 'The replay carried no transcript, so it cannot be checked');
     return;
   }
+  const localUsers = Array.isArray(s.msgs) ? s.msgs.filter((m) => m.role === 'user').length : 0;
+  const serverUsers = msgs.filter((m) => m && m.role === 'user').length;
   const lastRole = msgs.length ? String(msgs[msgs.length - 1].role || '') : '';
-  if (lastRole === 'ai' || lastRole === 'assistant') {
+  if (serverUsers >= localUsers && (lastRole === 'ai' || lastRole === 'assistant')) {
+    s.askBufferedText = '';
     settleTurn(s, {});   // 回放证明执行完成 ⇒ 真实结果（不是「未知」）
     return;
   }
