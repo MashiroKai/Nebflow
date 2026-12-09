@@ -343,8 +343,8 @@ object ContextRefresher:
    * ——两块标题即语义边界，模型能分辨「关于我」与「关于你」。
    *
    * 头部固定携带一段检索指引（2026-10-29 作者令批）：改制后记忆主库 = 对话
-   * 检索库（`~/.stand/memory-db/`），CLI = `tools/stand-recall`（仓根执行，
-   * cwd 漂移须回仓根/绝对路径）——指引是固定文案，只随非空 base 渲染（主体
+   * 检索库（`~/.stand/memory-db/`），CLI = `stand recall`（全局命令，任意目录可执行）
+   * ——指引是固定文案，只随非空 base 渲染（主体
    * 缺省 ⇒ 整块不渲染的既有语义不变）。
    *
    * 记忆队列 pending 行参数已随队列族退役（memory-family-retirement 批
@@ -372,13 +372,13 @@ object ContextRefresher:
       else
         s"""# Memory
            |
-           |## Recall archive — `tools/stand-recall`
+           |## Recall archive — `stand recall`
            |
            |Your full conversation history with the user is auto-indexed into a searchable archive at `~/.stand/memory-db/`. When context is missing, a past ruling is uncertain, or compaction ate a detail you need — search FIRST, then act:
            |
-           |    ./tools/stand-recall "<natural language query>"
+           |    stand recall "<natural language query>"
            |
-           |Run it from the repo root; after any `cd`, go back to the repo root or use an absolute path (a drifted cwd makes the relative path fail). Output: relevance-ranked conversation snippets — timestamp, role, session anchor, `←`/`→` neighbor lines. Exhaust self-retrieval before asking the user: try multiple keyword rounds, switching to synonyms / English / commit hashes when words miss.
+           |Works from any directory. Output: relevance-ranked conversation snippets — timestamp, role, session anchor, `←`/`→` neighbor lines. Exhaust self-retrieval before asking the user: try multiple keyword rounds, switching to synonyms / English / commit hashes when words miss.
            |
            |${sections.mkString("\n\n")}""".stripMargin
 
@@ -431,7 +431,7 @@ object ContextRefresher:
          |A persona file is over the 80% budget line:
          |${lines.mkString("\n")}
          |
-         |Clean it up THIS TURN (memory-consolidation skill): `~/.stand/Soul.md` and `~/.stand/User.md` hold persona only. Delete non-persona content (working notes, dispatch lessons, incident records, task state) rather than consolidating or keeping summaries — past work memory lives in conversation search (`tools/stand-recall`), and the write-side gate will reject appends at the hard line.""".stripMargin
+         |Clean it up THIS TURN (memory-consolidation skill): `~/.stand/Soul.md` and `~/.stand/User.md` hold persona only. Delete non-persona content (working notes, dispatch lessons, incident records, task state) rather than consolidating or keeping summaries — past work memory lives in conversation search (`stand recall`), and the write-side gate will reject appends at the hard line.""".stripMargin
     else if restartPending || compactPending then
       val cause = (restartPending, compactPending) match
         case (true, true) => "The host just restarted AND your memory was just compacted"
@@ -439,7 +439,7 @@ object ContextRefresher:
         case _ => "Your memory was just compacted"
       s"""## Memory hygiene
          |
-         |$cause. `~/.stand/Soul.md` and `~/.stand/User.md` hold persona only — never working notes, dispatch lessons, incident records or task state. If non-persona content crept in, delete it this turn (memory-consolidation skill) rather than keeping summaries; rely on conversation history search (`tools/stand-recall`) for past work.""".stripMargin
+         |$cause. `~/.stand/Soul.md` and `~/.stand/User.md` hold persona only — never working notes, dispatch lessons, incident records or task state. If non-persona content crept in, delete it this turn (memory-consolidation skill) rather than keeping summaries; rely on conversation history search (`stand recall`) for past work.""".stripMargin
     else ""
     end if
   end memoryHygieneNotice

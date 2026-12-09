@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const help = `stand-messages — read retained engine message windows (read-only)
 
-Usage: tools/stand-messages [options]
+Usage: stand messages [options]
   --window TEXT    Session ID or name substring (case-insensitive)
   --channel NAME   Exact bound channel, e.g. feishu or weixin-ilink
   --sender TEXT    Sender substring; defaults are user, assistant or agent ID
@@ -20,8 +20,8 @@ Usage: tools/stand-messages [options]
   --help           Show this help
 
 All agents can use this tool, for example:
-  tools/stand-messages --window Nebula --keyword planning --json
-  tools/stand-messages --channel feishu --sender user --limit 20
+  stand messages --window Nebula --keyword planning --json
+  stand messages --channel feishu --sender user --limit 20
 
 Reads sessions/_index.json and *.ui.json only, including unindexed windows.
 Channel means session binding, NOT proven message origin. Console traffic can

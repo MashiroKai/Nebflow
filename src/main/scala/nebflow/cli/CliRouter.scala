@@ -40,6 +40,10 @@ object CliRouter:
         CommandRegistry.get(cmdName) match
           case None =>
             IO.println(s"Unknown command: $cmdName").as(ExitCode.Error)
+          case Some(raw: RawCliCommand) =>
+            val idx = rawArgs.indexOf(cmdName)
+            val forwarded = if idx >= 0 then rawArgs.take(idx) ++ rawArgs.drop(idx + 1) else rest
+            raw.runRaw(forwarded)
           case Some(cmd) =>
             dispatchCommand(cmd, rest, jsonMode, quietMode)
     end match
@@ -343,7 +347,13 @@ object CliRouter:
       // 账本双库片 1c（structured-memory，2026-12-05）：`memory-db stats` 是纯本机
       // 只读读数（进程内 SQLite，库不存在时零读数、不建库），零网关 —— 离线归类
       // 同 recall/jvm-args 判据。
-      "memory-db"
+      "memory-db",
+      // stand-<tool> 全局 CLI 化批（2026-12-09）：`terms` / `messages` / `plugins` /
+      // `profile` 均为纯本机离线工具（零网关依赖），离线归类同 recall 判据。
+      "terms",
+      "messages",
+      "plugins",
+      "profile"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(

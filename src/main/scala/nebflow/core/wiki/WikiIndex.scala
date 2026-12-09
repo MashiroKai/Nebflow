@@ -182,7 +182,7 @@ object WikiIndex:
    *   ③ 皆无 ⇒ None（由显示层给可读空态并具名，绝不显示纯空白）。
    *
    * 为什么读序落在解析层：同一份提要有三个消费者（canvas 点文件的说明弹窗、
-   * 词条索引库 tools/stand-terms 的 extract_document_summary、词条面）。谁自己
+   * 词条索引库 stand terms 的 extract_document_summary、词条面）。谁自己
    * 挑一处读，就会出现「弹窗空、库里空、正文明明有」的三方分裂 —— 那正是作者
    * 报障的形态（2026-11-22「现在点击还是空的」）。
    *

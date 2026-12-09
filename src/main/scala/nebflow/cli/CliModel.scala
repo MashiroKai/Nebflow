@@ -28,6 +28,15 @@ trait CliCommand:
 
 end CliCommand
 
+/**
+ * Command that handles its own raw argument list verbatim (thin forwarding
+ * wrappers to external tools where `--json`, `--quiet`, `--help`, flags and
+ * subcommands must be passed through untouched).
+ */
+trait RawCliCommand extends CliCommand:
+  def runRaw(args: List[String]): IO[cats.effect.ExitCode]
+end RawCliCommand
+
 trait CliSubcommand:
   /** Subcommand name, e.g. "list" */
   def name: String

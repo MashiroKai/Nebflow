@@ -13,10 +13,10 @@
 # rename ⇒ 无缺席窗（并发新会话只见完整旧/新版）、不受目录占用拒绝、写者中途
 # 崩溃后指针恒指完整树（旧或新），回滚 = 翻回上一版本。标记缺/坏（旧引擎在跑）
 # ⇒ 自动落回上面的两步 rename legacy 路径，行为与旧版一致。
-# 示例: tools/stand-plugins install /path/to/package --dry-run
-#       tools/stand-plugins rollback plugin-name --root /tmp/stand-test
-#       tools/stand-plugins recover-legacy plugin-name --root /tmp/stand-test
-#       tools/stand-plugins purge plugin-name --root /tmp/stand-test
+# 示例: stand plugins install /path/to/package --dry-run
+#       stand plugins rollback plugin-name --root /tmp/stand-test
+#       stand plugins recover-legacy plugin-name --root /tmp/stand-test
+#       stand plugins purge plugin-name --root /tmp/stand-test
 # 不可信插件可能执行任意操作，安装前请审查内容。
 #
 # 补强批（2026-11-30，#3480 独立复验 F2/F3/F4 最低风险方案，CLI-only）：
@@ -1424,9 +1424,9 @@ def change_package(root, cmd, source, dry_run):
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="stand-plugins", description="插件查询、安装与回滚（无需项目上下文）",
-        epilog="示例: tools/stand-plugins search browser; tools/stand-plugins mounts; "
-               "tools/stand-plugins install /path/to/package --dry-run; "
-               "tools/stand-plugins rollback plugin-name --root /tmp/stand-test"
+        epilog="示例: stand plugins search browser; stand plugins mounts; "
+               "stand plugins install /path/to/package --dry-run; "
+               "stand plugins rollback plugin-name --root /tmp/stand-test"
     )
     ap.add_argument("--json", action="store_true", help="机器形状输出")
     ap.add_argument("--data-root", help="数据根（默认 STAND_DATA_ROOT > STAND_HOME > ~/.stand）")

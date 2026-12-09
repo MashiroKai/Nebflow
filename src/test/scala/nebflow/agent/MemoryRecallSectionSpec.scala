@@ -6,12 +6,12 @@ import munit.FunSuite
  * 记忆检索库指引段 spec（2026-10-29 作者令「让主 agent 知道如何用 CLI 检索
  * 历史记忆」批）：renderMemoryBlock 的 # Memory 头部固定携带 stand-recall 检索
  * 指引——2026-10-21 记忆改制后记忆主库 = 对话检索库（`~/.stand/memory-db/`），
- * 检索 CLI = `tools/stand-recall`（仓根执行；cwd 漂移回仓根/绝对路径）；
+ * 检索 CLI = `stand recall`（全局命令，任意目录可执行）；
  * detail files 机制已退役（detail-demote-retire 批 2026-10-30，作者 15:58 裁定）——
  * 不再教读/新建，记忆块头部不再携带 →id 指引行。
  *
  * 纯渲染直测（不触文件系统）。断言=机制锚点（contains），不做逐字节快照——
- * 措辞微调不应碎测试；CLI 名 / 库路径 / 命令形态 / cwd 纪律才是锚。
+ * 措辞微调不应碎测试；CLI 名 / 库路径 / 命令形态才是锚。
  */
 class MemoryRecallSectionSpec extends FunSuite:
 
@@ -20,13 +20,12 @@ class MemoryRecallSectionSpec extends FunSuite:
 
   test("recall: 检索指引段随记忆块渲染（机制锚点：段标题 / CLI 名 / 调用形态 / 库路径）"):
     assert(block.contains("## Recall archive"), block)
-    assert(block.contains("tools/stand-recall"), "CLI 名在场")
-    assert(block.contains("./tools/stand-recall"), "调用形态（仓根相对路径）在场")
+    assert(block.contains("stand recall"), "CLI 名在场")
+    assert(!block.contains("tools/stand-recall"), "不再包含相对路径 tools/stand-recall")
     assert(block.contains("~/.stand/memory-db/"), "检索库路径在场")
 
-  test("recall: cwd 漂移纪律 + 先检索再行动 + 输出形态锚点在场"):
-    assert(block.contains("repo root"), "仓根执行纪律（cwd 漂移坑）在场")
-    assert(block.contains("absolute path"), "绝对路径逃生口在场")
+  test("recall: 全局可用 + 先检索再行动 + 输出形态锚点在场"):
+    assert(block.contains("Works from any directory"), "全局可执行说明在场")
     assert(block.contains("search FIRST"), "先检索再行动在场")
     assert(block.contains("session anchor"), "输出带会话锚在场")
     assert(block.contains("commit hashes"), "穷尽自检索（近义词/英文/提交号）在场")
