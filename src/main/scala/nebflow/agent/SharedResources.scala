@@ -500,9 +500,9 @@ case class SharedResources(
             val botOrTemp = sessions.filter(m => m.sessionKind.exists(k => k == "bot" || k == "temp"))
             if botOrTemp.isEmpty then IO.pure(withAttr)
             else
-              import cats.syntax.traverse.*
+              import cats.effect.syntax.concurrent.*
               botOrTemp
-                .traverse { m =>
+                .parTraverseN(8) { m =>
                   sessionStore
                     .getHistoryPage(m.id, 10, None)
                     .map { case (msgs, _, _, _) =>

@@ -757,9 +757,15 @@ function updateBadge() {
 // ── Conversation list (§3.2) ─────────────────────────────
 const LS_BOT_SESSIONS_KEY = key('bot_sessions_cache');
 const BOT_SYNC_TIMEOUT_MS = 1500;
+const SESSION_PREVIEW_FETCH_TIMEOUT_MS = 10000;
+const SESSION_PREVIEW_RETRY_DELAYS_MS = [1500, 3000, 6000];
 let initialListSyncPending = false;
-/** @type {Promise<void>|null} */
+/** @type {Promise<boolean>|null} */
 let previewSyncInFlight = null;
+let sessionPreviewRetryCount = 0;
+let sessionPreviewRetryTimer = null;
+let lastBotsRetryAt = 0;
+const BOTS_RETRY_COOLDOWN_MS = 5000;
 
 function compactBotSession(s) {
   return {
@@ -807,32 +813,77 @@ function seedBotSessionsFromStore() {
   const snap = readBotSessionsSnapshot();
   if (!snap.length) return false;
   const existing = Array.isArray(state.sessions) ? state.sessions : [];
-  const seen = new Set(existing.map((s) => s && s.id).filter(Boolean));
+  const idxById = new Map();
   const merged = existing.slice();
-  let added = false;
+  for (let i = 0; i < merged.length; i++) {
+    const s = merged[i];
+    if (s && s.id) idxById.set(s.id, i);
+  }
+  let changed = false;
   for (const s of snap) {
-    if (s && s.id && !seen.has(s.id)) {
-      seen.add(s.id);
+    if (!s || !s.id) continue;
+    if (!idxById.has(s.id)) {
+      idxById.set(s.id, merged.length);
       merged.push(s);
-      added = true;
+      changed = true;
+    } else {
+      const idx = idxById.get(s.id);
+      const prev = merged[idx];
+      if (prev && !(prev.lastMessageAt || prev.lastPreview) && (s.lastMessageAt || s.lastPreview)) {
+        merged[idx] = {
+          ...prev,
+          lastMessageAt: s.lastMessageAt || 0,
+          lastPreview: s.lastPreview || '',
+          updatedAt: Math.max(prev.updatedAt || 0, s.updatedAt || 0),
+        };
+        changed = true;
+      }
     }
   }
-  if (added) state.sessions = merged;
-  return added;
+  if (changed) state.sessions = merged;
+  return changed;
 }
 
-async function refreshSessionPreviews() {
+function scheduleSessionPreviewRetry() {
+  if (sessionPreviewRetryTimer) return;
+  if (sessionPreviewRetryCount >= SESSION_PREVIEW_RETRY_DELAYS_MS.length) return;
+  const delayMs = SESSION_PREVIEW_RETRY_DELAYS_MS[sessionPreviewRetryCount++];
+  sessionPreviewRetryTimer = setTimeout(() => {
+    sessionPreviewRetryTimer = null;
+    void refreshSessionPreviews();
+  }, delayMs);
+}
+
+async function refreshSessionPreviews({ resetRetry = false } = {}) {
+  if (resetRetry) {
+    sessionPreviewRetryCount = 0;
+    if (sessionPreviewRetryTimer) {
+      clearTimeout(sessionPreviewRetryTimer);
+      sessionPreviewRetryTimer = null;
+    }
+  }
   if (previewSyncInFlight) return previewSyncInFlight;
   previewSyncInFlight = (async () => {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), SESSION_PREVIEW_FETCH_TIMEOUT_MS) : null;
     try {
       const resp = await fetch('/api/sessions', {
         method: 'GET',
         credentials: 'same-origin',
         headers: authHeaders(),
+        signal: ctrl ? ctrl.signal : undefined,
       });
-      if (!resp.ok) return;
+      if (!resp.ok) {
+        scheduleSessionPreviewRetry();
+        return false;
+      }
       const data = await resp.json();
       if (Array.isArray(data.sessions)) {
+        sessionPreviewRetryCount = 0;
+        if (sessionPreviewRetryTimer) {
+          clearTimeout(sessionPreviewRetryTimer);
+          sessionPreviewRetryTimer = null;
+        }
         const prevById = new Map(
           (Array.isArray(state.sessions) ? state.sessions : [])
             .filter((s) => s && s.id)
@@ -842,11 +893,15 @@ async function refreshSessionPreviews() {
           if (!s || !s.id) return s;
           const prev = prevById.get(s.id);
           if (!prev) return s;
-          if (!(s.lastMessageAt || s.lastPreview) && (prev.lastMessageAt || prev.lastPreview)) {
+          const prevTs = prev.lastMessageAt || 0;
+          const nextTs = s.lastMessageAt || 0;
+          if ((prevTs > nextTs && (prev.lastMessageAt || prev.lastPreview)) ||
+              (!(s.lastMessageAt || s.lastPreview) && (prev.lastMessageAt || prev.lastPreview))) {
             return {
               ...s,
-              lastMessageAt: prev.lastMessageAt || 0,
-              lastPreview: prev.lastPreview || '',
+              name: prevTs > nextTs && prev.name ? prev.name : s.name,
+              lastMessageAt: Math.max(nextTs, prevTs),
+              lastPreview: prev.lastPreview || s.lastPreview || '',
               updatedAt: Math.max(s.updatedAt || 0, prev.updatedAt || 0),
             };
           }
@@ -854,9 +909,15 @@ async function refreshSessionPreviews() {
         });
         writeBotSessionsSnapshot(state.sessions);
         if (!initialListSyncPending) renderListIfChanged();
+        return true;
       }
+      scheduleSessionPreviewRetry();
+      return false;
     } catch (_) {
+      scheduleSessionPreviewRetry();
+      return false;
     } finally {
+      if (timer) clearTimeout(timer);
       previewSyncInFlight = null;
     }
   })();
@@ -891,7 +952,7 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
     const botSyncPromise = botEnabled()
       ? Promise.race([
           Promise.allSettled([
-            refreshSessionPreviews(),
+            refreshSessionPreviews({ resetRetry: true }),
             ensureBotsLoaded({ emitUpdate: true }),
           ]),
           new Promise((resolve) => setTimeout(resolve, BOT_SYNC_TIMEOUT_MS)),
@@ -1185,7 +1246,8 @@ function getBotAndTempSessions() {
       }
     });
   }
-  if (getCachedBots().length === 0) {
+  if (getCachedBots().length === 0 && (Date.now() - lastBotsRetryAt) >= BOTS_RETRY_COOLDOWN_MS) {
+    lastBotsRetryAt = Date.now();
     void ensureBotsLoaded().catch((err) => {
       console.warn('[messages] ensureBotsLoaded failed:', err);
     });
@@ -7503,10 +7565,24 @@ export function initMessages() {
   // friend-face wiring (initMessages' polling/handlers stay sealed out).
   ensureDeviceChatWiring();
 
+  let prevLoggedIn = loggedIn();
+  onNeblinkStatus(() => {
+    const nowLoggedIn = loggedIn();
+    if (nowLoggedIn && !prevLoggedIn) {
+      prevLoggedIn = true;
+      void refreshConversations();
+    } else {
+      prevLoggedIn = nowLoggedIn;
+    }
+  });
+
   seedConversationsFromStore();
   renderList();
   if (loggedIn()) refreshConversations();
-  else void refreshSessionPreviews();
+  else {
+    void refreshSessionPreviews();
+    if (botEnabled()) void ensureBotsLoaded({ emitUpdate: true }).catch(() => {});
+  }
 }
 
 /** 联系人面板好友行入口 (§2.3 ②): open (or create) the chat with a friend. */

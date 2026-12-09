@@ -161,3 +161,24 @@ class BotStoreSpec extends FunSuite:
       assertEquals(store.get(customBot.id).unsafeRunSync(), None)
     finally os.remove.all(dir)
   }
+
+  test("BotStore list mtime cache refreshes on external file update or removal") {
+    val dir = os.temp.dir()
+    try
+      val storeFile = dir / "bots" / "bots.json"
+      val store = new BotStore(storeFile)
+      val bot1 = store.create(name = "Alpha").unsafeRunSync().toOption.get
+      assertEquals(store.list.unsafeRunSync().map(_.id), List(bot1.id))
+
+      // External overwrite with bumped mtime must invalidate cache
+      val prevMtime = os.mtime(storeFile)
+      val bot2 = bot1.copy(id = "bot-external", name = "ExternalBot", sessionId = "bot-sess-bot-external")
+      os.write.over(storeFile, io.circe.Json.obj("bots" -> List(bot1, bot2).asJson).spaces2)
+      os.mtime.set(storeFile, prevMtime + 2000L)
+      assertEquals(store.list.unsafeRunSync().map(_.id), List(bot1.id, bot2.id))
+
+      // File removal must clear cache
+      os.remove(storeFile)
+      assertEquals(store.list.unsafeRunSync(), Nil)
+    finally os.remove.all(dir)
+  }

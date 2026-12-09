@@ -117,6 +117,7 @@ object BotRecord:
 
 final class BotStore(storeFile: => os.Path):
   private val ioLock = new ReentrantLock()
+  @volatile private var cachedBotsState: Option[(os.Path, Long, List[BotRecord])] = None
 
   def botDir(botId: String): os.Path = (storeFile / os.up) / botId
 
@@ -128,13 +129,22 @@ final class BotStore(storeFile: => os.Path):
     ioLock.lock()
     try
       val f = storeFile
-      if !os.isFile(f) then Nil
+      if !os.isFile(f) then
+        cachedBotsState = None
+        Nil
       else
-        io.circe.parser
-          .parse(os.read(f))
-          .toOption
-          .flatMap(_.hcursor.downField("bots").as[List[BotRecord]].toOption)
-          .getOrElse(Nil)
+        val mtime = os.mtime(f)
+        cachedBotsState match
+          case Some((cachedPath, cachedMtime, cached)) if cachedPath == f && cachedMtime == mtime =>
+            cached
+          case _ =>
+            val parsed = io.circe.parser
+              .parse(os.read(f))
+              .toOption
+              .flatMap(_.hcursor.downField("bots").as[List[BotRecord]].toOption)
+              .getOrElse(Nil)
+            cachedBotsState = Some((f, mtime, parsed))
+            parsed
     finally ioLock.unlock()
 
   private def writeAllSync(bots: List[BotRecord]): Unit =
@@ -145,6 +155,8 @@ final class BotStore(storeFile: => os.Path):
       val tmp = f / os.up / s"${f.last}.${UUID.randomUUID()}.tmp"
       os.write.over(tmp, Json.obj("bots" -> bots.asJson).spaces2)
       os.move(tmp, f, replaceExisting = true, atomicMove = true)
+      val mtime = if os.isFile(f) then os.mtime(f) else 0L
+      cachedBotsState = Some((f, mtime, bots))
     finally ioLock.unlock()
 
   def list: IO[List[BotRecord]] =
