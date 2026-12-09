@@ -30,14 +30,14 @@ import { fetchNeblinkStatus, getNeblinkState, avatarViewState, noteAvatarFailure
 import { createIconsIn } from './utils.js';
 // 件四（作者令 2026-11-02）：设置页身份卡的头像引擎（换头像流程触发）+ App 内个人资料面。
 // 无环：该模块是叶子（只依 neblink/friendsApi/utils/i18n/brand/mobile-popSheet）。
-import { openProfileFace, closeProfileFace } from './settingsIdentity.js';
+import { openProfileFace } from './settingsIdentity.js';
 import { t } from './i18n.js';
 // 好友入口闸的编译期缺省读数（release marker vs. dev config chain）——入口可见性
 // 与判定解耦修复批从这里取「判定未到时怎么渲染」，不另立第二份名单。
 import { friendsEnabled } from './featureFlags.js';
 import { key } from './branding.js';
-// 账号菜单壳（contextMenu.js `showPopupMenu`）随 2026-11-26 作者令退役：已登录态
-// 直接进个人资料面、退出登录键撤除 ⇒ 本模块不再引用该组件。
+// 已登录态头像菜单壳：复用既有 contextMenu.js `showPopupMenu`（个人主页 + 打开官网）。
+import { showPopupMenu } from './contextMenu.js';
 // 跳官网单点（登录架构批 2026-12-02）：同窗导航 + 隔离闸判据都在彼处。
 import { jumpOfficialProfile } from './officialSite.js';
 
@@ -581,21 +581,39 @@ function observeSettingsModal() {
  * @param {Element|null} [anchorEl] 菜单锚点（调用者传入自己那个入口元素；
  *   缺省回退到活动条头像）。
  */
-export function activateAccountEntry(_anchorEl) {
+export function activateAccountEntry(anchorEl) {
   const st = getNeblinkState();
   if (st.pairing) return; // pairing in progress — ignore
   if (st.loggedIn) {
-    const overlay = document.getElementById('settings-profile-overlay');
-    if (overlay && !overlay.hidden) {
-      closeProfileFace();
-    } else {
-      openProfileFace();
-    }
+    openAccountMenu(anchorEl || null);
     return;
   }
   // 未登录（登录架构批 2026-12-02）：同窗跳官网个人主页（作者口径：控制台零登录
   // UI、入口只有官网 —— 官网侧自带登录，官网登录完成后本机设备自动注册上线）。
   openOfficialProfile();
+}
+
+/**
+ * Logged-in account menu:
+ *   · 个人主页（`activity.profile`）→ `openProfileFace()`
+ *   · 打开官网（`activity.openOfficialSite`）→ `openOfficialProfile()`（复用 officialSite.js 单点）
+ * @param {Element|null} anchorEl
+ */
+function openAccountMenu(anchorEl) {
+  const anchor = anchorEl instanceof Element ? anchorEl : document.getElementById('activity-avatar');
+  const r = anchor ? anchor.getBoundingClientRect() : null;
+  const x = r ? Math.round(r.right + 8) : Math.round(window.innerWidth / 2);
+  const y = r ? Math.round(r.top) : Math.round(window.innerHeight / 2);
+  showPopupMenu(x, y, [
+    {
+      label: t('activity.profile'),
+      onClick: () => openProfileFace(),
+    },
+    {
+      label: t('activity.openOfficialSite'),
+      onClick: () => openOfficialProfile(),
+    },
+  ]);
 }
 
 /**

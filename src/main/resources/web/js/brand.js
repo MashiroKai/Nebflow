@@ -110,6 +110,7 @@ export function getProfileUrl() {
  * placeholder `neblink.example`). Fallback = the live product origin.
  */
 const HOME_URL_FALLBACK = 'https://mystand.space';
+export const HOME_URL = HOME_URL_FALLBACK;
 
 export function getHomeUrl() {
   const raw = /** @type {Brand} */ (brand).profileUrl;
