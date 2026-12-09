@@ -622,7 +622,11 @@ async function ensurePanelContent(pageId) {
       ensureSocialPage(pageId, bodyOf(pageId));
       break;
     case 'settings':
-      try { openSettingsPanel(); } catch (e) { console.error('[mobile-layer] settings', e); }
+      try {
+        if (!document.getElementById('settings-overlay')?.classList.contains('on')) {
+          openSettingsPanel();
+        }
+      } catch (e) { console.error('[mobile-layer] settings', e); }
       break;
     case 'usage':
       modUsage()
@@ -2890,6 +2894,28 @@ function watchOverlayClose() {
     });
     mo.observe(memOv, { attributes: true, attributeFilter: ['class'] });
     overlayObservers.push(mo);
+  }
+  // 设置腿（onboarding nf:open-settings-models / 命令面板等外部直开设置面板）：
+  // settings-overlay 被外部置 .on 且本层不在 settings 页 ⇒ pushPage 收编进
+  // 全屏设置页（严禁浮层弹窗形态落地）。与 CLOSE_WATCH 同源镜像。
+  const settingsOv = document.getElementById('settings-overlay');
+  if (settingsOv) {
+    let onPrev = settingsOv.classList.contains('on');
+    const adoptSettings = () => {
+      if (stack[stack.length - 1] !== 'settings' && !stack.includes('settings')) {
+        logEvent('settings-open-adopt', {});
+        pushPage('settings');
+      }
+    };
+    const mo = new MutationObserver(() => {
+      const on = settingsOv.classList.contains('on');
+      const rose = on && !onPrev;
+      onPrev = on;
+      if (rose) adoptSettings();
+    });
+    mo.observe(settingsOv, { attributes: true, attributeFilter: ['class'] });
+    overlayObservers.push(mo);
+    if (onPrev) adoptSettings();
   }
 }
 
