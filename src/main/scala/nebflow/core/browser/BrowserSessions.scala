@@ -951,6 +951,78 @@ object BrowserSessions:
     s"closed tab $tabId; tabs_left=$left"
   }
 
+  private val busyCanvasTabs = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
+
+  def markCanvasTabBusy(tabId: String): Unit =
+    if tabId != null && tabId.nonEmpty then busyCanvasTabs.add(tabId)
+
+  def unmarkCanvasTabBusy(tabId: String): Unit =
+    if tabId != null && tabId.nonEmpty then
+      busyCanvasTabs.remove(tabId)
+      Option(pools.get("canvas")).foreach(_.lastUsed.put(tabId, System.currentTimeMillis()))
+
+  /** Opens a dedicated Chrome tab for a Canvas `url` pane (no origin-reuse so tabs stay isolated). */
+  def openCanvasTab(name: String, owner: String, url: String, home: Path = homeRoot()): (String, String, String) =
+    val rec = withCreator(Some(owner))(ensure(name, home)).record
+    val pool = poolOf(name)
+    val now = System.currentTimeMillis()
+    reapIdleTabs(name, BrowserTabPool.IdleTtlMs, home, now)
+    val target = CdpConnection
+      .newPageTarget(rec.port)
+      .getOrElse(
+        throw new IllegalStateException("CDP 无法新建页签（浏览器无响应或目标上限）。")
+      )
+    val tabId = target.id
+    pool.lastUsed.put(tabId, now)
+    val h = attachTo(rec, tabId)
+    try
+      navigate(h, url)
+      pool.lastUsed.put(tabId, System.currentTimeMillis())
+      val info = pageInfoJson(name, h).hcursor
+      val finalUrl = info.get[String]("url").getOrElse(url)
+      val title = info.get[String]("title").getOrElse("")
+      (tabId, finalUrl, title)
+    catch
+      case e: Throwable =>
+        closeCanvasTab(name, tabId, home)
+        throw e
+
+  /** Idempotently closes a Canvas-opened Chrome tab by tabId. */
+  def closeCanvasTab(name: String, tabId: String, home: Path = homeRoot()): Boolean =
+    busyCanvasTabs.remove(tabId)
+    scala.util.Try(liveRecord(name, home)).toOption match
+      case None => false
+      case Some(rec) =>
+        val pool = poolOf(name)
+        pool.lastUsed.remove(tabId)
+        if pool.active.get.contains(tabId) then
+          pool.active.set(None)
+          closeHandle(name)
+        val exists = CdpConnection.pageTargets(rec.port).exists(_.id == tabId)
+        if exists then
+          closeTab(rec.port, tabId)
+          closeTabHandle(name, tabId)
+          true
+        else
+          closeTabHandle(name, tabId)
+          false
+
+  /** Closes idle Canvas tabs that have no active stream and exceeded maxIdleMs. */
+  def reapIdleTabs(
+    name: String,
+    maxIdleMs: Long,
+    home: Path = homeRoot(),
+    now: Long = System.currentTimeMillis()
+  ): Int =
+    scala.util.Try(liveRecord(name, home)).toOption match
+      case None => 0
+      case Some(_) =>
+        val pool = poolOf(name)
+        val expired = pool.lastUsed.asScala.collect {
+          case (tabId, ts) if (now - ts) > maxIdleMs && !busyCanvasTabs.contains(tabId) => tabId
+        }.toList
+        expired.count(id => closeCanvasTab(name, id, home))
+
   // ── 录制（BU P2：CDP screencast → WebM，任务回放存证） ──────────────
 
   private val recordings = new ConcurrentHashMap[String, RecordingSession]()

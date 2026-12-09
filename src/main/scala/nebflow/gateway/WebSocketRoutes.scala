@@ -101,7 +101,7 @@ class WebSocketRoutes(
   private val logger = NebflowLogger.forName("nebflow.ws")
   private val attachmentOwnerStore = OwnerStore.forDataRoot(PathUtil.dataRoot.toNIO)
 
-  private val browserTakeoverTickets =
+  val browserTakeoverTickets =
     new nebflow.core.browser.BrowserTakeoverTickets(() => System.currentTimeMillis(), 120000L)
 
   /**
@@ -1280,32 +1280,45 @@ class WebSocketRoutes(
                 outbound <- Queue.bounded[IO, WebSocketFrame](16)
                 started <- Ref.of[IO, Boolean](false)
                 tabIdRef <- Ref.of[IO, Option[String]](None)
+                directModeRef <- Ref.of[IO, Boolean](false)
+                pageRef <- Ref.of[IO, Option[nebflow.core.browser.CdpConnection]](None)
+                navUrlRef = new java.util.concurrent.atomic.AtomicReference[Option[String]](None)
                 send = (j: Json) => outbound.offer(WebSocketFrame.Text(j.noSpaces))
                 settler = new TakeoverSettler.Settler[IO](
                   { case (_, _, stream, unsubscribe) =>
-                    IO(unsubscribe()).attempt.void *> IO.blocking(stream.close()).attempt.void
+                    IO(unsubscribe()).attempt.void *>
+                      IO.blocking(stream.close()).attempt.void *>
+                      tabIdRef.get.flatMap(_.traverse_(tid => IO(nebflow.core.browser.BrowserSessions.unmarkCanvasTabBusy(tid))))
                   },
                   id => IO(nebflow.core.browser.BrowserSessions.takeoverRegistry.finish(id)).void,
-                  id => AskHostLedger.recordTakeoverStreamFailure(id),
+                  id =>
+                    directModeRef.get.flatMap { isDirect =>
+                      if isDirect then IO.unit else AskHostLedger.recordTakeoverStreamFailure(id)
+                    },
                   (id, session) =>
-                    // BU P2 支3（2026-12-02）：认领后的迟答一律走 outbox 排空单点——认领行
-                    // 内嵌 decision 载荷（认领＝入箱原子写），排空三判在 drain（已投递幂等
-                    // 结箱/未投递投递成功才结箱/Left 留箱由启动扫重投）。直接调
-                    // deliverLateReply 的旧路废弃（认领后投递前崩溃丢通知＋与 root 常规
-                    // 迟答并发双投两处声明局限由 outbox 化闭环）。
-                    AskHostLedger
-                      .finishTakeover(id, session, nebflow.core.browser.BrowserSessions.takeoverRegistry)
-                      .flatMap { result =>
-                        if result == AskHostLedger.TakeoverFinish.LateClaimed then
-                          AskHostReplyTool
-                            .drainOutboxedTakeoverReply(
-                              sharedResources,
-                              ToolContext(projectRoot = os.pwd.toString, sharedResources = Some(sharedResources)),
-                              id
-                            )
-                            .void
-                        else IO.unit
-                      },
+                    directModeRef.get.flatMap { isDirect =>
+                      if isDirect then
+                        tabIdRef.get.flatMap(_.traverse_(tid => IO(nebflow.core.browser.BrowserSessions.unmarkCanvasTabBusy(tid))))
+                      else
+                        // BU P2 支3（2026-12-02）：认领后的迟答一律走 outbox 排空单点——认领行
+                        // 内嵌 decision 载荷（认领＝入箱原子写），排空三判在 drain（已投递幂等
+                        // 结箱/未投递投递成功才结箱/Left 留箱由启动扫重投）。直接调
+                        // deliverLateReply 的旧路废弃（认领后投递前崩溃丢通知＋与 root 常规
+                        // 迟答并发双投两处声明局限由 outbox 化闭环）。
+                        AskHostLedger
+                          .finishTakeover(id, session, nebflow.core.browser.BrowserSessions.takeoverRegistry)
+                          .flatMap { result =>
+                            if result == AskHostLedger.TakeoverFinish.LateClaimed then
+                              AskHostReplyTool
+                                .drainOutboxedTakeoverReply(
+                                  sharedResources,
+                                  ToolContext(projectRoot = os.pwd.toString, sharedResources = Some(sharedResources)),
+                                  id
+                                )
+                                .void
+                            else IO.unit
+                          }
+                    },
                   send,
                   5.seconds,
                   (msg, error) => logger.warn(s"$msg: ${error.getMessage}")
@@ -1326,18 +1339,24 @@ class WebSocketRoutes(
                                   case None => send(Json.obj("type" -> "status".asJson, "error" -> "接管票无效或已过期".asJson))
                                   case Some(b) =>
                                     val admitAndTimedOutIO: IO[Either[String, Boolean]] =
-                                      AskHostLedger.requestState(b.request).flatMap {
-                                        case None => IO.pure(Left("请求不存在"))
-                                        case Some(snapshot) =>
-                                          AskHostLedger
-                                            .admitTakeoverCurrent(
-                                              b.request,
-                                              snapshot.pending.rootSession,
-                                              b.session,
-                                              nebflow.core.browser.BrowserSessions.takeoverRegistry
-                                            )
-                                            .map(_.map(_ => snapshot.terminal.isDefined))
-                                      }
+                                      if !b.askHost then
+                                        IO(
+                                          nebflow.core.browser.BrowserSessions.takeoverRegistry
+                                            .beginDirect(b.session, b.agent, b.request)
+                                        ).map(_.map(_ => false))
+                                      else
+                                        AskHostLedger.requestState(b.request).flatMap {
+                                          case None => IO.pure(Left("请求不存在"))
+                                          case Some(snapshot) =>
+                                            AskHostLedger
+                                              .admitTakeoverCurrent(
+                                                b.request,
+                                                snapshot.pending.rootSession,
+                                                b.session,
+                                                nebflow.core.browser.BrowserSessions.takeoverRegistry
+                                              )
+                                              .map(_.map(_ => snapshot.terminal.isDefined))
+                                        }
                                     admitAndTimedOutIO.flatMap {
                                       case Left(error) =>
                                         send(Json.obj("type" -> "status".asJson, "error" -> error.asJson))
@@ -1350,16 +1369,24 @@ class WebSocketRoutes(
                                       case Right(timedOutFlag) =>
                                         IO.uncancelable { _ =>
                                           IO.blocking {
+                                            if !b.askHost then
+                                              b.tabId.foreach(nebflow.core.browser.BrowserSessions.markCanvasTabBusy)
                                             val page =
                                               nebflow.core.browser.BrowserSessions.takeoverPage(
                                                 b.session,
                                                 b.tabId
                                               )
-                                            // BU 按需围观入口批 · 支1（2026-12-02）：接管订户也走
-                                            // 单泵 hub——同会话一条 `Page.screencast` 订阅，Ack 由泵
-                                            // 单点回（围观订户与接管订户扇出并存，避免双泵双 Ack）。
-                                            // 泵失败经订户失败回调上达 settler（终态结算链不变）；
-                                            // _4（页面级退订）归泵生命周期管，此处恒 no-op。
+                                            val unsubNav =
+                                              if !b.askHost then
+                                                page.subscribe("Page.frameNavigated") { params =>
+                                                  val frame = params.hcursor.downField("frame")
+                                                  val isTop = frame.downField("parentId").focus.forall(_.isNull)
+                                                  if isTop then
+                                                    frame.get[String]("url").toOption.filter(_.nonEmpty).foreach { u =>
+                                                      navUrlRef.set(Some(u))
+                                                    }
+                                                }
+                                              else () => ()
                                             val sub = browserWatchHub.subscribe(
                                               b.session,
                                               b.tabId,
@@ -1373,21 +1400,28 @@ class WebSocketRoutes(
                                             )
                                             sub.setFailHandler(() => settler.markFailed(sub))
                                             val stream: nebflow.core.browser.BrowserFrameSource = sub
-                                            (b.request, b.session, stream, () => ())
+                                            ((b.request, b.session, stream, unsubNav), page)
                                           }.attempt
                                             .flatMap {
                                               case Left(_) =>
                                                 IO(
-                                                  nebflow.core.browser.BrowserSessions.takeoverRegistry
-                                                    .finish(b.request)
-                                                ) *> send(
-                                                  Json.obj(
-                                                    "type" -> "status".asJson,
-                                                    "error" -> "画面流启动失败；可在运行 stand 的机器前操作真实浏览器窗口".asJson
+                                                  b.tabId.foreach(
+                                                    nebflow.core.browser.BrowserSessions.unmarkCanvasTabBusy
                                                   )
-                                                )
-                                              case Right(active) =>
-                                                tabIdRef.set(b.tabId) *> settler
+                                                ) *>
+                                                  IO(
+                                                    nebflow.core.browser.BrowserSessions.takeoverRegistry
+                                                      .finish(b.request)
+                                                  ) *> send(
+                                                    Json.obj(
+                                                      "type" -> "status".asJson,
+                                                      "error" -> "画面流启动失败；可在运行 stand 的机器前操作真实浏览器窗口".asJson
+                                                    )
+                                                  )
+                                              case Right((active, page)) =>
+                                                directModeRef.set(!b.askHost) *>
+                                                  pageRef.set(Some(page)) *>
+                                                  tabIdRef.set(b.tabId) *> settler
                                                   .register(active) *> started.set(true) *>
                                                   settler.current.flatMap {
                                                     case Some(_) =>
@@ -1492,6 +1526,64 @@ class WebSocketRoutes(
                                   else send(Json.obj("type" -> "status".asJson, "error" -> "接管查询未授权".asJson))
                                 }
                             }
+                          case "nav" =>
+                            settler.current.flatMap(_.traverse_ { case (id, session, _, _) =>
+                              (
+                                OwnerIdentity.localAnchor,
+                                tokenRef.get.flatMap(t =>
+                                  GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth)
+                                )
+                              ).tupled.flatMap { (currentOwner, currentCred) =>
+                                val currentSubject =
+                                  currentCred.collect { case Credential.ViaSession(record) => record.accountSub }
+                                if BrowserTakeoverAuth.allowed(currentSubject, currentOwner.map(_.sub)) &&
+                                  BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins) &&
+                                  nebflow.core.browser.BrowserSessions.takeoverRegistry.holds(session, id)
+                                then
+                                  val action = message.hcursor.get[String]("action").getOrElse("")
+                                  pageRef.get.flatMap(_.traverse_ { page =>
+                                    IO.blocking {
+                                      action match
+                                        case "reload" =>
+                                          page.send("Page.reload", Json.obj(), 10.seconds)
+                                        case "back" | "forward" =>
+                                          val hist = page.send("Page.getNavigationHistory", Json.obj(), 10.seconds)
+                                          val cur = hist.hcursor.get[Int]("currentIndex").getOrElse(0)
+                                          val entries = hist.hcursor.get[List[Json]]("entries").getOrElse(Nil)
+                                          val targetIdx = if action == "back" then cur - 1 else cur + 1
+                                          if targetIdx >= 0 && targetIdx < entries.size then
+                                            entries(targetIdx).hcursor.get[Int]("id").toOption.foreach { entryId =>
+                                              page.send(
+                                                "Page.navigateToHistoryEntry",
+                                                Json.obj("entryId" -> entryId.asJson),
+                                                10.seconds
+                                              )
+                                            }
+                                        case _ => ()
+                                      val histAfter = page.send("Page.getNavigationHistory", Json.obj(), 10.seconds)
+                                      val curAfter = histAfter.hcursor.get[Int]("currentIndex").getOrElse(0)
+                                      val entriesAfter = histAfter.hcursor.get[List[Json]]("entries").getOrElse(Nil)
+                                      val curUrl = entriesAfter
+                                        .lift(curAfter)
+                                        .flatMap(_.hcursor.get[String]("url").toOption)
+                                        .getOrElse("")
+                                      (curUrl, curAfter > 0, curAfter + 1 < entriesAfter.size)
+                                    }.attempt.flatMap {
+                                      case Right((curUrl, canBack, canFwd)) if curUrl.nonEmpty =>
+                                        send(
+                                          Json.obj(
+                                            "type" -> "url".asJson,
+                                            "url" -> curUrl.asJson,
+                                            "canGoBack" -> canBack.asJson,
+                                            "canGoForward" -> canFwd.asJson
+                                          )
+                                        )
+                                      case _ => IO.unit
+                                    }
+                                  })
+                                else send(Json.obj("type" -> "status".asJson, "error" -> "接管导航未授权".asJson))
+                              }
+                            })
                           case "finish" =>
                             settler.finish.flatMap {
                               case TakeoverSettler.Outcome.NothingToSettle =>
@@ -1504,7 +1596,12 @@ class WebSocketRoutes(
                     }
                     .onFinalize(settler.finalizer)
                 frames = TakeoverSettler
-                  .framePump(settler, 200.millis) { case (_, _, stream, _) => IO(stream.take()) }
+                  .framePump(settler, 200.millis) { case (_, _, stream, _) =>
+                    IO(Option(navUrlRef.getAndSet(None))).flatMap {
+                      case Some(u) => send(Json.obj("type" -> "url".asJson, "url" -> u.asJson))
+                      case None    => IO.unit
+                    } *> IO(stream.take())
+                  }
                   .map(data =>
                     WebSocketFrame.Text(
                       Json
