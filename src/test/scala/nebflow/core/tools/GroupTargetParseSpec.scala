@@ -118,9 +118,9 @@ class GroupTargetParseSpec extends FunSuite:
     // exists unsealed — lift the latch for this full-face pin.
     nebflow.FriendsSealKit.withUnsealedSync {
       val d = FriendMessageTool.description
-      assert(d.contains("Four target kinds"), s"目标类数必须是 Four（本批加性扩面）: ${d.take(120)}")
-      assert(d.contains("`group:<groupName|groupId>`"), "description 缺第 4 类目标声明")
-      assert(d.contains("MUST be one of `friend:`, `device:`, `group:`"), s"缺合法前缀集声明: $d")
+      assert(d.contains("Five target kinds"), s"目标类数必须是 Five（bot+friend+device+local+group）: ${d.take(120)}")
+      assert(d.contains("`group:<groupName|groupId>`"), "description 缺第 5 类目标声明")
+      assert(d.contains("MUST be one of `bot:`, `friend:`, `device:`, `group:`"), s"缺合法前缀集声明: $d")
       assert(
         d.contains("explicit `friend:` prefix"),
         "🔴 §6.3 要求把 `group:` 的遮蔽后果写进描述面（否则模型永远试不出逃生口）"
@@ -147,8 +147,8 @@ class GroupTargetParseSpec extends FunSuite:
         .inputSchema("properties")
         .flatMap(_.hcursor.downField("message").downField("description").as[String].toOption)
         .getOrElse(fail("message description 缺席"))
-      assert(d.contains("friend/device/group targets"), s"message 描述未覆盖群支: $d")
-      assert(d.contains("a group target always requires non-empty text"), s"缺群支空文本口径: $d")
+      assert(d.contains("bot/friend/device/group targets"), s"message 描述未覆盖群支: $d")
+      assert(d.contains("bot and group targets always require non-empty text"), s"缺群支空文本口径: $d")
     }
   }
 

@@ -192,7 +192,10 @@ class MountedProjectsWiringSpec extends CatsEffectSuite:
       yield
         val stable1 = req1.systemStable.getOrElse("")
         assert(stable1.contains("# Mounted Projects"), s"root systemStable must carry the section:\n$stable1")
-        assert(stable1.contains("- nebflow: Scala version"), s"mounted project w/ description present:\n$stable1")
+        assert(
+          stable1.linesIterator.exists(l => l.startsWith("- nebflow (") && l.endsWith("— Scala version")),
+          s"mounted project w/ description present:\n$stable1"
+        )
         assert(stable1.contains("- czt-project"), s"mounted project w/o description present:\n$stable1")
         assert(
           !stable1.contains("voice-recognition-test"),
@@ -206,7 +209,7 @@ class MountedProjectsWiringSpec extends CatsEffectSuite:
           s"expected projects reminder in requestOnlyContext:\n${contextTextOf(req2)}"
         )
         assert(
-          contextTextOf(req2).contains("+ voice-recognition-test: STT"),
+          contextTextOf(req2).linesIterator.exists(l => l.startsWith("+ voice-recognition-test (") && l.endsWith("— STT")),
           s"expected + delta line:\n${contextTextOf(req2)}"
         )
         assert(

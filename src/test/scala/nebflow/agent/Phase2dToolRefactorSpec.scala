@@ -100,7 +100,7 @@ class Phase2dToolRefactorSpec extends FunSuite:
     val imgInFace = AgentCore.RootOrchestrationTools -- imageGenStrip -- expected
     assertEquals(
       fixed,
-      expected ++ imgInFace -- sealStrip,
+      (expected -- imageGenStrip) ++ imgInFace -- sealStrip,
       "Nebula 静态工具面 = 唯一静态集；GenerateImage 与 ListFriends 按各自 seal 状态条件化剥除"
     )
     assert(!fixed.contains("Issue"), "Nebula fixedTools 零 Issue（2026-09-04 终裁退役）")
@@ -274,11 +274,11 @@ class Phase2dToolRefactorSpec extends FunSuite:
     assert(!ToolRegistry.TOOL_MAP.contains(LegacyToolName), "旧名零残留（注册表——旧调用名解析失败，按未知工具明确报错，不静默）")
 
   test("D.1-11: standalone 显式声明 SendMessage 不再授能"):
-    val declared = CoreProbe.allowed(mkDef("social", List("Read", "SendMessage")))
+    val declared = CoreProbe.allowed(mkDef("social", List("Read", "SendMessage")), depth = 1)
     assert(!declared.contains("SendMessage"), "声明通道已删——声明不授能")
-    val wildcard = CoreProbe.allowed(mkDef("omni", List("*")))
+    val wildcard = CoreProbe.allowed(mkDef("omni", List("*")), depth = 1)
     assert(!wildcard.contains("SendMessage"), "\"*\" 同样不授能")
-    assert(CoreProbe.allowed(mkDef("social", List("Read"))).contains("Read"), "其余声明不受影响")
+    assert(CoreProbe.allowed(mkDef("social", List("Read")), depth = 1).contains("Read"), "其余声明不受影响")
 
   test("D.1-11: Nebula 机制固定照常携带 SendMessage"):
     assert(CoreProbe.allowed(mkDef("Nebula")).contains("SendMessage"), "机制固定是唯一授权源（静态集）")

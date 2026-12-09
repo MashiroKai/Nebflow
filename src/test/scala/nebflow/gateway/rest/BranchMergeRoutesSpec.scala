@@ -85,7 +85,7 @@ class BranchMergeRoutesSpec extends CatsEffectSuite:
     os.write.over(ws / ".nebflow" / "branch-policy.json", policyJson)
     os.proc("git", "add", "-f", ".nebflow/branch-policy.json").call(cwd = ws)
     os.proc("git", "commit", "-m", "policy").call(cwd = ws)
-    os.proc("git", "branch", "-f", integration, "HEAD").call(cwd = ws)
+    if integration != "main" then os.proc("git", "branch", "-f", integration, "HEAD").call(cwd = ws)
 
     val wt = ws / ".stand" / "worktrees" / "wt-1"
     os.makeDir.all(wt / os.up)
@@ -102,7 +102,7 @@ class BranchMergeRoutesSpec extends CatsEffectSuite:
 
   test("branch-merges requires auth and confirmation, and merges on confirmed desktop POST") {
     val ws = root / "workspace"
-    val policy = """{"version":1,"integrationLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"]}"""
+    val policy = """{"version":1,"integrationLine":"feat/base","mergeOnComplete":true,"acceptCheck":"echo ok","protectedTargets":["main","release*"]}"""
     for
       _ <- IO(setupRepo(ws, policy))
       _ <- ProjectStore.create("example", ws.toString, None, "# example\n")

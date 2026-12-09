@@ -508,7 +508,7 @@ class NfTicketRoutesSpec extends CatsEffectSuite:
         Files.createDirectories(logs.getParent)
         Files.write(logs, "<svg/>".getBytes(StandardCharsets.UTF_8))
         // A data-root entry that is NOT on the (retired) allowlist — served now.
-        Files.write(env.pathOf("future-thing.json"), "{}".getBytes(StandardCharsets.UTF_8))
+        Files.write(env.pathOf("future-thing.json"), """{"future":true}""".getBytes(StandardCharsets.UTF_8))
         val sshDir = Files.createDirectories(env.root.resolve(".ssh"))
         Files.write(sshDir.resolve("id_ed25519"), "key".getBytes(StandardCharsets.UTF_8))
         // Lexically normalized by the verdict chain → <root>/.ssh/id_ed25519: the
@@ -589,11 +589,11 @@ class NfTicketRoutesSpec extends CatsEffectSuite:
   test("policy: a newly added data-root directory SERVES after the 2026-10-07 flip (namespace default-deny retired)") {
     withEnv { env =>
       IO {
-        Files.write(env.pathOf("future-thing.json"), "{}".getBytes(StandardCharsets.UTF_8))
+        Files.write(env.pathOf("future-thing.json"), """{"future":true}""".getBytes(StandardCharsets.UTF_8))
         val real = env.pathOf("future-thing.json").toRealPath()
         val resp = env.read(s"path=${url(real)}&ticket=${env.ticketFor(real)}").get
         assertEquals(resp.status, Status.Ok, "the namespace reach layer is retired; only credentials refuse")
-        assertEquals(bodyOf(resp), "{}")
+        assertEquals(bodyOf(resp), """{"future":true}""")
       }
     }
   }

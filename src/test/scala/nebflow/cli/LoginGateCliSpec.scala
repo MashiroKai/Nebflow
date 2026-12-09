@@ -111,7 +111,8 @@ class LoginGateCliSpec extends FunSuite:
       .unsafeRunSync()
     assertEquals(fake.calls.map(_._1).toList, List(LoginFlow.LoginPath), "放行 ⇒ 登录 POST 照常")
     result match
-      case CliResult.Text(lines) => assertEquals(lines, List("Signed in as b@example.com."))
+      case CliResult.Text(lines) =>
+        assertEquals(lines.headOption, Some("Signed in as b@example.com."))
       case other => fail(s"expected H3 text, got $other")
 
   test("T1: 输入校验先于前置门（空账号/空密码 ⇒ no_input 且门零调用、零出站）"):

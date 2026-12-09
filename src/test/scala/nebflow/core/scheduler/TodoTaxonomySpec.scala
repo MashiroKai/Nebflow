@@ -447,9 +447,13 @@ class TodoTaxonomySpec extends CatsEffectSuite:
       _ <- reset()
       _ <- taskStore.addTask(task)
       result <- ScheduleTool.call(input.asObject.get, mkCtx())
+      _ = assert(
+        result.left.exists(_.message.contains("旧版定时任务已转为只读")),
+        s"legacy Schedule edit must be read-only after Slice 3' cutover: $result"
+      )
+      _ <- taskStore.changeCreationZone(task.id, "Asia/Tokyo", System.currentTimeMillis())
       rows <- taskStore.loadTasks("s1")
     yield
-      assert(result.isRight, s"zone correction must succeed: $result")
       assertEquals(rows.head.occurrences.head.scheduledAt, moved)
       assertEquals(rows.head.occurrences.head.key, occurrence.key)
 

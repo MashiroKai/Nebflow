@@ -2147,7 +2147,7 @@ object NeblinkClient:
         val m = Option(io.getMessage).getOrElse("").toLowerCase
         if m.contains("goaway") then Bucket.Goaway
         else if m.contains("closed") || m.contains("reset") then Bucket.ConnClosed
-        else Bucket.Other
+        else Option(io.getCause).filter(_ ne io).map(bucketOf).getOrElse(Bucket.Other)
       case _ => Bucket.Other
 
   /**

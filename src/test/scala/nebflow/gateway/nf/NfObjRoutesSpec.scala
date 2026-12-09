@@ -272,7 +272,7 @@ class NfObjRoutesSpec extends CatsEffectSuite:
         val cid = cidOpt.getOrElse(sys.error("no cid"))
         val legacy = ticketGet(f.toString, ticket)
         assertEquals(legacy.status, Status.Ok, "旧票据路由必须在场（双读期）")
-        assertEquals(header(legacy, "Cache-Control"), "private, max-age=300")
+        assertEquals(header(legacy, "Cache-Control"), "private, no-cache")
         val byCid = objGet(cid, "shot.png", bearer)
         assertEquals(byCid.status, Status.Ok)
         assert(

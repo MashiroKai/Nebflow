@@ -186,7 +186,7 @@ object RuleJudgeLeg:
   /** 判令模板（常量段整体入 system）。 */
   val JudgeSystemTemplate: String =
     """You adjudicate GREY-ZONE hits of deterministic tool guards. The guard's pattern matched,
-      |but the form is ambiguous (quoted special characters in read-only commands, complex
+      |but the form is ambiguous — quoted special characters in read-only commands, complex
       |redirection shapes, alias-based network calls). Judge the bare call on its own merits:
       |allow only clearly benign read-only/intended forms; deny anything that writes, deletes,
       |exfiltrates credentials, or is unclear. Red lines (secrets, destructive wipes, forced

@@ -257,8 +257,8 @@ class Phase2dSkillCatalogSpec extends CatsEffectSuite:
       s"executor node session must NOT carry the per-agent skill catalog (order 800 停注), got:\n${stable.take(1200)}"
     )
     assert(!stable.contains("catalog-probe"), "fixture skill must not leak into node session prompt")
-    for name <- List("stand-messages", "stand-plugins", "stand-terms", "stand-profile") do
-      assert(stable.contains(s"tools/$name"), s"embedded prefix must contain $name")
+    for name <- List("messages", "plugins", "terms", "profile") do
+      assert(stable.contains(s"stand $name"), s"embedded prefix must contain stand $name")
     // stand-recall 已升产品 CLI 子命令（CLI 批，prefix 现行文面）：`stand recall` 形态。
     assert(
       stable.contains("`stand recall` searches conversation memory"),

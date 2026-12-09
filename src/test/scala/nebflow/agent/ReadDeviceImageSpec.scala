@@ -203,12 +203,12 @@ class ReadDeviceImageSpec extends CatsEffectSuite:
     }
 
   test("设备腿读图：远端 `[image: …]` 标记 ⇒ 经既有 FileTransfer 回拉 ⇒ imageBlocks 非空且块与源件一致"):
-    val (pngPath, pngBytes) = writePng("shot.png")
+    val (_, pngBytes) = writePng("shot.png")
     val b64 = Base64.getEncoder.encodeToString(pngBytes)
     val marker = "[image: shot.png | image/png | 1KB]"
     val transfer = Json.obj("size" -> pngBytes.length.asJson, "content" -> b64.asJson).noSpaces
 
-    readOnDevice(marker, transfer, pngPath).map { case (result, actions) =>
+    readOnDevice(marker, transfer, "/remote/shot.png").map { case (result, actions) =>
       assert(
         actions.contains("FileTransfer"),
         s"设备腿读图必须走既有 FileTransfer 回拉通道，实际动作序列: $actions"
@@ -223,13 +223,13 @@ class ReadDeviceImageSpec extends CatsEffectSuite:
     }
 
   test("设备腿读图降级纪律：回拉超限 ⇒ 零抛错、零中断、保留原文本标记、imageBlocks 为空"):
-    val (pngPath, pngBytes) = writePng("huge.png")
+    val (_, pngBytes) = writePng("huge.png")
     val b64 = Base64.getEncoder.encodeToString(pngBytes)
     // 超出既有大小闸 CapturePull.MaxCaptureBytes（10 MiB）——判据取自既有常量，非自造阈值
     val oversized = Json.obj("size" -> (11L * 1024 * 1024).asJson, "content" -> b64.asJson).noSpaces
     val marker = "[image: huge.png | image/png | 11000KB]"
 
-    readOnDevice(marker, oversized, pngPath).map { case (result, actions) =>
+    readOnDevice(marker, oversized, "/remote/huge.png").map { case (result, actions) =>
       assert(actions.contains("FileTransfer"), s"回拉腿必须被尝试过: $actions")
       assertEquals(result.isError, false, s"回拉失败不得让工具调用整体失败: ${result.content}")
       assertEquals(result.content, marker, "原文本标记必须逐字保留（同本地腿 catch 兜底口径）")

@@ -127,8 +127,9 @@ class AskDelegationIntegrationSpec extends FunSuite:
             service <- nebflow.neblink.core.NeblinkService.create(0, dispatcher)
             _ = service.setRelayClient(None)
             _ <- IO(nebflow.core.tools.RemoteExecutor.initialize(service, dispatcher, None))
+            peerPlatform = if System.getProperty("os.name", "").toLowerCase.contains("win") then "windows" else "macos"
             _ <- service.upsertPeer(
-              nebflow.shared.PeerInfo("peer-1", "peer-one", "macos", s"http://127.0.0.1:${s.getAddress.getPort}")
+              nebflow.shared.PeerInfo("peer-1", "peer-one", peerPlatform, s"http://127.0.0.1:${s.getAddress.getPort}")
             )
           yield ()
         }

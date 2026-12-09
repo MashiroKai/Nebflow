@@ -192,7 +192,8 @@ class DelegateProjectBindingRemoteLaneSpec extends CatsEffectSuite:
           .getOrElse(fail(s"no relay_response for $rid; sent=${ws.sent.iterator().asScala.toList}"))
       )
       resp = parse(frame).toOption.flatMap(_.asObject).getOrElse(fail(s"bad response frame: $frame"))
-      output = resp("output").flatMap(_.asString).getOrElse("")
+      rawOutput = resp("output").flatMap(_.asString).getOrElse("")
+      output = RelayRespGzip.decode(rawOutput).fold(err => fail(s"RelayRespGzip.decode failed: $err"), s => s)
       error = resp("error").flatMap(_.asString).getOrElse("")
     yield (output, error)
 

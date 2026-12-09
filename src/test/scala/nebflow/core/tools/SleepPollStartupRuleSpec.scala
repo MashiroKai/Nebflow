@@ -67,7 +67,7 @@ class SleepPollStartupRuleSpec extends FunSuite:
   test("插件能力查询行（PluginDiscoveryLine）：delegate brief 铁律之后、任务正文之前注入（stand-plugins 批接线钉）") {
     val line = Defaults.PluginDiscoveryLine
     assert(line.contains("[plugin discovery]"), s"prefix tag required: $line")
-    assert(line.contains("stand-plugins list") && line.contains("search"), s"query usage named: $line")
+    assert(line.contains("stand plugins list") && line.contains("search"), s"query usage named: $line")
     assert(line.contains("mounting authority stays with the dispatch side"), s"boundary clause required: $line")
     val brief = DelegateTool.assembleBrief(
       workspaceLine = "[workspace] /tmp/ws",

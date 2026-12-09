@@ -59,7 +59,7 @@ class NetLayerDiagnosticsSpec extends FunSuite:
     assertEquals(
       rows,
       List(
-        "conn-diag layer=relay legs=direct(auto) leg=direct viaProxy=- fallback=idle streak=0",
+        "conn-diag layer=relay legs=direct(auto) leg=direct viaProxy=- fallback=idle streak=0 directSuccess=0 directFailure=0 proxySuccess=0 proxyFailure=0 lastSwitch=-",
         "conn-diag layer=p2p negcache device=d addr=k consecutive=1 remainingMs=1000",
         eventLine
       )

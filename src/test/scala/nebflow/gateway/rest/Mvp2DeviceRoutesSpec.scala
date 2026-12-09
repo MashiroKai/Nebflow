@@ -196,10 +196,19 @@ class Mvp2DeviceRoutesSpec extends CatsEffectSuite:
     mkRoutes(Some(fs)).routes(req).value.map(_.getOrElse(fail("route fell through")))
 
   private def withStub[A](use: FriendService => IO[A]): IO[A] =
-    IO.delay(startStub).flatMap { (server, url) =>
-      val client = new NeblinkClient(NeblinkServerConfig(url = url, networkId = "n1", secret = "s"), 8080)
-      val fs = new FriendService(IO.pure(Some(client)), AgentMessagingConfig())
-      client.login("dev-local", "dev", "macos", Nil) *> use(fs).guarantee(IO.blocking(server.stop(0)))
+    IO.delay((startStub, nebflow.shared.PathUtil.dataRoot, os.temp.dir(prefix = "mvp2-device-spec-"))).flatMap {
+      case ((server, url), prevRoot, tmpRoot) =>
+        nebflow.shared.PathUtil.setDataRoot(tmpRoot)
+        val client = new NeblinkClient(NeblinkServerConfig(url = url, networkId = "n1", secret = "s"), 8080)
+        val fs = new FriendService(IO.pure(Some(client)), AgentMessagingConfig())
+        (client.login("dev-local", "dev", "macos", Nil) *> use(fs)).guarantee(
+          IO.blocking {
+            server.stop(0)
+            nebflow.db.DbHost.release(tmpRoot.toNIO)
+            nebflow.shared.PathUtil.setDataRoot(prevRoot)
+            os.remove.all(tmpRoot)
+          }
+        )
     }
 
   override def munitIOTimeout: scala.concurrent.duration.FiniteDuration =
@@ -239,7 +248,23 @@ class Mvp2DeviceRoutesSpec extends CatsEffectSuite:
 
   test("GET /conversations/{id}/messages 透传 senderDeviceId；legacy 消息行不带该键（§8.7）") {
     withStub { fs =>
-      run(fs)(
+      val seed = fs.historyStore.upsertMessages(
+        "dev:dev-peer",
+        "device",
+        "dev-peer",
+        "dev-peer",
+        List(
+          MessageSummary(
+            id = 11L,
+            senderId = "me",
+            kind = "text",
+            body = "from dev-peer",
+            createdAt = 1757900000L,
+            senderDeviceId = Some("dev-peer")
+          )
+        )
+      )
+      seed *> run(fs)(
         authed(Request[IO](Method.GET, Uri.unsafeFromString("/conversations/dev:dev-peer/messages?after=0&limit=50")))
       ).flatMap { resp =>
         assertEquals(resp.status, Status.Ok)
@@ -258,7 +283,23 @@ class Mvp2DeviceRoutesSpec extends CatsEffectSuite:
 
   test("legacy 直聊消息（上游无 senderDeviceId）出参**不含**该键（加性扩面不污染 legacy）") {
     withStub { fs =>
-      run(fs)(
+      val seed = fs.historyStore.upsertMessages(
+        "c-legacy",
+        "friend",
+        "u1",
+        "Lin",
+        List(
+          MessageSummary(
+            id = 7L,
+            senderId = "u1",
+            kind = "text",
+            body = "legacy hi",
+            createdAt = 1757800000L,
+            senderDeviceId = None
+          )
+        )
+      )
+      seed *> run(fs)(
         authed(Request[IO](Method.GET, Uri.unsafeFromString("/conversations/c-legacy/messages?after=0&limit=50")))
       ).flatMap { resp =>
         assertEquals(resp.status, Status.Ok)

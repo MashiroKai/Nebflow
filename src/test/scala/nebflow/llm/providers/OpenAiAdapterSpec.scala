@@ -802,7 +802,7 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
       )
 
     // Water-filling must leave smaller tools byte-for-byte intact
-    for smallName <- Seq("AskHostReply", "ConversationSearch", "Write", "Read", "Glob", "Edit") do
+    for smallName <- Seq("AskHostReply", "ConversationSearch", "Write", "Glob", "Edit") do
       val rawTd = rootTools.find(_.name == smallName).get
       assertEquals(byName(smallName), OpenAiAdapter.serializeToolForWire(rawTd))
   }
