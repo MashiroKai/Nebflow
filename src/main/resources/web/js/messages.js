@@ -7218,6 +7218,14 @@ async function onFriendEvent(msg, retried = false) {
     window.dispatchEvent(new CustomEvent('fm-friends-changed'));
     return;
   }
+  if (msg.event === 'friend_remark_updated') {
+    if (msg.friendUserId) {
+      window.dispatchEvent(new CustomEvent('fm-remark-changed', {
+        detail: { userId: msg.friendUserId, remark: msg.remark || null },
+      }));
+    }
+    return;
+  }
   if (msg.event === 'friend_request') {
     // §3.1①（批 B）：修前本分支**只**派发 `fm-friends-changed`（= 好友列表/申请面），
     // 申请状态与「新的朋友」列表的可见性因此完全依赖**下游监听者当时是否在册**

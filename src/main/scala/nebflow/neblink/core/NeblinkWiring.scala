@@ -84,7 +84,8 @@ object NeblinkWiring:
      * 件一（2026-11-02）双描述本地态（`profile-descriptions.json` 的内存 Ref）。
      * 缺省空 ⇒ 既有调用点/测试零改动（`remarks` 的加性先例逐字同形）。
      */
-    descriptions: ProfileDescriptions = ProfileDescriptions.empty
+    descriptions: ProfileDescriptions = ProfileDescriptions.empty,
+    remarkSync: FriendRemarkSyncState = FriendRemarkSyncState.empty
   ): FriendService =
     new FriendService(
       clientProvider,
@@ -94,7 +95,8 @@ object NeblinkWiring:
       askConfirm,
       remarkRef = Ref.unsafe[IO, Map[String, String]](remarks),
       ackSender = ackSender,
-      descriptionsRef = Ref.unsafe[IO, ProfileDescriptions](descriptions)
+      descriptionsRef = Ref.unsafe[IO, ProfileDescriptions](descriptions),
+      remarkSyncRef = Ref.unsafe[IO, FriendRemarkSyncState](remarkSync)
     )
 
   /**

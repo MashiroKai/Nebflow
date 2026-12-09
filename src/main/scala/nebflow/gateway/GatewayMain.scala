@@ -2163,6 +2163,14 @@ object GatewayMain extends IOApp:
                                                     ) *> IO.pure(Map.empty[String, String])
                                                   }
                                                   .unsafeRunSync()
+                                              val friendRemarkSync =
+                                                nebflow.neblink.core.FriendRemarkSyncStore.load
+                                                  .handleErrorWith { e =>
+                                                    logger.warn(
+                                                      s"friend-remarks-sync load failed (falling back to empty): ${e.getMessage}"
+                                                    ) *> IO.pure(nebflow.neblink.core.FriendRemarkSyncState.empty)
+                                                  }
+                                                  .unsafeRunSync()
                                               // 件一（2026-11-02）：双描述本地态（好友 bio 缓存 /
                                               // 群备注 / 群介绍缓存 / selfBio）的 boot 读——与
                                               // `friendRemarks` 逐行同形（同一 IO 链装配段、同样的
@@ -2232,7 +2240,8 @@ object GatewayMain extends IOApp:
                                                   )
                                                 },
                                                 // 件一（2026-11-02）：双描述本地态（boot 读出的一份）。
-                                                descriptions = profileDescriptions
+                                                descriptions = profileDescriptions,
+                                                remarkSync = friendRemarkSync
                                               )
                                               // A2A 一期（#290 域 A）：SendMessage 工具接线——
                                               // 授权仅 Nebula agent.json 声明（作者特批 2026-08-28），

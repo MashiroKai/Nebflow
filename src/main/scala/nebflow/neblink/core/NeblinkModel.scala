@@ -1402,15 +1402,16 @@ object FriendCodecs:
           strOr(c, "avatar", "avatarUrl"),
           c.get[Option[Long]]("since").getOrElse(None),
           c.get[Option[Boolean]]("blocked").getOrElse(None),
-          bio = strOr(c, "bio", "description")
+          remark = c.get[Option[String]]("remark").getOrElse(None).map(_.trim).filter(_.nonEmpty),
+          bio = strOr(c, "bio", "description"),
+          remarkUpdatedAt = c.get[Option[Long]]("remarkUpdatedAt").getOrElse(None)
         )
       )
 
   /**
-   * 入参契约（上游 → 网关）：**不读 `remark`**（2026-09-12 ⑦）——备注是本仓
-   * 本地态（`FriendRemarkStore`），上游 wire 永不带该键；即便某天带上也必须
-   * 忽略，否则上游可覆盖用户自己的备注。`remark` 由 `FriendService.applyRemarks`
-   * 在出站口按本地 map 注入。
+   * 入参契约（上游 → 网关）：读取上游账号级 `remark` 与 `remarkUpdatedAt`（若存在）。
+   * 若对端为旧版 server（不带该两键），两字段均为 `None`，由 `FriendService`
+   * 结合本地 `FriendRemarkStore` / `FriendRemarkSyncStore` 做一次性无损迁移与降级回退。
    *
    * `bio`（2026-11-02 件一）：**对方自我介绍**，真源在上游 ⇒ 上游一旦加性出
    * `bio`（或历史别名 `description`）本解码器直接吃下；缺席 ⇒ `None`。本仓不用
@@ -1429,7 +1430,9 @@ object FriendCodecs:
       strOr(c, "avatar", "avatarUrl"),
       since,
       blocked,
-      bio = strOr(c, "bio", "description")
+      remark = c.get[Option[String]]("remark").getOrElse(None).map(_.trim).filter(_.nonEmpty),
+      bio = strOr(c, "bio", "description"),
+      remarkUpdatedAt = c.get[Option[Long]]("remarkUpdatedAt").getOrElse(None)
     )
   }
 
@@ -1744,3 +1747,47 @@ object FriendRemarkStore:
       os.write.over(path, remarks.asJson.spaces2, createFolders = true)
     }
 end FriendRemarkStore
+
+enum SetFriendRemarkOutcome:
+  case Synced(remark: Option[String], updatedAt: Long)
+  case UnsupportedByServer(status: Int)
+  case Rejected(status: Int, code: String, message: String)
+  case Failed(error: String)
+
+final case class FriendRemarkSyncState(
+  updatedAt: Map[String, Long] = Map.empty,
+  pending: Map[String, Long] = Map.empty,
+  migrated: Set[String] = Set.empty
+)
+
+object FriendRemarkSyncState:
+  val empty: FriendRemarkSyncState = FriendRemarkSyncState()
+  given Encoder[FriendRemarkSyncState] = Encoder.instance { s =>
+    Json.obj(
+      "updatedAt" -> s.updatedAt.asJson,
+      "pending" -> s.pending.asJson,
+      "migrated" -> s.migrated.asJson
+    )
+  }
+  given Decoder[FriendRemarkSyncState] = Decoder.instance { c =>
+    for
+      updatedAt <- c.getOrElse[Map[String, Long]]("updatedAt")(Map.empty)
+      pending <- c.getOrElse[Map[String, Long]]("pending")(Map.empty)
+      migrated <- c.getOrElse[Set[String]]("migrated")(Set.empty)
+    yield FriendRemarkSyncState(updatedAt, pending, migrated)
+  }
+
+object FriendRemarkSyncStore:
+  private def path = PathUtil.dataRoot / "friend-remarks-sync.json"
+
+  def load: IO[FriendRemarkSyncState] =
+    IO.blocking {
+      if os.exists(path) then decode[FriendRemarkSyncState](os.read(path)).getOrElse(FriendRemarkSyncState.empty)
+      else FriendRemarkSyncState.empty
+    }
+
+  def save(state: FriendRemarkSyncState): IO[Unit] =
+    IO.blocking {
+      os.write.over(path, state.asJson.spaces2, createFolders = true)
+    }
+end FriendRemarkSyncStore

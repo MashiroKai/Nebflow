@@ -152,7 +152,8 @@ case class FriendSummary(
   remark: Option[String] = None,
   bio: Option[String] = None,
   muted: Option[Boolean] = None,
-  pinned: Option[Boolean] = None
+  pinned: Option[Boolean] = None,
+  remarkUpdatedAt: Option[Long] = None
 )
 
 /**
