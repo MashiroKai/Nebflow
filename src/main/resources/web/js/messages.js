@@ -418,6 +418,7 @@ function hasFiles(e) {
 import { el, avatarEl, deviceAvatarEl } from './messages/elements.js';
 
 import { toEpochMs, fmtTime } from './messages/timeFmt.js';
+import { convSortTimestamp, sessionSortTimestamp, buildSortedChatEntries } from './messages/chatListSort.js';
 export { fmtTime } from './messages/timeFmt.js';
 
 // #290: origin column (R2=A, contract-first with the Rust batch) - a message
@@ -745,7 +746,7 @@ function compareConversations(a, b) {
   const pa = convPinned(a) ? 1 : 0;
   const pb = convPinned(b) ? 1 : 0;
   if (pa !== pb) return pb - pa;
-  return (toEpochMs(b.lastMessage?.createdAt) || 0) - (toEpochMs(a.lastMessage?.createdAt) || 0);
+  return convSortTimestamp(b) - convSortTimestamp(a);
 }
 
 function updateBadge() {
@@ -1078,6 +1079,8 @@ function rosterSignature(list) {
     parts.push(
       c.conversationId,
       (c.lastMessage && c.lastMessage.id) || '',
+      convSortTimestamp(c),
+      convPinned(c) ? 1 : 0,
       effectiveConvUnread(c),
       Number(c.memberCount) || 0,
       visibleDraftForKey(convDraftKey(c))
@@ -1101,6 +1104,7 @@ function rosterSignature(list) {
         `botSess:${s.id}`,
         s.name || '',
         s.sessionKind || '',
+        sessionPinned(s) ? 1 : 0,
         s.lastMessageAt || 0,
         s.lastPreview || '',
         s.updatedAt || 0,
@@ -1317,6 +1321,7 @@ function botSessionRow(s, opts = {}) {
   row.setAttribute('aria-selected', String(s.id === state.activeSessionId));
   row.dataset.sessionId = s.id;
   row.dataset.sessionKind = s.sessionKind || 'temp';
+  row.dataset.focusKey = `sess:${s.id}`;
   if (isPinned) row.dataset.pinned = '1';
 
   const bots = getCachedBots();
@@ -1480,6 +1485,7 @@ function renderArchiveHeader() {
 function renderListInner() {
   const box = document.getElementById('fm-conversations');
   if (!box) return;
+  const prevScrollTop = box.scrollTop;
   bindSwipeListContainer(box);
   syncArchiveViewHostClasses();
   box.innerHTML = '';
@@ -1520,8 +1526,8 @@ function renderListInner() {
   if (archiveViewOpen) {
     const archivedBotTemp = botTempSessions
       .filter((s) => s && isBotSessionArchived(s.id))
-      .map((s) => ({ kind: 'botTemp', pinned: sessionPinned(s) ? 1 : 0, ts: s.updatedAt || s.createdAt || 0, item: s }))
-      .sort((a, b) => (b.pinned - a.pinned) || (b.ts - a.ts));
+      .map((s, idx) => ({ kind: 'botTemp', pinned: sessionPinned(s) ? 1 : 0, ts: sessionSortTimestamp(s), idx, item: s }))
+      .sort((a, b) => (b.pinned - a.pinned) || (b.ts - a.ts) || (a.idx - b.idx));
     if (archivedBotTemp.length === 0) {
       box.appendChild(el('div', 'fm-empty fm-archive-empty', t('messages.archivedEmpty')));
     } else {
@@ -1530,6 +1536,7 @@ function renderListInner() {
       }
     }
     createIconsIn(box);
+    if (prevScrollTop > 0) box.scrollTop = Math.min(prevScrollTop, Math.max(0, box.scrollHeight - box.clientHeight));
     renderedListSig = sig;
     return;
   }
@@ -1550,15 +1557,16 @@ function renderListInner() {
     renderedListSig = sig;
     return;
   }
-  const mixed = [
-    ...visibleConvs.map((c) => ({ kind: 'conv', pinned: convPinned(c) ? 1 : 0, ts: c.lastMessageAt || c.updatedAt || 0, item: c })),
-    ...visibleBotTemp.map((s) => ({ kind: 'botTemp', pinned: sessionPinned(s) ? 1 : 0, ts: s.updatedAt || s.createdAt || 0, item: s })),
-  ].sort((a, b) => (b.pinned - a.pinned) || (b.ts - a.ts));
+  const mixed = buildSortedChatEntries(visibleConvs, visibleBotTemp, {
+    isConvPinned: convPinned,
+    isSessionPinned: sessionPinned,
+  });
   for (const entry of mixed) {
     box.appendChild(entry.kind === 'conv' ? convRow(entry.item) : botSessionRow(entry.item));
   }
   renderUnreadJumpEntry(box);
   createIconsIn(box);
+  if (prevScrollTop > 0) box.scrollTop = Math.min(prevScrollTop, Math.max(0, box.scrollHeight - box.clientHeight));
   renderedListSig = sig;
 }
 
@@ -2125,6 +2133,7 @@ async function syncConversation(conversationId, { pages = 1, trigger = 'open' } 
           conv.lastMessage = fresh[fresh.length - 1];
           markConvRead(conv);       // 窗开着 ⇒ 到即已读（与 WS 帧路径同语义）
           persistConversation(conv);
+          resortAndRender();
         }
       }
       if ((batch || []).length < SYNC_PAGE) break; // 不满页 ⇒ 已到服务端水位
