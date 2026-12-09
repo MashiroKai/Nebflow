@@ -108,7 +108,10 @@ class BotIdentityResolverSpec extends FunSuite:
     assert(registeredNames.contains("WebFetch"), "ToolRegistry.ALL_TOOLS must contain WebFetch")
 
     assert(BotIdentityResolver.buildBotSystemPrompt(sampleBot).contains("AskUserQuestion"))
-    assert(BotIdentityResolver.buildTempSessionSystemPrompt.contains("AskUserQuestion"))
-    assert(BotIdentityResolver.buildTempSessionSystemPrompt.contains("HandoffToBot"))
-    assert(BotIdentityResolver.buildTempSessionSystemPrompt.contains("responsible Bot"))
+    val tempPrompt = BotIdentityResolver.buildTempSessionSystemPrompt
+    assert(tempPrompt.contains("AskUserQuestion"))
+    assert(tempPrompt.contains("HandoffToBot"))
+    assert(tempPrompt.contains("non-modification tasks"))
+    assert(tempPrompt.contains("#<project>"))
+    assert(!tempPrompt.contains("prioritize handing it off"))
   }

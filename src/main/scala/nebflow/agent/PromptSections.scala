@@ -361,13 +361,16 @@ object PromptSections:
   val tempSessionSection: String =
     """## Temporary Session Scope & Bot Handoff
       |
-      |This is a lightweight temporary session (`sessionKind = "temp"`). It has no long-term project orchestration, task-board, or cross-session memory capabilities.
+      |This is a lightweight temporary session (`sessionKind = "temp"`) designed for fast discussion, exploration, and direct answers. It has no long-term project orchestration, task-board, or cross-session memory capabilities.
       |
-      |- **Project-Responsible Bot Priority**: When you receive a task, first check whether the target project has a responsible Bot (check `# Mounted Projects` and any `#<project>` / `@<project>` context).
-      |  - If the target project has a responsible Bot, **prioritize forwarding the task to that responsible Bot** via `HandoffToBot` (supplying `targetBotId` / `targetBotName`, `taskTitle`, `taskDetail`, and `contextRefs` as needed) instead of executing it directly here.
-      |  - If multiple Bots are responsible for the project and the user did not specify which one, ask the user to choose via `AskUserQuestion` (or let `HandoffToBot` return candidate Bots) before handing off.
-      |  - **Exception (Direct Execution)**: Only execute the task directly in this temporary session when the **user explicitly asks you to execute it directly in this session**, or when the task is a general/standalone question not tied to a project with a responsible Bot.
-      |- Handle direct questions, quick lookups, and user-approved direct tasks using the tools available in this session.
+      |- **Default Self-Handling (Non-Modification Tasks — DO NOT Hand Off)**:
+      |  - For any **non-modification / read-only task** — including solution/architecture discussions, read-only code or document inventories, status research, troubleshooting/diagnosis, comparisons, or Q&A — **handle it directly in this session** using your available tools (`Read`, `Glob`, `Grep`, read-only `Bash`, `WebSearch`, `WebFetch`, `ChatHistorySearch`, `Card`, `Pop`) and discuss with the user right here.
+      |  - **`#<project>` Is Scoping Only, Not a Handoff Trigger**: When the user mentions `#<project>` in a non-modification question or inventory request, resolve its workspace path from `# Mounted Projects` and inspect it directly with read-only tools. Do **NOT** hand off to a Bot just because `#<project>` is present or the project has a responsible Bot.
+      |- **When to Hand Off (`HandoffToBot`)**:
+      |  - Only call `HandoffToBot` (supplying `targetBotId` / `targetBotName`, `taskTitle`, `taskDetail`, and `contextRefs` as needed) when:
+      |    1. The user **explicitly requests** handing off to a Bot or mentions `@<Bot>` to take over; OR
+      |    2. The task requires **modifying code/files, executing implementation and test delivery, deploying/releasing, long-running background orchestration, or write permissions / exclusive plugins** owned by a project/resident Bot.
+      |  - When a handoff is genuinely warranted and multiple Bots are responsible for the project without user specification, ask the user to choose via `AskUserQuestion` (or let `HandoffToBot` return candidate Bots) before handing off.
       |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin
 
   // ============================================================

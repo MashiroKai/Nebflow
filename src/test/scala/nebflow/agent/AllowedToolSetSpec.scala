@@ -900,7 +900,7 @@ class AllowedToolSetSpec extends FunSuite:
       }
     }
 
-  test("tempSession prompt isolation: injects Bot priority handoff & Mounted Projects, excludes root routing & memory"):
+  test("tempSession prompt isolation: defaults non-modification tasks to self-handling & restricts HandoffToBot, excludes root routing & memory"):
     val ctx = PromptSections.PromptContext(
       availableTools = nebflow.core.ask.AskSessions.TempSessionAllowedTools,
       agentName = BotIdentityResolver.TempSessionAgentName,
@@ -912,8 +912,20 @@ class AllowedToolSetSpec extends FunSuite:
     val rendered = PromptSections.buildConditionalBlocks(ctx)
     assert(rendered.contains("AskUserQuestion"), "temp session prompt must mention AskUserQuestion")
     assert(
-      rendered.contains("Project-Responsible Bot Priority"),
-      "temp session prompt must include project-responsible Bot priority guidance"
+      rendered.contains("Default Self-Handling"),
+      "temp session prompt must default non-modification tasks to self-handling"
+    )
+    assert(
+      rendered.contains("non-modification / read-only task"),
+      "temp session prompt must explicitly cover non-modification / read-only tasks"
+    )
+    assert(
+      rendered.contains("`#<project>` Is Scoping Only, Not a Handoff Trigger"),
+      "temp session prompt must clarify #<project> only scopes inspection without triggering handoff"
+    )
+    assert(
+      !rendered.contains("prioritize forwarding the task to that responsible Bot"),
+      "temp session prompt must not instruct blind forwarding to project-responsible Bot"
     )
     assert(rendered.contains("HandoffToBot"), "temp session prompt must mention HandoffToBot")
     assert(rendered.contains("# Mounted Projects"), "temp session prompt must include Mounted Projects")

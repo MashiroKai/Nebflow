@@ -1040,10 +1040,17 @@ class PromptSectionsSpec extends munit.FunSuite:
         )
       )
       val blocks = buildConditionalBlocks(PromptContext(isTempSession = true, mountedProjectsText = mounted))
-      assert(blocks.contains("Project-Responsible Bot Priority"), blocks)
+      assert(blocks.contains("Default Self-Handling (Non-Modification Tasks — DO NOT Hand Off)"), blocks)
+      assert(blocks.contains("`#<project>` Is Scoping Only, Not a Handoff Trigger"), blocks)
       assert(blocks.contains("HandoffToBot"), blocks)
-      assert(blocks.contains("explicitly asks you to execute it directly in this session"), blocks)
+      assert(blocks.contains("modifying code/files"), blocks)
+      assert(!blocks.contains("prioritize forwarding the task to that responsible Bot"), blocks)
       assert(blocks.contains("# Mounted Projects"), blocks)
+      assert(
+        !buildConditionalBlocks(PromptContext(isTempSession = false, isRootAgent = false)).contains(
+          "Temporary Session Scope & Bot Handoff"
+        )
+      )
       assert(
         blocks.contains(
           "- PsCubeProj (DESKTOP-SPE3UDA · windows): D:\\proj\\pscube — 立方体项目 [负责 Bot: PsCube (id: bot-pscube)]"

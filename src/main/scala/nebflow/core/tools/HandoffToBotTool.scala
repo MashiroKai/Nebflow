@@ -24,9 +24,11 @@ object HandoffToBotTool extends Tool:
   override def name: String = Name
 
   override def description: String =
-    "Hand off a task to a resident Bot session. Supports targetBotId or targetBotName; " +
-      "in Canvas Ask sessions, automatically resolves a single project-bound Bot when omitted, " +
-      "or returns candidate Bots for user selection when 0 or multiple Bots match."
+    "Hand off an implementation, code/file-modification, deployment, or Bot-owned task to a resident Bot session. " +
+      "In Temp sessions, do NOT call this for non-modification tasks (solution discussions, read-only code/doc inventory, " +
+      "architecture analysis, status research, Q&A) even if #<project> is mentioned — handle those directly. " +
+      "Supports targetBotId or targetBotName; in Canvas Ask sessions, automatically resolves a single project-bound Bot " +
+      "when omitted, or returns candidate Bots for user selection when 0 or multiple Bots match."
 
   override def inputSchema: JsonObject = JsonObject(
     "type" -> "object".asJson,
