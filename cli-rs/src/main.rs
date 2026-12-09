@@ -15,7 +15,15 @@ pub enum Route {
     Health,
     Start,
     Stop { force: bool, tree: bool },
+    Restart {
+        hot: bool,
+        force: bool,
+        tree: bool,
+        inline: bool,
+    },
     Logs { args: Vec<String> },
+    Doctor { args: Vec<String> },
+    Update { args: Vec<String> },
     Passthrough,
 }
 
@@ -42,16 +50,18 @@ pub fn parse_cli(raw_args: &[String]) -> ParsedCli {
     let mut has_help_flag = false;
     let mut force = false;
     let mut tree = false;
+    let mut hot = false;
+    let mut inline = false;
 
     let mut positional: Vec<String> = Vec::new();
-    let mut logs_tail_args: Vec<String> = Vec::new();
-    let mut in_logs = false;
+    let mut sub_tail_args: Vec<String> = Vec::new();
+    let mut in_sub_tail = false;
 
     let mut i = 0;
     while i < raw_args.len() {
         let a = &raw_args[i];
-        if in_logs {
-            // Keep `--home`, `--port`, `--json` global, forward log-specific flags to `logs`.
+        if in_sub_tail {
+            // Keep `--home`, `--port`, `--json` global, forward subcommand-specific flags.
             if a == "--home" && i + 1 < raw_args.len() {
                 home = Some(raw_args[i + 1].clone());
                 i += 2;
@@ -83,7 +93,10 @@ pub fn parse_cli(raw_args: &[String]) -> ParsedCli {
                 i += 1;
                 continue;
             }
-            logs_tail_args.push(a.clone());
+            if a == "--help" || a == "-h" {
+                has_help_flag = true;
+            }
+            sub_tail_args.push(a.clone());
             i += 1;
             continue;
         }
@@ -140,13 +153,21 @@ pub fn parse_cli(raw_args: &[String]) -> ParsedCli {
                 tree = true;
                 i += 1;
             }
+            "--hot" => {
+                hot = true;
+                i += 1;
+            }
+            "--inline" => {
+                inline = true;
+                i += 1;
+            }
             _ if a.starts_with('-') => {
                 // Unknown flag: if before command, still record; passthrough will receive full raw_args.
                 i += 1;
             }
             _ => {
-                if positional.is_empty() && a == "logs" {
-                    in_logs = true;
+                if positional.is_empty() && matches!(a.as_str(), "logs" | "doctor" | "update") {
+                    in_sub_tail = true;
                 }
                 positional.push(a.clone());
                 i += 1;
@@ -156,8 +177,6 @@ pub fn parse_cli(raw_args: &[String]) -> ParsedCli {
 
     let route = if has_version_flag && positional.is_empty() {
         Route::Version
-    } else if has_help_flag && positional.is_empty() {
-        Route::Help
     } else if positional.is_empty() {
         Route::Help
     } else {
@@ -169,8 +188,20 @@ pub fn parse_cli(raw_args: &[String]) -> ParsedCli {
             "health" if !has_help_flag => Route::Health,
             "start" if !has_help_flag => Route::Start,
             "stop" if !has_help_flag => Route::Stop { force, tree },
+            "restart" if !has_help_flag => Route::Restart {
+                hot,
+                force,
+                tree,
+                inline,
+            },
             "logs" if !has_help_flag => Route::Logs {
-                args: logs_tail_args,
+                args: sub_tail_args,
+            },
+            "doctor" if !has_help_flag => Route::Doctor {
+                args: sub_tail_args,
+            },
+            "update" if !has_help_flag => Route::Update {
+                args: sub_tail_args,
             },
             _ => Route::Passthrough,
         }
@@ -272,10 +303,51 @@ fn main() {
                 }
             }
         }
+        Route::Restart {
+            hot,
+            force,
+            tree,
+            inline,
+        } => {
+            let home = paths::resolve_data_root(parsed.home.as_deref());
+            match paths::resolve_port(
+                parsed.port,
+                &home.path,
+                home.overridden,
+                paths::env_gateway_port(),
+            ) {
+                Ok(port) => daemon::cmd_restart(
+                    &home.path,
+                    port,
+                    parsed.no_browser,
+                    hot,
+                    force,
+                    tree,
+                    inline,
+                    parsed.json,
+                ),
+                Err(e) => {
+                    eprintln!("{e}");
+                    1
+                }
+            }
+        }
         Route::Logs { args } => {
             let home = paths::resolve_data_root(parsed.home.as_deref());
             commands::cmd_logs(&home.path, &args, parsed.json)
         }
+        Route::Doctor { args } => {
+            let home = paths::resolve_data_root(parsed.home.as_deref());
+            let port = paths::resolve_port(
+                parsed.port,
+                &home.path,
+                home.overridden,
+                paths::env_gateway_port(),
+            )
+            .unwrap_or(paths::DEFAULT_PORT);
+            commands::cmd_doctor(&home.path, port, &args, parsed.json)
+        }
+        Route::Update { args } => commands::cmd_update(&args, &raw_args, parsed.json),
         Route::Passthrough => commands::cmd_passthrough(&raw_args),
     };
 
@@ -345,8 +417,42 @@ mod tests {
             parse_cli(&args(&["recall", "--readonly", "planning"])).route,
             Route::Passthrough
         );
-        assert_eq!(parse_cli(&args(&["doctor"])).route, Route::Passthrough);
-        assert_eq!(parse_cli(&args(&["secrets", "list"])).route, Route::Passthrough);
-        assert_eq!(parse_cli(&args(&["update"])).route, Route::Passthrough);
+        assert_eq!(
+            parse_cli(&args(&["secrets", "list"])).route,
+            Route::Passthrough
+        );
+        assert_eq!(
+            parse_cli(&args(&["memory-db", "stats"])).route,
+            Route::Passthrough
+        );
+        assert_eq!(
+            parse_cli(&args(&["doctor", "--help"])).route,
+            Route::Passthrough
+        );
+    }
+
+    #[test]
+    fn route_restart_doctor_update() {
+        assert_eq!(
+            parse_cli(&args(&["restart", "--hot"])).route,
+            Route::Restart {
+                hot: true,
+                force: false,
+                tree: false,
+                inline: false
+            }
+        );
+        assert_eq!(
+            parse_cli(&args(&["doctor", "--fix", "--json"])).route,
+            Route::Doctor {
+                args: args(&["--fix"])
+            }
+        );
+        assert_eq!(
+            parse_cli(&args(&["update", "--beta", "--dry-run"])).route,
+            Route::Update {
+                args: args(&["--beta", "--dry-run"])
+            }
+        );
     }
 }
