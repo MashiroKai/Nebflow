@@ -1,7 +1,7 @@
 // sidebar.js — Left panel management: nav tabs, agent list, settings, session sidebar
 
 import state, { getLsSessionsKey, getLsDraftsKey, uiBridge } from './state.js';
-import { brand } from './brand.js';
+import { brand, getHomeUrl, HOME_URL } from './brand.js';
 import { key } from './branding.js';
 import { deviceScopedKey } from './deviceScope.js';
 import { clearBotUnread, getBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused } from './botUnread.js';
@@ -173,6 +173,7 @@ export function openSettingsPanel(opts = {}) {
   const expandProviders = !!(opts && opts.expandProviders);
   const expandModels = !!(opts && opts.expandModels);
   window.__settingsDisclosure = { providers: expandProviders, models: expandModels };
+  syncSettingsBrandHome();
   ov?.classList.add('on');
   // B4：设置面板入层栈（本壳有 6 个打开入口：活动栏 / 命令面板 / 会话头 / 移动层，
   // 全部汇到本函数 ⇒ 单点接线）。Esc 仍由本模块既有 document keydown 收口。
@@ -275,10 +276,26 @@ export function switchToSession(sessionId) {
   if (typeof state.onPlanSessionChange === 'function') state.onPlanSessionChange(sessionId);
 }
 
+function syncSettingsBrandHome() {
+  const brandHome = document.getElementById('settings-brand-home');
+  if (!(brandHome instanceof HTMLAnchorElement)) return;
+  brandHome.href = getHomeUrl() || HOME_URL;
+  const label = `${brand.productName} · ${t('activity.openOfficialSite')}`;
+  brandHome.title = label;
+  brandHome.setAttribute('aria-label', label);
+  const lightImg = brandHome.querySelector('.settings-brand-logo-light');
+  if (lightImg instanceof HTMLImageElement && brand.logoUrl) lightImg.src = brand.logoUrl;
+  const darkImg = brandHome.querySelector('.settings-brand-logo-dark');
+  if (darkImg instanceof HTMLImageElement && (brand.logoDarkUrl || brand.logoUrl)) {
+    darkImg.src = brand.logoDarkUrl || brand.logoUrl || '';
+  }
+}
+
 export function initNavTabs() {
   // Settings lives in a centered modal (opened from the Activity Bar via
   // openSettingsPanel). Wire its close affordances here.
   const overlay = document.getElementById('settings-overlay');
+  syncSettingsBrandHome();
   document.getElementById('settings-modal-close')?.addEventListener('click', closeSettingsPanel);
   overlay?.addEventListener('click', (e) => {
     if (e.target === overlay) closeSettingsPanel();

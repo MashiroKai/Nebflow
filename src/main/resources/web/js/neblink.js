@@ -55,7 +55,9 @@ let neblinkState = {
   credentialIssue: /** @type {{code?: string, reason?: string, action?: string, error?: string}|null} */ (null),
   // 缺陷 A（判据 G6）：`/status` 非 2xx 的降级读数（{status}）；null = 状态面健康。
   // 修前该端点 500 被 `if (!resp.ok) return;` 静默吞掉 ⇒ 假「已登录」中间态 + 零痕迹。
-  statusDegraded: /** @type {{status: number}|null} */ (null)
+  statusDegraded: /** @type {{status: number}|null} */ (null),
+  /** 隔离闸读数（`enrollIsolated === false` 才允许 `officialSite.js` 跳官网）。 */
+  enrollIsolated: /** @type {boolean|undefined} */ (undefined)
 };
 
 // ── NL 号（Username）入口说明 ────────────────────────────
@@ -253,6 +255,7 @@ export async function fetchNeblinkStatus() {
     const data = await resp.json();
     neblinkState.statusDegraded = null;
     neblinkState.authExpired = false;
+    neblinkState.enrollIsolated = typeof data.enrollIsolated === 'boolean' ? data.enrollIsolated : undefined;
     // C3（登录架构批 2026-12-02）：未登录读数且**非隔离**实例 ⇒ 跳官网个人主页
     // （作者口径：控制台零登录 UI，入口只有官网 —— 未登录即 bug 的自愈出口）。
     // 判据在 officialSite.js 单点（只认显式 `enrollIsolated === false`：旧网关 /

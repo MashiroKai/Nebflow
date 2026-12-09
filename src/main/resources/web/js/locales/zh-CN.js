@@ -3186,6 +3186,7 @@ export default {
   // 登录态的两条 activity bar 悬停文案（2026-09-16 登录入口批）：renderAvatar
   // 此前把它们写成中文字面量，会把 i18n 的 activity.login 覆盖掉。
   'activity.profile': '个人主页',
+  'activity.openOfficialSite': '打开官网',
   'activity.pairing': '配对中…',
   'activity.usage': '用量看板',
   'activity.agents': '智能体',

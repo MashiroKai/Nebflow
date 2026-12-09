@@ -3274,6 +3274,7 @@ export default {
   // The two logged-in hover strings (2026-09-16 login-entry batch): renderAvatar
   // used to write them as Chinese literals, clobbering the i18n'd activity.login.
   'activity.profile': 'Profile',
+  'activity.openOfficialSite': 'Open website',
   'activity.pairing': 'Pairing…',
   'activity.usage': 'Usage Dashboard',
   'activity.agents': 'Agents',

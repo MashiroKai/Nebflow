@@ -79,6 +79,9 @@ for (const mobile of [false, true]) {
       const avatar = page.locator('#activity-avatar');
       await expect(avatar).toBeVisible();
       await avatar.click();
+      const menu = page.locator('.fm-context-menu[role="menu"]');
+      await expect(menu).toBeVisible();
+      await menu.getByRole('menuitem', { name: 'Profile' }).click();
       const overlay = page.locator('#settings-profile-overlay');
       await expect(overlay).toBeVisible();
       await expect(avatar).toHaveClass(/active/);

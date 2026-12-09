@@ -592,6 +592,35 @@ body:not(.mobile-layer) #settings-modal #settings-modal-title {
   text-overflow: ellipsis;
   pointer-events: none;
 }
+body:not(.mobile-layer) #settings-modal .settings-brand-home {
+  margin-left: auto;
+  width: var(--fab-size, 40px);
+  height: var(--fab-size, 40px);
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  text-decoration: none;
+  cursor: pointer;
+}
+body:not(.mobile-layer) #settings-modal .settings-brand-logo {
+  width: 20px;
+  height: 20px;
+  display: block;
+  object-fit: contain;
+}
+body:not(.mobile-layer) #settings-modal .settings-brand-logo-dark {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  body:not(.mobile-layer) #settings-modal .settings-brand-logo-light { display: none; }
+  body:not(.mobile-layer) #settings-modal .settings-brand-logo-dark { display: block; }
+}
+html[data-theme="dark"] body:not(.mobile-layer) #settings-modal .settings-brand-logo-light { display: none; }
+html[data-theme="dark"] body:not(.mobile-layer) #settings-modal .settings-brand-logo-dark { display: block; }
+html[data-theme="light"] body:not(.mobile-layer) #settings-modal .settings-brand-logo-light { display: block; }
+html[data-theme="light"] body:not(.mobile-layer) #settings-modal .settings-brand-logo-dark { display: none; }
 body:not(.mobile-layer) #settings-modal #settings-content {
   padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
   scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
