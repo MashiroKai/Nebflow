@@ -606,6 +606,24 @@ export function openQuoteMenuForRow(rowEl, x, y, targetEl = null) {
   const itemDesc = expandedCard && /** @type {any} */ (expandedCard).__nfItemQuoteDesc ? /** @type {any} */ (expandedCard).__nfItemQuoteDesc : null;
   const quoteItem = quoteMenuItemForRow(rowEl, itemDesc);
   if (quoteItem) items.push(quoteItem);
+  const resolvedDesc = resolveQuoteDesc(rowEl, itemDesc || d);
+  if (body.trim() || (Array.isArray(resolvedDesc.attachments) && resolvedDesc.attachments.length > 0)) {
+    items.push({
+      label: t('messages.forward'),
+      onClick: () => {
+        void import('./forwardPicker.js').then(({ openForwardPicker }) => openForwardPicker({
+          kind: 'bot',
+          sessionId: resolvedDesc.sessionId || state.activeSessionId || '',
+          messageId: resolvedDesc.messageId || rowEl.dataset.msgId || '',
+          senderName: resolvedDesc.senderName || '',
+          direction: resolvedDesc.role === 'user' ? 'out' : 'in',
+          createdAtMs: resolvedDesc.ts || Date.now(),
+          body: String(resolvedDesc.text || body || ''),
+          attachments: Array.isArray(resolvedDesc.attachments) ? resolvedDesc.attachments : [],
+        }));
+      },
+    });
+  }
   if (items.length === 0) return false;
   showPopupMenu(x, y, items);
   return true;

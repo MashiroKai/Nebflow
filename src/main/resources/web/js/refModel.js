@@ -157,22 +157,32 @@ export function makeReference(input) {
     const fullText = String(content.fullText || '').slice(0, 4000);
     const preview = previewOf('', content.preview || fullText, 160);
     const friendName = src.friendName || src.friendNeblinkId || '';
+    const conversationName = src.conversationName || friendName;
+    const sourceKind = src.sourceKind || '';
     const date = src.date || '';
+    const typeLabel = sourceKind === 'group'
+      ? t('ref.typeGroupMessage')
+      : sourceKind === 'device'
+        ? t('ref.typeDeviceMessage')
+        : t('ref.typeFriendMessage');
     return {
       type: 'ref', refType: 'friend-message',
       id: src.messageId ? `ref:fm:${src.messageId}` : nextRefId('fm'),
       source: {
         kind: src.kind || 'friend-message',
+        ...(sourceKind ? { sourceKind } : {}),
         conversationId: src.conversationId || '',
+        ...(conversationName ? { conversationName } : {}),
         messageId: src.messageId || '',
         friendName,
         friendNeblinkId: src.friendNeblinkId || '',
         direction: src.direction === 'out' ? 'out' : 'in',
+        ...(src.locator ? { locator: String(src.locator) } : {}),
       },
       anchor,
       content: { preview, fullText },
-      meta: { icon: 'message-circle', typeLabel: t('ref.typeFriendMessage'), date },
-      display: { label: t('ref.fromFriend', { name: friendName }), preview, pageBadge: date },
+      meta: { icon: 'message-circle', typeLabel, date },
+      display: { label: t('ref.fromFriend', { name: conversationName || friendName }), preview, pageBadge: date },
     };
   }
 

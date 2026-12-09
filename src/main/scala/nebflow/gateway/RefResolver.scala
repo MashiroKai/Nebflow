@@ -107,9 +107,17 @@ object RefResolver:
       // legacy arch §8 text-prefix form):
       //   [引用 · 好友消息 | 来自 {friendName}({friendNeblinkId}) | {日期}]
       //   {fullText}
+      // C-2: friend/group/device message forward — carries canonical `nfmsg://`
+      // locator when present so Bot sessions can invoke `SocialRead` directly.
       case "friend-message" =>
         val name = sanitize(src.downField("friendName").as[String].getOrElse(""))
+        val convName = sanitize(src.downField("conversationName").as[String].getOrElse(""))
         val nl = sanitize(src.downField("friendNeblinkId").as[String].getOrElse(""))
+        val sourceKind = sanitize(src.downField("sourceKind").as[String].getOrElse(""))
+        val rawLocator = src.downField("locator").as[String].getOrElse("").trim
+        val validLocator =
+          if rawLocator.nonEmpty && nebflow.shared.SocialMessageLocator.parse(rawLocator).isRight then sanitize(rawLocator)
+          else ""
         val date = sanitize(ref.hcursor.downField("meta").downField("date").as[String].getOrElse(""))
         // Body: keep newlines (legitimate message content) but strip other
         // control chars - same anti-forgery rationale as sanitize().
@@ -122,8 +130,15 @@ object RefResolver:
           .take(4000)
         if body.isEmpty then None
         else
+          val kindLabel = sourceKind match
+            case "group" => "群消息"
+            case "device" => "设备消息"
+            case _ => "好友消息"
+          val displayFrom = if convName.nonEmpty then convName else name
+          val fromLabel = if nl.nonEmpty then s"$displayFrom($nl)" else displayFrom
           val datePart = if date.nonEmpty then s" | $date" else ""
-          Some(s"[引用 · 好友消息 | 来自 $name($nl)$datePart]\n$body")
+          val locatorPart = if validLocator.nonEmpty then s" | locator: $validLocator" else ""
+          Some(s"[引用 · $kindLabel | 来自 $fromLabel$datePart$locatorPart]\n$body")
       // Pure formatter; console ingress uses ConsoleQuoteResolver.structured for
       // snapshot completeness checks, long-body handles and attachment metadata.
       case "chat-message" =>

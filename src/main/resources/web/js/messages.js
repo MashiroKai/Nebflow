@@ -3,6 +3,7 @@
 // cfg-modal chat window (560px glass), forward-to-agent (one-way), agent-sent
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
+import { openForwardPicker, registerForwardDataSource } from './forwardPicker.js';
 import { nfIconEl } from './iconButtons.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
@@ -4814,6 +4815,7 @@ export function bubbleEl(m, conv) {
     e.preventDefault();
     showPopupMenu(e.clientX, e.clientY, [
       { label: t('messages.copy'), onClick: () => { void copyBubbleText(wrap); } },
+      { label: t('messages.forward'), onClick: () => openForwardPickerForBubble(wrap, conv, m) },
       { label: t('messages.forwardToAgent'), onClick: () => forwardBubble(wrap, conv) },
       { label: t('messages.quote'), onClick: () => startQuote(wrap, conv) },
       { label: t('messages.multiSelect'), onClick: () => enterSelection() },
@@ -5624,6 +5626,39 @@ function forwardBubble(wrap, conv) {
   // break-point fix — previously a silent no-op).
   modalToast(ok ? t('messages.forwardToast') : t('messages.forwardNoSession'));
 }
+
+function openForwardPickerForBubble(wrap, conv, m) {
+  if (!conv) return;
+  const kind = conv.kind === 'group' ? 'group' : (conv.kind === 'device' ? 'device' : 'friend');
+  const convId = kind === 'device'
+    ? String((conv.device && conv.device.deviceId) || String(conv.conversationId || '').replace(/^device:/, ''))
+    : String(conv.conversationId || '');
+  const createdAtMs = Number(wrap.dataset.createdAt || (m && m.createdAtMs) || 0) || null;
+  void openForwardPicker({
+    kind,
+    conversationId: convId,
+    conversationName: convTitleLabel(conv),
+    messageId: (m && m.id) || wrap.dataset.messageId || '',
+    senderId: (m && m.senderId) || '',
+    senderName: (m && m.senderName) || convTitleLabel(conv),
+    friendNeblinkId: (conv.friend && conv.friend.neblinkId) || '',
+    direction: wrap.classList.contains('out') ? 'out' : 'in',
+    createdAtMs,
+    date: refDate(createdAtMs),
+    body: wrap.dataset.body || (m && m.body) || '',
+    attachments: (m && Array.isArray(m.attachments)) ? m.attachments : [],
+  });
+}
+
+registerForwardDataSource({
+  getConversations: () => conversations,
+  openTargetConversation: (target) => {
+    if (!target) return;
+    if (target.kind === 'device' && target.device) openDeviceChat(target.device);
+    else if (target.conversationId) void openConversation(target.conversationId);
+  },
+  newClientMsgId,
+});
 
 // forwardedIds members arrive as strings (fm-refs-sent detail) while live
 // message ids may be numbers — normalize at the boundary.
