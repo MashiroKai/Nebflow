@@ -4257,7 +4257,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 机制**。判据 = 身份装配单点 [[toolFaceIdentity]]（内部委托 [[isRootAgent]] /
     // `NodeRoles`；禁在此内联第二份表达式），默认分支恒基础变体（fail-closed）。
     // 成员资格逐位不变，只有目标工具那一段 `description` 因身份不同。
-    val identity = AgentCore.toolFaceIdentity(agentDef, depth, flowNodeRole, isDispatcher)
+    val identity = AgentCore.toolFaceIdentity(agentDef, depth, flowNodeRole, isDispatcher, isTempSession = tempSession)
     val allDefs = ToolRegistry.ALL_TOOLS.flatMap { td =>
       if !allowedSet.contains(td.name) then None
       else Some(AgentCore.schemaVariantFor(td, identity))

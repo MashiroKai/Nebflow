@@ -396,13 +396,17 @@ class AskUserDualModeToolSpec extends FunSuite:
     PathUtil.setDataRoot(os.Path(root))
     assertRejected(List(link.toString), "ASKUSER_ATTACH_CREDENTIAL", "symlink 指向凭据")
     // 对偶：链接指向普通文件 ⇒ 过闸（拒的是「真实路径是凭据」，不是「符号链接」本身）。
-    val plain = servedFile(root, "projects/demo/real.md")
+    // 注意 Windows 上无 POSIX inode，NfPathPolicy.inodeKey 退化为内容 SHA-256；普通文件内容须区别于 secret，避免误撞同一内容指纹。
+    val plain = root.resolve("projects/demo/real.md")
+    Files.createDirectories(plain.getParent)
+    Files.write(plain, "plain-ordinary-document-not-a-secret\n".getBytes("UTF-8"))
     val okLink = root.resolve("projects/demo/ok-link.md")
     Files.createSymbolicLink(okLink, plain)
+    val okRes = AskUserQuestionTool.validateAttachments(List(okLink.toString))
     assertEquals(
-      AskUserQuestionTool.validateAttachments(List(okLink.toString)).isRight,
+      okRes.isRight,
       true,
-      "指向普通文件的符号链接被误拒"
+      s"指向普通文件的符号链接被误拒: $okRes"
     )
   }
 
@@ -513,25 +517,69 @@ class AskUserDualModeToolSpec extends FunSuite:
     assertEquals(sink.toList, Nil, "被拒的调用仍派发了 AskUser（部分放行）")
   }
 
-  test("temp session with minted temp executionIdentity dispatches AskUser non-blockingly") {
+  test("temp session with minted temp executionIdentity dispatches AskUser blockingly and returns formatted answer") {
+    import cats.effect.Deferred
+    import scala.concurrent.duration.*
+
     val tempDef = AgentDef(name = "temp", description = "", tools = Nil)
-    val sink = scala.collection.mutable.ListBuffer.empty[AgentCommand]
+    val emittedPromise = Deferred.unsafe[IO, (AgentCommand.AskUser, ActorRef[List[String]])]
+    val tempRef = new ActorRef[AgentCommand]:
+      def path: ActorPath = ActorPath("test", "test-temp")
+      def !(msg: AgentCommand): IO[Unit] = IO.unit
+      def ?[R](makeMsg: ActorRef[R] => AgentCommand, timeout: Option[FiniteDuration]): IO[R] =
+        for
+          d <- Deferred[IO, R]
+          replyRef = new ActorRef[R]:
+            def path: ActorPath = ActorPath("test", "test-temp-reply")
+            def !(r: R): IO[Unit] = d.complete(r).void
+            def ?[R2](m: ActorRef[R2] => R, t: Option[FiniteDuration]): IO[R2] =
+              IO.raiseError(new UnsupportedOperationException)
+          msg = makeMsg(replyRef)
+          _ <- msg match
+            case ask: AgentCommand.AskUser =>
+              emittedPromise.complete((ask, replyRef.asInstanceOf[ActorRef[List[String]]])).void
+            case _ => IO.unit
+          res <- d.get
+        yield res
+
     val tempCtx = ToolContext(
       projectRoot = "",
       sessionId = Some("temp-sess-1"),
       rootSessionId = Some("temp-sess-1"),
       agentDef = Some(tempDef),
       depth = 0,
-      agentActorRef = Some(recordingRef(sink)),
+      agentActorRef = Some(tempRef),
       executionIdentity = Some(ToolExecutionIdentity.issue("temp", "temp"))
     )
-    AskUserQuestionTool.call(twoQuestions, tempCtx).unsafeRunSync() match
-      case Right(ack) =>
-        assert(ack.contains("1 question(s)"), ack)
-        assert(ack.contains("non-blocking"), ack)
-      case Left(err) => fail(s"temp session AskUserQuestion failed: ${err.message}")
-    assertEquals(sink.size, 1)
-    assert(sink.head.isInstanceOf[AgentCommand.AskUser])
+
+    val outcome = (for
+      fiber <- AskUserQuestionTool.call(twoQuestions, tempCtx).start
+      (emitted, replyTo) <- emittedPromise.get
+      // 阻塞语义：在 replyTo 收到答案前，工具 fiber 必须仍未完成
+      stillPending <- fiber.join.timeoutTo(50.millis, IO.pure(null))
+      _ = assertEquals(stillPending, null, "Temp AskUserQuestion must block until user answers")
+      _ = assert(emitted.requestId.startsWith("ask-"), s"expected ask- prefix, got ${emitted.requestId}")
+      _ = assert(emitted.awaitsAnswer, "Temp AskUser must set awaitsAnswer = true")
+      _ <- replyTo ! List("A")
+      res <- fiber.joinWithNever
+    yield res).unsafeRunSync()
+
+    assertEquals(outcome, Right("A"))
+
+    // 取消与派发失败信号分支
+    val cancelRes = AskUserQuestionTool.formatBlockingResult(
+      AskUserQuestionTool.parseItems(twoQuestions("questions").flatMap(_.asArray).getOrElse(Nil)),
+      "ask-cancel-1",
+      nebflow.shared.AskUserCancelled.signal("ask-cancel-1", "user dismissed", "web")
+    )
+    assert(cancelRes.isRight && cancelRes.toOption.exists(_.contains("ask-cancel-1")))
+
+    val unavailRes = AskUserQuestionTool.formatBlockingResult(
+      AskUserQuestionTool.parseItems(twoQuestions("questions").flatMap(_.asArray).getOrElse(Nil)),
+      "ask-unavail-1",
+      nebflow.shared.AskUserDispatch.unavailable("ask-unavail-1", "temp")
+    )
+    assert(unavailRes.left.toOption.exists(_.message.contains(nebflow.shared.AskUserDispatch.UnavailableCode)))
 
     val unsealedSink = scala.collection.mutable.ListBuffer.empty[AgentCommand]
     val unsealedRes = AskUserQuestionTool
@@ -541,7 +589,7 @@ class AskUserDualModeToolSpec extends FunSuite:
     assertEquals(unsealedSink.toList, Nil)
   }
 
-  test("custom bot session with minted bot executionIdentity dispatches AskUser and routes reply back") {
+  test("custom bot session with minted bot executionIdentity dispatches AskUser non-blockingly and routes reply back") {
     val botDef = AgentDef(name = "custom-bot", description = "", tools = List("Read"))
     val sink = scala.collection.mutable.ListBuffer.empty[AgentCommand]
     val botCtx = ToolContext(
@@ -560,6 +608,8 @@ class AskUserDualModeToolSpec extends FunSuite:
       case Left(err) => fail(s"bot session AskUserQuestion failed: ${err.message}")
     assertEquals(sink.size, 1)
     val emitted = sink.head.asInstanceOf[AgentCommand.AskUser]
+    assert(emitted.requestId.startsWith("asknb-"), s"expected asknb- prefix for Bot, got ${emitted.requestId}")
+    assert(!emitted.awaitsAnswer, "Bot AskUser must set awaitsAnswer = false")
     assert(emitted.replyTo.isDefined, "bot AskUser must carry replyTo bridge")
     emitted.replyTo.get.!(List("A")).unsafeRunSync()
     val delivered = sink.lastOption.collect { case m: AgentCommand.ImmediateInput => m }

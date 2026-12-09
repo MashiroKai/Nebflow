@@ -206,7 +206,9 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
     sid: String,
     askInput: JsonObject,
     registerWindow: Boolean = true,
-    holdTurn: Boolean = false
+    holdTurn: Boolean = false,
+    sessionKind: Option[String] = None,
+    botRecord: Option[nebflow.core.BotRecord] = None
   ): Fixture =
     val system = ActorSystem(s"dualmode-$name")
     val tmp = os.temp.dir()
@@ -216,15 +218,27 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
     nebflow.core.LlmLogWriter.setEnabled(false)
     PathUtil.setDataRoot(tmp / "data")
     val program = for
+      _ <- botRecord.fold(IO.unit)(b => nebflow.core.BotStore.default.upsertDefaultBot(b).void)
       requests <- IO.ref(List.empty[LlmRequest])
       gate <- Deferred[IO, Unit]
       _ <- if holdTurn then IO.unit else gate.complete(()).void
       resources <- mkResources(system, tmp, new ScriptedAskLlm(requests, askInput, gate))
+      effectiveSid <- (sessionKind, botRecord) match
+        case (Some("bot"), Some(b)) =>
+          resources.sessionStore
+            .createSession(b.name, agentName = Some(b.name), sessionKind = Some("bot"))
+            .flatMap(m => resources.sessionStore.promoteToBotSession(m.id, b.id, Some(b.name)).as(m.id))
+        case (Some(kind), _) =>
+          resources.sessionStore
+            .createSession(agentDef.name, agentName = Some(agentDef.name), sessionKind = Some(kind))
+            .map(_.id)
+        case _ => IO.pure(sid)
       wsEvents <- IO.ref(List.empty[Json])
       hub <- system.spawn(InteractionHub(), s"hub-$name")
       _ <- resources.interactionHubRef.set(Some(hub))
       _ <-
-        if registerWindow then hub ! InteractionHubCommand.RegisterRoot(sid, (j: Json) => wsEvents.update(_ :+ j))
+        if registerWindow then
+          hub ! InteractionHubCommand.RegisterRoot(effectiveSid, (j: Json) => wsEvents.update(_ :+ j))
         else IO.unit
       actor <- system.spawn(
         AgentActor(
@@ -233,7 +247,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
           wsSend = j => wsEvents.update(_ :+ j),
           depth = depth,
           parentRef = None,
-          sessionId = Some(sid),
+          sessionId = Some(effectiveSid),
           sessionName = Some(s"fixture-$name"),
           safetyMode = "auto-all"
         ),
@@ -241,11 +255,11 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
       )
       now <- IO(System.currentTimeMillis())
       _ <- resources.agentRegistry.update(
-        _ + (sid -> AgentRecord(
-          sessionId = sid,
+        _ + (effectiveSid -> AgentRecord(
+          sessionId = effectiveSid,
           ref = actor,
           kind = if depth == 0 then AgentKind.Root else AgentKind.Delegate,
-          rootSessionId = sid,
+          rootSessionId = effectiveSid,
           parentRef = None,
           startedAt = now,
           status = AgentStatus.Processing,
@@ -258,7 +272,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
       resources,
       hub,
       actor,
-      sid,
+      effectiveSid,
       wsEvents,
       requests,
       releaseTurn = gate.complete(()).void,
@@ -960,6 +974,108 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
           assertEquals(a, b, s"共有工具 $n 的定义在两角色间发生差异")
         }
       }
+    yield ()).unsafeRunSync()
+  }
+
+  test("Temp session 阻塞: AskUserQuestion 标 WaitingForUser 并挂起当前 turn，答复后解除等待并直接作为 tool_result 返回") {
+    val f = setup(
+      name = "temp-blocking",
+      agentDef = AgentDef(name = "temp", description = "", tools = Nil),
+      depth = 0,
+      sid = "dualmode-temp-blocking",
+      askInput = askInputNonBlocking,
+      holdTurn = false,
+      sessionKind = Some("temp")
+    )
+    (for
+      _ <- waitFor(f.requests, (rs: List[LlmRequest]) => rs.nonEmpty, "Temp 首轮 LLM 请求未到达")
+      reqs0 <- f.requests.get
+      askTd = reqs0.head.tools
+        .getOrElse(Nil)
+        .find(_.name == AskUserQuestionTool.Name)
+        .getOrElse(fail("Temp 缺少 AskUserQuestion"))
+      _ = assertEquals(askTd.description, AskUserQuestionTool.blockingDescription, "Temp 应拿到阻塞版工具描述")
+      pend <- pendingAsksUntil(f.hub, f.sid, _.size == 1, "Temp 阻塞 AskUser 未挂槽")
+      requestId = pend.head.hcursor.get[String]("requestId").toOption.getOrElse(fail(s"缺 requestId: ${pend.head}"))
+      _ = assert(requestId.startsWith("ask-"), s"Temp 阻塞 AskUser requestId 应以 ask- 开头，实得 $requestId")
+      _ <- waitFor(
+        f.resources.agentRegistry,
+        (m: Map[String, AgentRecord]) => m.get(f.sid).exists(_.status == AgentStatus.WaitingForUser),
+        "Temp 阻塞提问期间未标 WaitingForUser"
+      )
+      // 确认 turn 确实挂起：第二轮 LLM 请求在用户作答前不得发出
+      _ <- IO.sleep(120.millis)
+      reqsBefore <- f.requests.get
+      _ = assertEquals(reqsBefore.size, 1, s"Temp 阻塞期间第二轮 LLM 请求不应提前发出，实得 ${reqsBefore.size}")
+
+      // 提交用户作答 → 唤醒阻塞的 AskUserQuestion 并解除 WaitingForUser，同一 turn 拿到 tool_result 继续
+      _ <- f.hub ! InteractionHubCommand.Answered(
+        InteractionAnswered(requestId, f.sid, Json.obj("answers" -> Json.arr("alpha".asJson)))
+      )
+      _ <- waitFor(f.requests, (rs: List[LlmRequest]) => rs.size >= 2, "用户作答后 Temp 第二轮 LLM 请求未继续")
+      reqsAfter <- f.requests.get
+      toolResults = lastToolResults(reqsAfter)
+      _ = assert(toolResults.contains("alpha"), s"Temp 阻塞 AskUser 应直接把答案作为 tool_result 返回，实得 $toolResults")
+      _ = assert(!toolResults.exists(_.contains("non-blocking:")), s"Temp 不得返回非阻塞 ack: $toolResults")
+      _ <- waitFor(
+        f.resources.agentRegistry,
+        (m: Map[String, AgentRecord]) => m.get(f.sid).exists(_.status != AgentStatus.WaitingForUser),
+        "Temp 答复后未解除 WaitingForUser"
+      )
+      _ <- f.cleanup
+    yield ()).unsafeRunSync()
+  }
+
+  test("Bot session 非阻塞: AskUserQuestion 立即返回 ack、不标 WaitingForUser、答复回注唤醒新 turn") {
+    val botId = "bot-askuser-nb"
+    val now = System.currentTimeMillis()
+    val botRec = nebflow.core.BotRecord(
+      id = botId,
+      name = "AskTestBot",
+      intro = "Test bot",
+      createdAt = now,
+      updatedAt = now
+    )
+    val f = setup(
+      name = "bot-nonblocking",
+      agentDef = AgentDef(name = botRec.name, description = "", tools = Nil),
+      depth = 0,
+      sid = s"bot-$botId-sess",
+      askInput = askInputNonBlocking,
+      holdTurn = true,
+      sessionKind = Some("bot"),
+      botRecord = Some(botRec)
+    )
+    (for
+      _ <- waitFor(f.requests, (rs: List[LlmRequest]) => rs.size >= 2, "Bot 非阻塞 turn 未立即继续到第二轮 LLM 调用")
+      reqs1 <- f.requests.get
+      askTd = reqs1.head.tools
+        .getOrElse(Nil)
+        .find(_.name == AskUserQuestionTool.Name)
+        .getOrElse(fail("Bot 缺少 AskUserQuestion"))
+      _ = assertEquals(askTd.description, AskUserQuestionTool.description, "Bot 应拿到非阻塞版工具描述")
+      toolResults = lastToolResults(reqs1)
+      ack = toolResults.find(_.contains("non-blocking:")).getOrElse(fail(s"Bot 未拿到非阻塞 ack：$toolResults"))
+      requestId = """requestId=(asknb-[0-9a-f]+)""".r
+        .findFirstMatchIn(ack)
+        .map(_.group(1))
+        .getOrElse(fail(s"Bot ack 缺 asknb- requestId：$ack"))
+      _ <- pendingAsksUntil(f.hub, f.sid, _.size == 1, "Bot 非阻塞卡未占槽")
+      st1 <- statusOf(f.resources, f.sid)
+      _ = assert(st1 != AgentStatus.WaitingForUser, s"Bot 非阻塞派发不得标 WaitingForUser，实得 $st1")
+      _ <- f.releaseTurn
+      _ <- f.hub ! InteractionHubCommand.Answered(
+        InteractionAnswered(requestId, f.sid, Json.obj("answers" -> Json.arr("alpha".asJson)))
+      )
+      _ <- waitFor(f.requests, (rs: List[LlmRequest]) => rs.size >= 3, "Bot 答复后未唤醒新 turn")
+      reqs2 <- f.requests.get
+      injected = reqs2.last.messages.reverse.find { m =>
+        m.role == nebflow.shared.MessageRole.User && (m.content match
+          case Left(t) => t.contains("alpha")
+          case Right(_) => false)
+      }
+      _ = assert(injected.isDefined, "Bot 答复未作为用户消息回注新 turn")
+      _ <- f.cleanup
     yield ()).unsafeRunSync()
   }
 

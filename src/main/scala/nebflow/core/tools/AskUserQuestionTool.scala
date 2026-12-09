@@ -103,6 +103,17 @@ Behavior:
    */
   val descriptionBase: String = description
 
+  /**
+   * 临时会话（Temp）阻塞版描述（通过 `AgentCore.schemaVariantFor` 在定义期替换）：
+   * 参数 schema 与 `description` 主体逐字节一致，仅将 `Behavior` 段改为阻塞说明，
+   * 保证 Temp 会话模型拿到的工具说明与实际阻塞行为一致。
+   */
+  val blockingDescription: String =
+    description.replace(
+      "Behavior:\n- Non-blocking: returns immediately with an acknowledgement; the user's answer arrives later as a message in this session.",
+      "Behavior:\n- Blocking: waits for the user to submit their answer and returns the formatted answer directly as this tool's result (the current turn pauses until answered or cancelled)."
+    )
+
   val inputSchema = JsonObject.fromIterable(
     List(
       "type" -> "object".asJson,
@@ -521,14 +532,13 @@ Behavior:
       if items.isEmpty then Left(ToolError("No valid questions provided")) else Right(items)
 
   /**
-   * 唯一的执行链（非阻塞-only）：`parseOrError` → 附件校验 → 派发 + 立即 ack。
-   *
-   * 与历史阻塞腿的差别（阻塞腿已整体移除）：
-   *  ① `replyTo` = 一次性桥接引用（[[AskUserAnswerBridge]]）而非工具 fiber 的回执；
-   *  ② **不做 `.?`**（不等待）⇒ 派发后立刻返回 ack，turn 不暂停。
-   * 无窗口可达性预检（历史上的 root 窗口探针）已随裁④ 去除：问题经 hub 扇出
-   * （`InteractionHub.handleRequest:165-199`）或挂 pending（`snapshotFrames`）
-   * 承接 ⇒ 绝对无窗也不再 fail-closed 拒绝。
+   * 按会话身份分流执行链：
+   *  - Temp 会话（`ctx.isTrustedTempExecution`）：**阻塞模式**（`ask-` 前缀，`awaitsAnswer=true`，
+   *    通过 `agentRef.?` 挂起当前轮次等待用户作答，落定后调用 `answerLanded(ctx)` 解除
+   *    `WaitingForUser` 并直接返回格式化答案作为工具结果）；
+   *  - Bot / Nebula 主会话等其余合法身份：**非阻塞模式**（`asknb-` 前缀，`awaitsAnswer=false`，
+   *    `replyTo` 指向一次性桥接引用 [[AskUserAnswerBridge]]，派发后立即返回 ack，答复
+   *    稍后作为 `ImmediateInput(fromUser = true)` 回注会话）。
    */
   private def askUser(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     (parseOrError(input), parseAttachmentsOrError(input)) match
@@ -538,26 +548,88 @@ Behavior:
         ctx.agentActorRef match
           case None => IO.pure(Left(ToolError("AskUserQuestion requires agent actor")))
           case Some(agentRef) =>
-            // #250 第⑤项：requestId 熵强化（单点生成器，作用域 asknb-）
-            val requestId = InteractionRequestId.forAskUserNonBlocking()
-            // 严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,M2):桥构造经注册器(agent 实现原地)。
-            val bridge = AskUserAnswerPort.ref(agentRef, items, requestId, ctx)
-            val emit = agentRef ! AgentCommand.AskUser(requestId, items, Some(bridge), attachments)
-            // 感知 OTP 窗（r1 §6.1 T0 = ask 弹出时刻，引擎同步开窗——r2 §6.2 逐字）。
-            // 修前窗由前端渲染腿开（console 关闭/刷新间隙窗不开，窗内码全数漏收）；
-            // 修后引擎在发射点开窗（幂等 by requestId，前端腿复用同一窗）。失败不
-            // 阻塞 ask 本体（感知未启动=无邮箱连接，窗无意义）。
-            // 统一 daemon 批 2026-10-29：窗持有方 = 统一 daemon 管理进程——开窗经
-            // PerceptionClient 工具腿（5s 有界；未 docked/停机窗 = 静默跳过 +
-            // 客户端腿 WARN，验证码走 L1/白名单/spool 既有兜底路径，watchdog
-            // 秒级拉回）。
-            val otpWindow: IO[Unit] =
-              if perceptionOtpAsk(input, items) then
-                nebflow.perception.PerceptionClient.openOtpWindow(requestId).attempt.void
-              else IO.unit
-            (otpWindow *> emit).as(Right(nonBlockingAck(items, requestId, attachments)))
+            if ctx.isTrustedTempExecution then askUserBlocking(input, items, attachments, agentRef, ctx)
+            else askUserNonBlocking(input, items, attachments, agentRef, ctx)
     end match
   end askUser
+
+  private def maybeOpenOtpWindow(input: JsonObject, items: List[AskItem], requestId: String): IO[Unit] =
+    if perceptionOtpAsk(input, items) then nebflow.perception.PerceptionClient.openOtpWindow(requestId).attempt.void
+    else IO.unit
+
+  private def askUserNonBlocking(
+    input: JsonObject,
+    items: List[AskItem],
+    attachments: List[String],
+    agentRef: ActorRef[AgentCommand],
+    ctx: ToolContext
+  ): IO[Either[ToolError, String]] =
+    // #250 第⑤项：requestId 熵强化（单点生成器，作用域 asknb-）
+    val requestId = InteractionRequestId.forAskUserNonBlocking()
+    // 严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,M2):桥构造经注册器(agent 实现原地)。
+    val bridge = AskUserAnswerPort.ref(agentRef, items, requestId, ctx)
+    val emit = agentRef ! AgentCommand.AskUser(requestId, items, Some(bridge), attachments)
+    (maybeOpenOtpWindow(input, items, requestId) *> emit).as(Right(nonBlockingAck(items, requestId, attachments)))
+
+  private def askUserBlocking(
+    input: JsonObject,
+    items: List[AskItem],
+    attachments: List[String],
+    agentRef: ActorRef[AgentCommand],
+    ctx: ToolContext
+  ): IO[Either[ToolError, String]] =
+    val requestId = InteractionRequestId.forAskUser()
+    for
+      _ <- maybeOpenOtpWindow(input, items, requestId)
+      answers <- agentRef.?(
+        (replyTo: ActorRef[List[String]]) =>
+          AgentCommand.AskUser(requestId, items, Some(replyTo), attachments, awaitsAnswer = true),
+        timeout = None
+      )
+      _ <- answerLanded(ctx)
+    yield formatBlockingResult(items, requestId, answers)
+
+  private[tools] def formatBlockingResult(
+    items: List[AskItem],
+    requestId: String,
+    answers: List[String]
+  ): Either[ToolError, String] =
+    if AskUserDispatch.isFailure(answers) then
+      Left(
+        ToolError(
+          s"AskUserQuestion could not be dispatched (${AskUserDispatch.UnavailableCode}): " +
+            answers.headOption.getOrElse("InteractionHub is not available.")
+        )
+      )
+    else if AskUserCancelled.isCancelled(answers) then
+      Right(answers.headOption.filter(_.nonEmpty).getOrElse(s"AskUserQuestion cancelled (requestId=$requestId)."))
+    else
+      val (slots, ansAttachments) = AskUserAnswerAttachments.take(answers)
+      val text = formatAnswer(items, slots)
+      val attachText = formatBlockingAttachments(ansAttachments)
+      val body = if text.nonEmpty then text else "(no answer provided)"
+      Right(if attachText.isEmpty then body else body + attachText)
+
+  private def formatBlockingAttachments(attachments: List[io.circe.Json]): String =
+    if attachments.isEmpty then ""
+    else
+      val lines = attachments.map { a =>
+        val c = a.hcursor
+        val path = c.downField("path").as[String].toOption.getOrElse("")
+        val name = c.downField("name").as[String].toOption.getOrElse(path.split('/').lastOption.getOrElse("file"))
+        val mime = c
+          .downField("mime")
+          .as[String]
+          .toOption
+          .orElse(c.downField("mimeType").as[String].toOption)
+          .getOrElse("application/octet-stream")
+        val size = c.downField("size").as[Long].toOption.getOrElse(0L)
+        val sha = c.downField("sha256").as[String].toOption.getOrElse("")
+        val shaNote = if sha.nonEmpty then s", sha256=$sha" else ""
+        s"- $path — $name, $mime, $size bytes$shaNote"
+      }
+      s"\n\nUser attached ${attachments.size} file(s) with this answer:\n${lines.mkString("\n")}\n" +
+        "(Read any of these paths for full content.)"
 
   /**
    * OTP 开窗判据（r1 §6.1「问句含验证码意图，或 agent 显式声明 otpWindow: true」）：
