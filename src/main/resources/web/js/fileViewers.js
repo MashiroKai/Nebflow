@@ -180,6 +180,8 @@ export async function renderFile(pane, ctx) {
   // 上一个 viewer 的资源先卸（重渲/切格式都会走到这里）：协议新增的可选
   // dispose(pane) 是唯一出口，未实现的 viewer 等于「pane 之外无残留」。
   disposeViewer(pane);
+  pane.classList.remove('canvas-viewer-safe-top', 'canvas-viewer-safe-bottom', 'scrollable', 'takeover-viewer');
+  pane.style.backgroundColor = '';
   // ── Single-point stream branch (project rule: unified factory + one renderer) ──
   // A file opened through the streaming descriptor carries NO content: it is
   // rendered by the read-only virtual-scroll view and fed by on-demand windows.

@@ -5629,6 +5629,9 @@ body.mobile-layer:has(.mf-cv-host > .canvas-tab-pane[data-type="browser-takeover
   max-width: 100%;
   overflow: hidden;
 }
+body.mobile-layer .takeover-viewer {
+  padding-top: var(--mf-strip-h, var(--mchrome-clear, 72px));
+}
 body.mobile-layer .mobile-page[data-page="canvas"] .takeover-viewport {
   padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));
   scroll-padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));

@@ -2332,6 +2332,8 @@ function formatUrlDisplay(raw) {
  *  @param {HTMLElement} pane — The tab content pane.
  *  @param {string} url      — The http(s) URL to open. */
 function renderUrlPane(pane, url) {
+  pane.classList.add('canvas-viewer-safe-top', 'canvas-viewer-safe-bottom');
+  void import('./viewers/shared.js').then(({ observeBottomClearance }) => observeBottomClearance(pane)).catch(() => {});
   if (!/^https?:\/\//i.test(url)) {
     const err = document.createElement('div');
     err.className = 'canvas-url-invalid';
@@ -2576,6 +2578,7 @@ function readErrorHint(errorMsg) {
 }
 function renderFilePlaceholder(paneEl, errorMsg, absPath) {
   paneEl.innerHTML = '';
+  paneEl.classList.add('scrollable', 'canvas-viewer-safe-top', 'canvas-viewer-safe-bottom');
   const wrap = document.createElement('div');
   wrap.className = 'file-unreadable';
   wrap.style.cssText = [

@@ -5,7 +5,7 @@
 // ctrl/cmd+wheel and ⌘/ctrl key presses over the iframe reach the parent
 // through zoomBridgeScript postMessage (cross-frame events don't bubble).
 
-import { buildThemeVarsCSS, resolveLocalFiles, addSourceToggle, addElementRefToggle, addFindToggle, localLinkNavScript, bindLocalLinkBridge, imgClickScript, readCanvasSafeAreaInsets, observeCanvasSafeArea } from './shared.js';
+import { buildThemeVarsCSS, resolveLocalFiles, addSourceToggle, addElementRefToggle, addFindToggle, localLinkNavScript, bindLocalLinkBridge, imgClickScript } from './shared.js';
 import { frameFindScript } from '../fileSearch.js';
 import { makeReference } from '../reference.js';
 import { t } from '../i18n.js';
@@ -259,18 +259,27 @@ const zoomBridgeScript = `<script>
 /** Watch for system theme changes and propagate CSS vars to all Canvas HTML iframes.
  *  Initialized once on first viewHtml call. */
 let _canvasThemeWatcherInit = false;
-function htmlSafeAreaCSS(paneOrTop, maybeBottom) {
-  let top = 0;
-  let bottom = 0;
-  if (typeof paneOrTop === 'number') {
-    top = paneOrTop;
-    bottom = Number(maybeBottom) || 0;
-  } else if (paneOrTop) {
-    ({ top, bottom } = readCanvasSafeAreaInsets(paneOrTop));
+
+function isTransparentBg(val) {
+  return !val || val === 'transparent' || val === 'rgba(0, 0, 0, 0)';
+}
+
+function syncPaneBackgroundFromFrame(pane, iframe) {
+  if (!pane || !iframe) return;
+  let bg = '';
+  try {
+    const doc = iframe.contentDocument;
+    if (doc) {
+      const bodyBg = doc.body ? getComputedStyle(doc.body).backgroundColor : '';
+      const rootBg = doc.documentElement ? getComputedStyle(doc.documentElement).backgroundColor : '';
+      if (!isTransparentBg(bodyBg)) bg = bodyBg;
+      else if (!isTransparentBg(rootBg)) bg = rootBg;
+    }
+  } catch { /* cross-origin / opaque sandbox */ }
+  if (!bg) {
+    bg = 'var(--color-bg, var(--color-surface, transparent))';
   }
-  const padTop = Math.max(12, top);
-  const padBottom = Math.max(12, bottom);
-  return `html body{padding-top:${padTop}px!important;padding-bottom:${padBottom}px!important;scroll-padding-top:${padTop}px!important;scroll-padding-bottom:${padBottom}px!important;}`;
+  pane.style.backgroundColor = bg;
 }
 
 function initCanvasThemeWatcher() {
@@ -287,21 +296,12 @@ function initCanvasThemeWatcher() {
       try {
         if (iframe.contentWindow) iframe.contentWindow.postMessage({ _nfThemeVars: vars }, '*');
       } catch (e) { /* cross-origin */ }
+      const ownerPane = /** @type {HTMLElement | null} */ (iframe.closest('.canvas-tab-pane'));
+      if (ownerPane) requestAnimationFrame(() => syncPaneBackgroundFromFrame(ownerPane, iframe));
     });
   };
   mq.addEventListener('change', handler);
-  // Layer activation reparents existing panes without rerendering their frames.
-  const syncClearance = () => {
-    for (const iframe of document.querySelectorAll('iframe[data-nf-canvas-html]')) {
-      try {
-        const frame = /** @type {HTMLIFrameElement} */ (iframe);
-        const style = frame.contentDocument?.getElementById('nf-mobile-clearance');
-        const ownerPane = /** @type {HTMLElement | null} */ (frame.closest('.canvas-tab-pane'));
-        if (style && ownerPane) style.textContent = htmlSafeAreaCSS(ownerPane);
-      } catch { /* A navigated cross-origin frame owns its own layout. */ }
-    }
-  };
-  new MutationObserver(syncClearance).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  new MutationObserver(handler).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class'] });
 }
 
 // ── #303 B6: element-select mode state machine (tab-level, single active) ──
@@ -516,10 +516,11 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
 
   // 3. Build theme CSS from parent document
   const themeCSS = buildThemeVarsCSS();
-  // Iframe content owns scrolling, so its initial chrome clearance must scroll
-  // away inside the document, not shrink the iframe below a permanent header.
-  const initialSafeArea = readCanvasSafeAreaInsets(pane);
-  const mobileClearanceCSS = htmlSafeAreaCSS(initialSafeArea.top, initialSafeArea.bottom);
+  // Container-level safe-area clearance: pane owns top/bottom clearance so
+  // position:fixed/sticky headers, 100vh shells, and opaque-origin frames
+  // never get overlapped by floating Canvas chrome, with zero double padding.
+  pane.classList.add('canvas-viewer-safe-top', 'canvas-viewer-safe-bottom');
+  pane.style.backgroundColor = 'var(--color-bg, var(--color-surface, transparent))';
 
   // 4. CSS overrides for graphviz SVGs: edges/labels use theme vars, not hardcoded black
   const graphvizCSS = `
@@ -565,11 +566,12 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
   <\/script>`;
 
   // 6. Assemble srcdoc with base styles (transparent bg, theme-aware, scrollable)
-  const srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCSS}${graphvizCSS}html,body{margin:0;padding:0;font-size:var(--ds-fs-title);line-height:1.5;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;background:var(--color-bg,var(--color-surface,white));color:var(--color-text,#1a1a1a);overflow:auto;}*,*:before,*:after{box-sizing:inherit;}svg{max-width:100%;height:auto;}img{max-width:100%;height:auto;}mark.nf-find-hit{background:rgba(255,213,0,0.45);color:inherit;}mark.nf-find-current{background:rgba(94,106,210,0.55);color:#fff;}</style><style id="nf-mobile-clearance">${mobileClearanceCSS}</style></head><body>${html}${refSelectScript}${localLinkNavScript()}${frameFindMarkup()}${zoomBridgeScript}${svgInlineScript}${imgClickMarkup}${anchorNavScript}${themePropScript}</body></html>`;
+  const srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCSS}${graphvizCSS}html,body{margin:0;padding:0;font-size:var(--ds-fs-title);line-height:1.5;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;background:var(--color-bg,var(--color-surface,white));color:var(--color-text,#1a1a1a);overflow:auto;}*,*:before,*:after{box-sizing:inherit;}svg{max-width:100%;height:auto;}img{max-width:100%;height:auto;}mark.nf-find-hit{background:rgba(255,213,0,0.45);color:inherit;}mark.nf-find-current{background:rgba(94,106,210,0.55);color:#fff;}</style></head><body>${html}${refSelectScript}${localLinkNavScript()}${frameFindMarkup()}${zoomBridgeScript}${svgInlineScript}${imgClickMarkup}${anchorNavScript}${themePropScript}</body></html>`;
 
   const iframe = document.createElement('iframe');
   iframe.style.width = '100%';
-  iframe.style.height = '100%';
+  iframe.style.flex = '1 1 auto';
+  iframe.style.minHeight = '0';
   iframe.style.border = 'none';
   iframe.style.transformOrigin = '0 0';  // zoom math assumes top-left origin (default 50% 50% would offset by (1−s)·center)
   // external-open 批（2026-11-19）·远程主动内容的 sandbox 红线：
@@ -586,20 +588,11 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
     : 'allow-scripts allow-same-origin allow-forms allow-popups');
   iframe.setAttribute('scrolling', 'auto');
   iframe.dataset.nfCanvasHtml = '1';
-  const applyFrameSafeArea = (top, bottom) => {
-    try {
-      const style = iframe.contentDocument?.getElementById('nf-mobile-clearance');
-      if (style) style.textContent = htmlSafeAreaCSS(top, bottom);
-    } catch { /* A navigated cross-origin document owns its own layout. */ }
-  };
-  // Reparenting a live iframe can reload srcdoc; apply the current layer then too.
   iframe.addEventListener('load', () => {
-    const { top, bottom } = readCanvasSafeAreaInsets(pane);
-    applyFrameSafeArea(top, bottom);
+    syncPaneBackgroundFromFrame(pane, iframe);
   });
   iframe.srcdoc = srcdoc;
   pane.appendChild(iframe);
-  observeCanvasSafeArea(pane, ({ top, bottom }) => applyFrameSafeArea(top, bottom));
 
   // Unresolved local references reported by the Pop tool (toolfail batch): list
   // them above the frame so a broken asset is never a silent blank box. This is
@@ -801,5 +794,7 @@ export default {
     }
     slot._nfZoomDestroy = null;
     slot._nfHtmlZoom = null;
+    pane.classList.remove('canvas-viewer-safe-top', 'canvas-viewer-safe-bottom');
+    pane.style.backgroundColor = '';
   },
 };
