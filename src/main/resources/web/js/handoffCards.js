@@ -87,21 +87,89 @@ export function parseBotSelectionPayload(raw) {
   }
 }
 
+function renderTargetInitialAvatar(label, kind, size = 36) {
+  const span = document.createElement('span');
+  span.className = `nf-hr-avatar-fallback kind-${kind}`;
+  span.style.width = `${size}px`;
+  span.style.height = `${size}px`;
+  span.style.fontSize = `${Math.max(12, Math.round(size * 0.44))}px`;
+  const ch = String(label || kind || 'T').trim().charAt(0).toUpperCase() || 'T';
+  span.textContent = ch;
+  span.setAttribute('aria-hidden', 'true');
+  return span;
+}
+
+function renderUnifiedTargetAvatar(receipt, kind, displayName, size = 36) {
+  if (kind === 'bot') {
+    return renderLeafBotAvatar(
+      { id: receipt.botId || receipt.targetId, name: displayName, avatar: receipt.avatar, avatarUrl: receipt.avatarUrl },
+      size
+    );
+  }
+  if (kind === 'friend' && receipt.avatarUrl) {
+    const img = document.createElement('img');
+    img.className = 'bot-avatar-img nf-hr-friend-avatar';
+    img.src = receipt.avatarUrl;
+    img.alt = displayName;
+    img.width = size;
+    img.height = size;
+    img.style.width = `${size}px`;
+    img.style.height = `${size}px`;
+    img.style.borderRadius = '50%';
+    img.style.objectFit = 'cover';
+    img.style.aspectRatio = '1 / 1';
+    img.style.display = 'block';
+    img.style.flexShrink = '0';
+    img.addEventListener('error', () => {
+      img.replaceWith(renderTargetInitialAvatar(displayName, 'friend', size));
+    }, { once: true });
+    return img;
+  }
+  return renderTargetInitialAvatar(displayName, kind, size);
+}
+
 export function renderHandoffReceiptCard(container, receipt, opts = {}) {
   if (!container || !receipt) return false;
   container.innerHTML = '';
 
+  const kind = receipt.targetKind || (receipt.botId || receipt.botSessionId ? 'bot' : 'bot');
+  const targetId = receipt.targetId || receipt.botId || '';
+  const targetName = receipt.targetName || receipt.botName || targetId || (kind === 'bot' ? 'Bot' : kind === 'group' ? '群聊' : kind === 'device' ? '设备' : '好友');
+  const targetSessionId = receipt.targetSessionId || receipt.botSessionId || (kind === 'bot' && targetId ? `bot-sess-${targetId}` : '');
+
   const card = document.createElement('div');
   card.className = 'nf-handoff-receipt-card';
-  card.dataset.botId = receipt.botId || '';
-  card.dataset.botSessionId = receipt.botSessionId || '';
+  card.dataset.targetKind = kind;
+  card.dataset.targetId = targetId;
+  card.dataset.botId = receipt.botId || (kind === 'bot' ? targetId : '');
+  card.dataset.botSessionId = targetSessionId;
+
+  const badgeLabels = {
+    bot: '已转交 Bot',
+    friend: '已发送给好友',
+    group: '已发送到群聊',
+    device: '已发送到设备',
+  };
+  const subLabels = {
+    bot: '任务已投递至目标 Bot 会话',
+    friend: receipt.targetSubtitle ? `@${receipt.targetSubtitle} · 消息已送达` : '消息已送达好友会话',
+    group: '消息已送达群聊会话',
+    device: receipt.targetSubtitle ? `${receipt.targetSubtitle} · 设备通道` : '消息已送达设备面板',
+  };
 
   const header = document.createElement('div');
   header.className = 'nf-hr-header';
   const badge = document.createElement('span');
   badge.className = 'nf-hr-badge';
-  badge.textContent = '已转交 Bot';
+  badge.dataset.targetKind = kind;
+  badge.textContent = badgeLabels[kind] || badgeLabels.bot;
   header.appendChild(badge);
+  if (Number(receipt.attachmentsCount) > 0) {
+    const attPill = document.createElement('span');
+    attPill.className = 'nf-hr-attach-pill';
+    attPill.textContent = `${receipt.attachmentsCount} 个附件`;
+    header.appendChild(attPill);
+  }
   if (receipt.deliveredAt) {
     const ts = document.createElement('span');
     ts.className = 'nf-hr-time';
@@ -115,53 +183,86 @@ export function renderHandoffReceiptCard(container, receipt, opts = {}) {
 
   const botRow = document.createElement('div');
   botRow.className = 'nf-hr-bot-row';
-  const avatarNode = renderLeafBotAvatar(
-    { id: receipt.botId, name: receipt.botName, avatar: receipt.avatar, avatarUrl: receipt.avatarUrl },
-    36
-  );
+  const avatarNode = renderUnifiedTargetAvatar(receipt, kind, targetName, 36);
   const botMeta = document.createElement('div');
   botMeta.className = 'nf-hr-bot-meta';
   const botNameEl = document.createElement('div');
   botNameEl.className = 'nf-hr-bot-name';
-  botNameEl.textContent = receipt.botName || receipt.botId || 'Bot';
+  botNameEl.textContent = targetName;
   const botSubEl = document.createElement('div');
   botSubEl.className = 'nf-hr-bot-sub';
-  botSubEl.textContent = '任务已投递至目标 Bot 会话';
+  botSubEl.textContent = subLabels[kind] || subLabels.bot;
   botMeta.append(botNameEl, botSubEl);
 
-  const jumpBtn = document.createElement('button');
-  jumpBtn.type = 'button';
-  jumpBtn.className = 'nf-hr-jump-btn';
-  jumpBtn.textContent = '前往会话 →';
-  jumpBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const targetSid = receipt.botSessionId || (receipt.botId ? `bot-sess-${receipt.botId}` : '');
-    if (targetSid) {
-      void import('./botMode.js').then(({ openSessionInMainWindow }) => {
-        openSessionInMainWindow({
-          id: targetSid,
-          name: receipt.botName || 'Bot',
-          sessionKind: 'bot',
-          botId: receipt.botId || undefined
-        });
-      });
-    }
-    opts.onJump?.(receipt);
-  });
+  botRow.append(avatarNode, botMeta);
 
-  botRow.append(avatarNode, botMeta, jumpBtn);
+  if (kind === 'bot' || kind === 'friend' || kind === 'group') {
+    const jumpBtn = document.createElement('button');
+    jumpBtn.type = 'button';
+    jumpBtn.className = 'nf-hr-jump-btn';
+    jumpBtn.textContent = kind === 'bot' ? '前往会话 →' : kind === 'group' ? '打开群聊 →' : '打开对话 →';
+    jumpBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (kind === 'bot' && targetSessionId) {
+        void import('./botMode.js').then(({ openSessionInMainWindow }) => {
+          openSessionInMainWindow({
+            id: targetSessionId,
+            name: targetName,
+            sessionKind: 'bot',
+            botId: targetId || undefined,
+          });
+        });
+      } else if (kind === 'friend' && targetId) {
+        void import('./messages.js').then(({ openChatWithFriend }) => {
+          openChatWithFriend?.({
+            userId: targetId,
+            displayName: targetName,
+            username: receipt.targetSubtitle || '',
+            avatarUrl: receipt.avatarUrl || '',
+          });
+        }).catch(() => {});
+      } else if (kind === 'group' && targetId) {
+        void import('./messages.js').then(({ openConversation }) => {
+          openConversation?.(targetId, null);
+        }).catch(() => {});
+      }
+      opts.onJump?.(receipt);
+    });
+    botRow.appendChild(jumpBtn);
+  }
 
   const body = document.createElement('div');
   body.className = 'nf-hr-body';
-  const titleEl = document.createElement('div');
-  titleEl.className = 'nf-hr-title';
-  appendTextWithRefs(titleEl, receipt.taskTitle || '转交任务');
-  body.appendChild(titleEl);
-  if (receipt.taskDetail) {
-    const detailEl = document.createElement('div');
-    detailEl.className = 'nf-hr-detail';
-    appendTextWithRefs(detailEl, receipt.taskDetail);
-    body.appendChild(detailEl);
+  if (kind === 'bot') {
+    const titleEl = document.createElement('div');
+    titleEl.className = 'nf-hr-title';
+    appendTextWithRefs(titleEl, receipt.taskTitle || '转交任务');
+    body.appendChild(titleEl);
+    if (receipt.taskDetail) {
+      const detailEl = document.createElement('div');
+      detailEl.className = 'nf-hr-detail';
+      appendTextWithRefs(detailEl, receipt.taskDetail);
+      body.appendChild(detailEl);
+    }
+  } else {
+    const msgText = receipt.message || receipt.taskDetail || '';
+    if (msgText) {
+      const detailEl = document.createElement('div');
+      detailEl.className = 'nf-hr-detail';
+      appendTextWithRefs(detailEl, msgText);
+      body.appendChild(detailEl);
+    } else if (receipt.taskTitle) {
+      const titleEl = document.createElement('div');
+      titleEl.className = 'nf-hr-title';
+      appendTextWithRefs(titleEl, receipt.taskTitle);
+      body.appendChild(titleEl);
+    }
+    if (Array.isArray(receipt.attachmentNames) && receipt.attachmentNames.length > 0) {
+      const attEl = document.createElement('div');
+      attEl.className = 'nf-hr-attach-list';
+      attEl.textContent = '附件：' + receipt.attachmentNames.join('、');
+      body.appendChild(attEl);
+    }
   }
 
   card.append(header, botRow, body);
@@ -358,6 +459,220 @@ export function renderBotSelectionCard(container, payload, opts = {}) {
     applySelectionConsumedState(card, payload.selectedBotId || '', '已转交');
   }
 
+  container.appendChild(card);
+  return true;
+}
+
+/**
+ * 解析接收方收到的转交注入文本（兼容历史 `来自会话转交（<sid>）...` 格式）。
+ * @param {string} raw
+ * @param {string} [source]
+ * @returns {{sourceSessionId: string, taskTitle: string, taskDetail: string, contextRefsText: string} | null}
+ */
+export function parseIncomingHandoffText(raw, source = '') {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const headMatch = trimmed.match(/^来自会话转交（([^）]*)）(?:\r?\n)+([\s\S]*)$/);
+  if (!headMatch && source !== 'handoff') return null;
+
+  const sourceSessionId = headMatch ? headMatch[1].trim() : '';
+  const body = headMatch ? headMatch[2].trim() : trimmed;
+  const titleMatch = body.match(/^【任务】([^\r\n]+)/m);
+  const taskTitle = titleMatch ? titleMatch[1].trim() : '会话转交';
+
+  const detailMatch = body.match(/^[·•]\s*详情：([\s\S]*?)(?=\r?\n[·•]\s*上下文引用：|$)/m);
+  const refsMatch = body.match(/^[·•]\s*上下文引用：([\s\S]+)$/m);
+  let taskDetail = detailMatch ? detailMatch[1].trim() : '';
+  if (!taskDetail) {
+    taskDetail = titleMatch
+      ? body.replace(/^【任务】[^\r\n]+(?:\r?\n)?/, '').replace(/^[·•]\s*上下文引用：[\s\S]+$/m, '').trim()
+      : body;
+  }
+  const contextRefsText = refsMatch ? refsMatch[1].trim() : '';
+  return { sourceSessionId, taskTitle, taskDetail, contextRefsText };
+}
+
+function findSessionById(sid) {
+  if (!sid) return null;
+  if (Array.isArray(state.sessions)) {
+    return state.sessions.find((s) => s && s.id === sid) || null;
+  }
+  return state.sessions?.[sid] || null;
+}
+
+function resolveIncomingSourceMeta(sourceSessionId) {
+  const sid = String(sourceSessionId || '').trim();
+  if (!sid || sid === 'root' || sid === 'main') {
+    const defaultBot = Array.isArray(state.bots)
+      ? state.bots.find((b) => b && (b.isDefault || b.sessionId === 'main' || b.id === 'main'))
+      : null;
+    const mainSess = findSessionById('main');
+    const rawName = (defaultBot && typeof defaultBot.name === 'string' && defaultBot.name.trim())
+      || (mainSess && typeof mainSess.name === 'string' && mainSess.name.trim())
+      || '';
+    const botName = rawName || '默认 Bot';
+    const badge = botName === '默认 Bot' ? 'B' : (botName.charAt(0).toUpperCase() || 'B');
+    return { label: `来自 ${botName}`, badge, navigable: true, targetId: 'main', kind: 'bot' };
+  }
+  if (sid.startsWith('temp-')) {
+    const known = findSessionById(sid);
+    return {
+      label: known?.name ? `来自 ${known.name}` : '来自临时会话',
+      badge: '临',
+      navigable: true,
+      targetId: sid,
+      kind: 'temp',
+    };
+  }
+  if (sid.startsWith('ask-')) {
+    return { label: '来自文件问答', badge: '问', navigable: false, targetId: '', kind: 'ask' };
+  }
+  if (sid.startsWith('bot-sess-') || sid.startsWith('bot-')) {
+    const known = findSessionById(sid);
+    return {
+      label: known?.name ? `来自 ${known.name}` : '来自 Bot',
+      badge: 'B',
+      navigable: true,
+      targetId: sid,
+      kind: 'bot',
+    };
+  }
+  const shortSid = sid.length > 12 ? sid.slice(0, 12) + '…' : sid;
+  return { label: `来自会话 ${shortSid}`, badge: '转', navigable: true, targetId: sid, kind: 'session' };
+}
+
+/**
+ * 渲染接收方轻量转交小卡片（紧凑、可展开详情、支持跳回来源会话）。
+ * @param {HTMLElement} container
+ * @param {{sourceSessionId: string, taskTitle: string, taskDetail: string, contextRefsText?: string}} parsed
+ * @param {{timestamp?: number|string, onJump?: Function}} [opts]
+ * @returns {boolean}
+ */
+export function renderIncomingHandoffMiniCard(container, parsed, opts = {}) {
+  if (!container || !parsed) return false;
+  container.innerHTML = '';
+
+  const srcMeta = resolveIncomingSourceMeta(parsed.sourceSessionId);
+  const card = document.createElement('div');
+  card.className = 'nf-handoff-mini-card';
+  card.dataset.sourceSessionId = parsed.sourceSessionId || '';
+  card.dataset.expanded = '0';
+  card.setAttribute('role', 'button');
+  card.setAttribute('tabindex', '0');
+  card.setAttribute('aria-expanded', 'false');
+
+  const head = document.createElement('div');
+  head.className = 'nf-hm-head';
+
+  const sourceWrap = document.createElement('span');
+  sourceWrap.className = 'nf-hm-source';
+  const dot = document.createElement('span');
+  dot.className = `nf-hm-dot kind-${srcMeta.kind}`;
+  dot.textContent = srcMeta.badge;
+  dot.setAttribute('aria-hidden', 'true');
+  const sourceLabel = document.createElement('span');
+  sourceLabel.className = 'nf-hm-source-label';
+  sourceLabel.textContent = srcMeta.label;
+  sourceWrap.append(dot, sourceLabel);
+  head.appendChild(sourceWrap);
+
+  const actions = document.createElement('span');
+  actions.className = 'nf-hm-actions';
+
+  if (opts.timestamp) {
+    const ts = document.createElement('span');
+    ts.className = 'nf-hm-time';
+    try {
+      const d = new Date(opts.timestamp);
+      if (!Number.isNaN(d.getTime())) {
+        ts.textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      }
+    } catch { /* ignore */ }
+    if (ts.textContent) actions.appendChild(ts);
+  }
+
+  if (srcMeta.navigable && srcMeta.targetId) {
+    const jumpBtn = document.createElement('button');
+    jumpBtn.type = 'button';
+    jumpBtn.className = 'nf-hm-jump-btn';
+    jumpBtn.textContent = '来源 →';
+    jumpBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void import('./botMode.js').then(({ openSessionInMainWindow }) => {
+        openSessionInMainWindow({
+          id: srcMeta.targetId,
+          name: srcMeta.label.replace(/^来自\s*/, '') || '会话',
+          sessionKind: srcMeta.kind === 'bot' ? 'bot' : srcMeta.kind === 'temp' ? 'temp' : undefined,
+        });
+      }).catch(() => {});
+      opts.onJump?.(parsed);
+    });
+    actions.appendChild(jumpBtn);
+  }
+
+  const toggleEl = document.createElement('span');
+  toggleEl.className = 'nf-hm-toggle';
+  toggleEl.textContent = '展开';
+  actions.appendChild(toggleEl);
+  head.appendChild(actions);
+
+  const body = document.createElement('div');
+  body.className = 'nf-hm-body';
+
+  const titleEl = document.createElement('div');
+  titleEl.className = 'nf-hm-title';
+  appendTextWithRefs(titleEl, parsed.taskTitle || '会话转交');
+  body.appendChild(titleEl);
+
+  let summaryEl = null;
+  let fullEl = null;
+  if (parsed.taskDetail || parsed.contextRefsText) {
+    summaryEl = document.createElement('div');
+    summaryEl.className = 'nf-hm-summary';
+    summaryEl.textContent = parsed.taskDetail || parsed.contextRefsText;
+    body.appendChild(summaryEl);
+
+    fullEl = document.createElement('div');
+    fullEl.className = 'nf-hm-full';
+    fullEl.hidden = true;
+    if (parsed.taskDetail) {
+      const fullDetail = document.createElement('div');
+      fullDetail.className = 'nf-hm-full-detail';
+      appendTextWithRefs(fullDetail, parsed.taskDetail);
+      fullEl.appendChild(fullDetail);
+    }
+    if (parsed.contextRefsText) {
+      const refsEl = document.createElement('div');
+      refsEl.className = 'nf-hm-refs';
+      refsEl.textContent = '上下文引用：' + parsed.contextRefsText;
+      fullEl.appendChild(refsEl);
+    }
+    body.appendChild(fullEl);
+  } else {
+    toggleEl.style.display = 'none';
+  }
+
+  const toggleExpand = () => {
+    if (!fullEl) return;
+    const next = card.dataset.expanded !== '1';
+    card.dataset.expanded = next ? '1' : '0';
+    card.classList.toggle('is-expanded', next);
+    card.setAttribute('aria-expanded', next ? 'true' : 'false');
+    fullEl.hidden = !next;
+    if (summaryEl) summaryEl.hidden = next;
+    toggleEl.textContent = next ? '收起' : '展开';
+  };
+
+  card.addEventListener('click', toggleExpand);
+  card.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggleExpand();
+    }
+  });
+
+  card.append(head, body);
   container.appendChild(card);
   return true;
 }

@@ -73,7 +73,7 @@ object HandoffToBotTool extends Tool:
       else result
     if clean.length > 200 then clean.take(197) + "..." else clean
 
-  private def isAuthorizedSession(ctx: ToolContext): Boolean =
+  private[tools] def isAuthorizedSession(ctx: ToolContext): Boolean =
     ctx.isNebulaRoot ||
       AskSessions.isAskSession(ctx.sessionId) ||
       ctx.sessionId.exists(SessionScope.isMainSession)
@@ -106,6 +106,27 @@ object HandoffToBotTool extends Tool:
       val taskDetail = input("taskDetail").flatMap(_.asString).map(_.trim).getOrElse("")
       val contextRefs = input("contextRefs").flatMap(_.asArray).getOrElse(Vector.empty).toList
       executeHandoff(targetBotId, targetBotName, taskTitle, taskDetail, contextRefs, ctx)
+
+  private[tools] def executeHandoffByQuery(
+    query: String,
+    taskTitle: String,
+    taskDetail: String,
+    contextRefs: List[Json],
+    ctx: ToolContext,
+    botStoreOverride: Option[BotStore] = None
+  ): IO[Either[ToolError, String]] =
+    val clean = query.trim
+    if clean.isEmpty then
+      IO.pure(Left(ToolError("SendMessage: bot target after `bot:` must be non-empty. (TARGET_BOT_NOT_FOUND)")))
+    else
+      val botStore = botStoreOverride.getOrElse(BotStore.default)
+      botStore.list.handleError(_ => Nil).flatMap { bots =>
+        bots.find(b => b.id == clean || b.sessionId == clean) match
+          case Some(bot) =>
+            executeHandoff(Some(bot.id), None, taskTitle, taskDetail, contextRefs, ctx, Some(botStore))
+          case None =>
+            executeHandoff(None, Some(clean), taskTitle, taskDetail, contextRefs, ctx, Some(botStore))
+      }
 
   private[tools] def executeHandoff(
     targetBotId: Option[String],
@@ -162,6 +183,10 @@ object HandoffToBotTool extends Tool:
               case Right(_) =>
                 val now = System.currentTimeMillis()
                 val receiptObj = Json.obj(
+                  "targetKind" -> "bot".asJson,
+                  "targetId" -> bot.id.asJson,
+                  "targetName" -> bot.name.asJson,
+                  "targetSessionId" -> bot.sessionId.asJson,
                   "botId" -> bot.id.asJson,
                   "botName" -> bot.name.asJson,
                   "botSessionId" -> bot.sessionId.asJson,
@@ -366,6 +391,10 @@ object HandoffToBotTool extends Tool:
                           case Right(_) =>
                             val now = System.currentTimeMillis()
                             val receiptObj = Json.obj(
+                              "targetKind" -> "bot".asJson,
+                              "targetId" -> bot.id.asJson,
+                              "targetName" -> bot.name.asJson,
+                              "targetSessionId" -> bot.sessionId.asJson,
                               "botId" -> bot.id.asJson,
                               "botName" -> bot.name.asJson,
                               "botSessionId" -> bot.sessionId.asJson,

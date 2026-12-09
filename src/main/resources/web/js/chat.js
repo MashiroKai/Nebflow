@@ -1297,7 +1297,7 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
   // consistent tool card header — while the rendered HTML card appears separately.
   const _isHandoffCard = content && typeof content === 'string' && (
     content.startsWith('___HANDOFF_RECEIPT_JSON___') ||
-    (label && label.split('(')[0].trim() === 'HandoffToBot' && content.includes('"selection_required"'))
+    (label && (label.split('(')[0].trim() === 'HandoffToBot' || label.split('(')[0].trim() === 'SendMessage') && content.includes('"selection_required"'))
   );
   if ((content && typeof content === 'string' && /^___\w+_HTML___/.test(content)) || _isHandoffCard) {
     const cIcon = isError ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg>'

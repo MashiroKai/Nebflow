@@ -209,7 +209,8 @@ object ToolRegistry:
       // Nebula-root-only on-demand history lookup; no plugin or remoteable authorization.
       "ConversationSearch" -> ConversationSearchTool,
       "ChatHistorySearch" -> ChatHistorySearchTool,
-      "HandoffToBot" -> HandoffToBotTool,
+      // HandoffToBot is unified into SendMessage (`to="bot:..."`) on the model-visible
+      // tool surface; HandoffToBotTool remains reachable via `lookupTool` for legacy compat.
       "StructuredMemorySearch" -> StructuredMemorySearchTool,
       // Ask-only tools are stripped from other roles, including wildcard definitions.
       // Shared lookup tools and Bash are registered above and are not Ask-exclusive.
@@ -270,6 +271,13 @@ object ToolRegistry:
 
   private[nebflow] def imageGenTools(compiledIn: Boolean, panelEnabled: Boolean): Map[String, Tool] =
     if compiledIn && panelEnabled then Map("GenerateImage" -> GenerateImageTool) else Map.empty
+
+  private val legacyCompatTools: Map[String, Tool] = Map(
+    "HandoffToBot" -> HandoffToBotTool
+  )
+
+  def lookupTool(name: String): Option[Tool] =
+    Option(tools.get(name)).orElse(legacyCompatTools.get(name))
 
   def TOOL_MAP: Map[String, Tool] = tools.asScala.toMap
 

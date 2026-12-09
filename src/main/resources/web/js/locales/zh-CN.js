@@ -877,8 +877,12 @@ export default {
   // GET /api/projects（与项目面板同源），文案仅浮层无匹配态与 ARIA 标签。
   'mention.title': '项目',
   'mention.noMatch': '无匹配项目',
-  'botComplete.title': 'Bot',
-  'botComplete.noMatch': '无匹配 Bot',
+  'mention.kindBot': 'Bot',
+  'mention.kindFriend': '好友',
+  'mention.kindGroup': '群聊',
+  'mention.groupMembers': '{count} 人',
+  'botComplete.title': 'Bot · 好友 · 群聊',
+  'botComplete.noMatch': '无匹配 Bot、好友或群聊',
   // `#` 待办引用补全（待办结构化批 2026-11-05）：文案只写状态事实，不写操作教学。
   'todoComplete.title': '待办',
   'todoComplete.noMatch': '无匹配待办',
@@ -1403,12 +1407,12 @@ export default {
   'settings.modelRoleTabs': '选择会话类别',
   // /model 面板文案（modelcfg Phase 1）
   'model.title': '模型配置',
-  'model.modeUnified': '全部跟随主会话',
+  'model.modeUnified': '全部跟随默认 Bot',
   'model.modeSeparate': '分开配置',
   // 模型设置页 switch 批（2026-11-21）：开关语义 + 当前态两行文案（全站开关组件
   // .nb-toggle 无内建文案位，说明文字走本节自己的 .mp-mode-state / title）。
-  'model.modeSeparateHint': '开：各类别单独设模型；关：全部跟随主会话',
-  'model.modeStateUnified': '当前：全部跟随主会话',
+  'model.modeSeparateHint': '开：各类别单独设模型；关：全部跟随默认 Bot',
+  'model.modeStateUnified': '当前：全部跟随默认 Bot',
   'model.modeStateSeparate': '当前：分开配置',
   'model.mainChain': '{agent} 主链',
   'model.mainChainDesc': '所有角色默认跟随此链',
@@ -2912,7 +2916,7 @@ export default {
   'search.placeholder': '输入关键词…',
   'search.scopeCurrent': '当前会话',
   'search.scopeAll': '全部会话',
-  'search.scopeMain': '主会话',
+  'search.scopeMain': '默认 Bot',
   // === 消息/联系人页展开式搜索（悬浮钮统一+搜索批 2026-10-31 作者令 16:03）===
   'mhsearch.aria': '搜索',
   'mhsearch.placeholder': '搜索聊天记录',

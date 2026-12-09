@@ -7,7 +7,12 @@
 //   · 支持退格删除整块（Backspace 落在 `@BotName` 或 `@BotName ` 末尾时整块删净）与
 //     点击芯片 `×` 移除，粘贴/纯文本回退天然零损耗。
 
-import { createBotMentionAvatarElement, getBotsSnapshot } from './botComplete.js';
+import {
+  createBotMentionAvatarElement,
+  createFriendMentionAvatarElement,
+  createGroupMentionAvatarElement,
+  getMentionTargetsSnapshot,
+} from './botComplete.js';
 
 const BOT_BOUNDARY_RE = /[\s,，。；;：:！!？?、)）\]】}'"]/;
 
@@ -43,7 +48,7 @@ export function matchBotMentionAt(text, at, bots) {
  * @param {Array<{id?: string, name: string}>} [bots]
  * @returns {Array<{start: number, end: number, bot: any}>}
  */
-export function extractBotMentions(text, bots = getBotsSnapshot()) {
+export function extractBotMentions(text, bots = getMentionTargetsSnapshot()) {
   if (typeof text !== 'string' || !text || !Array.isArray(bots) || bots.length === 0) return [];
   /** @type {Array<{start: number, end: number, bot: any}>} */
   const hits = [];
@@ -73,7 +78,7 @@ export function extractBotMentions(text, bots = getBotsSnapshot()) {
  * @param {Array<{id?: string, name: string}>} [bots]
  * @returns {{start: number, end: number, bot: any} | null}
  */
-export function findBotMentionEndingAt(text, caret, bots = getBotsSnapshot()) {
+export function findBotMentionEndingAt(text, caret, bots = getMentionTargetsSnapshot()) {
   if (typeof text !== 'string' || caret <= 1) return null;
   const hits = extractBotMentions(text, bots);
   for (const h of hits) {
@@ -93,9 +98,9 @@ export function findBotMentionEndingAt(text, caret, bots = getBotsSnapshot()) {
 function removeBotMentionFromInput(input, bot) {
   if (!input || !bot || !bot.name) return;
   const text = input.value || '';
-  const bots = getBotsSnapshot();
+  const bots = getMentionTargetsSnapshot();
   const hits = extractBotMentions(text, bots).filter(
-    (h) => (bot.id && h.bot.id === bot.id) || h.bot.name.toLowerCase() === String(bot.name).toLowerCase()
+    (h) => (bot.id && h.bot.id === bot.id && (!bot.kind || !h.bot.kind || bot.kind === h.bot.kind)) || h.bot.name.toLowerCase() === String(bot.name).toLowerCase()
   );
   if (hits.length === 0) return;
   let next = '';
@@ -128,7 +133,7 @@ function removeBotMentionFromInput(input, bot) {
  * @param {HTMLTextAreaElement | null | undefined} input
  * @param {Array<any>} [bots]
  */
-export function syncComposerBotChips(input, bots = getBotsSnapshot()) {
+export function syncComposerBotChips(input, bots = getMentionTargetsSnapshot()) {
   if (!input) return;
   const wrap = input.closest('#input-wrap');
   const host = wrap ? wrap.querySelector('#composer-bot-chips') : document.getElementById('composer-bot-chips');
@@ -143,22 +148,29 @@ export function syncComposerBotChips(input, bots = getBotsSnapshot()) {
   const unique = [];
   const seen = new Set();
   for (const h of hits) {
-    const key = h.bot.id || String(h.bot.name || '').toLowerCase();
+    const kind = h.bot.kind || 'bot';
+    const key = kind + ':' + (h.bot.id || String(h.bot.name || '').toLowerCase());
     if (!key || seen.has(key)) continue;
     seen.add(key);
     unique.push(h.bot);
   }
-  const renderKey = unique.map((b) => `${b.id || ''}:${b.name}:${b.avatarUrl || ''}`).join('|');
+  const renderKey = unique.map((b) => `${b.kind || 'bot'}:${b.id || ''}:${b.name}:${b.avatarUrl || ''}`).join('|');
   if (host.getAttribute('data-render-key') === renderKey && host.childElementCount === unique.length) return;
   host.setAttribute('data-render-key', renderKey);
   host.textContent = '';
   for (const bot of unique) {
+    const kind = bot.kind || 'bot';
     const chip = document.createElement('span');
     chip.className = 'composer-bot-chip';
+    chip.setAttribute('data-mention-kind', kind);
     chip.setAttribute('data-bot-id', bot.id || '');
     chip.setAttribute('data-bot-name', bot.name);
 
-    const avatar = createBotMentionAvatarElement(bot, 18);
+    const avatar = kind === 'friend'
+      ? createFriendMentionAvatarElement(bot.raw || bot, 18)
+      : kind === 'group'
+        ? createGroupMentionAvatarElement(bot.raw || bot, 18)
+        : createBotMentionAvatarElement(bot.raw || bot, 18);
     chip.appendChild(avatar);
 
     const label = document.createElement('span');

@@ -366,11 +366,11 @@ object PromptSections:
       |- **Default Self-Handling (Non-Modification Tasks — DO NOT Hand Off)**:
       |  - For any **non-modification / read-only task** — including solution/architecture discussions, read-only code or document inventories, status research, troubleshooting/diagnosis, comparisons, or Q&A — **handle it directly in this session** using your available tools (`Read`, `Glob`, `Grep`, read-only `Bash`, `WebSearch`, `WebFetch`, `ChatHistorySearch`, `Card`, `Pop`) and discuss with the user right here.
       |  - **`#<project>` Is Scoping Only, Not a Handoff Trigger**: When the user mentions `#<project>` in a non-modification question or inventory request, resolve its workspace path from `# Mounted Projects` and inspect it directly with read-only tools. Do **NOT** hand off to a Bot just because `#<project>` is present or the project has a responsible Bot.
-      |- **When to Hand Off (`HandoffToBot`)**:
-      |  - Only call `HandoffToBot` (supplying `targetBotId` / `targetBotName`, `taskTitle`, `taskDetail`, and `contextRefs` as needed) when:
+      |- **When to Hand Off (`SendMessage`)**:
+      |  - Only call `SendMessage` (setting `to="bot:<name|botId>"`, `message=<taskDetail>`, and optional `taskTitle` / `contextRefs` as needed) when:
       |    1. The user **explicitly requests** handing off to a Bot or mentions `@<Bot>` to take over; OR
       |    2. The task requires **modifying code/files, executing implementation and test delivery, deploying/releasing, long-running background orchestration, or write permissions / exclusive plugins** owned by a project/resident Bot.
-      |  - When a handoff is genuinely warranted and multiple Bots are responsible for the project without user specification, ask the user to choose via `AskUserQuestion` (or let `HandoffToBot` return candidate Bots) before handing off.
+      |  - When a handoff is genuinely warranted and multiple Bots are responsible for the project without user specification, ask the user to choose via `AskUserQuestion` (or let `SendMessage(to="bot:...")` return candidate Bots) before handing off.
       |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin
 
   // ============================================================

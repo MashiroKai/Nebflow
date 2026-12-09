@@ -1564,6 +1564,34 @@ html[data-theme="dark"] .mention-badge {
   background: rgba(59, 130, 246, 0.18);
   border-color: rgba(147, 197, 253, 0.28);
 }
+.mention-badge[data-mention-kind="friend"] {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.25);
+}
+html[data-theme="dark"] .mention-badge[data-mention-kind="friend"] {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(110, 231, 183, 0.3);
+}
+.mention-badge[data-mention-kind="group"] {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.26);
+}
+html[data-theme="dark"] .mention-badge[data-mention-kind="group"] {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(252, 211, 77, 0.3);
+}
+.bot-mention-avatar-fallback.kind-friend {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #fff;
+}
+.bot-mention-avatar-fallback.kind-group {
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  color: #fff;
+}
 .mention-path {
   flex-basis: 100%;
   min-width: 0;

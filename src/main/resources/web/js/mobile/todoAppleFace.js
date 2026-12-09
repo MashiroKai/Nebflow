@@ -969,7 +969,7 @@ function buildList(root, section, nav) {
       }
       if (it.due != null) elIn(bodyBtn, 'span', 'ta-item-due', dueText(it.due));
       if (it.forwardedToSessionId) {
-        elIn(bodyBtn, 'span', 'v2-pill v2-pill-forwarded ta-fwd-pill', `已转发 → ${it.forwardedToLabel || 'Spider · 主会话'}`);
+        elIn(bodyBtn, 'span', 'v2-pill v2-pill-forwarded ta-fwd-pill', `已转发 → ${it.forwardedToLabel || 'Spider · 默认 Bot'}`);
       }
       row.appendChild(bodyBtn);
       if (!askRow) {

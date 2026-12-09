@@ -1679,7 +1679,7 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
    行装进 `.history-page` 容器（main.js onBuilt）后就不再命中，故补页行漏显。
    结构判据保留（对无标记的历史行兜底），补页/容器形态由行标记覆盖。 */
 /* BU 按需围观入口批 · 支4 / 二期 F4：接管请求 Pop 文件卡行豁免于隐藏开关（.takeover-card）。 */
-.nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card)):not(:has(.takeover-card)),
+.nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card):not(.nf-handoff-mini-wrap)):not(:has(.takeover-card)),
 .nf-hide-main-blue #chat .row.nf-main-injected:not(:has(.takeover-card)) { display: none; }
 /* procleak 批（2026-12-01，作者报障「开关已关仍泄露」）：同一 `>` 直子项判据
    在**补页容器**（.history-page）与初载重放腿上不命中 —— 补页把整页行装进容器

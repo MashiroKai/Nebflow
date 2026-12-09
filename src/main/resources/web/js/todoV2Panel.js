@@ -302,7 +302,7 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
       ? '暂停中'
       : (Number.isFinite(t.nextTriggerAt) ? formatTimeShort(t.nextTriggerAt) : '已完成');
     const lastAt = Number.isFinite(t.lastFiredAt) ? formatTimeShort(t.lastFiredAt) : '';
-    const lastSummary = t.lastResultSummary || (t.lastFiredAt ? '已转发至 Spider（主会话）' : '尚未触发');
+    const lastSummary = t.lastResultSummary || (t.lastFiredAt ? '已转发至 Spider（默认 Bot）' : '尚未触发');
     const lastLine = lastAt ? `上次（${lastAt}）：${lastSummary}` : `上次：${lastSummary}`;
     return `
       <div class="v2-row" data-event-id="${esc(t.id)}">

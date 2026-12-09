@@ -257,6 +257,7 @@ function buildItem(item, index) {
   el.id = 'mention-opt-' + index;
   el.setAttribute('role', 'option');
   el.setAttribute('aria-selected', 'false');
+  if (item.kind) el.dataset.mentionKind = String(item.kind);
   if (typeof item.renderAvatar === 'function') {
     const av = document.createElement('span');
     av.className = 'mention-avatar';
@@ -277,6 +278,7 @@ function buildItem(item, index) {
       if (!b) continue;
       const badge = document.createElement('span');
       badge.className = 'mention-badge';
+      if (item.kind) badge.dataset.mentionKind = String(item.kind);
       badge.textContent = String(b);
       badgesEl.appendChild(badge);
     }
@@ -335,7 +337,7 @@ function renderDropdown(view, input, token, spec, source) {
   // 去重：selectionchange 每次光标移动都会重解析，同一次输入的重复渲染必须
   // 是 no-op（重建行会清掉用户的高亮）。查询变了（新按键）照旧重渲并回到首行。
   const renderKey = spec.id + '\u0000' + token.start + '\u0000' + token.query + '\u0000' +
-    (items.length === 0 ? '<empty>' : items.map((p) => p.name).join('\u0001'));
+    (items.length === 0 ? '<empty>' : items.map((p) => (p.kind ? p.kind + ':' : '') + p.name).join('\u0001'));
   if (ctx && ddEl && ddEl.classList.contains('on') && renderKey === lastRenderKey) return;
   lastRenderKey = renderKey;
   if (items.length === 0 && source.length === 0) {
