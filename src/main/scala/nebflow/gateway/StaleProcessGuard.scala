@@ -110,6 +110,10 @@ object StaleProcessGuard:
   private def viaPowershellCim(pid: Long): Option[String] =
     WindowsProcs.commandLineViaCim(pid)
 
+  /** Batch command lines of java/stand/nebflow processes on Windows (empty elsewhere). */
+  def javaProcessCommandLines(): Map[Long, String] =
+    WindowsProcs.javaProcessCommandLinesViaCim()
+
   private def viaProcessHandle(pid: Long): Option[String] =
     try
       import scala.jdk.OptionConverters.*

@@ -41,7 +41,7 @@ object DaemonSpawn:
 
   private[cli] val DefaultReadyTimeoutSec: Int = 120
   private[cli] val ReadyTimeoutEnv: String = "NEBFLOW_DAEMON_READY_TIMEOUT_SEC"
-  private val ReadyPollMs: Long = 1000L
+  private[cli] val ReadyPollMs: Long = 50L
 
   // ── JVM argument inheritance (R2-10 + F-9: blacklist FIRST) ───────────
 

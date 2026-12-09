@@ -65,10 +65,13 @@ private[gateway] object HealthRoutes:
                 .fold(updateKey)(t => updateKey.deepMerge(Json.obj("throttle" -> t)))
                 .deepMerge(concStateKey)
             ClientVersionHandshake.readout(req).flatMap { clientKey =>
-              HealthPayload.build(
-                sharedResources.healthMonitor,
-                extraAll.deepMerge(fleetKey).deepMerge(clientKey)
-              )
+              readinessPhase.sequence.flatMap { phaseOpt =>
+                val phaseKey = phaseOpt.map(p => Json.obj("phase" -> p.asJson)).getOrElse(Json.obj())
+                HealthPayload.build(
+                  sharedResources.healthMonitor,
+                  extraAll.deepMerge(fleetKey).deepMerge(clientKey).deepMerge(phaseKey)
+                )
+              }
             }
           }
         }

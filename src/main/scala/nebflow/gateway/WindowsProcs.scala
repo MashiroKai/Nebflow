@@ -60,6 +60,34 @@ object WindowsProcs:
       ).map(_.trim).filter(_.nonEmpty)
 
   /**
+   * Batch command lines of all java/stand/nebflow processes via a single
+   * PowerShell CIM query, avoiding the per-PID PowerShell storm in
+   * `sweepHomeJars()`.
+   */
+  def javaProcessCommandLinesViaCim(): Map[Long, String] =
+    if !isWindows then Map.empty
+    else
+      runCapturing(
+        Seq(
+          "powershell",
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          """Get-CimInstance Win32_Process -Filter "Name like 'java%' or Name like 'stand%' or Name like 'nebflow%'" | ForEach-Object { "$($_.ProcessId)`t$($_.CommandLine)" }"""
+        )
+      ).map(parseCimPidCommandLines).getOrElse(Map.empty)
+
+  private[gateway] def parseCimPidCommandLines(output: String): Map[Long, String] =
+    output.linesIterator.flatMap { line =>
+      val tabIdx = line.indexOf('\t')
+      if tabIdx <= 0 then None
+      else
+        val pidOpt = line.substring(0, tabIdx).trim.toLongOption
+        val cmd = line.substring(tabIdx + 1).trim
+        if cmd.isEmpty then None else pidOpt.map(_ -> cmd)
+    }.toMap
+
+  /**
    * Raw output lines of `netstat -ano -p tcp` (the always-present Windows
    * listener table). None on any failure / non-Windows.
    */
@@ -118,19 +146,38 @@ object WindowsProcs:
    * spawn failure / timeout (the timed-out process is destroyed first).
    * stderr is merged in but every consumer trims + filters — diagnostics
    * never become a command line (same discipline as `viaPs`).
+   *
+   * Drains stdout/stderr asynchronously BEFORE `waitFor` so large outputs
+   * (e.g. `netstat -ano -p tcp` exceeding the Windows anonymous pipe buffer)
+   * never deadlock.
    */
-  private def runCapturing(cmd: Seq[String]): Option[String] =
+  private[gateway] def runCapturing(cmd: Seq[String], timeoutMs: Long = ProbeTimeoutMs): Option[String] =
     try
       val pb = new ProcessBuilder(cmd*)
       pb.redirectErrorStream(true)
       val p = pb.start()
-      val finished = p.waitFor(ProbeTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+      val reader = new java.util.concurrent.CompletableFuture[Array[Byte]]()
+      val drainThread = new Thread(
+        (() =>
+          try
+            reader.complete(p.getInputStream.readAllBytes())
+            ()
+          catch
+            case ex: Throwable =>
+              reader.completeExceptionally(ex)
+              ()
+        ): Runnable,
+        "windows-procs-drain"
+      )
+      drainThread.setDaemon(true)
+      drainThread.start()
+      val finished = p.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
       if !finished then
         p.destroyForcibly()
         None
       else
-        val out = new String(p.getInputStream.readAllBytes(), "UTF-8")
-        Some(out)
+        val bytes = reader.get(1_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        Some(new String(bytes, java.nio.charset.StandardCharsets.UTF_8))
     catch case _: Exception => None
 
   /** Exposed for tests: run + parse in one step (the live face). */

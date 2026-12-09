@@ -48,7 +48,8 @@ class RestApiRoutes(
    */
   connGuard: ConnGuard = ConnGuard.disabled,
   canvasTakeover: ConsoleTakeover =
-    new ConsoleTakeover((_, _) => IO.unit, nebflow.shared.NebflowLogger.forName("nebflow.canvas-writer"))
+    new ConsoleTakeover((_, _) => IO.unit, nebflow.shared.NebflowLogger.forName("nebflow.canvas-writer")),
+  readinessPhase: Option[IO[String]] = None
 ):
   private val logger = nebflow.shared.NebflowLogger.forName("nebflow.rest-api")
 
@@ -74,7 +75,8 @@ class RestApiRoutes(
       wsHub = wsHub,
       connGuard = connGuard,
       canvasTakeover = canvasTakeover,
-      logger = logger
+      logger = logger,
+      readinessPhase = readinessPhase
     )
 
   /** 登录回调域(AuthRoutes)成员 (using ctx: RestApiCtx) 的解析锚点(恒等于上面的 ctx)。 */

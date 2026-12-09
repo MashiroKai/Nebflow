@@ -81,91 +81,88 @@ object GatewayMain extends IOApp:
    */
   private def ensureSingleInstance(port: Int): IO[Unit] =
     IO.blocking {
-      // 双实例并存批 2026-10-30：`stand`（~/.stand）与 legacy `nebflow`（~/.nebflow）
-      // 同机并存，两者命令行都带 `*-assembly-*.jar` —— 旧判据会把对家实例判成
-      // 「可安全 kill 的陈旧本家进程」并 destroyForcibly（跨实例误杀）。故先按**路径
-      // 归属**分一层：任一 listener 的 cmdline 落在另一个品牌根下 ⇒ 拒启、零信号。
-      val otherInstance = StaleProcessGuard
-        .portListenerPids(port)
-        .filterNot(_ == ProcessHandle.current.pid)
-        .iterator
-        .flatMap(pid =>
-          StaleProcessGuard
-            .readCommandLine(pid)
-            .flatMap(cmd =>
-              StaleProcessGuard.otherInstanceRoot(cmd, PathUtil.dataRoot.toString).map(root => (pid, cmd, root))
-            )
-        )
-        .toList
-        .headOption
-      otherInstance match
-        case Some((pid, cmd, root)) =>
-          val detail =
-            s"[startup] REFUSING to start: port $port is held by the OTHER instance (pid $pid, rooted at a " +
-              s"foreign brand home '…/$root/…'; this instance roots at ${PathUtil.dataRoot}) — " +
-              s"command: ${StaleProcessGuard.truncate(cmd)}; stop that instance or pick another port"
-          logger.error(detail).unsafeRunSync()
-          throw new IllegalStateException(detail)
-        case None => ()
-      // ── home 归属证明门（隔离实例误伤批 2026-11-04 §1，最小局部增量）─────────
-      // 事故形状：作者用 `sbt run` 起生产实例 —— 命令行里**没有任何 home 片段**
-      // （没有 `--home` / `-Duser.home`），但带 `GatewayMain` / `/target/` 标记 ⇒
-      // `isNebflowCommandLine`=true ⇒ [[StaleProcessGuard.classify]] 判 verified
-      // stale ⇒ destroyForcibly。即「按品牌词认家、认不出就当自家旧实例杀」在
-      // sbt-run 生产实例上等于直接放行杀掉。本门把它反过来：**有 home 归属证明
-      // 才可动；无证明 ⇒ 拒启 + 零信号**（绝不走到下面的 destroyForcibly）。
-      // 归属证明腿与 `stop` 面同一实现：[[InstanceScope.proveHome]]（命令行
-      // `--home`/`-Duser.home`、命令行含本根路径、本根 `.pid` 记账）。
-      val unowned = StaleProcessGuard
-        .portListenerPids(port)
-        .filterNot(_ == ProcessHandle.current.pid)
-        .iterator
-        .flatMap { pid =>
-          val cmd = StaleProcessGuard.readCommandLine(pid)
-          InstanceScope.proveHome(cmd, pid, PathUtil.dataRoot.toString, nebflow.cli.ProcessManager.readPid()) match
-            case InstanceScope.HomeProof.Same(_, _) => None
-            case InstanceScope.HomeProof.Other(home, via) => Some((pid, cmd, s"its home is $home ($via)"))
-            case InstanceScope.HomeProof.Unknown(_, detail) => Some((pid, cmd, s"its home cannot be proven ($detail)"))
-        }
-        .toList
-        .headOption
-      unowned match
-        case Some((pid, cmd, why)) =>
-          val detail =
-            s"[startup] REFUSING to start: port $port is held by pid $pid and $why — this instance roots at " +
-              s"${PathUtil.dataRoot}; different data roots are different instances, so it is NEVER killed " +
-              s"here (fail-closed, zero signal). Command: ${StaleProcessGuard.truncate(cmd.getOrElse("<unreadable>"))}. " +
-              "Stop it from its own home, pass --takeover to take over explicitly, or pick another port."
-          logger.error(detail).unsafeRunSync()
-          throw new IllegalStateException(detail)
-        case None => ()
-      StaleProcessGuard.classify(
-        StaleProcessGuard.portListenerPids(port),
-        ProcessHandle.current.pid
-      ) match
-        case Right(stalePids) =>
-          if stalePids.nonEmpty then
-            logger
-              .warn(
-                s"[startup] killing verified stale ${Branding.productName} processes on port $port: " +
-                  s"${stalePids.mkString(", ")}"
+      val selfPid = ProcessHandle.current.pid
+      val listenerPids = StaleProcessGuard.portListenerPids(port).filterNot(_ == selfPid)
+      if listenerPids.nonEmpty then
+        // 双实例并存批 2026-10-30：`stand`（~/.stand）与 legacy `nebflow`（~/.nebflow）
+        // 同机并存，两者命令行都带 `*-assembly-*.jar` —— 旧判据会把对家实例判成
+        // 「可安全 kill 的陈旧本家进程」并 destroyForcibly（跨实例误杀）。故先按**路径
+        // 归属**分一层：任一 listener 的 cmdline 落在另一个品牌根下 ⇒ 拒启、零信号。
+        val otherInstance = listenerPids.iterator
+          .flatMap(pid =>
+            StaleProcessGuard
+              .readCommandLine(pid)
+              .flatMap(cmd =>
+                StaleProcessGuard.otherInstanceRoot(cmd, PathUtil.dataRoot.toString).map(root => (pid, cmd, root))
               )
-              .unsafeRunSync()
-            for pid <- stalePids do
-              try ProcessHandle.of(pid).ifPresent(_.destroyForcibly())
-              catch case _: Exception => ()
-            Thread.sleep(1000)
-        case Left(foreign) =>
-          // P0 2026-09-06 (09:07 incident class): a NON-nebflow process
-          // holds the port. NEVER destroy it — refuse startup loudly; the
-          // boot dies here instead of killing someone else's process.
-          val detail =
-            s"[startup] REFUSING to start: port $port is held by a non-${Branding.productName} " +
-              s"process (${foreign.detail}) — stop it or pick another port " +
-              "(--port / NEBFLOW_GATEWAY_PORT)"
-          logger.error(detail).unsafeRunSync()
-          throw new IllegalStateException(detail)
-      end match
+          )
+          .toList
+          .headOption
+        otherInstance match
+          case Some((pid, cmd, root)) =>
+            val detail =
+              s"[startup] REFUSING to start: port $port is held by the OTHER instance (pid $pid, rooted at a " +
+                s"foreign brand home '…/$root/…'; this instance roots at ${PathUtil.dataRoot}) — " +
+                s"command: ${StaleProcessGuard.truncate(cmd)}; stop that instance or pick another port"
+            logger.error(detail).unsafeRunSync()
+            throw new IllegalStateException(detail)
+          case None => ()
+        // ── home 归属证明门（隔离实例误伤批 2026-11-04 §1，最小局部增量）─────────
+        // 事故形状：作者用 `sbt run` 起生产实例 —— 命令行里**没有任何 home 片段**
+        // （没有 `--home` / `-Duser.home`），但带 `GatewayMain` / `/target/` 标记 ⇒
+        // `isNebflowCommandLine`=true ⇒ [[StaleProcessGuard.classify]] 判 verified
+        // stale ⇒ destroyForcibly。即「按品牌词认家、认不出就当自家旧实例杀」在
+        // sbt-run 生产实例上等于直接放行杀掉。本门把它反过来：**有 home 归属证明
+        // 才可动；无证明 ⇒ 拒启 + 零信号**（绝不走到下面的 destroyForcibly）。
+        // 归属证明腿与 `stop` 面同一实现：[[InstanceScope.proveHome]]（命令行
+        // `--home`/`-Duser.home`、命令行含本根路径、本根 `.pid` 记账）。
+        val unowned = listenerPids.iterator
+          .flatMap { pid =>
+            val cmd = StaleProcessGuard.readCommandLine(pid)
+            InstanceScope.proveHome(cmd, pid, PathUtil.dataRoot.toString, nebflow.cli.ProcessManager.readPid()) match
+              case InstanceScope.HomeProof.Same(_, _) => None
+              case InstanceScope.HomeProof.Other(home, via) => Some((pid, cmd, s"its home is $home ($via)"))
+              case InstanceScope.HomeProof.Unknown(_, detail) => Some((pid, cmd, s"its home cannot be proven ($detail)"))
+          }
+          .toList
+          .headOption
+        unowned match
+          case Some((pid, cmd, why)) =>
+            val detail =
+              s"[startup] REFUSING to start: port $port is held by pid $pid and $why — this instance roots at " +
+                s"${PathUtil.dataRoot}; different data roots are different instances, so it is NEVER killed " +
+                s"here (fail-closed, zero signal). Command: ${StaleProcessGuard.truncate(cmd.getOrElse("<unreadable>"))}. " +
+                "Stop it from its own home, pass --takeover to take over explicitly, or pick another port."
+            logger.error(detail).unsafeRunSync()
+            throw new IllegalStateException(detail)
+          case None => ()
+        StaleProcessGuard.classify(
+          listenerPids,
+          selfPid
+        ) match
+          case Right(stalePids) =>
+            if stalePids.nonEmpty then
+              logger
+                .warn(
+                  s"[startup] killing verified stale ${Branding.productName} processes on port $port: " +
+                    s"${stalePids.mkString(", ")}"
+                )
+                .unsafeRunSync()
+              for pid <- stalePids do
+                try ProcessHandle.of(pid).ifPresent(_.destroyForcibly())
+                catch case _: Exception => ()
+              Thread.sleep(1000)
+          case Left(foreign) =>
+            // P0 2026-09-06 (09:07 incident class): a NON-nebflow process
+            // holds the port. NEVER destroy it — refuse startup loudly; the
+            // boot dies here instead of killing someone else's process.
+            val detail =
+              s"[startup] REFUSING to start: port $port is held by a non-${Branding.productName} " +
+                s"process (${foreign.detail}) — stop it or pick another port " +
+                "(--port / NEBFLOW_GATEWAY_PORT)"
+            logger.error(detail).unsafeRunSync()
+            throw new IllegalStateException(detail)
+        end match
     }
 
   // ===== 热重启引导闸（hot-restart 批设计 §3.3）=====
@@ -729,6 +726,19 @@ object GatewayMain extends IOApp:
                 sessionThinkingOverrides = sessionThinkingOverrides
               )).flatMap { case (handle, registry, healthMonitor, releaseBackend) =>
                 succeedPortGate(cfg, healthMonitor) *> {
+                  val gatewayShutdown = cats.effect.Deferred.unsafe[IO, Unit]
+                  val liveAppRef = Ref.unsafe[IO, Option[org.http4s.HttpApp[IO]]](None)
+                  val phaseRef = Ref.unsafe[IO, String](GatewayReadiness.Phase.Warming.wire)
+                  val wsbRef = new java.util.concurrent.atomic.AtomicReference[
+                    Option[org.http4s.server.websocket.WebSocketBuilder2[IO]]
+                  ](None)
+                  val daemonServiceRef = Ref.unsafe[IO, Option[DaemonService]](None)
+                  val tsDiscoveryRef = Ref.unsafe[IO, Option[nebflow.neblink.relay.NeblinkDiscovery]](None)
+                  val mcpManagerRef = Ref.unsafe[IO, Option[McpManager]](None)
+                  val connGuardLogger = NebflowLogger.forName("nebflow.conn-guard")
+                  val earlyBaseUrl = s"http://localhost:${cfg.port}"
+
+                  def buildZoneB: IO[Unit] = {
                   // Phase 3b: the console session store behind the HttpOnly session
                   // cookie (plan §2). Persistence（portal 会话短命根修批 2026-10-31，
                   // #908 修法②）：快照落 `<dataRoot>/gateway-sessions.json`——引擎重启
@@ -788,6 +798,7 @@ object GatewayMain extends IOApp:
                           sessionThinkingOverrides.set(thinkingMap) *>
                             modelHydration.flatMap(sessionModelOverrides.set)
                         } *> McpManager.create.flatMap { mcpManager =>
+                          mcpManagerRef.set(Some(mcpManager)) *> {
                           // --- Fast path: only essential init before server start ---
                           val chatRoutes = new ChatRoutes(handle, tokenRef, gatewaySessions)
                           val isConfigured = config.llm.providers.nonEmpty
@@ -987,7 +998,8 @@ object GatewayMain extends IOApp:
                                           sandboxConfig = sandboxCfg,
                                           executionCommitPort = executionAuthority,
                                           subAgentTaskStore = protectedTaskStore,
-                                          mcpCardStore = mcpCardStore
+                                          mcpCardStore = mcpCardStore,
+                                          gatewayShutdown = gatewayShutdown
                                         )
                                         // kernel-spec 批（2026-11-19，K6）：统一内核的 usage
                                         // 落账点接上真实 store —— 辅助腿（插件分配 / 决策卡判官）
@@ -1735,6 +1747,8 @@ object GatewayMain extends IOApp:
                                                   .warnSync(s"source plugin self-heal skipped: ${e.getMessage}")
                                               )
                                             )
+                                            .start
+                                            .void
                                         // 热重启编排器（hot-restart 批）：触发器无关——WS restart
                                         // 命令（P1）经 sharedResources.hotRestart 触发；REST/桌面菜单
                                         // 后续批次接同一入口。broadcast 接 wsHub（restartStatus 帧）。
@@ -2805,223 +2819,125 @@ object GatewayMain extends IOApp:
                                                               (if ConsoleTakeover.defaultEnabled then "on"
                                                                else "OFF (zero-drift)")
                                                           )
-                                                          ConnGuard.create(connGuardLogger).flatMap { connGuard =>
-                                                            EmberServerBuilder
-                                                              .default[IO]
-                                                              .withHost(cfg.host)
-                                                              .withPort(cfg.port)
-                                                              // 2026-09-22 watchdog repair: 默认 maxConnections=1024
-                                                              // 被某个对端的 presence 拨号风暴（~1 条/秒、请求永
-                                                              // 不被读取也永不关闭）耗尽 → parJoin(1024) 饿死连接
-                                                              // 摄取 → 整个 HTTP 面失聪（健康检查 HTTP=000）。
-                                                              // 4096 = 4 倍余量；idleTimeout 1h→5min 加速回收僵
-                                                              // 死连接（presence WS 心跳 5s/10s，不受影响）。
-                                                              // R-1b 返工：值改单源引用（ConnGuardConfig.
-                                                              // EmberMaxConnections），供 conn-guard 的「连接代理
-                                                              // 预警腿」按同一上限对齐口径（判词项 (c)）。
-                                                              .withMaxConnections(ConnGuardConfig.EmberMaxConnections)
-                                                              // R-1a 落定的 idle 值改单源引用（值不变，零行为变更）。
-                                                              .withIdleTimeout(ConnGuardConfig.IdleTimeout)
-                                                              // R-1b：摄取层超时显式化——库默认 javap 钉死（header 5s /
-                                                              // shutdown 30s：http4s-server_3-0.23.30 package$defaults$ 与
-                                                              // ember Defaults$）。零行为变更；防上游默认漂移 + 摄取面可
-                                                              // 检索（设计件 §E.3「留给实施批钉」项）。
-                                                              .withRequestHeaderReceiveTimeout(
-                                                                ConnGuardConfig.HeaderReceiveTimeout
+                                                          tsDiscoveryRef.set(Some(tsDiscovery)) *>
+                                                            daemonServiceRef.set(Some(daemonService)) *>
+                                                            ConnGuard.create(connGuardLogger).flatMap { connGuard =>
+                                                              val wsb = wsbRef
+                                                                .get()
+                                                                .getOrElse(
+                                                                  throw new IllegalStateException(
+                                                                    "WebSocketBuilder2 not initialized"
+                                                                  )
+                                                                )
+                                                              val wsRoutes = new WebSocketRoutes(
+                                                                wsb,
+                                                                sessionService,
+                                                                agentService,
+                                                                configService,
+                                                                configRef,
+                                                                rateLimiter,
+                                                                tokenRef,
+                                                                gatewaySessions,
+                                                                fileTracker,
+                                                                sessionStore,
+                                                                wsHub,
+                                                                contextWindow,
+                                                                sharedResourcesWithDaemon,
+                                                                mcpManager,
+                                                                sttService = sttService,
+                                                                nfTicketStore = nfTicketStore,
+                                                                nfPathPolicy = nfPathPolicy,
+                                                                connGuard = connGuard,
+                                                                takeover = consoleTakeover
                                                               )
-                                                              .withShutdownTimeout(ConnGuardConfig.ShutdownTimeout)
-                                                              // 连接级异常钩子（0.23.30 仅有的官方连接级缝，设计件 §B.4/§C④-3）：
-                                                              // ReadTimeout = 闲置回收（5min idle 的常规动作）；RequestHeaders
-                                                              // Timeout = 头部摄取超时（慢速摄取/风暴形状信号）；写失败 = 对端
-                                                              // 断开。逐条落 stand.log——把「静默失联」变可留痕。未匹配异常
-                                                              // 走 ember 默认处理，行为零改动。（注：RequestHeadersTimeout 类
-                                                              // 本体 private[ember] ⇒ 以类名守卫判别，不用类型模式。）
-                                                              .withConnectionErrorHandler {
-                                                                case e
-                                                                    if e.getClass.getSimpleName.contains(
-                                                                      "RequestHeadersTimeout"
-                                                                    ) =>
-                                                                  connGuardLogger.warn(
-                                                                    s"conn-guard: ember request-headers-timeout (slow ingestion, ${ConnGuardConfig.HeaderReceiveTimeout}): ${String.valueOf(e.getMessage)}"
-                                                                  )
-                                                                case e: org.http4s.ember.core.EmberException.ReadTimeout =>
-                                                                  connGuardLogger.debug(
-                                                                    s"conn-guard: ember read-timeout (idle reap, ${ConnGuardConfig.IdleTimeout}): ${String.valueOf(e.getMessage)}"
-                                                                  )
-                                                              }
-                                                              .withOnWriteFailure { (reqOpt, _resp, t) =>
-                                                                connGuardLogger.debug(
-                                                                  s"conn-guard: ember write-failure to ${reqOpt
-                                                                      .fold("?")(r =>
-                                                                        ConnGuard.normalizeIp(r.remoteAddr)
-                                                                      )}: ${t.toString}"
-                                                                )
-                                                              }
-                                                              .withHttpWebSocketApp { wsb =>
-                                                                val wsRoutes = new WebSocketRoutes(
-                                                                  wsb,
-                                                                  sessionService,
-                                                                  agentService,
-                                                                  configService,
-                                                                  configRef,
-                                                                  rateLimiter,
-                                                                  tokenRef,
-                                                                  gatewaySessions,
-                                                                  fileTracker,
-                                                                  sessionStore,
-                                                                  wsHub,
-                                                                  contextWindow,
-                                                                  sharedResourcesWithDaemon,
-                                                                  mcpManager,
-                                                                  sttService = sttService,
-                                                                  nfTicketStore = nfTicketStore,
-                                                                  nfPathPolicy = nfPathPolicy,
-                                                                  connGuard = connGuard,
-                                                                  takeover = consoleTakeover
-                                                                )
-                                                                wsRoutesHolder = Some(wsRoutes)
+                                                              wsRoutesHolder = Some(wsRoutes)
 
-                                                                // Canvas ask mode（2026-10-28 实施批）：
-                                                                // ① 装配层服务（注册表 + 活体三路检索源），
-                                                                // ② AskHandoffPort 投递面（ensureAgent 私有，
-                                                                //    唯一装配点在 wsRoutes）。spec 构造面不装，
-                                                                //    端口保持 fail-closed。
-                                                                nebflow.core.ask.AskGatewayServices.install(
-                                                                  nebflow.core.ask.AskServices(
-                                                                    registry = new nebflow.core.ask.AskSessionRegistry(
-                                                                      nebflow.shared.PathUtil.dataRoot
-                                                                    ),
-                                                                    sources = nebflow.core.ask.AskLiveSources.make(
-                                                                      sharedResourcesWithDaemon.neblinkService,
-                                                                      nebflow.shared.PathUtil.dataRoot
-                                                                    ),
-                                                                    prompts = new nebflow.core.ask.AskPromptCache()
-                                                                  )
-                                                                )
-                                                                wsRoutes.installAskHandoffFace()
-
-                                                                // REST API routes for CLI consumption
-                                                                val restApiRoutes = new RestApiRoutes(
-                                                                  tokenRef = tokenRef,
-                                                                  sessions = gatewaySessions,
-                                                                  faces = portalHostFaces,
-                                                                  configRef = configRef,
-                                                                  sharedResources = sharedResourcesWithDaemon,
-                                                                  sessionStore = sessionStore,
-                                                                  wsRoutes = wsRoutes,
-                                                                  neblinkService = Some(neblinkService),
-                                                                  ttsService = ttsService,
-                                                                  neblinkDiscovery = Some(tsDiscovery),
-                                                                  gatewayPort = cfg.port.value,
-                                                                  wsHub = wsHub,
-                                                                  connGuard = connGuard,
-                                                                  canvasTakeover = consoleTakeover
-                                                                )
-                                                                bootCtxHolder = Some(restApiRoutes.restApiCtx)
-
-                                                                // 服务端吊销自清钩（2026-11-26 批 ③，作者 18:18
-                                                                // 定稿）：NebLink 层发现「服务端不再认本机凭据」时，
-                                                                // 需要**唯一那份**拆除实现 —— 就是 `POST /neblink/logout`
-                                                                // 与本批回环退出共用的 `AuthRoutes.performLocalLogout`
-                                                                // （删 device.json 含 refresh token、停隧道/presence、
-                                                                // 关客户端、清 peers 与账号指针/控制台会话、
-                                                                // neblink.enabled=false）。装在这里的理由：本类是
-                                                                // `RestApiCtx` 的唯一持有者（ctx 由 restApiRoutes 构造），
-                                                                // 禁另造第二份上下文。钩子是**延迟生效**的：装之前若真
-                                                                // 收到 disconnect，`markServerRevoked` 只停摆 + WARN，
-                                                                // 不会丢凭据。
-                                                                neblinkService.setRevocationHook(
-                                                                  AuthRoutes.performLocalLogout(neblinkService)(using
-                                                                    restApiRoutes.restApiCtx
-                                                                  )
-                                                                )
-
-                                                                // Phase 3a lifted slice：`Router(...).orNotFound`
-                                                                // 提出为 val —— 桥接层（portal tunnel 的
-                                                                // http_request 面）与服务器共用**同一切片**：
-                                                                //   · 含 GzipMiddleware 的 "/" 静态树压缩（行为
-                                                                //     与直连面完全一致）；
-                                                                //   · 🔴 不含外层 ConnGuard.requestTap —— requestTap
-                                                                //     只计数不拦截，若切片里保留它，隧道请求会被
-                                                                //     requestTap 与桥接层 observeTunnelRequest
-                                                                //     双重计数（污染观测面）；隧道请求由桥接层
-                                                                //     单点计数（信封 IP 键）。
-                                                                val gatewayApp: org.http4s.HttpApp[IO] = Router(
-                                                                  // 手机面板卡顿修复批 2026-11-21（根因二a）：
-                                                                  // `/api` 的**有界 JSON** 面接 gzip。
-                                                                  // 修前本树一律 identity（历史 10.99MB /
-                                                                  // 任务行 1.1MB 裸传，作者场景过门户隧道）。
-                                                                  // 原「gzip 不得包 /api」的理由只对**流**成立
-                                                                  // （SSE / WS 升级），故新中间件按内容类型
-                                                                  // 正向白名单 + text/event-stream 排除，
-                                                                  // 流面一字不碰——理由复核与 ETag 取舍见
-                                                                  // [[ApiGzipMiddleware]] 类头注。
-                                                                  "/api" -> ApiGzipMiddleware(
-                                                                    chatRoutes.routes <+> restApiRoutes.routes <+> ConsoleTakeoverRoutes
-                                                                      .routes(
-                                                                        gatewaySessions,
-                                                                        consoleTakeover,
-                                                                        logger
-                                                                      ) <+> restApiRoutes
-                                                                      .presenceWsRoutes(wsb) <+> StaticRoutes
-                                                                      .pluginAssetsRoutes(
-                                                                        tokenRef,
-                                                                        gatewaySessions,
-                                                                        // canvas-media Wave1 (OD-2=V-C):
-                                                                        // The Trusted-only resolver feeding the
-                                                                        // tokenized plugin-asset route.
-                                                                        name =>
-                                                                          nebflow.core.plugin.PluginRegistry
-                                                                            .scan()
-                                                                            .map(
-                                                                              _.find(p =>
-                                                                                p.name == name && p.trust.trusted
-                                                                              )
-                                                                                .map(p => os.Path(p.dir))
-                                                                            )
-                                                                      )
+                                                              nebflow.core.ask.AskGatewayServices.install(
+                                                                nebflow.core.ask.AskServices(
+                                                                  registry = new nebflow.core.ask.AskSessionRegistry(
+                                                                    nebflow.shared.PathUtil.dataRoot
                                                                   ),
-                                                                  // Logto AC+PKCE loopback callback (RFC 8252) —
-                                                                  // root-level, outside /api: the provider's browser
-                                                                  // redirect carries no gateway token.
-                                                                  "/auth" -> restApiRoutes.authCallbackRoutes,
-                                                                  // Static tree only.
-                                                                  // `/api` now carries its own bounded-JSON gzip
-                                                                  // ([[ApiGzipMiddleware]]); streaming and WS
-                                                                  // upgrade faces remain outside every gzip arm.
-                                                                  // Phase 3b: the `/?ticket=` redemption face is
-                                                                  // composed AHEAD of the gzipped static tree —
-                                                                  // its match predicate ("query carries a non-empty
-                                                                  // ticket") leaves every plain `GET /` falling
-                                                                  // through to the unchanged static tree.
-                                                                  "/" -> (ConsoleTicketRoutes.ticketRoutes(
-                                                                    gatewaySessions,
-                                                                    portalHostFaces,
-                                                                    // live network-id read for the session's
-                                                                    // boundNetworkId snapshot ("" when not enrolled)
-                                                                    neblinkService.neblinkConfig.map(
-                                                                      _.neblinkServer.map(_.networkId).getOrElse("")
-                                                                    ),
-                                                                    logger
-                                                                  ) <+> HealthRoutes.rootHealthRoutes(
-                                                                    restApiRoutes.restApiCtx
-                                                                  ) <+> GzipMiddleware(wsRoutes.routes))
-                                                                ).orNotFound
-                                                                portalHostFaces.bindHttpApp(gatewayApp)
-                                                                portalHostFaces.bindTunnelGuard(
-                                                                  nebflow.neblink.portal.PortalHostFaces.TunnelGuard(
-                                                                    (ip, path) =>
-                                                                      connGuard.observeTunnelRequest(ip, path),
-                                                                    (ip, path) => connGuard.checkTunnel(ip, path),
-                                                                    connGuard.config.tunnelWindowSec
-                                                                  )
+                                                                  sources = nebflow.core.ask.AskLiveSources.make(
+                                                                    sharedResourcesWithDaemon.neblinkService,
+                                                                    nebflow.shared.PathUtil.dataRoot
+                                                                  ),
+                                                                  prompts = new nebflow.core.ask.AskPromptCache()
                                                                 )
-                                                                // R-1b：请求级 per-IP 观测 tap（§C④-2，只计数不拦截——
-                                                                // WS 升级面的准入由各受理点 connGuard.checkWs 把门）。
-                                                                ConnGuard.requestTap(connGuard)(gatewayApp)
-                                                              }
-                                                              .build
-                                                              .use { _ =>
+                                                              )
+                                                              wsRoutes.installAskHandoffFace()
+
+                                                              // REST API routes for CLI consumption
+                                                              val restApiRoutes = new RestApiRoutes(
+                                                                tokenRef = tokenRef,
+                                                                sessions = gatewaySessions,
+                                                                faces = portalHostFaces,
+                                                                configRef = configRef,
+                                                                sharedResources = sharedResourcesWithDaemon,
+                                                                sessionStore = sessionStore,
+                                                                wsRoutes = wsRoutes,
+                                                                neblinkService = Some(neblinkService),
+                                                                ttsService = ttsService,
+                                                                neblinkDiscovery = Some(tsDiscovery),
+                                                                gatewayPort = cfg.port.value,
+                                                                wsHub = wsHub,
+                                                                connGuard = connGuard,
+                                                                canvasTakeover = consoleTakeover,
+                                                                readinessPhase = Some(phaseRef.get)
+                                                              )
+                                                              bootCtxHolder = Some(restApiRoutes.restApiCtx)
+
+                                                              neblinkService.setRevocationHook(
+                                                                AuthRoutes.performLocalLogout(neblinkService)(using
+                                                                  restApiRoutes.restApiCtx
+                                                                )
+                                                              )
+
+                                                              val gatewayApp: org.http4s.HttpApp[IO] = Router(
+                                                                "/api" -> ApiGzipMiddleware(
+                                                                  chatRoutes.routes <+> restApiRoutes.routes <+> ConsoleTakeoverRoutes
+                                                                    .routes(
+                                                                      gatewaySessions,
+                                                                      consoleTakeover,
+                                                                      logger
+                                                                    ) <+> restApiRoutes
+                                                                    .presenceWsRoutes(wsb) <+> StaticRoutes
+                                                                    .pluginAssetsRoutes(
+                                                                      tokenRef,
+                                                                      gatewaySessions,
+                                                                      name =>
+                                                                        nebflow.core.plugin.PluginRegistry
+                                                                          .scan()
+                                                                          .map(
+                                                                            _.find(p =>
+                                                                              p.name == name && p.trust.trusted
+                                                                            )
+                                                                              .map(p => os.Path(p.dir))
+                                                                          )
+                                                                    )
+                                                                ),
+                                                                "/auth" -> restApiRoutes.authCallbackRoutes,
+                                                                "/" -> (ConsoleTicketRoutes.ticketRoutes(
+                                                                  gatewaySessions,
+                                                                  portalHostFaces,
+                                                                  neblinkService.neblinkConfig.map(
+                                                                    _.neblinkServer.map(_.networkId).getOrElse("")
+                                                                  ),
+                                                                  logger
+                                                                ) <+> HealthRoutes.rootHealthRoutes(
+                                                                  restApiRoutes.restApiCtx
+                                                                ) <+> GzipMiddleware(wsRoutes.routes))
+                                                              ).orNotFound
+                                                              portalHostFaces.bindHttpApp(gatewayApp)
+                                                              portalHostFaces.bindTunnelGuard(
+                                                                nebflow.neblink.portal.PortalHostFaces.TunnelGuard(
+                                                                  (ip, path) =>
+                                                                    connGuard.observeTunnelRequest(ip, path),
+                                                                  (ip, path) => connGuard.checkTunnel(ip, path),
+                                                                  connGuard.config.tunnelWindowSec
+                                                                )
+                                                              )
+                                                              val readyApp = ConnGuard.requestTap(connGuard)(gatewayApp)
+                                                              locally {
                                                                 // Wire bridge inject ref
                                                                 val wireBridge = wsRoutesHolder match
                                                                   case Some(wsRoutes) =>
@@ -3042,9 +2958,11 @@ object GatewayMain extends IOApp:
                                                                       .start
                                                                       .void
                                                                   case None => IO.unit
-                                                                wireBridge *> wireSessionEnsurer *> wireRootResume *> (for
+                                                                wireBridge *> wireSessionEnsurer *> wireRootResume *>
+                                                                  phaseRef.set(GatewayReadiness.Phase.Ready.wire) *>
+                                                                  liveAppRef.set(Some(readyApp)) *> (for
                                                                   _ <- logger.info(
-                                                                    s"gateway listening on ${cfg.host}:${cfg.port}"
+                                                                    "gateway warmup complete (phase=ready)"
                                                                   )
                                                                   _ <- relayTunnel.connect()
                                                                   // W1 (mobile-quickwins 2026-10-20): announce
@@ -3546,43 +3464,9 @@ object GatewayMain extends IOApp:
                                                                     }
                                                                     .start
                                                                   // --- NebLink: sync is event-driven (actor), no background loops needed ---
-                                                                  _ <- logger.info(
-                                                                    "Type 'quit', 'exit', or 'q' (or press Ctrl+C) to stop"
-                                                                  ) *>
-                                                                    // 热重启优雅让渡闸（hot-restart 批 §3.3）：race 任一
-                                                                    // 完成即收敛 use 块 → Ember 优雅 stop → .guarantee
-                                                                    // 链 → JVM 自然退出（替代 System.exit(0)）。R4 零
-                                                                    // 回归：quit/Ctrl+C 走 Left；Deferred 仅由 HotRestart
-                                                                    // 编排器 complete——三既有退出路径行为不变。
-                                                                    IO.race(
-                                                                      waitForQuit,
-                                                                      sharedResourcesWithDaemon.gatewayShutdown.get
-                                                                    ).void
+                                                                  _ <- IO.never[Unit]
                                                                 yield ())
-                                                              }
-                                                              .guarantee(
-                                                                logger.info("shutting down...") *>
-                                                                  // death-watch 误报修复批 ③：关停抑制旗在关停链**最前**置位
-                                                                  // （quit / Ctrl+C / 热重启 handover / SIGTERM 全收敛到本 guarantee）——
-                                                                  // 旗起期间 BgTaskReaper 不判死只告警，消灭「关机窗内被杀任务记
-                                                                  // owner-lost」误报（实证 639c9d15）。
-                                                                  IO(
-                                                                    nebflow.core.tools.BgTaskReaper.markEngineShutdown()
-                                                                  ) *>
-                                                                  daemonService.stopAll() *>
-                                                                  // P0 (2026-08-19): abort in-flight LLM requests BEFORE the
-                                                                  // sttp backend/dispatcher close — Ctrl+C previously let
-                                                                  // FS2 streams keep burning tokens during JVM drain.
-                                                                  nebflow.llm.LlmInterface.cancelAllInflight() *>
-                                                                  // 2026-09-11：原为 boot 快照 neblinkClient.traverse_ ——
-                                                                  // cold-start ⇒ None（退出不通知 server）、hot-swap 后通知的
-                                                                  // 是旧（已被踢）client。改读权威 live client（同
-                                                                  // performLocalLogout 的既有先例；Ref.get 不抛）。
-                                                                  tsDiscovery.currentClient
-                                                                    .flatMap(_.traverse_(_.logout)) *>
-                                                                  mcpManager.stopAll() *>
-                                                                  releaseBackend
-                                                              )
+                                                              } // end locally
                                                           } // end connGuard (R-1b)
                                                         } // end sttService
                                                       } // end ttsService
@@ -3595,8 +3479,72 @@ object GatewayMain extends IOApp:
                                 } // end dispatcher.use
                               } // end fileTracker
                             } // end rateLimiter
+                          } // end mcpManagerRef
                         } // end mcpManager
                     } // end bootRoot
+                  } // end buildZoneB
+
+                  EmberServerBuilder
+                    .default[IO]
+                    .withHost(cfg.host)
+                    .withPort(cfg.port)
+                    .withMaxConnections(ConnGuardConfig.EmberMaxConnections)
+                    .withIdleTimeout(ConnGuardConfig.IdleTimeout)
+                    .withRequestHeaderReceiveTimeout(ConnGuardConfig.HeaderReceiveTimeout)
+                    .withShutdownTimeout(ConnGuardConfig.ShutdownTimeout)
+                    .withConnectionErrorHandler {
+                      case e if e.getClass.getSimpleName.contains("RequestHeadersTimeout") =>
+                        connGuardLogger.warn(
+                          s"conn-guard: ember request-headers-timeout (slow ingestion, ${ConnGuardConfig.HeaderReceiveTimeout}): ${String.valueOf(e.getMessage)}"
+                        )
+                      case e: org.http4s.ember.core.EmberException.ReadTimeout =>
+                        connGuardLogger.debug(
+                          s"conn-guard: ember read-timeout (idle reap, ${ConnGuardConfig.IdleTimeout}): ${String.valueOf(e.getMessage)}"
+                        )
+                    }
+                    .withOnWriteFailure { (reqOpt, _resp, t) =>
+                      connGuardLogger.debug(
+                        s"conn-guard: ember write-failure to ${reqOpt
+                            .fold("?")(r => ConnGuard.normalizeIp(r.remoteAddr))}: ${t.toString}"
+                      )
+                    }
+                    .withHttpWebSocketApp { wsb =>
+                      wsbRef.set(Some(wsb))
+                      GatewayReadiness.httpApp(
+                        liveAppRef = liveAppRef,
+                        monitor = healthMonitor,
+                        tokenRef = tokenRef,
+                        gatewayShutdown = gatewayShutdown,
+                        gatewayPort = cfg.port.value,
+                        logger = logger
+                      )
+                    }
+                    .build
+                    .use { _ =>
+                      for
+                        _ <- logger.info(s"gateway listening on ${cfg.host}:${cfg.port}")
+                        _ <- logger.info(StaticRoutes.staticSourceDescription)
+                        _ <- logger.info(s"access URL: $earlyBaseUrl (token in ~/.nebflow/auth.json)")
+                        zoneBFiber <- buildZoneB
+                          .handleErrorWith { e =>
+                            logger.error(s"Zone B warmup failed: ${e.getMessage}", e) *>
+                              gatewayShutdown.complete(()).attempt.void
+                          }
+                          .start
+                        _ <- logger.info("Type 'quit', 'exit', or 'q' (or press Ctrl+C) to stop")
+                        _ <- IO.race(waitForQuit, gatewayShutdown.get).void
+                        _ <- zoneBFiber.cancel
+                      yield ()
+                    }
+                    .guarantee(
+                      logger.info("shutting down...") *>
+                        IO(nebflow.core.tools.BgTaskReaper.markEngineShutdown()) *>
+                        daemonServiceRef.get.flatMap(_.traverse_(_.stopAll())) *>
+                        nebflow.llm.LlmInterface.cancelAllInflight() *>
+                        tsDiscoveryRef.get.flatMap(_.traverse_(_.currentClient.flatMap(_.traverse_(_.logout)))) *>
+                        mcpManagerRef.get.flatMap(_.traverse_(_.stopAll())) *>
+                        releaseBackend
+                    )
                 } // end succeedPortGate scope
               } // end createLlm
             } // end config flatMap

@@ -60,7 +60,8 @@ final class RestApiCtx(
   val wsHub: WsHub,
   val connGuard: ConnGuard,
   val canvasTakeover: ConsoleTakeover,
-  val logger: NebflowLogger
+  val logger: NebflowLogger,
+  val readinessPhase: Option[IO[String]] = None
 ):
 
   /**

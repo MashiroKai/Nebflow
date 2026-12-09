@@ -189,28 +189,87 @@ object ProcessManager:
    * 同 home 的 stand jar 进程（不含本 CLI 进程）。判据与 stop 的身份门同源：
    * 命令行含 nebflow 标记 + home 归属证明为 Same。读不到命令行的进程不计入
    * （无法证明归属 ⇒ 不报残留，也不杀）——残留清单只列能证明归属的进程。
+   *
+   * 性能优化（P0 止血 2026-12-09）：先用 ProcessHandle 内存枚举（~10ms），
+   * 仅对缺 commandLine 的 java/stand 候选进程在 Windows 上执行**单次批量 CIM 查询**
+   * （~340ms），彻底消灭原逐 PID 拉起 PowerShell CIM 的 78s 风暴。
    */
   def sweepHomeJars(): List[Long] =
     try
       import scala.jdk.CollectionConverters.*
+      import scala.jdk.OptionConverters.*
       val self = ProcessHandle.current().pid()
       val root = PathUtil.dataRoot.toString
       val recorded = readPid()
-      ProcessHandle
-        .allProcesses()
-        .iterator()
-        .asScala
-        .map(_.pid())
-        .filter { pid =>
-          pid != self && (StaleProcessGuard.readCommandLine(pid) match
-            case Some(cmd) if StaleProcessGuard.isNebflowCommandLine(cmd) =>
-              InstanceScope.proveHome(Some(cmd), pid, root, recorded) match
-                case InstanceScope.HomeProof.Same(_, _) => true
-                case _ => false
-            case _ => false)
-        }
-        .toList
+      sweepHomeJarsWith(
+        selfPid = self,
+        root = root,
+        recordedPid = recorded,
+        processEntries = () =>
+          ProcessHandle
+            .allProcesses()
+            .iterator()
+            .asScala
+            .map { ph =>
+              val info = ph.info()
+              (
+                ph.pid(),
+                info.commandLine().toScala.map(_.trim).filter(_.nonEmpty),
+                info.command().toScala.map(_.trim).filter(_.nonEmpty)
+              )
+            }
+            .toList,
+        batchWindowsCmds = () =>
+          if nebflow.shared.OsFamily.isWindows then StaleProcessGuard.javaProcessCommandLines()
+          else Map.empty
+      )
     catch case _: Exception => Nil
+
+  private[cli] def isCandidateExecutable(cmd: String): Boolean =
+    val norm = cmd.replace('\\', '/').toLowerCase
+    val base = norm.lastIndexOf('/') match
+      case -1 => norm
+      case i => norm.substring(i + 1)
+    base == "java" || base == "java.exe" || base == "javaw.exe" ||
+    base == "stand" || base == "stand.exe" ||
+    base == "nebflow" || base == "nebflow.exe"
+
+  private[cli] def sweepHomeJarsWith(
+    selfPid: Long,
+    root: String,
+    recordedPid: Option[Long],
+    processEntries: () => List[(Long, Option[String], Option[String])],
+    batchWindowsCmds: () => Map[Long, String]
+  ): List[Long] =
+    val entries = processEntries().filter(_._1 != selfPid)
+    val matched = ListBuffer.empty[Long]
+    val candidates = ListBuffer.empty[Long]
+
+    def matchesHome(pid: Long, cmd: String): Boolean =
+      StaleProcessGuard.isNebflowCommandLine(cmd) && (
+        InstanceScope.proveHome(Some(cmd), pid, root, recordedPid) match
+          case InstanceScope.HomeProof.Same(_, _) => true
+          case _ => false
+      )
+
+    entries.foreach { case (pid, cmdLineOpt, cmdOpt) =>
+      cmdLineOpt match
+        case Some(cmd) =>
+          if matchesHome(pid, cmd) then matched += pid
+        case None =>
+          if cmdOpt.forall(isCandidateExecutable) then candidates += pid
+    }
+
+    if candidates.nonEmpty then
+      val batchCmds = batchWindowsCmds()
+      candidates.foreach { pid =>
+        batchCmds.get(pid).foreach { cmd =>
+          if matchesHome(pid, cmd) then matched += pid
+        }
+      }
+
+    matched.toList
+  end sweepHomeJarsWith
 
   sealed trait StopOutcome
 
