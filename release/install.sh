@@ -1478,6 +1478,7 @@ download_jar() {
         log_ok "Already up-to-date (${VERSION})."
         archive_legacy_jars
         record_version "${VERSION}" "${prev_now}"
+        warmup_appcds "${VERSION}" "${target_versioned}" "if-missing"
         return 0
     fi
 
@@ -1499,6 +1500,7 @@ download_jar() {
                 && mv -f "${target_versioned}.staged" "${target_versioned}"; then
                 log_ok "Adopted engine-verified staged JAR (sha256 ok)."
                 record_version "${VERSION}" "${prev_now}"
+                warmup_appcds "${VERSION}" "${target_versioned}"
                 return 0
             fi
             rm -f "${target_versioned}.staged"
@@ -1527,6 +1529,7 @@ download_jar() {
             log_warn "No unzip or python3 found - cannot verify the downloaded JAR (${JAR_NAME}). Install continues unverified; a re-run will download it again."
         fi
         record_version "${VERSION}" "${prev_now}"
+        warmup_appcds "${VERSION}" "${target_versioned}"
         return 0
     fi
     log_err "Download failed from COS. Check ${COS_URL}"
@@ -1630,15 +1633,50 @@ record_version() {  # <version> [<previous version>] - keep exactly two (current
     fi
 }
 
+# Non-fatal AppCDS archive warmup for faster JVM startup.
+warmup_appcds() {  # <version> <jar_path> [if-missing]
+    local _ver="$1" _jar="$2" _mode="${3:-}" _vdir _jsa _meta _java_bin _jar_size _java_json
+    [ -f "$_jar" ] || return 0
+    _vdir="$(version_dir "${_ver}")"
+    _jsa="${_vdir}/stand.jsa"
+    _meta="${_jsa}.meta"
+    if [ "$_mode" = "if-missing" ] && [ -s "$_jsa" ] && [ -s "$_meta" ]; then
+        log_v "AppCDS archive already present: ${_jsa}"
+        return 0
+    fi
+    _java_bin="${STAND_BASE}/jdk-21/bin/java"
+    if [ ! -x "$_java_bin" ]; then
+        _java_bin="$(command -v java 2>/dev/null || true)"
+    fi
+    if [ -z "$_java_bin" ] || [ ! -x "$_java_bin" ]; then
+        log_v "Java not available; skipping AppCDS warmup"
+        return 0
+    fi
+    rm -f "$_jsa" "$_meta"
+    if { "$_java_bin" --add-opens java.base/java.lang=ALL-UNNAMED -XX:TieredStopAtLevel=1 "-XX:ArchiveClassesAtExit=${_jsa}" -cp "$_jar" nebflow.Main --warmup-cds >/dev/null 2>&1 \
+            || "$_java_bin" --add-opens java.base/java.lang=ALL-UNNAMED -XX:TieredStopAtLevel=1 "-XX:ArchiveClassesAtExit=${_jsa}" -cp "$_jar" nebflow.Main version >/dev/null 2>&1; } \
+        && [ -s "$_jsa" ]; then
+        _jar_size=$(wc -c < "$_jar" | tr -d '[:space:]')
+        _java_json=$(printf '%s' "$_java_bin" | sed 's/\\/\\\\/g; s/"/\\"/g')
+        printf '{"version":"%s","jarSize":%s,"java":"%s"}\n' "${_ver}" "${_jar_size:-0}" "${_java_json}" > "$_meta" 2>/dev/null || true
+        log_ok "AppCDS archive warmed: ${_jsa}"
+    else
+        rm -f "$_jsa" "$_meta"
+        log_v "AppCDS warmup skipped (non-fatal)"
+    fi
+    return 0
+}
+
 # Create wrapper script
 create_wrapper() {
     local wrapper="${INSTALL_DIR}/${WRAPPER_NAME}"
+    local jvm_wrapper="${INSTALL_DIR}/${WRAPPER_NAME}-jvm"
     log_i "Creating wrapper script..."
     # Unquoted delimiter: ${LOWER_NAME}/${PRODUCT_NAME} expand NOW (generation
     # time, from the brand block above); runtime expansions are escaped as \$.
     # (Bug fix: the old quoted 'WRAPPER' delimiter emitted the variables as
     # literals, so the wrapper's jar glob never matched -> nebflow CLI dead.)
-    cat > "${wrapper}" << WRAPPER
+    cat > "${jvm_wrapper}" << WRAPPER
 #!/bin/bash
 SCRIPT_DIR="\$(cd "\$(dirname "\$0")" && pwd)"
 # Java selection: the pinned JDK (jdk-21) wins; PATH java is only a fallback.
@@ -1745,8 +1783,40 @@ if [ -z "\$JAR" ]; then
 fi
 exec "\$JAVA_BIN" --add-opens java.base/java.lang=ALL-UNNAMED -jar "\$JAR" "\$@"
 WRAPPER
-    chmod +x "${wrapper}"
-    log_ok "Wrapper created: ${wrapper}"
+    chmod +x "${jvm_wrapper}"
+    log_v "JVM fallback wrapper created: ${jvm_wrapper}"
+
+    # Native thin CLI binary (cli-rs): download platform binary to ${wrapper},
+    # falling back to copying ${jvm_wrapper} if unavailable or download fails.
+    local _os_name _arch_name _asset="" _native_ok=0
+    _os_name="$(uname -s 2>/dev/null || true)"
+    _arch_name="$(uname -m 2>/dev/null || true)"
+    case "${_os_name}:${_arch_name}" in
+        Darwin:arm64)  _asset="stand-cli-macos-arm64" ;;
+        Darwin:x86_64) _asset="stand-cli-macos-x64" ;;
+        Linux:x86_64)  _asset="stand-cli-linux-x64" ;;
+    esac
+    if [ -n "${_asset}" ]; then
+        rm -f "${wrapper}.new"
+        if _download "${COS_BASE_CN}/cli/${VERSION}/${_asset}" "${wrapper}.new" "${_asset}" \
+            || { log_v "Versioned native CLI not found; trying fallback ${COS_BASE_CN}/${_asset}..."; \
+                 _download "${COS_BASE_CN}/${_asset}" "${wrapper}.new" "${_asset}"; }; then
+            if [ -s "${wrapper}.new" ]; then
+                chmod +x "${wrapper}.new"
+                mv -f "${wrapper}.new" "${wrapper}"
+                log_ok "Native CLI installed: ${wrapper} (${_asset}; JVM fallback: ${jvm_wrapper})"
+                _native_ok=1
+            else
+                rm -f "${wrapper}.new"
+            fi
+        else
+            rm -f "${wrapper}.new"
+        fi
+    fi
+    if [ "${_native_ok}" -ne 1 ]; then
+        cp "${jvm_wrapper}" "${wrapper}" && chmod +x "${wrapper}"
+        log_ok "Wrapper created: ${wrapper}"
+    fi
     # Legacy command shim (2026-10-20 rename batch): "nebflow" is retired as
     # the command name; a thin shim keeps muscle memory and old scripts alive
     # - it warns on stderr, then forwards to the current wrapper. Fixed legacy

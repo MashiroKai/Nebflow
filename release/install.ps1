@@ -1210,6 +1210,97 @@ rem <<< WINSORT-END v1 <<<
 "@
 Set-Content -Path $cmdPath -Value $cmdContent -Encoding ASCII
 
+# Native thin CLI binary (cli-rs): installed alongside .ps1/.cmd fallbacks.
+$cliAsset = "stand-cli-windows-x64.exe"
+$exePath = Join-Path $InstallDir "$WrapperName.exe"
+$exeNew = "$exePath.new"
+$exeOld = "$exePath.old"
+$cliPrimaryUrl = "$CosBaseCn/cli/$Version/$cliAsset"
+$cliFallbackUrl = "$CosBaseCn/$cliAsset"
+$cliDownloaded = $false
+try {
+    Save-WithProgress -Url $cliPrimaryUrl -Path $exeNew -Label $cliAsset
+    $cliDownloaded = $true
+} catch {
+    Write-V "Versioned native CLI not found at $cliPrimaryUrl; trying fallback $cliFallbackUrl..."
+    try {
+        Save-WithProgress -Url $cliFallbackUrl -Path $exeNew -Label $cliAsset
+        $cliDownloaded = $true
+    } catch {
+        Write-Warn2 "Native CLI download failed (falling back to $WrapperName.cmd)."
+    }
+}
+if ($cliDownloaded -and (Test-Path $exeNew) -and ((Get-Item $exeNew).Length -gt 0)) {
+    try {
+        if (Test-Path $exeOld) {
+            try { Remove-Item $exeOld -Force -ErrorAction SilentlyContinue } catch {}
+        }
+        if (Test-Path $exePath) {
+            Move-Item -Path $exePath -Destination $exeOld -Force
+        }
+        Move-Item -Path $exeNew -Destination $exePath -Force
+        Write-Ok "Native CLI installed: $exePath"
+    } catch {
+        Write-Warn2 "Could not replace $exePath ($($_.Exception.Message)); $WrapperName.cmd fallback remains active."
+        try { Remove-Item $exeNew -Force -ErrorAction SilentlyContinue } catch {}
+    }
+} else {
+    try { if (Test-Path $exeNew) { Remove-Item $exeNew -Force -ErrorAction SilentlyContinue } } catch {}
+    if ($cliDownloaded) {
+        Write-Warn2 "Downloaded native CLI was empty; keeping $WrapperName.cmd fallback."
+    }
+}
+
+# Record current-version pointer (no leading 'v' prefix) for native CLI & rollback parity.
+$verNoV = $Version -replace '^v(?=\d)', ''
+$currentVersionPath = Join-Path $InstallDir "current-version"
+[System.IO.File]::WriteAllText($currentVersionPath, "$verNoV`n")
+Write-V "Version pointer written: $currentVersionPath ($verNoV)"
+
+# Non-fatal AppCDS archive warmup for faster JVM startup.
+$cdsJava = $null
+$pinnedJdkExe = "$env:LOCALAPPDATA\$HomeDir\jdk-21\bin\java.exe"
+if (Test-Path $pinnedJdkExe) {
+    $cdsJava = $pinnedJdkExe
+} else {
+    $foundJdk = Get-ChildItem -Path "$env:ProgramFiles\Eclipse Adoptium\jdk-21*-hotspot\bin\java.exe", "$env:ProgramFiles\Temurin\jdk-21*\bin\java.exe", "$env:ProgramFiles\Java\jdk-21*\bin\java.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($foundJdk) {
+        $cdsJava = $foundJdk.FullName
+    } else {
+        $pathJava = Get-Command "java" -ErrorAction SilentlyContinue
+        if ($pathJava) { $cdsJava = $pathJava.Source }
+    }
+}
+if ($cdsJava -and (Test-Path $jarPath)) {
+    $jsaPath = Join-Path $InstallDir "stand.jsa"
+    $jsaMetaPath = "$jsaPath.meta"
+    $prevEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        Remove-Item $jsaPath -Force -ErrorAction SilentlyContinue
+        Remove-Item $jsaMetaPath -Force -ErrorAction SilentlyContinue
+        & $cdsJava --add-opens java.base/java.lang=ALL-UNNAMED -XX:TieredStopAtLevel=1 "-XX:ArchiveClassesAtExit=$jsaPath" -cp $jarPath nebflow.Main --warmup-cds 2>&1 | Out-Null
+        if (-not ((Test-Path $jsaPath) -and ((Get-Item $jsaPath).Length -gt 0))) {
+            Remove-Item $jsaPath -Force -ErrorAction SilentlyContinue
+            & $cdsJava --add-opens java.base/java.lang=ALL-UNNAMED -XX:TieredStopAtLevel=1 "-XX:ArchiveClassesAtExit=$jsaPath" -cp $jarPath nebflow.Main version 2>&1 | Out-Null
+        }
+        if ((Test-Path $jsaPath) -and ((Get-Item $jsaPath).Length -gt 0)) {
+            $jarSize = [int64](Get-Item $jarPath).Length
+            $metaObj = [ordered]@{
+                version = $verNoV
+                jarSize = $jarSize
+                java    = $cdsJava
+            }
+            [System.IO.File]::WriteAllText($jsaMetaPath, ($metaObj | ConvertTo-Json -Compress))
+            Write-Ok "AppCDS archive warmed: $jsaPath"
+        }
+    } catch {
+        Write-V "AppCDS warmup skipped (non-fatal): $($_.Exception.Message)"
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
 # Legacy command shim (2026-10-20 rename batch): "nebflow" is retired as the
 # command name; this thin .cmd warns on stderr, then forwards to the current
 # launcher. Fixed legacy name by design (historical fact, like rebrand.sh).

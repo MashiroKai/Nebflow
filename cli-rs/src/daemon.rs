@@ -1,19 +1,20 @@
 use std::fs::{self, OpenOptions};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use crate::http::{check_health, get_json, tcp_connect_accepted};
+use crate::http::{check_health, get_json, post_json, tcp_connect_accepted};
 use crate::paths::{
-    find_appcds_archive, find_java, pid_file_path, pid_meta_path, read_auth_token,
-    resolve_install_dir, resolve_jar, resolve_version,
+    appcds_archive_path, appcds_disabled, appcds_meta_path, find_java, find_valid_appcds_archive,
+    invalidate_appcds_archive, pid_file_path, pid_meta_path, read_auth_token, resolve_install_dir,
+    resolve_jar, resolve_version, write_appcds_meta,
 };
 use crate::proc::{is_pid_running, stop_pid};
 
 const DAEMON_OUT_MAX_BYTES: u64 = 16 * 1024 * 1024;
-const READY_POLL_MS: u64 = 50;
+const READY_POLL_MS: u64 = 10;
 const DEFAULT_READY_TIMEOUT_SEC: u64 = 120;
 
 pub fn read_pid(data_root: &Path) -> Option<u32> {
@@ -317,95 +318,116 @@ pub fn cmd_stop(data_root: &Path, port: u16, _force: bool, tree: bool, json_out:
     0
 }
 
-pub fn cmd_start(data_root: &Path, port: u16, no_browser: bool, json_out: bool) -> i32 {
-    if let Some(pid) = read_pid(data_root) {
-        if is_pid_running(pid) {
-            if json_out {
-                println!(
-                    "{}",
-                    json!({"started": true, "alreadyRunning": true, "pid": pid, "port": port})
-                );
-            } else {
-                println!("Stand is already running (pid {pid}) — http://localhost:{port}");
+pub fn cleanup_old_self_binary() {
+    if let Ok(exe) = std::env::current_exe() {
+        let mut old_os = exe.as_os_str().to_os_string();
+        old_os.push(".old");
+        let old_path = PathBuf::from(old_os);
+        if old_path.is_file() {
+            let _ = fs::remove_file(old_path);
+        }
+    }
+}
+
+pub fn spawn_appcds_warmup(install_dir: &Path, version: &str, jar_path: &Path, java_exe: &Path) {
+    if appcds_disabled() {
+        return;
+    }
+    let jsa_path = appcds_archive_path(install_dir, version);
+    let meta_path = appcds_meta_path(&jsa_path);
+    if let Ok(meta) = fs::metadata(&meta_path) {
+        if let Ok(modified) = meta.modified() {
+            if modified.elapsed().map(|d| d.as_secs() < 60).unwrap_or(false) {
+                return;
             }
-            return 0;
         }
     }
-
-    let token = read_auth_token(data_root);
-    if check_health(port, token.as_deref(), Duration::from_millis(150)).is_some() {
-        if json_out {
-            println!(
-                "{}",
-                json!({"started": true, "alreadyRunning": true, "port": port})
-            );
-        } else {
-            println!("Stand is already running (port {port}) — http://localhost:{port}");
-        }
-        return 0;
+    if let Some(parent) = jsa_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    invalidate_appcds_archive(&jsa_path);
+    if write_appcds_meta(&jsa_path, version, jar_path, java_exe).is_err() {
+        return;
     }
 
-    if tcp_connect_accepted(port, Duration::from_millis(100)) {
-        eprintln!("Port {port} is already occupied by another process");
-        return 1;
+    let mut cmd = Command::new(java_exe);
+    cmd.arg("-Dstdout.encoding=UTF-8")
+        .arg("-Dstderr.encoding=UTF-8")
+        .arg("--add-opens")
+        .arg("java.base/java.lang=ALL-UNNAMED")
+        .arg("-XX:TieredStopAtLevel=1")
+        .arg(format!("-XX:ArchiveClassesAtExit={}", jsa_path.display()))
+        .arg("-cp")
+        .arg(jar_path)
+        .arg("nebflow.Main")
+        .arg("--warmup-cds")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS);
     }
 
-    let Some(java_exe) = find_java() else {
-        eprintln!("ERROR: no java found - set JAVA_HOME or put a JDK 21+ on PATH");
-        return 11;
-    };
-    let Some(jar_path) = resolve_jar() else {
-        eprintln!("ERROR: stand assembly JAR not found");
-        return 1;
-    };
+    let _ = cmd.spawn();
+}
 
-    let logs_dir = data_root.join("logs");
-    if let Err(e) = fs::create_dir_all(&logs_dir) {
-        eprintln!("Failed to create logs dir {}: {e}", logs_dir.display());
-        return 1;
-    }
-    let daemon_out = logs_dir.join("daemon.out");
-    if let Ok(meta) = fs::metadata(&daemon_out) {
-        if meta.len() > DAEMON_OUT_MAX_BYTES {
-            let _ = fs::rename(&daemon_out, logs_dir.join("daemon.out.old"));
-        }
-    }
+enum SpawnOutcome {
+    Ready(u32, crate::http::HealthResponse),
+    ExitedEarly,
+    TimedOutOrError(i32),
+}
 
+#[allow(clippy::too_many_arguments)]
+fn spawn_and_wait_daemon(
+    data_root: &Path,
+    port: u16,
+    no_browser: bool,
+    java_exe: &Path,
+    jar_path: &Path,
+    daemon_out: &Path,
+    token: Option<&str>,
+    appcds: Option<&Path>,
+) -> SpawnOutcome {
     let out_file = match OpenOptions::new()
         .create(true)
         .append(true)
-        .open(&daemon_out)
+        .open(daemon_out)
     {
         Ok(f) => f,
         Err(e) => {
             eprintln!("Failed to open {}: {e}", daemon_out.display());
-            return 1;
+            return SpawnOutcome::TimedOutOrError(1);
         }
     };
     let err_file = match out_file.try_clone() {
         Ok(f) => f,
         Err(e) => {
             eprintln!("Failed to clone output handle: {e}");
-            return 1;
+            return SpawnOutcome::TimedOutOrError(1);
         }
     };
 
-    let install_dir = resolve_install_dir();
-    let version = resolve_version();
-    let appcds = find_appcds_archive(&install_dir, &version);
-
-    let mut cmd = Command::new(&java_exe);
+    let mut cmd = Command::new(java_exe);
     cmd.arg("-Dstdout.encoding=UTF-8")
         .arg("-Dstderr.encoding=UTF-8")
         .arg("--add-opens")
         .arg("java.base/java.lang=ALL-UNNAMED");
 
-    if let Some(jsa) = &appcds {
+    if std::env::var("STAND_FULL_JIT").as_deref() != Ok("1") {
+        cmd.arg("-XX:TieredStopAtLevel=1");
+    }
+
+    if let Some(jsa) = appcds {
         cmd.arg(format!("-XX:SharedArchiveFile={}", jsa.display()));
     }
 
     cmd.arg("-cp")
-        .arg(&jar_path)
+        .arg(jar_path)
         .arg("nebflow.Main")
         .arg("--home")
         .arg(data_root)
@@ -433,7 +455,7 @@ pub fn cmd_start(data_root: &Path, port: u16, no_browser: bool, json_out: bool) 
         Ok(c) => c,
         Err(e) => {
             eprintln!("Failed to spawn java daemon: {e}");
-            return 1;
+            return SpawnOutcome::TimedOutOrError(1);
         }
     };
 
@@ -444,16 +466,126 @@ pub fn cmd_start(data_root: &Path, port: u16, no_browser: bool, json_out: bool) 
     let deadline = Instant::now() + timeout;
     loop {
         if let Ok(Some(_status)) = child.try_wait() {
-            let tail = tail_daemon_out(&daemon_out, 20);
-            eprintln!("daemon child exited before becoming ready — last lines of daemon.out:");
+            return SpawnOutcome::ExitedEarly;
+        }
+
+        if let Some(h) = check_health(port, token, Duration::from_millis(120)) {
+            return SpawnOutcome::Ready(child_pid, h);
+        }
+
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let tail = tail_daemon_out(daemon_out, 20);
+            eprintln!(
+                "daemon child did not become ready in time — destroyed (pid {child_pid}); last lines of daemon.out:"
+            );
             for line in &tail {
                 eprintln!("{line}");
             }
             eprintln!("(full log: {})", daemon_out.display());
-            return 1;
+            return SpawnOutcome::TimedOutOrError(1);
         }
 
-        if let Some(h) = check_health(port, token.as_deref(), Duration::from_millis(120)) {
+        std::thread::sleep(Duration::from_millis(READY_POLL_MS));
+    }
+}
+
+pub fn cmd_start(data_root: &Path, port: u16, no_browser: bool, json_out: bool) -> i32 {
+    cleanup_old_self_binary();
+
+    if let Some(pid) = read_pid(data_root) {
+        if is_pid_running(pid) {
+            if json_out {
+                println!(
+                    "{}",
+                    json!({"started": true, "alreadyRunning": true, "pid": pid, "port": port})
+                );
+            } else {
+                println!("Stand is already running (pid {pid}) — http://localhost:{port}");
+            }
+            return 0;
+        }
+    }
+
+    let token = read_auth_token(data_root);
+    if tcp_connect_accepted(port, Duration::from_millis(15)) {
+        if check_health(port, token.as_deref(), Duration::from_millis(150)).is_some() {
+            if json_out {
+                println!(
+                    "{}",
+                    json!({"started": true, "alreadyRunning": true, "port": port})
+                );
+            } else {
+                println!("Stand is already running (port {port}) — http://localhost:{port}");
+            }
+            return 0;
+        }
+        eprintln!("Port {port} is already occupied by another process");
+        return 1;
+    }
+
+    let Some(java_exe) = find_java() else {
+        eprintln!("ERROR: no java found - set JAVA_HOME or put a JDK 21+ on PATH");
+        return 11;
+    };
+    let Some(jar_path) = resolve_jar() else {
+        eprintln!("ERROR: stand assembly JAR not found");
+        return 1;
+    };
+
+    let logs_dir = data_root.join("logs");
+    if let Err(e) = fs::create_dir_all(&logs_dir) {
+        eprintln!("Failed to create logs dir {}: {e}", logs_dir.display());
+        return 1;
+    }
+    let daemon_out = logs_dir.join("daemon.out");
+    if let Ok(meta) = fs::metadata(&daemon_out) {
+        if meta.len() > DAEMON_OUT_MAX_BYTES {
+            let _ = fs::rename(&daemon_out, logs_dir.join("daemon.out.old"));
+        }
+    }
+
+    let install_dir = resolve_install_dir();
+    let version = resolve_version();
+    let mut appcds = find_valid_appcds_archive(&install_dir, &version, &jar_path, &java_exe);
+    if appcds.is_none() {
+        spawn_appcds_warmup(&install_dir, &version, &jar_path, &java_exe);
+    }
+
+    let mut outcome = spawn_and_wait_daemon(
+        data_root,
+        port,
+        no_browser,
+        &java_exe,
+        &jar_path,
+        &daemon_out,
+        token.as_deref(),
+        appcds.as_deref(),
+    );
+
+    if matches!(outcome, SpawnOutcome::ExitedEarly) {
+        if let Some(bad_jsa) = appcds.take() {
+            eprintln!(
+                "warning: AppCDS archive {} failed to load; invalidating and retrying without AppCDS",
+                bad_jsa.display()
+            );
+            invalidate_appcds_archive(&bad_jsa);
+            outcome = spawn_and_wait_daemon(
+                data_root,
+                port,
+                no_browser,
+                &java_exe,
+                &jar_path,
+                &daemon_out,
+                token.as_deref(),
+                None,
+            );
+        }
+    }
+
+    match outcome {
+        SpawnOutcome::Ready(child_pid, h) => {
             let url = format!("http://localhost:{port}");
             if json_out {
                 println!(
@@ -470,24 +602,94 @@ pub fn cmd_start(data_root: &Path, port: u16, no_browser: bool, json_out: bool) 
             } else {
                 println!("Stand started (pid {child_pid}) — {url}");
             }
-            return 0;
+            0
         }
-
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+        SpawnOutcome::ExitedEarly => {
             let tail = tail_daemon_out(&daemon_out, 20);
-            eprintln!(
-                "daemon child did not become ready in time — destroyed (pid {child_pid}); last lines of daemon.out:"
-            );
+            eprintln!("daemon child exited before becoming ready — last lines of daemon.out:");
             for line in &tail {
                 eprintln!("{line}");
             }
             eprintln!("(full log: {})", daemon_out.display());
+            1
+        }
+        SpawnOutcome::TimedOutOrError(code) => code,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cmd_restart(
+    data_root: &Path,
+    port: u16,
+    no_browser: bool,
+    hot: bool,
+    force: bool,
+    tree: bool,
+    inline: bool,
+    json_out: bool,
+) -> i32 {
+    if (force || tree) && !inline && !hot {
+        eprintln!("--force and --tree require --inline (or use --hot)");
+        return 1;
+    }
+
+    if hot {
+        let token = read_auth_token(data_root);
+        let running = check_health(port, token.as_deref(), Duration::from_millis(200)).is_some();
+        if !running {
+            eprintln!("Stand is not running; run 'stand restart' for a cold restart");
             return 1;
         }
-
-        std::thread::sleep(Duration::from_millis(READY_POLL_MS));
+        match post_json(
+            port,
+            "/api/command",
+            r#"{"type":"restart","confirm":true,"waitIdle":false}"#,
+            token.as_deref(),
+            Duration::from_secs(5),
+        ) {
+            Ok((code, val)) if (200..300).contains(&code) => {
+                let ok = val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                if ok {
+                    let msg = val
+                        .get("message")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("hot restart underway — the gateway restarts in place; in-flight sessions resume automatically");
+                    if json_out {
+                        println!("{}", json!({"restarted": true, "hot": true, "message": msg}));
+                    } else {
+                        println!("{msg}");
+                    }
+                    0
+                } else {
+                    let err = val
+                        .get("error")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("hot restart refused");
+                    eprintln!("{err}");
+                    1
+                }
+            }
+            Ok((code, val)) => {
+                eprintln!("hot restart failed (HTTP {code}): {val}");
+                1
+            }
+            Err(e) => {
+                eprintln!("hot restart failed: {e}");
+                1
+            }
+        }
+    } else {
+        if let Some(pid) = read_pid(data_root) {
+            if is_pid_running(pid) {
+                let stop_code = cmd_stop(data_root, port, force, tree, false);
+                if stop_code != 0 && stop_code != 3 {
+                    return stop_code;
+                }
+            } else {
+                remove_pid_files(data_root);
+            }
+        }
+        cmd_start(data_root, port, no_browser, json_out)
     }
 }
 

@@ -32,21 +32,50 @@ pub fn get_json(
     token: Option<&str>,
     timeout: Duration,
 ) -> Result<(u16, Value), String> {
+    request_json("GET", port, path, None, token, timeout)
+}
+
+pub fn post_json(
+    port: u16,
+    path: &str,
+    body: &str,
+    token: Option<&str>,
+    timeout: Duration,
+) -> Result<(u16, Value), String> {
+    request_json("POST", port, path, Some(body), token, timeout)
+}
+
+fn request_json(
+    method: &str,
+    port: u16,
+    path: &str,
+    body: Option<&str>,
+    token: Option<&str>,
+    timeout: Duration,
+) -> Result<(u16, Value), String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut stream = TcpStream::connect_timeout(&addr, timeout)
+    let connect_timeout = timeout.min(Duration::from_millis(20));
+    let mut stream = TcpStream::connect_timeout(&addr, connect_timeout)
         .map_err(|e| format!("connect 127.0.0.1:{port}: {e}"))?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
 
     let mut req = format!(
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\n"
     );
     if let Some(tok) = token {
         if !tok.is_empty() {
             req.push_str(&format!("Authorization: Bearer {tok}\r\n"));
         }
     }
+    if let Some(b) = body {
+        req.push_str("Content-Type: application/json\r\n");
+        req.push_str(&format!("Content-Length: {}\r\n", b.len()));
+    }
     req.push_str("\r\n");
+    if let Some(b) = body {
+        req.push_str(b);
+    }
 
     stream
         .write_all(req.as_bytes())
@@ -103,10 +132,7 @@ pub fn parse_http_json_response(raw: &[u8]) -> Result<(u16, Value), String> {
 
 fn decode_chunked(mut data: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
-    loop {
-        let Some(pos) = data.windows(2).position(|w| w == b"\r\n") else {
-            break;
-        };
+    while let Some(pos) = data.windows(2).position(|w| w == b"\r\n") {
         let size_line = std::str::from_utf8(&data[..pos])
             .map_err(|e| format!("invalid chunk header: {e}"))?;
         let size_hex = size_line.split(';').next().unwrap_or("").trim();

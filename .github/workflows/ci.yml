@@ -349,6 +349,20 @@ jobs:
         with:
           node-version: '20'
 
+  cli-rs:
+    name: Rust Thin CLI (cli-rs)
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Test cli-rs
+        run: cargo test --manifest-path cli-rs/Cargo.toml
+      - name: Clippy cli-rs
+        run: cargo clippy --manifest-path cli-rs/Cargo.toml --all-targets -- -D warnings
+
   compile:
     name: Compile & Core Tests (${{ matrix.os }})
     timeout-minutes: 35

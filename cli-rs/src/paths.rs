@@ -289,13 +289,118 @@ pub fn pid_meta_path(data_root: &Path) -> PathBuf {
     data_root.join(".pid.meta")
 }
 
-pub fn find_appcds_archive(install_dir: &Path, version: &str) -> Option<PathBuf> {
+pub fn appcds_disabled() -> bool {
+    if let Ok(v) = std::env::var("STAND_APPCDS") {
+        let lower = v.trim().to_ascii_lowercase();
+        return matches!(lower.as_str(), "0" | "false" | "off" | "no");
+    }
+    false
+}
+
+pub fn appcds_archive_path(install_dir: &Path, version: &str) -> PathBuf {
+    let ver_dir = install_dir.join("versions").join(version);
+    if ver_dir.is_dir() {
+        ver_dir.join("stand.jsa")
+    } else {
+        install_dir.join("stand.jsa")
+    }
+}
+
+pub fn appcds_meta_path(jsa_path: &Path) -> PathBuf {
+    let mut os = jsa_path.as_os_str().to_os_string();
+    os.push(".meta");
+    PathBuf::from(os)
+}
+
+pub fn write_appcds_meta(
+    jsa_path: &Path,
+    version: &str,
+    jar_path: &Path,
+    java_path: &Path,
+) -> std::io::Result<()> {
+    let jar_size = std::fs::metadata(jar_path).map(|m| m.len()).unwrap_or(0);
+    let meta = serde_json::json!({
+        "version": version,
+        "jarSize": jar_size,
+        "java": java_path.to_string_lossy(),
+    });
+    std::fs::write(appcds_meta_path(jsa_path), meta.to_string())
+}
+
+pub fn invalidate_appcds_archive(jsa_path: &Path) {
+    let _ = std::fs::remove_file(jsa_path);
+    let _ = std::fs::remove_file(appcds_meta_path(jsa_path));
+}
+
+pub fn find_valid_appcds_archive(
+    install_dir: &Path,
+    version: &str,
+    jar_path: &Path,
+    java_path: &Path,
+) -> Option<PathBuf> {
+    if appcds_disabled() {
+        return None;
+    }
+    let jar_size = std::fs::metadata(jar_path).ok()?.len();
+    let java_str = java_path.to_string_lossy();
     let candidates = [
-        install_dir.join("versions").join(version).join("stand.jsa"),
-        install_dir.join(format!("stand-{version}.jsa")),
-        install_dir.join("stand.jsa"),
+        (install_dir.join("versions").join(version).join("stand.jsa"), true),
+        (install_dir.join(format!("stand-{version}.jsa")), true),
+        (install_dir.join("stand.jsa"), false),
     ];
-    candidates.into_iter().find(|p| p.is_file())
+    for (p, version_in_path) in candidates {
+        let Ok(meta_file) = std::fs::metadata(&p) else {
+            continue;
+        };
+        if !meta_file.is_file() || meta_file.len() == 0 {
+            continue;
+        }
+        let meta_p = appcds_meta_path(&p);
+        if let Ok(raw) = std::fs::read_to_string(&meta_p) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                let ver_ok = val.get("version").and_then(|v| v.as_str()) == Some(version);
+                let size_ok = val.get("jarSize").and_then(|v| v.as_u64()) == Some(jar_size);
+                let java_ok = val
+                    .get("java")
+                    .and_then(|v| v.as_str())
+                    .map(|j| j == java_str.as_ref())
+                    .unwrap_or(true);
+                if ver_ok && size_ok && java_ok {
+                    return Some(p);
+                }
+            }
+            continue;
+        }
+        if version_in_path {
+            return Some(p);
+        }
+    }
+    None
+}
+
+pub fn find_in_path(exe_name: &str) -> Option<PathBuf> {
+    let path_env = std::env::var("PATH").ok()?;
+    for dir in std::env::split_paths(&path_env) {
+        let p = dir.join(exe_name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+pub fn find_rg(install_dir: &Path) -> Option<PathBuf> {
+    let exe = if cfg!(windows) { "rg.exe" } else { "rg" };
+    for base in [
+        install_dir.join("deps").join(exe),
+        install_dir.join(exe),
+        default_install_dir().join("deps").join(exe),
+    ] {
+        if base.is_file() {
+            return Some(base);
+        }
+    }
+    find_in_path(exe)
 }
 
 pub fn find_java() -> Option<PathBuf> {
@@ -430,6 +535,38 @@ mod tests {
         let dir = temp_dir("port-default");
         assert_eq!(resolve_port(None, &dir, false, Some(7777)).unwrap(), 7777);
         assert_eq!(resolve_port(None, &dir, false, None).unwrap(), 6138);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn appcds_validation_checks_version_and_jar_size() {
+        let dir = temp_dir("appcds");
+        let jar = dir.join("stand-assembly-2026.12.09-beta.4.jar");
+        let java = dir.join("java");
+        std::fs::write(&jar, b"dummy-jar-bytes").unwrap();
+        std::fs::write(&java, b"dummy-java").unwrap();
+
+        let jsa = dir.join("stand.jsa");
+        std::fs::write(&jsa, b"jsa-content").unwrap();
+
+        // Unversioned stand.jsa without .meta is rejected
+        assert!(find_valid_appcds_archive(&dir, "2026.12.09-beta.4", &jar, &java).is_none());
+
+        // Matching .meta is accepted
+        write_appcds_meta(&jsa, "2026.12.09-beta.4", &jar, &java).unwrap();
+        assert_eq!(
+            find_valid_appcds_archive(&dir, "2026.12.09-beta.4", &jar, &java),
+            Some(jsa.clone())
+        );
+
+        // Version mismatch is rejected
+        assert!(find_valid_appcds_archive(&dir, "2026.12.10-beta.1", &jar, &java).is_none());
+
+        // Invalidate removes both files
+        invalidate_appcds_archive(&jsa);
+        assert!(!jsa.exists());
+        assert!(!appcds_meta_path(&jsa).exists());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

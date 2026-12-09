@@ -132,6 +132,55 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  build-cli-rs:
+    name: Build Rust CLI (${{ matrix.asset }})
+    needs: [build-jar]
+    if: needs.build-jar.outputs.skipped == 'false'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: stand-cli-windows-x64.exe
+            bin_ext: ".exe"
+          - os: macos-14
+            target: aarch64-apple-darwin
+            asset: stand-cli-macos-arm64
+            bin_ext: ""
+          - os: macos-14
+            target: x86_64-apple-darwin
+            asset: stand-cli-macos-x64
+            bin_ext: ""
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            asset: stand-cli-linux-x64
+            bin_ext: ""
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install musl-tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build cli-rs
+        run: cargo build --release --manifest-path cli-rs/Cargo.toml --target ${{ matrix.target }}
+      - name: Stage cli-rs binary
+        shell: bash
+        run: |
+          mkdir -p dist-cli
+          cp "cli-rs/target/${{ matrix.target }}/release/stand${{ matrix.bin_ext }}" "dist-cli/${{ matrix.asset }}"
+      - name: Upload cli-rs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist-cli/${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: 3
+
   e2e:
     name: E2E release gate (full functional)
     # 发布前全量门禁（作者裁定 2026-11-16 11:54：E2E harness 合入 main 6dc48c6d7
@@ -447,7 +496,7 @@ jobs:
     # 2026-11-16: needs widened to [build-jar, e2e] — 发布前全量 E2E 门禁
     # 2026-12-09: needs widened to [build-jar, e2e, startup-smoke] — 三平台真实启动冒烟门禁
     # （作者裁定）阻塞 tag/release/OSS；dry_run dispatch 时跳过发布副作用。
-    needs: [build-jar, e2e, startup-smoke]
+    needs: [build-jar, build-cli-rs, e2e, startup-smoke]
     if: needs.build-jar.outputs.skipped == 'false' && inputs.dry_run != true
     runs-on: ubuntu-latest
     steps:
@@ -474,6 +523,7 @@ jobs:
           # for dmg/msi/deb/app-image)
           mkdir -p release-assets
           find dist -name "${LOWER_NAME}-assembly-*.jar" -exec cp {} release-assets/ \;
+          find dist -name "stand-cli-*" -exec cp {} release-assets/ \;
           ls -lh release-assets/
           # Empty release = silent failure (jar pattern above is the contract)
           if [ -z "$(ls -A release-assets)" ]; then
@@ -508,9 +558,18 @@ jobs:
           OSSUTIL=/tmp/ossutil-bin/ossutil64
           chmod +x "$OSSUTIL"
           "$OSSUTIL" config -e oss-cn-hangzhou.aliyuncs.com -i "$OSS_ACCESS_KEY_ID" -k "$OSS_ACCESS_KEY_SECRET" -L EN
+          CLI_VER="${{ needs.build-jar.outputs.version }}"
+          CLI_VER="${CLI_VER#v}"
           for f in release-assets/*; do
-            "$OSSUTIL" cp "$f" "oss://$COS_BUCKET/$(basename "$f")" -f
-            echo "  Uploaded $(basename "$f") to OSS"
+            name=$(basename "$f")
+            "$OSSUTIL" cp "$f" "oss://$COS_BUCKET/$name" -f
+            echo "  Uploaded $name to OSS"
+            case "$name" in
+              stand-cli-*)
+                "$OSSUTIL" cp "$f" "oss://$COS_BUCKET/cli/${CLI_VER}/$name" -f
+                echo "  Uploaded cli/${CLI_VER}/$name to OSS"
+                ;;
+            esac
           done
           # Beta channel pointer: latest-beta-version.txt (stable writes latest-version.txt — do not clobber)
           echo -n "${{ needs.build-jar.outputs.version }}" > /tmp/latest-beta-version.txt
