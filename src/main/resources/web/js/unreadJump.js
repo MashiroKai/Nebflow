@@ -48,7 +48,7 @@ export const TOP_BREATHING_PX = 12;
 
 /**
  * 计算滚动容器的安全可视顶缘偏移（px，相对 `scrollEl.getBoundingClientRect().top`）。
- * 扣除顶栏/悬浮头高度与呼吸留白，确保目标消息顶部不被遮挡、不压字。
+ * 扣除顶栏/悬浮头/手机顶带（`--mchrome-clear`）高度与呼吸留白，确保目标消息顶部不被遮挡、不压字。
  *
  * @param {HTMLElement|null} scrollEl
  * @returns {number}
@@ -57,8 +57,15 @@ export function getSafeTopOffset(scrollEl) {
   if (!scrollEl) return TOP_BREATHING_PX;
   const box = scrollEl.getBoundingClientRect();
   let padTop = 0;
+  let scrollPadTop = 0;
+  let mchromeClear = 0;
   try {
-    padTop = parseFloat(getComputedStyle(scrollEl).paddingTop) || 0;
+    const cs = getComputedStyle(scrollEl);
+    padTop = parseFloat(cs.paddingTop) || 0;
+    scrollPadTop = parseFloat(cs.scrollPaddingTop) || 0;
+    if ((scrollEl.closest && scrollEl.closest('.mobile-page')) || document.body?.classList.contains('mobile-mode')) {
+      mchromeClear = parseFloat(cs.getPropertyValue('--mchrome-clear')) || 0;
+    }
   } catch { /* ignore */ }
   let overlayClear = 0;
   if (scrollEl.id === 'chat') {
@@ -70,10 +77,18 @@ export function getSafeTopOffset(scrollEl) {
         overlayClear = Math.max(overlayClear, r.bottom - box.top + 8);
       }
     }
+    for (const sel of ['.mobile-top-chrome', '.mchrome-cluster', '.mobile-chat-topbar']) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.bottom > box.top && r.top < box.bottom) {
+        overlayClear = Math.max(overlayClear, r.bottom - box.top + 8);
+      }
+    }
   } else {
-    const modal = scrollEl.closest ? scrollEl.closest('.fm-modal, .flow-agent-modal') : null;
+    const modal = scrollEl.closest ? scrollEl.closest('.fm-modal, .flow-agent-modal, .ask-panel, .ask-dialog') : null;
     if (modal) {
-      for (const sel of ['.fm-header', '.flow-agent-header']) {
+      for (const sel of ['.fm-header', '.flow-agent-header', '.ask-header']) {
         const hdr = modal.querySelector(sel);
         if (!hdr) continue;
         const r = hdr.getBoundingClientRect();
@@ -83,13 +98,91 @@ export function getSafeTopOffset(scrollEl) {
       }
     }
   }
-  return Math.max(TOP_BREATHING_PX, Math.ceil(padTop), Math.ceil(overlayClear));
+  return Math.max(TOP_BREATHING_PX, Math.ceil(padTop), Math.ceil(scrollPadTop), Math.ceil(mchromeClear), Math.ceil(overlayClear));
+}
+
+/**
+ * 计算滚动容器的真实有效可视区（视口坐标系）：
+ * 扣除顶部悬浮顶带/header 遮挡区与底部输入框/composer 遮挡区，
+ * 确保不被悬浮控件盖住的部分才算「用户可见范围」。
+ *
+ * @param {HTMLElement|null} scrollEl
+ * @param {{bottomAnchors?: Array<Element|null>}} [opts]
+ * @returns {{top: number, bottom: number, height: number, box: DOMRect}|null}
+ */
+export function getEffectiveVisibleRect(scrollEl, opts = {}) {
+  if (!scrollEl || !scrollEl.isConnected) return null;
+  const box = scrollEl.getBoundingClientRect();
+  if (box.height <= 0 || box.width <= 0) return null;
+  const safeTop = box.top + getSafeTopOffset(scrollEl);
+  let safeBottom = box.bottom;
+
+  /** @type {Element[]} */
+  const bottomEls = [];
+  if (Array.isArray(opts.bottomAnchors)) {
+    for (const el of opts.bottomAnchors) if (el) bottomEls.push(el);
+  }
+  if (scrollEl.id === 'chat') {
+    for (const id of ['input-area', 'mobile-bottom-bar']) {
+      const el = document.getElementById(id);
+      if (el) bottomEls.push(el);
+    }
+    const dock = document.querySelector('.mobile-composer-dock');
+    if (dock) bottomEls.push(dock);
+  } else if (scrollEl.closest) {
+    const modal = scrollEl.closest('.fm-modal, .flow-agent-modal, .ask-panel, .ask-dialog');
+    if (modal) {
+      for (const sel of ['.fm-input-bar', '.fm-ref-strip', '.fm-select-bar', '.flow-agent-footer', '.ask-input-row']) {
+        const el = modal.querySelector(sel);
+        if (el) bottomEls.push(el);
+      }
+    }
+  }
+
+  for (const el of bottomEls) {
+    if (!el || !el.isConnected) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0 && r.top < box.bottom && r.bottom > box.top) {
+      safeBottom = Math.min(safeBottom, r.top);
+    }
+  }
+
+  return {
+    top: safeTop,
+    bottom: safeBottom,
+    height: Math.max(0, safeBottom - safeTop),
+    box,
+  };
+}
+
+/**
+ * 判断给定的一批消息行是否全部完整落在滚动容器的有效可视范围内（顶边不截断、底边不超出或被输入框遮挡）。
+ * 能够完整展示 → 返回 true（不需要跳转，也不弹出跳转按钮）；
+ * 任一行不能完整展示 → 返回 false（需要跳转/显示跳转入口）。
+ *
+ * @param {HTMLElement|null} scrollEl
+ * @param {Iterable<HTMLElement>|null} rows
+ * @param {{bottomAnchors?: Array<Element|null>}} [opts]
+ * @returns {boolean}
+ */
+export function areRowsCompletelyVisible(scrollEl, rows, opts = {}) {
+  const vis = getEffectiveVisibleRect(scrollEl, opts);
+  if (!vis || vis.height <= 0) return false;
+  let hasAny = false;
+  for (const row of rows || []) {
+    if (!(row instanceof HTMLElement) || !row.isConnected) continue;
+    const rect = row.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) continue;
+    hasAny = true;
+    if (rect.top < vis.top - 2 || rect.bottom > vis.bottom + 2) return false;
+  }
+  return hasAny ? true : true;
 }
 
 /**
  * 判断「最早那条未读消息的顶部」是否已经被用户看到或向上越过。
- * - 进入安全可视区内（`rect.top >= safeTop - 2 && rect.top < box.bottom - 12`）⇒ 已看到；
- * - 此前在安全顶缘之上，现已越过安全顶缘（`track.seenAbove && rect.top >= safeTop - 2`）⇒ 已越过。
+ * - 进入有效可视区内（`rect.top >= vis.top - 2 && rect.top < vis.bottom - 12`）⇒ 已看到；
+ * - 此前在安全顶缘之上，现已越过安全顶缘（`track.seenAbove && rect.top >= vis.top - 2`）⇒ 已越过。
  *
  * @param {HTMLElement|null} scrollEl
  * @param {HTMLElement|null} firstRow
@@ -98,15 +191,14 @@ export function getSafeTopOffset(scrollEl) {
  */
 export function hasReachedEarliestTop(scrollEl, firstRow, track = null) {
   if (!scrollEl || !firstRow || !firstRow.isConnected) return false;
-  const box = scrollEl.getBoundingClientRect();
-  if (box.height <= 0) return false;
-  const safeTop = box.top + getSafeTopOffset(scrollEl);
+  const vis = getEffectiveVisibleRect(scrollEl);
+  if (!vis) return false;
   const rect = firstRow.getBoundingClientRect();
-  if (rect.top < safeTop - 2) {
+  if (rect.top < vis.top - 2) {
     if (track) track.seenAbove = true;
     return false;
   }
-  if (rect.top < box.bottom - 12) return true;
+  if (rect.top < vis.bottom - 12) return true;
   if (track && track.seenAbove) return true;
   return false;
 }
@@ -167,16 +259,31 @@ export function createUnreadCursor() {
     /** 清空（点一次跳转完成 / 用户看到最早未读顶部 / 回到底部）。 */
     clear() { rows = []; track.seenAbove = false; },
     /**
-     * 消费游标：当用户已经看到或向上越过最早那条未读消息的顶部时清空游标，
-     * 同步收起未读跳转胶囊。
+     * 当前未读消息是否不能在有效可视区内完整展示（需要显示跳转入口）。
+     * @param {HTMLElement|null} scrollEl
+     * @returns {boolean}
+     */
+    needsJump(scrollEl) {
+      const list = live();
+      if (!list.length) return false;
+      return !areRowsCompletelyVisible(scrollEl, list);
+    },
+    /**
+     * 消费游标：
+     * - 若所有未读行都已完整落在有效可视区内 ⇒ 已完整展示，清空游标；
+     * - 若为用户手动滚动且已看到或向上越过最早那条未读消息顶部 ⇒ 清空游标。
      * @param {HTMLElement} scrollEl 滚区（`#chat` / `.fm-flow`）
+     * @param {{userScrolled?: boolean}} [opts]
      * @returns {number} 本次消费条数（0 = 未读集无变化，调用方据此决定是否重画）
      */
-    prune(scrollEl) {
+    prune(scrollEl, opts = {}) {
       if (!scrollEl) return 0;
       const list = live();
       if (!list.length) return 0;
-      if (hasReachedEarliestTop(scrollEl, list[0], track)) {
+      const reached = opts.userScrolled
+        ? (areRowsCompletelyVisible(scrollEl, list) || hasReachedEarliestTop(scrollEl, list[0], track))
+        : areRowsCompletelyVisible(scrollEl, list);
+      if (reached) {
         const n = list.length;
         rows = [];
         track.seenAbove = false;

@@ -2674,15 +2674,30 @@ function renderChatModal(conv) {
     anchor: () => modal.querySelector('.fm-input-bar'),
     persistAtBottom: true,
     attrs: { 'data-nf-unread-jump': 'conv' },
-    labelFor: ({ count }) => (count >= 2
+    labelFor: ({ count }) => (count >= 1
       ? t('chat.unreadJump', { n: count })
       : t('chat.backToBottom')),
     onActivate: () => {
-      if (fmPillNew.count() >= 2 && fmJumpToFirstUnread()) return;
+      if (fmPillNew.count() >= 1 && fmJumpToFirstUnread()) return;
       fmPillNew.scrollToBottom();
     },
     onReturn: () => { fmUnread.clear(); },
   });
+  if (typeof ResizeObserver === 'function') {
+    let fmResizeRaf = 0;
+    const onFmResize = () => {
+      if (fmResizeRaf) return;
+      fmResizeRaf = requestAnimationFrame(() => {
+        fmResizeRaf = 0;
+        if (!flow.isConnected) return;
+        fmSyncFollowPill();
+        fmPillNew.refresh();
+      });
+    };
+    const fmRo = new ResizeObserver(onFmResize);
+    fmRo.observe(flow);
+    window.addEventListener('resize', onFmResize, { passive: true });
+  }
   // 用户动作判据的唯一来源（见 `fmSyncFollowPill` 的消费腿）：滚动**发生在这条流上**
   // 才叫「用户在读」——胶囊是 modal 的子节点、不在 flow 里 ⇒ 点胶囊本身不算，
   // 于是「点一下不清零」是结构事实，不靠时间窗猜。
@@ -5425,12 +5440,13 @@ function fmSyncFollowPill() {
     if (atBottom) fmUnread.clear();
     else if (Math.abs(flow.scrollTop - fmPruneAt) >= PRUNE_STEP_PX) {
       fmPruneAt = flow.scrollTop;
-      fmUnread.prune(flow);
+      fmUnread.prune(flow, { userScrolled: true });
     }
   } else if (fmUnread.count() > 0) {
-    fmUnread.prune(flow);
+    fmUnread.prune(flow, { userScrolled: false });
   }
-  fmPill.sync({ count: fmUnread.count(), atBottom });
+  const displayCount = fmUnread.needsJump(flow) ? fmUnread.count() : 0;
+  fmPill.sync({ count: displayCount, atBottom });
 }
 
 /** 跳到**最上面**那条未读的顶部（点一次即完成并收起未读跳转胶囊）。 */

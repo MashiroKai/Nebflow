@@ -22,7 +22,7 @@ import { countUnread } from './unreadCount.js';
 // 「N 条未读 → 跳到最上面那条未读」唯一实现（unreadjump 批 2026-12-05）：游标只是
 // 「未读行集合」的持有者（本文件仍是 `rec.unreadRows` 那一份，禁第二套计数），本行
 // 取的是定位 + 到达高亮两个原语。
-import { jumpToRow, flashArrival, PRUNE_STEP_PX, hasReachedEarliestTop } from './unreadJump.js';
+import { jumpToRow, flashArrival, PRUNE_STEP_PX, hasReachedEarliestTop, areRowsCompletelyVisible, getEffectiveVisibleRect } from './unreadJump.js';
 
 // ── Exported protocol typedefs (P2-3 core contracts) ──────────────────────
 
@@ -2742,11 +2742,11 @@ function ensureScrollPill(view) {
     // 改成「跳到**最上面**那条未读」。无未读档的行为逐字不变（仍是回到底部）；
     // 计数来源也不变（`rec.count` / `rec.unreadRows`，见 syncScrollPill）。
     attrs: { 'data-nf-unread-jump': 'main' },
-    labelFor: ({ count }) => (count >= 2
+    labelFor: ({ count }) => (count >= 1
       ? t('chat.unreadJump', { n: count })
       : t('chat.backToBottom')),
     onActivate: () => {
-      if (rec.pill.count() >= 2 && jumpToFirstUnreadRow(view)) return;
+      if (rec.pill.count() >= 1 && jumpToFirstUnreadRow(view)) return;
       rec.pill.scrollToBottom();   // 无可定位目标或处于「回到底部」档 ⇒ 回底
     },
     onReturn: () => {
@@ -2848,7 +2848,16 @@ export function syncScrollPill(view, atBottom) {
     rec.unreadTrack.seenAbove = false;
     rec.persistOnOpen = false;
   }
-  pill.sync({ count: rec.count, atBottom, persistAtBottom: rec.persistOnOpen });
+  const liveUnread = [];
+  for (const r of rec.unreadRows) {
+    if (r && r.isConnected) liveUnread.push(r);
+    else rec.unreadRows.delete(r);
+  }
+  rec.count = liveUnread.length;
+  const displayCount = (liveUnread.length > 0 && !areRowsCompletelyVisible(chat, liveUnread))
+    ? liveUnread.length
+    : 0;
+  pill.sync({ count: displayCount, atBottom, persistAtBottom: rec.persistOnOpen });
 }
 
 /** Pill click 腿已上抬组件（`scrollPill.js` 的 `scrollToBottom`：平滑贴底 +
@@ -2878,15 +2887,20 @@ function jumpToFirstUnreadRow(view) {
   return true;
 }
 
-/** 消费腿：用户已经看到或向上越过最早那条未读消息的顶部 ⇒ 清空并收起跳转胶囊。 */
+/** 消费腿：用户已经看到（或全部完整落在有效可视区内）⇒ 清空并收起跳转胶囊。 */
 function pruneMainUnread(view, chat) {
   const rec = pillRecord(view);
   if (!chat || !rec.unreadRows || !rec.unreadRows.size) return 0;
   /** @type {HTMLElement|null} */
   let first = null;
+  const liveList = [];
   for (const r of rec.unreadRows) {
-    if (r && r.isConnected) { first = r; break; }
-    rec.unreadRows.delete(r);
+    if (r && r.isConnected) {
+      if (!first) first = r;
+      liveList.push(r);
+    } else {
+      rec.unreadRows.delete(r);
+    }
   }
   if (!first) {
     const had = rec.count > 0;
@@ -2895,7 +2909,7 @@ function pruneMainUnread(view, chat) {
     rec.persistOnOpen = false;
     return had ? 1 : 0;
   }
-  if (hasReachedEarliestTop(chat, first, rec.unreadTrack)) {
+  if (areRowsCompletelyVisible(chat, liveList) || hasReachedEarliestTop(chat, first, rec.unreadTrack)) {
     const n = rec.unreadRows.size || rec.count;
     rec.unreadRows.clear();
     rec.count = 0;
@@ -2911,11 +2925,11 @@ let _pendingMainUnread = null;
 /** 切换进入 Bot / 临时会话前记录未读条数（在 clearBotUnread 之前调用）。 */
 export function captureMainUnreadOnOpen(sessionId, count) {
   const n = Math.max(0, Math.floor(Number(count) || 0));
-  if (!sessionId || n < 2) { _pendingMainUnread = null; return; }
+  if (!sessionId || n < 1) { _pendingMainUnread = null; return; }
   _pendingMainUnread = { sessionId: String(sessionId), count: n };
 }
 
-/** 历史重放落底后，按开窗前未读条数种入主窗未读锚点（仅当最早未读不在安全视口内时展示）。 */
+/** 历史重放落底后，按开窗前未读条数种入主窗未读锚点（仅当未读消息不能在有效可视区内完整展示时展示）。 */
 export function seedMainUnreadOnOpen(view, sessionId) {
   if (!_pendingMainUnread || !sessionId || _pendingMainUnread.sessionId !== String(sessionId)) return 0;
   const chat = viewChat(view);
@@ -2923,17 +2937,17 @@ export function seedMainUnreadOnOpen(view, sessionId) {
   const n = _pendingMainUnread.count;
   _pendingMainUnread = null;
   const realRows = [...chat.querySelectorAll('.row')].filter(countsAsRealMessage);
-  if (realRows.length < 2) return 0;
+  if (realRows.length < 1) return 0;
   const pick = realRows.slice(Math.max(0, realRows.length - n));
   const first = pick[0];
   if (!first) return 0;
   const rec = pillRecord(view);
   rec.unreadRows.clear();
   rec.unreadTrack.seenAbove = false;
-  if (hasReachedEarliestTop(chat, first, rec.unreadTrack)) return 0;
+  if (areRowsCompletelyVisible(chat, pick)) return 0;
   for (const r of pick) rec.unreadRows.add(r);
   rec.count = rec.unreadRows.size;
-  rec.persistOnOpen = rec.count >= 2;
+  rec.persistOnOpen = rec.count >= 1;
   rec.userScrolled = false;
   syncScrollPill(view, true);
   return rec.count;
@@ -2964,12 +2978,45 @@ export function initScrollFollow(view, opts = {}) {
   if (rec.obs) return;
   _viewChats.set(view, chat);
   rec.atBottom = isNearBottom(chat);
+  const recentRows = new Set();
+  let subSyncRaf = 0;
+  const promoteOverflowingRecent = () => {
+    if (!recentRows.size || isNearBottom(chat)) return;
+    const vis = getEffectiveVisibleRect(chat);
+    if (!vis) return;
+    for (const r of recentRows) {
+      if (!r || !r.isConnected) { recentRows.delete(r); continue; }
+      const b = r.getBoundingClientRect();
+      if (b.bottom > vis.bottom + 2 && !rec.unreadRows.has(r)) {
+        rec.unreadRows.add(r);
+      }
+    }
+  };
+  const scheduleSubSync = () => {
+    if (subSyncRaf) return;
+    subSyncRaf = requestAnimationFrame(() => {
+      subSyncRaf = 0;
+      if (!chat.isConnected) return;
+      promoteOverflowingRecent();
+      if (rec.unreadRows.size > 0) syncScrollPill(view);
+    });
+  };
   rec.obs = new MutationObserver((mutations) => {
     const arrived = [];
-    const viewportH = chat.clientHeight || 0;
+    const candidateRows = [];
+    let hasSubtreeChange = false;
+    let hasRemovedUnread = false;
     for (const m of mutations) {
+      if (m.target !== chat || m.type !== 'childList') {
+        hasSubtreeChange = true;
+        continue;
+      }
       for (const n of m.removedNodes) {
-        if (!n.isConnected && rec.unreadRows.delete(n)) rec.count = Math.max(0, rec.count - 1);
+        recentRows.delete(n);
+        if (!n.isConnected && rec.unreadRows.delete(n)) {
+          rec.count = Math.max(0, rec.count - 1);
+          hasRemovedUnread = true;
+        }
       }
       // Only rows appended at the END are new messages. `previousSibling` is
       // null for `chat.prepend(...)` (scroll-up pagination loading OLDER
@@ -2982,16 +3029,21 @@ export function initScrollFollow(view, opts = {}) {
         // system rows, sub-agent rows and marked background-task receipts are
         // process noise the turn strips anyway (countsAsRealMessage above).
         if (!countsAsRealMessage(n)) continue;
-        // A row that is at least a viewport tall cannot have been below the
-        // user's reading position (a thinking placeholder filled in with
-        // streamed content reaches that size) — it never counts as "a message
-        // you have not seen".
-        if (viewportH > 0 && n.getBoundingClientRect().height >= viewportH) continue;
+        candidateRows.push(n);
+        recentRows.add(n);
+        if (recentRows.size > 20) {
+          const oldest = recentRows.values().next().value;
+          if (oldest) recentRows.delete(oldest);
+        }
         if (n.isConnected && rec.atBottom === false && !rec.unreadRows.has(n)) {
           rec.unreadRows.add(n);
           arrived.push({ role: 'ai' });
         }
       }
+    }
+    if (arrived.length === 0 && candidateRows.length === 0 && !hasRemovedUnread) {
+      if (hasSubtreeChange && (rec.unreadRows.size > 0 || recentRows.size > 0)) scheduleSubSync();
+      return;
     }
     // Rows that arrive while the user is away from the bottom are the only
     // ones that count ("since leaving the bottom"). `rec.atBottom` is the
@@ -3000,10 +3052,43 @@ export function initScrollFollow(view, opts = {}) {
     rec.count = countUnread(rec.count, arrived, rec.atBottom);
     syncScrollPill(view);
     // After this frame's own auto-scroll (scheduled at the append site) has
-    // run, re-read the geometry: a landing at the bottom clears the count.
-    requestAnimationFrame(() => syncScrollPill(view));
+    // run, re-read the geometry: a landing at the bottom clears the count,
+    // while a new row whose bottom still overflows the effective visible area
+    // (e.g. arrived in the 0..NEAR_BOTTOM_PX gap without auto-scroll) is tracked.
+    requestAnimationFrame(() => {
+      if (candidateRows.length && !isNearBottom(chat)) {
+        const vis = getEffectiveVisibleRect(chat);
+        if (vis) {
+          for (const n of candidateRows) {
+            if (!n.isConnected || rec.unreadRows.has(n)) continue;
+            const r = n.getBoundingClientRect();
+            if (r.bottom > vis.bottom + 2) rec.unreadRows.add(n);
+          }
+        }
+      }
+      syncScrollPill(view);
+    });
   });
-  rec.obs.observe(chat, { childList: true });
+  rec.obs.observe(chat, { childList: true, subtree: true, characterData: true });
+  if (typeof ResizeObserver === 'function' && !rec.resizeObs) {
+    let resizeRaf = 0;
+    const onBoxResize = () => {
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        if (!chat.isConnected) return;
+        syncScrollPill(view);
+        if (rec.pill) rec.pill.refresh();
+      });
+    };
+    rec.resizeObs = new ResizeObserver(onBoxResize);
+    rec.resizeObs.observe(chat);
+    if (chat.id === 'chat') {
+      const inputArea = document.getElementById('input-area');
+      if (inputArea) rec.resizeObs.observe(inputArea);
+    }
+    window.addEventListener('resize', onBoxResize, { passive: true });
+  }
   // unreadjump 批：用户动作判据的唯一来源（滚轮/触屏/拖动/键盘落在**这条流上**）。
   // 为什么需要它：消费腿（滚过即已读）只该由「用户真的在读」推进；程序化滚动
   // （进场钉底 / 跟随到底 / 本机发送）不算 —— 否则 `rec.unreadRows` 会在用户

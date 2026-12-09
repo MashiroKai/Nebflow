@@ -141,7 +141,7 @@ export function createScrollPill(opts) {
   function paint() {
     const label = labelFor
       ? labelFor({ count, state: el.dataset.state || '' })
-      : (count >= 2 ? t('chat.newMessages', { n: count }) : t('chat.backToBottom'));
+      : (count >= 1 ? t('chat.newMessages', { n: count }) : t('chat.backToBottom'));
     if (el.textContent !== label) el.textContent = label;
     el.setAttribute('aria-label', label);
     el.dataset.unread = String(count);
@@ -174,7 +174,7 @@ export function createScrollPill(opts) {
   /** 本枚当前的优先级档（见 show() 的互斥表）。 */
   function prec() {
     if (stack === 'above') return 1;
-    return count >= 2 ? 2 : 0;
+    return count >= 1 ? 2 : 0;
   }
 
   /** 收起但**不清零**（互斥让位用；hide() 是语义收起，会清计数）。 */
@@ -214,7 +214,7 @@ export function createScrollPill(opts) {
     const atBottom = o.atBottom === undefined ? bottomDistance(scrollEl) < AT_BOTTOM_PX : !!o.atBottom;
     const persist = o.persistAtBottom !== undefined ? !!o.persistAtBottom : persistAtBottom;
     if (atBottom && !persist) { count = 0; hide(); return; }
-    if (count >= 2 || (!atBottom && scrolledUpBeyond(scrollEl))) show();
+    if (count >= 1 || (!atBottom && scrolledUpBeyond(scrollEl))) show();
     else hide();
     if (visible) paint();
   }
