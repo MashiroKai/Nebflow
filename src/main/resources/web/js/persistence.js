@@ -897,7 +897,7 @@ export function restoreFromStorage(opts = {}) {
       } else if (m.content && typeof m.content === 'string' && (
         /^___\w+_HTML___/.test(m.content) ||
         m.content.startsWith('___HANDOFF_RECEIPT_JSON___') ||
-        (m.label && m.label.split('(')[0].trim() === 'HandoffToBot' && m.content.includes('"selection_required"'))
+        (m.label && (m.label.split('(')[0].trim() === 'HandoffToBot' || m.label.split('(')[0].trim() === 'SendMessage') && m.content.includes('"selection_required"'))
       )) {
         const isError = m.isError;
         const icon = isError ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg>'
@@ -1441,7 +1441,7 @@ function buildHistoryRow(m, i, ctx) {
       } else if (m.content && typeof m.content === 'string' && (
         /^___\w+_HTML___/.test(m.content) ||
         m.content.startsWith('___HANDOFF_RECEIPT_JSON___') ||
-        (m.label && m.label.split('(')[0].trim() === 'HandoffToBot' && m.content.includes('"selection_required"'))
+        (m.label && (m.label.split('(')[0].trim() === 'HandoffToBot' || m.label.split('(')[0].trim() === 'SendMessage') && m.content.includes('"selection_required"'))
       )) {
         const isError = m.isError;
         const icon = isError ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg>'

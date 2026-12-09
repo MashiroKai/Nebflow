@@ -27,6 +27,7 @@ import { setHtmlTree } from '../dom.js';
 // 来源链批（作者令 2026-11-01 19:23）：完工卡归属链上层段读数（bgSourceChain
 // 单点——收件 delegate 的批次短名；解析不到 = ''，卡面零变化）。
 import { chainNameOf } from '../bgSourceChain.js';
+import { parseIncomingHandoffText, renderIncomingHandoffMiniCard } from '../handoffCards.js';
 
 /** 完工卡上层段（来源链批）：收件会话是 delegate（注册行镜像有批次短名）⇒ 该短名
  *  =「挂在谁下面」上层段；根会话/无名旧记录 ⇒ ''（链不造空段——卡面逐字节不变）。 */
@@ -552,6 +553,15 @@ export function buildInjectedRow(text, source, timestamp, eventType, sender, sou
   // 分支，按现状渲染（绿泡），不追溯。
   if (source === 'schedule') {
     return buildScheduleCardRow(row, text, timestamp, deferFn, schedule);
+  }
+
+  const incomingHandoff = parseIncomingHandoffText(text, source);
+  if (incomingHandoff) {
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble injected nf-handoff-mini-wrap';
+    renderIncomingHandoffMiniCard(bubble, incomingHandoff, { timestamp });
+    row.appendChild(bubble);
+    return row;
   }
 
   // 显示设置分类标（history-injected-event-filter 批，作者 2026-11-29 05:55 报障

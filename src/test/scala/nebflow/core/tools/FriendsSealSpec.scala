@@ -41,9 +41,10 @@ class FriendsSealSpec extends CatsEffectSuite:
 
   // ══════════ open default (功能开放批 2026-10-30) — the full face ══════════
 
-  test("open default: description is the full four-kind face (no seal wording)"):
+  test("open default: description is the full five-kind face (no seal wording)"):
     val d = FriendMessageTool.description
-    assert(d.contains("Four target kinds"), "the four-kind face is present")
+    assert(d.contains("Five target kinds"), "the five-kind face is present")
+    assert(d.contains("`bot:<name|botId>`"), "bot prefix doc")
     assert(d.contains("`friend:<remark|username|email|displayName>`"), "friend prefix doc")
     assert(d.contains("`group:<groupName|groupId>`"), "group prefix doc")
     assert(d.contains("## Scope (author ruling 2026-10-31)"), "the SendMessage/Pop boundary scope section is present")
@@ -57,6 +58,7 @@ class FriendsSealSpec extends CatsEffectSuite:
     val to = schema("properties").flatMap(_.asObject).flatMap(_("to")).flatMap(_.asObject)
     assert(to.isDefined)
     val toDesc = to.flatMap(_("description")).flatMap(_.asString).getOrElse("")
+    assert(toDesc.contains("`bot:"), "bot prefix doc")
     assert(toDesc.contains("`friend:"), "friend prefix doc")
     assert(toDesc.contains("`group:"), "group prefix doc")
     assert(toDesc.contains("`device:<deviceName|deviceId>`"), "device kind documented")
@@ -65,8 +67,8 @@ class FriendsSealSpec extends CatsEffectSuite:
       case None => Nil
     assertEquals(
       keys,
-      List("attachments", "message", "overwrite", "targetDir", "to"),
-      "overwrite (local-copy-only parameter) is back on the open face"
+      List("attachments", "contextRefs", "message", "overwrite", "targetDir", "taskTitle", "to"),
+      "overwrite (local-copy-only parameter) and bot handoff optional params are on the open face"
     )
     assertEquals(schema("required"), Some(List("to", "message").asJson), "required face unchanged")
 
@@ -117,7 +119,7 @@ class FriendsSealSpec extends CatsEffectSuite:
     FriendsSealKit.withForceSealedSync {
       val d = FriendMessageTool.description
       assert(d.contains("`device:<deviceName|deviceId>`"), "the device kind is documented")
-      assert(!d.contains("Four target kinds"), "the four-kind face is gone")
+      assert(!d.contains("Five target kinds"), "the five-kind face is gone")
       assert(!d.contains("`friend:<remark"), "no friend prefix doc")
       assert(!d.contains("`group:<groupName"), "no group prefix doc")
       assert(

@@ -95,6 +95,7 @@ object FriendMessageTool extends Tool:
       "friend/group/local call returns this error."
 
   private def sealedKindLabel(kind: ToKind): String = kind match
+    case ToKind.Bot(_) => "bot"
     case ToKind.Local => "local"
     case ToKind.Friend(_) => "friend"
     case ToKind.Group(_) => "group"
@@ -114,27 +115,30 @@ object FriendMessageTool extends Tool:
     if FriendsSeal.isSealed then SealedDescription else FullDescription
 
   private val FullDescription =
-    """Send a message on the user's behalf, or move files. Four target kinds are selected by the prefix of `to`:
+    """Send a message or hand off a task on the user's behalf, or move files. Five target kinds are selected by the prefix of `to`:
 
 ## Scope (author ruling 2026-10-31)
-SendMessage is the NebLink messaging tool: it reaches NebLink friends, NebLink groups, and the user's own devices — NOTHING else. Messages and files FOR THE USER over a social channel (WeChat / Feishu and the other channel legs) NEVER go through SendMessage: send text as a normal reply, and deliver files by Popping them (the channel legs carry Popped files/images out to the user's WeChat/Feishu automatically). A user-facing channel message or file routed through SendMessage is a boundary violation — do not use this tool to reach the user.
+SendMessage reaches resident Bots, NebLink friends, NebLink groups, and the user's own devices — NOTHING else. Messages and files FOR THE USER over a social channel (WeChat / Feishu and the other channel legs) NEVER go through SendMessage: send text as a normal reply, and deliver files by Popping them (the channel legs carry Popped files/images out to the user's WeChat/Feishu automatically). A user-facing channel message or file routed through SendMessage is a boundary violation — do not use this tool to reach the user.
 
-1. A NebLink friend (bare name, or `friend:<remark|username|email|displayName>`) — delivered as the user over established friend relationships; text and/or files. Files ride the server's attachment channel (create session → chunked upload with per-chunk checksum + whole-file SHA-256 → sent as attachment ids), and the receiver downloads them over an authenticated in-app route. Subject to permission tiers and rate limits, and (depending on configuration) a confirmation card. Before uploading, the client probes whether the server even has the attachment route (no capability self-report exists): unsupported or unverifiable ⇒ the send is refused outright with a readable reason — attachments are never dropped silently.
-2. Another of the user's own devices (`device:<deviceName|deviceId>`) — **PURE TRANSPORT: files and text reach the peer MACHINE, and the peer's AGENT is NOT aware of either** (nothing is injected into the peer's agent session or its LLM context — the peer's agent cannot read it and will not act on it; only the machine and its user-facing device panel show it). Files are chunked+streamed over the Dropbox device channel (per-chunk checksum, whole-file SHA-256 both sides, resume), never enter the LLM context, and land in the peer's Downloads (auto-accept, visible in their device panel); the message text appears in the peer's device panel. This target kind is the face that carries file transfer (`attachments`) — including files moved to another machine. Not subject to the friend permission tiers/rate limits; size/count gated and audited. Requires an active peer roster — an unknown device fails with the available list (no silent fallback).
-3. `local` — copy `attachments` into `targetDir` on this machine (no network, no message delivered).
-4. A NebLink group (`group:<groupName|groupId>`) — delivered as the user into a group conversation the user is a member of; every member of that group sees it (the sender is never counted as a new message for themselves). Text only in phase 1. The group is resolved against the groups the user is a member of: the exact group id (`grp-…`), then the exact group name, then a unique group-name prefix; a name that matches several groups, or none, comes back as a candidate list rather than a silent guess. A group that does not exist, has been disbanded, or that the user is not a member of fails with a readable reason (the decision is the server's; the tool never reports a send that did not happen). Subject to the same permission tiers, rate limits, and (depending on configuration) the confirmation card as friend sends.
+1. A resident Bot (`bot:<name|botId>`) — hands off a task or sends a message to a configured Bot session (supports Bot ID, Bot sessionId, or Bot display name). Emits a unified Handoff receipt card; if multiple Bots match, returns a candidate list for user selection.
+2. A NebLink friend (bare name, or `friend:<remark|username|email|displayName>`) — delivered as the user over established friend relationships; text and/or files. Files ride the server's attachment channel (create session → chunked upload with per-chunk checksum + whole-file SHA-256 → sent as attachment ids), and the receiver downloads them over an authenticated in-app route. Subject to permission tiers and rate limits, and (depending on configuration) a confirmation card. Before uploading, the client probes whether the server even has the attachment route (no capability self-report exists): unsupported or unverifiable ⇒ the send is refused outright with a readable reason — attachments are never dropped silently.
+3. Another of the user's own devices (`device:<deviceName|deviceId>`) — **PURE TRANSPORT: files and text reach the peer MACHINE, and the peer's AGENT is NOT aware of either** (nothing is injected into the peer's agent session or its LLM context — the peer's agent cannot read it and will not act on it; only the machine and its user-facing device panel show it). Files are chunked+streamed over the Dropbox device channel (per-chunk checksum, whole-file SHA-256 both sides, resume), never enter the LLM context, and land in the peer's Downloads (auto-accept, visible in their device panel); the message text appears in the peer's device panel. This target kind is the face that carries file transfer (`attachments`) — including files moved to another machine. Not subject to the friend permission tiers/rate limits; size/count gated and audited. Requires an active peer roster — an unknown device fails with the available list (no silent fallback).
+4. `local` — copy `attachments` into `targetDir` on this machine (no network, no message delivered).
+5. A NebLink group (`group:<groupName|groupId>`) — delivered as the user into a group conversation the user is a member of; every member of that group sees it (the sender is never counted as a new message for themselves). Text only in phase 1. The group is resolved against the groups the user is a member of: the exact group id (`grp-…`), then the exact group name, then a unique group-name prefix; a name that matches several groups, or none, comes back as a candidate list rather than a silent guess. A group that does not exist, has been disbanded, or that the user is not a member of fails with a readable reason (the decision is the server's; the tool never reports a send that did not happen). Subject to the same permission tiers, rate limits, and (depending on configuration) the confirmation card as friend sends.
 
-Target-kind prefixes are case-insensitive and MUST be one of `friend:`, `device:`, `group:`, or the literal word `local`; anything else — including an unknown word followed by a colon — is treated as a bare friend name (a friend's remark or username may legitimately contain a colon). Consequence of the `group:` prefix: a friend whose bare remark/username literally begins with `group:` is no longer addressable as a bare string — address that friend with the explicit `friend:` prefix. (`local` has shadowed a friend of that name the same way since the beginning.)
+Target-kind prefixes are case-insensitive and MUST be one of `bot:`, `friend:`, `device:`, `group:`, or the literal word `local`; anything else — including an unknown word followed by a colon — is treated as a bare friend name (a friend's remark or username may legitimately contain a colon). Consequence of the `bot:` / `group:` prefixes: a friend whose bare remark/username literally begins with `bot:` or `group:` must be addressed with the explicit `friend:` prefix. (`local` has shadowed a friend of that name the same way since the beginning.)
 
 ## Parameters
-- to (string, required): `friend:<remark|username|email|displayName>` (or a bare friend remark/username/email/displayName), `device:<deviceName|deviceId>`, `group:<groupName|groupId>`, or `local`.
-- message (string, required): text sent to friend/device/group targets, max 4000 characters, plain text. Ignored for `local`. May be EMPTY for a friend target **only when** `attachments` is non-empty (the server then generates the placeholder line the receiving client shows); a group target always requires non-empty text.
+- to (string, required): `bot:<name|botId>`, `friend:<remark|username|email|displayName>` (or a bare friend remark/username/email/displayName), `device:<deviceName|deviceId>`, `group:<groupName|groupId>`, or `local`.
+- message (string, required): text/task detail sent to bot/friend/device/group targets, max 4000 characters, plain text. Ignored for `local`. May be EMPTY for a friend target **only when** `attachments` is non-empty (the server then generates the placeholder line the receiving client shows); bot and group targets always require non-empty text.
+- taskTitle (string, optional): `bot:` only — short summary/title for the handoff card (defaults to the first line of `message`).
+- contextRefs (array of string|object, optional): `bot:` only — supporting file paths or reference objects.
 - attachments (array of string, optional): ABSOLUTE paths of files on this machine. Friend targets: max 9 files per message, each up to 1024 MB = 1 GiB (1,073,741,824 bytes) — the same authored limits as the device leg; the file is uploaded in 4 MiB chunks (per-chunk checksum, whole-file SHA-256) before the message is sent. If the server does not support attachments (or support cannot be verified) the whole send is refused with a readable reason and NOTHING is uploaded. Device targets: same limits, transfer over the device channel. `local`: required — these files are copied into `targetDir`.
 - targetDir (string, optional): destination directory for `local` (created if missing). Device targets: optional — a request only, the receiver decides (it accepts only directories on its own allow-list; anything else is rejected with a structured code and nothing is written). Sent only after the peer confirms support; if the peer does not, the request stays off the wire and the files land in the peer's Downloads (the result says so).
 - overwrite (boolean, optional, default false): `local` only — replace existing files in `targetDir`.
 
 ## Confirmation (ask tier, friend and group targets)
-When the user's agent-messaging mode is `ask` (or the auto rate limit was hit), the friend or group send first raises a confirmation card in the chat, naming the recipient (a friend's label, or the group name). The message is sent ONLY after the user approves it on that card; a decline, a cancel, or a timeout (60s) sends nothing and comes back as an error saying so. Device sends and local copies are not gated by this tier. Wait for the tool result — do not assume anything went out."""
+When the user's agent-messaging mode is `ask` (or the auto rate limit was hit), the friend or group send first raises a confirmation card in the chat, naming the recipient (a friend's label, or the group name). The message is sent ONLY after the user approves it on that card; a decline, a cancel, or a timeout (60s) sends nothing and comes back as an error saying so. Bot handoffs, device sends, and local copies are not gated by this tier. Wait for the tool result — do not assume anything went out."""
 
   /**
    * Sealed-state face: device leg only. The
@@ -170,7 +174,8 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
     "properties" -> Json.obj(
       "to" -> Json.obj(
         "type" -> "string".asJson,
-        "description" -> """The target, selected by an explicit prefix (case-insensitive; anything else is a bare friend name). SendMessage = NebLink targets ONLY — user-facing channel messages/files (WeChat / Feishu) go through a normal reply / Pop, never this tool (author ruling 2026-10-31):
+        "description" -> """The target, selected by an explicit prefix (case-insensitive; anything else is a bare friend name). SendMessage = Bot / NebLink targets ONLY — user-facing channel messages/files (WeChat / Feishu) go through a normal reply / Pop, never this tool (author ruling 2026-10-31):
+- `bot:<name|botId>` — a resident Bot session (hand off a task or send a message; emits a unified Handoff receipt card).
 - `friend:<remark|username|email|displayName>` — one friend (a bare remark/username/email/displayName works too).
 - `device:<deviceName|deviceId>` — another of the user's own devices (pure transport: files land in the peer's Downloads, the text shows in the peer's device panel — the peer's agent is NOT aware of either).
 - `group:<groupName|groupId>` — a group conversation the user is a member of. Resolved by exact group id (`grp-…`), then exact group name, then unique group-name prefix. A group that does not exist, was disbanded, or that the user is not a member of fails with a readable reason; several/none matching come back as a candidate list. Text only (no `attachments`) in this phase.
@@ -178,7 +183,16 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
       ),
       "message" -> Json.obj(
         "type" -> "string".asJson,
-        "description" -> s"Message text (max $MaxMessageLength characters) for friend/device/group targets; ignored for `local`. Empty is allowed for a friend target only when `attachments` is non-empty; a group target always requires non-empty text.".asJson
+        "description" -> s"Message text or task detail (max $MaxMessageLength characters) for bot/friend/device/group targets; ignored for `local`. Empty is allowed for a friend target only when `attachments` is non-empty; bot and group targets always require non-empty text.".asJson
+      ),
+      "taskTitle" -> Json.obj(
+        "type" -> "string".asJson,
+        "description" -> "Optional short title/summary for `bot:` handoffs (defaults to the first line of `message`).".asJson
+      ),
+      "contextRefs" -> Json.obj(
+        "type" -> "array".asJson,
+        "items" -> Json.obj("type" -> Json.arr("string".asJson, "object".asJson)),
+        "description" -> "Optional supporting file paths or reference objects for `bot:` handoffs.".asJson
       ),
       "attachments" -> Json.obj(
         "type" -> "array".asJson,
@@ -307,6 +321,37 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
    * 发确认卡。`ask` 档与 auto 超限降级档都经此路；ctx 无交互面（REST 直调 /
    * spec harness）⇒ `production` 读到「无靶」显式 fail-closed（绝不静默直发）。
    */
+  private def formatUnifiedReceipt(
+    targetKind: String,
+    targetId: String,
+    targetName: String,
+    targetSubtitle: String,
+    summary: String,
+    message: String,
+    avatarUrl: Option[String] = None,
+    attachments: List[os.Path] = Nil
+  ): String =
+    val now = System.currentTimeMillis()
+    val receiptObj = Json.obj(
+      "targetKind" -> targetKind.asJson,
+      "targetId" -> targetId.asJson,
+      "targetName" -> targetName.asJson,
+      "targetSubtitle" -> targetSubtitle.asJson,
+      "avatarUrl" -> avatarUrl.asJson,
+      "taskTitle" -> summary.asJson,
+      "taskDetail" -> message.asJson,
+      "message" -> message.asJson,
+      "summary" -> summary.asJson,
+      "attachmentsCount" -> attachments.size.asJson,
+      "attachmentNames" -> attachments.map(_.last).asJson,
+      "deliveredAt" -> now.asJson
+    )
+    val outPayload = Json.obj(
+      "status" -> "delivered".asJson,
+      "handoffReceipt" -> receiptObj
+    )
+    HandoffToBotTool.ReceiptSentinel + outPayload.noSpaces
+
   private def sendTo(
     fs: FriendServicePort,
     friend: FriendSummary,
@@ -323,10 +368,25 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
         // 附件腿（4b A-4）：回执里显式带件数，与 `summarize` 的入参摘要同形
         // （「成功但附件消失」是禁绝的缺陷形态）。
         case Right(_) =>
-          Right(
+          val summary =
             if attachments.isEmpty then s"已发送给 ${recipientLabel(friend)}（${LocalTime.now().format(TimeFormat)}）"
             else
               s"已发送给 ${recipientLabel(friend)}（${LocalTime.now().format(TimeFormat)}）— ${attachments.size} 件附件已上传并随消息送达（分块 + 整件 sha256 由服务端校验）。"
+          val displayName =
+            friend.remark.map(_.trim).filter(_.nonEmpty)
+              .orElse(Option(friend.displayName).map(_.trim).filter(_.nonEmpty))
+              .getOrElse(friend.username)
+          Right(
+            formatUnifiedReceipt(
+              targetKind = "friend",
+              targetId = friend.userId,
+              targetName = displayName,
+              targetSubtitle = friend.username,
+              summary = summary,
+              message = message,
+              avatarUrl = friend.avatar,
+              attachments = attachments
+            )
           )
         case Left(err) => Left(ToolError(err))
       }
@@ -371,18 +431,30 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
       .locally(ctx, groupLabel(group))(fs.sendGroupAsAgent(group.groupId, message))
       .map {
         // 回执形态（与好友支同族）：显式带群名，让用户/模型能确认「打到的是哪个群」。
-        case Right(_) => Right(s"已发送到群「${groupLabel(group)}」（${LocalTime.now().format(TimeFormat)}）")
+        case Right(_) =>
+          val summary = s"已发送到群「${groupLabel(group)}」（${LocalTime.now().format(TimeFormat)}）"
+          Right(
+            formatUnifiedReceipt(
+              targetKind = "group",
+              targetId = group.groupId,
+              targetName = groupLabel(group),
+              targetSubtitle = group.groupId,
+              summary = summary,
+              message = message
+            )
+          )
         case Left(err) => Left(ToolError(err))
       }
 
   /**
-   * `to` 的四分类（纯函数，public for tests）：显式前缀分派，不猜、不回落。
-   * 裸串 = 好友（既有行为逐字节不变）；`friend:`/`device:`/`group:` 显式前缀；
+   * `to` 的五分类（纯函数，public for tests）：显式前缀分派，不猜、不回落。
+   * 裸串 = 好友（既有行为逐字节不变）；`bot:`/`friend:`/`device:`/`group:` 显式前缀；
    * `local` = 本机搬运分支（R3=3b）。
    */
   private[tools] sealed trait ToKind
 
   private[tools] object ToKind:
+    case class Bot(q: String) extends ToKind
     case class Friend(q: String) extends ToKind
     case class Device(q: String) extends ToKind
     case object Local extends ToKind
@@ -404,6 +476,9 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
         val scheme = s.take(colon).trim.toLowerCase
         val rest = s.drop(colon + 1).trim
         scheme match
+          case "bot" =>
+            if rest.isEmpty then Left(s"'$s' is missing the bot name/id after `bot:`.")
+            else Right(ToKind.Bot(rest))
           case "friend" =>
             if rest.isEmpty then Left(s"'$s' is missing the friend after `friend:`.")
             else Right(ToKind.Friend(rest))
@@ -495,7 +570,19 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
           )
         )
       else if attachments.isEmpty then
-        IO.pure(Right(s"已发送到设备 ${peer.deviceName}（${LocalTime.now().format(TimeFormat)}）"))
+        val summary = s"已发送到设备 ${peer.deviceName}（${LocalTime.now().format(TimeFormat)}）"
+        IO.pure(
+          Right(
+            formatUnifiedReceipt(
+              targetKind = "device",
+              targetId = peer.deviceId,
+              targetName = peer.deviceName,
+              targetSubtitle = peer.platform,
+              summary = summary,
+              message = message
+            )
+          )
+        )
       else
         // U-2：一条审计行（每次逻辑下发一次，首次网络尝试前；失败绝不影响发送）。
         auditAttachSend(ns, peer, attachments, ctx) *>
@@ -509,8 +596,18 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
                 val failed = outcomes.filterNot(_.delivered)
                 val note = targetDirEcho(outcomes)
                 if failed.isEmpty then
-                  Right(
+                  val summary =
                     s"已发送到设备 ${peer.deviceName}（${LocalTime.now().format(TimeFormat)}）— 文本已送达，${outcomes.size} 件附件共 $total B 全部完成（分块传输，双侧 sha256 一致）。$note"
+                  Right(
+                    formatUnifiedReceipt(
+                      targetKind = "device",
+                      targetId = peer.deviceId,
+                      targetName = peer.deviceName,
+                      targetSubtitle = peer.platform,
+                      summary = summary,
+                      message = message,
+                      attachments = attachments
+                    )
                   )
                 else
                   val detail = failed.map(o => s"${o.fileName}: ${o.error.getOrElse("unknown error")}").mkString("; ")
@@ -640,6 +737,25 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
           case Right(kind @ (ToKind.Local | ToKind.Friend(_) | ToKind.Group(_))) if FriendsSeal.isSealed =>
             bad(sealedTargetMessage(sealedKindLabel(kind)))
           case Right(ToKind.Local) => copyLocal(attachments, targetDir, overwrite)
+          case Right(ToKind.Bot(q)) =>
+            if !HandoffToBotTool.isAuthorizedSession(ctx) then
+              bad("SendMessage(to=bot:...) is only available in Root, Bot, Temp, and Canvas Ask sessions. (HANDOFF_TO_BOT_FORBIDDEN)")
+            else if attachments.nonEmpty then
+              bad("A `bot:` target does not support `attachments` directly — reference file paths in `message` or `contextRefs`.")
+            else
+              message match
+                case None => bad("Missing required parameter 'message'.")
+                case Some(m) if m.trim.isEmpty => bad("'message' is empty — nothing to send to Bot.")
+                case Some(m) if m.length > MaxMessageLength =>
+                  bad(s"Message too long (${m.length} chars, max $MaxMessageLength).")
+                case Some(m) =>
+                  val explicitTitle = input("taskTitle").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+                  val derivedTitle = explicitTitle.getOrElse {
+                    val firstLine = m.trim.linesIterator.nextOption().getOrElse("").trim
+                    if firstLine.length > 80 then firstLine.take(77) + "..." else firstLine
+                  }
+                  val contextRefs = input("contextRefs").flatMap(_.asArray).getOrElse(Vector.empty).toList
+                  HandoffToBotTool.executeHandoffByQuery(q, derivedTitle, m.trim, contextRefs, ctx)
           case Right(ToKind.Device(q)) =>
             message match
               case None => bad("Missing required parameter 'message'.")
