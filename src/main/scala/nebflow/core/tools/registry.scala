@@ -109,7 +109,7 @@ object ToolRegistry:
       // 一次调用登记节点＋deps＋任务＋描述整链进调用 delegate 自己的作用域图，
       // 校验过 → 原子落盘 → 入口放行（链齐才跑）。授权面 = buildAllowedToolSet
       // 尾段 delegateSession 腿；RootExclusiveTools 防声明逃逸（插件声明不授能）。
-      "ChainWrite" -> ChainWriteTool,
+      // ChainWrite retired (dispatcher + FlowMap removal Batch 1).
       // Background agent inspection & control (list/status/cancel/restart) — Nebula 专用
       "AgentControl" -> AgentControlTool,
       // FlowTrigger / FlowExecute / FlowReport retired 2026-09-06（工具面裁撤
@@ -165,9 +165,7 @@ object ToolRegistry:
       // 打到 `Task` 的调用走 AgentCore 的退役工具迁移指引表（只产错误文案，
       // 非兼容壳，零执行面）。**`NodeMessage` 已删净退役**——并入
       // `Mail(address="node:<id>")`（三态判据复用引擎侧 NodeEngine.sendNodeMessage）。
-      "NodeEdit" -> NodeEditTool,
-      "NodeList" -> NodeListTool,
-      "NodeCancel" -> NodeCancelTool,
+      // NodeEdit / NodeList / NodeCancel retired (dispatcher + FlowMap removal Batch 1).
       "Project" -> ProjectTool,
       // MemoryNote registration retired 2026-09-25 (govmemory batch): the tool
       // was pure queue bookkeeping (zero disk writes since 2026-09-12) and the

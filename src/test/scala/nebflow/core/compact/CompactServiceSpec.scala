@@ -64,19 +64,17 @@ class CompactServiceSpec extends FunSuite:
     )
   }
 
-  test("Dispatcher reminder carries the tail-fidelity rule (preamble level)") {
+  test("Dispatcher reminder falls back to Root reminder after retirement (preamble level)") {
     val p =
       promptOf(depth = 1, sessionId = Some(s"${nebflow.core.project.ProjectActor.DispatcherSessionPrefix}abc12345"))
     assertTailFidelityRule(p, "Dispatcher")
-    // §1 Trigger Task(s) already demanded verbatim quoting pre-fix; keep it pinned.
-    assert(p.contains("quote verbatim"), "Dispatcher: §1 verbatim-quote of trigger task must stay")
+    assertEquals(p, promptOf(depth = 0))
   }
 
-  test("ProjectNode reminder carries the tail-fidelity rule (preamble level)") {
+  test("ProjectNode reminder falls back to Root reminder after retirement (preamble level)") {
     val p = promptOf(depth = 1, sessionId = Some(s"${nebflow.core.project.NodeEngine.SessionPrefix}abc12345"))
     assertTailFidelityRule(p, "ProjectNode")
-    // §1 Task Goal already demanded verbatim quoting pre-fix; keep it pinned.
-    assert(p.contains("quote verbatim"), "ProjectNode: §1 verbatim-quote of task goal must stay")
+    assertEquals(p, promptOf(depth = 0))
   }
 
   test("isCompactReminder recognizes every profile reminder and rejects ordinary text") {

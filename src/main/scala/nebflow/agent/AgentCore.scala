@@ -733,23 +733,19 @@ object AgentCore:
     // 也整体退役 ⇒ 本墓碑的指路目标改为**唯一现役入口** ChainWrite（旧文案指
     // AgentFlow = 指向死名，会把本次调用再送一次空跑）。
     "Workflow" ->
-      """Workflow is not available — its inline-DAG face has been retired too (the intermediate name AgentFlow is gone with the tool-face retirement). Register the whole chain in ONE call with `ChainWrite(nodes=[{id, name?, task, deps?, description?}], chainName?)`: same gate, same engine, plus per-node editing and id+name addressing. `agentflow` survives only as the orchestration-MODE name of a dispatcher, never as a tool.""",
-    // ProjectCreate（N2 project-tool 批 2026-10-06，⑨A 硬替换 + guard 表登记，
-    // taskunify/N1 rename 先例同型）：Project 工具更名（create 语义原样保留，
-    // 面板手动卸载被工具面替代 = 新增 action="unmount"）。名字退役产生的新墓碑
-    // ——打旧名的调用落本指引（注册面已换名，本条对活名 "Project" 永不可达）。
+      """Workflow is not available — inline-DAG / chain orchestration (Workflow, AgentFlow, ChainWrite) has been retired. Use `Subagent(prompt=...)` for read-only recon or `Subagent(prompt=..., mode="worker")` / direct tools for execution.""",
     "ProjectCreate" ->
-      """ProjectCreate is not available — the tool was renamed Project (same create parameters; the panel's manual unmount is replaced by Project's own `action="unmount"` face: it stops the project's in-flight work first — nodes, chains, dispatcher/delegate sessions — then removes it from the mount face, keeping every workspace file). Resubmit as Project(workspace=...) to create/re-mount, or Project(action="unmount", name=...) to unmount.""",
-    // 旧 "AgentFlow" 墓碑条目随 N1 复名批删除（v2 §3.2 处置：AgentFlow 以新工具
-    // 注册进 TOOL_MAP——注册即令本表对该名永不可达，留条目＝死文本，违表零膨胀
-    // 纪律）。
-    // 🔴 tool-face-agentflow-retire 批（2026-11-05，作者裁定二）：AgentFlow **工具
-    // 整体退役**（注册面删除、AgentFlow 工具文件删净）⇒ 该名重新不可达，墓碑条目
-    // **按反向先例复活**（N1 复名批把 Workflow 指到 AgentFlow；本批把 AgentFlow 指到
-    // ChainWrite）。旧会话 / 存量提示词打这个名必须拿到「改用 ChainWrite 一次写全链」
-    // 的指引——不许静默消失（B5-c 可诊断退役）。
+      """ProjectCreate is not available — the tool was renamed Project (same create parameters; the panel's manual unmount is replaced by Project's own `action="unmount"` face: it stops the project's in-flight delegate sessions first, then removes it from the mount face, keeping every workspace file). Resubmit as Project(workspace=...) to create/re-mount, or Project(action="unmount", name=...) to unmount.""",
     "AgentFlow" ->
-      """The tool is retired. `agentflow` names a MODE, not a tool: a dispatcher's node-orchestration shape (the `orchestrationMode` value written when a chain registration succeeds). To run several steps, register the WHOLE chain in ONE call: `ChainWrite(nodes=[{id, name?, task, deps?, description?}], chainName?)` — one write for the entire chain; the engine wires the deps edges so every step receives its upstream results, and the ack carries the chain id immediately (non-blocking). For one blocking read-only recon leg use `Subagent(prompt=...)`.""",
+      """AgentFlow is not available — chain/FlowMap orchestration (`AgentFlow`, `ChainWrite`, `NodeEdit`) has been retired. Use `Subagent(prompt=...)` for read-only recon or `Subagent(prompt=..., mode="worker")` / direct tools for execution.""",
+    "ChainWrite" ->
+      """ChainWrite is not available — FlowMap/chain orchestration has been retired. Use `Subagent(prompt=...)` for read-only recon or `Subagent(prompt=..., mode="worker")` / direct tools for execution.""",
+    "NodeEdit" ->
+      """NodeEdit is not available — FlowMap/node orchestration has been retired. Use `Subagent` or direct tools for execution.""",
+    "NodeList" ->
+      """NodeList is not available — FlowMap/node orchestration has been retired.""",
+    "NodeCancel" ->
+      """NodeCancel is not available — FlowMap/node orchestration has been retired; use `AgentControl` to manage delegate sessions.""",
     "MergerRequest" ->
       """MergerRequest is not available — managed workspaces and the merger are retired. Delegates run in the dispatch workspace and manage their own git worktrees; once a branch passes full green verification, merge it promptly into the project's local baseline branch by default so subsequent work builds on the latest baseline (`git push`, `publish`, `tag`, `main`/release promotion, and production service restarts still require explicit author approval).""",
     "WorktreeContext" ->
@@ -924,7 +920,6 @@ object AgentCore:
             // point (see friendsSealedStrip — currently ListFriends only).
             // imagegen 双层批（2026-10-24）：GenerateImage 编译期 seal 同此一点剥除。
             AgentCore.RootOrchestrationTools -- AgentCore.friendsSealedStrip -- AgentCore.imageGenSealedStrip
-          case "project-dispatcher" => AgentCore.DispatcherFixedTools
           // 合并执行 agent（builtin-merge 批 2026-10-03：kernel+general ⇒ nebflow）：
           // 基础六件 + AskUserQuestion
           // + Subagent（只读侦察）。tool-face-agentflow-retire 批（2026-11-05）：

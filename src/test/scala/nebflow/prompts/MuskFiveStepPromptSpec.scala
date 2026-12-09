@@ -53,8 +53,6 @@ class MuskFiveStepPromptSpec extends FunSuite:
         s"$face missing automate-after-delete guard"
       )
 
-    assert(nodeText != delegateText, "node and delegate prompts must remain distinct")
-
   test("Flow Node and Delegate share DocFiguresDiscipline (inline figures with relative paths)"):
     val nodeText = promptOf(BuiltinAgents.ExecutorName)
     val delegateText = BuiltinAgents
@@ -66,14 +64,6 @@ class MuskFiveStepPromptSpec extends FunSuite:
       assert(text.contains("Document figures (iron rule):"), s"$face missing DocFiguresDiscipline")
       assert(text.contains("RELATIVE paths ONLY"), s"$face missing relative path rule")
       assert(text.contains("Never use absolute paths"), s"$face missing absolute path ban")
-
-  test("project-dispatcher enforces Step 2 delete unnecessary steps and automate after deletion"):
-    val text = promptOf("project-dispatcher")
-    assert(text.contains("## Five-step dispatch discipline"))
-    assert(text.contains("Delete unnecessary steps first (Step 2)"))
-    assert(text.contains("Don't optimize things that should not exist."))
-    assert(text.contains("Simplify & accelerate (Steps 3–4)"))
-    assert(text.contains("Automate after deletion (Step 5)"))
 
   test("subagent enforces Step 2 delete noise during recon"):
     val text = promptOf("subagent")

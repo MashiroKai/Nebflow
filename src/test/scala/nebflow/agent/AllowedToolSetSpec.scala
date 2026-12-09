@@ -704,22 +704,11 @@ class AllowedToolSetSpec extends FunSuite:
       "legacy catch-all（BaseTools）不授 Card"
     )
 
-  test("project-dispatcher 固定工具集（§C.1 + agentflow 批 2026-10-02）：Node 三件 + AskUserQuestion + 读四件，声明无效"):
-    val declared = mkDef("project-dispatcher", List("Write", "Edit", "AskUserQuestion"))
-    val allowed = CoreProbe.allowed(declared, isFlowNode = true) // 分发器会话 spawn 即 isFlowNode=true
-    Set("NodeList", "NodeEdit", "NodeCancel", "AskUserQuestion", "Read", "Glob", "Grep", "Bash").foreach { t =>
-      assert(allowed.contains(t), s"dispatcher fixed tool missing: $t")
+  test("project-dispatcher retired and ChainWrite/NodeEdit/NodeList/NodeCancel unregistered in ToolRegistry"):
+    assertEquals(nebflow.core.entity.BuiltinAgents.entry("project-dispatcher"), None)
+    Set("ChainWrite", "NodeList", "NodeEdit", "NodeCancel").foreach { t =>
+      assert(!nebflow.core.tools.ToolRegistry.TOOL_MAP.contains(t), s"retired orchestration tool still registered: $t")
     }
-    assert(!allowed.contains("Write"), "dispatcher 不给 Write（只分解不产内容，§C.1）")
-    assert(!allowed.contains("Edit"), "dispatcher 不给 Edit")
-    // agentflow 批（2026-10-02）：分发器**现在持** AskUserQuestion（−Mail
-    // +AskUserQuestion，挂载点在 buildAllowedToolSet 末段按引擎侧身份 isDispatcher
-    // 追加）。§C.3「单次会话不阻塞等用户」的旧理由已不成立——卡答是本批的语义面。
-    // R2 断言反转（2026-09-12）：原「dispatcher 无 Mail」作废；agentflow 批再反转
-    // ——分发器面**零 Mail**（补件腿改走 NodeEdit(task=…) 整替）。
-    assert(!allowed.contains("Mail"), "agentflow 批: 分发器面零 Mail（−Mail，补件改走 NodeEdit(task=…) 整替）")
-    assert(!allowed.contains("NodeMessage"), "R2: NodeMessage 退役，dispatcher 面零 NodeMessage")
-    assert(!allowed.contains("Task"), "R2: Task 退役，dispatcher 面零 Task")
 
   test(
     "nebflow fixed face includes AskHost but excludes AskUserQuestion; root face retains AskUserQuestion"
@@ -761,31 +750,22 @@ class AllowedToolSetSpec extends FunSuite:
       ) && !sneakyAllowed.contains("ChainWrite"),
       "nebflow: tools 声明整体失效（机制固定零配置；豁免恰 Subagent/AgentFlow 两件由静态集授能，ChainWrite 只在 delegateSession 尾段授能）"
     )
-    // Nebula / dispatcher 面不受影响（对照钉死）
+    // Nebula 面不受影响（对照钉死）
     assert(
       AgentCore.fixedToolsFor(mkDef("Nebula", Nil)).contains("AskUserQuestion"),
       "Nebula 面保留 AskUserQuestion（从未摘除）"
     )
-    assert(
-      AgentCore.fixedToolsFor(mkDef("project-dispatcher", Nil)).contains("AskUserQuestion"),
-      "dispatcher 面现持 AskUserQuestion（agentflow 批 2026-10-02：−Mail +AskUserQuestion）"
-    )
 
-  // N1 刀3（S6=C · v3 §7.2 ①授权面扩＝创建者 delegate）：delegateSession 尾段
-  // 挂 Mail——地址面经 MailTool.layeredRoute 收窄为自己作用域的 `node:<id|name>`
-  // 腿（SenderRole.Delegate 单点）；挂载面授权 + 工具内地址面分层 = 双保险
-  // （TaskBoard 同款纪律）。工具内地址面在 MailNodeSubAddressSpec
-  // M1..M8 验收，本条钉挂载面（零 over-grant）。
   test(
-    "N1 刀3 S6=C: the delegateSession tail carries Mail alongside the 刀2 delegate face; the default face gains nothing"
+    "N1 刀3 S6=C: the delegateSession tail carries Mail and no retired node/chain tools; the default face gains nothing"
   ):
     val probe = mkDef("nebflow", Nil)
     val withTail = CoreProbe.allowedWithDelegateSession(probe, delegateSession = true)
     val plain = CoreProbe.allowedWithDelegateSession(probe, delegateSession = false)
     Set("NodeEdit", "NodeList", "NodeCancel", "ChainWrite").foreach { t =>
-      assert(withTail.contains(t), s"delegate face keeps the 刀2 grant: $t (got: ${withTail.toList.sorted})")
+      assert(!withTail.contains(t), s"retired node/chain tool must not be on delegate face: $t (got: ${withTail.toList.sorted})")
     }
-    assert(withTail.contains("Mail"), "S6=C: the delegate face carries Mail (the node: sub-address authorization)")
+    assert(withTail.contains("Mail"), "S6=C: the delegate face carries Mail")
     assert(!plain.contains("Mail"), "non-delegate nebflow sessions gain nothing (no over-grant)")
 
   test("the six remain mechanism-fixed for non-converged agents — cannot be configured away"):
@@ -870,14 +850,14 @@ class AllowedToolSetSpec extends FunSuite:
   // /Nebula/team/standalone/wildcard 的「零泄漏」断言随注册面删除而平凡为真
   // （注册表即墙），由 DeletedToolGuardSpec 的退役名断言统一看守。
 
-  test("flow NODE session tail mounts exactly TaskBoard — the retired terminal-report channel leaves no extra grant"):
+  test("flow NODE session tail mounts no retired TaskBoard or terminal-report grant"):
     val node = mkDef("general", Nil)
     val plain = CoreProbe.allowedWithSession(node, isFlowNode = true, flowNodeSession = false)
     val withTail = CoreProbe.allowedWithSession(node, isFlowNode = true, flowNodeSession = true)
     assertEquals(
       withTail -- plain,
-      Set("TaskBoard"),
-      s"the node-session identity tail must mount exactly TaskBoard, got: ${withTail -- plain}"
+      Set.empty[String],
+      s"the node-session identity tail must mount no retired TaskBoard grant, got: ${withTail -- plain}"
     )
     assert(
       !ToolRegistry.TOOL_MAP.contains("report_blocked"),

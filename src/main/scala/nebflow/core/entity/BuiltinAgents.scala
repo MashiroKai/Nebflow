@@ -1,7 +1,7 @@
 package nebflow.core.entity
 
 import nebflow.prompts.PromptCatalog
-import nebflow.shared.{Config, PathUtil}
+import nebflow.shared.PathUtil
 
 /**
  * BuiltinAgents —— 四个收敛 agent 的**代码级唯一定义源**（builtin-def batch
@@ -36,19 +36,9 @@ object BuiltinAgents:
    * 与 `kernel` 退役（磁盘死信名沿用既有读侧跳过）。`project-dispatcher`
    * 过渡保留——随 flow 引擎退役批一并删除。
    */
-  val Names: Set[String] = Set("Nebula", "project-dispatcher", "nebflow", "subagent", "subagent-worker")
+  val Names: Set[String] = Set("Nebula", "nebflow", "subagent", "subagent-worker")
 
-  /**
-   * 面板隐藏名（2026-10-07 14:13 作者令②「任务分发器面板隐藏」）——枚举链
-   * **第一过滤点**。🔴 本集是**可见性**维度，不是生命维度：集内 agent 的本体
-   * 过渡保留零触碰（仍在 [[Names]]——entry/entries 照常解析、isBuiltin 写通道
-   * 判据零变、注册/旧轨/生命周期全不动），藏的是面板枚举不是生命：
-   * `GET /api/agents`（[[nebflow.gateway.RegistryRoutes]] 面板枚举，第二过滤点）
-   * 与其前端消费面（web/js/plugins.js agents 列表，第三过滤点）按本集过滤。
-   * `project-dispatcher` 物理删除仍候 #1229 / S19③ 收口闸，本集只是过渡期的
-   * 显示面挡板——随该闸一并删除。
-   */
-  val PanelHiddenNames: Set[String] = Set("project-dispatcher")
+  val PanelHiddenNames: Set[String] = Set.empty
 
   /**
    * 面板枚举可见性判据（枚举链单一判据面：REST 与前端共用本语义）。
@@ -140,8 +130,7 @@ object BuiltinAgents:
         // the mechanism name). Display face only — `name` (the judgement key)
         // stays "Nebula" and the whole backend addresses the agent by it.
         case "Nebula" => (NebulaDescription, NebulaPrompt, Some(displayNameForRoot), List("*"))
-        case "project-dispatcher" => (DispatcherDescription, DispatcherPrompt, None, Nil)
-        case "nebflow" => (NebflowDescription, NebflowNodePrompt, Some(nebflow.shared.Branding.productName), Nil)
+        case "nebflow" => (NebflowDescription, NebflowDelegatePrompt, Some(nebflow.shared.Branding.productName), Nil)
         case "subagent" => (SubagentDescription, SubagentPrompt, Some("Subagent"), Nil)
         case "subagent-worker" => (SubagentWorkerDescription, SubagentWorkerPrompt, Some("Subagent (Worker)"), Nil)
         case _ => ("", "", None, Nil)
@@ -205,12 +194,9 @@ object BuiltinAgents:
   private val NebulaDescription =
     "Orchestrator — reads the user's intent, dispatches work to projects, supervises execution, reports synthesized results; does not execute project work itself"
 
-  private val DispatcherDescription =
-    "项目任务分发器——负责把一批工作拆成若干可执行的节点、安排它们之间的先后与依赖，并在节点完成后汇总结果。"
-
   private val NebflowDescription =
     "Built-in executor agent (the Delegate target): kernel base tools + Subagent " +
-      "(reconnaissance with foreground shell access) + ChainWrite (DAG of task nodes); no project context, no memory. " +
+      "(reconnaissance / worker); no project context, no memory. " +
       "Definition is mechanism-fixed in code."
 
   private val SubagentDescription =
@@ -240,70 +226,6 @@ object BuiltinAgents:
   private def NebulaPrompt: String =
     NebulaPromptTemplate.replace("{{agent_display_name}}", displayNameForRoot)
 
-  private val DispatcherPromptTemplate: String = PromptCatalog.Roles.DispatcherPromptTemplate
-
-  /**
-   * 协作同步句（batch78 三裁②，BA:330 移出＋参数化）：`collabSync.remoteUrl`
-   * 配置存在时渲染同步句——句内 remote 名取配置键名段 `collabSync`，非硬编码
-   * dev；缺省 None＝整句不渲染（模板占位 {{collab_sync_line}} 替换为空串，
-   * 前后句直接衔接，「The single exception…」句语法自洽）。渲染时现读配置
-   * （def 而非 val）＋fail-safe：配置读失败等同未配置（DelegateJudgeMachine
-   * 同款 Try 包裹）。
-   */
-  private def collabSyncLine: Option[String] =
-    scala.util.Try(Config.loadServiceConfig().collabSync.flatMap(_.remoteUrl)).toOption.flatten.map { url =>
-      s" The collaboration-sync remote (`$url`) is the sync face: every landing pushes it automatically (`git push collabSync main`, fast-forward, executed right after the merge-window release step) so that its main always equals `main`."
-    }
-
-  /**
-   * 渲染后的 dispatcher 提示词（协作同步句经 {{collab_sync_line}} 占位注入；
-   * 先例 = NebulaPromptTemplate / {{agent_display_name}}）。
-   */
-  private def DispatcherPrompt: String =
-    DispatcherPromptTemplate.replace("{{collab_sync_line}}", collabSyncLine.getOrElse(""))
-
-  /**
-   * 提示词来源拆分批（2026-10-08 作者令）：`nebflow` 执行名的系统提示词按会话面
-   * 拆成**两个独立来源**，禁止一处模板双面引用——
-   *  - **flow 节点面** = [[NebflowNodePrompt]]：节点语义独立成稿——接收上游/分发
-   *    输入（任务文本 = 全部世界）、产出交付（末条输出 = 交付物，引擎沿 out 边
-   *    投递）、沿 out 边交接（无消息工具、无 root 地址）、受监督约束（终态申报工具
-   *    申报义务、未申报不终态、role=verifier 值域分化 pass/fail）。解析路径 =
-   *    [[entry]]（EntityLoader.loadAgent → NodeStarter 节点 spawn）。
-   *    （prompt-panel 面板批 2026-10-09 更正：本行原写「面板只读显示同路」——
-   *    拆分后面板若仍沿 [[entry]] 单面显示，就是「Delegate 目标标注配 node 面
-   *    正文」的错配源头；面板只读展示现经 [[panelPromptFaces]] 双面投影，
-   *    delegate 面默认页签 + node 面第二页签，标注与正文逐面对齐。）
-   *  - **delegate 面** = [[NebflowDelegatePrompt]]：delegate 语义独立成稿——
-   *    executor/dispatcher/manager 三角色、分工面、终态语义（finish/standby）
-   *    沿革；**模型可见面零节点申报纪律指令**。解析路径 = [[delegateEntry]]（DelegateTool.spawnKernel 新鲜派发 +
-   *    MailTool 续聊复活腿——delegate spawn 的唯二读点）。
-   * 二者是两个常量 + 两条解析路径，机械可分；判据门 =
-   * `nebflow.core.seed.NodeSeedOutputContractSpec`（节点面）与
-   * `nebflow.core.entity.PromptFaceSplitSpec`（双面分离 + delegate 面值域）。
-   *
-   * 历史形态（本批拆分前）：单一 `NebflowPrompt` 共用模板 = 开头 node 面 + 中段
-   * delegate 面，delegate 会话经 `entry("nebflow")` 拿到以节点面开场的系统
-   * 提示词（「应该用 delegate 语义，实际用的却是节点面申报纪律」即指此缺陷）。
-   *
-   * P0-1 批（2026-10-03）**节点交付契约回填**（史实）：现行契约＝单轨五要素体例：
-   * 首内容行即节点身份句，末条输出＝自身交付物，文末五要素 Report 段在位；
-   * 节点终态文本锚定语义在位（dual-track 双轨体例曾为该契约
-   * 载体，2026-10-07 作者令「deliver in two part 去掉」随 N3 修订批退役）。
-   * 判据门 = `nebflow.core.seed.NodeSeedOutputContractSpec`。
-   */
-  private val NebflowNodePrompt: String = PromptCatalog.Roles.NebflowNodePrompt
-
-  /**
-   * delegate 面系统提示词（来源拆分批 2026-10-08，见 [[NebflowNodePrompt]] 头注）：
-   * **独立成稿**，只承载 delegate 语义——三角色（executor/dispatcher/manager）、
-   * 分工面、终态语义（finish/standby）、
-   * delegate 实际工具面（BaseTools + Subagent/AgentFlow/ChainWrite + Node 三件
-   * 作用域面 + Mail；🔴 无 TaskBoard、无 Delegate
-   * 派发件——那两件不在此会话身份的工具面上；申报工具通道已整体退役
-   * （T2 批，模型可见面零申报工具指令）。**模型可见面零节点申报纪律指令**
-   * （判据门 = `PromptFaceSplitSpec` 的零命中钉）。
-   */
   private val NebflowDelegatePrompt: String = PromptCatalog.Roles.NebflowDelegatePrompt
 // 🔴 上两串常量 = 提示词来源拆分批（2026-10-08 作者令）的两个独立来源——
 // 节点面（NebflowNodePrompt）/ delegate 面（NebflowDelegatePrompt），一模板双面

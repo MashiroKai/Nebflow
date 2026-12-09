@@ -39,11 +39,9 @@ object CompactService:
   ): Message =
     val profile = CompactionProfile.fromDepth(depth, isLead, sessionId)
     val prompt = profile match
-      case CompactionProfile.ProjectNode => NodeCompactReminder
-      case CompactionProfile.Dispatcher => DispatcherCompactReminder
       case CompactionProfile.Worker => WorkerCompactReminder
       case CompactionProfile.Manager => ManagerCompactReminder
-      case _ => RootCompactReminder // Root (also catches Legacy)
+      case _ => RootCompactReminder // Root (also catches Legacy / retired Dispatcher / ProjectNode)
     Message(MessageRole.User, Left(prompt))
 
   /**
@@ -128,27 +126,6 @@ object CompactService:
    * to a memory file that no longer exists.
    */
   private val WorkerCompactReminder = PromptCatalog.Compact.WorkerCompactReminder
-
-  /**
-   * Project Dispatcher — single-session task dispatcher for one project.
-   * 2026-09-03 (per-level compaction): the Flow Map on disk (flow-map.json:
-   * nodes, wiring, statuses, results) is the AUTHORITATIVE state and survives
-   * this session. The summary does NOT replace the Flow Map — it only carries
-   * what THIS trigger changed and what remains to wrap up.
-   * 2026-08-31 (single-stage compaction): the dispatcher has no memory —
-   * this summary is the only in-session recovery carrier for the current
-   * trigger; project state lives in the Flow Map.
-   */
-  private val DispatcherCompactReminder = PromptCatalog.Compact.DispatcherCompactReminder
-
-  /**
-   * Node Worker — a one-shot task node inside a project Flow Map.
-   * 2026-09-03 (per-level compaction): the node's FINAL OUTPUT TEXT becomes the
-   * node result (captured by NodeEngine, delivered downstream), so whatever
-   * downstream needs must survive this summary. No memory, no fallback — this
-   * summary is the ONLY record of the in-progress task.
-   */
-  private val NodeCompactReminder = PromptCatalog.Compact.NodeCompactReminder
 
   // ------------------------------------------------------------------
   // Hooks (PreCompact / PostCompact)

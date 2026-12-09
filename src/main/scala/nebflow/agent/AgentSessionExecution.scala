@@ -894,9 +894,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // first message is never rewritten.
             // dispatcher-only gate: no other session has a plugin face in context, so
             // no other session pays the read or risks a spurious reminder.
-            pluginSurfaceText <-
-              if stateForLlm.isDispatcher then nebflow.core.plugin.DispatcherContextCatalog.pluginSectionResolved()
-              else IO.pure("")
+            pluginSurfaceText <- IO.pure("")
             pluginSurfaceChange =
               // Baseline = what this session was last TOLD (spawn-time snapshot, then
               // advanced per emitted reminder) — not the raw first message text, which
@@ -4065,33 +4063,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 追加点在全部角色过滤与 NebulaExclusiveTools 剥离【之后】：分发器固定面
     // 九件先被 nebulaFiltered 剥、此处按会话身份重挂，两段不冲突；双轨 flow/
     // team/Nebula 会话 flag=false 恒不挂（工具面 + 工具内身份拒绝双保险 §1d-4）。
-    val withBoard = if projectBoardSession then pluginGranted + "TaskBoard" else pluginGranted
-    // AskUserQuestion mount for the dispatcher session (agentflow batch
-    // 2026-10-02): appended by **engine-side identity** at the same tail as
-    // TaskBoard -- after every role filter and the
-    // NebulaExclusiveTools strip, so the fixed face and this grant never
-    // interfere. 🔴 The criterion is `isDispatcher` **alone**, NOT
-    // `projectBoardSession`: that flag is `isDispatcher || flowNodeId.isDefined`
-    // (a project node would be pulled in => an over-grant). The two ends
-    // (mount face + the tool's own identity check) form the twin safeguard,
-    // TaskBoard precedent.
-    val withDispatcherAsk = if isDispatcher then withBoard + "AskUserQuestion" else withBoard
-    // Both delegate modes retain the fixed reconnaissance Subagent tool. Only kernel
-    // mode suppresses the node orchestration face; its child-spawn restrictions
-    // remain enforced independently by KernelChildSpawnGate.
-    val kernelFace = delegateSession && delegateMode.contains(nebflow.core.delegate.DualModeConfig.ModeKernel)
-    // N1 刀2（v3 §10.1 A4 授能）：delegate 会话的四件 Node 工具面挂载——
-    // NodeEdit/NodeList/NodeCancel（分发器三件的作用域面）+ ChainWrite（整链登记）。
-    // TaskBoard 同款「挂载面 + 工具内身份拒绝」双保险：
-    // 判据 = delegateSession 单独（引擎侧 DelegateSessions.isDelegateSession），
-    // **不能用 isFlowNode/agentDef.name**（nebflow def 也服务非 delegate 形态；
-    // over-grant 防线）；插件声明不授能（ChainWrite 在 RootExclusiveTools 防声明
-    // 逃逸集）。作用域归属在工具内以 ctx 会话身份解析（NodeTools.resolveRuntime
-    // 单点）——挂载面只放行名字，不看参数。
-    // [双模式批] kernel 腿在追加前截断（极简内核无编排诉求——Q2 延伸裁定）。
-    val withDelegateFace =
-      if delegateSession && !kernelFace then withDispatcherAsk ++ nebflow.core.tools.NodeTools.DelegateNodeToolsFace
-      else withDispatcherAsk
+    // Batch 1 (dispatcher + FlowMap removal): TaskBoard, isDispatcher AskUserQuestion, and
+    // DelegateNodeToolsFace (ChainWrite/NodeEdit/NodeList/NodeCancel) are no longer granted.
+    val _ = (projectBoardSession, delegateMode)
+    val withDelegateFace = pluginGranted
     // S6=C（N1 刀3 · v3 §7.2 ①授权面扩＝创建者 delegate＋root）：delegate 会话挂
     // Mail——地址面经 MailTool.layeredRoute 分层判据收窄为自己作用域的
     // `node:<id|name>` 腿（SenderRole.Delegate 单点；其余形态显式越界报错）。同段

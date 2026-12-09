@@ -53,26 +53,27 @@ class ModeParamSpec extends FunSuite:
     assertEquals(ModeParam.default.mode, DualModeConfig.ModeKernel)
   }
 
-  test("P2b 显式 kernel/dispatcher 原样采纳（大小写/空白容忍，leg=param）") {
+  test("P2b 显式 kernel 原样采纳（大小写/空白容忍，leg=param）；dispatcher 已退役显式拒绝") {
     assertEquals(ModeParam.resolve(Some("kernel")).map(_.mode), Right(DualModeConfig.ModeKernel))
-    assertEquals(ModeParam.resolve(Some("  Dispatcher ")).map(_.mode), Right(DualModeConfig.ModeDispatcher))
-    assertEquals(ModeParam.resolve(Some("dispatcher")).map(_.leg), Right(ModeLeg.Param))
+    assertEquals(ModeParam.resolve(Some("  Kernel ")).map(_.leg), Right(ModeLeg.Param))
     assertEquals(ModeParam.resolve(Some("  ")).map(_.leg), Right(ModeLeg.Default), "blank = omitted")
+    val dispErr = ModeParam.resolve(Some("  Dispatcher ")).swap.getOrElse(fail("dispatcher must be rejected"))
+    assertEquals(dispErr, ModeParam.DispatcherRemoved)
+    assert(dispErr.contains("DELEGATE_MODE_DISPATCHER_RETIRED"), dispErr)
   }
 
   test("P3 显式 auto ⇒ 明确报错（含引导语），绝不静默映射成 kernel") {
     val err = ModeParam.resolve(Some("auto")).swap.getOrElse(fail("auto must be rejected, not mapped"))
     assertEquals(err, ModeParam.AutoRemoved)
     assert(err.contains("allocator has been removed"), err)
-    assert(err.contains("Pass mode=\"kernel\" or mode=\"dispatcher\" directly"), err)
-    assert(err.contains("请直接指定 kernel 或 dispatcher，分配器已移除"), err)
+    assert(err.contains("Pass mode=\"kernel\" or omit mode directly"), err)
     assert(err.contains("DELEGATE_MODE_AUTO_REMOVED"), err)
   }
 
   test("P3b 值域外的词 ⇒ 显式报错（enum 单点来自 DualModeConfig.ModeWords）") {
     val err = ModeParam.resolve(Some("agentflow")).swap.getOrElse(fail("unknown word must be rejected"))
     assert(err.contains("invalid mode 'agentflow'"), err)
-    assert(err.contains("kernel|dispatcher"), err)
+    assert(err.contains("enum kernel"), err)
     assert(err.contains("DELEGATE_MODE_INVALID"), err)
   }
 
@@ -80,17 +81,16 @@ class ModeParamSpec extends FunSuite:
     writeConfig("""{"delegate":{"dualMode":{"enabled":true,"failopenMode":"dispatcher"}}}""")
     assertEquals(ModeParam.resolve(None).map(_.mode), Right(DualModeConfig.ModeKernel), "the config face is gone")
     writeConfig("""{"delegate":{"dualMode":{"enabled":false,"failopenMode":"kernel"}}}""")
-    assertEquals(ModeParam.resolve(Some("dispatcher")).map(_.mode), Right(DualModeConfig.ModeDispatcher))
+    assertEquals(ModeParam.resolve(Some("dispatcher")).swap.toOption, Some(ModeParam.DispatcherRemoved))
   }
 
-  test("P5 值域词表与 schema enum 同源（ModeWords = kernel|dispatcher，无 auto/merger）") {
-    // 过时测试修复（2026-11-15）：随基线 3007e48da（专职合并器退役）补齐漏改
-    // 断言——merger 退出值域词表，ModeWords = 恰二值（DelegateTool schema enum
-    // 同源钉见 DelegateToolSpec.schema）。
-    assertEquals(DualModeConfig.ModeWords, List("kernel", "dispatcher"))
+  test("P5 值域词表与 schema enum 同源（ModeWords = kernel，无 dispatcher/auto/merger）") {
+    assertEquals(DualModeConfig.ModeWords, List("kernel"))
+    assert(!DualModeConfig.ModeWords.contains("dispatcher"), "dispatcher retired in Batch 1")
     assert(!DualModeConfig.ModeWords.contains("auto"), "auto must not be a legal word any more")
     assert(!DualModeConfig.ModeWords.contains("merger"), "merger retired with the dedicated merger")
-    assert(DualModeConfig.isModeWord("kernel") && DualModeConfig.isModeWord("dispatcher"))
+    assert(DualModeConfig.isModeWord("kernel"))
+    assert(!DualModeConfig.isModeWord("dispatcher"))
     assert(!DualModeConfig.isModeWord("auto"))
     assert(!DualModeConfig.isModeWord("merger"))
   }

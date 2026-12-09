@@ -30,11 +30,11 @@ object DualModeConfig:
    */
   val ModeMerger: String = "merger"
 
-  /** 值域校验（mode 参数/记录字段的合法词——merger 不在可派发值域）。 */
-  def isModeWord(s: String): Boolean = s == ModeKernel || s == ModeDispatcher
+  /** 值域校验（mode 参数/记录字段的合法词——dispatcher 与 merger 均已退役）。 */
+  def isModeWord(s: String): Boolean = s == ModeKernel
 
   /** 全部合法词（错误文案与 schema enum 同源）。 */
-  val ModeWords: List[String] = List(ModeKernel, ModeDispatcher)
+  val ModeWords: List[String] = List(ModeKernel)
 end DualModeConfig
 
 /**
@@ -70,15 +70,21 @@ object ModeParam:
 
   /** `auto` 的显式拒绝文案（含引导语——错误文案要说清出路）。 */
   val AutoRemoved: String =
-    "Delegate: mode=\"auto\" is no longer accepted — the mode allocator has been removed, so the execution form is YOUR " +
-      "decision, not a model's. Pass mode=\"kernel\" or mode=\"dispatcher\" directly. " +
-      "（请直接指定 kernel 或 dispatcher，分配器已移除）(DELEGATE_MODE_AUTO_REMOVED)"
+    "Delegate: mode=\"auto\" is no longer accepted — the mode allocator has been removed, and kernel is the only active execution mode. " +
+      "Pass mode=\"kernel\" or omit mode directly. " +
+      "（请直接指定 kernel 或省略 mode，分配器已移除）(DELEGATE_MODE_AUTO_REMOVED)"
+
+  /** `dispatcher` 的显式拒绝文案（dispatcher / FlowMap 编排模式已退役，不静默降级）。 */
+  val DispatcherRemoved: String =
+    "Delegate: mode=\"dispatcher\" is no longer accepted — the dispatcher / FlowMap orchestration mode has been retired. " +
+      "Dispatch tasks with mode=\"kernel\" (or omit mode). " +
+      "（dispatcher / FlowMap 编排模式已退役，请改用 mode=\"kernel\" 或省略 mode）(DELEGATE_MODE_DISPATCHER_RETIRED)"
 
   /** Legacy merger mode 的显式拒绝文案（merger 角色已退场，不静默映射）。 */
   val MergerRemoved: String =
     "Delegate: mode=\"merger\" is no longer accepted — the merger role has been retired; full-green branches " +
       "merge into the local baseline by default (while push/publish/tag still require explicit author approval). " +
-      "Dispatch integration work as a normal kernel or dispatcher delegate. (DELEGATE_MODE_MERGER_RETIRED)"
+      "Dispatch integration work as a normal kernel delegate. (DELEGATE_MODE_MERGER_RETIRED)"
 
   /** 确定性缺省（不填 `mode` 时的生效值；spawn 腿的缺省参数 = 本值）。 */
   def default: ModeDecision =
@@ -103,6 +109,7 @@ object ModeParam:
     raw.map(_.trim.toLowerCase).filter(_.nonEmpty) match
       case None => Right(default)
       case Some("auto") => Left(AutoRemoved)
+      case Some(DualModeConfig.ModeDispatcher) => Left(DispatcherRemoved)
       case Some("merger") => Left(MergerRemoved)
       case Some(m) if DualModeConfig.isModeWord(m) =>
         Right(ModeDecision(m, ModeLeg.Param, "explicit mode parameter (zero model calls)"))
