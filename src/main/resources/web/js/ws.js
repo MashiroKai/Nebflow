@@ -819,7 +819,6 @@ async function remintHostSessionOutcome() {
     const deviceId = tabDeviceId || (typeof boundDeviceId === 'string' ? boundDeviceId.trim() : '');
     if (typeof deviceId !== 'string' || deviceId === '') return 'auth_failed';
     if (!tabDeviceId) {
-      setDeviceScopeId(deviceId);
       setActiveDeviceId(deviceId);
     }
     const mint = await fetch('/api/portal/console-ticket', {

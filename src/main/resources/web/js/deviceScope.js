@@ -7,22 +7,28 @@
 //      时触发全部订阅者（清空上一设备内存残留 + 重绘头像/会话/草稿/面板状态）；
 //   3. URL 设备指纹附加（appendDeviceQuery）：为头像与身份探针附加 ?d=<deviceId>。
 
-import { key, setDeviceScopeId } from './branding.js';
+import { key, getDeviceScopeId, setDeviceScopeId } from './branding.js';
 
 const TAB_DEVICE_KEY = key('tab_device_id');
 
 function readInitialDeviceId() {
+  let hasTicketWithoutDevice = false;
   try {
     if (typeof window !== 'undefined' && window.location && window.location.search) {
       const sp = new URLSearchParams(window.location.search);
       const q = (sp.get('device') || sp.get('deviceId') || sp.get('d') || '').trim();
       if (q) return q;
+      if (sp.has('ticket')) hasTicketWithoutDevice = true;
     }
   } catch { /* ignore */ }
   try {
     if (typeof sessionStorage !== 'undefined') {
-      const tabId = (sessionStorage.getItem(TAB_DEVICE_KEY) || '').trim();
-      if (tabId) return tabId;
+      if (hasTicketWithoutDevice) {
+        sessionStorage.removeItem(TAB_DEVICE_KEY);
+      } else {
+        const tabId = (sessionStorage.getItem(TAB_DEVICE_KEY) || '').trim();
+        if (tabId) return tabId;
+      }
     }
   } catch { /* ignore */ }
   try {
@@ -199,7 +205,7 @@ export function installDeviceFetchInterceptor() {
   fetchInterceptorInstalled = true;
   const rawFetch = window.fetch.bind(window);
   window.fetch = function deviceRoutedFetch(input, init) {
-    const dev = activeDeviceId;
+    const dev = activeDeviceId || getDeviceScopeId();
     if (!dev) return rawFetch(input, init);
     let rawUrl = '';
     try {

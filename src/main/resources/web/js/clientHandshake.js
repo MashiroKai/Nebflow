@@ -66,7 +66,6 @@ export async function handshake() {
     });
     if (res.ok) {
       payload = await res.json();
-      if (payload && typeof payload.deviceId === 'string') setDeviceScopeId(payload.deviceId);
       if (payload && typeof payload.deviceId === 'string' && payload.deviceId.trim()) {
         setActiveDeviceId(payload.deviceId);
       }
