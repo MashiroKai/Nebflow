@@ -2318,7 +2318,7 @@ export function resetChatForActiveSession() {
       // `.history-loader`（spinner + 「加载中…」，与翻页加载同一个件，非卡片/非气泡
       // 形态），historyPage 到场由 main.js 处理器同帧摘除。三档判据因此仍分开：
       // 加载中 = 这一行；有内容 = 零占位；失败/空态各有自己的面（不吃本条）。
-      if (!pv.dom.chat.children.length) showHistoryLoader();
+      if (!pv.dom.chat.children.length && pv.pagination.pendingInitialLoad) showHistoryLoader();
     }
 
     if (state.sessionPendingTools[sid]) {

@@ -940,13 +940,26 @@ function buildMediaStack(items, opts) {
   const announceFront = () => {
     area.dispatchEvent(new CustomEvent(EVENTS.NF_QUOTE_FRONT, { bubbles: true, detail: { index: front } }));
   };
+  const ensureLayerHydrated = (layer, i) => {
+    const item = items[i];
+    if (!item) return;
+    const media = /** @type {HTMLImageElement|HTMLVideoElement|HTMLAudioElement|null} */ (
+      layer.querySelector('img.pop-img, video.pop-video, audio.pop-audio')
+    );
+    if (!media || media.src || media.currentSrc || media.dataset.nfHydrated === '1' || media.dataset.nfMediaFailed === '1') return;
+    const wrap = media.closest('.pop-media') || layer;
+    const failed = (el) => appendFailureNote(wrap, el, () => hydrateMedia(media, item, failed));
+    hydrateMedia(media, item, failed);
+  };
   const applyLayers = () => {
     layers.forEach((layer, i) => {
       const p = (i - front + layers.length) % layers.length;
       layer.classList.remove('layer-front', 'layer-mid', 'layer-back');
       layer.classList.add(['layer-front', 'layer-mid', 'layer-back'][Math.min(p, 2)]);
       layer.style.zIndex = String(3 - Math.min(p, 2));
-      layer.classList.toggle('is-buried', p > VISIBLE_LAYERS - 1);
+      const buried = p > VISIBLE_LAYERS - 1;
+      layer.classList.toggle('is-buried', buried);
+      if (!buried || p === layers.length - 1) ensureLayerHydrated(layer, i);
     });
     announceFront();
   };
