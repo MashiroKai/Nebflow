@@ -152,7 +152,7 @@ end AskGatewayServices
 /* ═══════════════════════════════════════════════════════════════════════════
  * 活体检索源（§3.1 三路的进程内实现；gateway 装配注入）。
  *   ① 文件全文：os 直读（只读，16k 预算截断在拼装层）；
- *   ② 记忆检索：tools/stand-recall --json（三候选定位复用 MemoryRecallDaemon）；
+ *   ② 记忆检索：stand recall --json（三候选定位复用 MemoryRecallDaemon）；
  *   ③ 图谱邻接：WikiService.current(neblink).graph()——按文件名/rel 匹配节点，
  *     1-2 跳邻接标题 + summary（§3.1 的「锚段全文」以 summary + 首节名为代理，
  *     段落级快照走既有 GET /api/wiki/paragraph——实施假设，机制稿 §9 收敛）。

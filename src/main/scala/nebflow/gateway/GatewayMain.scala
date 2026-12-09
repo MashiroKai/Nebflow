@@ -1767,7 +1767,7 @@ object GatewayMain extends IOApp:
                                         // 记忆检索库自动入库（memory-recall 批 2026-10-22）：作者令
                                         // 「这个进库 应该要是我们使用stand自动的能力」——驻留守护按节流窗
                                         // （默认 ≥5 分钟）对 sessions/ 做脏探测，有增量即调
-                                        // tools/stand-recall --update --source auto（幂等 upsert，实测
+                                        // stand recall --update --source auto（幂等 upsert，实测
                                         // ~3s/10140 条库），主会话消息落盘后无需人工触发即进
                                         // <dataRoot>/memory-db/。kill-switch
                                         // nebflow.memoryRecall.enabled=false ⇒ 零纤维零子进程（完全回到

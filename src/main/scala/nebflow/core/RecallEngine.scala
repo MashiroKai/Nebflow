@@ -14,12 +14,12 @@ import scala.util.matching.Regex
 
 /**
  * `stand recall` 原生引擎（工具 CLI 原生化批 2026-12-01，作者令：
- * 「tools/stand-recall 像这个里面的工具，我都是要做成 cli 的而不是现在这样的
+ * 「stand recall 像这个里面的工具，我都是要做成 cli 的而不是现在这样的
  * python 脚本」）。
  *
  * == 迁移口径 ==
  *
- * python 孪生 `tools/stand-recall` 的检索库语义在本对象逐字段移植：
+ * python 孪生 `stand recall` 的检索库语义在本对象逐字段移植：
  *   - 库 schema / 写入路径 / FTS5 bigram 影子列 / bm25+近因衰减排序 / 输出
  *     （--json 键序、human 文本形态）与脚本完全兼容——同一 `memory.db` 双向
  *     可读（spec 以 python sqlite3 子进程读 JVM 写出的库为兼容证明）；

@@ -14,7 +14,7 @@ import scala.util.control.NonFatal
 /**
  * 词条索引库的**引擎读侧**（term-system v2 · ②，2026-11-05）。
  *
- * 库是单一 SQLite 文件 `<dataRoot>/wiki-index/terms.db`，由 `tools/stand-terms
+ * 库是单一 SQLite 文件 `<dataRoot>/wiki-index/terms.db`，由 `stand terms
  * rebuild` 全量重建（写侧只归 CLI，引擎**只读**）。本类回答作者那句话的两半：
  *   · 「引擎剥离出词条之后建立索引，然后方便去查询」——按名/别名/项目标签/主题
  *     标签/文档过滤的词条检索；
@@ -115,7 +115,7 @@ final class TermDb(val dbPath: os.Path):
     IO.blocking {
       val path = dbPath
       if !os.exists(path) then
-        degrade(s"$label|missing|$path", s"库不存在（$path）——先跑 tools/stand-terms rebuild")
+        degrade(s"$label|missing|$path", s"库不存在（$path）——先跑 stand terms rebuild")
         None
       else
         var conn: Connection = null
@@ -339,7 +339,7 @@ end TermDb
 
 object TermDb:
 
-  /** schema 大版本（与 `tools/stand-terms` 的 `SCHEMA_VERSION` 同一个数）。 */
+  /** schema 大版本（与 `stand terms` 的 `SCHEMA_VERSION` 同一个数）。 */
   val SchemaVersionKey = "schema_version"
   val LastRebuildKey = "last_rebuild"
   val SupportedSchemas: Set[String] = Set("1")
@@ -373,7 +373,7 @@ object TermDb:
   /** 每次查询现解一次路径：`setDataRoot` 换根与 env 覆盖都即时生效。 */
   def current: TermDb = new TermDb(resolvePath)
 
-  // ── 归一（与 tools/stand-terms 的 clean_name / name_key 同口径）────────
+  // ── 归一（与 stand terms 的 clean_name / name_key 同口径）────────
 
   /** 列表符号 / 标题符号前缀（`- `、`* `、`+ `、`# `）。 */
   private val ListBulletRe = raw"^[\s#*+\-]+".r

@@ -925,7 +925,7 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
   // Design doc §5 contract, pinned:
   //   1) paragraph index  — read the doc (local disk / peer channel), parse
   //      locally with the SAME WikiIndex the graph payload embeds;
-  //   2) best-effort tools/stand-recall — the xerj 按段检索 leg (memory-db).
+  //   2) best-effort stand recall — the xerj 按段检索 leg (memory-db).
   //      Process absent, timeout, zero hits: all silently skipped;
   //   3) doc-level fallback — {fallback:"doc", summary} — the contract
   //      floor. The graph NEVER depends on the runtime memory-db.
@@ -1147,8 +1147,8 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
   end readVaultDoc
 
   /**
-   * The xerj 按段检索 leg — best-effort `tools/stand-recall` (memory-db).
-   * Locates the CLI via STAND_RECALL_CLI (absolute) or `<cwd>/tools/stand-recall`;
+   * The xerj 按段检索 leg — best-effort `stand recall` (memory-db).
+   * Locates the CLI via STAND_RECALL_CLI (absolute) or `<cwd>/tools` (`stand-recall`);
    * anything absent/late/malformed ⇒ None (the graph must not depend on the
    * runtime memory-db — design §5 boundary clause 1).
    */
@@ -1156,7 +1156,7 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
     IO.blocking {
       val cli = sys.env.get("STAND_RECALL_CLI") match
         case Some(p) => os.Path(p, PathUtil.dataRoot)
-        case None => os.Path("tools/stand-recall", os.pwd)
+        case None => os.pwd / "tools" / "stand-recall"
       if !os.isFile(cli) then None
       else
         val query = anchor.stripPrefix("#").stripPrefix("^").take(120)

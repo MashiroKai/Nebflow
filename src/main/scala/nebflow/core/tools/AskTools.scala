@@ -19,7 +19,7 @@ import scala.util.control.NonFatal
  * 注），本文件不再承载任何只读文件工具）
  *
  * ask 专属两件（AskSessions.AskExclusiveTools 单点；通用只读五件在各自工具文件）：
- *   - message_record_search —— 消息检索 CLI 封装（tools/stand-recall，只读）；
+ *   - message_record_search —— 消息检索 CLI 封装（stand recall，只读）；
  *   - send_message_to_main_chat: Ask's message channel to the main session,
  *     delivered through AskHandoffPort (gateway ensureAgent main session
  *     ! ExternalEvent(source="ask") ⇒ injected 气泡 + 来源行引擎呈现链）。
@@ -226,7 +226,7 @@ object SendMessageToMainChatTool extends Tool:
 end SendMessageToMainChatTool
 
 /**
- * 消息检索 CLI 封装（机制稿 §5：`message_record_search`）——tools/stand-recall
+ * 消息检索 CLI 封装（机制稿 §5：`message_record_search`）——stand recall
  * 的只读进程封装（关键词/时间窗/角色过滤/--json），数据源只读（CLI 自身纪律：
  * 绝不写 sessions 目录，只写 memory-db 目录）。
  */
@@ -296,7 +296,7 @@ object MessageRecordSearchTool extends Tool:
               case None =>
                 Left(
                   ToolError(
-                    "message_record_search: stand-recall CLI not found (tools/stand-recall) — memory search unavailable."
+                    "message_record_search: stand-recall CLI not found (stand recall) — memory search unavailable."
                   )
                 )
               case Some(cli) =>

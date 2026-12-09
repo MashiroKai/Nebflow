@@ -5,7 +5,7 @@ import nebflow.shared.PathUtil
 
 /**
  * `stand recall` — 对话历史检索库原生子命令（工具 CLI 原生化批 2026-12-01，
- * 作者令：「tools/stand-recall … 我都是要做成 cli 的」）。
+ * 作者令：「stand recall … 我都是要做成 cli 的」）。
  *
  * 形态：标准 CliCommand（既有框架单点——注册于 CommandRegistry、离线归类于
  * CliRouter.OfflineCommands、旗标解析/帮助渲染走 CliParam 通用机制），引擎在

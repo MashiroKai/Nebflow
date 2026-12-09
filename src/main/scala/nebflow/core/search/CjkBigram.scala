@@ -6,7 +6,7 @@ package nebflow.core.search
  * 以「bigram 影子列 + 同变换查询」仿真：索引与查询两侧必须用同一变换
  * （口径单点）。本对象是两侧共同的唯一变换点。
  *
- * 语义（与 tools/stand-recall cjk_bigram_text 逐字对齐）：
+ * 语义（与 stand recall cjk_bigram_text 逐字对齐）：
  *   - CJK 连续串（长度 ≥ 2）→ 交叠 bigram（"检索引擎" → "检索 索引擎 引擎"）；
  *   - 单字 CJK 串 → 单字原样保留；
  *   - 非 CJK 字符 → 原样交还（unicode61 二次切分成词）。

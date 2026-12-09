@@ -14,7 +14,7 @@ import scala.jdk.CollectionConverters.*
  * 记忆检索库自动入库守护（memory-recall 批 2026-10-22）。
  *
  * 作者令：「这个进库 应该要是我们使用stand自动的能力」——主 agent 会话消息落盘后
- * 自动增量进 `<dataRoot>/memory-db/`，无需人工跑 `tools/stand-recall --update`。
+ * 自动增量进 `<dataRoot>/memory-db/`，无需人工跑 `stand recall --update`。
  *
  * == 挂接点选择（最小面裁定）==
  *
@@ -53,7 +53,7 @@ object MemoryRecallDaemon:
 
   private val logger = NebflowLogger.forName("nebflow.memory-recall")
 
-  /** 子进程输出里的计数行（tools/stand-recall --update 的固定首行形态）。 */
+  /** 子进程输出里的计数行（stand recall --update 的固定首行形态）。 */
   private val IndexedLine = """indexed: \+(\d+) msgs \((\d+) total\)""".r
 
   // ── 状态与单拍结果（spec 可观测面）─────────────────────────────────────
@@ -106,9 +106,9 @@ object MemoryRecallDaemon:
    * stand-recall 脚本定位：
    *   1. system prop `nebflow.memoryRecall.toolPath`（显式覆盖——打包安装 /
    *      spec 注入假脚本）；
-   *   2. `<dataRoot>/tools/stand-recall`（数据根 tools 惯例，~/.stand/bin/rg
+   *   2. `<dataRoot>/stand recall`（数据根 tools 惯例，~/.stand/bin/rg
    *      同款：隔离实例的根下只落自己的工具）；
-   *   3. `<user.dir>/tools/stand-recall`（仓内开发形态：sbt run / 测试的进程
+   *   3. `<user.dir>/stand recall`（仓内开发形态：sbt run / 测试的进程
    *      cwd = 仓根，与生产实例实测形态一致）。
    */
   def resolveToolPath(dataRoot: os.Path): Option[os.Path] =

@@ -35,7 +35,7 @@ object AskBashGuard:
   val ReadCommands: Set[String] =
     Set("grep", "rg", "ls", "cat", "head", "tail", "find", "wc")
 
-  /** 引擎自带检索/消息 CLI（tools/stand-*；PATH 解析，缺件即命令报错）。 */
+  /** 引擎自带检索/消息 CLI（stand <subcmd>；PATH 解析，缺件即命令报错）。 */
   val UtilityCommands: Set[String] = Set("stand-recall", "stand-messages")
 
   /**

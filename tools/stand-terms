@@ -52,14 +52,14 @@
 #     （rebuild = 只索引该 vault；查询命令 = 从该 vault 路径推出项目名并按其过滤）
 #
 #   例：
-#     tools/stand-terms rebuild                       # 全数据根所有项目 → 默认库
-#     tools/stand-terms show 墨族                      # 精确（含别名精确）
-#     tools/stand-terms show 墨 --fuzzy                # 子串模糊
-#     tools/stand-terms list --project stand --limit 20
-#     tools/stand-terms list --topic term-index
-#     tools/stand-terms doc GLOSSARY.md
-#     tools/stand-terms refs 词条索引库
-#     tools/stand-terms stats --json
+#     stand terms rebuild                       # 全数据根所有项目 → 默认库
+#     stand terms show 墨族                      # 精确（含别名精确）
+#     stand terms show 墨 --fuzzy                # 子串模糊
+#     stand terms list --project stand --limit 20
+#     stand terms list --topic term-index
+#     stand terms doc GLOSSARY.md
+#     stand terms refs 词条索引库
+#     stand terms stats --json
 #
 # 脚本定位（词条抽取出口找不到就说不清「数据从哪来」，故单独一条退出码）：
 #   --scripts DIR > 环境变量 STAND_WIKI_DOCS_SCRIPTS > <data_root>/plugins/
@@ -458,7 +458,7 @@ JOIN documents d ON d.id = t.doc_id;
 def connect(db_path, create=False):
     if not create and not Path(db_path).is_file():
         fail(EXIT_NO_DB, f"索引库不存在：{db_path}",
-             "先建库：tools/stand-terms rebuild（默认写到 <data_root>/wiki-index/terms.db）")
+             "先建库：stand terms rebuild（默认写到 <data_root>/wiki-index/terms.db）")
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(db_path))
     con.row_factory = sqlite3.Row
@@ -474,7 +474,7 @@ def open_query_db(db_path):
     except sqlite3.Error:
         con.close()
         fail(EXIT_NO_DB, f"库文件不是词条索引（缺 v_term_summary）：{db_path}",
-             "删掉重建：tools/stand-terms rebuild")
+             "删掉重建：stand terms rebuild")
     return con
 
 

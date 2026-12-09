@@ -90,7 +90,14 @@ object CommandRegistry:
       // 账本双库片 1c（structured-memory，2026-12-05）：append-only 一行 ——
       // `memory-db`（结构化记忆库只读读数：stats；零写面、离线归类）。
       // 本件 append-only：既有条目一字未动、未重排、未整表重格式化。
-      MemoryDbCommand
+      MemoryDbCommand,
+      // stand-<tool> 全局 CLI 化批（2026-12-09）：append-only 四行 ——
+      // `terms` / `messages` / `plugins` / `profile`（薄封装透传至对应脚本，
+      // 任何 cwd 可用；离线归类见 CliRouter.OfflineCommands）。
+      TermsCommand,
+      MessagesCommand,
+      PluginsCommand,
+      ProfileCommand
     ).map(c => c.name -> c).toMap
 
   def get(name: String): Option[CliCommand] = commands.get(name)
