@@ -2984,6 +2984,8 @@ object GatewayMain extends IOApp:
                                                                       _.neblinkServer.map(_.networkId).getOrElse("")
                                                                     ),
                                                                     logger
+                                                                  ) <+> HealthRoutes.rootHealthRoutes(
+                                                                    restApiRoutes.restApiCtx
                                                                   ) <+> GzipMiddleware(wsRoutes.routes))
                                                                 ).orNotFound
                                                                 portalHostFaces.bindHttpApp(gatewayApp)

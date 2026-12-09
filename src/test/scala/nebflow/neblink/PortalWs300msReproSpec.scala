@@ -2,6 +2,7 @@ package nebflow.neblink
 
 import cats.effect.IO
 import cats.effect.std.Queue
+import cats.syntax.all.*
 import fs2.Stream
 import munit.CatsEffectSuite
 import nebflow.neblink.core.*
@@ -171,4 +172,90 @@ class PortalWs300msReproSpec extends CatsEffectSuite:
         yield
           assertEquals(closes, Nil, s"unexpected WsClose: $closes")
           assert(dataFrames.size >= 12, s"expected >= 12 dataFrames, got ${dataFrames.size}")
+      }
+
+  test("repro: Ember WS + PortalTunnelBridge WsClose(1000, browser closed) while streaming"):
+    TunnelOriginMark.arm()
+    def wsRoutes(wsb: WebSocketBuilder2[IO]): HttpRoutes[IO] =
+      HttpRoutes.of[IO] { case GET -> Root / "ws" =>
+        for
+          q <- Queue.unbounded[IO, WebSocketFrame]
+          _ <- (1 to 200).toList.traverse_(i => q.offer(WebSocketFrame.Text(s"""{"type":"msg","i":$i,"pad":"${"x" * 10000}"}""")))
+          res <- wsb.build(
+            send = Stream.fromQueueUnterminated(q).merge(Stream.awakeEvery[IO](1.millis).map(d => WebSocketFrame.Text(s"""{"type":"tick","t":${d.toMillis}}"""))),
+            receive = _.evalMap {
+              case WebSocketFrame.Text(_, _) => q.offer(WebSocketFrame.Text("""{"type":"pong"}"""))
+              case _ => IO.unit
+            }
+          )
+        yield res
+      }
+
+    EmberServerBuilder
+      .default[IO]
+      .withHost(Host.fromString("127.0.0.1").get)
+      .withPort(Port.fromInt(0).get)
+      .withHttpWebSocketApp(wsb => wsRoutes(wsb).orNotFound)
+      .build
+      .use { server =>
+        val port = server.address.getPort
+        val faces = new PortalHostFaces(gatewayPort = port)
+        val deps = mkDeps(faces)
+        val fake = new FakeWebSocket(delayMs = 0L)
+        val bridge = new PortalTunnelBridge(deps, new RelayFrameSender(fake), portalV2 = true)
+        val rid = "22222222-2222-4333-8444-555555555555"
+        for
+          fiber <- bridge.run.start
+          _ = bridge.enqueueFrame(WsOpen(rid, "/ws", None, None))
+          _ <- IO.sleep(300.millis)
+          _ = bridge.enqueueFrame(WsFrame(rid, "text", """{"type":"takeoverIdentify","clientId":"c1"}""".getBytes(UTF_8), fin = true))
+          _ <- IO.sleep(200.millis)
+          _ = bridge.enqueueFrame(WsClose(rid, 1000, "browser closed"))
+          _ <- IO.sleep(500.millis)
+          frames = decodeSent(fake)
+          closes = frames.collect { case c: WsClose => c }
+          _ <- bridge.teardown()
+          _ <- fiber.cancel
+        yield
+          assertEquals(closes, Nil, s"relay-initiated WsClose must not echo 1011/33047 back to relay: $closes")
+      }
+
+  test("PortalTunnelBridge sanitizes invalid WsClose code/reason and exits cleanly"):
+    TunnelOriginMark.arm()
+    def wsRoutes(wsb: WebSocketBuilder2[IO]): HttpRoutes[IO] =
+      HttpRoutes.of[IO] { case GET -> Root / "ws" =>
+        for
+          q <- Queue.unbounded[IO, WebSocketFrame]
+          res <- wsb.build(
+            send = Stream.fromQueueUnterminated(q),
+            receive = _.evalMap(_ => IO.unit)
+          )
+        yield res
+      }
+
+    EmberServerBuilder
+      .default[IO]
+      .withHost(Host.fromString("127.0.0.1").get)
+      .withPort(Port.fromInt(0).get)
+      .withHttpWebSocketApp(wsb => wsRoutes(wsb).orNotFound)
+      .build
+      .use { server =>
+        val port = server.address.getPort
+        val faces = new PortalHostFaces(gatewayPort = port)
+        val deps = mkDeps(faces)
+        val fake = new FakeWebSocket(delayMs = 0L)
+        val bridge = new PortalTunnelBridge(deps, new RelayFrameSender(fake), portalV2 = true)
+        val rid = "33333333-2222-4333-8444-555555555555"
+        for
+          fiber <- bridge.run.start
+          _ = bridge.enqueueFrame(WsOpen(rid, "/ws", None, None))
+          _ <- IO.sleep(200.millis)
+          _ = bridge.enqueueFrame(WsClose(rid, 1005, "x" * 200))
+          _ <- IO.sleep(300.millis)
+          frames = decodeSent(fake)
+          closes = frames.collect { case c: WsClose => c }
+          _ <- bridge.teardown()
+          _ <- fiber.cancel
+        yield
+          assertEquals(closes, Nil, s"relay-initiated WsClose must not echo back: $closes")
       }

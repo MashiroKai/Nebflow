@@ -605,4 +605,38 @@ class HealthRoutesSpec extends FunSuite:
     assertEquals(nebflow.Version.compareVersions("1.2.x", "1.2.0"), None)
     // 现值形态自证：本引擎版本可解析（否则本批判定面形同虚设）
     assert(nebflow.Version.compareVersions(nebflow.Version.string, nebflow.Version.string).isDefined)
+
+  test("root /health: GET and OPTIONS serve probeLocalEngine contract with loopback CORS + PNA"):
+    val sessions = GatewaySessionStore.create().unsafeRunSync()
+    val r = new RestApiRoutes(
+      tokenRef = cats.effect.Ref.unsafe[IO, String](TestToken),
+      sessions = sessions,
+      configRef = cats.effect.Ref.unsafe[IO, NebflowServiceConfig](
+        NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))
+      ),
+      sharedResources = mkResources,
+      sessionStore = null,
+      wsRoutes = null
+    )
+    val app = Router("/api" -> r.routes, "/" -> HealthRoutes.rootHealthRoutes(r.restApiCtx)).orNotFound
+    val getOk = app.run(req(path = "/health", origin = Some(PortalOrigin))).unsafeRunSync()
+    assertEquals(getOk.status, Status.Ok)
+    assertEquals(header(getOk, "Access-Control-Allow-Origin"), Some(PortalOrigin))
+    assertEquals(header(getOk, "Access-Control-Allow-Private-Network"), Some("true"))
+    assertEquals(header(getOk, "Vary"), Some("Origin"))
+    assertEquals(bodyJson(getOk).hcursor.downField("status").as[String].toOption, Some("ok"))
+
+    val optOk = app.run(req(method = Method.OPTIONS, path = "/health", origin = Some(PortalOrigin))).unsafeRunSync()
+    assertEquals(optOk.status, Status.NoContent)
+    assertEquals(header(optOk, "Access-Control-Allow-Origin"), Some(PortalOrigin))
+    assertEquals(header(optOk, "Access-Control-Allow-Methods"), Some("GET, OPTIONS"))
+    assertEquals(header(optOk, "Access-Control-Allow-Private-Network"), Some("true"))
+
+    val getLan = app.run(req(path = "/health", origin = Some(PortalOrigin), remote = Some(SpecRequests.Lan))).unsafeRunSync()
+    assertEquals(getLan.status, Status.Ok)
+    assertEquals(header(getLan, "Access-Control-Allow-Origin"), None)
+
+    val getEvil = app.run(req(path = "/health", origin = Some("https://evil.example"))).unsafeRunSync()
+    assertEquals(getEvil.status, Status.Ok)
+    assertEquals(header(getEvil, "Access-Control-Allow-Origin"), None)
 end HealthRoutesSpec

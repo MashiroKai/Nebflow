@@ -688,13 +688,25 @@ private[neblink] final class PortalTunnelBridge(
         }
       case WsCycle.DownlinkItem.LocalClose(code, reason) =>
         // Server-initiated ws_close: drain-then-close — pending frames went
-        // first, now complete the local close handshake. The local endpoint's
-        // onClose then queues the uplink ws_close echo (close propagates both
-        // ways); the uplink pump exits on that tail marker by itself.
+        // first, now close the local WS. Validate close code/reason per JDK
+        // WebSocket.sendClose rules (1000 or 3000..4999, reason <= 123 UTF-8 bytes)
+        // so invalid relay close codes don't throw IllegalArgumentException and
+        // leave the local socket open; on any failure (or after sendClose),
+        // abort if needed and signal Stop so upPump never leaks.
+        val validCode = if code == 1000 || (code >= 3000 && code <= 4999) then code else 1000
+        val safeReason = PortalTunnelBridge.truncateUtf8(Option(reason).getOrElse(""), 123)
         IO.blocking {
-          try cycle.local.sendClose(code, reason)
-          catch case _: Exception => ()
-        }.void
+          try
+            cycle.local.sendClose(validCode, safeReason).get(500, TimeUnit.MILLISECONDS)
+            ()
+          catch
+            case _: Exception =>
+              try cycle.local.abort()
+              catch case _: Exception => ()
+        } *> IO {
+          cycle.offerControl(WsCycle.UplinkItem.Stop)
+          cycle.uplinkSignal.release()
+        }
       case WsCycle.DownlinkItem.LocalGone =>
         // The local endpoint died (onClose/onError): nothing more to forward.
         IO.unit
@@ -768,6 +780,8 @@ private[neblink] final class PortalTunnelBridge(
           .send(PortalWireCodec.encode(PortalWireCodec.WsClose(cycle.requestId, code, reason)))
           .flatMap(_ => cancelPump(cycle.downPump)) // tail: stop the other pump, this one returns
           .handleErrorWith(_ => IO.unit) // relay socket dying; teardown owns the rest
+      case WsCycle.UplinkItem.Stop =>
+        cancelPump(cycle.downPump)
     }
 
   /**
@@ -879,6 +893,7 @@ private[neblink] final class PortalTunnelBridge(
       case None =>
         logger.debug(s"portal ws_close for unknown cycle requestId=${frame.requestId} — ignored")
       case Some(cycle) =>
+        cycle.relayClosed.set(true)
         logger.info(
           s"portal ws_close from relay: requestId=${frame.requestId} code=${frame.code} reason=${frame.reason}"
         ) *> (
@@ -981,22 +996,28 @@ private[neblink] final class PortalTunnelBridge(
           ws.abort()
 
     override def onText(ws: WebSocket, data: CharSequence, last: Boolean): CompletionStage[?] =
-      if !failed then received(ws, "text", messages.text(data, last))
+      if !failed && !cycle.relayClosed.get() then received(ws, "text", messages.text(data, last))
       null
 
     override def onBinary(ws: WebSocket, data: java.nio.ByteBuffer, last: Boolean): CompletionStage[?] =
-      if !failed then received(ws, "binary", messages.binary(data, last))
+      if !failed && !cycle.relayClosed.get() then received(ws, "binary", messages.binary(data, last))
       null
 
     override def onClose(ws: WebSocket, statusCode: Int, reason: String): CompletionStage[?] =
       messages.reset()
       if !failed then
         failed = true
-        logger.infoSync(
-          s"portal local ws closed: requestId=$requestId source=local-onClose code=$statusCode reason=$reason"
-        )
         wsCycles.remove(requestId, cycle)
-        offerUp(WsCycle.UplinkItem.RelayClose(statusCode, reason))
+        if cycle.relayClosed.get() then
+          logger.debugSync(
+            s"portal local ws closed after relay ws_close: requestId=$requestId code=$statusCode reason=$reason"
+          )
+          offerUp(WsCycle.UplinkItem.Stop)
+        else
+          logger.infoSync(
+            s"portal local ws closed: requestId=$requestId source=local-onClose code=$statusCode reason=$reason"
+          )
+          offerUp(WsCycle.UplinkItem.RelayClose(statusCode, reason))
         cycle.toLocal.offer(WsCycle.DownlinkItem.LocalGone)
       null
 
@@ -1004,11 +1025,17 @@ private[neblink] final class PortalTunnelBridge(
       messages.reset()
       if !failed then
         failed = true
-        logger.warnSync(
-          s"portal local ws error: requestId=$requestId source=local-onError code=1011 err=${NeblinkRelayTunnel.describeErr(error)}"
-        )
         wsCycles.remove(requestId, cycle)
-        offerUp(WsCycle.UplinkItem.RelayClose(1011, error.getClass.getSimpleName))
+        if cycle.relayClosed.get() then
+          logger.debugSync(
+            s"portal local ws ended after relay ws_close: requestId=$requestId err=${NeblinkRelayTunnel.describeErr(error)}"
+          )
+          offerUp(WsCycle.UplinkItem.Stop)
+        else
+          logger.warnSync(
+            s"portal local ws error: requestId=$requestId source=local-onError code=1011 err=${NeblinkRelayTunnel.describeErr(error)}"
+          )
+          offerUp(WsCycle.UplinkItem.RelayClose(1011, error.getClass.getSimpleName))
         cycle.toLocal.offer(WsCycle.DownlinkItem.LocalGone)
 
     /** #949：uplink 满态处置核心在 [[offerUplinkAwaitCapacity]]（排队等容量，不丢件）。 */
@@ -2221,6 +2248,7 @@ private[neblink] object PortalTunnelBridge:
     val upPump =
       new java.util.concurrent.atomic.AtomicReference[Option[cats.effect.Fiber[IO, Throwable, Unit]]](None)
     private val activated = new java.util.concurrent.atomic.AtomicBoolean(false)
+    val relayClosed = new java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** #949 面一：同因「inbox full」限频报警器（每周期一个；本地 listener 单生产者）。 */
     val alarm = new UplinkFullAlarm(requestId)
@@ -2256,12 +2284,14 @@ private[neblink] object PortalTunnelBridge:
         // 风险）；投影到 v1 面让死信件与既有格式同形（replay 只认 frameText）。
         PortalWireCodec.WsFrame(requestId, kind, data, fin = true)
       case WsCycle.UplinkItem.RelayClose(code, reason) => PortalWireCodec.WsClose(requestId, code, reason)
+      case WsCycle.UplinkItem.Stop => PortalWireCodec.WsClose(requestId, 1000, "")
 
     def itemKind(item: WsCycle.UplinkItem): String = item match
       case _: WsCycle.UplinkItem.OpenResult => "open_result"
       case _: WsCycle.UplinkItem.Frame => "ws_frame"
       case _: WsCycle.UplinkItem.Sharded => "ws_data_frame"
       case _: WsCycle.UplinkItem.RelayClose => "relay_close"
+      case WsCycle.UplinkItem.Stop => "stop"
 
     def itemBytes(item: WsCycle.UplinkItem): Long = item match
       case WsCycle.UplinkItem.Frame(f) => f.data.length.toLong
@@ -2298,6 +2328,9 @@ private[neblink] object PortalTunnelBridge:
       /** Tail item: propagate the close up to the relay, then the pump exits. */
       final case class RelayClose(code: Int, reason: String) extends UplinkItem
 
+      /** Silent stop: relay already closed the cycle, so exit upPump without echoing ws_close. */
+      case object Stop extends UplinkItem
+
     /**
      * 阶段 1 分类单点（2026-12-05）：控制件 = 周期控制面（`ws_open_result` /
      * `relay_close`）。分类只影响**本机排队**（走哪条队列、是否参与数据容量
@@ -2308,8 +2341,20 @@ private[neblink] object PortalTunnelBridge:
     def isControlItem(item: WsCycle.UplinkItem): Boolean = item match
       case _: WsCycle.UplinkItem.OpenResult => true
       case _: WsCycle.UplinkItem.RelayClose => true
+      case WsCycle.UplinkItem.Stop => true
       case _ => false
   end WsCycle
+
+  private[neblink] def truncateUtf8(s: String, maxBytes: Int): String =
+    if s.isEmpty || maxBytes <= 0 then ""
+    else if s.getBytes(UTF_8).length <= maxBytes then s
+    else
+      val encoder = UTF_8.newEncoder()
+      val buf = java.nio.ByteBuffer.allocate(maxBytes)
+      val cb = java.nio.CharBuffer.wrap(s)
+      encoder.encode(cb, buf, true)
+      encoder.flush(buf)
+      new String(buf.array(), 0, buf.position(), UTF_8)
 
   /**
    * v1.3 上行改道单点（设计 §5.1）：portal-v2 ⇒ **先整消息压缩判定、后按 raw

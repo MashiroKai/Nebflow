@@ -28,6 +28,54 @@ import org.http4s.headers.`Content-Type`
  */
 private[gateway] object HealthRoutes:
 
+  /**
+   * 根路径 `/health` 探测面（直连近路契约）：`stand-website` 的 `probeLocalEngine`
+   * 请求 `http://localhost:<uiPort>/health`（非 `/api/health`）带 `mode: "cors"`
+   * 并校验 `deviceId` 与 `Access-Control-Allow-Origin`。挂载在 `GatewayMain` 的 `"/"`
+   * 下，与 `/api/health` 共用同一响应与白名单 CORS/PNA 判据。
+   */
+  def rootHealthRoutes(ctx: RestApiCtx): HttpRoutes[IO] =
+    HttpRoutes.of[IO] {
+      case req @ GET -> Root / "health" => healthGetResponse(ctx, req)
+      case req @ OPTIONS -> Root / "health" => healthOptionsResponse(req)
+    }
+
+  private def healthOptionsResponse(req: Request[IO]): IO[Response[IO]] =
+    NoContent().map(_.putHeaders(probeCorsHeaders(req)*))
+
+  private def healthGetResponse(ctx: RestApiCtx, req: Request[IO]): IO[Response[IO]] =
+    import ctx.*
+    sharedResources.updateConvergence
+      .traverse(_.healthJson)
+      .map(_.flatten)
+      .flatMap { extra =>
+        val updateKey = extra.map(u => Json.obj("update" -> u)).getOrElse(Json.obj())
+        val fleetKey = sharedResources.fleetUpdate
+          .map(_ =>
+            Json.obj(
+              "fleet" -> nebflow.core.hotupdate.FleetUpdateCoordinator.selfReportJson(writable = true)
+            )
+          )
+          .getOrElse(Json.obj())
+        sharedResources.providerRegistry.throttleHealthJson.flatMap { throttleKey =>
+          sharedResources.providerConcurrencyJson.flatMap { concKey =>
+            val concStateKey = if concKey.isNull then Json.obj() else Json.obj("providerConcurrency" -> concKey)
+            val extraAll =
+              throttleKey
+                .fold(updateKey)(t => updateKey.deepMerge(Json.obj("throttle" -> t)))
+                .deepMerge(concStateKey)
+            ClientVersionHandshake.readout(req).flatMap { clientKey =>
+              HealthPayload.build(
+                sharedResources.healthMonitor,
+                extraAll.deepMerge(fleetKey).deepMerge(clientKey)
+              )
+            }
+          }
+        }
+      }
+      .flatMap(nearPathProbePayload(req, _))
+      .flatMap(Ok(_).map(_.putHeaders(probeCorsHeaders(req)*)))
+
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
     HttpRoutes.of[IO] {
@@ -37,65 +85,7 @@ private[gateway] object HealthRoutes:
       // 但搜索 API 正常" is visible at a glance. `status` stays "ok" while the
       // gateway serves (the watchdog keys on HTTP 200).
       case req @ GET -> Root / "health" =>
-        // Payload construction is SINGLE-SOURCED in
-        // `nebflow.core.hotrestart.HealthPayload.build` (hotupdate batch 2, G3): the
-        // hot-restart door self-check (tier 3 "port-serving" / tier 4 "version-match")
-        // reads the very same payload over HTTP, so the version a successor
-        // advertises can never drift from what this endpoint serves. Fields,
-        // field order and value semantics are unchanged (byte-compatible body).
-        // 统一更新收敛闭环（M3 ③）：`update` 键 = 最近挂账/决策读数，**仅当有状态
-        // 可报时出现**（无键 = 默认载荷逐字节不变，探针契约零回归）。
-        // 本地加速批 ②（v2 §3.3 步骤1-2）：环回腿额外并 `deviceId` 键 —— 门户页
-        // 同机探测的身份核对锚（与 URL `?device=` 一致才允许近路切换）。键只在
-        // 「环回腿 ∧ 本机已铸身份」时出现，与 `update` 键同一「有状态才出现」
-        // 纪律；非环回腿/未铸身份 = 默认载荷逐字节不变。CORS 白名单应答只发生
-        // 在环回腿上（见 probeCorsHeaders）——LAN/隧道腿照旧零 CORS 头。
-        sharedResources.updateConvergence
-          .traverse(_.healthJson)
-          .map(_.flatten)
-          .flatMap { extra =>
-            val updateKey = extra.map(u => Json.obj("update" -> u)).getOrElse(Json.obj())
-            // 429 反应式并发闸批（作者令 2026-10-29 21:32）：`throttle` 键 = 各
-            // provider 账户的当前限流档位（limit/rung/inFlight/queued）。「有状态
-            // 才出现」纪律同 `update`/`deviceId`：总闸关或从无闸 ⇒ None ⇒ 载荷
-            // 逐字节不变（探针契约零回归）。
-            //
-            // fleet 批（2026-11-01）：`fleet` 键 = **能力自报**（protocol / hotUpdate /
-            // minRemoteVersion）——全设备统一更新的「接口能力自报」腿就是读它，另一腿
-            // 是版本号门槛（`UpdateCapability.verdict`）。未装配 fleet 协调器 ⇒ 不出现键
-            // （同纪律：默认载荷逐字节不变，探针契约零回归）。
-            val fleetKey = sharedResources.fleetUpdate
-              .map(_ =>
-                Json.obj(
-                  "fleet" -> nebflow.core.hotupdate.FleetUpdateCoordinator.selfReportJson(writable = true)
-                )
-              )
-              .getOrElse(Json.obj())
-            sharedResources.providerRegistry.throttleHealthJson.flatMap { throttleKey =>
-              // provider 并发占坑（provider-concurrency 批，2026-11-06）：`providerConcurrency`
-              // 键 =「有状态才出现」纪律同 throttle——registry 未装配（测试/极早期）⇒
-              // Null ⇒ 键不出现，默认载荷逐字节不变。
-              sharedResources.providerConcurrencyJson.flatMap { concKey =>
-                val concStateKey = if concKey.isNull then Json.obj() else Json.obj("providerConcurrency" -> concKey)
-                val extraAll =
-                  throttleKey
-                    .fold(updateKey)(t => updateKey.deepMerge(Json.obj("throttle" -> t)))
-                    .deepMerge(concStateKey)
-                // 客户端版本握手（去主机化 §6.1，作者令 2026-12-05 17:36「加版本握手，
-                // 能提示升级」）：带 `X-Nf-Client-Version` 的请求并 `clientCompat` 键
-                // （+ 一行 INFO 记录）；**缺头 ⇒ 空对象 ⇒ 载荷逐字节同基线**——与
-                // `update`/`deviceId`/`throttle`/`fleet` 同一「有状态才出现」纪律。
-                ClientVersionHandshake.readout(req).flatMap { clientKey =>
-                  HealthPayload.build(
-                    sharedResources.healthMonitor,
-                    extraAll.deepMerge(fleetKey).deepMerge(clientKey)
-                  )
-                }
-              }
-            }
-          }
-          .flatMap(nearPathProbePayload(req, _))
-          .flatMap(Ok(_).map(_.putHeaders(probeCorsHeaders(req)*)))
+        healthGetResponse(ctx, req)
 
       // ── 热重启「排水/退出」在带内门（jar 形态批 2026-11-29）────────────────────
       // 为什么需要（不是又一套编排）: 已安装形态是**无控制台的分离 JVM**
@@ -234,7 +224,7 @@ private[gateway] object HealthRoutes:
       // 白名单闸 —— 非白名单 origin / 非环回腿 = 裸 204 无 CORS 头（浏览器不可
       // 读 ⇒ 门户停留现状，批 ④ 的降级语义）。
       case req @ OPTIONS -> Root / "health" =>
-        NoContent().map(_.putHeaders(probeCorsHeaders(req)*))
+        healthOptionsResponse(req)
 
       // 同机近路探测的「端口锚」腿（本地回路短路批，2026-10-22 诊断修复批——
       // 「本地点大文件触发重连」：控制台页经隧道加载时，本机文件字节全走
