@@ -61,7 +61,7 @@ export function bottomChromeLayers(root = document) {
  * 常量不会。
  * @type {readonly string[]}
  */
-export const BGAGENT_BOTTOM_CHROME = Object.freeze(['.bgagent-stop-fab', '#bgagent-footer']);
+export const BGAGENT_BOTTOM_CHROME = Object.freeze(['#bgagent-bottom-bar', '.bgagent-stop-fab', '#bgagent-footer']);
 
 /**
  * 任意层清册下的「滚动容器底部让位」= 各层上缘到容器底边的**最远**距离（并集）。
@@ -173,13 +173,14 @@ export function watchTailGrowth(region, onChange, options = {}) {
  * @param {string} propName 自定义属性名
  * @returns {() => void} 停止函数：断开观察并撤掉属性
  */
-export function watchBottomReserve(chatEl, selectors, host, propName) {
+export function watchBottomReserve(chatEl, selectors, host, propName, onPublish) {
   /** @type {ResizeObserver|null} */
   let ro = null;
   /** @type {MutationObserver|null} */
   let mo = null;
   /** @type {Set<Element>} */
   const observed = new Set([chatEl]);
+  let lastPx = -1;
   const observeLayer = (el) => {
     if (!ro || !el || observed.has(el)) return;
     observed.add(el);
@@ -188,6 +189,12 @@ export function watchBottomReserve(chatEl, selectors, host, propName) {
   const publish = () => {
     const px = reserveForLayers(chatEl, selectors);
     host.style.setProperty(propName, `${px.toFixed(2)}px`);
+    if (typeof onPublish === 'function' && Math.abs(px - lastPx) > 0.05) {
+      lastPx = px;
+      onPublish(px);
+    } else {
+      lastPx = px;
+    }
   };
   const sync = () => {
     for (const selector of selectors) observeLayer(chatEl.ownerDocument.querySelector(selector));

@@ -202,6 +202,7 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
 }
 .bgagent-overlay .flow-agent-chat {
   overflow-anchor: none;
+  overflow-x: hidden;
 }
 .bgagent-vspacer-top,
 .bgagent-vspacer-bottom {
@@ -241,6 +242,7 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
   margin: auto;
   width: min(760px, calc(100vw - 48px));
   height: min(84vh, 860px);
+  overflow: hidden;
 }
 body.mobile-layer .bgagent-overlay .flow-agent-modal {
   width: 100%;
@@ -267,18 +269,22 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
   position: relative;
   top: auto; left: auto; transform: none;
   justify-self: center;
+  min-width: 0;
   max-width: min(440px, 100%);
   padding: 7px 18px;
   border-radius: var(--ds-radius-pill);
   border: 1px solid var(--glass-border);
   background: var(--nf-glass-input-bg);
+  -webkit-backdrop-filter: var(--nf-glass-input-filter);
+  backdrop-filter: var(--nf-glass-input-filter);
   color: var(--color-text);
   font-size: var(--ds-fs-body);
   font-weight: var(--ds-fw-title);
   box-shadow: var(--btn-shadow);
-  white-space: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: center;
-  line-height: 1.3;
 }
 .bgagent-info-fab {
   position: relative;
@@ -321,8 +327,8 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
 .bgagent-overlay .flow-agent-chat {
   padding-top: 72px;
   scroll-padding-top: 72px;
-  padding-bottom: 84px;
-  scroll-padding-bottom: 84px;
+  padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3, 12px));
+  scroll-padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3, 12px));
 }
 /* ── 底部控制栏（无边框轻盈悬浮设计，desktop + mobile 统一）──────────── */
 .bgagent-bottom-bar {
@@ -1067,6 +1073,22 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
       if (floatingHeader && floatingHeader.isConnected) createIconsIn(floatingHeader);
     });
     updateFooterStatus(entry);
+    if (entry.stopTailReserve) entry.stopTailReserve();
+    entry.stopTailReserve = watchBottomReserve(
+      entry.container,
+      BGAGENT_BOTTOM_CHROME,
+      popupOverlay,
+      '--bgagent-chat-reserve',
+      () => {
+        if (entry.view.stream.scrollSnapped) {
+          requestAnimationFrame(() => {
+            if (entry.view.stream.scrollSnapped && entry.container.isConnected) {
+              entry.container.scrollTop = entry.container.scrollHeight;
+            }
+          });
+        }
+      },
+    );
 
     setTimeout(() => {
       if (currentStepId !== nodeSessionId || !popupOverlay || !entry.view.visible) return;
@@ -1075,10 +1097,6 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
       });
       if (bgMobileChromeApi) {
         updateFooterStatus(entry);
-        if (entry.stopTailReserve) entry.stopTailReserve();
-        entry.stopTailReserve = watchBottomReserve(
-          entry.container, BGAGENT_BOTTOM_CHROME, popupOverlay, '--bgagent-chat-reserve',
-        );
       }
       setTimeout(() => {
         if (currentStepId !== nodeSessionId || !popupOverlay || !entry.view.visible) return;
