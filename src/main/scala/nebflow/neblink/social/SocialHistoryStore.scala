@@ -8,7 +8,7 @@ import nebflow.core.SocialSearchMessageHit
 import nebflow.shared.PathUtil
 import nebflow.neblink.core.*
 import nebflow.neblink.core.FriendCodecs.given
-import nebflow.shared.{FriendSummary, GroupSummary}
+import nebflow.shared.{FriendSummary, GroupSummary, SocialMessageEntry, SocialMessageWindow}
 import org.slf4j.LoggerFactory
 import org.sqlite.SQLiteConfig
 
@@ -504,6 +504,188 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
       finally ps.close()
     }.map(_.map(_.getOrElse(Nil)))
 
+  /**
+   * Keyset-paginated message window (`around` | `before` | `after` | latest).
+   * Strictly uses `message_id` keyset predicates — zero `OFFSET`.
+   */
+  def listMessagesWindow(
+    conversationId: String,
+    around: Option[Long] = None,
+    before: Option[Long] = None,
+    after: Option[Long] = None,
+    limit: Int = 50
+  ): IO[Either[SocialStoreError, SocialMessageWindow]] =
+    val boundedLimit = math.max(1, math.min(limit, 200))
+
+    def readRow(rs: java.sql.ResultSet): SocialMessageEntry =
+      SocialMessageEntry(
+        id = rs.getLong("message_id"),
+        senderId = rs.getString("sender_id"),
+        kind = rs.getString("kind"),
+        body = rs.getString("body"),
+        createdAt = rs.getLong("created_at")
+      )
+
+    def queryDesc(conn: java.sql.Connection, sql: String, setup: java.sql.PreparedStatement => Unit): List[SocialMessageEntry] =
+      val ps = conn.prepareStatement(sql)
+      try
+        setup(ps)
+        val rs = ps.executeQuery()
+        try
+          val buf = List.newBuilder[SocialMessageEntry]
+          while rs.next() do buf += readRow(rs)
+          buf.result()
+        finally rs.close()
+      finally ps.close()
+
+    def existsMsg(conn: java.sql.Connection, sql: String, setup: java.sql.PreparedStatement => Unit): Boolean =
+      val ps = conn.prepareStatement(sql)
+      try
+        setup(ps)
+        val rs = ps.executeQuery()
+        try rs.next()
+        finally rs.close()
+      finally ps.close()
+
+    withRead { conn =>
+      (around, before, after) match
+        case (Some(anchorId), _, _) =>
+          val beforeTarget = boundedLimit / 2
+          val rawBefore =
+            if beforeTarget > 0 then
+              queryDesc(
+                conn,
+                """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json
+                  |FROM messages
+                  |WHERE conversation_id = ? AND message_id < ?
+                  |ORDER BY message_id DESC
+                  |LIMIT ?
+                  |""".stripMargin,
+                ps =>
+                  ps.setString(1, conversationId)
+                  ps.setLong(2, anchorId)
+                  ps.setInt(3, beforeTarget + 1)
+              )
+            else Nil
+          val hasBefore =
+            if beforeTarget > 0 then rawBefore.size > beforeTarget
+            else
+              existsMsg(
+                conn,
+                "SELECT 1 FROM messages WHERE conversation_id = ? AND message_id < ? LIMIT 1",
+                ps =>
+                  ps.setString(1, conversationId)
+                  ps.setLong(2, anchorId)
+              )
+          val beforeMsgs = rawBefore.take(beforeTarget).reverse
+
+          val anchorMsgs = queryDesc(
+            conn,
+            """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json
+              |FROM messages
+              |WHERE conversation_id = ? AND message_id = ?
+              |LIMIT 1
+              |""".stripMargin,
+            ps =>
+              ps.setString(1, conversationId)
+              ps.setLong(2, anchorId)
+          )
+
+          val afterTarget = math.max(0, boundedLimit - beforeMsgs.size - anchorMsgs.size)
+          val rawAfter =
+            if afterTarget > 0 then
+              queryDesc(
+                conn,
+                """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json
+                  |FROM messages
+                  |WHERE conversation_id = ? AND message_id > ?
+                  |ORDER BY message_id ASC
+                  |LIMIT ?
+                  |""".stripMargin,
+                ps =>
+                  ps.setString(1, conversationId)
+                  ps.setLong(2, anchorId)
+                  ps.setInt(3, afterTarget + 1)
+              )
+            else Nil
+          val hasAfter =
+            if afterTarget > 0 then rawAfter.size > afterTarget
+            else
+              existsMsg(
+                conn,
+                "SELECT 1 FROM messages WHERE conversation_id = ? AND message_id > ? LIMIT 1",
+                ps =>
+                  ps.setString(1, conversationId)
+                  ps.setLong(2, anchorId)
+              )
+          val afterMsgs = rawAfter.take(afterTarget)
+          SocialMessageWindow(beforeMsgs ++ anchorMsgs ++ afterMsgs, hasBefore = hasBefore, hasAfter = hasAfter)
+
+        case (None, Some(beforeId), _) =>
+          val raw = queryDesc(
+            conn,
+            """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json
+              |FROM messages
+              |WHERE conversation_id = ? AND message_id < ?
+              |ORDER BY message_id DESC
+              |LIMIT ?
+              |""".stripMargin,
+            ps =>
+              ps.setString(1, conversationId)
+              ps.setLong(2, beforeId)
+              ps.setInt(3, boundedLimit + 1)
+          )
+          val hasBefore = raw.size > boundedLimit
+          val hasAfter = existsMsg(
+            conn,
+            "SELECT 1 FROM messages WHERE conversation_id = ? AND message_id >= ? LIMIT 1",
+            ps =>
+              ps.setString(1, conversationId)
+              ps.setLong(2, beforeId)
+          )
+          SocialMessageWindow(raw.take(boundedLimit).reverse, hasBefore = hasBefore, hasAfter = hasAfter)
+
+        case (None, None, Some(afterId)) =>
+          val raw = queryDesc(
+            conn,
+            """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json
+              |FROM messages
+              |WHERE conversation_id = ? AND message_id > ?
+              |ORDER BY message_id ASC
+              |LIMIT ?
+              |""".stripMargin,
+            ps =>
+              ps.setString(1, conversationId)
+              ps.setLong(2, afterId)
+              ps.setInt(3, boundedLimit + 1)
+          )
+          val hasAfter = raw.size > boundedLimit
+          val hasBefore = existsMsg(
+            conn,
+            "SELECT 1 FROM messages WHERE conversation_id = ? AND message_id <= ? LIMIT 1",
+            ps =>
+              ps.setString(1, conversationId)
+              ps.setLong(2, afterId)
+          )
+          SocialMessageWindow(raw.take(boundedLimit), hasBefore = hasBefore, hasAfter = hasAfter)
+
+        case (None, None, None) =>
+          val raw = queryDesc(
+            conn,
+            """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, attachments_json
+              |FROM messages
+              |WHERE conversation_id = ?
+              |ORDER BY message_id DESC
+              |LIMIT ?
+              |""".stripMargin,
+            ps =>
+              ps.setString(1, conversationId)
+              ps.setInt(2, boundedLimit + 1)
+          )
+          val hasBefore = raw.size > boundedLimit
+          SocialMessageWindow(raw.take(boundedLimit).reverse, hasBefore = hasBefore, hasAfter = false)
+    }.map(_.map(_.getOrElse(SocialMessageWindow(Nil, hasBefore = false, hasAfter = false))))
+
   def searchMessages(
     query: String,
     scope: String = "all",
@@ -553,6 +735,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
         val sql =
           s"""SELECT m.conversation_id, m.message_id, m.sender_id, m.kind AS msg_kind, m.body, m.created_at,
              |       COALESCE(c.kind, 'friend') AS conv_kind,
+             |       COALESCE(c.peer_id, '') AS peer_id,
              |       COALESCE(NULLIF(rg.title, ''), NULLIF(rf.display_name, ''), NULLIF(rf.username, ''), NULLIF(c.title, ''), m.conversation_id) AS source_name,
              |       COALESCE(rf.username, '') AS rf_username,
              |       COALESCE(rf.display_name, '') AS rf_display_name
@@ -598,7 +781,8 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
                   body = rs.getString("body"),
                   createdAt = rs.getLong("created_at"),
                   scope = convKind,
-                  sourceName = srcName
+                  sourceName = srcName,
+                  peerId = Option(rs.getString("peer_id")).getOrElse("")
                 )
             buf.result()
           finally rs.close()

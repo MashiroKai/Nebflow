@@ -4121,7 +4121,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       else if tempSession then nebflow.core.ask.AskSessions.tempSessionAllowedTools(imagegenEnabled)
       else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName then ordinary
       else if isUserFacingStandaloneBot(agentDef, depth, isFlowNode, delegateSession, askSession, askGitViz) then
-        ordinary + "request_plugin_mount" + nebflow.core.tools.AskUserQuestionTool.Name + "SendMessage" ++ imagegenTools
+        ordinary + "request_plugin_mount" + nebflow.core.tools.AskUserQuestionTool.Name + "SendMessage" + nebflow.core.tools.SocialReadTool.Name ++ imagegenTools
       else ordinary + "request_plugin_mount"
     agentDef.parentAllowedTools.fold(baseResult)(baseResult.intersect)
 

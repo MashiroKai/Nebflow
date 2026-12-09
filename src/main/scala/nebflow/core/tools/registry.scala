@@ -209,6 +209,7 @@ object ToolRegistry:
       // Nebula-root-only on-demand history lookup; no plugin or remoteable authorization.
       "ConversationSearch" -> ConversationSearchTool,
       "ChatHistorySearch" -> ChatHistorySearchTool,
+      "SocialRead" -> SocialReadTool,
       // HandoffToBot is unified into SendMessage (`to="bot:..."`) on the model-visible
       // tool surface; HandoffToBotTool remains reachable via `lookupTool` for legacy compat.
       "StructuredMemorySearch" -> StructuredMemorySearchTool,
