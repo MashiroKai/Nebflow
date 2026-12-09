@@ -4193,11 +4193,11 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
   max-height: calc(100vh - 16px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--ds-space-block-y) var(--ds-space-3);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.35));
-  border-radius: var(--ds-radius-xl);
-  background: var(--nf-glass-bg);
-  box-shadow: var(--frost-shadow, 0 8px 28px rgba(0, 0, 0, 0.10));
+  padding: var(--ds-space-block-y, 12px) var(--ds-space-3, 14px);
+  border: 1px solid var(--color-border, rgba(148, 163, 184, 0.35));
+  border-radius: var(--ds-radius-xl, 12px);
+  background: var(--color-surface, #ffffff);
+  box-shadow: var(--frost-shadow, 0 8px 28px rgba(0, 0, 0, 0.14));
   color: var(--color-frame-text-bright, var(--color-text));
   pointer-events: auto;
   cursor: default;
@@ -4271,17 +4271,46 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
 .document-term-open {
   display: block;
   width: 100%;
-  margin-top: var(--ds-space-stack-gap);
-  padding: var(--ds-space-2) 0;
-  border: 1px solid var(--color-frame-text-bright);
-  border-radius: var(--ds-radius-button);
-  background: var(--color-frame-text-bright);
-  color: var(--color-surface);
-  font-family: var(--ds-font-ui);
-  font-size: var(--ds-fs-btn);
+  margin-top: var(--ds-space-2, 8px);
+  padding: var(--ds-space-2, 8px) var(--ds-space-3, 12px);
+  border: 1px solid var(--color-frame-text-bright, var(--color-text));
+  border-radius: var(--ds-radius-button, 8px);
+  background: var(--color-frame-text-bright, var(--color-text));
+  color: var(--color-surface, #ffffff);
+  font-family: var(--ds-font-ui, sans-serif);
+  font-size: var(--ds-fs-btn, 13px);
   font-weight: 500;
-  line-height: var(--ds-lh-tight);
+  line-height: var(--ds-lh-tight, 1.25);
   cursor: pointer;
+}
+.document-term-open.document-term-secondary {
+  background: var(--glass-control-bg, rgba(148, 163, 184, 0.14));
+  color: var(--cv-hint-color-strong, var(--color-text));
+  border-color: var(--color-border, rgba(148, 163, 184, 0.4));
+}
+.document-term-open:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+.document-term-error {
+  margin-top: var(--ds-space-2, 8px);
+  padding: var(--ds-space-1h, 6px) var(--ds-space-2, 8px);
+  border-radius: var(--ds-radius-input, 6px);
+  border-left: 3px solid var(--color-danger, #dc2626);
+  background: rgba(220, 38, 38, 0.10);
+  color: var(--color-danger, #ef4444);
+  font-size: var(--cv-hint-fs-m, 12px);
+  line-height: var(--cv-hint-lh-h, 1.45);
+}
+.nf-code-path {
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  border-radius: 2px;
+}
+.nf-code-path:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: 1px;
 }
 .document-term-card [hidden] { display: none; }
 @media (hover: hover) {

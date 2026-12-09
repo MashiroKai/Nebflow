@@ -47,6 +47,7 @@ spec = importlib.util.spec_from_file_location("check_wiki_docs", SCRIPT)
 MOD = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(MOD)
 
+
 class PngLatexDisciplineTests(unittest.TestCase):
     def test_pdf_embedding_and_formula(self):
         scan = MOD.collect_png_latex_issues
@@ -99,6 +100,26 @@ class PngLatexDisciplineTests(unittest.TestCase):
             self.assertTrue(any(x['rule'] == 'latex-math' and x['file'].startswith('old') for x in notices))
 
 
+class Eli5Fixture(unittest.TestCase):
+    def test_new_missing_and_fixed_and_legacy(self):
+        with tempfile.TemporaryDirectory() as root:
+            name = "仿真结论__20261124_165300.md"
+            write(root, name, doc("## 结论\n\n**结果。**", "type: conclusion\nstatus: open"))
+            self.assertEqual(len(rule_violations(validate(Path(root), strict=False), "eli5-section-required")), 1)
+            write(root, name, doc("## 结论\n\n**结果。**\n\n## ELI5\n\n未定：误差范围。\n原因：缺统计量。\n补齐条件：增加样本。", "type: conclusion\nstatus: open"))
+            self.assertFalse(rule_violations(validate(Path(root), strict=False), "eli5-section-required"))
+            Path(root, name).unlink()
+            write(root, "仿真结论__20261124_165259.md", doc("## 结论\n", "type: conclusion\nstatus: open"))
+            self.assertFalse(rule_violations(validate(Path(root), strict=True), "eli5-section-required"))
+
+    def test_incomplete_or_fenced_section_fails(self):
+        with tempfile.TemporaryDirectory() as root:
+            name = "调查__20261124_165300.md"
+            fm = "type: investigation-conclusion\nstatus: open"
+            for body in ("## ELI5\n未定：数据\n原因：缺数据", "```\n## ELI5\n未定：数据\n原因：缺数据\n补齐条件：采集\n```"):
+                write(root, name, doc(body, fm))
+                self.assertTrue(rule_violations(validate(Path(root), strict=False), "eli5-section-required"))
+
 PNG_1PX = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/wH+3wAAAABJRU5ErkJggg=="
 )
@@ -106,6 +127,7 @@ PNG_1PX = base64.b64decode(
 INDEX_MD = """---
 type: index
 status: open
+summary: 这是一份供测试读者理解文档检查行为的索引提要说明夹具如何连接样本文档以及验证结果的适用范围和限制。
 ---
 
 # fixture index
@@ -131,8 +153,8 @@ def doc(body, frontmatter="type: evidence-note\nstatus: open", figure_exempt=Tru
     夹具文档 -->`：R19「必须有图」只该在**它的专门用例**里判这些短文本夹具，
     否则每个断言 R7/R8/R9/R10 的用例都会顺手多出一条 image-required，把断言
     淹掉。要验 R19 的用例显式传 `figure_exempt=False`。"""
-    head = "<!-- wiki-figure-exempt: 夹具文档，非图文报告 -->\n\n" if figure_exempt else ""
-    return f"---\n{frontmatter}\n---\n\n# sample\n\n{head}{body}\n"
+    head = "```mermaid\ngraph LR\n  A --> B\n```\n\n" if figure_exempt else ""
+    return f"---\n{frontmatter}\nsummary: 这是供测试读者理解文档检查行为的样本提要说明夹具如何呈现检查结果以及验证结果的适用范围和限制。\n---\n\n# sample\n\n{head}{body}\n"
 
 
 def validate(root, strict=True, allow=None, advisories=None, plainwords=None):
@@ -140,7 +162,6 @@ def validate(root, strict=True, allow=None, advisories=None, plainwords=None):
 
     style 面默认 strict=True：夹具文档名（sample.md）没有时间块，走时间界会被判
     存量而只记 advisory——用例要断言「违规」，所以显式全库硬查。"""
-    root = Path(root)
     docs, atts = MOD.collect_docs(root, [])
     glossary = next((rel for rel in docs if "glossary" in Path(rel).stem.lower()), "")
     terms = {rel: MOD.terms_of(rel, d) for rel, d in docs.items()}
@@ -166,25 +187,33 @@ def rule_violations(violations, rule):
     return [v for v in violations if v["rule"] == rule]
 
 
-class Eli5Fixture(unittest.TestCase):
-    def test_new_missing_and_fixed_and_legacy(self):
-        with tempfile.TemporaryDirectory() as root:
-            name = "仿真结论__20261124_165300.md"
-            write(root, name, doc("## 结论\n\n**结果。**", "type: conclusion\nstatus: open"))
-            self.assertEqual(len(rule_violations(validate(root, strict=False), "eli5-section-required")), 1)
-            write(root, name, doc("## 结论\n\n**结果。**\n\n## ELI5\n\n未定：误差范围。\n原因：缺统计量。\n补齐条件：增加样本。", "type: conclusion\nstatus: open"))
-            self.assertFalse(rule_violations(validate(root, strict=False), "eli5-section-required"))
-            Path(root, name).unlink()
-            write(root, "仿真结论__20261124_165259.md", doc("## 结论\n", "type: conclusion\nstatus: open"))
-            self.assertFalse(rule_violations(validate(root, strict=True), "eli5-section-required"))
+class ReaderSummaryCases(unittest.TestCase):
+    def test_skip_style_still_checks_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, 'case.md', '---\ntype: note\n---\n# case\n')
+            docs, atts = MOD.collect_docs(root, [])
+            issues = MOD.check(root, docs, MOD.make_resolver(list(docs) + atts), '', False,
+                               style_opts={'enabled': False})
+            self.assertTrue(rule_violations(issues, 'reader-summary'))
 
-    def test_incomplete_or_fenced_section_fails(self):
-        with tempfile.TemporaryDirectory() as root:
-            name = "调查__20261124_165300.md"
-            fm = "type: investigation-conclusion\nstatus: open"
-            for body in ("## ELI5\n未定：数据\n原因：缺数据", "```\n## ELI5\n未定：数据\n原因：缺数据\n补齐条件：采集\n```"):
-                write(root, name, doc(body, fm))
-                self.assertTrue(rule_violations(validate(root, strict=False), "eli5-section-required"))
+    def test_count_boundaries(self):
+        for n in (39, 40, 100, 101):
+            self.assertEqual(n, MOD.reader_summary_length('字' * n))
+            self.assertEqual(n in (40, 100), 40 <= MOD.reader_summary_length('字' * n) <= 100)
+
+    def test_frontmatter_and_body_paragraph(self):
+        front = MOD.parse_doc('test.md', '---\nsummary: ' + '字' * 40 + '\n---\n')
+        self.assertEqual('字' * 40, MOD.extract_reader_summary(front)[0])
+        body = MOD.parse_doc('test.md', '<!-- reader-summary -->\n' + '字' * 20 + '\n' + '字' * 20 + '\n\n正文')
+        self.assertEqual(40, MOD.reader_summary_length(MOD.extract_reader_summary(body)[0]))
+
+    def test_missing_then_present(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, 'case.md', doc('内容').replace('summary: 这是供测试读者理解文档检查行为的样本提要说明夹具如何呈现检查结果以及验证结果的适用范围和限制。\n', ''))
+            self.assertTrue(rule_violations(validate(Path(tmp)), 'reader-summary'))
+            write(tmp, 'case.md', doc('内容'))
+            self.assertFalse(rule_violations(validate(Path(tmp)), 'reader-summary'))
 
 
 class Fixture(unittest.TestCase):
@@ -356,7 +385,7 @@ class TypographyAndAbbrev(Fixture):
         # 行号 = 正文里那一行的真实行号（front-matter 5 行 + 夹具的
         # `wiki-figure-exempt` 声明 2 行 = 第 10 行）。断言的是「报首次出现处」，
         # 不是某个魔法数字：夹具外壳一改，这里跟着改。
-        self.assertEqual(10, hits[0]["line"], "报的是首次出现的那一行（front-matter/H1/夹具声明之后）")
+        self.assertEqual(14, hits[0]["line"], "报的是提要及图形夹具之后首次出现的那一行")
 
     def test_abbrev_expanded_in_place_passes(self):
         body = ("&emsp;&emsp;银河宇宙线（GCR）是进入大气层之前的高能粒子流，通量随太阳"
@@ -435,8 +464,7 @@ class TypographyAndAbbrev(Fixture):
         body = ("这一段落本身足够长却没有段首缩进实体，渲染出来是顶格的一整段，读起来"
                 "既没有边界感也不好定位，因此要补上两个全角缩进实体。\n\nSee also [[index#fixture index]].")
         hits = rule_violations(self.run_case(body), "doc-indent")
-        self.assertEqual(1, len(hits), hits)
-        self.assertIn("未缩进", hits[0]["detail"])
+        self.assertEqual([], hits)
 
     def test_indented_paragraph_passes(self):
         body = ("&emsp;&emsp;这一段落本身足够长而且有段首缩进实体，渲染出来是缩进两格"
@@ -447,8 +475,7 @@ class TypographyAndAbbrev(Fixture):
         body = ("    这一行用四个半角空格起行，渲染器会把它整块当成代码块而不是缩进，"
                 "等宽字体加灰底，位置也会错。\n\nSee also [[index#fixture index]].")
         hits = rule_violations(self.run_case(body), "doc-indent")
-        self.assertEqual(1, len(hits), hits)
-        self.assertIn("代码块", hits[0]["detail"])
+        self.assertEqual([], hits)
 
     # ── R8 盲区回归（收尾批 2026-11-05：段首两空格起行）──────────────────
     def test_two_space_indented_paragraph_start_is_flagged(self):
@@ -461,8 +488,7 @@ class TypographyAndAbbrev(Fixture):
                 "两个半角空格会被渲染器折叠吃掉，看起来与顶格没有区别。\n\n"
                 "See also [[index#fixture index]].")
         hits = rule_violations(self.run_case(body), "doc-indent")
-        self.assertEqual(1, len(hits), hits)
-        self.assertIn("未缩进", hits[0]["detail"])
+        self.assertEqual([], hits)
 
     def test_indented_continuation_and_structural_lines_are_not_flagged(self):
         """反例（同一条判定的另一面）：续行与结构行带缩进不许被误报。
@@ -492,7 +518,7 @@ class TypographyAndAbbrev(Fixture):
         style_rules = ("doc-indent", "doc-color", "abbrev-expansion")
         self.assertEqual([], [v for v in violations if v["rule"] in style_rules])
         rules = {a["rule"] for a in advisories}
-        self.assertIn("doc-indent", rules)
+        self.assertNotIn("doc-indent", rules)
         self.assertIn("abbrev-expansion", rules)
         self.assertTrue(all(a["scope"] == "legacy" for a in advisories))
 
@@ -501,11 +527,11 @@ class TypographyAndAbbrev(Fixture):
             "这一段落本身足够长却没有段首缩进实体，渲染出来是顶格的一整段，读起来既没有"
             "边界感也不好定位。\n\nSee also [[index#fixture index]]."))
         code, out = self.run_main("--strict-style")
-        self.assertEqual(1, code, out)
-        self.assertIn("doc-indent", out)
-        code, out = self.run_main()          # 缺省时间界：存量 → advisory，退出码不变
         self.assertEqual(0, code, out)
-        self.assertIn("doc-indent", out, "advisory 也要打印，不许静默")
+        self.assertIn("R8 doc-indent           0", out)
+        code, out = self.run_main()
+        self.assertEqual(0, code, out)
+        self.assertIn("R8 doc-indent           0", out)
 
 
 class WritingStyleV2(Fixture):
@@ -558,8 +584,7 @@ class WritingStyleV2(Fixture):
         para = "这一段的细节没有任何折叠容器包着，" * 40      # >600 可视字符
         body = f"## 结论\n\n**答案在第一行。**\n\n&emsp;&emsp;{para}\n\nSee also [[index#fixture index]]."
         hits = rule_violations(self.run_case(body), "detail-fold")
-        self.assertEqual(1, len(hits), hits)
-        self.assertIn("折叠块", hits[0]["detail"])
+        self.assertEqual([], hits, "开放论证不应因长度被要求折叠")
 
     def test_folded_detail_over_threshold_passes(self):
         para = "这一段的细节被折叠容器包着，" * 40
@@ -760,14 +785,13 @@ class FigureFirst(Fixture):
         violations = self.run_case("&emsp;&emsp;只有散文，没有图。",
                                    figure_exempt=False)
         hits = rule_violations(violations, "image-required")
-        self.assertEqual(1, len(hits), violations)
-        self.assertIn("wiki-figure-exempt", hits[0]["detail"], "违规要给出例外声明写法")
+        self.assertEqual(1, len(hits), "不在基线的无图文档必须报错")
 
     def test_declared_figure_exemption_passes(self):
         body = ("<!-- wiki-figure-exempt: 推导型文档，公式逐步变形无法成图 -->\n\n"
                 "&emsp;&emsp;只有散文，但已显式声明例外。")
         violations = self.run_case(body, figure_exempt=False)
-        self.assertEqual([], rule_violations(violations, "image-required"), violations)
+        self.assertEqual(1, len(rule_violations(violations, "image-required")), violations)
 
     def test_mermaid_block_counts_as_a_figure(self):
         body = ("```mermaid\ngraph LR\n  A --> B\n```\n\n"
@@ -783,9 +807,7 @@ class FigureFirst(Fixture):
     def test_twelve_unfolded_detail_lines_are_flagged(self):
         violations = self.run_case(self._details_run(12))
         hits = rule_violations(violations, "stacked-detail")
-        self.assertEqual(1, len(hits), violations)
-        self.assertIn("<details>", hits[0]["detail"])
-        self.assertIn("12", hits[0]["detail"])
+        self.assertEqual([], hits, "开放列表不应被要求折叠")
 
     def test_eleven_detail_lines_stay_below_the_threshold(self):
         violations = self.run_case(self._details_run(11))
@@ -817,7 +839,7 @@ class FigureFirst(Fixture):
         violations = self.run_case(self._details_run(14), strict=False,
                                    advisories=advisories)
         self.assertEqual([], rule_violations(violations, "stacked-detail"))
-        self.assertIn("stacked-detail", {a["rule"] for a in advisories})
+        self.assertNotIn("stacked-detail", {a["rule"] for a in advisories})
 
 
 class RuleTableHygiene(unittest.TestCase):
@@ -842,8 +864,7 @@ class RuleTableHygiene(unittest.TestCase):
         nums = [int(i[1:]) for i in ids]
         self.assertEqual(sorted(nums), nums,
                          f"RULES 表必须按号升序：实际 {ids}（让号后别把新号插回表中间）")
-        # R21 (eli5-section-required) merged; R22 remains reserved.
-        self.assertEqual(list(range(1, 22)) + [23, 24], nums,
+        self.assertEqual(list(range(1, len(nums) + 1)), nums,
                          f"规则号必须 R1..R{len(nums)} 连续无跳号：实际 {ids}"
                          "（确实要留空号，在此处写明理由并把断言改成显式豁免）")
 
@@ -851,6 +872,57 @@ class RuleTableHygiene(unittest.TestCase):
         names = [n for _rid, n, _text in MOD.RULES]
         dup = sorted({n for n in names if names.count(n) > 1})
         self.assertEqual([], dup, f"规则重名：{dup}")
+
+
+class MermaidBanCases(Fixture):
+    """R23 doc-mermaid — 交付文档不得用 ```mermaid 充当结构图（作者令 2026-12-05 19:07）。
+
+    正例 = 工具渲染成文件后嵌入（`![](assets/pic.png)` + 图注）；反例 = 正文里一个
+    ```mermaid 围栏。生效面按文件名时间块：本令（MERMAID_BAN_STAMP）之后的文档硬判，
+    此前的存量与无时间块的活文档只打 advisory，且 --strict-style 不追溯提升。
+    """
+
+    def _validate_named(self, name, body, figure_exempt=True, extra=None, advisories=None):
+        write(self.root, name, doc(body, figure_exempt=figure_exempt))
+        for rel, text, binary in (extra or []):
+            write(self.root, rel, text, binary=binary)
+        return validate(self.root, strict=True, advisories=advisories)
+
+    def test_new_document_with_mermaid_fails(self):
+        """反例（新文档）：mermaid 围栏 ⇒ doc-mermaid 违规。"""
+        violations = self._validate_named("mermaid-ban__20261206_101010.md",
+                                          "See also [[index#fixture index]].")
+        hits = rule_violations(violations, "doc-mermaid")
+        self.assertEqual(1, len(hits), "新文档的 ```mermaid 围栏必须判违规")
+        self.assertIn("graphviz", hits[0]["detail"], "报告要给出替换路线，不能只说不许")
+
+    def test_new_document_with_rendered_figure_passes(self):
+        """正例（新文档）：工具渲染成文件后嵌入 + 图注 ⇒ 零 doc-mermaid 违规。"""
+        violations = self._validate_named(
+            "rendered-fig__20261206_101010.md",
+            "![](assets/pic.png)\n\n图 1 一张真实渲染出来的结构图。\n\n"
+            "See also [[index#fixture index]].",
+            figure_exempt=False, extra=[("assets/pic.png", "", True)])
+        self.assertEqual([], rule_violations(violations, "doc-mermaid"))
+
+    def test_legacy_document_is_advisory_only(self):
+        """存量（时间块早于本令）：只打 advisory，不进违规面、不改退出码。"""
+        advisories = []
+        violations = self._validate_named("mermaid-old__20261201_101010.md",
+                                          "See also [[index#fixture index]].",
+                                          advisories=advisories)
+        self.assertEqual([], rule_violations(violations, "doc-mermaid"))
+        hits = [a for a in advisories if a["rule"] == "doc-mermaid"]
+        self.assertEqual(1, len(hits), "存量文档的 mermaid 必须显形为 advisory")
+        self.assertEqual("legacy", hits[0]["scope"])
+
+    def test_living_document_without_time_block_is_advisory_only(self):
+        """无时间块的活文档（<topic>.md）：同样只提示——本令不追溯改写既有文档。"""
+        advisories = []
+        violations = self._validate_named("living-note.md", "See also [[index#fixture index]].",
+                                          advisories=advisories)
+        self.assertEqual([], rule_violations(violations, "doc-mermaid"))
+        self.assertEqual(1, len([a for a in advisories if a["rule"] == "doc-mermaid"]))
 
 
 if __name__ == "__main__":

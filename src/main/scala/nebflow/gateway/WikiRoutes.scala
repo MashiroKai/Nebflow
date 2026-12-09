@@ -280,6 +280,20 @@ private[gateway] object WikiRoutes:
             }
         }
 
+      case req @ POST -> Root / "wiki" / "source" / "check" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            val c = body.hcursor
+            val reqObj = WikiSourceCheck.Request(
+              project = c.downField("project").as[String].toOption,
+              rel = c.downField("rel").as[String].toOption,
+              path = c.downField("path").as[String].toOption,
+              basePath = c.downField("basePath").as[String].toOption
+            )
+            WikiSourceCheck.check(reqObj).flatMap(Ok(_))
+          }
+        }
+
       case req @ POST -> Root / "wiki" / "vault" =>
         withAuth(req) {
           req.as[Json].flatMap { body =>

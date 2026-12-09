@@ -92,21 +92,93 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
     card.setAttribute('aria-label', '词条预览');
     summary.setAttribute('aria-live', 'polite');
     pathEl.hidden = true;
+    const header = document.createElement('div');
+    header.className = 'document-term-header';
+    const closeBtn = createUiCloseButton({
+      className: 'document-term-close',
+      ariaLabel: '关闭',
+      title: '关闭',
+      onClick: () => closeCard(true),
+    });
+    heading.replaceWith(header);
+    header.append(heading, closeBtn);
+    const errorEl = document.createElement('div');
+    errorEl.className = 'document-term-error';
+    errorEl.setAttribute('role', 'status');
+    errorEl.setAttribute('aria-live', 'polite');
+    errorEl.hidden = true;
+    button.before(errorEl);
+    const revealBtn = document.createElement('button');
+    revealBtn.type = 'button';
+    revealBtn.className = 'document-term-open document-term-secondary document-term-reveal';
+    revealBtn.textContent = '在文件浏览器中显示';
+    revealBtn.hidden = true;
+    button.after(revealBtn);
+    let currentData = term;
+    const runWithPreflight = async (btn, idleLabel, actionFn) => {
+      if (!actionFn || btn.disabled) return;
+      if (typeof currentData?.preflight !== 'function') {
+        closeCard(false);
+        actionFn();
+        return;
+      }
+      button.disabled = true;
+      revealBtn.disabled = true;
+      btn.textContent = '验证中…';
+      errorEl.hidden = true;
+      try {
+        const res = await currentData.preflight();
+        if (active?.card !== card) return;
+        if (res && res.allowed) {
+          closeCard(false);
+          actionFn(res);
+          return;
+        }
+        errorEl.textContent = (res && res.message) ? res.message : '来源不可访问';
+        errorEl.hidden = false;
+      } catch {
+        if (active?.card !== card) return;
+        errorEl.textContent = '来源预检失败，请重试';
+        errorEl.hidden = false;
+      } finally {
+        if (active?.card === card) {
+          btn.textContent = idleLabel;
+          button.disabled = false;
+          revealBtn.disabled = false;
+        }
+      }
+    };
     const update = (data) => {
       if (active?.card !== card) return;
+      currentData = data;
       heading.textContent = data.title || '词条';
       summary.textContent = data.summary || '';
       metadata.textContent = data.metadata || '';
       metadata.hidden = !data.metadata;
+      if (data.error) {
+        errorEl.textContent = data.error;
+        errorEl.hidden = false;
+      } else {
+        errorEl.textContent = '';
+        errorEl.hidden = true;
+      }
+      const openLabel = data.openLabel || '↗ 打开原词条';
       button.hidden = !data.open;
-      button.textContent = data.open ? '↗ 打开原词条' : '';
-      if (data.open) button.setAttribute('aria-label', '打开原词条');
+      button.disabled = false;
+      button.textContent = data.open ? openLabel : '';
+      if (data.open) button.setAttribute('aria-label', openLabel.replace(/^↗\s*/, ''));
       else button.removeAttribute('aria-label');
-      button.onclick = data.open ? () => { closeCard(false); data.open(); } : null;
+      button.onclick = data.open ? () => runWithPreflight(button, openLabel, data.open) : null;
+
+      revealBtn.hidden = !data.reveal;
+      revealBtn.disabled = false;
+      revealBtn.textContent = '在文件浏览器中显示';
+      revealBtn.onclick = data.reveal ? () => runWithPreflight(revealBtn, '在文件浏览器中显示', data.reveal) : null;
+
       let retry = /** @type {HTMLButtonElement | null} */ (card.querySelector('.document-term-retry'));
       if (data.retry && !retry) {
         retry = document.createElement('button');
-        retry.type = 'button'; retry.className = 'document-term-open document-term-retry';
+        retry.type = 'button'; retry.className = 'document-term-open document-term-secondary document-term-retry';
         retry.textContent = '重试'; card.append(retry);
       }
       if (retry) { retry.hidden = !data.retry; retry.onclick = data.retry || null; }
