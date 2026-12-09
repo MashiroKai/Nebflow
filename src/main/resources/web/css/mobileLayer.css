@@ -5428,7 +5428,8 @@ body.mobile-layer .mobile-page[data-page='conversation'] .mobile-page-body {
    搜索键同一几何（top 16+safe / right 16）。包含块 = .mobile-page（.fm-modal
    手机层为 position:static），故它挂在窗体子树里也不会随之滚动、不被页体
    overflow 裁掉 —— 与 identity 头同一条定位纪律。 */
-body.mobile-layer .mh-sess-more {
+body.mobile-layer .mh-sess-more,
+body.mobile-layer .mobile-page[data-page='conversation'] .mh-chrome-btn[data-chrome='search'] {
   position: absolute;
   top: calc(16px + env(safe-area-inset-top, 0px));
   right: 16px;
@@ -5441,7 +5442,8 @@ body.mobile-layer .mh-sess-more {
   pointer-events: auto;
   z-index: 27;
 }
-body.mobile-layer .mh-sess-more svg {
+body.mobile-layer .mh-sess-more svg,
+body.mobile-layer .mobile-page[data-page='conversation'] .mh-chrome-btn[data-chrome='search'] svg {
   display: block;
   width: var(--band-icon, 20px);
   height: var(--band-icon, 20px);
@@ -5503,7 +5505,9 @@ body.mobile-layer .settings-identity-email {
   max-width: 38vw;
 }
 body.mobile-layer #settings-profile-overlay .settings-profile-modal {
-  padding-top: calc(64px + env(safe-area-inset-top, 0px));
+  overflow-y: auto;
+  padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
 }
 /* 手机层：返回腿 = 注入的左上「<」(`mobileSheetBack`)，右上「×」重复 ⇒ 收掉。 */
 body.mobile-layer .ui-close-btn { display: none; }
@@ -7182,6 +7186,13 @@ body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay) .cfg-modal-body {
 }
 body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay) .cfg-modal-actions {
   display: none !important;
+}
+body.mobile-layer #profile-face-overlay .pf-modal {
+  overflow-y: auto;
+  padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(var(--fab-size, 48px) + var(--ds-space-8, 32px) + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(var(--fab-size, 48px) + var(--ds-space-8, 32px) + env(safe-area-inset-bottom, 0px));
 }
 body.mobile-layer .bgt-overlay .bgt-modal,
 body.mobile-layer .wsp-panel,

@@ -2418,6 +2418,20 @@ function renderChatModal(conv) {
   }
   const title = el('div', 'fm-modal-title');
   const nameEl = el('span', 'fm-modal-name', convTitleLabel(conv));
+  if (conv.friend && conv.kind !== 'group') {
+    const openFriend = () => {
+      void import('./profileFace.js').then((m) => m.openFriendProfile(conv.friend)).catch(() => {});
+    };
+    nameEl.classList.add('fm-modal-title-btn');
+    nameEl.setAttribute('role', 'button');
+    nameEl.setAttribute('tabindex', '0');
+    nameEl.title = `${convTitleLabel(conv)} ${t('profile.open')}`;
+    nameEl.setAttribute('aria-label', `${convTitleLabel(conv)} ${t('profile.open')}`);
+    nameEl.addEventListener('click', openFriend);
+    nameEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFriend(); }
+    });
+  }
   title.appendChild(nameEl);
   // 描述入口小键的**面板挂载点**（devrow）：面板仍在窗头下方占一行，键本身进窗头行。
   let deviceDescRow = null;
@@ -2551,27 +2565,25 @@ function renderChatModal(conv) {
   if (isMobileLayer) {
     // 头像槽缺失（理论不可达：三面都建槽）⇒ 用空槽兜底，保持结构同形。
     const avatarHost = headAvatarSlot || el('span', 'fm-modal-avatar');
+    const isFriendChat = !!(conv.friend && conv.kind !== 'group');
     const idParts = createSessionIdentityHead({
       avatar: avatarHost,
       nameEl, // 复用同一节点（群名热区/断言面都挂在它身上）
-      moreTitle: t('session.more'),
+      rightKind: isFriendChat ? 'search' : 'more',
+      moreTitle: isFriendChat ? (t('search.placeholder') || '搜索聊天记录') : t('session.more'),
       onMore: (e) => {
-        const r = /** @type {HTMLElement} */ (e.currentTarget).getBoundingClientRect();
-        const items = [];
-        // ① 查看资料（好友/群）：面本体 = 件一 `profileFace.js` 的**导出函数**
-        //   （不另写 Profile 面；动态 import 与群设置抽屉同一纪律 ——
-        //    `profileFace` 静态引 `messages.js`（personLabel）⇒ 静态边成环）。
-        //
-        // 🔴 三点入口批（2026-11-05，作者原话「点击右上角那个三个点的按钮。进去
-        //   应该直接就是好友信息的界面。不需要多点击一次」）：**好友会话**的右上
-        //   三点 = **直接开好友信息面**，中间那层「查看资料」菜单**取消**（原实现
-        //   是先弹单条菜单再点一次，= 多一跳）。判据落在 `conv.friend` 分支最前，
-        //   与群的「资料 + 群设置」两项菜单分开：群有第二个目的地（群设置），
-        //   单目的地（好友）才配直开；设备面同理保留既有菜单（入口 = 描述面板）。
-        if (conv.friend && conv.kind !== 'group') {
-          void import('./profileFace.js').then((m) => m.openFriendProfile(conv.friend)).catch(() => {});
+        if (isFriendChat) {
+          const scope = conv.conversationId
+            ? { convId: String(conv.conversationId), convName: convTitleLabel(conv) }
+            : null;
+          void import('./chatSearch.js')
+            .then((m) => { m.stageConvScope(scope); return import('./mobile/navController.js'); })
+            .then((nav) => { nav.pushPage('search'); })
+            .catch((err) => console.debug('[messages] open search failed', err && err.message));
           return;
         }
+        const r = /** @type {HTMLElement} */ (e.currentTarget).getBoundingClientRect();
+        const items = [];
         if (conv.kind === 'group') {
           items.push({
             label: t('profile.open'),

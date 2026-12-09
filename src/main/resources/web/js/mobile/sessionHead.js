@@ -41,12 +41,12 @@
  * 文本 ⇒ 零双源漂移）；本工厂只保证它带 `mh-idhead-name` 类并进头结构。
  * @param {{
  *   avatar: HTMLElement, name?: string, nameEl?: HTMLElement, sub?: string,
- *   moreTitle: string, onMore: (e: MouseEvent) => void,
+ *   moreTitle: string, onMore: (e: MouseEvent) => void, rightKind?: 'more' | 'search',
  * }} spec
  * @returns {{ head: HTMLDivElement, avatarSlot: HTMLSpanElement,
  *             nameEl: HTMLSpanElement, subEl: HTMLSpanElement | null, moreBtn: HTMLButtonElement }}
  */
-export function createSessionIdentityHead({ avatar, name, nameEl: givenName, sub, moreTitle, onMore }) {
+export function createSessionIdentityHead({ avatar, name, nameEl: givenName, sub, moreTitle, onMore, rightKind = 'more' }) {
   const head = document.createElement('div');
   head.className = 'mh-idhead mh-sess-head';
 
@@ -70,11 +70,17 @@ export function createSessionIdentityHead({ avatar, name, nameEl: givenName, sub
 
   const moreBtn = document.createElement('button');
   moreBtn.type = 'button';
-  moreBtn.className = 'mh-sess-more g2-fab';
-  moreBtn.dataset.sessMore = '1';
+  if (rightKind === 'search') {
+    moreBtn.className = 'mh-chrome-btn g2-fab';
+    moreBtn.dataset.chrome = 'search';
+    moreBtn.innerHTML = '<i data-lucide="search"></i>';
+  } else {
+    moreBtn.className = 'mh-sess-more g2-fab';
+    moreBtn.dataset.sessMore = '1';
+    moreBtn.innerHTML = '<i data-lucide="more-horizontal"></i>';
+  }
   moreBtn.title = moreTitle;
   moreBtn.setAttribute('aria-label', moreTitle);
-  moreBtn.innerHTML = '<i data-lucide="more-horizontal"></i>';
   moreBtn.addEventListener('click', (e) => {
     // 桌面面 outside-close 监听 document 冒泡 —— 入口键停冒泡（hub 行同款）。
     e.stopPropagation();

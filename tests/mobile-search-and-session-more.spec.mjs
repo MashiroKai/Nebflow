@@ -203,23 +203,25 @@ test('③ IME：组字期 Enter 不得触发提交（中文输入法回车 = 上
   expect(afterStatus === statusBefore || indexCalls > before).toBe(true);
 });
 
-test('④ 社交会话「⋯」：命中层可达 + 点开好友信息面（可见），再点关闭', async ({ page }) => {
+test('④ 好友会话右上角搜索可达 + 点居中名字胶囊开好友信息面（可见），再点关闭', async ({ page }) => {
   await bootApp(page);
   await page.evaluate(async (friend) => {
     const M = await import('/js/messages.js');
     await M.openChatWithFriend(friend);
   }, FRIEND);
-  await page.waitForSelector('.mh-sess-more', { timeout: 15000 });
+  const convSearchBtn = '.mobile-page[data-page="conversation"] .mh-chrome-btn[data-chrome="search"]';
+  await page.waitForSelector(convSearchBtn, { timeout: 15000 });
+  await expect(page.locator('.mobile-page[data-page="conversation"] .mh-sess-more')).toHaveCount(0);
   await page.waitForTimeout(400);
-  // 命中层取证：按钮中心点上最上层的元素必须落在按钮内（不是被相邻层/遮罩盖住）。
-  const hit = await page.evaluate(() => {
-    const b = document.querySelector('.mh-sess-more');
+  // 命中层取证：搜索按钮与居中名字胶囊中心点上最上层的元素必须落在各自按钮内（不是被相邻层/遮罩盖住）。
+  const hit = await page.evaluate((sel) => {
+    const b = document.querySelector(sel);
     const r = b.getBoundingClientRect();
     const top = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
     return { inside: !!(top && b.contains(top)), top: top ? `${top.tagName}.${(top.className || '').toString().slice(0, 30)}` : null };
-  });
-  expect(hit.inside, `「⋯」点击处被 ${hit.top} 盖住 ⇒ 点了没反应（作者报障形态）`).toBe(true);
-  await page.click('.mh-sess-more');
+  }, convSearchBtn);
+  expect(hit.inside, `右上角搜索钮点击处被 ${hit.top} 盖住`).toBe(true);
+  await page.click('.mobile-page[data-page="conversation"] .fm-modal-title-btn');
   // 好友会话 = 单目的地 ⇒ 直开好友信息面（不经过一层菜单，见 messages.js 三点入口批注）。
   await page.waitForFunction(() => {
     const el = document.querySelector('.pf-overlay, .pf-modal');

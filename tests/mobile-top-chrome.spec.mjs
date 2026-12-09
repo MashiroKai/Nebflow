@@ -378,7 +378,7 @@ const SCENARIOS = [
     left: '.mobile-page[data-page="conversation"].live .mobile-back-btn',
     capsule: '.mobile-page[data-page="conversation"].live .mh-idhead-name',
     capsuleMode: 'idhead',
-    right: '.mobile-page[data-page="conversation"].live .mh-sess-more',
+    right: '.mobile-page[data-page="conversation"].live .mh-chrome-btn[data-chrome="search"]',
     open: async (page) => {
       await page.evaluate(async () => {
         const nav = await import('/js/mobile/navController.js');

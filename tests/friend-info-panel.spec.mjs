@@ -151,10 +151,12 @@ test('P1–P5 三点直达好友信息 + 扁平形态 + 两个真开关', async 
   await boot(page);
   await openFriendConv(page);
 
-  // ── P1 一次点击直达（不弹菜单）──
-  await page.locator(`${CONV} .mh-sess-more`).click();
+  // ── P1 好友对话右上角为搜索入口（无 .mh-sess-more），点击居中名称胶囊直达好友信息（不弹菜单）──
+  await expect(page.locator(`${CONV} .mh-sess-more`)).toHaveCount(0);
+  await expect(page.locator(`${CONV} .mh-chrome-btn[data-chrome="search"]`)).toHaveCount(1);
+  await page.locator(`${CONV} .fm-modal-title-btn`).click();
   await page.waitForSelector('#profile-face-overlay:not([hidden]) .pf-modal', { timeout: 6000 });
-  expect(await page.locator('.fm-context-menu').count(), '三点不再弹菜单（零第二跳）').toBe(0);
+  expect(await page.locator('.fm-context-menu').count(), '不弹菜单（零第二跳）').toBe(0);
 
   // ── P2 头像档位 + 英雄区形态 + 零分隔线零卡片盒 ──
   const shape = await page.evaluate(() => {
@@ -190,8 +192,8 @@ test('P1–P5 三点直达好友信息 + 扁平形态 + 两个真开关', async 
 
   // ── P3 三条新行按作者给的顺序 ──
   const order = await page.evaluate(() => [...document.querySelectorAll('#profile-face-overlay .pf-fields > *')]
-    .map((r) => (r.dataset.pfField || r.dataset.pfNav || r.dataset.pfSwitch || '')));
-  expect(order).toEqual(['remark', 'bio', 'search', 'muted', 'pinned', '']);
+    .map((r) => (r.dataset.pfField || r.dataset.pfNav || r.dataset.pfSwitch || '')).filter(Boolean));
+  expect(order).toEqual(['remark', 'bio', 'search', 'muted', 'pinned']);
 
   // ── P4 开关 = 共享组件 + 点击翻真 ──
   const muted = page.locator('#profile-face-overlay [data-pf-toggle="muted"]');
@@ -216,7 +218,7 @@ test('P1–P5 三点直达好友信息 + 扁平形态 + 两个真开关', async 
   // DOM 级不建）⇒ 本文件 375 视口的关闭路径 = 返回键 .mfs-back（唯一出口）。
   await page.locator('#profile-face-overlay .mfs-back').click();
   await page.waitForTimeout(300);
-  await page.locator(`${CONV} .mh-sess-more`).click();
+  await page.locator(`${CONV} .fm-modal-title-btn`).click();
   await page.waitForSelector('#profile-face-overlay:not([hidden]) .pf-modal', { timeout: 6000 });
   await expect(page.locator('#profile-face-overlay [data-pf-toggle="muted"]')).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('#profile-face-overlay [data-pf-toggle="pinned"]')).toHaveAttribute('aria-checked', 'true');
@@ -231,7 +233,7 @@ test('P6–P7 搜索入口复用同一面板 + 顶部只有一个胶囊', async 
 
   await boot(page);
   await openFriendConv(page);
-  await page.locator(`${CONV} .mh-sess-more`).click();
+  await page.locator(`${CONV} .fm-modal-title-btn`).click();
   await page.waitForSelector('#profile-face-overlay:not([hidden]) .pf-modal', { timeout: 6000 });
 
   // ── P6 从好友信息页进搜索（同一张面）──
@@ -241,17 +243,14 @@ test('P6–P7 搜索入口复用同一面板 + 顶部只有一个胶囊', async 
   expect(await page.locator('#search-modal').count(), '全页只有一张搜索面板').toBe(1);
   await page.evaluate(() => { const m = document.getElementById('search-modal'); if (m) m.dataset.fipMark = '1'; });
 
-  // 换入口：聊天根搜索圆钮 → 同一节点（标记仍在）
+  // 换入口：好友对话右上角搜索圆钮 → 同一节点（标记仍在）
   await page.evaluate(async () => { const m = await import('/js/chatSearch.js'); m.closeSearchModal(); });
   await page.waitForTimeout(300);
-  for (let i = 0; i < 3; i += 1) {
-    const back = page.locator('.mobile-page.live .mobile-back-btn');
-    if (await back.count()) { await back.first().click(); await page.waitForTimeout(350); } else break;
+  if (await page.locator('#profile-face-overlay .mfs-back').isVisible()) {
+    await page.locator('#profile-face-overlay .mfs-back').click();
+    await page.waitForTimeout(400);
   }
-  const chatDock = page.locator('#mobile-dock .dock-key[data-dock="chat"]');
-  if (await chatDock.count()) await chatDock.first().click({ force: true }).catch(() => {});
-  await page.waitForTimeout(500);
-  await page.locator('#mobile-fab-layer .mh-chrome-btn[data-chrome="search"]').first().click();
+  await page.locator(`${CONV} .mh-chrome-btn[data-chrome="search"]`).click();
   await page.waitForSelector('#search-overlay.on', { timeout: 8000 });
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => document.getElementById('search-modal')?.dataset.fipMark || ''),
