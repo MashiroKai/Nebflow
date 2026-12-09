@@ -85,14 +85,28 @@ class BotIdentityResolverSpec extends FunSuite:
     finally os.remove.all(dir)
   }
 
-  test("buildBotAllowedToolSet always includes AskUserQuestion even with empty plugins or no sessionId") {
-    assert(BotIdentityResolver.buildBotAllowedToolSet(None, Set.empty).contains("AskUserQuestion"))
-    assert(BotIdentityResolver.buildBotAllowedToolSet(Some("bot-sess-empty"), Set.empty).contains("AskUserQuestion"))
-    assert(
-      BotIdentityResolver.buildBotAllowedToolSet(Some("bot-sess-unmounted"), Set("nonexistent-plugin")).contains(
-        "AskUserQuestion"
-      )
-    )
+  test("buildBotAllowedToolSet always includes AskUserQuestion, WebSearch, WebFetch even with empty plugins or no sessionId") {
+    val expectedMandatory = Set("AskUserQuestion", "WebSearch", "WebFetch")
+    assertEquals(BotIdentityResolver.BotMandatoryTools, expectedMandatory)
+
+    val noSessionTools = BotIdentityResolver.buildBotAllowedToolSet(None, Set.empty)
+    val emptyPluginTools = BotIdentityResolver.buildBotAllowedToolSet(Some("bot-sess-empty"), Set.empty)
+    val unmountedPluginTools =
+      BotIdentityResolver.buildBotAllowedToolSet(Some("bot-sess-unmounted"), Set("nonexistent-plugin"))
+
+    List(noSessionTools, emptyPluginTools, unmountedPluginTools).foreach { tools =>
+      expectedMandatory.foreach { req =>
+        assert(tools.contains(req), s"expected mandatory tool '$req' in $tools")
+      }
+      Set("Pop", "Task", "Delegate", "Mail", "Project", "AgentControl").foreach { orch =>
+        assert(!tools.contains(orch), s"orchestration tool '$orch' must not leak into BotMandatoryTools/buildBotAllowedToolSet")
+      }
+    }
+
+    val registeredNames = nebflow.core.tools.ToolRegistry.ALL_TOOLS.map(_.name).toSet
+    assert(registeredNames.contains("WebSearch"), "ToolRegistry.ALL_TOOLS must contain WebSearch")
+    assert(registeredNames.contains("WebFetch"), "ToolRegistry.ALL_TOOLS must contain WebFetch")
+
     assert(BotIdentityResolver.buildBotSystemPrompt(sampleBot).contains("AskUserQuestion"))
     assert(BotIdentityResolver.buildTempSessionSystemPrompt.contains("AskUserQuestion"))
     assert(BotIdentityResolver.buildTempSessionSystemPrompt.contains("HandoffToBot"))

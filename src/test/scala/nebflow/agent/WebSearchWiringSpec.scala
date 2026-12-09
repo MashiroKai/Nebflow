@@ -374,4 +374,107 @@ class WebSearchWiringSpec extends CatsEffectSuite:
     end try
   }
 
+  // ── 4. Resident Bots (existing & newly created) get WebSearch & WebFetch ─
+
+  test("resident Bot (existing & newly created, plugins=Nil) receives WebSearch/WebFetch wire tools and executes WebSearch") {
+    val system = ActorSystem("ws-resident-bot-test")
+    val tmp = os.temp.dir()
+    val prevRoot = PathUtil.dataRoot
+    val prevLlmLog = nebflow.core.LlmLogWriter.isEnabled
+    nebflow.core.LlmLogWriter.setEnabled(false)
+    PathUtil.setDataRoot(tmp / "data")
+    try
+      val botStore = nebflow.core.BotStore.default
+
+      // 1) Simulate an existing (legacy) default Bot persisted in bots.json with plugins = Nil
+      val legacyBot = nebflow.core.BotRecord(
+        id = "bot-default",
+        name = "Stand",
+        intro = "Default assistant",
+        plugins = Nil,
+        sessionId = "bot-sess-legacy-default",
+        createdAt = 1000L,
+        updatedAt = 1000L,
+        isDefault = true
+      )
+      botStore.upsertDefaultBot(legacyBot).unsafeRunSync()
+
+      // 2) Create a brand-new user Bot with plugins = Nil
+      val createdBot = botStore
+        .create(name = "ResearchBot", intro = "Helps with research", plugins = Nil)
+        .unsafeRunSync()
+        .toOption
+        .get
+
+      val minimalBotDef = AgentDef(
+        name = "ResidentBotMinimal",
+        description = "minimal bot def without WebSearch in agent.json",
+        tools = List("Read"),
+        systemPrompt = ""
+      )
+
+      List((legacyBot, "legacy"), (createdBot, "created")).foreach { case (bot, label) =>
+        val searchInfo = Json.arr(
+          Json.obj(
+            "title" -> s"Result for $label".asJson,
+            "url" -> s"https://example.com/$label".asJson,
+            "content" -> "Snippet.".asJson
+          )
+        )
+        val sendResp = LlmResponse(
+          reply = "searched",
+          toolCalls = Nil,
+          usage = None,
+          meta = LlmMeta(s"ws-bot-$label", bot.name, "zhipu", "glm-5.3", 5)
+        ).copy(searchInfo = Some(searchInfo))
+        val llm = new RecordingLlm(
+          List(
+            call(s"call_bot_$label", "WebSearch", JsonObject("query" -> s"stand $label bot search".asJson)),
+            text(s"Done $label")
+          ),
+          List(sendResp)
+        )
+        val program = for
+          resources <- mkResources(system, tmp, llm)
+          _ <- resources.sessionStore.getOrCreateSession(bot.sessionId, bot.name, sessionKind = Some("bot"))
+          _ <- resources.sessionStore.promoteToBotSession(bot.sessionId, bot.id, Some(bot.name))
+          wsEvents <- IO.ref(List.empty[Json])
+          agent <- system.spawn(
+            AgentActor(
+              agentDef = minimalBotDef.copy(model = Some(AgentModelConfig(Some("zhipu/glm-5.3"), Nil))),
+              resources = resources,
+              wsSend = j => wsEvents.update(_ :+ j),
+              depth = 0,
+              parentRef = None,
+              sessionId = Some(bot.sessionId),
+              sessionName = Some(bot.name),
+              safetyMode = "auto-all"
+            ),
+            s"ws-bot-actor-$label"
+          )
+          _ <- agent ! AgentCommand.UserInput("search the web")
+          _ <- waitFor(wsEvents, j => (j \\ "busy").exists(!_.asBoolean.getOrElse(true)), s"$label turn did not finish", 30000)
+          reqs <- llm.requests.get.map(_.reverse)
+        yield reqs
+
+        val reqs = program.unsafeRunSync()
+        assertEquals(reqs.size, 2, s"$label bot should complete 2 turns")
+        val wireToolNames = reqs.head.tools.getOrElse(Nil).map(_.name).toSet
+        assert(wireToolNames.contains("WebSearch"), s"$label bot wire tools must contain WebSearch: $wireToolNames")
+        assert(wireToolNames.contains("WebFetch"), s"$label bot wire tools must contain WebFetch: $wireToolNames")
+        assert(wireToolNames.contains("AskUserQuestion"), s"$label bot wire tools must contain AskUserQuestion: $wireToolNames")
+        Set("Delegate", "Task", "Mail", "AgentControl", "Project").foreach { forbidden =>
+          assert(!wireToolNames.contains(forbidden), s"$label bot must not expose orchestration tool $forbidden")
+        }
+        val results = toolResultsOf(reqs(1), s"call_bot_$label")
+        assertEquals(results.size, 1)
+        assert(results.head.contains(s"https://example.com/$label"), s"$label bot WebSearch result: ${results.head}")
+      }
+    finally
+      nebflow.core.LlmLogWriter.setEnabled(prevLlmLog)
+      PathUtil.setDataRoot(prevRoot)
+      os.remove.all(tmp)
+    end try
+  }
+
 end WebSearchWiringSpec
