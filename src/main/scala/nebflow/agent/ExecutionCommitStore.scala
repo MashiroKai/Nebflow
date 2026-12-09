@@ -12,7 +12,7 @@ import nebflow.shared.*
 import nebflow.shared.given
 
 import java.nio.ByteBuffer
-import java.nio.channels.{FileChannel, FileLock}
+import java.nio.channels.{FileChannel, FileLock, OverlappingFileLockException}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, LinkOption, Path, StandardCopyOption, StandardOpenOption}
 import java.security.MessageDigest
@@ -1676,10 +1676,16 @@ end ExecutionCommitStore
 object ExecutionCommitStore:
   private final class ParentAdmissionClosed extends Exception
 
+  private[agent] val NormalBootLockGraceMs: Long = 2_000L
+
   def resource(sessionsDir: Path): Resource[IO, ExecutionCommitStore] =
     resourceWithFault(sessionsDir, _ => ())
 
-  private[agent] def resourceWithFault(sessionsDir: Path, fault: String => Unit): Resource[IO, ExecutionCommitStore] =
+  private[agent] def resourceWithFault(
+    sessionsDir: Path,
+    fault: String => Unit,
+    normalGraceMs: Long = NormalBootLockGraceMs
+  ): Resource[IO, ExecutionCommitStore] =
     Resource.eval(Semaphore[IO](1)).flatMap { admissionGate =>
       Resource.make(IO.blocking {
         // OS 级祖先符号链接（macOS /var → /private/var）是机器拓扑不是篡改面：
@@ -1693,28 +1699,44 @@ object ExecutionCommitStore:
         val lockPath = root.resolve("execution-authority.lock")
         if Files.isSymbolicLink(lockPath) then throw new IllegalArgumentException("symlink lock")
         val channel =
-          FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+          FileChannel.open(
+            lockPath,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.READ,
+            StandardOpenOption.WRITE,
+            LinkOption.NOFOLLOW_LINKS
+          )
         try
           // 热重启让渡窗（热重启恢复批 2026-12-01）：后继（--succeed 语境）的 Zone A
           // 在旧实例仍存活时就要拿本锁——OS 文件锁随进程死亡释放，此时必然拿不到。
           // 协议其余环节自洽（后继先写 readyToBind 回执 → 旧实例 C2/健康闸/优雅让渡
           // → 旧死 → 端口交接），唯独这里需要「等旧死再进场」：后继语境下有界重试
           // （90s，与 SuccessorGate.awaitHandover 同预算；旧 pid 死亡 = 锁释放信号）。
-          // 非后继启动零行为变化（拿不到即抛，单实例红线不动）。
+          // 非后继启动：同进程重入立即报错（OverlappingFileLockException）；他进程持锁
+          // 给短暂让渡窗（2s），吸收前任刚放端口/删 .pid 后仍在收尾释放锁的竞态。
           @scala.annotation.tailrec
           def acquireLock(deadlineMs: Long): java.nio.channels.FileLock =
-            val lock = channel.tryLock()
+            val lock =
+              try channel.tryLock()
+              catch
+                case e: OverlappingFileLockException =>
+                  throw new IllegalStateException(
+                    s"authority already owned in current process (lock: $lockPath, pid=${ProcessHandle.current().pid()})",
+                    e
+                  )
             if lock != null then lock
             else if System.currentTimeMillis() < deadlineMs then
-              Thread.sleep(250L)
+              Thread.sleep(100L)
               acquireLock(deadlineMs)
             else null
           val lock = acquireLock(
             if nebflow.core.hotrestart.SuccessorContext.get.isDefined then System.currentTimeMillis() + 90_000L
-            else Long.MinValue // 非后继：不再重试，维持既有即时失败
+            else if normalGraceMs > 0L then System.currentTimeMillis() + normalGraceMs
+            else Long.MinValue
           )
-          if lock == null then throw new IllegalStateException("authority already owned")
+          if lock == null then throw new IllegalStateException(describeAuthorityOwned(lockPath))
           try
+            writeLockMetadata(channel, ProcessHandle.current().pid())
             channel.force(true)
             forceDirectory(root)
             new ExecutionCommitStore(root, channel, lock, fault, admissionGate)
@@ -1728,6 +1750,84 @@ object ExecutionCommitStore:
             throw e
         end try
       })(_.close())
+    }
+
+  private def writeLockMetadata(channel: FileChannel, pid: Long): Unit =
+    val payload = Json
+      .obj(
+        "version" -> Json.fromInt(1),
+        "pid" -> Json.fromLong(pid),
+        "acquiredAt" -> Json.fromLong(System.currentTimeMillis())
+      )
+      .noSpaces + "\n"
+    channel.position(0)
+    channel.truncate(0)
+    val buf = ByteBuffer.wrap(payload.getBytes(UTF_8))
+    while buf.hasRemaining do channel.write(buf)
+
+  private def describeAuthorityOwned(lockPath: Path): String =
+    val selfPid = ProcessHandle.current().pid()
+    val lsofPids = probePosixLockHolders(lockPath, selfPid)
+    val metaPid = readLiveLockMetadataPid(lockPath, selfPid)
+    val pids = (lsofPids ++ metaPid).distinct
+    val holders = pids.map(pid => (pid, readPidCommandLine(pid)))
+    formatAuthorityOwned(lockPath, holders)
+
+  private[agent] def formatAuthorityOwned(lockPath: Path, holders: List[(Long, Option[String])]): String =
+    if holders.isEmpty then
+      s"authority already owned at $lockPath (held by another process; run 'stand stop' or inspect with 'lsof $lockPath')"
+    else
+      val summary = holders
+        .map { case (pid, cmdOpt) =>
+          cmdOpt match
+            case Some(cmd) =>
+              val shown = if cmd.length <= 160 then cmd else cmd.substring(0, 160) + "…"
+              s"pid $pid ($shown)"
+            case None => s"pid $pid"
+        }
+        .mkString(", ")
+      s"authority already owned at $lockPath (held by $summary; run 'stand stop' or stop the holder process, or inspect with 'lsof $lockPath')"
+
+  private def probePosixLockHolders(lockPath: Path, selfPid: Long): List[Long] =
+    if OsFamily.isWindows then Nil
+    else
+      try
+        val pb = new ProcessBuilder("lsof", "-t", lockPath.toString)
+        pb.redirectError(ProcessBuilder.Redirect.DISCARD)
+        val p = pb.start()
+        val out = new String(p.getInputStream.readAllBytes(), UTF_8).trim
+        p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
+        out.split("\\s+").filter(_.matches("\\d+")).map(_.toLong).filter(_ != selfPid).toList
+      catch case _: Exception => Nil
+
+  private[agent] def readLiveLockMetadataPid(lockPath: Path, selfPid: Long): Option[Long] =
+    try
+      if !Files.exists(lockPath, LinkOption.NOFOLLOW_LINKS) then None
+      else
+        val raw = Files.readString(lockPath, UTF_8).trim
+        if raw.isEmpty then None
+        else
+          parse(raw).toOption
+            .flatMap(_.hcursor.get[Long]("pid").toOption)
+            .filter(pid => pid != selfPid && ProcessHandle.of(pid).map(_.isAlive).orElse(false))
+    catch case _: Exception => None
+
+  private def readPidCommandLine(pid: Long): Option[String] =
+    import scala.jdk.OptionConverters.*
+    val fromHandle =
+      try ProcessHandle.of(pid).toScala.flatMap(_.info.commandLine.toScala).map(_.trim).filter(_.nonEmpty)
+      catch case _: Exception => None
+    fromHandle.orElse {
+      if OsFamily.isWindows then None
+      else
+        try
+          val pb = new ProcessBuilder("ps", "-p", pid.toString, "-o", "command=")
+          pb.redirectError(ProcessBuilder.Redirect.DISCARD)
+          val p = pb.start()
+          val out = new String(p.getInputStream.readAllBytes(), UTF_8).trim
+          p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
+          if out.isEmpty then None else Some(out)
+        catch case _: Exception => None
     }
 
   private def validId(value: String): Boolean =

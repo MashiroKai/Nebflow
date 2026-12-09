@@ -163,7 +163,80 @@ object GatewayMain extends IOApp:
             logger.error(detail).unsafeRunSync()
             throw new IllegalStateException(detail)
         end match
+
+      // 同 home 无端口残留进程清扫（2026-12-09 Mac beta.4 authority already owned 根因修复）：
+      // 端口门与 .pid 门只覆盖「正在监听目标端口」或「.pid 仍在账」的实例。若前任同 home
+      // Stand 进程卡在启动前段（已持 execution-authority.lock 但尚未 bind 端口）、或卡在关停
+      // 排空段（已放端口且 JVM shutdown hook 已删 .pid 但 ExecutionCommitStore 尚未关闭）、
+      // 或在异口运行，portListenerPids(port) 为空，直撞 ExecutionCommitStore 报 authority already owned。
+      // 这里复用 sweepHomeJars（已严格过 isNebflowCommandLine + InstanceScope.proveHome == Same）：
+      //  · 在其他端口健康监听 ⇒ 大声拒启（不误杀同 home 异口活实例）；
+      //  · 无任何监听端口 ⇒ 先等短暂排空窗（2s），仍存活则优雅停/强清，避免后续撞锁。
+      val sameHomeOthers = nebflow.cli.ProcessManager
+        .sweepHomeJars()
+        .filterNot(_ == ProcessHandle.current.pid)
+      if sameHomeOthers.nonEmpty then
+        reconcileSameHomeHeadless(
+          pids = sameHomeOthers,
+          dataRoot = PathUtil.dataRoot.toString,
+          onError = msg => logger.error(msg).unsafeRunSync(),
+          onWarn = msg => logger.warn(msg).unsafeRunSync()
+        )
     }
+
+  private[gateway] def reconcileSameHomeHeadless(
+    pids: List[Long],
+    dataRoot: String,
+    listeningPortsOf: Long => List[Int] = nebflow.cli.StopSupport.pidListeningPorts,
+    isAlive: Long => Boolean = pid => ProcessHandle.of(pid).map(_.isAlive).orElse(false),
+    destroy: Long => Unit = pid => ProcessHandle.of(pid).ifPresent(_.destroy()),
+    destroyForcibly: Long => Unit = pid => ProcessHandle.of(pid).ifPresent(_.destroyForcibly()),
+    graceMs: Long = 2_000L,
+    termWaitMs: Long = 2_000L,
+    pollMs: Long = 100L,
+    sleepMs: Long => Unit = ms => Thread.sleep(ms),
+    onError: String => Unit = _ => (),
+    onWarn: String => Unit = _ => ()
+  ): Unit =
+    def awaitExit(pid: Long, budgetMs: Long): Boolean =
+      val deadline = System.currentTimeMillis() + budgetMs
+      var alive = isAlive(pid)
+      while alive && System.currentTimeMillis() < deadline do
+        sleepMs(pollMs)
+        alive = isAlive(pid)
+      !alive
+
+    pids.foreach { pid =>
+      if isAlive(pid) then
+        val initialPorts = listeningPortsOf(pid)
+        if initialPorts.nonEmpty then
+          val detail =
+            s"[startup] REFUSING to start: another ${Branding.productName} instance for $dataRoot " +
+              s"is already running (pid $pid, listening on port(s) ${initialPorts.mkString(", ")}) — " +
+              "stop it with 'stand stop' first"
+          onError(detail)
+          throw new IllegalStateException(detail)
+        else if !awaitExit(pid, graceMs) then
+          val recheckedPorts = listeningPortsOf(pid)
+          if recheckedPorts.nonEmpty then
+            val detail =
+              s"[startup] REFUSING to start: another ${Branding.productName} instance for $dataRoot " +
+                s"finished binding (pid $pid, listening on port(s) ${recheckedPorts.mkString(", ")}) — " +
+                "stop it with 'stand stop' first"
+            onError(detail)
+            throw new IllegalStateException(detail)
+          else
+            onWarn(
+              s"[startup] clearing lingering headless ${Branding.productName} process for $dataRoot (pid $pid)"
+            )
+            try destroy(pid)
+            catch case _: Exception => ()
+            if !awaitExit(pid, termWaitMs) then
+              try destroyForcibly(pid)
+              catch case _: Exception => ()
+              awaitExit(pid, 500L)
+    }
+  end reconcileSameHomeHeadless
 
   // ===== 热重启引导闸（hot-restart 批设计 §3.3）=====
 
