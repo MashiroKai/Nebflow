@@ -244,4 +244,27 @@ class WikiTermsRoutesSpec extends CatsEffectSuite:
       assertEquals(matched, None)
       assertEquals(notFound.status, Status.NotFound)
   }
+
+  test("WT-10 GET /wiki/terms 支持定义内文检索（q 命中 definition）且默认排除 document_summary") {
+    val dbPath = tempRoot / "wiki-index" / "terms.db"
+    scala.util.Using.resource(java.sql.DriverManager.getConnection("jdbc:sqlite:" + dbPath.toString)) { conn =>
+      scala.util.Using.resource(
+        conn.prepareStatement(
+          "INSERT INTO terms (id, doc_id, name, name_key, anchor, line, end_line, definition, source, raw_name, updated_at)"
+            + " VALUES (99, 2, 'SummaryOnlyTerm', 'summaryonlyterm', 'doc-summary', 1, 2, '文档提要独有关键字XYZ', 'document_summary', 'SummaryOnlyTerm', '2026-12-09T12:00:00')"
+        )
+      )(_.executeUpdate())
+    }
+    for
+      (s1, b1) <- call("/wiki/terms?q=%E7%8B%AC%E6%9C%89%E5%85%B3%E9%94%AE%E5%AD%97XYZ")
+      (s2, b2) <- call("/wiki/terms?q=%E7%8B%AC%E6%9C%89%E5%85%B3%E9%94%AE%E5%AD%97XYZ&include_summaries=1")
+      (s3, b3) <- call("/wiki/terms?source=document_summary")
+    yield
+      assertEquals(s1, Status.Ok)
+      assertEquals(lst[Json](b1, "terms").length, 0, "默认排除 document_summary")
+      assertEquals(s2, Status.Ok)
+      assertEquals(lst[Json](b2, "terms").flatMap(t => str(t, "name")), List("SummaryOnlyTerm"), "include_summaries=1 命中定义内文")
+      assertEquals(s3, Status.Ok)
+      assertEquals(lst[Json](b3, "terms").flatMap(t => str(t, "name")), List("SummaryOnlyTerm"), "source=document_summary 显式命中")
+  }
 end WikiTermsRoutesSpec

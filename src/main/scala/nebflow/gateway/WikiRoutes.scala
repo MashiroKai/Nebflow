@@ -212,8 +212,10 @@ private[gateway] object WikiRoutes:
           val project = req.params.get("project").map(_.trim).filter(_.nonEmpty)
           val topic = req.params.get("topic").map(_.trim).filter(_.nonEmpty)
           val doc = req.params.get("doc").map(_.trim).filter(_.nonEmpty)
+          val source = req.params.get("source").map(_.trim).filter(_.nonEmpty)
+          val includeSummaries = req.params.get("include_summaries").exists(v => v == "1" || v.equalsIgnoreCase("true"))
           val limit = req.params.get("limit").flatMap(_.trim.toIntOption).getOrElse(TermDb.DefaultLimit)
-          db.terms(q, project, topic, doc, limit).flatMap { res =>
+          db.terms(q, project, topic, doc, limit, source, includeSummaries).flatMap { res =>
             Ok(
               res.asJson.deepMerge(
                 Json.obj(
@@ -223,6 +225,8 @@ private[gateway] object WikiRoutes:
                     "project" -> project.map(_.asJson).getOrElse(Json.Null),
                     "topic" -> topic.map(_.asJson).getOrElse(Json.Null),
                     "doc" -> doc.map(_.asJson).getOrElse(Json.Null),
+                    "source" -> source.map(_.asJson).getOrElse(Json.Null),
+                    "include_summaries" -> includeSummaries.asJson,
                     "limit" -> limit.asJson
                   )
                 )

@@ -42,22 +42,26 @@ final class TermDb(val dbPath: os.Path):
   /**
    * 词条检索。
    *
-   * @param q       子串（大小写不敏感；命中主名或任一别名，干净名口径）
-   * @param project `#proj/<slug>` 标签过滤（接受 `stand` / `proj/stand` / `#proj/stand`）
-   * @param topic   `#topic/<slug>` 标签过滤（接受 `term-index` / `#topic/term-index`）
-   * @param doc     限定文档：vault 相对路径精确命中，否则按 basename / 子串
-   * @param limit   返回条数上限（<=0 取默认，>MaxLimit 截到 MaxLimit）
+   * @param q                子串（大小写不敏感；命中主名、别名或定义内文）
+   * @param project          `#proj/<slug>` 标签过滤（接受 `stand` / `proj/stand` / `#proj/stand`）
+   * @param topic            `#topic/<slug>` 标签过滤（接受 `term-index` / `#topic/term-index`）
+   * @param doc              限定文档：vault 相对路径精确命中，否则按 basename / 子串
+   * @param limit            返回条数上限（<=0 取默认，>MaxLimit 截到 MaxLimit）
+   * @param source           限定来源（`glossary` / `doc` / `document_summary`）
+   * @param includeSummaries 是否包含 `document_summary` 文档提要词条（默认排除）
    */
   def terms(
     q: Option[String] = None,
     project: Option[String] = None,
     topic: Option[String] = None,
     doc: Option[String] = None,
-    limit: Int = DefaultLimit
+    limit: Int = DefaultLimit,
+    source: Option[String] = None,
+    includeSummaries: Boolean = false
   ): IO[TermQueryResult] =
     withDb("terms") { conn =>
-      val (where, params) = filtersOf(q, project, topic, doc)
-      val rows = selectRecords(conn, where, params, clampLimit(limit))
+      val (where, params) = filtersOf(q, project, topic, doc, source, includeSummaries)
+      val rows = selectRecords(conn, where, params, clampLimit(limit), q)
       TermQueryResult(available = true, total = count(conn, where, params), shown = rows.size, terms = rows)
     }.map(_.getOrElse(TermQueryResult.unavailable))
 
@@ -160,16 +164,24 @@ final class TermDb(val dbPath: os.Path):
     q: Option[String],
     project: Option[String],
     topic: Option[String],
-    doc: Option[String]
+    doc: Option[String],
+    source: Option[String],
+    includeSummaries: Boolean
   ): (List[String], List[Any]) =
     val where = ListBuffer.empty[String]
     val params = ListBuffer.empty[Any]
     q.map(_.trim).filter(_.nonEmpty).foreach { raw =>
-      val needle = "%" + likeEscape(nameKey(raw)) + "%"
-      where += ("((t.name_key LIKE ? ESCAPE '\\') OR EXISTS (SELECT 1 FROM term_aliases a"
-        + " WHERE a.term_id = t.id AND a.alias_key LIKE ? ESCAPE '\\'))")
-      params += needle
-      params += needle
+      val keyNeedle = "%" + likeEscape(nameKey(raw)) + "%"
+      val rawNeedle = "%" + likeEscape(raw.toLowerCase) + "%"
+      where += ("((t.name_key LIKE ? ESCAPE '\\') OR (lower(t.name) LIKE ? ESCAPE '\\')"
+        + " OR (lower(t.definition) LIKE ? ESCAPE '\\')"
+        + " OR EXISTS (SELECT 1 FROM term_aliases a"
+        + " WHERE a.term_id = t.id AND (a.alias_key LIKE ? ESCAPE '\\' OR lower(a.alias) LIKE ? ESCAPE '\\')))")
+      params += keyNeedle
+      params += rawNeedle
+      params += rawNeedle
+      params += keyNeedle
+      params += rawNeedle
     }
     project.map(v => tagValue(v, "project")).filter(_.nonEmpty).foreach { v =>
       where += "EXISTS (SELECT 1 FROM term_tags x WHERE x.term_id = t.id AND x.facet = 'project' AND x.value = ?)"
@@ -186,6 +198,13 @@ final class TermDb(val dbPath: os.Path):
       params += ("%/" + likeEscape(d))
       params += ("%" + likeEscape(d) + "%")
     }
+    source.map(_.trim).filter(_.nonEmpty) match
+      case Some(src) =>
+        where += "t.source = ?"
+        params += src
+      case None if !includeSummaries =>
+        where += "t.source != 'document_summary'"
+      case None => ()
     (where.toList, params.toList)
 
   end filtersOf
@@ -202,9 +221,27 @@ final class TermDb(val dbPath: os.Path):
       if rs.next() then rs.getInt(1) else 0
     finally st.close()
 
-  private def selectRecords(conn: Connection, where: List[String], params: List[Any], limit: Int): List[TermRecord] =
-    val sql = BaseSelect + whereSql(where) + " ORDER BY t.name_key, d.project, d.rel, t.line LIMIT ?"
-    hydrate(conn, sql, params, limit)
+  private def selectRecords(
+    conn: Connection,
+    where: List[String],
+    params: List[Any],
+    limit: Int,
+    q: Option[String]
+  ): List[TermRecord] =
+    q.map(_.trim).filter(_.nonEmpty) match
+      case Some(raw) =>
+        val keyNeedle = "%" + likeEscape(nameKey(raw)) + "%"
+        val rawNeedle = "%" + likeEscape(raw.toLowerCase) + "%"
+        val orderSql =
+          " ORDER BY (CASE WHEN t.name_key LIKE ? ESCAPE '\\' OR lower(t.name) LIKE ? ESCAPE '\\' THEN 0"
+            + " WHEN EXISTS (SELECT 1 FROM term_aliases a WHERE a.term_id = t.id"
+            + " AND (a.alias_key LIKE ? ESCAPE '\\' OR lower(a.alias) LIKE ? ESCAPE '\\')) THEN 1"
+            + " ELSE 2 END), t.name_key, d.project, d.rel, t.line LIMIT ?"
+        val orderParams = List(keyNeedle, rawNeedle, keyNeedle, rawNeedle)
+        hydrate(conn, BaseSelect + whereSql(where) + orderSql, params ++ orderParams, limit)
+      case None =>
+        val sql = BaseSelect + whereSql(where) + " ORDER BY t.name_key, d.project, d.rel, t.line LIMIT ?"
+        hydrate(conn, sql, params, limit)
 
   private def selectBy(conn: Connection, predicate: String, params: List[Any], limit: Int): List[TermRecord] =
     hydrate(conn, BaseSelect + " WHERE " + predicate + " ORDER BY d.project, d.rel, t.line LIMIT ?", params, limit)

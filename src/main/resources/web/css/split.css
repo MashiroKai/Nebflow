@@ -4184,11 +4184,10 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
   position: fixed;
   z-index: 901;
   box-sizing: border-box;
-  /* 一族一个宽度：380 是族内最大内容（文档提要 + 绝对路径）需要的那一档，
-     词条弹层随族同宽（并排同源的前提是同一个盒子，不是同一个「大概」）。 */
-  width: min(380px, calc(100vw - 16px));
-  max-width: calc(100vw - 16px);
-  max-height: calc(100vh - 16px);
+  /* 桌面最大 360px，左右各留至少 16px 安全边距（390 手机卡宽 <= 358px）。 */
+  width: min(360px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--ds-space-block-y, 12px) var(--ds-space-3, 14px);
@@ -4321,6 +4320,330 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
 }
 @media (prefers-reduced-motion: reduce) {
   .document-term-open:active { transform: none; opacity: var(--btn-press-fade); }
+}
+@media (max-width: 767px) {
+  .document-term-open,
+  .document-term-close {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* ── Term Index Search & Detail (Batch D-2: dual-end solid neutral UI) ─────── */
+.nf-term-search-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.36);
+  box-sizing: border-box;
+}
+.nf-term-search-panel {
+  box-sizing: border-box;
+  width: min(860px, calc(100vw - 32px));
+  max-width: 100%;
+  height: min(640px, calc(100dvh - 32px));
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--ds-radius-xl, 12px);
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.28));
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text, #111111);
+  box-shadow: var(--frost-shadow, 0 12px 36px rgba(0, 0, 0, 0.22));
+  font-family: var(--ds-font-ui, sans-serif);
+}
+.nf-term-search-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-border, rgba(128, 128, 128, 0.22));
+  background: var(--color-surface, #ffffff);
+}
+.nf-term-search-title {
+  margin: 0;
+  flex: 1;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text, #111111);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nf-term-search-back {
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.32));
+  border-radius: var(--ds-radius-button, 8px);
+  background: var(--glass-control-bg, rgba(128, 128, 128, 0.1));
+  color: var(--color-text, #111111);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.nf-term-search-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--color-border, rgba(128, 128, 128, 0.22));
+  background: var(--color-surface, #ffffff);
+}
+.nf-term-search-input,
+.nf-term-search-select,
+.nf-term-search-topic {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.32));
+  border-radius: var(--ds-radius-input, 6px);
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text, #111111);
+  font-size: 13px;
+}
+.nf-term-search-input {
+  width: 100%;
+}
+.nf-term-search-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.nf-term-search-select {
+  flex: 0 1 180px;
+}
+.nf-term-search-topic {
+  flex: 1 1 160px;
+}
+.nf-term-search-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-text-muted, #666666);
+  cursor: pointer;
+  user-select: none;
+}
+.nf-term-search-body {
+  display: grid;
+  grid-template-columns: minmax(250px, 320px) 1fr;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.nf-term-search-list {
+  overflow-y: auto;
+  border-right: 1px solid var(--color-border, rgba(128, 128, 128, 0.22));
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.nf-term-search-item {
+  box-sizing: border-box;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-button, 8px);
+  background: transparent;
+  color: var(--color-text, #111111);
+  cursor: pointer;
+}
+.nf-term-search-item:hover {
+  background: var(--glass-control-bg, rgba(128, 128, 128, 0.1));
+}
+.nf-term-search-item.is-selected {
+  border-color: var(--color-border, rgba(128, 128, 128, 0.45));
+  background: var(--glass-control-bg, rgba(128, 128, 128, 0.16));
+}
+.nf-term-item-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.nf-term-item-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text, #111111);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nf-term-item-proj {
+  font-size: 11px;
+  color: var(--color-text-muted, #666666);
+  flex-shrink: 0;
+}
+.nf-term-item-def {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--color-text-muted, #666666);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.nf-term-search-detail {
+  overflow-y: auto;
+  padding: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.nf-term-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.nf-term-detail-name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text, #111111);
+}
+.nf-term-badge {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.35));
+  color: var(--color-text-muted, #666666);
+  flex-shrink: 0;
+}
+.nf-term-detail-aliases,
+.nf-term-detail-meta {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--color-text-muted, #666666);
+}
+.nf-term-detail-def {
+  margin-top: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-text, #111111);
+  white-space: pre-wrap;
+}
+.nf-term-detail-def.is-empty {
+  color: var(--color-text-muted, #666666);
+}
+.nf-term-detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.nf-term-tag-chip {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.35));
+  background: var(--glass-control-bg, rgba(128, 128, 128, 0.1));
+  color: var(--color-text, #111111);
+  cursor: pointer;
+}
+.nf-term-tag-chip:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+.nf-term-refs-title {
+  margin-top: 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted, #666666);
+}
+.nf-term-refs-empty,
+.nf-term-search-status {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--color-text-muted, #666666);
+}
+.nf-term-refs-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.nf-term-ref-item {
+  box-sizing: border-box;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.25));
+  border-radius: var(--ds-radius-input, 6px);
+  background: var(--glass-control-bg, rgba(128, 128, 128, 0.08));
+  color: var(--color-text, #111111);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nf-term-ref-loc {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--color-text, #111111);
+}
+.nf-term-ref-raw {
+  font-size: 12px;
+  color: var(--color-text-muted, #666666);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nf-term-search-panel [hidden] { display: none; }
+@media (max-width: 767px) {
+  .nf-term-search-backdrop {
+    padding: 0;
+  }
+  .nf-term-search-panel {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: none;
+    overflow-x: hidden;
+  }
+  .nf-term-search-body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .nf-term-search-list {
+    flex: 1;
+    border-right: none;
+  }
+  .nf-term-search-detail {
+    flex: 1;
+  }
+  .nf-term-search-panel[data-view="list"] .nf-term-search-detail {
+    display: none;
+  }
+  .nf-term-search-panel[data-view="detail"] .nf-term-search-list {
+    display: none;
+  }
+  .nf-term-search-input,
+  .nf-term-search-select,
+  .nf-term-search-topic,
+  .nf-term-search-back,
+  .nf-term-search-close,
+  .nf-term-search-item,
+  .nf-term-ref-item,
+  .nf-term-tag-chip {
+    min-height: 44px;
+  }
+  .nf-term-search-close {
+    min-width: 44px;
+  }
 }
 
 /* 可点击标记的视觉面 —— 手写词条引用 / 正文裸词自动链 ────────────────────

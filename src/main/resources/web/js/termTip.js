@@ -67,18 +67,42 @@ async function checkTermIndexVersion(headers) {
   finally { termIndexStatsPending = false; }
 }
 
-async function termInfoFor(a, signal) {
+function termKeyParts(a) {
   let resolved = null;
   try { resolved = JSON.parse(a.dataset.wikiResolved || 'null'); } catch (e) { /* fallback below */ }
   const name = a.dataset.wikiTermFallback || a.dataset.wikiTarget || resolved?.term?.name || '';
   const project = a.dataset.wikiProject || '';
   const rel = resolved?.term?.rel || '';
+  return { resolved, name, project, rel, key: name ? JSON.stringify([name.toLowerCase(), project, rel]) : '' };
+}
+
+function getCachedTermInfo(a) {
+  const { key } = termKeyParts(a);
+  if (!key) return null;
+  const cached = termIndexCache.get(key);
+  if (cached && Date.now() - cached.time < 300000) return cached.info;
+  if (cached) termIndexCache.delete(key);
+  return null;
+}
+
+function stripTrailingParens(raw) {
+  const s = String(raw || '').trim();
+  for (const [open, close] of [['（', '）'], ['(', ')']]) {
+    if (s.endsWith(close)) {
+      const idx = s.lastIndexOf(open);
+      if (idx > 0) return s.slice(0, idx).trim();
+    }
+  }
+  return s;
+}
+
+async function termInfoFor(a, signal) {
+  const { name, project, rel, key } = termKeyParts(a);
   if (name) {
     try {
       const { authHeaders } = await import('./flowHelpers.js');
       const headers = { ...authHeaders() };
       void checkTermIndexVersion(headers);
-      const key = JSON.stringify([name.toLowerCase(), project, rel]);
       const cached = termIndexCache.get(key);
       if (cached && Date.now() - cached.time < 300000) return cached.info;
       termIndexCache.delete(key);
@@ -88,17 +112,31 @@ async function termInfoFor(a, signal) {
       });
       const body = res.ok ? await res.json() : null;
       if (body?.available === true && Array.isArray(body.results)) {
+        const needle = stripTrailingParens(name).toLowerCase();
         const matches = body.results.filter((item) => item && typeof item.name === 'string' &&
           (item.name.toLowerCase() === name.toLowerCase() ||
+            stripTrailingParens(item.name).toLowerCase() === needle ||
             (Array.isArray(item.aliases) && item.aliases.some((alias) => typeof alias === 'string' && alias.toLowerCase() === name.toLowerCase()))));
-        const primary = matches.filter((item) => item.name.toLowerCase() === name.toLowerCase());
+        const primary = matches.filter((item) => item.name.toLowerCase() === name.toLowerCase() || stripTrailingParens(item.name).toLowerCase() === needle);
         const candidates = primary.length ? primary : matches;
         const scoped = candidates.length > 1 && project && rel
           ? candidates.filter((item) => item.doc?.project === project && item.doc?.rel === rel)
           : candidates;
         if (scoped.length === 1) {
           const hit = scoped[0];
-          const info = { name: hit.name, definition: hit.definition || '', rel: hit.doc?.rel || '', doc: hit.source || '' };
+          const info = {
+            name: hit.name,
+            definition: hit.definition || '',
+            rel: hit.doc?.rel || '',
+            project: hit.doc?.project || '',
+            doc: hit.source || '',
+            aliases: Array.isArray(hit.aliases) ? hit.aliases : [],
+            tags: hit.tags || null,
+            refs: Array.isArray(hit.refs) ? hit.refs : [],
+            anchor: hit.anchor || '',
+            line: hit.line || 0,
+            updatedAt: hit.updated_at || '',
+          };
           if (epoch === termIndexEpoch && !signal.aborted) termIndexCache.set(key, { time: Date.now(), info });
           return info;
         }
@@ -164,20 +202,25 @@ export async function checkWikiSource({ project = '', rel = '', path = '', baseP
 function paintTermTip(a, info, retry = false) {
   let resolved = null;
   try { resolved = JSON.parse(a.dataset.wikiResolved || 'null'); } catch (e) { /* ignore */ }
-  const available = Boolean(info.name && termTipNav && termTipHost && a.dataset.wikiResolved);
+  const available = Boolean(info.name && termTipNav && termTipHost && (a.dataset.wikiResolved || info.rel));
   const host = termTipHost;
-  const project = a.dataset.wikiProject || '';
+  const project = a.dataset.wikiProject || info.project || '';
   const rel = info.rel || resolved?.term?.rel || '';
   const revealPath = resolved?.absPath || '';
   const isRemote = Boolean(resolved?.remote);
   const isDocMention = a.dataset.wikiMention === 'doc' || a.dataset.wikiMention === 'path';
   const canPreflight = Boolean(available && !isRemote && (project || rel || revealPath));
   const canReveal = Boolean(available && !isRemote && !isMobileTermViewport() && (revealPath || rel));
+  const isEmptyDef = Boolean(info.name && !info.definition && !retry);
+  const aliasPart = Array.isArray(info.aliases) && info.aliases.length
+    ? `　${t('termSearch.aliases')}：${info.aliases.join(' / ')}`
+    : '';
   termCard?.update({
     title: info.name || a.dataset.wikiTarget || a.dataset.wikiTermFallback || '词条',
-    summary: info.definition || '',
-    metadata: `类型：${isDocMention ? '文档' : '词条'}　出处：${info.rel || info.doc || '不可用'}${available ? '' : '　来源不可用'}`,
-    openLabel: isDocMention ? '↗ 打开原文' : '↗ 打开原词条',
+    summary: isEmptyDef ? t('termPreview.empty') : (info.definition || ''),
+    empty: isEmptyDef,
+    metadata: `类型：${isDocMention ? '文档' : '词条'}　出处：${info.rel || info.doc || '不可用'}${aliasPart}${available ? '' : '　来源不可用'}`,
+    openLabel: `↗ ${t('termPreview.openSource')}`,
     preflight: canPreflight ? () => checkWikiSource({ project, rel, path: revealPath, basePath: a.dataset.wikiBasePath || '' }) : null,
     open: available ? () => termTipNav(a, host) : null,
     reveal: canReveal ? (res) => {
@@ -194,11 +237,17 @@ async function requestTermTip(a, host, delay) {
   termTipLink = a;
   termTipHost = host || null;
   const generation = termTipGeneration;
+  const cachedInfo = getCachedTermInfo(a);
   termCard = await showDocumentTermCard(a, {
-    term: { title: a.dataset.wikiTarget || '词条', summary: t('termPreview.loading') },
+    term: { title: cachedInfo?.name || a.dataset.wikiTarget || '词条', summary: t('termPreview.loading') },
     onClose: clearTermTip,
   });
   if (generation !== termTipGeneration || termTipLink !== a) return;
+  if (cachedInfo) {
+    paintTermTip(a, cachedInfo);
+    import('./flowHelpers.js').then(({ authHeaders }) => checkTermIndexVersion({ ...authHeaders() })).catch(() => {});
+    return;
+  }
   const controller = new AbortController();
   termTipAbort = controller;
   termTipTimer = setTimeout(async () => {
