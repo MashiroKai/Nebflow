@@ -2,6 +2,7 @@ import state, { uiBridge } from './state.js';
 import { deviceScopedKey } from './deviceScope.js';
 import { EVENTS } from './events.js';
 import { botEnabled } from './featureFlags.js';
+import { toPreviewPlainText } from './chat/previewPlainText.js';
 
 const STORAGE_KEY = 'session_unread_counts';
 const DEDUP_LIMIT = 500;
@@ -152,7 +153,8 @@ export function incrementBotUnread(sid, { count = 1, preview = '', botName = '',
     if (s) {
       s.lastMessageAt = Date.now();
       s.updatedAt = s.lastMessageAt;
-      if (preview) s.lastPreview = String(preview).trim().slice(0, 120);
+      const cleanPreview = preview ? toPreviewPlainText(preview) : '';
+      if (cleanPreview) s.lastPreview = cleanPreview.slice(0, 120);
     }
   }
 

@@ -11,6 +11,8 @@
  * - Pending friend DM (no conversationId yet): `conv:__pending__<userId>`
  */
 
+import { toPreviewPlainText } from '../chat/previewPlainText.js';
+
 const DEFAULT_STORAGE_KEY = 'nebflow.perSessionDrafts.v1';
 
 /** @type {Map<string, string>} */
@@ -85,7 +87,7 @@ export function draftKeyForConv(conversationId) {
  * Collapses newlines into spaces and trims leading/trailing whitespace.
  */
 export function formatDraftPreview(text) {
-  return String(text || '').replace(/[\r\n]+/g, ' ').trim();
+  return toPreviewPlainText(text);
 }
 
 /**
