@@ -141,7 +141,7 @@ class GatewayClient(baseUri: String, token: String):
 end GatewayClient
 
 object GatewayClient:
-  private val authPath = PathUtil.dataRoot / "auth.json"
+  private def authPath = PathUtil.dataRoot / "auth.json"
 
   /**
    * CLI-side port override (C1/A4). `--port` is consumed by the JVM-level
