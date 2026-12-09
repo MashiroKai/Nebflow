@@ -57,10 +57,12 @@ def write(p: Path, text: str) -> None:
     p.write_text(text, encoding="utf-8")
 
 
-def run(script: Path, cwd: Path, args):
+def run(script: Path, cwd: Path, args, stand_home: Path = None):
     env = dict(os.environ)
     env.pop("STAND_HOME", None)
     env.pop("NEBFLOW_HOME", None)
+    if stand_home is not None:
+        env["STAND_HOME"] = str(stand_home)
     return subprocess.run(
         [sys.executable, str(script), *args],
         cwd=str(cwd), env=env, capture_output=True, text=True, timeout=60,
@@ -74,9 +76,9 @@ def make_vault(root: Path, glossary_body: str) -> Path:
     return root
 
 
-def check_rule(root: Path):
+def check_rule(root: Path, stand_home: Path = None):
     """跑校验（--json + 跳过 R3 概念首现）：返回 (exit, violations, counts)。"""
-    r = run(SCRIPT, root.parent, ["--root", str(root), "--json", "--skip-concepts"])
+    r = run(SCRIPT, root.parent, ["--root", str(root), "--json", "--skip-concepts"], stand_home=stand_home)
     try:
         data = json.loads(r.stdout)
     except json.JSONDecodeError:
@@ -218,6 +220,32 @@ def main() -> int:
         # 纯导出：--dump-terms 不掺 violations 键
         if "violations" in d1:
             failures.append("⑦ --dump-terms 掺入了 violations（不是纯导出）")
+
+        # ── ⑧ 主题标签上限（≤ 3 合法，≥ 4 违规）─────────────────────────
+        root = case("c8_ok", "- 词条癸 — 定义癸。 #proj/stand #topic/a #topic/b #topic/c ^term-kappa\n")
+        _, violations, _ = check_rule(root)
+        if ttm(violations):
+            failures.append(f"⑧ 3 个 topic 应合规：{ttm(violations)}")
+        root = case("c8_over", "- 词条子 — 定义子。 #proj/stand #topic/a #topic/b #topic/c #topic/d ^term-lambda\n")
+        _, violations, _ = check_rule(root)
+        got = ttm(violations)
+        if len(got) != 1 or "最多 3 个" not in got[0].get("detail", ""):
+            failures.append(f"⑧ 4 个 topic 应判超限：{violations}")
+
+        # ── ⑨ 项目标签白名单（已登记项目 slug + shared 兜底）────────────
+        home9 = tmp / "home9"
+        write(home9 / "projects" / "stand" / "project.json", "{}")
+        write(home9 / "projects" / "DOSTEL" / "project.json", "{}")
+        for slug in ("stand", "dostel", "DOSTEL", "shared"):
+            root = case(f"c9_ok_{slug}", f"- 词条丑 — 定义丑。 #proj/{slug} #topic/a ^term-mu-{slug}\n")
+            _, violations, _ = check_rule(root, stand_home=home9)
+            if ttm(violations):
+                failures.append(f"⑨ 白名单内 `#proj/{slug}` 应合规：{ttm(violations)}")
+        root = case("c9_bad", "- 词条寅 — 定义寅。 #proj/unknown-proj #topic/a ^term-nu\n")
+        _, violations, _ = check_rule(root, stand_home=home9)
+        got = ttm(violations)
+        if len(got) != 1 or "unknown-proj" not in got[0].get("detail", ""):
+            failures.append(f"⑨ 未知 `#proj/unknown-proj` 应判违规：{violations}")
     finally:
         import shutil
         shutil.rmtree(tmp, ignore_errors=True)
