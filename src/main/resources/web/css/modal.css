@@ -1147,61 +1147,59 @@ body:not(.mobile-layer) #settings-modal #settings-content {
 /* ---------- Memory Button (header) ---------- */
 
 /* ---------- Stand Toast Notification ---------- */
-/* 2026-09-03 glass redesign (author ruling): material aligned to the
-   .glass-control standard (sapphire.css tokens); type semantics expressed
-   ONLY by the leading glyph icon color — the 3px left accent strip is gone.
-   Box-shadow uses --glass-control-* tokens (dark theme adapts via the
-   token's own media definitions), so no dark-mode override block is needed. */
-.nebflow-toast {
+/* ── Global toast stack & card (2026-12-09 redesign) ──────────────────────
+   Stack container owns fixed positioning and pointer-events: none so toasts
+   never block underlying interaction or overlap each other.
+   Desktop: compact bottom-right card above canvas bottom clearance.
+   Mobile: compact 1–2 line bar docked safely below --mchrome-clear top chrome,
+   never overlapping top back/title controls or bottom composer/input bars. */
+.nebflow-toast-stack {
   position: fixed;
-  bottom: var(--ds-space-5);    /* 右下角座位内距（20px 档 = --ds-space-5） */
-  right: var(--ds-space-5);
-  z-index: var(--ds-z-toast);   /* 弹层堆叠带（design-system.css ⑭：通知 10000） */
-  max-width: 400px;
-  padding: var(--ds-space-3) var(--ds-space-4);
-  border-radius: var(--ds-radius-xl);   /* 12px 既有档 = --ds-radius-xl 同值 */
-  font-size: var(--ds-fs-body);
+  bottom: var(--ds-space-5, 20px);
+  right: var(--ds-space-5, 20px);
+  z-index: var(--ds-z-toast, 10000);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--ds-space-2, 8px);
+  max-width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
+  box-sizing: border-box;
+}
+body.canvas-open .nebflow-toast-stack {
+  bottom: calc(var(--canvas-bottom-clearance, 0px) + var(--ds-space-2, 8px));
+}
+
+.nebflow-toast {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2, 8px);
+  width: fit-content;
+  max-width: 100%;
+  padding: var(--ds-space-2, 8px) var(--ds-space-3, 12px);
+  border-radius: var(--ds-radius-lg, 10px);
+  font-size: var(--ds-fs-body, 13px);
   line-height: 1.4;
   opacity: 0;
-  transform: translateY(10px);
-  transition: opacity 0.25s, transform 0.25s;
-  background: var(--glass-control-bg);
-  border: 1px solid var(--glass-control-border);
+  transform: translateY(6px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  background: var(--glass-control-bg, var(--color-surface));
+  border: 1px solid var(--glass-control-border, var(--color-border));
   box-shadow:
-    inset 0 1px 0 var(--glass-control-highlight),
-    inset 0 -1px 0 var(--glass-control-underedge),
-    0 1px 3px var(--glass-control-glow),
-    0 2px 8px var(--glass-control-shadow),
-    0 8px 24px var(--glass-control-glow);
+    inset 0 1px 0 var(--glass-control-highlight, transparent),
+    0 2px 10px var(--glass-control-shadow, rgba(0, 0, 0, 0.1));
   color: var(--color-text);
+  pointer-events: auto;
+  box-sizing: border-box;
 }
 .nebflow-toast.show {
   opacity: 1;
   transform: translateY(0);
 }
 
-/* 通知让位底缘（2026-11-19）：canvas 打开时，通知不压 canvas 底部控件带
-   （.canvas-zoom-bar / 文档圆钮族 + 手机 dock 之上的控件行）—— 实测带高单源 =
-   `--canvas-bottom-clearance`（viewers/shared.js syncBottomClearance 量出的
-   「浮钮带顶 → 面板底缘 + 12 呼吸」，split.css「底部浮钮让位」块同一处），
-   该实测值同时发布到 documentElement，body 级浮层（本通知）才读得到。
-   守卫 = `body.canvas-open`：canvas 关上后该实测值不再刷新，守卫保证陈旧值零消费
-   （通知退回右下角 20px 座位）。位置只有一个来源（本族两条规则共用同一条带），
-   不新造第二套定位。 */
-.nebflow-toast:not(.nebflow-toast-rich) {
-  border-radius: var(--cv-radius-pill, 999px);
-}
-body.canvas-open .nebflow-toast {
-  bottom: calc(var(--canvas-bottom-clearance, 0px) + var(--ds-space-2, 8px));
-}
-
-/* Type semantics: leading glyph, colored per type (no color strip).
-   ui-status-redesign（盘点 #26 / D 组，S7 全站归一）：字形 → lucide 真图标
-   （modal.js 注入），色档保留 = 图标载体；error 档色值归 --status-error-icon
-   token（暗档随 token 提亮）。 */
 .nebflow-toast-icon {
-  margin-right: var(--ds-space-2);
-  font-size: var(--ds-fs-subtitle);
+  font-size: var(--ds-fs-subtitle, 14px);
   font-weight: 600;
   line-height: 1;
   display: inline-flex;
@@ -1212,6 +1210,29 @@ body.canvas-open .nebflow-toast {
 .nebflow-toast-error .nebflow-toast-icon { color: var(--status-error-icon); }
 .nebflow-toast-info .nebflow-toast-icon { color: var(--color-primary); }
 .nebflow-toast-success .nebflow-toast-icon { color: var(--status-success-icon); }
+
+.nebflow-toast-msg {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.nebflow-toast-count {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--ds-radius-sm, 6px);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--color-frame-text-dim);
+  background: var(--color-surface-2, rgba(127, 127, 127, 0.12));
+  border: 1px solid var(--color-border);
+}
+.nebflow-toast-count[hidden] { display: none; }
+
 .nebflow-toast-link {
   display: inline-block;
   margin-left: var(--ds-space-indent-x);
@@ -1222,28 +1243,22 @@ body.canvas-open .nebflow-toast {
   cursor: pointer;
 }
 
-/* Rich toast（canvas 保存失败批 2026-11-18 起；notice-unify 批 2026-11-18 把形状
-   开关扩到 closable / hint / action 三态）：图标 + 正文列 + 关闭钮三栏。正文列内
-   msg 一行、hint 一行（次级色 = 可执行的下一步）、可选动作钮（如「撤销」）。只有传了
-   opts.closable / opts.hint / opts.action 时才是这个结构，普通 toast 的 DOM/样式零改动。 */
 .nebflow-toast-rich {
-  display: flex;
   align-items: flex-start;
-  gap: var(--ds-space-2);
 }
-/* rich 走 flex gap，别再叠图标自带的右边距（否则间距翻倍）。 */
-.nebflow-toast-rich .nebflow-toast-icon { margin-right: 0; }
 .nebflow-toast-body {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   min-width: 0;
+  flex: 1 1 auto;
 }
 .nebflow-toast-hint {
   margin-top: var(--ds-space-1);
   font-size: var(--ds-fs-hint);
   line-height: 1.35;
   color: var(--color-frame-text-dim);
+  overflow-wrap: anywhere;
 }
 .nebflow-toast-action {
   margin-top: var(--ds-space-1h);
@@ -1258,7 +1273,47 @@ body.canvas-open .nebflow-toast {
 }
 .nebflow-toast-action:disabled { opacity: 0.5; cursor: default; }
 .nebflow-toast-close {
-  margin: -4px -6px -4px 0;
+  flex-shrink: 0;
+  margin: -2px -4px -2px 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-frame-text-dim);
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  border-radius: var(--ds-radius-sm, 6px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.nebflow-toast-close:hover {
+  background: var(--color-surface-2, rgba(127, 127, 127, 0.14));
+  color: var(--color-text);
+}
+
+@media (max-width: 768px) {
+  .nebflow-toast-stack,
+  body.canvas-open .nebflow-toast-stack {
+    top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px) + var(--ds-space-1, 4px));
+    bottom: auto;
+    left: var(--ds-space-3, 12px);
+    right: var(--ds-space-3, 12px);
+    align-items: center;
+    max-width: none;
+  }
+  .nebflow-toast {
+    padding: 7px 10px;
+    max-width: min(360px, 100%);
+    font-size: var(--ds-fs-hint, 12.5px);
+    line-height: 1.35;
+    transform: translateY(-6px);
+  }
+  .nebflow-toast.show {
+    transform: translateY(0);
+  }
 }
 
 

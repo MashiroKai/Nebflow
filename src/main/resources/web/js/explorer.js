@@ -9,6 +9,7 @@
 import { requestFile, deliverFileRead } from './fileReadFlight.js';
 import { EVENTS } from './events.js';
 import state from './state.js';
+import { computeDeviceTierNow } from './deviceTier.js';
 import { key } from './branding.js';
 import { sendWs, onMessage, onReconnect } from './ws.js';
 import { createIconsIn, escapeHtml } from './utils.js';
@@ -2248,8 +2249,9 @@ export function initExplorer() {
   bindFocusRefresh();
   bindWatchReconnect();
   bindSlowReconcile();
+  bindExplorerVisibilitySync();
 
-  if (state.activeSessionId) {
+  if (state.activeSessionId && isExplorerPanelOpen()) {
     expandedDirs.clear();
     renderTree();
   }
@@ -2496,6 +2498,30 @@ function handlePathDeleted(path) {
 }
 onMessage('fileOpError', (msg) => {
   console.error('File operation error:', msg.error);
+  const errText = String(msg.error || '');
+  const isWatchError = msg.op === 'watchSubscribe' || /^Explorer watch subscribe failed:/i.test(errText);
+  if (isWatchError) {
+    failedWatchRoots.add(watchFailKey(state.activeSessionId, explorerRoot));
+    watchRootSent = undefined;
+    // If a stale persisted localStorage root caused the watch error, clear it
+    // and fall back silently to the session's default root.
+    let hadSavedOverride = false;
+    try {
+      hadSavedOverride = !!localStorage.getItem(EXPLORER_ROOT_KEY);
+    } catch (_) {}
+    if (hadSavedOverride && explorerRoot) {
+      persistRoot(null, null);
+      if (isExplorerPanelOpen() && state.activeSessionId) {
+        expandedDirs.clear();
+        renderTree();
+      }
+      return;
+    }
+    if (isExplorerPanelOpen()) {
+      showWatchInlineNotice(errText);
+    }
+    return;
+  }
   window.__showToast?.(msg.error || 'File operation failed', 'error');
 });
 
@@ -2591,6 +2617,8 @@ function rerootExplorer(path, device) {
   fullTreeRefreshGate.clear();
   pendingPickups.clear();
   hidePickupFailureBar();
+  hideWatchInlineNotice();
+  failedWatchRoots.clear();
   clearSelection();
   renderTree();
 }
@@ -2602,16 +2630,18 @@ export function refreshExplorer(sessionId) {
   loadingDirs.clear();
   pendingLoads.clear();
   disarmAllListDirTimeouts();
+  hideWatchInlineNotice();
+  failedWatchRoots.clear();
   clearSelection();
-  if (sessionId) {
+  if (sessionId && isExplorerPanelOpen()) {
     renderTree();
   } else {
     const body = $('#explorer-tree');
     if (body) body.innerHTML = '';
   }
   // Session switch: re-subscribe to the new session's project root (renderTree
-  // path) or drop the subscription entirely (no session → empty tree).
-  syncWatch();
+  // path) or drop the subscription entirely (no session / panel hidden).
+  syncWatch(true);
 }
 
 // ── 文档词条 → 文件浏览器定位（S2 · canvas-doc-terms 批 2026-11-24）──────
@@ -2861,8 +2891,8 @@ let focusRefreshTimer = null;
 function onRegainFocus() {
   clearTimeout(focusRefreshTimer);
   focusRefreshTimer = setTimeout(() => {
-    // Tree not rendered yet (no session) — nothing to refresh.
-    if (!document.querySelector('.explorer-root')) return;
+    // Tree not rendered or explorer hidden (mobile/remote-lite/collapsed) — nothing to refresh.
+    if (!isExplorerPanelOpen() || !document.querySelector('.explorer-root')) return;
     scheduleFullTreeRefresh(); // 突发合并闸（增量化批）：与对账 tick 同窗合并为 1 轮
     // canvas.js listens and re-checks the active file tab (dirty-safe).
     window.dispatchEvent(new CustomEvent('explorer-focus-refresh'));
@@ -2886,12 +2916,86 @@ function bindFocusRefresh() {
 // (loadDir → dirListing → expand/selection restore). Fallback legs —
 // expand-reload, focus refresh, canvas tab-activation refresh — are untouched;
 // a slow reconcile timer (below) covers OVERFLOW / reconnect event-loss
-// windows. Failure toasts ride the existing `fileOpError` → `__showToast`
-// channel; zero new visual components.
+// windows. Watch root errors degrade gracefully without spamming global toast.
 
 const WATCH_SYNC_THROTTLE_MS = 250; // collapse expand/collapse bursts
 let watchRootSent = undefined;      // undefined = never subscribed; '' or abs path = current
 let watchSyncTimer = null;
+const failedWatchRoots = new Set();
+
+function watchFailKey(sessionId, rootPath) {
+  return `${sessionId || ''}::${rootPath || ''}`;
+}
+
+/** True only when the device tier offers the file explorer AND the Files panel
+ *  is currently open/visible (desktop expanded on Files). Mobile / remote-lite /
+ *  collapsed sidebar / other active panel all return false. */
+export function isExplorerPanelOpen() {
+  const tier = computeDeviceTierNow();
+  if (tier === 'mobile' || tier === 'remote-lite') return false;
+  const rootEl = document.documentElement;
+  if (rootEl.classList.contains('nf-tier-mobile') || rootEl.classList.contains('nf-tier-remote-lite')) {
+    return false;
+  }
+  const section = document.getElementById('explorer-section');
+  if (!section || section.hidden) return false;
+  if (document.body.classList.contains('sidebar-collapsed')) return false;
+  const panel = document.getElementById('panel-sessions');
+  if (panel && !panel.classList.contains('active')) return false;
+  return true;
+}
+
+function showWatchInlineNotice(detailText) {
+  const section = document.getElementById('explorer-section');
+  if (!section) return;
+  let notice = /** @type {HTMLElement|null} */ (section.querySelector('.nf-watch-notice'));
+  if (!notice) {
+    notice = document.createElement('div');
+    notice.className = 'notice-card notice-info nf-watch-notice';
+    notice.setAttribute('role', 'status');
+    const textSpan = document.createElement('span');
+    textSpan.dataset.watchNoticeText = '1';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'ds-close-btn';
+    closeBtn.setAttribute('aria-label', 'Dismiss');
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', () => hideWatchInlineNotice());
+    notice.append(textSpan, closeBtn);
+    const tree = document.getElementById('explorer-tree');
+    if (tree && tree.parentNode === section) section.insertBefore(notice, tree);
+    else section.appendChild(notice);
+  }
+  const textEl = notice.querySelector('[data-watch-notice-text]');
+  if (textEl) textEl.textContent = detailText || 'Watch root unavailable';
+  notice.hidden = false;
+}
+
+function hideWatchInlineNotice() {
+  const notice = /** @type {HTMLElement|null} */ (document.querySelector('#explorer-section .nf-watch-notice'));
+  if (notice) notice.hidden = true;
+}
+
+function onExplorerVisibilityChanged() {
+  if (isExplorerPanelOpen()) {
+    if (state.activeSessionId && !document.querySelector('.explorer-root')) {
+      expandedDirs.clear();
+      renderTree();
+    } else {
+      syncWatch(true);
+    }
+  } else {
+    syncWatch(true);
+  }
+}
+
+function bindExplorerVisibilitySync() {
+  const win = /** @type {any} */ (window);
+  if (win.__explorerVisBound) return;
+  win.__explorerVisBound = true;
+  window.addEventListener('nf:side-panel-changed', onExplorerVisibilityChanged);
+  window.addEventListener(EVENTS.NF_DEVICE_TIER_CHANGED, onExplorerVisibilityChanged);
+}
 
 /** Visible dir set (root + every expanded dir), explorer-relative paths. */
 function visibleWatchDirs() {
@@ -2900,26 +3004,20 @@ function visibleWatchDirs() {
 
 /** (Re-)send watchSubscribe for the current root + visible dir set; drops the
  *  previous subscription when the root changed. Idempotent — safe to call on
- *  every tree mutation. No active session ⇒ unsubscribe (empty tree). */
+ *  every tree mutation. No active session or panel hidden ⇒ unsubscribe. */
 function syncWatch(immediate = false) {
   clearTimeout(watchSyncTimer);
   watchSyncTimer = setTimeout(() => {
     const rootPath = explorerRoot || '';
-    // 远端根（面B）：watch 面是本机盘语义（对端无订阅腿）——不订阅、只清旧订阅，
-    // 防止把远端根当本机路径挂上本机 watcher（路径错觉防护）。降级重列 = 既有
-    // 慢对账定时器照常（展开即重列 + refreshExpandedDirs）。
-    if (explorerRootDevice) {
+    // 远端根（面B）或面板不可见（手机/远程轻量/折叠/切走）：不订阅、只清旧订阅。
+    if (!isExplorerPanelOpen() || explorerRootDevice || !state.activeSessionId) {
       if (watchRootSent !== undefined) {
         sendWs({ type: 'watchUnsubscribe', sessionId: state.activeSessionId, rootPath: watchRootSent });
         watchRootSent = undefined;
       }
       return;
     }
-    if (!state.activeSessionId) {
-      if (watchRootSent !== undefined) {
-        sendWs({ type: 'watchUnsubscribe', sessionId: state.activeSessionId, rootPath: watchRootSent });
-        watchRootSent = undefined;
-      }
+    if (failedWatchRoots.has(watchFailKey(state.activeSessionId, explorerRoot))) {
       return;
     }
     if (watchRootSent !== undefined && watchRootSent !== rootPath) {
@@ -2990,7 +3088,7 @@ function boostReconcile() {
 }
 
 function reconcileTick() {
-  if (document.hidden) return; // 不可见不轮询（既有闸，增量化批验收锚）
+  if (document.hidden || !isExplorerPanelOpen()) return; // 不可见或面板未开不轮询
   const now = Date.now();
   if (now < reconcileNextAllowedAt) return;
   reconcileNextAllowedAt = now + (now < reconcileBoostUntil ? RECONCILE_BOOST_MS : RECONCILE_BASE_MS);
@@ -3006,12 +3104,14 @@ function bindSlowReconcile() {
 
 /** Bind reconnect compensation once (called from initExplorer): subscriptions
  *  die with the connection (server clears the table on close) — re-subscribe
- *  immediately and run one full visible-tree reconcile. */
+ *  immediately when explorer is open and run one full visible-tree reconcile. */
 function bindWatchReconnect() {
   const win = /** @type {any} */ (window);
   if (win.__explorerWatchReconnectBound) return;
   win.__explorerWatchReconnectBound = true;
   onReconnect(() => {
+    watchRootSent = undefined;
+    if (!isExplorerPanelOpen()) return;
     boostReconcile();
     syncWatch(true);
     if (document.querySelector('.explorer-root')) {

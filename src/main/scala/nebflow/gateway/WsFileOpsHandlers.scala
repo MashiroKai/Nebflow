@@ -282,6 +282,8 @@ private[gateway] object WsFileOpsHandlers:
             *> wsSend(
               io.circe.Json.obj(
                 "type" -> "fileOpError".asJson,
+                "op" -> "watchSubscribe".asJson,
+                "rootPath" -> rootOverride.getOrElse("").asJson,
                 "error" -> s"Explorer watch subscribe failed: ${e.getMessage}".asJson
               )
             )

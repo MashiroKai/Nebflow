@@ -374,16 +374,32 @@ function resolveConflict(action) {
 const TOAST_ICONS = { error: 'circle-x', info: 'circle-alert', success: 'circle-check' };
 /** Toast 语义类型白名单（新增第四种 → check-notice-unify 报红）。 */
 export const TOAST_TYPES = ['error', 'info', 'success'];
+const MAX_TOASTS = 3;
+/** @type {Map<string, { toast: HTMLElement, count: number, countEl: HTMLElement, timer: any, durationMs: number, dismiss: (immediate?: boolean) => void }>} */
+const activeToasts = new Map();
+
+function ensureToastStack() {
+  let stack = /** @type {HTMLElement|null} */ (document.querySelector('.nebflow-toast-stack'));
+  if (!stack) {
+    stack = document.createElement('div');
+    stack.className = 'nebflow-toast-stack';
+    stack.setAttribute('role', 'status');
+    stack.setAttribute('aria-live', 'polite');
+    stack.setAttribute('aria-atomic', 'false');
+    document.body.appendChild(stack);
+  }
+  return stack;
+}
+
 /**
  * Show a brief Stand-styled toast notification — the single transient-notice source.
  * @param {string} message — text to display
  * @param {string} [type] severity class: 'error' (default) | 'info' | 'success'
  * @param {object} [opts] shape switches (do not change the type count):
- *   closable (boolean) — 加一个「×」亲手关闭钮（停留 8s 而非 4s，作者能读完再收走）;
+ *   closable (boolean) — 延长停留至 8s（所有 toast 均自带紧凑关闭钮，可手动关闭）;
  *   hint (string) — 次级一行的**可执行下一步**（例如「请关闭其他控制台窗口后重试」）;
  *   closeLabel (string) — 关闭钮的 aria-label;
  *   action ({label, onClick}) — 正文列里的动作钮（如「撤销」）。
- *   opts 缺省时 DOM 与旧版逐字节一致（普通 toast 零改动）。
  */
 export function showToast(message, type = 'error', opts = {}) {
   const kind = TOAST_TYPES.includes(type) ? type : 'info';
@@ -416,7 +432,32 @@ export function showToast(message, type = 'error', opts = {}) {
     });
     return;
   }
-  const rich = !!(opts.closable || opts.hint || opts.action);
+
+  const stack = ensureToastStack();
+  const msgText = String(message ?? '');
+  const dedupKey = `${kind}::${msgText}::${opts.hint || ''}`;
+  const durationMs = opts.closable ? 8000 : 4000;
+
+  // Dedup/throttle: merge identical active toast, bump counter, reset timer.
+  const existing = !opts.action ? activeToasts.get(dedupKey) : null;
+  if (existing && existing.toast.isConnected) {
+    existing.count += 1;
+    existing.countEl.textContent = `×${existing.count}`;
+    existing.countEl.hidden = false;
+    if (existing.timer) clearTimeout(existing.timer);
+    existing.timer = setTimeout(() => existing.dismiss(), existing.durationMs);
+    stack.appendChild(existing.toast);
+    return;
+  }
+
+  // Cap visible stack at MAX_TOASTS (evict oldest first).
+  while (activeToasts.size >= MAX_TOASTS) {
+    const oldest = activeToasts.values().next().value;
+    if (!oldest) break;
+    oldest.dismiss(true);
+  }
+
+  const rich = !!(opts.hint || opts.action);
   const toast = document.createElement('div');
   toast.className = 'nebflow-toast nebflow-toast-' + kind + (rich ? ' nebflow-toast-rich' : '');
   const icon = document.createElement('span');
@@ -425,18 +466,30 @@ export function showToast(message, type = 'error', opts = {}) {
   icon.innerHTML = statusIcon(TOAST_ICONS[kind], 15);
   const msg = document.createElement('span');
   msg.className = 'nebflow-toast-msg';
-  msg.textContent = message;
-  /** 退场单点：定时器与亲手关闭共用（rich 的动作钮也先走它）。 */
+  msg.textContent = msgText;
+
+  const countEl = document.createElement('span');
+  countEl.className = 'nebflow-toast-count';
+  countEl.hidden = true;
+
+  /** 退场单点：定时器与亲手关闭共用。 */
   let timer = null;
-  const dismiss = () => {
+  let dismissed = false;
+  const dismiss = (immediate = false) => {
+    if (dismissed) return;
+    dismissed = true;
     if (timer) { clearTimeout(timer); timer = null; }
+    if (activeToasts.get(dedupKey)?.toast === toast) {
+      activeToasts.delete(dedupKey);
+    }
+    if (immediate) {
+      toast.remove();
+      return;
+    }
     toast.classList.remove('show');
-    setTimeout(() => toast.remove(), 300);
+    setTimeout(() => toast.remove(), 220);
   };
-  // 非富通知：icon + msg 平铺（与旧版逐字节同构）；富通知：icon + 正文列（msg 一行、
-  // hint 一行、可选动作钮一钮），正文列是独立 div。两条腿都必须真的把 msg 挂进去——
-  // 早前把 `let body = toast` 当兜底会让普通 toast 变成 toast 自嵌套（HierarchyRequestError），
-  // 这里改成为每个分支各自 push 要挂的节点。
+
   /** @type {Node[]} */
   const content = [icon];
   if (rich) {
@@ -461,21 +514,24 @@ export function showToast(message, type = 'error', opts = {}) {
   } else {
     content.push(msg);
   }
+  content.push(countEl);
+
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'nebflow-toast-close ds-close-btn';
+  close.setAttribute('aria-label', opts.closeLabel || 'Dismiss');
+  const closeIc = nfIconEl('delete', 12);
+  if (closeIc) close.replaceChildren(closeIc);
+  close.onclick = () => dismiss();
+  content.push(close);
+
   toast.append(...content);
-  if (opts.closable) {
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'nebflow-toast-close ds-close-btn';
-    close.setAttribute('aria-label', opts.closeLabel || 'Dismiss');
-    // 全站关闭钮统一用 nfIconEl('delete', 12) + DOM append，不引裸 innerHTML（component-contract R5）。
-    const closeIc = nfIconEl('delete', 12);
-    if (closeIc) close.replaceChildren(closeIc);
-    close.onclick = dismiss;
-    toast.append(close);
-  }
-  document.body.appendChild(toast);
+  activeToasts.set(dedupKey, { toast, count: 1, countEl, timer: null, durationMs, dismiss });
+  stack.appendChild(toast);
   requestAnimationFrame(() => toast.classList.add('show'));
-  timer = setTimeout(dismiss, opts.closable ? 8000 : 4000);
+  const entry = activeToasts.get(dedupKey);
+  timer = setTimeout(() => dismiss(), durationMs);
+  if (entry) entry.timer = timer;
 }
 
 export function confirmDeleteSession() {

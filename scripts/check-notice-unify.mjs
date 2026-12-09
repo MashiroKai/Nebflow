@@ -55,6 +55,7 @@ const TYPES = {
       // 形状开关（closable / hint / action）——不改类型数，见 modal.js showToast。
       'nebflow-toast-rich', 'nebflow-toast-body', 'nebflow-toast-hint',
       'nebflow-toast-close', 'nebflow-toast-action',
+      'nebflow-toast-stack', 'nebflow-toast-count',
     ],
   },
   banner: {

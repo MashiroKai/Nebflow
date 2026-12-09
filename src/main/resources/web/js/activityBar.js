@@ -276,6 +276,9 @@ function syncPanelDom() {
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
   }
+  window.dispatchEvent(new CustomEvent('nf:side-panel-changed', {
+    detail: { collapsed, activePanelId },
+  }));
 }
 
 function initSidePanels() {
