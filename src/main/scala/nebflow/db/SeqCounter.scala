@@ -105,7 +105,7 @@ object SeqCounter:
       )
       .noSpaces) + "\n"
 
-  private def decode(text: String): Either[String, Long] =
+  private[db] def decode(text: String): Either[String, Long] =
     if text.trim.isEmpty then Left("empty")
     else
       parse(text) match

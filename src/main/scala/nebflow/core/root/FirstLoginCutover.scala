@@ -96,7 +96,7 @@ object FirstLoginCutover:
       val d = machineRoot / name
       os.isDir(d) && os.list(d).nonEmpty
     val hasBusinessDirs =
-      List("projects", "sessions", "secrets", "memory").exists(nonEmptyDir)
+      List("projects", "sessions", "secrets", "memory", "db").exists(nonEmptyDir)
     !hasCredential && !hasConfigToken && !hasTasks && !hasBusinessDirs
 
   /** 是否属于首次登录需要执行切根状态机的场景（未登录层，或空数据根的平铺层）。 */

@@ -653,19 +653,31 @@ object DoctorCommand extends CliCommand:
   def name = "doctor"
   def description = "Diagnose and fix environment issues"
   def subcommands = List(DoctorRun)
-  def examples = List("stand doctor", "stand doctor --fix")
+  def examples = List("stand doctor", "stand doctor --fix", "stand doctor --fix-seq-counter")
+
+  private[cli] def runDiagnostics(ctx: CliContext): CliResult =
+    DoctorRun.runSync(ctx)
 
   private object DoctorRun extends CliSubcommand:
     def name = "check"
     def description = "Run diagnostics (--fix to auto-repair)"
 
     def params = List(
-      CliParam("fix", short = Some('f'), description = "Automatically fix detected issues", isFlag = true)
+      CliParam("fix", short = Some('f'), description = "Automatically fix detected issues", isFlag = true),
+      CliParam(
+        "fix-seq-counter",
+        None,
+        "Safely rebuild missing/corrupt db/seq/counter.json from maxExistingSeq + 1",
+        isFlag = true
+      )
     )
 
     def run(ctx: CliContext): IO[CliResult] =
-      IO.blocking {
-        val fix = ctx.args.get("fix").contains("true")
+      IO.blocking(runSync(ctx))
+
+    def runSync(ctx: CliContext): CliResult = {
+      val fix = ctx.args.get("fix").contains("true")
+      val fixSeqCounter = fix || ctx.args.get("fix-seq-counter").contains("true")
         val osName = sys.props.getOrElse("os.name", "").toLowerCase
         val isWindows = osName.contains("win")
         val isMac = osName.contains("mac")
@@ -768,7 +780,12 @@ object DoctorCommand extends CliCommand:
         )
 
         // --- 5. PID file / Gateway status ---
-        val pidOpt = ProcessManager.readPid()
+        val isDefaultRoot =
+          nebflow.core.root.IsolationGuards.normalize(configDir) ==
+            nebflow.core.root.IsolationGuards.normalize(nebflow.shared.PathUtil.dataRoot)
+        val pidOpt =
+          if isDefaultRoot then ProcessManager.readPid()
+          else nebflow.core.root.DeviceLedger.readPid(configDir)
         val gatewayRunning = pidOpt.exists(ProcessManager.isRunning)
         val port = nebflow.shared.Branding
           .env("GATEWAY_PORT")
@@ -899,6 +916,12 @@ object DoctorCommand extends CliCommand:
             if !logsOk then "" else ""
           )
 
+        // --- 11. NebLink domain / legacy domain check ---
+        checks += checkNeblinkDomain(configDir, fix, fixes)
+
+        // --- 12. DB seq/counter.json integrity (design §3.6) ---
+        checks += checkSeqCounter(configDir, gatewayRunning, fixSeqCounter, fixes)
+
         // --- Build output ---
         if ctx.json then
           CliResult.Json(
@@ -931,6 +954,181 @@ object DoctorCommand extends CliCommand:
           CliResult.Text(lines.toList)
         end if
       }
+
+    private def extractHost(rawUrl: String): Option[String] =
+      val trimmed = rawUrl.trim
+      if trimmed.isEmpty then None
+      else
+        val normalized = if trimmed.contains("://") then trimmed else s"https://$trimmed"
+        scala.util
+          .Try(Option(java.net.URI.create(normalized).getHost))
+          .toOption
+          .flatten
+          .map(_.trim.toLowerCase(java.util.Locale.ROOT))
+          .filter(_.nonEmpty)
+
+    private def isRetiredNebflowHost(host: String): Boolean =
+      val h = host.trim.toLowerCase(java.util.Locale.ROOT)
+      h == "nebflow.space" || h.endsWith(".nebflow.space")
+
+    private def checkNeblinkDomain(
+      configDir: os.Path,
+      fix: Boolean,
+      fixes: scala.collection.mutable.ListBuffer[String]
+    ): Diagnostic =
+      val cfgPath = configDir / "neblink" / "config.json"
+      val defaultServerUrl = nebflow.shared.Branding.serverUrl
+      val defaultServerHost = extractHost(defaultServerUrl).getOrElse("link.mystand.space")
+      val defaultLogtoEndpoint = nebflow.neblink.core.LogtoConfig.embeddedDefault.endpoint
+      val defaultPortalUrl = nebflow.shared.Branding.portalUrl
+
+      if !os.exists(cfgPath) then
+        Diagnostic("NebLinkDomain", true, s"Not configured (built-in default: $defaultServerUrl)", "")
+      else
+        val raw =
+          try os.read(cfgPath)
+          catch case _: Exception => ""
+        parse(raw) match
+          case Left(err) =>
+            Diagnostic(
+              "NebLinkDomain",
+              false,
+              s"Corrupt JSON: $cfgPath (${err.message})",
+              s"Back up or fix $cfgPath, then re-run 'stand login'"
+            )
+          case Right(json) =>
+            val c = json.hcursor
+            val serverUrlOpt = c
+              .downField("neblinkServer")
+              .downField("url")
+              .as[String]
+              .toOption
+              .orElse(c.downField("neblinkServer").downField("server").as[String].toOption)
+              .map(_.trim)
+              .filter(_.nonEmpty)
+            val logtoEndpointOpt = c
+              .downField("logto")
+              .downField("endpoint")
+              .as[String]
+              .toOption
+              .map(_.trim)
+              .filter(_.nonEmpty)
+            val portalUrlOpt = c.downField("portalUrl").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+
+            val deprecatedFindings = List(
+              serverUrlOpt.flatMap(u => extractHost(u).filter(isRetiredNebflowHost).map(h => s"neblinkServer.url=$h")),
+              logtoEndpointOpt.flatMap(u => extractHost(u).filter(isRetiredNebflowHost).map(h => s"logto.endpoint=$h")),
+              portalUrlOpt.flatMap(u => extractHost(u).filter(isRetiredNebflowHost).map(h => s"portalUrl=$h"))
+            ).flatten
+
+            if deprecatedFindings.nonEmpty then
+              if fix then
+                json.as[nebflow.neblink.core.NeblinkConfig] match
+                  case Right(cfg) =>
+                    val updatedServer = cfg.neblinkServer.map { s =>
+                      if extractHost(s.url).exists(isRetiredNebflowHost) then s.copy(url = defaultServerUrl) else s
+                    }
+                    val updatedLogto = cfg.logto.map { l =>
+                      if extractHost(l.endpoint).exists(isRetiredNebflowHost) then l.copy(endpoint = defaultLogtoEndpoint)
+                      else l
+                    }
+                    val updatedPortal = cfg.portalUrl.map { p =>
+                      if extractHost(p).exists(isRetiredNebflowHost) then defaultPortalUrl else p
+                    }
+                    val updated =
+                      cfg.copy(neblinkServer = updatedServer, logto = updatedLogto, portalUrl = updatedPortal)
+                    nebflow.neblink.core.NeblinkConfig
+                      .saveAt(configDir, updated)
+                      .unsafeRunSync()(using cats.effect.unsafe.implicits.global)
+                    fixes += s"Migrated deprecated NebLink domain(s) (${deprecatedFindings.mkString(", ")}) -> $defaultServerUrl in $cfgPath"
+                    Diagnostic(
+                      "NebLinkDomain",
+                      true,
+                      s"Migrated deprecated domain(s) (${deprecatedFindings.mkString(", ")}) -> $defaultServerUrl",
+                      "Re-run 'stand logout && stand login' if tunnel session token was issued by the old domain"
+                    )
+                  case Left(decodeErr) =>
+                    Diagnostic(
+                      "NebLinkDomain",
+                      false,
+                      s"WARN [deprecated]: ${deprecatedFindings.mkString(", ")} (auto-fix decode failed: ${decodeErr.getMessage})",
+                      s"Update $cfgPath to use $defaultServerUrl and re-run 'stand logout && stand login'"
+                    )
+              else
+                Diagnostic(
+                  "NebLinkDomain",
+                  false,
+                  s"WARN [deprecated]: ${deprecatedFindings.mkString(", ")} at $cfgPath (built-in default: $defaultServerUrl)",
+                  s"Run 'stand doctor --fix' to migrate to $defaultServerUrl, then 'stand logout && stand login'"
+                )
+            else
+              val serverHostOpt = serverUrlOpt.flatMap(extractHost)
+              serverHostOpt match
+                case Some(h) if h != defaultServerHost =>
+                  Diagnostic(
+                    "NebLinkDomain",
+                    false,
+                    s"WARN [drift]: neblinkServer.url host '$h' differs from built-in default '$defaultServerHost' ($defaultServerUrl) at $cfgPath",
+                    s"If unintended, update $cfgPath to $defaultServerUrl and re-run 'stand logout && stand login'"
+                  )
+                case Some(h) =>
+                  Diagnostic("NebLinkDomain", true, s"OK ($h)", "")
+                case None =>
+                  Diagnostic("NebLinkDomain", true, s"OK (default: $defaultServerUrl)", "")
+              end match
+        end match
+      end if
+
+    private def checkSeqCounter(
+      configDir: os.Path,
+      gatewayRunning: Boolean,
+      fixSeqCounter: Boolean,
+      fixes: scala.collection.mutable.ListBuffer[String]
+    ): Diagnostic =
+      nebflow.db.Db.inspectSeqCounter(configDir.toNIO) match
+        case nebflow.db.SeqCounterStatus.Fresh(_) =>
+          Diagnostic("SeqCounter", true, s"Uninitialized (no db data yet at ${configDir / "db"})", "")
+        case nebflow.db.SeqCounterStatus.Healthy(file, next) =>
+          Diagnostic("SeqCounter", true, s"OK (next=$next at $file)", "")
+        case nebflow.db.SeqCounterStatus.MissingWithData(file) =>
+          handleBadSeqCounter(file, "MISSING", gatewayRunning, fixSeqCounter, fixes)
+        case nebflow.db.SeqCounterStatus.Corrupt(file, why) =>
+          handleBadSeqCounter(file, s"CORRUPT ($why)", gatewayRunning, fixSeqCounter, fixes)
+
+    private def handleBadSeqCounter(
+      file: java.nio.file.Path,
+      label: String,
+      gatewayRunning: Boolean,
+      fixSeqCounter: Boolean,
+      fixes: scala.collection.mutable.ListBuffer[String]
+    ): Diagnostic =
+      if fixSeqCounter then
+        if gatewayRunning then
+          Diagnostic(
+            "SeqCounter",
+            false,
+            s"seq counter $label at $file — cannot rebuild while gateway is running",
+            "Stop gateway ('stand stop') then run 'stand doctor --fix-seq-counter'"
+          )
+        else
+          nebflow.db.Db.recoverSeqCounter(file.getParent.getParent.getParent) match
+            case Right(next) =>
+              fixes += s"Rebuilt $file with next=$next (maxExistingSeq + 1, design §3.6)"
+              Diagnostic("SeqCounter", true, s"Rebuilt: next=$next ($file)", "")
+            case Left(err) =>
+              Diagnostic(
+                "SeqCounter",
+                false,
+                s"Failed to rebuild $file: $err",
+                "Ensure no other stand process holds db lock and retry 'stand doctor --fix-seq-counter'"
+              )
+      else
+        Diagnostic(
+          "SeqCounter",
+          false,
+          s"seq counter $label at $file while db carries data (renumber-from-zero forbidden; design §3.6)",
+          "Run 'stand doctor --fix-seq-counter' (with gateway stopped) to safely rebuild from maxExistingSeq + 1"
+        )
   end DoctorRun
 
   private case class Diagnostic(name: String, ok: Boolean, detail: String, hint: String)

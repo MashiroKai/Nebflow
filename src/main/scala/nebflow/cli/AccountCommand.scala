@@ -45,9 +45,12 @@ object AccountCommand extends CliCommand:
           val who = report.accountSub match
             case Some(sub) => s"active account: $sub${report.email.filter(_.nonEmpty).map(e => s" <$e>").getOrElse("")}"
             case None => "active account: (none signed in)"
+          val layerDisplay =
+            if report.layer == "flat" then "flat (layout=flat; single-account legacy root)"
+            else report.layer
           val lines = List(
             who,
-            s"root layer: ${report.layer}",
+            s"root layer: $layerDisplay",
             s"machine root (device layer): ${report.machineRoot}",
             s"effective data root: ${report.effectiveRoot} (exists=${report.effectiveRootExists})",
             s"in expected partition: ${report.inExpectedPartition}",

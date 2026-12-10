@@ -143,3 +143,69 @@ class SwitchCommandSpec extends munit.FunSuite:
         assert(msg.contains("stand start"), s"重启失败应提示运行 stand start: $msg")
         assert(msg.contains("b@example.com"), s"应指出 B 已就位: $msg")
       case other => fail(s"expected Error, got $other")
+
+  private def fakeIdToken(sub: String, email: String): String =
+    val hdr = java.util.Base64.getUrlEncoder.withoutPadding.encodeToString("""{"alg":"none"}""".getBytes("UTF-8"))
+    val payload =
+      java.util.Base64.getUrlEncoder.withoutPadding
+        .encodeToString(s"""{"sub":"$sub","email":"$email"}""".getBytes("UTF-8"))
+    s"$hdr.$payload.sig"
+
+  test("T8: flat 根上 AccountStatus.render 识别真实登录态（layout=flat），未登录时仍为 None"):
+    val temp = os.Path(Files.createTempDirectory("mt-flat-status-"), os.pwd)
+    try
+      os.makeDir.all(temp / "sessions")
+      val unauth = nebflow.core.root.AccountStatus.render(temp)
+      assertEquals(unauth.layer, "flat")
+      assertEquals(unauth.accountSub, None)
+      assert(unauth.ok)
+
+      os.makeDir.all(temp / "neblink")
+      val tok = fakeIdToken("sub-flat-1", "flat@example.com")
+      os.write.over(
+        temp / "neblink" / "device.json",
+        s"""{"deviceId":"dev-1","logto":{"idToken":"$tok"}}"""
+      )
+      val signedIn = nebflow.core.root.AccountStatus.render(temp)
+      assertEquals(signedIn.layer, "flat")
+      assertEquals(signedIn.accountSub, Some("sub-flat-1"))
+      assertEquals(signedIn.email, Some("flat@example.com"))
+      assert(signedIn.ok)
+    finally os.remove.all(temp)
+
+  test("T9: flat 根上 checkSwitchLayout 提前拦截并给出 layout=flat 与 migrate/login 指引，不再 Step 4 假失败"):
+    val temp = os.Path(Files.createTempDirectory("mt-flat-switch-guard-"), os.pwd)
+    try
+      os.makeDir.all(temp / "sessions")
+      SwitchCommand.checkSwitchLayout(temp) match
+        case Left(msg) =>
+          assert(msg.contains("layout=flat"), msg)
+          assert(msg.contains("stand account migrate"), msg)
+          assert(msg.contains("stand logout") && msg.contains("stand login"), msg)
+        case Right(()) => fail("expected flat layout to be rejected upfront before Step 1")
+    finally os.remove.all(temp)
+
+  test("T10: verifyPointerReadyFor 在 flat 根校验 neblink/device.json，在 accounts-v1 未登录根仍校验 active-account"):
+    val flat = os.Path(Files.createTempDirectory("mt-flat-verify-"), os.pwd)
+    val unauth = os.Path(Files.createTempDirectory("mt-unauth-verify-"), os.pwd)
+    try
+      os.makeDir.all(flat / "neblink")
+      val tok = fakeIdToken("sub-flat-2", "b@example.com")
+      os.write.over(
+        flat / "neblink" / "device.json",
+        s"""{"deviceId":"dev-2","logto":{"idToken":"$tok"}}"""
+      )
+      assertEquals(
+        SwitchCommand.verifyPointerReadyFor(flat),
+        Right(ActiveAccount("sub-flat-2", "b@example.com", ""))
+      )
+
+      os.write.over(unauth / "layout.json", """{"layout":"accounts-v1"}""")
+      os.makeDir.all(unauth / "unauthenticated")
+      assertEquals(
+        SwitchCommand.verifyPointerReadyFor(unauth),
+        Left("active-account pointer was not written after sign-in")
+      )
+    finally
+      os.remove.all(flat)
+      os.remove.all(unauth)

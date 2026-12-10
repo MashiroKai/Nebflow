@@ -109,13 +109,18 @@ object AccountStatus:
       )
     ).flatten
 
+    val flatIdentity = layer match
+      case RootLayer.Flat(_, root) => readFlatCredentialIdentity(root)
+      case _ => None
+
     AccountStatusReport(
       layer = layer.name,
       accountSub = layer match
         case RootLayer.Account(_, sub, _) => Some(sub)
+        case RootLayer.Flat(_, _) => flatIdentity.map(_._1)
         case _ => None
       ,
-      email = AccountRoot.readPointer(machineRoot).map(_.email),
+      email = AccountRoot.readPointer(machineRoot).map(_.email).orElse(flatIdentity.flatMap(_._2)),
       machineRoot = machineRoot.toString,
       effectiveRoot = layer.root.toString,
       effectiveRootExists = os.isDir(layer.root),
@@ -126,6 +131,37 @@ object AccountStatus:
       enginePid = DeviceLedger.readPid(machineRoot),
       pidLedgerPath = DeviceLedger.pidPath(machineRoot).toString
     )
+
+  /**
+   * 纯读提取 flat 根 `<root>/neblink/device.json` 中的登录身份（`logto.idToken` -> `(sub, email)`）。
+   * 不触发 selfHeal 写盘，不依赖全局 `PathUtil.dataRoot`。
+   */
+  private[nebflow] def readFlatCredentialIdentity(root: os.Path): Option[(String, Option[String])] =
+    val devFile = root / "neblink" / "device.json"
+    if !os.isFile(devFile) then None
+    else
+      scala.util
+        .Try {
+          val raw = os.read(devFile)
+          io.circe.parser.parse(raw).toOption.flatMap { json =>
+            val idTokenOpt = json.hcursor.downField("logto").downField("idToken").as[String].toOption.map(_.trim)
+            idTokenOpt.filter(_.nonEmpty).flatMap { jwt =>
+              val parts = jwt.split("\\.")
+              if parts.length < 2 then None
+              else
+                val payloadBytes = java.util.Base64.getUrlDecoder.decode(parts(1))
+                val payloadStr = new String(payloadBytes, java.nio.charset.StandardCharsets.UTF_8)
+                io.circe.parser.parse(payloadStr).toOption.flatMap { claims =>
+                  val c = claims.hcursor
+                  val subOpt = c.downField("sub").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+                  val emailOpt = c.downField("email").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+                  subOpt.map(sub => (sub, emailOpt))
+                }
+            }
+          }
+        }
+        .toOption
+        .flatten
 
   /** `problems` 的机器判定面（`stand account status` 退出码 / 健康面共用一个口径）。 */
   def check(machineRoot: os.Path): Either[List[String], AccountStatusReport] =
