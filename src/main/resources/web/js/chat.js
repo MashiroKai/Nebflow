@@ -25,6 +25,7 @@ import { renderWithRegistry } from './cardRegistry.js';
 // 单一调用点 = 本文件 renderTool + persistence.js 两条历史重放腿（同一个 builder）。
 import { scheduleCardRowForTool } from './scheduleCard.js';
 import { delegateCardRowForTool } from './delegateCard.js';
+import { stampBgWaitRow, collapseConsecutiveBgWaits } from './bgWaitCollapse.js';
 import { t } from './i18n.js';
 // mobile-download 批（2026-11-18 作者令）：「下载落点」单点——AskUser 附件下载腿
 // 也经此选路（手机层分享/原下载 + 落点提示；桌面层逐字原行为）。
@@ -1291,6 +1292,7 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
   // #346 v2 stats: carry the tool input on the row so the turn header can
   // count 读/写 files (turnGroup computeTurnStats reads dataset.nfInput).
   if (inputJson) { try { row.dataset.nfInput = typeof inputJson === 'string' ? inputJson : JSON.stringify(inputJson); } catch {} }
+  stampBgWaitRow(row, label, inputJson);
 
   // Card tool: render standard tool card (icon + label) then card iframe below.
   // This unifies Card display with other tools — spinner → checkmark transition,
@@ -1472,6 +1474,7 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
   smartScroll();
 
   if (hasBody) attachToolClick(card);
+  collapseConsecutiveBgWaits(row.parentElement || chat);
   // ── Schedule 创建/编辑卡片（schedule-created-card 批 2026-11-05）───────────
   // 作者令：创建定时任务/待办成功时，**消息流里**落一张可原地改/取消的卡片。
   // 形态沿用 Pop 交付卡的两行制（进程行 = 上面这张既有工具卡，卡片行紧随其

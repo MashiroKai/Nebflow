@@ -1073,6 +1073,38 @@ html[data-theme="dark"] {
 }
 .ds-tool-card:hover,
 .ds-tool-card--pending { background: var(--ds-control-bg-hover); }
+.nf-bgwait-hidden { display: none !important; }
+.row.tool.nf-bgwait-member-open { margin-left: var(--ds-space-3); max-width: calc(100% - var(--ds-space-3)); }
+.ds-bgwait-group-card--expanded { background: var(--ds-control-bg-hover); }
+.ds-bgwait-group-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+.ds-bgwait-group-card__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-fs-hint);
+}
+.ds-bgwait-group-card__toggle {
+  flex: 0 0 auto;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font-family: inherit;
+  font-size: var(--ds-fs-meta);
+  color: var(--ds-text-dim);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ds-bgwait-group-card__toggle:hover { color: var(--ds-text); }
 .ds-tool-card .icon { flex-shrink: 0; margin-top: var(--ds-space-hair); }
 .ds-tool-card .icon.ok { color: var(--ds-success-icon); }
 .ds-tool-card .icon.err { color: var(--ds-danger-icon); }

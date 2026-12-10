@@ -419,6 +419,48 @@ object TaskStuckWatcher:
     rec.currentToolName.contains("AskHost") && rec.currentToolStartedAt > 0 &&
       rec.currentToolCallId.exists(id => waitingCalls.contains((rec.sessionId, id)))
 
+  /**
+   * 豁免活跃的 `Bash(bgwait ...)`：当当前 in-flight 工具为 `Bash` 且该会话正在 `bgwait`
+   * 一个对应后台进程仍存活的作业时，看门狗豁免 10 分钟单工具超时 `stuck?` 误报。
+   */
+  def waitingForBgWait(rec: AgentRecord, activeAliveBgWaitSessions: Set[String]): Boolean =
+    rec.currentToolName.exists(_.contains("Bash")) && rec.currentToolStartedAt > 0 &&
+      activeAliveBgWaitSessions.contains(rec.sessionId)
+
+  def activeAliveBgWaitSessions(records: List[AgentRecord]): IO[Set[String]] =
+    records
+      .filter(rec => rec.currentToolName.exists(_.contains("Bash")) && rec.currentToolStartedAt > 0)
+      .traverse { rec =>
+        IO(nebflow.core.tools.BashTool.activeBgWaitJobs(rec.sessionId).toList).flatMap { jobIds =>
+          if jobIds.isEmpty then IO.pure(None)
+          else
+            jobIds
+              .existsM { jobId =>
+                nebflow.core.tools.BgTaskRegistry.find(jobId).flatMap {
+                  case Some(row) =>
+                    nebflow.core.tools.BgTaskLiveness
+                      .probe(row)
+                      .map {
+                        case nebflow.core.tools.BgTaskLiveness.Alive => true
+                        case _ => false
+                      }
+                      .handleErrorWith(_ => IO.pure(false))
+                  case None =>
+                    nebflow.core.tools.ShellSession
+                      .peekSession(rec.sessionId)
+                      .flatMap {
+                        case Some(shell) =>
+                          shell.probeJobLiveness(jobId).map(_.exists(p => p.alive || p.done))
+                        case None => IO.pure(false)
+                      }
+                      .handleErrorWith(_ => IO.pure(false))
+                }
+              }
+              .map(alive => if alive then Some(rec.sessionId) else None)
+        }
+      }
+      .map(_.flatten.toSet)
+
   def assessDetailed(
     rec: AgentRecord,
     now: Long,
@@ -736,8 +778,12 @@ object TaskStuckWatcher:
     // 再扫本轮卡死候选（顺序无关，但先复查可让同轮内「复查发现失效 → 下一轮的
     // 恢复动作」时序更直观）。
     verifyL3Outcomes(resources, pendingL3, now, l3VerifyDelayMs) *>
-      (resources.agentRegistry.get, nebflow.core.tools.AskHostLedger.recover).tupled.flatMap {
-        (registry, askHostRequests) =>
+      (for
+        registry <- resources.agentRegistry.get
+        askHostRequests <- nebflow.core.tools.AskHostLedger.recover
+        aliveBgWaitSessions <- activeAliveBgWaitSessions(registry.values.toList)
+      yield (registry, askHostRequests, aliveBgWaitSessions)).flatMap {
+        (registry, askHostRequests, aliveBgWaitSessions) =>
           val waitingCalls = askHostRequests
             .filter(r => r.answer.isEmpty && r.pending.toolCallId.nonEmpty)
             .map(r => (r.pending.workerSession, r.pending.toolCallId))
@@ -764,6 +810,7 @@ object TaskStuckWatcher:
             // / AgentCore.askUserPermission), so true hangs stay reachable.
             .filter(rec => rec.status != AgentStatus.WaitingForUser)
             .filterNot(rec => waitingForAskHost(rec, waitingCalls))
+            .filterNot(rec => waitingForBgWait(rec, aliveBgWaitSessions))
           // 显式等待停靠态（平台修复批 fix 4，2026-10-21；steward 批 D3-④
           // 2026-10-23 改判据）：Waiting = 引擎停靠（standby 申报待命等事件）——
           // 推进者 = 下一封 Mail / 作者续聊，不是本会话进程。Waiting 仍不进

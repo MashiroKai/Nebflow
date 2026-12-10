@@ -149,7 +149,7 @@ function isNonInjectedUserRow(row) {
  *  (`.row.card-content`) and text rows stay visible. */
 function isTuckableRow(row) {
   if (!row.classList.contains('row') || isExcludedRow(row)) return false;
-  return row.classList.contains('tool') || row.classList.contains('thinking-row');
+  return row.classList.contains('tool') || row.classList.contains('thinking-row') || row.classList.contains('bgwait-group');
 }
 
 /** output 块语法批（作者令 2026-10-31）：the row carries an output-faced ai
