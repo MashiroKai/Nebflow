@@ -2832,6 +2832,14 @@ export async function openWorkspaceItem(item) {
     return;
   }
   // END BROWSER TAKEOVER VIEWER GLUE
+  if (itemType === 'cu-watch') {
+    const { openCuWorkspaceTab } = await import('./viewers/cuWatch.js');
+    await openCuWorkspaceTab(id, item, {
+      tabs, openTab, setActiveTab, renderCanvasHeader, importFileViewers, renderFilePlaceholder,
+      getActiveTabId: () => activeTabId,
+    });
+    return;
+  }
 
   // canvas-reg 批（2026-12-01 · 作者令「只有用户主动打开才切到 Canvas」＋裁定 Pop 推送腿
   // 纳入①）：被动到达（item.background=true，ws popFile 推送腿专送）**不建签、不切签、

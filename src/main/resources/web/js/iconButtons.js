@@ -37,7 +37,8 @@ export const NF_ICON = Object.freeze({
   stop: 'square',
   delete: 'x',
   refresh: 'refresh-cw',
-  watch: 'globe',
+  watch: 'monitor',
+  monitor: 'monitor',
 });
 
 /** 语义键 → 归属族（仅文档/闸用：圆钮 `key`、标注变体 `labeled`）。 */
@@ -49,6 +50,7 @@ export const NF_ICON_SHAPE = Object.freeze({
   delete: 'key',
   refresh: 'key',
   watch: 'key',
+  monitor: 'key',
 });
 
 /** 图标本体尺寸（圆钮档 12px；与 css/chat.css 族块的 24px 命中盒配套）。 */

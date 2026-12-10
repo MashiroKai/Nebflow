@@ -74,6 +74,8 @@ enum TakeoverRejectReason(val code: String, val message: String):
   case TargetBusy extends TakeoverRejectReason("TARGET_BUSY", "目标已有其他人工控制租约")
   case InFlightAgentWrite extends TakeoverRejectReason("IN_FLIGHT_AGENT_WRITE", "代理正在执行写入，暂无法确认暂停")
   case Disconnected extends TakeoverRejectReason("DISCONNECTED", "连接已断开，请先重连或交还")
+  case TakeoverDisabledM2 extends TakeoverRejectReason("TAKEOVER_DISABLED_M2", "CU 接管尚未开放（M2 仅支持只读观察）")
+  case ReadonlyObserver extends TakeoverRejectReason("READONLY_OBSERVER", "只读观察连接拒绝输入帧")
 
 final case class TakeoverGrant(
   leaseId: String,

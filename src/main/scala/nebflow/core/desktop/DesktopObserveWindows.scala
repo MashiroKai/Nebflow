@@ -3,6 +3,7 @@ package nebflow.core.desktop
 import cats.effect.IO
 import nebflow.shared.PathUtil
 
+import java.io.{BufferedReader, BufferedWriter, InputStreamReader, OutputStreamWriter}
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 
@@ -159,5 +160,225 @@ object DesktopObserveWindows:
         s"started `$app` (Windows Start-Process; no guaranteed background start — the app or shell may take focus)"
       )
     )
+
+  // ── CU M2 (R2/R8/A6): R2 窗口枚举 + 身份校验 + PrintWindow 隔离捕获 ─────────
+
+  private val Win32WindowHelperCSharp: String =
+    """using System;
+      |using System.Text;
+      |using System.Runtime.InteropServices;
+      |public static class StandCuWin32 {
+      |  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+      |  [StructLayout(LayoutKind.Sequential)]
+      |  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+      |  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+      |  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+      |  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+      |  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+      |  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLengthW(IntPtr hWnd);
+      |  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+      |  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+      |  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+      |  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
+      |  public static string GetTitle(IntPtr hWnd) {
+      |    int len = GetWindowTextLengthW(hWnd);
+      |    if (len <= 0) return "";
+      |    var sb = new StringBuilder(len + 1);
+      |    GetWindowTextW(hWnd, sb, sb.Capacity);
+      |    return sb.ToString();
+      |  }
+      |  public static uint GetPid(IntPtr hWnd) {
+      |    uint pid = 0;
+      |    GetWindowThreadProcessId(hWnd, out pid);
+      |    return pid;
+      |  }
+      |  public static IntPtr[] ListVisibleWindows() {
+      |    var list = new System.Collections.Generic.List<IntPtr>();
+      |    EnumWindows((h, l) => {
+      |      if (IsWindowVisible(h) && GetWindowTextLengthW(h) > 0) list.Add(h);
+      |      return true;
+      |    }, IntPtr.Zero);
+      |    return list.ToArray();
+      |  }
+      |}""".stripMargin
+
+  /** R2 窗口枚举脚本：`app\ttitle\thwnd\tpid\tprocessStartTimeMs\tx\ty\tw\th`（仅可见、非零面积、有标题顶层窗口）。 */
+  val ListWindowsWithIdScript: String =
+    s"""Add-Type -TypeDefinition @'
+       |$Win32WindowHelperCSharp
+       |'@;
+       |$$rows = New-Object System.Collections.Generic.List[string];
+       |foreach ($$h in [StandCuWin32]::ListVisibleWindows()) {
+       |  $$title = [StandCuWin32]::GetTitle($$h);
+       |  if ([string]::IsNullOrWhiteSpace($$title)) { continue }
+       |  $$r = New-Object StandCuWin32+RECT;
+       |  if (-not [StandCuWin32]::GetWindowRect($$h, [ref]$$r)) { continue }
+       |  $$w = $$r.Right - $$r.Left; $$hgt = $$r.Bottom - $$r.Top;
+       |  if ($$w -le 0 -or $$hgt -le 0) { continue }
+       |  $$wpid = [StandCuWin32]::GetPid($$h);
+       |  if ($$wpid -eq 0) { continue }
+       |  try {
+       |    $$p = [System.Diagnostics.Process]::GetProcessById([int]$$wpid);
+       |    $$startMs = ([DateTimeOffset]$$p.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds();
+       |    $$cleanTitle = ($$title -replace "[`t`r`n]", ' ').Trim();
+       |    $$rows.Add(("{0}`t{1}`t{2}`t{3}`t{4}`t{5}`t{6}`t{7}`t{8}" -f $$p.ProcessName, $$cleanTitle, $$h.ToInt64(), $$wpid, $$startMs, $$r.Left, $$r.Top, $$w, $$hgt));
+       |  } catch {}
+       |};
+       |$$rows -join "`n"""".stripMargin
+
+  /** R2 窗口三元组存活探针脚本：输出 ALIVE 或 GONE。 */
+  def probeWindowScript(hwnd: Long, pid: Long, processStartTimeMs: Long): String =
+    s"""Add-Type -TypeDefinition @'
+       |$Win32WindowHelperCSharp
+       |'@;
+       |$$h = [IntPtr]$hwnd;
+       |if (-not [StandCuWin32]::IsWindow($$h)) { Write-Output 'GONE'; exit 0 }
+       |$$actualPid = [StandCuWin32]::GetPid($$h);
+       |if ($$actualPid -ne $pid) { Write-Output 'GONE'; exit 0 }
+       |try {
+       |  $$p = [System.Diagnostics.Process]::GetProcessById($pid);
+       |  $$startMs = ([DateTimeOffset]$$p.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds();
+       |  if ($$startMs -eq $processStartTimeMs) { Write-Output 'ALIVE' } else { Write-Output 'GONE' }
+       |} catch { Write-Output 'GONE' }""".stripMargin
+
+  private val CaptureBodyPs: String =
+    """function Invoke-CuCapture([long]$hwndVal, [long]$pidVal, [long]$startVal) {
+      |  $h = [IntPtr]$hwndVal;
+      |  if (-not [StandCuWin32]::IsWindow($h)) { return 'ERR:TARGET_GONE' }
+      |  $actualPid = [StandCuWin32]::GetPid($h);
+      |  if ($actualPid -ne $pidVal) { return 'ERR:GENERATION_MISMATCH' }
+      |  try {
+      |    $p = [System.Diagnostics.Process]::GetProcessById([int]$pidVal);
+      |    $actualStart = ([DateTimeOffset]$p.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds();
+      |    if ($actualStart -ne $startVal) { return 'ERR:GENERATION_MISMATCH' }
+      |  } catch { return 'ERR:TARGET_GONE' }
+      |  if ([StandCuWin32]::IsIconic($h)) { return 'ERR:ISOLATED_CAPTURE_UNAVAILABLE' }
+      |  $r = New-Object StandCuWin32+RECT;
+      |  if (-not [StandCuWin32]::GetWindowRect($h, [ref]$r)) { return 'ERR:ISOLATED_CAPTURE_UNAVAILABLE' }
+      |  $w = $r.Right - $r.Left; $hgt = $r.Bottom - $r.Top;
+      |  if ($w -le 0 -or $hgt -le 0) { return 'ERR:ISOLATED_CAPTURE_UNAVAILABLE' }
+      |  $bmp = New-Object System.Drawing.Bitmap($w, $hgt);
+      |  $g = [System.Drawing.Graphics]::FromImage($bmp);
+      |  $hdc = $g.GetHdc();
+      |  $ok = $false;
+      |  try {
+      |    $ok = [StandCuWin32]::PrintWindow($h, $hdc, 2);
+      |  } finally {
+      |    $g.ReleaseHdc($hdc);
+      |    $g.Dispose();
+      |  }
+      |  if (-not $ok) {
+      |    $bmp.Dispose();
+      |    return 'ERR:ISOLATED_CAPTURE_UNAVAILABLE'
+      |  }
+      |  $ms = New-Object System.IO.MemoryStream;
+      |  try {
+      |    $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1;
+      |    if ($jpegCodec) {
+      |      $ep = New-Object System.Drawing.Imaging.EncoderParameters(1);
+      |      $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]75);
+      |      $bmp.Save($ms, $jpegCodec, $ep);
+      |      $ep.Dispose();
+      |    } else {
+      |      $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png);
+      |    }
+      |    $b64 = [Convert]::ToBase64String($ms.ToArray());
+      |    return ("OK:{0}:{1}:{2}" -f $w, $hgt, $b64);
+      |  } finally {
+      |    $ms.Dispose();
+      |    $bmp.Dispose();
+      |  }
+      |}""".stripMargin
+
+  /** 单次窗口隔离捕获脚本（严格 PrintWindow，严禁回退 CopyFromScreen）。 */
+  def captureWindowScript(hwnd: Long, pid: Long, processStartTimeMs: Long): String =
+    s"""Add-Type -AssemblyName System.Drawing;
+       |Add-Type -TypeDefinition @'
+       |$Win32WindowHelperCSharp
+       |'@;
+       |$CaptureBodyPs
+       |Write-Output (Invoke-CuCapture $hwnd $pid $processStartTimeMs)""".stripMargin
+
+  /** 常驻窗口流采集脚本：从 stdin 读取 `hwnd pid startMs`，向 stdout 输出 `OK:w:h:b64` 或 `ERR:code`。 */
+  val WindowStreamWorkerScript: String =
+    s"""Add-Type -AssemblyName System.Drawing;
+       |Add-Type -TypeDefinition @'
+       |$Win32WindowHelperCSharp
+       |'@;
+       |$CaptureBodyPs
+       |while ($$null -ne ($$line = [Console]::In.ReadLine())) {
+       |  $$t = $$line.Trim();
+       |  if ($$t -eq 'QUIT') { break }
+       |  $$parts = $$t -split '\\s+';
+       |  if ($$parts.Length -eq 3) {
+       |    Write-Output (Invoke-CuCapture ([long]$$parts[0]) ([long]$$parts[1]) ([long]$$parts[2]));
+       |    [Console]::Out.Flush();
+       |  } else {
+       |    Write-Output 'ERR:BAD_COMMAND';
+       |    [Console]::Out.Flush();
+       |  }
+       |}""".stripMargin
+
+  final case class CapturedWindowFrame(width: Int, height: Int, base64Jpeg: String, timestampMs: Long)
+
+  trait WindowCaptureSession extends AutoCloseable:
+    def capture(hwnd: Long, pid: Long, processStartTimeMs: Long): Either[String, CapturedWindowFrame]
+
+  def parseWindowsWithId(text: String): List[DesktopPolicy.WindowIdentityRow] =
+    DesktopPolicy.parseWindowIdentityLines(text).filterNot(w => DesktopPolicy.isHostName(w.app))
+
+  private[desktop] def parseCaptureOutput(line: String, nowMs: Long): Either[String, CapturedWindowFrame] =
+    val trimmed = line.trim
+    if trimmed.startsWith("OK:") then
+      trimmed.split(":", 4).toList match
+        case List("OK", ws, hs, b64) if b64.nonEmpty =>
+          (ws.toIntOption, hs.toIntOption) match
+            case (Some(w), Some(h)) if w > 0 && h > 0 => Right(CapturedWindowFrame(w, h, b64, nowMs))
+            case _ => Left("ISOLATED_CAPTURE_UNAVAILABLE")
+        case _ => Left("ISOLATED_CAPTURE_UNAVAILABLE")
+    else if trimmed.startsWith("ERR:") then Left(trimmed.stripPrefix("ERR:").trim)
+    else Left("ISOLATED_CAPTURE_UNAVAILABLE")
+
+  def listWindowsWithId: IO[Either[String, List[DesktopPolicy.WindowIdentityRow]]] =
+    execPs(ListWindowsWithIdScript).map(_.map(parseWindowsWithId))
+
+  def probeWindowAlive(hwnd: Long, pid: Long, processStartTimeMs: Long): IO[Either[String, Boolean]] =
+    execPs(probeWindowScript(hwnd, pid, processStartTimeMs)).map(_.map(_.trim == "ALIVE"))
+
+  def captureWindowOnce(hwnd: Long, pid: Long, processStartTimeMs: Long): IO[Either[String, CapturedWindowFrame]] =
+    execPs(captureWindowScript(hwnd, pid, processStartTimeMs)).map(_.flatMap { out =>
+      parseCaptureOutput(out, System.currentTimeMillis())
+    })
+
+  def openWindowCaptureSession(): WindowCaptureSession =
+    val pb = new ProcessBuilder(commandLine(WindowStreamWorkerScript)*)
+    pb.redirectErrorStream(false)
+    val proc = pb.start()
+    val writer = new BufferedWriter(new OutputStreamWriter(proc.getOutputStream, StandardCharsets.UTF_8))
+    val reader = new BufferedReader(new InputStreamReader(proc.getInputStream, StandardCharsets.UTF_8))
+    new WindowCaptureSession:
+      private val lock = new Object
+      @volatile private var closed = false
+      override def capture(hwnd: Long, pid: Long, processStartTimeMs: Long): Either[String, CapturedWindowFrame] =
+        lock.synchronized {
+          if closed || !proc.isAlive then Left("ISOLATED_CAPTURE_UNAVAILABLE")
+          else
+            try
+              writer.write(s"$hwnd $pid $processStartTimeMs\n")
+              writer.flush()
+              val line = reader.readLine()
+              if line == null then Left("ISOLATED_CAPTURE_UNAVAILABLE")
+              else parseCaptureOutput(line, System.currentTimeMillis())
+            catch
+              case _: Throwable => Left("ISOLATED_CAPTURE_UNAVAILABLE")
+        }
+      override def close(): Unit =
+        lock.synchronized {
+          if !closed then
+            closed = true
+            scala.util.Try { writer.write("QUIT\n"); writer.flush(); writer.close() }
+            scala.util.Try(reader.close())
+            scala.util.Try(proc.destroyForcibly())
+        }
 
 end DesktopObserveWindows
