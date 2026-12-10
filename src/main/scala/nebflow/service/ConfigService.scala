@@ -453,6 +453,7 @@ object ConfigService:
                 val parityErrors = validateBootParity(persisted)
                 if parityErrors.nonEmpty then throw ConfigBootParityError(parityErrors)
                 AtomicJson.writeSyncRestricted(PathUtil.configJsonWritePath(PathUtil.dataRoot), persisted.spaces2)
+                nebflow.core.secrets.AccountCloudSyncHooks.notifyConfigChanged(PathUtil.dataRoot)
               }
               .attempt
               .flatMap {

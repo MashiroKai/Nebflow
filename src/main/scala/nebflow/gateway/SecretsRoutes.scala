@@ -75,8 +75,22 @@ private[gateway] object SecretsRoutes:
      * A body that is not an object is `400 invalid_metadata`; the reason names
      * the SHAPE, never any content.
      */
+    def resolveScopeFields(
+      rawScope: Option[String],
+      rawDeviceId: Option[String],
+      rawDeviceName: Option[String]
+    ): (Option[String], Option[String], Option[String]) =
+      rawScope.map(nebflow.core.secrets.SecretsCatalog.normalizeScope) match
+        case Some(nebflow.core.secrets.SecretsCatalog.ScopeDevice) =>
+          val fallbackName = nebflow.neblink.core.DeviceIdentity.selfDeviceNameOrHost
+          val devId = rawDeviceId.filter(_.nonEmpty).orElse(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly).orElse(Some(fallbackName))
+          val devName = rawDeviceName.filter(_.nonEmpty).orElse(Some(fallbackName))
+          (Some(nebflow.core.secrets.SecretsCatalog.ScopeDevice), devId, devName)
+        case Some(other) => (Some(other), None, None)
+        case None => (None, None, None)
+
     def secretsMetadataBody(req: Request[IO])(
-      f: (Option[String], Option[String], List[String]) => IO[Response[IO]]
+      f: (Option[String], Option[String], List[String], Option[String], Option[String], Option[String]) => IO[Response[IO]]
     ): IO[Response[IO]] =
       val shapeReason =
         "request body must be a JSON object carrying 'variableName', 'description' and 'tags'"
@@ -87,7 +101,7 @@ private[gateway] object SecretsRoutes:
           BadRequest(Json.obj("error" -> "invalid_metadata".asJson, "reason" -> shapeReason.asJson))
         case Right(body) =>
           def field(key: String): Option[String] =
-            body.hcursor.downField(key).as[String].toOption.filter(_.nonEmpty)
+            body.hcursor.downField(key).as[String].toOption.map(_.trim).filter(_.nonEmpty)
           def tagsField(): List[String] =
             val focus = body.hcursor.downField("tags").focus
             focus match
@@ -98,7 +112,8 @@ private[gateway] object SecretsRoutes:
               case Some(j) if j.isString =>
                 nebflow.core.secrets.SecretsCatalog.parseTags(j.asString.getOrElse(""))
               case _ => Nil
-          f(field("variableName"), field("description"), tagsField())
+          val (sc, dId, dName) = resolveScopeFields(field("scope"), field("deviceId"), field("deviceName"))
+          f(field("variableName"), field("description"), tagsField(), sc, dId, dName)
       }
     end secretsMetadataBody
 
@@ -154,7 +169,7 @@ private[gateway] object SecretsRoutes:
      * face. Three verbs, three honest contracts.
      */
     def secretsCreateBody(req: Request[IO])(
-      f: (String, Option[String], List[String]) => IO[Response[IO]]
+      f: (String, Option[String], List[String], Option[String], Option[String], Option[String]) => IO[Response[IO]]
     ): IO[Response[IO]] =
       req.as[Json].attempt.flatMap {
         case Left(_) =>
@@ -186,7 +201,12 @@ private[gateway] object SecretsRoutes:
                   case Some(j) if j.isString =>
                     nebflow.core.secrets.SecretsCatalog.parseTags(j.asString.getOrElse(""))
                   case _ => Nil
-                f(value, description, tags)
+                val (sc, dId, dName) = resolveScopeFields(
+                  body.hcursor.downField("scope").as[String].toOption.map(_.trim).filter(_.nonEmpty),
+                  body.hcursor.downField("deviceId").as[String].toOption.map(_.trim).filter(_.nonEmpty),
+                  body.hcursor.downField("deviceName").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+                )
+                f(value, description, tags, sc, dId, dName)
             case None =>
               BadRequest(
                 Json.obj(
@@ -333,6 +353,9 @@ private[gateway] object SecretsRoutes:
                   // box filter on. A list of authored labels — never a value,
                   // never a value fragment.
                   "tags" -> e.tags.asJson,
+                  "scope" -> e.scope.asJson,
+                  "deviceId" -> e.deviceId.asJson,
+                  "deviceName" -> e.deviceName.asJson,
                   // 可查询批：the consumption PATH (same renderer the CLI and
                   // the pointer face use) so the panel can show where a
                   // credential is queried from without guessing the data
@@ -401,8 +424,8 @@ private[gateway] object SecretsRoutes:
       // sidecar only.
       case req @ PATCH -> Root / "secrets" / secretName =>
         withAuth(req) {
-          secretsMetadataBody(req) { (variableName, description, tags) =>
-            secretsStore.setMetadata(secretName, variableName, description, tags).flatMap {
+          secretsMetadataBody(req) { (variableName, description, tags, scope, deviceId, deviceName) =>
+            secretsStore.setMetadata(secretName, variableName, description, tags, scope, deviceId, deviceName).flatMap {
               case Right(_) =>
                 Ok(Json.obj("ok" -> true.asJson, "name" -> secretName.asJson))
               case Left(err) => secretsErrorResponse(err)
@@ -424,6 +447,9 @@ private[gateway] object SecretsRoutes:
                   "variableName" -> e.variableName.asJson,
                   "description" -> e.description.asJson,
                   "tags" -> e.tags.asJson,
+                  "scope" -> e.scope.asJson,
+                  "deviceId" -> e.deviceId.asJson,
+                  "deviceName" -> e.deviceName.asJson,
                   "size" -> e.size.asJson,
                   "mtime" -> e.mtime.asJson,
                   "mode" -> e.mode.asJson,
@@ -440,19 +466,19 @@ private[gateway] object SecretsRoutes:
 
       case req @ POST -> Root / "secrets" / secretName =>
         withAuth(req) {
-          secretsCreateBody(req) { (value, description, tags) =>
+          secretsCreateBody(req) { (value, description, tags, scope, deviceId, deviceName) =>
             secretsStore.create(secretName, value).flatMap {
               case Left(err) => secretsErrorResponse(err)
-              case Right(_) if description.isEmpty && tags.isEmpty =>
+              case Right(_) if description.isEmpty && tags.isEmpty && scope.isEmpty =>
                 Ok(Json.obj("ok" -> true.asJson, "name" -> secretName.asJson))
               case Right(_) =>
-                // Create-with-metadata（新建时可带说明与标签）: the value is
-                // already stored; the two catalogue fields land on the
+                // Create-with-metadata（新建时可带说明与标签与设备作用域）: the value is
+                // already stored; the catalogue fields land on the
                 // sidecar through the same store call the panel's PATCH uses.
                 // A metadata failure is reported (never swallowed): the
                 // caller asked for both, and claiming only half applied is
                 // the worse lie.
-                secretsStore.setMetadata(secretName, None, description, tags).flatMap {
+                secretsStore.setMetadata(secretName, None, description, tags, scope, deviceId, deviceName).flatMap {
                   case Right(_) => Ok(Json.obj("ok" -> true.asJson, "name" -> secretName.asJson))
                   case Left(err) => secretsErrorResponse(err)
                 }

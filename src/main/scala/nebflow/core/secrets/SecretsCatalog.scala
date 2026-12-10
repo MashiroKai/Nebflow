@@ -66,26 +66,43 @@ object SecretsCatalog:
   /** Sidecar schema version written by this build. */
   val SidecarVersion: Int = 2
 
+  val ScopeAccount: String = "account"
+  val ScopeDevice: String = "device"
+
+  def normalizeScope(raw: String): String =
+    if raw != null && raw.trim.equalsIgnoreCase(ScopeDevice) then ScopeDevice else ScopeAccount
+
   /**
    * The metadata sidecar's per-secret entry. `variableName` is `None` for
    * every secret that has never had one set — the derived name is then used.
    * `description` is the empty string, and `tags` is empty, for the same
-   * case. `tags` defaults to `Nil` so every pre-batch construction site (and
-   * a `version: 1` sidecar) reads as "no tags" without a migration.
+   * case. `tags` defaults to `Nil` and `scope` defaults to `"account"` so every
+   * pre-batch construction site (and a `version: 1` / `2` sidecar without
+   * `scope`) reads as "no tags, account-wide" without a migration.
    */
-  final case class Meta(variableName: Option[String], description: String, tags: List[String] = Nil)
+  final case class Meta(
+    variableName: Option[String],
+    description: String,
+    tags: List[String] = Nil,
+    scope: String = ScopeAccount,
+    deviceId: Option[String] = None,
+    deviceName: Option[String] = None
+  )
 
   /**
    * One catalogue row: a secret NAME (an identifier, not a value — the panel
-   * already shows it), its variable name, its description, its keyword tags
-   * and the mtime of the file that holds its value.
+   * already shows it), its variable name, its description, its keyword tags,
+   * its device scope (`account` | `device`) and the mtime of the file that holds its value.
    */
   final case class Row(
     name: String,
     variableName: String,
     description: String,
     updatedAt: Long,
-    tags: List[String] = Nil
+    tags: List[String] = Nil,
+    scope: String = ScopeAccount,
+    deviceId: Option[String] = None,
+    deviceName: Option[String] = None
   )
 
   /** Variable-name contract, shared with the routes' validation. */
@@ -188,6 +205,15 @@ object SecretsCatalog:
   def descriptionOf(name: String, meta: Map[String, Meta]): String =
     meta.get(name).map(_.description).getOrElse("")
 
+  def scopeOf(name: String, meta: Map[String, Meta]): String =
+    meta.get(name).map(m => normalizeScope(m.scope)).getOrElse(ScopeAccount)
+
+  def deviceIdOf(name: String, meta: Map[String, Meta]): Option[String] =
+    meta.get(name).filter(m => normalizeScope(m.scope) == ScopeDevice).flatMap(_.deviceId).filter(_.nonEmpty)
+
+  def deviceNameOf(name: String, meta: Map[String, Meta]): Option[String] =
+    meta.get(name).filter(m => normalizeScope(m.scope) == ScopeDevice).flatMap(_.deviceName).filter(_.nonEmpty)
+
   // ── Sidecar I/O ────────────────────────────────────────────────────────
 
   /**
@@ -221,10 +247,13 @@ object SecretsCatalog:
                   val tags = normalizeTags(
                     entry.hcursor.downField("tags").as[List[String]].getOrElse(Nil)
                   )
+                  val scope = normalizeScope(entry.hcursor.downField("scope").as[String].getOrElse(ScopeAccount))
+                  val devId = if scope == ScopeDevice then entry.hcursor.downField("deviceId").as[String].toOption.map(_.trim).filter(_.nonEmpty) else None
+                  val devName = if scope == ScopeDevice then entry.hcursor.downField("deviceName").as[String].toOption.map(_.trim).filter(_.nonEmpty) else None
                   // An entry carrying no field at all is not metadata — drop
                   // it rather than materialise a meaningless row.
-                  if vn.isEmpty && desc.isEmpty && tags.isEmpty then None
-                  else Some(name -> Meta(vn, desc, tags))
+                  if vn.isEmpty && desc.isEmpty && tags.isEmpty && scope == ScopeAccount && devId.isEmpty then None
+                  else Some(name -> Meta(vn, desc, tags, scope, devId, devName))
                 }
               case None => Map.empty
           case Left(_) => Map.empty
@@ -242,11 +271,18 @@ object SecretsCatalog:
   def save(dataRoot: os.Path, meta: Map[String, Meta]): Unit =
     val obj = JsonObject.fromIterable(
       meta.toList.collect {
-        case (name, Meta(vn, desc, tags)) if vn.exists(_.nonEmpty) || desc.nonEmpty || tags.nonEmpty =>
+        case (name, Meta(vn, desc, tags, rawScope, rawDevId, rawDevName))
+            if vn.exists(_.nonEmpty) || desc.nonEmpty || tags.nonEmpty || normalizeScope(rawScope) == ScopeDevice =>
+          val scope = normalizeScope(rawScope)
+          val devId = if scope == ScopeDevice then rawDevId.map(_.trim).filter(_.nonEmpty) else None
+          val devName = if scope == ScopeDevice then rawDevName.map(_.trim).filter(_.nonEmpty) else None
           val fields = List(
             vn.filter(_.nonEmpty).map(v => "variableName" -> Json.fromString(v)),
             if desc.nonEmpty then Some("description" -> Json.fromString(desc)) else None,
-            if tags.nonEmpty then Some("tags" -> Json.fromValues(tags.map(Json.fromString))) else None
+            if tags.nonEmpty then Some("tags" -> Json.fromValues(tags.map(Json.fromString))) else None,
+            if scope == ScopeDevice then Some("scope" -> Json.fromString(scope)) else None,
+            devId.map(id => "deviceId" -> Json.fromString(id)),
+            devName.map(dn => "deviceName" -> Json.fromString(dn))
           ).flatten
           name -> Json.fromJsonObject(JsonObject.fromIterable(fields))
       }
@@ -317,7 +353,16 @@ object SecretsCatalog:
           val mtime =
             try Files.getLastModifiedTime((secretsDir / n).toNIO).toMillis
             catch case _: Throwable => 0L
-          Row(n, variableNameOf(n, meta), descriptionOf(n, meta), mtime, tagsOf(n, meta))
+          Row(
+            n,
+            variableNameOf(n, meta),
+            descriptionOf(n, meta),
+            mtime,
+            tagsOf(n, meta),
+            scopeOf(n, meta),
+            deviceIdOf(n, meta),
+            deviceNameOf(n, meta)
+          )
         }
 
   /**

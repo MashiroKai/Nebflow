@@ -185,7 +185,10 @@ class SecretsStore(
     name: String,
     variableName: Option[String] = None,
     description: Option[String] = None,
-    tags: List[String] = Nil
+    tags: List[String] = Nil,
+    scope: Option[String] = None,
+    deviceId: Option[String] = None,
+    deviceName: Option[String] = None
   ): IO[Either[Failure, Unit]] =
     validateName(name) match
       case Left(f) => IO.pure(Left(f))
@@ -198,6 +201,17 @@ class SecretsStore(
               if !Files.exists(path(name).toNIO) then Left(Failure.UnknownSecret(name))
               else
                 val current = SecretsCatalog.load(dataRoot)
+                val existing = current.get(name)
+                val resolvedScope = scope match
+                  case Some(s) => SecretsCatalog.normalizeScope(s)
+                  case None => existing.map(m => SecretsCatalog.normalizeScope(m.scope)).getOrElse(SecretsCatalog.ScopeAccount)
+                val (resolvedDevId, resolvedDevName) =
+                  if resolvedScope == SecretsCatalog.ScopeDevice then
+                    (
+                      deviceId.map(_.trim).filter(_.nonEmpty).orElse(existing.flatMap(_.deviceId)),
+                      deviceName.map(_.trim).filter(_.nonEmpty).orElse(existing.flatMap(_.deviceName))
+                    )
+                  else (None, None)
                 // Tags fold through the shared normalizer here (not at each
                 // call site): the CLI, the REST PATCH and the AskUser sink all
                 // land on this method, so the facet can never hold a
@@ -205,11 +219,15 @@ class SecretsStore(
                 val next = SecretsCatalog.Meta(
                   variableName.filter(_.nonEmpty),
                   description.filter(_.nonEmpty).getOrElse(""),
-                  SecretsCatalog.normalizeTags(tags)
+                  SecretsCatalog.normalizeTags(tags),
+                  resolvedScope,
+                  resolvedDevId,
+                  resolvedDevName
                 )
                 if next == SecretsCatalog.Meta(None, "") then SecretsCatalog.save(dataRoot, current - name)
                 else SecretsCatalog.save(dataRoot, current.updated(name, next))
                 SecretsCatalog.refresh(secretsDir, dataRoot)
+                AccountCloudSyncHooks.notifySecretChanged(dataRoot, name)
                 Right(())
             }.handleErrorWith(e => IO.pure(Left(Failure.Io(describe(e, name)))))
 
@@ -258,7 +276,10 @@ class SecretsStore(
               refs = refs.getOrElse(n, Nil),
               variableName = SecretsCatalog.variableNameOf(n, meta),
               description = SecretsCatalog.descriptionOf(n, meta),
-              tags = SecretsCatalog.tagsOf(n, meta)
+              tags = SecretsCatalog.tagsOf(n, meta),
+              scope = SecretsCatalog.scopeOf(n, meta),
+              deviceId = SecretsCatalog.deviceIdOf(n, meta),
+              deviceName = SecretsCatalog.deviceNameOf(n, meta)
             )
           )
         )
@@ -296,7 +317,10 @@ class SecretsStore(
                 variableName = SecretsCatalog.variableNameOf(name, meta),
                 description = SecretsCatalog.descriptionOf(name, meta),
                 tags = SecretsCatalog.tagsOf(name, meta),
-                stored = true
+                stored = true,
+                scope = SecretsCatalog.scopeOf(name, meta),
+                deviceId = SecretsCatalog.deviceIdOf(name, meta),
+                deviceName = SecretsCatalog.deviceNameOf(name, meta)
               )
             )
           else
@@ -312,7 +336,10 @@ class SecretsStore(
                     variableName = SecretsCatalog.variableNameOf(name, meta),
                     description = SecretsCatalog.descriptionOf(name, meta),
                     tags = m.tags,
-                    stored = false
+                    stored = false,
+                    scope = SecretsCatalog.scopeOf(name, meta),
+                    deviceId = SecretsCatalog.deviceIdOf(name, meta),
+                    deviceName = SecretsCatalog.deviceNameOf(name, meta)
                   )
                 )
               case None => Left(Failure.UnknownSecret(name))
@@ -341,6 +368,7 @@ class SecretsStore(
           else
             writeThrough(name, value).map { _ =>
               refreshCatalog()
+              AccountCloudSyncHooks.notifySecretChanged(dataRoot, name)
               ()
             }
         }.handleErrorWith(e => IO.pure(Left(Failure.Io(describe(e, name)))))
@@ -362,6 +390,7 @@ class SecretsStore(
           else
             writeThrough(name, value).map { _ =>
               refreshCatalog()
+              AccountCloudSyncHooks.notifySecretChanged(dataRoot, name)
               ()
             }
         }.handleErrorWith(e => IO.pure(Left(Failure.Io(describe(e, name)))))
@@ -391,6 +420,7 @@ class SecretsStore(
               val meta = SecretsCatalog.load(dataRoot)
               if meta.contains(name) then SecretsCatalog.save(dataRoot, meta - name)
               refreshCatalog()
+              AccountCloudSyncHooks.notifySecretChanged(dataRoot, name)
               logger.info(s"Secret deleted: $name")
               Right(())
             catch case e: Exception => Left(Failure.Io(describe(e, name)))
@@ -773,7 +803,10 @@ object SecretsStore:
     variableName: String,
     description: String,
     tags: List[String] = Nil,
-    stored: Boolean = true
+    stored: Boolean = true,
+    scope: String = SecretsCatalog.ScopeAccount,
+    deviceId: Option[String] = None,
+    deviceName: Option[String] = None
   )
 
   /** Name contract: lowercase start, `[a-z0-9._-]`, 1-64 chars. */

@@ -163,6 +163,12 @@ private[cli] object SecretsCli:
   def locationOf(name: String): String =
     SecretsCatalog.renderedLocation(PathUtil.dataRoot, store.secretsDir, name)
 
+  def scopeBadge(e: SecretsStore.Entry): String =
+    if e.scope == nebflow.core.secrets.SecretsCatalog.ScopeDevice then
+      val dev = e.deviceName.orElse(e.deviceId).getOrElse("local")
+      s"[device:$dev]"
+    else "[account]"
+
   /** The JSON shape of one entry — metadata only, no value key exists. */
   def entryJson(e: SecretsStore.Entry): Json =
     Json.obj(
@@ -170,6 +176,9 @@ private[cli] object SecretsCli:
       "variableName" -> e.variableName.asJson,
       "description" -> e.description.asJson,
       "tags" -> e.tags.asJson,
+      "scope" -> e.scope.asJson,
+      "deviceId" -> e.deviceId.asJson,
+      "deviceName" -> e.deviceName.asJson,
       "size" -> e.size.asJson,
       "mtime" -> e.mtime.asJson,
       "updated" -> stamp(e.mtime).asJson,
@@ -244,14 +253,15 @@ private[cli] object SecretsList extends CliSubcommand:
         )
     else
       val cells =
-        entries.map(e => (e, SecretsCli.tagsCell(e.tags), SecretsCli.stamp(e.mtime), SecretsCli.cell(e.description)))
+        entries.map(e => (e, SecretsCli.scopeBadge(e), SecretsCli.tagsCell(e.tags), SecretsCli.stamp(e.mtime), SecretsCli.cell(e.description)))
       val nameW = cells.foldLeft(4)((w, c) => math.max(w, c._1.name.length))
-      val tagW = cells.foldLeft(4)((w, c) => math.max(w, c._2.length))
+      val scopeW = cells.foldLeft(5)((w, c) => math.max(w, c._2.length))
+      val tagW = cells.foldLeft(4)((w, c) => math.max(w, c._3.length))
       val header =
-        s"${"NAME".padTo(nameW, ' ')}  ${"TAGS".padTo(tagW, ' ')}  ${"UPDATED".padTo(16, ' ')}  DESCRIPTION"
-      val body = cells.flatMap { case (e, tags, updated, desc) =>
+        s"${"NAME".padTo(nameW, ' ')}  ${"SCOPE".padTo(scopeW, ' ')}  ${"TAGS".padTo(tagW, ' ')}  ${"UPDATED".padTo(16, ' ')}  DESCRIPTION"
+      val body = cells.flatMap { case (e, scope, tags, updated, desc) =>
         List(
-          s"${e.name.padTo(nameW, ' ')}  ${tags.padTo(tagW, ' ')}  ${updated.padTo(16, ' ')}  $desc",
+          s"${e.name.padTo(nameW, ' ')}  ${scope.padTo(scopeW, ' ')}  ${tags.padTo(tagW, ' ')}  ${updated.padTo(16, ' ')}  $desc",
           s"  path:    ${SecretsCli.locationOf(e.name)}",
           s"  used by: ${if e.refs.isEmpty then "-" else e.refs.mkString(", ")}"
         )
@@ -289,6 +299,7 @@ private[cli] object SecretsShow extends CliSubcommand:
             CliResult.Text(
               List(
                 s"name:         ${e.name}",
+                s"scope:        ${SecretsCli.scopeBadge(e)}",
                 s"description:  ${SecretsCli.cell(e.description)}",
                 s"tags:         ${SecretsCli.tagsCell(e.tags)}",
                 s"variable:     ${e.variableName}",
@@ -319,7 +330,8 @@ private[cli] object SecretsMeta extends CliSubcommand:
     CliParam(name = "name", description = "Secret name", required = true),
     CliParam(name = "description", description = "What this credential is for (replaces the description)"),
     CliParam(name = "tag", description = "Keyword tags, comma separated (replaces the whole tag list)"),
-    CliParam(name = "variable", description = "Variable-name override; empty clears it")
+    CliParam(name = "variable", description = "Variable-name override; empty clears it"),
+    CliParam(name = "scope", description = "Sync scope: account (default, cross-device) or device (this device only)")
   )
 
   def run(ctx: CliContext): IO[CliResult] =
@@ -329,7 +341,14 @@ private[cli] object SecretsMeta extends CliSubcommand:
       val description = ctx.args.get("description")
       val tags = ctx.args.get("tag").map(SecretsCatalog.parseTags).getOrElse(Nil)
       val variable = ctx.args.get("variable").filter(_.nonEmpty)
-      SecretsCli.store.setMetadata(name, variable, description, tags).map {
+      val scopeArg = ctx.args.get("scope").map(_.trim).filter(_.nonEmpty).map(SecretsCatalog.normalizeScope)
+      val (devId, devName) = scopeArg match
+        case Some(SecretsCatalog.ScopeDevice) =>
+          val dn = nebflow.neblink.core.DeviceIdentity.selfDeviceNameOrHost
+          val did = nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly.orElse(Some(dn))
+          (did, Some(dn))
+        case _ => (None, None)
+      SecretsCli.store.setMetadata(name, variable, description, tags, scopeArg, devId, devName).map {
         case Left(err) => CliResult.error(s"secrets: ${SecretsCli.describe(err)}")
         case Right(_) =>
           if ctx.json then

@@ -2191,6 +2191,8 @@ object GatewayMain extends IOApp:
                                                   case _ => None
                                               // Wire relay client + presence service into NeblinkService so
                                               // DropboxService / RemoteExecutor / status endpoint can use them.
+                                              AccountCloudSyncRegistry.configureTransport(() => neblinkService.relayClientOpt)
+                                              AccountCloudSyncRegistry.forRoot(PathUtil.dataRoot)
                                               neblinkService.setRelayClient(neblinkClient)
                                               neblinkService.setPresenceService(presenceService)
                                               // Register remote executor for cross-device tool dispatch (P2P + relay fallback)

@@ -67,8 +67,8 @@ private[gateway] object AccountSyncStore:
   /** 挡案文件名（落在账号层根上）。 */
   val StoreFileName: String = "account-sync.json"
 
-  /** 三族：收藏 / 密钥密文条目 / 面板配置（设计 §5 的账号级三项）。 */
-  val Families: Vector[String] = Vector("favorites", "secrets", "panel")
+  /** 四族：收藏 / 密钥密文条目 / 面板配置 / LLM 配置（含 M1 账号 E2EE 同步）。 */
+  val Families: Vector[String] = Vector("favorites", "secrets", "panel", "llm_config")
 
   def isFamily(s: String): Boolean = Families.contains(s)
 

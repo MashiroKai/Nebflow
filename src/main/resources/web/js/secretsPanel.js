@@ -223,6 +223,9 @@ async function fetchSecrets() {
     variableName: typeof s.variableName === 'string' ? s.variableName : '',
     description: typeof s.description === 'string' ? s.description : '',
     tags: Array.isArray(s.tags) ? s.tags.filter((t) => typeof t === 'string' && t) : [],
+    scope: s.scope === 'device' ? 'device' : 'account',
+    deviceId: typeof s.deviceId === 'string' ? s.deviceId : '',
+    deviceName: typeof s.deviceName === 'string' ? s.deviceName : '',
     // 可查询批: the consumption path comes from the list payload (the backend
     // renders it with the SAME helper `stand secrets` prints), so the panel
     // never has to guess the data root. It is a PATH — never a value.
@@ -535,10 +538,12 @@ async function collapseRow(row, opts = {}) {
   const valueChanged = !!field && !!val && baseline !== val;
   const descValue = rowDescription(row);
   const tagsValue = rowTags(row);
+  const scopeValue = rowScope(row);
   const known = secrets.find((x) => x.name === name);
   const knownDesc = known ? known.description : '';
   const knownTags = known ? known.tags.join(',') : '';
-  const metaChanged = !!known && (descValue !== knownDesc || tagsValue.join(',') !== knownTags);
+  const knownScope = known && known.scope === 'device' ? 'device' : 'account';
+  const metaChanged = !!known && (descValue !== knownDesc || tagsValue.join(',') !== knownTags || scopeValue !== knownScope);
   if (!valueChanged && !metaChanged) {
     closeRowFace(row, name);
     return;
@@ -565,7 +570,7 @@ async function collapseRow(row, opts = {}) {
         // Whole-replace body: BOTH catalogue fields travel every time (the
         // variable name is left to the server's derived default by omitting
         // it — the panel does not own that field).
-        body: JSON.stringify({ description: descValue, tags: tagsValue }),
+        body: JSON.stringify({ description: descValue, tags: tagsValue, scope: scopeValue }),
       });
       if (!resp.ok) {
         window.__showToast?.(errorText(resp.status), 'error');
@@ -595,6 +600,18 @@ function rowTags(row) {
   const ti = getTagInput(el);
   if (ti) return ti.getTags({ includePending: true });
   return el instanceof HTMLInputElement ? parseTags(el.value) : [];
+}
+
+/** @param {HTMLElement} row @returns {'account'|'device'} */
+function rowScope(row) {
+  const el = row.querySelector('[data-edit-scope]');
+  return el instanceof HTMLSelectElement && el.value === 'device' ? 'device' : 'account';
+}
+
+function scopeBadgeHTML(s) {
+  const isDev = s.scope === 'device';
+  const label = isDev ? `仅 ${s.deviceName || s.deviceId || '当前设备'}` : '账户通用';
+  return `<span class="secrets-scope-badge" data-scope="${isDev ? 'device' : 'account'}">${escapeHtml(label)}</span>`;
 }
 
 // ── Rendering ────────────────────────────────────────────────────────────
@@ -654,7 +671,7 @@ function rowHTML(s) {
   const desc = s.description ? escapeHtml(s.description) : '';
   return `<div class="secrets-row" data-name="${name}">
       <button type="button" class="secrets-row-head" data-row-head="${name}" aria-expanded="false" aria-controls="secrets-detail-${name}" title="${escapeHtml(t('secrets.rowHint'))}">
-        <span class="secrets-row-name">${name}</span>
+        <span class="secrets-row-name">${name}${scopeBadgeHTML(s)}</span>
         <span class="secrets-row-side">
           <span class="secrets-row-meta">${meta}</span>
           <span class="secrets-row-status" role="status" aria-live="polite"></span>
@@ -685,9 +702,14 @@ function detailHTML(s) {
     </div>`;
   const field = `<textarea class="secrets-input secrets-value masked" rows="1" data-edit="${name}" placeholder="${escapeHtml(maskPlaceholder(s.size))}" title="${escapeHtml(t('secrets.overwriteHint'))}" aria-label="${escapeHtml(t('secrets.value'))}: ${escapeHtml(s.name)}" autocomplete="off" spellcheck="false"></textarea>`;
   const eye = `<button type="button" class="secrets-value-eye" data-eye="${name}" aria-label="${escapeHtml(t('secrets.showValue'))}" aria-pressed="false" title="${escapeHtml(t('secrets.showValue'))}">${eyeSvg}</button>`;
+  const isDev = s.scope === 'device';
   const metaBlock = `<div class="secrets-row-metablock">
       <input type="text" class="secrets-input" data-edit-desc="${name}" value="${escapeHtml(s.description)}" placeholder="${escapeHtml(t('secrets.descriptionPlaceholder'))}" aria-label="${escapeHtml(t('secrets.description'))}" autocomplete="off" spellcheck="false">
       <div class="secrets-tags-mount" data-tags-mount="edit"></div>
+      <select class="secrets-input secrets-scope-select" data-edit-scope="${name}" aria-label="同步作用域">
+        <option value="account"${isDev ? '' : ' selected'}>账户通用（跨设备同步）</option>
+        <option value="device"${isDev ? ' selected' : ''}>仅当前设备（不同步到其他设备）</option>
+      </select>
     </div>`;
   return `<div class="secrets-row-detail" id="secrets-detail-${name}" data-detail="${name}">
       <div class="secrets-row-value">${field}${eye}</div>
@@ -726,6 +748,12 @@ function draftHTML() {
       </div>
       <div class="secrets-row-value">
         <div class="secrets-tags-mount" data-tags-mount="draft"></div>
+      </div>
+      <div class="secrets-row-value">
+        <select class="secrets-input secrets-scope-select" data-draft-scope aria-label="同步作用域">
+          <option value="account" selected>账户通用（跨设备同步）</option>
+          <option value="device">仅当前设备（不同步到其他设备）</option>
+        </select>
       </div>
       <div class="secrets-add-actions">
         <span class="secrets-draft-error" role="alert" hidden></span>
@@ -1023,6 +1051,8 @@ async function submitDraft() {
   // secret is queryable from its first second (no second round trip). Both
   // are metadata — the value stays the only secret in the body.
   const description = descEl instanceof HTMLInputElement ? descEl.value.trim() : '';
+  const scopeEl = form?.querySelector('[data-draft-scope]');
+  const scope = scopeEl instanceof HTMLSelectElement && scopeEl.value === 'device' ? 'device' : 'account';
   const tagsTi = getTagInput(tagsEl);
   const tags = tagsTi ? tagsTi.getTags({ includePending: true }) : (tagsEl instanceof HTMLInputElement ? parseTags(tagsEl.value) : []);
   clearDraftError();
@@ -1039,14 +1069,14 @@ async function submitDraft() {
   draftBusy = true;
   setBusy(true);
   try {
+    const payload = { value };
+    if (description) payload.description = description;
+    if (tags.length) payload.tags = tags;
+    if (scope === 'device') payload.scope = 'device';
     const resp = await api(`/api/secrets/${encodeURIComponent(name)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      // The plaintext's single appearance; description/tags are metadata and
-      // are omitted when empty so the body stays the minimal {value} shape.
-      body: JSON.stringify(
-        description || tags.length ? { value, description, tags } : { value }
-      ),
+      body: JSON.stringify(payload),
     });
     if (!resp.ok) { showDraftError(errorText(resp.status)); return; }
     draftOpen = false;
