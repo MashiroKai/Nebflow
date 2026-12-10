@@ -403,6 +403,11 @@ test('OnlyOffice online mode: mounts DocEditor, follows light/dark theme, and ve
 
   await page.screenshot({ path: join(SHOTS_DIR, 'desktop-light-onlyoffice.png'), fullPage: false });
 
+  // Open Office Edit Toolbox in OnlyOffice online mode
+  await page.locator('.canvas-tab-pane.active .nf-office-toolbox-fab').click();
+  await expect(page.locator('.canvas-tab-pane.active .nf-office-toolbox.is-open')).toBeVisible();
+  await expect(page.locator('.canvas-tab-pane.active .nf-office-mode-badge')).toHaveText('OnlyOffice 编辑');
+
   // Switch theme to dark and verify OnlyOffice editor re-mounts with theme-dark
   await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
   await page.waitForFunction(() => {
@@ -410,6 +415,8 @@ test('OnlyOffice online mode: mounts DocEditor, follows light/dark theme, and ve
     return b && b.textContent === 'theme-dark';
   }, { timeout: 10000 });
 
+  await page.locator('.canvas-tab-pane.active .nf-office-toolbox-fab').click();
+  await expect(page.locator('.canvas-tab-pane.active .nf-office-toolbox.is-open')).toBeVisible();
   await page.screenshot({ path: join(SHOTS_DIR, 'desktop-dark-onlyoffice.png'), fullPage: false });
 
   // Verify callback endpoint invocation from browser context
@@ -428,7 +435,7 @@ test('OnlyOffice online mode: mounts DocEditor, follows light/dark theme, and ve
   await ctx.close();
 });
 
-test('OnlyOffice offline degraded PPTX: single-page pagination, Contain fit, zero .canvas-zoom-bar, setup guide', async ({ browser }) => {
+test('OnlyOffice offline degraded PPTX: Canvas FABs, side slide preview drawer, expandable toolbox, Contain fit', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const { page } = await setupAppPage(ctx, { onlyOfficeAvailable: false, theme: 'light' });
 
@@ -438,68 +445,88 @@ test('OnlyOffice offline degraded PPTX: single-page pagination, Contain fit, zer
     return pane && pane._pptxDiag && pane._pptxDiag.gateDecision === 'render';
   }, { timeout: 30000 });
 
-  // Zero bottom-left .canvas-zoom-bar overlay
+  // Zero non-standard bottom toolbar & zero .canvas-zoom-bar
+  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-toolbar')).toHaveCount(0);
   await expect(page.locator('.canvas-tab-pane.active .canvas-zoom-bar')).toHaveCount(0);
-  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-page-info')).toHaveText('1 / 3');
-  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-prev')).toBeDisabled();
-  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-next')).toBeEnabled();
+  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-slides-fab')).toBeVisible();
+  await expect(page.locator('.canvas-tab-pane.active .nf-office-toolbox-fab')).toBeVisible();
 
-  // Contain fit & zero toolbar overlap assertions
+  // Contain fit assertions
   const geom = await page.evaluate(() => {
     const stage = document.querySelector('.canvas-tab-pane.active .nf-pptx-stage').getBoundingClientRect();
     const card = document.querySelector('.canvas-tab-pane.active .nf-pptx-slide-card').getBoundingClientRect();
-    const bar = document.querySelector('.canvas-tab-pane.active .nf-pptx-toolbar').getBoundingClientRect();
     return {
       stageW: stage.width,
       stageH: stage.height,
       cardW: card.width,
       cardH: card.height,
-      cardBottom: card.bottom,
-      barTop: bar.top,
     };
   });
   expect(geom.cardW).toBeLessThanOrEqual(geom.stageW + 1);
   expect(geom.cardH).toBeLessThanOrEqual(geom.stageH + 1);
-  expect(geom.cardBottom).toBeLessThanOrEqual(geom.barTop + 1);
 
-  await page.screenshot({ path: join(SHOTS_DIR, 'desktop-light-pptx-degraded.png'), fullPage: false });
+  // 1) Click Slides FAB -> side drawer slides open, switch to Slide 2
+  await page.locator('.canvas-tab-pane.active .nf-pptx-slides-fab').click();
+  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-slides-drawer.is-open')).toBeVisible();
+  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-slide-thumb-item')).toHaveCount(3);
+  await page.waitForTimeout(300);
 
-  // Click Next -> page 2 / 3
   const shot1 = await page.locator('.canvas-tab-pane.active .nf-pptx-stage').screenshot();
-  await page.locator('.canvas-tab-pane.active .nf-pptx-next').click();
-  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-page-info')).toHaveText('2 / 3');
+  await page.locator('.canvas-tab-pane.active .nf-pptx-slide-thumb-item').nth(1).click();
+  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-slide-thumb-item').nth(1)).toHaveClass(/active/);
+  const pageAfterClick = await page.evaluate(() => document.querySelector('.canvas-tab-pane.active')._pptxDiag.currentPage);
+  expect(pageAfterClick).toBe(2);
   const shot2 = await page.locator('.canvas-tab-pane.active .nf-pptx-stage').screenshot();
   expect(shot1.equals(shot2)).toBe(false);
 
-  // Keyboard ArrowRight -> 3 / 3, ArrowLeft -> 2 / 3
-  await page.keyboard.press('ArrowRight');
-  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-page-info')).toHaveText('3 / 3');
-  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-next')).toBeDisabled();
-  await page.keyboard.press('ArrowLeft');
-  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-page-info')).toHaveText('2 / 3');
+  await page.screenshot({ path: join(SHOTS_DIR, 'desktop-light-pptx-slides-drawer.png'), fullPage: false });
 
-  // Open & close OnlyOffice setup guide
-  await page.locator('.canvas-tab-pane.active .nf-oo-status-chip').click();
+  // 2) Click Toolbox FAB -> slides drawer closes, toolbox expands
+  await page.locator('.canvas-tab-pane.active .nf-office-toolbox-fab').click();
+  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-slides-drawer.is-open')).toHaveCount(0);
+  await expect(page.locator('.canvas-tab-pane.active .nf-office-toolbox.is-open')).toBeVisible();
+  await expect(page.locator('.canvas-tab-pane.active .nf-tb-page-readout')).toHaveText('2 / 3');
+  await expect(page.locator('.canvas-tab-pane.active .nf-tb-zoom-readout')).toHaveText('100%');
+  await page.waitForTimeout(280);
+
+  await page.screenshot({ path: join(SHOTS_DIR, 'desktop-light-office-toolbox.png'), fullPage: false });
+
+  // 3) Open & close OnlyOffice setup guide from toolbox
+  await page.locator('.canvas-tab-pane.active .nf-tb-guide-btn').click();
   await expect(page.locator('.nf-oo-guide-backdrop')).toBeVisible();
   await expect(page.locator('.nf-oo-guide-backdrop')).toContainText('docker compose -f deploy/onlyoffice/docker-compose.yml up -d');
   await page.locator('.nf-oo-guide-close').click();
   await expect(page.locator('.nf-oo-guide-backdrop')).toHaveCount(0);
 
-  // Dark theme screenshot for degraded PPTX
+  // Close toolbox by clicking outside (on stage)
+  await page.locator('.canvas-tab-pane.active .nf-pptx-stage').click({ position: { x: 400, y: 80 } });
+  await expect(page.locator('.canvas-tab-pane.active .nf-office-toolbox.is-open')).toHaveCount(0);
+
+  // Keyboard ArrowRight -> 3 / 3, ArrowLeft -> 2 / 3
+  await page.keyboard.press('ArrowRight');
+  expect(await page.evaluate(() => document.querySelector('.canvas-tab-pane.active')._pptxDiag.currentPage)).toBe(3);
+  await page.keyboard.press('ArrowLeft');
+  expect(await page.evaluate(() => document.querySelector('.canvas-tab-pane.active')._pptxDiag.currentPage)).toBe(2);
+
+  // Dark theme screenshot with slides drawer open
   await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
-  await page.waitForTimeout(150);
-  await page.screenshot({ path: join(SHOTS_DIR, 'desktop-dark-pptx-degraded.png'), fullPage: false });
+  await page.locator('.canvas-tab-pane.active .nf-pptx-slides-fab').click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(SHOTS_DIR, 'desktop-dark-pptx-slides-drawer.png'), fullPage: false });
 
   await ctx.close();
 });
 
-test('Mobile viewport screenshots: OnlyOffice mounted & degraded PPTX single-page without overlap', async ({ browser }) => {
-  // 1) Mobile OnlyOffice mounted
+test('Mobile 390x844: Canvas FABs clear #mobile-dock, drawers animate as bottom sheets with zero overflow', async ({ browser }) => {
+  // 1) Mobile OnlyOffice mounted + toolbox
   const mCtx1 = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const m1 = await setupAppPage(mCtx1, { onlyOfficeAvailable: true, theme: 'light' });
   await openFileInCanvas(m1.page, samplePptx);
   await m1.page.waitForSelector('.canvas-tab-pane.active .mock-oo-editor', { timeout: 15000 });
-  await m1.page.screenshot({ path: join(SHOTS_DIR, 'mobile-onlyoffice.png'), fullPage: false });
+  await m1.page.locator('.canvas-tab-pane.active .nf-office-toolbox-fab').click();
+  await expect(m1.page.locator('.canvas-tab-pane.active .nf-office-toolbox.is-open')).toBeVisible();
+  await m1.page.waitForTimeout(280);
+  await m1.page.screenshot({ path: join(SHOTS_DIR, 'mobile-onlyoffice-toolbox.png'), fullPage: false });
   await mCtx1.close();
 
   // 2) Mobile degraded PPTX
@@ -510,8 +537,40 @@ test('Mobile viewport screenshots: OnlyOffice mounted & degraded PPTX single-pag
     const pane = document.querySelector('.canvas-tab-pane.active');
     return pane && pane._pptxDiag && pane._pptxDiag.gateDecision === 'render';
   }, { timeout: 30000 });
+  await expect(m2.page.locator('.canvas-tab-pane.active .nf-pptx-toolbar')).toHaveCount(0);
   await expect(m2.page.locator('.canvas-tab-pane.active .canvas-zoom-bar')).toHaveCount(0);
-  await expect(m2.page.locator('.canvas-tab-pane.active .nf-pptx-page-info')).toHaveText('1 / 3');
-  await m2.page.screenshot({ path: join(SHOTS_DIR, 'mobile-pptx-degraded.png'), fullPage: false });
+
+  // Check FABs clear #mobile-dock and are 48x48
+  const mobileGeom = await m2.page.evaluate(() => {
+    const dock = document.getElementById('mobile-dock')?.getBoundingClientRect();
+    const slidesFab = document.querySelector('.canvas-tab-pane.active .nf-pptx-slides-fab').getBoundingClientRect();
+    const tbFab = document.querySelector('.canvas-tab-pane.active .nf-office-toolbox-fab').getBoundingClientRect();
+    return {
+      dockTop: dock ? dock.top : 9999,
+      slidesFab,
+      tbFab,
+      overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    };
+  });
+  expect(mobileGeom.overflowX).toBe(false);
+  expect(Math.round(mobileGeom.slidesFab.width)).toBe(48);
+  expect(Math.round(mobileGeom.slidesFab.height)).toBe(48);
+  expect(mobileGeom.slidesFab.bottom).toBeLessThanOrEqual(mobileGeom.dockTop + 1);
+  expect(mobileGeom.tbFab.bottom).toBeLessThanOrEqual(mobileGeom.dockTop + 1);
+
+  await m2.page.screenshot({ path: join(SHOTS_DIR, 'mobile-pptx-fab-clean.png'), fullPage: false });
+
+  // Open mobile slide preview bottom sheet
+  await m2.page.locator('.canvas-tab-pane.active .nf-pptx-slides-fab').click();
+  await expect(m2.page.locator('.canvas-tab-pane.active .nf-pptx-slides-drawer.is-open')).toBeVisible();
+  await m2.page.waitForTimeout(300);
+  await m2.page.screenshot({ path: join(SHOTS_DIR, 'mobile-pptx-slides-sheet.png'), fullPage: false });
+
+  // Open mobile Office toolbox bottom sheet
+  await m2.page.locator('.canvas-tab-pane.active .nf-office-toolbox-fab').click();
+  await expect(m2.page.locator('.canvas-tab-pane.active .nf-office-toolbox.is-open')).toBeVisible();
+  await m2.page.waitForTimeout(280);
+  await m2.page.screenshot({ path: join(SHOTS_DIR, 'mobile-office-toolbox-sheet.png'), fullPage: false });
+
   await mCtx2.close();
 });

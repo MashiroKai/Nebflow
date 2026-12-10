@@ -5636,6 +5636,34 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .live-viewer-pill
   right: var(--ds-space-4);
   left: auto;
 }
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-office-fab-row {
+  bottom: var(--mf-row-bottom);
+  left: var(--ds-space-4);
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-pptx-slides-fab,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-office-toolbox-fab {
+  width: var(--mtap-lg);
+  height: var(--mtap-lg);
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-pptx-slides-drawer,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-office-toolbox {
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  max-height: 68vh;
+  border: none;
+  border-top: 1px solid var(--glass-border);
+  border-radius: var(--ds-radius-xl, 16px) var(--ds-radius-xl, 16px) 0 0;
+  padding-bottom: calc(var(--mf-row-bottom, 76px) + var(--mtap-lg, 48px) + 12px);
+  transform-origin: bottom center;
+  transform: translateY(100%);
+}
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-pptx-slides-drawer.is-open,
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-office-toolbox.is-open {
+  transform: translateY(0);
+}
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .takeover-text-input:not([hidden]) {
   bottom: calc(var(--mf-row-bottom) + var(--fab-size, 40px) + var(--ds-space-2));
 }

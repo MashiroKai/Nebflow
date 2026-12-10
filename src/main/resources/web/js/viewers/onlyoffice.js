@@ -84,6 +84,11 @@ function loadDocsApi(apiScriptUrl) {
 export function disposeOnlyOffice(pane) {
   if (!pane) return;
   const slot = /** @type {any} */ (pane);
+  if (typeof slot._officeToolboxCleanup === 'function') {
+    const cleanTb = slot._officeToolboxCleanup;
+    slot._officeToolboxCleanup = null;
+    try { cleanTb(); } catch (_) { /* ignore */ }
+  }
   if (typeof slot._onlyOfficeDispose === 'function') {
     const fn = slot._onlyOfficeDispose;
     slot._onlyOfficeDispose = null;
@@ -96,7 +101,7 @@ export function disposeOnlyOffice(pane) {
  * Returns `{ mounted: true, status }` on success, or `{ mounted: false, status, error? }`
  * so callers can gracefully fall back to local read-only preview.
  * @param {HTMLElement} pane
- * @param {{ absPath?: string, fileName?: string, size?: number, objectUrl?: string, readOnly?: boolean }} ctx
+ * @param {{ absPath?: string, fileName?: string, size?: number, objectUrl?: string, readOnly?: boolean, onRemount?: (oo: any) => void }} ctx
  */
 export async function tryOnlyOfficeEditor(pane, ctx) {
   const { absPath, fileName, objectUrl, readOnly } = ctx;
@@ -160,6 +165,7 @@ export async function tryOnlyOfficeEditor(pane, ctx) {
 
   let isDirty = false;
   let editor = null;
+  let attachedToolbox = null;
   const config = {
     ...(cfgPayload.config || {}),
     events: {
@@ -170,6 +176,9 @@ export async function tryOnlyOfficeEditor(pane, ctx) {
       },
       onDocumentStateChange: (/** @type {any} */ ev) => {
         isDirty = !!(ev && ev.data);
+        if (attachedToolbox && typeof attachedToolbox.setDirty === 'function') {
+          attachedToolbox.setDirty(isDirty);
+        }
       },
       onError: (/** @type {any} */ ev) => {
         console.warn('OnlyOffice editor error:', ev);
@@ -195,7 +204,11 @@ export async function tryOnlyOfficeEditor(pane, ctx) {
     if (diag) diag.theme = nextTheme;
     // Re-mount with updated uiTheme only when document has no unsaved edits
     if (!isDirty) {
-      void tryOnlyOfficeEditor(pane, ctx);
+      void tryOnlyOfficeEditor(pane, ctx).then((remounted) => {
+        if (remounted && remounted.mounted && typeof ctx.onRemount === 'function') {
+          ctx.onRemount(remounted);
+        }
+      });
     }
   });
   themeObserver.observe(document.documentElement, {
@@ -220,7 +233,20 @@ export async function tryOnlyOfficeEditor(pane, ctx) {
     editor = null;
   };
 
-  return { mounted: true, status };
+  return {
+    mounted: true,
+    status,
+    controller: {
+      isDirty: () => isDirty,
+      setToolbox: (tb) => { attachedToolbox = tb; },
+      triggerSave: async () => {
+        if (editor && typeof editor.processSaveResult === 'function') {
+          try { editor.processSaveResult(true); return true; } catch (_) { /* ignore */ }
+        }
+        return false;
+      },
+    },
+  };
 }
 
 /**

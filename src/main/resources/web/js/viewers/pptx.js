@@ -49,8 +49,8 @@ import { renderCanvasError } from '../canvasNotify.js';
 import { mintTickets, ticketUrl } from '../nfTicket.js';
 import { nfViewerSource } from '../nfFileCache.js';
 import { enableViewerZoom } from './zoom.js';
-import { createIconsIn } from '../utils.js';
-import { tryOnlyOfficeEditor, disposeOnlyOffice, openOnlyOfficeSetupGuide } from './onlyoffice.js';
+import { tryOnlyOfficeEditor, disposeOnlyOffice, getOnlyOfficeStatus } from './onlyoffice.js';
+import { mountOfficeToolbox } from './officeToolbox.js';
 import pdfViewer from './pdf.js';
 
 /** 渲染闸（与打开闸分工：100MB 闸管进页面，本闸管渲不渲）。派生：单 tab 内存峰值
@@ -403,7 +403,7 @@ function disposePptx(pane) {
   /** @type {any} */ (pane)._pptxTeardown?.();
 }
 
-async function viewPptx(pane, { absPath, fileName, size, objectUrl, readOnly }) {
+async function viewPptx(pane, { absPath, fileName, size, objectUrl, readOnly, forcePreview = false }) {
   disposePptx(pane); // 同 pane 重渲：清上一轮 viewer 自铸 blob（含 OnlyOffice / staging 帧 / 桥清理）
   pane.classList.remove('scrollable');
   // 加载占位 + 进度读数（#815 收口批）：大件（几十 MB deck）取数/解析全程异步，
@@ -426,12 +426,33 @@ async function viewPptx(pane, { absPath, fileName, size, objectUrl, readOnly }) 
 
   let ooStatus = null;
   if (absPath && !objectUrl && !readOnly) {
-    const oo = await tryOnlyOfficeEditor(pane, ctx);
-    if (oo.mounted || !pane.isConnected) {
-      diag.gateDecision = 'onlyoffice';
-      return;
+    if (!forcePreview) {
+      const attachOnlyOfficeToolbox = (ooRes) => {
+        const tb = mountOfficeToolbox(pane, {
+          fileType: 'pptx',
+          mode: 'onlyoffice',
+          ooStatus: ooRes.status,
+          hasOnlyOfficeSupport: true,
+          onlyoffice: {
+            isDirty: ooRes.controller?.isDirty?.() || false,
+            onSave: () => ooRes.controller?.triggerSave?.(),
+            onSwitchToPreview: () => void viewPptx(pane, { ...ctx, forcePreview: true }),
+            onReconnect: () => void viewPptx(pane, { ...ctx, forcePreview: false }),
+          },
+        });
+        ooRes.controller?.setToolbox?.(tb);
+      };
+      const oo = await tryOnlyOfficeEditor(pane, { ...ctx, onRemount: attachOnlyOfficeToolbox });
+      if (!pane.isConnected) return;
+      if (oo.mounted) {
+        diag.gateDecision = 'onlyoffice';
+        attachOnlyOfficeToolbox(oo);
+        return;
+      }
+      ooStatus = oo.status || null;
+    } else {
+      ooStatus = await getOnlyOfficeStatus(false);
     }
-    ooStatus = oo.status || null;
   }
 
   // 次腿：服务端转换（absPath 在场才有；50MB 前端闸**不**拦它——转换在服务端走，
@@ -607,64 +628,11 @@ async function renderFrontendPptx(pane, { absPath, fileName, size, objectUrl, re
     slideCard.appendChild(frame);
     stage.appendChild(slideCard);
 
-    const toolbar = document.createElement('div');
-    toolbar.className = 'nf-pptx-toolbar';
-
-    const navGroup = document.createElement('div');
-    navGroup.className = 'nf-pptx-toolbar-group';
-
-    const prevBtn = document.createElement('button');
-    prevBtn.type = 'button';
-    prevBtn.className = 'nf-pptx-btn nf-pptx-prev';
-    prevBtn.setAttribute('aria-label', 'Previous slide');
-    prevBtn.title = '上一页 (←)';
-    prevBtn.innerHTML = '<i data-lucide="chevron-left"></i><span>上一页</span>';
-
-    const pageInfo = document.createElement('span');
-    pageInfo.className = 'nf-pptx-page-info';
-
-    const nextBtn = document.createElement('button');
-    nextBtn.type = 'button';
-    nextBtn.className = 'nf-pptx-btn nf-pptx-next';
-    nextBtn.setAttribute('aria-label', 'Next slide');
-    nextBtn.title = '下一页 (→)';
-    nextBtn.innerHTML = '<span>下一页</span><i data-lucide="chevron-right"></i>';
-
-    navGroup.append(prevBtn, pageInfo, nextBtn);
-
-    const rightGroup = document.createElement('div');
-    rightGroup.className = 'nf-pptx-toolbar-group';
-
-    const fitBtn = document.createElement('button');
-    fitBtn.type = 'button';
-    fitBtn.className = 'nf-pptx-btn nf-pptx-fit';
-    fitBtn.setAttribute('aria-label', 'Fit slide to viewport');
-    fitBtn.title = '适应页面 (Ctrl+0)';
-    fitBtn.innerHTML = '<i data-lucide="maximize-2"></i><span>适应</span>';
-
-    const zoomPct = document.createElement('span');
-    zoomPct.className = 'nf-pptx-zoom-pct';
-
-    rightGroup.append(fitBtn, zoomPct);
-
-    if (ooStatus && absPath && !objectUrl && !readOnly) {
-      const ooChip = document.createElement('button');
-      ooChip.type = 'button';
-      ooChip.className = 'nf-oo-status-chip';
-      ooChip.title = '查看如何启动本地 OnlyOffice 全功能编辑';
-      ooChip.innerHTML = '<i data-lucide="edit-3"></i><span>OnlyOffice 编辑</span>';
-      ooChip.addEventListener('click', () => {
-        openOnlyOfficeSetupGuide(ooStatus, () => {
-          if (pane.isConnected) void viewPptx(pane, ctx);
-        });
-      });
-      rightGroup.appendChild(ooChip);
-    }
-
-    toolbar.append(navGroup, rightGroup);
-    shell.append(stage, toolbar);
+    shell.append(stage);
     pane.appendChild(shell);
-    createIconsIn(toolbar);
+
+    /** @type {any} */
+    let toolbox = null;
 
     const computeFitScale = (idx) => {
       const d = slideDims[idx] || slideDims[0];
@@ -688,10 +656,7 @@ async function renderFrontendPptx(pane, { absPath, fileName, size, objectUrl, re
       slideCard.style.width = w + 'px';
       slideCard.style.height = h + 'px';
 
-      pageInfo.textContent = `${currentPage + 1} / ${totalSlides}`;
-      prevBtn.disabled = currentPage <= 0;
-      nextBtn.disabled = currentPage >= totalSlides - 1;
-      zoomPct.textContent = `${Math.round(userZoom * 100)}%`;
+      toolbox?.updateSlideState({ currentPage, total: totalSlides, userZoom });
 
       diag.currentPage = currentPage + 1;
       diag.slideCount = totalSlides;
@@ -709,11 +674,31 @@ async function renderFrontendPptx(pane, { absPath, fileName, size, objectUrl, re
       renderCurrentSlide();
     };
 
-    prevBtn.addEventListener('click', () => goToPage(currentPage - 1));
-    nextBtn.addEventListener('click', () => goToPage(currentPage + 1));
-    fitBtn.addEventListener('click', () => {
-      userZoom = 1;
-      renderCurrentSlide();
+    toolbox = mountOfficeToolbox(pane, {
+      fileType: 'pptx',
+      mode: 'preview',
+      ooStatus,
+      hasOnlyOfficeSupport: Boolean(absPath && !objectUrl && !readOnly),
+      slides: {
+        total: totalSlides,
+        currentPage,
+        slideDims,
+        unitsHtml,
+        buildSlideShell,
+        onSelectPage: (idx) => goToPage(idx),
+        onFit: () => {
+          userZoom = 1;
+          renderCurrentSlide();
+        },
+        getZoom: () => userZoom,
+        onZoomStep: (delta) => {
+          userZoom = Math.min(Math.max(userZoom + delta, 0.25), 5);
+          renderCurrentSlide();
+        },
+      },
+      onSwitchToOnlyOffice: () => {
+        if (pane.isConnected) void viewPptx(pane, { ...ctx, forcePreview: false });
+      },
     });
 
     const onKeyDown = (/** @type {KeyboardEvent} */ e) => {
@@ -746,7 +731,7 @@ async function renderFrontendPptx(pane, { absPath, fileName, size, objectUrl, re
       getScale: () => userZoom,
       applyScale: (next) => {
         userZoom = next;
-        zoomPct.textContent = `${Math.round(userZoom * 100)}%`;
+        toolbox?.updateSlideState({ currentPage, total: totalSlides, userZoom });
         clearTimeout(relayoutTimer);
         relayoutTimer = setTimeout(() => renderCurrentSlide(), 80);
       },
@@ -778,6 +763,7 @@ async function renderFrontendPptx(pane, { absPath, fileName, size, objectUrl, re
       if (zoomApi && typeof zoomApi.destroy === 'function') {
         try { zoomApi.destroy(); } catch (_) { /* ignore */ }
       }
+      toolbox?.destroy?.();
     };
 
     renderCurrentSlide();

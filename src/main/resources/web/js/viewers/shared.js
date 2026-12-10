@@ -881,7 +881,7 @@ export function addFindToggle(pane, left = 128) {
 // 换查看器会重建钮）。三路统一 raf 合并到一次重算。写值只落在 pane 的 CSS 变量上
 // （不改任何 DOM 结构、不触发被观测元素的尺寸），故无自激环。
 /** 底部浮钮簇成员（与 split.css 的底部浮钮块同一族；缩放条是非圆钮成员）。 */
-const BOTTOM_CHROME_SEL = '.canvas-source-toggle, .canvas-ref-select, .canvas-find-toggle, .canvas-zoom-bar, .nf-watch-bridge, .takeover-select, .takeover-pan, .takeover-keyboard, .takeover-finish';
+const BOTTOM_CHROME_SEL = '.canvas-source-toggle, .canvas-ref-select, .canvas-find-toggle, .canvas-zoom-bar, .nf-watch-bridge, .takeover-select, .takeover-pan, .takeover-keyboard, .takeover-finish, .nf-pptx-slides-fab, .nf-office-toolbox-fab';
 /** 同一条带上、但不由本面板 pane 持有的浮钮：ask 会话钮与记事本钮（askDock.js，
  *  桌面宿主 #canvas-panel / 手机宿主页面壳）。手机层「底部控件浮层带批」已把
  *  ask 圆钮与文档圆钮族**逐值对齐成同一行**（mobileLayer.css 簇几何块，三钮中心

@@ -693,6 +693,8 @@ html[data-theme="light"] {
 .takeover-pan,
 .takeover-keyboard,
 .takeover-finish,
+.nf-pptx-slides-fab,
+.nf-office-toolbox-fab,
 :is(.ask-fab, .ask-fab-base),
 #deck-fab,
 #canvas-head-close,
@@ -769,6 +771,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   .takeover-pan:hover,
   .takeover-keyboard:hover,
   .takeover-finish:hover,
+  .nf-pptx-slides-fab:hover,
+  .nf-office-toolbox-fab:hover,
   :is(.ask-fab, .ask-fab-base):hover,
   #deck-fab:hover,
   #canvas-head-close:hover,
@@ -796,6 +800,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .takeover-pan:active,
 .takeover-keyboard:active,
 .takeover-finish:active,
+.nf-pptx-slides-fab:active,
+.nf-office-toolbox-fab:active,
 :is(.ask-fab, .ask-fab-base):active,
 #deck-fab:active,
 #canvas-head-close:active,
@@ -816,6 +822,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .canvas-ref-select.active,
 .takeover-pan.active,
 .takeover-keyboard.active,
+.nf-pptx-slides-fab.active,
+.nf-office-toolbox-fab.active,
 #deck-fab[aria-pressed="true"] {
   color: var(--color-primary);
   border-color: rgb(var(--sapphire) / 0.35);
@@ -831,6 +839,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .takeover-pan:disabled,
 .takeover-keyboard:disabled,
 .takeover-finish:disabled,
+.nf-pptx-slides-fab:disabled,
+.nf-office-toolbox-fab:disabled,
 :is(.ask-fab, .ask-fab-base):disabled,
 #deck-fab:disabled,
 #canvas-head-close:disabled,
@@ -853,6 +863,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   .takeover-pan:disabled:hover,
   .takeover-keyboard:disabled:hover,
   .takeover-finish:disabled:hover,
+  .nf-pptx-slides-fab:disabled:hover,
+  .nf-office-toolbox-fab:disabled:hover,
   :is(.ask-fab, .ask-fab-base):disabled:hover,
   #deck-fab:disabled:hover,
   #canvas-head-close:disabled:hover,
@@ -878,6 +890,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .takeover-pan:focus-visible,
 .takeover-keyboard:focus-visible,
 .takeover-finish:focus-visible,
+.nf-pptx-slides-fab:focus-visible,
+.nf-office-toolbox-fab:focus-visible,
 :is(.ask-fab, .ask-fab-base):focus-visible,
 #deck-fab:focus-visible,
 #canvas-head-close:focus-visible,
@@ -1051,7 +1065,9 @@ body.mobile-layer .stand-fab-pill-btn {
 .canvas-button.takeover-zoom,
 .canvas-button.takeover-pan,
 .canvas-button.takeover-keyboard,
-.canvas-button.takeover-finish {
+.canvas-button.takeover-finish,
+.canvas-button.nf-pptx-slides-fab,
+.canvas-button.nf-office-toolbox-fab {
   border-radius: var(--ds-radius-pill);
   box-shadow: var(--btn-shadow);
 }
