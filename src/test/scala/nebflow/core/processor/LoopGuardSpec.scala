@@ -800,6 +800,13 @@ class LoopGuardSpec extends FunSuite:
       .get
     assert(fallback.judgeEnabled, "missing loopJudge section keeps the default (enabled)")
     assertEquals(fallback.judgeTimeoutMs, LoopGuard.Config.Default.judgeTimeoutMs)
+    val judgeOnly = LoopGuard
+      .parseConfig(
+        io.circe.parser.parse("""{"supervision":{"loopJudge":{"enabled":false,"timeoutMs":4500}}}""").toOption.get
+      )
+      .get
+    assert(!judgeOnly.judgeEnabled, "loopJudge.enabled=false must work even when loopGuard section is omitted")
+    assertEquals(judgeOnly.judgeTimeoutMs, 4500L)
   }
 
 end LoopGuardSpec

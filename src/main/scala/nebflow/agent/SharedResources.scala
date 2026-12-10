@@ -60,7 +60,8 @@ case class SharedResources(
   historyArchiver: HistoryArchiver,
   fileLockManager: FileLockManager,
   sessionModelOverrides: cats.effect.Ref[IO, Map[String, ModelCandidate]],
-  sessionThinkingOverrides: cats.effect.Ref[IO, Map[String, ThinkingConfig]] = Ref.unsafe[IO, Map[String, ThinkingConfig]](Map.empty),
+  sessionThinkingOverrides: cats.effect.Ref[IO, Map[String, ThinkingConfig]] =
+    Ref.unsafe[IO, Map[String, ThinkingConfig]](Map.empty),
   providerRegistry: ProviderRegistry,
   healthMonitor: ProviderHealthMonitor,
   actorSystem: ActorSystem,
@@ -286,7 +287,10 @@ case class SharedResources(
   protectedRecoveries: Ref[IO, Map[String, ActiveProtectedRecovery]] =
     Ref.unsafe[IO, Map[String, ActiveProtectedRecovery]](Map.empty),
   private[nebflow] val beforeTicketedSpawn: IO[Unit] = IO.unit,
-  private[nebflow] val beforeTicketRelease: IO[Unit] = IO.unit
+  private[nebflow] val beforeTicketRelease: IO[Unit] = IO.unit,
+  private[nebflow] val loopJudgeKernelOverride: Option[
+    nebflow.llm.kernel.LlmKernel.KernelCall => IO[Option[nebflow.llm.kernel.LlmKernel.KernelReply]]
+  ] = None
 ) extends AgentRuntimePort,
       SubAgentTaskPort:
 
@@ -541,10 +545,12 @@ case class SharedResources(
   def repinRunningSlot(slot: String, model: Option[nebflow.shared.AgentModelConfig]): IO[Int] =
     agentRegistry.get.flatMap { registry =>
       val targets = registry.values.filter(r => r.status == AgentStatus.Processing && r.modelSlot.contains(slot)).toList
-      targets.traverse_ { rec =>
-        val pin = nebflow.core.SlotModelPin(slot, model, rec.sessionId, System.currentTimeMillis())
-        writePinAndSend(rec, pin)
-      }.as(targets.size)
+      targets
+        .traverse_ { rec =>
+          val pin = nebflow.core.SlotModelPin(slot, model, rec.sessionId, System.currentTimeMillis())
+          writePinAndSend(rec, pin)
+        }
+        .as(targets.size)
     }
 
   /** hot-restart 五域判定 F3 的读数(原 HotRestart 内联过滤)。 */

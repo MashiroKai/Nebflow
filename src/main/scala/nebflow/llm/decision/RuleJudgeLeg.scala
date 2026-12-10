@@ -207,4 +207,12 @@ object RuleJudgeLeg:
           TrieMap.empty
         )
       )
+
+  /** 测试用装配：注入自定义 kernelCall 桩（保留真实超时/解析/5 分钟缓存链路）。 */
+  private[nebflow] def withKernelCall(
+    kernelCall: LlmKernel.KernelCall => IO[Option[LlmKernel.KernelReply]],
+    timeoutMs: Long = 5000L,
+    cache: TrieMap[String, (Long, Verdict)] = TrieMap.empty
+  ): RuleJudgeLeg =
+    new RuleJudgeLeg(kernelCall, timeoutMs, cache)
 end RuleJudgeLeg

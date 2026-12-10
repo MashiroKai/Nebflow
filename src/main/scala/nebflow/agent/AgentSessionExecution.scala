@@ -827,8 +827,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             devInfoMap <- rosterDeviceInfo
             mountedProjectsText <-
               if isRootAgent || isTempSession then
-                (ProjectRuntimeRegistry.all, nebflow.core.BotStore.default.list.handleError(_ => Nil)).parTupled.flatMap {
-                  case (rts, bots) =>
+                (ProjectRuntimeRegistry.all, nebflow.core.BotStore.default.list.handleError(_ => Nil)).parTupled
+                  .flatMap { case (rts, bots) =>
                     val (visibleRts, danglingRefs) = botRecordOpt match
                       case Some(bot) =>
                         BotIdentityResolver.resolveProjectsForBot(rts, bot)(
@@ -875,7 +875,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       )
                     })
                     warnDanglingIO.as(rendered)
-                }
+                  }
               else IO.pure("")
             // 可用执行器段（external-executors 批 #1225，S14 运行时半）：根代理
             // only——数据源 = GET /api/executors 检测面快照（每次现读，安装/卸载
@@ -2202,32 +2202,31 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // R-text：本轮助手文本输出（复读检测；result.text 为该轮全文）
         assistantText = result.text
       )
-      loopVerdict = nebflow.core.processor.LoopGuard.downgradeForRoot(loopVerdictRaw, depth, loopCfg)
-      _ <-
-        // Root 降级留痕（loop-guard v2 一期）：降级必须可见——「守卫想冻/终止它，
-        // 但主会话不被守卫直接处置」是作者 2026-12-03 的裁定，不是静默吞掉。
-        if loopVerdict != loopVerdictRaw then
-          NebflowLogger
-            .forName("nebflow.agent")
-            .warn(s"[loop-guard] root session (depth=0) verdict downgraded to warning: $loopVerdictRaw")
-        else IO.unit
-      // ── loop-guard v2 二期：Freeze/Terminate 判定先问小模型（检测-裁决分离）──
-      // 守卫不再直接动会话：L2 冻结与 L1 终止都被拦下，先阻塞等待 LoopJudgeLeg
-      // 判词。判 Pass → 放行（降级为 L0 提醒，零回滚）；判 RewindInject → 截断
-      // 循环轮次 + 注入继续消息 + 清计数器（经 loopJudgeOutcome 带给 ToolsComplete
-      // handler 执行——回滚动作在消息组装/持久化点，锁内）；判 Escalate → 走既有
-      // 冻结链。小模型超时/不可用 → 放行不冻结（作者裁定②，fail-open）。
+      // ── loop-guard v2 二期 + 作者裁定 Q1/Q2 接线（修复接线倒挂）────────
+      // 作用域：仅 depth == 0（主会话 / Bot / Temp）在命中 Freeze/Terminate 时
+      // 先问 LoopJudgeLeg（必须先于 downgradeForRoot，否则 root 永远被提前降级为
+      // Warn 而进不去小模型）；depth > 0 子会话/Delegate 严格维持确定性硬阈值与
+      // fail-closed 终止/冻结，不走 fail-open 的 LoopJudgeLeg。
+      //
+      // Root 判词处理：Pass / RewindInject / Unavailable → 放行（Warn，其中
+      // RewindInject 携带回滚边界与注入消息）；Escalate → 交由 downgradeForRoot
+      // 按 rootFreezeExempt 决定是否仍降级为 Warn（rootFreezeExempt=true 时永不冻结）。
       judgeEnabled = loopCfg.judgeEnabled
+      judgeScopeEnabled = judgeEnabled && depth == 0
       judgeLeg =
-        if !judgeEnabled then None
+        if !judgeScopeEnabled then None
         else
-          nebflow.llm.decision.LoopJudgeLeg.fromRegistry(
-            resources.providerRegistry,
-            loopCfg.judgeTimeoutMs
-          )
+          resources.loopJudgeKernelOverride
+            .map(nebflow.llm.decision.LoopJudgeLeg.withKernelCall(_, loopCfg.judgeTimeoutMs))
+            .orElse(
+              nebflow.llm.decision.LoopJudgeLeg.fromRegistry(
+                resources.providerRegistry,
+                loopCfg.judgeTimeoutMs
+              )
+            )
       loopJudgeOutcome: Option[nebflow.llm.decision.LoopVerdict] <-
-        loopVerdict match
-          case f: nebflow.core.processor.LoopGuard.Verdict.Freeze if judgeEnabled =>
+        loopVerdictRaw match
+          case f: nebflow.core.processor.LoopGuard.Verdict.Freeze if judgeScopeEnabled =>
             judgeLeg match
               case Some(judge) =>
                 val evidence = nebflow.llm.decision.LoopJudgeLeg.Evidence(
@@ -2249,8 +2248,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   .forName("nebflow.agent")
                   .warn("[loop-judge] enabled but no registry — fail-open release") *>
                   IO.pure(Some(nebflow.llm.decision.LoopJudgeLeg.Unavailable))
-          case t: nebflow.core.processor.LoopGuard.Verdict.Terminate if judgeEnabled =>
-            // L1 终止同样先问小模型（作者方案：判非循环则放行；真循环回滚）。
+          case t: nebflow.core.processor.LoopGuard.Verdict.Terminate if judgeScopeEnabled =>
+            // L1 终止同样先问小模型（仅 depth == 0：判非循环则放行；真循环回滚）。
             judgeLeg match
               case Some(judge) =>
                 val evidence = nebflow.llm.decision.LoopJudgeLeg.Evidence(
@@ -2273,13 +2272,16 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 )
                 judge.judge(evidence).map(Some(_))
               case None =>
-                IO.pure(Some(nebflow.llm.decision.LoopJudgeLeg.Unavailable))
+                NebflowLogger
+                  .forName("nebflow.agent")
+                  .warn("[loop-judge] enabled but no registry — fail-open release") *>
+                  IO.pure(Some(nebflow.llm.decision.LoopJudgeLeg.Unavailable))
           case _ => IO.pure(None)
-      effectiveVerdict: nebflow.core.processor.LoopGuard.Verdict =
-        (loopVerdict, loopJudgeOutcome) match
+      verdictAfterJudge: nebflow.core.processor.LoopGuard.Verdict =
+        (loopVerdictRaw, loopJudgeOutcome) match
           case (f: nebflow.core.processor.LoopGuard.Verdict.Freeze, Some(judgeV)) =>
             judgeV match
-              // 真循环（小模型确认）→ 走既有冻结链（唯一冻结路径：Escalate 语义）
+              // 真循环（小模型确认）→ 保留 Freeze（后续仍受 rootFreezeExempt 约束）
               case _: nebflow.llm.decision.LoopJudgeLeg.EscalateVerdict => f
               // 判非循环 / 回滚 / 不可用 → 全部放行（回滚经 loopJudgeOutcome 交给 handler）
               case _ =>
@@ -2304,6 +2306,15 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   s"loop guard suspected a loop (original verdict: ${t.msg.take(160)}) — released by the small-model judge"
                 )
           case (v, _) => v
+      effectiveVerdict = nebflow.core.processor.LoopGuard.downgradeForRoot(verdictAfterJudge, depth, loopCfg)
+      _ <-
+        // Root 降级留痕（loop-guard v2 一期）：仅当小模型未拦截（Escalate 或 judge 关闭）
+        // 且 rootFreezeExempt=true 时在此兜底降级并可见留痕。
+        if effectiveVerdict != verdictAfterJudge then
+          NebflowLogger
+            .forName("nebflow.agent")
+            .warn(s"[loop-guard] root session (depth=0) verdict downgraded to warning: $verdictAfterJudge")
+        else IO.unit
       _ <- effectiveVerdict match
         case f: nebflow.core.processor.LoopGuard.Verdict.Freeze =>
           // L2：单条 ToolsComplete(freezeAfter)——handler 组装/持久化/计数器写回
@@ -2604,7 +2615,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       case _ => IO.raiseError(new IllegalStateException("permission-boundary-unsupported"))
     }
 
-  private enum PermissionDecision:
+  private[agent] enum PermissionDecision:
     case Allow, Ask
 
     /**
@@ -2713,7 +2724,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       }
       .handleErrorWith(_ => IO.unit)
 
-  private def permissionDecision(
+  private[agent] def permissionDecision(
     resources: SharedResources,
     call: ToolCall,
     sessionId: String,
@@ -4129,8 +4140,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           nebflow.core.plugin.SessionPluginMounts
             .builtinToolsFor(sessionId)
             .filter(nebflow.core.plugin.PluginRegistry.BuiltinToolWhitelist)
-        nebflow.core.ask.AskSessions.tempSessionAllowedTools(imagegenEnabled) ++ ledgerMcpTools ++ ledgerEngineTools ++ ledgerBuiltinTools
-      else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName || agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentName then ordinary
+        nebflow.core.ask.AskSessions
+          .tempSessionAllowedTools(imagegenEnabled) ++ ledgerMcpTools ++ ledgerEngineTools ++ ledgerBuiltinTools
+      else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName || agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentName
+      then ordinary
       else if isUserFacingStandaloneBot(agentDef, depth, isFlowNode, delegateSession, askSession, askGitViz) then
         ordinary + "request_plugin_mount" + nebflow.core.tools.AskUserQuestionTool.Name + "SendMessage" + nebflow.core.tools.SocialReadTool.Name ++ imagegenTools
       else ordinary + "request_plugin_mount"

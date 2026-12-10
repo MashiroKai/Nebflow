@@ -22,6 +22,7 @@ import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
 import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.llm.kernel.LlmKernel
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig, ToolCall}
 
@@ -484,6 +485,181 @@ class LoopGuardWiringSpec extends CatsEffectSuite:
       1,
       s"skill wake must not re-freeze: exactly 1 loopDetected (pre-wake), got ${loopFrames(run.evs).size}: $run"
     )
+  }
+
+  /**
+   * loop-guard v2 接线正负控驱动：允许启用 `loopJudge` 并注入真实
+   * `loopJudgeKernelOverride`，验证 depth=0 真实进入 LoopJudgeLeg、depth>0
+   * 维持确定性 fail-closed、以及 RewindInject 在 AgentProcessing 落盘生效。
+   */
+  private def driveWithJudge(
+    actorName: String,
+    depth: Int,
+    maxToolCalls: Int,
+    judgeEnabled: Boolean,
+    judgeTimeoutMs: Long = 15_000L,
+    judgeStub: LlmKernel.KernelCall => IO[Option[LlmKernel.KernelReply]]
+  ): (List[LlmRequest], List[io.circe.Json], Map[String, AgentRecord], List[LlmKernel.KernelCall]) =
+    val system = ActorSystem(s"loop-judge-$actorName")
+    val tmp = os.temp.dir()
+    os.makeDir.all(tmp / "data")
+    os.write.over(
+      tmp / "data" / nebflow.shared.Branding.configFileName,
+      s"""{"supervision":{"loopGuard":{"enabled":true,"identicalFailureSoft":1,
+         |"identicalFailureHard":3,"identicalCallHard":10,"identicalTextHard":10,"crossTurnFailureTurns":3,
+         |"exemptTools":[],"rootFreezeExempt":true},"loopJudge":{"enabled":$judgeEnabled,"timeoutMs":$judgeTimeoutMs}}}""".stripMargin
+        .replaceAll("\n", "")
+    )
+    val prevRoot = PathUtil.dataRoot
+    val prevLlmLog = nebflow.core.LlmLogWriter.isEnabled
+    nebflow.core.LlmLogWriter.setEnabled(false)
+    PathUtil.setDataRoot(tmp / "data")
+    try
+      val program = for
+        requests <- IO.ref(List.empty[LlmRequest])
+        judgeCalls <- IO.ref(List.empty[LlmKernel.KernelCall])
+        llm = new LoopLlm(requests, maxToolCalls)
+        baseRes <- mkResources(system, tmp, llm)
+        resources = baseRes.copy(
+          loopJudgeKernelOverride = Some(call => judgeCalls.update(_ :+ call) *> judgeStub(call))
+        )
+        wsEvents <- IO.ref(List.empty[io.circe.Json])
+        def_ = AgentDef(name = "Worker", description = "loop judge fixture", tools = List("Read"), systemPrompt = "")
+        sid = s"loop-judge-$actorName"
+        actor <- system.spawn(
+          AgentActor(
+            agentDef = def_,
+            resources = resources,
+            wsSend = j => wsEvents.update(_ :+ j),
+            depth = depth,
+            parentRef = None,
+            sessionId = Some(sid),
+            sessionName = Some(actorName),
+            safetyMode = "auto-all"
+          ),
+          actorName
+        )
+        _ <- resources.agentRegistry.update(_ + (sid -> AgentRecord(sid, actor, AgentKind.Delegate, sid, None)))
+        _ <- actor ! AgentCommand.UserInput("do the thing", None, Some("cmid-1"))
+        _ <- waitFor(
+          wsEvents,
+          evs => evs.exists(j => (j \\ "busy").exists(!_.asBoolean.getOrElse(true))),
+          s"$actorName turn did not finish",
+          30000
+        )
+        reqs <- requests.get
+        evs <- wsEvents.get
+        registry <- resources.agentRegistry.get
+        jCalls <- judgeCalls.get
+      yield (reqs, evs, registry, jCalls)
+      program.unsafeRunSync()
+    finally
+      nebflow.core.LlmLogWriter.setEnabled(prevLlmLog)
+      PathUtil.setDataRoot(prevRoot)
+      system.stopAll.attempt.void.unsafeRunSync()
+      os.remove.all(tmp)
+    end try
+  end driveWithJudge
+
+  private def stubReply(json: String): LlmKernel.KernelReply =
+    LlmKernel.KernelReply(
+      reply = json,
+      usage = None,
+      providerId = "test",
+      model = "small-llm"
+    )
+
+  test("loop-judge wiring (depth=0, enabled=true, Pass): root enters LoopJudgeLeg and completes") {
+    val (reqs, evs, registry, jCalls) = driveWithJudge(
+      actorName = "root-pass",
+      depth = 0,
+      maxToolCalls = 3,
+      judgeEnabled = true,
+      judgeStub = _ => IO.pure(Some(stubReply("""{"decision":"pass","reason":"legitimate wait"}""")))
+    )
+    assert(jCalls.nonEmpty, s"depth=0 must invoke LoopJudgeLeg when hard threshold is hit, got 0 calls")
+    assert(
+      jCalls.head.messages.head.textContent.contains("depth=0"),
+      s"evidence must reflect depth=0:\n${jCalls.head.messages.head.textContent}"
+    )
+    assertEquals(reqs.size, 4, s"Pass verdict must release root to finish round 4, got ${reqs.size}")
+    assert(errorFrames(evs).isEmpty, s"root Pass must not emit error frame: ${errorFrames(evs)}")
+    assert(!registry.get("loop-judge-root-pass").exists(_.status == AgentStatus.Frozen))
+  }
+
+  test("loop-judge wiring (depth=0, enabled=true, RewindInject): rewinds messages and injects reminder") {
+    val turnStartRe = """current turn starts at index (\d+)""".r
+    val (reqs, evs, registry, jCalls) = driveWithJudge(
+      actorName = "root-rewind",
+      depth = 0,
+      maxToolCalls = 3,
+      judgeEnabled = true,
+      judgeStub = call =>
+        val body = call.messages.head.textContent
+        val idx = turnStartRe.findFirstMatchIn(body).map(_.group(1).toInt).getOrElse(0)
+        IO.pure(
+          Some(
+            stubReply(
+              s"""{"decision":"rewind_and_inject","reason":"spinning","rewindToMessageIdx":$idx,"injectMessage":"change approach"}"""
+            )
+          )
+        )
+    )
+    assert(jCalls.nonEmpty, "depth=0 must invoke LoopJudgeLeg for RewindInject")
+    assertEquals(reqs.size, 4, s"RewindInject must release root to finish round 4, got ${reqs.size}")
+    assert(
+      textOf(reqs(3)).contains(nebflow.llm.decision.LoopJudgeLeg.InjectPrefix),
+      s"round-4 request after rewind must carry LoopJudgeLeg.InjectPrefix:\n${textOf(reqs(3))}"
+    )
+    assert(errorFrames(evs).isEmpty, s"root RewindInject must not emit error frame: ${errorFrames(evs)}")
+    assert(!registry.get("loop-judge-root-rewind").exists(_.status == AgentStatus.Frozen))
+  }
+
+  test("loop-judge wiring (depth=0, timeout): fail-open releases root without freezing") {
+    val (reqs, evs, registry, jCalls) = driveWithJudge(
+      actorName = "root-timeout",
+      depth = 0,
+      maxToolCalls = 3,
+      judgeEnabled = true,
+      judgeTimeoutMs = 100L,
+      judgeStub =
+        _ => IO.sleep(500.millis) *> IO.pure(Some(stubReply("""{"decision":"escalate_human","reason":"late"}""")))
+    )
+    assert(jCalls.nonEmpty, "depth=0 must invoke LoopJudgeLeg before timing out")
+    assertEquals(reqs.size, 4, s"timeout must fail-open and release root to round 4, got ${reqs.size}")
+    assert(errorFrames(evs).isEmpty, s"timeout fail-open must not emit error frame: ${errorFrames(evs)}")
+    assert(!registry.get("loop-judge-root-timeout").exists(_.status == AgentStatus.Frozen))
+  }
+
+  test("loop-judge wiring negative control (depth=0, enabled=false): never invokes LoopJudgeLeg") {
+    val (reqs, evs, _, jCalls) = driveWithJudge(
+      actorName = "root-disabled",
+      depth = 0,
+      maxToolCalls = 3,
+      judgeEnabled = false,
+      judgeStub = _ => IO.pure(Some(stubReply("""{"decision":"pass","reason":"should not be called"}""")))
+    )
+    assertEquals(jCalls.size, 0, s"judgeEnabled=false must never call LoopJudgeLeg, got ${jCalls.size}")
+    assertEquals(reqs.size, 4, s"rootFreezeExempt=true still releases root when judge is disabled, got ${reqs.size}")
+    assert(errorFrames(evs).isEmpty)
+  }
+
+  test("loop-judge wiring negative control (depth=1, enabled=true): sub-session stays deterministic fail-closed") {
+    val (reqs, evs, _, jCalls) = driveWithJudge(
+      actorName = "child-fail-closed",
+      depth = 1,
+      maxToolCalls = 10,
+      judgeEnabled = true,
+      judgeStub = _ => IO.pure(Some(stubReply("""{"decision":"pass","reason":"always pass"}""")))
+    )
+    assertEquals(
+      jCalls.size,
+      0,
+      s"depth>0 sub-session must bypass fail-open LoopJudgeLeg (Q2=A), got ${jCalls.size} judge calls"
+    )
+    assertEquals(reqs.size, 3, s"depth=1 must deterministically terminate at hard=3, got ${reqs.size}")
+    val errText = errorFrames(evs).map(_.toString).mkString
+    assert(errText.contains("loop-detected"), s"depth=1 must emit loop-detected error frame:\n$errText")
   }
 
 end LoopGuardWiringSpec
