@@ -739,14 +739,14 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-t
 body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open {
   box-shadow: var(--btn-shadow);
 }
-#header .header-actions-pill :is(#search-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn) {
+#header .header-actions-pill :is(#search-btn, #temp-bg-tasks-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn) {
   border: none;
   background: transparent;
   box-shadow: none;
   border-radius: var(--ds-radius-pill);
 }
 @media (hover: hover) {
-  #header .header-actions-pill :is(#search-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn):hover {
+  #header .header-actions-pill :is(#search-btn, #temp-bg-tasks-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn):hover {
     background: var(--ds-control-bg-hover, color-mix(in srgb, var(--color-text) 8%, transparent));
     border-color: transparent;
     transform: none;

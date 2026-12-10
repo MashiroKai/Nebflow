@@ -311,10 +311,44 @@ export function activateChatChrome() {
     }
   });
 
+  // 临时会话手机端右侧悬浮胶囊（① 搜索 ② 后台任务），高度 48px 与左侧返回圆钮严格对齐
+  const tempMobilePill = document.createElement('div');
+  tempMobilePill.id = 'temp-mobile-topbar-pill';
+  tempMobilePill.className = 'bot-topbar-pill bot-mobile-topbar-pill';
+  tempMobilePill.setAttribute('role', 'toolbar');
+  tempMobilePill.setAttribute('aria-label', 'Temp Session Actions');
+  tempMobilePill.innerHTML = [
+    '<button type="button" class="bot-pill-btn" data-temp-action="search" title="搜索" aria-label="搜索">',
+    '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.5-3.5"/></svg>',
+    '</button>',
+    '<button type="button" class="bot-pill-btn" data-temp-action="bg-tasks" title="后台任务" aria-label="后台任务">',
+    '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 10 3 2.5L7 15"/><path d="M13 15h4"/></svg>',
+    '  <span class="bot-pill-badge" hidden>0</span>',
+    '</button>'
+  ].join('');
+  tempMobilePill.addEventListener('click', (e) => {
+    const btn = e.target instanceof Element ? e.target.closest('[data-temp-action]') : null;
+    if (!btn) return;
+    e.stopPropagation();
+    touchLayer();
+    const action = btn.getAttribute('data-temp-action');
+    if (action === 'search') {
+      logEvent('chrome-click', { face: 'search' });
+      pushPage('search');
+    } else if (action === 'bg-tasks') {
+      logEvent('chrome-click', { face: 'background' });
+      pushPage('background');
+    }
+  });
+
   const syncMobileBotPill = () => {
     const isBot = main.dataset.sessionKind === 'bot';
+    const isTemp = main.dataset.sessionKind === 'temp';
     botMobilePill.hidden = !isBot;
-    searchBtn.hidden = isBot ? true : !canUseChatSearch();
+    tempMobilePill.hidden = !isTemp;
+    const tempSearchBtn = tempMobilePill.querySelector('[data-temp-action="search"]');
+    if (tempSearchBtn) tempSearchBtn.hidden = !canUseChatSearch();
+    searchBtn.hidden = (isBot || isTemp) ? true : !canUseChatSearch();
     const badge = botMobilePill.querySelector('[data-bot-action="bg-agents"] .bot-pill-badge');
     if (badge) {
       const sid = state.activeSessionId;
@@ -331,10 +365,29 @@ export function activateChatChrome() {
       badge.textContent = count > 99 ? '99+' : String(count);
       badge.hidden = count <= 0;
     }
+    const tempBadge = tempMobilePill.querySelector('[data-temp-action="bg-tasks"] .bot-pill-badge');
+    if (tempBadge) {
+      const sid = state.activeSessionId;
+      let taskCount = 0;
+      if (sid && state.bgTaskCountBySession && typeof state.bgTaskCountBySession[sid] === 'number') {
+        taskCount = state.bgTaskCountBySession[sid];
+      } else if (sid && Array.isArray(state.sessionBgTasks?.[sid])) {
+        const now = Date.now();
+        taskCount = state.sessionBgTasks[sid].filter((task) => {
+          if (!task) return false;
+          if (task.evictAt && now >= task.evictAt) return false;
+          return task.status === 'running' || task.status === 'cancelling' ||
+            task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled' ||
+            (task.finishedAt && (now - task.finishedAt < 3000));
+        }).length;
+      }
+      tempBadge.textContent = taskCount > 99 ? '99+' : String(taskCount);
+      tempBadge.hidden = taskCount <= 0;
+    }
   };
 
   syncMobileBotPill();
-  fabLayer.append(mobileReturnBtn, searchBtn, botMobilePill);
+  fabLayer.append(mobileReturnBtn, searchBtn, botMobilePill, tempMobilePill);
   main.appendChild(fabLayer);
   if (typeof lucide !== 'undefined') createIconsIn(fabLayer);
 
@@ -342,10 +395,12 @@ export function activateChatChrome() {
   kindMo.observe(main, { attributes: true, attributeFilter: ['data-session-kind'] });
   window.addEventListener('nf:session-switched', syncMobileBotPill);
   window.addEventListener('nf:bg-agents-updated', syncMobileBotPill);
+  window.addEventListener('nf:bg-tasks-updated', syncMobileBotPill);
   unsubs.push(() => {
     kindMo.disconnect();
     window.removeEventListener('nf:session-switched', syncMobileBotPill);
     window.removeEventListener('nf:bg-agents-updated', syncMobileBotPill);
+    window.removeEventListener('nf:bg-tasks-updated', syncMobileBotPill);
   });
 
   const onTierChanged = () => {

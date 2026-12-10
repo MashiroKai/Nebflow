@@ -2667,18 +2667,27 @@ body:not(.mobile-layer) #header.bot-frameless-header .header-right {
 
 body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #header.bot-frameless-header .header-actions-pill {
   height: var(--cv-size-circle, 40px);
-  padding: 0 3px;
+  padding: 0 5px;
+  overflow: visible;
 }
 
-body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #header.bot-frameless-header .header-actions-pill :is(#search-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn) {
+body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #header.bot-frameless-header .header-actions-pill :is(#search-btn, #temp-bg-tasks-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn) {
   width: 32px;
   height: 32px;
   color: var(--color-text);
 }
 
-body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #header.bot-frameless-header .header-actions-pill :is(#search-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn) svg {
+body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #header.bot-frameless-header .header-actions-pill :is(#search-btn, #temp-bg-tasks-btn, #bypass-toggle, #voice-toggle-btn, #reminder-btn) svg {
   width: var(--cv-icon, 18px);
   height: var(--cv-icon, 18px);
+}
+
+#main:not([data-session-kind="temp"]) #temp-bg-tasks-btn {
+  display: none !important;
+}
+
+#bg-dropdown.bg-temp-tasks .bg-section-agents {
+  display: none !important;
 }
 
 body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #header.bot-frameless-header :is(#bypass-dropdown, #voice-toggle-btn, #reminder-btn, #bg-indicator, #pending-asks-indicator, #held-receipts-indicator, #bgagent-indicator, #canvas-toggle-btn) {

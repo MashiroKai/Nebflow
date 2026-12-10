@@ -3003,7 +3003,7 @@ Object.values(chatViews).forEach(v => {
 // Close dropdown on outside click (guard against pointerdown starting inside the panel)
 let _bgPointerDownInside = false;
 document.addEventListener('pointerdown', (e) => {
-  _bgPointerDownInside = !!(e.target && e.target.closest && e.target.closest('#bg-dropdown, #bgagent-dropdown, #bgagent-indicator, #bot-topbar-pill'));
+  _bgPointerDownInside = !!(e.target && e.target.closest && e.target.closest('#bg-dropdown, #bgagent-dropdown, #bgagent-indicator, #bot-topbar-pill, #temp-bg-tasks-btn'));
 }, true);
 document.addEventListener('click', (e) => {
   if (_bgPointerDownInside) {
@@ -4433,9 +4433,11 @@ function bgAggregateDot(states) {
 }
 
 function renderBgDropdown() {
-  const tasks = state.sessionBgTasks[activeView?.sessionId] || [];
-  const listEl = activeView.dom.bgDropdownListEl;
-  const dropdown = activeView.dom.bgDropdownEl;
+  const view = activeView || Object.values(chatViews)[0];
+  const sid = view?.sessionId || state.activeSessionId;
+  const tasks = state.sessionBgTasks[sid] || [];
+  const listEl = view?.dom?.bgDropdownListEl || document.querySelector('#bg-dropdown .bg-dropdown-list');
+  const dropdown = view?.dom?.bgDropdownEl || document.getElementById('bg-dropdown');
   if (!listEl || !dropdown) return 0;
   // Enforce the retention deadline at RENDER time too (not only on the 1s tick):
   // a panel open / badge refresh must never paint a row whose window already
@@ -4821,6 +4823,9 @@ function updateBgTasksUI(targetView) {
     (task.finishedAt && (now - task.finishedAt < 3000))
   );
   const totalCount = active.length;
+  if (!state.bgTaskCountBySession) state.bgTaskCountBySession = {};
+  if (view.sessionId) state.bgTaskCountBySession[view.sessionId] = totalCount;
+  const isTempSession = document.getElementById('main')?.dataset.sessionKind === 'temp';
   const el = view.dom.bgIndicatorEl;
   const countEl = view.dom.bgCountEl;
   const dropdown = view.dom.bgDropdownEl;
@@ -4836,7 +4841,7 @@ function updateBgTasksUI(targetView) {
     // last value must be zeroed — otherwise the hidden badge keeps counting a
     // row that no longer exists (0 rows ⇔ badge "0", hidden).
     countEl.textContent = '0';
-    if (dropdown) dropdown.classList.add('hidden');
+    if (dropdown && !isTempSession) dropdown.classList.add('hidden');
     stopBgTimer();
   }
   if (dropdown && !dropdown.classList.contains('hidden')) {
@@ -4845,6 +4850,9 @@ function updateBgTasksUI(targetView) {
   // R1/R3: keep the retention ticker alive whenever any bucket holds rows — the
   // eviction (and the badge falling back) must not wait for the panel to be opened.
   ensureBgTimer();
+  if (!targetView || view === activeView) {
+    window.dispatchEvent(new CustomEvent('nf:bg-tasks-updated', { detail: { sessionId: view.sessionId, count: totalCount } }));
+  }
 }
 
 /** Refresh the badge of the view that DISPLAYS the session owning `sid`'s
@@ -4871,6 +4879,8 @@ Object.values(chatViews).forEach(v => {
       // redesign — subagent parity; the stale-count empty-dropdown fork fixed
       // 2026-09-05 now surfaces as a proper empty state instead of nothing).
       renderBgDropdown();
+      const isTemp = document.getElementById('main')?.dataset.sessionKind === 'temp';
+      dropdown.classList.toggle('bg-temp-tasks', isTemp);
       // 面板拆分批（2026-10-31 ④ · 作者追加令）：桌面端本键（后台任务键）只显
       // 任务节；手机端 mobile-layer 维持合并单面板（CSS 闸兜住视图类）。
       if (!document.body.classList.contains('mobile-layer')) {
@@ -4887,6 +4897,8 @@ Object.values(chatViews).forEach(v => {
       // sweep must not depend on the panel being open) — see ensureBgTimer().
     }
     indicator.setAttribute('aria-expanded', String(opening));
+    const tempBtn = document.getElementById('temp-bg-tasks-btn');
+    if (tempBtn) tempBtn.setAttribute('aria-expanded', String(opening));
   };
   indicator.addEventListener('click', toggle);
   // role=button keyboard parity (subagent indicator precedent).
@@ -4895,14 +4907,48 @@ Object.values(chatViews).forEach(v => {
   });
 });
 
+// Temp session topbar background-tasks button — opens the same #bg-dropdown
+// restricted to the current temp session's background tasks (no bg-agents section).
+const tempBgTasksBtnEl = document.getElementById('temp-bg-tasks-btn');
+if (tempBgTasksBtnEl) {
+  const toggleTempBgTasks = (e) => {
+    e.stopPropagation();
+    const v = activeView || Object.values(chatViews)[0];
+    if (v) setActiveView(v);
+    const dropdown = v?.dom?.bgDropdownEl || document.getElementById('bg-dropdown');
+    if (!dropdown) return;
+    const opening = dropdown.classList.contains('hidden');
+    if (opening) {
+      sendWs({ type: 'getActiveBgTasks' });
+      renderBgDropdown();
+      dropdown.classList.add('bg-temp-tasks');
+      if (!document.body.classList.contains('mobile-layer')) {
+        dropdown.classList.remove('bg-view-agents');
+        dropdown.classList.add('bg-view-tasks');
+      }
+      dropdown.classList.remove('hidden');
+      ensureBgTimer();
+    } else {
+      dropdown.classList.add('hidden');
+    }
+    tempBgTasksBtnEl.setAttribute('aria-expanded', String(opening));
+  };
+  tempBgTasksBtnEl.addEventListener('click', toggleTempBgTasks);
+  tempBgTasksBtnEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleTempBgTasks(e); }
+  });
+}
+
 // Close dropdown when clicking outside — check all views' dropdowns
 document.addEventListener('click', (e) => {
+  const tempBtn = document.getElementById('temp-bg-tasks-btn');
   Object.values(chatViews).forEach(v => {
     const dropdown = v.dom.bgDropdownEl;
     const indicator = v.dom.bgIndicatorEl;
-    if (dropdown && !dropdown.contains(e.target) && indicator && !indicator.contains(e.target)) {
+    if (dropdown && !dropdown.contains(e.target) && indicator && !indicator.contains(e.target) && (!tempBtn || !tempBtn.contains(e.target))) {
       dropdown.classList.add('hidden');
       if (indicator) indicator.setAttribute('aria-expanded', 'false');
+      if (tempBtn) tempBtn.setAttribute('aria-expanded', 'false');
     }
   });
   // (No stopBgTimer() here: the 1s retention ticker is owned by ensureBgTimer()
