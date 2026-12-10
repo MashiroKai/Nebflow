@@ -1257,18 +1257,13 @@ class WebSocketRoutes(
       .officeRoutes(nfTicketStore, nfPathPolicy) <+> NfFileRoutes.nfReachRoutes <+> HttpRoutes
       .of[IO] {
         case req @ GET -> Root / "ws" / "browser-takeover" =>
-          val origin = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
-          val host = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Host")).map(_.value).getOrElse("")
           (
             tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth)),
             OwnerIdentity.localAnchor
           ).tupled.flatMap { (cred, anchor) =>
             val subject = cred.collect { case Credential.ViaSession(record) => record.accountSub }
-            if !BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) || !BrowserTakeoverAuth.validOrigin(
-                origin,
-                host,
-                HealthRoutes.allowedProbeOrigins
-              )
+            if !BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) ||
+              !BrowserTakeoverAuth.validRequestOrigin(req)
             then Forbidden("接管未授权")
             else
               for
@@ -1447,7 +1442,7 @@ class WebSocketRoutes(
                                 val currentSubject =
                                   currentCred.collect { case Credential.ViaSession(record) => record.accountSub }
                                 if BrowserTakeoverAuth.allowed(currentSubject, currentOwner.map(_.sub)) &&
-                                  BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                  BrowserTakeoverAuth.validRequestOrigin(req)
                                 then
                                   message.hcursor.downField("event").focus.traverse_ { event =>
                                     IO.blocking(
@@ -1477,11 +1472,7 @@ class WebSocketRoutes(
                                   }
                                   if subject
                                       .contains(owner) && BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) &&
-                                    BrowserTakeoverAuth.validOrigin(
-                                      origin,
-                                      host,
-                                      HealthRoutes.allowedProbeOrigins
-                                    ) && System.currentTimeMillis() < expires
+                                    BrowserTakeoverAuth.validRequestOrigin(req) && System.currentTimeMillis() < expires
                                   then
                                     fixture.elements.query(session, id).flatMap {
                                       case Right(list) => send(Json.obj("type" -> "elements".asJson, "list" -> list))
@@ -1508,7 +1499,7 @@ class WebSocketRoutes(
                                   if BrowserTakeoverAuth.allowed(
                                       currentSubject,
                                       currentOwner.map(_.sub)
-                                    ) && BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                    ) && BrowserTakeoverAuth.validRequestOrigin(req)
                                   then
                                     tabIdRef.get.flatMap { currentTabId =>
                                       IO.blocking(
@@ -1535,7 +1526,7 @@ class WebSocketRoutes(
                                 val currentSubject =
                                   currentCred.collect { case Credential.ViaSession(record) => record.accountSub }
                                 if BrowserTakeoverAuth.allowed(currentSubject, currentOwner.map(_.sub)) &&
-                                  BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins) &&
+                                  BrowserTakeoverAuth.validRequestOrigin(req) &&
                                   nebflow.core.browser.BrowserSessions.takeoverRegistry.holds(session, id)
                                 then
                                   val action = message.hcursor.get[String]("action").getOrElse("")
@@ -1584,11 +1575,25 @@ class WebSocketRoutes(
                               }
                             })
                           case "finish" =>
-                            settler.finish.flatMap {
-                              case TakeoverSettler.Outcome.NothingToSettle =>
-                                send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
-                              case TakeoverSettler.Outcome.SettledAsFailure => IO.unit
-                              case TakeoverSettler.Outcome.SettledNormally => send(Json.obj("type" -> "finish".asJson))
+                            (
+                              OwnerIdentity.localAnchor,
+                              tokenRef.get.flatMap(t =>
+                                GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth)
+                              )
+                            ).tupled.flatMap { (currentOwner, currentCred) =>
+                              val currentSubject =
+                                currentCred.collect { case Credential.ViaSession(record) => record.accountSub }
+                              if BrowserTakeoverAuth.allowed(currentSubject, currentOwner.map(_.sub)) &&
+                                BrowserTakeoverAuth.validRequestOrigin(req)
+                              then
+                                settler.finish.flatMap {
+                                  case TakeoverSettler.Outcome.NothingToSettle =>
+                                    send(Json.obj("type" -> "status".asJson, "error" -> "接管租约不存在".asJson))
+                                  case TakeoverSettler.Outcome.SettledAsFailure => IO.unit
+                                  case TakeoverSettler.Outcome.SettledNormally =>
+                                    send(Json.obj("type" -> "finish".asJson))
+                                }
+                              else send(Json.obj("type" -> "status".asJson, "error" -> "接管结束未授权".asJson))
                             }
                           case _ => IO.unit
                       case _ => IO.unit
@@ -1617,18 +1622,13 @@ class WebSocketRoutes(
           // 120 秒只驻内存（与接管票同形态、两族互不通用）；画面 = 单泵 hub 的围观订户。
           // 本路由**没有** input／elements 分支：任何输入一律回错误状态（A4 服务端半）——
           // 围观永远「人点才开、关签即断」，输入只走接管链。
-          val origin = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
-          val host = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Host")).map(_.value).getOrElse("")
           (
             tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth)),
             OwnerIdentity.localAnchor
           ).tupled.flatMap { (cred, anchor) =>
             val subject = cred.collect { case Credential.ViaSession(record) => record.accountSub }
-            if !BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) || !BrowserTakeoverAuth.validOrigin(
-                origin,
-                host,
-                HealthRoutes.allowedProbeOrigins
-              )
+            if !BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) ||
+              !BrowserTakeoverAuth.validRequestOrigin(req)
             then Forbidden("围观未授权")
             else
               for
@@ -1733,18 +1733,13 @@ class WebSocketRoutes(
         case req @ GET -> Root / "ws" / "cu-watch" =>
           // CU M2（2026-12-10）：Windows 指定窗口只读观察流（R2/R3/R8/A6）。
           // 严禁暴露人工输入入口：任何 input/elements/mouse/key/focus 帧立即拒绝 READONLY_OBSERVER。
-          val origin = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
-          val host = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Host")).map(_.value).getOrElse("")
           (
             tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth)),
             OwnerIdentity.localAnchor
           ).tupled.flatMap { (cred, anchor) =>
             val subject = cred.collect { case Credential.ViaSession(record) => record.accountSub }
-            if !BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) || !BrowserTakeoverAuth.validOrigin(
-                origin,
-                host,
-                HealthRoutes.allowedProbeOrigins
-              )
+            if !BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) ||
+              !BrowserTakeoverAuth.validRequestOrigin(req)
             then Forbidden("CU 观察未授权")
             else
               val ownerKey = anchor.map(_.sub).orElse(subject).getOrElse("local")
@@ -2165,12 +2160,6 @@ class WebSocketRoutes(
                                     .toOption
                                     .contains("browserTakeoverTicket")
                                 then
-                                  val origin =
-                                    req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
-                                  val host = req.headers.headers
-                                    .find(_.name.toString.equalsIgnoreCase("Host"))
-                                    .map(_.value)
-                                    .getOrElse("")
                                   val requestId =
                                     parsedJson(text).hcursor.get[String]("correlationId").toOption.getOrElse("")
                                   (OwnerIdentity.localAnchor, AskHostLedger.requestState(requestId)).tupled.flatMap {
@@ -2178,7 +2167,7 @@ class WebSocketRoutes(
                                       val owner = BrowserTakeoverAuth
                                         .allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
                                       val allowedOrigin =
-                                        BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                        BrowserTakeoverAuth.validRequestOrigin(req)
                                       val eligible = state
                                         .filter(s =>
                                           (s.terminal.isEmpty || s.terminal.exists(
@@ -2239,12 +2228,6 @@ class WebSocketRoutes(
                                     .toOption
                                     .contains("browserWatchTicket")
                                 then
-                                  val origin =
-                                    req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
-                                  val host = req.headers.headers
-                                    .find(_.name.toString.equalsIgnoreCase("Host"))
-                                    .map(_.value)
-                                    .getOrElse("")
                                   val reqCursor = parsedJson(text).hcursor
                                   val agentSessionId = reqCursor.get[String]("agentSessionId").toOption.getOrElse("")
                                   val reqSession =
@@ -2254,7 +2237,7 @@ class WebSocketRoutes(
                                     val owner = BrowserTakeoverAuth
                                       .allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
                                     val allowedOrigin =
-                                      BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                      BrowserTakeoverAuth.validRequestOrigin(req)
                                     val sessionsOwned =
                                       if owner && allowedOrigin then
                                         try nebflow.core.browser.BrowserSessions.watchableSessionsOf(agentSessionId)
@@ -2322,12 +2305,6 @@ class WebSocketRoutes(
                                     .toOption
                                     .contains("liveSessions")
                                 then
-                                  val origin =
-                                    req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
-                                  val host = req.headers.headers
-                                    .find(_.name.toString.equalsIgnoreCase("Host"))
-                                    .map(_.value)
-                                    .getOrElse("")
                                   val reqCursor = parsedJson(text).hcursor
                                   val filterAgentSid =
                                     reqCursor.get[String]("agentSessionId").toOption.map(_.trim).filter(_.nonEmpty)
@@ -2335,7 +2312,7 @@ class WebSocketRoutes(
                                     val ownerOk = BrowserTakeoverAuth
                                       .allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
                                     val originOk =
-                                      BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                      BrowserTakeoverAuth.validRequestOrigin(req)
                                     if !ownerOk || !originOk then
                                       perConnJsonSend(
                                         Json.obj(
@@ -2406,12 +2383,6 @@ class WebSocketRoutes(
                                     .toOption
                                     .contains("cuListWindows")
                                 then
-                                  val origin =
-                                    req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
-                                  val host = req.headers.headers
-                                    .find(_.name.toString.equalsIgnoreCase("Host"))
-                                    .map(_.value)
-                                    .getOrElse("")
                                   val reqCursor = parsedJson(text).hcursor
                                   val deviceId =
                                     reqCursor
@@ -2424,7 +2395,7 @@ class WebSocketRoutes(
                                     val ownerOk = BrowserTakeoverAuth
                                       .allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
                                     val originOk =
-                                      BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                      BrowserTakeoverAuth.validRequestOrigin(req)
                                     if !ownerOk || !originOk then
                                       perConnJsonSend(
                                         Json.obj(
@@ -2495,12 +2466,6 @@ class WebSocketRoutes(
                                     .toOption
                                     .contains("cuSelectTarget")
                                 then
-                                  val origin =
-                                    req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
-                                  val host = req.headers.headers
-                                    .find(_.name.toString.equalsIgnoreCase("Host"))
-                                    .map(_.value)
-                                    .getOrElse("")
                                   val c = parsedJson(text).hcursor
                                   val sid = c
                                     .get[String]("taskSessionId")
@@ -2519,7 +2484,7 @@ class WebSocketRoutes(
                                     val ownerOk = BrowserTakeoverAuth
                                       .allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
                                     val originOk =
-                                      BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                      BrowserTakeoverAuth.validRequestOrigin(req)
                                     if !ownerOk || !originOk then
                                       perConnJsonSend(
                                         Json.obj(
@@ -2619,12 +2584,6 @@ class WebSocketRoutes(
                                     .toOption
                                     .contains("cuWatchTicket")
                                 then
-                                  val origin =
-                                    req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
-                                  val host = req.headers.headers
-                                    .find(_.name.toString.equalsIgnoreCase("Host"))
-                                    .map(_.value)
-                                    .getOrElse("")
                                   val c = parsedJson(text).hcursor
                                   val sid = c
                                     .get[String]("taskSessionId")
@@ -2649,7 +2608,7 @@ class WebSocketRoutes(
                                     val ownerOk = BrowserTakeoverAuth
                                       .allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
                                     val originOk =
-                                      BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                      BrowserTakeoverAuth.validRequestOrigin(req)
                                     if !ownerOk || !originOk then
                                       perConnJsonSend(
                                         Json.obj(
