@@ -441,89 +441,184 @@ object FileTransferAction:
    *   - stat 仍在执行端发生（摘要必须基于「现在」的目录态）——省的是**网络字节**，
    *     不是执行端 IO。
    */
-  private def handleList(pathStr: String, scope: String, params: JsonObject): IO[Either[String, Json]] =
-    val expanded = PathUtil.expandTilde(pathStr)
-    val pathEither =
-      if PathUtil.isAbsolute(expanded) then
-        try Right(PathUtil.resolvePath(expanded))
-        catch case e: Exception => Left(s"Invalid path: $expanded")
-      else
-        try Right(os.pwd / os.RelPath(expanded))
-        catch case e: Exception => Left(s"Invalid path: $expanded")
+  private def defaultWindowsRoots(): Seq[String] =
+    Option(java.io.File.listRoots())
+      .map(_.toSeq.filter(f => f.exists() && f.isDirectory).map(_.getAbsolutePath))
+      .getOrElse(Seq.empty)
 
-    pathEither match
-      case Left(err) => IO.pure(Left(err))
-      case Right(path) =>
-        val gate: IO[Option[String]] =
-          if scope == ScopeBrowse then EgressWhitelist.checkBrowseAccess(path)
-          else if scope == ScopeXfer then EgressWhitelist.checkXferAccess(path)
-          else IO.pure(None) // legacy list（无 scope 键）：不设白名单（新方向，无存量调用方）
-        gate.flatMap {
-          case Some(reason) =>
-            IO.pure(
-              Left(
-                if scope == ScopeXfer then
-                  xferError(
-                    AttachContract.Codes.XferScopeDenied,
-                    reason,
-                    phase = "gate",
-                    path = Some(EgressWhitelist.normalize(path).toString)
-                  )
-                else reason
+  private[neblink] def handleListWithEnv(
+    pathStr: String,
+    scope: String,
+    params: JsonObject,
+    isWindows: Boolean,
+    windowsRoots: () => Seq[String]
+  ): IO[Either[String, Json]] =
+    val trimmed = pathStr.trim
+    if isWindows && (trimmed == "/" || trimmed == "\\") then
+      handleWindowsDriveRoots(scope, params, windowsRoots)
+    else
+      val rawExpanded = PathUtil.expandTilde(trimmed)
+      // Bare drive letter (e.g. "C:") must normalize to "C:\" on Windows so
+      // java.nio.file.Paths.get does not treat it as a drive-relative path.
+      val expanded =
+        if isWindows && rawExpanded.length == 2 && rawExpanded.charAt(1) == ':' && rawExpanded.charAt(0).isLetter then
+          s"$rawExpanded\\"
+        else rawExpanded
+      val pathEither =
+        if PathUtil.isAbsolute(expanded) then
+          try Right(PathUtil.resolvePath(expanded))
+          catch case e: Exception => Left(s"Invalid path: $expanded")
+        else
+          try Right(os.pwd / os.RelPath(expanded))
+          catch case e: Exception => Left(s"Invalid path: $expanded")
+
+      pathEither match
+        case Left(err) => IO.pure(Left(err))
+        case Right(path) =>
+          val gate: IO[Option[String]] =
+            if scope == ScopeBrowse then EgressWhitelist.checkBrowseAccess(path)
+            else if scope == ScopeXfer then EgressWhitelist.checkXferAccess(path)
+            else IO.pure(None) // legacy list（无 scope 键）：不设白名单（新方向，无存量调用方）
+          gate.flatMap {
+            case Some(reason) =>
+              IO.pure(
+                Left(
+                  if scope == ScopeXfer then
+                    xferError(
+                      AttachContract.Codes.XferScopeDenied,
+                      reason,
+                      phase = "gate",
+                      path = Some(EgressWhitelist.normalize(path).toString)
+                    )
+                  else reason
+                )
+              )
+            case None =>
+              IO.blocking {
+                if !os.exists(path) then Left(s"Directory not found: $pathStr")
+                else if !os.isDir(path) then Left(s"Not a directory: $pathStr")
+                else
+                  val rows = os
+                    .list(path)
+                    .map { p =>
+                      val stat = scala.util.Try {
+                        val isDir = os.isDir(p)
+                        if isDir then (isDir, 0L, 0L) else (isDir, os.size(p), os.mtime(p))
+                      }.toOption
+                      stat match
+                        case Some((isDir, size, mtime)) => (p.last, isDir, size, mtime, false)
+                        case None => (p.last, false, 0L, 0L, true)
+                    }
+                    .sortBy { case (name, isDir, _, _, _) => (if isDir then 0 else 1, name.toLowerCase) }
+                    .toSeq
+                  val digest = listDigestOf(rows)
+                  val entries = rows
+                    .map { case (name, isDir, size, mtime, broken) =>
+                      Json.obj(
+                        "name" -> name.asJson,
+                        "type" -> (if isDir then "dir" else "file").asJson,
+                        "size" -> size.asJson,
+                        "mtime" -> mtime.asJson,
+                        "broken" -> broken.asJson
+                      )
+                    }
+                  params("ifListDigest").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
+                    case Some(probe) if probe == digest =>
+                      // 304 语义：摘要一致 ⇒ 目录自上次列举以来未变 ⇒ 零 entries。
+                      Right(
+                        Json.obj(
+                          "path" -> path.toString.asJson,
+                          "listDigest" -> digest.asJson,
+                          "notModified" -> true.asJson
+                        )
+                      )
+                    case _ =>
+                      // 全量（含：不带探针键的老发起端 / 摘要不符的过期探针）——additive 摘要。
+                      Right(
+                        Json.obj(
+                          "path" -> path.toString.asJson,
+                          "entries" -> entries.asJson,
+                          "listDigest" -> digest.asJson
+                        )
+                      )
+              }.handleErrorWith(e => IO.pure(Left(msgOf(e))))
+          }
+      end match
+    end if
+  end handleListWithEnv
+
+  private def handleWindowsDriveRoots(
+    scope: String,
+    params: JsonObject,
+    windowsRoots: () => Seq[String]
+  ): IO[Either[String, Json]] =
+    val allowedDrivesIO: IO[Option[Set[String]]] =
+      if scope == ScopeBrowse then
+        EgressWhitelist.collectRoots.map { roots =>
+          Some(roots.flatMap { r =>
+            val s = r.toString
+            if s.length >= 2 && s.charAt(1) == ':' then Some(s.take(2).toUpperCase) else None
+          }.toSet)
+        }
+      else if scope == ScopeXfer then
+        val rootsIO = EgressWhitelist.xferRootsOverride match
+          case Some(roots) => IO.pure(roots)
+          case None => EgressWhitelist.collectRoots
+        rootsIO.map { roots =>
+          Some(roots.flatMap { r =>
+            val s = r.toString
+            if s.length >= 2 && s.charAt(1) == ':' then Some(s.take(2).toUpperCase) else None
+          }.toSet)
+        }
+      else IO.pure(None)
+
+    allowedDrivesIO.flatMap { allowedOpt =>
+      IO.blocking {
+        val drives = windowsRoots()
+          .map(_.trim)
+          .filter(_.nonEmpty)
+          .distinct
+          .filter { d =>
+            allowedOpt match
+              case None => true
+              case Some(allowed) => d.length >= 2 && allowed.contains(d.take(2).toUpperCase)
+          }
+          .sortBy(_.toLowerCase)
+
+        val rows = drives.map(d => (d, true, 0L, 0L, false))
+        val digest = listDigestOf(rows)
+        val entries = rows.map { case (name, _, size, mtime, broken) =>
+          Json.obj(
+            "name" -> name.asJson,
+            "type" -> "dir".asJson,
+            "size" -> size.asJson,
+            "mtime" -> mtime.asJson,
+            "broken" -> broken.asJson
+          )
+        }
+        params("ifListDigest").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
+          case Some(probe) if probe == digest =>
+            Right(
+              Json.obj(
+                "path" -> "/".asJson,
+                "listDigest" -> digest.asJson,
+                "notModified" -> true.asJson
               )
             )
-          case None =>
-            IO.blocking {
-              if !os.exists(path) then Left(s"Directory not found: $pathStr")
-              else if !os.isDir(path) then Left(s"Not a directory: $pathStr")
-              else
-                val rows = os
-                  .list(path)
-                  .map { p =>
-                    val stat = scala.util.Try {
-                      val isDir = os.isDir(p)
-                      if isDir then (isDir, 0L, 0L) else (isDir, os.size(p), os.mtime(p))
-                    }.toOption
-                    stat match
-                      case Some((isDir, size, mtime)) => (p.last, isDir, size, mtime, false)
-                      case None => (p.last, false, 0L, 0L, true)
-                  }
-                  .sortBy { case (name, isDir, _, _, _) => (if isDir then 0 else 1, name.toLowerCase) }
-                  .toSeq
-                val digest = listDigestOf(rows)
-                val entries = rows
-                  .map { case (name, isDir, size, mtime, broken) =>
-                    Json.obj(
-                      "name" -> name.asJson,
-                      "type" -> (if isDir then "dir" else "file").asJson,
-                      "size" -> size.asJson,
-                      "mtime" -> mtime.asJson,
-                      "broken" -> broken.asJson
-                    )
-                  }
-                params("ifListDigest").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
-                  case Some(probe) if probe == digest =>
-                    // 304 语义：摘要一致 ⇒ 目录自上次列举以来未变 ⇒ 零 entries。
-                    Right(
-                      Json.obj(
-                        "path" -> path.toString.asJson,
-                        "listDigest" -> digest.asJson,
-                        "notModified" -> true.asJson
-                      )
-                    )
-                  case _ =>
-                    // 全量（含：不带探针键的老发起端 / 摘要不符的过期探针）——additive 摘要。
-                    Right(
-                      Json.obj(
-                        "path" -> path.toString.asJson,
-                        "entries" -> entries.asJson,
-                        "listDigest" -> digest.asJson
-                      )
-                    )
-            }.handleErrorWith(e => IO.pure(Left(msgOf(e))))
-        }
-    end match
-  end handleList
+          case _ =>
+            Right(
+              Json.obj(
+                "path" -> "/".asJson,
+                "entries" -> entries.asJson,
+                "listDigest" -> digest.asJson
+              )
+            )
+      }.handleErrorWith(e => IO.pure(Left(msgOf(e))))
+    }
+  end handleWindowsDriveRoots
+
+  private def handleList(pathStr: String, scope: String, params: JsonObject): IO[Either[String, Json]] =
+    handleListWithEnv(pathStr, scope, params, PathUtil.isWindowsOs, defaultWindowsRoots)
 
   /**
    * list 摘要（增量化批）：排序后条目序列的稳定哈希——逐条 `name\ntype\nsize\nmtime\n`

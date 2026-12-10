@@ -109,4 +109,104 @@ class FileTransferActionListSpec extends CatsEffectSuite:
     assertEquals(result.hcursor.downField("size").as[Long].getOrElse(-1L), 12L)
   }
 
+  test("Windows remote root '/' and '\\' list drive roots without Invalid path: \\") {
+    for rootReq <- List("/", "\\") do
+      val result = FileTransferAction
+        .handleListWithEnv(
+          rootReq,
+          scope = "",
+          JsonObject.empty,
+          isWindows = true,
+          windowsRoots = () => Seq("D:\\", "C:\\")
+        )
+        .map(_.fold(l => fail(s"Windows root '$rootReq' failed: $l"), x => x))
+        .unsafeRunSync()
+
+      assertEquals(result.hcursor.downField("path").as[String].getOrElse(""), "/")
+      val names = result.hcursor
+        .downField("entries")
+        .as[Vector[Json]]
+        .getOrElse(Vector.empty)
+        .map(e => e.hcursor.downField("name").as[String].getOrElse(""))
+        .toList
+      assertEquals(names, List("C:\\", "D:\\"))
+  }
+
+  test("Windows remote root '/' with scope=browse filters drives by EgressWhitelist") {
+    val tmpDrive = tmp.toString.take(2).toUpperCase
+    val otherDrive = if tmpDrive == "C:" then "D:\\" else "C:\\"
+    val expectedDrive = s"$tmpDrive\\"
+    val result = FileTransferAction
+      .handleListWithEnv(
+        "/",
+        scope = FileTransferAction.ScopeBrowse,
+        JsonObject.empty,
+        isWindows = true,
+        windowsRoots = () => Seq(expectedDrive, otherDrive)
+      )
+      .map(_.fold(l => fail(s"Windows browse root failed: $l"), x => x))
+      .unsafeRunSync()
+
+    assertEquals(result.hcursor.downField("path").as[String].getOrElse(""), "/")
+    val names = result.hcursor
+      .downField("entries")
+      .as[Vector[Json]]
+      .getOrElse(Vector.empty)
+      .map(e => e.hcursor.downField("name").as[String].getOrElse(""))
+      .toList
+    assertEquals(names, List(expectedDrive))
+  }
+
+  test("Windows bare drive letter 'C:' normalizes to 'C:\\' instead of drive-relative failure") {
+    val tmpDrive = tmp.toString.take(2)
+    val result = FileTransferAction
+      .handleListWithEnv(
+        tmpDrive,
+        scope = FileTransferAction.ScopeBrowse,
+        JsonObject.empty,
+        isWindows = true,
+        windowsRoots = () => Seq(s"$tmpDrive\\")
+      )
+      .unsafeRunSync()
+    // Should reach EgressWhitelist (or dir listing) rather than failing with Invalid path
+    assert(!result.left.exists(_.startsWith("Invalid path:")))
+  }
+
+  test("Invalid path (NUL byte) fails explicitly with Invalid path, and '..' traversal is denied") {
+    val nulResult = FileTransferAction
+      .handleListWithEnv(
+        "bad\u0000path",
+        scope = FileTransferAction.ScopeBrowse,
+        JsonObject.empty,
+        isWindows = false,
+        windowsRoots = () => Seq.empty
+      )
+      .unsafeRunSync()
+    assert(nulResult.left.exists(_.startsWith("Invalid path:")))
+
+    val travResult = FileTransferAction
+      .handleListWithEnv(
+        "../outside",
+        scope = FileTransferAction.ScopeBrowse,
+        JsonObject.empty,
+        isWindows = false,
+        windowsRoots = () => Seq.empty
+      )
+      .unsafeRunSync()
+    assert(travResult.isLeft)
+  }
+
+  test("POSIX root '/' with isWindows=false does not return Windows drive list") {
+    val result = FileTransferAction
+      .handleListWithEnv(
+        "/",
+        scope = FileTransferAction.ScopeBrowse,
+        JsonObject.empty,
+        isWindows = false,
+        windowsRoots = () => Seq("C:\\", "D:\\")
+      )
+      .unsafeRunSync()
+    assert(result.isLeft)
+  }
+
 end FileTransferActionListSpec
