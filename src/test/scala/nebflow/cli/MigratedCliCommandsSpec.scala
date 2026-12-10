@@ -3,7 +3,7 @@ package nebflow.cli
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
 import nebflow.core.ask.AskBashGuard
-import nebflow.core.wiki.TermDb
+import nebflow.core.wiki.{TermDb, TermsEngine}
 import nebflow.shared.PathUtil
 
 import java.sql.DriverManager
@@ -129,6 +129,184 @@ class MigratedCliCommandsSpec extends FunSuite:
       runSub("stats", args = Map("db" -> (root / "missing.db").toString)) match
         case CliResult.Error(_, code) => assertEquals(code, 3)
         case other => fail(s"expected exit 3, got $other")
+    }
+
+  test("stand terms search matches name, alias, and definition with Chinese and case-insensitive English substrings"):
+    withTempRoot { root =>
+      val dbPath = root / TermDb.DbDirName / TermDb.DbFileName
+      os.makeDir.all(dbPath / os.up)
+      val conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toString)
+      try
+        val st = conn.createStatement()
+        st.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        st.execute(
+          "CREATE TABLE documents (id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, rel TEXT NOT NULL, abs_path TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', doc_type TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', mtime REAL NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0, UNIQUE(project, rel))"
+        )
+        st.execute(
+          "CREATE TABLE terms (id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id INTEGER NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL, anchor TEXT NOT NULL DEFAULT '', line INTEGER NOT NULL DEFAULT 0, end_line INTEGER NOT NULL DEFAULT 0, definition TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'glossary', updated_at TEXT NOT NULL DEFAULT '', UNIQUE(doc_id, anchor))"
+        )
+        st.execute(
+          "CREATE TABLE term_aliases (term_id INTEGER NOT NULL, alias TEXT NOT NULL, alias_key TEXT NOT NULL, PRIMARY KEY(term_id, alias_key))"
+        )
+        st.execute(
+          "CREATE TABLE term_tags (term_id INTEGER NOT NULL, facet TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(term_id, facet, value))"
+        )
+        st.execute(
+          "CREATE TABLE term_refs (id INTEGER PRIMARY KEY AUTOINCREMENT, from_rel TEXT NOT NULL, line INTEGER NOT NULL DEFAULT 0, raw TEXT NOT NULL, term_id INTEGER, resolved INTEGER NOT NULL DEFAULT 0)"
+        )
+        st.execute("INSERT INTO meta VALUES ('schema_version', '1'), ('last_rebuild', '2026-12-10T00:00:00Z')")
+        st.execute(
+          "INSERT INTO documents(id, project, rel, abs_path, title, doc_type, status) VALUES (1, 'stand', 'glossary.md', '/tmp/glossary.md', '术语表', 'design', 'active')"
+        )
+        st.execute(
+          "INSERT INTO terms(id, doc_id, name, name_key, anchor, line, end_line, definition, source) VALUES " +
+            "(1, 1, '玻璃态 Glass', '玻璃态 glass', 'glass', 10, 12, '半透明毛玻璃视觉样式', 'glossary'), " +
+            "(2, 1, 'Worktree', 'worktree', 'worktree', 20, 22, '独立并发隔离工作区', 'glossary')"
+        )
+        st.execute(
+          "INSERT INTO term_aliases(term_id, alias, alias_key) VALUES (2, '工作树隔离', '工作树隔离')"
+        )
+        st.execute("INSERT INTO term_tags VALUES (1, 'project', 'stand'), (2, 'project', 'stand')")
+        st.close()
+      finally conn.close()
+
+      def runSearch(args: Map[String, String] = Map.empty, pos: List[String] = Nil, json: Boolean = true) =
+        val sub = TermsCommand.subcommands.find(_.name == "search").get
+        sub.run(CliContext(args, pos, json, quiet = false, client = None, configDir = root)).unsafeRunSync()
+
+      // Hit by Chinese name substring
+      runSearch(pos = List("玻璃态")) match
+        case CliResult.Json(j) =>
+          assertEquals(j.hcursor.downField("count").as[Int], Right(1))
+          assertEquals(
+            j.hcursor.downField("terms").downArray.downField("name").as[String],
+            Right("玻璃态 Glass")
+          )
+        case other => fail(s"search Chinese name failed: $other")
+
+      // Hit by case-insensitive English name substring
+      runSearch(pos = List("GLASS")) match
+        case CliResult.Json(j) => assertEquals(j.hcursor.downField("count").as[Int], Right(1))
+        case other => fail(s"search English case-insensitive failed: $other")
+
+      // Hit by Chinese alias substring
+      runSearch(pos = List("工作树")) match
+        case CliResult.Json(j) =>
+          assertEquals(j.hcursor.downField("count").as[Int], Right(1))
+          assertEquals(j.hcursor.downField("terms").downArray.downField("name").as[String], Right("Worktree"))
+        case other => fail(s"search alias failed: $other")
+
+      // Hit by Chinese definition substring (text mode)
+      runSearch(pos = List("毛玻璃"), json = false) match
+        case CliResult.Text(lines) => assert(lines.exists(_.contains("玻璃态 Glass")))
+        case other => fail(s"search definition failed: $other")
+
+      // Missing keyword returns exit code 2
+      runSearch(pos = Nil) match
+        case CliResult.Error(_, code) => assertEquals(code, 2)
+        case other => fail(s"expected exit 2, got $other")
+    }
+
+  test("stand terms rebuild skips empty vaults, preserves other projects on --project, and warns on term count drop"):
+    withTempRoot { root =>
+      val scriptsDir =
+        os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "visual-report" / "skills" / "wiki-docs" / "scripts"
+      assume(os.isDir(scriptsDir), s"wiki-docs scripts not found at $scriptsDir")
+
+      val projAlpha = root / "projects" / "alpha"
+      val projBeta = root / "projects" / "beta"
+      val projEmpty = root / "projects" / "empty-proj"
+
+      os.makeDir.all(projAlpha / ".stand" / "docs")
+      os.makeDir.all(projBeta / ".stand" / "docs")
+      os.makeDir.all(projEmpty / ".stand" / "docs")
+
+      os.write(projAlpha / "project.json", """{"name":"alpha"}""")
+      os.write(projBeta / "project.json", """{"name":"beta"}""")
+      os.write(projEmpty / "project.json", """{"name":"empty-proj"}""")
+
+      os.write(
+        projAlpha / ".stand" / "docs" / "glossary.md",
+        """---
+          |type: design
+          |status: active
+          |---
+          |# Alpha Glossary
+          |
+          |- **AlphaTerm**: First project term for testing. ^alpha-term
+          |- **SecondAlpha**: Another alpha term. ^second-alpha
+          |""".stripMargin
+      )
+      os.write(
+        projBeta / ".stand" / "docs" / "glossary.md",
+        """---
+          |type: design
+          |status: active
+          |---
+          |# Beta Glossary
+          |
+          |- **BetaTerm**: Second project term before update. ^beta-term
+          |""".stripMargin
+      )
+
+      val dbPath = root / TermDb.DbDirName / TermDb.DbFileName
+
+      // 1) Full rebuild: indexes alpha + beta, skips empty-proj with WARN
+      val st1 = TermsEngine.rebuild(
+        dataRoot = root,
+        dbPath = dbPath,
+        project = None,
+        rootVault = None,
+        scriptsOverride = Some(scriptsDir)
+      )
+      assertEquals(st1.vaults, 2)
+      assertEquals(st1.skippedVaults, List("empty-proj"))
+      assert(st1.warnings.exists(_.contains("empty-proj")), s"expected empty vault warning, got: ${st1.warnings}")
+
+      val stats1 = TermsEngine.stats(dbPath)
+      assertEquals(stats1.base.projects.toMap, Map("alpha" -> 1, "beta" -> 1))
+      assertEquals(TermsEngine.show(dbPath, "AlphaTerm", fuzzy = false).size, 1)
+      assertEquals(TermsEngine.show(dbPath, "BetaTerm", fuzzy = false).size, 1)
+
+      // 2) Scoped rebuild --project beta: updates beta without wiping alpha
+      os.write.over(
+        projBeta / ".stand" / "docs" / "glossary.md",
+        """---
+          |type: design
+          |status: active
+          |---
+          |# Beta Glossary
+          |
+          |- **BetaTermV2**: Updated beta term. ^beta-term-v2
+          |""".stripMargin
+      )
+      val st2 = TermsEngine.rebuild(
+        dataRoot = root,
+        dbPath = dbPath,
+        project = Some("beta"),
+        rootVault = None,
+        scriptsOverride = Some(scriptsDir)
+      )
+      assertEquals(st2.vaults, 1)
+      assertEquals(st2.warnings, Nil)
+      assertEquals(TermsEngine.show(dbPath, "AlphaTerm", fuzzy = false).size, 1)
+      assertEquals(TermsEngine.show(dbPath, "BetaTerm", fuzzy = false), Nil)
+      assertEquals(TermsEngine.show(dbPath, "BetaTermV2", fuzzy = false).size, 1)
+
+      // 3) Full rebuild after alpha's docs are removed: emits drop alert for alpha
+      os.remove(projAlpha / ".stand" / "docs" / "glossary.md")
+      val st3 = TermsEngine.rebuild(
+        dataRoot = root,
+        dbPath = dbPath,
+        project = None,
+        rootVault = None,
+        scriptsOverride = Some(scriptsDir)
+      )
+      assert(st3.skippedVaults.contains("alpha"))
+      assert(
+        st3.warnings.exists(w => w.contains("项目 alpha 词条") && w.contains("2→0")),
+        s"expected drop warning for alpha 2->0, got: ${st3.warnings}"
+      )
     }
 
   test("stand profile list/get/match/evidence/calibrate/decide/check work end-to-end"):

@@ -3357,15 +3357,18 @@ def main():
         return vdocs, vatts, vgloss, make_resolver(list(vdocs.keys()) + vatts), vterms, vterm_resolver
 
     docs, attachments, glossary_rel, resolve, terms_by_rel, resolve_term = prepare(root)
-    if not docs:
-        print(f"ERROR: {root} 下未发现任何文档", file=sys.stderr)
-        return 2
 
     # 纯导出先于一切校验分流：--dump-terms 不跑 check、恒 0 退出、不掺违规。
     if args.dump_terms:
+        if not docs:
+            print(f"WARN: {root} 下未发现任何文档，返回空词条导出", file=sys.stderr)
         print(json.dumps(dump_terms(docs, terms_by_rel, resolve_term=resolve_term, root=root),
                          ensure_ascii=False, indent=1))
         return 0
+
+    if not docs:
+        print(f"ERROR: {root} 下未发现任何文档", file=sys.stderr)
+        return 2
 
     if args.graph:
         data = build_graph(docs, resolve, args.project, terms_by_rel, resolve_term)

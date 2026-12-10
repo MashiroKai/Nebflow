@@ -12,13 +12,14 @@ import nebflow.core.wiki.{TermDetail, TermRecord, TermsEngine}
 object TermsCommand extends CliCommand:
 
   def name = "terms"
-  def description = "词条索引库（stand-terms 原生迁移）：rebuild / list / show / doc / refs / stats"
-  def subcommands = List(Rebuild, ListCmd, Show, Doc, Refs, Stats)
+  def description = "词条索引库（stand-terms 原生迁移）：rebuild / list / show / search / doc / refs / stats"
+  def subcommands = List(Rebuild, ListCmd, Show, Search, Doc, Refs, Stats)
 
   def examples = List(
     "stand terms rebuild",
     "stand terms list --project stand --limit 20",
     "stand terms show <term>",
+    "stand terms search <keyword>",
     "stand terms doc <target>",
     "stand terms refs <term>",
     "stand terms stats"
@@ -58,12 +59,13 @@ object TermsCommand extends CliCommand:
         )
         if ctx.json then CliResult.Json(st.asJson)
         else
-          CliResult.Text(
-            List(
-              s"rebuilt ${st.dbPath}: ${st.vaults} vault(s), ${st.documents} docs, ${st.terms} terms, " +
-                s"${st.aliases} aliases, ${st.tags} tags, ${st.refs} refs"
-            )
-          )
+          val summary =
+            s"rebuilt ${st.dbPath}: ${st.vaults} vault(s), ${st.documents} docs, ${st.terms} terms, " +
+              s"${st.aliases} aliases, ${st.tags} tags, ${st.refs} refs"
+          val skipLine =
+            if st.skippedVaults.isEmpty then Nil
+            else List(s"skipped empty vaults (${st.skippedVaults.size}): ${st.skippedVaults.mkString(", ")}")
+          CliResult.Text(List(summary) ++ skipLine ++ st.warnings)
       catch case e: TermsEngine.TermsError => CliResult.Error(e.getMessage, e.exitCode)
     }
 
@@ -121,6 +123,44 @@ object TermsCommand extends CliCommand:
           else if ctx.json then
             CliResult.Json(Json.obj("count" -> hits.size.asJson, "results" -> Json.arr(hits.map(_.asJson)*)))
           else CliResult.Text(hits.flatMap(renderDetail))
+        catch case e: TermsEngine.TermsError => CliResult.Error(e.getMessage, e.exitCode)
+    }
+
+  private object Search extends CliSubcommand:
+    def name = "search"
+    def description = "按关键词搜索词条（覆盖名称、别名与定义内文，支持中英文子串）"
+
+    def params = List(
+      CliParam("project", None, "按项目标签过滤"),
+      CliParam("topic", None, "按主题标签过滤"),
+      CliParam("source", None, "按来源过滤（glossary | doc | document_summary）"),
+      CliParam("limit", None, "最大条数（0 表示不限，默认 50）", default = Some("50"))
+    ) ++ commonParams
+
+    def run(ctx: CliContext): IO[CliResult] = IO.blocking {
+      val query = ctx.positionalArgs.mkString(" ").trim
+      if query.isEmpty then CliResult.Error("usage: stand terms search <keyword> [--project <name>] [--limit <n>]", 2)
+      else
+        try
+          val db = resolveDb(ctx)
+          val limit = ctx.args
+            .getOrElse("limit", "50")
+            .trim
+            .toIntOption
+            .getOrElse(
+              throw TermsEngine.TermsError("invalid --limit", 2)
+            )
+          val res = TermsEngine.search(
+            dbPath = db,
+            query = query,
+            project = ctx.args.get("project").map(_.trim).filter(_.nonEmpty),
+            topic = ctx.args.get("topic").map(_.trim).filter(_.nonEmpty),
+            source = ctx.args.get("source").map(_.trim).filter(_.nonEmpty),
+            limit = limit
+          )
+          if ctx.json then CliResult.Json(res.asJson)
+          else if res.terms.isEmpty then CliResult.Text(List("(no matching terms)"))
+          else CliResult.Text(renderTermTable(res.terms, res.total))
         catch case e: TermsEngine.TermsError => CliResult.Error(e.getMessage, e.exitCode)
     }
 

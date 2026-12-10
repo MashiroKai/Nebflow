@@ -27,7 +27,9 @@ object TermsEngine:
     aliases: Int,
     tags: Int,
     refs: Int,
-    dbPath: String
+    dbPath: String,
+    skippedVaults: List[String] = Nil,
+    warnings: List[String] = Nil
   ):
 
     def asJson: Json = Json.obj(
@@ -37,7 +39,9 @@ object TermsEngine:
       "aliases" -> aliases.asJson,
       "tags" -> tags.asJson,
       "refs" -> refs.asJson,
-      "db_path" -> dbPath.asJson
+      "db_path" -> dbPath.asJson,
+      "skipped_vaults" -> skippedVaults.asJson,
+      "warnings" -> warnings.asJson
     )
 
   final case class DocTermsResult(
@@ -259,6 +263,19 @@ object TermsEngine:
     }
     (title, docType, status, summary)
 
+  private def queryProjectTermCounts(conn: Connection): Map[String, Int] =
+    val out = mutable.Map.empty[String, Int]
+    val st = conn.createStatement()
+    try
+      val rs = st.executeQuery(
+        "SELECT d.project, count(t.id) FROM terms t JOIN documents d ON d.id = t.doc_id GROUP BY d.project"
+      )
+      try
+        while rs.next() do out(rs.getString(1)) = rs.getInt(2)
+      finally rs.close()
+    finally st.close()
+    out.toMap
+
   def rebuild(
     dataRoot: os.Path,
     dbPath: os.Path,
@@ -282,20 +299,43 @@ object TermsEngine:
       finally st.close()
 
       conn.setAutoCommit(false)
-      val delStmt = conn.createStatement()
-      try
-        delStmt.execute("DELETE FROM term_refs")
-        delStmt.execute("DELETE FROM term_tags")
-        delStmt.execute("DELETE FROM term_aliases")
-        delStmt.execute("DELETE FROM terms")
-        delStmt.execute("DELETE FROM documents")
-      finally delStmt.close()
+      val beforeCounts = queryProjectTermCounts(conn)
+      val isScoped = project.isDefined || rootVault.isDefined
+      val targetProjects = vaults.map(_._1).toSet ++ project.toSet
 
+      if !isScoped then
+        val delStmt = conn.createStatement()
+        try
+          delStmt.execute("DELETE FROM term_refs")
+          delStmt.execute("DELETE FROM term_tags")
+          delStmt.execute("DELETE FROM term_aliases")
+          delStmt.execute("DELETE FROM terms")
+          delStmt.execute("DELETE FROM documents")
+        finally delStmt.close()
+      else
+        val delRefsPs = conn.prepareStatement(
+          "DELETE FROM term_refs WHERE from_rel IN (SELECT rel FROM documents WHERE project = ?)"
+        )
+        val delDocsPs = conn.prepareStatement("DELETE FROM documents WHERE project = ?")
+        try
+          targetProjects.foreach { p =>
+            delRefsPs.setString(1, p)
+            delRefsPs.executeUpdate()
+            delDocsPs.setString(1, p)
+            delDocsPs.executeUpdate()
+          }
+        finally
+          delRefsPs.close()
+          delDocsPs.close()
+
+      var indexedVaults = 0
       var docCount = 0
       var termCount = 0
       var aliasCount = 0
       var tagCount = 0
       var refCount = 0
+      val skippedVaults = ListBuffer.empty[String]
+      val warnings = ListBuffer.empty[String]
 
       val insDoc = conn.prepareStatement(
         "INSERT INTO documents(project, rel, abs_path, title, doc_type, status, mtime, size) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -316,27 +356,6 @@ object TermsEngine:
 
       try
         vaults.foreach { case (projName, vaultPath) =>
-          val res = os
-            .proc(
-              "python3",
-              script.toString,
-              "--root",
-              vaultPath.toString,
-              "--project",
-              projName,
-              "--dump-terms",
-              "--json"
-            )
-            .call(check = false)
-          if res.exitCode != 0 && res.out.text().trim.isEmpty then
-            throw TermsError(s"check_wiki_docs.py failed for $projName: ${res.err.text().trim}", 1)
-          val dumpJson = parser
-            .parse(res.out.text())
-            .getOrElse(
-              throw TermsError(s"invalid JSON from check_wiki_docs.py for $projName", 1)
-            )
-
-          val docIdByRel = mutable.Map.empty[String, Long]
           val docFiles = os.walk(vaultPath).filter { p =>
             os.isFile(p) && {
               val n = p.last.toLowerCase
@@ -344,120 +363,169 @@ object TermsEngine:
             }
           }
 
-          docFiles.foreach { file =>
-            val rel = file.relativeTo(vaultPath).toString.replace('\\', '/')
-            val (title, docType, status, summary) = parseFrontmatterAndTitle(file)
-            val mtime = os.mtime(file).toDouble / 1000.0
-            val size = os.size(file)
-            insDoc.setString(1, projName)
-            insDoc.setString(2, rel)
-            insDoc.setString(3, file.toString)
-            insDoc.setString(4, title)
-            insDoc.setString(5, docType)
-            insDoc.setString(6, status)
-            insDoc.setDouble(7, mtime)
-            insDoc.setLong(8, size)
-            insDoc.executeUpdate()
-            val gk = insDoc.getGeneratedKeys
-            val docId = if gk.next() then gk.getLong(1) else 0L
-            gk.close()
-            docIdByRel(rel) = docId
-            docCount += 1
+          if docFiles.isEmpty then
+            val msg = s"WARN: skipping empty vault '$projName' ($vaultPath: no indexable documents)"
+            System.err.println(msg)
+            warnings += msg
+            skippedVaults += projName
+          else
+            val res = os
+              .proc(
+                "python3",
+                script.toString,
+                "--root",
+                vaultPath.toString,
+                "--project",
+                projName,
+                "--dump-terms",
+                "--json"
+              )
+              .call(check = false)
+            if res.exitCode != 0 && res.out.text().trim.isEmpty then
+              val errText = res.err.text().trim
+              if errText.contains("未发现任何文档") then
+                val msg = s"WARN: skipping empty vault '$projName' ($vaultPath: $errText)"
+                System.err.println(msg)
+                warnings += msg
+                skippedVaults += projName
+              else throw TermsError(s"check_wiki_docs.py failed for $projName: $errText", 1)
+            else
+              val dumpJson = parser
+                .parse(res.out.text())
+                .getOrElse(
+                  throw TermsError(s"invalid JSON from check_wiki_docs.py for $projName", 1)
+                )
 
-            if summary.length >= 40 && summary.length <= 100 && title.nonEmpty then
-              val clean = TermDb.cleanName(title)
-              val key = TermDb.nameKey(clean)
-              if key.nonEmpty then
-                insTerm.setLong(1, docId)
-                insTerm.setString(2, clean)
-                insTerm.setString(3, key)
-                insTerm.setString(4, "")
-                insTerm.setInt(5, 1)
-                insTerm.setInt(6, 1)
-                insTerm.setString(7, summary)
-                insTerm.setString(8, "document_summary")
-                insTerm.setString(9, Instant.now().toString)
-                insTerm.executeUpdate()
-                val tgk = insTerm.getGeneratedKeys
-                val tid = if tgk.next() then tgk.getLong(1) else 0L
-                tgk.close()
-                termIdByKey.getOrElseUpdate(key, tid)
-                termCount += 1
-          }
+              indexedVaults += 1
+              val docIdByRel = mutable.Map.empty[String, Long]
 
-          val seenAnchor = mutable.Set.empty[(Long, String)]
-          val termsArr = dumpJson.hcursor.downField("terms").as[List[Json]].getOrElse(Nil)
-          termsArr.foreach { tJson =>
-            val c = tJson.hcursor
-            val rel = c.downField("rel").as[String].getOrElse("").replace('\\', '/')
-            val docIdOpt = docIdByRel.get(rel)
-            docIdOpt.foreach { docId =>
-              val rawName = c.downField("name").as[String].getOrElse("")
-              val clean = TermDb.cleanName(rawName)
-              val key = TermDb.nameKey(clean)
-              val anchor = c.downField("anchor").as[String].getOrElse("")
-              if key.nonEmpty && !seenAnchor.contains((docId, anchor)) then
-                seenAnchor += ((docId, anchor))
-                val line = c.downField("line").as[Int].getOrElse(0)
-                val endLine = c.downField("end_line").as[Int].getOrElse(line)
-                val defn = c.downField("definition").as[String].getOrElse("")
-                val source = c.downField("source").as[String].getOrElse("glossary")
-                val updatedAt = c.downField("updated_at").as[String].getOrElse("")
+              docFiles.foreach { file =>
+                val rel = file.relativeTo(vaultPath).toString.replace('\\', '/')
+                val (title, docType, status, summary) = parseFrontmatterAndTitle(file)
+                val mtime = os.mtime(file).toDouble / 1000.0
+                val size = os.size(file)
+                insDoc.setString(1, projName)
+                insDoc.setString(2, rel)
+                insDoc.setString(3, file.toString)
+                insDoc.setString(4, title)
+                insDoc.setString(5, docType)
+                insDoc.setString(6, status)
+                insDoc.setDouble(7, mtime)
+                insDoc.setLong(8, size)
+                insDoc.executeUpdate()
+                val gk = insDoc.getGeneratedKeys
+                val docId = if gk.next() then gk.getLong(1) else 0L
+                gk.close()
+                docIdByRel(rel) = docId
+                docCount += 1
 
-                insTerm.setLong(1, docId)
-                insTerm.setString(2, clean)
-                insTerm.setString(3, key)
-                insTerm.setString(4, anchor)
-                insTerm.setInt(5, line)
-                insTerm.setInt(6, endLine)
-                insTerm.setString(7, defn)
-                insTerm.setString(8, source)
-                insTerm.setString(9, updatedAt)
-                insTerm.executeUpdate()
-                val tgk = insTerm.getGeneratedKeys
-                val tid = if tgk.next() then tgk.getLong(1) else 0L
-                tgk.close()
-                termIdByKey.getOrElseUpdate(key, tid)
-                termCount += 1
+                if summary.length >= 40 && summary.length <= 100 && title.nonEmpty then
+                  val clean = TermDb.cleanName(title)
+                  val key = TermDb.nameKey(clean)
+                  if key.nonEmpty then
+                    insTerm.setLong(1, docId)
+                    insTerm.setString(2, clean)
+                    insTerm.setString(3, key)
+                    insTerm.setString(4, "")
+                    insTerm.setInt(5, 1)
+                    insTerm.setInt(6, 1)
+                    insTerm.setString(7, summary)
+                    insTerm.setString(8, "document_summary")
+                    insTerm.setString(9, Instant.now().toString)
+                    insTerm.executeUpdate()
+                    val tgk = insTerm.getGeneratedKeys
+                    val tid = if tgk.next() then tgk.getLong(1) else 0L
+                    tgk.close()
+                    termIdByKey.getOrElseUpdate(key, tid)
+                    termCount += 1
+              }
 
-                val aliases = c.downField("aliases").as[List[String]].getOrElse(Nil)
-                aliases.foreach { aRaw =>
-                  val aClean = TermDb.cleanName(aRaw)
-                  val aKey = TermDb.nameKey(aClean)
-                  if aKey.nonEmpty && aKey != key then
-                    insAlias.setLong(1, tid)
-                    insAlias.setString(2, aClean)
-                    insAlias.setString(3, aKey)
-                    if insAlias.executeUpdate() > 0 then aliasCount += 1
-                    termIdByKey.getOrElseUpdate(aKey, tid)
+              val seenAnchor = mutable.Set.empty[(Long, String)]
+              val termsArr = dumpJson.hcursor.downField("terms").as[List[Json]].getOrElse(Nil)
+              termsArr.foreach { tJson =>
+                val c = tJson.hcursor
+                val rel = c.downField("rel").as[String].getOrElse("").replace('\\', '/')
+                val docIdOpt = docIdByRel.get(rel)
+                docIdOpt.foreach { docId =>
+                  val rawName = c.downField("name").as[String].getOrElse("")
+                  val clean = TermDb.cleanName(rawName)
+                  val key = TermDb.nameKey(clean)
+                  val anchor = c.downField("anchor").as[String].getOrElse("")
+                  if key.nonEmpty && !seenAnchor.contains((docId, anchor)) then
+                    seenAnchor += ((docId, anchor))
+                    val line = c.downField("line").as[Int].getOrElse(0)
+                    val endLine = c.downField("end_line").as[Int].getOrElse(line)
+                    val defn = c.downField("definition").as[String].getOrElse("")
+                    val source = c.downField("source").as[String].getOrElse("glossary")
+                    val updatedAt = c.downField("updated_at").as[String].getOrElse("")
+
+                    insTerm.setLong(1, docId)
+                    insTerm.setString(2, clean)
+                    insTerm.setString(3, key)
+                    insTerm.setString(4, anchor)
+                    insTerm.setInt(5, line)
+                    insTerm.setInt(6, endLine)
+                    insTerm.setString(7, defn)
+                    insTerm.setString(8, source)
+                    insTerm.setString(9, updatedAt)
+                    insTerm.executeUpdate()
+                    val tgk = insTerm.getGeneratedKeys
+                    val tid = if tgk.next() then tgk.getLong(1) else 0L
+                    tgk.close()
+                    termIdByKey.getOrElseUpdate(key, tid)
+                    termCount += 1
+
+                    val aliases = c.downField("aliases").as[List[String]].getOrElse(Nil)
+                    aliases.foreach { aRaw =>
+                      val aClean = TermDb.cleanName(aRaw)
+                      val aKey = TermDb.nameKey(aClean)
+                      if aKey.nonEmpty && aKey != key then
+                        insAlias.setLong(1, tid)
+                        insAlias.setString(2, aClean)
+                        insAlias.setString(3, aKey)
+                        if insAlias.executeUpdate() > 0 then aliasCount += 1
+                        termIdByKey.getOrElseUpdate(aKey, tid)
+                    }
+
+                    val tagsCursor = c.downField("tags")
+                    List("project", "topic", "extra").foreach { facet =>
+                      tagsCursor.downField(facet).as[List[String]].getOrElse(Nil).foreach { v =>
+                        val norm = if facet == "extra" then v.trim else TermDb.tagValue(v, facet)
+                        if norm.nonEmpty then
+                          insTag.setLong(1, tid)
+                          insTag.setString(2, facet)
+                          insTag.setString(3, norm)
+                          if insTag.executeUpdate() > 0 then tagCount += 1
+                      }
+                    }
                 }
+              }
 
-                val tagsCursor = c.downField("tags")
-                List("project", "topic", "extra").foreach { facet =>
-                  tagsCursor.downField(facet).as[List[String]].getOrElse(Nil).foreach { v =>
-                    val norm = if facet == "extra" then v.trim else TermDb.tagValue(v, facet)
-                    if norm.nonEmpty then
-                      insTag.setLong(1, tid)
-                      insTag.setString(2, facet)
-                      insTag.setString(3, norm)
-                      if insTag.executeUpdate() > 0 then tagCount += 1
-                  }
+              val refsArr = dumpJson.hcursor.downField("refs").as[List[Json]].getOrElse(Nil)
+              refsArr.foreach { rJson =>
+                val c = rJson.hcursor
+                val rel = c.downField("rel").as[String].getOrElse("").replace('\\', '/')
+                docIdByRel.get(rel).foreach { _ =>
+                  val line = c.downField("line").as[Int].getOrElse(0)
+                  val raw = c.downField("raw").as[String].getOrElse("")
+                  val resolved = if c.downField("resolved").as[Boolean].getOrElse(false) then 1 else 0
+                  if raw.nonEmpty then pendingRefs += ((rel, line, raw, resolved))
                 }
-            }
-          }
-
-          val refsArr = dumpJson.hcursor.downField("refs").as[List[Json]].getOrElse(Nil)
-          refsArr.foreach { rJson =>
-            val c = rJson.hcursor
-            val rel = c.downField("rel").as[String].getOrElse("").replace('\\', '/')
-            docIdByRel.get(rel).foreach { _ =>
-              val line = c.downField("line").as[Int].getOrElse(0)
-              val raw = c.downField("raw").as[String].getOrElse("")
-              val resolved = if c.downField("resolved").as[Boolean].getOrElse(false) then 1 else 0
-              if raw.nonEmpty then pendingRefs += ((rel, line, raw, resolved))
-            }
-          }
+              }
         }
+
+        if isScoped then
+          val loadSt = conn.createStatement()
+          try
+            val rsTerms = loadSt.executeQuery("SELECT name_key, id FROM terms")
+            try
+              while rsTerms.next() do termIdByKey.getOrElseUpdate(rsTerms.getString(1), rsTerms.getLong(2))
+            finally rsTerms.close()
+            val rsAliases = loadSt.executeQuery("SELECT alias_key, term_id FROM term_aliases")
+            try
+              while rsAliases.next() do termIdByKey.getOrElseUpdate(rsAliases.getString(1), rsAliases.getLong(2))
+            finally rsAliases.close()
+          finally loadSt.close()
 
         pendingRefs.foreach { case (fromRel, line, raw, resolved) =>
           val tidOpt = termIdByKey.get(TermDb.nameKey(raw))
@@ -482,8 +550,28 @@ object TermsEngine:
           metaPs.executeUpdate()
         finally metaPs.close()
 
+        val afterCounts = queryProjectTermCounts(conn)
+        beforeCounts.toList.sortBy(_._1).foreach { case (proj, beforeN) =>
+          if beforeN > 0 && project.forall(_ != proj) then
+            val afterN = afterCounts.getOrElse(proj, 0)
+            if afterN < beforeN then
+              val msg = s"WARN: 项目 $proj 词条 $beforeN→$afterN"
+              System.err.println(msg)
+              warnings += msg
+        }
+
         conn.commit()
-        RebuildStats(vaults.size, docCount, termCount, aliasCount, tagCount, refCount, dbPath.toString)
+        RebuildStats(
+          indexedVaults,
+          docCount,
+          termCount,
+          aliasCount,
+          tagCount,
+          refCount,
+          dbPath.toString,
+          skippedVaults.toList,
+          warnings.toList
+        )
       catch
         case e: Throwable =>
           try conn.rollback()
@@ -511,6 +599,22 @@ object TermsEngine:
     ensureReadableDb(dbPath)
     val effectiveLimit = if limit <= 0 then TermDb.MaxLimit else limit
     new TermDb(dbPath).terms(project = project, topic = topic, source = source, limit = effectiveLimit).unsafeRunSync()
+
+  def search(
+    dbPath: os.Path,
+    query: String,
+    project: Option[String] = None,
+    topic: Option[String] = None,
+    source: Option[String] = None,
+    limit: Int = TermDb.DefaultLimit
+  ): TermQueryResult =
+    ensureReadableDb(dbPath)
+    val q = query.trim
+    if q.isEmpty then throw TermsError("search query must not be empty", 2)
+    val effectiveLimit = if limit <= 0 then TermDb.MaxLimit else limit
+    new TermDb(dbPath)
+      .terms(q = Some(q), project = project, topic = topic, source = source, limit = effectiveLimit)
+      .unsafeRunSync()
 
   def show(dbPath: os.Path, name: String, fuzzy: Boolean): List[TermDetail] =
     ensureReadableDb(dbPath)
