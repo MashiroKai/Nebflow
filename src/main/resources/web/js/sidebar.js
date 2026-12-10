@@ -956,7 +956,7 @@ export function renderSettings() {
   // 卡内不再发射第二个卡标题（栏目名去重：分区头 = 唯一栏目名，机检见
   // scripts/check-settings-section-dedupe.mjs）。
   content.innerHTML = `
-    <section class="sp-panel-group" data-panel-group="general"><h2>${t('settings.general')}</h2>
+    <section class="sp-panel-group" data-panel-group="general">
     ${setCard({ body: `
       ${setGroup(setRow({ title: t('settings.language'), control: `<select class="cfg-select set-field" id="cfg-language" style="width:auto">${langOpts}</select>` }))}
       ${setGroup(`${setNavRow({ icon: statusIcon('message-square', 16), title: t('settings.messageDisplay'), id: 'message-display-entry', expand: true, expanded: messageDisplayExpanded, controls: 'message-display-body' })}
@@ -996,7 +996,7 @@ export function renderSettings() {
         })
       )}` })}
     </section>
-    <section class="sp-panel-group" data-panel-group="models"><h2>${t('settings.modelsAndServices')}</h2>
+    <section class="sp-panel-group" data-panel-group="models">
     ${setCard({ title: t('settings.webSearch'), id: 'web-search-section', body: webSearchSettingsHTML() })}
     ${setCard({ title: t('settings.providers'), id: 'provider-section', body: `
       <button type="button" class="set-disclosure" data-settings-disclosure="providers"
@@ -1038,7 +1038,7 @@ export function renderSettings() {
         valueId: 'secrets-entry-sub',
       })}` })}
     </section>
-    <section class="sp-panel-group" data-panel-group="advanced"><h2>${t('settings.advanced')}</h2>
+    <section class="sp-panel-group" data-panel-group="advanced">
     <!-- 栏目名去重（见上方 runtime 段注）：section 标题「高级」与卡内标题逐字相同 ⇒
          卡内标题撤除，保留卡外 section 标题。 -->
     ${setCard({ body: `
@@ -1074,7 +1074,7 @@ export function renderSettings() {
           仍在）。更新功能已随 auth-trim 批（2026-10-20 作者令）退役。 */ ''}
     </section>
     ${renderMigrationSection()}
-    <section class="sp-panel-group" data-panel-group="about"><h2>${t('settings.about')}</h2>
+    <section class="sp-panel-group" data-panel-group="about">
     <!-- 栏目名去重（见 runtime 段注）：section 标题「关于」与卡内标题逐字相同 ⇒
          卡内标题撤除。卡体还顺带修了旧排版的“连接状态: / ⤷ 已连接”两行错位
          （作者实拍「重复信息」清单第 4 条）：连接读数收进**同一行**（label + 图标

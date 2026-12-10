@@ -102,7 +102,7 @@ try {
     // Verify no "主机" wording in migration section
     const migGroup = page.locator('#settings-content [data-panel-group="migration"]');
     const migText = await migGroup.innerText();
-    assert.ok(migText.includes('数据备份与打包'), 'has 数据备份与打包 heading');
+    assert.equal(await migGroup.locator(':scope > h2').count(), 0, 'no external section h2 heading');
     assert.ok(migText.includes('打包数据'), 'has 打包数据 row');
     assert.ok(!migText.includes('主机'), 'no 主机 wording in migration section');
 

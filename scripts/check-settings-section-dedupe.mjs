@@ -22,9 +22,12 @@
 import { readFileSync } from 'node:fs';
 
 const SRC = process.env.SETTINGS_SIDEBAR_JS || 'src/main/resources/web/js/sidebar.js';
+const MIG_SRC = process.env.SETTINGS_MIGRATION_JS || 'src/main/resources/web/js/migrationPanel.js';
 const src = readFileSync(SRC, 'utf8');
+const migSrc = readFileSync(MIG_SRC, 'utf8');
 
-// 通用 + 运行时 已融合为单块「通用」（作者令 2026-11-22 18:51）⇒ 分区 = 4 个。
+// 通用 + 运行时 已融合为单块「通用」（作者令 2026-11-22 18:51）⇒ 分区 = 4 个；
+// 2026-12-10 批：设置页每个卡片组外部左上角的 <h2> 分组标题全部移除（保留卡内标题）。
 const REQUIRED = ['general', 'advanced', 'about'];
 const EXPECTED_MIN = 4;
 
@@ -37,19 +40,17 @@ if (start < 0) {
   const end = src.indexOf('`;', start);
   const tpl = src.slice(start, end);
 
-  // 逐分区切块：<section class="sp-panel-group" data-panel-group="X"><h2>${t('settings.K')}</h2> …
+  // 逐分区切块：<section class="sp-panel-group" data-panel-group="X"> …
   const chunks = tpl.split('<section class="sp-panel-group"').slice(1);
-  const HEAD = /^\s*data-panel-group="([\w-]+)"><h2>\$\{t\('([^']+)'\)\}<\/h2>/;
-  // 卡内标题判定：只认「setCard({ 的第一个属性就是 title」，避免把 setRow / setNavRow
-  // 的 title（行标题，本就该另起词）误当卡标题。
-  const CARD_TITLE = /setCard\(\{\s*title:\s*t\('([^']+)'\)/g;
+  const HEAD = /^\s*data-panel-group="([\w-]+)">([\s\S]*)/;
+  const H2_RE = /<h2\b[^>]*>[\s\S]*?<\/h2>/i;
 
   const groups = chunks
     .map((ch) => {
       const h = ch.match(HEAD);
       if (!h) return null;
-      const cardKeys = [...ch.matchAll(CARD_TITLE)].map((m) => m[1]);
-      return { group: h[1], sectionKey: h[2], cardKeys };
+      const hasH2 = H2_RE.test(h[2].split('${setCard(')[0] || '');
+      return { group: h[1], hasH2 };
     })
     .filter(Boolean);
 
@@ -60,11 +61,14 @@ if (start < 0) {
     rules.push([`required group present: ${r}`, seen.includes(r)]);
   }
   for (const g of groups) {
-    const dupe = g.cardKeys.includes(g.sectionKey);
-    rules.push([`no section/card title dupe: ${g.group} (${g.sectionKey})`, !dupe]);
-    console.log(`  ${g.group}: section=${g.sectionKey} cards=[${g.cardKeys.join(', ') || '-'}]${dupe ? '  ⇐ DUPE' : ''}`);
+    rules.push([`no external section h2: ${g.group}`, !g.hasH2]);
+    console.log(`  ${g.group}: externalH2=${g.hasH2 ? 'PRESENT (FAIL)' : 'none'}`);
   }
-  console.log('  (open, out of scope) account: card title lives in js/neblink.js:433 accountCardHTML');
+  const migMatch = migSrc.match(/<section class="sp-panel-group"[^>]*data-panel-group="migration"[^>]*>([\s\S]*?)\$\{setCard\(/);
+  const migHasH2 = migMatch ? H2_RE.test(migMatch[1]) : false;
+  rules.push(['migration group present', !!migMatch]);
+  rules.push(['no external section h2: migration', !migHasH2]);
+  console.log(`  migration: externalH2=${migHasH2 ? 'PRESENT (FAIL)' : 'none'}`);
 }
 
 for (const [name, ok] of rules) console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`);

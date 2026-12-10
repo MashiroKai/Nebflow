@@ -96,7 +96,7 @@ export function renderMigrationSection() {
   const packedFiles = migState.allSessions ? (defaultPackFiles + tierBPotentialFiles) : defaultPackFiles;
 
   return `
-    <section class="sp-panel-group" data-panel-group="migration"><h2>${escHtml(t('settings.migration'))}</h2>
+    <section class="sp-panel-group" data-panel-group="migration">
     ${setCard({ body: `
       ${setNavRow({
         icon: statusIcon('hard-drive-download', 16),

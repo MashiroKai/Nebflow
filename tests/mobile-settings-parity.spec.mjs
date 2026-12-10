@@ -104,7 +104,7 @@ const SETTINGS_INVENTORY = () => {
   const content = document.getElementById('settings-content');
   if (!content) return null;
   const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
-  const groups = [...content.querySelectorAll('.sp-panel-group > h2')].map((h) => norm(h.textContent));
+  const groups = [...content.querySelectorAll('.sp-panel-group')].map((g) => norm(g.getAttribute('data-panel-group') || ''));
   const navs = [...content.querySelectorAll('.set-nav')].map((el) => ({
     id: el.id || '',
     title: norm(el.querySelector('.set-nav-label')?.textContent || ''),
