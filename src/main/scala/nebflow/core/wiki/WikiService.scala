@@ -203,8 +203,7 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
                 if os.exists(glossaryFile) then os.read(glossaryFile)
                 else ""
               val existingTerms =
-                if existingContent.nonEmpty then
-                  WikiIndex.termsOf(rel, WikiIndex.parseDoc(rel, existingContent))
+                if existingContent.nonEmpty then WikiIndex.termsOf(rel, WikiIndex.parseDoc(rel, existingContent))
                 else Nil
               val key = cleanTerm.toLowerCase
               val duplicate = existingTerms.find { t =>
@@ -232,8 +231,7 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
                   val header =
                     if os.exists(glossaryFile) && existingContent.nonEmpty then
                       if existingContent.endsWith("\n") then existingContent else existingContent + "\n"
-                    else
-                      s"""---
+                    else s"""---
                          |type: glossary
                          |status: active
                          |---
@@ -1512,8 +1510,10 @@ object WikiService:
 
   sealed trait CreateTermError:
     def message: String
+
   object CreateTermError:
     final case class BadRequest(message: String) extends CreateTermError
+
     final case class TooLong(length: Int, maxLength: Int) extends CreateTermError:
       def message: String = s"term length ($length) exceeds $maxLength characters"
 
@@ -1540,7 +1540,8 @@ object WikiService:
     val hasNonAscii = norm.exists(c => c > 127)
     if asciiPart.nonEmpty && !hasNonAscii then asciiPart.take(48).replaceAll("-+$", "")
     else
-      val digest = java.security.MessageDigest.getInstance("SHA-256")
+      val digest = java.security.MessageDigest
+        .getInstance("SHA-256")
         .digest(norm.getBytes(java.nio.charset.StandardCharsets.UTF_8))
       val hex = digest.take(4).map("%02x".format(_)).mkString
       if asciiPart.nonEmpty then s"${asciiPart.take(32).replaceAll("-+$", "")}-$hex"

@@ -187,27 +187,8 @@ class AgentConvergenceSpec extends FunSuite:
 
   // ===== 分发器固定集 =====
 
-  test(
-    "dispatcher LLM tool list == Node 三件 + AskUserQuestion + 读四件（isFlowNode spawn 形态；agentflow 批 −Mail +AskUserQuestion）"
-  ):
-    val delivered = CoreProbe.toolList(mkDef("project-dispatcher"), isFlowNode = true).toSet
-    assertEquals(
-      delivered,
-      Set(
-        "NodeList",
-        "NodeEdit",
-        "NodeCancel",
-        "AskUserQuestion",
-        "Read",
-        "Glob",
-        "Grep",
-        "Bash",
-        // request_plugin_mount（会话插件挂载授权批）：buildAllowedToolSet 尾段对一切
-        // 身份 +1（host 组装预留件，registry 收口）⇒ 分发器面同样在场。
-        "request_plugin_mount"
-      ),
-      "分发器固定工具集（agentflow 批 2026-10-02：−Mail +AskUserQuestion；+request_plugin_mount 为全会话挂载请求件）：不给 Write/Edit；TaskBoard 由 projectBoardSession 单独挂载（本形态未置位故不在场）"
-    )
+  test("project-dispatcher has been removed from ConvergedAgentNames (Batch 1)"):
+    assert(!AgentCore.ConvergedAgentNames.contains("project-dispatcher"))
 
   test("NodeMessage 仅分发器（20260905 机制批裁定⑥）：Nebula/节点执行面均不含"):
     assert(!CoreProbe.toolList(mkDef("Nebula")).toSet.contains("NodeMessage"), "NodeMessage 已删净退役（Nebula 面不加）")

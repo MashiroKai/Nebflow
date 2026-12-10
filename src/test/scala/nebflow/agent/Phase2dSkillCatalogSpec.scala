@@ -237,7 +237,6 @@ class Phase2dSkillCatalogSpec extends CatsEffectSuite:
     // 逐字不变，只把名字换成执行名。
     assert(ContextRefresher.skillCatalogEnabledFor("Nebula"), "Nebula keeps the catalog (skill-creator alwaysVisible)")
     assert(!ContextRefresher.skillCatalogEnabledFor(executorName), "执行 agent（node 会话模版）停注")
-    assert(!ContextRefresher.skillCatalogEnabledFor("project-dispatcher"), "dispatcher 停注")
     assert(!ContextRefresher.skillCatalogEnabledFor("subagent"), "只读侦察子面同样停注（builtin-merge 批收敛名）")
     assert(ContextRefresher.skillCatalogEnabledFor("Explorer"), "legacy agent 保留至阶段 3")
     assert(ContextRefresher.skillCatalogEnabledFor("Coder"), "legacy agent 保留至阶段 3")
@@ -257,7 +256,7 @@ class Phase2dSkillCatalogSpec extends CatsEffectSuite:
       s"executor node session must NOT carry the per-agent skill catalog (order 800 停注), got:\n${stable.take(1200)}"
     )
     assert(!stable.contains("catalog-probe"), "fixture skill must not leak into node session prompt")
-    for name <- List("messages", "plugins", "terms", "profile") do
+    for name <- List("messages", "plugin", "terms", "profile") do
       assert(stable.contains(s"stand $name"), s"embedded prefix must contain stand $name")
     // stand-recall 已升产品 CLI 子命令（CLI 批，prefix 现行文面）：`stand recall` 形态。
     assert(

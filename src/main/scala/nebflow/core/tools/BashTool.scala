@@ -1558,9 +1558,7 @@ Git safety:
   private[tools] val BgWaitTailMaxLines: Int = 20
   private[tools] val BgWaitTailMaxChars: Int = 2000
 
-  /**
-   * 截取后台任务最近 15–20 行日志尾（安全字符上限 ≤ 2000 chars，截断标注，严禁泄露密钥）。
-   */
+  /** 截取后台任务最近 15–20 行日志尾（安全字符上限 ≤ 2000 chars，截断标注，严禁泄露密钥）。 */
   private[tools] def formatBgWaitTail(
     raw: String,
     maxLines: Int = BgWaitTailMaxLines,
@@ -1591,7 +1589,10 @@ Git safety:
 
   private[tools] def recordConsecutiveBgWait(sessionId: String, jobId: String): Int =
     consecutiveBgWaits
-      .compute((sessionId, jobId), (_, cur) => if cur == null then Integer.valueOf(1) else Integer.valueOf(cur.intValue() + 1))
+      .compute(
+        (sessionId, jobId),
+        (_, cur) => if cur == null then Integer.valueOf(1) else Integer.valueOf(cur.intValue() + 1)
+      )
       .intValue()
 
   private[tools] def resetConsecutiveBgWait(sessionId: String, jobId: String): Unit =
@@ -1599,8 +1600,7 @@ Git safety:
 
   private[tools] def resetSessionConsecutiveBgWaits(sessionId: String): Unit =
     val it = consecutiveBgWaits.keySet().iterator()
-    while it.hasNext do
-      if it.next()._1 == sessionId then it.remove()
+    while it.hasNext do if it.next()._1 == sessionId then it.remove()
 
   private val activeBgWaits = new java.util.concurrent.ConcurrentHashMap[String, Set[String]]()
 

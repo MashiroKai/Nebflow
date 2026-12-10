@@ -72,7 +72,7 @@ private[gateway] object WsSessionChatHandlers:
 
   private[gateway] def effectiveWsCaps(effectiveMaxBytes: Int): (Int, Int) =
     val singleCap = math.min(MaxHistorySingleMessageBytes, math.max(32 * 1024, effectiveMaxBytes))
-    val frameCap  = math.min(MaxHistoryPageFrameBytes, math.max(64 * 1024, effectiveMaxBytes + 32 * 1024))
+    val frameCap = math.min(MaxHistoryPageFrameBytes, math.max(64 * 1024, effectiveMaxBytes + 32 * 1024))
     (singleCap, frameCap)
 
   private def jsonUtf8Bytes(j: Json): Int =

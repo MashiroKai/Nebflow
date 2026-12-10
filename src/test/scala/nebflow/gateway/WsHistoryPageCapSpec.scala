@@ -348,10 +348,18 @@ class WsHistoryPageCapSpec extends CatsEffectSuite:
       )
       frameBytes = frame.noSpaces.getBytes(UTF_8).length
       _ = assert(frameBytes <= 112 * 1024, s"expected <=112KiB WS frame, got $frameBytes")
-      lastContent = frame.hcursor.downField("messages").downArray.right.get[String]("content").toOption
+      lastContent = frame.hcursor
+        .downField("messages")
+        .downArray
+        .right
+        .get[String]("content")
+        .toOption
         .orElse(frame.hcursor.downField("messages").downArray.get[String]("content").toOption)
         .getOrElse("")
-      _ = assert(lastContent.endsWith("[truncated for WebSocket frame size]"), s"expected truncated content suffix, got tail=${lastContent.takeRight(60)}")
+      _ = assert(
+        lastContent.endsWith("[truncated for WebSocket frame size]"),
+        s"expected truncated content suffix, got tail=${lastContent.takeRight(60)}"
+      )
     yield ()).guarantee(IO.blocking {
       PathUtil.setDataRoot(savedRoot)
       os.remove.all(os.Path(tmpDir, os.pwd))

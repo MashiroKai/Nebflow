@@ -1901,121 +1901,124 @@ private[agent] object AgentProcessing:
         // the InteractionHub — no ForwardAskUser relay chain. The hub holds
         // replyTo, renders the question in the Nebula window (sessionId =
         // rootSessionId + source attribution) and routes the answers back.
-        BotIdentityResolver.resolveAskSourceAgent(state.sessionId, agentDef.name, resources.sessionStore).flatMap { srcAgent =>
-        val srcSession = state.sessionId.getOrElse("")
-        val rootSid =
-          Option(state.session.rootSessionId).filter(_.nonEmpty).getOrElse(state.sessionId.getOrElse(""))
-        // D6 批 F1（G9 来源标注）：项目上下文随 payload 携带——项目节点=flowNodeName
-        // （spawn 置位路径 a），分发器提问标注 "dispatcher"；非项目会话（Nebula
-        // 自问/REPL）无此两字段，前端 badge 回落 agentName（不回归）。
-        val askProject = state.projectName
-        val askNodeName =
-          if state.isDispatcher then Some("dispatcher") else state.flowNodeName
-        // 归属命名批（2026-11-05 作者令「问题卡片要显示 delegate / node 的名字」）：
-        // 卡片归属首段 = 发起实体**自身名**，解析单点 = AgentActor.askOwnerNameOf
-        // （内部走 DelegateRegistry.ownerNameOf，与后台任务归属批同源同判据）：
-        //   · delegate 会话本人提问 ⇒ 自己的批次短名；
-        //   · 节点会话提问 ⇒ 所属 delegate（节点会话 rootSessionId 即委托它的
-        //     delegate——NodeEngine 自根，见 DelegateFlowHosts.mount）；
-        //   · Nebula 自问 / 项目分发器（dispatcher-*，非 delegate 会话）/ 无名旧记录
-        //     ⇒ None（载荷零键，前端回落项目名）。
-        val askOwnerName = askOwnerNameOf(state.sessionId, state.rootSessionId)
-        val payload0 = buildAskUserJson(
-          Some(rootSid),
-          srcAgent,
-          items,
-          Some(srcAgent),
-          Some(srcSession),
-          askProject,
-          askNodeName,
-          askOwnerName,
-          askAttachments
-        )
-        // U3（2026-09-11 作者裁定）：内核会话的来源标注覆盖为 `subagent · <任务摘要>`
-        // （纯后端注入——落点仍是来源标注的回落分支：payload.agentName 即前端 badge
-        // 回落来源；`project`/`nodeName` 对内核恒空）。非内核会话 payload 逐字节不变
-        // （AskUserBuildJsonSpec V11b 的字节一致性防线不受影响）。
-        val payload =
-          if isKernelSession(srcSession) then
-            payload0.deepMerge(Json.obj("agentName" -> subagentAskLabel(state.sessionName, srcSession).asJson))
-          else payload0
-        // D6 批 F1（方案 A 监督补齐件，spec §3.2/§3.3）：节点提问留痕 node-ask
-        // 事件——分发器监督从实时把关变审计可见（FlowMapEventLog 既有基座，
-        // NodeEngine start-aborted 等写入点先例）。仅项目节点会话留痕（分发器
-        // 提问本就在监督链内）；best-effort——留痕失败绝不阻断提问链。
-        val nodeAskEventIO = (state.flowNodeId, askProject) match
-          case (Some(nodeId), Some(proj)) =>
-            val q0 = items.headOption.map(_.question).getOrElse("")
-            val short = if q0.length > 40 then q0.take(37) + "..." else q0
-            val multi = if items.length > 1 then s" (+${items.length - 1} more)" else ""
-            val summary =
-              s"node=${askNodeName.getOrElse(nodeId)} requestId=$requestId ask: $short$multi"
-            state.sandboxRoot.orElse(state.projectRoot) match
-              case Some(workspace) =>
-                nebflow.core.project.FlowMapEventLog
-                  .append(workspace, proj, nodeId, "node-ask", summary)
-                  .handleErrorWith(e => logger.warn(s"node-ask event append failed (node=$nodeId): ${e.getMessage}"))
+        BotIdentityResolver.resolveAskSourceAgent(state.sessionId, agentDef.name, resources.sessionStore).flatMap {
+          srcAgent =>
+            val srcSession = state.sessionId.getOrElse("")
+            val rootSid =
+              Option(state.session.rootSessionId).filter(_.nonEmpty).getOrElse(state.sessionId.getOrElse(""))
+            // D6 批 F1（G9 来源标注）：项目上下文随 payload 携带——项目节点=flowNodeName
+            // （spawn 置位路径 a），分发器提问标注 "dispatcher"；非项目会话（Nebula
+            // 自问/REPL）无此两字段，前端 badge 回落 agentName（不回归）。
+            val askProject = state.projectName
+            val askNodeName =
+              if state.isDispatcher then Some("dispatcher") else state.flowNodeName
+            // 归属命名批（2026-11-05 作者令「问题卡片要显示 delegate / node 的名字」）：
+            // 卡片归属首段 = 发起实体**自身名**，解析单点 = AgentActor.askOwnerNameOf
+            // （内部走 DelegateRegistry.ownerNameOf，与后台任务归属批同源同判据）：
+            //   · delegate 会话本人提问 ⇒ 自己的批次短名；
+            //   · 节点会话提问 ⇒ 所属 delegate（节点会话 rootSessionId 即委托它的
+            //     delegate——NodeEngine 自根，见 DelegateFlowHosts.mount）；
+            //   · Nebula 自问 / 项目分发器（dispatcher-*，非 delegate 会话）/ 无名旧记录
+            //     ⇒ None（载荷零键，前端回落项目名）。
+            val askOwnerName = askOwnerNameOf(state.sessionId, state.rootSessionId)
+            val payload0 = buildAskUserJson(
+              Some(rootSid),
+              srcAgent,
+              items,
+              Some(srcAgent),
+              Some(srcSession),
+              askProject,
+              askNodeName,
+              askOwnerName,
+              askAttachments
+            )
+            // U3（2026-09-11 作者裁定）：内核会话的来源标注覆盖为 `subagent · <任务摘要>`
+            // （纯后端注入——落点仍是来源标注的回落分支：payload.agentName 即前端 badge
+            // 回落来源；`project`/`nodeName` 对内核恒空）。非内核会话 payload 逐字节不变
+            // （AskUserBuildJsonSpec V11b 的字节一致性防线不受影响）。
+            val payload =
+              if isKernelSession(srcSession) then
+                payload0.deepMerge(Json.obj("agentName" -> subagentAskLabel(state.sessionName, srcSession).asJson))
+              else payload0
+            // D6 批 F1（方案 A 监督补齐件，spec §3.2/§3.3）：节点提问留痕 node-ask
+            // 事件——分发器监督从实时把关变审计可见（FlowMapEventLog 既有基座，
+            // NodeEngine start-aborted 等写入点先例）。仅项目节点会话留痕（分发器
+            // 提问本就在监督链内）；best-effort——留痕失败绝不阻断提问链。
+            val nodeAskEventIO = (state.flowNodeId, askProject) match
+              case (Some(nodeId), Some(proj)) =>
+                val q0 = items.headOption.map(_.question).getOrElse("")
+                val short = if q0.length > 40 then q0.take(37) + "..." else q0
+                val multi = if items.length > 1 then s" (+${items.length - 1} more)" else ""
+                val summary =
+                  s"node=${askNodeName.getOrElse(nodeId)} requestId=$requestId ask: $short$multi"
+                state.sandboxRoot.orElse(state.projectRoot) match
+                  case Some(workspace) =>
+                    nebflow.core.project.FlowMapEventLog
+                      .append(workspace, proj, nodeId, "node-ask", summary)
+                      .handleErrorWith(e =>
+                        logger.warn(s"node-ask event append failed (node=$nodeId): ${e.getMessage}")
+                      )
+                  case None =>
+                    logger.warn(s"node-ask event skipped: no workspace path (node=$nodeId)")
+              case _ => IO.unit
+            // 🔴 本批「非阻塞-only」后**无等待态标记**：提问一律非阻塞（发起即返回），
+            // 本命令的 `replyTo` 只指向答案桥（`AgentCommand.AskUser` 的答复在后续 turn
+            // 边界经 `ImmediateInput` 投达）⇒ 无 `WaitingForUser` 标注、无
+            // `DelegateBudget.pause`（等待从未发生，无配对物；误标即造出「永不解除的
+            // 等待」，误 pause 即把没暂停的预算重复 resume）。历史门控判据
+            // `AskMode.parksTurn` 已随阻塞腿一并移除。
+            val sendIO = resources.interactionHubRef.get.flatMap {
+              case Some(hub) =>
+                // 等待态标记（R2 wait-timeout-fix，2026-09-03 作者裁定）：**只**在本次
+                // 派发确有等待答复的调用方时标注 —— `TaskStuckWatcher` 据此豁免该会话
+                // （否则「等人回答」会被判成真卡死并触发破坏性的 Stop→hard-cancel 链），
+                // 且内核的 3600s wall-clock 预算在等待期暂停（R11 第 4 层 / U1=C-a +
+                // U8=(ii)：等待无界/不计入预算）。
+                // 🔴 2026-10-09 作者裁定拆除（追加式注释，原块保持原样）：该 wall-clock
+                // 预算已整体拆除——下方 `DelegateBudget.pause` 现为墓碑壳无害 no-op；
+                // 等待期治理只剩本处 `WaitingForUser` 豁免（TaskStuckWatcher）。
+                //
+                //
+                // 🔴 本批（root 2026-10-02 令 #462 裁①「非阻塞-only」）后的判据 = **命令面
+                // 客观事实** `awaitsAnswer`，不再是历史工具面模式枚举 `AskMode.parksTurn`：
+                // `AskUserQuestionTool` 一律非阻塞 ⇒ 恒 `false`（无 WaitingForUser、无
+                // pause）；`ProjectTool.pathPanel` 仍在自己的 fiber 里阻塞等待并把
+                // 答案作为返回值消费（`applyPanelAnswer` → `createChain`）⇒ 置 `true`。
+                // 配对恢复点 = 该调用方的答复单点（pathPanel 走
+                // `AskUserPrompt.answerLanded`）。
+                val waitMarks: IO[Unit] =
+                  if awaitsAnswer then
+                    touchRegistryActivity(resources, state.sessionId, AgentStatus.WaitingForUser) *>
+                      DelegateBudget.pause(srcSession)
+                  else IO.unit
+                waitMarks *>
+                  (hub ! InteractionHubCommand.Request(
+                    InteractionRequest(
+                      requestId = requestId,
+                      kind = InteractionKind.AskUser,
+                      payload = payload,
+                      reply = InteractionReply.AskUserReply(replyToOpt),
+                      rootSessionId = rootSid,
+                      sourceAgent = srcAgent,
+                      sourceSession = srcSession
+                    )
+                  )).void *> nodeAskEventIO
               case None =>
-                logger.warn(s"node-ask event skipped: no workspace path (node=$nodeId)")
-          case _ => IO.unit
-        // 🔴 本批「非阻塞-only」后**无等待态标记**：提问一律非阻塞（发起即返回），
-        // 本命令的 `replyTo` 只指向答案桥（`AgentCommand.AskUser` 的答复在后续 turn
-        // 边界经 `ImmediateInput` 投达）⇒ 无 `WaitingForUser` 标注、无
-        // `DelegateBudget.pause`（等待从未发生，无配对物；误标即造出「永不解除的
-        // 等待」，误 pause 即把没暂停的预算重复 resume）。历史门控判据
-        // `AskMode.parksTurn` 已随阻塞腿一并移除。
-        val sendIO = resources.interactionHubRef.get.flatMap {
-          case Some(hub) =>
-            // 等待态标记（R2 wait-timeout-fix，2026-09-03 作者裁定）：**只**在本次
-            // 派发确有等待答复的调用方时标注 —— `TaskStuckWatcher` 据此豁免该会话
-            // （否则「等人回答」会被判成真卡死并触发破坏性的 Stop→hard-cancel 链），
-            // 且内核的 3600s wall-clock 预算在等待期暂停（R11 第 4 层 / U1=C-a +
-            // U8=(ii)：等待无界/不计入预算）。
-            // 🔴 2026-10-09 作者裁定拆除（追加式注释，原块保持原样）：该 wall-clock
-            // 预算已整体拆除——下方 `DelegateBudget.pause` 现为墓碑壳无害 no-op；
-            // 等待期治理只剩本处 `WaitingForUser` 豁免（TaskStuckWatcher）。
-            //
-            //
-            // 🔴 本批（root 2026-10-02 令 #462 裁①「非阻塞-only」）后的判据 = **命令面
-            // 客观事实** `awaitsAnswer`，不再是历史工具面模式枚举 `AskMode.parksTurn`：
-            // `AskUserQuestionTool` 一律非阻塞 ⇒ 恒 `false`（无 WaitingForUser、无
-            // pause）；`ProjectTool.pathPanel` 仍在自己的 fiber 里阻塞等待并把
-            // 答案作为返回值消费（`applyPanelAnswer` → `createChain`）⇒ 置 `true`。
-            // 配对恢复点 = 该调用方的答复单点（pathPanel 走
-            // `AskUserPrompt.answerLanded`）。
-            val waitMarks: IO[Unit] =
-              if awaitsAnswer then
-                touchRegistryActivity(resources, state.sessionId, AgentStatus.WaitingForUser) *>
-                  DelegateBudget.pause(srcSession)
-              else IO.unit
-            waitMarks *>
-              (hub ! InteractionHubCommand.Request(
-                InteractionRequest(
-                  requestId = requestId,
-                  kind = InteractionKind.AskUser,
-                  payload = payload,
-                  reply = InteractionReply.AskUserReply(replyToOpt),
-                  rootSessionId = rootSid,
-                  sourceAgent = srcAgent,
-                  sourceSession = srcSession
-                )
-              )).void *> nodeAskEventIO
-          case None =>
-            // 承接面缺席（early boot / headless / harness）：问题从未上卡 ⇒ 答复
-            // 永不投达。本腿对 `replyTo` 给出**可判读的失败信号**（自描述：失败
-            // 类别 + requestId + sourceAgent，见 [[nebflow.shared.AskUserDispatch]]），
-            // 而不是空载荷 —— 空载荷在订阅腿那里与「用户没答」同形：桥会把它当
-            // 用户答复注入会话，面板会把它当「用户关闭了面板」静默搁置。两个订阅
-            // 腿都据该信号分支处理（桥不注入、面板明确报错）。
-            val failure = AskUserDispatch.unavailable(requestId, srcAgent)
-            logger.warn(
-              s"AskUser dispatch FAILED (${AskUserDispatch.UnavailableCode}): InteractionHub is not " +
-                s"available — the question was never shown and the answer can never be delivered " +
-                s"(requestId=$requestId sourceAgent=$srcAgent)"
-            ) *>
-              replyToOpt.fold(IO.unit)(replyTo => (replyTo ! failure).attempt.void)
-        }
-        sendIO *> IO.pure(processing(agentDef, resources, depth, parentRef, state, pending))
+                // 承接面缺席（early boot / headless / harness）：问题从未上卡 ⇒ 答复
+                // 永不投达。本腿对 `replyTo` 给出**可判读的失败信号**（自描述：失败
+                // 类别 + requestId + sourceAgent，见 [[nebflow.shared.AskUserDispatch]]），
+                // 而不是空载荷 —— 空载荷在订阅腿那里与「用户没答」同形：桥会把它当
+                // 用户答复注入会话，面板会把它当「用户关闭了面板」静默搁置。两个订阅
+                // 腿都据该信号分支处理（桥不注入、面板明确报错）。
+                val failure = AskUserDispatch.unavailable(requestId, srcAgent)
+                logger.warn(
+                  s"AskUser dispatch FAILED (${AskUserDispatch.UnavailableCode}): InteractionHub is not " +
+                    s"available — the question was never shown and the answer can never be delivered " +
+                    s"(requestId=$requestId sourceAgent=$srcAgent)"
+                ) *>
+                  replyToOpt.fold(IO.unit)(replyTo => (replyTo ! failure).attempt.void)
+            }
+            sendIO *> IO.pure(processing(agentDef, resources, depth, parentRef, state, pending))
         }
 
       // --- Set permission deferred while processing (P1 fallback, hub absent) ---

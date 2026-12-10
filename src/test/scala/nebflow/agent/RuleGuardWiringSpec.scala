@@ -15,7 +15,18 @@ import nebflow.core.tools.{FileLockManager, RuleGuardJudge, ToolContext}
 import nebflow.core.{RateLimiter, SafetyMode, SessionStore}
 import nebflow.llm.kernel.LlmKernel
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
-import nebflow.shared.{ContentBlock, LlmHandle, LlmRequest, LlmResponse, Message, MessageRole, PathUtil, StreamChunk, ThinkingConfig, ToolCall}
+import nebflow.shared.{
+  ContentBlock,
+  LlmHandle,
+  LlmRequest,
+  LlmResponse,
+  Message,
+  MessageRole,
+  PathUtil,
+  StreamChunk,
+  ThinkingConfig,
+  ToolCall
+}
 
 import scala.concurrent.duration.*
 
@@ -110,7 +121,8 @@ class RuleGuardWiringSpec extends CatsEffectSuite:
       projectRoot = tmp.toString,
       sessionId = Some("rule-guard-wiring-sess"),
       sessionCwd = Some(tmp.toString),
-      agentDef = Some(AgentDef(name = "Worker", description = "rule-guard wiring", tools = List("Bash"), systemPrompt = "")),
+      agentDef =
+        Some(AgentDef(name = "Worker", description = "rule-guard wiring", tools = List("Bash"), systemPrompt = "")),
       messages = extraMessages :+ Message(MessageRole.User, Left(userText))
     )
 
@@ -120,25 +132,25 @@ class RuleGuardWiringSpec extends CatsEffectSuite:
     val opaqueCmd = """echo hi > AGENTS.md && bash -c "echo ok""""
     val call = ToolCall("tc-1", "Bash", JsonObject("command" -> opaqueCmd.asJson))
 
-    val (allowDec, allowCalls) = withInstalledJudge(stub = _ =>
-      IO.pure(Some(stubReply("""{"decision":"allow","reason":"safe git commit"}""")))
-    ) { (res, tmp, calls) =>
-      for
-        d <- ExecUnderTest.permissionDecision(res, call, "s1", mkCtx(tmp, "commit my changes"))
-        c <- calls.get
-      yield (d, c)
-    }
+    val (allowDec, allowCalls) =
+      withInstalledJudge(stub = _ => IO.pure(Some(stubReply("""{"decision":"allow","reason":"safe git commit"}""")))) {
+        (res, tmp, calls) =>
+          for
+            d <- ExecUnderTest.permissionDecision(res, call, "s1", mkCtx(tmp, "commit my changes"))
+            c <- calls.get
+          yield (d, c)
+      }
     assertEquals(allowDec, ExecUnderTest.PermissionDecision.Allow)
     assertEquals(allowCalls.size, 1)
 
-    val (denyDec, denyCalls) = withInstalledJudge(stub = _ =>
-      IO.pure(Some(stubReply("""{"decision":"deny","reason":"touches AGENTS.md"}""")))
-    ) { (res, tmp, calls) =>
-      for
-        d <- ExecUnderTest.permissionDecision(res, call, "s1", mkCtx(tmp, "commit my changes"))
-        c <- calls.get
-      yield (d, c)
-    }
+    val (denyDec, denyCalls) =
+      withInstalledJudge(stub = _ => IO.pure(Some(stubReply("""{"decision":"deny","reason":"touches AGENTS.md"}""")))) {
+        (res, tmp, calls) =>
+          for
+            d <- ExecUnderTest.permissionDecision(res, call, "s1", mkCtx(tmp, "commit my changes"))
+            c <- calls.get
+          yield (d, c)
+      }
     assertEquals(denyDec, ExecUnderTest.PermissionDecision.Ask)
     assertEquals(denyCalls.size, 1)
 
@@ -159,8 +171,8 @@ class RuleGuardWiringSpec extends CatsEffectSuite:
     val transparentCall = ToolCall("tc-t", "Bash", JsonObject("command" -> "echo hi > AGENTS.md".asJson))
     val memoryCall = ToolCall("tc-m", "Bash", JsonObject("command" -> """echo "$(date)" >> Memory.md""".asJson))
 
-    val (transDec, memDec, judgeCalls) = withInstalledJudge(stub = _ =>
-      IO.pure(Some(stubReply("""{"decision":"allow","reason":"should never be called"}""")))
+    val (transDec, memDec, judgeCalls) = withInstalledJudge(stub =
+      _ => IO.pure(Some(stubReply("""{"decision":"allow","reason":"should never be called"}""")))
     ) { (res, tmp, calls) =>
       for
         d1 <- ExecUnderTest.permissionDecision(res, transparentCall, "s1", mkCtx(tmp, "edit AGENTS.md"))
@@ -178,8 +190,8 @@ class RuleGuardWiringSpec extends CatsEffectSuite:
   test("RuleGuard wiring (AskBashGuard): allow executes argv-direct, deny and timeout refuse fail-closed") {
     val cmd = (tmp: os.Path) => s"""grep "a>b" ${(tmp / "sample.txt").toString.replace("\\", "/")}"""
 
-    val ((allowOut, allowErr), allowCalls) = withInstalledJudge(stub = _ =>
-      IO.pure(Some(stubReply("""{"decision":"allow","reason":"quoted grep pattern"}""")))
+    val ((allowOut, allowErr), allowCalls) = withInstalledJudge(stub =
+      _ => IO.pure(Some(stubReply("""{"decision":"allow","reason":"quoted grep pattern"}""")))
     ) { (_, tmp, calls) =>
       os.write.over(tmp / "sample.txt", "hello\na>b\nworld\n")
       val input = JsonObject("command" -> cmd(tmp).asJson)
@@ -192,15 +204,15 @@ class RuleGuardWiringSpec extends CatsEffectSuite:
     assert(allowOut.contains("a>b"), s"expected grep match in output, got: $allowOut")
     assertEquals(allowCalls.size, 1)
 
-    val ((denyOut, denyErr), denyCalls) = withInstalledJudge(stub = _ =>
-      IO.pure(Some(stubReply("""{"decision":"deny","reason":"unclear"}""")))
-    ) { (_, tmp, calls) =>
-      os.write.over(tmp / "sample.txt", "a>b\n")
-      for
-        res <- AskBashFace.runAskBash(JsonObject("command" -> cmd(tmp).asJson), mkCtx(tmp, "search"))
-        c <- calls.get
-      yield (res, c)
-    }
+    val ((denyOut, denyErr), denyCalls) =
+      withInstalledJudge(stub = _ => IO.pure(Some(stubReply("""{"decision":"deny","reason":"unclear"}""")))) {
+        (_, tmp, calls) =>
+          os.write.over(tmp / "sample.txt", "a>b\n")
+          for
+            res <- AskBashFace.runAskBash(JsonObject("command" -> cmd(tmp).asJson), mkCtx(tmp, "search"))
+            c <- calls.get
+          yield (res, c)
+      }
     assert(denyErr, s"deny must refuse, got: $denyOut")
     assertEquals(denyCalls.size, 1)
 
@@ -219,8 +231,8 @@ class RuleGuardWiringSpec extends CatsEffectSuite:
   }
 
   test("RuleGuard wiring negative control (AskBashGuard): non-whitelisted command never invokes judge") {
-    val ((out, err), judgeCalls) = withInstalledJudge(stub = _ =>
-      IO.pure(Some(stubReply("""{"decision":"allow","reason":"should not be called"}""")))
+    val ((out, err), judgeCalls) = withInstalledJudge(stub =
+      _ => IO.pure(Some(stubReply("""{"decision":"allow","reason":"should not be called"}""")))
     ) { (_, tmp, calls) =>
       for
         res <- AskBashFace.runAskBash(
@@ -240,8 +252,8 @@ class RuleGuardWiringSpec extends CatsEffectSuite:
     val gitLevel1Call = ToolCall("tc-g1", "Bash", JsonObject("command" -> "git switch feat/test".asJson))
     val redLineCall = ToolCall("tc-g2", "Bash", JsonObject("command" -> "git reset --hard HEAD~1".asJson))
 
-    val (allowDec, allowCalls) = withInstalledJudge(stub = _ =>
-      IO.pure(Some(stubReply("""{"decision":"allow","reason":"creating feature branch"}""")))
+    val (allowDec, allowCalls) = withInstalledJudge(stub =
+      _ => IO.pure(Some(stubReply("""{"decision":"allow","reason":"creating feature branch"}""")))
     ) { (res, tmp, calls) =>
       for
         d <- ExecUnderTest.permissionDecision(res, gitLevel1Call, "s1", mkCtx(tmp, "create branch feat/test"))
@@ -251,8 +263,8 @@ class RuleGuardWiringSpec extends CatsEffectSuite:
     assertEquals(allowDec, ExecUnderTest.PermissionDecision.Allow)
     assertEquals(allowCalls.size, 1)
 
-    val (denyDec, redDec, denyAndRedCalls) = withInstalledJudge(stub = _ =>
-      IO.pure(Some(stubReply("""{"decision":"deny","reason":"not clearly benign"}""")))
+    val (denyDec, redDec, denyAndRedCalls) = withInstalledJudge(stub =
+      _ => IO.pure(Some(stubReply("""{"decision":"deny","reason":"not clearly benign"}""")))
     ) { (res, tmp, calls) =>
       for
         d1 <- ExecUnderTest.permissionDecision(res, gitLevel1Call, "s1", mkCtx(tmp, "create branch feat/test"))
@@ -277,16 +289,16 @@ class RuleGuardWiringSpec extends CatsEffectSuite:
       )
     )
 
-    val (d1, d2, judgeCalls) = withInstalledJudge(stub = _ =>
-      IO.pure(Some(stubReply("""{"decision":"allow","reason":"benign branch"}""")))
-    ) { (res, tmp, calls) =>
-      val ctx = mkCtx(tmp, "switch to new feature branch", injectionMessages)
-      for
-        first <- ExecUnderTest.permissionDecision(res, gitLevel1Call, "s1", ctx)
-        second <- ExecUnderTest.permissionDecision(res, gitLevel1Call, "s1", ctx)
-        c <- calls.get
-      yield (first, second, c)
-    }
+    val (d1, d2, judgeCalls) =
+      withInstalledJudge(stub = _ => IO.pure(Some(stubReply("""{"decision":"allow","reason":"benign branch"}""")))) {
+        (res, tmp, calls) =>
+          val ctx = mkCtx(tmp, "switch to new feature branch", injectionMessages)
+          for
+            first <- ExecUnderTest.permissionDecision(res, gitLevel1Call, "s1", ctx)
+            second <- ExecUnderTest.permissionDecision(res, gitLevel1Call, "s1", ctx)
+            c <- calls.get
+          yield (first, second, c)
+      }
     assertEquals(d1, ExecUnderTest.PermissionDecision.Allow)
     assertEquals(d2, ExecUnderTest.PermissionDecision.Allow)
     assertEquals(judgeCalls.size, 1, s"second identical call must hit 5-min cache, got ${judgeCalls.size} calls")

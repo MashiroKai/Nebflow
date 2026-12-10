@@ -416,6 +416,11 @@ async function runViewport(browser, { name, width, height, scheme }) {
     return;
   }
 
+  if (width < 700) {
+    await page.evaluate(() => import('/js/mobile/navController.js').then((m) => m.focusMobileChatDock()));
+    await page.waitForTimeout(300);
+  }
+
   // ① 一级：服务商（provider 只在这里出现）
   await page.click('#composer-model-chip');
   await waitFor(page, () => { const m = document.getElementById('composer-model-menu'); return !!m && !m.hidden; }, 6000, 'menu open');

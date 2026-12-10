@@ -185,11 +185,7 @@ class DeletedToolGuardSpec extends FunSuite:
     println(s"[TOMBSTONE-RECEIPT] $receipt")
     assert(receipt.startsWith("Tool 'AgentFlow' is not available."), receipt)
     assert(receipt.contains("retired"), s"the receipt must say the tool is retired: $receipt")
-    assert(receipt.contains("ChainWrite"), s"the receipt must point at the only live entry (ChainWrite): $receipt")
-    assert(
-      receipt.contains("MODE"),
-      s"the receipt must separate the MODE name from the retired tool: $receipt"
-    )
+    assert(receipt.contains("Subagent"), s"the receipt must point at Subagent: $receipt")
 
   test("registry face is unchanged by the R2 retirement — Mail is registered, ghost names are not"):
     assert(ToolRegistry.TOOL_MAP.contains("Mail"), "Mail must stay registered (single message primitive)")

@@ -139,11 +139,13 @@ async function walk(dir, ext) {
 
 /** 语法去注释（字符串/模板字面量感知：`//` `/*` 出现在字面量里不得当注释）。
  *  JS 与 Scala 的注释语法在这两种形态上一致 ⇒ 同一实现服务两侧。 */
-function stripComments(src) {
+function stripComments(src, isJs = false) {
   let out = '';
   let i = 0;
   const n = src.length;
   let quote = null;
+  const REGEX_PREV = new Set('(=,:!&|?{};[~+-*%^<>\n'.split(''));
+  const REGEX_KW = /(?:return|typeof|void|delete|throw|case|in|of|new|else|await|yield)$/;
   while (i < n) {
     const c = src[i];
     const d = src[i + 1];
@@ -173,6 +175,35 @@ function stripComments(src) {
       while (i < n && !(src[i] === '*' && src[i + 1] === '/')) i++;
       i += 2;
       continue;
+    }
+    if (isJs && c === '/') {
+      const trimmed = out.trimEnd();
+      const prev = trimmed.slice(-1);
+      if (!trimmed || REGEX_PREV.has(prev) || REGEX_KW.test(trimmed)) {
+        out += c;
+        i++;
+        let inClass = false;
+        while (i < n) {
+          const rc = src[i];
+          out += rc;
+          if (rc === '\\') {
+            out += src[i + 1] ?? '';
+            i += 2;
+            continue;
+          }
+          if (rc === '[') inClass = true;
+          else if (rc === ']' && inClass) inClass = false;
+          else if (rc === '/' && !inClass) {
+            i++;
+            break;
+          } else if (rc === '\n') {
+            i++;
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
     }
     out += c;
     i++;
@@ -265,7 +296,7 @@ function fullPath(segs) {
 const frontend = new Map(); // path -> Set<相对路径>
 for (const file of await walk(WEB_JS, '.js')) {
   const rel = relative(ROOT, file);
-  const src = stripComments(await readFile(file, 'utf8'));
+  const src = stripComments(await readFile(file, 'utf8'), true);
   for (const lit of stringLiterals(src)) {
     if (!lit.startsWith('/api/')) continue;
     const p = normalizePath(lit);
@@ -385,6 +416,8 @@ if (process.argv.includes('--emit-paths')) {
       const b = bes[i];
       if (b !== undefined && b !== ':') out.push(b); // 后端字面量优先（模板在此必须落成它）
       else if (fes[i] !== ':') out.push(fes[i]);
+      else if (fes[i - 1] === 'chunks') out.push('0'); // IntVar(index) in UploadRoutes
+      else if (fes[i - 1] === 'nf-obj') out.push('00000000000000000000000000000000'); // 32-char hex cid in NfFileRoutes
       else out.push('probe-id');
     }
     return '/' + out.join('/');

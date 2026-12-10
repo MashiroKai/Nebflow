@@ -150,7 +150,7 @@ export async function bootChat(page, { history = historyFixture(), onWsRoute } =
       else if (m.type === 'getSessions' || m.type === 'listSessions') sendSessions();
       else if (m.type === 'getHistory') {
         ws.send(JSON.stringify({
-          type: 'historyPage', sessionId: m.sessionId, messages: history,
+          type: 'historyPage', sessionId: m.sessionId, requestId: m.requestId, messages: history,
           hasMore: false, offset: 0, total: history.length,
         }));
       }

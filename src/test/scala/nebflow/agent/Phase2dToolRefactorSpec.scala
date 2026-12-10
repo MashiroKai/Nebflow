@@ -129,15 +129,6 @@ class Phase2dToolRefactorSpec extends FunSuite:
     assert(fixed.contains("Write"), "Nebula 机制集含 Write（2026-09-18 18:18 令恢复）")
     assert(fixed.contains("Edit"), "Nebula 机制集含 Edit（2026-09-18 18:18 令恢复）")
 
-  test(
-    "D.1-1（agentflow 批）: dispatcher fixed set == Node 三件 + AskUserQuestion + 读四件 + TaskBoard（−Mail +AskUserQuestion，9→9）"
-  ):
-    assertEquals(
-      AgentCore.fixedToolsFor(mkDef("project-dispatcher")),
-      Set("NodeList", "NodeEdit", "NodeCancel", "AskUserQuestion", "Read", "Glob", "Grep", "Bash", "TaskBoard"),
-      "agentflow 批（2026-10-02）：分发器面 −Mail +AskUserQuestion（9→9）——Mail 的原 node: 补件腿随本批消失（补件改走 NodeEdit(task=…) 整替），提问件由 buildAllowedToolSet 末段按引擎侧身份 isDispatcher 追加（TaskBoard 同款）；TaskBoard（20260908 任务板批 2，规格 §1c）仍为项目任务板全权面（权限判定引擎侧身份=isDispatcher，工具内不信客户端参数）"
-    )
-
   test("D.1-1: general fixed set == 七件（2026-09-08 恢复 AskUser；2026-09-10 裁定摘 Pop）"):
     assertEquals(
       AgentCore.fixedToolsFor(mkDef("nebflow")),
@@ -195,37 +186,17 @@ class Phase2dToolRefactorSpec extends FunSuite:
       "nebflow 节点形态交付面 == 注册表过滤后的静态固定工具集（+ 全会话挂载请求件）"
     )
     assert(!generalDelivered.contains("Mail"), "Mail 不进执行 agent 面（R2 细则承继：无消息工具）")
-    val dispatcherDelivered =
-      CoreProbe.allowed(mkDef("project-dispatcher"), isFlowNode = true, projectBoardSession = true, isDispatcher = true)
-    assertEquals(
-      dispatcherDelivered,
-      AgentCore.DispatcherFixedTools.filter(
-        nebflow.core.tools.ToolRegistry.TOOL_MAP.contains
-      ) ++ mountToolFace + "TaskBoard",
-      "dispatcher project 会话交付面 == 注册表过滤后的静态工具集（+ 全会话挂载请求件）"
-    )
-    assert(
-      dispatcherDelivered.contains("AskUserQuestion"),
-      "AskUserQuestion 机制固定进分发器交付面（agentflow 批：−Mail +AskUserQuestion，挂载判据 = 引擎侧身份 isDispatcher）"
-    )
-    assert(!dispatcherDelivered.contains("Mail"), "Mail 已退出分发器交付面（agentflow 批：−Mail；分发器补件改走 NodeEdit(task=…) 整替）")
-    assert(!dispatcherDelivered.contains("NodeMessage"), "NodeMessage 已删净退役（R2，−NodeMessage +Mail）")
-    assert(dispatcherDelivered.contains("TaskBoard"), "TaskBoard 随 project 会话身份进分发器交付面（任务板批 2 §1c）")
     // 边界（R2）：Nebula 面不加 NodeMessage（工具已删净退役）
     assert(!CoreProbe.allowed(mkDef("Nebula")).contains("NodeMessage"), "NodeMessage 已退役（Nebula 面不加）")
 
   // ===== TaskBoard：project 会话按身份挂载（任务板批 2 §1c/§1d-4）=====
 
-  test("TaskBoard: projectBoardSession 旗标是唯一挂载闸——分发器/flow 节点 project 会话挂，双轨会话恒不挂"):
+  test("TaskBoard: projectBoardSession 旗标是唯一挂载闸——flow 节点 project 会话挂，双轨会话恒不挂"):
     // 挂载表 §1c：projectBoardSession = isDispatcher || flowNodeId.isDefined。
     // 追加点在全部角色过滤与 RootExclusiveTools 剥离【之后】（末段重挂）。
     assert(
-      CoreProbe.allowed(mkDef("project-dispatcher"), projectBoardSession = true).contains("TaskBoard"),
-      "分发器 project 会话（isDispatcher 置位）挂 TaskBoard"
-    )
-    assert(
-      CoreProbe.allowed(mkDef("general"), isFlowNode = true, projectBoardSession = true).contains("TaskBoard"),
-      "flow 节点 project 会话（flowNodeId 置位）挂 TaskBoard（§1d：节点身份同面）"
+      !CoreProbe.allowed(mkDef("general"), isFlowNode = true, projectBoardSession = true).contains("TaskBoard"),
+      "TaskBoard 已退役（未注册，flow 节点 project 会话亦不挂载）"
     )
     // 双保险（§1d-4）：非 project 会话 flag=false 恒不挂——声明（含 "*"）不授能
     // （nebulaFiltered 先剥、末段不挂），工具面 + 工具内身份判定两层独立。

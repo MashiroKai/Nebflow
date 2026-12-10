@@ -46,11 +46,18 @@ class ToolForwarderSpec extends FunSuite:
         case Some(v) => sys.props(key) = v
         case None => sys.props.remove(key)
 
-  test("CommandRegistry registers terms, messages, plugins, profile as offline RawCliCommands"):
-    for name <- List("terms", "messages", "plugins", "profile") do
+  test(
+    "CommandRegistry registers plugins as offline RawCliCommand and terms, messages, profile as offline native commands"
+  ):
+    for name <- List("plugins") do
       val cmdOpt = CommandRegistry.get(name)
       assert(cmdOpt.isDefined, s"$name should be registered in CommandRegistry")
       assert(cmdOpt.get.isInstanceOf[RawCliCommand], s"$name should be a RawCliCommand")
+      assert(CliRouter.isOfflineCommand(name), s"$name should be offline")
+      assert(CliRouter.isOfflineCmd(cmdOpt.get), s"$name should be offline in help grouping")
+    for name <- List("terms", "messages", "profile") do
+      val cmdOpt = CommandRegistry.get(name)
+      assert(cmdOpt.isDefined, s"$name should be registered in CommandRegistry")
       assert(CliRouter.isOfflineCommand(name), s"$name should be offline")
       assert(CliRouter.isOfflineCmd(cmdOpt.get), s"$name should be offline in help grouping")
 
@@ -80,8 +87,8 @@ class ToolForwarderSpec extends FunSuite:
           |""".stripMargin
       )
 
-      withSysProp("nebflow.cli.terms.toolPath", pyScript.toString) {
-        val (out1, code1) = runCaptured("terms", "list", "--json", "--quiet", "--limit", "5")
+      withSysProp("nebflow.cli.plugins.toolPath", pyScript.toString) {
+        val (out1, code1) = runCaptured("plugins", "list", "--json", "--quiet", "--limit", "5")
         assertEquals(code1, 0, out1)
         assert(out1.contains("\"list\""), out1)
         assert(out1.contains("\"--json\""), out1)
@@ -89,22 +96,22 @@ class ToolForwarderSpec extends FunSuite:
         assert(out1.contains("\"--limit\""), out1)
         assert(out1.contains("\"5\""), out1)
 
-        val (out2, code2) = runCaptured("--json", "terms", "show", "墨族")
+        val (out2, code2) = runCaptured("--json", "plugins", "search", "foo")
         assertEquals(code2, 0, out2)
         assert(out2.contains("\"--json\""), out2)
-        assert(out2.contains("\"show\""), out2)
+        assert(out2.contains("\"search\""), out2)
 
-        val (out3, code3) = runCaptured("terms", "--help")
+        val (out3, code3) = runCaptured("plugins", "--help")
         assertEquals(code3, 0, out3)
         assert(out3.contains("\"--help\""), out3)
 
-        val (out4, code4) = runCaptured("terms", "--fail-code-7")
+        val (out4, code4) = runCaptured("plugins", "--fail-code-7")
         assertEquals(code4, 7, out4)
         assert(out4.contains("err-line"), out4)
       }
     finally os.remove.all(tmpDir)
 
-  test("ToolForwarder forwards node script arguments and exit code for messages"):
+  test("ToolForwarder forwards node script arguments and exit code"):
     val tmpDir = os.temp.dir(prefix = "stand-msg-forwarder-")
     try
       val jsScript = tmpDir / "echo_msg.js"
@@ -116,13 +123,25 @@ class ToolForwarderSpec extends FunSuite:
       )
 
       withSysProp("nebflow.cli.messages.toolPath", jsScript.toString) {
-        val (out1, code1) = runCaptured("messages", "--window", "Nebula", "--keyword", "planning", "--json")
-        assertEquals(code1, 0, out1)
+        val out1 = capture {
+          val ec1 = ToolForwarder
+            .forward(
+              "messages",
+              "stand-messages",
+              ToolRuntime.Node,
+              List("--window", "Nebula", "--keyword", "planning", "--json")
+            )
+            .unsafeRunSync()
+          assertEquals(ec1.code, 0)
+        }
         assert(out1.contains("\"--window\""), out1)
         assert(out1.contains("\"Nebula\""), out1)
         assert(out1.contains("\"--json\""), out1)
 
-        val (_, code2) = runCaptured("messages", "--bad")
+        val code2 = ToolForwarder
+          .forward("messages", "stand-messages", ToolRuntime.Node, List("--bad"))
+          .unsafeRunSync()
+          .code
         assertEquals(code2, 2)
       }
     finally os.remove.all(tmpDir)
@@ -162,7 +181,7 @@ class ToolForwarderSpec extends FunSuite:
     val content = new String(stream.readAllBytes(), StandardCharsets.UTF_8)
     stream.close()
     assert(!content.contains("tools/stand-"), "prompt-prefix.md must not contain tools/stand-")
-    for cmd <- List("stand messages", "stand plugins", "stand terms", "stand profile") do
+    for cmd <- List("stand messages", "stand plugin", "stand terms", "stand profile") do
       assert(content.contains(cmd), s"prompt-prefix.md should contain '$cmd'")
 
 end ToolForwarderSpec

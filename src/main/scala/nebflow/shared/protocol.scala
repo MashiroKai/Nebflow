@@ -745,11 +745,24 @@ object UiMessage:
       val base = Json.obj("type" -> "askUser".asJson, "items" -> m.items.asJson)
       val withRid = m.requestId.filter(_.nonEmpty).fold(base)(r => base.deepMerge(Json.obj("requestId" -> r.asJson)))
       // 附件「仅在场发」：缺席即不落键 ⇒ 无附件载荷与既有形态逐字节相等。
-      val withAtts = m.attachments.filter(_.nonEmpty).fold(withRid)(a => withRid.deepMerge(Json.obj("attachments" -> a.asJson)))
-      val withAgent = m.agentName.map(_.trim).filter(_.nonEmpty).fold(withAtts)(n => withAtts.deepMerge(Json.obj("agentName" -> n.asJson)))
-      val withProj = m.project.map(_.trim).filter(_.nonEmpty).fold(withAgent)(p => withAgent.deepMerge(Json.obj("project" -> p.asJson)))
-      val withNode = m.nodeName.map(_.trim).filter(_.nonEmpty).fold(withProj)(nn => withProj.deepMerge(Json.obj("nodeName" -> nn.asJson)))
-      m.ownerName.map(_.trim).filter(_.nonEmpty).fold(withNode)(on => withNode.deepMerge(Json.obj("ownerName" -> on.asJson)))
+      val withAtts =
+        m.attachments.filter(_.nonEmpty).fold(withRid)(a => withRid.deepMerge(Json.obj("attachments" -> a.asJson)))
+      val withAgent = m.agentName
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .fold(withAtts)(n => withAtts.deepMerge(Json.obj("agentName" -> n.asJson)))
+      val withProj = m.project
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .fold(withAgent)(p => withAgent.deepMerge(Json.obj("project" -> p.asJson)))
+      val withNode = m.nodeName
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .fold(withProj)(nn => withProj.deepMerge(Json.obj("nodeName" -> nn.asJson)))
+      m.ownerName
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .fold(withNode)(on => withNode.deepMerge(Json.obj("ownerName" -> on.asJson)))
     case m: Ask =>
       val base = Json.obj("type" -> "ask".asJson, "question" -> m.question.asJson, "answer" -> m.answer.asJson)
       val withDur = m.durationMs.fold(base)(d => base.deepMerge(Json.obj("durationMs" -> d.asJson)))

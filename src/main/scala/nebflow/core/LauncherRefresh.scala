@@ -95,7 +95,9 @@ object LauncherRefresh:
     else
       val stamp = TsFmt.format(now)
       val hasWinLauncher =
-        os.isFile(installDir / "stand.cmd") || os.isFile(installDir / "stand.exe") || os.isFile(installDir / "stand.ps1")
+        os.isFile(installDir / "stand.cmd") || os.isFile(installDir / "stand.exe") || os.isFile(
+          installDir / "stand.ps1"
+        )
       for
         cmd <- reconcileOne(installDir / "stand.cmd", CmdResource, withBom = false, stamp)
         ps1 = removeLegacyFile(installDir / "stand.ps1")
@@ -128,8 +130,10 @@ object LauncherRefresh:
               candidates += (parent / os.up / os.up)
         }
         candidates.foreach { dir =>
-          if os.exists(dir / "stand.cmd") || os.exists(dir / "stand.ps1") || os.exists(dir / "stand") || os.exists(dir / "stand.exe") then
-            reconcileInstallDir(dir)
+          if os.exists(dir / "stand.cmd") || os.exists(dir / "stand.ps1") || os.exists(dir / "stand") || os.exists(
+              dir / "stand.exe"
+            )
+          then reconcileInstallDir(dir)
         }
       catch case _: Throwable => ()
 end LauncherRefresh

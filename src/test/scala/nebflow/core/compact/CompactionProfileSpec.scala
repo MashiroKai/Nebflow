@@ -74,10 +74,11 @@ class CompactionProfileSpec extends FunSuite:
 
   test("buildCompactReminder routes by sessionId"):
     assert(text(CompactService.buildCompactReminder(0, sessionId = Some("s1"))).contains("NEBULA"))
+    // Batch 1 retired Dispatcher/ProjectNode compaction prompts — they route to RootCompactReminder
     assert(
-      text(CompactService.buildCompactReminder(1, sessionId = Some("dispatcher-x"))).contains("PROJECT DISPATCHER")
+      text(CompactService.buildCompactReminder(1, sessionId = Some("dispatcher-x"))).contains("NEBULA")
     )
-    assert(text(CompactService.buildCompactReminder(1, sessionId = Some("node-x"))).contains("NODE WORKER"))
+    assert(text(CompactService.buildCompactReminder(1, sessionId = Some("node-x"))).contains("NEBULA"))
     assert(text(CompactService.buildCompactReminder(1, isLead = true)).contains("FLOW MANAGER")) // 回归：旧 marker 保留
     assert(text(CompactService.buildCompactReminder(1)).contains("FLOW WORKER"))
 
@@ -91,32 +92,21 @@ class CompactionProfileSpec extends FunSuite:
       )
     do assert(msg.contains(section), s"nebula prompt missing section: $section")
 
-  test("Dispatcher prompt sections"):
-    val msg = text(CompactService.buildCompactReminder(1, sessionId = Some("dispatcher-x")))
-    for section <- Seq("Trigger Task(s)", "Topology Changes Made This Session", "Unfinished Work", "AUTHORITATIVE") do
-      assert(msg.contains(section), s"dispatcher prompt missing section: $section")
-
-  test("Node prompt sections"):
-    val msg = text(CompactService.buildCompactReminder(1, sessionId = Some("node-x")))
-    for section <- Seq(
-        "Task Goal (IMMUTABLE",
-        "Commits:",
-        "Verification:",
-        "Blockers and Lessons",
-        "Remaining Steps",
-        "Result Statement So Far"
-      )
-    do assert(msg.contains(section), s"node prompt missing section: $section")
-
-  test("all prompts keep no-memory-fallback declaration"):
-    val dispatcherMsg = text(CompactService.buildCompactReminder(1, sessionId = Some("dispatcher-x")))
-    assert(
-      dispatcherMsg.contains("NO memory fallback") || dispatcherMsg.contains("NO persistent memory"),
-      s"dispatcher prompt expected: ${dispatcherMsg.take(80)}"
-    )
+  test("Dispatcher and Node sessionIds fall back to Root prompt sections"):
+    val dispMsg = text(CompactService.buildCompactReminder(1, sessionId = Some("dispatcher-x")))
+    assert(dispMsg.contains("Global Mission Board"), s"dispatcher fallback missing Root section")
     val nodeMsg = text(CompactService.buildCompactReminder(1, sessionId = Some("node-x")))
+    assert(nodeMsg.contains("Global Mission Board"), s"node fallback missing Root section")
+
+  test("all active prompts keep no-memory-fallback declaration"):
+    val workerMsg = text(CompactService.buildCompactReminder(1, isLead = false))
     assert(
-      nodeMsg.contains("NO memory fallback") || nodeMsg.contains("NO persistent memory"),
-      s"node prompt expected: ${nodeMsg.take(80)}"
+      workerMsg.contains("NO memory fallback") || workerMsg.contains("NO persistent memory"),
+      s"worker prompt expected: ${workerMsg.take(80)}"
+    )
+    val managerMsg = text(CompactService.buildCompactReminder(1, isLead = true))
+    assert(
+      managerMsg.contains("NO memory fallback") || managerMsg.contains("NO persistent memory"),
+      s"manager prompt expected: ${managerMsg.take(80)}"
     )
 end CompactionProfileSpec

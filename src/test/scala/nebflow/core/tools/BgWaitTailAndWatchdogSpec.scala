@@ -14,7 +14,9 @@ class BgWaitTailAndWatchdogSpec extends CatsEffectSuite:
   override def munitIOTimeout: FiniteDuration = 30.seconds
 
   test("formatBgWaitTail: 截取最近 20 行、≤2000 chars 截断标注、且掩码密钥") {
-    val lines = (1 to 30).map(i => s"line-$i") :+ "Authorization: Bearer secret-token-abc123" :+ "api_key=sk-proj-1234567890abcdef"
+    val lines = (1 to 30).map(i =>
+      s"line-$i"
+    ) :+ "Authorization: Bearer secret-token-abc123" :+ "api_key=sk-proj-1234567890abcdef"
     val tail = BashTool.formatBgWaitTail(lines.mkString("\n"))
     assert(!tail.contains("line-1\n"), s"earlier lines must be trimmed: $tail")
     assert(tail.contains("line-30"), s"recent lines must be kept: $tail")

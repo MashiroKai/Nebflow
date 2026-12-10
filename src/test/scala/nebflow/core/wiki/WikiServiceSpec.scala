@@ -408,7 +408,9 @@ class WikiServiceSpec extends CatsEffectSuite:
     })
   }
 
-  test("createTerm auto-initializes vault, writes GLOSSARY.md, enforces 100-char limit, deduplicates idempotently, and invalidates graph cache") {
+  test(
+    "createTerm auto-initializes vault, writes GLOSSARY.md, enforces 100-char limit, deduplicates idempotently, and invalidates graph cache"
+  ) {
     val s = svc
     val betaVault = tempRoot / "projects" / "beta" / ".stand" / "docs"
     val term100 = "x" * 100
@@ -417,7 +419,10 @@ class WikiServiceSpec extends CatsEffectSuite:
       // Pre-warm graph cache on beta (no vault / no GLOSSARY.md yet)
       g0 <- s.graph(Some("beta"))
       _ = assert(
-        !g0.hcursor.downField("nodes").as[List[io.circe.Json]].getOrElse(Nil)
+        !g0.hcursor
+          .downField("nodes")
+          .as[List[io.circe.Json]]
+          .getOrElse(Nil)
           .exists(n => str(n, "rel").contains("GLOSSARY.md"))
       )
 
