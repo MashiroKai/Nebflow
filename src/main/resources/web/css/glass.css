@@ -710,7 +710,8 @@ html[data-theme="light"] {
 .ui-close-btn,
 .ui-fab,
 .ui-btn-glass,
-.ui-pill-group,
+.ui-pill-group:not(.ui-pill-group--compact),
+.ui-pill-group.ui-pill-group--compact.nf-glass,
 .bot-topbar-pill,
 .header-actions-pill,
 .stand-fab-group.is-pill,
@@ -725,7 +726,8 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   backdrop-filter: var(--nf-glass-input-filter);
   border: 1px solid var(--fab-glass-border, var(--glass-border));
 }
-.ui-pill-group,
+.ui-pill-group:not(.ui-pill-group--compact),
+.ui-pill-group.ui-pill-group--compact.nf-glass,
 .ui-btn-glass,
 .bot-topbar-pill,
 .header-actions-pill,

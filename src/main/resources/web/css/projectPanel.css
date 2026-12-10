@@ -130,17 +130,15 @@
    走 sapphire.css Pattern A（同 .session-delete 等 icon 控件族，2026-09-05）。 */
 .project-unmount-btn {
   flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
-  border: 1px solid transparent;
-  border-radius: var(--ds-radius-input);
+  border: 0;
+  border-radius: var(--ds-radius-pill);
   background: transparent;
   color: var(--color-text-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+  transition: background 150ms ease, color 150ms ease;
 }
 .project-unmount-btn svg { width: 15px; height: 15px; }
 .project-unmount-btn:focus-visible {

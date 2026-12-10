@@ -44,6 +44,7 @@ design-language/
 | `scripts/check-design-spec-sync.mjs` | `references/frontend/design-tokens-ledger.md` + `assets/design-system/tokens.css` |
 | `scripts/check-mobile-dock-float.mjs` | `references/frontend/mobile-chrome-spec.md`（§1.3 浮条座位表 / §1.4 垫层豁免表） |
 | `scripts/check-edge-padding.mjs` | `references/frontend/edge-padding-spec.md`（§3 边缘留白机检登记表） |
+| `scripts/check-action-pill-group.mjs` | `references/frontend/action-pill-group-spec.md`（多按钮统一圆角胶囊组标准 + 全仓门禁） |
 
 > **闸的数法**：前 8 道 = 2026-11-21 取回批的实跑化名单（读「件自己的声明」）；
 > `check-mobile-dock-float` 是**同批追加的第 9 道**（作者裁定 10:41 dock 悬浮），

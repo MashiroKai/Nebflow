@@ -1,0 +1,45 @@
+# 多按钮统一圆角胶囊组规范（Action Pill Group）
+
+> 生效批次：`action-pill-group-standard-and-gate-20261210`（2026-12-10）
+> 资产真源：`src/main/resources/web/css/ui-kit.css`（`.ui-pill-group` / `.ui-pill-group--compact` / `.ui-pill-btn`）+ `src/main/resources/web/css/glass.css`（单源毛玻璃/边框/投影）+ `src/main/resources/web/js/uiKit.js`（`createUiPillGroup`）
+> 自动化门禁：`node scripts/check-action-pill-group.mjs`（`npm run check:action-pill-group`，已接入 `npm run check:static` 与 `npm run check:frontend`）
+
+## 1. 三条硬规则（Desktop 与 Mobile `body.mobile-layer` 同律）
+
+1. **相邻多图标操作按钮必须入胶囊组（`>= 2` 强制合并）**：
+   - 任意工具栏、顶栏角位、面板头部、卡片角位或角落悬浮区，只要在同一行存在 **2 个及以上相邻的纯图标操作按钮**（icon-only action buttons），**必须**包裹在统一的圆角胶囊组容器内，严禁散装独立圆钮/方钮并排或无容器裸排。
+   - **唯一标准容器与 API**：
+     - 通用标准容器：`.ui-pill-group.nf-glass`（JS 动态创建优先调用 `createUiPillGroup(items, { ariaLabel, className })`；密集面板/卡片头部使用 `.ui-pill-group.ui-pill-group--compact`）。
+     - 已登记域胶囊容器（均在 `css/glass.css` 共享单源胶囊材质）：`.bot-topbar-pill`（`#bot-topbar-pill` / `#bot-mobile-topbar-pill`）、`.header-actions-pill`（`#header-actions-pill`）、`.stand-fab-group.is-pill`（`mountCornerFabs`）、`.canvas-zoom-bar`、`.ta-pill`。
+   - **单钮退化与多钮合并**：当容器内动态只有 1 颗按钮时，`.ui-pill-group` 自动退化为紧凑圆/胶囊单钮；当存在 `>= 2` 颗按钮时自动连成一体大胶囊，无需调用方手写双份样式。
+
+2. **纯图标 + 透明子钮 + 亮暗一致 + 角标不裁切**：
+   - **纯图标**：胶囊组内操作按钮只放 SVG 图标 + `title`/`aria-label`，不放可见文字（`createUiPillGroup` 已在运行期校验）。
+   - **子钮无独立外框**：子按钮（`.ui-pill-btn` / `.bot-pill-btn` / `.stand-fab-pill-btn` / `.td-hdr-btn` 等）常态必须 `border: 0; background: transparent; box-shadow: none; border-radius: var(--ds-radius-pill);`，仅在 `:hover` / `.active` / `[aria-pressed="true"]` 时呈现轻量态或主操作 `.ui-pill-btn-primary`（`rgb(var(--sapphire))`）。
+   - **角标不裁切**：胶囊组容器（`.ui-pill-group` / `.bot-topbar-pill` / `.stand-fab-group.is-pill`）与子按钮（`.ui-pill-btn` / `.bot-pill-btn`）必须声明 `overflow: visible`，子按钮声明 `position: relative`，确保右上角数字角标（`.bot-pill-badge` 等）完整贴附图标右上不被容器裁切。
+   - **亮/暗双主题与实底面板兼容**：悬浮/顶栏胶囊走 `css/glass.css` 单源 `--fab-glass-bg` / `--nf-glass-input-bg` + `--fab-glass-border` / `--glass-border`；实底面板/卡片头部内的 `.ui-pill-group--compact` 使用 `--ds-control-bg` 与 `1px solid var(--ds-border)`（`backdrop-filter: none`），亮/暗主题均保持清晰边界与高对比。
+
+3. **明确豁免边界（防止误报）**：
+   以下场景**不属于**工具栏/角位多图标胶囊组，门禁予以明确豁免：
+   - **主导航轨与底部 Tab Bar**：桌面端垂直活动栏 `#activity-bar`、手机端底部导航栏 `#mobile-dock`。
+   - **列表/表格行内单行操作**：如 `.bg-row-actions`、`.ds-btn-row--icon`、`.daemon-actions`、`.reminder-row` 等随每行数据重复的操作组。
+   - **输入区/编辑区功能键**：如主会话 `#input-bar`、`.dropbox-input-bar`、`.ask-send` / `.ask-stop`、富文本格式化条 `.mail-toolbar`。
+   - **内联查找/导航步进器**：配对输入框或页码计数器的步进控制（`.nf-findbar`、`.lt-toolbar`、`.nf-dv-subbar-nav`、`.epub-reader-nav`、`.epub-anno-bar`）。
+   - **遗留独立 `canvas-button-unify` 锁定的画布左下角三钮**：`js/viewers/shared.js`（`.canvas-source-toggle` / `.canvas-ref-select` / `.canvas-find-toggle`），受 `check-canvas-buttons.mjs` 与 `canvas-button-unify-geom.spec.mjs` 独立几何门禁锁定，仍登记在 `check-ui-kit.mjs` 遗留台账。
+
+## 2. 全站已落地胶囊组与迁移台账
+
+- **聊天顶栏（桌面 + 手机）**：`#bot-topbar-pill` / `#bot-mobile-topbar-pill`（`.bot-topbar-pill`，含搜索 / 自动任务 / 后台智能体 3 图标 + `.bot-pill-badge`）、`#header-actions-pill`（`.header-actions-pill`）。
+- **角落悬浮与模态底栏**：`mountCornerFabs`（`.stand-fab-group.is-pill`）、`createUiPillGroup`（Bot 资料卡、Live Browser 接管/围观 `.live-viewer-pills`）。
+- **本批巡检整改落盘**：
+  - 侧边栏资源管理器顶栏 `.explorer-actions`（`index.html` + `css/split.css`）→ `.ui-pill-group.ui-pill-group--compact` + `.ui-pill-btn`。
+  - 项目卡片头部动作 `.project-card-actions`（`js/projectTab.js` + `css/gitViz.css` + `css/projectPanel.css`）→ `.ui-pill-group.ui-pill-group--compact` + `.ui-pill-btn`。
+  - 画布叠卡右上角动作 `.deck-card-actions`（`js/canvas.js` + `css/split.css`）→ `.ui-pill-group.ui-pill-group--compact.nf-glass` + `.ui-pill-btn`。
+  - 待办面板头部动作 `.td-header-actions`（`js/todoTilesPanel.js` + `css/todo-v2.css`）→ `.ui-pill-group.ui-pill-group--compact` + `.ui-pill-btn`。
+
+## 3. 门禁校验边界
+
+`scripts/check-action-pill-group.mjs` 负责强制守卫：
+1. `action-pill-group-spec.md`、`css/ui-kit.css`（`.ui-pill-group`、`--compact`、`.ui-pill-btn`、`overflow: visible`、`border: 0`）、`css/glass.css` 与 `js/uiKit.js`（`createUiPillGroup`）单源完整；
+2. `index.html` 与 `src/main/resources/web/js/` 中所有已收编的工具栏/面板头部/卡片角位（`.explorer-actions`、`.td-header-actions`、`.project-card-actions`、`.deck-card-actions`、`#bot-topbar-pill`、`#header-actions-pill`）必须携带标准胶囊组类且禁止退回散装裸钮；
+3. `src/main/resources/web/js/` 中禁止新增未包裹在标准胶囊组内的 `>= 2` 相邻纯图标工具栏/头部按钮组（豁免项显式列出）。
