@@ -2880,11 +2880,14 @@ export function returnToMainSession() {
         null;
     }
     if (!target) {
-      if (state.activeSessionId) {
-        saveSessionScrollState(state.activeSessionId, chatViews.primary?.dom?.chat);
+      const prevId = state.activeSessionId;
+      if (prevId) {
+        saveSessionScrollState(prevId, chatViews.primary?.dom?.chat);
+        saveInputDraft(prevId);
       }
       state.activeSessionId = null;
       resetChatForActiveSession();
+      restoreInputDraft(null);
       syncMainSessionChrome();
       queueMicrotask(() => syncMainSessionChrome());
       window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: null } }));
@@ -2903,12 +2906,17 @@ export function returnToMainSession() {
       sessions.find(isMainSession);
     if (!target) return;
   }
-  if (state.activeSessionId && state.activeSessionId !== target.id) {
-    saveSessionScrollState(state.activeSessionId, chatViews.primary?.dom?.chat);
+  const prevId = state.activeSessionId;
+  if (prevId && prevId !== target.id) {
+    saveSessionScrollState(prevId, chatViews.primary?.dom?.chat);
+    saveInputDraft(prevId);
   }
   state.activeSessionId = target.id;
   clearBotUnread(target.id);
   resetChatForActiveSession();
+  if (prevId !== target.id) {
+    restoreInputDraft(target.id);
+  }
   syncMainSessionChrome();
   queueMicrotask(() => syncMainSessionChrome());
   window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: target.id } }));

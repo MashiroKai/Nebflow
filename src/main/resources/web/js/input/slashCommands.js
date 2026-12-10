@@ -170,6 +170,7 @@ export function updateSlashDropdown() {
 }
 
 export function closeSlashDropdown() {
+  if (!activeView?.dom?.slashDropdown) return;
   activeView.dom.slashDropdown.classList.remove('on');
   activeView.slashSelectedIndex = -1;
   activeView.slashMatches = [];

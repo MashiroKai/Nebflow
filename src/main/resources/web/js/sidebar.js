@@ -2091,8 +2091,7 @@ export function restoreInputDraft(sessionId, view) {
       renderAttachmentPreview({ attPreviewEl: view.dom?.attPreview, attachments: view.pendingAttachments });
     });
   } else {
-    input.value = '';
-    input.style.height = 'auto';
+    setComposerText(input, '');
     view.pendingAttachments = [];
     if (view.dom.attPreview) view.dom.attPreview.innerHTML = '';
   }
