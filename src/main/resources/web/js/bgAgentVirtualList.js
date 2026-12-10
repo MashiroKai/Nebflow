@@ -118,6 +118,7 @@ export function createVirtualList(container) {
   let windowStart = 0;
   let windowEnd = -1;
   let rafPending = 0;
+  let measureTimer = 0;
   let internalMutating = false;
 
   function ensureScaffold() {
@@ -267,7 +268,10 @@ export function createVirtualList(container) {
       if (pinEnd) pinToEnd();
 
       // 异步测量当前已挂载行真实高度，放到独立定时器中避免与 rAF 帧渲染叠出长任务
-      setTimeout(() => {
+      if (measureTimer) clearTimeout(measureTimer);
+      measureTimer = setTimeout(() => {
+        measureTimer = 0;
+        if (!container.isConnected) return;
         for (let i = windowStart; i <= windowEnd; i++) {
           const it = items[i];
           if (it && it.el.isConnected) {
@@ -488,6 +492,8 @@ export function createVirtualList(container) {
     },
     collapseForHidden() {
       // 关闭弹窗/切走时只保留最后 6 行或全部卸载，降低隐藏树 DOM 规模
+      if (rafPending) { cancelAnimationFrame(rafPending); rafPending = 0; }
+      if (measureTimer) { clearTimeout(measureTimer); measureTimer = 0; }
       internalMutating = true;
       try {
         const keepFrom = Math.max(0, items.length - 6);
@@ -503,7 +509,8 @@ export function createVirtualList(container) {
       }
     },
     destroy() {
-      if (rafPending) cancelAnimationFrame(rafPending);
+      if (rafPending) { cancelAnimationFrame(rafPending); rafPending = 0; }
+      if (measureTimer) { clearTimeout(measureTimer); measureTimer = 0; }
       childObserver.disconnect();
       items = [];
     },

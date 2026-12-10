@@ -10,6 +10,7 @@ import { renderProviderFailureStatus, isSessionFrozenExpired } from './providerF
 
 import { ChatView, setActiveView, activeView, chatViews } from './chatView.js';
 import { sendTrackedGetHistory, matchHistoryResponse, MAX_AUTO_RETRIES } from './chat/historyPagination.js';
+import { renderGateBegin, renderGateEnd } from './chat/renderGate.js';
 import { sendWs, onMessage, onReconnect, setBgAgentStepInterceptor } from './ws.js';
 import { listScopedTasks, onDurableTasksChanged, refreshScopedTasks } from './delegateChainProvider.js';
 import { taskExecutionPresentation } from './subagentRevision.js';
@@ -700,6 +701,7 @@ const stepViews = new Map();
 let currentStepId = null;
 let popupOverlay = null;
 let popupResizeObs = null;
+let prevActiveViewBeforePopup = null;
 // 手机端简化批：手机层 chrome 的活跃 api（状态胶囊 refresh 直呼口；桌面恒 null）。
 let bgMobileChromeApi = null;
 
@@ -710,6 +712,8 @@ let bgMobileChromeApi = null;
 const BG_PAGE_LIMIT = 30;
 const BG_MAX_PAGE_BYTES = 80 * 1024;
 const SCROLL_TOP_DEBOUNCE_MS = 180;
+const INITIAL_TAIL_COUNT = 12;
+const HEAD_CHUNK_SIZE = 4;
 
 // ── CSS (shared with flowAgentPopup — same modal style) ───
 // The CSS is injected by flowAgentPopup.js at module load time.
@@ -829,12 +833,17 @@ const dirtyDurableHistories = new Set();
 function refreshDurablePopupHistory() {
   const entry = stepViews.get(currentStepId);
   if (!entry?.view.visible) return;
-  if (entry.view.pagination.pendingInitialLoad || entry.view.pagination.pendingRefresh) {
+  if (entry.view.pagination.pendingInitialLoad || entry.view.pagination.pendingRefresh || entry.chunkingHead) {
     dirtyDurableHistories.add(currentStepId);
     return;
   }
   dirtyDurableHistories.delete(currentStepId);
   sendBgInitialHistory(entry, currentStepId, !!entry.historyLoaded);
+}
+
+function durableMetaSig(row) {
+  if (!row) return '';
+  return `${row.executionStatus || ''}|${row.status || ''}|${row.terminalReason || ''}|${row.incomplete === true ? 1 : 0}`;
 }
 
 function applyDurableTaskMeta(entry, row) {
@@ -852,10 +861,15 @@ onDurableTasksChanged((rows) => {
   const row = rows.find(task => task.taskId === currentStepId);
   if (!row) return;
   const entry = stepViews.get(currentStepId);
+  if (!entry || !entry.view.visible) return;
+  const nextSig = durableMetaSig(row);
+  const unchangedOnFreshOpen = entry.lastDurableSig === nextSig && entry.openedAt && (Date.now() - entry.openedAt) < 1200;
+  entry.lastDurableSig = nextSig;
   if (entry && row.executionStatus) {
     applyDurableTaskMeta(entry, row);
     updateFooterStatus(entry);
   }
+  if (unchangedOnFreshOpen) return;
   if (durableHistoryTimer) return;
   durableHistoryTimer = setTimeout(() => {
     durableHistoryTimer = null;
@@ -866,10 +880,15 @@ onReconnect(refreshDurablePopupHistory);
 
 export function openStepPopup(nodeSessionId, agentName, taskDescription) {
   closeStepPopup();
+  if (activeView && !String(activeView.id || '').startsWith('bgagent-')) {
+    prevActiveViewBeforePopup = activeView;
+  }
   currentStepId = nodeSessionId;
   sendWs({ type: 'getModelOptions', sessionId: currentStepId });
 
   const entry = ensureStepView(currentStepId);
+  entry.openedAt = Date.now();
+  entry.chunkingHead = false;
   entry.view.visible = true;
   // Permission matrix: bg popups are Delegate/SubTask/Ephemeral (operable);
   // snapshot kind from activeAgents refines when present (backend gap: kind
@@ -877,9 +896,12 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
   entry.meta.kind = entry.meta.kind || 'Delegate';
   const durable = listScopedTasks(state.activeSessionId).find(row => row.taskId === nodeSessionId);
   if (durable) {
+    entry.lastDurableSig = durableMetaSig(durable);
     applyDurableTaskMeta(entry, durable);
     entry.meta.startedAt = durable.spawnedAt;
     entry.meta.kind = durable.source === 'external' ? 'External' : entry.meta.kind;
+  } else {
+    entry.lastDurableSig = '';
   }
   // 设备分级数据面门（应用级前端缓存与设备分级实施批 2026-12-05）：本弹窗是
   // 子代理任务行的**用户面**入口 ⇒ 轻档下这一下才首发（并解锁后续自动腿）。
@@ -1261,12 +1283,31 @@ export function closeStepPopup() {
   bgMobileChromeApi = null;
   unmountSessionWorkStrip(); // #752「会话在做什么」条随弹窗关闭停拍、摘除（幂等）
   unmountAgentInfoHeader(); // 会话信息头随弹窗关闭摘除（幂等；无定时器，零残影）
+  if (durableHistoryTimer) {
+    clearTimeout(durableHistoryTimer);
+    durableHistoryTimer = null;
+  }
   if (currentStepId) {
+    dirtyDurableHistories.delete(currentStepId);
     const entry = stepViews.get(currentStepId);
     if (entry) {
+      entry.renderGen = (entry.renderGen || 0) + 1;
+      entry.chunkingHead = false;
+      if (entry.view?.pagination) {
+        if (entry.view.pagination.requestTimer) { clearTimeout(entry.view.pagination.requestTimer); entry.view.pagination.requestTimer = null; }
+        if (entry.view.pagination.retryTimer) { clearTimeout(entry.view.pagination.retryTimer); entry.view.pagination.retryTimer = null; }
+        entry.view.pagination.activeRequestId = null;
+        entry.view.pagination.loading = false;
+        entry.view.pagination.pendingInitialLoad = false;
+        entry.view.pagination.pendingRefresh = false;
+      }
       if (entry.scrollTopTimer) { clearTimeout(entry.scrollTopTimer); entry.scrollTopTimer = null; }
       if (entry.stopTailReserve) { entry.stopTailReserve(); entry.stopTailReserve = null; }
       entry.view.visible = false; // hidden — ws.js gates DOM rendering again
+      if (activeView === entry.view) {
+        const fallback = (prevActiveViewBeforePopup && prevActiveViewBeforePopup.dom) ? prevActiveViewBeforePopup : chatViews.primary;
+        if (fallback) setActiveView(fallback);
+      }
       // Mark the view dirty on EVERY close, so the next open runs the existing
       // refresh branch above (resetStream + clear the stale container +
       // re-seed the in-flight live tail). Without this the container keeps its
@@ -1446,6 +1487,7 @@ function requestOlderPage(entry) {
   entry.suppressScrollGateUntil = Date.now() + 400;
   pag.loading = true;
   syncHistoryBar(entry);
+  const prevActive = activeView;
   setActiveView(entry.view);
   sendTrackedGetHistory(entry.view, entry.view.sessionId, {
     limit: BG_PAGE_LIMIT,
@@ -1454,6 +1496,7 @@ function requestOlderPage(entry) {
   }, {
     onTimeout: () => syncHistoryBar(entry),
   });
+  if (prevActive && prevActive !== entry.view) setActiveView(prevActive);
   return true;
 }
 
@@ -1540,8 +1583,14 @@ export function handleBgAgentHistory(msg) {
   if (isInitialLoad || isRefresh) {
     view.pagination.pendingInitialLoad = false;
     view.pagination.pendingRefresh = false;
+    if (!view.visible || currentStepId !== msg.sessionId) {
+      syncHistoryBar(entry);
+      return true;
+    }
     entry.historyLoaded = true;
     entry.renderGen = (entry.renderGen || 0) + 1;
+    const renderGen = entry.renderGen;
+    entry.chunkingHead = false;
     if (dirtyDurableHistories.has(msg.sessionId)) {
       dirtyDurableHistories.delete(msg.sessionId);
       setTimeout(refreshDurablePopupHistory, 0);
@@ -1659,7 +1708,8 @@ export function handleBgAgentHistory(msg) {
       return true;
     }
 
-    // 初次全量装载（单批构建后交由虚拟列表按需挂载，不再 64ms 分片 pumpHead 引起连续跳动）
+    // 初次装载：优先渲染尾部可见窗口（INITIAL_TAIL_COUNT），其余头部历史按 HEAD_CHUNK_SIZE 分片异步挂载，
+    // 全程持 renderGate 保护 WS 心跳不被重渲染饿死；切走/关闭时通过 renderGen 立即中止。
     cleanupCardIframes(entry.container);
     view.resetStream();
     const sid = view.sessionId;
@@ -1670,16 +1720,80 @@ export function handleBgAgentHistory(msg) {
     view.pagination.hasMore = msg.hasMore;
 
     entry.lastRawMsgs = rawMsgs;
-    const { allEls, counts } = renderMessagesTracked(entry, view, rawMsgs, { busyTail, scrollToBottom: false });
-    entry.renderedHistory = { preserveLive: false, offset: msg.offset, sigs: newSigs, msgRowCounts: counts };
-    entry.vlist.setInitialRows(allEls);
+    const splitAt = rawMsgs.length > INITIAL_TAIL_COUNT ? rawMsgs.length - INITIAL_TAIL_COUNT : 0;
+    const headMsgs = splitAt > 0 ? rawMsgs.slice(0, splitAt) : [];
+    const tailMsgs = rawMsgs.slice(splitAt);
+
+    renderGateBegin();
+    let tailEls = [];
+    let tailCounts = [];
+    try {
+      const renderedTail = renderMessagesTracked(entry, view, tailMsgs, { busyTail, scrollToBottom: false });
+      tailEls = renderedTail.allEls;
+      tailCounts = renderedTail.counts;
+      entry.vlist.setInitialRows(tailEls);
+    } finally {
+      renderGateEnd();
+    }
+
+    const headCountsPlaceholder = new Array(headMsgs.length).fill(0);
+    entry.renderedHistory = {
+      preserveLive: false,
+      offset: msg.offset,
+      sigs: newSigs,
+      msgRowCounts: headCountsPlaceholder.concat(tailCounts),
+    };
     fillStripTaskBody(msg.sessionId, rawMsgs);
     syncHistoryBar(entry);
     if (followBottom) {
       requestAnimationFrame(() => {
+        if (entry.renderGen !== renderGen || !view.visible || currentStepId !== msg.sessionId) return;
         if (entry.vlist) entry.vlist.pinToEnd();
         else entry.container.scrollTop = entry.container.scrollHeight;
       });
+    }
+
+    if (headMsgs.length > 0) {
+      entry.chunkingHead = true;
+      let cursor = headMsgs.length;
+      const pumpHeadChunk = () => {
+        if (entry.renderGen !== renderGen || !view.visible || currentStepId !== msg.sessionId) {
+          entry.chunkingHead = false;
+          return;
+        }
+        const chunkStart = Math.max(0, cursor - HEAD_CHUNK_SIZE);
+        const chunkMsgs = headMsgs.slice(chunkStart, cursor);
+        cursor = chunkStart;
+        renderGateBegin();
+        try {
+          const { allEls: chunkEls, counts: chunkCounts } = renderMessagesTracked(
+            entry,
+            view,
+            chunkMsgs,
+            { busyTail, scrollToBottom: false },
+          );
+          if (entry.renderedHistory && Array.isArray(entry.renderedHistory.msgRowCounts)) {
+            for (let k = 0; k < chunkCounts.length; k++) {
+              entry.renderedHistory.msgRowCounts[chunkStart + k] = chunkCounts[k];
+            }
+          }
+          if (chunkEls.length > 0) {
+            entry.vlist.prependRows(chunkEls);
+          }
+        } finally {
+          renderGateEnd();
+        }
+        if (cursor > 0) {
+          setTimeout(pumpHeadChunk, 0);
+        } else {
+          entry.chunkingHead = false;
+          if (dirtyDurableHistories.has(msg.sessionId)) {
+            dirtyDurableHistories.delete(msg.sessionId);
+            setTimeout(refreshDurablePopupHistory, 0);
+          }
+        }
+      };
+      setTimeout(pumpHeadChunk, 0);
     }
     return true;
   }
@@ -1689,31 +1803,36 @@ export function handleBgAgentHistory(msg) {
     syncHistoryBar(entry);
     return true;
   }
-  if (!view.visible) {
+  if (!view.visible || currentStepId !== msg.sessionId) {
     syncHistoryBar(entry);
     return true;
   }
 
-  const { preparedMsgs, truncatedMap } = prepareMessagesForPopup(msg.messages);
-  const prevActive = activeView;
-  setActiveView(view);
-  const origChat = view.dom.chat;
-  const stage = createHistoryStage(entry);
-  view.dom.chat = stage;
-  restoreFromBackendHistory(preparedMsgs, { scrollToBottom: false });
-  view.dom.chat = origChat;
-  if (prevActive !== view) setActiveView(prevActive);
-  attachMarkdownExpandButtons(stage, msg.messages, truncatedMap);
+  renderGateBegin();
+  try {
+    const { preparedMsgs, truncatedMap } = prepareMessagesForPopup(msg.messages);
+    const prevActive = activeView;
+    setActiveView(view);
+    const origChat = view.dom.chat;
+    const stage = createHistoryStage(entry);
+    view.dom.chat = stage;
+    restoreFromBackendHistory(preparedMsgs, { scrollToBottom: false });
+    view.dom.chat = origChat;
+    if (prevActive !== view) setActiveView(prevActive);
+    attachMarkdownExpandButtons(stage, msg.messages, truncatedMap);
 
-  const prependedEls = [];
-  for (const child of Array.from(stage.children)) {
-    if (child instanceof Element && child.classList.contains('row')) child.classList.add('prepend-skip-anim');
-    prependedEls.push(child);
+    const prependedEls = [];
+    for (const child of Array.from(stage.children)) {
+      if (child instanceof Element && child.classList.contains('row')) child.classList.add('prepend-skip-anim');
+      prependedEls.push(child);
+    }
+    entry.vlist.prependRows(prependedEls);
+    view.pagination.offset = msg.offset;
+    view.pagination.hasMore = msg.hasMore;
+    syncHistoryBar(entry);
+  } finally {
+    renderGateEnd();
   }
-  entry.vlist.prependRows(prependedEls);
-  view.pagination.offset = msg.offset;
-  view.pagination.hasMore = msg.hasMore;
-  syncHistoryBar(entry);
   return true;
 }
 

@@ -67,8 +67,13 @@ private[gateway] object WsSessionChatHandlers:
   private[gateway] val MaxHistorySingleMessageBytes: Int = 1024 * 1024
   private[gateway] val MaxHistoryPageFrameBytes: Int = 3 * 1024 * 1024
 
-  private val TruncatableTextFields = List("output", "text", "thinking", "content", "result", "error")
+  private val TruncatableTextFields = List("output", "text", "thinking", "content", "result", "error", "input")
   private val WsTruncateSuffix = "\n… [truncated for WebSocket frame size]"
+
+  private[gateway] def effectiveWsCaps(effectiveMaxBytes: Int): (Int, Int) =
+    val singleCap = math.min(MaxHistorySingleMessageBytes, math.max(32 * 1024, effectiveMaxBytes))
+    val frameCap  = math.min(MaxHistoryPageFrameBytes, math.max(64 * 1024, effectiveMaxBytes + 32 * 1024))
+    (singleCap, frameCap)
 
   private def jsonUtf8Bytes(j: Json): Int =
     j.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
@@ -2121,7 +2126,8 @@ private[gateway] object WsSessionChatHandlers:
               .attempt
               .flatMap {
                 case Right((msgs, total, offset, _)) =>
-                  val (msgsJson, keptMsgs, finalOffset) = compactHistoryMessagesForWs(msgs, offset)
+                  val (singleCap, frameCap) = effectiveWsCaps(effectiveMaxBytes)
+                  val (msgsJson, keptMsgs, finalOffset) = compactHistoryMessagesForWs(msgs, offset, singleCap, frameCap)
                   val finalHasMore = finalOffset > 0
                   val fp = HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
                   store.uiHistoryVersions(sessionId).map { case (revAfter, trimAfter) =>
@@ -2204,7 +2210,8 @@ private[gateway] object WsSessionChatHandlers:
                   Some(total)
                 )
               else
-                val (msgsJson, keptMsgs, finalOffset) = compactHistoryMessagesForWs(msgs, offset)
+                val (singleCap, frameCap) = effectiveWsCaps(effectiveMaxBytes)
+                val (msgsJson, keptMsgs, finalOffset) = compactHistoryMessagesForWs(msgs, offset, singleCap, frameCap)
                 val finalHasMore = finalOffset > 0
                 val fp = HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
                 val outFrame =
