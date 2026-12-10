@@ -2567,11 +2567,33 @@ function countActiveBgAgentsForSession(sid) {
   return n;
 }
 
+function countActiveBgTasksForSession(sid) {
+  if (!sid) return 0;
+  if (state.bgTaskCountBySession && typeof state.bgTaskCountBySession[sid] === 'number') {
+    return state.bgTaskCountBySession[sid];
+  }
+  const tasks = (state.sessionBgTasks && state.sessionBgTasks[sid]) || null;
+  if (!Array.isArray(tasks)) return 0;
+  const now = Date.now();
+  return tasks.filter((t) => {
+    if (!t) return false;
+    if (t.evictAt && now >= t.evictAt) return false;
+    return t.status === 'running' || t.status === 'cancelling' ||
+      t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled' ||
+      (t.finishedAt && (now - t.finishedAt < 3000));
+  }).length;
+}
+
 export function syncBotPillBadges(sid = state.activeSessionId) {
   const count = countActiveBgAgentsForSession(sid);
   document.querySelectorAll('.bot-topbar-pill [data-bot-action="bg-agents"] .bot-pill-badge').forEach((badge) => {
     badge.textContent = count > 99 ? '99+' : String(count);
     badge.hidden = count <= 0;
+  });
+  const taskCount = countActiveBgTasksForSession(sid);
+  document.querySelectorAll('#temp-bg-tasks-btn .bot-pill-badge, #temp-mobile-topbar-pill [data-temp-action="bg-tasks"] .bot-pill-badge').forEach((badge) => {
+    badge.textContent = taskCount > 99 ? '99+' : String(taskCount);
+    badge.hidden = taskCount <= 0;
   });
 }
 
@@ -2601,6 +2623,7 @@ function initBotTopbarPill() {
     });
   }
   window.addEventListener('nf:bg-agents-updated', () => syncBotPillBadges());
+  window.addEventListener('nf:bg-tasks-updated', () => syncBotPillBadges());
 }
 
 let lastSyncedSessionId = null;
@@ -2630,6 +2653,7 @@ export function syncMainSessionChrome() {
   state.activeBotId = (isSpecial && kind === 'bot' && botMatch?.id) ? botMatch.id : null;
 
   const isBotSession = isSpecial && kind === 'bot';
+  const isTempSession = isSpecial && kind === 'temp';
   const headerEl = document.getElementById('header');
   if (headerEl) {
     headerEl.classList.toggle('bot-frameless-header', isSpecial);
@@ -2638,6 +2662,15 @@ export function syncMainSessionChrome() {
   const pillEl = document.getElementById('bot-topbar-pill');
   if (pillEl) {
     pillEl.hidden = !isBotSession;
+  }
+  const tempBgBtn = document.getElementById('temp-bg-tasks-btn');
+  if (tempBgBtn) {
+    tempBgBtn.hidden = !isTempSession;
+    if (!isTempSession) tempBgBtn.setAttribute('aria-expanded', 'false');
+  }
+  const bgDropdownEl = document.getElementById('bg-dropdown');
+  if (bgDropdownEl) {
+    bgDropdownEl.classList.toggle('bg-temp-tasks', isTempSession);
   }
   syncBotPillBadges(state.activeSessionId);
 

@@ -656,15 +656,21 @@ async function ensurePanelContent(pageId) {
     //     .then((m) => m.openTodoPage())
     //     .catch((e) => console.error('[mobile-layer] todo', e));
     //   break;
-    case 'background':
+    case 'background': {
+      const isTemp = document.getElementById('main')?.dataset.sessionKind === 'temp';
+      const bgDropdown = document.getElementById('bg-dropdown');
+      if (bgDropdown) bgDropdown.classList.toggle('bg-temp-tasks', isTemp);
       if (document.querySelector('#bg-dropdown.hidden')) clickDesktopBtn('bg-indicator');
-      // dock 批：手机层 bgagent 键属退场桌面簇 —— 载体开时补跑子智能体列表
-      // 渲染（桌面键开面分支同款 fetch + render；幂等，收编列表随节点走）。
-      import('../main/bgAgents.js').then((m) => {
-        m.fetchActiveAgentsOnOpen();
-        m.renderBgAgentDropdown();
-      }).catch(() => { /* 未载即无行 */ });
+      if (!isTemp) {
+        // dock 批：手机层 bgagent 键属退场桌面簇 —— 载体开时补跑子智能体列表
+        // 渲染（桌面键开面分支同款 fetch + render；幂等，收编列表随节点走）。
+        import('../main/bgAgents.js').then((m) => {
+          m.fetchActiveAgentsOnOpen();
+          m.renderBgAgentDropdown();
+        }).catch(() => { /* 未载即无行 */ });
+      }
       break;
+    }
     case 'profile':
       try {
         const ap = await modAgentProfile();

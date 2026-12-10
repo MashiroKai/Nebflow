@@ -357,6 +357,7 @@ const state = {
 
   // Per-session background tasks: sessionId -> [{ taskId, description, status }]
   sessionBgTasks: {},
+  bgTaskCountBySession: {},
 
   // Per-session background sub-agents: sessionId -> { [agentId]: { name, task, currentTool, done } }
   // Global (not per-view) so agentDone events are processed even when the
