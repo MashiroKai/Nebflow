@@ -245,21 +245,56 @@ project's OWN registration dir, not in this workspace:
 
   def invalidateListCache(): Unit = listCache.set(None)
 
-  private def backfillDevice(name: String, p: os.Path, json: io.circe.Json, eff: String): Unit =
-    if ProjectOrigin.isSelfLiteral(eff) then ()
+  def generateProjectId(): String =
+    s"proj-${java.util.UUID.randomUUID().toString.take(8)}"
+
+  /**
+   * 存量无 `id` 项目的稳定 ID 派生（SHA-256 前 8 位 hex）：
+   * 同一项目名在首次回填前或只读场景下恒得到同一稳定 ID；一旦回填落盘后，后续 rename 保留该 ID 不变。
+   */
+  def stableLegacyId(name: String): String =
+    val md = java.security.MessageDigest.getInstance("SHA-256")
+    val bytes = md.digest(Option(name).map(_.trim).getOrElse("").getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    val hex = bytes.take(4).map(b => f"${b & 0xff}%02x").mkString
+    s"proj-$hex"
+
+  def effectiveId(pd: ProjectDef): String =
+    pd.id.map(_.trim).filter(_.nonEmpty).getOrElse(stableLegacyId(pd.name))
+
+  def matchesProjectRef(pd: ProjectDef, ref: String): Boolean =
+    val clean = Option(ref).map(_.trim).getOrElse("")
+    clean.nonEmpty && (pd.name.trim == clean || effectiveId(pd) == clean || pd.id.exists(_.trim == clean))
+
+  private def backfillDevice(name: String, p: os.Path, json: io.circe.Json, eff: String): io.circe.Json =
+    if ProjectOrigin.isSelfLiteral(eff) then json
     else
       val diskDev = json.hcursor.downField("device").as[String].toOption.map(_.trim).filter(_.nonEmpty)
       val needsBackfill = diskDev.forall(d => ProjectOrigin.isSelfLiteral(d))
-      if !needsBackfill then ()
+      if !needsBackfill then json
       else
         try
           val updated = json.deepMerge(io.circe.Json.obj("device" -> io.circe.Json.fromString(eff)))
           AtomicJson.writeSync(p, updated.noSpaces)
           invalidateListCache()
           logger.infoSync(s"Project '$name': device annotation backfilled (device=$eff)")
+          updated
         catch
           case e: Exception =>
             logger.warnSync(s"Project '$name': device annotation backfill failed (load continues): ${e.getMessage}")
+            json
+
+  private def backfillId(name: String, p: os.Path, json: io.circe.Json, effId: String): Unit =
+    val diskId = json.hcursor.downField("id").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    if diskId.isDefined then ()
+    else
+      try
+        val updated = json.deepMerge(io.circe.Json.obj("id" -> io.circe.Json.fromString(effId)))
+        AtomicJson.writeSync(p, updated.noSpaces)
+        invalidateListCache()
+        logger.infoSync(s"Project '$name': immutable project id backfilled (id=$effId)")
+      catch
+        case e: Exception =>
+          logger.warnSync(s"Project '$name': immutable project id backfill failed (load continues): ${e.getMessage}")
 
   /** Backfill 的纯判定面（spec 直测）：定义缺显式 device 或仍为 self/local 且有具体目标值 ⇒ Some(目标值)；否则 None（零写入）。 */
   def deviceBackfillValue(pd: ProjectDef, selfDeviceId: Option[String] = currentSelfDeviceId): Option[String] =
@@ -309,8 +344,10 @@ project's OWN registration dir, not in this workspace:
                       logger.warnSync(s"Project '$name': Agent.md migration failed: ${e.getMessage}")
                   // #913 ② 设备归属标注回填（缺键才写，幂等；失败只 WARN 不阻断——
                   // 手术式原位插键用同一份已解析 Json，零二次读盘）
-                  deviceBackfillValue(pd).foreach(eff => backfillDevice(name, p, json, eff))
-                  Some(pd.copy(device = Some(effectiveDevice(pd))))
+                  val jsonAfterDev = deviceBackfillValue(pd).fold(json)(eff => backfillDevice(name, p, json, eff))
+                  val effId = effectiveId(pd)
+                  backfillId(name, p, jsonAfterDev, effId)
+                  Some(pd.copy(id = Some(effId), device = Some(effectiveDevice(pd))))
                 case Left(e) =>
                   logger.warnSync(s"Failed to parse project '$name': $e")
                   None
@@ -605,6 +642,7 @@ project's OWN registration dir, not in this workspace:
         else
           val ws = os.Path(workspace, PathUtil.dataRoot)
           val now = System.currentTimeMillis()
+          val projId = generateProjectId()
           val remote = origin.exists(o => !isSelfDevice(o.device))
           val pd =
             if remote then
@@ -617,6 +655,7 @@ project's OWN registration dir, not in this workspace:
               // effectiveDevice 单点归一）。
               ProjectDef(
                 name = name,
+                id = Some(projId),
                 description = description,
                 workspace = origin.get.path,
                 agentFile = s"${origin.get.path}/AGENTS.md",
@@ -630,6 +669,7 @@ project's OWN registration dir, not in this workspace:
               val selfIdOpt = currentSelfDeviceId
               ProjectDef(
                 name = name,
+                id = Some(projId),
                 description = description,
                 workspace = ws.toString,
                 agentFile = (ws / "AGENTS.md").toString,
@@ -717,6 +757,75 @@ project's OWN registration dir, not in this workspace:
 
   end writeNebflowGitignore
 
+  private def isValidProjectName(n: String): Boolean =
+    n.nonEmpty && !n.contains("/") && !n.contains("\\") && n != "." && n != ".."
+
+  /**
+   * 重命名项目（显示名/注册目录）：
+   *   1. 保留或稳定生成不可变项目 ID（`effectiveId(pd)`），原位更新 `project.json` 的 `name` + `id`；
+   *   2. 移动注册目录 `projects/<oldName>` → `projects/<newName>`（workspace 本身不动）；
+   *   3. 同步更新运行期注册表（`ProjectRuntimeRegistry` / `ProjectRegistry`）；
+   *   4. 级联迁移所有 `BotRecord.projectIds` 中仍按旧 `name` 绑定的条目至不可变 `id`，确保 rename 后引用永不悬空。
+   */
+  def rename(
+    oldName: String,
+    newName: String,
+    botStore: nebflow.core.BotStore = nebflow.core.BotStore.default
+  ): IO[Either[String, ProjectDef]] =
+    val cleanOld = Option(oldName).map(_.trim).getOrElse("")
+    val cleanNew = Option(newName).map(_.trim).getOrElse("")
+    if !isValidProjectName(cleanOld) then IO.pure(Left(s"Invalid project name: '$oldName'"))
+    else if !isValidProjectName(cleanNew) then IO.pure(Left(s"Invalid new project name: '$newName'"))
+    else
+      IO.blocking {
+        val oldDir = projectDir(cleanOld)
+        val oldJsonPath = projectJsonPath(cleanOld)
+        val newDir = projectDir(cleanNew)
+        if !os.exists(oldJsonPath) then Left(s"Project '$cleanOld' not found")
+        else if cleanOld == cleanNew then
+          jsonParse(os.read(oldJsonPath)).flatMap(_.as[ProjectDef]).left.map(e => s"Corrupt project.json for '$cleanOld': $e")
+        else if !cleanOld.equalsIgnoreCase(cleanNew) && os.exists(newDir) then
+          Left(s"Project '$cleanNew' already exists")
+        else
+          jsonParse(os.read(oldJsonPath)) match
+            case Left(e) => Left(s"Corrupt project.json for '$cleanOld': $e")
+            case Right(json) =>
+              json.as[ProjectDef] match
+                case Left(e) => Left(s"Corrupt project.json for '$cleanOld': $e")
+                case Right(pd) =>
+                  val projId = effectiveId(pd)
+                  val updatedJson = json.deepMerge(
+                    Json.obj(
+                      "name" -> Json.fromString(cleanNew),
+                      "id" -> Json.fromString(projId)
+                    )
+                  )
+                  AtomicJson.writeSync(oldJsonPath, updatedJson.noSpaces)
+                  if cleanOld.equalsIgnoreCase(cleanNew) then
+                    val tmpDir = projectsDir / s".rename-tmp-${java.util.UUID.randomUUID().toString.take(8)}"
+                    os.move(oldDir, tmpDir)
+                    os.move(tmpDir, newDir)
+                  else
+                    os.move(oldDir, newDir)
+                  invalidateListCache()
+                  val updatedPd = pd.copy(name = cleanNew, id = Some(projId))
+                  Right((updatedPd, projId))
+      }.flatMap {
+        case Left(err) => IO.pure(Left(err))
+        case Right(pd: ProjectDef) => IO.pure(Right(pd))
+        case Right((updatedPd: ProjectDef, projId: String)) =>
+          for
+            _ <- ProjectRuntimeRegistry.rename(cleanOld, updatedPd)
+            _ <- ProjectRegistry.rename(cleanOld, cleanNew)
+            migratedBots <- botStore.migrateProjectRef(cleanOld, projId)
+            _ <- IO.blocking {
+              logger.infoSync(
+                s"Project renamed '$cleanOld' -> '$cleanNew' (id=$projId, migratedBots=${migratedBots.mkString(",")})"
+              )
+            }
+          yield Right(updatedPd)
+      }
+
   def delete(name: String): IO[Unit] =
     IO.blocking {
       if os.exists(projectDir(name)) then os.remove.all(projectDir(name))
@@ -733,6 +842,13 @@ object ProjectRegistry:
 
   def unregister(name: String): IO[Unit] =
     actors.update(_ - name)
+
+  def rename(oldName: String, newName: String): IO[Unit] =
+    actors.update { m =>
+      m.get(oldName) match
+        case Some(ref) => (m - oldName) + (newName -> ref)
+        case None => m
+    }
 
   def get(name: String): IO[Option[ActorRef[ProjectActor.ProjectCommand]]] =
     actors.get.map(_.get(name))

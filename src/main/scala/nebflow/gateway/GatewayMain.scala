@@ -1916,7 +1916,14 @@ object GatewayMain extends IOApp:
                                         // daemonService autoStart 块（构造序：dock 依赖
                                         // DaemonService 实例）。失败只 WARN 绝不阻塞启动的
                                         // 契约由 dock 腿逐字保持。
-                                        actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
+                                        val botBindingAudit: IO[Unit] =
+                                          nebflow.core.BotProjectBindingAudit
+                                            .scanStores(nebflow.core.BotStore.default, includeUnmountedCheck = true)
+                                            .void
+                                            .handleErrorWith(e =>
+                                              logger.warn(s"Bot project binding audit failed: ${e.getMessage}")
+                                            )
+                                        actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
                                           val sharedResourcesLive = sharedResourcesWithRestart
                                           // 2026-09-13（permshield S1）：`SessionService` 不再需要
                                           // "档位覆盖快照"入参——档位只有应用级全局持久一源

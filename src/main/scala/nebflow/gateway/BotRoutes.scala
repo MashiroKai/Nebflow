@@ -241,6 +241,13 @@ private[gateway] object BotRoutes:
           store.list.flatMap(bots => Ok(Json.obj("bots" -> bots.asJson)))
         }
 
+      case req @ GET -> Root / "bots" / "binding-audit" =>
+        withAuth(req) {
+          nebflow.core.BotProjectBindingAudit
+            .scanStores(store, includeUnmountedCheck = true)
+            .flatMap(report => Ok(report.asJson))
+        }
+
       case req @ GET -> Root / "bots" / botId =>
         withAuth(req) {
           store.get(botId).flatMap {

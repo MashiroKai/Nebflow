@@ -157,11 +157,8 @@ private[gateway] object ProjectsRoutes:
           (ProjectStore.listAll(), nebflow.core.BotStore.default.list)
             .parMapN { (all, bots) =>
               val projects = all.filterNot(pd => pd.archived.contains(true) || pd.unmounted.contains(true))
-              val botsByProject = bots
-                .flatMap(b => b.projectIds.map(pid => pid -> b))
-                .groupMap(_._1)(_._2)
-              def botFields(projectName: String): List[(String, Json)] =
-                val matching = botsByProject.getOrElse(projectName, Nil)
+              def botFields(pd: nebflow.core.project.ProjectDef): List[(String, Json)] =
+                val matching = bots.filter(b => b.projectIds.exists(ref => ProjectStore.matchesProjectRef(pd, ref)))
                 List(
                   "botIds" -> matching.map(_.id).asJson,
                   "botNames" -> matching.map(_.name).asJson,
@@ -179,6 +176,7 @@ private[gateway] object ProjectsRoutes:
                 .sortBy(pd => -(pd.unmountedAt.getOrElse(0L)))
                 .map { pd =>
                   val base = List(
+                    "id" -> ProjectStore.effectiveId(pd).asJson,
                     "name" -> pd.name.asJson,
                     "workspace" -> pd.workspace.asJson,
                     "agentFile" -> pd.agentFile.asJson,
@@ -191,12 +189,13 @@ private[gateway] object ProjectsRoutes:
                     "local" -> ProjectStore.isLocalDevice(pd).asJson,
                     "unmountedAt" -> pd.unmountedAt.getOrElse(0L).asJson
                   )
-                  Json.fromFields(base ++ botFields(pd.name))
+                  Json.fromFields(base ++ botFields(pd))
                 }
               Json.obj(
                 "projects" -> projects
                   .map { p =>
                     val base = List(
+                      "id" -> ProjectStore.effectiveId(p).asJson,
                       "name" -> p.name.asJson,
                       "workspace" -> p.workspace.asJson,
                       "agentFile" -> p.agentFile.asJson,
@@ -221,7 +220,7 @@ private[gateway] object ProjectsRoutes:
                       // 字面看不出本机/对端）。老前端忽略未知键零破坏。
                       "local" -> ProjectStore.isLocalDevice(p).asJson
                     )
-                    Json.fromFields(base ++ botFields(p.name))
+                    Json.fromFields(base ++ botFields(p))
                   }
                   .asJson,
                 "unmounted" -> unmountedRows.asJson

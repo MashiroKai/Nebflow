@@ -142,9 +142,29 @@ object BotIdentityResolver:
       }
 
   def filterProjectsForBot[T](items: List[T], bot: BotRecord)(nameOf: T => String): List[T] =
-    val bound = bot.projectIds.map(_.trim).filter(_.nonEmpty).toSet
-    if bound.isEmpty then Nil
-    else items.filter(item => bound.contains(nameOf(item).trim))
+    resolveProjectsForBot(items, bot)(nameOf)._1
+
+  /**
+   * 按 `bot.projectIds` 解析可见项目（同时兼容项目显示名 `nameOf` 与不可变项目 `idOf`），
+   * 并显式返回未命中任何项目的悬空引用列表 `dangling`，避免静默吞掉错误绑定。
+   */
+  def resolveProjectsForBot[T](items: List[T], bot: BotRecord)(
+    nameOf: T => String,
+    idOf: T => Option[String] = (_: T) => None
+  ): (List[T], List[String]) =
+    val bound = bot.projectIds.map(_.trim).filter(_.nonEmpty).distinct
+    if bound.isEmpty then (Nil, Nil)
+    else
+      def matches(item: T, ref: String): Boolean =
+        val n = nameOf(item).trim
+        val idOpt = idOf(item).map(_.trim).filter(_.nonEmpty)
+        ref == n || idOpt.contains(ref)
+      val matched = items.filter(item => bound.exists(ref => matches(item, ref)))
+      val dangling = bound.filterNot(ref => items.exists(item => matches(item, ref)))
+      (matched, dangling)
+
+  def botMatchesProject(bot: BotRecord, pd: nebflow.core.project.ProjectDef): Boolean =
+    bot.projectIds.exists(ref => nebflow.core.project.ProjectStore.matchesProjectRef(pd, ref))
 
   def buildBotIdentitySection(bot: BotRecord): String =
     val cleanName = if bot.name.trim.nonEmpty then bot.name.trim else "Stand"

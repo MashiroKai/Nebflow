@@ -147,7 +147,7 @@ object ConsoleQuoteResolver:
                 if !includeContextDetails then p.workspace.trim
                 else
                   val responsible = bots
-                    .filter(b => b.projectIds.exists(_.trim == p.name.trim))
+                    .filter(b => b.projectIds.exists(ref => ProjectStore.matchesProjectRef(p, ref)))
                     .map(b => (b.id, if b.name.trim.nonEmpty then b.name.trim else b.id))
                   val entry = MountedProjectList.entryFor(
                     name = p.name,

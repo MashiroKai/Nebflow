@@ -264,19 +264,23 @@ object AskSessions:
     else
       for
         projects <- nebflow.core.project.ProjectStore.list().handleError(_ => Nil)
-        matchedProject = projects
+        matchedProjectDef = projects
           .flatMap { p =>
             val wsNorm = normalizePathForMatch(canonicalOrSelf(p.workspace))
             val regNorm = normalizePathForMatch((projectsDir / p.name).toString)
-            val wsMatch = if isPathUnder(fileNorm, wsNorm) then Some((p.name, wsNorm.length)) else None
-            val regMatch = if isPathUnder(fileNorm, regNorm) then Some((p.name, regNorm.length)) else None
+            val wsMatch = if isPathUnder(fileNorm, wsNorm) then Some((p, wsNorm.length)) else None
+            val regMatch = if isPathUnder(fileNorm, regNorm) then Some((p, regNorm.length)) else None
             wsMatch.orElse(regMatch)
           }
           .sortBy(-_._2)
           .headOption
           .map(_._1)
-        bound <- matchedProject match
-          case Some(pname) => botStore.botsForProject(pname).handleError(_ => Nil)
+        matchedProject = matchedProjectDef.map(_.name)
+        bound <- matchedProjectDef match
+          case Some(pd) =>
+            botStore
+              .botsForProject(pd.name, Some(nebflow.core.project.ProjectStore.effectiveId(pd)))
+              .handleError(_ => Nil)
           case None => IO.pure(Nil)
       yield ProjectBotResolution(matchedProject, bound)
 
