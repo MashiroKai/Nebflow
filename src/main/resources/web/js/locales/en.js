@@ -3457,6 +3457,7 @@ export default {
   'workspacePicker.pickedEcho': 'Selected: {path}',
   'workspacePicker.browseTitle': 'Pick Workspace',
   'workspacePicker.home': 'Home',
+  'workspacePicker.drives': 'This PC',
   'workspacePicker.up': 'Up',
   'workspacePicker.newFolder': 'New Folder',
   'workspacePicker.folderPlaceholder': 'Folder name',

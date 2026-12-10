@@ -3368,6 +3368,7 @@ export default {
   'workspacePicker.pickedEcho': '已选择：{path}',
   'workspacePicker.browseTitle': '选择工作区',
   'workspacePicker.home': '主目录',
+  'workspacePicker.drives': '此电脑',
   'workspacePicker.up': '上级',
   'workspacePicker.newFolder': '新建文件夹',
   'workspacePicker.folderPlaceholder': '文件夹名称',

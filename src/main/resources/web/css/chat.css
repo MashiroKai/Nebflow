@@ -4714,10 +4714,11 @@ body.mobile-layer #notification-banner .notif-item {
 .wsp-row.wsp-file.is-selected .wsp-row-icon {
   color: rgb(var(--sapphire));
 }
-.wsp-pick:disabled {
+.wsp-pick:disabled, .wsp-mkdir:disabled {
   opacity: 0.45;
   cursor: default;
 }
+.wsp-row.wsp-drive .wsp-row-icon { color: rgb(var(--sapphire)); }
 .wsp-row-icon { color: var(--color-frame-text-muted); flex-shrink: 0; width: 16px; text-align: center; display: inline-flex; justify-content: center; }
 .wsp-row-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wsp-row.wsp-empty {

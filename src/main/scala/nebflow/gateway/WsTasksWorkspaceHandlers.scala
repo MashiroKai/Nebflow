@@ -200,6 +200,46 @@ private[gateway] object WsTasksWorkspaceHandlers:
         logger.warn(s"pickWorkspaceDir: missing sessionId/requestId — dropped")
   end handlePickWorkspaceDir
 
+  private[gateway] def browseLocalDirsWithEnv(
+    raw: String,
+    includeFiles: Boolean,
+    isWindows: Boolean,
+    homeDir: os.Path,
+    windowsRoots: () => List[String]
+  ): (String, Option[String], List[String], List[String], Option[String]) =
+    val trimmed = raw.trim
+    if isWindows && (trimmed == "/" || trimmed == "\\") then
+      val drives = windowsRoots().map(_.trim).filter(_.nonEmpty).distinct.sorted
+      ("/", None, drives, Nil, None)
+    else
+      val expanded = PathUtil.normalizeBareDrive(PathUtil.expandTilde(trimmed), isWindows)
+      scala.util.Try(PathUtil.resolvePath(expanded, homeDir)).toOption match
+        case None => (raw, None, List.empty[String], List.empty[String], Some("invalid path"))
+        case Some(dir) =>
+          if !os.isDir(dir) then (dir.toString, None, Nil, Nil, Some("not a directory"))
+          else
+            // 2026-09-09 作者裁定：默认显示隐藏文件夹（dot 目录不过滤）——
+            // 选目录模式须能进入 ~/.nebflow/projects/（隐藏目录嵌套路径）。
+            val listing = os.list(dir).toList
+            val entries = listing
+              .filter(p => scala.util.Try(os.isDir(p)).getOrElse(false))
+              .map(_.last)
+              .sorted
+            val files =
+              if includeFiles then
+                listing
+                  .filter(p => scala.util.Try(os.isFile(p)).getOrElse(false))
+                  .map(_.last)
+                  .sorted
+              else Nil
+            // Windows 盘符根（segmentCount==0，如 C:\）的上一级指向虚拟驱动器列表 "/"；
+            // POSIX 根 "/" 无上级（None）。其余经 os.up 规范化。
+            val parent =
+              if dir.segmentCount > 0 then Some((dir / os.up).toString)
+              else if isWindows then Some("/")
+              else None
+            (dir.toString, parent, entries, files, None)
+
   private def handleWsBrowseList(
     ctx: WsDispatchCtx,
     text: String,
@@ -221,30 +261,15 @@ private[gateway] object WsTasksWorkspaceHandlers:
           case Some(dev) => browseRemoteDirs(ctx, dev, raw, wsSend)
           case None =>
             IO.blocking {
-              scala.util.Try(os.Path(expandTilde(raw), os.Path(sys.props("user.home")))).toOption match
-                case None => (raw, None, List.empty[String], List.empty[String], "invalid path")
-                case Some(dir) =>
-                  if !os.isDir(dir) then (dir.toString, None, Nil, Nil, "not a directory")
-                  else
-                    // 2026-09-09 作者裁定：默认显示隐藏文件夹（dot 目录不过滤）——
-                    // 选目录模式须能进入 ~/.nebflow/projects/（隐藏目录嵌套路径）。
-                    val listing = os.list(dir).toList
-                    val entries = listing
-                      .filter(os.isDir)
-                      .map(_.last)
-                      .sorted
-                    val files =
-                      if includeFiles then
-                        listing
-                          .filter(os.isFile)
-                          .map(_.last)
-                          .sorted
-                      else Nil
-                    // 根目录无上级（segmentCount==0）；其余经 os.up 规范化
-                    val parent = if dir.segmentCount > 0 then Some((dir / os.up).toString) else None
-                    (dir.toString, parent, entries, files, null: String)
-            }.flatMap { case (path, parent, entries, files, err) =>
-              val base = wsBrowseEvent("wsBrowseList", path, parent, entries, Option(err))
+              browseLocalDirsWithEnv(
+                raw,
+                includeFiles,
+                PathUtil.isWindowsOs,
+                os.Path(sys.props("user.home")),
+                () => PathUtil.windowsDriveRoots()
+              )
+            }.flatMap { case (path, parent, entries, files, errOpt) =>
+              val base = wsBrowseEvent("wsBrowseList", path, parent, entries, errOpt)
               val frame =
                 if includeFiles then
                   base.deepMerge(io.circe.Json.obj("files" -> io.circe.Json.arr(files.map(io.circe.Json.fromString)*)))
@@ -337,7 +362,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
       case (Some(raw), Some(name))
           if name.nonEmpty && name != "." && name != ".." && !name.contains('/') && !name.contains('\\') =>
         IO.blocking {
-          val base = os.Path(expandTilde(raw), os.Path(sys.props("user.home")))
+          val expanded = PathUtil.normalizeBareDrive(expandTilde(raw.trim))
+          val base = PathUtil.resolvePath(expanded, os.Path(sys.props("user.home")))
           os.makeDir(base / name)
           base / name
         }.flatMap { created =>
