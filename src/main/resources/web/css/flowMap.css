@@ -977,11 +977,12 @@
   border-radius: var(--ds-radius-chip); /* 圆角标准批 2026-11-22（作者令「要圆角的框」「落为标准」· 规范 §2.6）：F7 判据下的环基座。 */
   margin-left: auto; border: none; background: transparent; cursor: pointer;
   font: 400 var(--ds-fs-callout)/1 -apple-system, BlinkMacSystemFont, sans-serif; color: var(--color-text-muted);
-  opacity: 0.5; padding: var(--ds-space-half) var(--ds-space-1); transition: opacity 0.15s;
+  opacity: 0.5; padding: var(--ds-space-half) var(--ds-space-1); transition: opacity 0.15s ease, color 0.15s ease, transform 0.15s ease;
   display: inline-flex; align-items: center; /* 内联 SVG 叉（2026-09-06 禁 ✕ 字符） */
 }
 .fm-panel-close svg { width: 12px; height: 12px; display: block; }
-.fm-panel-close:hover { opacity: 1; }
+.fm-panel-close:hover { background: transparent; border-color: transparent; color: var(--color-text); opacity: 1; transform: scale(1.12); }
+.fm-panel-close:active { background: transparent; border-color: transparent; transform: scale(0.92); }
 .fm-panel-close:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); } /* round2：环规则不再改圆角（环半径 = 组件半径，§2.6） */
 .fm-panel-body {
   flex: 1; overflow-y: auto; padding: var(--ds-space-3) 14px;

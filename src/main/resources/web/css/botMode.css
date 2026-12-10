@@ -2919,7 +2919,7 @@ body.mobile-layer .nf-ob-host--mobile {
   width: 28px;
   height: 28px;
   border-radius: 999px;
-  border: 1px solid var(--ds-border, var(--color-border));
+  border: 0;
   background: transparent;
   color: var(--color-text-secondary);
   font-size: 16px;
@@ -2928,11 +2928,20 @@ body.mobile-layer .nf-ob-host--mobile {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: color var(--btn-dur-state, 0.14s) ease, transform var(--btn-dur-press, 0.14s) ease;
 }
 
 .nf-ob-close:hover {
   color: var(--color-text);
-  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+  background: transparent;
+  border-color: transparent;
+  transform: scale(1.12);
+}
+
+.nf-ob-close:active {
+  background: transparent;
+  border-color: transparent;
+  transform: scale(0.92);
 }
 
 .nf-ob-subtitle {

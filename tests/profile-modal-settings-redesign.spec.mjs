@@ -208,6 +208,27 @@ async function openFriendProfile(page) {
   await page.waitForTimeout(300);
 }
 
+async function assertCloseHoverClean(page, selector) {
+  const loc = page.locator(selector);
+  await expect(loc).toBeVisible();
+  await loc.hover();
+  await page.waitForTimeout(220);
+  const style = await loc.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      bg: cs.backgroundColor,
+      borderW: cs.borderTopWidth,
+      transform: cs.transform,
+      radius: cs.borderRadius,
+    };
+  });
+  expect(style.bg).toBe('rgba(0, 0, 0, 0)');
+  expect(style.borderW).toBe('0px');
+  expect(style.transform).not.toBe('none');
+  const m = style.transform.match(/^matrix\(([^,]+),/);
+  expect(m && parseFloat(m[1])).toBeGreaterThan(1.05);
+}
+
 test.describe('desktop light 1440x900', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -256,6 +277,7 @@ test.describe('desktop light 1440x900', () => {
     await page.locator('.bot-profile-name-input').fill('Mashiro Pro');
     await expect(page.locator('.bot-profile-hero-name')).toHaveText('Mashiro Pro');
 
+    await assertCloseHoverClean(page, '.bot-profile-modal .bot-profile-modal-close');
     await page.screenshot({ path: join(EVIDENCE_DIR, 'bot-desktop-light.png') });
     await closeBotProfile(page);
 
@@ -288,12 +310,23 @@ test.describe('desktop light 1440x900', () => {
     expect(friendMetrics.hasSendMsg).toBe(true);
     expect(friendMetrics.hasAccountRow).toBe(true);
 
+    await assertCloseHoverClean(page, '#profile-face-overlay #profile-face-close');
     await page.screenshot({ path: join(EVIDENCE_DIR, 'friend-desktop-light.png') });
 
     // 编辑备注并保存
     await page.locator('#profile-face-overlay [data-pf-field="remark"] input').fill('小萌 · 设计');
     await page.locator('#profile-face-overlay .pf-edit-submit').click();
     await expect(page.locator('#profile-face-overlay .pf-hero-name')).toHaveText('小萌 · 设计');
+    await page.locator('#profile-face-overlay #profile-face-close').click();
+
+    // 3. Settings Modal 关闭按钮 hover 断言
+    await page.evaluate(() => {
+      document.getElementById('settings-btn')?.click();
+    });
+    await expect(page.locator('#settings-overlay')).toBeVisible();
+    await assertCloseHoverClean(page, '#settings-modal-close');
+    await page.locator('#settings-modal-close').click();
+    await expect(page.locator('#settings-overlay')).toBeHidden();
 
     expect(errors).toEqual([]);
   });

@@ -67,14 +67,17 @@
 }
 @media (hover: hover) {
   .ds-close-btn:hover {
-    background: var(--ds-control-bg-hover);
+    background: transparent;
+    border-color: transparent;
     color: var(--ds-text);
     opacity: 1;
+    transform: scale(1.12);
   }
 }
 .ds-close-btn:active {
-  background: var(--btn-press-bg);
-  transform: scale(var(--btn-press-scale));
+  background: transparent;
+  border-color: transparent;
+  transform: scale(0.92);
 }
 .ds-close-btn:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
@@ -84,17 +87,24 @@
   opacity: var(--btn-disabled-opacity);
   cursor: not-allowed;
 }
+@media (hover: hover) {
+  .ds-close-btn:is(:disabled, [aria-disabled="true"]):hover {
+    transform: none;
+    background: transparent;
+    border-color: transparent;
+  }
+}
 
 /* ── ① 按下态：补「有 hover 无按下」的 25 族 ───────────────────────────────
    只缩放，不位移、不配影（扁平允许项：极轻微缩放）。幅度 = --btn-press-scale
    2%，与 .ds-btn 基类同值 ⇒ 全站按下手感一致。 */
 :is(
-  .canvas-close-btn, .panel-btn, .memory-btn, .dvp-pill,
+  .panel-btn, .memory-btn, .dvp-pill,
   .fm-fab, .proj-create-fab, .proj-flowmap-fab, .mh-search-fab,
   .mp-mode-btn, .pp-btn, .cfg-eye-btn, .cfg-btn-save,
   .explorer-action-btn, .explorer-folder-btn,
   .session-delete, .folder-delete, .settings-collapse-toggle,
-  .fm-modal-title-btn, .fm-modal-close, .fm-gs-open,
+  .fm-modal-title-btn, .fm-gs-open,
   .project-link-btn, .project-unmount-btn, .project-desc-edit-btn,
   .agent-detail-prompt-toggle, .panel-toggle-btn,
   .task-delegate-btn, .todo-create-btn, .tw-btn,
@@ -215,12 +225,12 @@
    过 transition 里**不许出现** box-shadow —— 属性都不存在，自然不会有人
    再顺手加回来。 */
 :is(
-  .canvas-close-btn, .panel-btn, .memory-btn, .dvp-pill,
+  .panel-btn, .memory-btn, .dvp-pill,
   .fm-fab, .proj-create-fab, .proj-flowmap-fab, .mh-search-fab,
   .mp-mode-btn, .pp-btn, .cfg-eye-btn, .cfg-btn-save,
   .explorer-action-btn, .explorer-folder-btn,
   .session-delete, .folder-delete, .settings-collapse-toggle,
-  .fm-modal-title-btn, .fm-modal-close, .fm-gs-open,
+  .fm-modal-title-btn, .fm-gs-open,
   .project-link-btn, .project-unmount-btn, .project-desc-edit-btn,
   .agent-detail-prompt-toggle, .canvas-zoom-btn, .canvas-refback-btn,
   .canvas-video-btn,

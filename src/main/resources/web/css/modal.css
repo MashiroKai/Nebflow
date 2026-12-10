@@ -1276,10 +1276,18 @@ body.canvas-open .nebflow-toast-stack {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: color var(--btn-dur-state, 0.14s) ease, transform var(--btn-dur-press, 0.14s) ease;
 }
 .nebflow-toast-close:hover {
-  background: var(--color-surface-2, rgba(127, 127, 127, 0.14));
+  background: transparent;
+  border-color: transparent;
   color: var(--color-text);
+  transform: scale(1.12);
+}
+.nebflow-toast-close:active {
+  background: transparent;
+  border-color: transparent;
+  transform: scale(0.92);
 }
 
 @media (max-width: 768px) {

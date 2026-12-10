@@ -73,7 +73,8 @@ body.nf-lightbox-open { overflow: hidden; }
   opacity: 0.35;
   transition: opacity 150ms ease, transform 150ms ease;
 }
-.nf-lightbox-close:hover { opacity: 0.7; transform: scale(1.08); }
+.nf-lightbox-close:hover { background: transparent; border-color: transparent; opacity: 0.85; transform: scale(1.12); }
+.nf-lightbox-close:active { background: transparent; border-color: transparent; transform: scale(0.92); }
 .nf-lightbox-close:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
