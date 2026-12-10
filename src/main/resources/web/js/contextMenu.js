@@ -46,7 +46,7 @@ export function isPopupMenuOpen() { return !!menuEl; }
  * Show a popup menu at (x, y).
  * @param {number} x clientX
  * @param {number} y clientY
- * @param {Array<{label?: string, divider?: boolean, danger?: boolean, checked?: boolean, onClick?: () => void}>} items
+ * @param {Array<{label?: string, divider?: boolean, header?: boolean, danger?: boolean, checked?: boolean, disabled?: boolean, badge?: string, meta?: string, online?: boolean | null, data?: Record<string, string>, onClick?: () => void}>} items
  */
 export function showPopupMenu(x, y, items) {
   hidePopupMenu();
@@ -65,15 +65,61 @@ export function showPopupMenu(x, y, items) {
       menuEl.appendChild(sep);
       continue;
     }
+    if (item.header) {
+      const hdr = document.createElement('div');
+      hdr.className = 'fm-context-menu-header';
+      hdr.setAttribute('role', 'presentation');
+      hdr.textContent = item.label || '';
+      menuEl.appendChild(hdr);
+      continue;
+    }
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.setAttribute('role', 'menuitem');
-    if (item.danger) btn.className = 'danger';
-    // 值语义档（todo-mobile 批 2026-11-18）：列表选择器的**选中态**。作者令
-    // 「标签必须有列表来选择」（条目多、要能一眼看出当前值）⇒ 当前项带钩 +
-    // 无障碍态（menuitemradio + aria-checked）。既有调用方一律不传 checked
-    // ⇒ 按钮的文字与属性逐字节不变（零回归）。
-    if (item.checked) {
+    if (item.danger) btn.classList.add('danger');
+    if (item.disabled) {
+      btn.classList.add('disabled');
+      btn.setAttribute('aria-disabled', 'true');
+    }
+    if (item.data && typeof item.data === 'object') {
+      for (const [k, v] of Object.entries(item.data)) {
+        if (v !== undefined && v !== null) btn.dataset[k] = String(v);
+      }
+    }
+    const hasRichMeta = typeof item.online === 'boolean' || item.online === null || item.badge || item.meta;
+    if (hasRichMeta) {
+      btn.classList.add('fm-context-menu-item--rich');
+      if (item.checked) {
+        btn.setAttribute('role', 'menuitemradio');
+        btn.setAttribute('aria-checked', 'true');
+        btn.classList.add('is-checked');
+      }
+      const row = document.createElement('span');
+      row.className = 'fm-menu-row';
+      if (item.online !== undefined) {
+        const dot = document.createElement('span');
+        dot.className = `fm-menu-dot ${item.online === true ? 'is-online' : item.online === false ? 'is-offline' : 'is-unknown'}`;
+        dot.setAttribute('aria-hidden', 'true');
+        row.appendChild(dot);
+      }
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'fm-menu-label';
+      nameSpan.textContent = item.label || '';
+      row.appendChild(nameSpan);
+      if (item.badge) {
+        const badgeEl = document.createElement('span');
+        badgeEl.className = 'fm-menu-badge';
+        badgeEl.textContent = item.badge;
+        row.appendChild(badgeEl);
+      }
+      if (item.meta) {
+        const metaEl = document.createElement('span');
+        metaEl.className = 'fm-menu-meta';
+        metaEl.textContent = item.meta;
+        row.appendChild(metaEl);
+      }
+      btn.appendChild(row);
+    } else if (item.checked) {
       btn.setAttribute('role', 'menuitemradio');
       btn.setAttribute('aria-checked', 'true');
       btn.textContent = `✓ ${item.label || ''}`;
@@ -82,6 +128,7 @@ export function showPopupMenu(x, y, items) {
     }
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (item.disabled) return;
       hidePopupMenu();
       item.onClick?.();
     });
@@ -118,7 +165,14 @@ export function showPopupMenu(x, y, items) {
 
 // Global dismiss: any click / scroll / Escape / resize closes the menu.
 // Capture phase so the menu closes before the click reaches its target.
-document.addEventListener('click', () => hidePopupMenu(), true);
+document.addEventListener('click', (e) => {
+  if (!menuEl) return;
+  if (e.target instanceof Element && menuEl.contains(e.target)) {
+    const disabledItem = e.target.closest('button.disabled, [aria-disabled="true"], .fm-context-menu-header');
+    if (disabledItem) return;
+  }
+  hidePopupMenu();
+}, true);
 document.addEventListener('contextmenu', (e) => {
   // A right-click outside the menu closes it; menu items handle themselves.
   if (menuEl && !(e.target instanceof Element && menuEl.contains(e.target))) hidePopupMenu();

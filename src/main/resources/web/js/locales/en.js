@@ -3297,6 +3297,7 @@ export default {
   // The two logged-in hover strings (2026-09-16 login-entry batch): renderAvatar
   // used to write them as Chinese literals, clobbering the i18n'd activity.login.
   'activity.profile': 'Profile',
+  'activity.openOfficialSite': 'Open website',
   'activity.pairing': 'Pairing…',
   'activity.usage': 'Usage Dashboard',
   'activity.agents': 'Agents',
@@ -4000,7 +4001,13 @@ export default {
   'schedCard.errGeneric': 'Write failed — change not saved',
   // ── profile-multidevice batch (single-page profile / read-only identity / device list) ──
   'profile.deviceSection': 'Devices',
+  'profile.deviceConsole': 'Switch device console',
   'profile.deviceCurrent': 'This device',
+  'profile.deviceSwitch': 'Switch',
+  'profile.deviceSwitchTo': 'Switch to {name}',
+  'profile.deviceUnavailable': 'Unavailable',
+  'settings.profileAccountSection': 'Account',
+  'settings.profileMemorySection': 'Profile & Memory',
   'profile.deviceSignOut': 'Sign out',
   'profile.deviceSignOutCurrent': 'Sign out on this device',
   'profile.deviceOnline': 'Online',

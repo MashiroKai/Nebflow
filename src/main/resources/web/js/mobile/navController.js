@@ -78,6 +78,8 @@ import { mountTodoAppleInto } from './todoAppleFace.js';
 // 本模块只写 + 在 activateNav 挂 window（见该定义处注释）。
 import { logEvent, navLayerEvents } from './navEvents.js';
 import { buildMeFace } from './meFace.js';
+import { buildDeviceList, paintDeviceList, ensureDeviceListLive, deviceIdKey } from '../profileDevices.js';
+import { mobileSheetBack } from './popSheet.js';
 // 弹窗退场批③（2026-10-31）：设置页折叠配置项 → 层级子页（meFace 同款注入式）。
 import { buildSettingsSubFace, syncSettingsSubFaces, initSettingsSub, SETTINGS_SUB } from './settingsSub.js';
 // 手机面板顶栏单源批（2026-11-30 作者反馈 IMG_2117）：详情页顶栏 DOM 构造单源
@@ -114,11 +116,12 @@ function dockDef(id) {
  *  设置自顶层导航降级为工作台成员，点行进设置页（push 详情）。 */
 const HUB_ROWS = [
   // 收藏（2026-11-23 收藏 r2）：不是 push 页——打开独立收藏页 overlay（action = 'favorites'）。
-  { page: 'favorites',  icon: 'star',            zh: '收藏',      en: 'Favorites', action: 'favorites' },
-  { page: 'projects',   icon: 'folder-kanban',   zh: '项目',      en: 'Projects' },
-  { page: 'plugins',    icon: 'puzzle',          zh: '插件',      en: 'Plugins' },
-  { page: 'usage',      icon: 'bar-chart-3',     zh: 'token 用量', en: 'Usage' },
-  { page: 'settings',   icon: 'settings',        zh: '设置',      en: 'Settings' },
+  { page: 'favorites',     icon: 'star',          zh: '收藏',          en: 'Favorites',             action: 'favorites' },
+  { page: 'projects',      icon: 'folder-kanban', zh: '项目',          en: 'Projects' },
+  { page: 'plugins',       icon: 'puzzle',        zh: '插件',          en: 'Plugins' },
+  { page: 'usage',         icon: 'bar-chart-3',   zh: 'token 用量',    en: 'Usage' },
+  { page: 'device-switch', icon: 'laptop',        zh: '切换设备控制台', en: 'Switch device console', action: 'device-switch' },
+  { page: 'settings',      icon: 'settings',      zh: '设置',          en: 'Settings' },
 ];
 
 /** 页面注册表。dock: true = 底栏根页；其余 = push 详情页。route id 稳定。
@@ -345,6 +348,48 @@ function buildSection(def) {
 
 /** 工作台根页的「工作台」分组行（dock 五栏放不下的功能面统一入口；push 详情；
  *  末行 = 设置——设置自顶层导航降级为工作台成员，工作台批 2026-10-30）。 */
+function openMobileDeviceSwitchSheet() {
+  let overlay = document.getElementById('mobile-device-switch-overlay');
+  if (!(overlay instanceof HTMLElement)) {
+    overlay = document.createElement('div');
+    overlay.id = 'mobile-device-switch-overlay';
+    overlay.className = 'cfg-modal-overlay mf-device-switch-overlay';
+    overlay.hidden = true;
+    overlay.innerHTML = `
+      <div class="cfg-modal mf-device-switch-modal" role="dialog" aria-modal="true">
+        <div class="cfg-modal-title"><span></span></div>
+        <div class="mf-hub-rows mf-device-switch-list" id="mobile-device-switch-list"></div>
+      </div>`;
+    document.body.appendChild(overlay);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeSheet();
+    });
+    ensureDeviceListLive(overlay);
+  }
+  const titleText = tt('切换设备控制台', 'Switch device console');
+  const titleSpan = overlay.querySelector('.cfg-modal-title > span');
+  if (titleSpan) titleSpan.textContent = titleText;
+  const dialog = overlay.querySelector('.mf-device-switch-modal');
+  if (dialog) dialog.setAttribute('aria-label', titleText);
+
+  const closeSheet = () => {
+    const el = document.getElementById('mobile-device-switch-overlay');
+    if (el instanceof HTMLElement) el.hidden = true;
+  };
+  const host = overlay.querySelector('#mobile-device-switch-list');
+  if (host instanceof HTMLElement) {
+    const wanted = deviceIdKey();
+    if (host.dataset.pdIds !== wanted || !host.children.length) {
+      host.replaceChildren(buildDeviceList({ onSwitch: closeSheet }));
+      host.dataset.pdIds = wanted;
+    }
+    paintDeviceList(host);
+  }
+  overlay.hidden = false;
+  mobileSheetBack(overlay, closeSheet, { title: titleText });
+  void fetchNeblinkStatus().catch(() => {});
+}
+
 function buildHubRow(r) {
   const row = document.createElement('button');
   row.type = 'button';
@@ -360,6 +405,12 @@ function buildHubRow(r) {
       logEvent('hub-open', { page: r.page });
       touchLayer();
       openFavoritesPage({ onOpened: () => dockTo('canvas') });
+      return;
+    }
+    if (r.action === 'device-switch') {
+      logEvent('hub-open', { page: r.page });
+      touchLayer();
+      openMobileDeviceSwitchSheet();
       return;
     }
     touchLayer();

@@ -888,23 +888,62 @@
 }
 #settings-profile-overlay[hidden] { display: none; }
 #settings-profile-overlay .settings-profile-modal {
-  width: 520px;
+  width: 540px;
   max-width: calc(100vw - 32px);
   max-height: 86vh;
-  overflow-y: auto;
-  padding-bottom: var(--ds-space-5, 20px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: 16px;
   background: var(--ds-surface);
+  border: 1px solid var(--ds-border-hairline, var(--color-frame-border));
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 #settings-profile-overlay .settings-profile-modal::before {
   display: none;
 }
+#settings-profile-overlay .sp-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px 20px 13px;
+  margin: 0;
+  border-bottom: 1px solid var(--ds-border-hairline, var(--color-frame-border-light));
+  font-size: 14px;
+  font-weight: 600;
+  flex: none;
+}
+#settings-profile-overlay .sp-modal-body {
+  padding: 18px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.sp-section-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ds-text-muted, var(--color-text-muted));
+  letter-spacing: 0.04em;
+  margin-bottom: 7px;
+  padding-left: 2px;
+}
+.sp-group {
+  background: var(--ds-bg-card, var(--color-frame-bg));
+  border: 1px solid var(--ds-border-hairline, var(--color-frame-border));
+  border-radius: 12px;
+  overflow: hidden;
+}
 .sp-memory-card {
-  margin-top: var(--ds-space-1);
+  margin-top: 0;
 }
 .settings-profile-close {
-  float: right;
+  position: static;
+  order: 2;
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -918,14 +957,17 @@
   cursor: pointer;
   font: inherit;
 }
-.settings-profile-close:hover { color: var(--color-text); }
+.settings-profile-close:hover { background: var(--color-hover, rgba(128, 128, 128, 0.1)); color: var(--color-text); }
 .settings-profile-close svg { width: 16px; height: 16px; }
 .sp-hero {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--ds-space-1);
-  padding: 14px var(--ds-space-4) var(--ds-space-block-y);
+  gap: 6px;
+  padding: 20px 16px 18px;
+  background: var(--ds-bg-card, var(--color-frame-bg));
+  border: 1px solid var(--ds-border-hairline, var(--color-frame-border));
+  border-radius: 12px;
 }
 .sp-avatar-frame {
   position: relative;
@@ -939,6 +981,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  margin-bottom: 4px;
 }
 .sp-avatar-logo {
   width: 40px;
@@ -957,7 +1000,7 @@
 }
 .sp-avatar-logo[hidden], .sp-avatar-photo[hidden] { display: none; }
 .sp-hero-name {
-  font-size: var(--ds-fs-title);
+  font-size: 16px;
   font-weight: 600;
   color: var(--color-text);
   text-align: center;
@@ -967,7 +1010,7 @@
   white-space: nowrap;
 }
 .sp-hero-sub {
-  font-size: var(--ds-fs-hint);
+  font-size: 12.5px;
   color: var(--color-text-secondary);
   text-align: center;
   max-width: 100%;
@@ -978,25 +1021,30 @@
 .sp-fields {
   display: flex;
   flex-direction: column;
-  padding: var(--ds-space-1) var(--ds-space-4) var(--ds-space-2);
+  padding: 0;
 }
 .sp-field {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-3);
-  padding: var(--ds-space-2) 0;
-  border-top: 1px solid var(--color-frame-border-light);
+  padding: 11px 14px;
+  border-top: 1px solid var(--ds-border-hairline, var(--color-frame-border-light));
+  transition: background 0.14s ease;
 }
 .sp-field:first-child { border-top: none; }
+@media (hover: hover) {
+  .sp-field:hover { background: var(--color-hover, rgba(128, 128, 128, 0.08)); }
+}
 .sp-label {
-  font-size: var(--ds-fs-body);
-  color: var(--color-text-secondary);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--color-text);
   flex: none;
 }
 .sp-value {
-  font-size: var(--ds-fs-body);
-  color: var(--color-text);
+  font-size: 13px;
+  color: var(--color-text-secondary);
   text-align: right;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -1005,12 +1053,12 @@
 .sp-field[data-sp-state='unavailable'] .sp-value { color: var(--color-text-muted); }
 .sp-note {
   margin: 0;
-  padding: 0 var(--ds-space-4) var(--ds-space-2);
+  padding: 0 2px;
   font-size: var(--ds-fs-hint);
   line-height: 17px;
   color: var(--color-text-muted);
 }
-.sp-note-warn { padding-bottom: 14px; color: var(--color-text-secondary); }
+.sp-note-warn { padding-bottom: 0; color: var(--color-text-secondary); }
 
 
 /* ── Config Cards (Providers) ──────────────────────────────────────────── */

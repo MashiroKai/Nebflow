@@ -36,8 +36,9 @@ import { t } from './i18n.js';
 // 与判定解耦修复批从这里取「判定未到时怎么渲染」，不另立第二份名单。
 import { friendsEnabled } from './featureFlags.js';
 import { key } from './branding.js';
-// 已登录态头像菜单壳：复用既有 contextMenu.js `showPopupMenu`（个人主页 + 打开官网）。
+// 已登录态头像菜单壳：复用既有 contextMenu.js `showPopupMenu`（个人主页 + 打开官网 + 设备切换）。
 import { showPopupMenu } from './contextMenu.js';
+import { getDeviceList, switchToDevice } from './profileDevices.js';
 // 跳官网单点（登录架构批 2026-12-02）：同窗导航 + 隔离闸判据都在彼处。
 import { jumpOfficialProfile } from './officialSite.js';
 
@@ -604,6 +605,31 @@ function openAccountMenu(anchorEl) {
   const r = anchor ? anchor.getBoundingClientRect() : null;
   const x = r ? Math.round(r.right + 8) : Math.round(window.innerWidth / 2);
   const y = r ? Math.round(r.top) : Math.round(window.innerHeight / 2);
+  const { current, peers } = getDeviceList();
+  const devices = current ? [current, ...peers] : peers;
+  const deviceItems = devices.length
+    ? devices.map((dev) => {
+        const switchable = !dev.current && dev.online === true;
+        return {
+          label: dev.name,
+          online: dev.online,
+          checked: !!dev.current,
+          badge: dev.current ? t('profile.deviceCurrent') : undefined,
+          meta: dev.current
+            ? undefined
+            : (dev.online === true ? t('profile.deviceSwitch') : t('profile.deviceOffline')),
+          disabled: !switchable,
+          data: {
+            deviceId: dev.id,
+            deviceCurrent: dev.current ? '1' : '0',
+            deviceOnline: dev.online === true ? 'online' : dev.online === false ? 'offline' : 'unknown',
+            deviceSwitchable: switchable ? '1' : '0',
+          },
+          onClick: switchable ? () => switchToDevice(dev.id) : undefined,
+        };
+      })
+    : [{ label: t('profile.deviceNone'), disabled: true }];
+
   showPopupMenu(x, y, [
     {
       label: t('activity.profile'),
@@ -613,6 +639,9 @@ function openAccountMenu(anchorEl) {
       label: t('activity.openOfficialSite'),
       onClick: () => openOfficialProfile(),
     },
+    { divider: true },
+    { header: true, label: t('profile.deviceConsole') },
+    ...deviceItems,
   ]);
 }
 

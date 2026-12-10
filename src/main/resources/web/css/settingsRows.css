@@ -652,6 +652,51 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   font-size: var(--ds-fs-hint);
   white-space: nowrap;
 }
+#settings-content .about-version-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+#settings-content .about-brand-logo-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--ds-border-hairline);
+  background: var(--ds-bg-card, var(--color-frame-bg));
+  text-decoration: none;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+@media (hover: hover) {
+  #settings-content .about-brand-logo-link:hover {
+    transform: translateY(-1px);
+    border-color: var(--accent, #4c8dff);
+    background: var(--color-hover, rgba(128, 128, 128, 0.1));
+  }
+}
+#settings-content .about-brand-logo-link:focus-visible {
+  outline: 2px solid var(--accent, #4c8dff);
+  outline-offset: 2px;
+}
+#settings-content .about-brand-logo {
+  width: 15px;
+  height: 15px;
+  display: block;
+  object-fit: contain;
+}
+#settings-content .about-brand-logo-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  #settings-content .about-brand-logo-light { display: none; }
+  #settings-content .about-brand-logo-dark { display: block; }
+}
+html[data-theme="dark"] #settings-content .about-brand-logo-light { display: none; }
+html[data-theme="dark"] #settings-content .about-brand-logo-dark { display: block; }
+html[data-theme="light"] #settings-content .about-brand-logo-light { display: block; }
+html[data-theme="light"] #settings-content .about-brand-logo-dark { display: none; }
 #settings-content .about-version { color: var(--ds-text-muted); font-size: var(--ds-fs-hint); }
 #settings-content #about-update-block { position: relative; }
 #settings-content #about-update-block > .set-row::before {

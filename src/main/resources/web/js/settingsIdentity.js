@@ -66,7 +66,6 @@ import { escapeHtml, createIconsIn } from './utils.js';
 import { t } from './i18n.js';
 import { brand, getProfileUrl } from './brand.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
-import { buildDeviceList, paintDeviceList, ensureDeviceListLive, deviceIdKey } from './profileDevices.js';
 
 let profileMemoryUnmount = null;
 
@@ -273,44 +272,48 @@ function ensureProfileFace() {
   overlay.innerHTML = `
     <div class="cfg-modal settings-profile-modal" role="dialog" aria-modal="true"
       aria-label="${escapeHtml(t('settings.profileSelf'))}">
-      <div class="cfg-modal-title">
+      <div class="cfg-modal-title sp-modal-head">
+        <span>${escapeHtml(t('settings.profileSelf'))}</span>
         ${isMobileLayer() ? '' : `<button class="settings-profile-close ui-close-btn nf-glass" id="settings-profile-close" type="button"
           title="${escapeHtml(t('settings.profileClose'))}" aria-label="${escapeHtml(t('settings.profileClose'))}">${nfIconHtml('delete', 12)}</button>`}
-        <span>${escapeHtml(t('settings.profileSelf'))}</span>
       </div>
-      <div class="sp-hero">
-        <span class="sp-avatar-frame">
-          <picture>
-            <source media="(prefers-color-scheme: dark)" srcset="${brand.logoDarkUrl}">
-            <img class="sp-avatar-logo" src="${brand.logoUrl}" alt="">
-          </picture>
-          <img class="sp-avatar-photo" alt="" hidden>
-        </span>
-        <span class="sp-hero-name"></span>
-        <span class="sp-hero-sub"></span>
+      <div class="sp-modal-body">
+        <div class="sp-hero">
+          <span class="sp-avatar-frame">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="${brand.logoDarkUrl}">
+              <img class="sp-avatar-logo" src="${brand.logoUrl}" alt="">
+            </picture>
+            <img class="sp-avatar-photo" alt="" hidden>
+          </span>
+          <span class="sp-hero-name"></span>
+          <span class="sp-hero-sub"></span>
+        </div>
+        <div class="sp-section">
+          <div class="sp-section-label" role="heading" aria-level="3">${escapeHtml(t('settings.profileAccountSection'))}</div>
+          <div class="sp-fields sp-group">
+            ${PROFILE_FIELDS.map(([id, labelKey]) => `
+            <div class="sp-field" data-sp-field="${id}">
+              <span class="sp-label">${escapeHtml(t(labelKey))}</span>
+              <span class="sp-value"></span>
+            </div>`).join('')}
+          </div>
+        </div>
+        <p class="sp-note" role="note">${escapeHtml(t('settings.profileReadonlyNote'))}</p>
+        <p class="sp-note sp-note-warn" role="note">${escapeHtml(t('settings.accountServiceUnavailable'))}</p>
+        <p class="sp-note sp-note-bind" id="settings-profile-bindnote" role="note" hidden></p>
+        <div class="sp-section">
+          <div class="sp-section-label" role="heading" aria-level="3">${escapeHtml(t('settings.profileMemorySection'))}</div>
+          <div class="sp-memory-card sp-group" id="settings-profile-memory"></div>
+        </div>
       </div>
-      <div class="sp-fields">
-        ${PROFILE_FIELDS.map(([id, labelKey]) => `
-        <div class="sp-field" data-sp-field="${id}">
-          <span class="sp-label">${escapeHtml(t(labelKey))}</span>
-          <span class="sp-value"></span>
-        </div>`).join('')}
-      </div>
-      <p class="sp-note" role="note">${escapeHtml(t('settings.profileReadonlyNote'))}</p>
-      <p class="sp-note sp-note-warn" role="note">${escapeHtml(t('settings.accountServiceUnavailable'))}</p>
-      <p class="sp-note sp-note-bind" id="settings-profile-bindnote" role="note" hidden></p>
-      <div class="pd-section-label" role="heading" aria-level="3">${escapeHtml(t('profile.deviceSection'))}</div>
-      <div class="sp-fields" id="settings-profile-devices"></div>
-      <div class="pd-section-label" role="heading" aria-level="3">个人资料与记忆</div>
-      <div class="sp-memory-card" id="settings-profile-memory"></div>
     </div>`;
   document.body.appendChild(overlay);
 
   const close = () => closeProfileFace();
   // 「切换账号」键不再存在（登录架构落地批 A，2026-12-02 作者令：A 控制台零登录
   // UI）——App 内不做登出/切换账号，登录/登出/换号一律跳官网账号页（外部入口
-  // = neblink.js → officialSite.js 单点）。逐设备退出键也已随 profileDevices
-  // 只读化移除；设备管理 = 官网设备页。
+  // = neblink.js → officialSite.js 单点）。设备切换入口已移至桌面头像菜单与手机工作台。
   const closeBtn = overlay.querySelector('#settings-profile-close');
   if (closeBtn instanceof HTMLElement) closeBtn.addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
@@ -318,21 +321,6 @@ function ensureProfileFace() {
     if (e.key === 'Escape' && !overlay.hidden) close();
   });
   mobileSheetBack(overlay, close);
-  // 设备清单挂载（标记单点 = profileDevices.buildDeviceList()；本面只挂，零第二套
-  // HTML 串 —— 清单节点本身不参与上面那条 overlay 模板串）。
-  const onDeviceSwitch = () => {
-    closeProfileFace();
-    const settingsModal = document.getElementById('settings-modal');
-    if (settingsModal instanceof HTMLElement && settingsModal.classList.contains('open')) {
-      document.getElementById('settings-close')?.click();
-    }
-  };
-  const devHost = overlay.querySelector('#settings-profile-devices');
-  if (devHost instanceof HTMLElement) {
-    devHost.replaceChildren(buildDeviceList({ onSwitch: onDeviceSwitch }));
-    devHost.dataset.pdIds = deviceIdKey();
-  }
-  ensureDeviceListLive(overlay);
   if (typeof lucide !== 'undefined') createIconsIn(overlay);
   profileOverlay = overlay;
   return overlay;
@@ -390,26 +378,6 @@ function paintProfileFace() {  const overlay = profileOverlay && profileOverlay.
   setField('github', id.github || t('settings.identityUnknown'), !id.github);
   setField('google', googleBindingText(id.google), id.google === null);
   paintBindingGapNote(overlay, id);
-
-  // 设备清单（profile-multidevice 批）：设备集合变了才重建行（重建会吃掉正在进行的
-  // 退出动作的禁用态），文本读数每次拍都刷。
-  const devHost = overlay.querySelector('#settings-profile-devices');
-  if (devHost instanceof HTMLElement) {
-    const wanted = deviceIdKey();
-    if (devHost.dataset.pdIds !== wanted) {
-      devHost.replaceChildren(buildDeviceList({
-        onSwitch: () => {
-          closeProfileFace();
-          const settingsModal = document.getElementById('settings-modal');
-          if (settingsModal instanceof HTMLElement && settingsModal.classList.contains('open')) {
-            document.getElementById('settings-close')?.click();
-          }
-        },
-      }));
-      devHost.dataset.pdIds = wanted;
-    }
-    paintDeviceList(devHost);
-  }
 }
 
 /** 绑定缺口说明节点刷新（文案单点 = [[bindingGapNote]]；无缺口则整句收起）。 */
