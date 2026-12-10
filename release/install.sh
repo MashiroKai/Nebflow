@@ -651,6 +651,22 @@ stage_env() {
 
 # ---- [2/6] dependencies ---------------------------------------------------
 
+_java_major_of() {
+    local jbin="$1" v
+    [ -x "$jbin" ] || return 1
+    v=$("$jbin" -version 2>&1 | awk -F '"' '/version/ {print $2}' | cut -d'.' -f1)
+    [ "$v" = "1" ] && v=$("$jbin" -version 2>&1 | awk -F '"' '/version/ {print $2}' | cut -d'.' -f2)
+    case "$v" in ''|*[!0-9]*) return 1 ;; esac
+    printf '%s' "$v"
+}
+
+_pinned_jdk_ok() {
+    local jdk_bin="${STAND_BASE}/jdk-21/bin/java"
+    local m
+    m=$(_java_major_of "$jdk_bin") || return 1
+    [ "$m" -ge "$JDK_MAJOR_REQUIRED" ] 2>/dev/null
+}
+
 _java_ok() {
     command -v java > /dev/null 2>&1 || return 1
     local v
@@ -785,6 +801,15 @@ link_brew_jdk() {
     sudo ln -sfn "${prefix}/opt/openjdk@21/libexec/openjdk.jdk" \
         /Library/Java/JavaVirtualMachines/openjdk-21.jdk 2>/dev/null || true
     export PATH="${prefix}/opt/openjdk@21/bin:$PATH"
+    local jdk_dir="${STAND_BASE}/jdk-21"
+    if [ ! -x "${jdk_dir}/bin/java" ]; then
+        mkdir -p "${STAND_BASE}"
+        if [ -x "${prefix}/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/java" ]; then
+            ln -sfn "${prefix}/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" "$jdk_dir" 2>/dev/null || true
+        elif [ -x "${prefix}/opt/openjdk@21/bin/java" ]; then
+            ln -sfn "${prefix}/opt/openjdk@21" "$jdk_dir" 2>/dev/null || true
+        fi
+    fi
 }
 
 ensure_java_mac_tarball() {
@@ -945,8 +970,21 @@ ensure_java_linux() {
             ;;
     esac
     log_v "pkg-mgr install attempted=${installed_any}"
-    if ! _java_ok; then
-        log_i "Package manager unavailable or failed - falling back to Temurin JDK 21 tarball..."
+    if ! _pinned_jdk_ok; then
+        local _sys_jvm _d
+        for _d in /usr/lib/jvm/java-21-openjdk-* /usr/lib/jvm/java-21-*; do
+            if [ -x "${_d}/bin/java" ]; then
+                _sys_jvm="$_d"
+                break
+            fi
+        done
+        if [ -n "${_sys_jvm:-}" ]; then
+            mkdir -p "${STAND_BASE}"
+            ln -sfn "$_sys_jvm" "${STAND_BASE}/jdk-21" 2>/dev/null || true
+        fi
+    fi
+    if ! _pinned_jdk_ok; then
+        log_i "Pinned JDK 21 still missing - falling back to Temurin JDK 21 tarball..."
         if ! ensure_java_linux_tarball; then
             log_err "Java auto-install did not succeed."
             java_manual_hint
@@ -956,17 +994,25 @@ ensure_java_linux() {
 }
 
 ensure_java() {
-    if _java_ok; then
-        log_ok "Java: $(java -version 2>&1 | head -n1)"
+    if _pinned_jdk_ok; then
+        local jdk_bin="${STAND_BASE}/jdk-21/bin/java"
+        log_ok "Java (pinned): $($jdk_bin -version 2>&1 | head -n1)"
         return 0
     fi
-    log_i "Java ${JDK_MAJOR_REQUIRED}+ not found. Installing OpenJDK 21..."
+    if _java_ok; then
+        log_warn "System Java found ($(java -version 2>&1 | head -n1)), but pinned JDK is missing at ${STAND_BASE}/jdk-21 — installing pinned JDK 21..."
+    else
+        log_i "Java ${JDK_MAJOR_REQUIRED}+ not found. Installing OpenJDK 21..."
+    fi
     case "$OS_FAMILY" in
         mac)   ensure_java_mac ;;
         linux) ensure_java_linux ;;
     esac
-    if _java_ok; then
-        log_ok "Java installed: $(java -version 2>&1 | head -n1)"
+    if _pinned_jdk_ok; then
+        local jdk_bin="${STAND_BASE}/jdk-21/bin/java"
+        log_ok "Java installed (pinned): $($jdk_bin -version 2>&1 | head -n1)"
+    elif _java_ok; then
+        log_warn "Pinned JDK still missing at ${STAND_BASE}/jdk-21; using system Java: $(java -version 2>&1 | head -n1)"
     else
         log_err "Java auto-install did not succeed."
         java_manual_hint

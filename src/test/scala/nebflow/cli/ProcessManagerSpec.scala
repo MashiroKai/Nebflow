@@ -976,4 +976,32 @@ class ProcessManagerSpec extends FunSuite:
     }
   }
 
+  // ── unknown ownership fallback for verified same-home --daemon-child ───
+
+  test("no meta (unknown owner) + same-home --daemon-child cmdline ⇒ Stopped without --force") {
+    withTempRoot {
+      val pid = selfPid()
+      ProcessManager.writePid(pid)
+      val daemonCmd = s"java -cp /opt/stand/bin/stand-assembly-2026.12.02-beta.2.jar nebflow.Main --home ${PathUtil.dataRoot} --port 6138 --daemon-child"
+      val (deps, rec) = stubDeps(readCmd = _ => Some(daemonCmd))
+      runStop(ProcessManager.StopOptions(), deps) match
+        case ProcessManager.StopOutcome.Stopped(_) => ()
+        case other => fail(s"expected Stopped for verified same-home --daemon-child, got $other")
+      assertEquals(rec.destroyed.toList, List(pid))
+    }
+  }
+
+  test("meta=sbt + --daemon-child cmdline ⇒ still Refused without --force/--tree") {
+    withTempRoot {
+      val pid = selfPid()
+      ProcessManager.writePid(pid)
+      os.write.over(PathUtil.dataRoot / ".pid.meta", """{"startedBy":"sbt","mode":"foreground"}""")
+      val daemonCmd = s"java -cp /opt/stand/bin/stand-assembly-2026.12.02-beta.2.jar nebflow.Main --home ${PathUtil.dataRoot} --port 6138 --daemon-child"
+      val (deps, rec) = stubDeps(readCmd = _ => Some(daemonCmd))
+      val out = runStop(ProcessManager.StopOptions(), deps)
+      assert(out.isInstanceOf[ProcessManager.StopOutcome.Refused], out.toString)
+      assert(rec.destroyed.isEmpty)
+    }
+  }
+
 end ProcessManagerSpec
