@@ -121,7 +121,7 @@ import { getAuthToken } from './neblink.js';
 import { eyeSvg, eyeOffSvg } from './sidebar/providersUi.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层 secrets 面板铺满屏 + 左上返回（桌面零变化）。
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
-import { mountCornerFabs } from './mobile/panelHeader.js';
+import { mountCornerFabs } from './components/viewportFabs.js';
 import { createTagInput, getTagInput } from './components/tagInput.js';
 
 // ── State ────────────────────────────────────────────────────────────────
@@ -1170,26 +1170,26 @@ export function openSecretsPanel() {
   const titleText = document.getElementById('secrets-modal-title')?.textContent?.trim() || '';
   mobileSheetBack(ov, closeSecretsPanel, { title: titleText });
   secretsCornerFabs?.destroy();
-  secretsCornerFabs = isMobileLayer()
-    ? mountCornerFabs(ov, {
-        tr: [{
-          id: 'mobile-secrets-refresh-fab',
-          icon: 'refresh-cw',
-          label: t('secrets.refresh') || '刷新',
-          onClick: () => loadAll(),
-        }],
-        br: [{
-          id: 'mobile-secrets-add-fab',
-          icon: 'plus',
-          label: t('secrets.add') || '新建密钥',
-          onClick: () => {
-            const trigger = addRowEl()?.querySelector('[data-add]');
-            if (trigger instanceof HTMLElement) trigger.click();
-            addRowEl()?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-          },
-        }],
-      })
-    : null;
+  const fabHost = isMobileLayer() ? ov : (modal() || ov);
+  const mobile = isMobileLayer();
+  secretsCornerFabs = mountCornerFabs(fabHost, {
+    tr: [{
+      id: mobile ? 'mobile-secrets-refresh-fab' : 'secrets-refresh-fab',
+      icon: 'refresh-cw',
+      label: t('secrets.refresh') || '刷新',
+      onClick: () => loadAll(),
+    }],
+    br: [{
+      id: mobile ? 'mobile-secrets-add-fab' : 'secrets-add-fab',
+      icon: 'plus',
+      label: t('secrets.add') || '新建密钥',
+      onClick: () => {
+        const trigger = addRowEl()?.querySelector('[data-add]');
+        if (trigger instanceof HTMLElement) trigger.click();
+        addRowEl()?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      },
+    }],
+  });
   fitToParent();
   window.addEventListener('resize', onWindowResizeFit);
   const first = modal()?.querySelector('button, input, select');

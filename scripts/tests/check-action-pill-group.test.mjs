@@ -15,7 +15,7 @@ function makeTempFixture(overrides = {}) {
       .ui-pill-btn { position: relative; overflow: visible; border: 0; border-radius: var(--ds-radius-pill, 999px); }
     `,
     'src/main/resources/web/css/glass.css': `
-      .ui-pill-group, .bot-topbar-pill, .header-actions-pill, .stand-fab-group.is-pill { background: var(--fab-glass-bg); }
+      .ui-pill-group, .action-pill-group, .bot-topbar-pill, .header-actions-pill, .stand-fab-group.is-pill { background: var(--fab-glass-bg); }
     `,
     'src/main/resources/web/css/botMode.css': `
       .bot-topbar-pill { display: inline-flex; overflow: visible; }

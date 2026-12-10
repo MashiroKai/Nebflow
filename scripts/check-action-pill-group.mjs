@@ -9,6 +9,7 @@ const DEFAULT_ROOT = path.resolve(__dirname, '..');
 
 const REGISTERED_PILL_GROUP_CLASSES = [
   'ui-pill-group',
+  'action-pill-group',
   'bot-topbar-pill',
   'header-actions-pill',
   'stand-fab-group',
@@ -78,7 +79,7 @@ export function runActionPillGroupAudit(rootDir = DEFAULT_ROOT) {
     errors.push('Missing src/main/resources/web/css/ui-kit.css');
   } else {
     const css = fs.readFileSync(uiKitCssPath, 'utf8');
-    if (!/\.ui-pill-group\s*\{[\s\S]*?overflow:\s*visible\s*;/.test(css)) {
+    if (!/\.ui-pill-group(?:\s*,\s*\.[a-z0-9-]+)*\s*\{[\s\S]*?overflow:\s*visible\s*;/.test(css)) {
       errors.push('css/ui-kit.css: .ui-pill-group must declare overflow: visible so corner badges are not clipped');
     }
     if (!/\.ui-pill-group--compact\s*\{/.test(css)) {
@@ -96,7 +97,7 @@ export function runActionPillGroupAudit(rootDir = DEFAULT_ROOT) {
     errors.push('Missing src/main/resources/web/css/glass.css');
   } else {
     const glass = fs.readFileSync(glassCssPath, 'utf8');
-    for (const cls of ['.ui-pill-group', '.bot-topbar-pill', '.header-actions-pill', '.stand-fab-group.is-pill']) {
+    for (const cls of ['.ui-pill-group', '.action-pill-group', '.bot-topbar-pill', '.header-actions-pill', '.stand-fab-group.is-pill']) {
       if (!glass.includes(cls)) {
         errors.push(`css/glass.css: missing single-source glass registration for ${cls}`);
       }
@@ -193,6 +194,13 @@ export function runActionPillGroupAudit(rootDir = DEFAULT_ROOT) {
     if (rel === 'src/main/resources/web/js/mobile/chatChrome.js') {
       if (!/bot-topbar-pill/.test(src)) {
         errors.push(`${rel}: mobile topbar pill must use .bot-topbar-pill`);
+      }
+    }
+
+    if (rel === 'src/main/resources/web/js/bgAgentPopup.js') {
+      const hasHeaderPill = /className\s*:\s*['"][^'"]*\bbgagent-header-actions\b[^'"]*\b(?:ui-pill-group|action-pill-group)\b/.test(src);
+      if (!hasHeaderPill) {
+        errors.push(`${rel}: .bgagent-header-actions must use .ui-pill-group / .action-pill-group`);
       }
     }
 

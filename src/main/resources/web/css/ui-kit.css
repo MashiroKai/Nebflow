@@ -88,8 +88,9 @@ body.mobile-layer .ui-panel-fab-bar {
   bottom: calc(20px + env(safe-area-inset-bottom, 0px));
 }
 
-/* ── 2. 连续悬浮按钮统一毛玻璃长胶囊容器（Pill Group，强制纯图标） ── */
-.ui-pill-group {
+/* ── 2. 连续悬浮按钮统一毛玻璃长胶囊容器（Pill Group / Action Pill Group，强制纯图标） ── */
+.ui-pill-group,
+.action-pill-group {
   display: inline-flex;
   align-items: center;
   height: var(--fab-size, 40px);
@@ -110,7 +111,8 @@ body.mobile-layer .ui-panel-fab-bar {
   box-shadow: none;
 }
 
-body.mobile-layer .ui-pill-group {
+body.mobile-layer .ui-pill-group,
+body.mobile-layer .action-pill-group {
   height: var(--fab-size-mobile, 48px);
   padding: 5px;
   gap: 4px;

@@ -9,9 +9,9 @@
 1. **相邻多图标操作按钮必须入胶囊组（`>= 2` 强制合并）**：
    - 任意工具栏、顶栏角位、面板头部、卡片角位或角落悬浮区，只要在同一行存在 **2 个及以上相邻的纯图标操作按钮**（icon-only action buttons），**必须**包裹在统一的圆角胶囊组容器内，严禁散装独立圆钮/方钮并排或无容器裸排。
    - **唯一标准容器与 API**：
-     - 通用标准容器：`.ui-pill-group.nf-glass`（JS 动态创建优先调用 `createUiPillGroup(items, { ariaLabel, className })`；密集面板/卡片头部使用 `.ui-pill-group.ui-pill-group--compact`）。
-     - 已登记域胶囊容器（均在 `css/glass.css` 共享单源胶囊材质）：`.bot-topbar-pill`（`#bot-topbar-pill` / `#bot-mobile-topbar-pill`）、`.header-actions-pill`（`#header-actions-pill`）、`.stand-fab-group.is-pill`（`mountCornerFabs`）、`.canvas-zoom-bar`、`.ta-pill`。
-   - **单钮退化与多钮合并**：当容器内动态只有 1 颗按钮时，`.ui-pill-group` 自动退化为紧凑圆/胶囊单钮；当存在 `>= 2` 颗按钮时自动连成一体大胶囊，无需调用方手写双份样式。
+     - 通用标准容器：`.ui-pill-group.nf-glass` / `.action-pill-group`（JS 动态创建优先调用 `createUiPillGroup(items, { ariaLabel, className })` 或视角角位挂载器 `mountCornerFabs`；密集面板/卡片头部使用 `.ui-pill-group.ui-pill-group--compact`）。
+     - 已登记域胶囊容器（均在 `css/glass.css` 共享单源胶囊材质）：`.action-pill-group`、`.bot-topbar-pill`（`#bot-topbar-pill` / `#bot-mobile-topbar-pill`）、`.header-actions-pill`（`#header-actions-pill`）、`.stand-fab-group.is-pill`（`mountCornerFabs`）、`.canvas-zoom-bar`、`.ta-pill`。
+   - **单钮退化与多钮合并**：同角位仅 **1 枚**可见按钮时，`mountCornerFabs`（`js/components/viewportFabs.js`）自动渲染标准圆形悬浮按钮（`.g2-fab.stand-fab--<corner>`）；当存在 **≥ 2 枚**可见按钮时自动收口合成为 `.stand-fab-group.is-pill.action-pill-group` 组合胶囊（胶囊内子按钮无独立圆形边框/背景边缘）。`.ui-pill-group` 在动态 1 颗按钮时同样退化为紧凑圆/胶囊单钮，无需调用方手写双份样式。
 
 2. **纯图标 + 透明子钮 + 亮暗一致 + 角标不裁切**：
    - **纯图标**：胶囊组内操作按钮只放 SVG 图标 + `title`/`aria-label`，不放可见文字（`createUiPillGroup` 已在运行期校验）。
@@ -36,6 +36,11 @@
   - 项目卡片头部动作 `.project-card-actions`（`js/projectTab.js` + `css/gitViz.css` + `css/projectPanel.css`）→ `.ui-pill-group.ui-pill-group--compact` + `.ui-pill-btn`。
   - 画布叠卡右上角动作 `.deck-card-actions`（`js/canvas.js` + `css/split.css`）→ `.ui-pill-group.ui-pill-group--compact.nf-glass` + `.ui-pill-btn`。
   - 待办面板头部动作 `.td-header-actions`（`js/todoTilesPanel.js` + `css/todo-v2.css`）→ `.ui-pill-group.ui-pill-group--compact` + `.ui-pill-btn`。
+- **2026-12-10 视角悬浮按钮与自动胶囊批次（`panel-standard-viewport-fab-capsule`）**：
+  - 抽离跨端单源视角悬浮按钮挂载器 `js/components/viewportFabs.js`（`mountCornerFabs`，`js/mobile/panelHeader.js` 同源重导出），单钮呈 `.g2-fab.stand-fab--<corner>`、≥2 钮自动合成为 `.stand-fab-group.is-pill.action-pill-group`。
+  - 后台智能体浮层右上角 `.bgagent-header-actions`（`js/bgAgentPopup.js`，详情 + 展开双钮）→ `.ui-pill-group.nf-glass.action-pill-group` + `.ui-pill-btn`。
+  - 密钥管理面板 `#secrets-modal` / `#secrets-overlay`（`js/secretsPanel.js` + `css/secrets.css`）→ 桌面与手机端双端挂载右上刷新 + 右下新建视角悬浮按钮，列表底部增加 FAB 避让净空。
+  - 画布右上角控制区 `#canvas-tr-pill`（`js/canvas.js`）与手机画布右上角 `.mf-cv-tr-pill`（`js/mobile/navController.js`）→ 统一纳入 `.action-pill-group`。
 
 ## 3. 门禁校验边界
 

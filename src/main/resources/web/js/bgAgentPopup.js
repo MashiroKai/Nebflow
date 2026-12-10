@@ -299,15 +299,13 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
   text-align: center;
 }
 .bgagent-header-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
   justify-self: end;
 }
 .bgagent-info-fab,
 .bgagent-expand-fab {
   position: relative;
 }
+.bgagent-header-actions .ui-pill-btn svg,
 .bgagent-header-actions .g2-fab svg {
   width: 18px;
   height: 18px;
@@ -318,8 +316,8 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
 .bgagent-info-fab.has-alert::after {
   content: '';
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 5px;
+  right: 5px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -1060,12 +1058,12 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
     const titleCapsule = buildPanelTitleCapsule(shortTitle);
     titleCapsule.classList.add('bgagent-title-capsule');
     const infoBtn = createUiButton({
-      variant: 'glass',
+      variant: 'pill',
       icon: 'info',
       iconOnly: true,
       ariaLabel: t('bgagent.more'),
       title: t('bgagent.more'),
-      className: 'g2-fab bgagent-info-fab',
+      className: 'bgagent-info-fab',
       onClick: (e) => {
         e.stopPropagation();
         if (!detailPopover) return;
@@ -1095,12 +1093,12 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
     };
 
     const expandBtn = createUiButton({
-      variant: 'glass',
+      variant: 'pill',
       icon: 'maximize-2',
       iconOnly: true,
       ariaLabel: t('bgagent.expand'),
       title: t('bgagent.expand'),
-      className: 'g2-fab bgagent-expand-fab',
+      className: 'bgagent-expand-fab',
       onClick: (e) => {
         e.stopPropagation();
         const expanded = modal.classList.toggle('is-expanded');
@@ -1129,7 +1127,7 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
       }
     });
 
-    const headerActions = h('div', { className: 'bgagent-header-actions' }, [infoBtn, expandBtn]);
+    const headerActions = h('div', { className: 'bgagent-header-actions ui-pill-group nf-glass action-pill-group', role: 'group', 'aria-label': t('bgagent.more') }, [infoBtn, expandBtn]);
     floatingHeader.append(closeBtn, titleCapsule, headerActions);
   }
 
