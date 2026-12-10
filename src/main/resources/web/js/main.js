@@ -5009,9 +5009,10 @@ onMessage('authoritativeFileReverted', (msg) => {
 
 // --- /ask command ---
 import { selectionAskFrame, selectionExplainFrame, initSelectionAsk } from './selectionAsk.js';
+import { canvasSelectionExplainFrame, initCanvasSelectionAsk } from './canvasSelectionAsk.js';
 // 选区解释（r2 批 2026-11-23）：小模型一次解释的回包（非 /ask 会话帧）。
-onMessage('selectionExplain', (msg) => { selectionExplainFrame('selectionExplain', msg); });
-onMessage('selectionExplainError', (msg) => { selectionExplainFrame('selectionExplainError', msg); });
+onMessage('selectionExplain', (msg) => { selectionExplainFrame('selectionExplain', msg); canvasSelectionExplainFrame('selectionExplain', msg); });
+onMessage('selectionExplainError', (msg) => { selectionExplainFrame('selectionExplainError', msg); canvasSelectionExplainFrame('selectionExplainError', msg); });
 onMessage('askTextDelta', (msg, view) => {
   if (selectionAskFrame('askTextDelta', msg)) return;
   const sid = msg.sessionId || state.activeSessionId;
@@ -5720,6 +5721,7 @@ import('./nfTicket.js').then((m) => m.armTicketedAssetRemint()).catch(() => {});
 // 中继门裸拒」（取证批 2026-12-02 11:22 缺陷面②）。
 import('./nfTicket.js').then((m) => m.armTicketRenewal()).catch(() => {});
 initSelectionAsk(); // 选区 Ask 批（2026-11-18）：气泡同侧选区按钮 + 共用件 Ask 对话框
+initCanvasSelectionAsk(); // Canvas 文档划词 / 多选 Ask + 解释后自动创建词条
 initAskEditReview(); // canvas-inline-diff-review（2026-11-16）：审阅页签动作/快捷键接线
 initColResizers({
   onToggleSidebar: toggleSideBar,

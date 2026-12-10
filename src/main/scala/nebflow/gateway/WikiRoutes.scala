@@ -310,6 +310,34 @@ private[gateway] object WikiRoutes:
               }
           }
         }
+
+      case req @ POST -> Root / "wiki" / "terms" =>
+        withAuth(req) {
+          req.as[Json].flatMap { body =>
+            val c = body.hcursor
+            val project = c.downField("project").as[String].getOrElse("")
+            val term = c.downField("term").as[String].getOrElse("")
+            val definition = c.downField("definition").as[String].getOrElse("")
+            val sourcePath = c.downField("sourcePath").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+            service.createTerm(project, term, definition, sourcePath).flatMap {
+              case Left(WikiService.CreateTermError.TooLong(len, max)) =>
+                BadRequest(
+                  Json.obj(
+                    "created" -> false.asJson,
+                    "existed" -> false.asJson,
+                    "skipped" -> true.asJson,
+                    "reason" -> "term_too_long".asJson,
+                    "length" -> len.asJson,
+                    "maxLength" -> max.asJson,
+                    "error" -> s"term length ($len) exceeds $max characters".asJson
+                  )
+                )
+              case Left(WikiService.CreateTermError.BadRequest(err)) =>
+                BadRequest(Json.obj("error" -> err.asJson))
+              case Right(json) => Ok(json)
+            }
+          }
+        }
     }
   end routes
 end WikiRoutes
