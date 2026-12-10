@@ -31,12 +31,12 @@ class GlobalSafetySpec extends CatsEffectSuite:
   private def writeConfig(content: String): Unit =
     os.write.over(tmp / nebflow.shared.Branding.configFileName, content)
 
-  test("missing config file falls back to AutoAll (启动默认 = 顶档)"):
-    GlobalSafety.defaultMode.map(m => assertEquals(m, SafetyMode.AutoAll))
+  test("missing config file falls back to ConfirmEdits (safe default)"):
+    GlobalSafety.defaultMode.map(m => assertEquals(m, SafetyMode.ConfirmEdits))
 
-  test("config without safety key falls back to AutoAll (启动默认 = 顶档)"):
+  test("config without safety key falls back to ConfirmEdits (safe default)"):
     writeConfig("""{"providers": {}}""")
-    GlobalSafety.defaultMode.map(m => assertEquals(m, SafetyMode.AutoAll))
+    GlobalSafety.defaultMode.map(m => assertEquals(m, SafetyMode.ConfirmEdits))
 
   test("safety.defaultMode auto-all resolves to AutoAll"):
     writeConfig("""{"safety": {"defaultMode": "auto-all"}, "providers": {}}""")
@@ -54,9 +54,9 @@ class GlobalSafetySpec extends CatsEffectSuite:
     writeConfig("""{"safety": {"defaultMode": "yolo"}}""")
     GlobalSafety.defaultMode.map(m => assertEquals(m, SafetyMode.ConfirmEdits))
 
-  test("unparsable config falls back to AutoAll (读不到有效值 ⇒ 启动默认; never throws)"):
+  test("unparsable config falls back to ConfirmEdits (safe default; never throws)"):
     writeConfig("""{"safety": """)
-    GlobalSafety.defaultMode.map(m => assertEquals(m, SafetyMode.AutoAll))
+    GlobalSafety.defaultMode.map(m => assertEquals(m, SafetyMode.ConfirmEdits))
 
   test("hot-read: value change is visible on the next access without restart"):
     writeConfig("""{"safety": {"defaultMode": "confirm-edits"}}""")
@@ -128,8 +128,8 @@ class GlobalSafetySpec extends CatsEffectSuite:
       assertEquals(before, SafetyMode.AutoAll)
       assertEquals(after, SafetyMode.ConfirmEdits)
 
-  test("resolver: with no config the single entry falls back to AutoAll (启动默认)"):
+  test("resolver: with no config the single entry falls back to ConfirmEdits (safe default)"):
     // 无 nebflow.json（beforeEach 只建空 tmp 目录）
-    resourcesWith().effectiveSafetyMode.map(m => assertEquals(m, SafetyMode.AutoAll))
+    resourcesWith().effectiveSafetyMode.map(m => assertEquals(m, SafetyMode.ConfirmEdits))
 
 end GlobalSafetySpec

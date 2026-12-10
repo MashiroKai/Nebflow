@@ -38,6 +38,9 @@ export const STATUS_TEXT_ID = 'composer-status-text';
 export const MODEL_MENU_ID = 'composer-model-menu';
 export const THINK_CHIP_ID = 'composer-think-chip';
 export const THINK_MENU_ID = 'composer-think-menu';
+export const SAFETY_CHIP_ID = 'composer-safety-chip';
+export const SAFETY_MENU_ID = 'composer-safety-menu';
+export const SAFETY_MODES = ['confirm-edits', 'auto-edits', 'auto-all'];
 
 /** 状态词（展示面）——映射表见 sessionStatusSnapshot / statusSnapshot。 */
 export const STATUS_IDLE = 'idle';
@@ -123,10 +126,15 @@ let modelMenuEl = null;
 let thinkChipEl = null;
 /** @type {HTMLElement|null} */
 let thinkMenuEl = null;
+/** @type {HTMLButtonElement|null} */
+let safetyChipEl = null;
+/** @type {HTMLElement|null} */
+let safetyMenuEl = null;
 
 let renderedStatus = '';
 let renderedModel = '';
 let renderedThink = '';
+let renderedSafety = '';
 /** @type {number|null} */
 let pollTimer = null;
 
@@ -312,6 +320,55 @@ export function thinkSnapshot(sid = state.activeSessionId || '') {
   };
 }
 
+export function safetyLabel(mode) {
+  if (mode === 'auto-all') return t('composer.safety.autoAll');
+  if (mode === 'auto-edits') return t('composer.safety.autoEdits');
+  return t('composer.safety.confirmEdits');
+}
+
+export function safetySnapshot(sessionId = state.activeSessionId || '') {
+  const sid = sessionId || '';
+  const override = (sid && state.sessionSafetyOverrides && state.sessionSafetyOverrides[sid]) || '';
+  const botDefault = (sid && state.botSafetyDefaults && state.botSafetyDefaults[sid]) || '';
+  const globalDefault = state.defaultSafetyMode || state.parsedConfig?.safety?.defaultMode || 'confirm-edits';
+  const normalizedGlobal = SAFETY_MODES.includes(globalDefault) ? globalDefault : 'confirm-edits';
+  const inherited = SAFETY_MODES.includes(botDefault) ? botDefault : normalizedGlobal;
+  const mirror = (sid && state.safetyModes && state.safetyModes[sid]) || '';
+  const rawMode = override || mirror || inherited;
+  const mode = SAFETY_MODES.includes(rawMode) ? rawMode : 'confirm-edits';
+  const source = SAFETY_MODES.includes(override)
+    ? 'override'
+    : (SAFETY_MODES.includes(botDefault) ? 'bot' : 'follow');
+  return {
+    mode,
+    override: SAFETY_MODES.includes(override) ? override : '',
+    botDefault: SAFETY_MODES.includes(botDefault) ? botDefault : '',
+    globalDefault: normalizedGlobal,
+    inherited,
+    source,
+    label: safetyLabel(mode),
+  };
+}
+
+function createShieldSvg() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('composer-safety-icon');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z');
+  svg.appendChild(path);
+  return svg;
+}
+
 /** @param {ModelOption} opt @returns {string} 短状态标记（'' = 无） */
 function disabledMarker(opt) {
   const ref = String(opt.ref || '');
@@ -457,6 +514,47 @@ function renderThinkMenu() {
   }
 }
 
+function renderSafety() {
+  if (!safetyChipEl) return;
+  const snap = safetySnapshot();
+  const key = snap.mode + '|' + snap.source + '|' + snap.label;
+  if (key !== renderedSafety) {
+    renderedSafety = key;
+    const labelEl = safetyChipEl.querySelector('.composer-safety-label');
+    if (labelEl) labelEl.textContent = snap.label;
+    safetyChipEl.dataset.mode = snap.mode;
+    safetyChipEl.dataset.safetySource = snap.source;
+    safetyChipEl.title = t('composer.safety.title') + ' · ' + snap.label;
+    if (safetyMenuEl && !safetyMenuEl.hidden) renderSafetyMenu();
+  }
+}
+
+function buildSafetyMenuRows(menuEl, snap) {
+  menuEl.textContent = '';
+  const followKey = snap.botDefault ? 'composer.safety.followBot' : 'composer.safety.follow';
+  const followRow = menuRow({
+    ref: 'follow',
+    text: t(followKey, { mode: safetyLabel(snap.inherited) }),
+    current: snap.source !== 'override',
+  });
+  followRow.dataset.mode = '';
+  menuEl.appendChild(followRow);
+  for (const mode of SAFETY_MODES) {
+    const row = menuRow({
+      ref: mode,
+      text: safetyLabel(mode),
+      current: snap.source === 'override' && snap.mode === mode,
+    });
+    row.dataset.mode = mode;
+    menuEl.appendChild(row);
+  }
+}
+
+function renderSafetyMenu() {
+  if (!safetyMenuEl) return;
+  buildSafetyMenuRows(safetyMenuEl, safetySnapshot());
+}
+
 /**
  * @param {HTMLElement} menuEl
  * @param {HTMLElement} anchorEl
@@ -476,9 +574,15 @@ function placeThinkMenu() {
   placePopover(thinkMenuEl, thinkChipEl, { maxWidth: 180, minWidth: 140, align: 'center' });
 }
 
+function placeSafetyMenu() {
+  if (!safetyMenuEl || !safetyChipEl) return;
+  placePopover(safetyMenuEl, safetyChipEl, { maxWidth: 240, minWidth: 156, align: 'center' });
+}
+
 function openMenu() {
   if (!modelMenuEl || !modelChipEl) return;
   closeThinkMenu();
+  closeSafetyMenu();
   menuLevel = 'providers';
   menuProvider = '';
   const sid = state.activeSessionId || '';
@@ -505,6 +609,7 @@ function toggleMenu() {
 function openThinkMenu() {
   if (!thinkMenuEl || !thinkChipEl) return;
   closeModelMenu();
+  closeSafetyMenu();
   renderThinkMenu();
   thinkMenuEl.hidden = false;
   thinkChipEl.setAttribute('aria-expanded', 'true');
@@ -522,6 +627,37 @@ function toggleThinkMenu() {
   if (!thinkMenuEl) return;
   if (thinkMenuEl.hidden) openThinkMenu();
   else closeThinkMenu();
+}
+
+function openSafetyMenu() {
+  if (!safetyMenuEl || !safetyChipEl) return;
+  closeModelMenu();
+  closeThinkMenu();
+  renderSafetyMenu();
+  safetyMenuEl.hidden = false;
+  safetyChipEl.setAttribute('aria-expanded', 'true');
+  placeSafetyMenu();
+}
+
+export function closeSafetyMenu() {
+  if (!safetyMenuEl || !safetyChipEl) return;
+  if (safetyMenuEl.hidden) return;
+  safetyMenuEl.hidden = true;
+  safetyChipEl.setAttribute('aria-expanded', 'false');
+}
+
+function toggleSafetyMenu() {
+  if (!safetyMenuEl) return;
+  if (safetyMenuEl.hidden) openSafetyMenu();
+  else closeSafetyMenu();
+}
+
+function commitSafety(mode) {
+  closeSafetyMenu();
+  const sid = state.activeSessionId || '';
+  if (!sid) return;
+  const next = SAFETY_MODES.includes(mode) ? mode : null;
+  sendWs({ type: 'setSessionSafetyMode', sessionId: sid, safetyMode: next });
 }
 
 /**
@@ -581,7 +717,20 @@ function buildChips(bar) {
   statusTextEl.textContent = statusWord(STATUS_IDLE, 0);
   statusChipEl.appendChild(statusTextEl);
 
-  // 思考强度选择胶囊（与模型选择胶囊同款 `.mchain-chip` + `.composer-model-menu` 选择框）
+  safetyChipEl = document.createElement('button');
+  safetyChipEl.type = 'button';
+  safetyChipEl.className = 'mchain-chip composer-model composer-safety';
+  safetyChipEl.id = SAFETY_CHIP_ID;
+  safetyChipEl.setAttribute('aria-haspopup', 'listbox');
+  safetyChipEl.setAttribute('aria-expanded', 'false');
+  safetyChipEl.setAttribute('aria-controls', SAFETY_MENU_ID);
+  safetyChipEl.setAttribute('aria-label', t('composer.safety.title'));
+  safetyChipEl.appendChild(createShieldSvg());
+  const safetyLabelEl = document.createElement('span');
+  safetyLabelEl.className = 'composer-safety-label';
+  safetyLabelEl.textContent = safetySnapshot().label;
+  safetyChipEl.appendChild(safetyLabelEl);
+
   thinkChipEl = document.createElement('button');
   thinkChipEl.type = 'button';
   thinkChipEl.className = 'mchain-chip composer-model composer-think';
@@ -602,10 +751,19 @@ function buildChips(bar) {
   modelChipEl.textContent = modelSnapshot().text;
 
   chipsEl.appendChild(statusChipEl);
+  chipsEl.appendChild(safetyChipEl);
   chipsEl.appendChild(thinkChipEl);
   chipsEl.appendChild(modelChipEl);
   bar.appendChild(chipsEl);
   bar.classList.add('composer-has-chips');
+
+  safetyMenuEl = document.createElement('div');
+  safetyMenuEl.className = 'composer-model-menu composer-safety-menu';
+  safetyMenuEl.id = SAFETY_MENU_ID;
+  safetyMenuEl.setAttribute('role', 'listbox');
+  safetyMenuEl.setAttribute('aria-label', t('composer.safety.title'));
+  safetyMenuEl.hidden = true;
+  document.body.appendChild(safetyMenuEl);
 
   thinkMenuEl = document.createElement('div');
   thinkMenuEl.className = 'composer-model-menu';
@@ -621,6 +779,17 @@ function buildChips(bar) {
   modelMenuEl.setAttribute('role', 'listbox');
   modelMenuEl.hidden = true;
   document.body.appendChild(modelMenuEl);
+
+  safetyChipEl.addEventListener('click', ev => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    toggleSafetyMenu();
+  });
+  safetyMenuEl.addEventListener('click', ev => {
+    const row = ev.target instanceof Element ? /** @type {HTMLButtonElement|null} */ (ev.target.closest('button')) : null;
+    if (!row || row.disabled) return;
+    commitSafety(row.dataset.mode || '');
+  });
 
   thinkChipEl.addEventListener('click', ev => {
     ev.preventDefault();
@@ -666,18 +835,22 @@ function buildChips(bar) {
     if (!node) return;
     const inModel = (modelMenuEl && modelMenuEl.contains(node)) || (modelChipEl && modelChipEl.contains(node));
     const inThink = (thinkMenuEl && thinkMenuEl.contains(node)) || (thinkChipEl && thinkChipEl.contains(node));
+    const inSafety = (safetyMenuEl && safetyMenuEl.contains(node)) || (safetyChipEl && safetyChipEl.contains(node));
     if (!inModel) closeModelMenu();
     if (!inThink) closeThinkMenu();
+    if (!inSafety) closeSafetyMenu();
   });
   document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') {
       closeModelMenu();
       closeThinkMenu();
+      closeSafetyMenu();
     }
   });
   window.addEventListener('resize', () => {
     closeModelMenu();
     closeThinkMenu();
+    closeSafetyMenu();
   });
 }
 
@@ -691,6 +864,7 @@ function refreshAll() {
     renderMenu();
   }
   renderStatus();
+  renderSafety();
   renderModel();
   renderThink();
 }
@@ -710,12 +884,13 @@ export function initComposerCapsules() {
     catalogReceived = true;
     catalog = Array.isArray(msg.models) ? msg.models.filter(m => m && m.ref) : [];
     renderModel();
+    renderSafety();
     if (modelMenuEl && !modelMenuEl.hidden) {
       renderMenu();
       placeMenu();
     }
   });
-  for (const type of ['configData', 'sessionList', 'sessionModelSet', 'sessionThinkingSet', 'modelChanged', 'usageUpdate', 'done',
+  for (const type of ['configData', 'configUpdated', 'sessionList', 'sessionModelSet', 'sessionThinkingSet', 'sessionSafetyModeSet', 'modelChanged', 'usageUpdate', 'done',
     'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'compactComplete', 'compactFailed',
     'askUser', 'askUserClosed', 'askUserAnsweredRemote', 'pendingAsksSnapshot', 'askPermission', 'serverConfig',
     'frozen', 'resumed', 'error', 'errorEscalated',
@@ -740,12 +915,15 @@ export function initComposerCapsules() {
     status: statusSnapshot(),
     statusText: statusTextEl ? statusTextEl.textContent || '' : '',
     statusBubbleState: statusChipEl ? statusChipEl.dataset.bubbleState || '' : '',
+    safety: safetySnapshot(),
+    safetyText: safetyChipEl ? safetyChipEl.textContent || '' : '',
     model: modelSnapshot(),
     modelText: modelChipEl ? modelChipEl.textContent || '' : '',
     think: thinkSnapshot(),
     thinkText: thinkChipEl ? thinkChipEl.textContent || '' : '',
     menuLevel,
     catalogCount: catalog.length,
+    refresh: refreshAll,
   });
 }
 
@@ -780,6 +958,17 @@ export function mountAskComposerChips(bar, getSessionId) {
   const chips = document.createElement('div');
   chips.className = 'composer-chips ask-composer-chips';
 
+  const safetyChip = document.createElement('button');
+  safetyChip.type = 'button';
+  safetyChip.className = 'mchain-chip composer-model composer-safety ask-safety-chip';
+  safetyChip.setAttribute('aria-haspopup', 'listbox');
+  safetyChip.setAttribute('aria-expanded', 'false');
+  safetyChip.setAttribute('aria-label', t('composer.safety.title'));
+  safetyChip.appendChild(createShieldSvg());
+  const askSafetyLabelEl = document.createElement('span');
+  askSafetyLabelEl.className = 'composer-safety-label';
+  safetyChip.appendChild(askSafetyLabelEl);
+
   const thinkChip = document.createElement('button');
   thinkChip.type = 'button';
   thinkChip.className = 'mchain-chip composer-model composer-think';
@@ -793,9 +982,16 @@ export function mountAskComposerChips(bar, getSessionId) {
   modelChip.setAttribute('aria-haspopup', 'listbox');
   modelChip.setAttribute('aria-expanded', 'false');
 
-  chips.append(thinkChip, modelChip);
+  chips.append(safetyChip, thinkChip, modelChip);
   bar.appendChild(chips);
   bar.classList.add('composer-has-chips');
+
+  const safetyMenu = document.createElement('div');
+  safetyMenu.className = 'composer-model-menu composer-safety-menu';
+  safetyMenu.setAttribute('role', 'listbox');
+  safetyMenu.setAttribute('aria-label', t('composer.safety.title'));
+  safetyMenu.hidden = true;
+  document.body.appendChild(safetyMenu);
 
   const thinkMenu = document.createElement('div');
   thinkMenu.className = 'composer-model-menu';
@@ -826,8 +1022,21 @@ export function mountAskComposerChips(bar, getSessionId) {
       thinkMenu.hidden = true;
       thinkChip.setAttribute('aria-expanded', 'false');
     }
+    if (!safetyMenu.hidden) {
+      safetyMenu.hidden = true;
+      safetyChip.setAttribute('aria-expanded', 'false');
+    }
     askMenuLevel = 'providers';
     askMenuProvider = '';
+  };
+
+  const renderAskSafety = () => {
+    const sid = getSessionId() || '';
+    const snap = safetySnapshot(sid);
+    askSafetyLabelEl.textContent = snap.label;
+    safetyChip.dataset.mode = snap.mode;
+    safetyChip.dataset.safetySource = snap.source;
+    safetyChip.title = t('composer.safety.title') + ' · ' + snap.label;
   };
 
   const renderAskModel = () => {
@@ -909,6 +1118,11 @@ export function mountAskComposerChips(bar, getSessionId) {
     }
   };
 
+  const renderAskSafetyMenu = () => {
+    const sid = getSessionId() || '';
+    buildSafetyMenuRows(safetyMenu, safetySnapshot(sid));
+  };
+
   const refresh = () => {
     if (!bar.isConnected) return;
     const sid = getSessionId() || '';
@@ -917,9 +1131,45 @@ export function mountAskComposerChips(bar, getSessionId) {
       askCatalog = [];
       sendWs({ type: 'getModelOptions', sessionId: sid });
     }
+    renderAskSafety();
     renderAskModel();
     renderAskThink();
   };
+
+  safetyChip.addEventListener('click', ev => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (!safetyMenu.hidden) {
+      closeMenus();
+      return;
+    }
+    closeMenus();
+    renderAskSafetyMenu();
+    safetyMenu.hidden = false;
+    safetyChip.setAttribute('aria-expanded', 'true');
+    placePopover(safetyMenu, safetyChip, { maxWidth: 240, minWidth: 156, align: 'center' });
+  });
+
+  safetyMenu.addEventListener('click', ev => {
+    const row = ev.target instanceof Element ? /** @type {HTMLButtonElement|null} */ (ev.target.closest('button')) : null;
+    if (!row || row.disabled) return;
+    const mode = row.dataset.mode || '';
+    const sid = getSessionId() || '';
+    closeMenus();
+    if (!sid) return;
+    const next = SAFETY_MODES.includes(mode) ? mode : null;
+    state.sessionSafetyOverrides ||= {};
+    state.safetyModes ||= {};
+    if (next) {
+      state.sessionSafetyOverrides[sid] = next;
+      state.safetyModes[sid] = next;
+    } else {
+      delete state.sessionSafetyOverrides[sid];
+      state.safetyModes[sid] = safetySnapshot(sid).inherited;
+    }
+    renderAskSafety();
+    sendWs({ type: 'setSessionSafetyMode', sessionId: sid, safetyMode: next });
+  });
 
   thinkChip.addEventListener('click', ev => {
     ev.preventDefault();
@@ -1001,7 +1251,7 @@ export function mountAskComposerChips(bar, getSessionId) {
   const onPointerDown = ev => {
     const node = ev.target instanceof Node ? ev.target : null;
     if (!node) return;
-    if (!modelMenu.contains(node) && !modelChip.contains(node) && !thinkMenu.contains(node) && !thinkChip.contains(node)) {
+    if (!modelMenu.contains(node) && !modelChip.contains(node) && !thinkMenu.contains(node) && !thinkChip.contains(node) && !safetyMenu.contains(node) && !safetyChip.contains(node)) {
       closeMenus();
     }
   };
@@ -1019,12 +1269,13 @@ export function mountAskComposerChips(bar, getSessionId) {
     if (!msg || !sid || msg.sessionId !== sid) return;
     askCatalog = Array.isArray(msg.models) ? msg.models.filter(m => m && m.ref) : [];
     renderAskModel();
+    renderAskSafety();
     if (!modelMenu.hidden) {
       renderAskModelMenu();
       placePopover(modelMenu, modelChip, { maxWidth: 260, minWidth: 180, align: 'right' });
     }
   });
-  for (const type of ['configData', 'sessionModelSet', 'sessionThinkingSet', 'askState']) {
+  for (const type of ['configData', 'configUpdated', 'sessionModelSet', 'sessionThinkingSet', 'sessionSafetyModeSet', 'askState']) {
     onMessage(type, () => queueMicrotask(() => refresh()));
   }
 
@@ -1036,6 +1287,7 @@ export function mountAskComposerChips(bar, getSessionId) {
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onResize);
+      safetyMenu.remove();
       thinkMenu.remove();
       modelMenu.remove();
       chips.remove();

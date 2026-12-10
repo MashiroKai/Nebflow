@@ -2746,7 +2746,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     toolContext: ToolContext
   ): IO[PermissionDecision] =
     for
-      mode <- resources.effectiveSafetyMode
+      mode <- resources.effectiveSafetyModeFor(Some(sessionId))
       authConfig <- authoritativeConfigOf(resources)
       role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolContext)
       cwdOpt = effectiveAuthoritativeCwd(call, toolContext)
@@ -2968,7 +2968,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 都取应用级全局持久值（`SharedResources.effectiveSafetyMode`，唯一入口）。
     // 升级后的落点也变了：不再是本会话内存覆盖，而是写同一个全局键（见
     // `WebSocketRoutes.applyPermissionUpgrade` ⇒ 重启后仍生效）。
-    resources.effectiveSafetyMode.flatMap { effectiveMode =>
+    resources.effectiveSafetyModeFor(toolCtx.sessionId).flatMap { effectiveMode =>
       val currentMode = nebflow.core.SafetyMode.toString(effectiveMode)
       permissionDeferredRef.modify {
         case existing @ Some(_) =>
@@ -3266,7 +3266,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     permissionDenialsRef: Ref[IO, Map[String, Int]],
     toolCtx: ToolContext
   )(using ctx: ActorContext[AgentCommand]): IO[ToolExecResult] =
-    resources.effectiveSafetyMode.flatMap { effectiveMode =>
+    resources.effectiveSafetyModeFor(toolCtx.sessionId).flatMap { effectiveMode =>
       val currentMode = nebflow.core.SafetyMode.toString(effectiveMode)
       answerRef.modify {
         case existing @ Some(_) =>

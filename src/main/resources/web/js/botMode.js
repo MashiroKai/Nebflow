@@ -1574,6 +1574,37 @@ export function openBotProfileModal(bot) {
   subagentModelHint.textContent = t('bot.subagentModelHint');
   subagentModelField.append(subagentModelLabel, subagentModelPicker.el, subagentModelHint);
 
+  let selectedSafetyMode = currentBot.safetyMode ? String(currentBot.safetyMode).trim() : '';
+  const safetyModeField = document.createElement('div');
+  safetyModeField.className = 'bot-field';
+  const safetyModeLabel = document.createElement('span');
+  safetyModeLabel.className = 'bot-field-label';
+  safetyModeLabel.textContent = t('bot.safetyModeLabel');
+  const safetyModePicker = createStandSelect({
+    multiple: false,
+    searchable: false,
+    clearable: false,
+    fullWidth: false,
+    prefix: '权限',
+    className: 'bot-profile-safety-picker',
+    placeholder: t('bot.safetyModeFollow'),
+    ariaLabel: t('bot.safetyModeLabel'),
+    options: [
+      { value: '', label: t('bot.safetyModeFollow') },
+      { value: 'confirm-edits', label: t('composer.safety.confirmEdits') },
+      { value: 'auto-edits', label: t('composer.safety.autoEdits') },
+      { value: 'auto-all', label: t('composer.safety.autoAll') },
+    ],
+    value: selectedSafetyMode,
+    onChange: (val) => {
+      selectedSafetyMode = typeof val === 'string' ? val.trim() : '';
+    },
+  });
+  const safetyModeHint = document.createElement('div');
+  safetyModeHint.className = 'bot-field-hint';
+  safetyModeHint.textContent = t('bot.safetyModeHint');
+  safetyModeField.append(safetyModeLabel, safetyModePicker.el, safetyModeHint);
+
   const selectedProjects = new Set(Array.isArray(currentBot.projectIds) ? currentBot.projectIds : []);
   const projectsField = document.createElement('div');
   projectsField.className = 'bot-field';
@@ -1673,7 +1704,7 @@ export function openBotProfileModal(bot) {
   pinHolder.appendChild(pinBtn);
   pinRow.append(pinLabel, pinHolder);
 
-  configSec.append(introField, modelField, subagentModelField, projectsField, pluginsField, pinRow);
+  configSec.append(introField, modelField, subagentModelField, safetyModeField, projectsField, pluginsField, pinRow);
   modal.appendChild(configSec);
 
   /** @type {(() => void) | null} */
@@ -2220,6 +2251,8 @@ export function openBotProfileModal(bot) {
         introInput.value = currentBot.intro || '';
         selectedModelRef = currentBot.modelRef ? String(currentBot.modelRef).trim() : '';
         selectedSubagentModelRef = currentBot.subagentModelRef ? String(currentBot.subagentModelRef).trim() : '';
+        selectedSafetyMode = currentBot.safetyMode ? String(currentBot.safetyMode).trim() : '';
+        safetyModePicker.setValue(selectedSafetyMode, { silent: true });
         selectedProjects.clear();
         if (Array.isArray(currentBot.projectIds)) {
           for (const pid of currentBot.projectIds) selectedProjects.add(pid);
@@ -2307,6 +2340,7 @@ export function openBotProfileModal(bot) {
       const nextPlugins = Array.from(selectedPlugins);
       const nextModelRef = selectedModelRef || null;
       const nextSubagentModelRef = selectedSubagentModelRef || null;
+      const nextSafetyMode = selectedSafetyMode || null;
       const shouldExportPixelPng = pixelDirty && (!currentBot.avatarUrl || clearUploadedAvatar);
       const updatedBot = await updateBot(currentBot.id, {
         name: nextName,
@@ -2318,6 +2352,7 @@ export function openBotProfileModal(bot) {
         plugins: nextPlugins,
         modelRef: nextModelRef,
         subagentModelRef: nextSubagentModelRef,
+        safetyMode: nextSafetyMode,
       });
       const res = await saveBotProfile(currentBot.id, {
         name: nextName,
@@ -2327,11 +2362,16 @@ export function openBotProfileModal(bot) {
         plugins: nextPlugins,
         modelRef: nextModelRef,
         subagentModelRef: nextSubagentModelRef,
+        safetyMode: nextSafetyMode,
       });
       const finalBot = (res && res.bot) || updatedBot;
       if (finalBot) {
         currentBot = finalBot;
+        const sid = currentBot.sessionId || `bot-sess-${currentBot.id}`;
+        state.botSafetyDefaults ||= {};
+        state.botSafetyDefaults[sid] = currentBot.safetyMode || '';
         syncUpdatedBotCache(currentBot);
+        window.__composerCapsules?.refresh?.();
       }
       close();
     } catch (e) {

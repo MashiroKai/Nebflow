@@ -52,6 +52,7 @@ private[gateway] object WsConfigHandlers:
     "getCompactThreshold" -> handleGetCompactThreshold,
     "setCompactThreshold" -> handleSetCompactThreshold,
     "setSafetyMode" -> handleSetSafetyMode,
+    "setSessionSafetyMode" -> handleSetSessionSafetyMode,
     "setBypass" -> handleSetBypass,
     "getConfig" -> handleGetConfig,
     "getToolsList" -> handleGetToolsList,
@@ -441,7 +442,10 @@ private[gateway] object WsConfigHandlers:
       models <- sharedResources.providerRegistry.getAllModelsDetailed()
       overrides <- sharedResources.sessionModelOverrides.get
       thinkingOverrides <- sharedResources.sessionThinkingOverrides.get
+      safetyOverrides <- sharedResources.sessionSafetyOverrides.get
       globalThinking <- sharedResources.thinkingConfigRef.get
+      globalSafety <- sharedResources.effectiveSafetyMode
+      effectiveSafety <- sharedResources.effectiveSafetyModeFor(Some(sessionId))
       botOpt <- nebflow.agent.BotIdentityResolver.resolveForSession(Some(sessionId), sessionStore)
       defaultOpt <- sharedResources.providerRegistry
         .getCandidates()
@@ -455,6 +459,20 @@ private[gateway] object WsConfigHandlers:
         else "follow"
       thinkingOverrideOpt = thinkingOverrides.get(sessionId)
       effectiveThinking = thinkingOverrideOpt.getOrElse(globalThinking)
+      askSafetyOverrideOpt <-
+        if safetyOverrides.contains(sessionId) then IO.pure(None)
+        else if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+          nebflow.core.ask.AskGatewayServices.instance
+            .map(_.registry.getSessionSafetyMode(sessionId))
+            .getOrElse(IO.pure(None))
+            .handleErrorWith(_ => IO.pure(None))
+        else IO.pure(None)
+      safetyOverrideOpt = safetyOverrides.get(sessionId).orElse(askSafetyOverrideOpt).map(nebflow.core.SafetyMode.toString)
+      botSafetyDefault = botOpt.flatMap(_.safetyMode.map(_.trim).filter(_.nonEmpty).flatMap(nebflow.core.SafetyMode.fromWire).map(nebflow.core.SafetyMode.toString))
+      safetySource =
+        if safetyOverrideOpt.isDefined then "override"
+        else if botSafetyDefault.isDefined then "bot"
+        else "follow"
       _ <- wsSend(
         io.circe.Json.obj(
           "type" -> "modelOptions".asJson,
@@ -474,7 +492,12 @@ private[gateway] object WsConfigHandlers:
           "thinking" -> effectiveThinking.asJson,
           "thinkingOverride" -> thinkingOverrideOpt.asJson,
           "defaultThinking" -> globalThinking.asJson,
-          "thinkingSource" -> (if thinkingOverrideOpt.isDefined then "override" else "follow").asJson
+          "thinkingSource" -> (if thinkingOverrideOpt.isDefined then "override" else "follow").asJson,
+          "safetyMode" -> nebflow.core.SafetyMode.toString(effectiveSafety).asJson,
+          "safetyModeOverride" -> safetyOverrideOpt.asJson,
+          "botSafetyDefault" -> botSafetyDefault.asJson,
+          "defaultSafetyMode" -> nebflow.core.SafetyMode.toString(globalSafety).asJson,
+          "safetySource" -> safetySource.asJson
         )
       )
     yield ()
@@ -734,6 +757,81 @@ private[gateway] object WsConfigHandlers:
     else IO.unit
     end if
   end handleSetSafetyMode
+
+  private def handleSetSessionSafetyMode(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: io.circe.Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    val json = parsedJson(text)
+    val hc = json.hcursor
+    val sid = hc.downField("sessionId").as[String].getOrElse("")
+    val rawOpt = hc.downField("safetyMode").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+    if sid.isEmpty then IO.unit
+    else
+      rawOpt match
+        case None =>
+          val persistAsk =
+            if nebflow.core.ask.AskSessions.isAskSession(sid) then
+              nebflow.core.ask.AskGatewayServices.instance
+                .map(_.registry.updateSessionSafetyMode(sid, None))
+                .getOrElse(IO.unit)
+            else IO.unit
+          for
+            _ <- sessionStore.updateSessionSafetyMode(sid, None)
+            _ <- persistAsk
+            _ <- sharedResources.sessionSafetyOverrides.update(_ - sid)
+            effective <- sharedResources.effectiveSafetyModeFor(Some(sid))
+            botOpt <- nebflow.agent.BotIdentityResolver.resolveForSession(Some(sid), sessionStore)
+            botDefault = botOpt.flatMap(_.safetyMode.flatMap(nebflow.core.SafetyMode.fromWire))
+            source = if botDefault.isDefined then "bot" else "follow"
+            _ <- wsSend(
+              io.circe.Json.obj(
+                "type" -> "sessionSafetyModeSet".asJson,
+                "sessionId" -> sid.asJson,
+                "safetyMode" -> nebflow.core.SafetyMode.toString(effective).asJson,
+                "safetyModeOverride" -> io.circe.Json.Null,
+                "source" -> source.asJson
+              )
+            )
+            _ <- sendAgentSessionList(wsSend, sid)
+          yield ()
+        case Some(raw) =>
+          nebflow.core.SafetyMode.fromWire(raw) match
+            case None =>
+              wsSend(
+                io.circe.Json.obj(
+                  "type" -> "error".asJson,
+                  "message" -> s"unknown safetyMode '$raw' — valid: confirm-edits, auto-edits, auto-all".asJson
+                )
+              )
+            case Some(mode) =>
+              val modeStr = nebflow.core.SafetyMode.toString(mode)
+              val persistAsk =
+                if nebflow.core.ask.AskSessions.isAskSession(sid) then
+                  nebflow.core.ask.AskGatewayServices.instance
+                    .map(_.registry.updateSessionSafetyMode(sid, Some(mode)))
+                    .getOrElse(IO.unit)
+                else IO.unit
+              for
+                _ <- sessionStore.updateSessionSafetyMode(sid, Some(mode))
+                _ <- persistAsk
+                _ <- sharedResources.sessionSafetyOverrides.update(_ + (sid -> mode))
+                _ <- wsSend(
+                  io.circe.Json.obj(
+                    "type" -> "sessionSafetyModeSet".asJson,
+                    "sessionId" -> sid.asJson,
+                    "safetyMode" -> modeStr.asJson,
+                    "safetyModeOverride" -> modeStr.asJson,
+                    "source" -> "override".asJson
+                  )
+                )
+                _ <- sendAgentSessionList(wsSend, sid)
+              yield ()
+    end if
+  end handleSetSessionSafetyMode
 
   private def handleSetBypass(
     ctx: WsDispatchCtx,

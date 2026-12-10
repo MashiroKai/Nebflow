@@ -165,21 +165,21 @@ class SafetyModeRoutesSpec extends CatsEffectSuite:
 
   // ── A-3：GET 五例表驱动（与 §2.3 三分支表一一对应）────────────────────────
 
-  test("A-3: GET /safety — missing file ⇒ auto-all, configured=false"):
+  test("A-3: GET /safety — missing file ⇒ confirm-edits, configured=false"):
     for
       resp <- getSafety
       json <- bodyJson(resp)
     yield
       assertEquals(resp.status, Status.Ok)
-      assertEquals(json.hcursor.downField("defaultMode").as[String].toOption, Some("auto-all"))
+      assertEquals(json.hcursor.downField("defaultMode").as[String].toOption, Some("confirm-edits"))
       assertEquals(json.hcursor.downField("configured").as[Boolean].toOption, Some(false))
       assertEquals(json.hcursor.downField("source").as[String].toOption, Some(configPath.toString))
 
-  test("A-3: GET /safety — file without a safety key ⇒ auto-all, configured=false"):
+  test("A-3: GET /safety — file without a safety key ⇒ confirm-edits, configured=false"):
     writeConfig("""{"llm": {"providers": {}}}""")
     for json <- getSafety.flatMap(bodyJson)
     yield
-      assertEquals(json.hcursor.downField("defaultMode").as[String].toOption, Some("auto-all"))
+      assertEquals(json.hcursor.downField("defaultMode").as[String].toOption, Some("confirm-edits"))
       assertEquals(json.hcursor.downField("configured").as[Boolean].toOption, Some(false))
 
   test("A-3: GET /safety — an unrecognised value ⇒ confirm-edits, configured=false"):
@@ -201,19 +201,18 @@ class SafetyModeRoutesSpec extends CatsEffectSuite:
         }
     }
 
-  test("A-3: GET /safety — a truncated file ⇒ auto-all (fail-open per author ruling R-b)"):
-    // `permissions.scala` 的自陈：读不到有效值（缺文件/缺键/**文件不可解析**/读盘失败）⇒ AutoAll
+  test("A-3: GET /safety — a truncated file ⇒ confirm-edits (safe default)"):
     writeConfig("""{"safety": """)
     for json <- getSafety.flatMap(bodyJson)
     yield
-      assertEquals(json.hcursor.downField("defaultMode").as[String].toOption, Some("auto-all"))
+      assertEquals(json.hcursor.downField("defaultMode").as[String].toOption, Some("confirm-edits"))
       assertEquals(json.hcursor.downField("configured").as[Boolean].toOption, Some(false))
 
-  test("A-3: GET /safety — a null value ⇒ auto-all, configured=false (null == missing)"):
+  test("A-3: GET /safety — a null value ⇒ confirm-edits, configured=false (null == missing)"):
     writeConfig("""{"safety": {"defaultMode": null}}""")
     for json <- getSafety.flatMap(bodyJson)
     yield
-      assertEquals(json.hcursor.downField("defaultMode").as[String].toOption, Some("auto-all"))
+      assertEquals(json.hcursor.downField("defaultMode").as[String].toOption, Some("confirm-edits"))
       assertEquals(json.hcursor.downField("configured").as[Boolean].toOption, Some(false))
 
   // ── auth 门禁 + 路由归属 ────────────────────────────────────────────────────

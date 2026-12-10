@@ -864,11 +864,6 @@
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 10 3 2.5L7 15"/><path d="M13 15h4"/></svg>
             <span class="bot-pill-badge" hidden>0</span>
           </button>
-          <div id="bypass-dropdown" class="header-dropdown">
-            <button id="bypass-toggle" class="bypass-toggle" data-mode="confirm-edits" title="安全模式">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            </button>
-          </div>
           <button class="voice-toggle" id="voice-toggle-btn" title="Voice output">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
           </button>
@@ -910,14 +905,6 @@
          （Ask 面板曾为本类第二成员 .ask-veil，2026-11-04 ask-fade-content-opacity
          批按作者令退役——Ask 渐隐改走内容级 mask，见 ask.css .ask-col。） -->
     <div id="g2-edge-fade" class="ds-edge-fade" aria-hidden="true"></div>
-    <!-- Dropdowns moved outside #header so backdrop-filter can blur chat content.
-         #header has its own backdrop-filter which creates a backdrop root, preventing
-         child elements from blurring content behind the header. -->
-    <div class="header-dropdown-menu" id="bypass-menu">
-      <button data-mode="confirm-edits" data-i18n="bypass.confirmEdits">确认编辑</button>
-      <button data-mode="auto-edits" data-i18n="bypass.autoEdits">编辑放行</button>
-      <button data-mode="auto-all" data-i18n="bypass.autoAll">全部放行</button>
-    </div>
     <div id="bgagent-dropdown" class="hidden">
       <div class="bg-dropdown-header" aria-live="polite">Sub-agents</div>
       <div class="bg-dropdown-list" role="list"></div>

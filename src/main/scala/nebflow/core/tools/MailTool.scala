@@ -2523,7 +2523,7 @@ $message"""
           // `SharedResources.effectiveSafetyMode`。既不读 `session.safetyMode`
           // （`_index.json` 的盘上遗留值：全局 confirm-edits 时被 Mail 激活的成员会
           // 继承盘上 auto-all），也不再有会话覆盖面。
-          safetyMode <- resources.effectiveSafetyMode.map(nebflow.core.SafetyMode.toString)
+          safetyMode <- resources.effectiveSafetyModeFor(Some(session.id)).map(nebflow.core.SafetyMode.toString)
           // 团队类型面删除批阶段 B2（作者裁定 Q2：teams/ 盘上遗留直接丢弃）：原
           // `session.flowName match Some(teamName) => loadTeamAgent(teamName, …)` 的
           // 团队局部定义查找腿删除，激活身份只走全局 agent 库（磁盘 agents/ + 内置）。

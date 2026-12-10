@@ -2080,6 +2080,27 @@ body.mobile-layer #input-bar.composer-has-chips {
   background: var(--orb-dot, var(--color-text-muted));
 }
 
+.composer-chips .composer-safety {
+  margin-left: auto;
+  margin-right: 0;
+  max-width: 118px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.composer-chips .composer-safety .composer-safety-icon {
+  flex-shrink: 0;
+}
+.composer-chips .composer-safety[data-mode="auto-edits"] .composer-safety-icon {
+  color: #e8923c;
+}
+.composer-chips .composer-safety[data-mode="auto-all"] .composer-safety-icon {
+  color: var(--status-error-icon);
+}
+.composer-chips .composer-safety + .composer-think {
+  margin-left: 0;
+}
+
 /* 思考强度选择胶囊：复用 .mchain-chip + .composer-model 同款选择框样式、触控命中盒与交互态；
    靠右排列并紧挨着模型选择胶囊（右侧紧凑芯片组），保持角弧外标准芯片圆角（< h/2，非硬胶囊）。 */
 .composer-chips .composer-think {

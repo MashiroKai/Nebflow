@@ -60,7 +60,8 @@ case class BotRecord(
   updatedAt: Long,
   isDefault: Boolean = false,
   avatarUrl: Option[String] = None,
-  projectIds: List[String] = Nil
+  projectIds: List[String] = Nil,
+  safetyMode: Option[String] = None
 )
 
 object BotRecord:
@@ -79,7 +80,8 @@ object BotRecord:
       "updatedAt" -> b.updatedAt.asJson,
       "isDefault" -> b.isDefault.asJson,
       "avatarUrl" -> b.avatarUrl.asJson,
-      "projectIds" -> b.projectIds.asJson
+      "projectIds" -> b.projectIds.asJson,
+      "safetyMode" -> b.safetyMode.asJson
     )
   }
 
@@ -105,6 +107,7 @@ object BotRecord:
       projectIdsRaw <- c.downField("projectIds").as[Option[List[String]]]
       projectsAlias <- c.downField("projects").as[Option[List[String]]]
       projectIds = projectIdsRaw.orElse(projectsAlias).getOrElse(Nil).map(_.trim).filter(_.nonEmpty).distinct
+      safetyMode <- c.downField("safetyMode").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty).flatMap(SafetyMode.fromWire).map(SafetyMode.toString))
     yield BotRecord(
       id,
       name,
@@ -118,7 +121,8 @@ object BotRecord:
       updatedAt,
       isDefault,
       avatarUrl,
-      projectIds
+      projectIds,
+      safetyMode
     )
   }
 
@@ -195,7 +199,8 @@ final class BotStore(storeFile: => os.Path):
     sessionId: Option[String] = None,
     isDefault: Boolean = false,
     avatarUrl: Option[String] = None,
-    projectIds: List[String] = Nil
+    projectIds: List[String] = Nil,
+    safetyMode: Option[String] = None
   ): IO[Either[String, BotRecord]] =
     val cleanName = name.trim
     if cleanName.isEmpty then IO.pure(Left("Bot name must not be empty"))
@@ -211,6 +216,7 @@ final class BotStore(storeFile: => os.Path):
           val cleanSubagentModelRef = subagentModelRef.map(_.trim).filter(_.nonEmpty)
           val cleanAvatarUrl = avatarUrl.map(_.trim).filter(_.nonEmpty)
           val cleanProjectIds = projectIds.map(_.trim).filter(_.nonEmpty).distinct
+          val cleanSafetyMode = safetyMode.map(_.trim).filter(_.nonEmpty).flatMap(SafetyMode.fromWire).map(SafetyMode.toString)
           val record = BotRecord(
             id = id,
             name = cleanName,
@@ -224,7 +230,8 @@ final class BotStore(storeFile: => os.Path):
             updatedAt = now,
             isDefault = isDefault,
             avatarUrl = cleanAvatarUrl,
-            projectIds = cleanProjectIds
+            projectIds = cleanProjectIds,
+            safetyMode = cleanSafetyMode
           )
           val existing = readAllSync()
           writeAllSync(record :: existing)
@@ -259,7 +266,8 @@ final class BotStore(storeFile: => os.Path):
     modelRef: Option[Option[String]] = None,
     subagentModelRef: Option[Option[String]] = None,
     avatarUrl: Option[Option[String]] = None,
-    projectIds: Option[List[String]] = None
+    projectIds: Option[List[String]] = None,
+    safetyMode: Option[Option[String]] = None
   ): IO[Either[String, BotRecord]] =
     IO.blocking {
       ioLock.lock()
@@ -277,6 +285,10 @@ final class BotStore(storeFile: => os.Path):
               subagentModelRef.map(_.map(_.trim).filter(_.nonEmpty)).getOrElse(cur.subagentModelRef)
             val nextAvatarUrl = avatarUrl.map(_.map(_.trim).filter(_.nonEmpty)).getOrElse(cur.avatarUrl)
             val nextProjectIds = projectIds.map(_.map(_.trim).filter(_.nonEmpty).distinct).getOrElse(cur.projectIds)
+            val nextSafetyMode =
+              safetyMode
+                .map(_.map(_.trim).filter(_.nonEmpty).flatMap(SafetyMode.fromWire).map(SafetyMode.toString))
+                .getOrElse(cur.safetyMode)
             val updated = cur.copy(
               name = nextName,
               avatar = nextAvatar,
@@ -286,6 +298,7 @@ final class BotStore(storeFile: => os.Path):
               subagentModelRef = nextSubagentModelRef,
               avatarUrl = nextAvatarUrl,
               projectIds = nextProjectIds,
+              safetyMode = nextSafetyMode,
               updatedAt = System.currentTimeMillis()
             )
             writeAllSync(existing.map(b => if b.id == id then updated else b))

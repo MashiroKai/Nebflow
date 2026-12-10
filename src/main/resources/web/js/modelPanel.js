@@ -32,7 +32,7 @@ import { statusIcon, escapeHtml } from './utils.js';
 import { mobileSheetBack } from './mobile/popSheet.js';
 import { createDepVisibility } from './depVisibility.js';
 import { rootNameParams } from './rootName.js';
-import { placeStandPopover } from './components/standSelect.js';
+import { createStandSelect, placeStandPopover } from './components/standSelect.js';
 import { showConfirm, canShowConfirm, disarmConfirm } from './modal.js';
 
 // ── Shared helpers (model refs + chain display) ────────────
@@ -1758,4 +1758,102 @@ function closeModelPanel() {
   panelEl?.remove();
   panelEl = null;
   panelVisibility = null;
+}
+
+/**
+ * Mount the Global Default Permission Mode selector inside Settings (`#safety-default-section-body`).
+ * Uses `.mp-settings-role-panel` + centered `.mp-info-btn` popover + `createStandSelect` (no native `<select>`).
+ * @param {HTMLElement|null} container
+ * @returns {() => void}
+ */
+export function mountSafetyDefaultSection(container) {
+  if (!container) return () => {};
+  container.textContent = '';
+
+  const block = document.createElement('div');
+  block.className = 'mp-roleblock mp-settings-role-panel';
+
+  const headRow = document.createElement('div');
+  headRow.className = 'mp-role-head-row';
+  const label = document.createElement('label');
+  label.className = 'mp-role-head mp-role-name';
+  label.textContent = t('settings.safetyDefaultLabel');
+  headRow.appendChild(label);
+
+  const infoBtn = document.createElement('button');
+  infoBtn.type = 'button';
+  infoBtn.className = 'mp-info-btn';
+  infoBtn.textContent = 'i';
+  infoBtn.setAttribute('aria-expanded', 'false');
+  infoBtn.setAttribute('aria-label', t('settings.safetyDefaultInfoTitle'));
+  infoBtn.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    toggleModelInfoPopover(infoBtn, t('settings.safetyDefaultInfoTitle'), t('settings.safetyDefaultInfoBody'));
+  });
+  headRow.appendChild(infoBtn);
+  block.appendChild(headRow);
+
+  const initialMode = ['confirm-edits', 'auto-edits', 'auto-all'].includes(state.defaultSafetyMode)
+    ? state.defaultSafetyMode
+    : (['confirm-edits', 'auto-edits', 'auto-all'].includes(state.parsedConfig?.safety?.defaultMode)
+        ? state.parsedConfig.safety.defaultMode
+        : 'confirm-edits');
+
+  const pickerHost = document.createElement('div');
+  pickerHost.className = 'settings-safety-default-host';
+  const picker = createStandSelect({
+    multiple: false,
+    searchable: false,
+    className: 'settings-safety-default-picker',
+    options: [
+      { value: 'confirm-edits', label: t('composer.safety.confirmEdits') },
+      { value: 'auto-edits', label: t('composer.safety.autoEdits') },
+      { value: 'auto-all', label: t('composer.safety.autoAll') },
+    ],
+    value: initialMode,
+    onChange: async (next) => {
+      const mode = String(next || '');
+      if (!mode) return;
+      try {
+        const res = await fetch('/api/safety/mode', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({ mode }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        state.defaultSafetyMode = mode;
+        state.applyGlobalSafetyMode?.(mode);
+        window.__composerCapsules?.refresh?.();
+        window.__showToast?.(t('settings.safetyDefaultSaved'), 'success');
+      } catch (err) {
+        window.__showToast?.(String(err?.message || err), 'error');
+      }
+    },
+  });
+  pickerHost.appendChild(picker.el);
+  block.appendChild(pickerHost);
+
+  const hint = document.createElement('div');
+  hint.className = 'set-row-hint';
+  hint.textContent = t('settings.safetyDefaultHint');
+  block.appendChild(hint);
+
+  container.appendChild(block);
+
+  let disposed = false;
+  fetch('/api/safety', { headers: authHeaders() })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (disposed || !data || !data.defaultMode) return;
+      state.defaultSafetyMode = data.defaultMode;
+      picker.setValue(data.defaultMode, { silent: true });
+    })
+    .catch(() => {});
+
+  return () => {
+    disposed = true;
+    closeModelInfoPopover();
+    picker.destroy?.();
+  };
 }

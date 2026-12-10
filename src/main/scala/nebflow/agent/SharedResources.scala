@@ -62,6 +62,9 @@ case class SharedResources(
   sessionModelOverrides: cats.effect.Ref[IO, Map[String, ModelCandidate]],
   sessionThinkingOverrides: cats.effect.Ref[IO, Map[String, ThinkingConfig]] =
     Ref.unsafe[IO, Map[String, ThinkingConfig]](Map.empty),
+  sessionSafetyOverrides: cats.effect.Ref[IO, Map[String, nebflow.core.SafetyMode]] =
+    Ref.unsafe[IO, Map[String, nebflow.core.SafetyMode]](Map.empty),
+  botStore: nebflow.core.BotStore = BotStore.default,
   providerRegistry: ProviderRegistry,
   healthMonitor: ProviderHealthMonitor,
   actorSystem: ActorSystem,
@@ -462,32 +465,102 @@ case class SharedResources(
    * 不可能）。所有消费点（工具判定 / 卡帧档位 / 会话列表出口 / 子代理与流程继承）
    * 一律经此读，不得各自读配置文件。
    */
+  /** Global default safety mode (`nebflow.json` `safety.defaultMode`, hot-read, defaults to ConfirmEdits). */
   def effectiveSafetyMode: IO[nebflow.core.SafetyMode] =
     nebflow.core.GlobalSafety.defaultMode
 
   /**
-   * 会话列表出口的**权威 overlay**：把 `List[SessionMeta]` 序列化成
-   * `safetyMode` 恒存在的 JSON，取值 = **有效档位** = 全局持久档位
-   * （与 `effectiveSafetyMode` 同源）。
-   *
-   * ⚠ 只用于**线上出口**（WS `agentSessionList` / fork `sessionList` /
-   * `SessionService.sendSessionList` / REST `GET /sessions`）。**不得**用于
-   * `SessionStore.saveIndex` 的落盘序列化——盘上字节零改动。
+   * Per-session effective safety mode resolution (3-tier + Delegate inheritance):
+   *   1. Explicit per-session override (`sessionSafetyOverrides` / `AskSessions`)
+   *   2. Bot default (`BotRecord.safetyMode`) for Bot sessions
+   *   3. Delegate inheritance: walk `AgentRecord.parentSessionId` / `ownerBotId`
+   *   4. Global default (`GlobalSafety.defaultMode`, defaults to `ConfirmEdits`)
    */
+  override def effectiveSafetyModeFor(sessionId: Option[String]): IO[nebflow.core.SafetyMode] =
+    sessionId.map(_.trim).filter(_.nonEmpty) match
+      case None => effectiveSafetyMode
+      case Some(sid) => resolveSafetyModeChain(sid, Set.empty)
+
+  private def resolveSafetyModeChain(sid: String, visited: Set[String]): IO[nebflow.core.SafetyMode] =
+    if visited.contains(sid) then effectiveSafetyMode
+    else
+      sessionSafetyOverrides.get.flatMap { overrides =>
+        overrides.get(sid) match
+          case Some(mode) => IO.pure(mode)
+          case None =>
+            val askOverrideIo: IO[Option[nebflow.core.SafetyMode]] =
+              if nebflow.core.ask.AskSessions.isAskSession(sid) then
+                nebflow.core.ask.AskGatewayServices.instance
+                  .map(_.registry.getSessionSafetyMode(sid))
+                  .getOrElse(IO.pure(None))
+                  .handleErrorWith(_ => IO.pure(None))
+              else IO.pure(None)
+            askOverrideIo.flatMap {
+              case Some(mode) => IO.pure(mode)
+              case None =>
+                val botModeIo: IO[Option[nebflow.core.SafetyMode]] =
+                  if sessionStore != null then
+                    BotIdentityResolver
+                      .resolveForSession(Some(sid), sessionStore, botStore)
+                      .map(_.flatMap(_.safetyMode).flatMap(nebflow.core.SafetyMode.fromWire))
+                      .handleErrorWith(_ => IO.pure(None))
+                  else IO.pure(None)
+                botModeIo.flatMap {
+                  case Some(mode) => IO.pure(mode)
+                  case None =>
+                    if agentRegistry != null then
+                      agentRegistry.get.flatMap { reg =>
+                        reg.get(sid) match
+                          case Some(rec) =>
+                            Option(rec.parentSessionId).map(_.trim).filter(p => p.nonEmpty && !visited.contains(p)) match
+                              case Some(parentSid) => resolveSafetyModeChain(parentSid, visited + sid)
+                              case None =>
+                                rec.ownerBotId.map(_.trim).filter(_.nonEmpty) match
+                                  case Some(bid) =>
+                                    botStore
+                                      .get(bid)
+                                      .map(_.flatMap(_.safetyMode).flatMap(nebflow.core.SafetyMode.fromWire))
+                                      .handleErrorWith(_ => IO.pure(None))
+                                      .flatMap {
+                                        case Some(m) => IO.pure(m)
+                                        case None => effectiveSafetyMode
+                                      }
+                                  case None => effectiveSafetyMode
+                          case None => effectiveSafetyMode
+                      }
+                    else effectiveSafetyMode
+                }
+            }
+      }
+
   def overlaySessionList(sessions: List[nebflow.shared.SessionMeta]): IO[io.circe.Json] =
-    effectiveSafetyMode.flatMap { global =>
-      val base = nebflow.shared.SessionMeta.withEffectiveSafetyModes(sessions, nebflow.core.SafetyMode.toString(global))
-      // taskbadge batch 2026-09-27: task-attribution enrichment (wire-only).
-      // Attribution source = AgentRegistry (AgentRecord.taskId: snapshot taken at
-      // spawn from the Project-domain registration site, cleared at the same point
-      // as the dispatcher slot table -- slot cleared => registry cleared => both
-      // keys absent = empty state); title source = the unified ledger (deduped,
-      // read once -- at most one ledger-file read per task id across N sessions).
-      // 🔴 An attribution-query failure must **never take down the session-list
-      // endpoint**: the whole enrichment degrades to the un-enriched base (keys
-      // absent = empty state), matching the "the list endpoint never fails because
-      // an attribution query failed" contract.
-      agentRegistry.get.flatMap { reg =>
+    for
+      global <- effectiveSafetyMode
+      overrides <- sessionSafetyOverrides.get
+      bots <- botStore.list.handleErrorWith(_ => IO.pure(Nil))
+      botsById = bots.map(b => b.id -> b).toMap
+      botsBySessionId = bots.map(b => b.sessionId -> b).toMap
+      base = nebflow.shared.SessionMeta.withEffectiveSafetyModesFor(
+        sessions,
+        m => {
+          val resolved =
+            overrides
+              .get(m.id)
+              .orElse(m.safetyModeOverride.flatMap(nebflow.core.SafetyMode.fromWire))
+              .orElse {
+                if m.sessionKind.exists(_.trim.equalsIgnoreCase("bot")) then
+                  m.botId
+                    .flatMap(botsById.get)
+                    .orElse(botsBySessionId.get(m.id))
+                    .flatMap(_.safetyMode)
+                    .flatMap(nebflow.core.SafetyMode.fromWire)
+                else None
+              }
+              .getOrElse(global)
+          nebflow.core.SafetyMode.toString(resolved)
+        }
+      )
+      res <- agentRegistry.get.flatMap { reg =>
         val attribution =
           sessions.flatMap(m => reg.get(m.id).flatMap(_.taskId).map(tid => m.id -> tid)).toMap
         val ids = attribution.values.toList.distinct
@@ -528,7 +601,7 @@ case class SharedResources(
                 .map(opts => nebflow.shared.SessionMeta.withLastPreviews(withAttr, opts.flatten.toMap))
           }
       }
-    }
+    yield res
 
   // ── Phase 5 D 步窄能力面(core ← agent 倒置,见 core/capabilities.scala)──────
   // 方法体 = core(hotrestart/HotRestart.quiesceReport)原内联逻辑逐字迁移,零行为差;
