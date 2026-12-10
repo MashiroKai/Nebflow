@@ -237,16 +237,9 @@ test('Light mode: usage, projects, plugins, background, reminder, search meet un
   expect(usageLayout.dashPadTop).toBeGreaterThanOrEqual(70);
   expect(usageLayout.dashPadBottom).toBeGreaterThanOrEqual(70);
   expect(usageLayout.overflowX).toBe(false);
-  expect(usageLayout.fabRect).not.toBeNull();
-  expect(usageLayout.fabRect.right).toBeGreaterThan(350);
-  expect(usageLayout.fabRect.top).toBeLessThan(32);
+  expect(usageLayout.fabRect).toBeNull();
 
   await shot(page, 'mobile-light-usage-top.png');
-
-  const beforeUsageRefresh = counters.usage;
-  await page.click('#mobile-usage-refresh-fab');
-  await page.waitForTimeout(150);
-  expect(counters.usage).toBeGreaterThan(beforeUsageRefresh);
 
   if (usageLayout.scrollMax > 20) {
     await page.evaluate(() => {
@@ -291,16 +284,11 @@ test('Light mode: usage, projects, plugins, background, reminder, search meet un
   expect(projLayout.scrollPadTop).toBeGreaterThanOrEqual(70);
   expect(projLayout.scrollPadBottom).toBeGreaterThanOrEqual(110);
   expect(projLayout.overflowX).toBe(false);
-  expect(projLayout.refreshRect).not.toBeNull();
+  expect(projLayout.refreshRect).toBeNull();
   expect(projLayout.createRect).not.toBeNull();
   expect(projLayout.createRect.bottom).toBeLessThan(790);
 
   await shot(page, 'mobile-light-projects-top.png');
-
-  const beforeProjRefresh = counters.projects;
-  await page.click('#mobile-projects-refresh-fab');
-  await page.waitForTimeout(280);
-  expect(counters.projects).toBeGreaterThan(beforeProjRefresh);
 
   if (projLayout.scrollMax > 20) {
     await page.evaluate(() => {
@@ -347,15 +335,10 @@ test('Light mode: usage, projects, plugins, background, reminder, search meet un
   expect(plugLayout.contentPadBottom).toBeGreaterThanOrEqual(110);
   expect(plugLayout.dupTitleDisplay).toBe('none');
   expect(plugLayout.overflowX).toBe(false);
-  expect(plugLayout.refreshRect).not.toBeNull();
+  expect(plugLayout.refreshRect).toBeNull();
   expect(plugLayout.addRect).not.toBeNull();
 
   await shot(page, 'mobile-light-plugins-top.png');
-
-  const beforePlugRefresh = counters.plugins;
-  await page.click('#mobile-plugins-refresh-fab');
-  await page.waitForTimeout(150);
-  expect(counters.plugins).toBeGreaterThan(beforePlugRefresh);
 
   if (plugLayout.scrollMax > 20) {
     await page.evaluate(() => {
@@ -431,7 +414,7 @@ test('Light mode: usage, projects, plugins, background, reminder, search meet un
   expect(secLayout.bodyPadTop).toBeGreaterThanOrEqual(70);
   expect(secLayout.capHeight).toBeLessThanOrEqual(50);
   expect(secLayout.capWhiteSpace).toBe('nowrap');
-  expect(secLayout.hasRefreshFab).toBe(true);
+  expect(secLayout.hasRefreshFab).toBe(false);
   expect(secLayout.hasAddFab).toBe(true);
   await shot(page, 'mobile-light-secrets-top.png');
 
@@ -535,17 +518,20 @@ test('Dark mode: plugins panel renders cleanly with zero overflow and corner FAB
   const darkCheck = await page.evaluate(() => {
     const content = document.getElementById('plugins-content');
     const refreshFab = document.getElementById('mobile-plugins-refresh-fab');
+    const addFab = content.querySelector('[data-plugins-add]');
     return {
       theme: document.documentElement.getAttribute('data-theme'),
       contentTop: content.getBoundingClientRect().top,
       overflowX: content.scrollWidth > content.clientWidth,
-      fabVisible: !!refreshFab && refreshFab.getBoundingClientRect().width >= 44,
+      hasRefreshFab: !!refreshFab,
+      addFabVisible: !!addFab && addFab.getBoundingClientRect().width >= 44,
     };
   });
   expect(darkCheck.theme).toBe('dark');
   expect(darkCheck.contentTop).toBe(0);
   expect(darkCheck.overflowX).toBe(false);
-  expect(darkCheck.fabVisible).toBe(true);
+  expect(darkCheck.hasRefreshFab).toBe(false);
+  expect(darkCheck.addFabVisible).toBe(true);
 
   await shot(page, 'mobile-dark-plugins-top.png');
 });

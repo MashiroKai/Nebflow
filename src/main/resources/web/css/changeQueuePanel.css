@@ -13,19 +13,19 @@
 }
 
 .cq-view {
-  --cq-bg: #ffffff;
-  --cq-subtle: #f4f4f5;
-  --cq-border: #e4e4e7;
-  --cq-fg: #18181b;
-  --cq-muted: #71717a;
-  --cq-active-bg: #18181b;
-  --cq-active-fg: #ffffff;
-  --cq-danger: #dc2626;
-  --cq-danger-soft: #fef2f2;
-  --cq-warn: #d97706;
-  --cq-warn-soft: #fffbeb;
-  --cq-ok: #16a34a;
-  --cq-ok-soft: #f0fdf4;
+  --cq-bg: var(--ds-surface);
+  --cq-subtle: var(--ds-surface-sunken);
+  --cq-border: var(--ds-border);
+  --cq-fg: var(--color-text);
+  --cq-muted: var(--color-text-secondary, var(--color-text-dim));
+  --cq-active-bg: var(--btn-ink-bg);
+  --cq-active-fg: var(--btn-ink-ink);
+  --cq-danger: var(--color-danger);
+  --cq-danger-soft: color-mix(in srgb, var(--color-danger) 12%, var(--ds-surface));
+  --cq-warn: var(--status-warn-icon);
+  --cq-warn-soft: color-mix(in srgb, var(--status-warn-icon) 12%, var(--ds-surface));
+  --cq-ok: var(--status-success-icon);
+  --cq-ok-soft: color-mix(in srgb, var(--status-success-icon) 12%, var(--ds-surface));
   --cq-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
   background: var(--cq-bg);
   color: var(--cq-fg);
@@ -37,22 +37,6 @@
   box-sizing: border-box;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-}
-
-html[data-theme="dark"] .cq-view {
-  --cq-bg: #16181c;
-  --cq-subtle: #1f2228;
-  --cq-border: #2c3038;
-  --cq-fg: #f4f4f5;
-  --cq-muted: #9ca3af;
-  --cq-active-bg: #f4f4f5;
-  --cq-active-fg: #16181c;
-  --cq-danger: #f87171;
-  --cq-danger-soft: #2c1619;
-  --cq-warn: #fbbf24;
-  --cq-warn-soft: #2b2112;
-  --cq-ok: #4ade80;
-  --cq-ok-soft: #13281b;
 }
 
 .cq-wrap {
@@ -135,27 +119,6 @@ html[data-theme="dark"] .cq-view {
   flex-wrap: wrap;
   gap: 4px;
 }
-
-.cq-icon-btn {
-  appearance: none;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid var(--cq-border);
-  border-radius: 7px;
-  background: var(--cq-bg);
-  color: var(--cq-muted);
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  box-shadow: none;
-}
-
-.cq-icon-btn:hover { color: var(--cq-fg); border-color: var(--cq-fg); }
 
 /* Compact 1-bar KPI Strip */
 .cq-kpi-grid {
@@ -578,7 +541,6 @@ html[data-theme="dark"] .cq-view {
 }
 
 .cq-tab-btn:focus-visible,
-.cq-icon-btn:focus-visible,
 .cq-kpi.clickable:focus-visible,
 .cq-policy-toggle:focus-visible,
 .cq-filter-btn:focus-visible,
