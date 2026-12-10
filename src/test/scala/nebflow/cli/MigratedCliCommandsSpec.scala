@@ -309,6 +309,85 @@ class MigratedCliCommandsSpec extends FunSuite:
       )
     }
 
+  test("stand terms rebuild persists term_refs from dump JSON and stand terms refs resolves them"):
+    withTempRoot { root =>
+      val scriptsDir =
+        os.pwd / "src" / "main" / "resources" / "seed" / "plugins" / "visual-report" / "skills" / "wiki-docs" / "scripts"
+      assume(os.isDir(scriptsDir), s"wiki-docs scripts not found at $scriptsDir")
+
+      val proj = root / "projects" / "demo"
+      os.makeDir.all(proj / ".stand" / "docs")
+      os.write(proj / "project.json", """{"name":"demo"}""")
+
+      os.write(
+        proj / ".stand" / "docs" / "glossary.md",
+        """---
+          |type: design
+          |status: active
+          |---
+          |# Demo Glossary
+          |
+          |- **AlphaTerm**: First term in demo glossary. ^alpha-term
+          |- **BetaTerm**: Second term in demo glossary. ^beta-term
+          |""".stripMargin
+      )
+      os.write(
+        proj / ".stand" / "docs" / "note-one.md",
+        """---
+          |type: design
+          |status: active
+          |---
+          |# Note One
+          |
+          |References [[AlphaTerm]] and [[glossary#^alpha-term]] and [[UnknownRef]].
+          |""".stripMargin
+      )
+      os.write(
+        proj / ".stand" / "docs" / "note-two.md",
+        """---
+          |type: design
+          |status: active
+          |---
+          |# Note Two
+          |
+          |Also references [[AlphaTerm]] and [[BetaTerm]] and [[glossary#^beta-term]].
+          |""".stripMargin
+      )
+
+      val dbPath = root / TermDb.DbDirName / TermDb.DbFileName
+      val st = TermsEngine.rebuild(
+        dataRoot = root,
+        dbPath = dbPath,
+        project = None,
+        rootVault = None,
+        scriptsOverride = Some(scriptsDir)
+      )
+      assert(st.refs > 0, s"expected refs > 0, got ${st.refs}")
+
+      val stats = TermsEngine.stats(dbPath)
+      assertEquals(stats.base.refs, 4)
+      assertEquals(stats.base.refsResolved, 3)
+
+      val refsSub = TermsCommand.subcommands.find(_.name == "refs").get
+      refsSub
+        .run(
+          CliContext(
+            Map("db" -> dbPath.toString),
+            List("AlphaTerm"),
+            json = true,
+            quiet = false,
+            client = None,
+            configDir = root
+          )
+        )
+        .unsafeRunSync() match
+        case CliResult.Json(j) =>
+          val hits = j.hcursor.downField("results").downArray.downField("refs").as[List[io.circe.Json]].getOrElse(Nil)
+          assertEquals(hits.size, 2)
+          assert(hits.forall(_.hcursor.downField("resolved").as[Boolean].contains(true)))
+        case other => fail(s"expected Json result for refs AlphaTerm, got $other")
+    }
+
   test("stand profile list/get/match/evidence/calibrate/decide/check work end-to-end"):
     withTempRoot { root =>
       val pdb = root / "profile-db"

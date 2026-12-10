@@ -352,7 +352,7 @@ object TermsEngine:
         conn.prepareStatement("INSERT INTO term_refs(from_rel, line, raw, term_id, resolved) VALUES (?, ?, ?, ?, ?)")
 
       val termIdByKey = mutable.Map.empty[String, Long]
-      val pendingRefs = ListBuffer.empty[(String, Int, String, Int)]
+      val pendingRefs = ListBuffer.empty[(String, Int, String, String, Int)]
 
       try
         vaults.foreach { case (projName, vaultPath) =>
@@ -504,12 +504,18 @@ object TermsEngine:
               val refsArr = dumpJson.hcursor.downField("refs").as[List[Json]].getOrElse(Nil)
               refsArr.foreach { rJson =>
                 val c = rJson.hcursor
-                val rel = c.downField("rel").as[String].getOrElse("").replace('\\', '/')
-                docIdByRel.get(rel).foreach { _ =>
+                val fromRel = c
+                  .downField("from_rel")
+                  .as[String]
+                  .orElse(c.downField("rel").as[String])
+                  .getOrElse("")
+                  .replace('\\', '/')
+                docIdByRel.get(fromRel).foreach { _ =>
                   val line = c.downField("line").as[Int].getOrElse(0)
                   val raw = c.downField("raw").as[String].getOrElse("")
+                  val nameKey = c.downField("name_key").as[String].getOrElse("").trim.toLowerCase
                   val resolved = if c.downField("resolved").as[Boolean].getOrElse(false) then 1 else 0
-                  if raw.nonEmpty then pendingRefs += ((rel, line, raw, resolved))
+                  if raw.nonEmpty then pendingRefs += ((fromRel, line, raw, nameKey, resolved))
                 }
               }
         }
@@ -527,15 +533,17 @@ object TermsEngine:
             finally rsAliases.close()
           finally loadSt.close()
 
-        pendingRefs.foreach { case (fromRel, line, raw, resolved) =>
-          val tidOpt = termIdByKey.get(TermDb.nameKey(raw))
+        pendingRefs.foreach { case (fromRel, line, raw, nameKey, resolved) =>
+          val tidOpt =
+            Option(nameKey).filter(_.nonEmpty).flatMap(termIdByKey.get).orElse(termIdByKey.get(TermDb.nameKey(raw)))
+          val effectiveResolved = if resolved == 1 || tidOpt.isDefined then 1 else 0
           insRef.setString(1, fromRel)
           insRef.setInt(2, line)
           insRef.setString(3, raw)
           tidOpt match
             case Some(tid) => insRef.setLong(4, tid)
             case None => insRef.setNull(4, java.sql.Types.INTEGER)
-          insRef.setInt(5, resolved)
+          insRef.setInt(5, effectiveResolved)
           insRef.executeUpdate()
           refCount += 1
         }
