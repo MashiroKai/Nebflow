@@ -2746,7 +2746,15 @@ export function activeCanvasPane() {
 export function canvasTabEntry(id) {
   const e = tabs.get(id);
   if (!e) return null;
-  return { id: e.id, title: e.title, absPath: e.absPath || null, filePath: e.filePath || null, paneEl: e.paneEl || null, ...(e.device ? { device: e.device } : {}) };
+  return {
+    id: e.id,
+    title: e.title,
+    absPath: e.absPath || null,
+    filePath: e.filePath || null,
+    paneEl: e.paneEl || null,
+    ...(e.project ? { project: e.project } : {}),
+    ...(e.device ? { device: e.device } : {}),
+  };
 }
 
 /** Active tab entry accessor（同上，切卡即切该文件会话的读数单点）。 */

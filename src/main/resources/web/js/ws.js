@@ -302,6 +302,7 @@ const GLOBAL_MSG_TYPES = new Set([
   //   restartResult {type,ok,error?|message?} —— 'restart' 命令的直回帧（无 sessionId）。
   // 两者都只是「既有帧 + 补消费」，零新消息类型。
   'restartStatus', 'restartResult',
+  'selectionExplain', 'selectionExplainError',
   'remoteUpdateResult', 'peerListChanged',
   // 全设备统一更新（fleet 批 2026-11-01）：状态卡的进度快照帧
   // {type:'fleetUpdate', minRemoteVersion, protocol, currentVersion, job, inflight}
