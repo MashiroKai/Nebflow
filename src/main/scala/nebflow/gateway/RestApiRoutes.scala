@@ -129,6 +129,7 @@ class RestApiRoutes(
       // 账号级同步面（去主机化 · 期 3-A）：/api/account/sync 读/写 + 历史。账号级数据
       // （收藏 / 密钥密文条目 / 面板配置）的跨设备轮询通道；`/account/*` 前缀与既有域互不重叠。
       AccountSyncRoutes.routes(ctx) <+>
+      AccountCloudSyncRoutes.routes(ctx) <+>
       // 静态资产批量打包面（console-fastpath 批 2026-10-23·腿②请求打包）：
       // 路径 /api/console-assets 与既有域互不重叠，公开静态字节、无鉴权门
       // （与静态树同访问语义）。

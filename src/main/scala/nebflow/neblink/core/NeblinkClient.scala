@@ -281,7 +281,7 @@ class NeblinkClient(
    * （真 HTTP、真 E1/E2）不受影响。
    */
   sessionTokenOverride: Option[String] = None
-) extends NeblinkClientPort:
+) extends NeblinkClientPort with CloudSyncTransport:
   private val logger = NebflowLogger.forName("nebflow.neblink.client")
 
   // HTTP client: force HTTP/1.1 and bypass system proxy (direct LAN/WAN access).
@@ -2021,6 +2021,124 @@ class NeblinkClient(
       case Right(()) => IO.unit
       case Left(err) => IO.raiseError(new java.io.IOException(s"logout-notify failed: $err"))
     }
+
+  // ── 账号级 E2EE 盲密文同步（M1） ──────────────────────────────────────────
+
+  private def sendSyncHttp(
+    method: String,
+    url: String,
+    body: String,
+    token: Option[String],
+    extraHeaders: List[(String, String)] = Nil
+  ): IO[Either[String, (Int, String, Option[String])]] =
+    IO.blocking {
+      try
+        val timeout = nebflow.shared.DefaultRelayTimeout
+        val builder = HttpRequest
+          .newBuilder()
+          .uri(URI.create(url))
+          .timeout(java.time.Duration.ofMillis(timeout.toMillis))
+        token.foreach(t => builder.header("Authorization", s"Bearer $t"))
+        extraHeaders.foreach { case (k, v) => builder.header(k, v) }
+        if method == "POST" then
+          builder.header("Content-Type", "application/json")
+          if body.nonEmpty then builder.POST(HttpRequest.BodyPublishers.ofString(body))
+          else builder.POST(HttpRequest.BodyPublishers.noBody())
+        else if method == "PUT" then
+          builder.header("Content-Type", "application/json")
+          builder.PUT(HttpRequest.BodyPublishers.ofString(body))
+        else if method == "DELETE" then builder.DELETE()
+        else builder.GET()
+        val response = nebflow.net.HttpFaces.neblinkRestSend(
+          builder.build(),
+          HttpResponse.BodyHandlers.ofString(),
+          timeout.toMillis,
+          idempotent = method == "GET" || method == "HEAD"
+        )
+        NeblinkClient.noteTransportRecovered(url)
+        val etag =
+          val opt = response.headers().firstValue("ETag")
+          if opt.isPresent then Some(opt.get()) else None
+        Right((response.statusCode(), response.body(), etag))
+      catch
+        case e: Exception =>
+          NeblinkClient.noteOutboundFailure(e, method, url, logger)
+          Left(if e.getMessage == null then e.toString else e.getMessage)
+    }.handleErrorWith(e => IO.pure(Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))))
+
+  override def syncDekGet(): IO[Either[String, CloudDekResponse]] =
+    withSession { token =>
+      sendSyncHttp("GET", s"${config.url}/api/account/sync/dek", "", Some(token)).map {
+        case Left(err) => Left(err)
+        case Right((status, body, _)) if status >= 200 && status < 300 =>
+          CloudSyncCodec.decodeDekResponse(body)
+        case Right((status, body, _)) =>
+          Left(s"HTTP $status: $body")
+      }
+    }
+
+  override def syncDekPut(req: CloudDekPutRequest): IO[Either[String, CloudDekMeta]] =
+    withSession { token =>
+      val payload = CloudSyncCodec.encodeDekPut(req)
+      sendSyncHttp("PUT", s"${config.url}/api/account/sync/dek", payload, Some(token)).map {
+        case Left(err) => Left(err)
+        case Right((status, body, _)) if status >= 200 && status < 300 =>
+          val fallback = CloudDekMeta(req.kdfSalt, req.kdfIterations, req.kekVersion, req.wrappedDekB64, req.dekNonceB64)
+          io.circe.parser.parse(body).toOption.flatMap { j =>
+            j.hcursor.downField("meta").focus.flatMap(CloudSyncCodec.decodeDekMeta).orElse(CloudSyncCodec.decodeDekMeta(j))
+          } match
+            case Some(meta) => Right(meta)
+            case None => Right(fallback)
+        case Right((status, body, _)) =>
+          Left(s"HTTP $status: $body")
+      }
+    }
+
+  override def syncDekDelete(): IO[Either[String, Unit]] =
+    withSession { token =>
+      sendSyncHttp("DELETE", s"${config.url}/api/account/sync/dek", "", Some(token)).map {
+        case Left(err) => Left(err)
+        case Right((status, _, _)) if status >= 200 && status < 300 => Right(())
+        case Right((status, body, _)) => Left(s"HTTP $status: $body")
+      }
+    }
+
+  override def syncPull(
+    since: Option[String] = None,
+    family: Option[String] = None,
+    ifNoneMatch: Option[String] = None
+  ): IO[Either[String, CloudSyncPullResult]] =
+    withSession { token =>
+      val qp = List(
+        since.filter(_.nonEmpty).map(s => s"since=${enc(s)}"),
+        family.filter(_.nonEmpty).map(f => s"family=${enc(f)}")
+      ).flatten
+      val qs = if qp.isEmpty then "" else "?" + qp.mkString("&")
+      val headers = ifNoneMatch.filter(_.nonEmpty).map(e => "If-None-Match" -> e).toList
+      sendSyncHttp("GET", s"${config.url}/api/account/sync$qs", "", Some(token), headers).map {
+        case Left(err) => Left(err)
+        case Right((304, _, etag)) =>
+          Right(CloudSyncPullResult(notModified = true, etag = etag.orElse(ifNoneMatch), serverTime = System.currentTimeMillis(), items = Nil))
+        case Right((status, body, etag)) if status >= 200 && status < 300 =>
+          CloudSyncCodec.decodePullResult(body, etag)
+        case Right((status, body, _)) =>
+          Left(s"HTTP $status: $body")
+      }
+    }
+
+  override def syncPush(items: List[CloudSyncPushItem]): IO[Either[String, CloudSyncPushResult]] =
+    if items.isEmpty then IO.pure(Right(CloudSyncPushResult(None, System.currentTimeMillis(), 0)))
+    else
+      withSession { token =>
+        val payload = CloudSyncCodec.encodePushRequest(items)
+        sendSyncHttp("PUT", s"${config.url}/api/account/sync", payload, Some(token)).map {
+          case Left(err) => Left(err)
+          case Right((status, body, etag)) if status >= 200 && status < 300 =>
+            CloudSyncCodec.decodePushResult(body, etag, items.size)
+          case Right((status, body, _)) =>
+            Left(s"HTTP $status: $body")
+        }
+      }
 
 end NeblinkClient
 

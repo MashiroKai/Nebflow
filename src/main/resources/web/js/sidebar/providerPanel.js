@@ -52,6 +52,7 @@ import { toggleHTML, setToggleState } from '../toggle.js';
 import { providerCardHTML, addProviderButtonHTML, bindCardRemove, bindCardSelect } from '../cfgProviderCard.js';
 import { showProviderForm, showProviderModal, protocolFormLabel, saveProviderWithAck, flushConfigToServer } from './providersUi.js';
 import { imagegenTestButtonHTML, imagegenTestResultsHTML, bindImagegenTestButtons } from './imagegenTestButton.js';
+import { accountSyncSectionDOM, refreshE2eeSyncStatus } from './accountSyncSection.js';
 
 /** 面板宿主 id（sidebar.js renderSettings 里唯一挂点）。 */
 export const PROVIDER_PANEL_HOST_ID = 'provider-panel-host';
@@ -418,6 +419,7 @@ export function providerPanelDOM() {
       : h('div', { class: 'cfg-hint' }, t('settings.cfgCard.emptyHint'));
   const drift = (typeFace && typeFace.domains || []).some((d) => !DOMAIN_SPECS[d.id]);
   const panel = h('div', { class: 'nf-provider-panel', 'data-provider-panel': true, 'data-type': current }, [
+    accountSyncSectionDOM(() => paintProviderPanel()),
     h('div', { class: 'nf-ptabs', role: 'tablist', id: 'provider-type-tabs' }, ids.map((id) => h('button', {
       type: 'button', class: 'nf-ptab', role: 'tab', 'data-provider-type': id,
       'aria-selected': id === current ? 'true' : 'false',
@@ -534,6 +536,7 @@ export async function refreshProjections() {
   const [face, img] = await Promise.all([
     fetchJson('/api/config/provider-types'),
     fetchJson('/api/config/imagegen'),
+    refreshE2eeSyncStatus(),
   ]);
   typeFaceError = !face;
   if (face) typeFace = face;

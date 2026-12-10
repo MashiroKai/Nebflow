@@ -33,6 +33,7 @@ object ConfigCredentialStore:
       Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE)
       // 收窄步（无 POSIX 视图时这是唯一收紧点：ACL 面 owner-only）——与 SecretsStore 同形。
       CredentialFileAcl.restrict(target)
+      AccountCloudSyncHooks.notifySecretChanged(root, name)
       "secret:" + name
     finally Files.deleteIfExists(tmp)
 
