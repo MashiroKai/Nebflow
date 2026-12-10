@@ -146,7 +146,19 @@ class ProjectEventSpec extends CatsEffectSuite:
       // "self" for local), closing the row isomorphism with GET /api/projects.
       assertEquals(
         row.keys.map(_.toSet).getOrElse(Set.empty),
-        Set("name", "workspace", "agentFile", "description", "createdAt", "origin", "device", "local")
+        Set(
+          "name",
+          "workspace",
+          "agentFile",
+          "description",
+          "createdAt",
+          "origin",
+          "device",
+          "local",
+          "botIds",
+          "botNames",
+          "bots"
+        )
       )
       // #920：device 存储值与 origin 同源（origin 非本机字面量 ⇒ = origin.device）。
       assertEquals(

@@ -121,29 +121,12 @@ class DispatcherTextTruthSpec extends CatsEffectSuite:
     )
   }
 
-  // ── T3：PromptCatalog 的分发器提示词 ───────────────────────────────────
-  test("T3 dispatcher prompt names TaskBoard + AskUserQuestion and engine-delivered chain receipts") {
+  // ── T3：PromptCatalog 已退役 DispatcherPromptTemplate（Batch 1） ──────────
+  test("T3 PromptCatalog retired DispatcherPromptTemplate and dispatcher tools in Batch 1") {
     val src = readSource(promptCatalogPath)
     assert(
-      src.contains("`NodeList` / `NodeEdit` / `NodeCancel` / `AskUserQuestion` / `TaskBoard` plus"),
-      "the prompt's fixed-tool list must name TaskBoard (it is the 9th tool of DispatcherFixedTools and was missing)"
-    )
-    assert(
-      src.contains("does **not** receive it automatically"),
-      "the prompt must state that the root does not receive the final text automatically"
-    )
-    assert(
-      src.contains("Chain-level terminal receipts"),
-      "the prompt must name the engine-delivered chain-level terminal receipt (P1 landing surface)"
-    )
-    assert(
-      src.contains("are engine-delivered, not written by you"),
-      "the receipt must be attributed to the engine, not to the dispatcher's own writing — " +
-        "this is exactly the claim that contradicts 'you must Mail(address=\"Nebula\")'"
-    )
-    assert(
-      src.contains("ask with `AskUserQuestion`"),
-      "the prompt must route 'I need a decision' to AskUserQuestion"
+      !src.contains("val DispatcherPromptTemplate"),
+      "DispatcherPromptTemplate was retired from PromptCatalog in Batch 1"
     )
     assertEquals(
       countOf(src, "Your final text is the dispatch summary the root reads"),
@@ -172,21 +155,18 @@ class DispatcherTextTruthSpec extends CatsEffectSuite:
     )
   }
 
-  // ── T5：三处说辞同向（跨文件一致性聚合判据）────────────────────────────
-  test("T5 the three former contradicting texts now say the same thing") {
+  // ── T5：余下说辞同向（跨文件一致性聚合判据）────────────────────────────
+  test("T5 DispatchNotify and ProjectActor agree on no messaging tool + engine-delivered receipts") {
     val notify = readSource(dispatchNotifyPath)
-    val prompt = readSource(promptCatalogPath)
     val actor = readSource(projectActorPath)
-    // 三处都必须承认「分发器没有消息工具」这一条事实（RCA §3.1 的最小对齐面）。
+    // 两处都必须承认「分发器没有消息工具」这一条事实（RCA §3.1 的最小对齐面）。
     assert(notify.contains("没有消息工具"), "DispatchNotify must admit the dispatcher has no messaging tool")
-    assert(prompt.contains("you hold no messaging tool"), "the prompt must admit the same")
     assert(
       actor.contains("分发器**没有** Mail 工具") || actor.contains("分发器固定工具集里没有 Mail"),
       "ProjectActor must admit the same"
     )
-    // 三处都必须指向「引擎级回执」作为真正的链级终态出口。
+    // 两处都必须指向「引擎级回执」作为真正的链级终态出口。
     assert(notify.contains("回执由**引擎**送达"), "DispatchNotify must attribute the chain receipt to the engine")
-    assert(prompt.contains("engine-delivered"), "the prompt must attribute the receipt to the engine")
     assert(actor.contains("由引擎负责送达"), "ProjectActor must attribute the receipt to the engine")
   }
 end DispatcherTextTruthSpec

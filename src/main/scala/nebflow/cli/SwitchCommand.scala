@@ -105,19 +105,19 @@ object SwitchCommand extends CliCommand:
     val target = ctx.positionalArgs.headOption.map(_.trim).filter(_.nonEmpty)
     val force = ctx.args.get("force").contains("true")
     val json = ctx.json || ctx.args.get("json").contains("true")
-    checkSwitchLayout(PathUtil.machineRoot) match
-      case Left(err) =>
-        IO.pure(CliResult.Error(err, 1))
-      case Right(()) =>
-        GatewayClient.readPort
-          .flatMap { port =>
+    GatewayClient.readPort
+      .flatMap { port =>
+        checkSwitchLayout(PathUtil.machineRoot) match
+          case Left(err) =>
+            IO.pure(CliResult.Error(err, 1))
+          case Right(()) =>
             val deps = defaultDeps(port)
             executeSwitch(target, force, json, deps)
-          }
-          .handleErrorWith {
-            case e: PortRefusal => IO.pure(CliResult.Error(e.getMessage, 1))
-            case e => IO.pure(CliResult.Error(s"switch failed: ${e.getMessage}", 1))
-          }
+      }
+      .handleErrorWith {
+        case e: PortRefusal => IO.pure(CliResult.Error(e.getMessage, 1))
+        case e => IO.pure(CliResult.Error(s"switch failed: ${e.getMessage}", 1))
+      }
 
   private[cli] def executeSwitch(
     targetAccount: Option[String],

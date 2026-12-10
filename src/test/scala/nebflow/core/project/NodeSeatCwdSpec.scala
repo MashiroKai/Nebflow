@@ -57,6 +57,16 @@ class NodeSeatCwdSpec extends CatsEffectSuite:
   private def cmdLines(out: String): List[String] =
     lines(out).filterNot(_.startsWith("(cwd:"))
 
+  private def normPath(p: String): String =
+    if nebflow.shared.PathUtil.isWindowsOs then
+      val slash = p.replace('\\', '/')
+      if slash.length >= 3 && slash.charAt(0) == '/' && slash.charAt(1).isLetter && slash.charAt(2) == '/' then
+        s"${slash.charAt(1).toLower}:${slash.substring(2)}"
+      else if slash.length >= 2 && slash.charAt(1) == ':' then
+        s"${slash.charAt(0).toLower}${slash.substring(1)}"
+      else slash
+    else p
+
   test("A① 缺口② 正向：会话 shell 初 cwd = 座椅，`pwd` / `pwd -P` 逐字等于座椅路径") {
     val seat = root / "seat-live"
     os.makeDir.all(seat)
@@ -66,10 +76,11 @@ class NodeSeatCwdSpec extends CatsEffectSuite:
       val out = r.fold(e => fail(s"Bash must succeed on an existing seat, got: $e"), identity)
       val ls = cmdLines(out)
       assertEquals(ls.size, 2, s"two pwd readings expected, raw output:\n$out")
-      assertEquals(ls.head, seat.toString, s"`pwd` must be the seat verbatim; raw output:\n$out")
-      assertEquals(ls(1), seat.toString, s"`pwd -P` (physical cwd) must be the seat verbatim; raw output:\n$out")
+      assertEquals(normPath(ls.head), normPath(seat.toString), s"`pwd` must be the seat verbatim; raw output:\n$out")
+      assertEquals(normPath(ls(1)), normPath(seat.toString), s"`pwd -P` (physical cwd) must be the seat verbatim; raw output:\n$out")
       assert(
-        cwdPrefix(out).contains(seat.toString),
+        cwdPrefix(out).contains(seat.toString) ||
+          cwdPrefix(out).toLowerCase.replace('\\', '/').contains(normPath(seat.toString).toLowerCase),
         s"the tool's own cwd stamp must name the seat too; raw output:\n$out"
       )
   }
@@ -94,8 +105,8 @@ class NodeSeatCwdSpec extends CatsEffectSuite:
     yield
       val out = r.fold(e => fail(s"plain Bash must still work without a seat signal, got: $e"), identity)
       assertEquals(
-        cmdLines(out).headOption.getOrElse(""),
-        os.pwd.toString,
+        normPath(cmdLines(out).headOption.getOrElse("")),
+        normPath(os.pwd.toString),
         s"absent the seat signal the shell keeps the legacy cwd; raw output:\n$out"
       )
   }
@@ -107,10 +118,14 @@ class NodeSeatCwdSpec extends CatsEffectSuite:
     assertEquals(AgentState().sessionCwd, None, "absent the signal the field stays None (zero change)")
 
     val bashSrc = os.read(os.pwd / "src/main/scala/nebflow/core/tools/BashTool.scala")
-    // delegate 项目绑定 + S1 批（2026-11-29）：判据链增「本机绑定项目根」一档——显式座椅
-    // 信号仍是第一优先，兜底仍是沙箱根；新增档只在**无座椅且绑定到本机**时介入。
+    // delegate 项目绑定 + S1 批（2026-11-29）：判据链增「本机绑定项目根」与 worktree 绑定档——显式座椅
+    // 信号仍是第一优先，兜底仍是沙箱根。
     assert(
-      bashSrc.contains("ctx.sessionCwd.orElse(bindingLocalRoot).orElse(sandboxOpt.map(_.root.toString))"),
+      bashSrc.contains("ctx.sessionCwd") &&
+        bashSrc.contains(".orElse(delegateBoundWt)") &&
+        bashSrc.contains(".orElse(sandboxBoundWt)") &&
+        bashSrc.contains(".orElse(bindingLocalRoot)") &&
+        bashSrc.contains(".orElse(sandboxOpt.map(_.root.toString))"),
       "BashTool must derive the shell initialDir from ctx.sessionCwd (fallback = sandbox root)"
     )
     // 2026-09-25 拆分重钉：AgentCore 拆为合成层后，该接线（pipeToolExecutions 内

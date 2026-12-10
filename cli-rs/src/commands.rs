@@ -1254,6 +1254,7 @@ pub fn cmd_update(args: &[String], raw_args: &[String], json_out: bool) -> i32 {
     0
 }
 
+#[cfg(windows)]
 fn cleanup_legacy_ps1_shim(install_dir: &Path) -> bool {
     let ps1 = install_dir.join("stand.ps1");
     if ps1.is_file() {
@@ -2029,6 +2030,7 @@ mod tests {
         assert_eq!(format_speed_human(1024 * 1024), "1.0 MB/s");
     }
 
+    #[cfg(windows)]
     #[test]
     fn cleanup_legacy_ps1_shim_removes_only_stand_ps1() {
         let dir = std::env::temp_dir().join(format!(

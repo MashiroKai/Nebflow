@@ -59,7 +59,7 @@ class NodeSeedOutputContractSpec extends FunSuite:
       .getOrElse(
         fail("prompt has no content lines")
       )
-    assert(firstContent.startsWith("You are a task node"), s"首内容行语域被改：${firstContent.take(80)}")
+    assert(firstContent.startsWith("You are a Stand delegate"), s"首内容行语域被改：${firstContent.take(80)}")
     val text = promptText
     assert(text.contains("your final assistant text IS the deliverable"), "交付物身份句在位（node deliverable semantics）")
     assert(text.contains("## Report (your final text)"), "五要素 Report 段在位（single-track evidence block）")

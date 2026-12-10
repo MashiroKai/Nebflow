@@ -58,13 +58,13 @@ class DualModeGrayReleaseSpec extends FunSuite:
 
   // ── GR1 记录 = 权威读面 ─────────────────────────────────────────────────────
 
-  test("GR1 盘上 mode 直读：没有闸门把 kernel/dispatcher 藏起来（显式选择永不被静默吞掉）") {
+  test("GR1 盘上 mode 直读：已退役 dispatcher 返回 None，现行 kernel 直读（显式选择永不被静默吞掉）") {
     val id = "delegate-nebflow-gr1"
     putRecord(id, Some(DualModeConfig.ModeDispatcher))
     assertEquals(
       DelegateRegistry.modeFaceOf(Some(id)),
-      Some(DualModeConfig.ModeDispatcher),
-      "the record is the authoritative face — no gate, no allocator, no migration step"
+      None,
+      "dispatcher mode is retired in Batch 1 — modeFaceOf filters it out"
     )
     putRecord(id, Some(DualModeConfig.ModeKernel))
     assertEquals(DelegateRegistry.modeFaceOf(Some(id)), Some(DualModeConfig.ModeKernel))
@@ -105,7 +105,7 @@ class DualModeGrayReleaseSpec extends FunSuite:
     val (face, subagentCall) =
       fullChain(ModeDecision(DualModeConfig.ModeDispatcher, ModeLeg.Param, "explicit mode parameter"))
     assert(face.contains("Subagent"), "dispatcher face includes read-only reconnaissance")
-    assert(face.contains("ChainWrite"), "dispatcher keeps the orchestration face (ChainWrite)")
+    assert(!face.contains("ChainWrite"), "ChainWrite is retired in Batch 1")
     assert(
       !face.contains("AgentFlow"),
       "dispatcher must not carry AgentFlow — the tool is retired (tool-face-agentflow-retire 批 2026-11-05)"
@@ -132,8 +132,8 @@ class DualModeGrayReleaseSpec extends FunSuite:
   test("GR5 分配器已删除：auto 在参数解析点就报错（引导语在文案里），不存在任何模型判定兜底") {
     val err = ModeParam.resolve(Some("auto")).swap.getOrElse(fail("auto must be rejected"))
     assert(err.contains("allocator has been removed"), err)
-    assert(err.contains("kernel") && err.contains("dispatcher"), err)
-    assert(err.contains("请直接指定 kernel 或 dispatcher，分配器已移除"), err)
+    assert(err.contains("kernel"), err)
+    assert(err.contains("请直接指定 kernel 或省略 mode，分配器已移除"), err)
     // 值域外的词同样显式拒（零静默映射）。
     assert(ModeParam.resolve(Some("jeV")).isLeft, "no fuzzy/alias mapping — only the two words are accepted")
   }

@@ -80,7 +80,7 @@ class ModelPricingSpec extends FunSuite:
 
   test("keep-warm switch defaults off and its persisted config round-trips"):
     val default = CacheGovernanceConfig.load(None)
-    assertEquals(default.keepWarm.mode, KeepWarmMode.Shadow)
+    assertEquals(default.keepWarm.mode, KeepWarmMode.Off)
     val activeJson = parse("""{"keepWarm":{"mode":"active","failureCooldownMs":900000}}""").toOption.get
     val active = CacheGovernanceConfig.load(Some(activeJson))
     assertEquals(active.keepWarm.mode, KeepWarmMode.Active)
@@ -91,7 +91,7 @@ class ModelPricingSpec extends FunSuite:
 
   test("keep-warm toggle defaults off and persisted config round-trips"):
     val default = CacheGovernanceConfig.load(None)
-    assertEquals(default.keepWarm.mode, KeepWarmMode.Shadow)
+    assertEquals(default.keepWarm.mode, KeepWarmMode.Off)
     val activeJson = parse("""{"keepWarm":{"mode":"active","failureCooldownMs":900000}}""").toOption.get
     val active = CacheGovernanceConfig.load(Some(activeJson))
     assertEquals(active.keepWarm.mode, KeepWarmMode.Active)
@@ -100,15 +100,15 @@ class ModelPricingSpec extends FunSuite:
     assertEquals(roundTrip.keepWarm.mode, KeepWarmMode.Active)
     assertEquals(roundTrip.keepWarm.failureCooldownMs, 900_000L)
 
-  test("P4 garbage config section decodes to the safe defaults (shadow + cold compaction off)"):
+  test("P4 garbage config section decodes to the safe defaults (off + cold compaction off)"):
     List("""{"cacheGovernance": 42}""", """{"cacheGovernance": {"keepWarm": "nope"}}""").foreach { raw =>
       val cfg = parse(raw).toOption.flatMap(_.hcursor.downField("cacheGovernance").focus)
       val loaded = CacheGovernanceConfig.load(cfg)
-      assertEquals(loaded.keepWarm.mode, KeepWarmMode.Shadow)
-      assert(!loaded.keepWarmSendsEnabled, "shadow must never send")
+      assertEquals(loaded.keepWarm.mode, KeepWarmMode.Off)
+      assert(!loaded.keepWarmSendsEnabled, "off must never send")
       assert(!loaded.coldPreCompact.enabled)
     }
-    assertEquals(CacheGovernanceConfig.load(None).keepWarm.mode, KeepWarmMode.Shadow)
+    assertEquals(CacheGovernanceConfig.load(None).keepWarm.mode, KeepWarmMode.Off)
 
   test("P5 the design §4.4 sections load from a JSON node (HOCON snippet corrected) and cold compaction defaults OFF"):
     val raw =

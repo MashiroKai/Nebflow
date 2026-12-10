@@ -25,18 +25,32 @@ class WinPathPickerCrossDriveSpec extends CatsEffectSuite:
   }
 
   test("wsBrowse.list local: Windows drive root parent points to '/' virtual drive list") {
-    val driveRoot = os.Path(os.pwd.wrapped.getRoot)
-    val (path, parent, entries, _, err) = WsTasksWorkspaceHandlers.browseLocalDirsWithEnv(
-      raw = driveRoot.toString,
-      includeFiles = false,
-      isWindows = true,
-      homeDir = os.pwd,
-      windowsRoots = () => List(driveRoot.toString)
-    )
-    assertEquals(err, None)
-    assertEquals(path, driveRoot.toString)
-    assertEquals(parent, Some("/"))
-    assert(entries.nonEmpty || true)
+    if PathUtil.isWindowsOs then
+      val driveRoot = os.Path(os.pwd.wrapped.getRoot)
+      val (path, parent, entries, _, err) = WsTasksWorkspaceHandlers.browseLocalDirsWithEnv(
+        raw = driveRoot.toString,
+        includeFiles = false,
+        isWindows = true,
+        homeDir = os.pwd,
+        windowsRoots = () => List(driveRoot.toString)
+      )
+      assertEquals(err, None)
+      assertEquals(path, driveRoot.toString)
+      assertEquals(parent, Some("/"))
+      assert(entries.nonEmpty || true)
+    else
+      // On POSIX hosts, os.pwd.wrapped.getRoot is "/", which hits the virtual drive list branch (parent = None).
+      val (path, parent, entries, _, err) = WsTasksWorkspaceHandlers.browseLocalDirsWithEnv(
+        raw = "/",
+        includeFiles = false,
+        isWindows = true,
+        homeDir = os.pwd,
+        windowsRoots = () => List("C:\\", "D:\\")
+      )
+      assertEquals(err, None)
+      assertEquals(path, "/")
+      assertEquals(parent, None)
+      assertEquals(entries, List("C:\\", "D:\\"))
   }
 
   test("wsBrowse.list local: bare drive letter normalizes to drive root on Windows") {

@@ -35,14 +35,13 @@ class DispatcherSealSpec extends FunSuite:
 
   // ── S1 封存态（缺省）：mode=dispatcher 显式拒 ──────────────────────────────
 
-  test("S1a 封存态下 dispatcher 被拒：错误码 DELEGATE_DISPATCHER_SEALED，一眼可辨是封存") {
+  test("S1a 封存/退役态下 dispatcher 被拒：错误码 DELEGATE_MODE_DISPATCHER_RETIRED") {
     val err = DispatcherSeal
       .resolveForDispatch(Some("dispatcher"), DispatcherSeal.Sealed)
       .swap
-      .getOrElse(fail("sealed state must reject mode=dispatcher explicitly"))
-    assertEquals(err, DispatcherSeal.SealedMessage)
-    assert(err.contains("DELEGATE_DISPATCHER_SEALED"), err)
-    assert(err.contains("SEALED"), err)
+      .getOrElse(fail("retired dispatcher must reject mode=dispatcher explicitly"))
+    assertEquals(err, ModeParam.DispatcherRemoved)
+    assert(err.contains("DELEGATE_MODE_DISPATCHER_RETIRED"), err)
   }
 
   test("S1b 拒绝文案说得出路与恢复方法（现象 + mode=kernel + stand.json 开关）") {
@@ -60,24 +59,22 @@ class DispatcherSealSpec extends FunSuite:
         fail(s"sealed state must not admit dispatcher (got ${d.mode}); silently rewriting to kernel is banned too")
   }
 
-  test("S1d 与词表拒的可辨性：封存拒 ≠ 非法词拒（错误码不同族）") {
+  test("S1d 与词表拒的可辨性：退役拒 ≠ 非法词拒（错误码不同族）") {
     val sealedErr =
       DispatcherSeal.resolveForDispatch(Some("dispatcher"), DispatcherSeal.Sealed).swap.getOrElse(fail(""))
     val invalidErr =
       DispatcherSeal.resolveForDispatch(Some("nosuchmode"), DispatcherSeal.Sealed).swap.getOrElse(fail(""))
-    assert(sealedErr.contains("DELEGATE_DISPATCHER_SEALED"), "seal rejection carries its own code")
+    assert(sealedErr.contains("DELEGATE_MODE_DISPATCHER_RETIRED"), "retired rejection carries its own code")
     assert(invalidErr.contains("DELEGATE_MODE_INVALID"), "vocabulary rejection keeps the ModeParam code")
-    assert(!invalidErr.contains("DELEGATE_DISPATCHER_SEALED"), "a bad word is a bad word, not a seal")
+    assert(!invalidErr.contains("DELEGATE_MODE_DISPATCHER_RETIRED"), "a bad word is a bad word, not retired dispatcher")
   }
 
-  // ── S2 开关可恢复：enabled ⇒ dispatcher 回归，行为与封存前一致 ─────────────
+  // ── S2 开关解析仍在位，但 dispatcher 模式已在 Batch 1 彻底退役 ────────────
 
-  test("S2a enabled 态下 dispatcher 原样放行（leg=param——与封存前的解析结果一致）") {
+  test("S2a enabled 态下 dispatcher 仍被退役拒绝（DELEGATE_MODE_DISPATCHER_RETIRED）") {
     DispatcherSeal.resolveForDispatch(Some("dispatcher"), DispatcherSeal.Enabled) match
-      case Right(d) =>
-        assertEquals(d.mode, DualModeConfig.ModeDispatcher)
-        assertEquals(d.leg, ModeLeg.Param)
-      case Left(err) => fail(s"enabled switch must restore dispatcher dispatch, got rejection: $err")
+      case Left(err) => assert(err.contains("DELEGATE_MODE_DISPATCHER_RETIRED"), err)
+      case Right(d) => fail(s"dispatcher mode is retired in Batch 1, must not resolve: $d")
   }
 
   test("S2b 配置节解析：{\"dispatcherMode\":\"enabled\"} ⇒ enabled；缺节/缺键/非法词 ⇒ sealed（fail-closed）") {
@@ -104,7 +101,7 @@ class DispatcherSealSpec extends FunSuite:
     )
   }
 
-  test("S2c 端到端：真 stand.json 写 enabled ⇒ 派发路径解析回 dispatcher；不写 ⇒ 封存拒") {
+  test("S2c 端到端：真 stand.json 写 enabled 读出 Enabled，但 dispatcher 仍被 Batch 1 退役拒绝") {
     // 无配置文件（既有安装形态）：缺省 = 封存
     val sealedMode = DispatcherSeal.modeFromConfigNode(
       scala.util.Try(nebflow.shared.Config.loadServiceConfig().delegate).toOption.flatten
@@ -112,15 +109,17 @@ class DispatcherSealSpec extends FunSuite:
     assertEquals(sealedMode, DispatcherSeal.Sealed)
     assert(DispatcherSeal.resolveForDispatch(Some("dispatcher"), sealedMode).isLeft)
 
-    // 作者显式置 enabled：恢复（热读，无重启迁移）
+    // 配置写 enabled 可正常解析，但派发点因 Batch 1 退役仍拒绝 mode=dispatcher
     writeConfig("""{"delegate":{"dispatcherMode":"enabled"}}""")
     val enabledMode = DispatcherSeal.modeFromConfigNode(
       scala.util.Try(nebflow.shared.Config.loadServiceConfig().delegate).toOption.flatten
     )
     assertEquals(enabledMode, DispatcherSeal.Enabled)
-    assertEquals(
-      DispatcherSeal.resolveForDispatch(Some("dispatcher"), enabledMode).map(d => (d.mode, d.leg)),
-      Right((DualModeConfig.ModeDispatcher, ModeLeg.Param))
+    assert(
+      DispatcherSeal
+        .resolveForDispatch(Some("dispatcher"), enabledMode)
+        .left
+        .exists(_.contains("DELEGATE_MODE_DISPATCHER_RETIRED"))
     )
   }
 

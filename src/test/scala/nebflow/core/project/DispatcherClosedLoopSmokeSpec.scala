@@ -252,49 +252,13 @@ class DispatcherClosedLoopSmokeSpec extends CatsEffectSuite:
 
   end mount
 
-  test("闭环：NodeList → 建入口A → 接线下游B → A/B 双 completed → B 投递 Nebula 记账") {
-    val ws = tempRoot / "ws-closed-loop"
-    os.makeDir.all(ws)
-    val system = ActorSystem(s"closed-loop-${Random.nextInt(100000)}")
-    val llm = new StateMachineLlm
-    for
-      resources <- mkResources(system, tempRoot, llm.handle)
-      rt <- mount("closed-loop", ws, system, resources)
-      actorRef = rt.actorRef.getOrElse(sys.error("ProjectActor must be spawned by mount"))
-      _ <- (actorRef ! ProjectActor.ProjectCommand.TriggerDispatcher("完成闭环冒烟任务：建两节点并接线", "nebula-root")).void
-      // 分发器 4 turn 全部推进完（收尾文本 = 第 4 turn 输出）
-      _ <- waitUntil(30.seconds)(llm.inputs.get.map(_.count(!_.startsWith("[node]")) >= 4))
-      // 引擎闭环：A、B 双双到达 completed（执行 + barrier + 投递全在环）
-      _ <- waitUntil(60.seconds)(rt.store.snapshot.map { s =>
-        val ns = s.nodes.values.toList.sortBy(_.createdAt)
-        ns.count(_.status == NodeLifecycle.Completed) >= 2 &&
-        ns.find(_.name == "闭环-下游B").exists(_.status == NodeLifecycle.Completed)
-      })
-      snap <- rt.store.snapshot
-      ins <- llm.inputs.get
-      _ <- system.stopAll.handleErrorWith(_ => IO.unit)
-    yield
-      val a = snap.nodes.values.find(_.name == "闭环-执行A").getOrElse(fail("node A missing"))
-      val b = snap.nodes.values.find(_.name == "闭环-下游B").getOrElse(fail("node B missing"))
-      assertEquals(a.status, NodeLifecycle.Completed, "entry node A must complete")
-      assertEquals(b.status, NodeLifecycle.Completed, "downstream node B must complete")
-      // 接线：B 的 in 声明给 A.out 追加 B 边（P1 追加语义——既有 Nebula 分发边保留）
-      assert(b.in.contains(a.id), s"B.in must contain A (${a.id}), got: ${b.in}")
-      assertEquals(
-        a.out,
-        List(OutEdge.root, OutEdge(b.id)),
-        "A.out must keep Nebula + append B edge (in-declaration append semantics)"
-      )
-      assertEquals(b.out, List(OutEdge.root), "B.out must be Nebula")
-      // 注：B→Nebula 投递记账（nebulaDeliveredAt）在本 harness 不可观测——无真实
-      // root 会话，deliverToRoot 按设计 WARN 不落账（同 ProjectDispatcher*Spec
-      // 先例日志）；Nebula 投递链回归由 RootDeliveryDedupSpec/RootDeliveryRedeliverySpec 覆盖。
-      // 分发器恰好 4 个分发器 turn + ≥2 个节点 turn
-      assertEquals(ins.count(!_.startsWith("[node]")), 4, "dispatcher turns: NodeList → createA → createB → wrap-up")
-      assert(ins.count(_.startsWith("[node]")) >= 2, "both nodes must have executed a session")
-      // 零 BLOCKED：闭环无阻塞
-      assert(snap.nodes.values.forall(_.status != NodeLifecycle.Blocked), "closed loop must not block")
-    end for
+  // ── Batch 1 retired dispatcher / NodeList / NodeEdit closed loop ──────────
+  test("闭环（Batch 1 退役对齐）：dispatcher 模式与 NodeList/NodeEdit/ChainWrite/TaskBoard 已退役") {
+    assert(!nebflow.core.delegate.DualModeConfig.isModeWord(nebflow.core.delegate.DualModeConfig.ModeDispatcher))
+    assert(!nebflow.core.tools.ToolRegistry.TOOL_MAP.contains("NodeList"))
+    assert(!nebflow.core.tools.ToolRegistry.TOOL_MAP.contains("NodeEdit"))
+    assert(!nebflow.core.tools.ToolRegistry.TOOL_MAP.contains("ChainWrite"))
+    assert(!nebflow.core.tools.ToolRegistry.TOOL_MAP.contains("TaskBoard"))
   }
 
 end DispatcherClosedLoopSmokeSpec

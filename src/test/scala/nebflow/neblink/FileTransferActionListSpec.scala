@@ -133,16 +133,24 @@ class FileTransferActionListSpec extends CatsEffectSuite:
   }
 
   test("Windows remote root '/' with scope=browse filters drives by EgressWhitelist") {
-    val tmpDrive = tmp.toString.take(2).toUpperCase
-    val otherDrive = if tmpDrive == "C:" then "D:\\" else "C:\\"
-    val expectedDrive = s"$tmpDrive\\"
+    val (windowsRootsSeq, expectedNames) =
+      if PathUtil.isWindowsOs && tmp.toString.length >= 2 && tmp.toString.charAt(1) == ':' then
+        val tmpDrive = tmp.toString.take(2).toUpperCase
+        val otherDrive = if tmpDrive == "C:" then "D:\\" else "C:\\"
+        val expectedDrive = s"$tmpDrive\\"
+        (Seq(expectedDrive, otherDrive), List(expectedDrive))
+      else
+        // On POSIX hosts EgressWhitelist.collectRoots has no Windows drive letters,
+        // so scope=browse filters out all synthetic Windows drive roots.
+        (Seq("C:\\", "D:\\"), Nil)
+
     val result = FileTransferAction
       .handleListWithEnv(
         "/",
         scope = FileTransferAction.ScopeBrowse,
         JsonObject.empty,
         isWindows = true,
-        windowsRoots = () => Seq(expectedDrive, otherDrive)
+        windowsRoots = () => windowsRootsSeq
       )
       .map(_.fold(l => fail(s"Windows browse root failed: $l"), x => x))
       .unsafeRunSync()
@@ -154,7 +162,7 @@ class FileTransferActionListSpec extends CatsEffectSuite:
       .getOrElse(Vector.empty)
       .map(e => e.hcursor.downField("name").as[String].getOrElse(""))
       .toList
-    assertEquals(names, List(expectedDrive))
+    assertEquals(names, expectedNames)
   }
 
   test("Windows bare drive letter 'C:' normalizes to 'C:\\' instead of drive-relative failure") {

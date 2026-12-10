@@ -46,14 +46,14 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
   private val originalRoot = PathUtil.dataRoot
 
   override def beforeAll(): Unit =
-    os.remove.all(tempRoot)
+    scala.util.Try(os.remove.all(tempRoot))
     os.makeDir.all(tempRoot / "agents")
     os.write.over(tempRoot / nebflow.shared.Branding.configFileName, "{}")
     PathUtil.setDataRoot(tempRoot)
 
   override def afterAll(): Unit =
     PathUtil.setDataRoot(originalRoot)
-    os.remove.all(tempRoot)
+    scala.util.Try(os.remove.all(tempRoot))
 
   /** 脚本化 LLM：记录每个会话收到的请求，并按其 sessionId 回文本。 */
   private class ScriptedLlm(script: String => String, captured: TrieMap[String, LlmRequest]) extends LlmHandle[IO]:
@@ -142,12 +142,12 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
             parentSessionId = "e2e-root",
             title = "dispatcher reconnaissance",
             createdAt = System.currentTimeMillis(),
-            mode = Some(nebflow.core.delegate.DualModeConfig.ModeDispatcher)
+            mode = Some(nebflow.core.delegate.DualModeConfig.ModeKernel)
           )
         )
         assertEquals(
           nebflow.core.delegate.DelegateRegistry.modeFaceOf(Some(dispatcherId)),
-          Some(nebflow.core.delegate.DualModeConfig.ModeDispatcher)
+          Some(nebflow.core.delegate.DualModeConfig.ModeKernel)
         )
       }
       _ <- nebflow.core.node.NodeRunner.registerAgent(

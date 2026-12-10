@@ -57,7 +57,8 @@ class StdioTransport private (
     val exitThread = new Thread(
       () =>
         try exitCode = Some(proc.waitFor())
-        catch case _: InterruptedException => (), "mcp-process-exit"
+        catch case _: InterruptedException => (),
+      "mcp-process-exit"
     )
     exitThread.setDaemon(true)
     exitThread.start()
