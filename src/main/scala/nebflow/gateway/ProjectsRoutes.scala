@@ -119,6 +119,7 @@ private[gateway] object ProjectsRoutes:
           req.as[Json].flatMap { body =>
             val path = body.hcursor.get[String]("path").getOrElse("")
             val appId = body.hcursor.get[String]("app").getOrElse("")
+            val customPath = body.hcursor.get[String]("customPath").toOption.map(_.trim).filter(_.nonEmpty)
             ProjectStore.list().flatMap { projects =>
               projects.find(_.name == name) match
                 case None => NotFound(Json.obj("error" -> "Project not found".asJson))
@@ -128,11 +129,16 @@ private[gateway] object ProjectsRoutes:
                   ProjectOpenApps.registeredPath(path, project.workspace) match
                     case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
                     case Right(real) =>
-                      ProjectOpenApps.detect().find(_.id == appId) match
-                        case None => BadRequest(Json.obj("error" -> "Application is not available".asJson))
-                        case Some(app) =>
+                      val resolvedApp: Either[String, ProjectOpenApps.App] =
+                        if appId == "custom" || customPath.nonEmpty then
+                          ProjectOpenApps.validateCustomCommand(customPath.getOrElse(""))
+                        else
+                          ProjectOpenApps.detect().find(_.id == appId).toRight("Application is not available")
+                      resolvedApp match
+                        case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                        case Right(app) =>
                           IO.blocking(ProjectOpenApps.launch(app, real)).attempt.flatMap {
-                            case Right(0) => Ok(Json.obj("opened" -> true.asJson))
+                            case Right(0) => Ok(Json.obj("opened" -> true.asJson, "label" -> app.label.asJson))
                             case Right(code) =>
                               InternalServerError(
                                 Json.obj("error" -> s"Application opener exited with code $code".asJson)

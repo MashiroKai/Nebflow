@@ -18,4 +18,33 @@ class ProjectOpenAppsSpec extends munit.FunSuite:
   test("discovery never returns a fabricated application") {
     assert(!ProjectOpenApps.detect().exists(_.id == "nonexistent-app"))
   }
+
+  test("validateCustomCommand accepts existing executable or windows script and rejects invalid paths") {
+    assert(ProjectOpenApps.validateCustomCommand("").isLeft)
+    assert(ProjectOpenApps.validateCustomCommand("relative/editor.exe").isLeft)
+    assert(ProjectOpenApps.validateCustomCommand("C:\\nonexistent\\editor-99999.exe").isLeft)
+
+    val dir = java.nio.file.Files.createTempDirectory("custom-editor-test")
+    val os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT)
+    val ext = if os.contains("windows") then ".cmd" else ".sh"
+    val script = dir.resolve(s"my-editor$ext")
+    try
+      java.nio.file.Files.writeString(script, "echo ok\n")
+      if !os.contains("windows") then
+        script.toFile.setExecutable(true)
+      val res = ProjectOpenApps.validateCustomCommand(script.toString)
+      assert(res.isRight, s"Expected Right for $script, got $res")
+      assertEquals(res.map(_.id), Right("custom"))
+      assertEquals(res.map(_.label), Right(s"my-editor$ext"))
+
+      val nonExec = dir.resolve("readme.txt")
+      java.nio.file.Files.writeString(nonExec, "not an exe")
+      if os.contains("windows") then
+        assert(ProjectOpenApps.validateCustomCommand(nonExec.toString).isLeft)
+      assert(ProjectOpenApps.validateCustomCommand(dir.toString).isLeft)
+    finally
+      java.nio.file.Files.deleteIfExists(script)
+      java.nio.file.Files.deleteIfExists(dir.resolve("readme.txt"))
+      java.nio.file.Files.deleteIfExists(dir)
+  }
 end ProjectOpenAppsSpec
