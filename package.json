@@ -8,7 +8,7 @@
     "check:sdd": "node scripts/check-sdd.mjs",
     "check:openspec": "node scripts/check-openspec.mjs",
     "test:scripts": "node --test scripts/tests/*.test.mjs",
-    "lint:tools": "eslint eslint.config.mjs scripts/check-js-types.mjs scripts/run-checks.mjs scripts/check-sdd.mjs scripts/check-openspec.mjs scripts/check-message-item-unify.mjs scripts/check-ui-structure.mjs scripts/check-copy-budget.mjs scripts/check-button-source.mjs scripts/check-perf-redlines.mjs scripts/check-ack-phrases.mjs scripts/check-icon-button-family.mjs scripts/check-outbound-net.mjs scripts/check-windowless-win.mjs scripts/check-tool-naming.mjs scripts/check-bot-identity-pill.mjs scripts/lib/ scripts/tests/",
+    "lint:tools": "eslint eslint.config.mjs scripts/check-js-types.mjs scripts/run-checks.mjs scripts/check-sdd.mjs scripts/check-openspec.mjs scripts/check-message-item-unify.mjs scripts/check-ui-structure.mjs scripts/check-copy-budget.mjs scripts/check-button-source.mjs scripts/check-perf-redlines.mjs scripts/check-ack-phrases.mjs scripts/check-icon-button-family.mjs scripts/check-bot-identity-pill.mjs scripts/check-action-pill-group.mjs scripts/check-outbound-net.mjs scripts/check-windowless-win.mjs scripts/check-tool-naming.mjs scripts/lib/ scripts/tests/",
     "check:wt": "python3 -B scripts/check-delivery.py --manifest-only",
     "check:static": "node scripts/run-checks.mjs --profile static",
     "check:tool-naming": "node scripts/check-tool-naming.mjs",
@@ -36,6 +36,7 @@
     "check:ask-time-divider": "node scripts/check-ask-time-divider.mjs",
     "check:ui-kit": "node scripts/check-ui-kit.mjs",
     "check:bot-identity-pill": "node scripts/check-bot-identity-pill.mjs && node --test scripts/tests/check-bot-identity-pill.test.mjs",
+    "check:action-pill-group": "node scripts/check-action-pill-group.mjs && node --test scripts/tests/check-action-pill-group.test.mjs",
     "check:fab-unify": "node scripts/check-fab-unify.mjs"
   },
   "devDependencies": {

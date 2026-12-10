@@ -1166,8 +1166,10 @@ function projectCardHtml(p) {
              2026-12-05 起为 false（作者 11:51 令「git 面板 / worktree 可以打开」）
              ⇒ 本钮**渲染且可点**；回滚到 GITVIZ_SEALED = true 时条件渲染照旧把钮
              摘掉（面板与点击腿零删除）。 -->
-        ${gitvizSealed() ? '' : `<button class="project-gitviz-btn" data-gitviz-project="${esc(name)}" type="button" title="${esc(t('project.gitVizOpen'))}" aria-label="${esc(t('project.gitVizOpen'))} ${esc(name)}">${GITVIZ_BTN_SVG}</button>`}
-        <button class="project-unmount-btn" data-unmount-project="${esc(name)}" title="${esc(t('project.unmountBtn'))}" aria-label="${esc(t('project.unmountBtn'))} ${esc(name)}" aria-haspopup="dialog">${UNMOUNT_BTN_SVG}</button>
+        <div class="project-card-actions ui-pill-group ui-pill-group--compact" role="group" aria-label="Project Actions">
+          ${gitvizSealed() ? '' : `<button class="project-gitviz-btn ui-pill-btn" data-gitviz-project="${esc(name)}" type="button" title="${esc(t('project.gitVizOpen'))}" aria-label="${esc(t('project.gitVizOpen'))} ${esc(name)}">${GITVIZ_BTN_SVG}</button>`}
+          <button class="project-unmount-btn ui-pill-btn" data-unmount-project="${esc(name)}" type="button" title="${esc(t('project.unmountBtn'))}" aria-label="${esc(t('project.unmountBtn'))} ${esc(name)}" aria-haspopup="dialog">${UNMOUNT_BTN_SVG}</button>
+        </div>
       </div>
       <div class="project-fields">
         <div class="project-field" title="${esc(p.workspace)}">

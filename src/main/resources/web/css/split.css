@@ -358,52 +358,30 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.explorer-folder-btn {
-  display: flex;
+.explorer-folder-btn,
+.explorer-action-btn {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  border: none;
-  background: none;
+  border: 0;
+  background: transparent;
   color: var(--color-text-muted);
   cursor: pointer;
-  border-radius: var(--ds-radius-chip);
-  opacity: 0.4;
-  transition: opacity 0.15s, background 0.15s;
+  border-radius: var(--ds-radius-pill);
+  opacity: 0.72;
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
 }
 @media (hover: hover) {
-  .explorer-folder-btn:hover {
-    opacity: 0.8;
-    background: var(--color-hover, rgba(128, 128, 128, 0.1));
+  .explorer-folder-btn:hover,
+  .explorer-action-btn:hover {
+    opacity: 1;
+    color: var(--color-text);
+    background: var(--ds-control-bg-hover, rgba(128, 128, 128, 0.14));
   }
 }
 
 .explorer-actions {
-  display: flex;
-  gap: var(--ds-space-half);
-  align-items: center;
   flex: 0 0 auto; /* picker-device-switch 批：常驻 chip 入列后动作排不得被压缩 */
-}
-.explorer-action-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border: none;
-  background: none;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  border-radius: var(--ds-radius-chip);
-  opacity: 0.4;
-  transition: opacity 0.15s, background 0.15s;
-}
-@media (hover: hover) {
-  .explorer-action-btn:hover {
-    opacity: 0.8;
-    background: var(--color-hover, rgba(128, 128, 128, 0.1));
-  }
 }
 
 
@@ -2296,23 +2274,25 @@ body:not(.canvas-open) #canvas-capsule-ring { display: none !important; }
 /* ── uifix ③e：卡面 × 关闭钮（作者最新口径，推翻精修③竖排提示方案）──
    右上角贴名称条；常显低调（0.5），前景/悬停加强到 1。pointerdown 阻断
    （canvas.js 卡工厂 stopPropagation）→ 不进拖划；click 走 deckRequestClose。 */
-.deck-card .deck-card-x {
+.deck-card .deck-card-actions {
   position: absolute;
   top: 7px;
   right: 8px;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: none;
+  z-index: 4;
+}
+.deck-card .deck-card-x {
+  position: static;
+  border-radius: var(--ds-radius-pill);
+  border: 0;
   padding: 0;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   color: var(--color-text-muted);
   background: transparent;
-  opacity: 0.5;
-  z-index: 4;
+  box-shadow: none;
+  opacity: 0.72;
   transition: opacity 0.16s ease, background 0.16s ease, color 0.16s ease;
 }
 .deck-card .deck-card-x svg { width: 13px; height: 13px; }
@@ -5116,22 +5096,18 @@ body.card-window .canvas-pop-btn { display: none !important; }
    #canvas-pop-btn 同批退役）────────────────────────────────────────── */
 .mobile-card-pop[hidden] { display: none !important; }
 .deck-card .deck-card-pop {
-  position: absolute;
-  top: 7px;
-  right: 38px;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: none;
+  position: static;
+  border-radius: var(--ds-radius-pill);
+  border: 0;
   padding: 0;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   color: var(--color-text-muted);
   background: transparent;
-  opacity: 0.5;
-  z-index: 4;
+  box-shadow: none;
+  opacity: 0.72;
   transition: opacity 0.16s ease, background 0.16s ease, color 0.16s ease;
 }
 .deck-card .deck-card-pop svg { width: 13px; height: 13px; }

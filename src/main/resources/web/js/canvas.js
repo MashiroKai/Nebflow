@@ -4225,16 +4225,18 @@ function deckMakeCardEl(entry, r, cls) {
       '<span class="n-sub">' + (entry.absPath ? '' : '面板') + '</span>' +
     '</div>' +
     '<div class="card-thumb" data-snap="pending">' + deckThumbMock(family) + '</div>' +
-    /* uifix ③e：卡右上角 × 关闭钮（作者最新口径，推翻精修③竖排提示方案） */
-    '<button class="deck-card-x canvas-button" type="button" title="关闭" aria-label="关闭 ' + escapeDeckText(entry.title || entry.id) + '">' +
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>' +
-    '</button>' +
+    /* uifix ③e：卡右上角 × 关闭钮 + 独立/合并钮统一收入圆角胶囊组 */
+    '<div class="deck-card-actions ui-pill-group ui-pill-group--compact nf-glass" role="group" aria-label="卡片操作">' +
+      '<button class="deck-card-x canvas-button ui-pill-btn" type="button" title="关闭" aria-label="关闭 ' + escapeDeckText(entry.title || entry.id) + '">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>' +
+      '</button>' +
+    '</div>' +
     '<div class="card-shade"></div>';
   /* UI 批⑧：环卡卡头独立/合并 toggle（文件卡；× 左侧同族小钮）。 */
   if (entry.absPath) {
     const pop = document.createElement('button');
     pop.type = 'button';
-    pop.className = 'deck-card-pop canvas-button';
+    pop.className = 'deck-card-pop canvas-button ui-pill-btn';
     pop.title = '独立窗口打开';
     pop.setAttribute('aria-label', '独立窗口打开');
     pop.innerHTML = CARD_POP_SVG;
@@ -4243,7 +4245,8 @@ function deckMakeCardEl(entry, r, cls) {
       e.stopPropagation();
       toggleCardWindow(entry.id);
     });
-    card.insertBefore(pop, card.querySelector('.deck-card-x'));
+    const actionsEl = card.querySelector('.deck-card-actions');
+    actionsEl.insertBefore(pop, actionsEl.querySelector('.deck-card-x'));
     const indep0 = independentWins.has(entry.id);
     if (indep0) {
       card.setAttribute('data-independent', '1');

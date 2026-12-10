@@ -97,6 +97,17 @@ body.mobile-layer .ui-panel-fab-bar {
   gap: 4px;
   border-radius: var(--ds-radius-pill, 999px);
   box-sizing: border-box;
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.ui-pill-group--compact {
+  height: 28px;
+  padding: 2px;
+  gap: 2px;
+  background: var(--ds-control-bg, rgba(128, 128, 128, 0.08));
+  border: 1px solid var(--ds-border, rgba(128, 128, 128, 0.16));
+  box-shadow: none;
 }
 
 body.mobile-layer .ui-pill-group {
@@ -105,8 +116,16 @@ body.mobile-layer .ui-pill-group {
   gap: 4px;
 }
 
+body.mobile-layer .ui-pill-group--compact {
+  height: 36px;
+  padding: 3px;
+  gap: 2px;
+}
+
 .ui-pill-btn,
 .ui-pill-group > .ui-btn {
+  position: relative;
+  overflow: visible;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -128,6 +147,14 @@ body.mobile-layer .ui-pill-group {
               opacity var(--btn-dur-state, 0.14s) ease;
 }
 
+.ui-pill-group--compact > .ui-pill-btn,
+.ui-pill-group--compact > .ui-btn {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+}
+
 body.mobile-layer .ui-pill-btn,
 body.mobile-layer .ui-pill-group > .ui-btn {
   width: 36px;
@@ -136,12 +163,26 @@ body.mobile-layer .ui-pill-group > .ui-btn {
   min-height: 36px;
 }
 
+body.mobile-layer .ui-pill-group--compact > .ui-pill-btn,
+body.mobile-layer .ui-pill-group--compact > .ui-btn {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+}
+
 .ui-pill-btn > svg,
 .ui-pill-group > .ui-btn > svg,
 .ui-fab > svg {
   width: var(--fab-icon-size, 18px);
   height: var(--fab-icon-size, 18px);
   flex-shrink: 0;
+}
+
+.ui-pill-group--compact > .ui-pill-btn > svg,
+.ui-pill-group--compact > .ui-btn > svg {
+  width: 14px;
+  height: 14px;
 }
 
 @media (hover: hover) {

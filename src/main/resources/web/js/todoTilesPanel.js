@@ -173,9 +173,9 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
       headerHtml = `
         <div class="td-header">
           <span class="td-header-title">待办</span>
-          <div class="td-header-actions">
-            <button type="button" class="td-hdr-btn ${searchOpen ? 'is-active' : ''}" data-td="toggle-search" aria-label="搜索与筛选" title="搜索与筛选">${ICON_FILTER}</button>
-            <button type="button" class="td-hdr-btn" data-td="collapse" aria-label="收起待办" title="收起">${ICON_CHEVRON_UP}</button>
+          <div class="td-header-actions ui-pill-group ui-pill-group--compact" role="toolbar" aria-label="待办操作">
+            <button type="button" class="td-hdr-btn ui-pill-btn ${searchOpen ? 'is-active' : ''}" data-td="toggle-search" aria-label="搜索与筛选" title="搜索与筛选">${ICON_FILTER}</button>
+            <button type="button" class="td-hdr-btn ui-pill-btn" data-td="collapse" aria-label="收起待办" title="收起">${ICON_CHEVRON_UP}</button>
           </div>
         </div>
       `;
@@ -281,8 +281,8 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
             <button type="button" class="td-hdr-btn" data-td="back-home" aria-label="返回待办首页">${ICON_BACK}</button>
             <span class="td-header-title" style="color:${esc(info.color)};">${esc(info.text)}</span>
           </div>
-          <div class="td-header-actions">
-            <button type="button" class="td-hdr-btn" data-td="collapse" aria-label="收起待办" title="收起">${ICON_CHEVRON_UP}</button>
+          <div class="td-header-actions ui-pill-group ui-pill-group--compact" role="toolbar" aria-label="待办操作">
+            <button type="button" class="td-hdr-btn ui-pill-btn" data-td="collapse" aria-label="收起待办" title="收起">${ICON_CHEVRON_UP}</button>
           </div>
         </div>
       `;
@@ -362,8 +362,8 @@ export function mountTodoTilesPanel(container, { onCollapse = undefined } = {}) 
             <button type="button" class="td-hdr-btn" data-td="back-list" aria-label="返回列表">${ICON_BACK}</button>
             <span class="td-header-title">待办详情</span>
           </div>
-          <div class="td-header-actions">
-            <button type="button" class="td-hdr-btn" data-td="collapse" aria-label="收起待办" title="收起">${ICON_CHEVRON_UP}</button>
+          <div class="td-header-actions ui-pill-group ui-pill-group--compact" role="toolbar" aria-label="待办操作">
+            <button type="button" class="td-hdr-btn ui-pill-btn" data-td="collapse" aria-label="收起待办" title="收起">${ICON_CHEVRON_UP}</button>
           </div>
         </div>
       `;

@@ -17,7 +17,7 @@
 3. **悬浮按钮与连续按钮毛玻璃胶囊组（Pill Group · 强制纯图标）**：
    - **纯图标硬性约束（2026-12-08 作者令）**：所有面板悬浮按钮与悬浮胶囊内按钮（`.ui-fab`、`.ui-panel-fab-bar`、`.ui-pill-group`、`.stand-fab-group.is-pill`，桌面端与手机端统一）**必须是纯图标（SVG icon + `title`/`aria-label` 悬停提示），严禁在悬浮按钮或胶囊内显示可见文字**。`createUiPillGroup` 与 `createUiButton({ variant: 'pill'|'glass'|'icon' })` 默认只渲染图标并在缺省 `icon` 时直接抛错阻断。
    - 单个悬浮按钮使用 `.ui-btn-glass` / `.g2-fab` / `.ui-fab`，材质单源在 `src/main/resources/web/css/glass.css`（`var(--nf-glass-input-bg)` + `var(--nf-glass-input-filter)` + `1px solid var(--glass-border)`），禁止在业务 CSS 私写 `backdrop-filter`。
-   - **同一行 2 个及以上连续相邻的悬浮/顶栏图标或操作按钮，必须包裹在统一的毛玻璃长胶囊容器内**（`createUiPillGroup` / `.ui-pill-group.nf-glass` 或 `mountCornerFabs` 生成的 `.stand-fab-group.is-pill`），子按钮（`.ui-pill-btn` / `.stand-fab-pill-btn`）不得各自渲染独立圆形边框或分离胶囊。
+   - **同一行 2 个及以上连续相邻的悬浮/顶栏/面板头部/卡片角位图标或操作按钮，必须包裹在统一的圆角胶囊组容器内**（`createUiPillGroup` / `.ui-pill-group.nf-glass` / `.ui-pill-group--compact` 或 `mountCornerFabs` 生成的 `.stand-fab-group.is-pill`，详见 `action-pill-group-spec.md`），子按钮（`.ui-pill-btn` / `.stand-fab-pill-btn`）不得各自渲染独立圆形边框或分离胶囊，且容器与子按钮需声明 `overflow: visible` 以保证右上角数字角标不被裁切。
 4. **下拉选框（No-Chevron Minimalist Pill + Cascaded Selection）**：
    - 一律使用 `createUiSelect`（`createStandSelect`）或原生单选 `<select>`（由 `dropdown.js` 自动收编），禁止私写 `position: fixed` 自定义 dropdown 弹层。
    - **严禁右侧下拉箭头（No Chevron）**：对齐主会话输入框 `思考 · 最高` / `gemini-4-neon` 胶囊设计，`.stand-select-trigger` 内**禁止渲染任何下拉箭头图标、SVG 或箭头字符**（禁止 `createStandCaret` / `.stand-select-caret` / `chevron-down` / `▾` / `▼`），以极简全圆角胶囊（`border-radius: var(--ds-radius-pill)`）+ 可选 `prefix · value` 语义呈现，避免传统表单长条 select 的沉重感。
@@ -58,9 +58,9 @@
 
 - **已合规（Enforced）**：
   - Bot 资料卡（`js/botMode.js:openBotProfileModal`）：使用 `.ui-panel-fab-bar` + `createUiPillGroup`（`关闭`/`项目与模型` 毛玻璃胶囊 + `保存` 蓝宝石蓝主按钮）+ `createStandSelect`（跟随滚动与可靠关闭）。
-  - Bot 顶栏胶囊（`#bot-topbar-pill` / `#bot-mobile-topbar-pill`）：已使用 `.bot-topbar-pill` 统一毛玻璃长胶囊包裹 3 颗图标钮。
+  - Bot 顶栏胶囊（`#bot-topbar-pill` / `#bot-mobile-topbar-pill`）与主聊天顶栏（`#header-actions-pill`）：已使用 `.bot-topbar-pill` / `.header-actions-pill` 统一毛玻璃长胶囊包裹。
   - 角落悬浮多钮（`mountCornerFabs` in `js/mobile/panelHeader.js`）：2–3 颗自动合入 `.stand-fab-group.is-pill`。
+  - 面板与卡片多按钮胶囊组（`action-pill-group-spec.md`）：侧边栏资源管理器 `.explorer-actions`、项目卡 `.project-card-actions`、叠卡 `.deck-card-actions`、待办头部 `.td-header-actions` 已统一收编至 `.ui-pill-group.ui-pill-group--compact` + `.ui-pill-btn`。
 - **待后续逐批迁移（Legacy Inventory，门禁台账追踪中）**：
-  - 画布左下角三颗独立圆钮（`.canvas-source-toggle` / `.canvas-ref-select` / `.canvas-find-toggle` in `js/viewers/shared.js` + `css/split.css`）：待合并为 `.ui-pill-group` / `.stand-fab-group.is-pill`。
-  - 桌面主顶栏右侧独立按钮群（`.header-right` in `index.html:829-878`）：待收拢为统一顶栏胶囊组。
+  - 画布左下角三颗独立圆钮（`.canvas-source-toggle` / `.canvas-ref-select` / `.canvas-find-toggle` in `js/viewers/shared.js` + `css/split.css`）：受 `check-canvas-buttons.mjs` 独立几何门禁锁定。
   - 传统模态底栏（`#modal-actions`, `#memory-modal-actions`, `#rules-modal-actions`, `.cfg-modal-actions`, `.mig-modal-actions`）：待逐批迁入 `createUiPanel` + `createUiPillGroup` + `.ui-btn-primary`。

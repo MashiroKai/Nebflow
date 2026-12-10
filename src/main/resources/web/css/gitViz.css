@@ -68,19 +68,17 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .gitviz-view-body
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--ds-space-6);
-  height: var(--ds-space-6);
   padding: 0;
   flex: 0 0 auto;
-  border: 1px solid rgb(var(--sapphire) / 0.5);
-  border-radius: var(--ds-radius-chip);
-  background: rgb(var(--sapphire) / 0.12);
-  color: var(--color-text);
+  border: 0;
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  color: rgb(var(--sapphire));
   cursor: pointer;
-  box-shadow: var(--btn-shadow);
+  box-shadow: none;
 }
 @media (hover: hover) {
-  .project-gitviz-btn:hover { background: rgb(var(--sapphire) / 0.24); }
+  .project-gitviz-btn:hover { background: rgb(var(--sapphire) / 0.14); }
 }
 .project-gitviz-btn:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 .project-gitviz-btn svg { width: var(--ds-space-3); height: var(--ds-space-3); display: block; }
