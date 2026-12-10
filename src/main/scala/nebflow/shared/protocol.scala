@@ -565,7 +565,15 @@ object UiMessage:
      * 缺省 `None` ⇒ 旧 `.ui.json` 行解析（本文件 `case "askUser"`）与缺键载荷
      * **逐字节不变**。
      */
-    attachments: Option[List[String]] = None
+    attachments: Option[List[String]] = None,
+    /**
+     * 来源归属字段（问者/Bot 显示名、项目、节点名、delegate 批次名）：仅在场发，
+     * 缺省 `None` ⇒ 旧 `.ui.json` 行字节形态不变；刷新历史重放与已回答态可保留真实 Bot/来源名称。
+     */
+    agentName: Option[String] = None,
+    project: Option[String] = None,
+    nodeName: Option[String] = None,
+    ownerName: Option[String] = None
   ) extends UiMessage:
     val typeName = "askUser"
 
@@ -737,7 +745,11 @@ object UiMessage:
       val base = Json.obj("type" -> "askUser".asJson, "items" -> m.items.asJson)
       val withRid = m.requestId.filter(_.nonEmpty).fold(base)(r => base.deepMerge(Json.obj("requestId" -> r.asJson)))
       // 附件「仅在场发」：缺席即不落键 ⇒ 无附件载荷与既有形态逐字节相等。
-      m.attachments.filter(_.nonEmpty).fold(withRid)(a => withRid.deepMerge(Json.obj("attachments" -> a.asJson)))
+      val withAtts = m.attachments.filter(_.nonEmpty).fold(withRid)(a => withRid.deepMerge(Json.obj("attachments" -> a.asJson)))
+      val withAgent = m.agentName.map(_.trim).filter(_.nonEmpty).fold(withAtts)(n => withAtts.deepMerge(Json.obj("agentName" -> n.asJson)))
+      val withProj = m.project.map(_.trim).filter(_.nonEmpty).fold(withAgent)(p => withAgent.deepMerge(Json.obj("project" -> p.asJson)))
+      val withNode = m.nodeName.map(_.trim).filter(_.nonEmpty).fold(withProj)(nn => withProj.deepMerge(Json.obj("nodeName" -> nn.asJson)))
+      m.ownerName.map(_.trim).filter(_.nonEmpty).fold(withNode)(on => withNode.deepMerge(Json.obj("ownerName" -> on.asJson)))
     case m: Ask =>
       val base = Json.obj("type" -> "ask".asJson, "question" -> m.question.asJson, "answer" -> m.answer.asJson)
       val withDur = m.durationMs.fold(base)(d => base.deepMerge(Json.obj("durationMs" -> d.asJson)))
@@ -893,7 +905,11 @@ object UiMessage:
           requestId.filter(_.nonEmpty),
           // 附件：旧行无本键 ⇒ None；形态不合（非字符串数组）同样回落 None —— 宽松
           // 透传：新增可选键绝不改变任何既有行的可解析性（R8 缓解）。
-          cursor.downField("attachments").as[Option[List[String]]].toOption.flatten.filter(_.nonEmpty)
+          cursor.downField("attachments").as[Option[List[String]]].toOption.flatten.filter(_.nonEmpty),
+          cursor.downField("agentName").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty),
+          cursor.downField("project").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty),
+          cursor.downField("nodeName").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty),
+          cursor.downField("ownerName").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
         )
       case "ask" =>
         for

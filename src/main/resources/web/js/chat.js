@@ -33,7 +33,7 @@ import { saveFileBlob, notifyLanding } from './downloadSave.js';
 // msgchip-provenance 批（2026-11-01）：渠道/平台来源注记剥离单点（牌窗与气泡共用）。
 import { stripChannelProvenance } from './channelProvenance.js';
 import { sendWs, onMessage } from './ws.js';
-import { askSourceParts, removePendingAsk, askAnswerFrame, cancelAskFrame, notifyAskPlacement, isAskCertainlyClosed } from './askPending.js';
+import { askSourceParts, botDisplayNameForSession, removePendingAsk, askAnswerFrame, cancelAskFrame, notifyAskPlacement, isAskCertainlyClosed } from './askPending.js';
 import { renderRefBlock, normalizeTaskRef, parseTaskReturnText, buildTaskRefLine } from './reference.js';
 // 附件面单源组件（社交同标准批 2026-11-30）：主会话附件条 / AskUser 卡附件区 /
 // 消息窗三面 composer 预发送条消费同一实现（js/chat/attachmentFace.js，纯 DOM 叶子）。
@@ -71,7 +71,7 @@ import { startWorklineItem, doneWorklineItem, failWorklineItem, thinkingWorkline
 // Root agent DISPLAY name (single read point — rootName.js). Leaf module
 // (state.js only) ⇒ no cycle. Used only on display faces; mechanism keys stay
 // the literal "Nebula".
-import { isRootNamed, rootDisplayName, agentDisplayName } from './rootName.js';
+import { isRootNamed, rootDisplayName, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 // askuser-dragdrop 实施批（2026-10-19，批 #551）：卡片作用域答复附件面（拖入即传
 // / 粘贴 / 点选；入口判据 = `answerAttachmentsAllowed`——只给开放题，secret/dirPicker/
 // 选择题卡一律静默无入口，作者修正①②）+ 历史卡「已回答 · 附 N 个文件」徽标。
@@ -3621,6 +3621,45 @@ function renderAskAttachments(box, attachments, originLabel, opts = {}) {
   createIconsIn(wrap);
 }
 
+function mountAskSourceBadge(bubble, source) {
+  const badgeParts = askSourceParts(source);
+  const hasExplicitAttr = !!(source && (source.project || source.ownerName));
+  const hasBotOrNamedAsker = !!(
+    botDisplayNameForSession(source && source.sessionId)
+    || (source && source.agentName && source.agentName !== ROOT_AGENT_KEY)
+  );
+  if (!badgeParts || !(hasExplicitAttr || hasBotOrNamedAsker || isRootNamed())) return null;
+  const badge = document.createElement('div');
+  badge.className = 'ask-user-source';
+  const parentSpan = document.createElement('span');
+  parentSpan.className = 'ask-user-source-parent';
+  parentSpan.textContent = badgeParts.parent;
+  badge.appendChild(parentSpan);
+  if (badgeParts.node) {
+    const sep = document.createElement('span');
+    sep.className = 'ask-user-source-sep';
+    sep.setAttribute('aria-hidden', 'true');
+    sep.textContent = ' · ';
+    badge.appendChild(sep);
+    const nodeSpan = document.createElement('span');
+    nodeSpan.className = 'ask-user-source-node';
+    nodeSpan.textContent = badgeParts.node;
+    badge.appendChild(nodeSpan);
+  }
+  badge.title = badgeParts.full;
+  if (badgeParts.node) {
+    badge.setAttribute('role', 'button');
+    badge.tabIndex = 0;
+    const toggle = () => badge.classList.toggle('is-expanded');
+    badge.addEventListener('click', toggle);
+    badge.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+    });
+  }
+  bubble.appendChild(badge);
+  return badgeParts;
+}
+
 export function renderAskUser(items, askSessionId, agentName, requestId, source, attachments) {
   if (!Array.isArray(items) || items.length === 0) {
     renderError(t('chat.waitingQuestion'));
@@ -3661,10 +3700,20 @@ export function renderAskUser(items, askSessionId, agentName, requestId, source,
   // quote-message 一期（spec §2.1/§2.5）：AskUser 卡行挂 id + 右键「引用」
   // （摘要 = [提问] 首个 question 剥标签后首行 ≤60；question 富文本剥标签取纯
   // 文本先例 = persistence.js askUserQuestionText）。
+  const askSourceCtx = {
+    project: source && source.project,
+    nodeName: source && source.nodeName,
+    ownerName: source && source.ownerName,
+    agentName,
+    sessionId: sid
+  };
+  const resolvedSourceParts = askSourceParts(askSourceCtx);
+  const fallbackSenderName = botDisplayNameForSession(sid)
+    || (agentName && agentName !== ROOT_AGENT_KEY ? agentDisplayName(agentName) : rootDisplayName());
   row.dataset.msgId = nextChatMsgId();
   attachQuoteMenu(row, {
     kind: 'ask', question: askUserCardQuestionText(items),
-    senderRole: 'askUser', senderName: agentName ? agentDisplayName(agentName) : rootDisplayName(), ts: Date.now(),
+    senderRole: 'askUser', senderName: (resolvedSourceParts && resolvedSourceParts.full) || fallbackSenderName, ts: Date.now(),
   });
   // Ghost seat (askuser-hybrid 重皮 2026-10-06): this bubble's only payload is
   // the AskUser card (+ source badge / optional canvas button) — the bubble
@@ -3674,59 +3723,7 @@ export function renderAskUser(items, askSessionId, agentName, requestId, source,
   const bubble = document.createElement('div');
   bubble.className = mainBubbleClass('ai', 'ob-ghost-seat');
   row.appendChild(bubble);
-  // Source badge. D6 批 F1 (G9): project context (project node / dispatcher ask)
-  // renders "project · nodeName" so concurrent asks from several nodes stay
-  // attributable; no project field → bare agentName (root self-ask / REPL).
-  // 归属命名批（2026-11-05 作者令「卡片要显示 delegate name / node name，不再只
-  // 显示项目名」）：段① 换成发起实体**自身名**（delegate 批次短名，引擎侧解析随
-  // 载荷 `ownerName` 下发；无 delegate 归属仍回落项目名）——两段各自成 span，
-  // 段①弱化为「父批」、段②加粗为「当前节点」，窄屏折两行也不丢段。
-  const badgeParts = askSourceParts({
-    project: source && source.project,
-    nodeName: source && source.nodeName,
-    ownerName: source && source.ownerName,
-    agentName
-  });
-  // N4 (unnamed-state batch 2026-10-06): the self-ask badge mounts only when the
-  // root is NAMED — single-point `isRootNamed()` (rootName.js). The retired
-  // `badgeLabel !== 'Nebula'` literal was a judgement-face use of the mechanism
-  // name (the exact line rootName.js's header draws): it silently dual-tracked
-  // the unnamed state AND mis-hid the badge when a user literally named the
-  // agent "Nebula". Project asks keep their badge regardless of named state.
-  // 归属命名批同上：delegate 归属（ownerName）与项目归属同权——**不因根未命名而
-  // 隐藏**（改前判据只认 project ⇒ delegate 卡的归属会整块消失）。
-  if (badgeParts && ((source && (source.project || source.ownerName)) || isRootNamed())) {
-    const badge = document.createElement('div');
-    badge.className = 'ask-user-source';
-    const parentSpan = document.createElement('span');
-    parentSpan.className = 'ask-user-source-parent';
-    parentSpan.textContent = badgeParts.parent;
-    badge.appendChild(parentSpan);
-    if (badgeParts.node) {
-      const sep = document.createElement('span');
-      sep.className = 'ask-user-source-sep';
-      sep.setAttribute('aria-hidden', 'true');
-      sep.textContent = ' · ';
-      badge.appendChild(sep);
-      const nodeSpan = document.createElement('span');
-      nodeSpan.className = 'ask-user-source-node';
-      nodeSpan.textContent = badgeParts.node;
-      badge.appendChild(nodeSpan);
-    }
-    // 完整名可查（长名截断后不丢信息）：hover 全量 title；窄屏/触屏点按展开
-    // （长按同源——触屏长按会触发 title 的系统浮层，桌面悬停即读）。
-    badge.title = badgeParts.full;
-    if (badgeParts.node) {
-      badge.setAttribute('role', 'button');
-      badge.tabIndex = 0;
-      const toggle = () => badge.classList.toggle('is-expanded');
-      badge.addEventListener('click', toggle);
-      badge.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
-      });
-    }
-    bubble.appendChild(badge);
-  }
+  mountAskSourceBadge(bubble, askSourceCtx);
   const followAfterRender = existingCards.length === 0 && shouldFollowBottom(targetView, chat);
   if (existingCards.length > 0) {
     const anchorRow = existingCards[0].closest('.row.ai') || existingCards[0];
@@ -4038,6 +4035,7 @@ export function renderAskUserHistory(bubble, items, answerText, requestId, attac
     // Ghost seat (askuser-hybrid 重皮): history-replay twin of renderAskUser —
     // the bubble is this card's carrier, de-face it the same way.
     bubble.classList.add('ob-ghost-seat');
+    if (source) mountAskSourceBadge(bubble, source);
     // 案 B：持久化的 requestId 透传进 showOptions ⇒ 历史恢复的卡也带
     // `data-request-id`（可 id 寻址：重放腿按 id 替换、askUserClosed 关卡可达）。
     // 旧 .ui.json 行无该键 ⇒ undefined ⇒ 卡不带属性（改前形态，逐字不变）。
@@ -4226,7 +4224,12 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     const fullSession = sourceSession ? String(sourceSession) : '';
     // Nebula 退役批（作者令 2026-11-01）：来源 badge 的 agent 段走单一显示名读点
     // （根会话 = 用户起的名字 / 未命名 = 通用称呼；后台 agent = 自身身份）。
-    const agentLabel = sourceTeam ? `${sourceTeam}/${sourceAgent}` : agentDisplayName(sourceAgent);
+    const botPermLabel = (!sourceTeam && (!sourceAgent || sourceAgent === ROOT_AGENT_KEY))
+      ? botDisplayNameForSession(sourceSession || permSessionId)
+      : '';
+    const agentLabel = sourceTeam
+      ? `${sourceTeam}/${sourceAgent}`
+      : (botPermLabel || agentDisplayName(sourceAgent));
     sourceBadge.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17l9.2-9.2M17 17V7H7"/></svg>' +
       '<span>' + escapeHtml(t('chat.permSource', { agent: agentLabel, session: fullSession })) + '</span>';
     sourceBadge.title = t('chat.permSource', { agent: agentLabel, session: fullSession });

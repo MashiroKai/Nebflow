@@ -66,7 +66,7 @@
 //   挂出全部自动跟上；两处渲染只在**归属签名变化**时才重建（防抖环）。
 
 import { t } from './i18n.js';
-import state from './state.js';
+import state, { uiBridge } from './state.js';
 import { findViewBySessionId, activeView, chatViews } from './chatView.js';
 import { isRootNamed, rootDisplayName, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 import { EVENTS } from './events.js';
@@ -244,22 +244,42 @@ export function askSourceLabel(source) {
  *  段② `node` = 节点名（项目节点 = 节点名、项目分发器 = "dispatcher"）；delegate
  *  自问无第二段 ⇒ 只渲染段①。回落纪律：owner 与 project 皆缺且问者无名 ⇒ `null`
  *  （调用点各自的既有空态文案接管），绝不渲染空白/id/undefined。 */
+/** Resolve the resident Bot display name for a sessionId (cached Bot list first,
+ *  then state.sessions bot entry). Returns '' when the session is not a Bot
+ *  session or has no custom/non-mechanism name. */
+export function botDisplayNameForSession(sid) {
+  if (!sid) return '';
+  const bot = typeof uiBridge.getBotForSession === 'function' ? uiBridge.getBotForSession(sid) : null;
+  if (bot && typeof bot.name === 'string' && bot.name.trim()) return bot.name.trim();
+  const sess = (state.sessions || []).find((s) => s && s.id === sid);
+  if (sess && (sess.sessionKind === 'bot' || sess.botId)) {
+    const n = String(sess.name || '').trim();
+    if (n && n !== ROOT_AGENT_KEY) return n;
+  }
+  return '';
+}
+
 export function askSourceParts(source) {
   const asker = (source && source.agentName) || '';
   const owner = String((source && source.ownerName) || '').trim();
   const node = String((source && source.nodeName) || '').trim();
   const project = String((source && source.project) || '').trim();
+  const sid = (source && source.sessionId) || '';
   // ① delegate 归属：段① = 批次短名；段② = 节点名（delegate 自问无节点 ⇒ 单段）
   if (owner) return { parent: owner, node, full: node ? `${owner} · ${node}` : owner };
   // ② 项目上下文（项目节点 / 项目分发器）：段① = 项目名（现口径不变）
   if (project) {
-    const second = node || agentDisplayName(asker);
+    const botFallback = (!asker || asker === ROOT_AGENT_KEY) ? botDisplayNameForSession(sid) : '';
+    const second = node || botFallback || agentDisplayName(asker);
     return second ? { parent: project, node: second, full: `${project} · ${second}` } : null;
   }
-  // ③ 非项目会话：问者自身显示名（无名根自问 ⇒ null，N5 口径）
-  const selfName = (!asker || asker === ROOT_AGENT_KEY)
-    ? (isRootNamed() ? rootDisplayName() : '')
-    : agentDisplayName(asker);
+  // ③ 非项目会话：Bot 会话优先取 Bot 自身显示名；其余 = 问者显示名（无名根自问 ⇒ null，N5 口径）
+  const botName = (!asker || asker === ROOT_AGENT_KEY) ? botDisplayNameForSession(sid) : '';
+  const selfName = botName
+    ? botName
+    : ((!asker || asker === ROOT_AGENT_KEY)
+        ? (isRootNamed() ? rootDisplayName() : '')
+        : agentDisplayName(asker));
   return selfName ? { parent: selfName, node: '', full: selfName } : null;
 }
 

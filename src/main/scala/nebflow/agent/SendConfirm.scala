@@ -127,11 +127,12 @@ object SendConfirm:
         IO.raiseError(new Unavailable("this call carries no session context to render a card in"))
       case Some(res) =>
         val rootSid = ctx.rootSessionId.filter(_.nonEmpty).orElse(ctx.sessionId.filter(_.nonEmpty)).getOrElse("")
-        val sourceAgent = ctx.agentDef.map(_.name).getOrElse("agent")
+        val fallbackAgent = ctx.agentDef.map(_.name).getOrElse("agent")
         val sourceSession = ctx.sessionId.getOrElse(rootSid)
         if rootSid.isEmpty then IO.raiseError(new Unavailable("this call carries no session id to render a card in"))
         else
           for
+            sourceAgent <- BotIdentityResolver.resolveAskSourceAgent(ctx.sessionId, fallbackAgent, res.sessionStore)
             hubOpt <- res.interactionHubRef.get
             hub <- hubOpt match
               case Some(h) => IO.pure(h)
