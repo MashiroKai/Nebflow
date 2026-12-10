@@ -67,3 +67,8 @@
 5. **spec 三面**：引擎 e2e（含跨实现兼容证明）、CLI 旗标逐一断言、消费面负控（缺库显式报错不静默）。
 
 回执「待迁移工具清单」见批次报告：`D:/projects/general/.batch-reports/stand-recall子命令与分发链修复__20261201_*.md`。
+
+## System Prefix `## System CLI` 同步规范（2026-12-10）
+
+- **改动 CLI 必须同步更新 prefix**：新增、改名、删减或变更面向 agent 的全局 CLI 命令或核心子命令时，必须同步更新 [`src/main/resources/seed/prompt-prefix.md`](../../../../main/resources/seed/prompt-prefix.md) 中的 `## System CLI` 条目（同步检查 `openspec/changes/system-prefix/specs/system-prefix/spec.md`）。
+- **零 `tools/` 相对路径、只收真全局命令**：`prompt-prefix.md` 内严禁出现任何 `tools/` 相对路径格式命令（如 `tools/stand-*`），只准列出真实注册在 `CommandRegistry` 中的全局 `stand <command>` 命令（测试门禁 `SystemPrefixCliSpec` 在编译/测试期强制校验）。

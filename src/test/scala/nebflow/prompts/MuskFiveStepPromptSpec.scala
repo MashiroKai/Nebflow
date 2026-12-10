@@ -27,8 +27,8 @@ class MuskFiveStepPromptSpec extends FunSuite:
     assert(text.contains("First-principles intake (Step 1: Question & Gather)"))
     assert(text.contains("Question every requirement"))
     assert(text.contains("don't optimize what should not exist"))
-    assert(text.contains("tools/stand-profile"))
-    assert(text.contains("tools/stand-recall --readonly"))
+    assert(text.contains("stand profile"))
+    assert(text.contains("stand recall --readonly"))
     assert(text.contains("Paraphrase & align boundaries"))
     assert(text.contains("AskUserQuestion"))
 

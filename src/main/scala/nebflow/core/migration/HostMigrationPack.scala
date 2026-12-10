@@ -209,7 +209,7 @@ object HostMigrationPack:
       InventoryTier.C,
       "SQLite（Python sqlite3）",
       "不进包（派生索引）",
-      "理由：由项目 .stand/docs 派生的词条缓存；后果：导入后需运行 stand-terms rebuild 重建"
+      "理由：由项目 .stand/docs 派生的词条缓存；后果：导入后需运行 stand terms rebuild 重建"
     ),
     DataRootInventoryEntry(
       "search-index",

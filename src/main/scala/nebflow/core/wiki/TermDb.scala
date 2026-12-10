@@ -14,7 +14,7 @@ import scala.util.control.NonFatal
 /**
  * 词条索引库的**引擎读侧**（term-system v2 · ②，2026-11-05）。
  *
- * 库是单一 SQLite 文件 `<dataRoot>/wiki-index/terms.db`，由 `tools/stand-terms
+ * 库是单一 SQLite 文件 `<dataRoot>/wiki-index/terms.db`，由 `stand terms
  * rebuild` 全量重建（写侧只归 CLI，引擎**只读**）。本类回答作者那句话的两半：
  *   · 「引擎剥离出词条之后建立索引，然后方便去查询」——按名/别名/项目标签/主题
  *     标签/文档过滤的词条检索；
@@ -53,10 +53,11 @@ final class TermDb(val dbPath: os.Path):
     project: Option[String] = None,
     topic: Option[String] = None,
     doc: Option[String] = None,
-    limit: Int = DefaultLimit
+    limit: Int = DefaultLimit,
+    source: Option[String] = None
   ): IO[TermQueryResult] =
     withDb("terms") { conn =>
-      val (where, params) = filtersOf(q, project, topic, doc)
+      val (where, params) = filtersOf(q, project, topic, doc, source)
       val rows = selectRecords(conn, where, params, clampLimit(limit))
       TermQueryResult(available = true, total = count(conn, where, params), shown = rows.size, terms = rows)
     }.map(_.getOrElse(TermQueryResult.unavailable))
@@ -115,7 +116,7 @@ final class TermDb(val dbPath: os.Path):
     IO.blocking {
       val path = dbPath
       if !os.exists(path) then
-        degrade(s"$label|missing|$path", s"库不存在（$path）——先跑 tools/stand-terms rebuild")
+        degrade(s"$label|missing|$path", s"库不存在（$path）——先跑 stand terms rebuild")
         None
       else
         var conn: Connection = null
@@ -160,7 +161,8 @@ final class TermDb(val dbPath: os.Path):
     q: Option[String],
     project: Option[String],
     topic: Option[String],
-    doc: Option[String]
+    doc: Option[String],
+    source: Option[String] = None
   ): (List[String], List[Any]) =
     val where = ListBuffer.empty[String]
     val params = ListBuffer.empty[Any]
@@ -185,6 +187,10 @@ final class TermDb(val dbPath: os.Path):
       params += d
       params += ("%/" + likeEscape(d))
       params += ("%" + likeEscape(d) + "%")
+    }
+    source.map(_.trim).filter(_.nonEmpty).foreach { s =>
+      where += "t.source = ?"
+      params += s
     }
     (where.toList, params.toList)
 
@@ -339,7 +345,7 @@ end TermDb
 
 object TermDb:
 
-  /** schema 大版本（与 `tools/stand-terms` 的 `SCHEMA_VERSION` 同一个数）。 */
+  /** schema 大版本（与 `stand terms` 的 `SCHEMA_VERSION` 同一个数）。 */
   val SchemaVersionKey = "schema_version"
   val LastRebuildKey = "last_rebuild"
   val SupportedSchemas: Set[String] = Set("1")
@@ -373,7 +379,7 @@ object TermDb:
   /** 每次查询现解一次路径：`setDataRoot` 换根与 env 覆盖都即时生效。 */
   def current: TermDb = new TermDb(resolvePath)
 
-  // ── 归一（与 tools/stand-terms 的 clean_name / name_key 同口径）────────
+  // ── 归一（与 stand terms 的 clean_name / name_key 同口径）────────
 
   /** 列表符号 / 标题符号前缀（`- `、`* `、`+ `、`# `）。 */
   private val ListBulletRe = raw"^[\s#*+\-]+".r

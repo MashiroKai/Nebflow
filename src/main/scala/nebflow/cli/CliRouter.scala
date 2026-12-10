@@ -344,7 +344,11 @@ object CliRouter:
       // 只读读数（进程内 SQLite，库不存在时零读数、不建库），零网关 —— 离线归类
       // 同 recall/jvm-args 判据。
       "memory-db",
-      "change"
+      "change",
+      // System prefix CLI 原生化批（2026-12-10）：`messages`、`terms`、`profile` 均为纯本机数据根操作，免网关离线归类。
+      "messages",
+      "terms",
+      "profile"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(

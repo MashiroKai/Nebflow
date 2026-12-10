@@ -2159,7 +2159,7 @@ object Defaults:
   // ---- 记忆检索库自动入库（memory-recall 批 2026-10-22）----
   //
   // 作者令：「这个进库 应该要是我们使用stand自动的能力」——主 agent 会话消息落盘
-  // 后自动增量进 <dataRoot>/memory-db/（经 tools/stand-recall --update），替代
+  // 后自动增量进 <dataRoot>/memory-db/（经 stand recall --update），替代
   // 旧的人工 `--update` 例行。挂接点 = 独立驻留守护（MemoryRecallDaemon，定时
   // 探测 + 节流），持久化路径零改动。
 

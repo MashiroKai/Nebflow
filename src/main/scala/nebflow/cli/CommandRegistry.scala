@@ -91,7 +91,13 @@ object CommandRegistry:
       // `memory-db`（结构化记忆库只读读数：stats；零写面、离线归类）。
       // 本件 append-only：既有条目一字未动、未重排、未整表重格式化。
       MemoryDbCommand,
-      ChangeCommand
+      ChangeCommand,
+      // System prefix CLI 原生化批（2026-12-10，作者令「一并迁移成原生命令」）：
+      // append-only 新增三行 —— `messages`、`terms`、`profile`。
+      // 离线归类见 CliRouter.OfflineCommands；迁移模式见 cli/module-doc.md。
+      MessagesCommand,
+      TermsCommand,
+      ProfileCommand
     ).map(c => c.name -> c).toMap
 
   def get(name: String): Option[CliCommand] = commands.get(name)
