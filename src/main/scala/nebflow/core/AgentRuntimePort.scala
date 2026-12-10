@@ -581,7 +581,9 @@ object HandoffToBotPort:
     taskTitle: String,
     taskDetail: String,
     contextRefs: List[io.circe.Json] = Nil
-  )
+  ):
+    def replyTo: String = sourceSessionId
+  end Request
 
   trait Face:
     def deliver(req: Request): IO[Either[nebflow.core.tools.ToolError, String]]

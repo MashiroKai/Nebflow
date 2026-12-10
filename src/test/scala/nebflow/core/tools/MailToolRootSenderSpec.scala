@@ -1,10 +1,15 @@
 package nebflow.core.tools
 
+import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import fs2.Stream
 import io.circe.{Json, JsonObject}
 import munit.FunSuite
-import nebflow.actor.ActorSystem
-import nebflow.shared.PathUtil
+import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentRecord, Behaviors}
+import nebflow.agent.SharedResources
+import nebflow.core.{RateLimiter, SessionStore}
+import nebflow.llm.ModelCandidate
+import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 
 /**
  * Mail 地址面 · root / 非团队调用者的分层地址判据（R2 批，2026-09-12 起）。
@@ -213,5 +218,146 @@ class MailToolRootSenderSpec extends FunSuite:
         case Right(v) => fail(s"a project address must be refused, got: $v")
     finally system.stopAll.unsafeRunSync()
     end try
+
+  private def mkResources(system: ActorSystem): IO[SharedResources] =
+    val dummyLlm = new LlmHandle[IO]:
+      def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("not expected"))
+      def sendStream(
+        req: LlmRequest,
+        onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]]
+      ): Stream[IO, StreamChunk] = Stream.empty
+    for
+      dispatcher <- cats.effect.std.Dispatcher.parallel[IO].allocated.map(_._1)
+      rateLimiter <- RateLimiter.create()
+      tracker <- nebflow.core.FileChangeTracker.create(tempRoot.toString)
+      fileLocks <- FileLockManager.create
+      thinkingRef <- Ref.of[IO, ThinkingConfig](ThinkingConfig())
+      modelOverrides <- Ref.of[IO, Map[String, ModelCandidate]](Map.empty)
+      voiceMuted <- Ref.of[IO, Boolean](false)
+    yield SharedResources(
+      llm = dummyLlm,
+      dispatcher = dispatcher,
+      sessionStore = SessionStore(tempRoot / "sessions", tempRoot / "tasks"),
+      projectRoot = tempRoot,
+      thinkingConfigRef = thinkingRef,
+      rateLimiter = rateLimiter,
+      fileChangeTracker = tracker,
+      contextWindow = 100_000,
+      agentLibrary = new nebflow.agent.AgentLibrary(tempRoot / "agents"),
+      taskStore = nebflow.core.task.FileTaskStore,
+      historyArchiver = null,
+      fileLockManager = fileLocks,
+      sessionModelOverrides = modelOverrides,
+      providerRegistry = null,
+      healthMonitor = null,
+      actorSystem = system,
+      voiceMutedRef = voiceMuted
+    )
+
+  test("bidirectional handoff: Bot and Root sessions can Mail(address=<replyTo>) and Mail(address=<botSessionId>)"):
+    val system = ActorSystem(s"mail-bidir-${java.util.UUID.randomUUID().toString.take(6)}")
+    try
+      val res = mkResources(system).unsafeRunSync()
+      val replyToSid = "fdd5764c-07db-4d15-8b9d-358322f72321"
+      val botSid = "bot-sess-spider-01"
+
+      val replyInbox = Ref.unsafe[IO, List[AgentCommand]](Nil)
+      val botInbox = Ref.unsafe[IO, List[AgentCommand]](Nil)
+      def recorder(box: Ref[IO, List[AgentCommand]]): nebflow.actor.Behavior[AgentCommand] =
+        lazy val b: nebflow.actor.Behavior[AgentCommand] =
+          Behaviors.receiveMessage[AgentCommand](msg => box.update(_ :+ msg).as(b))
+        b
+
+      val replyRef = system.spawn(recorder(replyInbox), s"rec-$replyToSid").unsafeRunSync()
+      val botRef = system.spawn(recorder(botInbox), s"rec-$botSid").unsafeRunSync()
+      res.agentRegistry
+        .update(
+          _ + (replyToSid -> AgentRecord(replyToSid, replyRef, AgentKind.Root, replyToSid)) +
+            (botSid -> AgentRecord(botSid, botRef, AgentKind.Root, botSid))
+        )
+        .unsafeRunSync()
+
+      // 1. Spider (Bot with Root agentDef) replies to sourceSessionId (replyTo)
+      val spiderRootCtx = ToolContext(
+        projectRoot = tempRoot.toString,
+        sessionId = Some(botSid),
+        agentDef = Some(nebflow.actor.AgentDef(name = "Nebula", description = "", tools = Nil)),
+        actorSystem = Some(system),
+        sharedResources = Some(res)
+      )
+      val rReply = MailTool
+        .call(
+          JsonObject(
+            "address" -> Json.fromString(replyToSid),
+            "message" -> Json.fromString("已收到转交任务，第一步开始核查。")
+          ),
+          spiderRootCtx
+        )
+        .unsafeRunSync()
+      assert(rReply.isRight, s"Bot/Root reply to replyTo must succeed, got: $rReply")
+
+      // 2. Custom Bot (Standalone role, non-Nebula agentDef) also replies to replyTo
+      val customBotCtx = ToolContext(
+        projectRoot = tempRoot.toString,
+        sessionId = Some("bot-sess-custom-02"),
+        agentDef = None,
+        actorSystem = Some(system),
+        sharedResources = Some(res)
+      )
+      val rCustomReply = MailTool
+        .call(
+          JsonObject(
+            "address" -> Json.fromString(replyToSid),
+            "message" -> Json.fromString("自定义 Bot 里程碑汇报。")
+          ),
+          customBotCtx
+        )
+        .unsafeRunSync()
+      assert(rCustomReply.isRight, s"Standalone Bot reply to replyTo must succeed, got: $rCustomReply")
+
+      // 3. Source session nudges Bot via Mail(address=botSessionId)
+      val sourceCtx = ToolContext(
+        projectRoot = tempRoot.toString,
+        sessionId = Some(replyToSid),
+        agentDef = Some(nebflow.actor.AgentDef(name = "Nebula", description = "", tools = Nil)),
+        actorSystem = Some(system),
+        sharedResources = Some(res)
+      )
+      val rNudge = MailTool
+        .call(
+          JsonObject(
+            "address" -> Json.fromString(botSid),
+            "message" -> Json.fromString("催办：请回报当前进度。")
+          ),
+          sourceCtx
+        )
+        .unsafeRunSync()
+      assert(rNudge.isRight, s"Source session nudge to botSessionId must succeed, got: $rNudge")
+
+      // Verify messages actually arrived at target actor mailboxes
+      Thread.sleep(100)
+      val replyMsgs = replyInbox.get.unsafeRunSync().collect { case m: AgentCommand.ImmediateInput => m.text }
+      val botMsgs = botInbox.get.unsafeRunSync().collect { case m: AgentCommand.ImmediateInput => m.text }
+      assertEquals(replyMsgs, List("已收到转交任务，第一步开始核查。", "自定义 Bot 里程碑汇报。"))
+      assertEquals(botMsgs, List("催办：请回报当前进度。"))
+
+      // 4. Self-session mail must be rejected
+      val rSelf = MailTool
+        .call(
+          JsonObject("address" -> Json.fromString(botSid), "message" -> Json.fromString("self")),
+          spiderRootCtx
+        )
+        .unsafeRunSync()
+      assert(rSelf.isLeft && rSelf.left.exists(_.message.contains("own (self) session")), clue(rSelf))
+
+      // 5. Unknown sessionId must still return unresolvableError
+      val rUnknown = MailTool
+        .call(
+          JsonObject("address" -> Json.fromString("00000000-0000-0000-0000-000000000000"), "message" -> Json.fromString("hi")),
+          spiderRootCtx
+        )
+        .unsafeRunSync()
+      assert(rUnknown.isLeft && rUnknown.left.exists(_.message.contains("not a recognizable target")), clue(rUnknown))
+    finally system.stopAll.unsafeRunSync()
 
 end MailToolRootSenderSpec

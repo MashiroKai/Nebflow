@@ -28,7 +28,29 @@ object HandoffToBotTool extends Tool:
       "In Temp sessions, do NOT call this for non-modification tasks (solution discussions, read-only code/doc inventory, " +
       "architecture analysis, status research, Q&A) even if #<project> is mentioned — handle those directly. " +
       "Supports targetBotId or targetBotName; in Canvas Ask sessions, automatically resolves a single project-bound Bot " +
-      "when omitted, or returns candidate Bots for user selection when 0 or multiple Bots match."
+      "when omitted, or returns candidate Bots for user selection when 0 or multiple Bots match. " +
+      "`delivered` 仅表示送达；接收方有回执义务；超时未回执可用 `Mail(address=botSessionId)` 催办。"
+
+  private[nebflow] def renderHandoffEnvelope(req: HandoffToBotPort.Request): (String, JsonObject) =
+    val replyTo = req.replyTo.trim
+    val refsLine =
+      if req.contextRefs.isEmpty then ""
+      else s"\n· 上下文引用：${req.contextRefs.map(_.noSpaces).mkString(", ")}"
+    val replyLine =
+      if replyTo.isEmpty then ""
+      else s"""\n回报地址：Mail(address="$replyTo")"""
+    val rendered =
+      s"来自会话转交（${req.sourceSessionId}）\n\n【任务】${req.taskTitle}\n· 详情：${req.taskDetail}$refsLine$replyLine"
+    val metadata = JsonObject(
+      "sourceSessionId" -> req.sourceSessionId.asJson,
+      "replyTo" -> replyTo.asJson,
+      "targetBotId" -> req.targetBotId.asJson,
+      "targetBotName" -> req.targetBotName.asJson,
+      "taskTitle" -> req.taskTitle.asJson,
+      "taskDetail" -> req.taskDetail.asJson,
+      "contextRefs" -> Json.fromValues(req.contextRefs).asJson
+    )
+    (rendered, metadata)
 
   override def inputSchema: JsonObject = JsonObject(
     "type" -> "object".asJson,
@@ -190,6 +212,7 @@ object HandoffToBotTool extends Tool:
                   "botId" -> bot.id.asJson,
                   "botName" -> bot.name.asJson,
                   "botSessionId" -> bot.sessionId.asJson,
+                  "replyTo" -> ctx.sessionId.getOrElse("").asJson,
                   "avatar" -> bot.avatar.asJson,
                   "avatarUrl" -> bot.avatarUrl.asJson,
                   "taskTitle" -> taskTitle.asJson,
@@ -398,6 +421,7 @@ object HandoffToBotTool extends Tool:
                               "botId" -> bot.id.asJson,
                               "botName" -> bot.name.asJson,
                               "botSessionId" -> bot.sessionId.asJson,
+                              "replyTo" -> cleanSessionId.asJson,
                               "avatar" -> bot.avatar.asJson,
                               "avatarUrl" -> bot.avatarUrl.asJson,
                               "taskTitle" -> effTitle.asJson,

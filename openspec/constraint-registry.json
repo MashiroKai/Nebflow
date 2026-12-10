@@ -8982,6 +8982,25 @@
       "status": "registered",
       "required": true,
       "retiredBySpec": null
+    },
+    {
+      "id": "BOT-HANDOFF-BIDIRECTIONAL-01",
+      "requirementId": "BOT-HANDOFF-BIDIRECTIONAL",
+      "scenarioId": "BOT-HANDOFF-BIDIRECTIONAL-01",
+      "change": "handoff-bidirectional-20261210",
+      "openSpecSource": "openspec/changes/change-request-acceptance-queue/tasks.md",
+      "traceSource": null,
+      "testSelectors": [
+        {
+          "path": "src/test/scala/nebflow/core/tools/BotPhase3ToolsSpec.scala",
+          "name": "BOT-HANDOFF-BIDIRECTIONAL-01: HandoffToBot envelope carries replyTo and reply line while preserving legacy format"
+        }
+      ],
+      "verificationMode": "automated",
+      "verifiable": true,
+      "status": "registered",
+      "required": true,
+      "retiredBySpec": null
     }
   ]
 }

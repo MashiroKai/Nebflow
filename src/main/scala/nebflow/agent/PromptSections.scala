@@ -111,6 +111,8 @@ object PromptSections:
     isRootAgent: Boolean = false,
     /** Whether this session is a lightweight temporary session (`sessionKind = "temp"`). */
     isTempSession: Boolean = false,
+    /** Whether this session belongs to a resident Bot (`BotIdentityResolver` matched and not temp). */
+    isBotSession: Boolean = false,
     /**
      * Pre-rendered mounted-project list body (sorted bullet lines, or the
      * "当前无挂载项目" placeholder). From AgentCore via ProjectRuntimeRegistry.
@@ -373,6 +375,15 @@ object PromptSections:
       |  - When a handoff is genuinely warranted and multiple Bots are responsible for the project without user specification, ask the user to choose via `AskUserQuestion` (or let `SendMessage(to="bot:...")` return candidate Bots) before handing off.
       |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin
 
+  val botHandoffSection: String =
+    """## 转交任务回报义务（Bot 会话）
+      |
+      |当你收到「来自会话转交」的任务（信封或正文含 `replyTo` / `回报地址：Mail(address="<replyTo>")`）时，**禁止静默执行**，必须向 `replyTo` 履行以下回报义务：
+      |- **(a) 立即回执**：收到后立即向 `replyTo` 发送 `Mail(address="<replyTo>", message=...)` 回执：**任务标题 + 第一步计划 + 预计节点**；
+      |- **(b) 过程回报**：每个里程碑 / 关卡 / 阻塞向 `replyTo` 回报一次；
+      |- **(c) 结束回报**：结束时向 `replyTo` 回报：**已完成 / 未完成清单 + 证据路径**；
+      |- **(d) 无法开工回报**：无法开工也要向 `replyTo` 回一条说明原因。""".stripMargin
+
   // ============================================================
   // Dynamic section registry
   // ============================================================
@@ -405,6 +416,11 @@ object PromptSections:
       371,
       condition = ctx => ctx.isTempSession && !ctx.isRootAgent,
       body = tempSessionSection
+    ),
+    PromptSection(
+      372,
+      condition = ctx => ctx.isBotSession && !ctx.isTempSession,
+      body = botHandoffSection
     ),
 
     // --- report 块纪律（output 块注入链核验批 2026-10-31，作者 21:44「怎么没看到

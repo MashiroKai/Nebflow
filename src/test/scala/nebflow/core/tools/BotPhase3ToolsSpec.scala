@@ -427,4 +427,69 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       assertEquals(delivered.map(_.targetSessionId).toList, List(psCube.sessionId, defaultBot.sessionId))
     finally
       os.remove.all(tmpDir)
+
+  test("HandoffToBot description documents delivered semantics, reply obligation, and Mail nudge"):
+    val desc = HandoffToBotTool.description
+    assert(desc.contains("delivered"), desc)
+    assert(desc.contains("回执义务"), desc)
+    assert(desc.contains("Mail(address=botSessionId)"), desc)
+
+  test("BOT-HANDOFF-BIDIRECTIONAL-01: HandoffToBot envelope carries replyTo and reply line while preserving legacy format"):
+    val tmpDir = os.temp.dir(prefix = "bot-handoff-bidir-")
+    try
+      val botStore = new BotStore(tmpDir / "bots.json")
+      val spider = botStore
+        .create("Spider", intro = "Web research bot")
+        .unsafeRunSync()
+        .toOption
+        .get
+
+      val captured = scala.collection.mutable.ListBuffer.empty[HandoffToBotPort.Request]
+      HandoffToBotPort.install { req =>
+        captured += req
+        IO.pure(Right("ok"))
+      }
+
+      val sourceSid = "fdd5764c-07db-4d15-8b9d-358322f72321"
+      val ctx = ToolContext(
+        projectRoot = "/tmp",
+        sessionId = Some(sourceSid),
+        agentDef = Some(nebflow.actor.AgentDef(name = "Nebula", description = "", tools = Nil))
+      )
+
+      val res = HandoffToBotTool
+        .executeHandoff(
+          targetBotId = Some(spider.id),
+          targetBotName = None,
+          taskTitle = "调研双向交接",
+          taskDetail = "核查回执地址与投递链路",
+          contextRefs = List("docs/spec.md".asJson),
+          ctx = ctx,
+          botStoreOverride = Some(botStore)
+        )
+        .unsafeRunSync()
+
+      assert(res.isRight, clue(res))
+      val raw = res.toOption.get
+      assert(raw.startsWith(HandoffToBotTool.ReceiptSentinel))
+      val receiptJson = io.circe.parser.parse(raw.stripPrefix(HandoffToBotTool.ReceiptSentinel)).toOption.get
+      val receiptCursor = receiptJson.hcursor.downField("handoffReceipt")
+      assertEquals(receiptCursor.downField("replyTo").as[String].toOption, Some(sourceSid))
+      assertEquals(receiptCursor.downField("botId").as[String].toOption, Some(spider.id))
+      assertEquals(receiptCursor.downField("botSessionId").as[String].toOption, Some(spider.sessionId))
+      assertEquals(receiptCursor.downField("taskTitle").as[String].toOption, Some("调研双向交接"))
+
+      assertEquals(captured.size, 1)
+      val req = captured.head
+      assertEquals(req.replyTo, sourceSid)
+      val (rendered, metadata) = HandoffToBotTool.renderHandoffEnvelope(req)
+      assert(rendered.startsWith(s"来自会话转交（$sourceSid）"), rendered)
+      assert(rendered.contains("【任务】调研双向交接"), rendered)
+      assert(rendered.contains("· 详情：核查回执地址与投递链路"), rendered)
+      assert(rendered.contains(s"""回报地址：Mail(address="$sourceSid")"""), rendered)
+      assertEquals(metadata("replyTo").flatMap(_.asString), Some(sourceSid))
+      assertEquals(metadata("sourceSessionId").flatMap(_.asString), Some(sourceSid))
+    finally
+      HandoffToBotPort.clear()
+      os.remove.all(tmpDir)
 end BotPhase3ToolsSpec
