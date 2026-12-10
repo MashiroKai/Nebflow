@@ -2567,7 +2567,8 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
 }
 .plugins-state-pill.blocked .st-ic { width: 10px; height: 10px; margin-right: var(--ds-space-1); }
 .plugins-state-pill.bot,
-.plugins-type-pill {
+.plugins-type-pill,
+.plugins-builtin-pill {
   display: inline-flex;
   align-items: center;
   font: 500 var(--ds-fs-meta) -apple-system, sans-serif;
@@ -2576,6 +2577,11 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   border: 1px solid transparent;
   white-space: nowrap;
   box-shadow: var(--btn-shadow);
+}
+.plugins-builtin-pill {
+  color: rgb(var(--sapphire));
+  background: rgb(var(--sapphire) / 0.08);
+  border-color: rgb(var(--sapphire) / 0.22);
 }
 .plugins-state-pill.bot,
 .plugins-type-pill.bot {

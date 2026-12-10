@@ -408,6 +408,42 @@ class SeedPluginReconcileSpec extends FunSuite:
     assert(os.exists(userFile), "existing dir untouched (user file kept)")
     assert(dirDigest(home / "plugins" / "visual-report") == before, "existing dir bytes unchanged by self-heal")
 
+  // ── ⑨ 可选 seed 包在位时同样受 digest 仲裁刷新，缺席时不自动安装 ──
+  test(
+    "optional seed plugin (design-spec) is refreshed when present+clean, preserved when user-modified, and absent ones stay absent"
+  ):
+    makeIsolatedHome()
+    val optName = "design-spec"
+    val optSeed = seedDirOf(optName)
+    val optSeedMap = SortedMap.from(
+      os.walk(optSeed).filter(os.isFile).map(p => p.relativeTo(optSeed).toString -> os.read.bytes(p))
+    )
+    val optSeedText = asText(optSeedMap.toMap)
+    val optDir = home / "plugins" / optName
+
+    // (a) 干净旧版 → 刷新到最新 seed 并 re-approve
+    val pj = io.circe.parser.parse(new String(optSeedMap("plugin.json"), UTF_8)).toOption.get
+    val oldPj = pj.hcursor.downField("version").withFocus(_.mapString(_ => "0.0.1-legacy")).top.get
+    val oldFiles = optSeedMap.updated("plugin.json", oldPj.noSpaces.getBytes(UTF_8))
+    oldFiles.foreach { (rel, bytes) =>
+      val t = optDir / os.SubPath(rel)
+      os.makeDir.all(t / os.up)
+      os.write.over(t, bytes)
+    }
+    PluginRegistry.approve(optName).unsafeRunSync()
+    ensure()
+    assert(treeAsText(optDir) == optSeedText, "optional seed plugin refreshed when clean")
+    assert(!os.exists(home / "plugins" / "design-cards"), "absent optional seed plugin stays absent")
+
+    // (b) 用户修改过 → 保留用户编辑
+    os.write.over(optDir / "USER-CUSTOM.md", "keep me\n")
+    val modPj = pj.hcursor.downField("version").withFocus(_.mapString(_ => "0.0.2-custom")).top.get
+    os.write.over(optDir / "plugin.json", modPj.noSpaces)
+    val userDigest = dirDigest(optDir)
+    ensure()
+    assert(dirDigest(optDir) == userDigest, "user-modified optional seed plugin is never overwritten")
+    assert(os.exists(optDir / "USER-CUSTOM.md"), "user file in optional seed plugin preserved")
+
   private def treeAsText(d: os.Path): Map[String, String] =
     os.walk(d).filter(os.isFile).map(p => p.relativeTo(d).toString -> new String(os.read.bytes(p), UTF_8)).toMap
 

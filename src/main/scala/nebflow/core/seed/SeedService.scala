@@ -460,6 +460,18 @@ object SeedService:
           logger.warnSync(s"Seed: plugin '$name' reconcile failed: ${e.getMessage}")
           ledger
     }
+    // Expand reconcile coverage to all remaining shipped seed/plugins/* packages
+    // that are ALREADY installed on disk (without auto-installing absent ones, and
+    // strictly preserving "user edit > seed").
+    val optionalSeedNames = (OfficialPackages.allowlist().keySet -- names.toSet).toList.sorted
+    optionalSeedNames.foreach { name =>
+      val targetDir = root / "plugins" / name
+      if os.isDir(targetDir) && !ledgerAfter.userRemoved.contains(name) then
+        try reconcileExistingPlugin(root, name, targetDir)
+        catch
+          case e: Exception =>
+            logger.warnSync(s"Seed: optional plugin '$name' reconcile failed: ${e.getMessage}")
+    }
     try writePluginLedger(root, ledgerBefore, ledgerAfter)
     catch
       case e: Exception =>
@@ -493,13 +505,27 @@ object SeedService:
         installPluginFromSeed(root, name, "self-healed (missing in existing home)")
         ledger.observe(name)
     else
-      seedResources(name) match
-        case None => () // 无种子资源，无从比对（fresh 路径 seedPlugin 已 WARN）
-        case Some(seedFiles) =>
-          val seedDigest = treeDigest(seedFiles)
-          PluginRegistry.computeDigest(targetDir) match
-            case Right((runtimeDigest, _)) if runtimeDigest == seedDigest => () // 已一致
-            case Right((runtimeDigest, _)) =>
+      reconcileExistingPlugin(root, name, targetDir)
+      // ③ 清理语义：目录再次存在（用户手动装回）⇒ 记 seen + 清 tombstone（内容零改写：
+      // 在位目录只走上面的 digest 仲裁），此后该包重新纳入自愈面
+      if ledger.userRemoved.contains(name) then
+        logger.infoSync(
+          s"Seed: plugin '$name' is present again — clearing its user-removed marker (seed reconciliation resumes for it)"
+        )
+      ledger.observe(name)
+
+    end if
+
+  end reconcilePlugin
+
+  private def reconcileExistingPlugin(root: os.Path, name: String, targetDir: os.Path): Unit =
+    seedResources(name) match
+      case None => () // 无种子资源，无从比对（fresh 路径 seedPlugin 已 WARN）
+      case Some(seedFiles) =>
+        val seedDigest = treeDigest(seedFiles)
+        PluginRegistry.computeDigest(targetDir) match
+          case Right((runtimeDigest, _)) if runtimeDigest == seedDigest => () // 已一致
+          case Right((runtimeDigest, _)) =>
               // 仲裁基准 = 信任记录落库 digest（approve 时刻 fingerprint，目录漂移不影响记录
               // 本身）。无审批批 2026-09-13：记录不再决定装载（在位即信任），故**只能**从记录表
               // 取基准——现算 TrustStatus 恒受信，取不到「用户是否改过」这一信息。
@@ -563,21 +589,12 @@ object SeedService:
                     s"Seed: plugin '$name' differs from seed (seed ${seedDigest.take(12)}… vs runtime ${runtimeDigest.take(12)}…) and has no trust record — keeping runtime version"
                   )
               end match
-            case Left(err) =>
-              logger.warnSync(s"Seed: plugin '$name' runtime digest failed: $err — skipped")
-          end match
-      end match
-      // ③ 清理语义：目录再次存在（用户手动装回）⇒ 记 seen + 清 tombstone（内容零改写：
-      // 在位目录只走上面的 digest 仲裁），此后该包重新纳入自愈面
-      if ledger.userRemoved.contains(name) then
-        logger.infoSync(
-          s"Seed: plugin '$name' is present again — clearing its user-removed marker (seed reconciliation resumes for it)"
-        )
-      ledger.observe(name)
+          case Left(err) =>
+            logger.warnSync(s"Seed: plugin '$name' runtime digest failed: $err — skipped")
+        end match
+    end match
 
-    end if
-
-  end reconcilePlugin
+  end reconcileExistingPlugin
 
   /** seed 资源字节面（rel POSIX 路径 → bytes）。复用 resourceDirList（file/jar 双协议）。 */
   private def seedResources(name: String): Option[SortedMap[String, Array[Byte]]] =

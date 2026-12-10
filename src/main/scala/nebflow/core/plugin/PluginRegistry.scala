@@ -358,11 +358,27 @@ object PluginRegistry:
    * mcp（env 键名打码值）+ tools 申请 + 信任状态 + 红标项（flags）+ 变更摘要
    * （changeSummary，与上次审批版本逐文件 diff——§B.3 审批清单格式表后两行）。
    */
+  /**
+   * Mechanistic built-in origin check (no hardcoded package list):
+   * true iff the package is shipped in the built-in `seed/plugins/` resource tree
+   * (`OfficialPackages.allowlist()`) OR its provenance ledger records
+   * `kind == official` / `via == seed | official`.
+   */
+  def isBuiltin(name: String): Boolean =
+    OfficialPackages.allowlist().contains(name) ||
+      (PluginSourceLedger.query(name) match
+        case PluginSourceLedger.Known(entry) =>
+          entry.kind == PluginSourceLedger.Kind.Official ||
+          entry.via == PluginSourceLedger.Via.Seed ||
+          entry.via == PluginSourceLedger.Via.Official
+        case PluginSourceLedger.UnknownSource(_) => false)
+
   def approvalManifest(p: PluginDef): Json =
     Json.obj(
       "name" -> p.name.asJson,
       "version" -> p.version.asJson,
       "description" -> p.description.asJson,
+      "builtin" -> isBuiltin(p.name).asJson,
       "type" -> p.pluginType.wireName.asJson,
       "projects" -> p.projects.asJson,
       "scope" -> scopeOf(p).asJson,

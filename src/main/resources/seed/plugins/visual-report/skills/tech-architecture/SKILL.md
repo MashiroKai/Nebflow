@@ -28,16 +28,18 @@ description: 技术架构调研报告（graphviz 分层集群）；梳理架构�
 
 ## 工具链与自检
 
-架构图首选 graphviz dot（分层集群 + 依赖箭头），mermaid-cli 顶流程 / 状态类。检测命令 **2026-10-04 本机逐条实测**：
+架构图首选 graphviz dot（分层集群 + 依赖箭头）。**流程 / 状态图同样用 dot 画**——mermaid 只给主会话聊天，不进交付文档（R23）。
 
-| 工具 | 用途 | 本机检测命令（实测） | 官方下载链接 | 链接验证记录 | 缺装降级策略 |
-|---|---|---|---|---|---|
-| graphviz (dot) | 总架构图 / 数据流图 | `C:\Users\name\.nebflow\tools\graphviz\bin\dot.exe -V` → `dot - graphviz version 16.1.0 (20260904.0139)`（不在 PATH，须全路径） | https://graphviz.org/download/ | HTTP 200（2026-10-04，详见 README 验证表） | 改用 mermaid-cli；两者皆缺 → 纯文本缩进框线 |
-| mermaid-cli | 流程 / 状态 / 时序 | `mmdc --version` → 未装（command not found，实测）；端点验活 `npm view @mermaid-js/mermaid-cli version` → `12.0.0` | https://mermaid.js.org/ · https://github.com/mermaid-js/mermaid-cli | 200 · ✗（github 超时；npm 官方 registry 端点与 npmmirror 镜像 200，详见 README 验证表） | node 已在位，可 `npx -y @mermaid-js/mermaid-cli` 直调；失败 → graphviz；再失败 → 纯文本缩进框线 |
+工具就绪性一律按 `core §6` 模板**逐条实测**（版本读数、下载链接不复制到本表；复测口径见 core §6）；缺装按 core §5 降级——**禁手画 SVG，文档面也不退回 mermaid**。
 
-- **降级链（不得空转，core §5）**：mermaid-cli → graphviz(dot) → 纯文本缩进框线（`├─` / `└─` 层级清单表达层次，禁止 ASCII 画箭头、禁止猜坐标）。
+| 工具 | 用途 | 缺装降级 |
+|---|---|---|
+| graphviz (dot) | 总架构图 / 数据流图 | 缺装 → 纯文本缩进框线（`├─`/`└─` 层级清单）；文档面不退回 mermaid |
+| mermaid-cli | **仅聊天面**的流程 / 状态示意 | `npx -y @mermaid-js/mermaid-cli`；不可用不影响文档交付（文档图走 graphviz） |
+
+- **降级链（不得空转，core §5）**：graphviz(dot) → 纯文本缩进框线（`├─` / `└─` 层级清单表达层次，禁止 ASCII 画箭头、禁止猜坐标）。
 - **Mac 侧差异**：`brew install graphviz` 后 dot 进 PATH（实测 Mac 侧 `dot -V` → 14.1.5）；中文字体用 PingFang SC；mmdc 同样未装，npx 直调路径相同。
-- **dark-mode 正文图**：知识文档内容图内嵌 PNG，SVG 可选下载；PNG 用适合亮暗主题的底色与对比度，嵌入前两主题目检。
+- **dark-mode 内嵌规范（core §3）**：优先 SVG（`currentColor` 或内嵌 `@media (prefers-color-scheme: dark)`）；PNG 无主题适配——透明底或浅色实底出图，节点浅底深字，亮色底对比度 ≥4.5:1；嵌文档前亮暗主题各目检一遍。
 
 ## 质量红线（场景追加）
 
@@ -48,4 +50,4 @@ description: 技术架构调研报告（graphviz 分层集群）；梳理架构�
 
 ## 示例
 
-- `${SKILL_DIR}/../core/references/demos/tech-architecture.md` —— Stand 自身架构调研 demo：graphviz 16.1.0 真实渲染总架构图 + 任务链数据流图，组件清单逐一对上源码事实（Mac 工作树只读侦查）。
+- `${SKILL_DIR}/../core/references/demos/tech-architecture.md` —— Nebflow 自身架构调研 demo：graphviz 16.1.0 真实渲染总架构图 + 任务链数据流图，组件清单逐一对上源码事实（Mac 工作树只读侦查）。

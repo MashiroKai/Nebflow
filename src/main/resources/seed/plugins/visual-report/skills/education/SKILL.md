@@ -24,7 +24,7 @@ description: 概念讲义与课件（静态+动效三形态）；讲解、教学
 | 段 | 必含内容 | 硬约束 |
 |---|---|---|
 | 直觉引入 | 1 个类比或场景切入，建立「为什么关心 + 直觉图景」 | 类比后必须紧跟「类比失效边界」块（≥1 条，见 §工具链与自检的类比规范） |
-| 形式化 | 定义、核心公式、关键数值表 | 公式行内 `$...$`、独立 `$$...$$`（core §4.3）；数值逐字（core §1.2） |
+| 形式化 | 定义、核心公式、关键数值表 | 公式只用 `$...$`（core §4.3）；数值逐字（core §1.2） |
 | 图解 | 直觉图 + 定量图，单文档 ≤3 图（core §1.3） | 全部专业工具真实渲染落盘；分步图编号 ①②③ 清晰且正文给出与编号一一对应的分步说明 |
 | 常见误区 | 误区 vs 实际 对照表 | 每条纠正必须可验证（给公式或数值），不许只写「这是错的」 |
 | 练习 | 2–3 题 + 答案 | 答案含推导过程，数值必须可由形式化段公式复算 |
@@ -39,25 +39,34 @@ description: 概念讲义与课件（静态+动效三形态）；讲解、教学
 - 概念之间的关系图（流程/分类/依赖）可用 graphviz dot（不在 PATH，全路径调用，core §7）;
 - 电路原理图/数字时序图：由插件 eda / timing 场景承接（schemdraw 0.23 / wavedrom 已装，README 实测 2026-10-04）；缺装时按 core §5 降级，不得手画。
 
-### 工具自检（实测 2026-10-04）
+工具就绪性一律按 `core §6` 模板**逐条实测**（版本读数、下载链接不复制到本表；复测口径见 core §6）；缺装按 core §5 降级——**禁手画 SVG，文档面也不退回 mermaid**。
 
-| 工具 | 用途 | 本机检测命令（实测） | 官方下载链接 | 链接验证记录 | 缺装降级策略 |
-|---|---|---|---|---|---|
-| matplotlib | 主渲染器：函数图像/分步示意/幅频曲线 | `<venv>\python.exe -c "import matplotlib; print(matplotlib.__version__)"` → 3.11.2 | https://matplotlib.org/ | HTTP 200（2026-10-04，README 链接验证表） | plotly（viz-venv 已装）或纯文字+公式推演 |
-| numpy | 数值生成（指数曲线/频率轴/采样） | `<venv>\python.exe -c "import numpy; print(numpy.__version__)"` → 2.5.3 | https://pypi.org/project/numpy/ | HTTP 200（2026-10-04 实测） | 纯 Python `math` 模块替代（采样点手工生成） |
-| scipy | 特殊函数/信号处理（按需） | `<venv>\python.exe -c "import scipy; print(scipy.__version__)"` → 1.18.1 | https://pypi.org/project/scipy/ | HTTP 200（2026-10-04 实测） | matplotlib + numpy 已覆盖讲义级需求 |
-| graphviz | 概念关系/流程图（备用） | `C:\Users\name\.nebflow\tools\graphviz\bin\dot.exe -V` → dot - graphviz version 16.1.0 | https://graphviz.org/download/ | HTTP 200（2026-10-04，README 链接验证表） | mermaid-cli（npx 直调）或文字层级列表 |
-| Remotion | 分步讲解视频（React→Chrome→MP4，教育动效主力） | `cd ${SKILL_DIR}/../motion-toolkit/scripts/remotion-scaffold && node -e "console.log(require('./node_modules/remotion/package.json').version)"` → 4.0.532 | https://www.remotion.dev/docs/ | HTTP 200（2026-10-04 motion-toolkit 实测）；同日 23:16 本场景复测 HEAD/GET 均 000×4（域名暂不可达，渲染走本机 Chrome 不受影响）→ 待通路验证复核 | matplotlib FuncAnimation + imageio-ffmpeg 出 MP4（motion-toolkit §4 降级链） |
-| three.js | 可交互 3D 引导场景（自包含 HTML，双击可开、离线可用） | `cd ${SKILL_DIR}/../motion-toolkit/scripts/three-template && node -e "console.log(require('./node_modules/three/package.json').version)"` → 0.186.1 | https://threejs.org/ | HTTP 200（2026-10-04 本场景 `curl -sIL` 实测） | `--cdn` 版（需联网）⇒ matplotlib 静态分步图 |
-| imageio-ffmpeg | MP4 编码后端（本机 PATH 无 ffmpeg，引用自带 exe 绝对路径） | `<venv>\python.exe -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_version())"` → 7.1-essentials_build-www.gyan.dev | https://pypi.org/project/imageio-ffmpeg/ | HTTP 200（2026-10-04 本场景 `curl -sIL` 实测） | PillowWriter 出 GIF ⇒ 静态多帧 PNG |
+| 工具 | 用途 | 缺装降级 |
+|---|---|---|
+| matplotlib | 主渲染器：函数图像/分步示意/幅频曲线 | plotly（viz-venv 已装）或纯文字+公式推演 |
+| numpy | 数值生成（指数曲线/频率轴/采样） | 纯 Python `math` 模块替代（采样点手工生成） |
+| scipy | 特殊函数/信号处理（按需） | matplotlib + numpy 已覆盖讲义级需求 |
+| graphviz | 概念关系/流程图（备用） | 或文字层级列表 |
+| Remotion | 分步讲解视频（React→Chrome→MP4，教育动效主力） | matplotlib FuncAnimation + imageio-ffmpeg 出 MP4（motion-toolkit §4 降级链） |
+| three.js | 可交互 3D 引导场景（自包含 HTML，双击可开、离线可用） | `--cdn` 版（需联网）⇒ matplotlib 静态分步图 |
+| imageio-ffmpeg | MP4 编码后端（本机 PATH 无 ffmpeg，引用自带 exe 绝对路径） | PillowWriter 出 GIF ⇒ 静态多帧 PNG |
 
-全工具链接验证表（六基础 + numpy/scipy 场景补充）见插件 README，直接引用不复制。`<venv>` = `C:\Users\name\.nebflow\tools\viz-venv\Scripts`。装包只进 viz-venv（core §5）。
+工具就绪性按 core §6 模板逐条实测（版本读数与下载链接不复制到本文件）；缺装按 core §5 降级，不空转。
 
 ### 类比规范（本场景第一红线）
 
 - 每个类比必须紧跟「**类比失效边界**」块，≥1 条，写清该类比在哪类问题上给出错误结论；
 - 类比只承载直觉，不承载定量结论——一切数值与公式以形式化段为准；
 - 不叠加多个类比互相补洞（第二个类比同样要标失效边界，通常不如回到公式）。
+
+### 机械隐喻图（对象即解释）
+
+类比规范的姊妹条款：类比借外域对象讲直觉（水塔⇄电容），**对象即解释**则让机制对象自身承载解释——把真实结构画到可拆、可聚焦、可标注（爆炸图、分步聚焦、构造标注），读者从对象本身读出原理，不做外域映射。
+
+- **选用口径**：机制对象可视化可行（零件可数、空间关系即原理，如齿轮副、曲柄连杆）⇒ 优先对象即解释；机制不可直视（场、抽象数学对象）⇒ 走类比（上文规范）；两者可并用——类比开直觉，对象图收定量；
+- **构造数值逐字**：零件数、齿数、传动比等构造值必须真实可复算，不得示意性乱凑（core §1.2 同源）；演示用构造示例时，件内显著声明；
+- **表征失真仍标失效边界**：透明化外壳、简化零件数、省略辅助机构等失真处，随图写明「哪里与真实对象不一致」；
+- **首选载体**：`${SKILL_DIR}/../motion-toolkit/scripts/three-template/scene_interactive.js` 交互四模式模板（爆炸视图 / 键盘步进 / 待机巡游 / reduced-motion 静帧，见 motion-toolkit §3.2）；步进讲解沿用引导式动效三要件（§动效层）。
 
 ### 降级策略
 
@@ -95,7 +104,7 @@ description: 概念讲义与课件（静态+动效三形态）；讲解、教学
 
 ### 动效交付纪律
 
-- 源工程以「样张名-src」目录形态随样张同目录存放（如 education-motion 样张的源工程目录 education-motion-src）；**交互件与视频件必须复制一份进 `~/.nebflow/plots/**` 白名单**（前端可服务，供通路验证与展示）；MP4/HTML 走 `~/...` 绝对路径文件交付（core §2），动效作为附加入口，正文静态底座内嵌 PNG；**Pop 只挂静态图源**（core §3，交互 HTML 不进 Pop）；
+- 源工程以「样张名-src」目录形态随样张同目录存放（如 education-motion 样张的源工程目录 education-motion-src）；**交互件与视频件必须复制一份进 `~/.stand/plots/**` 白名单**（前端可服务，供通路验证与展示）；MP4/HTML 走 `~/...` 绝对路径文件交付（core §2），GIF/PNG 可 `![...]()` 直嵌；**Pop 只挂静态图源**（core §3，交互 HTML 不进 Pop）；
 - 动效内数值与静态图同源逐字（τ=RC 可复算）；演示用教学示例值时，必须在件内与对照页**显著声明**。
 
 ## 展示通路（2026-10-04 本机 headless 实测）
@@ -104,7 +113,7 @@ description: 概念讲义与课件（静态+动效三形态）；讲解、教学
 
 | 形态 | 通路结论（2026-10-04 实测） | 判定依据（要点） |
 |---|---|---|
-| ① 静态分步图 SVG/PNG | **可交付**（Markdown 正文嵌 PNG，SVG 可供下载；Pop 可挂） | SVG XML 合法、无外链、暗色 media 块在位；PNG PIL 校验通过；图文件放文档同目录（或 `figs/`/`assets/`），正文用**相对路径**内嵌（core §2） |
+| ① 静态分步图 SVG/PNG | **可交付**（正文直嵌；Pop 可挂） | SVG XML 合法、无外链、暗色 media 块在位；PNG PIL 校验通过；对照页嵌入全部 `~/...` 白名单绝对路径且文件在盘（core §2） |
 | ② 交互 3D 自包含 HTML | **可交付**（`~/...` 文件交付；不进 Pop，core §3） | 5.9 MB 全文件 0 外链、离线可开；拖拽旋转+滚轮缩放后截图像素差 = 静置基线 38 倍、点选步进 ①→② 字幕数值逐字同源；WebGL 2.0 真实上下文（本机走硬件加速）；0 致命错误 |
 | ③ Remotion MP4 | **可交付**（`~/...` 文件交付） | h264 1280×720 30fps 13.33s 全流解码 0 错；内嵌 video 标签 headless 播放 currentTime 前进、抽帧非黑、seek 正常、0 致命错误 |
 
@@ -116,9 +125,9 @@ description: 概念讲义与课件（静态+动效三形态）；讲解、教学
 1. **概念表述不得有科学性错误**：不确定的表述（近似条件、适用范围）必须写明边界，宁窄勿错；
 2. **每个类比必须标注失效边界**（见类比规范）；
 3. **分步图步骤编号清晰**：①②③ 顺序与正文说明一一对应，编号不得跳步；
-4. **禁止手画 SVG；图必须真实渲染**：一切图由专业工具生成落盘（core §1.1），文档配图放文档同目录（或 `figs/`/`assets/`）并用**相对路径**内嵌正文（core §2）；
+4. **禁止手画 SVG；图必须真实渲染**：一切图由专业工具生成落盘（core §1.1），嵌入路径走 core §2 白名单（默认 `~/.stand/plots/`）；
 5. **数值逐字**（core §1.2）：讲义例题数值必须可复算，答案与公式推导一致；
-6. 单文档 ≤3 图、marked v12 兼容（core §1.3/§4）：`## ` 带空格、GFM 表分隔行列数==表头列数、行内 `$...$`、独立 `$$...$$`、`breaks:true` 段间空行。
+6. 单文档 ≤3 图、marked v12 兼容（core §1.3/§4）：`## ` 带空格、GFM 表分隔行列数==表头列数、只用 `$...$`、`breaks:true` 段间空行。
 7. **动效件纪律**：渲染必经 `${SKILL_DIR}/../motion-toolkit` 封装（环境说明只引用不复制）；动效数值与静态图同源逐字、教学示例值显著声明；交互件与视频件双份落盘（场景源工程 + plots 白名单副本）；Pop 只挂静态图源（core §3）。
 
 ## 示例

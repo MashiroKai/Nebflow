@@ -32,7 +32,7 @@ description: 建筑空间报告（米制平面/轴测/体块交互）；平面�
 | 几何数据表 | 轴网尺寸、层高/檐口/屋脊标高、房间面积表 | 米制真实坐标；面积逐字（core §1.2）且各房间 Σ 必须等于占地 |
 | 图解 | 平面 → 立面/剖面/轴测 → 体块交互，单文档 ≤3 图（core §1.3） | 全部专业工具真实渲染落盘；**同一建筑各图共用同一份米制数据** |
 | 校核与误区 | 校核表（尺寸链闭合 / 面积闭合 / 指北与朝向 / 门窗可达）+ 误区对照表 | 每条校核给出可验算的数值依据，不许只写「已校核」 |
-| 结论与交付清单 | 静态图嵌入 + 交互件路径 + 降级记录（若走了降级） | 图放文档同目录或 `figs/`/`assets/`，正文**相对路径**内嵌（core §2）；交互 HTML 同目录或白名单交付 |
+| 结论与交付清单 | 静态图嵌入 + 交互件绝对路径 + 降级记录（若走了降级） | `~/...` 绝对路径（core §2）；交互 HTML 文件交付、不进 Pop（core §3） |
 
 骨架即验收单：缺任一段或段序颠倒，不算 architecture 交付。
 
@@ -42,7 +42,7 @@ description: 建筑空间报告（米制平面/轴测/体块交互）；平面�
 
 - **主渲染器 viz-venv matplotlib patches**：平面/立面/剖面/轴测静态全部覆盖——墙线用 `Rectangle`（真实墙厚居轴线）、门扇+开启弧用 `Arc`、尺寸链手工 tick、轴测用等轴测投影 + 深度排序填充（`Polygon`）；`ax.set_aspect("equal")` 强制 1:1 比例；
 - **体块/交互 3D：three.js 一律经 `${SKILL_DIR}/../motion-toolkit`**（其 SKILL.md §3.2 + `build_three_html.py` + 场景 JS），场景代码保持 `import * as THREE from "three"`；禁止本场景另写 3D 环境说明、禁止手写 `<canvas>`/手画 SVG（core §1.1）；
-- 场景源工程落 `demos/architecture/`（脚本 + three 场景 JS），产件落 `~/.nebflow/plots/`。
+- 场景源工程落 `demos/architecture/`（脚本 + three 场景 JS），产件落 `~/.stand/plots/`。
 
 ### 制图规范（本场景第一红线组）
 
@@ -50,21 +50,21 @@ description: 建筑空间报告（米制平面/轴测/体块交互）；平面�
 - 墙 240 / 内墙 120 居轴线布置；门画开启弧、窗画三线、指北针必画（平面图）；
 - **多图同源**：平面、轴测、three.js 体块读取同一组数字（轴线、层高、檐口、屋脊），改一处必须全部同步——这是建筑图区别于示意画的底线。
 
-### 工具自检（实测 2026-10-04）
+工具就绪性一律按 `core §6` 模板**逐条实测**（版本读数、下载链接不复制到本表；复测口径见 core §6）；缺装按 core §5 降级——**禁手画 SVG，文档面也不退回 mermaid**。
 
-| 工具 | 用途 | 本机检测命令（实测） | 官方下载链接 | 链接验证记录 | 缺装降级策略 |
-|---|---|---|---|---|---|
-| matplotlib | 平面/立面/轴测主渲染器 | `<venv>\python.exe -c "import matplotlib; print(matplotlib.__version__)"` → 3.11.2 | https://matplotlib.org/ | HTTP 200（2026-10-04） | plotly（已装）或文字几何描述+数据表；不得手画 |
-| numpy | 面积/几何计算 | `<venv>\python.exe -c "import numpy; print(numpy.__version__)"` → 2.5.3 | https://pypi.org/project/numpy/ | HTTP 200（2026-10-04） | 纯 Python `math` 模块 |
-| three.js（经 motion-toolkit） | 体块交互 HTML | `node -e "console.log(require('C:/Users/name/.nebflow/skills/visual-report-suite/motion-toolkit/scripts/three-template/node_modules/three/package.json').version)"` → 0.186.1 | https://threejs.org/ | HTTP 200（2026-10-04 复测） | **matplotlib 轴测投影/三视图静态图**（`demos/architecture/axon_house.py` 即此通路的实证样张）；再不行文字几何表 |
-| Chrome（headless 实拍） | WebGL 出图证明 / 交互件复核 | `"C:\Program Files\Google\Chrome\Application\chrome.exe" --headless=new --screenshot=out.png --window-size=1280,900 --virtual-time-budget=6000 file:///<html>` → 40-64 KB PNG | —（google.com/chrome 本网不可达，README 网络基线；以本机已装 Chrome 154.0.8037.93 为准） | 本机在位（实测可出 WebGL 截图） | Edge `msedge.exe` 后备（motion-toolkit §2）；再不行交互件只交 HTML 不附实拍 |
+| 工具 | 用途 | 缺装降级 |
+|---|---|---|
+| matplotlib | 平面/立面/轴测主渲染器 | plotly（已装）或文字几何描述+数据表；不得手画 |
+| numpy | 面积/几何计算 | 纯 Python `math` 模块 |
+| three.js（经 motion-toolkit） | 体块交互 HTML | **matplotlib 轴测投影/三视图静态图**（`demos/architecture/axon_house.py` 即此通路的实证样张）；再不行文字几何表 |
+| Chrome（headless 实拍） | WebGL 出图证明 / 交互件复核 | Edge `msedge.exe` 后备（motion-toolkit §2）；再不行交互件只交 HTML 不附实拍 |
 
-全基础工具链接验证表见插件 README（含 matplotlib/numpy 行），直接引用不复制。`<venv>` = `C:\Users\name\.nebflow\tools\viz-venv\Scripts`；装包只进 viz-venv（core §5）。
+装包只进 viz-venv（core §5）。
 
 ### 降级策略
 
 - three.js 不可用（node_modules 缺失且 npm 镜像不通）⇒ **matplotlib 轴测投影/三视图静态图**（同一份米制数据，painter's algorithm 深度排序）⇒ 仍不可用 ⇒ 文字几何描述 + 数据表；任何一步不空转、不手画 SVG（core §1.1/§5）；
-- 中文乱码 ⇒ 脚本内 `os.environ.setdefault("MPLCONFIGDIR", r"C:\Users\name\.nebflow\tools\mplconfig")` + `rcParams["font.sans-serif"]=["Microsoft YaHei"]`（motion-toolkit §2 同源做法）。
+- 中文乱码 ⇒ 脚本内 `os.environ.setdefault("MPLCONFIGDIR", r"$MPLCONFIGDIR")` + `rcParams["font.sans-serif"]=["Microsoft YaHei"]`（motion-toolkit §2 同源做法）。
 
 ## 质量红线
 
@@ -72,7 +72,7 @@ description: 建筑空间报告（米制平面/轴测/体块交互）；平面�
 2. **多图同源**：平面/轴测/体块共用同一份数据，数值逐字一致（core §1.2）；
 3. **合成/示例数据显著声明**：图题 + 正文首段双重声明，不得含糊；
 4. 校核可验算：尺寸链闭合（分尺寸和=总尺寸）、面积闭合（Σ房间=占地）、门窗洞口不越轴线；
-5. 单文档 ≤3 图、marked v12 兼容（core §1.3/§4）：`## ` 带空格、GFM 表列数对齐、公式行内用 `$...$`、独立用 `$$...$$`、段间空行；
+5. 单文档 ≤3 图、marked v12 兼容（core §1.3/§4）：`## ` 带空格、GFM 表列数对齐、只用 `$...$`、段间空行；
 6. 3D 只经 motion-toolkit；禁手画 SVG、禁调 Pop（展示权归 Nebula，core §1.5）。
 
 ## 示例

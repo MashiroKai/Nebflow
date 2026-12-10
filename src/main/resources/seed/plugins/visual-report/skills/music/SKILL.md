@@ -43,18 +43,18 @@ description: 乐理讲解（频谱/卷帘/语谱图+可听化）；音频分析�
 - **可听可看交互页：tone.js（CDN 可达则内联）或 WebAudio 原生**——同一合成配方双实现：tone.js 走 `PolySynth`（`oscillator: {type:'custom', partials:[...]}` 线性包络对应配方）；降级路径 WebAudio 原生（`OscillatorNode`×k + Gain 包络），逐函数与 numpy 版一致；页面尾部内置 OfflineAudioContext 离线渲染 + JS FFT 自检；
 - SVG 落盘必须注入 `@media (prefers-color-scheme: dark)` 暗色块（core §3）；matplotlib 默认 `svg.fonttype='path'` 把文字转轮廓导致暗色 text 规则空匹配，**必须设 `plt.rcParams['svg.fonttype'] = 'none'`**，且暗色覆写用 `#gid, #gid *` 后代选择器（gid 在父 `<g>`、颜色内联在子元素上）。
 
-### 工具自检（实测 2026-10-04）
+工具就绪性一律按 `core §6` 模板**逐条实测**（版本读数、下载链接不复制到本表；复测口径见 core §6）；缺装按 core §5 降级——**禁手画 SVG，文档面也不退回 mermaid**。
 
-| 工具 | 用途 | 本机检测命令（实测） | 官方下载链接 | 链接验证记录 | 缺装降级策略 |
-|---|---|---|---|---|---|
-| numpy | 波形合成/FFT | `<venv>\python.exe -c "import numpy; print(numpy.__version__)"` → 2.5.3 | https://pypi.org/project/numpy/ | HTTP 200（2026-10-04 实测） | 纯 Python `math`/`array` + `wave` 标准库合成与 DFT（慢但可行） |
-| scipy | wavfile/spectrogram/窗函数 | `<venv>\python.exe -c "import scipy; print(scipy.__version__)"` → 1.18.1 | https://pypi.org/project/scipy/ | HTTP 200（2026-10-04 实测） | **scipy 缺则 numpy 直算**：`np.fft.rfft` + 手写 Hann（`0.5*(1-cos(2πi/M))`）；wav 用标准库 `wave` 写 16-bit |
-| matplotlib | 频谱/卷帘/语谱静态图 | `<venv>\python.exe -c "import matplotlib; print(matplotlib.__version__)"` → 3.11.2 | https://matplotlib.org/ | HTTP 200（2026-10-04 实测） | plotly（viz-venv 已装）；不得手画 SVG（core §1.1） |
-| tone.js | 交互页音频引擎（内联） | `npm view tone version --registry https://registry.npmmirror.com` → 15.1.22；GET 构建文件 + `node --check` 语法验证 | https://tonejs.github.io/ · https://tonejs.github.io/docs/ | 均 HTTP 200（2026-10-04）；CDN：https://cdn.jsdelivr.net/npm/tone@15.1.22/build/Tone.min.js → 200（GET 345,768 B / 1.6 s）；unpkg 的 `build/Tone.min.js` → **404**（包内无此文件，须用 `build/Tone.js` → 200） | **tone.js 不可达则 WebAudio 内联**（同一配方、零依赖，且本就是内联 tone.js 方案的降级路径） |
-| WebAudio | 交互页音频引擎（基线/降级） | 页内 `typeof (window.AudioContext\|\|window.webkitAudioContext)`；本机 Chrome headless 实测通过 | https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API | HTTP 200（2026-10-04 实测） | 无 WebAudio 的环境不承载可听交付，明示降级为 wav 静态交付 |
-| node | 交互页语法/冒烟验证 | `node --version` → v24.14.0（README 基线复测一致） | https://nodejs.org/ | 2026-10-04 在位实测（npm 11.9.0） | 仅浏览器无 node 时跳过 `node --check`，以 headless 冒烟为准 |
+| 工具 | 用途 | 缺装降级 |
+|---|---|---|
+| numpy | 波形合成/FFT | 纯 Python `math`/`array` + `wave` 标准库合成与 DFT（慢但可行） |
+| scipy | wavfile/spectrogram/窗函数 | **scipy 缺则 numpy 直算**：`np.fft.rfft` + 手写 Hann（`0.5*(1-cos(2πi/M))`）；wav 用标准库 `wave` 写 16-bit |
+| matplotlib | 频谱/卷帘/语谱静态图 | plotly（viz-venv 已装）；不得手画 SVG（core §1.1） |
+| tone.js | 交互页音频引擎（内联） | **tone.js 不可达则 WebAudio 内联**（同一配方、零依赖，且本就是内联 tone.js 方案的降级路径） |
+| WebAudio | 交互页音频引擎（基线/降级） | https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API |
+| node | 交互页语法/冒烟验证 | 仅浏览器无 node 时跳过 `node --check`，以 headless 冒烟为准 |
 
-全工具链接验证表（六基础 + 各场景补充行）见插件 README，直接引用不复制。`<venv>` = `C:\Users\name\.nebflow\tools\viz-venv\Scripts`。装包只进 viz-venv（core §5）。
+工具就绪性按 core §6 模板逐条实测（版本读数与下载链接不复制到本文件）；缺装按 core §5 降级，不空转。
 
 ### 交互页验证协议（「点按可发声」的实证）
 
@@ -68,7 +68,7 @@ description: 乐理讲解（频谱/卷帘/语谱图+可听化）；音频分析�
 1. **合成声明强制**：任何音频产件必须在交付正文与页面内显著声明「合成/实录」+ 律制 + 标准音 + 采样率/位深/时长，缺一即返工；
 2. **频率 ↔ 音名逐字**（core §1.2）：谱峰标注、表格、正文三处数值互为逐字；音分偏差如实带符号，不写「约」；理论值与实测值分列，不得混写；
 3. **可听化必自包含**：交互 HTML 零外部网络请求（CDN 库内联或 WebAudio 内联），离线双击可发声；
-4. 禁手画 SVG；图必须真实渲染落盘（core §1.1）；文档配图放文档同目录（或 `figs/`/`assets/`）并用**相对路径**内嵌正文（core §2）；
+4. 禁手画 SVG；图必须真实渲染落盘（core §1.1）；嵌入路径走 core §2 白名单（默认 `~/.stand/plots/`，即数据根下 `plots/`——命名空间固定、根随实例走；服务位见 core §2 与 `FileRefs.DataRootServedNamespaces`）；
 5. 单文档 ≤3 图 + 权重序（频谱 > 钢琴卷帘 > 语谱图 > 波形）；marked v12 兼容（core §4）；
 6. **图内音名用 ASCII 记号（`C#5`）**：YaHei 缺 U+266F（♯）字形（实测告警），正文可用 ♯ 但须注明即 `C#`。
 

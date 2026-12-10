@@ -5,7 +5,7 @@ description: 学术调研报告与论文原图图集（pymupdf 两遍法裁图�
 
 # visual-report · academic-research — 学术调研报告（论文图集）
 
-场景定位：以**论文原图裁片**为主体的学术调研 / 文献调研报告。本文件只写场景增量；公共铁律、嵌入路径、dark-mode、渲染器兼容、缺装降级总则一律见 [`${SKILL_DIR}/../core/SKILL.md`](${SKILL_DIR}/../core/SKILL.md)，六工具链接验证记录见 [`${SKILL_DIR}/../README.md`](${SKILL_DIR}/../README.md)，不复制、不漂移。
+场景定位：以**论文原图裁片**为主体的学术调研 / 文献调研报告。本文件只写场景增量；公共铁律、嵌入路径、dark-mode、渲染器兼容、缺装降级总则一律见 [`${SKILL_DIR}/../core/SKILL.md`](${SKILL_DIR}/../core/SKILL.md)，六工具复测记录见 [`core §6`](core §6)，不复制、不漂移。
 
 ## 1. 触发条件
 
@@ -15,7 +15,7 @@ description: 学术调研报告与论文原图图集（pymupdf 两遍法裁图�
 - **文献调研**：多篇文献的装置 / 结构 / 流程 / 数据对比，以原文图为第一证据、原文图注为主要引文；
 - **报告主体是论文原图**（裁片）而非自绘图；自绘图只作少量汇总补充，且必须显著标注「自绘」。
 
-**图预算口径裁决**：core §1 铁律 3 的「单文档 ≤3 图」指**自绘可视化图表**（数据 / 时间线 / 流程 / 对比 / 结构等生成物）。本场景以论文原图为主体，**原图裁片不计自绘图预算**，受两条替代约束：① 原图按类别分组嵌入（detector → readout → asic → install），单方案节正文要点 ≤5 行；② 单文档自绘汇总图仍 ≤3 张。全量范例（158 张原图 + 0 自绘）：`~/.nebflow/projects/Sipm/reports/20261004_095255_星际航行辐射监测_探测器与读出结构图集.md`。
+**图预算口径裁决**：core §1 铁律 3 的「单文档 ≤3 图」指**自绘可视化图表**（数据 / 时间线 / 流程 / 对比 / 结构等生成物）。本场景以论文原图为主体，**原图裁片不计自绘图预算**，受两条替代约束：① 原图按类别分组嵌入（detector → readout → asic → install），单方案节正文要点 ≤5 行；② 单文档自绘汇总图仍 ≤3 张。全量范例（158 张原图 + 0 自绘）：`~/.stand/projects/Sipm/reports/20261004_095255_星际航行辐射监测_探测器与读出结构图集.md`。
 
 ## 2. 报告骨架模板
 
@@ -39,7 +39,7 @@ description: 学术调研报告与论文原图图集（pymupdf 两遍法裁图�
 ```markdown
 **`C-06_detector_01.png`** ｜ C-06-1 · Figure 1 · p4
 
-![C-06_detector_01](~/.nebflow/projects/Sipm/papers/figs/C/C-06_detector_01.png)
+![C-06_detector_01](~/.stand/projects/Sipm/papers/figs/C/C-06_detector_01.png)
 
 > - **英文图注（逐字）**：Figure 1: Geometry of the PDOZ. …
 > - **中译**：PDOZ 几何：闪烁体为紫/蓝/绿三色，每闪烁体底部 2 个 SiPM 为红色
@@ -51,7 +51,7 @@ description: 学术调研报告与论文原图图集（pymupdf 两遍法裁图�
 
 ### 2.3 渲染器兼容落笔清单（marked v12，本部署）
 
-按 core §4 全条执行（`## ` 后带空格 / GFM 分隔行列数==表头列数 / 数学用 LaTeX（行内 `$...$`、独立 `$$...$$`） / `breaks:true` 段间空行）。场景补三条：① 文件名行、图片行、图注块（`>` 引用）三行结构之间各空一行；② 引用块内四条 bullet 连续书写，不空行断开；③ 行内公式一律 `$...$`，如 $H^*(10)$。
+按 core §4 全条执行（`## ` 后带空格 / GFM 分隔行列数==表头列数 / 数学只用 `$...$` / `breaks:true` 段间空行）。场景补三条：① 文件名行、图片行、图注块（`>` 引用）三行结构之间各空一行；② 引用块内四条 bullet 连续书写，不空行断开；③ 行内公式一律 `$...$`，如 $H^*(10)$。
 
 ## 3. 工具链与自检
 
@@ -69,34 +69,34 @@ description: 学术调研报告与论文原图图集（pymupdf 两遍法裁图�
 
 ```bash
 # 第一遍·整页定界（实测输出：page 4/17: 612.0 x 792.0 pt / wrote page_full.png: 1530x1980 px [width OK >=1500]）
-MSYS2_ARG_CONV_EXCL='*' 'C:\Users\name\.nebflow\tools\viz-venv\Scripts\python.exe' \
-  'C:\Users\name\.nebflow\skills\visual-report-suite\academic-research\crop_paper_figure.py' \
-  'C:\Users\name\.nebflow\projects\Sipm\papers\2023_Salvi_PDOZ_personal_dosimeter_SiPM.pdf' \
+MSYS2_ARG_CONV_EXCL='*' 'python3' \
+  '${SKILL_DIR}/crop_paper_figure.py' \
+  '<dataRoot>/projects\Sipm\papers\2023_Salvi_PDOZ_personal_dosimeter_SiPM.pdf' \
   4 2.5 page_full.png
 
 # 第二遍·区域裁切（Read 整页图定界 ≈305,443–1145,1045 px ÷2.5 → clip 122,177–458,418 pt；
 #   实测输出：wrote C-06_detector_01.png: 1512x1085 px [width OK >=1500]）
-MSYS2_ARG_CONV_EXCL='*' 'C:\Users\name\.nebflow\tools\viz-venv\Scripts\python.exe' \
-  'C:\Users\name\.nebflow\skills\visual-report-suite\academic-research\crop_paper_figure.py' \
-  'C:\Users\name\.nebflow\projects\Sipm\papers\2023_Salvi_PDOZ_personal_dosimeter_SiPM.pdf' \
+MSYS2_ARG_CONV_EXCL='*' 'python3' \
+  '${SKILL_DIR}/crop_paper_figure.py' \
+  '<dataRoot>/projects\Sipm\papers\2023_Salvi_PDOZ_personal_dosimeter_SiPM.pdf' \
   4 4.5 C-06_detector_01.png 122,177,458,418
 ```
 
-既有替代管线：`~/.nebflow/projects/Sipm/papers/figs/_tools/render.mjs`（node + pdfjs-dist，同两遍法，`--crop` 直用渲染像素坐标，自带 ≥1500 px 校验）——207 png 裁图库即其产物，缺 Python 环境时可顶。
+既有替代管线：`~/.stand/projects/Sipm/papers/figs/_tools/render.mjs`（node + pdfjs-dist，同两遍法，`--crop` 直用渲染像素坐标，自带 ≥1500 px 校验）——207 png 裁图库即其产物，缺 Python 环境时可顶。
 
-### 3.2 工具自检（core §6 模板；检测命令 2026-10-04 实测，链接验证记录引自插件 README 同日表）
+工具就绪性一律按 `core §6` 模板**逐条实测**（版本读数、下载链接不复制到本表；复测口径见 core §6）；缺装按 core §5 降级——**禁手画 SVG，文档面也不退回 mermaid**。
 
-| 工具 | 用途 | 本机检测命令（实测） | 官方下载链接 | 链接验证记录 | 缺装降级策略 |
-|---|---|---|---|---|---|
-| pymupdf | PDF 解析 + 区域高清裁图（主力） | `<venv>\python.exe -m pip show pymupdf` → 1.28.2 | https://pypi.org/project/PyMuPDF/ · https://pymupdf.readthedocs.io/en/latest/ | 200 · 200（2026-10-04，README 表） | pip 装回 viz-venv（core §5，清华镜像加速）；或切 render.mjs 管线 |
-| graphviz (dot) | 自绘汇总图（方案谱系 / 读出链框图，须标「自绘」） | `C:\Users\name\.nebflow\tools\graphviz\bin\dot.exe -V` → 16.1.0 | https://graphviz.org/download/ | 200（2026-10-04，README 表） | mermaid-cli（npx 直调，未装）或文字层级列表 |
-| matplotlib | 自绘数据图（仅当数值逐字可抄录时） | `<venv>\python.exe -c "import matplotlib; print(matplotlib.__version__)"` → 3.11.2 | https://matplotlib.org/ · https://matplotlib.org/stable/users/installing/index.html | 200 · 200（2026-10-04，README 表） | plotly（已装）或文字表格 |
+| 工具 | 用途 | 缺装降级 |
+|---|---|---|
+| pymupdf | PDF 解析 + 区域高清裁图（主力） | pip 装回 viz-venv（core §5，清华镜像加速）；或切 render.mjs 管线 |
+| graphviz (dot) | 自绘汇总图（方案谱系 / 读出链框图，须标「自绘」） | 或文字层级列表 |
+| matplotlib | 自绘数据图（仅当数值逐字可抄录时） | plotly（已装）或文字表格 |
 
 ### 3.3 降级策略（不得空转）
 
 - **无 PDF 可裁**（论文未落盘 / 只有题录 / 扫描件不可渲染）：降级为**纯文献综述骨架**——保留 §2.1 章节结构，四件套中以「出处 / 中译（综述转述）/ 看图要点」的文字综述代替图，图位写「缺图注记：方案 + 原因」；不得放占位空框、不得拿自绘图冒充原图、不得空转等 PDF；
 - pymupdf 缺装：core §5 装回 viz-venv，或切 render.mjs（node 管线已验证）；
-- 自绘汇总图工具缺失：graphviz ↔ mermaid-cli ↔ 文字层级（core §5 替换序，不得手画 SVG）。
+- 自绘汇总图工具缺失：graphviz → 文字层级（core §5 替换序，不得手画 SVG；文档面不退回 mermaid）。
 
 ## 4. 质量红线（场景四条，违反即返工）
 
@@ -108,5 +108,5 @@ MSYS2_ARG_CONV_EXCL='*' 'C:\Users\name\.nebflow\tools\viz-venv\Scripts\python.ex
 ## 5. 示例
 
 - **单方案缩影（本场景 demo，验收基准）**：[`${SKILL_DIR}/../core/references/demos/academic-research.md`](${SKILL_DIR}/../core/references/demos/academic-research.md) —— C-06 PDOZ（塑闪 + 双 SiPM 符合个人剂量计）：复用既有裁图库 2 张 png（未重新裁图），四件套齐全，marked v12 兼容。
-- **全量图集范例**：`~/.nebflow/projects/Sipm/reports/20261004_095255_星际航行辐射监测_探测器与读出结构图集.md`（158 张原图 / 26 方案 / 四路线图墙 / §3 无图方案注因）。
-- **裁图库与登记表**：`~/.nebflow/projects/Sipm/papers/figs/`（库内 207 png，在册成品 158 张）＋ `papers/figs/FIGS_INDEX.md`。
+- **全量图集范例**：`~/.stand/projects/Sipm/reports/20261004_095255_星际航行辐射监测_探测器与读出结构图集.md`（158 张原图 / 26 方案 / 四路线图墙 / §3 无图方案注因）。
+- **裁图库与登记表**：`~/.stand/projects/Sipm/papers/figs/`（库内 207 png，在册成品 158 张）＋ `papers/figs/FIGS_INDEX.md`。

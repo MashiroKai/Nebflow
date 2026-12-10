@@ -27,7 +27,7 @@ description: 数学讲解（过程动画+误差定量+manim）；函数、收敛
 | 段 | 必含内容 | 硬约束 |
 |---|---|---|
 | 直觉引入 | 1 个可计算的数值例子或一张真实渲染图切入 | 类比（若用）必须紧跟失效边界（沿 education 类比规范） |
-| 形式化 | 定义、定理、公式、记号约定 | 公式用 LaTeX（行内 `$...$`、独立 `$$...$$`）（core §4.3）；数值逐字（core §1.2）；定理表述写明成立条件（宁窄勿错） |
+| 形式化 | 定义、定理、公式、记号约定 | 公式只用 `$...$`（core §4.3）；数值逐字（core §1.2）；定理表述写明成立条件（宁窄勿错） |
 | 图解 | ≤3 图预算内的函数/几何/收敛图 + 过程动画 | 全部工具真实渲染落盘（core §1.1）；动画选用口径见下；误差图必须对数轴并逐点标值 |
 | 常见误区 | 误区 vs 实际 对照表 | 每条纠正给公式或可复算数值，不许只写「这是错的」 |
 | 练习 | 2–3 题 + 答案 | 答案含推导，数值可由形式化段公式复算 |
@@ -37,7 +37,7 @@ description: 数学讲解（过程动画+误差定量+manim）；函数、收敛
 - **收敛 / 逼近 / 参数扫描的过程叙事** → matplotlib.animation，经 `${SKILL_DIR}/../motion-toolkit` 封装出片（`scripts/mpl_anim.py`，MP4/GIF）；数学场景默认这条栈；
 - **公式推演 / 逐项镜头**（对照讲解）→ manim 0.21.0 直调 `python -m manim`（不在 motion-toolkit 三栈内，其 SKILL §2 标注「未封装」）；**本机无 LaTeX：MathTex/Tex 不可用**，公式一律 `Text`/`MarkupText`（Pango 渲染）；
 - **静态结论 / 误差图** → matplotlib 单帧（对数轴误差图是本场景标配）；
-- 动画计入 ≤3 图预算（core §1.3）；静态图与文档同目录（或 `figs/`/`assets/`）以 PNG **相对路径**直接内嵌正文，MP4/GIF 同目录或白名单交付。
+- 动画计入 ≤3 图预算（core §1.3）；MP4 是文件交付（正文写 `~/...` 路径，core §2），GIF/PNG 可直接嵌入。
 
 ## 工具链与自检
 
@@ -46,20 +46,20 @@ description: 数学讲解（过程动画+误差定量+manim）；函数、收敛
 - **主渲染器：viz-venv matplotlib**——函数图像、几何构造（真实坐标 patches）、概率分布、对数误差图全覆盖；中文经插件全局 matplotlibrc（YaHei，避免 U+2080 等生僻字形）；
 - **过程动画：matplotlib.animation → motion-toolkit 封装**——用户脚本只需定义 `build(fig, ax) -> (update, n_frames)`，MPLCONFIGDIR / ffmpeg exe（imageio-ffmpeg 自带 v7.1）/ yuv420p 偶数尺寸均由封装固化（`${SKILL_DIR}/../motion-toolkit/SKILL.md` §3.3）；
 - **公式动画：manim**（可行时用于对照镜头）——渲染命令 `python -m manim render -ql --disable_caching -o <名>.mp4 <脚本>.py <场景类>`；用前跑一次冒烟；
-- 几何关系/流程类图不归本场景：graphviz / mermaid 走对应场景 skill。
+- 几何关系/流程类图不归本场景：graphviz 走 tech-architecture 场景 skill。
 
-### 工具自检（实测 2026-10-04）
+工具就绪性一律按 `core §6` 模板**逐条实测**（版本读数、下载链接不复制到本表；复测口径见 core §6）；缺装按 core §5 降级——**禁手画 SVG，文档面也不退回 mermaid**。
 
-| 工具 | 用途 | 本机检测命令（实测） | 官方下载链接 | 链接验证记录 | 缺装降级策略 |
-|---|---|---|---|---|---|
-| matplotlib | 主渲染器：函数/几何/概率/误差图 | `<venv>\python.exe -c "import matplotlib; print(matplotlib.__version__)"` → 3.11.2 | https://matplotlib.org/ | HTTP 200（2026-10-04 本场景复测） | plotly（已装）或纯文字+公式推演 |
-| numpy | 数值生成（采样/部分和/误差） | `<venv>\python.exe -c "import numpy; print(numpy.__version__)"` → 2.5.3 | https://pypi.org/project/numpy/ | HTTP 200（2026-10-04，README 链接验证表） | 纯 Python `math` 模块替代 |
-| manim | 公式动画对照镜头 | `<venv>\python.exe -c "import manim; print(manim.__version__)"` → 0.21.0 | https://docs.manim.community/en/stable/ · https://pypi.org/project/manim/ | 200 · 200（2026-10-04 实测） | 未装 ⇒ matplotlib 动画独担，公式改图内 mathtext 标注 |
-| imageio-ffmpeg | 动画出片的 ffmpeg 二进制（封装内引用） | `<venv>\python.exe -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"` → `...\imageio_ffmpeg\binaries\ffmpeg-win-x86_64-v7.1.exe` | https://pypi.org/project/imageio-ffmpeg/ | HTTP 200（2026-10-04 实测） | 封装降级链：MP4 ⇒ GIF（PillowWriter）⇒ 静态多帧分步图 |
-| LaTeX（manim 公式排版依赖） | MathTex/Tex 必需 | MSYS：`command -v latex pdflatex xelatex` → 均无；MiKTeX 常见路径不存在；`python -m manim render`（MathTex 场景）实测 `FileNotFoundError: [WinError 2]` | https://miktex.org/ | 未装，不适用 | **现状即降级**：manim 公式一律 `Text`/`MarkupText`（已实测出片）；装 LaTeX 后方可启用 MathTex |
-| motion-toolkit | 动画渲染封装层（备选动画栈） | `ls ${SKILL_DIR}/../motion-toolkit/scripts/mpl_anim.py` → 在盘（2026-10-04） | —（插件内模块） | 见 `${SKILL_DIR}/../motion-toolkit/SKILL.md` §2 外部链接验证表 | 封装缺失 ⇒ 按上行动画降级链，不复制其环境说明 |
+| 工具 | 用途 | 缺装降级 |
+|---|---|---|
+| matplotlib | 主渲染器：函数/几何/概率/误差图 | plotly（已装）或纯文字+公式推演 |
+| numpy | 数值生成（采样/部分和/误差） | 纯 Python `math` 模块替代 |
+| manim | 公式动画对照镜头 | 未装 ⇒ matplotlib 动画独担，公式改图内 mathtext 标注 |
+| imageio-ffmpeg | 动画出片的 ffmpeg 二进制（封装内引用） | 封装降级链：MP4 ⇒ GIF（PillowWriter）⇒ 静态多帧分步图 |
+| LaTeX（manim 公式排版依赖） | MathTex/Tex 必需 | **现状即降级**：manim 公式一律 `Text`/`MarkupText`（已实测出片）；装 LaTeX 后方可启用 MathTex |
+| motion-toolkit | 动画渲染封装层（备选动画栈） | 封装缺失 ⇒ 按上行动画降级链，不复制其环境说明 |
 
-全工具链接验证表见插件 README 与 `${SKILL_DIR}/../motion-toolkit/SKILL.md`，直接引用不复制。`<venv>` = `C:\Users\name\.nebflow\tools\viz-venv\Scripts`。装包只进 viz-venv（core §5）。
+工具自检模板见 core §6 与 `${SKILL_DIR}/../motion-toolkit/SKILL.md`，直接引用不复制。python3（viz 环境）。装包只进 viz-venv（core §5）。
 
 ### 数值复算规范（本场景第一红线）
 
@@ -78,10 +78,10 @@ description: 数学讲解（过程动画+误差定量+manim）；函数、收敛
 
 1. **数值逐字 + 可复算**（core §1.2 + 本场景复算规范）：误差图、动画状态行、复算表三处数值必须同源同格式；
 2. **收敛图必须对数轴**：误差跨数量级是收敛主题的常态，线性轴一律视为不合格；
-3. **动画必须真渲染出片**：MP4/GIF 落 `~/.nebflow/plots/`，帧数/fps/时长写进交付文本；禁止占位框、占位帧、「示意动画」文字代替；
+3. **动画必须真渲染出片**：MP4/GIF 落 `~/.stand/plots/`，帧数/fps/时长写进交付文本；禁止占位框、占位帧、「示意动画」文字代替；
 4. **动画渲染一律经 `${SKILL_DIR}/../motion-toolkit` 封装**（manim 除外，直调但需冒烟）；禁止在场景内复制动效环境说明（motion-toolkit §6）；
 5. **manim 只做公式/推演镜头**，数值曲线主图归 matplotlib 栈——两栈各司其职，不重复造轮子；
-6. 单文档 ≤3 图（含视频）、marked v12 兼容（core §1.3/§4）：`## ` 带空格、GFM 表分隔行列数==表头列数、公式使用 LaTeX（行内 `$...$`、独立 `$$...$$`）、`breaks:true` 段间空行。
+6. 单文档 ≤3 图（含视频）、marked v12 兼容（core §1.3/§4）：`## ` 带空格、GFM 表分隔行列数==表头列数、只用 `$...$`、`breaks:true` 段间空行。
 
 ## 示例
 

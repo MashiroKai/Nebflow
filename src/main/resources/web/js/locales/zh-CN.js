@@ -3240,6 +3240,7 @@ export default {
   'plugins.stateBlocked': '已封禁',
   'plugins.typeBot': 'Bot 型',
   'plugins.typeGeneral': '通用',
+  'plugins.builtin': '内置',
   'plugins.typeProject': '项目型',
   'plugins.typeProjectTagged': '项目型 · {projects}',
   'plugins.projectScopeLabel': '归属项目',

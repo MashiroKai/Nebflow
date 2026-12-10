@@ -256,6 +256,7 @@ object SessionPluginMounts:
           "name" -> p.name.asJson,
           "version" -> p.version.asJson,
           "description" -> p.description.asJson,
+          "builtin" -> PluginRegistry.isBuiltin(p.name).asJson,
           "useWhen" -> p.useWhen.asJson,
           "tools" -> Json.obj(
             "engine" -> p.engineTools.asJson,

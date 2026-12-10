@@ -41,15 +41,15 @@ description: 网络分析报告（networkx 度量+pyvis 交互）；图网络与
 - 布局选择：无先验结构用 spring 力导向（`spring_layout(G, seed=…)`，seed 必须固定）；社区结论用颜色编码社区、节点面积编码度；层级明显的有向图可换 graphviz dot（core §7，全路径调用）；
 - matplotlib 全局配置（YaHei 中文）与出图落位走 core §7 / core §2。
 
-### 工具自检（实测 2026-10-04 晚）
+工具就绪性一律按 `core §6` 模板**逐条实测**（版本读数、下载链接不复制到本表；复测口径见 core §6）；缺装按 core §5 降级——**禁手画 SVG，文档面也不退回 mermaid**。
 
-| 工具 | 用途 | 本机检测命令（实测） | 官方下载链接 | 链接验证记录 | 缺装降级策略 |
-|---|---|---|---|---|---|
-| networkx | 建图/图算法/布局坐标 | `<venv>\python.exe -c "import networkx; print(networkx.__version__)"` → 3.7 | https://networkx.org/ · https://pypi.org/project/networkx/ | HTTP 200 · 200（2026-10-04 实测） | graphviz dot/neato 排布 + 指标文字表；小图（n≤20）纯 Python 邻接表手算指标 |
-| pyvis | 交互网络 HTML | `<venv>\python.exe -c "import pyvis; print(pyvis.__version__)"` → 0.3.2 | https://pyvis.readthedocs.io/en/latest/ · https://pypi.org/project/pyvis/ | HTTP 200 · 200（2026-10-04 实测） | **networkx + matplotlib 静态布局图顶交互版**（交互段改为静态读图指南并声明交互版不可用） |
-| matplotlib | 静态布局渲染器 | `<venv>\python.exe -c "import matplotlib; print(matplotlib.__version__)"` → 3.11.2 | https://matplotlib.org/ | HTTP 200（2026-10-04 实测，README 链接验证表同） | plotly（viz-venv 已装）；再缺 ⇒ 邻接矩阵表 + 文字结构描述，不得手画（core §1.1） |
+| 工具 | 用途 | 缺装降级 |
+|---|---|---|
+| networkx | 建图/图算法/布局坐标 | graphviz dot/neato 排布 + 指标文字表；小图（n≤20）纯 Python 邻接表手算指标 |
+| pyvis | 交互网络 HTML | **networkx + matplotlib 静态布局图顶交互版**（交互段改为静态读图指南并声明交互版不可用） |
+| matplotlib | 静态布局渲染器 | plotly（viz-venv 已装）；再缺 ⇒ 邻接矩阵表 + 文字结构描述，不得手画（core §1.1） |
 
-numpy（2.5.3）/ pandas（3.0.5）为插件共用基线，实测记录见插件 README 链接验证表，直接引用不复制。`<venv>` = `C:\Users\name\.nebflow\tools\viz-venv\Scripts`。装包只进 viz-venv（core §5），pyvis 0.3.2 的枚举值是 `cdn_resources='in_line'`（带下划线，`'inlined'` 会 assert 失败）。
+numpy（2.5.3）/ pandas（3.0.5）为插件共用基线，实测记录见core §6 的自检模板，直接引用不复制。python3（viz 环境）。装包只进 viz-venv（core §5），pyvis 0.3.2 的枚举值是 `cdn_resources='in_line'`（带下划线，`'inlined'` 会 assert 失败）。
 
 ### 场景规范（本场景红线细则）
 

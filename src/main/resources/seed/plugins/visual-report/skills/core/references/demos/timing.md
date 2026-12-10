@@ -47,7 +47,7 @@
 
 ## 3 图 1 · 转换触发与采样窗
 
-![图 1 CONVST 触发采样与 BUSY 转换握手](assets/20261004_timing_adc_conv.png)
+![图 1 CONVST 触发采样与 BUSY 转换握手](~/.nebflow/plots/20261004_timing_adc_conv.svg)
 
 逐段解读（时间分辨率：1 slot = 50 ns）：
 
@@ -74,7 +74,7 @@
 
 ## 4 图 2 · SPI 读回握手
 
-![图 2 SPI 读回握手](assets/20261004_timing_spi_read.png)
+![图 2 SPI 读回握手](~/.nebflow/plots/20261004_timing_spi_read.svg)
 
 逐段解读（时间分辨率：1 slot = 1 SCLK 周期 = 50 ns；因果链 d→c→s→f→e→r）：
 
@@ -120,10 +120,10 @@
 ## 6 复现命令
 
 ```bash
-cd "/c/Users/name/.nebflow/projects/general/.nebflow/tmp"
+cd "/c/Users/Kai/.nebflow/projects/general/.nebflow/tmp"
 npx -y wavedrom-cli -i adc_conv.json -s adc_conv.svg
 npx -y wavedrom-cli -i spi_read.json -s spi_read.svg
-cp adc_conv.svg C:/Users/name/.nebflow/plots/20261004_timing_adc_conv.svg
-cp spi_read.svg C:/Users/name/.nebflow/plots/20261004_timing_spi_read.svg
-C:/Users/name/.nebflow/tools/viz-venv/Scripts/python.exe C:/Users/name/.nebflow/skills/visual-report-suite/timing/wavedrom_dark.py C:/Users/name/.nebflow/plots/20261004_timing_adc_conv.svg C:/Users/name/.nebflow/plots/20261004_timing_spi_read.svg
+cp adc_conv.svg C:/Users/Kai/.nebflow/plots/20261004_timing_adc_conv.svg
+cp spi_read.svg C:/Users/Kai/.nebflow/plots/20261004_timing_spi_read.svg
+C:/Users/Kai/.nebflow/tools/viz-venv/Scripts/python.exe C:/Users/Kai/.nebflow/skills/visual-report-suite/timing/wavedrom_dark.py C:/Users/Kai/.nebflow/plots/20261004_timing_adc_conv.svg C:/Users/Kai/.nebflow/plots/20261004_timing_spi_read.svg
 ```

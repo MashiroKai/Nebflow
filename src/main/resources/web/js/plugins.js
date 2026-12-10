@@ -613,6 +613,11 @@ function scopePillHtml(manifest) {
   return `<span class="plugins-type-pill general" data-plugin-scope-pill="general">${esc(t('plugins.typeGeneral'))}</span>`;
 }
 
+function builtinPillHtml(manifest) {
+  if (manifest?.builtin !== true) return '';
+  return `<span class="plugins-builtin-pill" data-plugin-builtin-pill="true">${esc(t('plugins.builtin'))}</span>`;
+}
+
 function projectScopeChoices(assignedProjects, mountedProjects) {
   const seen = new Set();
   const choices = [];
@@ -691,6 +696,7 @@ function renderPluginCard(manifest, updates, mountedProjects = mountedProjectsCa
       <div class="plugins-item-id">
         ${statusIcon('puzzle', 14, 'plugins-item-icon')}
         <span class="plugins-card-name">${esc(contentText('plugin', name, 'name', name))}</span>
+        ${builtinPillHtml(manifest)}
         ${scopePillHtml(manifest)}
         ${metaBits.length ? `<span class="plugins-card-meta">${esc(metaBits.join(' · '))}</span>` : ''}
       </div>
@@ -1104,6 +1110,19 @@ function applyPluginCardState(card, manifest) {
       pillEl.className = `plugins-state-pill ${pill.key}`;
       pillEl.innerHTML = pillInnerHtml(pill);
       stateBox.insertBefore(pillEl, stateBox.firstChild);
+    }
+  }
+  // 内置标识原地收敛
+  const builtinPillEl = card.querySelector('[data-plugin-builtin-pill]');
+  const nextBuiltinHtml = builtinPillHtml(manifest);
+  if (!nextBuiltinHtml) {
+    builtinPillEl?.remove();
+  } else if (!builtinPillEl) {
+    const scopeEl = card.querySelector('[data-plugin-scope-pill]');
+    if (scopeEl) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = nextBuiltinHtml;
+      if (tmp.firstElementChild) scopeEl.parentNode?.insertBefore(tmp.firstElementChild, scopeEl);
     }
   }
   // 作用域标签（通用 / 项目型 / Bot 型）原地收敛
