@@ -227,3 +227,34 @@ final class LiveSessionRegistrySpec extends FunSuite:
     assert(reg.authorizeInput("owner-a", LiveKind.Bu, "sess-1", "local", "b1:tab-1", bu.generation, gBu.leaseId).isRight)
     assert(reg.recentAuditEvents().nonEmpty)
   }
+
+  test("CU M2: only observe (canTakeover=false), auditInputRejected records sanitized event, invalidate bumps generation") {
+    val reg = new LiveSessionRegistry()
+    val cu1 = reg.registerTarget(
+      owner = "owner-a",
+      taskSessionId = "sess-cu",
+      kind = LiveKind.Cu,
+      deviceId = "local",
+      targetKey = "hwnd:100:pid:200:start:300",
+      agentName = Some("WinAgent"),
+      title = "Window A",
+      canObserve = true,
+      canTakeover = false
+    )
+    val summary = reg.authorizeObserver("owner-a", LiveKind.Cu, "sess-cu", "local", "hwnd:100:pid:200:start:300", Some(cu1.generation)).toOption.get
+    assertEquals(summary.canObserve, true)
+    assertEquals(summary.canTakeover, false)
+    assertEquals(reg.authorizeObserver("owner-b", LiveKind.Cu, "sess-cu", "local", "hwnd:100:pid:200:start:300", Some(cu1.generation)), Left(TakeoverRejectReason.Unauthorized))
+    assertEquals(reg.authorizeInput("owner-a", LiveKind.Cu, "sess-cu", "local", "hwnd:100:pid:200:start:300", cu1.generation, "fake-lease"), Left(TakeoverRejectReason.Unauthorized))
+
+    reg.auditInputRejected(LiveKind.Cu, "sess-cu", "local", "hwnd:100:pid:200:start:300")
+    val rejectedEv = reg.recentAuditEvents().find(_.action == "input_rejected")
+    assert(rejectedEv.isDefined)
+    assertEquals(rejectedEv.get.reasonCode, Some("READONLY_OBSERVER"))
+
+    reg.invalidateTarget(LiveKind.Cu, "sess-cu", "local", "hwnd:100:pid:200:start:300", "TARGET_GONE")
+    assertEquals(reg.authorizeObserver("owner-a", LiveKind.Cu, "sess-cu", "local", "hwnd:100:pid:200:start:300", Some(cu1.generation)), Left(TakeoverRejectReason.TargetGone))
+    val cu2 = reg.registerTarget("owner-a", "sess-cu", LiveKind.Cu, "local", "hwnd:100:pid:200:start:300", None, "Window A", canTakeover = false)
+    assert(cu2.generation > cu1.generation)
+    assertEquals(reg.authorizeObserver("owner-a", LiveKind.Cu, "sess-cu", "local", "hwnd:100:pid:200:start:300", Some(cu1.generation)), Left(TakeoverRejectReason.GenerationMismatch))
+  }

@@ -152,6 +152,174 @@
   font-size: var(--ds-fs-body);
 }
 .takeover-viewer > .nf-watch-notice[hidden] { display: none; }
+
+/* CU M2 只读观察与统一活动现场（极简黑白灰、桌面实底不透明、手机零横向溢出） */
+.cu-watch-viewer {
+  background: var(--color-bg);
+}
+.cu-last-frame-locked {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+.cu-window-closed {
+  background: color-mix(in srgb, var(--color-bg) 82%, transparent);
+}
+.cu-closed-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.bg-watch-btn {
+  position: relative;
+}
+.bg-watch-btn.is-active {
+  border-color: var(--color-text);
+  color: var(--color-text);
+}
+.bg-watch-btn .bg-watch-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-text);
+}
+
+.live-sessions-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: rgba(0, 0, 0, 0.48);
+}
+.live-sessions-backdrop[hidden] { display: none; }
+.live-sessions-dialog {
+  width: 100%;
+  max-width: min(560px, calc(100vw - 24px));
+  max-height: min(82vh, 720px);
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--ds-radius-card, 12px);
+  box-shadow: var(--cv-shadow);
+  overflow: hidden;
+}
+.live-sessions-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--glass-border);
+  background: var(--color-surface);
+}
+.live-sessions-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.live-sessions-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-sessions-body {
+  padding: 12px 16px 16px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.live-sessions-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+.live-sessions-refresh-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.live-sessions-list,
+.live-sessions-cu-area {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.live-session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: var(--color-bg);
+  min-width: 0;
+}
+.live-session-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.live-session-kind {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--glass-border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+.live-session-text {
+  min-width: 0;
+  flex: 1;
+}
+.live-session-title {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-session-sub {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-sessions-empty,
+.live-sessions-unsupported {
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--glass-border);
+  font-size: 12px;
+  color: var(--color-text-muted);
+  background: var(--color-bg);
+}
 .takeover-viewport { overflow:auto; min-height:0; flex:1; padding-inline:var(--ds-space-3); padding-bottom:max(var(--ds-space-3), var(--canvas-bottom-clearance, 0px)); scroll-padding-bottom:var(--canvas-bottom-clearance, 0px); background:var(--color-bg); border-radius:var(--ds-radius-chip); }
 .takeover-stage { position:relative; width:max-content; max-width:100%; margin-inline:auto; }
 .takeover-image { display:block; max-width:100%; max-height:75vh; overflow-y:auto; touch-action:none; border-radius:var(--ds-radius-input); box-shadow:var(--cv-shadow); }

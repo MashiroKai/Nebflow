@@ -96,12 +96,18 @@ class WebSocketRoutes(
    * 构造点零改动）；生产由 GatewayMain 注入（sendTo=wsHub.sendTo + 总闸读数）。
    */
   takeover: ConsoleTakeover = ConsoleTakeover.disabled,
-  browserTakeoverQueryFixture: Option[BrowserTakeoverQueryFixture.Dependencies] = None
+  browserTakeoverQueryFixture: Option[BrowserTakeoverQueryFixture.Dependencies] = None,
+  cuWindowSource: nebflow.core.desktop.CuWindowSource = nebflow.core.desktop.LiveCuWindowSource
 ):
   private val logger = NebflowLogger.forName("nebflow.ws")
   private val attachmentOwnerStore = OwnerStore.forDataRoot(PathUtil.dataRoot.toNIO)
 
   private val browserTakeoverTickets =
+    new nebflow.core.browser.BrowserTakeoverTickets(() => System.currentTimeMillis(), 120000L)
+
+  private val cuWatchHub = new nebflow.core.desktop.CuWatchHub(() => cuWindowSource.openCaptureSession())
+
+  private val cuWatchTickets =
     new nebflow.core.browser.BrowserTakeoverTickets(() => System.currentTimeMillis(), 120000L)
 
   /**
@@ -1634,6 +1640,197 @@ class WebSocketRoutes(
                 response <- wsb.build(Stream.fromQueueUnterminated(outbound).merge(frames), receive)
               yield response
           }
+        case req @ GET -> Root / "ws" / "cu-watch" =>
+          // CU M2（2026-12-10）：Windows 指定窗口只读观察流（R2/R3/R8/A6）。
+          // 严禁暴露人工输入入口：任何 input/elements/mouse/key/focus 帧立即拒绝 READONLY_OBSERVER。
+          val origin = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
+          val host = req.headers.headers.find(_.name.toString.equalsIgnoreCase("Host")).map(_.value).getOrElse("")
+          (
+            tokenRef.get.flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth)),
+            OwnerIdentity.localAnchor
+          ).tupled.flatMap { (cred, anchor) =>
+            val subject = cred.collect { case Credential.ViaSession(record) => record.accountSub }
+            if !BrowserTakeoverAuth.allowed(subject, anchor.map(_.sub)) || !BrowserTakeoverAuth.validOrigin(
+                origin,
+                host,
+                HealthRoutes.allowedProbeOrigins
+              )
+            then Forbidden("CU 观察未授权")
+            else
+              val ownerKey = anchor.map(_.sub).orElse(subject).getOrElse("local")
+              for
+                outbound <- Queue.bounded[IO, WebSocketFrame](16)
+                started <- Ref.of[IO, Boolean](false)
+                send = (j: Json) => outbound.offer(WebSocketFrame.Text(j.noSpaces))
+                subRef <- Ref.of[IO, Option[(cuWatchHub.Sub, String, String, String)]](None)
+                parseCuBinding = (b: cuWatchTickets.Binding) =>
+                  b.request.split(":", 4).toList match
+                    case List(gs, hs, ps, ss) =>
+                      for
+                        g <- gs.toLongOption
+                        h <- hs.toLongOption
+                        p <- ps.toLongOption
+                        s <- ss.toLongOption
+                        tk <- b.tabId if tk.nonEmpty
+                      yield (g, h, p, s, tk)
+                    case _ => None
+                receive: Pipe[IO, WebSocketFrame, Unit] = incoming =>
+                  incoming
+                    .evalMap {
+                      case WebSocketFrame.Text(text, _) if text.length <= 16384 =>
+                        val message = parsedJson(text)
+                        message.hcursor.get[String]("type").getOrElse("") match
+                          case "start" =>
+                            started.get.flatMap { already =>
+                              if already then
+                                send(
+                                  Json.obj(
+                                    "type" -> "status".asJson,
+                                    "errorCode" -> "ALREADY_STARTED".asJson,
+                                    "error" -> "此连接已启动 CU 观察".asJson
+                                  )
+                                )
+                              else
+                                val ticket = message.hcursor.get[String]("ticket").getOrElse("")
+                                cuWatchTickets.consume(
+                                  ticket,
+                                  b =>
+                                    parseCuBinding(b).exists { case (gen, _, _, _, tk) =>
+                                      nebflow.core.livesession.LiveSessions.registry
+                                        .authorizeObserver(
+                                          ownerKey,
+                                          nebflow.core.livesession.LiveKind.Cu,
+                                          b.agent,
+                                          b.session,
+                                          tk,
+                                          Some(gen)
+                                        )
+                                        .isRight
+                                    }
+                                ) match
+                                  case None =>
+                                    send(
+                                      Json.obj(
+                                        "type" -> "status".asJson,
+                                        "errorCode" -> "UNAUTHORIZED".asJson,
+                                        "error" -> "CU 观察票无效、已过期或无权访问".asJson
+                                      )
+                                    )
+                                  case Some(b) =>
+                                    parseCuBinding(b) match
+                                      case None =>
+                                        send(
+                                          Json.obj(
+                                            "type" -> "status".asJson,
+                                            "errorCode" -> "TARGET_GONE".asJson,
+                                            "error" -> "CU 票据目标绑定无效".asJson
+                                          )
+                                        )
+                                      case Some((gen, hwnd, pid, startMs, tk)) =>
+                                        IO.blocking(
+                                          cuWatchHub.subscribe(b.agent, b.session, tk, gen, hwnd, pid, startMs)
+                                        ).attempt
+                                          .flatMap {
+                                            case Left(_) =>
+                                              send(
+                                                Json.obj(
+                                                  "type" -> "status".asJson,
+                                                  "errorCode" -> "ISOLATED_CAPTURE_UNAVAILABLE".asJson,
+                                                  "error" -> "CU 窗口观察流启动失败".asJson
+                                                )
+                                              )
+                                            case Right(sub) =>
+                                              subRef.set(Some((sub, b.agent, b.session, tk))) *>
+                                                started.set(true) *>
+                                                send(
+                                                  Json.obj(
+                                                    "type" -> "status".asJson,
+                                                    "ready" -> true.asJson,
+                                                    "kind" -> "cu".asJson,
+                                                    "readonly" -> true.asJson,
+                                                    "generation" -> gen.asJson
+                                                  )
+                                                )
+                                          }
+                            }
+                          case "input" | "elements" | "mouse" | "key" | "focus" =>
+                            subRef.get.flatMap {
+                              case Some((_, sid, dev, tk)) =>
+                                IO(
+                                  nebflow.core.livesession.LiveSessions.registry.auditInputRejected(
+                                    nebflow.core.livesession.LiveKind.Cu,
+                                    sid,
+                                    dev,
+                                    tk,
+                                    nebflow.core.livesession.TakeoverRejectReason.ReadonlyObserver.code
+                                  )
+                                )
+                              case None => IO.unit
+                            } *>
+                              send(
+                                Json.obj(
+                                  "type" -> "status".asJson,
+                                  "errorCode" -> nebflow.core.livesession.TakeoverRejectReason.ReadonlyObserver.code.asJson,
+                                  "error" -> nebflow.core.livesession.TakeoverRejectReason.ReadonlyObserver.message.asJson
+                                )
+                              )
+                          case _ => IO.unit
+                      case _ => IO.unit
+                    }
+                    .onFinalize(subRef.get.flatMap {
+                      case Some((sub, _, _, _)) => IO(sub.close()).attempt.void
+                      case None => IO.unit
+                    })
+                frames = fs2.Stream
+                  .awakeEvery[IO](200.millis)
+                  .evalMap { _ =>
+                    subRef.get.flatMap {
+                      case Some((sub, _, _, _)) =>
+                        sub.terminalState match
+                          case Some(reasonCode) =>
+                            send(
+                              Json.obj(
+                                "type" -> "status".asJson,
+                                "state" -> "target_closed".asJson,
+                                "reasonCode" -> reasonCode.asJson,
+                                "lastFrameAvailable" -> true.asJson
+                              )
+                            ) *> IO(sub.close()).attempt.void *> subRef.set(None).as(None)
+                          case None =>
+                            val errIo = sub.takeError() match
+                              case Some(errCode) =>
+                                send(
+                                  Json.obj(
+                                    "type" -> "status".asJson,
+                                    "errorCode" -> errCode.asJson,
+                                    "error" -> "窗口隔离捕获不可用（不回退整屏）".asJson
+                                  )
+                                )
+                              case None => IO.unit
+                            errIo *> IO(sub.takeFrame()).map {
+                              case Some(data) =>
+                                val parsed = io.circe.parser.parse(data).getOrElse(Json.obj())
+                                val c = parsed.hcursor
+                                Some(
+                                  WebSocketFrame.Text(
+                                    Json
+                                      .obj(
+                                        "type" -> "frame".asJson,
+                                        "data" -> c.get[Json]("data").getOrElse(Json.Null),
+                                        "metadata" -> c.get[Json]("metadata").getOrElse(Json.obj())
+                                      )
+                                      .noSpaces
+                                  )
+                                )
+                              case None => None
+                            }
+                      case None => IO.pure(None)
+                    }
+                  }
+                  .collect { case Some(frame) => frame }
+                response <- wsb.build(Stream.fromQueueUnterminated(outbound).merge(frames), receive)
+              yield response
+          }
         case req @ GET -> Root / "ws" =>
           // Phase 3b: the unified GatewayAuth criterion under WsAuth — session
           // cookie first, then Bearer (file token; a WsAuth registration note:
@@ -2101,14 +2298,337 @@ class WebSocketRoutes(
                                           "capabilities" -> Json.obj(
                                             "bu" -> Json.obj("observe" -> true.asJson, "takeover" -> true.asJson),
                                             "cu" -> Json.obj(
-                                              "observe" -> false.asJson,
+                                              "observe" -> cuWindowSource.isWindowsPlatform.asJson,
                                               "takeover" -> false.asJson,
-                                              "reason" -> "CU 窗口适配器将在 M2/M3 接入".asJson
+                                              "platform" -> cuWindowSource.platformName.asJson,
+                                              "reason" -> (if cuWindowSource.isWindowsPlatform then Json.Null
+                                                           else "当前平台未验证 CU 实时窗口观察，默认不开放".asJson)
                                             )
                                           )
                                         )
                                       }.flatMap(perConnJsonSend)
                                   }
+                                else if parsedJson(text).hcursor
+                                    .get[String]("type")
+                                    .toOption
+                                    .contains("cuListWindows")
+                                then
+                                  val origin =
+                                    req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
+                                  val host = req.headers.headers
+                                    .find(_.name.toString.equalsIgnoreCase("Host"))
+                                    .map(_.value)
+                                    .getOrElse("")
+                                  val reqCursor = parsedJson(text).hcursor
+                                  val deviceId =
+                                    reqCursor.get[String]("deviceId").toOption.map(_.trim).filter(_.nonEmpty).getOrElse("local")
+                                  OwnerIdentity.localAnchor.flatMap { anchor =>
+                                    val ownerOk = BrowserTakeoverAuth
+                                      .allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
+                                    val originOk =
+                                      BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                    if !ownerOk || !originOk then
+                                      perConnJsonSend(
+                                        Json.obj(
+                                          "type" -> "cuListWindowsResult".asJson,
+                                          "deviceId" -> deviceId.asJson,
+                                          "platform" -> cuWindowSource.platformName.asJson,
+                                          "supported" -> false.asJson,
+                                          "unsupportedReason" -> "UNAUTHORIZED".asJson,
+                                          "error" -> "未授权".asJson,
+                                          "windows" -> Json.arr()
+                                        )
+                                      )
+                                    else if !cuWindowSource.isWindowsPlatform then
+                                      perConnJsonSend(
+                                        Json.obj(
+                                          "type" -> "cuListWindowsResult".asJson,
+                                          "deviceId" -> deviceId.asJson,
+                                          "platform" -> cuWindowSource.platformName.asJson,
+                                          "supported" -> false.asJson,
+                                          "unsupportedReason" -> "UNSUPPORTED_PLATFORM".asJson,
+                                          "error" -> "当前平台未验证 CU 实时窗口观察，默认不开放".asJson,
+                                          "windows" -> Json.arr()
+                                        )
+                                      )
+                                    else
+                                      cuWindowSource.listWindows.flatMap {
+                                        case Left(err) =>
+                                          perConnJsonSend(
+                                            Json.obj(
+                                              "type" -> "cuListWindowsResult".asJson,
+                                              "deviceId" -> deviceId.asJson,
+                                              "platform" -> cuWindowSource.platformName.asJson,
+                                              "supported" -> true.asJson,
+                                              "error" -> err.asJson,
+                                              "windows" -> Json.arr()
+                                            )
+                                          )
+                                        case Right(rows) =>
+                                          val winsJson = rows.map { w =>
+                                            Json.obj(
+                                              "targetKey" -> w.targetKey.asJson,
+                                              "app" -> w.app.asJson,
+                                              "title" -> w.title.asJson,
+                                              "hwnd" -> w.hwnd.asJson,
+                                              "pid" -> w.pid.asJson,
+                                              "processStartTimeMs" -> w.processStartTimeMs.asJson,
+                                              "rect" -> Json.obj(
+                                                "x" -> w.x.asJson,
+                                                "y" -> w.y.asJson,
+                                                "w" -> w.w.asJson,
+                                                "h" -> w.h.asJson
+                                              )
+                                            )
+                                          }
+                                          perConnJsonSend(
+                                            Json.obj(
+                                              "type" -> "cuListWindowsResult".asJson,
+                                              "deviceId" -> deviceId.asJson,
+                                              "platform" -> cuWindowSource.platformName.asJson,
+                                              "supported" -> true.asJson,
+                                              "windows" -> winsJson.asJson
+                                            )
+                                          )
+                                      }
+                                  }
+                                else if parsedJson(text).hcursor
+                                    .get[String]("type")
+                                    .toOption
+                                    .contains("cuSelectTarget")
+                                then
+                                  val origin =
+                                    req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
+                                  val host = req.headers.headers
+                                    .find(_.name.toString.equalsIgnoreCase("Host"))
+                                    .map(_.value)
+                                    .getOrElse("")
+                                  val c = parsedJson(text).hcursor
+                                  val sid = c.get[String]("taskSessionId").toOption.map(_.trim).filter(_.nonEmpty).getOrElse("local")
+                                  val dev = c.get[String]("deviceId").toOption.map(_.trim).filter(_.nonEmpty).getOrElse("local")
+                                  val app = c.get[String]("app").toOption.map(_.trim).getOrElse("")
+                                  val title = c.get[String]("title").toOption.map(_.trim).getOrElse(app)
+                                  val hwndOpt = c.get[Long]("hwnd").toOption.filter(_ != 0L)
+                                  val pidOpt = c.get[Long]("pid").toOption.filter(_ > 0L)
+                                  val startOpt = c.get[Long]("processStartTimeMs").toOption.filter(_ > 0L)
+                                  OwnerIdentity.localAnchor.flatMap { anchor =>
+                                    val ownerOk = BrowserTakeoverAuth
+                                      .allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
+                                    val originOk =
+                                      BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                    if !ownerOk || !originOk then
+                                      perConnJsonSend(
+                                        Json.obj(
+                                          "type" -> "cuSelectTargetResult".asJson,
+                                          "errorCode" -> "UNAUTHORIZED".asJson,
+                                          "error" -> "未授权".asJson
+                                        )
+                                      )
+                                    else if !cuWindowSource.isWindowsPlatform then
+                                      perConnJsonSend(
+                                        Json.obj(
+                                          "type" -> "cuSelectTargetResult".asJson,
+                                          "errorCode" -> "UNSUPPORTED_PLATFORM".asJson,
+                                          "error" -> "当前平台未验证 CU 实时窗口观察，默认不开放".asJson
+                                        )
+                                      )
+                                    else if nebflow.core.desktop.DesktopPolicy.isHostName(app) then
+                                      perConnJsonSend(
+                                        Json.obj(
+                                          "type" -> "cuSelectTargetResult".asJson,
+                                          "errorCode" -> "HOST_PROTECTED".asJson,
+                                          "error" -> "宿主进程受保护，禁止观察".asJson
+                                        )
+                                      )
+                                    else
+                                      (hwndOpt, pidOpt, startOpt) match
+                                        case (Some(hwnd), Some(pid), Some(startMs)) =>
+                                          cuWindowSource.probeWindowAlive(hwnd, pid, startMs).flatMap {
+                                            case Right(true) =>
+                                              val ownerKey = anchor.map(_.sub).orElse(sessionIdentity.map(_.accountSub)).getOrElse("local")
+                                              val targetKey = s"hwnd:${java.lang.Long.toHexString(hwnd)}:pid:$pid:start:$startMs"
+                                              val agentName = nebflow.core.delegate.DelegateRegistry
+                                                .find(sid)
+                                                .flatMap(_.name)
+                                                .map(_.trim)
+                                                .filter(_.nonEmpty)
+                                              val id = nebflow.core.livesession.LiveSessions.registry.registerTarget(
+                                                owner = ownerKey,
+                                                taskSessionId = sid,
+                                                kind = nebflow.core.livesession.LiveKind.Cu,
+                                                deviceId = dev,
+                                                targetKey = targetKey,
+                                                agentName = agentName,
+                                                title = if title.nonEmpty then title else app,
+                                                canObserve = true,
+                                                canTakeover = false,
+                                                agentActive = true
+                                              )
+                                              nebflow.core.livesession.LiveSessions.registry
+                                                .authorizeObserver(
+                                                  ownerKey,
+                                                  nebflow.core.livesession.LiveKind.Cu,
+                                                  sid,
+                                                  dev,
+                                                  targetKey,
+                                                  Some(id.generation)
+                                                ) match
+                                                case Right(summary) =>
+                                                  perConnJsonSend(
+                                                    Json.obj(
+                                                      "type" -> "cuSelectTargetResult".asJson,
+                                                      "summary" -> summary.asJson
+                                                    )
+                                                  )
+                                                case Left(err) =>
+                                                  perConnJsonSend(
+                                                    Json.obj(
+                                                      "type" -> "cuSelectTargetResult".asJson,
+                                                      "errorCode" -> err.code.asJson,
+                                                      "error" -> err.message.asJson
+                                                    )
+                                                  )
+                                            case _ =>
+                                              perConnJsonSend(
+                                                Json.obj(
+                                                  "type" -> "cuSelectTargetResult".asJson,
+                                                  "errorCode" -> "TARGET_GONE".asJson,
+                                                  "error" -> "目标窗口已关闭或不存在".asJson
+                                                )
+                                              )
+                                          }
+                                        case _ =>
+                                          perConnJsonSend(
+                                            Json.obj(
+                                              "type" -> "cuSelectTargetResult".asJson,
+                                              "errorCode" -> "TARGET_GONE".asJson,
+                                              "error" -> "缺少有效的窗口身份三元组 (hwnd/pid/processStartTimeMs)".asJson
+                                            )
+                                          )
+                                  }
+                                else if parsedJson(text).hcursor
+                                    .get[String]("type")
+                                    .toOption
+                                    .contains("cuWatchTicket")
+                                then
+                                  val origin =
+                                    req.headers.headers.find(_.name.toString.equalsIgnoreCase("Origin")).map(_.value)
+                                  val host = req.headers.headers
+                                    .find(_.name.toString.equalsIgnoreCase("Host"))
+                                    .map(_.value)
+                                    .getOrElse("")
+                                  val c = parsedJson(text).hcursor
+                                  val sid = c.get[String]("taskSessionId").toOption.map(_.trim).filter(_.nonEmpty).getOrElse("local")
+                                  val dev = c.get[String]("deviceId").toOption.map(_.trim).filter(_.nonEmpty).getOrElse("local")
+                                  val targetKey = c.get[String]("targetKey").toOption.map(_.trim).getOrElse("")
+                                  val genOpt = c.get[Long]("generation").toOption
+                                  def parseTargetKey(tk: String): Option[(Long, Long, Long)] =
+                                    tk.split(":", -1).toList match
+                                      case List("hwnd", hex, "pid", pidS, "start", startS) =>
+                                        for
+                                          hwnd <- scala.util.Try(java.lang.Long.parseUnsignedLong(hex, 16)).toOption
+                                          pid <- pidS.toLongOption
+                                          startMs <- startS.toLongOption
+                                        yield (hwnd, pid, startMs)
+                                      case _ => None
+                                  OwnerIdentity.localAnchor.flatMap { anchor =>
+                                    val ownerOk = BrowserTakeoverAuth
+                                      .allowed(sessionIdentity.map(_.accountSub), anchor.map(_.sub))
+                                    val originOk =
+                                      BrowserTakeoverAuth.validOrigin(origin, host, HealthRoutes.allowedProbeOrigins)
+                                    if !ownerOk || !originOk then
+                                      perConnJsonSend(
+                                        Json.obj(
+                                          "type" -> "cuWatchTicketResult".asJson,
+                                          "errorCode" -> "UNAUTHORIZED".asJson,
+                                          "error" -> "未授权".asJson
+                                        )
+                                      )
+                                    else if !cuWindowSource.isWindowsPlatform then
+                                      perConnJsonSend(
+                                        Json.obj(
+                                          "type" -> "cuWatchTicketResult".asJson,
+                                          "errorCode" -> "UNSUPPORTED_PLATFORM".asJson,
+                                          "error" -> "当前平台未验证 CU 实时窗口观察，默认不开放".asJson
+                                        )
+                                      )
+                                    else
+                                      val ownerKey = anchor.map(_.sub).orElse(sessionIdentity.map(_.accountSub)).getOrElse("local")
+                                      (nebflow.core.livesession.LiveSessions.registry.authorizeObserver(
+                                        ownerKey,
+                                        nebflow.core.livesession.LiveKind.Cu,
+                                        sid,
+                                        dev,
+                                        targetKey,
+                                        genOpt
+                                      ), parseTargetKey(targetKey)) match
+                                        case (Left(reason), _) =>
+                                          perConnJsonSend(
+                                            Json.obj(
+                                              "type" -> "cuWatchTicketResult".asJson,
+                                              "errorCode" -> reason.code.asJson,
+                                              "error" -> reason.message.asJson
+                                            )
+                                          )
+                                        case (Right(_), None) =>
+                                          perConnJsonSend(
+                                            Json.obj(
+                                              "type" -> "cuWatchTicketResult".asJson,
+                                              "errorCode" -> "TARGET_GONE".asJson,
+                                              "error" -> "目标窗口标识无效".asJson
+                                            )
+                                          )
+                                        case (Right(summary), Some((hwnd, pid, startMs))) =>
+                                          cuWindowSource.probeWindowAlive(hwnd, pid, startMs).flatMap {
+                                            case Right(true) =>
+                                              val ticket = cuWatchTickets.issue(
+                                                s"${summary.identity.generation}:$hwnd:$pid:$startMs",
+                                                sid,
+                                                dev,
+                                                Some(targetKey)
+                                              )
+                                              perConnJsonSend(
+                                                Json.obj(
+                                                  "type" -> "cuWatchTicketResult".asJson,
+                                                  "taskSessionId" -> sid.asJson,
+                                                  "deviceId" -> dev.asJson,
+                                                  "targetKey" -> targetKey.asJson,
+                                                  "stableId" -> summary.identity.stableId.asJson,
+                                                  "generation" -> summary.identity.generation.asJson,
+                                                  "kind" -> "cu".asJson,
+                                                  "readonly" -> true.asJson,
+                                                  "ticket" -> ticket.asJson
+                                                )
+                                              )
+                                            case _ =>
+                                              nebflow.core.livesession.LiveSessions.registry.invalidateTarget(
+                                                nebflow.core.livesession.LiveKind.Cu,
+                                                sid,
+                                                dev,
+                                                targetKey,
+                                                "TARGET_GONE"
+                                              )
+                                              perConnJsonSend(
+                                                Json.obj(
+                                                  "type" -> "cuWatchTicketResult".asJson,
+                                                  "errorCode" -> "TARGET_GONE".asJson,
+                                                  "error" -> "目标窗口已关闭或不存在".asJson
+                                                )
+                                              )
+                                          }
+                                  }
+                                else if parsedJson(text).hcursor
+                                    .get[String]("type")
+                                    .toOption
+                                    .contains("cuTakeoverRequest")
+                                then
+                                  perConnJsonSend(
+                                    Json.obj(
+                                      "type" -> "cuTakeoverRequestResult".asJson,
+                                      "errorCode" -> nebflow.core.livesession.TakeoverRejectReason.TakeoverDisabledM2.code.asJson,
+                                      "error" -> nebflow.core.livesession.TakeoverRejectReason.TakeoverDisabledM2.message.asJson
+                                    )
+                                  )
                                 else handleMessage(text, perConnJsonSend, watchSession, sessionIdentity, Some(cred))
                               handled.handleErrorWith { e =>
                                 logger.error(s"WebSocket message handler error: ${e.getMessage}", e)

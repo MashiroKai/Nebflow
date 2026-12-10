@@ -140,6 +140,21 @@ final class LiveSessionRegistry(
       }
     }
 
+  /** Record a sanitized audit event when a read-only observer attempts to send input (R3/A8). */
+  def auditInputRejected(
+    kind: LiveKind,
+    taskSessionId: String,
+    deviceId: String,
+    targetKey: String,
+    reasonCode: String = TakeoverRejectReason.ReadonlyObserver.code
+  ): Unit =
+    val key = ScopeKey(kind, taskSessionId, deviceId, targetKey)
+    Option(slots.get(key)).foreach { slot =>
+      slot.synchronized {
+        recordAudit(slot, "input_rejected", slot.controller, slot.controller, Some(reasonCode))
+      }
+    }
+
   /** Enumerate only authorized live/paused targets for the given owner (R1/A5). */
   def listForOwner(owner: String, taskSessionFilter: Option[Set[String]] = None): List[LiveSessionSummary] =
     slots.values().asScala.iterator.flatMap { slot =>

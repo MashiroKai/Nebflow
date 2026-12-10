@@ -69,6 +69,47 @@ object DesktopPolicy:
   /** 进程行：`name\tpid`。 */
   final case class AppRow(name: String, pid: Long)
 
+  /** 带 R2 实例身份的窗口行：`app\ttitle\thwnd\tpid\tprocessStartTimeMs\tx\ty\tw\th`。 */
+  final case class WindowIdentityRow(
+    app: String,
+    title: String,
+    hwnd: Long,
+    pid: Long,
+    processStartTimeMs: Long,
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int
+  ):
+    def targetKey: String = s"hwnd:${java.lang.Long.toHexString(hwnd)}:pid:$pid:start:$processStartTimeMs"
+
+  /** 解析带 R2 实例身份的窗口行；坏行或非正 hwnd/pid/宽高跳过。 */
+  def parseWindowIdentityLines(text: String): List[WindowIdentityRow] =
+    text.linesIterator.flatMap { line =>
+      line.split("\t", -1).toList match
+        case List(app, title, hwndS, pidS, startS, xs, ys, ws, hs) =>
+          for
+            hwnd <- hwndS.trim.toLongOption if hwnd != 0L
+            pid <- pidS.trim.toLongOption if pid > 0L
+            startMs <- startS.trim.toLongOption if startMs > 0L
+            x <- xs.trim.toIntOption
+            y <- ys.trim.toIntOption
+            w <- ws.trim.toIntOption if w > 0
+            h <- hs.trim.toIntOption if h > 0
+          yield WindowIdentityRow(
+            app.trim,
+            title.replaceAll("[\\t\\r\\n]", " ").trim,
+            hwnd,
+            pid,
+            startMs,
+            x,
+            y,
+            w,
+            h
+          )
+        case _ => None
+    }.toList
+
   /** 解析进程行；坏行跳过。 */
   def parseAppLines(text: String): List[AppRow] =
     text.linesIterator.flatMap { line =>

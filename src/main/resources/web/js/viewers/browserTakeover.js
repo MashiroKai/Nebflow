@@ -252,7 +252,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     notice.textContent = msg;
     notice.hidden = !msg;
   };
-  // 窗口已关闭态：不自动跳页，原地提示并提供关闭本页按钮。
+  // 窗口已关闭态：不自动跳页，原地灰置末帧并提示（零重复关闭按钮，关闭走 Canvas 原生 ×）。
   const closedOverlay = document.createElement('div');
   closedOverlay.className = 'bu-window-closed';
   closedOverlay.setAttribute('role', 'status');
@@ -260,15 +260,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   const closedText = document.createElement('div');
   closedText.className = 'bu-window-closed-text';
   closedText.textContent = t('browserWatch.windowClosed');
-  const closedBtn = document.createElement('button');
-  closedBtn.type = 'button';
-  closedBtn.className = 'bu-window-closed-btn';
-  closedBtn.textContent = t('browserWatch.closeThisTab');
-  closedBtn.onclick = () => {
-    const tid = pane.dataset.tabId;
-    if (tid) import('../canvas.js').then(({ closeTab }) => closeTab(tid));
-  };
-  closedOverlay.append(closedText, closedBtn);
+  closedOverlay.append(closedText);
 
   // 顶部状态横幅（严格对齐视觉预览：只读观察态 / 人工接管态 / 断开最后一帧态）。
   const banner = document.createElement('div');

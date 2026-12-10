@@ -18,6 +18,7 @@ import { escapeHtml, isBgAgentId, createIconsIn, statusIcon, bgHealthNorm } from
 // 恢复/删除圆钮不再各自写图标名，只给语义键（data-nf-ic）与 nfIconHtml——同一语义
 // 全产品同一图形，单源 = js/iconButtons.js 的 NF_ICON。
 import { nfIconHtml } from '../iconButtons.js';
+import { initLiveSessions, openLiveSessionsPanel } from './liveSessions.js';
 // 三行结构批（2026-11-05）：状态位的唯一发射点（图标 + 色调 + 无障碍文案单表）。
 import { bgStatusHtml } from '../bgRowStatus.js';
 import { findViewBySessionId, activeView, setActiveView, chatViews } from '../chatView.js';
@@ -2274,11 +2275,11 @@ function bgRowActionsHtml({ rowKey, state, restorable = false, watch = null, age
     : '';
   const watchBtn = watchVisible
     ? askHostBadge
-      + '<button type="button" class="ui-btn ui-btn-secondary bg-watch-btn"'
+      + '<button type="button" class="nf-ic-btn bg-row-btn nf-ic-key bg-watch-btn' + (watch.takingOver ? ' is-active' : '') + '" data-nf-ic="monitor"'
       + ' data-bg-watch="' + escapeHtml(rowKeyStr) + '" data-bg-watch-agent="' + escapeHtml(String(agentName || '')) + '"'
       + ' aria-label="' + escapeHtml(t(watchTipKey)) + '" title="' + escapeHtml(t(watchTipKey)) + '">'
+      + nfIconHtml('monitor')
       + (watch.takingOver ? '<span class="bg-watch-dot" aria-hidden="true"></span>' : '')
-      + '<span>' + escapeHtml(t('subagents.watchAction')) + '</span>'
       + '</button>'
     : '';
   const restoreBtn = restorable
@@ -3638,6 +3639,16 @@ export function renderBgAgentDropdown() {
       line.title = group.reason || '';
       headerEl.appendChild(line);
     }
+    const liveBtn = document.createElement('button');
+    liveBtn.type = 'button';
+    liveBtn.id = 'live-sessions-entry-btn';
+    liveBtn.className = 'nf-ic-btn nf-ic-key bg-watch-btn';
+    liveBtn.setAttribute('data-nf-ic', 'monitor');
+    liveBtn.setAttribute('aria-label', '活动现场（BU / CU 只读）');
+    liveBtn.title = '活动现场（BU / CU 只读）';
+    liveBtn.insertAdjacentHTML('beforeend', nfIconHtml('monitor'));
+    liveBtn.addEventListener('click', () => openLiveSessionsPanel());
+    headerEl.appendChild(liveBtn);
     if (pendingCount > 0) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -4051,6 +4062,8 @@ function findAgentWatch(sid) {
   }
   return null;
 }
+
+initLiveSessions();
 
 onMessage('browserWatchTicketResult', (msg) => {
   const sid = String((msg && msg.agentSessionId) || '');

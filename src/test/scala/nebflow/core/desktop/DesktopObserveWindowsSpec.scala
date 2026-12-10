@@ -150,4 +150,61 @@ class DesktopObserveWindowsSpec extends FunSuite:
     }
   }
 
+  // ══════════ 5. CU M2: R2 窗口身份 + PrintWindow 隔离捕获（零 CopyFromScreen） ══════════
+
+  test("CU M2: parseWindowsWithId 解析 hwnd/pid/startTime 与 targetKey，并剔除宿主进程") {
+    val raw =
+      "notepad\tDoc A\t1048576\t1234\t1700000000000\t10\t20\t800\t600\n" +
+        "java\tHost\t2097152\t5678\t1700000000001\t0\t0\t400\t300\n" +
+        "stand\tStand UI\t3145728\t9999\t1700000000002\t0\t0\t400\t300\n" +
+        "mspaint\tCanvas\t0\t123\t1700000000003\t0\t0\t100\t100\n" + // hwnd=0 跳过
+        "calc\tCalculator\t4194304\t4321\t1700000000004\t50\t60\t0\t300\n" // w=0 跳过
+    val rows = DesktopObserveWindows.parseWindowsWithId(raw)
+    assertEquals(rows.size, 1)
+    val r = rows.head
+    assertEquals(r.app, "notepad")
+    assertEquals(r.title, "Doc A")
+    assertEquals(r.hwnd, 1048576L)
+    assertEquals(r.pid, 1234L)
+    assertEquals(r.processStartTimeMs, 1700000000000L)
+    assertEquals(r.targetKey, "hwnd:100000:pid:1234:start:1700000000000")
+  }
+
+  test("CU M2 红线（R8）：窗口隔离捕获脚本严格使用 PrintWindow，绝不含 CopyFromScreen 或写原语") {
+    val m2Scripts = List(
+      "ListWindowsWithIdScript" -> DesktopObserveWindows.ListWindowsWithIdScript,
+      "probeWindowScript" -> DesktopObserveWindows.probeWindowScript(100L, 200L, 300L),
+      "captureWindowScript" -> DesktopObserveWindows.captureWindowScript(100L, 200L, 300L),
+      "WindowStreamWorkerScript" -> DesktopObserveWindows.WindowStreamWorkerScript
+    )
+    m2Scripts.foreach { case (name, s) =>
+      assert(!s.contains("CopyFromScreen"), s"$name must NEVER fall back to CopyFromScreen (R8)")
+      writePrimitives.foreach { p =>
+        assert(!s.contains(p), s"$name must not contain write primitive `$p`")
+      }
+    }
+    assert(DesktopObserveWindows.captureWindowScript(100L, 200L, 300L).contains("PrintWindow"))
+    assert(DesktopObserveWindows.WindowStreamWorkerScript.contains("PrintWindow"))
+  }
+
+  test("CU M2: parseCaptureOutput 解析成功帧与显式隔离失败码") {
+    val ok = DesktopObserveWindows.parseCaptureOutput("OK:800:600:AQID", 12345L)
+    assertEquals(ok, Right(DesktopObserveWindows.CapturedWindowFrame(800, 600, "AQID", 12345L)))
+    assertEquals(DesktopObserveWindows.parseCaptureOutput("ERR:ISOLATED_CAPTURE_UNAVAILABLE", 1L), Left("ISOLATED_CAPTURE_UNAVAILABLE"))
+    assertEquals(DesktopObserveWindows.parseCaptureOutput("ERR:TARGET_GONE", 1L), Left("TARGET_GONE"))
+    assertEquals(DesktopObserveWindows.parseCaptureOutput("ERR:GENERATION_MISMATCH", 1L), Left("GENERATION_MISMATCH"))
+    assertEquals(DesktopObserveWindows.parseCaptureOutput("garbage", 1L), Left("ISOLATED_CAPTURE_UNAVAILABLE"))
+  }
+
+  test("CU M2 探针：本机 Windows listWindowsWithId 可列，宿主进程零泄漏") {
+    assume(onWindows, "listWindowsWithId probe needs Windows host")
+    DesktopObserveWindows.listWindowsWithId.map {
+      case Left(e) => fail(s"listWindowsWithId failed: $e")
+      case Right(ws) =>
+        val leak = ws.filter(w => DesktopPolicy.isHostName(w.app))
+        assert(leak.isEmpty, s"host windows leaked: $leak")
+        assert(ws.forall(w => w.hwnd != 0L && w.pid > 0L && w.processStartTimeMs > 0L))
+    }
+  }
+
 end DesktopObserveWindowsSpec
