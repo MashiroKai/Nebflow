@@ -318,7 +318,9 @@ private[nebflow] object WsAskHandlers:
                   _ <- if mainSessionId.nonEmpty then svc.registry.refreshMainSession(sid, mainSessionId) else IO.unit
                   msgs <- sessionStore.getUiMessages(sid, 0, 200).map(_._1)
                   statusSnap <- resolveAskStatus(ctx, svc, sid, None)
-                  modelOv <- sharedResources.sessionModelOverrides.get.map(_.get(sid).map(c => s"${c.providerId}/${c.model}"))
+                  modelOv <- sharedResources.sessionModelOverrides.get.map(
+                    _.get(sid).map(c => s"${c.providerId}/${c.model}")
+                  )
                   thinkingOv <- sharedResources.sessionThinkingOverrides.get.map(_.get(sid))
                   resolvedModel = modelOv.orElse(binding.modelRef)
                   resolvedThinking = thinkingOv.orElse(binding.thinking)
@@ -373,7 +375,9 @@ private[nebflow] object WsAskHandlers:
                 .resolveProjectBotsForFile(canonical)
                 .handleError(_ => AskSessions.ProjectBotResolution(None, Nil))
               statusSnap <- resolveAskStatus(ctx, svc, sid, None)
-              modelOv <- sharedResources.sessionModelOverrides.get.map(_.get(sid).map(c => s"${c.providerId}/${c.model}"))
+              modelOv <- sharedResources.sessionModelOverrides.get.map(
+                _.get(sid).map(c => s"${c.providerId}/${c.model}")
+              )
               thinkingOv <- sharedResources.sessionThinkingOverrides.get.map(_.get(sid))
               resolvedModel = modelOv.orElse(freshBinding.modelRef)
               resolvedThinking = thinkingOv.orElse(freshBinding.thinking)

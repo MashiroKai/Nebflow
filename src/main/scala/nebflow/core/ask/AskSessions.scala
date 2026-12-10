@@ -493,8 +493,18 @@ final class AskSessionRegistry(dataRoot: os.Path):
                           resultPreview = tc.downField("resultPreview").as[String].getOrElse("")
                         )
                       }
-                      modelRef = item.hcursor.downField("modelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
-                      thinking = item.hcursor.downField("thinking").as[Option[nebflow.shared.ThinkingConfig]].toOption.flatten
+                      modelRef = item.hcursor
+                        .downField("modelRef")
+                        .as[Option[String]]
+                        .toOption
+                        .flatten
+                        .map(_.trim)
+                        .filter(_.nonEmpty)
+                      thinking = item.hcursor
+                        .downField("thinking")
+                        .as[Option[nebflow.shared.ThinkingConfig]]
+                        .toOption
+                        .flatten
                     yield AskBinding(id, path, n, c, m, k, device, terminal, modelRef, thinking)
                   }
                   .map(b => b.id -> b)
