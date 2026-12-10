@@ -208,6 +208,6 @@ class SpecRegressionGateSpec extends FunSuite:
       projectWorkspace = Some(repo.toString)
     )
     val autoRes = DeliveryMergeCoordinator.tryAutoAcceptOnDelegateCompleted(rec)
-    assert(autoRes.exists(_.status == "gate_not_configured"), s"got $autoRes")
+    assert(autoRes.exists(_.status == "queued"), s"got $autoRes")
     assertEquals(git(repo, "rev-parse", "refs/heads/feat/base^{commit}"), baseSha)
   }

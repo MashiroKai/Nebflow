@@ -378,6 +378,7 @@ object SessionResumption:
                     s"do not re-plan from scratch and do not redo finished work.\n\n$effectiveMessage"
                 )
                 childWsSend = nebflow.core.tools.DelegateTool.routeWsSendFor(id, Some(parentSid), deps.wsSend)
+                boundWs = resolveBoundWorkspace(record)
                 params = NodeRunner.SpawnParams(
                   agentDef = effectiveDef,
                   resources = deps.resources,
@@ -386,7 +387,7 @@ object SessionResumption:
                   depth = 1,
                   parentRef = parentRef,
                   wsSend = childWsSend,
-                  projectRoot = Some(record.cwd),
+                  projectRoot = Some(boundWs),
                   // 项目绑定批（2026-11-29）：原位续命必须复原同一绑定（同 SpawnParams
                   // 纪律：续命会话的身份/地址/授权都不变）。
                   projectBinding = record.projectBinding,
@@ -669,5 +670,24 @@ object SessionResumption:
         else Nil
       }
     }.handleErrorWith(e => logger.warn(s"[session-resume] orphan scope sweep failed: ${e.getMessage}").as(Nil))
+
+  /**
+   * Resolve the bound managed worktree for a delegate record (TaskBinding first,
+   * then record.worktree, then record.cwd) so Mail(delegate:<id>) always resumes
+   * into the original managed worktree.
+   */
+  def resolveBoundWorkspace(record: DelegateRegistry.Record): String =
+    val repoRootOpt = record.projectWorkspace.map(_.trim).filter(_.nonEmpty).map(p => java.nio.file.Path.of(p))
+    val fromTaskBinding = repoRootOpt.flatMap { repoRoot =>
+      val store = new nebflow.core.project.ChangeQueueStore(repoRoot)
+      record.taskId
+        .flatMap(tid => store.getBinding(tid))
+        .orElse(store.findBindingByDelegate(s"delegate:${record.id}"))
+        .filter(_.state == "active")
+        .flatMap(b => b.worktreePath.orElse(Option(b.path)).map(_.trim).filter(_.nonEmpty))
+    }
+    fromTaskBinding
+      .orElse(record.worktree.map(_.trim).filter(_.nonEmpty))
+      .getOrElse(record.cwd)
 
 end SessionResumption

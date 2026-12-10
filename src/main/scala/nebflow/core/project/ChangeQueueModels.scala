@@ -53,6 +53,27 @@ object ChangeQueueModels:
       CleanupStatus.values.find(_.value == s).toRight(s"unknown CleanupStatus: $s")
     }
 
+  enum SpecRefOp(val value: String):
+    case Reference extends SpecRefOp("reference")
+    case Add extends SpecRefOp("add")
+    case Replace extends SpecRefOp("replace")
+    case Retire extends SpecRefOp("retire")
+
+  object SpecRefOp:
+    given Encoder[SpecRefOp] = Encoder.encodeString.contramap(_.value)
+    given Decoder[SpecRefOp] = Decoder.decodeString.emap { s =>
+      SpecRefOp.values.find(_.value == s).toRight(s"unknown SpecRefOp: $s")
+    }
+
+  final case class SpecRef(
+    specId: String,
+    op: SpecRefOp,
+    retiredByOpenSpec: Option[String] = None
+  )
+
+  object SpecRef:
+    given Codec[SpecRef] = deriveCodec
+
   final case class TaskBinding(
     taskId: String,
     repoId: String,
@@ -63,11 +84,95 @@ object ChangeQueueModels:
     baseSha: Option[String],
     lifecycle: String, // active | completed | abandoned | readonly
     owner: String,
-    updatedAt: String
+    updatedAt: String,
+    bindingId: String = "",
+    delegate: String = "",
+    worktreeId: String = "",
+    path: String = "",
+    sourceBranch: String = "",
+    targetLine: String = "",
+    policyRevision: Int = 1,
+    state: String = "active" // active | released
   )
 
   object TaskBinding:
-    given Codec[TaskBinding] = deriveCodec
+    given Encoder[TaskBinding] = deriveEncoder
+    given Decoder[TaskBinding] = Decoder.instance { c =>
+      for
+        taskId <- c.downField("taskId").as[String]
+        repoId <- c.downField("repoId").as[String]
+        originDevice <- c.downField("originDevice").as[String]
+        workspaceId <- c.downField("workspaceId").as[String]
+        worktreePath <- c.downField("worktreePath").as[Option[String]]
+        branch <- c.downField("branch").as[Option[String]]
+        baseSha <- c.downField("baseSha").as[Option[String]]
+        lifecycle <- c.downField("lifecycle").as[String]
+        owner <- c.downField("owner").as[String]
+        updatedAt <- c.downField("updatedAt").as[String]
+        bindingId <- c.downField("bindingId").as[Option[String]].map(_.getOrElse(""))
+        delegate <- c.downField("delegate").as[Option[String]].map(_.getOrElse(""))
+        worktreeId <- c.downField("worktreeId").as[Option[String]].map(_.getOrElse(workspaceId))
+        path <- c.downField("path").as[Option[String]].map(_.orElse(worktreePath).getOrElse(""))
+        sourceBranch <- c.downField("sourceBranch").as[Option[String]].map(_.orElse(branch).getOrElse(""))
+        targetLine <- c.downField("targetLine").as[Option[String]].map(_.getOrElse(""))
+        policyRevision <- c.downField("policyRevision").as[Option[Int]].map(_.getOrElse(1))
+        state <- c.downField("state").as[Option[String]].map(_.getOrElse("active"))
+      yield TaskBinding(
+        taskId = taskId,
+        repoId = repoId,
+        originDevice = originDevice,
+        workspaceId = workspaceId,
+        worktreePath = worktreePath.orElse(Option(path).filter(_.nonEmpty)),
+        branch = branch.orElse(Option(sourceBranch).filter(_.nonEmpty)),
+        baseSha = baseSha,
+        lifecycle = lifecycle,
+        owner = owner,
+        updatedAt = updatedAt,
+        bindingId = bindingId,
+        delegate = delegate,
+        worktreeId = worktreeId,
+        path = path,
+        sourceBranch = sourceBranch,
+        targetLine = targetLine,
+        policyRevision = policyRevision,
+        state = state
+      )
+    }
+
+  final case class TaskBindingQueryResult(
+    bindingId: String,
+    taskId: String,
+    worktreeId: String,
+    worktreePath: String,
+    sourceBranch: String,
+    baseSha: String,
+    targetLine: String,
+    delegate: String,
+    state: String,
+    policyRevision: Int,
+    changeId: Option[String] = None,
+    changeStatus: Option[String] = None
+  )
+
+  object TaskBindingQueryResult:
+    given Codec[TaskBindingQueryResult] = deriveCodec
+
+  final case class SpecTraceEntry(
+    specId: String,
+    op: String,
+    retiredByOpenSpec: Option[String],
+    changeId: String,
+    revision: Int,
+    roundNumber: Option[Long],
+    submittedBy: String,
+    status: String,
+    landed: Boolean,
+    receiptId: Option[String],
+    targetRef: String
+  )
+
+  object SpecTraceEntry:
+    given Codec[SpecTraceEntry] = deriveCodec
 
   final case class ConstraintAssertion(
     specId: String,
@@ -110,11 +215,40 @@ object ChangeQueueModels:
     sourceSha: String,
     originDevice: String,
     submittedAt: String,
-    note: Option[String] = None
+    note: Option[String] = None,
+    specRefs: List[SpecRef] = Nil,
+    submittedBy: String = ""
   )
 
   object ChangeRevision:
-    given Codec[ChangeRevision] = deriveCodec
+    given Encoder[ChangeRevision] = deriveEncoder
+    given Decoder[ChangeRevision] = Decoder.instance { c =>
+      for
+        revision <- c.downField("revision").as[Int]
+        idempotencyKey <- c.downField("idempotencyKey").as[String]
+        specId <- c.downField("specId").as[String]
+        constraints <- c.downField("constraints").as[List[ConstraintAssertion]]
+        sourceBranch <- c.downField("sourceBranch").as[String]
+        sourceSha <- c.downField("sourceSha").as[String]
+        originDevice <- c.downField("originDevice").as[String]
+        submittedAt <- c.downField("submittedAt").as[String]
+        note <- c.downField("note").as[Option[String]]
+        specRefs <- c.downField("specRefs").as[Option[List[SpecRef]]].map(_.getOrElse(Nil))
+        submittedBy <- c.downField("submittedBy").as[Option[String]].map(_.getOrElse(""))
+      yield ChangeRevision(
+        revision = revision,
+        idempotencyKey = idempotencyKey,
+        specId = specId,
+        constraints = constraints,
+        sourceBranch = sourceBranch,
+        sourceSha = sourceSha,
+        originDevice = originDevice,
+        submittedAt = submittedAt,
+        note = note,
+        specRefs = specRefs,
+        submittedBy = submittedBy
+      )
+    }
 
   final case class ChangeRequest(
     changeId: String,

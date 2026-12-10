@@ -343,7 +343,8 @@ object CliRouter:
       // 账本双库片 1c（structured-memory，2026-12-05）：`memory-db stats` 是纯本机
       // 只读读数（进程内 SQLite，库不存在时零读数、不建库），零网关 —— 离线归类
       // 同 recall/jvm-args 判据。
-      "memory-db"
+      "memory-db",
+      "change"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(

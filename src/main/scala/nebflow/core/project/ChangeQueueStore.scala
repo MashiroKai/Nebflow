@@ -58,11 +58,19 @@ final class ChangeQueueStore(val root: Path):
           .flatMap(readJson[A])
       finally stream.close()
 
-  def saveBinding(binding: TaskBinding): Either[String, Unit] =
+  private[project] def saveBinding(binding: TaskBinding): Either[String, Unit] =
     writeAtomic(bindingsDir.resolve(s"${sanitizeId(binding.taskId)}.json"), binding)
 
   def getBinding(taskId: String): Option[TaskBinding] =
     readJson[TaskBinding](bindingsDir.resolve(s"${sanitizeId(taskId)}.json"))
+
+  def listBindings(): List[TaskBinding] =
+    listJson[TaskBinding](bindingsDir)
+
+  def findBindingByDelegate(delegateAddress: String): Option[TaskBinding] =
+    val norm = delegateAddress.trim
+    if norm.isEmpty then None
+    else listBindings().find(b => b.delegate == norm || b.delegate == s"delegate:$norm")
 
   def saveChange(change: ChangeRequest): Either[String, Unit] =
     writeAtomic(changesDir.resolve(s"${sanitizeId(change.changeId)}.json"), change)

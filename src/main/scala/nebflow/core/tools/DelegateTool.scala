@@ -812,40 +812,57 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
                     taskId.getOrElse("dispatch-" + java.util.UUID.randomUUID().toString.take(8)),
                     devTarget
                   )
-              result <- staged match
-                case Left(err) => IO.pure[Either[ToolError, String]](Left(err))
-                case Right(attachmentPlan) =>
-                  for
-                    safetyMode <- resources.effectiveSafetyMode.map(nebflow.core.SafetyMode.toString)
-                    r <- spawnKernel(
-                      task = task,
-                      description = description,
-                      workspace = workspace,
-                      project = resolvedProject,
-                      taskId = taskId,
-                      system = system,
-                      resources = resources,
-                      parentDepth = ctx.depth,
-                      parentRef = ctx.agentActorRef,
-                      wsSend = ctx.wsSend,
-                      parentSessionId = ctx.sessionId,
-                      safetyMode = safetyMode,
-                      rootSessionId = rootSid,
-                      // 模式判定（纯函数产物——零模型调用）。
-                      modeDecision = modeDecision,
-                      // 跨设备批（2026-10-25）：设备项目的会话默认设备上下文透传——
-                      // 六件工具默认路由设备 + brief 设备 workspace 行。
-                      sessionDevice = sessionDevice,
-                      sessionDeviceWorkspace = sessionDeviceWorkspace,
-                      // 项目绑定批（2026-11-29）：可信绑定透传——工具路由门/默认 cwd/
-                      // 环境提示的唯一授权来源（None = 一般 workspace 派发，旧门不变）。
-                      projectBinding = binding,
-                      // 面板命名批（2026-10-31）：批次短名透传（Record 落盘 + agentStart 注入）。
-                      shortName = shortName,
-                      // 附件传输批：稳定副本计划（清单在 brief 末尾渲染）。
-                      attachmentPlan = attachmentPlan
-                    )
-                  yield r
+              preSubagentId = s"delegate-$KernelAgentName-${java.util.UUID.randomUUID().toString.take(8)}"
+              ensuredRes <-
+                if sessionDevice.isEmpty && resolvedProject.isDefined then
+                  ensureWorkspaceForDispatch(
+                    workspace = workspace,
+                    project = resolvedProject,
+                    taskId = taskId,
+                    delegateId = preSubagentId,
+                    originDevice = binding.map(_.deviceId).filter(_.nonEmpty).getOrElse("local"),
+                    owner = resolvedProject.getOrElse("stand")
+                  )
+                else IO.pure(Right(None))
+              result <- ensuredRes match
+                case Left(err) => IO.pure(Left(err))
+                case Right(ensuredOpt) =>
+                  staged match
+                    case Left(err) => IO.pure[Either[ToolError, String]](Left(err))
+                    case Right(attachmentPlan) =>
+                      for
+                        safetyMode <- resources.effectiveSafetyMode.map(nebflow.core.SafetyMode.toString)
+                        r <- spawnKernel(
+                          task = task,
+                          description = description,
+                          workspace = workspace,
+                          project = resolvedProject,
+                          taskId = taskId,
+                          system = system,
+                          resources = resources,
+                          parentDepth = ctx.depth,
+                          parentRef = ctx.agentActorRef,
+                          wsSend = ctx.wsSend,
+                          parentSessionId = ctx.sessionId,
+                          safetyMode = safetyMode,
+                          rootSessionId = rootSid,
+                          // 模式判定（纯函数产物——零模型调用）。
+                          modeDecision = modeDecision,
+                          // 跨设备批（2026-10-25）：设备项目的会话默认设备上下文透传——
+                          // 六件工具默认路由设备 + brief 设备 workspace 行。
+                          sessionDevice = sessionDevice,
+                          sessionDeviceWorkspace = sessionDeviceWorkspace,
+                          // 项目绑定批（2026-11-29）：可信绑定透传——工具路由门/默认 cwd/
+                          // 环境提示的唯一授权来源（None = 一般 workspace 派发，旧门不变）。
+                          projectBinding = binding,
+                          // 面板命名批（2026-10-31）：批次短名透传（Record 落盘 + agentStart 注入）。
+                          shortName = shortName,
+                          // 附件传输批：稳定副本计划（清单在 brief 末尾渲染）。
+                          attachmentPlan = attachmentPlan,
+                          ensuredWorkspace = ensuredOpt,
+                          subagentIdOverride = Some(preSubagentId)
+                        )
+                      yield r
             yield result
           case _ =>
             IO.pure(Left(ToolError("Delegate requires ActorSystem and SharedResources")))
@@ -1184,6 +1201,41 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
   private def withAttachmentManifest(task: String, plan: DelegateAttachments.Plan): String =
     if plan.isEmpty then task else task + "\n\n" + DelegateAttachments.render(plan)
 
+  private[nebflow] def ensureWorkspaceForDispatch(
+    workspace: String,
+    project: Option[String],
+    taskId: Option[String],
+    delegateId: String,
+    originDevice: String = "local",
+    owner: String = "stand"
+  ): IO[Either[ToolError, Option[nebflow.core.project.ChangeAcceptanceEngine.EnsuredWorkspace]]] =
+    IO.blocking {
+      val wsPath = os.Path(workspace)
+      if !nebflow.core.GitWorktrees.isGitRepo(wsPath) then Right(None)
+      else
+        val tid = taskId.map(_.trim).filter(_.nonEmpty).getOrElse(s"dispatch-${delegateId.takeRight(8)}")
+        nebflow.core.project.ChangeAcceptanceEngine.ensureWorkspace(
+          repoWorkspace = java.nio.file.Paths.get(workspace),
+          taskId = tid,
+          delegateId = delegateId,
+          originDevice = originDevice,
+          owner = owner
+        ) match
+          case Left(err) =>
+            Left(ToolError(s"Delegate: ensureWorkspace failed — $err"))
+          case Right(ensured) =>
+            scala.util.Try {
+              TaskLedgerStore.open().recordEvidenceSync(
+                tid,
+                branch = Some(ensured.sourceBranch),
+                worktree = Some(ensured.worktreePath),
+                commit = Some(ensured.baseSha),
+                delegateAddress = Some(s"delegate:$delegateId")
+              )
+            }
+            Right(Some(ensured))
+    }
+
   private def spawnKernel(
     task: String,
     description: String,
@@ -1208,7 +1260,9 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
     /** 面板命名批（2026-10-31）：批次短名透传（Record 落盘 + agentStart 注入）。 */
     shortName: Option[String] = None,
     /** 附件传输批（2026-11-05）：已落地的稳定副本计划（空 = 本次不带附件）。 */
-    attachmentPlan: DelegateAttachments.Plan = DelegateAttachments.empty
+    attachmentPlan: DelegateAttachments.Plan = DelegateAttachments.empty,
+    ensuredWorkspace: Option[nebflow.core.project.ChangeAcceptanceEngine.EnsuredWorkspace] = None,
+    subagentIdOverride: Option[String] = None
   ): IO[Either[ToolError, String]] =
     // 提示词来源拆分批（2026-10-08）：delegate spawn 走 **delegate 面解析路径**
     // `delegateEntry`（= delegate 终态语义的系统提示词；节点面恒走
@@ -1236,7 +1290,9 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
           sessionDeviceWorkspace = sessionDeviceWorkspace,
           projectBinding = projectBinding,
           shortName = shortName,
-          attachmentPlan = attachmentPlan
+          attachmentPlan = attachmentPlan,
+          ensuredWorkspace = ensuredWorkspace,
+          subagentIdOverride = subagentIdOverride
         ).map(_.map { case (subagentId, ack) => ack + DelegateRegistry.continuationLine(subagentId) })
     }
 
@@ -1296,11 +1352,13 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
      * `resumedFrom`（审计 + AgentControl/面板显示面）。None = 新鲜派发/原位续
      * （原位续同一身份，无血缘）。
      */
-    resumedFrom: Option[String] = None
+    resumedFrom: Option[String] = None,
+    ensuredWorkspace: Option[nebflow.core.project.ChangeAcceptanceEngine.EnsuredWorkspace] = None,
+    subagentIdOverride: Option[String] = None
   ): IO[Either[ToolError, (String, String)]] =
     val childDepth = parentDepth + 1
     val agentName = agentDef.name
-    val subagentId = s"delegate-$agentName-${java.util.UUID.randomUUID().toString.take(8)}"
+    val subagentId = subagentIdOverride.getOrElse(s"delegate-$agentName-${java.util.UUID.randomUUID().toString.take(8)}")
     val childWsSend = routeWsSend(wsSend, parentSessionId, subagentId, delegateName = shortName)
     val resolvedRoot = if rootSessionId.nonEmpty then rootSessionId else parentSessionId.getOrElse(subagentId)
 
@@ -1377,7 +1435,8 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
               modeDecision = modeDecision,
               shortName = shortName,
               resumedFrom = resumedFrom,
-              attachmentPlan = attachmentPlan
+              attachmentPlan = attachmentPlan,
+              ensuredWorkspace = ensuredWorkspace
             )
         }
     }
@@ -1429,16 +1488,14 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
      * 附件传输批（2026-11-05）：已落地的稳定副本计划（空 = 本次不带附件，
      * brief 与回执逐字节不变）。
      */
-    attachmentPlan: DelegateAttachments.Plan = DelegateAttachments.empty
+    attachmentPlan: DelegateAttachments.Plan = DelegateAttachments.empty,
+    ensuredWorkspace: Option[nebflow.core.project.ChangeAcceptanceEngine.EnsuredWorkspace] = None
   ): IO[Either[ToolError, (String, String)]] =
     val agentName = agentDef.name
     val isDispatcher = modeDecision.mode == DualModeConfig.ModeDispatcher
     cats.effect.Ref.of[IO, IO[Unit]](resources.pluginMcp.release(subagentId)).flatMap { cleanup =>
-      // 工作座政策（托管树退场）：座位恒 = 派发 workspace（设备项目 = 设备盘
-      // workspace 的会话默认设备上下文），引擎不再建/续 delegate worktree——
-      // 需要隔离检出时 delegate 自建自管。附件稳定副本恒在 dataRoot 副本面
-      // （无引擎座位树可镜像）。
-      val effectiveWs = workspace
+      val effectiveWs = ensuredWorkspace.map(_.worktreePath).getOrElse(workspace)
+      val repoWorkspaceOpt = ensuredWorkspace.map(_ => workspace)
       // 设备项目的默认设备 cwd（会话默认设备 workspace 的生效值）= origin 盘
       // workspace（直用工作区形态）。本机项目恒 None（零变化）。
       val effectiveDevWs = sessionDeviceWorkspace
@@ -1536,9 +1593,12 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
           .map(s => s.replaceAll("[{}\n|]", " ").replaceAll("\\s+", " ").trim.take(24).trim)
           .filter(_.nonEmpty)
       val quotableToken = quotableName.fold(s"{{delegate:$subagentId}}")(n => s"{{delegate:$subagentId|$n}}")
+      val bindingAckLine = ensuredWorkspace.fold("") { ew =>
+        s"\nBinding: workspace=${ew.worktreePath} | branch=${ew.sourceBranch} | baseSha=${ew.baseSha} | targetLine=${ew.targetLine}"
+      }
       val ack =
         s"""Delegate task started in the background${taskId.map(n => s" (task #$n)").getOrElse("")}.
-Executor: ${agentName}; workspace: $effectiveWs${project.map(p => s" (project '$p')").getOrElse("")}.
+Executor: ${agentName}; workspace: $effectiveWs${project.map(p => s" (project '$p')").getOrElse("")}.$bindingAckLine
 Mode: ${modeDecision.mode} (${modeDecision.leg} — ${modeDecision.reason}).${
             if attachmentLine.isEmpty then "" else "\n" + attachmentLine
           }
@@ -1758,9 +1818,11 @@ You will be notified when it completes via a system message. Do NOT duplicate th
                 // 面板命名批（2026-10-31）：批次短名落盘；None（Mail 复活腿等不经
                 // call 的腿）回读存量记录补保——复活不丢名。
                 name = shortName.orElse(DelegateRegistry.find(subagentId).flatMap(_.name)),
-                // 托管树退场：branch/worktree/baseBranch/baseSha/projectWorkspace 停写
-                // （座位 = 派发 workspace；需要隔离检出时 delegate 自建自管，其座位
-                // 事实以轮次台账基线与盘上 git 为准）。字段保留兼容读旧记录。
+                branch = ensuredWorkspace.map(_.sourceBranch),
+                worktree = ensuredWorkspace.map(_.worktreePath),
+                baseBranch = ensuredWorkspace.map(_.targetLine),
+                baseSha = ensuredWorkspace.map(_.baseSha),
+                projectWorkspace = repoWorkspaceOpt,
                 // 分配集记账（#1226 可查面）：分配动作发生即记（空集也是显式空）；
                 // disabled/off（未发生）= None。
                 plugins = if allocated.actionRan then Some(allocated.names) else None,

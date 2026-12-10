@@ -91,7 +91,9 @@ object TaskSearchIndex:
     branch: Option[String] = None,
     worktree: Option[String] = None,
     commit: Option[String] = None,
-    lastEvidenceAt: Option[Long] = None
+    lastEvidenceAt: Option[Long] = None,
+    changeId: Option[String] = None,
+    changeStatus: Option[String] = None
   )
 
   final case class SearchResult(hits: List[SearchHit], mode: String, reranked: Boolean, totalIndexed: Int)
@@ -122,7 +124,9 @@ object TaskSearchIndex:
     branch: Option[String] = None,
     worktree: Option[String] = None,
     commit: Option[String] = None,
-    lastEvidenceAt: Option[Long] = None
+    lastEvidenceAt: Option[Long] = None,
+    changeId: Option[String] = None,
+    changeStatus: Option[String] = None
   )
 
   /** Notes 时间线摘要上限：末 3 条、各 200 字符（索引文本预算——千级条目可控）。 */
@@ -143,11 +147,27 @@ object TaskSearchIndex:
         .groupBy(_.taskId.get)
         .map { case (t, rs) => t -> rs.maxBy(_.createdAt) }
 
+    val queueRoots = delegates.flatMap(_.projectWorkspace).map(_.trim).filter(_.nonEmpty).distinct.map(java.nio.file.Path.of(_))
+    val bindingsByTask: Map[String, nebflow.core.project.ChangeQueueModels.TaskBinding] =
+      queueRoots.flatMap(r => scala.util.Try(new nebflow.core.project.ChangeQueueStore(r).listBindings()).getOrElse(Nil))
+        .map(b => b.taskId -> b)
+        .toMap
+    val latestChangeByTask: Map[String, nebflow.core.project.ChangeQueueModels.ChangeRequest] =
+      queueRoots.flatMap(r => scala.util.Try(new nebflow.core.project.ChangeQueueStore(r).listChanges()).getOrElse(Nil))
+        .groupBy(_.taskId)
+        .view
+        .mapValues(_.maxBy(_.updatedAt))
+        .toMap
+
     val taskEntries = entries.map { e =>
       val notes = history.readFor(e.id, MaxNotes, TaskLedgerHistory.isNoteEvent)
       val noteText = notes.events.flatMap(_.text.map(_.take(MaxNoteChars))).mkString("\n")
       val bound = delegateByTask.get(e.id)
-      val metaParts = List(e.project, e.phase, e.assignee, e.blocker, e.branch, e.worktree, e.commit).flatten
+      val taskBinding = bindingsByTask.get(e.id)
+      val latestChange = latestChangeByTask.get(e.id)
+      val resolvedBranch = e.branch.orElse(taskBinding.map(_.sourceBranch).filter(_.nonEmpty))
+      val resolvedWt = e.worktree.orElse(taskBinding.flatMap(b => b.worktreePath.orElse(Option(b.path).filter(_.nonEmpty))))
+      val metaParts = List(e.project, e.phase, e.assignee, e.blocker, resolvedBranch, resolvedWt, e.commit, latestChange.map(_.changeId)).flatten
       val text = (List(e.title) ++ metaParts ++ List(noteText).filter(_.nonEmpty)).mkString("\n")
       IndexEntry(
         entryId = s"${VectorStore.TaskKind}:${e.id}",
@@ -164,15 +184,19 @@ object TaskSearchIndex:
         assignee = e.assignee,
         dueTime = e.dueTime,
         importance = e.importance,
-        branch = e.branch,
-        worktree = e.worktree,
+        branch = resolvedBranch,
+        worktree = resolvedWt,
         commit = e.commit,
-        lastEvidenceAt = e.lastEvidenceAt
+        lastEvidenceAt = e.lastEvidenceAt,
+        changeId = latestChange.map(_.changeId),
+        changeStatus = latestChange.map(_.status.value)
       )
     }
 
     val delegateEntries = delegates.map { d =>
       val linked = d.taskId.flatMap(t => ledger.findSync(t))
+      val taskBinding = d.taskId.flatMap(bindingsByTask.get)
+      val latestChange = d.taskId.flatMap(latestChangeByTask.get)
       val bookTitle = linked.map(_.title).getOrElse("")
       val reportDetail = d.reportDetail.map(_.take(MaxNoteChars)).getOrElse("")
       val text =
@@ -192,10 +216,12 @@ object TaskSearchIndex:
         assignee = linked.flatMap(_.assignee),
         dueTime = linked.flatMap(_.dueTime),
         importance = linked.flatMap(_.importance),
-        branch = linked.flatMap(_.branch),
-        worktree = linked.flatMap(_.worktree),
-        commit = linked.flatMap(_.commit),
-        lastEvidenceAt = linked.flatMap(_.lastEvidenceAt)
+        branch = linked.flatMap(_.branch).orElse(d.branch).orElse(taskBinding.map(_.sourceBranch).filter(_.nonEmpty)),
+        worktree = linked.flatMap(_.worktree).orElse(d.worktree).orElse(taskBinding.flatMap(b => b.worktreePath.orElse(Option(b.path).filter(_.nonEmpty)))),
+        commit = linked.flatMap(_.commit).orElse(d.baseSha),
+        lastEvidenceAt = linked.flatMap(_.lastEvidenceAt),
+        changeId = latestChange.map(_.changeId),
+        changeStatus = latestChange.map(_.status.value)
       )
     }
 
@@ -448,7 +474,9 @@ object TaskSearchIndex:
       branch = e.branch,
       worktree = e.worktree,
       commit = e.commit,
-      lastEvidenceAt = e.lastEvidenceAt
+      lastEvidenceAt = e.lastEvidenceAt,
+      changeId = e.changeId,
+      changeStatus = e.changeStatus
     )
 
   /** 词法降级结果（打分 = 查询词元重叠；零分命中丢弃）。 */

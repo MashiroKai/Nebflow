@@ -1818,9 +1818,10 @@ Delivery follows recipient state (there is no delivery parameter to set):
     blocks: Option[List[ContentBlock]] = None,
     gateReleased: Boolean = false
   ): IO[Either[ToolError, String]] =
+    val boundWorkspace = nebflow.core.delegate.SessionResumption.resolveBoundWorkspace(record)
     val brief =
       s"""[supplement for the SAME delegate session $id — resumed in place; your history is loaded above]
-[workspace] ${record.cwd} (file tools need absolute paths; Bash cwd is not guaranteed)
+[workspace] $boundWorkspace (file tools need absolute paths; Bash cwd is not guaranteed)
 
 $message"""
     nebflow.core.delegate.SessionResumption

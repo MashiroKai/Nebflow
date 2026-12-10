@@ -304,7 +304,8 @@ object DelegateRegistry:
      * 摘标记（[[unpin]]）即回到正常 TTL 计时（记录/台账/历史原样留存，零删除）。
      * 缺省 None：旧盘面照常解码（cliSessionId 同款纪律）。
      */
-    pinnedAt: Option[Long] = None
+    pinnedAt: Option[Long] = None,
+    baseSha: Option[String] = None
   )
 
   private def dir: os.Path = PathUtil.dataRoot / "delegates"
@@ -1015,6 +1016,7 @@ object DelegateRegistry:
       disposition <- c.get[Option[String]]("disposition")
       dispositionAt <- c.get[Option[Long]]("dispositionAt")
       pinnedAt <- c.get[Option[Long]]("pinnedAt")
+      baseSha <- c.get[Option[String]]("baseSha")
     yield Record(
       id,
       executor,
@@ -1057,7 +1059,8 @@ object DelegateRegistry:
       externalModel,
       disposition,
       dispositionAt,
-      pinnedAt
+      pinnedAt,
+      baseSha
     )
 
   /**
