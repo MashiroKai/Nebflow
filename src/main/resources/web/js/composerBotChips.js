@@ -154,7 +154,7 @@ export function syncComposerBotChips(input, bots = getMentionTargetsSnapshot()) 
     seen.add(key);
     unique.push(h.bot);
   }
-  const renderKey = unique.map((b) => `${b.kind || 'bot'}:${b.id || ''}:${b.name}:${b.avatarUrl || ''}`).join('|');
+  const renderKey = unique.map((b) => `${b.kind || 'bot'}:${b.id || ''}:${b.name}:${b.avatarUrl || ''}:${b.updatedAt || ''}:${b.avatar ? JSON.stringify(b.avatar) : ''}`).join('|');
   if (host.getAttribute('data-render-key') === renderKey && host.childElementCount === unique.length) return;
   host.setAttribute('data-render-key', renderKey);
   host.textContent = '';

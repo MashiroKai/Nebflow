@@ -52,6 +52,7 @@
 | 连续悬浮胶囊组 | `createUiPillGroup(items, { ariaLabel })` | `.ui-pill-group.nf-glass` + `.ui-pill-btn`（或 `.stand-fab-group.is-pill` + `.stand-fab-pill-btn`） |
 | 统一单/多选下拉 | `createUiSelect(config)` / `trackUiPopover(...)` | `.stand-select-wrap`, `.stand-select-trigger`, `.stand-select-menu` |
 | 统一数字角标 | — | `.ds-count-badge`, `.nf-count-badge`, `.fm-row-badge`, `.activity-badge`, `.bot-pill-badge`, `.reminder-badge`, `.fm-archive-badge`, `.dock-badge.is-count`, `.mh-chrome-badge`（`css/design-system.css`，无边框无描边） |
+| 统一 Bot 身份胶囊 | `createBotIdentityPill`, `botIdentityPillHtml`, `hydrateBotIdentityPills`, `resolveBotIdentity`（`js/components/botIdentityPill.js`，见 `bot-identity-pill-spec.md`） | `.bot-identity-pill`, `.bot-identity-pill-av`, `.bot-identity-pill-name`（`css/botMode.css`） |
 
 ## 3. 全站面板与连续按钮合规盘点（由 `check-ui-kit.mjs` 持续审计）
 

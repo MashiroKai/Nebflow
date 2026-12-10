@@ -5,8 +5,9 @@
 
 import { authHeaders } from './flowHelpers.js';
 import state from './state.js';
-import { EVENTS, emit } from './events.js';
 import { key } from './branding.js';
+import { syncUpdatedBotCache } from './botMode.js';
+import { renderBotAvatar } from './components/botIdentityPill.js';
 
 export const PROFILE_CARD_PREFIX = '___BOT_ONBOARDING_PROFILE___';
 export const MODEL_CARD_PREFIX = '___BOT_ONBOARDING_MODEL___';
@@ -96,19 +97,7 @@ function isModelConfiguredFromState(status) {
 }
 
 function updateAvatarPreviewEl(previewEl, bot) {
-  previewEl.replaceChildren();
-  if (bot && bot.avatarUrl) {
-    const img = document.createElement('img');
-    const sep = bot.avatarUrl.includes('?') ? '&' : '?';
-    img.src = `${bot.avatarUrl}${sep}v=${encodeURIComponent(String(bot.updatedAt || Date.now()))}`;
-    img.alt = bot.name || 'Bot';
-    previewEl.appendChild(img);
-    return;
-  }
-  const fallback = document.createElement('span');
-  fallback.className = 'nf-bot-ob-avatar-glyph';
-  fallback.textContent = (bot && bot.name ? bot.name.trim().slice(0, 1) : 'S').toUpperCase();
-  previewEl.appendChild(fallback);
+  previewEl.replaceChildren(renderBotAvatar(bot || {}, 44));
 }
 
 function parseMarkerPayload(text, prefix) {
@@ -265,7 +254,7 @@ function renderProfileCard(container, payload) {
       currentBot = data.bot;
       updateAvatarPreviewEl(avatarBtn, currentBot);
       statusMsg.textContent = '头像已更新并生效';
-      emit(window, EVENTS.BOT_LIST_CHANGED, { bot: currentBot });
+      syncUpdatedBotCache(currentBot);
     } catch (err) {
       statusMsg.textContent = err?.message || '头像上传失败';
       statusMsg.classList.add('is-error');
@@ -304,7 +293,7 @@ function renderProfileCard(container, payload) {
       if (data.bot) {
         currentBot = data.bot;
         updateAvatarPreviewEl(avatarBtn, currentBot);
-        emit(window, EVENTS.BOT_LIST_CHANGED, { bot: currentBot });
+        syncUpdatedBotCache(currentBot);
       }
       applySavedReceipt(botName, data.userName || userName);
     } catch (err) {

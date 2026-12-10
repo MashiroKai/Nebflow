@@ -2,6 +2,7 @@
 import { appendTextWithRefs, resolveBotAvatarSrc } from './utils.js';
 import { authHeaders } from './flowHelpers.js';
 import state from './state.js';
+import { createBotIdentityPill, resolveBotDisplayName } from './components/botIdentityPill.js';
 
 function notifyToast(message, type = 'error') {
   void import('./modal.js').then(({ showToast }) => notifyToast(message, type)).catch(() => {});
@@ -184,18 +185,30 @@ export function renderHandoffReceiptCard(container, receipt, opts = {}) {
 
   const botRow = document.createElement('div');
   botRow.className = 'nf-hr-bot-row';
-  const avatarNode = renderUnifiedTargetAvatar(receipt, kind, targetName, 36);
   const botMeta = document.createElement('div');
   botMeta.className = 'nf-hr-bot-meta';
-  const botNameEl = document.createElement('div');
-  botNameEl.className = 'nf-hr-bot-name';
-  botNameEl.textContent = targetName;
   const botSubEl = document.createElement('div');
   botSubEl.className = 'nf-hr-bot-sub';
   botSubEl.textContent = subLabels[kind] || subLabels.bot;
-  botMeta.append(botNameEl, botSubEl);
-
-  botRow.append(avatarNode, botMeta);
+  if (kind === 'bot') {
+    const botPill = createBotIdentityPill({
+      botId: targetId || receipt.botId || '',
+      fallbackName: targetName,
+      fallbackAvatar: receipt.avatar || null,
+      fallbackAvatarUrl: receipt.avatarUrl || '',
+      size: 28,
+      className: 'nf-hr-bot-pill',
+    });
+    botMeta.append(botPill, botSubEl);
+    botRow.append(botMeta);
+  } else {
+    const avatarNode = renderUnifiedTargetAvatar(receipt, kind, targetName, 36);
+    const botNameEl = document.createElement('div');
+    botNameEl.className = 'nf-hr-bot-name';
+    botNameEl.textContent = targetName;
+    botMeta.append(botNameEl, botSubEl);
+    botRow.append(avatarNode, botMeta);
+  }
 
   if (kind === 'bot' || kind === 'friend' || kind === 'group') {
     const jumpBtn = document.createElement('button');
@@ -341,20 +354,24 @@ export function renderBotSelectionCard(container, payload, opts = {}) {
       item.type = 'button';
       item.className = 'nf-bs-item';
       item.dataset.botId = bot.id || '';
-      const av = renderLeafBotAvatar(bot, 32);
       const info = document.createElement('div');
       info.className = 'nf-bs-info';
-      const name = document.createElement('div');
-      name.className = 'nf-bs-name';
-      name.textContent = bot.name || bot.id || 'Bot';
+      const pill = createBotIdentityPill({
+        botId: bot.id || '',
+        fallbackName: bot.name || bot.id || 'Bot',
+        fallbackAvatar: bot.avatar || null,
+        fallbackAvatarUrl: bot.avatarUrl || '',
+        size: 24,
+        className: 'nf-bs-bot-pill',
+      });
       const intro = document.createElement('div');
       intro.className = 'nf-bs-intro';
       appendTextWithRefs(intro, bot.intro || '点击转交此任务');
-      info.append(name, intro);
+      info.append(pill, intro);
       const go = document.createElement('span');
       go.className = 'nf-bs-go';
       go.textContent = '选择';
-      item.append(av, info, go);
+      item.append(info, go);
       item.addEventListener('click', async (e) => {
         if (e.target instanceof Element && e.target.closest('.msg-token-chip, .delegate-ref-chip')) {
           return;

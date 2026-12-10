@@ -343,7 +343,7 @@ const GLOBAL_MSG_TYPES = new Set([
   // unmount 单点 / remount 单点 / 描述写穿 REST 腿，经同一 wsHub.broadcast 面）。🔴 必须入 GLOBAL
   // ——否则 :485-494 会把无 sessionId 的非 GLOBAL 帧当会话内事件 ⇒ setActiveView(primary)，
   // 把用户正在看的会话/面板视图抢走。
-  'projectCreated', 'projectArchived', 'projectUnmounted', 'projectRemounted', 'projectDescriptionUpdated', 'workspaceLedgerUpdated', 'delegateFreezeDigest', 'delegateWakeResult',
+  'projectCreated', 'projectArchived', 'projectUnmounted', 'projectRemounted', 'projectDescriptionUpdated', 'workspaceLedgerUpdated', 'delegateFreezeDigest', 'delegateWakeResult', 'botUpdated',
   // frozen-auto-wake 批（2026-12-01）：「唤醒全部（模型不可用）」批量回执
   // delegateWakeAllResult {ok,queued,message}（WsSessionChatHandlers.handleDelegateWakeAll）
   // ——无 sessionId 的弹窗私有请求-响应，必须 GLOBAL（否则把无 sessionId 的非 GLOBAL

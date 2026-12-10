@@ -8,6 +8,7 @@
 import { authHeaders } from './flowHelpers.js';
 import { t } from './i18n.js';
 import { createUiCloseButton } from './uiKit.js';
+import { createBotIdentityPill } from './components/botIdentityPill.js';
 
 function positionCard(card, trigger) {
   const vv = typeof window !== 'undefined' ? window.visualViewport : null;
@@ -227,9 +228,13 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
     const device = typeof project.device === 'string' && project.device.trim()
       ? project.device.trim()
       : (project.local ? '本机' : '—');
-    const botNames = Array.isArray(project.botNames)
-      ? project.botNames.map((n) => String(n || '').trim()).filter(Boolean)
-      : [];
+    const assignedBots = Array.isArray(project.bots) && project.bots.length
+      ? project.bots.map((b) => ({ id: b && b.id ? String(b.id) : '', name: b && b.name ? String(b.name) : '' })).filter((b) => b.id || b.name)
+      : (Array.isArray(project.botIds) && project.botIds.length
+        ? project.botIds.map((id, idx) => ({ id: String(id || ''), name: Array.isArray(project.botNames) ? String(project.botNames[idx] || '') : '' }))
+        : (Array.isArray(project.botNames)
+          ? project.botNames.map((n) => ({ id: '', name: String(n || '').trim() })).filter((b) => b.name)
+          : []));
     const statusText = project.unmountedAt ? '已卸载' : '已挂载';
 
     heading.textContent = name;
@@ -241,10 +246,22 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
       summary.classList.add('document-term-empty');
     }
     const metaBits = [`设备：${device}`, `状态：${statusText}`];
-    if (botNames.length > 0) {
-      metaBits.push(`归属 Bot：${botNames.join('、')}`);
-    }
     metadata.textContent = metaBits.join('　');
+    if (assignedBots.length > 0) {
+      const label = document.createElement('span');
+      label.textContent = '　归属 Bot：';
+      metadata.appendChild(label);
+      for (let i = 0; i < assignedBots.length; i++) {
+        if (i > 0) metadata.appendChild(document.createTextNode(' '));
+        const b = assignedBots[i];
+        metadata.appendChild(createBotIdentityPill({
+          botId: b.id,
+          fallbackName: b.name,
+          size: 14,
+          variant: 'inline',
+        }));
+      }
+    }
     if (workspace) {
       pathEl.textContent = workspace;
       pathEl.hidden = false;

@@ -8,6 +8,7 @@ import { nfIconEl } from './iconButtons.js';
 import { quoteEntryIconNode } from './quoteLogo.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
+import { resolveBotIdentity } from './components/botIdentityPill.js';
 import { authHeaders } from './flowHelpers.js';
 import { getBotSessionUnreadCount, totalBotUnreadCount, setBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread } from './botUnread.js';
 import {
@@ -1107,7 +1108,7 @@ function rosterSignature(list) {
     }
     for (const b of getCachedBots()) {
       if (!b) continue;
-      parts.push(`bot:${b.id}`, b.name || '', b.avatarUrl || '', b.intro || '');
+      parts.push(`bot:${b.id}`, b.name || '', b.avatarUrl || '', b.intro || '', b.updatedAt || '', b.avatar ? JSON.stringify(b.avatar) : '');
     }
   }
   return signatureOf(parts);
@@ -1237,6 +1238,10 @@ function getBotAndTempSessions() {
     });
     window.addEventListener(EVENTS.BOT_CACHE_UPDATED, () => {
       if (typeof renderList === 'function') renderList();
+      if (openConvId && Array.isArray(conversations)) {
+        const openConv = conversations.find((c) => c && String(c.conversationId) === String(openConvId));
+        if (openConv && openConv.kind === 'group') paintGroupSenderNames(openConv);
+      }
     });
     window.addEventListener(EVENTS.BOT_DELETED, () => {
       if (typeof renderList === 'function') renderList();
@@ -2478,6 +2483,8 @@ const groupMemberAvatars = new Map();
  *  非好友群成员 / 备注为空 / 好友快照未装载 ⇒ 回落名册显示名 —— 与作者
  *  「非好友成员不允许起备注」裁定同构：自然收敛，且**零新增录入面**。 */
 function groupSenderNameOf(conv, senderId) {
+  const botResolved = resolveBotIdentity(senderId);
+  if (botResolved.isLive && botResolved.displayName) return botResolved.displayName;
   const remark = api.friendRemarkOf(senderId);
   if (remark) return remark;
   const map = groupMemberNames.get(String(conv && conv.conversationId));

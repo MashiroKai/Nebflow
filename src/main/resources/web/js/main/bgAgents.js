@@ -18,6 +18,7 @@ import { escapeHtml, isBgAgentId, createIconsIn, statusIcon, bgHealthNorm, resol
 // 恢复/删除圆钮不再各自写图标名，只给语义键（data-nf-ic）与 nfIconHtml——同一语义
 // 全产品同一图形，单源 = js/iconButtons.js 的 NF_ICON。
 import { nfIconHtml } from '../iconButtons.js';
+import { botIdentityPillHtml, hydrateBotIdentityPills } from '../components/botIdentityPill.js';
 // 三行结构批（2026-11-05）：状态位的唯一发射点（图标 + 色调 + 无障碍文案单表）。
 import { bgStatusHtml } from '../bgRowStatus.js';
 import { findViewBySessionId, activeView, setActiveView, chatViews } from '../chatView.js';
@@ -2806,14 +2807,16 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   });
   const ownerBot = resolveBgOwnerBot(info, sid, opts);
   const botOwnerPart = ownerBot
-    ? (() => {
-      const bName = escapeHtml(String(ownerBot.name || 'Bot'));
-      const avSrc = resolveBotAvatarSrc(ownerBot);
-      const avHtml = avSrc
-        ? '<img class="bg-task-bot-av" src="' + escapeHtml(avSrc) + '" alt="" width="14" height="14">'
-        : '<span class="bg-task-bot-dot" style="background:' + escapeHtml(String(ownerBot.avatar?.color || 'var(--ds-accent)')) + '"></span>';
-      return '<span class="bg-task-bot" title="归属 Bot: ' + bName + '">' + avHtml + '<span class="bg-task-bot-name">' + bName + '</span></span>';
-    })()
+    ? botIdentityPillHtml({
+        botId: ownerBot.id || '',
+        fallbackName: ownerBot.name || 'Bot',
+        fallbackAvatar: ownerBot.avatar || null,
+        fallbackAvatarUrl: ownerBot.avatarUrl || '',
+        size: 14,
+        variant: 'compact',
+        className: 'bg-task-bot',
+        titlePrefix: '归属 Bot: ',
+      })
     : '';
   return    '<div class="bg-task-row' + ((rawState === 'done' || rawState === 'cancelled') && !chainContinued ? ' done' : '') + levelCls + '"' + levelAttr + wildAttr + absentAttr + agentflowAttr + bgDepthAttrs(Number(opts.depth) || 0) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" ' + clickAttr + '>' +
     bgDepthText(opts.depth) +
@@ -3874,6 +3877,7 @@ export function renderBgAgentDropdown() {
   listEl.setAttribute('data-bg-running-count', String(runningCount));
   listEl.setAttribute('data-bg-active-count', String(model.activeCount));
   createIconsIn(listEl);
+  hydrateBotIdentityPills(listEl);
 
   const restoreAllBtn = headerEl ? headerEl.querySelector('[data-bg-restore-all]') : null;
   if (restoreAllBtn) {

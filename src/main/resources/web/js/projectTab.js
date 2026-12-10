@@ -5,6 +5,7 @@ import { openDropdownMenu } from './dropdownMenu.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 import { nfIconHtml } from './iconButtons.js';
 import { createPlusIcon } from './components/createFab.js';
+import { botIdentityPillHtml, hydrateBotIdentityPills } from './components/botIdentityPill.js';
 // projectTab.js — Project 标签页（#27 方向调整：项目入口以标签页呈现，参考 team 面板设计）。
 // 点击侧边栏 Project 按钮 → 打开 `projects` Canvas 标签页；一行/卡片一个 project，
 // 沿用 .team-card 视觉与交互范式。点击 project name → 同一标签页就地切换到
@@ -1166,9 +1167,16 @@ function projectCardHtml(p) {
         </div>
         <div class="project-field">
           <span class="project-field-label">归属 Bot</span>
-          <span class="project-field-value project-bot-badges">${Array.isArray(p.botNames) && p.botNames.length
-            ? p.botNames.map((bn) => `<span class="project-bot-badge">${esc(bn)}</span>`).join('')
-            : '<span class="is-empty">未分配 Bot</span>'}</span>
+          <span class="project-field-value project-bot-badges">${(() => {
+            const assignedBots = Array.isArray(p.bots) && p.bots.length
+              ? p.bots.map((b) => ({ id: b && b.id ? String(b.id) : '', name: b && b.name ? String(b.name) : '' })).filter((b) => b.id || b.name)
+              : (Array.isArray(p.botIds) && p.botIds.length
+                ? p.botIds.map((id, idx) => ({ id: String(id || ''), name: Array.isArray(p.botNames) ? String(p.botNames[idx] || '') : '' }))
+                : (Array.isArray(p.botNames) ? p.botNames.map((bn) => ({ id: '', name: String(bn || '') })) : []));
+            return assignedBots.length
+              ? assignedBots.map((b) => botIdentityPillHtml({ botId: b.id, fallbackName: b.name, size: 16, titlePrefix: '归属 Bot: ' })).join('')
+              : '<span class="is-empty">未分配 Bot</span>';
+          })()}</span>
         </div>
         <div class="project-field">
           <span class="project-field-label">${esc(t('project.runningAgents'))}</span>
@@ -1190,6 +1198,7 @@ function createProjectCard(p) {
   const card = wrap.firstElementChild;
   if (!card) return null;
   bindProjectCard(card);
+  hydrateBotIdentityPills(card);
   updateProjectOpenSplit(card.querySelector('.project-open-split'));
   import('./utils.js').then(({ createIconsIn }) => createIconsIn(card));
   return card;

@@ -25,7 +25,7 @@ import { fetchProjects } from './nodeData.js';
 import { registerProvider, rankCandidates } from './tokenComplete.js';
 import state, { uiBridge } from './state.js';
 import { showDocumentTermCard, closeDocumentTermCard } from './documentTermCard.js';
-import { getCachedBots } from './botMode.js';
+import { resolveBotDisplayName } from './components/botIdentityPill.js';
 
 // ── 项目清单缓存（惰性，≤60s TTL，单飞请求）──────────────────────────────
 const MENTION_CACHE_TTL_MS = 60_000;
@@ -155,15 +155,22 @@ function scopeProjectsForActiveSession(projects) {
 }
 
 function resolveProjectBotNames(project) {
+  if (Array.isArray(project?.bots) && project.bots.length > 0) {
+    return project.bots
+      .map((b) => resolveBotDisplayName(b?.id, b?.name || ''))
+      .filter(Boolean);
+  }
+  const botIds = Array.isArray(project?.botIds) ? project.botIds.filter(Boolean) : [];
+  if (botIds.length > 0) {
+    const fbNames = Array.isArray(project?.botNames) ? project.botNames : [];
+    return botIds
+      .map((id, idx) => resolveBotDisplayName(id, typeof fbNames[idx] === 'string' ? fbNames[idx] : ''))
+      .filter(Boolean);
+  }
   if (Array.isArray(project?.botNames) && project.botNames.length > 0) {
     return project.botNames.filter((n) => typeof n === 'string' && n.trim());
   }
-  const botIds = Array.isArray(project?.botIds) ? project.botIds.filter(Boolean) : [];
-  if (botIds.length === 0) return [];
-  const bots = getCachedBots();
-  if (!Array.isArray(bots) || bots.length === 0) return botIds;
-  const byId = new Map(bots.map((b) => [b.id, b.name]));
-  return botIds.map((id) => byId.get(id) || id).filter(Boolean);
+  return [];
 }
 
 // ── provider 注册（`#` 项目）────────────────────────────────────────────

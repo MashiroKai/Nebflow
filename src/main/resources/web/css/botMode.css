@@ -1385,6 +1385,68 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   align-items: center;
 }
 
+.project-bot-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+/* 统一「Bot 头像 + 名字胶囊」单点样式（极简黑白灰 + 主题自适应） */
+.bot-identity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 3px;
+  border-radius: var(--ds-radius-pill);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  background: color-mix(in srgb, var(--ds-accent) 11%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ds-accent) 16%, transparent);
+  color: var(--color-text);
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: middle;
+}
+
+.bot-identity-pill--compact,
+.bot-identity-pill.bg-task-bot {
+  gap: 4px;
+  padding: 1px 6px 1px 3px;
+  font-size: 11px;
+  max-width: 120px;
+}
+
+.bot-identity-pill--inline {
+  padding: 1px 6px 1px 2px;
+  font-size: 12px;
+}
+
+.bot-identity-pill-av {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--color-surface-2, rgba(128, 128, 128, 0.12));
+}
+
+.bot-identity-pill-av > img,
+.bot-identity-pill-av > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.bot-identity-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
 .project-bot-badge {
   display: inline-flex;
   align-items: center;
