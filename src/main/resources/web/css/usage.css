@@ -123,30 +123,6 @@
   font-weight: 500;
   color: var(--color-text-muted);
 }
-.ud-sranges {
-  display: flex;
-  gap: var(--ds-space-half);
-  padding: var(--ds-space-half);
-  border-radius: var(--ds-radius-input);
-  background: var(--glass-etched-bg);
-}
-.ud-srange {
-  border: none;
-  background: transparent;
-  font-size: var(--ds-fs-hint);
-  font-weight: 500;
-  color: var(--color-text-muted);
-  padding: var(--ds-space-1) var(--ds-space-inline-x);
-  border-radius: var(--ds-radius-chip);
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-.ud-srange:hover { color: var(--color-text); }
-.ud-srange[aria-checked="true"] {
-  background: var(--sapphire-edge-strong);
-  color: var(--color-text);
-  font-weight: 600;
-}
 /* heatmap controls row (ruling ⑤ dims + v1.1 color mode) */
 .ud-heat-controls {
   display: flex;
@@ -154,30 +130,6 @@
   gap: var(--ds-space-2);
   flex-wrap: wrap;
   flex-shrink: 0;
-}
-.ud-hdims {
-  display: flex;
-  gap: var(--ds-space-half);
-  padding: var(--ds-space-half);
-  border-radius: var(--ds-radius-input);
-  background: var(--glass-etched-bg);
-}
-.ud-hdim {
-  border: none;
-  background: transparent;
-  font-size: var(--ds-fs-hint);
-  font-weight: 500;
-  color: var(--color-text-muted);
-  padding: var(--ds-space-1) var(--ds-space-inline-x);
-  border-radius: var(--ds-radius-chip);
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-.ud-hdim:hover { color: var(--color-text); }
-.ud-hdim[aria-checked="true"] {
-  background: var(--sapphire-edge-strong);
-  color: var(--color-text);
-  font-weight: 600;
 }
 .ud-dimlabel {
   font-size: var(--ds-fs-meta);
@@ -203,37 +155,6 @@
    2026-11-06；`.ud-select` 登记在标准的下拉成员表里，箭头 = 标准里的
    --nf-field-caret，只由 currentColor 组成）。 */
 .ud-select:disabled { opacity: 0.5; cursor: not-allowed; }
-.ud-colormode, .ud-drill-dims {
-  display: flex;
-  gap: var(--ds-space-half);
-  padding: var(--ds-space-half);
-  border-radius: var(--ds-radius-input);
-  background: var(--glass-etched-bg);
-}
-.ud-cm, .ud-dim {
-  border: none;
-  background: transparent;
-  font-size: var(--ds-fs-hint);
-  font-weight: 500;
-  color: var(--color-text-muted);
-  padding: var(--ds-space-1) var(--ds-space-inline-x);
-  border-radius: var(--ds-radius-chip);
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-.ud-cm:hover, .ud-dim:hover { color: var(--color-text); }
-.ud-cm[aria-checked="true"], .ud-dim[aria-checked="true"] {
-  background: var(--sapphire-edge-strong);
-  color: var(--color-text);
-  font-weight: 600;
-}
-/* .ud-select（<select>，usageDashboard.js:184）的焦点态已收编 css/inputFocus.css
-   （input-focus-ring 批 2026-11-05）；下列按键/开关仍走自己的描边环。 */
-.ud-srange:focus-visible, .ud-hdim:focus-visible,
-.ud-cm:focus-visible, .ud-dim:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
-}
 .ud-colormode { margin-left: auto; }
 
 /* ── Heatmap (v1.3: full year, horizontal scroll) ─────────────────── */

@@ -333,3 +333,85 @@ body.mobile-layer .ui-btn-icon {
   height: var(--mtap, 40px);
   min-height: var(--mtap, 40px);
 }
+
+/* ── 3. 标准横向分段切换条（Segmented Switch Bar · 单源基准 = 设置页 LLM Provider 切换条） ── */
+.ui-seg-bar {
+  display: flex;
+  align-items: stretch;
+  gap: var(--ds-space-half);
+  padding: var(--ds-space-half);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ctl-neutral-bg);
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ui-seg-bar--inline {
+  display: inline-flex;
+  width: auto;
+  max-width: 100%;
+}
+
+.ui-seg-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--ctl-neutral-ink);
+  font-family: var(--ds-font-ui);
+  font-size: var(--ds-fs-btn);
+  font-weight: var(--ds-fw-btn);
+  line-height: var(--ds-lh-tight);
+  padding: var(--ds-space-1h) var(--ds-space-1h);
+  border-radius: var(--ds-radius-pill);
+  cursor: pointer;
+  text-align: center;
+  /* 词面换行而不是撑宽（320px 极窄视口不溢出面板） */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  transition: background var(--dur-2) ease, color var(--dur-2) ease;
+  box-sizing: border-box;
+}
+
+.ui-seg-bar--inline .ui-seg-tab {
+  flex: 0 1 auto;
+  padding: var(--ds-space-1) var(--ds-space-inline-x, 10px);
+}
+
+.ui-seg-bar--compact .ui-seg-tab {
+  padding: var(--ds-space-1) var(--ds-space-inline-x, 10px);
+  font-size: var(--ds-fs-hint);
+}
+
+.ui-seg-tab[aria-selected="true"],
+.ui-seg-tab[aria-checked="true"],
+.ui-seg-tab.is-selected,
+.ui-seg-tab.active {
+  background: var(--ctl-primary-bg);
+  color: var(--ctl-primary-ink);
+}
+
+.ui-seg-tab:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+
+.ui-seg-tab:disabled,
+.ui-seg-tab[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (hover: hover) {
+  .ui-seg-tab[aria-selected="false"]:not(:disabled):not([aria-disabled="true"]):hover,
+  .ui-seg-tab[aria-checked="false"]:not(:disabled):not([aria-disabled="true"]):hover,
+  .ui-seg-tab:not([aria-selected="true"]):not([aria-checked="true"]):not(.is-selected):not(.active):not(:disabled):not([aria-disabled="true"]):hover {
+    background: var(--ctl-neutral-bg-hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-seg-tab {
+    transition-duration: 0.01ms;
+  }
+}

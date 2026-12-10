@@ -212,3 +212,150 @@ export function createUiPanel(opts = {}) {
 
   return { panel, header, titleEl, body, fabBar };
 }
+
+/**
+ * 为标准横向分段切换条（.ui-seg-bar）绑定键盘方向键导航（ArrowLeft / ArrowRight / Home / End）。
+ * @param {HTMLElement} bar
+ * @param {{
+ *   itemSelector?: string,
+ *   onSelect?: (btn: HTMLButtonElement, index: number) => void,
+ * }} [opts]
+ */
+export function bindUiSegmentedBar(bar, opts = {}) {
+  if (!bar || bar.dataset.uiSegBound === '1') return;
+  bar.dataset.uiSegBound = '1';
+  const itemSel = opts.itemSelector || '.ui-seg-tab, [role="tab"], [role="radio"]';
+  const getTabs = () => Array.from(bar.querySelectorAll(itemSel))
+    .filter((el) => el instanceof HTMLButtonElement && !el.disabled && el.getAttribute('aria-disabled') !== 'true' && !el.hidden);
+
+  bar.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    const tabs = getTabs();
+    if (!tabs.length) return;
+    const curIdx = tabs.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
+    if (curIdx < 0 && e.key !== 'Home' && e.key !== 'End') return;
+    e.preventDefault();
+    let nextIdx = 0;
+    if (e.key === 'ArrowRight') nextIdx = (curIdx + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (curIdx - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = tabs.length - 1;
+    const nextBtn = tabs[nextIdx];
+    if (nextBtn) {
+      nextBtn.focus();
+      if (typeof opts.onSelect === 'function') opts.onSelect(nextBtn, nextIdx);
+      else nextBtn.click();
+    }
+  });
+}
+
+/**
+ * 同步分段切换条内各选项的选中状态（aria-selected / aria-checked / is-selected / tabindex）。
+ * @param {HTMLElement} bar
+ * @param {string} activeValue
+ * @param {{
+ *   valueAttr?: string,
+ *   role?: 'tablist'|'radiogroup',
+ *   activeClass?: string,
+ * }} [opts]
+ */
+export function setUiSegmentedValue(bar, activeValue, opts = {}) {
+  if (!bar) return;
+  const attr = opts.valueAttr || 'value';
+  const role = opts.role || (bar.getAttribute('role') === 'radiogroup' ? 'radiogroup' : 'tablist');
+  const stateAttr = role === 'radiogroup' ? 'aria-checked' : 'aria-selected';
+  const activeClass = opts.activeClass || '';
+  bar.querySelectorAll('.ui-seg-tab, [role="tab"], [role="radio"]').forEach((el) => {
+    if (!(el instanceof HTMLElement)) return;
+    const val = el.dataset[attr] ?? el.getAttribute(`data-${attr}`) ?? '';
+    const on = val === activeValue;
+    el.setAttribute(stateAttr, on ? 'true' : 'false');
+    el.setAttribute('tabindex', on ? '0' : '-1');
+    el.classList.toggle('is-selected', on);
+    if (activeClass) el.classList.toggle(activeClass, on);
+  });
+}
+
+/**
+ * 构建标准横向分段切换条（Segmented Switch Bar · 单源基准 = 设置页 LLM Provider 切换条）。
+ * 支持 tablist/tab (aria-selected) 与 radiogroup/radio (aria-checked) 两种 ARIA 语义，
+ * 内置 ArrowLeft/ArrowRight/Home/End 键盘导航与零溢出胶囊布局。
+ * @param {{
+ *   id?: string,
+ *   items: Array<{
+ *     value: string,
+ *     label: string,
+ *     id?: string,
+ *     title?: string,
+ *     disabled?: boolean,
+ *     dataset?: Record<string, string>,
+ *   }>,
+ *   value?: string,
+ *   role?: 'tablist'|'radiogroup',
+ *   ariaLabel?: string,
+ *   inline?: boolean,
+ *   compact?: boolean,
+ *   className?: string,
+ *   tabClassName?: string,
+ *   activeClass?: string,
+ *   valueAttr?: string,
+ *   onChange?: (value: string, item: any, btn: HTMLButtonElement) => void,
+ * }} opts
+ * @returns {HTMLDivElement}
+ */
+export function createUiSegmentedBar(opts) {
+  const role = opts.role === 'radiogroup' ? 'radiogroup' : 'tablist';
+  const itemRole = role === 'radiogroup' ? 'radio' : 'tab';
+  const stateAttr = role === 'radiogroup' ? 'aria-checked' : 'aria-selected';
+  const valueAttr = opts.valueAttr || 'value';
+  const activeClass = opts.activeClass || '';
+
+  const bar = document.createElement('div');
+  bar.className = [
+    'ui-seg-bar',
+    opts.inline ? 'ui-seg-bar--inline' : '',
+    opts.compact ? 'ui-seg-bar--compact' : '',
+    opts.className || '',
+  ].filter(Boolean).join(' ');
+  if (opts.id) bar.id = opts.id;
+  bar.setAttribute('role', role);
+  if (opts.ariaLabel) bar.setAttribute('aria-label', opts.ariaLabel);
+
+  const items = Array.isArray(opts.items) ? opts.items : [];
+  const initialValue = opts.value ?? (items[0]?.value ?? '');
+
+  for (const item of items) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = ['ui-seg-tab', opts.tabClassName || ''].filter(Boolean).join(' ');
+    if (item.id) btn.id = item.id;
+    btn.setAttribute('role', itemRole);
+    const isOn = item.value === initialValue;
+    btn.setAttribute(stateAttr, isOn ? 'true' : 'false');
+    btn.setAttribute('tabindex', isOn ? '0' : '-1');
+    if (isOn) {
+      btn.classList.add('is-selected');
+      if (activeClass) btn.classList.add(activeClass);
+    }
+    btn.dataset[valueAttr] = item.value;
+    if (item.dataset) {
+      for (const [k, v] of Object.entries(item.dataset)) {
+        btn.dataset[k] = v;
+      }
+    }
+    btn.textContent = item.label;
+    if (item.title) btn.title = item.title;
+    if (item.disabled) btn.disabled = true;
+
+    btn.addEventListener('click', () => {
+      if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
+      if (btn.getAttribute(stateAttr) === 'true') return;
+      setUiSegmentedValue(bar, item.value, { valueAttr, role, activeClass });
+      if (typeof opts.onChange === 'function') opts.onChange(item.value, item, btn);
+    });
+    bar.appendChild(btn);
+  }
+
+  bindUiSegmentedBar(bar);
+  return bar;
+}

@@ -49,6 +49,7 @@ import { h, frag } from '../dom.js';
 import { escapeHtml } from '../utils.js';
 import { authHeaders } from '../flowHelpers.js';
 import { toggleHTML, setToggleState } from '../toggle.js';
+import { createUiSegmentedBar, bindUiSegmentedBar } from '../uiKit.js';
 import { providerCardHTML, addProviderButtonHTML, bindCardRemove, bindCardSelect } from '../cfgProviderCard.js';
 import { showProviderForm, showProviderModal, protocolFormLabel, saveProviderWithAck, flushConfigToServer } from './providersUi.js';
 import { imagegenTestButtonHTML, imagegenTestResultsHTML, bindImagegenTestButtons } from './imagegenTestButton.js';
@@ -384,11 +385,13 @@ function domainSpec(id) {
 
 /** Shared segmented-control DOM; callers own semantics and state. */
 export function createSegmentedRow() {
-  return h('div', { class: 'nf-ptabs' });
+  const row = h('div', { class: 'ui-seg-bar nf-ptabs' });
+  bindUiSegmentedBar(row);
+  return row;
 }
 
 export function createSegmentedButton() {
-  return h('button', { type: 'button', class: 'nf-ptab' });
+  return h('button', { type: 'button', class: 'ui-seg-tab nf-ptab' });
 }
 
 /** 整面板 HTML（类型标签 + 类型级附加行 + 统一列表 + 新增钮）。 */
@@ -417,11 +420,26 @@ export function providerPanelDOM() {
       ? cardsFragment
       : h('div', { class: 'cfg-hint' }, t('settings.cfgCard.emptyHint'));
   const drift = (typeFace && typeFace.domains || []).some((d) => !DOMAIN_SPECS[d.id]);
+  const tabsBar = createUiSegmentedBar({
+    id: 'provider-type-tabs',
+    className: 'nf-ptabs',
+    tabClassName: 'nf-ptab',
+    valueAttr: 'providerType',
+    value: current,
+    items: ids.map((id) => ({ value: id, label: tabLabel(id) })),
+    onChange: (id) => {
+      if (!id || id === currentType()) return;
+      const focusViaKb = document.activeElement?.closest('#provider-type-tabs') !== null;
+      activeType = id;
+      paintProviderPanel();
+      if (focusViaKb) {
+        const nextBtn = document.querySelector(`#provider-type-tabs [data-provider-type="${id}"]`);
+        if (nextBtn instanceof HTMLElement) nextBtn.focus();
+      }
+    },
+  });
   const panel = h('div', { class: 'nf-provider-panel', 'data-provider-panel': true, 'data-type': current }, [
-    h('div', { class: 'nf-ptabs', role: 'tablist', id: 'provider-type-tabs' }, ids.map((id) => h('button', {
-      type: 'button', class: 'nf-ptab', role: 'tab', 'data-provider-type': id,
-      'aria-selected': id === current ? 'true' : 'false',
-    }, tabLabel(id)))),
+    tabsBar,
     typeFaceError && h('div', { class: 'cfg-hint nf-provider-face-error', id: 'provider-face-error' }, t('settings.providerTypesError')),
     drift && h('div', { class: 'cfg-hint nf-provider-face-error', id: 'provider-face-drift' }, t('settings.providerTypesDrift')),
     h('div', { id: 'provider-type-extra' }, [
@@ -543,16 +561,6 @@ export async function refreshProjections() {
 // ── 事件绑定（每次重画后重绑：节点随 innerHTML 重建）───────────────────────
 
 function bindPanelEvents(host) {
-  // 类型标签：选中即筛选 + 定为新增表单的类型（同一份状态，零第二处）。
-  host.querySelectorAll('[data-provider-type]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = /** @type {HTMLElement} */ (btn).dataset.providerType || '';
-      if (!id || id === currentType()) return;
-      activeType = id;
-      paintProviderPanel();
-    });
-  });
-
   // 列表：点卡片 = 编辑（与 LLM 面既有交互同一条），× = 删除（统一确认框）。
   const list = document.getElementById('provider-list');
   bindCardSelect(list, (name) => { if (name) openProviderForm(name); });

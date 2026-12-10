@@ -24,6 +24,7 @@ import state from './state.js';
 import { authHeaders } from './flowHelpers.js';
 import { createIconsIn } from './utils.js';
 import { withFocusKey } from './focusTrap.js';
+import { createUiSegmentedBar } from './uiKit.js';
 
 /** Providers known not to report cache fields (spec §6.9c).
  *  Empty since 2026-08-21: reconciliation (report f5e80ca §4 F2) confirmed kimi
@@ -199,24 +200,23 @@ function buildShell() {
   const statsWrap = el('div', 'ud-stats');
   const statsRow = el('div', 'ud-stats-row');
   const statsLabel = el('span', 'ud-stats-label', t('usage.statsRangeLabel'));
-  const ranges = el('div', 'ud-sranges');
-  ranges.id = 'usage-stats-ranges';
-  ranges.setAttribute('role', 'radiogroup');
-  ranges.setAttribute('aria-label', t('usage.statsRangeLabel'));
-  for (const [val, key] of [['1d', 'usage.stats.1d'], ['1w', 'usage.stats.1w'], ['1m', 'usage.stats.1m'], ['3m', 'usage.stats.3m']]) {
-    const b = el('button', 'ud-srange', t(key));
-    b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', String(val === statRange));
-    b.dataset.range = val;
-    b.addEventListener('click', () => {
-      if (statRange === val) return;
+  const ranges = createUiSegmentedBar({
+    id: 'usage-stats-ranges',
+    className: 'ud-sranges',
+    tabClassName: 'ud-srange',
+    role: 'radiogroup',
+    valueAttr: 'range',
+    inline: true,
+    compact: true,
+    ariaLabel: t('usage.statsRangeLabel'),
+    value: statRange,
+    items: [['1d', 'usage.stats.1d'], ['1w', 'usage.stats.1w'], ['1m', 'usage.stats.1m'], ['3m', 'usage.stats.3m']]
+      .map(([val, key]) => ({ value: val, label: t(key) })),
+    onChange: (val) => {
       statRange = val;
-      for (const r of ranges.querySelectorAll('.ud-srange')) r.setAttribute('aria-checked', 'false');
-      b.setAttribute('aria-checked', 'true');
       loadSummary(); // heatmap untouched (zero coupling, ruling ④)
-    });
-    ranges.appendChild(b);
-  }
+    },
+  });
   statsRow.append(statsLabel, ranges);
   const summary = el('div', '');
   summary.id = 'usage-summary';
@@ -225,40 +225,39 @@ function buildShell() {
 
   // heatmap controls (ruling ⑤ dimension + v1.1 color mode)
   const heatControls = el('div', 'ud-heat-controls');
-  const dimSeg = el('div', 'ud-hdims');
-  dimSeg.id = 'usage-heat-dims';
-  dimSeg.setAttribute('role', 'radiogroup');
-  dimSeg.setAttribute('aria-label', t('usage.heatDim'));
-  for (const [dim, key] of [['total', 'usage.heatDim.total'], ['model', 'usage.heatDim.model'], ['agent', 'usage.heatDim.agent']]) {
-    const b = el('button', 'ud-hdim', t(key));
-    b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', String(dim === heatDim));
-    b.dataset.dim = dim;
-    b.addEventListener('click', () => {
-      if (heatDim === dim) return;
+  const dimSeg = createUiSegmentedBar({
+    id: 'usage-heat-dims',
+    className: 'ud-hdims',
+    tabClassName: 'ud-hdim',
+    role: 'radiogroup',
+    valueAttr: 'dim',
+    inline: true,
+    compact: true,
+    ariaLabel: t('usage.heatDim'),
+    value: heatDim,
+    items: [['total', 'usage.heatDim.total'], ['model', 'usage.heatDim.model'], ['agent', 'usage.heatDim.agent']]
+      .map(([dim, key]) => ({ value: dim, label: t(key) })),
+    onChange: (dim) => {
       heatDim = dim;
-      for (const r of dimSeg.querySelectorAll('.ud-hdim')) r.setAttribute('aria-checked', 'false');
-      b.setAttribute('aria-checked', 'true');
       switchHeatDim();
-    });
-    dimSeg.appendChild(b);
-  }
-  const colorModeWrap = el('div', 'ud-colormode');
-  colorModeWrap.setAttribute('role', 'radiogroup');
-  colorModeWrap.setAttribute('aria-label', t('usage.colorMode'));
-  for (const [mode, key] of [['cost', 'usage.colorMode.cost'], ['hitRate', 'usage.colorMode.hitRate']]) {
-    const b = el('button', 'ud-cm', t(key));
-    b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', String(mode === colorMode));
-    b.dataset.mode = mode;
-    b.addEventListener('click', () => {
+    },
+  });
+  const colorModeWrap = createUiSegmentedBar({
+    className: 'ud-colormode',
+    tabClassName: 'ud-cm',
+    role: 'radiogroup',
+    valueAttr: 'mode',
+    inline: true,
+    compact: true,
+    ariaLabel: t('usage.colorMode'),
+    value: colorMode,
+    items: [['cost', 'usage.colorMode.cost'], ['hitRate', 'usage.colorMode.hitRate']]
+      .map(([mode, key]) => ({ value: mode, label: t(key) })),
+    onChange: (mode) => {
       colorMode = mode;
-      for (const r of colorModeWrap.querySelectorAll('.ud-cm')) r.setAttribute('aria-checked', 'false');
-      b.setAttribute('aria-checked', 'true');
       renderHeatmap();
-    });
-    colorModeWrap.appendChild(b);
-  }
+    },
+  });
   const dimLabel = el('span', 'ud-dimlabel');
   dimLabel.id = 'usage-dimlabel';
   dimLabel.hidden = true;
@@ -1029,20 +1028,22 @@ async function loadDrill(dateKey) {
   const dTitle = el('span', '', t('usage.drilldownTitle', { date: fmtDateLong(from) }));
   dTitle.id = 'usage-drill-title';
   header.appendChild(dTitle);
-  const dims = el('div', 'ud-drill-dims');
-  dims.setAttribute('role', 'radiogroup');
-  for (const [dim, key] of [['agent', 'usage.dim.agent'], ['provider', 'usage.dim.provider'], ['model', 'usage.dim.model']]) {
-    const b = el('button', 'ud-dim', t(key));
-    b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', String(dim === drillDim));
-    b.addEventListener('click', () => {
+  const dims = createUiSegmentedBar({
+    className: 'ud-drill-dims',
+    tabClassName: 'ud-dim',
+    role: 'radiogroup',
+    valueAttr: 'dim',
+    inline: true,
+    compact: true,
+    ariaLabel: t('usage.drilldownTitle', { date: fmtDateLong(from) }),
+    value: drillDim,
+    items: [['agent', 'usage.dim.agent'], ['provider', 'usage.dim.provider'], ['model', 'usage.dim.model']]
+      .map(([dim, key]) => ({ value: dim, label: t(key) })),
+    onChange: (dim) => {
       drillDim = dim;
-      for (const r of dims.querySelectorAll('.ud-dim')) r.setAttribute('aria-checked', 'false');
-      b.setAttribute('aria-checked', 'true');
       loadDrill(dateKey);
-    });
-    dims.appendChild(b);
-  }
+    },
+  });
   const closeD = el('button', 'ui-close-btn nf-glass', '');
   closeD.type = 'button';
   closeD.innerHTML = '<i data-lucide="x"></i>';
