@@ -408,4 +408,60 @@ class WikiServiceSpec extends CatsEffectSuite:
     })
   }
 
+  test("createTerm auto-initializes vault, writes GLOSSARY.md, enforces 100-char limit, deduplicates idempotently, and invalidates graph cache") {
+    val s = svc
+    val betaVault = tempRoot / "projects" / "beta" / ".stand" / "docs"
+    val term100 = "x" * 100
+    val term101 = "x" * 101
+    (for
+      // Pre-warm graph cache on beta (no vault / no GLOSSARY.md yet)
+      g0 <- s.graph(Some("beta"))
+      _ = assert(
+        !g0.hcursor.downField("nodes").as[List[io.circe.Json]].getOrElse(Nil)
+          .exists(n => str(n, "rel").contains("GLOSSARY.md"))
+      )
+
+      // 101 chars -> TooLong, not written
+      tooLong <- s.createTerm("beta", term101, "Should not be written")
+      _ = assert(tooLong == Left(WikiService.CreateTermError.TooLong(101, 100)))
+      _ = assert(!os.exists(betaVault / "GLOSSARY.md"))
+
+      // 100 chars -> allowed and auto-initializes vault
+      ok100 <- s.createTerm("beta", term100, "Exact boundary term")
+      _ = assertEquals(ok100.toOption.flatMap(_.hcursor.downField("created").as[Boolean].toOption), Some(true))
+
+      // Normal ASCII + CJK term creation
+      res1 <- s.createTerm("beta", "Context Fence", "Encapsulates selected text and surrounding context.\nSecond line.")
+      j1 = res1.toOption.get
+      _ = assertEquals(j1.hcursor.downField("created").as[Boolean].toOption, Some(true))
+      _ = assertEquals(j1.hcursor.downField("existed").as[Boolean].toOption, Some(false))
+      _ = assertEquals(j1.hcursor.downField("term").downField("slug").as[String].toOption, Some("context-fence"))
+      _ = assertEquals(j1.hcursor.downField("term").downField("rel").as[String].toOption, Some("GLOSSARY.md"))
+
+      // Case-insensitive idempotent duplicate skip
+      dup <- s.createTerm("beta", "context fence", "Another definition")
+      dj = dup.toOption.get
+      _ = assertEquals(dj.hcursor.downField("created").as[Boolean].toOption, Some(false))
+      _ = assertEquals(dj.hcursor.downField("existed").as[Boolean].toOption, Some(true))
+      _ = assertEquals(dj.hcursor.downField("term").downField("name").as[String].toOption, Some("Context Fence"))
+
+      // Verify GLOSSARY.md is parseable by WikiIndex
+      raw = os.read(betaVault / "GLOSSARY.md")
+      parsed = WikiIndex.parseDoc("GLOSSARY.md", raw)
+      parsedTerms = WikiIndex.termsOf("GLOSSARY.md", parsed)
+      _ = assert(parsedTerms.exists(_.name == "Context Fence"), s"parsedTerms=$parsedTerms")
+      _ = assert(parsedTerms.exists(_.anchor == "#^term-context-fence"))
+
+      // Verify WikiService.graph immediately sees the new term (cache invalidated)
+      g1 <- s.graph(Some("beta"))
+      nodes = g1.hcursor.downField("nodes").as[List[io.circe.Json]].getOrElse(Nil)
+      glossaryNode = nodes.find(n => str(n, "rel").contains("GLOSSARY.md"))
+      _ = assert(glossaryNode.isDefined, s"GLOSSARY.md node missing in graph: ${g1.spaces2}")
+      graphTerms = glossaryNode.get.hcursor.downField("terms").as[List[io.circe.Json]].getOrElse(Nil)
+      _ = assert(graphTerms.exists(t => str(t, "name").contains("Context Fence")), s"graphTerms=$graphTerms")
+    yield ()).guarantee(IO {
+      os.remove.all(tempRoot / "projects" / "beta" / ".stand")
+    })
+  }
+
 end WikiServiceSpec

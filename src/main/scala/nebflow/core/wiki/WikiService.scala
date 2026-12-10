@@ -147,6 +147,152 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
    * ([[ProjectStore.ledgerDocsDir]]: `projects/<name>/.stand/docs`, author
    * ruling 2026-11-03) — never the workspace `docs/` dir.
    */
+  private val termWriteLock = new Object()
+
+  /**
+   * Create (or idempotently return) a glossary term in `<dataRoot>/projects/<project>/.stand/docs/GLOSSARY.md`.
+   * - Term length must be 1..100 trimmed characters (>100 returns `TooLong` without writing).
+   * - Case-insensitive and same-slug duplicates are skipped idempotently (`existed: true, created: false`).
+   * - Auto-initializes the project's `.stand/docs/` vault when absent.
+   * - Invalidates in-memory graph cache and triggers an asynchronous `terms.db` rebuild.
+   */
+  def createTerm(
+    project: String,
+    term: String,
+    definition: String,
+    sourcePath: Option[String] = None
+  ): IO[Either[WikiService.CreateTermError, Json]] =
+    val cleanProj = project.trim
+    val cleanTerm = WikiService.sanitizeSingleLine(term)
+    val cleanDef = WikiService.sanitizeDefinition(definition)
+    if cleanProj.isEmpty then IO.pure(Left(WikiService.CreateTermError.BadRequest("project is required")))
+    else if cleanTerm.isEmpty then IO.pure(Left(WikiService.CreateTermError.BadRequest("term is required")))
+    else if cleanTerm.length > WikiService.MaxAutoTermLength then
+      IO.pure(
+        Left(
+          WikiService.CreateTermError.TooLong(
+            cleanTerm.length,
+            WikiService.MaxAutoTermLength
+          )
+        )
+      )
+    else if cleanDef.isEmpty then IO.pure(Left(WikiService.CreateTermError.BadRequest("definition is required")))
+    else
+      ProjectStore.load(cleanProj).flatMap {
+        case None =>
+          IO.pure(Left(WikiService.CreateTermError.BadRequest(s"project '$cleanProj' not found")))
+        case Some(pd) if !ProjectStore.isLocalDevice(pd) =>
+          IO.pure(
+            Left(
+              WikiService.CreateTermError.BadRequest(
+                s"project '$cleanProj' lives on device '${deviceOf(pd)}' — create terms on that device"
+              )
+            )
+          )
+        case Some(pd) =>
+          val vault = ProjectStore.ledgerDocsDir(pd.name)
+          val slug = WikiService.termSlug(cleanTerm)
+          val anchor = s"#^term-$slug"
+          val rel = "GLOSSARY.md"
+          val _ = sourcePath // reserved for future provenance; all project docs land in GLOSSARY.md
+          IO.blocking {
+            termWriteLock.synchronized {
+              os.makeDir.all(vault / WikiIndex.AttachmentsDirName)
+              val glossaryFile = vault / rel
+              val existingContent =
+                if os.exists(glossaryFile) then os.read(glossaryFile)
+                else ""
+              val existingTerms =
+                if existingContent.nonEmpty then
+                  WikiIndex.termsOf(rel, WikiIndex.parseDoc(rel, existingContent))
+                else Nil
+              val key = cleanTerm.toLowerCase
+              val duplicate = existingTerms.find { t =>
+                WikiIndex.termKeys(t).contains(key) || t.anchor.equalsIgnoreCase(anchor)
+              }
+              duplicate match
+                case Some(hit) =>
+                  val hitSlug = hit.anchor.stripPrefix("#^term-").stripPrefix("#^")
+                  Right(
+                    Json.obj(
+                      "created" -> false.asJson,
+                      "existed" -> true.asJson,
+                      "term" -> Json.obj(
+                        "name" -> hit.name.asJson,
+                        "definition" -> hit.definition.asJson,
+                        "slug" -> hitSlug.asJson,
+                        "rel" -> hit.rel.asJson,
+                        "anchor" -> hit.anchor.asJson,
+                        "project" -> pd.name.asJson
+                      )
+                    )
+                  )
+                case None =>
+                  val line = s"- $cleanTerm — $cleanDef #proj/${pd.name} ^term-$slug\n"
+                  val header =
+                    if os.exists(glossaryFile) && existingContent.nonEmpty then
+                      if existingContent.endsWith("\n") then existingContent else existingContent + "\n"
+                    else
+                      s"""---
+                         |type: glossary
+                         |status: active
+                         |---
+                         |
+                         |# Glossary
+                         |
+                         |""".stripMargin
+                  val nextContent = header + line
+                  val tmpFile = vault / s".GLOSSARY.md.tmp-${java.util.UUID.randomUUID().toString.take(8)}"
+                  try
+                    os.write.over(tmpFile, nextContent)
+                    os.move(tmpFile, glossaryFile, replaceExisting = true, atomicMove = true)
+                  catch
+                    case _: Throwable =>
+                      os.write.over(glossaryFile, nextContent)
+                      if os.exists(tmpFile) then os.remove(tmpFile)
+                  Right(
+                    Json.obj(
+                      "created" -> true.asJson,
+                      "existed" -> false.asJson,
+                      "term" -> Json.obj(
+                        "name" -> cleanTerm.asJson,
+                        "definition" -> cleanDef.asJson,
+                        "slug" -> slug.asJson,
+                        "rel" -> rel.asJson,
+                        "anchor" -> anchor.asJson,
+                        "project" -> pd.name.asJson
+                      )
+                    )
+                  )
+              end match
+            }
+          }.flatMap { res =>
+            res match
+              case Right(json) if json.hcursor.downField("created").as[Boolean].getOrElse(false) =>
+                invalidateProjectCache(pd.name)
+                triggerAsyncTermsRebuild() *> IO.pure(res)
+              case _ => IO.pure(res)
+          }.handleErrorWith(e => IO.pure(Left(WikiService.CreateTermError.BadRequest(msgOf(e)))))
+      }
+
+  private def invalidateProjectCache(projectName: String): Unit =
+    cacheState.updateAndGet { m =>
+      m.filterNot { case (k, _) =>
+        k == "merged" || k == s"p:$projectName" || k.startsWith(s"p:$projectName|")
+      }
+    }
+    ()
+
+  private def triggerAsyncTermsRebuild(): IO[Unit] =
+    IO.blocking {
+      val dr = PathUtil.dataRoot
+      val dbPath = TermsEngine.resolveDbPath(dr, None)
+      TermsEngine.rebuild(dr, dbPath, None, None, None)
+      ()
+    }.handleErrorWith(e => IO(logger.warnSync(s"wiki: async terms.db rebuild skipped: ${msgOf(e)}")))
+      .start
+      .void
+
   def ensureVault(project: String): IO[Either[String, Json]] =
     ProjectStore.load(project).flatMap {
       case None => IO.pure(Left(s"project '$project' not found"))
@@ -1361,6 +1507,44 @@ class WikiService(neblinkService: Option[NeblinkServicePort] = None):
 end WikiService
 
 object WikiService:
+
+  val MaxAutoTermLength = 100
+
+  sealed trait CreateTermError:
+    def message: String
+  object CreateTermError:
+    final case class BadRequest(message: String) extends CreateTermError
+    final case class TooLong(length: Int, maxLength: Int) extends CreateTermError:
+      def message: String = s"term length ($length) exceeds $maxLength characters"
+
+  def sanitizeSingleLine(s: String): String =
+    Option(s).getOrElse("").replaceAll("[\\r\\n\\t]+", " ").replaceAll("\\s+", " ").trim
+
+  def sanitizeDefinition(s: String): String =
+    sanitizeSingleLine(s)
+      .replaceAll("\\s+\\^[A-Za-z0-9][A-Za-z0-9-]*\\s*$", "")
+      .replaceAll("\\s+#[A-Za-z0-9_/-]+\\s*$", "")
+      .trim
+
+  /**
+   * Generate an Obsidian-compatible block-id slug (`[a-z0-9-]+`) for `^term-<slug>`.
+   * Pure ASCII terms use kebab-case (e.g. "Context Fence" -> "context-fence");
+   * terms containing non-ASCII characters append a short deterministic SHA-256 hex
+   * suffix so distinct CJK terms never collide on `^term-` block IDs.
+   */
+  def termSlug(term: String): String =
+    val norm = sanitizeSingleLine(term).toLowerCase
+    val asciiPart = norm
+      .replaceAll("[^a-z0-9]+", "-")
+      .replaceAll("^-+|-+$", "")
+    val hasNonAscii = norm.exists(c => c > 127)
+    if asciiPart.nonEmpty && !hasNonAscii then asciiPart.take(48).replaceAll("-+$", "")
+    else
+      val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(norm.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+      val hex = digest.take(4).map("%02x".format(_)).mkString
+      if asciiPart.nonEmpty then s"${asciiPart.take(32).replaceAll("-+$", "")}-$hex"
+      else hex
 
   // ── 远程扫描门控（第 2 阶段条目 4，作者裁定 2026-12-01）──
   // 病灶：wiki 面板 ~40s 一拍拉图，每拍都对离线设备付一次拨号并落一条

@@ -256,6 +256,51 @@ const zoomBridgeScript = `<script>
 })();
 <\/script>`;
 
+const selectionBridgeScript = `<script>
+(function(){
+  var timer=0;
+  function post(msg){ try{ parent.postMessage(msg,'*'); }catch(_){} }
+  function emit(){
+    timer=0;
+    try{
+      var sel=window.getSelection();
+      if(!sel||sel.rangeCount===0||sel.isCollapsed){ post({_nfCanvasSelection:null}); return; }
+      var text=String(sel.toString()||'');
+      if(!text.trim()){ post({_nfCanvasSelection:null}); return; }
+      var range=sel.getRangeAt(0);
+      var rect=range.getBoundingClientRect();
+      if(!rect||(rect.width<=0&&rect.height<=0)){
+        var rects=range.getClientRects();
+        if(rects&&rects.length) rect=rects[0];
+      }
+      if(!rect||(rect.width<=0&&rect.height<=0)){ post({_nfCanvasSelection:null}); return; }
+      var before=''; var after='';
+      try{
+        var scope=document.body||document.documentElement;
+        if(scope){
+          var rb=document.createRange(); rb.selectNodeContents(scope); rb.setEnd(range.startContainer,range.startOffset);
+          before=rb.toString().slice(-400);
+          var ra=document.createRange(); ra.selectNodeContents(scope); ra.setStart(range.endContainer,range.endOffset);
+          after=ra.toString().slice(0,400);
+        }
+      }catch(_){}
+      post({_nfCanvasSelection:{text:text,before:before,after:after,rect:{left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom,width:rect.width,height:rect.height}}});
+    }catch(_){}
+  }
+  function schedule(delay){
+    if(timer) clearTimeout(timer);
+    timer=setTimeout(emit,delay);
+  }
+  document.addEventListener('selectionchange',function(){ schedule(45); });
+  document.addEventListener('mouseup',function(){ schedule(0); });
+  document.addEventListener('touchend',function(){ schedule(20); },{passive:true});
+  window.addEventListener('scroll',function(){ schedule(45); },{passive:true,capture:true});
+  window.addEventListener('message',function(e){
+    if(e.data&&e.data._nfClearSelection){ try{ window.getSelection().removeAllRanges(); }catch(_){} }
+  });
+})();
+<\/script>`;
+
 /** Watch for system theme changes and propagate CSS vars to all Canvas HTML iframes.
  *  Initialized once on first viewHtml call. */
 let _canvasThemeWatcherInit = false;
@@ -566,7 +611,7 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
   <\/script>`;
 
   // 6. Assemble srcdoc with base styles (transparent bg, theme-aware, scrollable)
-  const srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCSS}${graphvizCSS}html,body{margin:0;padding:0;font-size:var(--ds-fs-title);line-height:1.5;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;background:var(--color-bg,var(--color-surface,white));color:var(--color-text,#1a1a1a);overflow:auto;}*,*:before,*:after{box-sizing:inherit;}svg{max-width:100%;height:auto;}img{max-width:100%;height:auto;}mark.nf-find-hit{background:rgba(255,213,0,0.45);color:inherit;}mark.nf-find-current{background:rgba(94,106,210,0.55);color:#fff;}</style></head><body>${html}${refSelectScript}${localLinkNavScript()}${frameFindMarkup()}${zoomBridgeScript}${svgInlineScript}${imgClickMarkup}${anchorNavScript}${themePropScript}</body></html>`;
+  const srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCSS}${graphvizCSS}html,body{margin:0;padding:0;font-size:var(--ds-fs-title);line-height:1.5;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;background:var(--color-bg,var(--color-surface,white));color:var(--color-text,#1a1a1a);overflow:auto;}*,*:before,*:after{box-sizing:inherit;}svg{max-width:100%;height:auto;}img{max-width:100%;height:auto;}mark.nf-find-hit{background:rgba(255,213,0,0.45);color:inherit;}mark.nf-find-current{background:rgba(94,106,210,0.55);color:#fff;}</style></head><body>${html}${refSelectScript}${localLinkNavScript()}${frameFindMarkup()}${zoomBridgeScript}${selectionBridgeScript}${svgInlineScript}${imgClickMarkup}${anchorNavScript}${themePropScript}</body></html>`;
 
   const iframe = document.createElement('iframe');
   iframe.style.width = '100%';

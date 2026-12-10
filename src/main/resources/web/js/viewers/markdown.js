@@ -801,6 +801,69 @@ export async function termLinkify(host, projectName, isCurrent) {
   try { return renderAutoTerms(host, data, projectName || null, ''); } catch { return 0; }
 }
 
+/**
+ * Inject a newly created glossary term into the in-memory wiki graph cache so
+ * `renderAutoTerms` and `resolveTermKey` immediately recognize it without waiting
+ * for a full `/api/wiki/graph` refetch.
+ * @param {{ name: string, definition?: string, slug?: string, rel?: string, anchor?: string }} termObj
+ * @param {string|null} [projectName]
+ */
+export function injectTermIntoGraphCache(termObj, projectName) {
+  if (!termObj || !termObj.name || !wikiIndexCache || !wikiIndexCache.data) return false;
+  const data = wikiIndexCache.data;
+  if (!Array.isArray(data.nodes)) data.nodes = [];
+  const proj = projectName || termObj.project || '';
+  const rel = termObj.rel || 'GLOSSARY.md';
+  let node = data.nodes.find((n) => n && n.rel === rel && (!proj || n.project === proj || (n.project && n.project.name === proj)));
+  if (!node) {
+    node = {
+      id: proj ? `${proj}:${rel}` : rel,
+      rel,
+      title: 'Glossary',
+      project: proj || undefined,
+      terms: [],
+    };
+    data.nodes.push(node);
+  }
+  if (!Array.isArray(node.terms)) node.terms = [];
+  const key = String(termObj.name).trim().toLowerCase();
+  if (!node.terms.some((t) => t && String(t.name || '').trim().toLowerCase() === key)) {
+    node.terms.push({
+      name: termObj.name,
+      aliases: [],
+      source: 'glossary',
+      rel,
+      anchor: termObj.anchor || (termObj.slug ? `#^term-${termObj.slug}` : ''),
+      definition: `${termObj.name} — ${termObj.definition || ''}`,
+      tags: [],
+    });
+  }
+  termKeyIndexCache.delete(data);
+  wikiIndexCache.at = Date.now();
+  return true;
+}
+
+/**
+ * Re-run `renderAutoTerms` on an already-rendered Markdown pane after a new term
+ * is added to the glossary so newly created terms highlight immediately.
+ * @param {HTMLElement|null} paneEl
+ * @param {string|null} [projectName]
+ * @param {string} [absPath]
+ */
+export async function refreshAutoTermsInPane(paneEl, projectName, absPath) {
+  if (!paneEl) return 0;
+  const mdViewer = paneEl.classList?.contains('md-viewer')
+    ? paneEl
+    : /** @type {HTMLElement|null} */ (paneEl.querySelector?.('.md-viewer'));
+  if (!mdViewer) return 0;
+  let data = wikiIndexCache && wikiIndexCache.data ? wikiIndexCache.data : null;
+  if (!data) {
+    try { data = await wikiGraph(); } catch { data = null; }
+  }
+  if (!data) return 0;
+  try { return renderAutoTerms(mdViewer, data, projectName || null, absPath || ''); } catch { return 0; }
+}
+
 /** The canvas tab id hosting this viewer — the single-layer source a reference
  * jump records (F5 返回原文档；canvas.js openWorkspaceItem 消费). */
 function refSourceTabId(mdViewer) {

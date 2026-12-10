@@ -48,16 +48,17 @@ function closeCard(restore = true) {
   card.remove();
   active = null;
   onClose?.();
-  if (restore && trigger.isConnected) trigger.focus();
+  if (restore && trigger && trigger.isConnected && typeof trigger.focus === 'function') trigger.focus();
 }
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && active) { e.preventDefault(); closeCard(); }
 });
 document.addEventListener('pointerdown', e => {
-  if (active && !active.card.contains(e.target) && !active.trigger.contains(e.target)) {
+  const inTrigger = active && active.trigger && typeof active.trigger.contains === 'function' && active.trigger.contains(e.target);
+  if (active && !active.card.contains(e.target) && !inTrigger) {
     const trigger = active.trigger;
     closeCard(false);
-    setTimeout(() => { if (trigger.isConnected && !active) trigger.focus(); }, 0);
+    setTimeout(() => { if (trigger && trigger.isConnected && typeof trigger.focus === 'function' && !active) trigger.focus(); }, 0);
   }
 }, true);
 document.addEventListener('canvas-tab-switched', () => closeCard(false));
@@ -108,20 +109,25 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
   button.addEventListener('click', () => { if (!term && !project) { closeCard(false); openDocument(resolvedPath); } });
   // Place the button immediately after the trigger in keyboard order without
   // relying on body insertion order.
-  card.addEventListener('keydown', e => { if (e.key === 'Tab' && e.shiftKey && document.activeElement === card.querySelector('button:not([hidden])')) { e.preventDefault(); trigger.focus(); } });
-  trigger.addEventListener('keydown', function enterCard(e) {
-    if (!active || active.trigger !== trigger) { trigger.removeEventListener('keydown', enterCard); return; }
-    if (e.key === 'Tab' && !e.shiftKey) {
-      const action = card.querySelector(/** @type {'button'} */ ('button:not([hidden])'));
-      if (action) { e.preventDefault(); action.focus(); }
-    }
-  });
+  card.addEventListener('keydown', e => { if (e.key === 'Tab' && e.shiftKey && document.activeElement === card.querySelector('button:not([hidden])')) { e.preventDefault(); if (typeof trigger?.focus === 'function') trigger.focus(); } });
+  if (typeof trigger?.addEventListener === 'function') {
+    trigger.addEventListener('keydown', function enterCard(e) {
+      if (!active || active.trigger !== trigger) { trigger.removeEventListener?.('keydown', enterCard); return; }
+      if (e.key === 'Tab' && !e.shiftKey) {
+        const action = card.querySelector(/** @type {'button'} */ ('button:not([hidden])'));
+        if (action) { e.preventDefault(); action.focus(); }
+      }
+    });
+  }
   if (term) {
     card.setAttribute('aria-label', '词条预览');
     summary.setAttribute('aria-live', 'polite');
     pathEl.hidden = true;
     const header = document.createElement('div');
     header.className = 'document-term-header';
+    const badgeEl = document.createElement('span');
+    badgeEl.className = 'document-term-badge';
+    badgeEl.hidden = true;
     const closeBtn = createUiCloseButton({
       className: 'document-term-close',
       ariaLabel: t('termPreview.close'),
@@ -129,7 +135,7 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
       onClick: () => closeCard(true),
     });
     heading.replaceWith(header);
-    header.append(heading, closeBtn);
+    header.append(heading, badgeEl, closeBtn);
     const errorEl = document.createElement('div');
     errorEl.className = 'document-term-error';
     errorEl.setAttribute('role', 'status');
@@ -199,10 +205,35 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
       else button.removeAttribute('aria-label');
       button.onclick = data.open ? () => runWithPreflight(button, openLabel, data.open) : null;
 
+      if (data.badge) {
+        badgeEl.textContent = data.badge;
+        badgeEl.className = 'document-term-badge' + (data.badgeVariant ? ` is-${data.badgeVariant}` : '');
+        badgeEl.hidden = false;
+      } else {
+        badgeEl.textContent = '';
+        badgeEl.className = 'document-term-badge';
+        badgeEl.hidden = true;
+      }
+
       revealBtn.hidden = !data.reveal;
       revealBtn.disabled = false;
       revealBtn.textContent = '在文件浏览器中显示';
       revealBtn.onclick = data.reveal ? () => runWithPreflight(revealBtn, '在文件浏览器中显示', data.reveal) : null;
+
+      let followUpBtn = /** @type {HTMLButtonElement | null} */ (card.querySelector('.document-term-followup'));
+      if (typeof data.followUp === 'function' && !followUpBtn) {
+        followUpBtn = document.createElement('button');
+        followUpBtn.type = 'button';
+        followUpBtn.className = 'document-term-open document-term-secondary document-term-followup';
+        card.append(followUpBtn);
+      }
+      if (followUpBtn) {
+        followUpBtn.textContent = data.followUpLabel || '追问';
+        followUpBtn.hidden = typeof data.followUp !== 'function';
+        followUpBtn.onclick = typeof data.followUp === 'function'
+          ? () => { const fn = data.followUp; closeCard(false); fn(); }
+          : null;
+      }
 
       let retry = /** @type {HTMLButtonElement | null} */ (card.querySelector('.document-term-retry'));
       if (data.retry && !retry) {

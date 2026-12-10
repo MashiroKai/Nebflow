@@ -4440,11 +4440,46 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
 .document-term-card > strong,
 .document-term-header > strong {
   display: block;
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: var(--cv-hint-fs-h);
   font-weight: var(--cv-hint-fw-strong);
   line-height: var(--cv-hint-lh-h);
   color: var(--cv-hint-color-strong);
   word-break: break-word;
+}
+.document-term-badge {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 2px 7px;
+  border-radius: var(--ds-radius-pill, 999px);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  border: 1px solid var(--color-border, rgba(148, 163, 184, 0.35));
+  color: var(--cv-hint-color, var(--color-text));
+  background: rgba(148, 163, 184, 0.12);
+}
+.document-term-badge.is-created {
+  color: var(--color-success, #15803d);
+  border-color: rgba(34, 197, 94, 0.38);
+  background: rgba(34, 197, 94, 0.12);
+}
+.document-term-badge.is-existed {
+  color: var(--color-accent, #2563eb);
+  border-color: rgba(59, 130, 246, 0.35);
+  background: rgba(59, 130, 246, 0.1);
+}
+.document-term-badge.is-pending {
+  color: var(--cv-hint-color-dim, var(--color-text-muted));
+}
+.canvas-selection-ask-btn {
+  position: fixed;
+  z-index: 900;
+}
+.canvas-selection-ask-btn[hidden] {
+  display: none;
 }
 /* .document-term-close geometry/material/states owned by .ui-close-btn in glass.css */
 .document-term-summary {

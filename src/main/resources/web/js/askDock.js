@@ -2453,6 +2453,15 @@ function consumeFrame(msg) {
 
 // ── init（main.js 调用；幂等）─────────────────────────────────────────────
 
+export async function openAskWithSelection(selText) {
+  const txt = String(selText || '').trim();
+  if (!currentFile || !isAskableFile(currentFile)) return false;
+  if (!isOpen()) await open();
+  if (txt) prefillAskFromSelection(txt);
+  try { el?.input?.focus(); } catch { /* detached */ }
+  return true;
+}
+
 export function initAskDock() {
   if (inited) return;
   inited = true;
@@ -2493,3 +2502,4 @@ export function measureAskPanelChromeHeight(panel) {
 }
 uiBridge.isInsideAskDock = isInsideAskDock;
 uiBridge.measureAskPanelChromeHeight = measureAskPanelChromeHeight;
+uiBridge.openAskWithSelection = openAskWithSelection;

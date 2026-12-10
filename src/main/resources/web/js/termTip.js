@@ -264,7 +264,15 @@ export async function showTermTipCustom(a, data) {
   termTipLink = a;
   const generation = termTipGeneration;
   const card = await showDocumentTermCard(a, {
-    term: { title: data?.title || '', summary: data?.content || '' },
+    term: {
+      title: data?.title || '',
+      summary: data?.content || '',
+      metadata: data?.metadata || '',
+      badge: data?.badge || '',
+      badgeVariant: data?.badgeVariant || '',
+      followUp: data?.followUp,
+      followUpLabel: data?.followUpLabel || '',
+    },
     onClose: clearTermTip,
   });
   if (generation === termTipGeneration) termCard = card;
@@ -274,7 +282,15 @@ export async function showTermTipCustom(a, data) {
 export function updateTermTipCustom(a, data) {
   if (!termCard || typeof termCard.update !== 'function') return false;
   if (a && termTipLink && termTipLink !== a) return false;
-  termCard.update({ title: data?.title || '', summary: data?.content || '' });
+  termCard.update({
+    title: data?.title || '',
+    summary: data?.content || '',
+    metadata: data?.metadata || '',
+    badge: data?.badge || '',
+    badgeVariant: data?.badgeVariant || '',
+    followUp: data?.followUp,
+    followUpLabel: data?.followUpLabel || '',
+  });
   return true;
 }
 
