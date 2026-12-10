@@ -1,34 +1,67 @@
 /* projectPanel.css — Project 标签页卡片样式（#27 方向调整：参考 team 面板设计）。
    复用 .team-card 视觉基座（flowCss.js 注入），此处只定义项目专属字段。 */
 
+/* Stand 极简黑白灰实底不透明项目卡（与交付面板视觉统一） */
+.team-card.project-card {
+  --proj-bg: #ffffff;
+  --proj-subtle: #f4f4f5;
+  --proj-border: #e4e4e7;
+  --proj-fg: #18181b;
+  --proj-muted: #71717a;
+  flex: 1 0 100%;
+  width: 100%;
+  max-width: none;
+  background: var(--proj-bg);
+  color: var(--proj-fg);
+  border: 1px solid var(--proj-border);
+  border-radius: 12px;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-theme="dark"] .team-card.project-card {
+  --proj-bg: #16181c;
+  --proj-subtle: #1f2228;
+  --proj-border: #2c3038;
+  --proj-fg: #f4f4f5;
+  --proj-muted: #9ca3af;
+}
+
+.team-card.project-card .team-card-header {
+  background: transparent;
+  border-bottom: 1px solid var(--proj-border);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  padding: 10px 14px;
+}
+
 .project-card .project-fields {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-2);
-  padding: var(--ds-space-block-y) 14px var(--ds-space-3);
-  border-top: 1px solid var(--color-border);
-  margin-top: var(--ds-space-stack-gap);
+  gap: 7px;
+  padding: 10px 14px 12px;
+  border-top: none;
+  margin-top: 0;
 }
 
 .project-field {
   display: flex;
   align-items: center;
-  gap: var(--ds-space-2);
+  gap: 10px;
   min-width: 0;
+  min-height: 24px;
 }
 
 .project-field-label {
-  /* Fixed column so the values line up: 工作区 / AGENTS.md / 运行中 agent are
-     different widths and a ragged left edge on the value column reads as
-     three unrelated rows instead of one field table. */
   flex: 0 0 76px;
-  font: 500 var(--ds-fs-meta)/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  color: var(--color-text-muted);
+  font: 500 12px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: var(--proj-muted, var(--color-text-muted));
 }
 
 .project-field-value {
-  font: 400 var(--ds-fs-hint)/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  color: var(--color-text);
+  font: 400 12px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: var(--proj-fg, var(--color-text));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -36,92 +69,258 @@
 
 .project-field-value.mono {
   font-family: var(--font-mono, monospace);
-  color: var(--color-text-muted);
+  color: var(--proj-muted, var(--color-text-muted));
 }
 
-/* Running-agent count: a number that ticks with WS events — tabular figures
-   keep the row from jittering when it goes 9 → 10. */
 .project-field-value.tabular {
   font-variant-numeric: tabular-nums;
   font-weight: 500;
 }
 
-/* Description wraps instead of ellipsing — it is prose, not a path. */
 .project-field-value.desc {
   white-space: normal;
-  color: var(--color-text-muted);
+  color: var(--proj-muted, var(--color-text-muted));
   line-height: 1.5;
 }
 
-/* AGENTS.md entry — a text affordance, not another icon button: the row
-   already carries the label, so the action reads as a link. */
 .project-link-btn {
-  border-radius: var(--ds-radius-chip); /* 圆角标准批 2026-11-22（作者令「要圆角的框」「落为标准」· 规范 §2.6）：F7 判据下的环基座。 */
+  border-radius: 6px;
   border: none;
   background: transparent;
   padding: 0;
-  font: 500 var(--ds-fs-btn)/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  color: rgb(var(--sapphire) / 1);
+  font: 500 12px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: var(--proj-fg, var(--color-text));
+  text-decoration: underline;
+  text-underline-offset: 2px;
   cursor: pointer;
   transition: opacity 150ms ease;
 }
 @media (hover: hover) {
-  .project-link-btn:hover { opacity: 0.75; text-decoration: underline; }
+  .project-link-btn:hover { opacity: 0.72; }
 }
 
 .project-link-btn:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
-  /* round2：环规则不再改圆角（环半径 = 组件半径，§2.6）。 */ }
+  outline: 2px solid var(--proj-fg, #18181b);
+  outline-offset: 2px;
+}
 
-.project-open-btn {
+/* 分离式工作区打开双按钮（左：当前编辑器一键打开；右：独立选择编辑器下拉） */
+.project-open-split {
   flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--ds-radius-input);
+  display: inline-flex;
+  align-items: stretch;
+  margin-left: auto;
+  border: 1px solid var(--proj-border, var(--color-border));
+  border-radius: 8px;
+  background: var(--proj-bg, #ffffff);
+  overflow: hidden;
+}
+
+.project-open-primary,
+.project-open-caret {
+  border: 0;
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--proj-fg, var(--color-text));
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
-  margin-left: var(--ds-space-1);
-  transition: color 150ms ease, border-color 150ms ease, background 150ms ease;
+  height: 26px;
+  padding: 0;
+  font: 500 12px/1 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  transition: background 120ms ease;
 }
+
+.project-open-primary {
+  gap: 5px;
+  padding: 0 8px;
+  max-width: 128px;
+}
+
+.project-open-primary-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+}
+
+.project-open-primary-icon svg,
+.project-open-current-icon {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
+.project-open-primary-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-open-caret {
+  width: 22px;
+  border-left: 1px solid var(--proj-border, var(--color-border));
+  color: var(--proj-muted, var(--color-text-muted));
+  font-size: 11px;
+}
+
 @media (hover: hover) {
-  
-  .project-open-btn:hover {
-    color: rgb(var(--sapphire) / 1);
-    border-color: rgb(var(--sapphire) / 0.45);
-    background: rgb(var(--sapphire) / 0.08);
+  .project-open-primary:hover,
+  .project-open-caret:hover {
+    background: var(--proj-subtle, #f4f4f5);
+    color: var(--proj-fg, #18181b);
   }
 }
 
+.project-open-primary:focus-visible,
+.project-open-caret:focus-visible {
+  outline: 2px solid var(--proj-fg, #18181b);
+  outline-offset: -2px;
+}
 
-.project-open-btn svg { width: 15px; height: 15px; }
-.project-open-btn { width: 40px; height: 40px; gap: 3px; }
-.project-open-current-icon, .project-open-app-icon img, .project-open-app-icon svg { width: 20px; height: 20px; object-fit: contain; }
+.project-open-app-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+.project-open-app-icon img,
+.project-open-app-icon svg {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+/* 实底不透明下拉菜单 */
 .project-open-menu {
-  --dropdown-min-width: 180px;
-  --dropdown-item-height: 40px;
-  --dropdown-icon-column: 24px;
-  --dropdown-check-column: 20px;
-  --dropdown-hover: rgb(var(--sapphire) / 0.15);
-  position: fixed; z-index: 10000; min-width: var(--dropdown-min-width); padding: 4px;
-  max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
-  overflow-y: auto; box-sizing: border-box;
-  border: 1px solid var(--color-border); border-radius: var(--ds-radius-input);
-  box-shadow: var(--shadow-md);
+  --menu-bg: #ffffff;
+  --menu-subtle: #f4f4f5;
+  --menu-border: #e4e4e7;
+  --menu-fg: #18181b;
+  --menu-muted: #71717a;
+  --dropdown-min-width: 220px;
+  --dropdown-item-height: 34px;
+  --dropdown-icon-column: 22px;
+  --dropdown-check-column: 18px;
+  position: fixed;
+  z-index: 10000;
+  min-width: var(--dropdown-min-width);
+  max-width: min(320px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  padding: 4px;
+  overflow-y: auto;
+  box-sizing: border-box;
+  background: var(--menu-bg);
+  color: var(--menu-fg);
+  border: 1px solid var(--menu-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
-.project-open-menu button {
-  display: grid; grid-template-columns: var(--dropdown-icon-column) 1fr var(--dropdown-check-column); align-items: center;
-  width: 100%; min-height: var(--dropdown-item-height); padding: 0 8px; border: 0;
-  border-radius: var(--ds-radius-input); background: transparent;
-  color: var(--color-frame-text); text-align: left; cursor: pointer;
+
+html[data-theme="dark"] .project-open-menu {
+  --menu-bg: #16181c;
+  --menu-subtle: #1f2228;
+  --menu-border: #2c3038;
+  --menu-fg: #f4f4f5;
+  --menu-muted: #9ca3af;
 }
-.project-open-menu button[aria-checked="true"], .project-open-menu button:hover, .project-open-menu button:focus-visible { background: var(--dropdown-hover); }
-.project-open-menu button:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
+
+.project-open-menu button[role="menuitemradio"],
+.project-open-menu button[role="menuitem"] {
+  display: grid;
+  grid-template-columns: var(--dropdown-icon-column) 1fr var(--dropdown-check-column);
+  align-items: center;
+  width: 100%;
+  min-height: var(--dropdown-item-height);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--menu-fg);
+  font: 400 12px/1.3 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-open-menu button[aria-checked="true"] {
+  font-weight: 600;
+  background: var(--menu-subtle);
+}
+
+.project-open-menu button[role="menuitemradio"]:hover,
+.project-open-menu button[role="menuitem"]:hover,
+.project-open-menu button[role="menuitemradio"]:focus-visible,
+.project-open-menu button[role="menuitem"]:focus-visible {
+  background: var(--menu-subtle);
+}
+
+.project-open-menu button:focus-visible {
+  outline: 2px solid var(--menu-fg);
+  outline-offset: -2px;
+}
+
+.project-open-menu-sep {
+  height: 1px;
+  background: var(--menu-border);
+  margin: 4px 6px;
+}
+
+.project-custom-editor-box {
+  padding: 6px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.project-custom-editor-box[hidden] {
+  display: none;
+}
+
+.project-custom-editor-hint {
+  font-size: 11px;
+  color: var(--menu-muted);
+}
+
+.project-custom-editor-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.project-custom-editor-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--menu-border);
+  border-radius: 6px;
+  background: var(--menu-bg);
+  color: var(--menu-fg);
+  font: 400 12px/1 var(--font-mono, monospace);
+}
+
+.project-custom-editor-submit {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--menu-fg);
+  border-radius: 6px;
+  background: var(--menu-fg);
+  color: var(--menu-bg);
+  font: 500 12px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+  cursor: pointer;
+}
+
+.project-custom-editor-error {
+  font-size: 11px;
+  color: #dc2626;
+  line-height: 1.35;
+}
 
 /* 取消加载按钮（unmount-console 面板批 2026-11-02）：卡片头部显式人工卸载入口
    （原 .project-archive-btn 面位回归，类名随语义更替）。尺寸/形态对齐
@@ -285,12 +484,12 @@
    亮/暗两档只差 alpha；用 inset 形态避开卡片自身的 `overflow: hidden`
    （flowCss.js:31）与滚动容器的裁剪边缘（§F-3④ 焦点环同款判据）。 */
 .project-card.is-new {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); box-shadow: inset 0 0 0 2px rgb(var(--sapphire) / 0.28); }
-@media (prefers-color-scheme: dark) {
-  .project-card.is-new {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); box-shadow: inset 0 0 0 2px rgb(var(--sapphire) / 0.45); }
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px #d4d4d8;
+}
+html[data-theme="dark"] .project-card.is-new {
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px #3f3f46;
 }
 
 /* 退场（归档）：淡出 + 6px 右滑 280ms；`pointer-events: none` 关掉整卡交互面
@@ -777,13 +976,19 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .delegate-chain-v
   display: inline-flex;
   align-items: center;
   gap: var(--ds-space-1);
-  padding: var(--ds-space-half) var(--ds-space-2);
-  border-radius: var(--ds-radius-input);
-  background: rgb(var(--sapphire) / 0.12);
-  color: rgb(var(--sapphire));
-  font: 600 var(--ds-fs-meta)/1.5 -apple-system, BlinkMacSystemFont, sans-serif;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid #e4e4e7;
+  background: #f4f4f5;
+  color: #18181b;
+  font: 500 var(--ds-fs-meta)/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
   flex: 0 0 auto;
   min-width: 0;
+}
+html[data-theme="dark"] .dev-badge {
+  border-color: #2c3038;
+  background: #1f2228;
+  color: #f4f4f5;
 }
 .dev-badge svg { width: 10px; height: 10px; flex: 0 0 auto; }
 .dev-badge .dev-badge-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }

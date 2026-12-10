@@ -1,5 +1,4 @@
 import { mountProjectWorkspaces } from './projectWorkspaces.js';
-import { mountBranchMerge } from './branchMerge.js';
 import { mountProjectDeliveryPanel, setDeliveryProjects } from './changeQueuePanel.js';
 import { panelWorkspaceSectionsHidden, gitvizSealed } from './featureFlags.js';
 import { openDropdownMenu } from './dropdownMenu.js';
@@ -1153,7 +1152,13 @@ function projectCardHtml(p) {
         <div class="project-field" title="${esc(p.workspace)}">
           <span class="project-field-label">${esc(t('project.workspace'))}</span>
           <span class="project-field-value mono">${esc(p.workspace)}</span>
-          ${hideOpenWorkspace ? '' : `<button class="project-open-btn" data-open-workspace="${esc(p.workspace || '')}" title="${esc(t('project.openWorkspace'))}" aria-label="${esc(t('project.openWorkspace'))}" aria-haspopup="menu" aria-expanded="false"><i data-lucide="folder-open"></i><span aria-hidden="true">⌄</span></button>`}
+          ${hideOpenWorkspace ? '' : `<div class="project-open-split" data-open-split="${esc(p.workspace || '')}">
+            <button type="button" class="project-open-primary" data-open-direct="${esc(p.workspace || '')}" title="${esc(t('project.openWorkspace'))}" aria-label="${esc(t('project.openWorkspace'))}">
+              <span class="project-open-primary-icon" aria-hidden="true"><i data-lucide="folder-open"></i></span>
+              <span class="project-open-primary-label">内置</span>
+            </button>
+            <button type="button" class="project-open-caret" data-open-menu="${esc(p.workspace || '')}" title="选择编辑器" aria-label="选择编辑器" aria-haspopup="menu" aria-expanded="false">▾</button>
+          </div>`}
         </div>
         <div class="project-field">
           <span class="project-field-label">${esc(t('project.agentFileLabel'))}</span>
@@ -1185,7 +1190,7 @@ function createProjectCard(p) {
   const card = wrap.firstElementChild;
   if (!card) return null;
   bindProjectCard(card);
-  if (selectedProjectApp !== 'builtin') updateProjectOpenIcon(card.querySelector('.project-open-btn'));
+  updateProjectOpenSplit(card.querySelector('.project-open-split'));
   import('./utils.js').then(({ createIconsIn }) => createIconsIn(card));
   return card;
 }
@@ -1262,9 +1267,51 @@ function playCardEnter(card) {
   }, reduced ? PROJECT_NEW_EMPHASIS_REDUCED_MS : PROJECT_NEW_EMPHASIS_MS);
 }
 
-let selectedProjectApp = 'builtin';
+const PROJECT_OPEN_STORAGE_KEY = 'stand.projectOpenApp';
+const DEFAULT_OPEN_APP = { id: 'builtin', label: '内置', customPath: '' };
+
+function loadSelectedProjectApp() {
+  try {
+    const raw = localStorage.getItem(PROJECT_OPEN_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_OPEN_APP };
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.id === 'string' && parsed.id) {
+      return {
+        id: parsed.id,
+        label: typeof parsed.label === 'string' && parsed.label ? parsed.label : parsed.id,
+        customPath: typeof parsed.customPath === 'string' ? parsed.customPath : '',
+      };
+    }
+  } catch (_) {}
+  return { ...DEFAULT_OPEN_APP };
+}
+
+function saveSelectedProjectApp(sel) {
+  selectedProjectApp = sel.id;
+  selectedProjectLabel = sel.label;
+  selectedCustomPath = sel.customPath || '';
+  try {
+    localStorage.setItem(PROJECT_OPEN_STORAGE_KEY, JSON.stringify({
+      id: selectedProjectApp,
+      label: selectedProjectLabel,
+      customPath: selectedCustomPath,
+    }));
+  } catch (_) {}
+}
+
+const initialOpenApp = loadSelectedProjectApp();
+let selectedProjectApp = initialOpenApp.id;
+let selectedProjectLabel = initialOpenApp.label;
+let selectedCustomPath = initialOpenApp.customPath;
 let selectedProjectIcon = '';
 const projectIconCache = new Map();
+
+function shortEditorLabel(rawPath) {
+  const parts = String(rawPath || '').trim().split(/[\\/]/).filter(Boolean);
+  const base = parts[parts.length - 1] || '自定义';
+  return base.replace(/\.(exe|cmd|bat|com|app)$/i, '') || base;
+}
+
 async function projectAppIcon(app) {
   if (!app.icon) return '';
   if (!projectIconCache.has(app.icon)) {
@@ -1274,76 +1321,192 @@ async function projectAppIcon(app) {
   }
   return projectIconCache.get(app.icon);
 }
-function updateProjectOpenIcon(button) {
-  const existing = button.querySelector('.project-open-current-icon, svg, i[data-lucide]');
+
+function updateProjectOpenSplit(split) {
+  if (!split) return;
+  const primary = split.querySelector('.project-open-primary');
+  if (!primary) return;
+  const iconSlot = primary.querySelector('.project-open-primary-icon');
+  const labelSlot = primary.querySelector('.project-open-primary-label');
+  const displayLabel = selectedProjectApp === 'builtin'
+    ? '内置'
+    : (selectedProjectLabel || (selectedProjectApp === 'custom' ? shortEditorLabel(selectedCustomPath) : selectedProjectApp));
+  if (labelSlot) labelSlot.textContent = displayLabel;
+  primary.title = `使用 ${displayLabel} 打开工作区`;
+  primary.setAttribute('aria-label', `使用 ${displayLabel} 打开工作区`);
+  if (!iconSlot) return;
+  iconSlot.innerHTML = '';
   if (selectedProjectApp === 'builtin') {
-    if (!existing || existing.classList.contains('project-open-current-icon')) {
-      existing?.remove();
-      const icon = document.createElement('i'); icon.dataset.lucide = 'folder-open';
-      button.prepend(icon);
-      import('./utils.js').then(({ createIconsIn }) => createIconsIn(button));
-    }
+    const icon = document.createElement('i');
+    icon.dataset.lucide = 'folder-open';
+    iconSlot.append(icon);
+    import('./utils.js').then(({ createIconsIn }) => createIconsIn(primary));
+  } else if (selectedProjectIcon) {
+    const image = document.createElement('img');
+    image.className = 'project-open-current-icon';
+    image.alt = '';
+    image.src = selectedProjectIcon;
+    image.onerror = () => image.remove();
+    iconSlot.append(image);
   } else {
-    existing?.remove();
-    if (selectedProjectIcon) {
-      const image = document.createElement('img'); image.className = 'project-open-current-icon';
-      image.alt = ''; image.src = selectedProjectIcon; image.onerror = () => image.remove();
-      button.prepend(image);
-    }
+    const iconName = selectedProjectApp === 'terminal'
+      ? 'terminal'
+      : (selectedProjectApp === 'file-manager' ? 'folder-open' : 'code-2');
+    const icon = document.createElement('i');
+    icon.dataset.lucide = iconName;
+    iconSlot.append(icon);
+    import('./utils.js').then(({ createIconsIn }) => createIconsIn(primary));
   }
 }
-let closeProjectOpenMenu = () => {};
-async function showProjectOpenMenu(button, name) {
-  closeProjectOpenMenu();
-  const path = button.getAttribute('data-open-workspace') || '';
+
+function updateAllProjectOpenSplits() {
+  document.querySelectorAll('.project-open-split').forEach(updateProjectOpenSplit);
+}
+
+async function openWorkspaceWithSelection(name, path, sel) {
   if (!path) return;
-  // 本钮只在**本机项目**卡上存在（跨设备项目整枚不渲染，见 projectCardHtml），
-  // 因此这里恒走本机腿：可以问系统级应用清单；器菜单里的「内置」= explorer 本机根。
+  if (sel.id === 'builtin') {
+    const { openExplorerAt } = await import('./explorer.js');
+    openExplorerAt(path);
+    return;
+  }
+  const payload = sel.id === 'custom'
+    ? { path, app: 'custom', customPath: sel.customPath || '' }
+    : { path, app: sel.id };
+  const response = await fetch(`/api/projects/${encodeURIComponent(name)}/open-in-app`, {
+    method: 'POST',
+    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Open failed');
+}
+
+let closeProjectOpenMenu = () => {};
+async function showProjectOpenMenu(caretBtn, name) {
+  closeProjectOpenMenu();
+  const path = caretBtn.getAttribute('data-open-menu') || '';
+  if (!path) return;
   let apps = [];
   try {
     const response = await fetch('/api/project-open-apps', { headers: authHeaders() });
     if (response.ok) apps = (await response.json()).apps || [];
   } catch (_) { /* Built-in remains available offline. */ }
   const menu = document.createElement('div');
-  menu.className = 'project-open-menu nf-glass';
+  menu.className = 'project-open-menu';
   menu.setAttribute('role', 'menu');
-  const options = [{ id: 'builtin', label: '内置' }, ...apps];
+  const options = [{ id: 'builtin', label: '内置', customPath: '' }, ...apps.map(a => ({ ...a, customPath: '' }))];
+  if (selectedProjectApp === 'custom' && selectedCustomPath) {
+    options.push({
+      id: 'custom',
+      label: selectedProjectLabel || shortEditorLabel(selectedCustomPath),
+      customPath: selectedCustomPath,
+    });
+  }
   await Promise.all(apps.map(async app => { app.iconUrl = await projectAppIcon(app); }));
   for (const app of options) {
+    const isChecked = app.id === selectedProjectApp && (app.id !== 'custom' || app.customPath === selectedCustomPath);
     const item = document.createElement('button');
     item.type = 'button';
     item.setAttribute('role', 'menuitemradio');
-    item.setAttribute('aria-checked', String(app.id === selectedProjectApp));
-    item.innerHTML = `<span class="project-open-app-icon"></span><span>${esc(app.label)}</span><span aria-hidden="true">${app.id === selectedProjectApp ? '✓' : ''}</span>`;
+    item.setAttribute('aria-checked', String(isChecked));
+    item.dataset.appId = app.id;
+    item.innerHTML = `<span class="project-open-app-icon"></span><span class="project-open-app-label">${esc(app.label)}</span><span aria-hidden="true">${isChecked ? '✓' : ''}</span>`;
     if (app.iconUrl) {
       const image = document.createElement('img'); image.src = app.iconUrl; image.alt = '';
       image.onerror = () => image.remove(); item.firstElementChild.append(image);
-    } else if (app.id === 'builtin') {
-      item.firstElementChild.innerHTML = '<i data-lucide="folder-open"></i>';
+    } else {
+      const iconName = app.id === 'builtin' || app.id === 'file-manager'
+        ? 'folder-open'
+        : (app.id === 'terminal' ? 'terminal' : 'code-2');
+      item.firstElementChild.innerHTML = `<i data-lucide="${iconName}"></i>`;
       import('./utils.js').then(({ createIconsIn }) => createIconsIn(item));
     }
     item.addEventListener('click', async () => {
       closeProjectOpenMenu();
       try {
-        if (app.id === 'builtin') {
-          const { openExplorerAt } = await import('./explorer.js');
-          openExplorerAt(path);
-        } else {
-          const response = await fetch(`/api/projects/${encodeURIComponent(name)}/open-in-app`, {
-            method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path, app: app.id })
-          });
-          const result = await response.json();
-          if (!response.ok) throw new Error(result.error || 'Open failed');
-        }
-        selectedProjectApp = app.id;
+        await openWorkspaceWithSelection(name, path, app);
         selectedProjectIcon = app.iconUrl || '';
-        document.querySelectorAll('.project-open-btn').forEach(updateProjectOpenIcon);
+        saveSelectedProjectApp({
+          id: app.id,
+          label: app.id === 'custom' ? shortEditorLabel(app.customPath) : app.label,
+          customPath: app.customPath || '',
+        });
+        updateAllProjectOpenSplits();
       } catch (error) { window.__showToast?.(error.message || t('project.openWorkspaceFail'), 'error'); }
     });
     menu.append(item);
   }
-  closeProjectOpenMenu = openDropdownMenu(button, menu);
+
+  const sep = document.createElement('div');
+  sep.className = 'project-open-menu-sep';
+  sep.setAttribute('role', 'separator');
+  menu.append(sep);
+
+  const otherBtn = document.createElement('button');
+  otherBtn.type = 'button';
+  otherBtn.className = 'project-open-other-btn';
+  otherBtn.setAttribute('role', 'menuitem');
+  otherBtn.dataset.openCustomEditor = '1';
+  otherBtn.innerHTML = '<span class="project-open-app-icon"><i data-lucide="sliders-horizontal"></i></span><span class="project-open-app-label">选择其他编辑器…</span><span aria-hidden="true"></span>';
+  import('./utils.js').then(({ createIconsIn }) => createIconsIn(otherBtn));
+
+  const customBox = document.createElement('form');
+  customBox.className = 'project-custom-editor-box';
+  customBox.hidden = true;
+  customBox.innerHTML = `
+    <div class="project-custom-editor-hint">输入本机编辑器可执行文件路径</div>
+    <div class="project-custom-editor-row">
+      <input type="text" class="project-custom-editor-input" placeholder="例如 C:\\Program Files\\...\\Code.exe" value="${esc(selectedCustomPath || '')}" />
+      <button type="submit" class="project-custom-editor-submit">打开</button>
+    </div>
+    <div class="project-custom-editor-error" hidden></div>
+  `;
+  customBox.addEventListener('click', (ev) => ev.stopPropagation());
+  otherBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    customBox.hidden = !customBox.hidden;
+    if (!customBox.hidden) {
+      const input = customBox.querySelector('.project-custom-editor-input');
+      input?.focus();
+      input?.select();
+    }
+  });
+  customBox.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const input = customBox.querySelector('.project-custom-editor-input');
+    const errEl = customBox.querySelector('.project-custom-editor-error');
+    const submitBtn = customBox.querySelector('.project-custom-editor-submit');
+    const customPath = (input?.value || '').trim();
+    if (!customPath) {
+      if (errEl) { errEl.textContent = '请输入编辑器可执行文件路径'; errEl.hidden = false; }
+      return;
+    }
+    if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      await openWorkspaceWithSelection(name, path, { id: 'custom', customPath });
+      selectedProjectIcon = '';
+      saveSelectedProjectApp({
+        id: 'custom',
+        label: shortEditorLabel(customPath),
+        customPath,
+      });
+      updateAllProjectOpenSplits();
+      closeProjectOpenMenu();
+    } catch (error) {
+      if (errEl) {
+        errEl.textContent = error.message || t('project.openWorkspaceFail');
+        errEl.hidden = false;
+      }
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  });
+
+  menu.append(otherBtn, customBox);
+  closeProjectOpenMenu = openDropdownMenu(caretBtn, menu);
 }
 
 /** 单卡事件绑定（随卡生命周期，一次）。
@@ -1351,12 +1514,26 @@ async function showProjectOpenMenu(button, name) {
  *  卡的「无节点」态会随后到达的摘要改变，按属性选择器择时绑定会漏/重。 */
 function bindProjectCard(card) {
   if (!panelWorkspaceSectionsHidden()) mountProjectWorkspaces(card, card.dataset.project);
-  mountBranchMerge(card, card.dataset.project);
   card.querySelector('[data-open-agent]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     openAgentFile(e.currentTarget?.getAttribute('data-open-agent') || '');
   });
-  card.querySelector('[data-open-workspace]')?.addEventListener('click', (e) => {
+  card.querySelector('[data-open-direct]')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const btn = e.currentTarget;
+    const path = btn?.getAttribute('data-open-direct') || '';
+    const name = card.dataset.project || '';
+    try {
+      await openWorkspaceWithSelection(name, path, {
+        id: selectedProjectApp,
+        label: selectedProjectLabel,
+        customPath: selectedCustomPath,
+      });
+    } catch (error) {
+      window.__showToast?.(error.message || t('project.openWorkspaceFail'), 'error');
+    }
+  });
+  card.querySelector('[data-open-menu]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     showProjectOpenMenu(e.currentTarget, card.dataset.project || '');
   });
@@ -1550,11 +1727,6 @@ export function rerenderProjectsTab() {
         .catch(() => {});
       return;
     }
-    document.querySelectorAll('.project-branch-merge').forEach((section) => {
-      section.querySelectorAll('.project-branch-merge-list').forEach((list) => {
-        if (list.childElementCount) list.dispatchEvent(new Event('branch-merge-refresh'));
-      });
-    });
     renderProjectsInto(ensureScroll(pane));
   }, 200);
 }

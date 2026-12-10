@@ -213,6 +213,11 @@ try {
     const pane = document.querySelector('#canvas-content .canvas-tab-pane[data-type="projects"]');
     const hasProjectsViewAttr = pane ? Object.prototype.hasOwnProperty.call(pane.dataset, 'projectsView') : true;
     const perCardSummaryCount = document.querySelectorAll('.project-card .cq-summary-bar, [data-cq-open]').length;
+    const branchMergeCount = document.querySelectorAll('.project-branch-merge').length;
+    const cardEl = document.querySelector('.project-card[data-project="cq-demo"]');
+    const cardStyle = cardEl ? getComputedStyle(cardEl) : null;
+    const primaryBtn = cardEl?.querySelector('.project-open-primary') || null;
+    const caretBtn = cardEl?.querySelector('.project-open-caret') || null;
     const kpiCount = document.querySelectorAll('.cq-kpi-grid .cq-kpi').length;
     const policyExpandedAttr = document.getElementById('cq-btn-toggle-rehearse')?.getAttribute('aria-expanded');
     const rehearseVisibleInit = Boolean(document.getElementById('cq-rehearse-box'));
@@ -233,6 +238,10 @@ try {
     return {
       hasProjectsViewAttr,
       perCardSummaryCount,
+      branchMergeCount,
+      cardOpaque: isOpaque(cardStyle?.backgroundColor),
+      cardBackdrop: cardStyle?.backdropFilter || 'none',
+      hasSplitButtons: Boolean(primaryBtn && caretBtn && primaryBtn !== caretBtn),
       kpiCount,
       policyExpandedAttr,
       rehearseVisibleInit,
@@ -246,12 +255,55 @@ try {
 
   assert('已移除 pane.dataset.projectsView 手工切视图', !structureCheck.hasProjectsViewAttr);
   assert('已移除逐卡动态挂载 (.cq-summary-bar / [data-cq-open])', structureCheck.perCardSummaryCount === 0, `count=${structureCheck.perCardSummaryCount}`);
+  assert('已移除项目卡底部裸排分支与合入块 (.project-branch-merge)', structureCheck.branchMergeCount === 0, `count=${structureCheck.branchMergeCount}`);
+  assert('项目卡极简实底不透明且具备分离式双按钮 (打开 + 选择编辑器)', structureCheck.cardOpaque && structureCheck.cardBackdrop === 'none' && structureCheck.hasSplitButtons, JSON.stringify(structureCheck));
   assert('规则策略默认折叠为 1 行', structureCheck.policyExpandedAttr === 'false' && !structureCheck.rehearseVisibleInit, JSON.stringify(structureCheck));
   assert('首屏队列直接可见 + 紧凑 KPI 条 + 单一队列视图', structureCheck.kpiCount === 4 && structureCheck.queueCount === 3 && structureCheck.queueVisibleInViewport, JSON.stringify(structureCheck));
   assert('桌面端面板实底不透明（无毛玻璃露底）', structureCheck.backdropFilter === 'none' && structureCheck.viewOpaque && structureCheck.panelOpaque, JSON.stringify(structureCheck));
 
-  // 实拍桌面端亮色 1440x900
+  // 实拍桌面端亮色 1440x900（先展开一次项目卡可见区，确保交付面板与极简项目卡均入镜）
+  await page.locator('.project-card[data-project="cq-demo"]').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(100);
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'desktop-1440-light.png'), fullPage: false });
+
+  // 4b. 验证分离式「打开 / 选择编辑器」双按钮与「选择其他编辑器…」真实后端联动 + 持久化
+  const mockEditorPath = path.join(tempRepo, process.platform === 'win32' ? 'mock-editor.cmd' : 'mock-editor.sh');
+  fs.writeFileSync(mockEditorPath, process.platform === 'win32' ? '@echo off\r\nexit /b 0\r\n' : '#!/bin/sh\nexit 0\n', 'utf8');
+  if (process.platform !== 'win32') fs.chmodSync(mockEditorPath, 0o755);
+
+  await page.click('.project-card[data-project="cq-demo"] .project-open-caret');
+  await page.waitForSelector('.project-open-menu [data-open-custom-editor="1"]', { timeout: 5000 });
+  const menuOpaque = await page.evaluate(() => {
+    const m = document.querySelector('.project-open-menu');
+    if (!m) return false;
+    const cs = getComputedStyle(m);
+    const bg = cs.backgroundColor || '';
+    const match = bg.match(/rgba?\(([^)]+)\)/);
+    const opaque = !match || match[1].split(',').map((s) => Number(s.trim())).length < 4 || Number(match[1].split(',')[3]) === 1;
+    return cs.backdropFilter === 'none' && opaque;
+  });
+  assert('编辑器下拉菜单实底不透明且包含「选择其他编辑器…」', menuOpaque);
+
+  await page.click('.project-open-menu [data-open-custom-editor="1"]');
+  await page.waitForSelector('.project-open-menu .project-custom-editor-input', { state: 'visible', timeout: 5000 });
+  await page.fill('.project-open-menu .project-custom-editor-input', mockEditorPath);
+  const [customResp] = await Promise.all([
+    page.waitForResponse((r) => r.url().includes('/api/projects/cq-demo/open-in-app') && r.request().method() === 'POST'),
+    page.click('.project-open-menu .project-custom-editor-submit'),
+  ]);
+  const customJson = await customResp.json().catch(() => ({}));
+  await page.waitForTimeout(100);
+  const splitAfterCustom = await page.evaluate(() => ({
+    label: document.querySelector('.project-card[data-project="cq-demo"] .project-open-primary-label')?.textContent?.trim() || '',
+    stored: localStorage.getItem('stand.projectOpenApp') || '',
+  }));
+  assert('选择其他编辑器提交成功并持久化至当前打开按钮', customResp.status() === 200 && customJson.opened === true && splitAfterCustom.label.includes('mock-editor') && splitAfterCustom.stored.includes('custom'), JSON.stringify({ status: customResp.status(), customJson, splitAfterCustom }));
+
+  const [directResp] = await Promise.all([
+    page.waitForResponse((r) => r.url().includes('/api/projects/cq-demo/open-in-app') && r.request().method() === 'POST'),
+    page.click('.project-card[data-project="cq-demo"] .project-open-primary'),
+  ]);
+  assert('左钮直接用已选自定义编辑器打开工作区 (200)', directResp.status() === 200);
 
   // 5. 验证项目面板与 Git 面板共用同一申请对象，且 gitVizView 仅保留候选/证据视图
   await page.click('#cq-queue-list .cq-queue-item.is-blocked');

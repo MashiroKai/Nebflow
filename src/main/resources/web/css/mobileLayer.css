@@ -533,7 +533,8 @@ body.mobile-layer #canvas-toggle-btn {
 
 /* 手机绑定 / 文件浏览器的间接入口一并退场：
    项目卡「在文件浏览器中打开」按钮（projectTab.js 桌面渲染零改动，仅隐藏） */
-body.mobile-layer .project-open-btn {
+body.mobile-layer .project-open-btn,
+body.mobile-layer .project-open-split {
   display: none !important;
 }
 
