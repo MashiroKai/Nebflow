@@ -89,6 +89,7 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
         wakeZone <- captured.take.timeout(60.seconds)
         _ = assertEquals(wakeZone, Some("Asia/Tokyo"))
         _ <- schedule.set(FreezeScheduleConfig(enabled = false))
+        _ <- ref ! AgentCommand.CheckFreezeGate
         _ <- done.take.timeout(60.seconds)
         _ <- schedule.set(
           FreezeScheduleConfig(enabled = true, segments = List(FreezeSegment(format(start), format(end))))
@@ -100,6 +101,7 @@ class WsDeviceZoneToolSpec extends CatsEffectSuite:
         wakeWithoutZone <- captured.take.timeout(60.seconds)
         _ = assertEquals(wakeWithoutZone, None)
         _ <- schedule.set(FreezeScheduleConfig(enabled = false))
+        _ <- ref ! AgentCommand.CheckFreezeGate
         _ <- done.take.timeout(60.seconds)
         queuedZone <- captured.take.timeout(60.seconds)
         _ = assertEquals(queuedZone, Some("Europe/Paris"))
