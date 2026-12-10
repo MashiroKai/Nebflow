@@ -128,14 +128,8 @@ export async function showDocumentTermCard(trigger, { path = '', title = '', rem
     const badgeEl = document.createElement('span');
     badgeEl.className = 'document-term-badge';
     badgeEl.hidden = true;
-    const closeBtn = createUiCloseButton({
-      className: 'document-term-close',
-      ariaLabel: t('termPreview.close'),
-      title: t('termPreview.close'),
-      onClick: () => closeCard(true),
-    });
     heading.replaceWith(header);
-    header.append(heading, badgeEl, closeBtn);
+    header.append(heading, badgeEl);
     const errorEl = document.createElement('div');
     errorEl.className = 'document-term-error';
     errorEl.setAttribute('role', 'status');

@@ -250,13 +250,15 @@ test.describe('terms-read-frontend Batch D-2 dual-viewport', () => {
     await page.screenshot({ path: path.join(EVIDENCE_DIR, 'desktop-1440-light-term-card.png') });
 
     // Close and re-open: 5-min TTL cache prevents second lookup
-    await card.locator('.document-term-close').click();
+    await expect(card.locator('.document-term-close')).toHaveCount(0);
+    await page.mouse.click(10, 10);
     await expect(card).toBeHidden();
     await gcrLink.click();
     await expect(card).toBeVisible();
     await expect(card.locator('.document-term-summary')).toContainText('高能粒子流');
     expect(calls.lookup.length).toBe(1);
-    await card.locator('.document-term-close').click();
+    await page.keyboard.press('Escape');
+    await expect(card).toBeHidden();
 
     // Open term search modal on desktop 1440x900
     await page.evaluate(() => {
@@ -316,19 +318,19 @@ test.describe('terms-read-frontend Batch D-2 dual-viewport', () => {
     await expect(card).toBeVisible();
     const mobileCardMetrics = await page.evaluate(() => {
       const c = document.querySelector('.document-term-card').getBoundingClientRect();
-      const closeBtn = document.querySelector('.document-term-close').getBoundingClientRect();
       return {
         width: c.width,
-        closeHeight: closeBtn.height,
+        closeCount: document.querySelectorAll('.document-term-close').length,
         overflow: document.documentElement.scrollWidth > window.innerWidth,
       };
     });
     expect(mobileCardMetrics.width).toBeLessThanOrEqual(360);
-    expect(mobileCardMetrics.closeHeight).toBeGreaterThanOrEqual(44);
+    expect(mobileCardMetrics.closeCount).toBe(0);
     expect(mobileCardMetrics.overflow).toBe(false);
 
     await page.screenshot({ path: path.join(EVIDENCE_DIR, 'mobile-390-light-term-card.png') });
-    await card.locator('.document-term-close').click();
+    await page.mouse.click(10, 10);
+    await expect(card).toBeHidden();
 
     // Open mobile full-screen Term Search page
     await page.evaluate(() => window.__termsTest.openTermSearch());

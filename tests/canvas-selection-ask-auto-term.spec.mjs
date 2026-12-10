@@ -347,6 +347,7 @@ test.describe('Canvas selection Ask + auto glossary term', () => {
     await fab.click();
     const card = page.locator('.document-term-card');
     await expect(card).toBeVisible();
+    await expect(card.locator('.document-term-close')).toHaveCount(0);
     await expect(card.locator('.document-term-badge')).toHaveText('已收录词条');
     await expect(card.locator('.document-term-followup')).toHaveText('追问');
     expect(termCreateCalls.length).toBe(1);
@@ -366,8 +367,8 @@ test.describe('Canvas selection Ask + auto glossary term', () => {
     await page.screenshot({ path: path.join(EVIDENCE_DIR, 'desktop-dark.png') });
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
 
-    // Close card & select same term again -> idempotent skip ("词条库已有")
-    await card.locator('.document-term-close').click();
+    // Close card by clicking blank space & select same term again -> idempotent skip ("词条库已有")
+    await page.mouse.click(10, 10);
     await expect(card).toBeHidden();
 
     await selectTextInElement(page, '#p1 a.nf-term', 0, 13);
@@ -376,8 +377,9 @@ test.describe('Canvas selection Ask + auto glossary term', () => {
     await expect(card).toBeVisible();
     await expect(card.locator('.document-term-badge')).toHaveText('词条库已有');
 
-    // Close card & select > 100 chars -> explains without calling POST /api/wiki/terms
-    await card.locator('.document-term-close').click();
+    // Close card via Escape & select > 100 chars -> explains without calling POST /api/wiki/terms
+    await page.keyboard.press('Escape');
+    await expect(card).toBeHidden();
     const callsBeforeLong = termCreateCalls.length;
     await selectTextInElement(page, '#p2', 0, 110);
     await expect(fab).toBeVisible();
@@ -429,6 +431,7 @@ test.describe('Canvas selection Ask + auto glossary term', () => {
     await fab.click();
     const card = page.locator('.document-term-card');
     await expect(card).toBeVisible();
+    await expect(card.locator('.document-term-close')).toHaveCount(0);
     await expect(card.locator('.document-term-badge')).toHaveText('已收录词条');
   });
 
@@ -465,6 +468,7 @@ test.describe('Canvas selection Ask + auto glossary term', () => {
     await fab.click();
     const card = page.locator('.document-term-card');
     await expect(card).toBeVisible();
+    await expect(card.locator('.document-term-close')).toHaveCount(0);
     await expect(card.locator('.document-term-badge')).toHaveText('已收录词条');
 
     const lastReq = await page.evaluate(() => window.__lastExplainReq);

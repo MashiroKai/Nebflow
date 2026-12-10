@@ -32,7 +32,6 @@ import { statusIcon, escapeHtml } from './utils.js';
 import { mobileSheetBack } from './mobile/popSheet.js';
 import { createDepVisibility } from './depVisibility.js';
 import { rootNameParams } from './rootName.js';
-import { placeStandPopover } from './components/standSelect.js';
 import { showConfirm, canShowConfirm, disarmConfirm } from './modal.js';
 
 // ── Shared helpers (model refs + chain display) ────────────
@@ -646,6 +645,36 @@ function closeModelInfoPopover() {
   activeInfoPopover = null;
 }
 
+function placeModelInfoPopover(pop, btn) {
+  const vv = window.visualViewport;
+  const vpLeft = vv ? vv.offsetLeft : 0;
+  const vpTop = vv ? vv.offsetTop : 0;
+  const vpW = vv ? vv.width : window.innerWidth;
+  const vpH = vv ? vv.height : window.innerHeight;
+  const margin = 16;
+  const gap = 6;
+  pop.style.left = '0px';
+  pop.style.top = '0px';
+  pop.style.maxWidth = `${Math.max(160, Math.min(360, vpW - margin * 2))}px`;
+
+  const popW = pop.offsetWidth;
+  const popH = pop.offsetHeight;
+  const rawLeft = Math.round(vpLeft + (vpW - popW) / 2);
+  pop.style.left = `${Math.max(vpLeft + margin, Math.min(rawLeft, vpLeft + vpW - popW - margin))}px`;
+  pop.style.bottom = 'auto';
+
+  const r = btn.getBoundingClientRect();
+  const availBelow = Math.max(0, vpTop + vpH - margin - (r.bottom + gap));
+  const availAbove = Math.max(0, r.top - gap - (vpTop + margin));
+  const openUp = availBelow < popH && availAbove > availBelow;
+  if (openUp) {
+    pop.style.top = `${Math.max(vpTop + margin, Math.round(r.top - Math.min(popH, availAbove) - gap))}px`;
+  } else {
+    const top = Math.min(vpTop + vpH - Math.min(popH, availBelow) - margin, Math.round(r.bottom + gap));
+    pop.style.top = `${Math.max(vpTop + margin, top)}px`;
+  }
+}
+
 function toggleModelInfoPopover(btn, title, bodyText) {
   if (activeInfoPopover && activeInfoPopover.btn === btn) {
     closeModelInfoPopover();
@@ -666,7 +695,7 @@ function toggleModelInfoPopover(btn, title, bodyText) {
   pop.append(head, body);
   document.body.appendChild(pop);
 
-  placeStandPopover(pop, btn, { gap: 6 });
+  placeModelInfoPopover(pop, btn);
   btn.setAttribute('aria-expanded', 'true');
 
   const onPointerDown = (ev) => {
