@@ -962,13 +962,15 @@ body.mobile-layer .stand-fab-group.is-pill {
 .stand-fab-group.is-pill .stand-fab-pill-btn:nth-child(n+4) {
   display: none !important;
 }
-.stand-fab-pill-btn {
+.stand-fab-pill-btn,
+.stand-fab-group.is-pill > .stand-fab-pill-btn {
   width: 32px;
   height: 32px;
   padding: 0;
   border: 0;
   border-radius: var(--ds-radius-pill);
   background: transparent;
+  box-shadow: none;
   color: var(--color-frame-text-bright, var(--color-text));
   display: inline-flex;
   align-items: center;

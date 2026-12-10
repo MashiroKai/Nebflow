@@ -2522,6 +2522,12 @@ export default {
   'canvas.favPage.kind.file': '文件',
   'canvas.fav.missing': '「{title}」已不存在（文档可能被移除），无法打开。',
   'canvas.stackToggle': '叠卡切换（滚轮 / 上下拖动换卡 · 前景轮换 · 点击前景卡换入 · 横向划走关闭）',
+  'canvas.projectFilter': '按项目筛选标签页',
+  'canvas.projectFilterAll': '全部项目',
+  'canvas.projectUnassigned': '未归属',
+  'canvas.projectFilterEmptyTitle': '当前筛选条件下没有可显示的标签页',
+  'canvas.projectFilterReset': '显示全部项目',
+  'canvas.projectFilterNoTabs': '暂无打开的标签页',
   'canvas.noRef': '该标签页暂不支持引用',
   // canvas-reveal-in-finder 批（2026-11-19，作者令「在访达/文件浏览器打开」）：
   // 文案随平台（引擎侧 target 选键，前端不猜平台）+ 文件不存在时的置灰原因。

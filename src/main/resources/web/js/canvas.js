@@ -21,7 +21,9 @@ import { nfIconHtml } from './iconButtons.js';
 // 显式清空，旧守卫只认 inline flex，永不命中 ⇒ 每次合成 resize（社交切换的 header
 // 重排）与真实 resize 都把拖好的宽度打回 50/50。colResizer 仅依赖 branding.js，不成环。
 import { hasPinnedWidth } from './colResizer.js';
-import { canonicalFileKey } from './canvasPath.js';
+import { canonicalFileKey, matchProjectByPath } from './canvasPath.js';
+import { getCachedProjectsRaw, fetchProjectsRaw } from './nodeData.js';
+import { createStandMenuRow, placeStandPopover, trackPopoverPosition } from './components/standSelect.js';
 import { EVENTS } from './events.js';
 import { registerCanvasPanelGetter } from './viewers/shared.js';
 import { key, deviceKey, deviceScopePrefix, getDeviceScopeId, onDeviceScopeChange } from './branding.js';
@@ -1249,7 +1251,403 @@ document.addEventListener('nf:mobile-drawer-expanded', () => {
  *
  *  Mirrors the sidebar pattern: remove body class, CSS animates back to 0.
  *  Tabs remain in memory and localStorage so they can be restored on reopen. */
+// ── Canvas 标签页项目身份归属与右上角按项目过滤 ─────────────────────────────────
+const UNASSIGNED_PROJECT_KEY = '__unassigned__';
+const CANVAS_FILTER_CHANGE_EVENT = 'nebflow-canvas-filter-change';
+/** null = 全选（未激活过滤）；Set<string> = 已勾选项目键集合（含 UNASSIGNED_PROJECT_KEY）。 */
+let selectedProjects = /** @type {Set<string>|null} */ (null);
+let projectsBackfillStarted = false;
+let projectFilterMenuEl = /** @type {HTMLElement|null} */ (null);
+let projectFilterAnchorEl = /** @type {HTMLElement|null} */ (null);
+let projectFilterDismissCleanup = /** @type {(() => void)|null} */ (null);
+
+function normalizeProjectName(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  return s || null;
+}
+
+function resolveTabProject({ project = null, absPath = null, filePath = null, remotePath = null, pointer = null } = {}) {
+  const explicit = normalizeProjectName(project);
+  if (explicit) return { project: explicit, explicit: true };
+  const candidatePath = absPath || filePath || remotePath || pointer?.path || '';
+  if (candidatePath) {
+    const cached = getCachedProjectsRaw();
+    if (cached && Array.isArray(cached.projects)) {
+      const matched = matchProjectByPath(candidatePath, cached.projects);
+      return { project: matched, explicit: false };
+    }
+    ensureProjectsForTabAttribution();
+  }
+  return { project: null, explicit: false };
+}
+
+function ensureProjectsForTabAttribution() {
+  if (projectsBackfillStarted) return;
+  projectsBackfillStarted = true;
+  void fetchProjectsRaw().then((data) => {
+    const projects = Array.isArray(data?.projects) ? data.projects : [];
+    if (!projects.length) return;
+    let changed = false;
+    for (const entry of tabs.values()) {
+      if (entry._explicitProject) continue;
+      const candidatePath = entry.absPath || entry.filePath || entry.remotePath || entry.pointer?.path || '';
+      if (!candidatePath) continue;
+      const matched = matchProjectByPath(candidatePath, projects);
+      if (matched !== (entry.project || null)) {
+        entry.project = matched;
+        if (entry.tabEl) entry.tabEl.dataset.project = matched || '';
+        if (entry.paneEl) entry.paneEl.dataset.project = matched || '';
+        changed = true;
+      }
+    }
+    if (changed) {
+      persistTabs();
+      applyProjectFilter();
+    }
+  }).catch(() => {
+    projectsBackfillStarted = false;
+  });
+}
+
+function tabProjectKey(entry) {
+  return entry?.project ? entry.project : UNASSIGNED_PROJECT_KEY;
+}
+
+function isTabVisibleByFilter(entry) {
+  if (!entry) return false;
+  if (selectedProjects === null) return true;
+  return selectedProjects.has(tabProjectKey(entry));
+}
+
+function visibleTabKeys() {
+  const out = [];
+  for (const [id, entry] of tabs) {
+    if (isTabVisibleByFilter(entry)) out.push(id);
+  }
+  return out;
+}
+
+export function hasAnyCanvasTabs() {
+  return tabs.size > 0;
+}
+
+export function isProjectFilterActive() {
+  return selectedProjects !== null;
+}
+
+export function getProjectFilterActiveCount() {
+  if (selectedProjects === null) return 0;
+  return selectedProjects.size;
+}
+
+export function getTabProject(id) {
+  return tabs.get(id)?.project || null;
+}
+
+function getProjectFilterGroups() {
+  const counts = new Map();
+  let unassignedCount = 0;
+  for (const entry of tabs.values()) {
+    if (entry.project) {
+      counts.set(entry.project, (counts.get(entry.project) || 0) + 1);
+    } else {
+      unassignedCount++;
+    }
+  }
+  const named = [...counts.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([name, count]) => ({
+      key: name,
+      label: name,
+      count,
+      unassigned: false,
+      checked: selectedProjects === null || selectedProjects.has(name),
+    }));
+  if (unassignedCount > 0) {
+    named.push({
+      key: UNASSIGNED_PROJECT_KEY,
+      label: t('canvas.projectUnassigned'),
+      count: unassignedCount,
+      unassigned: true,
+      checked: selectedProjects === null || selectedProjects.has(UNASSIGNED_PROJECT_KEY),
+    });
+  }
+  return {
+    groups: named,
+    allChecked: selectedProjects === null,
+    totalCount: tabs.size,
+  };
+}
+
+export function resetProjectFilter() {
+  if (selectedProjects === null) return;
+  selectedProjects = null;
+  applyProjectFilter();
+  if (projectFilterMenuEl && !projectFilterMenuEl.hidden) renderProjectFilterMenuContent();
+}
+
+function toggleProjectFilterKey(key) {
+  const { groups } = getProjectFilterGroups();
+  const allKeys = groups.map((g) => g.key);
+  if (selectedProjects === null) {
+    selectedProjects = new Set(allKeys.filter((k) => k !== key));
+  } else if (selectedProjects.has(key)) {
+    selectedProjects.delete(key);
+  } else {
+    selectedProjects.add(key);
+  }
+  if (allKeys.length > 0 && allKeys.every((k) => selectedProjects.has(k))) {
+    selectedProjects = null;
+  }
+  applyProjectFilter();
+  if (projectFilterMenuEl && !projectFilterMenuEl.hidden) renderProjectFilterMenuContent();
+}
+
+function syncProjectFilterEmptyPane(visibleCount) {
+  const panel = document.getElementById('canvas-panel');
+  const content = document.getElementById('canvas-content');
+  if (!panel || !content) return;
+  const isEmptyFiltered = tabs.size > 0 && visibleCount === 0;
+  panel.classList.toggle('is-filter-empty', isEmptyFiltered);
+  let emptyEl = document.getElementById('canvas-filter-empty');
+  if (!isEmptyFiltered) {
+    if (emptyEl) emptyEl.hidden = true;
+    return;
+  }
+  if (!emptyEl) {
+    emptyEl = document.createElement('div');
+    emptyEl.id = 'canvas-filter-empty';
+    emptyEl.className = 'canvas-filter-empty';
+    const iconWrap = document.createElement('div');
+    iconWrap.className = 'canvas-filter-empty-icon';
+    iconWrap.appendChild(createFilterIconSvg(24));
+    const title = document.createElement('div');
+    title.className = 'canvas-filter-empty-title';
+    title.textContent = t('canvas.projectFilterEmptyTitle');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'canvas-filter-reset-btn';
+    btn.textContent = t('canvas.projectFilterReset');
+    btn.addEventListener('click', () => resetProjectFilter());
+    emptyEl.append(iconWrap, title, btn);
+    content.appendChild(emptyEl);
+  }
+  emptyEl.hidden = false;
+}
+
+function createFilterIconSvg(size = 17) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of ['M3 6h18', 'M7 12h10', 'M10 18h4']) {
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', d);
+    svg.appendChild(p);
+  }
+  return svg;
+}
+
+function syncProjectFilterButton(btn) {
+  if (!btn) return;
+  const active = selectedProjects !== null;
+  const { groups } = getProjectFilterGroups();
+  const checkedGroups = groups.filter((g) => g.checked).length;
+  btn.classList.toggle('is-filtered', active);
+  btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  btn.setAttribute('aria-expanded', projectFilterMenuEl && !projectFilterMenuEl.hidden && projectFilterAnchorEl === btn ? 'true' : 'false');
+  btn.disabled = tabs.size === 0;
+  let badge = btn.querySelector('.canvas-filter-badge');
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.className = 'canvas-filter-badge';
+    btn.appendChild(badge);
+  }
+  if (active) {
+    badge.hidden = false;
+    badge.textContent = String(checkedGroups);
+  } else {
+    badge.hidden = true;
+    badge.textContent = '';
+  }
+}
+
+function syncProjectFilterUI() {
+  syncProjectFilterButton(document.getElementById('canvas-project-filter-btn'));
+  if (projectFilterMenuEl && !projectFilterMenuEl.hidden) renderProjectFilterMenuContent();
+}
+
+const PROJECT_FILTER_PLACE_OPTS = {
+  align: 'right',
+  fitWidth: true,
+  minWidth: 200,
+  maxWidth: 260,
+};
+
+function getProjectFilterPlaceAnchor(anchorBtn) {
+  return anchorBtn?.closest('.stand-fab-group') || anchorBtn;
+}
+
+function positionProjectFilterMenu(anchorBtn) {
+  if (!projectFilterMenuEl || !anchorBtn) return;
+  placeStandPopover(projectFilterMenuEl, getProjectFilterPlaceAnchor(anchorBtn), PROJECT_FILTER_PLACE_OPTS);
+}
+
+function renderProjectFilterMenuContent() {
+  if (!projectFilterMenuEl) return;
+  projectFilterMenuEl.textContent = '';
+  const { groups, allChecked, totalCount } = getProjectFilterGroups();
+  if (totalCount === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'stand-select-empty';
+    empty.textContent = t('canvas.projectFilterNoTabs');
+    projectFilterMenuEl.appendChild(empty);
+    return;
+  }
+
+  const makeRow = ({ label, count, checked, key, onClick }) => {
+    const row = createStandMenuRow({
+      value: key,
+      label,
+      mark: String(count),
+      selected: checked,
+    });
+    row.dataset.projectKey = key;
+    row.setAttribute('aria-checked', checked ? 'true' : 'false');
+    row.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onClick();
+    });
+    return row;
+  };
+
+  const head = document.createElement('div');
+  head.className = 'stand-select-menu-head';
+  const allRow = makeRow({
+    label: t('canvas.projectFilterAll'),
+    count: totalCount,
+    checked: allChecked,
+    key: '__all__',
+    onClick: () => resetProjectFilter(),
+  });
+  head.appendChild(allRow);
+  projectFilterMenuEl.appendChild(head);
+
+  const list = document.createElement('div');
+  list.className = 'stand-select-list';
+  for (const g of groups) {
+    list.appendChild(makeRow({
+      label: g.label,
+      count: g.count,
+      checked: g.checked,
+      key: g.key,
+      onClick: () => toggleProjectFilterKey(g.key),
+    }));
+  }
+  projectFilterMenuEl.appendChild(list);
+}
+
+export function closeProjectFilterMenu() {
+  if (projectFilterDismissCleanup) {
+    projectFilterDismissCleanup();
+    projectFilterDismissCleanup = null;
+  }
+  if (projectFilterMenuEl) projectFilterMenuEl.hidden = true;
+  if (projectFilterAnchorEl) {
+    projectFilterAnchorEl.setAttribute('aria-expanded', 'false');
+    projectFilterAnchorEl = null;
+  }
+  syncProjectFilterButton(document.getElementById('canvas-project-filter-btn'));
+}
+
+export function toggleProjectFilterMenu(anchorBtn) {
+  if (!anchorBtn) return;
+  const wasOpenOnSame = projectFilterMenuEl && !projectFilterMenuEl.hidden && projectFilterAnchorEl === anchorBtn;
+  if (wasOpenOnSame) {
+    closeProjectFilterMenu();
+    return;
+  }
+  closeProjectFilterMenu();
+  if (!projectFilterMenuEl) {
+    projectFilterMenuEl = document.createElement('div');
+    projectFilterMenuEl.id = 'canvas-project-filter-menu';
+    projectFilterMenuEl.className = 'stand-select-menu';
+    projectFilterMenuEl.setAttribute('role', 'listbox');
+    projectFilterMenuEl.setAttribute('aria-multiselectable', 'true');
+    projectFilterMenuEl.setAttribute('aria-label', t('canvas.projectFilter'));
+    projectFilterMenuEl.hidden = true;
+    document.body.appendChild(projectFilterMenuEl);
+  }
+  projectFilterAnchorEl = anchorBtn;
+  renderProjectFilterMenuContent();
+  projectFilterMenuEl.hidden = false;
+  positionProjectFilterMenu(anchorBtn);
+  syncProjectFilterButton(anchorBtn);
+  anchorBtn.setAttribute('aria-expanded', 'true');
+
+  const onDocPointerDown = (e) => {
+    const tgt = e.target;
+    if (!(tgt instanceof Node)) return;
+    if (projectFilterMenuEl?.contains(tgt) || projectFilterAnchorEl?.contains(tgt)) return;
+    closeProjectFilterMenu();
+  };
+  const onDocKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      const prevAnchor = projectFilterAnchorEl;
+      closeProjectFilterMenu();
+      prevAnchor?.focus?.();
+    }
+  };
+  const stopTracking = trackPopoverPosition(
+    projectFilterMenuEl,
+    getProjectFilterPlaceAnchor(anchorBtn),
+    PROJECT_FILTER_PLACE_OPTS,
+    closeProjectFilterMenu,
+  );
+  document.addEventListener('pointerdown', onDocPointerDown, true);
+  document.addEventListener('keydown', onDocKeyDown, true);
+  projectFilterDismissCleanup = () => {
+    stopTracking();
+    document.removeEventListener('pointerdown', onDocPointerDown, true);
+    document.removeEventListener('keydown', onDocKeyDown, true);
+  };
+}
+
+function applyProjectFilter() {
+  for (const entry of tabs.values()) {
+    const vis = isTabVisibleByFilter(entry);
+    if (entry.tabEl) {
+      entry.tabEl.hidden = !vis;
+      entry.tabEl.classList.toggle('is-project-filtered-out', !vis);
+    }
+  }
+  const visKeys = visibleTabKeys();
+  syncProjectFilterEmptyPane(visKeys.length);
+  if (visKeys.length > 0 && (!activeTabId || !visKeys.includes(activeTabId))) {
+    setActiveTab(visKeys[0]);
+  }
+  if (deck.open && !deck.finalizing) {
+    if (visKeys.length === 0) {
+      closeDeck();
+    } else {
+      deckRemountForActive();
+    }
+  }
+  renderCanvasHeader();
+  syncProjectFilterUI();
+  window.dispatchEvent(new CustomEvent(CANVAS_FILTER_CHANGE_EVENT));
+}
+
 export function closeCanvas() {
+  closeProjectFilterMenu();
   const panel = document.getElementById('canvas-panel');
   if (!panel) return;
 
@@ -1546,7 +1944,17 @@ export function openTab(id, title, opts = {}) {
   // Auto-scroll the tab bar to show the newly added tab.
   tabBar.scrollTo({ left: tabBar.scrollWidth, behavior: 'smooth' });
 
+  const projInfo = resolveTabProject({
+    project: opts.project,
+    absPath: opts.absPath,
+    filePath: opts.filePath,
+    remotePath: opts.remotePath,
+    pointer: opts.pointer,
+  });
+
   const entry = { id, title, type, paneEl: pane, tabEl: tab, closable, pinned,
+                  project: projInfo.project,
+                  _explicitProject: projInfo.explicit,
                   absPath: opts.absPath || null,
                   device: device || '',
                   // canvasdrop: the write root + request path the pane was
@@ -1557,7 +1965,21 @@ export function openTab(id, title, opts = {}) {
                   filePath: opts.filePath || null,
                   remotePath: opts.remotePath || null,
                   pointer: opts.pointer || ((device && (opts.remotePath || opts.filePath)) ? { device, path: opts.remotePath || opts.filePath } : null) };
+  tab.dataset.project = projInfo.project || '';
+  pane.dataset.project = projInfo.project || '';
+  if (!noRevive && !background && !indexOnly && selectedProjects !== null && !isTabVisibleByFilter(entry)) {
+    selectedProjects.add(tabProjectKey(entry));
+    const { groups } = getProjectFilterGroups();
+    if (groups.length > 0 && groups.every((g) => selectedProjects.has(g.key))) {
+      selectedProjects = null;
+    }
+  }
+  const tabVisible = isTabVisibleByFilter(entry);
+  tab.hidden = !tabVisible;
+  tab.classList.toggle('is-project-filtered-out', !tabVisible);
   tabs.set(id, entry);
+  syncProjectFilterEmptyPane(visibleTabKeys().length);
+  syncProjectFilterUI();
   if (!noRevive && !applyingLiveTabsFrame && canvasWriter.role() !== 'writer') {
     readerLocalTabs.add(id);
     // fixclaim 批（2026-12-01）② claim 触发点前移：首个显式开签即申请席位（旧口径
@@ -1697,15 +2119,23 @@ export function closeTab(id, opts = {}) {
     if (rec && rec.win && !rec.win.closed) cardBcPost({ kind: 'merge', tabId: id });
   }
 
-  // Find the next tab to activate.
-  const ids = [...tabs.keys()];
-  const idx = ids.indexOf(id);
-  const nextId = ids[idx + 1] || ids[idx - 1] || null;
+  // Find the next visible tab to activate.
+  const visIds = visibleTabKeys();
+  const vIdx = visIds.indexOf(id);
+  const nextId = vIdx >= 0 ? (visIds[vIdx + 1] || visIds[vIdx - 1] || null) : (visIds[0] || null);
 
   // Commit the close before returning: subsequent input must target the next
   // card, not an outgoing card waiting for its animation or timeout.
   const finalize = () => {
     teardownTab(id);
+    if (tabs.size === 0) {
+      selectedProjects = null;
+      closeProjectFilterMenu();
+    }
+    const remVis = visibleTabKeys();
+    syncProjectFilterEmptyPane(remVis.length);
+    syncProjectFilterUI();
+    window.dispatchEvent(new CustomEvent(CANVAS_FILTER_CHANGE_EVENT));
     // F2 (2026-08-30 作者裁定 + 方案 §8.4 F2): 关闭最后一个标签不再清空共享存档。
     // localStorage 是全浏览器共享的，多窗口下本窗口关最后一个标签即清空全局存档，
     // 其他仍开着的窗口重载后全部标签丢失（多窗口竞态）。语义改为「本窗口会话级清空」——
@@ -1714,8 +2144,10 @@ export function closeTab(id, opts = {}) {
 
     if (activeTabId === id) {
       activeTabId = null;
-      if (nextId) {
+      if (nextId && tabs.has(nextId)) {
         withCanvasIntent('sync', () => setActiveTab(nextId));
+      } else if (tabs.size > 0) {
+        renderCanvasHeader();
       } else {
         closeCanvas();
       }
@@ -3640,20 +4072,45 @@ function initDeck() {
 
   deckLayer = document.createElement('div');
   deckLayer.id = 'deck-layer';
+
+  const trPill = document.createElement('div');
+  trPill.id = 'canvas-tr-pill';
+  trPill.className = 'stand-fab-group is-pill canvas-tr-pill';
+  trPill.setAttribute('role', 'toolbar');
+  trPill.setAttribute('aria-label', t('canvas.projectFilter'));
+
+  const filterBtn = document.createElement('button');
+  filterBtn.id = 'canvas-project-filter-btn';
+  filterBtn.type = 'button';
+  filterBtn.className = 'stand-fab-pill-btn canvas-project-filter-btn';
+  filterBtn.setAttribute('aria-haspopup', 'listbox');
+  filterBtn.setAttribute('aria-expanded', 'false');
+  filterBtn.setAttribute('aria-pressed', 'false');
+  filterBtn.setAttribute('title', t('canvas.projectFilter'));
+  filterBtn.setAttribute('aria-label', t('canvas.projectFilter'));
+  filterBtn.appendChild(createFilterIconSvg(17));
+  filterBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleProjectFilterMenu(filterBtn);
+  });
+
   deckFab = document.createElement('button');
   deckFab.id = 'deck-fab';
-  deckFab.className = 'deck-fab g2-fab canvas-button';   // 批②：材质升 v2 液体玻璃（liquid-glass.css 共享类）
+  deckFab.type = 'button';
+  deckFab.className = 'stand-fab-pill-btn deck-fab g2-fab canvas-button';   // 批②：材质升 v2 液体玻璃（liquid-glass.css 共享类）
   deckFab.setAttribute('aria-pressed', 'false');
   deckFab.setAttribute('title', t('canvas.stackToggle'));
   deckFab.setAttribute('aria-label', '叠卡切换');
   deckFab.innerHTML = DECK_ICONS.deck;
 
-  // 层序（dock 态全 z-auto，按 DOM 序）：deck-layer < #canvas-panel < fab；
+  trPill.append(deckFab, filterBtn);
+
+  // 层序（dock 态全 z-auto，按 DOM 序）：deck-layer < #canvas-panel < trPill；
   // .over 抬 deck-layer z-60（overlay 形态 245）盖过面板（split.css）。
-  // 堆叠视角钮维持 body 层浮动（批②曾试迁胶囊右座，实证被 deck-layer 环卡
-  // 吞命中——环开着时面板顶带被卡组拦截，退出叠卡必须有恒可点的浮钮）。
+  // 堆叠视角钮与项目过滤钮收进右上角标准胶囊组（body 层浮动，环开时仍恒可点）。
   document.body.insertBefore(deckLayer, panel);
-  panel.after(deckFab);
+  panel.after(trPill);
+  syncProjectFilterButton(filterBtn);
 
   // 整区缩放基姿常量单一来源（样张 v4②）：CSS .stacked / 飞行落点 / ghost 起点 / 面板驱动位姿同源
   // 尺寸统一批（2026-10-23 六项⑤）：--stack-scale-inv = 1/0.85 反量随同注入 ——
@@ -3958,8 +4415,10 @@ function syncHeaderActions() {
     document.body.appendChild(closeBtn);
   }
 
-  if (deckFab) deckFab.disabled = tabs.size === 0;
-  if (closeBtn) /** @type {HTMLButtonElement} */ (closeBtn).disabled = tabs.size === 0;
+  const visKeys = visibleTabKeys();
+  if (deckFab) deckFab.disabled = visKeys.length === 0;
+  if (closeBtn) /** @type {HTMLButtonElement} */ (closeBtn).disabled = visKeys.length === 0;
+  syncProjectFilterUI();
 
   /* ── 件1 回归批（作者令 2026-11-05 逐字「我们的canvas优化之后，独立窗口打开的
    *  按钮现在没了。只在手机端隐藏这个按钮。电脑端要放在胶囊的右侧。」）：
@@ -4027,7 +4486,7 @@ function syncHeaderActions() {
     deckTitleEl.appendChild(cnt);
   }
   if (cnt) {
-    const keys = [...tabs.keys()];
+    const keys = visibleTabKeys();
     const idx = keys.indexOf(activeTabId);
     cnt.textContent = (deck.open && keys.length > 1 && idx >= 0) ? (idx + 1) + '/' + keys.length : '';
   }
@@ -4177,9 +4636,10 @@ function syncDeckBox(force) {
       deckLayer.style.width = r.width + 'px';
       deckLayer.style.height = r.height + 'px';
     }
-    if (deckFab) {
-      deckFab.style.top = (r.top + 10) + 'px';
-      deckFab.style.right = (window.innerWidth - r.right + 12) + 'px';
+    const trPill = document.getElementById('canvas-tr-pill');
+    if (trPill) {
+      trPill.style.top = (r.top + 10) + 'px';
+      trPill.style.right = (window.innerWidth - r.right + 12) + 'px';
     }
     // 左移批：左缘关签钮与 fab 同帧落笔（顶同 = 面板顶 +10；左 = 面板左 +12，
     // 镜像 fab 右 = 视口宽 − 面板右 +12）——左右对称关系随面板盒逐帧守恒。
@@ -4191,9 +4651,9 @@ function syncDeckBox(force) {
   }
 }
 
-// ── 环流（v5①：含全部页签，ring[0]=active）──
+// ── 环流（v5①：含全部可见页签，ring[0]=active）──
 function deckBuildRing() {
-  const keys = [...tabs.keys()];
+  const keys = visibleTabKeys();
   const ai = Math.max(0, keys.indexOf(activeTabId));
   const r = [];
   for (let k = 0; k < keys.length; k++) {
@@ -5391,7 +5851,7 @@ function bindDeckInput() {
     if (!(tgt instanceof Element)) return;
     if (tgt.closest('input, textarea, [contenteditable="true"], .monaco-editor, .cm-editor')) return;
     const inDeck = (deckLayer && deckLayer.contains(tgt)) ||
-      panel.contains(tgt) || !!tgt.closest('#deck-fab') || !!tgt.closest('#canvas-head-close');
+      panel.contains(tgt) || !!tgt.closest('#canvas-tr-pill') || !!tgt.closest('#deck-fab') || !!tgt.closest('#canvas-head-close');
     if (!inDeck) return;               // 叠卡面之外：原生滚动（不 preventDefault）
     e.preventDefault();
     if (deck.M < 2) return;            // 单卡无环可转
@@ -5922,10 +6382,10 @@ function initCapsuleRing() {
   // 上缘位探出段真实渲染在 canvas 顶缘外（split.css §ring 注详）。
   document.body.appendChild(root);
 
-  /** 环序 = 页签插序（tabs Map 序 —— 与标签条/deckBuildRing 源序同源）。 */
+  /** 环序 = 页签插序（tabs Map 序 —— 与标签条/deckBuildRing 源序同源，受项目过滤收敛）。 */
   const build = () => {
     root.textContent = '';
-    ringState.ids = [...tabs.keys()];
+    ringState.ids = visibleTabKeys();
     for (const id of ringState.ids) {
       const entry = tabs.get(id);
       if (!entry) continue;
@@ -7377,6 +7837,7 @@ export function collectSerializableTabs() {
       title: t.title,
       type: t.type,
       absPath: t.absPath || null,   // null for panel tabs (Teams/Flows)
+      ...(t.project ? { project: t.project } : {}),
       ...(t.device ? { device: t.device } : {}),
       // 跨机 Pop 批（2026-11-29）：远端引用页签的来源路径随档（恢复请求按它
       // 走来源取件腿；本地页签无此键 = 档形不变）。
@@ -7578,6 +8039,7 @@ function openPanelTab(tab) {
     closable: true,
     pinned: true,
     noRevive: true, // #910 追补：批量恢复/服务端 reconcile 不是重开意图
+    project: tab.project || null,
   });
   if (!entry) return null;
   if (tab.pinned === false) {
@@ -7606,6 +8068,7 @@ function createFileIndex(tab) {
   const entry = openTab(tab.id, tab.title, { type: tab.type, absPath: tab.absPath, device: pointer?.device || tab.device || '', pointer, remotePath: pointer?.path || tab.remotePath || tab.filePath || null,
     // 跨机 Pop 批：远端引用页签的来源路径随 shell 落账（恢复请求/刷新读数）。
     filePath: pointer?.path || tab.filePath || null,
+    project: tab.project || null,
     pinned: true, noRevive: true, indexOnly: true });
   if (!entry) return null;
   entry._lazyState = 'unloaded';
