@@ -553,7 +553,8 @@ Example (URL): {"filePath": "https://example.com"}"""
     deviceName: Option[String] = None,
     remotePath: Option[String] = None,
     remotePointer: Boolean = false,
-    pointer: Option[Json] = None
+    pointer: Option[Json] = None,
+    project: Option[String] = None
   )
 
   private def itemJson(i: PopItem): Json = Json.fromFields(
@@ -570,6 +571,7 @@ Example (URL): {"filePath": "https://example.com"}"""
       i.deviceName.map(d => "deviceName" -> d.asJson).toList ++
       i.remotePath.map(p => "remotePath" -> p.asJson).toList ++
       i.pointer.map(p => "pointer" -> p).toList ++
+      i.project.map(p => "project" -> p.asJson).toList ++
       Option.when(i.remotePointer)("remotePointer" -> true.asJson).toList
   )
 
@@ -1046,30 +1048,42 @@ Example (URL): {"filePath": "https://example.com"}"""
                   }
                 case r: RemoteRef => fetchRemoteRef(r, budget)
               }
-              perItem.sequence
-                .map { results =>
-                  val notes = scala.collection.mutable.ListBuffer.empty[String]
-                  // §16 upfront disclosure (quoted-array-string accept) seeds the
-                  // buffer first, with the same contains-dedup the per-path notes use.
-                  upfrontNotes.foreach(n => if !notes.contains(n) then notes += n)
-                  val rejects = scala.collection.mutable.ListBuffer.empty[RejectedRef]
-                  val items = scala.collection.mutable.ListBuffer.empty[PopItem]
-                  results.foreach { case (item, itemNotes) =>
-                    item match
-                      case Right(ok) =>
-                        items += ok
-                        itemNotes.foreach(n => if !notes.contains(n) then notes += n)
-                      case Left(rejected) =>
-                        // A decoded-form hit is DISCLOSED even when the item went
-                        // on to fail for another reason (imgref batch: the result
-                        // must say which form of the path was used).
-                        itemNotes.foreach(n => if !notes.contains(n) then notes += n)
-                        rejects += rejected
-                  }
-                  val payload = payloadJson(items.toList, rejects.toList, notes.toList.distinct)
-                  s"$Sentinel${payload.noSpaces}"
+              val sessionCtx = ctx.rootSessionId.orElse(ctx.sessionId)
+              val projectsIO = nebflow.core.project.ProjectStore.list().handleError(_ => Nil)
+              val botsIO = nebflow.core.BotStore.default.list.handleError(_ => Nil)
+              (perItem.sequence, projectsIO, botsIO).parMapN { (results, projects, bots) =>
+                val notes = scala.collection.mutable.ListBuffer.empty[String]
+                // §16 upfront disclosure (quoted-array-string accept) seeds the
+                // buffer first, with the same contains-dedup the per-path notes use.
+                upfrontNotes.foreach(n => if !notes.contains(n) then notes += n)
+                val rejects = scala.collection.mutable.ListBuffer.empty[RejectedRef]
+                val items = scala.collection.mutable.ListBuffer.empty[PopItem]
+                results.foreach { case (item, itemNotes) =>
+                  item match
+                    case Right(ok) =>
+                      val resolvedProj = ok.project.orElse(
+                        nebflow.core.CanvasTabProjectResolver.resolve(
+                          explicitProject = None,
+                          path = Some(ok.remotePath.getOrElse(ok.path)),
+                          device = ok.device,
+                          sessionId = sessionCtx,
+                          projects = projects,
+                          dataRoot = nebflow.shared.PathUtil.dataRoot,
+                          bots = bots
+                        )
+                      )
+                      items += ok.copy(project = resolvedProj)
+                      itemNotes.foreach(n => if !notes.contains(n) then notes += n)
+                    case Left(rejected) =>
+                      // A decoded-form hit is DISCLOSED even when the item went
+                      // on to fail for another reason (imgref batch: the result
+                      // must say which form of the path was used).
+                      itemNotes.foreach(n => if !notes.contains(n) then notes += n)
+                      rejects += rejected
                 }
-                .map(Right(_))
+                val payload = payloadJson(items.toList, rejects.toList, notes.toList.distinct)
+                s"$Sentinel${payload.noSpaces}"
+              }.map(Right(_))
             end if
     end match
   end doCall

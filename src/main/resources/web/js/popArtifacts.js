@@ -150,7 +150,7 @@ export function parsePopPayload(content) {
  *  版本下都不串源）；`srcPath` + `device` 保来源身份，打开/刷新回到来源设备
  *  重验授权与新鲜度（openOptimisticFile 的 device 腿），绝不把 pickup 冒充
  *  原件路径。本地件四参缺省 ⇒ detail 形态与改前逐字节同值。 */
-export function openPopArtifact(filePath, title, device, srcPath) {
+export function openPopArtifact(filePath, title, device, srcPath, project) {
   const sourcePath = srcPath || filePath;
   const fileName = sourcePath.split(/[\\/]/).pop() || sourcePath;
   const remote = !!device && !!srcPath;
@@ -164,7 +164,8 @@ export function openPopArtifact(filePath, title, device, srcPath) {
     content: '',
     absPath: remote ? null : filePath,
     pinned: true,
-    optimisticOpen: true
+    optimisticOpen: true,
+    ...(project ? { project } : {}),
   };
   if (remote) {
     detail.optimisticOpen = false;
@@ -1381,8 +1382,8 @@ function buildFileCard(item, opts) {
   const defaultOpen = () => {
     const pointer = item.pointer || (item.device && item.remotePath ? { device: item.device, path: item.remotePath } : null);
     if (!item.path && !pointer) return;
-    if (pointer) openPopArtifact(pointer.path, item.name, pointer.device, pointer.path);
-    else openPopArtifact(item.path, item.name);
+    if (pointer) openPopArtifact(pointer.path, item.name, pointer.device, pointer.path, item.project);
+    else openPopArtifact(item.path, item.name, undefined, undefined, item.project);
   };
   if (typeof click === 'function') card.addEventListener('click', () => click(item));
   else if (click === undefined) card.addEventListener('click', defaultOpen);

@@ -165,6 +165,7 @@ export async function fetchProjectsRaw() {
     const result = {
       projects: Array.isArray(data?.projects) ? data.projects : [],
       unmounted: Array.isArray(data?.unmounted) ? data.unmounted : [],
+      dataRoot: typeof data?.dataRoot === 'string' ? data.dataRoot : '',
       raw,
     };
     projectsCache = result;

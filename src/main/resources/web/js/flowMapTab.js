@@ -2123,7 +2123,7 @@ function openNodeDetail(projectName, nodeId, container) {
  *  项目面板点击项目不再调此函数——改为 projects 标签页内就地视图（见 projectTab.js）。 */
 export function openFlowMapTab(projectName) {
   if (!projectName) return;
-  openTab(`flow-map-${projectName}`, projectName, { type: 'flow-map', closable: true, pinned: true });
+  openTab(`flow-map-${projectName}`, projectName, { type: 'flow-map', closable: true, pinned: true, project: projectName });
   renderFlowMapTab(projectName);
 }
 

@@ -21,7 +21,7 @@ import { nfIconHtml } from './iconButtons.js';
 // 显式清空，旧守卫只认 inline flex，永不命中 ⇒ 每次合成 resize（社交切换的 header
 // 重排）与真实 resize 都把拖好的宽度打回 50/50。colResizer 仅依赖 branding.js，不成环。
 import { hasPinnedWidth } from './colResizer.js';
-import { canonicalFileKey, matchProjectByPath } from './canvasPath.js';
+import { canonicalFileKey, resolveCanvasTabProject } from './canvasPath.js';
 import { getCachedProjectsRaw, fetchProjectsRaw } from './nodeData.js';
 import { createStandMenuRow, placeStandPopover, trackPopoverPosition } from './components/standSelect.js';
 import { EVENTS } from './events.js';
@@ -1257,7 +1257,10 @@ const UNASSIGNED_PROJECT_KEY = '__unassigned__';
 const CANVAS_FILTER_CHANGE_EVENT = 'nebflow-canvas-filter-change';
 /** null = 全选（未激活过滤）；Set<string> = 已勾选项目键集合（含 UNASSIGNED_PROJECT_KEY）。 */
 let selectedProjects = /** @type {Set<string>|null} */ (null);
-let projectsBackfillStarted = false;
+let projectsBackfillInFlight = /** @type {Promise<void>|null} */ (null);
+let projectsBackfillQueuedForce = false;
+let _sessionStateRef = /** @type {any} */ (null);
+void import('./state.js').then((m) => { _sessionStateRef = m.default; }).catch(() => {});
 let projectFilterMenuEl = /** @type {HTMLElement|null} */ (null);
 let projectFilterAnchorEl = /** @type {HTMLElement|null} */ (null);
 let projectFilterDismissCleanup = /** @type {(() => void)|null} */ (null);
@@ -1268,47 +1271,124 @@ function normalizeProjectName(raw) {
   return s || null;
 }
 
-function resolveTabProject({ project = null, absPath = null, filePath = null, remotePath = null, pointer = null } = {}) {
-  const explicit = normalizeProjectName(project);
-  if (explicit) return { project: explicit, explicit: true };
-  const candidatePath = absPath || filePath || remotePath || pointer?.path || '';
-  if (candidatePath) {
-    const cached = getCachedProjectsRaw();
-    if (cached && Array.isArray(cached.projects)) {
-      const matched = matchProjectByPath(candidatePath, cached.projects);
-      return { project: matched, explicit: false };
-    }
-    ensureProjectsForTabAttribution();
+function resolveTabProject({
+  project = null,
+  absPath = null,
+  filePath = null,
+  remotePath = null,
+  pointer = null,
+  device = '',
+  sessionId = '',
+  botId = '',
+} = {}) {
+  const cached = getCachedProjectsRaw();
+  const res = resolveCanvasTabProject({
+    project,
+    absPath,
+    filePath,
+    remotePath,
+    pointer,
+    device,
+    sessionId,
+    botId,
+    projects: Array.isArray(cached?.projects) ? cached.projects : [],
+    dataRoot: cached?.dataRoot || '',
+    sessions: _sessionStateRef?.sessions || null,
+    bots: _sessionStateRef?.bots || null,
+  });
+  if (!res.project && (!cached || !Array.isArray(cached.projects))) {
+    void backfillTabProjects();
   }
-  return { project: null, explicit: false };
+  return res;
 }
 
-function ensureProjectsForTabAttribution() {
-  if (projectsBackfillStarted) return;
-  projectsBackfillStarted = true;
-  void fetchProjectsRaw().then((data) => {
-    const projects = Array.isArray(data?.projects) ? data.projects : [];
-    if (!projects.length) return;
-    let changed = false;
-    for (const entry of tabs.values()) {
-      if (entry._explicitProject) continue;
-      const candidatePath = entry.absPath || entry.filePath || entry.remotePath || entry.pointer?.path || '';
-      if (!candidatePath) continue;
-      const matched = matchProjectByPath(candidatePath, projects);
-      if (matched !== (entry.project || null)) {
-        entry.project = matched;
-        if (entry.tabEl) entry.tabEl.dataset.project = matched || '';
-        if (entry.paneEl) entry.paneEl.dataset.project = matched || '';
-        changed = true;
+function applyResolvedProjectToEntry(entry, resolved) {
+  if (!entry) return false;
+  const nextProj = resolved?.project || null;
+  const nextExplicit = !!resolved?.explicit;
+  let changed = false;
+  if (nextProj !== (entry.project || null)) {
+    entry.project = nextProj;
+    if (entry.tabEl) entry.tabEl.dataset.project = nextProj || '';
+    if (entry.paneEl) entry.paneEl.dataset.project = nextProj || '';
+    changed = true;
+  }
+  if (nextExplicit && !entry._explicitProject) {
+    entry._explicitProject = true;
+  }
+  return changed;
+}
+
+function ensureEntryProject(entry, opts = {}) {
+  if (!entry) return false;
+  if (opts.sessionId && !entry.sessionId) entry.sessionId = opts.sessionId;
+  if (opts.botId && !entry.botId) entry.botId = opts.botId;
+  if (entry._explicitProject && !normalizeProjectName(opts.project)) return false;
+  const resolved = resolveTabProject({
+    project: opts.project || (entry._explicitProject ? entry.project : null),
+    absPath: opts.absPath || entry.absPath,
+    filePath: opts.filePath || entry.filePath,
+    remotePath: opts.remotePath || entry.remotePath,
+    pointer: opts.pointer || entry.pointer,
+    device: opts.device || entry.device || '',
+    sessionId: opts.sessionId || entry.sessionId || '',
+    botId: opts.botId || entry.botId || '',
+  });
+  if (!resolved.project && entry.project && !getCachedProjectsRaw()) return false;
+  return applyResolvedProjectToEntry(entry, resolved);
+}
+
+export function backfillTabProjects({ forceFetch = false } = {}) {
+  if (forceFetch) projectsBackfillQueuedForce = true;
+  if (projectsBackfillInFlight) return projectsBackfillInFlight;
+  const run = async () => {
+    try {
+      const needForce = projectsBackfillQueuedForce;
+      projectsBackfillQueuedForce = false;
+      const cached = needForce ? null : getCachedProjectsRaw();
+      const [data, stateMod] = await Promise.all([
+        cached ? Promise.resolve(cached) : fetchProjectsRaw().catch(() => null),
+        _sessionStateRef ? Promise.resolve({ default: _sessionStateRef }) : import('./state.js').catch(() => null),
+      ]);
+      if (stateMod?.default) _sessionStateRef = stateMod.default;
+      const projects = Array.isArray(data?.projects) ? data.projects : [];
+      if (!projects.length || tabs.size === 0) return;
+      const dataRoot = data?.dataRoot || '';
+      const sessions = _sessionStateRef?.sessions || null;
+      const bots = _sessionStateRef?.bots || null;
+      let changed = false;
+      for (const entry of tabs.values()) {
+        if (entry._explicitProject) continue;
+        const resolved = resolveCanvasTabProject({
+          absPath: entry.absPath,
+          filePath: entry.filePath,
+          remotePath: entry.remotePath,
+          pointer: entry.pointer,
+          device: entry.device || '',
+          sessionId: entry.sessionId || '',
+          botId: entry.botId || '',
+          projects,
+          dataRoot,
+          sessions,
+          bots,
+        });
+        if (applyResolvedProjectToEntry(entry, resolved)) changed = true;
+      }
+      if (changed) {
+        persistTabs();
+        applyProjectFilter();
+        syncProjectFilterUI();
+        syncProjectFilterEmptyPane(visibleTabKeys().length);
+      }
+    } finally {
+      projectsBackfillInFlight = null;
+      if (projectsBackfillQueuedForce) {
+        void backfillTabProjects();
       }
     }
-    if (changed) {
-      persistTabs();
-      applyProjectFilter();
-    }
-  }).catch(() => {
-    projectsBackfillStarted = false;
-  });
+  };
+  projectsBackfillInFlight = run();
+  return projectsBackfillInFlight;
 }
 
 function tabProjectKey(entry) {
@@ -1857,10 +1937,16 @@ export function openTab(id, title, opts = {}) {
 
   // If tab already exists, just switch to it.
   if (tabs.has(id)) {
+    const existing = tabs.get(id);
+    if (ensureEntryProject(existing, opts)) {
+      persistTabs();
+      applyProjectFilter();
+      syncProjectFilterUI();
+    }
     // If opening as pinned, promote existing preview tab
     if (pinned) pinTab(id);
     if (!indexOnly && !background) setActiveTab(id);
-    return tabs.get(id);
+    return existing;
   }
 
   // Dedupe by canonical file identity (device + normalized path) for direct
@@ -1868,6 +1954,11 @@ export function openTab(id, title, opts = {}) {
   if (opts.remotePath) {
     const existing = [...tabs.values()].find(tab => tab.device === device && tab.remotePath === opts.remotePath);
     if (existing) {
+      if (ensureEntryProject(existing, opts)) {
+        persistTabs();
+        applyProjectFilter();
+        syncProjectFilterUI();
+      }
       if (pinned) pinTab(existing.id);
       if (!indexOnly && !background) setActiveTab(existing.id);
       return existing;
@@ -1875,6 +1966,11 @@ export function openTab(id, title, opts = {}) {
   } else if (opts.absPath) {
     const existing = findTabByFileIdentity(opts.absPath, device);
     if (existing) {
+      if (ensureEntryProject(existing, opts)) {
+        persistTabs();
+        applyProjectFilter();
+        syncProjectFilterUI();
+      }
       if (pinned) pinTab(existing.id);
       if (!indexOnly && !background) setActiveTab(existing.id);
       return existing;
@@ -1951,11 +2047,16 @@ export function openTab(id, title, opts = {}) {
     filePath: opts.filePath,
     remotePath: opts.remotePath,
     pointer: opts.pointer,
+    device: device || opts.pointer?.device || '',
+    sessionId: opts.sessionId || '',
+    botId: opts.botId || '',
   });
 
   const entry = { id, title, type, paneEl: pane, tabEl: tab, closable, pinned,
                   project: projInfo.project,
                   _explicitProject: projInfo.explicit,
+                  sessionId: opts.sessionId || null,
+                  botId: opts.botId || null,
                   absPath: opts.absPath || null,
                   device: device || '',
                   // canvasdrop: the write root + request path the pane was
@@ -3278,7 +3379,13 @@ export async function openWorkspaceItem(item) {
       if (!item.background && !item.fileContentBroadcast) setActiveTab(id);
       return;
     }
-    const urlEntry = openTab(id, title || item.url, { type: 'url', pinned: !!pinned });
+    const urlEntry = openTab(id, title || item.url, {
+      type: 'url',
+      pinned: !!pinned,
+      project: item.project || null,
+      sessionId: item.sessionId || null,
+      botId: item.botId || null,
+    });
     if (!urlEntry) return;
     renderUrlPane(urlEntry.paneEl, item.url);
     urlEntry._lastRefreshAt = Date.now();
@@ -3339,7 +3446,18 @@ export async function openWorkspaceItem(item) {
       return;
     }
     const placeholderTitle = title || (absPath ? absPath.split(/[\\/]/).pop() : id);
-    const entry = openTab(id, placeholderTitle, { type: 'code', pinned: !!pinned, absPath: absPath || null, device: itemDevice, remotePath, noRevive: viaRestore });
+    const entry = openTab(id, placeholderTitle, {
+      type: 'code',
+      pinned: !!pinned,
+      absPath: absPath || null,
+      device: itemDevice,
+      remotePath,
+      pointer: item.pointer || null,
+      project: item.project || null,
+      sessionId: item.sessionId || null,
+      botId: item.botId || null,
+      noRevive: viaRestore,
+    });
     if (!entry) return;
     renderFilePlaceholder(entry.paneEl, item.error, absPath || id);
     entry._lastRefreshAt = Date.now();
@@ -3373,6 +3491,20 @@ export async function openWorkspaceItem(item) {
     // 仍不抢激活（同下方 :1067 口径），面板开着的路径零变化。
     if (!item.background && !isCanvasOpen()) openCanvas();
     const entry = tabs.get(id);
+    if (ensureEntryProject(entry, {
+      project: item.project || null,
+      absPath: absPath || null,
+      filePath: item.path || remotePath || null,
+      remotePath: remotePath || null,
+      pointer: item.pointer || null,
+      device: itemDevice,
+      sessionId: item.sessionId || null,
+      botId: item.botId || null,
+    })) {
+      persistTabs();
+      applyProjectFilter();
+      syncProjectFilterUI();
+    }
     // 跨机 Pop 批（2026-11-29）：应答帧带来源身份（远端引用件）⇒ 页签账面同步
     // ——后续刷新（tabReadRequest）/存档按来源腿回到来源设备重验授权与新鲜度；
     // 本地件两键缺省 = 零动作。
@@ -3655,6 +3787,10 @@ export async function openWorkspaceItem(item) {
   const entry = openTab(id, title || id, {
     type: itemType, pinned: !!pinned, absPath: absPath || null, device: itemDevice,
     remotePath: remotePath || null,
+    pointer: item.pointer || null,
+    project: item.project || null,
+    sessionId: item.sessionId || null,
+    botId: item.botId || null,
     remoteSaveDisabled: !!(itemDevice && remotePath),
     rootPath: item.rootPath || null, filePath: item.path || remotePath || null,
     objectUrl: item.objectUrl || null,
@@ -8003,6 +8139,12 @@ function bindPersistReconnect() {
         const parsed = parseTabsData(msg);
         if (parsed && !localUnsynced) applyLiveTabsFrame(parsed);
       });
+      for (const evt of ['projectCreated', 'projectMounted', 'projectUnmounted', 'projectArchived']) {
+        onMessage(evt, () => { void backfillTabProjects({ forceFetch: true }); });
+      }
+      for (const evt of ['sessionList', 'botsUpdated']) {
+        onMessage(evt, () => { void backfillTabProjects({ forceFetch: false }); });
+      }
     })
     .catch(() => { /* ws.js 不可用 → 无重放/收敛通道，保持 dirty */ });
 }
@@ -8266,6 +8408,7 @@ function reconcileFromServer(serverData, opts = {}) {
       localStorage.setItem(lsKey, JSON.stringify(lsRecord));
     } catch (e) { /* storage full — non-critical */ }
   }
+  if (openedAny && tabs.size > 0) void backfillTabProjects();
   return openedAny;
 }
 
@@ -8451,6 +8594,7 @@ export function restoreTabs() {
           }
           const didServer = withCanvasIntent('restore', () => reconcileFromServer(parsed));
           if (didServer) restoredFromArchive = true;
+          if (tabs.size > 0) void backfillTabProjects();
           const targetId = (restoreActiveId && tabs.has(restoreActiveId))
             ? restoreActiveId
             : (!activeTabId && tabs.size > 0 ? [...tabs.keys()][0] : null);
@@ -8535,6 +8679,7 @@ function applyLiveTabsFrame(data) {
   } finally {
     applyingLiveTabsFrame = false;
   }
+  if (tabs.size > 0) void backfillTabProjects();
 }
 
 /** 顺序收敛：把本地页签（Map + DOM）排到权威存档顺序；本地独有 id 保持原相对

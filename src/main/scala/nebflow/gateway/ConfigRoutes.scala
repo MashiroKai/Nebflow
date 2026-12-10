@@ -208,9 +208,15 @@ private[gateway] object ConfigRoutes:
       // 各端按 #910 墓碑语义就地收敛（详见 js/canvas.js applyLiveTabsFrame）。
       case req @ GET -> Root / "canvas-tabs" =>
         withAuth(req) {
-          new CanvasTabStore(PathUtil.dataRoot / "canvas_tabs.json").load().flatMap {
-            case Some(json) => Ok(json)
-            case None => NotFound(Json.obj("error" -> "no canvas tabs archive".asJson))
+          val store = new CanvasTabStore(PathUtil.dataRoot / "canvas_tabs.json")
+          (
+            nebflow.core.project.ProjectStore.list().handleError(_ => Nil),
+            BotStore.default.list.handleError(_ => Nil)
+          ).parTupled.flatMap { (projects, bots) =>
+            store.backfillProjects(projects, PathUtil.dataRoot, bots).flatMap {
+              case Some(json) => Ok(json)
+              case None => NotFound(Json.obj("error" -> "no canvas tabs archive".asJson))
+            }
           }
         }
 
