@@ -1,5 +1,8 @@
 package nebflow.db
 
+import cats.effect.unsafe.implicits.global
+import io.circe.Json
+import io.circe.syntax.*
 import munit.FunSuite
 
 import java.nio.file.{Files, Path}
@@ -69,4 +72,32 @@ class SeqCounterSpec extends FunSuite:
     assertEquals(c.next(), 101L, "发号从抬升后继续")
     val reloaded = SeqCounter.open(f, treeHasData = true, interval = 4).toTry.get
     assertEquals(reloaded.persistedNext, 105L, "抬升已持久化并随新区间推进")
+
+  test("Db.inspectSeqCounter and Db.recoverSeqCounter rebuild missing counter.json at maxExistingSeq + 1 (never from 0)"):
+    val dataRoot = newRoot
+    assert(Db.inspectSeqCounter(dataRoot).isInstanceOf[SeqCounterStatus.Fresh])
+
+    val h = Db.open(DbConfig(dataRoot, seqInterval = 8)).unsafeRunSync()
+    val s1 = h.appendEvent(Json.obj("m" -> 1.asJson), None).unsafeRunSync()
+    val s2 = h.appendMessage("sess-1", "llm", Json.obj("m" -> 2.asJson)).unsafeRunSync()
+    h.close()
+    val maxSeq = math.max(s1, s2)
+
+    Db.inspectSeqCounter(dataRoot) match
+      case SeqCounterStatus.Healthy(_, next) => assert(next > maxSeq)
+      case other => fail(s"expected Healthy, got $other")
+
+    val counterFile = dataRoot.resolve("db").resolve("seq").resolve("counter.json")
+    Files.delete(counterFile)
+    assert(Db.inspectSeqCounter(dataRoot).isInstanceOf[SeqCounterStatus.MissingWithData])
+
+    val recoveredNext = Db.recoverSeqCounter(dataRoot).fold(err => fail(err), identity)
+    assertEquals(recoveredNext, maxSeq + 1L)
+    assertEquals(Db.inspectSeqCounter(dataRoot), SeqCounterStatus.Healthy(counterFile, maxSeq + 1L))
+
+    val h2 = Db.open(DbConfig(dataRoot, seqInterval = 8)).unsafeRunSync()
+    try
+      val s4 = h2.appendEvent(Json.obj("m" -> 4.asJson), None).unsafeRunSync()
+      assertEquals(s4, maxSeq + 1L)
+    finally h2.close()
 end SeqCounterSpec

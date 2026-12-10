@@ -77,7 +77,103 @@ object Db:
         }
       finally walk.close()
 
+  /** 只读检查 `<dataRoot>/db/seq/counter.json` 状态（不写盘、不拿锁）。 */
+  private[nebflow] def inspectSeqCounter(dataRoot: Path): SeqCounterStatus =
+    val dbRoot = dataRoot.resolve("db")
+    val counterFile = dbRoot.resolve("seq").resolve("counter.json")
+    val hasData = treeHasDataUnder(dbRoot)
+    if !Files.exists(counterFile) then
+      if hasData then SeqCounterStatus.MissingWithData(counterFile)
+      else SeqCounterStatus.Fresh(counterFile)
+    else
+      val raw =
+        try Files.readString(counterFile)
+        catch case e: Throwable => ""
+      SeqCounter.decode(raw) match
+        case Right(next) => SeqCounterStatus.Healthy(counterFile, next)
+        case Left(why) => SeqCounterStatus.Corrupt(counterFile, why)
+
+  /**
+   * 安全重建 `<dataRoot>/db/seq/counter.json`（design §3.6：严禁从 0 重编号）。
+   * 拿实例锁 -> 扫孤儿 tmp -> 全量扫描 events / sessions / pending / schedule 最大 seq ->
+   * 以 `max(1L, existingNext, maxExistingSeq + 1L)` 五步原子写回。
+   */
+  private[nebflow] def recoverSeqCounter(dataRoot: Path): Either[String, Long] =
+    val dbRoot = dataRoot.resolve("db")
+    val counterFile = dbRoot.resolve("seq").resolve("counter.json")
+    InstanceLock.claim(dbRoot) match
+      case Left(err) => Left(err.getMessage)
+      case Right(lock) =>
+        try
+          WriteFace.sweepOrphanTmp(dbRoot)
+          val maxExistingSeq = scanMaxExistingSeq(dbRoot)
+          val existingNextOpt =
+            if Files.exists(counterFile) then
+              try SeqCounter.decode(Files.readString(counterFile)).toOption
+              catch case _: Throwable => None
+            else None
+          val recoveredNext = math.max(1L, math.max(existingNextOpt.getOrElse(0L), maxExistingSeq + 1L))
+          WriteFace.writeFiveStepText(counterFile, SeqCounter.encode(recoveredNext))
+          Right(recoveredNext)
+        catch
+          case e: Throwable => Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+        finally lock.release()
+
+  private def scanMaxExistingSeq(dbRoot: Path): Long =
+    var maxSeq = 0L
+    def recordMax(seq: Long): Unit = if seq > maxSeq then maxSeq = seq
+    def scanLines(f: Path, decodeSeq: String => Option[Long]): Unit =
+      Shards.scanShard(f).foreach { fr =>
+        fr.records.foreach { line =>
+          decodeSeq(line).foreach(recordMax)
+        }
+      }
+
+    val eventsDir = dbRoot.resolve("events")
+    Shards.listShardNos(eventsDir, "events").foreach { n =>
+      scanLines(
+        Shards.shardPath(eventsDir, "events", n),
+        line => parser.parse(line).flatMap(_.as[EventEnvelope]).toOption.filter(EventEnvelope.verify).map(_.seq)
+      )
+    }
+
+    val sessionsDir = dbRoot.resolve("sessions")
+    if Files.exists(sessionsDir) then
+      val walk = Files.walk(sessionsDir)
+      try
+        walk.iterator().asScala.filter(Files.isRegularFile(_)).foreach { f =>
+          val name = f.getFileName.toString
+          if name.endsWith(".jsonl") && !Quarantine.isQuarantinedName(name) then
+            scanLines(f, line => parser.parse(line).flatMap(_.as[SessionEnvelope]).toOption.map(_.seq))
+        }
+      finally walk.close()
+
+    val pendingDir = dbRoot.resolve("pending")
+    List(PendingStream.Permission, PendingStream.Ask).foreach { s =>
+      scanLines(
+        pendingDir.resolve(s"${s.fileName}.jsonl"),
+        line => parser.parse(line).flatMap(_.as[PendingRecord]).toOption.map(_.seq)
+      )
+    }
+
+    val scheduleDir = dbRoot.resolve("schedule")
+    if Files.exists(scheduleDir) then
+      val stream = Files.list(scheduleDir)
+      try
+        stream.iterator().asScala.filter(Files.isRegularFile(_)).foreach { f =>
+          scanLines(f, line => parser.parse(line).flatMap(_.as[ScheduleRecord]).toOption.map(_.seq))
+        }
+      finally stream.close()
+
+    maxSeq
+
 end Db
+
+private[nebflow] enum SeqCounterStatus:
+  case Fresh(counterFile: Path)
+  case Healthy(counterFile: Path, next: Long)
+  case MissingWithData(counterFile: Path)
+  case Corrupt(counterFile: Path, reason: String)
 
 private[db] object DbCore:
   val log = LoggerFactory.getLogger("nebflow.db")

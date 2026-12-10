@@ -4,7 +4,7 @@ import cats.effect.{ExitCode, IO}
 import cats.syntax.all.*
 import io.circe.{Json, parser}
 import io.circe.syntax.*
-import nebflow.core.root.{AccountRoot, ActiveAccount, IsolationGuards}
+import nebflow.core.root.{AccountRoot, AccountStatus, ActiveAccount, IsolationGuards, RootLadder, RootLayer}
 import nebflow.neblink.identity.{DeviceCredential, LogoutNotifyOutbox}
 import nebflow.net.HttpFaces
 import nebflow.shared.{Config, PathUtil, PortRefusal}
@@ -76,19 +76,48 @@ object SwitchCommand extends CliCommand:
 
   end SwitchRun
 
+  private[cli] def checkSwitchLayout(machineRoot: os.Path): Either[String, Unit] =
+    RootLadder.resolve(machineRoot) match
+      case RootLayer.Flat(_, _) =>
+        Left(
+          "Cannot run 'stand account switch' on a flat data root (layout=flat): flat layout stores credentials directly in neblink/device.json without an 'active-account' pointer or 'accounts/' directory.\n" +
+            "How to proceed:\n" +
+            "  1. Migrate to multi-account layout first: 'stand account migrate'\n" +
+            "  2. Or switch in-place on flat layout: 'stand logout' then 'stand login' (or 'stand login --takeover --yes')"
+        )
+      case _ => Right(())
+
+  private[cli] def verifyPointerReadyFor(machineRoot: os.Path): Either[String, ActiveAccount] =
+    AccountRoot.readPointer(machineRoot) match
+      case Some(acct) => Right(acct)
+      case None =>
+        RootLadder.resolve(machineRoot) match
+          case RootLayer.Flat(_, root) =>
+            AccountStatus.readFlatCredentialIdentity(root) match
+              case Some((sub, emailOpt)) =>
+                Right(ActiveAccount(sub, emailOpt.getOrElse(""), switchedAt = ""))
+              case None =>
+                Left("credential was not written to neblink/device.json after sign-in")
+          case _ =>
+            Left("active-account pointer was not written after sign-in")
+
   private[cli] def runSwitch(ctx: CliContext): IO[CliResult] =
     val target = ctx.positionalArgs.headOption.map(_.trim).filter(_.nonEmpty)
     val force = ctx.args.get("force").contains("true")
     val json = ctx.json || ctx.args.get("json").contains("true")
-    GatewayClient.readPort
-      .flatMap { port =>
-        val deps = defaultDeps(port)
-        executeSwitch(target, force, json, deps)
-      }
-      .handleErrorWith {
-        case e: PortRefusal => IO.pure(CliResult.Error(e.getMessage, 1))
-        case e => IO.pure(CliResult.Error(s"switch failed: ${e.getMessage}", 1))
-      }
+    checkSwitchLayout(PathUtil.machineRoot) match
+      case Left(err) =>
+        IO.pure(CliResult.Error(err, 1))
+      case Right(()) =>
+        GatewayClient.readPort
+          .flatMap { port =>
+            val deps = defaultDeps(port)
+            executeSwitch(target, force, json, deps)
+          }
+          .handleErrorWith {
+            case e: PortRefusal => IO.pure(CliResult.Error(e.getMessage, 1))
+            case e => IO.pure(CliResult.Error(s"switch failed: ${e.getMessage}", 1))
+          }
 
   private[cli] def executeSwitch(
     targetAccount: Option[String],
@@ -355,11 +384,7 @@ object SwitchCommand extends CliCommand:
       }
 
     val verifyPointerReady: () => IO[Either[String, ActiveAccount]] = () =>
-      IO.blocking {
-        AccountRoot.readPointer(PathUtil.machineRoot) match
-          case Some(acct) => Right(acct)
-          case None => Left("active-account pointer was not written after sign-in")
-      }
+      IO.blocking(verifyPointerReadyFor(PathUtil.machineRoot))
 
     val startEngine: () => IO[Either[String, Unit]] = () =>
       DaemonSpawn.launch(PathUtil.dataRoot, port, noBrowser = Config.noBrowser).map { ec =>

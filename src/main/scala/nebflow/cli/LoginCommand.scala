@@ -53,15 +53,30 @@ object LoginCommand extends CliCommand:
         "headless",
         None,
         "Sign in with account and password in the terminal (without opening a browser)",
-        required = false
+        required = false,
+        isFlag = true
       ),
       CliParam(
         "switch",
         None,
         "Switch this machine to another account (clears the local sign-in first)",
-        required = false
+        required = false,
+        isFlag = true
       ),
-      CliParam("takeover", None, "Take over this machine from the account signed in here", required = false)
+      CliParam(
+        "takeover",
+        None,
+        "Take over this machine from the account signed in here",
+        required = false,
+        isFlag = true
+      ),
+      CliParam(
+        "yes",
+        Some('y'),
+        "Confirm takeover non-interactively (only takes effect together with --takeover)",
+        required = false,
+        isFlag = true
+      )
     )
 
     def run(ctx: CliContext): IO[CliResult] =
@@ -69,7 +84,8 @@ object LoginCommand extends CliCommand:
         ctx,
         takeover = ctx.args.get("takeover").contains("true"),
         switchAccount = ctx.args.get("switch").contains("true"),
-        headless = ctx.args.get("headless").contains("true")
+        headless = ctx.args.get("headless").contains("true"),
+        yes = ctx.args.get("yes").contains("true")
       )
   end LoginRun
 
@@ -459,7 +475,8 @@ private[cli] object LoginFlow:
     takeover: Boolean = false,
     switchAccount: Boolean = false,
     headless: Boolean = false,
-    teardownOverride: Option[IO[Unit]] = None
+    teardownOverride: Option[IO[Unit]] = None,
+    yes: Boolean = false
   ): IO[CliResult] =
     ctx.client match
       case None => IO.pure(CliResult.Error(LoginCopy.GatewayRequired, 1))
@@ -472,25 +489,31 @@ private[cli] object LoginFlow:
               1
             )
           )
-        else if headless then
-          signInWith(
-            ctx,
-            (p, b) => client.post(p, b).attempt,
-            readAccountInteractive,
-            readPasswordInteractive,
-            getStatus = () => client.get(StatusPath).attempt,
-            takeover = takeover
-          )
         else
-          signInWebWith(
-            ctx,
-            post = (p, b) => client.post(p, b).attempt,
-            // 登录架构批（2026-12-02）：发起方持槽读自己的槽（?slot=<slotId>）。
-            getAuthState = slot => client.get(s"$AuthStatePath?slot=$slot").attempt,
-            getStatus = () => client.get(StatusPath).attempt,
-            openBrowser = openBrowserDefault,
-            takeover = takeover
-          )
+          // 安全边界：仅当显式传入 --takeover 且传入 --yes/-y 时才允许单段免确认接管；
+          // 普通 `stand login`（未带 --takeover）即使误带 --yes 也绝不自动驱逐。
+          val confirmTakeover = if takeover && yes then IO.pure(true) else readTakeoverConfirmation
+          if headless then
+            signInWith(
+              ctx,
+              (p, b) => client.post(p, b).attempt,
+              readAccountInteractive,
+              readPasswordInteractive,
+              getStatus = () => client.get(StatusPath).attempt,
+              takeover = takeover,
+              confirmTakeover = confirmTakeover
+            )
+          else
+            signInWebWith(
+              ctx,
+              post = (p, b) => client.post(p, b).attempt,
+              // 登录架构批（2026-12-02）：发起方持槽读自己的槽（?slot=<slotId>）。
+              getAuthState = slot => client.get(s"$AuthStatePath?slot=$slot").attempt,
+              getStatus = () => client.get(StatusPath).attempt,
+              openBrowser = openBrowserDefault,
+              takeover = takeover,
+              confirmTakeover = confirmTakeover
+            )
 
   private[cli] def browserLauncherCommand(
     osName: String = sys.props.getOrElse("os.name", ""),
@@ -588,7 +611,10 @@ private[cli] object LoginFlow:
       case Right(_) =>
         // L7 整链重跑：新槽新 authorizeUrl（旧的 409 槽作废，网关侧独立淘汰/粘性，零清理面）。
         def runChain(tk: Boolean): IO[CliResult] =
-          post(AuthStartPath, Json.obj("forceLogin" -> true.asJson, "returnTo" -> returnTo.asJson)).flatMap {
+          post(
+            AuthStartPath,
+            Json.obj("forceLogin" -> true.asJson, "returnTo" -> returnTo.asJson, "takeover" -> tk.asJson)
+          ).flatMap {
             case Left(e) =>
               val raw = Option(e.getMessage)
               IO.pure(

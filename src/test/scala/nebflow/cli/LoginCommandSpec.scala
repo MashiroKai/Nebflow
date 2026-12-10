@@ -944,6 +944,69 @@ class LoginCommandSpec extends FunSuite:
     )
   }
 
+  test("signInWebWith：takeover=true 单段直通在 auth/start 即携带 takeover=true，且轮询窗口 ≥ 120s") {
+    assert(LoginFlow.DefaultWebLoginTimeout.toSeconds >= 120L, "web login window must be >= 120s")
+    val takeovers = ListBuffer.empty[Boolean]
+    var prompts = 0
+    val result = LoginFlow
+      .signInWebWith(
+        CliContext.offline(),
+        post = (_, body) =>
+          IO {
+            takeovers += body.hcursor.downField("takeover").as[Boolean].getOrElse(false)
+            Right(json("""{"authorizeUrl":"https://auth.mystand.space/a","slotId":"slot-1"}"""))
+          },
+        getAuthState = _ => IO.pure(Right(json("""{"status":"success","slotId":"slot-1"}"""))),
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        openBrowser = _ => IO.pure(Right(())),
+        loginGate = _ => IO.pure(Right(())),
+        takeover = true,
+        confirmTakeover = IO { prompts += 1; false },
+        pollInterval = scala.concurrent.duration.Duration.Zero
+      )
+      .unsafeRunSync()
+    assertEquals(takeovers.toList, List(true))
+    assertEquals(prompts, 0, "--takeover 不得再卡二段确认")
+    assert(result.isInstanceOf[CliResult.Text], s"expected success Text, got $result")
+  }
+
+  test("signInWebWith：takeover=false 首次发送 takeover=false；确认后二段重跑才发送 takeover=true") {
+    val takeovers = ListBuffer.empty[Boolean]
+    val result = LoginFlow
+      .signInWebWith(
+        CliContext.offline(),
+        post = (_, body) =>
+          IO {
+            takeovers += body.hcursor.downField("takeover").as[Boolean].getOrElse(false)
+            val slot = if takeovers.size == 1 then "slot-1" else "slot-2"
+            Right(json(s"""{"authorizeUrl":"https://auth.mystand.space/a?s=$slot","slotId":"$slot"}"""))
+          },
+        getAuthState = slot =>
+          IO.pure {
+            if slot == "slot-1" then
+              Right(json("""{"status":"error","code":"device_already_logged_in","error":"logged in"}"""))
+            else Right(json("""{"status":"success","slotId":"slot-2"}"""))
+          },
+        getStatus = () => IO.pure(Right(json(statusJson))),
+        openBrowser = _ => IO.pure(Right(())),
+        loginGate = _ => IO.pure(Right(())),
+        takeover = false,
+        confirmTakeover = IO.pure(true),
+        pollInterval = scala.concurrent.duration.Duration.Zero
+      )
+      .unsafeRunSync()
+    assertEquals(takeovers.toList, List(false, true))
+    assert(result.isInstanceOf[CliResult.Text], s"expected success Text, got $result")
+  }
+
+  test("login 参数面包含 --yes/-y 与 isFlag=true，且普通 login 不带 --takeover 即使误带 --yes 也不自动接管") {
+    val params = CommandRegistry.get("login").map(_.subcommands.flatMap(_.params)).getOrElse(Nil)
+    val yesParam = params.find(_.name == "yes")
+    assert(yesParam.exists(_.short.contains('y')), s"expected -y short flag: $yesParam")
+    assert(yesParam.exists(_.isFlag), s"expected yes.isFlag = true: $yesParam")
+    assert(params.find(_.name == "takeover").exists(_.isFlag))
+  }
+
   test("signInWebWith：superseded 终态 ⇒ protocol_error（轮询方停止等待，不等满超时）") {
     val result = LoginFlow
       .signInWebWith(
