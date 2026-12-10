@@ -127,10 +127,20 @@ function mkdir(sessionId, path, name) {
   });
 }
 
-/** Compute parent path on a remote device (POSIX or Windows). Returns null at root. */
-function remoteParentPath(current) {
+/** True when a path string uses Windows drive or backslash syntax. */
+function isWindowsPath(p) {
+  return typeof p === 'string' && (/^[A-Za-z]:([/\\]|$)/.test(p) || p.indexOf('\\') >= 0);
+}
+
+/** True when an entry name represents a Windows drive root (e.g. "C:\\" or "D:"). */
+function isDriveRootEntry(name) {
+  return typeof name === 'string' && /^[A-Za-z]:[/\\]?$/.test(name);
+}
+
+/** Compute parent path (POSIX or Windows, local or remote). Returns null at root. */
+function parentPath(current) {
   if (!current || current === '/' || current === '\\') return null;
-  if (/^[A-Za-z]:[/\\]?$/.test(current)) return '/'; // drive root (C:\) -> drive list (/)
+  if (/^[A-Za-z]:[/\\]?$/.test(current)) return '/'; // drive root (C:\) -> virtual drive list (/)
   if (/^[A-Za-z]:[/\\]/.test(current)) {
     const trimmed = current.replace(/[/\\]+$/, '');
     const idx = Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/'));
@@ -143,8 +153,8 @@ function remoteParentPath(current) {
   return idx <= 0 ? '/' : trimmed.slice(0, idx);
 }
 
-/** Join a child entry onto a remote directory path (handles Windows drive roots). */
-function remoteChildPath(current, name) {
+/** Join a child entry onto a directory path (handles Windows drive roots & POSIX). */
+function childPath(current, name) {
   if (/^[A-Za-z]:[/\\]?$/.test(name)) return name.slice(0, 2) + '\\';
   if (current === '/' || current === '\\') return '/' + name;
   const sep = current.indexOf('\\') >= 0 || /^[A-Za-z]:/.test(current) ? '\\' : '/';
@@ -152,23 +162,54 @@ function remoteChildPath(current, name) {
 }
 
 /** Breadcrumb segments from an absolute path (home prefix folded to one segment).
- *  DEVICE MODE (remote=true): the path lives on the REMOTE OS — its separator may be
- *  `\` (Windows peer) — segments split on both separators and crumbs rebuild with the
- *  path's own separator; the leading crumb is the share root (`/` POSIX · `C:\` drive)
- *  so no crumb/up-row ever emits a separatorless drive letter or a POSIX root at a
- *  Windows peer (2026-10-30 三修①：开箱 `/` ⇒ `\` 的根路径折损族). */
-function buildCrumbs(path, home, remote) {
+ *  Windows (local or remote): prefixes with a clickable "This PC / Drives" (`/`) crumb
+ *  so users can jump to the drive-root list from any drive; POSIX keeps `/` as root
+ *  with zero extra virtual layer. */
+function buildCrumbs(path, home, remote, isWindows) {
   if (!path) return [];
+  const win = !!isWindows || isWindowsPath(path) || isWindowsPath(home);
+  if (win) {
+    if (path === '/' || path === '\\') return [{ label: t('workspacePicker.drives'), path: '/' }];
+    if (!remote && home) {
+      const homeNorm = home.replace(/[/\\]+$/, '');
+      const pathLower = path.toLowerCase();
+      const homeLower = homeNorm.toLowerCase();
+      if (homeNorm && (pathLower === homeLower || pathLower.startsWith(homeLower + '\\') || pathLower.startsWith(homeLower + '/'))) {
+        const rest = path.slice(homeNorm.length);
+        const segs = rest.split(/[/\\]+/).filter(Boolean);
+        const crumbs = [
+          { label: t('workspacePicker.drives'), path: '/' },
+          { label: t('workspacePicker.home'), path: homeNorm },
+        ];
+        let acc = homeNorm;
+        for (const s of segs) {
+          acc = (acc.endsWith('\\') ? acc : acc + '\\') + s;
+          crumbs.push({ label: s, path: acc });
+        }
+        return crumbs;
+      }
+    }
+    const segs = path.split(/[/\\]+/).filter(Boolean);
+    if (!segs.length) return [{ label: t('workspacePicker.drives'), path: '/' }];
+    const drive = /^[A-Za-z]:$/.test(segs[0]);
+    const sep = path.indexOf('\\') >= 0 || drive ? '\\' : '/';
+    const crumbs = [{ label: t('workspacePicker.drives'), path: '/' }];
+    let acc = drive ? segs[0] + sep : '/';
+    crumbs.push({ label: drive ? segs[0] : '/', path: acc });
+    for (const s of segs.slice(drive ? 1 : 0)) {
+      acc = (acc.endsWith(sep) ? acc : acc + sep) + s;
+      crumbs.push({ label: s, path: acc });
+    }
+    return crumbs;
+  }
   if (remote) {
     if (path === '/' || path === '\\') return [{ label: '/', path: '/' }];
     const segs = path.split(/[/\\]+/).filter(Boolean);
     if (!segs.length) return [];
-    const sep = path.indexOf('\\') >= 0 ? '\\' : '/';
-    const drive = /^[A-Za-z]:$/.test(segs[0]);
-    const crumbs = [{ label: drive ? segs[0] : '/', path: drive ? segs[0] + sep : '/' }];
-    let acc = crumbs[0].path;
-    for (const s of segs.slice(drive ? 1 : 0)) {
-      acc = (acc.endsWith(sep) ? acc : acc + sep) + s;
+    const crumbs = [{ label: '/', path: '/' }];
+    let acc = '/';
+    for (const s of segs) {
+      acc = (acc.endsWith('/') ? acc : acc + '/') + s;
       crumbs.push({ label: s, path: acc });
     }
     return crumbs;
@@ -223,6 +264,7 @@ export function openPicker(opts = {}) {
     selectedFile: null,
     current: opts.startPath || '~',
     home: '',
+    isWindows: false,
     seq: 0, // monotonic request token (staleness guard)
     searchTimer: null,
     rosterSelf: null, // 花名册 self {id,name}（设备行显示名；未取到 = 回落本机串）
@@ -420,6 +462,7 @@ export function openPicker(opts = {}) {
     renderDevBtn();
     if (!changed) return;
     ctx.home = '';
+    ctx.isWindows = false;
     ctx.selectedFile = null;
     ctx.current = ctx.device ? '/' : '~';
     if (ctx.mode === 'file') pickBtn.disabled = true;
@@ -550,7 +593,7 @@ export function openPicker(opts = {}) {
       crumbsEl.appendChild(chip);
       crumbsEl.appendChild(document.createTextNode(' '));
     }
-    const crumbs = buildCrumbs(ctx.current, ctx.home, !!ctx.device);
+    const crumbs = buildCrumbs(ctx.current, ctx.home, !!ctx.device, ctx.isWindows);
     crumbs.forEach((c, i) => {
       if (i > 0) crumbsEl.appendChild(document.createTextNode(' / '));
       if (i === crumbs.length - 1) {
@@ -700,11 +743,22 @@ export function openPicker(opts = {}) {
     // 初始 `~` 回显为真实家目录，面包屑/上级行才有正确展开点）；老帧无该键 ⇒
     // 回退 `res.path`/`env.requested`（逐字节现状，零回归）。
     const rawResolved = res.resolvedPath || res.path || env.requested;
-    ctx.current = ctx.device && rawResolved === '\\' ? '/' : rawResolved;
+    const entries = (res.entries || []).map((e) => (typeof e === 'string' ? { name: e } : e));
+    ctx.isWindows =
+      ctx.isWindows ||
+      isWindowsPath(res.resolvedPath) ||
+      isWindowsPath(res.path) ||
+      isWindowsPath(res.home) ||
+      isWindowsPath(rawResolved) ||
+      entries.some((e) => isDriveRootEntry(e.name));
+    ctx.current = (ctx.isWindows || ctx.device) && rawResolved === '\\' ? '/' : rawResolved;
+    const isDriveList = ctx.isWindows && ctx.current === '/';
+    if (ctx.mode !== 'file') pickBtn.disabled = isDriveList;
+    const mkdirBtn = /** @type {HTMLButtonElement|null} */ (footSlot.querySelector('.wsp-mkdir'));
+    if (mkdirBtn) mkdirBtn.disabled = isDriveList;
     renderCrumbs();
 
     // A: explicit truncation word (never silent) — the fact, then the way out.
-    const entries = (res.entries || []).map((e) => (typeof e === 'string' ? { name: e } : e));
     const total = typeof res.total === 'number' ? res.total : entries.length;
     const hiddenCount = Math.max(0, total - entries.length);
     if (res.truncated && hiddenCount > 0) {
@@ -717,12 +771,10 @@ export function openPicker(opts = {}) {
     }
 
     listEl.innerHTML = '';
-    // Parent row first. DEVICE MODE: supports both Windows (C:\Users -> C:\ -> / drive list)
-    // and POSIX (/Users -> /) without emitting separatorless drive letters or bare \.
-    const remoteUp = ctx.device ? remoteParentPath(ctx.current) : null;
-    const showUp = ctx.device
-      ? remoteUp !== null
-      : ctx.current !== '/';
+    // Parent row first: supports both Windows (C:\Users -> C:\ -> / drive list)
+    // and POSIX (/Users -> /) across both local and remote devices.
+    const upPath = parentPath(ctx.current);
+    const showUp = upPath !== null;
     if (showUp) {
       const parentRow = document.createElement('button');
       parentRow.type = 'button';
@@ -731,13 +783,7 @@ export function openPicker(opts = {}) {
         '<span class="wsp-row-icon">..</span>' +
         '<span class="wsp-row-name">..</span>';
       parentRow.onclick = () => {
-        if (ctx.device) {
-          if (remoteUp !== null) navigate(remoteUp);
-        } else {
-          const parts = ctx.current.replace(/\/$/, '').split('/');
-          parts.pop();
-          navigate(parts.join('/') || '/');
-        }
+        if (upPath !== null) navigate(upPath);
       };
       listEl.appendChild(parentRow);
     }
@@ -767,21 +813,18 @@ export function openPicker(opts = {}) {
       return;
     }
     for (const entry of entries) {
+      const isDrive = isDriveRootEntry(entry.name);
       const row = document.createElement('button');
       row.type = 'button';
-      row.className = 'wsp-row wsp-dir';
+      row.className = isDrive ? 'wsp-row wsp-dir wsp-drive' : 'wsp-row wsp-dir';
       row.innerHTML =
         '<span class="wsp-row-icon">' +
-          '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2.2 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>' +
+          (isDrive
+            ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></svg>'
+            : '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2.2 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>') +
         '</span>' +
         '<span class="wsp-row-name">' + escapeHtml(entry.name) + '</span>';
-      const child = entry.path || (
-        ctx.device
-          ? remoteChildPath(ctx.current, entry.name)
-          : (ctx.current === '/' ? '' : ctx.current) +
-            (ctx.current.indexOf('\\') >= 0 ? '\\' : '/') +
-            entry.name
-      );
+      const child = entry.path || childPath(ctx.current, entry.name);
       row.onclick = () => navigate(child);
       listEl.appendChild(row);
     }

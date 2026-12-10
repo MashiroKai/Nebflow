@@ -1474,6 +1474,46 @@ private[gateway] object WsFileOpsHandlers:
     end if
   end handleReaderAnno
 
+  private[gateway] def browsePathLocalWithEnv(
+    rawPath: String,
+    query: String,
+    cap: Int,
+    isWindows: Boolean,
+    cwd: os.Path,
+    windowsRoots: () => List[String]
+  ): (Option[os.Path], Json) =
+    val trimmed = rawPath.trim
+    if isWindows && (trimmed == "/" || trimmed == "\\") then
+      val q = query.trim.toLowerCase
+      val drives = windowsRoots().map(_.trim).filter(_.nonEmpty).distinct.sorted
+      val matched = if q.isEmpty then drives else drives.filter(_.toLowerCase.contains(q))
+      val shown = matched.take(cap)
+      val frame = Json.obj(
+        "type" -> "browseResult".asJson,
+        "path" -> "/".asJson,
+        "entries" -> shown.map(d => Json.obj("name" -> d.asJson, "path" -> d.asJson)).asJson,
+        "total" -> matched.size.asJson,
+        "truncated" -> (matched.size > shown.size).asJson,
+        "query" -> query.asJson
+      )
+      (None, frame)
+    else
+      // C: `~` forms resolve through the shared expandTilde (same helper
+      // wsBrowse.list / wsBrowse.mkdir use), so `~` and `~/...` agree.
+      val expanded = PathUtil.normalizeBareDrive(PathUtil.expandTilde(trimmed), isWindows)
+      scala.util.Try(PathUtil.resolvePath(expanded, cwd)).toOption match
+        case None =>
+          (None, WebSocketRoutes.browseErrorFrame(rawPath, "invalid-path", s"Invalid path: $rawPath", query))
+        case Some(dir) if !os.exists(dir) =>
+          (None, WebSocketRoutes.browseErrorFrame(rawPath, "invalid-path", s"No such directory: $rawPath", query))
+        case Some(dir) if !os.isDir(dir) =>
+          (None, WebSocketRoutes.browseErrorFrame(rawPath, "not-a-directory", s"Not a directory: $rawPath", query))
+        case Some(dir) =>
+          // The frame reports the RESOLVED path (the frontend breadcrumb
+          // has always consumed `path`); the raw `~` form stays in the
+          // error arm only.
+          (Some(dir), WebSocketRoutes.browseFrame(dir, dir.toString, query, cap))
+
   private def handleBrowsePath(
     ctx: WsDispatchCtx,
     text: String,
@@ -1493,21 +1533,14 @@ private[gateway] object WsFileOpsHandlers:
     val rawPath = json.hcursor.downField("path").as[String].getOrElse("~")
     val query = json.hcursor.downField("query").as[String].getOrElse("")
     IO.blocking {
-      // C: `~` forms resolve through the shared expandTilde (same helper
-      // wsBrowse.list / wsBrowse.mkdir use), so `~` and `~/...` agree.
-      val expanded = expandTilde(rawPath.trim)
-      scala.util.Try(os.Path(expanded, os.pwd)).toOption match
-        case None =>
-          (None, browseErrorFrame(rawPath, "invalid-path", s"Invalid path: $rawPath", query))
-        case Some(dir) if !os.exists(dir) =>
-          (None, browseErrorFrame(rawPath, "invalid-path", s"No such directory: $rawPath", query))
-        case Some(dir) if !os.isDir(dir) =>
-          (None, browseErrorFrame(rawPath, "not-a-directory", s"Not a directory: $rawPath", query))
-        case Some(dir) =>
-          // The frame reports the RESOLVED path (the frontend breadcrumb
-          // has always consumed `path`); the raw `~` form stays in the
-          // error arm only.
-          (Some(dir), browseResultFrame(dir, dir.toString, query, browseEntryCap))
+      browsePathLocalWithEnv(
+        rawPath,
+        query,
+        browseEntryCap,
+        PathUtil.isWindowsOs,
+        os.pwd,
+        () => PathUtil.windowsDriveRoots()
+      )
     }.flatMap { case (dirOpt, frame) =>
       dirOpt match
         case Some(dir) =>

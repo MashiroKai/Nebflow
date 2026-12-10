@@ -26,6 +26,15 @@ object PathUtil:
   private[nebflow] def isWindowsOs: Boolean =
     sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
 
+  private[nebflow] def windowsDriveRoots(): List[String] =
+    Option(java.io.File.listRoots())
+      .map(_.toList.filter(f => f.exists() && f.isDirectory).map(_.getAbsolutePath).distinct.sorted)
+      .getOrElse(Nil)
+
+  private[nebflow] def normalizeBareDrive(raw: String, isWindows: Boolean = isWindowsOs): String =
+    if isWindows && raw.length == 2 && raw.charAt(1) == ':' && raw.charAt(0).isLetter then s"$raw\\"
+    else raw
+
   private[nebflow] def defaultDriveExists(driveUpper: Char): Boolean =
     new java.io.File(s"$driveUpper:\\").isDirectory
 
