@@ -788,7 +788,7 @@ body.mobile-layer .input-recovery-btn {
 }
 /* ✕ 圆盘随 chip 同比例缩小（同字形/同色/同居中纪律，仅尺寸档位）—— 与 .att-file
    的紧凑高度对齐；hover 态沿用共用块「红底白 ✕」钉回（input.css 上方同段）。 */
-#attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove { width: 13px; height: 13px; position: relative; z-index: 1; }
+#attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove { width: 13px; height: 13px; position: relative; z-index: 2; }
 #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove::after { content: ''; position: absolute; inset: -7px; border-radius: 50%; }
 #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove svg { width: 7px; height: 7px; }
 /* 附件内联错误行（输入框错误态极简批 2026-10-31：红底色块/红字退役 → 中性
@@ -939,6 +939,7 @@ body.mobile-layer .input-recovery-btn {
 }
 .att-remove {
   position: absolute;
+  z-index: 2;
   top: calc(var(--att-remove-size) / -2);
   right: calc(var(--att-remove-size) / -2);
   font-size: var(--ds-fs-meta);

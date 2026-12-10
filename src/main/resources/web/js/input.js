@@ -1828,6 +1828,20 @@ export function initInput(view) {
     mo.observe(view.dom.attPreview, { childList: true, subtree: true });
     view.dom.refGateObserver = mo;
   }
+  if (view.dom.attPreview && !view.dom.attPreview._nfEscapeBound) {
+    view.dom.attPreview._nfEscapeBound = true;
+    view.dom.attPreview.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const chip = e.target instanceof Element ? e.target.closest('.att-ref, .att-thumb-wrap, .att-file') : null;
+      const rmBtn = chip ? chip.querySelector('.fm-quote-remove, .att-ref-remove, .att-remove') : null;
+      if (rmBtn instanceof HTMLElement) {
+        e.preventDefault();
+        e.stopPropagation();
+        rmBtn.click();
+        view.dom?.input?.focus?.();
+      }
+    });
+  }
   syncRefOnlyGate(view);
   updateInputPlaceholder();
   const initialSid = view.sessionId || state.activeSessionId;
@@ -2046,6 +2060,24 @@ export function initInput(view) {
         closeSlashDropdown();
         return true;
       }
+    }
+    if (e.key === 'Escape' && Array.isArray(view.pendingAttachments) && view.pendingAttachments.length > 0
+        && !voiceActive && !state.pendingTurnConfirm
+        && !document.querySelector('.modal.open, .fm-modal.open, .popup-menu, .ctx-menu')) {
+      e.preventDefault();
+      for (const att of view.pendingAttachments) {
+        if (att && typeof att.abortUpload === 'function') att.abortUpload();
+      }
+      view.pendingAttachments.length = 0;
+      renderAttachmentPreview({ attPreviewEl: view.dom.attPreview, attachments: view.pendingAttachments });
+      const sid = view.sessionId || state.activeSessionId;
+      if (sid) {
+        if (typeof view.saveDraft === 'function') view.saveDraft(sid);
+        saveInputDraft(sid, view);
+      }
+      syncRefOnlyGate(view);
+      updateInputPlaceholder();
+      return true;
     }
     // Input history navigation (up/down arrows). The composition arm that used
     // to sit here (`!view.composing && !e.isComposing && e.keyCode !== 229`) is

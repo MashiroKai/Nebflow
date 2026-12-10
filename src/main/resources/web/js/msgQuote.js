@@ -355,12 +355,6 @@ function drainQuoteButtonMounts() {
 // ── 引用态（composer 附件条内引用 chip；2026-10-09 用户反馈改版：与附件 chip
 //    同条带 = #attachment-preview、输入框上方，原「输入框下方整宽引用条」退役）──
 
-function attsOf(target) {
-  if (target && Array.isArray(target.attachments)) return target.attachments;
-  const view = state.getActiveView && state.getActiveView();
-  return (view && Array.isArray(view.pendingAttachments)) ? view.pendingAttachments : [];
-}
-
 /** pendingAttachments 里的引用态（多选有序；返回**引用牌顺序**的只读清单，
  *  顺序 = 用户选择顺序 = 发送时 refs 数组顺序 = 气泡引用块顺序 = 引擎逐条注入
  *  顺序。旧 `quoteAttOf`（单条首取）保留为兼容面：既有调用点语义不变）。 */
@@ -409,9 +403,12 @@ export const MAX_PENDING_QUOTES = 8;
  * @returns {boolean} 引用态是否被本次调用改变（true = 有变化）
  */
 function syncQuoteDraft(view) {
-  if (!view || !view.sessionId) return;
+  if (!view) return;
+  const sid = view.sessionId || state.activeSessionId;
+  if (!sid) return;
+  if (typeof view.saveDraft === 'function') view.saveDraft(sid);
   import('./sidebar.js').then(({ saveInputDraft }) => {
-    if (view.sessionId) saveInputDraft(view.sessionId, view);
+    saveInputDraft(sid, view);
   }).catch(() => {});
 }
 
@@ -466,10 +463,14 @@ export function clearQuote() {
  *  （chatView.js restoreDraft 同款动态导入先例）。排队撤回（recallQueuedItem）、
  *  草稿恢复（chatView.restoreDraft）等既有附件链路回填后调一次即可复原。 */
 export function renderQuoteStrip(target) {
-  const atts = attsOf(target);
   const host = (target && target.attPreviewEl) || null;
+  const explicitAtts = target && target.attachments;
   import('./chat.js').then(({ renderAttachmentPreview }) => {
-    renderAttachmentPreview(host ? { attPreviewEl: host, attachments: atts } : { attachments: atts });
+    if (explicitAtts) {
+      renderAttachmentPreview(host ? { attPreviewEl: host, attachments: explicitAtts } : { attachments: explicitAtts });
+    } else {
+      renderAttachmentPreview(host ? { attPreviewEl: host } : undefined);
+    }
   }).catch(() => {});
 }
 
