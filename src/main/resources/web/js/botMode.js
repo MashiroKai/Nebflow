@@ -671,6 +671,7 @@ export function syncBotModelInCache(sessionId, modelRef) {
   });
   if (updatedBot) {
     emit(window, EVENTS.BOT_LIST_CHANGED, { bot: updatedBot });
+    emit(window, EVENTS.BOT_CACHE_UPDATED);
   }
 }
 
@@ -685,8 +686,15 @@ export function syncUpdatedBotCache(updated) {
   syncBotSessionModelState(updated);
   writeBotSnapshot(cachedBots);
   emit(window, EVENTS.BOT_LIST_CHANGED, { bot: updated });
+  emit(window, EVENTS.BOT_CACHE_UPDATED);
   syncMainSessionChrome();
 }
+
+onMessage('botUpdated', (msg) => {
+  if (msg && msg.bot && msg.bot.id) {
+    syncUpdatedBotCache(msg.bot);
+  }
+});
 
 /**
  * Shared 12×12 interactive pixel avatar editor used by Create Bot & Bot Profile.

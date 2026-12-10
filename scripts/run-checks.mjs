@@ -485,6 +485,7 @@ export const CHECKS = [
   nodeCheck('ui-structure', 'check-ui-structure', ['static', 'frontend']),
   nodeCheck('copy-budget', 'check-copy-budget', ['static', 'frontend']),
   nodeCheck('button-source', 'check-button-source', ['static', 'frontend']),
+  nodeCheck('bot-identity-pill', 'check-bot-identity-pill', ['static', 'frontend']),
   // 陈旧面板行批（2026-11-18）：后台智能体面板「活跃行 ⊆ 引擎活跃快照」不变量——
   // durable store 的重启打断行（pending-recovery）曾被折成「进行中」+ 690h 时钟。
   nodeCheck('bg-panel-active-liveness', 'check-bg-panel-active-liveness'),

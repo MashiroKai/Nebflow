@@ -1794,6 +1794,8 @@ function updateHeaderSessionName() {
 // fingerprint, so no render path would otherwise fire; onboarding.js dispatches
 // `nebflow-root-name-change` (event, not import — keeps the module graph acyclic).
 window.addEventListener('nebflow-root-name-change', () => { updateHeaderSessionName(); });
+window.addEventListener('bot-cache-updated', () => { updateHeaderSessionName(); });
+window.addEventListener('bot-list-changed', () => { updateHeaderSessionName(); });
 
 export function renderSessionSidebar(sessionData, activeId) {
   // B3-2：侧栏整表重建（`sessionList.innerHTML = ''` + 全量重排）会换掉当前聚焦的

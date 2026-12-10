@@ -2,63 +2,13 @@
 import { appendTextWithRefs } from './utils.js';
 import { authHeaders } from './flowHelpers.js';
 import state from './state.js';
+import { createBotIdentityPill, resolveBotDisplayName } from './components/botIdentityPill.js';
 
 function notifyToast(message, type = 'error') {
   void import('./modal.js').then(({ showToast }) => notifyToast(message, type)).catch(() => {});
 }
 
 export const HANDOFF_RECEIPT_SENTINEL = '___HANDOFF_RECEIPT_JSON___';
-
-function renderLeafBotAvatar(bot, size = 36) {
-  if (bot?.avatarUrl) {
-    const img = document.createElement('img');
-    img.className = 'bot-avatar-img';
-    img.src = bot.avatarUrl;
-    img.alt = bot.name || 'Bot';
-    img.width = size;
-    img.height = size;
-    img.style.width = `${size}px`;
-    img.style.height = `${size}px`;
-    img.style.borderRadius = '50%';
-    img.style.objectFit = 'cover';
-    img.style.aspectRatio = '1 / 1';
-    img.style.display = 'block';
-    img.style.flexShrink = '0';
-    return img;
-  }
-  const color = bot?.avatar?.color || '#6366f1';
-  const pattern = Array.isArray(bot?.avatar?.pattern) && bot.avatar.pattern.length === 7
-    ? bot.avatar.pattern
-    : ['0002000', '0022200', '0222220', '2212122', '2223222', '0222220', '0300030'];
-  // 多色：digit '1'..'9' → palette[N-1]（[0]=墨色）；旧单色（无 palette）→ color。
-  const pal = Array.isArray(bot?.avatar?.palette)
-    ? bot.avatar.palette.filter((c) => typeof c === 'string' && c.trim()).slice(0, 9)
-    : [];
-  const fillOf = (ch) => (pal.length ? pal[Number(ch) - 1] || color : color);
-  const svgNS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(svgNS, 'svg');
-  svg.setAttribute('viewBox', '0 0 11 11');
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('class', 'bot-avatar-svg');
-  for (let y = 0; y < 7; y++) {
-    const row = pattern[y] || '';
-    for (let x = 0; x < 7; x++) {
-      const ch = row[x];
-      if (ch >= '1' && ch <= '9') {
-        const px = document.createElementNS(svgNS, 'rect');
-        px.setAttribute('x', String(x + 2));
-        px.setAttribute('y', String(y + 2));
-        px.setAttribute('width', '1');
-        px.setAttribute('height', '1');
-        px.setAttribute('rx', '0.18');
-        px.setAttribute('fill', fillOf(ch));
-        svg.appendChild(px);
-      }
-    }
-  }
-  return svg;
-}
 
 export function parseHandoffReceiptPayload(raw) {
   if (typeof raw !== 'string') return null;
@@ -115,19 +65,20 @@ export function renderHandoffReceiptCard(container, receipt, opts = {}) {
 
   const botRow = document.createElement('div');
   botRow.className = 'nf-hr-bot-row';
-  const avatarNode = renderLeafBotAvatar(
-    { id: receipt.botId, name: receipt.botName, avatar: receipt.avatar, avatarUrl: receipt.avatarUrl },
-    36
-  );
+  const botPill = createBotIdentityPill({
+    botId: receipt.botId || '',
+    fallbackName: receipt.botName || receipt.botId || 'Bot',
+    fallbackAvatar: receipt.avatar || null,
+    fallbackAvatarUrl: receipt.avatarUrl || '',
+    size: 28,
+    className: 'nf-hr-bot-pill',
+  });
   const botMeta = document.createElement('div');
   botMeta.className = 'nf-hr-bot-meta';
-  const botNameEl = document.createElement('div');
-  botNameEl.className = 'nf-hr-bot-name';
-  botNameEl.textContent = receipt.botName || receipt.botId || 'Bot';
   const botSubEl = document.createElement('div');
   botSubEl.className = 'nf-hr-bot-sub';
   botSubEl.textContent = '任务已投递至目标 Bot 会话';
-  botMeta.append(botNameEl, botSubEl);
+  botMeta.append(botPill, botSubEl);
 
   const jumpBtn = document.createElement('button');
   jumpBtn.type = 'button';
@@ -140,7 +91,7 @@ export function renderHandoffReceiptCard(container, receipt, opts = {}) {
       void import('./botMode.js').then(({ openSessionInMainWindow }) => {
         openSessionInMainWindow({
           id: targetSid,
-          name: receipt.botName || 'Bot',
+          name: resolveBotDisplayName(receipt.botId, receipt.botName || 'Bot'),
           sessionKind: 'bot',
           botId: receipt.botId || undefined
         });
@@ -149,7 +100,7 @@ export function renderHandoffReceiptCard(container, receipt, opts = {}) {
     opts.onJump?.(receipt);
   });
 
-  botRow.append(avatarNode, botMeta, jumpBtn);
+  botRow.append(botMeta, jumpBtn);
 
   const body = document.createElement('div');
   body.className = 'nf-hr-body';
@@ -239,20 +190,24 @@ export function renderBotSelectionCard(container, payload, opts = {}) {
       item.type = 'button';
       item.className = 'nf-bs-item';
       item.dataset.botId = bot.id || '';
-      const av = renderLeafBotAvatar(bot, 32);
       const info = document.createElement('div');
       info.className = 'nf-bs-info';
-      const name = document.createElement('div');
-      name.className = 'nf-bs-name';
-      name.textContent = bot.name || bot.id || 'Bot';
+      const pill = createBotIdentityPill({
+        botId: bot.id || '',
+        fallbackName: bot.name || bot.id || 'Bot',
+        fallbackAvatar: bot.avatar || null,
+        fallbackAvatarUrl: bot.avatarUrl || '',
+        size: 24,
+        className: 'nf-bs-bot-pill',
+      });
       const intro = document.createElement('div');
       intro.className = 'nf-bs-intro';
       appendTextWithRefs(intro, bot.intro || '点击转交此任务');
-      info.append(name, intro);
+      info.append(pill, intro);
       const go = document.createElement('span');
       go.className = 'nf-bs-go';
       go.textContent = '选择';
-      item.append(av, info, go);
+      item.append(info, go);
       item.addEventListener('click', async (e) => {
         if (e.target instanceof Element && e.target.closest('.msg-token-chip, .delegate-ref-chip')) {
           return;

@@ -370,10 +370,12 @@ function buildBotAvatarHtml(bot) {
   if (av && Array.isArray(av.pattern) && av.pattern.length > 0) {
     const color = typeof av.color === 'string' && av.color ? av.color : '#6366f1';
     const pal = Array.isArray(av.palette) ? av.palette : [];
+    const gridSize = av.pattern.length;
+    const vbSize = gridSize + 4;
     let rects = '';
-    for (let r = 0; r < Math.min(7, av.pattern.length); r++) {
+    for (let r = 0; r < gridSize; r++) {
       const row = String(av.pattern[r] || '');
-      for (let c = 0; c < Math.min(7, row.length); c++) {
+      for (let c = 0; c < Math.min(gridSize, row.length); c++) {
         const ch = row[c];
         if (ch >= '1' && ch <= '9') {
           const fill = (pal.length ? pal[Number(ch) - 1] : '') || color;
@@ -382,7 +384,7 @@ function buildBotAvatarHtml(bot) {
       }
     }
     if (rects) {
-      return '<svg class="bot-mention-avatar-svg" viewBox="0 0 11 11" width="16" height="16" aria-hidden="true">' + rects + '</svg>';
+      return '<svg class="bot-mention-avatar-svg" viewBox="0 0 ' + vbSize + ' ' + vbSize + '" width="16" height="16" aria-hidden="true">' + rects + '</svg>';
     }
   }
   return '<span class="bot-mention-avatar-fallback" aria-hidden="true">' + initial + '</span>';
@@ -406,17 +408,19 @@ function buildBotAvatarDom(bot) {
   if (av && Array.isArray(av.pattern) && av.pattern.length > 0) {
     const color = typeof av.color === 'string' && av.color ? av.color : '#6366f1';
     const pal = Array.isArray(av.palette) ? av.palette : [];
+    const gridSize = av.pattern.length;
+    const vbSize = gridSize + 4;
     const svgNS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(svgNS, 'svg');
-    svg.setAttribute('viewBox', '0 0 11 11');
+    svg.setAttribute('viewBox', `0 0 ${vbSize} ${vbSize}`);
     svg.setAttribute('width', '16');
     svg.setAttribute('height', '16');
     svg.setAttribute('aria-hidden', 'true');
     svg.classList.add('bot-mention-avatar-svg');
     let count = 0;
-    for (let r = 0; r < Math.min(7, av.pattern.length); r++) {
+    for (let r = 0; r < gridSize; r++) {
       const row = String(av.pattern[r] || '');
-      for (let c = 0; c < Math.min(7, row.length); c++) {
+      for (let c = 0; c < Math.min(gridSize, row.length); c++) {
         const ch = row[c];
         if (ch >= '1' && ch <= '9') {
           const px = document.createElementNS(svgNS, 'rect');
