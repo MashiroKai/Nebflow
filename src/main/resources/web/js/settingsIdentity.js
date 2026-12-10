@@ -270,15 +270,15 @@ function ensureProfileFace() {
   overlay.className = 'cfg-modal-overlay';
   overlay.hidden = true;
   overlay.innerHTML = `
-    <div class="cfg-modal settings-profile-modal" role="dialog" aria-modal="true"
+    <div class="cfg-modal settings-profile-modal ds-layer sp-panel" role="dialog" aria-modal="true"
       aria-label="${escapeHtml(t('settings.profileSelf'))}">
-      <div class="cfg-modal-title sp-modal-head">
-        <span>${escapeHtml(t('settings.profileSelf'))}</span>
+      <div class="cfg-modal-title sp-panel-header sp-modal-head">
         ${isMobileLayer() ? '' : `<button class="settings-profile-close ui-close-btn nf-glass" id="settings-profile-close" type="button"
           title="${escapeHtml(t('settings.profileClose'))}" aria-label="${escapeHtml(t('settings.profileClose'))}">${nfIconHtml('delete', 12)}</button>`}
+        <span class="sp-modal-title nf-glass">${escapeHtml(t('settings.profileSelf'))}</span>
       </div>
-      <div class="sp-modal-body">
-        <div class="sp-hero">
+      <div class="sp-modal-body sp-panel-body">
+        <div class="sp-hero sp-identity">
           <span class="sp-avatar-frame">
             <picture>
               <source media="(prefers-color-scheme: dark)" srcset="${brand.logoDarkUrl}">
@@ -289,11 +289,11 @@ function ensureProfileFace() {
           <span class="sp-hero-name"></span>
           <span class="sp-hero-sub"></span>
         </div>
-        <div class="sp-section">
-          <div class="sp-section-label" role="heading" aria-level="3">${escapeHtml(t('settings.profileAccountSection'))}</div>
-          <div class="sp-fields sp-group">
+        <div class="set-card sp-card">
+          <div class="set-card-title">${escapeHtml(t('settings.profileAccountSection'))}</div>
+          <div class="set-group sp-fields">
             ${PROFILE_FIELDS.map(([id, labelKey]) => `
-            <div class="sp-field" data-sp-field="${id}">
+            <div class="set-row sp-field" data-sp-field="${id}">
               <span class="sp-label">${escapeHtml(t(labelKey))}</span>
               <span class="sp-value"></span>
             </div>`).join('')}
@@ -302,9 +302,9 @@ function ensureProfileFace() {
         <p class="sp-note" role="note">${escapeHtml(t('settings.profileReadonlyNote'))}</p>
         <p class="sp-note sp-note-warn" role="note">${escapeHtml(t('settings.accountServiceUnavailable'))}</p>
         <p class="sp-note sp-note-bind" id="settings-profile-bindnote" role="note" hidden></p>
-        <div class="sp-section">
-          <div class="sp-section-label" role="heading" aria-level="3">${escapeHtml(t('settings.profileMemorySection'))}</div>
-          <div class="sp-memory-card sp-group" id="settings-profile-memory"></div>
+        <div class="set-card sp-card">
+          <div class="set-card-title">${escapeHtml(t('settings.profileMemorySection'))}</div>
+          <div class="sp-memory-card" id="settings-profile-memory"></div>
         </div>
       </div>
     </div>`;

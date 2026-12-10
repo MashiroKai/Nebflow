@@ -267,18 +267,23 @@ for (const scheme of ['light', 'dark']) {
       await expect(overlay.locator('#settings-profile-devices')).toHaveCount(0);
       await expect(overlay.locator('.pd-device-row')).toHaveCount(0);
       await expect(overlay.locator('.sp-hero .sp-avatar-frame')).toBeVisible();
-      await expect(overlay.locator('.sp-group')).toHaveCount(2);
+      await expect(overlay.locator('.set-card')).toHaveCount(2);
 
-      // Solid opaque surface & centered hero alignment on desktop profile modal
+      // Solid opaque surface, centered header title + left close button, & centered hero alignment
       const modalSurface = await page.evaluate(() => {
         const ov = document.getElementById('settings-profile-overlay');
         const box = ov?.querySelector('.settings-profile-modal');
+        const head = ov?.querySelector('.sp-modal-head');
+        const closeBtn = ov?.querySelector('#settings-profile-close');
+        const titleEl = ov?.querySelector('.sp-modal-title');
         const hero = ov?.querySelector('.sp-hero');
         const av = ov?.querySelector('.sp-avatar-frame');
-        if (!ov || !box || !hero || !av) return null;
+        if (!ov || !box || !head || !closeBtn || !titleEl || !hero || !av) return null;
         const ovCs = getComputedStyle(ov);
         const boxCs = getComputedStyle(box);
         const r = box.getBoundingClientRect();
+        const cr = closeBtn.getBoundingClientRect();
+        const tr = titleEl.getBoundingClientRect();
         const hr = hero.getBoundingClientRect();
         const ar = av.getBoundingClientRect();
         const hitCenter = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -291,6 +296,8 @@ for (const scheme of ['light', 'dark']) {
           centerInsideModal: !!hitCenter && box.contains(hitCenter),
           bottomInsideModal: !!hitBottom && box.contains(hitBottom),
           heroAvatarOffset: Math.abs((ar.left + ar.width / 2) - (hr.left + hr.width / 2)),
+          closeLeftOfTitle: cr.right <= tr.left,
+          titleCenterOffset: Math.abs((tr.left + tr.width / 2) - (r.left + r.width / 2)),
         };
       });
       expect(modalSurface).not.toBeNull();
@@ -301,6 +308,8 @@ for (const scheme of ['light', 'dark']) {
       expect(modalSurface.centerInsideModal).toBe(true);
       expect(modalSurface.bottomInsideModal).toBe(true);
       expect(modalSurface.heroAvatarOffset).toBeLessThanOrEqual(2);
+      expect(modalSurface.closeLeftOfTitle).toBe(true);
+      expect(modalSurface.titleCenterOffset).toBeLessThanOrEqual(2);
 
       await saveShot(page, `desktop-profile-1440-${scheme}.png`);
       await page.locator('#settings-profile-close').click();
@@ -346,6 +355,7 @@ for (const scheme of ['light', 'dark']) {
       await page.waitForFunction(() => document.querySelector('.mobile-page[data-page="me"]')?.classList.contains('live'), null, { timeout: 15000 });
       const mePage = page.locator('.mobile-page[data-page="me"]');
       await expect(mePage.locator('.pd-device-row')).toHaveCount(0);
+      await saveShot(page, `mobile-me-390-${scheme}.png`);
       await page.locator('.mobile-page[data-page="me"] .mobile-back-btn').click();
 
       // 2. In workbench, tap "切换设备控制台" row -> opens mobile device switch sheet
