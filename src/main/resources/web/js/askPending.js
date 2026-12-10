@@ -176,8 +176,7 @@ export function activatePendingHistoryCards() {
   import('./chat.js').then(m => {
     for (const { sid, rid, frame } of toActivate) {
       const view = findViewBySessionId(sid) || activeView;
-      if (view && view.dom && view.dom.chat && typeof m.reclaimAskUserCards === 'function' && typeof m.renderAskUser === 'function') {
-        m.reclaimAskUserCards(view.dom.chat, rid, { legacyTwin: true });
+      if (view && view.dom && view.dom.chat && typeof m.renderAskUser === 'function') {
         m.renderAskUser(
           frame.items,
           frame.sessionId || sid,
@@ -300,6 +299,7 @@ function toEntry(msg) {
  *  both carry the same payload; replay is idempotent by requestId). */
 export function notePendingAsk(msg) {
   if (!msg || !msg.requestId) return;
+  if (isCardAnsweredInDom(msg.requestId)) return;
   // permcard 批：权威衍生帧（重放 / 快照）= hub 槽位在场的直接证据 ⇒ 登记进
   // 权威集；首发活帧 = 快照后到达 ⇒ 挂 race 闸（见 isAskCertainlyClosed）。
   if (msg.replayed || msg.replaces) authorityRids.add(msg.requestId);
@@ -400,7 +400,7 @@ export function applyPendingAskSnapshot(asks, since, covers) {
     if (lastFocusedRequestId === rid) lastFocusedRequestId = null;
   }
   for (const [rid, msg] of incoming) {
-    if (barEligible(msg)) pending.set(rid, toEntry(msg));
+    if (barEligible(msg) && !isCardAnsweredInDom(rid)) pending.set(rid, toEntry(msg));
   }
   if (permissionCovered) {
     for (const [rid] of [...pendingPermissions]) {
@@ -500,6 +500,22 @@ function cardInWindow(requestId) {
   if (CSSRef && typeof CSSRef.escape === 'function') esc = CSSRef.escape(esc);
   else esc = esc.replace(/["\\]/g, '\\$&');
   return !!d.querySelector('.option-box[data-request-id="' + esc + '"]');
+}
+
+function isCardAnsweredInDom(requestId) {
+  if (!requestId) return false;
+  const d = doc();
+  if (!d || typeof d.querySelectorAll !== 'function') return false;
+  let esc = String(requestId);
+  const CSSRef = d.defaultView && d.defaultView.CSS;
+  if (CSSRef && typeof CSSRef.escape === 'function') esc = CSSRef.escape(esc);
+  else esc = esc.replace(/["\\]/g, '\\$&');
+  const boxes = d.querySelectorAll('.option-box[data-request-id="' + esc + '"]');
+  for (const box of boxes) {
+    if (box.querySelector && box.querySelector('.option-answer')) return true;
+    if (box.classList && box.classList.contains('resolved') && !(box.querySelector && box.querySelector('.option-answer-pending'))) return true;
+  }
+  return false;
 }
 
 /**

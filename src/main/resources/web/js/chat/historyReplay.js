@@ -28,7 +28,7 @@ import { setHtmlTree } from '../dom.js';
 import { applyReplayFace } from '../outputTag.js';
 import { restoreFromBackendHistory, findLastRealMessage, historyRowKey } from '../persistence.js';
 import {
-  renderToolPending, renderAskUser, renderPermissionPrompt, reclaimAskUserCards,
+  renderToolPending, renderAskUser, renderPermissionPrompt,
   bindCollapsibleToggle, closeAskUserCard,
 } from '../chat.js';
 import { isAskCertainlyClosed, activatePendingHistoryCards } from '../askPending.js';
@@ -329,15 +329,6 @@ export function replayHistoryPageInitialLoad(msg, view) {
   if (askClosed) {
     closeAskUserCard(sid, lastHistMsg.requestId, t('askUser.timeoutClosed'));
   } else if (isAskUserPending) {
-    // Remove the superseded askUser cards (restored by restoreFromBackendHistory)
-    // through the SAME single-judgment function (案 A③) — 同 id 的既有卡 + 无 id 的
-    // 历史恢复未作答卡。改前这里是「删掉**全部**带 .option-box 的 .row.ai」，
-    // 会把更早那些**已作答**的历史卡一并从 DOM 里抹掉（超出本步语义）。
-    reclaimAskUserCards(activeView.dom.chat, lastHistMsg.requestId, { legacyTwin: true });
-    // 附件位（本批）与另两条腿同形透传：`lastHistMsg.attachments` 今日恒 undefined
-    // —— 后端 `.ui.json` 落盘时**不写** attachments（WebSocketRoutes.scala:2294-2298
-    // 的 `UiMessage.AskUser(items, askRid)`）⇒ 历史行没有该键可透传，本处是**形态
-    // 对齐**的防御位，不是活路径（见过程件「构造性边界」一节）。
     renderAskUser(lastHistMsg.items, sid, lastHistMsg.agentName, lastHistMsg.requestId, { project: lastHistMsg.project, nodeName: lastHistMsg.nodeName, ownerName: lastHistMsg.ownerName }, lastHistMsg.attachments);
   }
   activatePendingHistoryCards();

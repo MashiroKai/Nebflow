@@ -3614,8 +3614,35 @@ export function renderAskUser(items, askSessionId, agentName, requestId, source,
     renderError(t('chat.waitingQuestion'));
     return { type: 'askUser', items: [] };
   }
-  const chat = activeView.dom.chat;
-  const sid = askSessionId || activeView.sessionId;
+  const targetView = (askSessionId && findViewBySessionId(askSessionId)) || activeView;
+  const chat = (targetView && targetView.dom && targetView.dom.chat) || activeView.dom.chat;
+  const sid = askSessionId || (targetView && targetView.sessionId) || activeView.sessionId;
+  const existingCards = requestId ? sameAskCards(chat, requestId, { legacyTwin: true }) : [];
+  const terminalCard = existingCards.find((b) => (b.dataset.requestId || '') === requestId && isAskCardTerminal(b));
+  const liveCard = existingCards.find((b) =>
+    (b.dataset.requestId || '') === requestId
+    && !isAskCardTerminal(b)
+    && !b.querySelector('.option-answer-pending')
+    && !b.classList.contains('resolved')
+    && b.dataset.historyReplay !== '1'
+  );
+  const preservedCard = terminalCard || liveCard;
+  if (preservedCard) {
+    existingCards.forEach((b) => {
+      if (b !== preservedCard) {
+        const r = b.closest('.row.ai');
+        (r || b).remove();
+      }
+    });
+    if (sid && state.sessionToolCards[sid]) { state.sessionToolCards[sid].remove(); delete state.sessionToolCards[sid]; }
+    return {
+      type: 'askUser', items, requestId,
+      ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
+      ...(source && (source.project || source.ownerName)
+        ? { project: source.project, nodeName: source.nodeName, ownerName: source.ownerName }
+        : {})
+    };
+  }
   if (sid && state.sessionToolCards[sid]) { state.sessionToolCards[sid].remove(); delete state.sessionToolCards[sid]; }
   const row = document.createElement('div');
   row.className = 'row ai';
@@ -3688,7 +3715,17 @@ export function renderAskUser(items, askSessionId, agentName, requestId, source,
     }
     bubble.appendChild(badge);
   }
-  appendChatRow(chat, row);
+  if (existingCards.length > 0) {
+    const anchorRow = existingCards[0].closest('.row.ai') || existingCards[0];
+    anchorRow.replaceWith(row);
+    existingCards.slice(1).forEach((b) => {
+      const r = b.closest('.row.ai');
+      (r || b).remove();
+    });
+    notifyAskPlacement();
+  } else {
+    appendChatRow(chat, row);
+  }
   // canvas field (direction C §2.1): probe readability, then offer a glass
   // "view comparison" button beside the question and auto-open it in Canvas.
   // E8: a missing/broken canvas file does not render the button and does not
@@ -3827,6 +3864,26 @@ export function renderAskUser(items, askSessionId, agentName, requestId, source,
  *  历史腿问的是「同 id 的活卡是否已在 DOM」，那里**不能**开这个口子，否则任何一张遗留
  *  未作答卡都会让后画的历史卡被静默跳过。
  */
+function isAskCardTerminal(box) {
+  if (!box) return false;
+  if (box.querySelector('.option-answer')) return true;
+  return box.classList.contains('resolved') && !box.querySelector('.option-answer-pending');
+}
+
+export function isAskCardAnsweredInDom(chat, requestId) {
+  if (!chat || !requestId) return false;
+  return sameAskCards(chat, requestId).some(isAskCardTerminal);
+}
+
+export function hasLiveOrAnsweredAskCard(chat, requestId) {
+  if (!chat || !requestId) return false;
+  return sameAskCards(chat, requestId).some((box) => isAskCardTerminal(box) || (
+    !box.querySelector('.option-answer-pending')
+    && !box.classList.contains('resolved')
+    && box.dataset.historyReplay !== '1'
+  ));
+}
+
 export function sameAskCards(chat, requestId, opts = {}) {
   const out = [];
   if (!chat || !chat.querySelectorAll) return out;

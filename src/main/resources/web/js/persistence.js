@@ -984,6 +984,7 @@ export function restoreFromStorage(opts = {}) {
         }
       }
     } else if (m.type === 'askUser') {
+      if (m.requestId && sameAskCards(chat, m.requestId).length) return;
       // Same card component + lock state as the live path (see
       // restoreFromBackendHistory) — the localStorage fallback stays in
       // lockstep with the backend-history restore.
@@ -993,11 +994,7 @@ export function restoreFromStorage(opts = {}) {
       bubble.className = 'bubble ai';
       row.appendChild(bubble);
       chat.appendChild(row);
-      // 附件（askUser 历史恢复批 2026-10-02，chain-askuser-histattach）：第 4 形参
-      // 保持本腿改前的取值（本腿历来不传 requestId ⇒ 仍是 undefined，本批不越界改
-      // 这条 id 语义），只补第 5 形参 `m.attachments`。缺席 / 空列表 ⇒
-      // `renderAskAttachments` 内早退 ⇒ 本腿历史卡与改前逐字节同形。
-      renderAskUserHistory(bubble, m.items, askUserAnswerText(msgs, i), undefined, m.attachments, askUserAnswerAtts(msgs, i));
+      renderAskUserHistory(bubble, m.items, askUserAnswerText(msgs, i), m.requestId, m.attachments, askUserAnswerAtts(msgs, i));
       // R5（作者裁定 = 补上，2026-09-14）：历史 askUser 卡原**不挂** footer，而 live
       // ask 行（chat.js）与历史 ask 问答行都挂 ⇒ 卡片 footer 奇偶不一致。现补一枚
       // 药丸（复用同一 builder ⇒ 分隔符守卫与三面形态同源）。`AskUser` 落盘无
@@ -1546,8 +1543,10 @@ function buildHistoryRow(m, i, ctx) {
       // （beforeIndex 非空、不清 DOM）与「重放帧先到、历史后到」两个竞态都靠这一步
       // 收口；禁在这里开 `legacyTwin`（那是替换腿的口子，历史腿开了会把任何遗留
       // 未作答卡后面的历史卡静默跳过）。
-      const dupLive = m.requestId ? sameAskCards(chatEl, m.requestId) : [];
-      if (dupLive.length) return;
+      const dupLive = m.requestId
+        ? (sameAskCards(chatEl, m.requestId).length > 0 || sameAskCards(fragment, m.requestId).length > 0)
+        : false;
+      if (dupLive) return;
       // Same card component as the live renderAskUser path (chat.js
       // showOptions) + the terminal lock state of the live confirm/cancel
       // paths — restored answered cards are structurally identical to live

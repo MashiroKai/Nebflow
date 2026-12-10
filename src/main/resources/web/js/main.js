@@ -96,7 +96,7 @@ import {
   renderCompactDoneCard,
   showOptions, renderAskUser, renderPermissionPrompt, closeAskUserCard, markPermissionCardTimedOut,
   renderModelUnavailable,
-  reclaimAskUserCards,
+  reclaimAskUserCards, hasLiveOrAnsweredAskCard, isAskCardAnsweredInDom,
   renderAttachmentPreview,
   appendAskAnswer, finishAskAnswer, renderAskError,
   appendThinkingDelta, finishThinking,
@@ -2085,6 +2085,12 @@ onMessage('llmFailureRecovered', (msg, view) => {
 
 onMessage('askUser', (msg, view) => {
   const sid = msg.sessionId;
+  const targetChat = (view && view.dom && view.dom.chat) || (activeView && activeView.dom && activeView.dom.chat);
+  // If this requestId is already answered/closed in DOM, ignore late/replayed askUser frames
+  // so an answered card is never reset to unanswered or re-added to pending.
+  if (targetChat && msg.requestId && isAskCardAnsweredInDom(targetChat, msg.requestId)) {
+    return;
+  }
   // AskUser is an interactive question, not an unread message arrival.
   // D6 批 F2: upsert the global pending mirror (requestId-keyed, idempotent —
   // live first-send and replayed snapshot frames both land here).
@@ -2134,7 +2140,6 @@ onMessage('askUser', (msg, view) => {
   // `replayed:true` 同帧 ⇒ 两标皆认。
   if (msg.replayed || msg.replaces) {
     if (view) {
-      reclaimAskUserCards(view.dom.chat, msg.requestId, { legacyTwin: true });
       const rdata = renderAskUser(msg.items, msg.sessionId, msg.agentName, msg.requestId, askSource, msg.attachments);
       if (rdata) saveAskMsgDedup(rdata, msg.sessionId, msg.requestId);
     } else if (sid) {
@@ -2147,19 +2152,15 @@ onMessage('askUser', (msg, view) => {
     // Defensive: finalize any in-flight AI bubble before rendering the question.
     // Normally roundComplete (sent before askUser by the backend) handles this,
     // but guard against edge cases where the bubble is still pending.
-    if (activeView.stream.currentAiBubble) {
+    if (activeView.stream.currentAiBubble && !hasLiveOrAnsweredAskCard(view.dom.chat, msg.requestId)) {
       const prevData = finishAi();
       if (prevData) saveMsg(prevData, sid);
     }
-    // 案 A③（双开缺陷批 2026-09-21）：live 腿也过**同一判据**再挂卡 ⇒ 「一 id 一活卡」
-    // 在**任何**入口成立，顺手覆盖 `#433 F4` 兜底扇出把同一 requestId 经 broadcast
-    // 多次送达同一窗的同 id 多送路径（两卡同 id 时后来的真身替换先前那张）。
-    reclaimAskUserCards(activeView.dom.chat, msg.requestId, { legacyTwin: true });
     const data = renderAskUser(msg.items, msg.sessionId, msg.agentName, msg.requestId, askSource, msg.attachments);
-    if (data) saveMsg(data, msg.sessionId);
+    if (data) saveAskMsgDedup(data, msg.sessionId, msg.requestId);
   } else if (sid) {
-    // Non-active session: persist so it can be restored on session switch
-    saveMsg({ type: 'askUser', items: msg.items, agentName: msg.agentName, requestId: msg.requestId, project: msg.project, nodeName: msg.nodeName, ownerName: msg.ownerName, attachments: msg.attachments }, sid);
+    // Non-active session: persist (deduped) so it can be restored on session switch
+    saveAskMsgDedup({ type: 'askUser', items: msg.items, agentName: msg.agentName, requestId: msg.requestId, project: msg.project, nodeName: msg.nodeName, ownerName: msg.ownerName, attachments: msg.attachments }, sid, msg.requestId);
   }
 });
 
