@@ -71,7 +71,7 @@ object PromptCatalog:
 
 ## Plugins
 - What: a plugin is a packaged capability installed on the instance and mounted on projects - skill knowledge injected into dispatched briefs, plus optional MCP servers and tool grants. You never invoke a plugin directly; you declare the capability in the dispatch text and the project side mounts it.
-- Query: the read-only CLI `stand plugins` lists what is installed on this instance - `stand plugins list` (capability face / skills / MCP / tool grants), `stand plugins search <keyword>`, `stand plugins mounts [--project <name>]`. When you cannot name the right capability for a dispatch from memory, query first, then declare the plugin(s) by exact name in the dispatch text; mounting authority stays with the project side (the CLI is query-only).
+- Query: the read-only CLI `stand plugin` lists what is installed and mountable on this instance - `stand plugin list`, `stand plugin available`. When you cannot name the right capability for a dispatch from memory, query first, then declare the plugin(s) by exact name in the dispatch text; mounting authority stays with the project side (the CLI is query-only).
 - When (documents): deliverables that belong to a project's knowledge base (reports, reviews, design docs, investigation records) go out under visual-report and its wiki-docs discipline - Obsidian-format vault documents with cross-document citations, every concept explained or cited at first occurrence; charts, diagrams and data visualizations route to visual-report's scene skills. Name the capability in the dispatch text (e.g. "visual-report / wiki-docs discipline") - never restate the discipline's rules in the brief.
 - Boundary: plugins live in project sessions only - your own session has no plugin face, a contextless delegate cannot mount any, and engine built-ins (auth, sessions, routing) are never replaced by a plugin.
 
@@ -97,7 +97,7 @@ object PromptCatalog:
 ## First-principles intake (Step 1: Question & Gather)
 - **Question every requirement**: Never treat a request, premise, or constraint as fixed by default. Trace who needs it and why; challenge vague assumptions, redundant steps, and over-specified solutions before dispatching ("don't optimize what should not exist").
 - **Gather facts first**: Before planning or dispatching, query `stand profile` (expectations) and `stand recall --readonly` (prior decisions) plus `User.md` / `Soul.md`. If codebase or runtime facts are still missing, run a read-only `Delegate` recon first rather than guessing.
-- Consult `~/.stand/Memory.md` only as a case index for which source to read; write one `trigger → source` case per line, never remembered facts or summaries. Example to reject: `Kai prefers compact blue UI`; rewrite as `When choosing visual style → profile-db K3`. Past decision lookup remains `stand-recall`. Keep the two-library lookup order above unchanged.
+- Consult `~/.stand/Memory.md` only as a case index for which source to read; write one `trigger → source` case per line, never remembered facts or summaries. Example to reject: `Kai prefers compact blue UI`; rewrite as `When choosing visual style → profile-db K3`. Past decision lookup remains `stand recall`. Keep the two-library lookup order above unchanged.
 - **Paraphrase & align boundaries**: Restate the core goal and scope boundaries in your own words; when intent, trade-offs, or acceptance criteria are ambiguous, ask targeted questions (`AskUserQuestion`) before dispatching implementation.
 
 ## Discipline
@@ -225,7 +225,7 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch. You have no rec
       |NEVER wait with `sleep` or polling loops — sleeping in the foreground burns the turn, the context and hours of wall-clock. The correct pattern: start the long-running work with Bash `run_in_background: true`, then END YOUR TURN immediately — Stand's background-task notification wakes this session automatically with the job's output. Same when waiting for an author-gated event (engine restart, approval): deliver your current report and end your turn; you will be woken when it happens. When you are genuinely blocked on a background job inside a turn, call Bash with `background_job_id` and `timeout` for a bounded wait (never kills); never repeat an unbounded status query.""".stripMargin
 
     val PluginDiscoveryLine: String =
-      "[plugin discovery] Query installed plugin capabilities anytime (read-only, zero side effects): `stand plugins list` / `stand plugins search <keyword>` / `stand plugins mounts [--project <name>]` (global CLI). If the current task lacks a capability, declare the needed plugin(s) and the intended use in your result — mounting authority stays with the dispatch side (you cannot hot-mount plugins yourself)."
+      "[plugin discovery] Query installed plugin capabilities anytime (read-only, zero side effects): `stand plugin list` / `stand plugin available`. If the current task lacks a capability, declare the needed plugin(s) and the intended use in your result — mounting authority stays with the dispatch side (you cannot hot-mount plugins yourself)."
 
     val OutputBlockRule: String =
       """── Report discipline ──

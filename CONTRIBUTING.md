@@ -403,6 +403,8 @@ The static profile reuses the existing frontend/CI source checks plus tooling li
 
 `check-js-types.mjs` uses locked local TypeScript and compares recognized source diagnostics against `tests/type-baseline.json`. Configuration errors, unknown output (including unexplained indented output), empty failed output, process errors, signals, and timeouts fail closed. `--update` writes a baseline only after valid compiler output; use it only to reduce reviewed type debt, never to hide a regression. Static import cycles fail the cycle gate; dynamic `import()` is the existing escape hatch where appropriate.
 
+**System prefix `## System CLI` parity**: Any change to the agent-facing `stand` CLI surface MUST synchronously update `## System CLI` in `src/main/resources/seed/prompt-prefix.md`. `prompt-prefix.md` MUST NOT contain `tools/` relative paths (such as `tools/stand-*`); only real global `stand <command>` entries registered in `CommandRegistry` are allowed (enforced by `SystemPrefixCliSpec`).
+
 ### Visual regression baseline
 
 `tests/visual/` + `scripts/visual-baseline.mjs` (adopted 2026-11-01) render six scenarios (`--list`) in dark and light through a **zero-port** harness — `page.route` serves `src/main/resources/web` from disk with a MockWS injection, so it structurally cannot reach a running instance (or the host gateway port) — and pixel-compare each shot against a committed baseline PNG.

@@ -35,8 +35,9 @@ object AskBashGuard:
   val ReadCommands: Set[String] =
     Set("grep", "rg", "ls", "cat", "head", "tail", "find", "wc")
 
-  /** 引擎自带检索/消息 CLI（stand <subcmd>；PATH 解析，缺件即命令报错）。 */
+  /** 引擎自带检索/消息 CLI（`stand recall` / `stand messages` 原生子命令 + 历史 `stand-recall` / `stand-messages`）。 */
   val UtilityCommands: Set[String] = Set("stand-recall", "stand-messages")
+  val StandSubcommands: Set[String] = Set("recall", "messages")
 
   /**
    * git 仅放行的只读子命令。读面裁定（2026-11-23）增补 `branch`（仅列举形态，见
@@ -193,7 +194,14 @@ object AskBashGuard:
   private def validateSegment(tokens: Vector[String]): Either[String, Vector[String]] =
     val head = tokens.head
     def forbid(why: String): Left[String, Vector[String]] = Left(why)
-    if head == "git" then
+    if head == "stand" then
+      val sub = tokens.drop(1).headOption.getOrElse("")
+      if !StandSubcommands.contains(sub) then
+        forbid(
+          s"stand is limited to read-only subcommands (${StandSubcommands.toList.sorted.mkString("/")}): refused `stand ${sub.trim}`".trim
+        )
+      else Right(tokens)
+    else if head == "git" then
       val sub = tokens.drop(1).headOption.getOrElse("")
       if !GitSubcommands.contains(sub) then
         forbid(
