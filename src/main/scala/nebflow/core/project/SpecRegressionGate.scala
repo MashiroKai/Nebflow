@@ -231,3 +231,81 @@ object SpecRegressionGate:
       )
 
     None
+
+  /**
+   * Parse openspec/constraint-registry.json and map each normalized test selector path
+   * to the set of constraint IDs bound to that test file.
+   */
+  private def parseConstraintTestPaths(jsonText: String): Map[String, Set[String]] =
+    val items = decode[Json](jsonText).toOption
+      .flatMap(_.hcursor.downField("constraints").as[List[Json]].toOption)
+      .getOrElse(Nil)
+    val pairs = items.flatMap { item =>
+      val c = item.hcursor
+      val id = c.get[String]("id").toOption.getOrElse("")
+      val retired = c.get[Option[String]]("retiredBySpec").toOption.flatten
+      if id.isEmpty || retired.nonEmpty then Nil
+      else
+        val selectors = c.downField("testSelectors").as[List[Json]].getOrElse(Nil)
+        selectors.flatMap(_.hcursor.get[String]("path").toOption).map { p =>
+          p.replace('\\', '/').trim -> id
+        }
+    }
+    pairs.groupMap(_._1)(_._2).view.mapValues(_.toSet).toMap
+
+  /**
+   * Gate check for ChangeRevision.specRefs:
+   * 1) Every Retire op must carry a non-empty OpenSpec change reference.
+   * 2) Any test file touched in diff(baseSha, targetRef) that is bound to a spec ID in
+   *    openspec/constraint-registry.json must be declared in specRefs.
+   */
+  def validateSpecRefs(
+    repoRoot: Path,
+    baseSha: String,
+    targetRef: String,
+    specRefs: List[ChangeQueueModels.SpecRef]
+  ): Option[StrictGateOutcome] =
+    val missingRetireRef = specRefs.filter(r =>
+      r.op == ChangeQueueModels.SpecRefOp.Retire && r.retiredByOpenSpec.forall(_.trim.isEmpty)
+    )
+    if missingRetireRef.nonEmpty then
+      return Some(
+        StrictGateOutcome(
+          passed = false,
+          reasonCode = "RETIRE_MISSING_OPENSPEC_REF",
+          detail = s"Retiring spec(s) requires OpenSpec change reference: ${missingRetireRef.map(_.specId).mkString(", ")}",
+          weakenedAssertions = missingRetireRef.map(_.specId)
+        )
+      )
+
+    val regText =
+      git(repoRoot, List("show", s"$baseSha:openspec/constraint-registry.json")).toOption.orElse {
+        val localReg = repoRoot.resolve("openspec/constraint-registry.json")
+        if Files.isRegularFile(localReg) then Some(Files.readString(localReg, StandardCharsets.UTF_8)) else None
+      }
+
+    regText match
+      case None => None
+      case Some(jsonText) =>
+        val pathToSpecIds = parseConstraintTestPaths(jsonText)
+        val changedTestFiles = git(repoRoot, List("diff", "--name-only", baseSha, targetRef, "--", "src/test", "tests", "scripts/tests"))
+          .toOption
+          .getOrElse("")
+          .linesIterator
+          .map(_.replace('\\', '/').trim)
+          .filter(_.nonEmpty)
+          .toList
+
+        val touchedByTests = changedTestFiles.flatMap(f => pathToSpecIds.getOrElse(f, Set.empty)).toSet
+        val declaredIds = specRefs.map(_.specId.trim).filter(_.nonEmpty).toSet
+        val undeclared = (touchedByTests -- declaredIds).toList.sorted
+        if undeclared.nonEmpty then
+          Some(
+            StrictGateOutcome(
+              passed = false,
+              reasonCode = "UNDECLARED_SPEC_TOUCH",
+              detail = s"Touched spec-bound test(s) without declaring in ChangeRevision.specRefs: ${undeclared.mkString(", ")}",
+              weakenedAssertions = undeclared
+            )
+          )
+        else None

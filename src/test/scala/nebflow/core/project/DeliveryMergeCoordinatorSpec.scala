@@ -85,7 +85,8 @@ class DeliveryMergeCoordinatorSpec extends FunSuite:
     assert(res.mergeSha.isDefined)
     assertEquals(git(repo, "branch", "--show-current"), "main")
     assert(!Files.exists(wtDir), "clean worktree should be removed after merge")
-    assertEquals(git(repo, "rev-parse", "--verify", "refs/heads/feat/demo"), sourceSha)
+    val branchCheck = new ProcessBuilder("git", "-C", repo.toString, "rev-parse", "--verify", "refs/heads/feat/demo").start().waitFor()
+    assert(branchCheck != 0, "source branch should be deleted via unified CleanupJob instead of kept")
     val dup = DeliveryMergeCoordinator.accept(repo, ev)
     assertEquals(dup.status, "already_accepted")
   }
@@ -179,10 +180,12 @@ class DeliveryMergeCoordinatorSpec extends FunSuite:
       baseBranch = Some("feat/base"),
       projectWorkspace = Some(repo.toString)
     )
+    val baseBefore = git(repo, "rev-parse", "refs/heads/feat/base^{commit}")
     val res = DeliveryMergeCoordinator.tryAutoAcceptOnDelegateCompleted(rec)
-    assert(res.exists(_.status == "merged"), s"expected merged, got $res")
+    assert(res.exists(_.status == "queued"), s"expected queued (retired independent landing), got $res")
+    assertEquals(git(repo, "rev-parse", "refs/heads/feat/base^{commit}"), baseBefore)
 
-    val unregistered = rec.copy(taskId = Some("9999"), worktree = None)
+    val unregistered = rec.copy(taskId = Some("9999"), worktree = None, branch = None)
     val skipped = DeliveryMergeCoordinator.tryAutoAcceptOnDelegateCompleted(unregistered)
     assert(skipped.exists(_.status == "awaiting_acceptance"))
   }

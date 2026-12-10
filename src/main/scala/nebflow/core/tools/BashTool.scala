@@ -689,7 +689,20 @@ Git safety:
     // cwd 逐字 = 该设备上的项目根（「默认 cwd 为项目根」）。只取**本机**绑定路径；
     // 设备绑定的项目根是设备盘路径，绝不拿来当本机 shell 的起步目录（零误投）。
     val bindingLocalRoot = ctx.projectBinding.filter(_.isLocal).map(_.projectRoot).map(_.trim).filter(_.nonEmpty)
-    val sessionInitialDir = ctx.sessionCwd.orElse(bindingLocalRoot).orElse(sandboxOpt.map(_.root.toString))
+    val delegateBoundWt = ctx.sessionId
+      .flatMap(sid => scala.util.Try(nebflow.core.delegate.DelegateRegistry.find(sid)).toOption.flatten)
+      .flatMap(_.worktree)
+      .map(_.trim)
+      .filter(_.nonEmpty)
+    val sandboxBoundWt = sandboxOpt
+      .map(_.root.toString)
+      .filter(r =>
+        bindingLocalRoot.exists(br =>
+          r != br && r.replace('\\', '/').startsWith(br.replace('\\', '/') + "/.stand/worktrees/")
+        )
+      )
+    val sessionInitialDir =
+      ctx.sessionCwd.orElse(delegateBoundWt).orElse(sandboxBoundWt).orElse(bindingLocalRoot).orElse(sandboxOpt.map(_.root.toString))
     // Secrets-consumption batch (2026-10-01): the C-case allowlist, resolved
     // for THIS agent. Empty allowlist (the default) => `Map.empty` => the
     // session's command environments are byte-identical to the pre-batch

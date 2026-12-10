@@ -64,7 +64,8 @@ import {
 import { key } from '../branding.js';
 import { openSettingsPanel, closeSettingsPanel, isSettingsPanelActive } from '../sidebar.js';
 import { createIconsIn } from '../utils.js';
-import { openFavoritesPage } from '../canvasFavoritesPage.js';
+import { openFavoritesPage, closeFavoritesPage, favoritesPageEl } from '../canvasFavoritesPage.js';
+import { EVENTS, emit } from '../events.js';
 import { ensureSocialPage, syncSocialFaces } from './socialFaces.js';
 // The 'tasks' page body is the Apple-Reminders-style todo face, a three-page
 // stack (tasks / todo-apple-list / todo-apple-item). The face receives push/pop
@@ -2624,10 +2625,17 @@ function closePageFace(pageId) {
     case 'todo-apple-list':
     case 'todo-apple-item':
       break;
+    case 'messages':
+      resetRootSubView('messages');
+      break;
+    case 'workbench':
+      resetRootSubView('workbench');
+      break;
     case 'canvas':
       // 双页叠开修复批①（2026-10-31）：离页即归还活动文档 pane（头注既有契约
       // 「canvas 页离开 = 面归还、文档保留」的兑现——修前默认 no-op，pane 滞留
       // 隐藏页体直到下次换卡才归还，滞留窗内的树变即触发双页叠开）。
+      resetRootSubView('canvas');
       releaseAdoptedDoc();
       break;
     case 'conversation':
@@ -2752,16 +2760,58 @@ function openMobileChat() {
 }
 
 /**
+ * 退出 dock 根页内部的非栈子界面（如消息归档视图、看板卡叠视图、工作台收藏浮层），
+ * 返回是否实际发生过状态重置（用于区分「退出子页回根」与真正的 dock-noop）。
+ * @param {string} pageId
+ * @returns {boolean}
+ */
+function resetRootSubView(pageId) {
+  let changed = false;
+  if (pageId === 'messages') {
+    if (
+      document.querySelector('#mobile-pages .mobile-page[data-page="messages"].is-archive-view')
+      || document.getElementById('panel-messages')?.classList.contains('is-archive-view')
+    ) {
+      emit(window, EVENTS.BOT_ARCHIVE_VIEW_OPEN, { open: false });
+      changed = true;
+    }
+  } else if (pageId === 'canvas') {
+    if (stackOpen) {
+      toggleDeck(false);
+      changed = true;
+    }
+  } else if (pageId === 'workbench') {
+    if (favoritesPageEl()) {
+      closeFavoritesPage();
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/**
  * 底 dock 切换根页：切离「消息」Tab 时保活其当前会话（'chat' / 'conversation'），
  * 切回「消息」时直恢复该会话；其余详情页出栈关闭。
+ * 同 Tab 再点时，若当前位于子页/归档态/卡叠态，则退出并回到该 Tab 默认顶层界面。
  * @param {string} pageId dock 根 id
  */
 export function dockTo(pageId) {
   if (pageId === 'chat') return openMobileChat();
   if (!PAGE_BY_ID.get(pageId)?.dock) return;
   ensureContainer();
-  if (stack[0] === pageId) {
-    if (stack.length === 1) { emitNav('dock-noop'); return; }
+  if (stack[0] === pageId && stack.length === 1) {
+    if (!resetRootSubView(pageId)) {
+      emitNav('dock-noop');
+      return;
+    }
+    if (pageId === 'messages') {
+      messagesSavedSession = null;
+      blurChatInputIfFocused();
+    }
+    void ensurePanelContent(pageId);
+    renderPages();
+    emitNav('dock');
+    return;
   }
   if (stack[0] !== pageId) {
     const wasInConversation = stack.includes('chat') || stack.includes('conversation');
@@ -2792,6 +2842,7 @@ export function dockTo(pageId) {
     }
   } else {
     while (stack.length > 1) closePageFace(stack.pop());
+    resetRootSubView(pageId);
     if (pageId === 'messages') {
       messagesSavedSession = null;
       blurChatInputIfFocused();

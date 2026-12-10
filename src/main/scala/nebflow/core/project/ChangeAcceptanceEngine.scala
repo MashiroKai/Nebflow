@@ -3,6 +3,8 @@ package nebflow.core.project
 import ChangeQueueModels.*
 import io.circe.Json
 import io.circe.parser.decode
+import io.circe.syntax.*
+import nebflow.core.delegate.DelegateRegistry
 import nebflow.shared.NebflowLogger
 
 import java.nio.charset.StandardCharsets
@@ -28,7 +30,20 @@ object ChangeAcceptanceEngine:
     specId: String,
     constraints: List[ConstraintAssertion],
     idempotencyKey: String,
-    note: Option[String] = None
+    note: Option[String] = None,
+    specRefs: List[SpecRef] = Nil,
+    submittedBy: String = ""
+  )
+
+  final case class EnsuredWorkspace(
+    worktreeId: String,
+    worktreePath: String,
+    sourceBranch: String,
+    baseSha: String,
+    targetLine: String,
+    policyRevision: Int,
+    repoId: String,
+    binding: TaskBinding
   )
 
   final case class SubmitAck(
@@ -80,6 +95,9 @@ object ChangeAcceptanceEngine:
     catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
 
   private def contentDigest(input: SubmitInput): String =
+    val specRefsStr = input.specRefs
+      .map(r => s"${r.specId}:${r.op.value}:${r.retiredByOpenSpec.getOrElse("")}")
+      .mkString(",")
     val payload = List(
       input.repoId,
       normalizeFullRef(input.targetRef),
@@ -88,7 +106,9 @@ object ChangeAcceptanceEngine:
       input.sourceBranch,
       input.sourceSha,
       input.specId,
-      input.constraints.map(c => s"${c.specId}:${c.assertionId}:${c.testSelector}:${c.required}:${c.retiredBySpec.getOrElse("")}").mkString(",")
+      input.constraints.map(c => s"${c.specId}:${c.assertionId}:${c.testSelector}:${c.required}:${c.retiredBySpec.getOrElse("")}").mkString(","),
+      specRefsStr,
+      input.submittedBy
     ).mkString("|")
     MessageDigest.getInstance("SHA-256").digest(payload.getBytes(StandardCharsets.UTF_8)).take(16).map("%02x".format(_)).mkString
 
@@ -102,8 +122,18 @@ object ChangeAcceptanceEngine:
     branch: Option[String],
     baseSha: Option[String],
     lifecycle: String,
-    owner: String
+    owner: String,
+    bindingId: String = "",
+    delegate: String = "",
+    worktreeId: String = "",
+    targetLine: String = "",
+    policyRevision: Int = 1,
+    state: String = "active"
   ): Either[String, TaskBinding] =
+    val resolvedBindingId = if bindingId.nonEmpty then bindingId else s"bind-$taskId-${UUID.randomUUID().toString.take(8)}"
+    val resolvedWtId = if worktreeId.nonEmpty then worktreeId else workspaceId
+    val resolvedPath = worktreePath.getOrElse("")
+    val resolvedBranch = branch.getOrElse("")
     store.getBinding(taskId) match
       case Some(existing) =>
         if existing.repoId != repoId || existing.originDevice != originDevice then
@@ -115,7 +145,15 @@ object ChangeAcceptanceEngine:
             branch = branch.orElse(existing.branch),
             baseSha = baseSha.orElse(existing.baseSha),
             lifecycle = lifecycle,
-            updatedAt = Instant.now().toString
+            updatedAt = Instant.now().toString,
+            bindingId = if existing.bindingId.nonEmpty then existing.bindingId else resolvedBindingId,
+            delegate = if delegate.nonEmpty then delegate else existing.delegate,
+            worktreeId = if resolvedWtId.nonEmpty then resolvedWtId else existing.worktreeId,
+            path = if resolvedPath.nonEmpty then resolvedPath else existing.path,
+            sourceBranch = if resolvedBranch.nonEmpty then resolvedBranch else existing.sourceBranch,
+            targetLine = if targetLine.nonEmpty then targetLine else existing.targetLine,
+            policyRevision = if policyRevision > 0 then policyRevision else existing.policyRevision,
+            state = state
           )
           store.saveBinding(updated).map(_ => updated)
       case None =>
@@ -129,9 +167,151 @@ object ChangeAcceptanceEngine:
           baseSha = baseSha,
           lifecycle = lifecycle,
           owner = owner,
-          updatedAt = Instant.now().toString
+          updatedAt = Instant.now().toString,
+          bindingId = resolvedBindingId,
+          delegate = delegate,
+          worktreeId = resolvedWtId,
+          path = resolvedPath,
+          sourceBranch = resolvedBranch,
+          targetLine = targetLine,
+          policyRevision = policyRevision,
+          state = state
         )
         store.saveBinding(binding).map(_ => binding)
+
+  /**
+   * Binding Service (single writer): create managed worktree from targetLine tip (never HEAD)
+   * and persist TaskBinding + .stand/registry/<wt>.json once.
+   */
+  def ensureWorkspace(
+    repoWorkspace: Path,
+    taskId: String,
+    delegateId: String,
+    originDevice: String = "local",
+    owner: String = "stand"
+  ): Either[String, EnsuredWorkspace] =
+    val root = repoWorkspace.toAbsolutePath.normalize
+    val store = new ChangeQueueStore(root)
+    val delegateAddr = if delegateId.startsWith("delegate:") then delegateId else s"delegate:$delegateId"
+    val rawDelegateId = delegateId.stripPrefix("delegate:")
+
+    DeliveryMergeCoordinator.resolvePolicy(root, None).flatMap { policy =>
+      val targetLine = policy.integrationLine
+      val baseShaOpt =
+        git(root, List("rev-parse", "--verify", s"refs/heads/$targetLine^{commit}")).toOption
+          .orElse(git(root, List("rev-parse", "--verify", s"refs/remotes/origin/$targetLine^{commit}")).toOption)
+          .orElse(git(root, List("rev-parse", "--verify", s"$targetLine^{commit}")).toOption)
+
+      baseShaOpt match
+        case None =>
+          Left(s"TARGET_LINE_NOT_FOUND: integrationLine '$targetLine' could not be resolved in $root")
+        case Some(baseSha) =>
+          val repoId = git(root, List("remote", "get-url", "origin")).toOption
+            .map(_.trim)
+            .filter(_.nonEmpty)
+            .getOrElse(root.toString.replace('\\', '/'))
+
+          store.getBinding(taskId).filter(b => b.state == "active" && b.path.nonEmpty && Files.isDirectory(Path.of(b.path))) match
+            case Some(existing) =>
+              Right(
+                EnsuredWorkspace(
+                  worktreeId = existing.worktreeId,
+                  worktreePath = existing.path,
+                  sourceBranch = existing.sourceBranch,
+                  baseSha = existing.baseSha.getOrElse(baseSha),
+                  targetLine = if existing.targetLine.nonEmpty then existing.targetLine else targetLine,
+                  policyRevision = existing.policyRevision,
+                  repoId = existing.repoId,
+                  binding = existing
+                )
+              )
+            case None =>
+              val safeTask = taskId.replaceAll("[^A-Za-z0-9._-]", "_")
+              val suffix = rawDelegateId.takeRight(8).replaceAll("[^A-Za-z0-9._-]", "_")
+              val worktreeId = s"task-$safeTask-$suffix"
+              val worktreePath = root.resolve(".stand/worktrees").resolve(worktreeId).toAbsolutePath.normalize
+              val sourceBranch = s"delegate/$rawDelegateId"
+              Files.createDirectories(worktreePath.getParent)
+              val wtAddRes =
+                if Files.isDirectory(worktreePath) then Right("reused")
+                else git(root, List("worktree", "add", "-b", sourceBranch, worktreePath.toString, baseSha))
+
+              wtAddRes.flatMap { _ =>
+                val bindingId = s"bind-$safeTask-${UUID.randomUUID().toString.take(8)}"
+                bindTask(
+                  store = store,
+                  taskId = taskId,
+                  repoId = repoId,
+                  originDevice = originDevice,
+                  workspaceId = worktreeId,
+                  worktreePath = Some(worktreePath.toString),
+                  branch = Some(sourceBranch),
+                  baseSha = Some(baseSha),
+                  lifecycle = "active",
+                  owner = owner,
+                  bindingId = bindingId,
+                  delegate = delegateAddr,
+                  worktreeId = worktreeId,
+                  targetLine = targetLine,
+                  policyRevision = policy.version,
+                  state = "active"
+                ).map { binding =>
+                  val regDir = root.resolve(".stand/registry")
+                  Files.createDirectories(regDir)
+                  val regFile = regDir.resolve(s"$worktreeId.json")
+                  val regJson = Json.obj(
+                    "wt" -> worktreeId.asJson,
+                    "path" -> worktreePath.toString.asJson,
+                    "branch" -> sourceBranch.asJson,
+                    "base_ref" -> targetLine.asJson,
+                    "base_sha" -> baseSha.asJson,
+                    "task_id" -> taskId.asJson,
+                    "binding_id" -> binding.bindingId.asJson,
+                    "delegate" -> delegateAddr.asJson,
+                    "target_line" -> targetLine.asJson,
+                    "policy_revision" -> policy.version.asJson,
+                    "state" -> "active".asJson,
+                    "created_at" -> Instant.now().toString.asJson
+                  )
+                  Try(Files.writeString(regFile, regJson.spaces2, StandardCharsets.UTF_8))
+                  EnsuredWorkspace(
+                    worktreeId = worktreeId,
+                    worktreePath = worktreePath.toString,
+                    sourceBranch = sourceBranch,
+                    baseSha = baseSha,
+                    targetLine = targetLine,
+                    policyRevision = policy.version,
+                    repoId = repoId,
+                    binding = binding
+                  )
+                }
+              }
+    }
+
+  def releaseBinding(workspace: Path, taskId: String): Either[String, TaskBinding] =
+    val root = workspace.toAbsolutePath.normalize
+    val store = new ChangeQueueStore(root)
+    store.getBinding(taskId) match
+      case None => Left(s"TASK_BINDING_NOT_FOUND: $taskId")
+      case Some(existing) =>
+        val released = existing.copy(
+          lifecycle = "completed",
+          state = "released",
+          updatedAt = Instant.now().toString
+        )
+        store.saveBinding(released).map { _ =>
+          if existing.worktreeId.nonEmpty then
+            val regFile = root.resolve(".stand/registry").resolve(s"${existing.worktreeId}.json")
+            if Files.isRegularFile(regFile) then
+              Try {
+                val raw = Files.readString(regFile, StandardCharsets.UTF_8)
+                decode[Json](raw).toOption.flatMap(_.asObject).foreach { obj =>
+                  val updated = obj.add("state", "released".asJson).add("released_at", Instant.now().toString.asJson)
+                  Files.writeString(regFile, Json.fromJsonObject(updated).spaces2, StandardCharsets.UTF_8)
+                }
+              }
+          released
+        }
 
   /**
    * SI-03 & GIT-HANDOFF-01: Persist ChangeRequest durably before returning ACK.
@@ -161,7 +341,9 @@ object ChangeAcceptanceEngine:
           matchedRev.specId,
           matchedRev.constraints,
           matchedRev.idempotencyKey,
-          matchedRev.note
+          matchedRev.note,
+          matchedRev.specRefs,
+          matchedRev.submittedBy
         )
         if contentDigest(existingInput) == digest then
           Right(SubmitAck(existing, idempotentReplay = true, enqueued = true))
@@ -169,6 +351,9 @@ object ChangeAcceptanceEngine:
           Left(s"IDEMPOTENCY_CONFLICT: key=${input.idempotencyKey} already used with different payload")
       case None =>
         val changeId = s"chg-${UUID.randomUUID().toString.take(8)}"
+        val resolvedSubmittedBy =
+          if input.submittedBy.nonEmpty then input.submittedBy
+          else store.getBinding(input.taskId).map(_.delegate).filter(_.nonEmpty).getOrElse("")
         val rev = ChangeRevision(
           revision = 1,
           idempotencyKey = input.idempotencyKey,
@@ -178,7 +363,9 @@ object ChangeAcceptanceEngine:
           sourceSha = input.sourceSha,
           originDevice = input.originDevice,
           submittedAt = now,
-          note = input.note
+          note = input.note,
+          specRefs = input.specRefs,
+          submittedBy = resolvedSubmittedBy
         )
         val change = ChangeRequest(
           changeId = changeId,
@@ -221,7 +408,9 @@ object ChangeAcceptanceEngine:
     constraints: List[ConstraintAssertion],
     idempotencyKey: String,
     originDevice: String,
-    note: Option[String] = None
+    note: Option[String] = None,
+    specRefs: List[SpecRef] = Nil,
+    submittedBy: String = ""
   ): Either[String, ChangeRequest] =
     val store = new ChangeQueueStore(workspace)
     store.getChange(changeId) match
@@ -231,6 +420,9 @@ object ChangeAcceptanceEngine:
           Left(s"INVALID_STATE: cannot revise ${existing.status.value} change $changeId")
         else
           val nextRev = existing.currentRevision + 1
+          val resolvedSubmittedBy =
+            if submittedBy.nonEmpty then submittedBy
+            else store.getBinding(existing.taskId).map(_.delegate).filter(_.nonEmpty).getOrElse("")
           val rev = ChangeRevision(
             revision = nextRev,
             idempotencyKey = idempotencyKey,
@@ -240,7 +432,9 @@ object ChangeAcceptanceEngine:
             sourceSha = sourceSha,
             originDevice = originDevice,
             submittedAt = Instant.now().toString,
-            note = note
+            note = note,
+            specRefs = specRefs,
+            submittedBy = resolvedSubmittedBy
           )
           val updated = existing.copy(
             currentRevision = nextRev,
@@ -663,6 +857,19 @@ object ChangeAcceptanceEngine:
             return LandingOutcome("needs_revision", weak.reasonCode, weak.detail)
           case None => ()
 
+        // SpecRefs Gate: block undeclared spec-bound test touches and retirements without OpenSpec ref
+        SpecRegressionGate.validateSpecRefs(workspace, expectedBaseSha, candidateSha, rev.specRefs) match
+          case Some(specErr) =>
+            val blocked = ch.copy(
+              status = ChangeStatus.NeedsRevision,
+              reasonCode = specErr.reasonCode,
+              detail = specErr.detail,
+              updatedAt = Instant.now().toString
+            )
+            store.saveChange(blocked)
+            return LandingOutcome("needs_revision", specErr.reasonCode, specErr.detail)
+          case None => ()
+
         // F09: Checked-out target occupancy guard
         checkTargetOccupancy(workspace, ch.targetRef) match
           case Left((code, msg)) =>
@@ -950,6 +1157,8 @@ object ChangeAcceptanceEngine:
             case Right(_) => Right(())
             case Left(err) =>
               val targetRefOpt = store.getChange(current.changeId).map(_.targetRef)
+                .orElse(store.getBinding(current.changeId).map(_.targetLine).filter(_.nonEmpty).map(normalizeFullRef))
+                .orElse(DeliveryMergeCoordinator.resolvePolicy(root, None).toOption.map(p => normalizeFullRef(p.integrationLine)))
               val isMergedToTarget = targetRefOpt.exists { tref =>
                 git(root, List("merge-base", "--is-ancestor", current.expectedSourceSha, tref)).isRight
               }
@@ -964,5 +1173,128 @@ object ChangeAcceptanceEngine:
             case Right(_) =>
               val done = current.copy(branchDeleted = true, status = CleanupStatus.BranchDeleted, reasonCode = "RECLAIMED", detail = "Worktree removed and branch safely deleted", updatedAt = Instant.now().toString)
               store.saveCleanupJob(done)
+              store.getChange(current.changeId).foreach(ch => releaseBinding(root, ch.taskId))
               Right(done)
         else Right(current)
+
+  /**
+   * DelegateTerminal completion hook: enqueue into ChangeAcceptanceEngine without
+   * mutating any authoritative Git ref.
+   */
+  def submitOnDelegateCompleted(rec: DelegateRegistry.Record): Option[Either[String, SubmitAck]] =
+    for
+      taskId <- rec.taskId.map(_.trim).filter(_.nonEmpty)
+      project <- rec.project.map(_.trim).filter(_.nonEmpty)
+    yield
+      val root = Path.of(rec.projectWorkspace.getOrElse(rec.cwd)).toAbsolutePath.normalize
+      val store = new ChangeQueueStore(root)
+      val bindingOpt = store.getBinding(taskId)
+      val sourceBranchOpt = bindingOpt.map(_.sourceBranch).filter(_.nonEmpty).orElse(rec.branch.filter(_.nonEmpty))
+      sourceBranchOpt match
+        case None =>
+          Left(s"NO_BOUND_BRANCH: task=$taskId delegate=${rec.id} has no bound source branch")
+        case Some(sourceBranch) =>
+          val targetLine = bindingOpt.map(_.targetLine).filter(_.nonEmpty).orElse(rec.baseBranch.filter(_.nonEmpty)).getOrElse {
+            DeliveryMergeCoordinator.resolvePolicy(root, None).map(_.integrationLine).getOrElse("main")
+          }
+          val targetRef = normalizeFullRef(targetLine)
+          val ahead = git(root, List("rev-list", "--count", s"$targetRef..refs/heads/$sourceBranch"))
+            .toOption
+            .flatMap(_.toIntOption)
+            .getOrElse(0)
+          if ahead <= 0 then
+            Left(s"NO_COMMITS_AHEAD: branch=$sourceBranch has 0 commits ahead of $targetRef")
+          else
+            git(root, List("rev-parse", "--verify", s"refs/heads/$sourceBranch^{commit}")).flatMap { sourceSha =>
+              val worktreeId = bindingOpt.map(_.worktreeId).filter(_.nonEmpty).getOrElse {
+                rec.worktree.map(p => Path.of(p).getFileName.toString).getOrElse(s"task-$taskId")
+              }
+              val repoId = bindingOpt.map(_.repoId).filter(_.nonEmpty).getOrElse(root.toString.replace('\\', '/'))
+              val originDevice = bindingOpt.map(_.originDevice).filter(_.nonEmpty).getOrElse("local")
+              val delegateAddr = bindingOpt.map(_.delegate).filter(_.nonEmpty).getOrElse(s"delegate:${rec.id}")
+              val specId = s"TASK-$taskId"
+              val idempotencyKey = s"delegate-complete:$taskId:${rec.id}:$sourceSha"
+              submitChange(
+                root,
+                SubmitInput(
+                  repoId = repoId,
+                  project = project,
+                  taskId = taskId,
+                  worktreeId = worktreeId,
+                  originDevice = originDevice,
+                  workspaceId = worktreeId,
+                  targetRef = targetRef,
+                  sourceBranch = sourceBranch,
+                  sourceSha = sourceSha,
+                  specId = specId,
+                  constraints = Nil,
+                  idempotencyKey = idempotencyKey,
+                  note = Some(rec.title),
+                  specRefs = List(SpecRef(specId, SpecRefOp.Reference)),
+                  submittedBy = delegateAddr
+                )
+              )
+            }
+
+  /**
+   * Hard Acceptance Query 1: given taskId, answer worktree / branch / baseSha / targetLine / delegate in one query.
+   */
+  def queryByTaskId(workspace: Path, taskId: String): Option[TaskBindingQueryResult] =
+    val store = new ChangeQueueStore(workspace)
+    store.getBinding(taskId).map { b =>
+      val latestChange = store.listChanges().filter(_.taskId == taskId).sortBy(_.updatedAt).lastOption
+      TaskBindingQueryResult(
+        bindingId = b.bindingId,
+        taskId = b.taskId,
+        worktreeId = b.worktreeId,
+        worktreePath = b.worktreePath.getOrElse(b.path),
+        sourceBranch = b.branch.getOrElse(b.sourceBranch),
+        baseSha = b.baseSha.getOrElse(""),
+        targetLine = b.targetLine,
+        delegate = b.delegate,
+        state = b.state,
+        policyRevision = b.policyRevision,
+        changeId = latestChange.map(_.changeId),
+        changeStatus = latestChange.map(_.status.value)
+      )
+    }
+
+  /**
+   * Hard Acceptance Query 2 (derived reverse index, no 4th store):
+   * given specId, answer who touched it (delegate), which change/revision/round, and whether it landed.
+   */
+  def queryBySpecId(workspace: Path, specId: String): List[SpecTraceEntry] =
+    val store = new ChangeQueueStore(workspace)
+    val receiptsByChange = store.listReceipts().groupBy(_.changeId)
+    val bindingByTask = store.listBindings().map(b => b.taskId -> b).toMap
+    store.listChanges().flatMap { ch =>
+      val attempts = store.listAttempts(ch.changeId)
+      val receipts = receiptsByChange.getOrElse(ch.changeId, Nil)
+      ch.revisions.flatMap { rev =>
+        val matchedRefs = rev.specRefs.filter(_.specId == specId)
+        val matched =
+          if matchedRefs.nonEmpty then matchedRefs
+          else if rev.specId == specId then List(SpecRef(specId, SpecRefOp.Reference))
+          else Nil
+        matched.map { sref =>
+          val attemptForRev = attempts.filter(_.revision == rev.revision).sortBy(_.recordedAt).lastOption
+          val receiptForRev = receipts.find(_.revision == rev.revision).orElse(receipts.lastOption)
+          val who =
+            if rev.submittedBy.nonEmpty then rev.submittedBy
+            else bindingByTask.get(ch.taskId).map(_.delegate).filter(_.nonEmpty).getOrElse("")
+          SpecTraceEntry(
+            specId = specId,
+            op = sref.op.value,
+            retiredByOpenSpec = sref.retiredByOpenSpec,
+            changeId = ch.changeId,
+            revision = rev.revision,
+            roundNumber = attemptForRev.map(_.roundNumber).orElse(receiptForRev.map(_.roundNumber)),
+            submittedBy = who,
+            status = ch.status.value,
+            landed = ch.status == ChangeStatus.Landed,
+            receiptId = receiptForRev.map(_.receiptId),
+            targetRef = ch.targetRef
+          )
+        }
+      }
+    }

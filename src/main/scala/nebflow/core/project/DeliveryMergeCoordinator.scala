@@ -189,13 +189,13 @@ object DeliveryMergeCoordinator:
       return Result("rejected", None, "source branch does not match registered worktree")
     val task = registry("task_id").flatMap(_.asString).getOrElse("")
     if task != event.taskId then return Result("rejected", None, "task id does not match registered worktree")
+    if readReceipts(eventsFile).contains(Receipt(event.taskId, event.worktreeId, event.sourceSha)) then
+      return Result("already_accepted", None, "idempotent delivery receipt already exists")
     val sourceSha = git(root, List("rev-parse", s"refs/heads/$branch^{commit}")) match
       case Left(reason) => return Result("rejected", None, reason)
       case Right(sha) => sha
     if sourceSha != event.sourceSha then
       return Result("rejected", None, "source SHA changed; re-accept current delivery")
-    if readReceipts(eventsFile).contains(Receipt(event.taskId, event.worktreeId, event.sourceSha)) then
-      return Result("already_accepted", None, "idempotent delivery receipt already exists")
 
     val baseSha = git(root, List("rev-parse", "--verify", s"refs/heads/$target^{commit}")) match
       case Left(reason) => return Result("target_missing", None, reason)
@@ -303,10 +303,23 @@ object DeliveryMergeCoordinator:
 
     cleanup(mergeRoot)
 
-    // Clean the source worktree only if it is under .stand/worktrees and clean; keep source branch.
+    // Unified reclamation via CleanupJob (deletes both managed worktree and source branch).
     val sourceWtDir = root.resolve(".stand/worktrees").resolve(event.worktreeId)
-    if Files.isDirectory(sourceWtDir) && git(sourceWtDir, List("status", "--porcelain")).toOption.exists(_.isEmpty) then
-      git(root, List("worktree", "remove", sourceWtDir.toString))
+    val queueStore = new ChangeQueueStore(root)
+    val cleanupJob = ChangeQueueModels.CleanupJob(
+      jobId = s"cleanup-dmc-${event.worktreeId}-${java.util.UUID.randomUUID().toString.take(8)}",
+      changeId = event.taskId,
+      worktreeId = event.worktreeId,
+      worktreePath = sourceWtDir.toString,
+      branch = branch,
+      expectedSourceSha = sourceSha,
+      status = ChangeQueueModels.CleanupStatus.Pending,
+      reasonCode = "PENDING_RECLAIM",
+      detail = "Queued for unified CleanupJob reclamation after delivery acceptance",
+      updatedAt = Instant.now().toString
+    )
+    queueStore.saveCleanupJob(cleanupJob)
+    ChangeAcceptanceEngine.executeCleanup(root, cleanupJob.jobId)
 
     val receipt = Json.obj(
       "kind" -> "delivery-accepted".asJson,
@@ -350,76 +363,14 @@ object DeliveryMergeCoordinator:
     else
       Result("merged", Some(mergeSha), receipt.noSpaces)
 
-  private def findRegisteredWorktree(root: Path, taskId: String, branchHint: Option[String]): Option[(String, Path, io.circe.JsonObject)] =
-    val regDir = root.resolve(".stand/registry")
-    if !Files.isDirectory(regDir) then None
-    else
-      val stream = Files.list(regDir)
-      try
-        stream.toArray
-          .map(_.asInstanceOf[Path])
-          .filter(_.toString.endsWith(".json"))
-          .flatMap { path =>
-            decode[Json](Files.readString(path, StandardCharsets.UTF_8)).toOption
-              .flatMap(_.asObject)
-              .filter { obj =>
-                obj("task_id").flatMap(_.asString).contains(taskId) &&
-                branchHint.forall(b => obj("branch").flatMap(_.asString).contains(b))
-              }
-              .map { obj =>
-                val wt = obj("wt").flatMap(_.asString).getOrElse(path.getFileName.toString.stripSuffix(".json"))
-                (wt, path, obj)
-              }
-          }
-          .headOption
-      finally stream.close()
-
   /**
-   * Auto-emit delivery-accepted when a delegate completes cleanly with:
-   * 1) terminal completed; 2) registered worktree & branch with ahead > 0;
-   * 3) policy mergeOnComplete=true & non-protected target; 4) delivery check passed.
+   * Retired as an independent landing path: delegates to ChangeAcceptanceEngine.submitOnDelegateCompleted
+   * so completed delegates enqueue into ChangeQueue without mutating authoritative refs directly.
    */
   def tryAutoAcceptOnDelegateCompleted(rec: DelegateRegistry.Record): Option[Result] =
-    for
-      taskId <- rec.taskId.map(_.trim).filter(_.nonEmpty)
-      project <- rec.project.map(_.trim).filter(_.nonEmpty)
-    yield
-      val root = Paths.get(rec.projectWorkspace.getOrElse(rec.cwd)).toAbsolutePath.normalize
-      val explicitWt = rec.worktree.map(p => Paths.get(p).getFileName.toString).filter(_.nonEmpty)
-      val found = explicitWt
-        .flatMap { wt =>
-          val p = root.resolve(s".stand/registry/$wt.json")
-          if Files.isRegularFile(p) then
-            decode[Json](Files.readString(p, StandardCharsets.UTF_8)).toOption.flatMap(_.asObject).map(obj => (wt, p, obj))
-          else None
-        }
-        .orElse(findRegisteredWorktree(root, taskId, rec.branch))
-
-      found match
-        case None =>
-          Result("awaiting_acceptance", None, "no registered worktree for task")
-        case Some((wtId, regPath, regObj)) =>
-          val branch = regObj("branch").flatMap(_.asString).orElse(rec.branch).getOrElse("")
-          if branch.isEmpty then Result("awaiting_acceptance", None, "worktree has no branch")
-          else
-            resolvePolicy(root, regObj("base_ref").flatMap(_.asString).orElse(rec.baseBranch)) match
-              case Left(err) => Result("rejected", None, err)
-              case Right(policy) =>
-                val target = policy.integrationLine
-                val ahead = git(root, List("rev-list", "--count", s"refs/heads/$target..refs/heads/$branch")).toOption.flatMap(_.toIntOption).getOrElse(0)
-                if ahead <= 0 then
-                  Result("awaiting_acceptance", None, "no commits ahead of integration line")
-                else if matchesProtected(target, policy.protectedTargets) then
-                  updateRegistryState(regPath, regObj, "needs_approval", target = Some(target), error = Some(s"protected target $target requires author confirmation"))
-                  Result("approval_required", None, s"protected target $target requires author confirmation")
-                else if !policy.mergeOnComplete then
-                  updateRegistryState(regPath, regObj, "awaiting_acceptance", target = Some(target))
-                  Result("merge_disabled", None, "mergeOnComplete=false")
-                else
-                  git(root, List("rev-parse", s"refs/heads/$branch^{commit}")) match
-                    case Left(err) => Result("rejected", None, err)
-                    case Right(sourceSha) =>
-                      val ev = DeliveryAccepted(taskId, wtId, project, sourceSha, branch, target, "engine-auto", policy.version)
-                      val res = accept(root, ev)
-                      logger.info(s"auto-accept for delegate=${rec.id} task=$taskId wt=$wtId status=${res.status}")
-                      res
+    ChangeAcceptanceEngine.submitOnDelegateCompleted(rec).map {
+      case Right(ack) =>
+        Result("queued", None, s"Enqueued change ${ack.change.changeId} onto ${ack.change.targetRef} (idempotentReplay=${ack.idempotentReplay})")
+      case Left(err) =>
+        Result("awaiting_acceptance", None, err)
+    }
