@@ -593,6 +593,9 @@ function selectionSummary(snapshot) {
 /** @type {HTMLButtonElement|null} */
 let anchorEl = null;
 let anchorSpan = null;
+let pressingAnchor = false;
+let pressedSpan = null;
+let pressReleaseTimer = 0;
 
 // ── 多选合并（实施批 2026-11-23；设计正本 §5 P7 G1–G3/G6）──────────────────
 // 设计口径逐条照录（`model-rule-engine-and-panel-design__20261121_172934.md` §5，
@@ -761,8 +764,31 @@ function ensureAnchor() {
     title: tt('解释选中的文字', 'Explain selection'),
     label: tt('解释选中的文字', 'Explain selection'),
   });
-  // 保住选区：按钮上的按下不得清掉当前选中（否则 snapshot 落空）。
-  btn.addEventListener('mousedown', (e) => e.preventDefault());
+  // 保住选区：鼠标按下用 preventDefault 保住选区；触控/指针按下不阻断默认行为（否则 touchstart.preventDefault 会吞掉 click），
+  // 而是用 pressingAnchor + pressedSpan 快照防止 selectionchange 提前隐藏按钮或清空选区。
+  const beginPress = (e) => {
+    if (e.type === 'mousedown' && e.cancelable) e.preventDefault();
+    pressingAnchor = true;
+    if (!pressedSpan) pressedSpan = anchorSpan || selectionSpan();
+    if (pressReleaseTimer) { clearTimeout(pressReleaseTimer); pressReleaseTimer = 0; }
+  };
+  const endPress = () => {
+    if (!pressingAnchor) return;
+    if (pressReleaseTimer) clearTimeout(pressReleaseTimer);
+    pressReleaseTimer = setTimeout(() => {
+      pressReleaseTimer = 0;
+      pressingAnchor = false;
+      pressedSpan = null;
+    }, 320);
+  };
+  btn.addEventListener('pointerdown', beginPress);
+  btn.addEventListener('mousedown', beginPress);
+  btn.addEventListener('touchstart', beginPress, { passive: false });
+  btn.addEventListener('pointerup', endPress);
+  btn.addEventListener('pointercancel', endPress);
+  btn.addEventListener('mouseup', endPress);
+  btn.addEventListener('touchend', endPress, { passive: true });
+  btn.addEventListener('touchcancel', endPress, { passive: true });
   btn.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -847,23 +873,41 @@ function placeAnchor(span) {
 /** 选区快照（within-bubble before/after 窗口；与上一批口径一致）。 */
 export function selectionSnapshot(bubble, range) {
   const scope = bubble && range && bubble.contains(range.endContainer) ? bubble : (bubble || document.body);
-  const before = document.createRange();
-  before.selectNodeContents(scope);
-  before.setEnd(range.startContainer, range.startOffset);
-  const after = document.createRange();
-  after.selectNodeContents(scope);
-  after.setStart(range.endContainer, range.endOffset);
+  let selected = '';
+  try { selected = range ? String(range.toString() || '') : ''; } catch { selected = ''; }
+  let beforeText = '';
+  let afterText = '';
+  try {
+    if (range && scope.contains(range.startContainer)) {
+      const before = document.createRange();
+      before.selectNodeContents(scope);
+      before.setEnd(range.startContainer, range.startOffset);
+      beforeText = before.toString().slice(-SELECTION_CONTEXT_CHARS);
+    }
+  } catch { beforeText = ''; }
+  try {
+    if (range && scope.contains(range.endContainer)) {
+      const after = document.createRange();
+      after.selectNodeContents(scope);
+      after.setStart(range.endContainer, range.endOffset);
+      afterText = after.toString().slice(0, SELECTION_CONTEXT_CHARS);
+    }
+  } catch { afterText = ''; }
   return {
-    selected: range.toString(),
-    before: before.toString().slice(-SELECTION_CONTEXT_CHARS),
-    after: after.toString().slice(0, SELECTION_CONTEXT_CHARS),
+    selected,
+    before: beforeText,
+    after: afterText,
   };
 }
 
 function onAnchorClick() {
-  const cur = anchorSpan || selectionSpan();
+  const cur = selectionSpan() || pressedSpan || anchorSpan;
+  if (pressReleaseTimer) { clearTimeout(pressReleaseTimer); pressReleaseTimer = 0; }
+  pressingAnchor = false;
+  pressedSpan = null;
   if (!cur) { hideAnchor(); return; }
-  const snapshot = mergedSelectionSnapshot(cur);
+  let snapshot = null;
+  try { snapshot = mergedSelectionSnapshot(cur); } catch { snapshot = null; }
   // 空选（只有空白）与「跨气泡但一段正文都没取到」都不发解释。
   if (!snapshot || !String(snapshot.selected || '').trim()) { hideAnchor(); return; }
   directExplainSelection(snapshot, cur);
@@ -893,13 +937,6 @@ function directExplainSelection(snapshot, span) {
     round: anch ? anch.round : '',
   };
   liveExplainRow = explainRow;
-  const chat = document.getElementById('chat');
-  const firstChip = anch && chat ? chipsOfAnchor(chat, anch.id)[0] || null : null;
-  if (firstChip && anch) {
-    explainPickEl = firstChip;
-    explainTipBody = () => archiveTextOf(anch);
-    explainTipShow(firstChip, tt('解释中…', 'Explaining…'), archiveTextOf(anch));
-  }
   const requestId = 'sx' + (++explainSeq) + '-' + Date.now().toString(36);
   explainPending = { requestId, row: explainRow, anchor: anch };
   const ok = sendWs({ type: 'selectionExplain', requestId, question: buildQuestion(snapshot) });
@@ -907,9 +944,16 @@ function directExplainSelection(snapshot, span) {
     explainPending = null;
     explainRow.pending = false;
     explainRow.text = tt('连接已断开，重连后再选一次。', 'Disconnected — select again once reconnected.');
-    if (firstChip && anch) {
-      updateTermTipCustom(firstChip, { title: tt('解释存档', 'Explanation archive'), content: archiveTextOf(anch) });
-    }
+  }
+  const chat = document.getElementById('chat');
+  const firstChip = (anch && chat ? chipsOfAnchor(chat, anch.id)[0] : null)
+    || (span && span.startB && span.startB.isConnected ? span.startB : null)
+    || (chat && chat.isConnected ? chat : document.body);
+  if (firstChip) {
+    explainPickEl = firstChip;
+    explainTipBody = anch ? (() => archiveTextOf(anch)) : (() => String(explainRow.text || ''));
+    const title = ok ? tt('解释中…', 'Explaining…') : tt('解释存档', 'Explanation archive');
+    explainTipShow(firstChip, title, explainTipBody());
   }
   return true;
 }
@@ -1062,13 +1106,13 @@ function recordAnchor(span, sid) {
 function anchorCandidates(chat) {
   const out = [];
   if (!chat) return out;
-  for (const row of Array.from(chat.children)) {
-    if (!row.classList || !row.classList.contains('row')) continue;
-    const bubble = bodyBubbleOf(row, null);
-    if (!bubble) continue;
-    const text = String(bubble.textContent || '');
-    if (!text.trim()) continue;
-    out.push({ row, bubble, text, index: rowIndexOf(row) });
+  for (const row of Array.from(chat.querySelectorAll('.row'))) {
+    const bubbles = Array.from(row.querySelectorAll('.bubble'));
+    for (const bubble of bubbles) {
+      const text = String(bubble.textContent || '');
+      if (!text.trim()) continue;
+      out.push({ row, bubble, text, index: rowIndexOf(row) });
+    }
   }
   return out;
 }
@@ -1398,7 +1442,8 @@ function explainNode() {
 
 function scheduleAnchor() {
   // 无选区 ⇒ 收起（按钮按需惰性创建：首次选区即 ensureAnchor）；对话框开着时选区
-  // 动作不重开按钮（避免与对话框抢焦点）。
+  // 动作不重开按钮（避免与对话框抢焦点）。按下过程中不收起（防触控/鼠标点击前 selectionchange 提前隐藏导致 click 不触发）。
+  if (pressingAnchor) return;
   if (isSelectionAskOpen()) { hideAnchor(); return; }
   const cur = selectionSpan();
   if (!cur) { hideAnchor(); return; }
@@ -1456,6 +1501,7 @@ export function initSelectionAsk() {
 
 /** 视口变动后的重锚：选区在且覆盖段还在会话列内 ⇒ 重新落位；否则收起。 */
 function reanchor() {
+  if (pressingAnchor) return;
   if (isSelectionAskOpen()) { hideAnchor(); return; }
   const cur = selectionSpan();
   if (!cur) { hideAnchor(); return; }
