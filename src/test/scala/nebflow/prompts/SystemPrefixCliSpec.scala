@@ -85,7 +85,6 @@ class SystemPrefixCliSpec extends FunSuite:
   test("PromptCatalog and MemoryIndexSeed contain no tools/stand-* references"):
     val texts = List(
       "NebulaPromptTemplate" -> PromptCatalog.Roles.NebulaPromptTemplate,
-      "DispatcherPromptTemplate" -> PromptCatalog.Roles.DispatcherPromptTemplate,
       "PluginDiscoveryLine" -> PromptCatalog.Shared.PluginDiscoveryLine,
       "MemoryIndexSeed.StarterCases" -> MemoryIndexSeed.StarterCases.mkString("\n")
     )
