@@ -76,7 +76,7 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
   overflow: hidden;
 }
 
-.fm-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.fm-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .fm-avatar-32 { width: 32px; height: 32px; font-size: var(--ds-fs-hint); }
 .fm-avatar-36 { width: 36px; height: 36px; font-size: var(--ds-fs-subtitle); }
 .fm-avatar-40 { width: 40px; height: 40px; font-size: var(--ds-fs-title); }

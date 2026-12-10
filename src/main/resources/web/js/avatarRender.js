@@ -30,7 +30,7 @@
 // 属主 = `localStore.js`（`readAvatar` / `buildAvatarLater`）。
 // 上限 = LRU 兜底，防长会话累积（头像 URL 数 ≪ 上限，正常永不触发）。
 
-import { readAvatar, buildAvatarLater, avatarKey } from './localStore.js';
+import { readAvatar, avatarMeta, buildAvatarLater, avatarKey } from './localStore.js';
 import { appendDeviceQuery, appendDeviceRouteQuery } from './deviceScope.js';
 
 /** 每个 URL 最多留几个节点（同一头像可能同时出现在列表行 + 窗头 + 抽屉）。 */
@@ -54,11 +54,15 @@ function dropUrl(url) {
 export function avatarImgNode(url) {
   let list = pools.get(url);
   if (list) {
-    // 池内已有**游离**节点 ⇒ 直接复用（位图在内存里，挂载即出图）。
-    const i = list.findIndex((n) => !n.isConnected);
+    // 池内已有**游离**节点（既未挂载到文档，也未被未挂载的父容器持有）⇒ 直接复用。
+    // 必须同时检查 `!n.parentNode` 与未裂图：批量构造尚未挂入文档的列表行时，先建行的
+    // <img> 尚未 `isConnected`，若只判 `!n.isConnected` 会被后续行/九宫格抢走，导致前一行
+    // 头像槽被掏空成纯灰空圆。
+    const i = list.findIndex((n) => !n.isConnected && !n.parentNode && !(n.complete && n.naturalWidth === 0));
     if (i >= 0) {
       const n = list.splice(i, 1)[0];
       n.hidden = false;
+      n.alt = '';
       list.push(n); // LRU touch
       return n;
     }
@@ -118,14 +122,16 @@ export function avatarCellsSignature(list, total, label) {
  * @returns {string} objectURL（本地层命中）或远端 URL；无头像 ⇒ `''`
  */
 export function avatarSrc(person) {
-  const url = (person && person.avatarUrl) ? String(person.avatarUrl) : '';
+  const raw = person && (person.avatarUrl ?? person.avatar);
+  const url = raw ? String(raw).trim() : '';
   if (!url) return '';
   const isLocalSrc = url.startsWith('/') || url.startsWith('data:') || url.startsWith('blob:');
-  const userId = (person && person.userId) ? String(person.userId) : '';
+  const userId = (person && person.userId) ? String(person.userId).trim() : '';
   if (!userId) return isLocalSrc ? appendDeviceRouteQuery(url) : ''; // 无稳定身份键且为外部 URL ⇒ 禁直连撞 CSP
   const key = avatarKey(userId);
+  const meta = avatarMeta(key);
   const cached = readAvatar(key);
-  if (cached) return cached;
+  if (cached && (!meta || !meta.url || meta.url === url)) return cached;
   buildAvatarLater(key, { userId, url });
   return isLocalSrc ? appendDeviceRouteQuery(url) : appendDeviceQuery(`/api/avatars/${encodeURIComponent(userId)}`);
 }
@@ -170,7 +176,10 @@ export function renderDefaultAvatarGlyph(host) {
  */
 export function attachAvatarFallback(img, host, fallbackText) {
   if (!img || !host) return img;
+  let applied = false;
   const applyFallback = () => {
+    if (applied) return;
+    applied = true;
     const src = img.getAttribute('src') || img.src || '';
     if (src) dropUrl(src);
     img.hidden = true;
@@ -195,6 +204,31 @@ export function attachAvatarFallback(img, host, fallbackText) {
 export function avatarNodeFor(person) {
   const src = avatarSrc(person);
   return src ? avatarImgNode(src) : null;
+}
+
+/**
+ * 统一单源好友/人物圆形头像元素（消息列表、联系人列表、对话框顶栏/气泡、资料弹窗共用）。
+ * 有头像 URL 时挂载受保护的 <img>（失败自动回落首字母/默认字形），无 URL 时直接显示首字母/默认字形，
+ * 绝不出现纯灰空圆。
+ * @param {{userId?: string, avatarUrl?: string, avatar?: string, name?: string, displayName?: string, neblinkId?: string, username?: string}|undefined|null} person
+ * @param {number|string} [size=40]
+ * @returns {HTMLSpanElement}
+ */
+export function createAvatarElement(person, size = 40) {
+  const host = document.createElement('span');
+  host.className = `fm-avatar fm-avatar-${size}`;
+  const fallback = avatarFallbackText(person);
+  const node = person ? avatarNodeFor(person) : null;
+  if (node) {
+    attachAvatarFallback(node, host, fallback);
+    host.appendChild(node);
+  } else if (fallback) {
+    host.textContent = fallback;
+  } else {
+    renderDefaultAvatarGlyph(host);
+  }
+  host.setAttribute('aria-hidden', 'true');
+  return host;
 }
 
 /** 测试/诊断用：池现状（只读）。 */

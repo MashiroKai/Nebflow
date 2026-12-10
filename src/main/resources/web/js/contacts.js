@@ -47,7 +47,7 @@ import { bindImeGuard, isImeComposing, commitEnter } from './imeGuard.js';
 import { buildFieldShell } from './socialSearchCore.js';
 // 头像渲染单点（sessperf Phase B · 2026-09-20）：本文件此前的第二份 `avatarEl`
 // 已收敛到 `avatarRender.avatarNodeFor`（判据：两份实现必然漂移）。
-import { avatarNodeFor, attachAvatarFallback, avatarFallbackText, renderDefaultAvatarGlyph } from './avatarRender.js';
+import { createAvatarElement } from './avatarRender.js';
 // 本地优先名册层（sessperf Phase B · 2026-09-20）：好友列表首帧来源 = 本地层
 // 快照（同步、零网络），网络腿降为增量核对 —— 唯一属主 `localStore.js`。
 import { readRoster, writeRoster, isLocalStoreEnabled } from './localStore.js';
@@ -297,23 +297,7 @@ function mountAuthExpired(wrap, kind = 'auth') {
 }
 
 function avatarEl(person, size) {
-  const a = el('span', `fm-avatar fm-avatar-${size}`);
-  // sessperf Phase B（2026-09-20）：本文件此前是**第二份** `avatarEl` 实现
-  // （`createElement('img') + img.src`，连会话内解码池都不走）⇒ 收敛到
-  // `avatarRender.avatarNodeFor`（唯一实现：本地层 objectURL 优先 → 未命中回落
-  // 远端 URL + 解码复用池）。判据面（有无头像）与改前逐字相同。
-  const fallback = avatarFallbackText(person);
-  const node = person ? avatarNodeFor(person) : null;
-  if (node) {
-    attachAvatarFallback(node, a, fallback);
-    a.appendChild(node);
-  } else if (fallback) {
-    a.textContent = fallback;
-  } else {
-    renderDefaultAvatarGlyph(a);
-  }
-  a.setAttribute('aria-hidden', 'true');
-  return a;
+  return createAvatarElement(person, size);
 }
 
 let botsCache = [];
