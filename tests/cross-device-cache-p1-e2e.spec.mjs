@@ -15,7 +15,7 @@ const TMP_ROOT = resolve('D:/stand/stand/.stand/tmp/cross-device-console-cache-2
 const HOME_A = join(TMP_ROOT, 'home-a');
 const HOME_B = join(TMP_ROOT, 'home-b');
 const WS_A = join(HOME_A, 'fixtures');
-const CP_FILE = resolve('D:/stand/stand/.stand/tmp/cross-device-console-cache-20261208/evidence/cp.txt');
+const CP_FILE = resolve(process.env.STAND_E2E_CP_FILE || 'D:/stand/stand/.stand/tmp/cross-device-console-cache-20261208/evidence/cp.txt');
 
 const PORT_A = 18611;
 const PORT_B = 18612;
@@ -183,17 +183,11 @@ async function main() {
         json.enrollIsolated = true;
         await route.fulfill({ response: res, json });
       });
-      await context.addInitScript((permState) => {
-        if (navigator.permissions && navigator.permissions.query) {
-          const orig = navigator.permissions.query.bind(navigator.permissions);
-          navigator.permissions.query = async (desc) => {
-            if (desc && desc.name === 'local-network-access') {
-              return { state: permState, onchange: null };
-            }
-            return orig(desc);
-          };
-        }
-      }, lna);
+      if (lna === 'granted') {
+        await context.grantPermissions(['local-network-access']);
+      } else if (lna === 'denied') {
+        await context.route(`${BASE_B}/**`, (r) => r.abort('accessdenied'));
+      }
       const page = await context.newPage();
       page.on('framenavigated', (f) => {
         if (f === page.mainFrame()) console.error('[navigated]', f.url());
@@ -290,6 +284,47 @@ async function main() {
       f1Warm.h2 === sha256Hex(pdf10M),
       `A_body_delta=${a3.totalBodyBytes - a2.totalBodyBytes} B_diskHits_delta=${b3.diskHits - b2.diskHits}`);
 
+    // ── F1b: 真实 Chromium 无 stub / 无 grantPermissions（'prompt' 态尝试优先直达 B 引擎）──
+    const promptCtx = await newBrowserPage({ lna: 'prompt' });
+    const promptFile = join(WS_A, 'prompt-tryfirst-256k.bin');
+    const promptBuf = randomBytes(256 * 1024);
+    writeFileSync(promptFile, promptBuf);
+    const bp0 = await getBMetrics();
+    const promptCold = await promptCtx.page.evaluate(async ({ promptFile }) => {
+      const m = await import('/js/nfFileCache.js');
+      const lar = await import('/js/localAssetReuse.js');
+      const lpc = await import('/js/localPrivateCache.js');
+      const lnaState = await lar.queryLocalNetworkPermissionState();
+      const desc = await lpc.describeAuthorityObjects([{ path: promptFile }]);
+      await m.nfViewerSource({ absPath: promptFile });
+      let b = null;
+      for (let i = 0; i < 40 && !b; i++) {
+        b = await m.nfCachedBlob('nf:' + promptFile, desc.items[0]?.cid);
+        if (!b) await new Promise(r => setTimeout(r, 25));
+      }
+      return { lnaState, len: b ? b.size : -1 };
+    }, { promptFile });
+    const bp1 = await getBMetrics();
+    const ap1 = await getAMetrics(tokenA);
+    const promptWarm = await promptCtx.page.evaluate(async ({ promptFile }) => {
+      const m = await import('/js/nfFileCache.js');
+      await m.nfCacheDrop('nf:' + promptFile);
+      const r = await m.nfViewerSource({ absPath: promptFile });
+      return !!(r && r.url && r.url.startsWith('blob:'));
+    }, { promptFile });
+    const bp2 = await getBMetrics();
+    const ap2 = await getAMetrics(tokenA);
+    check('F1b-no-stub-prompt-try-first',
+      promptCtx &&
+      promptCold.lnaState !== 'granted' &&
+      promptCold.len === promptBuf.length &&
+      (bp1.puts - bp0.puts) >= 1 &&
+      promptWarm &&
+      (bp2.diskHits - bp1.diskHits) >= 1 &&
+      ap2.totalBodyBytes === ap1.totalBodyBytes,
+      `lnaState=${promptCold.lnaState} B_puts_delta=${bp1.puts - bp0.puts} B_diskHits_delta=${bp2.diskHits - bp1.diskHits}`);
+    await promptCtx.context.close();
+
     // ── F2: 正确性（同尺寸同 mtime 覆盖 / 不同目录同名 / 删除 / 原图与缩略图）───
     await page.evaluate(async ({ overwritePath }) => {
       const m = await import('/js/nfFileCache.js');
@@ -369,8 +404,12 @@ async function main() {
 
     await context.close();
 
-    // LNA denied -> falls back cleanly to A
+    // LNA denied -> falls back cleanly to A without calling /api/nf-cache/grant-capability
     const lnaDenied = await newBrowserPage({ lna: 'denied' });
+    let capCallsOnDenied = 0;
+    lnaDenied.page.on('request', (req) => {
+      if (req.url().includes('/api/nf-cache/grant-capability')) capCallsOnDenied++;
+    });
     const bBeforeDenied = await getBMetrics();
     const deniedOk = await lnaDenied.page.evaluate(async ({ overwritePath }) => {
       const m = await import('/js/nfFileCache.js');
@@ -385,8 +424,11 @@ async function main() {
       return b ? await b.text() : '';
     }, { overwritePath });
     const bAfterDenied = await getBMetrics();
-    check('F3-lna-denied-fallback-to-A', deniedOk === 'VERSION-BBBB-2222' && bAfterDenied.diskHits === bBeforeDenied.diskHits,
-      `text=${deniedOk}`);
+    check('F3-lna-denied-fallback-to-A',
+      deniedOk === 'VERSION-BBBB-2222' &&
+      bAfterDenied.diskHits === bBeforeDenied.diskHits &&
+      capCallsOnDenied === 0,
+      `text=${deniedOk} capCalls=${capCallsOnDenied}`);
     await lnaDenied.context.close();
 
     // ── F4: 5 并发冷开只取 1 份上游正文 + nfCacheReset 清除释放 ─────────────

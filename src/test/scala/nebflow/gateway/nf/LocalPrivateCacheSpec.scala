@@ -525,4 +525,31 @@ class LocalPrivateCacheSpec extends FunSuite:
     finally os.remove.all(tmp)
   }
 
+  test("LocalPrivateCacheRoutes: admits exact console origins (link/mystand/staging) and rejects wildcard/unknown") {
+    val tmp = os.temp.dir(prefix = "nf-origin-guard-")
+    try
+      val routes = new LocalPrivateCacheRoutes(
+        store = new LocalPrivateCacheStore(rootDir = tmp / "obj"),
+        msgStore = new LocalMessageCacheStore(rootDir = tmp / "msg"),
+        gatewayPort = PortB,
+        configProvider = () => CrossDeviceCacheConfig(privateFileCacheEnabled = true, messageCacheEnabled = true),
+        deviceIdProvider = () => Some("device-B-uuid")
+      ).routes.orNotFound
+
+      val allowed = List("https://link.mystand.space", "https://mystand.space", "https://staging.mystand.space")
+      allowed.foreach { origin =>
+        val resp = routes.run(loopbackReq(Method.GET, "/api/local-cache/info", Some(origin))).unsafeRunSync()
+        assertEquals(resp.status, Status.Ok, s"expected 200 for $origin")
+        assertEquals(resp.headers.get(CIString("Access-Control-Allow-Origin")).map(_.head.value), Some(origin))
+      }
+
+      val rejected = List("*", "https://evil.example", "https://link.mystand.space.evil.com")
+      rejected.foreach { origin =>
+        val resp = routes.run(loopbackReq(Method.GET, "/api/local-cache/info", Some(origin))).unsafeRunSync()
+        assertEquals(resp.status, Status.Forbidden, s"expected 403 for $origin")
+        assert(resp.headers.get(CIString("Access-Control-Allow-Origin")).isEmpty)
+      }
+    finally os.remove.all(tmp)
+  }
+
 end LocalPrivateCacheSpec

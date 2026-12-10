@@ -1,8 +1,9 @@
 // localPrivateCache.js — B 引擎设备级持久缓存客户端（P1 私有文件 + P2 消息域）。
 //
 // 安全与降级纪律：
-//   1. 仅在 privateFileCacheEnabled / messageCacheEnabled 开启、非手机视口、LNA === 'granted'
-//      且 B 回环端口有效时启用；未授权/不支持/B 停机/负缓存命中时零阻塞直接回落 A 原路径。
+//   1. 仅在 privateFileCacheEnabled / messageCacheEnabled 开启、非手机视口、LNA !== 'denied'
+//      且 B 回环端口有效时启用（尝试优先：'prompt'/'unsupported'/未知态允许尝试，'denied' 禁用）；
+//      LNA 拒绝/不支持/B 停机/负缓存命中时零阻塞直接回落 A 原路径，不因未知态预写负缓存。
 //   2. 私有对象每次打开必须先向 A 核权并核对强 SHA-256，再向 B 读取；A 拒绝/撤权/不可达时
 //      绝不从 B 或浏览器旧缓存返回任何私有正文。
 //   3. 跨标签页并发同对象使用 navigator.locks 合并取数，确保稳定网络下只向 A 取一份正文。
@@ -117,7 +118,7 @@ export async function isPrivateCacheReady() {
   const port = getTargetLoopbackPort();
   if (!port) return null;
   const lna = await queryLocalNetworkPermissionState();
-  if (lna !== 'granted') return null;
+  if (lna === 'denied') return null;
   return { port, base: `http://127.0.0.1:${port}`, flags };
 }
 
@@ -132,7 +133,7 @@ async function discoverBDeviceId(ready) {
     signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
   });
   if (!infoRes.ok) {
-    if (infoRes.status >= 500) writeNegCache();
+    if (infoRes.status >= 500 || infoRes.status === 403) writeNegCache();
     return null;
   }
   const info = await infoRes.json();
