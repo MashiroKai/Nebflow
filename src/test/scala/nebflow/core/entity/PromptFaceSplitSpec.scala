@@ -55,7 +55,6 @@ class PromptFaceSplitSpec extends FunSuite:
     val surfaces = Seq(
       nodePrompt,
       delegatePrompt,
-      nebflow.prompts.PromptCatalog.Roles.DispatcherPromptTemplate,
       nebflow.core.tools.DelegateTool.description
     )
     for text <- surfaces do
@@ -121,7 +120,7 @@ class PromptFaceSplitSpec extends FunSuite:
     assert(text.contains("Integration discipline (hard)"), "集成纪律在位")
     assert(text.contains("merge it promptly into the local baseline branch"), "全绿默认合入本地基线纪律在位")
     assert(!text.contains("never merge on your own initiative"), "已移除「永不自并」旧限")
-    assert(text.contains("Your roles: executor, dispatcher, manager"), "三角色段在位（delegate 语义）")
+    assert(text.contains("Your role: direct executor"), "直接执行角色段在位（delegate 语义）")
 
   test("delegate 面系统提示词模型可见面零节点申报纪律（零出现，防回流）"):
     val hits = delegatePrompt.split("\n", -1).toList.filter(_.contains("node_report"))
@@ -130,36 +129,10 @@ class PromptFaceSplitSpec extends FunSuite:
       Nil,
       s"delegate 面模型可见文本零节点申报纪律（命中 ${hits.length} 行，首行: ${hits.headOption.getOrElse("").take(120)}）"
     )
-    assert(!delegatePrompt.contains("You are a task node"), "节点身份句不得出现在 delegate 面（节点面专属开头）")
+    assert(!delegatePrompt.contains("You are a task node"), "节点身份句不得出现在 delegate 面")
 
-  test("flow 节点面系统提示词 = 节点四要素（任务文本全部世界 / 末条输出交付物 / out 边交接 / 监督约束）"):
-    val text = nodePrompt
-    assert(text.startsWith("You are a task node"), "节点身份句开头（末条输出 = 交付物的承载句）")
-    assert(text.contains("your final assistant text IS the deliverable"), "交付物身份句在位")
-    assert(text.contains("task text is your entire world"), "任务文本 = 全部世界在位")
-    assert(text.contains("delivers it downstream along the out edges"), "引擎沿 out 边投递在位")
-    assert(text.contains("Hand off along the out edges"), "out 边交接段在位")
-
-  test(
-    "flow node face system prompt = terminal text-anchoring protocol (verifier verdict grammar + AskHost guidance, no declaration tool)"
-  ):
-    val text = nodePrompt
-    // Terminal report = the final text itself (the declaration tool channel is retired).
-    assert(text.contains("no separate declaration tool"), "explicit no-declaration-tool sentence present")
-    assert(text.contains("`VERDICT: PASS` or `VERDICT: FAIL`"), "verifier verdict grammar present")
-    assert(text.contains("ask (AskHost) instead of declaring a stuck state"), "AskHost guidance present")
-    assert(text.contains("(fail)<target>:loop"), "verifier 回边路由语义在位")
-    assert(text.contains("verdict ≠ status"), "verifier verdict is not node status")
-    assert(
-      text.contains("real execution failure (dead session / LLM error) is engine-judged"),
-      "real execution failure is engine-judged"
-    )
-    // The blocked terminal is retired: the node face carries neither the BLOCKED grammar nor a blocked value.
-    assert(!text.contains("BLOCKED") && !text.contains("`blocked`"), "node face has no blocked grammar")
-
-  test("两来源机械分离：entry 路径 ≠ delegateEntry 路径，各持各面（非一处模板双面引用）"):
-    assert(nodePrompt != delegatePrompt, "两路径产出必须互不等（两个独立常量）")
-    assert(nodePrompt.contains("no separate declaration tool"), "节点面持终态文本锚定协议（申报 = 末条文本）")
+  test("entry 与 delegateEntry 在 node 面退役后统一产出 NebflowDelegatePrompt"):
+    assertEquals(nodePrompt, delegatePrompt, "node 面退役后 entry 与 delegateEntry 统一产出 NebflowDelegatePrompt")
     assert(delegatePrompt.contains("no declaration tool"), "delegate 面持终态语义（无申报工具）")
 
   test("非 nebflow 名无 delegate 面变体：delegateEntry 逐字回落 entry（机械完备性）"):
@@ -188,16 +161,8 @@ class PromptFaceSplitSpec extends FunSuite:
       "push/publish/tag/main/生产重启仍需作者显式批准"
     )
 
-  // prompt-panel 面板批（2026-10-09）：面板展示面的双面投影钉——面板列表/详情
-  // （GET /api/agents/:name 的 `promptFaces`）按 panelPromptFaces 下发两面，
-  // 「Delegate 目标标注配 node 面正文」的面板错配不再可能出现。
-  test("面板双面投影（panelPromptFaces）：仅 executor 名两面、delegate 在前 node 在后、正文各归各路"):
-    val faces = nebflow.core.entity.BuiltinAgents.panelPromptFaces(executorName)
-    assertEquals(faces.map(_._1), List("delegate", "node"), s"恰两面且次序固定（实际: ${faces.map(_._1)}）")
-    val delegateFace = faces.collectFirst { case ("delegate", p) => p }.getOrElse(fail("delegate 面缺席"))
-    val nodeFace = faces.collectFirst { case ("node", p) => p }.getOrElse(fail("node 面缺席"))
-    assertEquals(nodeFace, nodePrompt, "node 面正文 = entry 路径产出（NebflowNodePrompt）")
-    assertEquals(delegateFace, delegatePrompt, "delegate 面正文 = delegateEntry 路径产出（NebflowDelegatePrompt）")
+  test("面板双面投影（panelPromptFaces）：node 面退役后两面同文，返回 Nil"):
+    assertEquals(nebflow.core.entity.BuiltinAgents.panelPromptFaces(executorName), Nil)
 
   test("面板双面投影：非 executor 名恒 Nil（单面 agent 面板维持单 prompt 展示）"):
     for name <- nebflow.core.entity.BuiltinAgents.Names if name != executorName do

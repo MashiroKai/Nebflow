@@ -148,8 +148,7 @@ class DelegateToolSpec extends CatsEffectSuite:
       .as[List[String]]
       .toOption
       .getOrElse(Nil)
-    // merger 随专职合并器退役（3007e48da 同批）⇒ 值域 = 恰二值，无 auto。
-    assertEquals(modeEnum, List("kernel", "dispatcher"), "mode enum is exactly kernel|dispatcher, no auto/merger")
+    assertEquals(modeEnum, List("kernel"), "mode enum is exactly kernel, no dispatcher/auto/merger")
     // 退役参数不得以任何形态回流。
     for retired <- List("worktree", "force") do
       assert(!props.contains(retired), s"retired parameter `$retired` must stay gone from the schema")
@@ -166,7 +165,7 @@ class DelegateToolSpec extends CatsEffectSuite:
       .getOrElse("")
     assert(!modeDesc.contains("mode allocator decides"), modeDesc)
     assert(!modeDesc.contains("JeV -> LLM fallback"), modeDesc)
-    assert(modeDesc.contains("deterministically"), modeDesc)
+    assert(modeDesc.contains("deterministic default"), modeDesc)
     val toolDesc = DelegateTool.description
     assert(
       !toolDesc.contains("mode allocator decides"),

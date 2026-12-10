@@ -81,7 +81,7 @@ object DelegateTool extends Tool:
 - `name` (optional): short batch name (at most 12 characters) shown at the front of its row in the background-agents panel. Longer values are clamped to 12 characters.
 - `project` (optional): mounted project name; runs in that project's workspace (omit for default general workspace).
 - `executor` (optional): executor id from your "Available executors" section (omit for `executor.default` / internal executor). Unavailable id fails explicitly with no fallback.
-- `mode` (optional): `kernel` (default when omitted — minimal single-session executor, no orchestration tools) or `dispatcher` (chain-orchestrating dispatcher using ChainWrite/NodeEdit). `auto` is rejected explicitly. Lifetime property — changing mode requires re-dispatch.
+- `mode` (optional): `kernel` (the only active execution mode, and the default when omitted — single-session executor). `dispatcher`, `auto`, and `merger` are retired and rejected explicitly.
 - `attachments` (optional): array of up to 9 absolute local file paths, each ≤ 1 GiB (1,073,741,824 bytes); exceeding limits or invalid paths fails the whole dispatch with an EXPLICIT error. Accepted files are copied to `<dataRoot>/delegate-attachments/<taskId>/` with sha256 verified (originals are never moved or deleted) and listed in an appended `[附件清单 · attachments manifest]` for the delegate to `Read` (images ≤ 10 MiB are vision-ready). Cross-device projects receive chunked sha256-verified copies under `<device workspace>/.nebflow/attachments/<taskId>/` (all-or-nothing).
 
 **Worktree & Continuation:** the engine allocates no worktrees — delegates run in the dispatch workspace and manage their own `git worktree`/branch if needed. The ACK returns `task #N` and continuation address `delegate:<id>`; send follow-ups via `Mail(address="delegate:<id>", message=...)` instead of starting a second Delegate.
@@ -116,7 +116,7 @@ object DelegateTool extends Tool:
         "mode" -> io.circe.Json.obj(
           "type" -> "string".asJson,
           "enum" -> DualModeConfig.ModeWords.asJson,
-          "description" -> "Optional execution form — YOU pick it from the task context; no allocator and no model call decides it. \"kernel\" (the default when omitted) = minimal single-session executor (no orchestration tools); \"dispatcher\" = chain-orchestrating dispatcher (composes a per-delegate flow map via ChainWrite/NodeEdit, gets zero plugins itself, and its chain nodes work inside the dispatcher's seat). Omit it and the mode is deterministically \"kernel\". \"auto\" is rejected explicitly — the mode allocator has been removed; pass kernel or dispatcher directly. Mode is a spawn-time lifetime property — changing it means re-dispatch.".asJson
+          "description" -> "Optional execution form — \"kernel\" is the only active mode (and the deterministic default when omitted). \"dispatcher\", \"auto\", and \"merger\" are retired and rejected explicitly.".asJson
         ),
         "attachments" -> io.circe.Json.obj(
           "type" -> "array".asJson,
@@ -672,20 +672,10 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
     ExecutorRegistry.resolveRequested(input("executor").flatMap(_.asString)) match
       case Left(err) => IO.pure(Left(ToolError(err)))
       case Right(ExecutorRegistry.ResolvedSelection.Internal) =>
-        // 模式参数（delegate-param-decisions 批 2026-11-04）：词表解析单点 = 纯函数
-        // [[nebflow.core.delegate.ModeParam.resolve]]——不填 ⇒ 确定性 kernel；
-        // `auto` ⇒ 显式报错（分配器已删除，不静默映射）；其它词 ⇒ 显式报错。
-        // dispatcher-seal 批 2026-11-18：解析外面套封存闸
-        // [[nebflow.core.delegate.DispatcherSeal.resolveForDispatch]]——封存态
-        // （缺省）下 `mode=dispatcher` 显式拒（绝不静默降级 kernel）；开关 =
-        // stand.json `delegate.dispatcherMode`（"sealed"/"enabled"），此处热读
-        // （Try 护体先例 = BackoffSupervisor 的 delegateProgressNotifications），
-        // 词表解析本身仍零模型调用。
+        // 模式参数（Batch 1 封口）：词表解析单点 = 纯函数 [[nebflow.core.delegate.ModeParam.resolve]]——
+        // 不填 ⇒ 确定性 kernel；`dispatcher` / `auto` / `merger` / 其它词 ⇒ 显式报错。
         val modeParam = input("mode").flatMap(_.asString).map(_.trim.toLowerCase).filter(_.nonEmpty)
-        val dispatcherSealMode = nebflow.core.delegate.DispatcherSeal.modeFromConfigNode(
-          scala.util.Try(nebflow.shared.Config.loadServiceConfig().delegate).toOption.flatten
-        )
-        nebflow.core.delegate.DispatcherSeal.resolveForDispatch(modeParam, dispatcherSealMode) match
+        nebflow.core.delegate.ModeParam.resolve(modeParam) match
           case Right(modeDecision) =>
             internalSpawn(
               project,

@@ -175,28 +175,21 @@ class DualModeToolFaceSpec extends FunSuite:
       delegateSession = true,
       delegateMode = DelegateRegistry.modeFaceOf(Some(id))
     )
-    assert(set.contains("Subagent"), "dispatcher face keeps the read-only reconnaissance tool")
-    // 裁定二：AgentFlow 工具退役 ⇒ dispatcher 面同样没有它（编排 = ChainWrite）。
+    assert(set.contains("Subagent"), "delegate face keeps the read-only reconnaissance tool")
     assert(
       !set.contains("AgentFlow"),
-      s"dispatcher must not carry AgentFlow — the tool is retired, orchestration goes through ChainWrite (got: ${set.toList.sorted})"
+      s"delegate face must not carry AgentFlow (got: ${set.toList.sorted})"
     )
     NodeFace.foreach { t =>
-      assert(set.contains(t), s"dispatcher keeps the node face: $t (got: ${set.toList.sorted})")
+      assert(!set.contains(t), s"retired node/chain tool must not be on delegate face: $t (got: ${set.toList.sorted})")
     }
-    println(s"[FACE-DISPATCHER] n=${set.size} => ${set.toList.sorted.mkString(", ")}")
-    assertEquals(set, ExpectedDispatcherFace, s"dispatcher face reading, got: ${set.toList.sorted}")
-    assertEquals(
-      set.size,
-      ExpectedDispatcherFace.size,
-      s"dispatcher face size must match expected set, got: ${set.toList.sorted}"
-    )
   }
 
-  test("F3 闸关（mode=None）⇒ 全量面逐字节：Subagent + node 四件俱在（AgentFlow 已不存在于任何面）") {
+  test("F3 gate-off (mode=None) carries Subagent and excludes retired node/chain tools") {
     val withMode = CoreProbe.allowedWithDelegateMode(probeDef, delegateSession = true, delegateMode = None)
-    (Set("Subagent") ++ NodeFace).foreach { t =>
-      assert(withMode.contains(t), s"gate-off face must equal the current face: $t (got: ${withMode.toList.sorted})")
+    assert(withMode.contains("Subagent"), s"gate-off face must carry Subagent (got: ${withMode.toList.sorted})")
+    NodeFace.foreach { t =>
+      assert(!withMode.contains(t), s"retired node/chain tool must not be on gate-off face: $t")
     }
     assert(
       !withMode.contains("AgentFlow"),
@@ -240,7 +233,7 @@ class DualModeToolFaceSpec extends FunSuite:
 
   // ── 声明面/记录面 ───────────────────────────────────────────────────────────
 
-  test("F7 DelegateTool schema 声明 mode enum（kernel|dispatcher，无 auto）") {
+  test("F7 DelegateTool schema declares mode enum (kernel only, no dispatcher/auto/merger)") {
     val schema = nebflow.core.tools.DelegateTool.inputSchema
     val modeJ = (for
       props <- schema("properties")
@@ -252,15 +245,12 @@ class DualModeToolFaceSpec extends FunSuite:
       modeJ.flatMap(_.asObject).flatMap(_("enum")).flatMap(_.asArray).map(_.toList.flatMap(_.asString)).getOrElse(Nil)
     assertEquals(
       enumVals,
-      List("kernel", "dispatcher"),
-      s"mode enum must be kernel|dispatcher (merger is retired with the managed workspaces); mode=$modeJ"
+      List("kernel"),
+      s"mode enum must be kernel only (dispatcher/merger retired); mode=$modeJ"
     )
-    // delegate-param-decisions 批（2026-11-04）：判定机已删除 ⇒ schema 里不许再出现
-    // 「worktree judge」；且必须写明「不填 = 确定性 kernel + 没有分配器」。
     val desc = modeJ.flatMap(_.asObject).flatMap(_("description")).flatMap(_.asString).getOrElse("")
     assert(!desc.contains("worktree judge"), s"the removed judge must not be advertised: $desc")
-    assert(desc.contains("no allocator"), s"the description states the allocator is gone: $desc")
-    assert(desc.contains("deterministically"), s"the omitted-mode fallback is deterministic: $desc")
+    assert(desc.contains("deterministic default"), s"the omitted-mode fallback is deterministic: $desc")
   }
 
   // ── 分发器提示词两段（2026-10-29 作者补令 · DispatcherDisciplineLine 单点）──
@@ -388,22 +378,19 @@ class DualModeToolFaceSpec extends FunSuite:
   test("F12 repository-specific branch discipline and on-demand isolation across faces") {
     // Author order 2026-11-22 20:08, #3143: generic prompts follow the target
     // repository's rules rather than imposing Stand's branch policy everywhere.
-    val node = nebflow.prompts.PromptCatalog.Roles.NebflowNodePrompt
     val delegate = nebflow.prompts.PromptCatalog.Roles.NebflowDelegatePrompt
     val dispatcher = nebflow.core.tools.DelegateTool.DispatcherDisciplineLine
-    assert(node.contains("Follow the target repository's branch and commit rules and the branch named in the brief"))
     assert(
       delegate.contains(
         "Branch discipline: follow the target repository's branch and commit rules and the branch named in the brief"
       )
     )
-    for (name, face) <- List("node" -> node, "delegate" -> delegate) do
-      assert(face.contains("create and manage your own branch/worktree with git"), s"[$name] self-isolation")
-      assert(!face.contains("never commit straight to"), s"[$name] no generic main-branch ban")
+    assert(delegate.contains("create and manage your own branch/worktree with git"), "[delegate] self-isolation")
+    assert(!delegate.contains("never commit straight to"), "[delegate] no generic main-branch ban")
     assert(
       dispatcher.contains("follows the target repository's branch and commit rules and the branch named in its task")
     )
-    for (name, face) <- List("node" -> node, "delegate" -> delegate, "dispatcher" -> dispatcher) do
+    for (name, face) <- List("delegate" -> delegate, "dispatcher" -> dispatcher) do
       assert(!"never commits? straight to".r.findFirstIn(face).isDefined, s"[$name] no generic direct-commit ban")
       assert(face.contains("own branch/worktree"), s"[$name] on-demand self-isolation")
       assert(!face.contains("never create branches or worktrees"), s"[$name] retired isolation ban")
@@ -438,6 +425,6 @@ class DualModeToolFaceSpec extends FunSuite:
       assert(!face.contains("WorkspaceSummary"), "WorkspaceSummary is retired and mounts on no face")
       assert(!face.contains("WorkspaceReconcile"), "WorkspaceReconcile is retired and mounts on no face")
     assert(!kernel.contains("ChainWrite"))
-    assert(dispatcher.contains("ChainWrite"), "the dispatcher keeps its chain tools")
+    assert(!dispatcher.contains("ChainWrite"), "ChainWrite is retired and mounts on no face")
   }
 end DualModeToolFaceSpec
