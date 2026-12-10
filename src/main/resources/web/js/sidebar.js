@@ -2165,14 +2165,12 @@ export function resetChatForActiveSession() {
   const isStreaming = state.busySessionIds.has(sid);
   const cached = sid ? getCachedSessionHistory(sid) : null;
 
-  pv.pagination = {
-    offset: cached ? cached.offset : 0,
-    total: cached ? cached.total : 0,
-    hasMore: cached ? !!cached.hasMore : false,
-    loading: false,
-    pendingInitialLoad: !cached,
-    pendingReconcile: !!cached,
-  };
+  pv.resetPagination();
+  pv.pagination.offset = cached ? cached.offset : 0;
+  pv.pagination.total = cached ? cached.total : 0;
+  pv.pagination.hasMore = cached ? !!cached.hasMore : false;
+  pv.pagination.pendingInitialLoad = !cached;
+  pv.pagination.pendingReconcile = !!cached;
   cancelThinkingRAF();
   // Clear queue bar for the new session and re-render with this session's queue
   if (pv.dom.queueBar) {

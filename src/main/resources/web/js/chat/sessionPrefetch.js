@@ -80,6 +80,7 @@ async function runPrefetchQueue(sessionIds, gen) {
     const sent = sendWsIfOpen({
       type: 'getHistory',
       sessionId: sid,
+      requestId: `prefetch-${sid}-${gen}`,
       limit: PREFETCH_LIMIT,
       maxBytes: PREFETCH_MAX_BYTES,
       ...(fp ? { knownFingerprint: fp } : {}),

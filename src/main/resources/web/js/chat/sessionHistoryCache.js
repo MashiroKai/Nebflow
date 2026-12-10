@@ -291,7 +291,7 @@ export function setCachedSessionHistory(sessionId, page) {
 
 export function appendCachedSessionHistory(sessionId, newMessages, newTotal, newFingerprint) {
   if (!sessionId || !Array.isArray(newMessages) || !newMessages.length) return null;
-  const entry = memoryCache.get(sessionId);
+  const entry = getCachedSessionHistory(sessionId);
   if (!entry) return null;
   const combined = [...entry.messages, ...newMessages];
   if (combined.length > MAX_CACHED_MESSAGES) {

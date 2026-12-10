@@ -95,8 +95,10 @@ export function matchHistoryResponse(view, msg) {
   const pag = view?.pagination;
   if (!pag) return false;
   if (msg?.sessionId && view.sessionId && msg.sessionId !== view.sessionId) return false;
-  if (msg?.requestId) {
-    if (pag.activeRequestId !== msg.requestId) return false;
+  if (pag.activeRequestId) {
+    if (!msg?.requestId || pag.activeRequestId !== msg.requestId) return false;
+  } else if (msg?.requestId) {
+    return false;
   }
   clearPaginationTimers(pag);
   pag.activeRequestId = null;

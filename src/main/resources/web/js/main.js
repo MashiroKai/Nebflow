@@ -51,7 +51,7 @@ if (document.documentElement.dataset.nfEmbedded === '1') {
 // 验证脚本只能从产品自己的模块图取到**同一实例**，否则键盘闸永远只能验源树。
 installProbeSurface();
 import { getLsSessionsKey, getLsModelInfoKey } from './state.js';
-import { createIconsIn, initSpinner, initMarkdown, smartScroll, renderMarkdownWithMath, isNearBottom, shouldFollowBottom, initScrollFollow, refreshScrollPill, countsAsRealMessage, setMentionListProvider, setBotMentionListProvider, setTodoListProvider, enhanceMentionSpansInDom, bgHealthNorm } from './utils.js';
+import { createIconsIn, initSpinner, initMarkdown, smartScroll, renderMarkdownWithMath, isNearBottom, shouldFollowBottom, initScrollFollow, refreshScrollPill, countsAsRealMessage, setMentionListProvider, setBotMentionListProvider, setTodoListProvider, enhanceMentionSpansInDom, bgHealthNorm, seedMainUnreadOnOpen } from './utils.js';
 // mermaid-md batch (2026-10-23): ONE global hydration point — every markdown
 // face that shares renderMarkdownWithMath gets its ```mermaid placeholders
 // hydrated by this observer (chat bubbles, flow/report cards, popups). The
@@ -2605,9 +2605,13 @@ onMessage('historyPage', (msg, view) => {
     // User switched away while getHistory was in flight: cache tail page for sid
     // without touching the active session's DOM or hiding its loader.
     if (sid && !msg.unchanged && Array.isArray(msg.messages) && msg.requestedBeforeIndex == null) {
-      const isTailPage = (msg.offset || 0) + msg.messages.length >= (msg.total || 0);
-      if (isTailPage || !getCachedSessionHistory(sid)) {
-        setCachedSessionHistory(sid, msg);
+      if (msg.appendDelta === true) {
+        appendCachedSessionHistory(sid, msg.messages, msg.total, msg.pageFingerprint);
+      } else {
+        const isTailPage = (msg.offset || 0) + msg.messages.length >= (msg.total || 0);
+        if (isTailPage || !getCachedSessionHistory(sid)) {
+          setCachedSessionHistory(sid, msg);
+        }
       }
     }
     return;
@@ -2626,6 +2630,12 @@ onMessage('historyPage', (msg, view) => {
       pendingLocalOlderPages.delete(olderKey);
       msg = { ...msg, messages: localOlder.messages, _fromLocalEngine: true };
     } else {
+      if (view.dom?.chat && view.dom.chat.childElementCount === 0 && (msg.total || 0) > 0 && msg.requestedBeforeIndex == null) {
+        view.pagination.pendingInitialLoad = true;
+        view.pagination.pendingReconcile = false;
+        fetchPrimaryHistory(view, sid, { limit: 20, maxBytes: 512 * 1024 });
+        return;
+      }
       view.pagination.pendingInitialLoad = false;
       view.pagination.pendingReconcile = false;
       view.pagination.loading = false;
@@ -2650,7 +2660,7 @@ onMessage('historyPage', (msg, view) => {
     view.pagination.loading = false;
     view.pagination.total = typeof msg.total === 'number' ? msg.total : view.pagination.total;
     view.pagination.hasMore = typeof msg.hasMore === 'boolean' ? msg.hasMore : view.pagination.hasMore;
-    appendCachedSessionHistory(sid, msg.messages, msg.total, msg.pageFingerprint);
+    const updatedEntry = appendCachedSessionHistory(sid, msg.messages, msg.total, msg.pageFingerprint);
     const ledger = view.pagination.mountedKeys || (view.pagination.mountedKeys = new Set());
     const deltaMsgs = [];
     for (const m of msg.messages) {
@@ -2669,13 +2679,54 @@ onMessage('historyPage', (msg, view) => {
       }
     };
     if (deltaMsgs.length && view.dom?.chat) {
-      mountHistoryPageChunked(deltaMsgs, { scrollAnchor: view.dom.chat }, {
-        onBuilt: (container) => {
-          view.dom.chat.append(container);
-          return true;
-        },
-        onDone: maybePrefetchTop,
-      }).catch(() => {});
+      const chat = view.dom.chat;
+      const paginationAtStart = view.pagination;
+      const followBottom = shouldFollowBottom(view, chat);
+      const hasTransientDom = !!(state.pendingRestore[sid] || chat.querySelector('.thinking-row, .cursor'));
+      if (hasTransientDom && updatedEntry) {
+        replayHistoryPageInitialLoad({
+          type: 'historyPage',
+          sessionId: sid,
+          messages: updatedEntry.messages,
+          total: updatedEntry.total,
+          offset: updatedEntry.offset,
+          hasMore: updatedEntry.hasMore,
+          pageFingerprint: updatedEntry.pageFingerprint,
+          _fromCache: false,
+        }, view);
+        maybePrefetchTop();
+      } else {
+        view.pagination.lastReplaySig = null;
+        mountHistoryPageChunked(deltaMsgs, { scrollAnchor: chat }, {
+          onBuilt: (container) => {
+            if (view.pagination !== paginationAtStart || view.sessionId !== sid) return false;
+            chat.append(container);
+            if (followBottom) {
+              chat.scrollTop = chat.scrollHeight;
+              view.stream.scrollSnapped = true;
+            }
+            seedMainUnreadOnOpen(view, sid);
+            return true;
+          },
+          onDone: () => {
+            if (view.pagination !== paginationAtStart || view.sessionId !== sid) return;
+            if (followBottom) {
+              requestAnimationFrame(() => {
+                if (view.pagination === paginationAtStart && view.sessionId === sid && shouldFollowBottom(view, chat)) {
+                  chat.scrollTop = chat.scrollHeight;
+                  view.stream.scrollSnapped = true;
+                }
+              });
+              setTimeout(() => {
+                if (view.pagination === paginationAtStart && view.sessionId === sid && shouldFollowBottom(view, chat)) {
+                  chat.scrollTop = chat.scrollHeight;
+                }
+              }, 150);
+            }
+            maybePrefetchTop();
+          },
+        }).catch(() => {});
+      }
     } else {
       maybePrefetchTop();
     }
