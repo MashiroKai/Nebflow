@@ -59,3 +59,49 @@ export async function copyToClipboard(text, env = {}) {
     }
   }
 }
+
+/**
+ * 富文本剪贴板写入助手（用于 Markdown 表格等同时需要 text/plain 与 text/html 的场景）：
+ *   1. 若环境支持 `navigator.clipboard.write` + `ClipboardItem` + `Blob`，同时写入
+ *      `text/plain`（标准 GFM Markdown）与 `text/html`（干净 HTML 表格）；
+ *   2. 不支持或抛错时优雅降级到 `copyToClipboard(text, env)`（`writeText` + `execCommand`）。
+ *
+ * @param {string} text
+ * @param {string} html
+ * @param {{ navigatorObj?: any, documentObj?: Document, ClipboardItemCtor?: any }} [env]
+ * @returns {Promise<boolean>}
+ */
+export async function copyRichToClipboard(text, html, env = {}) {
+  const str = String(text ?? '');
+  const htmlStr = String(html ?? '');
+  const nav = env.navigatorObj !== undefined
+    ? env.navigatorObj
+    : (typeof navigator !== 'undefined' ? navigator : null);
+  const ClipboardItemImpl = env.ClipboardItemCtor !== undefined
+    ? env.ClipboardItemCtor
+    : (typeof ClipboardItem !== 'undefined' ? ClipboardItem : null);
+
+  if (
+    nav
+    && nav.clipboard
+    && typeof nav.clipboard.write === 'function'
+    && typeof ClipboardItemImpl === 'function'
+    && typeof Blob === 'function'
+  ) {
+    try {
+      /** @type {Record<string, Blob>} */
+      const itemData = {
+        'text/plain': new Blob([str], { type: 'text/plain' }),
+      };
+      if (htmlStr) {
+        itemData['text/html'] = new Blob([htmlStr], { type: 'text/html' });
+      }
+      await nav.clipboard.write([new ClipboardItemImpl(itemData)]);
+      return true;
+    } catch {
+      // 不支持或非安全上下文被拒时降级到纯文本写入
+    }
+  }
+
+  return copyToClipboard(str, env);
+}

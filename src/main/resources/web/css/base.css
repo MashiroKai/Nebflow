@@ -166,6 +166,16 @@ body {
 }
 
 /* Shared Markdown table scroll shell (horizontal-overflow-lock) */
+.md-table-block {
+  position: relative;
+  max-width: 100%;
+  min-width: 0;
+  margin: var(--ds-space-1h) 0;
+  padding-top: 30px; /* leave room for the copy button above table header */
+}
+.md-table-block > .md-table-wrap {
+  margin: 0;
+}
 .md-table-wrap {
   display: block;
   width: 100%;

@@ -5,7 +5,7 @@ import state from './state.js';
 
 // ask-code-copy 修（2026-12-01）：代码块复制改走剪贴板单源（安全上下文
 // navigator.clipboard；局域网 http 非安全上下文回退 textarea+execCommand）。
-import { copyToClipboard } from './clipboard.js';
+import { copyToClipboard, copyRichToClipboard } from './clipboard.js';
 
 import { t, getLocale } from './i18n.js';
 import { appendDeviceRouteQuery } from './deviceScope.js';// 本机设备显示名读数（设备角标本名批 2026-10-27）：deviceRoster 单一读取点
@@ -1314,6 +1314,12 @@ function createCjkEmphasisTokenizer(marked) {
   return tokenizer;
 }
 
+function _copyBlockButtonHtml(extraClass = '') {
+  const label = t('chat.copy');
+  const cls = extraClass ? 'code-copy-btn ' + extraClass : 'code-copy-btn';
+  return '<button class="' + cls + '" type="button" title="' + label + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>' + label + '</span></button>';
+}
+
 function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks, msgTokens, safe, safeRenderer, allowDiagram) {
   if (!msgTokens) msgTokens = [];
   if (allowDiagram === undefined) allowDiagram = true;
@@ -1421,18 +1427,20 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   // button + the tag itself ($&), every `</pre>` becomes `</pre></div>`.
   html = html.replace(RE_PRE_TAG, (tag) => {
     if (tag === '</pre>') return '</pre></div>';
-    return '<div class="code-block-wrap"><button class="code-copy-btn" title="' + t('chat.copy') + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>' + t('chat.copy') + '</span></button>' + tag;
+    return '<div class="code-block-wrap">' + _copyBlockButtonHtml() + tag;
   });
-  // Wrap every rendered <table> in .md-table-wrap so wide tables scroll
-  // horizontally inside their own box without squeezing columns or breaking
-  // outer Flex/Grid container widths.
+  // Wrap every rendered <table> in .md-table-block > .md-table-wrap so wide tables
+  // scroll horizontally inside their own box while the copy button stays anchored
+  // at the outer top-right corner without drifting or covering header text.
   let tableDepth = 0;
   html = html.replace(RE_TABLE_TAG, (tag) => {
     if (tag[1] === '/') {
       if (tableDepth > 0) tableDepth -= 1;
-      return tableDepth === 0 ? tag + '</div>' : tag;
+      return tableDepth === 0 ? tag + '</div></div>' : tag;
     }
-    const open = tableDepth === 0 ? '<div class="md-table-wrap">' + tag : tag;
+    const open = tableDepth === 0
+      ? '<div class="md-table-block">' + _copyBlockButtonHtml('md-table-copy-btn') + '<div class="md-table-wrap">' + tag
+      : tag;
     tableDepth += 1;
     return open;
   });
@@ -3291,6 +3299,170 @@ export function renderHighlightedContent(content, label) {
 // ③ 失败反馈接 markCopyFailed（R4 作者裁定「要提示但🔴不用 toast」——本批 brief 原文
 //    写 toast，与在库裁定冲突，按在库裁定走并在批次报告明写偏离）；彻底失败保留
 //    老语义就地选中文本，用户仍可 Ctrl+C。成功反馈节奏不变（chat.copied + .copied 2s）。
+const _blockCopyTimers = new WeakMap();
+
+function _flashBlockCopySuccess(btn) {
+  const span = btn.querySelector('span');
+  if (!span) return;
+  if (!btn.dataset.nfOrigLabel) {
+    btn.dataset.nfOrigLabel = span.textContent || t('chat.copy');
+  }
+  const orig = btn.dataset.nfOrigLabel;
+  const prevTimer = _blockCopyTimers.get(btn);
+  if (prevTimer) clearTimeout(prevTimer);
+  span.textContent = t('chat.copied');
+  btn.classList.add('copied');
+  const timer = setTimeout(() => {
+    span.textContent = orig;
+    btn.classList.remove('copied');
+    _blockCopyTimers.delete(btn);
+  }, 2000);
+  _blockCopyTimers.set(btn, timer);
+}
+
+function _selectElementContents(el) {
+  if (!el) return;
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const sel = window.getSelection();
+  if (!sel) return;
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+function _extractTableCellParts(node, parts) {
+  if (!node) return;
+  if (node.nodeType === 3) {
+    parts.push(node.nodeValue || '');
+    return;
+  }
+  if (node.nodeType !== 1) return;
+  const el = /** @type {Element} */ (node);
+  if (el.classList && el.classList.contains('code-copy-btn')) return;
+  if (el.tagName === 'BR') {
+    parts.push('\n');
+    return;
+  }
+  for (let i = 0; i < el.childNodes.length; i += 1) {
+    _extractTableCellParts(el.childNodes[i], parts);
+  }
+}
+
+function _escapeHtmlText(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function _cellToMarkdown(cell) {
+  /** @type {string[]} */
+  const parts = [];
+  _extractTableCellParts(cell, parts);
+  const clean = parts.join('').replace(/[\r\n\s]+/g, ' ').trim();
+  return clean.replace(/\|/g, '\\|');
+}
+
+function _cellToCleanHtml(cell) {
+  /** @type {string[]} */
+  const parts = [];
+  _extractTableCellParts(cell, parts);
+  const lines = parts
+    .join('')
+    .split(/\r\n|\r|\n/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter((line, idx, arr) => line.length > 0 || (arr.length > 1 && idx > 0 && idx < arr.length - 1));
+  if (!lines.length) return '';
+  return lines.map(_escapeHtmlText).join('<br>');
+}
+
+function _getTableAlignMarker(cell) {
+  if (!cell) return '---';
+  const raw = ((cell instanceof HTMLElement ? cell.style.textAlign : '') || cell.getAttribute('align') || '')
+    .trim()
+    .toLowerCase();
+  if (raw === 'center') return ':---:';
+  if (raw === 'right') return '---:';
+  if (raw === 'left') return ':---';
+  return '---';
+}
+
+/**
+ * 从 DOM `<table>` 提取干净的 GFM Markdown 表格与干净 HTML 表格字符串。
+ * @param {HTMLTableElement | null | undefined} table
+ * @returns {{ mdTable: string, htmlTable: string } | null}
+ */
+export function extractTableClipboardData(table) {
+  if (!table) return null;
+  /** @type {HTMLTableRowElement[]} */
+  const headRows = table.tHead ? Array.from(table.tHead.rows) : [];
+  /** @type {HTMLTableRowElement[]} */
+  const bodyRows = [];
+  if (table.tBodies && table.tBodies.length) {
+    for (const tb of Array.from(table.tBodies)) {
+      bodyRows.push(...Array.from(tb.rows));
+    }
+  }
+  if (table.tFoot) {
+    bodyRows.push(...Array.from(table.tFoot.rows));
+  }
+  if (!headRows.length && !bodyRows.length && table.rows && table.rows.length) {
+    const all = Array.from(table.rows);
+    headRows.push(all[0]);
+    bodyRows.push(...all.slice(1));
+  }
+  if (!headRows.length && !bodyRows.length) return null;
+
+  const headerRow = headRows.length ? headRows[0] : bodyRows.shift();
+  if (!headerRow) return null;
+  const extraHeadRows = headRows.length > 1 ? headRows.slice(1) : [];
+  const dataRows = [...extraHeadRows, ...bodyRows];
+
+  const headerCells = Array.from(headerRow.cells);
+  const colCount = Math.max(
+    1,
+    headerCells.length,
+    ...dataRows.map((r) => r.cells.length)
+  );
+
+  const padRow = (cells, fn) => {
+    const out = [];
+    for (let i = 0; i < colCount; i += 1) {
+      out.push(i < cells.length ? fn(cells[i]) : '');
+    }
+    return out;
+  };
+
+  const mdHeader = padRow(headerCells, _cellToMarkdown);
+  const mdAlign = [];
+  for (let i = 0; i < colCount; i += 1) {
+    mdAlign.push(_getTableAlignMarker(headerCells[i]));
+  }
+  const mdDataRows = dataRows.map((r) => padRow(Array.from(r.cells), _cellToMarkdown));
+  const formatMdRow = (cols) => '| ' + cols.join(' | ') + ' |';
+  const mdTable = [
+    formatMdRow(mdHeader),
+    formatMdRow(mdAlign),
+    ...mdDataRows.map(formatMdRow),
+  ].join('\n');
+
+  const htmlHeadCells = padRow(headerCells, _cellToCleanHtml)
+    .map((c) => '<th>' + c + '</th>')
+    .join('');
+  const htmlBodyRows = dataRows
+    .map((r) => {
+      const tds = padRow(Array.from(r.cells), _cellToCleanHtml)
+        .map((c) => '<td>' + c + '</td>')
+        .join('');
+      return '<tr>' + tds + '</tr>';
+    })
+    .join('');
+  const htmlTable = '<table><thead><tr>' + htmlHeadCells + '</tr></thead><tbody>' + htmlBodyRows + '</tbody></table>';
+
+  return { mdTable, htmlTable };
+}
+
 window.copyCode = function(btn) {
   const wrap = btn.closest('.code-block-wrap');
   const pre = wrap && wrap.querySelector('pre');
@@ -3300,33 +3472,40 @@ window.copyCode = function(btn) {
     if (!ok) {
       console.error('[chat] Code copy failed: clipboard API 与 execCommand 回退均未成功');
       markCopyFailed(btn); // R4：失败可见兜底（与 createMsgCopyButton 同源；🔴 不用 toast）
-      if (pre) {
-        const range = document.createRange();
-        range.selectNodeContents(pre);
-        const sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(range);
-      }
+      _selectElementContents(pre);
       return;
     }
-    const span = btn.querySelector('span');
-    const orig = span.textContent;
-    span.textContent = t('chat.copied');
-    btn.classList.add('copied');
-    setTimeout(() => {
-      span.textContent = orig;
-      btn.classList.remove('copied');
-    }, 2000);
+    _flashBlockCopySuccess(btn);
+  });
+};
+
+window.copyTable = function(btn) {
+  const block = btn.closest('.md-table-block');
+  const table = /** @type {HTMLTableElement | null} */ (block && block.querySelector('.md-table-wrap > table'));
+  const data = extractTableClipboardData(table);
+  if (!data || !data.mdTable) return;
+  copyRichToClipboard(data.mdTable, data.htmlTable).then((ok) => {
+    if (!ok) {
+      console.error('[chat] Table copy failed: clipboard API 与 execCommand 回退均未成功');
+      markCopyFailed(btn);
+      _selectElementContents(table);
+      return;
+    }
+    _flashBlockCopySuccess(btn);
   });
 };
 
 // document 级委托改【捕获相】（ask-code-copy 修 ①）：气泡所在面板普遍 stopPropagation
 // 拦冒泡（askDialog.js wire() 的 panel 拦截即一例）。捕获相自 document 下行、先于一
-// 切冒泡拦截；closest 闸不变——仍只认 .code-block-wrap 内的 .code-copy-btn，行为面
-// 零扩散。（bgTaskOutputPopup 等自带直连监听的面不受影响，多点一次为幂等重写。）
+// 切冒泡拦截；closest 闸仅认 .code-block-wrap 与 .md-table-block 内的 .code-copy-btn，
+// 行为面零扩散。（bgTaskOutputPopup 等自带直连监听的面不受影响，多点一次为幂等重写。）
 document.addEventListener('click', (event) => {
   const button = event.target instanceof Element && event.target.closest('.code-copy-btn');
-  if (button instanceof HTMLElement && button.closest('.code-block-wrap')) window.copyCode(button);
+  if (!(button instanceof HTMLElement)) return;
+  const host = button.closest('.code-block-wrap, .md-table-block');
+  if (!host) return;
+  if (host.classList.contains('code-block-wrap')) window.copyCode(button);
+  else if (host.classList.contains('md-table-block')) window.copyTable(button);
 }, true);
 
 // === Message copy button factory ===

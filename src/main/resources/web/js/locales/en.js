@@ -2175,6 +2175,8 @@ export default {
   'fence.openViewer': 'Open full size',
   'mermaid.showSource': 'Show source',
   'mermaid.hideSource': 'Hide source',
+  'chat.copied': 'Copied!',
+  'chat.copy': 'Copy',
   'chat.copyFailed': 'Copy failed',
   'chat.noMoreMessages': '— No more messages —',
   'chat.loading': 'Loading...',
