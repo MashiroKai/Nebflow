@@ -2795,12 +2795,12 @@ body.mobile-layer .mf-deck-card {
   filter: brightness(var(--ddark, 1)) blur(var(--dblur, 0px));
   transition:
     transform var(--dur-2, 320ms) cubic-bezier(0.22, 0.61, 0.36, 1),
-    opacity 220ms ease,
-    filter 220ms ease;
-  will-change: transform, opacity, filter;
+    opacity 220ms ease;
+  will-change: transform, opacity;
+  contain: layout style paint;
   cursor: pointer;
 }
-body.mobile-layer .mf-deck-card.is-far { pointer-events: none; }
+body.mobile-layer .mf-deck-card.is-far { pointer-events: none; visibility: hidden; }
 /* 拖 Gesture 中跟手（JS 每次 layoutDeck 改变量）：过渡关掉，直写即跟手。 */
 body.mobile-layer .mf-deck[data-dragging="1"] .mf-deck-card { transition: none; }
 body.mobile-layer .mf-deck-card.on {
