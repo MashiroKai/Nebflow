@@ -1205,6 +1205,19 @@ button.glass-control.fm-login-btn:disabled {
   background: var(--btn-unavailable-bg);
 }
 
+/* 置顶会话行（微信式微深底色区分；压过上方幽灵基线 (0,3,1) 的 transparent 底色，
+   并保持 rest < :hover < [aria-selected="true"] 的清晰层级） */
+#fm-conversations .fm-conv-row.is-pinned {
+  background: var(--conv-pinned-bg);
+}
+#fm-conversations .fm-conv-row.is-pinned:hover {
+  background: var(--btn-secondary-fill-hover);
+}
+#fm-conversations .fm-conv-row[aria-selected="true"],
+#fm-conversations .fm-conv-row.is-pinned[aria-selected="true"] {
+  background: var(--color-frame-active);
+}
+
 /* ── 图标幽灵面（附件小键等，与文字幽灵同档）──────────────────────────────
    `.fm-attach-btn`（群/设备会话窗 + dropbox 输入条的附件键）此前墨色取
    `--color-frame-text-muted`（暗档 = 81838a 落在输入条底衬上仅 4.29:1 ⇒ 判红）

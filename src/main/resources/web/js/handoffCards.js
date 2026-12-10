@@ -3,6 +3,7 @@ import { appendTextWithRefs } from './utils.js';
 import { authHeaders } from './flowHelpers.js';
 import state from './state.js';
 import { createBotIdentityPill, resolveBotDisplayName } from './components/botIdentityPill.js';
+import { createAvatarElement } from './avatarRender.js';
 
 function notifyToast(message, type = 'error') {
   void import('./modal.js').then(({ showToast }) => notifyToast(message, type)).catch(() => {});
@@ -51,24 +52,17 @@ function renderTargetInitialAvatar(label, kind, size = 36) {
 }
 
 function renderUnifiedTargetAvatar(receipt, kind, displayName, size = 36) {
-  if (kind === 'friend' && receipt.avatarUrl) {
-    const img = document.createElement('img');
-    img.className = 'bot-avatar-img nf-hr-friend-avatar';
-    img.src = receipt.avatarUrl;
-    img.alt = displayName;
-    img.width = size;
-    img.height = size;
-    img.style.width = `${size}px`;
-    img.style.height = `${size}px`;
-    img.style.borderRadius = '50%';
-    img.style.objectFit = 'cover';
-    img.style.aspectRatio = '1 / 1';
-    img.style.display = 'block';
-    img.style.flexShrink = '0';
-    img.addEventListener('error', () => {
-      img.replaceWith(renderTargetInitialAvatar(displayName, 'friend', size));
-    }, { once: true });
-    return img;
+  if (kind === 'friend') {
+    const av = createAvatarElement({
+      userId: receipt.targetId || '',
+      avatarUrl: receipt.avatarUrl || '',
+      name: displayName,
+    }, size);
+    av.classList.add('nf-hr-friend-avatar');
+    av.style.width = `${size}px`;
+    av.style.height = `${size}px`;
+    av.style.fontSize = `${Math.max(12, Math.round(size * 0.44))}px`;
+    return av;
   }
   return renderTargetInitialAvatar(displayName, kind, size);
 }

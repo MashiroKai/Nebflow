@@ -6,6 +6,7 @@
 //   · 图片头像加载失败走 capture-phase error 监听，自动退回首字圆形徽标，零内联 JS。
 
 import { ensureBotsLoaded, getCachedBots, openBotProfileModal, renderBotAvatarNode } from './botMode.js';
+import { createAvatarElement } from './avatarRender.js';
 import { getFriends as fetchFriendsApi, getGroups as fetchGroupsApi, friendStateSnapshot } from './friendsApi.js';
 import { registerProvider, rankCandidates } from './tokenComplete.js';
 import { EVENTS } from './events.js';
@@ -35,6 +36,11 @@ function notifyBotsArrival() {
 window.addEventListener(EVENTS.BOT_CACHE_UPDATED, () => {
   botsListGen++;
   notifyBotsArrival();
+});
+
+window.addEventListener('fm-friends-changed', () => {
+  socialFetchedAt = 0;
+  cachedFriendsList = [];
 });
 
 /**
@@ -168,44 +174,34 @@ export function createBotMentionAvatarElement(bot, size = 18) {
 }
 
 /**
- * 构建好友头像 DOM（优先图片，失败走 capture-phase error 退回首字圆形徽标）。
+ * 构建好友头像 DOM（收口到 createAvatarElement 单一源，与通讯录/消息列表完全一致）。
  * @param {any} friend
  * @param {number} [size]
  * @returns {HTMLElement}
  */
 export function createFriendMentionAvatarElement(friend, size = 18) {
-  const displayName = String(friend?.remark || friend?.displayName || friend?.username || 'F').trim() || 'F';
-  const url = typeof friend?.avatarUrl === 'string' ? friend.avatarUrl.trim() : '';
-  if (url) {
-    const img = document.createElement('img');
-    img.className = 'bot-mention-avatar-img friend-mention-avatar-img';
-    img.src = url;
-    img.alt = displayName;
-    img.width = size;
-    img.height = size;
-    img.style.width = `${size}px`;
-    img.style.height = `${size}px`;
-    img.style.borderRadius = '50%';
-    img.style.objectFit = 'cover';
-    img.dataset.botName = displayName;
-    return img;
-  }
-  const span = createBotInitialAvatar(displayName, size);
-  span.classList.add('kind-friend');
-  return span;
+  const el = createAvatarElement(friend, size);
+  el.classList.add('friend-mention-avatar');
+  el.style.width = `${size}px`;
+  el.style.height = `${size}px`;
+  el.style.fontSize = `${Math.max(9, Math.round(size * 0.56))}px`;
+  return el;
 }
 
 /**
- * 构建群聊头像 DOM（首字/群徽标圆形节点）。
+ * 构建群聊头像 DOM（收口到 createAvatarElement 单一源）。
  * @param {any} group
  * @param {number} [size]
  * @returns {HTMLElement}
  */
 export function createGroupMentionAvatarElement(group, size = 18) {
   const title = String(group?.title || group?.groupId || 'G').trim() || 'G';
-  const span = createBotInitialAvatar(title, size);
-  span.classList.add('kind-group');
-  return span;
+  const el = createAvatarElement({ name: title, avatarUrl: group?.avatarUrl || '' }, size);
+  el.classList.add('group-mention-avatar');
+  el.style.width = `${size}px`;
+  el.style.height = `${size}px`;
+  el.style.fontSize = `${Math.max(9, Math.round(size * 0.56))}px`;
+  return el;
 }
 
 async function loadMentionCandidates() {

@@ -193,7 +193,7 @@ async function setupHarness(page, { theme = 'dark', initialAsyncAvatarUrl = '' }
     }
 
     if (p === '/api/conversations/pinned') {
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ pinnedKeys: [] }) });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ pinnedKeys: ['conv:c-puerhile'] }) });
     }
 
     if (p === '/api/sessions') {
@@ -301,15 +301,55 @@ test('friend list avatar matches dialog, updates on async refresh, falls back cl
     await expect(asyncImg).toBeVisible({ timeout: 10000 });
     await expect.poll(async () => asyncImg.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
 
-    // Open puerhile dialog and verify both list and dialog header show loaded <img>
-    await page.locator('#fm-conversations .fm-conv-row[data-conversation-id="c-puerhile"]').click();
+    // ②-bis Pinned row (c-puerhile) has distinct WeChat-style background vs normal row (c-async)
+    const pinnedRow = page.locator('#fm-conversations .fm-conv-row[data-conversation-id="c-puerhile"]');
+    const normalRow = page.locator('#fm-conversations .fm-conv-row[data-conversation-id="c-async"]');
+    await expect(pinnedRow).toHaveClass(/is-pinned/);
+    await expect(normalRow).not.toHaveClass(/is-pinned/);
+    const normalBg = await normalRow.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await expect.poll(async () => pinnedRow.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(normalBg);
+    const pinnedBg = await pinnedRow.evaluate((el) => getComputedStyle(el).backgroundColor);
+
+    // ①-bis Verify single-source avatar consistency across contacts, message list, and @ mention popup
+    const isSingleSourceAvatar = (src) => typeof src === 'string' && (src.startsWith('/api/avatars/u-puerhile') || src.startsWith('blob:'));
+    const listAvatarSrc = await listImg.evaluate((el) => el.getAttribute('src'));
+    expect(isSingleSourceAvatar(listAvatarSrc)).toBe(true);
+    await page.click('#contacts-btn');
+    await page.waitForSelector('#fm-contacts-body .fm-friend-row');
+    const contactPuerImg = page.locator('#fm-contacts-body .fm-friend-row', { hasText: 'puerhile' }).locator('.fm-avatar img');
+    await expect(contactPuerImg).toBeVisible();
+    await expect.poll(async () => contactPuerImg.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
+    const contactAvatarSrc = await contactPuerImg.evaluate((el) => el.getAttribute('src'));
+    expect(isSingleSourceAvatar(contactAvatarSrc)).toBe(true);
+
+    await page.click('#messages-btn');
+    await page.waitForSelector('#fm-conversations .fm-conv-row[data-conversation-id="c-puerhile"]');
+
+    // Open puerhile dialog and verify selected state background differs from pinned background, and dialog header shows loaded <img>
+    await pinnedRow.click();
     await page.waitForSelector('.fm-modal-avatar .fm-avatar img');
+    await expect.poll(async () => pinnedRow.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(pinnedBg);
     const modalImg = page.locator('.fm-modal-avatar .fm-avatar img');
     await expect(modalImg).toBeVisible();
     await expect.poll(async () => modalImg.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
 
     // Re-verify list row still has its loaded <img> after opening modal
     await expect.poll(async () => listImg.evaluate((el) => el.complete && el.naturalWidth > 0 && el.isConnected)).toBe(true);
+
+    // Close dialog modal so pinned row shows its pinned background cleanly, then open @ mention popup
+    await page.keyboard.press('Escape');
+    const input = page.locator('#input');
+    await input.click();
+    await input.fill('@');
+    await input.dispatchEvent('input');
+    const dd = page.locator('#mention-dropdown.on');
+    await expect(dd).toBeVisible();
+    const mentionPuerImg = dd.locator('.mention-item[data-mention-kind="friend"]', { hasText: 'puerhile' }).locator('.fm-avatar img');
+    await expect(mentionPuerImg).toBeVisible();
+    await expect.poll(async () => mentionPuerImg.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
+    const mentionAvatarSrc = await mentionPuerImg.evaluate((el) => el.getAttribute('src'));
+    expect(isSingleSourceAvatar(mentionAvatarSrc)).toBe(true);
+    expect(mentionAvatarSrc).toBe(contactAvatarSrc);
 
     await page.screenshot({ path: join(EVIDENCE_DIR, 'desktop-dark.png'), fullPage: false });
     await context.close();
@@ -334,8 +374,18 @@ test('friend list avatar matches dialog, updates on async refresh, falls back cl
     await expect.poll(async () => puerImg.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
     await expect.poll(async () => asyncImg.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
 
-    await page.locator('#fm-conversations .fm-conv-row[data-conversation-id="c-puerhile"]').click();
-    await page.waitForSelector('.fm-modal-avatar .fm-avatar img');
+    const lightNormalBg = await page.locator('#fm-conversations .fm-conv-row[data-conversation-id="c-async"]').evaluate((el) => getComputedStyle(el).backgroundColor);
+    await expect.poll(async () => page.locator('#fm-conversations .fm-conv-row[data-conversation-id="c-puerhile"]').evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(lightNormalBg);
+
+    const input = page.locator('#input');
+    await input.click();
+    await input.fill('@');
+    await input.dispatchEvent('input');
+    const dd = page.locator('#mention-dropdown.on');
+    await expect(dd).toBeVisible();
+    const mentionPuerImg = dd.locator('.mention-item[data-mention-kind="friend"]', { hasText: 'puerhile' }).locator('.fm-avatar img');
+    await expect.poll(async () => mentionPuerImg.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
+
     await page.screenshot({ path: join(EVIDENCE_DIR, 'desktop-light.png'), fullPage: false });
     await context.close();
   }

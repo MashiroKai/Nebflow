@@ -698,7 +698,15 @@ button.fm-req-decline:focus-visible {
 }
 
 .fm-conv-row.is-pinned {
-  background: color-mix(in srgb, var(--color-hover, rgba(128, 128, 128, 0.08)) 65%, transparent);
+  background: var(--conv-pinned-bg);
+}
+
+.fm-conv-row.is-pinned:hover {
+  background: var(--glass-control-bg-hover);
+}
+
+.fm-conv-row.is-pinned[aria-selected="true"] {
+  background: var(--color-frame-active);
 }
 
 .fm-pin-indicator {
