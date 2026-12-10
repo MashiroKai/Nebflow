@@ -500,7 +500,7 @@ object StaticRoutes:
       .map(b => if b.endsWith("/") then s" $b" else s" $b/")
       .getOrElse("")
     val loopback = " http://127.0.0.1:* http://localhost:*"
-    s"default-src 'self'; script-src 'self' 'unsafe-inline'$cdn$loopback; style-src 'self' 'unsafe-inline'$cdn$loopback; connect-src 'self' blob:$cdn$loopback; img-src 'self' data: blob:$cdn$loopback; font-src 'self' data:$cdn$loopback; media-src 'self' blob: data:$cdn$loopback; worker-src 'self' blob:; frame-src 'self' blob: data:; object-src 'none';"
+    s"default-src 'self'; script-src 'self' 'unsafe-inline' blob:$cdn$loopback; style-src 'self' 'unsafe-inline'$cdn$loopback; connect-src 'self' blob:$cdn$loopback; img-src 'self' data: blob:$cdn$loopback; font-src 'self' data:$cdn$loopback; media-src 'self' blob: data:$cdn$loopback; worker-src 'self' blob:; frame-src 'self' blob: data:; object-src 'none';"
 
   // ── 家目录注入（NF_HOME 补注入批，2026-11）────────────────────────────────
   //

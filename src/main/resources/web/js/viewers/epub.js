@@ -22,7 +22,7 @@ import { parseZipEntries, decompressZipEntry, decompressZipEntryBytes } from './
 import { hasNotice, renderCanvasError } from '../canvasNotify.js';
 import { mountReader } from './readerChrome.js';
 import { reMint } from '../nfTicket.js';
-import { nfViewerUrl } from '../nfFileCache.js';
+import { nfViewerSource } from '../nfFileCache.js';
 import { t } from '../i18n.js';
 
 /** 单图体积闸（设计稿 §1.1-3：> 8MB 不解压为 object URL，占位可见降级）。 */
@@ -491,7 +491,8 @@ async function viewEpub(pane, { absPath, fileName, size, objectUrl }) {
     /** @type {ArrayBuffer} */
     let buffer;
     try {
-      buffer = await fetchBytes(await nfViewerUrl({ absPath, objectUrl, pane }));
+      const src = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
+      buffer = src.blob ? await src.blob.arrayBuffer() : await fetchBytes(src.url);
     } catch (err) {
       if (retried || !absPath || objectUrl) throw err;
       retried = true;

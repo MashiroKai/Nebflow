@@ -4,7 +4,7 @@
 import { escapeHtml } from './shared.js';
 import { publish as publishCanvasNotice, renderCanvasError } from '../canvasNotify.js';
 import { reMint } from '../nfTicket.js';
-import { nfViewerUrl } from '../nfFileCache.js';
+import { nfViewerSource } from '../nfFileCache.js';
 import { tryOfficeConvert, revokePaneBlobUrls } from './pptx.js';
 
 /** XLSX viewer — fetch binary, parse with SheetJS, render first sheet as table
@@ -39,9 +39,10 @@ async function viewXlsx(pane, { absPath, fileName, objectUrl }) {
   try {
     let arrayBuffer;
     try {
-      // M2 账本接缝（imgdoor #542 推广批）：票据腿经 nfViewerUrl——账本命中 = blob
-      // URL 直开（第二次打开零取数），未命中走既有票据链并入账 `nf:<absPath>`。
-      arrayBuffer = await fetchBytes(await nfViewerUrl({ absPath, objectUrl, pane }));
+      // 直接取 Blob（needUrl: false）并在本端读出 ArrayBuffer，
+      // 规避 `blob:` URL 在 CSP `connect-src` / WebKit 下 fetch 报 `Load failed`。
+      const src = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
+      arrayBuffer = src.blob ? await src.blob.arrayBuffer() : await fetchBytes(src.url);
     } catch (err) {
       if (retried || !absPath || objectUrl) throw err;
       retried = true;
@@ -51,7 +52,7 @@ async function viewXlsx(pane, { absPath, fileName, objectUrl }) {
     if (typeof window.XLSX === 'undefined') {
       await new Promise((resolve, reject) => {
         const s = document.createElement('script');
-        s.src = 'vendor/xlsx.full.min.js';
+        s.src = '/vendor/xlsx.full.min.js';
         s.onload = resolve;
         s.onerror = () => reject(new Error('Failed to load SheetJS'));
         document.head.appendChild(s);

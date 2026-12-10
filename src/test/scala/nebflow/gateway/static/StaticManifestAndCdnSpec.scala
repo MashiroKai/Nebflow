@@ -149,6 +149,7 @@ class StaticManifestAndCdnSpec extends FunSuite:
       assert(defaultCsp.contains("media-src 'self' blob: data:"), defaultCsp)
       assert(defaultCsp.contains("object-src 'none';"), defaultCsp)
       assert(!defaultCsp.contains("ws:") && !defaultCsp.contains("wss:"), defaultCsp)
+      assert(defaultCsp.contains("script-src 'self' 'unsafe-inline' blob:"), defaultCsp)
       assert(defaultCsp.contains("connect-src 'self' blob: http://127.0.0.1:* http://localhost:*;"), defaultCsp)
 
       // Explicit stand.console.cdn.base enables CDN and derives the exact CSP origin
