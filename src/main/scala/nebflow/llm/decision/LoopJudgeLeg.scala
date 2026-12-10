@@ -60,7 +60,7 @@ final class LoopJudgeLeg private[decision] (
        |task: ${e.taskSummary.take(300)}
        |messages: ${e.messageCount} total, current turn starts at index ${e.turnStartMessageIdx}
        |
-       |recent rounds (index = message position; the loop fingerprint is $e.focusFp):
+       |recent rounds (index = message position; the loop fingerprint is ${e.focusFp}):
        |$traceLines
        |
        |repeat focus: tool=${e.focusTool.take(60)}
@@ -250,4 +250,11 @@ object LoopJudgeLeg:
   def fromRegistry(registry: ProviderRegistry, timeoutMs: Long): Option[LoopJudgeLeg] =
     if registry == null then None
     else Some(new LoopJudgeLeg(call => LlmKernel.run(registry, call), timeoutMs))
+
+  /** 测试用装配：注入自定义 kernelCall 桩（保留真实超时/解析/安全栏链路）。 */
+  private[nebflow] def withKernelCall(
+    kernelCall: LlmKernel.KernelCall => IO[Option[LlmKernel.KernelReply]],
+    timeoutMs: Long
+  ): LoopJudgeLeg =
+    new LoopJudgeLeg(kernelCall, timeoutMs)
 end LoopJudgeLeg

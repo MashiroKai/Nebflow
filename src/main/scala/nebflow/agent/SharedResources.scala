@@ -287,7 +287,10 @@ case class SharedResources(
   protectedRecoveries: Ref[IO, Map[String, ActiveProtectedRecovery]] =
     Ref.unsafe[IO, Map[String, ActiveProtectedRecovery]](Map.empty),
   private[nebflow] val beforeTicketedSpawn: IO[Unit] = IO.unit,
-  private[nebflow] val beforeTicketRelease: IO[Unit] = IO.unit
+  private[nebflow] val beforeTicketRelease: IO[Unit] = IO.unit,
+  private[nebflow] val loopJudgeKernelOverride: Option[
+    nebflow.llm.kernel.LlmKernel.KernelCall => IO[Option[nebflow.llm.kernel.LlmKernel.KernelReply]]
+  ] = None
 ) extends AgentRuntimePort,
       SubAgentTaskPort:
 

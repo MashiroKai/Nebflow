@@ -184,9 +184,11 @@ object LoopGuard:
    * 缺键逐键回落 [[Config.Default]]；整个 loopGuard 段缺失 → None。
    */
   def parseConfig(root: Json): Option[Config] =
-    val c = root.hcursor.downField("supervision").downField("loopGuard")
+    val sup = root.hcursor.downField("supervision")
+    val c = sup.downField("loopGuard")
+    val jc = sup.downField("loopJudge")
     val d = Config.Default
-    if c.focus.isEmpty then None
+    if c.focus.isEmpty && jc.focus.isEmpty then None
     else
       Some(
         Config(
