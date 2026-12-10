@@ -59,6 +59,9 @@ class SessionService(
   def renameSession(id: String, name: String): IO[Unit] =
     store.renameSession(id, name)
 
+  def setSessionArchived(id: String, archived: Boolean): IO[Option[SessionMeta]] =
+    store.setSessionArchived(id, archived)
+
   def listSessions: IO[List[SessionMeta]] =
     store.listSessions
 

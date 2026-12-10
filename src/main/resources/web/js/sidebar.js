@@ -8,7 +8,7 @@ import { clearBotUnread, getBotSessionUnreadCount, isBotOrTempSessionId, isBotSe
 import { captureMainUnreadOnOpen } from './utils.js';
 import { getDraft, setDraft, clearDraft, draftKeyForSession, formatDraftPreview } from './input/draftStore.js';
 import { setComposerText } from './input/autosize.js';
-import { unarchiveBotSession } from './components/convSwipeActions.js';
+import { unarchiveBotSession, syncBotArchivedFromSessions, persistBotSessionArchive } from './components/convSwipeActions.js';
 import { EVENTS } from './events.js';
 import { sendTrackedGetHistory } from './chat/historyPagination.js';
 import {
@@ -1825,6 +1825,7 @@ export function renderSessionSidebar(sessionData, activeId) {
 /** 侧栏重建本体（重渲保焦包装见 renderSessionSidebar）。 */
 function renderSessionSidebarInner(sessionData, activeId) {
   state.sessions = sessionData || [];
+  syncBotArchivedFromSessions(state.sessions);
   const prevActiveId = state.activeSessionId;
   if (activeId) {
     state.activeSessionId = activeId;
@@ -2062,6 +2063,7 @@ export function saveInputDraft(sessionId, view) {
       askMode,
     };
     if (unarchiveBotSession(sessionId)) {
+      void persistBotSessionArchive(sessionId, false);
       emit(window, EVENTS.BOT_SESSION_ARCHIVE_CHANGED, { sessionId, archived: false });
     }
   } else {

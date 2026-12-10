@@ -20,6 +20,7 @@ import {
   convItemKey, isManualUnread, setManualUnread, clearManualUnread,
   isConvHidden, hideConv, unhideConv, setClearedBeforeTs, isClearedBefore,
   isBotSessionArchived, archiveBotSession, unarchiveBotSession,
+  syncBotArchivedFromSessions, persistBotSessionArchive,
   isConvPinnedLocal, setConvPinnedLocal, replaceConvPinnedLocal,
   swipeStateSignature, bindSwipeListContainer, enhanceConvRowSwipe,
   isSwipeBusy, onSwipeIdle,
@@ -764,6 +765,8 @@ function compactBotSession(s) {
     lastPreview: s.lastPreview || '',
     updatedAt: s.updatedAt || 0,
     createdAt: s.createdAt || 0,
+    archived: Boolean(s.archived),
+    archivedAt: s.archivedAt || 0,
   };
 }
 
@@ -895,6 +898,7 @@ async function refreshSessionPreviews({ resetRetry = false } = {}) {
           }
           return s;
         });
+        syncBotArchivedFromSessions(state.sessions);
         writeBotSessionsSnapshot(state.sessions);
         if (!initialListSyncPending) renderListIfChanged();
         return true;
@@ -1435,12 +1439,28 @@ function botSessionRow(s, opts = {}) {
       updateBadge();
     },
     onHide: () => {
-      archiveBotSession((row.__session || s).id);
+      const targetId = (row.__session || s).id;
+      archiveBotSession(targetId);
+      writeBotSessionsSnapshot(state.sessions);
       renderList();
+      void persistBotSessionArchive(targetId, true).then((res) => {
+        if (res) {
+          writeBotSessionsSnapshot(state.sessions);
+          renderListIfChanged();
+        }
+      });
     },
     onRestore: () => {
-      unarchiveBotSession((row.__session || s).id);
+      const targetId = (row.__session || s).id;
+      unarchiveBotSession(targetId);
+      writeBotSessionsSnapshot(state.sessions);
       renderList();
+      void persistBotSessionArchive(targetId, false).then((res) => {
+        if (res) {
+          writeBotSessionsSnapshot(state.sessions);
+          renderListIfChanged();
+        }
+      });
     },
     onDelete: async () => {
       const cur = row.__session || s;
@@ -1698,7 +1718,7 @@ function renderListInner() {
   }
   if (archiveViewOpen) {
     const archivedBotTemp = botTempSessions
-      .filter((s) => s && isBotSessionArchived(s.id))
+      .filter((s) => s && isBotSessionArchived(s.id, s))
       .map((s, idx) => ({ kind: 'botTemp', pinned: sessionPinned(s) ? 1 : 0, ts: sessionSortTimestamp(s), idx, item: s }))
       .sort((a, b) => (b.pinned - a.pinned) || (b.ts - a.ts) || (a.idx - b.idx));
     if (archivedBotTemp.length === 0) {
@@ -1733,7 +1753,7 @@ function renderListInner() {
   });
   const visibleBotTemp = botTempSessions.filter((s) => {
     if (!s) return false;
-    return !isBotSessionArchived(s.id);
+    return !isBotSessionArchived(s.id, s);
   });
   if (visibleConvs.length === 0 && visibleBotTemp.length === 0) {
     box.innerHTML = '';
@@ -7714,6 +7734,16 @@ export function initMessages() {
       );
       writeBotSessionsSnapshot(state.sessions);
     }
+    renderList();
+  });
+  onMessage('sessionArchiveChanged', (msg) => {
+    if (!msg || !msg.sessionId) return;
+    if (msg.archived === true) {
+      archiveBotSession(msg.sessionId, msg.archivedAt || null);
+    } else {
+      unarchiveBotSession(msg.sessionId);
+    }
+    writeBotSessionsSnapshot(state.sessions);
     renderList();
   });
   onMessage('done', () => { void refreshSessionPreviews(); });

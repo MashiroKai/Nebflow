@@ -77,7 +77,11 @@ case class SessionMeta(
   /** Bot unify Phase 1: optional Bot ID for `"bot"` sessions (fast O(1) resolution). */
   botId: Option[String] = None,
   /** Per-session thinking override (`None` = inherit global default). */
-  thinking: Option[ThinkingConfig] = None
+  thinking: Option[ThinkingConfig] = None,
+  /** Whether the session is archived (server-authoritative persistence in `_index.json`). */
+  archived: Option[Boolean] = None,
+  /** Epoch ms when the session was archived (`None` when unarchived). */
+  archivedAt: Option[Long] = None
 )
 
 object SessionMeta:
@@ -189,7 +193,12 @@ object SessionMeta:
       m.botId.fold(withPinned)(b => withPinned.deepMerge(Json.obj("botId" -> b.asJson)))
     val withThinking =
       m.thinking.fold(withBotId)(tc => withBotId.deepMerge(Json.obj("thinking" -> tc.asJson)))
-    if m.bridges.nonEmpty then withThinking.deepMerge(Json.obj("bridges" -> m.bridges.asJson)) else withThinking
+    val withArchived =
+      if m.archived.contains(true) then
+        val a = withThinking.deepMerge(Json.obj("archived" -> true.asJson))
+        m.archivedAt.fold(a)(ts => a.deepMerge(Json.obj("archivedAt" -> ts.asJson)))
+      else withThinking
+    if m.bridges.nonEmpty then withArchived.deepMerge(Json.obj("bridges" -> m.bridges.asJson)) else withArchived
   }
 
   given Decoder[SessionMeta] = Decoder.instance { c =>
@@ -226,6 +235,8 @@ object SessionMeta:
       pinned <- c.downField("pinned").as[Option[Boolean]]
       botId <- c.downField("botId").as[Option[String]]
       thinking <- c.downField("thinking").as[Option[ThinkingConfig]]
+      archived <- c.downField("archived").as[Option[Boolean]]
+      archivedAt <- c.downField("archivedAt").as[Option[Long]]
     yield
       val mode = safetyMode.getOrElse(if legacyBypass.getOrElse(false) then "auto-all" else "confirm-edits")
       SessionMeta(
@@ -247,7 +258,9 @@ object SessionMeta:
         sessionKind,
         pinned,
         botId,
-        thinking
+        thinking,
+        archived.filter(identity),
+        if archived.contains(true) then archivedAt else None
       )
   }
 

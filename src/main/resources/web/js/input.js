@@ -12,7 +12,7 @@ import { selectionAskPending } from './selectionAsk.js';
 import { renderMarkdownWithMath, escapeHtml, smartScroll } from './utils.js';
 import { saveMsg } from './persistence.js';
 import { saveInputDraft, restoreInputDraft } from './sidebar.js';
-import { unarchiveBotSession } from './components/convSwipeActions.js';
+import { unarchiveBotSession, persistBotSessionArchive } from './components/convSwipeActions.js';
 // renderTaskList 未使用 import 已随旧任务区退役移除（2026-09-05 裁定）
 import { t } from './i18n.js';
 import { getLocale } from './i18n.js';
@@ -295,6 +295,7 @@ export function send(resendId, targetView) {
   if (selectionAskPending(v.sessionId)) return;
   if (v.sessionId && (effText || v.pendingAttachments.length > 0 || isResend)) {
     if (unarchiveBotSession(v.sessionId)) {
+      void persistBotSessionArchive(v.sessionId, false);
       emit(window, EVENTS.BOT_SESSION_ARCHIVE_CHANGED, { sessionId: v.sessionId, archived: false });
     }
   }

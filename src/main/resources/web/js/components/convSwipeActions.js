@@ -5,6 +5,8 @@ import { showPopupMenu } from '../contextMenu.js';
 import { getCacheAccount } from '../fmMessageCache.js';
 import { key as brandKey } from '../branding.js';
 import { resolveHorizontalPriorityAxis } from '../gesture/axisLock.js';
+import { authHeaders } from '../flowHelpers.js';
+import state from '../state.js';
 
 const LS_MANUAL_UNREAD = brandKey('conv_manual_unread');
 const LS_HIDDEN = brandKey('conv_hidden');
@@ -98,9 +100,33 @@ export function unhideConv(itemKey) {
 
 // ── Archived bot/temp sessions ("归档") ─────────────────────────────────
 
-export function isBotSessionArchived(sessionId) {
+function updateSessionArchiveInState(sessionId, archived, archivedAt = null) {
+  if (!sessionId || !Array.isArray(state.sessions)) return false;
+  const sid = String(sessionId);
+  let changed = false;
+  state.sessions = state.sessions.map((s) => {
+    if (!s || s.id !== sid) return s;
+    const wasArchived = s.archived === true;
+    if (archived) {
+      const nextAt = Number(archivedAt) || s.archivedAt || Date.now();
+      if (!wasArchived || s.archivedAt !== nextAt) changed = true;
+      return { ...s, archived: true, archivedAt: nextAt };
+    }
+    if (wasArchived || s.archivedAt != null) changed = true;
+    return { ...s, archived: false, archivedAt: null };
+  });
+  return changed;
+}
+
+export function isBotSessionArchived(sessionId, sessionObj = null) {
   if (!sessionId) return false;
   const sid = String(sessionId);
+  const obj = sessionObj && typeof sessionObj === 'object'
+    ? sessionObj
+    : (Array.isArray(state.sessions) ? state.sessions.find((s) => s && s.id === sid) : null);
+  if (obj && typeof obj.archived === 'boolean') {
+    return obj.archived;
+  }
   const map = readScopedMap(LS_BOT_ARCHIVED);
   if (Number(map[sid]) > 0) return true;
   // Backward compatibility: migrate/honor legacy conv_hidden entries for sess:<id>
@@ -108,13 +134,15 @@ export function isBotSessionArchived(sessionId) {
   return Number(hiddenMap[convItemKey('sess', sid)]) > 0;
 }
 
-export function archiveBotSession(sessionId) {
+export function archiveBotSession(sessionId, archivedAt = null) {
   if (!sessionId) return;
   const sid = String(sessionId);
+  const ts = Number(archivedAt) || Date.now();
   const map = readScopedMap(LS_BOT_ARCHIVED);
-  map[sid] = Date.now();
+  map[sid] = ts;
   writeScopedMap(LS_BOT_ARCHIVED, map);
   unhideConv(convItemKey('sess', sid));
+  updateSessionArchiveInState(sid, true, ts);
 }
 
 export function unarchiveBotSession(sessionId) {
@@ -134,7 +162,63 @@ export function unarchiveBotSession(sessionId) {
     writeScopedMap(LS_HIDDEN, hiddenMap);
     changed = true;
   }
+  if (updateSessionArchiveInState(sid, false, null)) {
+    changed = true;
+  }
   return changed;
+}
+
+export function syncBotArchivedFromSessions(sessions) {
+  if (!Array.isArray(sessions)) return;
+  const next = {};
+  const unarchivedIds = new Set();
+  for (const s of sessions) {
+    if (!s || !s.id) continue;
+    const sid = String(s.id);
+    if (s.archived === true) {
+      next[sid] = Number(s.archivedAt) || Date.now();
+    } else {
+      unarchivedIds.add(sid);
+    }
+  }
+  writeScopedMap(LS_BOT_ARCHIVED, next);
+  if (unarchivedIds.size > 0) {
+    const hiddenMap = readScopedMap(LS_HIDDEN);
+    let hiddenChanged = false;
+    for (const sid of unarchivedIds) {
+      const legacyKey = convItemKey('sess', sid);
+      if (legacyKey in hiddenMap) {
+        delete hiddenMap[legacyKey];
+        hiddenChanged = true;
+      }
+    }
+    if (hiddenChanged) writeScopedMap(LS_HIDDEN, hiddenMap);
+  }
+}
+
+export async function persistBotSessionArchive(sessionId, archived) {
+  if (!sessionId) return null;
+  const sid = String(sessionId);
+  const action = archived ? 'archive' : 'unarchive';
+  try {
+    const resp = await fetch(`/api/sessions/${encodeURIComponent(sid)}/${action}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: authHeaders(),
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json().catch(() => null);
+    if (data && typeof data === 'object') {
+      const serverArchived = data.archived === true;
+      const serverArchivedAt = typeof data.archivedAt === 'number' ? data.archivedAt : null;
+      if (serverArchived) archiveBotSession(sid, serverArchivedAt);
+      else unarchiveBotSession(sid);
+      return data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 // ── Cleared-before watermark ("删除" for friend / group / device) ───────
