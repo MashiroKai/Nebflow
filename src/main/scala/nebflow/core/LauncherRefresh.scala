@@ -6,17 +6,17 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * Windows 启动脚本对账与自动刷新（windows-launcher-encoding 批）：
- *   新 jar 落地或 CLI 启动时，对比安装目录中的 `stand.cmd` / `stand.ps1` 与包内
- *   权威模板（`/launcher/stand.cmd`、`/launcher/stand.ps1`）：
+ * Windows 启动脚本对账与自动刷新（windows-launcher-encoding 批 + 去 stand.ps1 批）：
+ *   新 jar 落地或 CLI 启动时，对比安装目录中的 `stand.cmd` / `stand` 与包内
+ *   权威模板（`/launcher/stand.cmd`、`/launcher/stand`）：
  *   - 仅刷新**已存在**的目标脚本（绝不在 `target/` 等构建目录凭空生成脚本）；
  *   - 字节一致则零写盘；
- *   - 不一致则先备份为 `<name>.bak-<yyyyMMdd-HHmmss>` 再写入新版模板。
+ *   - 不一致则先备份为 `<name>.bak-<yyyyMMdd-HHmmss>` 再写入新版模板；
+ *   - 若安装目录存在历史遗留的 `stand.ps1`，直接删除（避免 PowerShell ExecutionPolicy=Restricted 拦截，由 `stand.exe` / `stand.cmd` 接管）。
  */
 object LauncherRefresh:
 
   val CmdResource = "/launcher/stand.cmd"
-  val Ps1Resource = "/launcher/stand.ps1"
   val ShResource = "/launcher/stand"
 
   private val Utf8Bom: Array[Byte] = Array(0xef.toByte, 0xbb.toByte, 0xbf.toByte)
@@ -29,6 +29,7 @@ object LauncherRefresh:
     case Unchanged
     case Created
     case Updated(backup: os.Path)
+    case Removed
 
   final case class RefreshSummary(cmd: FileOutcome, ps1: FileOutcome, sh: FileOutcome = FileOutcome.Absent)
 
@@ -81,6 +82,12 @@ object LauncherRefresh:
           FileOutcome.Updated(bak)
       }
 
+  private def removeLegacyFile(target: os.Path): FileOutcome =
+    if os.exists(target) && os.isFile(target) then
+      os.remove(target)
+      FileOutcome.Removed
+    else FileOutcome.Absent
+
   def reconcileInstallDir(
     installDir: os.Path,
     now: Instant = Instant.now()
@@ -88,10 +95,11 @@ object LauncherRefresh:
     if !os.isDir(installDir) then Right(RefreshSummary(FileOutcome.Absent, FileOutcome.Absent, FileOutcome.Absent))
     else
       val stamp = TsFmt.format(now)
-      val hasWinLauncher = os.isFile(installDir / "stand.cmd") || os.isFile(installDir / "stand.ps1")
+      val hasWinLauncher =
+        os.isFile(installDir / "stand.cmd") || os.isFile(installDir / "stand.exe") || os.isFile(installDir / "stand.ps1")
       for
         cmd <- reconcileOne(installDir / "stand.cmd", CmdResource, withBom = false, stamp)
-        ps1 <- reconcileOne(installDir / "stand.ps1", Ps1Resource, withBom = true, stamp)
+        ps1 = removeLegacyFile(installDir / "stand.ps1")
         sh <- reconcileOne(
           installDir / "stand",
           ShResource,
@@ -121,7 +129,7 @@ object LauncherRefresh:
               candidates += (parent / os.up / os.up)
         }
         candidates.foreach { dir =>
-          if os.exists(dir / "stand.cmd") || os.exists(dir / "stand.ps1") || os.exists(dir / "stand") then
+          if os.exists(dir / "stand.cmd") || os.exists(dir / "stand.ps1") || os.exists(dir / "stand") || os.exists(dir / "stand.exe") then
             reconcileInstallDir(dir)
         }
       catch case _: Throwable => ()

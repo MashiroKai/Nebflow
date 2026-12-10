@@ -979,93 +979,18 @@ if (Test-Path $onnxEncPath) {
 # --- [6/7] Create wrapper scripts ---
 Write-Stage 6 7 "Creating launcher..."
 
-# PowerShell wrapper
-# Java selection: the pinned JDK (jdk-21) wins; PATH java is only a fallback.
-# A version assertion runs before the JAR is launched (floor = $JdkMajorRequired).
-$wrapperPath = Join-Path $InstallDir "$WrapperName.ps1"
-$wrapperContent = @"
-try {
-    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-    `$OutputEncoding = [System.Text.Encoding]::UTF8
-} catch {}
-# >>> WINSORT-BEGIN v1 (version-order jar pick) >>>
-# Name order != version order: the date scheme deliberately strips leading zeros
-# (Windows version fields reject them), so as plain strings "2026.10.5" sorts
-# BEFORE "2026.9.19". Rank the candidates by the parsed numeric tuple (year,
-# month, day, same-day -beta.N sequence) and take the max.
-# Version core = the SAME contract as packaging/app-version.sh:36
-#   ([0-9]{4})\.([0-9]{1,2})\.([0-9]{1,2})(\.[0-9]+)?(-beta\.[0-9]+)?
-# The optional 4th segment and the -beta.N tail are the SAME field (the same-day
-# sequence, i.e. the tuple's 4th field): four segments = date core + sequence
-# (tagfix 2026-09-17; still anchored, so a 5-field name stays unparseable and is
-# excluded like any other unknown shape - no new segment semantics).
-# Legacy semver shapes (1.4.1-beta.56) rank by the same 4-field tuple; a name
-# that parses as neither is EXCLUDED - deliberately NO silent fall back to name
-# order (the "JAR not found" branch below then fires).
-function Get-NebflowJarVersionKey {
-    param([string]`$Name)
-    `$m = [regex]::Match(`$Name, '-assembly-(\d{4})\.(\d{1,2})\.(\d{1,2})(?:\.(\d+))?(?:-beta\.(\d+))?\.jar`$')
-    if (-not `$m.Success) {
-        `$m = [regex]::Match(`$Name, '-assembly-(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?:-beta\.(\d+))?\.jar`$')
-    }
-    if (-not `$m.Success) { return `$null }
-    `$seq = 0
-    if (`$m.Groups[4].Success) { `$seq = [int]`$m.Groups[4].Value }
-    elseif (`$m.Groups[5].Success) { `$seq = [int]`$m.Groups[5].Value }
-    return [pscustomobject]@{
-        Year  = [int]`$m.Groups[1].Value
-        Month = [int]`$m.Groups[2].Value
-        Day   = [int]`$m.Groups[3].Value
-        Seq   = `$seq
+# Remove legacy PowerShell shim ($WrapperName.ps1): PowerShell resolves .ps1 ahead
+# of .cmd/.exe and blocks it under default ExecutionPolicy=Restricted. Native
+# stand.exe + stand.cmd handle PowerShell/CMD without ExecutionPolicy errors.
+$legacyPs1Path = Join-Path $InstallDir "$WrapperName.ps1"
+if (Test-Path $legacyPs1Path) {
+    try {
+        Remove-Item -LiteralPath $legacyPs1Path -Force -ErrorAction Stop
+        Write-Ok "Removed legacy PowerShell shim: $legacyPs1Path"
+    } catch {
+        Write-Warn2 "Could not remove legacy $legacyPs1Path ($($_.Exception.Message))."
     }
 }
-function Get-NebflowNewestJar {
-    param([object[]]`$Candidates)
-    `$ranked = @()
-    foreach (`$c in @(`$Candidates)) {
-        if (`$null -eq `$c) { continue }
-        `$k = Get-NebflowJarVersionKey `$c.Name
-        if (`$null -eq `$k) { continue }
-        `$ranked += [pscustomobject]@{ Jar = `$c; Year = `$k.Year; Month = `$k.Month; Day = `$k.Day; Seq = `$k.Seq }
-    }
-    if (@(`$ranked).Count -eq 0) { return `$null }
-    return (`$ranked | Sort-Object Year, Month, Day, Seq | Select-Object -Last 1).Jar
-}
-# <<< WINSORT-END v1 <<<
-`$jarCandidates = @(Get-ChildItem "`$PSScriptRoot\$LowerName-assembly-*.jar") + @(Get-ChildItem "`$PSScriptRoot\nebflow-assembly-*.jar")
-`$jar = Get-NebflowNewestJar `$jarCandidates
-if (-not `$jar) {
-    Write-Host "ERROR: $ProductName JAR not found in `$PSScriptRoot" -ForegroundColor Red
-    exit 1
-}
-`$javaExe = "`$env:LOCALAPPDATA\$HomeDir\jdk-21\bin\java.exe"
-if (-not (Test-Path `$javaExe)) {
-    `$pinned = Get-ChildItem -Path "`$env:ProgramFiles\Eclipse Adoptium\jdk-21*-hotspot\bin\java.exe", "`$env:ProgramFiles\Temurin\jdk-21*\bin\java.exe", "`$env:ProgramFiles\Java\jdk-21*\bin\java.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (`$pinned) { `$javaExe = `$pinned.FullName } else { `$javaExe = "java" }
-}
-`$javaMajor = 0
-try {
-    `$verOut = & `$javaExe -version 2>&1 | Out-String
-    `$verMatch = [regex]::Match(`$verOut, '"(\d+)')
-    if (`$verMatch.Success) {
-        `$javaMajor = [int]`$verMatch.Groups[1].Value
-        if (`$javaMajor -eq 1) {
-            `$verMatch2 = [regex]::Match(`$verOut, '"1\.(\d+)')
-            if (`$verMatch2.Success) { `$javaMajor = [int]`$verMatch2.Groups[1].Value }
-        }
-    }
-} catch {}
-if (`$javaMajor -lt $JdkMajorRequired) {
-    Write-Host "ERROR: Java $JdkMajorRequired+ is required, but the launcher java is: `$javaExe" -ForegroundColor Red
-    Write-Host "  Install:  winget install --id EclipseAdoptium.Temurin.21.JDK -e" -ForegroundColor Red
-    Write-Host "  Download: https://adoptium.net/temurin/releases/?version=21" -ForegroundColor Red
-    Write-Host "  Then re-run: $WrapperName <command>" -ForegroundColor Red
-    exit 11
-}
-& `$javaExe "-Dstdout.encoding=UTF-8" "-Dstderr.encoding=UTF-8" --add-opens java.base/java.lang=ALL-UNNAMED -jar `$jar.FullName `$args
-"@
-Set-Content -Path $wrapperPath -Value $wrapperContent -Encoding UTF8
-Write-Ok "Wrapper created: $wrapperPath"
 
 # CMD wrapper
 # Java selection: the pinned JDK (jdk-21) wins; PATH java is only a fallback.
@@ -1210,7 +1135,7 @@ rem <<< WINSORT-END v1 <<<
 "@
 Set-Content -Path $cmdPath -Value $cmdContent -Encoding ASCII
 
-# Native thin CLI binary (cli-rs): installed alongside .ps1/.cmd fallbacks.
+# Native thin CLI binary (cli-rs): installed alongside .cmd fallback.
 $cliAsset = "stand-cli-windows-x64.exe"
 $exePath = Join-Path $InstallDir "$WrapperName.exe"
 $exeNew = "$exePath.new"

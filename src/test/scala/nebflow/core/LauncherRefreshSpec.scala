@@ -7,7 +7,7 @@ import java.time.Instant
 
 class LauncherRefreshSpec extends FunSuite:
 
-  test("reconcileInstallDir refreshes stale stand.cmd and stand.ps1 with backups and is idempotent") {
+  test("reconcileInstallDir refreshes stale stand.cmd, removes legacy stand.ps1, and is idempotent") {
     val dir = os.temp.dir(prefix = "stand-launcher-refresh-")
     try
       val cmdPath = dir / "stand.cmd"
@@ -28,11 +28,12 @@ class LauncherRefreshSpec extends FunSuite:
           assertEquals(os.read(bak), staleCmd)
         case other => fail(s"expected Updated for stand.cmd, got $other")
 
-      s1.ps1 match
-        case LauncherRefresh.FileOutcome.Updated(bak) =>
-          assert(os.exists(bak))
-          assertEquals(os.read(bak), stalePs1)
-        case other => fail(s"expected Updated for stand.ps1, got $other")
+      assertEquals(s1.ps1, LauncherRefresh.FileOutcome.Removed)
+      assert(!os.exists(ps1Path), "legacy stand.ps1 must be deleted")
+      assert(
+        os.list(dir).forall(p => !p.last.startsWith("stand.ps1.bak-")),
+        "removed legacy stand.ps1 must not leave backup files"
+      )
 
       assertEquals(s1.sh, LauncherRefresh.FileOutcome.Created)
       val shPath = dir / "stand"
@@ -48,16 +49,7 @@ class LauncherRefreshSpec extends FunSuite:
       assert(newCmd.contains("-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8"))
       assert(newCmd.contains("\r\n"))
 
-      val newPs1Bytes = os.read.bytes(ps1Path)
-      assert(
-        newPs1Bytes.startsWith(Array(0xef.toByte, 0xbb.toByte, 0xbf.toByte)),
-        "stand.ps1 must carry UTF-8 BOM for PowerShell 5.1"
-      )
-      val newPs1 = new String(newPs1Bytes, 3, newPs1Bytes.length - 3, StandardCharsets.UTF_8)
-      assert(newPs1.contains("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8"))
-      assert(newPs1.contains("\"-Dstdout.encoding=UTF-8\" \"-Dstderr.encoding=UTF-8\""))
-
-      // Second run must be a no-op (no duplicate backups)
+      // Second run must be a no-op (no duplicate backups, no stand.ps1 recreation)
       val t2 = Instant.parse("2026-12-02T09:01:00Z")
       val r2 = LauncherRefresh.reconcileInstallDir(dir, t2)
       assertEquals(
@@ -65,11 +57,12 @@ class LauncherRefreshSpec extends FunSuite:
         Right(
           LauncherRefresh.RefreshSummary(
             LauncherRefresh.FileOutcome.Unchanged,
-            LauncherRefresh.FileOutcome.Unchanged,
+            LauncherRefresh.FileOutcome.Absent,
             LauncherRefresh.FileOutcome.Unchanged
           )
         )
       )
+      assert(!os.exists(ps1Path))
     finally os.remove.all(dir)
   }
 

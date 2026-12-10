@@ -1026,6 +1026,10 @@ pub fn cmd_update(args: &[String], raw_args: &[String], json_out: bool) -> i32 {
     }
 
     if current == latest {
+        #[cfg(windows)]
+        {
+            let _ = cleanup_legacy_ps1_shim(&resolve_install_dir());
+        }
         if json_out {
             println!(
                 "{}",
@@ -1214,6 +1218,11 @@ pub fn cmd_update(args: &[String], raw_args: &[String], json_out: bool) -> i32 {
     }
     let _ = fs::write(install_dir.join("current-version"), format!("{latest}\n"));
 
+    #[cfg(windows)]
+    {
+        let _ = cleanup_legacy_ps1_shim(&install_dir);
+    }
+
     if let Some(java_exe) = find_java() {
         if !json_out {
             println!("[5/6] Warming up AppCDS cache...");
@@ -1243,6 +1252,15 @@ pub fn cmd_update(args: &[String], raw_args: &[String], json_out: bool) -> i32 {
         println!("[6/6] Done! Updated Stand [{channel}]: {current} -> {latest}");
     }
     0
+}
+
+fn cleanup_legacy_ps1_shim(install_dir: &Path) -> bool {
+    let ps1 = install_dir.join("stand.ps1");
+    if ps1.is_file() {
+        fs::remove_file(&ps1).is_ok()
+    } else {
+        false
+    }
 }
 
 fn config_path_info(data_root: &Path) -> (PathBuf, PathBuf, bool) {
@@ -2009,5 +2027,29 @@ mod tests {
         assert_eq!(format_bytes_human(2048), "2.0 KB");
         assert_eq!(format_bytes_human(5 * 1024 * 1024), "5.0 MB");
         assert_eq!(format_speed_human(1024 * 1024), "1.0 MB/s");
+    }
+
+    #[test]
+    fn cleanup_legacy_ps1_shim_removes_only_stand_ps1() {
+        let dir = std::env::temp_dir().join(format!(
+            "stand-cli-ps1-cleanup-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let ps1 = dir.join("stand.ps1");
+        let cmd = dir.join("stand.cmd");
+        let sh = dir.join("stand");
+        fs::write(&ps1, "legacy").unwrap();
+        fs::write(&cmd, "@echo off\r\n").unwrap();
+        fs::write(&sh, "#!/usr/bin/env sh\n").unwrap();
+
+        assert!(cleanup_legacy_ps1_shim(&dir));
+        assert!(!ps1.exists(), "stand.ps1 must be removed");
+        assert!(cmd.exists(), "stand.cmd must remain");
+        assert!(sh.exists(), "stand bash shim must remain");
+        assert!(!cleanup_legacy_ps1_shim(&dir), "second call is a no-op");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

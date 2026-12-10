@@ -17,14 +17,11 @@ class WindowsLauncherEncodingTests(unittest.TestCase):
             self.assertIn("chcp 65001", text, rel)
             self.assertIn("-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8", text, rel)
 
-    def test_ps1_template_pins_utf8(self):
+    def test_ps1_template_removed(self):
         p = ROOT / "src/main/resources/launcher/stand.ps1"
-        text = p.read_text(encoding="utf-8-sig")
-        self.assertIn("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8", text)
-        self.assertIn("$OutputEncoding = [System.Text.Encoding]::UTF8", text)
-        self.assertIn('"-Dstdout.encoding=UTF-8" "-Dstderr.encoding=UTF-8"', text)
+        self.assertFalse(p.exists(), "stand.ps1 template must be removed")
 
-    def test_install_ps1_embeds_utf8_cmd_and_ps1_wrappers_with_bom(self):
+    def test_install_ps1_embeds_utf8_cmd_and_sh_without_ps1_shim(self):
         p = ROOT / "release/install.ps1"
         raw = p.read_bytes()
         self.assertTrue(raw.startswith(b"\xef\xbb\xbf"), "install.ps1 must keep UTF-8 BOM for PS 5.1")
@@ -33,10 +30,11 @@ class WindowsLauncherEncodingTests(unittest.TestCase):
         cmd_section = text.split("$cmdContent = @\"", 1)[1].split("\"@", 1)[0]
         self.assertIn("chcp 65001", cmd_section)
         self.assertIn("-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8", cmd_section)
-        # stand.ps1 block
-        ps1_section = text.split("$wrapperContent = @\"", 1)[1].split("\"@", 1)[0]
-        self.assertIn("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8", ps1_section)
-        self.assertIn('"-Dstdout.encoding=UTF-8" "-Dstderr.encoding=UTF-8"', ps1_section)
+        # stand.ps1 must not be generated; legacy stand.ps1 must be cleaned up
+        self.assertNotIn("$wrapperContent = @\"", text)
+        self.assertNotIn('Join-Path $InstallDir "$WrapperName.ps1"\n$wrapperContent', text)
+        self.assertIn('$legacyPs1Path = Join-Path $InstallDir "$WrapperName.ps1"', text)
+        self.assertIn("Remove-Item -LiteralPath $legacyPs1Path -Force", text)
         # POSIX/bash shim block
         sh_section = text.split("$shContent = @\"", 1)[1].split("\"@", 1)[0]
         self.assertIn("#!/usr/bin/env sh", sh_section)
@@ -112,6 +110,57 @@ class WindowsLauncherEncodingTests(unittest.TestCase):
         self.assertNotIn("\ufffd", decoded)
         self.assertNotIn("?", decoded)
         self.assertIn("#", decoded)
+
+    @unittest.skipUnless(os.name == "nt", "Windows-only PowerShell ExecutionPolicy=Restricted check")
+    def test_restricted_execution_policy_invokes_cmd_after_legacy_ps1_cleanup(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="stand-ps-restricted-") as tmp:
+            tmp_dir = Path(tmp)
+            ps1_path = tmp_dir / "stand.ps1"
+            cmd_path = tmp_dir / "stand.cmd"
+            ps1_path.write_text('Write-Output "SHOULD_NOT_RUN"\r\n', encoding="utf-8-sig")
+            cmd_path.write_text("@echo off\r\necho STAND_CMD_OK:%*\r\nexit /b 0\r\n", encoding="ascii")
+
+            # 1) Confirm legacy stand.ps1 triggers PSSecurityException under Restricted
+            blocked = subprocess.run(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Restricted",
+                    "-Command",
+                    f"$env:Path = '{tmp_dir};' + $env:Path; stand --version",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn("UnauthorizedAccess", blocked.stderr + blocked.stdout)
+
+            # 2) Remove legacy stand.ps1 (matching install.ps1 / LauncherRefresh / cli-rs cleanup)
+            ps1_path.unlink()
+            self.assertFalse(ps1_path.exists())
+
+            # 3) Under ExecutionPolicy=Restricted, `stand` now resolves to stand.cmd cleanly
+            ok = subprocess.run(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Restricted",
+                    "-Command",
+                    f"$env:Path = '{tmp_dir};' + $env:Path; stand --version",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertIn("STAND_CMD_OK:--version", ok.stdout)
+            self.assertNotIn("PSSecurityException", ok.stderr)
+            self.assertNotIn("UnauthorizedAccess", ok.stderr)
 
 
 if __name__ == "__main__":
