@@ -191,11 +191,11 @@ jobs:
             target: x86_64-pc-windows-msvc
             asset: stand-cli-windows-x64.exe
             bin_ext: ".exe"
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
             asset: stand-cli-macos-arm64
             bin_ext: ""
-          - os: macos-14
+          - os: macos-15
             target: x86_64-apple-darwin
             asset: stand-cli-macos-x64
             bin_ext: ""
@@ -249,10 +249,6 @@ jobs:
       # 就绪感知开关（作者裁定 2026-11-16：只跑已实现场景；READY 失败=红，
       # NOT READY=跳过+显式列出，--list 带 readiness 列）。
       E2E_READINESS_FLAG: "--require-ready"
-      # github.com 直连不稳（ci-selfhosted 2026-10-21 实测）：checkout 走本机代理；
-      # aliyun/npmmirror 腿不受影响。沙箱内子进程环境由 harness 全新构造，不继承。
-      https_proxy: "http://127.0.0.1:7890"
-      http_proxy: "http://127.0.0.1:7890"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -509,7 +505,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-14]
+        os: [ubuntu-latest, windows-latest, macos-15]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
