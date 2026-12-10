@@ -1,5 +1,5 @@
 // handoffCards.js — Phase 3: HandoffToBot receipt card & Bot selection card renderers (pure leaf module).
-import { appendTextWithRefs, resolveBotAvatarSrc } from './utils.js';
+import { appendTextWithRefs } from './utils.js';
 import { authHeaders } from './flowHelpers.js';
 import state from './state.js';
 import { createBotIdentityPill, resolveBotDisplayName } from './components/botIdentityPill.js';
@@ -10,57 +10,6 @@ function notifyToast(message, type = 'error') {
 
 export const HANDOFF_RECEIPT_SENTINEL = '___HANDOFF_RECEIPT_JSON___';
 
-function renderLeafBotAvatar(bot, size = 36) {
-  const src = resolveBotAvatarSrc(bot);
-  if (src) {
-    const img = document.createElement('img');
-    img.className = 'bot-avatar-img';
-    img.src = src;
-    img.alt = bot.name || 'Bot';
-    img.width = size;
-    img.height = size;
-    img.style.width = `${size}px`;
-    img.style.height = `${size}px`;
-    img.style.borderRadius = '50%';
-    img.style.objectFit = 'cover';
-    img.style.aspectRatio = '1 / 1';
-    img.style.display = 'block';
-    img.style.flexShrink = '0';
-    return img;
-  }
-  const color = bot?.avatar?.color || '#6366f1';
-  const pattern = Array.isArray(bot?.avatar?.pattern) && bot.avatar.pattern.length === 7
-    ? bot.avatar.pattern
-    : ['0002000', '0022200', '0222220', '2212122', '2223222', '0222220', '0300030'];
-  // 多色：digit '1'..'9' → palette[N-1]（[0]=墨色）；旧单色（无 palette）→ color。
-  const pal = Array.isArray(bot?.avatar?.palette)
-    ? bot.avatar.palette.filter((c) => typeof c === 'string' && c.trim()).slice(0, 9)
-    : [];
-  const fillOf = (ch) => (pal.length ? pal[Number(ch) - 1] || color : color);
-  const svgNS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(svgNS, 'svg');
-  svg.setAttribute('viewBox', '0 0 11 11');
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('class', 'bot-avatar-svg');
-  for (let y = 0; y < 7; y++) {
-    const row = pattern[y] || '';
-    for (let x = 0; x < 7; x++) {
-      const ch = row[x];
-      if (ch >= '1' && ch <= '9') {
-        const px = document.createElementNS(svgNS, 'rect');
-        px.setAttribute('x', String(x + 2));
-        px.setAttribute('y', String(y + 2));
-        px.setAttribute('width', '1');
-        px.setAttribute('height', '1');
-        px.setAttribute('rx', '0.18');
-        px.setAttribute('fill', fillOf(ch));
-        svg.appendChild(px);
-      }
-    }
-  }
-  return svg;
-}
 
 export function parseHandoffReceiptPayload(raw) {
   if (typeof raw !== 'string') return null;
@@ -102,12 +51,6 @@ function renderTargetInitialAvatar(label, kind, size = 36) {
 }
 
 function renderUnifiedTargetAvatar(receipt, kind, displayName, size = 36) {
-  if (kind === 'bot') {
-    return renderLeafBotAvatar(
-      { id: receipt.botId || receipt.targetId, name: displayName, avatar: receipt.avatar, avatarUrl: receipt.avatarUrl },
-      size
-    );
-  }
   if (kind === 'friend' && receipt.avatarUrl) {
     const img = document.createElement('img');
     img.className = 'bot-avatar-img nf-hr-friend-avatar';
