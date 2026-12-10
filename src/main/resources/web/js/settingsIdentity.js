@@ -66,8 +66,10 @@ import { escapeHtml, createIconsIn } from './utils.js';
 import { t } from './i18n.js';
 import { brand, getProfileUrl } from './brand.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
+import { mountCornerFabs } from './mobile/panelHeader.js';
 
 let profileMemoryUnmount = null;
+let profileCornerFabs = null;
 
 // ── 自身身份读数（用户名 / userId）─────────────────────────────────────────
 // 缓存键 = 当前账号 email（登录态改变或 email 改变才重探）。结论只有两种：
@@ -403,10 +405,62 @@ export function openProfileFace() {
   paintProfileFace();
   ensureIdentityLive();
   const memHost = overlay.querySelector('#settings-profile-memory');
-  if (memHost instanceof HTMLElement) {
+  const modalBox = overlay.querySelector('.settings-profile-modal');
+  if (memHost instanceof HTMLElement && modalBox instanceof HTMLElement) {
+    /** @type {{ getMode: () => 'preview'|'source', setMode: (m: 'preview'|'source') => void, toggleMode: () => void, save: () => void } | null} */
+    let memApi = null;
+    profileCornerFabs?.destroy();
+    profileCornerFabs = mountCornerFabs(modalBox, {
+      bl: [
+        {
+          id: 'sp-memory-source-fab',
+          icon: 'code',
+          label: '切换为源码编辑',
+          title: '切换为源码编辑',
+          className: 'sp-memory-source-fab',
+          pressed: false,
+          onClick: () => memApi?.toggleMode(),
+        },
+      ],
+      br: [
+        {
+          id: 'sp-memory-save-fab',
+          icon: 'check',
+          label: '保存个人资料与记忆',
+          title: '保存',
+          className: 'sp-memory-save-fab',
+          onClick: () => memApi?.save(),
+        },
+      ],
+    });
+    const sourceFabBtn = modalBox.querySelector('#sp-memory-source-fab');
+    const saveFabBtn = modalBox.querySelector('#sp-memory-save-fab');
+    const syncSourceFab = (nextMode) => {
+      if (!(sourceFabBtn instanceof HTMLButtonElement)) return;
+      const isSource = nextMode === 'source';
+      const label = isSource ? '切换为渲染预览' : '切换为源码编辑';
+      sourceFabBtn.title = label;
+      sourceFabBtn.setAttribute('aria-label', label);
+      sourceFabBtn.setAttribute('aria-pressed', isSource ? 'true' : 'false');
+      const ic = document.createElement('i');
+      ic.setAttribute('data-lucide', isSource ? 'eye' : 'code');
+      ic.setAttribute('aria-hidden', 'true');
+      sourceFabBtn.replaceChildren(ic);
+      if (typeof lucide !== 'undefined') createIconsIn(sourceFabBtn);
+    };
     void import('./userMemoryEntry.js').then(({ mountSharedPersonalMemory }) => {
+      if (overlay.hidden) return;
       profileMemoryUnmount?.();
-      profileMemoryUnmount = mountSharedPersonalMemory(memHost);
+      profileMemoryUnmount = mountSharedPersonalMemory(memHost, {
+        unclipped: true,
+        hideToolbar: true,
+        hideInlineSave: true,
+        onModeChange: syncSourceFab,
+        onSaveStateChange: (saving) => {
+          if (saveFabBtn instanceof HTMLButtonElement) saveFabBtn.disabled = saving;
+        },
+        onReady: (api) => { memApi = api; },
+      });
     });
   }
   document.dispatchEvent(new CustomEvent('profile-face-change', { detail: { open: true } }));
@@ -415,6 +469,10 @@ export function openProfileFace() {
 
 /** 关闭个人资料面（幂等）。 */
 export function closeProfileFace() {
+  profileCornerFabs?.destroy();
+  profileCornerFabs = null;
+  profileMemoryUnmount?.();
+  profileMemoryUnmount = null;
   const overlay = document.getElementById('settings-profile-overlay');
   if (overlay instanceof HTMLElement) overlay.hidden = true;
   const settingsModal = document.getElementById('settings-modal');

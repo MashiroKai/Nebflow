@@ -268,6 +268,16 @@ for (const scheme of ['light', 'dark']) {
       await expect(overlay.locator('.pd-device-row')).toHaveCount(0);
       await expect(overlay.locator('.sp-hero .sp-avatar-frame')).toBeVisible();
       await expect(overlay.locator('.set-card')).toHaveCount(2);
+      await expect(overlay.locator('#settings-profile-memory .md-doc-toolbar')).toHaveCount(0);
+      const sourceFab = overlay.locator('#sp-memory-source-fab');
+      const saveFab = overlay.locator('#sp-memory-save-fab');
+      await expect(sourceFab).toBeVisible();
+      await expect(saveFab).toBeVisible();
+      await expect(sourceFab).toHaveAttribute('aria-pressed', 'false');
+      await sourceFab.click();
+      await expect(sourceFab).toHaveAttribute('aria-pressed', 'true');
+      await sourceFab.click();
+      await expect(sourceFab).toHaveAttribute('aria-pressed', 'false');
 
       // Solid opaque surface, centered header title + left close button, & centered hero alignment
       const modalSurface = await page.evaluate(() => {

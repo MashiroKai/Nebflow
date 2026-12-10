@@ -896,6 +896,9 @@
   display: flex;
   flex-direction: column;
   padding: 0;
+  --fab-corner-bottom: 16px;
+  --fab-corner-left: 16px;
+  --fab-corner-right: 16px;
   background: var(--ds-surface-sunken, var(--color-bg));
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -956,7 +959,9 @@ body:not(.mobile-layer) #settings-profile-overlay .sp-modal-title {
 }
 body:not(.mobile-layer) #settings-profile-overlay .sp-modal-body {
   padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
+  padding-bottom: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
   scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
+  scroll-padding-bottom: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
 }
 .sp-memory-card {
   margin-top: 0;
