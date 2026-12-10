@@ -146,7 +146,7 @@ function scopeProjectsForActiveSession(projects) {
   if (!scope || !scope.isResidentBot) return valid;
   if (Array.isArray(scope.projectIds)) {
     const allowed = new Set(scope.projectIds);
-    return valid.filter((p) => allowed.has(p.name));
+    return valid.filter((p) => allowed.has(p.name) || (p.id && allowed.has(p.id)));
   }
   if (scope.botId) {
     return valid.filter((p) => Array.isArray(p.botIds) && p.botIds.includes(scope.botId));

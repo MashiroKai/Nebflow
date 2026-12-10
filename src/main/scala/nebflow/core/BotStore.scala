@@ -173,10 +173,10 @@ final class BotStore(storeFile: => os.Path):
     if clean.isEmpty then IO.pure(None)
     else list.map(_.find(_.sessionId == clean))
 
-  def botsForProject(projectName: String): IO[List[BotRecord]] =
-    val clean = projectName.trim
-    if clean.isEmpty then IO.pure(Nil)
-    else list.map(_.filter(_.projectIds.contains(clean)))
+  def botsForProject(projectName: String, projectId: Option[String] = None): IO[List[BotRecord]] =
+    val targets = (List(projectName) ++ projectId.toList).map(_.trim).filter(_.nonEmpty).toSet
+    if targets.isEmpty then IO.pure(Nil)
+    else list.map(_.filter(_.projectIds.exists(ref => targets.contains(ref.trim))))
 
   def create(
     name: String,
@@ -278,6 +278,69 @@ final class BotStore(storeFile: => os.Path):
             Right(updated)
       finally ioLock.unlock()
     }
+
+  /**
+   * 级联迁移/更新所有 Bot 的 `projectIds` 中的项目引用（`oldRef` → `newRef`）。
+   * 典型场景：项目 rename 时将存量按旧 `name` 书写的绑定迁移为不可变项目 `id`，
+   * 幂等且去重，返回实际发生变更的 Bot ID 列表。
+   */
+  def migrateProjectRef(oldRef: String, newRef: String): IO[List[String]] =
+    val cleanOld = Option(oldRef).map(_.trim).getOrElse("")
+    val cleanNew = Option(newRef).map(_.trim).getOrElse("")
+    if cleanOld.isEmpty || cleanNew.isEmpty || cleanOld == cleanNew then IO.pure(Nil)
+    else
+      IO.blocking {
+        ioLock.lock()
+        try
+          val existing = readAllSync()
+          val now = System.currentTimeMillis()
+          val changedIds = List.newBuilder[String]
+          val updated = existing.map { bot =>
+            if bot.projectIds.exists(_.trim == cleanOld) then
+              val nextIds = bot.projectIds
+                .map(p => if p.trim == cleanOld then cleanNew else p.trim)
+                .filter(_.nonEmpty)
+                .distinct
+              if nextIds != bot.projectIds then
+                changedIds += bot.id
+                bot.copy(projectIds = nextIds, updatedAt = now)
+              else bot
+            else bot
+          }
+          val changed = changedIds.result()
+          if changed.nonEmpty then writeAllSync(updated)
+          changed
+        finally ioLock.unlock()
+      }
+
+  /**
+   * 显式清理所有 Bot 中指向已卸载/已移除项目的 `projectIds`（同时匹配 `projectName` 与不可变 `projectId`）。
+   * 返回实际发生变更的 Bot ID 列表，供 `ProjectUnmount` 记录审计日志。
+   */
+  def removeProjectRef(projectName: String, projectId: Option[String] = None): IO[List[String]] =
+    val targets =
+      (Option(projectName).map(_.trim).filter(_.nonEmpty).toSet ++
+        projectId.map(_.trim).filter(_.nonEmpty).toSet)
+    if targets.isEmpty then IO.pure(Nil)
+    else
+      IO.blocking {
+        ioLock.lock()
+        try
+          val existing = readAllSync()
+          val now = System.currentTimeMillis()
+          val changedIds = List.newBuilder[String]
+          val updated = existing.map { bot =>
+            val nextIds = bot.projectIds.map(_.trim).filter(p => p.nonEmpty && !targets.contains(p)).distinct
+            if nextIds != bot.projectIds then
+              changedIds += bot.id
+              bot.copy(projectIds = nextIds, updatedAt = now)
+            else bot
+          }
+          val changed = changedIds.result()
+          if changed.nonEmpty then writeAllSync(updated)
+          changed
+        finally ioLock.unlock()
+      }
 
   def readBotAvatar(botId: String): IO[Option[Array[Byte]]] =
     IO.blocking {

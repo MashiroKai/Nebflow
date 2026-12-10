@@ -827,11 +827,26 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             devInfoMap <- rosterDeviceInfo
             mountedProjectsText <-
               if isRootAgent || isTempSession then
-                (ProjectRuntimeRegistry.all, nebflow.core.BotStore.default.list.handleError(_ => Nil)).parMapN {
-                  (rts, bots) =>
-                    val visibleRts = botRecordOpt match
-                      case Some(bot) => BotIdentityResolver.filterProjectsForBot(rts, bot)(_.project.name)
-                      case None => rts
+                (ProjectRuntimeRegistry.all, nebflow.core.BotStore.default.list.handleError(_ => Nil)).parTupled.flatMap {
+                  case (rts, bots) =>
+                    val (visibleRts, danglingRefs) = botRecordOpt match
+                      case Some(bot) =>
+                        BotIdentityResolver.resolveProjectsForBot(rts, bot)(
+                          _.project.name,
+                          rt => Some(ProjectStore.effectiveId(rt.project))
+                        )
+                      case None => (rts, Nil)
+                    val warnDanglingIO =
+                      if danglingRefs.nonEmpty then
+                        NebflowLogger
+                          .forName("nebflow.agent.bot")
+                          .warn(
+                            s"bot_project_binding_dangling botId=${botRecordOpt.map(_.id).getOrElse("-")} " +
+                              s"botName=${botRecordOpt.map(_.name).getOrElse("-")} " +
+                              s"sessionId=${stateForLlm.sessionId.getOrElse("-")} " +
+                              s"danglingRefs=${danglingRefs.mkString(",")}"
+                          )
+                      else IO.unit
                     val nameOf: String => Option[String] = id => devInfoMap.get(id).map(_._1)
                     val defaultBotRef =
                       if isTempSession then
@@ -839,11 +854,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                           .find(_.isDefault)
                           .map(b => (b.id, if b.name.trim.nonEmpty then b.name.trim else b.id))
                       else None
-                    MountedProjectList.renderLinesWithLocation(visibleRts.map { rt =>
+                    val rendered = MountedProjectList.renderLinesWithLocation(visibleRts.map { rt =>
                       val responsible =
                         if isTempSession || botRecordOpt.isEmpty then
                           bots
-                            .filter(b => b.projectIds.exists(_.trim == rt.project.name.trim))
+                            .filter(b => BotIdentityResolver.botMatchesProject(b, rt.project))
                             .map(b => (b.id, if b.name.trim.nonEmpty then b.name.trim else b.id))
                         else Nil
                       MountedProjectList.entryFor(
@@ -859,6 +874,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         defaultBot = defaultBotRef
                       )
                     })
+                    warnDanglingIO.as(rendered)
                 }
               else IO.pure("")
             // 可用执行器段（external-executors 批 #1225，S14 运行时半）：根代理

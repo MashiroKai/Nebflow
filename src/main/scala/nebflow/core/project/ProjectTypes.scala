@@ -1531,6 +1531,12 @@ end ChainCancelErrors
 /** Project 实体定义（§1.1，projects/<name>/project.json）。 */
 case class ProjectDef(
   name: String,
+  /**
+   * 不可变项目 ID（`proj-<8hex>`）：新建时生成，存量无 `id` 的旧项目在加载时按
+   * `ProjectStore.stableLegacyId(name)` 稳定回填并原位写盘；`rename` 时保持不变，
+   * 作为 `BotRecord.projectIds` 与运行期绑定的稳定锚点。
+   */
+  id: Option[String] = None,
   description: Option[String] = None,
   workspace: String,
   agentFile: String,

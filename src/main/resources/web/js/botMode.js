@@ -2029,14 +2029,19 @@ export function openBotProfileModal(bot) {
     const seen = new Set();
     for (const p of projects) {
       const pname = p && (p.name || p.id);
-      if (!pname || seen.has(pname)) continue;
+      const pid = p && p.id;
+      if (!pname) continue;
+      const valueKey = pid && selectedProjects.has(pid) ? pid : pname;
+      if (seen.has(valueKey)) continue;
+      seen.add(valueKey);
       seen.add(pname);
-      listToRender.push({ value: pname, label: pname, desc: p.workspace || '' });
+      if (pid) seen.add(pid);
+      listToRender.push({ value: valueKey, label: pname, desc: p.workspace || '' });
     }
     for (const name of selectedProjects) {
       if (!seen.has(name)) {
         seen.add(name);
-        listToRender.push({ value: name, label: name, desc: '已绑定项目' });
+        listToRender.push({ value: name, label: name, desc: '悬空绑定（项目未挂载或已改名/卸载）' });
       }
     }
     projectsPicker.setOptions(listToRender);

@@ -182,7 +182,8 @@ object ProjectUnmount:
     name: String,
     agentRegistry: Ref[IO, Map[String, AgentRecord]],
     broadcastFrame: Json => IO[Unit],
-    actor: String = "tool"
+    actor: String = "tool",
+    botStore: nebflow.core.BotStore = nebflow.core.BotStore.default
   ): IO[Either[String, UnmountReport]] =
     ProjectStore.listAll().flatMap { defs =>
       defs.find(d => d.name.equalsIgnoreCase(name)) match
@@ -209,7 +210,7 @@ object ProjectUnmount:
                 stopInFlight(canonical, rt, agentRegistry).flatMap {
                   case Left(err) => IO.pure(Left(err))
                   case Right(counts) =>
-                    removeMountFace(canonical, rt, broadcastFrame, actor).map {
+                    removeMountFace(canonical, rt, broadcastFrame, actor, botStore).map {
                       case Left(err) => Left(err)
                       case Right(at) =>
                         Right(
@@ -388,7 +389,8 @@ object ProjectUnmount:
     canonical: String,
     rt: ProjectRuntime,
     broadcastFrame: Json => IO[Unit],
-    actor: String
+    actor: String,
+    botStore: nebflow.core.BotStore
   ): IO[Either[String, Long]] =
     ProjectStore.markUnmounted(canonical).flatMap {
       case Left(err) => IO.pure(Left(s"unmount aborted (step 2): $err"))
@@ -401,6 +403,18 @@ object ProjectUnmount:
           _ <- rt.engine.dispatcherSlot.set(None)
           // ProjectActor Shutdown → Behaviors.stopped（TTL 定时器/tick 源随 actor 停）。
           _ <- rt.actorRef.traverse_(ref => ref ! ProjectActor.ProjectCommand.Shutdown)
+          // 级联清理所有引用该项目的 Bot.projectIds（同时匹配 canonical name 与不可变 project id），绝不留幽灵绑定。
+          unboundBots <- botStore
+            .removeProjectRef(canonical, Some(ProjectStore.effectiveId(rt.project)))
+            .handleErrorWith { e =>
+              logger.warn(s"[$canonical] unmount: bot projectIds cleanup failed: ${e.getMessage}").as(Nil)
+            }
+          _ <-
+            if unboundBots.nonEmpty then
+              logger.info(
+                s"[$canonical] unmount: removed project binding from ${unboundBots.size} bot(s): ${unboundBots.mkString(", ")}"
+              )
+            else IO.unit
           _ <- broadcastFrame(ProjectActor.projectUnmountedFrame(canonical, at)).handleErrorWith(e =>
             logger.warn(s"[$canonical] unmount: projectUnmounted broadcast failed: ${e.getMessage}")
           )
@@ -409,6 +423,7 @@ object ProjectUnmount:
           // 字段、ts 是行 ts、actor 进 summary）。写点在工作区 .nebflow 内（零删除
           // 红线不涉——append 是合法副作用，spec 头注同口径）；失败只 WARN 不回滚
           // （卸载本体已成功，审计面 best-effort 与链族写点同纪律）。
+          unboundNote = if unboundBots.nonEmpty then s"; unboundBots=[${unboundBots.mkString(",")}]" else ""
           _ <- FlowMapEventLog
             .append(
               ProjectStore.brainWorkspace(rt.project),
@@ -416,7 +431,7 @@ object ProjectUnmount:
               "",
               AuditTypeUnmounted,
               s"unmounted by $actor at $at " +
-                s"(in-flight stopped: chains/expected-counts see unmount report; workspace files kept byte-for-byte)"
+                s"(in-flight stopped: chains/expected-counts see unmount report; workspace files kept byte-for-byte$unboundNote)"
             )
             .handleErrorWith(e => logger.warn(s"[$canonical] unmount audit append failed: ${e.getMessage}"))
         yield Right(at)

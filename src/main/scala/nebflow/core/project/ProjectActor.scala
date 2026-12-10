@@ -59,15 +59,25 @@ object ProjectRuntimeRegistry:
   def register(rt: ProjectRuntime): IO[Unit] = runtimes.update(_ + (rt.project.name -> rt))
   def unregister(name: String): IO[Unit] = runtimes.update(_ - name)
 
+  def rename(oldName: String, updatedProject: ProjectDef): IO[Unit] =
+    runtimes.update { m =>
+      m.get(oldName)
+        .orElse(m.values.find(rt => rt.project.name.equalsIgnoreCase(oldName) || ProjectStore.effectiveId(rt.project) == ProjectStore.effectiveId(updatedProject)))
+        .fold(m) { rt =>
+          (m - rt.project.name) + (updatedProject.name -> rt.copy(project = updatedProject))
+        }
+    }
+
   /**
    * 取项目运行时：精确 key 匹配优先（无回归），否则对 project.name 做
-   * equalsIgnoreCase 兜底——项目标识天然大小写不敏感（NodeList(Nebflow) 与
-   * NodeList(nebflow) 同解析，分发器实名报错根因）。unregister/mount 用
-   * canonical 名不受影响。
+   * equalsIgnoreCase 兜底，再兜底匹配不可变项目 ID（`ProjectStore.effectiveId`）。
    */
   def get(name: String): IO[Option[ProjectRuntime]] =
+    val clean = Option(name).map(_.trim).getOrElse("")
     runtimes.get.map { m =>
-      m.get(name).orElse(m.values.find(_.project.name.equalsIgnoreCase(name)))
+      m.get(name)
+        .orElse(m.values.find(_.project.name.equalsIgnoreCase(clean)))
+        .orElse(m.values.find(rt => clean.nonEmpty && ProjectStore.effectiveId(rt.project) == clean))
     }
   def all: IO[List[ProjectRuntime]] = runtimes.get.map(_.values.toList)
   def clear: IO[Unit] = runtimes.set(Map.empty)
