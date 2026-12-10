@@ -452,6 +452,7 @@ export const CHECKS = [
   nodeCheck('round-corners', 'check-round-corners', ['static', 'frontend']),
   nodeCheck('dropdown-single-control', 'check-dropdown-single-control'),
   nodeCheck('select-unify', 'check-select-unify'),
+  nodeCheck('selector-standard', 'check-selector-standard', ['static', 'frontend']),
   nodeCheck('ui-kit', 'check-ui-kit', ['static', 'frontend']),
   nodeCheck('action-pill-group', 'check-action-pill-group', ['static', 'frontend']),
   nodeCheck('mobile-canvas-strip', 'check-mobile-canvas-strip'),

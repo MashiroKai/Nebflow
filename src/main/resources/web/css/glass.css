@@ -187,7 +187,6 @@ body:not(.mobile-layer) #header.bot-frameless-header #session-name,
 body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-title,
 #delete-box.confirm-neutral #delete-confirm,
 #search-date-popover,
-.cal-pill-listbox,
 .nebflow-toast,
 .nav-agent:hover,
 .nav-item:hover,
@@ -276,10 +275,7 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .flowmap-nav-bar,
        （js/chatSearch.js openToolMenu 挂类，桌面 `<body>` 直挂）。
    移动端同族处置 = 滚轮面板 + 幕布遮罩（见 css/mobileLayer.css 的
    `.search-wheel-sheet`：面板取同一枚压不透底 + `.nf-glass-scrim` 幕布）。 */
-.cal-pill-listbox,
-.search-filter-menu {
-  background: var(--nf-glass-bg-hover);
-}
+/* .cal-pill-listbox 与 .search-filter-menu 已收编进 .stand-select-menu（实底不透明 var(--ds-surface)）。 */
 
 /* 按钮组：**一份实现、两个消费族**（canvas-button-unify 批 2026-11-18）。
    作者令：Canvas 的按钮组要用与手机待办右上角那组**同一份实现**，不是照抄外观。
@@ -664,15 +660,14 @@ html[data-theme="light"] {
 #slash-dropdown,
 #mention-dropdown,
 .dev-menu.explorer-dev-menu,
-/* 输入条模型胶囊的下拉清单（胶囊批 2026-12-06）：与 #slash-dropdown 同为
-   「输入条正上方的 body 级浮层」，材质同档单源在本登记表 —— 不在 input.css
-   自写 backdrop-filter（glass-unify 双源禁令）。 */
+/* 输入条模型胶囊与全站统一选择框下拉清单：亮/暗双主题、桌面/手机双端均采用实底不透明
+   var(--ds-surface) + backdrop-filter: none，严禁半透明透底干扰列表阅读。 */
 .stand-select-menu,
 .composer-model-menu {
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: var(--nf-glass-input-filter);
-  backdrop-filter: var(--nf-glass-input-filter);
-  border: 1px solid var(--glass-border);
+  background: var(--ds-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--ds-border);
   box-shadow: var(--cv-shadow);
 }
 

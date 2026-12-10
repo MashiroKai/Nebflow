@@ -49,6 +49,7 @@
 
 import state from './state.js';
 import { openDropdownMenu } from './dropdownMenu.js';
+import { createStandMenuRow, placeStandPopover } from './components/standSelect.js';
 import { key } from './branding.js';
 import { t, getLocale } from './i18n.js';
 import { pushLayer, popLayer } from './focusTrap.js';
@@ -371,15 +372,14 @@ function setToolOptions(options, value = '') { setFilterOptions('search-tool', o
 function openToolMenu(button) {
   closeToolMenu();
   const menu = document.createElement('div');
-  menu.className = 'project-open-menu nf-glass search-filter-menu';
-  menu.setAttribute('role', 'menu');
+  menu.className = 'stand-select-menu search-filter-menu';
+  menu.setAttribute('role', 'listbox');
   for (const option of filterOptions.get(button.id) || []) {
-    const item = document.createElement('button');
-    item.type = 'button'; item.setAttribute('role', 'menuitemradio');
-    item.setAttribute('aria-checked', String(option.value === button.value));
-    const icon = document.createElement('span'), label = document.createElement('span'), check = document.createElement('span');
-    label.textContent = option.label; check.textContent = option.value === button.value ? '✓' : '';
-    check.setAttribute('aria-hidden', 'true'); item.append(icon, label, check);
+    const item = createStandMenuRow({
+      value: option.value,
+      label: option.label,
+      selected: option.value === button.value,
+    });
     item.addEventListener('click', () => {
       closeToolMenu();
       if (button.value === option.value) return;
@@ -994,8 +994,8 @@ function renderCalendar(pop) {
     `<div class="cal-head">` +
       `<span class="cal-title">${escapeHtml(t('search.datePickTitle'))}</span>` +
       `<span class="cal-pills">` +
-        `<button type="button" class="cal-pill glass-control" data-pill="year" aria-haspopup="listbox">${escapeHtml(yearLabel)} ▾</button>` +
-        `<button type="button" class="cal-pill glass-control" data-pill="month" aria-haspopup="listbox">${escapeHtml(monthPill)} ▾</button>` +
+        `<button type="button" class="cal-pill stand-select-trigger" data-pill="year" aria-haspopup="listbox">${escapeHtml(yearLabel)}</button>` +
+        `<button type="button" class="cal-pill stand-select-trigger" data-pill="month" aria-haspopup="listbox">${escapeHtml(monthPill)}</button>` +
       `</span>` +
     `</div>` +
     `<div class="cal-weekdays">${weekdays.map(w => `<span>${escapeHtml(w)}</span>`).join('')}</div>` +
@@ -1039,7 +1039,7 @@ function renderCalendar(pop) {
   });
 }
 
-/** Small glass listbox for the year/month pills. */
+/** Unified solid-opaque listbox for the year/month pills. */
 function openPillListbox(pill, pop) {
   pillListboxEl?.remove();
   pillListboxEl = null;
@@ -1047,18 +1047,21 @@ function openPillListbox(pill, pop) {
   const locale = getLocale();
   const now = new Date();
   const box = document.createElement('div');
-  box.className = 'cal-pill-listbox';
+  box.className = 'stand-select-menu cal-pill-listbox';
   box.setAttribute('role', 'listbox');
 
   if (kind === 'year') {
     const minY = earliestMessageYear();
     for (let y = now.getFullYear(); y >= minY; y--) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'cal-pill-option' + (y === calView.y ? ' active' : '');
-      b.setAttribute('role', 'option');
-      b.textContent = locale.startsWith('zh') ? `${y}年` : `${y}`;
-      b.addEventListener('click', () => {
+      const b = createStandMenuRow({
+        value: String(y),
+        label: locale.startsWith('zh') ? `${y}年` : `${y}`,
+        selected: y === calView.y,
+      });
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        box.remove();
+        pillListboxEl = null;
         calView.y = y;
         renderCalendar(pop);
       });
@@ -1066,25 +1069,25 @@ function openPillListbox(pill, pop) {
     }
   } else {
     for (let m0 = 0; m0 < 12; m0++) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'cal-pill-option' + (m0 === calView.m0 ? ' active' : '');
-      b.setAttribute('role', 'option');
-      b.textContent = locale.startsWith('zh')
-        ? `${m0 + 1}月`
-        : new Date(2000, m0, 1).toLocaleDateString(locale, { month: 'short' });
-      b.addEventListener('click', () => {
+      const b = createStandMenuRow({
+        value: String(m0),
+        label: locale.startsWith('zh')
+          ? `${m0 + 1}月`
+          : new Date(2000, m0, 1).toLocaleDateString(locale, { month: 'short' }),
+        selected: m0 === calView.m0,
+      });
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        box.remove();
+        pillListboxEl = null;
         calView.m0 = m0;
         renderCalendar(pop);
       });
       box.appendChild(b);
     }
   }
-  const pRect = pill.getBoundingClientRect();
-  const popRect = pop.getBoundingClientRect();
-  box.style.left = `${pRect.left - popRect.left}px`;
-  box.style.top = `${pRect.bottom - popRect.top + 4}px`;
-  pop.appendChild(box);
+  document.body.appendChild(box);
+  placeStandPopover(box, pill, { minWidth: 88, maxWidth: 160 });
   pillListboxEl = box;
 }
 

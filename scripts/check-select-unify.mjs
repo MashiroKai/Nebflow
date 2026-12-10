@@ -68,6 +68,7 @@ const FROZEN_NATIVE_SELECT_FILES = new Set([
   'js/botMode.js',
   'js/chat.js',
   'js/daemonPanel.js',
+  'js/fleetUpdate.js',
   'js/gitVizView.js',
   'js/llmFailureCard.js',
   'js/mcpCard.js',
@@ -77,6 +78,8 @@ const FROZEN_NATIVE_SELECT_FILES = new Set([
   'js/sidebar/providersUi.js',
   'js/sidebar/webSearchSettings.js',
   'js/socialPanel.js',
+  'js/termSearch.js',
+  'js/updateCheck.js',
   'js/usageDashboard.js',
 ]);
 

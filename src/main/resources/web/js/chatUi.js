@@ -253,9 +253,9 @@ const SEARCH_SHELL = `
                   aria-haspopup="dialog" aria-expanded="false" data-tab="date"></button>
         </div>
         <div class="search-filters">
-          <button id="search-scope" type="button" class="cfg-select" aria-haspopup="menu" aria-expanded="false"></button>
-          <button id="search-agent" type="button" class="cfg-select" aria-haspopup="menu" aria-expanded="false"></button>
-          <button id="search-tool" type="button" class="cfg-select" aria-haspopup="menu" aria-expanded="false"></button>
+          <button id="search-scope" type="button" class="cfg-select stand-select-trigger" aria-haspopup="listbox" aria-expanded="false"></button>
+          <button id="search-agent" type="button" class="cfg-select stand-select-trigger" aria-haspopup="listbox" aria-expanded="false"></button>
+          <button id="search-tool" type="button" class="cfg-select stand-select-trigger" aria-haspopup="listbox" aria-expanded="false"></button>
           <button id="search-go" class="glass-control cfg-btn cfg-btn-sm">Search</button>
         </div>
         <div id="search-date-popover" role="dialog" hidden></div>

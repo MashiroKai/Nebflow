@@ -177,8 +177,10 @@ test('plugins panel renders Bot/General/Project tags, configures >1 projects, cl
   await genCard.locator('[data-plugin-item]').click();
   const genScopeBox = genCard.locator('[data-plugin-projects="general-helper"]');
   await expect(genScopeBox).toBeVisible();
-  await genScopeBox.locator('input[type="checkbox"][value="stand"]').check();
-  await genScopeBox.locator('input[type="checkbox"][value="alpha"]').check();
+  await genScopeBox.locator('.stand-select-trigger').click();
+  await page.locator('.stand-select-menu .stand-select-item[data-value="stand"]').click();
+  await page.locator('.stand-select-menu .stand-select-item[data-value="alpha"]').click();
+  await page.keyboard.press('Escape');
   await genScopeBox.locator('[data-plugin-projects-save]').click();
 
   await expect.poll(() => putRequests.length).toBe(1);
