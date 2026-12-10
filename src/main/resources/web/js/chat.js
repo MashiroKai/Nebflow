@@ -4401,19 +4401,38 @@ const renderAttachmentFace = attachmentFace;
  *  target: optional { attPreviewEl, attachments } for non-primary windows.
  *  Defaults to the primary window's attPreview + pendingAttachments so existing
  *  call sites are unaffected. */
-function syncDraftAfterAttachmentRemoval(attachments) {
-  if (!activeView || !activeView.sessionId || attachments !== activeView.pendingAttachments) return;
+function syncDraftAfterAttachmentRemoval(attachments, att, target) {
+  const v = activeView;
+  if (!v) return;
+  const isPrimaryStrip = !target || !target.attPreviewEl || target.attPreviewEl === v.dom?.attPreview;
+  if (!isPrimaryStrip && attachments !== v.pendingAttachments) return;
+  if (Array.isArray(v.pendingAttachments) && attachments !== v.pendingAttachments) {
+    const liveIdx = v.pendingAttachments.indexOf(att);
+    if (liveIdx >= 0) {
+      v.pendingAttachments.splice(liveIdx, 1);
+    } else if (att && att.id) {
+      const byId = v.pendingAttachments.findIndex(a => a && a.id === att.id);
+      if (byId >= 0) v.pendingAttachments.splice(byId, 1);
+    }
+  }
+  const sid = v.sessionId || state.activeSessionId;
+  if (!sid) return;
+  if (typeof v.saveDraft === 'function') v.saveDraft(sid);
   import('./sidebar.js').then(({ saveInputDraft }) => {
-    if (activeView && activeView.sessionId) saveInputDraft(activeView.sessionId, activeView);
+    saveInputDraft(sid, v);
   }).catch(() => {});
 }
 
 function removeAttachmentFromStrip(attachments, att, idx, target) {
   const removeIdx = attachments.indexOf(att);
   if (removeIdx >= 0) attachments.splice(removeIdx, 1);
-  else if (idx >= 0 && idx < attachments.length) attachments.splice(idx, 1);
+  else if (att && att.id) {
+    const byId = attachments.findIndex(a => a && a.id === att.id);
+    if (byId >= 0) attachments.splice(byId, 1);
+    else if (idx >= 0 && idx < attachments.length) attachments.splice(idx, 1);
+  } else if (idx >= 0 && idx < attachments.length) attachments.splice(idx, 1);
   renderAttachmentPreview(target);
-  syncDraftAfterAttachmentRemoval(attachments);
+  syncDraftAfterAttachmentRemoval(attachments, att, target);
 }
 
 function renderAttachmentPreviewInner(target) {

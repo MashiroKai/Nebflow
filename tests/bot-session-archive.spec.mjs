@@ -32,7 +32,7 @@ function createFixtureState() {
       {
         id: 'bot-helper',
         name: 'CodeHelper',
-        intro: '代码助手',
+        intro: '个人助手',
         sessionId: 'bot-sess-helper',
         avatar: { color: '#6366f1', pattern: [] },
         isDefault: false,

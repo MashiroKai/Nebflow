@@ -26,14 +26,18 @@ import { setHtmlTree } from '../dom.js';
  *  @param {string} [label] 可访问名（缺省 = common.remove）
  */
 export function attachmentRemoveButton(onRemove, label) {
-  const rm = document.createElement('div');
+  const rm = document.createElement('button');
+  rm.type = 'button';
   rm.className = 'att-remove';
   setHtmlTree(rm, CLOSE_X_SVG);
-  rm.setAttribute('role', 'button');
   const text = label || t('common.remove');
   rm.setAttribute('aria-label', text);
   rm.title = text;
-  rm.onclick = onRemove;
+  rm.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onRemove?.(e);
+  });
   return rm;
 }
 

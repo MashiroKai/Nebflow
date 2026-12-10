@@ -2096,6 +2096,7 @@ export function restoreInputDraft(sessionId, view) {
   view = view || chatViews.primary;
   if (!view?.dom?.input) return;
   const input = view.dom.input;
+  const ticket = (view._draftRestoreTicket = (view._draftRestoreTicket || 0) + 1);
   const draft = state.sessionInputDrafts[sessionId];
   const storeText = getDraft(draftKeyForSession(sessionId));
   const textToRestore = storeText || (draft && typeof draft.text === 'string' && draft.text.trim() ? draft.text : '');
@@ -2103,8 +2104,9 @@ export function restoreInputDraft(sessionId, view) {
     setComposerText(input, textToRestore);
     view.pendingAttachments = Array.isArray(draft?.attachments) ? JSON.parse(JSON.stringify(draft.attachments)) : [];
     import('./chat.js').then(({ renderAttachmentPreview }) => {
+      if (view._draftRestoreTicket !== ticket) return;
       setActiveView(view);
-      renderAttachmentPreview();
+      renderAttachmentPreview({ attPreviewEl: view.dom?.attPreview, attachments: view.pendingAttachments });
     });
   } else {
     input.value = '';
