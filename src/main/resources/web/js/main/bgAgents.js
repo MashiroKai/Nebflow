@@ -2422,8 +2422,11 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   // = 平台内建执行器（词由词表给）；其余是外部 CLI 名（逐字上屏，不翻译、不改写）。
   // 图形走既有唯一发点 executorIcon（与任务列/链视图/执行器选择器同族）。缺席 ⇒ 零渲染。
   const executorRaw = String((opts.registryRow && opts.registryRow.executor) || info.executor || '').trim();
+  const executorNorm = executorRaw.toLowerCase();
   const executorWord = executorRaw
-    ? (executorRaw === 'nebflow' ? t('subagents.executorBuiltin') : executorRaw)
+    ? ((executorNorm === 'nebflow' || executorNorm === 'stand' || executorNorm === 'builtin')
+      ? t('subagents.executorBuiltin')
+      : executorRaw)
     : '';
   const executorPart = executorWord
     ? '<span class="bg-task-executor" title="' + escapeHtml(t('subagents.executorTip', { name: executorWord })) + '">'
