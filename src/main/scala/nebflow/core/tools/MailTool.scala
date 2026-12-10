@@ -772,12 +772,23 @@ Delivery follows recipient state (there is no delivery parameter to set):
                                   //   2. 其余 ⇒ 通用的「不认识的地址」显式错误 —— 无团队
                                   //      专用错误码、无特判、无静默兜底（作者裁定：团队名
                                   //      此后走这条通用错误）。
-                                  ProjectRuntimeRegistry
-                                    .get(address)
-                                    .flatMap {
-                                      case Some(_) => IO.pure(Left(projectTriggerUnsupportedError(address)))
-                                      case None => IO.pure(Left(unresolvableError(address, roleOf(ctx))))
-                                    }
+                                  val r = roleOf(ctx)
+                                  if r == SenderRole.Standalone then
+                                    deliverToSessionOrReject(
+                                      address,
+                                      withChainAnnotation(effectiveMessage, chainId),
+                                      blocks,
+                                      ctx,
+                                      system,
+                                      r
+                                    )
+                                  else
+                                    ProjectRuntimeRegistry
+                                      .get(address)
+                                      .flatMap {
+                                        case Some(_) => IO.pure(Left(projectTriggerUnsupportedError(address)))
+                                        case None => IO.pure(Left(unresolvableError(address, r)))
+                                      }
                                 end if
                         end match
                       }
@@ -866,15 +877,15 @@ Delivery follows recipient state (there is no delivery parameter to set):
     else None
 
   private def rootFace: String =
-    "\"delegate:<id>\"/\"kernel:<id>\"（续聊）、\"node:<节点id或名>\"（已登记 delegate 链）或 \"ask:<会话id>\"（canvas 文件问答会话）——项目地址（project:<名> 或裸挂载项目名）不是 Mail 面，派发走 Delegate"
+    "\"delegate:<id>\"/\"kernel:<id>\"（续聊）、\"node:<节点id或名>\"（已登记 delegate 链）、\"ask:<会话id>\"（canvas 文件问答会话）或 \"<replyTo>\"（已存在的 Bot/Root 会话 id）——项目地址（project:<名> 或裸挂载项目名）不是 Mail 面，派发走 Delegate"
   private def dispatcherFace: String = "\"Nebula\"（root）或 \"node:<节点id或名>\""
 
   private def delegateFace: String =
     "\"node:<节点id或名>\"（你自己作用域链图内的节点）或 \"Nebula\"（向根会话汇报中间读数/阻断——续命派生实例同享此腿）"
 
-  /** 普通会话（原团队成员面）在团队地址面退役后**没有**自己的 Mail 地址面。 */
+  /** 普通会话 / Bot 会话可通过已存在的 Bot/Root 会话 id（replyTo / botSessionId）投递转交回执与催办。 */
   private def standaloneFace: String =
-    "无 —— 只有项目分发器、delegate 会话与 Nebula root 拥有 Mail 地址面（团队地址面已于 2026-11-04 整体退役）"
+    "\"<replyTo>\"（已存在的 Bot/Root 会话 id，用于转交回执与催办）"
 
   /** 分层地址面的显式越界报错（细则：错误消息必须指明**该角色的合法地址面**）。 */
   private def outOfFaceError(address: String, role: SenderRole): ToolError =
@@ -1032,14 +1043,15 @@ Delivery follows recipient state (there is no delivery parameter to set):
             )
           )
     else if role == SenderRole.Root then
-      // Nebula 的裸名形态 = 裸项目名。Project-trigger 拆除后：命中已挂载项目 ⇒
-      // 与 `project:` 形态同款显式拒绝（零触发）；未命中 ⇒ 显式 unresolvable。
-      // 注册表探测在此只作**分类**（这是不是项目名），不作触发。
       Some(
-        ProjectRuntimeRegistry.get(address).flatMap {
-          case Some(_) => IO.pure(Left(projectTriggerUnsupportedError(address)))
-          case None => IO.pure(Left(unresolvableError(address, role)))
-        }
+        deliverToSessionOrReject(
+          address,
+          withChainAnnotation(message, chainId),
+          blocks,
+          ctx,
+          system,
+          role
+        )
       )
     else if role == SenderRole.Dispatcher then
       // 分发器不给自己项目发（细则）——裸名一律越界报错。
@@ -1047,6 +1059,77 @@ Delivery follows recipient state (there is no delivery parameter to set):
     else None
     end if
   end layeredRoute
+
+  private def deliverToSessionOrReject(
+    address: String,
+    message: String,
+    blocks: Option[List[ContentBlock]],
+    ctx: ToolContext,
+    system: ActorSystem,
+    role: SenderRole
+  ): IO[Either[ToolError, String]] =
+    ProjectRuntimeRegistry.get(address).flatMap {
+      case Some(_) => IO.pure(Left(projectTriggerUnsupportedError(address)))
+      case None =>
+        if ctx.sessionId.contains(address) then
+          IO.pure(Left(ToolError(s"Address '$address' is your own (self) session — cannot mail yourself.")))
+        else if !nebflow.shared.SessionScope.isMainSession(address) ||
+          nebflow.core.delegate.DelegateSessions.isDelegateSession(Some(address)) ||
+          nebflow.core.ask.AskSessions.isAskSession(Some(address))
+        then IO.pure(Left(unresolvableError(address, role)))
+        else
+          val eventType = if isDispatcherMailInterrupt(message) then "interrupt" else "info"
+          (ctx.sharedResources, ctx.actorSystem) match
+            case (Some(res), Some(sys)) =>
+              res.agentRegistry.get.flatMap { reg =>
+                reg.get(address) match
+                  case Some(rec) if rec.kind == AgentKind.Root && rec.ref != null =>
+                    sys.isAlive(rec.ref.path).flatMap {
+                      case true =>
+                        sendMail(rec.ref, s"session ${address.take(8)}", message, blocks, eventType, ctx, sys)
+                      case false =>
+                        activateAndDeliverSession(address, message, blocks, eventType, res, sys, ctx, role)
+                    }
+                  case Some(_) =>
+                    IO.pure(Left(unresolvableError(address, role)))
+                  case None =>
+                    activateAndDeliverSession(address, message, blocks, eventType, res, sys, ctx, role)
+                end match
+              }
+            case _ =>
+              IO.pure(Left(unresolvableError(address, role)))
+          end match
+    }
+
+  private def activateAndDeliverSession(
+    address: String,
+    message: String,
+    blocks: Option[List[ContentBlock]],
+    eventType: String,
+    res: AgentRuntimePort,
+    sys: ActorSystem,
+    ctx: ToolContext,
+    role: SenderRole
+  ): IO[Either[ToolError, String]] =
+    val store = res.sessionStore
+    if store == null then IO.pure(Left(unresolvableError(address, role)))
+    else
+      store.getSessionMeta(address).flatMap {
+        case None => IO.pure(Left(unresolvableError(address, role)))
+        case Some(meta) =>
+          liveActorOrActivate(address, res, sys, ctx).flatMap {
+            case Some(ref) =>
+              sendMail(ref, s"session ${address.take(8)}", message, blocks, eventType, ctx, sys)
+            case None =>
+              IO.pure(
+                Left(
+                  ToolError(
+                    s"Session '$address' exists (${meta.name}) but could not be activated for Mail delivery."
+                  )
+                )
+              )
+          }
+      }
 
   /**
    * chainId 逐字进注入文本（R-18；腿②③一致）。只影响注入体——**不落 Mail 自身任何库**

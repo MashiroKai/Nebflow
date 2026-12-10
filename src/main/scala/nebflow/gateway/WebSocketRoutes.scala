@@ -1208,19 +1208,7 @@ class WebSocketRoutes(
       deliver.handleErrorWith(e => IO.pure(Left(nebflow.core.tools.ToolError(s"转交失败: ${e.getMessage}"))))
     }
     nebflow.core.HandoffToBotPort.install { req =>
-      val refsLine =
-        if req.contextRefs.isEmpty then ""
-        else s"\n· 上下文引用：${req.contextRefs.map(_.noSpaces).mkString(", ")}"
-      val rendered =
-        s"来自会话转交（${req.sourceSessionId}）\n\n【任务】${req.taskTitle}\n· 详情：${req.taskDetail}$refsLine"
-      val metadata = io.circe.JsonObject(
-        "sourceSessionId" -> req.sourceSessionId.asJson,
-        "targetBotId" -> req.targetBotId.asJson,
-        "targetBotName" -> req.targetBotName.asJson,
-        "taskTitle" -> req.taskTitle.asJson,
-        "taskDetail" -> req.taskDetail.asJson,
-        "contextRefs" -> Json.fromValues(req.contextRefs).asJson
-      )
+      val (rendered, metadata) = nebflow.core.tools.HandoffToBotTool.renderHandoffEnvelope(req)
       handleBridgeAgentCommand(
         req.targetSessionId,
         AgentCommand.ExternalEvent("handoff", "inject", rendered, metadata, None)

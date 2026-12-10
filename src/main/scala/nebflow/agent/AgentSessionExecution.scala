@@ -961,6 +961,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               isTeamLead = isTeamLead,
               isRootAgent = isRootAgent,
               isTempSession = isTempSession,
+              isBotSession = !isTempSession && botRecordOpt.isDefined,
               mountedProjectsText = mountedProjectsText,
               executorsText = executorsText,
               identitySelfText = identitySelfText,

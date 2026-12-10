@@ -26,3 +26,8 @@
 - [ ] **GATE (User Confirmation Required)**: Confirm two-panel HTML preview (`20261208_181323_Stand.html`) before any frontend UI implementation (P4)
 - [ ] **GATE (Authorization Required)**: Authorize dedicated un-checked-out integration target or primary checkout switch before enabling live single-writer landing on `feat/base` (P3)
 - [ ] **GATE (Authorization Required)**: Authorize batch deletion list from dry-run `cleanup plan` before removing any historical worktree (P5)
+
+## Backlog（显式登记 · 未排期，待前置依赖满足后立项）
+- [ ] **构建缓存复用（规范 P5 后半）** — 前置依赖：单写者落地开关上线（P3）、分支验收队列候选构建与门禁路径稳定运行且隔离工作树回收机制就绪（P2/P5 前半）。
+- [ ] **外部仓 PR / squash 渠道** — 前置依赖：目标仓交付策略支持外部分支推送与 squash/PR 映射（P1/P3）、单写者落地契约与 `DeliveryReceipt` 溯源字段定型。
+- [ ] **插件打包与挂载验证** — 前置依赖：`plugin-seed-parity` 与 `tools/stand-plugins` 安装/挂载校验链路就绪、验收队列门禁接入插件打包产物的自动化回归测试。

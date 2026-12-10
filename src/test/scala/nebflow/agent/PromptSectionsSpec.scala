@@ -1071,4 +1071,22 @@ class PromptSectionsSpec extends munit.FunSuite:
       )
     }
 
+  test("bot session receives bidirectional handoff reporting obligations while non-bot sessions do not"):
+    withIsolatedDataRoot {
+      val botBlocks = buildConditionalBlocks(PromptContext(isBotSession = true, isRootAgent = true))
+      assert(botBlocks.contains("转交任务回报义务"), botBlocks)
+      assert(botBlocks.contains("replyTo"), botBlocks)
+      assert(botBlocks.contains("禁止静默执行"), botBlocks)
+      assert(botBlocks.contains("任务标题 + 第一步计划 + 预计节点"), botBlocks)
+      assert(botBlocks.contains("里程碑 / 关卡 / 阻塞"), botBlocks)
+      assert(botBlocks.contains("已完成 / 未完成清单 + 证据路径"), botBlocks)
+      assert(botBlocks.contains("无法开工也要向 `replyTo` 回一条说明原因"), botBlocks)
+
+      val tempBlocks = buildConditionalBlocks(PromptContext(isTempSession = true, isBotSession = false))
+      assert(!tempBlocks.contains("转交任务回报义务"), tempBlocks)
+
+      val rootOnlyBlocks = buildConditionalBlocks(PromptContext(isRootAgent = true, isBotSession = false))
+      assert(!rootOnlyBlocks.contains("转交任务回报义务"), rootOnlyBlocks)
+    }
+
 end PromptSectionsSpec
