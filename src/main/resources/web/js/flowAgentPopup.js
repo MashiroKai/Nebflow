@@ -612,7 +612,7 @@ export function openStepPopup(stepId, nodeLabel, agentName, flowName, nodeSessio
     entry.historyLoaded = true;
     setActiveView(entry.view);
     entry.view.pagination.pendingInitialLoad = true;
-    sendTrackedGetHistory(entry.view, nodeSessionId, { limit: 100 });
+    sendTrackedGetHistory(entry.view, nodeSessionId, { limit: 40, maxBytes: 128 * 1024 });
   }
 }
 

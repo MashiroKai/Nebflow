@@ -283,3 +283,43 @@ class WsHistoryPageCapSpec extends CatsEffectSuite:
       PathUtil.setDataRoot(savedRoot)
       os.remove.all(os.Path(tmpDir, os.pwd))
     })
+
+  test("bg-agent effectiveMaxBytes=80KiB compacts 500KiB tool output on historyPage WS projection"):
+    val savedRoot = PathUtil.dataRoot
+    val tmpDir = Files.createTempDirectory("nb-history-bgagent-cap")
+    PathUtil.setDataRoot(os.Path(tmpDir, os.pwd))
+    val root = os.Path(tmpDir, os.pwd)
+    val sid = "delegate-bg-cap-test"
+    val hugeToolOut = "line-payload-" * (40 * 1024) // ~520 KB
+    val msgs: List[UiMessage] = List(
+      UiMessage.User("dispatch brief", timestamp = 1000L, injected = true),
+      UiMessage.Tool(
+        label = "Bash(long.sh)",
+        summary = "cat huge.log",
+        content = hugeToolOut,
+        isError = false,
+        input = """{"command":"cat huge.log"}"""
+      )
+    )
+    os.makeDir.all(root / "sessions")
+    os.write.over(root / "sessions" / s"$sid.ui.json", msgs.asJson.noSpaces)
+    (for
+      store <- IO(new SessionStore(root / "sessions", root / "tasks"))
+      frame <- WsSessionChatHandlers.fetchHistoryPageFrame(
+        store,
+        sid,
+        limit = 30,
+        beforeIndex = None,
+        effectiveMaxBytes = 80 * 1024,
+        knownFingerprint = None
+      )
+      frameBytes = frame.noSpaces.getBytes(UTF_8).length
+      _ = assert(frameBytes <= 112 * 1024, s"expected <=112KiB WS frame, got $frameBytes")
+      lastContent = frame.hcursor.downField("messages").downArray.right.get[String]("content").toOption
+        .orElse(frame.hcursor.downField("messages").downArray.get[String]("content").toOption)
+        .getOrElse("")
+      _ = assert(lastContent.endsWith("[truncated for WebSocket frame size]"), s"expected truncated content suffix, got tail=${lastContent.takeRight(60)}")
+    yield ()).guarantee(IO.blocking {
+      PathUtil.setDataRoot(savedRoot)
+      os.remove.all(os.Path(tmpDir, os.pwd))
+    })

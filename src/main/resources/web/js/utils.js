@@ -2501,8 +2501,15 @@ export function mountToolCardBody(card, { detailHtml = '', promptText = null, co
   const body = document.createElement('div');
   body.className = 'body';
   contentEl.appendChild(body);
-  const total = (content ? String(content).split('\n').length : 0)
-    + (promptText ? String(promptText).split('\n').length : 0);
+  const countLines = (s) => {
+    const str = String(s);
+    let n = 1;
+    let idx = -1;
+    while ((idx = str.indexOf('\n', idx + 1)) !== -1) n++;
+    return n;
+  };
+  const total = (content ? countLines(content) : 0)
+    + (promptText ? countLines(promptText) : 0);
   card.dataset.nfToolFoldTotal = String(total);
   card.setAttribute('aria-expanded', 'false');
   // 展开提示走 title（无视觉噪声的可达性面；i18n 键沿用同批成对键）
