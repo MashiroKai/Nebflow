@@ -1206,6 +1206,7 @@ button.fm-req-decline:focus-visible {
   scrollbar-width: none;
   display: flex;
   flex-direction: column;
+  justify-content: flex-start;
   gap: var(--ds-space-inline-gap);
   /* 窗头让位 = 令牌派生量（不是又一个手写数）：
        padding-top = --fm-head-clear（窗头高 + 净空）

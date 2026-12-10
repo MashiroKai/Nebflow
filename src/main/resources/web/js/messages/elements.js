@@ -1,6 +1,6 @@
 // messages.js 拆分(FE组件化试点 2026-09-27):元素与头像助手 可复用模块(行为保持)。
 import { platformDisplay } from '../neblink.js';
-import { avatarNodeFor, attachAvatarFallback } from '../avatarRender.js';
+import { avatarNodeFor, attachAvatarFallback, avatarFallbackText, renderDefaultAvatarGlyph } from '../avatarRender.js';
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -15,13 +15,15 @@ function avatarEl(person, size) {
   // —— 本地层（`localStore.readAvatar`，键 = userId）命中 ⇒ 直接拿 objectURL，
   // **零网络、零重取**；未命中 ⇒ 回落既有解码复用池 + 远端直拉（零回归），且由
   // 本地层低频补字节供下一次开窗命中。判据面（有无 avatarUrl）与改前逐字相同。
-  const fallback = ((person && (person.name || person.neblinkId)) || '?').trim().charAt(0).toUpperCase();
+  const fallback = avatarFallbackText(person);
   const node = person ? avatarNodeFor(person) : null;
   if (node) {
     attachAvatarFallback(node, a, fallback);
     a.appendChild(node);
-  } else {
+  } else if (fallback) {
     a.textContent = fallback;
+  } else {
+    renderDefaultAvatarGlyph(a);
   }
   a.setAttribute('aria-hidden', 'true');
   return a;

@@ -1374,10 +1374,10 @@ object FriendCodecs:
   // 注意不能用 get[Option].orElse：circe 的 Option 解码对「字段缺席」也
   // 成功返回 None，orElse 永远不可达——必须以 focus 区分缺席/为 null。
 
-  /** 字段回退读：primary 缺席或为 null → fallback；都缺席 → None。 */
+  /** 字段回退读：primary 缺席或为 null/空白 → fallback；都缺席 → None。 */
   private def strOr(c: HCursor, primary: String, fallback: String): Option[String] =
     def pick(name: String): Option[String] =
-      c.downField(name).focus.flatMap(v => if v.isNull then None else v.asString)
+      c.downField(name).focus.flatMap(v => if v.isNull then None else v.asString.filter(_.trim.nonEmpty))
     pick(primary).orElse(pick(fallback))
 
   /**
@@ -1389,7 +1389,7 @@ object FriendCodecs:
   private def displayNameOf(c: HCursor): String =
     strOr(c, "display_name", "name")
       .orElse(strOr(c, "username", "neblinkId"))
-      .orElse(c.downField("userId").focus.flatMap(v => if v.isNull then None else v.asString))
+      .orElse(c.downField("userId").focus.flatMap(v => if v.isNull then None else v.asString.filter(_.trim.nonEmpty)))
       .getOrElse("")
 
   private[neblink] def flatFriendSummary(c: HCursor): Decoder.Result[FriendSummary] =

@@ -39,7 +39,7 @@ import { h } from './dom.js';
 import * as api from './friendsApi.js';
 import { personLabel, conversationSnapshot } from './messages.js';
 import { onMessage } from './ws.js';
-import { avatarNodeFor, attachAvatarFallback } from './avatarRender.js';
+import { avatarNodeFor, attachAvatarFallback, avatarFallbackText, renderDefaultAvatarGlyph } from './avatarRender.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
@@ -70,13 +70,15 @@ function el(tag, cls, text) {
 /** 头像节点（复用 `avatarRender.avatarNodeFor` 唯一实现；无头像 ⇒ 首字母）。 */
 function avatarNode(person, size) {
   const wrap = el('span', `fm-avatar fm-avatar-${size}`);
-  const fallback = ((person && (person.name || person.neblinkId)) || '?').trim().charAt(0).toUpperCase();
+  const fallback = avatarFallbackText(person);
   const node = person ? avatarNodeFor(person) : null;
   if (node) {
     attachAvatarFallback(node, wrap, fallback);
     wrap.appendChild(node);
-  } else {
+  } else if (fallback) {
     wrap.textContent = fallback;
+  } else {
+    renderDefaultAvatarGlyph(wrap);
   }
   wrap.setAttribute('aria-hidden', 'true');
   return wrap;
@@ -416,7 +418,7 @@ function renderBody() {
     hero.appendChild(idText);
   } else {
     const f = current?.conv || {};
-    hero.appendChild(avatarNode({ name: f.name, neblinkId: f.neblinkId, avatarUrl: f.avatarUrl }, 40));
+    hero.appendChild(avatarNode({ userId: f.userId, name: f.name, neblinkId: f.neblinkId, avatarUrl: f.avatarUrl }, 40));
     const idText = el('div', 'pf-hero-id');
     idText.appendChild(el('div', 'pf-hero-name', subjectTitle()));
     idText.appendChild(el('div', 'pf-hero-sub', f.neblinkId || ''));

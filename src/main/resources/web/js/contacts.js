@@ -47,7 +47,7 @@ import { bindImeGuard, isImeComposing, commitEnter } from './imeGuard.js';
 import { buildFieldShell } from './socialSearchCore.js';
 // 头像渲染单点（sessperf Phase B · 2026-09-20）：本文件此前的第二份 `avatarEl`
 // 已收敛到 `avatarRender.avatarNodeFor`（判据：两份实现必然漂移）。
-import { avatarNodeFor, attachAvatarFallback } from './avatarRender.js';
+import { avatarNodeFor, attachAvatarFallback, avatarFallbackText, renderDefaultAvatarGlyph } from './avatarRender.js';
 // 本地优先名册层（sessperf Phase B · 2026-09-20）：好友列表首帧来源 = 本地层
 // 快照（同步、零网络），网络腿降为增量核对 —— 唯一属主 `localStore.js`。
 import { readRoster, writeRoster, isLocalStoreEnabled } from './localStore.js';
@@ -302,13 +302,15 @@ function avatarEl(person, size) {
   // （`createElement('img') + img.src`，连会话内解码池都不走）⇒ 收敛到
   // `avatarRender.avatarNodeFor`（唯一实现：本地层 objectURL 优先 → 未命中回落
   // 远端 URL + 解码复用池）。判据面（有无头像）与改前逐字相同。
-  const fallback = ((person && (person.name || person.neblinkId)) || '?').trim().charAt(0).toUpperCase();
+  const fallback = avatarFallbackText(person);
   const node = person ? avatarNodeFor(person) : null;
   if (node) {
     attachAvatarFallback(node, a, fallback);
     a.appendChild(node);
-  } else {
+  } else if (fallback) {
     a.textContent = fallback;
+  } else {
+    renderDefaultAvatarGlyph(a);
   }
   a.setAttribute('aria-hidden', 'true');
   return a;
@@ -1121,12 +1123,15 @@ function buildResultCard() {
   // displayName 永不空（服务端 fallback 链镜像）、relation_status 六态。
   // 分层结构（微信式）：头像 / 显示名 / @Username。
   const person = el('div', 'fm-result-person');
-  person.appendChild(avatarEl({ avatarUrl: r.avatar, name: r.displayName }, 40));
+  person.appendChild(avatarEl({ userId: r.userId, neblinkId: r.username, avatarUrl: r.avatar, name: r.displayName }, 40));
   const meta = el('div', 'fm-row-meta');
-  meta.appendChild(el('div', 'fm-row-name', r.displayName || r.username));
-  if (r.username) {
-    // email 形态（旧 seed 回退）不加 @ 前缀；Username 契约形态加 @
-    meta.appendChild(el('div', 'fm-row-sub', r.username.includes('@') ? r.username : `@${r.username}`));
+  meta.appendChild(el('div', 'fm-row-name', r.displayName || r.username || r.userId || ''));
+  const handle = r.username ? (r.username.includes('@') ? r.username : `@${r.username}`) : '';
+  const idLine = handle && r.userId && r.userId !== r.username
+    ? `${handle} · ${r.userId}`
+    : (handle || (r.userId ? `ID: ${r.userId}` : ''));
+  if (idLine) {
+    meta.appendChild(el('div', 'fm-row-sub', idLine));
   }
   person.appendChild(meta);
   card.appendChild(person);
@@ -1344,13 +1349,20 @@ function buildRequests() {
 }
 
 function requestRow(rq, dir) {
-  const person = dir === 'in' ? rq.from : rq.to;
+  const person = dir === 'in' ? (rq.from || rq) : (rq.to || rq);
   const row = el('div', 'fm-row fm-req-row');
   row.appendChild(avatarEl(person || {}, 36));
   const meta = el('div', 'fm-row-meta');
-  meta.appendChild(el('div', 'fm-row-name', person?.name || person?.neblinkId || ''));
-  // 验证消息优先展示（微信常识），无附言回退号；行尾另附请求时间
-  meta.appendChild(el('div', 'fm-row-sub', rq.note || person?.neblinkId || ''));
+  const displayName = person?.name || person?.neblinkId || person?.userId || '';
+  meta.appendChild(el('div', 'fm-row-name', displayName));
+  const handle = person?.neblinkId
+    ? (person.neblinkId.includes('@') ? person.neblinkId : `@${person.neblinkId}`)
+    : '';
+  const idLine = handle && person?.userId && person.userId !== person.neblinkId
+    ? `${handle} · ${person.userId}`
+    : (handle || (person?.userId ? `ID: ${person.userId}` : ''));
+  if (idLine) meta.appendChild(el('div', 'fm-row-sub fm-req-id', idLine));
+  if (rq.note) meta.appendChild(el('div', 'fm-row-sub', rq.note));
   row.appendChild(meta);
   if (rq.createdAt) row.appendChild(el('span', 'fm-req-time', fmtTime(rq.createdAt)));
 

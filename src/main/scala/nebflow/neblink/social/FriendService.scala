@@ -2103,11 +2103,30 @@ final class FriendService(
 
   def lookupUser(q: String): IO[Either[String, Json]] = withClient(_.lookupUser(q))
 
+  private val searchAvatarCache = new java.util.concurrent.ConcurrentHashMap[String, String]()
+
+  def cachedSearchAvatar(userId: String): Option[String] =
+    Option(searchAvatarCache.get(userId)).filter(_.trim.nonEmpty)
+
   /**
    * 搜索（friend-search-contract §4.1）：username OR email 双键 NOCASE 精确，
    * 网关代理 → neblink-server /api/users/search（替代旧 lookup）。
    */
-  def searchUser(q: String): IO[Either[String, Json]] = withClient(_.searchUser(q))
+  def searchUser(q: String): IO[Either[String, Json]] =
+    withClient(_.searchUser(q)).map {
+      case right @ Right(json) =>
+        val c = json.hcursor
+        if c.get[Boolean]("found").getOrElse(false) then
+          val uc = c.downField("user")
+          for
+            uid <- uc.get[String]("userId").toOption.map(_.trim).filter(_.nonEmpty)
+            av <- uc.get[String]("avatar").toOption.orElse(uc.get[String]("avatarUrl").toOption).map(_.trim).filter(_.nonEmpty)
+          do
+            if searchAvatarCache.size() >= 256 then searchAvatarCache.clear()
+            searchAvatarCache.put(uid, av)
+        right
+      case left => left
+    }
 
   /** [U3] 自定义 NebLink 号 + 可用性检测（网关代理 → neblink-server）。 */
   def setNeblinkId(neblinkId: String): IO[Either[String, Json]] = withClient(_.setNeblinkId(neblinkId))
