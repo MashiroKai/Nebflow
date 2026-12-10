@@ -141,8 +141,34 @@ class AskUserHistoryAttachmentsSpec extends CatsEffectSuite:
       yield
         val raw = os.read(uiFile(sessionsDir, sid))
         assert(!raw.contains("\"attachments\""), s"无附件载荷禁落键（旧形态逐字节不变）：$raw")
+        assert(!raw.contains("\"agentName\""), s"无 agentName 载荷禁落键：$raw")
+        assert(!raw.contains("\"ownerName\""), s"无 ownerName 载荷禁落键：$raw")
         assert(raw.contains("\"type\":\"askUser\""), s"提问行仍照常落盘：$raw")
         assert(raw.contains("\"requestId\":\"asknb-hist-4\""), s"既有 requestId 键不受影响：$raw")
+    }
+  }
+
+  test("⑧ 帧带 agentName/ownerName/project/nodeName ⇒ 落盘并历史读回保留真实来源名") {
+    withStore { (store, _) =>
+      val sid = "askhist-bot-source"
+      val frame = askFrame(
+        "requestId" -> Json.fromString("asknb-hist-5"),
+        "agentName" -> Json.fromString("PhysicsBot"),
+        "ownerName" -> Json.fromString("delegate-batch-1"),
+        "project" -> Json.fromString("stand"),
+        "nodeName" -> Json.fromString("solver")
+      )
+      for
+        _ <- store.appendUiMessages(sid, List(WebSocketRoutes.askUserRowFromFrame(frame)))
+        _ <- store.flushPendingUiWrites
+        (rows, total) <- store.getUiMessages(sid, 0, 10)
+      yield
+        assertEquals(total, 1)
+        val row = rows.collectFirst { case a: UiMessage.AskUser => a }.get
+        assertEquals(row.agentName, Some("PhysicsBot"))
+        assertEquals(row.ownerName, Some("delegate-batch-1"))
+        assertEquals(row.project, Some("stand"))
+        assertEquals(row.nodeName, Some("solver"))
     }
   }
 end AskUserHistoryAttachmentsSpec

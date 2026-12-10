@@ -299,3 +299,19 @@ object BotIdentityResolver:
                     }
             checkCandidate(candidates)
           }
+
+  /**
+   * Resolve the display source name for an `askUser` / `sendConfirm` card:
+   * for Bot sessions (`sessionKind = "bot"`), returns the Bot's configured
+   * `name` (`displayName`, including a customized `bot-default` name); for
+   * non-Bot or unnamed sessions, falls back to `fallbackAgentName`.
+   */
+  def resolveAskSourceAgent(
+    sessionId: Option[String],
+    fallbackAgentName: String,
+    sessionStore: SessionStore,
+    botStore: BotStore = BotStore.default
+  ): IO[String] =
+    resolveForSession(sessionId, sessionStore, botStore)
+      .handleErrorWith(_ => IO.pure(None))
+      .map(_.map(_.name.trim).filter(_.nonEmpty).getOrElse(fallbackAgentName))

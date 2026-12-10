@@ -1899,7 +1899,7 @@ private[agent] object AgentProcessing:
         // the InteractionHub — no ForwardAskUser relay chain. The hub holds
         // replyTo, renders the question in the Nebula window (sessionId =
         // rootSessionId + source attribution) and routes the answers back.
-        val srcAgent = agentDef.name
+        BotIdentityResolver.resolveAskSourceAgent(state.sessionId, agentDef.name, resources.sessionStore).flatMap { srcAgent =>
         val srcSession = state.sessionId.getOrElse("")
         val rootSid =
           Option(state.session.rootSessionId).filter(_.nonEmpty).getOrElse(state.sessionId.getOrElse(""))
@@ -2014,6 +2014,7 @@ private[agent] object AgentProcessing:
               replyToOpt.fold(IO.unit)(replyTo => (replyTo ! failure).attempt.void)
         }
         sendIO *> IO.pure(processing(agentDef, resources, depth, parentRef, state, pending))
+        }
 
       // --- Set permission deferred while processing (P1 fallback, hub absent) ---
       case AgentCommand.SetPermissionDeferred(deferred) =>

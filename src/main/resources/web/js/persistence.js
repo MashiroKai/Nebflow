@@ -55,7 +55,7 @@ import { renderGateBegin, renderGateEnd } from './chat/renderGate.js'; // perf �
 import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
 // quote-message 一期：被引用者名（助手/工具/提问行）= agent 显示名 —— ownAgentName
 // （会话行）缺席时回落 rootDisplayName（叶模块，只读 state，无环）。
-import { rootDisplayName } from './rootName.js';
+import { rootDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 
 // ---------- AI message badge (no duration) ----------
 // Builds the unified v1.2 footer pill (time + copy), matching finishAi() in
@@ -1003,7 +1003,15 @@ export function restoreFromStorage(opts = {}) {
       bubble.className = 'bubble ai';
       row.appendChild(bubble);
       chat.appendChild(row);
-      renderAskUserHistory(bubble, m.items, askUserAnswerText(msgs, i), m.requestId, m.attachments, askUserAnswerAtts(msgs, i));
+      renderAskUserHistory(
+        bubble,
+        m.items,
+        askUserAnswerText(msgs, i),
+        m.requestId,
+        m.attachments,
+        askUserAnswerAtts(msgs, i),
+        { project: m.project, nodeName: m.nodeName, ownerName: m.ownerName, agentName: m.agentName, sessionId: state.activeSessionId }
+      );
       // R5（作者裁定 = 补上，2026-09-14）：历史 askUser 卡原**不挂** footer，而 live
       // ask 行（chat.js）与历史 ask 问答行都挂 ⇒ 卡片 footer 奇偶不一致。现补一枚
       // 药丸（复用同一 builder ⇒ 分隔符守卫与三面形态同源）。`AskUser` 落盘无
@@ -1581,7 +1589,7 @@ function buildHistoryRow(m, i, ctx) {
       row.dataset.msgId = historyMsgId(i);
       attachQuoteMenu(row, {
         kind: 'ask', question: askUserQuestionText(m.items),
-        senderRole: 'askUser', senderName: ownAgentName() || rootDisplayName(), ts: m.timestamp || Date.now(),
+        senderRole: 'askUser', senderName: (m.agentName && m.agentName !== ROOT_AGENT_KEY ? m.agentName : '') || ownAgentName() || rootDisplayName(), ts: m.timestamp || Date.now(),
       });
       const bubble = document.createElement('div');
       bubble.className = 'bubble ai';
@@ -1592,7 +1600,15 @@ function buildHistoryRow(m, i, ctx) {
       // 落盘行顶层 `attachments`（后端历史恢复腿 `handleGetHistory` → `getHistoryPage`
       // → `Encoder[UiMessage]` 编出的同一形状）。缺席 / 空列表 ⇒
       // `renderAskAttachments` 内早退 ⇒ 无附件行（改前形态逐字不变）。
-      renderAskUserHistory(bubble, m.items, askUserAnswerText(msgs, i), m.requestId, m.attachments, askUserAnswerAtts(msgs, i));
+      renderAskUserHistory(
+        bubble,
+        m.items,
+        askUserAnswerText(msgs, i),
+        m.requestId,
+        m.attachments,
+        askUserAnswerAtts(msgs, i),
+        { project: m.project, nodeName: m.nodeName, ownerName: m.ownerName, agentName: m.agentName, sessionId: ownerSessionId || activeView?.sessionId }
+      );
       // R5（作者裁定 = 补上）：与 localStorage 兜底路径同款补药丸，两条历史路径
       // 逐字对齐（本函数与 restoreFromStorage 的历史形态必须一致）。
       const askCopy = askUserQuestionText(m.items);

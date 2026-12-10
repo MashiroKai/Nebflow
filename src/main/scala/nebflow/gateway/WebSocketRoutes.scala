@@ -5762,7 +5762,17 @@ object WebSocketRoutes:
       .toOption
       .flatten
       .filter(_.nonEmpty)
-    UiMessage.AskUser(items, askRid, attachments)
+    def optStr(field: String): Option[String] =
+      hc.downField(field).as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+    UiMessage.AskUser(
+      items,
+      askRid,
+      attachments,
+      optStr("agentName"),
+      optStr("project"),
+      optStr("nodeName"),
+      optStr("ownerName")
+    )
 
   /**
    * 刀二（2026-10-28 无感压缩批）：`compactComplete` 帧 → ui.json 落盘行的纯函数
