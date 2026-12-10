@@ -214,12 +214,15 @@ try {
     const hasProjectsViewAttr = pane ? Object.prototype.hasOwnProperty.call(pane.dataset, 'projectsView') : true;
     const perCardSummaryCount = document.querySelectorAll('.project-card .cq-summary-bar, [data-cq-open]').length;
     const kpiCount = document.querySelectorAll('.cq-kpi-grid .cq-kpi').length;
-    const chipCount = document.querySelectorAll('.cq-rule-chips .cq-chip').length;
+    const policyExpandedAttr = document.getElementById('cq-btn-toggle-rehearse')?.getAttribute('aria-expanded');
+    const rehearseVisibleInit = Boolean(document.getElementById('cq-rehearse-box'));
     const queueCount = document.querySelectorAll('#cq-queue-list .cq-queue-item').length;
+    const firstQueueRect = document.querySelector('#cq-queue-list .cq-queue-item')?.getBoundingClientRect() || null;
+    const queueVisibleInViewport = Boolean(firstQueueRect && firstQueueRect.top < window.innerHeight && firstQueueRect.bottom > 0);
     const viewEl = document.querySelector('.cq-view');
-    const cardEl = document.querySelector('.cq-card');
+    const panelEl = document.querySelector('.cq-panel');
     const viewStyle = viewEl ? getComputedStyle(viewEl) : null;
-    const cardStyle = cardEl ? getComputedStyle(cardEl) : null;
+    const panelStyle = panelEl ? getComputedStyle(panelEl) : null;
     const isOpaque = (bg) => {
       if (!bg || bg === 'transparent') return false;
       const m = bg.match(/rgba?\(([^)]+)\)/);
@@ -231,36 +234,40 @@ try {
       hasProjectsViewAttr,
       perCardSummaryCount,
       kpiCount,
-      chipCount,
+      policyExpandedAttr,
+      rehearseVisibleInit,
       queueCount,
+      queueVisibleInViewport,
       backdropFilter: viewStyle?.backdropFilter || 'none',
       viewOpaque: isOpaque(viewStyle?.backgroundColor),
-      cardOpaque: isOpaque(cardStyle?.backgroundColor),
+      panelOpaque: isOpaque(panelStyle?.backgroundColor),
     };
   });
 
   assert('已移除 pane.dataset.projectsView 手工切视图', !structureCheck.hasProjectsViewAttr);
   assert('已移除逐卡动态挂载 (.cq-summary-bar / [data-cq-open])', structureCheck.perCardSummaryCount === 0, `count=${structureCheck.perCardSummaryCount}`);
-  assert('顶层 KPI 条 + 规则 chips + 单一队列视图渲染', structureCheck.kpiCount === 4 && structureCheck.chipCount === 5 && structureCheck.queueCount === 3, JSON.stringify(structureCheck));
-  assert('桌面端面板实底不透明（无毛玻璃露底）', structureCheck.backdropFilter === 'none' && structureCheck.viewOpaque && structureCheck.cardOpaque, JSON.stringify(structureCheck));
+  assert('规则策略默认折叠为 1 行', structureCheck.policyExpandedAttr === 'false' && !structureCheck.rehearseVisibleInit, JSON.stringify(structureCheck));
+  assert('首屏队列直接可见 + 紧凑 KPI 条 + 单一队列视图', structureCheck.kpiCount === 4 && structureCheck.queueCount === 3 && structureCheck.queueVisibleInViewport, JSON.stringify(structureCheck));
+  assert('桌面端面板实底不透明（无毛玻璃露底）', structureCheck.backdropFilter === 'none' && structureCheck.viewOpaque && structureCheck.panelOpaque, JSON.stringify(structureCheck));
 
   // 实拍桌面端亮色 1440x900
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'desktop-1440-light.png'), fullPage: false });
 
   // 5. 验证项目面板与 Git 面板共用同一申请对象，且 gitVizView 仅保留候选/证据视图
-  await page.click('#cq-queue-list .cq-queue-item.is-blocked button');
+  await page.click('#cq-queue-list .cq-queue-item.is-blocked');
   await page.waitForSelector('#cq-panel-git', { timeout: 5000 });
   const sharedCandidateId = await page.locator('#cq-git-candidate-card').getAttribute('data-selected-change-id');
   assert('从项目面板点击进入 Git 面板指向同一申请对象', sharedCandidateId === apiRes.c1.data.changeId, `selected=${sharedCandidateId}`);
 
   await page.click('.cq-ev-tab[data-ev-tab="run"]');
-  const runEvText = await page.locator('.cq-ev-panel').innerText();
-  assert('三段证据链渲染真实 Round #884 与 NEW_FAILURE', runEvText.includes('884') && runEvText.includes('NEW_FAILURE'));
+  const runEvText = await page.locator('.cq-code-block').innerText();
+  assert('三段证据链日志渲染真实 Round #884 与 NEW_FAILURE', runEvText.includes('884') && runEvText.includes('NEW_FAILURE'));
 
   const bypassBtn = page.locator('[data-cq-action="bypass_gate"]');
   const isDisabled = await bypassBtn.isDisabled();
   const bypassTitle = await bypassBtn.getAttribute('title');
-  assert('绕过测试按钮禁用状态与原因来自服务端 allowedActions/disabledActions', isDisabled && Boolean(bypassTitle), `disabled=${isDisabled} title=${bypassTitle}`);
+  const disabledNote = await page.locator('.cq-disabled-note').innerText();
+  assert('绕过测试按钮禁用状态与原因来自服务端 allowedActions/disabledActions', isDisabled && Boolean(bypassTitle) && Boolean(disabledNote), `disabled=${isDisabled} title=${bypassTitle}`);
 
   // 验证 gitVizView 仅保留候选/证据视图（无旧热力图/泳道树）
   const gitVizResult = await page.evaluate(async (chgId) => {
@@ -271,7 +278,6 @@ try {
     return {
       hasOldHeat: document.querySelectorAll('.gitviz-heat, .gitviz-tree').length,
       cardExists: Boolean(card),
-      cardText: card ? card.textContent?.slice(0, 60) : '',
       selectedId: card?.getAttribute('data-selected-change-id') || '',
       hasProjectsView: pane ? Object.prototype.hasOwnProperty.call(pane.dataset, 'projectsView') : true,
     };
