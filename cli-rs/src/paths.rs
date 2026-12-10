@@ -346,6 +346,26 @@ pub fn find_java() -> Option<PathBuf> {
         }
     }
 
+    #[cfg(not(windows))]
+    {
+        let home_jdk = resolve_data_root(None)
+            .path
+            .join("jdk-21")
+            .join("bin")
+            .join("java");
+        if home_jdk.is_file() {
+            return Some(home_jdk);
+        }
+        let default_pinned = user_home_dir()
+            .join(".stand")
+            .join("jdk-21")
+            .join("bin")
+            .join("java");
+        if default_pinned.is_file() {
+            return Some(default_pinned);
+        }
+    }
+
     if let Ok(jh) = std::env::var("JAVA_HOME") {
         let exe_name = if cfg!(windows) { "java.exe" } else { "java" };
         let p = PathBuf::from(jh.trim()).join("bin").join(exe_name);

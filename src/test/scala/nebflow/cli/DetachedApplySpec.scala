@@ -762,6 +762,47 @@ class DetachedApplySpec extends CatsEffectSuite:
     io.guarantee(IO { PathUtil.setDataRoot(original) })
   }
 
+  test("launchd plist sets AbandonProcessGroup=true to prevent cleanup from killing daemon child") {
+    val root = sandbox()
+    val plist = DetachedApply.renderPlist("space.mystand.stand-apply-1", root / "apply" / "apply-restart.sh")
+    assert(plist.contains("<key>AbandonProcessGroup</key><true/>"), plist)
+  }
+
+  test("bash script captures stop leg error and retries --force for verified same-home listener") {
+    val p = planIn(sandbox())
+    val s = DetachedApply.renderBash(p)
+    assert(s.contains("is_verified_same_home_listener"), "missing same-home listener check")
+    assert(s.contains("--force"), "missing --force fallback for verified same-home listener")
+    assert(s.contains("STOP_ERROR="), "missing STOP_ERROR capture")
+    assert(s.contains("set_phase failed \"$__stop_cause\""), "missing failed phase cause propagation")
+  }
+
+  test("readState & formatFailureNotice expose failed apply cause and recovery guidance") {
+    val root = sandbox()
+    val dataRoot = root / "data"
+    os.makeDir.all(DetachedApply.applyDir(dataRoot))
+    val failedJson = DetachedApply.renderStateJson(
+      kind = "restart",
+      phase = "failed",
+      port = 6138,
+      targetVersion = None,
+      cause = Some("stop leg rc=1: instance ownership is unknown"),
+      ts = "2026-12-10 10:49:00"
+    )
+    os.write.over(DetachedApply.statePath(dataRoot), failedJson)
+    for
+      stOpt <- DetachedApply.readState(dataRoot)
+      _ = assert(stOpt.isDefined)
+      notice = stOpt.flatMap(DetachedApply.formatFailureNotice(_, dataRoot))
+      _ = assert(notice.exists(_.contains("stop leg rc=1: instance ownership is unknown")), notice.toString)
+      _ = assert(notice.exists(_.contains("recovery:")), notice.toString)
+      _ = assert(
+        DetachedApply.formatFailureNotice(stOpt.get.copy(phase = "done"), dataRoot).isEmpty,
+        "done phase must not emit failure notice"
+      )
+    yield ()
+  }
+
 end DetachedApplySpec
 
 /** writeTrimmed 是 private——spec 经公开包裹使用（测试面单独放行）。 */

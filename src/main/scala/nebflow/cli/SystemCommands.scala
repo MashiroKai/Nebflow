@@ -561,7 +561,8 @@ object StatusCommand extends CliCommand:
 
     def run(ctx: CliContext): IO[CliResult] =
       GatewayClient.readPort.flatMap { port =>
-        IO.blocking {
+        DetachedApply.readState(nebflow.shared.PathUtil.dataRoot).flatMap { applyState =>
+          IO.blocking {
           val pidOpt = nebflow.cli.ProcessManager.readPid()
           val pidRunning = pidOpt.exists(nebflow.cli.ProcessManager.isRunning)
           // A5: the pid file alone made `status` report "✗ Gateway not running"
@@ -583,12 +584,24 @@ object StatusCommand extends CliCommand:
           val startedBy = meta.map(_.startedBy)
           val mode = meta.flatMap(_.mode)
           val daemon: Option[Boolean] = startedBy.map(_ == PidMeta.StartedByLauncher)
+          val applyFailure = applyState.flatMap(s => DetachedApply.formatFailureNotice(s, nebflow.shared.PathUtil.dataRoot))
 
           // Exit codes: 0 running / 3 not running / 4 abnormal (foreign
           // occupant). CliResult.Exit keeps the text face prefix-free.
           val code = if running then 0 else if foreign then 4 else 3
 
           if ctx.json then
+            val lastApplyJson = applyState.map { s =>
+              io.circe.Json.obj(
+                "kind" -> s.kind.asJson,
+                "phase" -> s.phase.asJson,
+                "port" -> s.port.asJson,
+                "targetVersion" -> s.targetVersion.asJson,
+                "cause" -> s.cause.asJson,
+                "ts" -> s.ts.asJson,
+                "log" -> DetachedApply.logPath(nebflow.shared.PathUtil.dataRoot).toString.asJson
+              )
+            }
             CliResult.Exit(
               code,
               io.circe.Json
@@ -599,7 +612,8 @@ object StatusCommand extends CliCommand:
                   "version" -> nebflow.Version.string.asJson,
                   "daemon" -> daemon.asJson,
                   "startedBy" -> startedBy.asJson,
-                  "mode" -> mode.asJson
+                  "mode" -> mode.asJson,
+                  "lastApply" -> lastApplyJson.asJson
                 )
                 .spaces2
             )
@@ -617,8 +631,10 @@ object StatusCommand extends CliCommand:
                     (if daemon.contains(true) then " [daemon]" else "")
                 )
               case None => Nil
-            CliResult.Exit(code, (head :: metaLines).mkString("\n"))
+            val applyLines = applyFailure.toList
+            CliResult.Exit(code, (head :: metaLines ++ applyLines).mkString("\n"))
           end if
+          }
         }
       }
 

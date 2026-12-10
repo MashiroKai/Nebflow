@@ -763,8 +763,19 @@ object ProcessManager:
       // Ownership gate (piece 2): only launcher-started instances are managed
       // by default; --force skips this gate only, --tree also unlocks it and
       // extends the kill set. Piece 1 and the hard gate are never bypassed.
+      // Fallback (2026-12-10 Mac apply-restart fix A): if .pid.meta is missing
+      // or unknown (e.g. legacy 2026.12.02-beta.2 or broken ownership sidecar),
+      // a verified nebflow --daemon-child process that has ALREADY passed
+      // homeGate (same dataRoot) and hardGate (not 8080/8097 dev-host) is
+      // provably launcher-spawned — admit it instead of permanently wedging
+      // `stand stop` / `apply-restart`. Explicit sbt / restart-script owners
+      // and non-daemon unknown processes still require --tree or --force.
       val startedBy = PidMeta.read().map(_.startedBy).getOrElse(PidMeta.StartedByUnknown)
-      if startedBy != PidMeta.StartedByLauncher && !opts.force && !opts.tree then
+      val isVerifiedSameHomeDaemonChild =
+        startedBy == PidMeta.StartedByUnknown &&
+          cmd.contains("--daemon-child") &&
+          StaleProcessGuard.isNebflowCommandLine(cmd)
+      if startedBy != PidMeta.StartedByLauncher && !isVerifiedSameHomeDaemonChild && !opts.force && !opts.tree then
         val hint = startedBy match
           case PidMeta.StartedBySbt =>
             "instance was started by an sbt session — stop it there, or rerun with --tree (kills the sbt chain) or --force"

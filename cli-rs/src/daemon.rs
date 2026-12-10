@@ -36,6 +36,35 @@ pub fn write_provisional_meta(data_root: &Path, pid: u32) {
     let _ = fs::write(pid_meta_path(data_root), meta.to_string());
 }
 
+pub fn read_apply_state(data_root: &Path) -> Option<serde_json::Value> {
+    let raw = fs::read_to_string(data_root.join("apply").join("state.json")).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+pub fn format_apply_failure_notice(data_root: &Path, state: &serde_json::Value) -> Option<String> {
+    let phase = state.get("phase").and_then(|v| v.as_str())?;
+    if !matches!(phase, "failed" | "rolled-back" | "interrupted") {
+        return None;
+    }
+    let kind = state.get("kind").and_then(|v| v.as_str()).unwrap_or("apply");
+    let cause = state
+        .get("cause")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("unknown error");
+    let ts = state
+        .get("ts")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|t| format!(" at {t}"))
+        .unwrap_or_default();
+    let log = data_root.join("logs").join("apply-restart.log");
+    Some(format!(
+        "WARN: last {kind} apply {phase}{ts}: {cause}\n      recovery: inspect {} and re-run 'stand restart' (or 'stand stop --force && stand start')",
+        log.display()
+    ))
+}
+
 pub fn read_pid_meta(data_root: &Path) -> Option<serde_json::Value> {
     let raw = fs::read_to_string(pid_meta_path(data_root)).ok()?;
     serde_json::from_str(&raw).ok()
@@ -126,6 +155,10 @@ pub fn cmd_status(data_root: &Path, port: u16, json_out: bool) -> i32 {
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
     let daemon = started_by.as_deref().map(|s| s == "launcher");
+    let apply_state = read_apply_state(data_root);
+    let apply_failure = apply_state
+        .as_ref()
+        .and_then(|s| format_apply_failure_notice(data_root, s));
 
     let code = if running {
         0
@@ -146,6 +179,7 @@ pub fn cmd_status(data_root: &Path, port: u16, json_out: bool) -> i32 {
             "startedBy": started_by,
             "mode": mode,
             "daemon": daemon,
+            "lastApply": apply_state,
         });
         println!("{obj}");
     } else if running {
@@ -160,10 +194,19 @@ pub fn cmd_status(data_root: &Path, port: u16, json_out: bool) -> i32 {
             .map(|p| format!(" [{p}]"))
             .unwrap_or_default();
         println!("Stand is running ({pid_str}, port {port}){phase_str}");
+        if let Some(msg) = &apply_failure {
+            println!("{msg}");
+        }
     } else if foreign {
         println!("Port {port} is occupied by another process");
+        if let Some(msg) = &apply_failure {
+            println!("{msg}");
+        }
     } else {
         println!("Stand is not running");
+        if let Some(msg) = &apply_failure {
+            println!("{msg}");
+        }
     }
     code
 }
@@ -429,6 +472,19 @@ pub fn cmd_start(data_root: &Path, port: u16, no_browser: bool, json_out: bool) 
         cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS);
     }
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -508,5 +564,23 @@ mod tests {
         assert_eq!(out[0], "java.lang.IllegalStateException: bind failed");
         assert_eq!(out[1], "...");
         assert_eq!(out.len(), 22);
+    }
+
+    #[test]
+    fn format_apply_failure_notice_exposes_failed_cause_and_ignores_done() {
+        let root = std::env::temp_dir().join("stand-daemon-test");
+        let failed = json!({
+            "kind": "restart",
+            "phase": "failed",
+            "port": 6138,
+            "cause": "stop leg rc=1: instance ownership is unknown",
+            "ts": "2026-12-10 10:49:00"
+        });
+        let msg = format_apply_failure_notice(&root, &failed).unwrap();
+        assert!(msg.contains("stop leg rc=1: instance ownership is unknown"));
+        assert!(msg.contains("recovery:"));
+
+        let done = json!({"kind": "restart", "phase": "done", "port": 6138});
+        assert!(format_apply_failure_notice(&root, &done).is_none());
     }
 }

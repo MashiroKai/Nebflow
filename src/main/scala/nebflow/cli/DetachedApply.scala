@@ -137,6 +137,48 @@ object DetachedApply:
   private def isoNow(): String =
     java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
 
+  final case class ApplyState(
+    kind: String,
+    phase: String,
+    port: Int,
+    targetVersion: Option[String],
+    cause: Option[String],
+    ts: Option[String]
+  )
+
+  val FailurePhases: Set[String] = Set("failed", "rolled-back", "interrupted")
+
+  def readState(dataRoot: os.Path): IO[Option[ApplyState]] =
+    AtomicJson.read(statePath(dataRoot)).map {
+      case None => None
+      case Some(raw) =>
+        io.circe.parser.parse(raw).toOption.flatMap { json =>
+          val c = json.hcursor
+          for
+            kind <- c.downField("kind").as[String].toOption
+            phase <- c.downField("phase").as[String].toOption
+          yield ApplyState(
+            kind = kind,
+            phase = phase,
+            port = c.downField("port").as[Int].getOrElse(0),
+            targetVersion = c.downField("targetVersion").as[String].toOption.filter(_.nonEmpty),
+            cause = c.downField("cause").as[String].toOption.filter(_.nonEmpty),
+            ts = c.downField("ts").as[String].toOption.filter(_.nonEmpty)
+          )
+        }
+    }
+
+  def formatFailureNotice(state: ApplyState, dataRoot: os.Path): Option[String] =
+    if !FailurePhases.contains(state.phase) then None
+    else
+      val causeStr = state.cause.getOrElse("unknown error")
+      val tsStr = state.ts.map(t => s" at $t").getOrElse("")
+      val log = logPath(dataRoot)
+      Some(
+        s"WARN: last ${state.kind} apply ${state.phase}$tsStr: $causeStr\n" +
+          s"      recovery: inspect $log and re-run 'stand restart' (or 'stand stop --force && stand start')"
+      )
+
   /**
    * boot 对账（只读证据 + 一行 WARN）：发现上一 apply 死在中途 → 改写
    * interrupted 相（AtomicJson，崩不坏）并返回告警行；没有在途相 → None。
@@ -510,7 +552,7 @@ object DetachedApply:
 
   end fireLaunchd
 
-  /** launchd plist 模板（一次性：RunAtLoad=false，kickstart 触发；日志直落 apply log）。 */
+  /** launchd plist 模板（一次性：RunAtLoad=false，kickstart 触发；AbandonProcessGroup=true 防收尾连杀新 daemon）。 */
   def renderPlist(label: String, script: os.Path): String =
     s"""<?xml version="1.0" encoding="UTF-8"?>
        |<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -524,6 +566,7 @@ object DetachedApply:
        |  </array>
        |  <key>RunAtLoad</key><false/>
        |  <key>KeepAlive</key><false/>
+       |  <key>AbandonProcessGroup</key><true/>
        |  <key>ProcessType</key><string>Background</string>
        |</dict>
        |</plist>
@@ -537,6 +580,7 @@ object DetachedApply:
 
   def renderBash(plan: Plan): String =
     val oldPidNote = plan.oldPid.map(p => s" oldPid=$p").getOrElse("")
+    val oldPidAssign = plan.oldPid.map(p => s"OLD_PID='$p'").getOrElse("OLD_PID=''")
     val tv = plan.targetVersion.map(v => s"TARGET_VERSION=${sh(v)}").getOrElse("TARGET_VERSION=''")
     val rv = plan.rollbackVersion.map(v => s"ROLLBACK_VERSION=${sh(v)}").getOrElse("ROLLBACK_VERSION=''")
     val plistPath = if plan.layout != null then sh(macPlist(plan).toString) else ""
@@ -550,6 +594,7 @@ object DetachedApply:
 |set -u
 |KIND=${sh(plan.kind.wire)}
 |PORT='${plan.port}'
+|$oldPidAssign
 |$tv
 |$rv
 |LAYOUT=${sh(plan.layout.wire)}
@@ -565,6 +610,7 @@ object DetachedApply:
 |STOP_DEADLINE=${plan.stopDeadlineSec}
 |HEALTH_DEADLINE=${plan.healthDeadlineSec}
 |HEALTH_URL="http://127.0.0.1:$${PORT}/api/health"
+|STOP_ERROR=''
 |# OS 托管作业的 env 是全新的——引擎事实必须在这里显式重建，否则 launcher/引擎
 |# 会静默落回默认根/默认口（生产 = 恰好同值而侥幸，沙箱/自定义根 = 直接打错家）。
 |export STAND_HOME=${sh(plan.dataRoot.toString)}
@@ -573,8 +619,9 @@ object DetachedApply:
 |
 |log() { mkdir -p "$$(dirname "$$LOG")"; printf '%s apply: %s\\n' "$$(date '+%Y-%m-%d %H:%M:%S')" "$$*" >> "$$LOG"; }
 |set_phase() {
-|  __p="$${1:-}"; __c="$${2:-}"
-|  __tmp="$$STATE.tmp.$$"
+|  __p="$${1:-}"
+|  __c=$$(printf '%s' "$${2:-}" | tr '\\r\\n\\t' '   ' | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g' | head -c 280)
+|  __tmp="$$STATE.tmp.$$$$"
 |  { printf '{"kind":"%s","phase":"%s","port":%s' "$$KIND" "$$__p" "$$PORT"
 |    [ -n "$$TARGET_VERSION" ] && printf ',"targetVersion":"%s"' "$$TARGET_VERSION"
 |    printf ',"cause":'
@@ -602,15 +649,68 @@ object DetachedApply:
 |  log "$$2: health deadline ($$1s) exceeded (version gate: $${3:-status-only}) — last payload: $$(health_payload | head -c 300)"
 |  return 1
 |}
+|is_verified_same_home_listener() {
+|  __pids="$$(port_pids)"
+|  [ -n "$$__pids" ] || return 1
+|  for __lp in $$__pids; do
+|    if [ -n "$$OLD_PID" ] && [ "$$__lp" = "$$OLD_PID" ]; then
+|      return 0
+|    fi
+|    __pcmd="$$(ps -p "$$__lp" -o command= 2>/dev/null || true)"
+|    case "$$__pcmd" in
+|      *nebflow.Main*|*stand-assembly*|*nebflow-assembly*)
+|        case "$$__pcmd" in
+|          *"$$DATA_ROOT"*) return 0 ;;
+|        esac
+|        case "$$__pcmd" in
+|          *--daemon-child*)
+|            __hp="$$(health_payload || true)"
+|            if printf '%s' "$$__hp" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"'; then
+|              if printf '%s' "$$__hp" | grep -q '"product"[[:space:]]*:[[:space:]]*"stand"' || printf '%s' "$$__hp" | grep -qF "$$DATA_ROOT"; then
+|                return 0
+|              fi
+|            fi
+|            ;;
+|        esac
+|        ;;
+|    esac
+|  done
+|  return 1
+|}
 |stop_old() {
 |  log "stop leg: $$LAUNCHER stop --home $$DATA_ROOT --port $$PORT (hardened TERM→KILL inside launcher)$oldPidNote"
-|  "$$LAUNCHER" stop --home "$$DATA_ROOT" --port "$$PORT" >> "$$LOG" 2>&1 || log "stop leg rc=$$? (port-free gate below is the authority)"
+|  __stop_out="$$APPLY_DIR/stop-leg.out.$$$$"
+|  "$$LAUNCHER" stop --home "$$DATA_ROOT" --port "$$PORT" > "$$__stop_out" 2>&1
+|  __stop_rc=$$?
+|  cat "$$__stop_out" >> "$$LOG" 2>/dev/null || true
+|  if [ "$$__stop_rc" -ne 0 ]; then
+|    __last_err="$$(grep -v '^[[:space:]]*$$' "$$__stop_out" 2>/dev/null | tail -n 1 || true)"
+|    STOP_ERROR="stop leg rc=$$__stop_rc$${__last_err:+: $$__last_err}"
+|    log "stop leg failed (rc=$$__stop_rc)$${__last_err:+: $$__last_err}"
+|    if ! port_free && is_verified_same_home_listener; then
+|      log "stop leg fallback: verified same-home stand listener on port $$PORT — retrying with --force"
+|      "$$LAUNCHER" stop --home "$$DATA_ROOT" --port "$$PORT" --force > "$$__stop_out" 2>&1
+|      __stop_rc=$$?
+|      cat "$$__stop_out" >> "$$LOG" 2>/dev/null || true
+|      if [ "$$__stop_rc" -eq 0 ]; then
+|        STOP_ERROR=''
+|      else
+|        __last_err="$$(grep -v '^[[:space:]]*$$' "$$__stop_out" 2>/dev/null | tail -n 1 || true)"
+|        STOP_ERROR="stop leg --force rc=$$__stop_rc$${__last_err:+: $$__last_err}"
+|        log "stop leg --force failed (rc=$$__stop_rc)$${__last_err:+: $$__last_err}"
+|      fi
+|    fi
+|  fi
+|  rm -f "$$__stop_out"
 |  __dl=$$(($$(date +%s) + STOP_DEADLINE ))
 |  while [ "$$(date +%s)" -lt "$$__dl" ]; do
 |    if port_free; then log "stop leg: port $$PORT free"; return 0; fi
 |    sleep 1
 |  done
-|  log "stop leg: port $$PORT still held after $${STOP_DEADLINE}s (pids: $$(port_pids | tr '\\n' ' '))"
+|  if [ -z "$$STOP_ERROR" ]; then
+|    STOP_ERROR="stop leg timed out after $${STOP_DEADLINE}s (port $$PORT still held)"
+|  fi
+|  log "stop leg: port $$PORT still held after $${STOP_DEADLINE}s (pids: $$(port_pids | tr '\\n' ' ')); cause: $$STOP_ERROR"
 |  return 1
 |}
 |start_new() {
@@ -625,7 +725,7 @@ object DetachedApply:
 |    __cur="$$INSTALL_DIR/current-version"; __prev="$$INSTALL_DIR/previous-version"
 |    if [ -f "$$__prev" ]; then
 |      __p="$$(tr -d '\\t\\r\\n' < "$$__prev")"
-|      printf '%s\\n' "$$__p" > "$$__cur.tmp.$$" && mv -f "$$__cur.tmp.$$" "$$__cur"
+|      printf '%s\\n' "$$__p" > "$$__cur.tmp.$$$$" && mv -f "$$__cur.tmp.$$$$" "$$__cur"
 |      log "pointer rolled back to $$__p"
 |    else log "no previous-version pointer — rollback limited to stopping the new instance"; fi
 |  else
@@ -658,11 +758,13 @@ object DetachedApply:
 |log "=== apply begin (kind=$$KIND port=$$PORT target=$${TARGET_VERSION:-none} layout=$$LAYOUT pid=$$$$ ppid=$$PPID) ==="
 |set_phase running
 |if ! stop_old; then
+|  __stop_cause="$${STOP_ERROR:-stop leg failed (port $$PORT still held)}"
 |  if [ "$$KIND" = "update" ]; then
-|    rollback "stop leg failed (port $$PORT still held)" || true
+|    rollback "$$__stop_cause" || true
+|    cleanup_registration
 |    exit 3
 |  fi
-|  set_phase failed "stop leg failed (port $$PORT still held)"
+|  set_phase failed "$$__stop_cause"
 |  cleanup_registration
 |  exit 3
 |fi
@@ -670,6 +772,7 @@ object DetachedApply:
 |if ! start_new; then
 |  if [ "$$KIND" = "update" ]; then
 |    rollback "new version failed the health gate" || true
+|    cleanup_registration
 |    exit 4
 |  fi
 |  set_phase failed "start leg failed the health gate"
@@ -791,9 +894,18 @@ object DetachedApply:
 |  }
 |  return $$null
 |}
+|$$StopError = $$null
 |function StopOld {
+|  Set-Variable -Scope Script -Name StopError -Value $$null
 |  Log "stop leg: $$Launcher stop --home $$DataRoot$oldPidNote"
-|  & $$Launcher stop --home $$DataRoot 2>&1 | ForEach-Object { Log "stop: $$_" }
+|  $$stopOut = @(& $$Launcher stop --home $$DataRoot 2>&1 | ForEach-Object { $$line = "$$_"; Log "stop: $$line"; $$line })
+|  $$stopRc = $$LASTEXITCODE
+|  if ($$stopRc -ne 0) {
+|    $$lastErr = ($$stopOut | Where-Object { $$_ -and $$_.Trim() } | Select-Object -Last 1)
+|    $$errMsg = if ($$lastErr) { "stop leg rc=$${stopRc} - $${lastErr}" } else { "stop leg rc=$${stopRc}" }
+|    Set-Variable -Scope Script -Name StopError -Value $$errMsg
+|    Log "stop leg failed ($$errMsg)"
+|  }
 |  $$dl = (Get-Date).AddSeconds($$StopDeadlineSec)
 |  while ((Get-Date) -lt $$dl) {
 |    if (PortFree) { Log "stop leg: port $$Port free"; return $$true }
@@ -812,7 +924,9 @@ object DetachedApply:
 |      Stop-Process -Id $$lp -Force -ErrorAction Stop
 |      Log "stop leg fallback: Stop-Process sent to pid $$lp"
 |    } catch {
-|      Log "stop leg fallback: cannot force-stop pid $$lp (access denied? the instance likely runs elevated) - $$_"
+|      $$forceErr = "cannot force-stop pid $$lp (access denied?): $$_"
+|      Set-Variable -Scope Script -Name StopError -Value $$forceErr
+|      Log "stop leg fallback: $$forceErr"
 |    }
 |    $$dl2 = (Get-Date).AddSeconds(30)
 |    while ((Get-Date) -lt $$dl2) {
@@ -823,6 +937,7 @@ object DetachedApply:
 |  } else {
 |    Log "stop leg fallback: identity gate NOT met (listener=$$lp plan oldPid=$$OldPid) - zero signal, no force-stop"
 |  }
+|  if (-not $$StopError) { Set-Variable -Scope Script -Name StopError -Value "stop leg timed out after $$StopDeadlineSec s (port $$Port still held)" }
 |  return $$false
 |}
 |function StartNew {
@@ -867,9 +982,10 @@ object DetachedApply:
 |Log "=== apply begin (kind=$$Kind port=$$Port target=$$TargetVersion layout=$$Layout pid=$$PID) ==="
 |SetPhase 'running' ''
 |if (-not (StopOld)) {
-|  if ($$Kind -eq 'update') { [void](Rollback 'stop leg failed (port still held)'); Remove-TaskIfOurs; exit 3 }
-|  SetPhase 'failed' 'stop leg failed (port still held)'
-|  schtasks /Delete /F /TN $$TaskName 2>&1 | Out-Null
+|  $$stopCause = if ($$StopError) { $$StopError } else { 'stop leg failed (port still held)' }
+|  if ($$Kind -eq 'update') { [void](Rollback $$stopCause); Remove-TaskIfOurs; exit 3 }
+|  SetPhase 'failed' $$stopCause
+|  Remove-TaskIfOurs
 |  exit 3
 |}
 |SetPhase 'stopped' ''
