@@ -172,9 +172,15 @@ object GatewayMain extends IOApp:
       // 这里复用 sweepHomeJars（已严格过 isNebflowCommandLine + InstanceScope.proveHome == Same）：
       //  · 在其他端口健康监听 ⇒ 大声拒启（不误杀同 home 异口活实例）；
       //  · 无任何监听端口 ⇒ 先等短暂排空窗（2s），仍存活则优雅停/强清，避免后续撞锁。
+      val self = ProcessHandle.current()
+      val ancestorPids = scala.collection.mutable.Set.empty[Long]
+      var cur = self.parent().orElse(null)
+      while cur != null do
+        ancestorPids += cur.pid()
+        cur = cur.parent().orElse(null)
       val sameHomeOthers = nebflow.cli.ProcessManager
         .sweepHomeJars()
-        .filterNot(_ == ProcessHandle.current.pid)
+        .filterNot(pid => pid == self.pid() || ancestorPids.contains(pid))
       if sameHomeOthers.nonEmpty then
         reconcileSameHomeHeadless(
           pids = sameHomeOthers,
