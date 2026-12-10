@@ -328,7 +328,9 @@ final case class AskBinding(
    */
   kind: String = AskBinding.KindFile,
   device: Option[String] = None,
-  terminal: Option[AskTerminalRecord] = None
+  terminal: Option[AskTerminalRecord] = None,
+  modelRef: Option[String] = None,
+  thinking: Option[nebflow.shared.ThinkingConfig] = None
 ):
 
   def displayKey: String = AskSessions.displayKey(file)
@@ -491,7 +493,9 @@ final class AskSessionRegistry(dataRoot: os.Path):
                           resultPreview = tc.downField("resultPreview").as[String].getOrElse("")
                         )
                       }
-                    yield AskBinding(id, path, n, c, m, k, device, terminal)
+                      modelRef = item.hcursor.downField("modelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+                      thinking = item.hcursor.downField("thinking").as[Option[nebflow.shared.ThinkingConfig]].toOption.flatten
+                    yield AskBinding(id, path, n, c, m, k, device, terminal, modelRef, thinking)
                   }
                   .map(b => b.id -> b)
                   .toMap
@@ -521,9 +525,15 @@ final class AskSessionRegistry(dataRoot: os.Path):
                 Json.obj("device" -> pointerDevice.asJson, "path" -> pointerPath.asJson)
               }.asJson
             )
+            val withModel = b.modelRef match
+              case Some(m) => base.deepMerge(Json.obj("modelRef" -> m.asJson))
+              case None => base
+            val withThinking = b.thinking match
+              case Some(tc) => withModel.deepMerge(Json.obj("thinking" -> tc.asJson))
+              case None => withModel
             b.terminal match
               case Some(t) =>
-                base.deepMerge(
+                withThinking.deepMerge(
                   Json.obj(
                     "terminal" -> Json.obj(
                       "status" -> t.status.wire.asJson,
@@ -533,7 +543,7 @@ final class AskSessionRegistry(dataRoot: os.Path):
                     )
                   )
                 )
-              case None => base
+              case None => withThinking
           }
           .asJson
       )
@@ -707,4 +717,33 @@ final class AskSessionRegistry(dataRoot: os.Path):
   /** 读取 ask 会话最近一轮的终态快照。 */
   def terminalOf(id: String): IO[Option[AskTerminalRecord]] =
     byId(id).map(_.flatMap(_.terminal))
+
+  def listBindings: IO[List[AskBinding]] = IO {
+    bindingsRef.get.values.toList
+  }
+
+  def updateSessionModel(id: String, modelRef: Option[String]): IO[Unit] =
+    IO {
+      val clean = modelRef.map(_.trim).filter(_.nonEmpty)
+      val cur = bindingsRef.get
+      val key = if cur.contains(id) then Some(id) else aliasRef.get.get(id)
+      key.flatMap(cur.get).foreach { b =>
+        if b.modelRef != clean then
+          val updated = cur + (b.id -> b.copy(modelRef = clean))
+          bindingsRef.set(updated)
+          persist(updated)
+      }
+    }
+
+  def updateSessionThinking(id: String, thinking: Option[nebflow.shared.ThinkingConfig]): IO[Unit] =
+    IO {
+      val cur = bindingsRef.get
+      val key = if cur.contains(id) then Some(id) else aliasRef.get.get(id)
+      key.flatMap(cur.get).foreach { b =>
+        if b.thinking != thinking then
+          val updated = cur + (b.id -> b.copy(thinking = thinking))
+          bindingsRef.set(updated)
+          persist(updated)
+      }
+    }
 end AskSessionRegistry

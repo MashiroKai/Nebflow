@@ -399,6 +399,14 @@ export function createAskDialog(cfg) {
   const media = createMediaTray(tt, () => mediaKeyFor(cfg.activeSession()));
   inputRow.insertBefore(media.attachBtn, send);
   inputRow.appendChild(media.fileInput);
+  let askChips = /** @type {{ refresh: () => void, destroy: () => void }|null} */ (null);
+  void import('./composerCapsules.js').then(({ mountAskComposerChips }) => {
+    askChips = mountAskComposerChips(inputRow, () => {
+      const cur = cfg.activeSession();
+      return (cur && cur.sid) || '';
+    });
+    askChips.refresh();
+  });
   const col = h('div', { class: 'ask-col' });
   const { panel, colwrap } = buildAskDialogShell(cfg.panelClass, handle, col, media.strip, inputRow);
 
@@ -584,6 +592,7 @@ export function createAskDialog(cfg) {
     // 的卡；也只对**真正被移出**的卡行调 cleanupCardIframes 释放 browsing context
     // （原释放契约不放松：泄漏面仍是每张 2–10MB 的独立上下文）。
     render() {
+      askChips?.refresh();
       const s = cfg.activeSession();
       // 本渲染轮的图片 pass 令牌（见上方 mdImgEpoch 头注）：本轮内所有 ai 气泡共用。
       const mdEpoch = nextMdEpoch();

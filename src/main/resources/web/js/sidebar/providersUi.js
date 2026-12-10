@@ -354,10 +354,6 @@ function showProviderModal(existingName, existingData, onSave) {
   const initialModels = p.models.length > 0 ? p.models.map(m => ({
     ...m,
   })) : [{id: '', contextWindow: 1000000}];
-  // 模型不可用时段（model-schedule-unavailable 批 2026-10-29；滚轮批 2026-11-03 收编）：
-  // 文本框逗号串 → 段列表（每段一颗原子段字段），days 由面板的星期多选面编辑，
-  // 保存形状仍是后端的 `{from,to,days?}`（wire 契约零改）。
-  const uwList = Array.isArray(p.unavailableWindows) ? p.unavailableWindows : [];
   // Never prefetch credentials; an empty edit preserves the stored value.
   // The eye fetches just this provider only on explicit activation.
   const apiKeyFace = '';
@@ -382,26 +378,6 @@ function showProviderModal(existingName, existingData, onSave) {
       {key: 'apiKey', label: 'API Key', type: 'text', password: true, value: apiKeyFace, placeholder: isEdit ? t('provider.keyPlaceholder') : t('provider.required')},
       {key: 'protocol', label: t('provider.protocol'), type: 'select', value: p.protocol || 'anthropic', options: protocolOptions},
       {key: 'models', label: t('provider.models'), type: 'models', value: initialModels},
-      // 不可用时段 = **provider 级唯一一份**（config-single-source 批，作者裁定④
-      // 2026-11-05「不需要逐 model 设置，按 provider 统一设置就行，一个 provider
-      // 对应的行为是一致的」）。per-model 级编辑面已删；存量 model 级数据由引擎
-      // 在加载/落盘时向上合并到本处（不丢数据）。
-      {
-        key: 'unavailableWindows',
-        label: t('provider.unavailableWindows'),
-        type: 'windows',
-        value: uwList,
-        hint: 'provider.unavailableWindowsHint',
-      },
-      {
-        // provider 并发上限（provider-concurrency 批，2026-11-06）：同时派发到该
-        // 服务商的 agent 上限；超限 ⇒ 新派发 actor 的链首顺延下一档。空 = 不限。
-        key: 'maxConcurrentActors',
-        label: t('provider.maxConcurrentActors'),
-        type: 'text',
-        value: p.maxConcurrentActors ?? '',
-        placeholder: t('provider.maxConcurrentActorsPh'),
-      },
     ],
     bindExtra(overlay) {
       const input = overlay.querySelector('input[data-field="apiKey"]');
@@ -460,35 +436,11 @@ function showProviderModal(existingName, existingData, onSave) {
         const prev = (p.models || []).find(x => x.id === m.id);
         return prev && prev.vision !== undefined ? { ...m, vision: prev.vision } : m;
       });
-      // provider 级不可用时段：DOM 段列表即真相（时间滚轮选择器批 2026-11-03）。
-      // 旧的「逗号分隔 HH:mm-HH:mm 文本框 + 正则解析」腿整体退役——它的两个
-      // 结构性缺陷随之消失：①编辑永不下传（div 无 .value，values 恒 undefined
-      // 走「未改动」分支）；②手工输入回读会丢 days。现在 from/to/days 都在
-      // 触发钮 dataset 上，空列表 = 显式 null（深合并删键）。
-      const uwIn = Array.isArray(values.unavailableWindows) ? values.unavailableWindows : [];
-      // 起止相等是非法窗口（backend config.scala:9-35）；面板已禁用确认钮，
-      // 此处兜一层拒存（同 validateContextWindow 的先例）。
-      for (const w of uwIn) {
-        if (!w.from || !w.to || w.from === w.to) {
-          window.__showToast?.(t('provider.unavailableWindowsInvalid', { value: `${w.from}-${w.to}` }), 'error');
-          return;
-        }
-      }
-      const uwOut = uwIn.length ? uwIn : null;
-      // provider 并发上限（provider-concurrency 批）：空 → null（删键 = 不限）；
-      // 正整数 → 上限；其余（负数/小数/非数）→ undefined = 拒存 toast。
-      const actorsCap = parseActorsCap(values.maxConcurrentActors);
-      if (actorsCap === undefined) {
-        window.__showToast?.(t('provider.maxConcurrentActorsInvalid'), 'error');
-        return;
-      }
       const saved = await onSave(name, {
         baseUrl,
         apiKey,
         protocol: values.protocol,
         models: modelsOut,
-        unavailableWindows: uwOut,
-        maxConcurrentActors: actorsCap,
       });
       if (saved === false) return false;
       if (clampedRows.length) {

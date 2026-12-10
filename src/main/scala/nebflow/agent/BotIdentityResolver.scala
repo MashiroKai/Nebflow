@@ -73,6 +73,11 @@ object BotIdentityResolver:
       case Some(ref) => Some(AgentModelConfig(preferred = Some(ref)))
       case None => defaultModel
 
+  def resolveBotSubagentModel(bot: BotRecord, defaultModel: Option[AgentModelConfig]): Option[AgentModelConfig] =
+    bot.subagentModelRef.map(_.trim).filter(_.nonEmpty) match
+      case Some(ref) => Some(AgentModelConfig(preferred = Some(ref)))
+      case None => defaultModel
+
   def buildBotAllowedToolSet(
     sessionId: Option[String],
     authorizedPlugins: Set[String],
@@ -248,6 +253,37 @@ object BotIdentityResolver:
                 }
             }
         }
+
+  def resolveOwnerBotForSubagent(
+    sessionId: Option[String],
+    registryRef: cats.effect.Ref[IO, Map[String, nebflow.actor.AgentRecord]],
+    sessionStore: SessionStore,
+    botStore: BotStore = BotStore.default
+  ): IO[Option[BotRecord]] =
+    sessionId.map(_.trim).filter(_.nonEmpty) match
+      case None => IO.pure(None)
+      case Some(sid) =>
+        val lower = sid.toLowerCase
+        val isSubagentOrDelegate =
+          lower.startsWith("delegate-") || lower.startsWith("subagent-") ||
+            nebflow.core.delegate.DelegateSessions.isDelegateSession(Some(sid))
+        if !isSubagentOrDelegate then IO.pure(None)
+        else
+          for
+            reg <- registryRef.get
+            recOpt = reg.get(sid)
+            botIdOpt <- resolveBotIdForHierarchy(
+              sessionId = sid,
+              parentSessionId = recOpt.map(_.parentSessionId).getOrElse(""),
+              rootSessionId = recOpt.map(_.rootSessionId).getOrElse(""),
+              registry = reg,
+              sessionStore = sessionStore,
+              botStore = botStore
+            )
+            botOpt <- botIdOpt match
+              case Some(bid) => botStore.get(bid)
+              case None => IO.pure(None)
+          yield botOpt
 
   def resolveBotIdFromRegistry(
     sessionId: String,

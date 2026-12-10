@@ -374,6 +374,7 @@ class ModelRolesSpec extends FunSuite:
     assertEquals(ModelRoles.pinOwnerSlot("dispatcher-1a2b3c4d"), Some("project-dispatcher"))
     assertEquals(ModelRoles.pinOwnerSlot("dag-node-1-2"), Some("node"))
     assertEquals(ModelRoles.pinOwnerSlot("ask-a0d6ad6e"), Some(SchemePolicy.NebulaName))
+    assertEquals(ModelRoles.pinOwnerSlot("subagent-1a2b3c4d"), Some("subagent"))
     // A main conversation is deliberately unclassified for request resolution,
     // but a main-chain edit must still reach its pin.
     val mainId = "d7c3cb54-dd90-4f3f-bbf6-e7898c425cff"
@@ -381,7 +382,7 @@ class ModelRolesSpec extends FunSuite:
     assertEquals(ModelRoles.pinOwnerSlot(mainId), Some(SchemePolicy.NebulaName))
     assertEquals(ModelRoles.pinOwnerSlot("  sess-0001 "), Some(SchemePolicy.NebulaName))
     // Background families without a model slot, and blank ids, cannot be attributed: no category edit may clear them.
-    val unowned = List("subtask-1a2b3c4d", "subagent-1a2b3c4d", "workflow-1a2b3c4d", "external-codex-7cf3", "", "   ")
+    val unowned = List("subtask-1a2b3c4d", "workflow-1a2b3c4d", "external-codex-7cf3", "", "   ")
     unowned.foreach { id =>
       assertEquals(ModelRoles.pinOwnerSlot(id), None, s"'$id' must not be attributed to a category")
     }

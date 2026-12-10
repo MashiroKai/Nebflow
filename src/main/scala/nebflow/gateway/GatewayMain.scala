@@ -868,15 +868,24 @@ object GatewayMain extends IOApp:
                           // Hydrate persisted per-session model and thinking overrides on restart
                           // so modified sessions retain their own choices across restarts.
                           sessionStore.listSessions.flatMap { allMetas =>
-                            val thinkingMap = allMetas.flatMap(m => m.thinking.map(m.id -> _)).toMap
-                            val modelHydration = allMetas
-                              .flatMap(m => m.modelRef.map(_.trim).filter(_.nonEmpty).map(m.id -> _))
-                              .traverse { case (sid, ref) =>
-                                registry.getCandidateForRef(ref).map(_.map(cand => sid -> cand))
-                              }
-                              .map(_.flatten.toMap)
-                            sessionThinkingOverrides.set(thinkingMap) *>
-                              modelHydration.flatMap(sessionModelOverrides.set)
+                            val askBindingsIO = nebflow.core.ask.AskGatewayServices.instance
+                              .map(_.registry.listBindings)
+                              .getOrElse(IO.pure(Nil))
+                            askBindingsIO.flatMap { askBindings =>
+                              val thinkingMap =
+                                allMetas.flatMap(m => m.thinking.map(m.id -> _)).toMap ++
+                                  askBindings.flatMap(b => b.thinking.map(b.id -> _)).toMap
+                              val modelRefs =
+                                allMetas.flatMap(m => m.modelRef.map(_.trim).filter(_.nonEmpty).map(m.id -> _)) ++
+                                  askBindings.flatMap(b => b.modelRef.map(_.trim).filter(_.nonEmpty).map(b.id -> _))
+                              val modelHydration = modelRefs
+                                .traverse { case (sid, ref) =>
+                                  registry.getCandidateForRef(ref).map(_.map(cand => sid -> cand))
+                                }
+                                .map(_.flatten.toMap)
+                              sessionThinkingOverrides.set(thinkingMap) *>
+                                modelHydration.flatMap(sessionModelOverrides.set)
+                            }
                           } *> McpManager.create.flatMap { mcpManager =>
                             mcpManagerRef.set(Some(mcpManager)) *> {
                               // --- Fast path: only essential init before server start ---

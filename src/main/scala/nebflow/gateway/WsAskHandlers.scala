@@ -318,6 +318,10 @@ private[nebflow] object WsAskHandlers:
                   _ <- if mainSessionId.nonEmpty then svc.registry.refreshMainSession(sid, mainSessionId) else IO.unit
                   msgs <- sessionStore.getUiMessages(sid, 0, 200).map(_._1)
                   statusSnap <- resolveAskStatus(ctx, svc, sid, None)
+                  modelOv <- sharedResources.sessionModelOverrides.get.map(_.get(sid).map(c => s"${c.providerId}/${c.model}"))
+                  thinkingOv <- sharedResources.sessionThinkingOverrides.get.map(_.get(sid))
+                  resolvedModel = modelOv.orElse(binding.modelRef)
+                  resolvedThinking = thinkingOv.orElse(binding.thinking)
                   _ <- send(
                     wsSend,
                     withRequestId(
@@ -329,6 +333,8 @@ private[nebflow] object WsAskHandlers:
                         "file" -> binding.file.asJson,
                         "fileName" -> binding.fileName.asJson,
                         "mailAddress" -> (nebflow.core.delegate.MailAddress.AskPrefix + sid).asJson,
+                        "modelRef" -> resolvedModel.asJson,
+                        "thinking" -> resolvedThinking.asJson,
                         "messages" -> encodeTranscript(msgs).asJson,
                         "askStatus" -> statusSnap
                       )
@@ -367,6 +373,10 @@ private[nebflow] object WsAskHandlers:
                 .resolveProjectBotsForFile(canonical)
                 .handleError(_ => AskSessions.ProjectBotResolution(None, Nil))
               statusSnap <- resolveAskStatus(ctx, svc, sid, None)
+              modelOv <- sharedResources.sessionModelOverrides.get.map(_.get(sid).map(c => s"${c.providerId}/${c.model}"))
+              thinkingOv <- sharedResources.sessionThinkingOverrides.get.map(_.get(sid))
+              resolvedModel = modelOv.orElse(freshBinding.modelRef)
+              resolvedThinking = thinkingOv.orElse(freshBinding.thinking)
               _ <- send(
                 wsSend,
                 withRequestId(
@@ -376,6 +386,8 @@ private[nebflow] object WsAskHandlers:
                     "sessionKey" -> AskSessions
                       .displayKey(if device.nonEmpty then canonical else AskSessions.canonicalOrSelf(canonical))
                       .asJson,
+                    "modelRef" -> resolvedModel.asJson,
+                    "thinking" -> resolvedThinking.asJson,
                     "file" -> freshBinding.file.asJson,
                     "device" -> freshBinding.device.asJson,
                     "pointer" -> freshBinding.pointer.map { case (pointerDevice, pointerPath) =>
@@ -516,6 +528,7 @@ private[nebflow] object WsAskHandlers:
                     .handleErrorWith(e => logger.warn(s"ask assemble failed (non-fatal): ${e.getMessage}")) *>
                     // 交互前刷新转交目标（主会话可能已切换）。
                     refreshMainIfReported(svc, sid, raw) *>
+                    applyAskQuestionOverrides(ctx, svc, sid, raw) *>
                     // PDF note/ask 批（2026-11-18）· 懒解析触发点：给 ask 发的消息是
                     // 解析的唯一触发器。绑定 PDF 时在后台起（或 join）解析——
                     // askOpen / note 腿都不碰 PdfCache.ensure，这里不 await（大文档
@@ -533,6 +546,42 @@ private[nebflow] object WsAskHandlers:
     raw.hcursor.downField("mainSessionId").as[String].toOption.filter(_.nonEmpty) match
       case Some(m) => svc.registry.refreshMainSession(sid, m)
       case None => IO.unit
+
+  private def applyAskQuestionOverrides(
+    ctx: WsDispatchCtx,
+    svc: nebflow.core.ask.AskServices,
+    sid: String,
+    raw: Json
+  ): IO[Unit] =
+    val hc = raw.hcursor
+    val modelField = hc.downField("modelRef")
+    val applyModel =
+      if !modelField.succeeded then IO.unit
+      else
+        modelField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty) match
+          case Some(ref) =>
+            ctx.sharedResources.providerRegistry.getCandidateForRef(ref).flatMap {
+              case Some(cand) =>
+                val canonical = s"${cand.providerId}/${cand.model}"
+                svc.registry.updateSessionModel(sid, Some(canonical)) *>
+                  ctx.sharedResources.sessionModelOverrides.update(_ + (sid -> cand))
+              case None => IO.unit
+            }
+          case None =>
+            svc.registry.updateSessionModel(sid, None) *>
+              ctx.sharedResources.sessionModelOverrides.update(_ - sid)
+    val thinkingField = hc.downField("thinking")
+    val applyThinking =
+      if !thinkingField.succeeded then IO.unit
+      else
+        thinkingField.as[Option[nebflow.shared.ThinkingConfig]].toOption.flatten match
+          case Some(tc) =>
+            svc.registry.updateSessionThinking(sid, Some(tc)) *>
+              ctx.sharedResources.sessionThinkingOverrides.update(_ + (sid -> tc))
+          case None =>
+            svc.registry.updateSessionThinking(sid, None) *>
+              ctx.sharedResources.sessionThinkingOverrides.update(_ - sid)
+    applyModel *> applyThinking
 
   /**
    * PDF note/ask 批（2026-11-18）：绑定为 PDF 时后台起（或 join）解析——fire

@@ -986,10 +986,20 @@ body.mobile-layer .note-dock .ds-resize-handle {
 .ask-input {
   width: 100%; position: relative;
   display: flex; align-items: center; gap: var(--ds-space-1); padding: var(--ds-space-2) var(--ds-space-2) var(--ds-space-2) var(--ds-space-1);
+  --nf-conc-inset: 9px;
+  --nf-conc-h: 22px;
+  --nf-conc-band-h: var(--nf-conc-h);
+  --nf-conc-r-pill: calc(var(--nf-conc-h) / 2);
   /* 气泡穿入批（2026-11-05）：输入条必须画在气泡列之上（.ask-colwrap z:1）。
      材质本身归 .nf-glass（stand-tokens --nf-glass-* 单源 + glass.css 配方），
      本文件不写任何毛玻璃值 —— 作者令「输入框也要是毛玻璃效果」由类供给。 */
   z-index: 2;
+}
+.ask-input.composer-has-chips {
+  padding-bottom: calc(var(--nf-conc-inset) + var(--nf-conc-h) + 8px);
+}
+.ask-input .ask-composer-chips {
+  justify-content: flex-end;
 }
 /* 输入行为包批（2026-11-02 作者令）：input → textarea（rows=1）——Shift+Enter
  * 换行键位契约与主会话逐一对齐；单行视觉不变，超行自动长高（JS 封顶 120px）。

@@ -478,12 +478,18 @@ function buildDialog() {
     //（有界，连接恢复后按序补发）⇒ 落「已提交排队 / 会话未连接」态，界面直说现状
     // 并给出路（改前这一处境零可见性：问完就一个转圈）。
     // 附图批：第三参 = 图片载荷（主会话 userMessage.attachments 同形）；无图 ⇒ 帧不带该键。
-    send: (s, v, media) => sendWs({ type: 'askQuestion',
-      sessionId: s.sid,
-      content: v,
-      mainSessionId: state.activeSessionId || '',
-      ...(media && media.length ? { attachments: media } : {}),
-    }),
+    send: (s, v, media) => {
+      const modelRef = (state.sessionModelSelections && s.sid && state.sessionModelSelections[s.sid]) || '';
+      const thinking = (state.sessionThinkingSelections && s.sid && state.sessionThinkingSelections[s.sid]) || null;
+      return sendWs({ type: 'askQuestion',
+        sessionId: s.sid,
+        content: v,
+        mainSessionId: state.activeSessionId || '',
+        ...(modelRef ? { modelRef } : {}),
+        ...(thinking ? { thinking } : {}),
+        ...(media && media.length ? { attachments: media } : {}),
+      });
+    },
     // 帧入队可见性（上同）：挂钩本体是通用的，这里只把回调指到本文件的上报单点。
     onQueued: (s, sent) => { noteAskQueued(s, !sent); },
     // 帧事实喂入口（状态可见性与失败上报批）：内核 consume 每收一帧就回调一次
@@ -498,7 +504,17 @@ function buildDialog() {
     frameKind: canvasFrameKind,
     onUnread: () => syncUnreadDot(),
     onPersist: (s) => persistSession(s),
-    onStateExtra: (msg) => consumeAskState(msg),
+    onStateExtra: (msg) => {
+      if (msg && msg.sessionId) {
+        if (!state.sessionModelSelections) state.sessionModelSelections = {};
+        if (msg.modelRef) state.sessionModelSelections[msg.sessionId] = msg.modelRef;
+        else if (msg.modelRef === null) delete state.sessionModelSelections[msg.sessionId];
+        if (!state.sessionThinkingSelections) state.sessionThinkingSelections = {};
+        if (msg.thinking) state.sessionThinkingSelections[msg.sessionId] = msg.thinking;
+        else if (msg.thinking === null) delete state.sessionThinkingSelections[msg.sessionId];
+      }
+      consumeAskState(msg);
+    },
   } });
   dlg = askFace.dialog;
   // 状态行（状态可见性与失败上报批）：面板自己的独立一行，坐落在 `.ask-colwrap`
@@ -886,6 +902,7 @@ function wireGlobals(ctx) {
     const target = e.target;
     if (!(target instanceof Node)) return;
     if ([el.dock, el.noteDock, el.fab, el.noteFab].some(node => node.contains(target))) return;
+    if (target instanceof Element && target.closest('.composer-model-menu')) return;
     // The deck and viewport edges own pointerdown before an axis can be known.
     const edge = e.pointerType === 'touch' ? 20 : 64;
     if (e.clientX <= edge || e.clientX >= window.innerWidth - edge ||

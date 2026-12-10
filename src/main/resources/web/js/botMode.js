@@ -501,13 +501,14 @@ export async function fetchBotProfile(id) {
   return data;
 }
 
-export async function saveBotProfile(id, { name, soul, intro, projectIds, plugins, modelRef }) {
+export async function saveBotProfile(id, { name, soul, intro, projectIds, plugins, modelRef, subagentModelRef }) {
   /** @type {Record<string, any>} */
   const payload = { name, soul };
   if (intro !== undefined) payload.intro = intro;
   if (projectIds !== undefined) payload.projectIds = projectIds;
   if (plugins !== undefined) payload.plugins = plugins;
   if (modelRef !== undefined) payload.modelRef = modelRef || null;
+  if (subagentModelRef !== undefined) payload.subagentModelRef = subagentModelRef || null;
   const res = await fetch(`/api/bots/${encodeURIComponent(id)}/profile`, {
     method: 'PUT',
     credentials: 'same-origin',
@@ -1541,6 +1542,38 @@ export function openBotProfileModal(bot) {
   });
   modelField.append(modelLabel, modelPicker.el);
 
+  let selectedSubagentModelRef = currentBot.subagentModelRef ? String(currentBot.subagentModelRef).trim() : '';
+  const subagentModelField = document.createElement('div');
+  subagentModelField.className = 'bot-field';
+  const subagentModelLabel = document.createElement('span');
+  subagentModelLabel.className = 'bot-field-label';
+  subagentModelLabel.textContent = t('bot.subagentModel');
+  const subagentModelPicker = createStandSelect({
+    multiple: false,
+    searchable: true,
+    clearable: false,
+    fullWidth: false,
+    cascaded: true,
+    prefix: '子智能体',
+    className: 'bot-profile-subagent-model-picker',
+    placeholder: t('bot.subagentModelFollow'),
+    emptyText: '加载模型列表中…',
+    searchPlaceholder: '搜索模型…',
+    ariaLabel: t('bot.subagentModel'),
+    options: [
+      { value: '', label: t('bot.subagentModelFollow') },
+      ...(selectedSubagentModelRef ? [{ value: selectedSubagentModelRef, label: selectedSubagentModelRef, group: selectedSubagentModelRef.includes('/') ? selectedSubagentModelRef.split('/')[0] : '' }] : []),
+    ],
+    value: selectedSubagentModelRef,
+    onChange: (val) => {
+      selectedSubagentModelRef = typeof val === 'string' ? val.trim() : '';
+    },
+  });
+  const subagentModelHint = document.createElement('div');
+  subagentModelHint.className = 'bot-field-hint';
+  subagentModelHint.textContent = t('bot.subagentModelHint');
+  subagentModelField.append(subagentModelLabel, subagentModelPicker.el, subagentModelHint);
+
   const selectedProjects = new Set(Array.isArray(currentBot.projectIds) ? currentBot.projectIds : []);
   const projectsField = document.createElement('div');
   projectsField.className = 'bot-field';
@@ -1640,7 +1673,7 @@ export function openBotProfileModal(bot) {
   pinHolder.appendChild(pinBtn);
   pinRow.append(pinLabel, pinHolder);
 
-  configSec.append(introField, modelField, projectsField, pluginsField, pinRow);
+  configSec.append(introField, modelField, subagentModelField, projectsField, pluginsField, pinRow);
   modal.appendChild(configSec);
 
   /** @type {(() => void) | null} */
@@ -2031,6 +2064,16 @@ export function openBotProfileModal(bot) {
     }
     modelPicker.setOptions(opts);
     modelPicker.setValue(selectedModelRef);
+    const subOpts = [
+      { value: '', label: t('bot.subagentModelFollow') },
+      ...opts.slice(1),
+    ];
+    if (selectedSubagentModelRef && !seen.has(selectedSubagentModelRef)) {
+      const group = selectedSubagentModelRef.includes('/') ? selectedSubagentModelRef.split('/')[0] : '';
+      subOpts.push({ value: selectedSubagentModelRef, label: selectedSubagentModelRef, group });
+    }
+    subagentModelPicker.setOptions(subOpts);
+    subagentModelPicker.setValue(selectedSubagentModelRef);
   };
 
   const syncProjectOptions = (projects) => {
@@ -2176,6 +2219,7 @@ export function openBotProfileModal(bot) {
         nameInput.value = currentBot.name || '';
         introInput.value = currentBot.intro || '';
         selectedModelRef = currentBot.modelRef ? String(currentBot.modelRef).trim() : '';
+        selectedSubagentModelRef = currentBot.subagentModelRef ? String(currentBot.subagentModelRef).trim() : '';
         selectedProjects.clear();
         if (Array.isArray(currentBot.projectIds)) {
           for (const pid of currentBot.projectIds) selectedProjects.add(pid);
@@ -2217,6 +2261,7 @@ export function openBotProfileModal(bot) {
     cornerFabs?.destroy();
     cornerFabs = null;
     modelPicker.destroy();
+    subagentModelPicker.destroy();
     projectsPicker.destroy();
     pluginsPicker.destroy();
     hostEl.remove();
@@ -2261,6 +2306,7 @@ export function openBotProfileModal(bot) {
       const nextProjects = Array.from(selectedProjects);
       const nextPlugins = Array.from(selectedPlugins);
       const nextModelRef = selectedModelRef || null;
+      const nextSubagentModelRef = selectedSubagentModelRef || null;
       const shouldExportPixelPng = pixelDirty && (!currentBot.avatarUrl || clearUploadedAvatar);
       const updatedBot = await updateBot(currentBot.id, {
         name: nextName,
@@ -2271,6 +2317,7 @@ export function openBotProfileModal(bot) {
         projectIds: nextProjects,
         plugins: nextPlugins,
         modelRef: nextModelRef,
+        subagentModelRef: nextSubagentModelRef,
       });
       const res = await saveBotProfile(currentBot.id, {
         name: nextName,
@@ -2279,6 +2326,7 @@ export function openBotProfileModal(bot) {
         projectIds: nextProjects,
         plugins: nextPlugins,
         modelRef: nextModelRef,
+        subagentModelRef: nextSubagentModelRef,
       });
       const finalBot = (res && res.bot) || updatedBot;
       if (finalBot) {

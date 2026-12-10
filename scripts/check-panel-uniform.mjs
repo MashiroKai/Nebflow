@@ -41,7 +41,7 @@ check(!/accountCardHTML|neblinkSettingsHTML|mf-account-card/.test(meCode), 'pers
 check(!/export function (accountCardHTML|neblinkSettingsHTML|bindNeblinkEvents)\b/.test(neblinkCode), 'retired account-card render/bind API must stay unexported');
 check(!/neblink-account-ro|neblink-login-section|neblink-switch-btn|neblink-logged-out-hint|neblink-kicked-notice/.test(neblinkCode), 'neblink.js must not emit retired account-card DOM');
 check(!/settings-devices-slot|settingsDevicesHTML|mountSettingsDevices|settingsDeviceRowHTML/.test(messagesCode), 'settings device slot/cards must stay retired');
-check(/settingsModelCard\(roleLabel\(role\)/.test(model) && /settingsModelCard\(t\('model.smallLlm'\)/.test(model) && /settingsModelCard\(t\(face.titleKey\)/.test(model), 'role, small model and image generation must share settingsModelCard');
+check(/settingsModelCard\(\s*(?:roleLabel\(role\)|titleText)/.test(model) && /settingsModelCard\(\s*t\('model\.smallLlm'\)/.test(model) && /settingsModelCard\(\s*t\(face\.titleKey\)/.test(model), 'role, small model and image generation must share settingsModelCard');
 check(/renderSwitchGroups\(list, \{ settings: true \}\)/.test(model) && /mp-add-select mp-settings-role-model/.test(model), 'both additional settings must use full-width role controls');
 check(/\.mp-settings-role-model\s*\{[^}]*width:\s*100%/s.test(modal), 'settings model controls must fill their card');
 check(!/id="neblink-logout"|querySelector\('#neblink-logout'\)/.test(neblink), 'settings must not render or bind logout');

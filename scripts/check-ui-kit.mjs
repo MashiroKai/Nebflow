@@ -83,7 +83,11 @@ const botModeJs = read('src/main/resources/web/js/botMode.js');
 const botModeCss = read('src/main/resources/web/css/botMode.css');
 
 const profileStart = botModeJs.indexOf('export function openBotProfileModal');
-const profileEnd = botModeJs.indexOf('const LS_BOT_LIST_KEY', profileStart);
+let profileEnd = botModeJs.indexOf('const LS_BOT_LIST_KEY', profileStart);
+if (profileEnd < 0 && profileStart >= 0) {
+  profileEnd = botModeJs.indexOf('\nexport ', profileStart + 1);
+  if (profileEnd < 0) profileEnd = botModeJs.length;
+}
 const profileSlice = profileStart >= 0 && profileEnd > profileStart ? botModeJs.slice(profileStart, profileEnd) : '';
 
 assert(profileSlice.includes('createUiPillGroup('), 'botMode.js openBotProfileModal 桌面端必须使用 createUiPillGroup 包裹操作按钮');

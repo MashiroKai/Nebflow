@@ -153,9 +153,11 @@ object ModelRoles:
         // （真相来源，入参 `delegateMode`）；未识别 ⇒ "" ⇒ 下面的 filter 丢掉 ⇒ None
         // （不覆写，回落钉链/agent 链），原因经 [[delegateSlotUnresolvedReason]] 记录。
         else if lower.startsWith("delegate-") then delegateWireWordOf(delegateMode).getOrElse("")
+        else if lower.startsWith("subagent-") then SubagentWire
         else if lower.startsWith("dispatcher-") then DispatcherWire
         else if lower.startsWith("dag-") then NodeWire
         else if lower.startsWith("node-") then NodeWire
+        else if lower.startsWith("temp-") then MainWire
         // Ask 会话是主会话的独立 UI/历史身份，不是一个独立模型类别；
         // 它应继承 main/Nebula 模型槽。若遗漏此路由，ask- 会落到 None，
         // 下游只能使用会话钉链/AgentDef 空链，迁移后的主链配置不可达。
@@ -273,7 +275,7 @@ object ModelRoles:
    * [[nebflow.shared.SessionScope.isMainSession]]) belongs to the main slot: the Nebula
    * chain is its base chain, even though [[slotOfSessionId]] leaves it unclassified on
    * purpose for request resolution. Background families without a slot (`subtask-`,
-   * `subagent-`, `workflow-`, `external-`) and blank ids stay `None`.
+   * `workflow-`, `external-`) and blank ids stay `None`.
    */
   def pinOwnerSlot(sessionId: String, delegateMode: Option[String] = None): Option[String] =
     val id = sessionId.trim
@@ -295,6 +297,9 @@ object ModelRoles:
    * `DelegateRegistry.rawModeOf`；不许用 `modeFaceOf` 的过滤版——那会把「有 mode 但
    * 不识别」折叠成「没有 mode」，吞掉兜底要陈述的真信息）。
    */
+  private val SubagentFallbackSlots: Set[String] =
+    Set(KernelWire, nebflow.core.SchemePolicy.DispatcherName, NodeWire)
+
   def slotChainOf(
     sessionId: Option[String],
     delegateMode: Option[String] = None
@@ -302,12 +307,14 @@ object ModelRoles:
     recordUnresolvedDelegateSlot(sessionId, delegateMode)
     slotOfSessionId(sessionId, delegateMode).flatMap { slot =>
       ownChainOfSlot(slot).orElse {
-        // Ask sessions have an ephemeral AgentDef with no model/pin. When the
-        // main sidecar is absent/empty, resolve through the same configured
-        // main fallback used by SchemePolicy rather than returning no chain.
-        Option.when(nebflow.core.ask.AskSessions.isAskSession(sessionId))(
-          SchemePolicy.resolveModel(SchemePolicy.NebulaName, None)._1
-        )
+        if SubagentFallbackSlots.contains(slot) then ownChainOfSlot(SubagentWire)
+        else
+          // Ask sessions have an ephemeral AgentDef with no model/pin. When the
+          // main sidecar is absent/empty, resolve through the same configured
+          // main fallback used by SchemePolicy rather than returning no chain.
+          Option.when(nebflow.core.ask.AskSessions.isAskSession(sessionId))(
+            SchemePolicy.resolveModel(SchemePolicy.NebulaName, None)._1
+          )
       }
     }
 
