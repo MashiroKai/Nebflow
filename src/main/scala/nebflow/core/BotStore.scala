@@ -279,6 +279,64 @@ final class BotStore(storeFile: => os.Path):
       finally ioLock.unlock()
     }
 
+  /**
+   * Idempotently bind a project name to a Bot's `projectIds` list.
+   * No-op (returns current record) if already bound; preserves order and deduplicates.
+   */
+  def bindProject(botId: String, projectName: String): IO[Either[String, BotRecord]] =
+    val cleanBotId = botId.trim
+    val cleanProject = projectName.trim
+    if cleanBotId.isEmpty || cleanProject.isEmpty then
+      IO.pure(Left("botId and projectName must not be empty"))
+    else
+      IO.blocking {
+        ioLock.lock()
+        try
+          val existing = readAllSync()
+          existing.find(_.id == cleanBotId) match
+            case None => Left(s"Bot not found: $cleanBotId")
+            case Some(cur) =>
+              if cur.projectIds.contains(cleanProject) then Right(cur)
+              else
+                val updated = cur.copy(
+                  projectIds = (cur.projectIds :+ cleanProject).distinct,
+                  updatedAt = System.currentTimeMillis()
+                )
+                writeAllSync(existing.map(b => if b.id == cleanBotId then updated else b))
+                Right(updated)
+        finally ioLock.unlock()
+      }
+
+  /**
+   * Idempotently bind a project name to multiple Bots (deduplicated).
+   * Unknown botIds are skipped; returns the resulting BotRecords for bound bots.
+   */
+  def bindProjects(botIds: List[String], projectName: String): IO[List[BotRecord]] =
+    val cleanProject = projectName.trim
+    val cleanIds = botIds.map(_.trim).filter(_.nonEmpty).distinct
+    if cleanIds.isEmpty || cleanProject.isEmpty then IO.pure(Nil)
+    else
+      IO.blocking {
+        ioLock.lock()
+        try
+          val existing = readAllSync()
+          val idSet = cleanIds.toSet
+          val now = System.currentTimeMillis()
+          var changed = false
+          val updatedList = existing.map { cur =>
+            if idSet.contains(cur.id) && !cur.projectIds.contains(cleanProject) then
+              changed = true
+              cur.copy(
+                projectIds = (cur.projectIds :+ cleanProject).distinct,
+                updatedAt = now
+              )
+            else cur
+          }
+          if changed then writeAllSync(updatedList)
+          updatedList.filter(b => idSet.contains(b.id))
+        finally ioLock.unlock()
+      }
+
   def readBotAvatar(botId: String): IO[Option[Array[Byte]]] =
     IO.blocking {
       val f = botAvatarFile(botId)

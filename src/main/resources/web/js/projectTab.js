@@ -37,7 +37,6 @@ import { ensureFlowCss } from './flowCss.js';
 import { esc, authHeaders } from './flowHelpers.js';
 import { onMinuteTick, statusIcon } from './utils.js';
 import { t } from './i18n.js';
-import { rootNameParams } from './rootName.js';
 import { contentText } from './contentI18n.js';
 import { fetchProjectsRaw, getCachedProjectsRaw, invalidateProjectsCache, unmountProject, fetchProjectInflight } from './nodeData.js';
 // 🔴 flowmaptab-retire（#1228 两裁② 停用清单面 1）：per-project Flow Map 就地视图停用，
@@ -48,7 +47,7 @@ import { openAgentFile } from './agentFileViewer.js';
 import { playFlip, prefersReducedMotion, snapshotRects } from './listFlip.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
 import { withFocusKey } from './focusTrap.js';
-import state from './state.js';
+import state, { uiBridge } from './state.js';
 
 // 两段动画取值（🔴 逐字对齐取证报告 §F「统一取值」表，零新造）：
 // 入场本体 220ms / 退场本体 280ms / 一次性强调环 900ms / 邻卡 FLIP 240ms /
@@ -634,6 +633,7 @@ function openProjectsCreateDialog(trigger) {
       workspace: pickedPath,
       description: raw,
       ...(device ? { device: device.id } : {}),
+      ...(state.activeBotId ? { botId: state.activeBotId } : {}),
     });
   };
 
@@ -936,14 +936,34 @@ function afterCardsChanged(scroll) {
  *  既有两行文案不动，其下 1 枚 CTA + 1 行披露注（点击只预填、不发送）。
  *  材质不在此写——按现行单源 `.glass-control`（sapphire.css:147 基类 + `button.glass-control`
  *  四态）；样式在 flowCss.js 限布局/排版。 */
+function activeBotTargetInfo() {
+  const scope = typeof uiBridge.getActiveSessionBotScope === 'function'
+    ? uiBridge.getActiveSessionBotScope()
+    : null;
+  const botId = scope?.isResidentBot ? scope.botId : (state.activeBotId || null);
+  if (!botId) return { hasBot: false, botId: null, botName: '' };
+  const active = Array.isArray(state.sessions)
+    ? state.sessions.find((s) => s.id === state.activeSessionId)
+    : null;
+  const botName = (typeof uiBridge.getBotDisplayNameForSession === 'function' && active)
+    ? uiBridge.getBotDisplayNameForSession(active)
+    : '';
+  return { hasBot: true, botId, botName: botName || '' };
+}
+
 function renderEmptyState(scroll) {
   scroll.dataset.projectsState = 'empty';
   scroll.dataset.projectCount = '0';
+  const { hasBot, botName } = activeBotTargetInfo();
+  const ctaText = hasBot && botName
+    ? t('project.emptyCtaBot', { bot: botName })
+    : t('project.emptyCta');
+  const ctaHint = hasBot ? t('project.emptyCtaHint') : t('project.emptyCtaNoBotHint');
   scroll.innerHTML = `<div class="team-empty">
       <div style="font:600 var(--ds-fs-subtitle) -apple-system;color:var(--color-text-muted)">${esc(t('project.empty'))}</div>
-      <div class="hint">${esc(t('project.emptyHint', rootNameParams()))}</div>
-      <button class="glass-control team-empty-cta" type="button" data-projects-empty-cta="1"><i data-lucide="message-circle"></i>${esc(t('project.emptyCta', rootNameParams()))}</button>
-      <div class="hint team-empty-cta-note">${esc(t('project.emptyCtaHint'))}</div>
+      <div class="hint">${esc(t('project.emptyHint'))}</div>
+      <button class="glass-control team-empty-cta" type="button" data-projects-empty-cta="1"><i data-lucide="message-circle"></i>${esc(ctaText)}</button>
+      <div class="hint team-empty-cta-note">${esc(ctaHint)}</div>
     </div>`;
   bindEmptyCta(scroll);
   import('./utils.js').then(({ createIconsIn }) => createIconsIn(scroll));
@@ -1656,6 +1676,9 @@ function normalizeProjectRow(msg) {
     // 去主机化批：`local` 逐帧透传（后端 ProjectStore.isLocalDevice 单点判据；
     // 缺键 = 老帧 ⇒ null = 本机，跨设备项目据此不渲染「在文件浏览器中打开」）。
     local: typeof row.local === 'boolean' ? row.local : null,
+    botIds: Array.isArray(row.botIds) ? row.botIds.filter((x) => typeof x === 'string' && x) : [],
+    botNames: Array.isArray(row.botNames) ? row.botNames.filter((x) => typeof x === 'string' && x) : [],
+    bots: Array.isArray(row.bots) ? row.bots : [],
   };
 }
 
@@ -1754,6 +1777,7 @@ onMessage('projectArchived', (msg) => { invalidateProjectsCache(); onProjectArch
 onMessage('projectUnmounted', (msg) => { invalidateProjectsCache(); onProjectUnmountedFrame(msg); });
 onMessage('projectRemounted', (msg) => { invalidateProjectsCache(); onProjectRemountedFrame(msg); });
 onMessage('projectDescriptionUpdated', (msg) => { invalidateProjectsCache(); onProjectDescriptionUpdatedFrame(msg); });
+onMessage('botUpdated', () => { invalidateProjectsCache(); rerenderProjectsTab(); });
 
 // ── 兜底 C：低频重拉（裁定 (c) 同批）──────────────────────────────────────────
 // 为什么必须有：进程外改动（有人直接编辑/删除 `~/.nebflow/projects/<name>/project.json`，

@@ -129,9 +129,20 @@ private[gateway] object BotRoutes:
     val syncPlugins =
       if !pluginsUpdated then IO.unit
       else BotIdentityResolver.syncBotPluginsRuntime(bot.sessionId, bot.plugins, sharedResources.pluginMcp)
+    val broadcastBotUpdated =
+      if wsHub == null then IO.unit
+      else
+        wsHub.broadcast(
+          Json.obj(
+            "type" -> "botUpdated".asJson,
+            "botId" -> bot.id.asJson,
+            "projectIds" -> bot.projectIds.asJson
+          )
+        )
     (sessionStore.promoteToBotSession(bot.sessionId, bot.id, Some(bot.name)) *>
       syncModel *>
-      syncPlugins).attempt.void
+      syncPlugins *>
+      broadcastBotUpdated).attempt.void
 
   private def handleUpdateBot(ctx: RestApiCtx, store: BotStore, botId: String, req: Request[IO]): IO[Response[IO]] =
     req.as[Json].flatMap { body =>

@@ -451,7 +451,8 @@ object ProjectTool extends Tool:
         sharedResources = ctx.sharedResources,
         rootSessionId = ctx.rootSessionId,
         sessionId = ctx.sessionId,
-        wsSend = ctx.wsSend
+        wsSend = ctx.wsSend,
+        botIds = ctx.botId.toList
       ),
       device = device
     )

@@ -81,9 +81,11 @@ export default {
   'project.openFlowMap': 'Open "{name}" Flow Map',
   'project.idle': 'Idle',
   'project.empty': 'No projects yet',
-  'project.emptyHint': 'Create a Project via {agent} to see it listed here.',
-  'project.emptyCta': 'Ask {agent} to create one',
-  'project.emptyCtaHint': 'Fills the instruction into the chat input — nothing is sent automatically.',
+  'project.emptyHint': 'Ask any Bot in chat to create a project for you, or click "+" above to create one.',
+  'project.emptyCta': 'Ask a Bot to create one',
+  'project.emptyCtaBot': 'Ask {bot} to create one',
+  'project.emptyCtaHint': 'Fills the instruction into the current Bot chat input — nothing is sent automatically.',
+  'project.emptyCtaNoBotHint': 'Select a Bot conversation first, or click "+" above to create a project.',
   'project.emptyPrefill': 'Create a project for me',
   'project.loadFail': 'Failed to load projects',
   'project.notMounted': 'Not mounted',
@@ -937,7 +939,7 @@ export default {
   // Nebula-retire batch (author order 2026-11-01): an unnamed root reads this generic
   // appellation; the mechanism key is never a display fallback (read point =
   // js/rootName.js#rootGenericName).
-  'agent.rootGeneric': 'Main agent',
+  'agent.rootGeneric': 'Default Bot',
   'agents.group.orchestrator': 'Orchestrator',
   'agents.group.standalone': 'Standalone Agents',
   'agents.badge.orchestrator': 'Orchestrator',
@@ -1410,7 +1412,7 @@ export default {
   'settings.secretsNone': 'No secrets yet',
   'settings.addProvider': '+ Add Provider',
   // fallback-abolition batch (2026-11-06 20:36): one model per session class.
-  'settings.modelChainHint': 'Type the /model command to configure one model per session class (main agent / kernel / dispatcher / node / subagent).',
+  'settings.modelChainHint': 'Type the /model command to configure one model per session class (Bot / kernel / dispatcher / node / subagent).',
   // 配置面风格统一批②（2026-10-31 作者令）：设置页顺序节（/model 顺序编辑器
   // 同款内容面，两份共享同一状态/保存通道）。
   // 精简批（作者令 2026-11-01）：标题「模型回退链」→「模型选择顺序」；说明
@@ -1451,10 +1453,10 @@ export default {
   'settings.modelRoleTabs': 'Choose a conversation category',
   // /model panel (modelcfg Phase 1)
   'model.title': 'Model Configuration',
-  'model.modeUnified': 'All follow main',
+  'model.modeUnified': 'All follow default Bot',
   'model.modeSeparate': 'Per-role',
-  'model.modeSeparateHint': 'On: configure each class; off: every class follows the main session',
-  'model.modeStateUnified': 'Current: following the main session',
+  'model.modeSeparateHint': 'On: configure each class; off: every class follows the default Bot',
+  'model.modeStateUnified': 'Current: following the default Bot',
   'model.modeStateSeparate': 'Current: per-class configuration',
   'model.mainChain': '{agent} primary chain',
   'model.mainChainDesc': 'Every role follows this chain by default',
@@ -2983,7 +2985,7 @@ export default {
   'search.placeholder': 'Keyword…',
   'search.scopeCurrent': 'Current session',
   'search.scopeAll': 'All sessions',
-  'search.scopeMain': 'Main session',
+  'search.scopeMain': 'Bot session',
   // === Messages/contacts expanding search (FAB unification + search batch, order 10-31 16:03) ===
   'mhsearch.aria': 'Search',
   'mhsearch.placeholder': 'Search chat history',
@@ -3544,15 +3546,15 @@ export default {
   'content.agent.general.name': 'general',
   'content.agent.general.desc': 'General-purpose execution agent — its capabilities are determined by the plugins assigned to it',
   'content.agent.kernel.name': 'kernel',
-  'content.agent.kernel.desc': 'Minimal kernel (Delegate kernel): the one-shot task executor that the main agent dispatches via Delegate — six base tools (Read/Write/Edit/Glob/Grep/Bash, all supporting device= for remote) plus AskUserQuestion, seven in total; no project context, no memory, and it does not dispatch sub-agents. Used for tasks that belong to no project ∧ require real execution ∧ are one-shot. Its tool surface is fixed by mechanism (AgentCore.KernelFixedTools = BaseTools + AskUserQuestion; the tools/skills declarations in this file are wholly inert because ConvergedAgentNames includes kernel).',
+  'content.agent.kernel.desc': 'Minimal kernel (Delegate kernel): the one-shot task executor that the Bot dispatches via Delegate — six base tools (Read/Write/Edit/Glob/Grep/Bash, all supporting device= for remote) plus AskUserQuestion, seven in total; no project context, no memory, and it does not dispatch sub-agents. Used for tasks that belong to no project ∧ require real execution ∧ are one-shot. Its tool surface is fixed by mechanism (AgentCore.KernelFixedTools = BaseTools + AskUserQuestion; the tools/skills declarations in this file are wholly inert because ConvergedAgentNames includes kernel).',
   'content.plugin.visual-report.name': 'visual-report',
-  'content.plugin.visual-report.desc': 'Visual reporting and human-readable report pack — nodes gain the ability to produce charts with professional tools (matplotlib/graphviz/plotly), turn a human-readable report into a one-screen conclusion a person can read, and deliver artifacts to disk with an absolute path (display and opening belong to the main agent; Pop is not invoked). Use for drawing charts, architecture diagrams and flow diagrams, data visualization, producing figures for a document, visual briefings, writing reports meant for people, delivery documents, acceptance reports, research reports, retrospective reports, summaries written for the project owner, compressing an over-long report, and keeping process artifacts separate from deliverables. Bundles skill: visual-report (chart / architecture-diagram / flow-diagram generation rules: palette, typography, annotation, layout aesthetics, a budget of at most 3 figures per document; human-readable delivery conventions: four-part skeleton, length budget; md rules: inline images, jumpable tables of contents, LaTeX formulas). Not for packaging plugins (use nebflow-plugin-creator); for HTML card styling use design-cards. Component surface: no mcp.json, no tool extensions.',
+  'content.plugin.visual-report.desc': 'Visual reporting and human-readable report pack — nodes gain the ability to produce charts with professional tools (matplotlib/graphviz/plotly), turn a human-readable report into a one-screen conclusion a person can read, and deliver artifacts to disk with an absolute path (display and opening belong to the Bot; Pop is not invoked). Use for drawing charts, architecture diagrams and flow diagrams, data visualization, producing figures for a document, visual briefings, writing reports meant for people, delivery documents, acceptance reports, research reports, retrospective reports, summaries written for the project owner, compressing an over-long report, and keeping process artifacts separate from deliverables. Bundles skill: visual-report (chart / architecture-diagram / flow-diagram generation rules: palette, typography, annotation, layout aesthetics, a budget of at most 3 figures per document; human-readable delivery conventions: four-part skeleton, length budget; md rules: inline images, jumpable tables of contents, LaTeX formulas). Not for packaging plugins (use nebflow-plugin-creator); for HTML card styling use design-cards. Component surface: no mcp.json, no tool extensions.',
   'content.plugin.slideblocks.name': 'slideblocks',
   'content.plugin.slideblocks.desc': 'SlideBlocks presentation pack — nodes gain the end-to-end discipline for building from scratch or improving a complete slide deck with Slidev (slides, deck, presentation). Use for making a deck, writing a presentation, producing slides, improving an existing deck, or rebuilding a presentation in Slidev. Bundles skill: slideblocks (the full Blocks/Decks/Recipes pipeline, execution lock, delivery validation). Not for HTML cards or social-image design (use the design-cards plugin). Component surface: no mcp.json, no tool extensions.',
   'content.plugin.nebflow-plugin-creator.name': 'nebflow-plugin-creator',
   'content.plugin.nebflow-plugin-creator.desc': 'Plugin packager — nodes gain the full-pipeline ability to package a capability requirement into a compliant plugin pack (three-input analysis → pack generation → mechanical self-check → delivery self-check that takes effect once written to disk). Use for packaging an existing skill or capability into a plugin, building a new plugin that does Y, writing plugin.json and SKILL.md, running a quality review of a plugin description, or running the pack validation script. Bundles skills: plugin-packaging (the three-input → generate → self-check → deliver packaging pipeline, including the handling of six forks such as name collisions and digest drift, the pre-delivery self-check, and the origin/digest reporting convention) and description-quality (the five-part manifest description spec: templates, good and bad examples, the M1-M15 criteria, and how to bound the core vocabulary). Verification and quality-review tasks use the qa plugin instead. No mcp.json, no tool extensions.',
   'content.project.general.name': 'general',
-  'content.project.general.desc': 'General-purpose project for executing general tasks: any domain, one-off or recurring; the main agent dispatches, nodes execute.',
+  'content.project.general.desc': 'General-purpose project for executing general tasks: any domain, one-off or recurring; the Bot dispatches, nodes execute.',
 
   // === Bundled-content localization — default-set SKILL descriptions
   // (skillsi18n batch, 2026-09-15; pure data, zero code change) ===
@@ -3568,7 +3570,7 @@ export default {
   'content.skill.nebflow-plugin-creator/description-quality.desc': 'Operating manual for the {brand} plugin manifest description spec — the five-part description as the single source of description, the method for bounding the core trigger vocabulary (all-hit determination), the M1-M15 criteria, and four worked good/bad examples; work through it item by item when writing or reviewing a plugin.json description.',
   'content.skill.nebflow-plugin-creator/plugin-packaging.desc': 'Execution manual for packaging a capability requirement into a compliant {brand} plugin pack — the whole pipeline (three-input form determination: migrating an existing skill / MCP server configuration / a spoken capability description → generation → mechanical self-check → delivery), including the handling of six forks and the \'takes effect once written to disk\' delivery convention; follow this manual when a node is assigned a packaging / build-a-plugin task.',
   'content.skill.slideblocks/slideblocks.desc': 'Autonomously create or improve complete, polished Slidev presentations with SlideBlocks from short requests and mixed materials including PDF, Word, web pages, Markdown, spreadsheets, images, brand assets, and PowerPoint source decks. Use when the user wants a presentation made, migrated to Slidev, redesigned, extended, or improved; needs a full deck for a report, pitch, review, lesson, launch, decision, or talk; wants SlideBlocks Blocks, Decks, or Recipes; or provides materials and simply asks to make them into a PPT. Do not use when the required final deliverable is any PPT/PPTX or Office file, for general Office editing, or for non-Slidev presentation runtimes.',
-  'content.skill.visual-report/visual-report.desc': 'Visual reporting toolkit. Generate SVG figures with professional tools (matplotlib/graphviz/plotly and the like); after writing them to disk, give the absolute path in the delivery text (display belongs to the main agent — nodes do not invoke Pop). Use when you need to draw charts, architecture diagrams or flow diagrams, when you need data visualization, or when you need a visual report.',
+  'content.skill.visual-report/visual-report.desc': 'Visual reporting toolkit. Generate SVG figures with professional tools (matplotlib/graphviz/plotly and the like); after writing them to disk, give the absolute path in the delivery text (display belongs to the Bot — nodes do not invoke Pop). Use when you need to draw charts, architecture diagrams or flow diagrams, when you need data visualization, or when you need a visual report.',
 
   // === Social interface cards (socpanel batch, 2026-09-19) — pure append ===
   // Key-for-key mirror of the zh-CN block (gate: equal key sets, both sides

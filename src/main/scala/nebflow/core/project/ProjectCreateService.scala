@@ -1,7 +1,9 @@
 package nebflow.core.project
 
 import cats.effect.IO
+import cats.syntax.all.*
 import io.circe.Json
+import io.circe.syntax.*
 import nebflow.actor.ActorSystem
 import nebflow.core.AgentRuntimePort
 import nebflow.core.tools.{RemoteExecutor, ToolError}
@@ -64,7 +66,8 @@ object ProjectCreateService:
     sharedResources: Option[AgentRuntimePort],
     rootSessionId: Option[String],
     sessionId: Option[String],
-    wsSend: Option[Json => IO[Unit]]
+    wsSend: Option[Json => IO[Unit]],
+    botIds: List[String] = Nil
   )
 
   object CreateIdentity:
@@ -418,8 +421,33 @@ object ProjectCreateService:
     // Project-level realtime event. Goes through the EXISTING push face (never
     // a second one): the frame shape is produced only by
     // [[ProjectActor.projectCreatedFrame]] (single frame-shell point).
-    def emitProjectCreated(mounted: Boolean): IO[Unit] =
-      identity.wsSend.fold(IO.unit)(send => send(ProjectActor.projectCreatedFrame(pd, mounted)))
+    def bindCreatorBotsAndEmit(mounted: Boolean): IO[Unit] =
+      for
+        sessionBotIds <- (identity.sharedResources, identity.sessionId.filter(_.nonEmpty)) match
+          case (Some(res), Some(sid)) if res.sessionStore != null =>
+            nebflow.agent.BotIdentityResolver
+              .resolveForSession(Some(sid), res.sessionStore)
+              .map(_.map(_.id).toList)
+              .handleError(_ => Nil)
+          case _ => IO.pure(Nil)
+        targetBotIds = (identity.botIds ++ sessionBotIds).map(_.trim).filter(_.nonEmpty).distinct
+        boundBots <-
+          if targetBotIds.nonEmpty then
+            nebflow.core.BotStore.default.bindProjects(targetBotIds, pd.name)
+          else nebflow.core.BotStore.default.botsForProject(pd.name)
+        _ <- identity.wsSend.fold(IO.unit) { send =>
+          send(ProjectActor.projectCreatedFrame(pd, mounted, boundBots)) *>
+            boundBots.traverse_ { bot =>
+              send(
+                Json.obj(
+                  "type" -> "botUpdated".asJson,
+                  "botId" -> bot.id.asJson,
+                  "projectIds" -> bot.projectIds.asJson
+                )
+              )
+            }
+        }
+      yield ()
     (identity.actorSystem, identity.sharedResources) match
       case (Some(system), Some(res)) =>
         // Mount receives the UPLINE rootSessionId (the true top level), not the
@@ -444,7 +472,7 @@ object ProjectCreateService:
                   "Project refused to mount: this call carries no session context " +
                     "(both rootSessionId and sessionId are empty or absent), so the project's delivery root " +
                     "cannot be attributed — and inventing a placeholder root is not allowed. " +
-                    "Re-invoke Project from an agent session (Nebula / project dispatcher / project node)."
+                    "Re-invoke Project from an agent session (Bot / project dispatcher / project node)."
                 )
               )
             )
@@ -460,7 +488,7 @@ object ProjectCreateService:
               }
             // A fresh create emits BEFORE returning the result (mount succeeded
             // => mounted=true).
-            if created then mountedResult.flatMap(r => emitProjectCreated(mounted = true).as(r))
+            if created then mountedResult.flatMap(r => bindCreatorBotsAndEmit(mounted = true).as(r))
             else mountedResult
         end match
       case _ =>
@@ -470,7 +498,7 @@ object ProjectCreateService:
         // mounted=false. An idempotent re-mount (created=false) does not emit.
         val ready: Either[ToolError, String] =
           Right(s"Project '${pd.name}' definition ready. Mount requires an agent session.$scaffoldSuffix")
-        if created then emitProjectCreated(mounted = false).as(ready) else IO.pure(ready)
+        if created then bindCreatorBotsAndEmit(mounted = false).as(ready) else IO.pure(ready)
     end match
   end mountDefinition
 

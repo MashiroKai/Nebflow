@@ -564,7 +564,7 @@ object AskHandoffPort:
     face.get match
       case Some(f) => f.deliver(req)
       case None =>
-        IO.pure(Left(nebflow.core.tools.ToolError("主会话转交通道未就绪（AskHandoffPort 未注册）——请稍后再试")))
+        IO.pure(Left(nebflow.core.tools.ToolError("Bot 会话转交通道未就绪（AskHandoffPort 未注册）——请稍后再试")))
 end AskHandoffPort
 
 /**

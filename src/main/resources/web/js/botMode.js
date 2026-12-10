@@ -2492,6 +2492,27 @@ export function getCachedBots() {
   return cachedBots;
 }
 
+onMessage('botUpdated', (msg) => {
+  const botId = typeof msg?.botId === 'string' ? msg.botId : '';
+  if (!botId) return;
+  const projectIds = Array.isArray(msg.projectIds) ? msg.projectIds : null;
+  if (projectIds) {
+    let found = false;
+    const next = cachedBots.map((b) => {
+      if (b.id === botId) {
+        found = true;
+        return { ...b, projectIds };
+      }
+      return b;
+    });
+    if (found) {
+      setCachedBots(next);
+      return;
+    }
+  }
+  ensureBotsLoaded({ force: true }).catch(() => {});
+});
+
 export function getBotBySessionId(sessionId, botId = null) {
   if (!sessionId && !botId) return null;
   return (

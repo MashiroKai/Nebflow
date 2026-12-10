@@ -383,7 +383,11 @@ object ProjectActor:
    * 前端可零重拉把新卡按名定点插进列表（退场/入场动画不必等重拉返回）。
    * 🔴 不采单 `projectsChanged`（裁定 (e)：需前端拉全量分辨、语义不清）。
    */
-  def projectCreatedFrame(pd: ProjectDef, mounted: Boolean): Json =
+  def projectCreatedFrame(
+    pd: ProjectDef,
+    mounted: Boolean,
+    bots: List[nebflow.core.BotRecord] = Nil
+  ): Json =
     Json.obj(
       "type" -> "projectCreated".asJson,
       "project" -> pd.name.asJson,
@@ -405,7 +409,18 @@ object ProjectActor:
         // effectiveDevice 同源）。前端据此决定「在文件浏览器中打开」钮渲不渲染；
         // 不许前端另立一套（device 字段是 effectiveDevice 归一值，本机项目上面是
         // 具体 selfDeviceId，前端无从凭字面区分 self/对端）。老前端忽略未知键零破坏。
-        "local" -> ProjectStore.isLocalDevice(pd).asJson
+        "local" -> ProjectStore.isLocalDevice(pd).asJson,
+        "botIds" -> bots.map(_.id).asJson,
+        "botNames" -> bots.map(_.name).asJson,
+        "bots" -> bots
+          .map(b =>
+            Json.obj(
+              "id" -> b.id.asJson,
+              "name" -> b.name.asJson,
+              "isDefault" -> b.isDefault.asJson
+            )
+          )
+          .asJson
       ),
       "mounted" -> mounted.asJson
     )

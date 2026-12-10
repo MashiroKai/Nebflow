@@ -302,7 +302,7 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
       ? '暂停中'
       : (Number.isFinite(t.nextTriggerAt) ? formatTimeShort(t.nextTriggerAt) : '已完成');
     const lastAt = Number.isFinite(t.lastFiredAt) ? formatTimeShort(t.lastFiredAt) : '';
-    const lastSummary = t.lastResultSummary || (t.lastFiredAt ? '已转发至 Spider（主会话）' : '尚未触发');
+    const lastSummary = t.lastResultSummary || (t.lastFiredAt ? '已转发至 Bot 会话' : '尚未触发');
     const lastLine = lastAt ? `上次（${lastAt}）：${lastSummary}` : `上次：${lastSummary}`;
     return `
       <div class="v2-row" data-event-id="${esc(t.id)}">
@@ -412,7 +412,7 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
             </div>
             ${repeatChips}
             <input id="v2-auto-when" class="v2-input" type="text" placeholder="${autoForm.kind === 'scheduled' ? '例如：每天 09:00 或 5秒后' : '例如：git-tip:main 或 shell 条件'}" value="${esc(autoForm.whenText)}" />
-            <div class="v2-field-hint" style="margin-top:6px;">到点或事件满足时，自动转发给 Spider 执行并记录上次结果</div>
+            <div class="v2-field-hint" style="margin-top:6px;">到点或事件满足时，自动转发给当前 Bot 执行并记录上次结果</div>
           </div>
           <div class="v2-form-foot">
             <button type="button" class="v2-btn-ghost ui-btn ui-btn-secondary" data-auto="cancel">取消</button>
@@ -430,7 +430,7 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
         const emptyTitle = activeTab === 'daemon' ? '暂无常驻进程' : '暂无自动任务';
         const emptySub = activeTab === 'daemon'
           ? '可在工作区配置文件中添加常驻服务进程'
-          : '点击右下角「+」创建定时或事件触发任务，到点将自动转发给 Spider';
+          : '点击右下角「+」创建定时或事件触发任务，到点将自动转发给当前 Bot';
         bodyHtml = `
           <div class="v2-empty-card">
             ${ICON_EMPTY}

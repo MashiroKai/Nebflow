@@ -969,11 +969,11 @@ function buildList(root, section, nav) {
       }
       if (it.due != null) elIn(bodyBtn, 'span', 'ta-item-due', dueText(it.due));
       if (it.forwardedToSessionId) {
-        elIn(bodyBtn, 'span', 'v2-pill v2-pill-forwarded ta-fwd-pill', `已转发 → ${it.forwardedToLabel || 'Spider · 主会话'}`);
+        elIn(bodyBtn, 'span', 'v2-pill v2-pill-forwarded ta-fwd-pill', `已转发 → ${it.forwardedToLabel || 'Bot 会话'}`);
       }
       row.appendChild(bodyBtn);
       if (!askRow) {
-        const fwdBtn = iconBtn(`ta-fwd-btn${it.forwardedToSessionId ? ' is-primary' : ''}`, 'send', '转发给 Spider');
+        const fwdBtn = iconBtn(`ta-fwd-btn${it.forwardedToSessionId ? ' is-primary' : ''}`, 'send', '转发给当前 Bot');
         fwdBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           todoStore.forwardItem(it.id);
@@ -1172,7 +1172,7 @@ function buildItem(root, section, nav) {
   const pill = elIn(cluster, 'div', 'ta-pill nf-glass');
   const doneBtn = iconBtn('ta-pill-btn', 'circle-check', t('todoapple.markComplete'));
   const flagBtn = iconBtn('ta-pill-btn', 'flag', t('todoapple.toPriority'));
-  const fwdBtn = iconBtn('ta-pill-btn', 'send', '转发给 Spider');
+  const fwdBtn = iconBtn('ta-pill-btn', 'send', '转发给当前 Bot');
   pill.append(doneBtn, flagBtn, fwdBtn);
   doneBtn.addEventListener('click', () => {
     if (!itemTarget) return;

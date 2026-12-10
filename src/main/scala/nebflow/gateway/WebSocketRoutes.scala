@@ -1181,7 +1181,7 @@ class WebSocketRoutes(
                   case None =>
                     bots.find(_.isDefault) match
                       case Some(defBot) => Right((defBot.sessionId, Some(defBot)))
-                      case None => Left(nebflow.core.tools.ToolError("转交目标主会话未就绪（ASK_HANDOFF_NO_TARGET）。"))
+                      case None => Left(nebflow.core.tools.ToolError("转交目标 Bot 会话未就绪（ASK_HANDOFF_NO_TARGET）。"))
         result <- targetRes match
           case Left(err) => IO.pure(Left(err))
           case Right((targetSid, botOpt)) =>
