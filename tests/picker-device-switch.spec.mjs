@@ -476,3 +476,174 @@ test('R-E 文件浏览器：常驻设备钮 + 切设备 listDir 带 device + 只
   expect(lastReroot?.rootPath, 'R-E4：树根 = 对端盘所选路径').toBe('/Volumes/docs');
   expect(pageErrors, '零页面异常').toEqual([]);
 });
+
+test('R-P6 切到远端 Windows 设备：盘符根 C:\\/D:\\、子目录、.. 回退至盘符列表、切 macOS 重置 + 双端实拍', async ({ page }) => {
+  const SHOTS_DIR = process.env.PICKER_SHOTS_DIR || join(EVID, 'win-picker');
+  mkdirSync(SHOTS_DIR, { recursive: true });
+  const winRoster = {
+    loggedIn: true,
+    device: { id: 'dev-self', name: 'DESKTOP-SPE3UDA', platform: 'win32' },
+    peers: [
+      { deviceId: 'dev-win', deviceName: 'DESKTOP-V7EUCHT', online: true, directOnline: true },
+      { deviceId: 'dev-studio', deviceName: 'Studio-M2', online: true, directOnline: true },
+    ],
+  };
+
+  let reply = null;
+  const outbox = [];
+  const pageErrors = [];
+  page.on('pageerror', (e) => pageErrors.push(String(e)));
+
+  await page.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    const p = url.pathname;
+    if (p === '/api/neblink/status') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(winRoster) });
+    }
+    if (p === '/api/sessions') return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    if (p === '/api/projects') return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    if (p === '/api/config' || p === '/api/settings') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    }
+    if (p === '/' || p === '/index.html') {
+      return route.fulfill({ status: 200, contentType: 'text/html', body: readFileSync(join(WEB, 'index.html')) });
+    }
+    if (p.startsWith('/api/')) return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    const fp = normalize(join(WEB, p));
+    if (fp.startsWith(WEB)) {
+      try {
+        const body = readFileSync(fp);
+        return route.fulfill({ status: 200, contentType: MIME[extname(fp)] || 'application/octet-stream', body });
+      } catch { /* fallthrough */ }
+    }
+    return route.fulfill({ status: 404, body: '' });
+  });
+
+  await page.routeWebSocket(/\/ws/, (ws) => {
+    reply = (obj) => ws.send(JSON.stringify(obj));
+    ws.onMessage((raw) => {
+      let msg;
+      try { msg = JSON.parse(raw); } catch { return; }
+      outbox.push({ ...msg, t: Date.now() - T0 });
+      if (msg.type === 'wsBrowse.list') {
+        if (msg.device === 'dev-win') {
+          if (msg.path === '/') {
+            ws.send(JSON.stringify({ type: 'wsBrowseList', path: '/', resolvedPath: '/', entries: ['C:\\', 'D:\\'], device: 'dev-win' }));
+          } else if (msg.path === 'C:\\') {
+            ws.send(JSON.stringify({ type: 'wsBrowseList', path: 'C:\\', resolvedPath: 'C:\\', entries: ['Program Files', 'Users'], device: 'dev-win' }));
+          } else if (msg.path === 'C:\\Users') {
+            ws.send(JSON.stringify({ type: 'wsBrowseList', path: 'C:\\Users', resolvedPath: 'C:\\Users', entries: ['Kai', 'Public'], device: 'dev-win' }));
+          } else {
+            ws.send(JSON.stringify({ type: 'wsBrowseList', path: msg.path, entries: [], error: `Invalid path: ${msg.path}`, device: 'dev-win' }));
+          }
+        } else if (msg.device === 'dev-studio') {
+          ws.send(JSON.stringify({
+            type: 'wsBrowseList', path: msg.path, resolvedPath: msg.path,
+            entries: msg.path === '/' ? ['Applications', 'Users', 'Volumes'] : ['docs'],
+            device: 'dev-studio',
+          }));
+        } else {
+          ws.send(JSON.stringify({
+            type: 'wsBrowseList', path: '/tmp/home', home: '/tmp/home',
+            entries: ['local-proj'],
+          }));
+        }
+      }
+    });
+  });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('http://localhost:1/');
+  await page.waitForFunction(async () => {
+    const s = (await import('/js/state.js')).default;
+    return s.ws && s.ws.readyState === 1;
+  }, null, { timeout: 15000 });
+  await page.evaluate(async () => {
+    const { openPicker } = await import('/js/workspacePicker.js');
+    window.__pickedWin = null;
+    openPicker({
+      sessionId: 'win-pick-sid',
+      onPick: (p, d) => { window.__pickedWin = { p, d }; },
+      onCancel: () => {},
+    });
+  });
+  await page.waitForSelector('.wsp-overlay .wsp-panel', { timeout: 5000 });
+
+  // Switch to DESKTOP-V7EUCHT (Windows peer)
+  await page.click('.wsp-dev-btn');
+  await page.waitForSelector('.wsp-dev-row .dev-item:has-text("DESKTOP-V7EUCHT")', { timeout: 5000 });
+  await page.click('.wsp-dev-row .dev-item:has-text("DESKTOP-V7EUCHT")');
+  await page.locator('.wsp-list .wsp-row', { hasText: 'C:\\' }).waitFor({ timeout: 5000 });
+
+  // Assert no Invalid path error and drive roots C:\, D:\ are listed
+  const driveState = await page.evaluate(() => {
+    const panel = document.querySelector('.wsp-overlay .wsp-panel');
+    const err = panel.querySelector('.wsp-err');
+    const bg = getComputedStyle(panel).backgroundColor;
+    return {
+      errHidden: err?.hidden ?? null,
+      rows: [...panel.querySelectorAll('.wsp-list .wsp-row-name')].map((el) => el.textContent),
+      panelBg: bg,
+    };
+  });
+  expect(driveState.errHidden).toBe(true);
+  expect(driveState.rows).toEqual(['C:\\', 'D:\\']);
+  // Desktop solid opaque check (no transparent alpha)
+  expect(driveState.panelBg).not.toMatch(/rgba\([^)]+,\s*0(\.\d+)?\)/);
+
+  // Screenshot 1: Desktop 1440x900 dark (or current theme) drive list
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  await page.waitForTimeout(100);
+  await page.screenshot({ path: join(SHOTS_DIR, 'desktop-1440-dark-drives.png') });
+
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+  await page.waitForTimeout(100);
+  await page.screenshot({ path: join(SHOTS_DIR, 'desktop-1440-light-drives.png') });
+
+  // Enter C:\ -> Users
+  await page.locator('.wsp-list .wsp-row', { hasText: 'C:\\' }).click();
+  await page.locator('.wsp-list .wsp-row', { hasText: 'Users' }).waitFor({ timeout: 5000 });
+  await page.locator('.wsp-list .wsp-row', { hasText: 'Users' }).click();
+  await page.locator('.wsp-list .wsp-row', { hasText: 'Kai' }).waitFor({ timeout: 5000 });
+
+  // Go up from C:\Users -> C:\ -> / (drive list)
+  await page.click('.wsp-list .wsp-up-row');
+  await page.locator('.wsp-list .wsp-row', { hasText: 'Program Files' }).waitFor({ timeout: 5000 });
+  const atDriveC = outbox.filter((m) => m.type === 'wsBrowse.list' && m.device === 'dev-win').pop();
+  expect(atDriveC?.path).toBe('C:\\');
+
+  await page.click('.wsp-list .wsp-up-row');
+  await page.locator('.wsp-list .wsp-row', { hasText: 'D:\\' }).waitFor({ timeout: 5000 });
+  const backAtRoots = outbox.filter((m) => m.type === 'wsBrowse.list' && m.device === 'dev-win').pop();
+  expect(backAtRoots?.path).toBe('/');
+
+  // Enter C:\Users again, then switch to macOS peer Studio-M2 -> path resets to '/' (never C:\Users)
+  await page.locator('.wsp-list .wsp-row', { hasText: 'C:\\' }).click();
+  await page.locator('.wsp-list .wsp-row', { hasText: 'Users' }).waitFor({ timeout: 5000 });
+  await page.click('.wsp-dev-btn');
+  await page.waitForSelector('.wsp-dev-row .dev-item:has-text("Studio-M2")', { timeout: 5000 });
+  await page.click('.wsp-dev-row .dev-item:has-text("Studio-M2")');
+  await page.locator('.wsp-list .wsp-row', { hasText: 'Volumes' }).waitFor({ timeout: 5000 });
+  const studioFrame = outbox.filter((m) => m.type === 'wsBrowse.list' && m.device === 'dev-studio').pop();
+  expect(studioFrame?.path).toBe('/');
+
+  // Switch back to Windows peer DESKTOP-V7EUCHT at 390x844 mobile viewport (light) -> zero horizontal overflow
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => {
+    document.body.classList.add('mobile-layer');
+    document.documentElement.setAttribute('data-theme', 'light');
+  });
+  await page.click('.wsp-dev-btn');
+  await page.waitForSelector('.wsp-dev-row .dev-item:has-text("DESKTOP-V7EUCHT")', { timeout: 5000 });
+  await page.click('.wsp-dev-row .dev-item:has-text("DESKTOP-V7EUCHT")');
+  await page.locator('.wsp-list .wsp-row', { hasText: 'C:\\' }).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(150);
+  const mobileOverflow = await page.evaluate(() => ({
+    docOverflow: document.documentElement.scrollWidth > window.innerWidth,
+    panelOverflow: (document.querySelector('.wsp-panel')?.scrollWidth ?? 0) > window.innerWidth,
+  }));
+  expect(mobileOverflow.docOverflow).toBe(false);
+  expect(mobileOverflow.panelOverflow).toBe(false);
+  await page.screenshot({ path: join(SHOTS_DIR, 'mobile-390-light-drives.png') });
+  expect(pageErrors).toEqual([]);
+});
