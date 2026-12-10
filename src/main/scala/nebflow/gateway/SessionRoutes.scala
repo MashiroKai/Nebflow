@@ -253,6 +253,54 @@ private[gateway] object SessionRoutes:
           }
         }
 
+      // Archive session (persist to sessions/_index.json + broadcast to connected clients)
+      case req @ POST -> Root / "sessions" / sessionId / "archive" =>
+        withAuth(req) {
+          sessionStore.setSessionArchived(sessionId, archived = true).flatMap {
+            case None => NotFound(Json.obj("error" -> s"session not found: $sessionId".asJson))
+            case Some(meta) =>
+              val payload = Json.obj(
+                "type" -> "sessionArchiveChanged".asJson,
+                "sessionId" -> sessionId.asJson,
+                "archived" -> true.asJson,
+                "archivedAt" -> meta.archivedAt.asJson
+              )
+              wsHub.broadcast(payload).handleError(_ => ()) *>
+                Ok(
+                  Json.obj(
+                    "ok" -> true.asJson,
+                    "sessionId" -> sessionId.asJson,
+                    "archived" -> true.asJson,
+                    "archivedAt" -> meta.archivedAt.asJson
+                  )
+                )
+          }
+        }
+
+      // Unarchive session (persist to sessions/_index.json + broadcast to connected clients)
+      case req @ POST -> Root / "sessions" / sessionId / "unarchive" =>
+        withAuth(req) {
+          sessionStore.setSessionArchived(sessionId, archived = false).flatMap {
+            case None => NotFound(Json.obj("error" -> s"session not found: $sessionId".asJson))
+            case Some(_) =>
+              val payload = Json.obj(
+                "type" -> "sessionArchiveChanged".asJson,
+                "sessionId" -> sessionId.asJson,
+                "archived" -> false.asJson,
+                "archivedAt" -> Json.Null
+              )
+              wsHub.broadcast(payload).handleError(_ => ()) *>
+                Ok(
+                  Json.obj(
+                    "ok" -> true.asJson,
+                    "sessionId" -> sessionId.asJson,
+                    "archived" -> false.asJson,
+                    "archivedAt" -> Json.Null
+                  )
+                )
+          }
+        }
+
       // Clear session messages/history without deleting the session itself
       case req @ DELETE -> Root / "sessions" / sessionId / "messages" =>
         withAuth(req) {

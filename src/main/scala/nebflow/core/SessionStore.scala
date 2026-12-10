@@ -1672,6 +1672,40 @@ class SessionStore(
       (activeId, updated, folders)
     } *> saveIndex
 
+  /**
+   * Persist session archive state (`archived` / `archivedAt`) to `sessions/_index.json`.
+   * Preserves existing `archivedAt` when re-archiving an already-archived session,
+   * and clears both fields when unarchiving.
+   */
+  def setSessionArchived(
+    id: String,
+    archived: Boolean,
+    nowMs: Long = System.currentTimeMillis()
+  ): IO[Option[SessionMeta]] =
+    indexRef
+      .modify { case (activeId, sessions, folders) =>
+        var matched: Option[SessionMeta] = None
+        val updated = sessions.map { s =>
+          if s.id == id then
+            val next =
+              if archived then
+                s.copy(
+                  archived = Some(true),
+                  archivedAt = s.archivedAt.filter(_ => s.archived.contains(true)).orElse(Some(nowMs))
+                )
+              else
+                s.copy(archived = None, archivedAt = None)
+            matched = Some(next)
+            next
+          else s
+        }
+        ((activeId, updated, folders), matched)
+      }
+      .flatTap {
+        case Some(_) => saveIndex
+        case None => IO.unit
+      }
+
   def updateSessionModel(id: String, modelRef: Option[String]): IO[Unit] =
     indexRef.update { case (activeId, sessions, folders) =>
       val updated = sessions.map(s => if s.id == id then s.copy(modelRef = modelRef) else s)
