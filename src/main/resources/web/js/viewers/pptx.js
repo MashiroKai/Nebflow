@@ -45,6 +45,7 @@
 //      缩略图侧栏/锚点跳页/.ppt 缓存/系统交接 = 增强池另批。
 
 import { escapeHtml, formatSize, ZIP_BUDGET } from './shared.js';
+import { renderCanvasError } from '../canvasNotify.js';
 import { mintTickets, ticketUrl } from '../nfTicket.js';
 import { nfViewerUrl } from '../nfFileCache.js';
 import { enableViewerZoom } from './zoom.js';
@@ -408,7 +409,11 @@ async function viewPptx(pane, { absPath, fileName, size, objectUrl }) {
   const ctx = { absPath, fileName, size, objectUrl };
 
   if (!absPath && !objectUrl) {
-    pane.innerHTML = `<div class="canvas-error">No file path provided for PPTX viewer.</div>`;
+    renderCanvasError(pane, {
+      kind: 'viewer-error',
+      tone: 'error',
+      title: 'No file path provided for PPTX viewer.',
+    });
     return;
   }
 

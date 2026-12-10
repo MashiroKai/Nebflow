@@ -100,7 +100,7 @@ function mountCuWatch(pane, ctx) {
   closedOverlay.append(closedBadge, closedText, reselectBtn);
 
   const viewport = document.createElement('div');
-  viewport.className = 'takeover-viewport';
+  viewport.className = 'takeover-viewport canvas-viewer-safe-top';
   const stage = document.createElement('div');
   stage.className = 'takeover-stage';
   const image = document.createElement('img');

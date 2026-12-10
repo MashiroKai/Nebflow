@@ -11,9 +11,9 @@ for (const [file, patterns] of Object.entries({
   // Manual refresh was retired in favor of automatic refresh; do not require its emitter.
   'js/viewers/shared.js': ['canvas-source-toggle', 'canvas-ref-select', 'canvas-find-toggle'],
   'js/viewers/zoom.js': ['canvas-zoom-btn'],
-  'js/viewers/image.js': ['canvas-zoom-btn canvas-pan-toggle', 'viewer-retry-btn'],
+  'js/viewers/image.js': ['canvas-zoom-btn canvas-pan-toggle'],
   'js/viewers/largeText.js': ['lt-btn'],
-  'js/viewers/mobi.js': ['viewer-retry-btn'],
+  // image.js / mobi.js error/download actions migrated to canvasNotify (.cnx-act).
   'js/viewers/html.js': ['glass-control nf-frame-nav-back'],
   'js/askDock.js': ['ask-fab', 'ask-fab note-fab'],
   'js/canvas.js': ['deck-fab g2-fab', 'g2-fab canvas-button', 'canvas-pop-btn', 'canvas-refback-btn', 'deck-card-pop', 'canvas-merge-btn'],

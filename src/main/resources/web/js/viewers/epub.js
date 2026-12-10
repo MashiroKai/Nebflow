@@ -18,7 +18,8 @@
 // 本件只留 EPUB 专属：ZIP/OPF 解析、资源改写、章节装载、TOC 提取
 // （OPF2 NCX navMap + OPF3 nav.xhtml）、章内锚点定位、epub-page-change 追踪。
 
-import { escapeHtml, parseZipEntries, decompressZipEntry, decompressZipEntryBytes } from './shared.js';
+import { parseZipEntries, decompressZipEntry, decompressZipEntryBytes } from './shared.js';
+import { hasNotice, renderCanvasError } from '../canvasNotify.js';
 import { mountReader } from './readerChrome.js';
 import { reMint } from '../nfTicket.js';
 import { nfViewerUrl } from '../nfFileCache.js';
@@ -459,9 +460,13 @@ async function viewEpub(pane, { absPath, fileName, size, objectUrl }) {
     try { /** @type {any} */ (pane)._nfReaderTeardown(); } catch { /* 卸载容错 */ }
     /** @type {any} */ (pane)._nfReaderTeardown = null;
   }
-  pane.innerHTML = `<div class="canvas-md-viewer" style="display:flex;align-items:center;justify-content:center;color:var(--color-text-muted);opacity:0.5;">Loading ebook...</div>`;
+  pane.innerHTML = `<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading" style="display:flex;align-items:center;justify-content:center;">Loading ebook...</div>`;
   if (!absPath && !objectUrl) {
-    pane.innerHTML = `<div class="canvas-error">No file path provided for EPUB viewer.</div>`;
+    renderCanvasError(pane, {
+      kind: 'viewer-error',
+      tone: 'error',
+      title: 'No file path provided for EPUB viewer.',
+    });
     return;
   }
   // 切书/重开：先 revoke 上一本书的全部 object URL（同书缓存、切书统一 revoke）。
@@ -497,8 +502,13 @@ async function viewEpub(pane, { absPath, fileName, size, objectUrl }) {
       bookRef: absPath || ('attachment:' + (fileName || 'epub')),
     });
   } catch (err) {
-    if (!pane.querySelector('.canvas-error')) {
-      pane.innerHTML = `<div class="canvas-error">Failed to render EPUB: ${escapeHtml(err.message)}</div>`;
+    if (!hasNotice('viewer-error', pane)) {
+      renderCanvasError(pane, {
+        kind: 'viewer-error',
+        tone: 'error',
+        title: `Failed to render EPUB: ${err && err.message ? err.message : err}`,
+        detail: absPath || fileName || '',
+      });
     }
   }
 }
@@ -592,7 +602,12 @@ export async function renderEpubBuffer(pane, buffer, title, opts) {
 
     renderEpubReader(pane, chapters, tocEntries, title || 'EPUB', opts);
   } catch (err) {
-    pane.innerHTML = `<div class="canvas-error">Failed to render EPUB: ${escapeHtml(err.message)}</div>`;
+    renderCanvasError(pane, {
+      kind: 'viewer-error',
+      tone: 'error',
+      title: `Failed to render EPUB: ${err && err.message ? err.message : err}`,
+      detail: title || '',
+    });
   }
 }
 

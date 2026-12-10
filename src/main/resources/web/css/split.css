@@ -735,7 +735,7 @@
 .explorer-error {
   padding: var(--ds-space-1) var(--ds-space-5);
   font-size: var(--ds-fs-meta);
-  color: rgb(239, 68, 68);
+  color: var(--status-error-icon);
   opacity: 0.6;
 }
 
@@ -3750,7 +3750,6 @@ body.mobile-layer .cvv-time {
   border-radius: 0;
 }
 .pdf-loading {
-  padding: var(--ds-space-6);
   text-align: center;
   font-size: var(--ds-fs-hint);
   color: var(--color-text-muted);
@@ -3985,22 +3984,11 @@ body.mobile-layer .canvas-ref-select {
   font-weight: 600;
 }
 
-/* ── Error / Empty ── */
-.canvas-error {
-  padding: var(--ds-space-6);
-  text-align: center;
-  color: rgb(239, 68, 68);
-  font-size: var(--ds-fs-body);
-}
-.canvas-tab-pane .canvas-error {
-  padding-top: 56px;
-  padding-top: var(--cv-safe-top, 56px);
-}
 /* ── Streamed-open progress pane (imgdoor #542 档3) ──
    Tab-first open: the pane shows a determinate ring (Content-Length known →
    `data-nf-progress="determinate"`, `data-nf-pct` 0..100) or an indeterminate
-   spinner; success swaps the pane content for the viewer, failure swaps it for
-   a `.canvas-error[data-nf-error]` box with a retry button. */
+   spinner; success swaps the pane content for the viewer, failure publishes
+   a unified `.cnx-pill[data-nf-error]` via canvasNotify.js. */
 .nf-progress-pane {
   display: flex;
   flex-direction: column;

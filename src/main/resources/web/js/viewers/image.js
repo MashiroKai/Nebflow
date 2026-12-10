@@ -14,7 +14,7 @@
 //   · reduced-motion 双击/回弹直切（S8/§2.8，HIG Accessibility Reduce Motion）；
 //   · 桌面腿零触碰：hand 钮 / Space 平移 / 双击 fit↔100% / Ctrl 滚轮 全保留（§2.7）。
 
-import { escapeHtml } from './shared.js';
+import { renderCanvasError } from '../canvasNotify.js';
 import { createIconsIn } from '../utils.js';
 import { reMint } from '../nfTicket.js';
 import { nfViewerUrl } from '../nfFileCache.js';
@@ -234,7 +234,11 @@ async function viewImage(pane, { absPath, fileName, size, objectUrl, device, rem
   //     命名空间——如 `<dataRoot>/logs/**`——必然 401）。
   // 两条腿都**没有**可用的本机路径 ⇒ 不触票据链、不重取字节。
   if (!absPath && !objectUrl && !(device && remotePath)) {
-    pane.innerHTML = '<div class="canvas-error">Cannot display image: no pointer or local path available.</div>';
+    renderCanvasError(pane, {
+      kind: 'viewer-error',
+      tone: 'error',
+      title: 'Cannot display image: no pointer or local path available.',
+    });
     return;
   }
   if (device && remotePath && !objectUrl) {
@@ -244,10 +248,12 @@ async function viewImage(pane, { absPath, fileName, size, objectUrl, device, rem
       objectUrl = fetched.url;
     } catch (error) {
       const status = Number(error && error.status) || 0;
-      const errEl = document.createElement('div');
-      errEl.className = 'canvas-error';
-      errEl.textContent = `远端图片读取失败 (${status || 'offline'})`;
-      pane.replaceChildren(errEl);
+      renderCanvasError(pane, {
+        kind: 'viewer-error',
+        tone: 'error',
+        title: `远端图片读取失败 (${status || 'offline'})`,
+        detail: remotePath || fileName || '',
+      });
       return;
     }
     const urls = /** @type {any} */ (pane)._remotePointerObjectUrls || new Set();
@@ -282,21 +288,23 @@ async function viewImage(pane, { absPath, fileName, size, objectUrl, device, rem
     // a manual retry (the automatic re-mint above already ran once).
     let reason = 'Could not load the image. The host connection may have dropped, or the file is not a valid image format.';
     if (size && size < 500) reason += ` (File is only ${size} bytes — likely an error page or placeholder, not a real image.)`;
-    pane.innerHTML = `<div class="canvas-error">${reason}<br>Path: ${escapeHtml(absPath || fileName || '')}</div>`;
-    if (absPath) {
-      const retry = document.createElement('button');
-      retry.type = 'button';
-      retry.textContent = 'Retry';
-      retry.className = 'canvas-button viewer-retry-btn';
-      retry.addEventListener('click', () => {
-        if (!pane.isConnected) return;
-        retried = false;
-        pane.innerHTML = '';
-        pane.classList.add('scrollable');
-        viewImage(pane, { absPath, fileName, size, objectUrl: null, device: '' }).catch(() => {});
-      });
-      pane.appendChild(retry);
-    }
+    renderCanvasError(pane, {
+      kind: 'viewer-error',
+      tone: 'error',
+      title: reason,
+      detail: absPath || fileName || '',
+      attrs: { 'data-nf-error': '1' },
+      actions: absPath ? [{
+        label: 'Retry',
+        attrs: { 'data-nf-retry': '1' },
+        onClick: () => {
+          if (!pane.isConnected) return;
+          retried = false;
+          pane.classList.add('scrollable');
+          viewImage(pane, { absPath, fileName, size, objectUrl: null, device: '' }).catch(() => {});
+        },
+      }] : [],
+    });
   };
   img.onload = () => {
     if (!pane.isConnected) return;  // tab closed while the image was loading

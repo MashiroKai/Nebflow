@@ -48,6 +48,7 @@ design-language/
 | `scripts/check-bot-identity-pill.mjs` | `references/frontend/bot-identity-pill-spec.md`（Bot 头像+名字胶囊单点标准） |
 | `scripts/check-action-pill-group.mjs` | `references/frontend/action-pill-group-spec.md`（多按钮统一圆角胶囊组标准 + 全仓门禁） |
 | `scripts/check-selector-standard.mjs` | `references/frontend/selector-standard-spec.md`（三类选择器统一标准 + 实底不透明） |
+| `scripts/check-canvas-notice-unify.mjs` | `references/frontend/canvas-notice-spec.md`（Canvas 通知与错误态统一标准） |
 
 > **闸的数法**：前 8 道 = 2026-11-21 取回批的实跑化名单（读「件自己的声明」）；
 > `check-mobile-dock-float` 是**同批追加的第 9 道**（作者裁定 10:41 dock 悬浮），

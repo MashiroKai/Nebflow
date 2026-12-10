@@ -11,7 +11,7 @@
 // renderAll() 顺序渲全部页（那是大文件唯一真瓶颈）。视口驱动懒渲染 + 四条
 // 可断言护栏（下方常量，改值必须连测试一起改：tests/pdf-lazy-render.spec.mjs）。
 
-import { escapeHtml } from './shared.js';
+import { renderCanvasError } from '../canvasNotify.js';
 import { nfViewerSource } from '../nfFileCache.js';
 import { enableViewerZoom } from './zoom.js';
 
@@ -68,7 +68,8 @@ async function viewPdf(pane, { absPath, fileName, anchor, objectUrl }) {
   const pages = document.createElement('div');
   pages.className = 'pdf-pages canvas-viewer-safe-top canvas-viewer-safe-bottom';
   const loading = document.createElement('div');
-  loading.className = 'pdf-loading';
+  loading.className = 'pdf-loading cv-safe-pad';
+  loading.setAttribute('data-cv-hint', 'loading');
   loading.textContent = 'Loading PDF…';
   wrap.appendChild(loading);
   wrap.appendChild(pages);
@@ -102,7 +103,12 @@ async function viewPdf(pane, { absPath, fileName, anchor, objectUrl }) {
     doc = await pdfjsLib.getDocument(docSource).promise;
   } catch (e) {
     if (!pane.isConnected) return;
-    wrap.innerHTML = `<div class="canvas-error">Cannot display PDF: ${escapeHtml(String(e && e.message || e))}<br>Path: ${escapeHtml(absPath || fileName || '')}</div>`;
+    renderCanvasError(pane, {
+      kind: 'viewer-error',
+      tone: 'error',
+      title: `Cannot display PDF: ${String(e && e.message || e)}`,
+      detail: absPath || fileName || '',
+    });
     return;
   }
   if (!pane.isConnected) return;

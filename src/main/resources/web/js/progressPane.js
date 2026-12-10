@@ -13,7 +13,7 @@
 // 不成环（scripts/check-circular.mjs 面）。
 
 import { t } from './i18n.js';
-import { publish as publishCanvasNotice, dismissKind as dismissCanvasNoticeKind } from './canvasNotify.js';
+import { publish as publishCanvasNotice, dismissKind as dismissCanvasNoticeKind, renderCanvasError } from './canvasNotify.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** 环半径 18（viewBox 44×44）——与 split.css `.nf-progress-ring` 的 44px 盒同源。 */
@@ -227,23 +227,18 @@ export function renderProgressFailure(paneEl, err, subject, onRetry, abortReason
     });
     return;
   }
-  const box = document.createElement('div');
-  box.className = 'canvas-error';
-  box.setAttribute('data-nf-error', '1');
-  const msg = document.createElement('div');
-  msg.textContent = reason;
-  const sub = document.createElement('div');
-  sub.className = 'nf-error-subject';
-  sub.textContent = subject || '';
-  box.append(msg, sub);
-  const retry = document.createElement('button');
-  retry.type = 'button';
-  retry.className = 'viewer-retry-btn';
-  retry.textContent = t('canvas.retry');
-  retry.setAttribute('data-nf-retry', '1');
-  retry.addEventListener('click', () => { if (paneEl.isConnected) onRetry(); });
-  box.appendChild(retry);
-  paneEl.appendChild(box);
+  renderCanvasError(paneEl, {
+    kind: 'load-error',
+    tone: 'error',
+    title: reason,
+    detail: subject || '',
+    attrs: { 'data-nf-error': '1' },
+    actions: [{
+      label: t('canvas.retry'),
+      attrs: { 'data-nf-retry': '1' },
+      onClick: () => { if (paneEl.isConnected) onRetry(); },
+    }],
+  });
 }
 
 /**
@@ -275,20 +270,15 @@ export function renderProgressNote(paneEl, message, onRetry) {
     });
     return;
   }
-  const box = document.createElement('div');
-  box.className = 'canvas-error';
-  box.setAttribute('data-nf-note', '1');
-  const msg = document.createElement('div');
-  msg.textContent = message;
-  box.appendChild(msg);
-  if (typeof onRetry === 'function') {
-    const retry = document.createElement('button');
-    retry.type = 'button';
-    retry.className = 'viewer-retry-btn';
-    retry.textContent = t('canvas.retry');
-    retry.setAttribute('data-nf-retry', '1');
-    retry.addEventListener('click', () => { if (paneEl.isConnected) onRetry(); });
-    box.appendChild(retry);
-  }
-  paneEl.appendChild(box);
+  renderCanvasError(paneEl, {
+    kind: 'load-note',
+    tone: 'error',
+    title: message,
+    attrs: { 'data-nf-note': '1' },
+    actions: typeof onRetry === 'function' ? [{
+      label: t('canvas.retry'),
+      attrs: { 'data-nf-retry': '1' },
+      onClick: () => { if (paneEl.isConnected) onRetry(); },
+    }] : [],
+  });
 }

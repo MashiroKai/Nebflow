@@ -2,6 +2,7 @@
 // Migrated verbatim from fileViewers.js (viewXlsx).
 
 import { escapeHtml } from './shared.js';
+import { publish as publishCanvasNotice, renderCanvasError } from '../canvasNotify.js';
 import { reMint } from '../nfTicket.js';
 import { nfViewerUrl } from '../nfFileCache.js';
 import { tryOfficeConvert, revokePaneBlobUrls } from './pptx.js';
@@ -16,7 +17,7 @@ import { tryOfficeConvert, revokePaneBlobUrls } from './pptx.js';
  *  **同构**（T3/T4 纪律）——票据腿取件失败 ⇒ 恰好一次 reMint 重取票＋重试；第二败
  *  即定局，落既有错误面板。blob 腿无可刷新的凭据 ⇒ 不重试（image.js 同守卫）。 */
 async function viewXlsx(pane, { absPath, fileName, objectUrl }) {
-  pane.innerHTML = `<div class="canvas-md-viewer" style="display:flex;align-items:center;justify-content:center;color:var(--color-text-muted);opacity:0.5;">Loading spreadsheet...</div>`;
+  pane.innerHTML = `<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading" style="display:flex;align-items:center;justify-content:center;">Loading spreadsheet...</div>`;
   revokePaneBlobUrls(pane);
   let fallback = false;
   if (absPath && !objectUrl) {
@@ -59,7 +60,12 @@ async function viewXlsx(pane, { absPath, fileName, objectUrl }) {
     const wb = window.XLSX.read(arrayBuffer, { type: 'array' });
     const sheetName = wb.SheetNames[0];
     if (!sheetName) {
-      pane.innerHTML = `<div class="canvas-error">Spreadsheet has no sheets.</div>`;
+      renderCanvasError(pane, {
+        kind: 'viewer-error',
+        tone: 'error',
+        title: 'Spreadsheet has no sheets.',
+        detail: absPath || fileName || '',
+      });
       return;
     }
     // #303 C5-A4: record per-sheet dimensions for the reference anchor -
@@ -75,12 +81,19 @@ async function viewXlsx(pane, { absPath, fileName, objectUrl }) {
       `<button class="canvas-button xlsx-sheet-tab ${i === 0 ? 'active' : ''}" data-sheet="${escapeHtml(name)}">${escapeHtml(name)}</button>`
     ).join('');
     pane.innerHTML = `
-      ${fallback ? '<div class="notice-card notice-info" role="status">PDF preview unavailable; showing simplified spreadsheet view.</div>' : ''}
       <div class="canvas-xlsx-viewer">
         <div class="xlsx-sheet-bar">${sheetTabs}</div>
         <div class="xlsx-sheet-content">${html}</div>
       </div>`;
     pane.classList.add('scrollable', 'canvas-viewer-safe-top');
+    if (fallback) {
+      publishCanvasNotice({
+        kind: 'viewer-fallback',
+        tone: 'info',
+        title: 'PDF preview unavailable; showing simplified spreadsheet view.',
+        paneEl: pane,
+      });
+    }
     // Wire sheet tabs
     pane.querySelectorAll('.xlsx-sheet-tab').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -93,7 +106,12 @@ async function viewXlsx(pane, { absPath, fileName, objectUrl }) {
       });
     });
   } catch (err) {
-    pane.innerHTML = `<div class="canvas-error">Failed to render XLSX: ${escapeHtml(err.message)}</div>`;
+    renderCanvasError(pane, {
+      kind: 'viewer-error',
+      tone: 'error',
+      title: `Failed to render XLSX: ${err && err.message ? err.message : err}`,
+      detail: absPath || fileName || '',
+    });
   }
 }
 
