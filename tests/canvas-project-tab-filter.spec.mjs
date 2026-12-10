@@ -16,6 +16,39 @@ const MOCK_PROJECTS = {
   unmounted: [],
 };
 
+async function assertPillChildrenNoInnerEdge(page, containerSel, label) {
+  const styles = await page.evaluate((sel) => {
+    const container = document.querySelector(sel);
+    if (!container) return null;
+    const btns = [...container.querySelectorAll('button')].filter(
+      (b) => getComputedStyle(b).display !== 'none',
+    );
+    return btns.map((b) => {
+      const cs = getComputedStyle(b);
+      return {
+        id: b.id || b.className,
+        backgroundColor: cs.backgroundColor,
+        borderTopWidth: cs.borderTopWidth,
+        borderRightWidth: cs.borderRightWidth,
+        borderBottomWidth: cs.borderBottomWidth,
+        borderLeftWidth: cs.borderLeftWidth,
+        boxShadow: cs.boxShadow,
+        backdropFilter: cs.backdropFilter,
+      };
+    });
+  }, containerSel);
+  assert.ok(styles && styles.length >= 2, `${label}: expected >=2 visible buttons in ${containerSel}, got ${JSON.stringify(styles)}`);
+  for (const s of styles) {
+    assert.equal(s.backgroundColor, 'rgba(0, 0, 0, 0)', `${label} (${s.id}): default backgroundColor must be transparent, got ${s.backgroundColor}`);
+    assert.equal(s.borderTopWidth, '0px', `${label} (${s.id}): default borderTopWidth must be 0px, got ${s.borderTopWidth}`);
+    assert.equal(s.borderRightWidth, '0px', `${label} (${s.id}): default borderRightWidth must be 0px, got ${s.borderRightWidth}`);
+    assert.equal(s.borderBottomWidth, '0px', `${label} (${s.id}): default borderBottomWidth must be 0px, got ${s.borderBottomWidth}`);
+    assert.equal(s.borderLeftWidth, '0px', `${label} (${s.id}): default borderLeftWidth must be 0px, got ${s.borderLeftWidth}`);
+    assert.equal(s.boxShadow, 'none', `${label} (${s.id}): default boxShadow must be none, got ${s.boxShadow}`);
+    assert.equal(s.backdropFilter, 'none', `${label} (${s.id}): default backdropFilter must be none, got ${s.backdropFilter}`);
+  }
+}
+
 async function installProjectsRoute(page) {
   await page.route('**/api/projects', (route) => {
     route.fulfill({
@@ -120,7 +153,9 @@ async function run() {
     assert.ok(pillGeom.filterOnRight, 'filterBtn must sit on the right of deckFab inside pill');
     assert.ok(pillGeom.noOverflow, 'desktop should have no horizontal overflow');
 
+    await assertPillChildrenNoInnerEdge(deskPage, '#canvas-tr-pill', 'desktop-light #canvas-tr-pill');
     await deskPage.screenshot({ path: join(EVIDENCE_DIR, 'desktop-light-default.png') });
+    await deskPage.locator('#canvas-tr-pill').screenshot({ path: join(EVIDENCE_DIR, 'desktop-light-pill-closeup.png') });
 
     // Open popover
     await deskPage.click('#canvas-project-filter-btn');
@@ -208,6 +243,9 @@ async function run() {
       document.documentElement.dataset.theme = 'dark';
     });
     await settle(deskPage, 150);
+    await assertPillChildrenNoInnerEdge(deskPage, '#canvas-tr-pill', 'desktop-dark #canvas-tr-pill');
+    await deskPage.screenshot({ path: join(EVIDENCE_DIR, 'desktop-dark-default.png') });
+    await deskPage.locator('#canvas-tr-pill').screenshot({ path: join(EVIDENCE_DIR, 'desktop-dark-pill-closeup.png') });
     await deskPage.click('#canvas-project-filter-btn');
     await settle(deskPage, 150);
     await deskPage.screenshot({ path: join(EVIDENCE_DIR, 'desktop-dark-popover.png') });
@@ -270,7 +308,9 @@ async function run() {
     assert.ok(mobGeom.chipLeftGap >= 8, `mobile title chip left gap must be >= 8px, got ${mobGeom.chipLeftGap}`);
     assert.ok(mobGeom.chipRightGap >= 8, `mobile title chip right gap must be >= 8px, got ${mobGeom.chipRightGap}`);
 
+    await assertPillChildrenNoInnerEdge(mobPage, '.mf-cv-tr-pill', 'mobile-light .mf-cv-tr-pill');
     await mobPage.screenshot({ path: join(EVIDENCE_DIR, 'mobile-390-default.png') });
+    await mobPage.locator('.mf-cv-tr-pill').screenshot({ path: join(EVIDENCE_DIR, 'mobile-390-pill-closeup.png') });
 
     await mobPage.click('.mf-cv-filter');
     await settle(mobPage, 150);

@@ -694,7 +694,6 @@ html[data-theme="light"] {
 .takeover-keyboard,
 .takeover-finish,
 :is(.ask-fab, .ask-fab-base),
-#deck-fab,
 #canvas-head-close,
 .proj-create-fab,
 .proj-flowmap-fab,
@@ -756,8 +755,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   backdrop-filter: var(--nf-glass-input-filter);
   border: 1px solid var(--fab-glass-border, var(--glass-border));
 }
-#deck-fab {
-}
 @media (hover: hover) {
   
   /* hover：抬亮 + 1.05（触屏无 hover；split/ask 原逐面 hover 档随收编归一） */
@@ -770,7 +767,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   .takeover-keyboard:hover,
   .takeover-finish:hover,
   :is(.ask-fab, .ask-fab-base):hover,
-  #deck-fab:hover,
   #canvas-head-close:hover,
   .proj-create-fab:hover,
   .proj-flowmap-fab:hover,
@@ -797,7 +793,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .takeover-keyboard:active,
 .takeover-finish:active,
 :is(.ask-fab, .ask-fab-base):active,
-#deck-fab:active,
 #canvas-head-close:active,
 .proj-create-fab:active,
 .proj-flowmap-fab:active,
@@ -812,11 +807,10 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 }
 
 /* 选中/接通档（全站选中标准 = ref-select 档：sapphire 12% 底 / 35% 边 /
-   primary 字；#deck-fab pressed 14% 并入本档，设计稿 D5） */
+   primary 字；#deck-fab 已并入 .stand-fab-pill-btn[aria-pressed="true"]） */
 .canvas-ref-select.active,
 .takeover-pan.active,
-.takeover-keyboard.active,
-#deck-fab[aria-pressed="true"] {
+.takeover-keyboard.active {
   color: var(--color-primary);
   border-color: rgb(var(--sapphire) / 0.35);
   background: var(--nf-glass-input-bg);
@@ -832,7 +826,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .takeover-keyboard:disabled,
 .takeover-finish:disabled,
 :is(.ask-fab, .ask-fab-base):disabled,
-#deck-fab:disabled,
 #canvas-head-close:disabled,
 .proj-create-fab:disabled,
 .proj-flowmap-fab:disabled,
@@ -854,7 +847,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   .takeover-keyboard:disabled:hover,
   .takeover-finish:disabled:hover,
   :is(.ask-fab, .ask-fab-base):disabled:hover,
-  #deck-fab:disabled:hover,
   #canvas-head-close:disabled:hover,
   .proj-create-fab:disabled:hover,
   .proj-flowmap-fab:disabled:hover,
@@ -879,7 +871,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .takeover-keyboard:focus-visible,
 .takeover-finish:focus-visible,
 :is(.ask-fab, .ask-fab-base):focus-visible,
-#deck-fab:focus-visible,
 #canvas-head-close:focus-visible,
 .proj-create-fab:focus-visible,
 .proj-flowmap-fab:focus-visible,
@@ -965,6 +956,8 @@ body.mobile-layer .stand-fab-group.is-pill {
   border: 0;
   border-radius: var(--ds-radius-pill);
   background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   box-shadow: none;
   color: var(--color-frame-text-bright, var(--color-text));
   display: inline-flex;
@@ -976,6 +969,10 @@ body.mobile-layer .stand-fab-group.is-pill {
   -webkit-tap-highlight-color: transparent;
   transition: background-color 0.16s ease, transform 0.14s ease;
 }
+.ui-pill-group > .ui-pill-btn {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 body.mobile-layer .stand-fab-pill-btn {
   width: 36px;
   height: 36px;
@@ -986,14 +983,19 @@ body.mobile-layer .stand-fab-pill-btn {
   height: var(--fab-icon-size, var(--cv-icon, 18px));
 }
 .stand-fab-pill-btn:hover,
-.stand-fab-pill-btn:focus-visible {
+.stand-fab-group.is-pill > .stand-fab-pill-btn:hover,
+.stand-fab-pill-btn:focus-visible,
+.stand-fab-group.is-pill > .stand-fab-pill-btn:focus-visible {
   background: var(--ds-control-bg-hover);
+  transform: none;
 }
-.stand-fab-pill-btn:focus-visible {
+.stand-fab-pill-btn:focus-visible,
+.stand-fab-group.is-pill > .stand-fab-pill-btn:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
-.stand-fab-pill-btn:active {
+.stand-fab-pill-btn:active,
+.stand-fab-group.is-pill > .stand-fab-pill-btn:active {
   transform: scale(0.94);
 }
 .stand-fab-pill-btn:disabled {
@@ -1353,7 +1355,6 @@ body.mobile-layer #g2-edge-fade {
   .canvas-ref-select,
   .canvas-find-toggle,
   :is(.ask-fab, .ask-fab-base),
-  #deck-fab,
   #canvas-head-close,
   .proj-create-fab,
   .proj-flowmap-fab,
@@ -1383,8 +1384,6 @@ body.mobile-layer #g2-edge-fade {
        正常引擎（支持 backdrop）零命中：本块是 `@supports not(...)`。 */
     background: var(--color-surface);
   }
-#deck-fab {
-}
   /* 主输入条 / 队列条 = 基准件：降级同样落不透明实底（旧档只摘 blur、保留 α .16
      底 = 同一种玻璃纸）。`:root` 前缀只为一个目的：压过后文非降级的 `#input-bar`
      规则（同 id、声明序在后）—— 两条降级路径必须给出同一个答案。 */
@@ -1459,7 +1458,6 @@ html.no-backdrop .canvas-source-toggle,
 html.no-backdrop .canvas-ref-select,
 html.no-backdrop .canvas-find-toggle,
 html.no-backdrop :is(.ask-fab, .ask-fab-base),
-html.no-backdrop #deck-fab,
 html.no-backdrop #canvas-head-close,
 html.no-backdrop .proj-create-fab,
 html.no-backdrop .proj-flowmap-fab,
@@ -1478,8 +1476,6 @@ html.no-backdrop body.mobile-layer .mh-idhead-name,html.no-backdrop body.mobile-
   /* 见上一条 @supports 块同注（glass-runtime 批 2026-11-18）：降级回落实底一律
      不透明 —— α .16 底在无模糊引擎里是「玻璃纸」（正文原文穿出）。 */
   background: var(--color-surface);
-}
-html.no-backdrop #deck-fab {
 }
 /* The composer is the glass reference face; degraded engines lose blur, so the
    fallback must be an OPAQUE surface — the translucent base (α .16) only reads as
