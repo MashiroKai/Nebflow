@@ -1845,19 +1845,32 @@ function syncDeck() {
     if (!docs.some((d) => d.id === id)) deckSnapCache.delete(id);
   }
   layoutDeck();
-  // 快照：先给中央卡与两侧卡（可视窗）挂，深处的分帧挂（作者令「不阻塞主线程」）。
+  // 快照：仅中央卡（ak=0）同步挂载；两侧邻卡分帧在 rAF 中逐张补齐，避免开卡瞬间长任务阻塞。
   const ordered = docs
     .map((d) => ({ id: d.id, ak: Math.abs(ringOffset(docs.findIndex((x) => x.id === d.id) - Math.max(0, docs.findIndex((x) => x.id === activeDocId())), docs.length)) }))
     .filter((o) => o.ak <= DECK_VISIBLE)
     .sort((a, b) => a.ak - b.ak);
+  const deferred = [];
   for (const o of ordered) {
     const card = deckUI.cards.get(o.id);
-    if (card) deckMountSnapshot(o.id, card);
+    if (!card) continue;
+    if (o.ak === 0) deckMountSnapshot(o.id, card);
+    else deferred.push({ id: o.id, card });
+  }
+  if (deferred.length) {
+    let di = 0;
+    const step = () => {
+      if (!stackOpen || !deckUI) return;
+      const item = deferred[di++];
+      if (item && item.card.isConnected) deckMountSnapshot(item.id, item.card);
+      if (di < deferred.length) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
 }
 
-/** 堆叠卡视图开合（open 省略 = 翻转）。开 = 摘 hidden → 建卡 → 回流 → .open
- *  （浮面淡入 + 卡叠逐张自落位升起，CSS 承接）；收 = 摘 .open 即时回落 →
+/** 堆叠卡视图开合（open 省略 = 翻转）。开 = 摘 hidden → 建卡 → 下一帧 .open
+ *  （浮面淡入 + 卡叠逐张自落位升起，CSS 承接，免同步强制回流）；收 = 摘 .open 即时回落 →
  *  淡出后 hidden（.closing 清零递延不拖尾）。 */
 function toggleDeck(open) {
   if (!deckUI) return;
@@ -1872,8 +1885,9 @@ function toggleDeck(open) {
     view.hidden = false;
     view.classList.remove('closing');
     syncDeck();                        // 先建卡（卡生于收合落位态，:not(.open) 初始样式）
-    void view.offsetWidth;             // 回流：.open 自初始态起播
-    view.classList.add('open');
+    requestAnimationFrame(() => {
+      if (stackOpen) view.classList.add('open');
+    });
   } else {
     view.classList.remove('open');
     view.classList.add('closing');

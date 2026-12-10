@@ -3960,6 +3960,7 @@ function deckPanelRect() {
   };
 }
 function layoutDeck() {
+  deckBoxDirty = true;
   const r = deckPanelRect();
   if (!r || !r.width || !r.height || !deckLayer) return;
   deck.cardW = r.width * DECK_SCALE;
@@ -3975,21 +3976,23 @@ function layoutDeck() {
  *  读-写-读抖动 = 卡顿主源之一）。缓存上帧盒，四元全等即整段跳过（写不发生，
  *  读保持干净，帧内不再有强制重排）；盒真变（开合/拖拽分栏/缩放）才落笔。 */
 let deckBoxLast = /** @type {{l: number, t: number, w: number, h: number}|null} */ (null);
-function syncDeckBox() {
+let deckBoxDirty = true;
+let deckPanelRO = /** @type {ResizeObserver|null} */ (null);
+function syncDeckBox(force) {
+  if (!force && !deckBoxDirty && deckBoxLast) return;
+  const panelEl = document.getElementById('canvas-panel');
+  if (panelEl && !deckPanelRO && typeof ResizeObserver !== 'undefined') {
+    deckPanelRO = new ResizeObserver(() => { deckBoxDirty = true; });
+    deckPanelRO.observe(panelEl);
+  }
   const r = deckPanelRect();
   if (!r || !r.width) return;
+  deckBoxDirty = false;
   deck.areaH = r.height;               // ④②：透视 y 补偿的层高基准（deckProjectYComp）
-  // 顶行浮钮列第二档（canvas-overlap-fix 批 2026-11-05）：面板窄到顶行左侧净档
-  // 装不下一枚可读的「返回原文档」胶囊时，整枚钮落第二行（split.css
-  // `#canvas-panel.is-head-tight .canvas-refback-btn`）。判据只依赖面板实宽，
-  // 故与盒缓存无关、每帧无代价（classList.toggle 同值即空操作，零重排）。
-  // 540 的来处：净档 = (面板宽 − 胶囊实宽)/2 − 60 − 8；胶囊在 588 以下取 220
-  // 地板档 ⇒ 540 处净档 92px、520 处 82px（< 一枚可读胶囊约 100px）。
-  const panelEl = document.getElementById('canvas-panel');
-  if (panelEl) panelEl.classList.toggle('is-head-tight', r.width < 540);
   const same = deckBoxLast && deckBoxLast.l === r.left && deckBoxLast.t === r.top &&
     deckBoxLast.w === r.width && deckBoxLast.h === r.height;
   if (!same) {
+    if (panelEl) panelEl.classList.toggle('is-head-tight', r.width < 540);
     deckBoxLast = { l: r.left, t: r.top, w: r.width, h: r.height };
     if (deckLayer) {
       deckLayer.style.left = r.left + 'px';
@@ -4075,12 +4078,9 @@ function deckMakeCardEl(entry, r, cls) {
       pop.setAttribute('aria-label', '合并回主窗');
     }
   }
-  // uifix ③b + UI 批 ③：可视窗内的卡随建随挂快照（开卡组首帧即可见真容）；
-  // 深处卡留 pending（mock 先顶住），由 deckAttachSnapshots 分帧补齐——
-  // 防一次建满环克隆把开卡动画顶掉帧。
-  const rNum = typeof r === 'number' ? r : NaN;
-  if (cls === 'ghost' ||
-      (Number.isFinite(rNum) && deck.M && Math.abs(deckWrapDelta(rNum - deck.pos, deck.M)) <= DECK_LIVE_DEPTH)) {
+  // 只有 ghost 退场动画需要首帧同步挂载快照；普通环卡统一留 pending 由 deckAttachSnapshots
+  // 在后续 rAF 分帧补齐，避免 openDeck() 同步克隆长文档 / 解析 iframe 阻塞开卡首帧。
+  if (cls === 'ghost') {
     deckMountSnapshot(card, entry.id);
   }
   /* 卡面 × 关闭（作者令）：pointerdown 阻断（不进拖划/点击语义），click 走
@@ -4176,7 +4176,7 @@ function escapeDeckText(s) {
 // 纪律：快照 Map 只活到 deck 收场（closeDeck/deckShutdown/deckFinishSwap 清），
 // 每次开卡组重截 —— 无陈旧快照、无常驻重渲染；擦洗期间卡片仍是纯 transform。
 const deckSnapshots = new Map();      // tabId → { node, srcW, kind, scroller }
-const DECK_SNAP_BATCH = 2;            // 每帧最多建 2 张（防一帧长任务）
+const DECK_SNAP_BATCH = 1;            // 每帧最多建 1 张（防长文档/iframe 阻塞帧预算）
 /** 快照源解析：可克隆面 → { el, kind, scroller? }；不可克隆 → null（mock 回落）。 */
 function deckSnapshotSource(entry) {
   const pane = getTabPane(entry.id);
@@ -4218,8 +4218,7 @@ function deckSnapshotSource(entry) {
 /** 建一张快照节点（已缓存直接返回；不可克隆回落 null）。 */
 function deckBuildSnapshot(entry) {
   if (deckSnapshots.has(entry.id)) return deckSnapshots.get(entry.id);
-  const area = deckPanelRect();
-  const srcW = (area && area.width) || 900;   // 渲染面宽 = canvas 区宽（display:none 面读不到 offsetWidth）
+  const srcW = (deckBoxLast && deckBoxLast.w) || (deckPanelRect()?.width) || 900;   // 渲染面宽 = canvas 区宽（display:none 面读不到 offsetWidth）
   const node = deckSnapshotNode(entry, srcW);
   if (!node) return null;
   // checkJs：`__nfSnapKind` / `__nfSnapScroller` 是快照宿主的传输期 expando（见
@@ -4316,9 +4315,25 @@ function deckSnapshotNode(entry, srcW) {
       shell.appendChild(linesClone);
       node = shell;
     } else {
-      node = /** @type {Element} */ (src.el.cloneNode(true));
-      node.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));   // 克隆去 id：防全局 getElementById 撞车
-      node.querySelectorAll('button, input, textarea, select').forEach((n) => n.setAttribute('tabindex', '-1'));
+      const srcEl = /** @type {Element} */ (src.el);
+      const scrollTop = src.scroller ? src.scroller.scrollTop : 0;
+      if (srcEl.children.length > 36 && scrollTop < 120) {
+        node = /** @type {Element} */ (srcEl.cloneNode(false));
+        const frag = document.createDocumentFragment();
+        for (let ci = 0; ci < 36; ci++) {
+          frag.appendChild(srcEl.children[ci].cloneNode(true));
+        }
+        node.appendChild(frag);
+      } else {
+        node = /** @type {Element} */ (srcEl.cloneNode(true));
+      }
+      node.querySelectorAll('[id], button, input, textarea, select').forEach((n) => {
+        if (n.hasAttribute('id')) n.removeAttribute('id');   // 克隆去 id：防全局 getElementById 撞车
+        const tag = n.tagName;
+        if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+          n.setAttribute('tabindex', '-1');
+        }
+      });
     }
   } catch { return null; }
   // kind / scroller 经 node 上的临时属性回传（本内核只造节点，缓存策略归调用方：
@@ -4340,8 +4355,8 @@ function deckMountSnapshot(card, tabId) {
   if (!snap) { slot.dataset.snap = 'mock'; return; }
   slot.dataset.snap = 'live';
   slot.classList.add('has-snap');
-  const area = deckPanelRect();
-  const thumbW = area && area.width ? area.width * DECK_SCALE - 26 : 0;
+  const areaW = (deckBoxLast && deckBoxLast.w) || (deckPanelRect()?.width) || 0;
+  const thumbW = areaW ? areaW * DECK_SCALE - 26 : 0;
   const k = thumbW && snap.srcW ? thumbW / snap.srcW : 0.85;
   const wrap = document.createElement('div');
   wrap.className = 'card-snap';
@@ -4687,9 +4702,7 @@ function deckFrame(t) {
   for (const el of cards) {
     const r = +el.dataset.r;
     const d = deck.M ? deckWrapDelta(r - deck.pos, deck.M) : 1;
-    /* uifix ③a：阴影渐次减弱 —— 环深档位打给 CSS（0=前景…3=深处） */
-    const dimTier = Math.min(3, Math.floor(Math.abs(d)));
-    if (el.dataset.dim !== String(dimTier)) el.dataset.dim = String(dimTier);
+    const anyEl = /** @type {any} */ (el);
     const p0 = deckPoseOf(d);
     /* UI 批 ④：位姿含缩放坡道 + 视差 z（spread 开合期向基姿收敛，两侧连续）
        ④②：y 过透视补偿 —— 投影顶钉回设计露边阶梯（27/9px 命中带真实存在） */
@@ -4699,23 +4712,41 @@ function deckFrame(t) {
     /* canvas 本尊的环卡：交接窗内与面板互补淡换（两表面位姿恒等，只有 face 交叉） */
     if (el === deck.selfCardEl) p.op *= (1 - panelA);
     if (deck.selFly && el === deck.selFly.el) {
+      if (anyEl._deckVis === false) { el.style.visibility = ''; anyEl._deckVis = true; }
       deck.selFly.k = Math.min(1, deck.selFly.k + dt / (deckRm.matches ? 0.05 : DECK_FLY_DUR));
       p = deckLerpPose(p, DECK_FLY_LAND, deckEaseOut(deck.selFly.k));
       deckPaintCard(el, p, '600');
       if (deck.selFly.k >= 1) { const done = deck.selFly; deck.selFly = null; deckDoSwap(done.entry); }
       continue;
     }
+    const isExiting = deck.exitCardFx && deck.exitCardFx.el === el;
+    if (!isExiting && el !== deck.selfCardEl && Math.abs(d) > 4.5) {
+      if (anyEl._deckVis !== false) {
+        anyEl._deckVis = false;
+        anyEl._deckSig = '';
+        el.style.visibility = 'hidden';
+        el.style.pointerEvents = 'none';
+      }
+      continue;
+    }
+    if (anyEl._deckVis === false) {
+      anyEl._deckVis = true;
+      el.style.visibility = '';
+    }
+    /* uifix ③a：阴影渐次减弱 —— 环深档位打给 CSS（0=前景…3=深处） */
+    const dimTier = Math.min(3, Math.floor(Math.abs(d)));
+    if (el.dataset.dim !== String(dimTier)) el.dataset.dim = String(dimTier);
     let extra = '';
     if (deck.cardDrag && deck.cardDrag.el === el && deck.cardDrag.wasDragged && deck.cardDrag.axis === 'x') {
       extra = ' translate3d(' + deck.cardDrag.dx.toFixed(1) + 'px,0,0) rotateZ(' + (deck.cardDrag.dx * 0.028).toFixed(2) + 'deg)';
     }
-    if (deck.exitCardFx && deck.exitCardFx.el === el) {
+    if (isExiting) {
       const dur = deck.exitCardFx.mode === 'spring' ? DECK_SPRING_DUR : DECK_FLING_DUR;
       deck.exitCardFx.k = Math.min(1, deck.exitCardFx.k + dt / (deckRm.matches ? 0.05 : dur));
       const e = deckEaseOut(deck.exitCardFx.k);
       if (deck.exitCardFx.mode === 'fling') {
-        const rect = deckPanelRect();
-        const dist = rect.width * 0.6 + 240;
+        const w = (deckBoxLast && deckBoxLast.w) || 900;
+        const dist = w * 0.6 + 240;
         extra += ' translate3d(' + (deck.exitCardFx.dx0 + deck.exitCardFx.dir * dist * e).toFixed(1) + 'px,0,0) rotateZ(' + (deck.exitCardFx.dir * 13 * e).toFixed(2) + 'deg)';
         p = { ...p, op: Math.max(0, p.op * (1 - e * 1.25)) };
         if (deck.exitCardFx.dir) deck.exitCardFx.endX = deck.exitCardFx.dir * dist;
@@ -4736,13 +4767,12 @@ function deckFrame(t) {
      *  跟手段 deck.pos 不动 ⇒ 非拖卡位姿恒定：修前每帧 4 写/卡（z-index 每
      *  帧重写还会触发叠层重算），修后只有拖卡自己写 —— 合成层内插值，
      *  主线程只剩一次字符串比较（滑删跟手不掉帧的主修）。 */
-    const zi = String(100 - Math.round(Math.abs(d) * 10));
+    const zi = String(100 - Math.round(Math.abs(d) * 2));
     const tf = 'translate(-50%,-50%)' +
       ' translate3d(0,' + p.y.toFixed(2) + 'px,' + p.z.toFixed(2) + 'px)' +
       ' rotateX(' + p.tilt.toFixed(2) + 'deg)' +
       (p.scale && p.scale !== 1 ? ' scale(' + p.scale.toFixed(4) + ')' : '') + extra;
     const opS = p.op.toFixed(3);
-    const anyEl = /** @type {any} */ (el);
     /* 性能批⑤：shade 元素引用随卡缓存（.card-shade = 卡模板静态子节点，
      * 快照只换 .card-thumb 槽内容，shade 永不被替换 —— 每帧每卡 querySelector
      * 降为建卡后一次）。front 位与 pointer-events 一并纳入位姿签名：修前在
@@ -4824,15 +4854,15 @@ function openDeck() {
   deck.selFly = null; deck.ghostFx = null; deck.faceFx = null; deck.exitCardFx = null;
   deck.drag = null; deck.cardDrag = null; deck.suppressCardClick = 0;
   deckWheelReset();
-  deckMountRing();
   deck.pos = deck.target = 0;          // 前景位 = 环首 = 当前 canvas
+  deckMountRing();
   deck.d0s = 0; deck.driveSuspend = false; deck.panelFront = true;
   deck.spread = 0; deck.spreadT = 1;
   panel.classList.add('stacked', 'is-front');
   panel.style.opacity = ''; panel.style.pointerEvents = '';
   deckLayer.classList.add('live');
   layoutDeck();
-  syncDeckBox();
+  syncDeckBox(true);
   deckFab.setAttribute('aria-pressed', 'true');
   renderCanvasHeader();                  // 批⑤：叠卡态顶部标签数落位（.t-count）
   deckLiveBind();                        // ③：活性窗监听（滚动镜像 + 变更重截）
