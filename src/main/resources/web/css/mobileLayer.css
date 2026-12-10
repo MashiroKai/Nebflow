@@ -5652,7 +5652,7 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-office-toolbo
   right: 0;
   bottom: 0;
   width: 100%;
-  max-height: 68vh;
+  max-height: 56vh;
   border: none;
   border-top: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-xl, 16px) var(--ds-radius-xl, 16px) 0 0;

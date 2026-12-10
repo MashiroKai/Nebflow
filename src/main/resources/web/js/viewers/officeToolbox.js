@@ -67,15 +67,12 @@ export function mountOfficeToolbox(pane, options) {
   // ── 2. PPTX Side Slide Preview Drawer ───────────────────────────────────
   if (slides && slides.total > 0) {
     slidesDrawer = document.createElement('aside');
-    slidesDrawer.className = 'nf-pptx-slides-drawer';
+    slidesDrawer.className = 'nf-pptx-slides-drawer nf-glass';
     slidesDrawer.setAttribute('aria-label', '幻灯片目录预览');
     slidesDrawer.setAttribute('aria-hidden', 'true');
     slidesDrawer.innerHTML = `
       <div class="nf-office-drawer-head">
         <span class="nf-office-drawer-title">幻灯片预览 (${slides.total})</span>
-        <button type="button" class="ui-close-btn nf-office-drawer-close" aria-label="关闭幻灯片目录">
-          <i data-lucide="x"></i>
-        </button>
       </div>
       <div class="nf-pptx-slides-list" role="list"></div>
     `;
@@ -111,13 +108,12 @@ export function mountOfficeToolbox(pane, options) {
       slidesList?.appendChild(item);
     }
 
-    slidesDrawer.querySelector('.nf-office-drawer-close')?.addEventListener('click', () => setSlidesOpen(false));
     pane.appendChild(slidesDrawer);
   }
 
   // ── 3. Office Edit Toolbox Expandable Panel ─────────────────────────────
   const toolboxPanel = document.createElement('section');
-  toolboxPanel.className = 'nf-office-toolbox';
+  toolboxPanel.className = 'nf-office-toolbox nf-glass';
   toolboxPanel.setAttribute('aria-label', 'Office 编辑工具箱');
   toolboxPanel.setAttribute('aria-hidden', 'true');
 
@@ -132,9 +128,6 @@ export function mountOfficeToolbox(pane, options) {
         <span class="nf-office-drawer-title">${escapeHtml(typeLabel)} 工具箱</span>
         <span class="nf-office-mode-badge ${mode === 'onlyoffice' ? 'is-online' : ''}">${escapeHtml(modeText)}</span>
       </div>
-      <button type="button" class="ui-close-btn nf-office-drawer-close" aria-label="关闭工具箱">
-        <i data-lucide="x"></i>
-      </button>
     </div>
     <div class="nf-office-toolbox-body">
       <div class="nf-tb-card">
@@ -229,7 +222,7 @@ export function mountOfficeToolbox(pane, options) {
     const boxes = slidesList.querySelectorAll('.nf-pptx-slide-thumb-box');
     boxes.forEach((box, idx) => {
       const d = slides.slideDims[idx] || slides.slideDims[0] || { w: 960, h: 720 };
-      const thumbW = 192;
+      const thumbW = 160;
       const scale = thumbW / (d.w || 960);
       const h = Math.max(40, Math.round((d.h || 720) * scale));
       const iframe = document.createElement('iframe');
@@ -285,8 +278,6 @@ export function mountOfficeToolbox(pane, options) {
     e.stopPropagation();
     setToolboxOpen(!toolboxOpen);
   });
-
-  toolboxPanel.querySelector('.nf-office-drawer-close')?.addEventListener('click', () => setToolboxOpen(false));
 
   // Wire toolbox actions
   const saveStateEl = toolboxPanel.querySelector('.nf-tb-save-state');

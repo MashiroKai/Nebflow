@@ -468,8 +468,18 @@ test('OnlyOffice offline degraded PPTX: Canvas FABs, side slide preview drawer, 
   // 1) Click Slides FAB -> side drawer slides open, switch to Slide 2
   await page.locator('.canvas-tab-pane.active .nf-pptx-slides-fab').click();
   await expect(page.locator('.canvas-tab-pane.active .nf-pptx-slides-drawer.is-open')).toBeVisible();
+  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-slides-drawer .nf-office-drawer-close')).toHaveCount(0);
+  await expect(page.locator('.canvas-tab-pane.active .nf-pptx-slides-drawer')).toHaveClass(/nf-glass/);
   await expect(page.locator('.canvas-tab-pane.active .nf-pptx-slide-thumb-item')).toHaveCount(3);
   await page.waitForTimeout(300);
+
+  const drawerStyle = await page.evaluate(() => {
+    const el = document.querySelector('.canvas-tab-pane.active .nf-pptx-slides-drawer');
+    const cs = getComputedStyle(el);
+    return { width: el.getBoundingClientRect().width, backdrop: cs.backdropFilter || cs.webkitBackdropFilter || '' };
+  });
+  expect(drawerStyle.width).toBeLessThanOrEqual(220);
+  expect(drawerStyle.backdrop).toContain('blur(');
 
   const shot1 = await page.locator('.canvas-tab-pane.active .nf-pptx-stage').screenshot();
   await page.locator('.canvas-tab-pane.active .nf-pptx-slide-thumb-item').nth(1).click();
@@ -485,6 +495,15 @@ test('OnlyOffice offline degraded PPTX: Canvas FABs, side slide preview drawer, 
   await page.locator('.canvas-tab-pane.active .nf-office-toolbox-fab').click();
   await expect(page.locator('.canvas-tab-pane.active .nf-pptx-slides-drawer.is-open')).toHaveCount(0);
   await expect(page.locator('.canvas-tab-pane.active .nf-office-toolbox.is-open')).toBeVisible();
+  await expect(page.locator('.canvas-tab-pane.active .nf-office-toolbox .nf-office-drawer-close')).toHaveCount(0);
+  await expect(page.locator('.canvas-tab-pane.active .nf-office-toolbox')).toHaveClass(/nf-glass/);
+  const tbStyle = await page.evaluate(() => {
+    const el = document.querySelector('.canvas-tab-pane.active .nf-office-toolbox');
+    const cs = getComputedStyle(el);
+    return { width: el.getBoundingClientRect().width, backdrop: cs.backdropFilter || cs.webkitBackdropFilter || '' };
+  });
+  expect(tbStyle.width).toBeLessThanOrEqual(290);
+  expect(tbStyle.backdrop).toContain('blur(');
   await expect(page.locator('.canvas-tab-pane.active .nf-tb-page-readout')).toHaveText('2 / 3');
   await expect(page.locator('.canvas-tab-pane.active .nf-tb-zoom-readout')).toHaveText('100%');
   await page.waitForTimeout(280);
