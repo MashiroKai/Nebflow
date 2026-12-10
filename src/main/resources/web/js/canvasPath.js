@@ -102,3 +102,42 @@ export function canonicalFileKey(absPath, device = '') {
 
   return dev ? `device:${dev}\0${norm}` : `local\0${norm}`;
 }
+
+/** Normalize a workspace or file path for project prefix matching.
+ *  Handles Windows drive/UNC/extended paths (case-insensitive, backslash->slash)
+ *  and POSIX paths (case-sensitive), stripping trailing slashes except root. */
+export function normalizeWorkspacePath(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const win = normalizeWindowsPath(trimmed);
+  let norm = win !== null ? win : normalizePosixPath(trimmed);
+  if (!norm) return '';
+  if (norm.length > 1 && norm.endsWith('/') && !/^[a-z]:\/$/.test(norm)) {
+    norm = norm.slice(0, -1);
+  }
+  return norm;
+}
+
+/** Match a file path against mounted projects' workspace prefixes.
+ *  Picks the longest matching workspace boundary; returns project.name or null. */
+export function matchProjectByPath(rawPath, projects) {
+  const normPath = normalizeWorkspacePath(rawPath);
+  if (!normPath || !Array.isArray(projects) || projects.length === 0) return null;
+  let bestName = null;
+  let bestLen = -1;
+  for (const p of projects) {
+    if (!p || typeof p.name !== 'string' || !p.name.trim()) continue;
+    if (p.unmounted || p.archived || p.mounted === false) continue;
+    const normWs = normalizeWorkspacePath(p.workspace);
+    if (!normWs) continue;
+    const prefix = normWs.endsWith('/') ? normWs : `${normWs}/`;
+    if (normPath === normWs || normPath.startsWith(prefix)) {
+      if (normWs.length > bestLen) {
+        bestLen = normWs.length;
+        bestName = p.name.trim();
+      }
+    }
+  }
+  return bestName;
+}

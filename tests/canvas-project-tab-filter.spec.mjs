@@ -1,0 +1,286 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { loadPlaywright, launchBrowser, createSession, settle } from '../scripts/lib/visual-harness.mjs';
+
+const EVIDENCE_DIR = process.argv[2]
+  || resolve('D:/stand/stand/.stand/tmp/feat-canvas-project-tab-filter-20261210/evidence');
+mkdirSync(EVIDENCE_DIR, { recursive: true });
+
+const MOCK_PROJECTS = {
+  projects: [
+    { name: 'stand', workspace: 'D:\\stand\\stand', mounted: true },
+    { name: 'alpha', workspace: '/Users/kai/alpha', mounted: true },
+  ],
+  unmounted: [],
+};
+
+async function installProjectsRoute(page) {
+  await page.route('**/api/projects', (route) => {
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(MOCK_PROJECTS),
+    });
+  });
+}
+
+async function seedTabs(page) {
+  await page.evaluate(async () => {
+    const { openTab } = await import('/js/canvas.js');
+    openTab('file:stand-plan', 'plan.md', {
+      type: 'markdown',
+      absPath: 'D:\\stand\\stand\\docs\\plan.md',
+      pinned: true,
+      noRevive: true,
+    });
+    openTab('file:stand-readme', 'README.md', {
+      type: 'markdown',
+      absPath: 'd:/stand/stand/README.md',
+      pinned: true,
+      noRevive: true,
+    });
+    openTab('file:alpha-app', 'app.ts', {
+      type: 'code',
+      absPath: '/Users/kai/alpha/src/app.ts',
+      pinned: true,
+      noRevive: true,
+    });
+    openTab('url:spec', 'External Spec', {
+      type: 'url',
+      pinned: true,
+      noRevive: true,
+    });
+  });
+}
+
+async function run() {
+  const pwRes = loadPlaywright();
+  const { browser } = await launchBrowser(pwRes.mod);
+  try {
+    // ── 1. Desktop 1440×900 (Light + Dark) ────────────────────────────────
+    const deskSess = await createSession(browser, {
+      width: 1440,
+      height: 900,
+      colorScheme: 'light',
+      apiStubs: { '/api/projects': { body: MOCK_PROJECTS } },
+    });
+    const { page: deskPage, boot: deskBoot } = deskSess;
+    await deskBoot();
+    await seedTabs(deskPage);
+    await deskPage.waitForFunction(async () => {
+      const { getTabProject } = await import('/js/canvas.js');
+      return getTabProject('file:stand-plan') === 'stand';
+    }, { timeout: 5000 }).catch(() => {});
+    await settle(deskPage, 350);
+
+    // Verify project attribution
+    const attr = await deskPage.evaluate(async () => {
+      const { getTabProject, collectSerializableTabs } = await import('/js/canvas.js');
+      const serialized = collectSerializableTabs();
+      return {
+        plan: getTabProject('file:stand-plan'),
+        readme: getTabProject('file:stand-readme'),
+        alpha: getTabProject('file:alpha-app'),
+        url: getTabProject('url:spec'),
+        serializedStand: serialized.find((t) => t.id === 'file:stand-plan')?.project || null,
+      };
+    });
+    assert.equal(attr.plan, 'stand');
+    assert.equal(attr.readme, 'stand');
+    assert.equal(attr.alpha, 'alpha');
+    assert.equal(attr.url, null);
+    assert.equal(attr.serializedStand, 'stand');
+
+    // Verify desktop top-right capsule group geometry & zero overflow
+    const pillGeom = await deskPage.evaluate(() => {
+      const pill = document.getElementById('canvas-tr-pill');
+      const filterBtn = document.getElementById('canvas-project-filter-btn');
+      const deckFab = document.getElementById('deck-fab');
+      const panel = document.getElementById('canvas-panel');
+      if (!pill || !filterBtn || !deckFab || !panel) return null;
+      const pr = pill.getBoundingClientRect();
+      const fr = filterBtn.getBoundingClientRect();
+      const dr = deckFab.getBoundingClientRect();
+      const panR = panel.getBoundingClientRect();
+      const cs = getComputedStyle(pill);
+      return {
+        contained: pill.contains(filterBtn) && pill.contains(deckFab),
+        radius: parseFloat(cs.borderRadius),
+        height: Math.round(pr.height),
+        insidePanelRight: pr.right <= panR.right + 1 && pr.left >= panR.left,
+        sideBySide: fr.right <= dr.left + 1,
+        noOverflow: document.documentElement.scrollWidth <= window.innerWidth,
+      };
+    });
+    assert.ok(pillGeom && pillGeom.contained, 'filterBtn and deckFab must be inside #canvas-tr-pill');
+    assert.ok(pillGeom.radius >= 20, `pill borderRadius should be >= 20, got ${pillGeom.radius}`);
+    assert.ok(pillGeom.insidePanelRight, 'pill must be inside canvas panel top-right');
+    assert.ok(pillGeom.sideBySide, 'filterBtn must sit left of deckFab inside pill');
+    assert.ok(pillGeom.noOverflow, 'desktop should have no horizontal overflow');
+
+    await deskPage.screenshot({ path: join(EVIDENCE_DIR, 'desktop-light-default.png') });
+
+    // Open popover
+    await deskPage.click('#canvas-project-filter-btn');
+    await settle(deskPage, 150);
+
+    const menuState = await deskPage.evaluate(() => {
+      const menu = document.getElementById('canvas-project-filter-menu');
+      if (!menu || menu.hidden) return null;
+      const r = menu.getBoundingClientRect();
+      const items = [...menu.querySelectorAll('.canvas-filter-item')].map((el) => ({
+        key: el.dataset.projectKey,
+        checked: el.getAttribute('aria-checked'),
+        text: el.textContent?.trim(),
+      }));
+      return {
+        inViewport: r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight,
+        items,
+      };
+    });
+    assert.ok(menuState && menuState.inViewport, 'popover must fit within desktop viewport');
+    assert.equal(menuState.items.length, 4); // All + alpha + stand + unassigned
+
+    await deskPage.screenshot({ path: join(EVIDENCE_DIR, 'desktop-light-popover.png') });
+
+    const initialTabCount = await deskPage.evaluate(() =>
+      [...document.querySelectorAll('#canvas-tab-bar .canvas-tab')].filter((el) => !el.hidden).length,
+    );
+
+    // Uncheck 'stand' -> active tab switches smoothly to a visible tab
+    await deskPage.evaluate(async () => {
+      const { setActiveTab } = await import('/js/canvas.js');
+      setActiveTab('file:stand-plan');
+    });
+    await settle(deskPage, 100);
+    await deskPage.click('#canvas-project-filter-menu [data-project-key="stand"]');
+    await settle(deskPage, 200);
+
+    const afterFilter = await deskPage.evaluate(() => {
+      const activeTab = document.querySelector('#canvas-tab-bar .canvas-tab.active');
+      const visibleTabs = [...document.querySelectorAll('#canvas-tab-bar .canvas-tab')]
+        .filter((el) => !el.hidden)
+        .map((el) => el.dataset.tabId);
+      const badge = document.querySelector('#canvas-project-filter-btn .canvas-filter-badge');
+      return {
+        activeId: activeTab?.dataset.tabId,
+        visibleTabs,
+        badgeText: badge && !badge.hidden ? badge.textContent : '',
+      };
+    });
+    assert.ok(!afterFilter.visibleTabs.includes('file:stand-plan'));
+    assert.ok(!afterFilter.visibleTabs.includes('file:stand-readme'));
+    assert.equal(afterFilter.visibleTabs.length, initialTabCount - 2);
+    assert.ok(afterFilter.visibleTabs.includes(afterFilter.activeId), 'active tab must switch to a visible tab');
+    assert.equal(afterFilter.badgeText, '2');
+
+    // Close popover with Escape and capture filtered state
+    await deskPage.keyboard.press('Escape');
+    await settle(deskPage, 150);
+    assert.equal(await deskPage.locator('#canvas-project-filter-menu').isVisible(), false);
+    await deskPage.screenshot({ path: join(EVIDENCE_DIR, 'desktop-light-filtered.png') });
+
+    // Uncheck all remaining -> empty state + reset button
+    await deskPage.click('#canvas-project-filter-btn');
+    await settle(deskPage, 100);
+    await deskPage.click('#canvas-project-filter-menu [data-project-key="alpha"]');
+    await deskPage.click('#canvas-project-filter-menu [data-project-key="__unassigned__"]');
+    await settle(deskPage, 150);
+    assert.equal(await deskPage.locator('#canvas-filter-empty').isVisible(), true);
+    await deskPage.click('#canvas-filter-empty .canvas-filter-reset-btn');
+    await settle(deskPage, 150);
+    assert.equal(await deskPage.locator('#canvas-filter-empty').isVisible(), false);
+    const allCountAfterReset = await deskPage.evaluate(() =>
+      [...document.querySelectorAll('#canvas-tab-bar .canvas-tab')].filter((el) => !el.hidden).length,
+    );
+    assert.equal(allCountAfterReset, initialTabCount);
+
+    // Dark theme check + screenshot
+    await deskPage.evaluate(() => {
+      document.documentElement.dataset.theme = 'dark';
+    });
+    await settle(deskPage, 150);
+    await deskPage.click('#canvas-project-filter-btn');
+    await settle(deskPage, 150);
+    await deskPage.screenshot({ path: join(EVIDENCE_DIR, 'desktop-dark-popover.png') });
+    await deskSess.close();
+
+    // ── 2. Mobile 390×844 ───────────────────────────────────────────────────
+    const mobSess = await createSession(browser, {
+      width: 390,
+      height: 844,
+      hasTouch: true,
+      isMobile: true,
+      colorScheme: 'light',
+      apiStubs: { '/api/projects': { body: MOCK_PROJECTS } },
+    });
+    const { page: mobPage, boot: mobBoot } = mobSess;
+    await mobBoot();
+    await mobPage.waitForSelector('body.mobile-layer');
+    await seedTabs(mobPage);
+    await mobPage.waitForFunction(async () => {
+      const { getTabProject } = await import('/js/canvas.js');
+      return getTabProject('file:stand-plan') === 'stand';
+    }, { timeout: 5000 }).catch(() => {});
+    await mobPage.evaluate(async () => {
+      const { dockTo } = await import('/js/mobile/navController.js');
+      dockTo('canvas');
+    });
+    await settle(mobPage, 350);
+
+    const mobGeom = await mobPage.evaluate(() => {
+      const pill = document.querySelector('.mf-cv-tr-pill');
+      const filterBtn = document.querySelector('.mf-cv-filter');
+      const stackBtn = document.querySelector('.mf-cv-stack');
+      const closeBtn = document.querySelector('.mf-cv-close');
+      if (!pill || !filterBtn || !stackBtn || !closeBtn) return null;
+      const pr = pill.getBoundingClientRect();
+      const cr = closeBtn.getBoundingClientRect();
+      return {
+        contained: pill.contains(filterBtn) && pill.contains(stackBtn),
+        noOverlapWithClose: cr.right < pr.left - 8,
+        inViewport: pr.right <= 390 && pr.left >= 0,
+        noOverflow: document.documentElement.scrollWidth <= window.innerWidth,
+      };
+    });
+    assert.ok(mobGeom && mobGeom.contained, 'mobile top-right buttons must sit inside .mf-cv-tr-pill');
+    assert.ok(mobGeom.noOverlapWithClose, 'mobile tr-pill must not overlap close button');
+    assert.ok(mobGeom.inViewport && mobGeom.noOverflow, 'mobile canvas must have zero horizontal overflow');
+
+    await mobPage.screenshot({ path: join(EVIDENCE_DIR, 'mobile-390-default.png') });
+
+    await mobPage.click('.mf-cv-filter');
+    await settle(mobPage, 150);
+    const mobMenuRect = await mobPage.evaluate(() => {
+      const menu = document.getElementById('canvas-project-filter-menu');
+      if (!menu || menu.hidden) return null;
+      const r = menu.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    });
+    assert.ok(mobMenuRect && mobMenuRect.left >= 0 && mobMenuRect.right <= 390 && mobMenuRect.bottom <= 844,
+      `mobile popover must fit 390x844, got ${JSON.stringify(mobMenuRect)}`);
+
+    await mobPage.screenshot({ path: join(EVIDENCE_DIR, 'mobile-390-popover.png') });
+
+    // Filter out 'stand' on mobile and verify strip updates
+    await mobPage.click('#canvas-project-filter-menu [data-project-key="stand"]');
+    await settle(mobPage, 200);
+    const mobChipCount = await mobPage.locator('.mf-strip .mf-strip-chip').count();
+    assert.equal(mobChipCount, 1); // only alpha-app (url:spec is not a doc tab)
+    await mobPage.keyboard.press('Escape');
+    await settle(mobPage, 150);
+    await mobPage.screenshot({ path: join(EVIDENCE_DIR, 'mobile-390-filtered.png') });
+
+    await mobSess.close();
+    console.log('PASS canvas-project-tab-filter E2E (desktop light/dark + mobile 390x844)');
+  } finally {
+    await browser.close();
+  }
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

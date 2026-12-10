@@ -2479,6 +2479,9 @@ body.mobile-layer .mf-strip-chip.is-expanded {
   max-width: min(calc((100vw - 2 * var(--mchrome-inset)) / var(--rsc, 1)), 260px);
   opacity: 1;
 }
+body.mobile-layer .mobile-page[data-page="canvas"]:has(.mf-cv-tr-pill) .mf-strip-chip.is-expanded {
+  max-width: min(calc((100vw - 2 * var(--mchrome-inset) - 72px) / var(--rsc, 1)), 192px);
+}
 /* 展开腿的「全名清晰」= 环邻位糊感归零（旧档写在本条的 `filter: none` 上；环邻位
    模糊腿已在 glass-runtime 批下沉到 label，故这一档跟着下移 —— 语义不变：
    展开签的**字**必须是清的）。 */
@@ -2505,14 +2508,21 @@ body.mobile-layer .mf-cv-toolbar {
 body.mobile-layer .mf-cv-toolbar[hidden] { display: none; }
 /* 钮落位走簇几何单源（--mchrome-top 16 = 簇顶距；与页头返回钮 / 聊天根双键
    同一表达式，禁各写字面量 —— 透传悬浮批）。 */
-body.mobile-layer .mf-cv-toolbar .g2-fab {
+body.mobile-layer .mf-cv-toolbar .g2-fab,
+body.mobile-layer .mf-cv-toolbar .mf-cv-tr-pill {
   position: absolute;
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
   pointer-events: auto;
 }
 body.mobile-layer .mf-cv-toolbar .mf-cv-close { left: var(--mchrome-top, 16px); }
-body.mobile-layer .mf-cv-toolbar .mf-cv-stack { right: var(--mchrome-top, 16px); }
-body.mobile-layer .mf-cv-toolbar .g2-fab svg { width: var(--band-icon); height: var(--band-icon); }
+body.mobile-layer .mf-cv-toolbar .mf-cv-tr-pill { right: var(--mchrome-top, 16px); }
+body.mobile-layer .mf-cv-toolbar .mf-cv-tr-pill > .stand-fab-pill-btn {
+  position: relative;
+  top: auto;
+  right: auto;
+}
+body.mobile-layer .mf-cv-toolbar .g2-fab svg,
+body.mobile-layer .mf-cv-toolbar .mf-cv-tr-pill svg { width: var(--band-icon); height: var(--band-icon); }
 /* 禁用 opacity .35 档随统一按钮玻璃批迁 glass.css 圆钮禁用档（.g2-fab 共档）。 */
 /* 堆叠视角打开时浮带工具钮让位（堆叠面自带同位 ✕，零双键重叠）。 */
 body.mobile-layer .mobile-page[data-page="canvas"]:has(.mf-stack-view:not([hidden])) .mf-cv-toolbar {

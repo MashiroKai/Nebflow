@@ -171,9 +171,9 @@ try {
     const registry = ['canvas-find-toggle', 'canvas-source-toggle', 'canvas-ref-select', 'ask-fab', 'mf-cv-close', 'mf-cv-stack', 'mf-cv-star', 'mf-stack-x', 'mobile-back-btn', 'mh-chrome-btn', 'mh-sess-more', 'bgagent-more', 'bgagent-stop-fab', 'reminder-fab-add', 'tfl-fab-add', 'tfl-topmenu-btn', 'pf-edit-submit', 'pf-edit-cancel', 'fm-pick-back', 'fm-pick-fab', 'ta-fab', 'ta-save', 'mh-search-bar', 'deck-fab', 'bot-fab-btn'];
     const buttons = [...document.querySelectorAll('button.g2-fab,button.canvas-find-toggle,button.canvas-source-toggle,button.canvas-ref-select,button.ask-fab,#deck-fab,#canvas-head-close')].filter(visible);
     for (const e of buttons) if (!registry.some(name => e.classList.contains(name)) && e.id !== 'canvas-head-close') errors.push(`unregistered circular button: ${e.className}`);
-    const family = buttons.filter(e => e.matches('.canvas-find-toggle,.canvas-source-toggle,.canvas-ref-select,.ask-fab,.mf-cv-close,.mf-cv-stack,.mf-cv-star'));
+    const family = buttons.filter(e => e.matches('.canvas-find-toggle,.canvas-source-toggle,.canvas-ref-select,.ask-fab,.mf-cv-close,.mf-cv-star'));
     const ref = family.find(e => e.classList.contains('canvas-find-toggle'));
-    if (!ref || family.length < 5) errors.push(`fixture missing canvas controls: ${family.length}`);
+    if (!ref || family.length < 4) errors.push(`fixture missing canvas controls: ${family.length}`);
     if (ref) {
       const baseline = getComputedStyle(family.find(e => e.classList.contains('ask-fab'))).backgroundColor;
       for (const e of family) if (getComputedStyle(e).backgroundColor !== baseline) errors.push(`unequal button background: ${e.className}`);

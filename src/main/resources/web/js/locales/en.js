@@ -2587,6 +2587,12 @@ export default {
   'canvas.favPage.kind.file': 'File',
   'canvas.fav.missing': '"{title}" no longer exists (it may have been removed) and cannot be opened.',
   'canvas.stackToggle': 'Stacked cards (wheel / vertical drag to switch · click front card to bring in · swipe away to close)',
+  'canvas.projectFilter': 'Filter tabs by project',
+  'canvas.projectFilterAll': 'All projects',
+  'canvas.projectUnassigned': 'Unassigned',
+  'canvas.projectFilterEmptyTitle': 'No tabs match the current project filter',
+  'canvas.projectFilterReset': 'Show all projects',
+  'canvas.projectFilterNoTabs': 'No open tabs',
   'canvas.noRef': 'This tab cannot be referenced',
   // canvas-reveal-in-finder (2026-11-19): label follows the ENGINE-reported platform
   // (finder / explorer / file-manager) plus the greyed-out reason when the file is gone.

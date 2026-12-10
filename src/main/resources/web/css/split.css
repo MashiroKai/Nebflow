@@ -1915,20 +1915,141 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
    不在面板子树（panel.contains(fab)===false），不随整区缩放/前景轮换移动；
    z-250 恒高于 deck-layer（auto/.over 60/245）与面板（docked auto / overlay
    240），低于模态族（300+）。 */
-#deck-fab {
+#canvas-tr-pill {
   position: fixed;
   top: var(--cv-head-top, 10px);   /* JS 逐帧覆写（面板顶 +10） */
   right: 12px;                      /* JS 逐帧覆写（面板右 -12） */
+  left: auto;
+  bottom: auto;
   z-index: 250;
   display: none;
 }
-body.canvas-open:not(.mobile-layer) #deck-fab { display: inline-flex; }
+body.canvas-open:not(.mobile-layer) #canvas-tr-pill { display: inline-flex; }
+#canvas-tr-pill #deck-fab {
+  position: static;
+  top: auto;
+  right: auto;
+  z-index: auto;
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
 #deck-fab svg { width: 18px; height: 18px; }
 /* 堆叠态活性档（canvas aria-pressed 既有词汇）随统一按钮玻璃批迁 glass.css
    选中档单源（D5：pressed sapphire 14% → 12%/35% + primary 字，与
    .canvas-ref-select.active 同一条规则 = 全站选中标准）。本文件留显隐与
    禁用命中面。 */
 #deck-fab[disabled] { pointer-events: none; }
+
+/* ── 右上角按项目过滤标签页按钮 + 标准选框 + 空态 ─────────────────────────── */
+.canvas-project-filter-btn,
+.mf-cv-filter {
+  position: relative;
+}
+.canvas-project-filter-btn.is-filtered,
+.mf-cv-filter.is-filtered {
+  color: var(--color-text);
+  background: var(--ds-control-bg-hover);
+}
+.canvas-filter-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--color-text);
+  color: var(--color-bg);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.canvas-filter-badge[hidden] { display: none; }
+
+.canvas-project-filter-menu {
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+}
+.canvas-filter-divider {
+  height: 1px;
+  margin: 4px;
+  background: var(--ds-etched-border);
+  flex: none;
+}
+.canvas-filter-item {
+  gap: var(--ds-space-2);
+  padding: 6px var(--ds-space-2);
+  justify-content: flex-start;
+}
+.canvas-filter-item[aria-selected="true"] {
+  background: transparent;
+  font-weight: 400;
+}
+.canvas-filter-item.canvas-filter-all[aria-selected="true"] {
+  font-weight: 500;
+}
+.canvas-filter-check {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  border-radius: 4px;
+  border: 1.5px solid var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-bg);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.canvas-filter-check.is-checked {
+  background: var(--color-text);
+  border-color: var(--color-text);
+}
+.canvas-filter-count {
+  margin-left: auto;
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.canvas-tab.is-project-filtered-out { display: none; }
+#canvas-panel.is-filter-empty #canvas-content > .canvas-tab-pane { display: none !important; }
+.canvas-filter-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+  padding: 24px;
+  text-align: center;
+  color: var(--color-text-muted);
+  box-sizing: border-box;
+}
+.canvas-filter-empty[hidden] { display: none; }
+.canvas-filter-empty-title {
+  font-size: var(--ds-fs-body);
+  color: var(--color-text);
+  font-weight: 500;
+}
+.canvas-filter-reset-btn {
+  padding: 7px 14px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-etched-border);
+  background: var(--ds-etched-bg);
+  color: var(--color-text);
+  font: 500 var(--ds-fs-meta) inherit;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.canvas-filter-reset-btn:hover {
+  background: var(--ds-control-bg-hover);
+}
 
 /* ── 左移批（作者令 2026-10-31 21:37「电脑端关签钮左移，与堆叠钮左右对称」）：
    关签钮离开居中标题胶囊、升格 body 层左缘浮钮 —— 顶同 #deck-fab（面板顶
@@ -1969,6 +2090,7 @@ body.canvas-overlay #deck-layer.over { z-index: 245; }
 #deck-layer.collapse { opacity: 0; }
 body.mobile-layer #deck-layer,
 body.mobile-layer #deck-fab,
+body.mobile-layer #canvas-tr-pill,
 body.mobile-layer #canvas-head-close,
 /* canvas 工具条泄漏批（作者报障 2026-11-07 14:36「canvas 的图标/按钮串到其他
    页面上了 … canvas 面板不在了，但它的工具条还在显示」）：本族守卫原先只列

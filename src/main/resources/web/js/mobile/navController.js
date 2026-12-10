@@ -53,6 +53,7 @@ import {
   // 手机层只负责缓存与挂载。
   canvasSnapshotFor, canvasSnapshotStamp,
   activeFavoriteTarget, FAV_SYNC_EVENT,
+  toggleProjectFilterMenu, isProjectFilterActive, getProjectFilterActiveCount, resetProjectFilter, hasAnyCanvasTabs,
 } from '../canvas.js';
 import { toggleFavoritePath, isFavoritePath, onFavoritesChange, syncFavoritesFromEngine } from '../canvasFavorites.js';
 import {
@@ -858,6 +859,7 @@ export function docTabs() {
   const out = [];
   for (const el of bar.querySelectorAll('.canvas-tab')) {
     const htmlEl = /** @type {HTMLElement} */ (el);
+    if (htmlEl.hidden || htmlEl.classList.contains('is-project-filtered-out')) continue;
     const id = htmlEl.dataset.tabId;
     if (!id || PANEL_TAB_IDS.has(id)) continue;
     out.push({
@@ -1324,10 +1326,32 @@ function syncCanvasPage() {
   // （计数改 sr-only；档位读数下沉到底部小点指示器）。
   const stackBtn = /** @type {HTMLButtonElement|null} */ (canvasUI.toolbar.querySelector('.mf-cv-stack'));
   if (stackBtn) stackBtn.disabled = docs.length === 0;
+  const filterBtn = /** @type {HTMLButtonElement|null} */ (canvasUI.toolbar.querySelector('.mf-cv-filter'));
+  if (filterBtn) {
+    const filtered = isProjectFilterActive();
+    const fCnt = getProjectFilterActiveCount();
+    filterBtn.disabled = !hasAnyCanvasTabs();
+    filterBtn.classList.toggle('is-filtered', filtered);
+    filterBtn.setAttribute('aria-pressed', filtered ? 'true' : 'false');
+    const badge = /** @type {HTMLElement|null} */ (filterBtn.querySelector('.canvas-filter-badge'));
+    if (badge) {
+      badge.hidden = !filtered;
+      badge.textContent = filtered ? String(fCnt) : '';
+    }
+  }
+  const closeBtn = /** @type {HTMLButtonElement|null} */ (canvasUI.toolbar.querySelector('.mf-cv-close'));
+  if (closeBtn) closeBtn.disabled = docs.length === 0;
+  const isFilteredEmpty = docs.length === 0 && isProjectFilterActive() && hasAnyCanvasTabs();
+  const emptyTitle = canvasUI.empty.querySelector('.mf-cv-empty-title');
+  const emptySub = canvasUI.empty.querySelector('.mf-cv-empty-sub');
+  const emptyReset = /** @type {HTMLButtonElement|null} */ (canvasUI.empty.querySelector('.mf-cv-empty-reset'));
+  if (emptyTitle) emptyTitle.textContent = isFilteredEmpty ? tt('当前筛选下暂无标签页', 'No tabs match the selected projects') : tt('看板暂无文档卡片', 'No document cards yet');
+  if (emptySub) /** @type {HTMLElement} */ (emptySub).hidden = isFilteredEmpty;
+  if (emptyReset) emptyReset.hidden = !isFilteredEmpty;
   adoptActiveDoc();
   canvasUI.empty.hidden = docs.length > 0;
   canvasUI.strip.hidden = docs.length === 0;
-  canvasUI.toolbar.hidden = docs.length === 0;
+  canvasUI.toolbar.hidden = docs.length === 0 && !isFilteredEmpty;
   canvasUI.host.hidden = docs.length === 0;
   if (stackOpen) syncDeck();
 }
@@ -1918,13 +1942,33 @@ function buildCanvasPage(body) {
   close.addEventListener('click', () => closeCard());
   const count = document.createElement('span');
   count.className = 'mf-cv-count';
+  const trPill = document.createElement('div');
+  trPill.className = 'stand-fab-group is-pill mf-cv-tr-pill';
+  trPill.setAttribute('role', 'toolbar');
+  trPill.setAttribute('aria-label', tt('按项目过滤标签页', 'Filter tabs by project'));
+
+  const filterBtn = document.createElement('button');
+  filterBtn.type = 'button';
+  filterBtn.className = 'stand-fab-pill-btn mf-cv-filter';
+  filterBtn.title = tt('按项目过滤标签页', 'Filter tabs by project');
+  filterBtn.setAttribute('aria-label', tt('按项目过滤标签页', 'Filter tabs by project'));
+  filterBtn.setAttribute('aria-haspopup', 'menu');
+  filterBtn.setAttribute('aria-expanded', 'false');
+  filterBtn.setAttribute('aria-pressed', 'false');
+  filterBtn.innerHTML = '<i data-lucide="list-filter"></i><span class="canvas-filter-badge" hidden></span>';
+  filterBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleProjectFilterMenu(filterBtn);
+  });
+
   const stack = document.createElement('button');
   stack.type = 'button';
-  stack.className = 'mf-cv-stack g2-fab canvas-button';
+  stack.className = 'stand-fab-pill-btn mf-cv-stack g2-fab canvas-button';
   stack.title = tt('堆叠卡视图', 'Stacked cards');
   stack.setAttribute('aria-label', tt('堆叠卡视图', 'Stacked cards'));
   stack.innerHTML = '<i data-lucide="layers"></i>';
   stack.addEventListener('click', () => { logEvent('canvas-stack-toggle'); toggleDeck(); });
+  trPill.append(filterBtn, stack);
   // 文档星标（r2 · 作者令「电脑和手机端星标都要」）：手机端桌面胶囊被隐藏（mobileLayer.css），
   // 星标落在工具条内，与桌面同一写入口 toggleFavoritePath；激活态经 FAV_SYNC_EVENT / 收藏变更重绘。
   const star = document.createElement('button');
@@ -1955,8 +1999,9 @@ function buildCanvasPage(body) {
   });
   window.addEventListener(FAV_SYNC_EVENT, paintStar);
   onFavoritesChange(paintStar);
-  toolbar.append(close, count, stack);
+  toolbar.append(close, count, trPill);
   paintStar();
+  window.addEventListener('nebflow-canvas-filter-change', () => renderCanvas());
 
   const host = document.createElement('div');
   host.className = 'mf-cv-host';
@@ -1985,7 +2030,13 @@ function buildCanvasPage(body) {
   const eSub = document.createElement('div');
   eSub.className = 'mf-cv-empty-sub';
   eSub.textContent = tt('在聊天里打开文件或文档后会出现在这里', 'Documents opened from chat appear here');
-  empty.append(eIcon, eTitle, eSub);
+  const eReset = document.createElement('button');
+  eReset.type = 'button';
+  eReset.className = 'mf-cv-empty-reset canvas-filter-reset-btn';
+  eReset.textContent = tt('显示全部标签页', 'Show all tabs');
+  eReset.hidden = true;
+  eReset.addEventListener('click', () => resetProjectFilter());
+  empty.append(eIcon, eTitle, eSub, eReset);
   const stackView = buildDeckView(wrap);
   wrap.append(strip, host, dots, empty);
   body.appendChild(wrap);
