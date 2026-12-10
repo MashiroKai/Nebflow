@@ -495,7 +495,12 @@ private[gateway] object NeblinkRoutes:
                 fs.listFriends.flatMap {
                   case Left(err) => friendErr(err)
                   case Right(resp) =>
-                    resp.friends.find(_.userId == wanted).flatMap(_.avatar).filter(_.nonEmpty) match
+                    val fromLists =
+                      (resp.friends.iterator ++ resp.incoming.iterator.map(_.from) ++ resp.outgoing.iterator.map(_.to))
+                        .find(_.userId == wanted)
+                        .flatMap(_.avatar)
+                        .filter(_.nonEmpty)
+                    fromLists.orElse(fs.cachedSearchAvatar(wanted)) match
                       case None => NotFound(Json.obj("error" -> "no avatar".asJson))
                       case Some(url) =>
                         // 2026-11-04 旧域 301 批：**字节缓存优先** + `X-Avatar-Cache`

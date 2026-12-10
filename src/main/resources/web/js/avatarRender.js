@@ -130,9 +130,39 @@ export function avatarSrc(person) {
   return isLocalSrc ? appendDeviceRouteQuery(url) : appendDeviceQuery(`/api/avatars/${encodeURIComponent(userId)}`);
 }
 
+export function avatarFallbackText(person) {
+  if (!person || typeof person !== 'object') return '';
+  const raw = person.name || person.displayName || person.neblinkId || person.username || person.userId || '';
+  return String(raw).trim().charAt(0).toUpperCase();
+}
+
+export function renderDefaultAvatarGlyph(host) {
+  if (!host) return;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '55%');
+  svg.setAttribute('height', '55%');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const circle = document.createElementNS(ns, 'circle');
+  circle.setAttribute('cx', '12');
+  circle.setAttribute('cy', '8');
+  circle.setAttribute('r', '4');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M4 20a8 8 0 0 1 16 0');
+  svg.appendChild(circle);
+  svg.appendChild(path);
+  host.replaceChildren(svg);
+}
+
 /**
  * 为头像 <img> 绑定加载失败兜底：隐藏/移除裂图节点，在容器内回落首字母/默认占位，
- * 绝不展示浏览器 broken-image 图标。
+ * 绝不展示浏览器 broken-image 图标，也绝不展示裸 `?`。
  * @param {HTMLImageElement} img
  * @param {HTMLElement} host
  * @param {string} [fallbackText]
@@ -145,7 +175,9 @@ export function attachAvatarFallback(img, host, fallbackText) {
     if (src) dropUrl(src);
     img.hidden = true;
     if (img.parentNode === host) host.removeChild(img);
-    host.textContent = fallbackText || '?';
+    const ch = (fallbackText || '').trim();
+    if (ch && ch !== '?') host.textContent = ch;
+    else renderDefaultAvatarGlyph(host);
   };
   img.onerror = applyFallback;
   if (img.complete && img.naturalWidth === 0) {

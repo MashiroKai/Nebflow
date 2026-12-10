@@ -332,15 +332,25 @@ function matchUser(m, s) {
  *  下游三处显示面永远看不到备注。 */
 function personFromWire(p) {
   if (!p || typeof p !== 'object') return p;
-  if (p.username === undefined && p.display_name === undefined && p.avatar === undefined) return p;
+  if (p.username === undefined && p.display_name === undefined && p.avatar === undefined) {
+    if (p.userId === undefined) return p;
+    return {
+      userId: p.userId,
+      neblinkId: p.neblinkId ?? '',
+      name: p.name ?? '',
+      avatarUrl: p.avatarUrl ?? '',
+      remark: p.remark ?? null,
+      bio: p.bio ?? null,
+    };
+  }
   // 件一（2026-11-02）：`bio` 与 `remark` **两个独立键**必须都在本边界加键，否则
   // wire 键在此被丢弃 ⇒ 下游 Profile 面永远看不到对方自我介绍（同 remark 的
   // 「在此边界被丢弃」先例）。
   return {
     userId: p.userId,
-    neblinkId: p.username ?? '',
-    name: p.display_name ?? '',
-    avatarUrl: p.avatar ?? '',
+    neblinkId: p.username ?? p.neblinkId ?? '',
+    name: p.display_name ?? p.name ?? '',
+    avatarUrl: p.avatar ?? p.avatarUrl ?? '',
     remark: p.remark ?? null,
     bio: p.bio ?? null,
   };
@@ -489,8 +499,8 @@ export async function getFriends() {
     const data = await req('GET', '/api/friends');
     return rememberFriendState(convergeRequests({
       friends: (data.friends || []).map(f => ({ ...personFromWire(f), since: f.since, blocked: f.blocked })),
-      incoming: (data.incoming || []).map(r => ({ ...r, from: personFromWire(r.from) })),
-      outgoing: (data.outgoing || []).map(r => ({ ...r, to: personFromWire(r.to) })),
+      incoming: (data.incoming || []).map(r => ({ ...r, from: personFromWire(r.from || r) })),
+      outgoing: (data.outgoing || []).map(r => ({ ...r, to: personFromWire(r.to || r) })),
     }));
   }
   await delay();

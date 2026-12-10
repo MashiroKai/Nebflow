@@ -5814,6 +5814,7 @@ function appendMessage(m, ours = false) {
   // （非乐观腿的自播帧）仍恒回底 —— 主窗裁定（2026-09-11 A-branch）同向。
   const atBottom = isAtBottom(modalEls.flow);
   const node = bubbleEl(m, conv);
+  modalEls.flow.querySelector('.fm-flow-status')?.remove();
   modalEls.flow.appendChild(node);
   syncDayLines(modalEls.flow); // 日期行上移批：新到消息跨天 ⇒ 当天首条前落一行
   createIconsIn(modalEls.flow);
@@ -6938,6 +6939,7 @@ function armOptimisticText(conv, body, list) {
   list.push(optimistic);
   const wrap = bubbleEl(optimistic, conv);
   applyPhase(wrap, PHASE.SENDING); // S2：气泡左侧 14px 环（既有 CSS，零新规则）
+  modalEls.flow.querySelector('.fm-flow-status')?.remove();
   modalEls.flow.appendChild(wrap);
   createIconsIn(modalEls.flow);
   fmFollowBottom(); // 本机发送：恒回底（原为裸钉底，现同拍复位跟随/胶囊态）
@@ -7090,6 +7092,7 @@ function mountOptimisticAttachBubble(conv, files, text) {
   const wrap = bubbleEl(entry, conv);
   wrap.classList.add('fm-sending');
   wrap.dataset.sendPhase = 'local-pending'; // QA 读数面（发送阶段）
+  modalEls.flow.querySelector('.fm-flow-status')?.remove();
   modalEls.flow.appendChild(wrap);
   createIconsIn(modalEls.flow);
   fmFollowBottom(); // 本机发送：恒回底（原为裸钉底，现同拍复位跟随/胶囊态）
@@ -7213,6 +7216,7 @@ function rollbackOptimisticAttach(pending, text) {
   const idx = chatMsgs.findIndex(x => x === pending.entry || String(x.id) === String(pending.tempId));
   if (idx >= 0) chatMsgs.splice(idx, 1);
   if (pending.node && pending.node.isConnected) pending.node.remove();
+  if (chatMsgs.length === 0) renderFlowStatus(false, false);
   (pending.faces || []).forEach((face) => {
     face.settled = true;
     if (!face.url) return;
