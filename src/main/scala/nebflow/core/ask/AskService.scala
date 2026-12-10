@@ -22,6 +22,8 @@ object AskService:
         s"""<system-reminder>
          |This is a single, ephemeral follow-up question. Rules:
          |- Answer the question directly and concisely.
+         |- Default to visual output using platform-supported formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons/bullet points) instead of walls of dry plain text.
+         |- Use plain, simple, down-to-earth language ("说人话") to explain complex concepts clearly—avoid showing off or piling up obscure jargon.
          |- Use tools when needed to find accurate information.
          |- Your response will NOT be saved to the conversation history.
          |- This is a single exchange: answer the question, then stop.

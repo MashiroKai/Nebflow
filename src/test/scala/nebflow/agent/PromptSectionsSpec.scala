@@ -1092,4 +1092,15 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(!rootOnlyBlocks.contains("转交任务回报义务"), rootOnlyBlocks)
     }
 
+  test("temp session conditional block carries Default Plain Visual Output requirement"):
+    withIsolatedDataRoot {
+      val tempBlocks = buildConditionalBlocks(PromptContext(isTempSession = true, isRootAgent = false))
+      assert(tempBlocks.contains("Default Plain Visual Output"), tempBlocks)
+      assert(tempBlocks.contains("uicard"), tempBlocks)
+      assert(tempBlocks.contains("mermaid"), tempBlocks)
+      assert(tempBlocks.contains("Markdown tables"), tempBlocks)
+      assert(tempBlocks.contains("plain, simple"), tempBlocks)
+      assert(tempBlocks.contains("说人话"), tempBlocks)
+    }
+
 end PromptSectionsSpec
