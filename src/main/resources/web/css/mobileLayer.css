@@ -2409,32 +2409,14 @@ body.mobile-layer .mf-strip-label {
    text-overflow 语义保持 clip：换行档没有溢出行；万一（病态超长 + 未来有人改
    回 nowrap）也绝不画省略号（作者令「不用…号」）。 */
 body.mobile-layer .mf-strip-chip.on .mf-strip-label {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  /* 行高取活签几何单源（--mf-chip-lh，宿主 .on 块声明）：盒高 = 2 × 本行高，
-     于是「两行」是**排版事实**而不是近似值。 */
-  line-height: var(--mf-chip-lh);
-  text-overflow: clip;
-  /* canvas-reg 批（2026-12-01，作者令 07:34 逐字「最多就显示两行 再多就显得
-     非常肥大不好看了」）：行数硬上限 = **2 行**。完整文件名批（2026-12-02）曾把
-     这里的 max-height 改成 none（无上限换行 + JS 缩字号阶梯），实测 124 字档
-     胶囊长到 128.6px 高、越出视口上缘 —— 尺寸恒定批（2026-12-06）回归两行封顶，
-     并按作者本轮令改成**真裁断 + 省略**：-webkit-line-clamp（仓内既有做法，见
-     chat.css 引用块 / flowMap 节点名同族）在第二行尾自动画省略号，超长名字不再
-     撑高胶囊、也不再缩字号（JS fitActiveLabel 见到 scrollHeight 已 clamp 即早退，
-     全名改由 chip.title / chip[aria-label] / DOM 文本三处承载，悬停/读屏照旧）。 */
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  display: block;
+  -webkit-line-clamp: unset;
+  white-space: nowrap;
   overflow: hidden;
-  /* 省略号字位（实测校正，2026-12-06）：Chromium 的 clamp 省略号是在满行**之后**
-     追加的，不给字位就会把「…」挤出盒外（实测 label sw=125 / cw=120，截图读作
-     半截「..」）。右侧留 0.5em（= 省略号自身字宽档）后 sw=cw=120、省略号完整可见；
-     用 em 不用 px ⇒ 随字号档缩放，不新增尺码。 */
-  padding-right: 0.5em;
-  /* 换行后的多行文件名在 label 盒内居中排（单行档视觉不变：盒随内容收缩）。
-     flex: 1 1 auto = 展开腿既有档（.is-expanded .mf-strip-label）的稳态兜底：
-     签内星标/引用钮是 0 收缩件，label 吃完剩余宽度再换行，不在窄列里断行。 */
+  text-overflow: ellipsis;
+  min-width: 0;
+  padding-right: 0;
+  line-height: var(--mf-chip-lh);
   flex: 1 1 auto;
   text-align: center;
 }
@@ -2479,8 +2461,12 @@ body.mobile-layer .mf-strip-chip.is-expanded {
   max-width: min(calc((100vw - 2 * var(--mchrome-inset)) / var(--rsc, 1)), 260px);
   opacity: 1;
 }
+body.mobile-layer .mobile-page[data-page="canvas"]:has(.mf-cv-tr-pill) .mf-strip-chip.on {
+  left: calc(50% - 20px);
+  --mf-chip-w: min(calc((100vw - 2 * var(--mchrome-inset) - 56px) / var(--rsc, 1)), 192px);
+}
 body.mobile-layer .mobile-page[data-page="canvas"]:has(.mf-cv-tr-pill) .mf-strip-chip.is-expanded {
-  max-width: min(calc((100vw - 2 * var(--mchrome-inset) - 72px) / var(--rsc, 1)), 192px);
+  max-width: var(--mf-chip-w);
 }
 /* 展开腿的「全名清晰」= 环邻位糊感归零（旧档写在本条的 `filter: none` 上；环邻位
    模糊腿已在 glass-runtime 批下沉到 label，故这一档跟着下移 —— 语义不变：

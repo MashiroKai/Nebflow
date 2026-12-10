@@ -238,16 +238,27 @@ async function run() {
       if (!pill || !filterBtn || !stackBtn || !closeBtn) return null;
       const pr = pill.getBoundingClientRect();
       const cr = closeBtn.getBoundingClientRect();
+      const activeChip = document.querySelector('.mf-strip-chip.on');
+      const activeLabel = activeChip?.querySelector('.mf-strip-label');
+      const ar = activeChip ? activeChip.getBoundingClientRect() : null;
+      const lcs = activeLabel ? getComputedStyle(activeLabel) : null;
+      const lineH = lcs ? (parseFloat(lcs.lineHeight) || 18) : 18;
       return {
         contained: pill.contains(filterBtn) && pill.contains(stackBtn),
         noOverlapWithClose: cr.right < pr.left - 8,
         inViewport: pr.right <= 390 && pr.left >= 0,
         noOverflow: document.documentElement.scrollWidth <= window.innerWidth,
+        chipLeftGap: ar ? Math.round(ar.left - cr.right) : 0,
+        chipRightGap: ar ? Math.round(pr.left - ar.right) : 0,
+        singleLineTitle: activeLabel ? (lcs.whiteSpace === 'nowrap' && activeLabel.clientHeight <= lineH * 1.6) : false,
       };
     });
     assert.ok(mobGeom && mobGeom.contained, 'mobile top-right buttons must sit inside .mf-cv-tr-pill');
     assert.ok(mobGeom.noOverlapWithClose, 'mobile tr-pill must not overlap close button');
     assert.ok(mobGeom.inViewport && mobGeom.noOverflow, 'mobile canvas must have zero horizontal overflow');
+    assert.ok(mobGeom.singleLineTitle, 'mobile active title label must stay single-line without wrapping');
+    assert.ok(mobGeom.chipLeftGap >= 8, `mobile title chip left gap must be >= 8px, got ${mobGeom.chipLeftGap}`);
+    assert.ok(mobGeom.chipRightGap >= 8, `mobile title chip right gap must be >= 8px, got ${mobGeom.chipRightGap}`);
 
     await mobPage.screenshot({ path: join(EVIDENCE_DIR, 'mobile-390-default.png') });
 
