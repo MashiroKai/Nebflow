@@ -80,6 +80,7 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
 .fm-avatar-32 { width: 32px; height: 32px; font-size: var(--ds-fs-hint); }
 .fm-avatar-36 { width: 36px; height: 36px; font-size: var(--ds-fs-subtitle); }
 .fm-avatar-40 { width: 40px; height: 40px; font-size: var(--ds-fs-title); }
+.fm-avatar-72 { width: 72px; height: 72px; font-size: var(--ds-fs-title-lg, 24px); }
 
 /* ① 设备行头像（作者 2026-09-15：「设备在消息列表里的头像应该要和在联系人面板里
    一致」）：字形 = `platformDisplay` 单点（`neblink.js:401-414`）产出的平台 `<svg>`，
@@ -1950,11 +1951,11 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal >
   text-align: center;
 }
 body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-hero.sp-identity {
-  padding: 4px 0 8px;
+  padding: 6px 0 10px;
 }
 body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-fields {
   padding: 0;
-  gap: 14px;
+  gap: var(--ds-panel-group-gap);
 }
 body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-note {
   padding: 0;
@@ -1995,29 +1996,26 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
 }
 .pf-modal > .sp-panel-header > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pf-hero.sp-identity {
-  /* 🔴 三点入口批（2026-11-05 作者令「头像小一点。布局扁平化」）：
-     旧形态 = 居中列的英雄区（头像 + 名字 + 副行三行堆叠，视觉上是一张「封面卡」）；
-     新形态 = **左对齐单行**（40px 头像 + 名字/副行两行文本并排），无分隔线、无背景、
-     无卡片盒 ⇒ 层数从「壳 > 英雄区 > 头像/名字/副行」压到「壳 > 英雄行 > 头像 + 文本列」。 */
   display: flex;
-  flex-direction: row;
-  text-align: left;
+  flex-direction: column;
+  text-align: center;
   align-items: center;
-  gap: var(--ds-space-inline-gap);
-  padding: var(--ds-space-block-y) var(--ds-panel-pad-x) var(--ds-space-2);
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-3) var(--ds-panel-pad-x) var(--ds-space-2);
 }
 .pf-hero-id {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-half);
+  align-items: center;
+  gap: var(--ds-space-1);
   min-width: 0;
-  flex: 1;
+  max-width: 100%;
 }
 .pf-hero-name {
-  font-size: var(--ds-fs-title);
+  font-size: var(--ds-fs-title-lg, 17px);
   font-weight: var(--ds-fw-title);
   color: var(--color-text);
-  text-align: left;
+  text-align: center;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2026,7 +2024,7 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
 .pf-hero-sub {
   font-size: var(--ds-fs-hint);
   color: var(--color-text-secondary);
-  text-align: left;
+  text-align: center;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2050,6 +2048,23 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
   border-top: none;
 }
 .pf-field:first-child { padding-top: 0; }
+.profile-set-card .pf-field {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  padding: var(--set-row-pad-y) var(--set-row-pad-x);
+}
+.profile-set-card .pf-field:first-child {
+  padding-top: var(--set-row-pad-y);
+}
+@media (max-width: 768px) {
+  body.mobile-layer .profile-set-card .pf-field {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--ds-space-2);
+  }
+}
 .pf-field-head {
   display: flex;
   align-items: baseline;
