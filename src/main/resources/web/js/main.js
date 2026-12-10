@@ -97,7 +97,7 @@ import {
   renderCompactDoneCard,
   showOptions, renderAskUser, renderPermissionPrompt, closeAskUserCard, markPermissionCardTimedOut,
   renderModelUnavailable,
-  reclaimAskUserCards,
+  reclaimAskUserCards, hasLiveOrAnsweredAskCard, isAskCardAnsweredInDom,
   renderAttachmentPreview,
   appendAskAnswer, finishAskAnswer, renderAskError,
   appendThinkingDelta, finishThinking,
@@ -2086,6 +2086,12 @@ onMessage('llmFailureRecovered', (msg, view) => {
 
 onMessage('askUser', (msg, view) => {
   const sid = msg.sessionId;
+  const targetChat = (view && view.dom && view.dom.chat) || (activeView && activeView.dom && activeView.dom.chat);
+  // If this requestId is already answered/closed in DOM, ignore late/replayed askUser frames
+  // so an answered card is never reset to unanswered or re-added to pending.
+  if (targetChat && msg.requestId && isAskCardAnsweredInDom(targetChat, msg.requestId)) {
+    return;
+  }
   // AskUser is an interactive question, not an unread message arrival.
   // D6 批 F2: upsert the global pending mirror (requestId-keyed, idempotent —
   // live first-send and replayed snapshot frames both land here).
@@ -2133,9 +2139,34 @@ onMessage('askUser', (msg, view) => {
   // 恢复卡（旧 .ui.json 行不落 requestId ⇒ 只能靠形态兜底）。案 B 落盘 requestId 后
   // ①路径对**新旧**历史卡都成立。案 C：重放帧带 `replaces:true`（替代语义标），与
   // `replayed:true` 同帧 ⇒ 两标皆认。
+  const flushAskBoundary = () => {
+    if (sid && !view && state.sessionTexts[sid]) {
+      const thinkingText = state.sessionThinkingBuffers[sid] || '';
+      if (!state.sessionPendingAiMessages[sid]) state.sessionPendingAiMessages[sid] = [];
+      state.sessionPendingAiMessages[sid].push({
+        type: 'ai',
+        text: state.sessionTexts[sid],
+        thinking: thinkingText || undefined
+      });
+      delete state.sessionTexts[sid];
+      if (state.sessionThinkingBuffers[sid]) delete state.sessionThinkingBuffers[sid];
+    }
+    if (view && !hasLiveOrAnsweredAskCard(view.dom.chat, msg.requestId)) {
+      if (view.stream.currentThinkingBubble) finishThinking();
+      const tThinking = (sid && state.sessionThinkingBuffers[sid]) || '';
+      if (sid && state.sessionThinkingBuffers[sid]) delete state.sessionThinkingBuffers[sid];
+      if (view.stream.currentAiBubble) {
+        const prevData = finishAi();
+        if (prevData) {
+          prevData.thinking = tThinking || undefined;
+          saveMsg(prevData, sid);
+        }
+      }
+    }
+  };
   if (msg.replayed || msg.replaces) {
+    flushAskBoundary();
     if (view) {
-      reclaimAskUserCards(view.dom.chat, msg.requestId, { legacyTwin: true });
       const rdata = renderAskUser(msg.items, msg.sessionId, msg.agentName, msg.requestId, askSource, msg.attachments);
       if (rdata) saveAskMsgDedup(rdata, msg.sessionId, msg.requestId);
     } else if (sid) {
@@ -2144,23 +2175,13 @@ onMessage('askUser', (msg, view) => {
     }
     return;
   }
+  flushAskBoundary();
   if (view) {
-    // Defensive: finalize any in-flight AI bubble before rendering the question.
-    // Normally roundComplete (sent before askUser by the backend) handles this,
-    // but guard against edge cases where the bubble is still pending.
-    if (activeView.stream.currentAiBubble) {
-      const prevData = finishAi();
-      if (prevData) saveMsg(prevData, sid);
-    }
-    // 案 A③（双开缺陷批 2026-09-21）：live 腿也过**同一判据**再挂卡 ⇒ 「一 id 一活卡」
-    // 在**任何**入口成立，顺手覆盖 `#433 F4` 兜底扇出把同一 requestId 经 broadcast
-    // 多次送达同一窗的同 id 多送路径（两卡同 id 时后来的真身替换先前那张）。
-    reclaimAskUserCards(activeView.dom.chat, msg.requestId, { legacyTwin: true });
     const data = renderAskUser(msg.items, msg.sessionId, msg.agentName, msg.requestId, askSource, msg.attachments);
-    if (data) saveMsg(data, msg.sessionId);
+    if (data) saveAskMsgDedup(data, msg.sessionId, msg.requestId);
   } else if (sid) {
-    // Non-active session: persist so it can be restored on session switch
-    saveMsg({ type: 'askUser', items: msg.items, agentName: msg.agentName, requestId: msg.requestId, project: msg.project, nodeName: msg.nodeName, ownerName: msg.ownerName, attachments: msg.attachments }, sid);
+    // Non-active session: persist (deduped) so it can be restored on session switch
+    saveAskMsgDedup({ type: 'askUser', items: msg.items, agentName: msg.agentName, requestId: msg.requestId, project: msg.project, nodeName: msg.nodeName, ownerName: msg.ownerName, attachments: msg.attachments }, sid, msg.requestId);
   }
 });
 
@@ -5373,6 +5394,7 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
     // +2px: minimal breathing room so the last message sits flush above the
     // chrome without touching the glass edge.
     chat.style.setProperty('padding-bottom', `${inputHeight + 2}px`, 'important');
+    chat.style.setProperty('scroll-padding-bottom', `${inputHeight + 2}px`);
     // Only re-scroll if the user was already near the bottom — don't yank
     // them away from history they're reading (shared NEAR_BOTTOM_PX unit).
     // This runs *after* the write, so the pin lands on the grown reserve.
@@ -5463,11 +5485,35 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
   // 单一真值 bandBottom()（手机层 = 顶缘渐隐带 88 底缘 ⇒ reserve 96，与四种会话
   // 身份头的可视足迹 96 同值；会话页面壳侧由 CSS 直接给同一 96）。  // chat.css's #chat padding-top (the no-overlay breathing room baseline).
   const BASE_TOP_PAD = 8;
-  const bandBottom = () => Math.max(
-    header.getBoundingClientRect().bottom,
-    overlays.getBoundingClientRect().bottom,
-    edgeFade ? edgeFade.getBoundingClientRect().bottom : 0,
-  );
+  const headerBottomChrome = (mobileLayer) => {
+    if (mobileLayer) {
+      const mhIdHead = document.querySelector('#main .mh-idhead');
+      const mhName = mhIdHead ? mhIdHead.querySelector('.mh-idhead-name, #session-name') : null;
+      const mhRect = mhIdHead ? mhIdHead.getBoundingClientRect() : null;
+      const mhNameRect = mhName ? mhName.getBoundingClientRect() : null;
+      return Math.max(
+        edgeFade ? edgeFade.getBoundingClientRect().bottom : 0,
+        (mhRect && mhRect.height > 0) ? mhRect.bottom : 0,
+        (mhNameRect && mhNameRect.height > 0) ? mhNameRect.bottom : 0,
+      );
+    }
+    const center = header.querySelector('.header-center');
+    const sessionName = header.querySelector('#session-name');
+    const centerRect = center ? center.getBoundingClientRect() : null;
+    const nameRect = sessionName ? sessionName.getBoundingClientRect() : null;
+    return Math.max(
+      header.getBoundingClientRect().bottom,
+      (centerRect && centerRect.height > 0) ? centerRect.bottom : 0,
+      (nameRect && nameRect.height > 0) ? nameRect.bottom : 0,
+    );
+  };
+  const bandBottom = () => {
+    const mobileLayer = document.body.classList.contains('mobile-layer');
+    return Math.max(
+      headerBottomChrome(mobileLayer),
+      overlays.getBoundingClientRect().bottom,
+    );
+  };
   const syncTopReserve = () => {
     const chatBox = chat.getBoundingClientRect();
     // Not laid out yet (zero-size box) — the observer fires again as soon as it is.
@@ -5494,6 +5540,17 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
        #g2-edge-fade 自带「滚入渐隐」语义（先糊后没），chat 顶部**不需要**再挂
        mask ⇒ 手机层 clip 恒 0。桌面公式不变。 */
     const mobileLayer = document.body.classList.contains('mobile-layer');
+    const headerRealBottom = headerBottomChrome(mobileLayer);
+    const overlaysHost = overlays.offsetParent || document.getElementById('main') || chat;
+    const hostTop = overlaysHost ? overlaysHost.getBoundingClientRect().top : chatTop;
+    const minOverlaysTop = mobileLayer ? 96 : 68;
+    const desiredOverlaysTop = headerRealBottom > 0
+      ? Math.max(minOverlaysTop, Math.ceil(headerRealBottom - hostTop) + BASE_TOP_PAD)
+      : minOverlaysTop;
+    const prevOverlaysTop = parseFloat(getComputedStyle(overlays).top) || minOverlaysTop;
+    if (Math.abs(prevOverlaysTop - desiredOverlaysTop) >= 0.5) {
+      overlays.style.setProperty('top', `${desiredOverlaysTop}px`, 'important');
+    }
     const clipTop = mobileLayer
       ? 0
       : Math.max(0, Math.ceil(header.getBoundingClientRect().top - chatTop));
@@ -5515,6 +5572,7 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
     const st = chat.scrollTop;
     const nearBottom = isNearBottom(chat);
     chat.style.setProperty('padding-top', `${reserve}px`, 'important');
+    chat.style.setProperty('scroll-padding-top', `${reserve}px`);
     if (st === 0) return;
     // Bottom-following wins over position-keeping while at the bottom (shared
     // NEAR_BOTTOM_PX intent) — re-pinned every observer tick, so a task list
@@ -5536,10 +5594,12 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
      轻写），只是把写动作移出 RO 投递周期，浏览器不再判为环。 */
   const ro = new ResizeObserver(() => { requestAnimationFrame(syncTopReserve); });
   ro.observe(header);
+  const headerCenter = header.querySelector('.header-center');
+  if (headerCenter) ro.observe(headerCenter);
+  const mhIdHead = document.querySelector('#main .mh-idhead');
+  if (mhIdHead) ro.observe(mhIdHead);
   ro.observe(overlays);
-  // 手机端白屏批：渐隐带 #g2-edge-fade 是 bandBottom() 的成员且随手机层
-  // 显隐（display 切换 = 尺寸 88↔0 变化）——把它也挂进观察器，层翻转/带显隐
-  // 后 reserve/clip 必有一拍重测，不依赖「resize 恰好也来」的时序。
+  ro.observe(chat);
   if (edgeFade) ro.observe(edgeFade);
   // 顶部消失点批（2026-10-22，原 UI 批⑦ resize 兜底）：桌面⇄手机层翻转
   // （matchMedia 768px，mobile/bootstrap.js）走窗口 resize 兜底重算——層翻转时

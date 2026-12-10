@@ -3428,6 +3428,9 @@ body:not(.mobile-layer) .option-preview-media {
      `.option-scroll` 的 overflow-x:hidden 裁掉右缘（375×812 实测裁 28.9px）。 */
   max-width: var(--ds-ask-card-max-w);
 }
+.bubble.ai.ob-ghost-seat > .option-box:first-child {
+  margin-top: 0;
+}
 /* ── 表格行控件（style-1 纪律）：选项 = 分隔线行 + 1.5px radio 线稿圈；
    覆盖 sapphire 后加载的 glass 组规则（Pattern B (0,1,0) 与 hover (0,3,0)，
    本段上下文选择器 ≥(0,2,0)、hover (0,4,0) 全数压过）。 */
