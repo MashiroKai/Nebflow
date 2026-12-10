@@ -2605,21 +2605,34 @@ export function isNearBottom(el) {
  * sites must not add a second scroll listener that also calls it — that would
  * put two probes back on every scroll event (the B4 defect).
  */
+export function pauseScrollFollow(view) {
+  if (!view || !view.stream) return;
+  view.stream.userPausedFollow = true;
+  view.stream.scrollSnapped = false;
+}
+
+export function resumeScrollFollow(view) {
+  if (!view || !view.stream) return;
+  view.stream.userPausedFollow = false;
+  view.stream.scrollSnapped = true;
+}
+
 export function updateScrollSnapped(view, el) {
   if (!view || !view.stream || !el) return;
   const atBottom = isNearBottom(el);
-  view.stream.scrollSnapped = atBottom;
+  view.stream.scrollSnapped = view.stream.userPausedFollow ? false : atBottom;
   syncScrollPill(view, el === view.dom?.chat ? atBottom : undefined);
 }
 
 /**
  * The single follow decision used by every content-append site:
  * follow intent (the latch, captured before the DOM grew) OR live geometry.
- * A site that captures `snapped` at schedule time keeps its own capture (see
- * chat.js rafScrollChat) — everything else calls this.
+ * Yields immediately to explicit user scroll-up (`userPausedFollow`) even while
+ * still inside NEAR_BOTTOM_PX.
  */
 export function shouldFollowBottom(view, el) {
   if (!view || !view.stream || !el) return false;
+  if (view.stream.userPausedFollow === true) return false;
   return view.stream.scrollSnapped === true || isNearBottom(el);
 }
 
@@ -2637,7 +2650,7 @@ export function pinChatToBottom(view, chat, { force = false } = {}) {
     return;
   }
   if (force && view && view.stream) {
-    view.stream.scrollSnapped = true;
+    resumeScrollFollow(view);
   }
   chat.scrollTop = chat.scrollHeight;
   if (view && typeof view.motionEnabled === 'function' && !view.motionEnabled()) {
@@ -2656,21 +2669,18 @@ export function smartScroll() {
   const view = state.getActiveView ? state.getActiveView() : null;
   if (!view) return;
   const chat = view.dom.chat;
-  // Capture the follow intent BEFORE the pending render mutates the DOM —
-  // the same schedule-time capture the rAF scroll paths use.
-  const follow = shouldFollowBottom(view, chat);
   // UI-G (author 2026-10-03 19:59): a subagent / flow popup window is a static
   // display — it does not schedule scroll frames. One synchronous write instead
   // of an animation frame: same final scroll position (克制 ≠ 破功), no rAF on
   // that window. This is the single choke point every auto-scroll goes through
   // (chat.js alone calls it 23 times), so no call site needs its own check.
   if (typeof view.motionEnabled === 'function' && !view.motionEnabled()) {
-    if (follow || isNearBottom(chat)) chat.scrollTop = chat.scrollHeight;
+    if (shouldFollowBottom(view, chat)) chat.scrollTop = chat.scrollHeight;
     syncScrollPill(view);
     return;
   }
   requestAnimationFrame(() => {
-    if (follow || isNearBottom(chat)) chat.scrollTop = chat.scrollHeight;
+    if (shouldFollowBottom(view, chat)) chat.scrollTop = chat.scrollHeight;
     syncScrollPill(view);
   });
 }
@@ -2760,7 +2770,7 @@ function ensureScrollPill(view) {
       if (rec.recentRows) rec.recentRows.clear();
       rec.unreadTrack.seenAbove = false;
       rec.persistOnOpen = false;
-      if (view.stream) view.stream.scrollSnapped = true;
+      resumeScrollFollow(view);
     },
   });
   rec.el = rec.pill.el;
@@ -3106,16 +3116,69 @@ export function initScrollFollow(view, opts = {}) {
   // 为什么需要它：消费腿（滚过即已读）只该由「用户真的在读」推进；程序化滚动
   // （进场钉底 / 跟随到底 / 本机发送）不算 —— 否则 `rec.unreadRows` 会在用户
   // 还没看到的时候就少条。
-  for (const ev of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
-    chat.addEventListener(ev, () => { rec.userScrolled = true; }, { passive: true });
-  }
+  // 用户上滑意图最高优先：滚轮上滑 / 触控下滑（内容上移）/ 键盘上翻 / 拖动滚动条
+  // 上移时，立即置 userPausedFollow=true 并清除 scrollSnapped，绝不被下一帧流式
+  // 输出拉回底部；仅当用户主动滚回底部或点击回底按钮/发新消息时恢复跟随。
+  let lastTouchY = null;
+  let lastUserDownAt = 0;
+  chat.addEventListener('wheel', (e) => {
+    rec.userScrolled = true;
+    if (e.deltaY < 0) {
+      pauseScrollFollow(view);
+      syncScrollPill(view);
+    } else if (e.deltaY > 0) {
+      lastUserDownAt = Date.now();
+      if (view.stream && view.stream.userPausedFollow && scrollBottomDistance(chat) <= 4) {
+        resumeScrollFollow(view);
+        syncScrollPill(view, true);
+      }
+    }
+  }, { passive: true });
+  chat.addEventListener('touchstart', (e) => {
+    rec.userScrolled = true;
+    lastTouchY = e.touches && e.touches.length ? e.touches[0].clientY : null;
+  }, { passive: true });
+  chat.addEventListener('touchmove', (e) => {
+    rec.userScrolled = true;
+    const y = e.touches && e.touches.length ? e.touches[0].clientY : null;
+    if (y !== null && lastTouchY !== null) {
+      const dy = y - lastTouchY;
+      if (dy > 2) {
+        pauseScrollFollow(view);
+        syncScrollPill(view);
+      } else if (dy < -2) {
+        lastUserDownAt = Date.now();
+      }
+    }
+    if (y !== null) lastTouchY = y;
+  }, { passive: true });
+  chat.addEventListener('pointerdown', () => {
+    rec.userScrolled = true;
+    lastUserDownAt = Date.now();
+  }, { passive: true });
+  chat.addEventListener('keydown', (e) => {
+    rec.userScrolled = true;
+    if (e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'Home' || (e.key === ' ' && e.shiftKey)) {
+      pauseScrollFollow(view);
+      syncScrollPill(view);
+    } else if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === 'End' || e.key === ' ') {
+      lastUserDownAt = Date.now();
+    }
+  }, { passive: true });
   // The view's ONE scroll listener (B4). Latch + pill share this probe; the
   // caller's pagination gate rides the same event.
   let lastScrollTop = chat.scrollTop;
   chat.addEventListener('scroll', () => {
     const curTop = chat.scrollTop;
-    if (curTop < lastScrollTop - 2) {
+    const dist = scrollBottomDistance(chat);
+    if (curTop < lastScrollTop - 1) {
       recentRows.clear();
+      if (dist > 4) {
+        pauseScrollFollow(view);
+      }
+    } else if (curTop > lastScrollTop + 1 && view.stream && view.stream.userPausedFollow
+      && (dist <= 20 || (dist < NEAR_BOTTOM_PX && Date.now() - lastUserDownAt < 1500))) {
+      resumeScrollFollow(view);
     }
     lastScrollTop = curTop;
     updateScrollSnapped(view, chat);
