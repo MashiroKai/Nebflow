@@ -1952,7 +1952,7 @@ function buildCanvasPage(body) {
   filterBtn.className = 'stand-fab-pill-btn mf-cv-filter';
   filterBtn.title = tt('按项目过滤标签页', 'Filter tabs by project');
   filterBtn.setAttribute('aria-label', tt('按项目过滤标签页', 'Filter tabs by project'));
-  filterBtn.setAttribute('aria-haspopup', 'menu');
+  filterBtn.setAttribute('aria-haspopup', 'listbox');
   filterBtn.setAttribute('aria-expanded', 'false');
   filterBtn.setAttribute('aria-pressed', 'false');
   filterBtn.innerHTML = '<i data-lucide="list-filter"></i><span class="canvas-filter-badge" hidden></span>';
@@ -1968,7 +1968,7 @@ function buildCanvasPage(body) {
   stack.setAttribute('aria-label', tt('堆叠卡视图', 'Stacked cards'));
   stack.innerHTML = '<i data-lucide="layers"></i>';
   stack.addEventListener('click', () => { logEvent('canvas-stack-toggle'); toggleDeck(); });
-  trPill.append(filterBtn, stack);
+  trPill.append(stack, filterBtn);
   // 文档星标（r2 · 作者令「电脑和手机端星标都要」）：手机端桌面胶囊被隐藏（mobileLayer.css），
   // 星标落在工具条内，与桌面同一写入口 toggleFavoritePath；激活态经 FAV_SYNC_EVENT / 收藏变更重绘。
   const star = document.createElement('button');

@@ -110,14 +110,14 @@ async function run() {
         radius: parseFloat(cs.borderRadius),
         height: Math.round(pr.height),
         insidePanelRight: pr.right <= panR.right + 1 && pr.left >= panR.left,
-        sideBySide: fr.right <= dr.left + 1,
+        filterOnRight: dr.right <= fr.left + 1,
         noOverflow: document.documentElement.scrollWidth <= window.innerWidth,
       };
     });
     assert.ok(pillGeom && pillGeom.contained, 'filterBtn and deckFab must be inside #canvas-tr-pill');
     assert.ok(pillGeom.radius >= 20, `pill borderRadius should be >= 20, got ${pillGeom.radius}`);
     assert.ok(pillGeom.insidePanelRight, 'pill must be inside canvas panel top-right');
-    assert.ok(pillGeom.sideBySide, 'filterBtn must sit left of deckFab inside pill');
+    assert.ok(pillGeom.filterOnRight, 'filterBtn must sit on the right of deckFab inside pill');
     assert.ok(pillGeom.noOverflow, 'desktop should have no horizontal overflow');
 
     await deskPage.screenshot({ path: join(EVIDENCE_DIR, 'desktop-light-default.png') });
@@ -128,19 +128,25 @@ async function run() {
 
     const menuState = await deskPage.evaluate(() => {
       const menu = document.getElementById('canvas-project-filter-menu');
-      if (!menu || menu.hidden) return null;
+      const pill = document.getElementById('canvas-tr-pill');
+      if (!menu || menu.hidden || !pill) return null;
       const r = menu.getBoundingClientRect();
-      const items = [...menu.querySelectorAll('.canvas-filter-item')].map((el) => ({
+      const pr = pill.getBoundingClientRect();
+      const items = [...menu.querySelectorAll('.stand-select-item')].map((el) => ({
         key: el.dataset.projectKey,
-        checked: el.getAttribute('aria-checked'),
+        checked: el.getAttribute('aria-selected'),
         text: el.textContent?.trim(),
       }));
       return {
         inViewport: r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight,
+        rightAligned: Math.abs(r.right - pr.right) <= 2,
+        usesStandSelect: menu.classList.contains('stand-select-menu') && !menu.querySelector('.canvas-filter-check'),
         items,
       };
     });
     assert.ok(menuState && menuState.inViewport, 'popover must fit within desktop viewport');
+    assert.ok(menuState.rightAligned, 'desktop popover right edge must align with #canvas-tr-pill right edge');
+    assert.ok(menuState.usesStandSelect, 'popover must use standard stand-select-menu style');
     assert.equal(menuState.items.length, 4); // All + alpha + stand + unassigned
 
     await deskPage.screenshot({ path: join(EVIDENCE_DIR, 'desktop-light-popover.png') });
@@ -237,6 +243,8 @@ async function run() {
       const closeBtn = document.querySelector('.mf-cv-close');
       if (!pill || !filterBtn || !stackBtn || !closeBtn) return null;
       const pr = pill.getBoundingClientRect();
+      const fr = filterBtn.getBoundingClientRect();
+      const sr = stackBtn.getBoundingClientRect();
       const cr = closeBtn.getBoundingClientRect();
       const activeChip = document.querySelector('.mf-strip-chip.on');
       const activeLabel = activeChip?.querySelector('.mf-strip-label');
@@ -245,6 +253,7 @@ async function run() {
       const lineH = lcs ? (parseFloat(lcs.lineHeight) || 18) : 18;
       return {
         contained: pill.contains(filterBtn) && pill.contains(stackBtn),
+        filterOnRight: sr.right <= fr.left + 1,
         noOverlapWithClose: cr.right < pr.left - 8,
         inViewport: pr.right <= 390 && pr.left >= 0,
         noOverflow: document.documentElement.scrollWidth <= window.innerWidth,
@@ -254,6 +263,7 @@ async function run() {
       };
     });
     assert.ok(mobGeom && mobGeom.contained, 'mobile top-right buttons must sit inside .mf-cv-tr-pill');
+    assert.ok(mobGeom.filterOnRight, 'mobile filterBtn must sit on the right of stackBtn inside .mf-cv-tr-pill');
     assert.ok(mobGeom.noOverlapWithClose, 'mobile tr-pill must not overlap close button');
     assert.ok(mobGeom.inViewport && mobGeom.noOverflow, 'mobile canvas must have zero horizontal overflow');
     assert.ok(mobGeom.singleLineTitle, 'mobile active title label must stay single-line without wrapping');
@@ -266,12 +276,22 @@ async function run() {
     await settle(mobPage, 150);
     const mobMenuRect = await mobPage.evaluate(() => {
       const menu = document.getElementById('canvas-project-filter-menu');
-      if (!menu || menu.hidden) return null;
+      const pill = document.querySelector('.mf-cv-tr-pill');
+      if (!menu || menu.hidden || !pill) return null;
       const r = menu.getBoundingClientRect();
-      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      const pr = pill.getBoundingClientRect();
+      return {
+        left: r.left,
+        right: r.right,
+        top: r.top,
+        bottom: r.bottom,
+        pillRight: pr.right,
+        rightAligned: Math.abs(r.right - pr.right) <= 2,
+      };
     });
     assert.ok(mobMenuRect && mobMenuRect.left >= 0 && mobMenuRect.right <= 390 && mobMenuRect.bottom <= 844,
       `mobile popover must fit 390x844, got ${JSON.stringify(mobMenuRect)}`);
+    assert.ok(mobMenuRect.rightAligned, `mobile popover right edge must align with .mf-cv-tr-pill right edge, got ${JSON.stringify(mobMenuRect)}`);
 
     await mobPage.screenshot({ path: join(EVIDENCE_DIR, 'mobile-390-popover.png') });
 

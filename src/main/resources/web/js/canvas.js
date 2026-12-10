@@ -23,6 +23,7 @@ import { nfIconHtml } from './iconButtons.js';
 import { hasPinnedWidth } from './colResizer.js';
 import { canonicalFileKey, matchProjectByPath } from './canvasPath.js';
 import { getCachedProjectsRaw, fetchProjectsRaw } from './nodeData.js';
+import { createStandMenuRow, placeStandPopover, trackPopoverPosition } from './components/standSelect.js';
 import { EVENTS } from './events.js';
 import { registerCanvasPanelGetter } from './viewers/shared.js';
 import { key, deviceKey, deviceScopePrefix, getDeviceScopeId, onDeviceScopeChange } from './branding.js';
@@ -1447,23 +1448,6 @@ function createFilterIconSvg(size = 17) {
   return svg;
 }
 
-function createCheckIconSvg() {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('width', '12');
-  svg.setAttribute('height', '12');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2.6');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  const p = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-  p.setAttribute('points', '20 6 9 17 4 12');
-  svg.appendChild(p);
-  return svg;
-}
-
 function syncProjectFilterButton(btn) {
   if (!btn) return;
   const active = selectedProjects !== null;
@@ -1493,20 +1477,20 @@ function syncProjectFilterUI() {
   if (projectFilterMenuEl && !projectFilterMenuEl.hidden) renderProjectFilterMenuContent();
 }
 
+const PROJECT_FILTER_PLACE_OPTS = {
+  align: 'right',
+  fitWidth: true,
+  minWidth: 200,
+  maxWidth: 260,
+};
+
+function getProjectFilterPlaceAnchor(anchorBtn) {
+  return anchorBtn?.closest('.stand-fab-group') || anchorBtn;
+}
+
 function positionProjectFilterMenu(anchorBtn) {
   if (!projectFilterMenuEl || !anchorBtn) return;
-  const rect = anchorBtn.getBoundingClientRect();
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const margin = 8;
-  const menuW = Math.min(260, vw - margin * 2);
-  projectFilterMenuEl.style.width = menuW + 'px';
-  projectFilterMenuEl.style.maxHeight = Math.max(140, Math.min(340, vh - rect.bottom - 16)) + 'px';
-  const right = Math.max(margin, Math.min(vw - menuW - margin, vw - rect.right));
-  const top = Math.max(margin, Math.min(vh - 160, rect.bottom + 8));
-  projectFilterMenuEl.style.top = top + 'px';
-  projectFilterMenuEl.style.right = right + 'px';
-  projectFilterMenuEl.style.left = 'auto';
+  placeStandPopover(projectFilterMenuEl, getProjectFilterPlaceAnchor(anchorBtn), PROJECT_FILTER_PLACE_OPTS);
 }
 
 function renderProjectFilterMenuContent() {
@@ -1521,50 +1505,33 @@ function renderProjectFilterMenuContent() {
     return;
   }
 
-  const makeRow = ({ label, count, checked, isAll, key, onClick }) => {
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.className = 'stand-select-item canvas-filter-item' + (isAll ? ' canvas-filter-all' : '');
-    item.setAttribute('role', 'menuitemcheckbox');
-    item.setAttribute('aria-checked', checked ? 'true' : 'false');
-    item.setAttribute('aria-selected', checked ? 'true' : 'false');
-    if (key) item.dataset.projectKey = key;
-
-    const box = document.createElement('span');
-    box.className = 'canvas-filter-check' + (checked ? ' is-checked' : '');
-    if (checked) box.appendChild(createCheckIconSvg());
-
-    const body = document.createElement('span');
-    body.className = 'stand-select-item-body';
-    const nameEl = document.createElement('span');
-    nameEl.className = 'stand-select-item-name';
-    nameEl.textContent = label;
-    body.appendChild(nameEl);
-
-    const cntEl = document.createElement('span');
-    cntEl.className = 'canvas-filter-count';
-    cntEl.textContent = String(count);
-
-    item.append(box, body, cntEl);
-    item.addEventListener('click', (e) => {
+  const makeRow = ({ label, count, checked, key, onClick }) => {
+    const row = createStandMenuRow({
+      value: key,
+      label,
+      mark: String(count),
+      selected: checked,
+    });
+    row.dataset.projectKey = key;
+    row.setAttribute('aria-checked', checked ? 'true' : 'false');
+    row.addEventListener('click', (e) => {
       e.stopPropagation();
       onClick();
     });
-    return item;
+    return row;
   };
 
-  projectFilterMenuEl.appendChild(makeRow({
+  const head = document.createElement('div');
+  head.className = 'stand-select-menu-head';
+  const allRow = makeRow({
     label: t('canvas.projectFilterAll'),
     count: totalCount,
     checked: allChecked,
-    isAll: true,
     key: '__all__',
     onClick: () => resetProjectFilter(),
-  }));
-
-  const divider = document.createElement('div');
-  divider.className = 'canvas-filter-divider';
-  projectFilterMenuEl.appendChild(divider);
+  });
+  head.appendChild(allRow);
+  projectFilterMenuEl.appendChild(head);
 
   const list = document.createElement('div');
   list.className = 'stand-select-list';
@@ -1573,7 +1540,6 @@ function renderProjectFilterMenuContent() {
       label: g.label,
       count: g.count,
       checked: g.checked,
-      isAll: false,
       key: g.key,
       onClick: () => toggleProjectFilterKey(g.key),
     }));
@@ -1605,8 +1571,9 @@ export function toggleProjectFilterMenu(anchorBtn) {
   if (!projectFilterMenuEl) {
     projectFilterMenuEl = document.createElement('div');
     projectFilterMenuEl.id = 'canvas-project-filter-menu';
-    projectFilterMenuEl.className = 'stand-select-menu canvas-project-filter-menu';
-    projectFilterMenuEl.setAttribute('role', 'menu');
+    projectFilterMenuEl.className = 'stand-select-menu';
+    projectFilterMenuEl.setAttribute('role', 'listbox');
+    projectFilterMenuEl.setAttribute('aria-multiselectable', 'true');
     projectFilterMenuEl.setAttribute('aria-label', t('canvas.projectFilter'));
     projectFilterMenuEl.hidden = true;
     document.body.appendChild(projectFilterMenuEl);
@@ -1632,18 +1599,18 @@ export function toggleProjectFilterMenu(anchorBtn) {
       prevAnchor?.focus?.();
     }
   };
-  const onWinResize = () => {
-    if (projectFilterAnchorEl && projectFilterMenuEl && !projectFilterMenuEl.hidden) {
-      positionProjectFilterMenu(projectFilterAnchorEl);
-    }
-  };
+  const stopTracking = trackPopoverPosition(
+    projectFilterMenuEl,
+    getProjectFilterPlaceAnchor(anchorBtn),
+    PROJECT_FILTER_PLACE_OPTS,
+    closeProjectFilterMenu,
+  );
   document.addEventListener('pointerdown', onDocPointerDown, true);
   document.addEventListener('keydown', onDocKeyDown, true);
-  window.addEventListener('resize', onWinResize);
   projectFilterDismissCleanup = () => {
+    stopTracking();
     document.removeEventListener('pointerdown', onDocPointerDown, true);
     document.removeEventListener('keydown', onDocKeyDown, true);
-    window.removeEventListener('resize', onWinResize);
   };
 }
 
@@ -3939,7 +3906,7 @@ function initDeck() {
   filterBtn.id = 'canvas-project-filter-btn';
   filterBtn.type = 'button';
   filterBtn.className = 'stand-fab-pill-btn canvas-project-filter-btn';
-  filterBtn.setAttribute('aria-haspopup', 'menu');
+  filterBtn.setAttribute('aria-haspopup', 'listbox');
   filterBtn.setAttribute('aria-expanded', 'false');
   filterBtn.setAttribute('aria-pressed', 'false');
   filterBtn.setAttribute('title', t('canvas.projectFilter'));
@@ -3959,7 +3926,7 @@ function initDeck() {
   deckFab.setAttribute('aria-label', '叠卡切换');
   deckFab.innerHTML = DECK_ICONS.deck;
 
-  trPill.append(filterBtn, deckFab);
+  trPill.append(deckFab, filterBtn);
 
   // 层序（dock 态全 z-auto，按 DOM 序）：deck-layer < #canvas-panel < trPill；
   // .over 抬 deck-layer z-60（overlay 形态 245）盖过面板（split.css）。
