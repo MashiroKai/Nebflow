@@ -771,7 +771,7 @@ html[data-theme="light"] {
   --set-panel-pad-x: var(--ds-space-4);        /* 16 面板左右安全区（行/卡全体缩进） */
   --set-panel-pad-y: var(--ds-space-4);        /* 16 面板顶部安全区（离屏幕/顶栏呼吸） */
   --set-panel-pad-b: var(--ds-space-6);        /* 24 面板底部安全区（末行不贴底） */
-  --set-group-gap: calc(var(--ds-space-6) + var(--ds-space-3)); /* 36 组与组之间留白（分组层次） */
+  --set-group-gap: var(--ds-space-4); /* 16 组与组之间留白（无外部卡题后收口） */
   --set-card-pad-y: calc(var(--ds-space-1h) + var(--ds-space-1)); /* 10 卡纵向内距（卡内留白） */
   --set-card-pad-x: var(--ds-space-4);         /* 16 卡横向内距（组标题用） */
   --set-row-h: var(--ds-hit-row);              /* 44 行高下限（触控档） */
