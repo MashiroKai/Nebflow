@@ -91,7 +91,9 @@ object CommandRegistry:
       // `memory-db`（结构化记忆库只读读数：stats；零写面、离线归类）。
       // 本件 append-only：既有条目一字未动、未重排、未整表重格式化。
       MemoryDbCommand,
-      ChangeCommand
+      ChangeCommand,
+      BotsCommand,
+      ProjectsCommand
     ).map(c => c.name -> c).toMap
 
   def get(name: String): Option[CliCommand] = commands.get(name)

@@ -1210,6 +1210,45 @@ rem <<< WINSORT-END v1 <<<
 "@
 Set-Content -Path $cmdPath -Value $cmdContent -Encoding ASCII
 
+# POSIX/bash shim (extensionless `stand` for Git Bash / MINGW64 / MSYS2; LF-only, no BOM)
+$shPath = Join-Path $InstallDir $WrapperName
+$shContent = @"
+#!/usr/bin/env sh
+set -eu
+
+SCRIPT_DIR=`$(CDPATH= cd -- "`$(dirname -- "`$0")" && pwd)
+CMD_LAUNCHER="`$SCRIPT_DIR/$WrapperName.cmd"
+
+if [ ! -f "`$CMD_LAUNCHER" ]; then
+  echo "ERROR: `$CMD_LAUNCHER not found" >&2
+  exit 1
+fi
+
+if command -v cygpath >/dev/null 2>&1; then
+  CMD_WIN=`$(cygpath -w "`$CMD_LAUNCHER")
+elif command -v wslpath >/dev/null 2>&1; then
+  CMD_WIN=`$(wslpath -w "`$CMD_LAUNCHER")
+else
+  CMD_WIN=`$CMD_LAUNCHER
+fi
+
+if command -v cmd.exe >/dev/null 2>&1; then
+  CMD_EXE="cmd.exe"
+elif [ -n "`${SYSTEMROOT:-}" ] && [ -x "`$SYSTEMROOT/System32/cmd.exe" ]; then
+  CMD_EXE="`$SYSTEMROOT/System32/cmd.exe"
+elif [ -n "`${WINDIR:-}" ] && [ -x "`$WINDIR/System32/cmd.exe" ]; then
+  CMD_EXE="`$WINDIR/System32/cmd.exe"
+else
+  echo "ERROR: cmd.exe not found to launch `$CMD_WIN" >&2
+  exit 127
+fi
+
+MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' exec "`$CMD_EXE" /d /c "`$CMD_WIN" "`$@"
+"@
+$shNormalized = ($shContent -replace "`r`n", "`n").TrimEnd("`r", "`n") + "`n"
+[System.IO.File]::WriteAllText($shPath, $shNormalized, [System.Text.UTF8Encoding]::new($false))
+Write-Ok "Bash shim created: $shPath"
+
 # Legacy command shim (2026-10-20 rename batch): "nebflow" is retired as the
 # command name; this thin .cmd warns on stderr, then forwards to the current
 # launcher. Fixed legacy name by design (historical fact, like rebrand.sh).

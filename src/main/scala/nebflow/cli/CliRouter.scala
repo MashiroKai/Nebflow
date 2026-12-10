@@ -344,7 +344,9 @@ object CliRouter:
       // 只读读数（进程内 SQLite，库不存在时零读数、不建库），零网关 —— 离线归类
       // 同 recall/jvm-args 判据。
       "memory-db",
-      "change"
+      "change",
+      "bots",
+      "projects"
     )
 
   private val OfflineSubcommands: Set[(String, String)] = Set(

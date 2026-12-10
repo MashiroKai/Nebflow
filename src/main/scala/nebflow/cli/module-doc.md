@@ -16,6 +16,7 @@
 | [`AgentCommand.scala`](AgentCommand.scala) | 定义: AgentCommand |
 | [`AutoStartCommand.scala`](AutoStartCommand.scala) | 定义: AutoStartCommand |
 | [`BindCommand.scala`](BindCommand.scala) | D6 binding-transfer guard, host face (phase 3c plan §8 component ①): - `stand bind confirm` — run on the OLD h |
+| [`BotsCommand.scala`](BotsCommand.scala) | `stand bots list\|show\|doctor` — 只读查询常驻 Bot 与项目绑定健康度（优先查运行态网关，离线回退读本地注册表，零密钥输出）。 |
 | [`ChatCommands.scala`](ChatCommands.scala) | A16: resolve the session for a one-shot send. The first frame used to be a private shape |
 | [`CliModel.scala`](CliModel.scala) | Command name, e.g. "session" or "model" |
 | [`CliRouter.scala`](CliRouter.scala) | Main CLI router. Parses arguments, discovers the command, and dispatches. Usage: |
@@ -35,6 +36,7 @@
 | [`PidMeta.scala`](PidMeta.scala) | `<dataRoot>/.pid.meta` — the ownership sidecar of `<dataRoot>/.pid` (phase 2 daemon plan §2.2). |
 | [`PluginCommand.scala`](PluginCommand.scala) | `stand plugin list\|add\|approve\|revoke\|unblock\|enable\|disable`（阶段 2b §B.3 CLI 对等，H-14② 裁定：面板为主 + CLI 供脚本化 |
 | [`ProcessManager.scala`](ProcessManager.scala) | Remove the pid file AND its ownership sidecar — the single cleanup point covering stop, shutdown hooks, doctor |
+| [`ProjectsCommand.scala`](ProjectsCommand.scala) | `stand projects list` — 只读查询已挂载/已卸载项目及其负责 Bot（优先查运行态网关，离线回退读本地注册表，对齐 `Mounted Projects` 真源口径）。 |
 | [`ProviderCommand.scala`](ProviderCommand.scala) | `provider add <name> --base-url <url> --protocol <p> [--model <id>] [--api-key-stdin \| --api-key-file <path>  |
 | [`RestartCommand.scala`](RestartCommand.scala) | `stand restart` (phase 2 daemon plan §3.4; 台账 #916 2026-10-26 detached apply 重地基) = stop + start as ONE comman |
 | [`RunCommand.scala`](RunCommand.scala) | One-shot headless task execution (P0 benchmark — /tmp/headless-design.md D3). This is the Harbor installed-age |
