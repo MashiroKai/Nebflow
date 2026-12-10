@@ -54,6 +54,7 @@ case class BotRecord(
   intro: String = "",
   plugins: List[String] = Nil,
   modelRef: Option[String] = None,
+  subagentModelRef: Option[String] = None,
   sessionId: String = "",
   createdAt: Long,
   updatedAt: Long,
@@ -72,6 +73,7 @@ object BotRecord:
       "intro" -> b.intro.asJson,
       "plugins" -> b.plugins.asJson,
       "modelRef" -> b.modelRef.asJson,
+      "subagentModelRef" -> b.subagentModelRef.asJson,
       "sessionId" -> b.sessionId.asJson,
       "createdAt" -> b.createdAt.asJson,
       "updatedAt" -> b.updatedAt.asJson,
@@ -91,6 +93,7 @@ object BotRecord:
       botPluginIdsAlias <- c.downField("botPluginIds").as[Option[List[String]]]
       plugins = pluginsRaw.orElse(botPluginIdsAlias).getOrElse(Nil).map(_.trim).filter(_.nonEmpty).distinct
       modelRef <- c.downField("modelRef").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty))
+      subagentModelRef <- c.downField("subagentModelRef").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty))
       sessionId <- c
         .downField("sessionId")
         .as[Option[String]]
@@ -109,6 +112,7 @@ object BotRecord:
       intro,
       plugins,
       modelRef,
+      subagentModelRef,
       sessionId,
       createdAt,
       updatedAt,
@@ -187,6 +191,7 @@ final class BotStore(storeFile: => os.Path):
     intro: String = "",
     plugins: List[String] = Nil,
     modelRef: Option[String] = None,
+    subagentModelRef: Option[String] = None,
     sessionId: Option[String] = None,
     isDefault: Boolean = false,
     avatarUrl: Option[String] = None,
@@ -203,6 +208,7 @@ final class BotStore(storeFile: => os.Path):
           val resolvedSessionId = sessionId.map(_.trim).filter(_.nonEmpty).getOrElse(s"bot-sess-$id")
           val cleanPlugins = plugins.map(_.trim).filter(_.nonEmpty).distinct
           val cleanModelRef = modelRef.map(_.trim).filter(_.nonEmpty)
+          val cleanSubagentModelRef = subagentModelRef.map(_.trim).filter(_.nonEmpty)
           val cleanAvatarUrl = avatarUrl.map(_.trim).filter(_.nonEmpty)
           val cleanProjectIds = projectIds.map(_.trim).filter(_.nonEmpty).distinct
           val record = BotRecord(
@@ -212,6 +218,7 @@ final class BotStore(storeFile: => os.Path):
             intro = intro.trim,
             plugins = cleanPlugins,
             modelRef = cleanModelRef,
+            subagentModelRef = cleanSubagentModelRef,
             sessionId = resolvedSessionId,
             createdAt = now,
             updatedAt = now,
@@ -250,6 +257,7 @@ final class BotStore(storeFile: => os.Path):
     intro: Option[String] = None,
     plugins: Option[List[String]] = None,
     modelRef: Option[Option[String]] = None,
+    subagentModelRef: Option[Option[String]] = None,
     avatarUrl: Option[Option[String]] = None,
     projectIds: Option[List[String]] = None
   ): IO[Either[String, BotRecord]] =
@@ -265,6 +273,8 @@ final class BotStore(storeFile: => os.Path):
             val nextIntro = intro.map(_.trim).getOrElse(cur.intro)
             val nextPlugins = plugins.map(_.map(_.trim).filter(_.nonEmpty).distinct).getOrElse(cur.plugins)
             val nextModelRef = modelRef.map(_.map(_.trim).filter(_.nonEmpty)).getOrElse(cur.modelRef)
+            val nextSubagentModelRef =
+              subagentModelRef.map(_.map(_.trim).filter(_.nonEmpty)).getOrElse(cur.subagentModelRef)
             val nextAvatarUrl = avatarUrl.map(_.map(_.trim).filter(_.nonEmpty)).getOrElse(cur.avatarUrl)
             val nextProjectIds = projectIds.map(_.map(_.trim).filter(_.nonEmpty).distinct).getOrElse(cur.projectIds)
             val updated = cur.copy(
@@ -273,6 +283,7 @@ final class BotStore(storeFile: => os.Path):
               intro = nextIntro,
               plugins = nextPlugins,
               modelRef = nextModelRef,
+              subagentModelRef = nextSubagentModelRef,
               avatarUrl = nextAvatarUrl,
               projectIds = nextProjectIds,
               updatedAt = System.currentTimeMillis()

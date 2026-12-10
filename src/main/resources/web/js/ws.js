@@ -262,7 +262,8 @@ export function updateConnBanner() {
 state.updateConnBanner = updateConnBanner;
 
 // ---------- Handler registry (supports multiple handlers per type) ----------
-const handlers = {};
+// eslint-disable-next-line no-var
+var handlers = handlers || {};
 
 // ── Message-type filter sets (module-level for O(1) lookup) ─────────────
 // Hoisted out of onmessage so we don't allocate three ~20-entry arrays and run
@@ -514,6 +515,7 @@ const STREAM_MSG_TYPES = new Set([
  *   calling that as a function throws inside the dispatch loop).
  */
 export function onMessage(type, handler) {
+  if (!handlers) handlers = {};
   if (!handlers[type]) handlers[type] = [];
   handlers[type].push(handler);
   return () => {
@@ -527,19 +529,23 @@ export function onMessage(type, handler) {
 // Called after the connection is re-established (not on first connect).
 // Used by main.js to re-fetch session history that may have been generated
 // by the agent while the frontend was disconnected (e.g. during OS sleep).
-const reconnectCallbacks = [];
+// eslint-disable-next-line no-var
+var reconnectCallbacks = reconnectCallbacks || [];
 let hasConnectedBefore = false;
 
 export function onReconnect(callback) {
+  if (!reconnectCallbacks) reconnectCallbacks = [];
   reconnectCallbacks.push(callback);
 }
 
 // ---------- Disconnect callback registry ----------
 // Mirror of onReconnect for UI that must react to connection loss (e.g. the
 // friends chat modal's "reconnecting" bar + disabled input, spec §7).
-const disconnectCallbacks = [];
+// eslint-disable-next-line no-var
+var disconnectCallbacks = disconnectCallbacks || [];
 
 export function onDisconnect(callback) {
+  if (!disconnectCallbacks) disconnectCallbacks = [];
   disconnectCallbacks.push(callback);
 }
 

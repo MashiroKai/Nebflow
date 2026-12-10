@@ -163,6 +163,11 @@ private[gateway] object BotRoutes:
         if modelRefField.succeeded then
           Some(modelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
         else None
+      val subagentModelRefField = c.downField("subagentModelRef")
+      val subagentModelRef =
+        if subagentModelRefField.succeeded then
+          Some(subagentModelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
+        else None
       val avatarUrlField = c.downField("avatarUrl")
       val avatarUrl =
         if avatarUrlField.succeeded then
@@ -191,6 +196,7 @@ private[gateway] object BotRoutes:
                   intro = intro,
                   plugins = validPlugins,
                   modelRef = modelRef,
+                  subagentModelRef = subagentModelRef,
                   avatarUrl = avatarUrl,
                   projectIds = projectIds
                 )
@@ -272,6 +278,8 @@ private[gateway] object BotRoutes:
             val intro = c.downField("intro").as[Option[String]].toOption.flatten.getOrElse("")
             val plugins = parseBotPlugins(c).getOrElse(Nil)
             val modelRef = c.downField("modelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            val subagentModelRef =
+              c.downField("subagentModelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             val projectIds = parseProjectIds(c).getOrElse(Nil)
             val avatarUrl = c.downField("avatarUrl").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             val avatarDataUrl =
@@ -292,6 +300,7 @@ private[gateway] object BotRoutes:
                         intro = intro,
                         plugins = validPlugins,
                         modelRef = modelRef,
+                        subagentModelRef = subagentModelRef,
                         avatarUrl = avatarUrl,
                         projectIds = projectIds
                       )
@@ -401,6 +410,11 @@ private[gateway] object BotRoutes:
                   if modelRefField.succeeded then
                     Some(modelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
                   else None
+                val subagentModelRefField = c.downField("subagentModelRef")
+                val subagentModelRef =
+                  if subagentModelRefField.succeeded then
+                    Some(subagentModelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
+                  else None
                 val avatarUrlField = c.downField("avatarUrl")
                 val avatarUrl =
                   if avatarUrlField.succeeded then
@@ -427,6 +441,7 @@ private[gateway] object BotRoutes:
                         val hasBotUpdate =
                           name.isDefined || avatar.isDefined || intro.isDefined ||
                             validPlugins.isDefined || modelRef.isDefined ||
+                            subagentModelRef.isDefined ||
                             avatarUrl.isDefined || projectIds.isDefined
                         val updateIo =
                           if hasBotUpdate then
@@ -437,6 +452,7 @@ private[gateway] object BotRoutes:
                               intro = intro,
                               plugins = validPlugins,
                               modelRef = modelRef,
+                              subagentModelRef = subagentModelRef,
                               avatarUrl = avatarUrl,
                               projectIds = projectIds
                             )

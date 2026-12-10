@@ -496,14 +496,28 @@ private[gateway] object WsConfigHandlers:
           sharedResources.providerRegistry.getCandidateForRef(ref).flatMap {
             case Some(candidate) =>
               val canonical = s"${candidate.providerId}/${candidate.model}"
+              val persistAsk =
+                if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+                  nebflow.core.ask.AskGatewayServices.instance
+                    .map(_.registry.updateSessionModel(sessionId, Some(canonical)))
+                    .getOrElse(IO.unit)
+                else IO.unit
               sessionStore.updateSessionModel(sessionId, Some(canonical)) *>
+                persistAsk *>
                 sharedResources.sessionModelOverrides.update(_ + (sessionId -> candidate)) *>
                 IO.pure(Right(canonical))
             case None =>
               IO.pure(Left(s"Unknown model: $ref"))
           }
         case None =>
+          val persistAsk =
+            if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+              nebflow.core.ask.AskGatewayServices.instance
+                .map(_.registry.updateSessionModel(sessionId, None))
+                .getOrElse(IO.unit)
+            else IO.unit
           sessionStore.updateSessionModel(sessionId, None) *>
+            persistAsk *>
             sharedResources.sessionModelOverrides.update(_ - sessionId).as(Right("default"))
       ).flatMap {
         case Right(ref) =>
@@ -541,8 +555,15 @@ private[gateway] object WsConfigHandlers:
     else
       thinkingOpt match
         case None | Some(io.circe.Json.Null) =>
+          val persistAsk =
+            if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+              nebflow.core.ask.AskGatewayServices.instance
+                .map(_.registry.updateSessionThinking(sessionId, None))
+                .getOrElse(IO.unit)
+            else IO.unit
           for
             _ <- sessionStore.updateSessionThinking(sessionId, None)
+            _ <- persistAsk
             _ <- sharedResources.sessionThinkingOverrides.update(_ - sessionId)
             globalThinking <- sharedResources.thinkingConfigRef.get
             _ <- wsSend(
@@ -565,10 +586,17 @@ private[gateway] object WsConfigHandlers:
               val clearThinking =
                 v.hcursor.downField("clearThinking").as[Option[Boolean]].toOption.flatten
               val tc = ThinkingConfig(enabled, budgetTokens, effort, clearThinking)
+              val persistAsk =
+                if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+                  nebflow.core.ask.AskGatewayServices.instance
+                    .map(_.registry.updateSessionThinking(sessionId, Some(tc)))
+                    .getOrElse(IO.unit)
+                else IO.unit
               logger.info(
                 s"Session thinking set for $sessionId: enabled=$enabled budgetTokens=$budgetTokens effort=${effort.map(_.wireName)}"
               ) *>
                 sessionStore.updateSessionThinking(sessionId, Some(tc)) *>
+                persistAsk *>
                 sharedResources.sessionThinkingOverrides.update(_ + (sessionId -> tc)) *>
                 wsSend(
                   io.circe.Json.obj(

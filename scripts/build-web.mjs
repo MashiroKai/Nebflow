@@ -63,6 +63,7 @@ const ORPHAN_EXEMPTIONS = new Map([
   // on disk pending the executor-panel deletion batch (same shape as flowMapTab
   // above: do not re-wire; do not delete early).
   ['js/executorsPanel.js', 's14-executor-userface-retire (ui-train-threefix A): settings entry + /agents command removed, module disconnected pending the executor-panel deletion batch'],
+  ['js/sidebar/modelRulesPanel.js', 'settings-3-model-defaults: model routing rules UI removed from Settings; module kept on disk for check-model-rules-panel'],
   // tasklist-flowmap batch (2026-10-10): the L1 delegate view switched to the
   // flowmap engine face (delegateFlowMap.js) — the engine's .fm-detail card is the
   // node detail layer now (its diff section mounts via flowMapArchive), so this

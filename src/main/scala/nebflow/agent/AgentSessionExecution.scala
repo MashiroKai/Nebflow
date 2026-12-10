@@ -676,6 +676,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // Synchronous context preparation (fast: file reads with mtime cache)
           val contextIo = for
             botRecordOpt <- BotIdentityResolver.resolveForSession(stateForLlm.sessionId, resources.sessionStore)
+            ownerBotRecordOpt <-
+              if botRecordOpt.isDefined then IO.pure(None)
+              else
+                BotIdentityResolver.resolveOwnerBotForSubagent(
+                  stateForLlm.sessionId,
+                  resources.agentRegistry,
+                  resources.sessionStore
+                )
             isTempSession <- BotIdentityResolver.isTempSession(stateForLlm.sessionId, resources.sessionStore)
             tools =
               if isCompactTurn then Some(Nil)
@@ -1350,7 +1358,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 case Some(bot) if bot.modelRef.exists(_.trim.nonEmpty) =>
                   BotIdentityResolver.resolveBotModel(bot, freshDef.model)
                 case _ =>
-                  nebflow.llm.ModelDecision
+                  val composed = nebflow.llm.ModelDecision
                     .composeAgentModel(
                       stateForLlm.sessionId,
                       nebflow.core.delegate.DelegateRegistry.rawModeOf(stateForLlm.sessionId),
@@ -1358,7 +1366,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       effectivePin,
                       runStateForRequest.slotModelPin
                     )
-                    ._1,
+                    ._1
+                  if effectivePin.exists(_.ruleAssigned) then composed
+                  else
+                    ownerBotRecordOpt match
+                      case Some(ownerBot) if ownerBot.subagentModelRef.exists(_.trim.nonEmpty) =>
+                        BotIdentityResolver.resolveBotSubagentModel(ownerBot, composed)
+                      case _ => composed
+              ,
               // 派发钉链剔除账本（缺陷批 2026-11-06）：spawn 时因满载被链首扫描剔出的
               // 候选连原因随请求下发——进候选账本 seeded 层。没有它，这些候选既不在链上
               // 也没有原因 ⇒ `SILENTLY EXCLUDED`（现网实证 UTSC/glm-5.3-flash）。缺省 Nil。

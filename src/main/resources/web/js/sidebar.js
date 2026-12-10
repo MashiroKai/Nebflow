@@ -932,7 +932,7 @@ export function renderSettings() {
   const llmProviders = cfg.llm?.providers || {};
   const providerCount = Object.values(llmProviders).filter(Boolean).length
     + Object.keys(cfg.imagegen?.providers || {}).length;
-  const modelCount = ['Nebula', 'kernel', 'project-dispatcher', 'node', 'subagent'].length;
+  const modelCount = 3;
   const langOpts = locales.map(code =>
     `<option value="${code}" ${code === getLocale() ? 'selected' : ''}>${localeLabels[code] || code}</option>`
   ).join('');
@@ -980,10 +980,6 @@ export function renderSettings() {
         })
       )}
       ${renderWorkScheduleSection()}
-      ${setGroup(setRow({ title: '上下文保温', control: toggleHTML({ on: !!cfg.cacheGovernance?.keepWarm?.mode && cfg.cacheGovernance.keepWarm.mode === 'active', id: 'toggle-keep-warm', label: '上下文保温' }) }))}
-      <div id="keep-warm-status" class="set-row-hint" role="status">状态：读取中…</div>
-      <div id="keep-warm-pricing" class="set-row-hint">价格：${Object.keys(cfg.cacheGovernance?.pricingByModel || {}).length > 0 ? `已配置 ${Object.keys(cfg.cacheGovernance.pricingByModel).length} 个模型` : '未配置（收益无法估算）'}</div>
-      <div class="set-actions" id="keep-warm-retry-actions" hidden><button class="cfg-btn set-btn set-btn-block" id="keep-warm-retry" type="button" hidden>解除闭锁并重探</button></div>
       ${renderSttSection()}
       <div id="ttl-section-wrap">${renderTtlSection()}</div>
       ${setGroup(
@@ -1014,7 +1010,7 @@ export function renderSettings() {
       </button>
       <div id="model-chain-disclosure" class="set-disclosure-body"${settingsDisclosure.models ? '' : ' hidden'}>
         <!-- 模型回退链节的状态与保存通道仍单点归 modelPanel.js，/model 同步不变。 -->
-        <div class="set-row-hint" id="model-chain-hint">${t('settings.modelChainSectionHint')}</div>
+        <div class="set-row-hint" id="model-chain-hint">${t('settings.modelDefaultsSectionHint')}</div>
         <div id="model-chain-section-body"></div>
       </div>` })}
       <!-- 🔴 provider-add-tabs 批（2026-11-06 作者令）：原 Jev 卡（setNavRow
@@ -1281,42 +1277,6 @@ function bindSettingsEvents(content, cfg) {
   };
   bindAboutUpdateEvents(content, refreshAboutUpdate);
 
-  const keepWarmStatus = document.getElementById('keep-warm-status');
-  const keepWarmPricing = document.getElementById('keep-warm-pricing');
-  const refreshKeepWarmStatus = async () => {
-    const retryActions = document.getElementById('keep-warm-retry-actions');
-    const retryButton = document.getElementById('keep-warm-retry');
-    try {
-      const response = await fetch('/api/config/keep-warm/status', { headers: authHeaders() });
-      if (!response.ok) throw new Error('keep-warm status unavailable');
-      const status = await response.json();
-      const retry = status.retryAtMs ? `；下次重探：${new Date(status.retryAtMs).toLocaleString()}` : '';
-      const stateText = status.globalReason ? `全局闭锁：${status.globalReason}${retry}`
-        : status.sessionLockouts ? `会话闭锁 ${status.sessionLockouts} 个：${status.sessionReason || '发送失败'}${retry}`
-        : status.enabled ? '运行中' : '关闭';
-      if (keepWarmStatus) keepWarmStatus.textContent = `状态：${stateText}`;
-      if (keepWarmPricing && !status.pricingCalibrated) keepWarmPricing.textContent = '价格：未配置（收益无法估算）';
-      const locked = !!(status.globalReason || status.sessionLockouts);
-      if (retryActions) retryActions.hidden = !locked;
-      if (retryButton) retryButton.hidden = !locked;
-    } catch {
-      if (keepWarmStatus) keepWarmStatus.textContent = '状态：暂不可读取';
-      if (retryActions) retryActions.hidden = true;
-      if (retryButton) retryButton.hidden = true;
-    }
-  };
-  refreshKeepWarmStatus();
-  document.getElementById('toggle-keep-warm')?.addEventListener('click', async function() {
-    const enabled = !this.classList.contains('on');
-    setToggleState(this, enabled);
-    const response = await fetch('/api/config/keep-warm', { method: 'PUT', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }) });
-    if (!response.ok) { setToggleState(this, !enabled); window.__showToast?.('保温设置保存失败', 'error'); }
-    else refreshKeepWarmStatus();
-  });
-  document.getElementById('keep-warm-retry')?.addEventListener('click', async () => {
-    await fetch('/api/config/keep-warm/retry', { method: 'POST', headers: authHeaders() });
-    refreshKeepWarmStatus();
-  });
   // budgetToEffort uses (≤2048 low / ≤8192 medium / ≤32768 high), so a saved
   // value round-trips through the adapter unchanged. Legacy numeric configs
   // are displayed at their nearest level (no migration needed — saving

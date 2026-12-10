@@ -32,12 +32,7 @@ import { statusIcon, escapeHtml } from './utils.js';
 import { mobileSheetBack } from './mobile/popSheet.js';
 import { createDepVisibility } from './depVisibility.js';
 import { rootNameParams } from './rootName.js';
-// 模型设置页 switch 批（2026-11-21 作者令）：设置页「模型（按会话类别）」节的模式
-// 控件由两段式按钮改为**一个开关**——开关组件全站单源（toggle.js 的 .nb-toggle），
-// 这里消费 createToggle 的 DOM 形态（组件契约门禁 R5 禁裸 innerHTML，故不取字符串版）。
-import { mountModelRulesSection } from './sidebar/modelRulesPanel.js';
-import { createToggle } from './toggle.js';
-import { createSegmentedRow, createSegmentedButton } from './sidebar/providerPanel.js';
+import { placeStandPopover } from './components/standSelect.js';
 import { showConfirm, canShowConfirm, disarmConfirm } from './modal.js';
 
 // ── Shared helpers (model refs + chain display) ────────────
@@ -641,15 +636,88 @@ function buildFollowerBlock(container, role, commit) {
  * 不静默半死。生图一组**与本节的 Nebula 状态互不连坐**——降级面之后照常
  * 追加（该面自己读过，失败即隐藏自己那组）。
  */
-function settingsModelCard(title, id, status) {
+let activeInfoPopover = /** @type {{ el: HTMLElement, btn: HTMLButtonElement, cleanup: () => void }|null} */ (null);
+
+function closeModelInfoPopover() {
+  if (!activeInfoPopover) return;
+  activeInfoPopover.btn.setAttribute('aria-expanded', 'false');
+  activeInfoPopover.cleanup();
+  activeInfoPopover.el.remove();
+  activeInfoPopover = null;
+}
+
+function toggleModelInfoPopover(btn, title, bodyText) {
+  if (activeInfoPopover && activeInfoPopover.btn === btn) {
+    closeModelInfoPopover();
+    return;
+  }
+  closeModelInfoPopover();
+  const pop = document.createElement('div');
+  pop.className = 'mp-info-popover';
+  pop.setAttribute('role', 'dialog');
+  pop.setAttribute('aria-label', title);
+
+  const head = document.createElement('div');
+  head.className = 'mp-info-popover-title';
+  head.textContent = title;
+  const body = document.createElement('div');
+  body.className = 'mp-info-popover-body';
+  body.textContent = bodyText;
+  pop.append(head, body);
+  document.body.appendChild(pop);
+
+  placeStandPopover(pop, btn, { gap: 6 });
+  btn.setAttribute('aria-expanded', 'true');
+
+  const onPointerDown = (ev) => {
+    const target = ev.target instanceof Node ? ev.target : null;
+    if (!target || (!pop.contains(target) && !btn.contains(target))) closeModelInfoPopover();
+  };
+  const onKeyDown = (ev) => {
+    if (ev.key === 'Escape') closeModelInfoPopover();
+  };
+  const onResize = () => closeModelInfoPopover();
+  document.addEventListener('pointerdown', onPointerDown);
+  document.addEventListener('keydown', onKeyDown);
+  window.addEventListener('resize', onResize);
+
+  activeInfoPopover = {
+    el: pop,
+    btn,
+    cleanup: () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
+    },
+  };
+}
+
+function settingsModelCard(title, id, status, infoText = '') {
   const card = document.createElement('div');
   card.className = 'mp-roleblock mp-settings-role-panel';
+  const headRow = document.createElement('div');
+  headRow.className = 'mp-role-head-row';
   const label = document.createElement('label');
   label.className = 'mp-role-head mp-role-name';
   // 无控件的卡（id 为空）不发射悬空 for。
   if (id) label.htmlFor = id;
   label.textContent = title;
-  card.appendChild(label);
+  headRow.appendChild(label);
+  if (infoText) {
+    const infoBtn = document.createElement('button');
+    infoBtn.type = 'button';
+    infoBtn.className = 'mp-info-btn';
+    infoBtn.textContent = 'i';
+    infoBtn.setAttribute('aria-label', t('model.infoLabel', { label: title }));
+    infoBtn.setAttribute('aria-expanded', 'false');
+    infoBtn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      toggleModelInfoPopover(infoBtn, title, infoText);
+    });
+    headRow.appendChild(infoBtn);
+  }
+  card.appendChild(headRow);
   if (status) {
     const note = document.createElement('div');
     note.className = 'mp-note';
@@ -673,7 +741,13 @@ function renderSettingsRoleSelector(container, refreshTarget = container, roles 
   // 五类行恒在册 ⇒ 行序/数量断言与 /model 面板的五类口径一致。
   for (const role of roles) {
     const st = roleState.get(role);
-    const row = settingsModelCard(roleLabel(role), `model-role-select-${role}`);
+    const titleText = role === 'Nebula'
+      ? t('model.defaultBot')
+      : role === 'subagent' ? t('model.defaultSubagent') : roleLabel(role);
+    const infoText = role === 'Nebula'
+      ? t('model.defaultBotInfo')
+      : role === 'subagent' ? t('model.defaultSubagentInfo') : '';
+    const row = settingsModelCard(titleText, `model-role-select-${role}`, '', infoText);
     row.dataset.role = role;
 
     if (!st?.data) {
@@ -702,8 +776,10 @@ function renderSettingsRoleSelector(container, refreshTarget = container, roles 
       const status = document.createElement('div');
       status.className = 'mp-note';
       status.textContent = role === 'Nebula'
-        ? t('model.mainChain', rootNameParams())
-        : st.data.mode === 'explicit' ? t('model.independent') : t('model.followsNebula', rootNameParams());
+        ? t('model.defaultBotStatus')
+        : role === 'subagent'
+          ? (st.data.mode === 'explicit' ? t('model.defaultSubagentStatus') : t('model.defaultSubagentFollow'))
+          : (st.data.mode === 'explicit' ? t('model.independent') : t('model.followsNebula', rootNameParams()));
       row.appendChild(status);
       {
         const select = document.createElement('select');
@@ -1003,8 +1079,12 @@ function orderSectionHead(container) {
 /** 小模型槽行（披露体内，开档才造）。 */
 function buildSmallLlmRow(container) {
   const small = roleState.get(SMALL_LLM);
-  const row = settingsModelCard(t('model.smallLlm'), 'small-llm-select', small?.data
-    ? (small.data.mode === 'explicit' ? t('model.independent') : t('model.smallLlmFallback')) : '');
+  const row = settingsModelCard(
+    t('model.smallLlm'),
+    'small-llm-select',
+    small?.data ? (small.data.mode === 'explicit' ? t('model.independent') : t('model.smallLlmFallback')) : '',
+    t('model.defaultSmallLlmInfo')
+  );
   row.id = 'small-llm-settings-row';
   const refs = getAllModelRefs();
   const selected = small?.data?.mode === 'explicit' ? chainRefs(small.data.chain)[0] : '';
@@ -1127,58 +1207,13 @@ function syncRows(draft, parent, anchor) {
  *     关档收起并清空（不渲染，非置灰）。
  */
 function renderChainSectionBody(container) {
-  renderModeTop(container);
-  renderSessionModeControl(container);
-  let rules = container.querySelector('#model-rules-section-body');
-  if (viewedRuleMode === 'rules') {
-    if (!rules) {
-      rules = document.createElement('div');
-      rules.id = 'model-rules-section-body';
-      const heading = document.createElement('h3');
-      heading.textContent = t('settings.modelRulesTitle');
-      const summary = document.createElement('div');
-      summary.className = 'set-row-hint';
-      summary.textContent = ruleSummary === t('modelRules.source') ? '' : ruleSummary;
-      const host = document.createElement('div');
-      host.addEventListener(EVENTS.MODEL_RULES_SAVED, async () => {
-        try {
-          const response = await fetch('/api/model-rules', { headers: authHeaders() });
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          const data = await response.json();
-          ruleSummary = data.error ? `${t('modelRules.loadError')}: ${data.error}` : (data.source ? t('modelRules.source') : t('modelRules.diagramEmpty'));
-        } catch (error) { ruleSummary = `${t('modelRules.loadFailed')}: ${error.message}`; }
-        summary.textContent = ruleSummary === t('modelRules.source') ? '' : ruleSummary;
-      });
-      rules.append(heading, summary, host);
-      container.appendChild(rules);
-      const footer = renderModeFooter(container);
-      rulesUnmount = mountModelRulesSection(host, footer);
-    }
-    container.querySelectorAll('[data-role="Nebula"], #model-chain-config, .mp-group-list').forEach(el => el.remove());
-    renderModeFooter(container);
-    return;
-  }
-  if (rules) { rulesUnmount?.(); rulesUnmount = null; rules.remove(); }
   const list = ensureGroupList(container);
-  const fold = ensureConfigFold(container, list);
-  const inner = /** @type {HTMLElement} */ (fold.querySelector('.mp-config-inner'));
-  const open = viewedRuleMode === 'slots';
-  const main = document.createElement('div');
-  renderSettingsRoleSelector(main, container, ['Nebula']);
-  syncRows(main, container, fold);
-  if (open) {
-    renderChainSectionDivergedNote(inner);
-    renderFollowSummary(inner);
-    const draft = document.createElement('div');
-    renderSettingsRoleSelector(draft, container, FOLLOWER_ROLES);
-    draft.appendChild(buildSmallLlmRow(container));
-    syncRows(draft, inner, null);
-  }
-  setFoldOpen(fold, open);
-  orderSectionHead(container);
+  const draft = document.createElement('div');
+  renderSettingsRoleSelector(draft, container, ['Nebula', 'subagent']);
+  draft.appendChild(buildSmallLlmRow(container));
+  syncRows(draft, container, list);
   // Image generation remains a separate provider selector, not a conversation role.
   renderSwitchGroups(list, { settings: true });
-  renderModeFooter(container);
 }
 
 /** 拉取 Nebula 最新读数 + 两面状态投影 → 重绘节内容（seq 守卫丢弃陈旧响应）。 */
@@ -1192,30 +1227,21 @@ async function refreshChainSection(container) {
 }
 
 /**
- * 挂载设置页「模型回退链」节内容（sidebar.js renderSettings 尾调用；重渲前
- * 先调上一任返回的卸载函数）。返回卸载函数。
+ * 挂载设置页「默认模型」节内容（仅保留 Bot 默认模型（含 Temp）、子智能体默认模型、小 LLM 默认模型）。
  * @param {HTMLElement|null} container #model-chain-section-body
  * @returns {() => void}
  */
 export function mountModelChainSection(container) {
   if (!container) return () => {};
   let alive = true;
-  viewedRuleMode = null;
-  void loadRuleMode();
   void refreshChainSection(container);
   const off = onModelChainChange(() => {
     if (alive && container.isConnected) void refreshChainSection(container);
   });
-  // 两模式同步腿（模型配置两模式批）：/model 面板里切模式 ⇒ 本节即时同态
-  // （本来就是同一份 panelMode，这里只需重画；反向已由 setMode 的 emit 覆盖）。
-  const offMode = onModelModeChange(() => {
-    if (alive && container.isConnected) renderChainSectionBody(container);
-  });
   return () => {
-    alive = false; off(); offMode(); rulesUnmount?.(); rulesUnmount = null;
-    // 顶部操作条（主操作）与底部页脚带（次要工具）都随本节卸载一起撤场。
-    document.querySelector('#settings-content .mp-mode-footer')?.remove();
-    document.querySelector('#settings-content #mp-mode-top')?.remove();
+    alive = false;
+    off();
+    closeModelInfoPopover();
   };
 }
 

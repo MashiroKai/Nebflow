@@ -46,7 +46,7 @@ object KeepWarmMode:
 
 /** 保温调度配置（`cacheGovernance.keepWarm`）。全字段可选，缺省 = 保守值。 */
 final case class KeepWarmConfig(
-  mode: KeepWarmMode = KeepWarmMode.Shadow,
+  mode: KeepWarmMode = KeepWarmMode.Off,
   safetyMargin: Double = 0.5,
   guardWindowSec: Long = 30L,
   maxWarmsPerSession: Int = 4,
@@ -71,7 +71,7 @@ object KeepWarmConfig:
 
   given io.circe.Decoder[KeepWarmConfig] = io.circe.Decoder.instance { c =>
     for
-      mode <- c.downField("mode").as[Option[String]].map(_.flatMap(KeepWarmMode.parse).getOrElse(KeepWarmMode.Shadow))
+      mode <- c.downField("mode").as[Option[String]].map(_.flatMap(KeepWarmMode.parse).getOrElse(KeepWarmMode.Off))
       margin <- c.downField("safetyMargin").as[Option[Double]].map(_.getOrElse(0.5))
       guard <- c.downField("guardWindowSec").as[Option[Long]].map(_.getOrElse(30L))
       maxWarms <- c.downField("maxWarmsPerSession").as[Option[Int]].map(_.getOrElse(4))
