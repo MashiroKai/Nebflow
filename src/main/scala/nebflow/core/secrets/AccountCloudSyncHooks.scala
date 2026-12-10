@@ -11,6 +11,8 @@ object AccountCloudSyncHooks:
 
   private val onSecretChangeRef = new AtomicReference[(os.Path, String) => Unit]((_, _) => ())
   private val onConfigChangeRef = new AtomicReference[os.Path => Unit](_ => ())
+  private val onSessionReadyRef = new AtomicReference[() => Unit](() => ())
+  private val onSessionClearedRef = new AtomicReference[() => Unit](() => ())
 
   private val suppressTls = new ThreadLocal[java.lang.Boolean]:
     override def initialValue(): java.lang.Boolean = java.lang.Boolean.FALSE
@@ -18,6 +20,18 @@ object AccountCloudSyncHooks:
   def register(onSecretChange: (os.Path, String) => Unit, onConfigChange: os.Path => Unit): Unit =
     onSecretChangeRef.set(onSecretChange)
     onConfigChangeRef.set(onConfigChange)
+
+  def registerSessionCallbacks(onReady: () => Unit, onCleared: () => Unit): Unit =
+    onSessionReadyRef.set(onReady)
+    onSessionClearedRef.set(onCleared)
+
+  def notifyAccountSessionReady(): Unit =
+    try onSessionReadyRef.get()()
+    catch case _: Throwable => ()
+
+  def notifyAccountSessionCleared(): Unit =
+    try onSessionClearedRef.get()()
+    catch case _: Throwable => ()
 
   def withSuppressed[A](f: => A): A =
     val prev = suppressTls.get()

@@ -1,22 +1,12 @@
 package nebflow.gateway.rest
 
-import cats.effect.{IO, Ref}
+import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.core.SessionStore
-import nebflow.core.secrets.{ConfigCredentialStore, E2eeEnvelopeCrypto, SecretsCatalog, SecretsStore}
+import nebflow.core.secrets.{AccountCloudSyncHooks, ConfigCredentialStore, SecretsCatalog, SecretsStore}
 import nebflow.gateway.*
 import nebflow.neblink.core.*
-import nebflow.shared.{NebflowLogger, NebflowServiceConfig}
-import org.http4s.{Method, Request, Status, Uri}
-import org.http4s.circe.CirceEntityCodec.*
-import org.http4s.headers.Authorization
-import org.http4s.{AuthScheme, Credentials}
-
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.util.concurrent.atomic.AtomicReference
 
 class AccountCloudSyncSpec extends CatsEffectSuite:
 
@@ -31,38 +21,14 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
     tempDirs.foreach(p => scala.util.Try(os.remove.all(p)))
     super.afterAll()
 
-  /** 内存模拟云端 `neblink-server` 盲密文存储（仅存 DEK 元数据与密文条目，无任何明文或 KEK）。 */
-  private final class InMemoryCloudSyncServer extends CloudSyncTransport:
+  /** 内存模拟 `neblink-server` `/api/v1/account/sync`（`mode: "managed"`）。 */
+  private final class InMemoryManagedSyncServer extends CloudSyncTransport:
     private val lock = new Object
-    private var dekMeta: Option[CloudDekMeta] = None
     private var blobs: Map[String, CloudSyncItem] = Map.empty
     private var rev: Long = 0L
+    @volatile var pushCount: Int = 0
 
-    def currentDekMeta: Option[CloudDekMeta] = lock.synchronized(dekMeta)
     def currentBlobs: Map[String, CloudSyncItem] = lock.synchronized(blobs)
-
-    override def syncDekGet(): IO[Either[String, CloudDekResponse]] = IO {
-      lock.synchronized {
-        Right(CloudDekResponse(initialized = dekMeta.isDefined, meta = dekMeta))
-      }
-    }
-
-    override def syncDekPut(req: CloudDekPutRequest): IO[Either[String, CloudDekMeta]] = IO {
-      lock.synchronized {
-        val m = CloudDekMeta(req.kdfSalt, req.kdfIterations, req.kekVersion, req.wrappedDekB64, req.dekNonceB64, System.currentTimeMillis())
-        dekMeta = Some(m)
-        Right(m)
-      }
-    }
-
-    override def syncDekDelete(): IO[Either[String, Unit]] = IO {
-      lock.synchronized {
-        dekMeta = None
-        blobs = Map.empty
-        rev += 1L
-        Right(())
-      }
-    }
 
     override def syncPull(
       since: Option[String] = None,
@@ -81,6 +47,7 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
 
     override def syncPush(items: List[CloudSyncPushItem]): IO[Either[String, CloudSyncPushResult]] = IO {
       lock.synchronized {
+        pushCount += 1
         var applied = 0
         items.foreach { in =>
           val cur = blobs.get(in.itemKey)
@@ -89,7 +56,7 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
             rev += 1L
             blobs = blobs.updated(
               in.itemKey,
-              CloudSyncItem(in.family, in.itemKey, in.ciphertextB64, in.nonceB64, in.deleted, in.updatedAt, in.deviceId, in.idem, rev)
+              CloudSyncItem(in.family, in.itemKey, in.payload, in.deleted, in.updatedAt, in.deviceId, in.idem, rev)
             )
             applied += 1
         }
@@ -103,37 +70,40 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
       blobs = blobs.updated(item.itemKey, item.copy(revision = rev))
     }
 
-  test("E2eeEnvelopeCrypto: 600k PBKDF2 + AES-256-GCM wrap/unwrap and item roundtrip") {
-    val salt = E2eeEnvelopeCrypto.generateSalt()
-    val dek = E2eeEnvelopeCrypto.generateDek()
-    val pw = "Correct-Horse-Battery-Staple!".toCharArray
-    val kek = E2eeEnvelopeCrypto.deriveKek(pw, salt, E2eeEnvelopeCrypto.DefaultIterations).toOption.get
-    val wrapped = E2eeEnvelopeCrypto.wrapDek(dek, kek, kekVersion = 1).toOption.get
+  test("CloudSyncCodec: managed mode JSON request/response contract roundtrip") {
+    val reqJson = CloudSyncCodec.encodePushRequest(
+      List(
+        CloudSyncPushItem(
+          family = "llm_config",
+          itemKey = "llm:provider:deepseek",
+          payload = Some(Json.obj("providerId" -> "deepseek".asJson)),
+          deleted = false,
+          updatedAt = 1796875000000L,
+          deviceId = "dev-A",
+          idem = "idem-1"
+        )
+      )
+    )
+    val parsedReq = io.circe.parser.parse(reqJson).toOption.get
+    assertEquals(parsedReq.hcursor.downField("mode").as[String].toOption, Some("managed"))
+    val items = parsedReq.hcursor.downField("items").as[List[Json]].toOption.get
+    assertEquals(items.size, 1)
+    assertEquals(items.head.hcursor.downField("mode").as[String].toOption, Some("managed"))
+    assertEquals(items.head.hcursor.downField("itemKey").as[String].toOption, Some("llm:provider:deepseek"))
 
-    val unwrapped = E2eeEnvelopeCrypto.unwrapDek(wrapped.wrappedDekB64, wrapped.dekNonceB64, kek, kekVersion = 1).toOption.get
-    assertEquals(unwrapped.toSeq, dek.toSeq)
-
-    // Wrong password fails unwrap
-    val wrongKek = E2eeEnvelopeCrypto.deriveKek("Wrong-Password-123".toCharArray, salt, E2eeEnvelopeCrypto.DefaultIterations).toOption.get
-    assert(E2eeEnvelopeCrypto.unwrapDek(wrapped.wrappedDekB64, wrapped.dekNonceB64, wrongKek, kekVersion = 1).isLeft)
-
-    // Iterations < 600k rejected
-    assert(E2eeEnvelopeCrypto.deriveKek("Correct-Horse-Battery-Staple!".toCharArray, salt, 100_000).isLeft)
-
-    // Item encrypt/decrypt with AAD binding
-    val aad = "acct-1|secrets|account:openai"
-    val blob = E2eeEnvelopeCrypto.encryptItem("sk-secret-123".getBytes(StandardCharsets.UTF_8), dek, aad).toOption.get
-    val plain = E2eeEnvelopeCrypto.decryptItem(blob.ciphertextB64, blob.nonceB64, unwrapped, aad).toOption.get
-    assertEquals(new String(plain, StandardCharsets.UTF_8), "sk-secret-123")
-    assert(E2eeEnvelopeCrypto.decryptItem(blob.ciphertextB64, blob.nonceB64, unwrapped, "acct-1|secrets|account:other").isLeft)
+    val pullBody =
+      """{"mode":"managed","etag":"\"v1\"","serverTime":1796875000100,"items":[{"family":"secrets","itemKey":"account:oss","mode":"managed","payload":{"name":"oss","value":"s1"},"deleted":false,"updatedAt":1796875000050,"deviceId":"dev-A","idem":"idem-2","revision":1}]}"""
+    val pulled = CloudSyncCodec.decodePullResult(pullBody, None).toOption.get
+    assertEquals(pulled.items.size, 1)
+    assertEquals(pulled.items.head.itemKey, "account:oss")
+    assertEquals(pulled.items.head.payload.flatMap(_.hcursor.downField("name").as[String].toOption), Some("oss"))
   }
 
-  test("Two-device E2EE sync: LLM config + account secrets sync, device-scoped secrets stay isolated") {
-    val cloud = new InMemoryCloudSyncServer
-    val rootA = mkTempDir("e2ee-dev-a-")
-    val rootB = mkTempDir("e2ee-dev-b-")
+  test("Two-device automatic silent sync (no master password): LLM config + account secrets sync, device-scoped secrets stay isolated") {
+    val cloud = new InMemoryManagedSyncServer
+    val rootA = mkTempDir("sync-dev-a-")
+    val rootB = mkTempDir("sync-dev-b-")
 
-    // Seed Device A with LLM provider + config credential + account secret + device-A-only secret
     val credRef = ConfigCredentialStore.mint(rootA, "sk-llm-provider-key-A")
     val cfgJson = Json.obj(
       "llm" -> Json.obj(
@@ -158,32 +128,17 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
       _ <- storeA.create("dev-a-local-ssh", "ssh-key-only-for-A")
       _ <- storeA.setMetadata("dev-a-local-ssh", None, Some("Device A only"), List("local"), Some("device"), Some("dev-A"), Some("Laptop-A"))
 
-      svcA = new AccountCloudSyncService(rootA, () => Some(cloud), () => "dev-A", () => "Laptop-A", () => "acct-1")
-      svcB = new AccountCloudSyncService(rootB, () => Some(cloud), () => "dev-B", () => "Desktop-B", () => "acct-1")
+      svcA = new AccountCloudSyncService(rootA, () => Some(cloud), () => "dev-A", () => "Laptop-A", debounceMs = 10L)
+      svcB = new AccountCloudSyncService(rootB, () => Some(cloud), () => "dev-B", () => "Desktop-B", debounceMs = 10L)
 
-      // Device A enables & initializes E2EE sync
-      stA <- svcA.enableAndInit("MasterPass#2026!".toCharArray)
-      _ = assert(stA.isRight, s"enableAndInit failed: $stA")
-      _ = assert(stA.toOption.get.unlocked)
-      _ = assert(cloud.currentDekMeta.isDefined)
-      _ = assert(cloud.currentDekMeta.get.kdfIterations >= 600_000)
+      // No master password required: syncNow() pushes A and pulls into B silently
+      stA <- svcA.syncNow()
+      _ = assert(stA.isRight, s"syncA failed: $stA")
+      _ = assertEquals(stA.toOption.get.mode, "managed")
+      _ = assert(stA.toOption.get.enabled)
 
-      // Cloud blobs must never contain plaintext values
-      _ = cloud.currentBlobs.values.foreach { b =>
-        assert(!b.ciphertextB64.contains("sk-llm-provider-key-A"))
-        assert(!b.ciphertextB64.contains("oss-secret-value"))
-        assert(!b.ciphertextB64.contains("ssh-key-only-for-A"))
-      }
-
-      // Wrong password on Device B fails unlock
-      badUnlock <- svcB.unlock("WrongPass#999".toCharArray)
-      _ = assert(badUnlock.isLeft)
-      _ = assert(!svcB.isUnlocked)
-
-      // Correct password on Device B unlocks & pulls
-      stB <- svcB.unlock("MasterPass#2026!".toCharArray)
-      _ = assert(stB.isRight, s"unlock failed: $stB")
-      _ = assert(stB.toOption.get.unlocked)
+      stB <- svcB.syncNow()
+      _ = assert(stB.isRight, s"syncB failed: $stB")
 
       // Verify Device B received LLM config & account-scoped secrets, NOT dev-a-local-ssh
       cfgB = io.circe.parser.parse(os.read(nebflow.shared.PathUtil.configJsonReadPath(rootB))).toOption.get
@@ -204,56 +159,50 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
     yield ()
   }
 
-  test("Forgot-password reset atomically clears cloud DEK & blobs and allows re-init with new password") {
-    val cloud = new InMemoryCloudSyncServer
-    val rootA = mkTempDir("e2ee-reset-")
+  test("Debounced background push & login sync trigger silently without echo") {
+    val cloud = new InMemoryManagedSyncServer
+    val rootA = mkTempDir("sync-debounce-a-")
+    val rootB = mkTempDir("sync-debounce-b-")
+    val svcA = new AccountCloudSyncService(rootA, () => Some(cloud), () => "dev-A", () => "Laptop-A", debounceMs = 40L)
+    val svcB = new AccountCloudSyncService(rootB, () => Some(cloud), () => "dev-B", () => "Desktop-B", debounceMs = 40L)
+
+    AccountCloudSyncHooks.register(
+      onSecretChange = (r, _) => if r == rootA then svcA.triggerBackgroundPush(),
+      onConfigChange = r => if r == rootA then svcA.triggerBackgroundPush()
+    )
+
     val storeA = new SecretsStore(rootA / "secrets", rootA)
-    val svcA = new AccountCloudSyncService(rootA, () => Some(cloud), () => "dev-A", () => "Laptop-A", () => "acct-1")
-
     for
-      _ <- storeA.create("api-token", "val-1")
-      st1 <- svcA.enableAndInit("OldPassword#123".toCharArray)
-      _ = assert(st1.isRight)
-      _ = assert(cloud.currentBlobs.nonEmpty)
+      _ <- storeA.create("k1", "v1")
+      _ <- storeA.create("k2", "v2")
+      _ <- IO.sleep(scala.concurrent.duration.FiniteDuration(200, java.util.concurrent.TimeUnit.MILLISECONDS))
+      // Rapid writes coalesced into a single debounced push
+      _ = assertEquals(cloud.pushCount, 1)
 
-      // Lock clears in-memory DEK
-      stLocked <- svcA.lockSync()
-      _ = assert(!stLocked.unlocked)
-
-      // Reset clears cloud & re-inits with new password
-      stReset <- svcA.resetAndClearCloud(Some("NewPassword#456".toCharArray))
-      _ = assert(stReset.isRight)
-      _ = assert(stReset.toOption.get.unlocked)
-
-      // Old password can no longer unlock a fresh device
-      rootB = mkTempDir("e2ee-reset-b-")
-      svcB = new AccountCloudSyncService(rootB, () => Some(cloud), () => "dev-B", () => "Desktop-B", () => "acct-1")
-      oldTry <- svcB.unlock("OldPassword#123".toCharArray)
-      _ = assert(oldTry.isLeft)
-      newTry <- svcB.unlock("NewPassword#456".toCharArray)
-      _ = assert(newTry.isRight)
-      _ = assertEquals(os.read(rootB / "secrets" / "api-token"), "val-1")
+      // Trigger login sync on Device B
+      _ = svcB.triggerLoginSync()
+      _ <- IO.sleep(scala.concurrent.duration.FiniteDuration(150, java.util.concurrent.TimeUnit.MILLISECONDS))
+      _ = assertEquals(os.read(rootB / "secrets" / "k1"), "v1")
+      _ = assertEquals(os.read(rootB / "secrets" / "k2"), "v2")
     yield ()
   }
 
   test("LWW conflict resolution keeps deterministic winner and records loser in history") {
-    val cloud = new InMemoryCloudSyncServer
-    val rootA = mkTempDir("e2ee-lww-a-")
+    val cloud = new InMemoryManagedSyncServer
+    val rootA = mkTempDir("sync-lww-a-")
     val storeA = new SecretsStore(rootA / "secrets", rootA)
-    val svcA = new AccountCloudSyncService(rootA, () => Some(cloud), () => "dev-A", () => "Laptop-A", () => "acct-1")
+    val svcA = new AccountCloudSyncService(rootA, () => Some(cloud), () => "dev-A", () => "Laptop-A", debounceMs = 10L)
 
     for
       _ <- storeA.create("shared-key", "local-newer-value")
-      _ <- svcA.enableAndInit("MasterPass#2026!".toCharArray)
+      _ <- svcA.syncNow()
       st1 = svcA.readState()
       localEntry = st1.entries("account:shared-key")
 
-      // Inject an older remote version into cloud; local must win and record loser in history
       olderRemote = CloudSyncItem(
         family = "secrets",
         itemKey = "account:shared-key",
-        ciphertextB64 = "ignored",
-        nonceB64 = "ignored",
+        payload = Some(Json.obj("name" -> "shared-key".asJson, "value" -> "older-val".asJson)),
         deleted = false,
         updatedAt = localEntry.updatedAt - 5000L,
         deviceId = "dev-Z",
@@ -268,8 +217,8 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
     yield ()
   }
 
-  test("SecretsCatalog backward compatibility & SecretsRoutes scope metadata") {
-    val root = mkTempDir("e2ee-catalog-compat-")
+  test("SecretsCatalog backward compatibility & SecretsStore scope metadata") {
+    val root = mkTempDir("sync-catalog-compat-")
     os.makeDir.all(root / "secrets")
     os.write(root / "secrets" / "legacy-key", "v1")
     os.write(

@@ -69,7 +69,10 @@ class NeblinkService private (
   /** Presence service — set by GatewayMain so status endpoint can check direct WS connections. */
   @volatile private var _presenceService: Option[NeblinkPresenceService] = None
 
-  def setRelayClient(client: Option[NeblinkClient]): Unit = _relayClient = client
+  def setRelayClient(client: Option[NeblinkClient]): Unit =
+    _relayClient = client
+    if client.isDefined then nebflow.core.secrets.AccountCloudSyncHooks.notifyAccountSessionReady()
+    else nebflow.core.secrets.AccountCloudSyncHooks.notifyAccountSessionCleared()
   def relayClientOpt: Option[NeblinkClient] = _relayClient
 
   def setRelayTunnel(tunnel: NeblinkRelayTunnel): Unit = _relayTunnel = Some(tunnel)

@@ -4,7 +4,7 @@ import cats.effect.IO
 import io.circe.{Json, JsonObject, parser}
 import io.circe.syntax.*
 import nebflow.core.{AtomicJson, CredentialFileAcl}
-import nebflow.core.secrets.{AccountCloudSyncHooks, E2eeEnvelopeCrypto, SecretsCatalog, SecretsStore}
+import nebflow.core.secrets.{AccountCloudSyncHooks, SecretsCatalog, SecretsStore}
 import nebflow.neblink.core.*
 import nebflow.shared.{NebflowLogger, PathUtil}
 
@@ -12,47 +12,42 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, StandardCopyOption, StandardOpenOption}
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
-import java.util.Base64
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.{ConcurrentHashMap, Executors, ScheduledFuture, TimeUnit}
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 
 /**
- * 账号级 LLM 配置与密钥端到端加密（E2EE）云端同步引擎（M1）。
+ * 账号级 LLM 配置与密钥全自动静默云端同步引擎（免独立主密码，服务端托管加密）。
  *
- * 三裁口径：
- *   1. 零知识恢复：独立同步主密码（无恢复码），`PBKDF2WithHmacSHA256`（≥600,000 次）派生 `KEK`
- *      包裹随机 256-bit `DEK`；主密码、`KEK`、明文 `DEK` 仅驻留内存，永不上行、永不落明文磁盘；
- *      忘密时提供显式清空云端密文并重设主密码。
- *   2. 同步范围：`llm.providers`（`llm_config` 族）+ 全部 `secrets/` 凭据库（含 `config-<uuid>` 与
- *      具名密钥、`secrets-meta.json`，`secrets` 族）。
- *   3. 设备标识与作用域隔离：`account:<name>` 跨设备通用；`device:<deviceId>:<name>` 仅属于指定设备，
- *      拉取同步时严格过滤，绝不把 A 设备的专属密钥落入 B 设备。
- *   4. 冲突策略：LWW（`updatedAt` → `deviceId` → `idem`）自动收敛，落败版本保留进 `history`（最多 8 版）。
+ * 核心行为：
+ *   1. 账号登录态就绪（`NeblinkService.setRelayClient(Some(...))`）后自动静默拉取云端快照并与本地合并；
+ *   2. 本地修改 `llm.providers` 或 `secrets/` 后自动静默防抖推送到 `neblink-server`
+ *      （`GET / PUT /api/v1/account/sync`，`mode: "managed"`，沿用现有 Bearer token）；
+ *   3. 设备标识与作用域严格隔离：`account:<name>` 跨设备通用；`device:<deviceId>:<name>` 仅属于指定设备，
+ *      拉取同步时严格过滤，绝不把 A 设备的专属密钥落入 B 设备；
+ *   4. 冲突策略：LWW（`updatedAt` → `deviceId` → `idem`）自动收敛，落败版本保留进 `history`（最多 8 版）；
+ *   5. 严禁在任何日志/报错中打印密钥明文或 payload 明文。
  */
 final class AccountCloudSyncService(
   val dataRoot: os.Path,
   transportProvider: () => Option[CloudSyncTransport],
   localDeviceIdProvider: () => String,
   localDeviceNameProvider: () => String,
-  accountScopeProvider: () => String = () => AccountSyncStore.accountScope()
+  val debounceMs: Long = AccountCloudSyncService.DefaultDebounceMs
 ):
 
   import AccountCloudSyncService.*
 
-  private val logger = NebflowLogger.forName("nebflow.account-e2ee-sync")
+  private val logger = NebflowLogger.forName("nebflow.account-sync")
   private val lock = new ReentrantLock()
-  private val bgExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r =>
-    val t = new Thread(r, "stand-e2ee-sync-push")
+  private val scheduler = Executors.newSingleThreadScheduledExecutor { r =>
+    val t = new Thread(r, "stand-account-sync")
     t.setDaemon(true)
     t
   }
-
-  @volatile private var unlockedDek: Option[Array[Byte]] = None
-  @volatile private var cachedCloudInitialized: Option[Boolean] = None
+  private val pendingPushRef = new AtomicReference[Option[ScheduledFuture[?]]](None)
 
   def stateFile: os.Path = dataRoot / StateFileName
-
-  def isUnlocked: Boolean = unlockedDek.isDefined
 
   def readState(): SyncState =
     val f = stateFile
@@ -62,327 +57,153 @@ final class AccountCloudSyncService(
   private def writeState(st: SyncState): Unit =
     AtomicJson.writeSyncRestricted(stateFile, encodeState(st))
 
-  private def clearDekInMemory(): Unit =
-    unlockedDek.foreach(E2eeEnvelopeCrypto.zeroize)
-    unlockedDek = None
-
-  def status(probeCloud: Boolean = true): IO[SyncStatus] = IO.defer {
+  def status(): IO[SyncStatus] = IO.defer {
     val st = readState()
     val devId = localDeviceIdProvider()
     val devName = localDeviceNameProvider()
     val llmCount = st.entries.values.count(e => !e.deleted && e.family == FamilyLlmConfig)
     val secCount = st.entries.values.count(e => !e.deleted && e.family == FamilySecrets)
-    val cloudProbeIO: IO[Option[Boolean]] =
-      if !probeCloud then IO.pure(cachedCloudInitialized)
-      else
-        transportProvider() match
-          case None => IO.pure(cachedCloudInitialized)
-          case Some(tr) =>
-            tr.syncDekGet().map {
-              case Right(resp) =>
-                cachedCloudInitialized = Some(resp.initialized)
-                Some(resp.initialized)
-              case Left(_) => cachedCloudInitialized
-            }
-    cloudProbeIO.map { cloudInit =>
+    IO.pure(
       SyncStatus(
-        enabled = st.enabled,
-        cloudInitialized = cloudInit.getOrElse(false),
-        unlocked = isUnlocked,
+        enabled = true,
+        mode = CloudSyncCodec.SyncModeManaged,
+        connected = transportProvider().isDefined,
         deviceId = devId,
         deviceName = devName,
         lastSyncAt = st.lastSyncAt,
         lastError = st.lastError,
-        kekVersion = st.kekVersion,
         syncedLlmCount = llmCount,
         syncedSecretCount = secCount
       )
-    }
+    )
   }
 
   /**
-   * 开启并初始化 E2EE 同步：
-   *   - 若云端尚未初始化（`initialized == false`）：生成随机 256-bit DEK 与随机 salt，
-   *     用主密码派生 KEK 包裹 DEK 并上传 `PUT /api/account/sync/dek`，随后执行首次双向同步；
-   *   - 若云端已初始化（`initialized == true`）：尝试用该主密码解包云端 DEK（防止新设备误覆盖既有云端密文）。
-   */
-  def enableAndInit(masterPassword: Array[Char]): IO[Either[String, SyncStatus]] =
-    if masterPassword == null || masterPassword.length < MinMasterPasswordLen then
-      E2eeEnvelopeCrypto.zeroizeChars(masterPassword)
-      IO.pure(Left(s"Master password must be at least $MinMasterPasswordLen characters"))
-    else
-      transportProvider() match
-        case None =>
-          E2eeEnvelopeCrypto.zeroizeChars(masterPassword)
-          IO.pure(Left("NebLink cloud transport is not available (please log in first)"))
-        case Some(tr) =>
-          tr.syncDekGet().flatMap {
-            case Left(err) =>
-              E2eeEnvelopeCrypto.zeroizeChars(masterPassword)
-              IO.pure(Left(s"Failed to check cloud DEK status: $err"))
-            case Right(resp) if resp.initialized && resp.meta.isDefined =>
-              // 云端已有 DEK：直接用主密码解包验证并开启
-              unwrapAndActivate(resp.meta.get, masterPassword)
-            case Right(_) =>
-              val salt = E2eeEnvelopeCrypto.generateSalt()
-              val dek = E2eeEnvelopeCrypto.generateDek()
-              val kekRes = E2eeEnvelopeCrypto.deriveKek(masterPassword, salt, E2eeEnvelopeCrypto.DefaultIterations)
-              E2eeEnvelopeCrypto.zeroizeChars(masterPassword)
-              kekRes match
-                case Left(err) =>
-                  E2eeEnvelopeCrypto.zeroize(dek)
-                  IO.pure(Left(err))
-                case Right(kek) =>
-                  val wrapRes = E2eeEnvelopeCrypto.wrapDek(dek, kek, kekVersion = 1)
-                  E2eeEnvelopeCrypto.zeroize(kek)
-                  wrapRes match
-                    case Left(err) =>
-                      E2eeEnvelopeCrypto.zeroize(dek)
-                      IO.pure(Left(err))
-                    case Right(wrapped) =>
-                      val putReq = CloudDekPutRequest(
-                        kdfSalt = Base64.getEncoder.encodeToString(salt),
-                        kdfIterations = E2eeEnvelopeCrypto.DefaultIterations,
-                        kekVersion = 1,
-                        wrappedDekB64 = wrapped.wrappedDekB64,
-                        dekNonceB64 = wrapped.dekNonceB64
-                      )
-                      tr.syncDekPut(putReq).flatMap {
-                        case Left(err) =>
-                          E2eeEnvelopeCrypto.zeroize(dek)
-                          IO.pure(Left(s"Failed to upload wrapped DEK: $err"))
-                        case Right(_) =>
-                          IO.blocking {
-                            lock.lock()
-                            try
-                              clearDekInMemory()
-                              unlockedDek = Some(dek)
-                              cachedCloudInitialized = Some(true)
-                              val st = readState().copy(enabled = true, kekVersion = 1, lastError = None)
-                              writeState(st)
-                            finally lock.unlock()
-                          } *> syncNow().flatMap {
-                            case Left(syncErr) =>
-                              IO.blocking {
-                                val st = readState().copy(lastError = Some(syncErr))
-                                writeState(st)
-                              } *> status(probeCloud = false).map(Right(_))
-                            case Right(_) =>
-                              status(probeCloud = false).map(Right(_))
-                          }
-                      }
-          }
-
-  /**
-   * 输入独立同步主密码解锁本地内存 DEK，并立即执行一次拉取+推送同步。
-   */
-  def unlock(masterPassword: Array[Char]): IO[Either[String, SyncStatus]] =
-    if masterPassword == null || masterPassword.isEmpty then
-      E2eeEnvelopeCrypto.zeroizeChars(masterPassword)
-      IO.pure(Left("Master password must not be empty"))
-    else
-      transportProvider() match
-        case None =>
-          E2eeEnvelopeCrypto.zeroizeChars(masterPassword)
-          IO.pure(Left("NebLink cloud transport is not available (please log in first)"))
-        case Some(tr) =>
-          tr.syncDekGet().flatMap {
-            case Left(err) =>
-              E2eeEnvelopeCrypto.zeroizeChars(masterPassword)
-              IO.pure(Left(s"Failed to fetch cloud DEK: $err"))
-            case Right(resp) =>
-              resp.meta match
-                case None =>
-                  E2eeEnvelopeCrypto.zeroizeChars(masterPassword)
-                  cachedCloudInitialized = Some(false)
-                  IO.pure(Left("Cloud E2EE sync is not initialized yet"))
-                case Some(meta) =>
-                  cachedCloudInitialized = Some(true)
-                  unwrapAndActivate(meta, masterPassword)
-          }
-
-  private def unwrapAndActivate(meta: CloudDekMeta, masterPassword: Array[Char]): IO[Either[String, SyncStatus]] =
-    val dekRes: Either[String, Array[Byte]] =
-      try
-        val salt = Base64.getDecoder.decode(meta.kdfSalt)
-        E2eeEnvelopeCrypto.deriveKek(masterPassword, salt, meta.kdfIterations).flatMap { kek =>
-          try E2eeEnvelopeCrypto.unwrapDek(meta.wrappedDekB64, meta.dekNonceB64, kek, meta.kekVersion)
-          finally E2eeEnvelopeCrypto.zeroize(kek)
-        }
-      catch case e: Exception => Left(s"Invalid KDF salt: ${e.getMessage}")
-      finally E2eeEnvelopeCrypto.zeroizeChars(masterPassword)
-
-    dekRes match
-      case Left(err) => IO.pure(Left(err))
-      case Right(dek) =>
-        IO.blocking {
-          lock.lock()
-          try
-            clearDekInMemory()
-            unlockedDek = Some(dek)
-            val st = readState().copy(enabled = true, kekVersion = meta.kekVersion, lastError = None)
-            writeState(st)
-          finally lock.unlock()
-        } *> syncNow().flatMap {
-          case Left(syncErr) =>
-            IO.blocking {
-              val st = readState().copy(lastError = Some(syncErr))
-              writeState(st)
-            } *> status(probeCloud = false).map(Right(_))
-          case Right(_) =>
-            status(probeCloud = false).map(Right(_))
-        }
-
-  def lockSync(): IO[SyncStatus] =
-    IO.blocking {
-      lock.lock()
-      try clearDekInMemory()
-      finally lock.unlock()
-    } *> status(probeCloud = false)
-
-  def disable(): IO[SyncStatus] =
-    IO.blocking {
-      lock.lock()
-      try
-        clearDekInMemory()
-        val st = readState().copy(enabled = false, lastError = None)
-        writeState(st)
-      finally lock.unlock()
-    } *> status(probeCloud = false)
-
-  /**
-   * 忘密重置：原子清空云端 `meta` 与全部 `blobs`（`DELETE /api/account/sync/dek`），
-   * 清空本地同步游标与内存 DEK；若传入新主密码，则立即重新初始化并推送本机当前配置与密钥。
-   */
-  def resetAndClearCloud(newMasterPassword: Option[Array[Char]] = None): IO[Either[String, SyncStatus]] =
-    transportProvider() match
-      case None =>
-        newMasterPassword.foreach(E2eeEnvelopeCrypto.zeroizeChars)
-        IO.pure(Left("NebLink cloud transport is not available (please log in first)"))
-      case Some(tr) =>
-        tr.syncDekDelete().flatMap {
-          case Left(err) =>
-            newMasterPassword.foreach(E2eeEnvelopeCrypto.zeroizeChars)
-            IO.pure(Left(s"Failed to clear cloud E2EE store: $err"))
-          case Right(()) =>
-            IO.blocking {
-              lock.lock()
-              try
-                clearDekInMemory()
-                cachedCloudInitialized = Some(false)
-                writeState(SyncState(enabled = false))
-              finally lock.unlock()
-            } *> (newMasterPassword match
-              case Some(pw) => enableAndInit(pw)
-              case None => status(probeCloud = false).map(Right(_))
-            )
-        }
-
-  /**
-   * 执行一次完整的加密同步（Pull + 设备作用域过滤 + LWW 合并 + Push 本地增量/墓碑）。
+   * 执行一次完整的双向静默同步（Pull + 设备作用域过滤 + LWW 合并 + Push 本地增量/墓碑）。
    */
   def syncNow(): IO[Either[String, SyncStatus]] = IO.defer {
-    (transportProvider(), unlockedDek) match
-      case (None, _) => IO.pure(Left("NebLink cloud transport is not available"))
-      case (_, None) => IO.pure(Left("E2EE sync is locked"))
-      case (Some(tr), Some(dek)) =>
+    transportProvider() match
+      case None => IO.pure(Left("NebLink cloud transport is not available"))
+      case Some(tr) =>
         val st0 = readState()
-        if !st0.enabled then IO.pure(Left("E2EE sync is disabled"))
-        else
-          for
-            pullRes <- tr.syncPull(since = st0.lastCursor, ifNoneMatch = st0.lastEtag)
-            res <- pullRes match
-              case Left(err) =>
-                IO.blocking {
-                  lock.lock()
-                  try writeState(readState().copy(lastError = Some(err)))
-                  finally lock.unlock()
-                }.as(Left(err))
-              case Right(pulled) =>
-                IO.blocking {
-                  lock.lock()
-                  try
-                    val currentSt = readState()
-                    val afterPull = applyPulledItems(currentSt, pulled, dek)
-                    val (pushItems, afterCollect) = collectLocalDelta(afterPull, dek)
-                    (afterCollect, pushItems)
-                  finally lock.unlock()
-                }.flatMap { case (stAfterPull, pushItems) =>
-                  if pushItems.isEmpty then
-                    IO.blocking {
-                      lock.lock()
-                      try
-                        val finalSt = stAfterPull.copy(
-                          lastSyncAt = Some(pulled.serverTime),
-                          lastEtag = pulled.etag.orElse(stAfterPull.lastEtag),
-                          lastError = None
-                        )
-                        writeState(finalSt)
-                      finally lock.unlock()
-                    } *> status(probeCloud = false).map(Right(_))
-                  else
-                    tr.syncPush(pushItems).flatMap {
-                      case Left(pushErr) =>
-                        IO.blocking {
-                          lock.lock()
-                          try writeState(stAfterPull.copy(lastError = Some(pushErr)))
-                          finally lock.unlock()
-                        }.as(Left(pushErr))
-                      case Right(pushed) =>
-                        IO.blocking {
-                          lock.lock()
-                          try
-                            val finalSt = stAfterPull.copy(
-                              lastSyncAt = Some(pushed.serverTime),
-                              lastEtag = pushed.etag.orElse(pulled.etag).orElse(stAfterPull.lastEtag),
-                              lastError = None
-                            )
-                            writeState(finalSt)
-                          finally lock.unlock()
-                        } *> status(probeCloud = false).map(Right(_))
-                    }
-                }
-          yield res
+        for
+          pullRes <- tr.syncPull(since = st0.lastCursor, ifNoneMatch = st0.lastEtag)
+          res <- pullRes match
+            case Left(err) =>
+              IO.blocking {
+                lock.lock()
+                try writeState(readState().copy(lastError = Some(err)))
+                finally lock.unlock()
+              }.as(Left(err))
+            case Right(pulled) =>
+              IO.blocking {
+                lock.lock()
+                try
+                  val currentSt = readState()
+                  val afterPull = applyPulledItems(currentSt, pulled)
+                  val (pushItems, afterCollect) = collectLocalDelta(afterPull)
+                  (afterCollect, pushItems)
+                finally lock.unlock()
+              }.flatMap { case (stAfterPull, pushItems) =>
+                if pushItems.isEmpty then
+                  IO.blocking {
+                    lock.lock()
+                    try
+                      val finalSt = stAfterPull.copy(
+                        lastSyncAt = Some(pulled.serverTime),
+                        lastEtag = pulled.etag.orElse(stAfterPull.lastEtag),
+                        lastError = None
+                      )
+                      writeState(finalSt)
+                    finally lock.unlock()
+                  } *> status().map(Right(_))
+                else
+                  tr.syncPush(pushItems).flatMap {
+                    case Left(pushErr) =>
+                      IO.blocking {
+                        lock.lock()
+                        try writeState(stAfterPull.copy(lastError = Some(pushErr)))
+                        finally lock.unlock()
+                      }.as(Left(pushErr))
+                    case Right(pushed) =>
+                      IO.blocking {
+                        lock.lock()
+                        try
+                          val finalSt = stAfterPull.copy(
+                            lastSyncAt = Some(pushed.serverTime),
+                            lastEtag = pushed.etag.orElse(pulled.etag).orElse(stAfterPull.lastEtag),
+                            lastError = None
+                          )
+                          writeState(finalSt)
+                        finally lock.unlock()
+                      } *> status().map(Right(_))
+                  }
+              }
+        yield res
   }
 
-  /** 非阻塞触发后台推送（本地写钩子调用；未开启或未解锁时零开销直接返回）。 */
-  def triggerBackgroundPush(): Unit =
-    if isUnlocked && readState().enabled && transportProvider().isDefined then
+  /** 账号登录态就绪后非阻塞触发静默拉取+合并同步。 */
+  def triggerLoginSync(): Unit =
+    if transportProvider().isDefined then
       try
-        bgExecutor.submit(new Runnable {
-          override def run(): Unit =
-            try
-              import cats.effect.unsafe.implicits.global
-              syncNow().unsafeRunSync()
-            catch case e: Throwable => logger.warnSync(s"Background E2EE sync failed: ${e.getMessage}")
-        })
+        scheduler.execute(() => runSyncSafe("login"))
       catch case _: Throwable => ()
 
-  // ── Pull 解密 + 设备作用域隔离 + LWW 合并 ─────────────────────────────────
+  /** 本地写钩子触发的防抖静默推送（多次连续写入合并为单次远端同步）。 */
+  def triggerBackgroundPush(): Unit =
+    if transportProvider().isDefined then
+      try
+        val prev = pendingPushRef.getAndSet(None)
+        prev.foreach(_.cancel(false))
+        val delay = math.max(0L, debounceMs)
+        val future = scheduler.schedule(
+          new Runnable {
+            override def run(): Unit =
+              pendingPushRef.set(None)
+              runSyncSafe("push")
+          },
+          delay,
+          TimeUnit.MILLISECONDS
+        )
+        pendingPushRef.set(Some(future))
+      catch case _: Throwable => ()
 
-  private def applyPulledItems(state: SyncState, pulled: CloudSyncPullResult, dek: Array[Byte]): SyncState =
+  /** 登出时取消尚未执行的防抖推送任务。 */
+  def cancelPendingPush(): Unit =
+    pendingPushRef.getAndSet(None).foreach(_.cancel(false))
+
+  private def runSyncSafe(reason: String): Unit =
+    try
+      import cats.effect.unsafe.implicits.global
+      syncNow().unsafeRunSync() match
+        case Left(err) => logger.warnSync(s"[account-sync:$reason] sync deferred: $err")
+        case Right(_) => ()
+    catch case e: Throwable => logger.warnSync(s"[account-sync:$reason] sync error: ${e.getClass.getSimpleName}")
+
+  // ── Pull 解码 + 设备作用域隔离 + LWW 合并 ─────────────────────────────────
+
+  private def applyPulledItems(state: SyncState, pulled: CloudSyncPullResult): SyncState =
     if pulled.notModified || pulled.items.isEmpty then state
     else
       val localDevId = localDeviceIdProvider()
-      val acctScope = accountScopeProvider()
       var st = state
       pulled.items.foreach { item =>
         if item.family == FamilySecrets then
           parseSecretItemKey(item.itemKey) match
             case Some((scope, targetDevIdOpt, secretName)) =>
-              // 🔴 设备作用域强隔离：非本机 device 专属密钥绝不解密、绝不写入本机
+              // 🔴 设备作用域强隔离：非本机 device 专属密钥绝不落地本机
               val allowedForThisDevice =
                 scope == SecretsCatalog.ScopeAccount || targetDevIdOpt.contains(localDevId)
               if allowedForThisDevice then
-                st = mergeRemoteSecret(st, item, secretName, scope, targetDevIdOpt, dek, acctScope)
+                st = mergeRemoteSecret(st, item, secretName, scope, targetDevIdOpt)
             case None =>
-              logger.warnSync(s"[e2ee-sync] skipping unknown secret itemKey: ${item.itemKey}")
+              logger.warnSync(s"[account-sync] skipping unknown secret itemKey: ${item.itemKey}")
         else if item.family == FamilyLlmConfig then
           parseLlmItemKey(item.itemKey) match
             case Some(providerId) =>
-              st = mergeRemoteLlmProvider(st, item, providerId, dek, acctScope)
+              st = mergeRemoteLlmProvider(st, item, providerId)
             case None =>
-              logger.warnSync(s"[e2ee-sync] skipping unknown llm_config itemKey: ${item.itemKey}")
+              logger.warnSync(s"[account-sync] skipping unknown llm_config itemKey: ${item.itemKey}")
       }
       st
 
@@ -391,14 +212,11 @@ final class AccountCloudSyncService(
     item: CloudSyncItem,
     secretName: String,
     scope: String,
-    targetDevIdOpt: Option[String],
-    dek: Array[Byte],
-    acctScope: String
+    targetDevIdOpt: Option[String]
   ): SyncState =
     val existingOpt = st.entries.get(item.itemKey)
     val cmp = existingOpt.map(e => compareRank(item.updatedAt, item.deviceId, item.idem, e.updatedAt, e.deviceId, e.idem)).getOrElse(1)
     if cmp < 0 then
-      // 本地版本胜出：落败远端版本记入 history
       val updatedEntry = existingOpt.get.withHistory(
         SyncHistoryEntry(item.updatedAt, item.deviceId, item.idem, item.deleted, existingOpt.get.deviceId)
       )
@@ -406,7 +224,6 @@ final class AccountCloudSyncService(
     else if cmp == 0 then
       st
     else
-      // 远端胜出
       val history = existingOpt.map(e =>
         (SyncHistoryEntry(e.updatedAt, e.deviceId, e.idem, e.deleted, item.deviceId) +: e.history).take(MaxHistory)
       ).getOrElse(Vector.empty)
@@ -426,40 +243,30 @@ final class AccountCloudSyncService(
         )
         st.copy(entries = st.entries.updated(item.itemKey, entry))
       else
-        val aad = itemAad(acctScope, FamilySecrets, item.itemKey)
-        E2eeEnvelopeCrypto.decryptItem(item.ciphertextB64, item.nonceB64, dek, aad) match
-          case Left(err) =>
-            logger.warnSync(s"[e2ee-sync] failed to decrypt secret ${item.itemKey}: $err")
+        item.payload.flatMap(decodeSecretPayload) match
+          case None =>
+            logger.warnSync(s"[account-sync] invalid remote secret payload for ${item.itemKey}")
             st
-          case Right(plainBytes) =>
-            val plainStr = new String(plainBytes, StandardCharsets.UTF_8)
-            E2eeEnvelopeCrypto.zeroize(plainBytes)
-            parser.parse(plainStr).toOption.flatMap(decodeSecretPayload) match
-              case None =>
-                logger.warnSync(s"[e2ee-sync] invalid decrypted secret payload for ${item.itemKey}")
-                st
-              case Some(sec) =>
-                AccountCloudSyncHooks.withSuppressed {
-                  writeLocalSecret(sec.copy(scope = scope, deviceId = targetDevIdOpt.orElse(sec.deviceId)))
-                }
-                val entry = LocalSyncEntry(
-                  family = FamilySecrets,
-                  itemKey = item.itemKey,
-                  updatedAt = item.updatedAt,
-                  deviceId = item.deviceId,
-                  idem = item.idem,
-                  deleted = false,
-                  contentHash = sha256Hex(plainStr),
-                  history = history
-                )
-                st.copy(entries = st.entries.updated(item.itemKey, entry))
+          case Some(sec) =>
+            AccountCloudSyncHooks.withSuppressed {
+              writeLocalSecret(sec.copy(scope = scope, deviceId = targetDevIdOpt.orElse(sec.deviceId)))
+            }
+            val entry = LocalSyncEntry(
+              family = FamilySecrets,
+              itemKey = item.itemKey,
+              updatedAt = item.updatedAt,
+              deviceId = item.deviceId,
+              idem = item.idem,
+              deleted = false,
+              contentHash = sha256Hex(encodeSecretPayload(sec).noSpaces),
+              history = history
+            )
+            st.copy(entries = st.entries.updated(item.itemKey, entry))
 
   private def mergeRemoteLlmProvider(
     st: SyncState,
     item: CloudSyncItem,
-    providerId: String,
-    dek: Array[Byte],
-    acctScope: String
+    providerId: String
   ): SyncState =
     val existingOpt = st.entries.get(item.itemKey)
     val cmp = existingOpt.map(e => compareRank(item.updatedAt, item.deviceId, item.idem, e.updatedAt, e.deviceId, e.idem)).getOrElse(1)
@@ -490,40 +297,32 @@ final class AccountCloudSyncService(
         )
         st.copy(entries = st.entries.updated(item.itemKey, entry))
       else
-        val aad = itemAad(acctScope, FamilyLlmConfig, item.itemKey)
-        E2eeEnvelopeCrypto.decryptItem(item.ciphertextB64, item.nonceB64, dek, aad) match
-          case Left(err) =>
-            logger.warnSync(s"[e2ee-sync] failed to decrypt llm_config ${item.itemKey}: $err")
+        item.payload.flatMap(_.hcursor.downField("config").focus) match
+          case None =>
+            logger.warnSync(s"[account-sync] invalid remote llm_config payload for ${item.itemKey}")
             st
-          case Right(plainBytes) =>
-            val plainStr = new String(plainBytes, StandardCharsets.UTF_8)
-            E2eeEnvelopeCrypto.zeroize(plainBytes)
-            parser.parse(plainStr).toOption.flatMap(_.hcursor.downField("config").focus) match
-              case None =>
-                logger.warnSync(s"[e2ee-sync] invalid decrypted llm_config payload for ${item.itemKey}")
-                st
-              case Some(providerJson) =>
-                AccountCloudSyncHooks.withSuppressed {
-                  upsertLocalLlmProvider(providerId, providerJson)
-                }
-                val entry = LocalSyncEntry(
-                  family = FamilyLlmConfig,
-                  itemKey = item.itemKey,
-                  updatedAt = item.updatedAt,
-                  deviceId = item.deviceId,
-                  idem = item.idem,
-                  deleted = false,
-                  contentHash = sha256Hex(plainStr),
-                  history = history
-                )
-                st.copy(entries = st.entries.updated(item.itemKey, entry))
+          case Some(providerJson) =>
+            val canonical = Json.obj("providerId" -> providerId.asJson, "config" -> providerJson)
+            AccountCloudSyncHooks.withSuppressed {
+              upsertLocalLlmProvider(providerId, providerJson)
+            }
+            val entry = LocalSyncEntry(
+              family = FamilyLlmConfig,
+              itemKey = item.itemKey,
+              updatedAt = item.updatedAt,
+              deviceId = item.deviceId,
+              idem = item.idem,
+              deleted = false,
+              contentHash = sha256Hex(canonical.noSpaces),
+              history = history
+            )
+            st.copy(entries = st.entries.updated(item.itemKey, entry))
 
-  // ── Push 本地增量收集与加密 ───────────────────────────────────────────────
+  // ── Push 本地增量收集 ─────────────────────────────────────────────────────
 
-  private def collectLocalDelta(state: SyncState, dek: Array[Byte]): (List[CloudSyncPushItem], SyncState) =
+  private def collectLocalDelta(state: SyncState): (List[CloudSyncPushItem], SyncState) =
     val localDevId = localDeviceIdProvider()
     val localDevName = localDeviceNameProvider()
-    val acctScope = accountScopeProvider()
     val now = System.currentTimeMillis()
     val out = scala.collection.mutable.ListBuffer.empty[CloudSyncPushItem]
     var entries = state.entries
@@ -534,19 +333,14 @@ final class AccountCloudSyncService(
     localProviders.foreach { case (pid, pJson) =>
       val itemKey = llmItemKey(pid)
       activeLlmKeys += itemKey
-      val plainJson = Json.obj("providerId" -> pid.asJson, "config" -> pJson).noSpaces
-      val hash = sha256Hex(plainJson)
+      val payloadJson = Json.obj("providerId" -> pid.asJson, "config" -> pJson)
+      val hash = sha256Hex(payloadJson.noSpaces)
       val prev = entries.get(itemKey)
       if prev.forall(e => e.deleted || e.contentHash != hash) then
-        val aad = itemAad(acctScope, FamilyLlmConfig, itemKey)
-        E2eeEnvelopeCrypto.encryptItem(plainJson.getBytes(StandardCharsets.UTF_8), dek, aad) match
-          case Right(blob) =>
-            val ts = math.max(now, prev.map(_.updatedAt + 1L).getOrElse(now))
-            val idem = java.util.UUID.randomUUID().toString.take(12)
-            out += CloudSyncPushItem(FamilyLlmConfig, itemKey, blob.ciphertextB64, blob.nonceB64, deleted = false, ts, localDevId, idem)
-            entries = entries.updated(itemKey, LocalSyncEntry(FamilyLlmConfig, itemKey, ts, localDevId, idem, deleted = false, hash, prev.map(_.history).getOrElse(Vector.empty)))
-          case Left(err) =>
-            logger.warnSync(s"[e2ee-sync] encrypt llm_config $itemKey failed: $err")
+        val ts = math.max(now, prev.map(_.updatedAt + 1L).getOrElse(now))
+        val idem = java.util.UUID.randomUUID().toString.take(12)
+        out += CloudSyncPushItem(FamilyLlmConfig, itemKey, Some(payloadJson), deleted = false, ts, localDevId, idem)
+        entries = entries.updated(itemKey, LocalSyncEntry(FamilyLlmConfig, itemKey, ts, localDevId, idem, deleted = false, hash, prev.map(_.history).getOrElse(Vector.empty)))
     }
 
     // 2. 收集本地 Secrets（含 config-<uuid> 与具名密钥）
@@ -555,19 +349,14 @@ final class AccountCloudSyncService(
     localSecrets.foreach { sec =>
       val itemKey = secretItemKey(sec.scope, sec.deviceId.getOrElse(localDevId), sec.name)
       activeSecretKeys += itemKey
-      val plainJson = encodeSecretPayload(sec).noSpaces
-      val hash = sha256Hex(plainJson)
+      val payloadJson = encodeSecretPayload(sec)
+      val hash = sha256Hex(payloadJson.noSpaces)
       val prev = entries.get(itemKey)
       if prev.forall(e => e.deleted || e.contentHash != hash) then
-        val aad = itemAad(acctScope, FamilySecrets, itemKey)
-        E2eeEnvelopeCrypto.encryptItem(plainJson.getBytes(StandardCharsets.UTF_8), dek, aad) match
-          case Right(blob) =>
-            val ts = math.max(now, prev.map(_.updatedAt + 1L).getOrElse(now))
-            val idem = java.util.UUID.randomUUID().toString.take(12)
-            out += CloudSyncPushItem(FamilySecrets, itemKey, blob.ciphertextB64, blob.nonceB64, deleted = false, ts, localDevId, idem)
-            entries = entries.updated(itemKey, LocalSyncEntry(FamilySecrets, itemKey, ts, localDevId, idem, deleted = false, hash, prev.map(_.history).getOrElse(Vector.empty)))
-          case Left(err) =>
-            logger.warnSync(s"[e2ee-sync] encrypt secret $itemKey failed: $err")
+        val ts = math.max(now, prev.map(_.updatedAt + 1L).getOrElse(now))
+        val idem = java.util.UUID.randomUUID().toString.take(12)
+        out += CloudSyncPushItem(FamilySecrets, itemKey, Some(payloadJson), deleted = false, ts, localDevId, idem)
+        entries = entries.updated(itemKey, LocalSyncEntry(FamilySecrets, itemKey, ts, localDevId, idem, deleted = false, hash, prev.map(_.history).getOrElse(Vector.empty)))
     }
 
     // 3. 检测本地已删除项 → 发送墓碑（仅针对之前在本机活跃且属于本机作用域的条目）
@@ -584,7 +373,7 @@ final class AccountCloudSyncService(
         if ownedTombstone then
           val ts = math.max(now, e.updatedAt + 1L)
           val idem = java.util.UUID.randomUUID().toString.take(12)
-          out += CloudSyncPushItem(e.family, k, "", "", deleted = true, ts, localDevId, idem)
+          out += CloudSyncPushItem(e.family, k, None, deleted = true, ts, localDevId, idem)
           entries = entries.updated(k, e.copy(updatedAt = ts, deviceId = localDevId, idem = idem, deleted = true, contentHash = ""))
     }
 
@@ -648,7 +437,6 @@ final class AccountCloudSyncService(
               val scope = m.map(x => SecretsCatalog.normalizeScope(x.scope)).getOrElse(SecretsCatalog.ScopeAccount)
               val devId = if scope == SecretsCatalog.ScopeDevice then m.flatMap(_.deviceId).orElse(Some(localDevId)) else None
               val devName = if scope == SecretsCatalog.ScopeDevice then m.flatMap(_.deviceName).orElse(Some(localDevName)) else None
-              // 若本地存有其他设备标识的条目（理论上不会），不作为本机所有物推送
               if scope == SecretsCatalog.ScopeDevice && devId.exists(_ != localDevId) then None
               else
                 Some(
@@ -711,10 +499,10 @@ end AccountCloudSyncService
 
 object AccountCloudSyncService:
 
-  val StateFileName: String = "account-e2ee-sync.json"
+  val StateFileName: String = "account-cloud-sync.json"
   val FamilyLlmConfig: String = "llm_config"
   val FamilySecrets: String = "secrets"
-  val MinMasterPasswordLen: Int = 8
+  val DefaultDebounceMs: Long = 800L
   val MaxHistory: Int = 8
 
   final case class SyncHistoryEntry(
@@ -739,24 +527,21 @@ object AccountCloudSyncService:
       copy(history = (row +: history).take(MaxHistory))
 
   final case class SyncState(
-    enabled: Boolean = false,
     lastSyncAt: Option[Long] = None,
     lastEtag: Option[String] = None,
     lastCursor: Option[String] = None,
     lastError: Option[String] = None,
-    kekVersion: Int = 1,
     entries: Map[String, LocalSyncEntry] = Map.empty
   )
 
   final case class SyncStatus(
     enabled: Boolean,
-    cloudInitialized: Boolean,
-    unlocked: Boolean,
+    mode: String,
+    connected: Boolean,
     deviceId: String,
     deviceName: String,
     lastSyncAt: Option[Long],
     lastError: Option[String],
-    kekVersion: Int,
     syncedLlmCount: Int,
     syncedSecretCount: Int
   )
@@ -794,9 +579,6 @@ object AccountCloudSyncService:
     if itemKey.startsWith("llm:provider:") && itemKey.length > "llm:provider:".length then
       Some(itemKey.drop("llm:provider:".length))
     else None
-
-  def itemAad(accountScope: String, family: String, itemKey: String): String =
-    s"$accountScope|$family|$itemKey"
 
   def compareRank(
     aUpdatedAt: Long,
@@ -874,12 +656,10 @@ object AccountCloudSyncService:
     )
     Json
       .obj(
-        "enabled" -> st.enabled.asJson,
         "lastSyncAt" -> st.lastSyncAt.asJson,
         "lastEtag" -> st.lastEtag.asJson,
         "lastCursor" -> st.lastCursor.asJson,
         "lastError" -> st.lastError.asJson,
-        "kekVersion" -> st.kekVersion.asJson,
         "entries" -> entriesJson
       )
       .spaces2
@@ -918,12 +698,10 @@ object AccountCloudSyncService:
           )
       }
       SyncState(
-        enabled = c.downField("enabled").as[Boolean].toOption.getOrElse(false),
         lastSyncAt = c.downField("lastSyncAt").as[Long].toOption,
         lastEtag = c.downField("lastEtag").as[String].toOption.filter(_.nonEmpty),
         lastCursor = c.downField("lastCursor").as[String].toOption.filter(_.nonEmpty),
         lastError = c.downField("lastError").as[String].toOption.filter(_.nonEmpty),
-        kekVersion = c.downField("kekVersion").as[Int].toOption.getOrElse(1),
         entries = entries
       )
     }
@@ -932,13 +710,12 @@ end AccountCloudSyncService
 
 /**
  * 进程级服务注册表：按 `dataRoot` 持有唯一的 `AccountCloudSyncService` 实例，
- * 确保本地 REST 控制面与 `SecretsStore`/`ConfigCredentialStore`/`ConfigService` 写钩子
- * 共享同一份内存 DEK 状态。
+ * 并连接登录态钩子与本地写钩子（免主密码全自动静默同步）。
  */
 private[gateway] object AccountCloudSyncRegistry:
 
   private val instances = new ConcurrentHashMap[String, AccountCloudSyncService]()
-  private val transportRef = new java.util.concurrent.atomic.AtomicReference[() => Option[CloudSyncTransport]](() => None)
+  private val transportRef = new AtomicReference[() => Option[CloudSyncTransport]](() => None)
   @volatile private var hooksRegistered = false
 
   def configureTransport(provider: () => Option[CloudSyncTransport]): Unit =
@@ -953,6 +730,10 @@ private[gateway] object AccountCloudSyncRegistry:
           Option(instances.get(root.toString)).foreach(_.triggerBackgroundPush()),
         onConfigChange = root =>
           Option(instances.get(root.toString)).foreach(_.triggerBackgroundPush())
+      )
+      AccountCloudSyncHooks.registerSessionCallbacks(
+        onReady = () => instances.values().forEach(_.triggerLoginSync()),
+        onCleared = () => instances.values().forEach(_.cancelPendingPush())
       )
 
   def forRoot(root: os.Path, transportOverride: Option[() => Option[CloudSyncTransport]] = None): AccountCloudSyncService =
