@@ -718,7 +718,8 @@ function cancelStreamRender(view, key) {
  *  elsewhere by fire time). Same approach as appendThinkingDelta's rAF.
  *  Threshold = the shared NEAR_BOTTOM_PX (utils.js). */
 function rafScrollChat(target) {
-  if (target.snapped === true || target.chat.scrollHeight - target.chat.scrollTop - target.chat.clientHeight < NEAR_BOTTOM_PX) {
+  if (target.view ? shouldFollowBottom(target.view, target.chat)
+    : (target.snapped === true || target.chat.scrollHeight - target.chat.scrollTop - target.chat.clientHeight < NEAR_BOTTOM_PX)) {
     target.chat.scrollTop = target.chat.scrollHeight;
   }
 }
@@ -854,7 +855,7 @@ export function appendAiText(text, mark) {
     // agent/ask 两腿同构）——因此这里不再同步读一次 scrollHeight（把该几何读留给
     // 帧内那一拍，避免每 delta 两次强制布局）。
     scheduleStreamRender(view, 'ai',
-      { bubble, chat, snapped: view.stream.scrollSnapped, mark: mark || null },
+      { view, bubble, chat, mark: mark || null },
       (target) => {
         if (!target.bubble.isConnected) return;
         const stats = _aiStreamStats;
@@ -891,7 +892,7 @@ export function appendAiText(text, mark) {
         }
         rafScrollChat(target);
       });
-  } else if (view.stream.scrollSnapped === true || isNearBottom(chat)) {
+  } else if (shouldFollowBottom(view, chat)) {
     // 负控腿（关掉「边流边显」）：改前的同步跟随钉底，逐字保留。
     chat.scrollTop = chat.scrollHeight;
   }
@@ -1124,7 +1125,7 @@ export function appendAgentText(agentId, text) {
   // rAF-throttled render (same scheduler as appendAiText)
   a.bubble._nfText = a.text;
   scheduleStreamRender(view, 'agent:' + agentId,
-    { bubble: a.bubble, chat, snapped: view.stream.scrollSnapped },
+    { view, bubble: a.bubble, chat },
     (target) => {
       if (!target.bubble.isConnected) return;
       // stream:true — 这是逐帧重渲的流式快照：图围栏保持代码块，消息收尾腿才出图
@@ -1939,8 +1940,8 @@ export function appendToolStreamDelta(toolName, delta) {
         bodyEl.scrollTop = bodyEl.scrollHeight;
       }
 
-      // Auto-scroll chat — snapped captured at schedule time to match smartScroll()'s logic
-      if (target.snapped === true || isNearBottom(target.chat)) {
+      // Auto-scroll chat — live follow check respects immediate user scroll-up
+      if (shouldFollowBottom(target.view, target.chat)) {
         target.chat.scrollTop = target.chat.scrollHeight;
       }
     });
@@ -4733,7 +4734,7 @@ export function appendAskAnswer(delta) {
   const bubble = view.stream.currentAskBubble;
   bubble._nfText = view.stream.askAnswerText || '';
   scheduleStreamRender(view, 'ask',
-    { bubble, chat, snapped: view.stream.scrollSnapped },
+    { view, bubble, chat },
     (target) => {
       if (!target.bubble.isConnected) return;
       const contentEl = target.bubble.querySelector('div:not(.ask-label)');
@@ -5175,7 +5176,7 @@ export function appendThinkingDelta(delta, mark) {
   // Capture the render target synchronously (correct during ws.js push/pull window).
   // Store accumulated text on the bubble node so the rAF reads it regardless of
   // which view global state points to at fire time.
-  _thinkingRafTarget = { bubble: activeView.stream.currentThinkingBubble, chat: activeView.dom.chat, snapped: activeView.stream.scrollSnapped, mark: null };
+  _thinkingRafTarget = { view: activeView, bubble: activeView.stream.currentThinkingBubble, chat: activeView.dom.chat, mark: null };
   _thinkingRafTarget.bubble._nfText = activeView.stream.thinkingText;
   // B2 consumption: the identity of the last frame that wrote this bubble. The
   // rAF renders the accumulated text under it, so the render cache resets the
@@ -5212,7 +5213,8 @@ export function appendThinkingDelta(delta, mark) {
       // the landing position is identical because the clamp IS the bottom.
       // `snapped === true` short-circuits the ||, so the common follow path now
       // reads no geometry at all here.
-      if (target.snapped === true || isNearBottom(target.chat)) {
+      // Scroll only when live follow intent still holds (never override user scroll-up).
+      if (shouldFollowBottom(target.view, target.chat)) {
         target.chat.scrollTop = 1e7;
       }
     });

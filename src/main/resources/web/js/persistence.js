@@ -1166,11 +1166,14 @@ export function restoreFromStorage(opts = {}) {
   // #491 (2026-10-05 in-place ruling): rows replay in document order, so each
   // artifact already sits right after its Pop tool row — no post-pass.
   chat.scrollTop = chat.scrollHeight;
-  if (activeView) activeView.stream.scrollSnapped = true;
+  if (activeView) {
+    activeView.stream.userPausedFollow = false;
+    activeView.stream.scrollSnapped = true;
+  }
   // Schedule deferred scrolls to catch async iframe height changes from card rendering.
-  requestAnimationFrame(() => { chat.scrollTop = chat.scrollHeight; if (activeView) activeView.stream.scrollSnapped = true; });
-  setTimeout(() => { chat.scrollTop = chat.scrollHeight; if (activeView) activeView.stream.scrollSnapped = true; }, 100);
-  setTimeout(() => { chat.scrollTop = chat.scrollHeight; if (activeView) activeView.stream.scrollSnapped = true; }, 500);
+  requestAnimationFrame(() => { if (!activeView || shouldFollowBottom(activeView, chat)) { chat.scrollTop = chat.scrollHeight; if (activeView) activeView.stream.scrollSnapped = true; } });
+  setTimeout(() => { if (!activeView || shouldFollowBottom(activeView, chat)) { chat.scrollTop = chat.scrollHeight; if (activeView) activeView.stream.scrollSnapped = true; } }, 100);
+  setTimeout(() => { if (!activeView || shouldFollowBottom(activeView, chat)) { chat.scrollTop = chat.scrollHeight; if (activeView) activeView.stream.scrollSnapped = true; } }, 500);
 }
 
 /**

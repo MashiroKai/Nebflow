@@ -96,6 +96,7 @@ export class ChatView {
       // activeSubAgents moved to state.sessionBgAgents (global, keyed by sessionId)
       // so agentDone events are processed even when the session isn't displayed.
       scrollSnapped: true,
+      userPausedFollow: false,
       toolStreamText: '',
       toolStreamToolName: '',
     };
@@ -173,6 +174,7 @@ export class ChatView {
       agentBubbles: {},
       activeAgentId: null,
       scrollSnapped: true,
+      userPausedFollow: false,
       toolStreamText: '',
       toolStreamToolName: '',
     };

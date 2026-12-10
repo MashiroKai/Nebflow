@@ -5621,7 +5621,7 @@ watchAttachmentStrip(); // uifix 批 2026-10-22：附件条 in-flow 行折叠腿
     // content down by `delta`, and which correction is right depends on where
     // the user is (same units as the sibling block above).
     const st = chat.scrollTop;
-    const nearBottom = isNearBottom(chat);
+    const nearBottom = shouldFollowBottom(chatViews.primary, chat);
     chat.style.setProperty('padding-top', `${reserve}px`, 'important');
     chat.style.setProperty('scroll-padding-top', `${reserve}px`);
     if (st === 0) return;
