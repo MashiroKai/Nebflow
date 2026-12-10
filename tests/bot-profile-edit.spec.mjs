@@ -224,8 +224,7 @@ try {
   await s.page.waitForSelector('.bot-profile-modal', { state: 'detached', timeout: 8000 });
 
   // 4. 桌面端「新建常驻 Bot」仍可正常打开
-  await s.page.locator('#panel-contacts [aria-label="添加 Bot 或朋友"]').first().click();
-  await s.page.locator('.bot-fab-menu-item:has-text("添加 Bot")').first().click();
+  await s.page.locator('#panel-contacts [aria-label="新建 Bot"]').first().click();
   await s.page.waitForSelector('.bot-modal:not(.bot-profile-modal)', { timeout: 8000 });
   const createTitle = await s.page.locator('.bot-modal:not(.bot-profile-modal) .bot-modal-title').textContent();
   ok('P4 桌面端「新建常驻 Bot」流程正常', (createTitle || '').trim() === '新建常驻 Bot', createTitle);

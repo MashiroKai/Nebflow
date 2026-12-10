@@ -3533,6 +3533,7 @@ export default {
   'contacts.devicesEmpty': 'No other devices',
   'messages.deviceTag': 'Device',
   'contacts.botNew': '+ New',
+  'contacts.createBot': 'Create Bot',
   'contacts.botEmpty': 'No Bots yet',
   'contacts.botSearchEmpty': 'No matching Bots',
   'contacts.botProfileCard': 'Profile',

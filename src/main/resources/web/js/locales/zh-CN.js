@@ -3441,6 +3441,7 @@ export default {
   'contacts.devicesEmpty': '暂无其他设备',
   'messages.deviceTag': '设备',
   'contacts.botNew': '+ 新建',
+  'contacts.createBot': '新建 Bot',
   'contacts.botEmpty': '暂无 Bot',
   'contacts.botSearchEmpty': '未找到匹配的 Bot',
   'contacts.botProfileCard': '资料卡',

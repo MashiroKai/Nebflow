@@ -124,54 +124,6 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   pointer-events: auto;
 }
 
-.bot-fab-btn[aria-expanded="true"] svg {
-  transform: rotate(45deg);
-}
-
-.bot-fab-btn svg {
-  transition: transform var(--ds-dur-hover) ease;
-}
-
-.bot-fab-menu {
-  pointer-events: auto;
-  min-width: 168px;
-  padding: 6px;
-  border-radius: var(--ds-radius-card-md);
-  background: var(--ds-surface);
-  border: 1px solid var(--ds-border);
-  box-shadow: var(--ds-shadow-pop);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.bot-fab-menu[hidden] {
-  display: none;
-}
-
-.bot-fab-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 8px 12px;
-  border: none;
-  border-radius: var(--ds-radius-button);
-  background: transparent;
-  color: var(--color-text);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  text-align: left;
-  transition: background var(--ds-dur-hover) ease;
-}
-
-.bot-fab-menu-item:hover,
-.bot-fab-menu-item:focus-visible {
-  background: var(--ds-control-bg-hover);
-}
-
 /* Resident Bot section in Contacts */
 .bot-section {
   padding: 6px 10px 10px;
