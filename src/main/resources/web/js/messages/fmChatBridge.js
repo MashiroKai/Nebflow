@@ -33,7 +33,7 @@
 //     只投递给本模块的订阅者。
 
 import { h } from '../dom.js';
-import { ChatView, chatViews } from '../chatView.js';
+import { ChatView, chatViews, setActiveView, activeView } from '../chatView.js';
 import { setFmFrameSink } from '../ws.js';
 
 /** 合法会话档（messages.js conv.kind 的值域；缺席按 friend 读 —— 会话列表
@@ -197,6 +197,48 @@ export function onFmFrame(conversationId, cb) {
 export function fmViewFor(conversationId) {
   const entry = fmViews.get(String(conversationId));
   return entry ? entry.view : null;
+}
+
+/**
+ * 阶段 2：开窗时把桥视图升格为活跃 ChatView 一等公民（挂载真实 DOM、visible=true、
+ * setActiveView）。sessionId 保持 null，确保回合面帧（流式增量/工具卡/AskUser/busy）
+ * 永不路由到 fm 视图。
+ * @param {{ kind?: string, conversationId?: string|null }} conv
+ * @param {Partial<Record<string, any>>} domRefs
+ * @returns {ChatView|null}
+ */
+export function mountFmChatView(conv, domRefs) {
+  if (!conv || conv.conversationId === undefined || conv.conversationId === null || conv.conversationId === '') {
+    return null;
+  }
+  const entry = ensureFmView(/** @type {{ kind?: string, conversationId: string }} */ (conv));
+  entry.view.dom = {
+    ...makeFakeDom(entry.container),
+    ...(domRefs || {}),
+    // 铁律：fm 不是回合面，绝不挂载 stopBtn / slashDropdown / queueBar
+    stopBtn: null,
+    slashDropdown: null,
+    queueBar: null,
+  };
+  entry.view.sessionId = null;
+  entry.view.visible = true;
+  setActiveView(entry.view);
+  return entry.view;
+}
+
+/**
+ * 阶段 2：关窗时退回隐藏容器并将 activeView 还给主会话视图。
+ * @param {string|null|undefined} conversationId
+ */
+export function unmountFmChatView(conversationId) {
+  if (conversationId === undefined || conversationId === null || conversationId === '') return;
+  const entry = fmViews.get(String(conversationId));
+  if (!entry) return;
+  entry.view.visible = false;
+  entry.view.dom = makeFakeDom(entry.container);
+  if (activeView === entry.view) {
+    setActiveView(chatViews.primary || null);
+  }
 }
 
 // 模块装载即挂通道（messages.js import 本模块 ⇒ boot 期一次性生效；

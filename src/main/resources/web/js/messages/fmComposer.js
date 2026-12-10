@@ -287,18 +287,74 @@ export function buildFmComposer(opts) {
     });
   }
 
+  // ── 输入历史（对齐主窗 input.js ↑/↓ 回溯，不引入回合面特性）────────────────
+  const FM_HISTORY_KEY = 'fm_input_history';
+  const readFmHistory = () => {
+    try {
+      const arr = JSON.parse(localStorage.getItem(FM_HISTORY_KEY) || '[]');
+      return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x) : [];
+    } catch { return []; }
+  };
+  const pushFmHistory = (text) => {
+    const val = String(text || '').trim();
+    if (!val) return;
+    const hist = readFmHistory();
+    if (hist[hist.length - 1] !== val) {
+      hist.push(val);
+      if (hist.length > 100) hist.splice(0, hist.length - 100);
+      try { localStorage.setItem(FM_HISTORY_KEY, JSON.stringify(hist)); } catch { /* ignore quota */ }
+    }
+  };
+  let historyIdx = -1;
+  let historyDraft = '';
+  const triggerSend = () => {
+    const val = input.value.trim();
+    if (val) pushFmHistory(val);
+    historyIdx = -1;
+    historyDraft = '';
+    onSend();
+  };
+
   // ── 发送 + 键盘契约（④；三面同款）────────────────────────────────────────
-  sendBtn.addEventListener('click', () => onSend());
+  sendBtn.addEventListener('click', () => triggerSend());
   // ③ 输入非空 ↔ 发送键可用态即时同步（含发送后清空 ⇒ 回禁用态；禁两态分叉）
   input.addEventListener('input', () => {
     // 显示缺陷批 2026-11-21：塌陷由量高原语自理（见 js/input/composer.js ④）。
     growComposerInput(input);
     onTextChange();
   });
+  input.addEventListener('keydown', (e) => {
+    if (e.isComposing || input.dataset.imeComposing === '1') return;
+    if (e.key === 'ArrowUp' && input.selectionStart === 0 && input.selectionEnd === 0) {
+      const hist = readFmHistory();
+      if (!hist.length) return;
+      e.preventDefault();
+      if (historyIdx < 0) {
+        historyDraft = input.value;
+        historyIdx = hist.length - 1;
+      } else if (historyIdx > 0) {
+        historyIdx -= 1;
+      }
+      setComposerText(input, hist[historyIdx]);
+      onTextChange();
+    } else if (e.key === 'ArrowDown' && input.selectionStart === input.value.length && input.selectionEnd === input.selectionStart) {
+      if (historyIdx < 0) return;
+      const hist = readFmHistory();
+      e.preventDefault();
+      if (historyIdx >= hist.length - 1) {
+        historyIdx = -1;
+        setComposerText(input, historyDraft);
+      } else {
+        historyIdx += 1;
+        setComposerText(input, hist[historyIdx]);
+      }
+      onTextChange();
+    }
+  });
   // ⑤ 键盘契约 = 主会话**同一份**（js/input/composer.js bindComposerKeys）：组字
   // 期间每一个键都属于输入法（中文 IME 确认候选的 Enter 绝不触发发送），裸 Enter
   // 提交、Shift+Enter 走浏览器默认换行 —— 与主输入条逐条同序，禁本面另写一份判定。
-  bindComposerKeys(input, { onSend: () => onSend() });
+  bindComposerKeys(input, { onSend: () => triggerSend() });
   // ⑥ 粘贴附件 = 与主会话 / Ask 对话框同一底层原语（js/input/pasteDrop.js）：
   //    纯文本粘贴零拦截（browser default → input 事件自增高 + onTextChange）；
   //    剪贴板含图片/文件 ⇒ 走宿主 opts.onFiles（= queueFmFiles 单点：闸位判定后

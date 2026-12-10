@@ -39,10 +39,9 @@ import { bindMdExtGate } from './mdLinkGate.js';
 import state from './state.js';
 import { onMessage, onReconnect, onDisconnect } from './ws.js';
 import { scheduleSessionPrefetch } from './chat/sessionPrefetch.js';
-// P12 阶段 1 铺垫件（会话桥）：conv ↔ ChatView 注册（fm-<kind>-<id> 进
-// chatViews 注册表，bgAgentPopup 先例模式）。出口只有 refreshConversations 的
-// 两个对账点 —— fm 三窗渲染面（fmComposer/fillBubble/发送腿）零触碰。
-import { syncFmViews } from './messages/fmChatBridge.js';
+// P12 阶段 2：conv ↔ ChatView 一等公民 + chat.js 渲染栈单一实现。
+import { syncFmViews, mountFmChatView, unmountFmChatView } from './messages/fmChatBridge.js';
+import { renderFmBubbleContent } from './chat.js';
 // 输入条足迹发布（末条被输入条遮挡批 2026-12-05）：手机层会话页末端净空的输入条层
 // 由实测供给，不再用 CSS 常量（单源 = js/mobile/bottomChrome.js）。
 import { watchComposerFootprint } from './mobile/bottomChrome.js';
@@ -2079,6 +2078,7 @@ export function closeChat(opts) {
     modalEls = null;
   }
   // Desktop: the Agent view, header and avatar come back.
+  unmountFmChatView(openConvId);
   unmountFromMain();
   if (state.activeSessionId && isBotOrTempSessionId(state.activeSessionId) && isBotSessionFocused(state.activeSessionId)) {
     if (clearBotUnread(state.activeSessionId, { silent: true })) updateBadge();
@@ -3018,6 +3018,19 @@ function renderChatModal(conv) {
   const bar = composer.bar;
   const input = composer.input;
   const sendBtn = composer.sendBtn;
+  const failedBar = el('div', 'fm-failed-bar');
+  failedBar.hidden = true;
+  const failedText = el('span', 'fm-failed-bar-text');
+  const failedRetryBtn = el('button', 'fm-failed-bar-retry', t('messages.retryAll'));
+  failedRetryBtn.type = 'button';
+  failedRetryBtn.addEventListener('click', () => {
+    if (!modalEls || !modalEls.flow) return;
+    for (const btn of [...modalEls.flow.querySelectorAll('.fm-msg.fm-failed .fm-retry')]) {
+      /** @type {HTMLButtonElement} */ (btn).click();
+    }
+  });
+  failedBar.append(failedText, failedRetryBtn);
+  modal.appendChild(failedBar);
   modal.appendChild(bar);
   // 输入条真实高 → `--mobile-composer-measured`（末条被输入条/底导航遮挡批
   // 2026-12-05）：手机层会话页的末端净空（`.fm-flow` 的 padding/scroll-padding =
@@ -3042,7 +3055,14 @@ function renderChatModal(conv) {
   } else {
     document.body.appendChild(overlay);
   }
-  modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, conv, quoteStrip, selectBar, selectCount, selectForward, selectForwardEach, selectForwardMerge, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, stopComposerFootprint, composer, idHead, head: header, inMain, restore: null };
+  modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, failedBar, failedText, conv, quoteStrip, selectBar, selectCount, selectForward, selectForwardEach, selectForwardMerge, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, stopComposerFootprint, composer, idHead, head: header, inMain, restore: null };
+  mountFmChatView(conv, {
+    chat: flow,
+    input,
+    sendBtn,
+    attPreview: composer.attStrip,
+    sessionNameEl: nameEl,
+  });
   renderListIfChanged();
   // （渐隐解绑器 `unbindFade` 已随身份头常显批 2026-11-04 删除 —— 身份头不再有
   // 滚动监听，故 modalEls 无需解绑字段，closeChat 也没有对应的解绑腿。）
@@ -4747,39 +4767,31 @@ async function downloadDeviceSavedAttachment(att, card, btn, src) {
  *   · 收发两侧同档（同一函数、同一样式）——本面不做不对称。
  *  元素壳：md 态的类名 = `.fm-msg-text.fm-msg-md`（保留 `.fm-msg-text` ⇒ 既有
  *  `:not(:last-child)` 边距与移动端换行规则照旧命中，只多一层 md 元素样式作用域）。 */
-function fillBubble(bubble, m, conv) {
-  bubble.innerHTML = '';
-  const atts = m && Array.isArray(m.attachments) ? m.attachments : [];
-  const raw = (m && m.body) || '';
-  // 引用块（msgmenu 一期）：信封在正文**首行** ⇒ 块渲染在正文之前，正文只渲染**回复**
-  // （信封不重复显示）。无信封 ⇒ 逐字走下方既有两行（零行为变化）。
-  const quote = parseQuoteBody(raw);
-  const quoteCoord = quote ? quoteCoordOf(m, conv) : null;
-  if (quote) bubble.appendChild(quoteBlockEl(quote, quoteCoord));
-  const body = quote ? quote.reply : raw;
-  // §B.4：附件消息的 `body` 是服务端生成的占位正文 —— 只有当它与「本消息附件的
-  // 占位文本」**逐字相等**时才隐藏（否则照旧显示用户原文，不误吞任何真实文本）。
-  const hidePlaceholder = atts.length > 0 && body !== '' && body === attPlaceholderBody(atts);
-  if (body && !hidePlaceholder) bubble.appendChild(bodyEl(body));
-  return atts.length > 0 ? attachmentGroup(atts) : null;
+function syncFailedBar() {
+  if (!modalEls || !modalEls.failedBar || !modalEls.flow) return;
+  const count = modalEls.flow.querySelectorAll('.fm-msg.fm-failed').length;
+  modalEls.failedBar.hidden = count === 0;
+  if (count > 0 && modalEls.failedText) {
+    modalEls.failedText.textContent = t('messages.retryFailedBatch', { n: count });
+  }
 }
 
-/** 正文单点（fm-md-social 批）：md 语法 ⇒ 共享管线 safe 档；否则原样纯文本节点。
- *  **禁第二套渲染形态**——md 腿只调 `renderMarkdownWithMath`，本函数不做任何
- *  markdown 解析、不拼 HTML 标签、不碰内联样式（安全策略全在渲染器单点）。 */
-function bodyEl(body) {
-  if (!looksLikeMarkdown(body)) {
-    const node = el('div', 'fm-msg-text');
-    appendTextWithRefs(node, body);
-    return node;
-  }
-  const wrap = el('div', 'fm-msg-text fm-msg-md');
-  // cache:true（稳定文本：历史/增量/首帧一次渲染一次缓存；本面无流式腿）。
-  wrap.innerHTML = window.renderMarkdown(body, { parseVoice: false, security: 'external' });
-  // 外链二次确认（A5）：md-ext 锚（只有 safe 档会产出）走单一处置点
-  // mdLinkGate.js（委托挂容器 ⇒ innerHTML 重建不掉 listener）。
-  bindMdExtGate(wrap);
-  return wrap;
+function fillBubble(bubble, m, conv) {
+  const atts = m && Array.isArray(m.attachments) ? m.attachments : [];
+  const raw = (m && m.body) || '';
+  const quote = parseQuoteBody(raw);
+  const quoteCoord = quote ? quoteCoordOf(m, conv) : null;
+  const body = quote ? quote.reply : raw;
+  const hidePlaceholder = atts.length > 0 && body !== '' && body === attPlaceholderBody(atts);
+  return renderFmBubbleContent(bubble, {
+    quoteNode: quote ? quoteBlockEl(quote, quoteCoord) : null,
+    body,
+    hidePlaceholder,
+    looksLikeMarkdown,
+    bindExtLinks: bindMdExtGate,
+    attachments: atts,
+    buildAttachmentGroup: attachmentGroup,
+  });
 }
 
 /** 附件组装配（**单点**，fm-att-component-lib 批）：媒体分组 → 叠卡/平面卡/文件卡，
@@ -5050,15 +5062,45 @@ export function bubbleEl(m, conv) {
   // msgmenu 一期（作者 2026-09-18 四答）：菜单壳扩为 4 项 —— 复制 / 转发给智能助手
   // （**既有项保留、行为一字不变**）/ 引用 / 多选转发。
   // 🔴 零删除、零撤回项（含文案键）：本批硬禁，禁在此回填。
-  wrap.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    showPopupMenu(e.clientX, e.clientY, [
+  const openBubbleMenu = (x, y) => {
+    showPopupMenu(x, y, [
       { label: t('messages.copy'), onClick: () => { void copyBubbleText(wrap); } },
       { label: t('messages.forward'), onClick: () => openForwardPickerForBubble(wrap, conv, m) },
       { label: t('messages.forwardToAgent'), onClick: () => forwardBubble(wrap, conv) },
       { label: t('messages.quote'), onClick: () => startQuote(wrap, conv) },
       { label: t('messages.multiSelect'), onClick: () => enterSelection() },
     ]);
+  };
+  let lpTimer = 0;
+  let lpX = 0;
+  let lpY = 0;
+  let suppressCtxUntil = 0;
+  const cancelLp = () => { if (lpTimer) clearTimeout(lpTimer); lpTimer = 0; };
+  wrap.addEventListener('touchstart', (e) => {
+    cancelLp();
+    if (!e.touches || e.touches.length !== 1) return;
+    const t0 = /** @type {Element|null} */ (e.target instanceof Element ? e.target : null);
+    if (t0 && t0.closest('button, a, input, textarea, [role="button"], .fm-quote-block[data-quote-jump="ready"]')) return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed) return;
+    lpX = e.touches[0].clientX;
+    lpY = e.touches[0].clientY;
+    lpTimer = setTimeout(() => {
+      lpTimer = 0;
+      suppressCtxUntil = Date.now() + 500;
+      openBubbleMenu(lpX, lpY);
+    }, 600);
+  }, { passive: true });
+  wrap.addEventListener('touchmove', (e) => {
+    const t0 = e.touches && e.touches[0];
+    if (!t0 || Math.hypot(t0.clientX - lpX, t0.clientY - lpY) > 10) cancelLp();
+  }, { passive: true });
+  wrap.addEventListener('touchend', () => cancelLp(), { passive: true });
+  wrap.addEventListener('touchcancel', () => cancelLp(), { passive: true });
+  wrap.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (Date.now() < suppressCtxUntil) return;
+    openBubbleMenu(e.clientX, e.clientY);
   });
 
   // footer 元信息 pill = 主会话**同一个组件类**（四会话统一批 2026-11-05）：
@@ -5168,6 +5210,19 @@ export function bubbleEl(m, conv) {
   }
   // 多选态下新到/新渲染的消息也带勾选面（与既有节点同一条 `attachCheck`）。
   if (selectionMode) attachCheck(wrap);
+  // B-P2 送达态三档（发送中 → 已发送 → 已送达，严禁假已读）：
+  // 服务端/缓存已落地的出向消息默认落「已发送」，若回执已到则直接升「已送达」。
+  // 临时乐观项（tmp-*）由 armOptimisticText 置 PHASE.SENDING（「发送中」）。
+  if (out && m && m.id !== undefined && m.id !== null && !String(m.id).startsWith('tmp-')) {
+    applyPhase(wrap, PHASE.SENT);
+    if (conv && conv.kind === 'device') {
+      const dst = deviceReceiptStateOf(m.id);
+      if (dst) applyReceipt(wrap, dst);
+    } else if (conv && conv.conversationId) {
+      const cst = convReceiptStateOf(conv.conversationId, m.id);
+      if (cst) applyReceipt(wrap, cst.state, cst.counts);
+    }
+  }
   return wrap;
 }
 
@@ -6894,6 +6949,7 @@ async function sendCurrent(conv, opts) {
     // 见 §8.2 改写①——改前用的是 `messages.send`「发送」，与键语义不符）。
     const retryKey = bindRetry(wrap, () => {
       wrap.remove();
+      syncFailedBar();
       // 重试会生成新的 temp id ⇒ 旧条目必须出窗口，否则 keyed diff 把刚删掉的
       // 失败气泡又插回来（一屏两个失败气泡）。
       const i = chatMsgs.findIndex(x => x.id === tempId);
@@ -6905,6 +6961,7 @@ async function sendCurrent(conv, opts) {
       // quotejump：结构化引用坐标同属该动作 ⇒ 一并带回（见 `quoteRefId`）。
       sendCurrent(conv, { clientMsgId, replyToMessageId: quoteRefId });
     });
+    syncFailedBar();
     // rcptcode 批：**好友腿未知码 fail-visible** —— 不在白名单的码（429 / 5xx / 未来新增码）
     // 一律回退「可重试」，但把码**原样**展示（禁静默、禁猜分态）：机器可读挂
     // `data-send-error-code`（断言契约），人读走重试键 title + 就地 toast。
@@ -9076,11 +9133,13 @@ async function sendDeviceCurrent(conv, opts) {
       // （新的乐观面接管同一动作的载面）。
       forgetPendingSend(pending);
       pending.node.remove();
+      syncFailedBar();
       const i = deviceMsgs.findIndex(x => x === pending.entry || String(x.id) === String(pending.tempId));
       if (i >= 0) deviceMsgs.splice(i, 1);
       renderMessages(deviceMsgs, { stickBottom: false });
       sendDeviceCurrent(conv, { clientMsgId, body });
     });
+    syncFailedBar();
   }
 }
 
