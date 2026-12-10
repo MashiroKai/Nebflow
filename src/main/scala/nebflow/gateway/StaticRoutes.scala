@@ -490,17 +490,27 @@ object StaticRoutes:
       .forall(v => !Set("0", "false", "no").contains(v.trim.toLowerCase))
 
   private[gateway] def currentCspHeader: String =
-    buildCspHeader(if cdnEnabled then configuredCdnBase else None)
+    buildCspHeader(
+      if cdnEnabled then configuredCdnBase else None,
+      OnlyOfficeConfig.configuredCspOrigin
+    )
 
-  /** 控制台首页 HTML 默认下发的 CSP 策略（放行 'self'、显式配置的 CDN 前缀、本机端口及查看器 blob/srcdoc/worker）。 */
-  private[gateway] def buildCspHeader(cdnBaseOpt: Option[String]): String =
+  /** 控制台首页 HTML 默认下发的 CSP 策略（放行 'self'、显式配置的 CDN 前缀、本机端口、受控本地 OnlyOffice origin 及查看器 blob/srcdoc/worker）。 */
+  private[gateway] def buildCspHeader(
+    cdnBaseOpt: Option[String],
+    onlyOfficeOriginOpt: Option[String] = None
+  ): String =
     val cdn = cdnBaseOpt
       .map(_.trim)
       .filter(_.nonEmpty)
       .map(b => if b.endsWith("/") then s" $b" else s" $b/")
       .getOrElse("")
+    val ooOrigin = onlyOfficeOriginOpt
+      .flatMap(OnlyOfficeConfig.sanitizeLocalOrigin)
+      .map(o => s" $o")
+      .getOrElse("")
     val loopback = " http://127.0.0.1:* http://localhost:*"
-    s"default-src 'self'; script-src 'self' 'unsafe-inline' blob:$cdn$loopback; style-src 'self' 'unsafe-inline'$cdn$loopback; connect-src 'self' blob:$cdn$loopback; img-src 'self' data: blob:$cdn$loopback; font-src 'self' data:$cdn$loopback; media-src 'self' blob: data:$cdn$loopback; worker-src 'self' blob:; frame-src 'self' blob: data:; object-src 'none';"
+    s"default-src 'self'; script-src 'self' 'unsafe-inline' blob:$cdn$loopback$ooOrigin; style-src 'self' 'unsafe-inline'$cdn$loopback; connect-src 'self' blob:$cdn$loopback; img-src 'self' data: blob:$cdn$loopback; font-src 'self' data:$cdn$loopback; media-src 'self' blob: data:$cdn$loopback; worker-src 'self' blob:; frame-src 'self' blob: data:$ooOrigin; object-src 'none';"
 
   // ── 家目录注入（NF_HOME 补注入批，2026-11）────────────────────────────────
   //

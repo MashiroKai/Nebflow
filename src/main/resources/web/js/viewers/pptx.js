@@ -49,6 +49,8 @@ import { renderCanvasError } from '../canvasNotify.js';
 import { mintTickets, ticketUrl } from '../nfTicket.js';
 import { nfViewerSource } from '../nfFileCache.js';
 import { enableViewerZoom } from './zoom.js';
+import { createIconsIn } from '../utils.js';
+import { tryOnlyOfficeEditor, disposeOnlyOffice, openOnlyOfficeSetupGuide } from './onlyoffice.js';
 import pdfViewer from './pdf.js';
 
 /** 渲染闸（与打开闸分工：100MB 闸管进页面，本闸管渲不渲）。派生：单 tab 内存峰值
@@ -350,19 +352,17 @@ function setLoadingText(pane, text) {
   if (box && box.textContent !== undefined) box.textContent = text;
 }
 
-/** 壳页（产物帧：宿主壳最小化：一行样式 + 静态产物；无脚本、无外引）。 */
-function buildShell(unitsHtml, slideDims, zoom) {
-  const z = zoom;
-  const boxes = slideDims.map((d, i) => {
-    const inner = unitsHtml[i] || '';
-    return `<div class="slidebox" style="width:${Math.round(d.w * z)}px;height:${Math.round(d.h * z)}px;">` +
-      `<div style="width:${d.w}px;height:${d.h}px;transform:scale(${z});transform-origin:0 0;">${inner}</div></div>`;
-  }).join('\n');
+/** 壳页（单页产物帧：宿主壳最小化，无脚本、无外引）。 */
+function buildSlideShell(slideHtml, dim, scale) {
+  const w = Math.max(1, Math.round(dim.w * scale));
+  const h = Math.max(1, Math.round(dim.h * scale));
   return '<!doctype html><html><head><meta charset="utf-8"><style>' +
-    'html,body{margin:0;padding:0;background:#f2f3f5;}' +
-    '.deck{display:flex;flex-direction:column;align-items:center;padding:var(--ds-space-6) 0;gap:var(--ds-space-4);}' +
-    '.slidebox{background:#fff;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.15);}' +
-    '</style></head><body><div class="deck">' + boxes + '</div></body></html>';
+    'html,body{margin:0;padding:0;background:transparent;overflow:hidden;}' +
+    '.slidebox{background:#fff;overflow:hidden;}' +
+    '</style></head><body>' +
+    `<div class="slidebox" style="width:${w}px;height:${h}px;">` +
+    `<div style="width:${dim.w}px;height:${dim.h}px;transform:scale(${scale});transform-origin:0 0;">${slideHtml || ''}</div>` +
+    '</div></body></html>';
 }
 
 /** PPTX viewer — 腿阶梯：服务端转换（soffice→PDF 复用 pdf 面板 / qlmanage→首页卡）
@@ -396,9 +396,15 @@ function buildLoadingPane(pane) {
   return { loadLabel, onProgress };
 }
 
-async function viewPptx(pane, { absPath, fileName, size, objectUrl }) {
-  revokePaneBlobUrls(pane); // 同 pane 重渲：清上一轮 viewer 自铸 blob（含 staging 帧/桥清理）
+function disposePptx(pane) {
+  if (!pane) return;
+  disposeOnlyOffice(pane);
+  revokePaneBlobUrls(pane);
   /** @type {any} */ (pane)._pptxTeardown?.();
+}
+
+async function viewPptx(pane, { absPath, fileName, size, objectUrl, readOnly }) {
+  disposePptx(pane); // 同 pane 重渲：清上一轮 viewer 自铸 blob（含 OnlyOffice / staging 帧 / 桥清理）
   pane.classList.remove('scrollable');
   // 加载占位 + 进度读数（#815 收口批）：大件（几十 MB deck）取数/解析全程异步，
   // 占位不再是一句死文案——取数腿经 nfViewerUrl 的 onProgress 逐段回填「字节/百分比」，
@@ -407,7 +413,7 @@ async function viewPptx(pane, { absPath, fileName, size, objectUrl }) {
   const { loadLabel, onProgress } = buildLoadingPane(pane);
   /** @type {any} */ (pane)._pptxDiag = { gateDecision: 'pending' };
   const diag = /** @type {any} */ (pane)._pptxDiag;
-  const ctx = { absPath, fileName, size, objectUrl };
+  const ctx = { absPath, fileName, size, objectUrl, readOnly };
 
   if (!absPath && !objectUrl) {
     renderCanvasError(pane, {
@@ -418,7 +424,17 @@ async function viewPptx(pane, { absPath, fileName, size, objectUrl }) {
     return;
   }
 
-  // 主腿：服务端转换（absPath 在场才有；50MB 前端闸**不**拦它——转换在服务端走，
+  let ooStatus = null;
+  if (absPath && !objectUrl && !readOnly) {
+    const oo = await tryOnlyOfficeEditor(pane, ctx);
+    if (oo.mounted || !pane.isConnected) {
+      diag.gateDecision = 'onlyoffice';
+      return;
+    }
+    ooStatus = oo.status || null;
+  }
+
+  // 次腿：服务端转换（absPath 在场才有；50MB 前端闸**不**拦它——转换在服务端走，
   // 产物是紧凑 PDF，200MB 服务端闸由端点自持）。
   if (absPath) {
     const converted = await tryOfficeConvert(pane, ctx, diag);
@@ -426,19 +442,19 @@ async function viewPptx(pane, { absPath, fileName, size, objectUrl }) {
     // 未转换（转换器缺席/全败/无票）⇒ 落路线 A；convertSkipped 已记因。
     if (!pane.isConnected) return;
     pane.classList.remove('scrollable');
-    buildLoadingPane(pane); // 转换腿的加载文案已重写占位子树——重建（新闭包下行）
+    const rebuilt = buildLoadingPane(pane); // 转换腿的加载文案已重写占位子树——重建（新闭包下行）
+    await renderFrontendPptx(pane, ctx, diag, rebuilt.onProgress, rebuilt.loadLabel, ooStatus);
+    return;
   }
 
   // 复活批修：onProgress/loadLabel 是本函数闭包变量，显式传参下行（分支原稿
   // 直接引用自由标识符，路线 A 首取数即 ReferenceError → fetch-failed）。
-  await renderFrontendPptx(pane, ctx, diag, onProgress, loadLabel);
+  await renderFrontendPptx(pane, ctx, diag, onProgress, loadLabel, ooStatus);
 }
 
-/** 路线 A 纯前端渲染腿（结构 = 2026-10-06 MVP 原样；本批仅外加 paneBlobUrls 回收
- *  与 diag 因果记录）。onProgress/loadLabel = viewPptx 加载占位的闭包对（复活批
- *  补显式传参——见 viewPptx 尾注）。 */
-async function renderFrontendPptx(pane, { absPath, fileName, size, objectUrl }, diag, onProgress, loadLabel) {
-  const ctx = { absPath, fileName, size, objectUrl };
+/** 路线 A 纯前端渲染腿（单页翻页模式 + 整页 Contain 缩放适配 + 无遮挡控制条）。 */
+async function renderFrontendPptx(pane, { absPath, fileName, size, objectUrl, readOnly }, diag, onProgress, loadLabel, ooStatus) {
+  const ctx = { absPath, fileName, size, objectUrl, readOnly };
 
   // 闸 4：源件 >50MB 拒绝渲染（声明尺寸先看，objectUrl 腿的实际尺寸在取字节后复核）
   if (size && size > MAX_SOURCE_BYTES) {
@@ -563,68 +579,208 @@ async function renderFrontendPptx(pane, { absPath, fileName, size, objectUrl }, 
     diag.blobRewrites = product.blobRewrites;
     diag.extNeutralized = product.extNeutralized;
 
-    // 组装产物帧：sandbox=""（禁脚本/表单/弹窗/顶层导航，opaque origin）
+    // 组装产物帧：单页翻页模式 + 整页 Contain 缩放适配 + 无遮挡控制条 + sandbox=""
+    const slideDims = product.slideDims;
+    const unitsHtml = product.unitsHtml;
+    const totalSlides = slideDims.length;
+    let currentPage = 0;
+    let userZoom = 1;
+
     pane.innerHTML = '';
-    pane.classList.add('scrollable', 'canvas-viewer-safe-top');
-    const wrap = document.createElement('div');
-    wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;padding:var(--ds-space-4) 0;';
+    pane.classList.remove('scrollable');
+    pane.classList.add('canvas-viewer-safe-top');
+
+    const shell = document.createElement('div');
+    shell.className = 'nf-pptx-degraded-shell';
+
+    const stage = document.createElement('div');
+    stage.className = 'nf-pptx-stage';
+    stage.tabIndex = 0;
+
+    const slideCard = document.createElement('div');
+    slideCard.className = 'nf-pptx-slide-card';
+
     const frame = document.createElement('iframe');
     frame.setAttribute('sandbox', '');
     frame.title = fileName || 'presentation.pptx';
     frame.style.cssText = 'border:0;display:block;';
-    wrap.appendChild(frame);
-    pane.appendChild(wrap);
+    slideCard.appendChild(frame);
+    stage.appendChild(slideCard);
 
-    const slideDims = product.slideDims;
-    const unitsHtml = product.unitsHtml;
-    const deckPad = 24 * 2, deckGap = 16;
-    const intrinsicW = Math.max(...slideDims.map((d) => d.w));
-    const contentH = (z) => slideDims.reduce((s, d) => s + Math.round(d.h * z) + deckGap, deckPad);
-    const contentW = (z) => Math.round(intrinsicW * z) + 32;
+    const toolbar = document.createElement('div');
+    toolbar.className = 'nf-pptx-toolbar';
 
-    const layout = (z) => {
-      frame.srcdoc = buildShell(unitsHtml, slideDims, z);
-      frame.style.width = contentW(z) + 'px';
-      frame.style.height = contentH(z) + 'px';
-    };
-    const fit = () => Math.min(Math.max(((wrap.clientWidth || pane.clientWidth || 800) - 48) / intrinsicW, 0.25), 3);
-    let zoom = fit();
-    layout(zoom);
+    const navGroup = document.createElement('div');
+    navGroup.className = 'nf-pptx-toolbar-group';
 
-    // 缩放锚点：保住 pivot 所指页（重灌 srcdoc 会重置 frame，父滚动容器由我们自持）。
-    // wheel 连续手势每 delta 重灌一次 srcdoc 会刷屏重载 —— 照 pdf.js 的 120ms debounce
-    // 收敛为一次重灌；状态值同步更新（工具栏百分比读数不延迟）。
-    const slideTops = (z) => {
-      let y = 24; const tops = [];
-      for (const d of slideDims) { tops.push(y); y += Math.round(d.h * z) + deckGap; }
-      return tops;
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'nf-pptx-btn nf-pptx-prev';
+    prevBtn.setAttribute('aria-label', 'Previous slide');
+    prevBtn.title = '上一页 (←)';
+    prevBtn.innerHTML = '<i data-lucide="chevron-left"></i><span>上一页</span>';
+
+    const pageInfo = document.createElement('span');
+    pageInfo.className = 'nf-pptx-page-info';
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'nf-pptx-btn nf-pptx-next';
+    nextBtn.setAttribute('aria-label', 'Next slide');
+    nextBtn.title = '下一页 (→)';
+    nextBtn.innerHTML = '<span>下一页</span><i data-lucide="chevron-right"></i>';
+
+    navGroup.append(prevBtn, pageInfo, nextBtn);
+
+    const rightGroup = document.createElement('div');
+    rightGroup.className = 'nf-pptx-toolbar-group';
+
+    const fitBtn = document.createElement('button');
+    fitBtn.type = 'button';
+    fitBtn.className = 'nf-pptx-btn nf-pptx-fit';
+    fitBtn.setAttribute('aria-label', 'Fit slide to viewport');
+    fitBtn.title = '适应页面 (Ctrl+0)';
+    fitBtn.innerHTML = '<i data-lucide="maximize-2"></i><span>适应</span>';
+
+    const zoomPct = document.createElement('span');
+    zoomPct.className = 'nf-pptx-zoom-pct';
+
+    rightGroup.append(fitBtn, zoomPct);
+
+    if (ooStatus && absPath && !objectUrl && !readOnly) {
+      const ooChip = document.createElement('button');
+      ooChip.type = 'button';
+      ooChip.className = 'nf-oo-status-chip';
+      ooChip.title = '查看如何启动本地 OnlyOffice 全功能编辑';
+      ooChip.innerHTML = '<i data-lucide="edit-3"></i><span>OnlyOffice 编辑</span>';
+      ooChip.addEventListener('click', () => {
+        openOnlyOfficeSetupGuide(ooStatus, () => {
+          if (pane.isConnected) void viewPptx(pane, ctx);
+        });
+      });
+      rightGroup.appendChild(ooChip);
+    }
+
+    toolbar.append(navGroup, rightGroup);
+    shell.append(stage, toolbar);
+    pane.appendChild(shell);
+    createIconsIn(toolbar);
+
+    const computeFitScale = (idx) => {
+      const d = slideDims[idx] || slideDims[0];
+      const pad = window.innerWidth <= 768 ? 16 : 32;
+      const availW = Math.max(160, (stage.clientWidth || pane.clientWidth || 800) - pad);
+      const availH = Math.max(120, (stage.clientHeight || pane.clientHeight || 520) - pad);
+      return Math.min(Math.max(Math.min(availW / d.w, availH / d.h), 0.1), 3);
     };
-    let relayoutTimer = null;
-    const applyScale = (next, pivot) => {
-      const oldZoom = zoom;
-      const pivotY = pivot ? pivot.y + wrap.scrollTop : wrap.scrollTop + wrap.clientHeight / 2;
-      const tops = slideTops(oldZoom);
-      let anchor = 0;
-      for (let i = 0; i < tops.length; i++) if (tops[i] <= pivotY) anchor = i;
-      const dy = pivotY - tops[anchor]; // 锚点页内偏移（旧缩放像素）
-      const pivotOffset = pivot ? pivot.y : wrap.clientHeight / 2;
-      zoom = next;
-      clearTimeout(relayoutTimer);
-      relayoutTimer = setTimeout(() => {
-        layout(zoom);
-        const newTops = slideTops(zoom);
-        wrap.scrollTop = newTops[anchor] + dy * (zoom / oldZoom) - pivotOffset;
-      }, 120);
-      diag.zoom = next;
+
+    const renderCurrentSlide = () => {
+      if (!pane.isConnected) return;
+      const d = slideDims[currentPage] || slideDims[0];
+      const fitScale = computeFitScale(currentPage);
+      const effectiveScale = Math.min(Math.max(fitScale * userZoom, 0.1), 5);
+      const w = Math.max(1, Math.round(d.w * effectiveScale));
+      const h = Math.max(1, Math.round(d.h * effectiveScale));
+
+      frame.srcdoc = buildSlideShell(unitsHtml[currentPage] || '', d, effectiveScale);
+      frame.style.width = w + 'px';
+      frame.style.height = h + 'px';
+      slideCard.style.width = w + 'px';
+      slideCard.style.height = h + 'px';
+
+      pageInfo.textContent = `${currentPage + 1} / ${totalSlides}`;
+      prevBtn.disabled = currentPage <= 0;
+      nextBtn.disabled = currentPage >= totalSlides - 1;
+      zoomPct.textContent = `${Math.round(userZoom * 100)}%`;
+
+      diag.currentPage = currentPage + 1;
+      diag.slideCount = totalSlides;
+      diag.fitScale = fitScale;
+      diag.zoom = effectiveScale;
+      diag.userZoom = userZoom;
     };
-    enableViewerZoom(pane, {
-      min: 0.25, max: 5,
-      getScale: () => zoom,
-      applyScale,
-      reset: () => { clearTimeout(relayoutTimer); zoom = fit(); layout(zoom); diag.zoom = zoom; },
-      attachTo: wrap,
+
+    const goToPage = (nextIdx) => {
+      const clamped = Math.max(0, Math.min(totalSlides - 1, nextIdx));
+      if (clamped === currentPage) return;
+      currentPage = clamped;
+      stage.scrollTop = 0;
+      stage.scrollLeft = 0;
+      renderCurrentSlide();
+    };
+
+    prevBtn.addEventListener('click', () => goToPage(currentPage - 1));
+    nextBtn.addEventListener('click', () => goToPage(currentPage + 1));
+    fitBtn.addEventListener('click', () => {
+      userZoom = 1;
+      renderCurrentSlide();
     });
-    diag.zoom = zoom;
+
+    const onKeyDown = (/** @type {KeyboardEvent} */ e) => {
+      if (!pane.isConnected || !pane.classList.contains('active')) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const active = document.activeElement;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || /** @type {HTMLElement} */ (active).isContentEditable)) {
+        return;
+      }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp') {
+        e.preventDefault();
+        goToPage(currentPage - 1);
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') {
+        e.preventDefault();
+        goToPage(currentPage + 1);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        goToPage(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        goToPage(totalSlides - 1);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+
+    let relayoutTimer = null;
+    const zoomApi = enableViewerZoom(pane, {
+      min: 0.25,
+      max: 5,
+      getScale: () => userZoom,
+      applyScale: (next) => {
+        userZoom = next;
+        zoomPct.textContent = `${Math.round(userZoom * 100)}%`;
+        clearTimeout(relayoutTimer);
+        relayoutTimer = setTimeout(() => renderCurrentSlide(), 80);
+      },
+      reset: () => {
+        clearTimeout(relayoutTimer);
+        userZoom = 1;
+        renderCurrentSlide();
+      },
+      attachTo: stage,
+      // 彻底去掉左下角压盖正文的 .canvas-zoom-bar 灰圆按钮（与 html.js 一致）
+      controls: 'none',
+    });
+
+    let ro = null;
+    if (typeof ResizeObserver === 'function') {
+      let resizeRaf = 0;
+      ro = new ResizeObserver(() => {
+        if (!pane.isConnected) return;
+        cancelAnimationFrame(resizeRaf);
+        resizeRaf = requestAnimationFrame(() => renderCurrentSlide());
+      });
+      ro.observe(stage);
+    }
+
+    /** @type {any} */ (pane)._pptxTeardown = () => {
+      clearTimeout(relayoutTimer);
+      document.removeEventListener('keydown', onKeyDown);
+      if (ro) { try { ro.disconnect(); } catch (_) { /* ignore */ } ro = null; }
+      if (zoomApi && typeof zoomApi.destroy === 'function') {
+        try { zoomApi.destroy(); } catch (_) { /* ignore */ }
+      }
+    };
+
+    renderCurrentSlide();
   } catch (err) {
     cleanupStage();
     if (!pane.isConnected) return;
@@ -642,4 +798,5 @@ export default {
   binary: true,
   priority: 0,
   render: viewPptx,
+  dispose: disposePptx,
 };

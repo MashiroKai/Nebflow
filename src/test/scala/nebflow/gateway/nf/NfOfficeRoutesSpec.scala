@@ -2,6 +2,7 @@ package nebflow.gateway.nf
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
+import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.gateway.*
 import org.http4s.{Method, Request, Status, Uri}
@@ -278,6 +279,196 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
       val k2 = NfOfficeRoutes.cacheKey(f, "soffice")
       assert(k1 != k2, "same-size replacement with restored mtime must change the key")
       assertEquals(NfOfficeRoutes.cacheKey(f, "soffice"), k2)
+    }
+  }
+
+  // ──────────────────────────────────────────────────────────────────────
+  // OnlyOffice 本地集成路由单测
+  // ──────────────────────────────────────────────────────────────────────
+
+  private val testSigner = OnlyOfficeConfig.TokenSigner.ephemeral()
+
+  private def ooRoutes(
+    cacheDir: os.Path,
+    settings: OnlyOfficeConfig.Settings = OnlyOfficeConfig.Settings(
+      enabled = true,
+      configuredOrigin = Some("http://127.0.0.1:8080"),
+      effectiveOrigin = "http://127.0.0.1:8080",
+      jwtSecret = None,
+      callbackBaseUrl = Some("http://host.docker.internal:6138")
+    ),
+    probe: NfOfficeRoutes.OnlyOfficeProbeFn = _ => IO.pure(true),
+    fetch: NfOfficeRoutes.OnlyOfficeFetchFn = _ => IO.pure("edited-bytes".getBytes(StandardCharsets.UTF_8))
+  ): org.http4s.HttpRoutes[IO] =
+    NfOfficeRoutes.officeRoutes(
+      store,
+      policy,
+      legs = noLegs,
+      cacheDir = cacheDir,
+      ooSettings = () => settings,
+      ooProbe = probe,
+      ooFetch = fetch,
+      ooSigner = testSigner
+    )
+
+  private def postJson(rt: org.http4s.HttpRoutes[IO], path: String, body: String, authHeader: Option[String] = None) =
+    val baseReq = Request[IO](Method.POST, Uri.unsafeFromString(path))
+      .withEntity(body)
+    val req = authHeader match
+      case Some(h) => baseReq.putHeaders(org.http4s.Header.Raw(org.typelevel.ci.CIString("Authorization"), h))
+      case None    => baseReq
+    rt(req).value.unsafeRunSync().get
+
+  test("onlyoffice status reports available=true when probe succeeds and false when unreachable") {
+    withTempCache { cache =>
+      val up = get(ooRoutes(cache, probe = _ => IO.pure(true)), "/api/nf-office/onlyoffice/status").get
+      assertEquals(up.status, Status.Ok)
+      val upJson = io.circe.parser.parse(up.as[String].unsafeRunSync()).toOption.get
+      assertEquals(upJson.hcursor.get[Boolean]("available").toOption, Some(true))
+      assertEquals(upJson.hcursor.get[String]("reason").toOption, Some("ok"))
+
+      val down = get(ooRoutes(cache, probe = _ => IO.pure(false)), "/api/nf-office/onlyoffice/status").get
+      assertEquals(down.status, Status.Ok)
+      val downJson = io.circe.parser.parse(down.as[String].unsafeRunSync()).toOption.get
+      assertEquals(downJson.hcursor.get[Boolean]("available").toOption, Some(false))
+      assertEquals(downJson.hcursor.get[String]("reason").toOption, Some("unreachable"))
+    }
+  }
+
+  test("onlyoffice origin sanitizer rejects non-loopback external origins") {
+    assertEquals(OnlyOfficeConfig.sanitizeLocalOrigin("http://127.0.0.1:8080/"), Some("http://127.0.0.1:8080"))
+    assertEquals(OnlyOfficeConfig.sanitizeLocalOrigin("http://localhost:8088"), Some("http://localhost:8088"))
+    assertEquals(OnlyOfficeConfig.sanitizeLocalOrigin("http://[::1]:8080"), Some("http://[::1]:8080"))
+    assertEquals(OnlyOfficeConfig.sanitizeLocalOrigin("https://evil.example.com"), None)
+    assertEquals(OnlyOfficeConfig.sanitizeLocalOrigin("http://127.0.0.1:8080/path?x=1"), None)
+    assertEquals(OnlyOfficeConfig.sanitizeLocalOrigin("http://user@127.0.0.1:8080"), None)
+  }
+
+  test("onlyoffice config issues signed file/callback tokens and signs JWT when jwtSecret is set") {
+    withTempCache { cache =>
+      withSeedFile("deck.pptx", "PK-initial".getBytes(StandardCharsets.UTF_8)) { (f, ticket) =>
+        val settings = OnlyOfficeConfig.Settings(
+          enabled = true,
+          configuredOrigin = Some("http://127.0.0.1:8080"),
+          effectiveOrigin = "http://127.0.0.1:8080",
+          jwtSecret = Some("super-secret-jwt"),
+          callbackBaseUrl = Some("http://host.docker.internal:6138")
+        )
+        val rt = ooRoutes(cache, settings = settings)
+        val resp = get(rt, s"/api/nf-office/onlyoffice/config?path=${url(f)}&ticket=$ticket&theme=dark").get
+        assertEquals(resp.status, Status.Ok)
+        val json = io.circe.parser.parse(resp.as[String].unsafeRunSync()).toOption.get
+        val cfg = json.hcursor.downField("config")
+        assertEquals(cfg.get[String]("documentType").toOption, Some("slide"))
+        assertEquals(cfg.downField("editorConfig").downField("customization").get[String]("uiTheme").toOption, Some("theme-dark"))
+        val jwt = cfg.get[String]("token").toOption.get
+        assert(OnlyOfficeConfig.Jwt.verify(jwt, "super-secret-jwt").isRight)
+
+        val docUrl = cfg.downField("document").get[String]("url").toOption.get
+        val fileToken = Uri.unsafeFromString(docUrl).params.get("token").get
+        val fileResp = get(rt, s"/api/nf-office/onlyoffice/file?token=${nebflow.core.PathParamCodec.encode(fileToken)}").get
+        assertEquals(fileResp.status, Status.Ok)
+        assertEquals(fileResp.as[String].unsafeRunSync(), "PK-initial")
+      }
+    }
+  }
+
+  test("onlyoffice file and callback reject invalid, expired, purpose-mismatched tokens and credential paths") {
+    withTempCache { cache =>
+      withSeedFile("doc.docx", "PK-orig".getBytes(StandardCharsets.UTF_8)) { (f, _) =>
+        val rt = ooRoutes(cache)
+        val real = f.toRealPath().toString
+        val cbTok = testSigner.issue(real, "callback")
+        val fileTok = testSigner.issue(real, "file")
+        val expiredTok = testSigner.issue(real, "file", ttlMs = 1000L, nowMs = System.currentTimeMillis() - 60000L)
+
+        // Purpose mismatch: callback token on /file
+        val r1 = get(rt, s"/api/nf-office/onlyoffice/file?token=${nebflow.core.PathParamCodec.encode(cbTok)}").get
+        assertEquals(r1.status, Status.Forbidden)
+        assertEquals(headerOf(r1, "X-Nf-Reason"), "purpose-mismatch")
+
+        // Purpose mismatch: file token on /callback
+        val r2 = postJson(rt, s"/api/nf-office/onlyoffice/callback?token=${nebflow.core.PathParamCodec.encode(fileTok)}", """{"status":2}""")
+        assertEquals(r2.status, Status.Forbidden)
+        assertEquals(headerOf(r2, "X-Nf-Reason"), "purpose-mismatch")
+
+        // Expired token
+        val r3 = get(rt, s"/api/nf-office/onlyoffice/file?token=${nebflow.core.PathParamCodec.encode(expiredTok)}").get
+        assertEquals(r3.status, Status.Forbidden)
+        assertEquals(headerOf(r3, "X-Nf-Reason"), "expired-token")
+
+        // Tampered token
+        val r4 = get(rt, "/api/nf-office/onlyoffice/file?token=tampered.token").get
+        assertEquals(r4.status, Status.Forbidden)
+        assertEquals(headerOf(r4, "X-Nf-Reason"), "invalid-token")
+      }
+
+      // Credential path containment check even with a valid signed token
+      withTempDir { credDir =>
+        val secretFile = credDir.resolve(".env")
+        Files.writeString(secretFile, "SECRET=1")
+        val tok = testSigner.issue(secretFile.toRealPath().toString, "file")
+        val r5 = get(ooRoutes(cache), s"/api/nf-office/onlyoffice/file?token=${nebflow.core.PathParamCodec.encode(tok)}").get
+        assertEquals(r5.status, Status.Forbidden)
+      }
+    }
+  }
+
+  test("onlyoffice callback atomically writes back on status=2 and status=6, rejects disallowed download URLs and bad JWT") {
+    withTempCache { cache =>
+      withSeedFile("sheet.xlsx", "PK-v1".getBytes(StandardCharsets.UTF_8)) { (f, _) =>
+        val real = f.toRealPath().toString
+        val cbTok = testSigner.issue(real, "callback")
+        val encTok = nebflow.core.PathParamCodec.encode(cbTok)
+        val settings = OnlyOfficeConfig.Settings(
+          enabled = true,
+          configuredOrigin = Some("http://127.0.0.1:8080"),
+          effectiveOrigin = "http://127.0.0.1:8080",
+          jwtSecret = Some("cb-secret"),
+          callbackBaseUrl = Some("http://host.docker.internal:6138")
+        )
+        var fetchedUrl = ""
+        val rt = ooRoutes(
+          cache,
+          settings = settings,
+          fetch = u => IO { fetchedUrl = u; "PK-v2-saved".getBytes(StandardCharsets.UTF_8) }
+        )
+
+        // Bad JWT -> 403
+        val badJwtResp = postJson(
+          rt,
+          s"/api/nf-office/onlyoffice/callback?token=$encTok",
+          """{"status":2,"url":"http://127.0.0.1:8080/cache/files/out.xlsx"}""",
+          Some("Bearer wrong-jwt")
+        )
+        assertEquals(badJwtResp.status, Status.Forbidden)
+
+        // Valid JWT + disallowed external download URL -> 403
+        val ssrfPayload = io.circe.Json.obj("status" := 2, "url" := "https://evil.example.com/steal.xlsx")
+        val ssrfJwt = OnlyOfficeConfig.Jwt.sign(ssrfPayload, "cb-secret")
+        val ssrfResp = postJson(
+          rt,
+          s"/api/nf-office/onlyoffice/callback?token=$encTok",
+          ssrfPayload.noSpaces,
+          Some(s"Bearer $ssrfJwt")
+        )
+        assertEquals(ssrfResp.status, Status.Forbidden)
+        assertEquals(headerOf(ssrfResp, "X-Nf-Reason"), "disallowed-download-url")
+        assertEquals(Files.readString(f), "PK-v1")
+
+        // Valid JWT + status=6 (force save) + local download URL -> atomic write-back
+        val savePayload = io.circe.Json.obj("status" := 6, "url" := "http://127.0.0.1:8080/cache/files/out.xlsx")
+        val saveJwt = OnlyOfficeConfig.Jwt.sign(savePayload, "cb-secret")
+        val okResp = postJson(
+          rt,
+          s"/api/nf-office/onlyoffice/callback?token=$encTok",
+          savePayload.noSpaces,
+          Some(s"Bearer $saveJwt")
+        )
+        assertEquals(okResp.status, Status.Ok)
+        assertEquals(fetchedUrl, "http://127.0.0.1:8080/cache/files/out.xlsx")
+        assertEquals(Files.readString(f), "PK-v2-saved")
+      }
     }
   }
 

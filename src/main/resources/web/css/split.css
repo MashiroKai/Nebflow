@@ -5768,3 +5768,267 @@ html.nf-hide-chat-search [data-chrome="search"] {
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* ── OnlyOffice Local Editor & Degraded Single-Page PPTX Viewer ─────────── */
+.nf-onlyoffice-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding-bottom: var(--canvas-bottom-clearance, 0px);
+  box-sizing: border-box;
+  background: var(--color-bg);
+}
+.nf-onlyoffice-host {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+}
+.nf-onlyoffice-host iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.nf-pptx-degraded-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding-bottom: var(--canvas-bottom-clearance, 0px);
+  box-sizing: border-box;
+  background: var(--color-bg);
+}
+.nf-pptx-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+  outline: none;
+}
+.nf-pptx-slide-card {
+  flex: none;
+  background: #ffffff;
+  border-radius: 8px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.14);
+  overflow: hidden;
+}
+[data-theme="dark"] .nf-pptx-slide-card {
+  box-shadow: 0 4px 22px rgba(0, 0, 0, 0.48);
+}
+
+.nf-pptx-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+  font-size: var(--ds-fs-hint, 12px);
+  color: var(--color-text);
+  user-select: none;
+}
+.nf-pptx-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.nf-pptx-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.nf-pptx-btn:hover:not(:disabled) {
+  background: var(--color-surface-hover, rgba(127, 127, 127, 0.1));
+}
+.nf-pptx-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.nf-pptx-btn svg,
+.nf-oo-status-chip svg {
+  width: 14px;
+  height: 14px;
+}
+.nf-pptx-page-info,
+.nf-pptx-zoom-pct {
+  min-width: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+.nf-oo-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--color-primary);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.nf-oo-status-chip:hover {
+  background: rgba(59, 130, 246, 0.1);
+}
+
+@media (max-width: 768px) {
+  .nf-onlyoffice-shell,
+  .nf-pptx-degraded-shell {
+    padding-bottom: max(var(--canvas-bottom-clearance, 0px), 76px);
+  }
+  .nf-pptx-stage {
+    padding: 8px;
+  }
+  .nf-pptx-toolbar {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  .nf-pptx-btn span {
+    display: none;
+  }
+  .nf-pptx-btn {
+    padding: 0 8px;
+  }
+}
+
+/* OnlyOffice setup guide modal */
+.nf-oo-guide-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.48);
+}
+.nf-oo-guide-card {
+  width: min(560px, 100%);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+.nf-oo-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--color-border);
+}
+.nf-oo-guide-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 15px;
+}
+.nf-oo-guide-close {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 6px;
+}
+.nf-oo-guide-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.nf-oo-guide-status {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+}
+.nf-oo-guide-step-title {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.nf-oo-guide-code-wrap {
+  position: relative;
+}
+.nf-oo-guide-code {
+  margin: 0;
+  padding: 10px 64px 10px 12px;
+  border-radius: 8px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  font-size: 12px;
+  overflow-x: auto;
+}
+.nf-oo-copy-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 3px 8px;
+  font-size: 11px;
+  border-radius: 5px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+}
+.nf-oo-guide-note {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+.nf-oo-guide-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--color-border);
+}
+.nf-oo-btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 7px;
+  font-size: 13px;
+  cursor: pointer;
+  border: 1px solid var(--color-border);
+}
+.nf-oo-btn-secondary {
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+.nf-oo-btn-primary {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #ffffff;
+}

@@ -38,14 +38,20 @@ package nebflow.gateway
 import cats.effect.IO
 import cats.effect.kernel.{Deferred, Ref}
 import cats.syntax.all.*
+import io.circe.{Json, parser}
+import io.circe.syntax.*
 import nebflow.gateway.NfFilePolicy.*
 import nebflow.shared.{EvidenceTemp, PathUtil}
 import org.http4s.*
 import org.http4s.dsl.io.*
 import org.http4s.headers.`Content-Type`
 
-import java.nio.file.Path
+import java.net.{URI, URLEncoder}
+import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.nio.charset.StandardCharsets
+import java.nio.file.{AtomicMoveNotSupportedException, Files, Path, StandardCopyOption}
 import java.security.MessageDigest
+import java.time.Duration as JDuration
 import java.util.concurrent.atomic.AtomicReference
 
 import scala.concurrent.duration.*
@@ -334,6 +340,100 @@ object NfOfficeRoutes:
   end sweep
 
   // ──────────────────────────────────────────────────────────────────────
+  // OnlyOffice 本地集成助手（status / config / file / callback）
+  // ──────────────────────────────────────────────────────────────────────
+
+  type OnlyOfficeProbeFn = String => IO[Boolean]
+  type OnlyOfficeFetchFn = String => IO[Array[Byte]]
+
+  private lazy val ooHttpClient: HttpClient = HttpClient
+    .newBuilder()
+    .connectTimeout(JDuration.ofMillis(1500))
+    .followRedirects(HttpClient.Redirect.NORMAL)
+    .build()
+
+  private def defaultProbeOnlyOffice(baseUrl: String): IO[Boolean] =
+    IO.blocking {
+      val req = HttpRequest
+        .newBuilder()
+        .uri(URI.create(s"${baseUrl.stripSuffix("/")}/healthcheck"))
+        .timeout(JDuration.ofMillis(1500))
+        .GET()
+        .build()
+      val resp = ooHttpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+      resp.statusCode() == 200 && !resp.body().trim.equalsIgnoreCase("false")
+    }.handleError(_ => false)
+
+  private def defaultFetchOnlyOfficeBytes(url: String): IO[Array[Byte]] =
+    IO.blocking {
+      val req = HttpRequest
+        .newBuilder()
+        .uri(URI.create(url))
+        .timeout(JDuration.ofSeconds(30))
+        .GET()
+        .build()
+      val resp = ooHttpClient.send(req, HttpResponse.BodyHandlers.ofByteArray())
+      if resp.statusCode() != 200 then
+        throw new java.io.IOException(s"OnlyOffice download HTTP ${resp.statusCode()}")
+      val body = resp.body()
+      if body.length.toLong > MaxSourceBytes then
+        throw new java.io.IOException(s"OnlyOffice downloaded file exceeds ${MaxSourceBytes}B")
+      body
+    }
+
+  private def jsonResp(status: Status, json: Json): Response[IO] =
+    Response[IO](status)
+      .putHeaders(
+        `Content-Type`(MediaType.application.json, Charset.`UTF-8`),
+        Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "no-store")
+      )
+      .withBodyStream(fs2.Stream.emit(json.noSpaces).through(fs2.text.utf8.encode))
+
+  private def onlyOfficeDocumentType(ext: String): Option[String] =
+    ext.toLowerCase match
+      case "ppt" | "pptx"        => Some("slide")
+      case "doc" | "docx"        => Some("word")
+      case "xls" | "xlsx" | "xlsm" => Some("cell")
+      case _                     => None
+
+  private def resolveCallbackBase(req: Request[IO], settings: OnlyOfficeConfig.Settings): String =
+    settings.callbackBaseUrl.getOrElse {
+      val hostHeader = req.headers.get(org.typelevel.ci.CIString("Host")).map(_.head.value.trim).filter(_.nonEmpty)
+      hostHeader match
+        case Some(h) =>
+          val rewritten = h
+            .replaceFirst("^127\\.0\\.0\\.1(?=:|$)", "host.docker.internal")
+            .replaceFirst("^localhost(?=:|$)", "host.docker.internal")
+            .replaceFirst("^\\[::1\\](?=:|$)", "host.docker.internal")
+          s"http://$rewritten"
+        case None =>
+          s"http://host.docker.internal:${GatewayConfig.effectiveLocalPort}"
+    }
+
+  private def onlyOfficeMimeType(ext: String): MediaType =
+    ext.toLowerCase match
+      case "pptx" => MediaType.unsafeParse("application/vnd.openxmlformats-officedocument.presentationml.presentation")
+      case "ppt"  => MediaType.unsafeParse("application/vnd.ms-powerpoint")
+      case "docx" => MediaType.unsafeParse("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+      case "doc"  => MediaType.unsafeParse("application/msword")
+      case "xlsx" => MediaType.unsafeParse("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+      case "xlsm" => MediaType.unsafeParse("application/vnd.ms-excel.sheet.macroEnabled.12")
+      case "xls"  => MediaType.unsafeParse("application/vnd.ms-excel")
+      case _      => MediaType.application.`octet-stream`
+
+  private def atomicWriteBytes(target: Path, bytes: Array[Byte]): Unit =
+    val parent = target.getParent
+    val tmp = Files.createTempFile(parent, ".nf-onlyoffice-", ".tmp")
+    try
+      Files.write(tmp, bytes)
+      try Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+      catch
+        case _: AtomicMoveNotSupportedException =>
+          Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+    finally
+      val _ = Files.deleteIfExists(tmp)
+
+  // ──────────────────────────────────────────────────────────────────────
   // 路由
   // ──────────────────────────────────────────────────────────────────────
 
@@ -342,7 +442,11 @@ object NfOfficeRoutes:
     policy: NfPathPolicy = NfPathPolicy.memoized(),
     home: java.nio.file.Path = NfFilePolicy.processHome,
     legs: Legs = Legs.system(),
-    cacheDir: os.Path = PathUtil.dataRoot / "cache" / "office-preview"
+    cacheDir: os.Path = PathUtil.dataRoot / "cache" / "office-preview",
+    ooSettings: () => OnlyOfficeConfig.Settings = () => OnlyOfficeConfig.current(),
+    ooProbe: OnlyOfficeProbeFn = defaultProbeOnlyOffice,
+    ooFetch: OnlyOfficeFetchFn = defaultFetchOnlyOfficeBytes,
+    ooSigner: OnlyOfficeConfig.TokenSigner = OnlyOfficeConfig.defaultSigner
   ): HttpRoutes[IO] =
     val inflight: Ref[IO, Map[String, Deferred[IO, Either[String, os.Path]]]] = Ref.unsafe(Map.empty)
     val permits: Ref[IO, Int] = Ref.unsafe(0)
@@ -432,6 +536,271 @@ object NfOfficeRoutes:
     HttpRoutes.of[IO] {
       case OPTIONS -> Root / "api" / "nf-office" =>
         NoContent().map(_.putHeaders(CorsHeaders*))
+
+      case GET -> Root / "api" / "nf-office" / "onlyoffice" / "status" =>
+        val settings = ooSettings()
+        val apiScriptUrl = s"${settings.effectiveOrigin}/web-apps/apps/api/documents/api.js"
+        if settings.rawConfiguredUrlInvalid then
+          IO.pure(
+            jsonResp(
+              Status.Ok,
+              Json.obj(
+                "available" := false,
+                "url" := settings.effectiveOrigin,
+                "apiScriptUrl" := apiScriptUrl,
+                "jwtEnabled" := settings.jwtSecret.isDefined,
+                "reason" := "invalid-url"
+              )
+            ).putHeaders(CorsHeaders*)
+          )
+        else if !settings.enabled then
+          IO.pure(
+            jsonResp(
+              Status.Ok,
+              Json.obj(
+                "available" := false,
+                "url" := settings.effectiveOrigin,
+                "apiScriptUrl" := apiScriptUrl,
+                "jwtEnabled" := settings.jwtSecret.isDefined,
+                "reason" := "disabled"
+              )
+            ).putHeaders(CorsHeaders*)
+          )
+        else
+          ooProbe(settings.effectiveOrigin).map { ok =>
+            jsonResp(
+              Status.Ok,
+              Json.obj(
+                "available" := ok,
+                "url" := settings.effectiveOrigin,
+                "apiScriptUrl" := apiScriptUrl,
+                "jwtEnabled" := settings.jwtSecret.isDefined,
+                "reason" := (if ok then "ok" else "unreachable")
+              )
+            ).putHeaders(CorsHeaders*)
+          }
+
+      case req @ GET -> Root / "api" / "nf-office" / "onlyoffice" / "config" =>
+        val rawPath = req.params.get("path").getOrElse("")
+        val ticket = req.params.get("ticket").getOrElse("")
+        val theme = req.params.get("theme").map(_.trim.toLowerCase).getOrElse("light")
+        val corsWrap = (io: IO[Response[IO]]) => io.map(_.putHeaders(CorsHeaders*))
+        corsWrap(
+          if rawPath.isEmpty then IO.pure(plain(Status.BadRequest, "Missing 'path' parameter"))
+          else if ticket.isEmpty then
+            IO.pure(plain(Status.Unauthorized, "Missing 'ticket' parameter").putHeaders(reasonHead("missing-ticket")))
+          else
+            NfFilePolicy.nfFileVerdictTolerant(rawPath, policy, home).flatMap {
+              case denied: NfVerdict.Denied =>
+                IO.pure(
+                  plain(denied.status, s"${denied.reason}: ${denied.message}")
+                    .putHeaders(reasonHead(denied.reason))
+                )
+              case NfVerdict.Allowed(real, _) =>
+                store.verifyAndConsume(ticket, real.toString).flatMap {
+                  case Left(reason) =>
+                    IO.pure(
+                      plain(Status.Forbidden, s"$reason: ticket rejected")
+                        .putHeaders(reasonHead(reason))
+                    )
+                  case Right(_) =>
+                    val realP = os.Path(real)
+                    val srcExt = realP.ext.toLowerCase
+                    onlyOfficeDocumentType(srcExt) match
+                      case None =>
+                        IO.pure(
+                          plain(Status.UnsupportedMediaType, s"unsupported onlyoffice type: .$srcExt")
+                            .putHeaders(reasonHead("unsupported-type"))
+                        )
+                      case Some(docType) =>
+                        IO.blocking((os.stat(realP).size, os.mtime(realP))).attempt.map {
+                          case Left(_) =>
+                            plain(Status.NotFound, "source vanished").putHeaders(reasonHead("not-found"))
+                          case Right((size, _)) if size > MaxSourceBytes =>
+                            plain(Status.PayloadTooLarge, s"source exceeds ${MaxSourceBytes}B")
+                              .putHeaders(reasonHead("source-too-large"))
+                          case Right((size, mtime)) =>
+                            val settings = ooSettings()
+                            val cbBase = resolveCallbackBase(req, settings)
+                            val fileToken = ooSigner.issue(real.toString, "file")
+                            val cbToken = ooSigner.issue(real.toString, "callback")
+                            val encFileTok = URLEncoder.encode(fileToken, StandardCharsets.UTF_8)
+                            val encCbTok = URLEncoder.encode(cbToken, StandardCharsets.UTF_8)
+                            val docUrl = s"$cbBase/api/nf-office/onlyoffice/file?token=$encFileTok"
+                            val callbackUrl = s"$cbBase/api/nf-office/onlyoffice/callback?token=$encCbTok"
+                            val keyDigest = MessageDigest.getInstance("SHA-256")
+                            val keyBytes = keyDigest.digest(s"$real|$size|$mtime".getBytes(StandardCharsets.UTF_8))
+                            val docKey = keyBytes.take(12).map("%02x".format(_)).mkString
+                            val uiTheme = if theme == "dark" then "theme-dark" else "theme-light"
+                            val baseConfig = Json.obj(
+                              "documentType" := docType,
+                              "document" := Json.obj(
+                                "fileType" := srcExt,
+                                "key" := docKey,
+                                "title" := real.getFileName.toString,
+                                "url" := docUrl,
+                                "permissions" := Json.obj(
+                                  "edit" := true,
+                                  "download" := true,
+                                  "print" := true
+                                )
+                              ),
+                              "editorConfig" := Json.obj(
+                                "mode" := "edit",
+                                "callbackUrl" := callbackUrl,
+                                "lang" := "zh",
+                                "customization" := Json.obj(
+                                  "autosave" := true,
+                                  "forcesave" := true,
+                                  "uiTheme" := uiTheme
+                                )
+                              ),
+                              "width" := "100%",
+                              "height" := "100%"
+                            )
+                            val signedConfig = settings.jwtSecret match
+                              case Some(secret) =>
+                                baseConfig.deepMerge(Json.obj("token" := OnlyOfficeConfig.Jwt.sign(baseConfig, secret)))
+                              case None => baseConfig
+                            jsonResp(
+                              Status.Ok,
+                              Json.obj(
+                                "onlyofficeUrl" := settings.effectiveOrigin,
+                                "apiScriptUrl" := s"${settings.effectiveOrigin}/web-apps/apps/api/documents/api.js",
+                                "config" := signedConfig
+                              )
+                            )
+                        }
+                }
+            }
+        )
+
+      case req @ GET -> Root / "api" / "nf-office" / "onlyoffice" / "file" =>
+        val token = req.params.get("token").getOrElse("")
+        val corsWrap = (io: IO[Response[IO]]) => io.map(_.putHeaders(CorsHeaders*))
+        corsWrap(
+          if token.isEmpty then
+            IO.pure(plain(Status.Unauthorized, "Missing 'token' parameter").putHeaders(reasonHead("missing-token")))
+          else
+            ooSigner.verify(token, "file") match
+              case Left(reason) =>
+                IO.pure(plain(Status.Forbidden, s"$reason: token rejected").putHeaders(reasonHead(reason)))
+              case Right(realPath) =>
+                NfFilePolicy.nfFileVerdictTolerant(realPath, policy, home).flatMap {
+                  case denied: NfVerdict.Denied =>
+                    IO.pure(
+                      plain(denied.status, s"${denied.reason}: ${denied.message}")
+                        .putHeaders(reasonHead(denied.reason))
+                    )
+                  case NfVerdict.Allowed(real, _) =>
+                    val realP = os.Path(real)
+                    val srcExt = realP.ext.toLowerCase
+                    if !SupportedExt.contains(srcExt) then
+                      IO.pure(
+                        plain(Status.UnsupportedMediaType, s"unsupported source type: .$srcExt")
+                          .putHeaders(reasonHead("unsupported-type"))
+                      )
+                    else
+                      IO.blocking(Files.size(real)).attempt.map {
+                        case Left(_) =>
+                          plain(Status.NotFound, "source vanished").putHeaders(reasonHead("not-found"))
+                        case Right(size) if size > MaxSourceBytes =>
+                          plain(Status.PayloadTooLarge, s"source exceeds ${MaxSourceBytes}B")
+                            .putHeaders(reasonHead("source-too-large"))
+                        case Right(_) =>
+                          val fileName = real.getFileName.toString.replace("\"", "_")
+                          Response[IO](Status.Ok)
+                            .putHeaders(
+                              `Content-Type`(onlyOfficeMimeType(srcExt)),
+                              Header.Raw(org.typelevel.ci.CIString("Content-Disposition"), s"""attachment; filename="$fileName""""),
+                              Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "no-store")
+                            )
+                            .withBodyStream(fs2.io.file.Files[IO].readAll(fs2.io.file.Path.fromNioPath(real)))
+                      }
+                }
+        )
+
+      case req @ POST -> Root / "api" / "nf-office" / "onlyoffice" / "callback" =>
+        val token = req.params.get("token").getOrElse("")
+        val corsWrap = (io: IO[Response[IO]]) => io.map(_.putHeaders(CorsHeaders*))
+        corsWrap(
+          if token.isEmpty then
+            IO.pure(
+              jsonResp(Status.Unauthorized, Json.obj("error" := 1, "reason" := "missing-token"))
+                .putHeaders(reasonHead("missing-token"))
+            )
+          else
+            ooSigner.verify(token, "callback") match
+              case Left(reason) =>
+                IO.pure(
+                  jsonResp(Status.Forbidden, Json.obj("error" := 1, "reason" := reason))
+                    .putHeaders(reasonHead(reason))
+                )
+              case Right(realPath) =>
+                NfFilePolicy.nfFileVerdictTolerant(realPath, policy, home).flatMap {
+                  case denied: NfVerdict.Denied =>
+                    IO.pure(
+                      jsonResp(denied.status, Json.obj("error" := 1, "reason" := denied.reason))
+                        .putHeaders(reasonHead(denied.reason))
+                    )
+                  case NfVerdict.Allowed(real, _) =>
+                    val realP = os.Path(real)
+                    val srcExt = realP.ext.toLowerCase
+                    if !SupportedExt.contains(srcExt) then
+                      IO.pure(
+                        jsonResp(Status.UnsupportedMediaType, Json.obj("error" := 1, "reason" := "unsupported-type"))
+                          .putHeaders(reasonHead("unsupported-type"))
+                      )
+                    else
+                      req.bodyText.compile.string.flatMap { rawBody =>
+                        parser.parse(rawBody) match
+                          case Left(_) =>
+                            IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := 1, "reason" := "invalid-json")))
+                          case Right(bodyJson) =>
+                            val settings = ooSettings()
+                            val jwtCheck: Either[String, Unit] = settings.jwtSecret match
+                              case None => Right(())
+                              case Some(secret) =>
+                                val bearer = req.headers
+                                  .get(org.typelevel.ci.CIString("Authorization"))
+                                  .map(_.head.value.trim)
+                                  .filter(_.toLowerCase.startsWith("bearer "))
+                                  .map(_.drop(7).trim)
+                                val bodyTok = bodyJson.hcursor.get[String]("token").toOption.map(_.trim).filter(_.nonEmpty)
+                                bearer.orElse(bodyTok) match
+                                  case None      => Left("missing-jwt")
+                                  case Some(jwt) => OnlyOfficeConfig.Jwt.verify(jwt, secret).map(_ => ())
+                            jwtCheck match
+                              case Left(jwtErr) =>
+                                IO.pure(
+                                  jsonResp(Status.Forbidden, Json.obj("error" := 1, "reason" := jwtErr))
+                                    .putHeaders(reasonHead(jwtErr))
+                                )
+                              case Right(_) =>
+                                val status = bodyJson.hcursor.get[Int]("status").getOrElse(0)
+                                if status == 2 || status == 6 then
+                                  val dlUrl = bodyJson.hcursor.get[String]("url").getOrElse("").trim
+                                  if !OnlyOfficeConfig.isAllowedDownloadUrl(dlUrl, settings.effectiveOrigin) then
+                                    IO.pure(
+                                      jsonResp(Status.Forbidden, Json.obj("error" := 1, "reason" := "disallowed-download-url"))
+                                        .putHeaders(reasonHead("disallowed-download-url"))
+                                    )
+                                  else
+                                    ooFetch(dlUrl).flatMap { bytes =>
+                                      if bytes.isEmpty || bytes.length.toLong > MaxSourceBytes then
+                                        IO.pure(
+                                          jsonResp(Status.BadRequest, Json.obj("error" := 1, "reason" := "invalid-saved-bytes"))
+                                        )
+                                      else
+                                        IO.blocking(atomicWriteBytes(real, bytes)).as(jsonResp(Status.Ok, Json.obj("error" := 0)))
+                                    }.handleError { err =>
+                                      jsonResp(Status.BadGateway, Json.obj("error" := 1, "reason" := err.getMessage))
+                                    }
+                                else
+                                  IO.pure(jsonResp(Status.Ok, Json.obj("error" := 0)))
+                      }
+                }
+        )
 
       case req @ GET -> Root / "api" / "nf-office" =>
         val rawPath = req.params.get("path").getOrElse("")
